@@ -1087,6 +1087,33 @@ fn elastic_false_inertia_never_paints_beyond_the_bottom_edge() {
 }
 
 #[test]
+fn fitting_ancestors_do_not_take_edge_gestures_from_a_nested_list() {
+    use crate::ui::{ComputedRect, Parent};
+    let (mut world, root) = fallback_scroll_world();
+    let config = world.get_mut::<ScrollConfig>(root).unwrap();
+    config.content_height = 100.into();
+    config.direction = ScrollAxis::Both;
+    let child = world.spawn_empty();
+    world.insert(child, Parent(root));
+    world.insert(child, ComputedRect(crate::types::Rect::new(0, 0, 80, 80)));
+    world.insert(child, ScrollOffset::default());
+    world.insert(
+        child,
+        ScrollConfig {
+            content_height: 180.into(),
+            ..Default::default()
+        },
+    );
+
+    let target = |start, axis, dx: i32, dy: i32| {
+        find_scroll_target_for_direction(&world, start, axis, dx.into(), dy.into())
+    };
+    assert_eq!(target(child, ScrollAxis::Vertical, 0, -10), Some(child));
+    assert_eq!(target(child, ScrollAxis::Horizontal, 10, 0), None);
+    assert_eq!(target(root, ScrollAxis::Vertical, 0, 10), None);
+}
+
+#[test]
 fn find_scroll_target_walks_to_matching_axis() {
     use crate::ecs::World;
     use crate::input::event::scroll::components::{ScrollAxis, ScrollConfig, ScrollOffset};

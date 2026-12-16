@@ -73,6 +73,7 @@ impl ScrollOffset {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ScrollConfig {
     pub direction: ScrollAxis,
+    /// Allow edge stretch and rebound on axes whose content exceeds the viewport.
     pub elastic: bool,
     pub content_height: Fixed,
     pub content_width: Fixed,

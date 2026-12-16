@@ -138,6 +138,37 @@ fn clipping_and_resizing_share_the_controller_extent_algorithm() {
 }
 
 #[test]
+fn a_fitting_axis_clears_only_its_previous_scroll_position() {
+    let (mut app, root, list) = setup();
+    let viewport = Viewport::new(160, 160, Fixed::ONE);
+    let offset = ScrollOffset {
+        x: 20.into(),
+        y: 40.into(),
+    };
+    app.world.insert(list, offset);
+    try_update_layout(&mut app.world, root, &viewport).unwrap();
+    assert_eq!(app.world.get::<ScrollOffset>(list), Some(&offset));
+
+    app.world
+        .get_mut::<ScrollConfig>(list)
+        .unwrap()
+        .content_width = 80.into();
+    prepare_input_geometry(&mut app.world, root, &viewport).unwrap();
+    let position = app.world.get::<ScrollOffset>(list).unwrap();
+    assert_eq!((position.x, position.y), (Fixed::ZERO, offset.y));
+
+    app.world
+        .get_mut::<ScrollConfig>(list)
+        .unwrap()
+        .content_height = 40.into();
+    app.render_dirty().unwrap();
+    assert_eq!(
+        app.world.get::<ScrollOffset>(list),
+        Some(&ScrollOffset::default())
+    );
+}
+
+#[test]
 fn failed_layout_keeps_last_published_scroll_geometry() {
     use crate::ui::widgets::text_input::Placeholder;
     let (mut app, root, list) = setup();

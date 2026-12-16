@@ -3415,6 +3415,63 @@ pub fn preview() -> Entity {
         }
 
         #[test]
+        fn trackpad_scrolls_lists_and_undersized_previews_without_moving_the_watch() {
+            use mirui::input::event::scroll::ScrollOffset;
+            use mirui::ui::Parent;
+
+            fn scroll(host: &mut Watch, dx: i32, dy: i32) {
+                host.app.send_input(InputEvent::Wheel {
+                    dx: Fixed::from_int(dx),
+                    dy: Fixed::from_int(dy),
+                    x: Fixed::from_int(120),
+                    y: Fixed::from_int(154),
+                });
+                host.step_frame_ms(16);
+            }
+
+            fn offset(host: &Watch, id: &str) -> ScrollOffset {
+                let world = &host.app.world;
+                let mut entity = mounted(host, id).unwrap();
+                loop {
+                    if let Some(offset) = world.get::<ScrollOffset>(entity) {
+                        return *offset;
+                    }
+                    let Some(parent) = world.get::<Parent>(entity) else {
+                        return ScrollOffset::default();
+                    };
+                    entity = parent.0;
+                }
+            }
+
+            let mut host = watch();
+            host.app.resize(381, 412);
+            host.step_frame_ms(16);
+            for (dx, dy) in [(48, 96), (-64, -80)] {
+                scroll(&mut host, dx, dy);
+                assert_eq!(offset(&host, "dial"), ScrollOffset::default());
+            }
+
+            navigate(&mut host, 310, 36, "run", "sessions", false);
+            scroll(&mut host, 0, -48);
+            assert!(offset(&host, "sessions").y > Fixed::ZERO);
+
+            show(&mut host, "dashboard.rs", "Run");
+            scroll(&mut host, 48, 96);
+            assert_eq!(offset(&host, "dial"), ScrollOffset::default());
+            host.app.resize(240, 240);
+            host.step_frame_ms(16);
+            scroll(&mut host, 24, -64);
+            let moved = offset(&host, "dial");
+            assert!(moved.x > Fixed::ZERO && moved.y > Fixed::ZERO);
+            for _ in 0..30 {
+                host.step_frame_ms(16);
+            }
+            host.app.resize(381, 412);
+            host.step_frame_ms(16);
+            assert_eq!(offset(&host, "dial"), ScrollOffset::default());
+        }
+
+        #[test]
         fn repeated_watch_resizes_keep_constructing_the_selected_page() {
             let mut host = watch();
             let counts = |host: &Watch| {

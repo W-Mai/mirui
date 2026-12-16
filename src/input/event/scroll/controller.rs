@@ -32,7 +32,7 @@ pub(super) fn displace(
     elastic: bool,
 ) -> (Fixed, Fixed) {
     let axis = |offset, delta, max, viewport| {
-        if elastic {
+        if elastic && max > Fixed::ZERO {
             offset + elastic_resist(offset, delta, max, viewport)
         } else {
             (offset + delta).clamp(Fixed::ZERO, max)
@@ -144,15 +144,15 @@ impl ScrollMotion {
     ) -> (Fixed, Fixed) {
         if let Some(session) = &self.session {
             if session.driver == Driver::Pointer || session.velocity.is_recent(now) {
-                return if elastic {
-                    offset
-                } else {
-                    displace(offset, (Fixed::ZERO, Fixed::ZERO), bounds, false)
-                };
+                return displace(offset, (Fixed::ZERO, Fixed::ZERO), bounds, elastic);
             }
             self.release(offset, bounds, now);
         }
         let axis = |animation: &mut Option<ScrollAnimation>, position: Fixed, max: Fixed| {
+            if max == Fixed::ZERO {
+                *animation = None;
+                return Fixed::ZERO;
+            }
             let Some(motion) = animation else {
                 return if elastic {
                     position
@@ -329,6 +329,48 @@ mod tests {
             let next = feed(&mut motion, next, (Fixed::ZERO, 4.into()), driver, 72);
             motion.release(next, bounds(), 72);
             assert!(motion.y.unwrap().velocity() > Fixed::ZERO);
+        }
+    }
+
+    #[test]
+    fn elastic_displacement_only_stretches_axes_with_overflow() {
+        let zero = (Fixed::ZERO, Fixed::ZERO);
+        for delta in [-24, 24] {
+            let movement = (delta.into(), delta.into());
+            for (max_x, max_y) in [(0, 0), (0, 200), (200, 0), (200, 200)] {
+                let bounds = ScrollBounds {
+                    max_x: max_x.into(),
+                    max_y: max_y.into(),
+                    ..bounds()
+                };
+                let next = displace(zero, movement, bounds, true);
+                assert_eq!(next.0 == Fixed::ZERO, max_x == 0);
+                assert_eq!(next.1 == Fixed::ZERO, max_y == 0);
+            }
+        }
+    }
+
+    #[test]
+    fn losing_one_scroll_range_stops_only_that_axis_during_input_or_rebound() {
+        for driver in [Driver::Pointer, Driver::Stream] {
+            for released in [false, true] {
+                let mut motion = ScrollMotion::default();
+                let mut offset = (Fixed::ZERO, Fixed::ZERO);
+                for now in [8, 16, 24] {
+                    offset = feed(&mut motion, offset, ((-8).into(), (-8).into()), driver, now);
+                }
+                if released {
+                    motion.release(offset, bounds(), 24);
+                }
+                let vertical = ScrollBounds {
+                    max_x: Fixed::ZERO,
+                    ..bounds()
+                };
+                let next = motion.tick(offset, 8, vertical, true, 25);
+                assert_eq!(next.0, Fixed::ZERO);
+                assert!(motion.x.is_none());
+                assert!(next.1 < Fixed::ZERO);
+            }
         }
     }
 

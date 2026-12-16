@@ -1053,6 +1053,14 @@ fn update_layout(
         record_text_layout_failure(world, root, failure);
         return Err(failure);
     }
+    ui::view::ViewRegistry::invalidate_queries(world);
+    if let Err(failure) = publish_text_geometry(world, &snapshot.entities) {
+        world.put_resource_box(snapshot);
+        record_text_layout_failure(world, root, failure);
+        return Err(failure);
+    }
+    // Use the final scroll offsets for both input and published geometry.
+    snapshot.publish_scroll_bounds(world);
     crate::input::event::hit_test::update_hit_test_geometry(
         world,
         root,
@@ -1062,12 +1070,6 @@ fn update_layout(
         &snapshot.entities,
         &|index| snapshot.prepared_paint.subtree_end(index),
     );
-    ui::view::ViewRegistry::invalidate_queries(world);
-    if let Err(failure) = publish_text_geometry(world, &snapshot.entities) {
-        world.put_resource_box(snapshot);
-        record_text_layout_failure(world, root, failure);
-        return Err(failure);
-    }
     snapshot.prepare_geometry_plan(world);
     ui::layout_geometry::publish(
         world,
@@ -1077,7 +1079,6 @@ fn update_layout(
         Rect::new(0, 0, logical_w, logical_h),
     );
     ui::view::ViewRegistry::propagate_output_publications(world);
-    snapshot.publish_scroll_bounds(world);
     world.put_resource_box(snapshot);
     world.remove_resource::<TextLayoutFailure>();
     Ok(())

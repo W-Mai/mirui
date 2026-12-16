@@ -587,25 +587,33 @@ fn find_scroll_target_for_direction(
     delta_x: Fixed,
     delta_y: Fixed,
 ) -> Option<Entity> {
+    let has_room = |offset: Fixed, delta: Fixed, max: Fixed| {
+        (delta < Fixed::ZERO && offset > Fixed::ZERO) || (delta > Fixed::ZERO && offset < max)
+    };
     let mut current = start;
-    let mut last_matching: Option<Entity> = None;
+    let mut last_matching = None;
     loop {
-        if world.get::<ScrollOffset>(current).is_some() {
-            let config = world.get::<ScrollConfig>(current);
-            let scroll_dir = config.map(|c| c.direction).unwrap_or(ScrollAxis::Vertical);
-
-            let dir_matches = matches!(
-                (scroll_dir, gesture_dir),
-                (ScrollAxis::Both, _)
-                    | (ScrollAxis::Vertical, ScrollAxis::Vertical)
-                    | (ScrollAxis::Horizontal, ScrollAxis::Horizontal)
-            );
-
-            if dir_matches {
-                last_matching = Some(current);
-                let at_boundary = is_at_boundary(world, current, delta_x, delta_y);
-                if !at_boundary {
+        if let Some(offset) = world.get::<ScrollOffset>(current) {
+            let axis = world
+                .get::<ScrollConfig>(current)
+                .map_or(ScrollAxis::Vertical, |c| c.direction);
+            if (axis == ScrollAxis::Both || axis == gesture_dir)
+                && let Some(bounds) = scroll_bounds(world, current)
+            {
+                // A fitting viewport must not steal an inner list's edge gesture.
+                let x = axis != ScrollAxis::Vertical
+                    && delta_x != Fixed::ZERO
+                    && bounds.max_x > Fixed::ZERO;
+                let y = axis != ScrollAxis::Horizontal
+                    && delta_y != Fixed::ZERO
+                    && bounds.max_y > Fixed::ZERO;
+                if (x && has_room(offset.x, delta_x, bounds.max_x))
+                    || (y && has_room(offset.y, delta_y, bounds.max_y))
+                {
                     return Some(current);
+                }
+                if x || y {
+                    last_matching = Some(current);
                 }
             }
         }
@@ -647,26 +655,6 @@ pub(super) fn elastic_resist(offset: Fixed, delta: Fixed, max: Fixed, viewport: 
     let pull = Fixed64::from_fixed(pull) * Fixed64::from_ratio(55, 100) * (remaining / extent);
     let stretch = (remaining * (pull / (extent + pull))).to_fixed();
     edge + sign * (distance + stretch) - offset
-}
-fn is_at_boundary(world: &World, entity: Entity, delta_x: Fixed, delta_y: Fixed) -> bool {
-    let Some(scroll) = world.get::<ScrollOffset>(entity) else {
-        return false;
-    };
-    let config = world.get::<ScrollConfig>(entity);
-    let bounds = scroll_bounds(world, entity).unwrap_or_default();
-    let (max_x, max_y) = (bounds.max_x, bounds.max_y);
-
-    let at_y = (scroll.y <= Fixed::ZERO && delta_y < Fixed::ZERO)
-        || (scroll.y >= max_y && delta_y > Fixed::ZERO);
-    let at_x = (scroll.x <= Fixed::ZERO && delta_x < Fixed::ZERO)
-        || (scroll.x >= max_x && delta_x > Fixed::ZERO);
-
-    let dir = config.map(|c| c.direction).unwrap_or(ScrollAxis::Vertical);
-    match dir {
-        ScrollAxis::Vertical => at_y,
-        ScrollAxis::Horizontal => at_x,
-        ScrollAxis::Both => at_y || at_x,
-    }
 }
 
 #[cfg(test)]

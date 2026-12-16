@@ -110,15 +110,32 @@ pub(super) fn publish_changes(world: &mut World, entities: &[Entity]) {
         }
     }
     for &entity in entities {
-        if !world.has::<ScrollOffset>(entity) {
+        let Some(&offset) = world.get::<ScrollOffset>(entity) else {
             continue;
+        };
+        let Some(bounds) = scroll_bounds(world, entity) else {
+            continue;
+        };
+        if let Some(previous) = world.get::<ScrollBounds>(entity) {
+            if *previous == bounds {
+                continue;
+            }
+            // An idle viewport has no motion tick to clear a former scroll
+            // position. Preserve the other axis and authored initial offsets.
+            let mut next = offset;
+            if previous.max_x > Fixed::ZERO && bounds.max_x == Fixed::ZERO {
+                next.x = Fixed::ZERO;
+            }
+            if previous.max_y > Fixed::ZERO && bounds.max_y == Fixed::ZERO {
+                next.y = Fixed::ZERO;
+            }
+            if offset != next {
+                *world.get_mut::<ScrollOffset>(entity).unwrap() = next;
+                world.invalidate_visual(entity);
+            }
         }
-        if let Some(bounds) = scroll_bounds(world, entity)
-            && world.get::<ScrollBounds>(entity) != Some(&bounds)
-        {
-            world.insert(entity, bounds);
-            crate::ui::view::ViewRegistry::component_published::<ScrollBounds>(world, entity);
-        }
+        world.insert(entity, bounds);
+        crate::ui::view::ViewRegistry::component_published::<ScrollBounds>(world, entity);
     }
 }
 
