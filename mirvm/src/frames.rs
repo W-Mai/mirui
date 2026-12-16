@@ -1,9 +1,8 @@
 //! Playback storage for a bundled FRAMES texture.
 
-use alloc::vec;
 use alloc::vec::Vec;
 
-use mirui::core::resource::ResourceManager;
+use mirui::core::resource::{ResourceManager, SharedBytes};
 use mirui::render::mirx_frames::MirxFramesPlan;
 use mirui::render::texture::{AlignedBytes, MirxTextureOptions, SharedTexturePixels, Texture};
 use mirx::frames::{FrameCursor, FrameGroupSlot, FramesView, OwnedFramesPlaybackPlan};
@@ -14,7 +13,7 @@ use crate::error::VmError;
 const NANOS_PER_SECOND: u128 = 1_000_000_000;
 
 pub(crate) struct BundledPlayback {
-    plan: OwnedFramesPlaybackPlan,
+    plan: OwnedFramesPlaybackPlan<SharedBytes>,
     groups: Vec<FrameGroupSlot>,
     canvas: SharedTexturePixels,
     workspace: AlignedBytes,
@@ -41,9 +40,12 @@ pub(crate) fn validate_layout(frames: FramesView<'_>) -> Result<(), VmError> {
 }
 
 impl BundledPlayback {
-    pub(crate) fn load(frames: FramesView<'_>) -> Result<(Self, Texture<'static>), VmError> {
+    pub(crate) fn load(
+        frames: FramesView<'_>,
+        payload: SharedBytes,
+    ) -> Result<(Self, Texture<'static>), VmError> {
         validate_layout(frames)?;
-        let mut groups = vec![None; frames.group_workspace_len()];
+        let mut groups = slots(frames.group_workspace_len())?;
         let plan = MirxFramesPlan::from_frames_view(frames, MirxTextureOptions::new(), &mut groups)
             .map_err(|_| VmError::AssetLoadFailed)?;
         let meta = plan.meta();
@@ -61,13 +63,14 @@ impl BundledPlayback {
             .map_err(|_| VmError::AssetLoadFailed)?;
         session.present(0).map_err(|_| VmError::AssetLoadFailed)?;
         let cursor = session.cursor();
+        drop(groups);
         let canvas = SharedTexturePixels::new(canvas);
         let texture =
             Texture::from_shared_pixels(canvas.clone(), meta.width, meta.height, meta.format)
                 .map_err(|_| VmError::AssetLoadFailed)?;
         let playback = Self {
-            plan: plan.to_owned_playback(),
-            groups: vec![FrameGroupSlot::default(); plan.group_workspace_len()],
+            plan: plan.retain(payload).map_err(|_| VmError::AssetLoadFailed)?,
+            groups: slots(plan.group_workspace_len())?,
             canvas,
             workspace,
             backup,
@@ -157,4 +160,13 @@ fn allocate(requirements: BufferRequirements) -> Result<AlignedBytes, VmError> {
         requirements.base_alignment().get() as usize,
     )
     .ok_or(VmError::AssetLoadFailed)
+}
+
+fn slots<T: Default>(count: usize) -> Result<Vec<T>, VmError> {
+    let mut slots = Vec::new();
+    slots
+        .try_reserve_exact(count)
+        .map_err(|_| VmError::ResourceLimitExceeded)?;
+    slots.resize_with(count, T::default);
+    Ok(slots)
 }

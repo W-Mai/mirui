@@ -118,9 +118,12 @@ impl<'source> MirxFramesPlan<'source> {
         })
     }
 
-    /// Retains the encoded payload and the validated playback requirements.
-    pub fn to_owned_playback(self) -> mirx::frames::OwnedFramesPlaybackPlan {
-        self.inner.to_owned()
+    /// Pin the stable payload that supplied this plan without copying its data.
+    pub fn retain<B: AsRef<[u8]>>(
+        self,
+        payload: B,
+    ) -> Result<mirx::frames::OwnedFramesPlaybackPlan<B>, mirx::frames::FrameDecodeError> {
+        self.inner.retain(payload)
     }
 
     pub const fn meta(self) -> TextureMeta {

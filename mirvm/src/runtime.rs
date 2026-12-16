@@ -6784,7 +6784,8 @@ fn decode_bundle_assets(
                     .frames(&mirx::reader::PayloadLimits::EMBEDDED)
                     .map_err(|_| VmError::AssetLoadFailed)?
                     .ok_or(VmError::AssetLoadFailed)?;
-                let (playback, texture) = BundledPlayback::load(frames)?;
+                let (playback, texture) =
+                    BundledPlayback::load(frames, module.payload(chunk.payload())?)?;
                 decoded.push(DecodedBundleAsset::Frames {
                     name: String::from(name),
                     playback: alloc::boxed::Box::new(playback),

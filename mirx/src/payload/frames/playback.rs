@@ -488,14 +488,20 @@ pub struct PlaybackStorage<'a, 'storage> {
 
 /// Owned bytes and preflighted storage requirements for a FRAMES sequence.
 #[derive(Debug)]
-pub struct OwnedFramesPlaybackPlan {
-    payload: alloc::boxed::Box<[u8]>,
+pub struct OwnedFramesPlaybackPlan<B> {
+    payload: B,
+    address: usize,
+    len: usize,
     layout: PlaybackLayout,
 }
 
-impl OwnedFramesPlaybackPlan {
-    fn frames(&self) -> Result<FramesView<'_>, FramesError> {
-        FramesView::reopen_preflighted(&self.payload, &self.layout.limits)
+impl<B: AsRef<[u8]>> OwnedFramesPlaybackPlan<B> {
+    fn frames(&self) -> Result<FramesView<'_>, FrameDecodeError> {
+        let bytes = self.payload.as_ref();
+        if bytes.len() != self.len || bytes.as_ptr().addr() != self.address {
+            return Err(FrameDecodeError::PayloadChanged);
+        }
+        FramesView::reopen_preflighted(bytes, &self.layout.limits).map_err(FrameDecodeError::Frames)
     }
 
     /// Borrows reusable storage for a playback operation.
@@ -508,7 +514,7 @@ impl OwnedFramesPlaybackPlan {
         current: &FrameCursor,
     ) -> Result<FrameSession<'a, 'storage>, FrameDecodeError> {
         FramesPlaybackPlan {
-            frames: self.frames().map_err(FrameDecodeError::Frames)?,
+            frames: self.frames()?,
             layout: self.layout,
         }
         .bind_workspace(
@@ -693,12 +699,23 @@ impl<'a> FramesPlaybackPlan<'a> {
         )
     }
 
-    /// Retains the encoded payload and its preflighted storage requirements.
-    pub fn to_owned(self) -> OwnedFramesPlaybackPlan {
-        OwnedFramesPlaybackPlan {
-            payload: alloc::boxed::Box::from(self.frames.payload_bytes()),
-            layout: self.layout,
+    /// Transfer the exact immutable payload used to build this plan.
+    /// The owner must keep those bytes stable at the same address for its
+    /// lifetime. No allocation or second copy of the sequence is required.
+    pub fn retain<B: AsRef<[u8]>>(
+        self,
+        payload: B,
+    ) -> Result<OwnedFramesPlaybackPlan<B>, FrameDecodeError> {
+        let bytes = self.frames.payload_bytes();
+        if !core::ptr::eq(bytes, payload.as_ref()) {
+            return Err(FrameDecodeError::PayloadChanged);
         }
+        Ok(OwnedFramesPlaybackPlan {
+            payload,
+            address: bytes.as_ptr().addr(),
+            len: bytes.len(),
+            layout: self.layout,
+        })
     }
 
     fn bind_workspace<'storage>(
@@ -1019,9 +1036,14 @@ impl<'a> FrameSession<'a, '_> {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 #[non_exhaustive]
 pub enum FrameDecodeError {
+    /// The supplied owner no longer identifies the preflighted sequence.
+    PayloadChanged,
     Request(DecodeRequestError),
     FrameOutOfBounds(u32),
-    GroupWorkspaceTooSmall { needed: usize, available: usize },
+    GroupWorkspaceTooSmall {
+        needed: usize,
+        available: usize,
+    },
     Frames(FramesError),
     Image(EncodedImageError),
     UnsupportedSourceOver(crate::image::SampleLayout),
@@ -1351,6 +1373,47 @@ mod tests {
             session.present(1).unwrap().plane(0).unwrap().bytes(),
             &[1, 9]
         );
+    }
+
+    #[test]
+    fn retained_playback_rejects_another_copy_and_keeps_the_original_owner_alive() {
+        let bytes = alloc::rc::Rc::new(session_payload(false));
+        let weak = alloc::rc::Rc::downgrade(&bytes);
+        struct Owner(alloc::rc::Rc<alloc::vec::Vec<u8>>);
+        impl AsRef<[u8]> for Owner {
+            fn as_ref(&self) -> &[u8] {
+                &self.0
+            }
+        }
+        let frames = FramesView::open(&bytes, &PayloadLimits::HOST).unwrap();
+        let plan = frames
+            .playback_plan(SurfaceRequirements::new(), PayloadLimits::HOST, &mut [None])
+            .unwrap();
+        assert!(matches!(
+            plan.retain(bytes.as_ref().clone()),
+            Err(FrameDecodeError::PayloadChanged)
+        ));
+        let kept = plan.retain(Owner(bytes.clone())).unwrap();
+        drop(bytes);
+        assert_eq!(weak.strong_count(), 1);
+        let mut slots = [FrameGroupSlot::default()];
+        let mut canvas = [0; 2];
+        let mut workspace = [0; 2];
+        let mut session = kept
+            .bind(
+                &mut slots,
+                &mut canvas,
+                &mut workspace,
+                &mut [],
+                &FrameCursor::default(),
+            )
+            .unwrap();
+        assert_eq!(
+            session.present(1).unwrap().plane(0).unwrap().bytes(),
+            &[1, 9]
+        );
+        drop(kept);
+        assert_eq!(weak.strong_count(), 0);
     }
 
     #[test]
