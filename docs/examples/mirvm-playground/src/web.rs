@@ -153,8 +153,12 @@ impl MirvmPlayground {
 
     /// Render variant `index` of the current compiled `.mirx` bundle into `[w_lo, w_hi, h_lo, h_hi, rgba...]`.
     pub fn render_variant_tile(&self, index: usize) -> Result<Vec<u8>, JsError> {
-        let (w, h, rgba) = render_preview_variant_rgba(self.host.last_mirx_bytes(), index)
-            .map_err(|e| JsError::new(&e))?;
+        let (w, h, rgba) = render_preview_variant_rgba(
+            self.host.last_mirx_bytes(),
+            index,
+            self.host.app.theme().clone(),
+        )
+        .map_err(|e| JsError::new(&e))?;
         let mut out = Vec::with_capacity(4 + rgba.len());
         out.extend_from_slice(&w.to_le_bytes());
         out.extend_from_slice(&h.to_le_bytes());
@@ -164,13 +168,18 @@ impl MirvmPlayground {
 
     /// Compile any mirui module source and render its first `#[preview]` into `[w_lo, w_hi, h_lo, h_hi, rgba...]`
     /// for real-pixel card thumbnails in the centered Studio Project & Example gallery modal.
-    pub fn render_source_thumbnail(source: &str, bundle_theme: &str) -> Result<Vec<u8>, JsError> {
+    pub fn render_source_thumbnail(
+        source: &str,
+        bundle_theme: &str,
+        dark: bool,
+    ) -> Result<Vec<u8>, JsError> {
         let compiled = crate::playground_compiler()
             .compile_str(source)
             .map_err(|e| JsError::new(&e.to_string()))?;
         let mirx = crate::package_bundle(compiled.mrvm_bytes, BundleTheme::parse(bundle_theme))
             .map_err(|e| JsError::new(&e))?;
-        let (w, h, rgba) = render_preview_variant_rgba(&mirx, 0).map_err(|e| JsError::new(&e))?;
+        let (w, h, rgba) = render_preview_variant_rgba(&mirx, 0, crate::palette::studio(dark))
+            .map_err(|e| JsError::new(&e))?;
         let mut out = Vec::with_capacity(4 + rgba.len());
         out.extend_from_slice(&w.to_le_bytes());
         out.extend_from_slice(&h.to_le_bytes());
@@ -183,6 +192,7 @@ impl MirvmPlayground {
     pub fn render_project_thumbnail(
         files_json: &str,
         bundle_theme: &str,
+        dark: bool,
     ) -> Result<Vec<u8>, JsError> {
         let files = crate::project::parse_files_json(files_json).map_err(|e| JsError::new(&e))?;
         let crate::CompiledProject {
@@ -198,7 +208,8 @@ impl MirvmPlayground {
             &empty_assets,
         )
         .map_err(|e| JsError::new(&e))?;
-        let (w, h, rgba) = render_preview_variant_rgba(&mirx, 0).map_err(|e| JsError::new(&e))?;
+        let (w, h, rgba) = render_preview_variant_rgba(&mirx, 0, crate::palette::studio(dark))
+            .map_err(|e| JsError::new(&e))?;
         let mut out = Vec::with_capacity(4 + rgba.len());
         out.extend_from_slice(&w.to_le_bytes());
         out.extend_from_slice(&h.to_le_bytes());

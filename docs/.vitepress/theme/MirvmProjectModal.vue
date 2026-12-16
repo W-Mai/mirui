@@ -19,7 +19,7 @@ function hashSource(theme, payload) {
     h ^= str.charCodeAt(i);
     h = Math.imul(h, 16777619);
   }
-  return `${theme}:${str.length}:${(h >>> 0).toString(36)}`;
+  return `${props.dark ? 'dark' : 'light'}:${theme}:${str.length}:${(h >>> 0).toString(36)}`;
 }
 
 function fileCountOf(item) {
@@ -297,7 +297,7 @@ watch(() => props.open, isOpen => {
   }
 });
 
-watch([filteredProjects, filteredPresets, modalView, () => props.ready], () => {
+watch([filteredProjects, filteredPresets, modalView, () => props.ready, () => props.dark], () => {
   if (props.open && props.ready) scheduleThumbnails();
 });
 

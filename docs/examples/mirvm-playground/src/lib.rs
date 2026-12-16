@@ -2322,6 +2322,7 @@ pub fn api_catalog_json() -> String {
 pub fn render_preview_variant_rgba(
     mirx_bytes: &[u8],
     variant_index: usize,
+    inherited: Theme,
 ) -> Result<(u16, u16, Vec<u8>), String> {
     let module = Module::from_mirx(mirx_bytes.to_vec()).map_err(|e| format!("{e:?}"))?;
     let view = module.view().ok_or_else(|| "empty module".to_owned())?;
@@ -2332,7 +2333,11 @@ pub fn render_preview_variant_rgba(
 
     let w = preview.width.clamp(64, 640);
     let h = preview.height.clamp(64, 480);
-    let dark = preview.theme.as_deref() != Some("light");
+    let theme = match preview.theme.as_deref() {
+        Some("light") => palette::studio(false),
+        Some("dark") => palette::studio(true),
+        _ => inherited,
+    };
 
     let mut builder = App::builder(FramebufSurface::headless(w, h))
         .with_config(AppConfig::default().with_offscreen_pool_budget(2 * 1024 * 1024));
@@ -2347,7 +2352,7 @@ pub fn render_preview_variant_rgba(
         builder = builder.with_fonts(fonts);
     }
     let mut app = builder.build();
-    app.with_theme(palette::studio(dark));
+    app.with_theme(theme);
     app.with_default_systems();
     app.add_resource(MonoClock::manual(0));
     app.add_plugin(SpriteStackPlugin);
@@ -3301,6 +3306,43 @@ pub fn preview() -> Entity {
 "#;
 
     #[test]
+    fn tiles_inherit_the_live_palette_unless_a_preview_chooses_its_own() {
+        let mut host = headless_host(80, 80, false).unwrap();
+        let source = r#"use mirui::prelude::*;
+#[preview(name = "Auto", size = (80, 80))]
+#[preview(name = "Night", size = (80, 80), theme = "dark")]
+#[preview(name = "Day", size = (80, 80), theme = "light")]
+pub fn preview() -> Entity {
+    ui! { View(frame: Dimension::FULL, bg_color: ColorToken::Surface) }
+}"#;
+        let report = host.compile_and_reload(source, BundleTheme::Minimal, 0.0);
+        assert!(report.ok, "{:?}", report.error);
+        assert_eq!(report.previews.len(), 3);
+        for dark in [false, true] {
+            host.set_dark(dark);
+            assert!(host.set_theme_token("Surface", 17, 18, 19, 255));
+            for (index, p) in report.previews.iter().enumerate() {
+                let (_, _, rgba) = render_preview_variant_rgba(
+                    host.last_mirx_bytes(),
+                    index,
+                    host.app.theme().clone(),
+                )
+                .unwrap();
+                let color = match p.name.as_str() {
+                    "Auto" => Color::rgb(17, 18, 19),
+                    name => palette::studio(name == "Night").resolve(ColorToken::Surface),
+                };
+                assert_eq!(
+                    &rgba[..4],
+                    &[color.r, color.g, color.b, color.a],
+                    "{}",
+                    p.name
+                );
+            }
+        }
+    }
+
+    #[test]
     fn chimes_reaches_the_installed_audio_resource() {
         use mirui::audio::{AudioCommand, AudioSink, AudioTone, Waveform};
         use mirui::input::event::input::{InputEvent, PointerKind};
@@ -4093,7 +4135,9 @@ pub fn preview() -> Entity {
         assert!(host.model_state_json().contains("\"7200\""));
 
         // Multi-variant matrix tile rendering produces valid RGBA8888 frames
-        let (w, h, rgba) = render_preview_variant_rgba(host.last_mirx_bytes(), 1).unwrap();
+        let (w, h, rgba) =
+            render_preview_variant_rgba(host.last_mirx_bytes(), 1, host.app.theme().clone())
+                .unwrap();
         assert_eq!((w, h), (240, 240));
         assert_eq!(rgba.len(), 240 * 240 * 4);
 

@@ -1490,12 +1490,14 @@ function renderSourceThumbnailDataUrl(payload, theme) {
     packed = wasmModule.MirvmPlayground.render_project_thumbnail(
       JSON.stringify(payload.files),
       theme || 'minimal',
+      effectiveDark.value,
     );
   } else {
     if (typeof wasmModule.MirvmPlayground.render_source_thumbnail !== 'function') return null;
     packed = wasmModule.MirvmPlayground.render_source_thumbnail(
       String(payload || ''),
       theme || 'minimal',
+      effectiveDark.value,
     );
   }
   return packedRgbaToDataUrl(packed);
@@ -2096,8 +2098,8 @@ function selectPreviewVariant(idx, opts = {}) {
   }
 }
 
-function togglePreviewTheme() {
-  previewDark.value = !previewDark.value;
+function setPreviewTheme(dark) {
+  previewDark.value = dark;
   const themeVal = previewDark.value ? 'dark' : 'light';
   savedPreviewTheme.value = themeVal;
   savedThemeId.value = null;
@@ -2108,6 +2110,7 @@ function togglePreviewTheme() {
     playground.set_dark(previewDark.value);
     if (isStudio.value) liveLink.value.setTheme(previewDark.value, 'studio');
     syncLivePalette();
+    if (matrixMode.value) renderMatrixTiles();
     if (rafId === undefined) draw();
   }
 }
@@ -2884,18 +2887,7 @@ watch(isDark, () => {
 watch(effectiveDark, dark => {
   cmEditor?.setDark(dark);
   if (!prefsHydrated.value) return;
-  previewDark.value = dark;
-  const themeVal = dark ? 'dark' : 'light';
-  savedPreviewTheme.value = themeVal;
-  savedThemeId.value = null;
-  if (!isCompact.value) {
-    saveStudioPrefs({ previewTheme: themeVal, themeId: null });
-  }
-  if (playground) {
-    playground.set_dark(dark);
-    syncLivePalette();
-    if (rafId === undefined) draw();
-  }
+  setPreviewTheme(dark);
 });
 
 function persistLayoutPrefs(debounced = false) {
@@ -4039,7 +4031,7 @@ onBeforeUnmount(() => {
                   >
                     <div class="mv-matrix-head">
                       <strong>{{ p.name }}</strong>
-                      <span>{{ p.width }}×{{ p.height }} · {{ p.theme || 'dark' }}</span>
+                      <span>{{ p.width }}×{{ p.height }} · {{ p.theme || livePalette.theme_id }}</span>
                     </div>
                     <canvas
                       :ref="el => { if (el) matrixCanvases[idx] = el; }"
@@ -4138,7 +4130,7 @@ onBeforeUnmount(() => {
                 type="button"
                 class="mv-dock-icon standalone"
                 :title="previewDark ? (zh ? '预览画布主题：深色（点击切浅色）' : 'Preview theme: Dark (click for Light)') : (zh ? '预览画布主题：浅色（点击切深色）' : 'Preview theme: Light (click for Dark)')"
-                @click="togglePreviewTheme"
+                @click="setPreviewTheme(!previewDark)"
               >
                 <svg v-if="previewDark" width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true">
                   <path d="M12.8 9.8A5.2 5.2 0 1 1 6.2 3.2a4.2 4.2 0 0 0 6.6 6.6z" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round" />
