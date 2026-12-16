@@ -2415,6 +2415,30 @@ mod tests {
     use mirui::ui::{Children, widgets::Text};
     use mirvm::Val;
 
+    // The old and candidate modules can coexist during reload. Resolve the
+    // live slot and field index exactly as the inspector does.
+    fn edit_field<B: Surface, F: RendererFactory<B>>(
+        host: &mut PlaygroundHost<B, F>,
+        model: &str,
+        field: &str,
+        value: &str,
+    ) {
+        let slot = host
+            .app
+            .world
+            .resource::<VmRuntime>()
+            .unwrap()
+            .inspect_module_models(host.active_module_id.unwrap())
+            .into_iter()
+            .find(|m| m.name == model)
+            .unwrap();
+        let index = slot.fields.iter().find(|f| f.name == field).unwrap().index;
+        assert!(
+            host.set_model_field(slot.slot.0, index, value),
+            "{model}.{field}"
+        );
+    }
+
     fn collect_texts(world: &mirui::ecs::World, root: Entity) -> Vec<String> {
         let i18n = world.resource::<I18n>();
         let mut out = Vec::new();
@@ -3952,7 +3976,7 @@ pub fn preview() -> Entity {
                 "hidden waveform was drawn"
             );
             let marker = drawing(&host, "dial").last().cloned().unwrap();
-            assert!(host.set_model_field(0, 3, "54"));
+            edit_field(&mut host, "Pace", "goal", "54");
             host.step_frame_ms(16);
             visible(&host, "54m");
             assert_ne!(drawing(&host, "dial").last(), Some(&marker));
@@ -4297,7 +4321,7 @@ pub fn preview() -> Entity {
         let values = collect_texts(&host.app.world, host.root);
         assert!(values.iter().any(|s| s == "7"), "{values:?}");
         assert!(host.select_preview(1));
-        assert!(host.set_model_field(0, 0, "19"));
+        edit_field(&mut host, "LogLab", "value", "19");
         let changed = EXPLICIT_PREVIEW.replace("a + b", "a * b");
         let report = host.compile_and_reload(&changed, BundleTheme::parse("minimal"), 0.0);
         assert!(report.ok, "{:?}", report.error);
@@ -4339,22 +4363,22 @@ pub fn preview() -> Entity {
         let report = host.compile_and_reload(&src, BundleTheme::Minimal, 0.0);
         assert!(report.ok, "{:?}", report.error);
         assert_eq!(collect_texts(&host.app.world, host.root), ["ready"]);
-        assert!(host.set_model_field(0, 0, "8"));
+        edit_field(&mut host, "LogLab", "value", "8");
         let fault = collect_texts(&host.app.world, host.root);
         assert!(
             fault.iter().any(|s| s.contains("fuel budget exhausted")),
             "{fault:?}"
         );
-        assert!(host.set_model_field(0, 0, "2"));
+        edit_field(&mut host, "LogLab", "value", "2");
         let fault = collect_texts(&host.app.world, host.root);
         assert!(
             fault.iter().any(|s| s.contains("DuplicateWidgetId")),
             "{fault:?}"
         );
         assert!(!fault.iter().any(|s| s == "row"));
-        assert!(host.set_model_field(0, 0, "1"));
+        edit_field(&mut host, "LogLab", "value", "1");
         assert_eq!(collect_texts(&host.app.world, host.root), ["row"]);
-        assert!(host.set_model_field(0, 0, "7"));
+        edit_field(&mut host, "LogLab", "value", "7");
         assert_eq!(collect_texts(&host.app.world, host.root), ["ready"]);
     }
 
@@ -4398,7 +4422,7 @@ pub fn preview() -> Entity {
         let state_before = host.model_state_json();
         assert!(state_before.contains("\"rpm\""), "state: {state_before}");
         assert!(state_before.contains("\"4800\""), "state: {state_before}");
-        assert!(host.set_model_field(0, 0, "7200"));
+        edit_field(&mut host, "Telemetry", "rpm", "7200");
         let state_after = host.model_state_json();
         assert!(state_after.contains("\"7200\""), "state: {state_after}");
         assert!(
