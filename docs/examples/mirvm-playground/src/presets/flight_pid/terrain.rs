@@ -292,9 +292,9 @@ pub fn overhead_camera(x: Fixed, z: Fixed) -> Camera {
 
 pub fn viewport_resolution() -> Resolution {
     Resolution::Integer {
-        limit: [NonZeroU16::new(200).unwrap(), NonZeroU16::new(128).unwrap()],
-        minimum: [64, 44],
-        scale: NonZeroU16::new(2).unwrap(),
+        limit: [NonZeroU16::new(240).unwrap(), NonZeroU16::new(128).unwrap()],
+        minimum: [1, 1],
+        scale: NonZeroU16::new(1).unwrap(),
     }
 }
 
@@ -319,7 +319,7 @@ pub fn chase_viewport(state: model!(FlightDeck)) -> Entity {
 #[preview(name = "Canyon Chase", size = (380, 220), theme = "dark")]
 pub fn chase_preview(state: model!(FlightDeck)) -> Entity {
     ui! {
-        Stack (frame: Dimension::FULL, padding: 8, bg_color: ColorToken::Surface) {
+        Stack (frame: Dimension::FULL, padding: 4, bg_color: ColorToken::Surface) {
             View (frame: 0) [
                 TerrainActor { mounted: false },
                 IgnoreHitTest,
@@ -336,7 +336,7 @@ pub fn chase_preview(state: model!(FlightDeck)) -> Entity {
 #[preview(name = "Overhead Map", size = (340, 240), theme = "dark")]
 pub fn overhead_preview(state: model!(FlightDeck)) -> Entity {
     ui! {
-        Stack (frame: Dimension::FULL, padding: 8, bg_color: ColorToken::Surface) {
+        Stack (frame: Dimension::FULL, padding: 4, bg_color: ColorToken::Surface) {
             View (frame: 0) [
                 TerrainActor { mounted: false },
                 IgnoreHitTest,

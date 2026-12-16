@@ -3923,27 +3923,18 @@ pub fn preview() -> Entity {
             .unwrap();
         assert!(host.select_preview(scope_idx));
         assert_eq!(host.app.theme().id().as_str(), "light");
-        assert!(
-            host.app.world.find_by_id("pid_scope").is_some(),
-            "Roll Scope preview must mount #pid_scope cleanly"
-        );
-        host.app
-            .world
-            .resource_mut::<MonoClock>()
-            .unwrap()
-            .advance_ms(32);
-        host.app.step();
-        let scope_ops: usize = host
-            .app
-            .world
-            .query::<Canvas>()
-            .iter()
-            .map(|(_, c)| c.ops.len())
-            .sum();
-        assert!(
-            scope_ops >= 15,
-            "scope preview should paint PID curve ops, got {scope_ops}"
-        );
+        let scope = host.app.world.find_by_id("pid_scope").unwrap();
+        for (width, height) in [(320, 200), (64, 64), (228, 72), (128, 128), (640, 420)] {
+            host.app.resize(width, height);
+            for _ in 0..3 {
+                host.step_frame_ms(16);
+            }
+            let ops = host.app.world.get::<Canvas>(scope).unwrap().ops.len();
+            assert!(
+                ops >= 15,
+                "missing PID curve at {width}x{height}, got {ops} drawing commands"
+            );
+        }
 
         // Switch back to `lib.rs` full console (`GCS · Wide`) -> restores full dual-pane HUD cleanly
         let gcs_idx = report
@@ -3955,6 +3946,28 @@ pub fn preview() -> Entity {
         assert!(host.app.world.find_by_id("flight_deck").is_some());
         assert!(host.app.world.find_by_id("flight_viewport").is_some());
         assert!(host.app.world.find_by_id("pid_scope").is_some());
+
+        for (w, h) in [(128, 128), (320, 260), (480, 160), (540, 320)] {
+            host.app.resize(w, h);
+            for _ in 0..3 {
+                host.step_frame_ms(16);
+            }
+            let world = &host.app.world;
+            for id in ["flight_viewport", "kp_slider", "kd_slider"] {
+                let entity = world.find_by_id(id).unwrap();
+                assert!(!mirui::ui::branch::is_hidden_in_tree(world, entity));
+                let rect = world.get::<mirui::ui::ComputedRect>(entity).unwrap().0;
+                assert!(
+                    rect.w > 0
+                        && rect.h > 0
+                        && rect.x >= 0
+                        && rect.y >= 0
+                        && rect.x + rect.w <= i32::from(w)
+                        && rect.y + rect.h <= i32::from(h),
+                    "{id} at {w}x{h}: {rect:?}"
+                );
+            }
+        }
 
         // Inspect built-in `assets/jet.mirx` dynamically via mirx::Reader (no hardcoded prose!)
         let inspected = host.inspect_project_asset_json("assets/jet.mirx");

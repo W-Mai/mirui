@@ -40,16 +40,19 @@ pub fn paint_pid_scope(
     for (canvas, rect) in rows {
         let w = rect.0.w;
         let h = rect.0.h;
-        let pad_x: Fixed = 8.into();
-        let pad_top: Fixed = 8.into();
-        let bar_h: Fixed = 16.into();
-        let pad_bot = bar_h + pad_top;
-        let plot_w = (w - pad_x * 2).max(36.into());
-        let plot_h = (h - pad_top - pad_bot).max(36.into());
-        let base_y = h - pad_bot;
+        canvas.clear();
+        if w < 12 || h < 20 {
+            continue;
+        }
+
+        let pad_x = (w / 6).min(8.into());
+        let pad_top = (h / 6).min(8.into());
+        let bar_h = (h / 3).min(16.into());
+        let plot_w = w - pad_x * 2;
+        let base_y = h - bar_h - pad_top;
+        let plot_h = base_y - pad_top;
         let target_y = base_y - plot_h * Fixed::from(0.656); // 30 deg setpoint
 
-        canvas.clear();
         canvas.fill_rounded_rect(0, 0, w, h, 6, surface);
 
         // Avionics oscilloscope graticule (horizontal levels + vertical time ticks)
@@ -106,7 +109,7 @@ pub fn paint_pid_scope(
         }
 
         // Live Bank Angle Tracker (-60 deg .. 0 .. +60 deg): green = CMD, dot = ACTUAL roll
-        let bar_y = h - Fixed::from(10);
+        let bar_y = h - bar_h / 2 - Fixed::from(2);
         let center_x = pad_x + plot_w / 2;
         let half_w = plot_w / 2;
         let tick_half: Fixed = 4.into();
@@ -137,12 +140,14 @@ pub fn scope_card(state: model!(FlightDeck)) -> Entity {
     ui! {
         Column (
             style: SCOPE_WELL,
+            container: true,
             height: Dimension::FULL,
             grow: 1,
             padding: 6,
             gap: 4
         ) {
             Row (
+                visible: @(width, height) { width >= 158 && height >= 88 },
                 width: Dimension::FULL,
                 justify: JustifyContent::SpaceBetween,
                 align: AlignItems::Center
@@ -167,7 +172,7 @@ pub fn scope_card(state: model!(FlightDeck)) -> Entity {
 #[preview(name = "Roll Scope · Light", size = (320, 200), theme = "light")]
 pub fn scope_preview(state: model!(FlightDeck)) -> Entity {
     ui! {
-        Column (frame: Dimension::FULL, padding: 10, bg_color: ColorToken::Surface) {
+        Column (frame: Dimension::FULL, padding: 4, bg_color: ColorToken::Surface) {
             scope_card (state)
         }
     }
