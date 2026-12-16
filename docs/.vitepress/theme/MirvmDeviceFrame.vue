@@ -1,0 +1,357 @@
+<script setup>
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
+import { DEVICE_FRAMES, fitDevice } from './device-frames.js';
+import { mountPreviewFrame } from './preview-frame.js';
+
+const props = defineProps({ device: { type: String, required: true }, zh: Boolean });
+const emit = defineEmits(['resize']);
+const space = ref(null);
+const screen = ref(null);
+const bounds = ref({ width: 0, height: 0 });
+let detach;
+let observer;
+
+const geometry = computed(() => {
+  const frame = DEVICE_FRAMES[props.device];
+  const [top, , bottom] = frame.inset;
+  return {
+    '--mv-fit-divisor': 1 / fitDevice(frame, bounds.value.width, bounds.value.height),
+    '--mv-center-shift': (top - bottom) / 2 + 'px',
+    '--surround': frame.inset.map(n => -n + 'px').join(' '),
+    '--curve': frame.radius + 'px',
+    '--corner': frame.screen + 'px',
+    '--ring': frame.ring + 'px',
+  };
+});
+
+onMounted(() => {
+  observer = new ResizeObserver(([entry]) => { bounds.value = entry.contentRect; });
+  observer.observe(space.value);
+  detach = mountPreviewFrame(screen.value, props.zh, {
+    minWidth: 64, minHeight: 64,
+    onResize: custom => emit('resize', custom),
+  });
+});
+
+watch(() => props.zh, zh => detach?.setLocale(zh));
+onBeforeUnmount(() => {
+  observer?.disconnect();
+  detach?.();
+});
+</script>
+
+<template>
+  <div class="mv-device-wrap" :data-device="device">
+    <div ref="space" class="device-space">
+      <div ref="screen" class="preview-frame mv-canvas-shell" :style="geometry">
+        <!-- One chassis changes shape around the live screen. Only the fittings fade. -->
+        <div class="chassis" aria-hidden="true">
+          <div class="parts board">
+            <i v-for="n in 4" :key="n" class="via"></i>
+            <i class="contacts left"></i><i class="contacts right"></i>
+            <span class="chip">ESP32-C3</span><i class="led"></i>
+            <i class="switch left"></i><i class="switch right"></i><i class="usb"></i>
+          </div>
+          <div class="parts watch">
+            <i class="band upper"></i><i class="band lower"></i>
+            <i class="crown"></i><i class="pusher"></i><i class="ticks"></i>
+          </div>
+          <div class="parts handheld">
+            <i class="shoulder left"></i><i class="shoulder right"></i>
+            <i class="pad"></i>
+            <div class="keys"><i>X</i><i>Y</i><i>A</i><i>B</i></div>
+            <i class="stick left"></i><i class="stick right"></i>
+            <i class="grille left"></i><i class="grille right"></i>
+          </div>
+          <div class="parts bar">
+            <i class="rocker"></i><i class="power"></i>
+            <i class="grille left"></i><i class="grille right"></i>
+            <i class="status"></i>
+          </div>
+        </div>
+        <div class="mv-canvas-clip"><slot /></div>
+      </div>
+    </div>
+  </div>
+</template>
+
+<style>
+/* Width, height and the divisor interpolate together. The ratio of two linear
+   interpolations remains between the two fitted extents, even in a narrow pane. */
+@property --mv-fit-divisor {
+  syntax: "<number>";
+  inherits: false;
+  initial-value: 1;
+}
+@property --mv-center-shift {
+  syntax: "<length>";
+  inherits: false;
+  initial-value: 0px;
+}
+</style>
+
+<style scoped>
+.mv-device-wrap {
+  --morph: 540ms cubic-bezier(.42, 0, .18, 1);
+  --metal-edge: inset 0 1px 0 #ffffff45, inset 0 -1px 0 #0009, 0 1px 2px #0009;
+  display: flex;
+  flex: 1 1 0;
+  min-height: 0;
+  padding: 20px 20px 62px;
+  overflow: hidden;
+  transition: opacity 220ms ease, transform 240ms ease;
+}
+.mv-device-wrap.mv-stage-hidden { opacity: 0; transform: scale(.96); pointer-events: none; }
+.device-space {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+[data-device="free"] { overflow: auto; }
+[data-device="free"] .device-space { align-items: safe center; }
+.mv-canvas-shell {
+  flex: none;
+  margin: 0;
+  width: var(--preview-width, 100%);
+  transform: scale(calc(1 / var(--mv-fit-divisor))) translateY(var(--mv-center-shift));
+  isolation: isolate;
+  transition: width var(--morph), height var(--morph),
+    --mv-fit-divisor var(--morph), --mv-center-shift var(--morph);
+}
+[data-device="free"] .mv-canvas-shell { width: min(100%, var(--preview-width, 100%)); }
+.chassis {
+  position: absolute;
+  z-index: 0;
+  inset: var(--surround);
+  pointer-events: none;
+  border-radius: var(--curve);
+  background: #292d36;
+  box-shadow: inset 0 1px 1px #fff5, inset 0 -2px 2px #050609b0,
+    0 0 0 1px #080a0e, 0 5px 0 -1px #111317, 0 18px 32px -10px #0007;
+  transition: inset var(--morph), border-radius var(--morph),
+    background-color var(--morph), box-shadow var(--morph);
+}
+.chassis::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  background: linear-gradient(150deg, #ffffff12, transparent 46%, #0002);
+}
+[data-device="free"] .chassis { background: transparent; box-shadow: none; }
+.mv-canvas-clip {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  border-radius: var(--corner);
+  background: #06080b;
+  box-shadow: 0 0 0 var(--ring) #06080b, 0 0 0 calc(var(--ring) + 1px) #ffffff20;
+  transition: border-radius var(--morph), box-shadow var(--morph);
+}
+[data-device="free"] .mv-canvas-clip {
+  background: var(--site-panel);
+  box-shadow: 0 0 0 1px var(--site-rule-strong), 0 9px 24px -12px #0004;
+}
+/* Let inspection labels extend outside flat screens. Clip the entire watch face once. */
+[data-device="watch"] .mv-canvas-clip { overflow: hidden; }
+[data-device="watch"] .mv-canvas-clip :slotted(canvas) { border-radius: 0; }
+.mv-canvas-clip :slotted(canvas) {
+  display: block;
+  width: 100%;
+  height: 100%;
+  border-radius: inherit;
+  background: transparent;
+  box-shadow: none;
+}
+.parts {
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  opacity: 0;
+  transition: opacity 135ms ease-out;
+}
+.parts > *, .keys i { position: absolute; display: block; font-style: normal; box-sizing: border-box; }
+[data-device="esp32"] .board, [data-device="watch"] .watch,
+[data-device="handheld"] .handheld, [data-device="bar"] .bar {
+  opacity: 1;
+  transition: opacity 235ms ease-out 245ms;
+}
+.mv-canvas-shell :deep(.device-grip) {
+  transition: top var(--morph), left var(--morph), opacity 160ms, transform 180ms;
+}
+.mv-device-wrap:not([data-device="free"]) .mv-canvas-shell:not(:hover):not(:focus-within) :deep(.device-grip) {
+  opacity: 0;
+}
+[data-device="watch"] .mv-canvas-shell { --gx: 85.355%; --gy: 85.355%; }
+.mv-canvas-shell :deep(.frame-dimensions) { white-space: nowrap; }
+
+/* LCD module and development board */
+[data-device="esp32"] .chassis { background-color: #101820; }
+.board { color: #c8a265; }
+.via {
+  width: 8px; height: 8px; border-radius: 50%;
+  background: #080a0c; box-shadow: inset 0 0 0 1.5px currentColor, 0 0 0 1px #0007;
+}
+.via:nth-child(-n+2) { top: 4px; }
+.via:nth-child(n+3) { bottom: 4px; }
+.via:nth-child(odd) { left: 4px; }
+.via:nth-child(even) { right: 4px; }
+.contacts {
+  top: 18px; bottom: 20px; width: 5px;
+  background: radial-gradient(circle, #0c0d0e 1px, currentColor 1.3px 2px, transparent 2.4px) 0 0 / 5px 10px no-repeat round;
+}
+.contacts.left { left: 3px; }
+.contacts.right { right: 3px; }
+.chip {
+  bottom: 13px; left: 15px;
+  padding: 12px 12px 10px 7px;
+  border-radius: 3px;
+  background: linear-gradient(140deg, #dae0e5, #9ca6af 60%, #bfc7cc);
+  box-shadow: var(--metal-edge);
+  color: #37424b;
+  font: 600 8px/1 var(--font-mono, monospace);
+  letter-spacing: .35px;
+}
+.led {
+  right: 66px; bottom: 34px; height: 3px; width: 5px;
+  background: #9cffcc; box-shadow: 0 0 5px #20f99b;
+}
+.switch {
+  bottom: 19px; height: 17px; width: 17px; border-radius: 3px;
+  box-shadow: var(--metal-edge);
+  background: radial-gradient(circle, #14171d 4px, #080b10 5px, #666d78 5.5px, #444c58 6px);
+}
+.switch.left { right: 42px; }
+.switch.right { right: 17px; }
+.usb {
+  bottom: -5px; left: 50%; width: 33px; height: 12px;
+  transform: translateX(-50%);
+  border-radius: 4px;
+  background: var(--metal);
+  box-shadow: var(--metal-edge);
+}
+.usb::after { content: ""; position: absolute; inset: 6px 4px 1px; border-radius: 4px; background: #111319; }
+
+/* Watch band, machined rim, knurled crown */
+.band {
+  left: 24%; width: 52%; height: 93px;
+  background: repeating-linear-gradient(90deg, #0003 0 1px, transparent 1px 3px),
+    linear-gradient(90deg, #fff1, transparent 15% 85%, #fff1),
+    color-mix(in srgb, var(--strap), var(--case-1) 52%);
+  box-shadow: inset 4px 0 5px #0003, inset -4px 0 5px #0003;
+  clip-path: polygon(8% 0, 92% 0, 100% 100%, 0 100%);
+  mask-image: linear-gradient(transparent, #000 57%);
+}
+.band.upper { top: -62px; }
+.band.lower { bottom: -62px; transform: rotate(180deg); }
+.crown, .pusher {
+  background: repeating-linear-gradient(0deg, #0004 0 1px, transparent 1px 3px), var(--metal);
+  box-shadow: var(--metal-edge);
+  border-radius: 4px;
+}
+.crown { right: -8px; top: calc(50% - 24px); width: 15px; height: 48px; }
+.pusher { right: 2px; top: calc(50% + 40px); width: 12px; height: 28px; transform: rotate(21deg); }
+[data-device="watch"] .chassis {
+  background-color: var(--case-2);
+  box-shadow: inset 0 2px 2px var(--case-hi), inset 0 -3px 3px #0006,
+    0 0 0 1px var(--case-3), 0 20px 36px -14px #0009;
+}
+.watch::before {
+  content: "";
+  position: absolute; inset: 1px; border-radius: inherit; z-index: 1;
+  background: linear-gradient(135deg, var(--case-1), var(--case-2) 55%, var(--case-3));
+  box-shadow: inset 0 0 0 1px var(--case-hi), inset 0 -2px 3px #0006;
+}
+.ticks {
+  z-index: 2;
+  inset: 7px;
+  border-radius: inherit;
+  background: repeating-conic-gradient(color-mix(in srgb, var(--site-ink) 65%, transparent) 0deg 1deg, transparent 1deg 30deg),
+    repeating-conic-gradient(color-mix(in srgb, var(--site-ink) 28%, transparent) 0deg .5deg, transparent .5deg 6deg);
+  mask-image: radial-gradient(closest-side, transparent calc(100% - 5px), black calc(100% - 4px));
+}
+
+/* Handheld controls are trim, never hit targets. */
+[data-device="handheld"] .chassis { background-color: #414958; }
+.shoulder, .rocker, .power {
+  background: linear-gradient(#404753, #14171f);
+  box-shadow: var(--metal-edge);
+  border-radius: 5px 5px 0 0;
+}
+.shoulder { top: -5px; width: 46px; height: 6px; }
+.shoulder.left { left: 34px; }
+.shoulder.right { right: 34px; }
+.pad, .keys { top: 49px; width: 54px; height: 54px; }
+.pad { left: 10px; filter: drop-shadow(0 2px 2px #090b10); }
+.pad::before, .pad::after { content: ""; position: absolute; }
+.pad::before {
+  inset: 2px;
+  clip-path: polygon(32% 0, 68% 0, 68% 32%, 100% 32%, 100% 68%, 68% 68%, 68% 100%, 32% 100%, 32% 68%, 0 68%, 0 32%, 32% 32%);
+  background: radial-gradient(circle, #101216 0 4px, transparent 6px), linear-gradient(140deg, #363c46, #101216);
+}
+.pad::after {
+  inset: 6px;
+  background: linear-gradient(#858b96 0 0) center top / 2px 6px,
+    linear-gradient(#858b96 0 0) center bottom / 2px 6px,
+    linear-gradient(#858b96 0 0) left center / 6px 2px,
+    linear-gradient(#858b96 0 0) right center / 6px 2px;
+  background-repeat: no-repeat;
+}
+.keys { right: 10px; }
+.keys i {
+  height: 19px; width: 19px;
+  border-radius: 50%;
+  font: 650 9px/19px system-ui, sans-serif;
+  text-align: center;
+  background: linear-gradient(145deg, #373d48, #13161b);
+  box-shadow: var(--metal-edge), 0 0 0 1.5px #16191d;
+}
+.keys i:nth-child(1) { left: 17.5px; top: 0; color: #9fc2ff; }
+.keys i:nth-child(2) { left: 0; top: 17.5px; color: #86e0be; }
+.keys i:nth-child(3) { right: 0; top: 17.5px; color: #ff9491; }
+.keys i:nth-child(4) { left: 17.5px; bottom: 0; color: #f6d588; }
+.stick {
+  width: 40px; height: 40px; bottom: 95px; border-radius: 50%;
+  background: radial-gradient(circle at 45% 40%, #292d34, #13171d 52%, #373c45 63%, #15191f 68%);
+  box-shadow: var(--metal-edge), 0 4px 7px #0006, 0 0 0 4px #181c22, 0 0 0 5px #ffffff24;
+}
+.stick.left { left: 17px; }
+.stick.right { right: 17px; }
+.handheld .grille {
+  bottom: 30px; width: 27px; height: 12px;
+  background: repeating-linear-gradient(90deg, #191b24 0 3px, transparent 3px 6px);
+  border-radius: 4px;
+}
+.handheld .grille.left { left: 24px; transform: skewY(15deg); }
+.handheld .grille.right { right: 24px; transform: skewY(-15deg); }
+
+/* Wide instrument display */
+[data-device="bar"] .chassis {
+  background-color: #191c21;
+  box-shadow: inset 0 0 0 2px #888f9b, inset 0 0 0 4px #3a4048,
+    0 0 0 1px #090b0e, 0 5px 0 -1px #101215, 0 18px 32px -10px #0007;
+}
+.rocker, .power { top: -4px; height: 5px; }
+.rocker { right: 83px; width: 49px; }
+.power { right: 40px; width: 25px; }
+.bar .grille {
+  top: 28%; height: 44%; width: 10px;
+  background: radial-gradient(circle, #08090b 1.2px, transparent 1.6px) 0 0 / 5px 5px;
+  mask-image: linear-gradient(transparent, #000 16% 84%, transparent);
+}
+.bar .grille.left { left: 10px; }
+.bar .grille.right { right: 10px; }
+.status {
+  bottom: 7px; right: 40px; width: 13px; height: 2px;
+  border-radius: 2px; background: #b9d4ff; box-shadow: 0 0 4px #6195f5;
+}
+
+.mv-studio.resizing .mv-canvas-shell,
+.mv-studio.resizing .mv-canvas-clip,
+.mv-studio.resizing .chassis { transition: none; }
+@media (prefers-reduced-motion: reduce) {
+  .mv-device-wrap, .mv-canvas-shell, .chassis, .mv-canvas-clip, .parts,
+  .mv-canvas-shell :deep(.device-grip) { transition: none !important; }
+}
+</style>

@@ -1,7 +1,10 @@
 <script setup>
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { useData, withBase } from 'vitepress';
-import { mountPreviewFrame } from './preview-frame.js';
+import { canvasPoint } from './preview-frame.js';
+import { DEVICE_FRAMES } from './device-frames.js';
+import MirvmDeviceFrame from './MirvmDeviceFrame.vue';
+import MirvmDevicePicker from './MirvmDevicePicker.vue';
 import TELEMETRY_HUD from '../../examples/mirvm-playground/src/presets/telemetry_hud.rs?raw';
 import TRACK_HUD from '../../examples/mirvm-playground/src/presets/track_hud.rs?raw';
 import MOTION_LAB from '../../examples/mirvm-playground/src/presets/motion_lab.rs?raw';
@@ -459,13 +462,6 @@ pub fn probe_preview(state: model!(Probe)) -> Entity {
   },
 ];
 
-const DEVICE_FRAMES = [
-  { id: 'free', en: 'Free', zh: '自由', w: null, h: null, round: false },
-  { id: 'watch', en: 'Watch', zh: '表盘', w: 240, h: 240, round: true },
-  { id: 'handheld', en: '320×240', zh: '掌机', w: 320, h: 240, round: false },
-  { id: 'bar', en: '480×160', zh: '条屏', w: 480, h: 160, round: false },
-];
-
 let vmModuleRequest;
 function loadMirvmModule() {
   if (!vmModuleRequest) {
@@ -485,7 +481,6 @@ function loadMirvmModule() {
 
 const workspace = ref(null);
 const panes = ref(null);
-const previewFrame = ref(null);
 const canvas = ref(null);
 const cmHost = ref(null);
 const formatButton = ref(null);
@@ -663,7 +658,6 @@ let thumbCanvas;
 let cmEditor;
 let rafId;
 let generation = 0;
-let detachFrame;
 let dividerPointer;
 let drawerPointer;
 let drawerStartY = 0;
@@ -969,10 +963,6 @@ const assetsRsLines = computed(() => {
 });
 const highlightedAssetsRs = computed(() => highlightMirvmCode(assetsRsLines.value.join('\n')));
 
-// Only apply a circular watch bezel when the user explicitly selects the circular Watch frame.
-// Never guess circularity from preview name or `240×240` dimensions!
-const isRoundViewport = computed(() => deviceFrame.value === 'watch');
-
 const footerTip = computed(() => {
   if (faultMode.value) {
     return zh.value
@@ -1001,12 +991,15 @@ function applyStageViewportSize(w, h) {
 }
 
 function syncStageCanvasSize() {
-  const el = previewFrame.value || canvas.value;
-  if (!el) return;
-  const rect = el.getBoundingClientRect();
-  if (rect.width > 40 && rect.height > 40) {
-    stageCanvasSize.value = { w: Math.round(rect.width), h: Math.round(rect.height) };
+  const el = canvas.value;
+  if (el?.clientWidth && el.clientHeight) {
+    stageCanvasSize.value = { w: el.clientWidth, h: el.clientHeight };
   }
+}
+
+function onPreviewResize(custom) {
+  userResized.value = custom;
+  deviceFrame.value = 'free';
 }
 
 function openPresetPicker() {
@@ -2181,8 +2174,8 @@ function resetPresetSource() {
 function setDeviceFrame(id) {
   deviceFrame.value = id;
   userResized.value = false;
-  const f = DEVICE_FRAMES.find(d => d.id === id);
-  applyStageViewportSize(f?.w ?? null, f?.h ?? null);
+  const f = DEVICE_FRAMES[id];
+  applyStageViewportSize(f.w, f.h);
   if (id === 'watch' && activePreset.value === 'orbit') {
     challengeDone.value.add('orbit');
   }
@@ -2218,9 +2211,9 @@ function toggleInspect3D() {
 
 function onXrayMove(event) {
   if (!xrayEnabled.value || !canvas.value || !xrayNodes.value.length) return;
-  const rect = canvas.value.getBoundingClientRect();
-  const x = event.clientX - rect.left;
-  const y = event.clientY - rect.top;
+  const point = canvasPoint(canvas.value, event.clientX, event.clientY);
+  if (!point) return;
+  const { x, y } = point;
   let best = null;
   let bestArea = Infinity;
   for (const node of xrayNodes.value) {
@@ -2923,7 +2916,6 @@ watch([split, inspectorWidth, drawerHeight, fileTreeWidth], () => {
 
 watch(zh, isZh => {
   localeZh.value = isZh;
-  detachFrame?.setLocale?.(isZh);
   if (playground) {
     playground.set_locale(isZh);
     if (isStudio.value) liveLink.value.setLocale(isZh ? 'zh-CN' : 'en-US');
@@ -3106,16 +3098,6 @@ onMounted(() => {
     });
   }
 
-  if (previewFrame.value) {
-    detachFrame = mountPreviewFrame(previewFrame.value, zh.value, {
-      minWidth: 64,
-      minHeight: 64,
-      onResize(custom) {
-        userResized.value = custom;
-        deviceFrame.value = 'free';
-      },
-    });
-  }
   document.addEventListener('visibilitychange', onVisibilityChange);
   window.addEventListener('keydown', onGlobalKeydown);
   window.addEventListener('pointerdown', onGlobalPointerDown);
@@ -3168,7 +3150,6 @@ onBeforeUnmount(() => {
   window.removeEventListener('pointerdown', onGlobalPointerDown);
   window.removeEventListener('resize', onWindowResize);
   cmEditor?.destroy();
-  detachFrame?.();
   release();
 });
 </script>
@@ -4067,127 +4048,69 @@ onBeforeUnmount(() => {
               />
             </Transition>
 
-            <!-- Interactive Resizable 2D Canvas (kept mounted so WASM WebCanvas surface stays alive!) -->
-            <div
-              class="mv-device-wrap"
+            <MirvmDeviceFrame
+              :device="deviceFrame"
+              :zh="zh"
               :class="{ 'mv-stage-hidden': matrixMode || inspect3d }"
+              @resize="onPreviewResize"
             >
+              <canvas
+                ref="canvas"
+                tabindex="0"
+                :aria-label="zh ? 'mirvm 实时渲染画布' : 'mirvm live render canvas'"
+                @pointerdown="onCanvasLivePointerDown"
+                @pointermove="onCanvasLivePointerMove"
+                @pointerup="onCanvasLivePointerUp"
+                @pointercancel="onCanvasLivePointerUp"
+                @keydown="onCanvasKeydown"
+              ></canvas>
               <div
-                ref="previewFrame"
-                class="preview-frame mv-canvas-shell"
+                v-if="xrayEnabled && status === 'ready'"
+                class="mv-xray-layer"
+                @mousemove="onXrayMove"
+                @mouseleave="xrayHovered = null"
+                @click="onXrayClick"
               >
-                <div class="mv-canvas-clip" :class="{ round: isRoundViewport }">
-                  <canvas
-                    ref="canvas"
-                    tabindex="0"
-                    :aria-label="zh ? 'mirvm 实时渲染画布' : 'mirvm live render canvas'"
-                    @pointerdown="onCanvasLivePointerDown"
-                    @pointermove="onCanvasLivePointerMove"
-                    @pointerup="onCanvasLivePointerUp"
-                    @pointercancel="onCanvasLivePointerUp"
-                    @keydown="onCanvasKeydown"
-                  ></canvas>
-                  <div
-                    v-if="xrayEnabled && status === 'ready'"
-                    class="mv-xray-layer"
-                    @mousemove="onXrayMove"
-                    @mouseleave="xrayHovered = null"
-                    @click="onXrayClick"
-                  >
-                    <div
-                      v-for="node in xrayNodes.filter(n => n.depth >= 2 && n.w > 0 && n.h > 0)"
-                      :key="'wf-' + node.entity"
-                      class="mv-xray-wire"
-                      :style="{
-                        left: node.x + 'px',
-                        top: node.y + 'px',
-                        width: node.w + 'px',
-                        height: node.h + 'px',
-                      }"
-                    ></div>
-                    <div
-                      v-if="xraySelectedNode && (!xrayHovered || xrayHovered.entity !== xraySelectedNode.entity)"
-                      class="mv-xray-box mv-xray-selected"
-                      :style="{
-                        left: xraySelectedNode.x + 'px',
-                        top: xraySelectedNode.y + 'px',
-                        width: xraySelectedNode.w + 'px',
-                        height: xraySelectedNode.h + 'px',
-                      }"
-                    ></div>
-                    <div
-                      v-if="xrayHovered"
-                      class="mv-xray-box"
-                      :style="{
-                        left: xrayHovered.x + 'px',
-                        top: xrayHovered.y + 'px',
-                        width: xrayHovered.w + 'px',
-                        height: xrayHovered.h + 'px',
-                      }"
-                    >
-                      <span class="mv-xray-tag">
-                        {{ xrayHovered.kind }}{{ xrayHovered.id ? ` #${xrayHovered.id}` : '' }} · {{ Math.round(xrayHovered.w) }}×{{ Math.round(xrayHovered.h) }}<template v-if="visibleCompCount(xrayHovered)"> · {{ visibleCompCount(xrayHovered) }}c</template>
-                      </span>
-                    </div>
-                  </div>
+                <div
+                  v-for="node in xrayNodes.filter(n => n.depth >= 2 && n.w > 0 && n.h > 0)"
+                  :key="'wf-' + node.entity"
+                  class="mv-xray-wire"
+                  :style="{
+                    left: node.x + 'px',
+                    top: node.y + 'px',
+                    width: node.w + 'px',
+                    height: node.h + 'px',
+                  }"
+                ></div>
+                <div
+                  v-if="xraySelectedNode && (!xrayHovered || xrayHovered.entity !== xraySelectedNode.entity)"
+                  class="mv-xray-box mv-xray-selected"
+                  :style="{
+                    left: xraySelectedNode.x + 'px',
+                    top: xraySelectedNode.y + 'px',
+                    width: xraySelectedNode.w + 'px',
+                    height: xraySelectedNode.h + 'px',
+                  }"
+                ></div>
+                <div
+                  v-if="xrayHovered"
+                  class="mv-xray-box"
+                  :style="{
+                    left: xrayHovered.x + 'px',
+                    top: xrayHovered.y + 'px',
+                    width: xrayHovered.w + 'px',
+                    height: xrayHovered.h + 'px',
+                  }"
+                >
+                  <span class="mv-xray-tag">
+                    {{ xrayHovered.kind }}{{ xrayHovered.id ? ` #${xrayHovered.id}` : '' }} · {{ Math.round(xrayHovered.w) }}×{{ Math.round(xrayHovered.h) }}<template v-if="visibleCompCount(xrayHovered)"> · {{ visibleCompCount(xrayHovered) }}c</template>
+                  </span>
                 </div>
               </div>
-            </div>
+            </MirvmDeviceFrame>
 
-            <!-- Icon-First Floating Frosted Stage Dock (hidden in compact homepage demo for clean focus) -->
             <div v-if="!matrixMode && !isCompact" class="mv-stage-dock">
-              <!-- Viewport Device Frame Icons -->
-              <div class="mv-seg-group" role="group" :aria-label="zh ? '视口尺寸' : 'Viewport presets'">
-                <button
-                  type="button"
-                  class="mv-dock-icon"
-                  :class="{ active: deviceFrame === 'free' }"
-                  :title="zh ? '自由尺寸（拖动右下角手柄缩放）' : 'Free size (drag bottom-right handle)'"
-                  @click="setDeviceFrame('free')"
-                >
-                  <svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true">
-                    <rect x="2.5" y="2.5" width="11" height="11" rx="2" stroke="currentColor" stroke-width="1.35" stroke-dasharray="2.5 2" />
-                    <path d="M9.5 11.5h2v-2" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" />
-                  </svg>
-                </button>
-                <button
-                  type="button"
-                  class="mv-dock-icon"
-                  :class="{ active: deviceFrame === 'watch' }"
-                  :title="zh ? '圆形表盘外壳 (240×240)' : 'Round watch bezel (240×240)'"
-                  @click="setDeviceFrame('watch')"
-                >
-                  <svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true">
-                    <circle cx="8" cy="8" r="5" stroke="currentColor" stroke-width="1.4" />
-                    <path d="M6.2 2.2h3.6M6.2 13.8h3.6" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" />
-                  </svg>
-                </button>
-                <button
-                  type="button"
-                  class="mv-dock-icon"
-                  :class="{ active: deviceFrame === 'handheld' }"
-                  :title="zh ? '掌机屏幕 (320×240)' : 'Handheld screen (320×240)'"
-                  @click="setDeviceFrame('handheld')"
-                >
-                  <svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true">
-                    <rect x="2" y="3.5" width="12" height="9" rx="2" stroke="currentColor" stroke-width="1.4" />
-                    <circle cx="4.8" cy="8" r="0.9" fill="currentColor" />
-                    <circle cx="11.2" cy="8" r="0.9" fill="currentColor" />
-                  </svg>
-                </button>
-                <button
-                  type="button"
-                  class="mv-dock-icon"
-                  :class="{ active: deviceFrame === 'bar' }"
-                  :title="zh ? '车载 / 条形屏 (480×160)' : 'Wide bar display (480×160)'"
-                  @click="setDeviceFrame('bar')"
-                >
-                  <svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true">
-                    <rect x="1.5" y="5" width="13" height="6" rx="1.8" stroke="currentColor" stroke-width="1.4" />
-                  </svg>
-                </button>
-              </div>
-
+              <MirvmDevicePicker :device="deviceFrame" :zh="zh" @select="setDeviceFrame" />
               <span class="mv-dock-sep" aria-hidden="true"></span>
 
               <!-- Preview Canvas Theme Toggle (Dark / Light independently of docs site!) -->
@@ -5625,22 +5548,6 @@ html.mv-lock-scroll {
 
 /* Stage Body + Smooth Mode Swap + Icon-First Floating Dock */
 .mv-stage-body { position: relative; flex: 1 1 0; min-height: 0; display: flex; flex-direction: column; overflow: hidden; }
-.mv-device-wrap {
-  flex: 1 1 0;
-  min-height: 0;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  padding: 20px 20px 62px;
-  overflow: auto;
-  transition: opacity 220ms ease, transform 240ms cubic-bezier(0.22, 1, 0.36, 1);
-}
-.mv-device-wrap.mv-stage-hidden {
-  opacity: 0;
-  transform: scale(0.96);
-  pointer-events: none;
-}
-
 .mv-stage-swap-enter-active, .mv-stage-swap-leave-active {
   transition: opacity 220ms ease, transform 260ms cubic-bezier(0.22, 1, 0.36, 1);
 }
@@ -5655,33 +5562,10 @@ html.mv-lock-scroll {
   z-index: 6;
 }
 
-/* Smooth spring transition when switching preview size/preset; instant during drag-resize */
-.mv-canvas-shell {
-  position: relative;
-  overflow: visible !important;
-  transition: width 300ms cubic-bezier(0.22, 1, 0.36, 1), height 300ms cubic-bezier(0.22, 1, 0.36, 1);
-}
-.mv-studio.resizing .mv-canvas-shell {
-  transition: none !important;
-}
-.mv-canvas-clip {
-  position: relative;
-  width: 100%;
-  height: 100%;
-  overflow: visible;
-  border-radius: 12px;
-  transition: border-radius 300ms cubic-bezier(0.22, 1, 0.36, 1);
-}
-.mv-canvas-clip.round {
-  border-radius: 50%;
-  overflow: hidden;
-  box-shadow: 0 0 0 1px var(--site-rule-strong), 0 9px 24px -12px #0004;
-}
-.mv-canvas-clip.round canvas { border-radius: 50%; box-shadow: none; }
-.mv-canvas-clip canvas { display: block; width: 100%; height: 100%; }
-
 /* Icon-First Floating Frosted Stage Dock (Fixed-width buttons -> ZERO layout shift!) */
 .mv-stage-dock {
+  --dock-key: 26px;
+  --dock-gap: 1px;
   position: absolute;
   left: 50%;
   bottom: 12px;
@@ -5697,14 +5581,16 @@ html.mv-lock-scroll {
   backdrop-filter: blur(10px);
   box-shadow: 0 6px 20px rgba(0, 0, 0, 0.14);
   max-width: calc(100% - 20px);
+  overflow-x: auto;
+  scrollbar-width: none;
 }
-.mv-seg-group { display: inline-flex; align-items: center; padding: 2px; border-radius: 7px; background: color-mix(in srgb, var(--site-rule-strong) 40%, transparent); gap: 1px; flex: 0 0 auto; }
+.mv-seg-group { display: inline-flex; align-items: center; padding: 2px; border-radius: 7px; background: color-mix(in srgb, var(--site-rule-strong) 40%, transparent); gap: var(--dock-gap); flex: 0 0 auto; }
 .mv-dock-sep { width: 1px; height: 14px; background: var(--site-rule-strong); flex: 0 0 auto; }
-.mv-dock-icon {
+.mv-stage-dock :deep(.mv-dock-icon) {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 26px;
+  width: var(--dock-key);
   height: 24px;
   padding: 0;
   border: 1px solid transparent;
@@ -5715,7 +5601,7 @@ html.mv-lock-scroll {
   flex: 0 0 auto;
   transition: background-color 140ms ease, color 140ms ease, border-color 140ms ease, box-shadow 140ms ease;
 }
-.mv-dock-icon:hover { color: var(--site-ink); background: var(--site-hover); }
+.mv-stage-dock :deep(.mv-dock-icon:hover) { color: var(--site-ink); background: var(--site-hover); }
 .mv-dock-icon.active {
   background: var(--site-panel);
   color: var(--site-ink);

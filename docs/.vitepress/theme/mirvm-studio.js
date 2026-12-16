@@ -1,4 +1,5 @@
 import { ref } from 'vue';
+import { DEVICE_FRAMES } from './device-frames.js';
 
 const LANG_KEY = 'mirui-language';
 const PROJECTS_KEY = 'mirui-studio-projects-v1';
@@ -426,7 +427,7 @@ export function saveLastStudioSession(session, customStorage) {
 
 const VALID_DOCKS = new Set(['right', 'bottom']);
 const VALID_DRAWER_TABS = new Set(['state', 'theme', 'entity', 'inspect']);
-const VALID_DEVICE_FRAMES = new Set(['free', 'watch', 'handheld', 'bar']);
+const VALID_DEVICE_FRAMES = new Set(Object.keys(DEVICE_FRAMES));
 const VALID_PREVIEW_THEMES = new Set(['dark', 'light']);
 
 function clampInt(value, min, max) {
