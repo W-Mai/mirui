@@ -165,6 +165,45 @@ Registration immediately restores an existing record when IO is enabled. Missing
 
 `remove(key)` deletes stored bytes without unregistering the source, resetting current data, or changing a Model's save candidate. A subsequent save can recreate the record. `restore` and `status` remain Model operations; non-Model restoration occurs during registration.
 
+## Streaming values
+
+Use `mirui::core::storage::StreamingStorage` to save a calibration table, a file or other binary data. This API works without a Model, a plugin or the `persistence` feature. Here a writer publishes two chunks under one key. The first reader can still read all four bytes after another writer replaces the value.
+
+```rust
+use mirui::core::storage::{MemoryStorage, StorageError, StreamingStorage};
+
+fn main() -> Result<(), StorageError> {
+    let mut store = MemoryStorage::new();
+    let mut writer = store.writer("calibration")?;
+    writer.write_all(&[0x01, 0x00])?;
+    writer.flush()?;
+    assert!(store.reader("calibration")?.is_none());
+    writer.write_all(&[0xfe, 0xff])?;
+    writer.commit()?;
+
+    let mut first = store.reader("calibration")?.unwrap();
+    let mut next = store.writer("calibration")?;
+    next.write_all(&[0x02, 0x00])?;
+    next.commit()?;
+
+    let mut pair = [0; 2];
+    first.read_exact(&mut pair)?;
+    assert_eq!(pair, [0x01, 0x00]);
+    first.read_exact(&mut pair)?;
+    assert_eq!(pair, [0xfe, 0xff]);
+    assert_eq!(first.read(&mut pair)?, 0);
+
+    let mut latest = store.reader("calibration")?.unwrap();
+    latest.read_exact(&mut pair)?;
+    assert_eq!(pair, [0x02, 0x00]);
+    Ok(())
+}
+```
+
+- `writer(key)` opens a private replacement. `write` returns the number of bytes accepted. `write_all` handles short writes. `flush` drains buffers and leaves the writer open. `commit` flushes and publishes the value. A write or flush error prevents publication. Dropping an uncommitted writer abandons the replacement.
+- `reader(key)` returns `Ok(None)` for a missing key. Each reader pins one version and keeps its own cursor. With a nonempty destination, `read` returns zero at the end. `read_exact` reports `StorageError::UnexpectedEof` if the value ends early.
+- `MemoryStorage` holds the complete value in memory. With `std`, `FileStorage` can stream values on disk. Browser `LocalStorageStorage` provides whole-value operations only. Resource readers can map a snapshot when it exposes the complete value as a stable byte slice.
+
 ## Deferred operations
 
 Event, system, and timer callbacks record persistence operations through `commands.persistence()`. Commands run in order after callback borrows end and use the Model's data at that time, not a snapshot captured by the callback.
@@ -221,7 +260,9 @@ Install a clock plugin before the persistence plugin to enable periodic saves. D
 
 `Storage::read` returns `Result<Option<Vec<u8>>, StorageError>`: only `Ok(None)` means that the key is missing. `write` returns `WriteOutcome::Unchanged` when the bytes match or `WriteOutcome::Written` after the backend accepts them. `remove` also reports failure. A successful result does not guarantee survival across power loss.
 
-`FileStorage::open` and `LocalStorageStorage::with_prefix` return `Result`. A corrupt file is not replaced with an empty store. File writes and removals restore the confirmed in-memory cache if the filesystem operation fails, so retrying cannot mistake uncommitted bytes for a successful save. A `FileStorage` write returns once the new bytes are renamed into place; syncing them to the device runs on a background thread, so a save does not stall the frame, and dropping the storage waits for the sync. Use one owner per storage namespace; these backends do not coordinate concurrent writers.
+`FileStorage::open` and `LocalStorageStorage::with_prefix` return `Result`. Opening a corrupt file fails. `FileStorage` supports multiple readers and one writer per file. Writes and removals copy the other keys into a sibling temporary file and publish it by renaming it. Allow disk space for the entire replacement even when changing one key. If a crashed process leaves a `.tmp` file, check for an active writer before removing it.
+
+Copying and renaming run synchronously. A background worker normally handles syncing to disk. Dropping the last owner waits for it to finish. A successful commit makes the new value visible. Durability across power loss depends on the backend and sync progress.
 
 Synchronous persistence operations return `PersistenceError`. `save_all` attempts all registered items and returns the first failure. Plugin lifecycle hooks log failures and retry saves on subsequent save boundaries. Failed signal, resource, or byte restores do not install saving callbacks; Model restores retain a protected endpoint. Neither path automatically overwrites a failed record.
 

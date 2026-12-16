@@ -170,6 +170,45 @@ app.persistence().save("network")?;
 
 `save(target)` 既可接收模型句柄、`Signal` 实例与 `res!` 资源借用，也可直接接收非模型条目的字符串键。若同一个源被注册到了多个键下，直接按源保存会返回 `AmbiguousTarget`，此时请使用 `save("specific-key")` 指定键名。`remove(key)` 仅删除底层存储中的字节记录，不会注销数据源或重置内存中的当前值。
 
+## 分块读写二进制数据 {#streaming-values}
+
+保存校准表、文件或其他二进制数据时，可以直接使用 `mirui::core::storage::StreamingStorage`，无需创建 Model、安装插件或打开 `persistence` 特性。下例先分两次写入一份记录，再替换同一个键。第一个读取器仍能读完先前的四个字节。
+
+```rust
+use mirui::core::storage::{MemoryStorage, StorageError, StreamingStorage};
+
+fn main() -> Result<(), StorageError> {
+    let mut store = MemoryStorage::new();
+    let mut writer = store.writer("calibration")?;
+    writer.write_all(&[0x01, 0x00])?;
+    writer.flush()?;
+    assert!(store.reader("calibration")?.is_none());
+    writer.write_all(&[0xfe, 0xff])?;
+    writer.commit()?;
+
+    let mut first = store.reader("calibration")?.unwrap();
+    let mut next = store.writer("calibration")?;
+    next.write_all(&[0x02, 0x00])?;
+    next.commit()?;
+
+    let mut pair = [0; 2];
+    first.read_exact(&mut pair)?;
+    assert_eq!(pair, [0x01, 0x00]);
+    first.read_exact(&mut pair)?;
+    assert_eq!(pair, [0xfe, 0xff]);
+    assert_eq!(first.read(&mut pair)?, 0);
+
+    let mut latest = store.reader("calibration")?.unwrap();
+    latest.read_exact(&mut pair)?;
+    assert_eq!(pair, [0x02, 0x00]);
+    Ok(())
+}
+```
+
+- `writer(key)` 打开一份私有的待写数据。`write` 返回本次写入的字节数，`write_all` 会处理短写。`flush` 排空缓冲区，之后可以继续写。`commit` 会自动刷新并发布。写入或刷新失败后无法再提交，直接丢弃写入器也会放弃本次写入。
+- `reader(key)` 返回 `Ok(None)` 表示缺键。每个读取器都有独立游标，打开时便固定版本。传入非空缓冲区时，`read` 返回零表示已到末尾。`read_exact` 在读满前遇到末尾会返回 `StorageError::UnexpectedEof`。
+- `MemoryStorage` 将整个值保存在内存中。启用 `std` 后，`FileStorage` 可以逐块读写磁盘数据。浏览器的 `LocalStorageStorage` 只提供整值接口。后端若能让快照稳定地借出完整字节切片，资源读取器还可以直接映射它。
+
 ## 回调中的延迟持久化命令 {#deferred-operations}
 
 在 `#[event]`、`#[system]` 与 `#[timer]` 回调内部，通过 `commands.persistence()` 记录延迟持久化操作。命令会在回调借用全部释放后按顺序执行，并读取执行时刻的最新模型数据，而非回调入队时的快照：
@@ -216,6 +255,8 @@ let plugin = plugin.autosave(Duration::from_secs(2));
 
 `Storage::read` 返回 `Result<Option<Vec<u8>>, StorageError>`：只有 `Ok(None)` 代表键不存在。`write` 在新旧字节完全相同时返回 `WriteOutcome::Unchanged`，在后端接受写入后返回 `WriteOutcome::Written`。
 
-`FileStorage::open` 与 `LocalStorageStorage::with_prefix` 返回 `Result`。遇到损坏的存档文件时绝不会静默替换为空存储。若文件系统写入或删除失败，内存确认缓存会恢复原状，确保后续重试不会把未落盘的字节误判为已保存。`FileStorage` 在临时文件原子重命名到位后即刻返回，并将磁盘 `fsync` 放到后台线程执行，从而避免阻塞界面帧；当 `FileStorage` 被释放时会等待后台同步完成。每个存储命名空间请保持单一持有者。
+`FileStorage::open` 与 `LocalStorageStorage::with_prefix` 返回 `Result`。打开损坏的文件会报错。`FileStorage` 允许同一文件同时持有多个读取器和一个写入器。写入或删除时，后端会将其他键的数据复制到同目录的临时文件，重命名成功后新版本才可见。因此更新一个键也需要为整个文件预留磁盘空间。若上次进程异常退出留下了 `.tmp`，请先确认没有活跃写入器再清理。
+
+文件复制和重命名同步执行。后台线程负责同步到磁盘，最后一个持有者释放时等待同步结束。提交成功表示可以读到新版本，断电时的持久性仍取决于存储介质和同步进度。
 
 `PersistenceError::Capacity` 专门表示准备编码或恢复缓冲区时内存预算不足，与底层存储介质的 IO 错误（`PersistenceError::Storage`）严格区分。自定义字节恢复回调在修改应用状态前应先完整校验记录；保存回调在编码期间切勿提前更新“已保存”标记，因为底层存储仍有可能拒绝该次写入。
