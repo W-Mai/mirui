@@ -604,75 +604,69 @@ fn compose_portrait(model: model!(IrisState)) -> Entity {
 #[compose]
 fn compose_landscape(model: model!(IrisState)) -> Entity {
     ui! {
-            Column (
-    id: "iris_landscape",
-    style: StylePreset::FILL
-    ) {
-                Row (
-    frame: (Dimension::FULL, 48),
-    padding: 12,
-    align: AlignItems::Center,
-    justify: JustifyContent::SpaceBetween
-    ) {
-                    compose_brand (false)
-                    compose_status (false)
-                }
-                compose_divider ()
-                Row (
-    width: Dimension::FULL,
-    grow: 1,
-    padding: 14,
-    gap: 14
-    ) {
+        Column (
+            id: "iris_landscape",
+            style: StylePreset::FILL
+        ) {
+            Row (
+                frame: (Dimension::FULL, 48),
+                padding: 12,
+                align: AlignItems::Center,
+                justify: JustifyContent::SpaceBetween
+            ) {
+                compose_brand (false)
+                compose_status (false)
+            }
+            compose_divider ()
+            Row (
+                width: Dimension::FULL,
+                grow: 1,
+                padding: 14,
+                gap: 14
+            ) {
+                View (
+                    id: "iris_landscape_stage",
+                    grow: 1,
+                    height: Dimension::FULL,
+                    style: StylePreset::CENTER,
+                    bg_color: PANEL,
+                    border: (BORDER, 1),
+                    border_radius: 14,
+                    clip_children: true
+                ) {
                     View (
-    id: "iris_landscape_stage",
-    grow: 1,
-    height: Dimension::FULL,
-    style: StylePreset::CENTER,
-    bg_color: PANEL,
-    border: (BORDER, 1),
-    border_radius: 14,
-    clip_children: true
-    ) {
-                        View (
-                            id: "iris_lens_landscape",
-                            width: @(id(iris_landscape_stage).width, id(iris_landscape_stage).height) {
-                                lens_fit(iris_landscape_stage.width, iris_landscape_stage.height, 72)
-                            },
-                            height: @(id(iris_landscape_stage).width, id(iris_landscape_stage).height) {
-                                lens_fit(iris_landscape_stage.width, iris_landscape_stage.height, 72)
-                            }
-                        ) [
-                            IrisLens::new(model.clone()),
-                        ]
-                        compose_notice (model, 210)
+                        id: "iris_lens_landscape",
+                        width: @(id(iris_landscape_stage).width, id(iris_landscape_stage).height) { lens_fit(iris_landscape_stage.width, iris_landscape_stage.height, 72) },
+                        height: @(id(iris_landscape_stage).width, id(iris_landscape_stage).height) { lens_fit(iris_landscape_stage.width, iris_landscape_stage.height, 72) }
+                    ) [
+                        IrisLens::new(model.clone()),
+                    ]
+                    compose_notice (model, 210)
+                }
+                Column (
+                    width: @id(iris_landscape).width { if iris_landscape.width < 1000 { 300 } else { 340 } },
+                    height: Dimension::FULL,
+                    bg_color: PANEL,
+                    border: (BORDER, 1),
+                    border_radius: 14,
+                    clip_children: true
+                ) {
+                    compose_exposure (model)
+                    compose_divider ()
+                    compose_aperture (model)
+                    compose_divider ()
+                    compose_histogram (model)
+                    // Short windows drop the focus section rather than squeeze it.
+                    if ${ model.roomy() } {
+                        compose_divider ()
+                        compose_focus (model)
                     }
-                    Column (
-                        width: @id(iris_landscape).width {
-                            if iris_landscape.width < 1000 { 300 } else { 340 }
-                        },
-                        height: Dimension::FULL,
-                        bg_color: PANEL,
-                        border: (BORDER, 1),
-                        border_radius: 14,
-                        clip_children: true
-                    ) {
-                        compose_exposure (model)
-                        compose_divider ()
-                        compose_aperture (model)
-                        compose_divider ()
-                        compose_histogram (model)
-                        // Short windows drop the focus section rather than squeeze it.
-                        if ${ model.roomy() } {
-                            compose_divider ()
-                            compose_focus (model)
-                        }
-                        compose_divider ()
-                        compose_capture (model, 60)
-                    }
+                    compose_divider ()
+                    compose_capture (model, 60)
                 }
             }
         }
+    }
 }
 
 #[compose]

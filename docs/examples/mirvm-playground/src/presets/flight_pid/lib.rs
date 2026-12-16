@@ -71,18 +71,14 @@ pub fn panel(state: model!(FlightDeck)) -> Entity {
             container: true,
             width: Dimension::FULL,
             grow: 1,
-            padding: @(id(flight_deck).width) {
-                if flight_deck.width < 400 { Padding::all(7) }
-                else { Padding::all(10) }
-            },
-            row_gap: @(id(flight_deck).width) {
-                if flight_deck.width < 400 { 5.into() }
-                else { 7.into() }
-            },
+            padding: @(id(flight_deck).width) { if flight_deck.width < 400 { Padding::all(7) } else { Padding::all(10) } },
+            row_gap: @(id(flight_deck).width) { if flight_deck.width < 400 { 5.into() } else { 7.into() } },
             bg_color: ColorToken::Surface,
             border: (ColorToken::Outline, 1),
             border_radius: 10
-        ) [FlightDeckRoot] {
+        ) [
+            FlightDeckRoot,
+        ] {
             // ── Avionics Header Strip ────────────────────────────────────────
             Row (
                 width: Dimension::FULL,
@@ -127,23 +123,21 @@ pub fn panel(state: model!(FlightDeck)) -> Entity {
                             normal_color: ACCENT,
                             pressed_color: ColorToken::Secondary,
                             text_color: ColorToken::OnPrimary,
-                            ${ match state.mode() {
-                                FlightMode::Hover => "HOV",
-                                FlightMode::Cruise => "CRS",
-                                FlightMode::Acro => "ACR",
-                            }}
-                        ) on Tap {
-                            state.cycle_mode();
-                        }
+                            ${
+                                match state.mode() {
+                                    FlightMode::Hover => "HOV",
+                                    FlightMode::Cruise => "CRS",
+                                    FlightMode::Acro => "ACR",
+                                }
+                            }
+                        ) on Tap { state.cycle_mode(); }
                         Button (
                             style: TOOLBAR_BTN,
                             padding: (6, 1),
                             normal_color: ColorToken::SurfaceVariant,
                             text_color: ACCENT,
                             ${ if state.compact_scope() { "3D" } else { "PID" } }
-                        ) on Tap {
-                            state.toggle_compact_view();
-                        }
+                        ) on Tap { state.toggle_compact_view(); }
                     } else {
                         Row (
                             padding: 2,
@@ -155,47 +149,60 @@ pub fn panel(state: model!(FlightDeck)) -> Entity {
                             Button (
                                 style: MODE_CHIP,
                                 normal_color: ${ if state.mode() == FlightMode::Hover { ACCENT } else { ColorToken::SurfaceVariant } },
-                                text_color: ${ if state.mode() == FlightMode::Hover { ColorToken::OnPrimary } else { ColorToken::OnSurfaceVariant } },
+                                text_color: ${
+                                    if state.mode() == FlightMode::Hover {
+                                        ColorToken::OnPrimary
+                                    } else {
+                                        ColorToken::OnSurfaceVariant
+                                    }
+                                },
                                 "HOV"
-                            ) on Tap {
-                                state.select_mode(FlightMode::Hover);
-                            }
+                            ) on Tap { state.select_mode(FlightMode::Hover); }
                             Button (
                                 style: MODE_CHIP,
                                 normal_color: ${ if state.mode() == FlightMode::Cruise { ACCENT } else { ColorToken::SurfaceVariant } },
-                                text_color: ${ if state.mode() == FlightMode::Cruise { ColorToken::OnPrimary } else { ColorToken::OnSurfaceVariant } },
+                                text_color: ${
+                                    if state.mode() == FlightMode::Cruise {
+                                        ColorToken::OnPrimary
+                                    } else {
+                                        ColorToken::OnSurfaceVariant
+                                    }
+                                },
                                 "CRS"
-                            ) on Tap {
-                                state.select_mode(FlightMode::Cruise);
-                            }
+                            ) on Tap { state.select_mode(FlightMode::Cruise); }
                             Button (
                                 style: MODE_CHIP,
-                                normal_color: ${ if state.mode() == FlightMode::Acro { WARN_COLOR } else { ColorToken::SurfaceVariant } },
-                                text_color: ${ if state.mode() == FlightMode::Acro { ColorToken::OnPrimary } else { ColorToken::OnSurfaceVariant } },
+                                normal_color: ${
+                                    if state.mode() == FlightMode::Acro {
+                                        WARN_COLOR
+                                    } else {
+                                        ColorToken::SurfaceVariant
+                                    }
+                                },
+                                text_color: ${
+                                    if state.mode() == FlightMode::Acro {
+                                        ColorToken::OnPrimary
+                                    } else {
+                                        ColorToken::OnSurfaceVariant
+                                    }
+                                },
                                 "ACR"
-                            ) on Tap {
-                                state.select_mode(FlightMode::Acro);
-                            }
+                            ) on Tap { state.select_mode(FlightMode::Acro); }
                         }
                     }
-
                     Button (
                         style: TOOLBAR_BTN,
                         normal_color: ColorToken::SurfaceVariant,
                         text_color: ColorToken::OnSurface,
                         "GUST"
-                    ) on Tap {
-                        state.trigger_gust();
-                    }
+                    ) on Tap { state.trigger_gust(); }
                     if ${ !state.compact() } {
                         Button (
                             style: TOOLBAR_BTN,
                             normal_color: ${ if state.show_alert() { WARN_COLOR } else { ColorToken::SurfaceVariant } },
                             text_color: ${ if state.show_alert() { ColorToken::OnPrimary } else { ColorToken::OnSurface } },
                             "HUD"
-                        ) on Tap {
-                            state.toggle_alert();
-                        }
+                        ) on Tap { state.toggle_alert(); }
                     }
                 }
             }
@@ -208,12 +215,18 @@ pub fn panel(state: model!(FlightDeck)) -> Entity {
                 align: AlignItems::Center,
                 justify: JustifyContent::Center
             ) {
-                View (frame: 0) [TerrainActor { mounted: false }, IgnoreHitTest]
-                View (frame: 0) [JetActor { mounted: false }, IgnoreHitTest]
+                View (frame: 0) [
+                    TerrainActor { mounted: false },
+                    IgnoreHitTest,
+                ]
+                View (frame: 0) [
+                    JetActor { mounted: false },
+                    IgnoreHitTest,
+                ]
                 Row (frame: Dimension::FULL, gap: 8) {
                     if ${ !state.compact() || !state.compact_scope() } {
                         Column (height: Dimension::FULL, grow: 1.55, gap: 5) {
-                            chase_viewport(state)
+                            chase_viewport (state)
                             // Digital Avionics Telemetry Strip
                             Row (
                                 style: SURFACE_WELL,
@@ -224,7 +237,11 @@ pub fn panel(state: model!(FlightDeck)) -> Entity {
                                 align: AlignItems::Center
                             ) {
                                 Row (gap: 4, align: AlignItems::Center) {
-                                    Text (font_size: 9, text_color: ColorToken::OnSurfaceVariant, "ROLL")
+                                    Text (
+                                        font_size: 9,
+                                        text_color: ColorToken::OnSurfaceVariant,
+                                        "ROLL"
+                                    )
                                     Text (
                                         capacity: 10,
                                         font_size: 10,
@@ -233,7 +250,11 @@ pub fn panel(state: model!(FlightDeck)) -> Entity {
                                     )
                                 }
                                 Row (gap: 4, align: AlignItems::Center) {
-                                    Text (font_size: 9, text_color: ColorToken::OnSurfaceVariant, "CMD")
+                                    Text (
+                                        font_size: 9,
+                                        text_color: ColorToken::OnSurfaceVariant,
+                                        "CMD"
+                                    )
                                     Text (
                                         capacity: 10,
                                         font_size: 10,
@@ -243,7 +264,11 @@ pub fn panel(state: model!(FlightDeck)) -> Entity {
                                 }
                                 if ${ !state.compact() } {
                                     Row (gap: 4, align: AlignItems::Center) {
-                                        Text (font_size: 9, text_color: ColorToken::OnSurfaceVariant, "RATE")
+                                        Text (
+                                            font_size: 9,
+                                            text_color: ColorToken::OnSurfaceVariant,
+                                            "RATE"
+                                        )
                                         Text (
                                             capacity: 10,
                                             font_size: 10,
@@ -253,7 +278,11 @@ pub fn panel(state: model!(FlightDeck)) -> Entity {
                                     }
                                 }
                                 Row (gap: 4, align: AlignItems::Center) {
-                                    Text (font_size: 9, text_color: ColorToken::OnSurfaceVariant, "X-ERR")
+                                    Text (
+                                        font_size: 9,
+                                        text_color: ColorToken::OnSurfaceVariant,
+                                        "X-ERR"
+                                    )
                                     Text (
                                         capacity: 10,
                                         font_size: 10,
@@ -264,12 +293,10 @@ pub fn panel(state: model!(FlightDeck)) -> Entity {
                             }
                         }
                     }
-
                     if ${ !state.compact() || state.compact_scope() } {
-                        scope_card(state)
+                        scope_card (state)
                     }
                 }
-
                 if ${ state.show_alert() && !state.compact() } {
                     Column (
                         id: "advisory_badge",
@@ -291,7 +318,12 @@ pub fn panel(state: model!(FlightDeck)) -> Entity {
                             capacity: 42,
                             font_size: 10,
                             text_color: Color::rgb(236, 240, 248),
-                            ${ format_args!("Roll {:+.0}d (Cmd {:+.0}d) · X {:+.1}", state.roll(), state.target_roll(), state.jet_x()) }
+                            ${
+                                format_args!(
+                                    "Roll {:+.0}d (Cmd {:+.0}d) · X {:+.1}", state.roll(), state.target_roll(),
+                                    state.jet_x()
+                                )
+                            }
                         )
                     }
                 }
@@ -308,31 +340,62 @@ pub fn panel(state: model!(FlightDeck)) -> Entity {
                 Column (grow: 1, gap: 2) {
                     Row (width: Dimension::FULL, justify: JustifyContent::SpaceBetween) {
                         Text (font_size: 9, text_color: ColorToken::OnSurfaceVariant, "P · PROP")
-                        Text (capacity: 10, font_size: 10, text_color: ACCENT, ${ format_args!("{:.2}", state.kp()) })
+                        Text (
+                            capacity: 10,
+                            font_size: 10,
+                            text_color: ACCENT,
+                            ${ format_args!("{:.2}", state.kp()) }
+                        )
                     }
-                    Slider (id: "kp_slider", frame: (Dimension::FULL, 16), min: Fixed::from(0.4), max: 7, value: ${ state.kp() }) on ValueChanged {
-                        state.set_kp(event.new);
-                    }
+                    Slider (
+                        id: "kp_slider",
+                        frame: (Dimension::FULL, 16),
+                        min: Fixed::from(0.4),
+                        max: 7,
+                        value: ${ state.kp() }
+                    ) on ValueChanged { state.set_kp(event.new); }
                 }
                 if ${ !state.compact() } {
                     Column (grow: 1, gap: 2) {
                         Row (width: Dimension::FULL, justify: JustifyContent::SpaceBetween) {
-                            Text (font_size: 9, text_color: ColorToken::OnSurfaceVariant, "I · INTG")
-                            Text (capacity: 10, font_size: 10, text_color: ACCENT, ${ format_args!("{:.2}", state.ki()) })
+                            Text (
+                                font_size: 9,
+                                text_color: ColorToken::OnSurfaceVariant,
+                                "I · INTG"
+                            )
+                            Text (
+                                capacity: 10,
+                                font_size: 10,
+                                text_color: ACCENT,
+                                ${ format_args!("{:.2}", state.ki()) }
+                            )
                         }
-                        Slider (id: "ki_slider", frame: (Dimension::FULL, 16), min: 0, max: 3, value: ${ state.ki() }) on ValueChanged {
-                            state.set_ki(event.new);
-                        }
+                        Slider (
+                            id: "ki_slider",
+                            frame: (Dimension::FULL, 16),
+                            min: 0,
+                            max: 3,
+                            value: ${ state.ki() }
+                        ) on ValueChanged { state.set_ki(event.new); }
                     }
                 }
                 Column (grow: 1, gap: 2) {
                     Row (width: Dimension::FULL, justify: JustifyContent::SpaceBetween) {
                         Text (font_size: 9, text_color: ColorToken::OnSurfaceVariant, "D · DAMP")
-                        Text (capacity: 10, font_size: 10, text_color: ACCENT, ${ format_args!("{:.2}", state.kd()) })
+                        Text (
+                            capacity: 10,
+                            font_size: 10,
+                            text_color: ACCENT,
+                            ${ format_args!("{:.2}", state.kd()) }
+                        )
                     }
-                    Slider (id: "kd_slider", frame: (Dimension::FULL, 16), min: 0, max: 3, value: ${ state.kd() }) on ValueChanged {
-                        state.set_kd(event.new);
-                    }
+                    Slider (
+                        id: "kd_slider",
+                        frame: (Dimension::FULL, 16),
+                        min: 0,
+                        max: 3,
+                        value: ${ state.kd() }
+                    ) on ValueChanged { state.set_kd(event.new); }
                 }
             }
         }
