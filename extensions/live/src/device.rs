@@ -266,6 +266,20 @@ impl<L: LiveLink> LiveHost<L> {
         self
     }
 
+    /// Stage modules larger than `ram_limit` in a mapped store, also used
+    /// when a small RAM allocation would consume the heap reserve. The
+    /// backend owns the private temporary key `mirui-live.incoming` and must
+    /// support unlinked snapshots. Provide room for the running version and
+    /// the incoming one, each up to `LiveLimits::max_module_bytes`.
+    pub fn with_module_storage<S>(mut self, store: S, ram_limit: usize) -> Self
+    where
+        S: mirui::core::storage::Storage + mirui::core::storage::StreamingStorage + 'static,
+        S::Snapshot: AsRef<[u8]> + mirui::core::threading::Share,
+    {
+        self.transfer.set_storage(store, ram_limit);
+        self
+    }
+
     pub fn with_free_heap_fn(mut self, f: impl Fn() -> usize + 'static) -> Self {
         self.session.set_free_heap_fn(f);
         self

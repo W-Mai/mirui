@@ -51,10 +51,11 @@ pub enum StatusCode {
     Unsupported = 9,
     Timeout = 10,
     VmError = 11,
+    StorageError = 12,
 }
 
 impl StatusCode {
-    const TABLE: [Self; 12] = [
+    const TABLE: [Self; 13] = [
         Self::Ok,
         Self::TooLarge,
         Self::OutOfMemory,
@@ -67,6 +68,7 @@ impl StatusCode {
         Self::Unsupported,
         Self::Timeout,
         Self::VmError,
+        Self::StorageError,
     ];
 
     pub const fn from_u8(v: u8) -> Self {

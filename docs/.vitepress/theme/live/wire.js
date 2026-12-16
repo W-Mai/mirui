@@ -55,6 +55,7 @@ export const STATUS = {
   UNSUPPORTED: 9,
   TIMEOUT: 10,
   VM_ERROR: 11,
+  STORAGE_ERROR: 12,
 };
 
 const POINTER_NAMES = ['down', 'move', 'up'];

@@ -3,6 +3,7 @@
 mod checkpoint;
 mod rx;
 mod stage;
+mod storage;
 
 use alloc::format;
 use alloc::rc::Rc;
@@ -61,6 +62,15 @@ impl TransferService {
             current_mirx: None,
             reloads: 0,
         }
+    }
+
+    pub(crate) fn set_storage<S>(&mut self, store: S, ram_limit: usize)
+    where
+        S: mirui::core::storage::Storage + mirui::core::storage::StreamingStorage + 'static,
+        S::Snapshot: AsRef<[u8]> + mirui::core::threading::Share,
+    {
+        self.rx
+            .set_storage(storage::MappedStorage::new(store), ram_limit);
     }
 
     pub(crate) fn set_default_token(&mut self, token: String) {

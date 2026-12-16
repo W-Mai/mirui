@@ -1,5 +1,7 @@
 //! Sequential chunk receiver with heap-reserve guard and idle watchdog support.
 
+use super::storage::Staging;
+use alloc::boxed::Box;
 use alloc::string::String;
 use alloc::vec::Vec;
 use mirui::core::resource::SharedBytes;
@@ -16,6 +18,10 @@ pub(super) struct RxTransfer {
     last_activity_ms: u64,
     buf: Vec<u8>,
     loaned: bool,
+    staging: Option<Box<dyn Staging>>,
+    ram_limit: usize,
+    mapped: bool,
+    crc: u32,
 }
 
 impl RxTransfer {
@@ -29,7 +35,25 @@ impl RxTransfer {
             last_activity_ms: 0,
             buf: Vec::new(),
             loaned: false,
+            staging: None,
+            ram_limit: usize::MAX,
+            mapped: false,
+            crc: u32::MAX,
         }
+    }
+
+    pub(super) fn set_storage(&mut self, store: impl Staging + 'static, ram_limit: usize) {
+        self.ram_limit = ram_limit;
+        self.staging = Some(Box::new(store));
+    }
+
+    fn close_writer(&mut self) {
+        if self.mapped
+            && let Some(store) = self.staging.as_mut()
+        {
+            store.abort();
+        }
+        self.mapped = false;
     }
 
     pub(super) fn is_active(&self) -> bool {
@@ -45,6 +69,7 @@ impl RxTransfer {
     }
 
     pub(super) fn abort(&mut self) {
+        self.close_writer();
         self.active = false;
         self.received = 0;
         self.expected_len = 0;
@@ -93,52 +118,57 @@ impl RxTransfer {
             self.abort();
             return Err(StatusCode::TooLarge);
         }
-        // The heap probe already excludes this allocation, whether it holds a
-        // partial upload or a retired module. Credit it only when releasing it.
+        self.close_writer();
+        self.buf.clear();
+        self.token.clear();
+        self.active = false;
+        self.received = 0;
+        self.crc = u32::MAX;
+        if self.token.try_reserve_exact(token.len()).is_err() {
+            self.abort();
+            return Err(StatusCode::OutOfMemory);
+        }
+        let max_ram = self.ram_limit.min(limits.max_module_bytes);
+        let reserve = limits.min_free_heap_reserve;
         let capacity = self.buf.capacity();
+        let reuse = Self::fits_slot(total_len, capacity);
         if self.loaned && total_len > capacity {
             self.abort();
             return Err(StatusCode::OutOfMemory);
         }
-        let (available, additional) = if !self.loaned && !Self::fits_slot(total_len, capacity) {
+        if !self.loaned && (!reuse || total_len > max_ram) {
             self.buf = Vec::new();
-            (
-                free_heap.map(|free| free.saturating_add(capacity)),
-                total_len,
-            )
-        } else {
-            (free_heap, 0)
-        };
-        if let Some(free) = available
-            && additional.saturating_add(limits.min_free_heap_reserve) > free
-        {
+        }
+        // The heap sample excludes the receive allocation. Only credit it
+        // once, and only when it has actually been released.
+        let available = free_heap.map(|n| n.saturating_add(capacity - self.buf.capacity()));
+        let room =
+            |bytes: usize| available.is_none_or(|free| free >= reserve.saturating_add(bytes));
+        let additional = total_len.saturating_sub(self.buf.capacity());
+        if !room(0) {
             self.abort();
             return Err(StatusCode::OutOfMemory);
         }
-        self.buf.clear();
-        self.token.clear();
-        // Reservations are relative to length, which is now zero. Geometric
-        // growth on a restarted transfer can exceed the negotiated heap budget.
-        // After the UI mounts this can be the only contiguous slot available.
-        // A suspended preview can lend it to the next edit, but cannot grow
-        // it in place. Fall back to the exact length under heap pressure.
         if self.buf.capacity() == 0
-            && Self::fits_slot(total_len, limits.max_module_bytes)
-            && available.is_some_and(|free| {
-                free >= limits
-                    .max_module_bytes
-                    .saturating_add(limits.min_free_heap_reserve)
-            })
+            && Self::fits_slot(total_len, max_ram)
+            && available.is_some()
+            && room(max_ram)
         {
-            let _ = self.buf.try_reserve_exact(limits.max_module_bytes);
+            let _ = self.buf.try_reserve_exact(max_ram);
         }
-        if self.buf.try_reserve_exact(total_len).is_err()
-            || self.token.try_reserve_exact(token.len()).is_err()
+        if total_len <= max_ram && room(additional) && self.buf.try_reserve_exact(total_len).is_ok()
         {
+            self.buf.resize(total_len, 0);
+        } else if !self.loaned
+            && let Some(store) = self.staging.as_mut()
+        {
+            self.buf = Vec::new();
+            store.open()?;
+            self.mapped = true;
+        } else {
             self.abort();
             return Err(StatusCode::OutOfMemory);
         }
-        self.buf.resize(total_len, 0);
         self.token.push_str(token);
         self.expected_len = total_len;
         self.expected_crc32 = expected_crc32;
@@ -164,10 +194,28 @@ impl RxTransfer {
         if end > self.expected_len {
             return Err(StatusCode::TooLarge);
         }
-        self.buf[offset..end].copy_from_slice(data);
-        if end > self.received {
-            self.received = end;
+        if data.is_empty() {
+            return Err(StatusCode::InvalidPayload);
         }
+        // A lost ACK may cause a complete prefix to be sent again. Never
+        // rewrite it or advance the idle watchdog for a duplicate.
+        if end <= self.received {
+            return Ok(self.received);
+        }
+        if offset != self.received {
+            return Err(StatusCode::OutOfOrder);
+        }
+        if self.mapped {
+            let store = self.staging.as_mut().ok_or(StatusCode::StorageError)?;
+            if let Err(err) = store.write(data) {
+                self.abort();
+                return Err(err);
+            }
+        } else {
+            self.buf[offset..end].copy_from_slice(data);
+        }
+        self.crc = crate::wire::cobs::update_crc32(self.crc, data);
+        self.received = end;
         self.last_activity_ms = now_ms;
         Ok(self.received)
     }
@@ -179,13 +227,25 @@ impl RxTransfer {
         if self.received < self.expected_len {
             return Err(StatusCode::Incomplete);
         }
-        if crc32(&self.buf[..self.expected_len]) != self.expected_crc32 {
+        if !self.crc != self.expected_crc32 {
             self.abort();
             return Err(StatusCode::CrcMismatch);
         }
         self.active = false;
-        // Keep the receive allocation when sharing the package with the VM.
-        let package = SharedBytes::from(self.return_loan());
+        let package = if self.mapped {
+            self.mapped = false;
+            let bytes = self
+                .staging
+                .as_mut()
+                .ok_or(StatusCode::StorageError)?
+                .finish()?;
+            if bytes.len() != self.expected_len || crc32(&bytes) != self.expected_crc32 {
+                return Err(StatusCode::StorageError);
+            }
+            bytes
+        } else {
+            SharedBytes::from(self.return_loan())
+        };
         Ok((core::mem::take(&mut self.token), package))
     }
 }
@@ -193,6 +253,68 @@ impl RxTransfer {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn mapped_replacements_do_not_overwrite_prefixes_or_pin_failed_candidates() {
+        let mut limits = LiveLimits::mcu_256k();
+        limits.max_module_bytes = 128 * 1024;
+        let mut rx = RxTransfer::new();
+        rx.set_storage(
+            super::super::storage::MappedStorage::new(mirui::core::storage::MemoryStorage::new()),
+            16,
+        );
+        let available = Some(limits.min_free_heap_reserve);
+        let mut first = None;
+        for n in [65_535, 65_536, 65_537, 131_072] {
+            let payload = alloc::vec![n as u8;n];
+            rx.begin("a", n, 0, &limits, available, 0).unwrap();
+            rx.write_chunk(0, b"bad", 10).unwrap();
+            rx.begin("a", n, crc32(&payload), &limits, available, 11)
+                .unwrap();
+            assert_eq!(rx.buf.capacity(), 0);
+            assert_eq!(rx.write_chunk(0, &payload[..127], 13), Ok(127));
+            assert_eq!(rx.write_chunk(0, &[12; 127], 5000), Ok(127));
+            assert!(rx.is_stalled(5000, 1000));
+            assert_eq!(
+                rx.write_chunk(125, &payload[125..200], 5001),
+                Err(StatusCode::OutOfOrder)
+            );
+            assert_eq!(
+                rx.write_chunk(127, &[], 5001),
+                Err(StatusCode::InvalidPayload)
+            );
+            for chunk in payload[127..].chunks(224) {
+                rx.write_chunk(rx.received(), chunk, 5002).unwrap();
+            }
+            let (_, bytes) = rx.verify_and_take().unwrap();
+            assert_eq!(&*bytes, payload);
+            assert_eq!(bytes.buffer_bytes(), 0);
+            first.get_or_insert(bytes);
+            rx.begin("b", n, 0, &limits, available, 0).unwrap();
+            rx.write_chunk(0, &payload, 1).unwrap();
+            assert!(matches!(rx.verify_and_take(), Err(StatusCode::CrcMismatch)));
+        }
+        assert_eq!(first.unwrap().len(), 65_535);
+        assert_eq!(
+            rx.begin("a", 131_073, 1, &limits, available, 0),
+            Err(StatusCode::TooLarge)
+        );
+        rx.begin(
+            "a",
+            3,
+            crc32(b"abc"),
+            &limits,
+            Some(limits.min_free_heap_reserve + 3),
+            0,
+        )
+        .unwrap();
+        assert!(!rx.mapped);
+        rx.abort();
+        rx.begin("a", 3, crc32(b"abc"), &limits, available, 0)
+            .unwrap();
+        assert!(rx.mapped);
+        rx.abort();
+    }
 
     #[test]
     fn retired_buffer_is_charged_only_once_and_released_on_abort() {

@@ -126,6 +126,16 @@ released it. The free heap already excludes that buffer, so a fitting edit
 only needs the additional headroom. Aborting a transfer or opening a new
 session returns the spare to the heap. Measure peak usage with real packages.
 
+For a board with stable memory mappings, use
+`live.with_module_storage(store, ram_limit)` and set `limits.max_module_bytes`
+to the capacity of one slot. Larger uploads go straight to the store. A
+smaller one can also take that path if RAM is tight. Reserve two independent
+versions and a private key named `mirui-live.incoming`. After checking the
+transfer checksum Live commits the bytes, opens the immutable snapshot,
+removes its temporary name and verifies the mapped bytes. Running modules
+and borrowed assets keep their own mappings until their last use. The
+device's boot selection stays unchanged.
+
 ## Check the connected device
 
 After `HostClient::hello`, check `Caps::NATIVE_MANIFEST` in the reply and
