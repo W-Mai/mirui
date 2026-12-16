@@ -106,6 +106,9 @@ fn rounded_borders_match_the_per_pixel_ring_formula() {
         for (w, h) in [
             (Fixed::from_int(34), Fixed::from_int(24)),
             (Fixed::from_ratio(77, 4), Fixed::from_int(9)),
+            // Fractional boundaries can leave no complete inner pixel to skip.
+            (Fixed::from_ratio(9, 4), Fixed::from_int(9)),
+            (Fixed::from_ratio(3, 2), Fixed::from_ratio(3, 2)),
         ] {
             for radius in [
                 Fixed::ONE,

@@ -76,7 +76,8 @@ impl SwRenderer<'_> {
         }
         let inner = Rect::new(area.x + bw, area.y + bw, inner_w, inner_h);
         let inner_x0 = inner.x.ceil().to_int().clamp(px_x0, px_x1);
-        let inner_x1 = (inner.x + inner.w).floor().to_int().clamp(px_x0, px_x1);
+        // If no whole pixel fits, the interval to skip is empty.
+        let inner_x1 = (inner.x + inner.w).floor().to_int().clamp(inner_x0, px_x1);
         let inner_y0 = inner.y.ceil().to_int();
         let inner_y1 = (inner.y + inner.h).floor().to_int();
         // Pixels wholly inside the inner rect and outside its corner boxes
