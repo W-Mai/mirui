@@ -96,33 +96,41 @@ jobs:
           npm --version
           VERSION="${{ needs.resolve.outputs.version }}"
 
-          if npm view "mircc@${VERSION}" version >/dev/null 2>&1; then
-            echo "mircc@${VERSION} is already on npm; skipping."
-          else
-            npm publish --provenance --access public dist-npm/mircc-npm-package.tar.gz
-          fi
-
-          if npm view "@mirui-rs/mircc@${VERSION}" version >/dev/null 2>&1; then
-            echo "@mirui-rs/mircc@${VERSION} is already on npm; skipping."
-          else
-            mkdir -p dist-npm/scoped
-            tar -xzf dist-npm/mircc-npm-package.tar.gz -C dist-npm/scoped
+          publish_pkg() {
+            local pkg_name="$1"
+            local out_dir="$2"
+            if npm view "${pkg_name}@${VERSION}" version >/dev/null 2>&1; then
+              echo "${pkg_name}@${VERSION} is already on npm; skipping."
+              return 0
+            fi
+            rm -rf "$out_dir"
+            mkdir -p "$out_dir"
+            tar -xzf ./dist-npm/mircc-npm-package.tar.gz -C "$out_dir"
             node -e '
               const fs = require("fs");
-              const dir = "dist-npm/scoped/package";
+              const [dir, name] = process.argv.slice(1);
               for (const file of ["package.json", "npm-shrinkwrap.json"]) {
                 const p = `${dir}/${file}`;
                 if (!fs.existsSync(p)) continue;
                 const data = JSON.parse(fs.readFileSync(p, "utf8"));
-                data.name = "@mirui-rs/mircc";
+                data.name = name;
+                if (file === "package.json") {
+                  data.repository = {
+                    type: "git",
+                    url: "git+https://github.com/W-Mai/mirui.git",
+                  };
+                }
                 if (data.packages && data.packages[""]) {
-                  data.packages[""].name = "@mirui-rs/mircc";
+                  data.packages[""].name = name;
                 }
                 fs.writeFileSync(p, JSON.stringify(data, null, 2) + "\n");
               }
-            '
-            (cd dist-npm/scoped/package && npm publish --provenance --access public)
-          fi
+            ' "${out_dir}/package" "$pkg_name"
+            (cd "${out_dir}/package" && npm publish --provenance --access public)
+          }
+
+          publish_pkg "mircc" "dist-npm/unscoped"
+          publish_pkg "@mirui-rs/mircc" "dist-npm/scoped"
 
   publish-pypi:
     name: Publish PyPI wheels (pip / uvx)
@@ -164,7 +172,7 @@ jobs:
       - name: Smoke-test Linux x86_64 wheel
         run: |
           python3 -m venv .venv-smoke
-          .venv-smoke/bin/pip install --no-deps dist-wheels/*x86_64*.whl
+          .venv-smoke/bin/pip install --no-deps dist-wheels/*manylinux*x86_64*.whl
           .venv-smoke/bin/mircc --version
       - name: Publish to PyPI (OIDC Trusted Publisher)
         uses: pypa/gh-action-pypi-publish@release/v1
