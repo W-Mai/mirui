@@ -19,7 +19,11 @@ use mirui::ui::theme::Theme;
 use mirvm::format::{
     CapabilityMask, ExportKind, INIT_MODEL_SLOT, ModuleView, VerifyLimits, verify_module,
 };
-use mirvm::{MirvmAppExt, Module, ModulePackage, ModuleResourcesPlugin};
+use mirvm::inspect::{ModelEditOp, ModelEditTarget, ModelNodeSnapshot};
+use mirvm::{
+    MirvmAppExt, Module, ModuleId, ModulePackage, ModuleResourcesPlugin, MountId, VmError,
+    VmRuntime,
+};
 use mirx::reader::PayloadLimits;
 
 use crate::Compiler;
@@ -66,12 +70,32 @@ struct CompiledPayload {
     is_pure_asset: bool,
 }
 
+struct BuiltGuest {
+    app: GuestApp,
+    stubbed_extensions: Vec<String>,
+    status_label: String,
+    active_module_id: Option<ModuleId>,
+    guest_root: Option<mirui::ecs::Entity>,
+    active_mount_id: Option<MountId>,
+}
+
+struct ReloadErr(String);
+
+impl From<VmError> for ReloadErr {
+    fn from(err: VmError) -> Self {
+        Self(format!("{err}"))
+    }
+}
+
 /// Isolated Guest preview engine shared by headless `--snapshot` and desktop window Host.
 pub struct PreviewSession {
     config: PreviewConfig,
     target: PreviewTarget,
     guest: GuestApp,
     guest_flushed: Rc<Cell<bool>>,
+    active_module_id: Option<ModuleId>,
+    guest_root: Option<mirui::ecs::Entity>,
+    active_mount_id: Option<MountId>,
     mirx_bytes: Vec<u8>,
     watched_paths: Vec<PathBuf>,
     resolved_extensions: Vec<PathBuf>,
@@ -159,7 +183,7 @@ impl PreviewSession {
             .or_else(|| selected_entry.and_then(|e| e.locale.clone()));
 
         let guest_flushed = Rc::new(Cell::new(true));
-        let (mut guest, stubbed_extensions, status_label) = build_guest(
+        let mut built = build_guest(
             &payload.mirx_bytes,
             &payload.extensions,
             &payload.entries,
@@ -178,17 +202,20 @@ impl PreviewSession {
             &audio,
         )?;
         // Measure one pure Guest render pass (excluding one-time font/module load).
-        guest.request_redraw();
+        built.app.request_redraw();
         let render_t0 = std::time::Instant::now();
-        let _ = guest.try_step();
+        let _ = built.app.try_step();
         let initial_render_us = render_t0.elapsed().as_micros().min(u128::from(u32::MAX)) as u32;
 
         Ok(Self {
             format: config.format,
             config,
             target,
-            guest,
+            guest: built.app,
             guest_flushed,
+            active_module_id: built.active_module_id,
+            guest_root: built.guest_root,
+            active_mount_id: built.active_mount_id,
             mirx_bytes: payload.mirx_bytes,
             watched_paths: payload.watched_paths,
             resolved_extensions: payload.extensions,
@@ -202,9 +229,9 @@ impl PreviewSession {
             theme,
             locale,
             paused: false,
-            stubbed_extensions,
+            stubbed_extensions: built.stubbed_extensions,
             last_error: None,
-            status_label,
+            status_label: built.status_label,
             last_render_us: initial_render_us,
             reload_count: 1,
             rgba_scratch: Vec::new(),
@@ -252,6 +279,103 @@ impl PreviewSession {
             0
         };
 
+        // Fast state-preserving hot-reload path (`VmRuntime::activate_reload`):
+        // migrates all live `#[mirui::model]` slots, strings, documents, and collections
+        // in place while keeping transactional rollback if the candidate traps or fails.
+        if matches!(
+            (self.view_mode, next_view_mode),
+            (ViewMode::Module, ViewMode::Module)
+        ) && payload.extensions == self.resolved_extensions
+            && let Some((mod_id, root)) = self.active_module_id.zip(self.guest_root)
+            && let Some(next_entry_obj) = payload.entries.get(next_entry).cloned()
+        {
+            let limits = VerifyLimits {
+                allowed_capabilities: CapabilityMask::ALL,
+                ..VerifyLimits::default()
+            };
+            let shared: SharedBytes = Rc::<[u8]>::from(payload.mirx_bytes.as_slice()).into();
+            let new_module = match Module::from_mirx_with(shared, &limits) {
+                Ok(m) => m,
+                Err(err) => {
+                    let msg = format!("failed to open module package: {err:?}");
+                    self.last_error = Some(msg.clone());
+                    return Err(msg);
+                }
+            };
+
+            let prev_fn_name = self
+                .entries
+                .get(self.active_entry)
+                .map(|e| e.fn_name.clone());
+            let same_fn = prev_fn_name.as_deref() == Some(next_entry_obj.fn_name.as_str());
+            if !same_fn && let Some(old_mount) = self.active_mount_id.take() {
+                VmRuntime::unmount(&mut self.guest.world, old_mount);
+            }
+            let current_mount = self.active_mount_id;
+
+            let reload_res =
+                VmRuntime::activate_reload(&mut self.guest, mod_id, &new_module, |app| {
+                    let mount_id = match current_mount {
+                        Some(m) => m,
+                        None => VmRuntime::mount(
+                            &mut app.world,
+                            root,
+                            mod_id,
+                            &next_entry_obj.fn_name,
+                            &[],
+                        )?,
+                    };
+                    if let Some(view) = new_module.view() {
+                        install_exports_on_reload(
+                            app,
+                            mod_id,
+                            view,
+                            next_entry_obj.install.as_deref(),
+                        )
+                        .map_err(ReloadErr)?;
+                    }
+                    app.request_redraw();
+                    let _ = app.try_step();
+                    if let Some(vm) = app.world.resource_mut::<VmRuntime>()
+                        && let Some(trap) = vm.take_last_trap().filter(|t| t.module == mod_id.0)
+                    {
+                        return Err(ReloadErr(format!("runtime trap during reload: {trap:?}")));
+                    }
+                    Ok::<_, ReloadErr>(mount_id)
+                });
+
+            match reload_res {
+                Ok(mount_id) => {
+                    #[cfg(feature = "audio")]
+                    self.audio.stop_all();
+                    self.target = target;
+                    self.active_mount_id = Some(mount_id);
+                    self.mirx_bytes = payload.mirx_bytes;
+                    self.watched_paths = payload.watched_paths;
+                    self.entries = payload.entries;
+                    self.active_entry = next_entry;
+                    self.assets = payload.assets;
+                    self.status_label = format_entry_status(&self.entries, next_entry);
+                    self.reload_count = self.reload_count.saturating_add(1);
+                    self.last_error = None;
+                    return Ok(());
+                }
+                Err(ReloadErr(err)) => {
+                    if !same_fn
+                        && let Some(prev_fn) = prev_fn_name.as_deref()
+                        && let Ok(restored) =
+                            VmRuntime::mount(&mut self.guest.world, root, mod_id, prev_fn, &[])
+                    {
+                        self.active_mount_id = Some(restored);
+                        self.guest.request_redraw();
+                        let _ = self.guest.try_step();
+                    }
+                    self.last_error = Some(err.clone());
+                    return Err(err);
+                }
+            }
+        }
+
         let next_flushed = Rc::new(Cell::new(true));
         match build_guest(
             &payload.mirx_bytes,
@@ -271,12 +395,15 @@ impl PreviewSession {
             #[cfg(feature = "audio")]
             &self.audio,
         ) {
-            Ok((guest, stubbed, status)) => {
+            Ok(built) => {
                 #[cfg(feature = "audio")]
                 self.audio.stop_all();
                 self.target = target;
-                self.guest = guest;
+                self.guest = built.app;
                 self.guest_flushed = next_flushed;
+                self.active_module_id = built.active_module_id;
+                self.guest_root = built.guest_root;
+                self.active_mount_id = built.active_mount_id;
                 self.mirx_bytes = payload.mirx_bytes;
                 self.watched_paths = payload.watched_paths;
                 self.resolved_extensions = payload.extensions;
@@ -284,8 +411,8 @@ impl PreviewSession {
                 self.active_entry = next_entry;
                 self.assets = payload.assets;
                 self.view_mode = next_view_mode;
-                self.stubbed_extensions = stubbed;
-                self.status_label = status;
+                self.stubbed_extensions = built.stubbed_extensions;
+                self.status_label = built.status_label;
                 self.reload_count = self.reload_count.saturating_add(1);
                 self.last_error = None;
                 Ok(())
@@ -563,11 +690,12 @@ impl PreviewSession {
         }
     }
 
-    /// Select a specific `#[preview]` / `#[compose]` entry by index.
+    /// Select a specific `#[preview]` / `#[compose]` entry by index while preserving live models.
     pub fn select_entry(&mut self, index: usize) -> Result<(), String> {
         let Some(entry) = self.entries.get(index).cloned() else {
             return Err(format!("entry index {index} out of range"));
         };
+        let was_module = matches!(self.view_mode, ViewMode::Module);
         self.active_entry = index;
         if self.config.size.is_none()
             && entry.is_preview_attr
@@ -584,9 +712,35 @@ impl PreviewSession {
             self.theme = t;
         }
         if self.config.locale.is_none() {
-            self.locale = entry.locale;
+            self.locale = entry.locale.clone();
         }
         self.view_mode = ViewMode::Module;
+
+        if was_module && let Some((mod_id, root)) = self.active_module_id.zip(self.guest_root) {
+            if let Some(old_mount) = self.active_mount_id.take() {
+                VmRuntime::unmount(&mut self.guest.world, old_mount);
+            }
+            self.guest.backend.resize(self.width, self.height);
+            let target_theme = match self.theme {
+                PreviewTheme::Light => Theme::light(),
+                PreviewTheme::Dark => Theme::dark(),
+            };
+            let _ = self.guest.set_theme(target_theme);
+            if let Some(tag) = self.locale.as_deref()
+                && let Ok(parsed) = crate::pack::manifest::parse_locale(tag)
+            {
+                self.guest.with_i18n(I18n::new(parsed));
+            }
+            let mount_id =
+                VmRuntime::mount(&mut self.guest.world, root, mod_id, &entry.fn_name, &[])
+                    .map_err(|err| format!("failed to mount preview `{}`: {err}", entry.fn_name))?;
+            self.active_mount_id = Some(mount_id);
+            self.status_label = format_entry_status(&self.entries, index);
+            self.guest.request_redraw();
+            let _ = self.guest.try_step();
+            return Ok(());
+        }
+
         self.rebuild_guest_in_place()
     }
 
@@ -607,7 +761,7 @@ impl PreviewSession {
         #[cfg(feature = "audio")]
         self.audio.stop_all();
         let next_flushed = Rc::new(Cell::new(true));
-        let (guest, stubbed, status) = build_guest(
+        let built = build_guest(
             &self.mirx_bytes,
             &self.resolved_extensions,
             &self.entries,
@@ -625,11 +779,61 @@ impl PreviewSession {
             #[cfg(feature = "audio")]
             &self.audio,
         )?;
-        self.guest = guest;
+        self.guest = built.app;
         self.guest_flushed = next_flushed;
-        self.stubbed_extensions = stubbed;
-        self.status_label = status;
+        self.active_module_id = built.active_module_id;
+        self.guest_root = built.guest_root;
+        self.active_mount_id = built.active_mount_id;
+        self.stubbed_extensions = built.stubbed_extensions;
+        self.status_label = built.status_label;
         Ok(())
+    }
+
+    /// Active loaded MRVM `ModuleId` when viewing a module (rather than a pure `.mirx` asset).
+    pub fn active_module_id(&self) -> Option<ModuleId> {
+        match self.view_mode {
+            ViewMode::Module => self.active_module_id,
+            ViewMode::Asset(_) => None,
+        }
+    }
+
+    /// Snapshot the full recursive `mirvm::inspect` model tree for the active Guest module.
+    pub fn inspect_models(&self) -> Vec<ModelNodeSnapshot> {
+        let Some(mod_id) = self.active_module_id() else {
+            return Vec::new();
+        };
+        self.guest.inspect_models(mod_id)
+    }
+
+    /// Returns `true` if the active Guest module exposes at least one live root `#[mirui::model]`.
+    pub fn has_models(&self) -> bool {
+        !self.inspect_models().is_empty()
+    }
+
+    /// Apply a path-addressed model edit or collection mutation to the Guest module
+    /// and immediately step/render any dirty UI effects.
+    pub fn edit_model(
+        &mut self,
+        target: &ModelEditTarget,
+        op: ModelEditOp,
+    ) -> Result<bool, String> {
+        let Some(mod_id) = self.active_module_id() else {
+            return Err("no active module in asset view mode".to_string());
+        };
+        let changed = self
+            .guest
+            .edit_model(mod_id, target, op)
+            .map_err(|err| format!("{err}"))?;
+        if changed {
+            self.guest_flushed.set(false);
+            let t0 = std::time::Instant::now();
+            self.guest.request_redraw();
+            let _ = self.guest.try_step();
+            if self.guest_flushed.take() {
+                self.last_render_us = t0.elapsed().as_micros().min(u128::from(u32::MAX)) as u32;
+            }
+        }
+        Ok(changed)
     }
 
     /// Advance Guest manual clock by `delta_ns` nanoseconds and execute one live step
@@ -999,6 +1203,17 @@ fn resolve_entry_index(entries: &[PreviewEntry], requested: Option<&str>) -> Res
     ))
 }
 
+fn format_entry_status(entries: &[PreviewEntry], active_entry: usize) -> String {
+    let Some(entry) = entries.get(active_entry) else {
+        return String::new();
+    };
+    if entries.len() > 1 {
+        format!("{} ({}/{})", entry.name, active_entry + 1, entries.len())
+    } else {
+        entry.name.clone()
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 fn build_guest(
     mirx_bytes: &[u8],
@@ -1016,7 +1231,7 @@ fn build_guest(
     strict_extensions: bool,
     flushed: Rc<Cell<bool>>,
     #[cfg(feature = "audio")] audio: &super::audio::DesktopAudioController,
-) -> Result<(GuestApp, Vec<String>, String), String> {
+) -> Result<BuiltGuest, String> {
     let fonts = build_preview_font_manager(extra_fonts)?;
 
     if let ViewMode::Asset(asset_idx) = view_mode {
@@ -1033,7 +1248,14 @@ fn build_guest(
             fonts,
             flushed,
         )?;
-        return Ok((app, Vec::new(), meta));
+        return Ok(BuiltGuest {
+            app,
+            stubbed_extensions: Vec::new(),
+            status_label: meta,
+            active_module_id: None,
+            guest_root: None,
+            active_mount_id: None,
+        });
     }
 
     let entry = entries
@@ -1113,15 +1335,55 @@ fn build_guest(
     }
 
     let root = app.spawn_root().id();
-    app.compose(root, handle.mount(entry.fn_name.clone()));
+    let mount_id = VmRuntime::mount(&mut app.world, root, handle.id(), &entry.fn_name, &[])
+        .map_err(|err| format!("failed to mount preview `{}`: {err}", entry.fn_name))?;
     app.step();
 
-    let status = if entries.len() > 1 {
-        format!("{} ({}/{})", entry.name, active_entry + 1, entries.len())
-    } else {
-        entry.name.clone()
-    };
-    Ok((app, stubbed_names, status))
+    let status = format_entry_status(entries, active_entry);
+    Ok(BuiltGuest {
+        app,
+        stubbed_extensions: stubbed_names,
+        status_label: status,
+        active_module_id: Some(handle.id()),
+        guest_root: Some(root),
+        active_mount_id: Some(mount_id),
+    })
+}
+
+fn install_exports_on_reload(
+    app: &mut GuestApp,
+    module_id: ModuleId,
+    view: ModuleView<'_>,
+    explicit_install: Option<&str>,
+) -> Result<(), String> {
+    if let Some(install_name) = explicit_install {
+        app.install_module((module_id, install_name.to_string()))
+            .map_err(|err| format!("preview installer `{install_name}` failed: {err:?}"))?;
+        return Ok(());
+    }
+    for idx in 0..view.export_count() {
+        let Some(export) = view.get_export(idx) else {
+            continue;
+        };
+        if export.kind != ExportKind::Install {
+            continue;
+        }
+        let Some(name) = view.get_str(export.name_str_idx) else {
+            continue;
+        };
+        let Some(desc) = view.get_system(export.target_idx) else {
+            continue;
+        };
+        let can_autobind = desc.init_param_types[..usize::from(desc.init_param_count)]
+            .iter()
+            .all(|&tag| tag == INIT_MODEL_SLOT);
+        if can_autobind {
+            let _ = app.install_module((module_id, name.to_string()));
+        }
+    }
+    VmRuntime::install_scheduler_exports(app, module_id)
+        .map_err(|err| format!("register scheduler exports: {err}"))?;
+    Ok(())
 }
 
 fn attach_scheduled_exports(

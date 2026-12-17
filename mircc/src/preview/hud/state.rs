@@ -8,9 +8,13 @@ use mirui::anim::without_animation;
 use mirui::render::texture::{AlignedBytes, ColorFormat, SharedTexturePixels, Texture};
 use mirui::types::{Fixed, Rect};
 
+use super::models::{
+    ModelInspectorHudHandle, ModelTreeController, ModelUiAction, RowTapOp, apply_inline_edit,
+    revert_inline_edit,
+};
 use super::style::{
     DIAG_BAR_HEIGHT, DIAG_DRAWER_EXTRA, HELP_CARD_HEIGHT, HUD_HEIGHT, INSPECTOR_HEIGHT,
-    STAGE_PADDING,
+    MODELS_PANEL_WIDTH, STAGE_PADDING,
 };
 use crate::preview::config::{PreviewColorFormat, PreviewTheme};
 use crate::preview::session::{PreviewSession, ViewMode};
@@ -26,6 +30,8 @@ pub enum HudAction {
     RotateOrientation,
     TogglePixelGrid,
     ToggleInspector,
+    ToggleModels,
+    CancelModelEdit,
     ToggleHelp,
     ZoomIn,
     ZoomOut,
@@ -86,6 +92,8 @@ pub struct PreviewHud {
     #[observe]
     pub inspector_open: bool,
     #[observe]
+    pub models_open: bool,
+    #[observe]
     pub help_open: bool,
     #[observe]
     pub pixel_grid: bool,
@@ -139,6 +147,7 @@ impl PreviewHud {
         has_assets: bool,
         viewing_assets: bool,
         inspector_open: bool,
+        models_open: bool,
         help_open: bool,
         pixel_grid: bool,
         render_time_label: String,
@@ -180,6 +189,7 @@ impl PreviewHud {
         set_if_changed!(has_assets, has_assets);
         set_if_changed!(viewing_assets, viewing_assets);
         set_if_changed!(inspector_open, inspector_open);
+        set_if_changed!(models_open, models_open);
         set_if_changed!(help_open, help_open);
         set_if_changed!(pixel_grid, pixel_grid);
         set_if_changed!(render_time_label, render_time_label);
@@ -290,6 +300,7 @@ pub(crate) struct SharedHostState {
     pub(crate) hud_visible: bool,
     pub(crate) diag_expanded: bool,
     pub(crate) inspector_open: bool,
+    pub(crate) models_open: bool,
     pub(crate) help_open: bool,
     pub(crate) pixel_grid: bool,
     pub(crate) watcher: Option<FileWatcher>,
@@ -298,7 +309,12 @@ pub(crate) struct SharedHostState {
     pub(crate) eyedropper: Option<(u16, u16, u8, u8, u8)>,
     pub(crate) cursor_pointer: bool,
     pub(crate) pending_actions: Vec<HudAction>,
+    pub(crate) pending_model_actions: Vec<ModelUiAction>,
+    pub(crate) model_tree: ModelTreeController,
     pub(crate) hud_dirty: bool,
+    pub(crate) models_dirty: bool,
+    pub(crate) request_editor_focus: bool,
+    pub(crate) clear_editor_focus: bool,
     pub(crate) hover_dirty: bool,
     pub(crate) eyedropper_dirty: bool,
     pub(crate) frame_dirty: bool,
@@ -509,6 +525,7 @@ impl SharedHostState {
             has_assets: self.session.can_toggle_assets(),
             viewing_assets: matches!(self.session.view_mode(), ViewMode::Asset(_)),
             inspector_open: self.inspector_open,
+            models_open: self.models_open,
             help_open: self.help_open,
             pixel_grid: self.pixel_grid,
             render_time_label,
@@ -565,6 +582,7 @@ impl SharedHostState {
             self.session.can_toggle_assets(),
             matches!(self.session.view_mode(), ViewMode::Asset(_)),
             self.inspector_open,
+            self.models_open,
             self.help_open,
             self.pixel_grid,
             render_time_label,
@@ -583,6 +601,14 @@ impl SharedHostState {
     pub(crate) fn push_eyedropper(&self, hud: &mut PreviewHudHandle) {
         let (_, _, eye_label, er, eg, eb, eye_active) = self.telemetry_labels();
         hud.set_eyedropper(eye_label, er, eg, eb, eye_active);
+    }
+
+    pub(crate) fn chrome_width(&self) -> u16 {
+        if self.hud_visible && self.models_open {
+            (MODELS_PANEL_WIDTH + 1) as u16
+        } else {
+            0
+        }
     }
 
     pub(crate) fn chrome_height(&self) -> u16 {
@@ -642,12 +668,16 @@ impl SharedHostState {
             HudAction::PrevEntry => {
                 let _ = self.session.step_entry(-1);
                 self.sync_guest_pixels();
+                self.model_tree.invalidate();
+                self.models_dirty = true;
                 self.hud_dirty = true;
                 self.title_dirty = true;
             }
             HudAction::NextEntry => {
                 let _ = self.session.step_entry(1);
                 self.sync_guest_pixels();
+                self.model_tree.invalidate();
+                self.models_dirty = true;
                 self.hud_dirty = true;
                 self.title_dirty = true;
             }
@@ -683,6 +713,21 @@ impl SharedHostState {
                     self.help_open = false;
                 }
                 self.hud_dirty = true;
+            }
+            HudAction::ToggleModels => {
+                self.models_open = !self.models_open;
+                if self.models_open {
+                    self.model_tree.invalidate();
+                    self.models_dirty = true;
+                } else {
+                    self.model_tree.inline_edit = None;
+                    self.clear_editor_focus = true;
+                }
+                self.hud_dirty = true;
+            }
+            HudAction::CancelModelEdit => {
+                self.pending_model_actions
+                    .push(ModelUiAction::CancelInlineEdit);
             }
             HudAction::ToggleHelp => {
                 self.help_open = !self.help_open;
@@ -731,6 +776,7 @@ impl SharedHostState {
                 if self.session.tick_ms(16, true) {
                     self.sync_guest_pixels();
                 }
+                self.models_dirty = true;
                 self.hud_dirty = true;
             }
             HudAction::Reload => {
@@ -744,12 +790,16 @@ impl SharedHostState {
                     }
                 }
                 self.sync_guest_pixels();
+                self.model_tree.invalidate();
+                self.models_dirty = true;
                 self.hud_dirty = true;
                 self.title_dirty = true;
             }
             HudAction::ToggleAssets => {
                 let _ = self.session.toggle_asset_browser();
                 self.sync_guest_pixels();
+                self.model_tree.invalidate();
+                self.models_dirty = true;
                 self.hud_dirty = true;
                 self.title_dirty = true;
             }
@@ -782,6 +832,114 @@ impl SharedHostState {
         let gx = rel_x.clamp(0.0, 1.0) * f32::from(gw);
         let gy = rel_y.clamp(0.0, 1.0) * f32::from(gh);
         Some((Fixed::from_f32(gx), Fixed::from_f32(gy)))
+    }
+
+    pub(crate) fn sync_models_if_needed(
+        &mut self,
+        models_hud: &mut ModelInspectorHudHandle,
+        force: bool,
+    ) {
+        if !self.models_open {
+            return;
+        }
+        let roots = self.session.inspect_models();
+        let fp =
+            ModelTreeController::compute_fingerprint(&roots, self.model_tree.editing_row_key());
+        if !force && fp == self.model_tree.last_fingerprint {
+            return;
+        }
+        self.model_tree.last_fingerprint = fp;
+        let (badge, rows) = self.model_tree.build_rows(&roots);
+        models_hud.sync_rows(badge, rows);
+    }
+
+    pub(crate) fn apply_model_action(
+        &mut self,
+        action: ModelUiAction,
+        models_hud: &mut ModelInspectorHudHandle,
+    ) {
+        match action {
+            ModelUiAction::RowOp(RowTapOp::None) => {}
+            ModelUiAction::RowOp(RowTapOp::ToggleCollapse(key)) => {
+                if !self.model_tree.collapsed_keys.remove(&key) {
+                    self.model_tree.collapsed_keys.insert(key);
+                }
+                self.sync_models_if_needed(models_hud, true);
+            }
+            ModelUiAction::RowOp(RowTapOp::Edit { target, op }) => {
+                // Ensure expanding container when adding items!
+                match self.session.edit_model(&target, op) {
+                    Ok(true) => {
+                        self.sync_guest_pixels();
+                        self.hud_dirty = true;
+                    }
+                    Ok(false) => {}
+                    Err(err) => {
+                        self.flash_note = Some((format!("Edit error: {err}"), 2_000_000_000));
+                        self.hud_dirty = true;
+                    }
+                }
+                self.sync_models_if_needed(models_hud, true);
+            }
+            ModelUiAction::RowOp(RowTapOp::Inline(session)) => {
+                let title = session.title.clone();
+                let init = session.initial_text.clone();
+                self.model_tree.collapsed_keys.remove(&session.row_key);
+                let doc = models_hud.editor_doc();
+                if init.len() + 256 > doc.capacity() {
+                    let _ = doc.set_capacity((init.len() + 256).max(4096));
+                }
+                let _ = doc.set_text(&init);
+                self.model_tree.inline_edit = Some(session);
+                models_hud.set_editor_banner(true, title, String::new());
+                self.request_editor_focus = true;
+                self.sync_models_if_needed(models_hud, true);
+            }
+            ModelUiAction::InlineTextChanged => {
+                let Some(inline) = self.model_tree.inline_edit.clone() else {
+                    return;
+                };
+                let text = models_hud.editor_doc().read(|s| s.to_string());
+                if let Ok(true) = apply_inline_edit(&mut self.session, &inline, &text, true) {
+                    models_hud.set_editing_error(String::new());
+                    self.sync_guest_pixels();
+                    self.hud_dirty = true;
+                    self.sync_models_if_needed(models_hud, true);
+                }
+            }
+            ModelUiAction::CommitInlineEdit => {
+                let Some(inline) = self.model_tree.inline_edit.clone() else {
+                    return;
+                };
+                let text = models_hud.editor_doc().read(|s| s.to_string());
+                match apply_inline_edit(&mut self.session, &inline, &text, false) {
+                    Ok(changed) => {
+                        if changed {
+                            self.sync_guest_pixels();
+                            self.hud_dirty = true;
+                        }
+                        self.model_tree.inline_edit = None;
+                        models_hud.set_editor_banner(false, String::new(), String::new());
+                        self.clear_editor_focus = true;
+                        self.sync_models_if_needed(models_hud, true);
+                    }
+                    Err(err) => {
+                        models_hud.set_editing_error(err);
+                    }
+                }
+            }
+            ModelUiAction::CancelInlineEdit => {
+                if let Some(inline) = self.model_tree.inline_edit.take()
+                    && revert_inline_edit(&mut self.session, &inline)
+                {
+                    self.sync_guest_pixels();
+                    self.hud_dirty = true;
+                }
+                models_hud.set_editor_banner(false, String::new(), String::new());
+                self.clear_editor_focus = true;
+                self.sync_models_if_needed(models_hud, true);
+            }
+        }
     }
 }
 

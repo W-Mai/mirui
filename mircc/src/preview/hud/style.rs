@@ -19,6 +19,7 @@ pub const INSPECTOR_HEIGHT: i32 = 34;
 pub const HELP_CARD_HEIGHT: i32 = 104;
 pub const DIAG_BAR_HEIGHT: i32 = 30;
 pub const DIAG_DRAWER_EXTRA: i32 = 88;
+pub const MODELS_PANEL_WIDTH: i32 = 276;
 pub(crate) const STAGE_PADDING: i32 = 24;
 
 // Built-in ColorToken semantic aliases (mirroring `src/gallery/demos/iris/style.rs`).
@@ -260,6 +261,26 @@ pub(crate) const ICON_BTN_STYLE: StylePreset = style! {
 pub(crate) const COMPACT_BTN_STYLE: StylePreset = style! {
     padding: Padding::hv_px(5, 2),
     border_radius: 4,
+    direction: FlexDirection::Row,
+    align: AlignItems::Center,
+    shrink: Fixed::ZERO,
+};
+
+pub(crate) const MODEL_STEP_BTN_STYLE: StylePreset = style! {
+    width: 18,
+    height: 18,
+    border_radius: 4,
+    border: (ThemedColor::Token(BORDER), 1),
+    direction: FlexDirection::Row,
+    align: AlignItems::Center,
+    shrink: Fixed::ZERO,
+};
+
+pub(crate) const MODEL_PILL_BTN_STYLE: StylePreset = style! {
+    height: 19,
+    padding: Padding::hv_px(6, 0),
+    border_radius: 4,
+    border: (ThemedColor::Token(BORDER), 1),
     direction: FlexDirection::Row,
     align: AlignItems::Center,
     shrink: Fixed::ZERO,

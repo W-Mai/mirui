@@ -8,6 +8,7 @@
 mod chrome;
 mod controls;
 mod icons;
+mod models;
 mod stage;
 mod state;
 pub(crate) mod style;
@@ -21,12 +22,14 @@ use super::session::PreviewSession;
 
 pub(crate) use chrome::preview_host_ui;
 pub(crate) use controls::{StudioHoverTracker, studio_btn_view, studio_hover_sync_system};
+pub use models::{ModelInspectorHud, ModelInspectorHudHandle};
+pub(crate) use models::{ModelTreeController, ModelUiAction};
 pub(crate) use stage::guest_stage_view;
 pub(crate) use state::{GuestFrameBuffer, SharedHostState};
 pub use state::{HudAction, PreviewHud, PreviewHudHandle};
 pub use style::{
     DIAG_BAR_HEIGHT, DIAG_DRAWER_EXTRA, HELP_CARD_HEIGHT, HUD_HEIGHT, INSPECTOR_HEIGHT,
-    studio_theme, studio_theme_for,
+    MODELS_PANEL_WIDTH, studio_theme, studio_theme_for,
 };
 
 /// Snapshot options for headless Studio chrome visual verification.
@@ -35,13 +38,23 @@ pub struct StudioSnapshotOptions {
     pub scale: u8,
     pub diag_expanded: bool,
     pub inspector_open: bool,
+    pub models_open: bool,
     pub help_open: bool,
     pub pixel_grid: bool,
+    pub studio_light: bool,
     pub hover_pos: Option<(i32, i32)>,
     pub eyedropper_guest_pos: Option<(u16, u16)>,
     /// Optional preset transition `(w, h, advance_ms)` to verify `mirui::anim::SNAPPY`
     /// spring interpolation mid-flight.
     pub spring_preset_to: Option<(u16, u16, u32)>,
+    /// Optional sequence of simulated Host pointer taps `(x, y)` (e.g. clicking Model Inspector controls).
+    pub click_positions: &'static [(i32, i32)],
+    /// Optional text committed into the focused Studio `TextInput` after `click_positions`.
+    pub typed_text: Option<&'static str>,
+    /// Press `Enter` (`PhysicalKey::Enter`) after `typed_text` to submit the inline edit.
+    pub submit_enter: bool,
+    /// Optional vertical mouse wheel scroll `(x, y, dy)` (negative `dy` scrolls down).
+    pub wheel_scroll: Option<(i32, i32, i32)>,
 }
 
 /// Render a headless PNG of the complete Studio Host UI with full options.
@@ -52,8 +65,11 @@ pub fn render_studio_chrome_snapshot_with_options(
     opts: StudioSnapshotOptions,
     out_png: &std::path::Path,
 ) -> Result<(), String> {
-    use mirui::app::{App, AppConfig};
-    use mirui::input::event::input::{InputEvent, PointerKind};
+    use super::config::PreviewTheme;
+    use mirui::app::{App, AppConfig, HeadlessFlush};
+    use mirui::input::event::input::{
+        InputEvent, KEY_BACKSPACE, KEY_RETURN, PhysicalKey, PointerKind, TextCommitted,
+    };
     use mirui::surface::framebuf::FramebufSurface;
 
     let (gw, gh, rgba) = session.guest_rgba_pixels();
@@ -78,7 +94,15 @@ pub fn render_studio_chrome_snapshot_with_options(
             DIAG_BAR_HEIGHT as u16
         };
     }
-    let stage_size = (win_w, win_h.saturating_sub(chrome_h).max(1));
+    let chrome_w = if opts.models_open {
+        (MODELS_PANEL_WIDTH + 1) as u16
+    } else {
+        0
+    };
+    let stage_size = (
+        win_w.saturating_sub(chrome_w).max(1),
+        win_h.saturating_sub(chrome_h).max(1),
+    );
 
     let shared = Rc::new(RefCell::new(SharedHostState {
         session,
@@ -89,6 +113,7 @@ pub fn render_studio_chrome_snapshot_with_options(
         hud_visible: true,
         diag_expanded: opts.diag_expanded,
         inspector_open: opts.inspector_open,
+        models_open: opts.models_open,
         help_open: opts.help_open,
         pixel_grid: opts.pixel_grid,
         watcher: None,
@@ -97,7 +122,12 @@ pub fn render_studio_chrome_snapshot_with_options(
         eyedropper: initial_eye,
         cursor_pointer: false,
         pending_actions: Vec::new(),
+        pending_model_actions: Vec::new(),
+        model_tree: ModelTreeController::default(),
         hud_dirty: false,
+        models_dirty: opts.models_open,
+        request_editor_focus: false,
+        clear_editor_focus: false,
         hover_dirty: false,
         eyedropper_dirty: false,
         frame_dirty: false,
@@ -109,7 +139,12 @@ pub fn render_studio_chrome_snapshot_with_options(
         .with_fonts(fonts)
         .with_config(AppConfig::default())
         .build();
-    let _ = app.set_theme(studio_theme());
+    let host_theme = if opts.studio_light {
+        studio_theme_for(PreviewTheme::Light)
+    } else {
+        studio_theme()
+    };
+    let _ = app.set_theme(host_theme);
     app.with_default_systems();
     app.with_widget(guest_stage_view::view());
     app.with_widget(studio_btn_view::view());
@@ -118,9 +153,117 @@ pub fn render_studio_chrome_snapshot_with_options(
 
     let hud_model = shared.borrow().build_hud_model();
     let mut hud = app.add_model(hud_model).finish();
+    let mut models = app.add_model(ModelInspectorHud::default()).finish();
+    if opts.models_open {
+        shared.borrow_mut().sync_models_if_needed(&mut models, true);
+    }
     let root = app.spawn_root().id();
-    app.compose(root, preview_host_ui(hud.clone(), Rc::clone(&shared)));
+    app.compose(
+        root,
+        preview_host_ui(hud.clone(), models.clone(), Rc::clone(&shared)),
+    );
     app.step();
+
+    let flush_host_actions = |app: &mut App<FramebufSurface<HeadlessFlush>>,
+                              shared: &Rc<RefCell<SharedHostState>>,
+                              hud: &mut PreviewHudHandle,
+                              models: &mut ModelInspectorHudHandle| {
+        loop {
+            let (hud_acts, mod_acts) = {
+                let mut st = shared.borrow_mut();
+                (
+                    st.pending_actions.drain(..).collect::<Vec<_>>(),
+                    st.pending_model_actions.drain(..).collect::<Vec<_>>(),
+                )
+            };
+            if hud_acts.is_empty() && mod_acts.is_empty() {
+                break;
+            }
+            {
+                let mut st = shared.borrow_mut();
+                for act in hud_acts {
+                    st.apply_action(act);
+                }
+                for mact in mod_acts {
+                    st.apply_model_action(mact, models);
+                }
+                let next_w = win_w.saturating_sub(st.chrome_width()).max(1);
+                let next_h = win_h.saturating_sub(st.chrome_height()).max(1);
+                st.stage_size = (next_w, next_h);
+                if core::mem::take(&mut st.models_dirty) {
+                    st.sync_models_if_needed(models, false);
+                }
+                if core::mem::take(&mut st.hud_dirty) {
+                    st.push_hud(hud);
+                } else if core::mem::take(&mut st.frame_dirty) {
+                    hud.bump_frame();
+                }
+            }
+            app.step();
+        }
+    };
+
+    for &(cx, cy) in opts.click_positions {
+        let fx = Fixed::from_int(cx);
+        let fy = Fixed::from_int(cy);
+        app.send_input(InputEvent::PointerDown {
+            kind: PointerKind::Mouse,
+            id: 0,
+            x: fx,
+            y: fy,
+        });
+        app.send_input(InputEvent::PointerUp {
+            kind: PointerKind::Mouse,
+            id: 0,
+            x: fx,
+            y: fy,
+        });
+        app.step();
+        flush_host_actions(&mut app, &shared, &mut hud, &mut models);
+        app.step();
+    }
+
+    if let Some(text) = opts.typed_text {
+        // Select-all + replace via Backspace or set document directly through TextCommitted
+        for _ in 0..64 {
+            app.send_input(InputEvent::Key {
+                code: KEY_BACKSPACE,
+                physical: Some(PhysicalKey::Backspace),
+                pressed: true,
+                repeat: Some(false),
+                modifiers: None,
+            });
+        }
+        app.step();
+        flush_host_actions(&mut app, &shared, &mut hud, &mut models);
+        if !text.is_empty() {
+            app.send_input(InputEvent::TextCommitted(TextCommitted::new(text)));
+            app.step();
+            flush_host_actions(&mut app, &shared, &mut hud, &mut models);
+        }
+    }
+
+    if opts.submit_enter {
+        app.send_input(InputEvent::Key {
+            code: KEY_RETURN,
+            physical: Some(PhysicalKey::Enter),
+            pressed: true,
+            repeat: Some(false),
+            modifiers: None,
+        });
+        app.step();
+        flush_host_actions(&mut app, &shared, &mut hud, &mut models);
+    }
+
+    if let Some((wx, wy, dy)) = opts.wheel_scroll {
+        app.send_input(InputEvent::Wheel {
+            dx: Fixed::ZERO,
+            dy: Fixed::from_int(dy),
+            x: Fixed::from_int(wx),
+            y: Fixed::from_int(wy),
+        });
+        app.step();
+    }
 
     if let Some((pw, ph, advance_ms)) = opts.spring_preset_to {
         let initial_rect = shared.borrow().guest_rect;

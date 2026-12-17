@@ -470,7 +470,7 @@ fn studio_chrome_renders_locked_hud_narrow_window_and_diagnostic_drawer() {
         480,
         2,
         false,
-        Some((648, 460)),
+        Some((624, 460)),
         &locked_png,
     )
     .expect("render locked studio chrome with hover");
@@ -608,6 +608,492 @@ fn studio_chrome_renders_locked_hud_narrow_window_and_diagnostic_drawer() {
     )
     .expect("render studio SNAPPY spring mid-flight");
     assert_valid_png(&spring_png);
+
+    let _ = std::fs::remove_dir_all(&temp);
+}
+
+const RICH_STUDIO_MODELS_V1: &str = r#"
+use mirui::prelude::*;
+use mirui::ui::widgets::{Text, TextDocument};
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub struct Pair {
+    pub x: i32,
+    pub y: i32,
+}
+
+#[derive(Clone, PartialEq, Eq)]
+pub enum DriveMode {
+    Eco,
+    Boost(i32),
+}
+
+#[model]
+pub struct SubCfg {
+    #[observe]
+    pub host: String,
+    #[observe]
+    pub active: bool,
+}
+
+#[model]
+impl SubCfg {
+    pub fn new() -> Self {
+        Self {
+            host: String::from("usb-0"),
+            active: true,
+        }
+    }
+}
+
+#[model]
+pub struct TaskRow {
+    #[observe]
+    pub title: String,
+    #[observe]
+    pub done: bool,
+}
+
+#[model]
+impl TaskRow {
+    pub fn new() -> Self {
+        Self {
+            title: String::from("calibrate"),
+            done: false,
+        }
+    }
+}
+
+#[model(export)]
+pub struct TelemetryModel {
+    #[observe]
+    pub pilot: String,
+    #[observe]
+    pub armed: bool,
+    #[observe]
+    pub rpm: i32,
+    #[observe]
+    pub accent: Color,
+    #[observe]
+    pub limit: Option<i32>,
+    #[observe]
+    pub mode: DriveMode,
+    #[observe]
+    pub origin: Pair,
+    #[observe]
+    pub samples: Vec<i32>,
+    pub notes: model!(owned TextDocument),
+    pub sub: model!(owned SubCfg),
+    pub tasks: model!(owned ModelList<TaskRow>),
+    pub peers: model!(owned ModelMap<String, TaskRow>),
+    pub flags: model!(owned ModelSet<String>),
+}
+
+#[model]
+impl TelemetryModel {
+    pub fn new() -> Self {
+        let mut doc = TextDocument::new();
+        let _ = doc.set_capacity(64);
+        let _ = doc.set_text("ready");
+        Self {
+            pilot: String::from("Ada"),
+            armed: true,
+            rpm: 4800,
+            accent: Color::rgba(0x4c, 0xd6, 0x80, 0xff),
+            limit: None,
+            mode: DriveMode::Eco,
+            origin: Pair { x: 12, y: 24 },
+            samples: vec![10, 20],
+            notes: doc.into(),
+            sub: SubCfg::new().into(),
+            tasks: ModelList::new().into(),
+            peers: ModelMap::new().into(),
+            flags: ModelSet::new().into(),
+        }
+    }
+}
+
+#[preview(name = "Cockpit · Dark", size = (240, 160), theme = "dark")]
+pub fn preview_dark(m: model!(TelemetryModel)) -> Entity {
+    ui! {
+        Column (
+            width: Dimension::FULL,
+            height: Dimension::FULL,
+            padding: 12,
+            gap: 5,
+            bg_color: ColorToken::Surface
+        ) {
+            Text ("COCKPIT V1", font_size: 10, text_color: ColorToken::OnSurfaceVariant)
+            Text ("{}", ${ m.pilot().clone() }, font_size: 15, text_color: ColorToken::OnSurface)
+            Row (gap: 8) {
+                Text ("RPM {}", ${ m.rpm() }, font_size: 12, text_color: ColorToken::Primary)
+                Text ("tasks:{} tags:{}", ${ m.tasks().len() }, ${ m.flags().len() }, font_size: 11, text_color: ColorToken::Secondary)
+            }
+            View (width: Dimension::FULL, height: 8, border_radius: 4, bg_color: ${ m.accent() })
+        }
+    }
+}
+
+#[preview(name = "Cockpit · Light", size = (240, 160), theme = "light")]
+pub fn preview_light(m: model!(TelemetryModel)) -> Entity {
+    ui! {
+        Column (
+            width: Dimension::FULL,
+            height: Dimension::FULL,
+            padding: 12,
+            gap: 5,
+            bg_color: ColorToken::Surface
+        ) {
+            Text ("DAYLIGHT", font_size: 10, text_color: ColorToken::OnSurfaceVariant)
+            Text ("{}", ${ m.pilot().clone() }, font_size: 15, text_color: ColorToken::OnSurface)
+            Text ("RPM {}", ${ m.rpm() }, font_size: 12, text_color: ColorToken::Primary)
+        }
+    }
+}
+"#;
+
+#[test]
+fn hot_reload_and_entry_switch_preserve_live_models_strings_and_collections() {
+    use mirvm::inspect::{
+        FieldPathSeg, InspectedChild, InspectedValue, ModelEditOp, ModelEditTarget, ScalarInput,
+    };
+
+    let dir = temp_dir("stateful-reload");
+    let src = dir.join("cockpit.rs");
+    std::fs::write(&src, RICH_STUDIO_MODELS_V1).unwrap();
+
+    let mut session = PreviewSession::open(PreviewConfig::new(&src)).expect("open rich session");
+    let roots = session.inspect_models();
+    assert_eq!(
+        roots.len(),
+        1,
+        "item-only TaskRow must not appear as a root card"
+    );
+    let slot = roots[0].slot;
+    let generation = Some(roots[0].generation);
+
+    // Mutate String, rpm, Color, Option(Some), Enum(Boost(95)), Vec, ModelList, ModelMap, ModelSet
+    assert!(
+        session
+            .edit_model(
+                &ModelEditTarget::field(slot, generation, 0),
+                ModelEditOp::SetString("Grace Hopper".to_string()),
+            )
+            .unwrap()
+    );
+    assert!(
+        session
+            .edit_model(
+                &ModelEditTarget::field(slot, generation, 2),
+                ModelEditOp::SetScalar(ScalarInput::Signed(7200)),
+            )
+            .unwrap()
+    );
+    assert!(
+        session
+            .edit_model(
+                &ModelEditTarget::field(slot, generation, 3),
+                ModelEditOp::SetScalar(ScalarInput::Color {
+                    r: 0xff,
+                    g: 0x40,
+                    b: 0x80,
+                    a: 0xff
+                }),
+            )
+            .unwrap()
+    );
+    assert!(
+        session
+            .edit_model(
+                &ModelEditTarget::field(slot, generation, 4),
+                ModelEditOp::SetOptionSome(true),
+            )
+            .unwrap()
+    );
+    assert!(
+        session
+            .edit_model(
+                &ModelEditTarget {
+                    slot,
+                    generation,
+                    path: vec![FieldPathSeg::Field(4), FieldPathSeg::OptionPayload],
+                },
+                ModelEditOp::SetScalar(ScalarInput::Signed(8500)),
+            )
+            .unwrap()
+    );
+    assert!(
+        session
+            .edit_model(
+                &ModelEditTarget::field(slot, generation, 5),
+                ModelEditOp::SetEnumVariant { disc: 1 },
+            )
+            .unwrap()
+    );
+    assert!(
+        session
+            .edit_model(
+                &ModelEditTarget {
+                    slot,
+                    generation,
+                    path: vec![FieldPathSeg::Field(5), FieldPathSeg::VariantField(0)],
+                },
+                ModelEditOp::SetScalar(ScalarInput::Signed(95)),
+            )
+            .unwrap()
+    );
+    assert!(
+        session
+            .edit_model(
+                &ModelEditTarget::slot_only(slot, generation),
+                ModelEditOp::CollectionPushDefault {
+                    child_idx: 1,
+                    key: None
+                },
+            )
+            .unwrap()
+    );
+    assert!(
+        session
+            .edit_model(
+                &ModelEditTarget::slot_only(slot, generation),
+                ModelEditOp::CollectionPushDefault {
+                    child_idx: 2,
+                    key: Some("alpha".to_string())
+                },
+            )
+            .unwrap()
+    );
+    assert!(
+        session
+            .edit_model(
+                &ModelEditTarget::slot_only(slot, generation),
+                ModelEditOp::CollectionPushDefault {
+                    child_idx: 3,
+                    key: Some("turbo".to_string())
+                },
+            )
+            .unwrap()
+    );
+
+    // Switch to preview entry 1 (Cockpit · Light) and back: all live model mutations MUST survive!
+    session.select_entry(1).expect("switch to light entry");
+    session.select_entry(0).expect("switch back to dark entry");
+
+    // Modify UI source on disk (V1 -> V2) and hot-reload: live model state MUST survive!
+    let v2_src = RICH_STUDIO_MODELS_V1.replace("COCKPIT V1", "COCKPIT V2 · HOT RELOADED");
+    std::fs::write(&src, &v2_src).unwrap();
+    let (_, _, px_before_reload) = session.guest_rgba_pixels();
+    let px_before_reload = px_before_reload.to_vec();
+    session.reload().expect("state-preserving hot reload");
+    let (_, _, px_after_reload) = session.guest_rgba_pixels();
+    assert_ne!(
+        px_before_reload, px_after_reload,
+        "Guest UI must re-render new V2 layout after hot reload"
+    );
+
+    let after = session.inspect_models();
+    assert_eq!(after.len(), 1);
+    assert_eq!(
+        after[0].fields[0].value,
+        InspectedValue::String("Grace Hopper".to_string())
+    );
+    assert!(matches!(
+        after[0].fields[2].value,
+        InspectedValue::Signed { value: 7200, .. }
+    ));
+    assert_eq!(
+        after[0].fields[3].value,
+        InspectedValue::Color {
+            r: 0xff,
+            g: 0x40,
+            b: 0x80,
+            a: 0xff
+        }
+    );
+    assert!(matches!(
+        &after[0].fields[4].value,
+        InspectedValue::Option { is_some: true, .. }
+    ));
+    assert!(matches!(
+        &after[0].fields[5].value,
+        InspectedValue::Enum { variant_name, .. } if variant_name == "Boost"
+    ));
+    assert!(
+        matches!(&after[0].children[1], InspectedChild::List { items, .. } if items.len() == 1)
+    );
+    assert!(
+        matches!(&after[0].children[2], InspectedChild::Map { entries, .. } if entries.len() == 1)
+    );
+    assert!(
+        matches!(&after[0].children[3], InspectedChild::Set { entries, .. } if entries.len() == 1)
+    );
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn studio_model_inspector_renders_and_interactively_edits_all_types() {
+    use mirvm::inspect::{FieldPathSeg, ModelEditOp, ModelEditTarget, ScalarInput};
+
+    let dump_dir = std::env::var_os("MIRCC_STUDIO_DUMP_DIR").map(PathBuf::from);
+    let temp = temp_dir("studio-models");
+    let out_dir = match &dump_dir {
+        Some(dir) => {
+            std::fs::create_dir_all(dir).expect("create dump dir");
+            dir.clone()
+        }
+        None => temp.clone(),
+    };
+
+    let src = temp.join("cockpit.rs");
+    std::fs::write(&src, RICH_STUDIO_MODELS_V1).unwrap();
+
+    let prepare_rich_session = || {
+        let mut s = PreviewSession::open(PreviewConfig::new(&src)).expect("open rich session");
+        let slot = s.inspect_models()[0].slot;
+        let _ = s.edit_model(
+            &ModelEditTarget::field(slot, None, 4),
+            ModelEditOp::SetOptionSome(true),
+        );
+        let _ = s.edit_model(
+            &ModelEditTarget {
+                slot,
+                generation: None,
+                path: vec![FieldPathSeg::Field(4), FieldPathSeg::OptionPayload],
+            },
+            ModelEditOp::SetScalar(ScalarInput::Signed(6500)),
+        );
+        let _ = s.edit_model(
+            &ModelEditTarget::field(slot, None, 5),
+            ModelEditOp::SetEnumVariant { disc: 1 },
+        );
+        let _ = s.edit_model(
+            &ModelEditTarget {
+                slot,
+                generation: None,
+                path: vec![FieldPathSeg::Field(5), FieldPathSeg::VariantField(0)],
+            },
+            ModelEditOp::SetScalar(ScalarInput::Signed(42)),
+        );
+        let _ = s.edit_model(
+            &ModelEditTarget::slot_only(slot, None),
+            ModelEditOp::CollectionPushDefault {
+                child_idx: 1,
+                key: None,
+            },
+        );
+        let _ = s.edit_model(
+            &ModelEditTarget::slot_only(slot, None),
+            ModelEditOp::CollectionPushDefault {
+                child_idx: 2,
+                key: Some("wing-1".to_string()),
+            },
+        );
+        let _ = s.edit_model(
+            &ModelEditTarget::slot_only(slot, None),
+            ModelEditOp::CollectionPushDefault {
+                child_idx: 3,
+                key: Some("hdr".to_string()),
+            },
+        );
+        s
+    };
+
+    // 8. Full Dark Studio with docked Live Models sidebar showing all types & collections
+    let s_dark = prepare_rich_session();
+    let dark_png = out_dir.join("08-studio-models-tree-dark-960x620.png");
+    mircc::preview::hud::render_studio_chrome_snapshot_with_options(
+        s_dark,
+        960,
+        620,
+        mircc::preview::hud::StudioSnapshotOptions {
+            scale: 2,
+            models_open: true,
+            inspector_open: true,
+            ..Default::default()
+        },
+        &dark_png,
+    )
+    .expect("render dark studio models tree");
+    assert_valid_png(&dark_png);
+
+    // 9. Interactive UX simulation: click `pilot` String pill in the sidebar -> opens
+    //    inline TextInput -> live-streams "Grace Hopper" into Guest canvas!
+    let edit_png = out_dir.join("09-studio-models-inline-edit-960x620.png");
+    mircc::preview::hud::render_studio_chrome_snapshot_with_options(
+        PreviewSession::open(PreviewConfig::new(&src)).expect("open interactive edit session"),
+        960,
+        620,
+        mircc::preview::hud::StudioSnapshotOptions {
+            scale: 2,
+            models_open: true,
+            click_positions: &[(932, 76)],
+            typed_text: Some("Grace Hopper"),
+            submit_enter: false,
+            ..Default::default()
+        },
+        &edit_png,
+    )
+    .expect("render active inline TextInput editing session");
+    assert_valid_png(&edit_png);
+
+    // 10. Scrolled bottom of Live Models sidebar showing expanded ModelList, ModelMap, and ModelSet items + `×` remove buttons
+    let s_scrolled = prepare_rich_session();
+    let scrolled_png = out_dir.join("10-studio-models-collections-scrolled-960x620.png");
+    mircc::preview::hud::render_studio_chrome_snapshot_with_options(
+        s_scrolled,
+        960,
+        620,
+        mircc::preview::hud::StudioSnapshotOptions {
+            scale: 2,
+            models_open: true,
+            inspector_open: true,
+            wheel_scroll: Some((820, 300, -280)),
+            ..Default::default()
+        },
+        &scrolled_png,
+    )
+    .expect("render scrolled collections in studio models tree");
+    assert_valid_png(&scrolled_png);
+
+    // 11. Full Light Studio theme (`studio_light: true` + Guest Light theme)
+    let mut s_light = prepare_rich_session();
+    s_light.select_entry(1).expect("light preview");
+    let light_png = out_dir.join("11-studio-models-light-960x620.png");
+    mircc::preview::hud::render_studio_chrome_snapshot_with_options(
+        s_light,
+        960,
+        620,
+        mircc::preview::hud::StudioSnapshotOptions {
+            scale: 2,
+            models_open: true,
+            inspector_open: true,
+            studio_light: true,
+            ..Default::default()
+        },
+        &light_png,
+    )
+    .expect("render light studio models tree");
+    assert_valid_png(&light_png);
+
+    // 12. Narrow window (680×440) with BOTH Live Models sidebar AND Inspector strip open
+    let s_narrow = prepare_rich_session();
+    let narrow_png = out_dir.join("12-studio-models-narrow-680x440.png");
+    mircc::preview::hud::render_studio_chrome_snapshot_with_options(
+        s_narrow,
+        680,
+        440,
+        mircc::preview::hud::StudioSnapshotOptions {
+            scale: 1,
+            models_open: true,
+            inspector_open: true,
+            ..Default::default()
+        },
+        &narrow_png,
+    )
+    .expect("render narrow studio models tree");
+    assert_valid_png(&narrow_png);
 
     let _ = std::fs::remove_dir_all(&temp);
 }

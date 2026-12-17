@@ -5,10 +5,12 @@
 use std::cell::RefCell;
 use std::rc::Rc;
 
+use mirui::input::event::focus::FocusState;
 use mirui::render::command::DrawCommand;
 use mirui::types::{Color, Fixed, Rect};
 use mirui::ui::theme::{ColorToken, Theme, WidgetState};
-use mirui::ui::{HitTarget, InteractionFeedback, InteractionState};
+use mirui::ui::widgets::{TextEditing, TextSelection};
+use mirui::ui::{HitTarget, InteractionFeedback, InteractionState, NamedId};
 
 use super::state::SharedHostState;
 use super::style::{BORDER, CANVAS, CHROME, ERR, INFO, INK, PRIMARY, WARN};
@@ -193,7 +195,9 @@ pub(crate) struct StudioHoverTracker(pub(crate) Rc<RefCell<SharedHostState>>);
 #[mirui::system]
 pub(crate) fn studio_hover_sync_system(
     tracker: res!(StudioHoverTracker),
+    focus: res!(mut FocusState),
     buttons: query!(StudioBtn, InteractionState),
+    named: query!(Entity, NamedId, mut TextEditing),
 ) {
     let mut active_hint: Option<(&'static str, &'static str)> = None;
     let mut any_interactive = false;
@@ -211,5 +215,23 @@ pub(crate) fn studio_hover_sync_system(
     if st.hovered_hint != active_hint {
         st.hovered_hint = active_hint;
         st.hover_dirty = true;
+    }
+    if st.clear_editor_focus {
+        focus.focused = None;
+        st.clear_editor_focus = false;
+    }
+    if st.request_editor_focus {
+        for (entity, id, editing) in named {
+            if id.as_str() == "studio_model_editor_input" {
+                let end = editing.len();
+                let _ = editing.set_selection(TextSelection {
+                    anchor: end,
+                    cursor: end,
+                });
+                focus.focused = Some(entity);
+                st.request_editor_focus = false;
+                break;
+            }
+        }
     }
 }

@@ -7,15 +7,18 @@ use std::rc::Rc;
 use mirui::app::plugin::Plugin;
 use mirui::app::{App, AppConfig};
 use mirui::ecs::World;
+use mirui::input::event::focus::FocusState;
 use mirui::input::event::input::{InputEvent, PhysicalKey};
 use mirui::render::factory::RendererFactory;
 use mirui::surface::Surface;
 use mirui::surface::softbuffer::{SoftbufferConfig, SoftbufferSurface, softbuffer_host};
 use mirui::types::Rect;
+use mirui::ui::widgets::TextInput;
 
 use super::config::PreviewConfig;
 use super::hud::{
-    GuestFrameBuffer, HUD_HEIGHT, HudAction, PreviewHudHandle, SharedHostState, StudioHoverTracker,
+    GuestFrameBuffer, HUD_HEIGHT, HudAction, ModelInspectorHud, ModelInspectorHudHandle,
+    ModelTreeController, ModelUiAction, PreviewHudHandle, SharedHostState, StudioHoverTracker,
     guest_stage_view, preview_host_ui, studio_btn_view, studio_hover_sync_system, studio_theme,
 };
 use super::session::{PreviewSession, build_preview_font_manager};
@@ -28,7 +31,12 @@ struct PreviewHostPlugin {
 impl<B: Surface, F: RendererFactory<B>> Plugin<B, F> for PreviewHostPlugin {
     fn build(&mut self, _app: &mut App<B, F>) {}
 
-    fn on_event(&mut self, _world: &mut World, event: &InputEvent) -> bool {
+    fn on_event(&mut self, world: &mut World, event: &InputEvent) -> bool {
+        let host_editing_text = world
+            .resource::<FocusState>()
+            .and_then(|f| f.focused)
+            .is_some_and(|e| world.is_alive(e) && world.has::<TextInput>(e));
+
         let mut st = self.state.borrow_mut();
 
         match event {
@@ -45,13 +53,25 @@ impl<B: Surface, F: RendererFactory<B>> Plugin<B, F> for PreviewHostPlugin {
                     st.apply_action(HudAction::SaveSnapshot);
                     return true;
                 }
+
+                // When the Studio Model Inspector's inline `TextInput` holds focus,
+                // let all typing, cursor navigation, and `Enter` pass through to Host `App`,
+                // while `Escape` cancels the inline edit session cleanly.
+                if host_editing_text {
+                    if *key == PhysicalKey::Escape {
+                        st.apply_action(HudAction::CancelModelEdit);
+                        return true;
+                    }
+                    return false;
+                }
+
                 if *key == PhysicalKey::Tab && !mods.control && !mods.alt && !mods.meta {
                     st.hud_visible = !st.hud_visible;
                     st.hud_dirty = true;
                     return true;
                 }
 
-                // Single-key shortcuts only fire when Guest has no focused text editor.
+                // Single-key shortcuts only fire when neither Host nor Guest has a focused text editor.
                 if !cmd_or_ctrl && !mods.alt && !st.session.guest_wants_keyboard() {
                     let action = match key {
                         PhysicalKey::BracketLeft => Some(HudAction::PrevEntry),
@@ -63,6 +83,7 @@ impl<B: Surface, F: RendererFactory<B>> Plugin<B, F> for PreviewHostPlugin {
                         PhysicalKey::KeyO => Some(HudAction::RotateOrientation),
                         PhysicalKey::KeyG => Some(HudAction::TogglePixelGrid),
                         PhysicalKey::KeyI => Some(HudAction::ToggleInspector),
+                        PhysicalKey::KeyS => Some(HudAction::ToggleModels),
                         PhysicalKey::Slash => Some(HudAction::ToggleHelp),
                         PhysicalKey::Equal => Some(HudAction::ZoomIn),
                         PhysicalKey::Minus => Some(HudAction::ZoomOut),
@@ -79,11 +100,15 @@ impl<B: Surface, F: RendererFactory<B>> Plugin<B, F> for PreviewHostPlugin {
                 }
                 if st.session.send_input(event.clone()) {
                     st.sync_guest_pixels();
+                    st.models_dirty = true;
                 }
                 true
             }
             InputEvent::PointerDown { kind, id, x, y } => {
                 if let Some((gx, gy)) = st.map_pointer_to_guest(*x, *y, false) {
+                    if host_editing_text && let Some(focus) = world.resource_mut::<FocusState>() {
+                        focus.focused = None;
+                    }
                     if st.session.send_input(InputEvent::PointerDown {
                         kind: *kind,
                         id: *id,
@@ -91,6 +116,7 @@ impl<B: Surface, F: RendererFactory<B>> Plugin<B, F> for PreviewHostPlugin {
                         y: gy,
                     }) {
                         st.sync_guest_pixels();
+                        st.models_dirty = true;
                     }
                     return true;
                 }
@@ -129,6 +155,7 @@ impl<B: Surface, F: RendererFactory<B>> Plugin<B, F> for PreviewHostPlugin {
                     }) {
                         st.sync_guest_pixels();
                     }
+                    st.models_dirty = true;
                     return true;
                 }
                 false
@@ -163,8 +190,12 @@ impl<B: Surface, F: RendererFactory<B>> Plugin<B, F> for PreviewHostPlugin {
                 false
             }
             InputEvent::Key { .. } | InputEvent::TextCommitted(_) | InputEvent::TextInput(_) => {
+                if host_editing_text {
+                    return false;
+                }
                 if st.session.send_input(event.clone()) {
                     st.sync_guest_pixels();
+                    st.models_dirty = true;
                 }
                 true
             }
@@ -225,6 +256,7 @@ pub fn run_window(config: PreviewConfig) -> Result<(), String> {
         hud_visible: config.hud,
         diag_expanded: false,
         inspector_open: false,
+        models_open: false,
         help_open: false,
         pixel_grid: false,
         watcher: None,
@@ -233,7 +265,12 @@ pub fn run_window(config: PreviewConfig) -> Result<(), String> {
         eyedropper: None,
         cursor_pointer: false,
         pending_actions: Vec::new(),
+        pending_model_actions: Vec::new(),
+        model_tree: ModelTreeController::default(),
         hud_dirty: false,
+        models_dirty: false,
+        request_editor_focus: false,
+        clear_editor_focus: false,
         hover_dirty: false,
         eyedropper_dirty: false,
         frame_dirty: false,
@@ -242,6 +279,8 @@ pub fn run_window(config: PreviewConfig) -> Result<(), String> {
 
     let hud_slot: Rc<RefCell<Option<PreviewHudHandle>>> = Rc::new(RefCell::new(None));
     let hud_slot_build = Rc::clone(&hud_slot);
+    let models_slot: Rc<RefCell<Option<ModelInspectorHudHandle>>> = Rc::new(RefCell::new(None));
+    let models_slot_build = Rc::clone(&models_slot);
 
     let title = shared.borrow().window_title();
     let build_state = Rc::clone(&shared);
@@ -290,21 +329,33 @@ pub fn run_window(config: PreviewConfig) -> Result<(), String> {
 
                 let hud = app.add_model(initial_hud).finish();
                 *hud_slot_build.borrow_mut() = Some(hud.clone());
+                let models = app.add_model(ModelInspectorHud::default()).finish();
+                *models_slot_build.borrow_mut() = Some(models.clone());
 
                 let root = app.spawn_root().id();
-                app.compose(root, preview_host_ui(hud, Rc::clone(&build_state)));
+                app.compose(root, preview_host_ui(hud, models, Rc::clone(&build_state)));
                 app.step();
                 app
             },
             move |app, tick| {
                 let mut st = tick_state.borrow_mut();
 
-                // 1. Drain clickable Studio HUD actions.
-                let had_actions = !st.pending_actions.is_empty();
-                if had_actions {
+                // 1. Drain clickable Studio HUD and Model Inspector actions.
+                let had_actions =
+                    !st.pending_actions.is_empty() || !st.pending_model_actions.is_empty();
+                if !st.pending_actions.is_empty() {
                     let actions: Vec<HudAction> = st.pending_actions.drain(..).collect();
                     for action in actions {
                         st.apply_action(action);
+                    }
+                }
+                if !st.pending_model_actions.is_empty() {
+                    let m_actions: Vec<ModelUiAction> =
+                        st.pending_model_actions.drain(..).collect();
+                    if let Some(models) = models_slot.borrow_mut().as_mut() {
+                        for m_action in m_actions {
+                            st.apply_model_action(m_action, models);
+                        }
                     }
                 }
 
@@ -325,16 +376,24 @@ pub fn run_window(config: PreviewConfig) -> Result<(), String> {
                         }
                     }
                     st.sync_guest_pixels();
+                    st.model_tree.invalidate();
+                    st.models_dirty = true;
                     st.hud_dirty = true;
                     st.title_dirty = true;
                 }
 
                 // 3. Track Host stage size & sync responsive Free-mode Guest resize.
                 let (lw, lh) = app.backend.logical_size();
-                let next_stage = (lw.max(1), lh.saturating_sub(st.chrome_height()).max(1));
+                let next_stage = (
+                    lw.saturating_sub(st.chrome_width()).max(1),
+                    lh.saturating_sub(st.chrome_height()).max(1),
+                );
                 let stage_resized = st.stage_size != next_stage;
                 if stage_resized {
                     st.stage_size = next_stage;
+                    if had_actions {
+                        st.hud_dirty = true;
+                    }
                 }
                 if !st.session.is_size_locked() && st.session.logical_size() != next_stage {
                     st.session.resize_guest(next_stage.0, next_stage.1);
@@ -349,6 +408,13 @@ pub fn run_window(config: PreviewConfig) -> Result<(), String> {
                     && st.session.tick_ns(tick.delta_ns, false)
                 {
                     st.sync_guest_pixels();
+                    st.models_dirty = true;
+                }
+
+                if core::mem::take(&mut st.models_dirty)
+                    && let Some(models) = models_slot.borrow_mut().as_mut()
+                {
+                    st.sync_models_if_needed(models, false);
                 }
 
                 // 5. Decay transient flash toast in HUD.

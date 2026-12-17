@@ -15,6 +15,7 @@ use mirui::ui::theme::ThemedColor;
 
 use super::controls::{StudioBtn, StudioBtnTone};
 use super::icons::*;
+use super::models::{ModelInspectorHud, compose_models_sidebar};
 use super::stage::GuestStageView;
 use super::state::{HudAction, PreviewHud, SharedHostState};
 use super::style::*;
@@ -254,7 +255,7 @@ fn compose_shortcuts_card() -> Entity {
                 Column (gap: 5, align: AlignItems::FlexStart) {
                     Text ("STUDIO TOOLS", text_color: MUTED, font_size: 9, paragraph: label())
                     Text (
-                        "I  Inspector & Presets   ·   ?  Keys",
+                        "S  Live Models   ·   I  Inspector   ·   ?  Keys",
                         text_color: INK_SOFT,
                         font_size: 10,
                         paragraph: label()
@@ -629,6 +630,7 @@ fn compose_tools_capsule(hud: model!(PreviewHud), state: HostRef) -> Entity {
     let act_reload = Rc::clone(&state);
     let act_theme = Rc::clone(&state);
     let act_audio = Rc::clone(&state);
+    let act_models = Rc::clone(&state);
     let act_insp = Rc::clone(&state);
     ui! {
         Row (style: WELL_STYLE, gap: 1) {
@@ -687,6 +689,18 @@ fn compose_tools_capsule(hud: model!(PreviewHud), state: HostRef) -> Entity {
                 )
             } on Tap { push_action(&act_audio, HudAction::ToggleAudioMute); }
             compose_divider ()
+            StudioBtn (
+                style: ICON_BTN_STYLE,
+                tone: ${ if hud.models_open() { StudioBtnTone::PrimaryActive } else { StudioBtnTone::Ghost } },
+                hint_label: "Live Models",
+                hint_key: "S"
+            ) {
+                Icon (
+                    path: ICON_MODELS,
+                    color: ${ if hud.models_open() { PRIMARY_SOFT } else { INK_SOFT } },
+                    size: Dimension::px(11)
+                )
+            } on Tap { push_action(&act_models, HudAction::ToggleModels); }
             StudioBtn (
                 style: ICON_BTN_STYLE,
                 tone: ${
@@ -779,7 +793,11 @@ fn compose_dock(hud: model!(PreviewHud), state: HostRef) -> Entity {
 
 /// Top-level Playground-Studio host composition.
 #[mirui::compose]
-pub(crate) fn preview_host_ui(hud: model!(PreviewHud), state: HostRef) -> Entity {
+pub(crate) fn preview_host_ui(
+    hud: model!(PreviewHud),
+    models: model!(ModelInspectorHud),
+    state: HostRef,
+) -> Entity {
     ui! {
         Column (
             width: Dimension::FULL,
@@ -787,16 +805,25 @@ pub(crate) fn preview_host_ui(hud: model!(PreviewHud), state: HostRef) -> Entity
             bg_color: CANVAS,
             align: AlignItems::Stretch
         ) {
-            GuestStageView (
-                state: Some(Rc::clone(&state)),
-                rev: ${ hud.frame_rev() },
-                vis_w: ${ hud.stage_vis_w() },
-                vis_h: ${ hud.stage_vis_h() },
-                bezel_alpha: ${ hud.stage_bezel_alpha() },
-                animate: (vis_w = SNAPPY, vis_h = SNAPPY, bezel_alpha = SNAPPY),
+            Row (
                 width: Dimension::FULL,
-                grow: Fixed::ONE
-            )
+                grow: Fixed::ONE,
+                align: AlignItems::Stretch
+            ) {
+                GuestStageView (
+                    state: Some(Rc::clone(&state)),
+                    rev: ${ hud.frame_rev() },
+                    vis_w: ${ hud.stage_vis_w() },
+                    vis_h: ${ hud.stage_vis_h() },
+                    bezel_alpha: ${ hud.stage_bezel_alpha() },
+                    animate: (vis_w = SNAPPY, vis_h = SNAPPY, bezel_alpha = SNAPPY),
+                    grow: Fixed::ONE,
+                    height: Dimension::FULL
+                )
+                if ${ hud.hud_visible() && hud.models_open() } {
+                    compose_models_sidebar (models.clone(), Rc::clone(&state))
+                }
+            }
             compose_floating_pill (hud.clone())
             if ${ !hud.diag_summary().is_empty() } {
                 compose_diag_banner (hud.clone(), Rc::clone(&state))
