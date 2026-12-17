@@ -78,7 +78,14 @@
         document.documentElement.setAttribute("data-mode", focusMode ? "focus" : "home");
 
         var language = "";
-        try { language = localStorage.getItem("mirui-language") || ""; } catch (_) {}
+        var queryLang = (params.get("lang") || "").toLowerCase();
+        if (queryLang === "zh" || queryLang === "en") {
+          language = queryLang;
+          try { localStorage.setItem("mirui-language", language); } catch (_) {}
+        }
+        if (language !== "zh" && language !== "en") {
+          try { language = localStorage.getItem("mirui-language") || ""; } catch (_) {}
+        }
         if (language !== "zh" && language !== "en") {
           var preferred = (navigator.languages && navigator.languages[0]) || navigator.language || "en";
           language = preferred.toLowerCase().startsWith("zh") ? "zh" : "en";
@@ -1106,7 +1113,7 @@
           <a href="#how" data-i18n="nav.how">How it works</a>
           <a href="#targets" data-i18n="nav.targets">Targets</a>
           <a href="#start" data-i18n="nav.start">Get started</a>
-          <a href="/docs/dev/playground/" data-i18n="nav.playground">Playground</a>
+          <a href="/playground/" data-i18n="nav.playground">Playground</a>
           <a href="/docs/" data-i18n="nav.docs">Docs</a>
         </nav>
         <div class="site-actions">
@@ -1139,7 +1146,7 @@
         <a href="#how" data-i18n="nav.how">How it works</a>
         <a href="#targets" data-i18n="nav.targets">Targets</a>
         <a href="#start" data-i18n="nav.start">Get started</a>
-        <a href="/docs/dev/playground/" data-i18n="nav.playground">Playground</a>
+        <a href="/playground/" data-i18n="nav.playground">Playground</a>
         <a href="/docs/" data-i18n="nav.docs">Docs</a>
         <a href="https://github.com/W-Mai/mirui" target="_blank" rel="noopener">GitHub</a>
       </nav>
@@ -2564,7 +2571,16 @@ fn counter_panel(counter: model!(Counter)) {
         const catalog = JSON.parse(wasmBindings.demo_catalog_json());
         const demosBySlug = new Map(catalog.map((demo) => [demo.slug, demo]));
         let siteMode = document.documentElement.dataset.mode === "focus" ? "focus" : "home";
-        let activeSlug = params.get("demo") || (siteMode === "home" ? homeDemo : defaultDemo);
+        const hashSlug = (!params.has("demo") && location.hash.length > 1)
+          ? decodeURIComponent(location.hash.slice(1))
+          : "";
+        if (siteMode === "home" && hashSlug && demosBySlug.has(hashSlug)) {
+          siteMode = "focus";
+          document.documentElement.dataset.mode = "focus";
+        }
+        let activeSlug = params.get("demo")
+          || (siteMode === "focus" && hashSlug && demosBySlug.has(hashSlug) ? hashSlug : null)
+          || (siteMode === "home" ? homeDemo : defaultDemo);
         let activeDemo = demosBySlug.get(activeSlug);
         if (!activeDemo) {
           activeSlug = defaultDemo;
@@ -5211,7 +5227,7 @@ fn counter_panel(counter: model!(Counter)) {
               else link.removeAttribute("aria-current");
             }
           }, { rootMargin: "-25% 0px -60%", threshold: [0, 0.2, 0.6] });
-          for (const section of document.querySelectorAll("#home, #play, #demos, #how, #targets, #start")) sectionObserver.observe(section);
+          for (const section of document.querySelectorAll("#home, #play, #demos, #live, #how, #targets, #showcase, #start")) sectionObserver.observe(section);
         } else {
           for (const target of revealTargets) target.classList.add("in-view");
         }
@@ -5548,14 +5564,15 @@ fn counter_panel(counter: model!(Counter)) {
 
         // Seed history without rewriting the canonical landing URL.
         if (siteMode === "home") {
-          const sectionHash = ["#home", "#play", "#demos", "#live", "#how", "#targets", "#start"].includes(location.hash) ? location.hash : "";
+          const sectionHash = ["#home", "#play", "#demos", "#live", "#how", "#targets", "#showcase", "#start"].includes(location.hash) ? location.hash : "";
           history.replaceState({ mode: "home", demo: activeSlug, scrollY: 0 }, "", location.pathname + sectionHash);
           applySiteMode("home", false);
           if (sectionHash) {
             requestAnimationFrame(() => document.querySelector(sectionHash)?.scrollIntoView({ block: "start" }));
           }
         } else {
-          history.replaceState({ mode: "focus", demo: activeSlug, fromHome: false, scrollY: 0 }, "", location.search || ("?demo=" + encodeURIComponent(activeSlug)));
+          const focusUrl = params.has("demo") ? location.search : ("?demo=" + encodeURIComponent(activeSlug));
+          history.replaceState({ mode: "focus", demo: activeSlug, fromHome: false, scrollY: 0 }, "", focusUrl);
           applySiteMode("focus", false);
         }
       });

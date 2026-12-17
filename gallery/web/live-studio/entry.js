@@ -137,10 +137,13 @@ function candidateWasmUrls() {
     const custom = new URLSearchParams(window.location.search).get('play_vm');
     if (custom) urls.push(custom);
   } catch {}
-  urls.push('/play-vm/mirui-mirvm-playground.js');
-  urls.push('/docs/dev/play-vm/mirui-mirvm-playground.js');
   const host = window.location.hostname;
-  if (host === 'localhost' || host === '127.0.0.1') {
+  const isLocal = host === 'localhost' || host === '127.0.0.1';
+  if (isLocal) {
+    urls.push('/play-vm/mirui-mirvm-playground.js');
+  }
+  urls.push('/docs/dev/play-vm/mirui-mirvm-playground.js');
+  if (isLocal) {
     urls.push('http://localhost:5173/docs/dev/play-vm/mirui-mirvm-playground.js');
   }
   return urls;
@@ -330,7 +333,7 @@ export function mountLandingLiveStudio(root, options = {}) {
   const studioLabel = el('span', { text: t('studio') });
   const studioLink = el('a', {
     class: 'ls-studio-cta',
-    href: '/docs/dev/playground/?preset=flight',
+    href: '/playground/?preset=flight',
     target: '_blank',
     rel: 'noopener',
   }, [studioLabel, el('span', { html: ICONS.external })]);
@@ -718,13 +721,13 @@ export function mountLandingLiveStudio(root, options = {}) {
     const baseFiles = preset.files;
     const isModified = Object.keys(currentFiles).some((k) => currentFiles[k] !== baseFiles[k]);
     if (!isModified) {
-      studioLink.href = `/docs/dev/playground/?preset=${encodeURIComponent(preset.id)}`;
+      studioLink.href = `/playground/?preset=${encodeURIComponent(preset.id)}`;
     } else {
       const payload = isCurrentMultiFile()
         ? { preset: preset.id, files: currentFiles, activeFile }
         : { preset: preset.id, code: currentFiles['lib.rs'] || '' };
       const hash = encodeShareHash(payload);
-      studioLink.href = `/docs/dev/playground/#${hash}`;
+      studioLink.href = `/playground/#${hash}`;
     }
   }
   updateStudioLink();

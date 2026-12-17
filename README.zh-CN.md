@@ -22,7 +22,7 @@
 
   <p>
     <a href="https://mirui.rs/">在线画廊</a>
-    · <a href="https://mirui.rs/docs/playground/">Playground Studio</a>
+    · <a href="https://mirui.rs/playground/">Playground Studio</a>
     · <a href="https://mirui.rs/docs/zh/">中文手册</a>
     · <a href="#快速开始">快速开始</a>
     · <a href="#架构与目标平台">架构与后端</a>
@@ -141,7 +141,7 @@ let renderer = Hybrid::new(sw_renderer, dma_blitter);
 
 ## 在线画廊与示例
 
-可以直接在 [mirui.rs](https://mirui.rs/) 体验交互式浏览器示例，或在 [Playground Studio](https://mirui.rs/docs/playground/) 里在线编辑并实时热重载多文件 `.mirx` 工程（内置自适应 **Pace** 手表、2.5D **Flight PID Deck**、Web Audio **三音琴 Chimes**、`v1 街道 ⇄ v2 赛道` **遥测仪表盘** 热替换保状态、`Format ui!` 格式化与纯协议 **Web Serial / WebHID / Web BLE Live-Link**），也可以在本地运行原生示例：
+可以直接在 [mirui.rs](https://mirui.rs/) 体验交互式浏览器示例，或在 [Playground Studio](https://mirui.rs/playground/) 里在线编辑并实时热重载多文件 `.mirx` 工程（内置自适应 **Pace** 手表、2.5D **Flight PID Deck**、Web Audio **三音琴 Chimes**、`v1 街道 ⇄ v2 赛道` **遥测仪表盘** 热替换保状态、`Format ui!` 格式化与纯协议 **Web Serial / WebHID / Web BLE Live-Link**），也可以在本地运行原生示例：
 
 | 示例 | 展示重点 | 本地运行命令 |
 | --- | --- | --- |
@@ -383,7 +383,7 @@ fn advance(counter: model!(Counter)) {
 - **`#![no_std]` 零稳态分配沙箱** — `mirvm` 内置单遍字节码 Verifier，在零 `unsafe` 前提下强制执行指令预算与调用栈上限，并隔离挂载故障（损坏或缺失的模块由 `mirvm::mount` 渲染安全故障框，绝不 panic 拖垮宿主固件）。
 - **原子热替换并保留运行时状态** — 重载 `.mirx` 模块时原子替换其 UI 树、系统与定时器，同时按兼容的字段 schema 保留已存活的 `#[model]` 实例状态，实现 OTA 换肤与功能升级不丢用户状态。
 - **自包含 `.mirx` 包与零样板扩展接口** — `mirvm.toml` 可将多文件 Rust 源码与字体、图片、矢量、多语言词表及第三方扩展资产（如 2.5D `SpriteStack` 模型）打包进单个 `.mirx` 文件，并自动生成类型安全常量模块 `mod assets;`。外部扩展通过 `#[mirui::native(commands(...))]`、`mirui::ecs::DeferredCommands` 与 `ModuleResourcesPlugin::with_asset::<A>()` 无缝接入。
-- **一等 `#[preview]`、固件选表裁剪与 Live-Link** — `#[preview(name, size, theme)]` 统一服务无头仿真测试与多变体预览；`mircc native-profile` + `ModuleResourcesPlugin::from_profile` + `VmLimits::mcu_standard()` 可将固件精确裁剪到目标模块所需的原生调用集合；[`mirui-live`](extensions/live) 则通过 USB / UART / BLE / TCP / WebHID 将真机直连 [Playground Studio](https://mirui.rs/docs/playground/)，实现零烧录推送、2D X-Ray、设备日志回传与双向状态同步。
+- **一等 `#[preview]`、固件选表裁剪与 Live-Link** — `#[preview(name, size, theme)]` 统一服务无头仿真测试与多变体预览；`mircc native-profile` + `ModuleResourcesPlugin::from_profile` + `VmLimits::mcu_standard()` 可将固件精确裁剪到目标模块所需的原生调用集合；[`mirui-live`](extensions/live) 则通过 USB / UART / BLE / TCP / WebHID 将真机直连 [Playground Studio](https://mirui.rs/playground/)，实现零烧录推送、2D X-Ray、设备日志回传与双向状态同步。
 
 ```rust
 // 1. 一次编写（既可静态编译进固件，也可由 mircc 打包为 hud.mirx）：

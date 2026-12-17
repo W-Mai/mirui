@@ -22,7 +22,7 @@
 
   <p>
     <a href="https://mirui.rs/">Live Gallery</a>
-    · <a href="https://mirui.rs/docs/playground/">Playground Studio</a>
+    · <a href="https://mirui.rs/playground/">Playground Studio</a>
     · <a href="https://mirui.rs/docs/">Manual</a>
     · <a href="#quick-start">Quick Start</a>
     · <a href="#architecture--targets">Architecture</a>
@@ -85,7 +85,7 @@ fn build_root() {
 - `mirui::prelude` exports `App`, layout types, `Color` / `Dimension` / `Fixed`, built-in icons, ECS roles, theme tokens, and authoring macros. Surface backends, plugins, and widget kinds remain on their canonical module paths.
 - Use `App::builder(backend).with_config(AppConfig::mcu_standard())` (or `AppConfig::desktop()`) to configure renderer factories (`SwRendererFactory::affine()` for affine-only firmware), font caches, and offscreen budgets; drive low-power loops cleanly with `App::try_step() -> Result<StepOutcome, RenderError>`.
 - `#[compose]` builds a stack-held composition executed via `app.compose(root, build_root())`. Inside a `ui!` tree, invoke another compose function directly (`status_row(model, "ready")`), or via `ui!(status_row(model, "ready"))` inside a composition body.
-- Enable `sync` when sharing textures, pixel guards, byte sources, or immutable cache handles across threads. See [`docs/shared-textures.md`](docs/shared-textures.md).
+- Enable `sync` when sharing textures, pixel guards, byte sources, or immutable cache handles across threads. See [`docs/en/shared-textures.md`](docs/en/shared-textures.md).
 
 ---
 
@@ -112,7 +112,7 @@ fn build_root() {
 | **Mobile** | Android, iOS | `wgpu`, `wgpu-android`, or software rasterizer |
 | **Browser** | WebAssembly | `web-canvas` (+ `web-audio`) |
 
-See [`docs/quickstart.md`](docs/quickstart.md) for mobile, ESP32-C3, and multi-target workspace setup, and [`docs/backend-targets.md`](docs/backend-targets.md) for backend details.
+See [`docs/en/quickstart.md`](docs/en/quickstart.md) for mobile, ESP32-C3, and multi-target workspace setup, and [`docs/en/backend-targets.md`](docs/en/backend-targets.md) for backend details.
 
 ### Hybrid Routing (`compose_backend!`)
 
@@ -135,13 +135,13 @@ compose_backend! {
 let renderer = Hybrid::new(sw_renderer, dma_blitter);
 ```
 
-The `default` field owns the target; routed fields implement `RenderEngine<Target>` with begin/end barriers around submission. See [`docs/backend-fallback.md`](docs/backend-fallback.md) and `gallery/examples/backends/compose_backend_dsl.rs`.
+The `default` field owns the target; routed fields implement `RenderEngine<Target>` with begin/end barriers around submission. See [`docs/en/backend-fallback.md`](docs/en/backend-fallback.md) and `gallery/examples/backends/compose_backend_dsl.rs`.
 
 ---
 
 ## Live Gallery & Examples
 
-Try interactive browser demos at [mirui.rs](https://mirui.rs/), edit and hot-reload multi-file `.mirx` projects right in the browser with [Playground Studio](https://mirui.rs/docs/playground/) (including the adaptive **Pace** watch, 2.5D **Flight PID Deck**, Web Audio **Chimes**, live `v1 ⇄ v2` **Telemetry HUD** hot-swap, `Format ui!`, and protocol-only **Web Serial / WebHID / Web BLE Live-Link**), or launch native builds from the workspace:
+Try interactive browser demos at [mirui.rs](https://mirui.rs/), edit and hot-reload multi-file `.mirx` projects right in the browser with [Playground Studio](https://mirui.rs/playground/) (including the adaptive **Pace** watch, 2.5D **Flight PID Deck**, Web Audio **Chimes**, live `v1 ⇄ v2` **Telemetry HUD** hot-swap, `Format ui!`, and protocol-only **Web Serial / WebHID / Web BLE Live-Link**), or launch native builds from the workspace:
 
 | Demo | Focus | Native Command |
 | --- | --- | --- |
@@ -270,7 +270,7 @@ fn install_counter<B: Surface, F: RendererFactory<B>>(app: &mut App<B, F>, root:
 - Attach models to entities with `#[component]` and consume them in typed `#[view(component = T)]` paint/attach/input/system hooks (`watch(...)`, `view().with_systems([...])`).
 - Nest child state with `child: model!(owned Child)`: one registration, single-tree atomic notifications, and preserved field identity across data replacement.
 - Mutable model methods returning `Result<T, E>` discard pending notifications and effects on `Err`.
-- Deep dives: [State management](docs/state-management.md) · [Model collections](docs/model-collections.md) · [Events & callbacks](docs/events.md) · [Composition](docs/composition.md).
+- Deep dives: [State management](docs/en/state-management.md) · [Model collections](docs/en/model-collections.md) · [Events & callbacks](docs/en/events.md) · [Composition](docs/en/composition.md).
 
 ### ECS Systems & Queries
 
@@ -349,7 +349,7 @@ fn advance(counter: model!(Counter)) {
 }
 ```
 
-Register with `app.add_system(AnimateOpacity::system())` and `app.add_timer(advance::timer(counter))`. Multi-touch pinch/rotate gestures, `StreamingStorage` pinned snapshots, `ResourceManager::overlay` (`ResourceLayer`) / `SharedBytes` zero-copy mappings, and scripted `SimAction` tests are built in; see [`docs/scrolling.md`](docs/scrolling.md), [`docs/resources.md`](docs/resources.md), and [`docs/typography.md`](docs/typography.md).
+Register with `app.add_system(AnimateOpacity::system())` and `app.add_timer(advance::timer(counter))`. Multi-touch pinch/rotate gestures, `StreamingStorage` pinned snapshots, `ResourceManager::overlay` (`ResourceLayer`) / `SharedBytes` zero-copy mappings, and scripted `SimAction` tests are built in; see [`docs/en/scrolling.md`](docs/en/scrolling.md), [`docs/en/resources.md`](docs/en/resources.md), and [`docs/en/typography.md`](docs/en/typography.md).
 
 ### Built-in Plugins
 
@@ -383,7 +383,7 @@ Custom plugins implement `mirui::app::plugin::Plugin`.
 - **`#![no_std]` zero-steady-state-alloc sandbox** — `mirvm` runs a single-pass bytecode verifier, enforces instruction and stack budgets with zero `unsafe`, and isolates mount faults (`mirvm::mount` renders a non-panicking fault box instead of taking down host firmware).
 - **Atomic hot-swap with state preservation** — reloading a `.mirx` module atomically replaces its UI trees, systems, and timers while preserving live `#[model]` field state across compatible schemas, enabling OTA skin/feature updates without resetting user state.
 - **Self-contained `.mirx` bundles & extension seams** — `mirvm.toml` packages multi-file Rust sources alongside fonts, images, vectors, i18n tables, and extension assets (such as 2.5D `SpriteStack` models) into one `.mirx` file, auto-generating typed `mod assets;` constants. Extensions plug in without hand-written glue via `#[mirui::native(commands(...))]`, `mirui::ecs::DeferredCommands`, and `ModuleResourcesPlugin::with_asset::<A>()`.
-- **First-class `#[preview]`, firmware profiles & Live-Link** — `#[preview(name, size, theme)]` drives headless simulation tests and multi-variant previews alike; `mircc native-profile` + `ModuleResourcesPlugin::from_profile` + `VmLimits::mcu_standard()` trim firmware to only the native calls used by target modules; and [`mirui-live`](extensions/live) connects any target (USB/UART/BLE/TCP/WebHID) to [Playground Studio](https://mirui.rs/docs/playground/) for zero-reflash OTA push, 2D X-Ray, remote logs, and bidirectional model sync.
+- **First-class `#[preview]`, firmware profiles & Live-Link** — `#[preview(name, size, theme)]` drives headless simulation tests and multi-variant previews alike; `mircc native-profile` + `ModuleResourcesPlugin::from_profile` + `VmLimits::mcu_standard()` trim firmware to only the native calls used by target modules; and [`mirui-live`](extensions/live) connects any target (USB/UART/BLE/TCP/WebHID) to [Playground Studio](https://mirui.rs/playground/) for zero-reflash OTA push, 2D X-Ray, remote logs, and bidirectional model sync.
 
 ```rust
 // 1. Author once (compiles both AOT and via `mircc` into `hud.mirx`):
@@ -448,7 +448,7 @@ ui! {
 
 </details>
 
-See [`docs/dynamic-modules.md`](docs/dynamic-modules.md) for the full compiler subset, host binding, and OTA workflow.
+See [`docs/en/dynamic-modules.md`](docs/en/dynamic-modules.md) for the full compiler subset, host binding, and OTA workflow.
 
 ---
 
@@ -513,7 +513,7 @@ ESP32-C3 (RV32IMC 160 MHz, no FPU) + ST7735S 128×128 SPI:
 | Cover-flow (3D quad transforms) | ~52 ms | ~19 | `default-features = false` |
 
 - **Demand-driven timing**: collection runs only when requested by `FpsSummaryPlugin`, `BudgetReportPlugin`, an active trace capture, or `app.request_timings(true)` — zero clock cost otherwise.
-- **Perfetto span export**: annotate with `mirui::trace_span!("name")` or `#[mirui::trace_fn("name")]`, collect via `PerfReportPlugin` or `mirui::core::perf::Capture`, and export Chrome trace JSON (`PerfReportPlugin::with_perfetto_writer` on `std`, or serial trace capture helpers in [`mirui-examples`](https://github.com/W-Mai/mirui-examples) on ESP32). See [`docs/timing-diagnostics.md`](docs/timing-diagnostics.md).
+- **Perfetto span export**: annotate with `mirui::trace_span!("name")` or `#[mirui::trace_fn("name")]`, collect via `PerfReportPlugin` or `mirui::core::perf::Capture`, and export Chrome trace JSON (`PerfReportPlugin::with_perfetto_writer` on `std`, or serial trace capture helpers in [`mirui-examples`](https://github.com/W-Mai/mirui-examples) on ESP32). See [`docs/en/timing-diagnostics.md`](docs/en/timing-diagnostics.md).
 
 ---
 
@@ -544,12 +544,12 @@ Default features are `["quad-aa", "log-stderr"]`. Bare-metal MCU targets should 
 
 | Area | Guides |
 | --- | --- |
-| **Getting Started** | [Quick Start](docs/quickstart.md) · [Built-in Widgets](docs/widgets.md) · [Composition](docs/composition.md) · [Surface Sizing](docs/surface-sizing.md) |
-| **State & Events** | [State Management](docs/state-management.md) · [Model Collections](docs/model-collections.md) · [Events](docs/events.md) · [Widget Events](docs/widget-events.md) · [Resources](docs/resources.md) · [Persistence](docs/persistence.md) |
-| **UI, Effects & Text** | [Effects, Blur & 3D](docs/effects-3d.md) · [Vector Drawing & Icons](docs/vector-drawing.md) · [Theming & I18n](docs/theming-i18n.md) · [Typography & Text Paths](docs/typography.md) · [Text Editing](docs/text-editing.md) · [Scrolling](docs/scrolling.md) · [Navigation](docs/navigation.md) · [Clipboard](docs/clipboard.md) |
-| **Media & Extensions** | [MIRX Media Assets](docs/mirx-media.md) · [Dynamic Modules (`mirvm` & `mircc`)](docs/dynamic-modules.md) · [2.5D Sprite Stack](docs/sprite-stack.md) · [Audio & PCM Mixing](docs/audio.md) · [Shared Textures](docs/shared-textures.md) |
-| **Backends & Tooling** | [Backend Targets](docs/backend-targets.md) · [Backend Fallback](docs/backend-fallback.md) · [Porting](docs/porting.md) · [Timing Diagnostics](docs/timing-diagnostics.md) · [Headless Testing](docs/testing.md) · [Logging & Features](docs/logging-features.md) |
-| **Contributing** | [CI & Verification Guide](docs/ci.md) |
+| **Getting Started** | [Quick Start](docs/en/quickstart.md) · [Built-in Widgets](docs/en/widgets.md) · [Composition](docs/en/composition.md) · [Surface Sizing](docs/en/surface-sizing.md) |
+| **State & Events** | [State Management](docs/en/state-management.md) · [Model Collections](docs/en/model-collections.md) · [Events](docs/en/events.md) · [Widget Events](docs/en/widget-events.md) · [Resources](docs/en/resources.md) · [Persistence](docs/en/persistence.md) |
+| **UI, Effects & Text** | [Effects, Blur & 3D](docs/en/effects-3d.md) · [Vector Drawing & Icons](docs/en/vector-drawing.md) · [Theming & I18n](docs/en/theming-i18n.md) · [Typography & Text Paths](docs/en/typography.md) · [Text Editing](docs/en/text-editing.md) · [Scrolling](docs/en/scrolling.md) · [Navigation](docs/en/navigation.md) · [Clipboard](docs/en/clipboard.md) |
+| **Media & Extensions** | [MIRX Media Assets](docs/en/mirx-media.md) · [Dynamic Modules (`mirvm` & `mircc`)](docs/en/dynamic-modules.md) · [2.5D Sprite Stack](docs/en/sprite-stack.md) · [Audio & PCM Mixing](docs/en/audio.md) · [Shared Textures](docs/en/shared-textures.md) |
+| **Backends & Tooling** | [Backend Targets](docs/en/backend-targets.md) · [Backend Fallback](docs/en/backend-fallback.md) · [Porting](docs/en/porting.md) · [Timing Diagnostics](docs/en/timing-diagnostics.md) · [Headless Testing](docs/en/testing.md) · [Logging & Features](docs/en/logging-features.md) |
+| **Contributing** | [CI & Verification Guide](docs/en/ci.md) |
 
 ---
 
@@ -560,7 +560,7 @@ cargo xtask ci --list   # list selectable checks
 cargo xtask ci          # run the full verification suite
 ```
 
-See [`docs/ci.md`](docs/ci.md) for test groups, prerequisites, and parallel workflow execution.
+See [`docs/en/ci.md`](docs/en/ci.md) for test groups, prerequisites, and parallel workflow execution.
 
 ## License
 
