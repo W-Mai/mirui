@@ -1,0 +1,1096 @@
+//! Dual-`App` Guest preview session: compiles/loads modules or `.mirx` assets
+//! into an isolated `App<FramebufSurface>`, manages transactional hot-reload,
+//! `.mrapi` auto-stubbing, clock stepping, and zero-dependency PNG snapshots.
+
+use std::cell::Cell;
+use std::collections::BTreeSet;
+use std::path::{Path, PathBuf};
+use std::rc::Rc;
+
+use mirui::app::{App, AppConfig};
+use mirui::core::cache::MaxSize;
+use mirui::core::i18n::{I18n, Locale};
+use mirui::core::resource::SharedBytes;
+use mirui::ecs::MonoClock;
+use mirui::render::font::{Font, FontManager, FontToken};
+use mirui::render::texture::ColorFormat;
+use mirui::surface::InputEvent;
+use mirui::ui::theme::Theme;
+use mirvm::format::{
+    CapabilityMask, ExportKind, INIT_MODEL_SLOT, ModuleView, VerifyLimits, verify_module,
+};
+use mirvm::{MirvmAppExt, Module, ModulePackage, ModuleResourcesPlugin};
+use mirx::reader::PayloadLimits;
+
+use crate::Compiler;
+use crate::pack::{PackOptions, pack_manifest_in_memory};
+
+use super::assets::{
+    AssetEntry, GuestApp, build_asset_app, list_mirx_assets, new_guest_surface, select_asset,
+};
+use super::config::{
+    DEFAULT_LOGICAL_HEIGHT, DEFAULT_LOGICAL_WIDTH, PreviewColorFormat, PreviewConfig,
+    PreviewTarget, PreviewTheme,
+};
+use super::stub::{StubbedExtension, load_stubbed_extension};
+
+/// Default preview UI font embedded ONLY in `mircc`'s `preview` feature (248 KB raw).
+const UI_GEIST_MIRX: &[u8] = include_bytes!("../../../src/gallery/demos/assets/ui_geist.mirx");
+
+/// One selectable entry exposed by a previewed module (`#[preview]` or `#[compose(export)]`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PreviewEntry {
+    pub name: String,
+    pub fn_name: String,
+    pub width: u16,
+    pub height: u16,
+    pub theme: Option<PreviewTheme>,
+    pub locale: Option<String>,
+    pub install: Option<String>,
+    pub is_preview_attr: bool,
+}
+
+/// Active view mode inside a [`PreviewSession`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ViewMode {
+    Module,
+    Asset(usize),
+}
+
+struct CompiledPayload {
+    mirx_bytes: Vec<u8>,
+    watched_paths: Vec<PathBuf>,
+    extensions: Vec<PathBuf>,
+    assets: Vec<AssetEntry>,
+    entries: Vec<PreviewEntry>,
+    is_pure_asset: bool,
+}
+
+/// Isolated Guest preview engine shared by headless `--snapshot` and desktop window Host.
+pub struct PreviewSession {
+    config: PreviewConfig,
+    target: PreviewTarget,
+    guest: GuestApp,
+    guest_flushed: Rc<Cell<bool>>,
+    mirx_bytes: Vec<u8>,
+    watched_paths: Vec<PathBuf>,
+    resolved_extensions: Vec<PathBuf>,
+    entries: Vec<PreviewEntry>,
+    active_entry: usize,
+    assets: Vec<AssetEntry>,
+    view_mode: ViewMode,
+    width: u16,
+    height: u16,
+    locked_size: Option<(u16, u16)>,
+    theme: PreviewTheme,
+    locale: Option<String>,
+    format: PreviewColorFormat,
+    paused: bool,
+    stubbed_extensions: Vec<String>,
+    last_error: Option<String>,
+    status_label: String,
+    rgba_scratch: Vec<u8>,
+}
+
+impl PreviewSession {
+    /// Open and compile/load `config.input`, constructing the initial Guest frame.
+    pub fn open(config: PreviewConfig) -> Result<Self, String> {
+        let target = PreviewTarget::detect(&config.input)?;
+        let payload = load_payload(&target, &config)?;
+
+        let mut view_mode = if payload.is_pure_asset {
+            ViewMode::Asset(0)
+        } else {
+            ViewMode::Module
+        };
+
+        if let Some(req_asset) = config.asset.as_deref() {
+            let found = select_asset(&payload.assets, Some(req_asset))?;
+            let pos = payload
+                .assets
+                .iter()
+                .position(|a| a.index == found.index)
+                .unwrap_or(0);
+            view_mode = ViewMode::Asset(pos);
+        }
+
+        let active_entry = if matches!(view_mode, ViewMode::Module) {
+            resolve_entry_index(&payload.entries, config.entry.as_deref())?
+        } else {
+            0
+        };
+
+        let selected_entry = payload.entries.get(active_entry);
+        let locked_size = config.size.or_else(|| {
+            selected_entry
+                .filter(|e| e.is_preview_attr && e.width > 0 && e.height > 0)
+                .map(|e| (e.width, e.height))
+        });
+        let (width, height) =
+            locked_size.unwrap_or((DEFAULT_LOGICAL_WIDTH, DEFAULT_LOGICAL_HEIGHT));
+        let theme = config
+            .theme
+            .or_else(|| selected_entry.and_then(|e| e.theme))
+            .unwrap_or(PreviewTheme::Dark);
+        let locale = config
+            .locale
+            .clone()
+            .or_else(|| selected_entry.and_then(|e| e.locale.clone()));
+
+        let guest_flushed = Rc::new(Cell::new(true));
+        let (guest, stubbed_extensions, status_label) = build_guest(
+            &payload.mirx_bytes,
+            &payload.extensions,
+            &payload.entries,
+            &payload.assets,
+            view_mode,
+            active_entry,
+            width,
+            height,
+            config.format,
+            theme,
+            locale.as_deref(),
+            &config.fonts,
+            config.strict_extensions,
+            Rc::clone(&guest_flushed),
+        )?;
+
+        Ok(Self {
+            format: config.format,
+            config,
+            target,
+            guest,
+            guest_flushed,
+            mirx_bytes: payload.mirx_bytes,
+            watched_paths: payload.watched_paths,
+            resolved_extensions: payload.extensions,
+            entries: payload.entries,
+            active_entry,
+            assets: payload.assets,
+            view_mode,
+            width,
+            height,
+            locked_size,
+            theme,
+            locale,
+            paused: false,
+            stubbed_extensions,
+            last_error: None,
+            status_label,
+            rgba_scratch: Vec::new(),
+        })
+    }
+
+    /// Transactional hot-reload: compiles and renders the new Guest before swapping.
+    /// On error, preserves the previous working Guest frame and records `last_error`.
+    pub fn reload(&mut self) -> Result<(), String> {
+        let target = match PreviewTarget::detect(&self.config.input) {
+            Ok(t) => t,
+            Err(err) => {
+                self.last_error = Some(err.clone());
+                return Err(err);
+            }
+        };
+        let payload = match load_payload(&target, &self.config) {
+            Ok(p) => p,
+            Err(err) => {
+                self.last_error = Some(err.clone());
+                return Err(err);
+            }
+        };
+
+        let next_view_mode = match self.view_mode {
+            ViewMode::Module if !payload.is_pure_asset => ViewMode::Module,
+            ViewMode::Asset(idx) if !payload.assets.is_empty() => {
+                ViewMode::Asset(idx.min(payload.assets.len() - 1))
+            }
+            _ if payload.is_pure_asset => ViewMode::Asset(0),
+            _ => ViewMode::Module,
+        };
+
+        let prev_entry_name = self.entries.get(self.active_entry).map(|e| e.name.as_str());
+        let next_entry = if matches!(next_view_mode, ViewMode::Module) {
+            prev_entry_name
+                .and_then(|name| payload.entries.iter().position(|e| e.name == name))
+                .or_else(|| {
+                    resolve_entry_index(&payload.entries, self.config.entry.as_deref()).ok()
+                })
+                .unwrap_or(0)
+        } else {
+            0
+        };
+
+        let next_flushed = Rc::new(Cell::new(true));
+        match build_guest(
+            &payload.mirx_bytes,
+            &payload.extensions,
+            &payload.entries,
+            &payload.assets,
+            next_view_mode,
+            next_entry,
+            self.width,
+            self.height,
+            self.format,
+            self.theme,
+            self.locale.as_deref(),
+            &self.config.fonts,
+            self.config.strict_extensions,
+            Rc::clone(&next_flushed),
+        ) {
+            Ok((guest, stubbed, status)) => {
+                self.target = target;
+                self.guest = guest;
+                self.guest_flushed = next_flushed;
+                self.mirx_bytes = payload.mirx_bytes;
+                self.watched_paths = payload.watched_paths;
+                self.resolved_extensions = payload.extensions;
+                self.entries = payload.entries;
+                self.active_entry = next_entry;
+                self.assets = payload.assets;
+                self.view_mode = next_view_mode;
+                self.stubbed_extensions = stubbed;
+                self.status_label = status;
+                self.last_error = None;
+                Ok(())
+            }
+            Err(err) => {
+                self.last_error = Some(err.clone());
+                Err(err)
+            }
+        }
+    }
+
+    pub fn config(&self) -> &PreviewConfig {
+        &self.config
+    }
+
+    pub fn target(&self) -> &PreviewTarget {
+        &self.target
+    }
+
+    pub fn watched_paths(&self) -> &[PathBuf] {
+        &self.watched_paths
+    }
+
+    pub fn logical_size(&self) -> (u16, u16) {
+        (self.width, self.height)
+    }
+
+    pub fn locked_size(&self) -> Option<(u16, u16)> {
+        self.locked_size
+    }
+
+    pub fn is_size_locked(&self) -> bool {
+        self.locked_size.is_some()
+    }
+
+    pub fn theme(&self) -> PreviewTheme {
+        self.theme
+    }
+
+    pub fn locale(&self) -> Option<&str> {
+        self.locale.as_deref()
+    }
+
+    pub fn format(&self) -> PreviewColorFormat {
+        self.format
+    }
+
+    pub fn paused(&self) -> bool {
+        self.paused
+    }
+
+    pub fn set_paused(&mut self, paused: bool) {
+        self.paused = paused;
+    }
+
+    pub fn toggle_paused(&mut self) -> bool {
+        self.paused = !self.paused;
+        self.paused
+    }
+
+    pub fn stubbed_extensions(&self) -> &[String] {
+        &self.stubbed_extensions
+    }
+
+    pub fn last_error(&self) -> Option<&str> {
+        self.last_error.as_deref()
+    }
+
+    pub fn status_label(&self) -> &str {
+        &self.status_label
+    }
+
+    pub fn entries(&self) -> &[PreviewEntry] {
+        &self.entries
+    }
+
+    pub fn active_entry_index(&self) -> usize {
+        self.active_entry
+    }
+
+    pub fn active_entry(&self) -> Option<&PreviewEntry> {
+        self.entries.get(self.active_entry)
+    }
+
+    pub fn assets(&self) -> &[AssetEntry] {
+        &self.assets
+    }
+
+    pub fn view_mode(&self) -> ViewMode {
+        self.view_mode
+    }
+
+    /// Toggle between device-frame locked size and responsive free-flowing size (`L`).
+    pub fn toggle_size_lock(&mut self) -> bool {
+        if self.locked_size.is_some() {
+            self.locked_size = None;
+            false
+        } else {
+            self.locked_size = Some((self.width, self.height));
+            true
+        }
+    }
+
+    /// Resize the Guest logical viewport live (used in responsive/free mode).
+    pub fn resize_guest(&mut self, width: u16, height: u16) {
+        let w = width.max(1);
+        let h = height.max(1);
+        if self.width == w && self.height == h {
+            return;
+        }
+        self.width = w;
+        self.height = h;
+        self.guest.backend.resize(w, h);
+        self.guest.request_redraw();
+        let _ = self.guest.try_step();
+    }
+
+    /// Switch Guest theme live (Light ↔ Dark).
+    pub fn set_theme(&mut self, theme: PreviewTheme) {
+        if self.theme == theme {
+            return;
+        }
+        self.theme = theme;
+        match self.view_mode {
+            ViewMode::Module => {
+                let target_theme = match theme {
+                    PreviewTheme::Light => Theme::light(),
+                    PreviewTheme::Dark => Theme::dark(),
+                };
+                let _ = self.guest.set_theme(target_theme);
+                self.guest.request_redraw();
+                let _ = self.guest.try_step();
+            }
+            ViewMode::Asset(_) => {
+                let _ = self.rebuild_guest_in_place();
+            }
+        }
+    }
+
+    pub fn toggle_theme(&mut self) -> PreviewTheme {
+        let next = self.theme.toggle();
+        self.set_theme(next);
+        next
+    }
+
+    /// Toggle simulated framebuffer pixel format (`RGBA8888 ↔ RGB565`) live.
+    pub fn toggle_format(&mut self) -> Result<PreviewColorFormat, String> {
+        self.format = match self.format {
+            PreviewColorFormat::Rgba8888 => PreviewColorFormat::Rgb565,
+            PreviewColorFormat::Rgb565 => PreviewColorFormat::Rgba8888,
+        };
+        self.rebuild_guest_in_place()?;
+        Ok(self.format)
+    }
+
+    /// Select a specific embedded `.mirx` asset by index.
+    pub fn select_asset(&mut self, index: usize) -> Result<(), String> {
+        if index >= self.assets.len() {
+            return Err(format!("asset index {index} out of range"));
+        }
+        self.view_mode = ViewMode::Asset(index);
+        self.rebuild_guest_in_place()
+    }
+
+    /// Cycle through `#[preview]` / `#[compose]` entries (or embedded assets in Asset mode).
+    pub fn step_entry(&mut self, delta: isize) -> Result<(), String> {
+        match self.view_mode {
+            ViewMode::Module => {
+                if self.entries.len() <= 1 {
+                    return Ok(());
+                }
+                let len = self.entries.len() as isize;
+                let next = (self.active_entry as isize + delta).rem_euclid(len) as usize;
+                self.select_entry(next)
+            }
+            ViewMode::Asset(idx) => {
+                if self.assets.len() <= 1 {
+                    return Ok(());
+                }
+                let len = self.assets.len() as isize;
+                let next = (idx as isize + delta).rem_euclid(len) as usize;
+                self.view_mode = ViewMode::Asset(next);
+                self.rebuild_guest_in_place()
+            }
+        }
+    }
+
+    /// Select a specific `#[preview]` / `#[compose]` entry by index.
+    pub fn select_entry(&mut self, index: usize) -> Result<(), String> {
+        let Some(entry) = self.entries.get(index).cloned() else {
+            return Err(format!("entry index {index} out of range"));
+        };
+        self.active_entry = index;
+        if self.config.size.is_none()
+            && entry.is_preview_attr
+            && entry.width > 0
+            && entry.height > 0
+        {
+            self.width = entry.width;
+            self.height = entry.height;
+            self.locked_size = Some((entry.width, entry.height));
+        }
+        if self.config.theme.is_none()
+            && let Some(t) = entry.theme
+        {
+            self.theme = t;
+        }
+        if self.config.locale.is_none() {
+            self.locale = entry.locale;
+        }
+        self.view_mode = ViewMode::Module;
+        self.rebuild_guest_in_place()
+    }
+
+    /// Toggle between Module view and composite `.mirx` embedded Asset browser (`F2`).
+    pub fn toggle_asset_browser(&mut self) -> Result<(), String> {
+        if self.assets.is_empty() {
+            return Ok(());
+        }
+        self.view_mode = match self.view_mode {
+            ViewMode::Module => ViewMode::Asset(0),
+            ViewMode::Asset(_) if !self.entries.is_empty() => ViewMode::Module,
+            ViewMode::Asset(i) => ViewMode::Asset((i + 1) % self.assets.len()),
+        };
+        self.rebuild_guest_in_place()
+    }
+
+    fn rebuild_guest_in_place(&mut self) -> Result<(), String> {
+        let next_flushed = Rc::new(Cell::new(true));
+        let (guest, stubbed, status) = build_guest(
+            &self.mirx_bytes,
+            &self.resolved_extensions,
+            &self.entries,
+            &self.assets,
+            self.view_mode,
+            self.active_entry,
+            self.width,
+            self.height,
+            self.format,
+            self.theme,
+            self.locale.as_deref(),
+            &self.config.fonts,
+            self.config.strict_extensions,
+            Rc::clone(&next_flushed),
+        )?;
+        self.guest = guest;
+        self.guest_flushed = next_flushed;
+        self.stubbed_extensions = stubbed;
+        self.status_label = status;
+        Ok(())
+    }
+
+    /// Advance Guest manual clock by `ms` milliseconds and step frames (no-op if paused unless `force`).
+    /// Returns `true` when Guest actually flushed new pixels.
+    pub fn tick_ms(&mut self, ms: u32, force: bool) -> bool {
+        if self.paused && !force {
+            return false;
+        }
+        self.guest_flushed.set(false);
+        if ms > 0 {
+            let _ = self.guest.advance_frames(u64::from(ms) * 1_000_000);
+            self.guest.advance_ms(ms);
+        } else {
+            let _ = self.guest.try_step();
+        }
+        self.guest_flushed.take()
+    }
+
+    /// Advance Guest by `at_ms` in 16 ms slices (also advances bundled FRAMES timelines).
+    pub fn advance_ms(&mut self, ms: u32) {
+        const SLICE_MS: u32 = 16;
+        if ms == 0 {
+            let _ = self.guest.try_step();
+            return;
+        }
+        let mut remaining = ms;
+        while remaining > 0 {
+            let slice = remaining.min(SLICE_MS);
+            let _ = self.tick_ms(slice, true);
+            remaining -= slice;
+        }
+    }
+
+    /// Returns `true` when an interactive widget inside Guest holds keyboard focus
+    /// (so host single-letter shortcuts do not steal typing).
+    pub fn guest_wants_keyboard(&self) -> bool {
+        self.guest.wants_keyboard()
+    }
+
+    /// Returns `true` when Guest holds an active pointer capture (press, slider drag,
+    /// scroll drag, or gesture) so pointer events stay routed even outside the device bezel.
+    pub fn guest_wants_pointer(&self) -> bool {
+        self.guest.wants_pointer()
+    }
+
+    /// Deliver a translated [`InputEvent`] directly into the Guest `App`.
+    /// Returns `true` if Guest flushed new pixels.
+    pub fn send_input(&mut self, event: InputEvent) -> bool {
+        self.guest_flushed.set(false);
+        self.guest.send_input(event);
+        let _ = self.guest.try_step();
+        self.guest_flushed.take()
+    }
+
+    /// Render (if needed) and return the Guest framebuffer as tightly packed RGBA8888
+    /// pixels `(width, height, &[u8])`, reusing an internal scratch buffer for zero
+    /// steady-state allocations even when Guest simulates `RGB565`.
+    pub fn guest_rgba_pixels(&mut self) -> (u16, u16, &[u8]) {
+        use mirui::surface::FramebufferAccess;
+
+        let fb = self.guest.backend.framebuffer();
+        let w = fb.width();
+        let h = fb.height();
+        let format = fb.format();
+        let needed = usize::from(w) * usize::from(h) * 4;
+        if self.rgba_scratch.len() != needed {
+            self.rgba_scratch.clear();
+            self.rgba_scratch.resize(needed, 0);
+        }
+        if let Ok(pixels) = fb.read_pixels() {
+            let stride = pixels.stride();
+            let src = pixels.bytes();
+            let dst = &mut self.rgba_scratch;
+            let row_w = usize::from(w);
+            for y in 0..usize::from(h) {
+                let src_row = &src[y * stride..];
+                let dst_row = &mut dst[y * row_w * 4..(y + 1) * row_w * 4];
+                match format {
+                    ColorFormat::RGBA8888 => {
+                        dst_row.copy_from_slice(&src_row[..row_w * 4]);
+                    }
+                    ColorFormat::RGB565 | ColorFormat::RGB565Swapped => {
+                        for (pair, out) in src_row[..row_w * 2]
+                            .chunks_exact(2)
+                            .zip(dst_row.chunks_exact_mut(4))
+                        {
+                            let word = if format == ColorFormat::RGB565 {
+                                u16::from_le_bytes([pair[0], pair[1]])
+                            } else {
+                                u16::from_be_bytes([pair[0], pair[1]])
+                            };
+                            let r = (word >> 11) as u8;
+                            let g = ((word >> 5) & 0x3f) as u8;
+                            let b = (word & 0x1f) as u8;
+                            out[0] = (r << 3) | (r >> 2);
+                            out[1] = (g << 2) | (g >> 4);
+                            out[2] = (b << 3) | (b >> 2);
+                            out[3] = 255;
+                        }
+                    }
+                    ColorFormat::BGRA8888 => {
+                        for (px, out) in src_row[..row_w * 4]
+                            .chunks_exact(4)
+                            .zip(dst_row.chunks_exact_mut(4))
+                        {
+                            out[0] = px[2];
+                            out[1] = px[1];
+                            out[2] = px[0];
+                            out[3] = px[3];
+                        }
+                    }
+                    ColorFormat::RGB888 => {
+                        for (px, out) in src_row[..row_w * 3]
+                            .chunks_exact(3)
+                            .zip(dst_row.chunks_exact_mut(4))
+                        {
+                            out[0] = px[0];
+                            out[1] = px[1];
+                            out[2] = px[2];
+                            out[3] = 255;
+                        }
+                    }
+                }
+            }
+        }
+        (w, h, &self.rgba_scratch)
+    }
+
+    /// Advance by `at_ms` and export the current Guest framebuffer to a PNG file.
+    pub fn snapshot_to_png(&mut self, path: &Path, at_ms: u32) -> Result<(), String> {
+        if at_ms > 0 {
+            self.advance_ms(at_ms);
+        } else {
+            self.guest.request_redraw();
+            let _ = self.guest.try_step();
+        }
+        let tex = self
+            .guest
+            .snapshot()
+            .map_err(|err| format!("failed to render snapshot: {err:?}"))?
+            .ok_or_else(|| "preview produced no frame to snapshot".to_string())?;
+        mirui::preview::save_png(path, &tex)
+            .map_err(|err| format!("failed to write PNG `{}`: {err}", path.display()))
+    }
+}
+
+fn load_payload(target: &PreviewTarget, config: &PreviewConfig) -> Result<CompiledPayload, String> {
+    match target {
+        PreviewTarget::RustSource(path) => {
+            let mut compiler = Compiler::new();
+            for ext in &config.extensions {
+                compiler = compiler.with_api_file(ext)?;
+            }
+            let compiled = compiler.compile_file(path).map_err(|err| err.to_string())?;
+            let entries = extract_module_entries(&compiled.mrvm_bytes)?;
+            let mirx_bytes = ModulePackage::new(compiled.mrvm_bytes)
+                .encode_mirx()
+                .map_err(|err| format!("failed to package module: {err}"))?;
+            let mut watched = collect_sibling_rs(path);
+            watched.extend(config.extensions.iter().cloned());
+            watched.extend(config.fonts.iter().cloned());
+            dedup_paths(&mut watched);
+            Ok(CompiledPayload {
+                mirx_bytes,
+                watched_paths: watched,
+                extensions: config.extensions.clone(),
+                assets: Vec::new(),
+                entries,
+                is_pure_asset: false,
+            })
+        }
+        PreviewTarget::Manifest(manifest_path) => {
+            let opts = PackOptions {
+                icu_bin: config.icu_bin.clone(),
+                cache_dir: config.cache_dir.clone(),
+                offline: config.offline,
+                extensions: config.extensions.clone(),
+                ..PackOptions::default()
+            };
+            let packed =
+                pack_manifest_in_memory(manifest_path, &opts).map_err(|err| err.to_string())?;
+            let entries = extract_module_entries(&packed.mrvm_bytes)?;
+            let assets = list_mirx_assets(&packed.mirx_bytes).unwrap_or_default();
+            let mut watched = packed.watched_paths;
+            // Also watch sibling `.rs` modules next to the manifest entry.
+            if let Some(entry_rs) = watched.get(1).cloned() {
+                watched.extend(collect_sibling_rs(&entry_rs));
+            }
+            watched.extend(config.fonts.iter().cloned());
+            dedup_paths(&mut watched);
+            Ok(CompiledPayload {
+                mirx_bytes: packed.mirx_bytes,
+                watched_paths: watched,
+                extensions: packed.resolved_extensions,
+                assets,
+                entries,
+                is_pure_asset: false,
+            })
+        }
+        PreviewTarget::Mrvm(path) => {
+            let mrvm_bytes = std::fs::read(path)
+                .map_err(|err| format!("failed to read `{}`: {err}", path.display()))?;
+            let entries = extract_module_entries(&mrvm_bytes)?;
+            let mirx_bytes = ModulePackage::new(mrvm_bytes)
+                .encode_mirx()
+                .map_err(|err| format!("failed to wrap MRVM: {err}"))?;
+            Ok(CompiledPayload {
+                mirx_bytes,
+                watched_paths: vec![path.clone()],
+                extensions: config.extensions.clone(),
+                assets: Vec::new(),
+                entries,
+                is_pure_asset: false,
+            })
+        }
+        PreviewTarget::MirxModule(path) => {
+            let mirx_bytes = std::fs::read(path)
+                .map_err(|err| format!("failed to read `{}`: {err}", path.display()))?;
+            let mrvm_slice = extract_mrvm_from_mirx(&mirx_bytes)?;
+            let entries = extract_module_entries(&mrvm_slice)?;
+            let assets = list_mirx_assets(&mirx_bytes).unwrap_or_default();
+            Ok(CompiledPayload {
+                mirx_bytes,
+                watched_paths: vec![path.clone()],
+                extensions: config.extensions.clone(),
+                assets,
+                entries,
+                is_pure_asset: false,
+            })
+        }
+        PreviewTarget::MirxAsset { path, .. } => {
+            let mirx_bytes = std::fs::read(path)
+                .map_err(|err| format!("failed to read `{}`: {err}", path.display()))?;
+            let assets = list_mirx_assets(&mirx_bytes)?;
+            Ok(CompiledPayload {
+                mirx_bytes,
+                watched_paths: vec![path.clone()],
+                extensions: Vec::new(),
+                assets,
+                entries: Vec::new(),
+                is_pure_asset: true,
+            })
+        }
+    }
+}
+
+fn extract_mrvm_from_mirx(mirx_bytes: &[u8]) -> Result<Vec<u8>, String> {
+    let reader =
+        mirx::Reader::open(mirx_bytes).map_err(|err| format!("invalid MIRX container: {err:?}"))?;
+    let chunk = reader
+        .primary()
+        .ok()
+        .flatten()
+        .filter(|c| c.chunk_type() == mirx::ChunkType::MODULE)
+        .or_else(|| {
+            reader
+                .chunks()
+                .find(|c| c.chunk_type() == mirx::ChunkType::MODULE)
+        })
+        .ok_or_else(|| "MIRX container is missing a MODULE chunk".to_string())?;
+    let module = chunk
+        .module()
+        .map_err(|err| format!("invalid MODULE chunk: {err:?}"))?
+        .ok_or_else(|| "MIRX container is missing a MODULE payload".to_string())?;
+    Ok(module.bytes().to_vec())
+}
+
+fn extract_module_entries(mrvm_bytes: &[u8]) -> Result<Vec<PreviewEntry>, String> {
+    let limits = VerifyLimits {
+        allowed_capabilities: CapabilityMask::ALL,
+        ..VerifyLimits::default()
+    };
+    let view = verify_module(mrvm_bytes, &limits)
+        .map_err(|err| format!("MRVM verification failed: {err:?}"))?;
+
+    let mut entries = Vec::new();
+    for preview in mirvm::PreviewSummary::from_view(view) {
+        let theme = preview
+            .theme
+            .as_deref()
+            .and_then(|t| PreviewTheme::parse(t).ok());
+        entries.push(PreviewEntry {
+            name: preview.name,
+            fn_name: preview.fn_name,
+            width: preview.width,
+            height: preview.height,
+            theme,
+            locale: preview.locale,
+            install: preview.install,
+            is_preview_attr: true,
+        });
+    }
+
+    if entries.is_empty() {
+        for idx in 0..view.export_count() {
+            let Some(export) = view.get_export(idx) else {
+                continue;
+            };
+            if export.kind == ExportKind::Compose
+                && let Some(name) = view.get_str(export.name_str_idx)
+            {
+                entries.push(PreviewEntry {
+                    name: name.to_string(),
+                    fn_name: name.to_string(),
+                    width: 0,
+                    height: 0,
+                    theme: None,
+                    locale: None,
+                    install: None,
+                    is_preview_attr: false,
+                });
+            }
+        }
+        // Prefer an export literally named `panel` first when no `#[preview]` is present.
+        if let Some(panel_pos) = entries.iter().position(|e| e.fn_name == "panel")
+            && panel_pos > 0
+        {
+            entries.swap(0, panel_pos);
+        }
+    }
+
+    Ok(entries)
+}
+
+fn resolve_entry_index(entries: &[PreviewEntry], requested: Option<&str>) -> Result<usize, String> {
+    if entries.is_empty() {
+        return Err(
+            "module exports no `#[preview]` or `#[compose(export)]` UI entry point".to_string(),
+        );
+    }
+    let Some(req) = requested else {
+        return Ok(0);
+    };
+    if let Ok(idx) = req.parse::<usize>()
+        && idx < entries.len()
+    {
+        return Ok(idx);
+    }
+    if let Some(pos) = entries
+        .iter()
+        .position(|e| e.name.eq_ignore_ascii_case(req) || e.fn_name.eq_ignore_ascii_case(req))
+    {
+        return Ok(pos);
+    }
+    let names: Vec<String> = entries
+        .iter()
+        .enumerate()
+        .map(|(i, e)| format!("[{i}] {} ({})", e.name, e.fn_name))
+        .collect();
+    Err(format!(
+        "preview entry `{req}` not found (available: {})",
+        names.join(", ")
+    ))
+}
+
+#[allow(clippy::too_many_arguments)]
+fn build_guest(
+    mirx_bytes: &[u8],
+    extensions: &[PathBuf],
+    entries: &[PreviewEntry],
+    assets: &[AssetEntry],
+    view_mode: ViewMode,
+    active_entry: usize,
+    width: u16,
+    height: u16,
+    format: PreviewColorFormat,
+    theme: PreviewTheme,
+    locale: Option<&str>,
+    extra_fonts: &[PathBuf],
+    strict_extensions: bool,
+    flushed: Rc<Cell<bool>>,
+) -> Result<(GuestApp, Vec<String>, String), String> {
+    let fonts = build_preview_font_manager(extra_fonts)?;
+
+    if let ViewMode::Asset(asset_idx) = view_mode {
+        let entry = assets
+            .get(asset_idx)
+            .ok_or_else(|| "asset index out of range".to_string())?;
+        let (app, meta) = build_asset_app(
+            mirx_bytes,
+            entry,
+            width,
+            height,
+            format.color_format(),
+            theme,
+            fonts,
+            flushed,
+        )?;
+        return Ok((app, Vec::new(), meta));
+    }
+
+    let entry = entries
+        .get(active_entry)
+        .ok_or_else(|| "no previewable entry available".to_string())?;
+
+    let mut stubbed_exts: Vec<StubbedExtension> = Vec::new();
+    let mut stubbed_names = Vec::new();
+    if !strict_extensions {
+        let mut seen_ns = BTreeSet::new();
+        for ext_path in extensions {
+            let stub = load_stubbed_extension(ext_path)?;
+            if seen_ns.insert(stub.namespace.clone()) {
+                stubbed_names.push(stub.namespace.clone());
+                stubbed_exts.push(stub);
+            }
+        }
+    }
+
+    let surface = new_guest_surface(width, height, format.color_format(), flushed);
+    let mut app = App::builder(surface)
+        .with_fonts(fonts)
+        .with_config(AppConfig::default().with_offscreen_pool_budget(4 * 1024 * 1024))
+        .build();
+    app.with_default_systems();
+    app.add_resource(MonoClock::manual(0));
+
+    #[cfg(feature = "audio")]
+    {
+        static EMPTY_BANK: mirui::audio::AudioBank = mirui::audio::AudioBank::new(&[]);
+        app.add_plugin(mirui::app::plugins::AudioPlugin::new(
+            mirui::audio::SilentAudioSink::default(),
+            &EMPTY_BANK,
+        ));
+    }
+
+    match theme {
+        PreviewTheme::Light => {
+            let _ = app.set_theme(Theme::light());
+        }
+        PreviewTheme::Dark => {
+            let _ = app.set_theme(Theme::dark());
+        }
+    }
+    if let Some(tag) = locale
+        && let Ok(parsed) = crate::pack::manifest::parse_locale(tag)
+    {
+        app.with_i18n(I18n::new(parsed));
+    } else {
+        app.with_i18n(I18n::new(Locale::EnUs));
+    }
+
+    let limits = VerifyLimits {
+        allowed_capabilities: CapabilityMask::ALL,
+        ..VerifyLimits::default()
+    };
+    let mut plugin = ModuleResourcesPlugin::new().with_verify_limits(limits);
+    for stub in stubbed_exts {
+        plugin = plugin.with_native_parts(stub.description, stub.thunks);
+    }
+    app.add_plugin(plugin);
+
+    let shared: SharedBytes = Rc::<[u8]>::from(mirx_bytes).into();
+    let module = Module::from_mirx_with(shared, &limits)
+        .map_err(|err| format!("failed to open module package: {err:?}"))?;
+    let handle = app.load_module(&module).map_err(|err| {
+        if strict_extensions {
+            format!("failed to load module (strict extensions enabled): {err:?}")
+        } else {
+            format!("failed to load module: {err:?}")
+        }
+    })?;
+
+    // Run explicit preview installer, or auto-run zero-arg/model-slot `#[install]`,
+    // `#[system]`, and `#[timer]` exports so interactive modules work out of the box.
+    if let Some(view) = module.view() {
+        attach_scheduled_exports(&mut app, &handle, view, entry.install.as_deref())?;
+    }
+
+    let root = app.spawn_root().id();
+    app.compose(root, handle.mount(entry.fn_name.clone()));
+    app.step();
+
+    let status = if entries.len() > 1 {
+        format!("{} ({}/{})", entry.name, active_entry + 1, entries.len())
+    } else {
+        entry.name.clone()
+    };
+    Ok((app, stubbed_names, status))
+}
+
+fn attach_scheduled_exports(
+    app: &mut GuestApp,
+    handle: &mirvm::ModuleHandle,
+    view: ModuleView<'_>,
+    explicit_install: Option<&str>,
+) -> Result<(), String> {
+    if let Some(install_name) = explicit_install {
+        app.install_module((handle.id(), install_name.to_string()))
+            .map_err(|err| format!("preview installer `{install_name}` failed: {err:?}"))?;
+        return Ok(());
+    }
+
+    for idx in 0..view.export_count() {
+        let Some(export) = view.get_export(idx) else {
+            continue;
+        };
+        if !matches!(
+            export.kind,
+            ExportKind::Install | ExportKind::System | ExportKind::Timer
+        ) {
+            continue;
+        }
+        let Some(name) = view.get_str(export.name_str_idx) else {
+            continue;
+        };
+        let Some(desc) = view.get_system(export.target_idx) else {
+            continue;
+        };
+        let can_autobind = desc.init_param_types[..usize::from(desc.init_param_count)]
+            .iter()
+            .all(|&tag| tag == INIT_MODEL_SLOT);
+        if !can_autobind {
+            continue;
+        }
+        match export.kind {
+            ExportKind::Install => {
+                let _ = app.install_module((handle.id(), name.to_string()));
+            }
+            ExportKind::System => {
+                if let Ok(sys) = handle.system(name) {
+                    app.add_system(sys);
+                }
+            }
+            ExportKind::Timer => {
+                if let Ok(timer) = handle.timer(name) {
+                    app.add_timer(timer);
+                }
+            }
+            _ => {}
+        }
+    }
+    Ok(())
+}
+
+/// Build the preview `FontManager` stack:
+/// user `--font` (highest priority) -> embedded `ui_geist.mirx` -> built-in `default.mirx` fallback.
+pub(crate) fn build_preview_font_manager(extra_fonts: &[PathBuf]) -> Result<FontManager, String> {
+    let limits = &PayloadLimits::HOST;
+    let geist = Font::from_mirx("Geist Preview", 12, UI_GEIST_MIRX, limits)
+        .map_err(|err| format!("failed to decode embedded Geist preview font: {err:?}"))?;
+
+    let mut base_font = geist.clone();
+    let mut loaded_extras = Vec::new();
+    for path in extra_fonts {
+        let bytes = std::fs::read(path)
+            .map_err(|err| format!("failed to read `--font` `{}`: {err}", path.display()))?;
+        let family = path
+            .file_stem()
+            .and_then(|s| s.to_str())
+            .unwrap_or("UserFont")
+            .to_string();
+        let font = Font::from_mirx_owned(family, 12, Rc::<[u8]>::from(bytes), limits)
+            .map_err(|err| format!("invalid MIRX font `{}`: {err:?}", path.display()))?;
+        loaded_extras.push(font);
+    }
+
+    if let Some(first_extra) = loaded_extras.first() {
+        base_font = first_extra.clone();
+    }
+
+    let fonts = FontManager::new(MaxSize::Unbound, base_font.clone());
+    fonts.add_static(FontToken::Heading, base_font.clone());
+    fonts.add_static(FontToken::Mono, base_font);
+    if !loaded_extras.is_empty() {
+        fonts.add_static(FontToken::FALLBACK, geist);
+    }
+    Ok(fonts)
+}
+
+fn collect_sibling_rs(entry: &Path) -> Vec<PathBuf> {
+    let mut out = vec![entry.to_path_buf()];
+    let Some(dir) = entry.parent().filter(|p| !p.as_os_str().is_empty()) else {
+        return out;
+    };
+    let Ok(read) = std::fs::read_dir(dir) else {
+        return out;
+    };
+    for item in read.flatten() {
+        let path = item.path();
+        if path.is_file()
+            && path
+                .extension()
+                .and_then(|e| e.to_str())
+                .is_some_and(|e| e.eq_ignore_ascii_case("rs"))
+        {
+            out.push(path);
+        }
+    }
+    out
+}
+
+fn dedup_paths(paths: &mut Vec<PathBuf>) {
+    paths.sort();
+    paths.dedup();
+}

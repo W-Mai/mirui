@@ -14,10 +14,11 @@ rust-version = "1.85"
 publish = true
 
 [features]
-default = ["pack", "cli", "audio"]
+default = ["pack", "cli", "audio", "preview"]
 audio = ["mirvm/audio"]
 pack = ["dep:mirx", "dep:same-file", "dep:serde", "dep:toml", "dep:serde_json"]
-cli = ["pack", "dep:clap", "dep:clap_complete"]
+preview = ["pack"]
+cli = ["pack", "preview", "dep:clap", "dep:clap_complete"]
 
 [dependencies]
 xrune-fmt = "1.11.1"
@@ -35,6 +36,12 @@ toml = { version = "1", optional = true }
 serde_json = { version = "1", optional = true }
 clap = { version = "4.5", features = ["derive", "wrap_help"], optional = true }
 clap_complete = { version = "4.5", optional = true }
+
+# Desktop windowing (winit + softbuffer) is enabled on non-musl desktop targets.
+# Static musl / container builds still compile the full preview engine, all .mirx
+# asset viewers, and headless --snapshot PNG export with zero C library deps.
+[target.'cfg(all(not(target_env = "musl"), any(target_os = "macos", target_os = "windows", target_os = "linux")))'.dependencies]
+mirui = { version = "0.62.0", path = "..", features = ["std", "softbuffer"] }
 
 [dev-dependencies]
 mirx = { version = "0.62.0", path = "../mirx" }

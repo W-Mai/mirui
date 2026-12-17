@@ -412,8 +412,12 @@ mircc --check modules/hud.rs # -e dist/my_ext.mrapi
 # 格式化模块源码中的 `ui!` 块（CI 可加 `--check`，编辑器可用 `--stdin`）
 mircc fmt --check modules/
 
+# 本地实时预览 .rs 动态模块、mirvm.toml 项目、.mrvm 字节码或 .mirx 资产
+mircc preview modules/hud.rs
+mircc preview modules/hud.rs --size 240x320 --format rgb565 --snapshot hud.png
+
 # 扫描模块文件或目录中的所有 `#[preview]` 入口
-mircc previews modules/ --json
+mircc preview --list modules/ --json
 
 # 检视 ABI 指纹、推导权限掩码、可执行/指令/各段体积与导出符号
 mircc inspect dist/hud.mirx

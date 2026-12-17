@@ -60,6 +60,23 @@ pub struct PackOutput {
     pub summary: CompiledSummary,
 }
 
+/// In-memory output of packing a `mirvm.toml` manifest (zero output files written to disk).
+#[derive(Debug)]
+pub struct PackedModule {
+    pub mirx_bytes: Vec<u8>,
+    pub mrvm_bytes: Vec<u8>,
+    pub bind_rs: String,
+    pub watched_paths: Vec<PathBuf>,
+    pub resolved_extensions: Vec<PathBuf>,
+    pub stem: String,
+    pub out_mirx_hint: Option<PathBuf>,
+    pub out_bind_hint: Option<PathBuf>,
+    pub asset_count: usize,
+    pub icu_invocations: usize,
+    pub cache_hits: usize,
+    pub summary: CompiledSummary,
+}
+
 /// Errors produced by `mircc` module bundling.
 #[derive(Debug)]
 pub enum PackError {
@@ -334,46 +351,50 @@ pub fn check_manifest(
     Ok(compiler.check_file(&entry_path)?)
 }
 
-/// Pack a declarative `mirvm.toml` manifest into a self-contained `.mirx` module bundle.
-pub fn pack_manifest(manifest_path: &Path, opts: &PackOptions) -> Result<PackOutput, PackError> {
-    if opts.no_bind && opts.out_bind.is_some() {
-        return Err(PackError::Manifest(
-            "`--no-bind` cannot be combined with `--bind`".to_string(),
-        ));
-    }
-
+/// Pack a declarative `mirvm.toml` manifest entirely in memory without writing
+/// `.mirx`, `.mrvm`, or `.bind.rs` output files to disk (still reuses the
+/// `.mircc-cache` transcoding cache when enabled).
+pub fn pack_manifest_in_memory(
+    manifest_path: &Path,
+    opts: &PackOptions,
+) -> Result<PackedModule, PackError> {
     let manifest = Manifest::from_file(manifest_path)?;
     let base_dir = manifest_path
         .parent()
         .filter(|p| !p.as_os_str().is_empty())
         .unwrap_or_else(|| Path::new("."));
 
+    let mut watched_paths: Vec<PathBuf> = vec![manifest_path.to_path_buf()];
+
     let entry_path = resolve_rel(base_dir, &manifest.module.entry);
+    watched_paths.push(entry_path.clone());
     let module_name = opts
         .module_name_override
         .clone()
         .or_else(|| manifest.module.name.clone());
-    let extensions = manifest
+    let resolved_extensions: Vec<PathBuf> = manifest
         .module
         .extensions
         .iter()
         .map(|p| resolve_rel(base_dir, p))
-        .chain(opts.extensions.iter().cloned());
+        .chain(opts.extensions.iter().cloned())
+        .collect();
+    watched_paths.extend(resolved_extensions.iter().cloned());
 
     let compiler = build_compiler(
         module_name,
         opts.strip_previews || manifest.module.strip_previews,
-        extensions,
+        resolved_extensions.iter().cloned(),
     )?;
     let compiled = compiler.compile_file(&entry_path)?;
-    let mrvm_bytes_len = compiled.mrvm_bytes.len();
-    let mrvm_snapshot = opts.out_mrvm.is_some().then(|| compiled.mrvm_bytes.clone());
+    let mrvm_snapshot = compiled.mrvm_bytes.clone();
 
     // 1. Load i18n tables in deterministic locale + key order.
     let mut i18n_entries: Vec<(Locale, String, String)> = Vec::new();
     for (loc_tag, rel_path) in &manifest.i18n {
         let locale = parse_locale(loc_tag)?;
         let full_path = resolve_rel(base_dir, rel_path);
+        watched_paths.push(full_path.clone());
         let map = load_i18n_file(&full_path)?;
         for (k, v) in map {
             i18n_entries.push((locale, k, v));
@@ -381,7 +402,7 @@ pub fn pack_manifest(manifest_path: &Path, opts: &PackOptions) -> Result<PackOut
     }
 
     // 2. Collect or transcode all MIRX asset buffers first (so auto-charset reads
-    //    `&compiled.mrvm_bytes` before moving it into `ModulePackage` with zero clone).
+    //    `&compiled.mrvm_bytes` before moving it into `ModulePackage`).
     let cache_dir = if opts.no_cache {
         None
     } else {
@@ -397,12 +418,14 @@ pub fn pack_manifest(manifest_path: &Path, opts: &PackOptions) -> Result<PackOut
     for (name, spec) in &manifest.assets.images {
         let bytes = if let Some(mirx_rel) = &spec.mirx {
             let full = resolve_rel(base_dir, mirx_rel);
+            watched_paths.push(full.clone());
             std::fs::read(&full).map_err(|err| PackError::Io {
                 path: full,
                 message: err.to_string(),
             })?
         } else {
             let src_full = resolve_rel(base_dir, spec.src.as_ref().expect("validated src"));
+            watched_paths.push(src_full.clone());
             icu.convert_image(name, &src_full, spec)?
         };
         image_bufs.push((name.clone(), bytes));
@@ -412,12 +435,14 @@ pub fn pack_manifest(manifest_path: &Path, opts: &PackOptions) -> Result<PackOut
     for (name, spec) in &manifest.assets.frames {
         let bytes = if let Some(mirx_rel) = &spec.mirx {
             let full = resolve_rel(base_dir, mirx_rel);
+            watched_paths.push(full.clone());
             std::fs::read(&full).map_err(|err| PackError::Io {
                 path: full,
                 message: err.to_string(),
             })?
         } else {
             let src_full = resolve_rel(base_dir, spec.src.as_ref().expect("validated src"));
+            watched_paths.push(src_full.clone());
             icu.encode_frames(name, &src_full, spec)?
         };
         frames_bufs.push((name.clone(), bytes));
@@ -427,12 +452,14 @@ pub fn pack_manifest(manifest_path: &Path, opts: &PackOptions) -> Result<PackOut
     for (name, spec) in &manifest.assets.vectors {
         let bytes = if let Some(mirx_rel) = &spec.mirx {
             let full = resolve_rel(base_dir, mirx_rel);
+            watched_paths.push(full.clone());
             std::fs::read(&full).map_err(|err| PackError::Io {
                 path: full,
                 message: err.to_string(),
             })?
         } else {
             let src_full = resolve_rel(base_dir, spec.src.as_ref().expect("validated src"));
+            watched_paths.push(src_full.clone());
             icu.convert_vector(name, &src_full)?
         };
         vector_bufs.push((name.clone(), bytes));
@@ -443,14 +470,17 @@ pub fn pack_manifest(manifest_path: &Path, opts: &PackOptions) -> Result<PackOut
     for (name, spec) in &manifest.assets.fonts {
         let bytes = if let Some(mirx_rel) = &spec.mirx {
             let full = resolve_rel(base_dir, mirx_rel);
+            watched_paths.push(full.clone());
             std::fs::read(&full).map_err(|err| PackError::Io {
                 path: full,
                 message: err.to_string(),
             })?
         } else {
             let src_full = resolve_rel(base_dir, spec.src.as_ref().expect("validated src"));
+            watched_paths.push(src_full.clone());
             let resolved_charset = if let Some(cf_rel) = &spec.charset_file {
                 let cf_full = resolve_rel(base_dir, cf_rel);
+                watched_paths.push(cf_full.clone());
                 let text = std::fs::read_to_string(&cf_full).map_err(|err| PackError::Io {
                     path: cf_full,
                     message: err.to_string(),
@@ -475,6 +505,7 @@ pub fn pack_manifest(manifest_path: &Path, opts: &PackOptions) -> Result<PackOut
         Vec::with_capacity(manifest.assets.ext.len());
     for (name, spec) in &manifest.assets.ext {
         let full = resolve_rel(base_dir, &spec.mirx);
+        watched_paths.push(full.clone());
         let bytes = std::fs::read(&full).map_err(|err| PackError::Io {
             path: full,
             message: err.to_string(),
@@ -516,62 +547,90 @@ pub fn pack_manifest(manifest_path: &Path, opts: &PackOptions) -> Result<PackOut
         .name
         .as_deref()
         .or_else(|| entry_path.file_stem().and_then(|s| s.to_str()))
-        .unwrap_or("module");
+        .unwrap_or("module")
+        .to_string();
+
+    let out_mirx_hint = manifest
+        .module
+        .out_mirx
+        .as_ref()
+        .map(|p| resolve_rel(base_dir, p));
+    let out_bind_hint = manifest
+        .module
+        .out_bind
+        .as_ref()
+        .map(|p| resolve_rel(base_dir, p));
+
+    Ok(PackedModule {
+        mirx_bytes,
+        mrvm_bytes: mrvm_snapshot,
+        bind_rs: compiled.bind_rs,
+        watched_paths,
+        resolved_extensions,
+        stem,
+        out_mirx_hint,
+        out_bind_hint,
+        asset_count,
+        icu_invocations: icu.invocations,
+        cache_hits: icu.cache_hits,
+        summary: compiled.summary,
+    })
+}
+
+/// Pack a declarative `mirvm.toml` manifest into a self-contained `.mirx` module bundle.
+pub fn pack_manifest(manifest_path: &Path, opts: &PackOptions) -> Result<PackOutput, PackError> {
+    if opts.no_bind && opts.out_bind.is_some() {
+        return Err(PackError::Manifest(
+            "`--no-bind` cannot be combined with `--bind`".to_string(),
+        ));
+    }
+
+    let base_dir = manifest_path
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .unwrap_or_else(|| Path::new("."));
+
+    let packed = pack_manifest_in_memory(manifest_path, opts)?;
 
     let out_mirx = opts
         .out_mirx
         .clone()
-        .or_else(|| {
-            manifest
-                .module
-                .out_mirx
-                .as_ref()
-                .map(|p| resolve_rel(base_dir, p))
-        })
-        .unwrap_or_else(|| base_dir.join(format!("{stem}.mirx")));
+        .or(packed.out_mirx_hint)
+        .unwrap_or_else(|| base_dir.join(format!("{}.mirx", packed.stem)));
 
     let out_bind = if opts.no_bind {
         None
     } else {
-        opts.out_bind
-            .clone()
-            .or_else(|| {
-                manifest
-                    .module
-                    .out_bind
-                    .as_ref()
-                    .map(|p| resolve_rel(base_dir, p))
-            })
-            .or_else(|| {
-                let mut p = out_mirx.clone();
-                let bind_stem = p
-                    .file_stem()
-                    .and_then(|s| s.to_str())
-                    .unwrap_or(stem)
-                    .to_string();
-                p.set_file_name(format!("{bind_stem}.bind.rs"));
-                Some(p)
-            })
+        opts.out_bind.clone().or(packed.out_bind_hint).or_else(|| {
+            let mut p = out_mirx.clone();
+            let bind_stem = p
+                .file_stem()
+                .and_then(|s| s.to_str())
+                .unwrap_or(&packed.stem)
+                .to_string();
+            p.set_file_name(format!("{bind_stem}.bind.rs"));
+            Some(p)
+        })
     };
 
-    write_output_file(&out_mirx, &mirx_bytes)?;
-    if let (Some(mrvm_path), Some(mrvm_bytes)) = (&opts.out_mrvm, &mrvm_snapshot) {
-        write_output_file(mrvm_path, mrvm_bytes)?;
+    write_output_file(&out_mirx, &packed.mirx_bytes)?;
+    if let Some(mrvm_path) = &opts.out_mrvm {
+        write_output_file(mrvm_path, &packed.mrvm_bytes)?;
     }
     if let Some(bind_path) = &out_bind {
-        write_output_file(bind_path, compiled.bind_rs.as_bytes())?;
+        write_output_file(bind_path, packed.bind_rs.as_bytes())?;
     }
 
     Ok(PackOutput {
         out_mirx,
         out_mrvm: opts.out_mrvm.clone(),
         out_bind,
-        mrvm_bytes_len,
-        mirx_bytes_len: mirx_bytes.len(),
-        asset_count,
-        icu_invocations: icu.invocations,
-        cache_hits: icu.cache_hits,
-        summary: compiled.summary,
+        mrvm_bytes_len: packed.mrvm_bytes.len(),
+        mirx_bytes_len: packed.mirx_bytes.len(),
+        asset_count: packed.asset_count,
+        icu_invocations: packed.icu_invocations,
+        cache_hits: packed.cache_hits,
+        summary: packed.summary,
     })
 }
 

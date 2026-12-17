@@ -40,6 +40,8 @@ pub mod layout;
 pub mod lower;
 #[cfg(feature = "pack")]
 pub mod pack;
+#[cfg(feature = "preview")]
+pub mod preview;
 pub mod subset;
 
 use std::collections::BTreeMap;

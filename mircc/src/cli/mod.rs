@@ -20,7 +20,7 @@ const STYLES: Styles = Styles::styled()
     .invalid(AnsiColor::Yellow.on_default().effects(Effects::BOLD))
     .error(AnsiColor::Red.on_default().effects(Effects::BOLD));
 
-pub(super) const SUBCOMMAND_NAMES: &[&str] = &["fmt", "inspect", "link", "previews", "completions"];
+pub(super) const SUBCOMMAND_NAMES: &[&str] = &["fmt", "inspect", "link", "preview", "completions"];
 
 /// Rust subset compiler, bundler, and toolchain for mirui dynamic modules (.mirx / .mrvm).
 #[derive(Debug, Parser)]
@@ -39,6 +39,9 @@ Examples:
   mircc panel.rs -o dist/hud.mrvm            Raw .mrvm bytecode only
   mircc mirvm.toml                           Bundle from manifest (or `mircc .`)
   mircc --check panel.rs -e ext.mrapi        Type-check without writing outputs
+  mircc preview panel.rs                     Live local preview with hot reload
+  mircc preview panel.rs --snapshot out.png  Headless PNG snapshot (CI / musl)
+  mircc preview --list [PATH] [--json]       List #[preview] declarations
   mircc link a.mirx b.mrvm -o device.rs      Generate firmware native_profile!"
 )]
 struct Cli {
@@ -280,16 +283,8 @@ enum Command {
         apis: Vec<(String, String)>,
     },
 
-    /// Discover `#[preview]` declarations in a Rust file or directory
-    Previews {
-        /// Rust source file or directory to scan
-        #[arg(value_name = "PATH", default_value = ".", value_hint = ValueHint::AnyPath)]
-        path: PathBuf,
-
-        /// Emit machine-readable JSON array
-        #[arg(long)]
-        json: bool,
-    },
+    /// Live-preview a .rs module, mirvm.toml project, .mrvm bytecode, or .mirx asset
+    Preview(PreviewArgs),
 
     /// Generate shell completion scripts (bash, zsh, fish, powershell, elvish)
     Completions {
@@ -297,6 +292,140 @@ enum Command {
         #[arg(value_enum)]
         shell: clap_complete::Shell,
     },
+}
+
+#[derive(Debug, Args)]
+pub(super) struct PreviewArgs {
+    /// Input .rs source, mirvm.toml, project directory, .mrvm bytecode, or .mirx asset
+    #[arg(
+        value_name = "INPUT",
+        value_hint = ValueHint::AnyPath,
+        required_unless_present = "list"
+    )]
+    pub(super) input: Option<PathBuf>,
+
+    /// List `#[preview]` declarations in a Rust file or directory (defaults to `.`)
+    #[arg(long, help_heading = "Discovery")]
+    pub(super) list: bool,
+
+    /// Emit machine-readable JSON array (with `--list`)
+    #[arg(long, requires = "list", help_heading = "Discovery")]
+    pub(super) json: bool,
+
+    /// Select a specific `#[preview]` name, 0-based index, or exported compose function
+    #[arg(long, value_name = "NAME", help_heading = "Viewport & Entry")]
+    pub(super) entry: Option<String>,
+
+    /// Lock logical viewport dimensions (e.g. `240x320`, `160x80`); omit for responsive resizing
+    #[arg(
+        long,
+        value_name = "WxH",
+        help_heading = "Viewport & Entry",
+        value_parser = mircc::preview::parse_size
+    )]
+    pub(super) size: Option<(u16, u16)>,
+
+    /// Integer pixel magnification scale (`1..=6`) in device-frame locked mode
+    #[arg(long, value_name = "N", help_heading = "Viewport & Entry")]
+    pub(super) scale: Option<u8>,
+
+    /// Override initial theme (`light` or `dark`)
+    #[arg(
+        long,
+        value_name = "THEME",
+        help_heading = "Appearance",
+        value_parser = mircc::preview::PreviewTheme::parse
+    )]
+    pub(super) theme: Option<mircc::preview::PreviewTheme>,
+
+    /// Override initial locale tag (e.g. `en-US`, `zh-CN`)
+    #[arg(long, value_name = "TAG", help_heading = "Appearance")]
+    pub(super) locale: Option<String>,
+
+    /// Simulate target framebuffer pixel format (`rgba8888` or `rgb565`)
+    #[arg(
+        long,
+        value_name = "FORMAT",
+        default_value = "rgba8888",
+        help_heading = "Appearance",
+        value_parser = mircc::preview::PreviewColorFormat::parse
+    )]
+    pub(super) format: mircc::preview::PreviewColorFormat,
+
+    /// Additional pre-encoded `.mirx` font file (may be repeated; takes precedence over built-in Geist)
+    #[arg(
+        long = "font",
+        value_name = "FILE.mirx",
+        help_heading = "Appearance",
+        value_hint = ValueHint::FilePath
+    )]
+    pub(super) fonts: Vec<PathBuf>,
+
+    /// Load a native extension API description (`.mrapi`); may be repeated
+    #[arg(
+        short = 'e',
+        long = "extension",
+        value_name = "API.mrapi",
+        help_heading = "Runtime",
+        value_hint = ValueHint::FilePath
+    )]
+    pub(super) extensions: Vec<PathBuf>,
+
+    /// Disable automatic zero-value stubbing for custom `.mrapi` extensions
+    #[arg(long = "strict-extensions", help_heading = "Runtime")]
+    pub(super) strict_extensions: bool,
+
+    /// Preview a specific embedded asset inside a composite `.mirx` package (name or index)
+    #[arg(long, value_name = "NAME", help_heading = "Runtime")]
+    pub(super) asset: Option<String>,
+
+    /// Disable source file watching / hot reload
+    #[arg(long = "no-watch", help_heading = "Window & HUD")]
+    pub(super) no_watch: bool,
+
+    /// Hide the bottom 28px HUD chrome bar at launch (`Tab` toggles anytime)
+    #[arg(long = "no-hud", help_heading = "Window & HUD")]
+    pub(super) no_hud: bool,
+
+    /// Render headlessly and write a PNG snapshot to this path, then exit (works on musl / CI)
+    #[arg(
+        long,
+        value_name = "FILE.png",
+        help_heading = "Headless Snapshot",
+        value_hint = ValueHint::FilePath
+    )]
+    pub(super) snapshot: Option<PathBuf>,
+
+    /// Advance the preview clock by `MS` milliseconds before rendering / snapshotting
+    #[arg(
+        long = "at",
+        value_name = "MS",
+        default_value_t = 0,
+        help_heading = "Headless Snapshot"
+    )]
+    pub(super) at_ms: u32,
+
+    /// Path to the `icu` media transcoder binary (for `mirvm.toml` manifests)
+    #[arg(
+        long = "icu",
+        value_name = "BIN",
+        help_heading = "Manifest & Cache",
+        value_hint = ValueHint::ExecutablePath
+    )]
+    pub(super) icu: Option<PathBuf>,
+
+    /// Override the content-addressed transcoding cache directory
+    #[arg(
+        long = "cache-dir",
+        value_name = "DIR",
+        help_heading = "Manifest & Cache",
+        value_hint = ValueHint::DirPath
+    )]
+    pub(super) cache_dir: Option<PathBuf>,
+
+    /// Fail on transcoding cache misses instead of invoking `icu`
+    #[arg(long = "offline", help_heading = "Manifest & Cache")]
+    pub(super) offline: bool,
 }
 
 pub(crate) fn run() -> ExitCode {
@@ -327,7 +456,7 @@ pub(crate) fn run() -> ExitCode {
                 }
             }
         }
-        Some(Command::Previews { path, json }) => tools::run_previews(&path, json),
+        Some(Command::Preview(args)) => tools::run_preview(args),
         Some(Command::Completions { shell }) => {
             let mut cmd = Cli::command();
             clap_complete::generate(shell, &mut cmd, "mircc", &mut io::stdout());
@@ -434,11 +563,40 @@ mod tests {
         let comp = Cli::try_parse_from(["mircc", "completions", "zsh"]).unwrap();
         assert!(matches!(comp.command, Some(Command::Completions { .. })));
 
-        let previews = Cli::try_parse_from(["mircc", "previews", "--json"]).unwrap();
+        let previews = Cli::try_parse_from(["mircc", "preview", "--list", "--json"]).unwrap();
         match previews.command {
-            Some(Command::Previews { path, json }) => {
-                assert_eq!(path, PathBuf::from("."));
-                assert!(json);
+            Some(Command::Preview(args)) => {
+                assert!(args.list);
+                assert!(args.json);
+                assert!(args.input.is_none());
+            }
+            other => panic!("unexpected command: {other:?}"),
+        }
+
+        let snap = Cli::try_parse_from([
+            "mircc",
+            "preview",
+            "panel.rs",
+            "--size",
+            "240x320",
+            "--format",
+            "rgb565",
+            "--theme",
+            "light",
+            "--snapshot",
+            "out.png",
+            "--at",
+            "250",
+        ])
+        .unwrap();
+        match snap.command {
+            Some(Command::Preview(args)) => {
+                assert_eq!(args.input, Some(PathBuf::from("panel.rs")));
+                assert_eq!(args.size, Some((240, 320)));
+                assert_eq!(args.format, mircc::preview::PreviewColorFormat::Rgb565);
+                assert_eq!(args.theme, Some(mircc::preview::PreviewTheme::Light));
+                assert_eq!(args.snapshot, Some(PathBuf::from("out.png")));
+                assert_eq!(args.at_ms, 250);
             }
             other => panic!("unexpected command: {other:?}"),
         }

@@ -4,8 +4,8 @@ use std::process::ExitCode;
 
 use serde::Serialize;
 
-use super::has_extension_ci;
 use super::inspect::write_report;
+use super::{PreviewArgs, has_extension_ci};
 
 pub(super) fn run_fmt(check: bool, stdin: bool, paths: &[PathBuf]) -> ExitCode {
     if stdin {
@@ -85,7 +85,65 @@ struct PreviewJson<'a> {
     install: Option<&'a str>,
 }
 
-pub(super) fn run_previews(target: &Path, as_json: bool) -> ExitCode {
+pub(super) fn run_preview(args: PreviewArgs) -> ExitCode {
+    if args.list {
+        let target = args.input.unwrap_or_else(|| PathBuf::from("."));
+        return run_preview_list(&target, args.json);
+    }
+
+    let Some(input) = args.input else {
+        eprintln!("error: missing preview input path");
+        return ExitCode::FAILURE;
+    };
+
+    let mut config = mircc::preview::PreviewConfig::new(input)
+        .with_format(args.format)
+        .with_strict_extensions(args.strict_extensions)
+        .with_watch(!args.no_watch)
+        .with_hud(!args.no_hud)
+        .with_at_ms(args.at_ms);
+
+    if let Some(entry) = args.entry {
+        config = config.with_entry(entry);
+    }
+    if let Some((w, h)) = args.size {
+        config = config.with_size(w, h);
+    }
+    if let Some(scale) = args.scale {
+        config = config.with_scale(scale);
+    }
+    if let Some(theme) = args.theme {
+        config = config.with_theme(theme);
+    }
+    if let Some(locale) = args.locale {
+        config = config.with_locale(locale);
+    }
+    for font in args.fonts {
+        config = config.with_font(font);
+    }
+    for ext in args.extensions {
+        config = config.with_extension(ext);
+    }
+    if let Some(asset) = args.asset {
+        config = config.with_asset(asset);
+    }
+    if let Some(snapshot) = args.snapshot {
+        config = config.with_snapshot(snapshot);
+    }
+    config.icu_bin = args.icu;
+    config.cache_dir = args.cache_dir;
+    config.offline = args.offline;
+
+    match mircc::preview::run_preview(config) {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(err) => {
+            eprintln!("mircc preview: {err}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+fn run_preview_list(target: &Path, as_json: bool) -> ExitCode {
     if !target.exists() {
         eprintln!("error: path `{}` does not exist", target.display());
         return ExitCode::FAILURE;

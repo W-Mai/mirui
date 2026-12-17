@@ -1167,6 +1167,20 @@ impl ModuleResourcesPlugin {
         self
     }
 
+    /// Register a runtime-loaded [`mirui::api::ApiDescription`] with an explicit
+    /// thunk table (used by preview hosts that auto-stub `.mrapi` extensions).
+    #[doc(hidden)]
+    pub fn with_native_parts(
+        mut self,
+        desc: &'static mirui::api::ApiDescription,
+        thunks: Vec<crate::native::NativeThunk>,
+    ) -> Self {
+        self.registry_configs.push(Box::new(move |reg| {
+            let _ = reg.register_native_parts(desc, thunks);
+        }));
+        self
+    }
+
     /// Register a standalone [`mirui::api::ModuleAsset`] decoder in `VmRuntime`'s
     /// [`ModuleRegistry`] (matching [`VmRuntime::with_asset`]).
     pub fn with_asset<A: mirui::api::ModuleAsset>(mut self) -> Self {

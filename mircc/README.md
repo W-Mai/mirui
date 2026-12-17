@@ -74,7 +74,10 @@ mircc mirvm.toml
 mircc .
 mircc panel.rs --image bg=bg.mirx --frames anim=anim.mirx --font hud:16=hud.mirx --i18n en=en.toml
 mircc --check panel.rs
-mircc previews panel.rs --json
+mircc preview panel.rs
+mircc preview panel.rs --size 240x320 --format rgb565 --snapshot out.png
+mircc preview ui_geist.mirx --snapshot font.png
+mircc preview --list panel.rs --json
 mircc fmt panel.rs controls.rs
 mircc fmt --check src/
 mircc fmt --stdin < panel.rs
@@ -115,6 +118,40 @@ play_count = 0
 ```
 
 Use the asset name as an image token, for example `Image (src: "anim")`.
+
+## Live Preview & Headless Snapshots
+
+`mircc preview` runs a lightweight, zero-C-dependency local renderer (powered by
+`mirui`'s `softbuffer` desktop surface) for `.rs` dynamic UI modules,
+`mirvm.toml` projects (compiled in memory without polluting the directory),
+`.mrvm` bytecode, and pure `.mirx` assets (`IMAGE`, `FRAMES`, `VECTOR`, `FONT`).
+
+```bash
+# Interactive desktop window with hot reload, resizable viewport, and 28px HUD
+mircc preview panel.rs
+mircc preview . --entry "Counter · Dark" --format rgb565
+
+# Inspect pure .mirx media assets (IMAGE / FRAMES / VECTOR / FONT)
+mircc preview assets/ui_geist.mirx
+
+# Headless PNG export (available on all targets including static musl & Docker)
+mircc preview panel.rs --size 240x320 --at 250 --snapshot out.png
+
+# List #[preview] declarations (human-readable or JSON for editor plugins)
+mircc preview --list src/ --json
+```
+
+Default behavior imposes zero artificial restrictions: the window is freely
+resizable (flowing responsively when no fixed `--size` or `#[preview(size)]` is
+declared, or centered with device-frame magnification when locked), hot reload
+watches `.rs` / `mirvm.toml` / assets automatically (`--no-watch` disables), and
+custom `-e ext.mrapi` extensions are auto-stubbed with deterministic zero values
+(`--strict-extensions` opts into strict failure).
+
+Desktop HUD shortcuts: `[` / `]` switch `#[preview]` entries, `T` toggle light/dark
+theme, `Space` pause/resume clock, `.` single-step 16 ms, `L` toggle Lock ↔ Free
+viewport, `+` / `-` zoom scale, `Cmd/Ctrl+S` save PNG snapshot, `R` force reload,
+`F2` browse embedded assets inside composite `.mirx` bundles, `Tab` toggle HUD.
 
 ## Inspecting a native extension
 

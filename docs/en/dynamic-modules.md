@@ -412,8 +412,12 @@ mircc --check modules/hud.rs # -e dist/my_ext.mrapi
 # Format `ui!` blocks in module sources (`--check` for CI, `--stdin` for editors)
 mircc fmt --check modules/
 
+# Live-preview a .rs module, mirvm.toml project, .mrvm bytecode, or .mirx asset
+mircc preview modules/hud.rs
+mircc preview modules/hud.rs --size 240x320 --format rgb565 --snapshot hud.png
+
 # Discover `#[preview]` entries in a module file or directory
-mircc previews modules/ --json
+mircc preview --list modules/ --json
 
 # Inspect ABI fingerprint, capabilities, executable/instruction/section sizes, and exports
 mircc inspect dist/hud.mirx
