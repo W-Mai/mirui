@@ -783,17 +783,15 @@ Install it with `app.add_plugin(BoardClockPlugin)`.
 
 ### 2. Tick-less sleep and low-power main loop (`wfi` & RTOS pacing) {#_2-tick-less-sleep-and-low-power-main-loop}
 
-On battery-powered wearables and sensor nodes, spinning `app.tick()` in a busy loop wastes power. `app.tick()` runs input, systems, and the dirty-region render in one call, so record in the flush callback whether it drew anything. Pace the next frame after a flush; otherwise block on an RTOS semaphore or execute `wfi` (Wait For Interrupt). Keep a periodic wake-up timer armed alongside touch and rotary interrupts so long-press detection and `#[timer]` schedules still advance:
+On battery-powered wearables and sensor nodes, spinning `app.tick()` in a busy loop wastes power. `app.try_step()` runs input, systems, and the dirty-region render in one call and returns `Result<StepOutcome, RenderError>` (`StepOutcome::Presented`, `StepOutcome::Idle`, or `StepOutcome::Quit`) without needing a manual flush flag. Pace the next frame after `Presented`; on `Idle`, block on an RTOS semaphore or execute `wfi` (Wait For Interrupt). Keep a periodic wake-up timer armed alongside touch and rotary interrupts so long-press detection and `#[timer]` schedules still advance:
 
 ```rust
-use core::sync::atomic::{AtomicBool, Ordering};
+use mirui::app::StepOutcome;
 use mirui::prelude::*;
 use mirui::surface::framebuf::FramebufSurface;
 
-static FLUSHED: AtomicBool = AtomicBool::new(false);
-
 let surface = FramebufSurface::new(240, 240, |_buf, _area| {
-    FLUSHED.store(true, Ordering::Relaxed);
+    // Flush dirty pixels to the display bus (SPI/DMA).
 });
 let mut app = App::new(surface);
 app.with_default_systems();
@@ -801,14 +799,15 @@ let _root = app.spawn_root().id();
 app.render().unwrap();
 
 // Single iteration of a low-power embedded event loop:
-FLUSHED.store(false, Ordering::Relaxed);
-let should_quit = app.tick();
-if !should_quit {
-    if FLUSHED.load(Ordering::Relaxed) {
+match app.try_step() {
+    Ok(StepOutcome::Presented) => {
         // Active frame: pace to 60 Hz (16 ms) or wait for VSync / DMA completion.
-    } else {
+    }
+    Ok(StepOutcome::Idle) => {
         // Idle frame: nothing was flushed. Enter WFI or wait on an IRQ semaphore.
     }
+    Ok(StepOutcome::Quit) => { /* exit loop */ }
+    Err(_err) => { /* log or recover from RenderError */ }
 }
 ```
 

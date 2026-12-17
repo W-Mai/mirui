@@ -60,7 +60,7 @@ Swap `Theme` semantic roles (`ColorToken`) and active `Locale` strings at runtim
 
 <template #exercise>
 
-Click `Cycle Theme` to switch between Light, Dark, and Warm themes, or `Toggle Locale` to switch live copy between English and Chinese via `t!()`.
+Click `Switch theme` to switch between Light and Dark palettes, or click the localized primary button to cycle `en-US`, `fr-FR`, and `de-DE` copy via `t!()`.
 
 </template>
 
@@ -236,10 +236,10 @@ Trigger low-latency static SFX cues (`AudioBank`) and loop a multi-track chiptun
 
 <template #exercise>
 
-Tap `Tap`, `Chime`, or `Bass` to fire polyphonic synth cues, toggle `Play BGM` for a looping chiptune score, or mute and adjust master gain.
+Tap `Chime`, `Pulse`, `Cadence`, or `Tone` to fire polyphonic synth cues and scores, toggle `Mute`, or cycle master `Gain`.
 
 </template>
 
 </MiruiSnippet>
 
-`AudioPlugin` owns the audio sink and mixer on the application thread while `AudioHandle` exposes non-blocking `play()`, `play_score()`, `set_volume()`, and `set_muted()` calls inside `#[event]` handlers.
+`AudioPlugin` owns the audio sink and mixer on the application thread while `AudioHandle` exposes non-blocking `play()`, `play_with_gain()`, `tone()`, `set_master_gain()`, and `set_muted()` calls inside `#[event]` handlers.

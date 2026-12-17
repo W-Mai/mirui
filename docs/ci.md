@@ -21,11 +21,7 @@ Names are validated before execution: unknown or duplicate check names fail imme
 
 Local runs can skip cross-compilation targets or Linux-only checks when their host prerequisites are unavailable. In GitHub Actions, a selected check with a missing target or unsupported host fails hard instead of reporting a successful skip.
 
-On macOS, doctest linking requires the SDL library search path just like native binary builds. On Apple Silicon with Homebrew, run:
-
-```sh
-env RUSTDOCFLAGS="-L native=/opt/homebrew/lib" cargo xtask ci tests-std
-```
+On Apple Silicon macOS with Homebrew, `.cargo/config.toml` already configures the `/opt/homebrew/lib` library search path for both native builds and doctests. If your SDL2 library lives in a custom prefix, pass `RUSTDOCFLAGS="-L native=/path/to/lib"` when running `cargo xtask ci tests-std`.
 
 ---
 
@@ -35,11 +31,11 @@ GitHub Actions reads `.github/ci-matrix.json` and runs up to six check groups co
 
 | Matrix Group | `cargo xtask ci` Checks | Key Responsibilities & Prerequisites |
 | --- | --- | --- |
-| **Formatting** | `format` | Verifies `cargo fmt --check` across Rust crates and `xrune-fmt` on `.xrune` style manifests |
+| **Formatting & Schema** | `schema-check`, `format` | Verifies `mirui-schema` metadata sync, `cargo fmt --check` across Rust crates, and `xrune-fmt --check` on `.rs` files containing `ui!` blocks |
 | **Cha Policy & Analysis** | `cha-policy`, `cha-analysis` | Validates health fixtures (which must trigger their expected errors), repository API boundaries, and static architecture rules (`cargo xtask cha` runs both) |
 | **Runtime Suites (`std` & `linux-fb`)** | `tests-std`, `tests-linux-fb` | Workspace library & binary unit tests, auto-discovered runtime integration tests, and doctests under both standard and Linux framebuffer features |
 | **Compiler Contracts (`std` & `linux-fb`)** | `contracts-std`, `contracts-linux-fb` | Pinned `rustc 1.97.0` `trybuild` compile-fail `.stderr` diagnostics (`[package.metadata.ci].contract-tests`) and external-crate visibility contracts |
-| **Host Lint, Release & Size** | `host-clippy`, `examples`, `release`, `size` | Zero-warning host Clippy lints, Gallery/example compilation, optimized release builds, and binary footprint checks |
+| **Host Lint, Release & Size** | `host-clippy`, `examples`, `build`, `size` | Zero-warning host Clippy lints, Gallery/example compilation, optimized release builds, and binary footprint checks |
 | **Cross Targets** | `wasm-check`, `riscv-check`, `linux-fb-check` | Verifies `wasm32-unknown-unknown`, bare-metal `riscv32imc-unknown-none-elf` (`no_std + alloc`), and Linux `fbdev`/`evdev` targets |
 
 ### Test discovery and renderer unit suites {#test-discovery-and-renderer-unit-suites}
@@ -59,7 +55,7 @@ The final `ci` summary job requires every matrix group to succeed. Any missing, 
 
 ## Documentation checks {#documentation-checks}
 
-From `docs/`, install locked dependencies with `bun install --frozen-lockfile`, build the compiled Wasm playground, and run the static build and bilingual anchor parity suite:
+From `docs/`, install locked dependencies with `bun install --frozen-lockfile`, build the compiled Wasm playgrounds, and run the static build, bilingual anchor parity suite, and Live-Link protocol tests (`docs/.vitepress/theme/live/*.test.mjs`):
 
 ```sh
 bun install --frozen-lockfile

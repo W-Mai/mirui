@@ -22,7 +22,7 @@ export const TARGETS = [
     zh: 'Apache NuttX',
     baseFeatures: ['nuttx'],
     audioFeature: 'audio',
-    logDefault: 'log-nuttx-syslog',
+    logDefault: 'none',
     template: null,
     buildCmd: 'cargo build --release --target riscv32imac-unknown-nuttx-elf',
     footprintEn: 'POSIX /dev/fb0 + nuttx-syslog · partial refresh',
@@ -56,7 +56,7 @@ export const TARGETS = [
   },
   {
     id: 'sdl',
-    surface: 'sdl::SdlSurface::new("Mirui", 800, 600)',
+    surface: 'sdl::SdlSurface::new("mirui", 800, 600)',
     en: 'Desktop SDL2',
     zh: '桌面 SDL2',
     baseFeatures: ['sdl'],
@@ -69,7 +69,7 @@ export const TARGETS = [
   },
   {
     id: 'wgpu',
-    surface: 'wgpu_surface::WgpuSurface::new("Mirui", 800, 600)?',
+    surface: 'wgpu_surface::WgpuSurface::new("mirui", 800, 600)?',
     factory: 'wgpu::WgpuRendererFactory',
     en: 'Desktop WGPU',
     zh: '桌面 WGPU',
@@ -89,7 +89,7 @@ export const TARGETS = [
     zh: 'WebAssembly',
     baseFeatures: ['web-canvas'],
     audioFeature: 'web-audio',
-    logDefault: 'log-web-console',
+    logDefault: 'none',
     template: 'templates/wasm',
     buildCmd: 'trunk serve --release',
     input: 'canvas',
@@ -138,7 +138,9 @@ export function generate(target, { version, selected, log, preset, affine }) {
   }
   if (!supported(target, log)) log = 'log-max-level-warn';
   if (log !== 'default') features.add(log);
-  if (target.logDefault !== 'none' && !log.endsWith('-bridge')) features.add(target.logDefault);
+  if (target.logDefault !== 'none' && !log.endsWith('-bridge') && log !== 'log-max-level-off') {
+    features.add(target.logDefault);
+  }
   const source = version && version !== 'dev'
     ? `version = "${version.split('.').slice(0, 2).join('.')}"`
     : 'git = "https://github.com/W-Mai/mirui.git"';
@@ -159,9 +161,16 @@ export function generate(target, { version, selected, log, preset, affine }) {
     '    .build();',
     'app.with_default_systems();',
   );
+  if (log === 'log-bridge') {
+    lines.push('app.with_log(mirui::core::log::sinks::LogBridge::new());');
+  } else if (log === 'tracing-bridge') {
+    lines.push('app.with_log(mirui::core::log::sinks::TracingBridge::new());');
+  }
+  if (target.id !== 'esp32c3' && (features.has('persistence') || features.has('perf'))) {
+    lines.push('app.add_plugin(mirui::app::plugins::StdInstantClockPlugin);');
+  }
   if (features.has('persistence')) {
     inputs.push('storage');
-    if (target.id !== 'esp32c3') lines.push('app.add_plugin(mirui::app::plugins::StdInstantClockPlugin);');
     const save = target.id === 'esp32c3' ? '' : '.autosave(200)';
     lines.push(`app.add_plugin(mirui::core::persistence::PersistencePlugin::new(storage)${save});`);
   }
@@ -175,7 +184,7 @@ export function generate(target, { version, selected, log, preset, affine }) {
   if (features.has('perf')) lines.push('app.add_plugin(mirui::app::plugins::FpsSummaryPlugin::new(120));');
 
   const body = target.run ? [
-    'mirui::surface::wgpu_surface::wgpu_mobile_host("Mirui", move |surface| {',
+    'mirui::surface::wgpu_surface::wgpu_mobile_host("mirui", move |surface| {',
     ...lines.map(line => `    ${line}`),
     '    app',
     `}).${target.run};`,

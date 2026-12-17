@@ -42,12 +42,12 @@ The explicit request is independent of reporter and capture demand: releasing it
 
 | Phase / Metric | Accessor on `FrameTimings` / `FrameStats` | What It Measures |
 | --- | --- | --- |
-| **`input`** | `timings.input()` | Draining `Surface::poll_event()`, gesture recognition, and input/notification callbacks |
-| **`systems`** | `timings.systems()` | Scheduled `#[system]` and `#[timer]` execution, plus deferred `commands!()` commits |
-| **`layout`** | `timings.layout()` | Reactive signal flush, Flexbox/text measurement, and dirty-region collection (`dirty.layout`) |
-| **`render`** | `timings.render()` | Scene traversal, offscreen target production, and `Renderer::submit` |
-| **`flush`** | `timings.flush()` | `Surface::begin_flush()`, `flush(PhysicalRect)`, `end_flush()`, and `mirror_buffers` |
-| **`seed`** | `timings.seed()` | Seeding previous visual coverage for next frame's partial-damage diffing |
+| **`input`** | `timings.input_nanos()` | Draining `Surface::poll_event()`, gesture recognition, and input/notification callbacks |
+| **`systems`** | `timings.systems_nanos()` | Scheduled `#[system]` and `#[timer]` execution, plus deferred `commands!()` commits |
+| **`layout`** | `timings.layout_nanos()` | Reactive signal flush, Flexbox/text measurement, and dirty-region collection (`dirty.layout`) |
+| **`render`** | `timings.render_nanos()` | Scene traversal, offscreen target production, and `Renderer::submit` |
+| **`flush`** | `timings.flush_nanos()` | `Surface::begin_flush()`, `flush(PhysicalRect)`, `end_flush()`, and `mirror_buffers` |
+| **`seed`** | `timings.seed_prev_nanos()` | Seeding previous visual coverage for next frame's partial-damage diffing |
 | **256-Sample Ring** | `stats.summary(op, phases)` | `avg`, `min`, `max`, nearest-rank `P99`, and `jitter` across the last 256 completed operations |
 
 Operation wall time includes business `post_render` hooks and platform maintenance. It excludes the subsequent timing reports and host pacing. Instrumentation inside an operation remains included. Wall time includes blocking and time when the thread is not scheduled; it must not be described as CPU time. A long poll can wait for an earlier submission while still belonging to the operation that called it. Without submission and scheduling evidence, the cause of that wait is unknown.
@@ -170,7 +170,7 @@ Beyond timing capture, `mirui::app::plugins` provides opt-in operational plugins
 | Plugin | Purpose | Configuration |
 | --- | --- | --- |
 | **`AutoSuspendPlugin`** | Bridges backend `InputEvent::AppSuspend` / `AppResume` into `SuspendRequest` so `App::tick` pauses and resumes rendering cleanly on mobile and handheld hosts. | `app.add_plugin(AutoSuspendPlugin)` |
-| **`FrameRateCapPlugin`** | Paces the loop to a target FPS by sleeping the remaining frame budget at `post_render`. | `FrameRateCapPlugin::new(60)` on `std`, or `FrameRateCapPlugin::with_sleep_fn(60, my_sleep_ns)` on `no_std` |
+| **`FrameRateCapPlugin`** | Installs `FramePacing` so `App::tick` sleeps the remaining frame budget after platform maintenance (including idle and failed ticks). | `FrameRateCapPlugin::new(60)` on `std`, or `FrameRateCapPlugin::with_sleep_fn(60, my_sleep_ns)` on `no_std` |
 | **`BudgetReportPlugin`** | Checks rolling average and p99 frame times every `N` operations and delivers a `BudgetViolation` callback when limits are exceeded. | `BudgetReportPlugin::new(60).with_avg_budget(8_000_000).with_p99_budget(16_000_000).with_sink(on_violation)` |
 | **`InputFeedbackPlugin`** | Adds opt-in pointer cursor (`OverlayCursor`) and rotary encoder (`OverlayRotary`) visual feedback overlays driven by `PointerCursor` and rotary events. | `app.add_plugin(InputFeedbackPlugin::new())` |
 
@@ -181,7 +181,10 @@ use mirui::app::plugins::{
 };
 
 fn on_budget_overrun(v: BudgetViolation) {
-    eprintln!("budget exceeded: {:?}", v);
+    eprintln!(
+        "budget exceeded: avg={}ns (limit {}ns), p99={}ns (limit {}ns)",
+        v.avg_ns, v.budget_avg_ns, v.p99_ns, v.budget_p99_ns
+    );
 }
 
 app.add_plugin(StdInstantClockPlugin::default());

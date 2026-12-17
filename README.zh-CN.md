@@ -82,7 +82,8 @@ fn build_root() {
 }
 ```
 
-- `mirui::prelude` 导出 `App`、布局类型、`Color` / `Dimension` / `Fixed`、ECS 角色、主题 Token 与编写宏；显示后端、插件与具体控件保持在各自的规范模块路径下。
+- `mirui::prelude` 导出 `App`、布局类型、`Color` / `Dimension` / `Fixed`、内置图标、ECS 角色、主题 Token 与编写宏；显示后端、插件与具体控件保持在各自的规范模块路径下。
+- 使用 `App::builder(backend).with_config(AppConfig::mcu_standard())`（或 `AppConfig::desktop()`）统一配置渲染器工厂（纯仿射固件可用 `SwRendererFactory::affine()`）、字体缓存与离屏预算；低功耗循环可直接用 `App::try_step() -> Result<StepOutcome, RenderError>` 区分呈现与空闲帧。
 - `#[compose]` 构造栈上组合体并通过 `app.compose(root, build_root())` 挂载；在 `ui!` 树内可直接调用子组合函数（如 `status_row(model, "ready")`），或在组合体函数内用 `ui!(status_row(model, "ready"))`。
 - 跨线程共享纹理、像素守卫、字节源或不可变缓存句柄时启用 `sync` feature，详见 [`docs/zh/shared-textures.md`](docs/zh/shared-textures.md)。
 
@@ -140,7 +141,7 @@ let renderer = Hybrid::new(sw_renderer, dma_blitter);
 
 ## 在线画廊与示例
 
-可以直接在 [mirui.rs](https://mirui.rs/) 体验交互式浏览器示例，或在 [Playground Studio](https://mirui.rs/docs/playground/) 里在线编辑并实时热重载多文件 `.mirx` 工程（内置 2.5D **Flight PID Deck** 与 `v1 街道 ⇄ v2 赛道` **遥测仪表盘** 热替换保状态），也可以在本地运行原生示例：
+可以直接在 [mirui.rs](https://mirui.rs/) 体验交互式浏览器示例，或在 [Playground Studio](https://mirui.rs/docs/playground/) 里在线编辑并实时热重载多文件 `.mirx` 工程（内置自适应 **Pace** 手表、2.5D **Flight PID Deck**、Web Audio **三音琴 Chimes**、`v1 街道 ⇄ v2 赛道` **遥测仪表盘** 热替换保状态、`Format ui!` 格式化与纯协议 **Web Serial / WebHID / Web BLE Live-Link**），也可以在本地运行原生示例：
 
 | 示例 | 展示重点 | 本地运行命令 |
 | --- | --- | --- |
@@ -223,9 +224,9 @@ fn dashboard(items: &[Item], show_footer: bool) {
 | `text` | `&str` | 文本类控件内容 |
 | `border_radius` / `border_width` | `Fixed` | 亚像素精度 |
 | `width` / `height` | `Dimension` | `Px`、`Percent`、`Auto`、`Content` |
-| `grow` / `shrink` | `f32` | Flex 弹性系数 |
+| `grow` / `shrink` | `Fixed` | Flex 弹性系数 |
 | `direction` / `justify` / `align` | `FlexDirection` / `JustifyContent` / `AlignItems` | Flex 主轴与交叉轴对齐 |
-| `padding` / `gap` | `Padding` / `Fixed` | 内边距与子项间距 |
+| `padding` / `gap` | `Padding` / `Dimension` | 内边距与子项间距 |
 | `position` / `left` / `top` | `Position` / `Dimension` | `Flex` 或 `Absolute` |
 | `src` | `ImageSource` | 纹理 Token、`Path` 或 `IconAsset` |
 
@@ -294,7 +295,7 @@ fn physics_system(step: res!(MotionStep), bodies: query!(mut PhysicsBody, option
 }
 ```
 
-系统参数通过 `model!`、`res!`、`query!`、`commands!` 显式声明角色；`query!` 同时支持遍历与带代数校验的单点查询（`rows.get(entity)`）；`SystemSlot` 定义标准执行阶段（`SimInput`、`DeltaTime`、`InteractionState`、`Animation`、`Timer`、`ScrollInertia`、`LazyList`、`TabPages`、`Normal`、`PreRender`）。
+系统参数通过 `model!`、`res!`、`query!`、`commands!` 显式声明角色；`#[component(require(...))]` 支持同实体伴生组件声明与受约束属性的编译期环检测；`query!` 同时支持遍历与带代数校验的单点查询（`rows.get(entity)`）；`SystemSlot` 定义标准执行阶段（`SimInput`、`DeltaTime`、`InteractionState`、`Animation`、`Timer`、`ScrollInertia`、`LazyList`、`TabPages`、`Normal`、`PreRender`）。
 
 ---
 
@@ -330,8 +331,12 @@ ui! {
 ```rust
 use mirui::anim::{Spring, SpringConfig};
 
-let mut spring = Spring::new(SpringConfig::new(220, 0.3), Fixed::ZERO);
-spring.target(Fixed::from_int(100));
+let mut spring = Spring::preset(
+    Fixed::ZERO,
+    Fixed::from_int(100),
+    SpringConfig { duration_ms: 220, bounce: Fixed::from_f32(0.3) },
+);
+spring.retarget(Fixed::from_int(200), None);
 
 #[animate(component = AnimateOpacity)]
 fn apply_opacity(value: motion!(), opacity: component!(mut Opacity)) {
@@ -344,16 +349,22 @@ fn advance(counter: model!(Counter)) {
 }
 ```
 
-通过 `app.add_system(AnimateOpacity::system())` 和 `app.add_timer(advance::timer(counter))` 注册。内置多点捏合/旋转手势与脚本化 `SimAction` 无头测试，详见 [`docs/zh/scrolling.md`](docs/zh/scrolling.md) 与 [`docs/zh/typography.md`](docs/zh/typography.md)。
+通过 `app.add_system(AnimateOpacity::system())` 和 `app.add_timer(advance::timer(counter))` 注册。内置多点捏合/旋转手势、`StreamingStorage` 固定快照、`ResourceManager::overlay`（`ResourceLayer`）/ `SharedBytes` 零拷贝映射与脚本化 `SimAction` 无头测试，详见 [`docs/zh/scrolling.md`](docs/zh/scrolling.md)、[`docs/zh/resources.md`](docs/zh/resources.md) 与 [`docs/zh/typography.md`](docs/zh/typography.md)。
 
 ### 内置插件
 
 | 插件 | 注入能力 |
 | --- | --- |
 | `StdInstantClockPlugin` | `MonoClock` 单调时钟资源（`std`） |
+| `AutoSuspendPlugin` | 将 `AppSuspend` / `AppResume` 桥接为 `SuspendRequest` |
+| `FrameRateCapPlugin` | 注入 `FramePacing`，按目标帧率休眠节拍 |
 | `PerfReportPlugin` | `SystemPerfSnapshot`、`PerfResetFlag` 与 `on_timing` 钩子 |
 | `FpsSummaryPlugin` | `on_timing` 帧耗时统计（阶段耗时、壁钟时间、回调节奏） |
+| `BudgetReportPlugin` | 周期核对平均 / p99 耗时并在超限时触发 `BudgetViolation` 回调 |
+| `CacheReportPlugin` | 周期汇报缓存驻留与淘汰统计 |
 | `InputFeedbackPlugin` | `InputFeedback` 资源、光标/旋钮焦点系统与事件/渲染前钩子 |
+| `ResourcePlugin` | 具名 `AssetProvider` 注册表与共享 `AssetCacheConfig` 块缓存 |
+| `ImageResourcesPlugin` | 有界图像 `ResourceManager`、元数据探测与按需 `poll_pixels_in` 解码池 |
 | `AudioPlugin`（`audio`） | `AudioHandle`、`AudioStateSignal` 及音频生命周期钩子 |
 
 自定义插件实现 `mirui::app::plugin::Plugin` 即可接入。
@@ -372,7 +383,7 @@ fn advance(counter: model!(Counter)) {
 - **`#![no_std]` 零稳态分配沙箱** — `mirvm` 内置单遍字节码 Verifier，在零 `unsafe` 前提下强制执行指令预算与调用栈上限，并隔离挂载故障（损坏或缺失的模块由 `mirvm::mount` 渲染安全故障框，绝不 panic 拖垮宿主固件）。
 - **原子热替换并保留运行时状态** — 重载 `.mirx` 模块时原子替换其 UI 树、系统与定时器，同时按兼容的字段 schema 保留已存活的 `#[model]` 实例状态，实现 OTA 换肤与功能升级不丢用户状态。
 - **自包含 `.mirx` 包与零样板扩展接口** — `mirvm.toml` 可将多文件 Rust 源码与字体、图片、矢量、多语言词表及第三方扩展资产（如 2.5D `SpriteStack` 模型）打包进单个 `.mirx` 文件，并自动生成类型安全常量模块 `mod assets;`。外部扩展通过 `#[mirui::native(commands(...))]`、`mirui::ecs::DeferredCommands` 与 `ModuleResourcesPlugin::with_asset::<A>()` 无缝接入。
-- **一等 `#[preview]` 与浏览器 Studio** — `#[preview(name, size, theme)]` 统一服务无头仿真测试与多变体预览；整套 `mircc` + `mirvm` 栈已编译为 WebAssembly 运行在 [Playground Studio](https://mirui.rs/docs/playground/)，支持多文件编辑、2D/3D 分层透视、实时 State / Theme 注入与一键导出自包含 `.mirx`。
+- **一等 `#[preview]`、固件选表裁剪与 Live-Link** — `#[preview(name, size, theme)]` 统一服务无头仿真测试与多变体预览；`mircc native-profile` + `ModuleResourcesPlugin::from_profile` + `VmLimits::mcu_standard()` 可将固件精确裁剪到目标模块所需的原生调用集合；[`mirui-live`](extensions/live) 则通过 USB / UART / BLE / TCP / WebHID 将真机直连 [Playground Studio](https://mirui.rs/docs/playground/)，实现零烧录推送、2D X-Ray、设备日志回传与双向状态同步。
 
 ```rust
 // 1. 一次编写（既可静态编译进固件，也可由 mircc 打包为 hud.mirx）：
@@ -380,6 +391,13 @@ fn advance(counter: model!(Counter)) {
 pub struct Telemetry {
     #[observe]
     pub rpm: i32,
+}
+
+#[model]
+impl Telemetry {
+    pub fn rev(&mut self, delta: i32) {
+        self.rpm = (self.rpm + delta).clamp(0, 9_000);
+    }
 }
 
 #[compose(export)]
@@ -404,8 +422,7 @@ use mirvm::ModuleResourcesPlugin;
 
 app.add_plugin(
     ModuleResourcesPlugin::new()
-        .with_native_api::<SpriteStackApi>()
-        .with_asset::<SpriteStackAssets>()
+        .with_native_api::<SpriteStackApi>() // 自动注册 `SpriteStackAsset`（独立解码器可用 `.with_asset::<A>()`）
         .with_watched_file("hud", "hud.mirx"), // 或 `.with_mirx("hud", include_bytes!("hud.mirx").as_slice())`
 );
 
@@ -424,9 +441,10 @@ ui! {
 | --- | --- | --- |
 | **`mirui-schema`** | 控件、样式、事件、Token、图标的稳定数值 ID、`schema_abi_fingerprint()` 与原生 `ApiCatalog` 线格式 | `#![no_std]` |
 | **`miril`** | 共享 `syn` + `xrune` 解析前端、HIR 名称解析、基于 `ApiCatalog` 的类型推断与 THIR 降级 | 宿主 / 构建期 |
-| **`mircc`** | 安全 Rust 子集编译器（`mircc::Compiler` 与 CLI），输出受检 `MRVM` 字节码、`#[preview]` 清单与强类型 `.bind.rs` | `std` 与 `wasm32` |
-| **`mirvm`** | 单遍字节码校验器、原生 API 链接器、`ModuleResourcesPlugin`、`mirvm::mount` 与每 `World` 独立 `VmRuntime` | `#![no_std]` + `alloc` |
+| **`mircc`** | 安全 Rust 子集编译器（`mircc::Compiler` 与 CLI：`compile`、`pack`、`check`、`fmt`、`previews`、`native-profile`、`inspect`） | `std` 与 `wasm32` |
+| **`mirvm`** | 单遍字节码校验器、原生 API 链接器、`NativeProfile`、`ModuleResourcesPlugin`、`mirvm::mount` 与每 `World` 独立 `VmRuntime` | `#![no_std]` + `alloc` |
 | **`mirx`** | 受检二进制容器，在单文件内封装 `MODULE` 字节码及 `FONT`、`IMAGE`、`FRAMES`、`VECTOR`、`META`（i18n）与扩展块 | `#![no_std]` |
+| **`mirui-live`** | 传输无关 COBS/CRC 线协议、`#![no_std]` `LiveHost` / `LivePreview` 与 `std` `HostClient`，提供真机实时热重载与双向镜像 | `#![no_std]` / `std` |
 
 </details>
 
@@ -477,7 +495,7 @@ let texture = Texture::from_mirx_with(include_bytes!("logo.mirx"), options)?;
 
 - **零分配播放与字体解码**：`Texture::plan_mirx`、`MirxFramesPlan::open` / `MirxFramesSession::present` 与 `MirxFontProvider::from_mirx_with_storage` 一次性绑定调用方静态缓冲并返回借用光栅切片，无隐藏每帧或每字形堆分配。
 - **2.5D Sprite Stack**：[`extensions/sprite-stack`](extensions/sprite-stack) 支持分层 MIRX 与程序化 `SolidStack` 模型渲染，应用于 [`Pixel Flight`](gallery/pixel-flight)、[`Flux Run`](gallery/flux-run) 与 [`Continuum`](gallery/continuum)。
-- **帧序列预览工具**：`cargo run -p gallery --example mirx_frames_snapshot -- /tmp/mirx-frames.ppm`。
+- **帧序列预览工具**：`cargo run -p gallery --no-default-features --features snapshot --example mirx_frames_snapshot -- /tmp/mirx-frames.ppm`。
 
 ---
 
@@ -495,7 +513,7 @@ ESP32-C3（RV32IMC 160 MHz，无 FPU）+ ST7735S 128×128 SPI 实测：
 | Cover-flow（3D 四边形变换） | ~52 ms | ~19 | `default-features = false` |
 
 - **按需计时**：仅在启用 `FpsSummaryPlugin`、`BudgetReportPlugin`、活跃追踪或 `app.request_timings(true)` 时采集耗时，默认零时钟开销。
-- **Perfetto Span 导出**：使用 `mirui::trace_span!("name")` 或 `#[mirui::trace_fn("name")]` 打点，经 `PerfReportPlugin` 或 `mirui::core::perf::Capture` 采集并导出 Chrome Trace JSON（`std` 下用 `PerfReportPlugin::with_perfetto_writer`，ESP32 下可用 `tools/esp-trace.py`）。详见 [`docs/zh/timing-diagnostics.md`](docs/zh/timing-diagnostics.md)。
+- **Perfetto Span 导出**：使用 `mirui::trace_span!("name")` 或 `#[mirui::trace_fn("name")]` 打点，经 `PerfReportPlugin` 或 `mirui::core::perf::Capture` 采集并导出 Chrome Trace JSON（`std` 下用 `PerfReportPlugin::with_perfetto_writer`，ESP32 串口抓取脚本见 [`mirui-examples`](https://github.com/W-Mai/mirui-examples)）。详见 [`docs/zh/timing-diagnostics.md`](docs/zh/timing-diagnostics.md)。
 
 ---
 
@@ -515,7 +533,9 @@ ESP32-C3（RV32IMC 160 MHz，无 FPU）+ ST7735S 128×128 SPI 实测：
 | `audio` / `sdl-audio` / `web-audio` | 全整数 PCM 混音器、静态乐谱与 SDL / Web Audio 输出 |
 | `persistence` | 基于 `serde` + `postcard` 的状态持久化 |
 | `sync` | 跨线程安全的纹理、像素守卫、字节源与缓存句柄 |
-| `perf` | 细粒度性能追踪计数器 |
+| `perf` | 框架与后端内部诊断探针（`DecisionTrace`、`AdmissionTrace`、`SwRenderer` / 响应式 / SDL-GPU 区间） |
+| `preview` / `preview-registry` | `#[preview]` 元数据与可选的链接期预览注册表（`linkme`、`std`） |
+| `log-stderr` *（默认）* / `log-nuttx-syslog` / `log-web-console` | 内置标准错误、NuttX syslog 与浏览器控制台日志 Sink |
 | `log-max-level-*` / `log-bridge` / `tracing-bridge` | 编译期日志级别裁剪及 `log` / `tracing` 桥接 |
 
 ---

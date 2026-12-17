@@ -20,7 +20,6 @@ Static geometry should be compiled with the `path!` macro so it lives in `.rodat
 
 ```rust,ignore
 use mirui::prelude::*;
-use mirui::prelude::draw::path;
 
 // Compiled into a static slice at build time (no runtime SVG parser, no alloc).
 static STAR: Path = path!("M 44 6 L 54 32 L 82 32 L 60 48 L 68 76 L 44 58 L 20 76 L 28 48 L 6 32 L 34 32 Z");

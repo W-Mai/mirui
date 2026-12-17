@@ -82,7 +82,8 @@ fn build_root() {
 }
 ```
 
-- `mirui::prelude` exports `App`, layout types, `Color` / `Dimension` / `Fixed`, ECS roles, theme tokens, and authoring macros. Surface backends, plugins, and widget kinds remain on their canonical module paths.
+- `mirui::prelude` exports `App`, layout types, `Color` / `Dimension` / `Fixed`, built-in icons, ECS roles, theme tokens, and authoring macros. Surface backends, plugins, and widget kinds remain on their canonical module paths.
+- Use `App::builder(backend).with_config(AppConfig::mcu_standard())` (or `AppConfig::desktop()`) to configure renderer factories (`SwRendererFactory::affine()` for affine-only firmware), font caches, and offscreen budgets; drive low-power loops cleanly with `App::try_step() -> Result<StepOutcome, RenderError>`.
 - `#[compose]` builds a stack-held composition executed via `app.compose(root, build_root())`. Inside a `ui!` tree, invoke another compose function directly (`status_row(model, "ready")`), or via `ui!(status_row(model, "ready"))` inside a composition body.
 - Enable `sync` when sharing textures, pixel guards, byte sources, or immutable cache handles across threads. See [`docs/shared-textures.md`](docs/shared-textures.md).
 
@@ -140,7 +141,7 @@ The `default` field owns the target; routed fields implement `RenderEngine<Targe
 
 ## Live Gallery & Examples
 
-Try interactive browser demos at [mirui.rs](https://mirui.rs/), edit and hot-reload multi-file `.mirx` projects right in the browser with [Playground Studio](https://mirui.rs/docs/playground/) (including the 2.5D **Flight PID Deck** and live `v1 ⇄ v2` **Telemetry HUD** hot-swap), or launch native builds from the workspace:
+Try interactive browser demos at [mirui.rs](https://mirui.rs/), edit and hot-reload multi-file `.mirx` projects right in the browser with [Playground Studio](https://mirui.rs/docs/playground/) (including the adaptive **Pace** watch, 2.5D **Flight PID Deck**, Web Audio **Chimes**, live `v1 ⇄ v2` **Telemetry HUD** hot-swap, `Format ui!`, and protocol-only **Web Serial / WebHID / Web BLE Live-Link**), or launch native builds from the workspace:
 
 | Demo | Focus | Native Command |
 | --- | --- | --- |
@@ -223,9 +224,9 @@ fn dashboard(items: &[Item], show_footer: bool) {
 | `text` | `&str` | Text-bearing widgets |
 | `border_radius` / `border_width` | `Fixed` | Subpixel-accurate |
 | `width` / `height` | `Dimension` | `Px`, `Percent`, `Auto`, `Content` |
-| `grow` / `shrink` | `f32` | Flex factors |
+| `grow` / `shrink` | `Fixed` | Flex factors |
 | `direction` / `justify` / `align` | `FlexDirection` / `JustifyContent` / `AlignItems` | Flex axis layout |
-| `padding` / `gap` | `Padding` / `Fixed` | Inner spacing |
+| `padding` / `gap` | `Padding` / `Dimension` | Inner spacing |
 | `position` / `left` / `top` | `Position` / `Dimension` | `Flex` or `Absolute` |
 | `src` | `ImageSource` | Texture token, `Path`, or `IconAsset` |
 
@@ -294,7 +295,7 @@ fn physics_system(step: res!(MotionStep), bodies: query!(mut PhysicsBody, option
 }
 ```
 
-System parameters declare roles via `model!`, `res!`, `query!`, and `commands!`. `query!` supports iteration and generation-checked point lookups (`rows.get(entity)`). `SystemSlot` defines standard execution order (`SimInput`, `DeltaTime`, `InteractionState`, `Animation`, `Timer`, `ScrollInertia`, `LazyList`, `TabPages`, `Normal`, `PreRender`).
+System parameters declare roles via `model!`, `res!`, `query!`, and `commands!`. `#[component(require(...))]` enforces same-entity companion components and constrained properties with compile-time cycle diagnostics. `query!` supports iteration and generation-checked point lookups (`rows.get(entity)`). `SystemSlot` defines standard execution order (`SimInput`, `DeltaTime`, `InteractionState`, `Animation`, `Timer`, `ScrollInertia`, `LazyList`, `TabPages`, `Normal`, `PreRender`).
 
 ---
 
@@ -330,8 +331,12 @@ ui! {
 ```rust
 use mirui::anim::{Spring, SpringConfig};
 
-let mut spring = Spring::new(SpringConfig::new(220, 0.3), Fixed::ZERO);
-spring.target(Fixed::from_int(100));
+let mut spring = Spring::preset(
+    Fixed::ZERO,
+    Fixed::from_int(100),
+    SpringConfig { duration_ms: 220, bounce: Fixed::from_f32(0.3) },
+);
+spring.retarget(Fixed::from_int(200), None);
 
 #[animate(component = AnimateOpacity)]
 fn apply_opacity(value: motion!(), opacity: component!(mut Opacity)) {
@@ -344,16 +349,22 @@ fn advance(counter: model!(Counter)) {
 }
 ```
 
-Register with `app.add_system(AnimateOpacity::system())` and `app.add_timer(advance::timer(counter))`. Multi-touch pinch/rotate gestures and scripted `SimAction` tests are built in; see [`docs/scrolling.md`](docs/scrolling.md) and [`docs/typography.md`](docs/typography.md).
+Register with `app.add_system(AnimateOpacity::system())` and `app.add_timer(advance::timer(counter))`. Multi-touch pinch/rotate gestures, `StreamingStorage` pinned snapshots, `ResourceManager::overlay` (`ResourceLayer`) / `SharedBytes` zero-copy mappings, and scripted `SimAction` tests are built in; see [`docs/scrolling.md`](docs/scrolling.md), [`docs/resources.md`](docs/resources.md), and [`docs/typography.md`](docs/typography.md).
 
 ### Built-in Plugins
 
 | Plugin | Inserts |
 | --- | --- |
 | `StdInstantClockPlugin` | `MonoClock` resource (`std`) |
+| `AutoSuspendPlugin` | Bridges `AppSuspend` / `AppResume` into `SuspendRequest` |
+| `FrameRateCapPlugin` | `FramePacing` target-FPS sleep pacing |
 | `PerfReportPlugin` | `SystemPerfSnapshot`, `PerfResetFlag`, `on_timing` hook |
 | `FpsSummaryPlugin` | `on_timing` hook (operation wall time, phase time, callback cadence) |
+| `BudgetReportPlugin` | Rolling average / p99 budget checks with `BudgetViolation` callbacks |
+| `CacheReportPlugin` | Periodic cache residency & eviction telemetry |
 | `InputFeedbackPlugin` | `InputFeedback` resources, cursor + rotary systems/views, `on_event` & `pre_render` hooks |
+| `ResourcePlugin` | Named `AssetProvider` registry and shared `AssetCacheConfig` block cache |
+| `ImageResourcesPlugin` | Bounded image `ResourceManager`, probes, and lazy `poll_pixels_in` decode pool |
 | `AudioPlugin` (`audio`) | `AudioHandle`, `AudioStateSignal`, lifecycle & frame hooks |
 
 Custom plugins implement `mirui::app::plugin::Plugin`.
@@ -372,7 +383,7 @@ Custom plugins implement `mirui::app::plugin::Plugin`.
 - **`#![no_std]` zero-steady-state-alloc sandbox** — `mirvm` runs a single-pass bytecode verifier, enforces instruction and stack budgets with zero `unsafe`, and isolates mount faults (`mirvm::mount` renders a non-panicking fault box instead of taking down host firmware).
 - **Atomic hot-swap with state preservation** — reloading a `.mirx` module atomically replaces its UI trees, systems, and timers while preserving live `#[model]` field state across compatible schemas, enabling OTA skin/feature updates without resetting user state.
 - **Self-contained `.mirx` bundles & extension seams** — `mirvm.toml` packages multi-file Rust sources alongside fonts, images, vectors, i18n tables, and extension assets (such as 2.5D `SpriteStack` models) into one `.mirx` file, auto-generating typed `mod assets;` constants. Extensions plug in without hand-written glue via `#[mirui::native(commands(...))]`, `mirui::ecs::DeferredCommands`, and `ModuleResourcesPlugin::with_asset::<A>()`.
-- **First-class `#[preview]` & browser Studio** — `#[preview(name, size, theme)]` drives headless simulation tests and multi-variant previews alike; the full `mircc` + `mirvm` stack runs compiled to WebAssembly in [Playground Studio](https://mirui.rs/docs/playground/) with multi-file editing, 2D/3D layer inspection, live State/Theme injection, and `.mirx` export.
+- **First-class `#[preview]`, firmware profiles & Live-Link** — `#[preview(name, size, theme)]` drives headless simulation tests and multi-variant previews alike; `mircc native-profile` + `ModuleResourcesPlugin::from_profile` + `VmLimits::mcu_standard()` trim firmware to only the native calls used by target modules; and [`mirui-live`](extensions/live) connects any target (USB/UART/BLE/TCP/WebHID) to [Playground Studio](https://mirui.rs/docs/playground/) for zero-reflash OTA push, 2D X-Ray, remote logs, and bidirectional model sync.
 
 ```rust
 // 1. Author once (compiles both AOT and via `mircc` into `hud.mirx`):
@@ -380,6 +391,13 @@ Custom plugins implement `mirui::app::plugin::Plugin`.
 pub struct Telemetry {
     #[observe]
     pub rpm: i32,
+}
+
+#[model]
+impl Telemetry {
+    pub fn rev(&mut self, delta: i32) {
+        self.rpm = (self.rpm + delta).clamp(0, 9_000);
+    }
 }
 
 #[compose(export)]
@@ -404,8 +422,7 @@ use mirvm::ModuleResourcesPlugin;
 
 app.add_plugin(
     ModuleResourcesPlugin::new()
-        .with_native_api::<SpriteStackApi>()
-        .with_asset::<SpriteStackAssets>()
+        .with_native_api::<SpriteStackApi>() // auto-registers `SpriteStackAsset` (use `.with_asset::<A>()` for standalone decoders)
         .with_watched_file("hud", "hud.mirx"), // or `.with_mirx("hud", include_bytes!("hud.mirx").as_slice())`
 );
 
@@ -424,9 +441,10 @@ ui! {
 | --- | --- | --- |
 | **`mirui-schema`** | Stable numeric IDs for widgets, styles, events, tokens, icons, `schema_abi_fingerprint()`, and native `ApiCatalog` wire format | `#![no_std]` |
 | **`miril`** | Shared `syn` + `xrune` frontend, HIR/name resolution, `ApiCatalog`-driven type inference, and THIR lowering for AOT & VM | Host / build |
-| **`mircc`** | Safe Rust-subset compiler (`mircc::Compiler` & CLI) emitting verified `MRVM` bytecode, `#[preview]` tables, and typed `.bind.rs` | `std` & `wasm32` |
-| **`mirvm`** | Single-pass bytecode verifier, native linker, `ModuleResourcesPlugin`, `mirvm::mount`, and per-`World` `VmRuntime` | `#![no_std]` + `alloc` |
+| **`mircc`** | Safe Rust-subset compiler (`mircc::Compiler` & CLI: `compile`, `pack`, `check`, `fmt`, `previews`, `native-profile`, `inspect`) | `std` & `wasm32` |
+| **`mirvm`** | Single-pass bytecode verifier, native linker, `NativeProfile`, `ModuleResourcesPlugin`, `mirvm::mount`, and per-`World` `VmRuntime` | `#![no_std]` + `alloc` |
 | **`mirx`** | Checked binary container bundling `MODULE` bytecode with `FONT`, `IMAGE`, `FRAMES`, `VECTOR`, `META` (i18n), and extension chunks | `#![no_std]` |
+| **`mirui-live`** | Transport-agnostic COBS/CRC wire protocol, `#![no_std]` `LiveHost` / `LivePreview`, and `std` `HostClient` for live hardware hot-reload | `#![no_std]` / `std` |
 
 </details>
 
@@ -477,7 +495,7 @@ let texture = Texture::from_mirx_with(include_bytes!("logo.mirx"), options)?;
 
 - **Zero-allocation playback & fonts**: `Texture::plan_mirx`, `MirxFramesPlan::open` / `MirxFramesSession::present`, and `MirxFontProvider::from_mirx_with_storage` bind caller-owned static buffers once and return borrowed rasters without hidden per-frame or per-glyph allocations.
 - **2.5D Sprite Stack**: [`extensions/sprite-stack`](extensions/sprite-stack) renders layered MIRX and procedural `SolidStack` models in [`Pixel Flight`](gallery/pixel-flight), [`Flux Run`](gallery/flux-run), and [`Continuum`](gallery/continuum).
-- **Contact-sheet tool**: `cargo run -p gallery --example mirx_frames_snapshot -- /tmp/mirx-frames.ppm`.
+- **Contact-sheet tool**: `cargo run -p gallery --no-default-features --features snapshot --example mirx_frames_snapshot -- /tmp/mirx-frames.ppm`.
 
 ---
 
@@ -495,7 +513,7 @@ ESP32-C3 (RV32IMC 160 MHz, no FPU) + ST7735S 128×128 SPI:
 | Cover-flow (3D quad transforms) | ~52 ms | ~19 | `default-features = false` |
 
 - **Demand-driven timing**: collection runs only when requested by `FpsSummaryPlugin`, `BudgetReportPlugin`, an active trace capture, or `app.request_timings(true)` — zero clock cost otherwise.
-- **Perfetto span export**: annotate with `mirui::trace_span!("name")` or `#[mirui::trace_fn("name")]`, collect via `PerfReportPlugin` or `mirui::core::perf::Capture`, and export Chrome trace JSON (`PerfReportPlugin::with_perfetto_writer` on `std`, or `tools/esp-trace.py` on ESP32). See [`docs/timing-diagnostics.md`](docs/timing-diagnostics.md).
+- **Perfetto span export**: annotate with `mirui::trace_span!("name")` or `#[mirui::trace_fn("name")]`, collect via `PerfReportPlugin` or `mirui::core::perf::Capture`, and export Chrome trace JSON (`PerfReportPlugin::with_perfetto_writer` on `std`, or serial trace capture helpers in [`mirui-examples`](https://github.com/W-Mai/mirui-examples) on ESP32). See [`docs/timing-diagnostics.md`](docs/timing-diagnostics.md).
 
 ---
 
@@ -515,7 +533,9 @@ Default features are `["quad-aa", "log-stderr"]`. Bare-metal MCU targets should 
 | `audio` / `sdl-audio` / `web-audio` | Integer PCM mixer, static scores, and SDL/Web Audio sinks |
 | `persistence` | `serde` + `postcard` state persistence |
 | `sync` | Thread-safe textures, pixel guards, byte sources, and cache handles |
-| `perf` | Fine-grained performance trace counters |
+| `perf` | Internal framework & backend diagnostic probes (`DecisionTrace`, `AdmissionTrace`, `SwRenderer` / reactive / SDL-GPU spans) |
+| `preview` / `preview-registry` | `#[preview]` metadata and optional link-time preview catalog (`linkme`, `std`) |
+| `log-stderr` *(default)* / `log-nuttx-syslog` / `log-web-console` | Built-in stderr, NuttX syslog, and browser console log sinks |
 | `log-max-level-*` / `log-bridge` / `tracing-bridge` | Compile-time log DCE caps and `log`/`tracing` bridges |
 
 ---

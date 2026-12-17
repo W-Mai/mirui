@@ -3,12 +3,20 @@
 ## Pace
 
 In `lib.rs`, switch between **Pace** (348 × 436) and **Pace Mini** (128 × 128)
-to follow the same run. Resize **Pace** below 300 × 392 on either axis to
-switch to the compact controls. **Pace Mini** always shows the compact face.
-Only the selected face is mounted. The preview follows the selected file.
+to follow the same run. **Pace** chooses its face from the viewport:
+- **Split** when landscape (`width >= 208` and `width / height >= 5 / 4`), placing the live dial beside the activity list, run details, and goal controls;
+- **Watch** when `width >= 300` and `height >= 392`;
+- **Compact** for smaller square or portrait viewports.
+**Pace Mini** always shows the compact face. Only the selected face is mounted, and the preview follows the selected file.
 In `activity.rs`, switch between the history and a single session. In
 `controls.rs`, press, drag away from and release the run button. Open
 `compact.rs` to edit and preview the compact face on its own.
+
+## Chimes
+
+`src/presets/chimes.rs` demonstrates `mirui::audio` (`AudioHandle::tone`) inside
+dynamic modules, playing polyphonic browser Web Audio tones (and optional I²S
+output over Live-Link) with theme-aware keycaps.
 
 The page previews reuse the watch’s `page` composition. They compose
 the selected page directly so inspecting a detail does not navigate the

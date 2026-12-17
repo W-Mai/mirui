@@ -42,12 +42,12 @@ app.request_timings(false);
 
 | 阶段 / 统计项 | `FrameTimings` / `FrameStats` 访问器 | 测量范围说明 |
 | --- | --- | --- |
-| **`input`** | `timings.input()` | 排空 `Surface::poll_event()`、手势识别以及输入/业务通知回调执行 |
-| **`systems`** | `timings.systems()` | 已注册的 `#[system]` 与 `#[timer]` 调度执行及延迟命令提交 |
-| **`layout`** | `timings.layout()` | 响应式信号刷出、Flexbox/文本测量以及脏矩形收集（`dirty.layout`） |
-| **`render`** | `timings.render()` | 场景遍历、离屏渲染目标生成与 `Renderer::submit` 绘制提交 |
-| **`flush`** | `timings.flush()` | `Surface::begin_flush()`、`flush(PhysicalRect)`、`end_flush()` 与双缓冲镜像同步 |
-| **`seed`** | `timings.seed()` | 播种上一帧视觉覆盖范围，供下一帧局部脏区差分使用 |
+| **`input`** | `timings.input_nanos()` | 排空 `Surface::poll_event()`、手势识别以及输入/业务通知回调执行 |
+| **`systems`** | `timings.systems_nanos()` | 已注册的 `#[system]` 与 `#[timer]` 调度执行及延迟命令提交 |
+| **`layout`** | `timings.layout_nanos()` | 响应式信号刷出、Flexbox/文本测量以及脏矩形收集（`dirty.layout`） |
+| **`render`** | `timings.render_nanos()` | 场景遍历、离屏渲染目标生成与 `Renderer::submit` 绘制提交 |
+| **`flush`** | `timings.flush_nanos()` | `Surface::begin_flush()`、`flush(PhysicalRect)`、`end_flush()` 与双缓冲镜像同步 |
+| **`seed`** | `timings.seed_prev_nanos()` | 播种上一帧视觉覆盖范围，供下一帧局部脏区差分使用 |
 | **256 样本环形窗口** | `stats.summary(op, phases)` | 最近 256 次有效完结操作的均值（`avg`）、极值（`min/max`）、最近秩 `P99` 与抖动（`jitter`） |
 
 每次操作的墙钟耗时（wall time）包含业务 `post_render` 钩子与平台维护，但不含后续的报告回调与宿主帧率等待。请注意：**墙钟耗时包含驱动阻塞与线程未被操作系统调度的时间，不能直接等同于 CPU 耗时**。
@@ -139,7 +139,7 @@ Linux、Android、macOS 与 iOS 使用 `CLOCK_THREAD_CPUTIME_ID`，Windows 汇�
 | 插件 | 职责 | 接入方式 |
 | --- | --- | --- |
 | **`AutoSuspendPlugin`** | 将后端的 `InputEvent::AppSuspend` / `AppResume` 转为 `SuspendRequest`，让 `App::tick` 在移动端或掌机切入后台时自动暂停/恢复渲染。 | `app.add_plugin(AutoSuspendPlugin)` |
-| **`FrameRateCapPlugin`** | 在 `post_render` 阶段休眠剩余帧预算，将主循环稳定在目标帧率上限。 | `std` 环境使用 `FrameRateCapPlugin::new(60)`；`no_std` 环境使用 `FrameRateCapPlugin::with_sleep_fn(60, my_sleep_ns)` |
+| **`FrameRateCapPlugin`** | 挂载 `FramePacing`，让 `App::tick` 在平台维护之后休眠剩余帧预算（包含空闲与失败 tick），将主循环稳定在目标帧率上限。 | `std` 环境使用 `FrameRateCapPlugin::new(60)`；`no_std` 环境使用 `FrameRateCapPlugin::with_sleep_fn(60, my_sleep_ns)` |
 | **`BudgetReportPlugin`** | 每 `N` 次操作核对一次平均耗时与 p99 耗时，超出预算阈值时触发 `BudgetViolation` 回调告警。 | `BudgetReportPlugin::new(60).with_avg_budget(8_000_000).with_p99_budget(16_000_000).with_sink(on_violation)` |
 | **`InputFeedbackPlugin`** | 按需开启软件指针光标（`OverlayCursor`）与旋转编码器焦点指示（`OverlayRotary`）视觉反馈叠层。 | `app.add_plugin(InputFeedbackPlugin::new())` |
 
@@ -150,7 +150,10 @@ use mirui::app::plugins::{
 };
 
 fn on_budget_overrun(v: BudgetViolation) {
-    eprintln!("budget exceeded: {:?}", v);
+    eprintln!(
+        "budget exceeded: avg={}ns (limit {}ns), p99={}ns (limit {}ns)",
+        v.avg_ns, v.budget_avg_ns, v.p99_ns, v.budget_p99_ns
+    );
 }
 
 app.add_plugin(StdInstantClockPlugin::default());

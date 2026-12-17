@@ -407,7 +407,13 @@ cargo run -p mircc -- compile modules/hud.rs \
 # 仅执行类型与安全子集校验，不写出产物
 cargo run -p mircc -- check modules/hud.rs # --extension dist/my_ext.mrapi
 
-# 检视 ABI 指纹、推导权限掩码、段表与导出符号
+# 格式化模块源码中的 `ui!` / `style!` 块（CI 中可加 `--check`）
+cargo run -p mircc -- fmt --check modules/hud.rs
+
+# 扫描模块文件或目录中的所有 `#[preview]` 入口
+cargo run -p mircc -- previews modules/ --json
+
+# 检视 ABI 指纹、推导权限掩码、可执行/指令/各段体积与导出符号
 cargo run -p mircc -- inspect dist/hud.mirx
 ```
 
@@ -629,16 +635,21 @@ fn host_shell() -> Entity {
 
 触发热重载（通过 `.with_watched_file(...)`、`.watch_file(...)` 或 `app.reload_module_token("hud")`）时按原子事务执行：
 
-1. 新 `.mirx` 字节流在触及线上状态前完成容器解析、CRC32 与单遍字节码校验。
-2. 校验或挂载失败时完整回滚：旧模块字节码、UI 子树、事件监听与活跃 Model 数据保持原样，不留半销毁残片。
-3. 校验通过后，按字段名与兼容类型原地迁移活跃 `#[model(export)]` 状态，在原兄弟槽位重绘 `mirvm::mount(...)` 子树，并无缝切换同包资产。
+1. 新 `.mirx` 字节流（`Module::from_mirx(impl Into<SharedBytes>)`，支持静态切片、`Vec<u8>` 或映射 `SharedBytes` 快照）在触及线上状态前完成容器解析、CRC32 与单遍字节码校验；实时源码编译路径同样由 `SourceModuleLoader` 与 `ModuleResourcesPlugin::with_max_source_bytes` 约束源码体积。
+2. 校验或挂载失败时完整回滚：旧模块字节码、UI 子树、事件监听与活跃 Model 数据保持原样，不留半销毁残片。对于需要等待候选预览首帧成功呈现后才释放旧版本的设备宿主，可通过 `VmRuntime::activate_reload` 保留旧修订直至确认提交。
+3. 校验通过后，按字段名与兼容类型原地迁移活跃 `#[model(export)]` 状态，在原兄弟槽位重绘 `mirvm::mount(...)` 子树，并无缝切换同包资产。在 USB/BLE/Web Live-Link（`mirui-live`）场景下，`LiveHost::with_module_storage` 可将大模块流式写入映射 Flash 槽，`LivePreview` 负责隔离管理预览生命周期。
 
-### 执行预算 {#execution-budgets}
+### 执行预算与 Crate 特性裁剪 {#execution-budgets}
 
-`VmLimits::mcu_standard()` 允许 12 层调用，共享值栈有 512 个槽，首次执行分配 4 KiB。每个模块的字符串和向量各限 8 KiB。
-`VmLimits::desktop()` 允许 16 层调用，共享值栈有 1,536 个槽（12 KiB），每个模块最多用 32 KiB 字符串和 16 KiB 向量。所有目标上的 VM 均默认采用这组值。两档的指令、模型数量和条目代数限制相同。
+`VmLimits::mcu_standard()` 允许 12 层调用，共享值栈有 512 个槽（首次执行分配 4 KiB），每个模块的字符串和向量各限 8 KiB，预解码指令上限 `predecode_instructions` 为 2,048 条，模块内解码资产上限 `asset_bytes` 为 64 KiB。
+`VmLimits::desktop()` 允许 16 层调用，共享值栈有 1,536 个槽（12 KiB），每个模块最多用 32 KiB 字符串和 16 KiB 向量，默认全量预解码（`u32::MAX`），`asset_bytes` 为 2 MiB。所有目标上的 VM 均默认采用这组值。两档的燃料、模型数量和条目代数限制相同。
 
 `ram_bytes()` 只计算共享值栈和一个模块的两项预算，分别是 20 KiB 和 60 KiB。其他模块、代码、模型存储、热更期间的新旧数据、原生资源与传输缓冲还需另留空间。执行档位独立于校验器限制和上传大小限制。
+
+面向 MCU 固件的 Crate 特性裁剪：
+
+- **`mirvm`** 默认特性为 `["builtins", "mirx-api", "native-catalog"]`。若动态模块不调用 `mirx` 脚本接口，可用 `default-features = false, features = ["builtins"]` 裁剪 `mirx-api`（在 ESP32-C3 上可省约 228 KiB Flash，仍可正常加载 `.mirx` 包）；启用 `mirvm/audio`（以及 `mircc/audio`）可向动态模块开放 `mirui_audio`。
+- **`mirui-live`**（`extensions/live`）默认特性为 `["device", "mirvm?/mirx-api"]`；资源紧张的 MCU 可传 `default-features = false, features = ["device"]` 按需关闭 `mirx-api`。
 
 ```rust
 use mirvm::{VmLimits, VmRuntime};

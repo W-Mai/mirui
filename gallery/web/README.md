@@ -1,6 +1,6 @@
 # mirui.rs — Web Canvas site
 
-The root route presents the mirui.rs homepage: a split hero with Iris in a device workbench and a Play application on a second `<canvas>`, generated preview cards for the demo registry, a card-stack walkthrough, targets and setup. `?demo=<slug>` opens the selected demo workspace directly. Both routes share the same `web-canvas` backend, `requestAnimationFrame` driver, and primary application instance. Demo routes are generated from the `register_demos!` table in `src/lib.rs`.
+The root route presents the mirui.rs homepage: a split hero with Iris in a device workbench and a Play application on a second `<canvas>`, generated preview cards for the demo registry, a card-stack walkthrough, targets and setup. `?demo=<slug>` opens the selected demo workspace directly. Both routes share the same `web-canvas` backend, `requestAnimationFrame` driver, and primary application instance. Demo routes are generated from the `register_demos!` table in `../src/lib.rs` (`gallery/src/lib.rs`).
 
 ## Prerequisites
 
@@ -20,7 +20,7 @@ trunk serve
 
 This opens <http://127.0.0.1:8080/> and starts Iris in the homepage workbench. Use `?demo=orbit_console` or another registered slug to open a demo directly.
 
-The watcher includes the gallery, Mirui, MIRX and macro sources, the Pixel Flight and Flux Run packages, and the SpriteStack extension. Changes to demo assets rebuild the running WebAssembly bundle and regenerate the gallery previews.
+The watcher includes the gallery, mirui, MIRX and macro sources, the Pixel Flight, Flux Run and Continuum packages, and the SpriteStack extension. Changes to demo assets rebuild the running WebAssembly bundle and regenerate the gallery previews.
 
 ## Site structure
 
@@ -34,7 +34,7 @@ Game and demo cards use generated previews. Opening one reuses the primary canva
 
 Page text uses the bundled Geist and Geist Mono Latin subsets in `fonts/`; Chinese falls back to the platform CJK face.
 
-The Play section contains thirteen fixed 480×320 applications. Each application has a standalone native launcher, and the same setup function drives its Web Canvas route and generated card image.
+The Play section contains nineteen fixed 480×320 applications (including compact variants). Each application has a standalone native launcher, and the same setup function drives its Web Canvas route and generated card image.
 
 The demo workspace groups the remaining entries by their registry category and retains the canvas size controls, source panel, theme selection, and query-string routes.
 
@@ -73,7 +73,7 @@ The Trunk pre-build hook renders the demo card previews through the software bac
 
 ## Adding a demo
 
-Add one line to the `register_demos!` invocation in `src/lib.rs`:
+Add one line to the `register_demos!` invocation in `../src/lib.rs` (`gallery/src/lib.rs`):
 
 ```rust
 ("my_slug", "my label", "Category", my_module),

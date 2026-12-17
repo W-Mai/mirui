@@ -311,7 +311,11 @@ let surface = WgpuSurface::with_config("Demo", 640, 480, WgpuConfig {
 })?;
 ```
 
-默认呈现模式按 `Mailbox → Immediate → Fifo` 顺序优选；显式指定某一种模式时要求底层设备必须支持，而 `AutoVsync` 与 `AutoNoVsync` 则保留 WGPU 的自动回退策略。桌面端默认启用 4× MSAA，移动端默认为 1×（`samples: 1` 表示关闭 MSAA）。
+默认呈现模式按 `Mailbox → Immediate → Fifo` 顺序优选；显式指定某一种模式时要求底层设备必须支持，而 `AutoVsync` 与 `AutoNoVsync` 则保留 WGPU 的自动回退策略。帧延迟（`maximum_frame_latency`）须非零，它仅作为平台可钳制的提示而非硬性队列深度。桌面端默认启用 4× MSAA，移动端默认为 1×（`samples: 1` 表示关闭 MSAA；不支持的采样数会返回错误）。窗口恢复复用既有设备与配置，渲染管线按实际附件采样数构建。
+
+移动端自定义配置时使用 `MobileHost::new(title, move |window| MobileWgpuSurface::with_config(window, config), build_app)`（既有 `wgpu_mobile_host(title, build_app)` 使用默认值）。软件上传宿主通过 `SoftwareUploadConfig::gpu` 暴露同一套设备与呈现配置；由于上传图像已完成光栅化，其 `samples` 必须为 `1`，CPU 像素密度与缓冲上限仍分别由 `render_scale` 和 `framebuffer_budget_bytes` 控制。
+
+呈现节拍与逻辑更新相互独立：需要限制主循环帧率（包含空闲与失败帧）时，搭配时钟插件挂载 `FrameRateCapPlugin`，否则原生宿主默认不限速。SDL 通过 `SdlGpuConfig::vsync` 或 `SdlSurface::new_with_vsync` 控制垂直同步，Web 端沿用浏览器动画帧；呈现模式和帧率上限都不会降低渲染分辨率。GPU 工厂上的 `with_texture_cache_budget` 仅限制驻留的图像上传缓存（不含窗口目标与字形缓存）。抓帧与回读可能同步阻塞 GPU 管线，应排除在常规帧耗时统计之外。
 
 ## Android 与 iOS 移动端工程 {#android-and-ios}
 
@@ -322,7 +326,7 @@ cargo generate --git https://github.com/W-Mai/mirui-templates.git templates/andr
 cargo generate --git https://github.com/W-Mai/mirui-templates.git templates/ios --name hello-mirui-ios
 ```
 
-Android 采用 `NativeActivity` 入口，通过 `cargo-ndk` 编译 Rust 并由内置 Gradle 包装器打包 APK；iOS（要求 iOS 14.0+）生成 Rust 静态库与配套的精简 Xcode 宿主工程。其 `Info.plist` 声明单个应用 Scene，由 `MobileHost` 自动接管窗口挂载、多点触控 ID 映射、原生软键盘唤醒以及系统内存告警时的缓存释放（`Plugin::on_memory_warning`）：
+Android 采用 `NativeActivity` 入口，通过 `cargo-ndk` 编译 Rust 并由内置 Gradle 包装器打包 APK；iOS（要求 iOS 14.0+，独立 Cargo 构建可设置 `IPHONEOS_DEPLOYMENT_TARGET=14.0`）生成 Rust 静态库与配套的精简 Xcode 宿主工程。其 `Info.plist` 声明单个应用 Scene，由 `MobileHost` 自动接管窗口挂载、多点触控稳定 ID 映射与焦点 `TextInput`（及挂载了 `TextEditing` 的自定义编辑器）的原生软键盘联动，无需编写自定义 Scene Delegate 或额外主循环：
 
 ```xml
 <key>UIApplicationSceneManifest</key>
@@ -342,7 +346,9 @@ Android 采用 `NativeActivity` 入口，通过 `cargo-ndk` 编译 Rust 并由�
 </dict>
 ```
 
-`app.spawn_root()` 默认将子节点约束在系统安全区（Safe Area）之内；需要全屏铺满背景时可调用 `app.spawn_root().ignore_safe_area().id()`。
+软件渲染宿主在显式帧缓冲预算内沿用原生设备像素密度，并采用事务性尺寸变更准入：分配或预算失败时会保留上一块有效帧缓冲。WGPU 获取表面在遇到过期或丢失时会自动恢复一次，并跳过瞬时超时或遮挡帧。收到系统内存告警时，框架释放可重建的文本、路径排布、离屏、软件光栅与 GPU 缓存并保持业务状态完好；插件可通过 `Plugin::on_memory_warning` 释放自有缓存。
+
+`app.spawn_root()` 默认将子节点约束在系统安全区（Safe Area）之内；需要全屏铺满背景时可调用 `app.spawn_root().ignore_safe_area().id()`。iOS 直接按完整画布渲染并单独发布逻辑安全区内边距，使铺底背景与安全区内容共享同一套坐标系。
 
 ## 使用 `cargo-generate` 一键生成脚手架 {#skip-the-boilerplate}
 

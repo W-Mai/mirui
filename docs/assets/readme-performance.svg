@@ -152,6 +152,6 @@
     <text class="code" x="960" y="307">aa</text>
 
     <rect class="pill" x="704" y="348" width="424" height="28" rx="8"/>
-    <text class="code" x="718" y="366">trace_span! · PerfReportPlugin · tools/esp-trace.py</text>
+    <text class="code" x="718" y="366">trace_span! · PerfReportPlugin · Capture JSON</text>
   </g>
 </svg>

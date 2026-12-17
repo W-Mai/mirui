@@ -407,7 +407,13 @@ cargo run -p mircc -- compile modules/hud.rs \
 # Fast type & subset check without emitting files
 cargo run -p mircc -- check modules/hud.rs # --extension dist/my_ext.mrapi
 
-# Inspect ABI fingerprint, capabilities, sections, and exports
+# Format `ui!` / `style!` blocks in module sources (`--check` for CI)
+cargo run -p mircc -- fmt --check modules/hud.rs
+
+# Discover `#[preview]` entries in a module file or directory
+cargo run -p mircc -- previews modules/ --json
+
+# Inspect ABI fingerprint, capabilities, executable/instruction/section sizes, and exports
 cargo run -p mircc -- inspect dist/hud.mirx
 ```
 
@@ -658,22 +664,30 @@ fn host_shell() -> Entity {
 
 Triggering a reload (via `.with_watched_file(...)`, `.watch_file(...)`, or `app.reload_module_token("hud")`) executes atomically:
 
-1. The incoming `.mirx` payload is parsed, CRC32-checked, and single-pass verified before touching live state.
-2. If verification or mount fails, the previous module bytecode, UI subtree, and model values stay intact—zero half-torn UI or orphaned event listeners.
-3. If verification succeeds, live `#[model(export)]` fields matching by name and compatible type are migrated in place, mounted `mirvm::mount(...)` subtrees are re-rendered in their exact sibling slots, and scoped assets swap cleanly.
+1. The incoming `.mirx` payload (`Module::from_mirx(impl Into<SharedBytes>)`, supporting static slices, `Vec<u8>`, or mapped `SharedBytes` snapshots) is parsed, CRC32-checked, and single-pass verified before touching live state. `SourceModuleLoader` and `ModuleResourcesPlugin::with_max_source_bytes` bound on-the-fly `.rs` source compilation similarly.
+2. If verification or mount fails, the previous module bytecode, UI subtree, and model values stay intact—zero half-torn UI or orphaned event listeners. For multi-stage device hosts that must confirm the first rendered frame before releasing the prior revision, `VmRuntime::activate_reload` retains the previous module revision until acceptance succeeds.
+3. If verification succeeds, live `#[model(export)]` fields matching by name and compatible type are migrated in place, mounted `mirvm::mount(...)` subtrees are re-rendered in their exact sibling slots, and scoped assets swap cleanly. Over USB/BLE/Web Live-Link (`mirui-live`), `LiveHost::with_module_storage` streams large packages into mapped Flash slots and `LivePreview` hosts isolated preview lifecycles.
 
-### Execution budgets {#execution-budgets}
+### Execution budgets and crate features {#execution-budgets}
 
 `VmLimits::mcu_standard()` allows 12 nested calls, 512 shared value slots
-(4 KiB on first execution), 8 KiB of strings and 8 KiB of vectors per module.
+(4 KiB on first execution), 8 KiB of strings and 8 KiB of vectors per module,
+pre-decoding up to 2,048 instructions (`predecode_instructions`) and bounding
+decoded module assets to 64 KiB (`asset_bytes`).
 `VmLimits::desktop()` allows 16 calls, 1,536 slots (12 KiB), 32 KiB of
-strings and 16 KiB of vectors per module. It remains the VM default on
+strings and 16 KiB of vectors per module, pre-decoding all instructions
+(`u32::MAX`) with a 2 MiB `asset_bytes` budget. It remains the VM default on
 every target. Both keep the same fuel, model count and generation limits.
 
 `ram_bytes()` adds one module's two budgets to the shared stack, giving
 20 KiB or 60 KiB. Budget separately for other modules, code, model storage,
 reload staging, native resources and transfer buffers. A change to the
 execution preset leaves the verifier and upload size limits unchanged.
+
+Crate feature trims for MCU firmware:
+
+- **`mirvm`** defaults to `["builtins", "mirx-api", "native-catalog"]`. Disable `mirx-api` (`default-features = false, features = ["builtins"]`) when modules do not call the `mirx` script API (~228 KiB Flash saved on ESP32-C3; reading `.mirx` packages still works). Enable `mirvm/audio` (and `mircc/audio`) to expose `mirui_audio` to dynamic modules.
+- **`mirui-live`** (`extensions/live`) defaults to `["device", "mirvm?/mirx-api"]`; pass `default-features = false, features = ["device"]` on tight MCUs to keep `mirx-api` out unless explicitly requested.
 
 ```rust
 use mirvm::{VmLimits, VmRuntime};

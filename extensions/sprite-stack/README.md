@@ -6,7 +6,7 @@
 
 ## Try it
 
-Run the SDL turntable from the Mirui checkout:
+Run the SDL turntable from the mirui checkout:
 
 ```sh
 cargo run -p mirui-sprite-stack --example turntable --features mirui/sdl
@@ -33,7 +33,7 @@ PNG layers are ordered from bottom to top. Each layer uses the same canvas size 
 
 ## Use in an application
 
-For an application next to a Mirui checkout named `mirui`, add the dependencies explicitly:
+For an application next to a mirui checkout named `mirui`, add the dependencies explicitly:
 
 ```toml
 [dependencies]

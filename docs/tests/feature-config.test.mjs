@@ -56,4 +56,26 @@ describe('app setup snippets', () => {
     expect(cfg.rust).not.toContain('.autosave(');
     expect(cfg.rust).not.toContain('StdInstantClockPlugin');
   });
+
+  test('perf installs a std clock without persistence, log bridges wire sinks, and log-off omits default sinks', () => {
+    const perfOnly = generate(target('sdl'), { ...options, selected: ['perf'], log: 'default' });
+    expect(perfOnly.rust).toContain('StdInstantClockPlugin');
+    expect(perfOnly.rust).toContain('FpsSummaryPlugin::new(120)');
+
+    const logBridge = generate(target('wgpu'), { ...options, selected: [], log: 'log-bridge' });
+    expect(logBridge.rust).toContain('app.with_log(mirui::core::log::sinks::LogBridge::new());');
+    expect(logBridge.toml).not.toContain('log-stderr');
+
+    const tracingBridge = generate(target('wgpu'), { ...options, selected: [], log: 'tracing-bridge' });
+    expect(tracingBridge.rust).toContain('app.with_log(mirui::core::log::sinks::TracingBridge::new());');
+
+    const logOff = generate(target('sdl'), { ...options, selected: [], log: 'log-max-level-off' });
+    expect(logOff.toml).not.toContain('log-stderr');
+
+    const wasmCfg = generate(target('wasm'), { ...options, selected: [], log: 'default' });
+    expect(wasmCfg.toml).not.toContain('log-web-console');
+
+    const nuttxCfg = generate(target('nuttx'), { ...options, selected: [], log: 'default' });
+    expect(nuttxCfg.toml).not.toContain('log-nuttx-syslog');
+  });
 });

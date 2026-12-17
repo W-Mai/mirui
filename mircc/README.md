@@ -2,7 +2,7 @@
 
 Dual-mode Rust subset compiler and typed binding generator for **mirui** dynamic modules (`MRVM` / `.mirx`).
 
-Compiles standard `mirui` Rust source (`#[model]`, `#[compose]`, `#[timer]`, `ui!`, `style!`, `format_args!`) into verified `mirvm` bytecode and generated `.bind.rs` host bindings.
+Compiles standard `mirui` Rust source (`#[model]`, `#[compose]`, `#[system]`, `#[timer]`, `#[view]`, `#[component]`, `#[animate]`, `#[event]`, `#[install]`, `#[paint]`, `#[preview]`, `#[niche]`, `ui!`, `style!`, `format_args!`) into verified `mirvm` bytecode and generated `.bind.rs` host bindings.
 
 ## Library Usage
 
@@ -32,6 +32,7 @@ mircc compile panel.rs --out-mirx panel.mirx --out-bind panel.bind.rs
 mircc pack mirvm.toml
 mircc pack panel.rs --image bg=bg.mirx --frames anim=anim.mirx --font hud:16=hud.mirx --i18n en=en.toml
 mircc check panel.rs
+mircc previews panel.rs --json
 mircc fmt panel.rs controls.rs
 mircc fmt --check panel.rs controls.rs
 mircc inspect panel.mirx

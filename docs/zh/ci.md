@@ -21,11 +21,7 @@ cargo xtask ci wasm-check riscv-check linux-fb-check
 
 在本地开发环境中，若缺少交叉编译目标或非 Linux 宿主环境，相关检查可自动跳过；而在 GitHub Actions 中，任何缺失目标工具链或被跳过的检查都会直接判负。
 
-在 macOS 上，运行文档测试（doctest）与原生构建一样需要指定 SDL 库搜索路径。对于 Apple Silicon + Homebrew 环境，请执行：
-
-```sh
-env RUSTDOCFLAGS="-L native=/opt/homebrew/lib" cargo xtask ci tests-std
-```
+在 Apple Silicon macOS + Homebrew 环境下，`.cargo/config.toml` 已为原生构建与文档测试（doctest）预置了 `/opt/homebrew/lib` 库搜索路径；若 SDL2 安装在自定义前缀下，运行 `cargo xtask ci tests-std` 时再额外传入 `RUSTDOCFLAGS="-L native=/path/to/lib"` 即可。
 
 ---
 
@@ -35,11 +31,11 @@ GitHub Actions 从 `.github/ci-matrix.json` 读取检查分组，并在独立运
 
 | 矩阵分组 | `cargo xtask ci` 检查项 | 核心职责与前置条件 |
 | --- | --- | --- |
-| **代码与样式表格式化** | `format` | 校验全仓 Rust 代码的 `cargo fmt --check` 与 `.xrune` 样式表的 `xrune-fmt` |
+| **格式与 Schema 校验** | `schema-check`, `format` | 校验 `mirui-schema` 元数据同步、全仓 Rust 代码的 `cargo fmt --check`，以及含 `ui!` 块的 `.rs` 文件的 `xrune-fmt --check` |
 | **Cha 策略与静态分析** | `cha-policy`, `cha-analysis` | 先校验健康度夹具（必须触发预期诊断错误），再执行仓库 API 边界与架构规则检查（本地可用 `cargo xtask cha` 一并运行） |
 | **运行时测试集 (`std` & `linux-fb`)** | `tests-std`, `tests-linux-fb` | 在标准配置与 Linux 帧缓冲配置下分别运行库/二进制单元测试、自动发现的运行时集成测试与文档测试 |
 | **编译器契约测试 (`std` & `linux-fb`)** | `contracts-std`, `contracts-linux-fb` | 在锁定 `rustc 1.97.0` 工具链下运行 `[package.metadata.ci].contract-tests` 声明的 `trybuild` 编译失败 `.stderr` 快照与外部可见性契约 |
-| **宿主 Lint、Release 与体积门禁** | `host-clippy`, `examples`, `release`, `size` | 宿主零警告 Clippy 检查、Gallery 与示例编译、Release 优化构建与产物体积检查 |
+| **宿主 Lint、Release 与体积门禁** | `host-clippy`, `examples`, `build`, `size` | 宿主零警告 Clippy 检查、Gallery 与示例编译、Release 优化构建与产物体积检查 |
 | **跨平台与裸机交叉目标** | `wasm-check`, `riscv-check`, `linux-fb-check` | 校验 `wasm32-unknown-unknown`、裸机 `riscv32imc-unknown-none-elf`（`no_std + alloc`）与 Linux `fbdev`/`evdev` 目标 |
 
 ### 集成测试自动发现与渲染器单测 {#test-discovery-and-renderer-unit-suites}
@@ -59,7 +55,7 @@ cargo test --lib --features sdl-gpu,wgpu render::
 
 ## 文档站点检查 {#documentation-checks}
 
-在 `docs/` 目录下使用 `bun install --frozen-lockfile` 安装锁定依赖，构建编译级 Wasm 演练场，并执行静态站点构建与 20 篇双语指南 1:1 锚点对齐测试：
+在 `docs/` 目录下使用 `bun install --frozen-lockfile` 安装锁定依赖，构建编译级 Wasm 演练场，并执行静态站点构建、全站双语指南 1:1 锚点对齐测试与 Live-Link 协议单测（`docs/.vitepress/theme/live/*.test.mjs`）：
 
 ```sh
 bun install --frozen-lockfile

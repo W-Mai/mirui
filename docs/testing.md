@@ -99,7 +99,7 @@ app.add_resource(SimTimeline::new(vec![
         (Dimension::percent(15), Dimension::percent(50)),
         (Dimension::percent(85), Dimension::percent(50)),
         300,
-        ease::out_cubic,
+        ease::ease_out_cubic,
     )
     .on(slider_entity),
 ]));
@@ -124,7 +124,7 @@ assert_ne!(center, Color::rgb(0, 0, 0));
 
 // Single-widget isolated snapshot:
 let card_tex = app.snapshot_widget(card_entity)?.expect("offscreen output");
-assert_eq!(card_tex.width, 160);
+assert_eq!(card_tex.width(), 160);
 ```
 
 ## Verification checklist for interactive scenes {#verification-checklist}

@@ -4,7 +4,7 @@ Fly over procedural islands with overhead, chase and cockpit views. The game bui
 
 ## Run the demo
 
-Run the desktop version from the Mirui checkout:
+Run the desktop version from the mirui checkout:
 
 ```sh
 cargo run -p gallery --example pixel_flight_demo --profile release-opt --no-default-features --features sdl-gpu,pixel-flight
@@ -12,7 +12,7 @@ cargo run -p gallery --example pixel_flight_demo --profile release-opt --no-defa
 
 Point to steer, click to roll, hold the pointer button or Shift to boost, and press Space to switch views. Both desktop and Compact support window resizing and the same controls.
 
-Compact renders at native 128×128 with bounded scene tiles and lossless MIRX cockpit rows. Mirui selects the output format within a two-byte-per-pixel budget:
+Compact renders at native 128×128 with bounded scene tiles and lossless MIRX cockpit rows. mirui selects the output format within a two-byte-per-pixel budget:
 
 ```sh
 cargo run -p gallery --example pixel_flight_compact_demo --profile release-opt --no-default-features --features sdl-gpu,pixel-flight

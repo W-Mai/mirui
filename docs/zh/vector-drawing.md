@@ -20,7 +20,6 @@ Mirui 在软件光栅器（`SwRenderer`）、GPU（`wgpu`）以及硬件矢量�
 
 ```rust,ignore
 use mirui::prelude::*;
-use mirui::prelude::draw::path;
 
 // 编译期直接生成静态命令切片（无运行期 SVG 解析，零堆分配）。
 static STAR: Path = path!("M 44 6 L 54 32 L 82 32 L 60 48 L 68 76 L 44 58 L 20 76 L 28 48 L 6 32 L 34 32 Z");

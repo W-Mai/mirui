@@ -5,8 +5,8 @@ Zero-allocation `#![no_std]` bytecode virtual machine, verifier, and runtime lin
 ## Highlights
 
 - **Fail-closed static verifier**: CRC32 integrity, bounds/alignment checks, scalar constant whitelist, static CFG stack-depth checking, blueprint cycle & root-mutation protection, and derived `CapabilityMask` enforcement.
-- **Zero-copy loading & zero steady-state hot-path allocations**: `Module::from_mirx(&'static [u8])` borrows straight from flash/ROM; hot reactive calls and `format_args!` run in stack/pool buffers.
-- **Atomic in-place hot-reload**: validates active mounts and bundled assets before mutating `World`, migrates model state, and rolls back cleanly on error.
+- **Zero-copy loading & zero steady-state hot-path allocations**: `Module::from_mirx(impl Into<SharedBytes>)` borrows straight from flash/ROM or mapped snapshots (`SharedBytes::from_mapped`, `&'static [u8]`, `Vec<u8>`); hot reactive calls and `format_args!` run in stack/pool buffers.
+- **Atomic in-place hot-reload**: validates active mounts and bundled assets before mutating `World`, migrates model state, rolls back cleanly on error, and offers two-phase `VmRuntime::activate_reload` to keep the previous revision alive until the host confirms the first presented frame.
 - **Declarative mounting**: `mirvm::mount("pkg::panel")` mounts directly inside `ui!` without panicking (rendering a fallback fault frame on error), alongside `mirvm::try_mount` for explicit `Result` handling.
 
 ## Setting execution budgets
@@ -18,10 +18,10 @@ let vm = VmRuntime::new().with_vm_limits(VmLimits::mcu_standard());
 assert_eq!(vm.vm_limits().ram_bytes(), 20 * 1024);
 ```
 
-| Preset | Call depth | Value stack (8-byte slots) | Strings per module | Vectors per module |
-| --- | ---: | ---: | ---: | ---: |
-| `mcu_standard()` | 12 | 512 | 8 KiB | 8 KiB |
-| `desktop()` (default on all targets) | 16 | 1,536 | 32 KiB | 16 KiB |
+| Preset | Call depth | Value stack (8-byte slots) | Strings per module | Vectors per module | Decoded assets (`asset_bytes`) |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| `mcu_standard()` | 12 | 512 | 8 KiB | 8 KiB | 64 KiB |
+| `desktop()` (default on all targets) | 16 | 1,536 | 32 KiB | 16 KiB | 2 MiB |
 
 At load and reload, `predecode_instructions` sets the largest instruction count
 eligible for the decoded cache. The MCU preset caches up to 2,048 instructions
@@ -66,6 +66,8 @@ only executes bytecode can select these features on its `mirvm` dependency.
 | Built-ins and the `mirui` script API | `["builtins"]` |
 | Also expose the `mirx` script API | `["builtins", "mirx-api"]` |
 | Also expose the `mirui::audio` script API | `["builtins", "audio"]` |
+| Enable file watching & host OS loaders | `["builtins", "std"]` |
+| Enable `#[persist]` module state snapshots | `["builtins", "persistence"]` |
 
 The `audio` feature registers `mirui_audio` in the default profile.
 For playback, install `AudioPlugin` with the host's audio sink.

@@ -250,7 +250,7 @@ fn counter_label(label: Signal<i32>) {
 
 当 `label` 变化时，框架只更新该控件的 `text` 属性，不会销毁重建控件。支持响应式绑定的属性涵盖：
 - **布局与几何**：`width`、`height`、`left`、`top`、`direction`、`visible`、`scroll_offset`
-- **视觉与样式**：`style`、`class`、`bg_color`、`text_color`、`border_color`、`border_width`、`render_key`、`Button.normal_color`
+- **视觉与样式**：`style`、`class`、`bg_color`、`text_color`、`border_color`、`border_width`、`render_key`、`Button.normal_color`、`Icon.color`
 - **文本与路径**：`text`、`font_size`、`Text.paragraph`、`path`
 - **交互控件值**：`ProgressBar.value`、`Slider.value`、`Switch.on`、`Checkbox.checked`
 

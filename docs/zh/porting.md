@@ -780,17 +780,15 @@ impl<B: Surface, F: RendererFactory<B>> Plugin<B, F> for BoardClockPlugin {
 
 ### 2. 动态节拍与低功耗睡眠主循环 (`wfi` & RTOS 唤醒) {#_2-tick-less-sleep-and-low-power-main-loop}
 
-在电池供电的手表、手环与传感器终端上，空转轮询 `app.tick()` 会白白消耗电量。`app.tick()` 一次完成输入、系统与脏区渲染，因此在 flush 回调里记录本帧是否有绘制：有 flush 时按帧节拍推进；否则挂起在 RTOS 信号量上或执行 `wfi`（Wait For Interrupt）。除触摸与旋钮中断外，还要保留一个周期性唤醒定时器，让长按判定与 `#[timer]` 定时器继续推进：
+在电池供电的手表、手环与传感器终端上，空转轮询 `app.tick()` 会白白消耗电量。`app.try_step()` 一次完成输入、系统与脏区渲染，并直接返回 `Result<StepOutcome, RenderError>`（`StepOutcome::Presented`、`StepOutcome::Idle` 或 `StepOutcome::Quit`），无需在 flush 回调里手工维护原子标志：遇到 `Presented` 时按帧节拍推进，遇到 `Idle` 时挂起在 RTOS 信号量上或执行 `wfi`（Wait For Interrupt）。除触摸与旋钮中断外，还要保留一个周期性唤醒定时器，让长按判定与 `#[timer]` 定时器继续推进：
 
 ```rust
-use core::sync::atomic::{AtomicBool, Ordering};
+use mirui::app::StepOutcome;
 use mirui::prelude::*;
 use mirui::surface::framebuf::FramebufSurface;
 
-static FLUSHED: AtomicBool = AtomicBool::new(false);
-
 let surface = FramebufSurface::new(240, 240, |_buf, _area| {
-    FLUSHED.store(true, Ordering::Relaxed);
+    // 将脏区像素刷到显示总线（SPI/DMA）。
 });
 let mut app = App::new(surface);
 app.with_default_systems();
@@ -798,14 +796,15 @@ let _root = app.spawn_root().id();
 app.render().unwrap();
 
 // 低功耗嵌入式事件循环的单轮迭代：
-FLUSHED.store(false, Ordering::Relaxed);
-let should_quit = app.tick();
-if !should_quit {
-    if FLUSHED.load(Ordering::Relaxed) {
+match app.try_step() {
+    Ok(StepOutcome::Presented) => {
         // 活动帧：按 16ms 节拍或等待 VSync / DMA 完成中断。
-    } else {
+    }
+    Ok(StepOutcome::Idle) => {
         // 静止帧：本帧没有 flush。执行 cortex_m::asm::wfi() 或阻塞等待中断信号量。
     }
+    Ok(StepOutcome::Quit) => { /* 退出循环 */ }
+    Err(_err) => { /* 记录或处理 RenderError */ }
 }
 ```
 

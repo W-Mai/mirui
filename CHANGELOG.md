@@ -7,9 +7,38 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **Application builder, presets & step outcomes (`mirui::app`, `mirui::render`)**:
+  - Added `App::builder(backend) -> AppBuilder` and `AppConfig` (`AppConfig::mcu_standard()`, `AppConfig::desktop()`, `AppConfigError`), plus runtime setters `App::set_fonts` and `App::set_text_layout_limits`.
+  - Added `SwRendererFactory::affine()` to omit projective rasterization from affine-only firmware.
+  - Added `App::try_step(&mut self) -> Result<StepOutcome, RenderError>`, `StepOutcome` (`Idle`, `Presented`, `Quit`), and `App::update_tick(&mut self) -> bool`.
+- **Streaming storage snapshots, resource overlays & scoped log subscriptions (`mirui::core`)**:
+  - Added `mirui::core::storage::{StreamingStorage, Reader, Writer}` and `StorageError::UnexpectedEof` with atomic replacement and pinned snapshots readable across replacement/removal (`MemoryStorage`, `FileStorage`, and `impl<S: StreamingStorage> AssetReader for storage::Reader<S>`).
+  - Added `mirui::core::resource::{SharedBytes, ResourceLayer}`, `ResourceManager::overlay()`, and `LoadContext::take_mapping()` for zero-copy mapped byte sharing and scoped resident overrides.
+  - Added `mirui::core::log::{subscribe, Subscription}` for scoped process-wide log listeners alongside application sinks.
+- **Authoring macros & widgets (`mirui-macros`, `mirui`, `miril`)**:
+  - Added `#[component(require(...))]` same-entity companion component requirements and constrained properties with compile-time cycle diagnostics.
+  - Re-exported built-in icon constants (`mirui::ui::icons::*`) in `mirui::prelude`, added mount-time `id:` expressions and literal forward references in `ui!`, and made `Icon.color` reactive.
+- **Dynamic module profiles, preflight, audio & formatting (`mirvm`, `mircc`, `mirx`)**:
+  - Added `mirvm::VmLimits::{mcu_standard(), desktop()}` (with `predecode_instructions` and `asset_bytes`), `NativeProfile`, `ModuleResourcesPlugin::from_profile`, `VmRuntime::from_profile`, `VmRuntime::check_native_imports`, `Module::native_issues` (`NativeSupport`, `NativeIssue`, `NativeMismatch`), transactional two-phase `VmRuntime::activate_reload`, `VmRuntime::take_last_trap`, `ModuleLoader::with_max_source_bytes`, and native slice projections / borrowed UTF-8 strings.
+  - Added `mirvm/audio` and `mircc/audio` features exposing `mirui_audio` to dynamic modules, plus `mirvm` `mirx-api` and `native-catalog` features for MCU Flash trimming.
+  - Added `mircc::format_ui_macros`, `mircc fmt [--check]`, `mircc native-profile`, `Compiler::with_native_uses` / `CompileOutput::native_uses`, and executable/instruction/section byte breakdowns in `mircc inspect` (including `.mrapi` and generated `device.rs` profiles).
+  - Added `mirx::scene::VectorView::decoded_bytes()`.
+- **Live-Link streaming flash staging, preflight & device logs (`extensions/live`)**:
+  - Added `LivePreview` dedicated preview host with checkpoint/rebuild, `LiveHost::attach_with_profile`, `LiveHost::with_module_storage` streaming uploads into `StreamingStorage`, `LiveLimits::mcu_256k()` (64 KiB payload + 24 KiB heap reserve), session-scoped `TransferId` with cumulative ACKs and selective suffix replay, `QueryCaps` / `CapsManifest` / `DeviceManifest` + `preflight` feature, `RenderStatus` (`0x8b`) + `LivePollReport::step`, and best-effort byte-budgeted device log mirroring.
+- **Playground Studio & documentation (`docs/`)**:
+  - Added multi-file **Pace** watch (`Watch` / `Compact` / landscape `Split`) and Web Audio **Chimes** presets, `Format ui!` Wasm formatter button/shortcut, animated hardware device frames, Device Logs console, live device preflight diagnostics mapped to source ranges, and host-supplied preset packs + `#toolbar-extra` slot on `MirvmPlayground.vue`.
+
 ### Changed
 
+- **Breaking** — Rename `TransformOrigin::CENTRE` to `TransformOrigin::CENTER` to align with American English spelling across `mirui` APIs (`AlignItems::Center`, `JustifyContent::Center`, `TextAlign::Center`).
 - **Breaking** — Remove `app.with_default_widgets()` from application setup. Apps start with Children and Style, and typed UI construction installs other built-in Views on first use. Keep `app.with_default_systems()` for the standard runtime systems. Explicitly register Views before raw ECS insertion or when passing generic route data directly to `UiScope::spawn`.
+- **Breaking** — Replace `App::with_factory`, `App::with_fonts`, `App::with_text_layout_limits`, `App::try_with_text_layout_limits`, `App::with_text_layout_capacity`, `App::with_path_capacity`, `App::with_offscreen_pool_budget`, and `App::with_event_capacity` with `App::builder(backend)` + `AppConfig` (and runtime `App::set_fonts` / `App::set_text_layout_limits`).
+- **Breaking** — Change `TextMeasure::{width, height}` from `i32` to `Fixed`, and restrict internal text layout/paint/glyph/sampler helpers (`TextLayoutCache`, `TextLayoutHandle`, `TextLayout`, bitmap/SDF samplers) out of the public API.
+- **Breaking** — Remove `mirvm::ModuleBytes` in favor of `mirui::core::resource::SharedBytes` (`Module::from_mirx(impl Into<SharedBytes>)`), update `mirui::api::ModuleAsset::{decode, install, unload}` to accept `SharedBytes`, `&mut AssetBudget`, and `ModuleAssetId`, and replace `mirx::frames::FramesPlaybackPlan::to_owned()` with generic `retain<B: AsRef<[u8]>> -> Result<OwnedFramesPlaybackPlan<B>, FrameDecodeError>`.
+- **Breaking** — `LiveHost::attach` and `LiveHost::attach_with_profile` now return `&mut VmRuntime`; `mirvm` default features are now `["builtins", "mirx-api", "native-catalog"]`, and `mirui-live` default features are `["device", "mirvm?/mirx-api"]`.
+- Built-in layout containers (`Column`, `Row`, `Stack`, `Spacer`, `Scroll`, `View`) use typed `LayoutBuilder` without marker components; sparse ECS component indices pack into one word on 32-bit targets; `miril` and `mirui-macros` update `xrune` from `1.10` to `1.11`.
 - The static image plugin path, style class matching and lazy list layout now let release builds omit unused loading and layout code.
 - ESP32-C3 builds with `--cfg mirui_esp32c3` and debug assertions disabled place the shared ECS component and resource lookups in instruction RAM.
 
@@ -57,7 +86,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - `DeferredCommands` is exported at `mirui::ecs::DeferredCommands` for external command extensions.
   - `#[mirui::native(commands(accessor))]` and parameterized `#[mirui::native(commands(accessor(arg: Ty, ...)))]` generate command sub-handle descriptors and thunks automatically, replacing hand-written `__native_commands_*` glue in `mirui-sprite-stack` and test fixtures.
 - **Self-contained `ModuleAsset` extension bus & multi-file `mirvm.toml` bundling**:
-  - `mirui::api::ModuleAsset`, `ModuleResourcesPlugin::with_asset::<A>()`, and `VmRuntime::with_asset::<A>()` decode extension binary assets packed as `BundleAssetKind::Ext` inside `.mirx` bundles, with `SpriteStackAssets` wired through the standard asset bus.
+  - `mirui::api::ModuleAsset`, `ModuleResourcesPlugin::with_asset::<A>()`, and `VmRuntime::with_asset::<A>()` decode extension binary assets packed as `BundleAssetKind::Ext` inside `.mirx` bundles, with `SpriteStackAsset` wired through the standard asset bus.
   - `mircc` multi-file projects parse `[assets.ext.*]` in `mirvm.toml` and emit read-only typed `mod assets;` constants.
 - **Playground Studio (`/playground/`) & documentation**:
   - Added dedicated `/playground/` Studio, compact homepage live editor, and main-site Flight PID live studio backed by browser WebAssembly `mircc` + `mirvm`.

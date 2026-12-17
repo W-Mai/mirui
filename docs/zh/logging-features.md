@@ -92,27 +92,28 @@ Mirui 的默认特性为 `default = ["quad-aa", "log-stderr"]`（会自动引入
 | --- | --- | --- |
 | `std` | `critical-section/std`、`web-time`、`libc`/`windows-sys` | 宿主单调时钟、`RwLock` 日志注册表、本地文件存储 |
 | `quad-aa` | *（无）* | 3D 变换四边形抗锯齿（`std` 下为 `Fixed64` SDF，`no_std` 下为 2×2 超采样）；紧缺 Flash 时关闭可回退硬边填充 |
-| `perf` | *（无）* | 分阶段帧耗时统计（`FrameTiming`、`PerfReportPlugin`、`trace_span!`）；关闭时零开销 |
+| `perf` | *（无）* | 开启框架与后端内部诊断探针（`DecisionTrace`、`AdmissionTrace`、`SwRenderer` 四边形剖析、响应式/文本输入/生命周期 `trace_fn` 与 SDL-GPU 传输 span）；`FrameTimings`、`PerfReportPlugin` 与 `trace_span!` 本身不依赖此特性 |
+| `preview` / `preview-registry` | `preview-registry` 隐含 `preview`、`std`、`linkme` | `#[preview]` 元数据与可选的链接期预览注册表，供宿主工具自动发现预览入口 |
 | `sync` | *（无）* | 为 `Texture`、`cache::Handle<T>`、`ImageSource` 与 `AssetSource` 启用 `Send + Sync`（需目标支持指针宽度原子指令） |
 | `persistence` | `serde`、`postcard` | `#[persist]` 持久化字段与 `PersistencePlugin` 自动二进制落盘 |
 | `audio` | *（无）* | `no_std` 纯整数 PCM 混音器（`AudioMixer<V>`、`AudioBank`、`AudioPlugin`） |
-| `sdl` / `sdl-gpu` / `sdl-audio` | `std`（`sdl-gpu` 另含 `sdl2`、`lyon`） | 桌面 SDL2 软渲/GPU 显示、输入、剪贴板与音频输出 |
-| `wgpu` / `wgpu-android` | `std`、`wgpu`、`winit`、`lyon` | 桌面、iOS 与 Android 硬件加速 GPU 后端 |
-| `web-canvas` / `web-audio` | `std`、`web-sys`、`wasm-bindgen`、`log-web-console` | 浏览器 Canvas 2D 显示与 Web Audio API 音频输出 |
-| `linux-fb` / `linux-drm` | `std`、`evdev`、`memmap2` / `drm` | 嵌入式 Linux `fbdev` 帧缓冲或 DRM/KMS 显示输出 |
+| `sdl` / `sdl-gpu` / `sdl-audio` | `std`、`sdl2`（`sdl-gpu` 另含 `sdl2-sys`、`lyon`；`sdl-audio` 隐含 `audio` + `sdl`） | 桌面 SDL2 软渲/GPU 显示、输入、剪贴板与 SDL2 音频输出 |
+| `wgpu` / `wgpu-android` | `std`、`wgpu`、`winit`、`bytemuck`、`lyon`、`pollster` | 桌面、iOS 与 Android 硬件加速 GPU 后端 |
+| `web-canvas` / `web-audio` | `std`、`web-sys`、`wasm-bindgen`、`log-web-console`（`web-audio` 隐含 `audio` + `web-canvas`） | 浏览器 Canvas 2D 显示与 Web Audio API 音频输出 |
+| `linux-fb` / `linux-drm` | `std`、`evdev`、`libc`、`signal-hook`、`memmap2` / `drm` | 嵌入式 Linux `fbdev` 帧缓冲或 DRM/KMS 显示输出 |
 | `nuttx` | `std`、`libc`、`log-nuttx-syslog` | Apache NuttX 帧缓冲与输入驱动集成 |
 
 不同目标平台的典型 `Cargo.toml` 依赖配置：
 
 ```toml
 # 1. 裸机 MCU（ESP32-C3 / Cortex-M，最小 Flash 且零日志字符串）
-mirui = { version = "0.59", default-features = false, features = ["log-max-level-off"] }
+mirui = { version = "0.61", default-features = false, features = ["log-max-level-off"] }
 
 # 2. 桌面开发（GPU 加速、性能剖析、持久化与音频）
-mirui = { version = "0.59", features = ["wgpu", "perf", "persistence", "audio", "sdl-audio"] }
+mirui = { version = "0.61", features = ["wgpu", "perf", "persistence", "audio"] }
 
 # 3. 浏览器 WASM 构建（Canvas 2D + Web Audio + 控制台日志）
-mirui = { version = "0.59", default-features = false, features = ["web-canvas", "web-audio", "quad-aa", "persistence"] }
+mirui = { version = "0.61", default-features = false, features = ["web-canvas", "web-audio", "quad-aa", "persistence"] }
 ```
 
 ## 嵌入式体积与内存预算守则 {#embedded-budgets}

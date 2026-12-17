@@ -63,6 +63,8 @@ Loader and probe callbacks run without a borrow of the resource manager. Resolvi
 
 Resource notifications are issued after publication and after releasing the manager borrow. A token's existing subscription remains attached when that token is removed and registered again. Cache hits and warmed handle reads do not allocate call guards or invoke external loaders.
 
+For temporary resident overrides (such as a dynamic module revision registering assets without overwriting host defaults permanently), `ResourceManager::overlay(token, value)` returns a scoped `ResourceLayer<T>` guard. Dropping or retiring that layer restores the underlying registration and probe state without disturbing unrelated tokens.
+
 Shared storage coordinates reservation, allocation and retained-buffer accounting as transactions under one budget. Dropping the index does not release storage retained by value or pixel handles. Loader execution and token observation remain owner-thread operations; transferable values do not move their subscriptions to a worker.
 
 Native pixel mirrors and decoded-image read state are leased independently of their metadata gates. External operations run after releasing those gates; returning a lease restores the state before waking its bounded waiters. Shared-mode native preparation accounts for this control storage separately from pixel storage.
@@ -114,7 +116,7 @@ After a source-backed Texture has been published, its retained read progress bel
 
 Shared source reads retain up to eight distinct waiting contexts per physical read. Wakers from the same App share a slot regardless of widget count. Completion notifies all registered contexts; excess waiters receive `Capacity` without replacing earlier registrations or growing storage. Provider registration prepares this bounded metadata separately from pixel and byte-block budgets.
 
-`AssetProvider` opens an object by key; its `AssetReader` reports length, positioning and content consistency. Both operations use associated standard futures. A reader can expose a complete immutable mapping through `mapped()`. The built-in `&'static [u8]` reader borrows its mapping and supports immediate random reads.
+`AssetProvider` opens an object by key; its `AssetReader` reports length, positioning and content consistency. Both operations use associated standard futures. A reader can expose a complete immutable mapping through `mapped()`. The built-in `&'static [u8]` reader borrows its mapping and supports immediate random reads, and pinned `mirui::core::storage::Reader<S>` snapshots (from any `StreamingStorage`) also implement `AssetReader` directly so mapped Flash or file snapshots can serve assets without copying into RAM.
 
 Each read takes ownership of an `AssetBuffer` and returns it in `ReadComplete`, including on failure. Moving the buffer does not move its bytes. A pending operation retains the buffer and its source session; cancelling a logical consumer is not permission to reuse memory still accessed by a device. Providers must stop physical access before releasing that storage or retain it in their physical completion record.
 
@@ -190,7 +192,7 @@ This binding does not require a separate `ImageResourcesPlugin::with_source`. Th
 
 ### Retaining an opened source {#retaining-an-opened-source}
 
-`LoadContext::take_source()` transfers the opened `AssetSource` into decoder state or a completed resource. It does not reopen the key, copy source bytes or allocate another session. Complete any exact read before transferring; a repeated transfer or a transfer during an incomplete exact read fails. The context no longer supplies that source after transfer.
+`LoadContext::take_source()` transfers the opened `AssetSource` into decoder state or a completed resource. It does not reopen the key, copy source bytes or allocate another session. Complete any exact read before transferring; a repeated transfer or a transfer during an incomplete exact read fails. The context no longer supplies that source after transfer. When a decoder only needs an immutable byte mapping rather than an async reader session, `LoadContext::take_mapping()` returns `Result<Option<SharedBytes>, LoadError>` so validated containers and sub-slices can share the same stable byte owner (`mirui::core::resource::SharedBytes`) without copying.
 
 `AssetSource::mapped()` borrows the complete resident mapping with the source's lifetime, returning `Ok(None)` when physical reads are required. It validates the mapping length and performs no I/O, copying or cache allocation. Retaining the source keeps the reader and provider alive; the borrowed slice cannot outlive that owner.
 

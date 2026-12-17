@@ -4,18 +4,19 @@ Transport-agnostic live hot-reload and bidirectional mirroring extension for `mi
 
 ## Feature Layers
 
-- **`default-features = false` (`wire`)** — Pure `core` (`#![no_std]`, zero `alloc`): canonical streaming COBS + CRC16 framing, `ByteStream` / `PacketStream` / `LiveLink` transport traits, and typed zero-copy `HostMsg` / `DeviceMsg` codecs.
-- **`device` (default)** — `#![no_std]` + `alloc` runtime [`device::LiveHost`] for ESP32, NuttX, LinuxFb, SDL, wgpu, or any `mirui::app::App`:
+- **`default-features = false` (`wire`)** — Pure `core` (`#![no_std]`, zero `alloc`): canonical streaming COBS + CRC16 framing, `ByteStream` / `PacketStream` / `LiveLink` transport traits, and typed zero-copy `WireMessage` codecs (`wire::{appearance, capabilities, mirror, module, session}`).
+- **`alloc`** — Adds heap-backed manifest types (`manifest::DeviceManifest`) without enabling the full device or host runtime.
+- **`device` (default enables `["device", "mirvm?/mirx-api"]`)** — `#![no_std]` + `alloc` runtime `device::LiveHost` & `device::LivePreview` for ESP32, NuttX, LinuxFb, SDL, wgpu, or any `mirui::app::App`:
   - `.mirx` dynamic module hot-reload with `Model` state preservation and transfer watchdog timeout
   - Live Theme, `ColorToken`, Locale, Playback, X-Ray, and remote Pointer control
   - **Bidirectional Mirroring**: real ECS `ComputedRect` layout snapshots (`QueryLayout` → `LayoutSnapshot`), live device-to-host VM `Model` delta pushing (`ModelDelta`), and physical pointer mirroring (`DevicePointer`)
-- **`host`** — `std` [`host::HostClient`] with `Hello`/`Welcome` capability negotiation, sliding-window chunk uploads, `seq`-matched ACKs, and built-in `SerialLink` (USB-CDC / UART) + `TcpLink` (`TCP_NODELAY`) transports.
+- **`std` / `host`** — `std` `host::HostClient` with `Hello`/`Welcome` capability negotiation, sliding-window chunk uploads, `seq`-matched ACKs, and built-in `SerialLink` (USB-CDC / UART) + `TcpLink` (`TCP_NODELAY`) transports.
 - **`preflight`** — Convert a decoded device manifest into native support records for `mirvm::Module::native_issues`. This works with `alloc` independently of the transport.
 
 ## Transports
 
-- **UART / USB-CDC / Bluetooth SPP / TCP / SPI stream**: implement [`wire::ByteStream`] and wrap in [`wire::CobsLink`].
-- **BLE GATT / UDP / WebSocket / ESP-NOW**: implement [`wire::PacketStream`] and wrap in [`wire::PacketLink`].
+- **UART / USB-CDC / Bluetooth SPP / TCP / SPI stream**: implement `wire::ByteStream` and wrap in `wire::CobsLink`.
+- **BLE GATT / UDP / WebSocket / ESP-NOW**: implement `wire::PacketStream` and wrap in `wire::PacketLink`.
 
 ## Device firmware
 
@@ -52,12 +53,14 @@ queued records from the previous session.
 With `mirui/log-max-level-off`, attachment skips the listener and queue.
 Explicit protocol diagnostics through `LiveHost::send_log` remain available.
 
-With logging enabled, each host reserves four records at attachment. Formatting writes directly
-into a bounded UTF-8 buffer. No transport I/O runs in a sink callback.
-`poll` and `tick` send at most one record after control replies, outside
-active uploads. Overflow keeps recent messages. Failed writes discard
-the affected record and pause logging for 250 ms. A warning summarizes
-losses when the queue drains. Delivery is best effort.
+With logging enabled, each host reserves a 728-byte ring buffer at attachment
+(enough for four max-length 180-byte records plus framing, or a larger burst of
+shorter messages). Formatting writes directly into a bounded UTF-8 buffer. No
+transport I/O runs in a sink callback. `poll` and `tick` send at most one
+record after control replies, outside active uploads. Overflow evicts the oldest
+messages to keep recent ones. When a write fails on a busy link, the head record
+stays queued and logging retries after 250 ms. A warning summarizes losses when
+the queue drains. Delivery is best effort.
 
 `HostEvent::Log` carries the mirui level (1–5, error through trace) and
 up to 180 bytes of text including the target prefix. Smaller frames shorten

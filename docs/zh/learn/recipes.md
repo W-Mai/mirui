@@ -60,7 +60,7 @@ title: 常用界面写法
 
 <template #exercise>
 
-点击 `Cycle Theme` 在亮色、暗色与暖色调主题间循环切换，或点击 `Toggle Locale` 通过 `t!()` 实时切换中英文文案。
+点击 `Switch theme` 在浅色与深色主题间切换，或点击本地化主按钮通过 `t!()` 在 `en-US`、`fr-FR`、`de-DE` 三套语言间循环切换。
 
 </template>
 
@@ -236,10 +236,10 @@ title: 常用界面写法
 
 <template #exercise>
 
-点击 `Tap`、`Chime` 或 `Bass` 试听多复音合成音效，点击 `Play BGM` 循环播放背景配乐，或实时切换静音与主增益。
+点击 `Chime`、`Pulse`、`Cadence` 或 `Tone` 试听多复音合成音效与乐谱，切换 `Mute` 静音，或循环调节主增益 `Gain`。
 
 </template>
 
 </MiruiSnippet>
 
-`AudioPlugin` 在应用线程管理混音器与音频后端，`AudioHandle` 则为 `#[event]` 回调提供非阻塞的 `play()`、`play_score()`、`set_volume()` 与 `set_muted()` 控制接口。
+`AudioPlugin` 在应用线程管理混音器与音频后端，`AudioHandle` 则为 `#[event]` 回调提供非阻塞的 `play()`、`play_with_gain()`、`tone()`、`set_master_gain()` 与 `set_muted()` 控制接口。

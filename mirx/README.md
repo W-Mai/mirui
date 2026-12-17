@@ -45,7 +45,7 @@ FLAT stores exactly one image. Its header carries format, dimensions, and stride
 
 Canonical CHUNK output stores an ordered descriptor table followed by aligned payload ranges. Each descriptor carries a type, flags, offset, and size. The reader also accepts valid relocated tables and payload ranges. A header-level primary selection can expose display hints without decoding every payload.
 
-The six standard payload types are `IMAGE`, `FONT`, `VECTOR`, `META`, `PALETTE`, and `FRAMES`. `ChunkType` also represents every nonzero custom `u16`, allowing unknown payloads to be inspected and preserved.
+The seven standard payload types are `IMAGE`, `FONT`, `VECTOR`, `META`, `PALETTE`, `FRAMES`, and `MODULE`. `ChunkType` also represents every nonzero custom `u16`, allowing unknown payloads to be inspected and preserved.
 
 Primary display hints use a 16-bit `image::SampleLayout`, including planar YUV identifiers. `PrimaryHints::new(layout, width, height, stride)` stores logical dimensions and a byte stride; `SampleLayout::NONE` denotes a primary without a fixed pixel layout. The CHUNK header remains 44 bytes, with the sample-layout field at bytes 22–23.
 
@@ -63,12 +63,13 @@ This 1,661-byte layout contains a 44-byte CHUNK header, five 16-byte descriptors
 | --- | --- | --- | --- |
 | `IMAGE` | RAW and coded packed, indexed, alpha, and planar YUV surfaces | `ImageRef` | `ImageAsset` / `RawImageAsset` / `EncodedImageAsset` |
 | `FONT` | Glyph identity, shaping data, placement, and RAW or coded raster representations | `FontView` | `FontAsset` / `Font` |
-| `VECTOR` | Ordered scene operations | Bounded decode | `Scene` |
+| `VECTOR` | Ordered scene operations | `VectorView` / bounded decode (`decoded_bytes()`) | `Scene` |
 | `META` | Ordered text, bytes, and extension values | `MetaView` | `Meta` |
 | `PALETTE` | Ordered RGBA colors | `PaletteView` | `Palette` |
 | `FRAMES` | Timed coded surfaces with sparse and previous-frame groups | `FramesView` | `FramesAsset` / `FramesEncoder` / `EncodedFrames` |
+| `MODULE` | Verified `MRVM` dynamic UI module bytecode | `ModuleRef` | `Vec<u8>` (`push_module`) |
 
-IMAGE, FONT, META, PALETTE, and FRAMES expose borrowed views. `ChunkRef::decode_vector` and `DocumentChunkRef::{decode_font, decode_vector}` make owned allocation visible at the call site.
+IMAGE, FONT, META, PALETTE, FRAMES, and MODULE expose borrowed views. `ChunkRef::decode_vector` and `DocumentChunkRef::{decode_font, decode_vector}` make owned allocation visible at the call site.
 
 `FontView::open` admits one complete font face: Unicode-to-`GlyphId` lookup, one advance source, one or more raster representations, representation-major raster offsets, and referenced RAW or encoded scalar surfaces. `preflight` accumulates limits across every unique surface and validates DATA once. `FontAsset` writes borrowed authoring input, while owned `Font` retains the same representation and coding structure for transactional document edits. [FONT payload structure](docs/font-payload.md) defines the canonical sections and omission rules.
 
@@ -315,7 +316,7 @@ assert_eq!(cmap.lookup('B'), None);
 
 - query with `chunks`, `get`, and `chunks_of_type`;
 - append or position opaque chunks with `push_extension`, `insert_extension_before`, and `insert_extension_after`;
-- append standard payloads with `push_image`, `push_font`, `push_vector`, `push_meta`, `push_palette`, and `push_frames`;
+- append standard payloads with `push_image`, `push_font`, `push_vector`, `push_meta`, `push_palette`, `push_frames`, and `push_module`;
 - remove or reorder with `remove`, `move_before`, and `move_after`;
 - manage the primary chunk with `set_primary`, `set_primary_with_hints`, and `clear_primary`;
 - convert layouts with `promote_to_chunk` and `demote_to_flat`.
@@ -393,6 +394,7 @@ Typed edit guards implement `DerefMut` to their owned value. Only `commit()` cha
 | `META` | `meta` | `push_meta` | `replace_meta`, `edit_meta` |
 | `PALETTE` | `palette` | `push_palette` | `replace_palette`, `edit_palette` |
 | `FRAMES` | `frames` | `push_frames` | `replace_frames` |
+| `MODULE` | `module` | `push_module` | *(replace via remove + push)* |
 
 Typed `push_*` methods use `ChunkFlags::NONE`. Their `push_*_with_flags(value, flags)` counterparts retain explicit descriptor control.
 
@@ -422,7 +424,7 @@ let frames = document.get(id).unwrap().frames().unwrap();
 
 `FrameSequence` owns the shared clock, default duration, composition defaults, loop count, and maximum recovery distance. `FramesEncoder::push` uses the shared duration, while `push_with_duration` stores only non-default per-frame timing through the compact timing section. The encoder chooses the stored representation for each pushed surface and returns one immutable `EncodedFrames` value for insertion or replacement.
 
-`FramesView::group_workspace_len` reports planning scratch before scratch is supplied. `playback_plan` then validates every frame and reports exact aligned canvas, reusable unit-workspace and optional disposal-backup requirements. `FramesPlaybackPlan::bind(PlaybackStorage { .. })` names each caller-owned buffer, validates every capacity and runtime address, and creates a `FrameSession`. `present(frame)` reuses forward state or restarts from the closest bounded recovery frame; no storage or integrity failure is deferred past binding. `FramesView::timeline` maps absolute ticks to `FramePosition` using variable durations and finite or unbounded play counts without allocating a cumulative table. Sparse replacement groups and previous-frame residual groups share the same unit geometry, integrity and alignment contracts.
+`FramesView::group_workspace_len` reports planning scratch before scratch is supplied. `playback_plan` then validates every frame and reports exact aligned canvas, reusable unit-workspace and optional disposal-backup requirements. Use `FramesPlaybackPlan::retain<B: AsRef<[u8]>>` to bind a plan to an owned or mapped buffer (`OwnedFramesPlaybackPlan<B>`), or `FramesPlaybackPlan::bind(PlaybackStorage { .. })` to name each caller-owned buffer, validate every capacity and runtime address, and create a `FrameSession`. `present(frame)` reuses forward state or restarts from the closest bounded recovery frame; no storage or integrity failure is deferred past binding. `FramesView::timeline` maps absolute ticks to `FramePosition` using variable durations and finite or unbounded play counts without allocating a cumulative table. Sparse replacement groups and previous-frame residual groups share the same unit geometry, integrity and alignment contracts.
 
 ## Checked encoding
 

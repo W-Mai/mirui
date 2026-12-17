@@ -250,7 +250,7 @@ fn counter_label(label: Signal<i32>) {
 
 When `label` changes, only that attribute updates—the widget is not rebuilt. Reactive binding is supported on:
 - **Layout & geometry**: `width`, `height`, `left`, `top`, `direction`, `visible`, `scroll_offset`
-- **Visual & style**: `style`, `class`, `bg_color`, `text_color`, `border_color`, `border_width`, `render_key`, `Button.normal_color`
+- **Visual & style**: `style`, `class`, `bg_color`, `text_color`, `border_color`, `border_width`, `render_key`, `Button.normal_color`, `Icon.color`
 - **Text & paths**: `text`, `font_size`, `Text.paragraph`, `path`
 - **Controls**: `ProgressBar.value`, `Slider.value`, `Switch.on`, `Checkbox.checked`
 
