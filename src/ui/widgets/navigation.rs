@@ -1,3 +1,4 @@
+#![allow(rustdoc::invalid_html_tags)]
 #![doc = include_str!("../../../docs/navigation.md")]
 
 pub(crate) mod mount;

@@ -721,6 +721,8 @@ fn cmd_bump(level: &str) -> Result {
             format!("{root}/README.zh-CN.md"),
             format!("{root}/docs/quickstart.md"),
             format!("{root}/docs/zh/quickstart.md"),
+            format!("{root}/docs/logging-features.md"),
+            format!("{root}/docs/zh/logging-features.md"),
             format!("{root}/src/lib.rs"),
         ];
         for doc in &doc_paths {

@@ -5,7 +5,7 @@ edition = "2024"
 license = "MIT"
 repository = "https://github.com/W-Mai/mirui"
 readme = "README.md"
-description = "Layered MIRX sprites and a reactive Mirui view"
+description = "Layered MIRX sprites and a reactive mirui view"
 
 [features]
 default = ["widget"]

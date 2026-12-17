@@ -63,11 +63,12 @@
 //!
 //! # Module map
 //!
-//! - [`app`]: the [`App`][app::App] entry point, the [`Plugin`][app::plugin::Plugin]
-//!   trait, and bundled plugins.
-//! - [`core`]: cross-cutting infrastructure — cache, resource, registered
-//!   [`model`][core::model] instances, the [`reactive`][core::reactive] runtime (Signal / Computed / Effect),
-//!   perf tracing, timer.
+//! - [`app`]: the [`App`][app::App] entry point, [`AppBuilder`][app::AppBuilder] / [`AppConfig`][app::AppConfig],
+//!   the [`Plugin`][app::plugin::Plugin] trait, and bundled plugins.
+//! - [`api`]: native API registration, described compose helpers, and [`ModuleAsset`][api::ModuleAsset] adapters.
+//! - [`core`]: cross-cutting infrastructure — cache, resource, storage, persistence, i18n, logging,
+//!   registered [`model`][core::model] instances, the [`reactive`][core::reactive] runtime (Signal / Computed / Effect),
+//!   perf tracing, time, and timers.
 //! - [`ecs`]: World, Entity, Component, Resource, Query, System, SystemScheduler.
 //! - [`mod@ui`]: widget tree primitives (Style, View, Theme, Dirty),
 //!   [`ui::layout`] (flexbox + absolute positioning), and [`ui::widgets`]
@@ -82,6 +83,8 @@
 //! - [`anim`]: easing, springs, motion components.
 //! - `audio` (feature `audio`): fixed-capacity commands, static scores,
 //!   parameterized tones, sinks, and integer PCM mixing.
+//! - `preview` (feature `preview`): `#[preview]` metadata and optional static registry (`preview-registry`).
+//! - [`schema`]: re-export of `mirui_schema` (widget, style, property, event, and native API descriptors).
 //! - [`types`]: Color / Dimension / Fixed / Point / Rect / Transform / Viewport.
 
 #![cfg_attr(not(feature = "std"), no_std)]

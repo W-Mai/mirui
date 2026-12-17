@@ -267,7 +267,7 @@ pub trait NativeVm {
         Err(Trap::Unsupported)
     }
     /// Store `slots` in the runtime's scoped borrow arena and return a read-only
-    /// [`RefRegion::Borrow`] reference pointing to the first slot.
+    /// [`crate::val::RefRegion::Borrow`] reference pointing to the first slot.
     fn alloc_borrow(&mut self, slots: &[Val]) -> Result<Val, Trap> {
         let _ = slots;
         Err(Trap::Unsupported)

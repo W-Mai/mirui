@@ -1,3 +1,4 @@
+#![allow(rustdoc::invalid_html_tags)]
 #![doc = include_str!("../../../docs/text-editing.md")]
 
 use crate::core::model::{BindType, ModelHandle};

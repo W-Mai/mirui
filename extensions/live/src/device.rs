@@ -1,7 +1,7 @@
 //! Device-side `#![no_std]` + `alloc` runtime host for `mirui` & `mirvm`.
 //!
-//! Composes four independent domain services ([`session`], [`transfer`], [`appearance`],
-//! [`mirror`]) plus user-supplied [`DeviceHandler`] extensions over any [`LiveLink`].
+//! Composes four independent domain services (`session`, `transfer`, `appearance`,
+//! `mirror`) plus user-supplied [`DeviceHandler`] extensions over any [`LiveLink`].
 
 mod appearance;
 mod capabilities;

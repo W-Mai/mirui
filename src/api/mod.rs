@@ -526,7 +526,7 @@ pub mod __private {
 
     impl crate::ecs::Component for ComposeAnchors {}
 
-    /// Spawn an unparented [`ComposeAnchor`] associated with `parent` without
+    /// Spawn an unparented `ComposeAnchor` associated with `parent` without
     /// adding a fake child to `parent`'s `Children` list.
     pub fn spawn_compose_anchor(world: &mut World, parent: Entity) -> Entity {
         let anchor = world.spawn_empty();
@@ -564,7 +564,7 @@ pub mod __private {
 
     /// The root entity a mounted compose reports: its returned entity, the
     /// first child spawned under `parent` for a compose returning `()`, or an
-    /// owned unparented [`ComposeAnchor`] when it spawned no child.
+    /// owned unparented `ComposeAnchor` when it spawned no child.
     pub trait ComposeOutput {
         fn entity(self, world: &mut World, parent: Entity, first_spawned: Option<Entity>)
         -> Entity;
