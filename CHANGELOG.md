@@ -5,7 +5,7 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [0.62.0] - 2026-12-17
 
 ### Added
 
@@ -30,8 +30,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - Added `LivePreview` dedicated preview host with checkpoint/rebuild, `LiveHost::attach_with_profile`, `LiveHost::with_module_storage` streaming uploads into `StreamingStorage`, `LiveLimits::mcu_256k()` (64 KiB payload + 24 KiB heap reserve), session-scoped `TransferId` with cumulative ACKs and selective suffix replay, `QueryCaps` / `CapsManifest` / `DeviceManifest` + `preflight` feature, `RenderStatus` (`0x8b`) + `LivePollReport::step`, and best-effort byte-budgeted device log mirroring.
 - **Playground Studio & documentation (`docs/`)**:
   - Added multi-file **Pace** watch (`Watch` / `Compact` / landscape `Split`) and Web Audio **Chimes** presets, `Format ui!` Wasm formatter button/shortcut, animated hardware device frames, Device Logs console, live device preflight diagnostics mapped to source ranges, and host-supplied preset packs + `#toolbar-extra` slot on `MirvmPlayground.vue`.
+  - Restructured English and Chinese documentation symmetrically under `docs/en/` and `docs/zh/`, added versionless `mirui.rs` routes (`/playground/`, `/zh/`, `/en/`, `/docs/latest/`, `/llms.txt`) with a smart root `/404.html` fallback, and expanded the `Built with mirui` showcase to 10 projects with dual-row animated README marquee SVGs.
 
 ### Changed
+
+- **Breaking** — Reorganize the `mircc` CLI onto `clap` + `clap_complete`: compiling and bundling is now the default action (`mircc [--check] <input.rs|mirvm.toml|dir>`, replacing `compile`/`pack`/`check`), `native-profile` is renamed to `mircc link`, output flags unify to `-o`/`--out`, `--mrvm`, and `--bind`, and `mircc` enables `audio` by default.
 
 - **Breaking** — Unify nanosecond timing accessors and fields from `*_nanos` to `*_ns` across `FrameTimings` (`phase_ns`, `phase_wall_ns`, `input_ns`, `systems_ns`, `layout_ns`, `render_ns`, `flush_ns`, `seed_prev_ns`), `TimingSample` (`wall_ns`, `thread_cpu_ns`), `PhaseStatistics` (`avg_ns`, `min_ns`, `max_ns`, `p99_ns`, `jitter_ns`), and `OperationSummary` (`wall_ns`, `thread_cpu_ns`, `partial_thread_cpu_ns`, `phase_ns`), aligning with `BudgetViolation`, `FpsSummary`, and `SpanRecord`.
 - **Breaking** — Rename `TransformOrigin::CENTRE` to `TransformOrigin::CENTER` to align with American English spelling across `mirui` APIs (`AlignItems::Center`, `JustifyContent::Center`, `TextAlign::Center`).
@@ -43,6 +46,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Built-in layout containers (`Column`, `Row`, `Stack`, `Spacer`, `Scroll`, `View`) use typed `LayoutBuilder` without marker components; sparse ECS component indices pack into one word on 32-bit targets; `miril` and `mirui-macros` update `xrune` from `1.10` to `1.11`.
 - The static image plugin path, style class matching and lazy list layout now let release builds omit unused loading and layout code.
 - ESP32-C3 builds with `--cfg mirui_esp32c3` and debug assertions disabled place the shared ECS component and resource lookups in instruction RAM.
+
+### Fixed
+
+- `mirui-macros`: keep static `ui!(compose)` parameters non-reactive via explicit `ForwardProp` markers instead of `#[property]`, preserving declared-input validation while rejecting reactive `${ ... }` writes at compile time.
 
 ## [0.61.2] - 2026-12-12
 

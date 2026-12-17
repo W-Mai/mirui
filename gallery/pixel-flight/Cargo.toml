@@ -1,6 +1,6 @@
 [package]
 name = "mirui-pixel-flight"
-version = "0.61.2"
+version = "0.62.0"
 edition = "2024"
 publish = false
 
