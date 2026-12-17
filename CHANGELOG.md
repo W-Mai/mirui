@@ -32,6 +32,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **Breaking** — Unify nanosecond timing accessors and fields from `*_nanos` to `*_ns` across `FrameTimings` (`phase_ns`, `phase_wall_ns`, `input_ns`, `systems_ns`, `layout_ns`, `render_ns`, `flush_ns`, `seed_prev_ns`), `TimingSample` (`wall_ns`, `thread_cpu_ns`), `PhaseStatistics` (`avg_ns`, `min_ns`, `max_ns`, `p99_ns`, `jitter_ns`), and `OperationSummary` (`wall_ns`, `thread_cpu_ns`, `partial_thread_cpu_ns`, `phase_ns`), aligning with `BudgetViolation`, `FpsSummary`, and `SpanRecord`.
 - **Breaking** — Rename `TransformOrigin::CENTRE` to `TransformOrigin::CENTER` to align with American English spelling across `mirui` APIs (`AlignItems::Center`, `JustifyContent::Center`, `TextAlign::Center`).
 - **Breaking** — Remove `app.with_default_widgets()` from application setup. Apps start with Children and Style, and typed UI construction installs other built-in Views on first use. Keep `app.with_default_systems()` for the standard runtime systems. Explicitly register Views before raw ECS insertion or when passing generic route data directly to `UiScope::spawn`.
 - **Breaking** — Replace `App::with_factory`, `App::with_fonts`, `App::with_text_layout_limits`, `App::try_with_text_layout_limits`, `App::with_text_layout_capacity`, `App::with_path_capacity`, `App::with_offscreen_pool_budget`, and `App::with_event_capacity` with `App::builder(backend)` + `AppConfig` (and runtime `App::set_fonts` / `App::set_text_layout_limits`).

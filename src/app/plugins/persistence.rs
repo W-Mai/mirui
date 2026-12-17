@@ -14,7 +14,7 @@ where
         self.install(&mut app.world);
     }
 
-    fn post_render(&mut self, world: &mut World, _render_nanos: Option<u64>) {
+    fn post_render(&mut self, world: &mut World, _render_ns: Option<u64>) {
         flush_due(world);
     }
 

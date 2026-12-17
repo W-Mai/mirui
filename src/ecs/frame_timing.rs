@@ -73,11 +73,11 @@ impl FrameTimings {
     }
 
     #[native(no_panic = "FramePhase discriminant is in 0..6 matching values: [u64; 6]")]
-    pub fn phase_nanos(&self, phase: FramePhase) -> Option<u64> {
+    pub fn phase_ns(&self, phase: FramePhase) -> Option<u64> {
         (self.clock_valid && self.has_phase(phase)).then_some(self.values[phase as usize])
     }
 
-    pub fn phase_wall_nanos(&self) -> Option<u64> {
+    pub fn phase_wall_ns(&self) -> Option<u64> {
         if !self.clock_valid || self.phases.0 == 0 {
             return None;
         }
@@ -86,23 +86,23 @@ impl FrameTimings {
             .try_fold(0u64, |sum, &value| sum.checked_add(value))
     }
 
-    pub fn input_nanos(&self) -> Option<u64> {
-        self.phase_nanos(FramePhase::Input)
+    pub fn input_ns(&self) -> Option<u64> {
+        self.phase_ns(FramePhase::Input)
     }
-    pub fn systems_nanos(&self) -> Option<u64> {
-        self.phase_nanos(FramePhase::Systems)
+    pub fn systems_ns(&self) -> Option<u64> {
+        self.phase_ns(FramePhase::Systems)
     }
-    pub fn layout_nanos(&self) -> Option<u64> {
-        self.phase_nanos(FramePhase::Layout)
+    pub fn layout_ns(&self) -> Option<u64> {
+        self.phase_ns(FramePhase::Layout)
     }
-    pub fn render_nanos(&self) -> Option<u64> {
-        self.phase_nanos(FramePhase::Render)
+    pub fn render_ns(&self) -> Option<u64> {
+        self.phase_ns(FramePhase::Render)
     }
-    pub fn flush_nanos(&self) -> Option<u64> {
-        self.phase_nanos(FramePhase::Flush)
+    pub fn flush_ns(&self) -> Option<u64> {
+        self.phase_ns(FramePhase::Flush)
     }
-    pub fn seed_prev_nanos(&self) -> Option<u64> {
-        self.phase_nanos(FramePhase::SeedPrev)
+    pub fn seed_prev_ns(&self) -> Option<u64> {
+        self.phase_ns(FramePhase::SeedPrev)
     }
 
     pub(crate) fn invalidate_clock(&mut self) {
@@ -140,8 +140,8 @@ pub enum TimingOutcome {
 /// Closed operation wall time before reporting and pacing. Instrumentation within the operation remains included. Missing CPU timing is unavailable, not zero.
 pub struct TimingSample<'a> {
     pub operation: FrameOperation,
-    pub wall_nanos: Option<u64>,
-    pub thread_cpu_nanos: Option<u64>,
+    pub wall_ns: Option<u64>,
+    pub thread_cpu_ns: Option<u64>,
     /// Detailed tracing was enabled for this operation; its inline overhead remains in the measurements.
     pub instrumented: bool,
     pub outcome: TimingOutcome,
@@ -157,15 +157,15 @@ pub struct TimingSample<'a> {
 #[derive(Clone, Copy, Debug)]
 pub struct PhaseStatistics {
     pub count: usize,
-    pub avg_nanos: u64,
-    pub min_nanos: u64,
-    pub max_nanos: u64,
-    pub p99_nanos: u64,
+    pub avg_ns: u64,
+    pub min_ns: u64,
+    pub max_ns: u64,
+    pub p99_ns: u64,
 }
 
 impl PhaseStatistics {
-    pub fn jitter_nanos(&self) -> u64 {
-        self.max_nanos - self.min_nanos
+    pub fn jitter_ns(&self) -> u64 {
+        self.max_ns - self.min_ns
     }
 }
 
@@ -197,7 +197,7 @@ impl FrameStats {
     }
 
     pub(crate) fn push(&mut self, timings: &FrameTimings) {
-        let Some(value) = timings.phase_wall_nanos() else {
+        let Some(value) = timings.phase_wall_ns() else {
             return;
         };
         self.samples[self.head] = value;
@@ -244,10 +244,10 @@ impl FrameStats {
         let rank_from_top = count - (count * 99).div_ceil(100);
         Some(PhaseStatistics {
             count,
-            avg_nanos: (sum / count as u128) as u64,
-            min_nanos: min,
-            max_nanos: largest[0],
-            p99_nanos: largest[rank_from_top],
+            avg_ns: (sum / count as u128) as u64,
+            min_ns: min,
+            max_ns: largest[0],
+            p99_ns: largest[rank_from_top],
         })
     }
 }
@@ -265,14 +265,14 @@ mod tests {
     #[test]
     fn absent_zero_and_invalid_are_distinct() {
         let mut t = sample(FrameOperation::Draw, FramePhase::Render, 0);
-        assert_eq!(t.render_nanos(), Some(0));
-        assert_eq!(t.input_nanos(), None);
-        assert_eq!(t.phase_wall_nanos(), Some(0));
+        assert_eq!(t.render_ns(), Some(0));
+        assert_eq!(t.input_ns(), None);
+        assert_eq!(t.phase_wall_ns(), Some(0));
         t.record(FramePhase::Flush, Some(2), Some(1));
         assert!(t.has_phase(FramePhase::Flush));
         assert!(!t.clock_valid());
-        assert_eq!(t.render_nanos(), None);
-        assert_eq!(t.phase_wall_nanos(), None);
+        assert_eq!(t.render_ns(), None);
+        assert_eq!(t.phase_wall_ns(), None);
     }
 
     #[test]
@@ -295,7 +295,7 @@ mod tests {
             )
             .unwrap();
         assert_eq!(
-            (s.count, s.min_nanos, s.max_nanos, s.avg_nanos, s.p99_nanos),
+            (s.count, s.min_ns, s.max_ns, s.avg_ns, s.p99_ns),
             (256, 45, 300, 172, 298)
         );
         assert!(
@@ -326,9 +326,7 @@ mod tests {
             reference.sort_unstable();
             let rank = (reference.len() * 99).div_ceil(100) - 1;
             assert_eq!(
-                ring.summary(FrameOperation::Draw, phases)
-                    .unwrap()
-                    .p99_nanos,
+                ring.summary(FrameOperation::Draw, phases).unwrap().p99_ns,
                 reference[rank]
             );
         }

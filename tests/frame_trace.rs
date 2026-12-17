@@ -39,7 +39,7 @@ fn capture_start_inside_business_hook_waits_for_the_next_operation() {
         app.world
             .resource::<FrameTimings>()
             .unwrap()
-            .phase_wall_nanos()
+            .phase_wall_ns()
             .is_some()
     );
     drop(capture.borrow_mut().take());
@@ -48,7 +48,7 @@ fn capture_start_inside_business_hook_waits_for_the_next_operation() {
         app.world
             .resource::<FrameTimings>()
             .unwrap()
-            .phase_wall_nanos()
+            .phase_wall_ns()
             .is_none()
     );
     assert!(app.world.resource::<FrameStats>().unwrap().is_empty());
@@ -138,7 +138,7 @@ fn direct_capture_controls_operation_cpu_without_a_report_plugin() {
         app.world
             .resource::<mirui::ecs::FrameTimings>()
             .unwrap()
-            .phase_wall_nanos()
+            .phase_wall_ns()
             .is_none()
     );
     assert!(

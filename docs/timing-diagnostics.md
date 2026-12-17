@@ -9,7 +9,7 @@ app.add_plugin(StdInstantClockPlugin::default());
 app.add_plugin(FpsSummaryPlugin::new(120).with_sink(|report| {
     for operation in report.operations.iter().filter(|op| op.count != 0) {
         println!("{:?}: wall {:?} ns, rate {:?}/s", operation.operation,
-            operation.wall_nanos(), report.operation_rate_hz(operation.operation));
+            operation.wall_ns(), report.operation_rate_hz(operation.operation));
     }
 }));
 ```
@@ -42,17 +42,17 @@ The explicit request is independent of reporter and capture demand: releasing it
 
 | Phase / Metric | Accessor on `FrameTimings` / `FrameStats` | What It Measures |
 | --- | --- | --- |
-| **`input`** | `timings.input_nanos()` | Draining `Surface::poll_event()`, gesture recognition, and input/notification callbacks |
-| **`systems`** | `timings.systems_nanos()` | Scheduled `#[system]` and `#[timer]` execution, plus deferred `commands!()` commits |
-| **`layout`** | `timings.layout_nanos()` | Reactive signal flush, Flexbox/text measurement, and dirty-region collection (`dirty.layout`) |
-| **`render`** | `timings.render_nanos()` | Scene traversal, offscreen target production, and `Renderer::submit` |
-| **`flush`** | `timings.flush_nanos()` | `Surface::begin_flush()`, `flush(PhysicalRect)`, `end_flush()`, and `mirror_buffers` |
-| **`seed`** | `timings.seed_prev_nanos()` | Seeding previous visual coverage for next frame's partial-damage diffing |
+| **`input`** | `timings.input_ns()` | Draining `Surface::poll_event()`, gesture recognition, and input/notification callbacks |
+| **`systems`** | `timings.systems_ns()` | Scheduled `#[system]` and `#[timer]` execution, plus deferred `commands!()` commits |
+| **`layout`** | `timings.layout_ns()` | Reactive signal flush, Flexbox/text measurement, and dirty-region collection (`dirty.layout`) |
+| **`render`** | `timings.render_ns()` | Scene traversal, offscreen target production, and `Renderer::submit` |
+| **`flush`** | `timings.flush_ns()` | `Surface::begin_flush()`, `flush(PhysicalRect)`, `end_flush()`, and `mirror_buffers` |
+| **`seed`** | `timings.seed_prev_ns()` | Seeding previous visual coverage for next frame's partial-damage diffing |
 | **256-Sample Ring** | `stats.summary(op, phases)` | `avg`, `min`, `max`, nearest-rank `P99`, and `jitter` across the last 256 completed operations |
 
 Operation wall time includes business `post_render` hooks and platform maintenance. It excludes the subsequent timing reports and host pacing. Instrumentation inside an operation remains included. Wall time includes blocking and time when the thread is not scheduled; it must not be described as CPU time. A long poll can wait for an earlier submission while still belonging to the operation that called it. Without submission and scheduling evidence, the cause of that wait is unknown.
 
-`FrameTimings` records input, systems, layout, render, flush and previous-coverage seeding. Its accessors return `Option<u64>`: `None` means absent or invalid, while `Some(0)` is a measured zero. `phase_wall_nanos()` sums these measured phases, not all operation work. The difference from operation wall time is uncovered wall time, not automatically wasted computation. A failed attempt publishes its own attempted phases rather than repeating the preceding successful sample.
+`FrameTimings` records input, systems, layout, render, flush and previous-coverage seeding. Its accessors return `Option<u64>`: `None` means absent or invalid, while `Some(0)` is a measured zero. `phase_wall_ns()` sums these measured phases, not all operation work. The difference from operation wall time is uncovered wall time, not automatically wasted computation. A failed attempt publishes its own attempted phases rather than repeating the preceding successful sample.
 
 The layout phase includes dirty-region collection. Use `dirty.layout` and `layout.*` spans to establish whether layout construction, text measurement or solving actually ran. The render phase can contain bookkeeping on an idle operation with no accepted submission; its presence alone does not establish that pixels were drawn.
 
@@ -62,7 +62,7 @@ Operation cadence counts callbacks in a half-open timestamp interval. Equal time
 
 `accepted_submission_rate_hz()` counts actual App acceptances in that same interval. One operation may accept several submissions or none; a later failure does not erase an earlier acceptance. Events at the interval's end remain in the next interval, and events before the first covered endpoint are excluded. `TimingSample::accepted_submissions` exposes the operation's actual count, while `FpsSummary::accepted_submissions` is the covered window count. These counts do not imply native presentation or display completion.
 
-Custom sinks receive the just-closed operation through the existing reporting plugins. Low-level plugins can implement `on_timing` and call `app.request_timings(true)` in `build`; installing a timing reporter also enables delivery. The read-only `TimingSample` refers to a closed snapshot, and `FrameTimings` in the World has already been updated. Business `post_render` retains its original ordering and sees the previous closed operation. Its `render_nanos: Option<u64>` argument is `None` when timing is disabled or the clock is unavailable; the hook still runs. Mutating application state inside a timing reporter is outside the measured operation.
+Custom sinks receive the just-closed operation through the existing reporting plugins. Low-level plugins can implement `on_timing` and call `app.request_timings(true)` in `build`; installing a timing reporter also enables delivery. The read-only `TimingSample` refers to a closed snapshot, and `FrameTimings` in the World has already been updated. Business `post_render` retains its original ordering and sees the previous closed operation. Its `render_ns: Option<u64>` argument is `None` when timing is disabled or the clock is unavailable; the hook still runs. Mutating application state inside a timing reporter is outside the measured operation.
 
 ## Bounded traces
 
@@ -155,7 +155,7 @@ Web Canvas acknowledgement and embedded framebuffer flushes retain their existin
 
 Linux, Android, macOS and iOS use `CLOCK_THREAD_CPUTIME_ID`; Windows adds the current thread's kernel and user times from `GetThreadTimes`. Failed reads, clock rollback and unsupported platforms return no sample. Web and bare-metal targets do not substitute wall time or cycle counts. Available native thread IDs are exported separately from logical track IDs for matching external scheduling evidence. A native ID is meaningful only within the recorded process and capture lifetime.
 
-`TimingSample::instrumented` and each summary's `instrumented_operations` identify operations with detailed tracing enabled. Inline instrumentation remains in their wall and CPU measurements. `thread_cpu_nanos()` on a summary requires complete CPU sample coverage; `partial_thread_cpu_nanos()` and `cpu_samples()` expose partial coverage explicitly. Wall minus CPU is only a difference between measurements, not a measurement of GPU execution or a specific wait cause. Actual scheduling intervals require separate system evidence.
+`TimingSample::instrumented` and each summary's `instrumented_operations` identify operations with detailed tracing enabled. Inline instrumentation remains in their wall and CPU measurements. `thread_cpu_ns()` on a summary requires complete CPU sample coverage; `partial_thread_cpu_ns()` and `cpu_samples()` expose partial coverage explicitly. Wall minus CPU is only a difference between measurements, not a measurement of GPU execution or a specific wait cause. Actual scheduling intervals require separate system evidence.
 
 ## Observer cost
 

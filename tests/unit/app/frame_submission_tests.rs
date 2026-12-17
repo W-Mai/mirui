@@ -251,7 +251,7 @@ fn operation_wall_includes_business_hooks_but_excludes_reporting_and_pacing() {
             NOW.set(NOW.get() + 5_000);
         }
         fn on_timing(&mut self, _: &mut World, sample: &crate::ecs::TimingSample<'_>) {
-            assert_eq!(sample.wall_nanos, Some(5_000));
+            assert_eq!(sample.wall_ns, Some(5_000));
             NOW.set(NOW.get() + 100_000);
         }
     }

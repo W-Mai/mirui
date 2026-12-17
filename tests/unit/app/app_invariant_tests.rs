@@ -38,9 +38,9 @@ fn completed_operation_statistics_recover_after_removal_without_hot_allocation()
     assert_eq!(
         (
             summary.count,
-            summary.min_nanos,
-            summary.max_nanos,
-            summary.p99_nanos
+            summary.min_ns,
+            summary.max_ns,
+            summary.p99_ns
         ),
         (256, 45, 300, 298)
     );
@@ -52,7 +52,7 @@ fn completed_operation_statistics_recover_after_removal_without_hot_allocation()
         .unwrap()
         .summary(FrameOperation::Tick, phases)
         .unwrap();
-    assert_eq!((summary.count, summary.avg_nanos), (1, 400));
+    assert_eq!((summary.count, summary.avg_ns), (1, 400));
 }
 
 #[test]

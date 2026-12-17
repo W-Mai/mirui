@@ -76,7 +76,7 @@ where
 
     fn on_timing(&mut self, world: &mut World, sample: &crate::ecs::TimingSample<'_>) {
         if sample.outcome != crate::ecs::TimingOutcome::Completed
-            || sample.phases.phase_wall_nanos().is_none()
+            || sample.phases.phase_wall_ns().is_none()
         {
             return;
         }
@@ -91,8 +91,8 @@ where
         let Some(stats) = stats.summary(sample.operation, sample.phases.phases()) else {
             return;
         };
-        let avg = stats.avg_nanos;
-        let p99 = stats.p99_nanos;
+        let avg = stats.avg_ns;
+        let p99 = stats.p99_ns;
         let avg_over = self.budget_avg_ns != 0 && avg > self.budget_avg_ns;
         let p99_over = self.budget_p99_ns != 0 && p99 > self.budget_p99_ns;
         if avg_over || p99_over {
@@ -101,7 +101,7 @@ where
                 phases: sample.phases.phases(),
                 avg_ns: avg,
                 p99_ns: p99,
-                jitter_ns: stats.jitter_nanos(),
+                jitter_ns: stats.jitter_ns(),
                 budget_avg_ns: self.budget_avg_ns,
                 budget_p99_ns: self.budget_p99_ns,
             });
@@ -140,8 +140,8 @@ mod tests {
                 world,
                 &crate::ecs::TimingSample {
                     operation: crate::ecs::FrameOperation::Tick,
-                    wall_nanos: Some(1),
-                    thread_cpu_nanos: None,
+                    wall_ns: Some(1),
+                    thread_cpu_ns: None,
                     instrumented: false,
                     outcome: crate::ecs::TimingOutcome::Completed,
                     phases: &timings(1),

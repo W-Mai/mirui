@@ -9,7 +9,7 @@ app.add_plugin(StdInstantClockPlugin::default());
 app.add_plugin(FpsSummaryPlugin::new(120).with_sink(|report| {
     for operation in report.operations.iter().filter(|op| op.count != 0) {
         println!("{:?}: wall {:?} ns, rate {:?}/s", operation.operation,
-            operation.wall_nanos(), report.operation_rate_hz(operation.operation));
+            operation.wall_ns(), report.operation_rate_hz(operation.operation));
     }
 }));
 ```
@@ -42,17 +42,17 @@ app.request_timings(false);
 
 | 阶段 / 统计项 | `FrameTimings` / `FrameStats` 访问器 | 测量范围说明 |
 | --- | --- | --- |
-| **`input`** | `timings.input_nanos()` | 排空 `Surface::poll_event()`、手势识别以及输入/业务通知回调执行 |
-| **`systems`** | `timings.systems_nanos()` | 已注册的 `#[system]` 与 `#[timer]` 调度执行及延迟命令提交 |
-| **`layout`** | `timings.layout_nanos()` | 响应式信号刷出、Flexbox/文本测量以及脏矩形收集（`dirty.layout`） |
-| **`render`** | `timings.render_nanos()` | 场景遍历、离屏渲染目标生成与 `Renderer::submit` 绘制提交 |
-| **`flush`** | `timings.flush_nanos()` | `Surface::begin_flush()`、`flush(PhysicalRect)`、`end_flush()` 与双缓冲镜像同步 |
-| **`seed`** | `timings.seed_prev_nanos()` | 播种上一帧视觉覆盖范围，供下一帧局部脏区差分使用 |
+| **`input`** | `timings.input_ns()` | 排空 `Surface::poll_event()`、手势识别以及输入/业务通知回调执行 |
+| **`systems`** | `timings.systems_ns()` | 已注册的 `#[system]` 与 `#[timer]` 调度执行及延迟命令提交 |
+| **`layout`** | `timings.layout_ns()` | 响应式信号刷出、Flexbox/文本测量以及脏矩形收集（`dirty.layout`） |
+| **`render`** | `timings.render_ns()` | 场景遍历、离屏渲染目标生成与 `Renderer::submit` 绘制提交 |
+| **`flush`** | `timings.flush_ns()` | `Surface::begin_flush()`、`flush(PhysicalRect)`、`end_flush()` 与双缓冲镜像同步 |
+| **`seed`** | `timings.seed_prev_ns()` | 播种上一帧视觉覆盖范围，供下一帧局部脏区差分使用 |
 | **256 样本环形窗口** | `stats.summary(op, phases)` | 最近 256 次有效完结操作的均值（`avg`）、极值（`min/max`）、最近秩 `P99` 与抖动（`jitter`） |
 
 每次操作的墙钟耗时（wall time）包含业务 `post_render` 钩子与平台维护，但不含后续的报告回调与宿主帧率等待。请注意：**墙钟耗时包含驱动阻塞与线程未被操作系统调度的时间，不能直接等同于 CPU 耗时**。
 
-`FrameTimings` 分别记录六个核心阶段：`input`（输入处理）、`systems`（系统执行）、`layout`（布局与脏区收集）、`render`（渲染器绘制）、`flush`（表面刷新）与 `previous-coverage seeding`（上一帧覆盖范围播种）。各访问器返回 `Option<u64>`（`None` 表示该阶段未运行或无效，`Some(0)` 表示实测为 0 纳秒）。`phase_wall_nanos()` 对已测量的阶段求和。
+`FrameTimings` 分别记录六个核心阶段：`input`（输入处理）、`systems`（系统执行）、`layout`（布局与脏区收集）、`render`（渲染器绘制）、`flush`（表面刷新）与 `previous-coverage seeding`（上一帧覆盖范围播种）。各访问器返回 `Option<u64>`（`None` 表示该阶段未运行或无效，`Some(0)` 表示实测为 0 纳秒）。`phase_wall_ns()` 对已测量的阶段求和。
 
 `FrameStats::summary(operation, phases)` 从容量为 256 的环形窗口中筛选指定操作类型与阶段组合，返回样本数、均值、最小值、最大值、最近秩 P99 与抖动（jitter）。`operation_rate_hz` 统计半开时间区间内的操作回调频率，而 `accepted_submission_rate_hz()` 则统计实际产生并被 `App` 接受的绘制提交频率。
 
@@ -124,7 +124,7 @@ driver.wait_previous()?;
 
 Linux、Android、macOS 与 iOS 使用 `CLOCK_THREAD_CPUTIME_ID`，Windows 汇总 `GetThreadTimes` 返回的当前线程内核态与用户态时间；读取失败、时钟回拨或不支持的平台（如 Web 与裸机目标）不返回样本，不会用墙钟时间或周期计数替代。原生线程 ID 会独立于逻辑 track ID 导出，仅在当前进程与捕获生命周期内有效。
 
-`TimingSample::instrumented` 与汇总里的 `instrumented_operations` 标识启用了详细追踪的操作。汇总上的 `thread_cpu_nanos()` 要求该组操作具备完整 CPU 样本覆盖；存在部分缺失时，可通过 `partial_thread_cpu_nanos()` 与 `cpu_samples()` 显式读取。墙钟时间减去线程 CPU 时间只是两项测量值之差，本身不能直接等同于 GPU 执行或某一特定等待原因。
+`TimingSample::instrumented` 与汇总里的 `instrumented_operations` 标识启用了详细追踪的操作。汇总上的 `thread_cpu_ns()` 要求该组操作具备完整 CPU 样本覆盖；存在部分缺失时，可通过 `partial_thread_cpu_ns()` 与 `cpu_samples()` 显式读取。墙钟时间减去线程 CPU 时间只是两项测量值之差，本身不能直接等同于 GPU 执行或某一特定等待原因。
 
 ## 诊断观察者自身开销 (`Observer cost`) {#observer-cost}
 

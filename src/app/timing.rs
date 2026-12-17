@@ -141,16 +141,16 @@ impl<B: Surface, F: RendererFactory<B>> App<B, F> {
         }
         let cpu_start = measure_cpu.then(crate::core::perf::cpu::now_ns).flatten();
         let result = action(self);
-        let thread_cpu_nanos = cpu_start
+        let thread_cpu_ns = cpu_start
             .zip(measure_cpu.then(crate::core::perf::cpu::now_ns).flatten())
             .and_then(|(a, b)| b.checked_sub(a));
         let end = report.then(|| self.timing_clock_ns()).flatten();
-        let wall_nanos = self
+        let wall_ns = self
             .timing
             .start
             .zip(end)
             .and_then(|(a, b)| b.checked_sub(a));
-        if report && wall_nanos.is_none() {
+        if report && wall_ns.is_none() {
             self.timing.phases.invalidate_clock();
         }
         if self.quitting {
@@ -163,14 +163,14 @@ impl<B: Surface, F: RendererFactory<B>> App<B, F> {
         self.timing.active = false;
         self.timing.measuring = false;
         self.timing.reporting = false;
-        let trace_id = trace.and_then(|trace| trace.close_operation(outcome, thread_cpu_nanos));
+        let trace_id = trace.and_then(|trace| trace.close_operation(outcome, thread_cpu_ns));
         self.publish_timings(&phases, outcome);
         if report {
             let _context = crate::core::perf::report_context(trace_id);
             let sample = TimingSample {
                 operation: kind,
-                wall_nanos,
-                thread_cpu_nanos,
+                wall_ns,
+                thread_cpu_ns,
                 instrumented,
                 outcome,
                 phases: &phases,
@@ -203,7 +203,7 @@ impl<B: Surface, F: RendererFactory<B>> App<B, F> {
         } else {
             self.world.insert_resource(*phases);
         }
-        if outcome == TimingOutcome::Completed && phases.phase_wall_nanos().is_some() {
+        if outcome == TimingOutcome::Completed && phases.phase_wall_ns().is_some() {
             if let Some(stats) = self.world.resource_mut::<FrameStats>() {
                 stats.push(phases);
             } else {
@@ -300,7 +300,7 @@ mod tests {
                     app.world
                         .resource::<FrameTimings>()
                         .unwrap()
-                        .phase_wall_nanos()
+                        .phase_wall_ns()
                         .is_none()
                 );
                 assert!(app.world.resource::<FrameStats>().unwrap().is_empty());
@@ -335,7 +335,7 @@ mod tests {
             app.world
                 .resource::<FrameTimings>()
                 .unwrap()
-                .phase_wall_nanos()
+                .phase_wall_ns()
                 .is_some()
         );
         app.with_timing(FrameOperation::Draw, record_input);
@@ -343,7 +343,7 @@ mod tests {
             app.world
                 .resource::<FrameTimings>()
                 .unwrap()
-                .phase_wall_nanos()
+                .phase_wall_ns()
                 .is_none()
         );
         assert!(app.world.resource::<FrameStats>().unwrap().is_empty());
@@ -365,7 +365,7 @@ mod tests {
                 .world
                 .resource::<FrameTimings>()
                 .unwrap()
-                .phase_wall_nanos()
+                .phase_wall_ns()
                 .is_some()
         );
         assert!(second.world.resource::<FrameTimings>().is_none());

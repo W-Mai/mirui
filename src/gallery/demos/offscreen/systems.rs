@@ -42,7 +42,7 @@ pub fn fps_readout_system(
     readouts: query!(Entity, mut FpsReadout),
     commands: commands!(),
 ) {
-    let Some(render_ns) = timings.and_then(|timings| timings.render_nanos()) else {
+    let Some(render_ns) = timings.and_then(|timings| timings.render_ns()) else {
         return;
     };
     let offscreen = toggle.is_some_and(|toggle| toggle.offscreen);

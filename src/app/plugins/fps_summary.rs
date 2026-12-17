@@ -65,13 +65,13 @@ impl OperationSummary {
     pub fn outcome_count(&self, outcome: crate::ecs::TimingOutcome) -> u64 {
         self.outcomes[outcome as usize]
     }
-    pub fn wall_nanos(&self) -> Option<u64> {
+    pub fn wall_ns(&self) -> Option<u64> {
         self.wall.value()
     }
     pub fn wall_samples(&self) -> u64 {
         self.wall.count
     }
-    pub fn thread_cpu_nanos(&self) -> Option<u64> {
+    pub fn thread_cpu_ns(&self) -> Option<u64> {
         (self.cpu.count == self.count)
             .then(|| self.cpu.value())
             .flatten()
@@ -80,10 +80,10 @@ impl OperationSummary {
         self.cpu.count
     }
     /// Mean over valid CPU samples only; compare against their coverage count before combining it with another metric.
-    pub fn partial_thread_cpu_nanos(&self) -> Option<u64> {
+    pub fn partial_thread_cpu_ns(&self) -> Option<u64> {
         self.cpu.value()
     }
-    pub fn phase_nanos(&self, phase: FramePhase) -> Option<u64> {
+    pub fn phase_ns(&self, phase: FramePhase) -> Option<u64> {
         self.phases[phase as usize].value()
     }
     pub fn phase_samples(&self, phase: FramePhase) -> u64 {
@@ -158,10 +158,10 @@ impl<B: Surface, F: RendererFactory<B>> Plugin<B, F> for FpsSummaryPlugin {
         total.instrumented_operations += u64::from(sample.instrumented);
         total.outcomes[sample.outcome as usize] += 1;
         total.latest_phases = sample.phases.phases();
-        total.wall.add(sample.wall_nanos);
-        total.cpu.add(sample.thread_cpu_nanos);
+        total.wall.add(sample.wall_ns);
+        total.cpu.add(sample.thread_cpu_ns);
         for phase in PHASES {
-            total.phases[phase as usize].add(sample.phases.phase_nanos(phase));
+            total.phases[phase as usize].add(sample.phases.phase_ns(phase));
         }
         self.samples += 1;
         if self.samples < self.samples_per_summary {
@@ -191,9 +191,9 @@ impl<B: Surface, F: RendererFactory<B>> Plugin<B, F> for FpsSummaryPlugin {
 fn default_summary(report: FpsSummary<'_>) {
     crate::info!(target: "mirui::perf", "accepted submission rate={:?}/s; display rate unavailable", report.accepted_submission_rate_hz());
     for op in report.operations.iter().filter(|op| op.count != 0) {
-        crate::info!(target: "mirui::perf", "{:?} count={} rate={:?}/s wall={:?}ns (before reporting/pacing) cpu={:?}ns instrumented={}; display rate unavailable", op.operation, op.count, report.operation_rate_hz(op.operation), op.wall_nanos(), op.thread_cpu_nanos(), op.instrumented_operations);
+        crate::info!(target: "mirui::perf", "{:?} count={} rate={:?}/s wall={:?}ns (before reporting/pacing) cpu={:?}ns instrumented={}; display rate unavailable", op.operation, op.count, report.operation_rate_hz(op.operation), op.wall_ns(), op.thread_cpu_ns(), op.instrumented_operations);
         for phase in PHASES {
-            if let Some(value) = op.phase_nanos(phase) {
+            if let Some(value) = op.phase_ns(phase) {
                 crate::info!(target: "mirui::perf", "  {:?} wall={}ns samples={}", phase, value, op.phase_samples(phase));
             }
         }
@@ -201,7 +201,7 @@ fn default_summary(report: FpsSummary<'_>) {
             .stats
             .and_then(|stats| stats.summary(op.operation, op.latest_phases))
         {
-            crate::info!(target: "mirui::perf", "  phase budget {:?} samples={} avg={}ns p99={}ns jitter={}ns", op.latest_phases, stats.count, stats.avg_nanos, stats.p99_nanos, stats.jitter_nanos());
+            crate::info!(target: "mirui::perf", "  phase budget {:?} samples={} avg={}ns p99={}ns jitter={}ns", op.latest_phases, stats.count, stats.avg_ns, stats.p99_ns, stats.jitter_ns());
         }
     }
 }
@@ -297,8 +297,8 @@ mod tests {
         let observe = |window: &mut SummaryWindow, end, count, boundary| {
             window.observe_sample(&TimingSample {
                 operation: FrameOperation::Draw,
-                wall_nanos: Some(1),
-                thread_cpu_nanos: None,
+                wall_ns: Some(1),
+                thread_cpu_ns: None,
                 instrumented: false,
                 // A later failure does not erase earlier successful acceptances.
                 outcome: TimingOutcome::Failed,
