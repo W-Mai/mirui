@@ -3,7 +3,7 @@ import test from 'node:test';
 
 import { CobsStreamDecoder, crc16, crc32, decodeCobsCrc16, encodeCobsCrc16 } from './cobs.js';
 import { LiveWireClient } from './client.js';
-import { MSG, PROTOCOL_VERSION, STATUS, WireReader, encodeFrame } from './wire.js';
+import { MSG, PROTOCOL_VERSION, STATUS, WireReader, WireWriter, encodeFrame } from './wire.js';
 
 test('CRC16 and CRC32 match Rust reference vectors', () => {
   const vec = new TextEncoder().encode('123456789');
@@ -543,4 +543,23 @@ test('a preview needs the current session, index and a successful ACK', async ()
   ]);
   assert.match(events[0].msg, /301/);
   await client.close();
+});
+
+test('WireWriter.wireVal matches lowercase and mixed-case kinds and preserves String whitespace', () => {
+  const roundtrip = (kind, raw) => {
+    const w = new WireWriter(256);
+    w.wireVal(kind, raw);
+    return new WireReader(w.finish()).wireVal();
+  };
+  assert.deepEqual(roundtrip('bool', 'true'), { kind: 'Bool', value: true });
+  assert.deepEqual(roundtrip('Bool', 'false'), { kind: 'Bool', value: false });
+  assert.deepEqual(roundtrip('i8', '-12'), { kind: 'I32', value: -12 });
+  assert.deepEqual(roundtrip('i32', '4800'), { kind: 'I32', value: 4800 });
+  assert.deepEqual(roundtrip('u16', '50000'), { kind: 'I32', value: 50000 });
+  assert.deepEqual(roundtrip('u32', '3000000000'), { kind: 'Str', value: '3000000000' });
+  assert.deepEqual(roundtrip('Fixed', '1.5'), { kind: 'Fixed', value: 1.5 });
+  assert.deepEqual(roundtrip('f32', '3.25'), { kind: 'Str', value: '3.25' });
+  assert.deepEqual(roundtrip('String', '  Ada  '), { kind: 'Str', value: '  Ada  ' });
+  assert.deepEqual(roundtrip('Color', '#ff4080cc'), { kind: 'Str', value: '#ff4080cc' });
+  assert.deepEqual(roundtrip('enum', '#2'), { kind: 'Str', value: '#2' });
 });

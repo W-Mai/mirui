@@ -3647,6 +3647,17 @@ impl VmRuntime {
         crate::inspect::inspect_models(self, module_id)
     }
 
+    /// Decode a single boxed `Val` belonging to `module_id` into `(type_name, InspectedValue, editable)`.
+    pub fn decode_val(
+        &self,
+        module_id: ModuleId,
+        val: Val,
+    ) -> Option<(String, crate::inspect::InspectedValue, bool)> {
+        let loaded = self.get_module(module_id)?;
+        let view = loaded.module.view()?;
+        Some(crate::inspect::decode_raw_val(self, module_id, &view, val))
+    }
+
     /// Apply a type-checked, path-addressed edit or collection mutation to a
     /// live model owned by `module_id` and notify reactive / persistence observers.
     pub fn edit_model(

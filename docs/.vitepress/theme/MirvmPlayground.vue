@@ -36,6 +36,7 @@ import MirvmDeviceLog from './MirvmDeviceLog.vue';
 import MirvmLiveLinkControl from './MirvmLiveLinkControl.vue';
 import { deviceDiagnostics } from './live/diagnostics.js';
 import MirvmMirxInspector from './MirvmMirxInspector.vue';
+import MirvmModelTree from './MirvmModelTree.vue';
 import MirvmProjectModal from './MirvmProjectModal.vue';
 import { miruiLiveLink } from './mirvm-live-link.js';
 import {
@@ -43,8 +44,6 @@ import {
   createMirvmEditor,
   decodeShareHash,
   encodeShareHash,
-  extractLocalEnums,
-  extractModelFieldTypes,
   findSourceLineForWidget,
   findSourceLocationForWidget,
   scanSourceColorTokens,
@@ -640,10 +639,9 @@ const matrixMode = ref(false);
 const paused = ref(false);
 const timeScale = ref(1.0);
 const modelSlots = ref([]);
+const modelTree = ref({ color_tokens: [], nodes: [] });
 const prevFieldVals = ref(new Map());
 const flashedFields = ref(new Set());
-const editingFieldKey = ref(null);
-const fieldDrafts = ref(new Map());
 const colorPicker = ref(null);
 const livePalette = ref({ theme_id: 'dark', is_dark: true, available_themes: ['dark', 'light'], tokens: [] });
 const customTokenDraft = ref('');
@@ -910,9 +908,21 @@ const studioLaunchUrl = computed(() => {
   return `${base}?preset=${encodeURIComponent(activePreset.value)}`;
 });
 const hasMultiPreviews = computed(() => (report.value.previews?.length || 0) >= 2);
-const activeModelCount = computed(() => modelSlots.value.reduce((acc, s) => acc + (s.fields?.length || 0), 0));
-const localEnums = computed(() => extractLocalEnums(allRsSource.value));
-const modelFieldTypes = computed(() => extractModelFieldTypes(allRsSource.value));
+function countTreeEntries(nodes) {
+  let count = 0;
+  for (const n of nodes || []) {
+    count += (n.fields?.length || 0);
+    for (const c of n.children || []) {
+      count += 1;
+      if (c.kind === 'model' && c.node) count += countTreeEntries([c.node]);
+    }
+  }
+  return count;
+}
+const activeModelCount = computed(() => {
+  if (modelTree.value.nodes?.length) return countTreeEntries(modelTree.value.nodes);
+  return modelSlots.value.reduce((acc, s) => acc + (s.fields?.length || 0), 0);
+});
 
 const groupedPresets = computed(() => {
   const q = presetQuery.value.trim().toLowerCase();
@@ -1865,6 +1875,9 @@ function pollRuntimeTelemetry() {
   if (xrayEnabled.value || inspect3d.value || (drawerOpen.value && drawerTab.value === 'entity')) {
     xrayNodes.value = parseJsonSafe(playground.layout_tree_json(), []);
   }
+  if (typeof playground.model_tree_json === 'function') {
+    modelTree.value = parseJsonSafe(playground.model_tree_json(), { color_tokens: [], nodes: [] });
+  }
   const nextSlots = parseJsonSafe(playground.model_state_json(), []);
   const nextMap = new Map();
   const newlyFlashed = new Set();
@@ -1874,9 +1887,6 @@ function pollRuntimeTelemetry() {
       nextMap.set(key, field.value);
       if (prevFieldVals.value.has(key) && prevFieldVals.value.get(key) !== field.value) {
         newlyFlashed.add(key);
-        if (editingFieldKey.value !== key) {
-          fieldDrafts.value.delete(key);
-        }
       }
       if (activePreset.value === 'telemetry' && field.name === 'rpm' && Number(field.value) >= 6000) {
         challengeDone.value.add('telemetry');
@@ -2355,10 +2365,14 @@ function onCanvasLivePointerUp(ev) {
     for (const slot of modelSlots.value) {
       for (const field of slot.fields || []) {
         const key = `${slot.slot}:${field.index}`;
-        if (
-          prev.get(key) !== field.value
-          && (field.kind === 'I32' || field.kind === 'Bool' || field.kind === 'Fixed')
-        ) {
+        const k = String(field.kind || '').toLowerCase();
+        const mirrorable = (
+          k === 'bool'
+          || k === 'i8' || k === 'i16' || k === 'i32' || k === 'isize'
+          || k === 'u8' || k === 'u16' || k === 'u32' || k === 'usize'
+          || k === 'fixed' || k === 'f32' || k === 'string' || k === 'color' || k === 'enum'
+        );
+        if (prev.get(key) !== field.value && mirrorable) {
           link.setModelField(slot.slot, field.index, field.value, field.kind);
         }
       }
@@ -2411,129 +2425,25 @@ function stepSingleFrame() {
   pollRuntimeTelemetry();
 }
 
-/* Type-aware Live Model State Controls (polling-safe!) */
-function fieldKey(slot, field) {
-  return `${slot.slot}:${field.index}`;
-}
-
-function isNumericKind(kind) {
-  return kind === 'i32' || kind === 'u32' || kind === 'Fixed' || kind === 'f32';
-}
-
-function getEnumVariants(slotName, fieldName) {
-  const typeName = modelFieldTypes.value.get(`${slotName}.${fieldName}`);
-  if (!typeName) return null;
-  return localEnums.value.get(typeName) || null;
-}
-
-function parseEnumDisc(val) {
-  return Number(String(val).replace(/^#/, '')) || 0;
-}
-
-function fieldDisplayValue(slot, field) {
-  const key = fieldKey(slot, field);
-  if (fieldDrafts.value.has(key)) return fieldDrafts.value.get(key);
-  return field.value;
-}
-
-function commitModelValue(slot, field, raw) {
-  if (!playground) return false;
-  const ok = playground.set_model_field(slot.slot, field.index, String(raw));
+/* Type-aware Live Model Tree Edit Dispatcher */
+function onModelTreeEdit(ev) {
+  if (!playground || !ev) return;
+  const ok = typeof playground.edit_model === 'function'
+    ? playground.edit_model(ev.slot, ev.generation ?? -1, ev.path, ev.opKind, String(ev.rawValue ?? ''))
+    : false;
   if (ok) {
-    if (isStudio.value) liveLink.value.setModelField(slot.slot, field.index, String(raw), field.kind || '');
+    if (isStudio.value && ev.topLevelWire) {
+      liveLink.value.setModelField(
+        ev.slot,
+        ev.topLevelWire.slotOffset,
+        String(ev.topLevelWire.raw),
+        ev.topLevelWire.kind,
+      );
+    }
     pollRuntimeTelemetry();
     if (matrixMode.value) renderMatrixTiles();
     if (rafId === undefined) draw();
   }
-  return ok;
-}
-
-function onFieldFocus(slot, field) {
-  const key = fieldKey(slot, field);
-  editingFieldKey.value = key;
-  fieldDrafts.value.set(key, field.value);
-}
-
-function onFieldInput(slot, field, event) {
-  const key = fieldKey(slot, field);
-  fieldDrafts.value.set(key, event.target.value);
-}
-
-function onFieldCommit(slot, field, event) {
-  const key = fieldKey(slot, field);
-  const raw = event?.target?.value ?? fieldDrafts.value.get(key) ?? field.value;
-  editingFieldKey.value = null;
-  fieldDrafts.value.delete(key);
-  commitModelValue(slot, field, raw);
-}
-
-function onFieldKeydown(slot, field, event) {
-  if (event.key === 'Enter') {
-    event.preventDefault();
-    onFieldCommit(slot, field, event);
-    event.target.blur();
-  } else if (event.key === 'Escape') {
-    const key = fieldKey(slot, field);
-    editingFieldKey.value = null;
-    fieldDrafts.value.delete(key);
-    event.target.blur();
-  }
-}
-
-function fieldStepFor(field, shiftKey = false) {
-  const mult = shiftKey ? 10 : 1;
-  if (field.kind === 'Fixed' || field.kind === 'f32') return 0.25 * mult;
-  if (field.name === 'rpm') return 200 * mult;
-  return 1 * mult;
-}
-
-function nudgeNumericField(slot, field, dir, event) {
-  const step = fieldStepFor(field, event?.shiftKey);
-  const curr = Number(field.value);
-  if (!Number.isFinite(curr)) return;
-  let next = curr + dir * step;
-  if (field.kind === 'u32') next = Math.max(0, Math.round(next));
-  else if (field.kind === 'i32') next = Math.round(next);
-  else next = Number(next.toFixed(3));
-  const key = fieldKey(slot, field);
-  fieldDrafts.value.delete(key);
-  commitModelValue(slot, field, String(next));
-}
-
-function toggleBoolField(slot, field) {
-  const next = field.value === 'true' ? 'false' : 'true';
-  commitModelValue(slot, field, next);
-}
-
-function selectEnumField(slot, field, disc) {
-  const clamped = Math.max(0, Number(disc) || 0);
-  commitModelValue(slot, field, `#${clamped}`);
-}
-
-function startFieldScrub(slot, field, event) {
-  if (!field.editable || !isNumericKind(field.kind)) return;
-  event.preventDefault();
-  const startX = event.clientX;
-  const initial = Number(field.value);
-  if (!Number.isFinite(initial)) return;
-  document.body.style.cursor = 'ew-resize';
-  const onMove = me => {
-    const dx = me.clientX - startX;
-    const step = fieldStepFor(field, me.shiftKey);
-    const delta = Math.round(dx / 5) * step;
-    let next = initial + delta;
-    if (field.kind === 'u32') next = Math.max(0, Math.round(next));
-    else if (field.kind === 'i32') next = Math.round(next);
-    else next = Number(next.toFixed(2));
-    commitModelValue(slot, field, String(next));
-  };
-  const onUp = () => {
-    document.body.style.cursor = '';
-    window.removeEventListener('mousemove', onMove);
-    window.removeEventListener('mouseup', onUp);
-  };
-  window.addEventListener('mousemove', onMove);
-  window.addEventListener('mouseup', onUp);
 }
 
 /* Resizable Runtime Inspector (vertical in bottom drawer, horizontal when docked right in Studio!) */
@@ -4349,114 +4259,20 @@ onBeforeUnmount(() => {
               :style="isDockedRight ? undefined : { height: drawerOpen ? drawerHeight + 'px' : '0px' }"
             >
               <div v-if="drawerOpen" class="mv-drawer-inner" :class="{ flush: drawerTab === 'entity' }">
-                <!-- Live Editable Model State with Type-Aware UX Controls -->
+                <!-- Live Editable Recursive Model Tree (powered by mirvm::inspect) -->
                 <div v-if="drawerTab === 'state'" class="mv-state-grid">
-                  <div v-if="!modelSlots.length" class="mv-empty">
+                  <div v-if="!modelTree.nodes?.length" class="mv-empty">
                     {{ zh ? '当前模块无活跃的 #[model] 实例。' : 'No active #[model] slots in this module.' }}
                   </div>
-                  <div v-for="slot in modelSlots" :key="slot.slot" class="mv-model-card">
-                    <div class="mv-model-title">
-                      <strong>{{ slot.name }}</strong>
-                      <span class="mv-chip">slot #{{ slot.slot }}</span>
-                    </div>
-                    <div class="mv-field-list">
-                      <div
-                        v-for="field in slot.fields"
-                        :key="field.index"
-                        class="mv-field-row"
-                        :class="{ flashed: flashedFields.has(fieldKey(slot, field)) }"
-                      >
-                        <code
-                          class="mv-field-name"
-                          :class="{ scrubbable: field.editable && isNumericKind(field.kind) }"
-                          :title="field.editable && isNumericKind(field.kind) ? (zh ? '左右拖动字段名可直接微调数值 (按住 Shift ×10)' : 'Drag horizontally to scrub value (Shift ×10)') : undefined"
-                          @mousedown="startFieldScrub(slot, field, $event)"
-                        >{{ field.name }}</code>
-                        <span class="mv-field-type">{{ field.kind }}</span>
-
-                        <!-- 1. Boolean -> Interactive Switch -->
-                        <button
-                          v-if="field.editable && field.kind === 'bool'"
-                          type="button"
-                          role="switch"
-                          class="mv-switch"
-                          :class="{ on: field.value === 'true' }"
-                          :aria-checked="field.value === 'true'"
-                          @click="toggleBoolField(slot, field)"
-                        >
-                          <span class="mv-switch-thumb"></span>
-                        </button>
-
-                        <!-- 2. Enum -> Named Variant Pills (parsed from source) or Discriminant Stepper -->
-                        <div
-                          v-else-if="field.editable && field.kind === 'enum'"
-                          class="mv-enum-ctrl"
-                        >
-                          <template v-if="getEnumVariants(slot.name, field.name)?.length">
-                            <button
-                              v-for="(vName, vIdx) in getEnumVariants(slot.name, field.name)"
-                              :key="vName"
-                              type="button"
-                              class="mv-enum-pill"
-                              :class="{ active: parseEnumDisc(field.value) === vIdx }"
-                              @click="selectEnumField(slot, field, vIdx)"
-                            >
-                              {{ vName }}
-                            </button>
-                          </template>
-                          <template v-else>
-                            <button type="button" class="mv-step-btn" @click="selectEnumField(slot, field, parseEnumDisc(field.value) - 1)">−</button>
-                            <code class="mv-enum-num">{{ field.value }}</code>
-                            <button type="button" class="mv-step-btn" @click="selectEnumField(slot, field, parseEnumDisc(field.value) + 1)">+</button>
-                          </template>
-                        </div>
-
-                        <!-- 3. Numeric (i32/u32/Fixed/f32) -> Stepper (− / input / +) -->
-                        <div
-                          v-else-if="field.editable && isNumericKind(field.kind)"
-                          class="mv-num-ctrl"
-                        >
-                          <button
-                            type="button"
-                            class="mv-step-btn"
-                            :title="zh ? '减少（按住 Shift ×10）' : 'Decrement (Shift ×10)'"
-                            @click="nudgeNumericField(slot, field, -1, $event)"
-                          >−</button>
-                          <input
-                            class="mv-field-input"
-                            :value="fieldDisplayValue(slot, field)"
-                            @focus="onFieldFocus(slot, field)"
-                            @input="e => onFieldInput(slot, field, e)"
-                            @blur="e => onFieldCommit(slot, field, e)"
-                            @keydown="e => onFieldKeydown(slot, field, e)"
-                          />
-                          <button
-                            type="button"
-                            class="mv-step-btn"
-                            :title="zh ? '增加（按住 Shift ×10）' : 'Increment (Shift ×10)'"
-                            @click="nudgeNumericField(slot, field, 1, $event)"
-                          >+</button>
-                        </div>
-
-                        <!-- 4. Other Editable Scalar -->
-                        <input
-                          v-else-if="field.editable"
-                          class="mv-field-input"
-                          :value="fieldDisplayValue(slot, field)"
-                          @focus="onFieldFocus(slot, field)"
-                          @input="e => onFieldInput(slot, field, e)"
-                          @blur="e => onFieldCommit(slot, field, e)"
-                          @keydown="e => onFieldKeydown(slot, field, e)"
-                        />
-
-                        <!-- 5. Read-only (Color swatch or handle) -->
-                        <span v-else class="mv-field-val">
-                          <i v-if="field.kind === 'Color'" class="mv-ro-swatch" :style="{ backgroundColor: field.value }"></i>
-                          <code>{{ field.value }}</code>
-                        </span>
-                      </div>
-                    </div>
-                  </div>
+                  <MirvmModelTree
+                    v-for="node in modelTree.nodes"
+                    :key="`${node.slot}:${node.generation}`"
+                    :node="node"
+                    :color-tokens="modelTree.color_tokens || []"
+                    :flashed-fields="flashedFields"
+                    :zh="zh"
+                    @edit="onModelTreeEdit"
+                  />
                 </div>
 
                 <!-- Live Scanned Theme & ColorToken Injector -->

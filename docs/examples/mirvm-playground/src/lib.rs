@@ -17,7 +17,7 @@ use mirui_sprite_stack::{SpriteStackApi, SpriteStackPlugin};
 use mirvm::format::{ExportKind, INIT_MODEL_SLOT, ModuleView, VerifyLimits, verify_module};
 use mirvm::{
     BundleFont, CapabilityMask, MirvmAppExt, ModelSlotId, Module, ModuleId, ModulePackage,
-    ModuleResourcesPlugin, Val, VmRuntime, mount,
+    ModuleResourcesPlugin, VmRuntime, mount,
 };
 
 use mirui::app::plugins::AudioPlugin;
@@ -25,6 +25,7 @@ use mirui::audio::{AudioBank, SilentAudioSink};
 
 static TONE_BANK: AudioBank = AudioBank::new(&[]);
 
+mod model_json;
 mod palette;
 mod preflight;
 pub use preflight::check_device_json;
@@ -867,7 +868,7 @@ fn push_json_str_array<S: AsRef<str>>(out: &mut String, items: &[S]) {
     out.push(']');
 }
 
-fn push_json_str(out: &mut String, s: &str) {
+pub(crate) fn push_json_str(out: &mut String, s: &str) {
     out.push('"');
     for ch in s.chars() {
         match ch {
@@ -1767,11 +1768,20 @@ impl<B: Surface, F: RendererFactory<B>> PlaygroundHost<B, F> {
                         if fi > 0 {
                             out.push(',');
                         }
-                        let (fkind, fval, _) = format_vm_val_with_runtime(field.value, vm_runtime);
+                        let (fkind, fval) = vm_runtime
+                            .zip(active_module_id)
+                            .and_then(|(rt, mid)| rt.decode_val(mid, field.value))
+                            .map(|(ty_name, val, ed)| {
+                                let (_, disp, _) = model_json::summarize_value(&val, ed);
+                                (ty_name, disp)
+                            })
+                            .unwrap_or_else(|| {
+                                (String::from("val"), format!("0x{:x}", field.value.data))
+                            });
                         out.push_str("{\"name\":");
                         push_json_str(&mut out, &field.name);
                         out.push_str(",\"kind\":");
-                        push_json_str(&mut out, fkind);
+                        push_json_str(&mut out, &fkind);
                         out.push_str(",\"value\":");
                         push_json_str(&mut out, &fval);
                         out.push('}');
@@ -1787,17 +1797,51 @@ impl<B: Surface, F: RendererFactory<B>> PlaygroundHost<B, F> {
         out
     }
 
-    /// Snapshot every live VM model slot and its field values for the Live Model panel.
+    /// Snapshot the full recursive `mirvm::inspect` model tree for the Studio State drawer.
+    pub fn model_tree_json(&self) -> String {
+        let Some(module_id) = self.active_module_id else {
+            return String::from("{\"color_tokens\":[],\"nodes\":[]}");
+        };
+        let roots = self.app.inspect_models(module_id);
+        model_json::encode_model_tree_json(&roots)
+    }
+
+    /// Apply a path-addressed model edit or collection mutation and step the reactive UI.
+    pub fn edit_model(
+        &mut self,
+        slot: u32,
+        generation: i64,
+        path_spec: &str,
+        op_kind: &str,
+        raw_value: &str,
+    ) -> bool {
+        let Some(module_id) = self.active_module_id else {
+            return false;
+        };
+        let changed = model_json::parse_and_apply_edit(
+            &mut self.app,
+            module_id,
+            slot,
+            generation,
+            path_spec,
+            op_kind,
+            raw_value,
+        );
+        if changed {
+            self.app.step();
+            let _ = self.app.render_dirty();
+        }
+        changed
+    }
+
+    /// Snapshot every live root VM model slot and its logical field values.
     pub fn model_state_json(&self) -> String {
         let Some(module_id) = self.active_module_id else {
             return String::from("[]");
         };
-        let Some(rt) = self.app.world.resource::<VmRuntime>() else {
-            return String::from("[]");
-        };
-        let snapshots = rt.inspect_module_models(module_id);
+        let roots = self.app.inspect_models(module_id);
         let mut out = String::from("[");
-        for (mi, model) in snapshots.iter().enumerate() {
+        for (mi, model) in roots.iter().enumerate() {
             if mi > 0 {
                 out.push(',');
             }
@@ -1808,8 +1852,8 @@ impl<B: Surface, F: RendererFactory<B>> PlaygroundHost<B, F> {
                 if fi > 0 {
                     out.push(',');
                 }
-                let (kind, val_str, editable) = format_vm_val(f.value);
-                let _ = write!(out, "{{\"index\":{},\"name\":", f.index);
+                let (kind, val_str, editable) = model_json::summarize_value(&f.value, f.editable);
+                let _ = write!(out, "{{\"index\":{},\"name\":", f.slot_offset);
                 push_json_str(&mut out, &f.name);
                 let _ = write!(
                     out,
@@ -1827,40 +1871,23 @@ impl<B: Surface, F: RendererFactory<B>> PlaygroundHost<B, F> {
         out
     }
 
-    /// Edit a scalar field on a live VM model slot from the Live Model panel.
+    /// Edit a top-level field (addressed by physical `slot_offset`) on a live VM model slot.
     pub fn set_model_field(&mut self, slot: u32, field_idx: u16, raw_value: &str) -> bool {
         let Some(module_id) = self.active_module_id else {
             return false;
         };
-        let current = self
-            .app
-            .world
-            .resource::<VmRuntime>()
-            .and_then(|rt| {
-                rt.inspect_module_models(module_id)
-                    .into_iter()
-                    .find(|m| m.slot.0 == slot)
-            })
-            .and_then(|m| {
-                m.fields
-                    .into_iter()
-                    .find(|f| f.index == field_idx)
-                    .map(|f| f.value)
-            });
-        let Some(prev) = current else {
+        let roots = self.app.inspect_models(module_id);
+        let Some(node) = model_json::find_node_by_slot(&roots, ModelSlotId(slot)) else {
             return false;
         };
-        let Some(next) = parse_vm_val_like(prev, raw_value.trim()) else {
+        let Some(field) = node.fields.iter().find(|f| f.slot_offset == field_idx) else {
             return false;
         };
-        let changed =
-            VmRuntime::set_model_field(&mut self.app.world, ModelSlotId(slot), field_idx, next)
-                .unwrap_or(false);
-        if changed {
-            self.app.step();
-            let _ = self.app.render_dirty();
-        }
-        changed
+        let Some((op_kind, arg)) = model_json::op_kind_for_value(&field.value, raw_value) else {
+            return false;
+        };
+        let path_spec = format!("f:{}", field.index);
+        self.edit_model(slot, i64::from(node.generation), &path_spec, op_kind, &arg)
     }
 
     fn sync_loaded_schedule(&mut self, id: ModuleId) -> Result<ScheduleCounts, String> {
@@ -2142,65 +2169,6 @@ fn is_internal_component_path(type_path: &str) -> bool {
         || type_path.starts_with("mirui::ui::prepared_layout::")
         || type_path.starts_with("mirui::input::event::")
         || type_path.starts_with("mirvm::runtime::")
-}
-
-fn format_vm_val_with_runtime(v: Val, rt: Option<&VmRuntime>) -> (&'static str, String, bool) {
-    use mirvm::val::ValTag;
-    if matches!(ValTag::from_u8(v.tag), Some(ValTag::Handle))
-        && let Some(s) = rt.and_then(|r| r.read_string_slot(v.data))
-    {
-        return ("String", format!("\"{s}\""), false);
-    }
-    format_vm_val(v)
-}
-
-fn format_vm_val(v: Val) -> (&'static str, String, bool) {
-    use mirvm::val::ValTag;
-    match ValTag::from_u8(v.tag) {
-        Some(ValTag::I32) => ("i32", format!("{}", v.data as i32), true),
-        Some(ValTag::U32) => ("u32", format!("{}", v.data), true),
-        Some(ValTag::Bool) => ("bool", format!("{}", v.data != 0), true),
-        Some(ValTag::Fixed) => (
-            "Fixed",
-            format!("{:.2}", Fixed::from_bits(v.data as i32).to_f32()),
-            true,
-        ),
-        Some(ValTag::F32) => ("f32", format!("{:.3}", f32::from_bits(v.data)), true),
-        Some(ValTag::Enum) => ("enum", format!("#{}", v.data), true),
-        Some(ValTag::Color) => {
-            let [r, g, b, a] = v.data.to_be_bytes();
-            ("Color", format!("#{r:02x}{g:02x}{b:02x}{a:02x}"), false)
-        }
-        Some(ValTag::Handle) => ("handle", format!("@{}", v.data), false),
-        Some(ValTag::Unit) => ("()", String::from("()"), false),
-        _ => ("val", format!("0x{:x}", v.data), false),
-    }
-}
-
-fn parse_vm_val_like(prev: Val, raw: &str) -> Option<Val> {
-    use mirvm::val::ValTag;
-    match ValTag::from_u8(prev.tag) {
-        Some(ValTag::I32) => raw.parse::<i32>().ok().map(Val::i32),
-        Some(ValTag::U32) => raw.parse::<u32>().ok().map(Val::u32),
-        Some(ValTag::Bool) => match raw {
-            "true" | "1" => Some(Val::bool(true)),
-            "false" | "0" => Some(Val::bool(false)),
-            _ => None,
-        },
-        Some(ValTag::Fixed) => raw
-            .parse::<f32>()
-            .ok()
-            .map(|f| Val::fixed(Fixed::from_f32(f))),
-        Some(ValTag::F32) => raw.parse::<f32>().ok().map(Val::f32),
-        Some(ValTag::Enum) => {
-            let trimmed = raw.strip_prefix('#').unwrap_or(raw);
-            let disc = trimmed.parse::<u32>().ok()?;
-            let mut next = prev;
-            next.data = disc;
-            Some(next)
-        }
-        _ => None,
-    }
 }
 
 /// Auto-generated editor completion & color swatch catalog derived from `Mirui` + `SpriteStackApi`.
@@ -4703,6 +4671,210 @@ pub fn preview() -> Entity {
                 .any(|a| a.name == "jet" && a.detail.contains("assets/wingman.mirx")),
             "expected custom asset path in mirx_assets: {:?}",
             custom_rep.mirx_assets
+        );
+    }
+
+    #[test]
+    fn model_tree_json_and_edit_model_support_all_nested_types_and_collections() {
+        const ALL_TYPES_SRC: &str = r#"
+use mirui::prelude::*;
+use mirui::ui::widgets::{Text, TextDocument};
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub struct Pair {
+    pub x: i32,
+    pub y: i32,
+}
+
+#[derive(Clone, PartialEq, Eq)]
+pub enum Mode {
+    Idle,
+    Boost(i32),
+}
+
+#[model]
+pub struct SubCfg {
+    #[observe]
+    pub label: String,
+}
+
+#[model]
+impl SubCfg {
+    pub fn new() -> Self {
+        Self { label: String::from("sub") }
+    }
+}
+
+#[model]
+pub struct RowItem {
+    #[observe]
+    pub title: String,
+}
+
+#[model]
+impl RowItem {
+    pub fn new() -> Self {
+        Self { title: String::from("row-0") }
+    }
+}
+
+#[model(export)]
+pub struct StudioState {
+    #[observe]
+    pub pilot: String,
+    #[observe]
+    pub tint: Color,
+    #[observe]
+    pub maybe_rpm: Option<i32>,
+    #[observe]
+    pub mode: Mode,
+    #[observe]
+    pub pos: Pair,
+    #[observe]
+    pub samples: Vec<i32>,
+    pub notes: model!(owned TextDocument),
+    pub sub: model!(owned SubCfg),
+    pub rows: model!(owned ModelList<RowItem>),
+    pub peers: model!(owned ModelMap<String, RowItem>),
+    pub tags: model!(owned ModelSet<String>),
+}
+
+#[model]
+impl StudioState {
+    pub fn new() -> Self {
+        let mut doc = TextDocument::new();
+        let _ = doc.set_capacity(64);
+        let _ = doc.set_text("hello");
+        Self {
+            pilot: String::from("Ada"),
+            tint: Color::rgba(0x12, 0x34, 0x56, 0x80),
+            maybe_rpm: None,
+            mode: Mode::Idle,
+            pos: Pair { x: 10, y: 20 },
+            samples: vec![1, 2],
+            notes: doc.into(),
+            sub: SubCfg::new().into(),
+            rows: ModelList::new().into(),
+            peers: ModelMap::new().into(),
+            tags: ModelSet::new().into(),
+        }
+    }
+}
+
+#[preview(name = "All", size = (240, 180), theme = "dark")]
+pub fn preview_all(s: model!(StudioState)) -> Entity {
+    ui! {
+        Column (width: Dimension::FULL, height: Dimension::FULL) {
+            Text ("{}", ${ s.pilot().clone() })
+            Text ("{},{}", ${ s.pos().x }, ${ s.pos().y })
+            Text ("rows:{}", ${ s.rows().len() })
+            Text ("tags:{}", ${ s.tags().len() })
+        }
+    }
+}
+"#;
+
+        let mut host = headless_host(240, 180, true).unwrap();
+        let rep = host.compile_and_reload(ALL_TYPES_SRC, BundleTheme::Minimal, 0.0);
+        assert!(rep.ok, "compile error: {:?}", rep.error);
+
+        let tree_before = host.model_tree_json();
+        // Only root singleton `StudioState` appears at top level (no phantom `RowItem` card!)
+        assert!(
+            tree_before.contains("\"name\":\"StudioState\""),
+            "{tree_before}"
+        );
+        assert!(
+            !tree_before
+                .contains("\"slot\":2,\"generation\":0,\"exported\":false,\"name\":\"RowItem\""),
+            "item-only RowItem must not leak as a root node: {tree_before}"
+        );
+        // Color LE RGBA check: #12345680, NOT #80563412!
+        assert!(
+            tree_before.contains("\"hex8\":\"#12345680\""),
+            "{tree_before}"
+        );
+        assert!(
+            tree_before.contains("\"tag\":\"text_document\""),
+            "{tree_before}"
+        );
+
+        let root_slot = host
+            .app
+            .inspect_models(host.active_module_id.unwrap())
+            .into_iter()
+            .find(|n| n.name == "StudioState")
+            .unwrap()
+            .slot
+            .0;
+
+        // 1. String edit updates live UI Text
+        assert!(host.edit_model(root_slot, -1, "f:0", "string", "Grace Hopper"));
+        assert!(
+            collect_texts(&host.app.world, host.root)
+                .iter()
+                .any(|t| t == "Grace Hopper")
+        );
+
+        // 2. Color edit (#ff4080cc)
+        assert!(host.edit_model(root_slot, -1, "f:1", "color", "#ff4080cc"));
+
+        // 3. Option None -> Some -> edit inner payload
+        assert!(host.edit_model(root_slot, -1, "f:2", "option_some", "true"));
+        assert!(host.edit_model(root_slot, -1, "f:2/opt", "signed", "6500"));
+
+        // 4. Enum Idle -> Boost(0) -> edit payload
+        assert!(host.edit_model(root_slot, -1, "f:3", "enum_variant", "1"));
+        assert!(host.edit_model(root_slot, -1, "f:3/var:0", "signed", "99"));
+
+        // 5. Nested struct field edit updates live UI Text
+        assert!(host.edit_model(root_slot, -1, "f:4/s:1", "signed", "77"));
+        assert!(
+            collect_texts(&host.app.world, host.root)
+                .iter()
+                .any(|t| t == "10,77")
+        );
+
+        // 6. Vec push / edit / remove
+        assert!(host.edit_model(root_slot, -1, "f:5", "vec_push", ""));
+        assert!(host.edit_model(root_slot, -1, "f:5/v:2", "signed", "42"));
+
+        // 7. TextDocument live edit
+        assert!(host.edit_model(root_slot, -1, "f:6", "string", "updated doc"));
+
+        // 8. ModelList / ModelMap / ModelSet add & remove
+        assert!(host.edit_model(root_slot, -1, "c:1", "col_push", ""));
+        assert!(host.edit_model(root_slot, -1, "c:2", "col_push_key", "peer-a"));
+        assert!(host.edit_model(root_slot, -1, "c:3", "col_push_key", "vip"));
+        assert!(
+            collect_texts(&host.app.world, host.root)
+                .iter()
+                .any(|t| t == "rows:1")
+        );
+        assert!(
+            collect_texts(&host.app.world, host.root)
+                .iter()
+                .any(|t| t == "tags:1")
+        );
+
+        let tree_after = host.model_tree_json();
+        assert!(tree_after.contains("\"Grace Hopper\""), "{tree_after}");
+        assert!(tree_after.contains("\"#ff4080cc\""), "{tree_after}");
+        assert!(tree_after.contains("\"6500\""), "{tree_after}");
+        assert!(
+            tree_after.contains("\"variant_name\":\"Boost\""),
+            "{tree_after}"
+        );
+        assert!(tree_after.contains("\"updated doc\""), "{tree_after}");
+        assert!(tree_after.contains("\"peer-a\""), "{tree_after}");
+        assert!(tree_after.contains("\"vip\""), "{tree_after}");
+
+        // Remove list item 0
+        assert!(host.edit_model(root_slot, -1, "c:1", "col_remove_idx", "0"));
+        assert!(
+            collect_texts(&host.app.world, host.root)
+                .iter()
+                .any(|t| t == "rows:0")
         );
     }
 }

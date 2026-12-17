@@ -117,13 +117,15 @@ fn edit_value_path(
             (slot.model_idx, slot.fields.len())
         };
 
-        let Some(&FieldPathSeg::Field(field_idx)) = target.path.first() else {
-            return Err(bad_field(0));
-        };
+        let first_seg = *target.path.first().ok_or(bad_field(0))?;
 
         // Fallback path when `SectionKind::ModelTypes` was stripped (`--strip-reflection`).
         let Some(schema) = reflect.as_ref() else {
-            if target.path.len() != 1 || usize::from(field_idx) >= slot_len {
+            let raw_idx = match first_seg {
+                FieldPathSeg::Field(idx) | FieldPathSeg::SlotOffset(idx) => idx,
+                _ => return Err(bad_field(0)),
+            };
+            if target.path.len() != 1 || usize::from(raw_idx) >= slot_len {
                 return Err(bad_field(0));
             }
             return apply_stripped_field_edit(
@@ -132,7 +134,7 @@ fn edit_value_path(
                 &view,
                 target.slot,
                 model_idx,
-                field_idx,
+                raw_idx,
                 op,
             );
         };
@@ -141,10 +143,18 @@ fn edit_value_path(
             .models
             .get(usize::from(model_idx))
             .ok_or(bad_field(0))?;
-        let lf = model_entry
-            .fields
-            .get(usize::from(field_idx))
-            .ok_or(bad_field(0))?;
+        let lf = match first_seg {
+            FieldPathSeg::Field(field_idx) => model_entry
+                .fields
+                .get(usize::from(field_idx))
+                .ok_or(bad_field(0))?,
+            FieldPathSeg::SlotOffset(slot_offset) => model_entry
+                .fields
+                .iter()
+                .find(|f| f.slot_offset == slot_offset)
+                .ok_or(bad_field(0))?,
+            _ => return Err(bad_field(0)),
+        };
         if lf.is_synthetic() {
             return Err(bad_field(0));
         }
@@ -1270,6 +1280,13 @@ fn apply_stripped_field_edit(
                 }
                 _ => return Err(VmError::TypeMismatch),
             };
+            rt.get_model_slot_mut(slot_id)
+                .ok_or(VmError::ModelSlotNotFound)?
+                .store(field_idx, next)?
+        }
+        ModelEditOp::SetEnumVariant { disc } if matches!(cur.tag_enum(), Some(ValTag::Enum)) => {
+            let mut next = cur;
+            next.data = disc;
             rt.get_model_slot_mut(slot_id)
                 .ok_or(VmError::ModelSlotNotFound)?
                 .store(field_idx, next)?

@@ -5,6 +5,7 @@ mod layout;
 mod val;
 
 use alloc::rc::Rc;
+use alloc::string::String;
 use alloc::vec::Vec;
 use core::cell::RefCell;
 
@@ -12,10 +13,14 @@ use mirui::app::{App, RendererFactory};
 use mirui::ecs::World;
 use mirui::surface::{InputEvent, PointerKind, Surface};
 use mirui::types::Fixed;
-use mirvm::{ModelSlotId, ModuleId, VmRuntime};
+use mirvm::inspect::{ModelEditOp, ModelEditTarget};
+use mirvm::val::{HandleKind, ValTag};
+use mirvm::{ModelSlotId, ModuleId, Val, VmRuntime};
 
 use self::layout::collect_layout_nodes;
-use self::val::{vm_val_to_wire, wire_val_to_vm};
+use self::val::{
+    WireScratch, field_fingerprint, fnv1a64, is_wire_mirrorable, vm_val_to_wire, wire_val_to_vm,
+};
 use super::channel::DeviceTx;
 use super::{LiveLimits, LivePollReport, LiveXray};
 use crate::wire::{
@@ -138,35 +143,19 @@ impl MirrorService {
             }
             SetModelField::ID => {
                 if let Some(msg) = SetModelField::decode_body(&mut r) {
-                    let existing_tag = app
-                        .world
-                        .resource::<VmRuntime>()
-                        .and_then(|rt| rt.get_model_slot(ModelSlotId(msg.slot)))
-                        .and_then(|ms| ms.fields.get(usize::from(msg.field_idx)))
-                        .and_then(|f| f.value.tag_enum());
-                    let status = match wire_val_to_vm(msg.value, existing_tag) {
-                        Some(val)
-                            if VmRuntime::set_model_field(
-                                &mut app.world,
-                                ModelSlotId(msg.slot),
-                                msg.field_idx,
-                                val,
-                            )
-                            .is_ok() =>
-                        {
-                            self.record_cached_field(CachedField {
-                                slot: msg.slot,
-                                field_idx: msg.field_idx,
-                                val_bits: val.to_bits(),
-                            });
-                            let _ = app.prepare_text_layout();
-                            app.update_tick();
-                            report.force_full_render = true;
-                            StatusCode::Ok
-                        }
-                        Some(_) => StatusCode::VmError,
-                        None => StatusCode::InvalidPayload,
-                    };
+                    let status = apply_remote_field_edit(
+                        app,
+                        active_module,
+                        msg.slot,
+                        msg.field_idx,
+                        msg.value,
+                        self,
+                    );
+                    if status == StatusCode::Ok {
+                        let _ = app.prepare_text_layout();
+                        app.update_tick();
+                        report.force_full_render = true;
+                    }
                     tx.ack(hdr.seq, SetModelField::ID, status, msg.slot);
                 }
                 true
@@ -218,8 +207,11 @@ impl MirrorService {
             return 0;
         };
         let mut sent = 0u16;
-        for (field, value) in model_fields(rt, mid) {
-            if self.record_cached_field(field) || force_all {
+        let mut scratch = WireScratch::new();
+        for (field, raw_val) in model_fields(rt, mid) {
+            if (self.record_cached_field(field) || force_all)
+                && let Some(value) = vm_val_to_wire(rt, raw_val, &mut scratch)
+            {
                 tx.send(
                     0,
                     &ModelDelta {
@@ -235,28 +227,85 @@ impl MirrorService {
     }
 }
 
-// Inspect the live slots directly. A sync only needs scalar values and
-// their original indices, including gaps left by non-wire fields.
-fn model_fields(
-    rt: &VmRuntime,
-    mid: ModuleId,
-) -> impl Iterator<Item = (CachedField, WireVal<'static>)> + '_ {
+fn apply_remote_field_edit<B: Surface, F: RendererFactory<B>>(
+    app: &mut App<B, F>,
+    active_module: Option<ModuleId>,
+    slot: u32,
+    field_idx: u16,
+    wire_val: WireVal<'_>,
+    mirror: &mut MirrorService,
+) -> StatusCode {
+    let slot_id = ModelSlotId(slot);
+    let existing = app
+        .world
+        .resource::<VmRuntime>()
+        .and_then(|rt| rt.get_model_slot(slot_id))
+        .and_then(|ms| ms.fields.get(usize::from(field_idx)))
+        .map(|f| f.value);
+
+    // Route mutable `String` (`StringSlot` / `ConstStr`) edits through `VmRuntime::edit_model`
+    // so strings mutate in-place without leaking string slots and notify `DynModel` + `#[persist]`.
+    if let (Some(mid), WireVal::Str(text), Some(prev)) = (active_module, wire_val, existing)
+        && (matches!(prev.tag_enum(), Some(ValTag::ConstStr))
+            || (prev.tag == ValTag::Handle as u8 && prev.aux == HandleKind::StringSlot as u8))
+    {
+        let target = ModelEditTarget::slot_offset(slot_id, None, field_idx);
+        return match VmRuntime::edit_model(
+            &mut app.world,
+            mid,
+            &target,
+            ModelEditOp::SetString(String::from(text)),
+        ) {
+            Ok(_) => {
+                mirror.record_cached_field(CachedField {
+                    slot,
+                    field_idx,
+                    val_bits: fnv1a64(text.as_bytes()) ^ 0x5354_525f_534c_4f54,
+                });
+                StatusCode::Ok
+            }
+            Err(_) => StatusCode::VmError,
+        };
+    }
+
+    match wire_val_to_vm(wire_val, existing) {
+        Some(val)
+            if VmRuntime::set_model_field(&mut app.world, slot_id, field_idx, val).is_ok() =>
+        {
+            mirror.record_cached_field(CachedField {
+                slot,
+                field_idx,
+                val_bits: val.to_bits(),
+            });
+            StatusCode::Ok
+        }
+        Some(_) => StatusCode::VmError,
+        None => StatusCode::InvalidPayload,
+    }
+}
+
+// Inspect the live slots directly with zero heap allocations. A sync only needs
+// mirrorable scalar/string values and their original indices.
+fn model_fields(rt: &VmRuntime, mid: ModuleId) -> impl Iterator<Item = (CachedField, Val)> + '_ {
     rt.module_model_slots(mid)
         .unwrap_or_default()
         .iter()
-        .flat_map(move |&id| {
+        .copied()
+        .flat_map(move |id| {
             rt.get_model_slot(id)
                 .into_iter()
                 .flat_map(|slot| slot.fields.iter().enumerate())
                 .filter_map(move |(idx, field)| {
-                    let value = vm_val_to_wire(field.value)?;
+                    if !is_wire_mirrorable(rt, field.value) {
+                        return None;
+                    }
                     Some((
                         CachedField {
                             slot: id.0,
                             field_idx: idx as u16,
-                            val_bits: field.value.to_bits(),
+                            val_bits: field_fingerprint(rt, field.value),
                         },
-                        value,
+                        field.value,
                     ))
                 })
         })

@@ -113,18 +113,42 @@ export class WireWriter {
     this.u16(h);
   }
   wireVal(kind, rawValue) {
-    const s = String(rawValue ?? '').trim();
-    if (kind === 'Bool' || (!kind && (s === 'true' || s === 'false'))) {
+    const rawStr = String(rawValue ?? '');
+    const s = rawStr.trim();
+    const k = String(kind || '').toLowerCase();
+    if (k === 'string' || k === 'str' || k === 'textdocument') {
+      this.u8(4);
+      this.strU8(rawStr, 128);
+      return;
+    }
+    if (k === 'bool' || (!k && (s === 'true' || s === 'false'))) {
       this.u8(1);
       this.bool(s === 'true' || s === '1');
       return;
     }
-    if (kind === 'I32' || (!kind && /^-?\d+$/.test(s))) {
-      this.u8(2);
-      this.i32(parseInt(s, 10) || 0);
+    if (
+      (k === 'i8' || k === 'i16' || k === 'i32' || k === 'isize')
+      || (!k && /^-?\d+$/.test(s))
+    ) {
+      const n = parseInt(s, 10) || 0;
+      if (n >= -2147483648 && n <= 2147483647) {
+        this.u8(2);
+        this.i32(n);
+        return;
+      }
+    }
+    if (k === 'u8' || k === 'u16' || k === 'u32' || k === 'usize') {
+      const n = parseInt(s, 10) || 0;
+      if (n >= 0 && n <= 2147483647) {
+        this.u8(2);
+        this.i32(n);
+        return;
+      }
+      this.u8(4);
+      this.strU8(s, 128);
       return;
     }
-    if (kind === 'Fixed' || (!kind && /^-?\d+\.\d+$/.test(s))) {
+    if (k === 'fixed' || (!k && /^-?\d+\.\d+$/.test(s))) {
       this.u8(3);
       this.i32(Math.round((parseFloat(s) || 0) * 256));
       return;

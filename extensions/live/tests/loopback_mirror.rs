@@ -1439,3 +1439,148 @@ fn repeated_edits_keep_only_one_mounted_entry_and_distinguish_same_function_prev
         assert_eq!(vm.module_revision(id), Some(u64::from(n) + 1));
     }
 }
+
+#[test]
+fn string_color_and_enum_model_fields_mirror_bidirectionally_without_poll_allocations() {
+    use mirui_live::wire::{SetModelField, StatusCode, WireMessage};
+    use mirvm::inspect::{ModelEditOp, ModelEditTarget};
+
+    const RICH_SOURCE: &str = r#"
+use mirui::prelude::*;
+use mirui::ui::widgets::Text;
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Gear {
+    Park,
+    Drive,
+    Sport,
+}
+
+#[model(export)]
+pub struct RichState {
+    #[observe]
+    pub pilot: String,
+    #[observe]
+    pub tint: Color,
+    #[observe]
+    pub gear: Gear,
+}
+
+#[model]
+impl RichState {
+    pub fn new() -> Self {
+        Self {
+            pilot: String::from("Ada"),
+            tint: Color::rgba(0x10, 0x20, 0x30, 0xff),
+            gear: Gear::Park,
+        }
+    }
+}
+
+#[preview(name = "Main", size = (128, 128), theme = "dark")]
+pub fn preview_main(state: model!(RichState)) -> Entity {
+    ui! {
+        Column (width: Dimension::FULL, height: Dimension::FULL) {
+            Text (id: "pilot", "{}", ${ state.pilot().clone() })
+        }
+    }
+}
+"#;
+
+    let (host_pipe, dev_pipe) = memory_pipe_pair();
+    let mut host = HostClient::new(Link::new(host_pipe)).with_poll_sleep(Duration::ZERO);
+    let mut device = LiveHost::new(Link::new(dev_pipe));
+    let mut app = App::headless(128, 128);
+    app.with_default_systems();
+    app.add_resource(MonoClock::manual(0));
+    device.attach(&mut app);
+    app.spawn_root().id();
+    transfer(
+        &mut host,
+        &mut device,
+        &mut app,
+        "playground",
+        &compile_demo(RICH_SOURCE),
+        true,
+    )
+    .unwrap();
+
+    let mid = device.active_module_id().unwrap();
+    let slot = app
+        .world
+        .resource::<VmRuntime>()
+        .unwrap()
+        .find_model_slot(mid, "RichState")
+        .unwrap();
+
+    // Warm up cache
+    let mut events = Vec::new();
+    device.poll(&mut app, 100);
+    host.drain_events(&mut events).unwrap();
+
+    // Host -> Device edits for String, Color (#rrggbbaa LE RGBA), and Enum (#disc)
+    for (field_idx, wire_val) in [
+        (0u16, WireVal::Str("Grace Hopper")),
+        (1u16, WireVal::Str("#ff4080cc")),
+        (2u16, WireVal::Str("#2")),
+    ] {
+        let seq = host
+            .send(&SetModelField {
+                slot: slot.0,
+                field_idx,
+                value: wire_val,
+            })
+            .unwrap();
+        let report = device.poll(&mut app, 150 + u64::from(field_idx) * 10);
+        if report.force_full_render {
+            let _ = app.render();
+        }
+        assert_eq!(
+            host.wait_ack(seq, SetModelField::ID, Duration::from_millis(50))
+                .unwrap()
+                .0,
+            StatusCode::Ok
+        );
+    }
+
+    let pilot_entity = app.find_by_id("pilot").unwrap();
+    assert_eq!(app.text_of(pilot_entity).as_deref(), Some("Grace Hopper"));
+    assert_eq!(
+        VmRuntime::read_model_field_named(&app.world, slot, "tint").unwrap(),
+        Val::color(Color::rgba(0xff, 0x40, 0x80, 0xcc))
+    );
+
+    // Echo suppression on host-originated edits
+    events.clear();
+    device.poll(&mut app, 400);
+    host.drain_events(&mut events).unwrap();
+    assert!(
+        !events
+            .iter()
+            .any(|e| matches!(e, HostEvent::ModelDelta { .. }))
+    );
+
+    // In-place String mutation on Device -> must emit ModelDelta with ZERO poll heap allocations!
+    VmRuntime::edit_model(
+        &mut app.world,
+        mid,
+        &ModelEditTarget::field(slot, None, 0),
+        ModelEditOp::SetString(String::from("Margaret")),
+    )
+    .unwrap();
+    let allocs = tracking_allocator::tracked_allocations(|| {
+        assert_eq!(device.poll(&mut app, 600).model_deltas_sent, 1);
+    });
+    assert_eq!(allocs, 0);
+
+    events.clear();
+    host.drain_events(&mut events).unwrap();
+    assert!(events.iter().any(|e| matches!(
+        e,
+        HostEvent::ModelDelta {
+            slot: s,
+            field_idx: 0,
+            value: OwnedWireVal::Str(text),
+        } if *s == slot.0 && text == "Margaret"
+    )));
+}

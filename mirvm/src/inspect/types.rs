@@ -311,6 +311,8 @@ pub struct ModelNodeSnapshot {
 pub enum FieldPathSeg {
     /// Logical field index on the target model slot.
     Field(u16),
+    /// Physical `DynamicModelSlot` slot offset on the target model slot (for flat wire protocols).
+    SlotOffset(u16),
     /// Field index inside a [`ReflectType::Struct`] (or `Transition` inner ADT).
     StructField(u16),
     /// Element index inside a [`ReflectType::Tuple`].
@@ -350,6 +352,14 @@ impl ModelEditTarget {
             slot,
             generation,
             path: alloc::vec![FieldPathSeg::Field(field_idx)],
+        }
+    }
+
+    pub fn slot_offset(slot: ModelSlotId, generation: Option<u32>, slot_offset: u16) -> Self {
+        Self {
+            slot,
+            generation,
+            path: alloc::vec![FieldPathSeg::SlotOffset(slot_offset)],
         }
     }
 }

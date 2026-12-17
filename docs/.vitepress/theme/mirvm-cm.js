@@ -1857,45 +1857,6 @@ export function findSourceLocationForWidget(files, node, allNodes = [], preferre
 }
 
 /**
- * Extract local `enum Name { A, B, C }` definitions from Rust source
- * so the Live State Inspector can render named enum variant pills instead of `#0/#1`.
- */
-export function extractLocalEnums(source) {
-  const enums = new Map();
-  if (!source) return enums;
-  const re = /\benum\s+([A-Za-z_]\w*)\s*\{([^}]*)\}/g;
-  let m;
-  while ((m = re.exec(source)) !== null) {
-    const variants = [...m[2].matchAll(/\b([A-Z][A-Za-z0-9_]*)\b/g)].map(v => v[1]);
-    if (variants.length) {
-      enums.set(m[1], [...new Set(variants)]);
-    }
-  }
-  return enums;
-}
-
-/**
- * Map a model struct's field names to their declared Rust type names (`fieldName -> TypeName`)
- * so the State Drawer knows which local enum belongs to which `#0/#1` field.
- */
-export function extractModelFieldTypes(source) {
-  const map = new Map();
-  if (!source) return map;
-  const structRe = /#\[model[^\]]*\]\s*(?:pub\s+)?struct\s+([A-Za-z_]\w*)\s*\{([^}]*)\}/g;
-  let m;
-  while ((m = structRe.exec(source)) !== null) {
-    const structName = m[1];
-    const body = m[2];
-    const fieldRe = /(?:pub\s+)?([a-z_]\w*)\s*:\s*([A-Za-z_][A-Za-z0-9_]*)/g;
-    let fm;
-    while ((fm = fieldRe.exec(body)) !== null) {
-      map.set(`${structName}.${fm[1]}`, fm[2]);
-    }
-  }
-  return map;
-}
-
-/**
  * Encode `{ preset, code }` into a URL-safe hash string (`vm=...`).
  */
 export function encodeShareHash(payload) {

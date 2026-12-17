@@ -129,6 +129,30 @@ impl MirvmPlayground {
         self.host.layout_tree_json()
     }
 
+    pub fn model_tree_json(&self) -> String {
+        self.host.model_tree_json()
+    }
+
+    pub fn edit_model(
+        &mut self,
+        slot: u32,
+        generation: f64,
+        path_spec: &str,
+        op_kind: &str,
+        raw_value: &str,
+    ) -> bool {
+        let generation_i64 = if generation.is_finite() {
+            generation.trunc() as i64
+        } else {
+            -1
+        };
+        let ok = self
+            .host
+            .edit_model(slot, generation_i64, path_spec, op_kind, raw_value);
+        let _ = self.host.app.prepare_text_layout();
+        ok
+    }
+
     pub fn model_state_json(&self) -> String {
         self.host.model_state_json()
     }
