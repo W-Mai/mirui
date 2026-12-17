@@ -293,7 +293,7 @@ pub(crate) struct SharedHostState {
     pub(crate) help_open: bool,
     pub(crate) pixel_grid: bool,
     pub(crate) watcher: Option<FileWatcher>,
-    pub(crate) flash_note: Option<(String, u32)>,
+    pub(crate) flash_note: Option<(String, u64)>,
     pub(crate) hovered_hint: Option<(&'static str, &'static str)>,
     pub(crate) eyedropper: Option<(u16, u16, u8, u8, u8)>,
     pub(crate) cursor_pointer: bool,
@@ -628,10 +628,10 @@ impl SharedHostState {
         let path = PathBuf::from(format!("{stem}-preview-{stamp}.png"));
         match self.session.snapshot_to_png(&path, 0) {
             Ok(()) => {
-                self.flash_note = Some((format!("Saved {}", path.display()), 2400));
+                self.flash_note = Some((format!("Saved {}", path.display()), 2_400_000_000));
             }
             Err(err) => {
-                self.flash_note = Some((format!("Snap failed: {err}"), 3000));
+                self.flash_note = Some((format!("Snap failed: {err}"), 3_000_000_000));
             }
         }
         self.hud_dirty = true;
@@ -718,7 +718,7 @@ impl SharedHostState {
                     } else {
                         "Audio On".to_string()
                     },
-                    1200,
+                    1_200_000_000,
                 ));
                 self.hud_dirty = true;
             }
@@ -737,7 +737,7 @@ impl SharedHostState {
                 match self.session.reload() {
                     Ok(()) => {
                         self.diag_expanded = false;
-                        self.flash_note = Some(("Reloaded".to_string(), 1400));
+                        self.flash_note = Some(("Reloaded".to_string(), 1_400_000_000));
                     }
                     Err(err) => {
                         eprintln!("mircc preview reload error:\n{err}");

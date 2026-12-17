@@ -632,25 +632,29 @@ impl PreviewSession {
         Ok(())
     }
 
-    /// Advance Guest manual clock by `ms` milliseconds and step frames (no-op if paused unless `force`).
-    /// Returns `true` when Guest actually flushed new pixels.
-    pub fn tick_ms(&mut self, ms: u32, force: bool) -> bool {
+    /// Advance Guest manual clock by `delta_ns` nanoseconds and execute one live step
+    /// (no-op if paused unless `force`). Returns `true` when Guest actually flushed new pixels.
+    pub fn tick_ns(&mut self, delta_ns: u64, force: bool) -> bool {
         if self.paused && !force {
             return false;
         }
         self.guest_flushed.set(false);
         let t0 = std::time::Instant::now();
-        if ms > 0 {
-            let _ = self.guest.advance_frames(u64::from(ms) * 1_000_000);
-            self.guest.advance_ms(ms);
-        } else {
-            let _ = self.guest.try_step();
+        if delta_ns > 0 {
+            let _ = self.guest.advance_frames(delta_ns);
+            self.guest.advance_clock_ns(delta_ns);
         }
+        let _ = self.guest.try_step();
         let flushed = self.guest_flushed.take();
         if flushed {
             self.last_render_us = t0.elapsed().as_micros().min(u128::from(u32::MAX)) as u32;
         }
         flushed
+    }
+
+    /// Advance Guest manual clock by `ms` milliseconds and execute one step.
+    pub fn tick_ms(&mut self, ms: u32, force: bool) -> bool {
+        self.tick_ns(u64::from(ms).saturating_mul(1_000_000), force)
     }
 
     /// Advance Guest by `at_ms` in 16 ms slices (also advances bundled FRAMES timelines).

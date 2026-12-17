@@ -252,8 +252,7 @@ pub fn run_window(config: PreviewConfig) -> Result<(), String> {
         .with_config(
             SoftbufferConfig::default()
                 .with_resizable(true)
-                .with_min_size(620, 260)
-                .with_target_fps(60),
+                .with_min_size(620, 260),
         )
         .run_with_hooks(
             move |surface: SoftbufferSurface, waker| {
@@ -319,7 +318,7 @@ pub fn run_window(config: PreviewConfig) -> Result<(), String> {
                                 w.set_paths(next_paths);
                             }
                             st.diag_expanded = false;
-                            st.flash_note = Some(("Reloaded".to_string(), 1400));
+                            st.flash_note = Some(("Reloaded".to_string(), 1_400_000_000));
                         }
                         Err(err) => {
                             eprintln!("mircc preview hot-reload error:\n{err}");
@@ -346,19 +345,19 @@ pub fn run_window(config: PreviewConfig) -> Result<(), String> {
 
                 // 4. Advance Guest clock & step frames; only copy/repaint if Guest flushed!
                 if !st.session.paused()
-                    && tick.delta_ms > 0
-                    && st.session.tick_ms(tick.delta_ms, false)
+                    && tick.delta_ns > 0
+                    && st.session.tick_ns(tick.delta_ns, false)
                 {
                     st.sync_guest_pixels();
                 }
 
                 // 5. Decay transient flash toast in HUD.
                 if let Some((_, remaining)) = st.flash_note.as_mut() {
-                    if *remaining <= tick.delta_ms {
+                    if *remaining <= tick.delta_ns {
                         st.flash_note = None;
                         st.hud_dirty = true;
                     } else {
-                        *remaining -= tick.delta_ms;
+                        *remaining -= tick.delta_ns;
                     }
                 }
 
