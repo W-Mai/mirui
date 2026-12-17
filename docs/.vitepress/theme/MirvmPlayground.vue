@@ -78,6 +78,8 @@ const props = defineProps({
   mode: { type: String, default: 'embedded' }, // 'studio' | 'embedded' | 'compact'
   initialPreset: { type: String, default: '' },
   liveLink: { type: Object, default: () => miruiLiveLink },
+  extraCategories: { type: Array, default: () => [] },
+  extraPresets: { type: Array, default: () => [] },
 });
 
 const liveLink = computed(() => props.liveLink || miruiLiveLink);
@@ -243,14 +245,14 @@ pub fn counter_preview(state: model!(Counter)) -> Entity {
     }
 }`;
 
-const PRESET_CATEGORIES = [
+const BASE_PRESET_CATEGORIES = [
   { id: 'hot-swap', en: 'Basics & Hot-Swap', zh: '基础与热替换' },
   { id: 'motion-ecs', en: 'Motion & ECS', zh: '动效与 ECS' },
   { id: 'canvas-3d', en: 'Canvas & 3D', zh: 'Canvas 绘图与 3D' },
   { id: 'widgets-safety', en: 'Widgets & Sandbox', zh: '控件与安全沙箱' },
 ];
 
-const PRESETS = [
+const BASE_PRESETS = [
   {
     id: 'telemetry',
     category: 'hot-swap',
@@ -476,6 +478,17 @@ pub fn probe_preview(state: model!(Probe)) -> Entity {
     }
 }`,
   },
+];
+
+const extraCategories = Array.isArray(props.extraCategories) ? props.extraCategories : [];
+const extraPresets = Array.isArray(props.extraPresets) ? props.extraPresets : [];
+const PRESET_CATEGORIES = [
+  ...extraCategories,
+  ...BASE_PRESET_CATEGORIES.filter(cat => !extraCategories.some(e => e.id === cat.id)),
+];
+const PRESETS = [
+  ...extraPresets,
+  ...BASE_PRESETS.filter(preset => !extraPresets.some(e => e.id === preset.id)),
 ];
 
 let vmModuleRequest;
@@ -1946,9 +1959,10 @@ async function boot() {
 
     const restoredFrame = deviceFrame.value;
     const hasUploadedOnBoot = Object.keys(uploadedAssets.value).length > 0;
+    const defaultBootPreset = BASE_PRESETS[0];
     const useInitial = !hasUploadedOnBoot
-      && activePreset.value === PRESETS[0].id
-      && filesEqual(files.value, presetFilesOf(PRESETS[0]));
+      && activePreset.value === defaultBootPreset.id
+      && filesEqual(files.value, presetFilesOf(defaultBootPreset));
     if (!useInitial) {
       compileNow();
       if (report.value.previews?.length) {
@@ -3333,6 +3347,7 @@ onBeforeUnmount(() => {
               :link="liveLink"
               @toggle-sync="toggleLiveSync"
             />
+            <slot name="toolbar-extra" :dark="effectiveDark" :zh="zh" />
             <button
               v-if="isStudio"
               type="button"
