@@ -1127,6 +1127,11 @@ fn cmd_release() -> Result {
         eprintln!("  ⚠ templates-bump failed (non-fatal): {e}");
     }
 
+    println!("  → waiting for release.yml to publish GitHub Release {tag}...");
+    wait_for_tag_release_workflow(&root, &release_head, &tag).map_err(|e| {
+        format!("{tag} is published on crates.io; release.yml did not complete: {e}")
+    })?;
+
     println!("  → publishing the versioned manual...");
     run_cmd(
         "node",
@@ -1203,6 +1208,12 @@ const RELEASE_WORKFLOWS: [ReleaseWorkflow; 3] = [
     },
 ];
 
+const TAG_RELEASE_WORKFLOWS: [ReleaseWorkflow; 1] = [ReleaseWorkflow {
+    file: "release.yml",
+    label: "Release (cargo-dist)",
+    required_run: true,
+}];
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct WorkflowRun {
     status: String,
@@ -1215,17 +1226,30 @@ struct WorkflowProgress {
 }
 
 fn wait_for_release_workflows(root: &str, head: &str) -> Result {
+    wait_for_workflows(root, head, "main", &RELEASE_WORKFLOWS)
+}
+
+fn wait_for_tag_release_workflow(root: &str, head: &str, tag: &str) -> Result {
+    wait_for_workflows(root, head, tag, &TAG_RELEASE_WORKFLOWS)
+}
+
+fn wait_for_workflows(
+    root: &str,
+    head: &str,
+    git_ref: &str,
+    workflows: &[ReleaseWorkflow],
+) -> Result {
     let start = std::time::Instant::now();
-    let mut progress = vec![WorkflowProgress::default(); RELEASE_WORKFLOWS.len()];
+    let mut progress = vec![WorkflowProgress::default(); workflows.len()];
 
     loop {
-        let observations = RELEASE_WORKFLOWS
+        let observations = workflows
             .iter()
-            .map(|workflow| query_workflow_run(root, head, workflow.file))
+            .map(|workflow| query_workflow_run(root, head, git_ref, workflow.file))
             .collect::<Result<Vec<_>>>()?;
         let was_complete: Vec<bool> = progress.iter().map(|item| item.complete).collect();
-        if update_workflow_progress(&RELEASE_WORKFLOWS, &mut progress, &observations)? {
-            for (index, workflow) in RELEASE_WORKFLOWS.iter().enumerate() {
+        if update_workflow_progress(workflows, &mut progress, &observations)? {
+            for (index, workflow) in workflows.iter().enumerate() {
                 if !was_complete[index] && progress[index].complete && observations[index].is_some()
                 {
                     println!("  ✅ {} passed", workflow.label);
@@ -1233,7 +1257,7 @@ fn wait_for_release_workflows(root: &str, head: &str) -> Result {
             }
             return Ok(());
         }
-        for (index, workflow) in RELEASE_WORKFLOWS.iter().enumerate() {
+        for (index, workflow) in workflows.iter().enumerate() {
             if !was_complete[index] && progress[index].complete && observations[index].is_some() {
                 println!("  ✅ {} passed", workflow.label);
             } else if let Some(run) = &observations[index]
@@ -1244,7 +1268,7 @@ fn wait_for_release_workflows(root: &str, head: &str) -> Result {
         }
 
         if start.elapsed() >= RELEASE_WORKFLOW_TIMEOUT {
-            let pending = RELEASE_WORKFLOWS
+            let pending = workflows
                 .iter()
                 .enumerate()
                 .filter(|(index, _)| !progress[*index].complete)
@@ -1257,9 +1281,14 @@ fn wait_for_release_workflows(root: &str, head: &str) -> Result {
     }
 }
 
-fn query_workflow_run(root: &str, head: &str, workflow: &str) -> Result<Option<WorkflowRun>> {
+fn query_workflow_run(
+    root: &str,
+    head: &str,
+    git_ref: &str,
+    workflow: &str,
+) -> Result<Option<WorkflowRun>> {
     let output = Command::new("gh")
-        .args(workflow_run_list_args(head, workflow))
+        .args(workflow_run_list_args_for_ref(head, git_ref, workflow))
         .current_dir(root)
         .output()?;
     if !output.status.success() {
@@ -1272,14 +1301,23 @@ fn query_workflow_run(root: &str, head: &str, workflow: &str) -> Result<Option<W
     parse_workflow_run(&output.stdout)
 }
 
+#[cfg(test)]
 fn workflow_run_list_args<'a>(head: &'a str, workflow: &'a str) -> [&'a str; 14] {
+    workflow_run_list_args_for_ref(head, "main", workflow)
+}
+
+fn workflow_run_list_args_for_ref<'a>(
+    head: &'a str,
+    git_ref: &'a str,
+    workflow: &'a str,
+) -> [&'a str; 14] {
     [
         "run",
         "list",
         "--workflow",
         workflow,
         "--branch",
-        "main",
+        git_ref,
         "--event",
         "push",
         "--commit",

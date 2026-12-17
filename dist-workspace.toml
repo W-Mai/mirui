@@ -4,7 +4,9 @@ members = ["cargo:."]
 # Config for 'dist'
 [dist]
 # The preferred dist version to use in CI (Cargo.toml SemVer syntax)
-cargo-dist-version = "0.31.0"
+cargo-dist-version = "0.32.0"
+# Build only the mircc package instead of `--workspace` (avoids unifying SDL2/gallery-web)
+precise-builds = true
 # CI backends to support
 ci = "github"
 # The installers to generate for each app
@@ -29,3 +31,6 @@ publish-jobs = ["homebrew"]
 pr-run-mode = "plan"
 # Whether to install an updater program
 install-updater = false
+
+[dist.github-custom-runners]
+aarch64-apple-darwin = "macos-15"

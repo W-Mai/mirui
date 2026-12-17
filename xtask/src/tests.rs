@@ -3,11 +3,11 @@ use std::process::Command;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use super::{
-    RELEASE_WORKFLOW_TIMEOUT, RELEASE_WORKFLOWS, RemoteTagState, WorkflowRun,
-    ensure_clean_worktree, is_retryable_crates_io_index_lag, parse_remote_tag_sha,
+    RELEASE_WORKFLOW_TIMEOUT, RELEASE_WORKFLOWS, RemoteTagState, TAG_RELEASE_WORKFLOWS,
+    WorkflowRun, ensure_clean_worktree, is_retryable_crates_io_index_lag, parse_remote_tag_sha,
     parse_workflow_run, patch_dep_version, stage_changed_files, update_workflow_progress,
     verify_local_tag, verify_release_branch, verify_release_head, verify_remote_tag,
-    workflow_run_list_args, workspace_manifests_from_metadata,
+    workflow_run_list_args, workflow_run_list_args_for_ref, workspace_manifests_from_metadata,
 };
 
 struct TempRepo(PathBuf);
@@ -96,6 +96,14 @@ fn release_waits_for_all_expected_workflows() {
         RELEASE_WORKFLOWS.map(|workflow| workflow.required_run),
         [true, true, false]
     );
+    assert_eq!(
+        TAG_RELEASE_WORKFLOWS.map(|workflow| workflow.file),
+        ["release.yml"]
+    );
+    assert_eq!(
+        TAG_RELEASE_WORKFLOWS.map(|workflow| workflow.required_run),
+        [true]
+    );
 }
 
 #[test]
@@ -141,6 +149,25 @@ fn workflow_query_targets_main_push_for_head() {
             "ci.yml",
             "--branch",
             "main",
+            "--event",
+            "push",
+            "--commit",
+            "head-sha",
+            "--limit",
+            "1",
+            "--json",
+            "status,conclusion",
+        ]
+    );
+    assert_eq!(
+        workflow_run_list_args_for_ref("head-sha", "v0.62.0", "release.yml"),
+        [
+            "run",
+            "list",
+            "--workflow",
+            "release.yml",
+            "--branch",
+            "v0.62.0",
             "--event",
             "push",
             "--commit",
