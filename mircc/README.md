@@ -31,6 +31,21 @@ edits. Report failures without a reliable location at module level.
 # Homebrew (macOS / Linux)
 brew install W-Mai/cellar/mircc
 
+# Scoop (Windows)
+scoop bucket add w-mai https://github.com/W-Mai/scoop-bucket
+scoop install w-mai/mircc
+
+# npm / bun / pnpm (all platforms)
+npm install -g mircc
+# or run without installing: npx mircc --help
+
+# Python / pip / uvx (all platforms — pure native binary wheel)
+pip install mircc
+# or run without installing: uvx mircc --help
+
+# Docker / GHCR (linux/amd64 & linux/arm64)
+docker run --rm -v "$PWD:/work" ghcr.io/w-mai/mircc --help
+
 # Prebuilt installer (macOS / Linux)
 curl --proto '=https' --tlsv1.2 -LsSf https://github.com/W-Mai/mirui/releases/latest/download/mircc-installer.sh | sh
 

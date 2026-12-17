@@ -1,0 +1,239 @@
+name: Publish Extras (PyPI, GHCR, Scoop)
+
+on:
+  workflow_run:
+    workflows: ["Release"]
+    types: [completed]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag to publish (e.g. v0.62.0)"
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  resolve:
+    name: Resolve release tag
+    runs-on: ubuntu-24.04
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (github.event.workflow_run.event == 'push' &&
+       github.event.workflow_run.conclusion == 'success')
+    outputs:
+      tag: ${{ steps.resolve.outputs.tag }}
+      version: ${{ steps.resolve.outputs.version }}
+      major_minor: ${{ steps.resolve.outputs.major_minor }}
+      should_publish: ${{ steps.resolve.outputs.should_publish }}
+    env:
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+    steps:
+      - id: resolve
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            TAG="${{ inputs.tag }}"
+          else
+            CANDIDATE="${{ github.event.workflow_run.head_branch }}"
+            if gh release view "$CANDIDATE" --repo "${{ github.repository }}" >/dev/null 2>&1; then
+              TAG="$CANDIDATE"
+            else
+              TAG="$(gh api "repos/${{ github.repository }}/releases" \
+                --jq "[.[] | select(.target_commitish == \"${{ github.event.workflow_run.head_sha }}\" and .draft == false)][0].tag_name // \"\"")"
+            fi
+          fi
+
+          if [ -z "$TAG" ]; then
+            echo "No matching GitHub Release found; skipping."
+            echo "should_publish=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          META="$(gh release view "$TAG" --repo "${{ github.repository }}" --json tagName,isDraft,isPrerelease)"
+          IS_DRAFT="$(echo "$META" | jq -r '.isDraft')"
+          IS_PRE="$(echo "$META" | jq -r '.isPrerelease')"
+          if [ "$IS_DRAFT" = "true" ] || [ "$IS_PRE" = "true" ]; then
+            echo "Release $TAG is draft=$IS_DRAFT prerelease=$IS_PRE; skipping extra registries."
+            echo "should_publish=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          VERSION="${TAG#v}"
+          MAJOR_MINOR="$(echo "$VERSION" | awk -F. '{print $1 "." $2}')"
+          echo "Resolved release tag=$TAG version=$VERSION major_minor=$MAJOR_MINOR"
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          echo "major_minor=$MAJOR_MINOR" >> "$GITHUB_OUTPUT"
+          echo "should_publish=true" >> "$GITHUB_OUTPUT"
+
+  publish-pypi:
+    name: Publish PyPI wheels (pip / uvx)
+    needs: resolve
+    if: needs.resolve.outputs.should_publish == 'true'
+    runs-on: ubuntu-24.04
+    permissions:
+      id-token: write
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.resolve.outputs.tag }}
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Download mircc release archives
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          mkdir -p dist-archives
+          gh release download "${{ needs.resolve.outputs.tag }}" \
+            --repo "${{ github.repository }}" \
+            --dir dist-archives \
+            --pattern "mircc-aarch64-apple-darwin.tar.xz" \
+            --pattern "mircc-x86_64-apple-darwin.tar.xz" \
+            --pattern "mircc-x86_64-unknown-linux-musl.tar.xz" \
+            --pattern "mircc-aarch64-unknown-linux-musl.tar.xz" \
+            --pattern "mircc-x86_64-pc-windows-msvc.zip"
+      - name: Build platform wheels
+        run: |
+          python3 scripts/release/build_pypi_wheels.py \
+            --version "${{ needs.resolve.outputs.version }}" \
+            --artifacts-dir dist-archives \
+            --out-dir dist-wheels \
+            --readme mircc/README.md \
+            --license LICENSE
+          ls -lh dist-wheels
+      - name: Smoke-test Linux x86_64 wheel
+        run: |
+          python3 -m venv .venv-smoke
+          .venv-smoke/bin/pip install --no-deps dist-wheels/*x86_64*.whl
+          .venv-smoke/bin/mircc --version
+      - name: Publish to PyPI (OIDC Trusted Publisher)
+        uses: pypa/gh-action-pypi-publish@release/v1
+        with:
+          packages-dir: dist-wheels/
+          skip-existing: true
+
+  publish-ghcr:
+    name: Publish GHCR container (linux/amd64, linux/arm64)
+    needs: resolve
+    if: needs.resolve.outputs.should_publish == 'true'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.resolve.outputs.tag }}
+      - name: Download static musl binaries
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          mkdir -p docker-ctx/linux/amd64 docker-ctx/linux/arm64 dist-musl
+          gh release download "${{ needs.resolve.outputs.tag }}" \
+            --repo "${{ github.repository }}" \
+            --dir dist-musl \
+            --pattern "mircc-x86_64-unknown-linux-musl.tar.xz" \
+            --pattern "mircc-aarch64-unknown-linux-musl.tar.xz"
+          tar -xJf dist-musl/mircc-x86_64-unknown-linux-musl.tar.xz --strip-components=1 --wildcards -C docker-ctx/linux/amd64 '*/mircc'
+          tar -xJf dist-musl/mircc-aarch64-unknown-linux-musl.tar.xz --strip-components=1 --wildcards -C docker-ctx/linux/arm64 '*/mircc'
+          chmod +x docker-ctx/linux/amd64/mircc docker-ctx/linux/arm64/mircc
+          docker-ctx/linux/amd64/mircc --version
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Build and push multi-arch image
+        uses: docker/build-push-action@v6
+        with:
+          context: docker-ctx
+          file: scripts/release/Dockerfile.mircc
+          platforms: linux/amd64,linux/arm64
+          push: true
+          tags: |
+            ghcr.io/w-mai/mircc:${{ needs.resolve.outputs.version }}
+            ghcr.io/w-mai/mircc:${{ needs.resolve.outputs.major_minor }}
+            ghcr.io/w-mai/mircc:latest
+          labels: |
+            org.opencontainers.image.title=mircc
+            org.opencontainers.image.description=Dual-mode Rust subset compiler, bundler, and typed binding generator for mirui MRVM/.mirx modules
+            org.opencontainers.image.source=https://github.com/W-Mai/mirui
+            org.opencontainers.image.documentation=https://mirui.rs/docs/
+            org.opencontainers.image.version=${{ needs.resolve.outputs.version }}
+            org.opencontainers.image.licenses=MIT
+
+  publish-scoop:
+    name: Publish Scoop manifest (W-Mai/scoop-bucket)
+    needs: resolve
+    if: needs.resolve.outputs.should_publish == 'true'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    steps:
+      - name: Download Windows checksum
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          mkdir -p dist-win
+          gh release download "${{ needs.resolve.outputs.tag }}" \
+            --repo "${{ github.repository }}" \
+            --dir dist-win \
+            --pattern "mircc-x86_64-pc-windows-msvc.zip.sha256"
+          HASH="$(awk '{print $1}' dist-win/mircc-x86_64-pc-windows-msvc.zip.sha256)"
+          echo "win_sha256=$HASH" >> "$GITHUB_ENV"
+      - uses: actions/checkout@v4
+        with:
+          repository: W-Mai/scoop-bucket
+          token: ${{ secrets.SCOOP_BUCKET_TOKEN || secrets.HOMEBREW_TAP_TOKEN }}
+          path: scoop-bucket
+      - name: Update bucket/mircc.json and push
+        working-directory: scoop-bucket
+        run: |
+          set -euo pipefail
+          mkdir -p bucket
+          VERSION="${{ needs.resolve.outputs.version }}"
+          TAG="${{ needs.resolve.outputs.tag }}"
+          jq -n \
+            --arg version "$VERSION" \
+            --arg tag "$TAG" \
+            --arg hash "$win_sha256" \
+            '{
+              version: $version,
+              description: "Dual-mode Rust subset compiler, bundler, and typed binding generator for mirui MRVM/.mirx modules",
+              homepage: "https://mirui.rs",
+              license: "MIT",
+              architecture: {
+                "64bit": {
+                  url: ("https://github.com/W-Mai/mirui/releases/download/" + $tag + "/mircc-x86_64-pc-windows-msvc.zip"),
+                  hash: $hash,
+                  extract_dir: "mircc-x86_64-pc-windows-msvc"
+                }
+              },
+              bin: "mircc.exe",
+              checkver: {
+                github: "https://github.com/W-Mai/mirui"
+              },
+              autoupdate: {
+                architecture: {
+                  "64bit": {
+                    url: "https://github.com/W-Mai/mirui/releases/download/v$version/mircc-x86_64-pc-windows-msvc.zip"
+                  }
+                }
+              }
+            }' > bucket/mircc.json
+
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add bucket/mircc.json
+          if git diff --cached --quiet; then
+            echo "bucket/mircc.json already up to date."
+          else
+            git commit -m "mircc: update to ${VERSION}"
+            git push
+          fi

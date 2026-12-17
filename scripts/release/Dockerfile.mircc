@@ -1,0 +1,8 @@
+# syntax=docker/dockerfile:1
+FROM scratch
+
+ARG TARGETPLATFORM
+COPY ${TARGETPLATFORM}/mircc /usr/local/bin/mircc
+
+WORKDIR /work
+ENTRYPOINT ["/usr/local/bin/mircc"]

@@ -8,7 +8,7 @@ cargo-dist-version = "0.31.0"
 # CI backends to support
 ci = "github"
 # The installers to generate for each app
-installers = ["shell", "powershell", "homebrew", "msi"]
+installers = ["shell", "powershell", "homebrew", "msi", "npm"]
 # A GitHub repo to push Homebrew formulas to
 tap = "W-Mai/homebrew-cellar"
 # Target platforms to build apps for (Rust target-triple syntax)
@@ -24,7 +24,7 @@ targets = [
 # Path that installers should place binaries in
 install-path = "CARGO_HOME"
 # Publish jobs to run in CI
-publish-jobs = ["homebrew"]
+publish-jobs = ["homebrew", "npm"]
 # Which actions to run on pull requests
 pr-run-mode = "plan"
 # Whether to install an updater program
