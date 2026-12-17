@@ -90,7 +90,7 @@ jobs:
             --repo "${{ github.repository }}" \
             --dir dist-npm \
             --pattern "mircc-npm-package.tar.gz"
-      - name: Publish mircc and @mirui/mircc via OIDC Trusted Publishing
+      - name: Publish mircc and @mirui-rs/mircc via OIDC Trusted Publishing
         run: |
           set -euo pipefail
           npm --version
@@ -102,8 +102,8 @@ jobs:
             npm publish --provenance --access public dist-npm/mircc-npm-package.tar.gz
           fi
 
-          if npm view "@mirui/mircc@${VERSION}" version >/dev/null 2>&1; then
-            echo "@mirui/mircc@${VERSION} is already on npm; skipping."
+          if npm view "@mirui-rs/mircc@${VERSION}" version >/dev/null 2>&1; then
+            echo "@mirui-rs/mircc@${VERSION} is already on npm; skipping."
           else
             mkdir -p dist-npm/scoped
             tar -xzf dist-npm/mircc-npm-package.tar.gz -C dist-npm/scoped
@@ -114,9 +114,9 @@ jobs:
                 const p = `${dir}/${file}`;
                 if (!fs.existsSync(p)) continue;
                 const data = JSON.parse(fs.readFileSync(p, "utf8"));
-                data.name = "@mirui/mircc";
+                data.name = "@mirui-rs/mircc";
                 if (data.packages && data.packages[""]) {
-                  data.packages[""].name = "@mirui/mircc";
+                  data.packages[""].name = "@mirui-rs/mircc";
                 }
                 fs.writeFileSync(p, JSON.stringify(data, null, 2) + "\n");
               }

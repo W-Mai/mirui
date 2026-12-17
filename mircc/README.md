@@ -35,9 +35,9 @@ brew install W-Mai/cellar/mircc
 scoop bucket add w-mai https://github.com/W-Mai/scoop-bucket
 scoop install w-mai/mircc
 
-# npm / bun / pnpm (all platforms — both `mircc` and `@mirui/mircc` are published)
+# npm / bun / pnpm (all platforms — both `mircc` and `@mirui-rs/mircc` are published)
 npm install -g mircc
-# or: npm install -g @mirui/mircc / npx mircc --help / npx @mirui/mircc --help
+# or: npm install -g @mirui-rs/mircc / npx mircc --help / npx @mirui-rs/mircc --help
 
 # Python / pip / uvx (all platforms — pure native binary wheel)
 pip install mircc

@@ -396,7 +396,7 @@ let bind_rs: &str = &out.bind_rs;
 
 ### 命令行工具流 {#cli-workflow}
 
-可通过 Homebrew（`brew install W-Mai/cellar/mircc`）、Scoop（`scoop bucket add w-mai https://github.com/W-Mai/scoop-bucket && scoop install w-mai/mircc`）、npm（`npm i -g mircc` / `npm i -g @mirui/mircc`）、PyPI（`pip install mircc` / `uvx mircc`）、Docker（`ghcr.io/w-mai/mircc`）、`cargo binstall mircc`、`cargo install mircc` 或 GitHub Release 附带的各平台安装器安装 `mircc`。编译与打包是默认入口（与 `gcc` / `rustc` 一致）：
+可通过 Homebrew（`brew install W-Mai/cellar/mircc`）、Scoop（`scoop bucket add w-mai https://github.com/W-Mai/scoop-bucket && scoop install w-mai/mircc`）、npm（`npm i -g mircc` / `npm i -g @mirui-rs/mircc`）、PyPI（`pip install mircc` / `uvx mircc`）、Docker（`ghcr.io/w-mai/mircc`）、`cargo binstall mircc`、`cargo install mircc` 或 GitHub Release 附带的各平台安装器安装 `mircc`。编译与打包是默认入口（与 `gcc` / `rustc` 一致）：
 
 ```sh
 # 编译为 .mirx 容器并生成强类型 .bind.rs 宿主绑定
