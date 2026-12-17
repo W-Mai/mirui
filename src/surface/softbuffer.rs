@@ -14,7 +14,7 @@ use winit::application::ApplicationHandler;
 use winit::dpi::LogicalSize;
 use winit::event::WindowEvent;
 use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop, EventLoopProxy};
-use winit::window::{Window, WindowId};
+use winit::window::{CursorIcon, Window, WindowId};
 
 use super::winit_input::WinitInputState;
 use super::{
@@ -162,6 +162,7 @@ pub struct SoftbufferSurface {
     input: WinitInputState,
     needs_redraw: bool,
     dirty_since_present: bool,
+    cursor_pointer: bool,
 }
 
 impl SoftbufferSurface {
@@ -190,6 +191,7 @@ impl SoftbufferSurface {
             input: WinitInputState::new(),
             needs_redraw: true,
             dirty_since_present: false,
+            cursor_pointer: false,
         };
         this.resize_backing(inner.width, inner.height, this.window.scale_factor());
         Ok(this)
@@ -198,6 +200,18 @@ impl SoftbufferSurface {
     /// Update the native window title.
     pub fn set_title(&self, title: &str) {
         self.window.set_title(title);
+    }
+
+    /// Switch the native mouse cursor between pointing hand and default arrow.
+    pub fn set_cursor_pointer(&mut self, pointer: bool) {
+        if self.cursor_pointer != pointer {
+            self.cursor_pointer = pointer;
+            self.window.set_cursor(if pointer {
+                CursorIcon::Pointer
+            } else {
+                CursorIcon::Default
+            });
+        }
     }
 
     /// Current logical window dimensions `(width, height)`.
