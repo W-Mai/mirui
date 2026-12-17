@@ -220,6 +220,7 @@ pub fn run_window(config: PreviewConfig) -> Result<(), String> {
         session,
         frame: initial_frame,
         guest_rect: Rect::new(0, 0, gw, gh),
+        stage_size: (win_w, win_h.saturating_sub(hud_h).max(1)),
         scale,
         hud_visible: config.hud,
         diag_expanded: false,
@@ -300,7 +301,8 @@ pub fn run_window(config: PreviewConfig) -> Result<(), String> {
                 let mut st = tick_state.borrow_mut();
 
                 // 1. Drain clickable Studio HUD actions.
-                if !st.pending_actions.is_empty() {
+                let had_actions = !st.pending_actions.is_empty();
+                if had_actions {
                     let actions: Vec<HudAction> = st.pending_actions.drain(..).collect();
                     for action in actions {
                         st.apply_action(action);
@@ -328,17 +330,18 @@ pub fn run_window(config: PreviewConfig) -> Result<(), String> {
                     st.title_dirty = true;
                 }
 
-                // 3. Responsive free-flowing resize: sync Guest size to Host stage.
-                if !st.session.is_size_locked() {
-                    let (lw, lh) = app.backend.logical_size();
-                    let target_w = lw.max(1);
-                    let target_h = lh.saturating_sub(st.chrome_height()).max(1);
-                    if st.session.logical_size() != (target_w, target_h) {
-                        st.session.resize_guest(target_w, target_h);
-                        st.sync_guest_pixels();
-                        st.hud_dirty = true;
-                        st.title_dirty = true;
-                    }
+                // 3. Track Host stage size & sync responsive Free-mode Guest resize.
+                let (lw, lh) = app.backend.logical_size();
+                let next_stage = (lw.max(1), lh.saturating_sub(st.chrome_height()).max(1));
+                let stage_resized = st.stage_size != next_stage;
+                if stage_resized {
+                    st.stage_size = next_stage;
+                }
+                if !st.session.is_size_locked() && st.session.logical_size() != next_stage {
+                    st.session.resize_guest(next_stage.0, next_stage.1);
+                    st.sync_guest_pixels();
+                    st.hud_dirty = true;
+                    st.title_dirty = true;
                 }
 
                 // 4. Advance Guest clock & step frames; only copy/repaint if Guest flushed!
@@ -375,8 +378,15 @@ pub fn run_window(config: PreviewConfig) -> Result<(), String> {
 
                 if let Some(hud) = hud_slot.borrow_mut().as_mut() {
                     if hud_dirty {
-                        st.push_hud(hud);
+                        if stage_resized && !had_actions && !reload_triggered {
+                            mirui::anim::without_animation(|| st.push_hud(hud));
+                        } else {
+                            st.push_hud(hud);
+                        }
                     } else {
+                        if stage_resized {
+                            st.push_stage_targets_immediate(hud);
+                        }
                         if hover_dirty {
                             let (label, key) = st
                                 .hovered_hint

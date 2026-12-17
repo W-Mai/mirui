@@ -491,18 +491,20 @@ fn studio_chrome_renders_locked_hud_narrow_window_and_diagnostic_drawer() {
     .expect("render snap hover studio chrome");
     assert_valid_png(&snap_hover_png);
 
-    // 2. Narrow 620×340 Studio window (matches min window width) to verify HUD capsule fit
+    // 2. Narrow 620×340 Studio window WITH hover on Lock button: floating top-left
+    //    overlay must NEVER push or wrap any capsule in the bottom dock!
     let session_narrow = PreviewSession::open(cfg.clone()).expect("open narrow session");
-    let narrow_png = out_dir.join("02-studio-narrow-620x340.png");
-    mircc::preview::hud::render_studio_chrome_snapshot(
+    let narrow_png = out_dir.join("02-studio-narrow-hover-620x340.png");
+    mircc::preview::hud::render_studio_chrome_snapshot_with_hover(
         session_narrow,
         620,
         340,
         1,
         false,
+        Some((262, 320)),
         &narrow_png,
     )
-    .expect("render narrow studio chrome");
+    .expect("render narrow studio chrome with floating hover");
     assert_valid_png(&narrow_png);
 
     // 3. Expanded diagnostic drawer over preserved live Guest frame
@@ -586,6 +588,26 @@ fn studio_chrome_renders_locked_hud_narrow_window_and_diagnostic_drawer() {
     )
     .expect("render studio shortcuts cheatsheet");
     assert_valid_png(&help_png);
+
+    // 7. Declarative `mirui::anim::SNAPPY` spring transition mid-flight (160×80 -> 320×240 @ 80ms)
+    let mut spring_session =
+        PreviewSession::open(PreviewConfig::new(&src)).expect("open spring session");
+    spring_session.set_locked_size(160, 80);
+    let spring_png = out_dir.join("07-studio-spring-midflight-800x480.png");
+    mircc::preview::hud::render_studio_chrome_snapshot_with_options(
+        spring_session,
+        800,
+        480,
+        mircc::preview::hud::StudioSnapshotOptions {
+            scale: 1,
+            inspector_open: true,
+            spring_preset_to: Some((320, 240, 80)),
+            ..Default::default()
+        },
+        &spring_png,
+    )
+    .expect("render studio SNAPPY spring mid-flight");
+    assert_valid_png(&spring_png);
 
     let _ = std::fs::remove_dir_all(&temp);
 }
