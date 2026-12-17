@@ -523,12 +523,13 @@ where
                 delta_ms: elapsed_ms,
             },
         );
-        match app.try_step() {
+        let presented = match app.try_step() {
             Ok(StepOutcome::Quit) => {
                 event_loop.exit();
                 return;
             }
-            Ok(StepOutcome::Presented) | Ok(StepOutcome::Idle) => {}
+            Ok(StepOutcome::Presented) => true,
+            Ok(StepOutcome::Idle) => false,
             Err(error) => {
                 if !matches!(
                     error,
@@ -536,9 +537,10 @@ where
                 ) {
                     crate::warn!(target: "mirui::softbuffer", "frame render failed: {:?}", error);
                 }
+                false
             }
-        }
-        if keep_pacing || app.backend.has_pending_work() {
+        };
+        if keep_pacing || presented || app.backend.has_pending_work() {
             let next = Instant::now() + self.config.frame_interval();
             event_loop.set_control_flow(ControlFlow::WaitUntil(next));
         } else {
