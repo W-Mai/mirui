@@ -32,6 +32,7 @@ pub struct PackOptions {
     pub module_name_override: Option<String>,
     pub extensions: Vec<PathBuf>,
     pub strip_previews: bool,
+    pub strip_reflection: bool,
 }
 
 /// Direct (non-manifest) single-file packaging request for pre-encoded `.mirx` assets.
@@ -263,9 +264,12 @@ fn open_bundle_frames<'a>(asset: &str, bytes: &'a [u8]) -> Result<BundleFrames<'
 fn build_compiler(
     module_name: Option<String>,
     strip_previews: bool,
+    strip_reflection: bool,
     extensions: impl IntoIterator<Item = PathBuf>,
 ) -> Result<Compiler, PackError> {
-    let mut compiler = Compiler::new().with_strip_previews(strip_previews);
+    let mut compiler = Compiler::new()
+        .with_strip_previews(strip_previews)
+        .with_strip_reflection(strip_reflection);
     if let Some(name) = module_name {
         compiler = compiler.with_module_name(name);
     }
@@ -302,6 +306,7 @@ pub fn check_manifest(
     let compiler = build_compiler(
         module_name,
         opts.strip_previews || manifest.module.strip_previews,
+        opts.strip_reflection || manifest.module.strip_reflection,
         extensions,
     )?;
 
@@ -384,6 +389,7 @@ pub fn pack_manifest_in_memory(
     let compiler = build_compiler(
         module_name,
         opts.strip_previews || manifest.module.strip_previews,
+        opts.strip_reflection || manifest.module.strip_reflection,
         resolved_extensions.iter().cloned(),
     )?;
     let compiled = compiler.compile_file(&entry_path)?;
@@ -644,6 +650,7 @@ pub fn pack_direct(req: &DirectPackRequest) -> Result<PackOutput, PackError> {
     let compiler = build_compiler(
         req.options.module_name_override.clone(),
         req.options.strip_previews,
+        req.options.strip_reflection,
         req.options.extensions.iter().cloned(),
     )?;
     let compiled = compiler.compile_file(&req.entry)?;

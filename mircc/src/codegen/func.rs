@@ -438,13 +438,14 @@ impl FnCx<'_, '_> {
             let off = self.m.layout.field_offset(&ty, 0, i as u32)?;
             let k = self.slots(&fty)?;
             self.load_local(t + off, k)?;
-            match self.m.repr(&fty) {
-                Ok(super::boundary::Repr::Direct) | Err(_) => {
+            match self.m.field_storage(&fty)? {
+                super::boundary::FieldStorage::Boxed(super::boundary::Repr::Direct)
+                | super::boundary::FieldStorage::RawSlots(_) => {
                     for j in (0..k).rev() {
                         self.emit(Inst::new(Op::ModelStoreField, selector, field + j), 1, 0)?;
                     }
                 }
-                Ok(r) => {
+                super::boundary::FieldStorage::Boxed(r) => {
                     self.boxed(&r)?;
                     self.emit(Inst::new(Op::ModelStoreField, selector, field), 1, 0)?;
                 }
@@ -1062,11 +1063,12 @@ impl FnCx<'_, '_> {
                 static_selector
             };
             return match field_slot {
-                Some(field) => match self.m.repr(&e.ty) {
-                    Ok(super::boundary::Repr::Direct) | Err(_) => {
+                Some(field) => match self.m.field_storage(&e.ty)? {
+                    super::boundary::FieldStorage::Boxed(super::boundary::Repr::Direct)
+                    | super::boundary::FieldStorage::RawSlots(_) => {
                         Ok(Place::Model { selector, field })
                     }
-                    Ok(r) => {
+                    super::boundary::FieldStorage::Boxed(r) => {
                         let repr = u16::try_from(self.m.reprs.len())
                             .map_err(|_| "too many boxed fields")?;
                         self.m.reprs.push(r);
@@ -2893,8 +2895,9 @@ impl FnCx<'_, '_> {
             let fn_slots = self.slots(&fty)?;
             let foff = self.m.layout.field_offset(&rhs.ty, 0, i as u32)?;
             let may_trap_on_store = self.m.layout.owns_heap(&fty).unwrap_or(false);
-            match self.m.repr(&fty) {
-                Ok(super::boundary::Repr::Direct) | Err(_) => {
+            match self.m.field_storage(&fty)? {
+                super::boundary::FieldStorage::Boxed(super::boundary::Repr::Direct)
+                | super::boundary::FieldStorage::RawSlots(_) => {
                     prepared.push(PreparedField {
                         field,
                         local: temp + foff,
@@ -2902,7 +2905,7 @@ impl FnCx<'_, '_> {
                         may_trap_on_store,
                     });
                 }
-                Ok(r) => {
+                super::boundary::FieldStorage::Boxed(r) => {
                     self.load(Place::Local(temp + foff), fn_slots, 0)?;
                     self.boxed(&r)?;
                     let boxed_local = self.alloc_temp(1)?;

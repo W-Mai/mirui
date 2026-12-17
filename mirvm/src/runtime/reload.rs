@@ -178,29 +178,38 @@ impl VmRuntime {
         let mut refills = Vec::new();
         for (idx, model) in new_models.iter().enumerate() {
             let name = new_view.get_str(model.name_str_idx).expect("verified str");
-            let mut new_fields = Vec::with_capacity(usize::from(model.field_count));
-            for fidx in 0..model.field_count {
-                let field = model.get_field(fidx).expect("verified field");
-                let fname = new_view.get_str(field.name_str_idx).expect("verified str");
-                new_fields.push((fname, field.default_val, field.flags));
+            let mut new_fields = Vec::new();
+            if !model.item_only {
+                new_fields.reserve(usize::from(model.field_count));
+                for fidx in 0..model.field_count {
+                    let field = model.get_field(fidx).expect("verified field");
+                    let fname = new_view.get_str(field.name_str_idx).expect("verified str");
+                    new_fields.push((fname, field.default_val, field.flags));
+                }
             }
             if let Some(pos) = matched_old[idx] {
                 let slot_id = existing_slots[pos];
                 self.model_slots[slot_id.0 as usize].name = String::from(name);
                 self.model_slots[slot_id.0 as usize].owner_module = Some(module_id);
                 self.model_slots[slot_id.0 as usize].model_idx = idx as u16;
+                self.model_slots[slot_id.0 as usize].item_only = model.item_only;
                 let fresh = self.model_slots[slot_id.0 as usize].migrate_schema(
                     &new_fields,
                     old_view,
                     new_view,
                 );
-                if !fresh.is_empty() {
+                if !fresh.is_empty() && !model.item_only {
                     refills.push((idx as u16, slot_id, fresh));
                 }
                 updated_slots.push(slot_id);
             } else {
-                let mut slot = DynamicModelSlot::new(module_id, name, &new_fields);
-                slot.model_idx = idx as u16;
+                let slot = if model.item_only {
+                    DynamicModelSlot::new_item_only_placeholder(module_id, name, idx as u16)
+                } else {
+                    let mut slot = DynamicModelSlot::new(module_id, name, &new_fields);
+                    slot.model_idx = idx as u16;
+                    slot
+                };
                 let slot_id = self.alloc_model_slot(slot);
                 newly_allocated_slots.push(slot_id);
                 created.push((idx as u16, slot_id));

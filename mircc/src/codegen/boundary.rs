@@ -7,11 +7,15 @@
 //! `Val::enum_payload`. Generated code converts at those boundaries to and from
 //! the multi-slot layout ([`crate::layout`]).
 
-use miril::thir::{AdtKind, Ty};
+use std::collections::BTreeMap;
+
+use miril::thir::{AdtKind, FloatTy, IntTy, Program, Ty};
+use mirui_schema::api::TypeKind;
 
 use super::func::{FnCx, R};
 use super::ops::{self, CmpOp, Inst, NumKind, Op};
 use super::{ConstSlot, ModCx};
+use crate::layout::Layout;
 
 /// How a value of one type is held in a single wire-ABI `Val`.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -31,17 +35,177 @@ pub(crate) enum Repr {
     },
 }
 
+/// Single source of truth for how a `#[model]` field is stored in `DynamicModelSlot`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum FieldStorage {
+    /// Stored in 1 `ModelFieldSchema` slot with single-`Val` wire representation
+    /// (`Repr::Direct`, `Repr::Option`, or `Repr::Enum`).
+    Boxed(Repr),
+    /// Stored across `k` consecutive raw `ModelFieldSchema` slots (`Place::Model`).
+    RawSlots(u16),
+}
+
+impl FieldStorage {
+    pub(crate) const fn slot_count(&self) -> u16 {
+        match self {
+            Self::Boxed(_) => 1,
+            Self::RawSlots(k) => *k,
+        }
+    }
+}
+
+pub(crate) fn resolve_enum_type_id(enum_ids: &BTreeMap<String, u16>, name: &str) -> Option<u16> {
+    enum_ids.get(name).copied().or_else(|| {
+        enum_ids
+            .iter()
+            .find(|(k, _)| k.rsplit("::").next() == Some(name))
+            .map(|(_, v)| *v)
+    })
+}
+
+/// Whether a 1-slot `ty` fits inside `Val::enum_payload` without trapping at runtime.
+pub(crate) fn is_enum_payload_packable(program: &Program, ty: &Ty) -> bool {
+    match ty {
+        Ty::Bool | Ty::Char | Ty::String => true,
+        Ty::Ref(false, inner) if matches!(inner.as_ref(), Ty::Str) => true,
+        Ty::Int(
+            IntTy::I8
+            | IntTy::I16
+            | IntTy::I32
+            | IntTy::Isize
+            | IntTy::U8
+            | IntTy::U16
+            | IntTy::U32
+            | IntTy::Usize,
+        ) => true,
+        Ty::Extern(e) if e.desc.name == "Fixed" => true,
+        Ty::Adt(id) => program.adt(*id).is_some_and(|a| {
+            a.kind == AdtKind::Enum && a.variants.iter().all(|v| v.fields.is_empty())
+        }),
+        _ => false,
+    }
+}
+
+fn is_atomic_single_slot(layout: &Layout<'_>, ty: &Ty) -> Result<bool, String> {
+    Ok(match ty {
+        Ty::Bool
+        | Ty::Char
+        | Ty::String
+        | Ty::Vec(_)
+        | Ty::Signal(_)
+        | Ty::Model(_)
+        | Ty::FnPtr(..)
+        | Ty::Float(FloatTy::F32) => true,
+        Ty::Int(
+            IntTy::I8
+            | IntTy::I16
+            | IntTy::I32
+            | IntTy::Isize
+            | IntTy::U8
+            | IntTy::U16
+            | IntTy::U32
+            | IntTy::Usize,
+        ) => true,
+        Ty::Ref(..) => layout.slots(ty)? == 1,
+        Ty::Extern(e) => matches!(
+            e.desc.kind,
+            TypeKind::Opaque { slots: 1 } | TypeKind::Packed { slots: 1, .. }
+        ),
+        _ => false,
+    })
+}
+
+/// Compute the canonical [`FieldStorage`] for a `#[model]` value field.
+pub(crate) fn field_storage(
+    layout: &Layout<'_>,
+    enum_ids: &BTreeMap<String, u16>,
+    ty: &Ty,
+) -> R<FieldStorage> {
+    match ty {
+        Ty::Result(_, _) => Ok(FieldStorage::RawSlots(layout.slots(ty)?)),
+        Ty::Option(t) => {
+            if !matches!(t.as_ref(), Ty::Option(_) | Ty::Result(_, _))
+                && layout.slots(t)? == 1
+                && let FieldStorage::Boxed(inner) = field_storage(layout, enum_ids, t)?
+            {
+                return Ok(FieldStorage::Boxed(Repr::Option(Box::new(inner), 1)));
+            }
+            Ok(FieldStorage::RawSlots(layout.slots(ty)?))
+        }
+        Ty::Adt(def)
+            if layout
+                .program()
+                .adt(*def)
+                .is_some_and(|a| a.kind == AdtKind::Enum) =>
+        {
+            let adt = layout.program().adt(*def).ok_or("unknown enum")?;
+            if let Some(type_id) = resolve_enum_type_id(enum_ids, &adt.name) {
+                let mut variants = Vec::with_capacity(adt.variants.len());
+                let mut can_box = true;
+                for v in &adt.variants {
+                    match v.fields.as_slice() {
+                        [] => variants.push(None),
+                        [f] if layout.slots(&f.ty)? == 1
+                            && is_enum_payload_packable(layout.program(), &f.ty) =>
+                        {
+                            match field_storage(layout, enum_ids, &f.ty)? {
+                                FieldStorage::Boxed(r) => variants.push(Some((r, 1))),
+                                FieldStorage::RawSlots(_) => {
+                                    can_box = false;
+                                    break;
+                                }
+                            }
+                        }
+                        _ => {
+                            can_box = false;
+                            break;
+                        }
+                    }
+                }
+                if can_box {
+                    let payload = layout.slots(ty)?.saturating_sub(1);
+                    return Ok(FieldStorage::Boxed(Repr::Enum {
+                        type_id,
+                        variants,
+                        payload,
+                    }));
+                }
+            }
+            Ok(FieldStorage::RawSlots(layout.slots(ty)?))
+        }
+        t if is_atomic_single_slot(layout, t)? => Ok(FieldStorage::Boxed(Repr::Direct)),
+        t => Ok(FieldStorage::RawSlots(layout.slots(t)?)),
+    }
+}
+
 impl ModCx<'_> {
+    /// Canonical model field storage layout shared with [`crate::lower`].
+    pub(crate) fn field_storage(&self, ty: &Ty) -> R<FieldStorage> {
+        field_storage(&self.layout, &self.enum_ids, ty)
+    }
+
     /// The single-`Val` wire representation of `ty`, if it has one.
     pub(crate) fn repr(&self, ty: &Ty) -> R<Repr> {
         Ok(match ty {
-            Ty::Option(t) => Repr::Option(Box::new(self.repr(t)?), self.slots(t)?),
-            Ty::Result(a, b) => Repr::Result(Box::new((
-                self.repr(a)?,
-                self.slots(a)?,
-                self.repr(b)?,
-                self.slots(b)?,
-            ))),
+            Ty::Option(t) => {
+                if matches!(t.as_ref(), Ty::Option(_) | Ty::Result(_, _)) {
+                    return Err(format!("`{ty}` cannot be packed into one wire value"));
+                }
+                Repr::Option(Box::new(self.repr(t)?), self.slots(t)?)
+            }
+            Ty::Result(a, b) => {
+                if matches!(a.as_ref(), Ty::Result(_, _) | Ty::Option(_))
+                    || matches!(b.as_ref(), Ty::Result(_, _) | Ty::Option(_))
+                {
+                    return Err(format!("`{ty}` cannot be packed into one wire value"));
+                }
+                Repr::Result(Box::new((
+                    self.repr(a)?,
+                    self.slots(a)?,
+                    self.repr(b)?,
+                    self.slots(b)?,
+                )))
+            }
             Ty::Adt(def)
                 if self
                     .program()
@@ -56,11 +220,14 @@ impl ModCx<'_> {
                 for v in &adt.variants {
                     variants.push(match v.fields.as_slice() {
                         [] => None,
-                        [f] => Some((self.repr(&f.ty)?, self.slots(&f.ty)?)),
+                        [f] if self.slots(&f.ty)? == 1
+                            && is_enum_payload_packable(self.program(), &f.ty) =>
+                        {
+                            Some((self.repr(&f.ty)?, 1))
+                        }
                         _ => {
                             return Err(format!(
-                                "variant `{}::{}` has more than one field, which role code \
-                                 cannot hold",
+                                "variant `{}::{}` cannot be packed into one wire value",
                                 adt.name, v.name
                             ));
                         }

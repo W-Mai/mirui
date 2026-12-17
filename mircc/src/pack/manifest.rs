@@ -29,6 +29,8 @@ pub struct ModuleSection {
     pub extensions: Vec<PathBuf>,
     #[serde(default)]
     pub strip_previews: bool,
+    #[serde(default)]
+    pub strip_reflection: bool,
 }
 
 #[derive(Debug, Clone, Default, Deserialize)]

@@ -273,11 +273,14 @@ impl FnCx<'_, '_> {
             let off = self.m.layout.field_offset(&ty, 0, i as u32)?;
             let k = self.slots(&fty)?;
             self.load_local(base_local + off, k)?;
-            match self.m.repr(&fty) {
-                Ok(super::super::boundary::Repr::Direct) | Err(_) => {
+            match self.m.field_storage(&fty)? {
+                super::super::boundary::FieldStorage::Boxed(
+                    super::super::boundary::Repr::Direct,
+                )
+                | super::super::boundary::FieldStorage::RawSlots(_) => {
                     own_pushed += k;
                 }
-                Ok(r) => {
+                super::super::boundary::FieldStorage::Boxed(r) => {
                     self.boxed(&r)?;
                     own_pushed += 1;
                 }
@@ -342,8 +345,11 @@ impl FnCx<'_, '_> {
                     self.store_local(ds, 1)?;
                 }
                 let k = self.slots(&fty)?;
-                match self.m.repr(&fty) {
-                    Ok(super::super::boundary::Repr::Direct) | Err(_) => {
+                match self.m.field_storage(&fty)? {
+                    super::super::boundary::FieldStorage::Boxed(
+                        super::super::boundary::Repr::Direct,
+                    )
+                    | super::super::boundary::FieldStorage::RawSlots(_) => {
                         for j in 0..k {
                             self.emit(
                                 Inst::new(Op::ModelLoadFieldUntracked, selector, schema_field + j),
@@ -352,7 +358,7 @@ impl FnCx<'_, '_> {
                             )?;
                         }
                     }
-                    Ok(r) => {
+                    super::super::boundary::FieldStorage::Boxed(r) => {
                         self.emit(
                             Inst::new(Op::ModelLoadFieldUntracked, selector, schema_field),
                             0,

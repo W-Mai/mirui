@@ -1,0 +1,16 @@
+//! Unified `#![no_std] + alloc` `#[mirui::model]` tree inspection and
+//! path-addressed live editing core for Web Playground, `mirui-live`, and
+//! `mircc preview`.
+
+mod edit;
+mod read;
+mod types;
+
+pub(crate) use edit::edit_model;
+pub use read::decode_raw_val;
+pub(crate) use read::inspect_models;
+pub use types::{
+    DimensionKind, FieldPathSeg, FloatWidth, InspectedChild, InspectedEnumVariant, InspectedField,
+    InspectedMapEntry, InspectedNamedValue, InspectedSetEntry, InspectedValue, IntWidth,
+    ModelEditOp, ModelEditTarget, ModelNodeSnapshot, ScalarInput, builtin_color_token_decl_names,
+};

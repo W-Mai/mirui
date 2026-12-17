@@ -3640,6 +3640,24 @@ impl VmRuntime {
             .unwrap_or_default()
     }
 
+    /// Snapshot the full tree of root `#[mirui::model]` instances, nested owned
+    /// child models, and live reactive collections (`ModelList`, `ModelMap`,
+    /// `ModelSet`) for `module_id`.
+    pub fn inspect_models(&self, module_id: ModuleId) -> Vec<crate::inspect::ModelNodeSnapshot> {
+        crate::inspect::inspect_models(self, module_id)
+    }
+
+    /// Apply a type-checked, path-addressed edit or collection mutation to a
+    /// live model owned by `module_id` and notify reactive / persistence observers.
+    pub fn edit_model(
+        world: &mut World,
+        module_id: ModuleId,
+        target: &crate::inspect::ModelEditTarget,
+        op: crate::inspect::ModelEditOp,
+    ) -> Result<bool, VmError> {
+        crate::inspect::edit_model(world, module_id, target, op)
+    }
+
     /// Snapshot every live model slot owned by `module_id` for inspector UIs.
     pub fn inspect_module_models(&self, module_id: ModuleId) -> Vec<ModelSlotSnapshot> {
         let Some(loaded) = self.get_module(module_id) else {
@@ -3650,6 +3668,9 @@ impl VmRuntime {
             let Some(slot) = self.model_slots.get(slot_id.0 as usize) else {
                 continue;
             };
+            if slot.item_only {
+                continue;
+            }
             let fields = slot
                 .fields
                 .iter()
@@ -3788,14 +3809,19 @@ impl VmRuntime {
         for (model_idx, model_opt) in view.iter_models().enumerate() {
             let model = model_opt.expect("verified model");
             let name = view.get_str(model.name_str_idx).expect("verified str");
-            let mut fields = Vec::with_capacity(usize::from(model.field_count));
-            for fidx in 0..model.field_count {
-                let field = model.get_field(fidx).expect("verified field");
-                let fname = view.get_str(field.name_str_idx).expect("verified str");
-                fields.push((fname, field.default_val, field.flags));
-            }
-            let mut slot = DynamicModelSlot::new(id, name, &fields);
-            slot.model_idx = model_idx as u16;
+            let slot = if model.item_only {
+                DynamicModelSlot::new_item_only_placeholder(id, name, model_idx as u16)
+            } else {
+                let mut fields = Vec::with_capacity(usize::from(model.field_count));
+                for fidx in 0..model.field_count {
+                    let field = model.get_field(fidx).expect("verified field");
+                    let fname = view.get_str(field.name_str_idx).expect("verified str");
+                    fields.push((fname, field.default_val, field.flags));
+                }
+                let mut slot = DynamicModelSlot::new(id, name, &fields);
+                slot.model_idx = model_idx as u16;
+                slot
+            };
             let slot_id = self.alloc_model_slot(slot);
             model_slots.push(slot_id);
         }
@@ -6523,6 +6549,14 @@ pub trait MirvmAppExt {
         model_name: &str,
     ) -> Option<ModelSlotId>;
     fn read_model_field(&self, slot_id: ModelSlotId, field_name: &str) -> Result<Val, VmError>;
+    fn inspect_models(&self, module: impl Into<ModuleId>)
+    -> Vec<crate::inspect::ModelNodeSnapshot>;
+    fn edit_model(
+        &mut self,
+        module: impl Into<ModuleId>,
+        target: &crate::inspect::ModelEditTarget,
+        op: crate::inspect::ModelEditOp,
+    ) -> Result<bool, VmError>;
 }
 
 impl<B: Surface, F: RendererFactory<B>> MirvmAppExt for App<B, F> {
@@ -6626,6 +6660,26 @@ impl<B: Surface, F: RendererFactory<B>> MirvmAppExt for App<B, F> {
 
     fn read_model_field(&self, slot_id: ModelSlotId, field_name: &str) -> Result<Val, VmError> {
         VmRuntime::read_model_field_named(&self.world, slot_id, field_name)
+    }
+
+    fn inspect_models(
+        &self,
+        module: impl Into<ModuleId>,
+    ) -> Vec<crate::inspect::ModelNodeSnapshot> {
+        let id = module.into();
+        self.world
+            .resource::<VmRuntime>()
+            .map(|rt| rt.inspect_models(id))
+            .unwrap_or_default()
+    }
+
+    fn edit_model(
+        &mut self,
+        module: impl Into<ModuleId>,
+        target: &crate::inspect::ModelEditTarget,
+        op: crate::inspect::ModelEditOp,
+    ) -> Result<bool, VmError> {
+        VmRuntime::edit_model(&mut self.world, module.into(), target, op)
     }
 }
 

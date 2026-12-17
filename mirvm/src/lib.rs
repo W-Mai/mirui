@@ -19,6 +19,7 @@ pub mod format;
 mod frames;
 mod handles;
 pub mod heap;
+pub mod inspect;
 pub mod lang;
 pub mod linker;
 pub mod model;
@@ -29,6 +30,7 @@ pub mod package;
 mod paint;
 #[cfg(feature = "persistence")]
 mod persist;
+pub mod reflect;
 pub mod resources;
 pub mod runtime;
 mod scheduled;

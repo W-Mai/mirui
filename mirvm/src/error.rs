@@ -45,6 +45,7 @@ pub enum VerifyError {
     InvalidModelChild { model_index: u16 },
     InvalidModelPersist { index: u16 },
     InvalidModelWatch { index: u16 },
+    InvalidModelTypes { index: u16 },
     InvalidModuleEvent { index: u16 },
     InvalidView { index: u16 },
     InvalidComponentSchema,
@@ -183,6 +184,9 @@ impl fmt::Display for VerifyError {
             }
             Self::InvalidModelPersist { index } => {
                 write!(f, "invalid model persistence entry {index}")
+            }
+            Self::InvalidModelTypes { index } => {
+                write!(f, "invalid model reflection entry {index}")
             }
             Self::InvalidModelChild { model_index } => write!(
                 f,

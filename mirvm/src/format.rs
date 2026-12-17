@@ -141,6 +141,8 @@ pub enum SectionKind {
     ModelCollections = 21,
     /// `#[preview(...)]` viewport/theme/locale metadata descriptors, see [`PreviewDesc`].
     Previews = 22,
+    /// Strippable `#[model]` reflection type and logical-field descriptors, see [`crate::reflect::ModelTypesSchema`].
+    ModelTypes = 23,
 }
 
 impl SectionKind {
@@ -169,6 +171,7 @@ impl SectionKind {
             20 => Self::Views,
             21 => Self::ModelCollections,
             22 => Self::Previews,
+            23 => Self::ModelTypes,
             _ => return None,
         })
     }
@@ -535,6 +538,9 @@ impl ModelFieldSchema {
 pub struct ModelSchema {
     pub name_str_idx: u16,
     pub exported: bool,
+    /// True when this model only appears as an item (or owned child of an item)
+    /// inside `ModelList` / `ModelMap` and has no top-level singleton instance.
+    pub item_only: bool,
     /// Function that writes the initial fields of each new instance, or
     /// [`ModelSchema::NO_INIT`] to keep the schema defaults.
     pub init_fn: u16,
@@ -545,6 +551,9 @@ pub struct ModelSchema {
     /// instance of at most one model, and chains of ownership are acyclic
     /// and at most [`DYN_MAX_DEPTH`](mirui::core::model::DYN_MAX_DEPTH) long.
     pub children: Vec<u16>,
+    /// Field name string index (`SectionKind::Strings`, or [`Self::NO_CHILD_NAME`])
+    /// for each entry in [`Self::children`].
+    pub child_names: Vec<u16>,
 }
 
 /// Kind of an owned child entry in [`ModelSchema::children`].
@@ -669,6 +678,9 @@ impl ModelCollectionView<'_> {
 
 impl ModelSchema {
     pub const NO_INIT: u16 = u16::MAX;
+    pub const NO_CHILD_NAME: u16 = u16::MAX;
+    pub const FLAG_EXPORTED: u16 = 1 << 0;
+    pub const FLAG_ITEM_ONLY: u16 = 1 << 1;
     /// Flag of a [`children`](Self::children) entry that owns a
     /// `ModelList` of the model it names rather than one instance.
     pub const CHILD_LIST: u16 = 1 << 15;
@@ -1635,6 +1647,7 @@ pub struct ModuleView<'a> {
     views: &'a [u8],
     model_collections: &'a [u8],
     previews: &'a [u8],
+    model_types: &'a [u8],
 }
 
 /// The high bit of a component field's type tag represents `Option<scalar>`.
@@ -1820,6 +1833,14 @@ fn read_u64(bytes: &[u8], offset: usize) -> Option<u64> {
 impl<'a> ModuleView<'a> {
     pub const fn bytes(&self) -> &'a [u8] {
         self.bytes
+    }
+
+    pub const fn model_types_bytes(&self) -> &'a [u8] {
+        self.model_types
+    }
+
+    pub const fn has_model_types(&self) -> bool {
+        !self.model_types.is_empty()
     }
 
     pub(crate) fn section_sizes(&self) -> impl Iterator<Item = (SectionKind, usize)> + '_ {
@@ -2274,6 +2295,7 @@ pub struct ModelIter<'a> {
 pub struct ModelView<'a> {
     pub name_str_idx: u16,
     pub exported: bool,
+    pub item_only: bool,
     /// As [`ModelSchema::init_fn`].
     pub init_fn: u16,
     pub field_count: u16,
@@ -2288,13 +2310,22 @@ impl<'a> ModelView<'a> {
         if index >= self.child_count {
             return None;
         }
-        read_u16(self.children_bytes, usize::from(index) * 2)
+        read_u16(self.children_bytes, usize::from(index) * 4)
+    }
+
+    /// The string index of owned child `index`'s field name in the parent model,
+    /// or [`ModelSchema::NO_CHILD_NAME`] when unnamed.
+    pub fn get_child_name_str(self, index: u16) -> Option<u16> {
+        if index >= self.child_count {
+            return None;
+        }
+        read_u16(self.children_bytes, usize::from(index) * 4 + 2)
     }
 
     pub fn children(self) -> impl Iterator<Item = u16> + 'a {
         self.children_bytes
-            .chunks_exact(2)
-            .map(|pair| u16::from_le_bytes([pair[0], pair[1]]))
+            .chunks_exact(4)
+            .map(|quad| u16::from_le_bytes([quad[0], quad[1]]))
     }
 
     pub fn get_field(self, index: u16) -> Option<ModelFieldSchema> {
@@ -2345,7 +2376,7 @@ impl<'a> Iterator for ModelIter<'a> {
             return Some(None);
         };
         let children_start = end + 2;
-        let Some(children_end) = children_start.checked_add(usize::from(child_count) * 2) else {
+        let Some(children_end) = children_start.checked_add(usize::from(child_count) * 4) else {
             return Some(None);
         };
         let children_bytes = match self.bytes.get(children_start..children_end) {
@@ -2355,7 +2386,8 @@ impl<'a> Iterator for ModelIter<'a> {
         self.offset = children_end;
         Some(Some(ModelView {
             name_str_idx,
-            exported: (flags & 1) != 0,
+            exported: (flags & ModelSchema::FLAG_EXPORTED) != 0,
+            item_only: (flags & ModelSchema::FLAG_ITEM_ONLY) != 0,
             init_fn,
             field_count,
             fields_bytes,
@@ -2683,6 +2715,7 @@ pub(crate) fn verify_module_unchecked_slice(bytes: &[u8]) -> ModuleView<'_> {
     let mut views: &[u8] = &[];
     let mut model_collections: &[u8] = &[];
     let mut previews: &[u8] = &[];
+    let mut model_types: &[u8] = &[];
 
     for idx in 0..section_count {
         let entry_off = MRVM_HEADER_LEN + (idx as usize) * SECTION_ENTRY_LEN;
@@ -2713,6 +2746,7 @@ pub(crate) fn verify_module_unchecked_slice(bytes: &[u8]) -> ModuleView<'_> {
             20 => views = slice,
             21 => model_collections = slice,
             22 => previews = slice,
+            23 => model_types = slice,
             _ => {}
         }
     }
@@ -2746,6 +2780,7 @@ pub(crate) fn verify_module_unchecked_slice(bytes: &[u8]) -> ModuleView<'_> {
         views,
         model_collections,
         previews,
+        model_types,
     }
 }
 
@@ -2940,6 +2975,12 @@ fn verify_model_children(view: &ModuleView<'_>) -> Result<(), VerifyError> {
     for (model_idx, model) in models.iter().enumerate() {
         let model_index = model_idx as u16;
         for (child_idx, entry) in (0u16..).zip(model.children()) {
+            let name_str = model
+                .get_child_name_str(child_idx)
+                .ok_or(VerifyError::InvalidModelChild { model_index })?;
+            if name_str != ModelSchema::NO_CHILD_NAME && name_str >= view.string_count() {
+                return Err(VerifyError::InvalidModelChild { model_index });
+            }
             let (kind, payload) = ModelSchema::child_kind(entry);
             match kind {
                 ModelChildKind::Model => {
@@ -3744,6 +3785,7 @@ pub fn verify_module<'a>(
     let mut views: &'a [u8] = &[];
     let mut model_collections: &'a [u8] = &[];
     let mut previews: &'a [u8] = &[];
+    let mut model_types: &'a [u8] = &[];
     let mut seen_sections: u32 = 0;
 
     for idx in 0..section_count {
@@ -3796,6 +3838,7 @@ pub fn verify_module<'a>(
             20 => views = slice,
             21 => model_collections = slice,
             22 => previews = slice,
+            23 => model_types = slice,
             _ => unreachable!(),
         }
     }
@@ -3876,6 +3919,7 @@ pub fn verify_module<'a>(
         views,
         model_collections,
         previews,
+        model_types,
     };
 
     let largest_function = check_code_ranges(view, limits)?;
@@ -4079,6 +4123,7 @@ pub fn verify_module<'a>(
     verify_model_children(&view)?;
     verify_model_persist(&view, &model_field_counts)?;
     verify_model_watch(&view, &model_field_counts)?;
+    crate::reflect::verify_model_types(&view)?;
     verify_module_events(&view)?;
     verify_views(&view)?;
     if !view.views.is_empty() {
@@ -5095,6 +5140,7 @@ pub struct ModuleBuilder {
     views: Vec<ViewSchema>,
     model_collections: Vec<ModelCollectionSchema>,
     previews: Vec<PreviewDesc>,
+    model_types: Option<crate::reflect::ModelTypesSchema>,
 }
 
 impl Default for ModuleBuilder {
@@ -5122,6 +5168,7 @@ impl Default for ModuleBuilder {
             views: Vec::new(),
             model_collections: Vec::new(),
             previews: Vec::new(),
+            model_types: None,
         }
     }
 }
@@ -5251,9 +5298,11 @@ impl ModuleBuilder {
         self.models.push(ModelSchema {
             name_str_idx,
             exported,
+            item_only: false,
             init_fn: ModelSchema::NO_INIT,
             fields,
             children: Vec::new(),
+            child_names: Vec::new(),
         });
         idx
     }
@@ -5366,9 +5415,30 @@ impl ModuleBuilder {
         self.models[usize::from(model_idx)].init_fn = fn_idx;
     }
 
+    /// Mark `model_idx` as an item-only model (`ModelList` / `ModelMap` element)
+    /// without a top-level singleton instance.
+    pub fn set_model_item_only(&mut self, model_idx: u16, item_only: bool) {
+        self.models[usize::from(model_idx)].item_only = item_only;
+    }
+
+    /// Attach optional `SectionKind::ModelTypes` reflection metadata.
+    pub fn set_model_types(&mut self, schema: crate::reflect::ModelTypesSchema) {
+        self.model_types = Some(schema);
+    }
+
     /// Declare the models `model_idx` owns; see [`ModelSchema::children`].
     pub fn set_model_children(&mut self, model_idx: u16, children: Vec<u16>) {
-        self.models[usize::from(model_idx)].children = children;
+        let len = children.len();
+        let m = &mut self.models[usize::from(model_idx)];
+        m.children = children;
+        m.child_names = alloc::vec![ModelSchema::NO_CHILD_NAME; len];
+    }
+
+    /// Declare the models `model_idx` owns along with each child field's string index.
+    pub fn set_model_children_named(&mut self, model_idx: u16, children: Vec<(u16, u16)>) {
+        let m = &mut self.models[usize::from(model_idx)];
+        m.children = children.iter().map(|&(entry, _)| entry).collect();
+        m.child_names = children.iter().map(|&(_, name)| name).collect();
     }
 
     /// Declare the key ordering schema for an owned `ModelMap` or `ModelSet`
@@ -5652,7 +5722,18 @@ impl ModuleBuilder {
             desc.encode(&mut previews_sec);
         }
 
-        let sections = [
+        let model_persist_sec = self.encode_model_persist();
+        let model_watch_sec = self.encode_model_watch();
+        let module_events_sec = self.encode_module_events();
+        let views_sec = self.encode_views();
+        let model_collections_sec = self.encode_model_collections();
+        let model_types_sec = self
+            .model_types
+            .as_ref()
+            .map(crate::reflect::ModelTypesSchema::encode)
+            .unwrap_or_default();
+
+        let mut sections: Vec<(SectionKind, &[u8])> = alloc::vec![
             (SectionKind::Strings, strings_sec.as_slice()),
             (SectionKind::ConstPool, &const_sec),
             (SectionKind::Models, &models_sec),
@@ -5669,16 +5750,16 @@ impl ModuleBuilder {
             (SectionKind::ConstData, &const_data_sec),
             (SectionKind::NativeImports, &native_sec),
             (SectionKind::NativeDeps, &deps_sec),
-            (SectionKind::ModelPersist, &self.encode_model_persist()),
-            (SectionKind::ModelWatch, &self.encode_model_watch()),
-            (SectionKind::ModuleEvents, &self.encode_module_events()),
-            (SectionKind::Views, &self.encode_views()),
-            (
-                SectionKind::ModelCollections,
-                &self.encode_model_collections(),
-            ),
+            (SectionKind::ModelPersist, &model_persist_sec),
+            (SectionKind::ModelWatch, &model_watch_sec),
+            (SectionKind::ModuleEvents, &module_events_sec),
+            (SectionKind::Views, &views_sec),
+            (SectionKind::ModelCollections, &model_collections_sec),
             (SectionKind::Previews, &previews_sec),
         ];
+        if !model_types_sec.is_empty() {
+            sections.push((SectionKind::ModelTypes, &model_types_sec));
+        }
 
         let dir_end = MRVM_HEADER_LEN + sections.len() * SECTION_ENTRY_LEN;
         let mut out = Vec::new();
@@ -5749,8 +5830,15 @@ impl ModuleBuilder {
         let mut out = Vec::new();
         out.extend_from_slice(&(self.models.len() as u16).to_le_bytes());
         for model in &self.models {
+            let mut flags = 0u16;
+            if model.exported {
+                flags |= ModelSchema::FLAG_EXPORTED;
+            }
+            if model.item_only {
+                flags |= ModelSchema::FLAG_ITEM_ONLY;
+            }
             out.extend_from_slice(&model.name_str_idx.to_le_bytes());
-            out.extend_from_slice(&(u16::from(model.exported)).to_le_bytes());
+            out.extend_from_slice(&flags.to_le_bytes());
             out.extend_from_slice(&(model.fields.len() as u16).to_le_bytes());
             out.extend_from_slice(&model.init_fn.to_le_bytes());
             for field in &model.fields {
@@ -5759,8 +5847,14 @@ impl ModuleBuilder {
                 out.extend_from_slice(&field.default_val.to_le_bytes());
             }
             out.extend_from_slice(&(model.children.len() as u16).to_le_bytes());
-            for child in &model.children {
+            for (i, child) in model.children.iter().enumerate() {
+                let name = model
+                    .child_names
+                    .get(i)
+                    .copied()
+                    .unwrap_or(ModelSchema::NO_CHILD_NAME);
                 out.extend_from_slice(&child.to_le_bytes());
+                out.extend_from_slice(&name.to_le_bytes());
             }
         }
         out
@@ -6143,7 +6237,7 @@ fn reencode_module_sections(
     }
     strings_sec.extend_from_slice(&string_data);
 
-    let sections = [
+    let mut sections: Vec<(SectionKind, &[u8])> = alloc::vec![
         (SectionKind::Strings, strings_sec.as_slice()),
         (SectionKind::ConstPool, view.const_pool),
         (SectionKind::Models, view.models),
@@ -6167,6 +6261,9 @@ fn reencode_module_sections(
         (SectionKind::ModelCollections, view.model_collections),
         (SectionKind::Previews, view.previews),
     ];
+    if !view.model_types.is_empty() {
+        sections.push((SectionKind::ModelTypes, view.model_types));
+    }
 
     let dir_end = MRVM_HEADER_LEN + sections.len() * SECTION_ENTRY_LEN;
     let mut out = Vec::new();

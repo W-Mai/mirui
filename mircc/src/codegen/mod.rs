@@ -12,7 +12,7 @@
 //! slots (reference, length); `&str` is one slot holding a string handle;
 //! `Vec<T>` is one handle slot and its operations are `lang` intrinsics.
 
-mod boundary;
+pub(crate) mod boundary;
 mod func;
 pub mod intrinsics;
 pub mod ops;
@@ -427,11 +427,7 @@ fn compile_view(cx: &mut ModCx<'_>, v: &miril::thir::ViewDef) -> Result<CodegenV
                         )
                     })?;
                 let fty = &adt.variants[0].fields[fi as usize].ty;
-                let width = if cx.repr(fty).is_ok() {
-                    1
-                } else {
-                    cx.slots(fty)?
-                };
+                let width = cx.field_storage(fty)?.slot_count();
                 for j in 0..width {
                     watches.push(ViewModelWatch {
                         flags,
@@ -560,12 +556,7 @@ impl<'p> ModCx<'p> {
     }
 
     pub(crate) fn enum_type_id(&self, name: &str) -> Option<u16> {
-        self.enum_ids.get(name).copied().or_else(|| {
-            self.enum_ids
-                .iter()
-                .find(|(k, _)| k.rsplit("::").next() == Some(name))
-                .map(|(_, v)| *v)
-        })
+        boundary::resolve_enum_type_id(&self.enum_ids, name)
     }
 
     pub fn model_slots(&self, adt: DefId) -> Option<&ModelSlots> {

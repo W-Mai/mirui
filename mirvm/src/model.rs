@@ -182,6 +182,9 @@ pub struct DynamicModelSlot {
     /// Whether this is an item of an owned model list or map (or an instance an
     /// item owns), created dynamically rather than one per model declaration.
     pub(crate) item: bool,
+    /// Whether this slot is a non-instantiated schema placeholder for an
+    /// `item_only` model (`ModelSchema::FLAG_ITEM_ONLY`).
+    pub(crate) item_only: bool,
     /// Bumped when an item slot is released; an item's handle carries it,
     /// so a handle to a removed item never names the item that reuses the
     /// slot. A slot whose generation reaches its limit is never reused,
@@ -221,8 +224,30 @@ impl DynamicModelSlot {
             #[cfg(feature = "persistence")]
             persistence: None,
             item: false,
+            item_only: false,
             generation: 0,
             model_idx: 0,
+            children: Vec::new(),
+        }
+    }
+
+    pub(crate) fn new_item_only_placeholder(
+        owner_module: ModuleId,
+        name: impl Into<String>,
+        model_idx: u16,
+    ) -> Self {
+        Self {
+            owner_module: Some(owner_module),
+            name: name.into(),
+            fields: Vec::new(),
+            publish: Rc::new(DynPublish::default()),
+            model: None,
+            #[cfg(feature = "persistence")]
+            persistence: None,
+            item: false,
+            item_only: true,
+            generation: 0,
+            model_idx,
             children: Vec::new(),
         }
     }

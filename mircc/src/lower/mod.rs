@@ -4,6 +4,7 @@
 mod ecs;
 mod enchant;
 mod module_events;
+mod reflect;
 mod types;
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -20,8 +21,8 @@ use mirvm::format::{
 use mirvm::val::Val;
 
 use self::types::{
-    EnumMeta, ExprTy, ModelMeta, OwnedChildMeta, default_val_for_ty, fnv1a64, ident_name,
-    return_type_short_name, type_short_name,
+    EnumMeta, ExprTy, ModelMeta, OwnedChildMeta, fnv1a64, ident_name, return_type_short_name,
+    type_short_name,
 };
 use crate::error::CompileError;
 
@@ -106,10 +107,13 @@ pub struct Typed<'a> {
     pub native_sources: Option<&'a miril::diag::SourceMap>,
     pub program: &'a miril::thir::Program,
     pub apis: &'a [&'static mirui_schema::api::ApiDescription],
+    /// When `true`, omit `SectionKind::ModelTypes` reflection metadata.
+    pub strip_reflection: bool,
 }
 
 struct Lowerer {
     native_uses: Option<Vec<(u16, miril::diag::Span)>>,
+    strip_reflection: bool,
     builder: ModuleBuilder,
     typed: (
         miril::thir::Program,
@@ -140,6 +144,7 @@ impl Lowerer {
         Self {
             builder: ModuleBuilder::new(),
             native_uses: typed.native_sources.map(|_| Vec::new()),
+            strip_reflection: typed.strip_reflection,
             typed: (typed.program.clone(), typed.apis.to_vec()),
             typed_module: None,
             typed_scheduled: BTreeMap::new(),
@@ -221,21 +226,48 @@ impl Lowerer {
         self.register_module_events(&program.plain_structs, &program.event_impls)?;
         self.register_motion_components(&program.animates)?;
 
-        // 2. Register local #[model] structs and persistence/watch schemas
-        let typed_fields = self.typed_model_fields();
+        // 2. Register local #[model] structs and persistence/watch/reflection schemas
+        let (tp_snapshot, apis_snapshot) = (self.typed.0.clone(), self.typed.1.clone());
+        let catalog_snapshot = mirui_schema::api::SliceCatalog(&apis_snapshot);
+        let layout_snapshot =
+            crate::layout::Layout::new(&tp_snapshot).with_catalog(&catalog_snapshot);
+        let enum_ids_snapshot: BTreeMap<String, u16> = self
+            .enums
+            .iter()
+            .map(|(name, meta)| (name.clone(), meta.type_id))
+            .collect();
+        let mut reflect_builder = (!self.strip_reflection && !program.models.is_empty())
+            .then(|| reflect::ReflectBuilder::new(layout_snapshot, &enum_ids_snapshot));
         let mut claimed_owned_targets: BTreeMap<String, String> = BTreeMap::new();
         for (slot_idx, model) in program.models.iter().enumerate() {
             self.capabilities = self.capabilities.union(CapabilityMask::MODELS);
             let mname = model.name.to_string();
+            let thir_adt = tp_snapshot
+                .adts
+                .iter()
+                .find(|a| a.is_model && a.name == mname)
+                .ok_or_else(|| CompileError::Unsupported {
+                    detail: format!("model `{mname}` missing from typed program"),
+                })?;
+            let thir_fields: BTreeMap<&str, &miril::thir::Ty> = thir_adt
+                .variants
+                .first()
+                .map(|v| {
+                    v.fields
+                        .iter()
+                        .map(|f| (f.name.strip_prefix("r#").unwrap_or(&f.name), &f.ty))
+                        .collect()
+                })
+                .unwrap_or_default();
+
             let mut schema_fields: Vec<(String, u16, Val)> = Vec::new();
-            let mut field_names_owned: Vec<String> = Vec::new();
-            let mut scalar_fields: Vec<&miril::model::ModelFieldIr> = Vec::new();
-            // Per scalar field, the slots of a field stored as raw typed slots.
-            let mut typed_only: Vec<Option<u16>> = Vec::new();
+            let mut persist_slots_fields: BTreeSet<String> = BTreeSet::new();
             let mut next_schema: u16 = 0;
             let mut field_map = BTreeMap::new();
             let mut owned_children: Vec<OwnedChildMeta> = Vec::new();
             let mut field_infos = Vec::new();
+            let mut logical_fields = Vec::new();
+            let mut child_reflects = Vec::new();
 
             for field in &model.fields {
                 let fname = ident_name(&field.name);
@@ -245,6 +277,13 @@ impl Lowerer {
                         return Err(CompileError::UndefinedSymbol {
                             name: format!("model!(owned ModelList<{item_name}>)"),
                         });
+                    }
+                    if reflect_builder.is_some() {
+                        child_reflects.push(reflect::make_child_reflect(
+                            &mut self.builder,
+                            &fname,
+                            None,
+                        ));
                     }
                     owned_children.push(OwnedChildMeta {
                         field_name: fname,
@@ -266,6 +305,28 @@ impl Lowerer {
                             .map_err(|detail| {
                                 CompileError::Unsupported { detail }.at(field.name.span(), "")
                             })?;
+                    if let Some(rb) = reflect_builder.as_mut() {
+                        let key_ty = match thir_fields.get(fname.as_str()) {
+                            Some(miril::thir::Ty::ModelMap(k, ..)) => {
+                                rb.intern_key_ty(&mut self.builder, k).map_err(|detail| {
+                                    CompileError::Unsupported { detail }.at(field.name.span(), "")
+                                })?
+                            }
+                            _ => {
+                                return Err(CompileError::Unsupported {
+                                    detail: format!(
+                                        "field `{mname}.{fname}` missing ModelMap key type"
+                                    ),
+                                }
+                                .at(field.name.span(), ""));
+                            }
+                        };
+                        child_reflects.push(reflect::make_child_reflect(
+                            &mut self.builder,
+                            &fname,
+                            Some(key_ty),
+                        ));
+                    }
                     owned_children.push(OwnedChildMeta {
                         field_name: fname,
                         model_name: item_name,
@@ -280,6 +341,28 @@ impl Lowerer {
                             .map_err(|detail| {
                                 CompileError::Unsupported { detail }.at(field.name.span(), "")
                             })?;
+                    if let Some(rb) = reflect_builder.as_mut() {
+                        let key_ty = match thir_fields.get(fname.as_str()) {
+                            Some(miril::thir::Ty::ModelSet(k, ..)) => {
+                                rb.intern_key_ty(&mut self.builder, k).map_err(|detail| {
+                                    CompileError::Unsupported { detail }.at(field.name.span(), "")
+                                })?
+                            }
+                            _ => {
+                                return Err(CompileError::Unsupported {
+                                    detail: format!(
+                                        "field `{mname}.{fname}` missing ModelSet key type"
+                                    ),
+                                }
+                                .at(field.name.span(), ""));
+                            }
+                        };
+                        child_reflects.push(reflect::make_child_reflect(
+                            &mut self.builder,
+                            &fname,
+                            Some(key_ty),
+                        ));
+                    }
                     owned_children.push(OwnedChildMeta {
                         field_name: fname,
                         model_name: String::new(),
@@ -288,40 +371,8 @@ impl Lowerer {
                     });
                     continue;
                 }
-                // Owned described framework models (`TextDocument`, `NavigationPath<R>`, ...)
-                // are 1-slot handles, and any field may have any type with a slot layout.
-                if is_framework_model_field(program, &self.typed.1, field)
-                    || (field.owned_child_ty.is_none()
-                        && matches!(
-                            self.resolve_syn_ty(&field.ty),
-                            ExprTy::Unknown | ExprTy::Signal
-                        ))
-                {
-                    let Some(&slots) = typed_fields.get(&(mname.clone(), fname.clone())) else {
-                        return Err(CompileError::Unsupported {
-                            detail: format!("model field `{mname}.{fname}` has no slot layout"),
-                        }
-                        .at(field.name.span(), ""));
-                    };
-                    field_map.insert(fname.clone(), (next_schema, ExprTy::Unknown));
-                    next_schema = next_schema
-                        .checked_add(slots)
-                        .ok_or("model has too many field slots")
-                        .map_err(|detail| CompileError::Unsupported {
-                            detail: detail.into(),
-                        })?;
-                    scalar_fields.push(field);
-                    typed_only.push(Some(slots));
-                    field_infos.push(CompiledModelFieldInfo {
-                        name: fname.clone(),
-                        ty_name: type_short_name(&field.ty),
-                        observed: field.observed,
-                        export_skipped: true,
-                    });
-                    field_names_owned.push(fname);
-                    continue;
-                }
-                if let Some(child_ty) = &field.owned_child_ty {
+                let is_framework = is_framework_model_field(program, &apis_snapshot, field);
+                if !is_framework && let Some(child_ty) = &field.owned_child_ty {
                     let child_name = type_short_name(child_ty);
                     if !program.models.iter().any(|m| m.name == child_name) {
                         return Err(CompileError::UndefinedSymbol {
@@ -338,6 +389,13 @@ impl Lowerer {
                             ),
                         });
                     }
+                    if reflect_builder.is_some() {
+                        child_reflects.push(reflect::make_child_reflect(
+                            &mut self.builder,
+                            &fname,
+                            None,
+                        ));
+                    }
                     owned_children.push(OwnedChildMeta {
                         field_name: fname,
                         model_name: child_name,
@@ -346,75 +404,65 @@ impl Lowerer {
                     });
                     continue;
                 }
-                let ty_name = type_short_name(&field.ty);
-                let expr_ty = self.resolve_syn_ty(&field.ty);
-                scalar_fields.push(field);
-                typed_only.push(None);
-                field_map.insert(fname.clone(), (next_schema, expr_ty));
-                next_schema =
-                    next_schema
-                        .checked_add(1)
-                        .ok_or_else(|| CompileError::Unsupported {
-                            detail: "model has too many field slots".into(),
-                        })?;
-                field_infos.push(CompiledModelFieldInfo {
-                    name: fname.clone(),
-                    ty_name,
-                    observed: field.observed,
-                    export_skipped: field.export_skipped,
-                });
-                field_names_owned.push(fname);
-            }
-            for (i, field) in scalar_fields.iter().enumerate() {
-                let mut flags = 0u16;
-                if field.observed {
-                    flags |= ModelFieldSchema::FLAG_OBSERVED;
-                }
-                if field.export_skipped {
-                    flags |= ModelFieldSchema::FLAG_EXPORT_SKIPPED;
-                }
-                let fname = &field_names_owned[i];
-                if let Some(slots) = typed_only[i] {
-                    // Written by the init function; one schema field per slot.
-                    let flags = flags | ModelFieldSchema::FLAG_EXPORT_SKIPPED;
-                    let ty = quote::ToTokens::to_token_stream(&field.ty).to_string();
-                    let vec = slots == 1 && type_short_name(&field.ty) == "Vec";
-                    for j in 0..slots {
-                        let name = if j == 0 {
-                            fname.clone()
-                        } else {
-                            format!("{fname}#{j}")
-                        };
-                        let tag = if vec {
-                            mirvm::val::ValTag::Vec as u8
-                        } else {
-                            ModelFieldSchema::TYPED_SLOT_TAG
-                        };
-                        let hash = fnv1a64(format!("{ty}#{j}").as_bytes());
-                        let hash7 = 1 + (hash % 127) as u8;
-                        let flags = ModelFieldSchema::with_type_meta(flags, false, tag, hash7);
-                        schema_fields.push((name, flags, Val::UNIT));
+
+                let Some(&fty) = thir_fields.get(fname.as_str()) else {
+                    return Err(CompileError::Unsupported {
+                        detail: format!("model field `{mname}.{fname}` has no slot layout"),
                     }
-                    continue;
-                }
-                let expr_ty = field_map[fname].1;
-                let (optional, inner_ty) = self.model_field_inner_ty(&field.ty, expr_ty);
-                let inner_tag = expr_ty_wire_tag(inner_ty);
-                let enum_hash7 = match inner_ty {
-                    ExprTy::Enum(type_id) => {
-                        let hash = self.enum_schema_hash(type_id);
+                    .at(field.name.span(), ""));
+                };
+                let enums_ref = &self.enums;
+                let lowered = reflect::lower_model_value_field(
+                    &mut self.builder,
+                    &layout_snapshot,
+                    &enum_ids_snapshot,
+                    &fname,
+                    field.observed,
+                    field.export_skipped,
+                    is_framework,
+                    fty,
+                    |type_id| {
+                        let hash = enum_schema_hash_from(enums_ref, type_id);
                         1 + (hash % 127) as u8
+                    },
+                )
+                .map_err(|detail| CompileError::Unsupported { detail }.at(field.name.span(), ""))?;
+
+                let slot_offset = next_schema;
+                let slot_count = lowered.storage.slot_count();
+                next_schema = next_schema.checked_add(slot_count).ok_or_else(|| {
+                    CompileError::Unsupported {
+                        detail: "model has too many field slots".into(),
                     }
-                    _ => 0,
-                };
-                flags = ModelFieldSchema::with_type_meta(flags, optional, inner_tag, enum_hash7);
-                let default_val = if expr_ty == ExprTy::Str {
-                    let empty_idx = self.builder.add_str("");
-                    Val::const_str(empty_idx)
-                } else {
-                    default_val_for_ty(expr_ty)
-                };
-                schema_fields.push((fname.clone(), flags, default_val));
+                })?;
+                field_map.insert(fname.clone(), (slot_offset, ExprTy::Unknown));
+                if lowered.persist_as_slots {
+                    persist_slots_fields.insert(fname.clone());
+                }
+                if let Some(rb) = reflect_builder.as_mut() {
+                    let ty_id = rb
+                        .intern_field_ty(&mut self.builder, fty, &lowered.storage)
+                        .map_err(|detail| {
+                            CompileError::Unsupported { detail }.at(field.name.span(), "")
+                        })?;
+                    logical_fields.push(reflect::make_logical_field(
+                        &mut self.builder,
+                        &fname,
+                        field.observed,
+                        field.persisted,
+                        false,
+                        slot_offset,
+                        slot_count,
+                        ty_id,
+                    ));
+                }
+                schema_fields.extend(lowered.schema_slots);
+                field_infos.push(CompiledModelFieldInfo {
+                    name: fname,
+                    ty_name: type_short_name(&field.ty),
+                    observed: field.observed,
+                    export_skipped: lowered.bind_export_skipped,
+                });
             }
             // Each watch revision is a `u64` in two observed fields after the
             // declared ones; `{name}_revision()` reads it.
@@ -433,6 +481,22 @@ impl Lowerer {
                     })?;
                 schema_fields.push((name.clone(), flags, Val::word(0)));
                 schema_fields.push((format!("{name}#1"), flags, Val::word(0)));
+                if let Some(rb) = reflect_builder.as_mut() {
+                    let u64_ty = miril::thir::Ty::Int(miril::thir::IntTy::U64);
+                    let ty_id = rb
+                        .intern_key_ty(&mut self.builder, &u64_ty)
+                        .map_err(|detail| CompileError::Unsupported { detail })?;
+                    logical_fields.push(reflect::make_logical_field(
+                        &mut self.builder,
+                        &name,
+                        true,
+                        false,
+                        true,
+                        index,
+                        2,
+                        ty_id,
+                    ));
+                }
                 field_map.insert(name, (index, ExprTy::U32));
             }
             let model_idx = self.builder.add_model(
@@ -443,6 +507,15 @@ impl Lowerer {
                     .map(|(name, flags, val)| (name.as_str(), *flags, *val))
                     .collect::<Vec<_>>(),
             );
+            if thir_adt.is_dynamic_model {
+                self.builder.set_model_item_only(model_idx, true);
+            }
+            if let Some(rb) = reflect_builder.as_mut() {
+                rb.push_model(mirvm::reflect::ModelReflectEntry {
+                    fields: logical_fields,
+                    children: child_reflects,
+                });
+            }
             if model.exported {
                 self.builder.add_export(
                     ExportKind::Model,
@@ -452,12 +525,8 @@ impl Lowerer {
                 );
             }
             if model.persistent {
-                let typed: BTreeSet<&str> = field_names_owned
-                    .iter()
-                    .zip(&typed_only)
-                    .filter(|(_, slots)| slots.is_some())
-                    .map(|(name, _)| name.as_str())
-                    .collect();
+                let typed: BTreeSet<&str> =
+                    persist_slots_fields.iter().map(String::as_str).collect();
                 let schema = self.persist_schema(
                     program,
                     model,
@@ -552,12 +621,19 @@ impl Lowerer {
                         mirvm::format::ModelSchema::CHILD_SET
                     }
                 };
-                children.push(entry);
+                let name_str_idx = self.builder.add_str(&child.field_name);
+                children.push((entry, name_str_idx));
             }
             if !children.is_empty() {
                 self.builder
-                    .set_model_children(u16::from(meta.slot_index), children);
+                    .set_model_children_named(u16::from(meta.slot_index), children);
             }
+        }
+        if let Some(rb) = reflect_builder {
+            let schema = rb
+                .finish(&mut self.builder)
+                .map_err(|detail| CompileError::Unsupported { detail })?;
+            self.builder.set_model_types(schema);
         }
 
         // 3. Emit typed bytecode for all functions, methods, composes, systems, timers, animations, and views.
@@ -861,38 +937,8 @@ impl Lowerer {
         }
     }
 
-    fn resolve_syn_ty(&self, ty: &syn::Type) -> ExprTy {
-        self.resolve_expr_ty(&type_short_name(ty))
-    }
-
-    fn model_field_inner_ty(&self, ty: &syn::Type, expr_ty: ExprTy) -> (bool, ExprTy) {
-        if expr_ty != ExprTy::Option {
-            return (false, expr_ty);
-        }
-        if let syn::Type::Path(tp) = ty
-            && let Some(seg) = tp.path.segments.last()
-            && seg.ident == "Option"
-            && let syn::PathArguments::AngleBracketed(args) = &seg.arguments
-            && let Some(syn::GenericArgument::Type(inner_syn)) = args.args.first()
-        {
-            let inner_name = type_short_name(inner_syn);
-            let inner = self.resolve_expr_ty(&inner_name);
-            return (true, inner);
-        }
-        (true, ExprTy::Unknown)
-    }
-
     pub(super) fn enum_schema_hash(&self, type_id: u16) -> u64 {
-        use core::fmt::Write;
-        let mut sig = String::new();
-        if let Some((name, meta)) = self.enums.iter().find(|(_, m)| m.type_id == type_id) {
-            let _ = write!(&mut sig, "{name}");
-            for (variant, (discriminant, payload_ty)) in &meta.variants {
-                let payload_tag = payload_ty.map_or(0, expr_ty_wire_tag);
-                let _ = write!(&mut sig, ":{variant}={discriminant}({payload_tag})");
-            }
-        }
-        fnv1a64(sig.as_bytes())
+        enum_schema_hash_from(&self.enums, type_id)
     }
 
     /// The archive record of a `#[model(persistence)]` struct: its key,
@@ -1285,23 +1331,6 @@ impl Lowerer {
         Ok(())
     }
 
-    /// The schema slots of every field of every model, by `(model, field)`.
-    fn typed_model_fields(&self) -> BTreeMap<(String, String), u16> {
-        let (tp, apis) = &self.typed;
-        let catalog = mirui_schema::api::SliceCatalog(apis);
-        let layout = crate::layout::Layout::new(tp).with_catalog(&catalog);
-        let mut out = BTreeMap::new();
-        for adt in tp.adts.iter().filter(|a| a.is_model) {
-            for f in adt.variants.iter().flat_map(|v| &v.fields) {
-                if let Ok(slots) = layout.slots(&f.ty) {
-                    let name = f.name.strip_prefix("r#").unwrap_or(&f.name);
-                    out.insert((adt.name.clone(), name.to_owned()), slots);
-                }
-            }
-        }
-        out
-    }
-
     /// Resolve the `KeyPart` sequence for a `ModelMap<K, M>` or `ModelSet<K>`
     /// field declared on model `model_name`.
     fn collection_key_parts(
@@ -1411,6 +1440,19 @@ impl Lowerer {
             .and_then(|i| module.role_entry(miril::thir::FnId(i as u32)))?;
         Some(base + index)
     }
+}
+
+fn enum_schema_hash_from(enums: &BTreeMap<String, EnumMeta>, type_id: u16) -> u64 {
+    use core::fmt::Write;
+    let mut sig = String::new();
+    if let Some((name, meta)) = enums.iter().find(|(_, m)| m.type_id == type_id) {
+        let _ = write!(&mut sig, "{name}");
+        for (variant, (discriminant, payload_ty)) in &meta.variants {
+            let payload_tag = payload_ty.map_or(0, expr_ty_wire_tag);
+            let _ = write!(&mut sig, ":{variant}={discriminant}({payload_tag})");
+        }
+    }
+    fnv1a64(sig.as_bytes())
 }
 
 fn expr_ty_wire_tag(ty: ExprTy) -> u8 {

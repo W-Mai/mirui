@@ -114,6 +114,7 @@ pub(super) fn run_compile(args: CompileArgs) -> ExitCode {
             module_name_override: args.name,
             extensions: args.extensions,
             strip_previews: args.strip_previews,
+            strip_reflection: args.strip_reflection,
         };
         return print_pack_result(&input_path, pack_manifest(&input_path, &opts));
     }
@@ -144,6 +145,7 @@ pub(super) fn run_compile(args: CompileArgs) -> ExitCode {
             module_name_override: args.name,
             extensions: args.extensions,
             strip_previews: args.strip_previews,
+            strip_reflection: args.strip_reflection,
             ..PackOptions::default()
         };
         let req = DirectPackRequest {
@@ -167,11 +169,14 @@ fn run_check_mode(input_path: &Path, is_manifest: bool, args: &CompileArgs) -> E
             module_name_override: args.name.clone(),
             extensions: args.extensions.clone(),
             strip_previews: args.strip_previews,
+            strip_reflection: args.strip_reflection,
             ..PackOptions::default()
         };
         check_manifest(input_path, &opts).map_err(|err| err.to_string())
     } else {
-        let mut compiler = Compiler::new().with_strip_previews(args.strip_previews);
+        let mut compiler = Compiler::new()
+            .with_strip_previews(args.strip_previews)
+            .with_strip_reflection(args.strip_reflection);
         if let Some(name) = &args.name {
             compiler = compiler.with_module_name(name.clone());
         }
@@ -248,7 +253,9 @@ fn run_direct_compile(input_path: &Path, args: CompileArgs) -> ExitCode {
             .map(|mirx_path| sibling_bind_path(mirx_path, stem))
     };
 
-    let mut compiler = Compiler::new().with_strip_previews(args.strip_previews);
+    let mut compiler = Compiler::new()
+        .with_strip_previews(args.strip_previews)
+        .with_strip_reflection(args.strip_reflection);
     if let Some(name) = args.name {
         compiler = compiler.with_module_name(name);
     }

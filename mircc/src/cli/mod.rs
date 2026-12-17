@@ -117,6 +117,10 @@ pub(super) struct CompileArgs {
     #[arg(long = "strip-previews", help_heading = "Compiler")]
     pub(super) strip_previews: bool,
 
+    /// Strip `#[model]` reflection metadata (`SectionKind::ModelTypes`) from compiled bytecode
+    #[arg(long = "strip-reflection", help_heading = "Compiler")]
+    pub(super) strip_reflection: bool,
+
     /// Bundle a pre-encoded image chunk (`<name>=<file.mirx>`)
     #[arg(
         long = "image",

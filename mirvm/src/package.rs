@@ -131,6 +131,7 @@ pub struct InspectReport {
     pub export_count: u16,
     pub blueprint_count: u16,
     pub bundle_asset_count: u16,
+    pub reflection_type_count: u16,
     pub exports: Vec<String>,
 }
 
@@ -149,6 +150,8 @@ pub fn inspect_mrvm(mrvm_bytes: &[u8]) -> Result<InspectReport, PackageError> {
             exports.push(name.to_string());
         }
     }
+    let reflection_type_count = crate::reflect::ModelTypesSchema::decode(view.model_types_bytes())
+        .map_or(0, |s| s.types.len() as u16);
     Ok(InspectReport {
         module_bytes: view.bytes().len(),
         section_bytes: view.section_sizes().collect(),
@@ -166,6 +169,7 @@ pub fn inspect_mrvm(mrvm_bytes: &[u8]) -> Result<InspectReport, PackageError> {
         export_count: view.export_count(),
         blueprint_count: view.blueprint_count(),
         bundle_asset_count: view.bundle_asset_count(),
+        reflection_type_count,
         exports,
     })
 }

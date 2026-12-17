@@ -87,6 +87,7 @@ pub struct Compiler {
     module_name: Option<String>,
     native_apis: Vec<&'static mirui_schema::api::ApiDescription>,
     strip_previews: bool,
+    strip_reflection: bool,
     native_uses: bool,
 }
 
@@ -105,6 +106,12 @@ impl Compiler {
     /// Strip all `#[preview]` functions and metadata from compiled bytecode (for production MCU builds).
     pub fn with_strip_previews(mut self, strip: bool) -> Self {
         self.strip_previews = strip;
+        self
+    }
+
+    /// Strip optional `SectionKind::ModelTypes` reflection metadata from compiled bytecode.
+    pub fn with_strip_reflection(mut self, strip: bool) -> Self {
+        self.strip_reflection = strip;
         self
     }
 
@@ -244,6 +251,7 @@ impl Compiler {
                 program: typed,
                 apis: &apis,
                 native_sources: self.native_uses.then_some(&out.sources),
+                strip_reflection: self.strip_reflection,
             },
         )?;
         let bind_rs = bindgen::generate_bind_rs(&lowered.summary);

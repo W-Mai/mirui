@@ -113,6 +113,7 @@ pub(super) fn run_inspect(
                 "consts": report.const_count,
                 "fns": report.function_count,
                 "models": report.model_count,
+                "reflect_types": report.reflection_type_count,
                 "blueprints": report.blueprint_count,
                 "assets": report.bundle_asset_count,
             },
@@ -149,11 +150,12 @@ pub(super) fn run_inspect(
         format_capabilities(report.capabilities)
     );
     println!(
-        "Tables          : {} strings, {} consts, {} fns, {} models, {} blueprints, {} assets",
+        "Tables          : {} strings, {} consts, {} fns, {} models ({} reflect types), {} blueprints, {} assets",
         report.string_count,
         report.const_count,
         report.function_count,
         report.model_count,
+        report.reflection_type_count,
         report.blueprint_count,
         report.bundle_asset_count
     );
