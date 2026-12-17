@@ -1,5 +1,4 @@
 use mirui::prelude::*;
-use mirui::ui::widgets::Text;
 
 ui!(compose PlainCard(text: String) {
     Text(text)

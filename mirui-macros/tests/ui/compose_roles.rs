@@ -1,7 +1,6 @@
 use mirui::ecs::Entity;
 use mirui::prelude::*;
 use mirui::ui::ViewRegistry;
-use mirui::ui::widgets::{Button, Text};
 
 #[model]
 struct Counter {

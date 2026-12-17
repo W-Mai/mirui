@@ -51,24 +51,45 @@ fn expand_decl(name: syn::Ident, params: Vec<NicheParam>, children: &[DsTreeRef]
         })
         .collect();
 
-    let (struct_decl, param_binds) = if params.is_empty() {
+    let (struct_decl, param_binds, static_input_markers) = if params.is_empty() {
         (
             quote! {
                 #[derive(Default)]
                 pub struct #name;
             },
             quote! {},
+            Vec::new(),
         )
     } else {
+        for p in &params {
+            if !p.prop
+                && let Err(err) = miril::component::check_input_name(&p.name)
+            {
+                return err.to_compile_error();
+            }
+        }
         let field_defs = params.iter().map(|p| {
             let n = &p.name;
             let t = &p.ty;
             if p.prop {
                 quote! { pub #n: ::mirui::ui::Prop<#t> }
             } else {
-                quote! { #[property] pub #n: #t }
+                quote! { pub #n: #t }
             }
         });
+        let static_input_markers: Vec<TokenStream> = params
+            .iter()
+            .filter(|p| !p.prop && miril::component::forwarded_type(&p.ty).is_none())
+            .map(|p| {
+                let marker = format_ident!("__mirui_property_{}", p.name);
+                quote! {
+                    #[doc(hidden)]
+                    pub fn #marker(&self) -> ::mirui::__macro_support::ForwardProp {
+                        ::mirui::__macro_support::ForwardProp
+                    }
+                }
+            })
+            .collect();
         let bind_names: Vec<_> = params.iter().map(|p| &p.name).collect();
         (
             quote! {
@@ -84,6 +105,7 @@ fn expand_decl(name: syn::Ident, params: Vec<NicheParam>, children: &[DsTreeRef]
                 };
                 let ( #( #bind_names, )* ) = __mold_params;
             },
+            static_input_markers,
         )
     };
 
@@ -103,6 +125,7 @@ fn expand_decl(name: syn::Ident, params: Vec<NicheParam>, children: &[DsTreeRef]
 
         impl #name {
             #( #slot_methods )*
+            #( #static_input_markers )*
 
             #[doc(hidden)]
             pub fn __attach_scoped(cx: &mut ::mirui::ui::UiScope<'_>) {

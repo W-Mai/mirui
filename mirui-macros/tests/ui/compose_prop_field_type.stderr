@@ -1,9 +1,9 @@
 error[E0277]: the trait bound `std::string::String: From<mirui::ui::Prop<_>>` is not satisfied
-  --> tests/ui/compose_prop_field_type.rs:12:9
+  --> tests/ui/compose_prop_field_type.rs:11:9
    |
-12 | /         ui! {
-13 | |             PlainCard (text: ${ String::from("dynamic") })
-14 | |         }
+11 | /         ui! {
+12 | |             PlainCard (text: ${ String::from("dynamic") })
+13 | |         }
    | |_________^ the trait `From<mirui::ui::Prop<_>>` is not implemented for `std::string::String`
    |
    = help: `std::string::String` implements trait `From<T>`:
