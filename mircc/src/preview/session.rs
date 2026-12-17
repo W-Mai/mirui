@@ -337,6 +337,10 @@ impl PreviewSession {
         &self.assets
     }
 
+    pub fn can_toggle_assets(&self) -> bool {
+        !self.entries.is_empty() && !self.assets.is_empty()
+    }
+
     pub fn view_mode(&self) -> ViewMode {
         self.view_mode
     }

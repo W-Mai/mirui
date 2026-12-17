@@ -8,6 +8,7 @@
 
 pub mod assets;
 pub mod config;
+pub mod hud;
 pub mod session;
 pub mod stub;
 pub mod watcher;

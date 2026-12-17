@@ -442,3 +442,66 @@ fn transactional_reload_preserves_previous_frame_on_compile_error() {
 
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn studio_chrome_renders_locked_hud_narrow_window_and_diagnostic_drawer() {
+    let dump_dir = std::env::var_os("MIRCC_STUDIO_DUMP_DIR").map(PathBuf::from);
+    let temp = temp_dir("studio-chrome");
+    let out_dir = match &dump_dir {
+        Some(dir) => {
+            std::fs::create_dir_all(dir).expect("create dump dir");
+            dir.clone()
+        }
+        None => temp.clone(),
+    };
+
+    let src = temp.join("counter.rs");
+    std::fs::write(&src, SAMPLE_PREVIEW_RS).unwrap();
+
+    // 1. Standard 800×480 Studio window in Locked 2× mode with multi-variant switcher
+    let cfg = PreviewConfig::new(&src)
+        .with_theme(PreviewTheme::Dark)
+        .with_format(PreviewColorFormat::Rgba8888);
+    let session = PreviewSession::open(cfg.clone()).expect("open studio session");
+    let locked_png = out_dir.join("01-studio-locked-800x480.png");
+    mircc::preview::hud::render_studio_chrome_snapshot(session, 800, 480, 2, false, &locked_png)
+        .expect("render locked studio chrome");
+    assert_valid_png(&locked_png);
+
+    // 2. Narrow 540×340 Studio window (matches min window width) to verify HUD capsule fit
+    let session_narrow = PreviewSession::open(cfg.clone()).expect("open narrow session");
+    let narrow_png = out_dir.join("02-studio-narrow-540x340.png");
+    mircc::preview::hud::render_studio_chrome_snapshot(
+        session_narrow,
+        540,
+        340,
+        1,
+        false,
+        &narrow_png,
+    )
+    .expect("render narrow studio chrome");
+    assert_valid_png(&narrow_png);
+
+    // 3. Expanded diagnostic drawer over preserved live Guest frame
+    let mut session_err = PreviewSession::open(cfg).expect("open err session");
+    std::fs::write(&src, "use mirui::prelude::*; fn broken( { }").unwrap();
+    assert!(session_err.reload().is_err());
+    let diag_png = out_dir.join("03-studio-diag-drawer-800x520.png");
+    mircc::preview::hud::render_studio_chrome_snapshot(session_err, 800, 520, 2, true, &diag_png)
+        .expect("render studio diag drawer");
+    assert_valid_png(&diag_png);
+
+    // 4. Polished Studio FONT asset viewer inside full 760×480 Studio chrome
+    let geist_path =
+        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../src/gallery/demos/assets/ui_geist.mirx");
+    let font_cfg = PreviewConfig::new(&geist_path)
+        .with_size(640, 380)
+        .with_theme(PreviewTheme::Dark);
+    let font_session = PreviewSession::open(font_cfg).expect("open geist font session");
+    let font_png = out_dir.join("04-studio-font-viewer-760x480.png");
+    mircc::preview::hud::render_studio_chrome_snapshot(font_session, 760, 480, 1, false, &font_png)
+        .expect("render studio font viewer");
+    assert_valid_png(&font_png);
+
+    let _ = std::fs::remove_dir_all(&temp);
+}

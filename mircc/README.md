@@ -127,7 +127,7 @@ Use the asset name as an image token, for example `Image (src: "anim")`.
 `.mrvm` bytecode, and pure `.mirx` assets (`IMAGE`, `FRAMES`, `VECTOR`, `FONT`).
 
 ```bash
-# Interactive desktop window with hot reload, resizable viewport, and 28px HUD
+# Interactive desktop window with hot reload, resizable viewport, and Studio HUD
 mircc preview panel.rs
 mircc preview . --entry "Counter · Dark" --format rgb565
 
@@ -148,10 +148,12 @@ watches `.rs` / `mirvm.toml` / assets automatically (`--no-watch` disables), and
 custom `-e ext.mrapi` extensions are auto-stubbed with deterministic zero values
 (`--strict-extensions` opts into strict failure).
 
-Desktop HUD shortcuts: `[` / `]` switch `#[preview]` entries, `T` toggle light/dark
-theme, `Space` pause/resume clock, `.` single-step 16 ms, `L` toggle Lock ↔ Free
-viewport, `+` / `-` zoom scale, `Cmd/Ctrl+S` save PNG snapshot, `R` force reload,
-`F2` browse embedded assets inside composite `.mirx` bundles, `Tab` toggle HUD.
+Desktop HUD shortcuts (all controls are also clickable in the Studio dock):
+`[` / `]` switch `#[preview]` entries, `T` toggle light/dark theme, `Space`
+pause/resume clock, `.` single-step 16 ms, `L` toggle Lock ↔ Free viewport,
+`+` / `-` zoom scale, `F` toggle RGBA8888 ↔ RGB565 quantization, `Cmd/Ctrl+S`
+save PNG snapshot, `R` force reload, `F2` browse embedded assets inside
+composite `.mirx` bundles, `Tab` toggle HUD.
 
 ## Inspecting a native extension
 
