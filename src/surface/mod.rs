@@ -31,6 +31,7 @@ pub mod nuttx;
 #[cfg(any(
     test,
     feature = "wgpu",
+    feature = "softbuffer",
     all(feature = "web-canvas", target_arch = "wasm32")
 ))]
 mod pointer_slots;
@@ -49,6 +50,8 @@ pub mod sdl_gpu;
 pub(crate) mod sdl_size;
 #[cfg(feature = "std")]
 pub mod slow;
+#[cfg(feature = "softbuffer")]
+pub mod softbuffer;
 #[cfg(any(
     test,
     feature = "sdl",
@@ -69,6 +72,8 @@ mod web_input;
 pub mod wgpu_surface;
 #[cfg(all(feature = "wgpu", any(target_os = "android", target_os = "ios")))]
 pub mod wgpu_upload;
+#[cfg(any(feature = "wgpu", feature = "softbuffer"))]
+pub(crate) mod winit_input;
 #[cfg(all(test, target_os = "macos"))]
 #[path = "host_clipboard/x11/mod.rs"]
 mod x11_clipboard_contracts;

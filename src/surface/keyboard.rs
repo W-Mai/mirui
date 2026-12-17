@@ -9,7 +9,7 @@ macro_rules! mappings {
             }
         }
 
-        #[cfg(feature = "wgpu")]
+        #[cfg(any(feature = "wgpu", feature = "softbuffer"))]
         pub(super) fn from_winit(key: winit::keyboard::PhysicalKey) -> Option<crate::input::event::input::PhysicalKey> {
             use crate::input::event::input::PhysicalKey;
             match key {
@@ -47,7 +47,7 @@ macro_rules! mappings {
                     assert_eq!(from_web(stringify!($key)), Some(PhysicalKey::$key));
                     #[cfg(feature = "sdl")]
                     assert_eq!(from_sdl(sdl2::keyboard::Scancode::$sdl), Some(PhysicalKey::$key));
-                    #[cfg(feature = "wgpu")]
+                    #[cfg(any(feature = "wgpu", feature = "softbuffer"))]
                     assert_eq!(from_winit(winit::keyboard::PhysicalKey::Code(winit::keyboard::KeyCode::$key)), Some(PhysicalKey::$key));
                 )*
                 assert_eq!(from_web("Unidentified"), None);

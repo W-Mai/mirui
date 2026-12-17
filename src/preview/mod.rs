@@ -194,7 +194,8 @@ pub fn diff_textures(
     })
 }
 
-/// Write an RGBA8888 [`Texture`][crate::render::texture::Texture] to disk as a valid PNG file
+/// Write a direct-pixel [`Texture`][crate::render::texture::Texture] (`RGBA8888`,
+/// `BGRA8888`, `RGB888`, `RGB565`, or `RGB565Swapped`) to disk as an RGBA8888 PNG file
 /// without requiring external image encoder dependencies.
 #[cfg(feature = "std")]
 pub fn save_png(
@@ -207,24 +208,57 @@ pub fn save_png(
     let pixels = texture
         .read_pixels()
         .map_err(|_| Error::new(ErrorKind::InvalidData, "texture pixels unreadable"))?;
-    if pixels.direct_format() != Some(ColorFormat::RGBA8888) {
-        return Err(Error::new(
+    let format = pixels.direct_format().ok_or_else(|| {
+        Error::new(
             ErrorKind::InvalidInput,
-            "save_png requires an RGBA8888 texture",
-        ));
-    }
+            "save_png requires a direct-pixel texture",
+        )
+    })?;
     let width = u32::from(pixels.width());
     let height = u32::from(pixels.height());
     let row_bytes = width as usize * 4;
     let stride = pixels.stride();
     let bytes = pixels.bytes();
 
-    // Build filtered scanlines (filter type 0 = None per row).
+    // Build filtered scanlines (filter type 0 = None per row) in RGBA8888.
     let raw_len = (1 + row_bytes) * height as usize;
     let mut raw = alloc::vec::Vec::with_capacity(raw_len);
     for y in 0..height as usize {
         raw.push(0u8);
-        raw.extend_from_slice(&bytes[y * stride..y * stride + row_bytes]);
+        let row = &bytes[y * stride..];
+        match format {
+            ColorFormat::RGBA8888 => {
+                raw.extend_from_slice(&row[..row_bytes]);
+            }
+            ColorFormat::BGRA8888 => {
+                for px in row[..row_bytes].chunks_exact(4) {
+                    raw.extend_from_slice(&[px[2], px[1], px[0], px[3]]);
+                }
+            }
+            ColorFormat::RGB888 => {
+                for px in row[..width as usize * 3].chunks_exact(3) {
+                    raw.extend_from_slice(&[px[0], px[1], px[2], 255]);
+                }
+            }
+            ColorFormat::RGB565 | ColorFormat::RGB565Swapped => {
+                for px in row[..width as usize * 2].chunks_exact(2) {
+                    let word = if format == ColorFormat::RGB565 {
+                        u16::from_le_bytes([px[0], px[1]])
+                    } else {
+                        u16::from_be_bytes([px[0], px[1]])
+                    };
+                    let r = (word >> 11) as u8;
+                    let g = ((word >> 5) & 0x3f) as u8;
+                    let b = (word & 0x1f) as u8;
+                    raw.extend_from_slice(&[
+                        (r << 3) | (r >> 2),
+                        (g << 2) | (g >> 4),
+                        (b << 3) | (b >> 2),
+                        255,
+                    ]);
+                }
+            }
+        }
     }
 
     // Wrap raw scanlines in an uncompressed (stored) zlib stream.
@@ -306,4 +340,34 @@ fn crc32_png(kind: &[u8; 4], data: &[u8]) -> u32 {
         }
     }
     !crc
+}
+
+#[cfg(all(test, feature = "std"))]
+mod save_png_tests {
+    use super::save_png;
+    use crate::render::texture::{ColorFormat, Texture};
+
+    #[test]
+    fn save_png_supports_rgb565_and_rgba8888() {
+        let dir = std::env::temp_dir().join(format!("mirui-save-png-test-{}", std::process::id()));
+        let path_565 = dir.join("rgb565.png");
+        let path_rgba = dir.join("rgba.png");
+
+        let mut buf_565 = alloc::vec![0u8; 4 * 2 * 2];
+        buf_565[0..2].copy_from_slice(&0xF800u16.to_le_bytes()); // red
+        buf_565[2..4].copy_from_slice(&0x07E0u16.to_le_bytes()); // green
+        buf_565[4..6].copy_from_slice(&0x001Fu16.to_le_bytes()); // blue
+        let tex_565 = Texture::new(&mut buf_565, 4, 2, ColorFormat::RGB565).unwrap();
+        save_png(&path_565, &tex_565).expect("save_png rgb565");
+        let bytes = std::fs::read(&path_565).unwrap();
+        assert_eq!(&bytes[..8], &[137, 80, 78, 71, 13, 10, 26, 10]);
+
+        let mut buf_rgba = alloc::vec![0xFFu8; 4 * 2 * 4];
+        let tex_rgba = Texture::new(&mut buf_rgba, 4, 2, ColorFormat::RGBA8888).unwrap();
+        save_png(&path_rgba, &tex_rgba).expect("save_png rgba8888");
+        let bytes_rgba = std::fs::read(&path_rgba).unwrap();
+        assert_eq!(&bytes_rgba[..8], &[137, 80, 78, 71, 13, 10, 26, 10]);
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }

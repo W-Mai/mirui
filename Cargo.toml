@@ -52,6 +52,7 @@ sdl = ["dep:sdl2", "dep:objc2", "dep:objc2-foundation", "dep:objc2-app-kit", "de
 sdl-gpu = ["sdl", "dep:sdl2-sys", "dep:lyon"]
 wgpu = ["dep:wgpu", "dep:winit", "dep:bytemuck", "dep:lyon", "dep:pollster", "dep:objc2", "dep:objc2-foundation", "dep:objc2-app-kit", "dep:objc2-uniform-type-identifiers", "dep:objc2-ui-kit", "dep:objc2-core-foundation", "dep:block2", "dep:windows", "dep:windows-sys", "dep:raw-window-handle", "dep:url", "dep:x11rb", "dep:x11-dl", "dep:rustix", "dep:wayland-client", "dep:jni", "dep:ndk-context", "std"]
 wgpu-android = ["wgpu", "winit/android-native-activity"]
+softbuffer = ["std", "dep:winit", "dep:softbuffer"]
 web-canvas = [
     "dep:web-sys",
     "dep:js-sys",
@@ -98,6 +99,10 @@ optional = true
 
 [dependencies.winit]
 version = "0.30"
+optional = true
+
+[dependencies.softbuffer]
+version = "0.4"
 optional = true
 
 [dependencies.bytemuck]

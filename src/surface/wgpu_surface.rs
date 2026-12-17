@@ -11,12 +11,10 @@ use std::sync::Arc;
 
 #[cfg(not(any(target_os = "android", target_os = "ios")))]
 use winit::application::ApplicationHandler;
-use winit::event::{
-    ElementState, Ime, KeyEvent, MouseButton, MouseScrollDelta, TouchPhase, WindowEvent,
-};
+use winit::event::{ElementState, KeyEvent, MouseButton, WindowEvent};
 #[cfg(not(any(target_os = "android", target_os = "ios")))]
 use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop};
-use winit::keyboard::{Key, NamedKey};
+use winit::keyboard::Key;
 #[cfg(not(any(target_os = "android", target_os = "ios")))]
 use winit::platform::pump_events::EventLoopExtPumpEvents;
 use winit::window::Window;
@@ -25,106 +23,22 @@ use winit::window::WindowId;
 
 #[cfg(any(target_os = "android", target_os = "ios", test))]
 use super::SafeAreaInsets;
+use super::winit_input::{
+    MAX_NATIVE_TOUCHES, NativeTextInput, NativeTouchMap, physical_to_logical,
+    translate_keyboard_input, wheel_delta,
+};
 use super::{BackbufferPersistence, DisplayInfo, InputEvent, Surface, logical_from_physical};
 use crate::core::cache::InspectCaches;
 use crate::render::RenderError;
 use crate::render::texture::ColorFormat;
 use crate::types::Fixed;
 
-mod text_input;
-use text_input::NativeTextInput;
 mod config;
 pub use config::{PowerPreference, PresentMode, WgpuConfig, WgpuSurfaceError};
 #[cfg(target_os = "ios")]
 mod ios;
 #[cfg(target_os = "ios")]
 pub(crate) use ios::prepare_window;
-
-const MAX_NATIVE_TOUCHES: usize = 16;
-
-struct NativeTouchMap<const N: usize> {
-    slots: super::pointer_slots::PointerSlots<u64, N>,
-}
-
-impl<const N: usize> NativeTouchMap<N> {
-    fn new() -> Self {
-        Self {
-            slots: super::pointer_slots::PointerSlots::new(),
-        }
-    }
-
-    fn clear(&mut self) {
-        self.slots.clear();
-    }
-
-    fn input_event(
-        &mut self,
-        native_id: u64,
-        phase: TouchPhase,
-        x: Fixed,
-        y: Fixed,
-    ) -> Option<InputEvent> {
-        let id = match phase {
-            TouchPhase::Started => {
-                if self.slots.get(native_id).is_some() {
-                    return None;
-                }
-                self.slots.insert(native_id)?
-            }
-            TouchPhase::Moved => self.slots.get(native_id)?,
-            TouchPhase::Ended | TouchPhase::Cancelled => self.slots.remove(native_id)?,
-        };
-        let event = match phase {
-            TouchPhase::Started => InputEvent::PointerDown {
-                kind: crate::input::event::input::PointerKind::Touch,
-                id,
-                x,
-                y,
-            },
-            TouchPhase::Moved => InputEvent::PointerMove {
-                kind: crate::input::event::input::PointerKind::Touch,
-                id,
-                x,
-                y,
-            },
-            TouchPhase::Ended => InputEvent::PointerUp {
-                kind: crate::input::event::input::PointerKind::Touch,
-                id,
-                x,
-                y,
-            },
-            TouchPhase::Cancelled => InputEvent::PointerCancel {
-                kind: crate::input::event::input::PointerKind::Touch,
-                id,
-                x,
-                y,
-            },
-        };
-        Some(event)
-    }
-}
-
-fn physical_to_logical(x: f64, y: f64, scale: f64) -> (Fixed, Fixed) {
-    let scale = if scale.is_finite() && scale > 0.0 {
-        scale
-    } else {
-        1.0
-    };
-    (
-        Fixed::from_f32((x / scale) as f32),
-        Fixed::from_f32((y / scale) as f32),
-    )
-}
-
-fn wheel_delta(delta: MouseScrollDelta, scale: f64) -> (Fixed, Fixed) {
-    match delta {
-        MouseScrollDelta::LineDelta(x, y) => {
-            let step = crate::input::event::input::WHEEL_LINE_PIXELS.to_f32();
-            (Fixed::from_f32(-x * step), Fixed::from_f32(y * step))
-        }
-        MouseScrollDelta::PixelDelta(p) => physical_to_logical(-p.x, p.y, scale),
-    }
-}
 
 #[cfg(target_os = "android")]
 pub(crate) fn mobile_window_safe_area(window: &Window) -> SafeAreaInsets {
@@ -431,59 +345,16 @@ impl WgpuRuntime {
         repeat: bool,
         physical: Option<crate::input::event::input::PhysicalKey>,
     ) -> bool {
-        use crate::input::event::input::{
-            KEY_BACKSPACE, KEY_DELETE, KEY_END, KEY_ESCAPE, KEY_HOME, KEY_LEFT, KEY_RETURN,
-            KEY_RIGHT, KEY_UNKNOWN,
-        };
-
-        let shortcut = match key {
-            Key::Character(text) => crate::input::event::input::selection_shortcut_key(
-                text,
-                self.modifiers.unwrap_or_default(),
-            ),
-            _ => None,
-        };
-        if self.text_input.composing() && shortcut.is_none() {
-            return false;
-        }
-
-        let pressed = state == ElementState::Pressed;
-        let code = match key {
-            Key::Named(NamedKey::Backspace) => Some(KEY_BACKSPACE),
-            Key::Named(NamedKey::Delete) => Some(KEY_DELETE),
-            Key::Named(NamedKey::ArrowLeft) => Some(KEY_LEFT),
-            Key::Named(NamedKey::ArrowRight) => Some(KEY_RIGHT),
-            Key::Named(NamedKey::Home) => Some(KEY_HOME),
-            Key::Named(NamedKey::End) => Some(KEY_END),
-            Key::Named(NamedKey::Enter) => Some(KEY_RETURN),
-            Key::Named(NamedKey::Escape) => Some(KEY_ESCAPE),
-            Key::Named(NamedKey::BrowserBack) => {
-                if pressed {
-                    self.event_queue.push_back(InputEvent::Quit);
-                }
-                return pressed;
-            }
-            _ => shortcut,
-        };
-        if code.is_some() || physical.is_some() {
-            self.event_queue.push_back(InputEvent::Key {
-                physical,
-                code: code.unwrap_or(KEY_UNKNOWN),
-                pressed,
-                modifiers: self.modifiers,
-                repeat: Some(repeat),
-            });
-        }
-        if pressed
-            && shortcut.is_none()
-            && let Some(text) = text
-            && !text.chars().all(char::is_control)
-        {
-            if let Some(event) = self.text_input.keyboard_text(text) {
-                self.event_queue.push_back(event);
-            }
-        }
-        false
+        translate_keyboard_input(
+            &mut self.text_input,
+            self.modifiers,
+            &mut self.event_queue,
+            key,
+            state,
+            text,
+            repeat,
+            physical,
+        )
     }
 
     pub(crate) fn new(config: WgpuConfig) -> Self {
