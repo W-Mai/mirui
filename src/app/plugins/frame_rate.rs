@@ -39,6 +39,7 @@ impl FramePacing {
 
 #[cfg(any(
     test,
+    feature = "softbuffer",
     all(feature = "wgpu", any(target_os = "android", target_os = "ios"))
 ))]
 pub(crate) fn remaining(world: &crate::ecs::World) -> Option<u64> {

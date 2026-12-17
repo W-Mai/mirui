@@ -74,6 +74,29 @@ impl PhysicalRect {
         }
         Self::new(left, top, right - left, bottom - top)
     }
+
+    pub const fn union(self, other: Self) -> Self {
+        if self.is_empty() {
+            return other;
+        }
+        if other.is_empty() {
+            return self;
+        }
+        let left = if self.x < other.x { self.x } else { other.x };
+        let top = if self.y < other.y { self.y } else { other.y };
+        let r_self = self.right();
+        let r_other = other.right();
+        let right = if r_self > r_other { r_self } else { r_other };
+        let b_self = self.bottom();
+        let b_other = other.bottom();
+        let bottom = if b_self > b_other { b_self } else { b_other };
+        Self {
+            x: left,
+            y: top,
+            width: right - left,
+            height: bottom - top,
+        }
+    }
 }
 
 #[cfg(test)]
@@ -109,5 +132,14 @@ mod tests {
                 height: 11,
             })
         );
+    }
+
+    #[test]
+    fn union_handles_empty_and_disjoint_rects() {
+        let a = PhysicalRect::new(4, 6, 10, 8).unwrap();
+        let b = PhysicalRect::new(20, 2, 5, 12).unwrap();
+        assert_eq!(PhysicalRect::EMPTY.union(a), a);
+        assert_eq!(a.union(PhysicalRect::EMPTY), a);
+        assert_eq!(a.union(b), PhysicalRect::new(4, 2, 21, 12).unwrap());
     }
 }

@@ -208,6 +208,21 @@ impl<B: Surface, F: RendererFactory<B>> App<B, F> {
         outcome
     }
 
+    /// Advance the application's manual [`MonoClock`][crate::ecs::MonoClock] by `delta_ns`
+    /// nanoseconds without executing a step (pair with [`Self::try_step`] / [`Self::step`]
+    /// in real-time host loops).
+    ///
+    /// If no `MonoClock` resource is installed, inserts `MonoClock::manual(0)` first.
+    pub fn advance_clock_ns(&mut self, delta_ns: u64) -> &mut Self {
+        if self.world.resource::<crate::ecs::MonoClock>().is_none() {
+            self.world.insert_resource(crate::ecs::MonoClock::manual(0));
+        }
+        if let Some(clock) = self.world.resource_mut::<crate::ecs::MonoClock>() {
+            clock.advance_ns(delta_ns);
+        }
+        self
+    }
+
     /// Advance the application's manual [`MonoClock`][crate::ecs::MonoClock] by `ms`
     /// milliseconds in 16 ms frame steps, executing [`Self::step`] on each slice.
     ///
@@ -449,6 +464,7 @@ impl<B: Surface, F: RendererFactory<B>> App<B, F> {
 
     #[cfg(any(
         test,
+        feature = "softbuffer",
         all(feature = "wgpu", any(target_os = "android", target_os = "ios"))
     ))]
     pub(crate) fn tick_wait_ns(&self) -> Option<u64> {

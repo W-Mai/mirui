@@ -27,7 +27,18 @@ use crate::render::RenderError;
 use crate::render::texture::{ColorFormat, Texture};
 use crate::types::{Fixed, PhysicalRect};
 
-/// Window and pacing configuration for [`SoftbufferHost`] / [`SoftbufferSurface`].
+/// Maximum per-tick `delta_ns` (100 ms), aligned with `mirui::anim::MAX_FRAME_DT_MS`.
+const MAX_TICK_DELTA_NS: u64 = 100_000_000;
+
+/// Fallback monitor refresh rate in millihertz (60 Hz) when the OS reports none.
+const DEFAULT_REFRESH_MILLIHERTZ: u32 = 60_000;
+
+/// Window geometry and dirty-region configuration for [`SoftbufferHost`] / [`SoftbufferSurface`].
+///
+/// Active animations automatically pace to the window's live monitor refresh rate
+/// (e.g. 120 Hz ProMotion / 144 Hz / 240 Hz, falling back to 60 Hz when unreported).
+/// Install [`crate::app::plugins::FrameRateCapPlugin`] on the [`App`] to impose an
+/// explicit frame-rate cap.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct SoftbufferConfig {
     /// Allow the user to resize the desktop window freely. Defaults to `true`.
@@ -38,8 +49,6 @@ pub struct SoftbufferConfig {
     pub max_size: Option<(u16, u16)>,
     /// How dirty regions are grouped before CPU rasterization.
     pub redraw_strategy: RedrawStrategy,
-    /// Active frame-pacing cadence (frames per second) while animations are running.
-    pub target_fps: u32,
 }
 
 impl Default for SoftbufferConfig {
@@ -49,7 +58,6 @@ impl Default for SoftbufferConfig {
             min_size: None,
             max_size: None,
             redraw_strategy: RedrawStrategy::Adaptive,
-            target_fps: 60,
         }
     }
 }
@@ -78,17 +86,14 @@ impl SoftbufferConfig {
         self.redraw_strategy = strategy;
         self
     }
+}
 
-    /// Configure active animation pacing cadence (clamped to `>= 1`).
-    pub const fn with_target_fps(mut self, fps: u32) -> Self {
-        self.target_fps = if fps == 0 { 1 } else { fps };
-        self
-    }
-
-    pub(crate) fn frame_interval(self) -> Duration {
-        let fps = self.target_fps.max(1);
-        Duration::from_nanos(1_000_000_000 / u64::from(fps))
-    }
+#[inline]
+pub(crate) fn refresh_period_from_millihertz(millihertz: Option<u32>) -> Duration {
+    let mhz = millihertz
+        .filter(|&mhz| (1_000..=1_000_000).contains(&mhz))
+        .unwrap_or(DEFAULT_REFRESH_MILLIHERTZ);
+    Duration::from_nanos((1_000_000_000_000 / u64::from(mhz)).max(1))
 }
 
 /// Errors produced when creating or running a [`SoftbufferSurface`] / [`SoftbufferHost`].
@@ -140,15 +145,15 @@ impl HostWaker {
 pub struct HostTick {
     /// `true` when this iteration was triggered by [`HostWaker::wake`].
     pub woken: bool,
-    /// Elapsed milliseconds since the previous tick (capped at 100 ms).
-    pub delta_ms: u32,
+    /// Elapsed nanoseconds since the previous tick (capped at 100 ms).
+    pub delta_ns: u64,
 }
 
 /// Desktop CPU-rasterized [`Surface`] backed by `winit` + `softbuffer`.
 ///
 /// Renders into a long-lived physical `RGBA8888` byte buffer (zero per-frame
-/// allocations) and packs pixels into `softbuffer`'s `0x00RRGGBB` presentation
-/// buffer once per frame in [`Surface::end_flush`].
+/// allocations) and packs only damaged regions into `softbuffer`'s `0x00RRGGBB`
+/// presentation buffer in [`Surface::end_flush`].
 pub struct SoftbufferSurface {
     window: Arc<Window>,
     surface: softbuffer::Surface<Arc<Window>, Arc<Window>>,
@@ -161,7 +166,8 @@ pub struct SoftbufferSurface {
     redraw_strategy: RedrawStrategy,
     input: WinitInputState,
     needs_redraw: bool,
-    dirty_since_present: bool,
+    frame_damage: PhysicalRect,
+    prev_damage: PhysicalRect,
     cursor_pointer: bool,
 }
 
@@ -190,7 +196,8 @@ impl SoftbufferSurface {
             redraw_strategy: config.redraw_strategy,
             input: WinitInputState::new(),
             needs_redraw: true,
-            dirty_since_present: false,
+            frame_damage: PhysicalRect::EMPTY,
+            prev_damage: PhysicalRect::EMPTY,
             cursor_pointer: false,
         };
         this.resize_backing(inner.width, inner.height, this.window.scale_factor());
@@ -230,6 +237,16 @@ impl SoftbufferSurface {
         self.window.request_redraw();
     }
 
+    /// Query the live monitor's native frame period (e.g. 8.33 ms on 120 Hz ProMotion).
+    pub(crate) fn monitor_frame_period(&self) -> Duration {
+        let mhz = self
+            .window
+            .current_monitor()
+            .or_else(|| self.window.primary_monitor())
+            .and_then(|monitor| monitor.refresh_rate_millihertz());
+        refresh_period_from_millihertz(mhz)
+    }
+
     fn resize_backing(&mut self, width: u32, height: u32, scale_factor: f64) {
         let new_scale = scale_from_f64(scale_factor);
         let new_w = saturating_u16_from_u32(width.max(1));
@@ -240,6 +257,7 @@ impl SoftbufferSurface {
             self.buf.resize(byte_len, 0);
             self.phys_w = new_w;
             self.phys_h = new_h;
+            self.prev_damage = PhysicalRect::EMPTY;
         }
         self.scale = new_scale;
         self.needs_redraw = true;
@@ -263,6 +281,7 @@ impl SoftbufferSurface {
                 .map_err(|_| RenderError::BackendFailure)?;
             self.surface_w = width;
             self.surface_h = height;
+            self.prev_damage = PhysicalRect::EMPTY;
         }
         Ok((width, height))
     }
@@ -273,6 +292,7 @@ impl SoftbufferSurface {
                 if new_size.width > 0 && new_size.height > 0 {
                     let scale = self.window.scale_factor();
                     self.resize_backing(new_size.width, new_size.height, scale);
+                    self.window.request_redraw();
                 }
                 false
             }
@@ -280,6 +300,7 @@ impl SoftbufferSurface {
                 let inner = self.window.inner_size();
                 if inner.width > 0 && inner.height > 0 {
                     self.resize_backing(inner.width, inner.height, scale_factor);
+                    self.window.request_redraw();
                 }
                 false
             }
@@ -320,32 +341,74 @@ impl Surface for SoftbufferSurface {
         (u32::from(self.phys_w), u32::from(self.phys_h))
     }
 
-    fn flush(&mut self, _area: PhysicalRect) -> Result<(), RenderError> {
-        self.dirty_since_present = true;
+    fn flush(&mut self, area: PhysicalRect) -> Result<(), RenderError> {
+        self.frame_damage = self.frame_damage.union(area);
         Ok(())
     }
 
     fn end_flush(&mut self) -> Result<(), RenderError> {
-        if !self.dirty_since_present && !self.needs_redraw {
+        let full = PhysicalRect::from_size(self.phys_w, self.phys_h);
+        let raw_damage = if self.needs_redraw {
+            full
+        } else {
+            self.frame_damage
+        };
+        let Some(cur_damage) = raw_damage.intersection(full) else {
+            self.frame_damage = PhysicalRect::EMPTY;
+            self.needs_redraw = false;
             return Ok(());
-        }
+        };
+
         let (width, height) = self.ensure_surface_size()?;
         let mut buffer = self
             .surface
             .buffer_mut()
             .map_err(|_| RenderError::BackendFailure)?;
+        let age = buffer.age();
+        let pack_rect = match age {
+            1 => cur_damage,
+            2 if !self.prev_damage.is_empty() => cur_damage
+                .union(self.prev_damage)
+                .intersection(full)
+                .unwrap_or(full),
+            _ => full,
+        };
+
         let expected = width as usize * height as usize;
         if buffer.len() >= expected && self.buf.len() >= expected * 4 {
-            pack_rgba8888_to_xrgb8888(&self.buf[..expected * 4], &mut buffer[..expected]);
+            pack_rgba8888_rect_to_xrgb8888(
+                &self.buf[..expected * 4],
+                &mut buffer[..expected],
+                width as usize,
+                pack_rect,
+            );
         }
-        buffer.present().map_err(|_| RenderError::BackendFailure)?;
-        self.dirty_since_present = false;
+
+        if let (Some(dw), Some(dh)) = (
+            NonZeroU32::new(u32::from(cur_damage.width())),
+            NonZeroU32::new(u32::from(cur_damage.height())),
+        ) {
+            let rect = softbuffer::Rect {
+                x: u32::from(cur_damage.x()),
+                y: u32::from(cur_damage.y()),
+                width: dw,
+                height: dh,
+            };
+            buffer
+                .present_with_damage(&[rect])
+                .map_err(|_| RenderError::BackendFailure)?;
+        } else {
+            buffer.present().map_err(|_| RenderError::BackendFailure)?;
+        }
+
+        self.prev_damage = cur_damage;
+        self.frame_damage = PhysicalRect::EMPTY;
         self.needs_redraw = false;
         Ok(())
     }
 
     fn abort_flush(&mut self) {
-        self.dirty_since_present = false;
+        self.frame_damage = PhysicalRect::EMPTY;
     }
 
     fn poll_event(&mut self) -> Option<InputEvent> {
@@ -377,8 +440,35 @@ impl FramebufferAccess for SoftbufferSurface {
     }
 }
 
-/// Pack RGBA8888 byte pixels (`[R, G, B, A]`) into `softbuffer`'s native
-/// `0x00RRGGBB` `u32` buffer without allocating.
+/// Pack RGBA8888 byte pixels (`[R, G, B, A]`) inside `rect` into `softbuffer`'s
+/// native `0x00RRGGBB` `u32` buffer without allocating.
+#[inline]
+pub(crate) fn pack_rgba8888_rect_to_xrgb8888(
+    src: &[u8],
+    dst: &mut [u32],
+    stride_px: usize,
+    rect: PhysicalRect,
+) {
+    if rect.is_empty() || stride_px == 0 {
+        return;
+    }
+    let x0 = usize::from(rect.x());
+    let y0 = usize::from(rect.y());
+    let x1 = usize::from(rect.right());
+    let y1 = usize::from(rect.bottom());
+    if x0 == 0 && x1 == stride_px {
+        let px_start = y0 * stride_px;
+        let px_end = y1 * stride_px;
+        pack_rgba8888_to_xrgb8888(&src[px_start * 4..px_end * 4], &mut dst[px_start..px_end]);
+        return;
+    }
+    for row in y0..y1 {
+        let px_start = row * stride_px + x0;
+        let px_end = row * stride_px + x1;
+        pack_rgba8888_to_xrgb8888(&src[px_start * 4..px_end * 4], &mut dst[px_start..px_end]);
+    }
+}
+
 #[inline]
 pub(crate) fn pack_rgba8888_to_xrgb8888(src: &[u8], dst: &mut [u32]) {
     for (rgba, out) in src.chunks_exact(4).zip(dst.iter_mut()) {
@@ -422,7 +512,7 @@ impl SoftbufferHost {
         }
     }
 
-    /// Override default window and frame-pacing configuration.
+    /// Override default window geometry and redraw configuration.
     pub fn with_config(mut self, config: SoftbufferConfig) -> Self {
         self.config = config;
         self
@@ -438,10 +528,10 @@ impl SoftbufferHost {
 
     /// Run a mirui [`App`] with a [`HostWaker`] and per-tick callback.
     ///
-    /// `on_tick` runs on every wakeup before `app.try_step()`. Return `true`
-    /// while continuous pacing is needed (for example, active animations or a
-    /// running Guest clock); return `false` to let the event loop sleep until
-    /// the next OS event or [`HostWaker::wake`] call.
+    /// `on_tick` runs on every frame before `app.try_step()`. Return `true`
+    /// while continuous pacing is needed (for example, a running Guest clock);
+    /// return `false` to let the event loop sleep once native animations settle
+    /// until the next OS event or [`HostWaker::wake`] call.
     pub fn run_with_hooks<Build, OnTick>(
         self,
         build: Build,
@@ -473,6 +563,7 @@ impl SoftbufferHost {
             woken: false,
             stepped_in_redraw: false,
             last_tick: Instant::now(),
+            next_frame_at: None,
         };
         event_loop
             .run_app(&mut runner)
@@ -481,6 +572,21 @@ impl SoftbufferHost {
             return Err(error);
         }
         Ok(())
+    }
+}
+
+/// Compute the next phase-locked frame deadline without accumulating render or timer jitter.
+#[inline]
+fn next_phase_deadline(
+    prev_deadline: Option<Instant>,
+    frame_start: Instant,
+    period: Duration,
+) -> Instant {
+    let anchor = prev_deadline.unwrap_or(frame_start);
+    if frame_start.saturating_duration_since(anchor) >= period {
+        frame_start + period
+    } else {
+        anchor + period
     }
 }
 
@@ -497,6 +603,7 @@ struct SoftbufferRunner<Build, OnTick> {
     woken: bool,
     stepped_in_redraw: bool,
     last_tick: Instant,
+    next_frame_at: Option<Instant>,
 }
 
 impl<Build, OnTick> SoftbufferRunner<Build, OnTick>
@@ -508,21 +615,17 @@ where
         let Some(app) = self.app.as_mut() else {
             return;
         };
-        let now = Instant::now();
-        let elapsed_ms = now
+        let frame_start = Instant::now();
+        let raw_ns = frame_start
             .saturating_duration_since(self.last_tick)
-            .as_millis()
-            .min(100) as u32;
-        self.last_tick = now;
+            .as_nanos();
+        let delta_ns = u64::try_from(raw_ns)
+            .unwrap_or(MAX_TICK_DELTA_NS)
+            .min(MAX_TICK_DELTA_NS);
+        self.last_tick = frame_start;
 
         let woken = core::mem::take(&mut self.woken);
-        let keep_pacing = (self.on_tick)(
-            app,
-            HostTick {
-                woken,
-                delta_ms: elapsed_ms,
-            },
-        );
+        let keep_pacing = (self.on_tick)(app, HostTick { woken, delta_ns });
         let presented = match app.try_step() {
             Ok(StepOutcome::Quit) => {
                 event_loop.exit();
@@ -540,10 +643,20 @@ where
                 false
             }
         };
+
         if keep_pacing || presented || app.backend.has_pending_work() {
-            let next = Instant::now() + self.config.frame_interval();
-            event_loop.set_control_flow(ControlFlow::WaitUntil(next));
+            let deadline = match app.tick_wait_ns() {
+                Some(wait_ns) => Instant::now() + Duration::from_nanos(wait_ns),
+                None => next_phase_deadline(
+                    self.next_frame_at,
+                    frame_start,
+                    app.backend.monitor_frame_period(),
+                ),
+            };
+            self.next_frame_at = Some(deadline);
+            event_loop.set_control_flow(ControlFlow::WaitUntil(deadline));
         } else {
+            self.next_frame_at = None;
             event_loop.set_control_flow(ControlFlow::Wait);
         }
     }
@@ -592,11 +705,13 @@ where
             if let Err(err) = app.render() {
                 crate::warn!(target: "mirui::softbuffer", "initial frame render failed: {:?}", err);
             }
-            self.last_tick = Instant::now();
+            let now = Instant::now();
+            let period = app.backend.monitor_frame_period();
+            let first_deadline = now + period;
+            self.last_tick = now;
+            self.next_frame_at = Some(first_deadline);
             self.app = Some(app);
-            event_loop.set_control_flow(ControlFlow::WaitUntil(
-                Instant::now() + self.config.frame_interval(),
-            ));
+            event_loop.set_control_flow(ControlFlow::WaitUntil(first_deadline));
         }
     }
 
@@ -634,6 +749,15 @@ where
             self.stepped_in_redraw = false;
             return;
         }
+        // Coalesce high-frequency pointer/key events inside the active vsync interval
+        // instead of burning sub-millisecond full-frame CPU passes and truncating dt.
+        if let Some(deadline) = self.next_frame_at
+            && !self.woken
+            && Instant::now() < deadline
+        {
+            event_loop.set_control_flow(ControlFlow::WaitUntil(deadline));
+            return;
+        }
         if let Some(app) = self.app.as_mut() {
             app.backend.finish_input_batch();
         }
@@ -646,36 +770,68 @@ mod tests {
     use super::*;
 
     #[test]
-    fn config_builders_and_frame_interval() {
+    fn config_builders_and_monitor_refresh_periods() {
         let cfg = SoftbufferConfig::default()
             .with_resizable(false)
             .with_min_size(160, 120)
             .with_max_size(1920, 1080)
-            .with_redraw_strategy(RedrawStrategy::BoundingBox)
-            .with_target_fps(30);
+            .with_redraw_strategy(RedrawStrategy::BoundingBox);
         assert!(!cfg.resizable);
         assert_eq!(cfg.min_size, Some((160, 120)));
         assert_eq!(cfg.max_size, Some((1920, 1080)));
         assert_eq!(cfg.redraw_strategy, RedrawStrategy::BoundingBox);
-        assert_eq!(cfg.target_fps, 30);
-        assert_eq!(
-            cfg.frame_interval(),
-            Duration::from_nanos(1_000_000_000 / 30)
-        );
 
-        // Zero FPS clamps to 1 rather than dividing by zero.
-        assert_eq!(SoftbufferConfig::default().with_target_fps(0).target_fps, 1);
+        // 120 Hz ProMotion -> 8_333_333 ns; 144 Hz -> 6_944_444 ns; unreported -> 60 Hz.
+        assert_eq!(
+            refresh_period_from_millihertz(Some(120_000)),
+            Duration::from_nanos(8_333_333)
+        );
+        assert_eq!(
+            refresh_period_from_millihertz(Some(144_000)),
+            Duration::from_nanos(6_944_444)
+        );
+        assert_eq!(
+            refresh_period_from_millihertz(None),
+            Duration::from_nanos(16_666_666)
+        );
     }
 
     #[test]
-    fn pack_rgba8888_to_xrgb8888_preserves_channels() {
-        let src = [
-            0x12, 0x34, 0x56, 0xFF, // pixel 0
-            0xAB, 0xCD, 0xEF, 0x40, // pixel 1 (alpha ignored by 0x00RRGGBB)
-        ];
-        let mut dst = [0u32; 2];
-        pack_rgba8888_to_xrgb8888(&src, &mut dst);
-        assert_eq!(dst, [0x0012_3456, 0x00AB_CDEF]);
+    fn phase_deadline_eliminates_jitter_drift_and_reanchors_after_stall() {
+        let t0 = Instant::now();
+        let period = Duration::from_nanos(8_333_333); // 120 Hz
+
+        // First frame anchors to t0 + period even if render took time after t0.
+        let d1 = next_phase_deadline(None, t0, period);
+        assert_eq!(d1, t0 + period);
+
+        // OS wakes 300 us late: next deadline still steps cleanly from d1 (zero drift!).
+        let late_wake = d1 + Duration::from_micros(300);
+        let d2 = next_phase_deadline(Some(d1), late_wake, period);
+        assert_eq!(d2, t0 + period * 2);
+
+        // Multi-frame stall (>= 1 period late) re-anchors to stall_end + period.
+        let stall_wake = d2 + Duration::from_millis(40);
+        let d3 = next_phase_deadline(Some(d2), stall_wake, period);
+        assert_eq!(d3, stall_wake + period);
+    }
+
+    #[test]
+    fn pack_rgba8888_subrect_updates_only_damaged_region() {
+        // 4x2 framebuffer; update only a 2x1 sub-rect at (1, 1).
+        let mut src = [0u8; 4 * 2 * 4];
+        // Pixel (1, 1) = index 5, Pixel (2, 1) = index 6
+        src[5 * 4..5 * 4 + 4].copy_from_slice(&[0x12, 0x34, 0x56, 0xFF]);
+        src[6 * 4..6 * 4 + 4].copy_from_slice(&[0xAB, 0xCD, 0xEF, 0x40]);
+
+        let mut dst = [0xDEAD_BEEFu32; 8];
+        let damage = PhysicalRect::new(1, 1, 2, 1).unwrap();
+        pack_rgba8888_rect_to_xrgb8888(&src, &mut dst, 4, damage);
+
+        assert_eq!(dst[4], 0xDEAD_BEEF);
+        assert_eq!(dst[5], 0x0012_3456);
+        assert_eq!(dst[6], 0x00AB_CDEF);
+        assert_eq!(dst[7], 0xDEAD_BEEF);
     }
 
     #[test]
