@@ -287,8 +287,8 @@ pub fn panel() -> Entity {
 
 ```sh
 mircc inspect dist/my_ext.mrapi
-mircc check panel.rs --extension dist/my_ext.mrapi
-mircc compile panel.rs --extension dist/my_ext.mrapi --out-mirx dist/panel.mirx
+mircc --check panel.rs -e dist/my_ext.mrapi
+mircc panel.rs -e dist/my_ext.mrapi -o dist/panel.mirx --no-bind
 ```
 
 4. 在宿主中通过 `ModuleResourcesPlugin::new().with_native_api::<MyExt>()` 或 `VmRuntime::new().with_native_api::<MyExt>()?` 注册实现。模块记录了每个依赖的命名空间、版本、指纹和所用的调用编号。缺少实现或接口不匹配时，VM 会在执行前拒绝加载。
@@ -298,8 +298,8 @@ mircc compile panel.rs --extension dist/my_ext.mrapi --out-mirx dist/panel.mirx
 直接检查 `.mrapi` 时，工具先核验文件和指纹，再列出声明与全部调用。若模块只使用扩展中的 `boost`，可以用同一份描述查看[固件配置](#native-profile)选中的那一项。
 
 ```sh
-mircc native-profile dist/panel.mirx --api my_ext=::my_ext::MyExt --out device.rs
-mircc inspect device.rs --extension dist/my_ext.mrapi
+mircc link dist/panel.mirx --api my_ext=::my_ext::MyExt -o device.rs
+mircc inspect device.rs -e dist/my_ext.mrapi
 ```
 
 两个报告中的 `my_ext#5` 都指向这个示例的 `boost(x: u32) -> u32`。编号由当前声明的顺序决定。扩展发生变化后，应使用匹配的描述重新生成配置。
@@ -396,35 +396,40 @@ let bind_rs: &str = &out.bind_rs;
 
 ### 命令行工具流 {#cli-workflow}
 
+可通过 Homebrew（`brew install W-Mai/cellar/mircc`）、`cargo binstall mircc`、`cargo install mircc` 或 GitHub Release 附带的各平台安装器安装 `mircc`。编译与打包是默认入口（与 `gcc` / `rustc` 一致）：
+
 ```sh
 # 编译为 .mirx 容器并生成强类型 .bind.rs 宿主绑定
-cargo run -p mircc -- compile modules/hud.rs \
+mircc modules/hud.rs \
   --name hud \
-  --out-mirx dist/hud.mirx \
-  --out-bind src/generated/hud.bind.rs
-  # --extension dist/my_ext.mrapi
+  -o dist/hud.mirx \
+  --bind src/generated/hud.bind.rs
+  # -e dist/my_ext.mrapi
 
-# 仅执行类型与安全子集校验，不写出产物
-cargo run -p mircc -- check modules/hud.rs # --extension dist/my_ext.mrapi
+# 仅执行类型与安全子集校验，不写出产物（同时支持 .rs 与 mirvm.toml）
+mircc --check modules/hud.rs # -e dist/my_ext.mrapi
 
-# 格式化模块源码中的 `ui!` / `style!` 块（CI 中可加 `--check`）
-cargo run -p mircc -- fmt --check modules/hud.rs
+# 格式化模块源码中的 `ui!` 块（CI 可加 `--check`，编辑器可用 `--stdin`）
+mircc fmt --check modules/
 
 # 扫描模块文件或目录中的所有 `#[preview]` 入口
-cargo run -p mircc -- previews modules/ --json
+mircc previews modules/ --json
 
 # 检视 ABI 指纹、推导权限掩码、可执行/指令/各段体积与导出符号
-cargo run -p mircc -- inspect dist/hud.mirx
+mircc inspect dist/hud.mirx
+
+# 生成终端自动补全脚本（bash、zsh、fish、powershell、elvish）
+mircc completions zsh
 ```
 
 ### 按模块裁剪固件中的原生调用 {#native-profile}
 
-如果设备要运行的模块已经确定，把这些模块的编译产物一起交给 `mircc`。
+如果设备要运行的模块已经确定，把这些模块的编译产物一起交给 `mircc link`。
 它会读取导入表，合并重复的调用，生成一份 Rust 表达式。
 例如，一台控制器需要在仪表盘和设置页之间切换，可以这样生成配置。
 
 ```sh
-mircc native-profile dist/hud.mirx dist/settings.mirx --out firmware/src/device.rs
+mircc link dist/hud.mirx dist/settings.mirx -o firmware/src/device.rs
 mircc inspect firmware/src/device.rs
 ```
 
@@ -523,21 +528,21 @@ let mirx_bytes: Vec<u8> = ModulePackage::new(out.mrvm_bytes)
 
 模块热更新或卸载时，其专属字体、纹理、矢量与词表会自动替换或回收，不会污染宿主或其他模块。
 
-### 使用 `mircc pack` 与 `icu` 声明式打包 {#mircc-pack}
+### 使用 `mircc` 与 `icu` 声明式打包 {#mircc-pack}
 
-在命令行工作流中，`mircc pack` 负责编译模块源码、合并 `.toml`/`.json` 国际化词表，并将预编码的 `.mirx` 资产以零解码、零重编码方式嫁接进模块容器：
+在命令行工作流中，直接向 `mircc` 传入资产参数或 `mirvm.toml` 清单即可编译模块源码、合并 `.toml`/`.json` 国际化词表，并将预编码的 `.mirx` 资产以零解码、零重编码方式嫁接进模块容器：
 
 ```sh
 # 直接打包预编码 .mirx 资产（零外部工具依赖）：
-mircc pack src/hud.rs \
+mircc src/hud.rs \
   --image gauge_bg=assets/gauge_bg.mirx \
   --frames anim=assets/anim.mirx \
   --vector bolt_icon=assets/bolt.mirx \
   --font hud_mono:14=assets/hud_mono.mirx \
   --i18n en=i18n/en.toml
 
-# 使用声明式清单打包（声明原始 .png/.svg/.ttf/.gif/.apng/.webp 时按需调用外部 `icu`）：
-mircc pack mirvm.toml
+# 使用声明式清单打包（在项目目录内也可直接执行 `mircc .`）：
+mircc mirvm.toml
 ```
 
 `mirvm.toml` 清单可声明模块产物路径、i18n 词表、预编码 `mirx` 资产以及原始媒体源文件（`src`）；原始媒体通过外部 [`icu`](https://github.com/W-Mai/icu)（`cargo install icu_tool`）转码，并按内容哈希缓存在 `.mircc-cache/`：

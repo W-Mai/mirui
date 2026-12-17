@@ -53,7 +53,7 @@ fn extension_file_loads_into_the_compiler_catalog() {
     assert!(mircc::Compiler::new().with_api_file(&path).is_err());
 
     let status = std::process::Command::new(env!("CARGO_BIN_EXE_mircc"))
-        .args(["compile", "missing.rs", "--extension"])
+        .args(["missing.rs", "--extension"])
         .arg(&path)
         .output()
         .unwrap();

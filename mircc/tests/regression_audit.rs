@@ -485,7 +485,7 @@ fn mircc_cli_flags_version_no_bind_and_inspect_capabilities() {
     let ver_str = String::from_utf8_lossy(&ver.stdout);
     assert!(ver_str.contains("mircc"), "stdout: {ver_str}");
 
-    // 2. Missing value after `--out-mrvm` fails cleanly (non-zero exit)
+    // 2. Missing value after `--mrvm` fails cleanly (non-zero exit)
     let tmp = std::env::temp_dir().join(format!("mircc_cli_test_{}", std::process::id()));
     std::fs::create_dir_all(&tmp).unwrap();
     let src_path = tmp.join("sample.rs");
@@ -505,49 +505,43 @@ fn mircc_cli_flags_version_no_bind_and_inspect_capabilities() {
     .unwrap();
 
     let missing_val = Command::new(bin)
-        .args(["compile", src_path.to_str().unwrap(), "--out-mrvm"])
+        .args([src_path.to_str().unwrap(), "--mrvm"])
         .output()
         .expect("run missing flag");
     assert!(
         !missing_val.status.success(),
-        "missing value after --out-mrvm must fail"
+        "missing value after --mrvm must fail"
     );
 
-    // 3. `--out-mrvm <path>` WITHOUT `--out-bind` only writes `.mrvm` (does NOT silently write `.bind.rs`!)
+    // 3. `-o <path.mrvm>` WITHOUT `--bind` only writes `.mrvm` (does NOT silently write `.bind.rs`!)
     let mrvm_out = tmp.join("only.mrvm");
     let implicit_bind = tmp.join("sample.bind.rs");
     let ok_mrvm = Command::new(bin)
-        .args([
-            "compile",
-            src_path.to_str().unwrap(),
-            "--out-mrvm",
-            mrvm_out.to_str().unwrap(),
-        ])
+        .args([src_path.to_str().unwrap(), "-o", mrvm_out.to_str().unwrap()])
         .output()
-        .expect("run compile --out-mrvm");
+        .expect("run -o only.mrvm");
     assert!(
         ok_mrvm.status.success(),
         "stderr: {}",
         String::from_utf8_lossy(&ok_mrvm.stderr)
     );
-    assert!(mrvm_out.exists(), "--out-mrvm must be written");
+    assert!(mrvm_out.exists(), "-o <file.mrvm> must be written");
     assert!(
         !implicit_bind.exists(),
-        "--out-mrvm alone must not implicitly create sample.bind.rs"
+        "-o <file.mrvm> alone must not implicitly create sample.bind.rs"
     );
 
-    // 4. `--out-mirx <path> --no-bind` writes `.mirx` and `inspect` prints readable capability names
+    // 4. `-o <path.mirx> --no-bind` writes `.mirx` and `inspect` prints readable capability names
     let mirx_out = tmp.join("sample.mirx");
     let ok_mirx = Command::new(bin)
         .args([
-            "compile",
             src_path.to_str().unwrap(),
-            "--out-mirx",
+            "-o",
             mirx_out.to_str().unwrap(),
             "--no-bind",
         ])
         .output()
-        .expect("run compile --out-mirx --no-bind");
+        .expect("run -o sample.mirx --no-bind");
     assert!(
         ok_mirx.status.success(),
         "stderr: {}",

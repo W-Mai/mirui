@@ -382,7 +382,7 @@ fn advance(counter: model!(Counter)) {
 - **`#![no_std]` 零稳态分配沙箱** — `mirvm` 内置单遍字节码 Verifier，在零 `unsafe` 前提下强制执行指令预算与调用栈上限，并隔离挂载故障（损坏或缺失的模块由 `mirvm::mount` 渲染安全故障框，绝不 panic 拖垮宿主固件）。
 - **原子热替换并保留运行时状态** — 重载 `.mirx` 模块时原子替换其 UI 树、系统与定时器，同时按兼容的字段 schema 保留已存活的 `#[model]` 实例状态，实现 OTA 换肤与功能升级不丢用户状态。
 - **自包含 `.mirx` 包与零样板扩展接口** — `mirvm.toml` 可将多文件 Rust 源码与字体、图片、矢量、多语言词表及第三方扩展资产（如 2.5D `SpriteStack` 模型）打包进单个 `.mirx` 文件，并自动生成类型安全常量模块 `mod assets;`。外部扩展通过 `#[mirui::native(commands(...))]`、`mirui::ecs::DeferredCommands` 与 `ModuleResourcesPlugin::with_asset::<A>()` 无缝接入。
-- **一等 `#[preview]`、固件选表裁剪与 Live-Link** — `#[preview(name, size, theme)]` 统一服务无头仿真测试与多变体预览；`mircc native-profile` + `ModuleResourcesPlugin::from_profile` + `VmLimits::mcu_standard()` 可将固件精确裁剪到目标模块所需的原生调用集合；[`mirui-live`](extensions/live) 则通过 USB / UART / BLE / TCP / WebHID 将真机直连 [Playground Studio](https://mirui.rs/playground/)，实现零烧录推送、2D X-Ray、设备日志回传与双向状态同步。
+- **一等 `#[preview]`、固件选表裁剪与 Live-Link** — `#[preview(name, size, theme)]` 统一服务无头仿真测试与多变体预览；`mircc link` + `ModuleResourcesPlugin::from_profile` + `VmLimits::mcu_standard()` 可将固件精确裁剪到目标模块所需的原生调用集合；[`mirui-live`](extensions/live) 则通过 USB / UART / BLE / TCP / WebHID 将真机直连 [Playground Studio](https://mirui.rs/playground/)，实现零烧录推送、2D X-Ray、设备日志回传与双向状态同步。
 
 ```rust
 // 1. 一次编写（既可静态编译进固件，也可由 mircc 打包为 hud.mirx）：
@@ -440,7 +440,7 @@ ui! {
 | --- | --- | --- |
 | **`mirui-schema`** | 控件、样式、事件、Token、图标的稳定数值 ID、`schema_abi_fingerprint()` 与原生 `ApiCatalog` 线格式 | `#![no_std]` |
 | **`miril`** | 共享 `syn` + `xrune` 解析前端、HIR 名称解析、基于 `ApiCatalog` 的类型推断与 THIR 降级 | 宿主 / 构建期 |
-| **`mircc`** | 安全 Rust 子集编译器（`mircc::Compiler` 与 CLI：`compile`、`pack`、`check`、`fmt`、`previews`、`native-profile`、`inspect`） | `std` 与 `wasm32` |
+| **`mircc`** | 安全 Rust 子集编译器（`mircc::Compiler` 与 CLI：默认编译/打包/`--check`、`fmt`、`inspect`、`link`、`previews`、`completions`） | `std` 与 `wasm32` |
 | **`mirvm`** | 单遍字节码校验器、原生 API 链接器、`NativeProfile`、`ModuleResourcesPlugin`、`mirvm::mount` 与每 `World` 独立 `VmRuntime` | `#![no_std]` + `alloc` |
 | **`mirx`** | 受检二进制容器，在单文件内封装 `MODULE` 字节码及 `FONT`、`IMAGE`、`FRAMES`、`VECTOR`、`META`（i18n）与扩展块 | `#![no_std]` |
 | **`mirui-live`** | 传输无关 COBS/CRC 线协议、`#![no_std]` `LiveHost` / `LivePreview` 与 `std` `HostClient`，提供真机实时热重载与双向镜像 | `#![no_std]` / `std` |

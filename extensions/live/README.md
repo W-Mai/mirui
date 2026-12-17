@@ -94,7 +94,7 @@ set with `cargo tree -e features -i mirvm` in the firmware project.
 Generate a profile from every compiled module the firmware needs to support.
 
 ```bash
-mircc native-profile panel.mirx clock.mirx --out firmware/src/device.rs
+mircc link panel.mirx clock.mirx -o firmware/src/device.rs
 ```
 
 In the firmware entry point, attach Live once with that selection.

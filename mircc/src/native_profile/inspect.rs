@@ -1,10 +1,11 @@
-//! Read the literal expression written by native-profile without evaluating Rust.
+//! Read the literal expression written by `mircc link` without evaluating Rust.
 
 use super::{Namespace, path_name};
 use crate::api_report::{Listing, count_label};
 use mirui::api::{ApiCatalog, ApiDescription, SliceCatalog};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write;
+use std::path::PathBuf;
 use syn::{LitInt, LitStr, Token, bracketed, parenthesized, parse::ParseStream};
 
 type Profile = BTreeMap<String, (String, Namespace)>;
@@ -109,7 +110,10 @@ fn describe(
     Ok(())
 }
 
-pub(crate) fn inspect(bytes: &[u8], extensions: &[&str]) -> Result<String, String> {
+fn load_profile_and_catalog(
+    bytes: &[u8],
+    extensions: &[PathBuf],
+) -> Result<(Profile, mircc::Compiler), String> {
     let source = std::str::from_utf8(bytes).map_err(|_| "expected a UTF-8 native profile")?;
     let profile = parse(source).map_err(|err| {
         let start = err.span().start();
@@ -139,6 +143,14 @@ pub(crate) fn inspect(bytes: &[u8], extensions: &[&str]) -> Result<String, Strin
             ));
         }
     }
+    Ok((profile, compiler))
+}
+
+pub(crate) fn inspect(bytes: &[u8], extensions: &[PathBuf]) -> Result<String, String> {
+    let (profile, compiler) = load_profile_and_catalog(bytes, extensions)?;
+    let extras = compiler.api_catalog();
+    let apis = mircc::frontend::catalog_apis(extras.descriptions());
+    let catalog = SliceCatalog(&apis);
     let count: usize = profile.values().map(|(_, ns)| ns.ids.len()).sum();
     let mut report = format!("Native profile  {}\n", count_label(count));
     for (name, (manifest, table)) in profile {
@@ -163,6 +175,70 @@ pub(crate) fn inspect(bytes: &[u8], extensions: &[&str]) -> Result<String, Strin
         }
     }
     Ok(report)
+}
+
+pub(crate) fn inspect_json(
+    bytes: &[u8],
+    extensions: &[PathBuf],
+) -> Result<serde_json::Value, String> {
+    let (profile, compiler) = load_profile_and_catalog(bytes, extensions)?;
+    let extras = compiler.api_catalog();
+    let apis = mircc::frontend::catalog_apis(extras.descriptions());
+    let catalog = SliceCatalog(&apis);
+    let total_calls: usize = profile.values().map(|(_, ns)| ns.ids.len()).sum();
+    let mut namespaces = Vec::with_capacity(profile.len());
+    for (name, (manifest, table)) in profile {
+        if let Some(api) = catalog.description(&name) {
+            if (table.version, table.fingerprint) != (api.version, api.fingerprint) {
+                return Err(format!(
+                    "incompatible {name} version or fingerprint (profile v{} 0x{:016x}, catalog v{} 0x{:016x})",
+                    table.version, table.fingerprint, api.version, api.fingerprint
+                ));
+            }
+            let total = api.callable_count();
+            let mut api_calls = api.callables();
+            let mut resolved = Vec::with_capacity(table.ids.len());
+            for &id in &table.ids {
+                let (_, call) = api_calls.find(|&(n, _)| n == id).ok_or_else(|| {
+                    format!("unknown native call {name}#{id} ({total} calls in catalog)")
+                })?;
+                let (kind, label) = Listing::Profile.describe_call(&name, call);
+                resolved.push(serde_json::json!({
+                    "id": id,
+                    "kind": kind,
+                    "label": label,
+                }));
+            }
+            namespaces.push(serde_json::json!({
+                "manifest": manifest,
+                "namespace": name,
+                "version": table.version,
+                "fingerprint": format!("0x{:016x}", table.fingerprint),
+                "resolved": true,
+                "total_calls": total,
+                "calls": resolved,
+            }));
+        } else {
+            let unresolved: Vec<serde_json::Value> = table
+                .ids
+                .iter()
+                .map(|&id| serde_json::json!({ "id": id }))
+                .collect();
+            namespaces.push(serde_json::json!({
+                "manifest": manifest,
+                "namespace": name,
+                "version": table.version,
+                "fingerprint": format!("0x{:016x}", table.fingerprint),
+                "resolved": false,
+                "calls": unresolved,
+            }));
+        }
+    }
+    Ok(serde_json::json!({
+        "kind": "native_profile",
+        "call_count": total_calls,
+        "namespaces": namespaces,
+    }))
 }
 
 #[cfg(test)]

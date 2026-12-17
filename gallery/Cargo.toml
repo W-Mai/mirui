@@ -36,7 +36,7 @@ mirui = { path = "..", default-features = false, features = ["quad-aa", "gallery
 mirui-macros = { path = "../mirui-macros" }
 mirx = { path = "../mirx" }
 mirvm = { path = "../mirvm", features = ["std"], optional = true }
-mircc = { path = "../mircc", optional = true }
+mircc = { path = "../mircc", default-features = false, features = ["audio"], optional = true }
 sdl2 = { version = "0.37", optional = true }
 
 [dev-dependencies]

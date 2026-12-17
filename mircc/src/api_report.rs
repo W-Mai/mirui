@@ -16,8 +16,16 @@ pub(crate) enum Listing {
 }
 
 impl Listing {
+    pub(crate) fn describe_call(
+        self,
+        namespace: &str,
+        call: CallableRef,
+    ) -> (&'static str, String) {
+        callable::describe(namespace, call, self)
+    }
+
     pub(crate) fn write_call(self, out: &mut String, namespace: &str, id: u16, call: CallableRef) {
-        let (kind, label) = callable::describe(namespace, call, self);
+        let (kind, label) = self.describe_call(namespace, call);
         writeln!(
             out,
             "  {}#{id:<5}  {kind:<18}  {}",
@@ -152,4 +160,44 @@ pub(super) fn inspect(bytes: &[u8]) -> Result<String, String> {
         Listing::Description.write_call(&mut out, api.namespace, id, call);
     }
     Ok(out)
+}
+
+pub(super) fn inspect_json(bytes: &[u8]) -> Result<serde_json::Value, String> {
+    let api = wire::decode(bytes).map_err(|err| format!("invalid API description ({err:?})"))?;
+    let count = api.callable_count();
+    if count > usize::from(u16::MAX) + 1 {
+        return Err(format!(
+            "too many native calls for a 16-bit local ID ({count})"
+        ));
+    }
+    let calls: Vec<serde_json::Value> = api
+        .callables()
+        .map(|(id, call)| {
+            let (kind, label) = Listing::Description.describe_call(api.namespace, call);
+            serde_json::json!({
+                "id": id,
+                "kind": kind,
+                "label": label,
+            })
+        })
+        .collect();
+    Ok(serde_json::json!({
+        "kind": "api",
+        "namespace": api.namespace,
+        "version": api.version,
+        "fingerprint": format!("0x{:016x}", api.fingerprint),
+        "format_version": API_FORMAT_VERSION,
+        "bytes": bytes.len(),
+        "mount": (!api.mount.is_empty()).then_some(api.mount),
+        "tables": {
+            "types": api.types.len(),
+            "widgets": api.widgets.len(),
+            "components": api.components.len(),
+            "models": api.models.len(),
+            "resources": api.resources.len(),
+            "events": api.events.len(),
+            "composes": api.composes.len(),
+        },
+        "calls": calls,
+    }))
 }

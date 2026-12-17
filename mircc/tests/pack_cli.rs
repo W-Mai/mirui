@@ -1,4 +1,4 @@
-//! Layer 2 integration & CLI contract tests for `mircc pack`:
+//! Layer 2 integration & CLI contract tests for `mircc` bundling & linking:
 //! - Pure `.mirx` manifest + direct single-file bundling (zero `icu` dependency)
 //! - Deterministic output byte equality
 //! - `App::headless` mount, render, and i18n switch verification
@@ -236,9 +236,8 @@ fn frames_manifest_and_direct_cli_graft_deterministically() {
     let output = ws.path("packed.mirx");
     let pack = |args: &[&str]| {
         let result = Command::new(mircc_bin())
-            .arg("pack")
             .args(args)
-            .arg("--out-mirx")
+            .arg("-o")
             .arg(&output)
             .arg("--no-bind")
             .env("PATH", "")
@@ -332,7 +331,6 @@ fn mock_icu_frames_flags_cache_and_validation() {
         Err(PackError::OfflineCacheMiss { .. })
     ));
     let failure = Command::new(mircc_bin())
-        .arg("pack")
         .arg(&manifest)
         .arg("--icu")
         .arg(options.icu_bin.as_ref().unwrap())
@@ -388,9 +386,8 @@ fn real_icu_two_frame_gif_pack_and_headless_render() {
     );
     let output = ws.path("packed.mirx");
     let result = Command::new(mircc_bin())
-        .arg("pack")
         .arg(&manifest)
-        .arg("--out-mirx")
+        .arg("-o")
         .arg(&output)
         .arg("--no-bind")
         .output()
@@ -446,28 +443,26 @@ size = 12
 
     // Run via real `mircc` CLI binary with empty PATH to prove zero `icu` dependency.
     let status = Command::new(mircc_bin())
-        .arg("pack")
         .arg(&manifest_path)
         .env("PATH", "")
         .env_remove("MIRCC_ICU")
         .output()
-        .expect("run mircc pack");
+        .expect("run mircc on manifest");
     assert!(
         status.status.success(),
-        "mircc pack failed: {}",
+        "mircc manifest build failed: {}",
         String::from_utf8_lossy(&status.stderr)
     );
 
     let first_mirx = std::fs::read(ws.path("dist/telemetry_hud.mirx")).unwrap();
     let first_bind = std::fs::read(ws.path("dist/telemetry_hud.bind.rs")).unwrap();
 
-    // Run a second time -> byte-for-byte deterministic output.
+    // Run a second time via project directory (`mircc <dir>`) -> byte-for-byte deterministic output.
     let status2 = Command::new(mircc_bin())
-        .arg("pack")
-        .arg(&manifest_path)
+        .arg(&ws.root)
         .env("PATH", "")
         .output()
-        .expect("run mircc pack 2nd time");
+        .expect("run mircc on project dir");
     assert!(status2.status.success());
     assert_eq!(
         first_mirx,
@@ -558,7 +553,6 @@ fn direct_pack_cli_supports_preencoded_mirx_without_manifest() {
     let out_mirx = ws.path("out/hud.mirx");
 
     let output = Command::new(mircc_bin())
-        .arg("pack")
         .arg(&entry)
         .arg("--image")
         .arg(format!("gauge_bg={}", img.display()))
@@ -568,11 +562,11 @@ fn direct_pack_cli_supports_preencoded_mirx_without_manifest() {
         .arg(format!("hud_mono:12={}", font.display()))
         .arg("--i18n")
         .arg(format!("en={}", en.display()))
-        .arg("--out-mirx")
+        .arg("-o")
         .arg(&out_mirx)
         .arg("--no-bind")
         .output()
-        .expect("run direct mircc pack");
+        .expect("run direct mircc bundle");
     assert!(
         output.status.success(),
         "direct pack failed: {}",
@@ -813,7 +807,6 @@ src = "assets/logo.png"
 
     // 3. Mock non-zero exit -> CLI returns non-zero & propagates stderr
     let out_fail = Command::new(mircc_bin())
-        .arg("pack")
         .arg(&manifest_path)
         .arg("--icu")
         .arg(&mock_ok)
@@ -827,7 +820,6 @@ src = "assets/logo.png"
 
     // 4. Mock exit-0 without output -> fails cleanly instead of silent pass
     let out_empty = Command::new(mircc_bin())
-        .arg("pack")
         .arg(&manifest_path)
         .arg("--icu")
         .arg(&mock_ok)
@@ -840,7 +832,6 @@ src = "assets/logo.png"
 
     // 5. Mock outputs corrupt `.mirx` -> rejected at graft time
     let out_corrupt = Command::new(mircc_bin())
-        .arg("pack")
         .arg(&manifest_path)
         .arg("--icu")
         .arg(&mock_ok)
@@ -1091,9 +1082,9 @@ fn native_profile_merges_verified_packages_and_bytecode_in_stable_order() {
     let generate = |inputs: &[&Path], file: &str| {
         let path = ws.path(file);
         let output = Command::new(mircc_bin())
-            .arg("native-profile")
+            .arg("link")
             .args(inputs)
-            .arg("--out")
+            .arg("-o")
             .arg(&path)
             .output()
             .unwrap();
@@ -1115,7 +1106,7 @@ fn native_profile_merges_verified_packages_and_bytecode_in_stable_order() {
     let corrupt = ws.write("bad.mrvm", b"MRVM");
     let out = ws.path("src/profile.rs");
     let output = Command::new(mircc_bin())
-        .arg("native-profile")
+        .arg("link")
         .args([&first, &corrupt])
         .arg("--out")
         .arg(&out)
@@ -1136,7 +1127,7 @@ fn native_profile_preserves_modules_referenced_by_an_output_alias() {
 
     for dest in [&input, &alias] {
         let result = Command::new(mircc_bin())
-            .arg("native-profile")
+            .arg("link")
             .arg(&input)
             .arg("--out")
             .arg(dest)
@@ -1178,9 +1169,9 @@ fn inspect_generated_profile_resolves_sparse_ids_and_distinguishes_overloads() {
     let input = ws.write("demo.mrvm", &module.encode());
     let path = ws.path("device.rs");
     let generate = Command::new(mircc_bin())
-        .arg("native-profile")
+        .arg("link")
         .arg(&input)
-        .arg("--out")
+        .arg("-o")
         .arg(&path)
         .output()
         .unwrap();
@@ -1222,5 +1213,97 @@ fn inspect_generated_profile_resolves_sparse_ids_and_distinguishes_overloads() {
             .lines()
             .any(|line| line.contains(&format!("mirx#{rgb} ")) && line.contains("Color::rgb"))
     );
-    assert_eq!(std::fs::read(path).unwrap(), profile);
+    assert_eq!(std::fs::read(&path).unwrap(), profile);
+
+    let inspect_json = Command::new(mircc_bin())
+        .args(["inspect", "--json"])
+        .arg(&path)
+        .output()
+        .unwrap();
+    assert!(inspect_json.status.success(), "{inspect_json:?}");
+    let parsed: serde_json::Value = serde_json::from_slice(&inspect_json.stdout).unwrap();
+    assert_eq!(parsed["kind"], "native_profile");
+    assert_eq!(parsed["namespaces"].as_array().unwrap().len(), 2);
+}
+
+#[test]
+fn cli_check_strip_previews_completions_and_inspect_json() {
+    let ws = TempWorkspace::new("cli-unified");
+    let src = ws.write(
+        "src/panel.rs",
+        br#"
+#[compose(export)]
+pub fn panel() {
+    ui! { Text("Hello") }
+}
+
+#[preview(name = "Card", size = (120, 60))]
+pub fn card_preview() {
+    ui! { Text("Preview") }
+}
+"#,
+    );
+    let manifest = ws.write(
+        "mirvm.toml",
+        br#"
+[module]
+name = "card_mod"
+entry = "src/panel.rs"
+strip_previews = true
+"#,
+    );
+
+    // 1. `mircc --check` works on both `.rs` and `mirvm.toml` without writing outputs.
+    for target in [&src, &manifest] {
+        let out = Command::new(mircc_bin())
+            .arg("--check")
+            .arg(target)
+            .output()
+            .unwrap();
+        assert!(
+            out.status.success(),
+            "check failed: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        assert!(String::from_utf8_lossy(&out.stdout).starts_with("ok: "));
+    }
+    assert!(!ws.path("card_mod.mirx").exists());
+
+    // 2. Manifest `strip_previews = true` strips #[preview] from packed output.
+    let packed = ws.path("dist/card.mirx");
+    let build = Command::new(mircc_bin())
+        .arg(&manifest)
+        .arg("-o")
+        .arg(&packed)
+        .arg("--no-bind")
+        .output()
+        .unwrap();
+    assert!(
+        build.status.success(),
+        "{}",
+        String::from_utf8_lossy(&build.stderr)
+    );
+    let inspected = Command::new(mircc_bin())
+        .args(["inspect", "--json"])
+        .arg(&packed)
+        .output()
+        .unwrap();
+    assert!(inspected.status.success());
+    let json: serde_json::Value = serde_json::from_slice(&inspected.stdout).unwrap();
+    assert_eq!(json["kind"], "module");
+    assert_eq!(json["container"], "mirx");
+    assert_eq!(json["module_name"], "card_mod");
+
+    // 3. `mircc completions zsh` emits a zsh completion script.
+    let comp = Command::new(mircc_bin())
+        .args(["completions", "zsh"])
+        .output()
+        .unwrap();
+    assert!(comp.status.success());
+    assert!(String::from_utf8_lossy(&comp.stdout).contains("#compdef mircc"));
+
+    // 4. Misspelled subcommand produces an actionable hint.
+    let typo = Command::new(mircc_bin()).arg("inspec").output().unwrap();
+    assert!(!typo.status.success());
+    assert!(String::from_utf8_lossy(&typo.stderr).contains("mircc inspect"));
 }

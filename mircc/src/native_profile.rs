@@ -2,16 +2,16 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use mirui::api::{ApiDescription, Mirui, Mirx, NativeApi};
 use mirvm::{Module, lang};
 
-use super::{take_flag_value, write_output_file};
+use super::write_output_file;
 
 mod inspect;
 
-pub(super) use inspect::inspect;
+pub(super) use inspect::{inspect, inspect_json};
 
 struct Namespace {
     version: u32,
@@ -150,38 +150,26 @@ fn render(imports: Imports, mut paths: BTreeMap<String, String>) -> Result<Strin
     Ok(output)
 }
 
-pub(super) fn run(args: &[String]) -> Result<(), String> {
-    let mut paths = BTreeMap::new();
-    let mut inputs = Vec::new();
-    let mut out = None;
-    let mut i = 0;
-    while i < args.len() {
-        match args[i].as_str() {
-            "--out" if out.is_none() => {
-                out = Some(Path::new(take_flag_value(args, &mut i, "--out")?));
-            }
-            "--out" => return Err("duplicate --out".into()),
-            "--api" => {
-                let mapping = take_flag_value(args, &mut i, "--api")?;
-                let (name, path) = mapping
-                    .split_once('=')
-                    .ok_or("expected --api namespace=crate::Manifest")?;
-                if name.is_empty() || name == lang::NAMESPACE {
-                    return Err(format!("invalid manifest namespace {name:?}"));
-                }
-                if paths.insert(name.to_owned(), api_path(path)?).is_some() {
-                    return Err(format!("duplicate manifest mapping for {name:?}"));
-                }
-            }
-            flag if flag.starts_with('-') => return Err(format!("unknown flag {flag}")),
-            input => inputs.push(Path::new(input)),
-        }
-        i += 1;
+pub(super) fn parse_api_mapping(mapping: &str) -> Result<(String, String), String> {
+    let (name, path) = mapping
+        .split_once('=')
+        .ok_or("expected --api namespace=crate::Manifest")?;
+    if name.is_empty() || name == lang::NAMESPACE {
+        return Err(format!("invalid manifest namespace {name:?}"));
     }
+    Ok((name.to_owned(), api_path(path)?))
+}
+
+pub(super) fn run(inputs: &[PathBuf], out: &Path, apis: &[(String, String)]) -> Result<(), String> {
     if inputs.is_empty() {
         return Err("provide at least one .mirx or .mrvm module".into());
     }
-    let out = out.ok_or("missing --out <file.rs>")?;
+    let mut paths = BTreeMap::new();
+    for (name, path) in apis {
+        if paths.insert(name.clone(), path.clone()).is_some() {
+            return Err(format!("duplicate manifest mapping for {name:?}"));
+        }
+    }
     // Canonical paths still differ for two hard links to one module.
     let existing = out
         .try_exists()

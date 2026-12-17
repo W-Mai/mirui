@@ -382,7 +382,7 @@ Custom plugins implement `mirui::app::plugin::Plugin`.
 - **`#![no_std]` zero-steady-state-alloc sandbox** — `mirvm` runs a single-pass bytecode verifier, enforces instruction and stack budgets with zero `unsafe`, and isolates mount faults (`mirvm::mount` renders a non-panicking fault box instead of taking down host firmware).
 - **Atomic hot-swap with state preservation** — reloading a `.mirx` module atomically replaces its UI trees, systems, and timers while preserving live `#[model]` field state across compatible schemas, enabling OTA skin/feature updates without resetting user state.
 - **Self-contained `.mirx` bundles & extension seams** — `mirvm.toml` packages multi-file Rust sources alongside fonts, images, vectors, i18n tables, and extension assets (such as 2.5D `SpriteStack` models) into one `.mirx` file, auto-generating typed `mod assets;` constants. Extensions plug in without hand-written glue via `#[mirui::native(commands(...))]`, `mirui::ecs::DeferredCommands`, and `ModuleResourcesPlugin::with_asset::<A>()`.
-- **First-class `#[preview]`, firmware profiles & Live-Link** — `#[preview(name, size, theme)]` drives headless simulation tests and multi-variant previews alike; `mircc native-profile` + `ModuleResourcesPlugin::from_profile` + `VmLimits::mcu_standard()` trim firmware to only the native calls used by target modules; and [`mirui-live`](extensions/live) connects any target (USB/UART/BLE/TCP/WebHID) to [Playground Studio](https://mirui.rs/playground/) for zero-reflash OTA push, 2D X-Ray, remote logs, and bidirectional model sync.
+- **First-class `#[preview]`, firmware profiles & Live-Link** — `#[preview(name, size, theme)]` drives headless simulation tests and multi-variant previews alike; `mircc link` + `ModuleResourcesPlugin::from_profile` + `VmLimits::mcu_standard()` trim firmware to only the native calls used by target modules; and [`mirui-live`](extensions/live) connects any target (USB/UART/BLE/TCP/WebHID) to [Playground Studio](https://mirui.rs/playground/) for zero-reflash OTA push, 2D X-Ray, remote logs, and bidirectional model sync.
 
 ```rust
 // 1. Author once (compiles both AOT and via `mircc` into `hud.mirx`):
@@ -440,7 +440,7 @@ ui! {
 | --- | --- | --- |
 | **`mirui-schema`** | Stable numeric IDs for widgets, styles, events, tokens, icons, `schema_abi_fingerprint()`, and native `ApiCatalog` wire format | `#![no_std]` |
 | **`miril`** | Shared `syn` + `xrune` frontend, HIR/name resolution, `ApiCatalog`-driven type inference, and THIR lowering for AOT & VM | Host / build |
-| **`mircc`** | Safe Rust-subset compiler (`mircc::Compiler` & CLI: `compile`, `pack`, `check`, `fmt`, `previews`, `native-profile`, `inspect`) | `std` & `wasm32` |
+| **`mircc`** | Safe Rust-subset compiler (`mircc::Compiler` & CLI: default compile/bundle/`--check`, `fmt`, `inspect`, `link`, `previews`, `completions`) | `std` & `wasm32` |
 | **`mirvm`** | Single-pass bytecode verifier, native linker, `NativeProfile`, `ModuleResourcesPlugin`, `mirvm::mount`, and per-`World` `VmRuntime` | `#![no_std]` + `alloc` |
 | **`mirx`** | Checked binary container bundling `MODULE` bytecode with `FONT`, `IMAGE`, `FRAMES`, `VECTOR`, `META` (i18n), and extension chunks | `#![no_std]` |
 | **`mirui-live`** | Transport-agnostic COBS/CRC wire protocol, `#![no_std]` `LiveHost` / `LivePreview`, and `std` `HostClient` for live hardware hot-reload | `#![no_std]` / `std` |

@@ -25,6 +25,10 @@ pub struct ModuleSection {
     pub entry: PathBuf,
     pub out_mirx: Option<PathBuf>,
     pub out_bind: Option<PathBuf>,
+    #[serde(default)]
+    pub extensions: Vec<PathBuf>,
+    #[serde(default)]
+    pub strip_previews: bool,
 }
 
 #[derive(Debug, Clone, Default, Deserialize)]

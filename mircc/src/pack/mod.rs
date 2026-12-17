@@ -1,4 +1,4 @@
-//! `mircc pack`: declarative `.mirx` module bundling with typed zero-reencode
+//! Declarative `.mirx` module bundling with typed zero-reencode
 //! MIRX asset grafting, automatic charset extraction, and optional `W-Mai/icu`
 //! transcoding.
 
@@ -18,10 +18,11 @@ use crate::{CompileError, CompiledSummary, Compiler};
 use icu::IcuRunner;
 use manifest::{Manifest, load_i18n_file, parse_locale, resolve_rel};
 
-/// Options controlling `mircc pack` output paths, cache directory, and `icu` binary discovery.
+/// Options controlling `mircc` bundling output paths, extensions, cache directory, and `icu` discovery.
 #[derive(Clone, Debug, Default)]
 pub struct PackOptions {
     pub out_mirx: Option<PathBuf>,
+    pub out_mrvm: Option<PathBuf>,
     pub out_bind: Option<PathBuf>,
     pub no_bind: bool,
     pub icu_bin: Option<PathBuf>,
@@ -29,6 +30,8 @@ pub struct PackOptions {
     pub no_cache: bool,
     pub offline: bool,
     pub module_name_override: Option<String>,
+    pub extensions: Vec<PathBuf>,
+    pub strip_previews: bool,
 }
 
 /// Direct (non-manifest) single-file packaging request for pre-encoded `.mirx` assets.
@@ -47,6 +50,7 @@ pub struct DirectPackRequest {
 #[derive(Debug)]
 pub struct PackOutput {
     pub out_mirx: PathBuf,
+    pub out_mrvm: Option<PathBuf>,
     pub out_bind: Option<PathBuf>,
     pub mrvm_bytes_len: usize,
     pub mirx_bytes_len: usize,
@@ -56,7 +60,7 @@ pub struct PackOutput {
     pub summary: CompiledSummary,
 }
 
-/// Errors produced by `mircc pack`.
+/// Errors produced by `mircc` module bundling.
 #[derive(Debug)]
 pub enum PackError {
     Io {
@@ -64,6 +68,7 @@ pub enum PackError {
         message: String,
     },
     Manifest(String),
+    Extension(String),
     Compile(CompileError),
     Package(PackageError),
     AssetContainer {
@@ -87,6 +92,7 @@ impl fmt::Display for PackError {
         match self {
             Self::Io { path, message } => write!(f, "I/O error on `{}`: {message}", path.display()),
             Self::Manifest(msg) => write!(f, "invalid pack manifest: {msg}"),
+            Self::Extension(msg) => write!(f, "{msg}"),
             Self::Compile(err) => write!(f, "compile failed: {err}"),
             Self::Package(err) => write!(f, "MIRX packaging failed: {err}"),
             Self::AssetContainer { asset, message } => {
@@ -237,11 +243,102 @@ fn open_bundle_frames<'a>(asset: &str, bytes: &'a [u8]) -> Result<BundleFrames<'
     BundleFrames::from_mirx(bytes).map_err(|err| map_asset_err(asset, err))
 }
 
+fn build_compiler(
+    module_name: Option<String>,
+    strip_previews: bool,
+    extensions: impl IntoIterator<Item = PathBuf>,
+) -> Result<Compiler, PackError> {
+    let mut compiler = Compiler::new().with_strip_previews(strip_previews);
+    if let Some(name) = module_name {
+        compiler = compiler.with_module_name(name);
+    }
+    for ext in extensions {
+        compiler = compiler.with_api_file(ext).map_err(PackError::Extension)?;
+    }
+    Ok(compiler)
+}
+
+/// Validate a `mirvm.toml` manifest, referenced asset/i18n paths, and type-check its module
+/// source without invoking `icu` or writing any output files.
+pub fn check_manifest(
+    manifest_path: &Path,
+    opts: &PackOptions,
+) -> Result<CompiledSummary, PackError> {
+    let manifest = Manifest::from_file(manifest_path)?;
+    let base_dir = manifest_path
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .unwrap_or_else(|| Path::new("."));
+
+    let entry_path = resolve_rel(base_dir, &manifest.module.entry);
+    let module_name = opts
+        .module_name_override
+        .clone()
+        .or_else(|| manifest.module.name.clone());
+    let extensions = manifest
+        .module
+        .extensions
+        .iter()
+        .map(|p| resolve_rel(base_dir, p))
+        .chain(opts.extensions.iter().cloned());
+
+    let compiler = build_compiler(
+        module_name,
+        opts.strip_previews || manifest.module.strip_previews,
+        extensions,
+    )?;
+
+    for (loc_tag, rel_path) in &manifest.i18n {
+        let _ = parse_locale(loc_tag)?;
+        let full_path = resolve_rel(base_dir, rel_path);
+        let _ = load_i18n_file(&full_path)?;
+    }
+    let require_file = |rel: &Path| -> Result<(), PackError> {
+        let full = resolve_rel(base_dir, rel);
+        if full.is_file() {
+            Ok(())
+        } else {
+            Err(PackError::Io {
+                path: full,
+                message: "file not found".to_string(),
+            })
+        }
+    };
+    for spec in manifest.assets.images.values() {
+        if let Some(p) = spec.mirx.as_deref().or(spec.src.as_deref()) {
+            require_file(p)?;
+        }
+    }
+    for spec in manifest.assets.vectors.values() {
+        if let Some(p) = spec.mirx.as_deref().or(spec.src.as_deref()) {
+            require_file(p)?;
+        }
+    }
+    for spec in manifest.assets.frames.values() {
+        if let Some(p) = spec.mirx.as_deref().or(spec.src.as_deref()) {
+            require_file(p)?;
+        }
+    }
+    for spec in manifest.assets.fonts.values() {
+        if let Some(p) = spec.mirx.as_deref().or(spec.src.as_deref()) {
+            require_file(p)?;
+        }
+        if let Some(cf) = spec.charset_file.as_deref() {
+            require_file(cf)?;
+        }
+    }
+    for spec in manifest.assets.ext.values() {
+        require_file(&spec.mirx)?;
+    }
+
+    Ok(compiler.check_file(&entry_path)?)
+}
+
 /// Pack a declarative `mirvm.toml` manifest into a self-contained `.mirx` module bundle.
 pub fn pack_manifest(manifest_path: &Path, opts: &PackOptions) -> Result<PackOutput, PackError> {
     if opts.no_bind && opts.out_bind.is_some() {
         return Err(PackError::Manifest(
-            "`--no-bind` cannot be combined with `--out-bind`".to_string(),
+            "`--no-bind` cannot be combined with `--bind`".to_string(),
         ));
     }
 
@@ -256,13 +353,21 @@ pub fn pack_manifest(manifest_path: &Path, opts: &PackOptions) -> Result<PackOut
         .module_name_override
         .clone()
         .or_else(|| manifest.module.name.clone());
+    let extensions = manifest
+        .module
+        .extensions
+        .iter()
+        .map(|p| resolve_rel(base_dir, p))
+        .chain(opts.extensions.iter().cloned());
 
-    let mut compiler = Compiler::new();
-    if let Some(name) = module_name {
-        compiler = compiler.with_module_name(name);
-    }
+    let compiler = build_compiler(
+        module_name,
+        opts.strip_previews || manifest.module.strip_previews,
+        extensions,
+    )?;
     let compiled = compiler.compile_file(&entry_path)?;
     let mrvm_bytes_len = compiled.mrvm_bytes.len();
+    let mrvm_snapshot = opts.out_mrvm.is_some().then(|| compiled.mrvm_bytes.clone());
 
     // 1. Load i18n tables in deterministic locale + key order.
     let mut i18n_entries: Vec<(Locale, String, String)> = Vec::new();
@@ -450,12 +555,16 @@ pub fn pack_manifest(manifest_path: &Path, opts: &PackOptions) -> Result<PackOut
     };
 
     write_output_file(&out_mirx, &mirx_bytes)?;
+    if let (Some(mrvm_path), Some(mrvm_bytes)) = (&opts.out_mrvm, &mrvm_snapshot) {
+        write_output_file(mrvm_path, mrvm_bytes)?;
+    }
     if let Some(bind_path) = &out_bind {
         write_output_file(bind_path, compiled.bind_rs.as_bytes())?;
     }
 
     Ok(PackOutput {
         out_mirx,
+        out_mrvm: opts.out_mrvm.clone(),
         out_bind,
         mrvm_bytes_len,
         mirx_bytes_len: mirx_bytes.len(),
@@ -470,15 +579,21 @@ pub fn pack_manifest(manifest_path: &Path, opts: &PackOptions) -> Result<PackOut
 pub fn pack_direct(req: &DirectPackRequest) -> Result<PackOutput, PackError> {
     if req.options.no_bind && req.options.out_bind.is_some() {
         return Err(PackError::Manifest(
-            "`--no-bind` cannot be combined with `--out-bind`".to_string(),
+            "`--no-bind` cannot be combined with `--bind`".to_string(),
         ));
     }
-    let mut compiler = Compiler::new();
-    if let Some(name) = &req.options.module_name_override {
-        compiler = compiler.with_module_name(name.clone());
-    }
+    let compiler = build_compiler(
+        req.options.module_name_override.clone(),
+        req.options.strip_previews,
+        req.options.extensions.iter().cloned(),
+    )?;
     let compiled = compiler.compile_file(&req.entry)?;
     let mrvm_bytes_len = compiled.mrvm_bytes.len();
+    let mrvm_snapshot = req
+        .options
+        .out_mrvm
+        .is_some()
+        .then(|| compiled.mrvm_bytes.clone());
 
     let mut i18n_entries: Vec<(Locale, String, String)> = Vec::new();
     for (loc_tag, path) in &req.i18n {
@@ -572,12 +687,16 @@ pub fn pack_direct(req: &DirectPackRequest) -> Result<PackOutput, PackError> {
     };
 
     write_output_file(&out_mirx, &mirx_bytes)?;
+    if let (Some(mrvm_path), Some(mrvm_bytes)) = (&req.options.out_mrvm, &mrvm_snapshot) {
+        write_output_file(mrvm_path, mrvm_bytes)?;
+    }
     if let Some(bind_path) = &out_bind {
         write_output_file(bind_path, compiled.bind_rs.as_bytes())?;
     }
 
     Ok(PackOutput {
         out_mirx,
+        out_mrvm: req.options.out_mrvm.clone(),
         out_bind,
         mrvm_bytes_len,
         mirx_bytes_len: mirx_bytes.len(),

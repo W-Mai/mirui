@@ -69,7 +69,7 @@ impl NativeProfile {
 }
 
 /// Select a sorted list of local call IDs per native manifest. Prefer generating
-/// this expression from compiled modules with `mircc native-profile`.
+/// this expression from compiled modules with `mircc link`.
 ///
 /// A stale version or fingerprint, a duplicate or out-of-range ID, or a
 /// namespace mismatch fails the firmware build. An empty list keeps the

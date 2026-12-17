@@ -25,31 +25,70 @@ Keep the map beside the compiled artifact. The bytecode and bindings stay
 identical. Recheck the same map when the target changes and discard it on
 edits. Report failures without a reliable location at module level.
 
+## Installation
+
+```sh
+# Homebrew (macOS / Linux)
+brew install W-Mai/cellar/mircc
+
+# Prebuilt installer (macOS / Linux)
+curl --proto '=https' --tlsv1.2 -LsSf https://github.com/W-Mai/mirui/releases/latest/download/mircc-installer.sh | sh
+
+# Prebuilt installer (Windows PowerShell)
+powershell -ExecutionPolicy Bypass -c "irm https://github.com/W-Mai/mirui/releases/latest/download/mircc-installer.ps1 | iex"
+
+# Fast binary install via cargo-binstall or source build via cargo
+cargo binstall mircc
+cargo install mircc
+```
+
+Enable shell completions (`bash`, `zsh`, `fish`, `powershell`, `elvish`):
+
+```sh
+mircc completions zsh > "${fpath[1]}/_mircc"
+```
+
 ## CLI Usage
 
+Like `gcc` and `rustc`, compiling/bundling is the default action — pass a `.rs` file, a `mirvm.toml` manifest, or a project directory (e.g. `mircc .`):
+
 ```bash
-mircc compile panel.rs --out-mirx panel.mirx --out-bind panel.bind.rs
-mircc pack mirvm.toml
-mircc pack panel.rs --image bg=bg.mirx --frames anim=anim.mirx --font hud:16=hud.mirx --i18n en=en.toml
-mircc check panel.rs
+mircc panel.rs -o dist/panel.mirx --bind dist/panel.bind.rs
+mircc panel.rs -o dist/panel.mrvm
+mircc mirvm.toml
+mircc .
+mircc panel.rs --image bg=bg.mirx --frames anim=anim.mirx --font hud:16=hud.mirx --i18n en=en.toml
+mircc --check panel.rs
 mircc previews panel.rs --json
 mircc fmt panel.rs controls.rs
-mircc fmt --check panel.rs controls.rs
+mircc fmt --check src/
+mircc fmt --stdin < panel.rs
 mircc inspect panel.mirx
+mircc inspect panel.mirx --json
 ```
 
 For a module, `mircc inspect` reports the full file size, the size of the
 embedded MRVM executable, its instruction count and the byte length of each
 nonempty section. The executable includes the asset directory. Bundled images
-and fonts contribute to the file size separately.
+and fonts contribute to the file size separately. Pass `--json` to emit
+machine-readable output for `.mirx`, `.mrvm`, `.mrapi`, or firmware profile
+files.
 
-`mircc fmt` formats braced `ui!` blocks in place. Use `--check` to report
-differences without writing files. For the surrounding Rust, run `rustfmt`
-first. Editors can call `mircc::format_ui_macros(source)` directly. Line and
-block comments stay with their widgets, attributes and event handlers.
-Blocks with multiline literals or incomplete syntax keep their original text.
+`mircc fmt` formats braced `ui!` blocks in place across files or directories,
+or via `--stdin`. Use `--check` to report differences without writing files.
+For the surrounding Rust, run `rustfmt` first. Editors can call
+`mircc::format_ui_macros(source)` directly. Line and block comments stay with
+their widgets, attributes and event handlers. Blocks with multiline literals or
+incomplete syntax keep their original text.
 
-`mircc pack` compiles module source, grafts pre-encoded `.mirx` chunks without re-encoding, merges i18n tables, and optionally invokes external `icu` CLI (`icu_tool`) with content-hash caching when raw media sources (PNG, SVG, TTF, GIF, APNG, or animated WebP) are declared in `mirvm.toml`.
+Passing a `mirvm.toml` manifest (or directory containing one, or direct asset
+flags with `<input.rs>`) compiles module source, grafts pre-encoded `.mirx`
+chunks without re-encoding, merges i18n tables, and optionally invokes external
+`icu` CLI (`icu_tool`) with content-hash caching when raw media sources (PNG,
+SVG, TTF, GIF, APNG, or animated WebP) are declared in `mirvm.toml`. Both CLI
+flags (`-e/--extension`, `--strip-previews`) and `[module]` fields
+(`extensions = [...]`, `strip_previews = true`) work uniformly in manifest and
+single-file modes.
 
 Animated sequences use `[assets.frames.<name>]` in `mirvm.toml`. Set `mirx` to a
 pre-encoded FRAMES file or `src` to an animation for `icu encode-frames`.
@@ -74,8 +113,8 @@ cargo run -p mircc -- inspect target/sprite.mrapi
 `inspect` verifies the description and prints its namespace, API version, fingerprint, type declarations and callable signatures in local ID order. The host supplies the implementation. Give the file to the compiler when the module imports the extension.
 
 ```sh
-mircc check panel.rs --extension target/sprite.mrapi
-mircc compile panel.rs --extension target/sprite.mrapi --out-mirx panel.mirx
+mircc --check panel.rs -e target/sprite.mrapi
+mircc panel.rs -e target/sprite.mrapi -o panel.mirx --no-bind
 ```
 
 An embedded compiler can take the same description in memory through `Compiler::with_api`. The Playground uses `SpriteStackApi::description()` for compilation and registers `SpriteStackApi` with its preview VM.
@@ -86,7 +125,7 @@ When a device runs a known set of modules, generate a single Rust expression
 from all the compiled files it should support. Both input formats can be mixed.
 
 ```bash
-mircc native-profile panel.mirx settings.mrvm --out firmware/src/device.rs
+mircc link panel.mirx settings.mrvm -o firmware/src/device.rs
 mircc inspect firmware/src/device.rs
 ```
 
@@ -95,7 +134,7 @@ it shows the version, fingerprint and selected call count. The rows use the
 same `namespace#id` as Live diagnostics, followed by the operation and its
 name. Parameter types distinguish overloads.
 
-For extension names, add `--extension path/to/api.mrapi` for each description.
+For extension names, add `-e path/to/api.mrapi` for each description.
 Without one, the IDs remain visible and are marked unresolved. A mismatched
 version or fingerprint stops inspection before any names are printed.
 
@@ -109,9 +148,9 @@ the firmware when adding new calls or changing the native ABI.
 The compiler checks the `mirui`, `mirx` and `lang` dependencies before
 writing the file. The VM supplies `lang` directly.
 
-Build `mircc` with `--features audio` to use `mirui::audio` in scripts,
-including constant expressions such as `AudioTone::new(...)`.
-`native-profile` then checks `mirui_audio` and selects `MiruiAudio`
+The `audio` feature is enabled by default in the `mircc` CLI, so `mirui::audio`
+(including constant expressions such as `AudioTone::new(...)`) works out of the
+box and `mircc link` checks `mirui_audio` and selects `MiruiAudio`
 automatically. Enable the `audio` feature on the host's `mirvm` dependency too.
 
 For each external namespace, pass a path to the Rust manifest in the firmware,

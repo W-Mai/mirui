@@ -287,8 +287,8 @@ Inspect the exported API, then pass `--extension` so the compiler can resolve `m
 
 ```sh
 mircc inspect dist/my_ext.mrapi
-mircc check panel.rs --extension dist/my_ext.mrapi
-mircc compile panel.rs --extension dist/my_ext.mrapi --out-mirx dist/panel.mirx
+mircc --check panel.rs -e dist/my_ext.mrapi
+mircc panel.rs -e dist/my_ext.mrapi -o dist/panel.mirx --no-bind
 ```
 
 4. Register the implementation in the host with `ModuleResourcesPlugin::new().with_native_api::<MyExt>()` or `VmRuntime::new().with_native_api::<MyExt>()?`. A module records the namespace, version, fingerprint and imported IDs for each dependency. The VM rejects missing or incompatible imports before execution.
@@ -298,8 +298,8 @@ mircc compile panel.rs --extension dist/my_ext.mrapi --out-mirx dist/panel.mirx
 Inspecting a `.mrapi` file verifies its format and fingerprint, then lists declarations and all callable IDs. If the module only uses `boost` from this extension, the same description can identify that one entry in the [firmware profile](#native-profile).
 
 ```sh
-mircc native-profile dist/panel.mirx --api my_ext=::my_ext::MyExt --out device.rs
-mircc inspect device.rs --extension dist/my_ext.mrapi
+mircc link dist/panel.mirx --api my_ext=::my_ext::MyExt -o device.rs
+mircc inspect device.rs -e dist/my_ext.mrapi
 ```
 
 In both reports, `my_ext#5` identifies `boost(x: u32) -> u32` in this example. IDs follow declaration order. Regenerate the profile with matching descriptions when the API changes.
@@ -396,35 +396,40 @@ let bind_rs: &str = &out.bind_rs;
 
 ### Command-line workflow {#cli-workflow}
 
+Install `mircc` via Homebrew (`brew install W-Mai/cellar/mircc`), `cargo binstall mircc`, `cargo install mircc`, or the platform installers attached to each GitHub Release. Compiling is the default action (like `gcc` / `rustc`):
+
 ```sh
 # Compile to a .mirx container + typed .bind.rs host bindings
-cargo run -p mircc -- compile modules/hud.rs \
+mircc modules/hud.rs \
   --name hud \
-  --out-mirx dist/hud.mirx \
-  --out-bind src/generated/hud.bind.rs
-  # --extension dist/my_ext.mrapi
+  -o dist/hud.mirx \
+  --bind src/generated/hud.bind.rs
+  # -e dist/my_ext.mrapi
 
-# Fast type & subset check without emitting files
-cargo run -p mircc -- check modules/hud.rs # --extension dist/my_ext.mrapi
+# Fast type & subset check without emitting files (works on .rs and mirvm.toml)
+mircc --check modules/hud.rs # -e dist/my_ext.mrapi
 
-# Format `ui!` / `style!` blocks in module sources (`--check` for CI)
-cargo run -p mircc -- fmt --check modules/hud.rs
+# Format `ui!` blocks in module sources (`--check` for CI, `--stdin` for editors)
+mircc fmt --check modules/
 
 # Discover `#[preview]` entries in a module file or directory
-cargo run -p mircc -- previews modules/ --json
+mircc previews modules/ --json
 
 # Inspect ABI fingerprint, capabilities, executable/instruction/section sizes, and exports
-cargo run -p mircc -- inspect dist/hud.mirx
+mircc inspect dist/hud.mirx
+
+# Generate shell completions (bash, zsh, fish, powershell, elvish)
+mircc completions zsh
 ```
 
 ### Selecting native calls for firmware {#native-profile}
 
-When you know which modules a device will run, give `mircc` the compiled files
-for the whole set. It reads their import tables and emits one Rust expression.
+When you know which modules a device will run, pass the compiled files to
+`mircc link`. It reads their import tables and emits one Rust expression.
 For example, a controller can switch between a dashboard and a settings screen.
 
 ```sh
-mircc native-profile dist/hud.mirx dist/settings.mirx --out firmware/src/device.rs
+mircc link dist/hud.mirx dist/settings.mirx -o firmware/src/device.rs
 mircc inspect firmware/src/device.rs
 ```
 
@@ -550,21 +555,21 @@ Reference the bundled assets in the module's `ui!`:
 
 When the module reloads or unloads, its scoped fonts, textures, vector scenes, and i18n entries are replaced or cleaned up automatically without leaking into other modules or the host app.
 
-### Declarative packaging with `mircc pack` and `icu` {#mircc-pack}
+### Declarative packaging with `mircc` and `icu` {#mircc-pack}
 
-For CLI workflows, `mircc pack` compiles Rust module source, merges `.toml`/`.json` i18n tables, and grafts pre-encoded `.mirx` assets without decoding or re-encoding:
+For CLI workflows, passing asset flags or a `mirvm.toml` manifest directly to `mircc` compiles Rust module source, merges `.toml`/`.json` i18n tables, and grafts pre-encoded `.mirx` assets without decoding or re-encoding:
 
 ```sh
 # Direct single-file packaging with pre-encoded .mirx assets (zero external tools):
-mircc pack src/hud.rs \
+mircc src/hud.rs \
   --image gauge_bg=assets/gauge_bg.mirx \
   --frames anim=assets/anim.mirx \
   --vector bolt_icon=assets/bolt.mirx \
   --font hud_mono:14=assets/hud_mono.mirx \
   --i18n en=i18n/en.toml
 
-# Declarative manifest packaging (supports raw .png/.svg/.ttf/.gif/.apng/.webp via external `icu`):
-mircc pack mirvm.toml
+# Declarative manifest packaging (or `mircc .` inside the project directory):
+mircc mirvm.toml
 ```
 
 A `mirvm.toml` manifest declares module outputs, i18n tables, pre-encoded `mirx` assets, and optional raw media sources (`src`) transcoded on demand through external [`icu`](https://github.com/W-Mai/icu) (`cargo install icu_tool`) with content-hash caching under `.mircc-cache/`:
