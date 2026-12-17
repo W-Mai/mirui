@@ -163,12 +163,11 @@ Try interactive browser demos at [mirui.rs](https://mirui.rs/), edit and hot-rel
 ## Built with mirui
 
 <!-- showcase:start -->
-<p>
-  <a href="https://github.com/ai-maker-lab/HachimoDock"><img src="docs/assets/showcase/hachimodock.svg" width="49%" alt="HachimoDock — ESP32-P4 AI Agent desktop companion (480×640 · keys &amp; joystick)." /></a>
-  <a href="https://github.com/zzxzzk115/cardputer-zero-pixel-flight"><img src="docs/assets/showcase/cardputer-zero-pixel-flight.svg" width="49%" alt="Cardputer Zero Pixel Flight — Tilt-controlled Pixel Flight on M5Stack Cardputer Zero (320×170)." /></a>
-  <a href="https://github.com/smart-foundation/mirui-kit"><img src="docs/assets/showcase/mirui-kit.svg" width="49%" alt="mirui-kit — Desktop-class #![no_std] UI kit, file manager &amp; Studio prototype." /></a>
-  <a href="https://github.com/tricorelife/mirui-atk-dnesp32s3"><img src="docs/assets/showcase/mirui-atk-dnesp32s3.svg" width="49%" alt="ATK-DNESP32S3 — no_std Rust firmware on ALIENTEK ESP32-S3 (8 MB PSRAM)." /></a>
-  <a href="https://github.com/W-Mai/howff"><img src="docs/assets/showcase/howff.svg" width="49%" alt="Howff — R36S handheld game launcher &amp; Wi-Fi Direct nearby netplay UI." /></a>
+<p align="center">
+  <a href="https://mirui.rs/#showcase"><img src="docs/assets/showcase/marquee-en.svg" width="100%" alt="Built with mirui — HachimoDock, Howff, Cardputer Zero Pixel Flight, ATK-DNESP32S3, mirui-live, P0NIC, Reflow, The Other Knock, PALINODE, ICU" /></a>
+</p>
+<p align="center">
+  <sub><a href="https://github.com/ai-maker-lab/HachimoDock">HachimoDock</a> · <a href="https://github.com/W-Mai/howff">Howff</a> · <a href="https://github.com/zzxzzk115/cardputer-zero-pixel-flight">Cardputer Zero Pixel Flight</a> · <a href="https://github.com/tricorelife/mirui-atk-dnesp32s3">ATK-DNESP32S3</a> · <a href="https://github.com/W-Mai/mirui-live">mirui-live</a> · <a href="https://github.com/W-Mai/P0NIC">P0NIC</a> · <a href="https://github.com/W-Mai/reflow">Reflow</a> · <a href="https://github.com/W-Mai/the-other-knock">The Other Knock</a> · <a href="https://github.com/W-Mai/palinode">PALINODE</a> · <a href="https://github.com/W-Mai/icu">ICU</a></sub>
 </p>
 <!-- showcase:end -->
 

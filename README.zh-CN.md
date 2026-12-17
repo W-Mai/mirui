@@ -163,12 +163,11 @@ let renderer = Hybrid::new(sw_renderer, dma_blitter);
 ## 基于 mirui 构建
 
 <!-- showcase:start -->
-<p>
-  <a href="https://github.com/ai-maker-lab/HachimoDock"><img src="docs/assets/showcase/hachimodock.svg" width="49%" alt="HachimoDock — ESP32-P4 AI Agent 桌面伴侣（480×640 · 按键与摇杆）" /></a>
-  <a href="https://github.com/zzxzzk115/cardputer-zero-pixel-flight"><img src="docs/assets/showcase/cardputer-zero-pixel-flight.svg" width="49%" alt="Cardputer Zero Pixel Flight — M5Stack Cardputer Zero 体感控制飞行游戏（320×170）" /></a>
-  <a href="https://github.com/smart-foundation/mirui-kit"><img src="docs/assets/showcase/mirui-kit.svg" width="49%" alt="mirui-kit — 桌面级 #![no_std] UI 套件、文件管理器与 Studio 原型" /></a>
-  <a href="https://github.com/tricorelife/mirui-atk-dnesp32s3"><img src="docs/assets/showcase/mirui-atk-dnesp32s3.svg" width="49%" alt="ATK-DNESP32S3 — 正点原子 ESP32-S3（8 MB PSRAM）no_std Rust 固件" /></a>
-  <a href="https://github.com/W-Mai/howff"><img src="docs/assets/showcase/howff.svg" width="49%" alt="Howff — R36S 掌机游戏启动器与 Wi-Fi Direct 近场联机界面" /></a>
+<p align="center">
+  <a href="https://mirui.rs/#showcase"><img src="docs/assets/showcase/marquee-zh.svg" width="100%" alt="基于 mirui 构建 — HachimoDock（哈基米机）, Howff（R36S 联机首页）, Cardputer Zero Pixel Flight（像素飞行）, ATK-DNESP32S3（正点原子）, mirui-live（真机热重载）, P0NIC（公司修罗场生存）, Reflow（排练）, The Other Knock（替我回家）, PALINODE（食言）, ICU（图像转换器）" /></a>
+</p>
+<p align="center">
+  <sub><a href="https://github.com/ai-maker-lab/HachimoDock">HachimoDock（哈基米机）</a> · <a href="https://github.com/W-Mai/howff">Howff（R36S 联机首页）</a> · <a href="https://github.com/zzxzzk115/cardputer-zero-pixel-flight">Cardputer Zero Pixel Flight（像素飞行）</a> · <a href="https://github.com/tricorelife/mirui-atk-dnesp32s3">ATK-DNESP32S3（正点原子）</a> · <a href="https://github.com/W-Mai/mirui-live">mirui-live（真机热重载）</a> · <a href="https://github.com/W-Mai/P0NIC">P0NIC（公司修罗场生存）</a> · <a href="https://github.com/W-Mai/reflow">Reflow（排练）</a> · <a href="https://github.com/W-Mai/the-other-knock">The Other Knock（替我回家）</a> · <a href="https://github.com/W-Mai/palinode">PALINODE（食言）</a> · <a href="https://github.com/W-Mai/icu">ICU（图像转换器）</a></sub>
 </p>
 <!-- showcase:end -->
 

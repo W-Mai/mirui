@@ -5,8 +5,10 @@ import {
   generateAll,
   loadShowcaseConfig,
   renderEmbeddedShowcaseScript,
+  renderMarkdownMarqueeBlock,
   renderMarkdownShowcaseBlock,
   renderShowcaseCardSvg,
+  renderShowcaseMarqueeSvg,
   replaceMarkedBlock,
 } from '../scripts/showcase.mjs';
 
@@ -64,7 +66,28 @@ describe('showcase cards', () => {
     expect(svg).toContain('prefers-color-scheme: dark');
   });
 
-  test('renders markdown showcase blocks with optional tag filtering', () => {
+  test('renders dual-row marquee SVG with reusable card defs and reduced-motion guard', () => {
+    const projects = [
+      { id: 'a', repo: 'org/a', name: 'Alpha', nameZh: '阿尔法', summaryEn: ['A1', 'A2'], summaryZh: ['甲1', '甲2'], tags: [], github: { stars: 1 } },
+      { id: 'b', repo: 'org/b', name: 'Beta', nameZh: '贝塔', summaryEn: ['B1', 'B2'], summaryZh: ['乙1', '乙2'], tags: [], github: { stars: 2 } },
+    ];
+    const logoById = new Map([
+      ['a', 'data:image/png;base64,AAAA'],
+      ['b', 'data:image/png;base64,BBBB'],
+    ]);
+    const svg = renderShowcaseMarqueeSvg(projects, { lang: 'zh', logoById });
+    expect(svg).toContain('id="card-a-zh"');
+    expect(svg).toContain('id="card-b-zh"');
+    expect(svg).toContain('use href="#card-a-zh"');
+    expect(svg).toContain('@keyframes marquee-row-0');
+    expect(svg).toContain('@keyframes marquee-row-1');
+    expect(svg).toContain('prefers-reduced-motion: reduce');
+    // Each logo base64 appears only once via <use>
+    expect(svg.match(/base64,AAAA/g)?.length).toBe(1);
+    expect(svg.match(/base64,BBBB/g)?.length).toBe(1);
+  });
+
+  test('renders markdown showcase blocks and marquee block with repo index', () => {
     const projects = [
       {
         id: 'a',
@@ -101,6 +124,12 @@ describe('showcase cards', () => {
     expect(filteredZh).toContain('target="_blank" rel="noopener"');
     expect(filteredZh).toContain('Alpha（阿尔法） — 阿尔法简介');
     expect(filteredZh).not.toContain('b-zh.svg');
+
+    const marqueeZh = renderMarkdownMarqueeBlock(projects, { lang: 'zh' });
+    expect(marqueeZh).toContain('https://mirui.rs/#showcase');
+    expect(marqueeZh).toContain('docs/assets/showcase/marquee-zh.svg');
+    expect(marqueeZh).toContain('<a href="https://github.com/org/a">Alpha（阿尔法）</a>');
+    expect(marqueeZh).toContain('<a href="https://github.com/org/b">Beta</a>');
   });
 
   test('embeds showcase JSON safely and replaces marked blocks', () => {
@@ -113,9 +142,9 @@ describe('showcase cards', () => {
     expect(() => replaceMarkedBlock('no markers', '<!-- s -->', '<!-- e -->', 'new')).toThrow();
   });
 
-  test('committed SVG cards and synced docs/website match docs/data/showcase.json', async () => {
+  test('committed SVG cards, marquee SVGs, and synced docs/website match docs/data/showcase.json', async () => {
     const config = await loadShowcaseConfig();
-    expect(config.projects.length).toBeGreaterThanOrEqual(5);
+    expect(config.projects.length).toBeGreaterThanOrEqual(10);
     await expect(generateAll({ check: true })).resolves.toBeUndefined();
   });
 });

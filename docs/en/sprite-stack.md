@@ -85,5 +85,6 @@ Keep `SolidStack` / `SpriteStackAsset` storage immutable after initialization an
 <p>
   <a href="https://github.com/ai-maker-lab/HachimoDock" target="_blank" rel="noopener"><img src="../assets/showcase/hachimodock.svg" width="49%" alt="HachimoDock — ESP32-P4 AI Agent desktop companion (480×640 · keys &amp; joystick)." /></a>
   <a href="https://github.com/zzxzzk115/cardputer-zero-pixel-flight" target="_blank" rel="noopener"><img src="../assets/showcase/cardputer-zero-pixel-flight.svg" width="49%" alt="Cardputer Zero Pixel Flight — Tilt-controlled Pixel Flight on M5Stack Cardputer Zero (320×170)." /></a>
+  <a href="https://github.com/W-Mai/P0NIC" target="_blank" rel="noopener"><img src="../assets/showcase/p0nic.svg" width="49%" alt="P0NIC — 3D voxel sprite-stack arena survivor built in pure Rust &amp; mirui." /></a>
 </p>
 <!-- showcase:end -->

@@ -85,5 +85,6 @@ ui! {
 <p>
   <a href="https://github.com/ai-maker-lab/HachimoDock" target="_blank" rel="noopener"><img src="../assets/showcase/hachimodock-zh.svg" width="49%" alt="HachimoDock（哈基米机） — ESP32-P4 AI Agent 桌面伴侣（480×640 屏 · 按键与摇杆）。" /></a>
   <a href="https://github.com/zzxzzk115/cardputer-zero-pixel-flight" target="_blank" rel="noopener"><img src="../assets/showcase/cardputer-zero-pixel-flight-zh.svg" width="49%" alt="Cardputer Zero Pixel Flight（像素飞行） — M5Stack Cardputer Zero（320×170 屏）上的体感像素空战游戏。" /></a>
+  <a href="https://github.com/W-Mai/P0NIC" target="_blank" rel="noopener"><img src="../assets/showcase/p0nic-zh.svg" width="49%" alt="P0NIC（公司修罗场生存） — 纯 Rust + mirui 打造的 3D 立体像素肉鸽弹幕射击生存游戏。" /></a>
 </p>
 <!-- showcase:end -->

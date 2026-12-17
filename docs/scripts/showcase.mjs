@@ -40,67 +40,10 @@ function mimeTypeFor(file) {
   }
 }
 
-export function renderShowcaseCardSvg(project, { lang = 'en', logoDataUrl }) {
-  const isZh = lang === 'zh';
-  const accent = project.accent || '#00a38c';
-  const summary = isZh ? project.summaryZh : project.summaryEn;
-  const line1 = escapeXml(summary?.[0] ?? '');
-  const line2 = escapeXml(summary?.[1] ?? '');
-  const title = escapeXml(project.name);
-  const zhTag = isZh && project.nameZh
-    ? `<tspan class="sub" font-size="12.5" font-weight="500"> · ${escapeXml(project.nameZh)}</tspan>`
-    : '';
-  const repo = escapeXml(project.repo);
-  const starsText = formatStars(project.github?.stars ?? 0);
-  const starPillW = Math.max(54, Math.round(starsText.length * 6.4 + 30));
-  const starPillX = 398 - starPillW;
-  const uid = `${project.id}-${lang}`;
-
-  let chipX = 20;
-  const chips = (project.tags ?? []).map((tag) => {
-    const label = String(tag.label);
-    const w = Math.max(76, Math.round(label.length * 6.05 + 27));
-    const x = chipX;
-    chipX += w + 8;
-    const color = escapeXml(tag.color || accent);
-    return `  <g transform="translate(${x} 134)">
-    <rect class="chip" width="${w}" height="22" rx="6" stroke-width="1"/>
-    <circle cx="10" cy="11" r="3" fill="${color}"/>
-    <text class="chip-t" x="18.5" y="14.5">${escapeXml(label)}</text>
-  </g>`;
-  }).join('\n');
-
-  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 440 172" role="img" aria-labelledby="title-${uid} desc-${uid}">
-  <title id="title-${uid}">${title}${isZh && project.nameZh ? ` (${escapeXml(project.nameZh)})` : ''} — Built with mirui</title>
-  <desc id="desc-${uid}">${line1} ${line2}</desc>
-  <defs>
-    <linearGradient id="bg-${uid}" x1="0" y1="0" x2="1" y2="1">
-      <stop class="bg-a" offset="0"/>
-      <stop class="bg-b" offset="1"/>
-    </linearGradient>
-    <radialGradient id="corner-stroke-${uid}" cx="8" cy="8" r="88" gradientUnits="userSpaceOnUse">
-      <stop class="corner-a" offset="0"/>
-      <stop class="corner-b" offset="0.45"/>
-      <stop offset="1" stop-color="${escapeXml(accent)}" stop-opacity="0"/>
-    </radialGradient>
-    <radialGradient id="corner-wash-${uid}" cx="24" cy="24" r="96" gradientUnits="userSpaceOnUse">
-      <stop offset="0" stop-color="${escapeXml(accent)}" stop-opacity="1"/>
-      <stop offset="1" stop-color="${escapeXml(accent)}" stop-opacity="0"/>
-    </radialGradient>
-    <clipPath id="clip-${uid}">
-      <rect x="1" y="1" width="438" height="170" rx="16"/>
-    </clipPath>
-    <clipPath id="logo-clip-${uid}">
-      <rect x="20" y="18" width="40" height="40" rx="10"/>
-    </clipPath>
-  </defs>
-  <style>
-    .bg-a { stop-color: #ffffff; }
+const cardThemeStyle = `    .bg-a { stop-color: #ffffff; }
     .bg-b { stop-color: #f8fafd; }
     .frame { stroke: #d7e0ea; }
     .wash { opacity: 0.07; }
-    .corner-a { stop-color: ${escapeXml(accent)}; stop-opacity: 0.85; }
-    .corner-b { stop-color: ${escapeXml(accent)}; stop-opacity: 0.36; }
     .title { fill: #141e2e; font: 700 16.5px -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", system-ui, sans-serif; letter-spacing: -0.25px; }
     .sub { fill: #627286; font: 500 11px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
     .copy { fill: #3f4f63; font: 500 12.5px -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", system-ui, sans-serif; }
@@ -116,8 +59,6 @@ export function renderShowcaseCardSvg(project, { lang = 'en', logoDataUrl }) {
       .bg-b { stop-color: #0e121a; }
       .frame { stroke: #242e3e; }
       .wash { opacity: 0.12; }
-      .corner-a { stop-color: ${escapeXml(accent)}; stop-opacity: 0.95; }
-      .corner-b { stop-color: ${escapeXml(accent)}; stop-opacity: 0.44; }
       .title { fill: #eef3f9; }
       .sub { fill: #8191a6; }
       .copy { fill: #acb8c8; }
@@ -128,26 +69,200 @@ export function renderShowcaseCardSvg(project, { lang = 'en', logoDataUrl }) {
       .chip { fill: #161e2b; stroke: #263245; }
       .chip-t { fill: #c9d4e3; }
       .ext { fill: #7b8ba0; }
+    }`;
+
+function renderCardParts(project, { lang = 'en', logoDataUrl, idPrefix = '' }) {
+  const isZh = lang === 'zh';
+  const accent = project.accent || '#00a38c';
+  const summary = isZh ? project.summaryZh : project.summaryEn;
+  const line1 = escapeXml(summary?.[0] ?? '');
+  const line2 = escapeXml(summary?.[1] ?? '');
+  const title = escapeXml(project.name);
+  const zhTag = isZh && project.nameZh
+    ? `<tspan class="sub" font-size="12.5" font-weight="500"> · ${escapeXml(project.nameZh)}</tspan>`
+    : '';
+  const repo = escapeXml(project.repo);
+  const starsText = formatStars(project.github?.stars ?? 0);
+  const starPillW = Math.max(54, Math.round(starsText.length * 6.4 + 30));
+  const starPillX = 398 - starPillW;
+  const uid = `${idPrefix}${project.id}-${lang}`;
+
+  let chipX = 20;
+  const chips = (project.tags ?? []).map((tag) => {
+    const label = String(tag.label);
+    const w = Math.max(76, Math.round(label.length * 6.05 + 27));
+    const x = chipX;
+    chipX += w + 8;
+    const color = escapeXml(tag.color || accent);
+    return `    <g transform="translate(${x} 134)">
+      <rect class="chip" width="${w}" height="22" rx="6" stroke-width="1"/>
+      <circle cx="10" cy="11" r="3" fill="${color}"/>
+      <text class="chip-t" x="18.5" y="14.5">${escapeXml(label)}</text>
+    </g>`;
+  }).join('\n');
+
+  const defs = `    <linearGradient id="bg-${uid}" x1="0" y1="0" x2="1" y2="1">
+      <stop class="bg-a" offset="0"/>
+      <stop class="bg-b" offset="1"/>
+    </linearGradient>
+    <radialGradient id="corner-stroke-${uid}" cx="8" cy="8" r="88" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="${escapeXml(accent)}" stop-opacity="0.9"/>
+      <stop offset="0.45" stop-color="${escapeXml(accent)}" stop-opacity="0.4"/>
+      <stop offset="1" stop-color="${escapeXml(accent)}" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="corner-wash-${uid}" cx="24" cy="24" r="96" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="${escapeXml(accent)}" stop-opacity="1"/>
+      <stop offset="1" stop-color="${escapeXml(accent)}" stop-opacity="0"/>
+    </radialGradient>
+    <clipPath id="clip-${uid}">
+      <rect x="1" y="1" width="438" height="170" rx="16"/>
+    </clipPath>
+    <clipPath id="logo-clip-${uid}">
+      <rect x="20" y="18" width="40" height="40" rx="10"/>
+    </clipPath>`;
+
+  const body = `    <rect class="frame" fill="url(#bg-${uid})" x="1" y="1" width="438" height="170" rx="16" stroke-width="1.2"/>
+    <g clip-path="url(#clip-${uid})">
+      <circle class="wash" cx="24" cy="24" r="96" fill="url(#corner-wash-${uid})"/>
+    </g>
+    <path d="M 1 92 L 1 17 A 16 16 0 0 1 17 1 L 106 1" fill="none" stroke="url(#corner-stroke-${uid})" stroke-width="1.6" stroke-linecap="round"/>
+    <image href="${logoDataUrl}" x="20" y="18" width="40" height="40" clip-path="url(#logo-clip-${uid})" preserveAspectRatio="xMidYMid slice"/>
+    <text class="title" x="72" y="36">${title}${zhTag}</text>
+    <text class="sub" x="72" y="53">${repo}</text>
+    <g transform="translate(${starPillX} 20)">
+      <rect class="star-bg" width="${starPillW}" height="22" rx="11" stroke-width="1"/>
+      <path class="star-ico" d="M13.5 6.4l1.35 2.74 3.02.44-2.18 2.13.51 3.01-2.7-1.42-2.7 1.42.51-3.01-2.18-2.13 3.02-.44z"/>
+      <text class="star-t" x="23" y="14.7">${escapeXml(starsText)}</text>
+    </g>
+    <text class="ext" x="419" y="36" text-anchor="end">↗</text>
+    <text class="copy" x="20" y="84">${line1}</text>
+    <text class="copy" x="20" y="105">${line2}</text>
+    <line class="line" x1="20" y1="122" x2="420" y2="122" stroke-width="1"/>
+${chips}`;
+
+  return { uid, title, line1, line2, accent, defs, body };
+}
+
+export function renderShowcaseCardSvg(project, { lang = 'en', logoDataUrl }) {
+  const isZh = lang === 'zh';
+  const { uid, title, line1, line2, defs, body } = renderCardParts(project, { lang, logoDataUrl });
+  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 440 172" role="img" aria-labelledby="title-${uid} desc-${uid}">
+  <title id="title-${uid}">${title}${isZh && project.nameZh ? ` (${escapeXml(project.nameZh)})` : ''} — Built with mirui</title>
+  <desc id="desc-${uid}">${line1} ${line2}</desc>
+  <defs>
+${defs}
+  </defs>
+  <style>
+${cardThemeStyle}
+  </style>
+${body}
+</svg>
+`;
+}
+
+function splitMarqueeRows(projects) {
+  if (projects.length <= 1) return [projects];
+  if (projects.length >= 6) {
+    return [
+      projects.filter((_, index) => index % 2 === 0),
+      projects.filter((_, index) => index % 2 === 1),
+    ];
+  }
+  const shift = Math.ceil(projects.length / 2);
+  return [projects, [...projects.slice(shift), ...projects.slice(0, shift)]];
+}
+
+function repeatToMinWidth(items, stride, minWidth) {
+  if (items.length === 0) return [];
+  const out = [...items];
+  while (out.length * stride < minWidth) {
+    out.push(...items);
+  }
+  return out;
+}
+
+export function renderShowcaseMarqueeSvg(projects, { lang = 'en', logoById }) {
+  const isZh = lang === 'zh';
+  const viewW = 1120;
+  const cardW = 440;
+  const cardH = 172;
+  const gapX = 16;
+  const gapY = 16;
+  const padY = 8;
+  const stride = cardW + gapX;
+
+  const rawRows = splitMarqueeRows(projects);
+  const viewH = padY * 2 + rawRows.length * cardH + Math.max(0, rawRows.length - 1) * gapY;
+
+  const cardDefs = [];
+  const cardSymbols = [];
+  for (const project of projects) {
+    const logoDataUrl = logoById.get(project.id);
+    const { defs, body } = renderCardParts(project, { lang, logoDataUrl, idPrefix: 'm-' });
+    cardDefs.push(defs);
+    cardSymbols.push(`    <g id="card-${escapeXml(project.id)}-${lang}">\n${body}\n    </g>`);
+  }
+
+  const rowAnimations = [];
+  const rowGroups = rawRows.map((rowItems, rowIndex) => {
+    const segment = repeatToMinWidth(rowItems, stride, viewW + stride);
+    const loopW = segment.length * stride;
+    const reverse = rowIndex % 2 === 1;
+    const duration = Math.max(40, Math.round(segment.length * 9.5) + (reverse ? 6 : 0));
+    const y = padY + rowIndex * (cardH + gapY);
+    const animName = `marquee-row-${rowIndex}`;
+
+    rowAnimations.push(
+      reverse
+        ? `    @keyframes ${animName} { from { transform: translateX(-${loopW}px); } to { transform: translateX(0px); } }`
+        : `    @keyframes ${animName} { from { transform: translateX(0px); } to { transform: translateX(-${loopW}px); } }`,
+      `    .track-${rowIndex} { animation: ${animName} ${duration}s linear infinite; will-change: transform; }`,
+    );
+
+    const uses = [...segment, ...segment].map((project, idx) =>
+      `        <use href="#card-${escapeXml(project.id)}-${lang}" x="${idx * stride}" y="0"/>`,
+    ).join('\n');
+
+    return `    <g transform="translate(0 ${y})">
+      <g class="track-${rowIndex}">
+${uses}
+      </g>
+    </g>`;
+  });
+
+  const names = projects
+    .map((p) => (isZh && p.nameZh ? `${p.name}（${p.nameZh}）` : p.name))
+    .join(', ');
+  const titleText = isZh
+    ? `基于 mirui 构建 — ${projects.length} 个开源项目`
+    : `Built with mirui — ${projects.length} open-source projects`;
+
+  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${viewW} ${viewH}" role="img" aria-labelledby="marquee-title-${lang} marquee-desc-${lang}">
+  <title id="marquee-title-${lang}">${escapeXml(titleText)}</title>
+  <desc id="marquee-desc-${lang}">${escapeXml(names)}</desc>
+  <defs>
+    <linearGradient id="edge-fade-grad-${lang}" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0" stop-color="#ffffff" stop-opacity="0"/>
+      <stop offset="0.045" stop-color="#ffffff" stop-opacity="1"/>
+      <stop offset="0.955" stop-color="#ffffff" stop-opacity="1"/>
+      <stop offset="1" stop-color="#ffffff" stop-opacity="0"/>
+    </linearGradient>
+    <mask id="edge-fade-${lang}" maskUnits="userSpaceOnUse" x="0" y="0" width="${viewW}" height="${viewH}">
+      <rect x="0" y="0" width="${viewW}" height="${viewH}" fill="url(#edge-fade-grad-${lang})"/>
+    </mask>
+${cardDefs.join('\n')}
+${cardSymbols.join('\n')}
+  </defs>
+  <style>
+${cardThemeStyle}
+${rowAnimations.join('\n')}
+    @media (prefers-reduced-motion: reduce) {
+      ${rawRows.map((_, i) => `.track-${i}`).join(', ')} { animation: none; }
     }
   </style>
-  <rect class="frame" fill="url(#bg-${uid})" x="1" y="1" width="438" height="170" rx="16" stroke-width="1.2"/>
-  <g clip-path="url(#clip-${uid})">
-    <circle class="wash" cx="24" cy="24" r="96" fill="url(#corner-wash-${uid})"/>
+  <g mask="url(#edge-fade-${lang})">
+${rowGroups.join('\n')}
   </g>
-  <path d="M 1 92 L 1 17 A 16 16 0 0 1 17 1 L 106 1" fill="none" stroke="url(#corner-stroke-${uid})" stroke-width="1.6" stroke-linecap="round"/>
-  <image href="${logoDataUrl}" x="20" y="18" width="40" height="40" clip-path="url(#logo-clip-${uid})" preserveAspectRatio="xMidYMid slice"/>
-  <text class="title" x="72" y="36">${title}${zhTag}</text>
-  <text class="sub" x="72" y="53">${repo}</text>
-  <g transform="translate(${starPillX} 20)">
-    <rect class="star-bg" width="${starPillW}" height="22" rx="11" stroke-width="1"/>
-    <path class="star-ico" d="M13.5 6.4l1.35 2.74 3.02.44-2.18 2.13.51 3.01-2.7-1.42-2.7 1.42.51-3.01-2.18-2.13 3.02-.44z"/>
-    <text class="star-t" x="23" y="14.7">${escapeXml(starsText)}</text>
-  </g>
-  <text class="ext" x="419" y="36" text-anchor="end">↗</text>
-  <text class="copy" x="20" y="84">${line1}</text>
-  <text class="copy" x="20" y="105">${line2}</text>
-  <line class="line" x1="20" y1="122" x2="420" y2="122" stroke-width="1"/>
-${chips}
 </svg>
 `;
 }
@@ -251,6 +366,24 @@ export function renderMarkdownShowcaseBlock(
   return `<p>\n${items.join('\n')}\n</p>`;
 }
 
+export function renderMarkdownMarqueeBlock(
+  projects,
+  { lang = 'en', assetPrefix = 'docs/assets/showcase' } = {},
+) {
+  const isZh = lang === 'zh';
+  const src = escapeXml(`${assetPrefix}/marquee-${isZh ? 'zh' : 'en'}.svg`);
+  const names = projects
+    .map((project) => (isZh && project.nameZh ? `${project.name}（${project.nameZh}）` : project.name))
+    .join(', ');
+  const alt = escapeXml(isZh ? `基于 mirui 构建 — ${names}` : `Built with mirui — ${names}`);
+  const indexLinks = projects.map((project) => {
+    const href = escapeXml(project.url || `https://github.com/${project.repo}`);
+    const label = escapeXml(isZh && project.nameZh ? `${project.name}（${project.nameZh}）` : project.name);
+    return `<a href="${href}">${label}</a>`;
+  }).join(' · ');
+  return `<p align="center">\n  <a href="https://mirui.rs/#showcase"><img src="${src}" width="100%" alt="${alt}" /></a>\n</p>\n<p align="center">\n  <sub>${indexLinks}</sub>\n</p>`;
+}
+
 export function renderEmbeddedShowcaseScript(config, { indent = '        ' } = {}) {
   const json = JSON.stringify(config, null, 2).replaceAll('</', '<\\/');
   const indented = json
@@ -277,20 +410,29 @@ const syncTargets = [
     startMarker: '<!-- showcase:start -->',
     endMarker: '<!-- showcase:end -->',
     render: (config) =>
-      renderMarkdownShowcaseBlock(config.projects, {
+      renderMarkdownMarqueeBlock(config.projects, {
         lang: 'en',
         assetPrefix: 'docs/assets/showcase',
-        openInNewTab: false,
       }),
   },
   {
-    file: resolve(root, 'docs/sprite-stack.md'),
+    file: resolve(root, 'README.zh-CN.md'),
+    startMarker: '<!-- showcase:start -->',
+    endMarker: '<!-- showcase:end -->',
+    render: (config) =>
+      renderMarkdownMarqueeBlock(config.projects, {
+        lang: 'zh',
+        assetPrefix: 'docs/assets/showcase',
+      }),
+  },
+  {
+    file: resolve(root, 'docs/en/sprite-stack.md'),
     startMarker: '<!-- showcase:start -->',
     endMarker: '<!-- showcase:end -->',
     render: (config) =>
       renderMarkdownShowcaseBlock(config.projects, {
         lang: 'en',
-        assetPrefix: './assets/showcase',
+        assetPrefix: '../assets/showcase',
         openInNewTab: true,
         tag: 'mirui-sprite-stack',
       }),
@@ -353,9 +495,11 @@ export async function generateAll({
 
   await mkdir(outputDir, { recursive: true });
   const stale = [];
+  const logoById = new Map();
 
   for (const project of config.projects) {
     const logoDataUrl = await readLogoDataUrl(project);
+    logoById.set(project.id, logoDataUrl);
     const targets = [
       { lang: 'en', file: resolve(outputDir, `${project.id}.svg`) },
       { lang: 'zh', file: resolve(outputDir, `${project.id}-zh.svg`) },
@@ -368,6 +512,17 @@ export async function generateAll({
       } else {
         await writeFile(file, rendered, 'utf8');
       }
+    }
+  }
+
+  for (const lang of ['en', 'zh']) {
+    const file = resolve(outputDir, `marquee-${lang}.svg`);
+    const rendered = renderShowcaseMarqueeSvg(config.projects, { lang, logoById });
+    if (check) {
+      const current = await readFile(file, 'utf8').catch(() => null);
+      if (current !== rendered) stale.push(file);
+    } else {
+      await writeFile(file, rendered, 'utf8');
     }
   }
 

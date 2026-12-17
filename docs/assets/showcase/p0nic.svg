@@ -1,0 +1,89 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 440 172" role="img" aria-labelledby="title-p0nic-en desc-p0nic-en">
+  <title id="title-p0nic-en">P0NIC — Built with mirui</title>
+  <desc id="desc-p0nic-en">3D voxel sprite-stack arena survivor built in pure Rust &amp; mirui. Runs natively with SDL2 and directly in browsers via WebAssembly.</desc>
+  <defs>
+    <linearGradient id="bg-p0nic-en" x1="0" y1="0" x2="1" y2="1">
+      <stop class="bg-a" offset="0"/>
+      <stop class="bg-b" offset="1"/>
+    </linearGradient>
+    <radialGradient id="corner-stroke-p0nic-en" cx="8" cy="8" r="88" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#ff3a48" stop-opacity="0.9"/>
+      <stop offset="0.45" stop-color="#ff3a48" stop-opacity="0.4"/>
+      <stop offset="1" stop-color="#ff3a48" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="corner-wash-p0nic-en" cx="24" cy="24" r="96" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#ff3a48" stop-opacity="1"/>
+      <stop offset="1" stop-color="#ff3a48" stop-opacity="0"/>
+    </radialGradient>
+    <clipPath id="clip-p0nic-en">
+      <rect x="1" y="1" width="438" height="170" rx="16"/>
+    </clipPath>
+    <clipPath id="logo-clip-p0nic-en">
+      <rect x="20" y="18" width="40" height="40" rx="10"/>
+    </clipPath>
+  </defs>
+  <style>
+    .bg-a { stop-color: #ffffff; }
+    .bg-b { stop-color: #f8fafd; }
+    .frame { stroke: #d7e0ea; }
+    .wash { opacity: 0.07; }
+    .title { fill: #141e2e; font: 700 16.5px -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", system-ui, sans-serif; letter-spacing: -0.25px; }
+    .sub { fill: #627286; font: 500 11px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
+    .copy { fill: #3f4f63; font: 500 12.5px -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", system-ui, sans-serif; }
+    .star-bg { fill: #fff6ea; stroke: #f5d2a4; }
+    .star-ico { fill: #d97706; }
+    .star-t { fill: #9a5204; font: 700 10.5px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
+    .line { stroke: #e5ecf4; }
+    .chip { fill: #f2f5f9; stroke: #dde5ef; }
+    .chip-t { fill: #334256; font: 600 10px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
+    .ext { fill: #708298; font: 600 13.5px -apple-system, system-ui, sans-serif; }
+    @media (prefers-color-scheme: dark) {
+      .bg-a { stop-color: #131822; }
+      .bg-b { stop-color: #0e121a; }
+      .frame { stroke: #242e3e; }
+      .wash { opacity: 0.12; }
+      .title { fill: #eef3f9; }
+      .sub { fill: #8191a6; }
+      .copy { fill: #acb8c8; }
+      .star-bg { fill: #251c10; stroke: #553b16; }
+      .star-ico { fill: #fbbf24; }
+      .star-t { fill: #fcd34d; }
+      .line { stroke: #1e2736; }
+      .chip { fill: #161e2b; stroke: #263245; }
+      .chip-t { fill: #c9d4e3; }
+      .ext { fill: #7b8ba0; }
+    }
+  </style>
+    <rect class="frame" fill="url(#bg-p0nic-en)" x="1" y="1" width="438" height="170" rx="16" stroke-width="1.2"/>
+    <g clip-path="url(#clip-p0nic-en)">
+      <circle class="wash" cx="24" cy="24" r="96" fill="url(#corner-wash-p0nic-en)"/>
+    </g>
+    <path d="M 1 92 L 1 17 A 16 16 0 0 1 17 1 L 106 1" fill="none" stroke="url(#corner-stroke-p0nic-en)" stroke-width="1.6" stroke-linecap="round"/>
+    <image href="data:image/png;base64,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" x="20" y="18" width="40" height="40" clip-path="url(#logo-clip-p0nic-en)" preserveAspectRatio="xMidYMid slice"/>
+    <text class="title" x="72" y="36">P0NIC</text>
+    <text class="sub" x="72" y="53">W-Mai/P0NIC</text>
+    <g transform="translate(344 20)">
+      <rect class="star-bg" width="54" height="22" rx="11" stroke-width="1"/>
+      <path class="star-ico" d="M13.5 6.4l1.35 2.74 3.02.44-2.18 2.13.51 3.01-2.7-1.42-2.7 1.42.51-3.01-2.18-2.13 3.02-.44z"/>
+      <text class="star-t" x="23" y="14.7">1</text>
+    </g>
+    <text class="ext" x="419" y="36" text-anchor="end">↗</text>
+    <text class="copy" x="20" y="84">3D voxel sprite-stack arena survivor built in pure Rust &amp; mirui.</text>
+    <text class="copy" x="20" y="105">Runs natively with SDL2 and directly in browsers via WebAssembly.</text>
+    <line class="line" x1="20" y1="122" x2="420" y2="122" stroke-width="1"/>
+    <g transform="translate(20 134)">
+      <rect class="chip" width="136" height="22" rx="6" stroke-width="1"/>
+      <circle cx="10" cy="11" r="3" fill="#00a38c"/>
+      <text class="chip-t" x="18.5" y="14.5">mirui-sprite-stack</text>
+    </g>
+    <g transform="translate(164 134)">
+      <rect class="chip" width="94" height="22" rx="6" stroke-width="1"/>
+      <circle cx="10" cy="11" r="3" fill="#ff3a48"/>
+      <text class="chip-t" x="18.5" y="14.5">SDL2 · WASM</text>
+    </g>
+    <g transform="translate(266 134)">
+      <rect class="chip" width="100" height="22" rx="6" stroke-width="1"/>
+      <circle cx="10" cy="11" r="3" fill="#f59e0b"/>
+      <text class="chip-t" x="18.5" y="14.5">Audio · MIRX</text>
+    </g>
+</svg>
