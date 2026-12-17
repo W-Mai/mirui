@@ -10,7 +10,7 @@ mod controls;
 mod icons;
 mod stage;
 mod state;
-mod style;
+pub(crate) mod style;
 
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -26,7 +26,7 @@ pub(crate) use state::{GuestFrameBuffer, SharedHostState};
 pub use state::{HudAction, PreviewHud, PreviewHudHandle};
 pub use style::{
     DIAG_BAR_HEIGHT, DIAG_DRAWER_EXTRA, HELP_CARD_HEIGHT, HUD_HEIGHT, INSPECTOR_HEIGHT,
-    studio_theme,
+    studio_theme, studio_theme_for,
 };
 
 /// Snapshot options for headless Studio chrome visual verification.

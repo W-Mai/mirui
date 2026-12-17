@@ -3,15 +3,18 @@
 //! pixel grid overlay, and live eyedropper highlight cell.
 //!
 //! Viewport geometry `(vis_w, vis_h)` and `bezel_alpha` are animated directly
-//! by `mirui`'s declarative `animate: (... = SNAPPY)` property animation system.
+//! by `mirui`'s declarative `animate: (... = SNAPPY)` property animation system,
+//! and all stage colors resolve from `res!(Theme)` (`ColorToken`).
 
 use std::cell::RefCell;
 use std::rc::Rc;
 
 use mirui::render::command::{CompositeMode, DrawCommand};
-use mirui::types::{Color, Fixed, Point, Rect};
+use mirui::types::{Fixed, Point, Rect};
+use mirui::ui::theme::Theme;
 
 use super::state::SharedHostState;
+use super::style::{BORDER, CANVAS, INFO, INK, MUTED, SHADOW};
 
 #[mirui::component]
 #[derive(Default)]
@@ -34,13 +37,20 @@ pub(crate) struct GuestStageView {
 }
 
 #[mirui::view(component = GuestStageView, name = "GuestStageView", priority = 50)]
-pub(crate) fn guest_stage_view(comp: component!(), paint: paint!()) {
+pub(crate) fn guest_stage_view(comp: component!(), paint: paint!(), theme: res!(Theme)) {
     let _ = comp.rev;
     let Some(shared) = comp.state.as_ref() else {
         return;
     };
     let rect = paint.rect();
     let mut state = shared.borrow_mut();
+
+    let surface = theme.resolve(CANVAS);
+    let outline = theme.resolve(BORDER);
+    let ink = theme.resolve(INK);
+    let muted = theme.resolve(MUTED);
+    let shadow = theme.resolve(SHADOW);
+    let info = theme.resolve(INFO);
 
     let stage_w = rect.w.to_f32().max(1.0);
     let stage_h = rect.h.to_f32().max(1.0);
@@ -63,7 +73,7 @@ pub(crate) fn guest_stage_view(comp: component!(), paint: paint!()) {
         let y0 = rect.y.to_int();
         let w = rect.w.to_int().max(0);
         let h = rect.h.to_int().max(0);
-        let dot_color = Color::rgb(35, 39, 50);
+        let dot_color = surface.blend_with(outline, Fixed::from_f32(0.75));
         let dot_opa = (bezel_alpha * 255.0).round().clamp(0.0, 255.0) as u8;
         let mut py = y0 + dot_step / 2;
         while py < y0 + h {
@@ -114,13 +124,16 @@ pub(crate) fn guest_stage_view(comp: component!(), paint: paint!()) {
                 ),
                 transform: paint.transform(),
                 quad: paint.quad(),
-                color: Color::rgb(4, 5, 8),
+                color: shadow,
                 radius: Fixed::from_int(rad),
                 opa: scale_opa(opa),
             });
         }
 
         // Precision dual-rim bezel + subtle specular top catch-light.
+        let bezel_base = surface.blend_with(shadow, Fixed::from_f32(0.50));
+        let bezel_rim = outline.blend_with(ink, Fixed::from_f32(0.08));
+        let bezel_catch = outline.blend_with(ink, Fixed::from_f32(0.28));
         paint.draw(&DrawCommand::Fill {
             area: Rect::new(
                 dst.x - Fixed::from_int(2),
@@ -130,7 +143,7 @@ pub(crate) fn guest_stage_view(comp: component!(), paint: paint!()) {
             ),
             transform: paint.transform(),
             quad: paint.quad(),
-            color: Color::rgb(10, 11, 15),
+            color: bezel_base,
             radius: Fixed::from_int(3),
             opa: scale_opa(255),
         });
@@ -143,7 +156,7 @@ pub(crate) fn guest_stage_view(comp: component!(), paint: paint!()) {
             ),
             transform: paint.transform(),
             quad: paint.quad(),
-            color: Color::rgb(56, 62, 78),
+            color: bezel_rim,
             radius: Fixed::from_int(2),
             opa: scale_opa(255),
         });
@@ -151,13 +164,13 @@ pub(crate) fn guest_stage_view(comp: component!(), paint: paint!()) {
             area: Rect::new(dst.x, dst.y - Fixed::ONE, dst.w, Fixed::ONE),
             transform: paint.transform(),
             quad: paint.quad(),
-            color: Color::rgb(96, 106, 134),
+            color: bezel_catch,
             radius: Fixed::ZERO,
             opa: scale_opa(180),
         });
 
         // Subtle artboard corner registration ticks outside the 4 bezel corners.
-        let tick_color = Color::rgb(82, 90, 114);
+        let tick_color = outline.blend_with(muted, Fixed::from_f32(0.45));
         let tick_len = Fixed::from_int(7);
         let gap = Fixed::from_int(6);
         let (x_l, x_r, y_t, y_b) = (dst.x, dst.x + dst.w, dst.y, dst.y + dst.h);
@@ -201,7 +214,7 @@ pub(crate) fn guest_stage_view(comp: component!(), paint: paint!()) {
         let px_w = dst.w.to_f32() / f32::from(gw.max(1));
         let px_h = dst.h.to_f32() / f32::from(gh.max(1));
         if px_w >= 3.0 && px_h >= 3.0 {
-            let grid_color = Color::rgb(210, 224, 255);
+            let grid_color = ink;
             for gx in 1..gw {
                 let x = dst.x.to_f32() + (f32::from(gx) * px_w).round();
                 paint.draw(&DrawCommand::Fill {
@@ -240,7 +253,7 @@ pub(crate) fn guest_stage_view(comp: component!(), paint: paint!()) {
                 ),
                 transform: paint.transform(),
                 quad: paint.quad(),
-                color: Color::rgb(132, 212, 255),
+                color: info,
                 width: Fixed::ONE,
                 radius: Fixed::ZERO,
                 opa: 220,

@@ -21,14 +21,19 @@ use mirui::render::texture::{
     AlignedBytes, ColorFormat, MirxTextureOptions, SharedTexturePixels, Texture,
 };
 use mirui::surface::framebuf::FramebufSurface;
-use mirui::types::{Color, Dimension, Fixed, PhysicalRect, Rect, Transform};
+use mirui::types::{Dimension, Fixed, PhysicalRect, Rect, Transform};
 use mirui::ui::layout::{AlignItems, FlexDirection, JustifyContent, Padding};
+use mirui::ui::theme::Theme;
 use mirui::ui::widgets::{Image, ImageSource, Text};
 use mirx::frames::{FrameCursor, FrameGroupSlot, OwnedFramesPlaybackPlan};
 use mirx::image::BufferRequirements;
 use mirx::reader::PayloadLimits;
 
 use super::config::{AssetKind, PreviewTheme};
+use super::hud::style::{
+    BORDER, CANVAS, CHECKER_A, CHECKER_B, CHROME, ELEVATED, INK, MUTED, PANEL, PRIMARY_BG,
+    PRIMARY_BORDER, PRIMARY_SOFT,
+};
 
 /// Descriptor for one previewable asset chunk inside a `.mirx` container.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -335,14 +340,7 @@ fn new_guest_app(
         .build();
     app.with_default_systems();
     app.add_resource(MonoClock::manual(0));
-    match theme {
-        PreviewTheme::Light => {
-            let _ = app.set_theme(mirui::ui::theme::Theme::light());
-        }
-        PreviewTheme::Dark => {
-            let _ = app.set_theme(super::hud::studio_theme());
-        }
-    }
+    let _ = app.set_theme(super::hud::studio_theme_for(theme));
     app
 }
 
@@ -403,25 +401,14 @@ fn decode_image_asset(
 }
 
 #[mirui::component]
-struct CheckerBackdrop {
-    #[property]
-    light_cell: Color,
-    #[property]
-    dark_cell: Color,
-}
-
-impl Default for CheckerBackdrop {
-    fn default() -> Self {
-        Self {
-            light_cell: Color::rgb(34, 38, 46),
-            dark_cell: Color::rgb(26, 30, 38),
-        }
-    }
-}
+#[derive(Default)]
+struct CheckerBackdrop {}
 
 #[mirui::view(component = CheckerBackdrop, name = "CheckerBackdrop", priority = 20)]
-fn checker_backdrop_view(state: component!(), paint: paint!()) {
+fn checker_backdrop_view(_state: component!(), paint: paint!(), theme: res!(Theme)) {
     let rect = paint.rect();
+    let light_cell = theme.resolve(CHECKER_A);
+    let dark_cell = theme.resolve(CHECKER_B);
     let cell = 12i32;
     let x0 = rect.x.to_int();
     let y0 = rect.y.to_int();
@@ -436,9 +423,9 @@ fn checker_backdrop_view(state: component!(), paint: paint!()) {
             let px = x0 + col * cell;
             let cw = (x0 + w - px).min(cell);
             let color = if (row + col) % 2 == 0 {
-                state.light_cell
+                light_cell
             } else {
-                state.dark_cell
+                dark_cell
             };
             paint.draw(&DrawCommand::Fill {
                 area: Rect::new(px, py, cw, ch),
@@ -458,16 +445,12 @@ fn image_viewer_ui(
     primary_meta: String,
     chips: Vec<String>,
     src: ImageSource,
-    palette: ViewerPalette,
 ) -> Entity {
-    let chip_bg = palette.chip_bg;
-    let chip_border = palette.border;
-    let chip_fg = palette.muted;
     ui! {
         Column (
             width: Dimension::FULL,
             height: Dimension::FULL,
-            bg_color: palette.canvas_bg,
+            bg_color: CANVAS,
             align: AlignItems::Stretch
         ) {
             Row (
@@ -475,7 +458,7 @@ fn image_viewer_ui(
                 height: 32,
                 padding: Padding::hv_px(12, 0),
                 gap: 8,
-                bg_color: palette.header_bg,
+                bg_color: CHROME,
                 align: AlignItems::Center,
                 justify: JustifyContent::SpaceBetween
             ) {
@@ -484,13 +467,13 @@ fn image_viewer_ui(
                         padding: Padding::hv_px(6, 2),
                         border_radius: 4,
                         border_width: 1,
-                        border_color: palette.badge_border,
-                        bg_color: palette.badge_bg,
+                        border_color: PRIMARY_BORDER,
+                        bg_color: PRIMARY_BG,
                         align: AlignItems::Center
                     ) {
-                        Text (kind_badge, text_color: palette.badge_fg, font_size: 9)
+                        Text (kind_badge, text_color: PRIMARY_SOFT, font_size: 9)
                     }
-                    Text (id: "asset_meta", primary_meta, text_color: palette.fg, font_size: 11)
+                    Text (id: "asset_meta", primary_meta, text_color: INK, font_size: 11)
                 }
                 Row (gap: 6, align: AlignItems::Center) {
                     walk chips with chip {
@@ -498,23 +481,17 @@ fn image_viewer_ui(
                             padding: Padding::hv_px(6, 2),
                             border_radius: 4,
                             border_width: 1,
-                            border_color: chip_border,
-                            bg_color: chip_bg,
+                            border_color: BORDER,
+                            bg_color: ELEVATED,
                             align: AlignItems::Center
                         ) {
-                            Text (chip, text_color: chip_fg, font_size: 10)
+                            Text (chip, text_color: MUTED, font_size: 10)
                         }
                     }
                 }
             }
-            Row (
-                width: Dimension::FULL,
-                height: 1,
-                bg_color: palette.border
-            )
+            Row (width: Dimension::FULL, height: 1, bg_color: BORDER)
             CheckerBackdrop (
-                light_cell: palette.light_cell,
-                dark_cell: palette.dark_cell,
                 width: Dimension::FULL,
                 grow: Fixed::ONE,
                 padding: Padding::all(16),
@@ -549,18 +526,11 @@ fn build_image_viewer_app(
     let mut app = new_guest_app(width, height, format, theme, fonts, flushed);
     app.with_widget(checker_backdrop_view::view());
 
-    let palette = viewer_palette(theme);
     let src = ImageSource::Handle(Handle::new(tex));
     let root = app.spawn_root().id();
     app.compose(
         root,
-        image_viewer_ui(
-            kind_badge.to_string(),
-            primary_meta.to_string(),
-            chips,
-            src,
-            palette,
-        ),
+        image_viewer_ui(kind_badge.to_string(), primary_meta.to_string(), chips, src),
     );
     app.step();
     app
@@ -726,7 +696,6 @@ fn build_frames_viewer_app(
     let mut app = new_guest_app(width, height, format, theme, fonts, flushed);
     app.with_widget(checker_backdrop_view::view());
 
-    let palette = viewer_palette(theme);
     let root = app.spawn_root().id();
     app.compose(
         root,
@@ -735,7 +704,6 @@ fn build_frames_viewer_app(
             primary_meta,
             vec![fps_chip, size_chip],
             ImageSource::Handle(Handle::new(tex)),
-            palette,
         ),
     );
     let image_entity = app.find_by_id("asset_image");
@@ -864,16 +832,12 @@ fn vector_viewer_ui(
     chips: Vec<String>,
     scene: Scene,
     bounds: (f32, f32, f32, f32),
-    palette: ViewerPalette,
 ) -> Entity {
-    let chip_bg = palette.chip_bg;
-    let chip_border = palette.border;
-    let chip_fg = palette.muted;
     ui! {
         Column (
             width: Dimension::FULL,
             height: Dimension::FULL,
-            bg_color: palette.canvas_bg,
+            bg_color: CANVAS,
             align: AlignItems::Stretch
         ) {
             Row (
@@ -881,7 +845,7 @@ fn vector_viewer_ui(
                 height: 32,
                 padding: Padding::hv_px(12, 0),
                 gap: 8,
-                bg_color: palette.header_bg,
+                bg_color: CHROME,
                 align: AlignItems::Center,
                 justify: JustifyContent::SpaceBetween
             ) {
@@ -890,13 +854,13 @@ fn vector_viewer_ui(
                         padding: Padding::hv_px(6, 2),
                         border_radius: 4,
                         border_width: 1,
-                        border_color: palette.badge_border,
-                        bg_color: palette.badge_bg,
+                        border_color: PRIMARY_BORDER,
+                        bg_color: PRIMARY_BG,
                         align: AlignItems::Center
                     ) {
-                        Text ("VECTOR", text_color: palette.badge_fg, font_size: 9)
+                        Text ("VECTOR", text_color: PRIMARY_SOFT, font_size: 9)
                     }
-                    Text (primary_meta, text_color: palette.fg, font_size: 11)
+                    Text (primary_meta, text_color: INK, font_size: 11)
                 }
                 Row (gap: 6, align: AlignItems::Center) {
                     walk chips with chip {
@@ -904,23 +868,17 @@ fn vector_viewer_ui(
                             padding: Padding::hv_px(6, 2),
                             border_radius: 4,
                             border_width: 1,
-                            border_color: chip_border,
-                            bg_color: chip_bg,
+                            border_color: BORDER,
+                            bg_color: ELEVATED,
                             align: AlignItems::Center
                         ) {
-                            Text (chip, text_color: chip_fg, font_size: 10)
+                            Text (chip, text_color: MUTED, font_size: 10)
                         }
                     }
                 }
             }
-            Row (
-                width: Dimension::FULL,
-                height: 1,
-                bg_color: palette.border
-            )
+            Row (width: Dimension::FULL, height: 1, bg_color: BORDER)
             CheckerBackdrop (
-                light_cell: palette.light_cell,
-                dark_cell: palette.dark_cell,
                 width: Dimension::FULL,
                 grow: Fixed::ONE,
                 align: AlignItems::Stretch
@@ -953,17 +911,13 @@ fn build_vector_viewer_app(
     app.with_widget(checker_backdrop_view::view());
     app.with_widget(vector_stage_view::view());
 
-    let palette = viewer_palette(theme);
     let primary = format!("{ops_count} ops");
     let chips = vec![
         format!("bounds {:.0}×{:.0}", bounds.2, bounds.3),
         format_bytes(byte_len),
     ];
     let root = app.spawn_root().id();
-    app.compose(
-        root,
-        vector_viewer_ui(primary, chips, scene, bounds, palette),
-    );
+    app.compose(root, vector_viewer_ui(primary, chips, scene, bounds));
     app.step();
     app
 }
@@ -994,7 +948,6 @@ fn font_viewer_ui(
     grid_count_chip: String,
     grid_lines: Vec<String>,
     preview_token: FontToken,
-    palette: ViewerPalette,
 ) -> Entity {
     let p1 = pangram.clone();
     let p2 = pangram.clone();
@@ -1002,12 +955,11 @@ fn font_viewer_ui(
     let t1 = preview_token.clone();
     let t2 = preview_token.clone();
     let t3 = preview_token.clone();
-    let fg = palette.fg;
     ui! {
         Column (
             width: Dimension::FULL,
             height: Dimension::FULL,
-            bg_color: palette.canvas_bg,
+            bg_color: CANVAS,
             align: AlignItems::Stretch
         ) {
             Row (
@@ -1015,7 +967,7 @@ fn font_viewer_ui(
                 height: 32,
                 padding: Padding::hv_px(12, 0),
                 gap: 8,
-                bg_color: palette.header_bg,
+                bg_color: CHROME,
                 align: AlignItems::Center,
                 justify: JustifyContent::SpaceBetween
             ) {
@@ -1024,30 +976,26 @@ fn font_viewer_ui(
                         padding: Padding::hv_px(6, 2),
                         border_radius: 4,
                         border_width: 1,
-                        border_color: palette.badge_border,
-                        bg_color: palette.badge_bg,
+                        border_color: PRIMARY_BORDER,
+                        bg_color: PRIMARY_BG,
                         align: AlignItems::Center
                     ) {
-                        Text ("FONT", text_color: palette.badge_fg, font_size: 9)
+                        Text ("FONT", text_color: PRIMARY_SOFT, font_size: 9)
                     }
-                    Text (primary_meta, text_color: palette.fg, font_size: 11)
+                    Text (primary_meta, text_color: INK, font_size: 11)
                 }
                 Row (
                     padding: Padding::hv_px(6, 2),
                     border_radius: 4,
                     border_width: 1,
-                    border_color: palette.border,
-                    bg_color: palette.chip_bg,
+                    border_color: BORDER,
+                    bg_color: ELEVATED,
                     align: AlignItems::Center
                 ) {
-                    Text (size_chip, text_color: palette.muted, font_size: 10)
+                    Text (size_chip, text_color: MUTED, font_size: 10)
                 }
             }
-            Row (
-                width: Dimension::FULL,
-                height: 1,
-                bg_color: palette.border
-            )
+            Row (width: Dimension::FULL, height: 1, bg_color: BORDER)
             Column (
                 width: Dimension::FULL,
                 grow: Fixed::ONE,
@@ -1061,49 +1009,49 @@ fn font_viewer_ui(
                     gap: 8,
                     border_radius: 8,
                     border_width: 1,
-                    border_color: palette.border,
-                    bg_color: palette.card_bg,
+                    border_color: BORDER,
+                    bg_color: PANEL,
                     align: AlignItems::Stretch
                 ) {
-                    Text ("SPECIMEN", text_color: palette.muted, font_size: 9)
+                    Text ("SPECIMEN", text_color: MUTED, font_size: 9)
                     Row (gap: 10, align: AlignItems::Center) {
                         Row (
                             width: 34,
                             padding: Padding::hv_px(4, 2),
                             border_radius: 4,
-                            bg_color: palette.chip_bg,
+                            bg_color: ELEVATED,
                             align: AlignItems::Center,
                             justify: JustifyContent::Center
                         ) {
-                            Text ("22px", text_color: palette.muted, font_size: 9)
+                            Text ("22px", text_color: MUTED, font_size: 9)
                         }
-                        Text (p1, text_color: palette.fg, font_size: 22, font: t1)
+                        Text (p1, text_color: INK, font_size: 22, font: t1)
                     }
                     Row (gap: 10, align: AlignItems::Center) {
                         Row (
                             width: 34,
                             padding: Padding::hv_px(4, 2),
                             border_radius: 4,
-                            bg_color: palette.chip_bg,
+                            bg_color: ELEVATED,
                             align: AlignItems::Center,
                             justify: JustifyContent::Center
                         ) {
-                            Text ("16px", text_color: palette.muted, font_size: 9)
+                            Text ("16px", text_color: MUTED, font_size: 9)
                         }
-                        Text (p2, text_color: palette.fg, font_size: 16, font: t2)
+                        Text (p2, text_color: INK, font_size: 16, font: t2)
                     }
                     Row (gap: 10, align: AlignItems::Center) {
                         Row (
                             width: 34,
                             padding: Padding::hv_px(4, 2),
                             border_radius: 4,
-                            bg_color: palette.chip_bg,
+                            bg_color: ELEVATED,
                             align: AlignItems::Center,
                             justify: JustifyContent::Center
                         ) {
-                            Text ("12px", text_color: palette.muted, font_size: 9)
+                            Text ("12px", text_color: MUTED, font_size: 9)
                         }
-                        Text (p3, text_color: palette.fg, font_size: 12, font: t3)
+                        Text (p3, text_color: INK, font_size: 12, font: t3)
                     }
                 }
                 Column (
@@ -1113,8 +1061,8 @@ fn font_viewer_ui(
                     gap: 6,
                     border_radius: 8,
                     border_width: 1,
-                    border_color: palette.border,
-                    bg_color: palette.card_bg,
+                    border_color: BORDER,
+                    bg_color: PANEL,
                     align: AlignItems::Stretch
                 ) {
                     Row (
@@ -1122,11 +1070,11 @@ fn font_viewer_ui(
                         align: AlignItems::Center,
                         justify: JustifyContent::SpaceBetween
                     ) {
-                        Text ("GLYPH MAP", text_color: palette.muted, font_size: 9)
-                        Text (grid_count_chip, text_color: palette.muted, font_size: 9)
+                        Text ("GLYPH MAP", text_color: MUTED, font_size: 9)
+                        Text (grid_count_chip, text_color: MUTED, font_size: 9)
                     }
                     walk grid_lines with line {
-                        Text (line, text_color: fg, font_size: 13, font: preview_token.clone())
+                        Text (line, text_color: INK, font_size: 13, font: preview_token.clone())
                     }
                 }
             }
@@ -1164,7 +1112,6 @@ fn build_font_viewer_app(
     let meta = format!("FONT · {primary_meta} · {size_chip}");
     let mut app = new_guest_app(width, height, format, theme, ui_fonts, flushed);
 
-    let palette = viewer_palette(theme);
     let pangram = if sample_chars.iter().any(|c| c.is_ascii_alphabetic()) {
         "AaBbCc 0123456789 — The quick brown fox".to_string()
     } else {
@@ -1190,58 +1137,8 @@ fn build_font_viewer_app(
             grid_count_chip,
             grid_lines,
             preview_token,
-            palette,
         ),
     );
     app.step();
     Ok((app, meta))
-}
-
-#[derive(Clone, Copy)]
-struct ViewerPalette {
-    canvas_bg: Color,
-    header_bg: Color,
-    border: Color,
-    card_bg: Color,
-    chip_bg: Color,
-    badge_bg: Color,
-    badge_border: Color,
-    badge_fg: Color,
-    fg: Color,
-    muted: Color,
-    light_cell: Color,
-    dark_cell: Color,
-}
-
-fn viewer_palette(theme: PreviewTheme) -> ViewerPalette {
-    match theme {
-        PreviewTheme::Dark => ViewerPalette {
-            canvas_bg: Color::rgb(17, 18, 22),
-            header_bg: Color::rgb(22, 24, 30),
-            border: Color::rgb(42, 46, 58),
-            card_bg: Color::rgb(24, 27, 34),
-            chip_bg: Color::rgb(31, 35, 45),
-            badge_bg: Color::rgb(36, 44, 78),
-            badge_border: Color::rgb(72, 88, 158),
-            badge_fg: Color::rgb(176, 190, 255),
-            fg: Color::rgb(236, 238, 244),
-            muted: Color::rgb(148, 156, 172),
-            light_cell: Color::rgb(32, 35, 44),
-            dark_cell: Color::rgb(24, 27, 34),
-        },
-        PreviewTheme::Light => ViewerPalette {
-            canvas_bg: Color::rgb(244, 246, 250),
-            header_bg: Color::rgb(252, 253, 255),
-            border: Color::rgb(218, 224, 234),
-            card_bg: Color::rgb(255, 255, 255),
-            chip_bg: Color::rgb(238, 241, 247),
-            badge_bg: Color::rgb(234, 238, 255),
-            badge_border: Color::rgb(184, 196, 246),
-            badge_fg: Color::rgb(68, 86, 204),
-            fg: Color::rgb(24, 28, 36),
-            muted: Color::rgb(100, 108, 124),
-            light_cell: Color::rgb(238, 241, 246),
-            dark_cell: Color::rgb(222, 226, 234),
-        },
-    }
 }

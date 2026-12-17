@@ -1,26 +1,28 @@
 //! Interactive Studio button widget (`StudioBtn`) with native
-//! `InteractionFeedback` hover/press states and `studio_hover_sync_system`.
+//! `InteractionFeedback` hover/press states derived directly from `res!(Theme)`
+//! (`ColorToken`), plus `studio_hover_sync_system`.
 
 use std::cell::RefCell;
 use std::rc::Rc;
 
 use mirui::render::command::DrawCommand;
 use mirui::types::{Color, Fixed, Rect};
-use mirui::ui::theme::WidgetState;
+use mirui::ui::theme::{ColorToken, Theme, WidgetState};
 use mirui::ui::{HitTarget, InteractionFeedback, InteractionState};
 
 use super::state::SharedHostState;
+use super::style::{BORDER, CANVAS, CHROME, ERR, INFO, INK, PRIMARY, WARN};
 
-/// Visual tone for [`StudioBtn`], giving every interactive control crisp
-/// idle / hover / pressed surface lift, hairline border, and specular top rim.
+/// Visual tone for [`StudioBtn`], deriving idle / hover / pressed fill,
+/// hairline border, and specular top rim directly from active [`Theme`] tokens.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) enum StudioBtnTone {
     #[default]
     Ghost,
-    IndigoActive,
-    CyanActive,
-    AmberActive,
-    CoralActive,
+    PrimaryActive,
+    InfoActive,
+    WarnActive,
+    ErrorActive,
     Accent,
     Danger,
 }
@@ -47,108 +49,100 @@ fn studio_btn_attach(entity: entity!(), btns: query!(StudioBtn), commands: comma
     commands.insert(entity, InteractionFeedback);
 }
 
+fn mix(a: Color, b: Color, t: f32) -> Color {
+    a.blend_with(b, Fixed::from_f32(t))
+}
+
+fn active_tone_colors(
+    theme: &Theme,
+    accent_token: ColorToken,
+    state: WidgetState,
+) -> (Option<Color>, Option<Color>, Option<Color>) {
+    let surface = theme.resolve(CANVAS);
+    let chrome = theme.resolve(CHROME);
+    let ink = theme.resolve(INK);
+    let outline = theme.resolve(BORDER);
+    let accent = theme.resolve(accent_token);
+    match state {
+        WidgetState::Hovered => (
+            Some(mix(chrome, accent, 0.28)),
+            Some(mix(outline, accent, 0.65)),
+            Some(mix(accent, ink, 0.32)),
+        ),
+        WidgetState::Pressed => (
+            Some(mix(surface, accent, 0.16)),
+            Some(mix(outline, accent, 0.52)),
+            None,
+        ),
+        _ => (
+            Some(mix(chrome, accent, 0.18)),
+            Some(mix(outline, accent, 0.44)),
+            Some(mix(outline, accent, 0.64)),
+        ),
+    }
+}
+
 #[mirui::view(
     component = StudioBtn,
     name = "StudioBtn",
     priority = 40,
     attach = studio_btn_attach::callback()
 )]
-pub(crate) fn studio_btn_view(comp: component!(), paint: paint!()) {
+pub(crate) fn studio_btn_view(comp: component!(), paint: paint!(), theme: res!(Theme)) {
     let state = paint.state();
-    let rgb = Color::rgb;
+    let surface = theme.resolve(CANVAS);
+    let chrome = theme.resolve(CHROME);
+    let ink = theme.resolve(INK);
+    let outline = theme.resolve(BORDER);
+    let primary = theme.resolve(PRIMARY);
+    let err = theme.resolve(ERR);
+
     let (fill, border, top_sheen) = match (comp.tone, state) {
         (StudioBtnTone::Ghost, WidgetState::Hovered) => (
-            Some(rgb(40, 44, 56)),
-            Some(rgb(64, 70, 88)),
-            Some(rgb(104, 112, 138)),
+            Some(mix(chrome, ink, 0.10)),
+            Some(mix(outline, ink, 0.14)),
+            Some(mix(outline, ink, 0.30)),
         ),
-        (StudioBtnTone::Ghost, WidgetState::Pressed) => {
-            (Some(rgb(29, 33, 44)), Some(rgb(82, 94, 134)), None)
-        }
+        (StudioBtnTone::Ghost, WidgetState::Pressed) => (
+            Some(mix(chrome, surface, 0.25)),
+            Some(mix(outline, primary, 0.32)),
+            None,
+        ),
         (StudioBtnTone::Ghost, _) => (None, None, None),
 
-        (StudioBtnTone::IndigoActive, WidgetState::Hovered) => (
-            Some(rgb(48, 58, 102)),
-            Some(rgb(96, 114, 198)),
-            Some(rgb(148, 164, 246)),
-        ),
-        (StudioBtnTone::IndigoActive, WidgetState::Pressed) => {
-            (Some(rgb(31, 38, 68)), Some(rgb(84, 100, 178)), None)
-        }
-        (StudioBtnTone::IndigoActive, _) => (
-            Some(rgb(36, 44, 78)),
-            Some(rgb(72, 88, 158)),
-            Some(rgb(112, 128, 214)),
-        ),
-
-        (StudioBtnTone::CyanActive, WidgetState::Hovered) => (
-            Some(rgb(34, 62, 88)),
-            Some(rgb(74, 132, 178)),
-            Some(rgb(122, 196, 244)),
-        ),
-        (StudioBtnTone::CyanActive, WidgetState::Pressed) => {
-            (Some(rgb(22, 42, 60)), Some(rgb(60, 114, 156)), None)
-        }
-        (StudioBtnTone::CyanActive, _) => (
-            Some(rgb(26, 50, 72)),
-            Some(rgb(54, 104, 144)),
-            Some(rgb(92, 166, 216)),
-        ),
-
-        (StudioBtnTone::AmberActive, WidgetState::Hovered) => (
-            Some(rgb(68, 54, 26)),
-            Some(rgb(144, 108, 46)),
-            Some(rgb(210, 166, 82)),
-        ),
-        (StudioBtnTone::AmberActive, WidgetState::Pressed) => {
-            (Some(rgb(46, 36, 16)), Some(rgb(122, 92, 38)), None)
-        }
-        (StudioBtnTone::AmberActive, _) => (
-            Some(rgb(54, 42, 20)),
-            Some(rgb(112, 84, 34)),
-            Some(rgb(174, 134, 60)),
-        ),
-
-        (StudioBtnTone::CoralActive, WidgetState::Hovered) => (
-            Some(rgb(74, 34, 42)),
-            Some(rgb(156, 68, 80)),
-            Some(rgb(214, 102, 114)),
-        ),
-        (StudioBtnTone::CoralActive, WidgetState::Pressed) => {
-            (Some(rgb(48, 20, 26)), Some(rgb(134, 56, 68)), None)
-        }
-        (StudioBtnTone::CoralActive, _) => (
-            Some(rgb(58, 26, 32)),
-            Some(rgb(124, 52, 62)),
-            Some(rgb(184, 82, 94)),
-        ),
+        (StudioBtnTone::PrimaryActive, st) => active_tone_colors(&theme, PRIMARY, st),
+        (StudioBtnTone::InfoActive, st) => active_tone_colors(&theme, INFO, st),
+        (StudioBtnTone::WarnActive, st) => active_tone_colors(&theme, WARN, st),
+        (StudioBtnTone::ErrorActive, st) => active_tone_colors(&theme, ERR, st),
 
         (StudioBtnTone::Accent, WidgetState::Hovered) => (
-            Some(rgb(68, 86, 172)),
-            Some(rgb(124, 146, 248)),
-            Some(rgb(180, 196, 255)),
+            Some(mix(primary, surface, 0.24)),
+            Some(mix(primary, ink, 0.24)),
+            Some(mix(primary, ink, 0.50)),
         ),
         (StudioBtnTone::Accent, WidgetState::Pressed) => {
-            (Some(rgb(44, 58, 122)), Some(rgb(102, 124, 224)), None)
+            (Some(mix(primary, surface, 0.48)), Some(primary), None)
         }
         (StudioBtnTone::Accent, _) => (
-            Some(rgb(52, 68, 140)),
-            Some(rgb(90, 112, 212)),
-            Some(rgb(142, 162, 250)),
+            Some(mix(primary, surface, 0.38)),
+            Some(mix(primary, ink, 0.12)),
+            Some(mix(primary, ink, 0.36)),
         ),
 
         (StudioBtnTone::Danger, WidgetState::Hovered) => (
-            Some(rgb(104, 38, 48)),
-            Some(rgb(186, 70, 84)),
-            Some(rgb(236, 114, 128)),
+            Some(mix(chrome, err, 0.38)),
+            Some(mix(outline, err, 0.72)),
+            Some(mix(err, ink, 0.30)),
         ),
-        (StudioBtnTone::Danger, WidgetState::Pressed) => {
-            (Some(rgb(68, 24, 30)), Some(rgb(158, 58, 70)), None)
-        }
+        (StudioBtnTone::Danger, WidgetState::Pressed) => (
+            Some(mix(surface, err, 0.24)),
+            Some(mix(outline, err, 0.60)),
+            None,
+        ),
         (StudioBtnTone::Danger, _) => (
-            Some(rgb(82, 30, 38)),
-            Some(rgb(148, 54, 66)),
-            Some(rgb(202, 88, 100)),
+            Some(mix(chrome, err, 0.28)),
+            Some(mix(outline, err, 0.56)),
+            Some(mix(outline, err, 0.74)),
         ),
     };
 
