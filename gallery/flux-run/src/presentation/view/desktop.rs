@@ -10,7 +10,7 @@ use alloc::format;
 use mirui::{
     prelude::*,
     ui::theme::ColorToken::Surface,
-    ui::widgets::{ParagraphStyle, Text, TextAlign, TextOverflow},
+    ui::widgets::{ParagraphStyle, TextAlign, TextOverflow},
 };
 use mirui_sprite_stack::{Resolution, StackViewport, ViewportContent};
 

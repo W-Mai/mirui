@@ -8,7 +8,7 @@ use crate::{
 use core::cell::Cell;
 use mirui::prelude::*;
 use mirui::render::font::{Font, FontManager, FontToken};
-use mirui::ui::widgets::{ParagraphStyle, Text, TextAlign};
+use mirui::ui::widgets::{ParagraphStyle, TextAlign};
 use mirui_sprite_stack::StackViewport;
 
 pub(super) const FLIGHT_FONT: FontToken = FontToken::custom("pixel-flight-ui");

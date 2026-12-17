@@ -26,7 +26,6 @@ use mirui::prelude::*;
 use mirui::render::factory::RendererFactory;
 use mirui::surface::Surface;
 use mirui::surface::sdl::SdlSurface;
-use mirui::ui::widgets::Text;
 
 #[derive(Clone)]
 struct LifecycleCounters {

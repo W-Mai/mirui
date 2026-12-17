@@ -9,7 +9,7 @@ use mirui::render::font::FontToken;
 use mirui::t;
 use mirui::ui::OffscreenRender;
 use mirui::ui::layout::{AlignItems, JustifyContent, Padding};
-use mirui::ui::widgets::{Button, Image, Text, TransformOrigin};
+use mirui::ui::widgets::{Button, TransformOrigin};
 
 const PANEL_CARD: StylePreset = style! {
     padding: 14,

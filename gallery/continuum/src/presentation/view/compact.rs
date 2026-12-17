@@ -3,7 +3,7 @@ use alloc::format;
 use mirui::{
     prelude::*,
     ui::theme::ColorToken::{OnSurface, Surface, SurfaceVariant},
-    ui::widgets::{Button, ButtonSize, ParagraphStyle, Text, TextAlign, TextOverflow},
+    ui::widgets::{ButtonSize, ParagraphStyle, TextAlign, TextOverflow},
 };
 use mirui_sprite_stack::{Resolution, StackViewport, ViewportContent, ViewportOverlay};
 

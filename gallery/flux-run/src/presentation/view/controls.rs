@@ -6,7 +6,7 @@ use crate::{
 use mirui::{
     prelude::*,
     ui::theme::ColorToken::{OnSurface, Surface, SurfaceVariant},
-    ui::widgets::{Button, ButtonSize},
+    ui::widgets::ButtonSize,
 };
 
 #[derive(Clone, Copy)]

@@ -22,7 +22,7 @@ use mirui::prelude::*;
 use mirui::render::font::{Font, FontManager, FontToken};
 use mirui::render::path::Path as VectorPath;
 use mirui::ui::layout::{AlignItems, JustifyContent, Padding};
-use mirui::ui::widgets::{Button, Text};
+use mirui::ui::widgets::Button;
 use mirvm::{MirvmAppExt, Module, ModulePackage, ModuleResourcesPlugin, ModuleSyncEvent, mount};
 
 #[path = "mirvm_hot_reload/panel.rs"]
