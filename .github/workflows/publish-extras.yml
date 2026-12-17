@@ -1,4 +1,4 @@
-name: Publish Extras (PyPI, GHCR, Scoop)
+name: Publish Extras (npm, PyPI, GHCR, Scoop)
 
 on:
   workflow_run:
@@ -68,6 +68,37 @@ jobs:
           echo "version=$VERSION" >> "$GITHUB_OUTPUT"
           echo "major_minor=$MAJOR_MINOR" >> "$GITHUB_OUTPUT"
           echo "should_publish=true" >> "$GITHUB_OUTPUT"
+
+  publish-npm:
+    name: Publish npm package (OIDC)
+    needs: resolve
+    if: needs.resolve.outputs.should_publish == 'true'
+    runs-on: ubuntu-24.04
+    permissions:
+      id-token: write
+      contents: read
+    steps:
+      - uses: actions/setup-node@v6
+        with:
+          node-version: "24"
+      - name: Download mircc npm package
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          mkdir -p dist-npm
+          gh release download "${{ needs.resolve.outputs.tag }}" \
+            --repo "${{ github.repository }}" \
+            --dir dist-npm \
+            --pattern "mircc-npm-package.tar.gz"
+      - name: Publish to npm via OIDC Trusted Publishing
+        run: |
+          set -euo pipefail
+          npm --version
+          if npm view "mircc@${{ needs.resolve.outputs.version }}" version >/dev/null 2>&1; then
+            echo "mircc@${{ needs.resolve.outputs.version }} is already on npm; skipping."
+            exit 0
+          fi
+          npm publish --provenance --access public dist-npm/mircc-npm-package.tar.gz
 
   publish-pypi:
     name: Publish PyPI wheels (pip / uvx)
