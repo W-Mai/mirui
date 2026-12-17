@@ -719,9 +719,9 @@ fn cmd_bump(level: &str) -> Result {
         let doc_paths = [
             format!("{root}/README.md"),
             format!("{root}/README.zh-CN.md"),
-            format!("{root}/docs/quickstart.md"),
+            format!("{root}/docs/en/quickstart.md"),
             format!("{root}/docs/zh/quickstart.md"),
-            format!("{root}/docs/logging-features.md"),
+            format!("{root}/docs/en/logging-features.md"),
             format!("{root}/docs/zh/logging-features.md"),
             format!("{root}/src/lib.rs"),
         ];

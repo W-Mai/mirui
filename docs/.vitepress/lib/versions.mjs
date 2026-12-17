@@ -22,20 +22,27 @@ export function pageKey(path) {
   return path.replace(/^\/+/, '').replace(/(?:^|\/)index\.html$/, '').replace(/\/+$/, '');
 }
 
+export function hasEnLocale(pages) {
+  return Boolean(pages && Object.hasOwn(pages, 'en'));
+}
+
 export function chapterTarget(index, current, language, hash = '') {
   const pages = index.pages;
-  const key = pageKey(current).replace(/^zh(?:\/|$)/, '');
-  const prefix = language === 'zh' ? 'zh/' : '';
+  const key = pageKey(current).replace(/^(?:en|zh)(?:\/|$)/, '');
+  const enPrefix = hasEnLocale(pages) ? 'en/' : '';
+  const prefix = language === 'zh' ? 'zh/' : enPrefix;
   const localized = suffix => pageKey(prefix + suffix);
   const findPage = path => {
     if (Object.hasOwn(pages, path)) return path;
     if (Object.hasOwn(pages, path + '.html')) return path + '.html';
   };
   let reason = '';
-  let destination = findPage(localized(key));
+  let destination = key === 'playground' && Object.hasOwn(pages, 'playground')
+    ? 'playground'
+    : findPage(localized(key));
   if (destination === undefined) {
     reason = 'page';
-    const english = prefix ? findPage(key) : undefined;
+    const english = language === 'zh' ? findPage(pageKey(enPrefix + key)) : undefined;
     if (english !== undefined) {
       reason = 'language';
       destination = english;
@@ -43,7 +50,9 @@ export function chapterTarget(index, current, language, hash = '') {
       const sections = key.split('/').slice(0, -1);
       while (sections.length && !Object.hasOwn(pages, localized(sections.join('/')))) sections.pop();
       destination = localized(sections.join('/'));
-      if (!Object.hasOwn(pages, destination)) destination = '';
+      if (!Object.hasOwn(pages, destination)) {
+        destination = hasEnLocale(pages) ? 'en' : '';
+      }
     }
   }
   let fragment = '';

@@ -19,7 +19,10 @@ const levels = [
   { index: '03', en: 'Layout', zh: '布局与脏区', detail: 'View · PrevRect', href: '/backend-fallback.html' },
   { index: '04', en: 'Raster', zh: '光栅与落屏', detail: 'Canvas · Surface', href: '/backend-targets.html#renderer-scopes' },
 ];
-const illustration = frameImage.replace(/href="#chapter-(\d)"/g, (_, layer) => `href="${withBase(levels[layer].href)}"`);
+const localeHref = href => withBase((zh.value ? '/zh' : '/en') + href);
+const illustration = computed(() =>
+  frameImage.replace(/href="#chapter-(\d)"/g, (_, layer) => `href="${localeHref(levels[layer].href)}"`),
+);
 let example;
 let frame = 0;
 let destroyed = false;
@@ -114,7 +117,7 @@ onBeforeUnmount(() => {
         <span class="frame-hint">{{ zh ? '信号沿右侧轨迹逐层下传，只重绘脏区像素' : 'Follow the signal down the four planes' }}</span>
       </div>
       <nav class="frame-links" :aria-label="zh ? '单帧四层章节' : 'Frame layers'" @mouseleave="setLayer(-1)">
-        <a v-for="(level, index) in levels" :key="level.href" :href="withBase(level.href)"
+        <a v-for="(level, index) in levels" :key="level.href" :href="localeHref(level.href)"
           :class="{ active: active === index }"
           @mouseenter="setLayer(index)" @focus="setLayer(index)">
           <span class="frame-step">{{ level.index }}</span>

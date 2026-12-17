@@ -1,5 +1,5 @@
 #![allow(rustdoc::invalid_html_tags)]
-#![doc = include_str!("../../../docs/text-editing.md")]
+#![doc = include_str!("../../../docs/en/text-editing.md")]
 
 use crate::core::model::{BindType, ModelHandle};
 

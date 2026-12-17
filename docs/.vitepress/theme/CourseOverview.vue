@@ -14,7 +14,7 @@ const zh = computed(() => lang.value === 'zh-CN');
         <h1>{{ frontmatter.title }}</h1>
         <p>{{ frontmatter.description }}</p>
         <div class="course-actions">
-          <a class="site-cta primary" :href="withBase((zh ? '/zh' : '') + '/learn/window.html')">
+          <a class="site-cta primary" :href="withBase((zh ? '/zh' : '/en') + '/learn/window.html')">
             {{ zh ? '从第一章开始' : 'Start chapter one' }} <span aria-hidden="true">→</span>
           </a>
           <a class="site-cta" :href="withBase('/play/?chapter=7')" target="_blank" rel="noopener">{{ zh ? '试用成品' : 'Try the app' }} <span aria-hidden="true">↗</span></a>

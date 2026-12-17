@@ -204,7 +204,7 @@ app.with_default_systems();
 // app.spawn_root(), build the ui! tree, app.run() — same as the desktop hello.
 ```
 
-`ColorFormat::RGB565Swapped` is the byte order most ST7735/ST7789 panels expect when the host MCU is little-endian; use `RGB565` if the panel takes the bytes the other way around. mirui's [Surface trait docs](../src/surface/mod.rs) cover the rest of the contract — `display_info`, `flush`, `poll_event`, persistence — and which to override for a custom backend.
+`ColorFormat::RGB565Swapped` is the byte order most ST7735/ST7789 panels expect when the host MCU is little-endian; use `RGB565` if the panel takes the bytes the other way around. mirui's [Surface trait docs](../../src/surface/mod.rs) cover the rest of the contract — `display_info`, `flush`, `poll_event`, persistence — and which to override for a custom backend.
 
 ## App budgets at startup {#app-config}
 
@@ -420,4 +420,4 @@ You have a running mirui app. The next steps depend on what you want to build:
 - **Handle input and notifications** — [`events.md`](events.md) covers typed callbacks, delivery order, and event capacity; [`widget-events.md`](widget-events.md) lists widget input and notifications.
 - **Persist user state across runs** — the `persistence_settings` Gallery demo saves Model preferences while keeping preview expansion local to the session. See [Persistence](persistence.md) for field declarations and storage configuration.
 
-The working examples in [`gallery/examples/`](../gallery/examples/) and [`mirui-examples`](https://github.com/W-Mai/mirui-examples) exercise the same public APIs across desktop, browser, and embedded targets.
+The working examples in [`gallery/examples/`](../../gallery/examples/) and [`mirui-examples`](https://github.com/W-Mai/mirui-examples) exercise the same public APIs across desktop, browser, and embedded targets.

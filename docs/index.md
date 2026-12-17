@@ -1,7 +1,7 @@
 ---
 layout: page
 sidebar: false
-title: Mirui Manual
+title: mirui Manual
 ---
 
-<ManualHome />
+<LocaleRedirect />

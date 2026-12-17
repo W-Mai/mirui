@@ -1,5 +1,5 @@
 #![allow(rustdoc::invalid_html_tags)]
-#![doc = include_str!("../../../docs/navigation.md")]
+#![doc = include_str!("../../../docs/en/navigation.md")]
 
 pub(crate) mod mount;
 pub(crate) mod path;

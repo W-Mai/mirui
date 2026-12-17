@@ -720,7 +720,7 @@ cargo run -p gallery --example mirvm_hot_reload_demo --release --features wgpu
 
 ## Related guides {#related}
 
-- [MIRX media assets](/mirx-media) — container layout, codecs, and `DecodeRequest` memory contracts.
-- [Reactive UI and styles](/state-management) — `#[model]`, `#[observe]`, `${ ... }` bindings, and `style!`.
-- [Composition, roles, and views](/composition) — `#[compose]`, `model!(...)` roles, and `ui!` structure.
-- [Resources](/resources) — `ResourceManager<T>`, loaders, and cache budgets shared by `ModuleResourcesPlugin`.
+- [MIRX media assets](/en/mirx-media) — container layout, codecs, and `DecodeRequest` memory contracts.
+- [Reactive UI and styles](/en/state-management) — `#[model]`, `#[observe]`, `${ ... }` bindings, and `style!`.
+- [Composition, roles, and views](/en/composition) — `#[compose]`, `model!(...)` roles, and `ui!` structure.
+- [Resources](/en/resources) — `ResourceManager<T>`, loaders, and cache budgets shared by `ModuleResourcesPlugin`.

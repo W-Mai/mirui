@@ -29,52 +29,52 @@ function buildLlmsTxt(base, context) {
 
 ## Tutorial (7 Runnable Checkpoints)
 
-- [Overview (EN)](${origin}learn/): Build a complete task list from a bare window to WebAssembly.
+- [Overview (EN)](${origin}en/learn/): Build a complete task list from a bare window to WebAssembly.
 - [亲手写一个任务清单 (ZH)](${origin}zh/learn/): 七章互动课程。
-- [01 · Open a window](${origin}learn/window.html) / [打开窗口](${origin}zh/learn/window.html)
-- [02 · Complete a task](${origin}learn/state.html) / [点亮第一枚勾选框](${origin}zh/learn/state.html)
-- [03 · Add, remove, and filter](${origin}learn/collections.html) / [增删与筛选列表](${origin}zh/learn/collections.html)
-- [04 · Reuse components and styles](${origin}learn/components.html) / [提炼组件与样式表](${origin}zh/learn/components.html)
-- [05 · Give the interface motion](${origin}learn/motion.html) / [注入物理动效](${origin}zh/learn/motion.html)
-- [06 · Save and restore the list](${origin}learn/storage.html) / [断电与重开之后](${origin}zh/learn/storage.html)
-- [07 · Run it in the browser](${origin}learn/web.html) / [编译进浏览器画布](${origin}zh/learn/web.html)
+- [01 · Open a window](${origin}en/learn/window.html) / [打开窗口](${origin}zh/learn/window.html)
+- [02 · Complete a task](${origin}en/learn/state.html) / [点亮第一枚勾选框](${origin}zh/learn/state.html)
+- [03 · Add, remove, and filter](${origin}en/learn/collections.html) / [增删与筛选列表](${origin}zh/learn/collections.html)
+- [04 · Reuse components and styles](${origin}en/learn/components.html) / [提炼组件与样式表](${origin}zh/learn/components.html)
+- [05 · Give the interface motion](${origin}en/learn/motion.html) / [注入物理动效](${origin}zh/learn/motion.html)
+- [06 · Save and restore the list](${origin}en/learn/storage.html) / [断电与重开之后](${origin}zh/learn/storage.html)
+- [07 · Run it in the browser](${origin}en/learn/web.html) / [编译进浏览器画布](${origin}zh/learn/web.html)
 
 ## Common Patterns & Interface Guides
 
-- [Common Patterns (EN)](${origin}learn/recipes.html) / [常用界面写法 (ZH)](${origin}zh/learn/recipes.html): Live examples for reactive thresholds, flex sizing, spring FollowBounds, custom vector views, curve text, and scrolling.
-- [Quickstart & Targets](${origin}quickstart.html) / [环境搭建与多端工程](${origin}zh/quickstart.html): Toolchain setup for desktop SDL, ESP32-C3, Android, iOS, and multi-target workspaces.
-- [Built-in Widgets](${origin}widgets.html) / [内置控件总览](${origin}zh/widgets.html): Layout containers, \`Text\`, \`Icon\`, \`Image\`, \`ProgressBar\`, \`Button\`, \`Switch\`, \`Checkbox\`, \`Slider\`, \`TextInput\`, \`TabBar\`, and \`LazyList\`.
-- [Reactive State & Styles](${origin}state-management.html) / [响应式状态与样式](${origin}zh/state-management.html): Models, \`Signal<T>\`, \`Computed<T>\`, \`StyleSheetPlugin\`, and flush boundaries.
-- [Composition, Roles & Views](${origin}composition.html) / [组合、角色与自定义视图](${origin}zh/composition.html): \`#[compose]\`, \`prop!(T)\`, \`res!(T)\`, \`#[system]\`, \`#[view]\`, and \`ui!(compose Name)\` niches.
-- [Model Collections](${origin}model-collections.html) / [有界列表与键值复用](${origin}zh/model-collections.html): Bounded \`ModelList\`, \`ModelMap\`, \`ModelSet\`, and stable \`ModelItemId\` keys.
-- [Events & Callbacks](${origin}events.html) / [手势识别与事件回调](${origin}zh/events.html): Gesture recognition, bubbling, and \`#[event]\` handlers.
-- [Navigation & Motion](${origin}navigation.html) / [页面导航与物理动效](${origin}zh/navigation.html): \`FollowBounds\`, \`NavigationStack\`, \`PageView\`, springs, and tweens.
-- [Scrolling](${origin}scrolling.html) / [滚动容器与惯性控制](${origin}zh/scrolling.html): \`ScrollOffset\`, \`ScrollConfig\`, momentum, and nested scrollers.
-- [Theming & I18n](${origin}theming-i18n.html) / [主题色板与国际化](${origin}zh/theming-i18n.html): \`Theme\`, \`ColorToken\`, automatic \`WidgetState\` overlays, and static \`I18n\` / \`Locale\` switching.
+- [Common Patterns (EN)](${origin}en/learn/recipes.html) / [常用界面写法 (ZH)](${origin}zh/learn/recipes.html): Live examples for reactive thresholds, flex sizing, spring FollowBounds, custom vector views, curve text, and scrolling.
+- [Quickstart & Targets](${origin}en/quickstart.html) / [环境搭建与多端工程](${origin}zh/quickstart.html): Toolchain setup for desktop SDL, ESP32-C3, Android, iOS, and multi-target workspaces.
+- [Built-in Widgets](${origin}en/widgets.html) / [内置控件总览](${origin}zh/widgets.html): Layout containers, \`Text\`, \`Icon\`, \`Image\`, \`ProgressBar\`, \`Button\`, \`Switch\`, \`Checkbox\`, \`Slider\`, \`TextInput\`, \`TabBar\`, and \`LazyList\`.
+- [Reactive State & Styles](${origin}en/state-management.html) / [响应式状态与样式](${origin}zh/state-management.html): Models, \`Signal<T>\`, \`Computed<T>\`, \`StyleSheetPlugin\`, and flush boundaries.
+- [Composition, Roles & Views](${origin}en/composition.html) / [组合、角色与自定义视图](${origin}zh/composition.html): \`#[compose]\`, \`prop!(T)\`, \`res!(T)\`, \`#[system]\`, \`#[view]\`, and \`ui!(compose Name)\` niches.
+- [Model Collections](${origin}en/model-collections.html) / [有界列表与键值复用](${origin}zh/model-collections.html): Bounded \`ModelList\`, \`ModelMap\`, \`ModelSet\`, and stable \`ModelItemId\` keys.
+- [Events & Callbacks](${origin}en/events.html) / [手势识别与事件回调](${origin}zh/events.html): Gesture recognition, bubbling, and \`#[event]\` handlers.
+- [Navigation & Motion](${origin}en/navigation.html) / [页面导航与物理动效](${origin}zh/navigation.html): \`FollowBounds\`, \`NavigationStack\`, \`PageView\`, springs, and tweens.
+- [Scrolling](${origin}en/scrolling.html) / [滚动容器与惯性控制](${origin}zh/scrolling.html): \`ScrollOffset\`, \`ScrollConfig\`, momentum, and nested scrollers.
+- [Theming & I18n](${origin}en/theming-i18n.html) / [主题色板与国际化](${origin}zh/theming-i18n.html): \`Theme\`, \`ColorToken\`, automatic \`WidgetState\` overlays, and static \`I18n\` / \`Locale\` switching.
 
 ## Views, Typography, Assets & Backends
 
-- [Building Custom Widgets](${origin}widget-events.html) / [自定义控件与绘制](${origin}zh/widget-events.html): Custom \`#[view]\` descriptors, input delivery, and \`TextDocument\` / \`TextEditing\` internals.
-- [Effects, Blur & 3D](${origin}effects-3d.html) / [视觉特效与 3D 变换](${origin}zh/effects-3d.html): \`BackgroundBlur\`, \`DropShadow\`, \`DropGlow\`, \`OffscreenRender\`, \`MirrorOf\`, \`TemporalMix\`, and \`WidgetTransform3D\`.
-- [Vector Drawing & Icons](${origin}vector-drawing.html) / [矢量绘制与图标](${origin}zh/vector-drawing.html): Compile-time \`path!\`, \`Paint\` gradients, \`FillRule\`, \`StrokePath\`, clip stacks, and \`Icon\`.
-- [Typography](${origin}typography.html) / [字体栈与曲线排字](${origin}zh/typography.html): Shaped text, \`FontToken::FALLBACK\`, bidirectional scripts, and text along Bézier paths (\`TextPath\`).
-- [Text Editing](${origin}text-editing.html) / [文本编辑与输入法](${origin}zh/text-editing.html): Custom text editors, selection geometry, and IME commit handling.
-- [Clipboard](${origin}clipboard.html) / [跨平台剪贴板](${origin}zh/clipboard.html): Cross-platform clipboard integration.
-- [Resources](${origin}resources.html) / [静态与托管资源池](${origin}zh/resources.html): \`ResourceManager\`, static/factory entries, and bounded caches.
-- [MIRX Media Assets](${origin}mirx-media.html) / [MIRX 媒体资产与编解码](${origin}zh/mirx-media.html): Checked \`IMAGE\`, \`FONT\`, and \`FRAMES\` containers, \`gen-mirx\`, \`DecodeRequest\`, and zero-allocation playback.
-- [Dynamic Modules (\`mirvm\` & \`mircc\`)](${origin}dynamic-modules.html) / [动态模块（\`mirvm\` 与 \`mircc\`）](${origin}zh/dynamic-modules.html): Dual-mode Rust DSL compilation, \`ModulePackage\` co-packaged assets, atomic hot-reload, sandboxed \`CapabilityMask\` verification, and live WASM playground.
-- [2.5D Sprite Stack](${origin}sprite-stack.html) / [2.5D 堆叠精灵扩展](${origin}zh/sprite-stack.html): Layered MIRX atlases, procedural \`SolidStack\`, \`StackViewport\`, and \`SceneLayers::post_tile\`.
-- [Audio & PCM Mixing](${origin}audio.html) / [音频系统与整数 PCM](${origin}zh/audio.html): \`AudioPlugin\`, static \`AudioBank\`, integer \`AudioMixer<V>\`, and SDL/Web/embedded sinks.
-- [Shared Textures](${origin}shared-textures.html) / [跨线程纹理移交](${origin}zh/shared-textures.html): Cross-thread \`sync\` textures and device upload lifetimes.
-- [Persistence](${origin}persistence.html) / [状态快照与自动落盘](${origin}zh/persistence.html): \`PersistencePlugin\`, \`#[persist]\`, and storage backends.
-- [Porting Display & Input](${origin}porting.html) / [屏幕、输入与硬件加速移植](${origin}zh/porting.html): \`FramebufSurface\`, custom \`Surface\` + \`FramebufferAccess\`, double-buffered mirroring, touch/rotary/key input, \`compose_backend!\` 2D DMA engines, and \`no_std\` clocks/storage/audio.
-- [Surface Sizing](${origin}surface-sizing.html) / [逻辑视口与缩放比](${origin}zh/surface-sizing.html): Logical viewports, HiDPI scale factors, and dynamic resizing.
-- [Backend Targets](${origin}backend-targets.html) / [各平台后端实现](${origin}zh/backend-targets.html): Software rasterizer, SDL2, SDL-GPU, WGPU, Web Canvas, Linux DRM/fbdev, and NuttX.
-- [Backend Fallback](${origin}backend-fallback.html) / [混合后端与软件回退](${origin}zh/backend-fallback.html): \`compose_backend!\`, partial damage redraws, and offscreen composition.
-- [Timing Diagnostics](${origin}timing-diagnostics.html) / [帧耗时剖析与追踪](${origin}zh/timing-diagnostics.html): Frame-phase profiling with the \`perf\` feature.
-- [Headless Testing & Simulation](${origin}testing.html) / [无头测试与输入仿真](${origin}zh/testing.html): \`App::headless\`, \`SimulatedInput\`, \`SimTimeline\`, \`App::snapshot\`, and \`App::snapshot_widget\`.
-- [Logging & Feature Flags](${origin}logging-features.html) / [日志系统与 Feature 裁剪](${origin}zh/logging-features.html): \`no_std\` logging sinks, compile-time \`log-max-level-*\` DCE, and Cargo feature footprint matrix.
-- [CI Checks](${origin}ci.html) / [编译期契约与门禁](${origin}zh/ci.html): Compile-fail and architectural contract tests.
+- [Building Custom Widgets](${origin}en/widget-events.html) / [自定义控件与绘制](${origin}zh/widget-events.html): Custom \`#[view]\` descriptors, input delivery, and \`TextDocument\` / \`TextEditing\` internals.
+- [Effects, Blur & 3D](${origin}en/effects-3d.html) / [视觉特效与 3D 变换](${origin}zh/effects-3d.html): \`BackgroundBlur\`, \`DropShadow\`, \`DropGlow\`, \`OffscreenRender\`, \`MirrorOf\`, \`TemporalMix\`, and \`WidgetTransform3D\`.
+- [Vector Drawing & Icons](${origin}en/vector-drawing.html) / [矢量绘制与图标](${origin}zh/vector-drawing.html): Compile-time \`path!\`, \`Paint\` gradients, \`FillRule\`, \`StrokePath\`, clip stacks, and \`Icon\`.
+- [Typography](${origin}en/typography.html) / [字体栈与曲线排字](${origin}zh/typography.html): Shaped text, \`FontToken::FALLBACK\`, bidirectional scripts, and text along Bézier paths (\`TextPath\`).
+- [Text Editing](${origin}en/text-editing.html) / [文本编辑与输入法](${origin}zh/text-editing.html): Custom text editors, selection geometry, and IME commit handling.
+- [Clipboard](${origin}en/clipboard.html) / [跨平台剪贴板](${origin}zh/clipboard.html): Cross-platform clipboard integration.
+- [Resources](${origin}en/resources.html) / [静态与托管资源池](${origin}zh/resources.html): \`ResourceManager\`, static/factory entries, and bounded caches.
+- [MIRX Media Assets](${origin}en/mirx-media.html) / [MIRX 媒体资产与编解码](${origin}zh/mirx-media.html): Checked \`IMAGE\`, \`FONT\`, and \`FRAMES\` containers, \`gen-mirx\`, \`DecodeRequest\`, and zero-allocation playback.
+- [Dynamic Modules (\`mirvm\` & \`mircc\`)](${origin}en/dynamic-modules.html) / [动态模块（\`mirvm\` 与 \`mircc\`）](${origin}zh/dynamic-modules.html): Dual-mode Rust DSL compilation, \`ModulePackage\` co-packaged assets, atomic hot-reload, sandboxed \`CapabilityMask\` verification, and live WASM playground.
+- [2.5D Sprite Stack](${origin}en/sprite-stack.html) / [2.5D 堆叠精灵扩展](${origin}zh/sprite-stack.html): Layered MIRX atlases, procedural \`SolidStack\`, \`StackViewport\`, and \`SceneLayers::post_tile\`.
+- [Audio & PCM Mixing](${origin}en/audio.html) / [音频系统与整数 PCM](${origin}zh/audio.html): \`AudioPlugin\`, static \`AudioBank\`, integer \`AudioMixer<V>\`, and SDL/Web/embedded sinks.
+- [Shared Textures](${origin}en/shared-textures.html) / [跨线程纹理移交](${origin}zh/shared-textures.html): Cross-thread \`sync\` textures and device upload lifetimes.
+- [Persistence](${origin}en/persistence.html) / [状态快照与自动落盘](${origin}zh/persistence.html): \`PersistencePlugin\`, \`#[persist]\`, and storage backends.
+- [Porting Display & Input](${origin}en/porting.html) / [屏幕、输入与硬件加速移植](${origin}zh/porting.html): \`FramebufSurface\`, custom \`Surface\` + \`FramebufferAccess\`, double-buffered mirroring, touch/rotary/key input, \`compose_backend!\` 2D DMA engines, and \`no_std\` clocks/storage/audio.
+- [Surface Sizing](${origin}en/surface-sizing.html) / [逻辑视口与缩放比](${origin}zh/surface-sizing.html): Logical viewports, HiDPI scale factors, and dynamic resizing.
+- [Backend Targets](${origin}en/backend-targets.html) / [各平台后端实现](${origin}zh/backend-targets.html): Software rasterizer, SDL2, SDL-GPU, WGPU, Web Canvas, Linux DRM/fbdev, and NuttX.
+- [Backend Fallback](${origin}en/backend-fallback.html) / [混合后端与软件回退](${origin}zh/backend-fallback.html): \`compose_backend!\`, partial damage redraws, and offscreen composition.
+- [Timing Diagnostics](${origin}en/timing-diagnostics.html) / [帧耗时剖析与追踪](${origin}zh/timing-diagnostics.html): Frame-phase profiling with the \`perf\` feature.
+- [Headless Testing & Simulation](${origin}en/testing.html) / [无头测试与输入仿真](${origin}zh/testing.html): \`App::headless\`, \`SimulatedInput\`, \`SimTimeline\`, \`App::snapshot\`, and \`App::snapshot_widget\`.
+- [Logging & Feature Flags](${origin}en/logging-features.html) / [日志系统与 Feature 裁剪](${origin}zh/logging-features.html): \`no_std\` logging sinks, compile-time \`log-max-level-*\` DCE, and Cargo feature footprint matrix.
+- [CI Checks](${origin}en/ci.html) / [编译期契约与门禁](${origin}zh/ci.html): Compile-fail and architectural contract tests.
 `;
 }
 

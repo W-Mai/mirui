@@ -57,9 +57,9 @@
 //! framebuffer/DRM devices, on NuttX, and on bare-metal RISC-V and ARM
 //! Cortex-M MCUs through [`surface::framebuf::FramebufSurface`]. The
 //! mobile, ESP32-C3, and multi-target walkthrough lives in
-//! [`docs/quickstart.md`][quickstart].
+//! [`docs/en/quickstart.md`][quickstart].
 //!
-//! [quickstart]: https://github.com/W-Mai/mirui/blob/main/docs/quickstart.md
+//! [quickstart]: https://github.com/W-Mai/mirui/blob/main/docs/en/quickstart.md
 //!
 //! # Module map
 //!

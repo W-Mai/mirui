@@ -18,10 +18,11 @@ if (!crateVersion || (version !== 'dev' && version !== crateVersion)) {
 }
 const api = version === 'dev' ? 'https://docs.rs/mirui' : `https://docs.rs/mirui/${version}/mirui/`;
 function navigation(zh: boolean) {
+  const prefix = zh ? '/zh' : '/en';
   return [
-    { text: zh ? '教程' : 'Tutorial', link: zh ? '/zh/learn/' : '/learn/', activeMatch: '/learn/(?!recipes)' },
-    { text: zh ? '常用写法' : 'Patterns', link: zh ? '/zh/learn/recipes' : '/learn/recipes', activeMatch: '/learn/recipes' },
-    { text: zh ? '指南' : 'Guides', link: zh ? '/zh/#guides' : '/#guides', activeMatch: '^/(?:zh/)?(?!.*learn/)(?:quickstart|state-management|composition|model-collections|events|widgets|widget-events|effects-3d|vector-drawing|navigation|scrolling|theming-i18n|typography|text-editing|clipboard|resources|mirx-media|dynamic-modules|sprite-stack|audio|shared-textures|persistence|porting|surface-sizing|backend-targets|backend-fallback|timing-diagnostics|testing|logging-features|ci)\\b' },
+    { text: zh ? '教程' : 'Tutorial', link: `${prefix}/learn/`, activeMatch: '^/(?:en|zh)/learn/(?!recipes)' },
+    { text: zh ? '常用写法' : 'Patterns', link: `${prefix}/learn/recipes`, activeMatch: '^/(?:en|zh)/learn/recipes' },
+    { text: zh ? '指南' : 'Guides', link: `${prefix}/#guides`, activeMatch: '^/(?:en|zh)/(?!.*learn/)(?:quickstart|state-management|composition|model-collections|events|widgets|widget-events|effects-3d|vector-drawing|navigation|scrolling|theming-i18n|typography|text-editing|clipboard|resources|mirx-media|dynamic-modules|sprite-stack|audio|shared-textures|persistence|porting|surface-sizing|backend-targets|backend-fallback|timing-diagnostics|testing|logging-features|ci)\\b' },
     { text: 'Playground', link: '/playground/', activeMatch: '^/playground/' },
     { text: 'Gallery', link: 'https://mirui.rs/' },
     { text: 'API', link: api },
@@ -31,60 +32,60 @@ const sidebar = [
   {
     text: 'Start',
     items: [
-      { text: 'Build a task list', link: '/learn/' },
-      { text: 'Open a window', link: '/learn/window' },
-      { text: 'Complete a task', link: '/learn/state' },
-      { text: 'Add, remove, and filter', link: '/learn/collections' },
-      { text: 'Reuse components and styles', link: '/learn/components' },
-      { text: 'Give the interface motion', link: '/learn/motion' },
-      { text: 'Save and restore the list', link: '/learn/storage' },
-      { text: 'Run it in the browser', link: '/learn/web' },
-      { text: 'Common patterns', link: '/learn/recipes' },
-      { text: 'Quickstart and targets', link: '/quickstart' },
+      { text: 'Build a task list', link: '/en/learn/' },
+      { text: 'Open a window', link: '/en/learn/window' },
+      { text: 'Complete a task', link: '/en/learn/state' },
+      { text: 'Add, remove, and filter', link: '/en/learn/collections' },
+      { text: 'Reuse components and styles', link: '/en/learn/components' },
+      { text: 'Give the interface motion', link: '/en/learn/motion' },
+      { text: 'Save and restore the list', link: '/en/learn/storage' },
+      { text: 'Run it in the browser', link: '/en/learn/web' },
+      { text: 'Common patterns', link: '/en/learn/recipes' },
+      { text: 'Quickstart and targets', link: '/en/quickstart' },
     ],
   },
   {
     text: 'Build interfaces',
     items: [
-      { text: 'Built-in widgets', link: '/widgets' },
-      { text: 'Reactive UI and styles', link: '/state-management' },
-      { text: 'Composition, roles, and views', link: '/composition' },
-      { text: 'Model collections', link: '/model-collections' },
-      { text: 'Events and callbacks', link: '/events' },
-      { text: 'Building custom widgets', link: '/widget-events' },
-      { text: 'Effects, blur, and 3D', link: '/effects-3d' },
-      { text: 'Vector drawing and icons', link: '/vector-drawing' },
-      { text: 'Navigation and motion', link: '/navigation' },
-      { text: 'Scrolling', link: '/scrolling' },
-      { text: 'Theming and i18n', link: '/theming-i18n' },
+      { text: 'Built-in widgets', link: '/en/widgets' },
+      { text: 'Reactive UI and styles', link: '/en/state-management' },
+      { text: 'Composition, roles, and views', link: '/en/composition' },
+      { text: 'Model collections', link: '/en/model-collections' },
+      { text: 'Events and callbacks', link: '/en/events' },
+      { text: 'Building custom widgets', link: '/en/widget-events' },
+      { text: 'Effects, blur, and 3D', link: '/en/effects-3d' },
+      { text: 'Vector drawing and icons', link: '/en/vector-drawing' },
+      { text: 'Navigation and motion', link: '/en/navigation' },
+      { text: 'Scrolling', link: '/en/scrolling' },
+      { text: 'Theming and i18n', link: '/en/theming-i18n' },
     ],
   },
   {
     text: 'Text and assets',
     items: [
-      { text: 'Typography', link: '/typography' },
-      { text: 'Text editing', link: '/text-editing' },
-      { text: 'Clipboard', link: '/clipboard' },
-      { text: 'Resources', link: '/resources' },
-      { text: 'MIRX media assets', link: '/mirx-media' },
-      { text: 'Dynamic modules (mirvm & mircc)', link: '/dynamic-modules' },
-      { text: '2.5D Sprite Stack', link: '/sprite-stack' },
-      { text: 'Audio and PCM mixing', link: '/audio' },
-      { text: 'Shared textures', link: '/shared-textures' },
-      { text: 'Persistence', link: '/persistence' },
+      { text: 'Typography', link: '/en/typography' },
+      { text: 'Text editing', link: '/en/text-editing' },
+      { text: 'Clipboard', link: '/en/clipboard' },
+      { text: 'Resources', link: '/en/resources' },
+      { text: 'MIRX media assets', link: '/en/mirx-media' },
+      { text: 'Dynamic modules (mirvm & mircc)', link: '/en/dynamic-modules' },
+      { text: '2.5D Sprite Stack', link: '/en/sprite-stack' },
+      { text: 'Audio and PCM mixing', link: '/en/audio' },
+      { text: 'Shared textures', link: '/en/shared-textures' },
+      { text: 'Persistence', link: '/en/persistence' },
     ],
   },
   {
     text: 'Backend and development',
     items: [
-      { text: 'Porting display & input', link: '/porting' },
-      { text: 'Surface sizing', link: '/surface-sizing' },
-      { text: 'Backend targets', link: '/backend-targets' },
-      { text: 'Backend fallback', link: '/backend-fallback' },
-      { text: 'Timing diagnostics', link: '/timing-diagnostics' },
-      { text: 'Headless testing & simulation', link: '/testing' },
-      { text: 'Logging & feature flags', link: '/logging-features' },
-      { text: 'CI checks', link: '/ci' },
+      { text: 'Porting display & input', link: '/en/porting' },
+      { text: 'Surface sizing', link: '/en/surface-sizing' },
+      { text: 'Backend targets', link: '/en/backend-targets' },
+      { text: 'Backend fallback', link: '/en/backend-fallback' },
+      { text: 'Timing diagnostics', link: '/en/timing-diagnostics' },
+      { text: 'Headless testing & simulation', link: '/en/testing' },
+      { text: 'Logging & feature flags', link: '/en/logging-features' },
+      { text: 'CI checks', link: '/en/ci' },
     ],
   },
 ];
@@ -94,7 +95,7 @@ export default defineConfig({
   title: 'Mirui',
   appearance: { storageKey: 'mirui-theme' },
   description: 'Build responsive Rust interfaces for small screens, desktop, and the web.',
-  srcExclude: ['**/node_modules/**'],
+  srcExclude: ['**/node_modules/**', 'examples/**', 'public/**'],
   outDir: process.env.MIRUI_DOCS_OUT_DIR || '.vitepress/dist',
   // VitePress prefetch reads HTML anchor properties on SVG links.
   router: { prefetchLinks: false },
@@ -106,10 +107,24 @@ export default defineConfig({
     ['script', {}, '(()=>{try{const s=localStorage.getItem("mirui-theme");const p=window.matchMedia("(prefers-color-scheme: dark)").matches;const d=s==="dark"?true:s==="light"?false:p;document.documentElement.classList.toggle("dark",d);if(s==="dark"||s==="light"){localStorage.setItem("vitepress-theme-appearance",s)}}catch{}const syncMiruiTheme=()=>{document.documentElement.dataset.theme=document.documentElement.classList.contains("dark")?"dark":"light"};syncMiruiTheme();new MutationObserver(syncMiruiTheme).observe(document.documentElement,{attributes:true,attributeFilter:["class"]})})();'],
   ],
   locales: {
-    root: { label: 'English', lang: 'en' },
+    root: {
+      label: 'English',
+      lang: 'en',
+      link: '/en/',
+    },
+    en: {
+      label: 'English',
+      lang: 'en',
+      link: '/en/',
+      themeConfig: {
+        nav: navigation(false),
+        sidebar,
+      },
+    },
     zh: {
       label: '简体中文',
       lang: 'zh-CN',
+      link: '/zh/',
       themeConfig: {
         nav: navigation(true),
         sidebar: [
@@ -269,9 +284,31 @@ export default defineConfig({
       };
     },
   },
-  sitemap: { hostname: 'https://mirui.rs' },
+  sitemap: {
+    hostname: 'https://mirui.rs',
+    transformItems(items) {
+      const prefix = base.replace(/^\/+/, '');
+      return items
+        .filter(item => item.url !== '' && item.url !== 'index.html')
+        .map(item => ({
+          ...item,
+          url: prefix + item.url.replace(/^\/+/, ''),
+          links: item.links
+            ?.filter(link => link.url !== '' && link.url !== 'index.html')
+            .map(link => ({ ...link, url: prefix + link.url.replace(/^\/+/, '') })),
+        }));
+    },
+  },
   transformHead({ pageData }) {
     const path = pageData.relativePath.replace(/(^|\/)index\.md$/, '$1').replace(/\.md$/, '.html');
+    if (pageData.relativePath === 'index.md') {
+      return [
+        ['meta', { name: 'robots', content: 'noindex' }],
+        ['meta', { 'http-equiv': 'refresh', content: `0; url=${base}en/` }],
+        ['link', { rel: 'canonical', href: `https://mirui.rs${base}en/` }],
+        ['script', {}, `(()=>{const b=${JSON.stringify(base)};let l='';try{l=localStorage.getItem('mirui-language')||''}catch{}const z=l==='zh'||(l!=='en'&&typeof navigator!=='undefined'&&/^zh\\b/i.test(navigator.language||''));location.replace((z?b+'zh/':b+'en/')+location.search+location.hash)})();`],
+      ];
+    }
     if (version === 'dev') return [['meta', { name: 'robots', content: 'noindex' }]];
     return [['link', { rel: 'canonical', href: `https://mirui.rs${base}${path}` }]];
   },

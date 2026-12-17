@@ -7,10 +7,11 @@ import ReadingNotice from './ReadingNotice.vue';
 
 const { lang, theme } = useData();
 const zh = computed(() => lang.value === 'zh-CN');
-const course = computed(() => withBase(zh.value ? '/zh/learn/window.html' : '/learn/window.html'));
-const patterns = computed(() => withBase(zh.value ? '/zh/learn/recipes.html' : '/learn/recipes.html'));
+const localePrefix = computed(() => (zh.value ? '/zh' : '/en'));
+const course = computed(() => withBase(`${localePrefix.value}/learn/window.html`));
+const patterns = computed(() => withBase(`${localePrefix.value}/learn/recipes.html`));
 const playgroundHref = computed(() => withBase('/playground/'));
-const guideHref = path => withBase(path === '/llms.txt' ? path : (zh.value ? `/zh${path}` : path));
+const guideHref = path => withBase(path === '/llms.txt' ? path : `${localePrefix.value}${path}`);
 
 const featured = [
   {
@@ -57,7 +58,7 @@ const catalog = computed(() => [
     titleEn: 'Interface & interaction',
     titleZh: '界面与交互',
     items: [
-      { en: 'Common patterns', zh: '常用界面写法', href: zh.value ? '/zh/learn/recipes.html' : '/learn/recipes.html', code: 'ui!' },
+      { en: 'Common patterns', zh: '常用界面写法', href: '/learn/recipes.html', code: 'ui!' },
       { en: 'Quickstart and targets', zh: '环境搭建与多端工程', href: '/quickstart.html', code: 'cargo' },
       { en: 'Built-in widgets', zh: '内置控件总览', href: '/widgets.html', code: 'Button' },
       { en: 'Reactive UI and styles', zh: '响应式状态与样式', href: '/state-management.html', code: 'Model' },
@@ -179,7 +180,7 @@ const catalog = computed(() => [
           <h3><span>{{ group.idx }}</span> {{ zh ? group.titleZh : group.titleEn }}</h3>
           <ul>
             <li v-for="item in group.items" :key="item.href">
-              <a :href="item.href.includes('/learn/') ? withBase(item.href) : guideHref(item.href)">
+              <a :href="guideHref(item.href)">
                 <span>{{ zh ? item.zh : item.en }}</span>
                 <code>{{ item.code }}</code>
               </a>

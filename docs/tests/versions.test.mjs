@@ -1,9 +1,8 @@
 import { expect, test } from 'bun:test';
 import { chapterTarget, compareReleases, pageKey, versionBase } from '../.vitepress/lib/versions.mjs';
 
-const version = '0.57.0';
-const index = {
-  version,
+const legacyIndex = {
+  version: '0.57.0',
   pages: {
     '': [],
     zh: [],
@@ -14,26 +13,56 @@ const index = {
   },
 };
 
+const symmetricIndex = {
+  version: '0.62.0',
+  pages: {
+    '': [],
+    en: [],
+    zh: [],
+    playground: [],
+    'en/learn': [],
+    'zh/learn': [],
+    'en/learn/window.html': ['run-it'],
+    'zh/learn/window.html': ['run-it'],
+    'en/learn/styles.html': ['classes'],
+  },
+};
+
 test('published releases sort numerically', () => {
   expect(['0.57.9', '0.57.10', '1.0.0'].sort(compareReleases)).toEqual(['0.57.9', '0.57.10', '1.0.0']);
   expect(() => versionBase('0.57-preview')).toThrow();
   expect(pageKey('/zh/index.html')).toBe('zh');
+  expect(pageKey('/en/index.html')).toBe('en');
 });
 
-test('matching pages and anchors remain selected', () => {
-  expect(chapterTarget(index, 'learn/window.html', 'en', '#run-it')).toBe('/docs/0.57.0/learn/window.html#run-it');
-  expect(chapterTarget(index, 'learn/window.html', 'zh', '#run-it')).toBe('/docs/0.57.0/zh/learn/window.html#run-it');
+test('matching pages and anchors remain selected for both legacy and symmetric snapshots', () => {
+  expect(chapterTarget(legacyIndex, 'learn/window.html', 'en', '#run-it')).toBe('/docs/0.57.0/learn/window.html#run-it');
+  expect(chapterTarget(legacyIndex, 'en/learn/window.html', 'en', '#run-it')).toBe('/docs/0.57.0/learn/window.html#run-it');
+  expect(chapterTarget(legacyIndex, 'learn/window.html', 'zh', '#run-it')).toBe('/docs/0.57.0/zh/learn/window.html#run-it');
+
+  expect(chapterTarget(symmetricIndex, 'learn/window.html', 'en', '#run-it')).toBe('/docs/0.62.0/en/learn/window.html#run-it');
+  expect(chapterTarget(symmetricIndex, 'en/learn/window.html', 'en', '#run-it')).toBe('/docs/0.62.0/en/learn/window.html#run-it');
+  expect(chapterTarget(symmetricIndex, 'en/learn/window.html', 'zh', '#run-it')).toBe('/docs/0.62.0/zh/learn/window.html#run-it');
+  expect(chapterTarget(symmetricIndex, 'zh/learn/window.html', 'en', '#run-it')).toBe('/docs/0.62.0/en/learn/window.html#run-it');
+  expect(chapterTarget(symmetricIndex, 'playground/', 'zh')).toBe('/docs/0.62.0/playground/');
+  expect(chapterTarget(symmetricIndex, 'playground/', 'en')).toBe('/docs/0.62.0/playground/');
 });
 
 test('version and language fallbacks stay within the requested version', () => {
-  expect(chapterTarget(index, 'zh/learn/styles.html', 'zh', '#classes')).toBe('/docs/0.57.0/learn/styles.html?reading=language#classes');
-  expect(chapterTarget(index, 'learn/styles', 'zh', '#classes')).toBe('/docs/0.57.0/learn/styles.html?reading=language#classes');
-  expect(chapterTarget(index, 'learn/window.html', 'en', '#old-anchor')).toBe('/docs/0.57.0/learn/window.html?reading=anchor');
-  expect(chapterTarget(index, 'learn/missing.html', 'en')).toBe('/docs/0.57.0/learn/?reading=page');
-  expect(chapterTarget(index, 'zh/', 'en')).toBe('/docs/0.57.0/');
+  expect(chapterTarget(legacyIndex, 'zh/learn/styles.html', 'zh', '#classes')).toBe('/docs/0.57.0/learn/styles.html?reading=language#classes');
+  expect(chapterTarget(legacyIndex, 'learn/styles', 'zh', '#classes')).toBe('/docs/0.57.0/learn/styles.html?reading=language#classes');
+  expect(chapterTarget(legacyIndex, 'learn/window.html', 'en', '#old-anchor')).toBe('/docs/0.57.0/learn/window.html?reading=anchor');
+  expect(chapterTarget(legacyIndex, 'learn/missing.html', 'en')).toBe('/docs/0.57.0/learn/?reading=page');
+  expect(chapterTarget(legacyIndex, 'zh/', 'en')).toBe('/docs/0.57.0/');
+
+  expect(chapterTarget(symmetricIndex, 'zh/learn/styles.html', 'zh', '#classes')).toBe('/docs/0.62.0/en/learn/styles.html?reading=language#classes');
+  expect(chapterTarget(symmetricIndex, 'en/learn/window.html', 'en', '#old-anchor')).toBe('/docs/0.62.0/en/learn/window.html?reading=anchor');
+  expect(chapterTarget(symmetricIndex, 'en/learn/missing.html', 'en')).toBe('/docs/0.62.0/en/learn/?reading=page');
+  expect(chapterTarget(symmetricIndex, 'zh/', 'en')).toBe('/docs/0.62.0/en/');
+  expect(chapterTarget(symmetricIndex, 'en/', 'zh')).toBe('/docs/0.62.0/zh/');
 });
 
-test('every top-level reference guide has a Chinese counterpart with matching code blocks', async () => {
+test('every top-level reference guide has symmetric docs/en and docs/zh counterparts with matching code blocks', async () => {
   const { readdirSync, readFileSync } = await import('node:fs');
   const { resolve } = await import('node:path');
   const docsRoot = resolve(import.meta.dir, '..');
@@ -43,13 +72,17 @@ test('every top-level reference guide has a Chinese counterpart with matching co
       .map((name) => name.slice(0, -3))
       .sort();
 
-  const enGuides = listGuides(docsRoot);
+  const enGuides = listGuides(resolve(docsRoot, 'en'));
   const zhGuides = listGuides(resolve(docsRoot, 'zh'));
   expect(zhGuides).toEqual(enGuides);
 
+  const enLearn = listGuides(resolve(docsRoot, 'en', 'learn'));
+  const zhLearn = listGuides(resolve(docsRoot, 'zh', 'learn'));
+  expect(zhLearn).toEqual(enLearn);
+
   const countFences = (file) => (readFileSync(file, 'utf8').match(/^```/gm) ?? []).length;
   for (const guide of enGuides) {
-    const enFences = countFences(resolve(docsRoot, `${guide}.md`));
+    const enFences = countFences(resolve(docsRoot, 'en', `${guide}.md`));
     const zhFences = countFences(resolve(docsRoot, 'zh', `${guide}.md`));
     expect(enFences % 2).toBe(0);
     expect(zhFences % 2).toBe(0);
@@ -66,21 +99,27 @@ test('all reference guides have 1:1 EN/ZH anchor parity and llms.txt entries whe
   if (!existsSync(distIndex)) return;
   const built = JSON.parse(readFileSync(distIndex, 'utf8'));
   const llmsTxt = readFileSync(resolve(distDir, 'llms.txt'), 'utf8');
-  const guides = readdirSync(docsRoot)
+  const guides = readdirSync(resolve(docsRoot, 'en'))
     .filter((name) => name.endsWith('.md') && name !== 'index.md')
     .map((name) => name.slice(0, -3))
     .sort();
+  expect(Object.hasOwn(built.pages, 'en')).toBe(true);
+  expect(Object.hasOwn(built.pages, 'zh')).toBe(true);
+  for (const key of Object.keys(built.pages)) {
+    expect(key.startsWith('examples/')).toBe(false);
+    expect(key.startsWith('public/')).toBe(false);
+  }
   for (const guide of guides) {
-    const enIds = built.pages[`${guide}.html`];
+    const enIds = built.pages[`en/${guide}.html`];
     const zhIds = built.pages[`zh/${guide}.html`];
     expect(Array.isArray(enIds)).toBe(true);
     expect(Array.isArray(zhIds)).toBe(true);
-    expect(llmsTxt).toContain(`/${guide}.html`);
+    expect(llmsTxt).toContain(`/en/${guide}.html`);
     expect(llmsTxt).toContain(`/zh/${guide}.html`);
     for (const id of enIds) {
       expect(zhIds).toContain(id);
-      expect(chapterTarget(built, `${guide}.html`, 'zh', `#${id}`)).toBe(`/docs/${built.version}/zh/${guide}.html#${id}`);
-      expect(chapterTarget(built, `zh/${guide}.html`, 'en', `#${id}`)).toBe(`/docs/${built.version}/${guide}.html#${id}`);
+      expect(chapterTarget(built, `en/${guide}.html`, 'zh', `#${id}`)).toBe(`/docs/${built.version}/zh/${guide}.html#${id}`);
+      expect(chapterTarget(built, `zh/${guide}.html`, 'en', `#${id}`)).toBe(`/docs/${built.version}/en/${guide}.html#${id}`);
     }
   }
 });

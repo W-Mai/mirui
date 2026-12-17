@@ -4,6 +4,7 @@ import { workspaceSettings } from './tutorial-runtime';
 import VersionBar from './VersionBar.vue';
 import ReadingNotice from './ReadingNotice.vue';
 import ManualHome from './ManualHome.vue';
+import LocaleRedirect from './LocaleRedirect.vue';
 import TutorialWorkspace from './TutorialWorkspace.vue';
 import SidebarSelection from './SidebarSelection.vue';
 import OutlineDrawer from './OutlineDrawer.vue';
@@ -26,6 +27,7 @@ export default {
     app.provide(workspaceSettings, reactive({ mode: 'split', split: 50, width: '', height: '' }));
     if (!import.meta.env.SSR) installReadingMotion(router);
     app.component('ManualHome', ManualHome);
+    app.component('LocaleRedirect', LocaleRedirect);
     app.component('TutorialWorkspace', TutorialWorkspace);
     app.component('MiruiSnippet', TutorialWorkspace);
     app.component('ArchFlow', ArchFlow);

@@ -1,12 +1,12 @@
 # 2.5D Sprite Stack extension {#sprite-stack}
 
-`mirui-sprite-stack` (`extensions/sprite-stack`) is a `no_std + alloc` extension crate for layered 2.5D rendering inside any mirui `ui!` tree. It drives both MIRX atlas assets (`SpriteStackAsset`) and zero-asset procedural voxel stacks (`SolidStack`), powering gallery applications such as [Pixel Flight](https://mirui.rs/#pixel_flight), [Flux Run](https://mirui.rs/#flux_run), and [Continuum](https://mirui.rs/#continuum) from desktop windows down to `128×128` embedded panels.
+`mirui-sprite-stack` (`extensions/sprite-stack`) is a `no_std + alloc` extension crate for layered 2.5D rendering inside any mirui `ui!` tree. It drives both MIRX atlas assets (`SpriteStackAsset`) and zero-asset procedural voxel stacks (`SolidStack`), powering gallery applications such as [Pixel Flight](https://mirui.rs/?demo=pixel_flight), [Flux Run](https://mirui.rs/?demo=flux_run), and [Continuum](https://mirui.rs/?demo=continuum) from desktop windows down to `128×128` embedded panels.
 
 <MiruiSnippet recipe="sprite-stack-demo" label="Layered 2.5D Stack & Post-Pass" file="recipes.rs" height="230px">
 
 <template #exercise>
 
-Rotate the 12-layer 2.5D voxel starfighter with `-45°` / `+45°` and toggle the post-pass across `Normal`, `Ink Outline`, and `Woodblock` to see rotated slice stacking and screen-space silhouette stylization inside a standard mirui `ui!` tree. Open [Pixel Flight](https://mirui.rs/#pixel_flight), [Flux Run](https://mirui.rs/#flux_run), or [Continuum](https://mirui.rs/#continuum) in the live gallery for full `mirui-sprite-stack` scenes.
+Rotate the 12-layer 2.5D voxel starfighter with `-45°` / `+45°` and toggle the post-pass across `Normal`, `Ink Outline`, and `Woodblock` to see rotated slice stacking and screen-space silhouette stylization inside a standard mirui `ui!` tree. Open [Pixel Flight](https://mirui.rs/?demo=pixel_flight), [Flux Run](https://mirui.rs/?demo=flux_run), or [Continuum](https://mirui.rs/?demo=continuum) in the live gallery for full `mirui-sprite-stack` scenes.
 
 </template>
 
@@ -83,7 +83,7 @@ Keep `SolidStack` / `SpriteStackAsset` storage immutable after initialization an
 
 <!-- showcase:start -->
 <p>
-  <a href="https://github.com/ai-maker-lab/HachimoDock" target="_blank" rel="noopener"><img src="./assets/showcase/hachimodock.svg" width="49%" alt="HachimoDock — ESP32-P4 AI Agent desktop companion (480×640 · keys &amp; joystick)." /></a>
-  <a href="https://github.com/zzxzzk115/cardputer-zero-pixel-flight" target="_blank" rel="noopener"><img src="./assets/showcase/cardputer-zero-pixel-flight.svg" width="49%" alt="Cardputer Zero Pixel Flight — Tilt-controlled Pixel Flight on M5Stack Cardputer Zero (320×170)." /></a>
+  <a href="https://github.com/ai-maker-lab/HachimoDock" target="_blank" rel="noopener"><img src="../assets/showcase/hachimodock.svg" width="49%" alt="HachimoDock — ESP32-P4 AI Agent desktop companion (480×640 · keys &amp; joystick)." /></a>
+  <a href="https://github.com/zzxzzk115/cardputer-zero-pixel-flight" target="_blank" rel="noopener"><img src="../assets/showcase/cardputer-zero-pixel-flight.svg" width="49%" alt="Cardputer Zero Pixel Flight — Tilt-controlled Pixel Flight on M5Stack Cardputer Zero (320×170)." /></a>
 </p>
 <!-- showcase:end -->

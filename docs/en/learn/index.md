@@ -7,7 +7,7 @@ aside: false
 
 <script setup>
 import { useData } from 'vitepress';
-import CourseOverview from '../.vitepress/theme/CourseOverview.vue';
+import CourseOverview from '../../.vitepress/theme/CourseOverview.vue';
 const { theme } = useData();
 </script>
 
