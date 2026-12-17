@@ -90,15 +90,39 @@ jobs:
             --repo "${{ github.repository }}" \
             --dir dist-npm \
             --pattern "mircc-npm-package.tar.gz"
-      - name: Publish to npm via OIDC Trusted Publishing
+      - name: Publish mircc and @mirui/mircc via OIDC Trusted Publishing
         run: |
           set -euo pipefail
           npm --version
-          if npm view "mircc@${{ needs.resolve.outputs.version }}" version >/dev/null 2>&1; then
-            echo "mircc@${{ needs.resolve.outputs.version }} is already on npm; skipping."
-            exit 0
+          VERSION="${{ needs.resolve.outputs.version }}"
+
+          if npm view "mircc@${VERSION}" version >/dev/null 2>&1; then
+            echo "mircc@${VERSION} is already on npm; skipping."
+          else
+            npm publish --provenance --access public dist-npm/mircc-npm-package.tar.gz
           fi
-          npm publish --provenance --access public dist-npm/mircc-npm-package.tar.gz
+
+          if npm view "@mirui/mircc@${VERSION}" version >/dev/null 2>&1; then
+            echo "@mirui/mircc@${VERSION} is already on npm; skipping."
+          else
+            mkdir -p dist-npm/scoped
+            tar -xzf dist-npm/mircc-npm-package.tar.gz -C dist-npm/scoped
+            node -e '
+              const fs = require("fs");
+              const dir = "dist-npm/scoped/package";
+              for (const file of ["package.json", "npm-shrinkwrap.json"]) {
+                const p = `${dir}/${file}`;
+                if (!fs.existsSync(p)) continue;
+                const data = JSON.parse(fs.readFileSync(p, "utf8"));
+                data.name = "@mirui/mircc";
+                if (data.packages && data.packages[""]) {
+                  data.packages[""].name = "@mirui/mircc";
+                }
+                fs.writeFileSync(p, JSON.stringify(data, null, 2) + "\n");
+              }
+            '
+            (cd dist-npm/scoped/package && npm publish --provenance --access public)
+          fi
 
   publish-pypi:
     name: Publish PyPI wheels (pip / uvx)

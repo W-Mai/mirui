@@ -396,7 +396,7 @@ let bind_rs: &str = &out.bind_rs;
 
 ### Command-line workflow {#cli-workflow}
 
-Install `mircc` via Homebrew (`brew install W-Mai/cellar/mircc`), Scoop (`scoop bucket add w-mai https://github.com/W-Mai/scoop-bucket && scoop install w-mai/mircc`), npm (`npm i -g mircc` / `npx mircc`), PyPI (`pip install mircc` / `uvx mircc`), Docker (`ghcr.io/w-mai/mircc`), `cargo binstall mircc`, `cargo install mircc`, or the platform installers attached to each GitHub Release. Compiling is the default action (like `gcc` / `rustc`):
+Install `mircc` via Homebrew (`brew install W-Mai/cellar/mircc`), Scoop (`scoop bucket add w-mai https://github.com/W-Mai/scoop-bucket && scoop install w-mai/mircc`), npm (`npm i -g mircc` / `npm i -g @mirui/mircc`), PyPI (`pip install mircc` / `uvx mircc`), Docker (`ghcr.io/w-mai/mircc`), `cargo binstall mircc`, `cargo install mircc`, or the platform installers attached to each GitHub Release. Compiling is the default action (like `gcc` / `rustc`):
 
 ```sh
 # Compile to a .mirx container + typed .bind.rs host bindings
