@@ -148,12 +148,13 @@ watches `.rs` / `mirvm.toml` / assets automatically (`--no-watch` disables), and
 custom `-e ext.mrapi` extensions are auto-stubbed with deterministic zero values
 (`--strict-extensions` opts into strict failure).
 
-Desktop HUD shortcuts (all controls are also clickable in the Studio dock):
-`[` / `]` switch `#[preview]` entries, `T` toggle light/dark theme, `Space`
-pause/resume clock, `.` single-step 16 ms, `L` toggle Lock ↔ Free viewport,
-`+` / `-` zoom scale, `F` toggle RGBA8888 ↔ RGB565 quantization, `Cmd/Ctrl+S`
-save PNG snapshot, `R` force reload, `F2` browse embedded assets inside
-composite `.mirx` bundles, `Tab` toggle HUD.
+Desktop HUD shortcuts (all controls are also clickable in the Studio dock with
+hover hints): `[` / `]` switch `#[preview]` entries, `T` toggle light/dark
+theme, `M` mute/unmute native desktop audio, `Space` pause/resume clock, `.`
+single-step 16 ms, `L` toggle Lock ↔ Free viewport, `+` / `-` zoom scale, `F`
+toggle RGBA8888 ↔ RGB565 quantization, `Cmd/Ctrl+S` save PNG snapshot, `R`
+force reload, `F2` browse embedded assets inside composite `.mirx` bundles,
+`Tab` toggle HUD.
 
 ## Inspecting a native extension
 

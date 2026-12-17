@@ -7,6 +7,8 @@
 //! windows use `mirui::surface::softbuffer` on non-`musl` desktop targets.
 
 pub mod assets;
+#[cfg(feature = "audio")]
+pub mod audio;
 pub mod config;
 pub mod hud;
 pub mod session;

@@ -15,8 +15,8 @@ use mirui::types::Rect;
 
 use super::config::PreviewConfig;
 use super::hud::{
-    GuestFrameBuffer, HUD_HEIGHT, HudAction, PreviewHudHandle, SharedHostState, guest_stage_view,
-    preview_host_ui, studio_theme,
+    GuestFrameBuffer, HUD_HEIGHT, HudAction, PreviewHudHandle, SharedHostState, StudioHoverTracker,
+    guest_stage_view, preview_host_ui, studio_btn_view, studio_hover_sync_system, studio_theme,
 };
 use super::session::{PreviewSession, build_preview_font_manager};
 use super::watcher::FileWatcher;
@@ -63,6 +63,7 @@ impl<B: Surface, F: RendererFactory<B>> Plugin<B, F> for PreviewHostPlugin {
                         PhysicalKey::Equal => Some(HudAction::ZoomIn),
                         PhysicalKey::Minus => Some(HudAction::ZoomOut),
                         PhysicalKey::KeyF => Some(HudAction::ToggleFormat),
+                        PhysicalKey::KeyM => Some(HudAction::ToggleAudioMute),
                         PhysicalKey::KeyR => Some(HudAction::Reload),
                         PhysicalKey::F2 => Some(HudAction::ToggleAssets),
                         _ => None,
@@ -93,17 +94,18 @@ impl<B: Surface, F: RendererFactory<B>> Plugin<B, F> for PreviewHostPlugin {
             }
             InputEvent::PointerMove { kind, id, x, y } => {
                 let captured = st.session.guest_wants_pointer();
-                if let Some((gx, gy)) = st.map_pointer_to_guest(*x, *y, captured) {
-                    if st.session.send_input(InputEvent::PointerMove {
+                if let Some((gx, gy)) = st.map_pointer_to_guest(*x, *y, captured)
+                    && st.session.send_input(InputEvent::PointerMove {
                         kind: *kind,
                         id: *id,
                         x: gx,
                         y: gy,
-                    }) {
-                        st.sync_guest_pixels();
-                    }
-                    return true;
+                    })
+                {
+                    st.sync_guest_pixels();
                 }
+                // Always return false on PointerMove so Host's PointerCursor stays
+                // current and clears HUD button hover when moving onto the Guest stage.
                 false
             }
             InputEvent::PointerUp { kind, id, x, y } => {
@@ -179,7 +181,7 @@ fn initial_scale(config: &PreviewConfig, session: &PreviewSession) -> u8 {
 
 /// Launch the interactive desktop preview window on `SoftbufferHost`.
 pub fn run_window(config: PreviewConfig) -> Result<(), String> {
-    let mut session = PreviewSession::open(config.clone())?;
+    let mut session = PreviewSession::open_interactive(config.clone())?;
     if config.at_ms > 0 {
         session.advance_ms(config.at_ms);
     }
@@ -188,15 +190,15 @@ pub fn run_window(config: PreviewConfig) -> Result<(), String> {
     let (gw, gh) = session.logical_size();
     let hud_h = if config.hud { HUD_HEIGHT as u16 } else { 0 };
     let (win_w, win_h) = if session.is_size_locked() {
-        let scaled_w = gw.saturating_mul(u16::from(scale)).saturating_add(48);
-        let scaled_h = gh.saturating_mul(u16::from(scale)).saturating_add(48);
+        let scaled_w = gw.saturating_mul(u16::from(scale)).saturating_add(56);
+        let scaled_h = gh.saturating_mul(u16::from(scale)).saturating_add(56);
         (
-            scaled_w.clamp(620, 1280),
+            scaled_w.clamp(640, 1280),
             scaled_h.clamp(280, 840).saturating_add(hud_h),
         )
     } else {
         (
-            gw.clamp(620, 1280),
+            gw.clamp(640, 1280),
             gh.clamp(280, 840).saturating_add(hud_h),
         )
     };
@@ -213,8 +215,11 @@ pub fn run_window(config: PreviewConfig) -> Result<(), String> {
         diag_expanded: false,
         watcher: None,
         flash_note: None,
+        hovered_hint: None,
+        cursor_pointer: false,
         pending_actions: Vec::new(),
         hud_dirty: false,
+        hover_dirty: false,
         frame_dirty: false,
         title_dirty: false,
     }));
@@ -231,7 +236,7 @@ pub fn run_window(config: PreviewConfig) -> Result<(), String> {
         .with_config(
             SoftbufferConfig::default()
                 .with_resizable(true)
-                .with_min_size(540, 240)
+                .with_min_size(600, 260)
                 .with_target_fps(60),
         )
         .run_with_hooks(
@@ -244,6 +249,9 @@ pub fn run_window(config: PreviewConfig) -> Result<(), String> {
                 let _ = app.set_theme(studio_theme());
                 app.with_default_systems();
                 app.with_widget(guest_stage_view::view());
+                app.with_widget(studio_btn_view::view());
+                app.add_resource(StudioHoverTracker(Rc::clone(&build_state)));
+                app.add_system(studio_hover_sync_system::system());
                 app.add_plugin(PreviewHostPlugin {
                     state: Rc::clone(&build_state),
                 });
@@ -336,7 +344,8 @@ pub fn run_window(config: PreviewConfig) -> Result<(), String> {
                     }
                 }
 
-                // 6. Push title & reactive model updates (zero direct World mutation!).
+                // 6. Push title, cursor pointer & reactive model updates (zero direct World mutation!).
+                app.backend.set_cursor_pointer(st.cursor_pointer);
                 if st.title_dirty {
                     let next_title = st.window_title();
                     app.backend.set_title(&next_title);
@@ -344,14 +353,24 @@ pub fn run_window(config: PreviewConfig) -> Result<(), String> {
                 }
 
                 let hud_dirty = core::mem::take(&mut st.hud_dirty);
+                let hover_dirty = core::mem::take(&mut st.hover_dirty);
                 let frame_dirty = core::mem::take(&mut st.frame_dirty);
                 let paused = st.session.paused();
 
                 if let Some(hud) = hud_slot.borrow_mut().as_mut() {
                     if hud_dirty {
                         st.push_hud(hud);
-                    } else if frame_dirty {
-                        hud.bump_frame();
+                    } else {
+                        if hover_dirty {
+                            let (label, key) = st
+                                .hovered_hint
+                                .map(|(l, k)| (l.to_string(), k.to_string()))
+                                .unwrap_or_default();
+                            hud.set_hover_hint(label, key);
+                        }
+                        if frame_dirty {
+                            hud.bump_frame();
+                        }
                     }
                 }
 

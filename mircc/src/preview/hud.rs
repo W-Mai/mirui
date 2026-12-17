@@ -1,8 +1,9 @@
-//! Playground-Studio-styled reactive HUD chrome, zero-alloc vector icons,
-//! Studio stage canvas (`GuestStageView`), and expandable diagnostic drawer
-//! for `mircc preview`.
+//! Playground-Studio-styled reactive HUD chrome, tactile hover/press
+//! `StudioBtn` controls, zero-alloc vector icons, Studio stage canvas
+//! (`GuestStageView`), and expandable diagnostic drawer for `mircc preview`.
 //!
-//! Lives outside the `softbuffer` cfg gate so the exact same Studio chrome can
+//! Lives outside the `softbuffer` cfg gate so the exact same Studio chrome —
+//! including hover states, keycap shortcut hints, and diagnostic drawers — can
 //! be rendered and visually regression-tested headlessly on every target.
 
 use std::cell::RefCell;
@@ -19,17 +20,18 @@ use mirui::types::{Color, Dimension, Fixed, Point, Rect};
 use mirui::ui::icons::{
     ICON_CHEVRON_LEFT, ICON_CHEVRON_RIGHT, ICON_MINUS, ICON_PAUSE, ICON_PLAY, ICON_PLUS, IconAsset,
 };
-use mirui::ui::layout::{AlignItems, JustifyContent, Padding};
-use mirui::ui::theme::{ColorToken, Theme};
+use mirui::ui::layout::{AlignItems, FlexDirection, JustifyContent, Padding};
+use mirui::ui::theme::{ColorToken, Theme, WidgetState};
+use mirui::ui::{HitTarget, InteractionFeedback, InteractionState};
 
 use super::config::{PreviewColorFormat, PreviewTheme};
 use super::session::{PreviewSession, ViewMode};
 use super::watcher::FileWatcher;
 
-pub const HUD_HEIGHT: i32 = 40;
-pub const DIAG_BAR_HEIGHT: i32 = 28;
+pub const HUD_HEIGHT: i32 = 44;
+pub const DIAG_BAR_HEIGHT: i32 = 30;
 pub const DIAG_DRAWER_EXTRA: i32 = 88;
-const STAGE_PADDING: i32 = 20;
+const STAGE_PADDING: i32 = 24;
 
 // Compile-time zero-allocation 24×24 Studio vector icons.
 static LOCK_PATH: VectorPath = path!(
@@ -68,6 +70,15 @@ static SUN_PATH: VectorPath = path!(
     M 4.2 18.4 L 5.6 19.8 L 7.8 17.6 L 6.4 16.2 Z
     M 19.8 18.4 L 18.4 19.8 L 16.2 17.6 L 17.6 16.2 Z
 );
+static VOLUME_ON_PATH: VectorPath = path!(
+    M 3 9 L 7 9 L 12 4 L 12 20 L 7 15 L 3 15 Z
+    M 15.9 8.1 A 5.5 5.5 0 0 1 15.9 15.9 L 14.5 14.5 A 3.5 3.5 0 0 0 14.5 9.5 Z
+    M 18.4 5.6 A 9 9 0 0 1 18.4 18.4 L 16.9 16.9 A 7 7 0 0 0 16.9 7.1 Z
+);
+static VOLUME_OFF_PATH: VectorPath = path!(
+    M 3 9 L 7 9 L 12 4 L 12 20 L 7 15 L 3 15 Z
+    M 15.5 8.5 L 18 11 L 20.5 8.5 L 21.5 9.5 L 19 12 L 21.5 14.5 L 20.5 15.5 L 18 13 L 15.5 15.5 L 14.5 14.5 L 17 12 L 14.5 9.5 Z
+);
 static CAMERA_PATH: VectorPath = path!(
     M 4 7 L 8 7 L 10 4 L 14 4 L 16 7 L 20 7 L 20 19 L 4 19 Z
     M 12 9 A 4 4 0 1 0 12 17 A 4 4 0 1 0 12 9 Z
@@ -89,6 +100,8 @@ const ICON_STEP: IconAsset = IconAsset::new(&STEP_PATH);
 const ICON_REFRESH: IconAsset = IconAsset::new(&REFRESH_PATH);
 const ICON_MOON: IconAsset = IconAsset::new(&MOON_PATH);
 const ICON_SUN: IconAsset = IconAsset::new(&SUN_PATH);
+const ICON_VOLUME_ON: IconAsset = IconAsset::new(&VOLUME_ON_PATH);
+const ICON_VOLUME_OFF: IconAsset = IconAsset::new(&VOLUME_OFF_PATH);
 const ICON_CAMERA: IconAsset = IconAsset::new(&CAMERA_PATH);
 const ICON_LAYERS: IconAsset = IconAsset::new(&LAYERS_PATH);
 const ICON_ALERT: IconAsset = IconAsset::new(&ALERT_PATH);
@@ -97,10 +110,10 @@ const ICON_ALERT: IconAsset = IconAsset::new(&ALERT_PATH);
 pub fn studio_theme() -> Theme {
     let rgb = Color::rgb;
     Theme::dark().with_many([
-        (ColorToken::Surface, rgb(17, 18, 22)),
+        (ColorToken::Surface, rgb(16, 17, 21)),
         (ColorToken::OnSurface, rgb(236, 238, 244)),
-        (ColorToken::SurfaceVariant, rgb(28, 30, 38)),
-        (ColorToken::OnSurfaceVariant, rgb(154, 160, 174)),
+        (ColorToken::SurfaceVariant, rgb(26, 28, 36)),
+        (ColorToken::OnSurfaceVariant, rgb(148, 156, 172)),
         (ColorToken::Outline, rgb(42, 46, 58)),
         (ColorToken::Primary, rgb(111, 130, 255)),
         (ColorToken::OnPrimary, rgb(14, 15, 18)),
@@ -109,7 +122,7 @@ pub fn studio_theme() -> Theme {
     ])
 }
 
-/// Interactive actions dispatched by clicking Studio HUD pills or pressing shortcuts.
+/// Interactive actions dispatched by clicking Studio HUD controls or pressing shortcuts.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum HudAction {
     PrevEntry,
@@ -119,12 +132,222 @@ pub enum HudAction {
     ZoomOut,
     ToggleFormat,
     ToggleTheme,
+    ToggleAudioMute,
     TogglePause,
     StepFrame,
     Reload,
     ToggleAssets,
     SaveSnapshot,
     ToggleDiagDetails,
+}
+
+/// Visual tone for [`StudioBtn`], giving every interactive control crisp
+/// idle / hover / pressed surface lift, hairline border, and specular top rim.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) enum StudioBtnTone {
+    #[default]
+    Ghost,
+    IndigoActive,
+    CyanActive,
+    AmberActive,
+    CoralActive,
+    Accent,
+    Danger,
+}
+
+/// Custom miruistic Studio control component that automatically opts into
+/// `mirui`'s native `hover_system` and `press_system` via `InteractionFeedback`.
+#[mirui::component]
+#[derive(Default)]
+pub(crate) struct StudioBtn {
+    #[property]
+    pub(crate) tone: StudioBtnTone,
+    #[property]
+    pub(crate) hint_label: &'static str,
+    #[property]
+    pub(crate) hint_key: &'static str,
+}
+
+#[mirui::event]
+fn studio_btn_attach(entity: entity!(), btns: query!(StudioBtn), commands: commands!()) {
+    if btns.get(entity).is_none() {
+        return;
+    }
+    commands.insert(entity, HitTarget);
+    commands.insert(entity, InteractionFeedback);
+}
+
+#[mirui::view(
+    component = StudioBtn,
+    name = "StudioBtn",
+    priority = 40,
+    attach = studio_btn_attach::callback()
+)]
+pub(crate) fn studio_btn_view(comp: component!(), paint: paint!()) {
+    let state = paint.state();
+    let rgb = Color::rgb;
+    let (fill, border, top_sheen) = match (comp.tone, state) {
+        (StudioBtnTone::Ghost, WidgetState::Hovered) => (
+            Some(rgb(40, 44, 56)),
+            Some(rgb(64, 70, 88)),
+            Some(rgb(104, 112, 138)),
+        ),
+        (StudioBtnTone::Ghost, WidgetState::Pressed) => {
+            (Some(rgb(29, 33, 44)), Some(rgb(82, 94, 134)), None)
+        }
+        (StudioBtnTone::Ghost, _) => (None, None, None),
+
+        (StudioBtnTone::IndigoActive, WidgetState::Hovered) => (
+            Some(rgb(48, 58, 102)),
+            Some(rgb(96, 114, 198)),
+            Some(rgb(148, 164, 246)),
+        ),
+        (StudioBtnTone::IndigoActive, WidgetState::Pressed) => {
+            (Some(rgb(31, 38, 68)), Some(rgb(84, 100, 178)), None)
+        }
+        (StudioBtnTone::IndigoActive, _) => (
+            Some(rgb(36, 44, 78)),
+            Some(rgb(72, 88, 158)),
+            Some(rgb(112, 128, 214)),
+        ),
+
+        (StudioBtnTone::CyanActive, WidgetState::Hovered) => (
+            Some(rgb(34, 62, 88)),
+            Some(rgb(74, 132, 178)),
+            Some(rgb(122, 196, 244)),
+        ),
+        (StudioBtnTone::CyanActive, WidgetState::Pressed) => {
+            (Some(rgb(22, 42, 60)), Some(rgb(60, 114, 156)), None)
+        }
+        (StudioBtnTone::CyanActive, _) => (
+            Some(rgb(26, 50, 72)),
+            Some(rgb(54, 104, 144)),
+            Some(rgb(92, 166, 216)),
+        ),
+
+        (StudioBtnTone::AmberActive, WidgetState::Hovered) => (
+            Some(rgb(68, 54, 26)),
+            Some(rgb(144, 108, 46)),
+            Some(rgb(210, 166, 82)),
+        ),
+        (StudioBtnTone::AmberActive, WidgetState::Pressed) => {
+            (Some(rgb(46, 36, 16)), Some(rgb(122, 92, 38)), None)
+        }
+        (StudioBtnTone::AmberActive, _) => (
+            Some(rgb(54, 42, 20)),
+            Some(rgb(112, 84, 34)),
+            Some(rgb(174, 134, 60)),
+        ),
+
+        (StudioBtnTone::CoralActive, WidgetState::Hovered) => (
+            Some(rgb(74, 34, 42)),
+            Some(rgb(156, 68, 80)),
+            Some(rgb(214, 102, 114)),
+        ),
+        (StudioBtnTone::CoralActive, WidgetState::Pressed) => {
+            (Some(rgb(48, 20, 26)), Some(rgb(134, 56, 68)), None)
+        }
+        (StudioBtnTone::CoralActive, _) => (
+            Some(rgb(58, 26, 32)),
+            Some(rgb(124, 52, 62)),
+            Some(rgb(184, 82, 94)),
+        ),
+
+        (StudioBtnTone::Accent, WidgetState::Hovered) => (
+            Some(rgb(68, 86, 172)),
+            Some(rgb(124, 146, 248)),
+            Some(rgb(180, 196, 255)),
+        ),
+        (StudioBtnTone::Accent, WidgetState::Pressed) => {
+            (Some(rgb(44, 58, 122)), Some(rgb(102, 124, 224)), None)
+        }
+        (StudioBtnTone::Accent, _) => (
+            Some(rgb(52, 68, 140)),
+            Some(rgb(90, 112, 212)),
+            Some(rgb(142, 162, 250)),
+        ),
+
+        (StudioBtnTone::Danger, WidgetState::Hovered) => (
+            Some(rgb(104, 38, 48)),
+            Some(rgb(186, 70, 84)),
+            Some(rgb(236, 114, 128)),
+        ),
+        (StudioBtnTone::Danger, WidgetState::Pressed) => {
+            (Some(rgb(68, 24, 30)), Some(rgb(158, 58, 70)), None)
+        }
+        (StudioBtnTone::Danger, _) => (
+            Some(rgb(82, 30, 38)),
+            Some(rgb(148, 54, 66)),
+            Some(rgb(202, 88, 100)),
+        ),
+    };
+
+    let rect = paint.rect();
+    let radius = paint.style().border_radius;
+    if let Some(bg) = fill {
+        paint.draw(&DrawCommand::Fill {
+            area: rect,
+            transform: paint.transform(),
+            quad: paint.quad(),
+            color: bg,
+            radius,
+            opa: 255,
+        });
+    }
+    if let Some(sheen) = top_sheen {
+        let inset = radius.min(Fixed::from_int(4)).max(Fixed::ONE);
+        let sheen_w = (rect.w - inset * Fixed::from_int(2)).max(Fixed::ZERO);
+        if sheen_w > Fixed::ZERO {
+            paint.draw(&DrawCommand::Fill {
+                area: Rect::new(rect.x + inset, rect.y + Fixed::ONE, sheen_w, Fixed::ONE),
+                transform: paint.transform(),
+                quad: paint.quad(),
+                color: sheen,
+                radius: Fixed::ZERO,
+                opa: 72,
+            });
+        }
+    }
+    if let Some(bc) = border {
+        paint.draw(&DrawCommand::Border {
+            area: rect,
+            transform: paint.transform(),
+            quad: paint.quad(),
+            color: bc,
+            width: Fixed::ONE,
+            radius,
+            opa: 255,
+        });
+    }
+    paint.set_background_handled(true);
+}
+
+/// Resource holding a handle to [`SharedHostState`] so `studio_hover_sync_system`
+/// can observe native `InteractionState` without ever poking `app.world` directly.
+pub(crate) struct StudioHoverTracker(pub(crate) Rc<RefCell<SharedHostState>>);
+
+#[mirui::system]
+pub(crate) fn studio_hover_sync_system(
+    tracker: res!(StudioHoverTracker),
+    buttons: query!(StudioBtn, InteractionState),
+) {
+    let mut active_hint: Option<(&'static str, &'static str)> = None;
+    let mut any_interactive = false;
+    for (btn, state) in buttons {
+        if matches!(state, InteractionState::Hovered | InteractionState::Pressed) {
+            any_interactive = true;
+            if !btn.hint_label.is_empty() {
+                active_hint = Some((btn.hint_label, btn.hint_key));
+                break;
+            }
+        }
+    }
+    let mut st = tracker.0.borrow_mut();
+    st.cursor_pointer = any_interactive;
+    if st.hovered_hint != active_hint {
+        st.hovered_hint = active_hint;
+        st.hover_dirty = true;
+    }
 }
 
 /// Reactive host chrome state driven through mirui's high-level `#[model]` API.
@@ -147,6 +370,10 @@ pub struct PreviewHud {
     #[observe]
     pub flash_note: String,
     #[observe]
+    pub hover_label: String,
+    #[observe]
+    pub hover_key: String,
+    #[observe]
     pub diag_summary: String,
     #[observe]
     pub diag_details: String,
@@ -154,6 +381,8 @@ pub struct PreviewHud {
     pub diag_expanded: bool,
     #[observe]
     pub theme_dark: bool,
+    #[observe]
+    pub audio_muted: bool,
     #[observe]
     pub paused: bool,
     #[observe]
@@ -181,34 +410,89 @@ impl PreviewHud {
         is_rgb565: bool,
         stub_badge: String,
         flash_note: String,
+        hover_label: String,
+        hover_key: String,
         diag_summary: String,
         diag_details: String,
         diag_expanded: bool,
         theme_dark: bool,
+        audio_muted: bool,
         paused: bool,
         locked: bool,
         hud_visible: bool,
         has_assets: bool,
         viewing_assets: bool,
     ) {
-        self.entry_label = entry_label;
-        self.entry_index_badge = entry_index_badge;
-        self.has_multiple_entries = has_multiple_entries;
-        self.size_label = size_label;
-        self.scale_label = scale_label;
-        self.is_rgb565 = is_rgb565;
-        self.stub_badge = stub_badge;
-        self.flash_note = flash_note;
-        self.diag_summary = diag_summary;
-        self.diag_details = diag_details;
-        self.diag_expanded = diag_expanded;
-        self.theme_dark = theme_dark;
-        self.paused = paused;
-        self.locked = locked;
-        self.hud_visible = hud_visible;
-        self.has_assets = has_assets;
-        self.viewing_assets = viewing_assets;
+        if self.entry_label != entry_label {
+            self.entry_label = entry_label;
+        }
+        if self.entry_index_badge != entry_index_badge {
+            self.entry_index_badge = entry_index_badge;
+        }
+        if self.has_multiple_entries != has_multiple_entries {
+            self.has_multiple_entries = has_multiple_entries;
+        }
+        if self.size_label != size_label {
+            self.size_label = size_label;
+        }
+        if self.scale_label != scale_label {
+            self.scale_label = scale_label;
+        }
+        if self.is_rgb565 != is_rgb565 {
+            self.is_rgb565 = is_rgb565;
+        }
+        if self.stub_badge != stub_badge {
+            self.stub_badge = stub_badge;
+        }
+        if self.flash_note != flash_note {
+            self.flash_note = flash_note;
+        }
+        if self.hover_label != hover_label {
+            self.hover_label = hover_label;
+        }
+        if self.hover_key != hover_key {
+            self.hover_key = hover_key;
+        }
+        if self.diag_summary != diag_summary {
+            self.diag_summary = diag_summary;
+        }
+        if self.diag_details != diag_details {
+            self.diag_details = diag_details;
+        }
+        if self.diag_expanded != diag_expanded {
+            self.diag_expanded = diag_expanded;
+        }
+        if self.theme_dark != theme_dark {
+            self.theme_dark = theme_dark;
+        }
+        if self.audio_muted != audio_muted {
+            self.audio_muted = audio_muted;
+        }
+        if self.paused != paused {
+            self.paused = paused;
+        }
+        if self.locked != locked {
+            self.locked = locked;
+        }
+        if self.hud_visible != hud_visible {
+            self.hud_visible = hud_visible;
+        }
+        if self.has_assets != has_assets {
+            self.has_assets = has_assets;
+        }
+        if self.viewing_assets != viewing_assets {
+            self.viewing_assets = viewing_assets;
+        }
         self.frame_rev = self.frame_rev.wrapping_add(1);
+    }
+
+    pub fn set_hover_hint(&mut self, label: String, key: String) {
+        if self.hover_label != label {
+            self.hover_label = label;
+        }
+        if self.hover_key != key {
+            self.hover_key = key;
+        }
     }
 
     pub fn bump_frame(&mut self) {
@@ -263,8 +547,11 @@ pub(crate) struct SharedHostState {
     pub(crate) diag_expanded: bool,
     pub(crate) watcher: Option<FileWatcher>,
     pub(crate) flash_note: Option<(String, u32)>,
+    pub(crate) hovered_hint: Option<(&'static str, &'static str)>,
+    pub(crate) cursor_pointer: bool,
     pub(crate) pending_actions: Vec<HudAction>,
     pub(crate) hud_dirty: bool,
+    pub(crate) hover_dirty: bool,
     pub(crate) frame_dirty: bool,
     pub(crate) title_dirty: bool,
 }
@@ -352,6 +639,10 @@ impl SharedHostState {
         let (w, h) = self.session.logical_size();
         let (entry_label, entry_index_badge, has_multiple_entries) = self.entry_display();
         let (diag_summary, diag_details) = format_diag(self.session.last_error());
+        let (hover_label, hover_key) = self
+            .hovered_hint
+            .map(|(l, k)| (l.to_string(), k.to_string()))
+            .unwrap_or_default();
         PreviewHud {
             entry_label,
             entry_index_badge,
@@ -369,10 +660,13 @@ impl SharedHostState {
                 .as_ref()
                 .map(|(m, _)| m.clone())
                 .unwrap_or_default(),
+            hover_label,
+            hover_key,
             diag_summary,
             diag_details,
             diag_expanded: self.diag_expanded && self.session.last_error().is_some(),
             theme_dark: self.session.theme() == PreviewTheme::Dark,
+            audio_muted: self.session.audio_muted(),
             paused: self.session.paused(),
             locked: self.session.is_size_locked(),
             hud_visible: self.hud_visible,
@@ -386,6 +680,10 @@ impl SharedHostState {
         let (w, h) = self.session.logical_size();
         let (entry_label, entry_index_badge, has_multiple_entries) = self.entry_display();
         let (diag_summary, diag_details) = format_diag(self.session.last_error());
+        let (hover_label, hover_key) = self
+            .hovered_hint
+            .map(|(l, k)| (l.to_string(), k.to_string()))
+            .unwrap_or_default();
         hud.apply_snapshot(
             entry_label,
             entry_index_badge,
@@ -402,10 +700,13 @@ impl SharedHostState {
                 .as_ref()
                 .map(|(m, _)| m.clone())
                 .unwrap_or_default(),
+            hover_label,
+            hover_key,
             diag_summary,
             diag_details,
             self.diag_expanded && self.session.last_error().is_some(),
             self.session.theme() == PreviewTheme::Dark,
+            self.session.audio_muted(),
             self.session.paused(),
             self.session.is_size_locked(),
             self.hud_visible,
@@ -493,6 +794,18 @@ impl SharedHostState {
             HudAction::ToggleTheme => {
                 self.session.toggle_theme();
                 self.sync_guest_pixels();
+                self.hud_dirty = true;
+            }
+            HudAction::ToggleAudioMute => {
+                let muted = self.session.toggle_audio_muted();
+                self.flash_note = Some((
+                    if muted {
+                        "Audio Muted".to_string()
+                    } else {
+                        "Audio On".to_string()
+                    },
+                    1200,
+                ));
                 self.hud_dirty = true;
             }
             HudAction::TogglePause => {
@@ -612,12 +925,12 @@ pub(crate) fn guest_stage_view(comp: component!(), paint: paint!()) {
 
     // Subtle Studio dot-grid backdrop when presenting a centered device frame.
     if is_locked {
-        let dot_step = 18i32;
+        let dot_step = 20i32;
         let x0 = rect.x.to_int();
         let y0 = rect.y.to_int();
         let w = rect.w.to_int().max(0);
         let h = rect.h.to_int().max(0);
-        let dot_color = Color::rgb(34, 38, 48);
+        let dot_color = Color::rgb(35, 39, 50);
         let mut py = y0 + dot_step / 2;
         while py < y0 + h {
             let mut px = x0 + dot_step / 2;
@@ -663,20 +976,42 @@ pub(crate) fn guest_stage_view(comp: component!(), paint: paint!()) {
     state.guest_rect = dst;
 
     if is_locked {
-        // Soft ambient studio elevation shadow behind the device frame.
-        let halo = Rect::new(
-            dst.x - Fixed::from_int(4),
+        // 3-layer diffused ambient studio elevation shadow behind the device frame.
+        let shadows = [
+            (10, 6, 20, 20, 12, 56u8),
+            (6, 3, 12, 12, 8, 96u8),
+            (3, 1, 6, 6, 5, 148u8),
+        ];
+        for (ox, oy, ew, eh, rad, opa) in shadows {
+            paint.draw(&DrawCommand::Fill {
+                area: Rect::new(
+                    dst.x - Fixed::from_int(ox),
+                    dst.y - Fixed::from_int(oy - 4),
+                    dst.w + Fixed::from_int(ew),
+                    dst.h + Fixed::from_int(eh),
+                ),
+                transform: paint.transform(),
+                quad: paint.quad(),
+                color: Color::rgb(4, 5, 8),
+                radius: Fixed::from_int(rad),
+                opa,
+            });
+        }
+
+        // Precision dual-rim Studio hardware bezel + subtle top specular highlight.
+        let outer_rim = Rect::new(
+            dst.x - Fixed::from_int(2),
             dst.y - Fixed::from_int(2),
-            dst.w + Fixed::from_int(8),
-            dst.h + Fixed::from_int(8),
+            dst.w + Fixed::from_int(4),
+            dst.h + Fixed::from_int(4),
         );
         paint.draw(&DrawCommand::Fill {
-            area: halo,
+            area: outer_rim,
             transform: paint.transform(),
             quad: paint.quad(),
-            color: Color::rgb(8, 9, 12),
-            radius: Fixed::from_int(6),
-            opa: 140,
+            color: Color::rgb(10, 11, 15),
+            radius: Fixed::from_int(3),
+            opa: 255,
         });
         let bezel = Rect::new(
             dst.x - Fixed::ONE,
@@ -688,9 +1023,18 @@ pub(crate) fn guest_stage_view(comp: component!(), paint: paint!()) {
             area: bezel,
             transform: paint.transform(),
             quad: paint.quad(),
-            color: Color::rgb(58, 64, 80),
+            color: Color::rgb(56, 62, 78),
             radius: Fixed::from_int(2),
             opa: 255,
+        });
+        // Crisp specular top catch-light across the top bezel edge.
+        paint.draw(&DrawCommand::Fill {
+            area: Rect::new(dst.x, dst.y - Fixed::ONE, dst.w, Fixed::ONE),
+            transform: paint.transform(),
+            quad: paint.quad(),
+            color: Color::rgb(96, 106, 134),
+            radius: Fixed::ZERO,
+            opa: 180,
         });
     }
 
@@ -709,8 +1053,9 @@ pub(crate) fn guest_stage_view(comp: component!(), paint: paint!()) {
     }
 }
 
-/// Playground-Studio-styled host UI with reactive controls, vector icons,
-/// segmented viewport/format capsules, and expandable compile diagnostics.
+/// Playground-Studio-styled host UI with tactile hover/press controls,
+/// live keycap shortcut hints, vector icons, recessed capsule wells,
+/// hairline dividers, and expandable compile diagnostics.
 #[mirui::compose]
 pub(crate) fn preview_host_ui(
     hud: model!(PreviewHud),
@@ -723,6 +1068,7 @@ pub(crate) fn preview_host_ui(
     let act_zin = Rc::clone(&state);
     let act_fmt = Rc::clone(&state);
     let act_theme = Rc::clone(&state);
+    let act_audio = Rc::clone(&state);
     let act_pause = Rc::clone(&state);
     let act_step = Rc::clone(&state);
     let act_reload = Rc::clone(&state);
@@ -743,216 +1089,335 @@ pub(crate) fn preview_host_ui(
                 width: Dimension::FULL,
                 grow: Fixed::ONE
             )
-            if !hud.diag_summary().is_empty() {
-                Row (
+            if ${ !hud.diag_summary().is_empty() } {
+                Column (
                     width: Dimension::FULL,
-                    height: 1,
-                    bg_color: Color::rgb(138, 44, 54)
-                )
-                Row (
-                    width: Dimension::FULL,
-                    height: DIAG_BAR_HEIGHT - 1,
-                    padding: Padding::hv_px(12, 0),
-                    gap: 8,
-                    bg_color: Color::rgb(52, 20, 25),
-                    align: AlignItems::Center,
-                    justify: JustifyContent::SpaceBetween
+                    align: AlignItems::Stretch
                 ) {
-                    Row (gap: 7, align: AlignItems::Center) {
-                        Icon (
-                            path: ICON_ALERT,
-                            color: Color::rgb(248, 114, 122),
-                            size: Dimension::px(12)
-                        )
-                        Text (
-                            ${ hud.diag_summary().clone() },
-                            text_color: Color::rgb(255, 224, 226),
-                            font_size: 11
-                        )
-                    }
                     Row (
-                        padding: Padding::hv_px(8, 2),
-                        border_radius: 5,
-                        border_width: 1,
-                        border_color: Color::rgb(138, 48, 58),
-                        bg_color: Color::rgb(78, 28, 34),
-                        align: AlignItems::Center
-                    ) {
-                        Text (
-                            ${ if hud.diag_expanded() { "Hide" } else { "Details" } },
-                            text_color: Color::rgb(255, 214, 218),
-                            font_size: 10
-                        )
-                    } on Tap { act_diag.borrow_mut().pending_actions.push(HudAction::ToggleDiagDetails); }
-                }
-                if hud.diag_expanded() {
-                    Column (
                         width: Dimension::FULL,
-                        height: DIAG_DRAWER_EXTRA,
-                        padding: Padding::hv_px(14, 8),
-                        bg_color: Color::rgb(34, 14, 18),
-                        align: AlignItems::Stretch
+                        height: 1,
+                        bg_color: Color::rgb(148, 48, 58)
+                    )
+                    Row (
+                        width: Dimension::FULL,
+                        height: DIAG_BAR_HEIGHT - 1,
+                        padding: Padding::hv_px(12, 0),
+                        gap: 8,
+                        bg_color: Color::rgb(48, 18, 24),
+                        align: AlignItems::Center,
+                        justify: JustifyContent::SpaceBetween
                     ) {
-                        Text (
-                            ${ hud.diag_details().clone() },
-                            text_color: Color::rgb(248, 198, 202),
-                            font_size: 11
-                        )
-                    }
-                }
-            }
-            if hud.hud_visible() {
-                Row (
-                    width: Dimension::FULL,
-                    height: 1,
-                    bg_color: ColorToken::Outline
-                )
-                Row (
-                    width: Dimension::FULL,
-                    height: HUD_HEIGHT - 1,
-                    padding: Padding::hv_px(10, 0),
-                    gap: 8,
-                    bg_color: Color::rgb(21, 23, 28),
-                    align: AlignItems::Center,
-                    justify: JustifyContent::SpaceBetween
-                ) {
-                    // Left cluster: live dot + entry/variant switcher + status badges
-                    Row (gap: 7, align: AlignItems::Center, shrink: Fixed::ZERO) {
-                        View (
-                            width: 7,
-                            height: 7,
-                            border_radius: 4,
-                            shrink: Fixed::ZERO,
-                            bg_color: ${
-                                if !hud.diag_summary().is_empty() {
-                                    Color::rgb(240, 88, 96)
-                                } else if hud.paused() {
-                                    Color::rgb(240, 180, 72)
-                                } else {
-                                    Color::rgb(64, 198, 112)
-                                }
-                            }
-                        )
-                        if hud.has_multiple_entries() {
-                            Row (
-                                padding: Padding::hv_px(3, 2),
-                                gap: 4,
-                                border_radius: 6,
-                                border_width: 1,
-                                border_color: Color::rgb(45, 49, 62),
-                                bg_color: Color::rgb(29, 32, 40),
-                                align: AlignItems::Center,
-                                shrink: Fixed::ZERO
-                            ) {
-                                Row (
-                                    padding: Padding::hv_px(3, 3),
-                                    border_radius: 4,
-                                    align: AlignItems::Center,
-                                    shrink: Fixed::ZERO
-                                ) {
-                                    Icon (
-                                        path: ICON_CHEVRON_LEFT,
-                                        color: Color::rgb(176, 182, 198),
-                                        size: Dimension::px(11)
-                                    )
-                                } on Tap { act_prev.borrow_mut().pending_actions.push(HudAction::PrevEntry); }
-                                Text (
-                                    ${ hud.entry_label().clone() },
-                                    text_color: ColorToken::OnSurface,
-                                    font_size: 11,
-                                    shrink: Fixed::ZERO
-                                )
-                                Text (
-                                    ${ hud.entry_index_badge().clone() },
-                                    text_color: ColorToken::OnSurfaceVariant,
-                                    font_size: 10,
-                                    shrink: Fixed::ZERO
-                                )
-                                Row (
-                                    padding: Padding::hv_px(3, 3),
-                                    border_radius: 4,
-                                    align: AlignItems::Center,
-                                    shrink: Fixed::ZERO
-                                ) {
-                                    Icon (
-                                        path: ICON_CHEVRON_RIGHT,
-                                        color: Color::rgb(176, 182, 198),
-                                        size: Dimension::px(11)
-                                    )
-                                } on Tap { act_next.borrow_mut().pending_actions.push(HudAction::NextEntry); }
-                            }
-                        } else {
+                        Row (gap: 7, align: AlignItems::Center) {
+                            Icon (
+                                path: ICON_ALERT,
+                                color: Color::rgb(248, 114, 122),
+                                size: Dimension::px(12)
+                            )
                             Text (
-                                ${ hud.entry_label().clone() },
-                                text_color: ColorToken::OnSurface,
-                                font_size: 11,
-                                shrink: Fixed::ZERO
+                                ${ hud.diag_summary().clone() },
+                                text_color: Color::rgb(255, 224, 226),
+                                font_size: 11
                             )
                         }
-                        if !hud.stub_badge().is_empty() {
-                            Row (
-                                padding: Padding::hv_px(6, 3),
-                                border_radius: 5,
-                                border_width: 1,
-                                border_color: Color::rgb(102, 74, 28),
-                                bg_color: Color::rgb(52, 38, 16),
-                                align: AlignItems::Center,
-                                shrink: Fixed::ZERO
-                            ) {
-                                Text (
-                                    ${ hud.stub_badge().clone() },
-                                    text_color: Color::rgb(246, 200, 108),
-                                    font_size: 10,
-                                    shrink: Fixed::ZERO
-                                )
-                            }
-                        }
-                        if !hud.flash_note().is_empty() {
-                            Row (
-                                padding: Padding::hv_px(6, 3),
-                                border_radius: 5,
-                                border_width: 1,
-                                border_color: Color::rgb(42, 96, 64),
-                                bg_color: Color::rgb(22, 50, 34),
-                                align: AlignItems::Center,
-                                shrink: Fixed::ZERO
-                            ) {
-                                Text (
-                                    ${ hud.flash_note().clone() },
-                                    text_color: Color::rgb(126, 228, 158),
-                                    font_size: 10,
-                                    shrink: Fixed::ZERO
-                                )
-                            }
-                        }
-                    }
-
-                    // Right cluster: segmented Studio controls
-                    Row (gap: 5, align: AlignItems::Center, shrink: Fixed::ZERO) {
-                        // Viewport & Color Format segmented capsule
-                        Row (
-                            padding: Padding::all(2),
-                            gap: 2,
-                            border_radius: 7,
-                            border_width: 1,
-                            border_color: Color::rgb(44, 48, 60),
-                            bg_color: Color::rgb(27, 29, 36),
+                        StudioBtn (
+                            tone: StudioBtnTone::Danger,
+                            hint_label: "Diagnostics",
+                            hint_key: "",
+                            padding: Padding::hv_px(9, 3),
+                            border_radius: 5,
+                            direction: FlexDirection::Row,
                             align: AlignItems::Center,
                             shrink: Fixed::ZERO
                         ) {
+                            Text (
+                                ${ if hud.diag_expanded() { "Hide" } else { "Details" } },
+                                text_color: Color::rgb(255, 218, 222),
+                                font_size: 10,
+                                shrink: Fixed::ZERO
+                            )
+                        } on Tap { act_diag.borrow_mut().pending_actions.push(HudAction::ToggleDiagDetails); }
+                    }
+                    if ${ hud.diag_expanded() } {
+                        Column (
+                            width: Dimension::FULL,
+                            height: DIAG_DRAWER_EXTRA,
+                            padding: Padding::hv_px(14, 8),
+                            bg_color: Color::rgb(30, 12, 16),
+                            align: AlignItems::Stretch
+                        ) {
+                            Text (
+                                ${ hud.diag_details().clone() },
+                                text_color: Color::rgb(248, 198, 202),
+                                font_size: 11
+                            )
+                        }
+                    }
+                }
+            }
+            if ${ hud.hud_visible() } {
+                Column (
+                    width: Dimension::FULL,
+                    align: AlignItems::Stretch
+                ) {
+                    // Crisp 2-tone Studio dock top bevel (shadow line + specular rim)
+                    Row (
+                        width: Dimension::FULL,
+                        height: 1,
+                        bg_color: Color::rgb(9, 10, 14)
+                    )
+                    Row (
+                        width: Dimension::FULL,
+                        height: 1,
+                        bg_color: Color::rgb(44, 48, 62)
+                    )
+                    Row (
+                        width: Dimension::FULL,
+                        height: HUD_HEIGHT - 2,
+                        padding: Padding::hv_px(10, 0),
+                        gap: 6,
+                        bg_color: Color::rgb(19, 21, 26),
+                        align: AlignItems::Center,
+                        justify: JustifyContent::SpaceBetween
+                    ) {
+                        // Left cluster: glowing live status halo + variant switcher + contextual hint/toast
+                        Row (gap: 6, align: AlignItems::Center, shrink: Fixed::ZERO) {
                             Row (
+                                width: 14,
+                                height: 14,
+                                border_radius: 7,
+                                align: AlignItems::Center,
+                                justify: JustifyContent::Center,
+                                shrink: Fixed::ZERO,
+                                bg_color: ${
+                                    if !hud.diag_summary().is_empty() {
+                                        Color::rgb(64, 24, 30)
+                                    } else if hud.paused() {
+                                        Color::rgb(62, 48, 20)
+                                    } else {
+                                        Color::rgb(20, 56, 36)
+                                    }
+                                }
+                            ) {
+                                View (
+                                    width: 6,
+                                    height: 6,
+                                    border_radius: 3,
+                                    shrink: Fixed::ZERO,
+                                    bg_color: ${
+                                        if !hud.diag_summary().is_empty() {
+                                            Color::rgb(244, 92, 100)
+                                        } else if hud.paused() {
+                                            Color::rgb(244, 186, 76)
+                                        } else {
+                                            Color::rgb(72, 214, 124)
+                                        }
+                                    }
+                                )
+                            }
+                            if ${ hud.has_multiple_entries() } {
+                                Row (
+                                    padding: Padding::all(2),
+                                    gap: 2,
+                                    border_radius: 8,
+                                    border_width: 1,
+                                    border_color: Color::rgb(40, 44, 56),
+                                    bg_color: Color::rgb(13, 15, 19),
+                                    align: AlignItems::Center,
+                                    shrink: Fixed::ZERO
+                                ) {
+                                    StudioBtn (
+                                        tone: StudioBtnTone::Ghost,
+                                        hint_label: "Prev Variant",
+                                        hint_key: "[",
+                                        padding: Padding::hv_px(3, 4),
+                                        border_radius: 5,
+                                        direction: FlexDirection::Row,
+                                        align: AlignItems::Center,
+                                        shrink: Fixed::ZERO
+                                    ) {
+                                        Icon (
+                                            path: ICON_CHEVRON_LEFT,
+                                            color: Color::rgb(176, 184, 202),
+                                            size: Dimension::px(10)
+                                        )
+                                    } on Tap { act_prev.borrow_mut().pending_actions.push(HudAction::PrevEntry); }
+                                    Row (
+                                        padding: Padding::hv_px(3, 0),
+                                        gap: 4,
+                                        align: AlignItems::Center,
+                                        shrink: Fixed::ZERO
+                                    ) {
+                                        Text (
+                                            ${ hud.entry_label().clone() },
+                                            text_color: ColorToken::OnSurface,
+                                            font_size: 11,
+                                            shrink: Fixed::ZERO
+                                        )
+                                        Row (
+                                            padding: Padding::hv_px(4, 1),
+                                            border_radius: 4,
+                                            bg_color: Color::rgb(28, 31, 40),
+                                            align: AlignItems::Center,
+                                            shrink: Fixed::ZERO
+                                        ) {
+                                            Text (
+                                                ${ hud.entry_index_badge().clone() },
+                                                text_color: ColorToken::OnSurfaceVariant,
+                                                font_size: 9,
+                                                shrink: Fixed::ZERO
+                                            )
+                                        }
+                                    }
+                                    StudioBtn (
+                                        tone: StudioBtnTone::Ghost,
+                                        hint_label: "Next Variant",
+                                        hint_key: "]",
+                                        padding: Padding::hv_px(3, 4),
+                                        border_radius: 5,
+                                        direction: FlexDirection::Row,
+                                        align: AlignItems::Center,
+                                        shrink: Fixed::ZERO
+                                    ) {
+                                        Icon (
+                                            path: ICON_CHEVRON_RIGHT,
+                                            color: Color::rgb(176, 184, 202),
+                                            size: Dimension::px(10)
+                                        )
+                                    } on Tap { act_next.borrow_mut().pending_actions.push(HudAction::NextEntry); }
+                                }
+                            } else {
+                                Row (
+                                    padding: Padding::hv_px(8, 4),
+                                    border_radius: 7,
+                                    border_width: 1,
+                                    border_color: Color::rgb(36, 40, 52),
+                                    bg_color: Color::rgb(15, 17, 22),
+                                    align: AlignItems::Center,
+                                    shrink: Fixed::ZERO
+                                ) {
+                                    Text (
+                                        ${ hud.entry_label().clone() },
+                                        text_color: ColorToken::OnSurface,
+                                        font_size: 11,
+                                        shrink: Fixed::ZERO
+                                    )
+                                }
+                            }
+                            // Stable non-structural contextual pill (flash toast / hover shortcut keycap / stub badge).
+                            // Kept outside `if ${ ... }` so hovering a button never invalidates hit-test geometry!
+                            Row (
+                                padding: Padding::hv_px(7, 3),
+                                gap: 5,
+                                border_radius: 6,
+                                border_width: 1,
+                                border_color: ${
+                                    if !hud.flash_note().is_empty() {
+                                        Color::rgb(44, 102, 68)
+                                    } else if !hud.hover_label().is_empty() {
+                                        Color::rgb(46, 52, 68)
+                                    } else if !hud.stub_badge().is_empty() {
+                                        Color::rgb(104, 76, 30)
+                                    } else {
+                                        Color::rgba(0, 0, 0, 0)
+                                    }
+                                },
+                                bg_color: ${
+                                    if !hud.flash_note().is_empty() {
+                                        Color::rgb(20, 48, 32)
+                                    } else if !hud.hover_label().is_empty() {
+                                        Color::rgb(25, 28, 36)
+                                    } else if !hud.stub_badge().is_empty() {
+                                        Color::rgb(50, 36, 16)
+                                    } else {
+                                        Color::rgba(0, 0, 0, 0)
+                                    }
+                                },
+                                align: AlignItems::Center,
+                                shrink: Fixed::ZERO
+                            ) {
+                                Text (
+                                    ${
+                                        if !hud.flash_note().is_empty() {
+                                            hud.flash_note().clone()
+                                        } else if !hud.hover_label().is_empty() {
+                                            hud.hover_label().clone()
+                                        } else {
+                                            hud.stub_badge().clone()
+                                        }
+                                    },
+                                    text_color: ${
+                                        if !hud.flash_note().is_empty() {
+                                            Color::rgb(132, 232, 164)
+                                        } else if !hud.hover_label().is_empty() {
+                                            Color::rgb(194, 202, 220)
+                                        } else {
+                                            Color::rgb(246, 200, 108)
+                                        }
+                                    },
+                                    font_size: 10,
+                                    shrink: Fixed::ZERO
+                                )
+                                Row (
+                                    padding: Padding::hv_px(4, 1),
+                                    border_radius: 4,
+                                    border_width: 1,
+                                    border_color: ${
+                                        if hud.flash_note().is_empty() && !hud.hover_key().is_empty() {
+                                            Color::rgb(62, 68, 88)
+                                        } else {
+                                            Color::rgba(0, 0, 0, 0)
+                                        }
+                                    },
+                                    bg_color: ${
+                                        if hud.flash_note().is_empty() && !hud.hover_key().is_empty() {
+                                            Color::rgb(35, 40, 52)
+                                        } else {
+                                            Color::rgba(0, 0, 0, 0)
+                                        }
+                                    },
+                                    align: AlignItems::Center,
+                                    shrink: Fixed::ZERO
+                                ) {
+                                    Text (
+                                        ${ if hud.flash_note().is_empty() { hud.hover_key().clone() } else { String::new() } },
+                                        text_color: Color::rgb(218, 224, 240),
+                                        font_size: 9,
+                                        shrink: Fixed::ZERO
+                                    )
+                                }
+                            }
+                        }
+
+                        // Right cluster: recessed Studio control capsules + primary Snap CTA
+                        Row (gap: 5, align: AlignItems::Center, shrink: Fixed::ZERO) {
+                        // Viewport & Color Format recessed capsule well
+                        Row (
+                            padding: Padding::all(2),
+                            gap: 2,
+                            border_radius: 8,
+                            border_width: 1,
+                            border_color: Color::rgb(40, 44, 56),
+                            bg_color: Color::rgb(13, 15, 19),
+                            align: AlignItems::Center,
+                            shrink: Fixed::ZERO
+                        ) {
+                            StudioBtn (
+                                tone: ${
+                                    if hud.locked() {
+                                        StudioBtnTone::IndigoActive
+                                    } else {
+                                        StudioBtnTone::Ghost
+                                    }
+                                },
+                                hint_label: "Lock / Free Size",
+                                hint_key: "L",
                                 padding: Padding::hv_px(6, 4),
                                 gap: 4,
                                 border_radius: 5,
-                                shrink: Fixed::ZERO,
-                                bg_color: ${
-                                    if hud.locked() {
-                                        Color::rgb(39, 46, 76)
-                                    } else {
-                                        Color::rgb(27, 29, 36)
-                                    }
-                                },
-                                align: AlignItems::Center
+                                direction: FlexDirection::Row,
+                                align: AlignItems::Center,
+                                shrink: Fixed::ZERO
                             ) on Tap {
                                 act_lock.borrow_mut().pending_actions.push(HudAction::ToggleLock);
                             } {
@@ -960,9 +1425,9 @@ pub(crate) fn preview_host_ui(
                                     path: ${ if hud.locked() { ICON_LOCK } else { ICON_UNLOCK } },
                                     color: ${
                                         if hud.locked() {
-                                            Color::rgb(156, 172, 255)
+                                            Color::rgb(164, 178, 255)
                                         } else {
-                                            Color::rgb(154, 160, 174)
+                                            Color::rgb(156, 164, 180)
                                         }
                                     },
                                     size: Dimension::px(11)
@@ -971,19 +1436,29 @@ pub(crate) fn preview_host_ui(
                                     ${ hud.size_label().clone() },
                                     text_color: ${
                                         if hud.locked() {
-                                            Color::rgb(194, 204, 255)
+                                            Color::rgb(206, 214, 255)
                                         } else {
-                                            Color::rgb(186, 192, 206)
+                                            Color::rgb(190, 196, 210)
                                         }
                                     },
                                     font_size: 10,
                                     shrink: Fixed::ZERO
                                 )
                             }
-                            if hud.locked() {
-                                Row (
+                            if ${ hud.locked() } {
+                                View (
+                                    width: 1,
+                                    height: 13,
+                                    bg_color: Color::rgb(38, 42, 54),
+                                    shrink: Fixed::ZERO
+                                ) {}
+                                StudioBtn (
+                                    tone: StudioBtnTone::Ghost,
+                                    hint_label: "Zoom Out",
+                                    hint_key: "-",
                                     padding: Padding::hv_px(3, 4),
-                                    border_radius: 4,
+                                    border_radius: 5,
+                                    direction: FlexDirection::Row,
                                     align: AlignItems::Center,
                                     shrink: Fixed::ZERO
                                 ) on Tap {
@@ -991,19 +1466,23 @@ pub(crate) fn preview_host_ui(
                                 } {
                                     Icon (
                                         path: ICON_MINUS,
-                                        color: Color::rgb(160, 166, 182),
+                                        color: Color::rgb(164, 170, 188),
                                         size: Dimension::px(10)
                                     )
                                 }
                                 Text (
                                     ${ hud.scale_label().clone() },
-                                    text_color: Color::rgb(208, 214, 228),
+                                    text_color: Color::rgb(212, 218, 232),
                                     font_size: 10,
                                     shrink: Fixed::ZERO
                                 )
-                                Row (
+                                StudioBtn (
+                                    tone: StudioBtnTone::Ghost,
+                                    hint_label: "Zoom In",
+                                    hint_key: "+",
                                     padding: Padding::hv_px(3, 4),
-                                    border_radius: 4,
+                                    border_radius: 5,
+                                    direction: FlexDirection::Row,
                                     align: AlignItems::Center,
                                     shrink: Fixed::ZERO
                                 ) on Tap {
@@ -1011,23 +1490,32 @@ pub(crate) fn preview_host_ui(
                                 } {
                                     Icon (
                                         path: ICON_PLUS,
-                                        color: Color::rgb(160, 166, 182),
+                                        color: Color::rgb(164, 170, 188),
                                         size: Dimension::px(10)
                                     )
                                 }
                             }
-                            Row (
-                                padding: Padding::hv_px(6, 4),
-                                border_radius: 5,
-                                shrink: Fixed::ZERO,
-                                bg_color: ${
+                            View (
+                                width: 1,
+                                height: 13,
+                                bg_color: Color::rgb(38, 42, 54),
+                                shrink: Fixed::ZERO
+                            ) {}
+                            StudioBtn (
+                                tone: ${
                                     if hud.is_rgb565() {
-                                        Color::rgb(34, 52, 74)
+                                        StudioBtnTone::CyanActive
                                     } else {
-                                        Color::rgb(27, 29, 36)
+                                        StudioBtnTone::Ghost
                                     }
                                 },
-                                align: AlignItems::Center
+                                hint_label: "Color Format",
+                                hint_key: "F",
+                                padding: Padding::hv_px(6, 4),
+                                border_radius: 5,
+                                direction: FlexDirection::Row,
+                                align: AlignItems::Center,
+                                shrink: Fixed::ZERO
                             ) on Tap {
                                 act_fmt.borrow_mut().pending_actions.push(HudAction::ToggleFormat);
                             } {
@@ -1035,9 +1523,9 @@ pub(crate) fn preview_host_ui(
                                     ${ if hud.is_rgb565() { "565" } else { "RGBA" } },
                                     text_color: ${
                                         if hud.is_rgb565() {
-                                            Color::rgb(122, 206, 255)
+                                            Color::rgb(132, 212, 255)
                                         } else {
-                                            Color::rgb(156, 162, 178)
+                                            Color::rgb(162, 168, 186)
                                         }
                                     },
                                     font_size: 10,
@@ -1046,29 +1534,32 @@ pub(crate) fn preview_host_ui(
                             }
                         }
 
-                        // Transport, reload & theme capsule (Play/Pause, Step, Reload, Theme)
+                        // Transport, Reload, Theme & Audio recessed capsule well
                         Row (
                             padding: Padding::all(2),
                             gap: 1,
-                            border_radius: 7,
+                            border_radius: 8,
                             border_width: 1,
-                            border_color: Color::rgb(44, 48, 60),
-                            bg_color: Color::rgb(27, 29, 36),
+                            border_color: Color::rgb(40, 44, 56),
+                            bg_color: Color::rgb(13, 15, 19),
                             align: AlignItems::Center,
                             shrink: Fixed::ZERO
                         ) {
-                            Row (
-                                padding: Padding::hv_px(5, 4),
-                                border_radius: 5,
-                                shrink: Fixed::ZERO,
-                                bg_color: ${
+                            StudioBtn (
+                                tone: ${
                                     if hud.paused() {
-                                        Color::rgb(54, 42, 22)
+                                        StudioBtnTone::AmberActive
                                     } else {
-                                        Color::rgb(27, 29, 36)
+                                        StudioBtnTone::Ghost
                                     }
                                 },
-                                align: AlignItems::Center
+                                hint_label: "Play / Pause",
+                                hint_key: "Space",
+                                padding: Padding::hv_px(5, 4),
+                                border_radius: 5,
+                                direction: FlexDirection::Row,
+                                align: AlignItems::Center,
+                                shrink: Fixed::ZERO
                             ) on Tap {
                                 act_pause.borrow_mut().pending_actions.push(HudAction::TogglePause);
                             } {
@@ -1076,17 +1567,21 @@ pub(crate) fn preview_host_ui(
                                     path: ${ if hud.paused() { ICON_PLAY } else { ICON_PAUSE } },
                                     color: ${
                                         if hud.paused() {
-                                            Color::rgb(246, 200, 108)
+                                            Color::rgb(248, 204, 112)
                                         } else {
-                                            Color::rgb(104, 214, 140)
+                                            Color::rgb(104, 218, 142)
                                         }
                                     },
                                     size: Dimension::px(11)
                                 )
                             }
-                            Row (
+                            StudioBtn (
+                                tone: StudioBtnTone::Ghost,
+                                hint_label: "Step +16ms",
+                                hint_key: ".",
                                 padding: Padding::hv_px(5, 4),
                                 border_radius: 5,
+                                direction: FlexDirection::Row,
                                 align: AlignItems::Center,
                                 shrink: Fixed::ZERO
                             ) on Tap {
@@ -1094,13 +1589,23 @@ pub(crate) fn preview_host_ui(
                             } {
                                 Icon (
                                     path: ICON_STEP,
-                                    color: Color::rgb(176, 182, 198),
+                                    color: Color::rgb(180, 186, 204),
                                     size: Dimension::px(11)
                                 )
                             }
-                            Row (
+                            View (
+                                width: 1,
+                                height: 13,
+                                bg_color: Color::rgb(38, 42, 54),
+                                shrink: Fixed::ZERO
+                            ) {}
+                            StudioBtn (
+                                tone: StudioBtnTone::Ghost,
+                                hint_label: "Reload",
+                                hint_key: "R",
                                 padding: Padding::hv_px(5, 4),
                                 border_radius: 5,
+                                direction: FlexDirection::Row,
                                 align: AlignItems::Center,
                                 shrink: Fixed::ZERO
                             ) on Tap {
@@ -1108,22 +1613,31 @@ pub(crate) fn preview_host_ui(
                             } {
                                 Icon (
                                     path: ICON_REFRESH,
-                                    color: Color::rgb(176, 182, 198),
+                                    color: Color::rgb(180, 186, 204),
                                     size: Dimension::px(11)
                                 )
                             }
-                            Row (
-                                padding: Padding::hv_px(5, 4),
-                                border_radius: 5,
-                                shrink: Fixed::ZERO,
-                                bg_color: ${
+                            View (
+                                width: 1,
+                                height: 13,
+                                bg_color: Color::rgb(38, 42, 54),
+                                shrink: Fixed::ZERO
+                            ) {}
+                            StudioBtn (
+                                tone: ${
                                     if hud.theme_dark() {
-                                        Color::rgb(27, 29, 36)
+                                        StudioBtnTone::Ghost
                                     } else {
-                                        Color::rgb(52, 46, 30)
+                                        StudioBtnTone::AmberActive
                                     }
                                 },
-                                align: AlignItems::Center
+                                hint_label: "Guest Theme",
+                                hint_key: "T",
+                                padding: Padding::hv_px(5, 4),
+                                border_radius: 5,
+                                direction: FlexDirection::Row,
+                                align: AlignItems::Center,
+                                shrink: Fixed::ZERO
                             ) on Tap {
                                 act_theme.borrow_mut().pending_actions.push(HudAction::ToggleTheme);
                             } {
@@ -1131,9 +1645,39 @@ pub(crate) fn preview_host_ui(
                                     path: ${ if hud.theme_dark() { ICON_MOON } else { ICON_SUN } },
                                     color: ${
                                         if hud.theme_dark() {
-                                            Color::rgb(186, 194, 216)
+                                            Color::rgb(188, 196, 218)
                                         } else {
-                                            Color::rgb(248, 204, 104)
+                                            Color::rgb(250, 208, 108)
+                                        }
+                                    },
+                                    size: Dimension::px(11)
+                                )
+                            }
+                            StudioBtn (
+                                tone: ${
+                                    if hud.audio_muted() {
+                                        StudioBtnTone::CoralActive
+                                    } else {
+                                        StudioBtnTone::Ghost
+                                    }
+                                },
+                                hint_label: "Audio Mute",
+                                hint_key: "M",
+                                padding: Padding::hv_px(5, 4),
+                                border_radius: 5,
+                                direction: FlexDirection::Row,
+                                align: AlignItems::Center,
+                                shrink: Fixed::ZERO
+                            ) on Tap {
+                                act_audio.borrow_mut().pending_actions.push(HudAction::ToggleAudioMute);
+                            } {
+                                Icon (
+                                    path: ${ if hud.audio_muted() { ICON_VOLUME_OFF } else { ICON_VOLUME_ON } },
+                                    color: ${
+                                        if hud.audio_muted() {
+                                            Color::rgb(246, 128, 136)
+                                        } else {
+                                            Color::rgb(180, 186, 204)
                                         }
                                     },
                                     size: Dimension::px(11)
@@ -1142,28 +1686,25 @@ pub(crate) fn preview_host_ui(
                         }
 
                         // Composite .mirx embedded asset switcher pill
-                        if hud.has_assets() {
-                            Row (
+                        if ${ hud.has_assets() } {
+                            StudioBtn (
+                                tone: ${
+                                    if hud.viewing_assets() {
+                                        StudioBtnTone::IndigoActive
+                                    } else {
+                                        StudioBtnTone::Ghost
+                                    }
+                                },
+                                hint_label: "Bundle Assets",
+                                hint_key: "F2",
                                 padding: Padding::hv_px(7, 5),
                                 gap: 4,
                                 border_radius: 7,
                                 border_width: 1,
-                                shrink: Fixed::ZERO,
-                                border_color: ${
-                                    if hud.viewing_assets() {
-                                        Color::rgb(82, 100, 184)
-                                    } else {
-                                        Color::rgb(44, 48, 60)
-                                    }
-                                },
-                                bg_color: ${
-                                    if hud.viewing_assets() {
-                                        Color::rgb(40, 48, 86)
-                                    } else {
-                                        Color::rgb(27, 29, 36)
-                                    }
-                                },
-                                align: AlignItems::Center
+                                border_color: Color::rgb(42, 46, 58),
+                                direction: FlexDirection::Row,
+                                align: AlignItems::Center,
+                                shrink: Fixed::ZERO
                             ) on Tap {
                                 act_assets.borrow_mut().pending_actions.push(HudAction::ToggleAssets);
                             } {
@@ -1188,13 +1729,14 @@ pub(crate) fn preview_host_ui(
                         }
 
                         // Primary Studio Snap CTA button
-                        Row (
-                            padding: Padding::hv_px(8, 5),
+                        StudioBtn (
+                            tone: StudioBtnTone::Accent,
+                            hint_label: "Save PNG",
+                            hint_key: "Cmd+S",
+                            padding: Padding::hv_px(9, 5),
                             gap: 4,
                             border_radius: 7,
-                            border_width: 1,
-                            border_color: Color::rgb(74, 94, 174),
-                            bg_color: Color::rgb(38, 49, 92),
+                            direction: FlexDirection::Row,
                             align: AlignItems::Center,
                             shrink: Fixed::ZERO
                         ) on Tap {
@@ -1202,16 +1744,17 @@ pub(crate) fn preview_host_ui(
                         } {
                             Icon (
                                 path: ICON_CAMERA,
-                                color: Color::rgb(188, 200, 255),
+                                color: Color::rgb(212, 220, 255),
                                 size: Dimension::px(11)
                             )
                             Text (
                                 "Snap",
-                                text_color: Color::rgb(218, 226, 255),
+                                text_color: Color::rgb(232, 236, 255),
                                 font_size: 10,
                                 shrink: Fixed::ZERO
                             )
                         }
+                    }
                     }
                 }
             }
@@ -1220,16 +1763,39 @@ pub(crate) fn preview_host_ui(
 }
 
 /// Render a headless PNG of the complete Studio Host UI (stage + bezel + dot grid +
-/// 40px Studio control dock + optional diagnostic drawer) for visual verification.
+/// Studio control dock + optional hover state + optional diagnostic drawer).
 pub fn render_studio_chrome_snapshot(
-    mut session: PreviewSession,
+    session: PreviewSession,
     win_w: u16,
     win_h: u16,
     scale: u8,
     diag_expanded: bool,
     out_png: &std::path::Path,
 ) -> Result<(), String> {
+    render_studio_chrome_snapshot_with_hover(
+        session,
+        win_w,
+        win_h,
+        scale,
+        diag_expanded,
+        None,
+        out_png,
+    )
+}
+
+/// Same as [`render_studio_chrome_snapshot`], optionally simulating a mouse hover
+/// at logical `(x, y)` so hover feedback & keycap shortcut hints are verified in pixels.
+pub fn render_studio_chrome_snapshot_with_hover(
+    mut session: PreviewSession,
+    win_w: u16,
+    win_h: u16,
+    scale: u8,
+    diag_expanded: bool,
+    hover_pos: Option<(i32, i32)>,
+    out_png: &std::path::Path,
+) -> Result<(), String> {
     use mirui::app::{App, AppConfig};
+    use mirui::input::event::input::{InputEvent, PointerKind};
     use mirui::surface::framebuf::FramebufSurface;
 
     let (gw, gh, rgba) = session.guest_rgba_pixels();
@@ -1244,8 +1810,11 @@ pub fn render_studio_chrome_snapshot(
         diag_expanded,
         watcher: None,
         flash_note: None,
+        hovered_hint: None,
+        cursor_pointer: false,
         pending_actions: Vec::new(),
         hud_dirty: false,
+        hover_dirty: false,
         frame_dirty: false,
         title_dirty: false,
     }));
@@ -1258,12 +1827,43 @@ pub fn render_studio_chrome_snapshot(
     let _ = app.set_theme(studio_theme());
     app.with_default_systems();
     app.with_widget(guest_stage_view::view());
+    app.with_widget(studio_btn_view::view());
+    app.add_resource(StudioHoverTracker(Rc::clone(&shared)));
+    app.add_system(studio_hover_sync_system::system());
 
     let hud_model = shared.borrow().build_hud_model();
     let hud = app.add_model(hud_model).finish();
     let root = app.spawn_root().id();
-    app.compose(root, preview_host_ui(hud, Rc::clone(&shared)));
+    app.compose(root, preview_host_ui(hud.clone(), Rc::clone(&shared)));
     app.step();
+
+    if let Some((hx, hy)) = hover_pos {
+        app.send_input(InputEvent::PointerMove {
+            kind: PointerKind::Mouse,
+            id: 0,
+            x: Fixed::from_int(hx),
+            y: Fixed::from_int(hy),
+        });
+        app.step();
+        let (label, key) = {
+            let st = shared.borrow();
+            assert!(
+                st.cursor_pointer && st.hovered_hint.is_some(),
+                "hover at ({hx},{hy}) should activate StudioBtn hover hint, got cursor_pointer={} hint={:?}",
+                st.cursor_pointer,
+                st.hovered_hint
+            );
+            st.hovered_hint
+                .map(|(l, k)| (l.to_string(), k.to_string()))
+                .unwrap_or_default()
+        };
+        hud.set_hover_hint(label, key);
+        app.step();
+        assert!(
+            shared.borrow().cursor_pointer && shared.borrow().hovered_hint.is_some(),
+            "hover must stay rock-solid across hint update (zero flicker!)"
+        );
+    }
 
     let tex = app
         .snapshot()

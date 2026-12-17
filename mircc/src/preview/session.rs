@@ -90,11 +90,30 @@ pub struct PreviewSession {
     last_error: Option<String>,
     status_label: String,
     rgba_scratch: Vec<u8>,
+    #[cfg(feature = "audio")]
+    audio: super::audio::DesktopAudioController,
 }
 
 impl PreviewSession {
-    /// Open and compile/load `config.input`, constructing the initial Guest frame.
+    /// Open and compile/load `config.input` in headless/silent mode (for `--snapshot` and tests).
     pub fn open(config: PreviewConfig) -> Result<Self, String> {
+        Self::open_with_audio(config, false)
+    }
+
+    /// Open and compile/load `config.input` with live native desktop audio output enabled.
+    pub fn open_interactive(config: PreviewConfig) -> Result<Self, String> {
+        Self::open_with_audio(config, true)
+    }
+
+    fn open_with_audio(config: PreviewConfig, enable_desktop_audio: bool) -> Result<Self, String> {
+        #[cfg(feature = "audio")]
+        let audio = if enable_desktop_audio {
+            super::audio::DesktopAudioController::open_desktop()
+        } else {
+            super::audio::DesktopAudioController::silent()
+        };
+        #[cfg(not(feature = "audio"))]
+        let _ = enable_desktop_audio;
         let target = PreviewTarget::detect(&config.input)?;
         let payload = load_payload(&target, &config)?;
 
@@ -153,6 +172,8 @@ impl PreviewSession {
             &config.fonts,
             config.strict_extensions,
             Rc::clone(&guest_flushed),
+            #[cfg(feature = "audio")]
+            &audio,
         )?;
 
         Ok(Self {
@@ -178,6 +199,8 @@ impl PreviewSession {
             last_error: None,
             status_label,
             rgba_scratch: Vec::new(),
+            #[cfg(feature = "audio")]
+            audio,
         })
     }
 
@@ -236,8 +259,12 @@ impl PreviewSession {
             &self.config.fonts,
             self.config.strict_extensions,
             Rc::clone(&next_flushed),
+            #[cfg(feature = "audio")]
+            &self.audio,
         ) {
             Ok((guest, stubbed, status)) => {
+                #[cfg(feature = "audio")]
+                self.audio.stop_all();
                 self.target = target;
                 self.guest = guest;
                 self.guest_flushed = next_flushed;
@@ -339,6 +366,39 @@ impl PreviewSession {
 
     pub fn can_toggle_assets(&self) -> bool {
         !self.entries.is_empty() && !self.assets.is_empty()
+    }
+
+    pub fn audio_live(&self) -> bool {
+        #[cfg(feature = "audio")]
+        {
+            self.audio.is_live()
+        }
+        #[cfg(not(feature = "audio"))]
+        {
+            false
+        }
+    }
+
+    pub fn audio_muted(&self) -> bool {
+        #[cfg(feature = "audio")]
+        {
+            self.audio.is_muted()
+        }
+        #[cfg(not(feature = "audio"))]
+        {
+            true
+        }
+    }
+
+    pub fn toggle_audio_muted(&mut self) -> bool {
+        #[cfg(feature = "audio")]
+        {
+            self.audio.toggle_muted()
+        }
+        #[cfg(not(feature = "audio"))]
+        {
+            true
+        }
     }
 
     pub fn view_mode(&self) -> ViewMode {
@@ -481,6 +541,8 @@ impl PreviewSession {
     }
 
     fn rebuild_guest_in_place(&mut self) -> Result<(), String> {
+        #[cfg(feature = "audio")]
+        self.audio.stop_all();
         let next_flushed = Rc::new(Cell::new(true));
         let (guest, stubbed, status) = build_guest(
             &self.mirx_bytes,
@@ -497,6 +559,8 @@ impl PreviewSession {
             &self.config.fonts,
             self.config.strict_extensions,
             Rc::clone(&next_flushed),
+            #[cfg(feature = "audio")]
+            &self.audio,
         )?;
         self.guest = guest;
         self.guest_flushed = next_flushed;
@@ -874,6 +938,7 @@ fn build_guest(
     extra_fonts: &[PathBuf],
     strict_extensions: bool,
     flushed: Rc<Cell<bool>>,
+    #[cfg(feature = "audio")] audio: &super::audio::DesktopAudioController,
 ) -> Result<(GuestApp, Vec<String>, String), String> {
     let fonts = build_preview_font_manager(extra_fonts)?;
 
@@ -921,10 +986,9 @@ fn build_guest(
 
     #[cfg(feature = "audio")]
     {
-        static EMPTY_BANK: mirui::audio::AudioBank = mirui::audio::AudioBank::new(&[]);
         app.add_plugin(mirui::app::plugins::AudioPlugin::new(
-            mirui::audio::SilentAudioSink::default(),
-            &EMPTY_BANK,
+            audio.guest_sink(),
+            super::audio::DesktopAudioController::empty_bank(),
         ));
     }
 

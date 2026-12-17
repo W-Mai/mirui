@@ -458,22 +458,45 @@ fn studio_chrome_renders_locked_hud_narrow_window_and_diagnostic_drawer() {
     let src = temp.join("counter.rs");
     std::fs::write(&src, SAMPLE_PREVIEW_RS).unwrap();
 
-    // 1. Standard 800×480 Studio window in Locked 2× mode with multi-variant switcher
+    // 1. Standard 800×480 Studio window in Locked 2× mode with simulated hover over Reload button
     let cfg = PreviewConfig::new(&src)
         .with_theme(PreviewTheme::Dark)
         .with_format(PreviewColorFormat::Rgba8888);
     let session = PreviewSession::open(cfg.clone()).expect("open studio session");
-    let locked_png = out_dir.join("01-studio-locked-800x480.png");
-    mircc::preview::hud::render_studio_chrome_snapshot(session, 800, 480, 2, false, &locked_png)
-        .expect("render locked studio chrome");
+    let locked_png = out_dir.join("01-studio-locked-hover-800x480.png");
+    mircc::preview::hud::render_studio_chrome_snapshot_with_hover(
+        session,
+        800,
+        480,
+        2,
+        false,
+        Some((672, 460)),
+        &locked_png,
+    )
+    .expect("render locked studio chrome with hover");
     assert_valid_png(&locked_png);
 
-    // 2. Narrow 540×340 Studio window (matches min window width) to verify HUD capsule fit
+    // 1b. Hover over primary Snap CTA button (near right edge)
+    let session_snap_hover = PreviewSession::open(cfg.clone()).expect("open snap hover session");
+    let snap_hover_png = out_dir.join("01b-studio-snap-hover-800x480.png");
+    mircc::preview::hud::render_studio_chrome_snapshot_with_hover(
+        session_snap_hover,
+        800,
+        480,
+        2,
+        false,
+        Some((756, 460)),
+        &snap_hover_png,
+    )
+    .expect("render snap hover studio chrome");
+    assert_valid_png(&snap_hover_png);
+
+    // 2. Narrow 580×340 Studio window (matches min window width) to verify HUD capsule fit
     let session_narrow = PreviewSession::open(cfg.clone()).expect("open narrow session");
-    let narrow_png = out_dir.join("02-studio-narrow-540x340.png");
+    let narrow_png = out_dir.join("02-studio-narrow-580x340.png");
     mircc::preview::hud::render_studio_chrome_snapshot(
         session_narrow,
-        540,
+        580,
         340,
         1,
         false,
@@ -491,17 +514,28 @@ fn studio_chrome_renders_locked_hud_narrow_window_and_diagnostic_drawer() {
         .expect("render studio diag drawer");
     assert_valid_png(&diag_png);
 
-    // 4. Polished Studio FONT asset viewer inside full 760×480 Studio chrome
-    let geist_path =
-        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../src/gallery/demos/assets/ui_geist.mirx");
-    let font_cfg = PreviewConfig::new(&geist_path)
-        .with_size(640, 380)
-        .with_theme(PreviewTheme::Dark);
-    let font_session = PreviewSession::open(font_cfg).expect("open geist font session");
-    let font_png = out_dir.join("04-studio-font-viewer-760x480.png");
-    mircc::preview::hud::render_studio_chrome_snapshot(font_session, 760, 480, 1, false, &font_png)
-        .expect("render studio font viewer");
-    assert_valid_png(&font_png);
+    // 4. Audio preset (`chimes.rs`) exercises MiruiAudio native bindings + mute toggle
+    let chimes_path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../docs/examples/mirvm-playground/src/presets/chimes.rs");
+    if chimes_path.exists() {
+        let mut audio_session =
+            PreviewSession::open(PreviewConfig::new(&chimes_path)).expect("open chimes.rs");
+        assert!(!audio_session.audio_muted());
+        assert!(audio_session.toggle_audio_muted());
+        assert!(audio_session.audio_muted());
+        assert!(!audio_session.toggle_audio_muted());
+        let chimes_png = out_dir.join("04-studio-chimes-700x400.png");
+        mircc::preview::hud::render_studio_chrome_snapshot(
+            audio_session,
+            700,
+            400,
+            2,
+            false,
+            &chimes_png,
+        )
+        .expect("render chimes studio chrome");
+        assert_valid_png(&chimes_png);
+    }
 
     let _ = std::fs::remove_dir_all(&temp);
 }
