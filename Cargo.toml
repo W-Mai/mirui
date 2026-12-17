@@ -282,3 +282,9 @@ panic = "abort"
 [profile.release-opt]
 inherits = "release"
 opt-level = 3
+
+# The profile that 'dist' will build with
+[profile.dist]
+inherits = "release"
+opt-level = 3
+lto = "thin"
