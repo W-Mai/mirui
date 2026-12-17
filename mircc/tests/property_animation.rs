@@ -56,7 +56,7 @@ fixture! {
                     translate: ${ if state.value() > 0 { (10, 3) } else { (0, 0) } },
                     scale: ${ if state.value() > 0 { 1.2 } else { 1.0 } },
                     rotate: ${ if state.value() > 0 { 15 } else { 0 } },
-                    origin: TransformOrigin::CENTRE,
+                    origin: TransformOrigin::CENTER,
                     animate: (translate = translation, rotate = SNAPPY)
                 )
                 Text ("{:04}", id: "readout", capacity: 8, smooth.get())

@@ -392,7 +392,7 @@ pub(crate) fn dashboard(p: model!(Pace)) -> Entity {
                         Icon (ICON_HEART, id: "heart", frame: 17, color: ColorToken::Error) [
                             Heart,
                             WidgetTransform(Transform::IDENTITY),
-                            TransformOrigin::CENTRE,
+                            TransformOrigin::CENTER,
                         ]
                         Text (
                             "{}",

@@ -189,7 +189,7 @@ pub fn panel(state: model!(Telemetry)) -> Entity {
 pub fn panel_view(state: model!(Telemetry), track: bool) -> Entity {
     ui! {
         Column (style: PANEL_CARD, width: Dimension::FULL, height: 224, container: true) [
-            TransformOrigin::CENTRE,
+            TransformOrigin::CENTER,
         ] {
             Row (
                 width: Dimension::FULL,

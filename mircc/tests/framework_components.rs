@@ -205,7 +205,7 @@ fn seed(world: &mut World) {
     );
     world.insert(c, OffscreenRender::default().with_opacity(200));
     let root = entity(world, "root");
-    world.insert(root, TransformOrigin::CENTRE);
+    world.insert(root, TransformOrigin::CENTER);
 }
 
 /// What the systems change, per entity.

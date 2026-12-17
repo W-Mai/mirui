@@ -149,7 +149,7 @@ pub fn panel(state: model!(GlassState)) -> Entity {
                         justify: JustifyContent::FlexStart
                     ) [
                         TiltCard,
-                        TransformOrigin::CENTRE,
+                        TransformOrigin::CENTER,
                         WidgetTransform3D(Transform3D::IDENTITY),
                     ] {
                         Text (

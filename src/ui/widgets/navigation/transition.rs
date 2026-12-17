@@ -203,7 +203,7 @@ pub(crate) fn begin(
         if let Some(custom) = motion.custom {
             for (page, pose) in [(from, custom.exit), (to, custom.enter)] {
                 if pose.has_transform() && world.is_alive(page) {
-                    world.insert(page, crate::ui::widgets::TransformOrigin::CENTRE);
+                    world.insert(page, crate::ui::widgets::TransformOrigin::CENTER);
                 }
             }
         }

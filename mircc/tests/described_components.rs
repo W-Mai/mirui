@@ -1426,7 +1426,7 @@ fn transform_value_types_build_like_native() {
         pub fn panel() -> Entity {
             ui! {
                 Column {
-                    View (width: 4, height: 4, rotate: 10, origin: TransformOrigin::CENTRE)
+                    View (width: 4, height: 4, rotate: 10, origin: TransformOrigin::CENTER)
                     View (width: 4, height: 4, rotate: 10, origin: TransformOrigin::new(1, 0))
                     View (width: 4, height: 4, rotate: 10, origin: TransformOrigin::TOP_LEFT)
                 }
@@ -1439,7 +1439,7 @@ fn transform_value_types_build_like_native() {
                 let t = Transform3D::scale(Fixed::from_int(2), Fixed::ONE)
                     .compose(&Transform3D::rotate_y_deg(Fixed::from_int(g.level)));
                 g.on = !t.is_identity() && Transform3D::IDENTITY.is_identity() && t.inverse().is_some();
-                g.rate = TransformOrigin::new(1, 0).x + TransformOrigin::CENTRE.y;
+                g.rate = TransformOrigin::new(1, 0).x + TransformOrigin::CENTER.y;
                 g.level = match FontSize::pixels(0) {
                     FontSize::Pixels(n) => n as i32,
                     _ => -1,
@@ -1473,7 +1473,7 @@ fn transform_value_types_build_like_native() {
             stack.extend(children.0.iter().rev());
         }
     }
-    // `CENTRE` is the default origin, which the property leaves absent.
+    // `CENTER` is the default origin, which the property leaves absent.
     assert_eq!(
         origins,
         [TransformOrigin::new(1, 0), TransformOrigin::TOP_LEFT]
@@ -1493,7 +1493,7 @@ fn transform_value_types_build_like_native() {
         .compose(&Transform3D::rotate_y_deg(Fixed::from_int(30)));
     let expected = Gauge {
         level: 1,
-        rate: TransformOrigin::new(1, 0).x + TransformOrigin::CENTRE.y,
+        rate: TransformOrigin::new(1, 0).x + TransformOrigin::CENTER.y,
         on: !t.is_identity() && t.inverse().is_some(),
     };
     assert!(expected.on);

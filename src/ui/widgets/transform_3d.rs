@@ -25,7 +25,7 @@ impl crate::ecs::Component for TransformOrigin {}
 
 #[mirui::native]
 impl TransformOrigin {
-    pub const CENTRE: Self = Self {
+    pub const CENTER: Self = Self {
         x: Fixed::HALF,
         y: Fixed::HALF,
     };
@@ -45,6 +45,6 @@ impl TransformOrigin {
 #[mirui::native]
 impl Default for TransformOrigin {
     fn default() -> Self {
-        Self::CENTRE
+        Self::CENTER
     }
 }

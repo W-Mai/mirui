@@ -51,7 +51,7 @@ pub(crate) fn run_control(p: model!(Pace), mini: bool) -> Entity {
                 gap: if mini { 0 } else { 6 },
                 border_radius: ${ if p.moving() { pause_radius } else { radius } },
                 bg_color: ${ if p.moving() { ColorToken::Error } else { ColorToken::Primary } },
-                origin: TransformOrigin::CENTRE,
+                origin: TransformOrigin::CENTER,
                 scale: ${ if held.get() { 0.88 } else { 1.0 } },
                 animate: (scale = SNAPPY, border_radius = SNAPPY, bg_color = INTERACTIVE)
             ) {

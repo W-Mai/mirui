@@ -160,7 +160,7 @@ pub fn panel() -> Entity {
                         bg_color: ColorToken::Primary
                     ) [
                         Beacon { elapsed: 1600, pulses: 0 },
-                        TransformOrigin::CENTRE,
+                        TransformOrigin::CENTER,
                         WidgetTransform3D(Transform3D::rotate_y_perspective(12.into(), 160.into())),
                         HitTarget,
                     ] on Tap(trigger_pulse::callback(1600))

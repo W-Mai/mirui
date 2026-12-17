@@ -91,7 +91,7 @@ transform_style_fields! {
     scale_x: Fixed => ScaleX = Fixed::ONE,
     scale_y: Fixed => ScaleY = Fixed::ONE,
     rotate_deg: Fixed => RotateDeg = Fixed::ZERO,
-    origin: TransformOrigin => Origin = TransformOrigin::CENTRE,
+    origin: TransformOrigin => Origin = TransformOrigin::CENTER,
     opacity: u8 => Opacity = u8::MAX,
 }
 
