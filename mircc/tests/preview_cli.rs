@@ -470,7 +470,7 @@ fn studio_chrome_renders_locked_hud_narrow_window_and_diagnostic_drawer() {
         480,
         2,
         false,
-        Some((672, 460)),
+        Some((648, 460)),
         &locked_png,
     )
     .expect("render locked studio chrome with hover");
@@ -491,12 +491,12 @@ fn studio_chrome_renders_locked_hud_narrow_window_and_diagnostic_drawer() {
     .expect("render snap hover studio chrome");
     assert_valid_png(&snap_hover_png);
 
-    // 2. Narrow 580×340 Studio window (matches min window width) to verify HUD capsule fit
+    // 2. Narrow 620×340 Studio window (matches min window width) to verify HUD capsule fit
     let session_narrow = PreviewSession::open(cfg.clone()).expect("open narrow session");
-    let narrow_png = out_dir.join("02-studio-narrow-580x340.png");
+    let narrow_png = out_dir.join("02-studio-narrow-620x340.png");
     mircc::preview::hud::render_studio_chrome_snapshot(
         session_narrow,
-        580,
+        620,
         340,
         1,
         false,
@@ -536,6 +536,56 @@ fn studio_chrome_renders_locked_hud_narrow_window_and_diagnostic_drawer() {
         .expect("render chimes studio chrome");
         assert_valid_png(&chimes_png);
     }
+
+    // 5. Studio Inspector Strip + Pixel Grid (4×) + Live Color Eyedropper + Hardware Presets + Rotate
+    std::fs::write(&src, SAMPLE_PREVIEW_RS).unwrap();
+    let mut insp_session =
+        PreviewSession::open(PreviewConfig::new(&src).with_format(PreviewColorFormat::Rgb565))
+            .expect("open inspector session");
+    let rgba_bytes =
+        usize::from(insp_session.logical_size().0) * usize::from(insp_session.logical_size().1) * 4;
+    assert_eq!(insp_session.framebuffer_bytes(), rgba_bytes / 2);
+    insp_session.set_locked_size(160, 80);
+    assert_eq!(insp_session.logical_size(), (160, 80));
+    insp_session.rotate_orientation();
+    assert_eq!(insp_session.logical_size(), (80, 160));
+    insp_session.rotate_orientation();
+    assert_eq!(insp_session.logical_size(), (160, 80));
+
+    let insp_png = out_dir.join("05-studio-inspector-grid-820x500.png");
+    mircc::preview::hud::render_studio_chrome_snapshot_with_options(
+        insp_session,
+        820,
+        500,
+        mircc::preview::hud::StudioSnapshotOptions {
+            scale: 4,
+            inspector_open: true,
+            pixel_grid: true,
+            eyedropper_guest_pos: Some((22, 46)),
+            ..Default::default()
+        },
+        &insp_png,
+    )
+    .expect("render studio inspector + pixel grid");
+    assert_valid_png(&insp_png);
+
+    // 6. Studio Shortcuts Cheatsheet + Inspector Strip
+    let help_session = PreviewSession::open(PreviewConfig::new(&src)).expect("open help session");
+    let help_png = out_dir.join("06-studio-shortcuts-820x540.png");
+    mircc::preview::hud::render_studio_chrome_snapshot_with_options(
+        help_session,
+        820,
+        540,
+        mircc::preview::hud::StudioSnapshotOptions {
+            scale: 2,
+            inspector_open: true,
+            help_open: true,
+            ..Default::default()
+        },
+        &help_png,
+    )
+    .expect("render studio shortcuts cheatsheet");
+    assert_valid_png(&help_png);
 
     let _ = std::fs::remove_dir_all(&temp);
 }

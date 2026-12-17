@@ -151,10 +151,12 @@ custom `-e ext.mrapi` extensions are auto-stubbed with deterministic zero values
 Desktop HUD shortcuts (all controls are also clickable in the Studio dock with
 hover hints): `[` / `]` switch `#[preview]` entries, `T` toggle light/dark
 theme, `M` mute/unmute native desktop audio, `Space` pause/resume clock, `.`
-single-step 16 ms, `L` toggle Lock ↔ Free viewport, `+` / `-` zoom scale, `F`
-toggle RGBA8888 ↔ RGB565 quantization, `Cmd/Ctrl+S` save PNG snapshot, `R`
-force reload, `F2` browse embedded assets inside composite `.mirx` bundles,
-`Tab` toggle HUD.
+single-step 16 ms, `L` toggle Lock ↔ Free viewport, `O` rotate portrait ↔
+landscape, `+` / `-` zoom scale, `G` pixel grid & eyedropper overlay, `F`
+toggle RGBA8888 ↔ RGB565 quantization, `I` toggle Inspector strip (live render
+time, framebuffer RAM, color eyedropper & hardware presets), `?` toggle
+shortcuts cheatsheet, `Cmd/Ctrl+S` save PNG snapshot, `R` force reload, `F2`
+browse embedded assets inside composite `.mirx` bundles, `Tab` toggle HUD.
 
 ## Inspecting a native extension
 

@@ -60,6 +60,10 @@ impl<B: Surface, F: RendererFactory<B>> Plugin<B, F> for PreviewHostPlugin {
                         PhysicalKey::Space => Some(HudAction::TogglePause),
                         PhysicalKey::Period => Some(HudAction::StepFrame),
                         PhysicalKey::KeyL => Some(HudAction::ToggleLock),
+                        PhysicalKey::KeyO => Some(HudAction::RotateOrientation),
+                        PhysicalKey::KeyG => Some(HudAction::TogglePixelGrid),
+                        PhysicalKey::KeyI => Some(HudAction::ToggleInspector),
+                        PhysicalKey::Slash => Some(HudAction::ToggleHelp),
                         PhysicalKey::Equal => Some(HudAction::ZoomIn),
                         PhysicalKey::Minus => Some(HudAction::ZoomOut),
                         PhysicalKey::KeyF => Some(HudAction::ToggleFormat),
@@ -94,14 +98,20 @@ impl<B: Surface, F: RendererFactory<B>> Plugin<B, F> for PreviewHostPlugin {
             }
             InputEvent::PointerMove { kind, id, x, y } => {
                 let captured = st.session.guest_wants_pointer();
-                if let Some((gx, gy)) = st.map_pointer_to_guest(*x, *y, captured)
-                    && st.session.send_input(InputEvent::PointerMove {
-                        kind: *kind,
-                        id: *id,
-                        x: gx,
-                        y: gy,
-                    })
-                {
+                let inside = st.map_pointer_to_guest(*x, *y, false);
+                st.update_eyedropper(inside);
+                if let Some((gx, gy)) = inside.or_else(|| {
+                    if captured {
+                        st.map_pointer_to_guest(*x, *y, true)
+                    } else {
+                        None
+                    }
+                }) && st.session.send_input(InputEvent::PointerMove {
+                    kind: *kind,
+                    id: *id,
+                    x: gx,
+                    y: gy,
+                }) {
                     st.sync_guest_pixels();
                 }
                 // Always return false on PointerMove so Host's PointerCursor stays
@@ -213,13 +223,18 @@ pub fn run_window(config: PreviewConfig) -> Result<(), String> {
         scale,
         hud_visible: config.hud,
         diag_expanded: false,
+        inspector_open: false,
+        help_open: false,
+        pixel_grid: false,
         watcher: None,
         flash_note: None,
         hovered_hint: None,
+        eyedropper: None,
         cursor_pointer: false,
         pending_actions: Vec::new(),
         hud_dirty: false,
         hover_dirty: false,
+        eyedropper_dirty: false,
         frame_dirty: false,
         title_dirty: false,
     }));
@@ -236,7 +251,7 @@ pub fn run_window(config: PreviewConfig) -> Result<(), String> {
         .with_config(
             SoftbufferConfig::default()
                 .with_resizable(true)
-                .with_min_size(600, 260)
+                .with_min_size(620, 260)
                 .with_target_fps(60),
         )
         .run_with_hooks(
@@ -354,6 +369,7 @@ pub fn run_window(config: PreviewConfig) -> Result<(), String> {
 
                 let hud_dirty = core::mem::take(&mut st.hud_dirty);
                 let hover_dirty = core::mem::take(&mut st.hover_dirty);
+                let eyedropper_dirty = core::mem::take(&mut st.eyedropper_dirty);
                 let frame_dirty = core::mem::take(&mut st.frame_dirty);
                 let paused = st.session.paused();
 
@@ -367,6 +383,9 @@ pub fn run_window(config: PreviewConfig) -> Result<(), String> {
                                 .map(|(l, k)| (l.to_string(), k.to_string()))
                                 .unwrap_or_default();
                             hud.set_hover_hint(label, key);
+                        }
+                        if eyedropper_dirty {
+                            st.push_eyedropper(hud);
                         }
                         if frame_dirty {
                             hud.bump_frame();

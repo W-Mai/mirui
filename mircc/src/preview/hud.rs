@@ -29,6 +29,8 @@ use super::session::{PreviewSession, ViewMode};
 use super::watcher::FileWatcher;
 
 pub const HUD_HEIGHT: i32 = 44;
+pub const INSPECTOR_HEIGHT: i32 = 34;
+pub const HELP_CARD_HEIGHT: i32 = 104;
 pub const DIAG_BAR_HEIGHT: i32 = 30;
 pub const DIAG_DRAWER_EXTRA: i32 = 88;
 const STAGE_PADDING: i32 = 24;
@@ -93,6 +95,22 @@ static ALERT_PATH: VectorPath = path!(
     M 11 9 L 13 9 L 13 14 L 11 14 Z
     M 11 16 L 13 16 L 13 18 L 11 18 Z
 );
+static SLIDERS_PATH: VectorPath = path!(
+    M 2 5 L 6 5 L 6 3 L 10 3 L 10 5 L 22 5 L 22 7 L 10 7 L 10 9 L 6 9 L 6 7 L 2 7 Z
+    M 2 11 L 14 11 L 14 9 L 18 9 L 18 11 L 22 11 L 22 13 L 18 13 L 18 15 L 14 15 L 14 13 L 2 13 Z
+    M 2 17 L 8 17 L 8 15 L 12 15 L 12 17 L 22 17 L 22 19 L 12 19 L 12 21 L 8 21 L 8 19 L 2 19 Z
+);
+static GRID_PATH: VectorPath = path!(
+    M 3 3 L 10 3 L 10 10 L 3 10 Z
+    M 14 3 L 21 3 L 21 10 L 14 10 Z
+    M 3 14 L 10 14 L 10 21 L 3 21 Z
+    M 14 14 L 21 14 L 21 21 L 14 21 Z
+);
+static ROTATE_PATH: VectorPath = path!(
+    M 4 9 L 15 9 L 15 20 L 4 20 Z
+    M 6 11 L 13 11 L 13 18 L 6 18 Z
+    M 11 4 L 18 4 L 18 1.5 L 22 5 L 18 8.5 L 18 6 L 11 6 Z
+);
 
 const ICON_LOCK: IconAsset = IconAsset::new(&LOCK_PATH);
 const ICON_UNLOCK: IconAsset = IconAsset::new(&UNLOCK_PATH);
@@ -105,6 +123,9 @@ const ICON_VOLUME_OFF: IconAsset = IconAsset::new(&VOLUME_OFF_PATH);
 const ICON_CAMERA: IconAsset = IconAsset::new(&CAMERA_PATH);
 const ICON_LAYERS: IconAsset = IconAsset::new(&LAYERS_PATH);
 const ICON_ALERT: IconAsset = IconAsset::new(&ALERT_PATH);
+const ICON_INSPECTOR: IconAsset = IconAsset::new(&SLIDERS_PATH);
+const ICON_GRID: IconAsset = IconAsset::new(&GRID_PATH);
+const ICON_ROTATE: IconAsset = IconAsset::new(&ROTATE_PATH);
 
 /// Studio dark theme aligned with the mirui Playground palette.
 pub fn studio_theme() -> Theme {
@@ -128,6 +149,11 @@ pub enum HudAction {
     PrevEntry,
     NextEntry,
     ToggleLock,
+    ApplyPreset(u16, u16),
+    RotateOrientation,
+    TogglePixelGrid,
+    ToggleInspector,
+    ToggleHelp,
     ZoomIn,
     ZoomOut,
     ToggleFormat,
@@ -394,6 +420,26 @@ pub struct PreviewHud {
     #[observe]
     pub viewing_assets: bool,
     #[observe]
+    pub inspector_open: bool,
+    #[observe]
+    pub help_open: bool,
+    #[observe]
+    pub pixel_grid: bool,
+    #[observe]
+    pub render_time_label: String,
+    #[observe]
+    pub fb_ram_label: String,
+    #[observe]
+    pub eyedropper_label: String,
+    #[observe]
+    pub eyedropper_r: u8,
+    #[observe]
+    pub eyedropper_g: u8,
+    #[observe]
+    pub eyedropper_b: u8,
+    #[observe]
+    pub eyedropper_active: bool,
+    #[observe]
     pub frame_rev: u64,
 }
 
@@ -422,6 +468,16 @@ impl PreviewHud {
         hud_visible: bool,
         has_assets: bool,
         viewing_assets: bool,
+        inspector_open: bool,
+        help_open: bool,
+        pixel_grid: bool,
+        render_time_label: String,
+        fb_ram_label: String,
+        eyedropper_label: String,
+        eyedropper_r: u8,
+        eyedropper_g: u8,
+        eyedropper_b: u8,
+        eyedropper_active: bool,
     ) {
         if self.entry_label != entry_label {
             self.entry_label = entry_label;
@@ -483,7 +539,55 @@ impl PreviewHud {
         if self.viewing_assets != viewing_assets {
             self.viewing_assets = viewing_assets;
         }
+        if self.inspector_open != inspector_open {
+            self.inspector_open = inspector_open;
+        }
+        if self.help_open != help_open {
+            self.help_open = help_open;
+        }
+        if self.pixel_grid != pixel_grid {
+            self.pixel_grid = pixel_grid;
+        }
+        if self.render_time_label != render_time_label {
+            self.render_time_label = render_time_label;
+        }
+        if self.fb_ram_label != fb_ram_label {
+            self.fb_ram_label = fb_ram_label;
+        }
+        if self.eyedropper_label != eyedropper_label {
+            self.eyedropper_label = eyedropper_label;
+        }
+        if self.eyedropper_r != eyedropper_r {
+            self.eyedropper_r = eyedropper_r;
+        }
+        if self.eyedropper_g != eyedropper_g {
+            self.eyedropper_g = eyedropper_g;
+        }
+        if self.eyedropper_b != eyedropper_b {
+            self.eyedropper_b = eyedropper_b;
+        }
+        if self.eyedropper_active != eyedropper_active {
+            self.eyedropper_active = eyedropper_active;
+        }
         self.frame_rev = self.frame_rev.wrapping_add(1);
+    }
+
+    pub fn set_eyedropper(&mut self, label: String, r: u8, g: u8, b: u8, active: bool) {
+        if self.eyedropper_label != label {
+            self.eyedropper_label = label;
+        }
+        if self.eyedropper_r != r {
+            self.eyedropper_r = r;
+        }
+        if self.eyedropper_g != g {
+            self.eyedropper_g = g;
+        }
+        if self.eyedropper_b != b {
+            self.eyedropper_b = b;
+        }
+        if self.eyedropper_active != active {
+            self.eyedropper_active = active;
+        }
     }
 
     pub fn set_hover_hint(&mut self, label: String, key: String) {
@@ -545,13 +649,18 @@ pub(crate) struct SharedHostState {
     pub(crate) scale: u8,
     pub(crate) hud_visible: bool,
     pub(crate) diag_expanded: bool,
+    pub(crate) inspector_open: bool,
+    pub(crate) help_open: bool,
+    pub(crate) pixel_grid: bool,
     pub(crate) watcher: Option<FileWatcher>,
     pub(crate) flash_note: Option<(String, u32)>,
     pub(crate) hovered_hint: Option<(&'static str, &'static str)>,
+    pub(crate) eyedropper: Option<(u16, u16, u8, u8, u8)>,
     pub(crate) cursor_pointer: bool,
     pub(crate) pending_actions: Vec<HudAction>,
     pub(crate) hud_dirty: bool,
     pub(crate) hover_dirty: bool,
+    pub(crate) eyedropper_dirty: bool,
     pub(crate) frame_dirty: bool,
     pub(crate) title_dirty: bool,
 }
@@ -635,6 +744,52 @@ impl SharedHostState {
         }
     }
 
+    fn telemetry_labels(&self) -> (String, String, String, u8, u8, u8, bool) {
+        let us = self.session.last_render_us();
+        let render_time = if us >= 1000 {
+            format!("{:.2} ms", f64::from(us) / 1000.0)
+        } else {
+            format!("{us} us")
+        };
+        let bytes = self.session.framebuffer_bytes();
+        let fb_ram = if bytes >= 1024 * 1024 {
+            format!("{:.2} MB", bytes as f64 / (1024.0 * 1024.0))
+        } else if bytes >= 1024 {
+            format!("{:.1} KB", bytes as f64 / 1024.0)
+        } else {
+            format!("{bytes} B")
+        };
+        let (eye_label, er, eg, eb, eye_active) = match self.eyedropper {
+            Some((x, y, r, g, b)) => (format!("#{r:02X}{g:02X}{b:02X} ({x},{y})"), r, g, b, true),
+            None => ("Hover canvas".to_string(), 0, 0, 0, false),
+        };
+        (render_time, fb_ram, eye_label, er, eg, eb, eye_active)
+    }
+
+    pub(crate) fn update_eyedropper(&mut self, guest_pos: Option<(Fixed, Fixed)>) {
+        if !self.inspector_open && !self.pixel_grid {
+            if self.eyedropper.is_some() {
+                self.eyedropper = None;
+                self.eyedropper_dirty = true;
+            }
+            return;
+        }
+        let next = guest_pos.and_then(|(gx, gy)| {
+            let x = gx.to_int().max(0) as u16;
+            let y = gy.to_int().max(0) as u16;
+            self.session
+                .sample_guest_pixel(x, y)
+                .map(|(r, g, b)| (x, y, r, g, b))
+        });
+        if self.eyedropper != next {
+            self.eyedropper = next;
+            self.eyedropper_dirty = true;
+            if self.pixel_grid {
+                self.frame_dirty = true;
+            }
+        }
+    }
+
     pub(crate) fn build_hud_model(&self) -> PreviewHud {
         let (w, h) = self.session.logical_size();
         let (entry_label, entry_index_badge, has_multiple_entries) = self.entry_display();
@@ -643,6 +798,8 @@ impl SharedHostState {
             .hovered_hint
             .map(|(l, k)| (l.to_string(), k.to_string()))
             .unwrap_or_default();
+        let (render_time_label, fb_ram_label, eyedropper_label, er, eg, eb, eye_active) =
+            self.telemetry_labels();
         PreviewHud {
             entry_label,
             entry_index_badge,
@@ -672,6 +829,16 @@ impl SharedHostState {
             hud_visible: self.hud_visible,
             has_assets: self.session.can_toggle_assets(),
             viewing_assets: matches!(self.session.view_mode(), ViewMode::Asset(_)),
+            inspector_open: self.inspector_open,
+            help_open: self.help_open,
+            pixel_grid: self.pixel_grid,
+            render_time_label,
+            fb_ram_label,
+            eyedropper_label,
+            eyedropper_r: er,
+            eyedropper_g: eg,
+            eyedropper_b: eb,
+            eyedropper_active: eye_active,
             frame_rev: 0,
         }
     }
@@ -684,6 +851,8 @@ impl SharedHostState {
             .hovered_hint
             .map(|(l, k)| (l.to_string(), k.to_string()))
             .unwrap_or_default();
+        let (render_time_label, fb_ram_label, eyedropper_label, er, eg, eb, eye_active) =
+            self.telemetry_labels();
         hud.apply_snapshot(
             entry_label,
             entry_index_badge,
@@ -712,12 +881,37 @@ impl SharedHostState {
             self.hud_visible,
             self.session.can_toggle_assets(),
             matches!(self.session.view_mode(), ViewMode::Asset(_)),
+            self.inspector_open,
+            self.help_open,
+            self.pixel_grid,
+            render_time_label,
+            fb_ram_label,
+            eyedropper_label,
+            er,
+            eg,
+            eb,
+            eye_active,
         );
+    }
+
+    pub(crate) fn push_eyedropper(&self, hud: &mut PreviewHudHandle) {
+        let (_, _, eye_label, er, eg, eb, eye_active) = self.telemetry_labels();
+        hud.set_eyedropper(eye_label, er, eg, eb, eye_active);
     }
 
     pub(crate) fn chrome_height(&self) -> u16 {
         let hud_h = if self.hud_visible {
             HUD_HEIGHT as u16
+        } else {
+            0
+        };
+        let insp_h = if self.hud_visible && self.inspector_open {
+            INSPECTOR_HEIGHT as u16
+        } else {
+            0
+        };
+        let help_h = if self.hud_visible && self.help_open {
+            HELP_CARD_HEIGHT as u16
         } else {
             0
         };
@@ -730,7 +924,7 @@ impl SharedHostState {
         } else {
             0
         };
-        hud_h + diag_h
+        hud_h + insp_h + help_h + diag_h
     }
 
     pub(crate) fn save_quick_snapshot(&mut self) {
@@ -775,6 +969,37 @@ impl SharedHostState {
                 self.session.toggle_size_lock();
                 self.hud_dirty = true;
                 self.title_dirty = true;
+            }
+            HudAction::ApplyPreset(w, h) => {
+                self.session.set_locked_size(w, h);
+                self.sync_guest_pixels();
+                self.hud_dirty = true;
+                self.title_dirty = true;
+            }
+            HudAction::RotateOrientation => {
+                self.session.rotate_orientation();
+                self.sync_guest_pixels();
+                self.hud_dirty = true;
+                self.title_dirty = true;
+            }
+            HudAction::TogglePixelGrid => {
+                self.pixel_grid = !self.pixel_grid;
+                if self.pixel_grid && self.scale < 3 && self.session.is_size_locked() {
+                    self.scale = 3;
+                }
+                self.frame_dirty = true;
+                self.hud_dirty = true;
+            }
+            HudAction::ToggleInspector => {
+                self.inspector_open = !self.inspector_open;
+                if !self.inspector_open {
+                    self.help_open = false;
+                }
+                self.hud_dirty = true;
+            }
+            HudAction::ToggleHelp => {
+                self.help_open = !self.help_open;
+                self.hud_dirty = true;
             }
             HudAction::ZoomIn => {
                 self.scale = (self.scale + 1).min(6);
@@ -1036,6 +1261,39 @@ pub(crate) fn guest_stage_view(comp: component!(), paint: paint!()) {
             radius: Fixed::ZERO,
             opa: 180,
         });
+
+        // Subtle CAD/Figma-style corner registration ticks outside the 4 bezel corners.
+        let tick_color = Color::rgb(82, 90, 114);
+        let tick_len = Fixed::from_int(7);
+        let gap = Fixed::from_int(6);
+        let x_l = dst.x;
+        let x_r = dst.x + dst.w;
+        let y_t = dst.y;
+        let y_b = dst.y + dst.h;
+        let ticks = [
+            // Top-left
+            Rect::new(x_l - gap - tick_len, y_t - Fixed::ONE, tick_len, Fixed::ONE),
+            Rect::new(x_l - Fixed::ONE, y_t - gap - tick_len, Fixed::ONE, tick_len),
+            // Top-right
+            Rect::new(x_r + gap, y_t - Fixed::ONE, tick_len, Fixed::ONE),
+            Rect::new(x_r, y_t - gap - tick_len, Fixed::ONE, tick_len),
+            // Bottom-left
+            Rect::new(x_l - gap - tick_len, y_b, tick_len, Fixed::ONE),
+            Rect::new(x_l - Fixed::ONE, y_b + gap, Fixed::ONE, tick_len),
+            // Bottom-right
+            Rect::new(x_r + gap, y_b, tick_len, Fixed::ONE),
+            Rect::new(x_r, y_b + gap, Fixed::ONE, tick_len),
+        ];
+        for area in ticks {
+            paint.draw(&DrawCommand::Fill {
+                area,
+                transform: paint.transform(),
+                quad: paint.quad(),
+                color: tick_color,
+                radius: Fixed::ZERO,
+                opa: 92,
+            });
+        }
     }
 
     if let Some(frame) = state.frame.as_ref() {
@@ -1050,6 +1308,62 @@ pub(crate) fn guest_stage_view(comp: component!(), paint: paint!()) {
             composite: CompositeMode::SourceOver,
         };
         paint.draw(&cmd);
+    }
+
+    // Crisp 1px pixel-boundary grid overlay when magnified >= 3× and Pixel Grid is active.
+    if state.pixel_grid {
+        let (gw, gh) = state.session.logical_size();
+        let px_w = dst.w.to_f32() / f32::from(gw.max(1));
+        let px_h = dst.h.to_f32() / f32::from(gh.max(1));
+        if px_w >= 3.0 && px_h >= 3.0 {
+            let grid_color = Color::rgb(210, 224, 255);
+            for gx in 1..gw {
+                let x = dst.x.to_f32() + (f32::from(gx) * px_w).round();
+                paint.draw(&DrawCommand::Fill {
+                    area: Rect::new(Fixed::from_f32(x), dst.y, Fixed::ONE, dst.h),
+                    transform: paint.transform(),
+                    quad: paint.quad(),
+                    color: grid_color,
+                    radius: Fixed::ZERO,
+                    opa: 26,
+                });
+            }
+            for gy in 1..gh {
+                let y = dst.y.to_f32() + (f32::from(gy) * px_h).round();
+                paint.draw(&DrawCommand::Fill {
+                    area: Rect::new(dst.x, Fixed::from_f32(y), dst.w, Fixed::ONE),
+                    transform: paint.transform(),
+                    quad: paint.quad(),
+                    color: grid_color,
+                    radius: Fixed::ZERO,
+                    opa: 26,
+                });
+            }
+        }
+        // Highlight the exact inspected pixel cell under the mouse cursor.
+        if let Some((gx, gy, _, _, _)) = state.eyedropper
+            && px_w >= 2.0
+            && px_h >= 2.0
+        {
+            let cx = dst.x.to_f32() + (f32::from(gx) * px_w).floor();
+            let cy = dst.y.to_f32() + (f32::from(gy) * px_h).floor();
+            let cw = px_w.ceil().max(2.0);
+            let ch = px_h.ceil().max(2.0);
+            paint.draw(&DrawCommand::Border {
+                area: Rect::new(
+                    Fixed::from_f32(cx),
+                    Fixed::from_f32(cy),
+                    Fixed::from_f32(cw),
+                    Fixed::from_f32(ch),
+                ),
+                transform: paint.transform(),
+                quad: paint.quad(),
+                color: Color::rgb(132, 212, 255),
+                width: Fixed::ONE,
+                radius: Fixed::ZERO,
+                opa: 220,
+            });
+        }
     }
 }
 
@@ -1075,6 +1389,14 @@ pub(crate) fn preview_host_ui(
     let act_assets = Rc::clone(&state);
     let act_snap = Rc::clone(&state);
     let act_diag = Rc::clone(&state);
+    let act_insp = Rc::clone(&state);
+    let act_help = Rc::clone(&state);
+    let act_grid = Rc::clone(&state);
+    let act_rot = Rc::clone(&state);
+    let act_p1 = Rc::clone(&state);
+    let act_p2 = Rc::clone(&state);
+    let act_p3 = Rc::clone(&state);
+    let act_p4 = Rc::clone(&state);
 
     ui! {
         Column (
@@ -1160,6 +1482,370 @@ pub(crate) fn preview_host_ui(
                     width: Dimension::FULL,
                     align: AlignItems::Stretch
                 ) {
+                    if ${ hud.help_open() } {
+                        Column (
+                            width: Dimension::FULL,
+                            align: AlignItems::Stretch
+                        ) {
+                            Row (
+                                width: Dimension::FULL,
+                                height: 1,
+                                bg_color: Color::rgb(46, 52, 68)
+                            )
+                            Row (
+                                width: Dimension::FULL,
+                                height: HELP_CARD_HEIGHT - 1,
+                                padding: Padding::hv_px(14, 10),
+                                gap: 20,
+                                bg_color: Color::rgb(17, 19, 25),
+                                align: AlignItems::FlexStart,
+                                justify: JustifyContent::SpaceBetween
+                            ) {
+                                Column (gap: 5, align: AlignItems::FlexStart) {
+                                    Text (
+                                        "VIEWPORT & SCALE",
+                                        text_color: Color::rgb(122, 134, 166),
+                                        font_size: 9
+                                    )
+                                    Text (
+                                        "L  Lock / Free   ·   O  Rotate W↔H",
+                                        text_color: Color::rgb(202, 208, 224),
+                                        font_size: 10
+                                    )
+                                    Text (
+                                        "+ / -  Zoom 1×–6×   ·   G  Pixel Grid",
+                                        text_color: Color::rgb(202, 208, 224),
+                                        font_size: 10
+                                    )
+                                    Text (
+                                        "F  RGBA8888 ↔ RGB565 Quantize",
+                                        text_color: Color::rgb(202, 208, 224),
+                                        font_size: 10
+                                    )
+                                }
+                                Column (gap: 5, align: AlignItems::FlexStart) {
+                                    Text (
+                                        "PLAYBACK & LIVE",
+                                        text_color: Color::rgb(122, 134, 166),
+                                        font_size: 9
+                                    )
+                                    Text (
+                                        "Space  Play / Pause   ·   .  Step +16ms",
+                                        text_color: Color::rgb(202, 208, 224),
+                                        font_size: 10
+                                    )
+                                    Text (
+                                        "R  Force Reload   ·   [ / ]  Variants",
+                                        text_color: Color::rgb(202, 208, 224),
+                                        font_size: 10
+                                    )
+                                    Text (
+                                        "T  Dark / Light   ·   M  Audio Mute",
+                                        text_color: Color::rgb(202, 208, 224),
+                                        font_size: 10
+                                    )
+                                }
+                                Column (gap: 5, align: AlignItems::FlexStart) {
+                                    Text (
+                                        "STUDIO TOOLS",
+                                        text_color: Color::rgb(122, 134, 166),
+                                        font_size: 9
+                                    )
+                                    Text (
+                                        "I  Inspector & Presets   ·   ?  Keys",
+                                        text_color: Color::rgb(202, 208, 224),
+                                        font_size: 10
+                                    )
+                                    Text (
+                                        "F2  Bundle Assets   ·   Tab  Toggle HUD",
+                                        text_color: Color::rgb(202, 208, 224),
+                                        font_size: 10
+                                    )
+                                    Text (
+                                        "Cmd/Ctrl+S  Save PNG Snapshot",
+                                        text_color: Color::rgb(202, 208, 224),
+                                        font_size: 10
+                                    )
+                                }
+                            }
+                        }
+                    }
+                    if ${ hud.inspector_open() } {
+                        Column (
+                            width: Dimension::FULL,
+                            align: AlignItems::Stretch
+                        ) {
+                            Row (
+                                width: Dimension::FULL,
+                                height: 1,
+                                bg_color: Color::rgb(38, 42, 54)
+                            )
+                            Row (
+                                width: Dimension::FULL,
+                                height: INSPECTOR_HEIGHT - 1,
+                                padding: Padding::hv_px(10, 0),
+                                gap: 8,
+                                bg_color: Color::rgb(15, 17, 22),
+                                align: AlignItems::Center,
+                                justify: JustifyContent::SpaceBetween
+                            ) {
+                                // Left: live render telemetry + framebuffer RAM + pixel eyedropper
+                                Row (gap: 6, align: AlignItems::Center, shrink: Fixed::ZERO) {
+                                    Row (
+                                        padding: Padding::hv_px(6, 3),
+                                        gap: 4,
+                                        border_radius: 5,
+                                        border_width: 1,
+                                        border_color: Color::rgb(36, 40, 52),
+                                        bg_color: Color::rgb(21, 24, 31),
+                                        align: AlignItems::Center,
+                                        shrink: Fixed::ZERO
+                                    ) {
+                                        Text (
+                                            "FRAME",
+                                            text_color: Color::rgb(112, 120, 142),
+                                            font_size: 9,
+                                            shrink: Fixed::ZERO
+                                        )
+                                        Text (
+                                            ${ hud.render_time_label().clone() },
+                                            text_color: Color::rgb(122, 222, 162),
+                                            font_size: 10,
+                                            shrink: Fixed::ZERO
+                                        )
+                                    }
+                                    Row (
+                                        padding: Padding::hv_px(6, 3),
+                                        gap: 4,
+                                        border_radius: 5,
+                                        border_width: 1,
+                                        border_color: Color::rgb(36, 40, 52),
+                                        bg_color: Color::rgb(21, 24, 31),
+                                        align: AlignItems::Center,
+                                        shrink: Fixed::ZERO
+                                    ) {
+                                        Text (
+                                            "RAM",
+                                            text_color: Color::rgb(112, 120, 142),
+                                            font_size: 9,
+                                            shrink: Fixed::ZERO
+                                        )
+                                        Text (
+                                            ${ hud.fb_ram_label().clone() },
+                                            text_color: Color::rgb(158, 198, 255),
+                                            font_size: 10,
+                                            shrink: Fixed::ZERO
+                                        )
+                                    }
+                                    Row (
+                                        padding: Padding::hv_px(6, 3),
+                                        gap: 5,
+                                        border_radius: 5,
+                                        border_width: 1,
+                                        border_color: Color::rgb(36, 40, 52),
+                                        bg_color: Color::rgb(21, 24, 31),
+                                        align: AlignItems::Center,
+                                        shrink: Fixed::ZERO
+                                    ) {
+                                        View (
+                                            width: 10,
+                                            height: 10,
+                                            border_radius: 2,
+                                            border_width: 1,
+                                            border_color: Color::rgb(64, 70, 88),
+                                            shrink: Fixed::ZERO,
+                                            bg_color: ${
+                                                if hud.eyedropper_active() {
+                                                    Color::rgb(hud.eyedropper_r(), hud.eyedropper_g(), hud.eyedropper_b())
+                                                } else {
+                                                    Color::rgb(28, 31, 40)
+                                                }
+                                            }
+                                        )
+                                        Text (
+                                            ${ hud.eyedropper_label().clone() },
+                                            text_color: ${
+                                                if hud.eyedropper_active() {
+                                                    Color::rgb(218, 224, 240)
+                                                } else {
+                                                    Color::rgb(112, 120, 140)
+                                                }
+                                            },
+                                            font_size: 10,
+                                            shrink: Fixed::ZERO
+                                        )
+                                    }
+                                }
+
+                                // Right: hardware size presets + Rotate + Pixel Grid + Shortcuts
+                                Row (gap: 5, align: AlignItems::Center, shrink: Fixed::ZERO) {
+                                    Row (
+                                        padding: Padding::all(2),
+                                        gap: 1,
+                                        border_radius: 6,
+                                        border_width: 1,
+                                        border_color: Color::rgb(36, 40, 52),
+                                        bg_color: Color::rgb(12, 13, 17),
+                                        align: AlignItems::Center,
+                                        shrink: Fixed::ZERO
+                                    ) {
+                                        StudioBtn (
+                                            tone: ${
+                                                if hud.size_label() == "160×80" {
+                                                    StudioBtnTone::IndigoActive
+                                                } else {
+                                                    StudioBtnTone::Ghost
+                                                }
+                                            },
+                                            hint_label: "ESP32-C3 Mini",
+                                            hint_key: "160×80",
+                                            padding: Padding::hv_px(5, 2),
+                                            border_radius: 4,
+                                            direction: FlexDirection::Row,
+                                            align: AlignItems::Center,
+                                            shrink: Fixed::ZERO
+                                        ) {
+                                            Text (
+                                                "160×80",
+                                                text_color: Color::rgb(184, 192, 212),
+                                                font_size: 9,
+                                                shrink: Fixed::ZERO
+                                            )
+                                        } on Tap { act_p1.borrow_mut().pending_actions.push(HudAction::ApplyPreset(160, 80)); }
+                                        StudioBtn (
+                                            tone: ${
+                                                if hud.size_label() == "240×240" {
+                                                    StudioBtnTone::IndigoActive
+                                                } else {
+                                                    StudioBtnTone::Ghost
+                                                }
+                                            },
+                                            hint_label: "Watch / Square",
+                                            hint_key: "240×240",
+                                            padding: Padding::hv_px(5, 2),
+                                            border_radius: 4,
+                                            direction: FlexDirection::Row,
+                                            align: AlignItems::Center,
+                                            shrink: Fixed::ZERO
+                                        ) {
+                                            Text (
+                                                "240×240",
+                                                text_color: Color::rgb(184, 192, 212),
+                                                font_size: 9,
+                                                shrink: Fixed::ZERO
+                                            )
+                                        } on Tap { act_p2.borrow_mut().pending_actions.push(HudAction::ApplyPreset(240, 240)); }
+                                        StudioBtn (
+                                            tone: ${
+                                                if hud.size_label() == "320×240" {
+                                                    StudioBtnTone::IndigoActive
+                                                } else {
+                                                    StudioBtnTone::Ghost
+                                                }
+                                            },
+                                            hint_label: "QVGA Panel",
+                                            hint_key: "320×240",
+                                            padding: Padding::hv_px(5, 2),
+                                            border_radius: 4,
+                                            direction: FlexDirection::Row,
+                                            align: AlignItems::Center,
+                                            shrink: Fixed::ZERO
+                                        ) {
+                                            Text (
+                                                "320×240",
+                                                text_color: Color::rgb(184, 192, 212),
+                                                font_size: 9,
+                                                shrink: Fixed::ZERO
+                                            )
+                                        } on Tap { act_p3.borrow_mut().pending_actions.push(HudAction::ApplyPreset(320, 240)); }
+                                        StudioBtn (
+                                            tone: ${
+                                                if hud.size_label() == "480×320" {
+                                                    StudioBtnTone::IndigoActive
+                                                } else {
+                                                    StudioBtnTone::Ghost
+                                                }
+                                            },
+                                            hint_label: "HVGA Panel",
+                                            hint_key: "480×320",
+                                            padding: Padding::hv_px(5, 2),
+                                            border_radius: 4,
+                                            direction: FlexDirection::Row,
+                                            align: AlignItems::Center,
+                                            shrink: Fixed::ZERO
+                                        ) {
+                                            Text (
+                                                "480×320",
+                                                text_color: Color::rgb(184, 192, 212),
+                                                font_size: 9,
+                                                shrink: Fixed::ZERO
+                                            )
+                                        } on Tap { act_p4.borrow_mut().pending_actions.push(HudAction::ApplyPreset(480, 320)); }
+                                    }
+                                    Row (
+                                        padding: Padding::all(2),
+                                        gap: 2,
+                                        border_radius: 6,
+                                        border_width: 1,
+                                        border_color: Color::rgb(36, 40, 52),
+                                        bg_color: Color::rgb(12, 13, 17),
+                                        align: AlignItems::Center,
+                                        shrink: Fixed::ZERO
+                                    ) {
+                                        StudioBtn (
+                                            tone: StudioBtnTone::Ghost,
+                                            hint_label: "Rotate W↔H",
+                                            hint_key: "O",
+                                            padding: Padding::hv_px(5, 3),
+                                            border_radius: 4,
+                                            direction: FlexDirection::Row,
+                                            align: AlignItems::Center,
+                                            shrink: Fixed::ZERO
+                                        ) {
+                                            Icon (
+                                                path: ICON_ROTATE,
+                                                color: Color::rgb(180, 188, 208),
+                                                size: Dimension::px(11)
+                                            )
+                                        } on Tap { act_rot.borrow_mut().pending_actions.push(HudAction::RotateOrientation); }
+                                        StudioBtn (
+                                            tone: ${ if hud.pixel_grid() { StudioBtnTone::CyanActive } else { StudioBtnTone::Ghost } },
+                                            hint_label: "Pixel Grid",
+                                            hint_key: "G",
+                                            padding: Padding::hv_px(5, 3),
+                                            border_radius: 4,
+                                            direction: FlexDirection::Row,
+                                            align: AlignItems::Center,
+                                            shrink: Fixed::ZERO
+                                        ) {
+                                            Icon (
+                                                path: ICON_GRID,
+                                                color: ${ if hud.pixel_grid() { Color::rgb(132, 212, 255) } else { Color::rgb(180, 188, 208) } },
+                                                size: Dimension::px(11)
+                                            )
+                                        } on Tap { act_grid.borrow_mut().pending_actions.push(HudAction::TogglePixelGrid); }
+                                        StudioBtn (
+                                            tone: ${ if hud.help_open() { StudioBtnTone::IndigoActive } else { StudioBtnTone::Ghost } },
+                                            hint_label: "Shortcuts",
+                                            hint_key: "?",
+                                            padding: Padding::hv_px(6, 2),
+                                            border_radius: 4,
+                                            direction: FlexDirection::Row,
+                                            align: AlignItems::Center,
+                                            shrink: Fixed::ZERO
+                                        ) {
+                                            Text (
+                                                "?",
+                                                text_color: ${ if hud.help_open() { Color::rgb(198, 208, 255) } else { Color::rgb(180, 188, 208) } },
+                                                font_size: 10,
+                                                shrink: Fixed::ZERO
+                                            )
+                                        } on Tap { act_help.borrow_mut().pending_actions.push(HudAction::ToggleHelp); }
+                                    }
+                                }
+                            }
+                        }
+                    }
                     // Crisp 2-tone Studio dock top bevel (shadow line + specular rim)
                     Row (
                         width: Dimension::FULL,
@@ -1683,6 +2369,42 @@ pub(crate) fn preview_host_ui(
                                     size: Dimension::px(11)
                                 )
                             }
+                            View (
+                                width: 1,
+                                height: 13,
+                                bg_color: Color::rgb(38, 42, 54),
+                                shrink: Fixed::ZERO
+                            )
+                            StudioBtn (
+                                tone: ${
+                                    if hud.inspector_open() {
+                                        StudioBtnTone::IndigoActive
+                                    } else {
+                                        StudioBtnTone::Ghost
+                                    }
+                                },
+                                hint_label: "Inspector",
+                                hint_key: "I",
+                                padding: Padding::hv_px(5, 4),
+                                border_radius: 5,
+                                direction: FlexDirection::Row,
+                                align: AlignItems::Center,
+                                shrink: Fixed::ZERO
+                            ) on Tap {
+                                act_insp.borrow_mut().pending_actions.push(HudAction::ToggleInspector);
+                            } {
+                                Icon (
+                                    path: ICON_INSPECTOR,
+                                    color: ${
+                                        if hud.inspector_open() {
+                                            Color::rgb(176, 190, 255)
+                                        } else {
+                                            Color::rgb(180, 186, 204)
+                                        }
+                                    },
+                                    size: Dimension::px(11)
+                                )
+                            }
                         }
 
                         // Composite .mirx embedded asset switcher pill
@@ -1762,36 +2484,24 @@ pub(crate) fn preview_host_ui(
     }
 }
 
-/// Render a headless PNG of the complete Studio Host UI (stage + bezel + dot grid +
-/// Studio control dock + optional hover state + optional diagnostic drawer).
-pub fn render_studio_chrome_snapshot(
-    session: PreviewSession,
-    win_w: u16,
-    win_h: u16,
-    scale: u8,
-    diag_expanded: bool,
-    out_png: &std::path::Path,
-) -> Result<(), String> {
-    render_studio_chrome_snapshot_with_hover(
-        session,
-        win_w,
-        win_h,
-        scale,
-        diag_expanded,
-        None,
-        out_png,
-    )
+/// Snapshot options for headless Studio chrome visual verification.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct StudioSnapshotOptions {
+    pub scale: u8,
+    pub diag_expanded: bool,
+    pub inspector_open: bool,
+    pub help_open: bool,
+    pub pixel_grid: bool,
+    pub hover_pos: Option<(i32, i32)>,
+    pub eyedropper_guest_pos: Option<(u16, u16)>,
 }
 
-/// Same as [`render_studio_chrome_snapshot`], optionally simulating a mouse hover
-/// at logical `(x, y)` so hover feedback & keycap shortcut hints are verified in pixels.
-pub fn render_studio_chrome_snapshot_with_hover(
+/// Render a headless PNG of the complete Studio Host UI with full options.
+pub fn render_studio_chrome_snapshot_with_options(
     mut session: PreviewSession,
     win_w: u16,
     win_h: u16,
-    scale: u8,
-    diag_expanded: bool,
-    hover_pos: Option<(i32, i32)>,
+    opts: StudioSnapshotOptions,
     out_png: &std::path::Path,
 ) -> Result<(), String> {
     use mirui::app::{App, AppConfig};
@@ -1800,21 +2510,31 @@ pub fn render_studio_chrome_snapshot_with_hover(
 
     let (gw, gh, rgba) = session.guest_rgba_pixels();
     let initial_frame = GuestFrameBuffer::from_rgba(gw, gh, rgba);
+    let initial_eye = opts.eyedropper_guest_pos.and_then(|(x, y)| {
+        session
+            .sample_guest_pixel(x, y)
+            .map(|(r, g, b)| (x, y, r, g, b))
+    });
 
     let shared = Rc::new(RefCell::new(SharedHostState {
         session,
         frame: initial_frame,
         guest_rect: Rect::new(0, 0, gw, gh),
-        scale: scale.clamp(1, 6),
+        scale: opts.scale.clamp(1, 6),
         hud_visible: true,
-        diag_expanded,
+        diag_expanded: opts.diag_expanded,
+        inspector_open: opts.inspector_open,
+        help_open: opts.help_open,
+        pixel_grid: opts.pixel_grid,
         watcher: None,
         flash_note: None,
         hovered_hint: None,
+        eyedropper: initial_eye,
         cursor_pointer: false,
         pending_actions: Vec::new(),
         hud_dirty: false,
         hover_dirty: false,
+        eyedropper_dirty: false,
         frame_dirty: false,
         title_dirty: false,
     }));
@@ -1837,7 +2557,7 @@ pub fn render_studio_chrome_snapshot_with_hover(
     app.compose(root, preview_host_ui(hud.clone(), Rc::clone(&shared)));
     app.step();
 
-    if let Some((hx, hy)) = hover_pos {
+    if let Some((hx, hy)) = opts.hover_pos {
         app.send_input(InputEvent::PointerMove {
             kind: PointerKind::Mouse,
             id: 0,
@@ -1871,4 +2591,52 @@ pub fn render_studio_chrome_snapshot_with_hover(
         .ok_or_else(|| "studio snapshot produced no frame".to_string())?;
     mirui::preview::save_png(out_png, &tex)
         .map_err(|err| format!("failed to save studio snapshot: {err}"))
+}
+
+/// Render a headless PNG of the complete Studio Host UI (stage + bezel + dot grid +
+/// Studio control dock + optional diagnostic drawer).
+pub fn render_studio_chrome_snapshot(
+    session: PreviewSession,
+    win_w: u16,
+    win_h: u16,
+    scale: u8,
+    diag_expanded: bool,
+    out_png: &std::path::Path,
+) -> Result<(), String> {
+    render_studio_chrome_snapshot_with_options(
+        session,
+        win_w,
+        win_h,
+        StudioSnapshotOptions {
+            scale,
+            diag_expanded,
+            ..StudioSnapshotOptions::default()
+        },
+        out_png,
+    )
+}
+
+/// Same as [`render_studio_chrome_snapshot`], optionally simulating a mouse hover
+/// at logical `(x, y)` so hover feedback & keycap shortcut hints are verified in pixels.
+pub fn render_studio_chrome_snapshot_with_hover(
+    session: PreviewSession,
+    win_w: u16,
+    win_h: u16,
+    scale: u8,
+    diag_expanded: bool,
+    hover_pos: Option<(i32, i32)>,
+    out_png: &std::path::Path,
+) -> Result<(), String> {
+    render_studio_chrome_snapshot_with_options(
+        session,
+        win_w,
+        win_h,
+        StudioSnapshotOptions {
+            scale,
+            diag_expanded,
+            hover_pos,
+            ..StudioSnapshotOptions::default()
+        },
+        out_png,
+    )
 }

@@ -89,6 +89,8 @@ pub struct PreviewSession {
     stubbed_extensions: Vec<String>,
     last_error: Option<String>,
     status_label: String,
+    last_render_us: u32,
+    reload_count: u32,
     rgba_scratch: Vec<u8>,
     #[cfg(feature = "audio")]
     audio: super::audio::DesktopAudioController,
@@ -157,7 +159,7 @@ impl PreviewSession {
             .or_else(|| selected_entry.and_then(|e| e.locale.clone()));
 
         let guest_flushed = Rc::new(Cell::new(true));
-        let (guest, stubbed_extensions, status_label) = build_guest(
+        let (mut guest, stubbed_extensions, status_label) = build_guest(
             &payload.mirx_bytes,
             &payload.extensions,
             &payload.entries,
@@ -175,6 +177,11 @@ impl PreviewSession {
             #[cfg(feature = "audio")]
             &audio,
         )?;
+        // Measure one pure Guest render pass (excluding one-time font/module load).
+        guest.request_redraw();
+        let render_t0 = std::time::Instant::now();
+        let _ = guest.try_step();
+        let initial_render_us = render_t0.elapsed().as_micros().min(u128::from(u32::MAX)) as u32;
 
         Ok(Self {
             format: config.format,
@@ -198,6 +205,8 @@ impl PreviewSession {
             stubbed_extensions,
             last_error: None,
             status_label,
+            last_render_us: initial_render_us,
+            reload_count: 1,
             rgba_scratch: Vec::new(),
             #[cfg(feature = "audio")]
             audio,
@@ -277,6 +286,7 @@ impl PreviewSession {
                 self.view_mode = next_view_mode;
                 self.stubbed_extensions = stubbed;
                 self.status_label = status;
+                self.reload_count = self.reload_count.saturating_add(1);
                 self.last_error = None;
                 Ok(())
             }
@@ -346,6 +356,59 @@ impl PreviewSession {
 
     pub fn status_label(&self) -> &str {
         &self.status_label
+    }
+
+    /// Last measured Guest render/step time in microseconds.
+    pub fn last_render_us(&self) -> u32 {
+        self.last_render_us
+    }
+
+    /// Number of successful loads/reloads in this session.
+    pub fn reload_count(&self) -> u32 {
+        self.reload_count
+    }
+
+    /// Exact framebuffer RAM footprint in bytes for the active color format.
+    pub fn framebuffer_bytes(&self) -> usize {
+        let bpp = match self.format {
+            PreviewColorFormat::Rgb565 => 2usize,
+            PreviewColorFormat::Rgba8888 => 4usize,
+        };
+        usize::from(self.width) * usize::from(self.height) * bpp
+    }
+
+    /// Lock the Guest viewport to a specific hardware preset size `(width, height)`.
+    pub fn set_locked_size(&mut self, width: u16, height: u16) {
+        let w = width.max(1);
+        let h = height.max(1);
+        self.locked_size = Some((w, h));
+        self.resize_guest(w, h);
+    }
+
+    /// Swap logical width and height (`O` shortcut) to inspect portrait ↔ landscape.
+    pub fn rotate_orientation(&mut self) {
+        let (w, h) = (self.height.max(1), self.width.max(1));
+        if self.locked_size.is_some() {
+            self.locked_size = Some((w, h));
+        }
+        self.resize_guest(w, h);
+    }
+
+    /// Sample the rendered RGBA pixel at Guest logical coordinate `(gx, gy)` with zero allocation.
+    pub fn sample_guest_pixel(&self, gx: u16, gy: u16) -> Option<(u8, u8, u8)> {
+        if gx >= self.width || gy >= self.height {
+            return None;
+        }
+        let idx = (usize::from(gy) * usize::from(self.width) + usize::from(gx)) * 4;
+        if idx + 3 <= self.rgba_scratch.len() {
+            Some((
+                self.rgba_scratch[idx],
+                self.rgba_scratch[idx + 1],
+                self.rgba_scratch[idx + 2],
+            ))
+        } else {
+            None
+        }
     }
 
     pub fn entries(&self) -> &[PreviewEntry] {
@@ -576,13 +639,18 @@ impl PreviewSession {
             return false;
         }
         self.guest_flushed.set(false);
+        let t0 = std::time::Instant::now();
         if ms > 0 {
             let _ = self.guest.advance_frames(u64::from(ms) * 1_000_000);
             self.guest.advance_ms(ms);
         } else {
             let _ = self.guest.try_step();
         }
-        self.guest_flushed.take()
+        let flushed = self.guest_flushed.take();
+        if flushed {
+            self.last_render_us = t0.elapsed().as_micros().min(u128::from(u32::MAX)) as u32;
+        }
+        flushed
     }
 
     /// Advance Guest by `at_ms` in 16 ms slices (also advances bundled FRAMES timelines).
@@ -616,9 +684,14 @@ impl PreviewSession {
     /// Returns `true` if Guest flushed new pixels.
     pub fn send_input(&mut self, event: InputEvent) -> bool {
         self.guest_flushed.set(false);
+        let t0 = std::time::Instant::now();
         self.guest.send_input(event);
         let _ = self.guest.try_step();
-        self.guest_flushed.take()
+        let flushed = self.guest_flushed.take();
+        if flushed {
+            self.last_render_us = t0.elapsed().as_micros().min(u128::from(u32::MAX)) as u32;
+        }
+        flushed
     }
 
     /// Render (if needed) and return the Guest framebuffer as tightly packed RGBA8888
