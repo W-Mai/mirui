@@ -1,6 +1,9 @@
-//! Interactive Studio button widget (`StudioButton`) with native
-//! `InteractionFeedback` hover/press states derived directly from `res!(Theme)`
-//! (`ColorToken`), plus `studio_hover_sync_system`.
+//! Interactive Studio button widget (`StudioButton`), lightweight floating
+//! elevation shadow (`StudioElevation`), and `studio_hover_sync_system`.
+//!
+//! Styled directly after Web Playground's flat Geist/linear aesthetic: crisp
+//! `1px` borders, soft `--site-hover` washes, subtle tinted active states, and
+//! zero glossy specular bars.
 
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -13,14 +16,22 @@ use mirui::ui::widgets::{TextEditing, TextSelection};
 use mirui::ui::{HitTarget, InteractionFeedback, InteractionState, NamedId};
 
 use super::state::SharedHostState;
-use super::style::{BORDER, CANVAS, CHROME, ELEVATED, ERR, INFO, INK, PRIMARY, WARN, WELL};
+use super::style::{
+    BORDER, CHROME, ELEVATED, ERR, HOVER_WASH, INFO, INK, PANEL, PRIMARY, RULE, SHADOW, WARN, WELL,
+};
 
-/// Visual tone for [`StudioButton`], deriving idle / hover / pressed fill,
-/// hairline border, and specular top rim directly from active [`Theme`] tokens.
+/// Visual tone for [`StudioButton`], deriving idle / hover / pressed fill and
+/// hairline border directly from active [`Theme`] tokens.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) enum StudioButtonTone {
     #[default]
     Ghost,
+    /// Full-height tab button inside the top 36px preview strip (borderless).
+    Tab,
+    /// Fixed-size icon key inside a floating dock segmented group.
+    DockItem,
+    /// Raised active icon key inside the floating dock (`.mv-dock-icon.active`).
+    DockActive,
     /// Borderless rounded highlight for inline row toggles inside cards or lists.
     RowGhost,
     /// Borderless icon action with danger-tinted hover/press (e.g. remove row).
@@ -63,6 +74,65 @@ fn studio_button_attach(entity: entity!(), buttons: query!(StudioButton), comman
     commands.insert(entity, InteractionFeedback);
 }
 
+/// Zero-allocation ambient drop shadow drawn at `priority = 35` (before
+/// `BackgroundBlur` at `45` and `Style` at `50`) for floating frosted pills
+/// and popovers.
+#[mirui::component]
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct StudioElevation {
+    #[property]
+    pub(crate) strength: u8,
+}
+
+impl Default for StudioElevation {
+    fn default() -> Self {
+        Self { strength: 1 }
+    }
+}
+
+#[mirui::view(component = StudioElevation, name = "StudioElevation", priority = 35)]
+pub(crate) fn studio_elevation_view(comp: component!(), paint: paint!(), theme: res!(Theme)) {
+    if comp.strength == 0 {
+        return;
+    }
+    let rect = paint.rect();
+    if rect.w <= Fixed::ZERO || rect.h <= Fixed::ZERO {
+        return;
+    }
+    let radius = paint.style().border_radius;
+    let shadow = theme.resolve(SHADOW);
+    let transform = paint.transform();
+    let quad = paint.quad();
+    let is_dark = theme.resolve(CHROME).r < 128;
+    let (o1, o2, o3) = if is_dark {
+        (26u8, 44u8, 68u8)
+    } else {
+        (10u8, 18u8, 28u8)
+    };
+    let scale = |v: u8| -> u8 { (u16::from(v) * u16::from(comp.strength.min(2))).min(255) as u8 };
+    // Stay strictly within `BackgroundBlur::new(8)`'s `8px` visual-bounds inflation
+    // so floating frosted pills clear their drop shadow cleanly on hide/resize.
+    for (spread, dy, opa) in [(6, 2, o1), (4, 2, o2), (2, 1, o3)] {
+        let s = Fixed::from_int(spread);
+        let area = Rect::new(
+            rect.x - s,
+            rect.y - s + Fixed::from_int(dy),
+            rect.w + s * Fixed::from_int(2),
+            rect.h + s * Fixed::from_int(2),
+        );
+        if area.intersect(&paint.clip()).is_some() {
+            paint.draw(&DrawCommand::Fill {
+                area,
+                transform,
+                quad,
+                color: shadow,
+                radius: radius + s,
+                opa: scale(opa),
+            });
+        }
+    }
+}
+
 fn mix(a: Color, b: Color, t: f32) -> Color {
     a.blend_with(b, Fixed::from_f32(t))
 }
@@ -71,27 +141,23 @@ fn active_tone_colors(
     theme: &Theme,
     accent_token: ColorToken,
     state: WidgetState,
-) -> (Option<Color>, Option<Color>, Option<Color>) {
-    let surface = theme.resolve(CANVAS);
+) -> (Option<Color>, Option<Color>) {
     let chrome = theme.resolve(CHROME);
-    let ink = theme.resolve(INK);
     let outline = theme.resolve(BORDER);
     let accent = theme.resolve(accent_token);
+    let is_dark = chrome.r < 128;
     match state {
         WidgetState::Hovered => (
-            Some(mix(chrome, accent, 0.28)),
-            Some(mix(outline, accent, 0.65)),
-            Some(mix(accent, ink, 0.32)),
+            Some(mix(chrome, accent, if is_dark { 0.22 } else { 0.15 })),
+            Some(mix(outline, accent, 0.58)),
         ),
         WidgetState::Pressed => (
-            Some(mix(surface, accent, 0.16)),
-            Some(mix(outline, accent, 0.52)),
-            None,
+            Some(mix(chrome, accent, if is_dark { 0.28 } else { 0.20 })),
+            Some(mix(outline, accent, 0.72)),
         ),
         _ => (
-            Some(mix(chrome, accent, 0.18)),
-            Some(mix(outline, accent, 0.44)),
-            Some(mix(outline, accent, 0.64)),
+            Some(mix(chrome, accent, if is_dark { 0.15 } else { 0.10 })),
+            Some(mix(outline, accent, 0.45)),
         ),
     }
 }
@@ -104,95 +170,104 @@ fn active_tone_colors(
 )]
 pub(crate) fn studio_button_view(comp: component!(), paint: paint!(), theme: res!(Theme)) {
     let state = paint.state();
-    let surface = theme.resolve(CANVAS);
     let chrome = theme.resolve(CHROME);
+    let panel = theme.resolve(PANEL);
     let well = theme.resolve(WELL);
     let elevated = theme.resolve(ELEVATED);
+    let hover = theme.resolve(HOVER_WASH);
     let ink = theme.resolve(INK);
     let outline = theme.resolve(BORDER);
+    let rule = theme.resolve(RULE);
     let primary = theme.resolve(PRIMARY);
     let err = theme.resolve(ERR);
+    let is_dark = chrome.r < 128;
 
-    let (fill, border, top_sheen) = match (comp.tone, state) {
-        (StudioButtonTone::Ghost, WidgetState::Hovered) => (
-            Some(mix(chrome, ink, 0.10)),
-            Some(mix(outline, ink, 0.14)),
-            Some(mix(outline, ink, 0.30)),
-        ),
-        (StudioButtonTone::Ghost, WidgetState::Pressed) => (
-            Some(mix(chrome, surface, 0.25)),
-            Some(mix(outline, primary, 0.32)),
+    let (fill, border) = match (comp.tone, state) {
+        (StudioButtonTone::Ghost | StudioButtonTone::DockItem, WidgetState::Hovered) => {
+            (Some(hover), None)
+        }
+        (StudioButtonTone::Ghost | StudioButtonTone::DockItem, WidgetState::Pressed) => (
+            Some(Color::rgba(
+                hover.r,
+                hover.g,
+                hover.b,
+                hover.a.saturating_mul(2).min(48),
+            )),
             None,
         ),
-        (StudioButtonTone::Ghost, _) => (None, None, None),
+        (StudioButtonTone::Ghost | StudioButtonTone::DockItem, _) => (None, None),
 
-        (StudioButtonTone::RowGhost, WidgetState::Hovered) => {
-            (Some(mix(elevated, ink, 0.08)), None, None)
+        (StudioButtonTone::Tab, WidgetState::Hovered) => (Some(hover), None),
+        (StudioButtonTone::Tab, WidgetState::Pressed) => (
+            Some(Color::rgba(
+                hover.r,
+                hover.g,
+                hover.b,
+                hover.a.saturating_mul(2).min(44),
+            )),
+            None,
+        ),
+        (StudioButtonTone::Tab, _) => (None, None),
+
+        (StudioButtonTone::DockActive, WidgetState::Hovered) => {
+            (Some(mix(elevated, ink, 0.05)), Some(outline))
         }
+        (StudioButtonTone::DockActive, WidgetState::Pressed) => {
+            (Some(mix(elevated, well, 0.12)), Some(outline))
+        }
+        (StudioButtonTone::DockActive, _) => (Some(elevated), Some(rule)),
+
+        (StudioButtonTone::RowGhost, WidgetState::Hovered) => (Some(hover), None),
         (StudioButtonTone::RowGhost, WidgetState::Pressed) => {
-            (Some(mix(elevated, primary, 0.16)), None, None)
+            (Some(mix(panel, primary, 0.14)), None)
         }
-        (StudioButtonTone::RowGhost, _) => (None, None, None),
+        (StudioButtonTone::RowGhost, _) => (None, None),
 
-        (StudioButtonTone::DangerGhost, WidgetState::Hovered) => (
-            Some(mix(chrome, err, 0.22)),
-            Some(mix(outline, err, 0.48)),
-            None,
-        ),
-        (StudioButtonTone::DangerGhost, WidgetState::Pressed) => (
-            Some(mix(well, err, 0.32)),
-            Some(mix(outline, err, 0.68)),
-            None,
-        ),
-        (StudioButtonTone::DangerGhost, _) => (None, None, None),
+        (StudioButtonTone::DangerGhost, WidgetState::Hovered) => {
+            (Some(mix(chrome, err, 0.16)), Some(mix(outline, err, 0.45)))
+        }
+        (StudioButtonTone::DangerGhost, WidgetState::Pressed) => {
+            (Some(mix(chrome, err, 0.24)), Some(mix(outline, err, 0.65)))
+        }
+        (StudioButtonTone::DangerGhost, _) => (None, None),
 
-        (StudioButtonTone::Card, WidgetState::Hovered) => (
-            Some(mix(elevated, ink, 0.07)),
-            Some(mix(outline, ink, 0.24)),
-            Some(mix(outline, ink, 0.34)),
-        ),
+        (StudioButtonTone::Card, WidgetState::Hovered) => {
+            (Some(mix(panel, ink, 0.04)), Some(mix(outline, ink, 0.18)))
+        }
         (StudioButtonTone::Card, WidgetState::Pressed) => (
-            Some(mix(well, primary, 0.12)),
-            Some(mix(outline, primary, 0.48)),
-            None,
+            Some(mix(panel, primary, 0.10)),
+            Some(mix(outline, primary, 0.45)),
         ),
-        (StudioButtonTone::Card, _) => (Some(elevated), Some(outline), None),
+        (StudioButtonTone::Card, _) => (Some(panel), Some(outline)),
 
-        (StudioButtonTone::SubtleCard, WidgetState::Hovered) => (
-            Some(mix(well, ink, 0.08)),
-            Some(mix(outline, ink, 0.22)),
-            Some(mix(outline, ink, 0.28)),
-        ),
+        (StudioButtonTone::SubtleCard, WidgetState::Hovered) => {
+            (Some(mix(chrome, ink, 0.04)), Some(mix(outline, ink, 0.16)))
+        }
         (StudioButtonTone::SubtleCard, WidgetState::Pressed) => (
-            Some(mix(well, primary, 0.14)),
-            Some(mix(outline, primary, 0.48)),
-            None,
+            Some(mix(chrome, primary, 0.10)),
+            Some(mix(outline, primary, 0.45)),
         ),
-        (StudioButtonTone::SubtleCard, _) => (Some(well), Some(outline), None),
+        (StudioButtonTone::SubtleCard, _) => (Some(chrome), Some(rule)),
 
         (StudioButtonTone::Control, WidgetState::Hovered) => (
-            Some(mix(chrome, ink, 0.09)),
-            Some(mix(outline, ink, 0.26)),
-            Some(mix(outline, ink, 0.30)),
+            Some(mix(chrome, ink, if is_dark { 0.06 } else { 0.04 })),
+            Some(mix(outline, ink, 0.18)),
         ),
         (StudioButtonTone::Control, WidgetState::Pressed) => (
-            Some(mix(well, primary, 0.14)),
-            Some(mix(outline, primary, 0.50)),
-            None,
+            Some(mix(chrome, primary, 0.10)),
+            Some(mix(outline, primary, 0.45)),
         ),
-        (StudioButtonTone::Control, _) => (Some(chrome), Some(outline), None),
+        (StudioButtonTone::Control, _) => (Some(chrome), Some(outline)),
 
         (StudioButtonTone::Field, WidgetState::Hovered) => (
-            Some(mix(well, ink, 0.06)),
+            Some(mix(chrome, ink, 0.03)),
             Some(mix(outline, primary, 0.42)),
-            None,
         ),
         (StudioButtonTone::Field, WidgetState::Pressed) => (
-            Some(mix(well, primary, 0.12)),
-            Some(mix(outline, primary, 0.62)),
-            None,
+            Some(mix(chrome, primary, 0.08)),
+            Some(mix(outline, primary, 0.60)),
         ),
-        (StudioButtonTone::Field, _) => (Some(well), Some(outline), None),
+        (StudioButtonTone::Field, _) => (Some(chrome), Some(outline)),
 
         (StudioButtonTone::PrimaryActive, st) => active_tone_colors(&theme, PRIMARY, st),
         (StudioButtonTone::InfoActive, st) => active_tone_colors(&theme, INFO, st),
@@ -200,34 +275,23 @@ pub(crate) fn studio_button_view(comp: component!(), paint: paint!(), theme: res
         (StudioButtonTone::ErrorActive, st) => active_tone_colors(&theme, ERR, st),
 
         (StudioButtonTone::Accent, WidgetState::Hovered) => (
-            Some(mix(primary, surface, 0.24)),
-            Some(mix(primary, ink, 0.24)),
-            Some(mix(primary, ink, 0.50)),
+            Some(mix(primary, ink, if is_dark { 0.10 } else { 0.06 })),
+            Some(primary),
         ),
         (StudioButtonTone::Accent, WidgetState::Pressed) => {
-            (Some(mix(primary, surface, 0.48)), Some(primary), None)
+            (Some(mix(primary, well, 0.18)), Some(primary))
         }
-        (StudioButtonTone::Accent, _) => (
-            Some(mix(primary, surface, 0.38)),
-            Some(mix(primary, ink, 0.12)),
-            Some(mix(primary, ink, 0.36)),
-        ),
+        (StudioButtonTone::Accent, _) => (Some(primary), Some(primary)),
 
-        (StudioButtonTone::Danger, WidgetState::Hovered) => (
-            Some(mix(chrome, err, 0.38)),
-            Some(mix(outline, err, 0.72)),
-            Some(mix(err, ink, 0.30)),
-        ),
-        (StudioButtonTone::Danger, WidgetState::Pressed) => (
-            Some(mix(surface, err, 0.24)),
-            Some(mix(outline, err, 0.60)),
-            None,
-        ),
-        (StudioButtonTone::Danger, _) => (
-            Some(mix(chrome, err, 0.28)),
-            Some(mix(outline, err, 0.56)),
-            Some(mix(outline, err, 0.74)),
-        ),
+        (StudioButtonTone::Danger, WidgetState::Hovered) => {
+            (Some(mix(chrome, err, 0.24)), Some(mix(outline, err, 0.62)))
+        }
+        (StudioButtonTone::Danger, WidgetState::Pressed) => {
+            (Some(mix(chrome, err, 0.32)), Some(mix(outline, err, 0.78)))
+        }
+        (StudioButtonTone::Danger, _) => {
+            (Some(mix(chrome, err, 0.16)), Some(mix(outline, err, 0.48)))
+        }
     };
 
     let rect = paint.rect();
@@ -241,20 +305,6 @@ pub(crate) fn studio_button_view(comp: component!(), paint: paint!(), theme: res
             radius,
             opa: 255,
         });
-    }
-    if let Some(sheen) = top_sheen {
-        let inset = radius.min(Fixed::from_int(4)).max(Fixed::ONE);
-        let sheen_w = (rect.w - inset * Fixed::from_int(2)).max(Fixed::ZERO);
-        if sheen_w > Fixed::ZERO {
-            paint.draw(&DrawCommand::Fill {
-                area: Rect::new(rect.x + inset, rect.y + Fixed::ONE, sheen_w, Fixed::ONE),
-                transform: paint.transform(),
-                quad: paint.quad(),
-                color: sheen,
-                radius: Fixed::ZERO,
-                opa: 72,
-            });
-        }
     }
     if let Some(bc) = border {
         paint.draw(&DrawCommand::Border {

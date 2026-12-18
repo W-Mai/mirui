@@ -1,23 +1,26 @@
-//! Declarative Playground-Studio host UI decomposed into focused
+//! Declarative Web-Playground-parity Studio host UI decomposed into focused
 //! `#[mirui::compose]` sub-views using `StylePreset`, semantic [`ColorToken`]s,
-//! `NoWrap` labels, floating `[IgnoreHitTest]` overlays, and `SNAPPY` springs.
+//! native `BackgroundBlur` frosted pills, `SNAPPY` springs, and `[IgnoreHitTest]`
+//! floating overlays.
 
 use std::cell::RefCell;
 use std::rc::Rc;
 
 use mirui::anim::SNAPPY;
+use mirui::core::model::ModelHandle;
 use mirui::ecs::Entity;
 use mirui::prelude::*;
 use mirui::types::{Color, Dimension, Fixed};
 use mirui::ui::IgnoreHitTest;
 use mirui::ui::layout::{AlignItems, FlexDirection, JustifyContent, Padding, Position};
 use mirui::ui::theme::ThemedColor;
+use mirui::ui::widgets::BackgroundBlur;
 
-use super::controls::{StudioButton, StudioButtonTone};
+use super::controls::{StudioButton, StudioButtonTone, StudioElevation};
 use super::icons::*;
 use super::models::{ModelInspectorHud, compose_models_sidebar};
-use super::stage::{GuestViewportView, STAGE_FRAME_MARGIN, StageBezelView, StageDotGridView};
-use super::state::{HudAction, PreviewHud, SharedHostState};
+use super::stage::{GuestViewportView, StageBezelView, StageDotGridView, StageFrameKind};
+use super::state::{HudAction, PreviewHud, PreviewTabItem, SharedHostState};
 use super::style::*;
 use crate::preview::assets::AssetBackdrop;
 
@@ -28,137 +31,264 @@ fn push_action(state: &HostRef, action: HudAction) {
 }
 
 #[mirui::compose]
-fn compose_divider() -> Entity {
+fn compose_dock_sep() -> Entity {
     ui! {
-        View (width: 1, height: 13, bg_color: BORDER, shrink: Fixed::ZERO)
+        View (width: 1, height: 14, bg_color: BORDER, shrink: Fixed::ZERO)
     }
 }
 
-/// Floating top overlay bar for top-left hover/flash hints and top-right Asset
-/// metadata + live eyedropper readout. Uses `Position::Absolute` + `[IgnoreHitTest]`
-/// so it never shifts the bottom dock or intercepts clicks on the Guest canvas.
 #[mirui::compose]
-fn compose_floating_bar(hud: model!(PreviewHud)) -> Entity {
+fn compose_top_sep() -> Entity {
     ui! {
-        Row (
-            position: Position::Absolute,
-            left: 0,
-            top: 10,
-            width: Dimension::FULL,
-            height: 28,
-            padding: Padding::hv_px(12, 0),
-            align: AlignItems::Center,
-            justify: JustifyContent::SpaceBetween
-        ) [
-            IgnoreHitTest,
-        ] {
-            Row (
-                height: 24,
-                padding: Padding::hv_px(9, 0),
-                gap: 6,
-                border_radius: 7,
-                border_width: 1,
-                shrink: Fixed::ZERO,
-                border_color: ${
-                    if !hud.flash_note().is_empty() {
-                        ThemedColor::Token(OK_BORDER)
-                    } else if !hud.hover_label().is_empty() {
-                        ThemedColor::Token(BORDER)
-                    } else if !hud.stub_badge().is_empty() {
-                        ThemedColor::Token(WARN_BORDER)
-                    } else {
-                        CLEAR
-                    }
-                },
-                bg_color: ${
-                    if !hud.flash_note().is_empty() {
-                        ThemedColor::Token(OK_BG)
-                    } else if !hud.hover_label().is_empty() {
-                        ThemedColor::Token(ELEVATED)
-                    } else if !hud.stub_badge().is_empty() {
-                        ThemedColor::Token(WARN_BG)
-                    } else {
-                        CLEAR
-                    }
-                },
-                align: AlignItems::Center
-            ) [
-                IgnoreHitTest,
-            ] {
+        View (width: 1, height: 14, bg_color: RULE, shrink: Fixed::ZERO)
+    }
+}
+
+/// One clickable `#[preview]` tab inside the top 36px strip matching Web
+/// Playground's `.mv-preview-tab` (active text tint, inline monospace size,
+/// and flush 2px brand-blue bottom underline).
+#[mirui::compose]
+fn compose_preview_tab(tab: model!(PreviewTabItem), state: HostRef) -> Entity {
+    let tab_tap = tab.clone();
+    ui! {
+        Column (
+            height: TOP_STRIP_HEIGHT - 1,
+            align: AlignItems::Stretch,
+            justify: JustifyContent::SpaceBetween,
+            shrink: Fixed::ZERO
+        ) {
+            StudioButton (
+                tone: StudioButtonTone::Tab,
+                hint_label: "Switch Preview",
+                hint_key: "[ / ]",
+                height: TOP_STRIP_HEIGHT - 3,
+                padding: Padding::hv_px(8, 0),
+                gap: 5,
+                border_radius: 5,
+                direction: FlexDirection::Row,
+                align: AlignItems::Center,
+                shrink: Fixed::ZERO
+            ) {
                 Text (
-                    ${
-                        if !hud.flash_note().is_empty() {
-                            hud.flash_note().clone()
-                        } else if !hud.hover_label().is_empty() {
-                            hud.hover_label().clone()
-                        } else {
-                            hud.stub_badge().clone()
-                        }
-                    },
-                    text_color: ${
-                        if !hud.flash_note().is_empty() {
-                            OK
-                        } else if !hud.hover_label().is_empty() {
-                            INK
-                        } else {
-                            WARN
-                        }
-                    },
-                    font_size: 10,
+                    ${ tab.name().clone() },
+                    text_color: ${ if tab.active() { PRIMARY_SOFT } else { MUTED } },
+                    font_size: 11,
                     paragraph: label()
                 )
-                Row (
-                    height: 15,
-                    padding: Padding::hv_px(5, 0),
-                    border_radius: 4,
-                    border_width: 1,
-                    shrink: Fixed::ZERO,
-                    border_color: ${
-                        if hud.flash_note().is_empty() && !hud.hover_key().is_empty() {
-                            ThemedColor::Token(BORDER)
-                        } else {
-                            CLEAR
-                        }
-                    },
-                    bg_color: ${
-                        if hud.flash_note().is_empty() && !hud.hover_key().is_empty() {
-                            ThemedColor::Token(KEYCAP)
-                        } else {
-                            CLEAR
-                        }
-                    },
-                    align: AlignItems::Center
-                ) [
-                    IgnoreHitTest,
-                ] {
+                if ${ tab.active() } {
                     Text (
-                        ${ if hud.flash_note().is_empty() { hud.hover_key().clone() } else { String::new() } },
-                        text_color: INK,
+                        ${ tab.dim_label().clone() },
+                        text_color: FAINT,
                         font_size: 9,
                         paragraph: label()
                     )
                 }
+            } on Tap {
+                let idx = tab_tap.read(|t| t.index);
+                push_action(&state, HudAction::SelectEntry(idx));
             }
-            if ${ hud.hud_visible() && hud.viewing_assets() } {
-                Row (
-                    height: 24,
-                    padding: Padding::hv_px(8, 0),
-                    gap: 6,
-                    border_radius: 7,
-                    border: (BORDER, 1),
-                    bg_color: CHROME,
-                    align: AlignItems::Center,
-                    shrink: Fixed::ZERO
-                ) [
-                    IgnoreHitTest,
-                ] {
-                    if ${ hud.asset_spatial() && hud.eyedropper_active() } {
-                        Row (gap: 5, align: AlignItems::Center, shrink: Fixed::ZERO) [
-                            IgnoreHitTest,
-                        ] {
+            Row (
+                width: Dimension::FULL,
+                height: 2,
+                padding: Padding::hv_px(4, 0),
+                align: AlignItems::Stretch,
+                shrink: Fixed::ZERO
+            ) {
+                View (
+                    grow: Fixed::ONE,
+                    height: 2,
+                    border_radius: 1,
+                    bg_color: ${ if tab.active() { ThemedColor::Token(PRIMARY) } else { CLEAR } }
+                )
+            }
+        }
+    }
+}
+
+/// Edge-to-edge 36px top preview strip (`.mv-preview-strip`) showing clickable
+/// `#[preview]` tabs (or multi-asset pager + spec pill) on the left and status,
+/// format, State sidebar toggle, and Snap CTA on the right.
+#[mirui::compose]
+fn compose_top_strip(hud: model!(PreviewHud), state: HostRef) -> Entity {
+    let act_overview = Rc::clone(&state);
+    let act_prev = Rc::clone(&state);
+    let act_next = Rc::clone(&state);
+    let act_assets = Rc::clone(&state);
+    let act_fmt = Rc::clone(&state);
+    let act_models = Rc::clone(&state);
+    let act_snap = Rc::clone(&state);
+    ui! {
+        Column (
+            width: Dimension::FULL,
+            height: TOP_STRIP_HEIGHT,
+            align: AlignItems::Stretch,
+            shrink: Fixed::ZERO
+        ) {
+            Row (
+                width: Dimension::FULL,
+                height: TOP_STRIP_HEIGHT - 1,
+                padding: Padding::hv_px(10, 0),
+                gap: 8,
+                bg_color: CHROME,
+                align: AlignItems::Center,
+                justify: JustifyContent::SpaceBetween
+            ) {
+                // Left: live status dot + clickable preview tabs (or asset navigator).
+                Row (gap: 6, align: AlignItems::Center, grow: Fixed::ONE, clip_children: true) {
+                    View (
+                        width: 6,
+                        height: 6,
+                        border_radius: 3,
+                        shrink: Fixed::ZERO,
+                        bg_color: ${
+                            if !hud.diag_summary().is_empty() {
+                                ERR
+                            } else if hud.is_animated() && hud.paused() {
+                                WARN
+                            } else {
+                                OK
+                            }
+                        }
+                    )
+                    if ${ hud.use_inline_tabs() } {
+                        Row (gap: 2, align: AlignItems::Center, shrink: Fixed::ZERO) {
+                            walk ${ hud.preview_tabs().entries() } with entry by entry.0 {
+                                compose_preview_tab (entry.1, Rc::clone(&state))
+                            }
+                        }
+                    } else {
+                        Row (gap: 4, align: AlignItems::Center, shrink: Fixed::ZERO) {
+                            if ${ hud.can_overview() } {
+                                StudioButton (
+                                    style: TOP_ACTION_BUTTON_STYLE,
+                                    padding: Padding::hv_px(6, 0),
+                                    tone: ${
+                                        if hud.asset_overview() {
+                                            StudioButtonTone::PrimaryActive
+                                        } else {
+                                            StudioButtonTone::Control
+                                        }
+                                    },
+                                    hint_label: "All Assets Grid",
+                                    hint_key: "A"
+                                ) {
+                                    Icon (
+                                        path: ICON_OVERVIEW,
+                                        color: ${ if hud.asset_overview() { PRIMARY_SOFT } else { MUTED } },
+                                        size: Dimension::px(11)
+                                    )
+                                } on Tap { push_action(&act_overview, HudAction::ToggleAssetOverview); }
+                            }
+                            if ${ hud.has_multiple_entries() } {
+                                Row (
+                                    height: 24,
+                                    padding: Padding::hv_px(2, 0),
+                                    gap: 2,
+                                    border_radius: 6,
+                                    border: (RULE, 1),
+                                    bg_color: PANEL,
+                                    align: AlignItems::Center,
+                                    shrink: Fixed::ZERO
+                                ) {
+                                    StudioButton (
+                                        width: 20,
+                                        height: 20,
+                                        border_radius: 4,
+                                        tone: StudioButtonTone::Ghost,
+                                        hint_label: "Previous",
+                                        hint_key: "←",
+                                        direction: FlexDirection::Row,
+                                        align: AlignItems::Center,
+                                        justify: JustifyContent::Center,
+                                        shrink: Fixed::ZERO
+                                    ) {
+                                        Icon (
+                                            path: ICON_CHEVRON_LEFT,
+                                            color: MUTED,
+                                            size: Dimension::px(10)
+                                        )
+                                    } on Tap { push_action(&act_prev, HudAction::PrevEntry); }
+                                    Row (
+                                        padding: Padding::hv_px(3, 0),
+                                        gap: 4,
+                                        align: AlignItems::Center,
+                                        shrink: Fixed::ZERO
+                                    ) {
+                                        Text (
+                                            ${ hud.entry_label().clone() },
+                                            text_color: INK,
+                                            font_size: 11,
+                                            paragraph: label()
+                                        )
+                                        Text (
+                                            ${ hud.entry_index_badge().clone() },
+                                            text_color: FAINT,
+                                            font_size: 9,
+                                            paragraph: label()
+                                        )
+                                    }
+                                    StudioButton (
+                                        width: 20,
+                                        height: 20,
+                                        border_radius: 4,
+                                        tone: StudioButtonTone::Ghost,
+                                        hint_label: "Next",
+                                        hint_key: "→",
+                                        direction: FlexDirection::Row,
+                                        align: AlignItems::Center,
+                                        justify: JustifyContent::Center,
+                                        shrink: Fixed::ZERO
+                                    ) {
+                                        Icon (
+                                            path: ICON_CHEVRON_RIGHT,
+                                            color: MUTED,
+                                            size: Dimension::px(10)
+                                        )
+                                    } on Tap { push_action(&act_next, HudAction::NextEntry); }
+                                }
+                            } else {
+                                Text (
+                                    ${ hud.entry_label().clone() },
+                                    text_color: INK,
+                                    font_size: 11,
+                                    paragraph: label()
+                                )
+                            }
+                            if ${ hud.viewing_assets() && !hud.asset_kind_badge().is_empty() } {
+                                Row (
+                                    height: 18,
+                                    padding: Padding::hv_px(5, 0),
+                                    border_radius: 4,
+                                    border: (PRIMARY_BORDER, 1),
+                                    bg_color: PRIMARY_BG,
+                                    align: AlignItems::Center,
+                                    shrink: Fixed::ZERO
+                                ) {
+                                    Text (
+                                        ${ hud.asset_kind_badge().clone() },
+                                        text_color: PRIMARY_SOFT,
+                                        font_size: 8,
+                                        paragraph: label()
+                                    )
+                                }
+                                Text (
+                                    ${ hud.asset_spec_label().clone() },
+                                    text_color: MUTED,
+                                    font_size: 10,
+                                    paragraph: label()
+                                )
+                            }
+                        }
+                    }
+                }
+
+                // Right: eyedropper chip (when telemetry popover closed), Assets, Format, State sidebar, Snap CTA.
+                Row (gap: 5, align: AlignItems::Center, shrink: Fixed::ZERO) {
+                    if ${ hud.eyedropper_active() && !hud.inspector_open() } {
+                        Row (style: TELEMETRY_CHIP_STYLE) {
                             View (
-                                width: 10,
-                                height: 10,
+                                width: 9,
+                                height: 9,
                                 border_radius: 2,
                                 border: (BORDER, 1),
                                 shrink: Fixed::ZERO,
@@ -170,36 +300,917 @@ fn compose_floating_bar(hud: model!(PreviewHud)) -> Entity {
                             )
                             Text (
                                 ${ hud.eyedropper_label().clone() },
-                                text_color: INK,
+                                text_color: INK_SOFT,
+                                font_size: 9,
+                                paragraph: label()
+                            )
+                        }
+                    }
+                    if ${ hud.has_assets() } {
+                        StudioButton (
+                            style: TOP_ACTION_BUTTON_STYLE,
+                            tone: ${
+                                if hud.viewing_assets() {
+                                    StudioButtonTone::PrimaryActive
+                                } else {
+                                    StudioButtonTone::Control
+                                }
+                            },
+                            hint_label: "Bundle Assets",
+                            hint_key: "F2"
+                        ) {
+                            Icon (
+                                path: ICON_LAYERS,
+                                color: ${ if hud.viewing_assets() { PRIMARY_SOFT } else { MUTED } },
+                                size: Dimension::px(11)
+                            )
+                            Text (
+                                "Assets",
+                                text_color: ${ if hud.viewing_assets() { PRIMARY_SOFT } else { INK_SOFT } },
                                 font_size: 10,
                                 paragraph: label()
                             )
-                            compose_divider ()
-                        }
+                        } on Tap { push_action(&act_assets, HudAction::ToggleAssets); }
                     }
-                    Row (
-                        padding: Padding::hv_px(5, 1),
-                        border_radius: 4,
-                        border: (PRIMARY_BORDER, 1),
-                        bg_color: PRIMARY_BG,
-                        align: AlignItems::Center,
-                        shrink: Fixed::ZERO
-                    ) [
-                        IgnoreHitTest,
-                    ] {
+                    StudioButton (
+                        style: TOP_ACTION_BUTTON_STYLE,
+                        tone: ${
+                            if hud.is_rgb565() {
+                                StudioButtonTone::InfoActive
+                            } else {
+                                StudioButtonTone::Control
+                            }
+                        },
+                        hint_label: "Color Format",
+                        hint_key: "F"
+                    ) {
                         Text (
-                            ${ hud.asset_kind_badge().clone() },
-                            text_color: PRIMARY_SOFT,
-                            font_size: 9,
+                            ${ if hud.is_rgb565() { "565" } else { "RGBA" } },
+                            text_color: ${ if hud.is_rgb565() { INFO_SOFT } else { MUTED } },
+                            font_size: 10,
                             paragraph: label()
                         )
+                    } on Tap { push_action(&act_fmt, HudAction::ToggleFormat); }
+                    if ${ !hud.viewing_assets() } {
+                        StudioButton (
+                            style: TOP_ACTION_BUTTON_STYLE,
+                            tone: ${
+                                if hud.models_open() {
+                                    StudioButtonTone::PrimaryActive
+                                } else {
+                                    StudioButtonTone::Control
+                                }
+                            },
+                            hint_label: "Live State",
+                            hint_key: "S"
+                        ) {
+                            Icon (
+                                path: ICON_MODELS,
+                                color: ${ if hud.models_open() { PRIMARY_SOFT } else { MUTED } },
+                                size: Dimension::px(11)
+                            )
+                            Text (
+                                "State",
+                                text_color: ${ if hud.models_open() { PRIMARY_SOFT } else { INK_SOFT } },
+                                font_size: 10,
+                                paragraph: label()
+                            )
+                            if ${ !hud.model_count_badge().is_empty() } {
+                                Row (
+                                    height: 15,
+                                    padding: Padding::hv_px(4, 0),
+                                    border_radius: 8,
+                                    bg_color: PRIMARY_BG,
+                                    align: AlignItems::Center,
+                                    shrink: Fixed::ZERO
+                                ) {
+                                    Text (
+                                        ${ hud.model_count_badge().clone() },
+                                        text_color: PRIMARY_SOFT,
+                                        font_size: 9,
+                                        paragraph: label()
+                                    )
+                                }
+                            }
+                        } on Tap { push_action(&act_models, HudAction::ToggleModels); }
                     }
+                    compose_top_sep ()
+                    StudioButton (
+                        style: TOP_ACTION_BUTTON_STYLE,
+                        padding: Padding::hv_px(8, 0),
+                        tone: StudioButtonTone::Accent,
+                        hint_label: "Save PNG",
+                        hint_key: "Cmd+S"
+                    ) {
+                        Icon (path: ICON_CAMERA, color: ON_PRIMARY, size: Dimension::px(11))
+                        Text ("Snap", text_color: ON_PRIMARY, font_size: 10, paragraph: label())
+                    } on Tap { push_action(&act_snap, HudAction::SaveSnapshot); }
+                }
+            }
+            Row (width: Dimension::FULL, height: 1, bg_color: BORDER, shrink: Fixed::ZERO)
+        }
+    }
+}
+
+/// Top-left floating frosted hint / toast pill (`[IgnoreHitTest]`), mounted
+/// only when a hover hint, flash notification, or extension stub notice exists.
+#[mirui::compose]
+fn compose_floating_hint(hud: model!(PreviewHud)) -> Entity {
+    ui! {
+        Row (
+            position: Position::Absolute,
+            left: 0,
+            top: 10,
+            width: Dimension::FULL,
+            padding: Padding::hv_px(12, 0),
+            align: AlignItems::Center
+        ) [
+            IgnoreHitTest,
+        ] {
+            if ${
+                !hud.flash_note().is_empty() || !hud.hover_label().is_empty()
+                    || !hud.stub_badge().is_empty()
+            } {
+                Row (
+                    height: 24,
+                    padding: Padding::hv_px(9, 0),
+                    gap: 6,
+                    border_radius: 7,
+                    border_width: 1,
+                    border_color: ${
+                        if !hud.flash_note().is_empty() {
+                            ThemedColor::Token(OK_BORDER)
+                        } else if !hud.hover_label().is_empty() {
+                            ThemedColor::Token(BORDER)
+                        } else {
+                            ThemedColor::Token(WARN_BORDER)
+                        }
+                    },
+                    bg_color: ${
+                        if !hud.flash_note().is_empty() {
+                            ThemedColor::Token(OK_BG)
+                        } else if !hud.hover_label().is_empty() {
+                            ThemedColor::Token(DOCK_GLASS)
+                        } else {
+                            ThemedColor::Token(WARN_BG)
+                        }
+                    },
+                    align: AlignItems::Center,
+                    shrink: Fixed::ZERO
+                ) [
+                    IgnoreHitTest,
+                    StudioElevation { strength: 1 },
+                    BackgroundBlur::new(6),
+                ] {
                     Text (
-                        ${ hud.asset_spec_label().clone() },
-                        text_color: INK_SOFT,
+                        ${
+                            if !hud.flash_note().is_empty() {
+                                hud.flash_note().clone()
+                            } else if !hud.hover_label().is_empty() {
+                                hud.hover_label().clone()
+                            } else {
+                                hud.stub_badge().clone()
+                            }
+                        },
+                        text_color: ${
+                            if !hud.flash_note().is_empty() {
+                                OK
+                            } else if !hud.hover_label().is_empty() {
+                                INK
+                            } else {
+                                WARN
+                            }
+                        },
                         font_size: 10,
                         paragraph: label()
                     )
+                    if ${ hud.flash_note().is_empty() && !hud.hover_key().is_empty() } {
+                        Row (
+                            height: 15,
+                            padding: Padding::hv_px(5, 0),
+                            border_radius: 4,
+                            border: (BORDER, 1),
+                            bg_color: KEYCAP,
+                            align: AlignItems::Center,
+                            shrink: Fixed::ZERO
+                        ) [
+                            IgnoreHitTest,
+                        ] {
+                            Text (
+                                ${ hud.hover_key().clone() },
+                                text_color: INK_SOFT,
+                                font_size: 9,
+                                paragraph: label()
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// Five-icon abstract form-factor picker matching Web `MirvmDevicePicker.vue`,
+/// with a `SNAPPY` spring-animated sliding active pill underneath the icons.
+#[mirui::compose]
+fn compose_device_picker(hud: model!(PreviewHud), state: HostRef) -> Entity {
+    let act_free = Rc::clone(&state);
+    let act_compact = Rc::clone(&state);
+    let act_watch = Rc::clone(&state);
+    let act_handheld = Rc::clone(&state);
+    let act_bar = Rc::clone(&state);
+    ui! {
+        Row (style: SEG_GROUP_STYLE) {
+            if ${ hud.picker_slider_visible() } {
+                View (
+                    position: Position::Absolute,
+                    left: ${ hud.picker_slider_x() },
+                    top: 2,
+                    width: DOCK_KEY_WIDTH,
+                    height: DOCK_KEY_HEIGHT,
+                    border_radius: 5,
+                    bg_color: ELEVATED,
+                    border: (BORDER, 1),
+                    animate: (left = SNAPPY)
+                ) [
+                    IgnoreHitTest,
+                ]
+            }
+            StudioButton (
+                style: DOCK_ICON_BUTTON_STYLE,
+                tone: StudioButtonTone::DockItem,
+                hint_label: "Free Size",
+                hint_key: "L"
+            ) {
+                Icon (
+                    path: ICON_FRAME_FREE,
+                    color: ${ if hud.frame_kind() == StageFrameKind::Free { INK } else { MUTED } },
+                    size: Dimension::px(13)
+                )
+            } on Tap { push_action(&act_free, HudAction::SelectFrame(StageFrameKind::Free)); }
+            StudioButton (
+                style: DOCK_ICON_BUTTON_STYLE,
+                tone: StudioButtonTone::DockItem,
+                hint_label: "Compact 160×80",
+                hint_key: ""
+            ) {
+                Icon (
+                    path: ICON_FRAME_COMPACT,
+                    color: ${ if hud.frame_kind() == StageFrameKind::Compact { INK } else { MUTED } },
+                    size: Dimension::px(13)
+                )
+            } on Tap { push_action(&act_compact, HudAction::SelectFrame(StageFrameKind::Compact)); }
+            StudioButton (
+                style: DOCK_ICON_BUTTON_STYLE,
+                tone: StudioButtonTone::DockItem,
+                hint_label: "Round Dial 240×240",
+                hint_key: ""
+            ) {
+                Icon (
+                    path: ICON_FRAME_WATCH,
+                    color: ${ if hud.frame_kind() == StageFrameKind::Watch { INK } else { MUTED } },
+                    size: Dimension::px(13)
+                )
+            } on Tap { push_action(&act_watch, HudAction::SelectFrame(StageFrameKind::Watch)); }
+            StudioButton (
+                style: DOCK_ICON_BUTTON_STYLE,
+                tone: StudioButtonTone::DockItem,
+                hint_label: "Handheld 320×240",
+                hint_key: ""
+            ) {
+                Icon (
+                    path: ICON_FRAME_HANDHELD,
+                    color: ${ if hud.frame_kind() == StageFrameKind::Handheld { INK } else { MUTED } },
+                    size: Dimension::px(13)
+                )
+            } on Tap { push_action(&act_handheld, HudAction::SelectFrame(StageFrameKind::Handheld)); }
+            StudioButton (
+                style: DOCK_ICON_BUTTON_STYLE,
+                tone: StudioButtonTone::DockItem,
+                hint_label: "Wide Bar 480×160",
+                hint_key: ""
+            ) {
+                Icon (
+                    path: ICON_FRAME_BAR,
+                    color: ${ if hud.frame_kind() == StageFrameKind::Bar { INK } else { MUTED } },
+                    size: Dimension::px(13)
+                )
+            } on Tap { push_action(&act_bar, HudAction::SelectFrame(StageFrameKind::Bar)); }
+        }
+    }
+}
+
+/// Floating frosted inspector/telemetry strip perched above the stage dock
+/// when `I` is toggled (`id: "studio_inspector_popover"`).
+#[mirui::compose]
+fn compose_inspector_popover(hud: model!(PreviewHud), state: HostRef) -> Entity {
+    let act_rot = Rc::clone(&state);
+    let act_zout = Rc::clone(&state);
+    let act_zin = Rc::clone(&state);
+    let act_bg_chk = Rc::clone(&state);
+    let act_bg_dark = Rc::clone(&state);
+    let act_bg_light = Rc::clone(&state);
+    let act_z_fit = Rc::clone(&state);
+    let act_z_1 = Rc::clone(&state);
+    let act_z_4 = Rc::clone(&state);
+    let act_z_8 = Rc::clone(&state);
+    ui! {
+        Row (
+            id: "studio_inspector_popover",
+            height: 32,
+            padding: Padding::hv_px(7, 4),
+            gap: 5,
+            border_radius: 10,
+            border: (BORDER, 1),
+            bg_color: DOCK_GLASS,
+            align: AlignItems::Center,
+            shrink: Fixed::ZERO
+        ) [
+            StudioElevation { strength: 1 },
+            BackgroundBlur::new(8),
+        ] {
+            if ${ !hud.viewing_assets() } {
+                Row (gap: 6, align: AlignItems::Center, shrink: Fixed::ZERO) {
+                    Row (style: TELEMETRY_CHIP_STYLE) {
+                        Text ("FRAME", text_color: FAINT, font_size: 8, paragraph: label())
+                        Text (
+                            ${ hud.render_time_label().clone() },
+                            text_color: OK,
+                            font_size: 10,
+                            paragraph: label()
+                        )
+                    }
+                    Row (style: TELEMETRY_CHIP_STYLE) {
+                        Text ("RAM", text_color: FAINT, font_size: 8, paragraph: label())
+                        Text (
+                            ${ hud.fb_ram_label().clone() },
+                            text_color: INFO_SOFT,
+                            font_size: 10,
+                            paragraph: label()
+                        )
+                    }
+                    Row (style: TELEMETRY_CHIP_STYLE) {
+                        View (
+                            width: 9,
+                            height: 9,
+                            border_radius: 2,
+                            border: (BORDER, 1),
+                            shrink: Fixed::ZERO,
+                            bg_color: ${
+                                if hud.eyedropper_active() {
+                                    ThemedColor::Raw(
+                                        Color::rgb(hud.eyedropper_r(), hud.eyedropper_g(), hud.eyedropper_b()),
+                                    )
+                                } else {
+                                    ThemedColor::Token(WELL)
+                                }
+                            }
+                        )
+                        Text (
+                            ${ hud.eyedropper_label().clone() },
+                            text_color: ${ if hud.eyedropper_active() { INK } else { MUTED } },
+                            font_size: 10,
+                            paragraph: label()
+                        )
+                    }
+                    if ${ hud.locked() } {
+                        Row (gap: 6, align: AlignItems::Center, shrink: Fixed::ZERO) {
+                            compose_dock_sep ()
+                            Row (style: SEG_GROUP_STYLE) {
+                                StudioButton (
+                                    style: DOCK_ICON_BUTTON_STYLE,
+                                    width: 22,
+                                    height: 20,
+                                    tone: StudioButtonTone::DockItem,
+                                    hint_label: "Zoom Out",
+                                    hint_key: "-"
+                                ) {
+                                    Icon (path: ICON_MINUS, color: MUTED, size: Dimension::px(10))
+                                } on Tap { push_action(&act_zout, HudAction::ZoomOut); }
+                                Row (
+                                    min_width: 24,
+                                    padding: Padding::hv_px(4, 0),
+                                    align: AlignItems::Center,
+                                    justify: JustifyContent::Center,
+                                    shrink: Fixed::ZERO
+                                ) {
+                                    Text (
+                                        ${ hud.scale_label().clone() },
+                                        text_color: INK,
+                                        font_size: 10,
+                                        paragraph: label()
+                                    )
+                                }
+                                StudioButton (
+                                    style: DOCK_ICON_BUTTON_STYLE,
+                                    width: 22,
+                                    height: 20,
+                                    tone: StudioButtonTone::DockItem,
+                                    hint_label: "Zoom In",
+                                    hint_key: "+"
+                                ) {
+                                    Icon (path: ICON_PLUS, color: MUTED, size: Dimension::px(10))
+                                } on Tap { push_action(&act_zin, HudAction::ZoomIn); }
+                            }
+                            StudioButton (
+                                style: COMPACT_BUTTON_STYLE,
+                                padding: Padding::hv_px(6, 0),
+                                tone: StudioButtonTone::Control,
+                                hint_label: "Rotate W↔H",
+                                hint_key: "O"
+                            ) {
+                                Icon (path: ICON_ROTATE, color: INK_SOFT, size: Dimension::px(11))
+                            } on Tap { push_action(&act_rot, HudAction::RotateOrientation); }
+                        }
+                    }
+                }
+            } else {
+                Row (gap: 6, align: AlignItems::Center, shrink: Fixed::ZERO) {
+                    if ${ hud.asset_spatial() || hud.asset_overview() } {
+                        Row (style: SEG_GROUP_STYLE) {
+                            StudioButton (
+                                style: COMPACT_BUTTON_STYLE,
+                                height: 20,
+                                tone: ${
+                                    if hud.backdrop_label() == "Checker" {
+                                        StudioButtonTone::DockActive
+                                    } else {
+                                        StudioButtonTone::DockItem
+                                    }
+                                },
+                                hint_label: "Checker Backdrop",
+                                hint_key: "B"
+                            ) {
+                                Text (
+                                    "Checker",
+                                    text_color: ${ if hud.backdrop_label() == "Checker" { INK } else { MUTED } },
+                                    font_size: 9,
+                                    paragraph: label()
+                                )
+                            } on Tap { push_action(&act_bg_chk, HudAction::SetBackdrop(AssetBackdrop::Checker)); }
+                            StudioButton (
+                                style: COMPACT_BUTTON_STYLE,
+                                height: 20,
+                                tone: ${
+                                    if hud.backdrop_label() == "Dark" {
+                                        StudioButtonTone::DockActive
+                                    } else {
+                                        StudioButtonTone::DockItem
+                                    }
+                                },
+                                hint_label: "Dark Backdrop",
+                                hint_key: "B"
+                            ) {
+                                Text (
+                                    "Dark",
+                                    text_color: ${ if hud.backdrop_label() == "Dark" { INK } else { MUTED } },
+                                    font_size: 9,
+                                    paragraph: label()
+                                )
+                            } on Tap { push_action(&act_bg_dark, HudAction::SetBackdrop(AssetBackdrop::Dark)); }
+                            StudioButton (
+                                style: COMPACT_BUTTON_STYLE,
+                                height: 20,
+                                tone: ${
+                                    if hud.backdrop_label() == "Light" {
+                                        StudioButtonTone::DockActive
+                                    } else {
+                                        StudioButtonTone::DockItem
+                                    }
+                                },
+                                hint_label: "Light Backdrop",
+                                hint_key: "B"
+                            ) {
+                                Text (
+                                    "Light",
+                                    text_color: ${ if hud.backdrop_label() == "Light" { INK } else { MUTED } },
+                                    font_size: 9,
+                                    paragraph: label()
+                                )
+                            } on Tap { push_action(&act_bg_light, HudAction::SetBackdrop(AssetBackdrop::Light)); }
+                        }
+                    }
+                    if ${ hud.asset_spatial() } {
+                        Row (style: SEG_GROUP_STYLE) {
+                            StudioButton (
+                                style: COMPACT_BUTTON_STYLE,
+                                height: 20,
+                                tone: ${
+                                    if hud.asset_zoom_label().starts_with("Fit") {
+                                        StudioButtonTone::DockActive
+                                    } else {
+                                        StudioButtonTone::DockItem
+                                    }
+                                },
+                                hint_label: "Fit to Window",
+                                hint_key: "0"
+                            ) {
+                                Text (
+                                    "Fit",
+                                    text_color: ${ if hud.asset_zoom_label().starts_with("Fit") { INK } else { MUTED } },
+                                    font_size: 9,
+                                    paragraph: label()
+                                )
+                            } on Tap { push_action(&act_z_fit, HudAction::ZoomResetFit); }
+                            StudioButton (
+                                style: COMPACT_BUTTON_STYLE,
+                                height: 20,
+                                tone: ${
+                                    if hud.asset_zoom_label() == "1×" {
+                                        StudioButtonTone::DockActive
+                                    } else {
+                                        StudioButtonTone::DockItem
+                                    }
+                                },
+                                hint_label: "Actual Size 1:1",
+                                hint_key: "1"
+                            ) {
+                                Text (
+                                    "1×",
+                                    text_color: ${ if hud.asset_zoom_label() == "1×" { INK } else { MUTED } },
+                                    font_size: 9,
+                                    paragraph: label()
+                                )
+                            } on Tap { push_action(&act_z_1, HudAction::ZoomActualSize); }
+                            StudioButton (
+                                style: COMPACT_BUTTON_STYLE,
+                                height: 20,
+                                tone: ${
+                                    if hud.asset_zoom_label() == "4×" {
+                                        StudioButtonTone::DockActive
+                                    } else {
+                                        StudioButtonTone::DockItem
+                                    }
+                                },
+                                hint_label: "Zoom 4×",
+                                hint_key: ""
+                            ) {
+                                Text (
+                                    "4×",
+                                    text_color: ${ if hud.asset_zoom_label() == "4×" { INK } else { MUTED } },
+                                    font_size: 9,
+                                    paragraph: label()
+                                )
+                            } on Tap { push_action(&act_z_4, HudAction::SetAssetZoom(4)); }
+                            StudioButton (
+                                style: COMPACT_BUTTON_STYLE,
+                                height: 20,
+                                tone: ${
+                                    if hud.asset_zoom_label() == "8×" {
+                                        StudioButtonTone::DockActive
+                                    } else {
+                                        StudioButtonTone::DockItem
+                                    }
+                                },
+                                hint_label: "Zoom 8×",
+                                hint_key: ""
+                            ) {
+                                Text (
+                                    "8×",
+                                    text_color: ${ if hud.asset_zoom_label() == "8×" { INK } else { MUTED } },
+                                    font_size: 9,
+                                    paragraph: label()
+                                )
+                            } on Tap { push_action(&act_z_8, HudAction::SetAssetZoom(8)); }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// Floating frosted keyboard shortcuts cheatsheet (`id: "studio_help_popover"`),
+/// hovering cleanly above the dock without shrinking or shifting the Guest canvas.
+#[mirui::compose]
+fn compose_shortcuts_popover() -> Entity {
+    ui! {
+        Row (
+            id: "studio_help_popover",
+            padding: Padding::hv_px(14, 10),
+            gap: 20,
+            border_radius: 11,
+            border: (BORDER, 1),
+            bg_color: DOCK_GLASS,
+            align: AlignItems::FlexStart,
+            shrink: Fixed::ZERO
+        ) [
+            StudioElevation { strength: 1 },
+            BackgroundBlur::new(8),
+        ] {
+            Column (gap: 4, align: AlignItems::FlexStart, shrink: Fixed::ZERO) {
+                Text ("VIEWPORT", text_color: FAINT, font_size: 9, paragraph: label())
+                Text (
+                    "L  Free / Lock   ·   O  Rotate",
+                    text_color: INK_SOFT,
+                    font_size: 10,
+                    paragraph: label()
+                )
+                Text (
+                    "Pinch / Wheel  Zoom   ·   0 / 1  Fit",
+                    text_color: INK_SOFT,
+                    font_size: 10,
+                    paragraph: label()
+                )
+                Text (
+                    "G  Pixel Grid   ·   B  Backdrop",
+                    text_color: INK_SOFT,
+                    font_size: 10,
+                    paragraph: label()
+                )
+            }
+            Column (gap: 4, align: AlignItems::FlexStart, shrink: Fixed::ZERO) {
+                Text ("PLAYBACK", text_color: FAINT, font_size: 9, paragraph: label())
+                Text (
+                    "Space  Pause   ·   , / .  Step",
+                    text_color: INK_SOFT,
+                    font_size: 10,
+                    paragraph: label()
+                )
+                Text (
+                    "[ / ]  Switch   ·   A  Overview",
+                    text_color: INK_SOFT,
+                    font_size: 10,
+                    paragraph: label()
+                )
+                Text (
+                    "T  Theme   ·   F  Format   ·   R  Reload",
+                    text_color: INK_SOFT,
+                    font_size: 10,
+                    paragraph: label()
+                )
+            }
+            Column (gap: 4, align: AlignItems::FlexStart, shrink: Fixed::ZERO) {
+                Text ("STUDIO", text_color: FAINT, font_size: 9, paragraph: label())
+                Text (
+                    "S  State   ·   I  Telemetry   ·   ?  Keys",
+                    text_color: INK_SOFT,
+                    font_size: 10,
+                    paragraph: label()
+                )
+                Text (
+                    "F2  Assets   ·   Tab  Hide HUD",
+                    text_color: INK_SOFT,
+                    font_size: 10,
+                    paragraph: label()
+                )
+                Text (
+                    "Cmd/Ctrl+S  Save PNG",
+                    text_color: INK_SOFT,
+                    font_size: 10,
+                    paragraph: label()
+                )
+            }
+        }
+    }
+}
+
+/// Icon-first floating frosted stage dock matching Web Playground's
+/// `.mv-stage-dock` (`BackgroundBlur::new(8)`, `11px` radius, fixed-width
+/// `26×24` segmented icon keys with zero layout shift).
+#[mirui::compose]
+fn compose_floating_stage_dock(hud: model!(PreviewHud), state: HostRef) -> Entity {
+    let act_theme = Rc::clone(&state);
+    let act_grid = Rc::clone(&state);
+    let act_insp = Rc::clone(&state);
+    let act_help = Rc::clone(&state);
+    let act_pause = Rc::clone(&state);
+    let act_step = Rc::clone(&state);
+    let act_reload = Rc::clone(&state);
+    let act_audio = Rc::clone(&state);
+    let act_azout = Rc::clone(&state);
+    let act_ztoggle = Rc::clone(&state);
+    let act_azin = Rc::clone(&state);
+    let act_bg = Rc::clone(&state);
+    ui! {
+        Row (
+            id: "studio_stage_dock",
+            height: DOCK_HEIGHT,
+            padding: Padding::hv_px(5, 4),
+            gap: 4,
+            border_radius: 11,
+            border: (BORDER, 1),
+            bg_color: DOCK_GLASS,
+            align: AlignItems::Center,
+            shrink: Fixed::ZERO
+        ) [
+            StudioElevation { strength: 1 },
+            BackgroundBlur::new(8),
+        ] {
+            if ${ !hud.viewing_assets() } {
+                Row (gap: 5, align: AlignItems::Center, shrink: Fixed::ZERO) {
+                    compose_device_picker (hud.clone(), Rc::clone(&state))
+                    compose_dock_sep ()
+                }
+            } else {
+                Row (gap: 5, align: AlignItems::Center, shrink: Fixed::ZERO) {
+                    if ${ hud.asset_spatial() } {
+                        Row (gap: 5, align: AlignItems::Center, shrink: Fixed::ZERO) {
+                            Row (style: SEG_GROUP_STYLE) {
+                                StudioButton (
+                                    style: DOCK_ICON_BUTTON_STYLE,
+                                    width: 22,
+                                    tone: StudioButtonTone::DockItem,
+                                    hint_label: "Zoom Out",
+                                    hint_key: "-"
+                                ) {
+                                    Icon (path: ICON_MINUS, color: MUTED, size: Dimension::px(10))
+                                } on Tap { push_action(&act_azout, HudAction::ZoomOut); }
+                                StudioButton (
+                                    height: DOCK_KEY_HEIGHT,
+                                    padding: Padding::hv_px(6, 0),
+                                    border_radius: 5,
+                                    tone: ${
+                                        if hud.asset_zoom_label().starts_with("Fit") {
+                                            StudioButtonTone::DockItem
+                                        } else {
+                                            StudioButtonTone::DockActive
+                                        }
+                                    },
+                                    hint_label: "Toggle Fit / 1:1",
+                                    hint_key: "0 / 1",
+                                    direction: FlexDirection::Row,
+                                    align: AlignItems::Center,
+                                    shrink: Fixed::ZERO
+                                ) {
+                                    Text (
+                                        ${ hud.asset_zoom_label().clone() },
+                                        text_color: ${ if hud.asset_zoom_label().starts_with("Fit") { INK_SOFT } else { INK } },
+                                        font_size: 10,
+                                        paragraph: label()
+                                    )
+                                } on Tap { push_action(&act_ztoggle, HudAction::ZoomToggleFitActual); }
+                                StudioButton (
+                                    style: DOCK_ICON_BUTTON_STYLE,
+                                    width: 22,
+                                    tone: StudioButtonTone::DockItem,
+                                    hint_label: "Zoom In",
+                                    hint_key: "+"
+                                ) {
+                                    Icon (path: ICON_PLUS, color: MUTED, size: Dimension::px(10))
+                                } on Tap { push_action(&act_azin, HudAction::ZoomIn); }
+                            }
+                            compose_dock_sep ()
+                        }
+                    }
+                }
+            }
+
+            // Standalone Preview Theme toggle (Moon / Sun, matches Web `.mv-dock-icon.standalone`).
+            StudioButton (
+                style: DOCK_ICON_BUTTON_STYLE,
+                border_radius: 6,
+                tone: ${
+                    if hud.theme_dark() {
+                        StudioButtonTone::DockItem
+                    } else {
+                        StudioButtonTone::WarnActive
+                    }
+                },
+                hint_label: "Preview Theme",
+                hint_key: "T"
+            ) {
+                Icon (
+                    path: ${ if hud.theme_dark() { ICON_MOON } else { ICON_SUN } },
+                    color: ${ if hud.theme_dark() { MUTED } else { WARN } },
+                    size: Dimension::px(13)
+                )
+            } on Tap { push_action(&act_theme, HudAction::ToggleTheme); }
+            compose_dock_sep ()
+
+            // Inspect tools segmented group (Backdrop / Pixel Grid / Telemetry / Keys).
+            Row (style: SEG_GROUP_STYLE) {
+                if ${ hud.asset_spatial() || hud.asset_overview() } {
+                    StudioButton (
+                        style: DOCK_ICON_BUTTON_STYLE,
+                        tone: ${
+                            if hud.backdrop_label() != "Checker" {
+                                StudioButtonTone::PrimaryActive
+                            } else {
+                                StudioButtonTone::DockItem
+                            }
+                        },
+                        hint_label: "Cycle Backdrop",
+                        hint_key: "B"
+                    ) {
+                        Icon (
+                            path: ICON_BACKDROP,
+                            color: ${ if hud.backdrop_label() != "Checker" { PRIMARY_SOFT } else { MUTED } },
+                            size: Dimension::px(12)
+                        )
+                    } on Tap { push_action(&act_bg, HudAction::CycleBackdrop); }
+                }
+                if ${ !hud.viewing_assets() || hud.asset_spatial() } {
+                    StudioButton (
+                        style: DOCK_ICON_BUTTON_STYLE,
+                        tone: ${
+                            if hud.pixel_grid() {
+                                StudioButtonTone::InfoActive
+                            } else {
+                                StudioButtonTone::DockItem
+                            }
+                        },
+                        hint_label: "Pixel Grid",
+                        hint_key: "G"
+                    ) {
+                        Icon (
+                            path: ICON_GRID,
+                            color: ${ if hud.pixel_grid() { INFO } else { MUTED } },
+                            size: Dimension::px(12)
+                        )
+                    } on Tap { push_action(&act_grid, HudAction::TogglePixelGrid); }
+                }
+                StudioButton (
+                    style: DOCK_ICON_BUTTON_STYLE,
+                    tone: ${
+                        if hud.inspector_open() {
+                            StudioButtonTone::InfoActive
+                        } else {
+                            StudioButtonTone::DockItem
+                        }
+                    },
+                    hint_label: "Telemetry & Options",
+                    hint_key: "I"
+                ) {
+                    Icon (
+                        path: ICON_INSPECTOR,
+                        color: ${ if hud.inspector_open() { INFO } else { MUTED } },
+                        size: Dimension::px(12)
+                    )
+                } on Tap { push_action(&act_insp, HudAction::ToggleInspector); }
+                StudioButton (
+                    style: DOCK_ICON_BUTTON_STYLE,
+                    tone: ${
+                        if hud.help_open() {
+                            StudioButtonTone::PrimaryActive
+                        } else {
+                            StudioButtonTone::DockItem
+                        }
+                    },
+                    hint_label: "Shortcuts",
+                    hint_key: "?"
+                ) {
+                    Text (
+                        "?",
+                        text_color: ${ if hud.help_open() { PRIMARY_SOFT } else { MUTED } },
+                        font_size: 11,
+                        paragraph: label()
+                    )
+                } on Tap { push_action(&act_help, HudAction::ToggleHelp); }
+            }
+            compose_dock_sep ()
+
+            // Playback, Reload & Audio segmented group.
+            Row (style: SEG_GROUP_STYLE) {
+                if ${ hud.is_animated() } {
+                    StudioButton (
+                        style: DOCK_ICON_BUTTON_STYLE,
+                        tone: ${ if hud.paused() { StudioButtonTone::WarnActive } else { StudioButtonTone::DockItem } },
+                        hint_label: "Play / Pause",
+                        hint_key: "Space"
+                    ) {
+                        Icon (
+                            path: ${ if hud.paused() { ICON_PLAY } else { ICON_PAUSE } },
+                            color: ${ if hud.paused() { WARN } else { MUTED } },
+                            size: Dimension::px(12)
+                        )
+                    } on Tap { push_action(&act_pause, HudAction::TogglePause); }
+                    StudioButton (
+                        style: DOCK_ICON_BUTTON_STYLE,
+                        tone: StudioButtonTone::DockItem,
+                        hint_label: "Step Frame",
+                        hint_key: "."
+                    ) {
+                        Icon (path: ICON_STEP, color: MUTED, size: Dimension::px(12))
+                    } on Tap { push_action(&act_step, HudAction::StepFrame); }
+                }
+                StudioButton (
+                    style: DOCK_ICON_BUTTON_STYLE,
+                    tone: StudioButtonTone::DockItem,
+                    hint_label: "Reload",
+                    hint_key: "R"
+                ) {
+                    Icon (path: ICON_REFRESH, color: MUTED, size: Dimension::px(12))
+                } on Tap { push_action(&act_reload, HudAction::Reload); }
+                if ${ !hud.viewing_assets() } {
+                    StudioButton (
+                        style: DOCK_ICON_BUTTON_STYLE,
+                        tone: ${
+                            if hud.audio_muted() {
+                                StudioButtonTone::ErrorActive
+                            } else {
+                                StudioButtonTone::DockItem
+                            }
+                        },
+                        hint_label: "Audio Mute",
+                        hint_key: "M"
+                    ) {
+                        Icon (
+                            path: ${ if hud.audio_muted() { ICON_VOLUME_OFF } else { ICON_VOLUME_ON } },
+                            color: ${ if hud.audio_muted() { ERR } else { MUTED } },
+                            size: Dimension::px(12)
+                        )
+                    } on Tap { push_action(&act_audio, HudAction::ToggleAudioMute); }
                 }
             }
         }
@@ -209,7 +1220,7 @@ fn compose_floating_bar(hud: model!(PreviewHud)) -> Entity {
 #[mirui::compose]
 fn compose_diag_banner(hud: model!(PreviewHud), state: HostRef) -> Entity {
     ui! {
-        Column (width: Dimension::FULL, align: AlignItems::Stretch) {
+        Column (width: Dimension::FULL, align: AlignItems::Stretch, shrink: Fixed::ZERO) {
             Row (width: Dimension::FULL, height: 1, bg_color: ERR_BORDER)
             Row (
                 width: Dimension::FULL,
@@ -220,7 +1231,7 @@ fn compose_diag_banner(hud: model!(PreviewHud), state: HostRef) -> Entity {
                 align: AlignItems::Center,
                 justify: JustifyContent::SpaceBetween
             ) {
-                Row (gap: 7, align: AlignItems::Center) {
+                Row (gap: 7, align: AlignItems::Center, grow: Fixed::ONE) {
                     Icon (path: ICON_ALERT, color: ERR, size: Dimension::px(12))
                     Text (
                         ${ hud.diag_summary().clone() },
@@ -233,7 +1244,8 @@ fn compose_diag_banner(hud: model!(PreviewHud), state: HostRef) -> Entity {
                     tone: StudioButtonTone::Danger,
                     hint_label: "Diagnostics",
                     hint_key: "",
-                    padding: Padding::hv_px(9, 3),
+                    height: 21,
+                    padding: Padding::hv_px(8, 0),
                     border_radius: 5,
                     direction: FlexDirection::Row,
                     align: AlignItems::Center,
@@ -262,930 +1274,10 @@ fn compose_diag_banner(hud: model!(PreviewHud), state: HostRef) -> Entity {
     }
 }
 
-#[mirui::compose]
-fn compose_shortcuts_card() -> Entity {
-    ui! {
-        Column (width: Dimension::FULL, align: AlignItems::Stretch) {
-            Row (width: Dimension::FULL, height: 1, bg_color: BORDER)
-            Row (
-                width: Dimension::FULL,
-                height: HELP_CARD_HEIGHT - 1,
-                padding: Padding::hv_px(14, 10),
-                gap: 20,
-                bg_color: PANEL,
-                align: AlignItems::FlexStart,
-                justify: JustifyContent::SpaceBetween
-            ) {
-                Column (gap: 5, align: AlignItems::FlexStart) {
-                    Text ("VIEWPORT & SCALE", text_color: MUTED, font_size: 9, paragraph: label())
-                    Text (
-                        "L  Lock / Free   ·   O  Rotate W↔H",
-                        text_color: INK_SOFT,
-                        font_size: 10,
-                        paragraph: label()
-                    )
-                    Text (
-                        "Pinch / Cmd+Wheel  Zoom   ·   0 / 1  Fit / 1:1",
-                        text_color: INK_SOFT,
-                        font_size: 10,
-                        paragraph: label()
-                    )
-                    Text (
-                        "2-Finger / Drag  Pan   ·   G  Pixel Grid   ·   B  Backdrop",
-                        text_color: INK_SOFT,
-                        font_size: 10,
-                        paragraph: label()
-                    )
-                }
-                Column (gap: 5, align: AlignItems::FlexStart) {
-                    Text (
-                        "PLAYBACK & ASSETS",
-                        text_color: MUTED,
-                        font_size: 9,
-                        paragraph: label()
-                    )
-                    Text (
-                        "Space  Play / Pause   ·   , / .  Step Frame",
-                        text_color: INK_SOFT,
-                        font_size: 10,
-                        paragraph: label()
-                    )
-                    Text (
-                        "← / →  or  [ / ]  Switch   ·   A  Grid Overview",
-                        text_color: INK_SOFT,
-                        font_size: 10,
-                        paragraph: label()
-                    )
-                    Text (
-                        "T  Dark / Light   ·   F  RGBA ↔ 565   ·   R  Reload",
-                        text_color: INK_SOFT,
-                        font_size: 10,
-                        paragraph: label()
-                    )
-                }
-                Column (gap: 5, align: AlignItems::FlexStart) {
-                    Text ("STUDIO TOOLS", text_color: MUTED, font_size: 9, paragraph: label())
-                    Text (
-                        "S  Live Models   ·   I  Inspector   ·   ?  Keys",
-                        text_color: INK_SOFT,
-                        font_size: 10,
-                        paragraph: label()
-                    )
-                    Text (
-                        "F2  Bundle Assets   ·   Tab  Toggle HUD",
-                        text_color: INK_SOFT,
-                        font_size: 10,
-                        paragraph: label()
-                    )
-                    Text (
-                        "Cmd/Ctrl+S  Save PNG Snapshot",
-                        text_color: INK_SOFT,
-                        font_size: 10,
-                        paragraph: label()
-                    )
-                }
-            }
-        }
-    }
-}
-
-#[mirui::compose]
-fn compose_preset_button(
-    hud: model!(PreviewHud),
-    state: HostRef,
-    w: u16,
-    h: u16,
-    size_tag: &'static str,
-    hint: &'static str,
-) -> Entity {
-    ui! {
-        StudioButton (
-            style: COMPACT_BUTTON_STYLE,
-            tone: ${
-                if hud.size_label() == size_tag {
-                    StudioButtonTone::PrimaryActive
-                } else {
-                    StudioButtonTone::Ghost
-                }
-            },
-            hint_label: hint,
-            hint_key: size_tag
-        ) {
-            Text (size_tag, text_color: INK_SOFT, font_size: 9, paragraph: label())
-        } on Tap { push_action(&state, HudAction::ApplyPreset(w, h)); }
-    }
-}
-
-#[mirui::compose]
-fn compose_inspector_strip(hud: model!(PreviewHud), state: HostRef) -> Entity {
-    let act_rot = Rc::clone(&state);
-    let act_grid = Rc::clone(&state);
-    let act_help = Rc::clone(&state);
-    let act_bg_chk = Rc::clone(&state);
-    let act_bg_dark = Rc::clone(&state);
-    let act_bg_light = Rc::clone(&state);
-    let act_z_fit = Rc::clone(&state);
-    let act_z_1 = Rc::clone(&state);
-    let act_z_4 = Rc::clone(&state);
-    let act_z_8 = Rc::clone(&state);
-    ui! {
-        Column (width: Dimension::FULL, align: AlignItems::Stretch) {
-            Row (width: Dimension::FULL, height: 1, bg_color: BORDER)
-            Row (
-                width: Dimension::FULL,
-                height: INSPECTOR_HEIGHT - 1,
-                padding: Padding::hv_px(10, 0),
-                gap: 8,
-                bg_color: PANEL,
-                align: AlignItems::Center,
-                justify: JustifyContent::SpaceBetween
-            ) {
-                Row (gap: 6, align: AlignItems::Center, shrink: Fixed::ZERO) {
-                    if ${ !hud.viewing_assets() } {
-                        Row (style: TELEMETRY_CHIP_STYLE) {
-                            Text ("FRAME", text_color: MUTED, font_size: 9, paragraph: label())
-                            Text (
-                                ${ hud.render_time_label().clone() },
-                                text_color: OK,
-                                font_size: 10,
-                                paragraph: label()
-                            )
-                        }
-                        Row (style: TELEMETRY_CHIP_STYLE) {
-                            Text ("RAM", text_color: MUTED, font_size: 9, paragraph: label())
-                            Text (
-                                ${ hud.fb_ram_label().clone() },
-                                text_color: INFO_SOFT,
-                                font_size: 10,
-                                paragraph: label()
-                            )
-                        }
-                    } else {
-                        Row (style: TELEMETRY_CHIP_STYLE) {
-                            Text (
-                                ${ hud.asset_kind_badge().clone() },
-                                text_color: PRIMARY_SOFT,
-                                font_size: 9,
-                                paragraph: label()
-                            )
-                            Text (
-                                ${ hud.asset_spec_label().clone() },
-                                text_color: INK,
-                                font_size: 10,
-                                paragraph: label()
-                            )
-                        }
-                    }
-                    if ${ !hud.viewing_assets() || hud.asset_spatial() } {
-                        Row (style: TELEMETRY_CHIP_STYLE, gap: 5) {
-                            View (
-                                width: 10,
-                                height: 10,
-                                border_radius: 2,
-                                border: (BORDER, 1),
-                                shrink: Fixed::ZERO,
-                                bg_color: ${
-                                    if hud.eyedropper_active() {
-                                        ThemedColor::Raw(
-                                            Color::rgb(hud.eyedropper_r(), hud.eyedropper_g(), hud.eyedropper_b()),
-                                        )
-                                    } else {
-                                        ThemedColor::Token(ELEVATED)
-                                    }
-                                }
-                            )
-                            Text (
-                                ${ hud.eyedropper_label().clone() },
-                                text_color: ${ if hud.eyedropper_active() { INK } else { MUTED } },
-                                font_size: 10,
-                                paragraph: label()
-                            )
-                        }
-                    }
-                }
-                Row (gap: 5, align: AlignItems::Center, shrink: Fixed::ZERO) {
-                    if ${ !hud.viewing_assets() } {
-                        Row (style: INSPECTOR_WELL_STYLE) {
-                            compose_preset_button (
-                                hud.clone(),
-                                Rc::clone(&state),
-                                160,
-                                80,
-                                "160×80",
-                                "Compact"
-                            )
-                            compose_preset_button (
-                                hud.clone(),
-                                Rc::clone(&state),
-                                240,
-                                240,
-                                "240×240",
-                                "Square"
-                            )
-                            compose_preset_button (
-                                hud.clone(),
-                                Rc::clone(&state),
-                                320,
-                                240,
-                                "320×240",
-                                "QVGA"
-                            )
-                            compose_preset_button (
-                                hud.clone(),
-                                Rc::clone(&state),
-                                480,
-                                320,
-                                "480×320",
-                                "HVGA"
-                            )
-                        }
-                    } else {
-                        Row (gap: 5, align: AlignItems::Center, shrink: Fixed::ZERO) {
-                            if ${ hud.asset_spatial() || hud.asset_overview() } {
-                                Row (style: INSPECTOR_WELL_STYLE) {
-                                    StudioButton (
-                                        style: COMPACT_BUTTON_STYLE,
-                                        tone: ${
-                                            if hud.backdrop_label() == "Checker" {
-                                                StudioButtonTone::PrimaryActive
-                                            } else {
-                                                StudioButtonTone::Ghost
-                                            }
-                                        },
-                                        hint_label: "Checker Backdrop",
-                                        hint_key: "B"
-                                    ) {
-                                        Text (
-                                            "Checker",
-                                            text_color: INK_SOFT,
-                                            font_size: 9,
-                                            paragraph: label()
-                                        )
-                                    } on Tap { push_action(&act_bg_chk, HudAction::SetBackdrop(AssetBackdrop::Checker)); }
-                                    StudioButton (
-                                        style: COMPACT_BUTTON_STYLE,
-                                        tone: ${
-                                            if hud.backdrop_label() == "Dark" {
-                                                StudioButtonTone::PrimaryActive
-                                            } else {
-                                                StudioButtonTone::Ghost
-                                            }
-                                        },
-                                        hint_label: "Dark Backdrop",
-                                        hint_key: "B"
-                                    ) {
-                                        Text (
-                                            "Dark",
-                                            text_color: INK_SOFT,
-                                            font_size: 9,
-                                            paragraph: label()
-                                        )
-                                    } on Tap { push_action(&act_bg_dark, HudAction::SetBackdrop(AssetBackdrop::Dark)); }
-                                    StudioButton (
-                                        style: COMPACT_BUTTON_STYLE,
-                                        tone: ${
-                                            if hud.backdrop_label() == "Light" {
-                                                StudioButtonTone::PrimaryActive
-                                            } else {
-                                                StudioButtonTone::Ghost
-                                            }
-                                        },
-                                        hint_label: "Light Backdrop",
-                                        hint_key: "B"
-                                    ) {
-                                        Text (
-                                            "Light",
-                                            text_color: INK_SOFT,
-                                            font_size: 9,
-                                            paragraph: label()
-                                        )
-                                    } on Tap { push_action(&act_bg_light, HudAction::SetBackdrop(AssetBackdrop::Light)); }
-                                }
-                            }
-                            if ${ hud.asset_spatial() } {
-                                Row (style: INSPECTOR_WELL_STYLE) {
-                                    StudioButton (
-                                        style: COMPACT_BUTTON_STYLE,
-                                        tone: ${
-                                            if hud.asset_zoom_label().starts_with("Fit") {
-                                                StudioButtonTone::PrimaryActive
-                                            } else {
-                                                StudioButtonTone::Ghost
-                                            }
-                                        },
-                                        hint_label: "Fit to Window",
-                                        hint_key: "0"
-                                    ) {
-                                        Text (
-                                            "Fit",
-                                            text_color: INK_SOFT,
-                                            font_size: 9,
-                                            paragraph: label()
-                                        )
-                                    } on Tap { push_action(&act_z_fit, HudAction::ZoomResetFit); }
-                                    StudioButton (
-                                        style: COMPACT_BUTTON_STYLE,
-                                        tone: ${
-                                            if hud.asset_zoom_label() == "1×" {
-                                                StudioButtonTone::PrimaryActive
-                                            } else {
-                                                StudioButtonTone::Ghost
-                                            }
-                                        },
-                                        hint_label: "Actual Size 1:1",
-                                        hint_key: "1"
-                                    ) {
-                                        Text (
-                                            "1×",
-                                            text_color: INK_SOFT,
-                                            font_size: 9,
-                                            paragraph: label()
-                                        )
-                                    } on Tap { push_action(&act_z_1, HudAction::ZoomActualSize); }
-                                    StudioButton (
-                                        style: COMPACT_BUTTON_STYLE,
-                                        tone: ${
-                                            if hud.asset_zoom_label() == "4×" {
-                                                StudioButtonTone::PrimaryActive
-                                            } else {
-                                                StudioButtonTone::Ghost
-                                            }
-                                        },
-                                        hint_label: "Zoom 4×",
-                                        hint_key: ""
-                                    ) {
-                                        Text (
-                                            "4×",
-                                            text_color: INK_SOFT,
-                                            font_size: 9,
-                                            paragraph: label()
-                                        )
-                                    } on Tap { push_action(&act_z_4, HudAction::SetAssetZoom(4)); }
-                                    StudioButton (
-                                        style: COMPACT_BUTTON_STYLE,
-                                        tone: ${
-                                            if hud.asset_zoom_label() == "8×" {
-                                                StudioButtonTone::PrimaryActive
-                                            } else {
-                                                StudioButtonTone::Ghost
-                                            }
-                                        },
-                                        hint_label: "Zoom 8×",
-                                        hint_key: ""
-                                    ) {
-                                        Text (
-                                            "8×",
-                                            text_color: INK_SOFT,
-                                            font_size: 9,
-                                            paragraph: label()
-                                        )
-                                    } on Tap { push_action(&act_z_8, HudAction::SetAssetZoom(8)); }
-                                }
-                            }
-                        }
-                    }
-                    Row (style: INSPECTOR_WELL_STYLE, gap: 2) {
-                        if ${ !hud.viewing_assets() } {
-                            StudioButton (
-                                style: COMPACT_BUTTON_STYLE,
-                                padding: Padding::hv_px(5, 3),
-                                tone: StudioButtonTone::Ghost,
-                                hint_label: "Rotate W↔H",
-                                hint_key: "O"
-                            ) {
-                                Icon (path: ICON_ROTATE, color: INK_SOFT, size: Dimension::px(11))
-                            } on Tap { push_action(&act_rot, HudAction::RotateOrientation); }
-                        }
-                        if ${ !hud.viewing_assets() || hud.asset_spatial() } {
-                            StudioButton (
-                                style: COMPACT_BUTTON_STYLE,
-                                padding: Padding::hv_px(5, 3),
-                                tone: ${ if hud.pixel_grid() { StudioButtonTone::InfoActive } else { StudioButtonTone::Ghost } },
-                                hint_label: "Pixel Grid",
-                                hint_key: "G"
-                            ) {
-                                Icon (
-                                    path: ICON_GRID,
-                                    color: ${ if hud.pixel_grid() { INFO_SOFT } else { INK_SOFT } },
-                                    size: Dimension::px(11)
-                                )
-                            } on Tap { push_action(&act_grid, HudAction::TogglePixelGrid); }
-                        }
-                        StudioButton (
-                            style: COMPACT_BUTTON_STYLE,
-                            padding: Padding::hv_px(6, 2),
-                            tone: ${
-                                if hud.help_open() {
-                                    StudioButtonTone::PrimaryActive
-                                } else {
-                                    StudioButtonTone::Ghost
-                                }
-                            },
-                            hint_label: "Shortcuts",
-                            hint_key: "?"
-                        ) {
-                            Text (
-                                "?",
-                                text_color: ${ if hud.help_open() { PRIMARY_SOFT } else { INK_SOFT } },
-                                font_size: 10,
-                                paragraph: label()
-                            )
-                        } on Tap { push_action(&act_help, HudAction::ToggleHelp); }
-                    }
-                }
-            }
-        }
-    }
-}
-
-#[mirui::compose]
-fn compose_left_cluster(hud: model!(PreviewHud), state: HostRef) -> Entity {
-    let act_prev = Rc::clone(&state);
-    let act_next = Rc::clone(&state);
-    let act_overview = Rc::clone(&state);
-    ui! {
-        Row (gap: 6, align: AlignItems::Center, shrink: Fixed::ZERO) {
-            Row (
-                width: 14,
-                height: 14,
-                border_radius: 7,
-                align: AlignItems::Center,
-                justify: JustifyContent::Center,
-                shrink: Fixed::ZERO,
-                bg_color: ${
-                    if !hud.diag_summary().is_empty() {
-                        ERR_BG
-                    } else if hud.is_animated() && hud.paused() {
-                        WARN_BG
-                    } else {
-                        OK_BG
-                    }
-                }
-            ) {
-                View (
-                    width: 6,
-                    height: 6,
-                    border_radius: 3,
-                    shrink: Fixed::ZERO,
-                    bg_color: ${
-                        if !hud.diag_summary().is_empty() {
-                            ERR
-                        } else if hud.is_animated() && hud.paused() {
-                            WARN
-                        } else {
-                            OK
-                        }
-                    }
-                )
-            }
-            if ${ hud.has_multiple_entries() } {
-                Row (style: WELL_STYLE) {
-                    if ${ hud.can_overview() } {
-                        StudioButton (
-                            style: ICON_BUTTON_STYLE,
-                            padding: Padding::hv_px(5, 4),
-                            tone: ${
-                                if hud.asset_overview() {
-                                    StudioButtonTone::PrimaryActive
-                                } else {
-                                    StudioButtonTone::Ghost
-                                }
-                            },
-                            hint_label: "All Assets Grid",
-                            hint_key: "A"
-                        ) {
-                            Icon (
-                                path: ICON_OVERVIEW,
-                                color: ${ if hud.asset_overview() { PRIMARY_SOFT } else { INK_SOFT } },
-                                size: Dimension::px(11)
-                            )
-                        } on Tap { push_action(&act_overview, HudAction::ToggleAssetOverview); }
-                        compose_divider ()
-                    }
-                    StudioButton (
-                        style: ICON_BUTTON_STYLE,
-                        padding: Padding::hv_px(3, 4),
-                        tone: StudioButtonTone::Ghost,
-                        hint_label: "Previous",
-                        hint_key: "←"
-                    ) {
-                        Icon (path: ICON_CHEVRON_LEFT, color: INK_SOFT, size: Dimension::px(10))
-                    } on Tap { push_action(&act_prev, HudAction::PrevEntry); }
-                    Row (
-                        padding: Padding::hv_px(3, 0),
-                        gap: 4,
-                        align: AlignItems::Center,
-                        shrink: Fixed::ZERO
-                    ) {
-                        Text (
-                            ${ hud.entry_label().clone() },
-                            text_color: INK,
-                            font_size: 11,
-                            paragraph: label()
-                        )
-                        Row (
-                            padding: Padding::hv_px(4, 1),
-                            border_radius: 4,
-                            bg_color: ELEVATED,
-                            align: AlignItems::Center,
-                            shrink: Fixed::ZERO
-                        ) {
-                            Text (
-                                ${ hud.entry_index_badge().clone() },
-                                text_color: MUTED,
-                                font_size: 9,
-                                paragraph: label()
-                            )
-                        }
-                    }
-                    StudioButton (
-                        style: ICON_BUTTON_STYLE,
-                        padding: Padding::hv_px(3, 4),
-                        tone: StudioButtonTone::Ghost,
-                        hint_label: "Next",
-                        hint_key: "→"
-                    ) {
-                        Icon (
-                            path: ICON_CHEVRON_RIGHT,
-                            color: INK_SOFT,
-                            size: Dimension::px(10)
-                        )
-                    } on Tap { push_action(&act_next, HudAction::NextEntry); }
-                }
-            } else {
-                Row (
-                    padding: Padding::hv_px(8, 4),
-                    border_radius: 7,
-                    border: (BORDER, 1),
-                    bg_color: PANEL,
-                    align: AlignItems::Center,
-                    shrink: Fixed::ZERO
-                ) {
-                    Text (
-                        ${ hud.entry_label().clone() },
-                        text_color: INK,
-                        font_size: 11,
-                        paragraph: label()
-                    )
-                }
-            }
-        }
-    }
-}
-
-#[mirui::compose]
-fn compose_viewport_capsule(hud: model!(PreviewHud), state: HostRef) -> Entity {
-    let act_lock = Rc::clone(&state);
-    let act_zout = Rc::clone(&state);
-    let act_zin = Rc::clone(&state);
-    let act_azout = Rc::clone(&state);
-    let act_azin = Rc::clone(&state);
-    let act_ztoggle = Rc::clone(&state);
-    let act_fmt = Rc::clone(&state);
-    ui! {
-        Row (style: WELL_STYLE) {
-            if ${ !hud.viewing_assets() } {
-                Row (gap: 2, align: AlignItems::Center, shrink: Fixed::ZERO) {
-                    StudioButton (
-                        style: ICON_BUTTON_STYLE,
-                        padding: Padding::hv_px(6, 4),
-                        gap: 4,
-                        tone: ${ if hud.locked() { StudioButtonTone::PrimaryActive } else { StudioButtonTone::Ghost } },
-                        hint_label: "Lock / Free Size",
-                        hint_key: "L"
-                    ) {
-                        Icon (
-                            path: ${ if hud.locked() { ICON_LOCK } else { ICON_UNLOCK } },
-                            color: ${ if hud.locked() { PRIMARY_SOFT } else { MUTED } },
-                            size: Dimension::px(11)
-                        )
-                        Text (
-                            ${ hud.size_label().clone() },
-                            text_color: ${ if hud.locked() { PRIMARY_SOFT } else { INK_SOFT } },
-                            font_size: 10,
-                            paragraph: label()
-                        )
-                    } on Tap { push_action(&act_lock, HudAction::ToggleLock); }
-                    if ${ hud.locked() } {
-                        Row (gap: 2, align: AlignItems::Center, shrink: Fixed::ZERO) {
-                            compose_divider ()
-                            StudioButton (
-                                style: ICON_BUTTON_STYLE,
-                                padding: Padding::hv_px(3, 4),
-                                tone: StudioButtonTone::Ghost,
-                                hint_label: "Zoom Out",
-                                hint_key: "-"
-                            ) {
-                                Icon (path: ICON_MINUS, color: MUTED, size: Dimension::px(10))
-                            } on Tap { push_action(&act_zout, HudAction::ZoomOut); }
-                            Text (
-                                ${ hud.scale_label().clone() },
-                                text_color: INK,
-                                font_size: 10,
-                                paragraph: label()
-                            )
-                            StudioButton (
-                                style: ICON_BUTTON_STYLE,
-                                padding: Padding::hv_px(3, 4),
-                                tone: StudioButtonTone::Ghost,
-                                hint_label: "Zoom In",
-                                hint_key: "+"
-                            ) {
-                                Icon (path: ICON_PLUS, color: MUTED, size: Dimension::px(10))
-                            } on Tap { push_action(&act_zin, HudAction::ZoomIn); }
-                        }
-                    }
-                }
-            } else {
-                Row (gap: 2, align: AlignItems::Center, shrink: Fixed::ZERO) {
-                    if ${ hud.asset_spatial() } {
-                        Row (gap: 2, align: AlignItems::Center, shrink: Fixed::ZERO) {
-                            StudioButton (
-                                style: ICON_BUTTON_STYLE,
-                                padding: Padding::hv_px(3, 4),
-                                tone: StudioButtonTone::Ghost,
-                                hint_label: "Zoom Out",
-                                hint_key: "-"
-                            ) {
-                                Icon (path: ICON_MINUS, color: MUTED, size: Dimension::px(10))
-                            } on Tap { push_action(&act_azout, HudAction::ZoomOut); }
-                            StudioButton (
-                                style: ICON_BUTTON_STYLE,
-                                padding: Padding::hv_px(6, 4),
-                                tone: ${
-                                    if hud.asset_zoom_label().starts_with("Fit") {
-                                        StudioButtonTone::Ghost
-                                    } else {
-                                        StudioButtonTone::PrimaryActive
-                                    }
-                                },
-                                hint_label: "Toggle Fit / 1:1",
-                                hint_key: "0 / 1"
-                            ) {
-                                Text (
-                                    ${ hud.asset_zoom_label().clone() },
-                                    text_color: ${ if hud.asset_zoom_label().starts_with("Fit") { INK } else { PRIMARY_SOFT } },
-                                    font_size: 10,
-                                    paragraph: label()
-                                )
-                            } on Tap { push_action(&act_ztoggle, HudAction::ZoomToggleFitActual); }
-                            StudioButton (
-                                style: ICON_BUTTON_STYLE,
-                                padding: Padding::hv_px(3, 4),
-                                tone: StudioButtonTone::Ghost,
-                                hint_label: "Zoom In",
-                                hint_key: "+"
-                            ) {
-                                Icon (path: ICON_PLUS, color: MUTED, size: Dimension::px(10))
-                            } on Tap { push_action(&act_azin, HudAction::ZoomIn); }
-                        }
-                    }
-                }
-            }
-            if ${ !hud.viewing_assets() || hud.asset_spatial() } {
-                compose_divider ()
-            }
-            StudioButton (
-                style: ICON_BUTTON_STYLE,
-                padding: Padding::hv_px(6, 4),
-                tone: ${ if hud.is_rgb565() { StudioButtonTone::InfoActive } else { StudioButtonTone::Ghost } },
-                hint_label: "Color Format",
-                hint_key: "F"
-            ) {
-                Text (
-                    ${ if hud.is_rgb565() { "565" } else { "RGBA" } },
-                    text_color: ${ if hud.is_rgb565() { INFO_SOFT } else { MUTED } },
-                    font_size: 10,
-                    paragraph: label()
-                )
-            } on Tap { push_action(&act_fmt, HudAction::ToggleFormat); }
-        }
-    }
-}
-
-#[mirui::compose]
-fn compose_tools_capsule(hud: model!(PreviewHud), state: HostRef) -> Entity {
-    let act_pause = Rc::clone(&state);
-    let act_step = Rc::clone(&state);
-    let act_reload = Rc::clone(&state);
-    let act_bg = Rc::clone(&state);
-    let act_grid = Rc::clone(&state);
-    let act_theme = Rc::clone(&state);
-    let act_audio = Rc::clone(&state);
-    let act_models = Rc::clone(&state);
-    let act_insp = Rc::clone(&state);
-    ui! {
-        Row (style: WELL_STYLE, gap: 1) {
-            if ${ hud.is_animated() } {
-                StudioButton (
-                    style: ICON_BUTTON_STYLE,
-                    tone: ${ if hud.paused() { StudioButtonTone::WarnActive } else { StudioButtonTone::Ghost } },
-                    hint_label: "Play / Pause",
-                    hint_key: "Space"
-                ) {
-                    Icon (
-                        path: ${ if hud.paused() { ICON_PLAY } else { ICON_PAUSE } },
-                        color: ${ if hud.paused() { WARN } else { OK } },
-                        size: Dimension::px(11)
-                    )
-                } on Tap { push_action(&act_pause, HudAction::TogglePause); }
-                StudioButton (
-                    style: ICON_BUTTON_STYLE,
-                    tone: StudioButtonTone::Ghost,
-                    hint_label: "Step Frame",
-                    hint_key: "."
-                ) {
-                    Icon (path: ICON_STEP, color: INK_SOFT, size: Dimension::px(11))
-                } on Tap { push_action(&act_step, HudAction::StepFrame); }
-                compose_divider ()
-            }
-            StudioButton (
-                style: ICON_BUTTON_STYLE,
-                tone: StudioButtonTone::Ghost,
-                hint_label: "Reload",
-                hint_key: "R"
-            ) {
-                Icon (path: ICON_REFRESH, color: INK_SOFT, size: Dimension::px(11))
-            } on Tap { push_action(&act_reload, HudAction::Reload); }
-            compose_divider ()
-            if ${ hud.asset_spatial() || hud.asset_overview() } {
-                Row (gap: 1, align: AlignItems::Center, shrink: Fixed::ZERO) {
-                    StudioButton (
-                        style: ICON_BUTTON_STYLE,
-                        tone: ${
-                            if hud.backdrop_label() != "Checker" {
-                                StudioButtonTone::PrimaryActive
-                            } else {
-                                StudioButtonTone::Ghost
-                            }
-                        },
-                        hint_label: "Cycle Backdrop",
-                        hint_key: "B"
-                    ) {
-                        Icon (
-                            path: ICON_BACKDROP,
-                            color: ${ if hud.backdrop_label() != "Checker" { PRIMARY_SOFT } else { INK_SOFT } },
-                            size: Dimension::px(11)
-                        )
-                    } on Tap { push_action(&act_bg, HudAction::CycleBackdrop); }
-                    if ${ hud.asset_spatial() } {
-                        StudioButton (
-                            style: ICON_BUTTON_STYLE,
-                            tone: ${ if hud.pixel_grid() { StudioButtonTone::InfoActive } else { StudioButtonTone::Ghost } },
-                            hint_label: "Pixel Grid",
-                            hint_key: "G"
-                        ) {
-                            Icon (
-                                path: ICON_GRID,
-                                color: ${ if hud.pixel_grid() { INFO_SOFT } else { INK_SOFT } },
-                                size: Dimension::px(11)
-                            )
-                        } on Tap { push_action(&act_grid, HudAction::TogglePixelGrid); }
-                    }
-                }
-            }
-            StudioButton (
-                style: ICON_BUTTON_STYLE,
-                tone: ${ if hud.theme_dark() { StudioButtonTone::Ghost } else { StudioButtonTone::WarnActive } },
-                hint_label: "Theme",
-                hint_key: "T"
-            ) {
-                Icon (
-                    path: ${ if hud.theme_dark() { ICON_MOON } else { ICON_SUN } },
-                    color: ${ if hud.theme_dark() { INK_SOFT } else { WARN } },
-                    size: Dimension::px(11)
-                )
-            } on Tap { push_action(&act_theme, HudAction::ToggleTheme); }
-            if ${ !hud.viewing_assets() } {
-                StudioButton (
-                    style: ICON_BUTTON_STYLE,
-                    tone: ${
-                        if hud.audio_muted() {
-                            StudioButtonTone::ErrorActive
-                        } else {
-                            StudioButtonTone::Ghost
-                        }
-                    },
-                    hint_label: "Audio Mute",
-                    hint_key: "M"
-                ) {
-                    Icon (
-                        path: ${ if hud.audio_muted() { ICON_VOLUME_OFF } else { ICON_VOLUME_ON } },
-                        color: ${ if hud.audio_muted() { ERR } else { INK_SOFT } },
-                        size: Dimension::px(11)
-                    )
-                } on Tap { push_action(&act_audio, HudAction::ToggleAudioMute); }
-                compose_divider ()
-                StudioButton (
-                    style: ICON_BUTTON_STYLE,
-                    tone: ${
-                        if hud.models_open() {
-                            StudioButtonTone::PrimaryActive
-                        } else {
-                            StudioButtonTone::Ghost
-                        }
-                    },
-                    hint_label: "Live Models",
-                    hint_key: "S"
-                ) {
-                    Icon (
-                        path: ICON_MODELS,
-                        color: ${ if hud.models_open() { PRIMARY_SOFT } else { INK_SOFT } },
-                        size: Dimension::px(11)
-                    )
-                } on Tap { push_action(&act_models, HudAction::ToggleModels); }
-            }
-            StudioButton (
-                style: ICON_BUTTON_STYLE,
-                tone: ${
-                    if hud.inspector_open() {
-                        StudioButtonTone::PrimaryActive
-                    } else {
-                        StudioButtonTone::Ghost
-                    }
-                },
-                hint_label: "Inspector",
-                hint_key: "I"
-            ) {
-                Icon (
-                    path: ICON_INSPECTOR,
-                    color: ${ if hud.inspector_open() { PRIMARY_SOFT } else { INK_SOFT } },
-                    size: Dimension::px(11)
-                )
-            } on Tap { push_action(&act_insp, HudAction::ToggleInspector); }
-        }
-    }
-}
-
-#[mirui::compose]
-fn compose_dock(hud: model!(PreviewHud), state: HostRef) -> Entity {
-    let act_assets = Rc::clone(&state);
-    let act_snap = Rc::clone(&state);
-    ui! {
-        Column (width: Dimension::FULL, align: AlignItems::Stretch) {
-            Row (width: Dimension::FULL, height: 1, bg_color: SHADOW)
-            Row (width: Dimension::FULL, height: 1, bg_color: BORDER)
-            Row (
-                width: Dimension::FULL,
-                height: HUD_HEIGHT - 2,
-                padding: Padding::hv_px(10, 0),
-                gap: 6,
-                bg_color: CHROME,
-                align: AlignItems::Center,
-                justify: JustifyContent::SpaceBetween
-            ) {
-                compose_left_cluster (hud.clone(), Rc::clone(&state))
-                Row (gap: 5, align: AlignItems::Center, shrink: Fixed::ZERO) {
-                    compose_viewport_capsule (hud.clone(), Rc::clone(&state))
-                    compose_tools_capsule (hud.clone(), Rc::clone(&state))
-                    if ${ hud.has_assets() } {
-                        StudioButton (
-                            tone: ${
-                                if hud.viewing_assets() {
-                                    StudioButtonTone::PrimaryActive
-                                } else {
-                                    StudioButtonTone::Ghost
-                                }
-                            },
-                            hint_label: "Bundle Assets",
-                            hint_key: "F2",
-                            padding: Padding::hv_px(7, 5),
-                            gap: 4,
-                            border_radius: 7,
-                            border: (BORDER, 1),
-                            direction: FlexDirection::Row,
-                            align: AlignItems::Center,
-                            shrink: Fixed::ZERO
-                        ) {
-                            Icon (
-                                path: ICON_LAYERS,
-                                color: ${ if hud.viewing_assets() { PRIMARY_SOFT } else { INK_SOFT } },
-                                size: Dimension::px(11)
-                            )
-                            Text ("Assets", text_color: INK, font_size: 10, paragraph: label())
-                        } on Tap { push_action(&act_assets, HudAction::ToggleAssets); }
-                    }
-                    StudioButton (
-                        tone: StudioButtonTone::Accent,
-                        hint_label: "Save PNG",
-                        hint_key: "Cmd+S",
-                        padding: Padding::hv_px(9, 5),
-                        gap: 4,
-                        border_radius: 7,
-                        direction: FlexDirection::Row,
-                        align: AlignItems::Center,
-                        shrink: Fixed::ZERO
-                    ) {
-                        Icon (path: ICON_CAMERA, color: ON_PRIMARY, size: Dimension::px(11))
-                        Text ("Snap", text_color: ON_PRIMARY, font_size: 10, paragraph: label())
-                    } on Tap { push_action(&act_snap, HudAction::SaveSnapshot); }
-                }
-            }
-        }
-    }
-}
-
-/// Top-level Playground-Studio host composition.
+/// Top-level Web-Playground-parity Studio host composition:
+/// 3-column Studio architecture with a left Stage column (`36px` top strip +
+/// dot-grid stage + floating frosted dock/popovers + optional diag bar) and an
+/// aligned full-height right-docked Live State sidebar.
 #[mirui::compose]
 pub(crate) fn preview_host_ui(
     hud: model!(PreviewHud),
@@ -1193,66 +1285,103 @@ pub(crate) fn preview_host_ui(
     state: HostRef,
 ) -> Entity {
     ui! {
-        Column (
+        Row (
             width: Dimension::FULL,
             height: Dimension::FULL,
             bg_color: CANVAS,
             align: AlignItems::Stretch
         ) {
-            Row (
-                width: Dimension::FULL,
+            Column (
                 grow: Fixed::ONE,
+                height: Dimension::FULL,
                 align: AlignItems::Stretch
             ) {
+                if ${ hud.hud_visible() } {
+                    compose_top_strip (hud.clone(), Rc::clone(&state))
+                }
                 StageDotGridView (
                     state: Some(Rc::clone(&state)),
-                    bezel_alpha: ${ hud.stage_bezel_alpha() },
+                    bezel_alpha: ${ hud.stage_grid_alpha() },
                     animate: (bezel_alpha = SNAPPY),
+                    width: Dimension::FULL,
                     grow: Fixed::ONE,
-                    height: Dimension::FULL,
                     clip_children: true
                 ) {
                     StageBezelView (
                         state: Some(Rc::clone(&state)),
+                        frame_kind: ${ hud.frame_kind() },
                         bezel_alpha: ${ hud.stage_bezel_alpha() },
+                        margin_l: ${ hud.stage_margin_l() },
+                        margin_t: ${ hud.stage_margin_t() },
+                        margin_r: ${ hud.stage_margin_r() },
+                        margin_b: ${ hud.stage_margin_b() },
                         position: Position::Absolute,
-                        left: ${ hud.stage_vis_x() - Fixed::from_int(STAGE_FRAME_MARGIN) },
-                        top: ${ hud.stage_vis_y() - Fixed::from_int(STAGE_FRAME_MARGIN) },
-                        width: ${ hud.stage_vis_w() + Fixed::from_int(STAGE_FRAME_MARGIN * 2) },
-                        height: ${ hud.stage_vis_h() + Fixed::from_int(STAGE_FRAME_MARGIN * 2) },
-                        animate: (left = SNAPPY, top = SNAPPY, width = SNAPPY, height = SNAPPY, bezel_alpha = SNAPPY)
+                        left: ${ hud.stage_vis_x() - hud.stage_margin_l() },
+                        top: ${ hud.stage_vis_y() - hud.stage_margin_t() },
+                        width: ${ hud.stage_vis_w() + hud.stage_margin_l() + hud.stage_margin_r() },
+                        height: ${ hud.stage_vis_h() + hud.stage_margin_t() + hud.stage_margin_b() },
+                        animate: (
+                            left = SNAPPY,
+                            top = SNAPPY,
+                            width = SNAPPY,
+                            height = SNAPPY,
+                            margin_l = SNAPPY,
+                            margin_t = SNAPPY,
+                            margin_r = SNAPPY,
+                            margin_b = SNAPPY,
+                            bezel_alpha = SNAPPY,
+                        )
                     )
                     GuestViewportView (
                         id: "studio_guest_viewport",
                         state: Some(Rc::clone(&state)),
                         rev: ${ hud.frame_rev() },
                         pixel_grid: ${ hud.pixel_grid() },
+                        screen_radius: ${ hud.stage_screen_radius() },
                         position: Position::Absolute,
                         left: ${ hud.stage_vis_x() },
                         top: ${ hud.stage_vis_y() },
                         width: ${ hud.stage_vis_w() },
                         height: ${ hud.stage_vis_h() },
-                        animate: (left = SNAPPY, top = SNAPPY, width = SNAPPY, height = SNAPPY)
+                        animate: (
+                            left = SNAPPY,
+                            top = SNAPPY,
+                            width = SNAPPY,
+                            height = SNAPPY,
+                            screen_radius = SNAPPY,
+                        )
                     )
+                    compose_floating_hint (hud.clone())
+                    if ${ hud.hud_visible() } {
+                        Column (
+                            position: Position::Absolute,
+                            left: 0,
+                            top: 0,
+                            width: Dimension::FULL,
+                            height: Dimension::FULL,
+                            padding: Padding::hv_px(12, DOCK_BOTTOM_MARGIN),
+                            gap: 8,
+                            justify: JustifyContent::FlexEnd,
+                            align: AlignItems::Center
+                        ) [
+                            IgnoreHitTest,
+                        ] {
+                            if ${ hud.help_open() } {
+                                compose_shortcuts_popover ()
+                            }
+                            if ${ hud.inspector_open() } {
+                                compose_inspector_popover (hud.clone(), Rc::clone(&state))
+                            }
+                            compose_floating_stage_dock (hud.clone(), Rc::clone(&state))
+                        }
+                    }
                 }
-                if ${ hud.hud_visible() && hud.models_open() } {
-                    compose_models_sidebar (models.clone(), Rc::clone(&state))
+                if ${ !hud.diag_summary().is_empty() } {
+                    compose_diag_banner (hud.clone(), Rc::clone(&state))
                 }
             }
-            compose_floating_bar (hud.clone())
-            if ${ !hud.diag_summary().is_empty() } {
-                compose_diag_banner (hud.clone(), Rc::clone(&state))
-            }
-            if ${ hud.hud_visible() } {
-                Column (width: Dimension::FULL, align: AlignItems::Stretch) {
-                    if ${ hud.help_open() } {
-                        compose_shortcuts_card ()
-                    }
-                    if ${ hud.inspector_open() } {
-                        compose_inspector_strip (hud.clone(), Rc::clone(&state))
-                    }
-                    compose_dock (hud.clone(), Rc::clone(&state))
-                }
+            if ${ hud.hud_visible() && hud.models_open() } {
+                compose_models_sidebar (models.clone(), Rc::clone(&state))
             }
         }
     }

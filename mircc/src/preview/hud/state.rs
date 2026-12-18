@@ -1,18 +1,20 @@
-//! Reactive HUD model (`PreviewHud`), Guest pixel buffer (`GuestFrameBuffer`),
-//! and host action/state coordinator (`SharedHostState`).
+//! Reactive HUD model (`PreviewHud`, `PreviewTabItem`), Guest pixel buffer
+//! (`GuestFrameBuffer`), and host action/state coordinator (`SharedHostState`).
 
 use std::path::PathBuf;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use mirui::anim::without_animation;
+use mirui::core::model::ModelList;
 use mirui::ecs::World;
 use mirui::render::texture::{AlignedBytes, ColorFormat, SharedTexturePixels, Texture};
 use mirui::types::{Fixed, PhysicalRect, Rect};
 
 use super::models::{ModelTreeController, ModelUiAction};
+use super::stage::StageFrameKind;
 use super::style::{
-    DIAG_BAR_HEIGHT, DIAG_DRAWER_EXTRA, HELP_CARD_HEIGHT, HUD_HEIGHT, INSPECTOR_HEIGHT,
-    MODELS_PANEL_WIDTH, STAGE_PADDING,
+    DIAG_BAR_HEIGHT, DIAG_DRAWER_EXTRA, DOCK_CLEARANCE, DOCK_KEY_GAP, DOCK_KEY_WIDTH,
+    FREE_CARD_MARGIN, MODELS_PANEL_WIDTH, STAGE_PADDING, TOP_STRIP_HEIGHT,
 };
 use crate::preview::assets::{AssetBackdrop, AssetPixelSample, AssetZoom};
 use crate::preview::config::{AssetKind, PreviewColorFormat, PreviewTheme};
@@ -22,11 +24,13 @@ use crate::preview::watcher::FileWatcher;
 /// Interactive actions dispatched by clicking Studio HUD controls or pressing shortcuts.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum HudAction {
+    SelectEntry(usize),
     PrevEntry,
     NextEntry,
     JumpFirstEntry,
     JumpLastEntry,
     ToggleLock,
+    SelectFrame(StageFrameKind),
     ApplyPreset(u16, u16),
     RotateOrientation,
     TogglePixelGrid,
@@ -56,6 +60,104 @@ pub enum HudAction {
     DismissOverlay,
 }
 
+/// One clickable `#[preview]` tab inside the top 36px preview strip.
+#[mirui::model]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct PreviewTabItem {
+    #[observe]
+    pub index: usize,
+    #[observe]
+    pub name: String,
+    #[observe]
+    pub dim_label: String,
+    #[observe]
+    pub active: bool,
+}
+
+#[mirui::model]
+impl PreviewTabItem {
+    pub fn apply_spec(&mut self, next: PreviewTabItem) {
+        if self.index != next.index {
+            self.index = next.index;
+        }
+        if self.name != next.name {
+            self.name = next.name;
+        }
+        if self.dim_label != next.dim_label {
+            self.dim_label = next.dim_label;
+        }
+        if self.active != next.active {
+            self.active = next.active;
+        }
+    }
+}
+
+/// Computed target stage layout & chassis geometry pushed into [`PreviewHud`].
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct StageTargets {
+    pub vis_x: Fixed,
+    pub vis_y: Fixed,
+    pub vis_w: Fixed,
+    pub vis_h: Fixed,
+    pub grid_alpha: Fixed,
+    pub bezel_alpha: Fixed,
+    pub margin_l: Fixed,
+    pub margin_t: Fixed,
+    pub margin_r: Fixed,
+    pub margin_b: Fixed,
+    pub screen_radius: Fixed,
+    pub frame_kind: StageFrameKind,
+}
+
+/// Plain snapshot of all [`PreviewHud`] fields pushed atomically on state change.
+pub(crate) struct PreviewHudSnapshot {
+    pub entry_label: String,
+    pub entry_index_badge: String,
+    pub has_multiple_entries: bool,
+    pub use_inline_tabs: bool,
+    pub tabs: Vec<PreviewTabItem>,
+    pub size_label: String,
+    pub scale_label: String,
+    pub is_rgb565: bool,
+    pub stub_badge: String,
+    pub flash_note: String,
+    pub hover_label: String,
+    pub hover_key: String,
+    pub diag_summary: String,
+    pub diag_details: String,
+    pub diag_expanded: bool,
+    pub theme_dark: bool,
+    pub audio_muted: bool,
+    pub paused: bool,
+    pub locked: bool,
+    pub hud_visible: bool,
+    pub has_assets: bool,
+    pub viewing_assets: bool,
+    pub asset_overview: bool,
+    pub can_overview: bool,
+    pub asset_spatial: bool,
+    pub is_animated: bool,
+    pub asset_kind_badge: String,
+    pub asset_spec_label: String,
+    pub asset_zoom_label: String,
+    pub backdrop_label: String,
+    pub inspector_open: bool,
+    pub models_open: bool,
+    pub model_count_badge: String,
+    pub help_open: bool,
+    pub pixel_grid: bool,
+    pub render_time_label: String,
+    pub fb_ram_label: String,
+    pub eyedropper_label: String,
+    pub eyedropper_r: u8,
+    pub eyedropper_g: u8,
+    pub eyedropper_b: u8,
+    pub eyedropper_active: bool,
+    pub stage: StageTargets,
+    pub picker_slider_visible: bool,
+    pub picker_slider_x: Fixed,
+}
+
 /// Reactive host chrome state driven through mirui's high-level `#[model]` API.
 #[mirui::model]
 pub struct PreviewHud {
@@ -65,6 +167,9 @@ pub struct PreviewHud {
     pub entry_index_badge: String,
     #[observe]
     pub has_multiple_entries: bool,
+    #[observe]
+    pub use_inline_tabs: bool,
+    pub preview_tabs: mirui::model!(owned ModelList<PreviewTabItem>),
     #[observe]
     pub size_label: String,
     #[observe]
@@ -120,6 +225,8 @@ pub struct PreviewHud {
     #[observe]
     pub models_open: bool,
     #[observe]
+    pub model_count_badge: String,
+    #[observe]
     pub help_open: bool,
     #[observe]
     pub pixel_grid: bool,
@@ -146,14 +253,99 @@ pub struct PreviewHud {
     #[observe]
     pub stage_vis_h: Fixed,
     #[observe]
+    pub stage_grid_alpha: Fixed,
+    #[observe]
     pub stage_bezel_alpha: Fixed,
+    #[observe]
+    pub stage_margin_l: Fixed,
+    #[observe]
+    pub stage_margin_t: Fixed,
+    #[observe]
+    pub stage_margin_r: Fixed,
+    #[observe]
+    pub stage_margin_b: Fixed,
+    #[observe]
+    pub stage_screen_radius: Fixed,
+    #[observe]
+    pub frame_kind: StageFrameKind,
+    #[observe]
+    pub picker_slider_visible: bool,
+    #[observe]
+    pub picker_slider_x: Fixed,
     #[observe]
     pub frame_rev: u64,
 }
 
 #[mirui::model]
 impl PreviewHud {
-    pub fn apply_snapshot(&mut self, next: PreviewHud, bump_frame: bool) {
+    pub(crate) fn from_snapshot(snap: PreviewHudSnapshot) -> Self {
+        let mut tab_list = ModelList::new();
+        let _ = tab_list.reserve(snap.tabs.len());
+        for tab in snap.tabs {
+            let _ = tab_list.try_push(tab);
+        }
+        Self {
+            entry_label: snap.entry_label,
+            entry_index_badge: snap.entry_index_badge,
+            has_multiple_entries: snap.has_multiple_entries,
+            use_inline_tabs: snap.use_inline_tabs,
+            preview_tabs: tab_list.into(),
+            size_label: snap.size_label,
+            scale_label: snap.scale_label,
+            is_rgb565: snap.is_rgb565,
+            stub_badge: snap.stub_badge,
+            flash_note: snap.flash_note,
+            hover_label: snap.hover_label,
+            hover_key: snap.hover_key,
+            diag_summary: snap.diag_summary,
+            diag_details: snap.diag_details,
+            diag_expanded: snap.diag_expanded,
+            theme_dark: snap.theme_dark,
+            audio_muted: snap.audio_muted,
+            paused: snap.paused,
+            locked: snap.locked,
+            hud_visible: snap.hud_visible,
+            has_assets: snap.has_assets,
+            viewing_assets: snap.viewing_assets,
+            asset_overview: snap.asset_overview,
+            can_overview: snap.can_overview,
+            asset_spatial: snap.asset_spatial,
+            is_animated: snap.is_animated,
+            asset_kind_badge: snap.asset_kind_badge,
+            asset_spec_label: snap.asset_spec_label,
+            asset_zoom_label: snap.asset_zoom_label,
+            backdrop_label: snap.backdrop_label,
+            inspector_open: snap.inspector_open,
+            models_open: snap.models_open,
+            model_count_badge: snap.model_count_badge,
+            help_open: snap.help_open,
+            pixel_grid: snap.pixel_grid,
+            render_time_label: snap.render_time_label,
+            fb_ram_label: snap.fb_ram_label,
+            eyedropper_label: snap.eyedropper_label,
+            eyedropper_r: snap.eyedropper_r,
+            eyedropper_g: snap.eyedropper_g,
+            eyedropper_b: snap.eyedropper_b,
+            eyedropper_active: snap.eyedropper_active,
+            stage_vis_x: snap.stage.vis_x,
+            stage_vis_y: snap.stage.vis_y,
+            stage_vis_w: snap.stage.vis_w,
+            stage_vis_h: snap.stage.vis_h,
+            stage_grid_alpha: snap.stage.grid_alpha,
+            stage_bezel_alpha: snap.stage.bezel_alpha,
+            stage_margin_l: snap.stage.margin_l,
+            stage_margin_t: snap.stage.margin_t,
+            stage_margin_r: snap.stage.margin_r,
+            stage_margin_b: snap.stage.margin_b,
+            stage_screen_radius: snap.stage.screen_radius,
+            frame_kind: snap.stage.frame_kind,
+            picker_slider_visible: snap.picker_slider_visible,
+            picker_slider_x: snap.picker_slider_x,
+            frame_rev: 0,
+        }
+    }
+
+    pub(crate) fn apply_snapshot(&mut self, next: PreviewHudSnapshot, bump_frame: bool) {
         macro_rules! set_if_changed {
             ($field:ident) => {
                 if self.$field != next.$field {
@@ -164,6 +356,7 @@ impl PreviewHud {
         set_if_changed!(entry_label);
         set_if_changed!(entry_index_badge);
         set_if_changed!(has_multiple_entries);
+        set_if_changed!(use_inline_tabs);
         set_if_changed!(size_label);
         set_if_changed!(scale_label);
         set_if_changed!(is_rgb565);
@@ -191,6 +384,7 @@ impl PreviewHud {
         set_if_changed!(backdrop_label);
         set_if_changed!(inspector_open);
         set_if_changed!(models_open);
+        set_if_changed!(model_count_badge);
         set_if_changed!(help_open);
         set_if_changed!(pixel_grid);
         set_if_changed!(render_time_label);
@@ -200,38 +394,71 @@ impl PreviewHud {
         set_if_changed!(eyedropper_g);
         set_if_changed!(eyedropper_b);
         set_if_changed!(eyedropper_active);
-        set_if_changed!(stage_vis_x);
-        set_if_changed!(stage_vis_y);
-        set_if_changed!(stage_vis_w);
-        set_if_changed!(stage_vis_h);
-        set_if_changed!(stage_bezel_alpha);
+        set_if_changed!(picker_slider_visible);
+        set_if_changed!(picker_slider_x);
+        self.set_stage_targets(next.stage);
+
+        let same_tabs = self.preview_tabs.len() == next.tabs.len()
+            && self
+                .preview_tabs
+                .iter()
+                .zip(next.tabs.iter())
+                .all(|(cur, spec)| cur.index() == spec.index);
+        if same_tabs {
+            for (idx, spec) in next.tabs.into_iter().enumerate() {
+                if let Some(tab) = self.preview_tabs.get_mut(idx) {
+                    tab.apply_spec(spec);
+                }
+            }
+        } else {
+            self.preview_tabs.clear();
+            let _ = self.preview_tabs.reserve(next.tabs.len());
+            for spec in next.tabs {
+                let _ = self.preview_tabs.try_push(spec);
+            }
+        }
+
         if bump_frame {
             self.frame_rev = self.frame_rev.wrapping_add(1);
         }
     }
 
-    pub fn set_stage_targets(
-        &mut self,
-        vis_x: Fixed,
-        vis_y: Fixed,
-        vis_w: Fixed,
-        vis_h: Fixed,
-        bezel_alpha: Fixed,
-    ) {
-        if self.stage_vis_x != vis_x {
-            self.stage_vis_x = vis_x;
+    pub(crate) fn set_stage_targets(&mut self, stage: StageTargets) {
+        if self.stage_vis_x != stage.vis_x {
+            self.stage_vis_x = stage.vis_x;
         }
-        if self.stage_vis_y != vis_y {
-            self.stage_vis_y = vis_y;
+        if self.stage_vis_y != stage.vis_y {
+            self.stage_vis_y = stage.vis_y;
         }
-        if self.stage_vis_w != vis_w {
-            self.stage_vis_w = vis_w;
+        if self.stage_vis_w != stage.vis_w {
+            self.stage_vis_w = stage.vis_w;
         }
-        if self.stage_vis_h != vis_h {
-            self.stage_vis_h = vis_h;
+        if self.stage_vis_h != stage.vis_h {
+            self.stage_vis_h = stage.vis_h;
         }
-        if self.stage_bezel_alpha != bezel_alpha {
-            self.stage_bezel_alpha = bezel_alpha;
+        if self.stage_grid_alpha != stage.grid_alpha {
+            self.stage_grid_alpha = stage.grid_alpha;
+        }
+        if self.stage_bezel_alpha != stage.bezel_alpha {
+            self.stage_bezel_alpha = stage.bezel_alpha;
+        }
+        if self.stage_margin_l != stage.margin_l {
+            self.stage_margin_l = stage.margin_l;
+        }
+        if self.stage_margin_t != stage.margin_t {
+            self.stage_margin_t = stage.margin_t;
+        }
+        if self.stage_margin_r != stage.margin_r {
+            self.stage_margin_r = stage.margin_r;
+        }
+        if self.stage_margin_b != stage.margin_b {
+            self.stage_margin_b = stage.margin_b;
+        }
+        if self.stage_screen_radius != stage.screen_radius {
+            self.stage_screen_radius = stage.screen_radius;
+        }
+        if self.frame_kind != stage.frame_kind {
+            self.frame_kind = stage.frame_kind;
         }
     }
 
@@ -339,6 +566,7 @@ pub(crate) struct SharedHostState {
     pub(crate) guest_rect: Rect,
     pub(crate) stage_size: (u16, u16),
     pub(crate) scale: u8,
+    pub(crate) frame_kind: StageFrameKind,
     pub(crate) hud_visible: bool,
     pub(crate) diag_expanded: bool,
     pub(crate) inspector_open: bool,
@@ -368,6 +596,57 @@ pub(crate) struct SharedHostState {
 }
 
 impl SharedHostState {
+    /// Construct a fresh [`SharedHostState`] with consistent initial `frame_kind`
+    /// and zeroed transient flags.
+    pub(crate) fn new(
+        session: PreviewSession,
+        frame: Option<GuestFrameBuffer>,
+        stage_size: (u16, u16),
+        scale: u8,
+        hud_visible: bool,
+    ) -> Self {
+        let (gw, gh) = session.logical_size();
+        let frame_kind = if session.is_size_locked() && !session.is_asset_mode() {
+            StageFrameKind::Custom
+        } else {
+            StageFrameKind::Free
+        };
+        Self {
+            session,
+            frame,
+            guest_rect: Rect::new(0, 0, gw, gh),
+            stage_size,
+            scale: scale.clamp(1, 6),
+            frame_kind,
+            hud_visible,
+            diag_expanded: false,
+            inspector_open: false,
+            models_open: false,
+            help_open: false,
+            pixel_grid: false,
+            watcher: None,
+            flash_note: None,
+            hovered_hint: None,
+            eyedropper: None,
+            last_asset_hover: None,
+            cursor_pointer: false,
+            pending_actions: Vec::new(),
+            pending_model_actions: Vec::new(),
+            model_tree: ModelTreeController::default(),
+            hud_dirty: false,
+            models_dirty: false,
+            model_sync_accum_ns: 0,
+            request_editor_focus: false,
+            clear_editor_focus: false,
+            hover_dirty: false,
+            eyedropper_dirty: false,
+            frame_dirty: false,
+            pending_guest_damage: PhysicalRect::EMPTY,
+            guest_input_pending: false,
+            title_dirty: false,
+        }
+    }
+
     pub(crate) fn sync_guest_pixels(&mut self) {
         let (w, h, rgba) = self.session.guest_rgba_pixels();
         if let Some(frame) = self.frame.as_mut() {
@@ -514,10 +793,11 @@ impl SharedHostState {
         )
     }
 
-    fn entry_display(&self) -> (String, String, bool) {
+    fn entry_display(&self) -> (String, String, bool, bool, Vec<PreviewTabItem>) {
         match self.session.view_mode() {
             ViewMode::Module => {
-                let total = self.session.entries().len();
+                let entries = self.session.entries();
+                let total = entries.len();
                 let idx = self.session.active_entry_index();
                 let name = self
                     .session
@@ -529,12 +809,42 @@ impl SharedHostState {
                 } else {
                     String::new()
                 };
-                (name, badge, total > 1)
+                let use_inline = total > 0 && total <= 5;
+                let tabs = if use_inline {
+                    let (cur_w, cur_h) = self.session.logical_size();
+                    entries
+                        .iter()
+                        .enumerate()
+                        .map(|(i, e)| {
+                            let active = i == idx;
+                            let (tw, th) = if active {
+                                (cur_w, cur_h)
+                            } else {
+                                (e.width, e.height)
+                            };
+                            PreviewTabItem {
+                                index: i,
+                                name: e.name.clone(),
+                                dim_label: format!("{tw}×{th}"),
+                                active,
+                            }
+                        })
+                        .collect()
+                } else {
+                    Vec::new()
+                };
+                (name, badge, total > 1, use_inline, tabs)
             }
             ViewMode::Asset(idx) => {
                 let total = self.session.assets().len();
                 if self.session.is_asset_overview() {
-                    return ("All Assets".to_string(), format!("{total}"), total > 1);
+                    return (
+                        "All Assets".to_string(),
+                        format!("{total}"),
+                        total > 1,
+                        false,
+                        Vec::new(),
+                    );
                 }
                 let file_stem = self
                     .session
@@ -563,7 +873,7 @@ impl SharedHostState {
                 } else {
                     String::new()
                 };
-                (name, badge, total > 1)
+                (name, badge, total > 1, false, Vec::new())
             }
         }
     }
@@ -637,14 +947,14 @@ impl SharedHostState {
                     s.b,
                     true,
                 ),
-                None => ("Hover asset".to_string(), 0, 0, 0, false),
+                None => ("Pick".to_string(), 0, 0, 0, false),
             }
         } else {
             match self.eyedropper {
                 Some((x, y, r, g, b)) => {
                     (format!("#{r:02X}{g:02X}{b:02X} ({x},{y})"), r, g, b, true)
                 }
-                None => ("Hover canvas".to_string(), 0, 0, 0, false),
+                None => ("Pick".to_string(), 0, 0, 0, false),
             }
         };
         (render_time, fb_ram, eye_label, er, eg, eb, eye_active)
@@ -652,8 +962,6 @@ impl SharedHostState {
 
     pub(crate) fn update_eyedropper(&mut self, guest_pos: Option<(Fixed, Fixed)>) {
         if self.session.is_asset_spatial() {
-            // Asset canvas tracks exact source-texture pixels inside `AssetCanvasPlugin`;
-            // change detection runs after Guest processes the coalesced move batch.
             return;
         }
         if !self.inspector_open && !self.pixel_grid {
@@ -679,55 +987,157 @@ impl SharedHostState {
         }
     }
 
-    /// Target `(vis_x, vis_y, vis_w, vis_h, bezel_alpha)` driven through mirui's
-    /// declarative `animate: (... = SNAPPY)` property animation pool.
-    pub(crate) fn compute_stage_targets(&self) -> (Fixed, Fixed, Fixed, Fixed, Fixed) {
-        let stage_w = f32::from(self.stage_size.0.max(1));
-        let stage_h = f32::from(self.stage_size.1.max(1));
-        if self.session.is_size_locked() {
-            let (gw, gh) = self.session.logical_size();
-            let gw_f = f32::from(gw.max(1));
-            let gh_f = f32::from(gh.max(1));
-            let pad = (STAGE_PADDING * 2) as f32;
-            let avail_w = (stage_w - pad).max(16.0);
-            let avail_h = (stage_h - pad).max(16.0);
-            let desired_scale = f32::from(self.scale.max(1));
-            let max_fit_scale = (avail_w / gw_f).min(avail_h / gh_f).max(0.1);
-            let eff_scale = desired_scale.min(max_fit_scale);
-            let vis_w = (gw_f * eff_scale).round().min(stage_w).max(1.0);
-            let vis_h = (gh_f * eff_scale).round().min(stage_h).max(1.0);
-            let vis_x = ((stage_w - vis_w) * 0.5).floor().max(0.0);
-            let vis_y = ((stage_h - vis_h) * 0.5).floor().max(0.0);
+    /// Logical Guest size when unlocked (`Free` mode): reserves comfortable
+    /// margin & bottom floating-dock clearance in UI mode when HUD is visible,
+    /// and fills 100% of the stage in pure Asset mode or when HUD is hidden (`Tab`).
+    pub(crate) fn free_guest_target_size(&self) -> (u16, u16) {
+        let (sw, sh) = self.stage_size;
+        if self.hud_visible && !self.session.is_asset_mode() {
+            let m = FREE_CARD_MARGIN as u16;
+            let bot = DOCK_CLEARANCE as u16;
             (
-                Fixed::from_f32(vis_x),
-                Fixed::from_f32(vis_y),
-                Fixed::from_f32(vis_w),
-                Fixed::from_f32(vis_h),
-                Fixed::ONE,
+                sw.saturating_sub(m * 2).max(64),
+                sh.saturating_sub(m + bot).max(64),
             )
         } else {
-            (
-                Fixed::ZERO,
-                Fixed::ZERO,
-                Fixed::from_f32(stage_w),
-                Fixed::from_f32(stage_h),
-                Fixed::ZERO,
-            )
+            (sw.max(1), sh.max(1))
+        }
+    }
+
+    /// Target stage & chassis geometry driven through mirui's declarative
+    /// `animate: (... = SNAPPY)` property animation pool.
+    pub(crate) fn compute_stage_targets(&self) -> StageTargets {
+        let stage_w = f32::from(self.stage_size.0.max(1));
+        let stage_h = f32::from(self.stage_size.1.max(1));
+
+        // Pure Asset mode (`IMAGE` / `FRAMES` / `VECTOR` / `FONT` / Overview):
+        // full-bleed checkerboard/canvas behind the frosted floating dock.
+        if self.session.is_asset_mode() {
+            return StageTargets {
+                vis_x: Fixed::ZERO,
+                vis_y: Fixed::ZERO,
+                vis_w: Fixed::from_f32(stage_w),
+                vis_h: Fixed::from_f32(stage_h),
+                grid_alpha: Fixed::ZERO,
+                bezel_alpha: Fixed::ZERO,
+                margin_l: Fixed::ZERO,
+                margin_t: Fixed::ZERO,
+                margin_r: Fixed::ZERO,
+                margin_b: Fixed::ZERO,
+                screen_radius: Fixed::ZERO,
+                frame_kind: StageFrameKind::Free,
+            };
+        }
+
+        if !self.session.is_size_locked() {
+            if !self.hud_visible {
+                return StageTargets {
+                    vis_x: Fixed::ZERO,
+                    vis_y: Fixed::ZERO,
+                    vis_w: Fixed::from_f32(stage_w),
+                    vis_h: Fixed::from_f32(stage_h),
+                    grid_alpha: Fixed::ZERO,
+                    bezel_alpha: Fixed::ZERO,
+                    margin_l: Fixed::ZERO,
+                    margin_t: Fixed::ZERO,
+                    margin_r: Fixed::ZERO,
+                    margin_b: Fixed::ZERO,
+                    screen_radius: Fixed::ZERO,
+                    frame_kind: StageFrameKind::Free,
+                };
+            }
+            let (fw, fh) = self.free_guest_target_size();
+            let vis_w = f32::from(fw);
+            let vis_h = f32::from(fh);
+            let vis_x = ((stage_w - vis_w) * 0.5).floor().max(0.0);
+            let vis_y = (FREE_CARD_MARGIN as f32).min((stage_h - vis_h).max(0.0));
+            let (ml, mt, mr, mb) = StageFrameKind::Free.outer_margins(vis_w, vis_h);
+            return StageTargets {
+                vis_x: Fixed::from_f32(vis_x),
+                vis_y: Fixed::from_f32(vis_y),
+                vis_w: Fixed::from_f32(vis_w),
+                vis_h: Fixed::from_f32(vis_h),
+                grid_alpha: Fixed::ONE,
+                bezel_alpha: Fixed::ONE,
+                margin_l: Fixed::from_f32(ml),
+                margin_t: Fixed::from_f32(mt),
+                margin_r: Fixed::from_f32(mr),
+                margin_b: Fixed::from_f32(mb),
+                screen_radius: Fixed::ZERO,
+                frame_kind: StageFrameKind::Free,
+            };
+        }
+
+        // Locked UI frame (`Compact` / `Watch` / `Handheld` / `Bar` / `Custom`).
+        let kind = match self.frame_kind {
+            StageFrameKind::Free => StageFrameKind::Custom,
+            other => other,
+        };
+        let (gw, gh) = self.session.logical_size();
+        let gw_f = f32::from(gw.max(1));
+        let gh_f = f32::from(gh.max(1));
+        let side_pad = STAGE_PADDING as f32;
+        let top_pad = STAGE_PADDING as f32;
+        let bottom_pad = if self.hud_visible {
+            DOCK_CLEARANCE as f32
+        } else {
+            STAGE_PADDING as f32
+        };
+
+        let desired_scale = f32::from(self.scale.max(1));
+        // Estimate shell thickness at desired scale, then refine once for exact fit.
+        let mut eff_scale = desired_scale;
+        for _ in 0..2 {
+            let (sl, st, sr, sb) = kind.shell_insets(gw_f * eff_scale, gh_f * eff_scale);
+            let avail_w = (stage_w - side_pad * 2.0 - sl - sr).max(24.0);
+            let avail_h = (stage_h - top_pad - bottom_pad - st - sb).max(24.0);
+            let max_fit = (avail_w / gw_f).min(avail_h / gh_f).max(0.1);
+            eff_scale = desired_scale.min(max_fit);
+        }
+        let vis_w = (gw_f * eff_scale).round().min(stage_w).max(1.0);
+        let vis_h = (gh_f * eff_scale).round().min(stage_h).max(1.0);
+        let (sl, st, sr, sb) = kind.shell_insets(vis_w, vis_h);
+        let total_w = vis_w + sl + sr;
+        let total_h = vis_h + st + sb;
+        let usable_h = (stage_h - bottom_pad).max(total_h);
+        let vis_x = (((stage_w - total_w) * 0.5) + sl).floor().max(0.0);
+        let vis_y = (((usable_h - total_h) * 0.5) + st).floor().max(0.0);
+        let (ml, mt, mr, mb) = kind.outer_margins(vis_w, vis_h);
+        let screen_radius = kind.screen_radius(vis_w, vis_h);
+
+        StageTargets {
+            vis_x: Fixed::from_f32(vis_x),
+            vis_y: Fixed::from_f32(vis_y),
+            vis_w: Fixed::from_f32(vis_w),
+            vis_h: Fixed::from_f32(vis_h),
+            grid_alpha: if self.hud_visible {
+                Fixed::ONE
+            } else {
+                Fixed::ZERO
+            },
+            bezel_alpha: Fixed::ONE,
+            margin_l: Fixed::from_f32(ml),
+            margin_t: Fixed::from_f32(mt),
+            margin_r: Fixed::from_f32(mr),
+            margin_b: Fixed::from_f32(mb),
+            screen_radius,
+            frame_kind: kind,
         }
     }
 
     /// Snap stage targets immediately without spring animation (used during
     /// continuous OS window-edge drag resizing so dragging has zero lag).
     pub(crate) fn push_stage_targets_immediate(&self, hud: &mut PreviewHudHandle) {
-        let (vx, vy, vw, vh, ba) = self.compute_stage_targets();
+        let targets = self.compute_stage_targets();
         without_animation(|| {
-            hud.set_stage_targets(vx, vy, vw, vh, ba);
+            hud.set_stage_targets(targets);
         });
     }
 
-    pub(crate) fn build_hud_model(&self) -> PreviewHud {
+    pub(crate) fn build_hud_snapshot(&self) -> PreviewHudSnapshot {
         let (w, h) = self.session.logical_size();
-        let (entry_label, entry_index_badge, has_multiple_entries) = self.entry_display();
+        let (entry_label, entry_index_badge, has_multiple_entries, use_inline_tabs, tabs) =
+            self.entry_display();
         let (diag_summary, diag_details) = format_diag(self.session.last_error());
         let (hover_label, hover_key) = self
             .hovered_hint
@@ -736,12 +1146,30 @@ impl SharedHostState {
         let (render_time_label, fb_ram_label, eyedropper_label, er, eg, eb, eye_active) =
             self.telemetry_labels();
         let (asset_kind_badge, asset_spec_label) = self.asset_badges();
-        let (stage_vis_x, stage_vis_y, stage_vis_w, stage_vis_h, stage_bezel_alpha) =
-            self.compute_stage_targets();
-        PreviewHud {
+        let stage = self.compute_stage_targets();
+        let (picker_slider_visible, picker_slider_x) = match stage.frame_kind.picker_index() {
+            Some(idx) => (
+                true,
+                Fixed::from_int(2 + (idx as i32) * (DOCK_KEY_WIDTH + DOCK_KEY_GAP)),
+            ),
+            None => (false, Fixed::from_int(2)),
+        };
+        let model_count = if self.session.is_asset_mode() {
+            0
+        } else {
+            self.session.inspect_models().len()
+        };
+        let model_count_badge = if model_count > 0 {
+            model_count.to_string()
+        } else {
+            String::new()
+        };
+        PreviewHudSnapshot {
             entry_label,
             entry_index_badge,
             has_multiple_entries,
+            use_inline_tabs,
+            tabs,
             size_label: format!("{w}×{h}"),
             scale_label: format!("{}×", self.scale),
             is_rgb565: self.session.format() == PreviewColorFormat::Rgb565,
@@ -777,6 +1205,7 @@ impl SharedHostState {
             backdrop_label: self.session.asset_backdrop().label().to_string(),
             inspector_open: self.inspector_open,
             models_open: self.models_open && !self.session.is_asset_mode(),
+            model_count_badge,
             help_open: self.help_open,
             pixel_grid: self.pixel_grid,
             render_time_label,
@@ -786,21 +1215,22 @@ impl SharedHostState {
             eyedropper_g: eg,
             eyedropper_b: eb,
             eyedropper_active: eye_active,
-            stage_vis_x,
-            stage_vis_y,
-            stage_vis_w,
-            stage_vis_h,
-            stage_bezel_alpha,
-            frame_rev: 0,
+            stage,
+            picker_slider_visible,
+            picker_slider_x,
         }
     }
 
+    pub(crate) fn build_hud_model(&self) -> PreviewHud {
+        PreviewHud::from_snapshot(self.build_hud_snapshot())
+    }
+
     pub(crate) fn push_hud(&self, hud: &mut PreviewHudHandle) {
-        hud.apply_snapshot(self.build_hud_model(), true);
+        hud.apply_snapshot(self.build_hud_snapshot(), true);
     }
 
     pub(crate) fn push_hud_with_frame(&self, hud: &mut PreviewHudHandle, bump_frame: bool) {
-        hud.apply_snapshot(self.build_hud_model(), bump_frame);
+        hud.apply_snapshot(self.build_hud_snapshot(), bump_frame);
     }
 
     pub(crate) fn push_eyedropper(&self, hud: &mut PreviewHudHandle) {
@@ -821,19 +1251,12 @@ impl SharedHostState {
         }
     }
 
+    /// Vertical height reserved outside the stage (top 36px preview strip +
+    /// optional diagnostic drawer; dock, inspector, and shortcuts float over
+    /// the stage without squeezing it).
     pub(crate) fn chrome_height(&self) -> u16 {
-        let hud_h = if self.hud_visible {
-            HUD_HEIGHT as u16
-        } else {
-            0
-        };
-        let insp_h = if self.hud_visible && self.inspector_open {
-            INSPECTOR_HEIGHT as u16
-        } else {
-            0
-        };
-        let help_h = if self.hud_visible && self.help_open {
-            HELP_CARD_HEIGHT as u16
+        let top_h = if self.hud_visible {
+            TOP_STRIP_HEIGHT as u16
         } else {
             0
         };
@@ -846,7 +1269,7 @@ impl SharedHostState {
         } else {
             0
         };
-        hud_h + insp_h + help_h + diag_h
+        top_h + diag_h
     }
 
     pub(crate) fn save_quick_snapshot(&mut self) {
@@ -884,10 +1307,29 @@ impl SharedHostState {
         self.hud_dirty = true;
     }
 
+    fn sync_frame_kind_after_entry_switch(&mut self) {
+        if self.session.is_asset_mode() || !self.session.is_size_locked() {
+            self.frame_kind = StageFrameKind::Free;
+        } else if self.frame_kind == StageFrameKind::Free {
+            self.frame_kind = StageFrameKind::Custom;
+        }
+    }
+
     pub(crate) fn apply_action(&mut self, action: HudAction) {
         match action {
+            HudAction::SelectEntry(index) => {
+                if self.session.select_entry(index).is_ok() {
+                    self.sync_frame_kind_after_entry_switch();
+                    self.sync_guest_pixels();
+                    self.model_tree.invalidate();
+                    self.models_dirty = true;
+                    self.hud_dirty = true;
+                    self.title_dirty = true;
+                }
+            }
             HudAction::PrevEntry => {
                 let _ = self.session.step_entry(-1);
+                self.sync_frame_kind_after_entry_switch();
                 self.sync_guest_pixels();
                 self.model_tree.invalidate();
                 self.models_dirty = true;
@@ -896,6 +1338,7 @@ impl SharedHostState {
             }
             HudAction::NextEntry => {
                 let _ = self.session.step_entry(1);
+                self.sync_frame_kind_after_entry_switch();
                 self.sync_guest_pixels();
                 self.model_tree.invalidate();
                 self.models_dirty = true;
@@ -904,6 +1347,7 @@ impl SharedHostState {
             }
             HudAction::JumpFirstEntry => {
                 let _ = self.session.jump_entry_edge(false);
+                self.sync_frame_kind_after_entry_switch();
                 self.sync_guest_pixels();
                 self.model_tree.invalidate();
                 self.models_dirty = true;
@@ -912,6 +1356,7 @@ impl SharedHostState {
             }
             HudAction::JumpLastEntry => {
                 let _ = self.session.jump_entry_edge(true);
+                self.sync_frame_kind_after_entry_switch();
                 self.sync_guest_pixels();
                 self.model_tree.invalidate();
                 self.models_dirty = true;
@@ -923,11 +1368,53 @@ impl SharedHostState {
                     return;
                 }
                 self.session.toggle_size_lock();
+                if self.session.is_size_locked() {
+                    let (w, h) = self.session.logical_size();
+                    self.frame_kind = StageFrameKind::from_preset_size(w, h);
+                } else {
+                    self.frame_kind = StageFrameKind::Free;
+                    let (fw, fh) = self.free_guest_target_size();
+                    self.session.resize_guest(fw, fh);
+                    self.sync_guest_pixels();
+                }
                 self.frame_dirty = true;
                 self.hud_dirty = true;
                 self.title_dirty = true;
             }
+            HudAction::SelectFrame(kind) => {
+                if self.session.is_asset_mode() {
+                    return;
+                }
+                self.frame_kind = kind;
+                match kind {
+                    StageFrameKind::Free => {
+                        if self.session.is_size_locked() {
+                            self.session.toggle_size_lock();
+                        }
+                        let (fw, fh) = self.free_guest_target_size();
+                        self.session.resize_guest(fw, fh);
+                        self.sync_guest_pixels();
+                    }
+                    StageFrameKind::Compact
+                    | StageFrameKind::Watch
+                    | StageFrameKind::Handheld
+                    | StageFrameKind::Bar => {
+                        if let Some((w, h)) = kind.preset_size() {
+                            self.session.set_locked_size(w, h);
+                            self.sync_guest_pixels();
+                        }
+                    }
+                    StageFrameKind::Custom => {
+                        if !self.session.is_size_locked() {
+                            self.session.toggle_size_lock();
+                        }
+                    }
+                }
+                self.hud_dirty = true;
+                self.title_dirty = true;
+            }
             HudAction::ApplyPreset(w, h) => {
+                self.frame_kind = StageFrameKind::from_preset_size(w, h);
                 self.session.set_locked_size(w, h);
                 self.sync_guest_pixels();
                 self.hud_dirty = true;
@@ -935,6 +1422,10 @@ impl SharedHostState {
             }
             HudAction::RotateOrientation => {
                 self.session.rotate_orientation();
+                let (w, h) = self.session.logical_size();
+                if self.session.is_size_locked() {
+                    self.frame_kind = StageFrameKind::from_preset_size(w, h);
+                }
                 self.sync_guest_pixels();
                 self.hud_dirty = true;
                 self.title_dirty = true;
@@ -954,9 +1445,6 @@ impl SharedHostState {
             }
             HudAction::ToggleInspector => {
                 self.inspector_open = !self.inspector_open;
-                if !self.inspector_open {
-                    self.help_open = false;
-                }
                 self.hud_dirty = true;
             }
             HudAction::ToggleModels => {
@@ -1135,6 +1623,7 @@ impl SharedHostState {
             }
             HudAction::ToggleAssets => {
                 let _ = self.session.toggle_asset_browser();
+                self.sync_frame_kind_after_entry_switch();
                 self.sync_guest_pixels();
                 self.model_tree.invalidate();
                 self.models_dirty = true;
@@ -1151,6 +1640,9 @@ impl SharedHostState {
             HudAction::DismissOverlay => {
                 if self.help_open {
                     self.help_open = false;
+                    self.hud_dirty = true;
+                } else if self.inspector_open {
+                    self.inspector_open = false;
                     self.hud_dirty = true;
                 } else if self.session.is_asset_overview() {
                     let _ = self.session.toggle_asset_overview();

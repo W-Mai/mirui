@@ -4,13 +4,6 @@ use mirui::prelude::path;
 use mirui::render::path::Path as VectorPath;
 pub(crate) use mirui::ui::icons::IconAsset;
 
-static LOCK_PATH: VectorPath = path!(
-    M 7 11 L 7 8 A 5 5 0 0 1 17 8 L 17 11 L 19 11 L 19 20 L 5 20 L 5 11 Z
-    M 9 11 L 15 11 L 15 8 A 3 3 0 0 0 9 8 Z
-);
-static UNLOCK_PATH: VectorPath = path!(
-    M 17 11 L 17 8 A 5 5 0 0 0 7 8 L 9 8 A 3 3 0 0 1 15 8 L 15 11 L 5 11 L 5 20 L 19 20 L 19 11 Z
-);
 static STEP_PATH: VectorPath = path!(
     M 5 5 L 14 12 L 5 19 Z
     M 16 5 L 19 5 L 19 19 L 16 19 Z
@@ -109,8 +102,37 @@ static BACKDROP_PATH: VectorPath = path!(
     M 12 12 L 18 12 L 18 18 L 12 18 Z
 );
 
-pub(crate) const ICON_LOCK: IconAsset = IconAsset::new(&LOCK_PATH);
-pub(crate) const ICON_UNLOCK: IconAsset = IconAsset::new(&UNLOCK_PATH);
+// Abstract viewport form-factor icons matching Web `MirvmDevicePicker.vue`
+// (strictly hardware-agnostic silhouettes, no chip/board branding).
+static FRAME_FREE_PATH: VectorPath = path!(
+    M 4 4 L 9 4 L 9 6 L 6 6 L 6 9 L 4 9 Z
+    M 15 4 L 20 4 L 20 9 L 18 9 L 18 6 L 15 6 Z
+    M 4 15 L 6 15 L 6 18 L 9 18 L 9 20 L 4 20 Z
+    M 18 15 L 20 15 L 20 20 L 15 20 L 15 18 L 18 18 Z
+    M 12.5 14.5 L 16.5 14.5 L 16.5 16.5 L 14.5 16.5 L 14.5 16.5 L 12.5 16.5 Z
+);
+static FRAME_COMPACT_PATH: VectorPath = path!(
+    M 4 7 L 20 7 L 20 17 L 4 17 Z
+    M 6 9 L 18 9 L 18 15 L 6 15 Z
+    M 8 11.2 L 16 11.2 L 16 12.8 L 8 12.8 Z
+);
+static FRAME_WATCH_PATH: VectorPath = path!(
+    M 9 2 L 15 2 L 15 4.2 L 9 4.2 Z
+    M 9 19.8 L 15 19.8 L 15 22 L 9 22 Z
+    M 12 5 A 7 7 0 1 0 12 19 A 7 7 0 1 0 12 5 Z
+    M 12 7.2 A 4.8 4.8 0 1 1 12 16.8 A 4.8 4.8 0 1 1 12 7.2 Z
+);
+static FRAME_HANDHELD_PATH: VectorPath = path!(
+    M 3 5.5 L 21 5.5 L 21 18.5 L 3 18.5 Z
+    M 5 7.5 L 19 7.5 L 19 16.5 L 5 16.5 Z
+    M 6.5 10.6 A 1.4 1.4 0 1 0 6.5 13.4 A 1.4 1.4 0 1 0 6.5 10.6 Z
+    M 17.5 10.6 A 1.4 1.4 0 1 0 17.5 13.4 A 1.4 1.4 0 1 0 17.5 10.6 Z
+);
+static FRAME_BAR_PATH: VectorPath = path!(
+    M 2 7.5 L 22 7.5 L 22 16.5 L 2 16.5 Z
+    M 4 9.5 L 20 9.5 L 20 14.5 L 4 14.5 Z
+);
+
 pub(crate) const ICON_STEP: IconAsset = IconAsset::new(&STEP_PATH);
 pub(crate) const ICON_REFRESH: IconAsset = IconAsset::new(&REFRESH_PATH);
 pub(crate) const ICON_MOON: IconAsset = IconAsset::new(&MOON_PATH);
@@ -128,3 +150,8 @@ pub(crate) const ICON_CHECK_MINI: IconAsset = IconAsset::new(&CHECK_MINI_PATH);
 pub(crate) const ICON_CLOSE_MINI: IconAsset = IconAsset::new(&CLOSE_MINI_PATH);
 pub(crate) const ICON_OVERVIEW: IconAsset = IconAsset::new(&OVERVIEW_PATH);
 pub(crate) const ICON_BACKDROP: IconAsset = IconAsset::new(&BACKDROP_PATH);
+pub(crate) const ICON_FRAME_FREE: IconAsset = IconAsset::new(&FRAME_FREE_PATH);
+pub(crate) const ICON_FRAME_COMPACT: IconAsset = IconAsset::new(&FRAME_COMPACT_PATH);
+pub(crate) const ICON_FRAME_WATCH: IconAsset = IconAsset::new(&FRAME_WATCH_PATH);
+pub(crate) const ICON_FRAME_HANDHELD: IconAsset = IconAsset::new(&FRAME_HANDHELD_PATH);
+pub(crate) const ICON_FRAME_BAR: IconAsset = IconAsset::new(&FRAME_BAR_PATH);

@@ -35,9 +35,9 @@ fn compose_inline_editor(models: model!(ModelInspectorHud), state: HostRef) -> E
     ui! {
         Column (
             width: Dimension::FULL,
-            padding: Padding::hv_px(8, 7),
+            padding: Padding::hv_px(9, 7),
             gap: 5,
-            bg_color: WELL,
+            bg_color: PANEL,
             align: AlignItems::Stretch,
             shrink: Fixed::ZERO
         ) {
@@ -85,7 +85,7 @@ fn compose_inline_editor(models: model!(ModelInspectorHud), state: HostRef) -> E
                 cursor_color: PRIMARY,
                 focus_border_color: PRIMARY,
                 placeholder_color: MUTED,
-                bg_color: CANVAS,
+                bg_color: CHROME,
                 border: (PRIMARY_BORDER, 1),
                 border_radius: 5
             ) [
@@ -115,10 +115,10 @@ fn compose_model_header_row(row: model!(ModelRowItem), state: HostRef) -> Entity
             hint_label: "Toggle Model",
             hint_key: "",
             grow: Fixed::ONE,
-            height: 24,
-            padding: Padding::hv_px(6, 0),
-            gap: 5,
-            border_radius: 6,
+            height: 28,
+            padding: Padding::hv_px(8, 0),
+            gap: 6,
+            border_radius: 8,
             direction: FlexDirection::Row,
             align: AlignItems::Center,
             justify: JustifyContent::SpaceBetween
@@ -132,7 +132,7 @@ fn compose_model_header_row(row: model!(ModelRowItem), state: HostRef) -> Entity
                 Text (
                     ${ row.name().clone() },
                     text_color: INK,
-                    font_size: 10,
+                    font_size: 11,
                     grow: Fixed::ONE,
                     paragraph: label()
                 )
@@ -140,7 +140,7 @@ fn compose_model_header_row(row: model!(ModelRowItem), state: HostRef) -> Entity
             Row (gap: 4, align: AlignItems::Center, shrink: Fixed::ZERO) {
                 if ${ !row.type_badge().is_empty() } {
                     Row (
-                        padding: Padding::hv_px(4, 1),
+                        padding: Padding::hv_px(5, 1),
                         border_radius: 4,
                         bg_color: PRIMARY_BG,
                         border: (PRIMARY_BORDER, 1),
@@ -154,12 +154,20 @@ fn compose_model_header_row(row: model!(ModelRowItem), state: HostRef) -> Entity
                         )
                     }
                 }
-                Text (
-                    ${ row.aux_badge().clone() },
-                    text_color: INFO_SOFT,
-                    font_size: 9,
-                    paragraph: label()
-                )
+                Row (
+                    padding: Padding::hv_px(6, 1),
+                    border_radius: 5,
+                    bg_color: CHROME,
+                    border: (BORDER, 1),
+                    align: AlignItems::Center
+                ) {
+                    Text (
+                        ${ row.aux_badge().clone() },
+                        text_color: PRIMARY_SOFT,
+                        font_size: 9,
+                        paragraph: label()
+                    )
+                }
             }
         } on Tap {
             let op = row_tap.read(|r| r.primary_op.clone());
@@ -235,7 +243,7 @@ fn compose_child_section_row(row: model!(ModelRowItem), state: HostRef) -> Entit
                     gap: 3,
                     border_radius: 5,
                     border: (BORDER, 1),
-                    bg_color: WELL,
+                    bg_color: PANEL,
                     align: AlignItems::Center,
                     justify: JustifyContent::SpaceBetween
                 ) {
@@ -456,7 +464,15 @@ fn compose_model_row(row: model!(ModelRowItem), state: HostRef) -> Entity {
     ui! {
         Row (width: Dimension::FULL, align: AlignItems::Center, shrink: Fixed::ZERO) {
             if ${ row.indent_px() > 0 } {
-                View (width: ${ row.indent_px() }, height: 1, shrink: Fixed::ZERO)
+                Row (
+                    width: ${ row.indent_px() },
+                    height: 22,
+                    padding: Padding::hv_px(4, 0),
+                    align: AlignItems::Stretch,
+                    shrink: Fixed::ZERO
+                ) {
+                    View (width: 1, height: Dimension::FULL, bg_color: RULE, shrink: Fixed::ZERO)
+                }
             }
             if ${ row.kind_tag() == RowKindTag::ModelHeader } {
                 compose_model_header_row (row.clone(), Rc::clone(&state))
@@ -478,7 +494,8 @@ fn compose_model_row(row: model!(ModelRowItem), state: HostRef) -> Entity {
     }
 }
 
-/// Docked right-hand Playground-Studio Model Inspector sidebar.
+/// Docked right-hand Web-Playground-parity Live State sidebar (36px header
+/// flush with the stage's top preview strip).
 #[mirui::compose]
 pub(crate) fn compose_models_sidebar(models: model!(ModelInspectorHud), state: HostRef) -> Entity {
     let act_close = Rc::clone(&state);
@@ -488,43 +505,64 @@ pub(crate) fn compose_models_sidebar(models: model!(ModelInspectorHud), state: H
             Column (
                 width: MODELS_PANEL_WIDTH,
                 height: Dimension::FULL,
-                bg_color: PANEL,
+                bg_color: CHROME,
                 align: AlignItems::Stretch,
                 shrink: Fixed::ZERO
             ) {
                 Row (
                     width: Dimension::FULL,
-                    height: 32,
+                    height: TOP_STRIP_HEIGHT - 1,
                     padding: Padding::hv_px(10, 0),
-                    bg_color: CHROME,
+                    bg_color: PANEL,
                     align: AlignItems::Center,
                     justify: JustifyContent::SpaceBetween,
                     shrink: Fixed::ZERO
                 ) {
                     Row (gap: 6, align: AlignItems::Center) {
-                        Icon (path: ICON_MODELS, color: PRIMARY_SOFT, size: Dimension::px(12))
-                        Text ("LIVE MODELS", text_color: INK, font_size: 10, paragraph: label())
                         Row (
-                            padding: Padding::hv_px(5, 1),
-                            border_radius: 4,
-                            bg_color: ELEVATED,
+                            height: 24,
+                            padding: Padding::hv_px(8, 0),
+                            gap: 5,
+                            border_radius: 6,
                             border: (BORDER, 1),
-                            align: AlignItems::Center
+                            bg_color: CHROME,
+                            align: AlignItems::Center,
+                            shrink: Fixed::ZERO
                         ) {
+                            Icon (path: ICON_MODELS, color: PRIMARY_SOFT, size: Dimension::px(11))
                             Text (
-                                ${ models.count_badge().clone() },
-                                text_color: INFO_SOFT,
-                                font_size: 9,
+                                "State",
+                                text_color: PRIMARY_SOFT,
+                                font_size: 11,
                                 paragraph: label()
                             )
+                            Row (
+                                height: 15,
+                                padding: Padding::hv_px(5, 0),
+                                border_radius: 8,
+                                bg_color: PRIMARY_BG,
+                                align: AlignItems::Center
+                            ) {
+                                Text (
+                                    ${ models.count_badge().clone() },
+                                    text_color: PRIMARY_SOFT,
+                                    font_size: 9,
+                                    paragraph: label()
+                                )
+                            }
                         }
                     }
                     StudioButton (
-                        style: COMPACT_BUTTON_STYLE,
-                        padding: Padding::hv_px(5, 3),
+                        width: 22,
+                        height: 22,
+                        border_radius: 5,
                         tone: StudioButtonTone::Ghost,
-                        hint_label: "Close Models",
-                        hint_key: "S"
+                        hint_label: "Close State",
+                        hint_key: "S",
+                        direction: FlexDirection::Row,
+                        align: AlignItems::Center,
+                        justify: JustifyContent::Center,
+                        shrink: Fixed::ZERO
                     ) {
                         Icon (path: ICON_CLOSE_MINI, color: MUTED, size: Dimension::px(9))
                     } on Tap { push_hud_action(&act_close, HudAction::ToggleModels); }
@@ -553,8 +591,8 @@ pub(crate) fn compose_models_sidebar(models: model!(ModelInspectorHud), state: H
                         width: Dimension::FULL,
                         grow: Fixed::ONE,
                         clip_children: true,
-                        padding: Padding::hv_px(7, 6),
-                        gap: 3
+                        padding: Padding::hv_px(8, 8),
+                        gap: 4
                     ) {
                         walk ${ models.rows().entries() } with entry by entry.0 {
                             compose_model_row (entry.1, Rc::clone(&state))

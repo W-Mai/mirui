@@ -402,6 +402,28 @@ fn preview_pure_mirx_assets_font_image_vector_and_frames() {
     ]);
     assert_eq!((ihdr_w, ihdr_h), (8, 32));
 
+    // Also render Asset mode through the full Studio Host Chrome (full-bleed checkerboard + frosted dock).
+    let asset_chrome_png = std::env::var_os("MIRCC_STUDIO_DUMP_DIR")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| dir.clone())
+        .join("18-studio-asset-frosted-dock-760x480.png");
+    let mut asset_session =
+        PreviewSession::open_interactive(PreviewConfig::new(&pack_mirx)).unwrap();
+    asset_session.resize_guest(760, 480 - mircc::preview::hud::HUD_HEIGHT as u16);
+    mircc::preview::hud::render_studio_chrome_snapshot_with_options(
+        asset_session,
+        760,
+        480,
+        mircc::preview::hud::StudioSnapshotOptions {
+            scale: 1,
+            inspector_open: true,
+            ..Default::default()
+        },
+        &asset_chrome_png,
+    )
+    .expect("render asset studio chrome with frosted dock");
+    assert_valid_png(&asset_chrome_png);
+
     let _ = std::fs::remove_dir_all(&dir);
 }
 
@@ -534,7 +556,7 @@ fn studio_chrome_renders_locked_hud_narrow_window_and_diagnostic_drawer() {
     let src = temp.join("counter.rs");
     std::fs::write(&src, SAMPLE_PREVIEW_RS).unwrap();
 
-    // 1. Standard 800×480 Studio window in Locked 2× mode with simulated hover over Reload button
+    // 1. Standard 800×480 Studio window in Locked 2× mode with simulated hover over floating dock button
     let cfg = PreviewConfig::new(&src)
         .with_theme(PreviewTheme::Dark)
         .with_format(PreviewColorFormat::Rgba8888);
@@ -546,13 +568,13 @@ fn studio_chrome_renders_locked_hud_narrow_window_and_diagnostic_drawer() {
         480,
         2,
         false,
-        Some((624, 460)),
+        Some((500, 451)),
         &locked_png,
     )
     .expect("render locked studio chrome with hover");
     assert_valid_png(&locked_png);
 
-    // 1b. Hover over primary Snap CTA button (near right edge)
+    // 1b. Hover over primary Snap CTA button (right end of top 36px strip)
     let session_snap_hover = PreviewSession::open(cfg.clone()).expect("open snap hover session");
     let snap_hover_png = out_dir.join("01b-studio-snap-hover-800x480.png");
     mircc::preview::hud::render_studio_chrome_snapshot_with_hover(
@@ -561,14 +583,14 @@ fn studio_chrome_renders_locked_hud_narrow_window_and_diagnostic_drawer() {
         480,
         2,
         false,
-        Some((756, 460)),
+        Some((762, 18)),
         &snap_hover_png,
     )
     .expect("render snap hover studio chrome");
     assert_valid_png(&snap_hover_png);
 
-    // 2. Narrow 620×340 Studio window WITH hover on Lock button: floating top-left
-    //    overlay must NEVER push or wrap any capsule in the bottom dock!
+    // 2. Narrow 620×340 Studio window WITH hover on floating dock Free Size button:
+    //    floating top-left hint must NEVER push or wrap any capsule!
     let session_narrow = PreviewSession::open(cfg.clone()).expect("open narrow session");
     let narrow_png = out_dir.join("02-studio-narrow-hover-620x340.png");
     mircc::preview::hud::render_studio_chrome_snapshot_with_hover(
@@ -577,7 +599,7 @@ fn studio_chrome_renders_locked_hud_narrow_window_and_diagnostic_drawer() {
         340,
         1,
         false,
-        Some((262, 320)),
+        Some((168, 311)),
         &narrow_png,
     )
     .expect("render narrow studio chrome with floating hover");
@@ -684,6 +706,55 @@ fn studio_chrome_renders_locked_hud_narrow_window_and_diagnostic_drawer() {
     )
     .expect("render studio SNAPPY spring mid-flight");
     assert_valid_png(&spring_png);
+
+    // 7b-7e. Abstract hardware-agnostic chassis form factors (Watch, Handheld, Bar, Free)
+    for (name, kind, light) in [
+        (
+            "07b-studio-chassis-watch-800x520.png",
+            mircc::preview::hud::StageFrameKind::Watch,
+            false,
+        ),
+        (
+            "07c-studio-chassis-handheld-800x520.png",
+            mircc::preview::hud::StageFrameKind::Handheld,
+            false,
+        ),
+        (
+            "07d-studio-chassis-bar-800x520.png",
+            mircc::preview::hud::StageFrameKind::Bar,
+            false,
+        ),
+        (
+            "07e-studio-chassis-watch-light-800x520.png",
+            mircc::preview::hud::StageFrameKind::Watch,
+            true,
+        ),
+        (
+            "07f-studio-chassis-free-800x520.png",
+            mircc::preview::hud::StageFrameKind::Free,
+            false,
+        ),
+    ] {
+        let mut s = PreviewSession::open(PreviewConfig::new(&src)).expect("open chassis session");
+        if light {
+            s.toggle_theme();
+        }
+        let png = out_dir.join(name);
+        mircc::preview::hud::render_studio_chrome_snapshot_with_options(
+            s,
+            800,
+            520,
+            mircc::preview::hud::StudioSnapshotOptions {
+                scale: 1,
+                studio_light: light,
+                frame_kind: Some(kind),
+                ..Default::default()
+            },
+            &png,
+        )
+        .expect("render chassis snapshot");
+        assert_valid_png(&png);
+    }
 
     let _ = std::fs::remove_dir_all(&temp);
 }
@@ -1104,7 +1175,7 @@ fn studio_model_inspector_renders_and_interactively_edits_all_types() {
         mircc::preview::hud::StudioSnapshotOptions {
             scale: 2,
             models_open: true,
-            click_positions: &[(932, 76)],
+            click_positions: &[(934, 86)],
             typed_text: Some("Grace Hopper"),
             submit_enter: false,
             ..Default::default()
@@ -1181,7 +1252,7 @@ fn studio_model_inspector_renders_and_interactively_edits_all_types() {
             scale: 2,
             models_open: true,
             inspector_open: true,
-            hover_pos: Some((800, 455)),
+            hover_pos: Some((800, 478)),
             ..Default::default()
         },
         &hover_child_png,
@@ -1199,7 +1270,7 @@ fn studio_model_inspector_renders_and_interactively_edits_all_types() {
             scale: 2,
             models_open: true,
             inspector_open: true,
-            press_pos: Some((800, 455)),
+            press_pos: Some((800, 478)),
             ..Default::default()
         },
         &press_child_png,
@@ -1218,7 +1289,7 @@ fn studio_model_inspector_renders_and_interactively_edits_all_types() {
             models_open: true,
             inspector_open: true,
             wheel_scroll: Some((820, 300, -280)),
-            hover_pos: Some((780, 298)),
+            hover_pos: Some((780, 370)),
             ..Default::default()
         },
         &hover_coll_png,
@@ -1236,7 +1307,7 @@ fn studio_model_inspector_renders_and_interactively_edits_all_types() {
             scale: 2,
             models_open: true,
             inspector_open: true,
-            hover_pos: Some((760, 179)),
+            hover_pos: Some((760, 184)),
             ..Default::default()
         },
         &hover_caret_png,
@@ -1257,7 +1328,7 @@ fn studio_model_inspector_renders_and_interactively_edits_all_types() {
             models_open: true,
             inspector_open: true,
             studio_light: true,
-            hover_pos: Some((800, 455)),
+            hover_pos: Some((800, 478)),
             ..Default::default()
         },
         &hover_light_png,

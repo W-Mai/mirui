@@ -124,17 +124,11 @@ fn compose_bool_ctrl(row: model!(ModelRowItem), state: HostRef) -> Entity {
     let row_tap = row.clone();
     ui! {
         StudioButton (
-            width: 32,
-            height: 17,
+            width: 34,
+            height: 19,
             padding: Padding::hv_px(2, 0),
-            border_radius: 9,
-            tone: ${
-                if row.bool_on() {
-                    StudioButtonTone::PrimaryActive
-                } else {
-                    StudioButtonTone::Control
-                }
-            },
+            border_radius: 10,
+            tone: ${ if row.bool_on() { StudioButtonTone::Accent } else { StudioButtonTone::Control } },
             hint_label: "Toggle Bool",
             hint_key: "",
             direction: FlexDirection::Row,
@@ -148,10 +142,10 @@ fn compose_bool_ctrl(row: model!(ModelRowItem), state: HostRef) -> Entity {
                 animate: (width = SNAPPY)
             )
             View (
-                width: 11,
-                height: 11,
-                border_radius: 6,
-                bg_color: ${ if row.bool_on() { PRIMARY_SOFT } else { MUTED } },
+                width: 13,
+                height: 13,
+                border_radius: 7,
+                bg_color: ${ if row.bool_on() { ON_PRIMARY } else { MUTED } },
                 shrink: Fixed::ZERO
             )
         } on Tap {

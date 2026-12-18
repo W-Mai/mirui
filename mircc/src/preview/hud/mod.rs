@@ -16,26 +16,27 @@ pub(crate) mod style;
 use std::cell::RefCell;
 use std::rc::Rc;
 
-use mirui::types::{Fixed, Rect};
+use mirui::types::Fixed;
 
 use super::session::PreviewSession;
 
 pub(crate) use chrome::preview_host_ui;
 pub(crate) use controls::{
-    StudioButton, StudioButtonTone, StudioHoverTracker, studio_button_view,
+    StudioButton, StudioButtonTone, StudioHoverTracker, studio_button_view, studio_elevation_view,
     studio_hover_sync_system,
 };
+pub(crate) use models::ModelUiAction;
 pub use models::{ModelInspectorHud, ModelInspectorHudHandle};
-pub(crate) use models::{ModelTreeController, ModelUiAction};
+pub use stage::StageFrameKind;
 pub(crate) use stage::{
-    GuestRectSyncPlugin, guest_viewport_view, stage_bezel_view, stage_dot_grid_view,
-    sync_guest_rect,
+    GuestRectSyncPlugin, guest_viewport_view, point_in_host_overlay, stage_bezel_view,
+    stage_dot_grid_view, sync_guest_rect,
 };
 pub(crate) use state::{GuestFrameBuffer, SharedHostState};
-pub use state::{HudAction, PreviewHud, PreviewHudHandle};
+pub use state::{HudAction, PreviewHud, PreviewHudHandle, PreviewTabItem};
 pub use style::{
-    DIAG_BAR_HEIGHT, DIAG_DRAWER_EXTRA, HELP_CARD_HEIGHT, HUD_HEIGHT, INSPECTOR_HEIGHT,
-    MODELS_PANEL_WIDTH, studio_theme, studio_theme_for,
+    DIAG_BAR_HEIGHT, DIAG_DRAWER_EXTRA, DOCK_CLEARANCE, DOCK_HEIGHT, HUD_HEIGHT,
+    MODELS_PANEL_WIDTH, TOP_STRIP_HEIGHT, studio_theme, studio_theme_for,
 };
 
 /// Snapshot options for headless Studio chrome visual verification.
@@ -48,6 +49,8 @@ pub struct StudioSnapshotOptions {
     pub help_open: bool,
     pub pixel_grid: bool,
     pub studio_light: bool,
+    /// Optional explicit abstract form factor (`Free`, `Compact`, `Watch`, `Handheld`, `Bar`, `Custom`).
+    pub frame_kind: Option<StageFrameKind>,
     pub hover_pos: Option<(i32, i32)>,
     /// Optional simulated mouse press (PointerMove + PointerDown without release)
     /// to verify pressed visual feedback.
@@ -89,13 +92,7 @@ pub fn render_studio_chrome_snapshot_with_options(
             .map(|(r, g, b)| (x, y, r, g, b))
     });
 
-    let mut chrome_h = HUD_HEIGHT as u16;
-    if opts.inspector_open {
-        chrome_h += INSPECTOR_HEIGHT as u16;
-    }
-    if opts.help_open {
-        chrome_h += HELP_CARD_HEIGHT as u16;
-    }
+    let mut chrome_h = TOP_STRIP_HEIGHT as u16;
     if session.last_error().is_some() {
         chrome_h += if opts.diag_expanded {
             (DIAG_BAR_HEIGHT + DIAG_DRAWER_EXTRA) as u16
@@ -113,39 +110,19 @@ pub fn render_studio_chrome_snapshot_with_options(
         win_h.saturating_sub(chrome_h).max(1),
     );
 
-    let shared = Rc::new(RefCell::new(SharedHostState {
-        session,
-        frame: initial_frame,
-        guest_rect: Rect::new(0, 0, gw, gh),
-        stage_size,
-        scale: opts.scale.clamp(1, 6),
-        hud_visible: true,
-        diag_expanded: opts.diag_expanded,
-        inspector_open: opts.inspector_open,
-        models_open: opts.models_open,
-        help_open: opts.help_open,
-        pixel_grid: opts.pixel_grid,
-        watcher: None,
-        flash_note: None,
-        hovered_hint: None,
-        eyedropper: initial_eye,
-        last_asset_hover: None,
-        cursor_pointer: false,
-        pending_actions: Vec::new(),
-        pending_model_actions: Vec::new(),
-        model_tree: ModelTreeController::default(),
-        hud_dirty: false,
-        models_dirty: opts.models_open,
-        model_sync_accum_ns: 0,
-        request_editor_focus: false,
-        clear_editor_focus: false,
-        hover_dirty: false,
-        eyedropper_dirty: false,
-        frame_dirty: false,
-        pending_guest_damage: mirui::types::PhysicalRect::EMPTY,
-        guest_input_pending: false,
-        title_dirty: false,
-    }));
+    let mut host_state = SharedHostState::new(session, initial_frame, stage_size, opts.scale, true);
+    host_state.diag_expanded = opts.diag_expanded;
+    host_state.inspector_open = opts.inspector_open;
+    host_state.models_open = opts.models_open;
+    host_state.help_open = opts.help_open;
+    host_state.pixel_grid = opts.pixel_grid;
+    host_state.eyedropper = initial_eye;
+    host_state.models_dirty = opts.models_open;
+    if let Some(kind) = opts.frame_kind {
+        host_state.apply_action(HudAction::SelectFrame(kind));
+        host_state.hud_dirty = false;
+    }
+    let shared = Rc::new(RefCell::new(host_state));
 
     let fonts = super::session::build_preview_font_manager(&[])?;
     let mut app = App::builder(FramebufSurface::headless(win_w, win_h))
@@ -162,6 +139,7 @@ pub fn render_studio_chrome_snapshot_with_options(
     app.with_widget(stage_dot_grid_view::view());
     app.with_widget(stage_bezel_view::view());
     app.with_widget(guest_viewport_view::view());
+    app.with_widget(studio_elevation_view::view());
     app.with_widget(studio_button_view::view());
     app.add_resource(StudioHoverTracker(Rc::clone(&shared)));
     app.add_system(studio_hover_sync_system::system());

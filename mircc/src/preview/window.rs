@@ -12,15 +12,15 @@ use mirui::input::event::input::{InputEvent, PhysicalKey};
 use mirui::render::factory::RendererFactory;
 use mirui::surface::Surface;
 use mirui::surface::softbuffer::{SoftbufferConfig, SoftbufferSurface, softbuffer_host};
-use mirui::types::Rect;
 use mirui::ui::widgets::TextInput;
 
 use super::config::PreviewConfig;
 use super::hud::{
-    GuestFrameBuffer, HUD_HEIGHT, HudAction, ModelInspectorHud, ModelInspectorHudHandle,
-    ModelTreeController, ModelUiAction, PreviewHudHandle, SharedHostState, StudioHoverTracker,
-    guest_viewport_view, preview_host_ui, stage_bezel_view, stage_dot_grid_view,
-    studio_button_view, studio_hover_sync_system, studio_theme, sync_guest_rect,
+    DOCK_CLEARANCE, GuestFrameBuffer, HUD_HEIGHT, HudAction, ModelInspectorHud,
+    ModelInspectorHudHandle, ModelUiAction, PreviewHudHandle, SharedHostState, StudioHoverTracker,
+    guest_viewport_view, point_in_host_overlay, preview_host_ui, stage_bezel_view,
+    stage_dot_grid_view, studio_button_view, studio_elevation_view, studio_hover_sync_system,
+    studio_theme, sync_guest_rect,
 };
 use super::session::{PreviewSession, build_preview_font_manager};
 use super::watcher::FileWatcher;
@@ -146,6 +146,9 @@ impl<B: Surface, F: RendererFactory<B>> Plugin<B, F> for PreviewHostPlugin {
                 true
             }
             InputEvent::PointerDown { kind, id, x, y } => {
+                if point_in_host_overlay(world, *x, *y) {
+                    return false;
+                }
                 if let Some((gx, gy)) = st.map_pointer_to_guest(*x, *y, false) {
                     if host_editing_text && let Some(focus) = world.resource_mut::<FocusState>() {
                         focus.focused = None;
@@ -166,8 +169,13 @@ impl<B: Surface, F: RendererFactory<B>> Plugin<B, F> for PreviewHostPlugin {
                 false
             }
             InputEvent::PointerMove { kind, id, x, y } => {
+                let over_overlay = point_in_host_overlay(world, *x, *y);
                 let captured = st.session.guest_wants_pointer();
-                let inside = st.map_pointer_to_guest(*x, *y, false);
+                let inside = if over_overlay {
+                    None
+                } else {
+                    st.map_pointer_to_guest(*x, *y, false)
+                };
                 st.update_eyedropper(inside);
                 if let Some((gx, gy)) = inside.or_else(|| {
                     if captured {
@@ -190,6 +198,9 @@ impl<B: Surface, F: RendererFactory<B>> Plugin<B, F> for PreviewHostPlugin {
             }
             InputEvent::PointerUp { kind, id, x, y } => {
                 let captured = st.session.guest_wants_pointer();
+                if !captured && point_in_host_overlay(world, *x, *y) {
+                    return false;
+                }
                 if let Some((gx, gy)) = st.map_pointer_to_guest(*x, *y, captured) {
                     st.session.queue_input(InputEvent::PointerUp {
                         kind: *kind,
@@ -218,6 +229,9 @@ impl<B: Surface, F: RendererFactory<B>> Plugin<B, F> for PreviewHostPlugin {
                 false
             }
             InputEvent::Wheel { dx, dy, x, y } => {
+                if point_in_host_overlay(world, *x, *y) {
+                    return false;
+                }
                 if let Some((gx, gy)) = st.map_pointer_to_guest(*x, *y, false) {
                     st.session.queue_input(InputEvent::Wheel {
                         dx: *dx,
@@ -234,6 +248,9 @@ impl<B: Surface, F: RendererFactory<B>> Plugin<B, F> for PreviewHostPlugin {
                 false
             }
             InputEvent::Pinch { delta, x, y } => {
+                if point_in_host_overlay(world, *x, *y) {
+                    return false;
+                }
                 if let Some((gx, gy)) = st.map_pointer_to_guest(*x, *y, false) {
                     st.session.queue_input(InputEvent::Pinch {
                         delta: *delta,
@@ -288,61 +305,41 @@ pub fn run_window(config: PreviewConfig) -> Result<(), String> {
     let scale = initial_scale(&config, &session);
     let (gw, gh) = session.logical_size();
     let hud_h = if config.hud { HUD_HEIGHT as u16 } else { 0 };
+    let dock_h = if config.hud { DOCK_CLEARANCE as u16 } else { 0 };
     let (win_w, win_h) = if session.is_size_locked() {
-        let scaled_w = gw.saturating_mul(u16::from(scale)).saturating_add(56);
-        let scaled_h = gh.saturating_mul(u16::from(scale)).saturating_add(56);
+        let scaled_w = gw.saturating_mul(u16::from(scale)).saturating_add(72);
+        let scaled_h = gh
+            .saturating_mul(u16::from(scale))
+            .saturating_add(56)
+            .saturating_add(dock_h);
         (
-            scaled_w.clamp(640, 1280),
-            scaled_h.clamp(280, 840).saturating_add(hud_h),
+            scaled_w.clamp(680, 1280),
+            scaled_h.clamp(360, 860).saturating_add(hud_h),
         )
     } else if session.is_asset_mode() {
         (
             gw.clamp(760, 1280),
-            gh.clamp(480, 840).saturating_add(hud_h),
+            gh.clamp(480, 860).saturating_add(hud_h),
         )
     } else {
         (
-            gw.clamp(640, 1280),
-            gh.clamp(280, 840).saturating_add(hud_h),
+            gw.clamp(680, 1280),
+            gh.saturating_add(dock_h)
+                .clamp(360, 860)
+                .saturating_add(hud_h),
         )
     };
 
     let (w, h, rgba) = session.guest_rgba_pixels();
     let initial_frame = GuestFrameBuffer::from_rgba(w, h, rgba);
 
-    let shared = Rc::new(RefCell::new(SharedHostState {
+    let shared = Rc::new(RefCell::new(SharedHostState::new(
         session,
-        frame: initial_frame,
-        guest_rect: Rect::new(0, 0, gw, gh),
-        stage_size: (win_w, win_h.saturating_sub(hud_h).max(1)),
+        initial_frame,
+        (win_w, win_h.saturating_sub(hud_h).max(1)),
         scale,
-        hud_visible: config.hud,
-        diag_expanded: false,
-        inspector_open: false,
-        models_open: false,
-        help_open: false,
-        pixel_grid: false,
-        watcher: None,
-        flash_note: None,
-        hovered_hint: None,
-        eyedropper: None,
-        last_asset_hover: None,
-        cursor_pointer: false,
-        pending_actions: Vec::new(),
-        pending_model_actions: Vec::new(),
-        model_tree: ModelTreeController::default(),
-        hud_dirty: false,
-        models_dirty: false,
-        model_sync_accum_ns: 0,
-        request_editor_focus: false,
-        clear_editor_focus: false,
-        hover_dirty: false,
-        eyedropper_dirty: false,
-        frame_dirty: false,
-        pending_guest_damage: mirui::types::PhysicalRect::EMPTY,
-        guest_input_pending: false,
-        title_dirty: false,
-    }));
+        config.hud,
+    )));
 
     let hud_slot: Rc<RefCell<Option<PreviewHudHandle>>> = Rc::new(RefCell::new(None));
     let hud_slot_build = Rc::clone(&hud_slot);
@@ -373,6 +370,7 @@ pub fn run_window(config: PreviewConfig) -> Result<(), String> {
                 app.with_widget(stage_dot_grid_view::view());
                 app.with_widget(stage_bezel_view::view());
                 app.with_widget(guest_viewport_view::view());
+                app.with_widget(studio_elevation_view::view());
                 app.with_widget(studio_button_view::view());
                 app.add_resource(StudioHoverTracker(Rc::clone(&build_state)));
                 app.add_system(studio_hover_sync_system::system());
@@ -466,8 +464,9 @@ pub fn run_window(config: PreviewConfig) -> Result<(), String> {
                         st.hud_dirty = true;
                     }
                 }
-                if !st.session.is_size_locked() && st.session.logical_size() != next_stage {
-                    st.session.resize_guest(next_stage.0, next_stage.1);
+                let free_target = st.free_guest_target_size();
+                if !st.session.is_size_locked() && st.session.logical_size() != free_target {
+                    st.session.resize_guest(free_target.0, free_target.1);
                     st.sync_guest_pixels();
                     st.hud_dirty = true;
                     st.title_dirty = true;
@@ -556,45 +555,18 @@ mod tests {
         let cfg = PreviewConfig::new(path).with_hud(true);
         let mut session = PreviewSession::open_interactive(cfg)
             .unwrap_or_else(|e| panic!("open {} failed: {e}", path.display()));
-        let (gw, gh) = session.logical_size();
         let (w, h, rgba) = session.guest_rgba_pixels();
         let initial_frame = GuestFrameBuffer::from_rgba(w, h, rgba);
         let win_w = 800u16;
         let win_h = 568u16;
 
-        let shared = Rc::new(RefCell::new(SharedHostState {
+        let shared = Rc::new(RefCell::new(SharedHostState::new(
             session,
-            frame: initial_frame,
-            guest_rect: Rect::new(0, 0, gw, gh),
-            stage_size: (win_w, win_h - HUD_HEIGHT as u16),
-            scale: 1,
-            hud_visible: true,
-            diag_expanded: false,
-            inspector_open: false,
-            models_open: false,
-            help_open: false,
-            pixel_grid: false,
-            watcher: None,
-            flash_note: None,
-            hovered_hint: None,
-            eyedropper: None,
-            last_asset_hover: None,
-            cursor_pointer: false,
-            pending_actions: Vec::new(),
-            pending_model_actions: Vec::new(),
-            model_tree: ModelTreeController::default(),
-            hud_dirty: false,
-            models_dirty: false,
-            model_sync_accum_ns: 0,
-            request_editor_focus: false,
-            clear_editor_focus: false,
-            hover_dirty: false,
-            eyedropper_dirty: false,
-            frame_dirty: false,
-            pending_guest_damage: mirui::types::PhysicalRect::EMPTY,
-            guest_input_pending: false,
-            title_dirty: false,
-        }));
+            initial_frame,
+            (win_w, win_h - HUD_HEIGHT as u16),
+            1,
+            true,
+        )));
 
         let hud_slot: Rc<RefCell<Option<PreviewHudHandle>>> = Rc::new(RefCell::new(None));
         let fonts = build_preview_font_manager(&[]).expect("fonts");
@@ -607,6 +579,7 @@ mod tests {
         app.with_widget(stage_dot_grid_view::view());
         app.with_widget(stage_bezel_view::view());
         app.with_widget(guest_viewport_view::view());
+        app.with_widget(studio_elevation_view::view());
         app.with_widget(studio_button_view::view());
         app.add_resource(StudioHoverTracker(Rc::clone(&shared)));
         app.add_system(studio_hover_sync_system::system());
@@ -847,48 +820,25 @@ mod tests {
             .join("../docs/examples/mirvm-playground/src/presets/motion_lab.rs");
         let cfg = PreviewConfig::new(&motion_lab).with_hud(true);
         let mut session = PreviewSession::open_interactive(cfg).expect("open motion_lab.rs");
-        let (gw, gh) = session.logical_size();
         let (w, h, rgba) = session.guest_rgba_pixels();
         let initial_frame = GuestFrameBuffer::from_rgba(w, h, rgba);
         let win_w = 1300u16;
         let win_h = 850u16;
         let chrome_w = (super::super::hud::MODELS_PANEL_WIDTH + 1) as u16;
-        let chrome_h = (HUD_HEIGHT + super::super::hud::INSPECTOR_HEIGHT) as u16;
+        let chrome_h = HUD_HEIGHT as u16;
         let stage_phys_area = u64::from(win_w - chrome_w) * u64::from(win_h - chrome_h);
 
-        let shared = Rc::new(RefCell::new(SharedHostState {
+        let mut host_state = SharedHostState::new(
             session,
-            frame: initial_frame,
-            guest_rect: Rect::new(0, 0, gw, gh),
-            stage_size: (win_w - chrome_w, win_h - chrome_h),
-            scale: 2,
-            hud_visible: true,
-            diag_expanded: false,
-            inspector_open: true,
-            models_open: true,
-            help_open: false,
-            pixel_grid: false,
-            watcher: None,
-            flash_note: None,
-            hovered_hint: None,
-            eyedropper: None,
-            last_asset_hover: None,
-            cursor_pointer: false,
-            pending_actions: Vec::new(),
-            pending_model_actions: Vec::new(),
-            model_tree: ModelTreeController::default(),
-            hud_dirty: false,
-            models_dirty: true,
-            model_sync_accum_ns: 0,
-            request_editor_focus: false,
-            clear_editor_focus: false,
-            hover_dirty: false,
-            eyedropper_dirty: false,
-            frame_dirty: false,
-            pending_guest_damage: mirui::types::PhysicalRect::EMPTY,
-            guest_input_pending: false,
-            title_dirty: false,
-        }));
+            initial_frame,
+            (win_w - chrome_w, win_h - chrome_h),
+            2,
+            true,
+        );
+        host_state.inspector_open = true;
+        host_state.models_open = true;
+        host_state.models_dirty = true;
+        let shared = Rc::new(RefCell::new(host_state));
 
         let flushed = Rc::new(RefCell::new(Vec::<mirui::types::PhysicalRect>::new()));
         let flushed_cb = Rc::clone(&flushed);
@@ -906,6 +856,7 @@ mod tests {
         app.with_widget(stage_dot_grid_view::view());
         app.with_widget(stage_bezel_view::view());
         app.with_widget(guest_viewport_view::view());
+        app.with_widget(studio_elevation_view::view());
         app.with_widget(studio_button_view::view());
         app.add_resource(StudioHoverTracker(Rc::clone(&shared)));
         app.add_system(studio_hover_sync_system::system());
@@ -1056,39 +1007,13 @@ mod tests {
         let (w, h, rgba) = session.guest_rgba_pixels();
         let initial_frame = GuestFrameBuffer::from_rgba(w, h, rgba);
 
-        let shared = Rc::new(RefCell::new(SharedHostState {
+        let shared = Rc::new(RefCell::new(SharedHostState::new(
             session,
-            frame: initial_frame,
-            guest_rect: Rect::new(0, 0, win_w, stage_h),
-            stage_size: (win_w, stage_h),
-            scale: 1,
-            hud_visible: true,
-            diag_expanded: false,
-            inspector_open: false,
-            models_open: false,
-            help_open: false,
-            pixel_grid: false,
-            watcher: None,
-            flash_note: None,
-            hovered_hint: None,
-            eyedropper: None,
-            last_asset_hover: None,
-            cursor_pointer: false,
-            pending_actions: Vec::new(),
-            pending_model_actions: Vec::new(),
-            model_tree: ModelTreeController::default(),
-            hud_dirty: false,
-            models_dirty: false,
-            model_sync_accum_ns: 0,
-            request_editor_focus: false,
-            clear_editor_focus: false,
-            hover_dirty: false,
-            eyedropper_dirty: false,
-            frame_dirty: false,
-            pending_guest_damage: mirui::types::PhysicalRect::EMPTY,
-            guest_input_pending: false,
-            title_dirty: false,
-        }));
+            initial_frame,
+            (win_w, stage_h),
+            1,
+            true,
+        )));
 
         let flushed = Rc::new(RefCell::new(Vec::<mirui::types::PhysicalRect>::new()));
         let flushed_cb = Rc::clone(&flushed);
@@ -1106,6 +1031,7 @@ mod tests {
         app.with_widget(stage_dot_grid_view::view());
         app.with_widget(stage_bezel_view::view());
         app.with_widget(guest_viewport_view::view());
+        app.with_widget(studio_elevation_view::view());
         app.with_widget(studio_button_view::view());
         app.add_resource(StudioHoverTracker(Rc::clone(&shared)));
         app.add_system(studio_hover_sync_system::system());

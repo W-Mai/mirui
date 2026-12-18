@@ -1,6 +1,7 @@
-//! Studio theme, semantic [`ColorToken`] vocabulary, single-line label style,
-//! and reusable `style! { ... }` presets shared across the preview HUD and
-//! built-in asset viewers.
+//! Studio theme, semantic [`ColorToken`] vocabulary aligned with the Web
+//! Playground (`site-chrome.css`), single-line label style, and reusable
+//! `style! { ... }` presets shared across the preview HUD and built-in asset
+//! viewers.
 //!
 //! All palette colors live in [`studio_theme_for`]; widgets and custom views
 //! reference only semantic [`ColorToken`] roles (or resolve them from
@@ -8,21 +9,35 @@
 
 use mirui::prelude::*;
 use mirui::types::{Color, Fixed};
-use mirui::ui::layout::{AlignItems, FlexDirection, Padding};
+use mirui::ui::layout::{AlignItems, FlexDirection, JustifyContent, Padding};
 use mirui::ui::theme::{ColorToken, Theme, ThemeInfo, ThemedColor};
 use mirui::ui::widgets::{ParagraphStyle, TextWrap};
 
 use super::super::PreviewTheme;
 
-pub const HUD_HEIGHT: i32 = 44;
-pub const INSPECTOR_HEIGHT: i32 = 34;
-pub const HELP_CARD_HEIGHT: i32 = 104;
+/// Height of the edge-to-edge top preview tab strip and right sidebar header
+/// (matching Web Playground `.mv-preview-strip { height: 36px }`).
+pub const TOP_STRIP_HEIGHT: i32 = 36;
+/// Alias retained for window sizing and snapshot entry points.
+pub const HUD_HEIGHT: i32 = TOP_STRIP_HEIGHT;
+/// Height of the floating frosted stage dock pill (`.mv-stage-dock`).
+pub const DOCK_HEIGHT: i32 = 34;
+/// Vertical gap between the floating dock and bottom edge of the stage.
+pub const DOCK_BOTTOM_MARGIN: i32 = 12;
+/// Bottom safety clearance reserved beneath Locked frames and UI Free artboards
+/// so the floating dock never obscures Guest controls (matches Web `62px`).
+pub const DOCK_CLEARANCE: i32 = DOCK_HEIGHT + DOCK_BOTTOM_MARGIN + 14;
+/// Fixed width/height of each icon key inside `.mv-stage-dock`.
+pub const DOCK_KEY_WIDTH: i32 = 26;
+pub const DOCK_KEY_HEIGHT: i32 = 24;
+pub const DOCK_KEY_GAP: i32 = 1;
 pub const DIAG_BAR_HEIGHT: i32 = 30;
 pub const DIAG_DRAWER_EXTRA: i32 = 88;
-pub const MODELS_PANEL_WIDTH: i32 = 276;
-pub(crate) const STAGE_PADDING: i32 = 24;
+pub const MODELS_PANEL_WIDTH: i32 = 284;
+pub(crate) const STAGE_PADDING: i32 = 20;
+pub(crate) const FREE_CARD_MARGIN: i32 = 16;
 
-// Built-in ColorToken semantic aliases (mirroring `src/gallery/demos/iris/style.rs`).
+// Built-in ColorToken semantic aliases aligned with Web `site-chrome.css`.
 pub(crate) const CANVAS: ColorToken = ColorToken::Surface;
 pub(crate) const CHROME: ColorToken = ColorToken::SurfaceVariant;
 pub(crate) const INK: ColorToken = ColorToken::OnSurface;
@@ -36,11 +51,12 @@ pub(crate) const WARN: ColorToken = ColorToken::Tertiary;
 pub(crate) const OK: ColorToken = ColorToken::Success;
 pub(crate) const ERR: ColorToken = ColorToken::Error;
 
-// Studio container & elevation custom tokens — all derived from the 14 built-in
-// tokens inside `studio_theme_for` so dark and light themes stay unified.
+// Derived Studio semantic roles (all resolved inside `studio_theme_for`).
 pub(crate) const WELL: ColorToken = ColorToken::custom("studio.well");
 pub(crate) const PANEL: ColorToken = ColorToken::custom("studio.panel");
 pub(crate) const ELEVATED: ColorToken = ColorToken::custom("studio.elevated");
+pub(crate) const RULE: ColorToken = ColorToken::custom("studio.rule");
+pub(crate) const FAINT: ColorToken = ColorToken::custom("studio.faint");
 pub(crate) const KEYCAP: ColorToken = ColorToken::custom("studio.keycap");
 pub(crate) const INK_SOFT: ColorToken = ColorToken::custom("studio.ink_soft");
 pub(crate) const PRIMARY_SOFT: ColorToken = ColorToken::custom("studio.primary_soft");
@@ -54,12 +70,21 @@ pub(crate) const WARN_BORDER: ColorToken = ColorToken::custom("studio.warn_borde
 pub(crate) const ERR_BG: ColorToken = ColorToken::custom("studio.err_bg");
 pub(crate) const ERR_SURFACE: ColorToken = ColorToken::custom("studio.err_surface");
 pub(crate) const ERR_BORDER: ColorToken = ColorToken::custom("studio.err_border");
+pub(crate) const DOCK_GLASS: ColorToken = ColorToken::custom("studio.dock_glass");
+pub(crate) const DOCK_TRACK: ColorToken = ColorToken::custom("studio.dock_track");
+pub(crate) const HOVER_WASH: ColorToken = ColorToken::custom("studio.hover_wash");
+pub(crate) const STAGE_DOT: ColorToken = ColorToken::custom("studio.stage_dot");
+pub(crate) const CASE_HOUSING: ColorToken = ColorToken::custom("studio.case_housing");
+pub(crate) const CASE_LIP: ColorToken = ColorToken::custom("studio.case_lip");
+pub(crate) const CASE_EDGE: ColorToken = ColorToken::custom("studio.case_edge");
+pub(crate) const CASE_HIGHLIGHT: ColorToken = ColorToken::custom("studio.case_highlight");
+pub(crate) const CASE_TRIM: ColorToken = ColorToken::custom("studio.case_trim");
 pub(crate) const CHECKER_A: ColorToken = ColorToken::custom("studio.checker_a");
 pub(crate) const CHECKER_B: ColorToken = ColorToken::custom("studio.checker_b");
 pub(crate) const BACKDROP_DARK: ColorToken = ColorToken::custom("studio.backdrop_dark");
 pub(crate) const BACKDROP_LIGHT: ColorToken = ColorToken::custom("studio.backdrop_light");
 
-/// Transparent sentinel for conditionally invisible chrome (e.g. idle floating pill).
+/// Transparent sentinel for conditionally invisible chrome.
 pub(crate) const CLEAR: ThemedColor = ThemedColor::Raw(Color::rgba(0, 0, 0, 0));
 
 /// Default Studio dark theme for the preview host chrome.
@@ -67,10 +92,11 @@ pub fn studio_theme() -> Theme {
     studio_theme_for(PreviewTheme::Dark)
 }
 
-/// Complete Studio theme (dark or light) with all 14 built-in [`ColorToken`]
-/// roles plus derived studio surface/container custom tokens.
+/// Complete Studio theme (dark or light) matching Web Playground's
+/// `site-chrome.css` palette and `MirvmDeviceFrame.vue` shell tokens.
 pub fn studio_theme_for(mode: PreviewTheme) -> Theme {
     let rgb = Color::rgb;
+    let rgba = Color::rgba;
     let mix = |a: Color, b: Color, t: f32| a.blend_with(b, Fixed::from_f32(t));
 
     let (
@@ -81,8 +107,11 @@ pub fn studio_theme_for(mode: PreviewTheme) -> Theme {
         surface_variant,
         on_surface_variant,
         outline,
+        rule,
+        faint,
         shadow,
         primary,
+        primary_soft,
         on_primary,
         secondary,
         on_secondary,
@@ -90,25 +119,54 @@ pub fn studio_theme_for(mode: PreviewTheme) -> Theme {
         on_tertiary,
         success,
         error,
+        well,
+        panel,
+        elevated,
+        ink_soft,
+        dock_glass,
+        dock_track,
+        hover_wash,
+        stage_dot,
+        case_housing,
+        case_lip,
+        case_edge,
+        case_highlight,
+        case_trim,
         is_dark,
     ) = match mode {
         PreviewTheme::Dark => (
             Theme::dark(),
             ThemeInfo::new("studio-dark", "Studio Dark", "mircc preview studio palette"),
-            rgb(16, 17, 21),
-            rgb(234, 238, 246),
-            rgb(21, 24, 31),
-            rgb(138, 146, 166),
-            rgb(42, 46, 58),
-            rgb(4, 5, 8),
-            rgb(111, 130, 255),
-            rgb(240, 244, 255),
-            rgb(122, 206, 255),
-            rgb(14, 18, 26),
-            rgb(244, 186, 76),
-            rgb(24, 18, 8),
-            rgb(76, 214, 128),
-            rgb(244, 102, 112),
+            rgb(23, 24, 27),         // --site-panel-2 (#17181b) stage ground
+            rgb(236, 236, 238),      // --site-ink (#ececee)
+            rgb(20, 21, 24),         // --site-panel (#141518) bars & dock
+            rgb(142, 145, 152),      // --site-muted (#8e9198)
+            rgb(52, 54, 60),         // --site-rule-strong (composited)
+            rgb(37, 38, 43),         // --site-rule (composited)
+            rgb(95, 98, 104),        // --site-faint (#5f6268)
+            rgb(5, 6, 8),            // --floor
+            rgb(111, 130, 255),      // --signal / --site-blue (#6f82ff)
+            rgb(140, 154, 255),      // --site-blue-ink (#8c9aff)
+            rgb(255, 255, 255),      // #ffffff on primary CTA
+            rgb(56, 189, 248),       // sky inspect accent (#38bdf8)
+            rgb(14, 18, 26),         // on secondary
+            rgb(245, 158, 11),       // amber pause/slow accent (#f59e0b)
+            rgb(24, 18, 8),          // on tertiary
+            rgb(34, 197, 94),        // ok green (#22c55e)
+            rgb(239, 68, 68),        // err red (#ef4444)
+            rgb(14, 15, 17),         // --site-bg / recessed well (#0e0f11)
+            rgb(27, 28, 32),         // card fill (#1b1c20)
+            rgb(44, 47, 55),         // raised active pill (#2c2f37)
+            rgb(198, 200, 205),      // --site-ink-2 (#c6c8cd)
+            rgba(20, 21, 24, 218),   // frosted dock glass (86% --site-panel)
+            rgba(8, 9, 12, 168),     // recessed segmented track inside dark dock
+            rgba(236, 236, 238, 17), // --site-hover
+            rgb(40, 42, 47),         // 10px subtle drafting dot on #17181b
+            rgb(48, 54, 65),         // --housing dark (#303641)
+            rgb(18, 20, 25),         // --frame-lip dark
+            rgb(8, 10, 14),          // --housing-edge dark
+            rgb(110, 118, 130),      // --case-hi dark
+            rgb(22, 25, 31),         // recessed control trim
             true,
         ),
         PreviewTheme::Light => (
@@ -118,68 +176,71 @@ pub fn studio_theme_for(mode: PreviewTheme) -> Theme {
                 "Studio Light",
                 "mircc preview studio light palette",
             ),
-            rgb(244, 246, 250),
-            rgb(24, 28, 36),
-            rgb(252, 253, 255),
-            rgb(100, 108, 124),
-            rgb(214, 220, 232),
-            rgb(20, 24, 34),
-            rgb(68, 86, 204),
-            rgb(255, 255, 255),
-            rgb(24, 122, 184),
-            rgb(255, 255, 255),
-            rgb(184, 118, 12),
-            rgb(255, 255, 255),
-            rgb(26, 148, 72),
-            rgb(208, 52, 64),
+            rgb(247, 247, 248),       // --site-panel-2 (#f7f7f8) stage ground
+            rgb(30, 32, 36),          // --site-ink (#1e2024)
+            rgb(255, 255, 255),       // --site-panel (#ffffff) bars & dock
+            rgb(107, 112, 121),       // --site-muted (#6b7079)
+            rgb(212, 214, 219),       // --site-rule-strong (composited)
+            rgb(229, 230, 234),       // --site-rule (composited)
+            rgb(154, 158, 166),       // --site-faint (#9a9ea6)
+            rgb(20, 24, 40),          // --floor
+            rgb(52, 82, 255),         // --signal / --site-blue (#3452ff)
+            rgb(42, 67, 224),         // --site-blue-ink (#2a43e0)
+            rgb(255, 255, 255),       // #ffffff on primary CTA
+            rgb(2, 132, 199),         // sky inspect accent (#0284c7)
+            rgb(255, 255, 255),       // on secondary
+            rgb(217, 119, 6),         // amber pause/slow accent (#d97706)
+            rgb(255, 255, 255),       // on tertiary
+            rgb(47, 158, 68),         // ok green (#2f9e44)
+            rgb(220, 38, 38),         // err red (#dc2626)
+            rgb(233, 234, 237),       // --site-well (#e9eaed)
+            rgb(247, 247, 248),       // card fill (--site-panel-2)
+            rgb(255, 255, 255),       // raised active pill (#ffffff)
+            rgb(60, 64, 71),          // --site-ink-2 (#3c4047)
+            rgba(255, 255, 255, 224), // frosted dock glass (88% --site-panel)
+            rgba(30, 32, 36, 22),     // segmented group track inside dock
+            rgba(30, 32, 36, 15),     // --site-hover
+            rgb(222, 224, 228),       // 10px subtle drafting dot on #f7f7f8
+            rgb(219, 226, 235),       // --housing light (#dbe2eb)
+            rgb(146, 156, 169),       // --frame-lip light (#929ca9)
+            rgb(104, 115, 131),       // --housing-edge light (#687383)
+            rgb(255, 255, 255),       // --case-hi light
+            rgb(72, 80, 92),          // recessed control trim
             false,
         ),
     };
 
-    let well = if is_dark {
-        mix(surface, shadow, 0.25)
+    let keycap = if is_dark {
+        rgb(32, 34, 40)
     } else {
-        mix(surface, outline, 0.28)
-    };
-    let panel = mix(surface, surface_variant, 0.45);
-    let elevated = if is_dark {
-        mix(surface_variant, outline, 0.32)
-    } else {
-        mix(surface_variant, surface, 0.45)
-    };
-    let keycap = mix(elevated, outline, 0.35);
-    let ink_soft = mix(on_surface, on_surface_variant, 0.32);
-    let primary_soft = if is_dark {
-        mix(primary, on_surface, 0.45)
-    } else {
-        primary
+        rgb(240, 241, 244)
     };
     let info_soft = if is_dark {
-        mix(secondary, on_surface, 0.25)
+        mix(secondary, on_surface, 0.20)
     } else {
         secondary
     };
-    let primary_bg = mix(surface_variant, primary, if is_dark { 0.18 } else { 0.12 });
-    let primary_border = mix(outline, primary, 0.48);
-    let ok_bg = mix(surface, success, if is_dark { 0.16 } else { 0.12 });
+    let primary_bg = mix(surface_variant, primary, if is_dark { 0.14 } else { 0.09 });
+    let primary_border = mix(outline, primary, 0.45);
+    let ok_bg = mix(surface_variant, success, if is_dark { 0.16 } else { 0.11 });
     let ok_border = mix(outline, success, 0.45);
-    let warn_bg = mix(surface, tertiary, if is_dark { 0.16 } else { 0.12 });
-    let warn_border = mix(outline, tertiary, 0.45);
-    let err_bg = mix(surface, error, if is_dark { 0.18 } else { 0.12 });
-    let err_surface = mix(surface, error, if is_dark { 0.10 } else { 0.06 });
-    let err_border = mix(outline, error, 0.50);
+    let warn_bg = mix(surface_variant, tertiary, if is_dark { 0.16 } else { 0.12 });
+    let warn_border = mix(outline, tertiary, 0.48);
+    let err_bg = mix(surface_variant, error, if is_dark { 0.15 } else { 0.10 });
+    let err_surface = mix(surface_variant, error, if is_dark { 0.08 } else { 0.05 });
+    let err_border = mix(outline, error, 0.45);
     let checker_a = if is_dark {
-        mix(surface_variant, outline, 0.28)
+        rgb(30, 32, 37)
     } else {
-        mix(surface, outline, 0.18)
+        rgb(240, 241, 244)
     };
     let checker_b = if is_dark {
-        mix(surface_variant, surface, 0.35)
+        rgb(21, 22, 26)
     } else {
-        mix(surface, outline, 0.45)
+        rgb(224, 226, 231)
     };
-    let backdrop_dark = rgb(13, 15, 20);
-    let backdrop_light = rgb(242, 244, 248);
+    let backdrop_dark = rgb(14, 15, 17);
+    let backdrop_light = rgb(247, 247, 248);
 
     base.with_info(info).with_many([
         (ColorToken::Surface, surface),
@@ -199,6 +260,8 @@ pub fn studio_theme_for(mode: PreviewTheme) -> Theme {
         (WELL, well),
         (PANEL, panel),
         (ELEVATED, elevated),
+        (RULE, rule),
+        (FAINT, faint),
         (KEYCAP, keycap),
         (INK_SOFT, ink_soft),
         (PRIMARY_SOFT, primary_soft),
@@ -212,6 +275,15 @@ pub fn studio_theme_for(mode: PreviewTheme) -> Theme {
         (ERR_BG, err_bg),
         (ERR_SURFACE, err_surface),
         (ERR_BORDER, err_border),
+        (DOCK_GLASS, dock_glass),
+        (DOCK_TRACK, dock_track),
+        (HOVER_WASH, hover_wash),
+        (STAGE_DOT, stage_dot),
+        (CASE_HOUSING, case_housing),
+        (CASE_LIP, case_lip),
+        (CASE_EDGE, case_edge),
+        (CASE_HIGHLIGHT, case_highlight),
+        (CASE_TRIM, case_trim),
         (CHECKER_A, checker_a),
         (CHECKER_B, checker_b),
         (BACKDROP_DARK, backdrop_dark),
@@ -226,65 +298,71 @@ pub(crate) const fn label() -> ParagraphStyle {
         .with_max_lines(1)
 }
 
-pub(crate) const WELL_STYLE: StylePreset = style! {
-    padding: 2,
-    gap: 2,
-    border_radius: 8,
-    border: (ThemedColor::Token(BORDER), 1),
-    bg_color: ThemedColor::Token(WELL),
-    align: AlignItems::Center,
-    shrink: Fixed::ZERO,
-};
-
-pub(crate) const INSPECTOR_WELL_STYLE: StylePreset = style! {
+/// Recessed segmented icon container inside the floating stage dock (`.mv-seg-group`).
+pub(crate) const SEG_GROUP_STYLE: StylePreset = style! {
     padding: 2,
     gap: 1,
-    border_radius: 6,
-    border: (ThemedColor::Token(BORDER), 1),
-    bg_color: ThemedColor::Token(WELL),
+    border_radius: 7,
+    bg_color: ThemedColor::Token(DOCK_TRACK),
     align: AlignItems::Center,
     shrink: Fixed::ZERO,
 };
 
-pub(crate) const TELEMETRY_CHIP_STYLE: StylePreset = style! {
-    padding: Padding::hv_px(6, 3),
+/// Fixed-size `26×24` dock icon button matching `.mv-dock-icon` (zero layout shift).
+pub(crate) const DOCK_ICON_BUTTON_STYLE: StylePreset = style! {
+    width: 26,
+    height: 24,
+    border_radius: 5,
+    direction: FlexDirection::Row,
+    align: AlignItems::Center,
+    justify: JustifyContent::Center,
+    shrink: Fixed::ZERO,
+};
+
+/// Compact top-strip control pill (`height: 24`, `border_radius: 6`).
+pub(crate) const TOP_ACTION_BUTTON_STYLE: StylePreset = style! {
+    height: 24,
+    padding: Padding::hv_px(7, 0),
     gap: 4,
-    border_radius: 5,
-    border: (ThemedColor::Token(BORDER), 1),
-    bg_color: ThemedColor::Token(CHROME),
-    align: AlignItems::Center,
-    shrink: Fixed::ZERO,
-};
-
-pub(crate) const ICON_BUTTON_STYLE: StylePreset = style! {
-    padding: Padding::hv_px(5, 4),
-    border_radius: 5,
+    border_radius: 6,
     direction: FlexDirection::Row,
     align: AlignItems::Center,
     shrink: Fixed::ZERO,
 };
 
+pub(crate) const TELEMETRY_CHIP_STYLE: StylePreset = style! {
+    height: 22,
+    padding: Padding::hv_px(7, 0),
+    gap: 5,
+    border_radius: 6,
+    border: (ThemedColor::Token(RULE), 1),
+    bg_color: ThemedColor::Token(PANEL),
+    align: AlignItems::Center,
+    shrink: Fixed::ZERO,
+};
+
 pub(crate) const COMPACT_BUTTON_STYLE: StylePreset = style! {
-    padding: Padding::hv_px(5, 2),
-    border_radius: 4,
+    height: 22,
+    padding: Padding::hv_px(6, 0),
+    border_radius: 5,
     direction: FlexDirection::Row,
     align: AlignItems::Center,
     shrink: Fixed::ZERO,
 };
 
 pub(crate) const MODEL_STEP_BUTTON_STYLE: StylePreset = style! {
-    width: 18,
-    height: 18,
-    border_radius: 4,
+    width: 20,
+    height: 20,
+    border_radius: 5,
     direction: FlexDirection::Row,
     align: AlignItems::Center,
     shrink: Fixed::ZERO,
 };
 
 pub(crate) const MODEL_PILL_BUTTON_STYLE: StylePreset = style! {
-    height: 19,
+    height: 21,
     padding: Padding::hv_px(6, 0),
-    border_radius: 4,
+    border_radius: 5,
     direction: FlexDirection::Row,
     align: AlignItems::Center,
     shrink: Fixed::ZERO,
