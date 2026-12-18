@@ -29,11 +29,11 @@ pub(crate) use models::ModelUiAction;
 pub use models::{ModelInspectorHud, ModelInspectorHudHandle};
 pub use stage::StageFrameKind;
 pub(crate) use stage::{
-    GuestRectSyncPlugin, guest_viewport_view, point_in_host_overlay, stage_bezel_view,
-    stage_dot_grid_view, sync_guest_rect,
+    GuestRectSyncPlugin, guest_viewport_view, point_in_host_overlay, preview_tile_thumb_view,
+    stage_bezel_view, stage_dot_grid_view, sync_guest_rect,
 };
 pub(crate) use state::{GuestFrameBuffer, SharedHostState};
-pub use state::{HudAction, PreviewHud, PreviewHudHandle, PreviewTabItem};
+pub use state::{HudAction, PreviewHud, PreviewHudHandle, PreviewMatrixTileItem, PreviewTabItem};
 pub use style::{
     DIAG_BAR_HEIGHT, DIAG_DRAWER_EXTRA, DOCK_CLEARANCE, DOCK_HEIGHT, HUD_HEIGHT,
     MODELS_PANEL_WIDTH, TOP_STRIP_HEIGHT, studio_theme, studio_theme_for,
@@ -47,6 +47,7 @@ pub struct StudioSnapshotOptions {
     pub inspector_open: bool,
     pub models_open: bool,
     pub help_open: bool,
+    pub preview_matrix_open: bool,
     pub pixel_grid: bool,
     pub studio_light: bool,
     /// Optional explicit abstract form factor (`Free`, `Compact`, `Watch`, `Handheld`, `Bar`, `Custom`).
@@ -115,9 +116,19 @@ pub fn render_studio_chrome_snapshot_with_options(
     host_state.inspector_open = opts.inspector_open;
     host_state.models_open = opts.models_open;
     host_state.help_open = opts.help_open;
+    host_state.preview_matrix_open = opts.preview_matrix_open;
     host_state.pixel_grid = opts.pixel_grid;
     host_state.eyedropper = initial_eye;
     host_state.models_dirty = opts.models_open;
+    if opts.studio_light {
+        host_state.session.set_theme(PreviewTheme::Light);
+        host_state.applied_host_theme = PreviewTheme::Light;
+        host_state.sync_guest_pixels();
+        host_state.frame_dirty = false;
+    }
+    if opts.preview_matrix_open {
+        host_state.ensure_matrix_tiles_fresh();
+    }
     if let Some(kind) = opts.frame_kind {
         host_state.apply_action(HudAction::SelectFrame(kind));
         host_state.hud_dirty = false;
@@ -129,16 +140,13 @@ pub fn render_studio_chrome_snapshot_with_options(
         .with_fonts(fonts)
         .with_config(AppConfig::default())
         .build();
-    let host_theme = if opts.studio_light {
-        studio_theme_for(PreviewTheme::Light)
-    } else {
-        studio_theme()
-    };
+    let host_theme = studio_theme_for(shared.borrow().session.theme());
     let _ = app.set_theme(host_theme);
     app.with_default_systems();
     app.with_widget(stage_dot_grid_view::view());
     app.with_widget(stage_bezel_view::view());
     app.with_widget(guest_viewport_view::view());
+    app.with_widget(preview_tile_thumb_view::view());
     app.with_widget(studio_elevation_view::view());
     app.with_widget(studio_button_view::view());
     app.add_resource(StudioHoverTracker(Rc::clone(&shared)));

@@ -13,8 +13,8 @@ use mirui::core::i18n::{I18n, Locale};
 use mirui::core::resource::SharedBytes;
 use mirui::ecs::MonoClock;
 use mirui::render::font::{Font, FontManager, FontToken};
-use mirui::render::texture::ColorFormat;
-use mirui::surface::InputEvent;
+use mirui::render::texture::{AlignedBytes, ColorFormat, Region, SharedTexturePixels, Texture};
+use mirui::surface::{FramebufferAccess, InputEvent};
 use mirui::types::PhysicalRect;
 use mirui::ui::theme::Theme;
 use mirvm::format::{
@@ -55,6 +55,16 @@ pub struct PreviewEntry {
     pub locale: Option<String>,
     pub install: Option<String>,
     pub is_preview_attr: bool,
+}
+
+/// One rendered offscreen thumbnail tile for the multi-`#[preview]` Matrix panel.
+pub struct PreviewMatrixTile {
+    pub index: usize,
+    pub name: String,
+    pub width: u16,
+    pub height: u16,
+    pub theme_label: &'static str,
+    pub texture: Texture<'static>,
 }
 
 /// Active view mode inside a [`PreviewSession`].
@@ -1221,6 +1231,107 @@ impl PreviewSession {
         (w, h, &self.rgba_scratch)
     }
 
+    /// Render static offscreen thumbnails for every declared `#[preview]` entry
+    /// without mutating the live interactive Guest state.
+    pub fn capture_preview_matrix_tiles(&self) -> Vec<PreviewMatrixTile> {
+        if self.entries.len() <= 1 || self.mirx_bytes.is_empty() {
+            return Vec::new();
+        }
+        let mut tiles = Vec::with_capacity(self.entries.len());
+        let mut cached_runner: Option<(Option<String>, GuestApp, ModuleId, mirui::ecs::Entity)> =
+            None;
+
+        for (index, entry) in self.entries.iter().enumerate() {
+            let tile_theme = entry.theme.unwrap_or(self.theme);
+            let tile_locale = entry.locale.as_deref().or(self.locale.as_deref());
+            let need_rebuild = !matches!(
+                cached_runner.as_ref(),
+                Some((inst, ..)) if inst.as_deref() == entry.install.as_deref()
+            );
+            if need_rebuild {
+                cached_runner = build_matrix_runner(
+                    &self.mirx_bytes,
+                    &self.resolved_extensions,
+                    entry.width,
+                    entry.height,
+                    self.format,
+                    tile_theme,
+                    tile_locale,
+                    &self.config.fonts,
+                    self.config.strict_extensions,
+                    entry.install.as_deref(),
+                )
+                .ok()
+                .map(|(app, mod_id, root)| (entry.install.clone(), app, mod_id, root));
+            }
+            let Some((_, app, mod_id, root)) = cached_runner.as_mut() else {
+                continue;
+            };
+
+            app.backend.resize(entry.width, entry.height);
+            let target_theme = match tile_theme {
+                PreviewTheme::Light => Theme::light(),
+                PreviewTheme::Dark => Theme::dark(),
+            };
+            let _ = app.set_theme(target_theme);
+            if let Some(tag) = tile_locale
+                && let Ok(parsed) = crate::pack::manifest::parse_locale(tag)
+            {
+                app.with_i18n(I18n::new(parsed));
+            } else {
+                app.with_i18n(I18n::new(Locale::EnUs));
+            }
+
+            let Ok(mount_id) =
+                VmRuntime::mount(&mut app.world, *root, *mod_id, &entry.fn_name, &[])
+            else {
+                continue;
+            };
+            app.request_redraw();
+            app.step();
+            // Step once more so `SizeChanged`-responsive previews mount their
+            // resolved breakpoint face cleanly into the thumbnail.
+            app.advance_clock_ns(16_000_000);
+            let _ = app.try_step();
+
+            let fb = app.backend.framebuffer();
+            let w = fb.width();
+            let h = fb.height();
+            let needed = usize::from(w) * usize::from(h) * 4;
+            if let Some(mut bytes) = AlignedBytes::zeroed(needed, 16)
+                && let Ok(src_pixels) = fb.read_pixels()
+                && let Ok(region) = Region::new(0, 0, u32::from(w), u32::from(h))
+                && let Ok(mut dst_tex) =
+                    Texture::new(bytes.as_mut_slice(), w, h, ColorFormat::RGBA8888)
+                && let Ok(mut dst_pixels) = dst_tex.pixels_mut()
+                && dst_pixels
+                    .copy_region_from(&src_pixels, region, [0, 0])
+                    .is_ok()
+            {
+                let (tex_w, tex_h, tex_bytes) = downsample_matrix_thumbnail(w, h, bytes);
+                let shared = SharedTexturePixels::new(tex_bytes);
+                if let Ok(texture) =
+                    Texture::from_shared_pixels(shared, tex_w, tex_h, ColorFormat::RGBA8888)
+                {
+                    tiles.push(PreviewMatrixTile {
+                        index,
+                        name: entry.name.clone(),
+                        width: entry.width,
+                        height: entry.height,
+                        theme_label: match tile_theme {
+                            PreviewTheme::Dark => "dark",
+                            PreviewTheme::Light => "light",
+                        },
+                        texture,
+                    });
+                }
+            }
+            VmRuntime::unmount(&mut app.world, mount_id);
+        }
+
+        tiles
+    }
+
     /// Export a clean native-resolution PNG for `IMAGE`/`FRAMES` assets in
     /// interactive mode (preserving exact dimensions & alpha), or fall back to
     /// the current viewport snapshot for modules, vectors, fonts, and overviews.
@@ -1616,6 +1727,122 @@ fn build_guest(
         guest_root: Some(root),
         active_mount_id: Some(mount_id),
     })
+}
+
+/// Pre-filter large preview captures (`> 260×220`) via 2×2 box averaging so
+/// matrix card thumbnails preserve 1px strokes and legible text while cutting
+/// thumbnail memory and blit cost by 4×.
+fn downsample_matrix_thumbnail(
+    mut w: u16,
+    mut h: u16,
+    mut src: AlignedBytes,
+) -> (u16, u16, AlignedBytes) {
+    while w > 260 || h > 220 {
+        let nw = (w / 2).max(1);
+        let nh = (h / 2).max(1);
+        let Some(mut dst) = AlignedBytes::zeroed(usize::from(nw) * usize::from(nh) * 4, 16) else {
+            break;
+        };
+        let s = src.as_slice();
+        let d = dst.as_mut_slice();
+        let sw = usize::from(w);
+        let dw = usize::from(nw);
+        for y in 0..usize::from(nh) {
+            let sy0 = (y * 2).min(usize::from(h) - 1);
+            let sy1 = (y * 2 + 1).min(usize::from(h) - 1);
+            let row0 = sy0 * sw * 4;
+            let row1 = sy1 * sw * 4;
+            let drow = y * dw * 4;
+            for x in 0..dw {
+                let sx0 = (x * 2).min(sw - 1) * 4;
+                let sx1 = (x * 2 + 1).min(sw - 1) * 4;
+                let doff = drow + x * 4;
+                for c in 0..4 {
+                    let sum = u16::from(s[row0 + sx0 + c])
+                        + u16::from(s[row0 + sx1 + c])
+                        + u16::from(s[row1 + sx0 + c])
+                        + u16::from(s[row1 + sx1 + c]);
+                    d[doff + c] = ((sum + 2) / 4) as u8;
+                }
+            }
+        }
+        w = nw;
+        h = nh;
+        src = dst;
+    }
+    (w, h, src)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn build_matrix_runner(
+    mirx_bytes: &[u8],
+    extensions: &[PathBuf],
+    width: u16,
+    height: u16,
+    format: PreviewColorFormat,
+    theme: PreviewTheme,
+    locale: Option<&str>,
+    extra_fonts: &[PathBuf],
+    strict_extensions: bool,
+    explicit_install: Option<&str>,
+) -> Result<(GuestApp, ModuleId, mirui::ecs::Entity), String> {
+    let fonts = build_preview_font_manager(extra_fonts)?;
+    let mut stubbed_exts: Vec<StubbedExtension> = Vec::new();
+    if !strict_extensions {
+        let mut seen_ns = BTreeSet::new();
+        for ext_path in extensions {
+            let stub = load_stubbed_extension(ext_path)?;
+            if seen_ns.insert(stub.namespace.clone()) {
+                stubbed_exts.push(stub);
+            }
+        }
+    }
+
+    let flushed = Rc::new(Cell::new(PhysicalRect::EMPTY));
+    let surface = new_guest_surface(width, height, format.color_format(), flushed);
+    let mut app = App::builder(surface)
+        .with_fonts(fonts)
+        .with_config(AppConfig::default().with_offscreen_pool_budget(2 * 1024 * 1024))
+        .build();
+    app.with_default_systems();
+    app.add_resource(MonoClock::manual(0));
+    match theme {
+        PreviewTheme::Light => {
+            let _ = app.set_theme(Theme::light());
+        }
+        PreviewTheme::Dark => {
+            let _ = app.set_theme(Theme::dark());
+        }
+    }
+    if let Some(tag) = locale
+        && let Ok(parsed) = crate::pack::manifest::parse_locale(tag)
+    {
+        app.with_i18n(I18n::new(parsed));
+    } else {
+        app.with_i18n(I18n::new(Locale::EnUs));
+    }
+
+    let limits = VerifyLimits {
+        allowed_capabilities: CapabilityMask::ALL,
+        ..VerifyLimits::default()
+    };
+    let mut plugin = ModuleResourcesPlugin::new().with_verify_limits(limits);
+    for stub in stubbed_exts {
+        plugin = plugin.with_native_parts(stub.description, stub.thunks);
+    }
+    app.add_plugin(plugin);
+
+    let shared: SharedBytes = Rc::<[u8]>::from(mirx_bytes).into();
+    let module = Module::from_mirx_with(shared, &limits)
+        .map_err(|err| format!("failed to open module package: {err:?}"))?;
+    let handle = app
+        .load_module(&module)
+        .map_err(|err| format!("failed to load module: {err:?}"))?;
+    if let Some(view) = module.view() {
+        attach_scheduled_exports(&mut app, &handle, view, explicit_install)?;
+    }
+    let root = app.spawn_root().id();
+    Ok((app, handle.id(), root))
 }
 
 fn install_exports_on_reload(

@@ -18,6 +18,7 @@ use mirui::ui::{HitTarget, InteractionFeedback, InteractionState, NamedId};
 use super::state::SharedHostState;
 use super::style::{
     BORDER, CHROME, ELEVATED, ERR, HOVER_WASH, INFO, INK, PANEL, PRIMARY, RULE, SHADOW, WARN, WELL,
+    studio_theme_for,
 };
 
 /// Visual tone for [`StudioButton`], deriving idle / hover / pressed fill and
@@ -332,6 +333,7 @@ pub(crate) fn studio_hover_sync_system(
     focus: res!(mut FocusState),
     buttons: query!(StudioButton, InteractionState),
     named: query!(Entity, NamedId, mut TextEditing),
+    commands: commands!(),
 ) {
     let mut active_hint: Option<(&'static str, &'static str)> = None;
     let mut any_interactive = false;
@@ -349,6 +351,11 @@ pub(crate) fn studio_hover_sync_system(
     if st.hovered_hint != active_hint {
         st.hovered_hint = active_hint;
         st.hover_dirty = true;
+    }
+    let wanted_theme = st.session.theme();
+    if st.applied_host_theme != wanted_theme {
+        st.applied_host_theme = wanted_theme;
+        commands.set_theme(studio_theme_for(wanted_theme));
     }
     if st.clear_editor_focus {
         focus.focused = None;

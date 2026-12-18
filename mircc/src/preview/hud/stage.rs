@@ -33,8 +33,17 @@ use mirui::ui::{ComputedRect, Hidden};
 use super::state::SharedHostState;
 use super::style::{
     BORDER, CANVAS, CASE_EDGE, CASE_HIGHLIGHT, CASE_HOUSING, CASE_LIP, CASE_TRIM, INFO, INK, MUTED,
-    OK, PRIMARY, SHADOW, STAGE_DOT, WARN,
+    OK, PRIMARY, RULE, SHADOW, STAGE_DOT, WARN, WELL,
 };
+
+/// Fixed padding enclosing every [`StageFrameKind`] enclosure and ambient
+/// shadow (even at maximum scale clamp `s = 1.35` and across mid-flight spring
+/// switches between arbitrary form factors), guaranteeing [`StageBezelView`]
+/// never paints outside its own `PaintedCoverage` bounds.
+pub(crate) const BEZEL_PAD_L: i32 = 86;
+pub(crate) const BEZEL_PAD_T: i32 = 64;
+pub(crate) const BEZEL_PAD_R: i32 = 86;
+pub(crate) const BEZEL_PAD_B: i32 = 64;
 
 /// Named widget IDs used by Host plugins for pure `post_render` rect syncing
 /// and floating overlay hit-testing.
@@ -42,6 +51,7 @@ pub(crate) const GUEST_VIEWPORT_ID: &str = "studio_guest_viewport";
 pub(crate) const STAGE_DOCK_ID: &str = "studio_stage_dock";
 pub(crate) const INSPECTOR_POPOVER_ID: &str = "studio_inspector_popover";
 pub(crate) const HELP_POPOVER_ID: &str = "studio_help_popover";
+pub(crate) const PREVIEW_MATRIX_ID: &str = "studio_preview_matrix";
 
 /// Hardware-agnostic abstract viewport form factor selectable from the
 /// floating stage dock (no vendor/chip branding).
@@ -126,16 +136,6 @@ impl StageFrameKind {
         }
     }
 
-    /// Total `StageBezelView` outer margin `(left, top, right, bottom)` enclosing
-    /// both the hardware shell and its ambient elevation shadow.
-    pub(crate) fn outer_margins(self, vis_w: f32, vis_h: f32) -> (f32, f32, f32, f32) {
-        let (l, t, r, b) = self.shell_insets(vis_w, vis_h);
-        match self {
-            Self::Free => (l + 10.0, t + 6.0, r + 10.0, b + 14.0),
-            _ => (l + 12.0, t + 8.0, r + 12.0, b + 18.0),
-        }
-    }
-
     /// Screen blit corner radius (`vis_w / 2` for `Watch`, `0` for rectangular
     /// modes so large canvases stay on the `memcpy` blit fast path).
     pub(crate) fn screen_radius(self, vis_w: f32, vis_h: f32) -> Fixed {
@@ -202,7 +202,12 @@ thread_local! {
 /// HUD overlay (frosted stage dock, inspector popover, or shortcuts card),
 /// preventing pointer/wheel/pinch input from leaking through to the Guest canvas.
 pub(crate) fn point_in_host_overlay(world: &World, x: Fixed, y: Fixed) -> bool {
-    for id in [STAGE_DOCK_ID, INSPECTOR_POPOVER_ID, HELP_POPOVER_ID] {
+    for id in [
+        STAGE_DOCK_ID,
+        INSPECTOR_POPOVER_ID,
+        HELP_POPOVER_ID,
+        PREVIEW_MATRIX_ID,
+    ] {
         if let Some(entity) = world.find_by_id(id)
             && world.is_alive(entity)
             && !world.has::<Hidden>(entity)
@@ -306,7 +311,7 @@ pub(crate) fn draw_pixel_grid(
 /// and `GuestViewportView` remain pixel-flush with zero subpixel seams and hit
 /// the aligned SW border/blit fast paths on every spring frame.
 #[inline]
-fn snap_stage_rect(rect: Rect) -> Rect {
+pub(crate) fn snap_stage_rect(rect: Rect) -> Rect {
     Rect::new(
         rect.x.round(),
         rect.y.round(),
@@ -349,15 +354,6 @@ pub(crate) struct StageBezelView {
     /// Spring-animated shell opacity (`0.0` hidden / asset mode ↔ `1.0` active).
     #[property]
     pub(crate) bezel_alpha: Fixed,
-    /// Animated margins separating `StageBezelView`'s outer rect from the inner Guest screen rect.
-    #[property]
-    pub(crate) margin_l: Fixed,
-    #[property]
-    pub(crate) margin_t: Fixed,
-    #[property]
-    pub(crate) margin_r: Fixed,
-    #[property]
-    pub(crate) margin_b: Fixed,
 }
 
 #[mirui::component]
@@ -376,6 +372,17 @@ pub(crate) struct GuestViewportView {
     pub(crate) screen_radius: Fixed,
 }
 
+#[mirui::component]
+#[derive(Default)]
+pub(crate) struct PreviewTileThumbView {
+    #[property]
+    pub(crate) state: Option<Rc<RefCell<SharedHostState>>>,
+    #[property]
+    pub(crate) index: usize,
+    #[property]
+    pub(crate) rev: u64,
+}
+
 #[mirui::view(component = StageDotGridView, name = "StageDotGridView", priority = 50)]
 pub(crate) fn stage_dot_grid_view(comp: component!(), paint: paint!(), theme: res!(Theme)) {
     let grid_alpha = comp.bezel_alpha.to_f32().clamp(0.0, 1.0);
@@ -389,17 +396,19 @@ pub(crate) fn stage_dot_grid_view(comp: component!(), paint: paint!(), theme: re
     let clip = paint.clip();
 
     // Steady-state Guest ticks only damage `GuestViewportView` (`guest_rect`).
-    // Skip dot-grid work immediately when the dirty clip lies wholly inside
-    // the opaque rectangular Guest frame.
-    let (has_frame, guest_rect, is_round) = {
+    // Skip dot-grid work immediately when the viewport is settled and the dirty
+    // clip lies wholly inside the opaque rectangular Guest frame.
+    let (has_frame, guest_rect, settled, is_round, matrix_open) = {
         let st = shared.borrow();
         (
             st.frame.is_some(),
             st.guest_rect,
+            st.guest_rect == st.stage_target_rect,
             st.frame_kind == StageFrameKind::Watch,
+            st.preview_matrix_open,
         )
     };
-    if has_frame && !is_round && clip_inside_rect(clip, guest_rect) {
+    if !matrix_open && has_frame && settled && !is_round && clip_inside_rect(clip, guest_rect) {
         return;
     }
 
@@ -1359,11 +1368,15 @@ pub(crate) fn stage_bezel_view(comp: component!(), paint: paint!(), theme: res!(
         return;
     };
     let raw = paint.rect();
+    let pad_l = Fixed::from_int(BEZEL_PAD_L);
+    let pad_t = Fixed::from_int(BEZEL_PAD_T);
+    let pad_r = Fixed::from_int(BEZEL_PAD_R);
+    let pad_b = Fixed::from_int(BEZEL_PAD_B);
     let dst = snap_stage_rect(Rect::new(
-        raw.x + comp.margin_l,
-        raw.y + comp.margin_t,
-        (raw.w - comp.margin_l - comp.margin_r).max(Fixed::ONE),
-        (raw.h - comp.margin_t - comp.margin_b).max(Fixed::ONE),
+        raw.x + pad_l,
+        raw.y + pad_t,
+        (raw.w - pad_l - pad_r).max(Fixed::ONE),
+        (raw.h - pad_t - pad_b).max(Fixed::ONE),
     ));
     let clip = paint.clip();
 
@@ -1442,4 +1455,86 @@ pub(crate) fn guest_viewport_view(comp: component!(), paint: paint!(), theme: re
             }
         }
     }
+}
+
+#[mirui::view(
+    component = PreviewTileThumbView,
+    name = "PreviewTileThumbView",
+    priority = 50
+)]
+pub(crate) fn preview_tile_thumb_view(comp: component!(), paint: paint!(), theme: res!(Theme)) {
+    let _ = comp.rev;
+    let Some(shared) = comp.state.as_ref() else {
+        return;
+    };
+    let rect = snap_stage_rect(paint.rect());
+    if rect.w <= Fixed::ZERO || rect.h <= Fixed::ZERO {
+        return;
+    }
+    let transform = paint.transform();
+    let quad = paint.quad();
+
+    // Recessed preview thumbnail well matching Web `.mv-matrix-card` ground.
+    paint.draw(&DrawCommand::Fill {
+        area: rect,
+        transform,
+        quad,
+        color: theme.resolve(WELL),
+        radius: Fixed::from_int(7),
+        opa: 255,
+    });
+    paint.draw(&DrawCommand::Border {
+        area: rect,
+        transform,
+        quad,
+        color: theme.resolve(RULE),
+        width: Fixed::ONE,
+        radius: Fixed::from_int(7),
+        opa: 255,
+    });
+
+    let state = shared.borrow();
+    let Some(tile) = state.matrix_tiles.iter().find(|t| t.index == comp.index) else {
+        return;
+    };
+    let pad = 8.0_f32;
+    let avail_w = (rect.w.to_f32() - pad * 2.0).max(16.0);
+    let avail_h = (rect.h.to_f32() - pad * 2.0).max(16.0);
+    let tw = f32::from(tile.width.max(1));
+    let th = f32::from(tile.height.max(1));
+    let scale = (avail_w / tw).min(avail_h / th).min(2.0);
+    let dst_w = (tw * scale).round().max(1.0);
+    let dst_h = (th * scale).round().max(1.0);
+    let dst_x = rect.x.to_f32() + ((rect.w.to_f32() - dst_w) * 0.5).floor();
+    let dst_y = rect.y.to_f32() + ((rect.h.to_f32() - dst_h) * 0.5).floor();
+    let dst = Rect::new(
+        Fixed::from_f32(dst_x),
+        Fixed::from_f32(dst_y),
+        Fixed::from_f32(dst_w),
+        Fixed::from_f32(dst_h),
+    );
+    paint.draw(&DrawCommand::Blit {
+        pos: Point { x: dst.x, y: dst.y },
+        size: Point { x: dst.w, y: dst.h },
+        transform,
+        quad,
+        texture: &tile.texture,
+        opa: 255,
+        radius: Fixed::from_int(5),
+        composite: CompositeMode::SourceOver,
+    });
+    paint.draw(&DrawCommand::Border {
+        area: Rect::new(
+            dst.x - Fixed::ONE,
+            dst.y - Fixed::ONE,
+            dst.w + Fixed::from_int(2),
+            dst.h + Fixed::from_int(2),
+        ),
+        transform,
+        quad,
+        color: theme.resolve(BORDER),
+        width: Fixed::ONE,
+        radius: Fixed::from_int(6),
+        opa: 235,
+    });
 }

@@ -9,18 +9,22 @@ use std::rc::Rc;
 use mirui::anim::SNAPPY;
 use mirui::core::model::ModelHandle;
 use mirui::ecs::Entity;
+use mirui::input::event::scroll::{ScrollAxis, ScrollConfig};
 use mirui::prelude::*;
 use mirui::types::{Color, Dimension, Fixed};
 use mirui::ui::IgnoreHitTest;
-use mirui::ui::layout::{AlignItems, FlexDirection, JustifyContent, Padding, Position};
+use mirui::ui::layout::{AlignItems, FlexDirection, FlexWrap, JustifyContent, Padding, Position};
 use mirui::ui::theme::ThemedColor;
 use mirui::ui::widgets::BackgroundBlur;
 
 use super::controls::{StudioButton, StudioButtonTone, StudioElevation};
 use super::icons::*;
 use super::models::{ModelInspectorHud, compose_models_sidebar};
-use super::stage::{GuestViewportView, StageBezelView, StageDotGridView, StageFrameKind};
-use super::state::{HudAction, PreviewHud, PreviewTabItem, SharedHostState};
+use super::stage::{
+    BEZEL_PAD_B, BEZEL_PAD_L, BEZEL_PAD_R, BEZEL_PAD_T, GuestViewportView, PreviewTileThumbView,
+    StageBezelView, StageDotGridView, StageFrameKind,
+};
+use super::state::{HudAction, PreviewHud, PreviewMatrixTileItem, PreviewTabItem, SharedHostState};
 use super::style::*;
 use crate::preview::assets::AssetBackdrop;
 
@@ -111,6 +115,7 @@ fn compose_preview_tab(tab: model!(PreviewTabItem), state: HostRef) -> Entity {
 #[mirui::compose]
 fn compose_top_strip(hud: model!(PreviewHud), state: HostRef) -> Entity {
     let act_overview = Rc::clone(&state);
+    let act_matrix = Rc::clone(&state);
     let act_prev = Rc::clone(&state);
     let act_next = Rc::clone(&state);
     let act_assets = Rc::clone(&state);
@@ -279,6 +284,33 @@ fn compose_top_strip(hud: model!(PreviewHud), state: HostRef) -> Entity {
                                 )
                             }
                         }
+                    }
+                    if ${ !hud.viewing_assets() && hud.has_multiple_entries() } {
+                        StudioButton (
+                            style: TOP_ACTION_BUTTON_STYLE,
+                            padding: Padding::hv_px(6, 0),
+                            tone: ${
+                                if hud.preview_matrix_open() {
+                                    StudioButtonTone::PrimaryActive
+                                } else {
+                                    StudioButtonTone::Control
+                                }
+                            },
+                            hint_label: "Preview Matrix",
+                            hint_key: "A"
+                        ) {
+                            Icon (
+                                path: ICON_OVERVIEW,
+                                color: ${ if hud.preview_matrix_open() { PRIMARY_SOFT } else { MUTED } },
+                                size: Dimension::px(11)
+                            )
+                            Text (
+                                ${ hud.preview_count_label().clone() },
+                                text_color: ${ if hud.preview_matrix_open() { PRIMARY_SOFT } else { MUTED } },
+                                font_size: 10,
+                                paragraph: label()
+                            )
+                        } on Tap { push_action(&act_matrix, HudAction::TogglePreviewMatrix); }
                     }
                 }
 
@@ -928,7 +960,7 @@ fn compose_shortcuts_popover() -> Entity {
                     paragraph: label()
                 )
                 Text (
-                    "[ / ]  Switch   ·   A  Overview",
+                    "[ / ]  Switch   ·   A  Matrix / Grid",
                     text_color: INK_SOFT,
                     font_size: 10,
                     paragraph: label()
@@ -1274,10 +1306,150 @@ fn compose_diag_banner(hud: model!(PreviewHud), state: HostRef) -> Entity {
     }
 }
 
+/// One clickable `#[preview]` card inside the Preview Matrix overlay, matching
+/// Web Playground's `.mv-matrix-card` (header with title + size/theme meta,
+/// aspect-preserving offscreen thumbnail well, active primary accent border).
+#[mirui::compose]
+fn compose_preview_matrix_card(
+    tile: model!(PreviewMatrixTileItem),
+    hud: model!(PreviewHud),
+    state: HostRef,
+) -> Entity {
+    let tile_tap = tile.clone();
+    let thumb_state = Rc::clone(&state);
+    ui! {
+        StudioButton (
+            width: ${ hud.matrix_card_width() },
+            height: 192,
+            padding: Padding::hv_px(10, 9),
+            gap: 8,
+            border_radius: 10,
+            tone: ${ if tile.active() { StudioButtonTone::PrimaryActive } else { StudioButtonTone::Card } },
+            hint_label: "Open Preview",
+            hint_key: "Click",
+            direction: FlexDirection::Column,
+            align: AlignItems::Stretch,
+            shrink: Fixed::ZERO
+        ) {
+            Row (
+                width: Dimension::FULL,
+                gap: 6,
+                align: AlignItems::Center,
+                justify: JustifyContent::SpaceBetween,
+                shrink: Fixed::ZERO
+            ) {
+                Text (
+                    ${ tile.name().clone() },
+                    text_color: ${ if tile.active() { PRIMARY_SOFT } else { INK } },
+                    font_size: 11,
+                    grow: Fixed::ONE,
+                    paragraph: label()
+                )
+                Text (
+                    ${ tile.meta_label().clone() },
+                    text_color: FAINT,
+                    font_size: 9,
+                    paragraph: label()
+                )
+            }
+            PreviewTileThumbView (
+                state: Some(thumb_state),
+                index: ${ tile.index() },
+                rev: ${ hud.matrix_rev() },
+                width: Dimension::FULL,
+                grow: Fixed::ONE
+            )
+        } on Tap {
+            let idx = tile_tap.read(|t| t.index);
+            push_action(&state, HudAction::SelectEntry(idx));
+        }
+    }
+}
+
+/// Multi-variant `#[preview]` Matrix panel (`id: "studio_preview_matrix"`)
+/// laid directly over the drafting dot-grid stage, matching Web Playground's
+/// `.mv-matrix-overlay`.
+#[mirui::compose]
+fn compose_preview_matrix(hud: model!(PreviewHud), state: HostRef) -> Entity {
+    let act_close = Rc::clone(&state);
+    ui! {
+        Column (
+            id: "studio_preview_matrix",
+            position: Position::Absolute,
+            left: 0,
+            top: 0,
+            width: Dimension::FULL,
+            height: Dimension::FULL,
+            align: AlignItems::Stretch
+        ) {
+            Row (
+                width: Dimension::FULL,
+                height: 30,
+                padding: Padding::hv_px(14, 0),
+                gap: 8,
+                bg_color: CHROME,
+                align: AlignItems::Center,
+                justify: JustifyContent::SpaceBetween,
+                shrink: Fixed::ZERO
+            ) {
+                Row (gap: 7, align: AlignItems::Center, grow: Fixed::ONE) {
+                    View (
+                        width: 6,
+                        height: 6,
+                        border_radius: 3,
+                        bg_color: PRIMARY,
+                        shrink: Fixed::ZERO
+                    )
+                    Text (
+                        ${ hud.matrix_basis_label().clone() },
+                        text_color: MUTED,
+                        font_size: 10,
+                        paragraph: label()
+                    )
+                }
+                StudioButton (
+                    width: 22,
+                    height: 22,
+                    border_radius: 5,
+                    tone: StudioButtonTone::Ghost,
+                    hint_label: "Close Matrix",
+                    hint_key: "Esc",
+                    direction: FlexDirection::Row,
+                    align: AlignItems::Center,
+                    justify: JustifyContent::Center,
+                    shrink: Fixed::ZERO
+                ) {
+                    Icon (path: ICON_CLOSE_MINI, color: MUTED, size: Dimension::px(9))
+                } on Tap { push_action(&act_close, HudAction::TogglePreviewMatrix); }
+            }
+            Row (width: Dimension::FULL, height: 1, bg_color: RULE, shrink: Fixed::ZERO)
+            Scroll (width: Dimension::FULL, grow: Fixed::ONE, clip_children: true) [
+                ScrollConfig {
+                    direction: ScrollAxis::Vertical,
+                    ..Default::default()
+                },
+            ] {
+                Row (
+                    width: Dimension::FULL,
+                    padding: Padding::px(14),
+                    row_gap: 12,
+                    column_gap: 12,
+                    wrap: FlexWrap::Wrap,
+                    align: AlignItems::FlexStart
+                ) {
+                    walk ${ hud.matrix_tiles().entries() } with entry by entry.0 {
+                        compose_preview_matrix_card (entry.1, hud.clone(), Rc::clone(&state))
+                    }
+                }
+            }
+        }
+    }
+}
+
 /// Top-level Web-Playground-parity Studio host composition:
 /// 3-column Studio architecture with a left Stage column (`36px` top strip +
 /// dot-grid stage + floating frosted dock/popovers + optional diag bar) and an
-/// aligned full-height right-docked Live State sidebar.
+/// aligned full-height right-docked Live State sidebar with `SNAPPY` slide animation.
 #[mirui::compose]
 pub(crate) fn preview_host_ui(
     hud: model!(PreviewHud),
@@ -1307,52 +1479,43 @@ pub(crate) fn preview_host_ui(
                     grow: Fixed::ONE,
                     clip_children: true
                 ) {
-                    StageBezelView (
-                        state: Some(Rc::clone(&state)),
-                        frame_kind: ${ hud.frame_kind() },
-                        bezel_alpha: ${ hud.stage_bezel_alpha() },
-                        margin_l: ${ hud.stage_margin_l() },
-                        margin_t: ${ hud.stage_margin_t() },
-                        margin_r: ${ hud.stage_margin_r() },
-                        margin_b: ${ hud.stage_margin_b() },
-                        position: Position::Absolute,
-                        left: ${ hud.stage_vis_x() - hud.stage_margin_l() },
-                        top: ${ hud.stage_vis_y() - hud.stage_margin_t() },
-                        width: ${ hud.stage_vis_w() + hud.stage_margin_l() + hud.stage_margin_r() },
-                        height: ${ hud.stage_vis_h() + hud.stage_margin_t() + hud.stage_margin_b() },
-                        animate: (
-                            left = SNAPPY,
-                            top = SNAPPY,
-                            width = SNAPPY,
-                            height = SNAPPY,
-                            margin_l = SNAPPY,
-                            margin_t = SNAPPY,
-                            margin_r = SNAPPY,
-                            margin_b = SNAPPY,
-                            bezel_alpha = SNAPPY,
+                    if ${ !hud.preview_matrix_open() } {
+                        StageBezelView (
+                            state: Some(Rc::clone(&state)),
+                            frame_kind: ${ hud.frame_kind() },
+                            bezel_alpha: ${ hud.stage_bezel_alpha() },
+                            position: Position::Absolute,
+                            left: ${ hud.stage_vis_x() - Fixed::from_int(BEZEL_PAD_L) },
+                            top: ${ hud.stage_vis_y() - Fixed::from_int(BEZEL_PAD_T) },
+                            width: ${ hud.stage_vis_w() + Fixed::from_int(BEZEL_PAD_L + BEZEL_PAD_R) },
+                            height: ${ hud.stage_vis_h() + Fixed::from_int(BEZEL_PAD_T + BEZEL_PAD_B) },
+                            animate: (left = SNAPPY, top = SNAPPY, width = SNAPPY, height = SNAPPY, bezel_alpha = SNAPPY)
                         )
-                    )
-                    GuestViewportView (
-                        id: "studio_guest_viewport",
-                        state: Some(Rc::clone(&state)),
-                        rev: ${ hud.frame_rev() },
-                        pixel_grid: ${ hud.pixel_grid() },
-                        screen_radius: ${ hud.stage_screen_radius() },
-                        position: Position::Absolute,
-                        left: ${ hud.stage_vis_x() },
-                        top: ${ hud.stage_vis_y() },
-                        width: ${ hud.stage_vis_w() },
-                        height: ${ hud.stage_vis_h() },
-                        animate: (
-                            left = SNAPPY,
-                            top = SNAPPY,
-                            width = SNAPPY,
-                            height = SNAPPY,
-                            screen_radius = SNAPPY,
+                        GuestViewportView (
+                            id: "studio_guest_viewport",
+                            state: Some(Rc::clone(&state)),
+                            rev: ${ hud.frame_rev() },
+                            pixel_grid: ${ hud.pixel_grid() },
+                            screen_radius: ${ hud.stage_screen_radius() },
+                            position: Position::Absolute,
+                            left: ${ hud.stage_vis_x() },
+                            top: ${ hud.stage_vis_y() },
+                            width: ${ hud.stage_vis_w() },
+                            height: ${ hud.stage_vis_h() },
+                            animate: (
+                                left = SNAPPY,
+                                top = SNAPPY,
+                                width = SNAPPY,
+                                height = SNAPPY,
+                                screen_radius = SNAPPY,
+                            )
                         )
-                    )
+                    }
+                    if ${ hud.preview_matrix_open() } {
+                        compose_preview_matrix (hud.clone(), Rc::clone(&state))
+                    }
                     compose_floating_hint (hud.clone())
-                    if ${ hud.hud_visible() } {
+                    if ${ hud.hud_visible() && !hud.preview_matrix_open() } {
                         Column (
                             position: Position::Absolute,
                             left: 0,
@@ -1380,7 +1543,19 @@ pub(crate) fn preview_host_ui(
                     compose_diag_banner (hud.clone(), Rc::clone(&state))
                 }
             }
-            if ${ hud.hud_visible() && hud.models_open() } {
+            Row (
+                id: "studio_models_sidebar_wrap",
+                width: ${
+                    Dimension::px(
+                        if hud.hud_visible() && hud.models_open() { MODELS_PANEL_WIDTH + 1 } else { 0 },
+                    )
+                },
+                height: Dimension::FULL,
+                clip_children: true,
+                align: AlignItems::Stretch,
+                shrink: Fixed::ZERO,
+                animate: (width = SNAPPY)
+            ) {
                 compose_models_sidebar (models.clone(), Rc::clone(&state))
             }
         }

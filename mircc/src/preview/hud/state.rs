@@ -11,14 +11,14 @@ use mirui::render::texture::{AlignedBytes, ColorFormat, SharedTexturePixels, Tex
 use mirui::types::{Fixed, PhysicalRect, Rect};
 
 use super::models::{ModelTreeController, ModelUiAction};
-use super::stage::StageFrameKind;
+use super::stage::{StageFrameKind, snap_stage_rect};
 use super::style::{
     DIAG_BAR_HEIGHT, DIAG_DRAWER_EXTRA, DOCK_CLEARANCE, DOCK_KEY_GAP, DOCK_KEY_WIDTH,
     FREE_CARD_MARGIN, MODELS_PANEL_WIDTH, STAGE_PADDING, TOP_STRIP_HEIGHT,
 };
 use crate::preview::assets::{AssetBackdrop, AssetPixelSample, AssetZoom};
 use crate::preview::config::{AssetKind, PreviewColorFormat, PreviewTheme};
-use crate::preview::session::{PreviewSession, ViewMode};
+use crate::preview::session::{PreviewMatrixTile, PreviewSession, ViewMode};
 use crate::preview::watcher::FileWatcher;
 
 /// Interactive actions dispatched by clicking Studio HUD controls or pressing shortcuts.
@@ -47,6 +47,7 @@ pub enum HudAction {
     CycleBackdrop,
     SetBackdrop(AssetBackdrop),
     ToggleAssetOverview,
+    TogglePreviewMatrix,
     ToggleFormat,
     ToggleTheme,
     ToggleAudioMute,
@@ -92,6 +93,38 @@ impl PreviewTabItem {
     }
 }
 
+/// One clickable `#[preview]` variant card inside the multi-preview Matrix panel.
+#[mirui::model]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct PreviewMatrixTileItem {
+    #[observe]
+    pub index: usize,
+    #[observe]
+    pub name: String,
+    #[observe]
+    pub meta_label: String,
+    #[observe]
+    pub active: bool,
+}
+
+#[mirui::model]
+impl PreviewMatrixTileItem {
+    pub fn apply_spec(&mut self, next: PreviewMatrixTileItem) {
+        if self.index != next.index {
+            self.index = next.index;
+        }
+        if self.name != next.name {
+            self.name = next.name;
+        }
+        if self.meta_label != next.meta_label {
+            self.meta_label = next.meta_label;
+        }
+        if self.active != next.active {
+            self.active = next.active;
+        }
+    }
+}
+
 /// Computed target stage layout & chassis geometry pushed into [`PreviewHud`].
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) struct StageTargets {
@@ -101,10 +134,6 @@ pub(crate) struct StageTargets {
     pub vis_h: Fixed,
     pub grid_alpha: Fixed,
     pub bezel_alpha: Fixed,
-    pub margin_l: Fixed,
-    pub margin_t: Fixed,
-    pub margin_r: Fixed,
-    pub margin_b: Fixed,
     pub screen_radius: Fixed,
     pub frame_kind: StageFrameKind,
 }
@@ -116,6 +145,12 @@ pub(crate) struct PreviewHudSnapshot {
     pub has_multiple_entries: bool,
     pub use_inline_tabs: bool,
     pub tabs: Vec<PreviewTabItem>,
+    pub preview_matrix_open: bool,
+    pub preview_count_label: String,
+    pub matrix_basis_label: String,
+    pub matrix_card_width: Fixed,
+    pub matrix_rev: u64,
+    pub matrix_tiles: Vec<PreviewMatrixTileItem>,
     pub size_label: String,
     pub scale_label: String,
     pub is_rgb565: bool,
@@ -170,6 +205,17 @@ pub struct PreviewHud {
     #[observe]
     pub use_inline_tabs: bool,
     pub preview_tabs: mirui::model!(owned ModelList<PreviewTabItem>),
+    #[observe]
+    pub preview_matrix_open: bool,
+    #[observe]
+    pub preview_count_label: String,
+    #[observe]
+    pub matrix_basis_label: String,
+    #[observe]
+    pub matrix_card_width: Fixed,
+    #[observe]
+    pub matrix_rev: u64,
+    pub matrix_tiles: mirui::model!(owned ModelList<PreviewMatrixTileItem>),
     #[observe]
     pub size_label: String,
     #[observe]
@@ -257,14 +303,6 @@ pub struct PreviewHud {
     #[observe]
     pub stage_bezel_alpha: Fixed,
     #[observe]
-    pub stage_margin_l: Fixed,
-    #[observe]
-    pub stage_margin_t: Fixed,
-    #[observe]
-    pub stage_margin_r: Fixed,
-    #[observe]
-    pub stage_margin_b: Fixed,
-    #[observe]
     pub stage_screen_radius: Fixed,
     #[observe]
     pub frame_kind: StageFrameKind,
@@ -284,12 +322,23 @@ impl PreviewHud {
         for tab in snap.tabs {
             let _ = tab_list.try_push(tab);
         }
+        let mut matrix_list = ModelList::new();
+        let _ = matrix_list.reserve(snap.matrix_tiles.len());
+        for tile in snap.matrix_tiles {
+            let _ = matrix_list.try_push(tile);
+        }
         Self {
             entry_label: snap.entry_label,
             entry_index_badge: snap.entry_index_badge,
             has_multiple_entries: snap.has_multiple_entries,
             use_inline_tabs: snap.use_inline_tabs,
             preview_tabs: tab_list.into(),
+            preview_matrix_open: snap.preview_matrix_open,
+            preview_count_label: snap.preview_count_label,
+            matrix_basis_label: snap.matrix_basis_label,
+            matrix_card_width: snap.matrix_card_width,
+            matrix_rev: snap.matrix_rev,
+            matrix_tiles: matrix_list.into(),
             size_label: snap.size_label,
             scale_label: snap.scale_label,
             is_rgb565: snap.is_rgb565,
@@ -333,10 +382,6 @@ impl PreviewHud {
             stage_vis_h: snap.stage.vis_h,
             stage_grid_alpha: snap.stage.grid_alpha,
             stage_bezel_alpha: snap.stage.bezel_alpha,
-            stage_margin_l: snap.stage.margin_l,
-            stage_margin_t: snap.stage.margin_t,
-            stage_margin_r: snap.stage.margin_r,
-            stage_margin_b: snap.stage.margin_b,
             stage_screen_radius: snap.stage.screen_radius,
             frame_kind: snap.stage.frame_kind,
             picker_slider_visible: snap.picker_slider_visible,
@@ -357,6 +402,11 @@ impl PreviewHud {
         set_if_changed!(entry_index_badge);
         set_if_changed!(has_multiple_entries);
         set_if_changed!(use_inline_tabs);
+        set_if_changed!(preview_matrix_open);
+        set_if_changed!(preview_count_label);
+        set_if_changed!(matrix_basis_label);
+        set_if_changed!(matrix_card_width);
+        set_if_changed!(matrix_rev);
         set_if_changed!(size_label);
         set_if_changed!(scale_label);
         set_if_changed!(is_rgb565);
@@ -418,6 +468,26 @@ impl PreviewHud {
             }
         }
 
+        let same_tiles = self.matrix_tiles.len() == next.matrix_tiles.len()
+            && self
+                .matrix_tiles
+                .iter()
+                .zip(next.matrix_tiles.iter())
+                .all(|(cur, spec)| cur.index() == spec.index);
+        if same_tiles {
+            for (idx, spec) in next.matrix_tiles.into_iter().enumerate() {
+                if let Some(tile) = self.matrix_tiles.get_mut(idx) {
+                    tile.apply_spec(spec);
+                }
+            }
+        } else {
+            self.matrix_tiles.clear();
+            let _ = self.matrix_tiles.reserve(next.matrix_tiles.len());
+            for spec in next.matrix_tiles {
+                let _ = self.matrix_tiles.try_push(spec);
+            }
+        }
+
         if bump_frame {
             self.frame_rev = self.frame_rev.wrapping_add(1);
         }
@@ -441,18 +511,6 @@ impl PreviewHud {
         }
         if self.stage_bezel_alpha != stage.bezel_alpha {
             self.stage_bezel_alpha = stage.bezel_alpha;
-        }
-        if self.stage_margin_l != stage.margin_l {
-            self.stage_margin_l = stage.margin_l;
-        }
-        if self.stage_margin_t != stage.margin_t {
-            self.stage_margin_t = stage.margin_t;
-        }
-        if self.stage_margin_r != stage.margin_r {
-            self.stage_margin_r = stage.margin_r;
-        }
-        if self.stage_margin_b != stage.margin_b {
-            self.stage_margin_b = stage.margin_b;
         }
         if self.stage_screen_radius != stage.screen_radius {
             self.stage_screen_radius = stage.screen_radius;
@@ -564,6 +622,7 @@ pub(crate) struct SharedHostState {
     pub(crate) session: PreviewSession,
     pub(crate) frame: Option<GuestFrameBuffer>,
     pub(crate) guest_rect: Rect,
+    pub(crate) stage_target_rect: Rect,
     pub(crate) stage_size: (u16, u16),
     pub(crate) scale: u8,
     pub(crate) frame_kind: StageFrameKind,
@@ -572,6 +631,10 @@ pub(crate) struct SharedHostState {
     pub(crate) inspector_open: bool,
     pub(crate) models_open: bool,
     pub(crate) help_open: bool,
+    pub(crate) preview_matrix_open: bool,
+    pub(crate) matrix_tiles: Vec<PreviewMatrixTile>,
+    pub(crate) matrix_cache_key: Option<(u32, PreviewTheme, PreviewColorFormat)>,
+    pub(crate) matrix_rev: u64,
     pub(crate) pixel_grid: bool,
     pub(crate) watcher: Option<FileWatcher>,
     pub(crate) flash_note: Option<(String, u64)>,
@@ -583,6 +646,7 @@ pub(crate) struct SharedHostState {
     pub(crate) pending_model_actions: Vec<ModelUiAction>,
     pub(crate) model_tree: ModelTreeController,
     pub(crate) hud_dirty: bool,
+    pub(crate) applied_host_theme: PreviewTheme,
     pub(crate) models_dirty: bool,
     pub(crate) model_sync_accum_ns: u64,
     pub(crate) request_editor_focus: bool,
@@ -611,10 +675,12 @@ impl SharedHostState {
         } else {
             StageFrameKind::Free
         };
-        Self {
+        let initial_theme = session.theme();
+        let mut this = Self {
             session,
             frame,
             guest_rect: Rect::new(0, 0, gw, gh),
+            stage_target_rect: Rect::ZERO,
             stage_size,
             scale: scale.clamp(1, 6),
             frame_kind,
@@ -623,6 +689,10 @@ impl SharedHostState {
             inspector_open: false,
             models_open: false,
             help_open: false,
+            preview_matrix_open: false,
+            matrix_tiles: Vec::new(),
+            matrix_cache_key: None,
+            matrix_rev: 0,
             pixel_grid: false,
             watcher: None,
             flash_note: None,
@@ -634,6 +704,7 @@ impl SharedHostState {
             pending_model_actions: Vec::new(),
             model_tree: ModelTreeController::default(),
             hud_dirty: false,
+            applied_host_theme: initial_theme,
             models_dirty: false,
             model_sync_accum_ns: 0,
             request_editor_focus: false,
@@ -644,7 +715,10 @@ impl SharedHostState {
             pending_guest_damage: PhysicalRect::EMPTY,
             guest_input_pending: false,
             title_dirty: false,
-        }
+        };
+        let targets = this.compute_stage_targets();
+        this.record_stage_target_rect(targets);
+        this
     }
 
     pub(crate) fn sync_guest_pixels(&mut self) {
@@ -738,6 +812,15 @@ impl SharedHostState {
         let damage = core::mem::replace(&mut self.pending_guest_damage, PhysicalRect::EMPTY);
 
         if hud_dirty {
+            if let Some(info) = world.resource::<mirui::surface::DisplayInfo>() {
+                let next_stage = (
+                    info.width.saturating_sub(self.chrome_width()).max(1),
+                    info.height.saturating_sub(self.chrome_height()).max(1),
+                );
+                if self.stage_size != next_stage {
+                    self.stage_size = next_stage;
+                }
+            }
             self.push_hud_with_frame(hud, frame_dirty);
         } else {
             if hover_dirty {
@@ -1020,10 +1103,6 @@ impl SharedHostState {
                 vis_h: Fixed::from_f32(stage_h),
                 grid_alpha: Fixed::ZERO,
                 bezel_alpha: Fixed::ZERO,
-                margin_l: Fixed::ZERO,
-                margin_t: Fixed::ZERO,
-                margin_r: Fixed::ZERO,
-                margin_b: Fixed::ZERO,
                 screen_radius: Fixed::ZERO,
                 frame_kind: StageFrameKind::Free,
             };
@@ -1038,10 +1117,6 @@ impl SharedHostState {
                     vis_h: Fixed::from_f32(stage_h),
                     grid_alpha: Fixed::ZERO,
                     bezel_alpha: Fixed::ZERO,
-                    margin_l: Fixed::ZERO,
-                    margin_t: Fixed::ZERO,
-                    margin_r: Fixed::ZERO,
-                    margin_b: Fixed::ZERO,
                     screen_radius: Fixed::ZERO,
                     frame_kind: StageFrameKind::Free,
                 };
@@ -1051,7 +1126,6 @@ impl SharedHostState {
             let vis_h = f32::from(fh);
             let vis_x = ((stage_w - vis_w) * 0.5).floor().max(0.0);
             let vis_y = (FREE_CARD_MARGIN as f32).min((stage_h - vis_h).max(0.0));
-            let (ml, mt, mr, mb) = StageFrameKind::Free.outer_margins(vis_w, vis_h);
             return StageTargets {
                 vis_x: Fixed::from_f32(vis_x),
                 vis_y: Fixed::from_f32(vis_y),
@@ -1059,10 +1133,6 @@ impl SharedHostState {
                 vis_h: Fixed::from_f32(vis_h),
                 grid_alpha: Fixed::ONE,
                 bezel_alpha: Fixed::ONE,
-                margin_l: Fixed::from_f32(ml),
-                margin_t: Fixed::from_f32(mt),
-                margin_r: Fixed::from_f32(mr),
-                margin_b: Fixed::from_f32(mb),
                 screen_radius: Fixed::ZERO,
                 frame_kind: StageFrameKind::Free,
             };
@@ -1102,7 +1172,6 @@ impl SharedHostState {
         let usable_h = (stage_h - bottom_pad).max(total_h);
         let vis_x = (((stage_w - total_w) * 0.5) + sl).floor().max(0.0);
         let vis_y = (((usable_h - total_h) * 0.5) + st).floor().max(0.0);
-        let (ml, mt, mr, mb) = kind.outer_margins(vis_w, vis_h);
         let screen_radius = kind.screen_radius(vis_w, vis_h);
 
         StageTargets {
@@ -1116,10 +1185,6 @@ impl SharedHostState {
                 Fixed::ZERO
             },
             bezel_alpha: Fixed::ONE,
-            margin_l: Fixed::from_f32(ml),
-            margin_t: Fixed::from_f32(mt),
-            margin_r: Fixed::from_f32(mr),
-            margin_b: Fixed::from_f32(mb),
             screen_radius,
             frame_kind: kind,
         }
@@ -1127,11 +1192,53 @@ impl SharedHostState {
 
     /// Snap stage targets immediately without spring animation (used during
     /// continuous OS window-edge drag resizing so dragging has zero lag).
-    pub(crate) fn push_stage_targets_immediate(&self, hud: &mut PreviewHudHandle) {
+    pub(crate) fn push_stage_targets_immediate(&mut self, hud: &mut PreviewHudHandle) {
         let targets = self.compute_stage_targets();
+        self.record_stage_target_rect(targets);
         without_animation(|| {
             hud.set_stage_targets(targets);
         });
+    }
+
+    fn record_stage_target_rect(&mut self, targets: StageTargets) {
+        let top_y = Fixed::from_int(i32::from(if self.hud_visible {
+            TOP_STRIP_HEIGHT as u16
+        } else {
+            0
+        }));
+        self.stage_target_rect = snap_stage_rect(Rect::new(
+            targets.vis_x,
+            targets.vis_y + top_y,
+            targets.vis_w,
+            targets.vis_h,
+        ));
+    }
+
+    pub(crate) fn ensure_matrix_tiles_fresh(&mut self) {
+        if !self.preview_matrix_open || self.session.is_asset_mode() {
+            return;
+        }
+        if self.session.entries().len() <= 1 {
+            self.preview_matrix_open = false;
+            return;
+        }
+        let key = (
+            self.session.reload_count(),
+            self.session.theme(),
+            self.session.format(),
+        );
+        if self.matrix_cache_key != Some(key) {
+            self.matrix_tiles = self.session.capture_preview_matrix_tiles();
+            self.matrix_cache_key = Some(key);
+            self.matrix_rev = self.matrix_rev.wrapping_add(1);
+        }
+    }
+
+    fn matrix_card_width(&self) -> Fixed {
+        let inner_w = i32::from(self.stage_size.0).saturating_sub(28).max(180);
+        let cols = ((inner_w + 12) / (212 + 12)).clamp(1, 5);
+        let card_w = ((inner_w - (cols - 1) * 12) / cols).max(176);
+        Fixed::from_int(card_w)
     }
 
     pub(crate) fn build_hud_snapshot(&self) -> PreviewHudSnapshot {
@@ -1164,12 +1271,48 @@ impl SharedHostState {
         } else {
             String::new()
         };
+        let total_previews = if self.session.is_asset_mode() {
+            0
+        } else {
+            self.session.entries().len()
+        };
+        let preview_matrix_open = self.preview_matrix_open && total_previews > 1;
+        let preview_count_label = if total_previews > 1 {
+            total_previews.to_string()
+        } else {
+            String::new()
+        };
+        let matrix_basis_label = if total_previews > 1 {
+            format!("{total_previews} declared #[preview] variants · click any tile to inspect")
+        } else {
+            String::new()
+        };
+        let active_idx = self.session.active_entry_index();
+        let matrix_tiles = if preview_matrix_open {
+            self.matrix_tiles
+                .iter()
+                .map(|tile| PreviewMatrixTileItem {
+                    index: tile.index,
+                    name: tile.name.clone(),
+                    meta_label: format!("{}×{} · {}", tile.width, tile.height, tile.theme_label),
+                    active: tile.index == active_idx,
+                })
+                .collect()
+        } else {
+            Vec::new()
+        };
         PreviewHudSnapshot {
             entry_label,
             entry_index_badge,
             has_multiple_entries,
             use_inline_tabs,
             tabs,
+            preview_matrix_open,
+            preview_count_label,
+            matrix_basis_label,
+            matrix_card_width: self.matrix_card_width(),
+            matrix_rev: self.matrix_rev,
+            matrix_tiles,
             size_label: format!("{w}×{h}"),
             scale_label: format!("{}×", self.scale),
             is_rgb565: self.session.format() == PreviewColorFormat::Rgb565,
@@ -1225,12 +1368,16 @@ impl SharedHostState {
         PreviewHud::from_snapshot(self.build_hud_snapshot())
     }
 
-    pub(crate) fn push_hud(&self, hud: &mut PreviewHudHandle) {
-        hud.apply_snapshot(self.build_hud_snapshot(), true);
+    pub(crate) fn push_hud(&mut self, hud: &mut PreviewHudHandle) {
+        let snap = self.build_hud_snapshot();
+        self.record_stage_target_rect(snap.stage);
+        hud.apply_snapshot(snap, true);
     }
 
-    pub(crate) fn push_hud_with_frame(&self, hud: &mut PreviewHudHandle, bump_frame: bool) {
-        hud.apply_snapshot(self.build_hud_snapshot(), bump_frame);
+    pub(crate) fn push_hud_with_frame(&mut self, hud: &mut PreviewHudHandle, bump_frame: bool) {
+        let snap = self.build_hud_snapshot();
+        self.record_stage_target_rect(snap.stage);
+        hud.apply_snapshot(snap, bump_frame);
     }
 
     pub(crate) fn push_eyedropper(&self, hud: &mut PreviewHudHandle) {
@@ -1310,7 +1457,7 @@ impl SharedHostState {
     fn sync_frame_kind_after_entry_switch(&mut self) {
         if self.session.is_asset_mode() || !self.session.is_size_locked() {
             self.frame_kind = StageFrameKind::Free;
-        } else if self.frame_kind == StageFrameKind::Free {
+        } else {
             self.frame_kind = StageFrameKind::Custom;
         }
     }
@@ -1319,6 +1466,7 @@ impl SharedHostState {
         match action {
             HudAction::SelectEntry(index) => {
                 if self.session.select_entry(index).is_ok() {
+                    self.preview_matrix_open = false;
                     self.sync_frame_kind_after_entry_switch();
                     self.sync_guest_pixels();
                     self.model_tree.invalidate();
@@ -1545,9 +1693,21 @@ impl SharedHostState {
                     self.title_dirty = true;
                 }
             }
+            HudAction::TogglePreviewMatrix => {
+                if !self.session.is_asset_mode() && self.session.entries().len() > 1 {
+                    self.preview_matrix_open = !self.preview_matrix_open;
+                    if self.preview_matrix_open {
+                        self.help_open = false;
+                        self.inspector_open = false;
+                        self.ensure_matrix_tiles_fresh();
+                    }
+                    self.hud_dirty = true;
+                }
+            }
             HudAction::ToggleFormat => {
                 if self.session.toggle_format().is_ok() {
                     self.sync_guest_pixels();
+                    self.ensure_matrix_tiles_fresh();
                     self.hud_dirty = true;
                     self.title_dirty = true;
                 }
@@ -1555,6 +1715,7 @@ impl SharedHostState {
             HudAction::ToggleTheme => {
                 self.session.toggle_theme();
                 self.sync_guest_pixels();
+                self.ensure_matrix_tiles_fresh();
                 self.hud_dirty = true;
             }
             HudAction::ToggleAudioMute => {
@@ -1616,12 +1777,14 @@ impl SharedHostState {
                     }
                 }
                 self.sync_guest_pixels();
+                self.ensure_matrix_tiles_fresh();
                 self.model_tree.invalidate();
                 self.models_dirty = true;
                 self.hud_dirty = true;
                 self.title_dirty = true;
             }
             HudAction::ToggleAssets => {
+                self.preview_matrix_open = false;
                 let _ = self.session.toggle_asset_browser();
                 self.sync_frame_kind_after_entry_switch();
                 self.sync_guest_pixels();
@@ -1644,6 +1807,9 @@ impl SharedHostState {
                 } else if self.inspector_open {
                     self.inspector_open = false;
                     self.hud_dirty = true;
+                } else if self.preview_matrix_open {
+                    self.preview_matrix_open = false;
+                    self.hud_dirty = true;
                 } else if self.session.is_asset_overview() {
                     let _ = self.session.toggle_asset_overview();
                     self.sync_guest_pixels();
@@ -1660,6 +1826,9 @@ impl SharedHostState {
         hy: Fixed,
         allow_outside: bool,
     ) -> Option<(Fixed, Fixed)> {
+        if self.preview_matrix_open {
+            return None;
+        }
         let r = self.guest_rect;
         if r.w <= Fixed::ZERO || r.h <= Fixed::ZERO {
             return None;

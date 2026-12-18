@@ -18,9 +18,9 @@ use super::config::PreviewConfig;
 use super::hud::{
     DOCK_CLEARANCE, GuestFrameBuffer, HUD_HEIGHT, HudAction, ModelInspectorHud,
     ModelInspectorHudHandle, ModelUiAction, PreviewHudHandle, SharedHostState, StudioHoverTracker,
-    guest_viewport_view, point_in_host_overlay, preview_host_ui, stage_bezel_view,
-    stage_dot_grid_view, studio_button_view, studio_elevation_view, studio_hover_sync_system,
-    studio_theme, sync_guest_rect,
+    guest_viewport_view, point_in_host_overlay, preview_host_ui, preview_tile_thumb_view,
+    stage_bezel_view, stage_dot_grid_view, studio_button_view, studio_elevation_view,
+    studio_hover_sync_system, studio_theme_for, sync_guest_rect,
 };
 use super::session::{PreviewSession, build_preview_font_manager};
 use super::watcher::FileWatcher;
@@ -113,6 +113,7 @@ impl<B: Surface, F: RendererFactory<B>> Plugin<B, F> for PreviewHostPlugin {
                         PhysicalKey::Home if asset_mode => Some(HudAction::JumpFirstEntry),
                         PhysicalKey::End if asset_mode => Some(HudAction::JumpLastEntry),
                         PhysicalKey::KeyA if asset_mode => Some(HudAction::ToggleAssetOverview),
+                        PhysicalKey::KeyA if !asset_mode => Some(HudAction::TogglePreviewMatrix),
                         PhysicalKey::KeyB if asset_mode => Some(HudAction::CycleBackdrop),
                         PhysicalKey::Digit0 if asset_mode => Some(HudAction::ZoomResetFit),
                         PhysicalKey::Digit1 if asset_mode => Some(HudAction::ZoomActualSize),
@@ -351,6 +352,7 @@ pub fn run_window(config: PreviewConfig) -> Result<(), String> {
     let build_state = Rc::clone(&shared);
     let tick_state = Rc::clone(&shared);
     let watch_enabled = config.watch;
+    let mut last_window_size = (win_w, win_h);
 
     softbuffer_host(title, win_w, win_h)
         .with_config(
@@ -365,11 +367,13 @@ pub fn run_window(config: PreviewConfig) -> Result<(), String> {
                     .with_fonts(fonts)
                     .with_config(AppConfig::default())
                     .build();
-                let _ = app.set_theme(studio_theme());
+                let initial_theme = build_state.borrow().session.theme();
+                let _ = app.set_theme(studio_theme_for(initial_theme));
                 app.with_default_systems();
                 app.with_widget(stage_dot_grid_view::view());
                 app.with_widget(stage_bezel_view::view());
                 app.with_widget(guest_viewport_view::view());
+                app.with_widget(preview_tile_thumb_view::view());
                 app.with_widget(studio_elevation_view::view());
                 app.with_widget(studio_button_view::view());
                 app.add_resource(StudioHoverTracker(Rc::clone(&build_state)));
@@ -445,14 +449,17 @@ pub fn run_window(config: PreviewConfig) -> Result<(), String> {
                         }
                     }
                     st.sync_guest_pixels();
+                    st.ensure_matrix_tiles_fresh();
                     st.model_tree.invalidate();
                     st.models_dirty = true;
                     st.hud_dirty = true;
                     st.title_dirty = true;
                 }
 
-                // 3. Track Host stage size & sync responsive Free-mode Guest resize.
+                // 3. Track Host window & stage size; sync responsive Free-mode Guest resize.
                 let (lw, lh) = app.backend.logical_size();
+                let window_resized = last_window_size != (lw, lh);
+                last_window_size = (lw, lh);
                 let next_stage = (
                     lw.saturating_sub(st.chrome_width()).max(1),
                     lh.saturating_sub(st.chrome_height()).max(1),
@@ -460,7 +467,7 @@ pub fn run_window(config: PreviewConfig) -> Result<(), String> {
                 let stage_resized = st.stage_size != next_stage;
                 if stage_resized {
                     st.stage_size = next_stage;
-                    if had_actions {
+                    if had_actions || !window_resized || st.preview_matrix_open {
                         st.hud_dirty = true;
                     }
                 }
@@ -527,12 +534,12 @@ pub fn run_window(config: PreviewConfig) -> Result<(), String> {
 
                 let paused = st.session.paused();
                 if let Some(hud) = hud_slot.borrow_mut().as_mut() {
-                    if stage_resized && st.hud_dirty && !had_actions && !reload_triggered {
+                    if window_resized && st.hud_dirty && !had_actions && !reload_triggered {
                         st.hud_dirty = false;
                         st.frame_dirty = false;
                         st.pending_guest_damage = mirui::types::PhysicalRect::EMPTY;
                         mirui::anim::without_animation(|| st.push_hud(hud));
-                    } else if stage_resized {
+                    } else if window_resized && stage_resized {
                         st.push_stage_targets_immediate(hud);
                     }
                 }
@@ -574,11 +581,12 @@ mod tests {
             .with_fonts(fonts)
             .with_config(AppConfig::default())
             .build();
-        let _ = app.set_theme(studio_theme());
+        let _ = app.set_theme(studio_theme_for(shared.borrow().session.theme()));
         app.with_default_systems();
         app.with_widget(stage_dot_grid_view::view());
         app.with_widget(stage_bezel_view::view());
         app.with_widget(guest_viewport_view::view());
+        app.with_widget(preview_tile_thumb_view::view());
         app.with_widget(studio_elevation_view::view());
         app.with_widget(studio_button_view::view());
         app.add_resource(StudioHoverTracker(Rc::clone(&shared)));
@@ -851,11 +859,12 @@ mod tests {
             .with_fonts(fonts)
             .with_config(AppConfig::default())
             .build();
-        let _ = app.set_theme(studio_theme());
+        let _ = app.set_theme(studio_theme_for(shared.borrow().session.theme()));
         app.with_default_systems();
         app.with_widget(stage_dot_grid_view::view());
         app.with_widget(stage_bezel_view::view());
         app.with_widget(guest_viewport_view::view());
+        app.with_widget(preview_tile_thumb_view::view());
         app.with_widget(studio_elevation_view::view());
         app.with_widget(studio_button_view::view());
         app.add_resource(StudioHoverTracker(Rc::clone(&shared)));
@@ -1026,11 +1035,12 @@ mod tests {
             .with_fonts(fonts)
             .with_config(AppConfig::default())
             .build();
-        let _ = app.set_theme(studio_theme());
+        let _ = app.set_theme(studio_theme_for(shared.borrow().session.theme()));
         app.with_default_systems();
         app.with_widget(stage_dot_grid_view::view());
         app.with_widget(stage_bezel_view::view());
         app.with_widget(guest_viewport_view::view());
+        app.with_widget(preview_tile_thumb_view::view());
         app.with_widget(studio_elevation_view::view());
         app.with_widget(studio_button_view::view());
         app.add_resource(StudioHoverTracker(Rc::clone(&shared)));
@@ -1113,5 +1123,331 @@ mod tests {
             hover_dirty_px < 40_000,
             "hover cell move must only dirty tiny cell area, got {hover_dirty_px}px"
         );
+    }
+
+    type HeadlessHostApp = App<FramebufSurface<fn(&[u8], mirui::types::PhysicalRect)>>;
+
+    fn spawn_pace_studio_app(
+        win_w: u16,
+        win_h: u16,
+    ) -> (
+        HeadlessHostApp,
+        Rc<RefCell<SharedHostState>>,
+        PreviewHudHandle,
+        ModelInspectorHudHandle,
+    ) {
+        let pace = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../docs/examples/mirvm-playground/src/presets/pace/lib.rs");
+        let stage_h = win_h - HUD_HEIGHT as u16;
+        let cfg = PreviewConfig::new(&pace).with_hud(true);
+        let mut session = PreviewSession::open_interactive(cfg).expect("open pace/lib.rs");
+        let (w, h, rgba) = session.guest_rgba_pixels();
+        let initial_frame = GuestFrameBuffer::from_rgba(w, h, rgba);
+
+        let shared = Rc::new(RefCell::new(SharedHostState::new(
+            session,
+            initial_frame,
+            (win_w, stage_h),
+            1,
+            true,
+        )));
+        let hud_slot: Rc<RefCell<Option<PreviewHudHandle>>> = Rc::new(RefCell::new(None));
+        let fonts = build_preview_font_manager(&[]).expect("fonts");
+        let mut app = App::builder(FramebufSurface::headless(win_w, win_h))
+            .with_fonts(fonts)
+            .with_config(AppConfig::default())
+            .build();
+        let _ = app.set_theme(studio_theme_for(shared.borrow().session.theme()));
+        app.with_default_systems();
+        app.with_widget(stage_dot_grid_view::view());
+        app.with_widget(stage_bezel_view::view());
+        app.with_widget(guest_viewport_view::view());
+        app.with_widget(preview_tile_thumb_view::view());
+        app.with_widget(studio_elevation_view::view());
+        app.with_widget(studio_button_view::view());
+        app.add_resource(StudioHoverTracker(Rc::clone(&shared)));
+        app.add_system(studio_hover_sync_system::system());
+        app.add_plugin(PreviewHostPlugin {
+            state: Rc::clone(&shared),
+            hud_slot: Rc::clone(&hud_slot),
+        });
+
+        let initial_hud = shared.borrow().build_hud_model();
+        let hud = app.add_model(initial_hud).finish();
+        *hud_slot.borrow_mut() = Some(hud.clone());
+        let models = app.add_model(ModelInspectorHud::default()).finish();
+        let root = app.spawn_root().id();
+        app.compose(
+            root,
+            preview_host_ui(hud.clone(), models.clone(), Rc::clone(&shared)),
+        );
+        app.step();
+        (app, shared, hud, models)
+    }
+
+    fn read_headless_rgba(app: &mut HeadlessHostApp, win_w: u16, win_h: u16) -> Vec<u8> {
+        use mirui::render::texture::{ColorFormat, Region, Texture};
+        use mirui::surface::FramebufferAccess;
+
+        let fb = app.backend.framebuffer();
+        let mut out = vec![0u8; usize::from(win_w) * usize::from(win_h) * 4];
+        let src = fb.read_pixels().expect("read fb");
+        let mut dst_tex = Texture::new(&mut out, win_w, win_h, ColorFormat::RGBA8888).unwrap();
+        let mut dst = dst_tex.pixels_mut().unwrap();
+        dst.copy_region_from(
+            &src,
+            Region::new(0, 0, u32::from(win_w), u32::from(win_h)).unwrap(),
+            [0, 0],
+        )
+        .unwrap();
+        out
+    }
+
+    fn assert_matches_clean_redraw(app: &mut HeadlessHostApp, win_w: u16, win_h: u16, label: &str) {
+        let incremental = read_headless_rgba(app, win_w, win_h);
+        app.world
+            .invalidate_rect(mirui::types::Rect::new(0, 0, win_w, win_h));
+        app.step();
+        let clean = read_headless_rgba(app, win_w, win_h);
+        let mut diff_pixels = 0usize;
+        let mut min_x = win_w;
+        let mut max_x = 0u16;
+        let mut min_y = win_h;
+        let mut max_y = 0u16;
+        for y in 0..win_h {
+            for x in 0..win_w {
+                let off = (usize::from(y) * usize::from(win_w) + usize::from(x)) * 4;
+                if incremental[off..off + 4] != clean[off..off + 4] {
+                    diff_pixels += 1;
+                    min_x = min_x.min(x);
+                    max_x = max_x.max(x);
+                    min_y = min_y.min(y);
+                    max_y = max_y.max(y);
+                }
+            }
+        }
+        assert_eq!(
+            diff_pixels, 0,
+            "{label}: incremental frame diverged from clean redraw on {diff_pixels} pixels in bbox ({min_x},{min_y})..=({max_x},{max_y})"
+        );
+    }
+
+    #[test]
+    fn stage_bezel_frame_transition_has_zero_ghosting() {
+        use crate::preview::hud::StageFrameKind;
+
+        let (win_w, win_h) = (960u16, 720u16);
+        let (mut app, shared, _hud, _models) = spawn_pace_studio_app(win_w, win_h);
+
+        // Sweep across every form factor (Custom -> Handheld -> Watch -> Compact -> Bar -> Free -> Handheld -> Pace Mini).
+        for kind in [
+            StageFrameKind::Handheld,
+            StageFrameKind::Watch,
+            StageFrameKind::Compact,
+            StageFrameKind::Bar,
+            StageFrameKind::Free,
+            StageFrameKind::Handheld,
+        ] {
+            shared
+                .borrow_mut()
+                .apply_action(HudAction::SelectFrame(kind));
+            for _ in 0..25 {
+                app.advance_clock_ns(16_000_000);
+                let _ = app.try_step();
+            }
+        }
+        shared.borrow_mut().apply_action(HudAction::NextEntry);
+        for _ in 0..40 {
+            app.advance_clock_ns(16_000_000);
+            let _ = app.try_step();
+        }
+        assert_matches_clean_redraw(&mut app, win_w, win_h, "all form-factor transitions");
+    }
+
+    #[test]
+    fn host_theme_syncs_dark_and_light_on_toggle() {
+        let (win_w, win_h) = (960u16, 720u16);
+        let (mut app, _shared, _hud, _models) = spawn_pace_studio_app(win_w, win_h);
+
+        let dark_px = read_headless_rgba(&mut app, win_w, win_h);
+        // Sample clean stage ground pixel (x=40, y=100) and top strip pixel (x=500, y=10).
+        let px_at = |buf: &[u8], x: u16, y: u16| -> [u8; 3] {
+            let off = (usize::from(y) * usize::from(win_w) + usize::from(x)) * 4;
+            [buf[off], buf[off + 1], buf[off + 2]]
+        };
+        assert!(
+            px_at(&dark_px, 40, 100)[0] < 40,
+            "initial stage must be dark"
+        );
+        assert!(
+            px_at(&dark_px, 500, 10)[0] < 40,
+            "initial top bar must be dark"
+        );
+
+        // Press `T` -> both Guest and Host Studio chrome switch to Light immediately.
+        app.send_input(InputEvent::Key {
+            code: 0,
+            physical: Some(PhysicalKey::KeyT),
+            pressed: true,
+            repeat: Some(false),
+            modifiers: None,
+        });
+        app.step();
+        let light_px = read_headless_rgba(&mut app, win_w, win_h);
+        assert!(
+            px_at(&light_px, 40, 100)[0] > 230,
+            "stage must turn light on ToggleTheme, got {:?}",
+            px_at(&light_px, 40, 100)
+        );
+        assert!(
+            px_at(&light_px, 500, 10)[0] > 245,
+            "top bar must turn light on ToggleTheme, got {:?}",
+            px_at(&light_px, 500, 10)
+        );
+
+        // Press `T` again -> switches back to Dark cleanly.
+        app.send_input(InputEvent::Key {
+            code: 0,
+            physical: Some(PhysicalKey::KeyT),
+            pressed: true,
+            repeat: Some(false),
+            modifiers: None,
+        });
+        app.step();
+        let dark_again = read_headless_rgba(&mut app, win_w, win_h);
+        assert!(
+            px_at(&dark_again, 40, 100)[0] < 40,
+            "stage must return to dark"
+        );
+        assert_matches_clean_redraw(&mut app, win_w, win_h, "dark->light->dark theme toggle");
+    }
+
+    #[test]
+    fn preview_matrix_renders_all_variants_and_switches_entry() {
+        let (win_w, win_h) = (960u16, 720u16);
+        let (mut app, shared, _hud, _models) = spawn_pace_studio_app(win_w, win_h);
+
+        // Press `A` in Module mode to open the multi-#[preview] Matrix panel.
+        app.send_input(InputEvent::Key {
+            code: 0,
+            physical: Some(PhysicalKey::KeyA),
+            pressed: true,
+            repeat: Some(false),
+            modifiers: None,
+        });
+        app.step();
+        {
+            let st = shared.borrow();
+            assert!(st.preview_matrix_open, "A must open preview matrix");
+            assert_eq!(
+                st.matrix_tiles.len(),
+                8,
+                "pace/lib.rs has 8 #[preview] tiles"
+            );
+        }
+        assert!(
+            app.world.find_by_id("studio_preview_matrix").is_some(),
+            "preview matrix overlay must mount"
+        );
+        assert_matches_clean_redraw(&mut app, win_w, win_h, "preview matrix open");
+
+        // Selecting a preview entry closes the matrix and switches active preview.
+        shared.borrow_mut().apply_action(HudAction::SelectEntry(1));
+        app.step();
+        {
+            let st = shared.borrow();
+            assert!(!st.preview_matrix_open, "selecting tile must close matrix");
+            assert_eq!(st.session.active_entry_index(), 1);
+            assert_eq!(st.session.logical_size(), (128, 128));
+        }
+    }
+
+    #[test]
+    fn state_sidebar_animates_smoothly_on_open_and_close() {
+        use super::super::hud::MODELS_PANEL_WIDTH;
+        use mirui::ui::ComputedRect;
+
+        let (win_w, win_h) = (960u16, 720u16);
+        let (mut app, shared, _hud, mut models) = spawn_pace_studio_app(win_w, win_h);
+
+        let sidebar_w = |app: &HeadlessHostApp| -> f32 {
+            let e = app
+                .world
+                .find_by_id("studio_models_sidebar_wrap")
+                .expect("sidebar wrapper always mounted");
+            app.world
+                .get::<ComputedRect>(e)
+                .map(|r| r.0.w.to_f32())
+                .unwrap_or(0.0)
+        };
+        assert_eq!(sidebar_w(&app), 0.0, "sidebar starts closed at width 0");
+
+        // Open State sidebar via `S` shortcut.
+        app.send_input(InputEvent::Key {
+            code: 0,
+            physical: Some(PhysicalKey::KeyS),
+            pressed: true,
+            repeat: Some(false),
+            modifiers: None,
+        });
+        app.step();
+        {
+            let mut st = shared.borrow_mut();
+            if core::mem::take(&mut st.models_dirty) {
+                st.sync_models_if_needed(&mut models, false);
+            }
+        }
+        // Advance 3 frames (~48ms): width must be mid-spring strictly between 0 and target!
+        for _ in 0..3 {
+            app.advance_clock_ns(16_000_000);
+            let _ = app.try_step();
+        }
+        let mid_open_w = sidebar_w(&app);
+        let target_w = (MODELS_PANEL_WIDTH + 1) as f32;
+        assert!(
+            mid_open_w > 4.0 && mid_open_w < target_w - 4.0,
+            "sidebar must spring smoothly mid-open, got width={mid_open_w} (target={target_w})"
+        );
+
+        // Settle open.
+        for _ in 0..40 {
+            app.advance_clock_ns(16_000_000);
+            let _ = app.try_step();
+        }
+        assert!(
+            (sidebar_w(&app) - target_w).abs() < 0.5,
+            "sidebar must settle at {target_w}, got {}",
+            sidebar_w(&app)
+        );
+        assert_matches_clean_redraw(&mut app, win_w, win_h, "state sidebar settled open");
+
+        // Close State sidebar via `S` shortcut -> verify smooth mid-close & zero ghosting at 0.
+        app.send_input(InputEvent::Key {
+            code: 0,
+            physical: Some(PhysicalKey::KeyS),
+            pressed: true,
+            repeat: Some(false),
+            modifiers: None,
+        });
+        app.step();
+        for _ in 0..3 {
+            app.advance_clock_ns(16_000_000);
+            let _ = app.try_step();
+        }
+        let mid_close_w = sidebar_w(&app);
+        assert!(
+            mid_close_w > 4.0 && mid_close_w < target_w - 4.0,
+            "sidebar must spring smoothly mid-close, got width={mid_close_w}"
+        );
+        for _ in 0..40 {
+            app.advance_clock_ns(16_000_000);
+            let _ = app.try_step();
+        }
+        assert!(
+            sidebar_w(&app) < 0.5,
+            "sidebar must settle closed at 0, got {}",
+            sidebar_w(&app)
+        );
+        assert_matches_clean_redraw(&mut app, win_w, win_h, "state sidebar settled closed");
     }
 }
