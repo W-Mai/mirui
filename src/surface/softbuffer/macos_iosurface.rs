@@ -25,6 +25,7 @@ use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 use winit::window::Window;
 
 use super::SoftbufferError;
+use super::presenter::{DamageRing, DesktopPresenter, pack_rgba8888_rect_to_bgra_strided};
 use crate::render::RenderError;
 use crate::types::PhysicalRect;
 
@@ -197,20 +198,6 @@ impl IoSurfaceHandle {
             return Ok(());
         }
         let dst_stride_px = self.bytes_per_row / 4;
-        let needed_src = usize::from(rect.bottom())
-            .checked_mul(src_stride_px)
-            .and_then(|px| px.checked_mul(4))
-            .ok_or(RenderError::BackendFailure)?;
-        let needed_dst = usize::from(rect.bottom())
-            .checked_mul(dst_stride_px)
-            .ok_or(RenderError::BackendFailure)?;
-        if src_rgba.len() < needed_src
-            || self.alloc_size / 4 < needed_dst
-            || usize::from(rect.right()) > src_stride_px
-            || usize::from(rect.right()) > dst_stride_px
-        {
-            return Err(RenderError::BackendFailure);
-        }
         // SAFETY: Lock before touching base address, validate pointer alignment and
         // length, then always unlock before returning.
         unsafe {
@@ -223,14 +210,17 @@ impl IoSurfaceHandle {
             } else {
                 let dst_u32 =
                     core::slice::from_raw_parts_mut(base.cast::<u32>(), self.alloc_size / 4);
-                pack_rgba8888_rect_to_bgra8888_strided(
+                if pack_rgba8888_rect_to_bgra_strided::<true>(
                     src_rgba,
                     src_stride_px,
                     dst_u32,
                     dst_stride_px,
                     rect,
-                );
-                Ok(())
+                ) {
+                    Ok(())
+                } else {
+                    Err(RenderError::BackendFailure)
+                }
             };
             let _ = IOSurfaceUnlock(self.raw, 0, ptr::null_mut());
             res
@@ -247,75 +237,17 @@ impl Drop for IoSurfaceHandle {
     }
 }
 
-/// Pure ring-buffer damage tracker shared with unit tests so slot selection and
-/// missed-frame damage union stay verified without requiring a live `NSWindow`.
-struct DamageRing {
-    pending: Vec<PhysicalRect>,
-    last_presented: Option<usize>,
-}
-
-impl DamageRing {
-    fn new() -> Self {
-        Self {
-            pending: Vec::with_capacity(MAX_RING_SLOTS),
-            last_presented: None,
-        }
-    }
-
-    fn reset(&mut self) {
-        self.pending.clear();
-        self.last_presented = None;
-    }
-
-    fn record_damage(&mut self, damage: PhysicalRect) {
-        for rect in &mut self.pending {
-            *rect = rect.union(damage);
-        }
-    }
-
-    /// Select an idle slot index or signal that a new slot should be created (`None`).
-    fn choose_slot(&self, mut is_in_use: impl FnMut(usize) -> bool) -> Option<usize> {
-        for idx in 0..self.pending.len() {
-            if Some(idx) != self.last_presented && !is_in_use(idx) {
-                return Some(idx);
-            }
-        }
-        if self.pending.len() < MAX_RING_SLOTS {
-            return None;
-        }
-        let fallback = self
-            .last_presented
-            .map_or(0, |prev| (prev + 1) % self.pending.len());
-        Some(fallback)
-    }
-
-    fn push_slot(&mut self, full: PhysicalRect) -> usize {
-        let idx = self.pending.len();
-        self.pending.push(full);
-        idx
-    }
-
-    fn take_slot_damage(&mut self, idx: usize, full: PhysicalRect) -> PhysicalRect {
-        let copy = self.pending[idx]
-            .intersection(full)
-            .unwrap_or(PhysicalRect::EMPTY);
-        self.pending[idx] = PhysicalRect::EMPTY;
-        self.last_presented = Some(idx);
-        copy
-    }
-}
-
 pub(super) struct MacIoSurfacePresenter {
     layer: Retained<CALayer>,
     root_layer: Retained<CALayer>,
     slots: Vec<IoSurfaceHandle>,
-    ring: DamageRing,
+    ring: DamageRing<MAX_RING_SLOTS>,
     width: u16,
     height: u16,
 }
 
-impl MacIoSurfacePresenter {
-    pub(super) fn new(window: &Arc<Window>) -> Result<Self, SoftbufferError> {
+impl DesktopPresenter for MacIoSurfacePresenter {
+    fn new(window: &Arc<Window>) -> Result<Self, SoftbufferError> {
         let _mtm = MainThreadMarker::new().ok_or_else(|| {
             SoftbufferError::Surface("macOS CALayer presenter must run on the main thread".into())
         })?;
@@ -364,7 +296,7 @@ impl MacIoSurfacePresenter {
         })
     }
 
-    pub(super) fn present(
+    fn present(
         &mut self,
         src_rgba: &[u8],
         phys_w: u16,
@@ -428,61 +360,6 @@ impl Drop for MacIoSurfacePresenter {
     }
 }
 
-/// Pack RGBA8888 byte pixels (`[R, G, B, A]`) inside `rect` into a strided
-/// macOS `'BGRA'` `u32` buffer (`0xFFRRGGBB` -> `[B, G, R, 0xFF]` on little-endian)
-/// without allocating.
-#[inline]
-pub(crate) fn pack_rgba8888_rect_to_bgra8888_strided(
-    src: &[u8],
-    src_stride_px: usize,
-    dst: &mut [u32],
-    dst_stride_px: usize,
-    rect: PhysicalRect,
-) {
-    if rect.is_empty() || src_stride_px == 0 || dst_stride_px == 0 {
-        return;
-    }
-    let x0 = usize::from(rect.x());
-    let y0 = usize::from(rect.y());
-    let x1 = usize::from(rect.right());
-    let y1 = usize::from(rect.bottom());
-    if x0 == 0 && x1 == src_stride_px && src_stride_px == dst_stride_px {
-        let px_start = y0 * src_stride_px;
-        let px_end = y1 * src_stride_px;
-        pack_rgba8888_to_bgra8888_opaque(
-            &src[px_start * 4..px_end * 4],
-            &mut dst[px_start..px_end],
-        );
-        return;
-    }
-    for row in y0..y1 {
-        let src_start = (row * src_stride_px + x0) * 4;
-        let src_end = (row * src_stride_px + x1) * 4;
-        let dst_start = row * dst_stride_px + x0;
-        let dst_end = row * dst_stride_px + x1;
-        pack_rgba8888_to_bgra8888_opaque(&src[src_start..src_end], &mut dst[dst_start..dst_end]);
-    }
-}
-
-#[inline]
-pub(crate) fn pack_rgba8888_to_bgra8888_opaque(src: &[u8], dst: &mut [u32]) {
-    let mut src_chunks = src.chunks_exact(16);
-    let mut dst_chunks = dst.chunks_exact_mut(4);
-    for (s, d) in (&mut src_chunks).zip(&mut dst_chunks) {
-        d[0] = (u32::from_be_bytes([s[0], s[1], s[2], s[3]]) >> 8) | 0xFF00_0000;
-        d[1] = (u32::from_be_bytes([s[4], s[5], s[6], s[7]]) >> 8) | 0xFF00_0000;
-        d[2] = (u32::from_be_bytes([s[8], s[9], s[10], s[11]]) >> 8) | 0xFF00_0000;
-        d[3] = (u32::from_be_bytes([s[12], s[13], s[14], s[15]]) >> 8) | 0xFF00_0000;
-    }
-    for (s, d) in src_chunks
-        .remainder()
-        .chunks_exact(4)
-        .zip(dst_chunks.into_remainder().iter_mut())
-    {
-        *d = (u32::from_be_bytes([s[0], s[1], s[2], s[3]]) >> 8) | 0xFF00_0000;
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -520,35 +397,5 @@ mod tests {
             assert_eq!(&row2[5 * 4..6 * 4], &[0, 0, 0, 0]);
             assert_eq!(IOSurfaceUnlock(handle.raw, 1, ptr::null_mut()), 0);
         }
-    }
-
-    #[test]
-    fn ring_damage_accumulation_covers_missed_frames_without_full_repack() {
-        let full = PhysicalRect::from_size(3840, 2160);
-        let d_a = PhysicalRect::new(100, 100, 640, 480).unwrap();
-        let d_b = PhysicalRect::new(200, 200, 640, 480).unwrap();
-        let mut ring = DamageRing::new();
-
-        // Frame 0: allocates slot 0, packs full.
-        ring.record_damage(d_a);
-        assert_eq!(ring.choose_slot(|_| false), None);
-        let s0 = ring.push_slot(full);
-        assert_eq!(ring.take_slot_damage(s0, full), full);
-
-        // Frame 1: slot 0 was just presented -> allocates slot 1, packs full; slot 0 records d_b.
-        ring.record_damage(d_b);
-        assert_eq!(ring.choose_slot(|_| false), None);
-        let s1 = ring.push_slot(full);
-        assert_eq!(ring.take_slot_damage(s1, full), full);
-
-        // Frame 2: slot 0 is idle -> reuses slot 0, packs ONLY d_b ∪ d_a (never full 3840x2160!).
-        ring.record_damage(d_a);
-        assert_eq!(ring.choose_slot(|_| false), Some(0));
-        assert_eq!(ring.take_slot_damage(0, full), d_b.union(d_a));
-
-        // Frame 3: slot 1 is idle -> reuses slot 1, packs ONLY d_a (from frame 2) ∪ d_a (frame 3) = d_a!
-        ring.record_damage(d_a);
-        assert_eq!(ring.choose_slot(|_| false), Some(1));
-        assert_eq!(ring.take_slot_damage(1, full), d_a);
     }
 }

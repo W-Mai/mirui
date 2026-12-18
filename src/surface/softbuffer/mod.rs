@@ -4,16 +4,24 @@
 //! Requires zero external C libraries (no SDL2, no GPU drivers) while sharing
 //! keyboard, pointer, wheel, touch, and IME translation with [`super::wgpu_surface`].
 
+#[cfg(not(target_os = "macos"))]
+mod crate_presenter;
 #[cfg(target_os = "macos")]
 mod macos_iosurface;
+mod presenter;
 
 use alloc::string::{String, ToString};
 use alloc::sync::Arc;
 use alloc::vec::Vec;
-#[cfg(not(target_os = "macos"))]
-use core::num::NonZeroU32;
 use core::time::Duration;
 use std::time::Instant;
+
+use presenter::DesktopPresenter;
+
+#[cfg(target_os = "macos")]
+type PlatformPresenter = macos_iosurface::MacIoSurfacePresenter;
+#[cfg(not(target_os = "macos"))]
+type PlatformPresenter = crate_presenter::SoftbufferCratePresenter;
 
 use winit::application::ApplicationHandler;
 use winit::dpi::LogicalSize;
@@ -162,38 +170,21 @@ pub struct HostTick {
 /// surface in [`Surface::end_flush`].
 pub struct SoftbufferSurface {
     window: Arc<Window>,
-    #[cfg(target_os = "macos")]
-    presenter: macos_iosurface::MacIoSurfacePresenter,
-    #[cfg(not(target_os = "macos"))]
-    surface: softbuffer::Surface<Arc<Window>, Arc<Window>>,
+    presenter: PlatformPresenter,
     buf: Vec<u8>,
     phys_w: u16,
     phys_h: u16,
-    #[cfg(not(target_os = "macos"))]
-    surface_w: u32,
-    #[cfg(not(target_os = "macos"))]
-    surface_h: u32,
     scale: Fixed,
     redraw_strategy: RedrawStrategy,
     input: WinitInputState,
     needs_redraw: bool,
     frame_damage: PhysicalRect,
-    #[cfg(not(target_os = "macos"))]
-    prev_damage: PhysicalRect,
     cursor_pointer: bool,
 }
 
 impl SoftbufferSurface {
     fn from_window(window: Arc<Window>, config: SoftbufferConfig) -> Result<Self, SoftbufferError> {
-        #[cfg(target_os = "macos")]
-        let presenter = macos_iosurface::MacIoSurfacePresenter::new(&window)?;
-        #[cfg(not(target_os = "macos"))]
-        let surface = {
-            let context = softbuffer::Context::new(window.clone())
-                .map_err(|err| SoftbufferError::Surface(err.to_string()))?;
-            softbuffer::Surface::new(&context, window.clone())
-                .map_err(|err| SoftbufferError::Surface(err.to_string()))?
-        };
+        let presenter = PlatformPresenter::new(&window)?;
 
         let inner = window.inner_size();
         let phys_w = saturating_u16_from_u32(inner.width.max(1));
@@ -203,24 +194,15 @@ impl SoftbufferSurface {
 
         let mut this = Self {
             window,
-            #[cfg(target_os = "macos")]
             presenter,
-            #[cfg(not(target_os = "macos"))]
-            surface,
             buf,
             phys_w,
             phys_h,
-            #[cfg(not(target_os = "macos"))]
-            surface_w: 0,
-            #[cfg(not(target_os = "macos"))]
-            surface_h: 0,
             scale,
             redraw_strategy: config.redraw_strategy,
             input: WinitInputState::new(),
             needs_redraw: true,
             frame_damage: PhysicalRect::EMPTY,
-            #[cfg(not(target_os = "macos"))]
-            prev_damage: PhysicalRect::EMPTY,
             cursor_pointer: false,
         };
         this.resize_backing(inner.width, inner.height, this.window.scale_factor());
@@ -280,37 +262,9 @@ impl SoftbufferSurface {
             self.buf.resize(byte_len, 0);
             self.phys_w = new_w;
             self.phys_h = new_h;
-            #[cfg(not(target_os = "macos"))]
-            {
-                self.prev_damage = PhysicalRect::EMPTY;
-            }
         }
         self.scale = new_scale;
         self.needs_redraw = true;
-    }
-
-    #[cfg(not(target_os = "macos"))]
-    fn ensure_surface_size(&mut self) -> Result<(u32, u32), RenderError> {
-        let width = u32::from(self.phys_w);
-        let height = u32::from(self.phys_h);
-        if width == 0 || height == 0 {
-            return Err(RenderError::SurfaceUnavailable);
-        }
-        if self.surface_w != width || self.surface_h != height {
-            let Some(nz_w) = NonZeroU32::new(width) else {
-                return Err(RenderError::SurfaceUnavailable);
-            };
-            let Some(nz_h) = NonZeroU32::new(height) else {
-                return Err(RenderError::SurfaceUnavailable);
-            };
-            self.surface
-                .resize(nz_w, nz_h)
-                .map_err(|_| RenderError::BackendFailure)?;
-            self.surface_w = width;
-            self.surface_h = height;
-            self.prev_damage = PhysicalRect::EMPTY;
-        }
-        Ok((width, height))
     }
 
     fn handle_window_event(&mut self, event: WindowEvent) -> bool {
@@ -386,64 +340,11 @@ impl Surface for SoftbufferSurface {
             return Ok(());
         };
 
-        #[cfg(target_os = "macos")]
-        {
-            self.presenter
-                .present(&self.buf, self.phys_w, self.phys_h, cur_damage)?;
-            self.frame_damage = PhysicalRect::EMPTY;
-            self.needs_redraw = false;
-            Ok(())
-        }
-
-        #[cfg(not(target_os = "macos"))]
-        {
-            let (width, height) = self.ensure_surface_size()?;
-            let mut buffer = self
-                .surface
-                .buffer_mut()
-                .map_err(|_| RenderError::BackendFailure)?;
-            let age = buffer.age();
-            let pack_rect = match age {
-                1 => cur_damage,
-                2 if !self.prev_damage.is_empty() => cur_damage
-                    .union(self.prev_damage)
-                    .intersection(full)
-                    .unwrap_or(full),
-                _ => full,
-            };
-
-            let expected = width as usize * height as usize;
-            if buffer.len() >= expected && self.buf.len() >= expected * 4 {
-                pack_rgba8888_rect_to_xrgb8888(
-                    &self.buf[..expected * 4],
-                    &mut buffer[..expected],
-                    width as usize,
-                    pack_rect,
-                );
-            }
-
-            if let (Some(dw), Some(dh)) = (
-                NonZeroU32::new(u32::from(cur_damage.width())),
-                NonZeroU32::new(u32::from(cur_damage.height())),
-            ) {
-                let rect = softbuffer::Rect {
-                    x: u32::from(cur_damage.x()),
-                    y: u32::from(cur_damage.y()),
-                    width: dw,
-                    height: dh,
-                };
-                buffer
-                    .present_with_damage(&[rect])
-                    .map_err(|_| RenderError::BackendFailure)?;
-            } else {
-                buffer.present().map_err(|_| RenderError::BackendFailure)?;
-            }
-
-            self.prev_damage = cur_damage;
-            self.frame_damage = PhysicalRect::EMPTY;
-            self.needs_redraw = false;
-            Ok(())
-        }
+        self.presenter
+            .present(&self.buf, self.phys_w, self.phys_h, cur_damage)?;
+        self.frame_damage = PhysicalRect::EMPTY;
+        self.needs_redraw = false;
+        Ok(())
     }
 
     fn abort_flush(&mut self) {
@@ -476,56 +377,6 @@ impl FramebufferAccess for SoftbufferSurface {
             ColorFormat::RGBA8888,
         )
         .expect("valid RGBA8888 framebuffer storage")
-    }
-}
-
-/// Pack RGBA8888 byte pixels (`[R, G, B, A]`) inside `rect` into `softbuffer`'s
-/// native `0x00RRGGBB` `u32` buffer without allocating.
-#[cfg(any(test, not(target_os = "macos")))]
-#[inline]
-pub(crate) fn pack_rgba8888_rect_to_xrgb8888(
-    src: &[u8],
-    dst: &mut [u32],
-    stride_px: usize,
-    rect: PhysicalRect,
-) {
-    if rect.is_empty() || stride_px == 0 {
-        return;
-    }
-    let x0 = usize::from(rect.x());
-    let y0 = usize::from(rect.y());
-    let x1 = usize::from(rect.right());
-    let y1 = usize::from(rect.bottom());
-    if x0 == 0 && x1 == stride_px {
-        let px_start = y0 * stride_px;
-        let px_end = y1 * stride_px;
-        pack_rgba8888_to_xrgb8888(&src[px_start * 4..px_end * 4], &mut dst[px_start..px_end]);
-        return;
-    }
-    for row in y0..y1 {
-        let px_start = row * stride_px + x0;
-        let px_end = row * stride_px + x1;
-        pack_rgba8888_to_xrgb8888(&src[px_start * 4..px_end * 4], &mut dst[px_start..px_end]);
-    }
-}
-
-#[cfg(any(test, not(target_os = "macos")))]
-#[inline]
-pub(crate) fn pack_rgba8888_to_xrgb8888(src: &[u8], dst: &mut [u32]) {
-    let mut src_chunks = src.chunks_exact(16);
-    let mut dst_chunks = dst.chunks_exact_mut(4);
-    for (s, d) in (&mut src_chunks).zip(&mut dst_chunks) {
-        d[0] = u32::from_be_bytes([s[0], s[1], s[2], s[3]]) >> 8;
-        d[1] = u32::from_be_bytes([s[4], s[5], s[6], s[7]]) >> 8;
-        d[2] = u32::from_be_bytes([s[8], s[9], s[10], s[11]]) >> 8;
-        d[3] = u32::from_be_bytes([s[12], s[13], s[14], s[15]]) >> 8;
-    }
-    for (rgba, out) in src_chunks
-        .remainder()
-        .chunks_exact(4)
-        .zip(dst_chunks.into_remainder().iter_mut())
-    {
-        *out = u32::from_be_bytes([rgba[0], rgba[1], rgba[2], rgba[3]]) >> 8;
     }
 }
 
@@ -867,24 +718,6 @@ mod tests {
         let stall_wake = d2 + Duration::from_millis(40);
         let d3 = next_phase_deadline(Some(d2), stall_wake, period);
         assert_eq!(d3, stall_wake + period);
-    }
-
-    #[test]
-    fn pack_rgba8888_subrect_updates_only_damaged_region() {
-        // 4x2 framebuffer; update only a 2x1 sub-rect at (1, 1).
-        let mut src = [0u8; 4 * 2 * 4];
-        // Pixel (1, 1) = index 5, Pixel (2, 1) = index 6
-        src[5 * 4..5 * 4 + 4].copy_from_slice(&[0x12, 0x34, 0x56, 0xFF]);
-        src[6 * 4..6 * 4 + 4].copy_from_slice(&[0xAB, 0xCD, 0xEF, 0x40]);
-
-        let mut dst = [0xDEAD_BEEFu32; 8];
-        let damage = PhysicalRect::new(1, 1, 2, 1).unwrap();
-        pack_rgba8888_rect_to_xrgb8888(&src, &mut dst, 4, damage);
-
-        assert_eq!(dst[4], 0xDEAD_BEEF);
-        assert_eq!(dst[5], 0x0012_3456);
-        assert_eq!(dst[6], 0x00AB_CDEF);
-        assert_eq!(dst[7], 0xDEAD_BEEF);
     }
 
     #[test]
