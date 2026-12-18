@@ -197,3 +197,113 @@ fn integer_blits_match_pixel_blending_in_every_destination_format() {
         }
     }
 }
+
+#[test]
+fn indexed_i4_blit_dda_matches_reference_with_run_batching_and_zero_allocs() {
+    use mirx::image::ColorFormat as MirxFmt;
+    use mirx::palette::ColorTableView;
+
+    // 4x4 I4 indexed texture: row 0 fully opaque (tests vertical row memcpy reuse),
+    // rows 1..3 mix transparent (0), translucent (1), and opaque (2, 3) entries.
+    let mut palette = [0u8; 16 * 4];
+    palette[0..4].copy_from_slice(&[0, 0, 0, 0]);
+    palette[4..8].copy_from_slice(&[32, 160, 255, 140]);
+    palette[8..12].copy_from_slice(&[240, 80, 40, 255]);
+    palette[12..16].copy_from_slice(&[90, 220, 120, 255]);
+    let indices: [u8; 8] = [
+        0x23, 0x32, // row 0: all opaque
+        0x01, 0x20, // row 1: transparent + translucent + opaque + transparent
+        0x11, 0x33, // row 2: translucent + opaque
+        0x00, 0x02, // row 3: mostly transparent
+    ];
+    let table = ColorTableView::from_rgba_bytes(&palette).unwrap();
+    let src_tex = Texture::from_indexed(&indices, 4, 4, MirxFmt::I4, table).unwrap();
+    let src_pixels = src_tex.read_pixels().unwrap();
+
+    for format in [
+        ColorFormat::RGBA8888,
+        ColorFormat::BGRA8888,
+        ColorFormat::RGB565,
+        ColorFormat::RGB888,
+    ] {
+        for alpha_mode in [AlphaMode::Opaque, AlphaMode::Blend] {
+            for (dx0, dy0, dw, dh) in [(-4, -3, 36, 36), (2, 1, 18, 14), (3, 2, 2, 3)] {
+                for opa in [255u8, 173u8] {
+                    let (w, h) = (24u16, 20u16);
+                    let stride = usize::from(w) * format.bytes_per_pixel() + 5;
+                    let byte_len = stride * usize::from(h);
+                    let mut actual_buf = alloc::vec![37u8; byte_len];
+                    let mut expected_buf = actual_buf.clone();
+                    let mut actual = Texture::new(&mut actual_buf, w, h, format)
+                        .unwrap()
+                        .with_stride(stride)
+                        .unwrap();
+                    actual.alpha_mode = alpha_mode;
+                    let mut reference = Texture::new(&mut expected_buf, w, h, format)
+                        .unwrap()
+                        .with_stride(stride)
+                        .unwrap();
+                    reference.alpha_mode = alpha_mode;
+
+                    let (cx0, cy0, cx1, cy1) = (1, 1, 22, 18);
+                    let allocations = tracked_allocations(|| {
+                        blit_dda(
+                            &mut actual.pixels_mut().unwrap(),
+                            &src_pixels,
+                            0,
+                            0,
+                            4,
+                            4,
+                            dx0,
+                            dy0,
+                            dw,
+                            dh,
+                            cx0,
+                            cy0,
+                            cx1,
+                            cy1,
+                            opa,
+                            None,
+                        );
+                    });
+                    assert_eq!(allocations, 0);
+
+                    let sx_step = crate::render::sampling::dda_step(4, dw);
+                    let sy_step = crate::render::sampling::dda_step(4, dh);
+                    let mut ref_px = reference.pixels_mut().unwrap();
+                    let mut sy_acc = 0u32;
+                    for drow in 0..dh {
+                        let iy = dy0 + drow;
+                        let sy = (sy_acc >> 16) as i32;
+                        sy_acc = sy_acc.wrapping_add(sy_step);
+                        if iy < cy0 || iy >= cy1 {
+                            continue;
+                        }
+                        let mut sx_acc = 0u32;
+                        for dcol in 0..dw {
+                            let ix = dx0 + dcol;
+                            let sx = (sx_acc >> 16) as i32;
+                            sx_acc = sx_acc.wrapping_add(sx_step);
+                            if ix < cx0 || ix >= cx1 {
+                                continue;
+                            }
+                            let c = src_pixels.get_pixel(sx, sy);
+                            let eff = ((u16::from(c.a) * u16::from(opa)) / 255) as u8;
+                            if eff == 255 {
+                                ref_px.set_pixel(ix, iy, &c);
+                            } else if eff > 0 {
+                                ref_px.blend_pixel_int(ix, iy, &c, eff);
+                            }
+                        }
+                    }
+
+                    assert_eq!(
+                        actual.read_pixels().unwrap().bytes(),
+                        reference.read_pixels().unwrap().bytes(),
+                        "format={format:?} alpha_mode={alpha_mode:?} dst=({dx0},{dy0},{dw},{dh}) opa={opa}"
+                    );
+                }
+            }
+        }
+    }
+}

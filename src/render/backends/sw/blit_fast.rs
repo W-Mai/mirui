@@ -139,6 +139,10 @@ fn blit_1to1_argb_to_argb(
         let dst_row_off = (dy0 as usize + row) * dst_stride + dx0 as usize * 4;
         let source = &src_buf[src_row_off..src_row_off + run_w * 4];
         let destination = &mut dst_buf[dst_row_off..dst_row_off + run_w * 4];
+        if source.chunks_exact(4).all(|p| p[3] == 255) {
+            destination.copy_from_slice(source);
+            continue;
+        }
         for (source, destination) in source.chunks_exact(4).zip(destination.chunks_exact_mut(4)) {
             let a = source[3];
             if a == 0 {
@@ -378,9 +382,22 @@ fn blit_2to2_argb_to_argb(
     let alpha_mode = dst.alpha_mode();
     let src_buf = src.bytes();
     let dst_buf = dst.bytes_mut();
+    let row_bytes = block_w * 8;
     for block_row in 0..block_h {
         let src_row_off = (sy0 as usize + block_row) * src_stride + sx0 as usize * 4;
         let dst_row0 = (dy0 as usize + block_row * 2) * dst_stride + dx0 as usize * 4;
+        let source = &src_buf[src_row_off..src_row_off + block_w * 4];
+        if source.chunks_exact(4).all(|p| p[3] == 255) {
+            let (head, tail) =
+                dst_buf[dst_row0..dst_row0 + dst_stride + row_bytes].split_at_mut(dst_stride);
+            let row0 = &mut head[..row_bytes];
+            for (src_px, dst_pair) in source.chunks_exact(4).zip(row0.chunks_exact_mut(8)) {
+                dst_pair[0..4].copy_from_slice(src_px);
+                dst_pair[4..8].copy_from_slice(src_px);
+            }
+            tail[..row_bytes].copy_from_slice(row0);
+            continue;
+        }
         let dst_row1 = dst_row0 + dst_stride;
         for col in 0..block_w {
             let si = src_row_off + col * 4;
@@ -592,6 +609,9 @@ pub fn blit_dda(
     opa: u8,
     clip_mask: Option<&[u8]>,
 ) {
+    if dw <= 0 || dh <= 0 || opa == 0 {
+        return;
+    }
     if clip_mask.is_none()
         && super::blit_rgba::try_dda(
             dst,
@@ -604,46 +624,109 @@ pub fn blit_dda(
     {
         return;
     }
+    let x0 = dx0.max(clip_x0).max(0);
+    let y0 = dy0.max(clip_y0).max(0);
+    let x1 = (dx0 + dw).min(clip_x1).min(i32::from(dst.width()));
+    let y1 = (dy0 + dh).min(clip_y1).min(i32::from(dst.height()));
+    if x0 >= x1 || y0 >= y1 {
+        return;
+    }
     let sx_step = crate::render::sampling::dda_step(sw, dw);
     let sy_step = crate::render::sampling::dda_step(sh, dh);
-    let target_w = dst.width() as usize;
+    let first_sx_acc = ((x0 - dx0) as u32).wrapping_mul(sx_step);
+    let mut sy_acc = ((y0 - dy0) as u32).wrapping_mul(sy_step);
 
-    let mut sy_acc: u32 = 0;
-    for drow in 0..dh {
-        let iy = dy0 + drow;
-        if iy < clip_y0 || iy >= clip_y1 {
+    // Unmasked general DDA (indexed I1/I2/I4/I8, RGB565, cross-format):
+    // batch identical horizontal source samples into packed/blended spans and
+    // memcpy repeated opaque rows so magnified pixel art decodes each texel once.
+    if clip_mask.is_none() {
+        let format = dst.format();
+        let bpp = format.bytes_per_pixel();
+        let dst_stride = dst.stride();
+        let alpha_mode = dst.alpha_mode();
+        let dst_buf = dst.bytes_mut();
+        let width_px = (x1 - x0) as usize;
+        let row_bytes = width_px * bpp;
+        let reuse_rows = sy_step < (1 << 16);
+        let mut prev_row: Option<(i32, usize, bool)> = None;
+
+        for iy in y0..y1 {
+            let sy = sy0 + (sy_acc >> 16) as i32;
             sy_acc = sy_acc.wrapping_add(sy_step);
-            continue;
+            let row_begin = iy as usize * dst_stride + x0 as usize * bpp;
+
+            if reuse_rows
+                && let Some((prev_sy, completed_off, true)) = prev_row
+                && prev_sy == sy
+            {
+                let (head, tail) = dst_buf.split_at_mut(row_begin);
+                tail[..row_bytes].copy_from_slice(&head[completed_off..completed_off + row_bytes]);
+                continue;
+            }
+
+            let row_slice = &mut dst_buf[row_begin..row_begin + row_bytes];
+            let mut sx_acc = first_sx_acc;
+            let mut col = 0usize;
+            let mut row_all_opaque = true;
+
+            while col < width_px {
+                let sx = sx0 + (sx_acc >> 16) as i32;
+                let run_start = col;
+                sx_acc = sx_acc.wrapping_add(sx_step);
+                col += 1;
+                while col < width_px && sx0 + (sx_acc >> 16) as i32 == sx {
+                    sx_acc = sx_acc.wrapping_add(sx_step);
+                    col += 1;
+                }
+                let src_color = src.get_pixel(sx, sy);
+                let effective_a = ((u16::from(src_color.a) * u16::from(opa)) / 255) as u8;
+                if effective_a == 0 {
+                    row_all_opaque = false;
+                    continue;
+                }
+                let span = &mut row_slice[run_start * bpp..col * bpp];
+                if effective_a == 255 {
+                    let packed = format.pack(&src_color).to_le_bytes();
+                    for dst_px in span.chunks_exact_mut(bpp) {
+                        dst_px.copy_from_slice(&packed[..bpp]);
+                    }
+                } else {
+                    row_all_opaque = false;
+                    format.blend_solid_span(span, &src_color, effective_a, alpha_mode);
+                }
+            }
+            if reuse_rows {
+                prev_row = Some((sy, row_begin, row_all_opaque));
+            }
         }
+        return;
+    }
+
+    let target_w = dst.width() as usize;
+    let mask = clip_mask.expect("checked clip_mask.is_none() above");
+    for iy in y0..y1 {
         let sy = sy0 + (sy_acc >> 16) as i32;
         sy_acc = sy_acc.wrapping_add(sy_step);
 
         let row_mask_off = iy as usize * target_w;
-        let mut sx_acc: u32 = 0;
-        for dcol in 0..dw {
-            let ix = dx0 + dcol;
-            if ix < clip_x0 || ix >= clip_x1 {
-                sx_acc = sx_acc.wrapping_add(sx_step);
-                continue;
-            }
+        let mut sx_acc = first_sx_acc;
+        for ix in x0..x1 {
             let sx = sx0 + (sx_acc >> 16) as i32;
             sx_acc = sx_acc.wrapping_add(sx_step);
 
             let src_color = src.get_pixel(sx, sy);
-            let mut effective_a = ((src_color.a as u16 * opa as u16) / 255) as u8;
+            let mut effective_a = ((u16::from(src_color.a) * u16::from(opa)) / 255) as u8;
             if effective_a == 0 {
                 continue;
             }
-            if let Some(mask) = clip_mask {
-                let clip_alpha = mask[row_mask_off + ix as usize];
-                if clip_alpha == 0 {
+            let clip_alpha = mask[row_mask_off + ix as usize];
+            if clip_alpha == 0 {
+                continue;
+            }
+            if clip_alpha < 255 {
+                effective_a = ((u16::from(effective_a) * u16::from(clip_alpha) + 127) / 255) as u8;
+                if effective_a == 0 {
                     continue;
-                }
-                if clip_alpha < 255 {
-                    effective_a = ((effective_a as u16 * clip_alpha as u16 + 127) / 255) as u8;
-                    if effective_a == 0 {
-                        continue;
-                    }
                 }
             }
             if effective_a == 255 {
