@@ -24,15 +24,19 @@ use mirui::render::scene::Scene;
 use mirui::render::texture::{ColorFormat, MirxTextureOptions, Texture};
 use mirui::surface::framebuf::FramebufSurface;
 use mirui::types::{Dimension, Fixed, PhysicalRect, Rect};
-use mirui::ui::layout::{AlignItems, JustifyContent, Padding};
+use mirui::ui::layout::{AlignItems, JustifyContent, Padding, Position};
+use mirui::ui::widgets::ImageSource;
 use mirx::reader::PayloadLimits;
 
 use super::config::{AssetKind, PreviewTheme};
 use super::hud::style::{
-    BORDER, CANVAS, CHROME, ELEVATED, INK, MUTED, PRIMARY_BG, PRIMARY_BORDER, PRIMARY_SOFT,
+    BORDER, CANVAS, CHROME, ELEVATED, INFO, INK, MUTED, PRIMARY, PRIMARY_BG, PRIMARY_BORDER,
+    PRIMARY_SOFT,
 };
 
-pub(crate) use canvas::{AssetCanvasPlugin, AssetCanvasView};
+pub(crate) use canvas::{
+    AssetBackdropView, AssetCanvasModel, AssetCanvasPlugin, AssetLoupeImage, AssetSpriteView,
+};
 
 /// Descriptor for one previewable asset chunk inside a `.mirx` container.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -167,11 +171,8 @@ pub(crate) struct AssetCanvasState {
     pub(crate) pending_frame_step: i32,
     pub(crate) pending_select_asset: Option<usize>,
     pub(crate) frame_status: Option<(u32, u32, f32)>,
+    pub(crate) frame_rev: u64,
     pub(crate) active_texture: Option<Handle<Texture<'static>>>,
-    /// Coalesced partial dirty rects flushed in `AssetCanvasPlugin::pre_render`:
-    /// `[0]` primary sprite/hover union, `[1]` 1:1 corner loupe, `[2]` timeline rail.
-    pub(crate) pending_damage: [Option<Rect>; 3],
-    pub(crate) rev: u64,
 }
 
 impl Default for AssetCanvasState {
@@ -194,119 +195,17 @@ impl Default for AssetCanvasState {
             pending_frame_step: 0,
             pending_select_asset: None,
             frame_status: None,
+            frame_rev: 0,
             active_texture: None,
-            pending_damage: [None; 3],
-            rev: 0,
         }
     }
 }
 
 impl AssetCanvasState {
-    pub(crate) fn bump(&mut self) {
-        self.rev = self.rev.wrapping_add(1);
-    }
-
-    pub(crate) fn queue_damage_slot(&mut self, slot: usize, rect: Rect) {
-        if rect.w <= Fixed::ZERO || rect.h <= Fixed::ZERO {
-            return;
-        }
-        let clamped = if self.viewport_rect.w > Fixed::ZERO && self.viewport_rect.h > Fixed::ZERO {
-            let Some(inter) = rect.intersect(&self.viewport_rect) else {
-                return;
-            };
-            inter
-        } else {
-            rect
-        };
-        if clamped.w <= Fixed::ZERO || clamped.h <= Fixed::ZERO {
-            return;
-        }
-        self.pending_damage[slot] = Some(match self.pending_damage[slot] {
-            Some(existing) => canvas::union_rects(existing, clamped),
-            None => clamped,
-        });
-    }
-
-    pub(crate) fn invalidate_geometry_change(
-        &mut self,
-        old_dst: Rect,
-        old_scale: f32,
-        old_hover: Option<AssetPixelSample>,
-    ) {
-        let Some(new_dst) = canvas::recompute_asset_rect(self) else {
-            self.bump();
-            return;
-        };
-        let is_vector = self.active_texture.is_none();
-        let old_halo = canvas::asset_halo_rect(old_dst, is_vector);
-        let new_halo = canvas::asset_halo_rect(new_dst, is_vector);
-        self.queue_damage_slot(0, canvas::union_rects(old_halo, new_halo));
-        if let Some(size) = self.asset_size {
-            if old_scale >= 3.0
-                && let Some(sample) = old_hover
-            {
-                self.queue_damage_slot(0, canvas::hover_cell_rect(old_dst, size, sample));
-            }
-            if self.effective_scale >= 3.0
-                && let Some(sample) = self.hovered_pixel
-            {
-                self.queue_damage_slot(0, canvas::hover_cell_rect(new_dst, size, sample));
-            }
-            let old_loupe = (old_scale >= 3.0)
-                .then(|| {
-                    canvas::corner_loupe_rect(self.viewport_rect, size, self.frame_status.is_some())
-                })
-                .flatten();
-            let new_loupe = (self.effective_scale >= 3.0)
-                .then(|| {
-                    canvas::corner_loupe_rect(self.viewport_rect, size, self.frame_status.is_some())
-                })
-                .flatten();
-            if old_loupe != new_loupe {
-                if let Some(r) = old_loupe {
-                    self.queue_damage_slot(1, r);
-                }
-                if let Some(r) = new_loupe {
-                    self.queue_damage_slot(1, r);
-                }
-            }
-        }
-    }
-
-    pub(crate) fn invalidate_frame_content(&mut self) {
-        if self.viewport_rect.w <= Fixed::ZERO
-            || self.viewport_rect.h <= Fixed::ZERO
-            || self.asset_rect.w <= Fixed::ZERO
-            || self.asset_rect.h <= Fixed::ZERO
-        {
-            self.bump();
-            return;
-        }
-        let is_vector = self.active_texture.is_none();
-        self.queue_damage_slot(0, canvas::asset_halo_rect(self.asset_rect, is_vector));
-        if let Some(size) = self.asset_size
-            && self.effective_scale >= 3.0
-            && let Some(loupe) =
-                canvas::corner_loupe_rect(self.viewport_rect, size, self.frame_status.is_some())
-        {
-            self.queue_damage_slot(1, loupe);
-        }
-        if let Some((_, total, _)) = self.frame_status
-            && total > 1
-        {
-            let vp = self.viewport_rect;
-            let rail_h = Fixed::from_int(4);
-            self.queue_damage_slot(2, Rect::new(vp.x, vp.y + vp.h - rail_h, vp.w, rail_h));
-        }
-    }
-
     pub(crate) fn reset_view(&mut self) {
-        let (old_dst, old_scale, old_hover) =
-            (self.asset_rect, self.effective_scale, self.hovered_pixel);
         self.zoom = AssetZoom::AutoFit;
         self.pan_x = 0.0;
         self.pan_y = 0.0;
-        self.invalidate_geometry_change(old_dst, old_scale, old_hover);
     }
 
     pub(crate) fn reset_for_new_asset(&mut self) {
@@ -318,39 +217,27 @@ impl AssetCanvasState {
         self.dragging = false;
         self.pending_frame_step = 0;
         self.frame_status = None;
+        self.frame_rev = 0;
         self.active_texture = None;
-        self.pending_damage = [None; 3];
-        self.bump();
     }
 
     pub(crate) fn set_zoom(&mut self, zoom: AssetZoom) {
-        let (old_dst, old_scale, old_hover) =
-            (self.asset_rect, self.effective_scale, self.hovered_pixel);
         self.zoom = zoom;
         if matches!(zoom, AssetZoom::AutoFit) {
             self.pan_x = 0.0;
             self.pan_y = 0.0;
         }
-        self.invalidate_geometry_change(old_dst, old_scale, old_hover);
     }
 
     pub(crate) fn zoom_in(&mut self) {
-        let (old_dst, old_scale, old_hover) =
-            (self.asset_rect, self.effective_scale, self.hovered_pixel);
         self.zoom = self.zoom.zoom_in(self.effective_scale);
-        self.invalidate_geometry_change(old_dst, old_scale, old_hover);
     }
 
     pub(crate) fn zoom_out(&mut self) {
-        let (old_dst, old_scale, old_hover) =
-            (self.asset_rect, self.effective_scale, self.hovered_pixel);
         self.zoom = self.zoom.zoom_out(self.effective_scale);
-        self.invalidate_geometry_change(old_dst, old_scale, old_hover);
     }
 
     pub(crate) fn toggle_fit_or_actual(&mut self) {
-        let (old_dst, old_scale, old_hover) =
-            (self.asset_rect, self.effective_scale, self.hovered_pixel);
         match self.zoom {
             AssetZoom::AutoFit => {
                 self.zoom = AssetZoom::Fixed(1.0);
@@ -363,19 +250,14 @@ impl AssetCanvasState {
                 self.pan_y = 0.0;
             }
         }
-        self.invalidate_geometry_change(old_dst, old_scale, old_hover);
     }
 
     pub(crate) fn cycle_backdrop(&mut self) {
         self.backdrop = self.backdrop.next();
-        self.bump();
     }
 
     pub(crate) fn set_backdrop(&mut self, backdrop: AssetBackdrop) {
-        if self.backdrop != backdrop {
-            self.backdrop = backdrop;
-            self.bump();
-        }
+        self.backdrop = backdrop;
     }
 }
 
@@ -825,8 +707,14 @@ pub(super) fn asset_canvas_viewer_ui(
     primary_meta: String,
     chips: Vec<String>,
     texture: Handle<Texture<'static>>,
-    control: AssetCanvasControl,
+    frame_count: Option<u32>,
+    model: model!(AssetCanvasModel),
 ) -> Entity {
+    let src_w = texture.width().max(1);
+    let src_h = texture.height().max(1);
+    let show_loupe_candidate = src_w <= 96 && src_h <= 96;
+    let loupe_w = i32::from(src_w).max(24) + 16;
+    let loupe_h = i32::from(src_h).max(24) + 16;
     ui! {
         Column (
             width: Dimension::FULL,
@@ -837,13 +725,81 @@ pub(super) fn asset_canvas_viewer_ui(
             if embedded_chrome {
                 compose_embedded_header (kind_badge, primary_meta, chips)
             }
-            AssetCanvasView (
-                id: "asset_canvas",
-                texture: Some(texture),
-                control: Some(control),
+            Stack (
+                id: "asset_stage",
                 width: Dimension::FULL,
-                grow: Fixed::ONE
-            )
+                grow: Fixed::ONE,
+                clip_children: true
+            ) {
+                AssetBackdropView (
+                    backdrop: ${ model.backdrop() },
+                    width: Dimension::FULL,
+                    height: Dimension::FULL
+                )
+                AssetSpriteView (
+                    id: "asset_sprite",
+                    position: Position::Absolute,
+                    left: ${ model.sprite_x() },
+                    top: ${ model.sprite_y() },
+                    width: ${ model.sprite_w() },
+                    height: ${ model.sprite_h() },
+                    texture: Some(texture.clone()),
+                    backdrop: ${ model.backdrop() },
+                    pixel_grid: ${ model.pixel_grid() },
+                    effective_scale: ${ model.effective_scale() },
+                    frame_rev: ${ model.frame_rev() }
+                )
+                View (
+                    visible: ${ model.hover_visible() },
+                    position: Position::Absolute,
+                    left: ${ model.hover_x() },
+                    top: ${ model.hover_y() },
+                    width: ${ model.hover_w() },
+                    height: ${ model.hover_h() },
+                    border_width: 1,
+                    border_color: INFO
+                )
+                if show_loupe_candidate {
+                    View (
+                        visible: ${ model.loupe_visible() },
+                        position: Position::Absolute,
+                        left: ${ model.loupe_x() },
+                        top: ${ model.loupe_y() },
+                        width: Dimension::px(loupe_w),
+                        height: Dimension::px(loupe_h),
+                        bg_color: CHROME,
+                        border_radius: 7,
+                        border_width: 1,
+                        border_color: BORDER,
+                        align: AlignItems::Center,
+                        justify: JustifyContent::Center
+                    ) {
+                        Image (
+                            width: Dimension::px(i32::from(src_w)),
+                            height: Dimension::px(i32::from(src_h)),
+                            src: ImageSource::Handle(texture)
+                        ) [
+                            AssetLoupeImage,
+                        ]
+                    }
+                }
+                if frame_count.unwrap_or(0) > 1 {
+                    View (
+                        position: Position::Absolute,
+                        left: Dimension::px(0),
+                        top: ${ model.rail_y() },
+                        width: Dimension::FULL,
+                        height: Dimension::px(3),
+                        bg_color: BORDER
+                    ) {
+                        View (
+                            width: ${ Dimension::Percent(model.timeline_pct()) },
+                            height: Dimension::px(3),
+                            bg_color: PRIMARY
+                        )
+                    }
+                }
+            }
         }
     }
 }
@@ -855,13 +811,17 @@ fn build_image_viewer_app(
     flushed: GuestFlushDamage,
 ) -> GuestApp {
     let handle = Handle::new(decoded.tex);
-    {
+    let initial_snap = {
         let mut st = params.control.borrow_mut();
         st.asset_size = Some((handle.width(), handle.height()));
         st.asset_extent = Some((f32::from(handle.width()), f32::from(handle.height())));
         st.active_texture = Some(handle.clone());
         st.frame_status = None;
-    }
+        st.frame_rev = 0;
+        let stage_rect =
+            canvas::initial_stage_rect(params.width, params.height, params.embedded_chrome);
+        canvas::compute_snapshot(&mut st, stage_rect, false)
+    };
     let mut app = new_guest_app(
         params.width,
         params.height,
@@ -870,8 +830,18 @@ fn build_image_viewer_app(
         fonts,
         flushed,
     );
-    app.with_widget(canvas::asset_canvas_view::view());
-    app.add_plugin(AssetCanvasPlugin::new(Rc::clone(&params.control)));
+    app.with_widget(canvas::asset_backdrop_view::view());
+    app.with_widget(canvas::asset_sprite_view::view());
+    let model = app
+        .add_model(AssetCanvasModel::from_snapshot(initial_snap))
+        .finish();
+    app.add_plugin(AssetCanvasPlugin::new(
+        Rc::clone(&params.control),
+        model.clone(),
+        params.embedded_chrome,
+        false,
+        initial_snap,
+    ));
 
     let root = app.spawn_root().id();
     app.compose(
@@ -882,7 +852,8 @@ fn build_image_viewer_app(
             decoded.primary.clone(),
             decoded.chips.clone(),
             handle,
-            Rc::clone(&params.control),
+            None,
+            model,
         ),
     );
     app.step();

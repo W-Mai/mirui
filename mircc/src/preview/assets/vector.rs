@@ -1,5 +1,7 @@
-//! Interactive `VECTOR` `.mirx` scene viewer with aspect-preserved zoom/pan,
-//! clipped backdrop switching, and subtle bounds framing.
+//! Interactive `VECTOR` `.mirx` scene viewer built on the shared declarative
+//! [`AssetBackdropView`] + `Position::Absolute` [`VectorContentView`] +
+//! [`AssetCanvasModel`] pipeline so pan/zoom inherits `mirui`'s automatic
+//! `PaintedCoverage` damage isolation.
 
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -12,25 +14,28 @@ use mirui::render::scene::resolver::SliceResolver;
 use mirui::render::scene::{Scene, SceneOp};
 use mirui::render::texture::Texture;
 use mirui::types::{Dimension, Fixed, Rect, Transform};
-use mirui::ui::layout::AlignItems;
+use mirui::ui::layout::{AlignItems, Position};
 use mirui::ui::theme::Theme;
 
-use super::canvas::{AssetCanvasPlugin, compute_contain_rect, draw_backdrop};
+use super::canvas::{
+    AssetBackdropView, AssetCanvasModel, AssetCanvasPlugin, VECTOR_HALO_PAD, asset_backdrop_view,
+    compute_snapshot, initial_stage_rect,
+};
 use super::{
-    AssetBuildParams, AssetCanvasControl, GuestApp, GuestFlushDamage, compose_embedded_header,
-    format_bytes, new_guest_app,
+    AssetBuildParams, GuestApp, GuestFlushDamage, compose_embedded_header, format_bytes,
+    new_guest_app,
 };
 use crate::preview::hud::style::{BORDER, CANVAS, INK};
 
 #[mirui::component]
 #[derive(Default)]
-struct VectorStage {
+struct VectorContentView {
     #[property]
     scene: RefCell<Scene>,
     #[property]
     bounds: (f32, f32, f32, f32),
     #[property]
-    control: Option<AssetCanvasControl>,
+    effective_scale: Fixed,
 }
 
 pub(super) fn estimate_scene_bounds(scene: &Scene) -> (f32, f32, f32, f32) {
@@ -90,34 +95,22 @@ pub(super) fn estimate_scene_bounds(scene: &Scene) -> (f32, f32, f32, f32) {
     }
 }
 
-#[mirui::view(component = VectorStage, name = "VectorStage", priority = 60)]
-fn vector_stage_view(state: component!(), paint: paint!(), theme: res!(Theme)) {
+#[mirui::view(component = VectorContentView, name = "VectorContentView", priority = 60)]
+fn vector_content_view(state: component!(), paint: paint!(), theme: res!(Theme)) {
     let rect = paint.rect();
-    let (bx, by, bw, bh) = state.bounds;
-
-    let (backdrop, zoom, pan_x, pan_y) = state
-        .control
-        .as_ref()
-        .map(|c| {
-            let st = c.borrow();
-            (st.backdrop, st.zoom, st.pan_x, st.pan_y)
-        })
-        .unwrap_or((
-            super::AssetBackdrop::Checker,
-            super::AssetZoom::AutoFit,
-            0.0,
-            0.0,
-        ));
-
-    draw_backdrop(paint, rect, backdrop, &theme);
-
-    let (dst, scale) = compute_contain_rect(rect, bw, bh, zoom, pan_x, pan_y);
-    if let Some(control) = state.control.as_ref() {
-        let mut st = control.borrow_mut();
-        st.viewport_rect = rect;
-        st.asset_rect = dst;
-        st.effective_scale = scale;
+    let pad = Fixed::from_int(VECTOR_HALO_PAD);
+    let dst = Rect::new(
+        rect.x + pad,
+        rect.y + pad,
+        (rect.w - pad * Fixed::from_int(2)).max(Fixed::ZERO),
+        (rect.h - pad * Fixed::from_int(2)).max(Fixed::ZERO),
+    );
+    if dst.w <= Fixed::ZERO || dst.h <= Fixed::ZERO {
+        return;
     }
+
+    let (bx, by, _, _) = state.bounds;
+    let scale = state.effective_scale.to_f32().max(0.01);
 
     let border = theme
         .resolve(BORDER)
@@ -162,7 +155,7 @@ fn vector_viewer_ui(
     chips: Vec<String>,
     scene: Scene,
     bounds: (f32, f32, f32, f32),
-    control: AssetCanvasControl,
+    model: model!(AssetCanvasModel),
 ) -> Entity {
     ui! {
         Column (
@@ -174,13 +167,28 @@ fn vector_viewer_ui(
             if embedded_chrome {
                 compose_embedded_header ("VECTOR".to_string(), primary_meta, chips)
             }
-            VectorStage (
-                scene: RefCell::new(scene),
-                bounds: bounds,
-                control: Some(control),
+            Stack (
+                id: "asset_stage",
                 width: Dimension::FULL,
-                grow: Fixed::ONE
-            )
+                grow: Fixed::ONE,
+                clip_children: true
+            ) {
+                AssetBackdropView (
+                    backdrop: ${ model.backdrop() },
+                    width: Dimension::FULL,
+                    height: Dimension::FULL
+                )
+                VectorContentView (
+                    position: Position::Absolute,
+                    left: ${ model.sprite_x() },
+                    top: ${ model.sprite_y() },
+                    width: ${ model.sprite_w() },
+                    height: ${ model.sprite_h() },
+                    scene: RefCell::new(scene),
+                    bounds: bounds,
+                    effective_scale: ${ model.effective_scale() }
+                )
+            }
         }
     }
 }
@@ -194,7 +202,7 @@ pub(super) fn build_vector_viewer_app(
     flushed: GuestFlushDamage,
 ) -> GuestApp {
     let bounds = estimate_scene_bounds(&scene);
-    {
+    let initial_snap = {
         let mut st = params.control.borrow_mut();
         st.asset_size = Some((
             bounds.2.round().clamp(1.0, f32::from(u16::MAX)) as u16,
@@ -203,7 +211,10 @@ pub(super) fn build_vector_viewer_app(
         st.asset_extent = Some((bounds.2, bounds.3));
         st.active_texture = None;
         st.frame_status = None;
-    }
+        st.frame_rev = 0;
+        let stage_rect = initial_stage_rect(params.width, params.height, params.embedded_chrome);
+        compute_snapshot(&mut st, stage_rect, true)
+    };
 
     let mut app = new_guest_app(
         params.width,
@@ -213,8 +224,18 @@ pub(super) fn build_vector_viewer_app(
         fonts,
         flushed,
     );
-    app.with_widget(vector_stage_view::view());
-    app.add_plugin(AssetCanvasPlugin::new(Rc::clone(&params.control)));
+    app.with_widget(asset_backdrop_view::view());
+    app.with_widget(vector_content_view::view());
+    let model = app
+        .add_model(AssetCanvasModel::from_snapshot(initial_snap))
+        .finish();
+    app.add_plugin(AssetCanvasPlugin::new(
+        Rc::clone(&params.control),
+        model.clone(),
+        params.embedded_chrome,
+        true,
+        initial_snap,
+    ));
 
     let primary = format!("{ops_count} ops");
     let chips = vec![
@@ -224,14 +245,7 @@ pub(super) fn build_vector_viewer_app(
     let root = app.spawn_root().id();
     app.compose(
         root,
-        vector_viewer_ui(
-            params.embedded_chrome,
-            primary,
-            chips,
-            scene,
-            bounds,
-            Rc::clone(&params.control),
-        ),
+        vector_viewer_ui(params.embedded_chrome, primary, chips, scene, bounds, model),
     );
     app.step();
     app

@@ -689,11 +689,7 @@ impl PreviewSession {
     }
 
     pub fn asset_set_pixel_grid(&mut self, enabled: bool) -> PhysicalRect {
-        {
-            let mut st = self.asset_control.borrow_mut();
-            st.pixel_grid = enabled;
-            st.invalidate_frame_content();
-        }
+        self.asset_control.borrow_mut().pixel_grid = enabled;
         self.step_asset_control_change()
     }
 

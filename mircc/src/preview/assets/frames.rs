@@ -1,5 +1,5 @@
-//! Animated `FRAMES` `.mirx` viewer sharing [`AssetCanvasView`] with exact
-//! single-frame stepping (`+1` / `-1`), timeline progress rail, zoom/pan,
+//! Animated `FRAMES` `.mirx` viewer sharing the declarative asset canvas with
+//! exact single-frame stepping (`+1` / `-1`), timeline progress rail, zoom/pan,
 //! true source-pixel grid, and live eyedropper.
 
 use std::rc::Rc;
@@ -10,12 +10,15 @@ use mirui::ecs::{Entity, MonoClock};
 use mirui::render::font::FontManager;
 use mirui::render::mirx_frames::{MirxFramesPlan, MirxFramesStorage};
 use mirui::render::texture::{AlignedBytes, MirxTextureOptions, SharedTexturePixels, Texture};
-use mirui::ui::widgets::Text;
+use mirui::ui::widgets::{Image, Text};
 use mirx::frames::{FrameCursor, FrameGroupSlot, OwnedFramesPlaybackPlan};
 use mirx::image::BufferRequirements;
 use mirx::reader::PayloadLimits;
 
-use super::canvas::{AssetCanvasPlugin, asset_canvas_view};
+use super::canvas::{
+    AssetCanvasModel, AssetCanvasPlugin, AssetLoupeImage, asset_backdrop_view, asset_sprite_view,
+    compute_snapshot, initial_stage_rect,
+};
 use super::{
     AssetBuildParams, AssetCanvasControl, GuestApp, GuestFlushDamage, asset_canvas_viewer_ui,
     format_bytes, new_guest_app,
@@ -50,6 +53,7 @@ fn frames_playback_system(
     clock: res!(MonoClock),
     playback: res!(mut FramesPlaybackState),
     texts: query!(mut Text),
+    loupes: query!(mut Image; with AssetLoupeImage;),
 ) {
     let pb = &mut *playback;
     let manual_step = {
@@ -132,7 +136,10 @@ fn frames_playback_system(
         {
             let mut st = pb.control.borrow_mut();
             st.frame_status = Some((target + 1, pb.frame_count, pb.fps));
-            st.invalidate_frame_content();
+            st.frame_rev = st.frame_rev.wrapping_add(1);
+        }
+        for mut image in loupes {
+            image.set_changed();
         }
         if let Some(meta_ent) = pb.meta_entity
             && let Some(mut text) = texts.get(meta_ent)
@@ -206,14 +213,17 @@ pub(super) fn build_frames_viewer_app(
     .map_err(|err| format!("failed to wrap FRAMES texture: {err:?}"))?;
     let handle = Handle::new(tex);
 
-    {
+    let initial_snap = {
         let mut st = params.control.borrow_mut();
         st.asset_size = Some((meta_tex.width, meta_tex.height));
         st.asset_extent = Some((f32::from(meta_tex.width), f32::from(meta_tex.height)));
         st.active_texture = Some(handle.clone());
         st.frame_status = Some((1, frame_count, fps));
+        st.frame_rev = 0;
         st.pending_frame_step = 0;
-    }
+        let stage_rect = initial_stage_rect(params.width, params.height, params.embedded_chrome);
+        compute_snapshot(&mut st, stage_rect, false)
+    };
 
     let dims_label = format!("{}×{}", meta_tex.width, meta_tex.height);
     let fps_chip = format!("{fps:.1} fps");
@@ -229,8 +239,18 @@ pub(super) fn build_frames_viewer_app(
         fonts,
         flushed,
     );
-    app.with_widget(asset_canvas_view::view());
-    app.add_plugin(AssetCanvasPlugin::new(Rc::clone(&params.control)));
+    app.with_widget(asset_backdrop_view::view());
+    app.with_widget(asset_sprite_view::view());
+    let model = app
+        .add_model(AssetCanvasModel::from_snapshot(initial_snap))
+        .finish();
+    app.add_plugin(AssetCanvasPlugin::new(
+        Rc::clone(&params.control),
+        model.clone(),
+        params.embedded_chrome,
+        false,
+        initial_snap,
+    ));
 
     let root = app.spawn_root().id();
     app.compose(
@@ -241,7 +261,8 @@ pub(super) fn build_frames_viewer_app(
             primary_meta,
             vec![fps_chip, size_chip],
             handle,
-            Rc::clone(&params.control),
+            Some(frame_count),
+            model,
         ),
     );
     let meta_entity = app.find_by_id("asset_meta");

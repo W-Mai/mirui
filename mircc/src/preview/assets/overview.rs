@@ -255,7 +255,6 @@ fn compose_overview_tile(
         } on Tap {
             let mut st = control.borrow_mut();
             st.pending_select_asset = Some(idx);
-            st.bump();
         }
     }
 }

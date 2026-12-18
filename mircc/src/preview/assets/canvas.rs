@@ -1,7 +1,9 @@
-//! Aspect-ratio-preserving, pixel-art-aware asset inspection canvas with
-//! clipped backdrop rendering, integer auto-zoom, cursor-anchored wheel zoom,
-//! drag-to-pan, double-click Fit reset, true source-pixel grid & eyedropper,
-//! and an automatic 1:1 actual-size loupe for small sprites/icons.
+//! Declarative, aspect-ratio-preserving, pixel-art-aware asset inspection
+//! canvas built on `#[mirui::model]` + `Position::Absolute` child composition.
+//!
+//! Damage isolation (`O(damage)` pan, zoom, hover cell, 1:1 corner loupe, and
+//! `FRAMES` timeline updates) is handled natively by `mirui`'s `PaintedCoverage`
+//! rather than hand-rolled dirty-rect tracking.
 
 use std::cell::RefCell;
 use std::time::Instant;
@@ -14,18 +16,34 @@ use mirui::input::event::input::InputEvent;
 use mirui::render::command::{CompositeMode, DrawCommand};
 use mirui::render::factory::RendererFactory;
 use mirui::render::texture::{AlignedBytes, ColorFormat, SharedTexturePixels, Texture};
-use mirui::surface::Surface;
+use mirui::surface::{DisplayInfo, Surface};
 use mirui::types::{Color, Fixed, Point, Rect};
 use mirui::ui::theme::Theme;
 
 use super::{AssetBackdrop, AssetCanvasControl, AssetCanvasState, AssetPixelSample, AssetZoom};
 use crate::preview::hud::style::{
-    BACKDROP_DARK, BACKDROP_LIGHT, BORDER, CHECKER_A, CHECKER_B, CHROME, INFO, INK, PRIMARY, SHADOW,
+    BACKDROP_DARK, BACKDROP_LIGHT, BORDER, CHECKER_A, CHECKER_B, INK, SHADOW,
 };
 
 const CHECKER_CELL_PX: i32 = 14;
 const CHECKER_TILE_CELLS: i32 = 16; // Even cell count guarantees seamless tiling.
 const CHECKER_TILE_PX: i32 = CHECKER_CELL_PX * CHECKER_TILE_CELLS;
+
+/// Height of the optional headless `--snapshot` embedded metadata header
+/// (`30px` bar + `1px` hairline divider).
+pub(super) const EMBEDDED_HEADER_HEIGHT: i32 = 31;
+
+/// Halo padding around the sprite `dst` inside `AssetSpriteView` so its shadow
+/// (`[-3, +1, +6, +5]`) and 1px hairline border (`[-1, -1, +2, +2]`) stay
+/// strictly inside `AssetSpriteView`'s `ComputedRect` / `PaintedCoverage`.
+pub(super) const SPRITE_HALO_LEFT: i32 = 4;
+pub(super) const SPRITE_HALO_TOP: i32 = 2;
+pub(super) const SPRITE_HALO_RIGHT: i32 = 4;
+pub(super) const SPRITE_HALO_BOTTOM: i32 = 7;
+
+/// Halo padding around `VECTOR` bounds inside `VectorContentView` so stroke
+/// caps/joins stay strictly inside its `PaintedCoverage`.
+pub(super) const VECTOR_HALO_PAD: i32 = 16;
 
 struct CheckerTile {
     light: Color,
@@ -73,86 +91,282 @@ thread_local! {
     static CHECKER_TILE: RefCell<Option<CheckerTile>> = const { RefCell::new(None) };
 }
 
-#[inline]
-pub(super) fn union_rects(a: Rect, b: Rect) -> Rect {
-    if a.w <= Fixed::ZERO || a.h <= Fixed::ZERO {
-        return b;
-    }
-    if b.w <= Fixed::ZERO || b.h <= Fixed::ZERO {
-        return a;
-    }
-    let x0 = a.x.min(b.x);
-    let y0 = a.y.min(b.y);
-    let x1 = (a.x + a.w).max(b.x + b.w);
-    let y1 = (a.y + a.h).max(b.y + b.h);
-    Rect::new(
-        x0,
-        y0,
-        (x1 - x0).max(Fixed::ZERO),
-        (y1 - y0).max(Fixed::ZERO),
-    )
+/// Snapshot of derived visual fields synced into [`AssetCanvasModel`].
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) struct AssetCanvasSnapshot {
+    pub backdrop: AssetBackdrop,
+    pub pixel_grid: bool,
+    pub effective_scale: Fixed,
+    pub sprite_x: Fixed,
+    pub sprite_y: Fixed,
+    pub sprite_w: Fixed,
+    pub sprite_h: Fixed,
+    pub hover_visible: bool,
+    pub hover_x: Fixed,
+    pub hover_y: Fixed,
+    pub hover_w: Fixed,
+    pub hover_h: Fixed,
+    pub loupe_visible: bool,
+    pub loupe_x: Fixed,
+    pub loupe_y: Fixed,
+    pub rail_y: Fixed,
+    pub timeline_pct: Fixed,
+    pub frame_rev: u64,
 }
 
-#[inline]
-pub(super) fn asset_halo_rect(dst: Rect, is_vector: bool) -> Rect {
-    if dst.w <= Fixed::ZERO || dst.h <= Fixed::ZERO {
-        return Rect::new(0, 0, 0, 0);
+impl Default for AssetCanvasSnapshot {
+    fn default() -> Self {
+        Self {
+            backdrop: AssetBackdrop::Checker,
+            pixel_grid: false,
+            effective_scale: Fixed::ONE,
+            sprite_x: Fixed::ZERO,
+            sprite_y: Fixed::ZERO,
+            sprite_w: Fixed::ZERO,
+            sprite_h: Fixed::ZERO,
+            hover_visible: false,
+            hover_x: Fixed::ZERO,
+            hover_y: Fixed::ZERO,
+            hover_w: Fixed::ZERO,
+            hover_h: Fixed::ZERO,
+            loupe_visible: false,
+            loupe_x: Fixed::ZERO,
+            loupe_y: Fixed::ZERO,
+            rail_y: Fixed::ZERO,
+            timeline_pct: Fixed::ZERO,
+            frame_rev: 0,
+        }
     }
-    if is_vector {
-        let pad = Fixed::from_int(16);
-        return Rect::new(
-            dst.x - pad,
-            dst.y - pad,
-            dst.w + pad * Fixed::from_int(2),
-            dst.h + pad * Fixed::from_int(2),
-        );
-    }
-    // Encloses shadow `[-3, +1, +6, +5]`, 1px border `[-1, -1, +2, +2]`, plus 2px AA guard.
-    Rect::new(
-        dst.x - Fixed::from_int(5),
-        dst.y - Fixed::from_int(3),
-        dst.w + Fixed::from_int(10),
-        dst.h + Fixed::from_int(10),
-    )
 }
 
-pub(super) fn hover_cell_rect(dst: Rect, asset_size: (u16, u16), sample: AssetPixelSample) -> Rect {
-    let src_w = asset_size.0.max(1);
-    let src_h = asset_size.1.max(1);
-    let px_w = dst.w.to_f32() / f32::from(src_w);
-    let px_h = dst.h.to_f32() / f32::from(src_h);
-    let cx = dst.x.to_f32() + (f32::from(sample.x) * px_w).floor() - 2.0;
-    let cy = dst.y.to_f32() + (f32::from(sample.y) * px_h).floor() - 2.0;
-    Rect::new(
-        Fixed::from_f32(cx),
-        Fixed::from_f32(cy),
-        Fixed::from_f32(px_w.ceil().max(2.0) + 4.0),
-        Fixed::from_f32(px_h.ceil().max(2.0) + 4.0),
-    )
+/// Reactive Guest model driving the layered `IMAGE` / `FRAMES` / `VECTOR`
+/// asset stage. Per-field diffing ensures pan/zoom never dirties the backdrop,
+/// hover never dirties the sprite, and `FRAMES` ticks dirty only the sprite,
+/// 1:1 loupe, and 3px timeline rail.
+#[mirui::model]
+#[derive(Default)]
+pub(crate) struct AssetCanvasModel {
+    #[observe]
+    pub backdrop: AssetBackdrop,
+    #[observe]
+    pub pixel_grid: bool,
+    #[observe]
+    pub effective_scale: Fixed,
+    #[observe]
+    pub sprite_x: Fixed,
+    #[observe]
+    pub sprite_y: Fixed,
+    #[observe]
+    pub sprite_w: Fixed,
+    #[observe]
+    pub sprite_h: Fixed,
+    #[observe]
+    pub hover_visible: bool,
+    #[observe]
+    pub hover_x: Fixed,
+    #[observe]
+    pub hover_y: Fixed,
+    #[observe]
+    pub hover_w: Fixed,
+    #[observe]
+    pub hover_h: Fixed,
+    #[observe]
+    pub loupe_visible: bool,
+    #[observe]
+    pub loupe_x: Fixed,
+    #[observe]
+    pub loupe_y: Fixed,
+    #[observe]
+    pub rail_y: Fixed,
+    #[observe]
+    pub timeline_pct: Fixed,
+    #[observe]
+    pub frame_rev: u64,
 }
 
-pub(super) fn corner_loupe_rect(
-    rect: Rect,
-    asset_size: (u16, u16),
-    has_frames: bool,
-) -> Option<Rect> {
-    let (src_w, src_h) = (asset_size.0.max(1), asset_size.1.max(1));
-    if src_w > 96 || src_h > 96 || rect.w.to_f32() < 260.0 || rect.h.to_f32() < 160.0 {
-        return None;
+#[mirui::model]
+impl AssetCanvasModel {
+    pub fn from_snapshot(snap: AssetCanvasSnapshot) -> Self {
+        Self {
+            backdrop: snap.backdrop,
+            pixel_grid: snap.pixel_grid,
+            effective_scale: snap.effective_scale,
+            sprite_x: snap.sprite_x,
+            sprite_y: snap.sprite_y,
+            sprite_w: snap.sprite_w,
+            sprite_h: snap.sprite_h,
+            hover_visible: snap.hover_visible,
+            hover_x: snap.hover_x,
+            hover_y: snap.hover_y,
+            hover_w: snap.hover_w,
+            hover_h: snap.hover_h,
+            loupe_visible: snap.loupe_visible,
+            loupe_x: snap.loupe_x,
+            loupe_y: snap.loupe_y,
+            rail_y: snap.rail_y,
+            timeline_pct: snap.timeline_pct,
+            frame_rev: snap.frame_rev,
+        }
     }
-    let pad = 8.0;
-    let box_w = f32::from(src_w).max(24.0) + pad * 2.0;
-    let box_h = f32::from(src_h).max(24.0) + pad * 2.0;
-    let margin = 14.0;
-    let bottom_reserve = if has_frames { 10.0 } else { 0.0 };
-    let bx = (rect.x.to_f32() + rect.w.to_f32() - box_w - margin).floor();
-    let by = (rect.y.to_f32() + rect.h.to_f32() - box_h - margin - bottom_reserve).floor();
-    Some(Rect::new(
-        Fixed::from_f32(bx - 2.0),
-        Fixed::from_f32(by - 2.0),
-        Fixed::from_f32(box_w + 4.0),
-        Fixed::from_f32(box_h + 4.0),
-    ))
+
+    pub fn apply_snapshot(&mut self, snap: AssetCanvasSnapshot) {
+        macro_rules! set_if_changed {
+            ($field:ident) => {
+                if self.$field != snap.$field {
+                    self.$field = snap.$field;
+                }
+            };
+        }
+        set_if_changed!(backdrop);
+        set_if_changed!(pixel_grid);
+        set_if_changed!(effective_scale);
+        set_if_changed!(sprite_x);
+        set_if_changed!(sprite_y);
+        set_if_changed!(sprite_w);
+        set_if_changed!(sprite_h);
+        set_if_changed!(hover_visible);
+        set_if_changed!(hover_x);
+        set_if_changed!(hover_y);
+        set_if_changed!(hover_w);
+        set_if_changed!(hover_h);
+        set_if_changed!(loupe_visible);
+        set_if_changed!(loupe_x);
+        set_if_changed!(loupe_y);
+        set_if_changed!(rail_y);
+        set_if_changed!(timeline_pct);
+        set_if_changed!(frame_rev);
+    }
+}
+
+/// Marker attached to the native `Image` inside the 1:1 corner loupe so
+/// `FRAMES` playback can call `Mut::set_changed()` when pixels mutate in place.
+#[mirui::component]
+pub(crate) struct AssetLoupeImage;
+
+pub(super) fn compute_snapshot(
+    st: &mut AssetCanvasState,
+    stage_rect: Rect,
+    is_vector: bool,
+) -> AssetCanvasSnapshot {
+    st.viewport_rect = stage_rect;
+    let dst_abs = recompute_asset_rect(st).unwrap_or_else(|| Rect::new(0, 0, 0, 0));
+    let dst_local = Rect::new(
+        dst_abs.x - stage_rect.x,
+        dst_abs.y - stage_rect.y,
+        dst_abs.w,
+        dst_abs.h,
+    );
+
+    let (sprite_x, sprite_y, sprite_w, sprite_h) =
+        if dst_local.w > Fixed::ZERO && dst_local.h > Fixed::ZERO {
+            if is_vector {
+                let pad = Fixed::from_int(VECTOR_HALO_PAD);
+                (
+                    dst_local.x - pad,
+                    dst_local.y - pad,
+                    dst_local.w + pad * Fixed::from_int(2),
+                    dst_local.h + pad * Fixed::from_int(2),
+                )
+            } else {
+                (
+                    dst_local.x - Fixed::from_int(SPRITE_HALO_LEFT),
+                    dst_local.y - Fixed::from_int(SPRITE_HALO_TOP),
+                    dst_local.w + Fixed::from_int(SPRITE_HALO_LEFT + SPRITE_HALO_RIGHT),
+                    dst_local.h + Fixed::from_int(SPRITE_HALO_TOP + SPRITE_HALO_BOTTOM),
+                )
+            }
+        } else {
+            (Fixed::ZERO, Fixed::ZERO, Fixed::ZERO, Fixed::ZERO)
+        };
+
+    let (hover_visible, hover_x, hover_y, hover_w, hover_h) = if !is_vector
+        && st.effective_scale >= 3.0
+        && let Some(sample) = st.hovered_pixel
+        && let Some((src_w, src_h)) = st.asset_size
+        && dst_local.w > Fixed::ZERO
+        && dst_local.h > Fixed::ZERO
+    {
+        let sw = src_w.max(1);
+        let sh = src_h.max(1);
+        let px_w = dst_local.w.to_f32() / f32::from(sw);
+        let px_h = dst_local.h.to_f32() / f32::from(sh);
+        let cx = dst_local.x.to_f32() + (f32::from(sample.x) * px_w).floor();
+        let cy = dst_local.y.to_f32() + (f32::from(sample.y) * px_h).floor();
+        (
+            true,
+            Fixed::from_f32(cx),
+            Fixed::from_f32(cy),
+            Fixed::from_f32(px_w.ceil().max(2.0)),
+            Fixed::from_f32(px_h.ceil().max(2.0)),
+        )
+    } else {
+        (false, Fixed::ZERO, Fixed::ZERO, Fixed::ZERO, Fixed::ZERO)
+    };
+
+    let (loupe_visible, loupe_x, loupe_y) = if !is_vector
+        && st.effective_scale >= 3.0
+        && stage_rect.w.to_f32() >= 260.0
+        && stage_rect.h.to_f32() >= 160.0
+        && let Some((w, h)) = st.asset_size
+        && w.max(1) <= 96
+        && h.max(1) <= 96
+    {
+        let box_w = f32::from(w.max(1)).max(24.0) + 16.0;
+        let box_h = f32::from(h.max(1)).max(24.0) + 16.0;
+        let bottom_reserve = if st.frame_status.is_some() { 10.0 } else { 0.0 };
+        let bx = (stage_rect.w.to_f32() - box_w - 14.0).floor().max(0.0);
+        let by = (stage_rect.h.to_f32() - box_h - 14.0 - bottom_reserve)
+            .floor()
+            .max(0.0);
+        (true, Fixed::from_f32(bx), Fixed::from_f32(by))
+    } else {
+        (false, Fixed::ZERO, Fixed::ZERO)
+    };
+
+    let rail_y = (stage_rect.h - Fixed::from_int(3)).max(Fixed::ZERO);
+
+    let timeline_pct = match st.frame_status {
+        Some((cur_1based, total, _)) if total > 1 => {
+            let pct = ((cur_1based as f32 / total as f32).clamp(0.0, 1.0)) * 100.0;
+            Fixed::from_f32(pct)
+        }
+        _ => Fixed::ZERO,
+    };
+
+    AssetCanvasSnapshot {
+        backdrop: st.backdrop,
+        pixel_grid: st.pixel_grid,
+        effective_scale: Fixed::from_f32(st.effective_scale),
+        sprite_x,
+        sprite_y,
+        sprite_w,
+        sprite_h,
+        hover_visible,
+        hover_x,
+        hover_y,
+        hover_w,
+        hover_h,
+        loupe_visible,
+        loupe_x,
+        loupe_y,
+        rail_y,
+        timeline_pct,
+        frame_rev: st.frame_rev,
+    }
+}
+
+pub(super) fn initial_stage_rect(width: u16, height: u16, embedded_chrome: bool) -> Rect {
+    let header_h = if embedded_chrome {
+        EMBEDDED_HEADER_HEIGHT
+    } else {
+        0
+    };
+    Rect::new(
+        0,
+        header_h,
+        i32::from(width),
+        (i32::from(height) - header_h).max(0),
+    )
 }
 
 pub(super) fn recompute_asset_rect(st: &mut AssetCanvasState) -> Option<Rect> {
@@ -343,60 +557,62 @@ pub(super) fn sample_texture_rgba(tex: &Texture<'_>, x: u16, y: u16) -> Option<(
     Some((color.r, color.g, color.b, color.a))
 }
 
+/// Static stage backdrop (`Checker` / `Dark` / `Light`), isolated from sprite
+/// pan/zoom/hover/frame updates so `PaintedCoverage` clips redraws to the
+/// moved foreground regions.
 #[mirui::component]
 #[derive(Default)]
-pub(crate) struct AssetCanvasView {
+pub(crate) struct AssetBackdropView {
+    #[property]
+    pub(crate) backdrop: AssetBackdrop,
+}
+
+#[mirui::view(component = AssetBackdropView, name = "AssetBackdropView", priority = 40)]
+pub(crate) fn asset_backdrop_view(comp: component!(), paint: paint!(), theme: res!(Theme)) {
+    draw_backdrop(paint, paint.rect(), comp.backdrop, &theme);
+}
+
+/// Tight `Position::Absolute` sprite artboard rendering elevation shadow, 1px
+/// hairline frame, crisp texture blit, and optional true source-pixel grid
+/// strictly inside its `ComputedRect`.
+#[mirui::component]
+#[derive(Default)]
+pub(crate) struct AssetSpriteView {
     #[property]
     pub(crate) texture: Option<Handle<Texture<'static>>>,
     #[property]
-    pub(crate) control: Option<AssetCanvasControl>,
+    pub(crate) backdrop: AssetBackdrop,
+    #[property]
+    pub(crate) pixel_grid: bool,
+    #[property]
+    pub(crate) effective_scale: Fixed,
+    #[property]
+    pub(crate) frame_rev: u64,
 }
 
-#[mirui::view(component = AssetCanvasView, name = "AssetCanvasView", priority = 50)]
-pub(crate) fn asset_canvas_view(comp: component!(), paint: paint!(), theme: res!(Theme)) {
-    let Some(control) = comp.control.as_ref() else {
-        return;
-    };
-    let rect = paint.rect();
-    let clip = paint.clip();
-
-    let (backdrop, zoom, pan_x, pan_y, pixel_grid, hovered, frame_status) = {
-        let st = control.borrow();
-        (
-            st.backdrop,
-            st.zoom,
-            st.pan_x,
-            st.pan_y,
-            st.pixel_grid,
-            st.hovered_pixel,
-            st.frame_status,
-        )
-    };
-
-    draw_backdrop(paint, rect, backdrop, &theme);
-
+#[mirui::view(component = AssetSpriteView, name = "AssetSpriteView", priority = 50)]
+pub(crate) fn asset_sprite_view(comp: component!(), paint: paint!(), theme: res!(Theme)) {
+    let _ = comp.frame_rev;
     let Some(tex) = comp.texture.as_ref() else {
         return;
     };
-    let src_w = tex.width().max(1);
-    let src_h = tex.height().max(1);
-    let (dst, eff_scale) =
-        compute_contain_rect(rect, f32::from(src_w), f32::from(src_h), zoom, pan_x, pan_y);
-
-    {
-        let mut st = control.borrow_mut();
-        st.viewport_rect = rect;
-        st.asset_rect = dst;
-        st.effective_scale = eff_scale;
-        st.asset_size = Some((src_w, src_h));
+    let rect = paint.rect();
+    let dst = Rect::new(
+        rect.x + Fixed::from_int(SPRITE_HALO_LEFT),
+        rect.y + Fixed::from_int(SPRITE_HALO_TOP),
+        (rect.w - Fixed::from_int(SPRITE_HALO_LEFT + SPRITE_HALO_RIGHT)).max(Fixed::ZERO),
+        (rect.h - Fixed::from_int(SPRITE_HALO_TOP + SPRITE_HALO_BOTTOM)).max(Fixed::ZERO),
+    );
+    if dst.w <= Fixed::ZERO || dst.h <= Fixed::ZERO {
+        return;
     }
 
+    let clip = paint.clip();
     let transform = paint.transform();
     let quad = paint.quad();
     let shadow = theme.resolve(SHADOW);
     let border = theme.resolve(BORDER);
     let ink = theme.resolve(INK);
-    let info = theme.resolve(INFO);
 
     // Subtle elevation halo + 1px hairline artboard frame so transparent icons have clear bounds.
     let shadow_rect = Rect::new(
@@ -448,7 +664,10 @@ pub(crate) fn asset_canvas_view(comp: component!(), paint: paint!(), theme: res!
     }
 
     // True source-pixel grid aligned strictly to `src_w × src_h` when zoomed >= 4×.
-    if pixel_grid
+    let eff_scale = comp.effective_scale.to_f32();
+    let src_w = tex.width().max(1);
+    let src_h = tex.height().max(1);
+    if comp.pixel_grid
         && eff_scale >= 4.0
         && let Some(vis) = dst.intersect(&clip)
     {
@@ -458,7 +677,7 @@ pub(crate) fn asset_canvas_view(comp: component!(), paint: paint!(), theme: res!
         let end_col = (((vis.x + vis.w - dst.x).to_f32() / px_w).ceil().max(0.0) as u16).min(src_w);
         let start_row = (((vis.y - dst.y).to_f32() / px_h).floor().max(1.0) as u16).min(src_h);
         let end_row = (((vis.y + vis.h - dst.y).to_f32() / px_h).ceil().max(0.0) as u16).min(src_h);
-        let grid_color = match backdrop {
+        let grid_color = match comp.backdrop {
             AssetBackdrop::Light => shadow,
             AssetBackdrop::Checker | AssetBackdrop::Dark => ink,
         };
@@ -486,137 +705,45 @@ pub(crate) fn asset_canvas_view(comp: component!(), paint: paint!(), theme: res!
             });
         }
     }
-
-    // Highlight the exact source pixel cell under the pointer when zoomed in >= 3×.
-    if let Some(sample) = hovered
-        && eff_scale >= 3.0
-    {
-        let px_w = dst.w.to_f32() / f32::from(src_w);
-        let px_h = dst.h.to_f32() / f32::from(src_h);
-        let cx = dst.x.to_f32() + (f32::from(sample.x) * px_w).floor();
-        let cy = dst.y.to_f32() + (f32::from(sample.y) * px_h).floor();
-        let cell = Rect::new(
-            Fixed::from_f32(cx),
-            Fixed::from_f32(cy),
-            Fixed::from_f32(px_w.ceil().max(2.0)),
-            Fixed::from_f32(px_h.ceil().max(2.0)),
-        );
-        if cell.intersect(&clip).is_some() {
-            paint.draw(&DrawCommand::Border {
-                area: cell,
-                transform,
-                quad,
-                color: info,
-                width: Fixed::ONE,
-                radius: Fixed::ZERO,
-                opa: 230,
-            });
-        }
-    }
-
-    // Automatic 1:1 actual-size corner loupe for small icons/sprites when magnified >= 3×.
-    if src_w <= 96
-        && src_h <= 96
-        && eff_scale >= 3.0
-        && rect.w.to_f32() >= 260.0
-        && rect.h.to_f32() >= 160.0
-    {
-        let pad = 8.0;
-        let box_w = f32::from(src_w).max(24.0) + pad * 2.0;
-        let box_h = f32::from(src_h).max(24.0) + pad * 2.0;
-        let margin = 14.0;
-        let bottom_reserve = if frame_status.is_some() { 10.0 } else { 0.0 };
-        let bx = (rect.x.to_f32() + rect.w.to_f32() - box_w - margin).floor();
-        let by = (rect.y.to_f32() + rect.h.to_f32() - box_h - margin - bottom_reserve).floor();
-        let loupe_rect = Rect::new(
-            Fixed::from_f32(bx),
-            Fixed::from_f32(by),
-            Fixed::from_f32(box_w),
-            Fixed::from_f32(box_h),
-        );
-        if loupe_rect.intersect(&clip).is_some() {
-            paint.draw(&DrawCommand::Fill {
-                area: loupe_rect,
-                transform,
-                quad,
-                color: theme.resolve(CHROME),
-                radius: Fixed::from_int(7),
-                opa: 235,
-            });
-            paint.draw(&DrawCommand::Border {
-                area: loupe_rect,
-                transform,
-                quad,
-                color: border,
-                width: Fixed::ONE,
-                radius: Fixed::from_int(7),
-                opa: 220,
-            });
-            let ix = bx + ((box_w - f32::from(src_w)) * 0.5).floor();
-            let iy = by + ((box_h - f32::from(src_h)) * 0.5).floor();
-            paint.draw(&DrawCommand::Blit {
-                pos: Point {
-                    x: Fixed::from_f32(ix),
-                    y: Fixed::from_f32(iy),
-                },
-                size: Point {
-                    x: Fixed::from_int(i32::from(src_w)),
-                    y: Fixed::from_int(i32::from(src_h)),
-                },
-                transform,
-                quad,
-                texture: tex,
-                opa: 255,
-                radius: Fixed::ZERO,
-                composite: CompositeMode::SourceOver,
-            });
-        }
-    }
-
-    // Minimal timeline progress rail along the bottom edge for animated `FRAMES` chunks.
-    if let Some((cur_1based, total, _fps)) = frame_status
-        && total > 1
-    {
-        let rail_h = Fixed::from_int(3);
-        let rail_y = rect.y + rect.h - rail_h;
-        let rail = Rect::new(rect.x, rail_y, rect.w, rail_h);
-        if rail.intersect(&clip).is_some() {
-            paint.draw(&DrawCommand::Fill {
-                area: rail,
-                transform,
-                quad,
-                color: border,
-                radius: Fixed::ZERO,
-                opa: 180,
-            });
-            let frac = (cur_1based as f32 / total as f32).clamp(0.0, 1.0);
-            let fill_w = Fixed::from_f32((rect.w.to_f32() * frac).round().max(2.0));
-            paint.draw(&DrawCommand::Fill {
-                area: Rect::new(rect.x, rail_y, fill_w, rail_h),
-                transform,
-                quad,
-                color: theme.resolve(PRIMARY),
-                radius: Fixed::ZERO,
-                opa: 255,
-            });
-        }
-    }
 }
 
 /// Interactive Guest plugin handling native trackpad two-finger pan (`Wheel`),
 /// pinch-to-zoom & `Cmd`/`Ctrl`+wheel zoom (`Pinch`), left-drag pan,
-/// double-click Fit reset, and live source-pixel eyedropper on `IMAGE`/`FRAMES`/`VECTOR`.
+/// double-click Fit reset, live source-pixel eyedropper, and syncing
+/// [`AssetCanvasState`] into [`AssetCanvasModel`].
 pub(crate) struct AssetCanvasPlugin {
     control: AssetCanvasControl,
-    last_full_rev: u64,
+    model: Option<AssetCanvasModelHandle>,
+    embedded_chrome: bool,
+    is_vector: bool,
+    last_synced: Option<AssetCanvasSnapshot>,
 }
 
 impl AssetCanvasPlugin {
-    pub(crate) fn new(control: AssetCanvasControl) -> Self {
-        let rev = control.borrow().rev;
+    pub(crate) fn new(
+        control: AssetCanvasControl,
+        model: AssetCanvasModelHandle,
+        embedded_chrome: bool,
+        is_vector: bool,
+        initial: AssetCanvasSnapshot,
+    ) -> Self {
         Self {
             control,
-            last_full_rev: rev,
+            model: Some(model),
+            embedded_chrome,
+            is_vector,
+            last_synced: Some(initial),
+        }
+    }
+
+    #[cfg(test)]
+    fn new_headless(control: AssetCanvasControl) -> Self {
+        Self {
+            control,
+            model: None,
+            embedded_chrome: false,
+            is_vector: false,
+            last_synced: None,
         }
     }
 }
@@ -643,20 +770,21 @@ impl<B: Surface, F: RendererFactory<B>> Plugin<B, F> for AssetCanvasPlugin {
     fn build(&mut self, _app: &mut App<B, F>) {}
 
     fn pre_render(&mut self, world: &mut World) {
-        let mut st = self.control.borrow_mut();
-        if st.rev != self.last_full_rev {
-            self.last_full_rev = st.rev;
-            st.pending_damage = [None; 3];
-            let vp = st.viewport_rect;
-            if vp.w > Fixed::ZERO && vp.h > Fixed::ZERO {
-                world.invalidate_rect(vp);
-            }
+        let Some(model) = self.model.as_ref() else {
             return;
-        }
-        for slot in &mut st.pending_damage {
-            if let Some(rect) = slot.take() {
-                world.invalidate_rect(rect);
-            }
+        };
+        let stage_rect = world.resource::<DisplayInfo>().map(|display| {
+            let (lw, lh) = display.viewport().logical_size();
+            initial_stage_rect(lw, lh, self.embedded_chrome)
+        });
+        let snap = {
+            let mut st = self.control.borrow_mut();
+            let rect = stage_rect.unwrap_or(st.viewport_rect);
+            compute_snapshot(&mut st, rect, self.is_vector)
+        };
+        if self.last_synced != Some(snap) {
+            self.last_synced = Some(snap);
+            model.apply_snapshot(snap);
         }
     }
 
@@ -681,9 +809,7 @@ impl<B: Surface, F: RendererFactory<B>> Plugin<B, F> for AssetCanvasPlugin {
                 {
                     return false;
                 }
-                let old_dst = st.asset_rect;
                 let old_scale = st.effective_scale.max(0.1);
-                let old_hover = st.hovered_pixel;
                 let factor = d.clamp(-1.0, 1.0).exp();
                 let new_scale = (old_scale * factor).clamp(0.25, 32.0);
                 if (new_scale - old_scale).abs() < 1e-4 {
@@ -699,7 +825,6 @@ impl<B: Surface, F: RendererFactory<B>> Plugin<B, F> for AssetCanvasPlugin {
                 clamp_canvas_pan(&mut st);
                 let _ = recompute_asset_rect(&mut st);
                 st.hovered_pixel = sample_hovered_pixel(&st, px, py);
-                st.invalidate_geometry_change(old_dst, old_scale, old_hover);
                 true
             }
             InputEvent::Wheel { dx, dy, x, y } => {
@@ -721,9 +846,6 @@ impl<B: Surface, F: RendererFactory<B>> Plugin<B, F> for AssetCanvasPlugin {
                 {
                     return false;
                 }
-                let old_dst = st.asset_rect;
-                let old_scale = st.effective_scale;
-                let old_hover = st.hovered_pixel;
                 if matches!(st.zoom, AssetZoom::AutoFit) {
                     st.zoom = AssetZoom::Fixed(st.effective_scale.max(0.25));
                 }
@@ -733,7 +855,6 @@ impl<B: Surface, F: RendererFactory<B>> Plugin<B, F> for AssetCanvasPlugin {
                 clamp_canvas_pan(&mut st);
                 let _ = recompute_asset_rect(&mut st);
                 st.hovered_pixel = sample_hovered_pixel(&st, px, py);
-                st.invalidate_geometry_change(old_dst, old_scale, old_hover);
                 true
             }
             InputEvent::PointerDown { x, y, .. } => {
@@ -756,6 +877,8 @@ impl<B: Surface, F: RendererFactory<B>> Plugin<B, F> for AssetCanvasPlugin {
                     st.last_click = None;
                     st.dragging = false;
                     st.reset_view();
+                    let _ = recompute_asset_rect(&mut st);
+                    st.hovered_pixel = sample_hovered_pixel(&st, px, py);
                     return true;
                 }
                 st.last_click = Some((now, px, py));
@@ -766,10 +889,6 @@ impl<B: Surface, F: RendererFactory<B>> Plugin<B, F> for AssetCanvasPlugin {
             InputEvent::PointerMove { x, y, .. } => {
                 let px = x.to_f32();
                 let py = y.to_f32();
-                let old_dst = st.asset_rect;
-                let old_scale = st.effective_scale;
-                let old_hover = st.hovered_pixel;
-                let mut moved = false;
                 if st.dragging {
                     let dx = px - st.drag_last.0;
                     let dy = py - st.drag_last.1;
@@ -783,31 +902,9 @@ impl<B: Surface, F: RendererFactory<B>> Plugin<B, F> for AssetCanvasPlugin {
                         st.pan_y += dy;
                         clamp_canvas_pan(&mut st);
                         let _ = recompute_asset_rect(&mut st);
-                        moved = true;
                     }
                 }
-
-                let next_hover = sample_hovered_pixel(&st, px, py);
-                let hover_changed = st.hovered_pixel != next_hover;
-                if hover_changed {
-                    st.hovered_pixel = next_hover;
-                }
-
-                if moved {
-                    st.invalidate_geometry_change(old_dst, old_scale, old_hover);
-                } else if hover_changed && st.effective_scale >= 3.0 {
-                    if let Some(size) = st.asset_size {
-                        let rect = st.asset_rect;
-                        if let Some(prev) = old_hover {
-                            st.queue_damage_slot(0, hover_cell_rect(rect, size, prev));
-                        }
-                        if let Some(curr) = next_hover {
-                            st.queue_damage_slot(0, hover_cell_rect(rect, size, curr));
-                        }
-                    } else {
-                        st.bump();
-                    }
-                }
+                st.hovered_pixel = sample_hovered_pixel(&st, px, py);
                 st.dragging
             }
             InputEvent::PointerUp { .. } | InputEvent::PointerCancel { .. } => {
@@ -917,7 +1014,7 @@ mod tests {
                 ..Default::default()
             },
         ));
-        let mut plugin = AssetCanvasPlugin::new(std::rc::Rc::clone(&ctrl));
+        let mut plugin = AssetCanvasPlugin::new_headless(std::rc::Rc::clone(&ctrl));
         let mut world = World::new();
 
         type TestSurf = FramebufSurface<crate::preview::assets::GuestFlushCb>;
