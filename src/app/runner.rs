@@ -26,6 +26,7 @@ impl<B: Surface, F: RendererFactory<B>> App<B, F> {
     }
 
     pub(super) fn sync_platform_input(&mut self) {
+        let _owner_scope = crate::core::reactive::OwnerGuard::enter(&mut self.world);
         let unavailable = self.text_input_unavailable();
         let state = crate::ui::text_input::native_state(&mut self.world, unavailable);
         self.backend.set_text_input(state);
@@ -451,6 +452,7 @@ impl<B: Surface, F: RendererFactory<B>> App<B, F> {
     }
 
     fn maintain_tick_inner(&mut self) {
+        let _owner_scope = crate::core::reactive::OwnerGuard::enter(&mut self.world);
         self.flush_event_notifications();
         if let Err(error) = self.backend.frame_end()
             && error != crate::render::RenderError::SurfaceUnavailable

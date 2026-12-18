@@ -194,9 +194,9 @@ pub fn diff_textures(
     })
 }
 
-/// Write a direct-pixel [`Texture`][crate::render::texture::Texture] (`RGBA8888`,
-/// `BGRA8888`, `RGB888`, `RGB565`, or `RGB565Swapped`) to disk as an RGBA8888 PNG file
-/// without requiring external image encoder dependencies.
+/// Write a [`Texture`][crate::render::texture::Texture] (direct-pixel `RGBA8888`,
+/// `BGRA8888`, `RGB888`, `RGB565`, `RGB565Swapped`, or palette-indexed `I1`/`I2`/`I4`/`I8`)
+/// to disk as an RGBA8888 PNG file without requiring external image encoder dependencies.
 #[cfg(feature = "std")]
 pub fn save_png(
     path: impl AsRef<std::path::Path>,
@@ -208,55 +208,59 @@ pub fn save_png(
     let pixels = texture
         .read_pixels()
         .map_err(|_| Error::new(ErrorKind::InvalidData, "texture pixels unreadable"))?;
-    let format = pixels.direct_format().ok_or_else(|| {
-        Error::new(
-            ErrorKind::InvalidInput,
-            "save_png requires a direct-pixel texture",
-        )
-    })?;
     let width = u32::from(pixels.width());
     let height = u32::from(pixels.height());
     let row_bytes = width as usize * 4;
-    let stride = pixels.stride();
-    let bytes = pixels.bytes();
 
     // Build filtered scanlines (filter type 0 = None per row) in RGBA8888.
     let raw_len = (1 + row_bytes) * height as usize;
     let mut raw = alloc::vec::Vec::with_capacity(raw_len);
-    for y in 0..height as usize {
-        raw.push(0u8);
-        let row = &bytes[y * stride..];
-        match format {
-            ColorFormat::RGBA8888 => {
-                raw.extend_from_slice(&row[..row_bytes]);
-            }
-            ColorFormat::BGRA8888 => {
-                for px in row[..row_bytes].chunks_exact(4) {
-                    raw.extend_from_slice(&[px[2], px[1], px[0], px[3]]);
+    if let Some(format) = pixels.direct_format() {
+        let stride = pixels.stride();
+        let bytes = pixels.bytes();
+        for y in 0..height as usize {
+            raw.push(0u8);
+            let row = &bytes[y * stride..];
+            match format {
+                ColorFormat::RGBA8888 => {
+                    raw.extend_from_slice(&row[..row_bytes]);
+                }
+                ColorFormat::BGRA8888 => {
+                    for px in row[..row_bytes].chunks_exact(4) {
+                        raw.extend_from_slice(&[px[2], px[1], px[0], px[3]]);
+                    }
+                }
+                ColorFormat::RGB888 => {
+                    for px in row[..width as usize * 3].chunks_exact(3) {
+                        raw.extend_from_slice(&[px[0], px[1], px[2], 255]);
+                    }
+                }
+                ColorFormat::RGB565 | ColorFormat::RGB565Swapped => {
+                    for px in row[..width as usize * 2].chunks_exact(2) {
+                        let word = if format == ColorFormat::RGB565 {
+                            u16::from_le_bytes([px[0], px[1]])
+                        } else {
+                            u16::from_be_bytes([px[0], px[1]])
+                        };
+                        let r = (word >> 11) as u8;
+                        let g = ((word >> 5) & 0x3f) as u8;
+                        let b = (word & 0x1f) as u8;
+                        raw.extend_from_slice(&[
+                            (r << 3) | (r >> 2),
+                            (g << 2) | (g >> 4),
+                            (b << 3) | (b >> 2),
+                            255,
+                        ]);
+                    }
                 }
             }
-            ColorFormat::RGB888 => {
-                for px in row[..width as usize * 3].chunks_exact(3) {
-                    raw.extend_from_slice(&[px[0], px[1], px[2], 255]);
-                }
-            }
-            ColorFormat::RGB565 | ColorFormat::RGB565Swapped => {
-                for px in row[..width as usize * 2].chunks_exact(2) {
-                    let word = if format == ColorFormat::RGB565 {
-                        u16::from_le_bytes([px[0], px[1]])
-                    } else {
-                        u16::from_be_bytes([px[0], px[1]])
-                    };
-                    let r = (word >> 11) as u8;
-                    let g = ((word >> 5) & 0x3f) as u8;
-                    let b = (word & 0x1f) as u8;
-                    raw.extend_from_slice(&[
-                        (r << 3) | (r >> 2),
-                        (g << 2) | (g >> 4),
-                        (b << 3) | (b >> 2),
-                        255,
-                    ]);
-                }
+        }
+    } else {
+        for y in 0..height as i32 {
+            raw.push(0u8);
+            for x in 0..width as i32 {
+                let c = pixels.get_pixel(x, y);
+                raw.extend_from_slice(&[c.r, c.g, c.b, c.a]);
             }
         }
     }

@@ -1100,6 +1100,23 @@ impl PreviewSession {
         self.guest.wants_keyboard()
     }
 
+    /// Clear keyboard focus inside Guest (e.g. pressing `Escape` in the FONT
+    /// specimen input) and step so visual focus ring updates immediately.
+    pub fn clear_guest_focus(&mut self) -> bool {
+        let had = self
+            .guest
+            .world
+            .resource_mut::<mirui::input::event::focus::FocusState>()
+            .and_then(|f| f.focused.take())
+            .is_some();
+        if had {
+            self.guest_flushed.set(false);
+            let _ = self.guest.try_step();
+            return self.guest_flushed.take();
+        }
+        false
+    }
+
     /// Returns `true` when Guest holds an active pointer capture (press, slider drag,
     /// scroll drag, or gesture) so pointer events stay routed even outside the device bezel.
     pub fn guest_wants_pointer(&self) -> bool {

@@ -641,7 +641,7 @@ pub(super) fn decode_image_asset(
     let tex = Texture::from_mirx_image_owned(image_ref, MirxTextureOptions::default())
         .map_err(|err| format!("failed to decode IMAGE payload: {err:?}"))?;
     let primary = format!("{}×{}", surface.width(), surface.height());
-    let fmt = format!("{:?}", tex.format());
+    let fmt = format!("{:?}", tex.sample_format());
     let size = format_bytes(chunk.payload().len());
     let meta = format!("IMAGE · {primary} · {fmt} · {size}");
     Ok(DecodedImageAsset {

@@ -12,7 +12,7 @@ use mirui::ecs::World;
 use mirui::input::event::input::InputEvent;
 use mirui::render::command::{CompositeMode, DrawCommand};
 use mirui::render::factory::RendererFactory;
-use mirui::render::texture::{ColorFormat, Texture};
+use mirui::render::texture::Texture;
 use mirui::surface::Surface;
 use mirui::types::{Fixed, Point, Rect};
 use mirui::ui::theme::Theme;
@@ -184,46 +184,15 @@ pub(super) fn compute_contain_rect_padded(
     )
 }
 
-/// Sample one exact RGBA pixel `(r, g, b, a)` directly from a decoded `Texture`.
+/// Sample one exact RGBA pixel `(r, g, b, a)` directly from a decoded `Texture`,
+/// supporting both direct pixel formats and palette-indexed (`I1`/`I2`/`I4`/`I8`) textures.
 pub(super) fn sample_texture_rgba(tex: &Texture<'_>, x: u16, y: u16) -> Option<(u8, u8, u8, u8)> {
     if x >= tex.width() || y >= tex.height() {
         return None;
     }
     let pixels = tex.read_pixels().ok()?;
-    let stride = pixels.stride();
-    let bytes = pixels.bytes();
-    let row = &bytes[usize::from(y) * stride..];
-    match tex.format() {
-        ColorFormat::RGBA8888 => {
-            let i = usize::from(x) * 4;
-            Some((row[i], row[i + 1], row[i + 2], row[i + 3]))
-        }
-        ColorFormat::BGRA8888 => {
-            let i = usize::from(x) * 4;
-            Some((row[i + 2], row[i + 1], row[i], row[i + 3]))
-        }
-        ColorFormat::RGB888 => {
-            let i = usize::from(x) * 3;
-            Some((row[i], row[i + 1], row[i + 2], 255))
-        }
-        ColorFormat::RGB565 | ColorFormat::RGB565Swapped => {
-            let i = usize::from(x) * 2;
-            let word = if tex.format() == ColorFormat::RGB565 {
-                u16::from_le_bytes([row[i], row[i + 1]])
-            } else {
-                u16::from_be_bytes([row[i], row[i + 1]])
-            };
-            let r = (word >> 11) as u8;
-            let g = ((word >> 5) & 0x3f) as u8;
-            let b = (word & 0x1f) as u8;
-            Some((
-                (r << 3) | (r >> 2),
-                (g << 2) | (g >> 4),
-                (b << 3) | (b >> 2),
-                255,
-            ))
-        }
-    }
+    let color = pixels.get_pixel(i32::from(x), i32::from(y));
+    Some((color.r, color.g, color.b, color.a))
 }
 
 #[mirui::component]
@@ -681,5 +650,35 @@ mod tests {
             (ratio - 8.0).abs() < 0.25,
             "expected 1:8 aspect, got {ratio}"
         );
+    }
+
+    #[test]
+    fn sample_texture_rgba_and_save_png_handle_indexed_i4_palette_without_oob() {
+        use mirx::image::ColorFormat as MirxFmt;
+        use mirx::palette::ColorTableView;
+
+        // 24x24 I4 indexed texture: stride = 12 bytes/row, 288 bytes total.
+        let mut indices = vec![0u8; 24 * 12];
+        // Pixel (20, 23) = high nibble 1, pixel (21, 23) = low nibble 3.
+        indices[23 * 12 + 10] = 0x13;
+        let mut palette = vec![0u8; 16 * 4];
+        palette[4..8].copy_from_slice(&[10, 20, 30, 255]);
+        palette[12..16].copy_from_slice(&[240, 128, 64, 200]);
+
+        let table = ColorTableView::from_rgba_bytes(&palette).expect("valid 16-entry palette");
+        let tex =
+            Texture::from_indexed(&indices, 24, 24, MirxFmt::I4, table).expect("indexed texture");
+
+        assert_eq!(sample_texture_rgba(&tex, 20, 23), Some((10, 20, 30, 255)));
+        assert_eq!(sample_texture_rgba(&tex, 21, 23), Some((240, 128, 64, 200)));
+        assert_eq!(sample_texture_rgba(&tex, 24, 23), None);
+
+        let png_path = std::env::temp_dir().join("mircc_indexed_i4_export_test.png");
+        mirui::preview::save_png(&png_path, &tex).expect("save_png must support indexed textures");
+        let png = std::fs::read(&png_path).expect("read exported PNG");
+        let _ = std::fs::remove_file(&png_path);
+        assert_eq!(&png[0..8], b"\x89PNG\r\n\x1a\n");
+        assert_eq!(u32::from_be_bytes([png[16], png[17], png[18], png[19]]), 24);
+        assert_eq!(u32::from_be_bytes([png[20], png[21], png[22], png[23]]), 24);
     }
 }
