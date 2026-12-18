@@ -472,7 +472,7 @@ pub(crate) fn pack_rgba8888_rect_to_xrgb8888(
 #[inline]
 pub(crate) fn pack_rgba8888_to_xrgb8888(src: &[u8], dst: &mut [u32]) {
     for (rgba, out) in src.chunks_exact(4).zip(dst.iter_mut()) {
-        *out = (u32::from(rgba[0]) << 16) | (u32::from(rgba[1]) << 8) | u32::from(rgba[2]);
+        *out = u32::from_be_bytes([rgba[0], rgba[1], rgba[2], rgba[3]]) >> 8;
     }
 }
 

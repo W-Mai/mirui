@@ -19,7 +19,8 @@ use super::config::PreviewConfig;
 use super::hud::{
     GuestFrameBuffer, HUD_HEIGHT, HudAction, ModelInspectorHud, ModelInspectorHudHandle,
     ModelTreeController, ModelUiAction, PreviewHudHandle, SharedHostState, StudioHoverTracker,
-    guest_stage_view, preview_host_ui, studio_btn_view, studio_hover_sync_system, studio_theme,
+    guest_viewport_view, preview_host_ui, stage_backdrop_view, studio_btn_view,
+    studio_hover_sync_system, studio_theme,
 };
 use super::session::{PreviewSession, build_preview_font_manager};
 use super::watcher::FileWatcher;
@@ -269,6 +270,7 @@ pub fn run_window(config: PreviewConfig) -> Result<(), String> {
         model_tree: ModelTreeController::default(),
         hud_dirty: false,
         models_dirty: false,
+        model_sync_accum_ns: 0,
         request_editor_focus: false,
         clear_editor_focus: false,
         hover_dirty: false,
@@ -302,7 +304,8 @@ pub fn run_window(config: PreviewConfig) -> Result<(), String> {
                     .build();
                 let _ = app.set_theme(studio_theme());
                 app.with_default_systems();
-                app.with_widget(guest_stage_view::view());
+                app.with_widget(stage_backdrop_view::view());
+                app.with_widget(guest_viewport_view::view());
                 app.with_widget(studio_btn_view::view());
                 app.add_resource(StudioHoverTracker(Rc::clone(&build_state)));
                 app.add_system(studio_hover_sync_system::system());
@@ -403,17 +406,30 @@ pub fn run_window(config: PreviewConfig) -> Result<(), String> {
                 }
 
                 // 4. Advance Guest clock & step frames; only copy/repaint if Guest flushed!
+                const PASSIVE_MODEL_SYNC_INTERVAL_NS: u64 = 50_000_000;
+                let mut passive_model_dirty = false;
                 if !st.session.paused()
                     && tick.delta_ns > 0
                     && st.session.tick_ns(tick.delta_ns, false)
                 {
                     st.sync_guest_pixels();
-                    st.models_dirty = true;
+                    if st.models_open {
+                        st.model_sync_accum_ns =
+                            st.model_sync_accum_ns.saturating_add(tick.delta_ns);
+                        if st.model_sync_accum_ns >= PASSIVE_MODEL_SYNC_INTERVAL_NS {
+                            st.model_sync_accum_ns = 0;
+                            passive_model_dirty = true;
+                        }
+                    }
                 }
 
-                if core::mem::take(&mut st.models_dirty)
+                let immediate_models_dirty = core::mem::take(&mut st.models_dirty);
+                if (immediate_models_dirty || passive_model_dirty)
                     && let Some(models) = models_slot.borrow_mut().as_mut()
                 {
+                    if immediate_models_dirty {
+                        st.model_sync_accum_ns = 0;
+                    }
                     st.sync_models_if_needed(models, false);
                 }
 

@@ -79,6 +79,7 @@ pub(super) fn try_dda(
         let pixels = &source[row..row + usize::from(sw) * 4];
         let begin = y as usize * dst_stride + x0 as usize * 4;
         let end = y as usize * dst_stride + x1 as usize * 4;
+        let mut row_opaque = false;
         if reuse_rows {
             match previous_row {
                 Some((source_row, completed_row, opaque)) if source_row == row => {
@@ -91,17 +92,26 @@ pub(super) fn try_dda(
                     }
                 }
                 _ => {
-                    previous_row = Some((row, begin, pixels.chunks_exact(4).all(|p| p[3] == 255)));
+                    row_opaque = pixels.chunks_exact(4).all(|p| p[3] == 255);
+                    previous_row = Some((row, begin, row_opaque));
                 }
             }
         }
         let mut x_acc = first_x.wrapping_mul(xs);
-        for pixel in target[begin..end].chunks_exact_mut(4) {
-            let index = (x_acc >> 16) as usize * 4;
-            let color = &pixels[index..index + 4];
-            x_acc = x_acc.wrapping_add(xs);
-            let alpha = (u16::from(color[3]) * u16::from(opacity) / 255) as u8;
-            over(pixel, color, alpha, mode);
+        if row_opaque {
+            for pixel in target[begin..end].chunks_exact_mut(4) {
+                let index = (x_acc >> 16) as usize * 4;
+                pixel.copy_from_slice(&pixels[index..index + 4]);
+                x_acc = x_acc.wrapping_add(xs);
+            }
+        } else {
+            for pixel in target[begin..end].chunks_exact_mut(4) {
+                let index = (x_acc >> 16) as usize * 4;
+                let color = &pixels[index..index + 4];
+                x_acc = x_acc.wrapping_add(xs);
+                let alpha = (u16::from(color[3]) * u16::from(opacity) / 255) as u8;
+                over(pixel, color, alpha, mode);
+            }
         }
     }
     true

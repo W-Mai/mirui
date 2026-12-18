@@ -16,7 +16,7 @@ use mirui::ui::theme::ThemedColor;
 use super::controls::{StudioBtn, StudioBtnTone};
 use super::icons::*;
 use super::models::{ModelInspectorHud, compose_models_sidebar};
-use super::stage::GuestStageView;
+use super::stage::{GuestViewportView, StageBackdropView};
 use super::state::{HudAction, PreviewHud, SharedHostState};
 use super::style::*;
 
@@ -43,7 +43,7 @@ fn compose_floating_pill(hud: model!(PreviewHud)) -> Entity {
             position: Position::Absolute,
             left: 12,
             top: 12,
-            width: Dimension::FULL,
+            width: 280,
             height: 28,
             align: AlignItems::Center
         ) [
@@ -810,16 +810,36 @@ pub(crate) fn preview_host_ui(
                 grow: Fixed::ONE,
                 align: AlignItems::Stretch
             ) {
-                GuestStageView (
+                StageBackdropView (
                     state: Some(Rc::clone(&state)),
-                    rev: ${ hud.frame_rev() },
+                    vis_x: ${ hud.stage_vis_x() },
+                    vis_y: ${ hud.stage_vis_y() },
                     vis_w: ${ hud.stage_vis_w() },
                     vis_h: ${ hud.stage_vis_h() },
                     bezel_alpha: ${ hud.stage_bezel_alpha() },
-                    animate: (vis_w = SNAPPY, vis_h = SNAPPY, bezel_alpha = SNAPPY),
+                    animate: (
+                        vis_x = SNAPPY,
+                        vis_y = SNAPPY,
+                        vis_w = SNAPPY,
+                        vis_h = SNAPPY,
+                        bezel_alpha = SNAPPY,
+                    ),
                     grow: Fixed::ONE,
-                    height: Dimension::FULL
-                )
+                    height: Dimension::FULL,
+                    clip_children: true
+                ) {
+                    GuestViewportView (
+                        state: Some(Rc::clone(&state)),
+                        rev: ${ hud.frame_rev() },
+                        pixel_grid: ${ hud.pixel_grid() },
+                        position: Position::Absolute,
+                        left: ${ hud.stage_vis_x() },
+                        top: ${ hud.stage_vis_y() },
+                        width: ${ hud.stage_vis_w() },
+                        height: ${ hud.stage_vis_h() },
+                        animate: (left = SNAPPY, top = SNAPPY, width = SNAPPY, height = SNAPPY)
+                    )
+                }
                 if ${ hud.hud_visible() && hud.models_open() } {
                     compose_models_sidebar (models.clone(), Rc::clone(&state))
                 }

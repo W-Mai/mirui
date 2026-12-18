@@ -109,6 +109,10 @@ pub struct PreviewHud {
     #[observe]
     pub eyedropper_active: bool,
     #[observe]
+    pub stage_vis_x: Fixed,
+    #[observe]
+    pub stage_vis_y: Fixed,
+    #[observe]
     pub stage_vis_w: Fixed,
     #[observe]
     pub stage_vis_h: Fixed,
@@ -159,13 +163,28 @@ impl PreviewHud {
         set_if_changed!(eyedropper_g);
         set_if_changed!(eyedropper_b);
         set_if_changed!(eyedropper_active);
+        set_if_changed!(stage_vis_x);
+        set_if_changed!(stage_vis_y);
         set_if_changed!(stage_vis_w);
         set_if_changed!(stage_vis_h);
         set_if_changed!(stage_bezel_alpha);
         self.frame_rev = self.frame_rev.wrapping_add(1);
     }
 
-    pub fn set_stage_targets(&mut self, vis_w: Fixed, vis_h: Fixed, bezel_alpha: Fixed) {
+    pub fn set_stage_targets(
+        &mut self,
+        vis_x: Fixed,
+        vis_y: Fixed,
+        vis_w: Fixed,
+        vis_h: Fixed,
+        bezel_alpha: Fixed,
+    ) {
+        if self.stage_vis_x != vis_x {
+            self.stage_vis_x = vis_x;
+        }
+        if self.stage_vis_y != vis_y {
+            self.stage_vis_y = vis_y;
+        }
         if self.stage_vis_w != vis_w {
             self.stage_vis_w = vis_w;
         }
@@ -273,6 +292,7 @@ pub(crate) struct SharedHostState {
     pub(crate) model_tree: ModelTreeController,
     pub(crate) hud_dirty: bool,
     pub(crate) models_dirty: bool,
+    pub(crate) model_sync_accum_ns: u64,
     pub(crate) request_editor_focus: bool,
     pub(crate) clear_editor_focus: bool,
     pub(crate) hover_dirty: bool,
@@ -406,9 +426,9 @@ impl SharedHostState {
         }
     }
 
-    /// Target `(vis_w, vis_h, bezel_alpha)` driven through mirui's declarative
-    /// `animate: (... = SNAPPY)` property animation pool.
-    pub(crate) fn compute_stage_targets(&self) -> (Fixed, Fixed, Fixed) {
+    /// Target `(vis_x, vis_y, vis_w, vis_h, bezel_alpha)` driven through mirui's
+    /// declarative `animate: (... = SNAPPY)` property animation pool.
+    pub(crate) fn compute_stage_targets(&self) -> (Fixed, Fixed, Fixed, Fixed, Fixed) {
         let stage_w = f32::from(self.stage_size.0.max(1));
         let stage_h = f32::from(self.stage_size.1.max(1));
         if self.session.is_size_locked() {
@@ -421,13 +441,21 @@ impl SharedHostState {
             let desired_scale = f32::from(self.scale.max(1));
             let max_fit_scale = (avail_w / gw_f).min(avail_h / gh_f).max(0.1);
             let eff_scale = desired_scale.min(max_fit_scale);
+            let vis_w = (gw_f * eff_scale).round().min(stage_w).max(1.0);
+            let vis_h = (gh_f * eff_scale).round().min(stage_h).max(1.0);
+            let vis_x = ((stage_w - vis_w) * 0.5).floor().max(0.0);
+            let vis_y = ((stage_h - vis_h) * 0.5).floor().max(0.0);
             (
-                Fixed::from_f32((gw_f * eff_scale).round().max(1.0)),
-                Fixed::from_f32((gh_f * eff_scale).round().max(1.0)),
+                Fixed::from_f32(vis_x),
+                Fixed::from_f32(vis_y),
+                Fixed::from_f32(vis_w),
+                Fixed::from_f32(vis_h),
                 Fixed::ONE,
             )
         } else {
             (
+                Fixed::ZERO,
+                Fixed::ZERO,
                 Fixed::from_f32(stage_w),
                 Fixed::from_f32(stage_h),
                 Fixed::ZERO,
@@ -438,9 +466,9 @@ impl SharedHostState {
     /// Snap stage targets immediately without spring animation (used during
     /// continuous OS window-edge drag resizing so dragging has zero lag).
     pub(crate) fn push_stage_targets_immediate(&self, hud: &mut PreviewHudHandle) {
-        let (vw, vh, ba) = self.compute_stage_targets();
+        let (vx, vy, vw, vh, ba) = self.compute_stage_targets();
         without_animation(|| {
-            hud.set_stage_targets(vw, vh, ba);
+            hud.set_stage_targets(vx, vy, vw, vh, ba);
         });
     }
 
@@ -454,7 +482,8 @@ impl SharedHostState {
             .unwrap_or_default();
         let (render_time_label, fb_ram_label, eyedropper_label, er, eg, eb, eye_active) =
             self.telemetry_labels();
-        let (stage_vis_w, stage_vis_h, stage_bezel_alpha) = self.compute_stage_targets();
+        let (stage_vis_x, stage_vis_y, stage_vis_w, stage_vis_h, stage_bezel_alpha) =
+            self.compute_stage_targets();
         PreviewHud {
             entry_label,
             entry_index_badge,
@@ -495,6 +524,8 @@ impl SharedHostState {
             eyedropper_g: eg,
             eyedropper_b: eb,
             eyedropper_active: eye_active,
+            stage_vis_x,
+            stage_vis_y,
             stage_vis_w,
             stage_vis_h,
             stage_bezel_alpha,

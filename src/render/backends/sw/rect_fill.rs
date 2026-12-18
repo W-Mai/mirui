@@ -457,11 +457,29 @@ pub(super) fn fill_axis_aligned(
         target.alpha_mode() == crate::render::texture::AlphaMode::Blend && color.a < 255;
     if opa == 255 && !blend_aware {
         overwrite_rect(target, px_x0, px_y0, px_x1, px_y1, color);
-    } else {
-        for py in px_y0..px_y1 {
-            for px in px_x0..px_x1 {
-                target.blend_pixel_int(px, py, color, opa);
-            }
+    } else if opa > 0 {
+        let format = target.format();
+        let stride = target.stride();
+        let bpp = format.bytes_per_pixel();
+        let alpha_mode = target.alpha_mode();
+        let x0 = px_x0.max(0).min(i32::from(target.width())) as usize;
+        let x1 = px_x1.max(0).min(i32::from(target.width())) as usize;
+        let y0 = px_y0.max(0).min(i32::from(target.height())) as usize;
+        let y1 = px_y1.max(0).min(i32::from(target.height())) as usize;
+        if x1 <= x0 || y1 <= y0 {
+            return;
+        }
+        let row_start = x0 * bpp;
+        let row_end = x1 * bpp;
+        let buf = target.bytes_mut();
+        for py in y0..y1 {
+            let base = py * stride;
+            format.blend_solid_span(
+                &mut buf[base + row_start..base + row_end],
+                color,
+                opa,
+                alpha_mode,
+            );
         }
     }
 }
