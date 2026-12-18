@@ -332,4 +332,91 @@ mod tests {
             assert!(renderer.texture.borrow().is_none());
         }
     }
+
+    #[test]
+    fn partial_child_damage_expands_to_full_blur_sample_region() {
+        use crate::app::{App, AppConfig};
+        use crate::core::reactive::Signal;
+        use crate::prelude::*;
+        use crate::render::texture::Region;
+        use crate::surface::{FramebufferAccess, framebuf::FramebufSurface};
+        use crate::types::{Color, Dimension};
+        use crate::ui::layout::Position;
+
+        let (w, h) = (160u16, 120u16);
+        let mut app = App::builder(FramebufSurface::headless(w, h))
+            .with_config(AppConfig::default())
+            .build();
+        app.with_default_systems();
+
+        let child_x = Signal::new(10i32);
+        let child_x_ui = child_x.clone();
+        let root = app.spawn_root().bg_color(Color::rgb(20, 22, 28)).id();
+        app.compose(root, |cx| {
+            let _ = crate::ui! {
+                View (frame: Dimension::FULL) {
+                    View (
+                        position: Position::Absolute,
+                        left: 50,
+                        top: 20,
+                        width: 60,
+                        height: 80,
+                        bg_color: Color::rgb(220, 90, 60)
+                    )
+                    View (
+                        position: Position::Absolute,
+                        left: 24,
+                        top: 36,
+                        width: 112,
+                        height: 48,
+                        border_radius: 8,
+                        bg_color: Color::rgba(255, 255, 255, 180)
+                    ) [
+                        BackgroundBlur::new(6),
+                    ] {
+                        View (
+                            position: Position::Absolute,
+                            left: ${ child_x_ui.get() },
+                            top: 12,
+                            width: 24,
+                            height: 24,
+                            border_radius: 4,
+                            bg_color: Color::rgb(40, 120, 255)
+                        )
+                    }
+                }
+            };
+        });
+        app.step();
+
+        // Move only the inner child, triggering a partial dirty clip inside the BackgroundBlur panel.
+        child_x.set(68);
+        app.step();
+
+        let read_fb = |app: &mut App<FramebufSurface<fn(&[u8], crate::types::PhysicalRect)>>| {
+            let fb = app.backend.framebuffer();
+            let mut buf = alloc::vec![0u8; usize::from(w) * usize::from(h) * 4];
+            let src = fb.read_pixels().unwrap();
+            let mut dst = Texture::new(&mut buf, w, h, ColorFormat::RGBA8888).unwrap();
+            dst.pixels_mut()
+                .unwrap()
+                .copy_region_from(
+                    &src,
+                    Region::new(0, 0, u32::from(w), u32::from(h)).unwrap(),
+                    [0, 0],
+                )
+                .unwrap();
+            buf
+        };
+        let incremental = read_fb(&mut app);
+
+        app.world.invalidate_rect(Rect::new(0, 0, w, h));
+        app.step();
+        let clean = read_fb(&mut app);
+
+        assert_eq!(
+            incremental, clean,
+            "partial child damage inside BackgroundBlur must match a clean full redraw pixel-for-pixel"
+        );
+    }
 }

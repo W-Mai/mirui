@@ -1188,7 +1188,58 @@ pub(super) fn prepare_dirty_rects(world: &mut World, plan: &mut DirtyRegions) {
             plan.rects.extend_from_slice(exact.as_slice());
         }
     }
+    expand_background_blur_damage(world, plan);
     plan.coalesce_overlaps();
+}
+
+/// Any partial damage intersecting a visible `BackgroundBlur` surface must
+/// repaint that blur's full sampling region (`PaintedCoverage.outer`).
+/// Otherwise `background_blur_render` reads back already-composited foreground
+/// pixels outside the partial clip and smears them across the damaged seam.
+fn expand_background_blur_damage(world: &World, plan: &mut DirtyRegions) {
+    if plan.rects.is_empty() {
+        return;
+    }
+    let Some(blurs) = world.storage::<crate::ui::widgets::BackgroundBlur>() else {
+        return;
+    };
+    if blurs.is_empty() {
+        return;
+    }
+    let Some(coverages) = world.storage::<ui::dirty::PaintedCoverage>() else {
+        return;
+    };
+    // Fixed-point pass handles overlapping backdrop-blur surfaces in O(blurs * rects).
+    loop {
+        let before = plan.rects.len();
+        for (entity, blur) in blurs.iter() {
+            if blur.radius <= Fixed::ZERO || ui::branch::is_hidden_in_tree(world, entity) {
+                continue;
+            }
+            let Some(painted) = coverages.get(entity) else {
+                continue;
+            };
+            let bounds = painted.0.outer;
+            if bounds.w <= Fixed::ZERO || bounds.h <= Fixed::ZERO {
+                continue;
+            }
+            let already_covered = plan.rects.iter().any(|r| {
+                r.x <= bounds.x
+                    && r.y <= bounds.y
+                    && r.x + r.w >= bounds.x + bounds.w
+                    && r.y + r.h >= bounds.y + bounds.h
+            });
+            if already_covered {
+                continue;
+            }
+            if plan.rects.iter().any(|r| r.intersect(&bounds).is_some()) {
+                plan.rects.push(bounds);
+            }
+        }
+        if plan.rects.len() == before {
+            break;
+        }
+    }
 }
 
 fn visit_overlay_rects(world: &World, mut visit: impl FnMut(Rect)) {
