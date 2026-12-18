@@ -145,12 +145,21 @@ pub(super) fn try_fractional(
     let bottom = area.y + area.h;
     let left_full = area.x.ceil().to_int();
     let right_full = right.floor().to_int();
+    let ix0 = x0.max(left_full);
+    let ix1 = x1.min(right_full);
     let source_stride = src.stride();
     let target_stride = dst.stride();
     let mode = dst.alpha_mode();
     let source = src.bytes();
     let target = dst.bytes_mut();
     let batch_pixels = mode == AlphaMode::Opaque && Fixed::from_int(sw) < area.w;
+    let reuse_rows = opacity == 255 && Fixed::from_int(sh) < area.h && ix0 < ix1;
+    let interior_bytes = if ix0 < ix1 {
+        (ix1 - ix0) as usize * 4
+    } else {
+        0
+    };
+    let mut previous_row: Option<(usize, usize, bool)> = None;
     for y in y0..y1 {
         let source_y = ys.next(sh);
         let coverage_y = super::rect_fill::pixel_axis_coverage(area.y, bottom, y);
@@ -161,6 +170,49 @@ pub(super) fn try_fractional(
         let pixels = &source[row..row + sw as usize * 4];
         let begin = y as usize * target_stride + x0 as usize * 4;
         let end = y as usize * target_stride + x1 as usize * 4;
+
+        if reuse_rows && coverage_y == Fixed::ONE {
+            let cur_interior = y as usize * target_stride + ix0 as usize * 4;
+            match previous_row {
+                Some((prev_row, completed_interior, true)) if prev_row == row => {
+                    let (completed, destination) = target.split_at_mut(cur_interior);
+                    destination[..interior_bytes].copy_from_slice(
+                        &completed[completed_interior..completed_interior + interior_bytes],
+                    );
+                    if x0 < ix0 {
+                        let mut xs = first_x;
+                        for (i, pixel) in
+                            target[begin..cur_interior].chunks_exact_mut(4).enumerate()
+                        {
+                            let index = xs.next(sw) as usize * 4;
+                            let color = &pixels[index..index + 4];
+                            let x = x0 + i as i32;
+                            let cov = super::rect_fill::pixel_axis_coverage(area.x, right, x);
+                            let alpha = (Fixed::from_int(i32::from(color[3])) * cov).to_int() as u8;
+                            over(pixel, color, alpha, mode);
+                        }
+                    }
+                    if ix1 < x1 {
+                        let right_begin = cur_interior + interior_bytes;
+                        let mut xs = SampleAxis::new(ix1, area.x, area.w, sw);
+                        for (i, pixel) in target[right_begin..end].chunks_exact_mut(4).enumerate() {
+                            let index = xs.next(sw) as usize * 4;
+                            let color = &pixels[index..index + 4];
+                            let x = ix1 + i as i32;
+                            let cov = super::rect_fill::pixel_axis_coverage(area.x, right, x);
+                            let alpha = (Fixed::from_int(i32::from(color[3])) * cov).to_int() as u8;
+                            over(pixel, color, alpha, mode);
+                        }
+                    }
+                    continue;
+                }
+                _ => {
+                    let row_opaque = pixels.chunks_exact(4).all(|p| p[3] == 255);
+                    previous_row = Some((row, cur_interior, row_opaque));
+                }
+            }
+        }
+
         let mut xs = first_x;
         if batch_pixels {
             let target_row = &mut target[begin..end];
