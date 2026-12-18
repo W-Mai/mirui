@@ -2999,13 +2999,29 @@ fn transformed_scene_replay_composes_one_root_transform() {
         &mut rgba,
     );
 
-    assert_eq!(
-        renderer.transform,
-        Some(root.compose(&Transform::translate(
-            Fixed::from_int(2),
-            Fixed::from_int(3),
-        )))
-    );
+    let expected = Some(root.compose(&Transform::translate(
+        Fixed::from_int(2),
+        Fixed::from_int(3),
+    )));
+    assert_eq!(renderer.transform, expected);
+
+    // `replay_transformed` applies the same root transform with zero allocations.
+    renderer.transform = None;
+    let resolver = crate::render::scene::resolver::SliceResolver::new(&[], &[]);
+    let allocs = tracked_allocations(|| {
+        let mut ctx = PaintCtx::new(
+            &mut renderer,
+            &style,
+            &clip,
+            &clip,
+            Transform::IDENTITY,
+            None,
+            WidgetState::Enabled,
+        );
+        ctx.replay_transformed(&ops, &resolver, root);
+    });
+    assert_eq!(allocs, 0);
+    assert_eq!(renderer.transform, expected);
 }
 
 /// A view over a dynamic component type paints the entities with a row of

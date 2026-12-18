@@ -387,12 +387,24 @@ impl<'frame> PaintCtx<'frame> {
         ops: &[crate::render::scene::SceneOp],
         resolver: &dyn crate::render::scene::replay::SceneResolver,
     ) {
+        self.replay_transformed(ops, resolver, Transform::IDENTITY);
+    }
+
+    /// Replay borrowed scene operations under one shared root transform without
+    /// cloning or re-wrapping `ops`.
+    pub fn replay_transformed(
+        &mut self,
+        ops: &[crate::render::scene::SceneOp],
+        resolver: &dyn crate::render::scene::replay::SceneResolver,
+        transform: Transform,
+    ) {
         let mut frames = [crate::render::scene::replay::ReplayFrame::EMPTY; 8];
         let mut routes = [crate::render::scene::replay::ReplayPlan::EMPTY; 8];
         let mut scopes = [crate::render::scene::replay::ReplayScopePlan::EMPTY; 8];
-        self.replay_with_scratch(
+        self.replay_transformed_with_scratch(
             ops,
             resolver,
+            transform,
             crate::render::scene::replay::ReplayScratch::new(&mut frames, &mut routes, &mut scopes),
         );
     }

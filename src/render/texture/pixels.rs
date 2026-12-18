@@ -157,9 +157,12 @@ impl ColorFormat {
             _ => {
                 let src_bpp = source.bytes_per_pixel();
                 let dst_bpp = self.bytes_per_pixel();
-                for offset in (0..samples.len()).step_by(src_bpp) {
-                    let color = source.read_pixel(samples, offset);
-                    self.write_pixel(destination, offset / src_bpp * dst_bpp, &color);
+                for (src_px, dst_px) in samples
+                    .chunks_exact(src_bpp)
+                    .zip(destination.chunks_exact_mut(dst_bpp))
+                {
+                    let color = source.read_pixel(src_px, 0);
+                    self.write_pixel(dst_px, 0, &color);
                 }
             }
         }
