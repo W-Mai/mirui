@@ -620,18 +620,20 @@ impl WgpuRuntime {
                 false
             }
             WindowEvent::MouseInput { state, button, .. } => {
-                if button == MouseButton::Left {
+                if let Some(button) = super::winit_input::mouse_button(button) {
                     let (x, y) = self.last_cursor;
                     let event = match state {
                         ElementState::Pressed => InputEvent::PointerDown {
                             kind: crate::input::event::input::PointerKind::Mouse,
                             id: 0,
+                            button,
                             x,
                             y,
                         },
                         ElementState::Released => InputEvent::PointerUp {
                             kind: crate::input::event::input::PointerKind::Mouse,
                             id: 0,
+                            button,
                             x,
                             y,
                         },
@@ -649,7 +651,7 @@ impl WgpuRuntime {
                 let (dx, dy) = wheel_delta(delta, scale);
                 let (x, y) = self.last_cursor;
                 if self.modifiers.is_some_and(|m| m.control || m.meta) {
-                    self.event_queue.push_back(InputEvent::Pinch {
+                    self.event_queue.push_back(InputEvent::Magnify {
                         delta: Fixed::from_f32(dy.to_f32() * 0.005),
                         x,
                         y,
@@ -662,7 +664,7 @@ impl WgpuRuntime {
             }
             WindowEvent::PinchGesture { delta, .. } => {
                 let (x, y) = self.last_cursor;
-                self.event_queue.push_back(InputEvent::Pinch {
+                self.event_queue.push_back(InputEvent::Magnify {
                     delta: Fixed::from_f32(delta as f32),
                     x,
                     y,

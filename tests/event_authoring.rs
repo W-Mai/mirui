@@ -303,6 +303,7 @@ fn press_notifications_support_inline_closure_and_typed_callbacks() {
         (
             0,
             InputEvent::PointerDown {
+                button: mirui::surface::PointerButton::Primary,
                 kind: PointerKind::Mouse,
                 id: 0,
                 x: 10.into(),
@@ -312,6 +313,7 @@ fn press_notifications_support_inline_closure_and_typed_callbacks() {
         (
             10,
             InputEvent::PointerUp {
+                button: mirui::surface::PointerButton::Primary,
                 kind: PointerKind::Mouse,
                 id: 0,
                 x: 10.into(),
@@ -321,6 +323,7 @@ fn press_notifications_support_inline_closure_and_typed_callbacks() {
         (
             20,
             InputEvent::PointerDown {
+                button: mirui::surface::PointerButton::Primary,
                 kind: PointerKind::Mouse,
                 id: 0,
                 x: 10.into(),
@@ -339,6 +342,7 @@ fn press_notifications_support_inline_closure_and_typed_callbacks() {
         (
             40,
             InputEvent::PointerUp {
+                button: mirui::surface::PointerButton::Primary,
                 kind: PointerKind::Mouse,
                 id: 0,
                 x: 30.into(),

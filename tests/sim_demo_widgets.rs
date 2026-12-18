@@ -108,6 +108,7 @@ fn tap_at(world: &mut World, root: Entity, x: i32, y: i32, mut now_ms: u32) -> u
         world,
         Some(root),
         &InputEvent::PointerDown {
+            button: mirui::surface::PointerButton::Primary,
             kind: mirui::input::event::input::PointerKind::Mouse,
             id: 0,
             x: xf,
@@ -122,6 +123,7 @@ fn tap_at(world: &mut World, root: Entity, x: i32, y: i32, mut now_ms: u32) -> u
         world,
         Some(root),
         &InputEvent::PointerUp {
+            button: mirui::surface::PointerButton::Primary,
             kind: mirui::input::event::input::PointerKind::Mouse,
             id: 0,
             x: xf,

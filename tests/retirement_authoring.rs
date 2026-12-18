@@ -155,12 +155,14 @@ fn deleting_a_parent_in_an_event_retires_descendants_before_the_next_input() {
     for _ in 0..2 {
         app.backend.events.extend([
             InputEvent::PointerDown {
+                button: mirui::surface::PointerButton::Primary,
                 kind: PointerKind::Mouse,
                 id: 0,
                 x: 4.into(),
                 y: 4.into(),
             },
             InputEvent::PointerUp {
+                button: mirui::surface::PointerButton::Primary,
                 kind: PointerKind::Mouse,
                 id: 0,
                 x: 4.into(),

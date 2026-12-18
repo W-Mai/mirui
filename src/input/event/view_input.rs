@@ -12,6 +12,7 @@ use super::runtime::{RuntimeInstallError, prepare_shared_callback};
 pub(crate) struct InputHook {
     pub(crate) callback: Rc<dyn ErasedListener>,
     pub(crate) gesture: bool,
+    pub(crate) hit_target: bool,
 }
 
 #[doc(hidden)]
@@ -19,6 +20,7 @@ pub struct PreparedInputs {
     pub(crate) hooks: Vec<InputHook>,
     pub(crate) requests: Vec<super::request::RequestHook>,
     pub(crate) max_dispatch: usize,
+    pub(crate) raw_pointer_mask: u8,
 }
 
 #[doc(hidden)]
@@ -91,7 +93,16 @@ macro_rules! direct_inputs {
     )+};
 }
 
-direct_inputs!(super::input::Key, super::input::TextCommitted);
+direct_inputs!(
+    super::input::Key,
+    super::input::TextCommitted,
+    super::input::PointerDown,
+    super::input::PointerMove,
+    super::input::PointerUp,
+    super::input::PointerCancel,
+    super::input::Wheel,
+    super::input::Magnify,
+);
 direct_inputs!(crate::ui::selection::SelectAll);
 direct_inputs!(
     crate::ui::clipboard::InspectSelection,
@@ -165,12 +176,16 @@ where
         .count()
         + 1;
     inputs.max_dispatch = inputs.max_dispatch.max(matching);
+    if let Some(slot) = super::input::raw_pointer_slot(core::any::TypeId::of::<E>()) {
+        inputs.raw_pointer_mask |= 1 << slot;
+    }
     inputs.hooks.push(InputHook {
         callback: Rc::new(InstalledListener {
             callback,
             selector: E::selector(),
         }),
         gesture: E::GESTURE,
+        hit_target: E::__HIT_TARGET,
     });
     Ok(())
 }
@@ -259,6 +274,7 @@ pub fn prepare_inputs<I: ViewInputs>(
         hooks: Vec::with_capacity(I::COUNT - I::REQUESTS),
         requests: Vec::with_capacity(I::REQUESTS),
         max_dispatch: 0,
+        raw_pointer_mask: 0,
     };
     inputs.prepare(world, &mut prepared)?;
     Ok(prepared)

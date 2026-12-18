@@ -134,6 +134,7 @@ fn polling_retains_trailing_moves_and_reuses_queue_storage() {
     let allocations = crate::test_support::tracked_allocations(|| {
         for x in 0..8 {
             runtime.event_queue.push_back(InputEvent::PointerDown {
+                button: crate::surface::PointerButton::Primary,
                 kind: crate::input::event::input::PointerKind::Mouse,
                 id: 0,
                 x: Fixed::from_int(x),
@@ -366,6 +367,7 @@ fn suspend_discards_transient_input_and_preserves_only_retained_window_state() {
     for retain_window in [false, true] {
         let mut runtime = WgpuRuntime::new(WgpuConfig::default());
         runtime.event_queue.push_back(InputEvent::PointerDown {
+            button: crate::surface::PointerButton::Primary,
             kind: crate::input::event::input::PointerKind::Mouse,
             id: 0,
             x: Fixed::from_int(4),
@@ -477,7 +479,7 @@ fn opaque_touch_ids_map_to_stable_compact_slots() {
     let native = 0x0000_7fff_1234_5678;
     assert!(matches!(
         touches.input_event(native, TouchPhase::Started, x, y),
-        Some(InputEvent::PointerDown { kind: crate::input::event::input::PointerKind::Touch, id: 1, x: px, y: py }) if px == x && py == y
+        Some(InputEvent::PointerDown { button: crate::surface::PointerButton::Primary, kind: crate::input::event::input::PointerKind::Touch, id: 1, x: px, y: py }) if px == x && py == y
     ));
     assert!(
         touches

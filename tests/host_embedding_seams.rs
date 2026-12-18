@@ -70,6 +70,7 @@ fn hit_test_and_wants_pointer_and_keyboard_report_active_ui_capture() {
         &mut app.world,
         Some(root),
         &InputEvent::PointerDown {
+            button: mirui::surface::PointerButton::Primary,
             kind: PointerKind::Mouse,
             id: 0,
             x: Fixed::from_int(10),
@@ -87,6 +88,7 @@ fn hit_test_and_wants_pointer_and_keyboard_report_active_ui_capture() {
         &mut app.world,
         Some(root),
         &InputEvent::PointerUp {
+            button: mirui::surface::PointerButton::Primary,
             kind: PointerKind::Mouse,
             id: 0,
             x: Fixed::from_int(100),

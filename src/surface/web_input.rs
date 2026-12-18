@@ -1,6 +1,7 @@
 use crate::input::event::input::{
     KEY_BACKSPACE, KEY_DELETE, KEY_END, KEY_ESCAPE, KEY_HOME, KEY_LEFT, KEY_RETURN, KEY_RIGHT,
-    KEY_UNKNOWN, Key, KeyModifiers, PhysicalKey, PointerKind, TextCommitted, WHEEL_LINE_PIXELS,
+    KEY_UNKNOWN, Key, KeyModifiers, PhysicalKey, PointerButton, PointerKind, TextCommitted,
+    WHEEL_LINE_PIXELS,
 };
 use crate::types::Fixed;
 use alloc::string::String;
@@ -88,6 +89,18 @@ pub(super) fn keyboard_input(
         }
     }
     input
+}
+
+pub(super) fn pointer_button(kind: PointerKind, button: i16) -> Option<PointerButton> {
+    if kind != PointerKind::Mouse {
+        return Some(PointerButton::Primary);
+    }
+    match button {
+        0 => Some(PointerButton::Primary),
+        1 => Some(PointerButton::Middle),
+        2 => Some(PointerButton::Secondary),
+        _ => None,
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -652,5 +665,28 @@ mod tests {
             }
         }
         assert_eq!(wheel_delta(1.0, 1.0, 3, (400.0, 300.0), None), None);
+    }
+
+    #[test]
+    fn pointer_button_maps_mouse_and_non_mouse_buttons() {
+        assert_eq!(
+            pointer_button(PointerKind::Mouse, 0),
+            Some(PointerButton::Primary)
+        );
+        assert_eq!(
+            pointer_button(PointerKind::Mouse, 1),
+            Some(PointerButton::Middle)
+        );
+        assert_eq!(
+            pointer_button(PointerKind::Mouse, 2),
+            Some(PointerButton::Secondary)
+        );
+        assert_eq!(pointer_button(PointerKind::Mouse, 3), None);
+        assert_eq!(pointer_button(PointerKind::Mouse, 4), None);
+        assert_eq!(pointer_button(PointerKind::Mouse, -1), None);
+        for kind in [PointerKind::Touch, PointerKind::Pen, PointerKind::Unknown] {
+            assert_eq!(pointer_button(kind, 0), Some(PointerButton::Primary));
+            assert_eq!(pointer_button(kind, 2), Some(PointerButton::Primary));
+        }
     }
 }

@@ -72,6 +72,7 @@ fn collect<B: Surface, F: RendererFactory<B>>(mut app: App<B, F>, frames: usize)
             InputEvent::PointerDown {
                 kind: PointerKind::Mouse,
                 id: 0,
+                button: mirui::surface::PointerButton::Primary,
                 x,
                 y,
             },
@@ -81,6 +82,7 @@ fn collect<B: Surface, F: RendererFactory<B>>(mut app: App<B, F>, frames: usize)
             InputEvent::PointerUp {
                 kind: PointerKind::Mouse,
                 id: 0,
+                button: mirui::surface::PointerButton::Primary,
                 x,
                 y,
             },

@@ -88,6 +88,7 @@ fn a_click_without_dragging_preserves_the_released_scroll_motion() {
     for (event, hit, now) in [
         (
             InputEvent::PointerDown {
+                button: crate::surface::PointerButton::Primary,
                 kind: crate::input::event::input::PointerKind::Mouse,
                 id: 0,
                 x: 20.into(),
@@ -108,6 +109,7 @@ fn a_click_without_dragging_preserves_the_released_scroll_motion() {
         ),
         (
             InputEvent::PointerUp {
+                button: crate::surface::PointerButton::Primary,
                 kind: crate::input::event::input::PointerKind::Mouse,
                 id: 0,
                 x: 20.into(),
@@ -127,6 +129,7 @@ fn a_click_without_dragging_preserves_the_released_scroll_motion() {
     for (event, hit, now) in [
         (
             InputEvent::PointerDown {
+                button: crate::surface::PointerButton::Primary,
                 kind: crate::input::event::input::PointerKind::Mouse,
                 id: 0,
                 x: 60.into(),
@@ -137,6 +140,7 @@ fn a_click_without_dragging_preserves_the_released_scroll_motion() {
         ),
         (
             InputEvent::PointerUp {
+                button: crate::surface::PointerButton::Primary,
                 kind: crate::input::event::input::PointerKind::Mouse,
                 id: 0,
                 x: 60.into(),
@@ -173,6 +177,7 @@ fn other_pointer_categories_cannot_take_over_or_release_scroll_capture() {
         &mut world,
         root,
         &InputEvent::PointerDown {
+            button: crate::surface::PointerButton::Primary,
             kind: PointerKind::Mouse,
             id: 0,
             x: 20.into(),
@@ -219,6 +224,7 @@ fn other_pointer_categories_cannot_take_over_or_release_scroll_capture() {
     for kind in [PointerKind::Touch, PointerKind::Pen, PointerKind::Unknown] {
         for event in [
             InputEvent::PointerDown {
+                button: crate::surface::PointerButton::Primary,
                 kind,
                 id: 0,
                 x: 90.into(),
@@ -231,6 +237,7 @@ fn other_pointer_categories_cannot_take_over_or_release_scroll_capture() {
                 y: 90.into(),
             },
             InputEvent::PointerUp {
+                button: crate::surface::PointerButton::Primary,
                 kind,
                 id: 0,
                 x: 90.into(),
@@ -273,6 +280,7 @@ fn target_handoff_and_cancellation_leave_no_abandoned_stretch() {
             &mut world,
             root,
             &InputEvent::PointerDown {
+                button: crate::surface::PointerButton::Primary,
                 kind: crate::input::event::input::PointerKind::Mouse,
                 id: 0,
                 x: 20.into(),
@@ -354,6 +362,7 @@ fn pointer_release_cannot_end_another_targets_wheel_stream() {
         &mut world,
         root,
         &InputEvent::PointerDown {
+            button: crate::surface::PointerButton::Primary,
             kind: crate::input::event::input::PointerKind::Mouse,
             id: 0,
             x: 20.into(),
@@ -398,6 +407,7 @@ fn pointer_release_cannot_end_another_targets_wheel_stream() {
         &mut world,
         root,
         &InputEvent::PointerUp {
+            button: crate::surface::PointerButton::Primary,
             kind: crate::input::event::input::PointerKind::Mouse,
             id: 0,
             x: 20.into(),
@@ -506,6 +516,7 @@ fn drag_release_after_stopping_has_no_snap_but_a_flick_has_inertia() {
             &mut world,
             root,
             &InputEvent::PointerDown {
+                button: crate::surface::PointerButton::Primary,
                 kind: crate::input::event::input::PointerKind::Mouse,
                 id: 0,
                 x: 20.into(),
@@ -537,6 +548,7 @@ fn drag_release_after_stopping_has_no_snap_but_a_flick_has_inertia() {
             &mut world,
             root,
             &InputEvent::PointerUp {
+                button: crate::surface::PointerButton::Primary,
                 kind: crate::input::event::input::PointerKind::Mouse,
                 id: 0,
                 x: 20.into(),
@@ -795,6 +807,7 @@ fn pointer_down_reuses_the_pipeline_hit_target() {
     let root = world.spawn_empty();
     let target = world.spawn_empty();
     let event = InputEvent::PointerDown {
+        button: crate::surface::PointerButton::Primary,
         kind: crate::input::event::input::PointerKind::Mouse,
         id: 0,
         x: Fixed::from_int(12),
@@ -930,6 +943,7 @@ fn elastic_false_pointer_up_clamps_inertia_projection() {
     motion.begin_pointer(target, 0);
     motion.record(target, (Fixed::ZERO, (-10).into()), Driver::Pointer, 10);
     let event = InputEvent::PointerUp {
+        button: crate::surface::PointerButton::Primary,
         kind: crate::input::event::input::PointerKind::Mouse,
         id: 0,
         x: Fixed::from_int(64),
@@ -1063,6 +1077,7 @@ fn elastic_false_inertia_never_paints_beyond_the_bottom_edge() {
         &mut world,
         target,
         &InputEvent::PointerUp {
+            button: crate::surface::PointerButton::Primary,
             kind: crate::input::event::input::PointerKind::Mouse,
             id: 0,
             x: Fixed::from_int(64),
@@ -1250,6 +1265,7 @@ fn drag_updates_scroll_offset_across_frames() {
         &mut world,
         target,
         &InputEvent::PointerDown {
+            button: crate::surface::PointerButton::Primary,
             kind: crate::input::event::input::PointerKind::Mouse,
             id: 0,
             x: Fixed::from_int(64),

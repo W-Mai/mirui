@@ -3420,11 +3420,21 @@ pub fn preview() -> Entity {
         let kind = PointerKind::Touch;
         for (x, pitch) in [(36, 60), (104, 64), (172, 67)] {
             let x = Fixed::from_int(x);
-            host.app
-                .send_input(InputEvent::PointerDown { kind, id: 0, x, y });
+            host.app.send_input(InputEvent::PointerDown {
+                button: mirui::surface::PointerButton::Primary,
+                kind,
+                id: 0,
+                x,
+                y,
+            });
             host.step_frame_ms(50);
-            host.app
-                .send_input(InputEvent::PointerUp { kind, id: 0, x, y });
+            host.app.send_input(InputEvent::PointerUp {
+                button: mirui::surface::PointerButton::Primary,
+                kind,
+                id: 0,
+                x,
+                y,
+            });
             host.step_frame_ms(16);
             assert_eq!(
                 output.0.take(),
@@ -3458,11 +3468,21 @@ pub fn preview() -> Entity {
         fn tap(host: &mut Watch, x: i32, y: i32) {
             let (x, y) = (Fixed::from_int(x), Fixed::from_int(y));
             let kind = PointerKind::Touch;
-            host.app
-                .send_input(InputEvent::PointerDown { kind, id: 0, x, y });
+            host.app.send_input(InputEvent::PointerDown {
+                button: mirui::surface::PointerButton::Primary,
+                kind,
+                id: 0,
+                x,
+                y,
+            });
             host.step_frame_ms(50);
-            host.app
-                .send_input(InputEvent::PointerUp { kind, id: 0, x, y });
+            host.app.send_input(InputEvent::PointerUp {
+                button: mirui::surface::PointerButton::Primary,
+                kind,
+                id: 0,
+                x,
+                y,
+            });
             for _ in 0..5 {
                 host.step_frame_ms(16);
             }
@@ -4267,8 +4287,13 @@ pub fn preview() -> Entity {
             visible(&host, "18:42");
             let (wide, _) = action_size(&host);
             let (kind, id, x, y) = (PointerKind::Touch, 0, 110.into(), 380.into());
-            host.app
-                .send_input(InputEvent::PointerDown { kind, id, x, y });
+            host.app.send_input(InputEvent::PointerDown {
+                button: mirui::surface::PointerButton::Primary,
+                kind,
+                id,
+                x,
+                y,
+            });
             for _ in 0..6 {
                 host.step_frame_ms(16);
             }

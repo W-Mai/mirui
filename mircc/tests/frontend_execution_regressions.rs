@@ -542,8 +542,26 @@ fn tap(app: &mut Headless, root: Entity, now_ms: u32, x: Fixed, y: Fixed) {
     use mirui::input::event::input::{InputEvent, PointerKind};
     let kind = PointerKind::Mouse;
     for (at, event) in [
-        (now_ms, InputEvent::PointerDown { kind, id: 0, x, y }),
-        (now_ms + 50, InputEvent::PointerUp { kind, id: 0, x, y }),
+        (
+            now_ms,
+            InputEvent::PointerDown {
+                button: mirui::surface::PointerButton::Primary,
+                kind,
+                id: 0,
+                x,
+                y,
+            },
+        ),
+        (
+            now_ms + 50,
+            InputEvent::PointerUp {
+                button: mirui::surface::PointerButton::Primary,
+                kind,
+                id: 0,
+                x,
+                y,
+            },
+        ),
     ] {
         app.world
             .resource_mut::<MonoClock>()

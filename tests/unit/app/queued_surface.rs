@@ -260,12 +260,14 @@ fn input_boundary_establishes_a_session_and_edits_without_rendering() {
         .to_vec();
     app.backend.events.extend([
         InputEvent::PointerDown {
+            button: crate::surface::PointerButton::Primary,
             kind: crate::surface::PointerKind::Mouse,
             id: 0,
             x: Fixed::from_int(8),
             y: Fixed::from_int(8),
         },
         InputEvent::PointerUp {
+            button: crate::surface::PointerButton::Primary,
             kind: crate::surface::PointerKind::Mouse,
             id: 0,
             x: Fixed::from_int(8),

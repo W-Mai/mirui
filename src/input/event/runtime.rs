@@ -2,6 +2,7 @@
 
 use alloc::rc::Rc;
 use core::any::{TypeId, type_name};
+use core::cell::Cell;
 use core::mem::{align_of, size_of};
 
 use crate::ecs::world::WorldId;
@@ -21,7 +22,7 @@ use super::emission::{
 };
 use super::focus::{FocusChanged, FocusObserver};
 use super::hover::{HoverChanged, HoverObservers};
-use super::input::{InputEvent, Key, Pinch, Rotary, Wheel};
+use super::input::{InputEvent, Key, Magnify, Rotary, SpatialInputPayload, Wheel};
 use super::layout::{SizeChanged, SizeObservers};
 use super::lifecycle::AppNotice;
 use super::listeners::{
@@ -41,6 +42,7 @@ struct EventRuntime {
     hover: HoverObservers,
     press: PressObserver,
     scroll: ScrollObservers,
+    view_raw_pointer_mask: Cell<u8>,
 }
 
 impl EventRuntime {
@@ -59,6 +61,7 @@ impl EventRuntime {
             .checked_add(additional)
             .ok_or(ListenerError::SizeOverflow)?;
         let live = world.live_entity_count();
+        let mut view_raw_pointer_mask = 0_u8;
         let typed_inputs = match world.resource::<ViewRegistry>() {
             Some(registry) => {
                 registry
@@ -69,6 +72,9 @@ impl EventRuntime {
                             return Ok(count);
                         };
                         let matches = filter.map_or(live, |kind| world.component_count(kind));
+                        if matches > 0 {
+                            view_raw_pointer_mask |= inputs.raw_pointer_mask;
+                        }
                         inputs
                             .max_dispatch
                             .checked_mul(matches)
@@ -78,6 +84,7 @@ impl EventRuntime {
             }
             None => 0,
         };
+        self.view_raw_pointer_mask.set(view_raw_pointer_mask);
         let snapshot_steps = listeners
             .checked_add(typed_inputs)
             .ok_or(ListenerError::SizeOverflow)?;
@@ -207,6 +214,9 @@ pub(crate) fn initialize(world: &mut World) {
 
 fn install_limits(world: &mut World, limits: EventLimits) {
     let listeners = EventListeners::new(world);
+    if world.resource::<super::RawPointerCapture>().is_none() {
+        world.insert_resource(super::RawPointerCapture::default());
+    }
     world.insert_resource(Rc::new(EventRuntime {
         owner: world.id(),
         listeners,
@@ -215,6 +225,7 @@ fn install_limits(world: &mut World, limits: EventLimits) {
         hover: HoverObservers::default(),
         press: PressObserver::default(),
         scroll: ScrollObservers::default(),
+        view_raw_pointer_mask: Cell::new(0),
         limits,
     }));
     world.set_callback_observer(observe_interaction);
@@ -591,7 +602,7 @@ where
         runtime.sizes.insert(listener, entity);
         world.insert(entity, crate::ui::dirty::Dirty);
     }
-    if TypeId::of::<E::Route>() == TypeId::of::<EntityBubble>() {
+    if TypeId::of::<E::Route>() == TypeId::of::<EntityBubble>() || E::__HIT_TARGET {
         world.insert(entity, crate::ui::HitTarget);
     }
     Ok(())
@@ -709,10 +720,37 @@ pub(crate) fn dispatch_gesture(
     )
 }
 
+pub(crate) fn has_raw_pointer_listener<E: Event>(world: &World) -> bool {
+    let Some(slot) = super::input::raw_pointer_slot(TypeId::of::<E>()) else {
+        return false;
+    };
+    let Some(runtime) = runtime(world) else {
+        return false;
+    };
+    (runtime.view_raw_pointer_mask.get() & (1 << slot) != 0)
+        || runtime.listeners.has_raw_pointer_listener(slot)
+}
+
+pub(crate) fn dispatch_spatial<E: SpatialInputPayload>(
+    world: &mut World,
+    origin: Option<Entity>,
+    base: E,
+) -> Result<Option<ListenerTarget>, ListenerError> {
+    let Some(runtime) = runtime(world) else {
+        return Ok(None);
+    };
+    runtime.check_owner(world)?;
+    runtime
+        .listeners
+        .snapshot_spatial_from(world, &base, origin, true)?
+        .run_spatial(world, base)
+}
+
 pub(crate) fn dispatch_input(
     world: &mut World,
     root: Option<Entity>,
     event: &InputEvent,
+    now_ms: u32,
     width: u16,
     height: u16,
 ) -> Result<bool, ListenerError> {
@@ -754,11 +792,22 @@ pub(crate) fn dispatch_input(
                 dy: *dy,
                 x: *x,
                 y: *y,
+                local_x: *x,
+                local_y: *y,
             };
             if let Some(root) = root {
+                let hit = super::hit_test::hit_test(world, root, *x, *y, width, height);
+                if runtime
+                    .listeners
+                    .snapshot_spatial_from(world, &input, hit, false)?
+                    .run_spatial(world, input)?
+                    .is_some()
+                {
+                    return Ok(true);
+                }
                 runtime
                     .listeners
-                    .dispatch_scroll(world, root, &input, width, height)?;
+                    .dispatch_scroll_at(world, root, &input, width, height, now_ms)?;
             } else {
                 runtime
                     .listeners
@@ -766,16 +815,20 @@ pub(crate) fn dispatch_input(
                     .run(world)?;
             }
         }
-        InputEvent::Pinch { delta, x, y } => {
-            let input = Pinch {
+        InputEvent::Magnify { delta, x, y } => {
+            let input = Magnify {
                 delta: *delta,
                 x: *x,
                 y: *y,
+                local_x: *x,
+                local_y: *y,
             };
+            let hit =
+                root.and_then(|root| super::hit_test::hit_test(world, root, *x, *y, width, height));
             runtime
                 .listeners
-                .snapshot(world, &input, ListenerTarget::App)?
-                .run(world)?;
+                .snapshot_spatial_from(world, &input, hit, true)?
+                .run_spatial(world, input)?;
         }
         InputEvent::Rotary { id, delta } => {
             let input = Rotary {
@@ -785,7 +838,7 @@ pub(crate) fn dispatch_input(
             if let Some(root) = root {
                 runtime
                     .listeners
-                    .dispatch_scroll(world, root, &input, width, height)?;
+                    .dispatch_scroll_at(world, root, &input, width, height, now_ms)?;
             } else {
                 runtime
                     .listeners

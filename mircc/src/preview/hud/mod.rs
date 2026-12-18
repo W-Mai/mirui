@@ -211,12 +211,14 @@ pub fn render_studio_chrome_snapshot_with_options(
         app.send_input(InputEvent::PointerDown {
             kind: PointerKind::Mouse,
             id: 0,
+            button: mirui::surface::PointerButton::Primary,
             x: fx,
             y: fy,
         });
         app.send_input(InputEvent::PointerUp {
             kind: PointerKind::Mouse,
             id: 0,
+            button: mirui::surface::PointerButton::Primary,
             x: fx,
             y: fy,
         });
@@ -324,6 +326,7 @@ pub fn render_studio_chrome_snapshot_with_options(
         app.send_input(InputEvent::PointerDown {
             kind: PointerKind::Mouse,
             id: 0,
+            button: mirui::surface::PointerButton::Primary,
             x: fx,
             y: fy,
         });

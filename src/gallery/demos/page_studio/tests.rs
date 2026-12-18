@@ -59,6 +59,7 @@ fn click(app: &mut TestApp, entity: Entity) {
         SimCommand::at(
             0,
             InputEvent::PointerDown {
+                button: crate::surface::PointerButton::Primary,
                 kind: PointerKind::Mouse,
                 id: 0,
                 x,
@@ -68,6 +69,7 @@ fn click(app: &mut TestApp, entity: Entity) {
         SimCommand::at(
             0,
             InputEvent::PointerUp {
+                button: crate::surface::PointerButton::Primary,
                 kind: PointerKind::Mouse,
                 id: 0,
                 x,
@@ -278,6 +280,7 @@ fn collection_scrolls_after_navigation() {
     let before = app.world.get::<ScrollOffset>(list).unwrap().y;
     for event in [
         InputEvent::PointerDown {
+            button: crate::surface::PointerButton::Primary,
             kind: PointerKind::Mouse,
             id: 0,
             x,
@@ -290,6 +293,7 @@ fn collection_scrolls_after_navigation() {
             y,
         },
         InputEvent::PointerUp {
+            button: crate::surface::PointerButton::Primary,
             kind: PointerKind::Mouse,
             id: 0,
             x,

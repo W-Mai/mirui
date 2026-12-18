@@ -5485,9 +5485,10 @@ fn text_layout_capacity_limits_and_command_builders_are_described() {
     assert!(matches!(preedit_fn.params[2].ty, TyRef::Option(_)));
 }
 
-/// Entity-installable `InputFallback` (`Key`, `TextCommitted`) and
-/// `LayoutNotification` (`SizeChanged`) events install via `EventBind`, while
-/// `AppSource`-only events (`Wheel`, `Rotary`) still trap `Unsupported`.
+/// Entity-installable `InputFallback` (`Key`, `TextCommitted`, `Pointer*`,
+/// `Wheel`, `Magnify`) and `LayoutNotification` (`SizeChanged`) events install
+/// via `EventBind`, while `AppSource`-only events (`Rotary`) still trap
+/// `Unsupported`.
 #[test]
 fn input_fallback_and_layout_notification_events_bind_like_native() {
     use std::cell::RefCell;
@@ -5497,7 +5498,7 @@ fn input_fallback_and_layout_notification_events_bind_like_native() {
     use mirui::input::event::dispatch_input;
     use mirui::input::event::focus::FocusState;
     use mirui::input::event::input::{InputEvent, Key, TextCommitted};
-    use mirui::ui::{Widget, WidgetRoot};
+    use mirui::ui::{HitTarget, Widget, WidgetRoot};
     use mirvm::native::NativeHandles;
 
     let r = registry();
@@ -5538,7 +5539,7 @@ fn input_fallback_and_layout_notification_events_bind_like_native() {
         }
     };
 
-    // Key, TextCommitted, and SizeChanged install cleanly on a Widget entity.
+    // Key, TextCommitted, and SizeChanged install cleanly without adding HitTarget.
     for (name, consume) in [
         ("Key", true),
         ("TextCommitted", true),
@@ -5548,9 +5549,35 @@ fn input_fallback_and_layout_notification_events_bind_like_native() {
         r.call(bind_id(name), &mut cx, &[Val::from_entity(target)], &mut [])
             .unwrap_or_else(|e| panic!("bind {name} failed: {e:?}"));
     }
+    assert!(!app.world.has::<HitTarget>(target));
+
+    // Spatial InputFallback events install on entities and auto-insert HitTarget.
+    for name in [
+        "PointerDown",
+        "PointerMove",
+        "PointerUp",
+        "PointerCancel",
+        "Wheel",
+        "Magnify",
+    ] {
+        let spatial_node = app.world.spawn_empty();
+        app.world.insert(spatial_node, Widget::default());
+        let mut cx = NativeCx::new(&mut app.world, all).with_handler(make_handler(name, true));
+        r.call(
+            bind_id(name),
+            &mut cx,
+            &[Val::from_entity(spatial_node)],
+            &mut [],
+        )
+        .unwrap_or_else(|e| panic!("bind {name} failed: {e:?}"));
+        assert!(
+            app.world.has::<HitTarget>(spatial_node),
+            "{name} must auto-insert HitTarget"
+        );
+    }
 
     // AppSource-only input events cannot bind on an entity.
-    for name in ["Wheel", "Rotary"] {
+    for name in ["Rotary"] {
         let mut cx = NativeCx::new(&mut app.world, all).with_handler(make_handler(name, true));
         assert_eq!(
             r.call(bind_id(name), &mut cx, &[Val::from_entity(target)], &mut []),

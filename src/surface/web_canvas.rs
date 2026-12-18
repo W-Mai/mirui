@@ -480,6 +480,17 @@ fn pointer_listener(
     let focus = focus.clone();
     let closure = Closure::<dyn FnMut(JsValue)>::new(move |raw: JsValue| {
         let evt: PointerEvent = raw.unchecked_into();
+        let kind = types.classify(&evt);
+        use super::web_input::PointerPhase;
+        let button = match phase {
+            PointerPhase::Down | PointerPhase::Up => {
+                let Some(button) = super::web_input::pointer_button(kind, evt.button()) else {
+                    return;
+                };
+                Some(button)
+            }
+            _ => None,
+        };
         evt.prevent_default();
         if capture_on_down {
             let document = canvas_for_capture
@@ -490,7 +501,6 @@ fn pointer_listener(
             }
             let _ = canvas_for_capture.set_pointer_capture(evt.pointer_id());
         }
-        let kind = types.classify(&evt);
         let Some(id) = pointers
             .borrow_mut()
             .translate(evt.pointer_id(), kind, phase)
@@ -509,11 +519,22 @@ fn pointer_listener(
         let (x, y) =
             map_event_coordinates(&rect, evt.client_x() as f64, evt.client_y() as f64, size);
         let mut queue = q.borrow_mut();
-        use super::web_input::PointerPhase;
         queue.push_back(match phase {
-            PointerPhase::Down => InputEvent::PointerDown { kind, id, x, y },
+            PointerPhase::Down => InputEvent::PointerDown {
+                kind,
+                id,
+                button: button.expect("down button"),
+                x,
+                y,
+            },
             PointerPhase::Move => InputEvent::PointerMove { kind, id, x, y },
-            PointerPhase::Up => InputEvent::PointerUp { kind, id, x, y },
+            PointerPhase::Up => InputEvent::PointerUp {
+                kind,
+                id,
+                button: button.expect("up button"),
+                x,
+                y,
+            },
             PointerPhase::Cancel => InputEvent::PointerCancel { kind, id, x, y },
             PointerPhase::Enter => InputEvent::PointerEnter { kind, id },
             PointerPhase::Leave => InputEvent::PointerLeave { kind, id },
@@ -601,7 +622,7 @@ fn wheel_listener(
             return;
         };
         if evt.ctrl_key() || evt.meta_key() {
-            q.borrow_mut().push_back(InputEvent::Pinch {
+            q.borrow_mut().push_back(InputEvent::Magnify {
                 delta: Fixed::from_f32(dy.to_f32() * 0.005),
                 x,
                 y,

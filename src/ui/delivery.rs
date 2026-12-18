@@ -48,6 +48,7 @@ pub(crate) fn dispatch_input(
     world: &mut World,
     root: Option<crate::ecs::Entity>,
     event: &crate::input::event::input::InputEvent,
+    now_ms: u32,
     width: u16,
     height: u16,
 ) -> Result<bool, ListenerError> {
@@ -99,7 +100,7 @@ pub(crate) fn dispatch_input(
         }
         _ => {}
     }
-    runtime::dispatch_input(world, root, event, width, height)
+    runtime::dispatch_input(world, root, event, now_ms, width, height)
 }
 
 pub(crate) fn notify_app<E: AppNotice>(

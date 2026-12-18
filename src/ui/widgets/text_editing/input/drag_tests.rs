@@ -55,6 +55,7 @@ fn pointer_drag_selects_in_both_directions_and_repaints_without_changing_text() 
     for (start, end, expected) in [(2, 110, (0, 6)), (110, 2, (6, 0))] {
         let event = |phase, x: i32| match phase {
             0 => InputEvent::PointerDown {
+                button: crate::surface::PointerButton::Primary,
                 kind: PointerKind::Mouse,
                 id: 0,
                 x: x.into(),
@@ -67,6 +68,7 @@ fn pointer_drag_selects_in_both_directions_and_repaints_without_changing_text() 
                 y: 8.into(),
             },
             _ => InputEvent::PointerUp {
+                button: crate::surface::PointerButton::Primary,
                 kind: PointerKind::Mouse,
                 id: 0,
                 x: x.into(),

@@ -378,6 +378,7 @@ fn wheel_stream_and_pointer_inertia_end_after_real_controller_settles() {
                 &mut world,
                 node,
                 InputEvent::PointerDown {
+                    button: crate::surface::PointerButton::Primary,
                     kind: PointerKind::Mouse,
                     id: 0,
                     x: 10.into(),
@@ -416,6 +417,7 @@ fn wheel_stream_and_pointer_inertia_end_after_real_controller_settles() {
                 &mut world,
                 node,
                 InputEvent::PointerUp {
+                    button: crate::surface::PointerButton::Primary,
                     kind: PointerKind::Mouse,
                     id: 0,
                     x: 10.into(),
@@ -536,6 +538,7 @@ fn switching_targets_cancels_the_old_segment_and_same_target_takeover_keeps_it()
     let pointer = |down, y| {
         if down {
             InputEvent::PointerDown {
+                button: crate::surface::PointerButton::Primary,
                 kind: PointerKind::Mouse,
                 id: 0,
                 x: 10.into(),
@@ -561,6 +564,7 @@ fn switching_targets_cancels_the_old_segment_and_same_target_takeover_keeps_it()
         &mut world,
         first,
         InputEvent::PointerUp {
+            button: crate::surface::PointerButton::Primary,
             kind: PointerKind::Mouse,
             id: 0,
             x: 10.into(),

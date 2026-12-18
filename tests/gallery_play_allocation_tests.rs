@@ -44,6 +44,7 @@ fn try_tap_at(
         world,
         Some(root),
         &InputEvent::PointerDown {
+            button: mirui::surface::PointerButton::Primary,
             kind: mirui::input::event::input::PointerKind::Mouse,
             id: 0,
             x,
@@ -57,6 +58,7 @@ fn try_tap_at(
         world,
         Some(root),
         &InputEvent::PointerUp {
+            button: mirui::surface::PointerButton::Primary,
             kind: mirui::input::event::input::PointerKind::Mouse,
             id: 0,
             x,
@@ -228,6 +230,7 @@ fn first_marble_page_switch_accounts_for_tap_flush_and_render_allocations() {
                 &mut app.world,
                 Some(root),
                 &InputEvent::PointerDown {
+                    button: mirui::surface::PointerButton::Primary,
                     kind: mirui::input::event::input::PointerKind::Mouse,
                     id: 0,
                     x,
@@ -241,6 +244,7 @@ fn first_marble_page_switch_accounts_for_tap_flush_and_render_allocations() {
                 &mut app.world,
                 Some(root),
                 &InputEvent::PointerUp {
+                    button: mirui::surface::PointerButton::Primary,
                     kind: mirui::input::event::input::PointerKind::Mouse,
                     id: 0,
                     x,
@@ -495,6 +499,7 @@ fn first_marble_inspector_open_reuses_input_layout_and_render_storage() {
                 &mut app.world,
                 Some(root),
                 &InputEvent::PointerDown {
+                    button: mirui::surface::PointerButton::Primary,
                     kind: mirui::input::event::input::PointerKind::Mouse,
                     id: 0,
                     x,
@@ -508,6 +513,7 @@ fn first_marble_inspector_open_reuses_input_layout_and_render_storage() {
                 &mut app.world,
                 Some(root),
                 &InputEvent::PointerUp {
+                    button: mirui::surface::PointerButton::Primary,
                     kind: mirui::input::event::input::PointerKind::Mouse,
                     id: 0,
                     x,
@@ -819,6 +825,7 @@ fn first_marble_inspector_pitch_and_timbre_actions_do_not_allocate() {
                 &mut app.world,
                 Some(root),
                 &InputEvent::PointerDown {
+                    button: mirui::surface::PointerButton::Primary,
                     kind: mirui::input::event::input::PointerKind::Mouse,
                     id: 0,
                     x,
@@ -832,6 +839,7 @@ fn first_marble_inspector_pitch_and_timbre_actions_do_not_allocate() {
                 &mut app.world,
                 Some(root),
                 &InputEvent::PointerUp {
+                    button: mirui::surface::PointerButton::Primary,
                     kind: mirui::input::event::input::PointerKind::Mouse,
                     id: 0,
                     x,

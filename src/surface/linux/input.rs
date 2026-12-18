@@ -6,7 +6,7 @@ use std::os::fd::AsRawFd;
 
 use evdev::{AttributeSet, Device, KeyCode};
 
-use crate::input::event::input::{InputEvent, KeyModifiers, PointerKind};
+use crate::input::event::input::{InputEvent, KeyModifiers, PointerButton, PointerKind};
 
 pub(super) fn detect_pointer_device() -> Option<alloc::string::String> {
     use alloc::string::String;
@@ -87,6 +87,8 @@ const REL_Y: u16 = 0x01;
 const REL_HWHEEL: u16 = 0x06;
 const REL_WHEEL: u16 = 0x08;
 const BTN_LEFT: u16 = 0x110;
+const BTN_RIGHT: u16 = 0x111;
+const BTN_MIDDLE: u16 = 0x112;
 const BTN_TOUCH: u16 = 0x14a;
 
 use crate::surface::input_state::{InputAxis, PointerState};
@@ -191,8 +193,18 @@ impl EvdevInput {
                         _ => None,
                     },
                     EV_KEY => {
-                        if raw.code == BTN_LEFT || raw.code == BTN_TOUCH {
-                            Some(InputAxis::Button(raw.value == 1))
+                        let pointer_button = match raw.code {
+                            BTN_LEFT | BTN_TOUCH => Some(PointerButton::Primary),
+                            BTN_RIGHT => Some(PointerButton::Secondary),
+                            BTN_MIDDLE => Some(PointerButton::Middle),
+                            _ => None,
+                        };
+                        if let Some(button) = pointer_button {
+                            if raw.value == 0 || raw.value == 1 {
+                                Some(InputAxis::Button(button, raw.value == 1))
+                            } else {
+                                None
+                            }
                         } else if (0..=2).contains(&raw.value) && !self.keys_dropped {
                             if let Some(keys) = &mut self.keys {
                                 if raw.value == 0 {

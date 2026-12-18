@@ -45,12 +45,14 @@ fn fractional_scale_input_uses_the_layout_logical_size() {
     app.render().unwrap();
     app.backend.events.extend([
         InputEvent::PointerDown {
+            button: crate::surface::PointerButton::Primary,
             kind: crate::input::event::input::PointerKind::Mouse,
             id: 0,
             x: Fixed::from_int(8),
             y: Fixed::from_int(8),
         },
         InputEvent::PointerUp {
+            button: crate::surface::PointerButton::Primary,
             kind: crate::input::event::input::PointerKind::Mouse,
             id: 0,
             x: Fixed::from_int(8),
@@ -79,12 +81,14 @@ fn fractional_scale_input_uses_the_layout_logical_size() {
     for _ in 0..3 {
         app.backend.events.extend([
             InputEvent::PointerDown {
+                button: crate::surface::PointerButton::Primary,
                 kind: crate::input::event::input::PointerKind::Mouse,
                 id: 0,
                 x: Fixed::from_int(8),
                 y: Fixed::from_int(8),
             },
             InputEvent::PointerUp {
+                button: crate::surface::PointerButton::Primary,
                 kind: crate::input::event::input::PointerKind::Mouse,
                 id: 0,
                 x: Fixed::from_int(8),

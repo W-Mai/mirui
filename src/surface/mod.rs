@@ -115,7 +115,9 @@ impl DisplayInfo {
     }
 }
 
-pub use crate::input::event::input::{InputEvent, KEY_HW_BUTTON_0, KEY_ROTARY_PRESS, PointerKind};
+pub use crate::input::event::input::{
+    InputEvent, KEY_HW_BUTTON_0, KEY_ROTARY_PRESS, PointerButton, PointerKind,
+};
 
 /// Does the backbuffer survive `flush()`?
 ///

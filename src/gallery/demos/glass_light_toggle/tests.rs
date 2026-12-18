@@ -57,6 +57,7 @@ fn view_callbacks_resolve_their_own_model_without_global_widget_ids() {
         (
             1,
             InputEvent::PointerDown {
+                button: crate::surface::PointerButton::Primary,
                 kind: PointerKind::Mouse,
                 id: 0,
                 x: g.center.x,
@@ -66,6 +67,7 @@ fn view_callbacks_resolve_their_own_model_without_global_widget_ids() {
         (
             2,
             InputEvent::PointerUp {
+                button: crate::surface::PointerButton::Primary,
                 kind: PointerKind::Mouse,
                 id: 0,
                 x: g.center.x,
@@ -312,6 +314,7 @@ fn typed_pointer_delivery_animates_both_sides_and_dirty_paint_matches_full_paint
         (
             1,
             InputEvent::PointerDown {
+                button: crate::surface::PointerButton::Primary,
                 kind: PointerKind::Mouse,
                 id: 0,
                 x: Fixed::from_int(240),
@@ -321,6 +324,7 @@ fn typed_pointer_delivery_animates_both_sides_and_dirty_paint_matches_full_paint
         (
             20,
             InputEvent::PointerUp {
+                button: crate::surface::PointerButton::Primary,
                 kind: PointerKind::Mouse,
                 id: 0,
                 x: Fixed::from_int(240),

@@ -1,5 +1,5 @@
 use crate::ecs::Entity;
-use crate::input::event::input::{InputEvent, PointerKind};
+use crate::input::event::input::{InputEvent, PointerButton, PointerKind};
 use crate::types::{Fixed, Fixed64};
 
 use super::event::GestureEvent;
@@ -78,6 +78,10 @@ impl GestureRecognizer {
         self.target.is_some() && self.state != GestureState::Idle
     }
 
+    pub(crate) fn has_active_pointer(&self, pointer: (PointerKind, u8)) -> bool {
+        self.find_slot(pointer).is_some()
+    }
+
     pub(crate) fn single_press(&self) -> Option<SinglePress> {
         if self.scroll_claimed
             || !matches!(
@@ -110,7 +114,10 @@ impl GestureRecognizer {
         if self.scroll_claimed {
             if matches!(
                 event,
-                InputEvent::PointerUp { .. } | InputEvent::PointerCancel { .. }
+                InputEvent::PointerUp {
+                    button: PointerButton::Primary,
+                    ..
+                } | InputEvent::PointerCancel { .. }
             ) {
                 if let InputEvent::PointerUp { kind, id, .. }
                 | InputEvent::PointerCancel { kind, id, .. } = event
@@ -127,15 +134,23 @@ impl GestureRecognizer {
         }
 
         match event {
-            InputEvent::PointerDown { kind, id, x, y } => {
-                self.on_down((*kind, *id), *x, *y, elapsed_ms, hit_target, events_out)
-            }
+            InputEvent::PointerDown {
+                kind,
+                id,
+                button: PointerButton::Primary,
+                x,
+                y,
+            } => self.on_down((*kind, *id), *x, *y, elapsed_ms, hit_target, events_out),
             InputEvent::PointerMove { kind, id, x, y } => {
                 self.on_move((*kind, *id), *x, *y, elapsed_ms, events_out)
             }
-            InputEvent::PointerUp { kind, id, x, y } => {
-                self.on_up((*kind, *id), *x, *y, elapsed_ms, events_out)
-            }
+            InputEvent::PointerUp {
+                kind,
+                id,
+                button: PointerButton::Primary,
+                x,
+                y,
+            } => self.on_up((*kind, *id), *x, *y, elapsed_ms, events_out),
             InputEvent::PointerCancel { kind, id, x, y } => {
                 self.on_cancel((*kind, *id), *x, *y, events_out)
             }

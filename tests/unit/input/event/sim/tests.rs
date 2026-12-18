@@ -295,6 +295,7 @@ fn scheduled_taps_update_focus_clock_and_count_before_callback() {
         SimCommand::at(
             0,
             InputEvent::PointerDown {
+                button: crate::surface::PointerButton::Primary,
                 kind: crate::input::event::input::PointerKind::Mouse,
                 id: 0,
                 x: Fixed::from_int(64),
@@ -304,6 +305,7 @@ fn scheduled_taps_update_focus_clock_and_count_before_callback() {
         SimCommand::at(
             50,
             InputEvent::PointerUp {
+                button: crate::surface::PointerButton::Primary,
                 kind: crate::input::event::input::PointerKind::Mouse,
                 id: 0,
                 x: Fixed::from_int(64),
@@ -313,6 +315,7 @@ fn scheduled_taps_update_focus_clock_and_count_before_callback() {
         SimCommand::at(
             100,
             InputEvent::PointerDown {
+                button: crate::surface::PointerButton::Primary,
                 kind: crate::input::event::input::PointerKind::Mouse,
                 id: 0,
                 x: Fixed::from_int(64),
@@ -322,6 +325,7 @@ fn scheduled_taps_update_focus_clock_and_count_before_callback() {
         SimCommand::at(
             150,
             InputEvent::PointerUp {
+                button: crate::surface::PointerButton::Primary,
                 kind: crate::input::event::input::PointerKind::Mouse,
                 id: 0,
                 x: Fixed::from_int(64),
@@ -382,6 +386,7 @@ fn scheduled_input_updates_pointer_state_without_a_root() {
         SimCommand::at(
             0,
             InputEvent::PointerDown {
+                button: crate::surface::PointerButton::Primary,
                 kind: crate::input::event::input::PointerKind::Mouse,
                 id: 0,
                 x: Fixed::from_int(4),
@@ -391,6 +396,7 @@ fn scheduled_input_updates_pointer_state_without_a_root() {
         SimCommand::at(
             50,
             InputEvent::PointerUp {
+                button: crate::surface::PointerButton::Primary,
                 kind: crate::input::event::input::PointerKind::Mouse,
                 id: 0,
                 x: Fixed::from_int(6),
@@ -1379,6 +1385,7 @@ fn switch_tap_via_dispatch_input_toggles_on() {
         &mut world,
         Some(root),
         &InputEvent::PointerDown {
+            button: crate::surface::PointerButton::Primary,
             kind: crate::input::event::input::PointerKind::Mouse,
             id: 0,
             x: cx,
@@ -1395,6 +1402,7 @@ fn switch_tap_via_dispatch_input_toggles_on() {
         &mut world,
         Some(root),
         &InputEvent::PointerUp {
+            button: crate::surface::PointerButton::Primary,
             kind: crate::input::event::input::PointerKind::Mouse,
             id: 0,
             x: cx,
@@ -1460,6 +1468,7 @@ fn switch_n_tap_toggles_n_times() {
             &mut world,
             Some(root),
             &InputEvent::PointerDown {
+                button: crate::surface::PointerButton::Primary,
                 kind: crate::input::event::input::PointerKind::Mouse,
                 id: 0,
                 x: cx,
@@ -1475,6 +1484,7 @@ fn switch_n_tap_toggles_n_times() {
             &mut world,
             Some(root),
             &InputEvent::PointerUp {
+                button: crate::surface::PointerButton::Primary,
                 kind: crate::input::event::input::PointerKind::Mouse,
                 id: 0,
                 x: cx,

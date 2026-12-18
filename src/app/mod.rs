@@ -1026,6 +1026,9 @@ impl<B: Surface, F: RendererFactory<B>> App<B, F> {
         if self.suspended {
             return false;
         }
+        if crate::input::event::has_active_raw_pointer_capture(&self.world) {
+            return true;
+        }
         if crate::input::event::press::has_active_press(&self.world) {
             return true;
         }

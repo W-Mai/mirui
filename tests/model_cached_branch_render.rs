@@ -76,6 +76,7 @@ fn dispatch_tap(world: &mut World, root: Entity, x: Fixed, y: Fixed, now_ms: u32
         world,
         Some(root),
         &InputEvent::PointerDown {
+            button: mirui::surface::PointerButton::Primary,
             kind: mirui::input::event::input::PointerKind::Mouse,
             id: 0,
             x,
@@ -89,6 +90,7 @@ fn dispatch_tap(world: &mut World, root: Entity, x: Fixed, y: Fixed, now_ms: u32
         world,
         Some(root),
         &InputEvent::PointerUp {
+            button: mirui::surface::PointerButton::Primary,
             kind: mirui::input::event::input::PointerKind::Mouse,
             id: 0,
             x,
@@ -520,6 +522,7 @@ fn cached_branch_routes_taps_and_reveals_hidden_state_without_rebuilding() {
         &mut app.world,
         Some(root),
         &InputEvent::PointerDown {
+            button: mirui::surface::PointerButton::Primary,
             kind: mirui::input::event::input::PointerKind::Mouse,
             id: 0,
             x: 8.into(),
@@ -537,6 +540,7 @@ fn cached_branch_routes_taps_and_reveals_hidden_state_without_rebuilding() {
         &mut app.world,
         Some(root),
         &InputEvent::PointerUp {
+            button: mirui::surface::PointerButton::Primary,
             kind: mirui::input::event::input::PointerKind::Mouse,
             id: 0,
             x: 8.into(),

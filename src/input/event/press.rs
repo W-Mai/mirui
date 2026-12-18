@@ -10,7 +10,7 @@ use crate::ui::{IgnoreHitTest, Parent};
 
 use super::contract::{EntityNotification, EntitySource, Event, EventKey};
 use super::gesture::recognizer::SinglePress;
-use super::input::InputEvent;
+use super::input::{InputEvent, PointerButton};
 use super::listeners::{EventListeners, InputBranch, ListenerError};
 
 /// A single-pointer press started on this node's captured path.
@@ -263,7 +263,12 @@ impl PressObserver {
             if let Some(active) = &mut state.active
                 && input.pointer_identity() == Some(active.press.pointer)
                 && let InputEvent::PointerMove { x, y, .. }
-                | InputEvent::PointerUp { x, y, .. }
+                | InputEvent::PointerUp {
+                    button: PointerButton::Primary,
+                    x,
+                    y,
+                    ..
+                }
                 | InputEvent::PointerCancel { x, y, .. } = input
             {
                 active.press.x = *x;
@@ -272,7 +277,13 @@ impl PressObserver {
         }
         self.observe(world);
         if can_start
-            && matches!(input, InputEvent::PointerDown { .. })
+            && matches!(
+                input,
+                InputEvent::PointerDown {
+                    button: PointerButton::Primary,
+                    ..
+                }
+            )
             && let Some(press) = after
         {
             return self.begin(world, listeners, press);
@@ -284,8 +295,13 @@ impl PressObserver {
         }
         if scroll_claimed {
             self.cancel(world, PressCancelReason::Scroll);
-        } else if matches!(input, InputEvent::PointerUp { .. })
-            && input.pointer_identity() == Some(active.press.pointer)
+        } else if matches!(
+            input,
+            InputEvent::PointerUp {
+                button: PointerButton::Primary,
+                ..
+            }
+        ) && input.pointer_identity() == Some(active.press.pointer)
         {
             self.0.borrow_mut().active = None;
             self.publish(

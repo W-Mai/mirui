@@ -1,6 +1,6 @@
 use alloc::collections::VecDeque;
 
-use crate::input::event::input::{InputEvent, PointerKind, WHEEL_LINE_PIXELS};
+use crate::input::event::input::{InputEvent, PointerButton, PointerKind, WHEEL_LINE_PIXELS};
 use crate::types::Fixed;
 
 /// Driver-agnostic axis events fed into [`PointerState`]. Each backend
@@ -21,7 +21,7 @@ pub(crate) enum InputAxis {
     #[cfg(any(test, target_os = "linux"))]
     RelHWheel(i32),
     #[cfg(any(test, target_os = "linux"))]
-    Button(bool),
+    Button(PointerButton, bool),
     Sync,
 }
 
@@ -35,7 +35,7 @@ pub(crate) struct PointerState {
     abs_max_y: i32,
     slot: u8,
     last_xy: [(Fixed, Fixed); 16],
-    last_down: [bool; 16],
+    last_buttons: [u8; 16],
     dirty: u16,
     wheel_dx: i32,
     wheel_dy: i32,
@@ -61,7 +61,7 @@ impl PointerState {
             abs_max_y,
             slot: 0,
             last_xy: [(Fixed::ZERO, Fixed::ZERO); 16],
-            last_down: [false; 16],
+            last_buttons: [0; 16],
             dirty: 0,
             wheel_dx: 0,
             wheel_dy: 0,
@@ -75,26 +75,29 @@ impl PointerState {
             }
             InputAxis::TrackingId(value) => {
                 let i = self.slot as usize;
+                let bit = PointerButton::Primary.bit();
                 if value < 0 {
-                    if self.last_down[i] {
+                    if self.last_buttons[i] & bit != 0 {
                         let (x, y) = self.last_xy[i];
                         queue.push_back(InputEvent::PointerUp {
                             kind: self.kind,
                             id: self.slot,
+                            button: PointerButton::Primary,
                             x,
                             y,
                         });
-                        self.last_down[i] = false;
+                        self.last_buttons[i] &= !bit;
                     }
-                } else if !self.last_down[i] {
+                } else if self.last_buttons[i] & bit == 0 {
                     let (x, y) = self.last_xy[i];
                     queue.push_back(InputEvent::PointerDown {
                         kind: self.kind,
                         id: self.slot,
+                        button: PointerButton::Primary,
                         x,
                         y,
                     });
-                    self.last_down[i] = true;
+                    self.last_buttons[i] |= bit;
                 }
             }
             InputAxis::AbsX(value) => {
@@ -130,31 +133,35 @@ impl PointerState {
             #[cfg(any(test, target_os = "linux"))]
             InputAxis::RelHWheel(delta) => self.wheel_dx = self.wheel_dx.saturating_add(delta),
             #[cfg(any(test, target_os = "linux"))]
-            InputAxis::Button(true) => {
+            InputAxis::Button(button, true) => {
                 let i = self.slot as usize;
-                if !self.last_down[i] {
+                let bit = button.bit();
+                if self.last_buttons[i] & bit == 0 {
                     let (x, y) = self.last_xy[i];
                     queue.push_back(InputEvent::PointerDown {
                         kind: self.kind,
                         id: self.slot,
+                        button,
                         x,
                         y,
                     });
-                    self.last_down[i] = true;
+                    self.last_buttons[i] |= bit;
                 }
             }
             #[cfg(any(test, target_os = "linux"))]
-            InputAxis::Button(false) => {
+            InputAxis::Button(button, false) => {
                 let i = self.slot as usize;
-                if self.last_down[i] {
+                let bit = button.bit();
+                if self.last_buttons[i] & bit != 0 {
                     let (x, y) = self.last_xy[i];
                     queue.push_back(InputEvent::PointerUp {
                         kind: self.kind,
                         id: self.slot,
+                        button,
                         x,
                         y,
                     });
-                    self.last_down[i] = false;
+                    self.last_buttons[i] &= !bit;
                 }
             }
             InputAxis::Sync => {
@@ -231,10 +238,10 @@ mod tests {
             let events = drain(
                 &mut state,
                 &[
-                    InputAxis::Button(true),
+                    InputAxis::Button(PointerButton::Primary, true),
                     InputAxis::AbsX(30),
                     InputAxis::Sync,
-                    InputAxis::Button(false),
+                    InputAxis::Button(PointerButton::Primary, false),
                 ],
             );
             assert_eq!(events.len(), 3);
@@ -286,9 +293,9 @@ mod tests {
             &[
                 InputAxis::AbsX(0),
                 InputAxis::AbsY(0),
-                InputAxis::Button(true),
+                InputAxis::Button(PointerButton::Primary, true),
                 InputAxis::Sync,
-                InputAxis::Button(false),
+                InputAxis::Button(PointerButton::Primary, false),
                 InputAxis::Sync,
             ],
         );
@@ -303,7 +310,7 @@ mod tests {
         let events = drain(
             &mut s,
             &[
-                InputAxis::Button(true),
+                InputAxis::Button(PointerButton::Primary, true),
                 InputAxis::AbsX(8192),
                 InputAxis::Sync,
                 InputAxis::AbsX(16384),
@@ -456,5 +463,52 @@ mod tests {
             }
             other => panic!("expected PointerMove, got {other:?}"),
         }
+    }
+
+    #[test]
+    fn chorded_mouse_buttons_track_independent_press_and_release_bits() {
+        let mut s = st();
+        let events = drain(
+            &mut s,
+            &[
+                InputAxis::Button(PointerButton::Primary, true),
+                InputAxis::Button(PointerButton::Secondary, true),
+                InputAxis::Button(PointerButton::Secondary, true), // duplicate ignored
+                InputAxis::Button(PointerButton::Middle, true),
+                InputAxis::Button(PointerButton::Secondary, false),
+                InputAxis::Button(PointerButton::Secondary, false), // duplicate ignored
+                InputAxis::Button(PointerButton::Primary, false),
+                InputAxis::Button(PointerButton::Middle, false),
+            ],
+        );
+        let summary: Vec<(&'static str, PointerButton)> = events
+            .iter()
+            .map(|e| match *e {
+                InputEvent::PointerDown {
+                    kind: PointerKind::Mouse,
+                    id: 0,
+                    button,
+                    ..
+                } => ("down", button),
+                InputEvent::PointerUp {
+                    kind: PointerKind::Mouse,
+                    id: 0,
+                    button,
+                    ..
+                } => ("up", button),
+                ref other => panic!("unexpected event: {other:?}"),
+            })
+            .collect();
+        assert_eq!(
+            summary,
+            alloc::vec![
+                ("down", PointerButton::Primary),
+                ("down", PointerButton::Secondary),
+                ("down", PointerButton::Middle),
+                ("up", PointerButton::Secondary),
+                ("up", PointerButton::Primary),
+                ("up", PointerButton::Middle),
+            ]
+        );
     }
 }

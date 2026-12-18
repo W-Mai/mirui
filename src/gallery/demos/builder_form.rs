@@ -261,6 +261,7 @@ mod tests {
                 SimCommand::at(
                     0,
                     InputEvent::PointerDown {
+                        button: crate::surface::PointerButton::Primary,
                         kind: PointerKind::Mouse,
                         id: 0,
                         x,
@@ -270,6 +271,7 @@ mod tests {
                 SimCommand::at(
                     0,
                     InputEvent::PointerUp {
+                        button: crate::surface::PointerButton::Primary,
                         kind: PointerKind::Mouse,
                         id: 0,
                         x,

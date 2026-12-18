@@ -371,8 +371,10 @@ fn semantic_requirements_are_const_and_build_without_allocation() {
         .remove_resource::<Resource>(1)
         .set::<crate::ui::property::prop::Width>(1)
         .emit::<UnitNotification>(1)
-        .set_theme(1);
-    assert_eq!(CAPACITY.limits().unwrap().records, 9);
+        .set_theme(1)
+        .invalidate_rect(1)
+        .invalidate_local_rect(1);
+    assert_eq!(CAPACITY.limits().unwrap().records, 11);
     assert_eq!(
         tracked_allocations(|| {
             let capacity = CommandCapacity::new()
@@ -383,7 +385,9 @@ fn semantic_requirements_are_const_and_build_without_allocation() {
                 .remove_resource::<Resource>(1)
                 .set::<crate::ui::property::prop::Width>(1)
                 .emit::<UnitNotification>(1)
-                .set_theme(1);
+                .set_theme(1)
+                .invalidate_rect(1)
+                .invalidate_local_rect(1);
             assert_eq!(capacity, CAPACITY);
         }),
         0

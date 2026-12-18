@@ -50,6 +50,7 @@ mod tests {
         let mut events = GestureEvents::new();
         rec.update(
             &InputEvent::PointerDown {
+                button: mirui::surface::PointerButton::Primary,
                 kind: mirui::input::event::input::PointerKind::Mouse,
                 id: 0,
                 x: xf,
@@ -61,6 +62,7 @@ mod tests {
         );
         rec.update(
             &InputEvent::PointerUp {
+                button: mirui::surface::PointerButton::Primary,
                 kind: mirui::input::event::input::PointerKind::Mouse,
                 id: 0,
                 x: xf,

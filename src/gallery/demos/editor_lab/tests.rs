@@ -168,12 +168,14 @@ fn screen_keyboard_composes_into_custom_editors_without_changing_the_shared_prev
         let rect = app.world.get::<crate::ui::ComputedRect>(target).unwrap().0;
         for event in [
             InputEvent::PointerDown {
+                button: crate::surface::PointerButton::Primary,
                 kind: PointerKind::Mouse,
                 id: 0,
                 x: rect.x + Fixed::from_int(4),
                 y: rect.y + Fixed::from_int(4),
             },
             InputEvent::PointerUp {
+                button: crate::surface::PointerButton::Primary,
                 kind: PointerKind::Mouse,
                 id: 0,
                 x: rect.x + Fixed::from_int(4),
@@ -255,6 +257,7 @@ fn custom_attachments_share_input_behavior_and_preserve_document_identity() {
         (
             1,
             InputEvent::PointerDown {
+                button: crate::surface::PointerButton::Primary,
                 kind: PointerKind::Mouse,
                 id: 0,
                 x: rect.x + Fixed::from_int(4),
@@ -264,6 +267,7 @@ fn custom_attachments_share_input_behavior_and_preserve_document_identity() {
         (
             2,
             InputEvent::PointerUp {
+                button: crate::surface::PointerButton::Primary,
                 kind: PointerKind::Mouse,
                 id: 0,
                 x: rect.x + Fixed::from_int(4),
@@ -343,6 +347,7 @@ fn custom_attachments_share_input_behavior_and_preserve_document_identity() {
         (
             10,
             InputEvent::PointerDown {
+                button: crate::surface::PointerButton::Primary,
                 kind: PointerKind::Mouse,
                 id: 0,
                 x: rect.x + Fixed::from_int(2),
@@ -352,6 +357,7 @@ fn custom_attachments_share_input_behavior_and_preserve_document_identity() {
         (
             11,
             InputEvent::PointerUp {
+                button: crate::surface::PointerButton::Primary,
                 kind: PointerKind::Mouse,
                 id: 0,
                 x: rect.x + Fixed::from_int(2),
@@ -382,12 +388,14 @@ fn document_toolbar_preserves_editor_focus_and_accepts_subsequent_text() {
         let y = rect.y + Fixed::from_int(4);
         for (offset, event) in [
             InputEvent::PointerDown {
+                button: crate::surface::PointerButton::Primary,
                 kind: PointerKind::Mouse,
                 id: 0,
                 x,
                 y,
             },
             InputEvent::PointerUp {
+                button: crate::surface::PointerButton::Primary,
                 kind: PointerKind::Mouse,
                 id: 0,
                 x,

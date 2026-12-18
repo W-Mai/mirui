@@ -331,8 +331,10 @@ fn macro_events(item: &syn::ItemMacro) -> syn::Result<Vec<String>> {
         Ok(names)
     };
     match kind.as_str() {
-        "gestures" | "typed_inputs" | "widget_events" | "notifications" | "press_events"
-        | "scroll_events" | "notices" | "request_event" => parse.parse2(item.mac.tokens.clone()),
+        "gestures" | "typed_inputs" | "spatial_inputs" | "widget_events" | "notifications"
+        | "press_events" | "scroll_events" | "notices" | "request_event" => {
+            parse.parse2(item.mac.tokens.clone())
+        }
         _ => Ok(Vec::new()),
     }
 }

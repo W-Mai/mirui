@@ -969,6 +969,7 @@ fn text_requirement_overflow_and_failed_preparation_are_atomic() {
         &mut app.world,
         Some(root),
         &InputEvent::PointerDown {
+            button: crate::surface::PointerButton::Primary,
             kind: crate::input::event::input::PointerKind::Mouse,
             id: 0,
             x: 1.into(),

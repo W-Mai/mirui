@@ -2,16 +2,27 @@
 //! and mobile `winit`-backed surfaces (`wgpu` and `softbuffer`).
 
 use alloc::collections::VecDeque;
-use winit::event::{ElementState, Ime, MouseScrollDelta, TouchPhase};
+use winit::event::{ElementState, Ime, MouseButton, MouseScrollDelta, TouchPhase};
 #[cfg(feature = "softbuffer")]
-use winit::event::{KeyEvent, MouseButton, WindowEvent};
+use winit::event::{KeyEvent, WindowEvent};
 use winit::keyboard::{Key, NamedKey};
 use winit::window::Window;
 
 use super::InputEvent;
-use crate::input::event::input::{KeyModifiers, PhysicalKey, PointerKind, WHEEL_LINE_PIXELS};
+use crate::input::event::input::{
+    KeyModifiers, PhysicalKey, PointerButton, PointerKind, WHEEL_LINE_PIXELS,
+};
 use crate::types::Fixed;
 use crate::ui::text_input::{TextInputSession, TextInputState};
+
+pub(crate) fn mouse_button(button: MouseButton) -> Option<PointerButton> {
+    match button {
+        MouseButton::Left => Some(PointerButton::Primary),
+        MouseButton::Right => Some(PointerButton::Secondary),
+        MouseButton::Middle => Some(PointerButton::Middle),
+        MouseButton::Back | MouseButton::Forward | MouseButton::Other(_) => None,
+    }
+}
 
 pub(crate) const MAX_NATIVE_TOUCHES: usize = 16;
 
@@ -51,6 +62,7 @@ impl<const N: usize> NativeTouchMap<N> {
             TouchPhase::Started => InputEvent::PointerDown {
                 kind: PointerKind::Touch,
                 id,
+                button: PointerButton::Primary,
                 x,
                 y,
             },
@@ -63,6 +75,7 @@ impl<const N: usize> NativeTouchMap<N> {
             TouchPhase::Ended => InputEvent::PointerUp {
                 kind: PointerKind::Touch,
                 id,
+                button: PointerButton::Primary,
                 x,
                 y,
             },
@@ -382,18 +395,20 @@ impl WinitInputState {
                 WinitEventOutcome::default()
             }
             WindowEvent::MouseInput { state, button, .. } => {
-                if button == MouseButton::Left {
+                if let Some(button) = mouse_button(button) {
                     let (x, y) = self.last_cursor;
                     let event = match state {
                         ElementState::Pressed => InputEvent::PointerDown {
                             kind: PointerKind::Mouse,
                             id: 0,
+                            button,
                             x,
                             y,
                         },
                         ElementState::Released => InputEvent::PointerUp {
                             kind: PointerKind::Mouse,
                             id: 0,
+                            button,
                             x,
                             y,
                         },
@@ -406,7 +421,7 @@ impl WinitInputState {
                 let (dx, dy) = wheel_delta(delta, scale);
                 let (x, y) = self.last_cursor;
                 if self.modifiers.is_some_and(|m| m.control || m.meta) {
-                    self.event_queue.push_back(InputEvent::Pinch {
+                    self.event_queue.push_back(InputEvent::Magnify {
                         delta: Fixed::from_f32(dy.to_f32() * 0.005),
                         x,
                         y,
@@ -419,7 +434,7 @@ impl WinitInputState {
             }
             WindowEvent::PinchGesture { delta, .. } => {
                 let (x, y) = self.last_cursor;
-                self.event_queue.push_back(InputEvent::Pinch {
+                self.event_queue.push_back(InputEvent::Magnify {
                     delta: Fixed::from_f32(delta as f32),
                     x,
                     y,

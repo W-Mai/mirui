@@ -5,7 +5,7 @@ use crate::anim::EaseFn;
 use crate::ecs::{Entity, World};
 use crate::types::{DimPoint, Fixed};
 
-use super::input::InputEvent;
+use super::input::{InputEvent, PointerButton};
 use crate::types::Point;
 use crate::ui::ComputedRect;
 
@@ -706,6 +706,7 @@ pub(crate) fn sim_timeline_system(world: &mut World) -> Result<(), crate::ecs::C
                 let event = InputEvent::PointerDown {
                     kind: crate::input::event::input::PointerKind::Mouse,
                     id: 0,
+                    button: PointerButton::Primary,
                     x: pt.x,
                     y: pt.y,
                 };
@@ -714,6 +715,7 @@ pub(crate) fn sim_timeline_system(world: &mut World) -> Result<(), crate::ecs::C
                 let event = InputEvent::PointerUp {
                     kind: crate::input::event::input::PointerKind::Mouse,
                     id: 0,
+                    button: PointerButton::Primary,
                     x: pt.x,
                     y: pt.y,
                 };
@@ -745,6 +747,7 @@ pub(crate) fn sim_timeline_system(world: &mut World) -> Result<(), crate::ecs::C
                 let event = InputEvent::PointerDown {
                     kind: crate::input::event::input::PointerKind::Mouse,
                     id: 0,
+                    button: PointerButton::Primary,
                     x: from.x,
                     y: from.y,
                 };
@@ -753,6 +756,7 @@ pub(crate) fn sim_timeline_system(world: &mut World) -> Result<(), crate::ecs::C
                 let event = InputEvent::PointerUp {
                     kind: crate::input::event::input::PointerKind::Mouse,
                     id: 0,
+                    button: PointerButton::Primary,
                     x: to.x,
                     y: to.y,
                 };
@@ -864,6 +868,7 @@ pub(crate) fn sim_timeline_system(world: &mut World) -> Result<(), crate::ecs::C
                     &InputEvent::PointerDown {
                         kind: crate::input::event::input::PointerKind::Touch,
                         id: 1,
+                        button: PointerButton::Primary,
                         x: a.x,
                         y: a.y,
                     },
@@ -877,6 +882,7 @@ pub(crate) fn sim_timeline_system(world: &mut World) -> Result<(), crate::ecs::C
                     &InputEvent::PointerDown {
                         kind: crate::input::event::input::PointerKind::Touch,
                         id: 2,
+                        button: PointerButton::Primary,
                         x: b.x,
                         y: b.y,
                     },
@@ -898,6 +904,7 @@ pub(crate) fn sim_timeline_system(world: &mut World) -> Result<(), crate::ecs::C
                     &InputEvent::PointerUp {
                         kind: crate::input::event::input::PointerKind::Touch,
                         id: 1,
+                        button: PointerButton::Primary,
                         x: a.x,
                         y: a.y,
                     },
@@ -911,6 +918,7 @@ pub(crate) fn sim_timeline_system(world: &mut World) -> Result<(), crate::ecs::C
                     &InputEvent::PointerUp {
                         kind: crate::input::event::input::PointerKind::Touch,
                         id: 2,
+                        button: PointerButton::Primary,
                         x: b.x,
                         y: b.y,
                     },
@@ -985,6 +993,7 @@ pub(crate) fn sim_timeline_system(world: &mut World) -> Result<(), crate::ecs::C
                     &InputEvent::PointerDown {
                         kind: crate::input::event::input::PointerKind::Touch,
                         id: 1,
+                        button: PointerButton::Primary,
                         x: a.x,
                         y: a.y,
                     },
@@ -998,6 +1007,7 @@ pub(crate) fn sim_timeline_system(world: &mut World) -> Result<(), crate::ecs::C
                     &InputEvent::PointerDown {
                         kind: crate::input::event::input::PointerKind::Touch,
                         id: 2,
+                        button: PointerButton::Primary,
                         x: b.x,
                         y: b.y,
                     },
@@ -1019,6 +1029,7 @@ pub(crate) fn sim_timeline_system(world: &mut World) -> Result<(), crate::ecs::C
                     &InputEvent::PointerUp {
                         kind: crate::input::event::input::PointerKind::Touch,
                         id: 1,
+                        button: PointerButton::Primary,
                         x: a.x,
                         y: a.y,
                     },
@@ -1032,6 +1043,7 @@ pub(crate) fn sim_timeline_system(world: &mut World) -> Result<(), crate::ecs::C
                     &InputEvent::PointerUp {
                         kind: crate::input::event::input::PointerKind::Touch,
                         id: 2,
+                        button: PointerButton::Primary,
                         x: b.x,
                         y: b.y,
                     },

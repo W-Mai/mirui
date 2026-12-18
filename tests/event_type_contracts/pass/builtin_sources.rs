@@ -2,9 +2,9 @@
 
 use mirui::input::event::contract::*;
 use mirui::prelude::{
-    TextCommitted, DragCancel, DragEnd, DragMove, DragStart, HostInteraction, Key,
-    LongPress, MemoryWarning, Pinch, Quit, Resumed, Rotary, Rotate, Started,
-    Suspended, Tap, Wheel,
+    DragCancel, DragEnd, DragMove, DragStart, HostInteraction, Key, LongPress, Magnify,
+    MemoryWarning, Pinch, PointerCancel, PointerDown, PointerMove, PointerUp, Quit, Resumed,
+    Rotary, Rotate, Started, Suspended, Tap, TextCommitted, Wheel,
 };
 use mirui::ui::widgets::{Checkbox, ProgressBar, Slider, Switch, TabBar, TextEditing};
 
@@ -64,9 +64,20 @@ fn main() {
     entity(Rotate::EVENT);
     entity(Key::EVENT);
     entity(TextCommitted::EVENT);
+    entity(PointerDown::EVENT);
+    entity(PointerMove::EVENT);
+    entity(PointerUp::EVENT);
+    entity(PointerCancel::EVENT);
+    entity(Wheel::EVENT);
+    entity(Magnify::EVENT);
     app(Key::EVENT);
     app(TextCommitted::EVENT);
+    app(PointerDown::EVENT);
+    app(PointerMove::EVENT);
+    app(PointerUp::EVENT);
+    app(PointerCancel::EVENT);
     app(Wheel::EVENT);
+    app(Magnify::EVENT);
     app(Rotary::EVENT);
     app(Started::EVENT);
     app(Suspended::EVENT);

@@ -845,6 +845,7 @@ fn nav_pointer_tap_reaches_edit_after_layout() {
     for (event, now) in [
         (
             InputEvent::PointerDown {
+                button: crate::surface::PointerButton::Primary,
                 kind: crate::input::event::input::PointerKind::Mouse,
                 id: 0,
                 x,
@@ -854,6 +855,7 @@ fn nav_pointer_tap_reaches_edit_after_layout() {
         ),
         (
             InputEvent::PointerUp {
+                button: crate::surface::PointerButton::Primary,
                 kind: crate::input::event::input::PointerKind::Mouse,
                 id: 0,
                 x,

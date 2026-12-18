@@ -209,6 +209,7 @@ fn new_recipes_buttons_are_visible_and_responsive() {
                         SimCommand::at(
                             0,
                             InputEvent::PointerDown {
+                                button: mirui::surface::PointerButton::Primary,
                                 id: 0,
                                 kind: PointerKind::Mouse,
                                 x: cx,
@@ -218,6 +219,7 @@ fn new_recipes_buttons_are_visible_and_responsive() {
                         SimCommand::at(
                             0,
                             InputEvent::PointerUp {
+                                button: mirui::surface::PointerButton::Primary,
                                 id: 0,
                                 kind: PointerKind::Mouse,
                                 x: cx,
@@ -330,6 +332,7 @@ fn sprite_stack_spring_animates_and_retargets_mid_flight() {
             SimCommand::at(
                 0,
                 InputEvent::PointerDown {
+                    button: mirui::surface::PointerButton::Primary,
                     id: 0,
                     kind: PointerKind::Mouse,
                     x: cx,
@@ -339,6 +342,7 @@ fn sprite_stack_spring_animates_and_retargets_mid_flight() {
             SimCommand::at(
                 0,
                 InputEvent::PointerUp {
+                    button: mirui::surface::PointerButton::Primary,
                     id: 0,
                     kind: PointerKind::Mouse,
                     x: cx,
@@ -425,6 +429,7 @@ fn sim_testing_replays_three_anchored_taps() {
         SimCommand::at(
             0,
             InputEvent::PointerDown {
+                button: mirui::surface::PointerButton::Primary,
                 id: 0,
                 kind: PointerKind::Mouse,
                 x: cx,
@@ -434,6 +439,7 @@ fn sim_testing_replays_three_anchored_taps() {
         SimCommand::at(
             0,
             InputEvent::PointerUp {
+                button: mirui::surface::PointerButton::Primary,
                 id: 0,
                 kind: PointerKind::Mouse,
                 x: cx,
@@ -513,6 +519,7 @@ fn effects_glass_renders_on_odd_fractional_viewports_across_all_presets() {
                 SimCommand::at(
                     0,
                     InputEvent::PointerDown {
+                        button: mirui::surface::PointerButton::Primary,
                         id: 0,
                         kind: PointerKind::Mouse,
                         x: cx,
@@ -522,6 +529,7 @@ fn effects_glass_renders_on_odd_fractional_viewports_across_all_presets() {
                 SimCommand::at(
                     0,
                     InputEvent::PointerUp {
+                        button: mirui::surface::PointerButton::Primary,
                         id: 0,
                         kind: PointerKind::Mouse,
                         x: cx,

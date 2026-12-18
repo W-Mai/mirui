@@ -1,5 +1,5 @@
 use mirui::input::event::contract::*;
-use mirui::prelude::{Rotary, Wheel};
+use mirui::prelude::Rotary;
 
 #[mirui::component]
 struct Node;
@@ -12,6 +12,5 @@ where
 }
 
 fn main() {
-    entity(Wheel::EVENT);
     entity(Rotary::EVENT);
 }

@@ -254,6 +254,7 @@ fn tapped_document_edits_keep_partial_and_full_frames_identical() {
             SimCommand::at(
                 0,
                 InputEvent::PointerDown {
+                    button: crate::surface::PointerButton::Primary,
                     kind: PointerKind::Mouse,
                     id: 0,
                     x,
@@ -263,6 +264,7 @@ fn tapped_document_edits_keep_partial_and_full_frames_identical() {
             SimCommand::at(
                 0,
                 InputEvent::PointerUp {
+                    button: crate::surface::PointerButton::Primary,
                     kind: PointerKind::Mouse,
                     id: 0,
                     x,

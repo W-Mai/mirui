@@ -114,6 +114,19 @@ pub(crate) fn init() -> Result<sdl2::Sdl, String> {
     sdl2::init()
 }
 
+pub(crate) fn mouse_button(
+    button: sdl2::mouse::MouseButton,
+) -> Option<crate::input::event::input::PointerButton> {
+    use crate::input::event::input::PointerButton;
+    use sdl2::mouse::MouseButton;
+    match button {
+        MouseButton::Left => Some(PointerButton::Primary),
+        MouseButton::Right => Some(PointerButton::Secondary),
+        MouseButton::Middle => Some(PointerButton::Middle),
+        MouseButton::X1 | MouseButton::X2 | MouseButton::Unknown => None,
+    }
+}
+
 pub(crate) fn wheel_input(
     dx: f32,
     dy: f32,

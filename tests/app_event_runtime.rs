@@ -171,24 +171,28 @@ fn later_input_hits_layout_changed_by_an_earlier_callback_in_the_same_burst() {
         app.render().unwrap();
         let events = [
             InputEvent::PointerDown {
+                button: mirui::surface::PointerButton::Primary,
                 kind: mirui::input::event::input::PointerKind::Mouse,
                 id: 0,
                 x: 1.into(),
                 y: 1.into(),
             },
             InputEvent::PointerUp {
+                button: mirui::surface::PointerButton::Primary,
                 kind: mirui::input::event::input::PointerKind::Mouse,
                 id: 0,
                 x: 1.into(),
                 y: 1.into(),
             },
             InputEvent::PointerDown {
+                button: mirui::surface::PointerButton::Primary,
                 kind: mirui::input::event::input::PointerKind::Mouse,
                 id: 0,
                 x: 1.into(),
                 y: 5.into(),
             },
             InputEvent::PointerUp {
+                button: mirui::surface::PointerButton::Primary,
                 kind: mirui::input::event::input::PointerKind::Mouse,
                 id: 0,
                 x: 1.into(),
@@ -253,12 +257,14 @@ fn reactive_hiding_from_one_tap_is_visible_to_the_next_tap_in_the_burst() {
         app.render().unwrap();
         let input = [
             InputEvent::PointerDown {
+                button: mirui::surface::PointerButton::Primary,
                 kind: mirui::input::event::input::PointerKind::Mouse,
                 id: 0,
                 x: Fixed::from_int(2),
                 y: Fixed::from_int(2),
             },
             InputEvent::PointerUp {
+                button: mirui::surface::PointerButton::Primary,
                 kind: mirui::input::event::input::PointerKind::Mouse,
                 id: 0,
                 x: Fixed::from_int(2),
@@ -303,12 +309,14 @@ fn native_and_scheduled_input_deliver_taps_before_the_following_key() {
     for simulated in [false, true] {
         let input = [
             InputEvent::PointerDown {
+                button: mirui::surface::PointerButton::Primary,
                 kind: mirui::input::event::input::PointerKind::Mouse,
                 id: 0,
                 x: Fixed::from_int(2),
                 y: Fixed::from_int(2),
             },
             InputEvent::PointerUp {
+                button: mirui::surface::PointerButton::Primary,
                 kind: mirui::input::event::input::PointerKind::Mouse,
                 id: 0,
                 x: Fixed::from_int(2),
@@ -584,6 +592,7 @@ fn host_loss_cancels_active_drag_before_the_notice_and_late_release() {
         app.render().unwrap();
         app.backend.events.extend([
             InputEvent::PointerDown {
+                button: mirui::surface::PointerButton::Primary,
                 kind: mirui::input::event::input::PointerKind::Mouse,
                 id: 0,
                 x: 2.into(),
@@ -597,6 +606,7 @@ fn host_loss_cancels_active_drag_before_the_notice_and_late_release() {
             },
             input.clone(),
             InputEvent::PointerUp {
+                button: mirui::surface::PointerButton::Primary,
                 kind: mirui::input::event::input::PointerKind::Mouse,
                 id: 0,
                 x: 50.into(),
@@ -646,6 +656,7 @@ fn raw_press_lifecycle_precedes_tap_and_host_notifications() {
         app.compose(root, press_target());
         app.render().unwrap();
         app.backend.events.push_back(InputEvent::PointerDown {
+            button: mirui::surface::PointerButton::Primary,
             kind: PointerKind::Mouse,
             id: 0,
             x: 2.into(),
@@ -655,6 +666,7 @@ fn raw_press_lifecycle_precedes_tap_and_host_notifications() {
             app.backend.events.push_back(event.clone());
         }
         app.backend.events.push_back(InputEvent::PointerUp {
+            button: mirui::surface::PointerButton::Primary,
             kind: PointerKind::Mouse,
             id: 0,
             x: 2.into(),
@@ -821,6 +833,8 @@ fn rootless_app_dispatches_all_four_typed_input_kinds_once() {
         dy: Fixed::from_int(-3),
         x: Fixed::from_int(4),
         y: Fixed::from_int(5),
+        local_x: Fixed::from_int(4),
+        local_y: Fixed::from_int(5),
     };
     let rotary_input = Rotary { id: 2, delta: -7 };
     let mut app = app([

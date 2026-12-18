@@ -243,6 +243,7 @@ impl<B: Surface, F: RendererFactory<B>> AppBuilder<B, F> {
         world.insert_resource(alloc::rc::Rc::new(crate::core::reactive::PaintWake::new()));
         crate::input::event::hit_test::prepare_geometry_tracking(&mut world);
         world.insert_resource(PointerCursor::default());
+        world.insert_resource(crate::input::event::RawPointerCapture::default());
         world.insert_resource(GestureSystem::default());
         world.insert_resource(MultiTapTracker::new());
         world.insert_resource(FocusState::default());

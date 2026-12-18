@@ -131,12 +131,14 @@ mod tests {
             app,
             [
                 InputEvent::PointerDown {
+                    button: crate::surface::PointerButton::Primary,
                     kind: PointerKind::Mouse,
                     id: 0,
                     x,
                     y,
                 },
                 InputEvent::PointerUp {
+                    button: crate::surface::PointerButton::Primary,
                     kind: PointerKind::Mouse,
                     id: 0,
                     x,

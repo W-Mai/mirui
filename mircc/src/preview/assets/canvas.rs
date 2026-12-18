@@ -766,7 +766,7 @@ impl<B: Surface, F: RendererFactory<B>> Plugin<B, F> for AssetCanvasPlugin {
     fn on_event(&mut self, _world: &mut World, event: &InputEvent) -> bool {
         let mut st = self.control.borrow_mut();
         match event {
-            InputEvent::Pinch { delta, x, y } => {
+            InputEvent::Magnify { delta, x, y } => {
                 let d = delta.to_f32();
                 if !d.is_finite() || d.abs() < 1e-4 {
                     return false;
@@ -1017,7 +1017,7 @@ mod tests {
         let handled_pinch = <AssetCanvasPlugin as Plugin<TestSurf, SwRendererFactory>>::on_event(
             &mut plugin,
             &mut world,
-            &InputEvent::Pinch {
+            &InputEvent::Magnify {
                 delta: Fixed::from_f32(-0.5),
                 x: Fixed::from_int(400),
                 y: Fixed::from_int(260),

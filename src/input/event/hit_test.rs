@@ -382,6 +382,44 @@ pub fn hit_test(
     hit
 }
 
+/// Map a logical surface coordinate `(x, y)` into `entity`'s pre-transform
+/// local logical coordinate space (border origin at `(0, 0)`), matching
+/// `PaintCtx::rect()`. Performs zero heap allocations.
+pub(crate) fn local_point(world: &World, entity: Entity, x: Fixed, y: Fixed) -> (Fixed, Fixed) {
+    let point = Point { x, y };
+    if let Some(geometry) = world
+        .resource::<HitTestGeometry>()
+        .filter(|geometry| !geometry.preparation_blocked && geometry.root.is_some())
+        && let Some(entry) = geometry.entries.iter().find(|entry| entry.entity == entity)
+    {
+        match entry.shape {
+            HitShape::Rect(rect) => return (x - rect.x, y - rect.y),
+            HitShape::TransformedRect { rect, inverse } => {
+                let local = inverse.apply_point(point);
+                return (local.x - rect.x, local.y - rect.y);
+            }
+            HitShape::Quad(_) => {}
+        }
+    }
+    if let Some((rect, affine, projective)) =
+        crate::ui::geometry::widget_render_geometry(world, entity)
+    {
+        let local = if !projective.is_identity() {
+            projective
+                .inverse()
+                .and_then(|inverse| inverse.apply_point(point))
+        } else if !affine.is_identity() {
+            affine.inverse().map(|inverse| inverse.apply_point(point))
+        } else {
+            Some(point)
+        };
+        if let Some(local) = local {
+            return (local.x - rect.x, local.y - rect.y);
+        }
+    }
+    (x, y)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

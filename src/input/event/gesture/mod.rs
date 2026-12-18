@@ -29,6 +29,7 @@ mod tests {
         let mut events = GestureEvents::new();
         rec.update(
             &InputEvent::PointerDown {
+                button: crate::surface::PointerButton::Primary,
                 kind: PointerKind::Mouse,
                 id: 0,
                 x: 10.into(),
@@ -62,6 +63,7 @@ mod tests {
                     y: 100.into(),
                 },
                 InputEvent::PointerUp {
+                    button: crate::surface::PointerButton::Primary,
                     kind,
                     id: 0,
                     x: 100.into(),
@@ -81,6 +83,7 @@ mod tests {
         }
         rec.update(
             &InputEvent::PointerDown {
+                button: crate::surface::PointerButton::Primary,
                 kind: PointerKind::Touch,
                 id: 0,
                 x: 20.into(),
@@ -93,6 +96,7 @@ mod tests {
         assert_eq!(rec.state, GestureState::MultiPending);
         rec.update(
             &InputEvent::PointerUp {
+                button: crate::surface::PointerButton::Primary,
                 kind: PointerKind::Unknown,
                 id: 0,
                 x: 20.into(),
@@ -105,6 +109,7 @@ mod tests {
         assert_eq!(rec.state, GestureState::MultiPending);
         rec.update(
             &InputEvent::PointerUp {
+                button: crate::surface::PointerButton::Primary,
                 kind: PointerKind::Touch,
                 id: 0,
                 x: 20.into(),
@@ -125,6 +130,7 @@ mod tests {
 
         rec.update(
             &InputEvent::PointerDown {
+                button: crate::surface::PointerButton::Primary,
                 kind: crate::input::event::input::PointerKind::Mouse,
                 id: 0,
                 x: Fixed::from_int(50),
@@ -138,6 +144,7 @@ mod tests {
 
         rec.update(
             &InputEvent::PointerUp {
+                button: crate::surface::PointerButton::Primary,
                 kind: crate::input::event::input::PointerKind::Mouse,
                 id: 0,
                 x: Fixed::from_int(50),
@@ -159,6 +166,7 @@ mod tests {
 
         rec.update(
             &InputEvent::PointerDown {
+                button: crate::surface::PointerButton::Primary,
                 kind: crate::input::event::input::PointerKind::Mouse,
                 id: 0,
                 x: Fixed::from_int(10),
@@ -202,6 +210,7 @@ mod tests {
         events.clear();
         rec.update(
             &InputEvent::PointerUp {
+                button: crate::surface::PointerButton::Primary,
                 kind: crate::input::event::input::PointerKind::Mouse,
                 id: 0,
                 x: Fixed::from_int(30),
@@ -240,6 +249,7 @@ mod tests {
 
         rec.update(
             &InputEvent::PointerDown {
+                button: crate::surface::PointerButton::Primary,
                 kind: crate::input::event::input::PointerKind::Mouse,
                 id: 0,
                 x: Fixed::from_int(50),
@@ -269,6 +279,7 @@ mod tests {
     ) {
         rec.update(
             &InputEvent::PointerDown {
+                button: crate::surface::PointerButton::Primary,
                 kind: crate::input::event::input::PointerKind::Mouse,
                 id,
                 x: Fixed::from_int(x),
@@ -297,6 +308,7 @@ mod tests {
     fn up(rec: &mut GestureRecognizer, id: u8, x: i32, y: i32, t: u32, ev: &mut GestureEvents) {
         rec.update(
             &InputEvent::PointerUp {
+                button: crate::surface::PointerButton::Primary,
                 kind: crate::input::event::input::PointerKind::Mouse,
                 id,
                 x: Fixed::from_int(x),
@@ -508,6 +520,7 @@ mod tests {
 
         rec.update(
             &InputEvent::PointerDown {
+                button: crate::surface::PointerButton::Primary,
                 kind: crate::input::event::input::PointerKind::Mouse,
                 id: 0,
                 x: Fixed::from_int(10),
@@ -534,6 +547,7 @@ mod tests {
 
         rec.update(
             &InputEvent::PointerUp {
+                button: crate::surface::PointerButton::Primary,
                 kind: crate::input::event::input::PointerKind::Mouse,
                 id: 0,
                 x: Fixed::from_int(50),

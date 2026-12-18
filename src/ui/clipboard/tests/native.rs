@@ -18,6 +18,7 @@ fn deliver(app: &mut TestApp, input: ClipboardInput) {
             &mut app.world,
             app.root,
             &InputEvent::ClipboardInput(input),
+            0,
             64,
             32,
         )

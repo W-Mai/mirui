@@ -13,6 +13,7 @@ struct PointerSnapshot {
     x: Fixed,
     y: Fixed,
     down: bool,
+    raw_captured: bool,
     present: bool,
     hover_capable: bool,
     seq: u32,
@@ -35,6 +36,11 @@ fn cursor_snapshot(world: &World) -> PointerSnapshot {
         x: cursor.x,
         y: cursor.y,
         down: cursor.down,
+        raw_captured: crate::input::event::raw_pointer_capture_active(
+            world,
+            cursor.kind,
+            cursor.id,
+        ),
         present: cursor.present,
         hover_capable: cursor.hover_capable,
         seq: cursor.event_seq,
@@ -72,7 +78,7 @@ pub(crate) fn hover_system(world: &mut World) -> Result<(), crate::ecs::CommandE
         return Ok(());
     }
     world.insert_resource(HoverSnapshot(snap));
-    let new_hover = if snap.down || !snap.present || !snap.hover_capable {
+    let new_hover = if snap.down || snap.raw_captured || !snap.present || !snap.hover_capable {
         None
     } else {
         compute_pointer_target(world, snap.x, snap.y)
@@ -100,7 +106,13 @@ pub(crate) fn press_system(world: &mut World) -> Result<(), crate::ecs::CommandE
 
     // Mid-drag: skip the ~1.4 ms hit_test while the pointer stays
     // inside the deepest Pressed entity's rect.
-    if snap.present && snap.down && last.down && snap.geometry_revision == last.geometry_revision {
+    if snap.present
+        && snap.down
+        && !snap.raw_captured
+        && last.down
+        && !last.raw_captured
+        && snap.geometry_revision == last.geometry_revision
+    {
         let prev_pressed: Option<Entity> = world
             .resource::<PressSnapshot>()
             .and_then(|snapshot| snapshot.target);
@@ -119,7 +131,7 @@ pub(crate) fn press_system(world: &mut World) -> Result<(), crate::ecs::CommandE
         }
     }
 
-    let new_pressed = if snap.present && snap.down {
+    let new_pressed = if snap.present && snap.down && !snap.raw_captured {
         compute_pointer_target(world, snap.x, snap.y)
     } else {
         None
@@ -753,6 +765,7 @@ mod hover_press_e2e {
                 InputEvent::PointerDown {
                     kind: PointerKind::Touch,
                     id: 1,
+                    button: crate::surface::PointerButton::Primary,
                     x: 32.into(),
                     y: 32.into(),
                 },
@@ -762,6 +775,7 @@ mod hover_press_e2e {
                 InputEvent::PointerUp {
                     kind: PointerKind::Touch,
                     id: 1,
+                    button: crate::surface::PointerButton::Primary,
                     x: 32.into(),
                     y: 32.into(),
                 },

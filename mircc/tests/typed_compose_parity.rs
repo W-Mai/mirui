@@ -946,12 +946,14 @@ fn press(app: &mut Headless, root: Entity, now_ms: u32) {
     let (w, h) = (80, 40);
     for event in [
         InputEvent::PointerDown {
+            button: mirui::surface::PointerButton::Primary,
             kind: PointerKind::Mouse,
             id: 0,
             x,
             y,
         },
         InputEvent::PointerUp {
+            button: mirui::surface::PointerButton::Primary,
             kind: PointerKind::Mouse,
             id: 0,
             x,
@@ -1029,9 +1031,21 @@ fn pointer(app: &mut Headless, root: Entity, events: &[(u32, PointerStep, Fixed,
     for &(now_ms, step, x, y) in events {
         let kind = PointerKind::Mouse;
         let event = match step {
-            PointerStep::Down => InputEvent::PointerDown { kind, id: 0, x, y },
+            PointerStep::Down => InputEvent::PointerDown {
+                button: mirui::surface::PointerButton::Primary,
+                kind,
+                id: 0,
+                x,
+                y,
+            },
             PointerStep::Move => InputEvent::PointerMove { kind, id: 0, x, y },
-            PointerStep::Up => InputEvent::PointerUp { kind, id: 0, x, y },
+            PointerStep::Up => InputEvent::PointerUp {
+                button: mirui::surface::PointerButton::Primary,
+                kind,
+                id: 0,
+                x,
+                y,
+            },
         };
         app.world
             .resource_mut::<mirui::ecs::MonoClock>()

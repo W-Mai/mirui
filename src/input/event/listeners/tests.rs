@@ -1318,6 +1318,8 @@ fn wheel_and_rotary_reach_app_listeners_without_a_scroll_driver() {
         dy: (-20).into(),
         x: 20.into(),
         y: 20.into(),
+        local_x: 20.into(),
+        local_y: 20.into(),
     };
     let rotary = Rotary { id: 7, delta: -2 };
     assert_eq!(
@@ -1348,6 +1350,8 @@ fn scroll_claim_precedes_app_and_does_not_require_fallback_capacity() {
         dy: Fixed::from_int(-20),
         x: 20.into(),
         y: 20.into(),
+        local_x: 20.into(),
+        local_y: 20.into(),
     };
     let rotary = Rotary { id: 7, delta: -2 };
     let owner = crate::core::reactive::current_world_id();
@@ -1408,6 +1412,8 @@ fn unaccepted_scroll_preserves_payload_and_consumes_in_app_installation_order() 
         dy: 3.into(),
         x: 42.into(),
         y: 57.into(),
+        local_x: 42.into(),
+        local_y: 57.into(),
     };
     let rotary = Rotary { id: 9, delta: -3 };
     for _ in 0..2 {
@@ -1441,6 +1447,8 @@ fn scroll_fallback_capacity_failure_runs_no_partial_listener_and_reuses_scratch(
         dy: Fixed::ZERO,
         x: 20.into(),
         y: 20.into(),
+        local_x: 20.into(),
+        local_y: 20.into(),
     };
     assert_eq!(
         tracked_allocations(|| {
@@ -1492,6 +1500,8 @@ fn scroll_route_rejects_busy_or_foreign_owner_before_mutating_scroll() {
         dy: -Fixed::ONE,
         x: 20.into(),
         y: 20.into(),
+        local_x: 20.into(),
+        local_y: 20.into(),
     };
     let held = fixture
         .pool

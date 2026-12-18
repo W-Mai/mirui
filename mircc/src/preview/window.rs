@@ -146,7 +146,13 @@ impl<B: Surface, F: RendererFactory<B>> Plugin<B, F> for PreviewHostPlugin {
                 st.models_dirty = true;
                 true
             }
-            InputEvent::PointerDown { kind, id, x, y } => {
+            InputEvent::PointerDown {
+                kind,
+                id,
+                button,
+                x,
+                y,
+            } => {
                 if point_in_host_overlay(world, *x, *y) {
                     return false;
                 }
@@ -157,6 +163,7 @@ impl<B: Surface, F: RendererFactory<B>> Plugin<B, F> for PreviewHostPlugin {
                     st.session.queue_input(InputEvent::PointerDown {
                         kind: *kind,
                         id: *id,
+                        button: *button,
                         x: gx,
                         y: gy,
                     });
@@ -197,7 +204,13 @@ impl<B: Surface, F: RendererFactory<B>> Plugin<B, F> for PreviewHostPlugin {
                 // current and clears HUD button hover when moving onto the Guest stage.
                 false
             }
-            InputEvent::PointerUp { kind, id, x, y } => {
+            InputEvent::PointerUp {
+                kind,
+                id,
+                button,
+                x,
+                y,
+            } => {
                 let captured = st.session.guest_wants_pointer();
                 if !captured && point_in_host_overlay(world, *x, *y) {
                     return false;
@@ -206,6 +219,7 @@ impl<B: Surface, F: RendererFactory<B>> Plugin<B, F> for PreviewHostPlugin {
                     st.session.queue_input(InputEvent::PointerUp {
                         kind: *kind,
                         id: *id,
+                        button: *button,
                         x: gx,
                         y: gy,
                     });
@@ -248,12 +262,12 @@ impl<B: Surface, F: RendererFactory<B>> Plugin<B, F> for PreviewHostPlugin {
                 }
                 false
             }
-            InputEvent::Pinch { delta, x, y } => {
+            InputEvent::Magnify { delta, x, y } => {
                 if point_in_host_overlay(world, *x, *y) {
                     return false;
                 }
                 if let Some((gx, gy)) = st.map_pointer_to_guest(*x, *y, false) {
-                    st.session.queue_input(InputEvent::Pinch {
+                    st.session.queue_input(InputEvent::Magnify {
                         delta: *delta,
                         x: gx,
                         y: gy,
@@ -632,12 +646,14 @@ mod tests {
         app.send_input(InputEvent::PointerDown {
             kind: PointerKind::Mouse,
             id: 0,
+            button: mirui::surface::PointerButton::Primary,
             x: Fixed::from_int(620),
             y: Fixed::from_int(64),
         });
         app.send_input(InputEvent::PointerUp {
             kind: PointerKind::Mouse,
             id: 0,
+            button: mirui::surface::PointerButton::Primary,
             x: Fixed::from_int(620),
             y: Fixed::from_int(64),
         });
@@ -657,6 +673,7 @@ mod tests {
         app.send_input(InputEvent::PointerDown {
             kind: PointerKind::Mouse,
             id: 0,
+            button: mirui::surface::PointerButton::Primary,
             x: Fixed::from_int(400),
             y: Fixed::from_int(260),
         });
@@ -669,6 +686,7 @@ mod tests {
         app.send_input(InputEvent::PointerUp {
             kind: PointerKind::Mouse,
             id: 0,
+            button: mirui::surface::PointerButton::Primary,
             x: Fixed::from_int(440),
             y: Fixed::from_int(290),
         });
@@ -678,12 +696,12 @@ mod tests {
             x: Fixed::from_int(400),
             y: Fixed::from_int(260),
         });
-        app.send_input(InputEvent::Pinch {
+        app.send_input(InputEvent::Magnify {
             delta: Fixed::from_f32(0.35),
             x: Fixed::from_int(400),
             y: Fixed::from_int(260),
         });
-        app.send_input(InputEvent::Pinch {
+        app.send_input(InputEvent::Magnify {
             delta: Fixed::from_f32(-0.2),
             x: Fixed::from_int(400),
             y: Fixed::from_int(260),
@@ -1062,6 +1080,7 @@ mod tests {
         app.send_input(InputEvent::PointerDown {
             kind: PointerKind::Mouse,
             id: 0,
+            button: mirui::surface::PointerButton::Primary,
             x: Fixed::from_int(640),
             y: Fixed::from_int(380),
         });
@@ -1089,6 +1108,7 @@ mod tests {
         app.send_input(InputEvent::PointerUp {
             kind: PointerKind::Mouse,
             id: 0,
+            button: mirui::surface::PointerButton::Primary,
             x: Fixed::from_int(760),
             y: Fixed::from_int(320),
         });
@@ -1484,12 +1504,14 @@ mod tests {
                 app.send_input(InputEvent::PointerDown {
                     kind: PointerKind::Mouse,
                     id: 0,
+                    button: mirui::surface::PointerButton::Primary,
                     x: cx,
                     y: cy,
                 });
                 app.send_input(InputEvent::PointerUp {
                     kind: PointerKind::Mouse,
                     id: 0,
+                    button: mirui::surface::PointerButton::Primary,
                     x: cx,
                     y: cy,
                 });
@@ -1542,12 +1564,14 @@ mod tests {
         app.send_input(InputEvent::PointerDown {
             kind: PointerKind::Mouse,
             id: 0,
+            button: mirui::surface::PointerButton::Primary,
             x: card0_x,
             y: card0_y,
         });
         app.send_input(InputEvent::PointerUp {
             kind: PointerKind::Mouse,
             id: 0,
+            button: mirui::surface::PointerButton::Primary,
             x: card0_x,
             y: card0_y,
         });

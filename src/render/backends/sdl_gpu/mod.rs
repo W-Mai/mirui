@@ -354,12 +354,14 @@ impl SdlGpuSurface {
             self.pending.push_back(InputEvent::PointerDown {
                 kind: crate::input::event::input::PointerKind::Touch,
                 id: VIRT_FINGER_A,
+                button: crate::input::event::input::PointerButton::Primary,
                 x: Fixed::from(ax as i32),
                 y: Fixed::from(ay as i32),
             });
             self.pending.push_back(InputEvent::PointerDown {
                 kind: crate::input::event::input::PointerKind::Touch,
                 id: VIRT_FINGER_B,
+                button: crate::input::event::input::PointerButton::Primary,
                 x: Fixed::from(bx as i32),
                 y: Fixed::from(by as i32),
             });
@@ -406,12 +408,14 @@ impl SdlGpuSurface {
         self.pending.push_back(InputEvent::PointerUp {
             kind: crate::input::event::input::PointerKind::Touch,
             id: VIRT_FINGER_A,
+            button: crate::input::event::input::PointerButton::Primary,
             x: Fixed::from(ax as i32),
             y: Fixed::from(ay as i32),
         });
         self.pending.push_back(InputEvent::PointerUp {
             kind: crate::input::event::input::PointerKind::Touch,
             id: VIRT_FINGER_B,
+            button: crate::input::event::input::PointerButton::Primary,
             x: Fixed::from(bx as i32),
             y: Fixed::from(by as i32),
         });
@@ -667,21 +671,31 @@ impl Surface for SdlGpuSurface {
                         self.pending.push_back(input);
                     }
                 }
-                Event::MouseButtonDown { x, y, .. } => {
-                    self.pending.push_back(InputEvent::PointerDown {
-                        kind: crate::input::event::input::PointerKind::Mouse,
-                        id: 0,
-                        x: x.into(),
-                        y: y.into(),
-                    });
+                Event::MouseButtonDown {
+                    mouse_btn, x, y, ..
+                } => {
+                    if let Some(button) = crate::surface::sdl_events::mouse_button(mouse_btn) {
+                        self.pending.push_back(InputEvent::PointerDown {
+                            kind: crate::input::event::input::PointerKind::Mouse,
+                            id: 0,
+                            button,
+                            x: x.into(),
+                            y: y.into(),
+                        });
+                    }
                 }
-                Event::MouseButtonUp { x, y, .. } => {
-                    self.pending.push_back(InputEvent::PointerUp {
-                        kind: crate::input::event::input::PointerKind::Mouse,
-                        id: 0,
-                        x: x.into(),
-                        y: y.into(),
-                    });
+                Event::MouseButtonUp {
+                    mouse_btn, x, y, ..
+                } => {
+                    if let Some(button) = crate::surface::sdl_events::mouse_button(mouse_btn) {
+                        self.pending.push_back(InputEvent::PointerUp {
+                            kind: crate::input::event::input::PointerKind::Mouse,
+                            id: 0,
+                            button,
+                            x: x.into(),
+                            y: y.into(),
+                        });
+                    }
                 }
                 Event::MouseMotion { x, y, .. } => {
                     self.last_mouse_x = x;

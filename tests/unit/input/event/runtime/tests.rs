@@ -340,6 +340,7 @@ fn event_limits_remain_fixed_across_failed_and_successful_bindings() {
                 modifiers: Some(Default::default()),
                 repeat: Some(false),
             },
+            0,
             32,
             32,
         ),
@@ -375,6 +376,7 @@ fn plain_app_input_needs_neither_root_nor_business_capacity() {
                         },
                         0,
                         0,
+                        0,
                     ),
                     Ok(true)
                 );
@@ -384,11 +386,13 @@ fn plain_app_input_needs_neither_root_nor_business_capacity() {
                     &mut world,
                     None,
                     &InputEvent::PointerDown {
+                        button: crate::surface::PointerButton::Primary,
                         kind: crate::input::event::input::PointerKind::Mouse,
                         id: 0,
                         x: Fixed::ZERO,
                         y: Fixed::ZERO,
                     },
+                    0,
                     0,
                     0,
                 ),
@@ -474,14 +478,14 @@ fn structural_flush_prepares_without_notification_service_and_preserves_route_or
         repeat: Some(false),
     };
     assert_eq!(
-        dispatch_input(&mut world, None, &input, 0, 0),
+        dispatch_input(&mut world, None, &input, 0, 0, 0),
         Err(ListenerError::SnapshotCapacity { available: 1 })
     );
     assert_eq!(world.resource::<Trace>().unwrap().len, 0);
     assert_eq!(flush(&mut world), Ok(0));
     assert_eq!(
         tracked_allocations(|| {
-            assert_eq!(dispatch_input(&mut world, None, &input, 0, 0), Ok(true));
+            assert_eq!(dispatch_input(&mut world, None, &input, 0, 0, 0), Ok(true));
         }),
         0
     );
@@ -639,6 +643,7 @@ fn default_commands_install_without_configuration_and_reuse_bounded_storage() {
                             modifiers: Some(Default::default()),
                             repeat: Some(false),
                         },
+                        0,
                         0,
                         0
                     ),

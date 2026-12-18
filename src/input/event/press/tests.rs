@@ -97,6 +97,7 @@ fn setup(capacity: super::super::EventCapacity) -> (World, Entity, Entity) {
 
 fn down() -> InputEvent {
     InputEvent::PointerDown {
+        button: crate::surface::PointerButton::Primary,
         kind: PointerKind::Mouse,
         id: 0,
         x: 10.into(),
@@ -105,6 +106,7 @@ fn down() -> InputEvent {
 }
 fn up() -> InputEvent {
     InputEvent::PointerUp {
+        button: crate::surface::PointerButton::Primary,
         kind: PointerKind::Mouse,
         id: 0,
         x: 10.into(),
@@ -148,6 +150,7 @@ fn a_press_captures_the_original_path_and_ignores_other_pointer_endings() {
         &mut world,
         root,
         InputEvent::PointerUp {
+            button: crate::surface::PointerButton::Primary,
             kind: PointerKind::Touch,
             id: 0,
             x: 10.into(),
@@ -188,6 +191,7 @@ fn drag_multi_pointer_and_platform_cancel_each_end_only_once() {
         (moved(30), PressCancelReason::Gesture),
         (
             InputEvent::PointerDown {
+                button: crate::surface::PointerButton::Primary,
                 kind: PointerKind::Touch,
                 id: 0,
                 x: 10.into(),
@@ -236,6 +240,7 @@ fn long_press_keeps_capture_and_release_need_not_be_a_tap() {
         &mut world,
         root,
         InputEvent::PointerUp {
+            button: crate::surface::PointerButton::Primary,
             kind: PointerKind::Mouse,
             id: 0,
             x: 120.into(),

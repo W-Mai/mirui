@@ -155,6 +155,7 @@ fn multiple_hover_pointers_form_a_union_and_contact_does_not_reset_it() {
         &mut world,
         root,
         InputEvent::PointerDown {
+            button: crate::surface::PointerButton::Primary,
             kind: PointerKind::Mouse,
             id: 0,
             x: 10.into(),
@@ -403,6 +404,7 @@ fn raw_input_delivers_hover_before_gestures_and_rechecks_callback_mutations() {
             (
                 10,
                 InputEvent::PointerDown {
+                    button: crate::surface::PointerButton::Primary,
                     kind: PointerKind::Mouse,
                     id: 0,
                     x: 10.into(),
@@ -412,6 +414,7 @@ fn raw_input_delivers_hover_before_gestures_and_rechecks_callback_mutations() {
             (
                 20,
                 InputEvent::PointerUp {
+                    button: crate::surface::PointerButton::Primary,
                     kind: PointerKind::Mouse,
                     id: 0,
                     x: 10.into(),

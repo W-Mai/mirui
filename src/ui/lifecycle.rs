@@ -230,6 +230,8 @@ fn apply_input_attach_plan(world: &mut World, entity: Entity, plan: &[InputAttac
                         if prepared.hooks.iter().any(|hook| hook.gesture) {
                             world.insert(entity, crate::ui::HitTarget);
                             world.insert(entity, crate::ui::InteractionFeedback);
+                        } else if prepared.hooks.iter().any(|hook| hook.hit_target) {
+                            world.insert(entity, crate::ui::HitTarget);
                         }
                     } else {
                         ready = false;

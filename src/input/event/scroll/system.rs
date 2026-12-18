@@ -2,7 +2,7 @@ use super::components::{ScrollAxis, ScrollConfig, ScrollOffset, TouchAction};
 use super::controller::{Driver, ScrollMotion, displace};
 use crate::ecs::{Entity, World};
 use crate::input::event::hit_test::hit_test;
-use crate::input::event::input::InputEvent;
+use crate::input::event::input::{InputEvent, PointerButton};
 use crate::types::{Fixed, Fixed64};
 
 use super::bounds::scroll_bounds;
@@ -83,7 +83,12 @@ pub fn scroll_system(
     screen_h: u16,
 ) {
     let pointer_down_target = match event {
-        InputEvent::PointerDown { x, y, .. } => hit_test(world, root, *x, *y, screen_w, screen_h),
+        InputEvent::PointerDown {
+            button: PointerButton::Primary,
+            x,
+            y,
+            ..
+        } => hit_test(world, root, *x, *y, screen_w, screen_h),
         _ => None,
     };
     let now_ms = scroll_time_ms(world);
@@ -236,7 +241,13 @@ pub(crate) fn scroll_system_with_target(
         return false;
     }
     match event {
-        InputEvent::PointerDown { kind, id, x, y } => {
+        InputEvent::PointerDown {
+            kind,
+            id,
+            button: PointerButton::Primary,
+            x,
+            y,
+        } => {
             super::commands::cancel_chain(world, pointer_down_target);
             if let Some(state) = world.resource_mut::<ScrollDragState>() {
                 state.pointer = (*kind, *id);
@@ -376,7 +387,10 @@ pub(crate) fn scroll_system_with_target(
         InputEvent::PointerCancel { .. } | InputEvent::AppSuspend => {
             cancel_scroll_drag(world);
         }
-        InputEvent::PointerUp { .. } => {
+        InputEvent::PointerUp {
+            button: PointerButton::Primary,
+            ..
+        } => {
             let target_entity = {
                 let Some(state) = world.resource::<ScrollDragState>() else {
                     return false;

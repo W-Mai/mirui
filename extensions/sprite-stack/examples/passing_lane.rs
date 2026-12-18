@@ -280,8 +280,26 @@ mod tests {
         let y = rect.y + rect.h / Fixed::from_int(2);
         let kind = PointerKind::Mouse;
         app.add_resource(SimulatedInput::new(vec![
-            SimCommand::at(0, InputEvent::PointerDown { kind, id: 0, x, y }),
-            SimCommand::at(0, InputEvent::PointerUp { kind, id: 0, x, y }),
+            SimCommand::at(
+                0,
+                InputEvent::PointerDown {
+                    kind,
+                    id: 0,
+                    button: mirui::surface::PointerButton::Primary,
+                    x,
+                    y,
+                },
+            ),
+            SimCommand::at(
+                0,
+                InputEvent::PointerUp {
+                    kind,
+                    id: 0,
+                    button: mirui::surface::PointerButton::Primary,
+                    x,
+                    y,
+                },
+            ),
         ]));
         assert!(!app.tick());
     }

@@ -341,6 +341,77 @@ impl World {
         self.insert_resource(regions);
     }
 
+    /// Mark a widget-local logical rectangle as damaged by mapping it through
+    /// the entity's scroll-adjusted layout rect, 2D/3D transforms, and ancestor
+    /// clips into `ExactDirtyRegions` (zero heap allocations).
+    /// Also invalidates any `OffscreenRender` / `MirrorOf` texture cache along
+    /// the entity's ancestor chain.
+    pub fn invalidate_local_rect(&mut self, entity: Entity, rect: Rect) {
+        if rect.w <= Fixed::ZERO
+            || rect.h <= Fixed::ZERO
+            || !self.is_alive(entity)
+            || crate::ui::branch::is_hidden_in_tree(self, entity)
+        {
+            return;
+        }
+        let Some((layout_rect, affine, projective)) =
+            super::geometry::widget_render_geometry(self, entity)
+        else {
+            return;
+        };
+        let shifted = Rect {
+            x: layout_rect.x + rect.x,
+            y: layout_rect.y + rect.y,
+            w: rect.w,
+            h: rect.h,
+        };
+        let mut bounds = super::geometry::transformed_clip_bounds(shifted, affine, projective);
+        let limit = self.live_entity_count();
+        let mut current = Some(entity);
+        for _ in 0..=limit {
+            let Some(node) = current else {
+                break;
+            };
+            if super::offscreen::config(self, node).is_some() {
+                if let Some(generation) = self.get_mut::<super::OffscreenGeneration>(node) {
+                    generation.0 = generation.0.wrapping_add(1);
+                } else {
+                    self.insert(node, super::OffscreenGeneration(1));
+                }
+                if let Some(outputs) = self.resource::<super::Outputs<super::WidgetTexture>>() {
+                    outputs.invalidate(node);
+                }
+            }
+            if let Some(clip) = super::widgets::follow_bounds::clip(self, node) {
+                bounds = bounds.and_then(|rect| rect.intersect(&clip));
+            }
+            if node != entity
+                && (self.has::<crate::input::event::scroll::ScrollOffset>(node)
+                    || self
+                        .get::<super::Style>(node)
+                        .is_some_and(|style| style.clip_children))
+            {
+                let clip = super::geometry::widget_render_geometry(self, node).and_then(
+                    |(anc_rect, anc_affine, anc_projective)| {
+                        super::geometry::transformed_clip_bounds(
+                            anc_rect,
+                            anc_affine,
+                            anc_projective,
+                        )
+                    },
+                );
+                bounds = bounds.and_then(|rect| clip.and_then(|clip| rect.intersect(&clip)));
+            }
+            current = self.get::<super::Parent>(node).map(|parent| parent.0);
+        }
+        if let Some(bounds) = bounds
+            && bounds.w > Fixed::ZERO
+            && bounds.h > Fixed::ZERO
+        {
+            self.invalidate_rect(bounds);
+        }
+    }
+
     pub(crate) fn visit_attached_subtree(
         &mut self,
         root: Entity,
@@ -356,6 +427,36 @@ impl World {
     /// Sweep layout and visual dirty markers from a subtree before hiding it.
     pub fn clear_subtree_dirty(&mut self, root: Entity) {
         DirtyTraversal::new(self, root).walk(false);
+    }
+}
+
+#[mirui::native(name = "dirty")]
+impl crate::ecs::commands::DeferredCommands<'_> {
+    /// Queue a logical dirty rectangle without invalidating layout.
+    pub fn invalidate_rect(&mut self, rect: Rect) {
+        self.apply_resource(rect, |world, rect| {
+            world.invalidate_rect(rect);
+        });
+    }
+
+    /// Queue a widget-local logical dirty rectangle without invalidating layout.
+    pub fn invalidate_local_rect(&mut self, entity: Entity, rect: Rect) {
+        self.apply(entity, rect, |world, entity, rect| {
+            world.invalidate_local_rect(entity, rect);
+            Ok(())
+        });
+    }
+}
+
+impl crate::ecs::CommandCapacity {
+    /// Reserve deferred logical dirty rectangles.
+    pub const fn invalidate_rect(self, count: usize) -> Self {
+        self.resource_value::<Rect>(count)
+    }
+
+    /// Reserve deferred widget-local dirty rectangles.
+    pub const fn invalidate_local_rect(self, count: usize) -> Self {
+        self.entity_value::<Rect>(count)
     }
 }
 
@@ -1095,5 +1196,267 @@ mod tests {
         };
         assert_eq!(empty.affected_regions().next(), None);
         assert_eq!(empty.bounding_rect(), None);
+    }
+
+    #[crate::component]
+    struct DynamicFill;
+
+    struct DynamicFillColor(crate::types::Color);
+
+    #[crate::view(component = DynamicFill)]
+    fn render_dynamic_fill(_marker: component!(), color: res!(DynamicFillColor), paint: paint!()) {
+        let area = paint.rect();
+        let transform = paint.transform();
+        let quad = paint.quad();
+        paint.draw(&crate::render::DrawCommand::Fill {
+            area,
+            transform,
+            quad,
+            color: color.0,
+            radius: Fixed::ZERO,
+            opa: 255,
+        });
+    }
+
+    struct PendingLocalDamage {
+        target: Entity,
+        rect: Rect,
+        armed: bool,
+    }
+
+    #[crate::system]
+    fn issue_local_damage(pending: res!(mut PendingLocalDamage), commands: commands!()) {
+        if pending.armed {
+            pending.armed = false;
+            commands.invalidate_local_rect(pending.target, pending.rect);
+        }
+    }
+
+    #[test]
+    fn invalidate_local_rect_maps_scroll_transform_clips_and_stays_zero_alloc() {
+        use crate::app::{App, AppConfig};
+        use crate::input::event::scroll::ScrollOffset;
+        use crate::surface::framebuf::FramebufSurface;
+        use crate::types::{Dimension, Transform};
+        use crate::ui::layout::{LayoutStyle, Position};
+        use crate::ui::widgets::WidgetTransform;
+        use crate::ui::{Children, Parent};
+
+        let mut app = App::builder(FramebufSurface::headless(200, 200))
+            .with_config(AppConfig::default())
+            .build();
+        let root = app.spawn_root().id();
+
+        let container = crate::ui::builder::WidgetBuilder::new(&mut app.world)
+            .layout(LayoutStyle {
+                position: Position::Absolute,
+                left: Dimension::Px(Fixed::from_int(20)),
+                top: Dimension::Px(Fixed::from_int(30)),
+                width: Dimension::Px(Fixed::from_int(80)),
+                height: Dimension::Px(Fixed::from_int(80)),
+                ..LayoutStyle::default()
+            })
+            .clip_children(true)
+            .id();
+        app.world.insert(
+            container,
+            ScrollOffset {
+                x: Fixed::from_int(5),
+                y: Fixed::from_int(10),
+            },
+        );
+        app.world.insert(container, Parent(root));
+
+        let child = crate::ui::builder::WidgetBuilder::new(&mut app.world)
+            .layout(LayoutStyle {
+                position: Position::Absolute,
+                left: Dimension::Px(Fixed::from_int(15)),
+                top: Dimension::Px(Fixed::from_int(20)),
+                width: Dimension::Px(Fixed::from_int(100)),
+                height: Dimension::Px(Fixed::from_int(100)),
+                ..LayoutStyle::default()
+            })
+            .id();
+        app.world.insert(child, Parent(container));
+        app.world.insert(container, Children(alloc::vec![child]));
+
+        let scaled = crate::ui::builder::WidgetBuilder::new(&mut app.world)
+            .layout(LayoutStyle {
+                position: Position::Absolute,
+                left: Dimension::Px(Fixed::from_int(120)),
+                top: Dimension::Px(Fixed::from_int(20)),
+                width: Dimension::Px(Fixed::from_int(40)),
+                height: Dimension::Px(Fixed::from_int(40)),
+                ..LayoutStyle::default()
+            })
+            .id();
+        app.world.insert(
+            scaled,
+            WidgetTransform(Transform::scale(Fixed::from_int(2), Fixed::from_int(2))),
+        );
+        app.world.insert(scaled, Parent(root));
+        app.world
+            .insert(root, Children(alloc::vec![container, scaled]));
+
+        app.render().unwrap();
+        assert!(!app.world.has::<Dirty>(child));
+        assert!(!app.world.has::<VisualDirty>(child));
+
+        // Child screen origin is (20+15-5, 30+20-10) = (30, 40).
+        // Local rect (50, 50, 60, 60) -> (80, 90, 60, 60), clipped by container (20, 30, 80, 80) -> (80, 90, 20, 20).
+        let allocs = crate::test_support::tracked_allocations(|| {
+            app.world
+                .invalidate_local_rect(child, Rect::new(50, 50, 60, 60));
+        });
+        assert_eq!(allocs, 0, "invalidate_local_rect must allocate 0 bytes");
+        assert!(!app.world.has::<Dirty>(child));
+        assert!(!app.world.has::<VisualDirty>(child));
+        assert!(!app.world.has::<Dirty>(container));
+
+        let viewport = crate::types::Viewport::new(200, 200, Fixed::ONE);
+        let plan = crate::ui::render_system::collect_dirty_regions(&mut app.world, root, &viewport)
+            .unwrap();
+        assert_eq!(plan.rects, alloc::vec![Rect::new(80, 90, 20, 20)]);
+        app.world
+            .resource_mut::<ExactDirtyRegions>()
+            .unwrap()
+            .acknowledge();
+
+        // Empty or completely clipped local rects are no-ops.
+        app.world
+            .invalidate_local_rect(child, Rect::new(0, 0, 0, 10));
+        app.world
+            .invalidate_local_rect(child, Rect::new(200, 200, 10, 10));
+        assert!(
+            app.world
+                .resource::<ExactDirtyRegions>()
+                .unwrap()
+                .is_empty()
+        );
+
+        // 2x centered scale around (140, 40) maps local (20, 20, 10, 10) -> (140, 40, 20, 20).
+        app.world
+            .invalidate_local_rect(scaled, Rect::new(20, 20, 10, 10));
+        let plan = crate::ui::render_system::collect_dirty_regions(&mut app.world, root, &viewport)
+            .unwrap();
+        assert_eq!(plan.rects, alloc::vec![Rect::new(140, 40, 20, 20)]);
+    }
+
+    #[test]
+    fn commands_invalidate_local_rect_preserves_offscreen_render_coherence() {
+        use crate::app::{App, AppConfig};
+        use crate::surface::FramebufferAccess;
+        use crate::surface::framebuf::FramebufSurface;
+        use crate::types::{Color, Dimension};
+        use crate::ui::layout::{LayoutStyle, Position};
+        use crate::ui::{Children, OffscreenGeneration, OffscreenRender, Parent};
+
+        let red = Color::rgb(255, 0, 0);
+        let blue = Color::rgb(0, 0, 255);
+        let green = Color::rgb(0, 255, 0);
+
+        let mut app = App::builder(FramebufSurface::headless(64, 64))
+            .with_config(AppConfig::default().with_offscreen_pool_budget(64 * 1024))
+            .build();
+        app.with_widget(render_dynamic_fill::view());
+        app.world.insert_resource(DynamicFillColor(red));
+
+        let root = app.spawn_root().id();
+        let cached = crate::ui::builder::WidgetBuilder::new(&mut app.world)
+            .layout(LayoutStyle {
+                position: Position::Absolute,
+                left: Dimension::Px(Fixed::from_int(8)),
+                top: Dimension::Px(Fixed::from_int(8)),
+                width: Dimension::Px(Fixed::from_int(32)),
+                height: Dimension::Px(Fixed::from_int(32)),
+                ..LayoutStyle::default()
+            })
+            .id();
+        app.world.insert(cached, OffscreenRender::new());
+        app.world.insert(cached, Parent(root));
+
+        let fill = crate::ui::builder::WidgetBuilder::new(&mut app.world)
+            .layout(LayoutStyle {
+                position: Position::Absolute,
+                left: Dimension::Px(Fixed::ZERO),
+                top: Dimension::Px(Fixed::ZERO),
+                width: Dimension::Px(Fixed::from_int(32)),
+                height: Dimension::Px(Fixed::from_int(32)),
+                ..LayoutStyle::default()
+            })
+            .id();
+        app.world.insert(fill, DynamicFill);
+        app.world.insert(fill, Parent(cached));
+        app.world.insert(cached, Children(alloc::vec![fill]));
+        app.world.insert(root, Children(alloc::vec![cached]));
+
+        app.world.insert_resource(PendingLocalDamage {
+            target: fill,
+            rect: Rect::new(0, 0, 32, 32),
+            armed: false,
+        });
+        app.add_system(issue_local_damage::system());
+
+        app.render().unwrap();
+        assert_eq!(
+            app.backend
+                .framebuffer()
+                .read_pixels()
+                .unwrap()
+                .get_pixel(20, 20),
+            red
+        );
+        let gen_after_first = app
+            .world
+            .get::<OffscreenGeneration>(cached)
+            .map_or(0, |g| g.0);
+
+        // Mutate fill color without Dirty/VisualDirty and damage via Commands::invalidate_local_rect.
+        app.world.resource_mut::<DynamicFillColor>().unwrap().0 = blue;
+        app.world
+            .resource_mut::<PendingLocalDamage>()
+            .unwrap()
+            .armed = true;
+        app.update_tick();
+        assert!(!app.world.has::<Dirty>(fill));
+        assert!(!app.world.has::<VisualDirty>(fill));
+        assert!(!app.world.has::<Dirty>(cached));
+        assert!(!app.world.has::<VisualDirty>(cached));
+        assert_eq!(
+            app.world.get::<OffscreenGeneration>(cached).map(|g| g.0),
+            Some(gen_after_first + 1)
+        );
+
+        app.render().unwrap();
+        assert_eq!(
+            app.backend
+                .framebuffer()
+                .read_pixels()
+                .unwrap()
+                .get_pixel(20, 20),
+            blue,
+            "OffscreenRender ancestor must re-render on Commands::invalidate_local_rect"
+        );
+
+        // Steady-state subsequent invalidation allocates 0 bytes and updates pixels again.
+        app.world.resource_mut::<DynamicFillColor>().unwrap().0 = green;
+        let allocs = crate::test_support::tracked_allocations(|| {
+            app.world
+                .invalidate_local_rect(fill, Rect::new(0, 0, 32, 32));
+        });
+        assert_eq!(allocs, 0);
+        assert_eq!(
+            app.world.get::<OffscreenGeneration>(cached).map(|g| g.0),
+            Some(gen_after_first + 2)
+        );
+        app.render().unwrap();
+        assert_eq!(
+            app.backend
+                .framebuffer()
+                .read_pixels()
+                .unwrap()
+                .get_pixel(20, 20),
+            green
+        );
     }
 }

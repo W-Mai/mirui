@@ -18,13 +18,13 @@ use super::callback::{
     AppContext, CallbackContext, EventCallback, PreparationError, PreparedEvent,
 };
 use super::contract::{
-    AppEventSource, AppRoute, AppSource, EntityEventSource, EntityRoute, Event, EventKey,
-    EventRoute, InputSource,
+    AppEventSource, AppRoute, EntityEventSource, EntityRoute, Event, EventKey, EventRoute,
+    InputSource,
 };
 use super::focus::{FocusState, Focusable, PointerFocus};
 use super::gesture::GestureEvent;
 use super::gesture::event::GesturePayload;
-use super::input::{InputEvent, InputPayload};
+use super::input::{InputEvent, InputPayload, SpatialInputPayload};
 use super::notification::{NotificationFlushError, NotificationQueue};
 use crate::ui::view::ViewRegistry;
 use crate::ui::{Parent, UserState};
@@ -242,6 +242,7 @@ struct Entries {
     listeners: Vec<ListenerEntry>,
     limit: usize,
     next: u64,
+    raw_pointer_counts: [usize; 4],
 }
 
 enum DispatchStep {
@@ -394,6 +395,12 @@ impl EventListeners {
         Ok(snapshot)
     }
 
+    pub(crate) fn has_raw_pointer_listener(&self, slot: usize) -> bool {
+        self.entries
+            .try_borrow()
+            .is_ok_and(|entries| entries.raw_pointer_counts[slot] != 0)
+    }
+
     pub(crate) fn has_app_notifications(&self, world: &World) -> Result<bool, ListenerError> {
         self.check_owner(world)?;
         self.prune_retired_entities(world)?;
@@ -466,7 +473,12 @@ impl EventListeners {
                 }) else {
                     return Ok(());
                 };
-                entries.listeners.remove(index)
+                let removed = entries.listeners.remove(index);
+                if let Some(slot) = super::input::raw_pointer_slot(removed.kind) {
+                    entries.raw_pointer_counts[slot] =
+                        entries.raw_pointer_counts[slot].saturating_sub(1);
+                }
+                removed
             };
             drop(removed);
         }
@@ -491,9 +503,13 @@ impl EventListeners {
             owner: self.owner,
             serial,
         };
+        let kind = TypeId::of::<E>();
+        if let Some(slot) = super::input::raw_pointer_slot(kind) {
+            entries.raw_pointer_counts[slot] += 1;
+        }
         entries.listeners.push(ListenerEntry {
             id,
-            kind: TypeId::of::<E>(),
+            kind,
             target,
             callback: Rc::new(listener),
         });
@@ -559,7 +575,12 @@ impl EventListeners {
             let Some(index) = entries.listeners.iter().position(|entry| entry.id == id) else {
                 return Ok(false);
             };
-            entries.listeners.remove(index)
+            let removed = entries.listeners.remove(index);
+            if let Some(slot) = super::input::raw_pointer_slot(removed.kind) {
+                entries.raw_pointer_counts[slot] =
+                    entries.raw_pointer_counts[slot].saturating_sub(1);
+            }
+            removed
         };
         drop(removed);
         Ok(true)
@@ -713,6 +734,37 @@ impl EventListeners {
         Ok(snapshot)
     }
 
+    pub(crate) fn snapshot_spatial_from<'pool, 'event, E>(
+        &'pool self,
+        world: &World,
+        event: &'event E,
+        origin: Option<Entity>,
+        include_app: bool,
+    ) -> Result<ListenerSnapshot<'pool, 'event>, ListenerError>
+    where
+        E: SpatialInputPayload,
+    {
+        let mut snapshot = self.empty_snapshot(world, BorrowedEvent::new(event))?;
+        snapshot.input = origin.and_then(|entity| InputLease::capture(world, entity));
+        if let Some(mut current) = origin
+            && crate::ui::retained::enabled(world, current)
+            && InputBranch::scan(world, current)?.allowed()
+        {
+            while world.is_alive(current) {
+                snapshot.select_listeners(&self.entries, ListenerTarget::Entity(current), None)?;
+                snapshot.select_view_inputs(world, current, None, false)?;
+                let Some(parent) = world.get::<Parent>(current) else {
+                    break;
+                };
+                current = parent.0;
+            }
+        }
+        if include_app {
+            snapshot.select_listeners(&self.entries, ListenerTarget::App, None)?;
+        }
+        Ok(snapshot)
+    }
+
     pub fn snapshot<'pool, 'event, E: Event>(
         &'pool self,
         world: &World,
@@ -731,7 +783,31 @@ impl EventListeners {
         height: u16,
     ) -> Result<BubbleControl, ListenerError>
     where
-        E: InputPayload + Event<Source = AppSource> + Copy + Into<InputEvent>,
+        E: InputPayload + Copy + Into<InputEvent>,
+        E::Source: AppEventSource,
+    {
+        self.dispatch_scroll_at(
+            world,
+            root,
+            event,
+            width,
+            height,
+            (crate::core::time::clock_now_ns() / 1_000_000) as u32,
+        )
+    }
+
+    pub(crate) fn dispatch_scroll_at<E>(
+        &self,
+        world: &mut World,
+        root: Entity,
+        event: &E,
+        width: u16,
+        height: u16,
+        now_ms: u32,
+    ) -> Result<BubbleControl, ListenerError>
+    where
+        E: InputPayload + Copy + Into<InputEvent>,
+        E::Source: AppEventSource,
     {
         let mut snapshot = self.empty_snapshot(world, BorrowedEvent::new(event))?;
         let _owner_scope = crate::core::reactive::OwnerGuard::enter(world);
@@ -742,7 +818,7 @@ impl EventListeners {
             width,
             height,
             None,
-            (crate::core::time::clock_now_ns() / 1_000_000) as u32,
+            now_ms,
         ) {
             return Ok(BubbleControl::Prevent);
         }
@@ -910,6 +986,52 @@ impl ListenerSnapshot<'_, '_> {
             }
         }
         Ok(BubbleControl::Allow)
+    }
+
+    pub(crate) fn run_spatial<E: SpatialInputPayload>(
+        self,
+        world: &mut World,
+        base: E,
+    ) -> Result<Option<ListenerTarget>, ListenerError> {
+        if self.owner != world.id() {
+            return Err(ListenerError::ForeignOwner);
+        }
+        let _owner_scope = crate::core::reactive::OwnerGuard::enter(world);
+        let (sx, sy) = base.surface_point();
+        for step in &self.scratch.steps {
+            if self.input.is_some_and(|lease| !lease.valid(world)) {
+                break;
+            }
+            let (target, result) = match step {
+                DispatchStep::Listener {
+                    target,
+                    callback,
+                    view,
+                } => {
+                    if let Some(guard) = view {
+                        let ListenerTarget::Entity(entity) = target else {
+                            continue;
+                        };
+                        if !guard.valid(world, *entity) {
+                            continue;
+                        }
+                    }
+                    let payload = match *target {
+                        ListenerTarget::Entity(entity) => {
+                            let (lx, ly) = super::hit_test::local_point(world, entity, sx, sy);
+                            base.with_local(lx, ly)
+                        }
+                        ListenerTarget::App => base.with_local(sx, sy),
+                    };
+                    let borrowed = BorrowedEvent::new(&payload);
+                    (*target, callback.invoke(world, &borrowed, *target)?)
+                }
+            };
+            if result == BubbleControl::Prevent {
+                return Ok(Some(target));
+            }
+        }
+        Ok(None)
     }
 }
 

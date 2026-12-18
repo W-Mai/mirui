@@ -84,9 +84,37 @@ pub enum PointerKind {
     Unknown,
 }
 
+/// Pointer button identity for mouse and stylus button presses.
+#[mirui::native]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum PointerButton {
+    #[default]
+    Primary,
+    Secondary,
+    Middle,
+}
+
+impl PointerButton {
+    #[inline]
+    pub(crate) const fn bit(self) -> u8 {
+        match self {
+            Self::Primary => 1,
+            Self::Secondary => 2,
+            Self::Middle => 4,
+        }
+    }
+}
+
 /// A typed platform input payload.
 #[doc(hidden)]
 pub trait InputPayload: Event<Route = InputFallback> + sealed::InputPayload {}
+
+pub(crate) trait SpatialInputPayload:
+    InputPayload + Event<Source = InputSource> + Copy
+{
+    fn surface_point(&self) -> (Fixed, Fixed);
+    fn with_local(self, local_x: Fixed, local_y: Fixed) -> Self;
+}
 
 /// One complete text fragment delivered by an input source.
 #[mirui::native(opaque, event(no_emit))]
@@ -132,12 +160,32 @@ macro_rules! typed_inputs {
         /// Suspend/resume/quit variants are requests, not state notifications.
         #[derive(Clone, Debug)]
         pub enum InputEvent {
-            PointerDown { kind: PointerKind, id: u8, x: Fixed, y: Fixed },
+            PointerDown { kind: PointerKind, id: u8, button: PointerButton, x: Fixed, y: Fixed },
             PointerMove { kind: PointerKind, id: u8, x: Fixed, y: Fixed },
-            PointerUp { kind: PointerKind, id: u8, x: Fixed, y: Fixed },
+            PointerUp { kind: PointerKind, id: u8, button: PointerButton, x: Fixed, y: Fixed },
             PointerCancel { kind: PointerKind, id: u8, x: Fixed, y: Fixed },
             PointerEnter { kind: PointerKind, id: u8 },
             PointerLeave { kind: PointerKind, id: u8 },
+            /// Wheel and trackpad displacement in logical pixels, including platform momentum.
+            Wheel {
+                /// Horizontal displacement; positive values increase the scroll offset.
+                dx: Fixed,
+                /// Vertical displacement; positive values decrease the scroll offset.
+                dy: Fixed,
+                /// Pointer anchor in logical surface coordinates.
+                x: Fixed,
+                /// Pointer anchor in logical surface coordinates.
+                y: Fixed,
+            },
+            /// Trackpad pinch magnification or modifier-wheel zoom anchored at `(x, y)`.
+            Magnify {
+                /// Incremental magnification delta (positive zooms in, negative zooms out).
+                delta: Fixed,
+                /// Pointer anchor in logical surface coordinates.
+                x: Fixed,
+                /// Pointer anchor in logical surface coordinates.
+                y: Fixed,
+            },
             HostFocus { focused: bool },
             HostVisibility { visible: bool },
             TextCommitted(TextCommitted),
@@ -180,26 +228,6 @@ macro_rules! typed_inputs {
 
 typed_inputs! {
     Rotary(AppSource) { id: u8, delta: i16 },
-    /// Wheel and trackpad displacement in logical pixels, including platform momentum.
-    Wheel(AppSource) {
-        /// Horizontal displacement; positive values increase the scroll offset.
-        dx: Fixed,
-        /// Vertical displacement; positive values decrease the scroll offset.
-        dy: Fixed,
-        /// Pointer anchor in logical surface coordinates.
-        x: Fixed,
-        /// Pointer anchor in logical surface coordinates.
-        y: Fixed,
-    },
-    /// Trackpad pinch magnification or modifier-wheel zoom anchored at `(x, y)`.
-    Pinch(AppSource) {
-        /// Incremental magnification delta (positive zooms in, negative zooms out).
-        delta: Fixed,
-        /// Pointer anchor in logical surface coordinates.
-        x: Fixed,
-        /// Pointer anchor in logical surface coordinates.
-        y: Fixed,
-    },
     Key(InputSource) {
         code: u32,
         /// Keyboard position, or `None` for sources without physical key identity.
@@ -210,6 +238,165 @@ typed_inputs! {
         /// Platform auto-repeat flag, or `None` when unavailable.
         repeat: Option<bool>,
     },
+}
+
+/// Raw pointer press event delivered with entity-local coordinates.
+#[mirui::native(event(no_emit))]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct PointerDown {
+    pub kind: PointerKind,
+    pub id: u8,
+    pub button: PointerButton,
+    pub x: Fixed,
+    pub y: Fixed,
+    pub local_x: Fixed,
+    pub local_y: Fixed,
+}
+
+/// Raw pointer movement event delivered with entity-local coordinates.
+#[mirui::native(event(no_emit))]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct PointerMove {
+    pub kind: PointerKind,
+    pub id: u8,
+    pub x: Fixed,
+    pub y: Fixed,
+    pub local_x: Fixed,
+    pub local_y: Fixed,
+}
+
+/// Raw pointer release event delivered with entity-local coordinates.
+#[mirui::native(event(no_emit))]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct PointerUp {
+    pub kind: PointerKind,
+    pub id: u8,
+    pub button: PointerButton,
+    pub x: Fixed,
+    pub y: Fixed,
+    pub local_x: Fixed,
+    pub local_y: Fixed,
+}
+
+/// Raw pointer cancellation event delivered with entity-local coordinates.
+#[mirui::native(event(no_emit))]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct PointerCancel {
+    pub kind: PointerKind,
+    pub id: u8,
+    pub x: Fixed,
+    pub y: Fixed,
+    pub local_x: Fixed,
+    pub local_y: Fixed,
+}
+
+/// Wheel and trackpad displacement in logical pixels, including platform momentum.
+#[mirui::native(event(no_emit))]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Wheel {
+    /// Horizontal displacement; positive values increase the scroll offset.
+    pub dx: Fixed,
+    /// Vertical displacement; positive values decrease the scroll offset.
+    pub dy: Fixed,
+    /// Pointer anchor in logical surface coordinates.
+    pub x: Fixed,
+    /// Pointer anchor in logical surface coordinates.
+    pub y: Fixed,
+    /// Pointer anchor in the listener entity's local logical coordinates.
+    pub local_x: Fixed,
+    /// Pointer anchor in the listener entity's local logical coordinates.
+    pub local_y: Fixed,
+}
+
+/// Trackpad pinch magnification or modifier-wheel zoom anchored at `(x, y)`.
+#[mirui::native(event(no_emit))]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Magnify {
+    /// Incremental magnification delta (positive zooms in, negative zooms out).
+    pub delta: Fixed,
+    /// Pointer anchor in logical surface coordinates.
+    pub x: Fixed,
+    /// Pointer anchor in logical surface coordinates.
+    pub y: Fixed,
+    /// Pointer anchor in the listener entity's local logical coordinates.
+    pub local_x: Fixed,
+    /// Pointer anchor in the listener entity's local logical coordinates.
+    pub local_y: Fixed,
+}
+
+macro_rules! spatial_inputs {
+    ($($kind:ident),+ $(,)?) => {
+        $(
+            impl Event for $kind {
+                type Route = InputFallback;
+                type Source = InputSource;
+                type Options = ();
+                const __HIT_TARGET: bool = true;
+            }
+
+            impl sealed::InputPayload for $kind {}
+            impl InputPayload for $kind {}
+
+            impl SpatialInputPayload for $kind {
+                #[inline]
+                fn surface_point(&self) -> (Fixed, Fixed) {
+                    (self.x, self.y)
+                }
+
+                #[inline]
+                fn with_local(mut self, local_x: Fixed, local_y: Fixed) -> Self {
+                    self.local_x = local_x;
+                    self.local_y = local_y;
+                    self
+                }
+            }
+        )+
+    };
+}
+
+spatial_inputs!(
+    PointerDown,
+    PointerMove,
+    PointerUp,
+    PointerCancel,
+    Wheel,
+    Magnify,
+);
+
+impl From<Wheel> for InputEvent {
+    fn from(payload: Wheel) -> Self {
+        Self::Wheel {
+            dx: payload.dx,
+            dy: payload.dy,
+            x: payload.x,
+            y: payload.y,
+        }
+    }
+}
+
+impl From<Magnify> for InputEvent {
+    fn from(payload: Magnify) -> Self {
+        Self::Magnify {
+            delta: payload.delta,
+            x: payload.x,
+            y: payload.y,
+        }
+    }
+}
+
+#[inline]
+pub(crate) fn raw_pointer_slot(kind: core::any::TypeId) -> Option<usize> {
+    if kind == core::any::TypeId::of::<PointerDown>() {
+        Some(0)
+    } else if kind == core::any::TypeId::of::<PointerMove>() {
+        Some(1)
+    } else if kind == core::any::TypeId::of::<PointerUp>() {
+        Some(2)
+    } else if kind == core::any::TypeId::of::<PointerCancel>() {
+        Some(3)
+    } else {
+        None
+    }
 }
 
 impl Key {
@@ -228,7 +415,7 @@ impl Key {
     }
 }
 
-/// Focused keyboard selectors available on component nodes.
+/// Input selectors available on component nodes.
 #[allow(non_upper_case_globals)]
 pub trait InputSelectors: Component {
     const CompositionStarted: EventKey<crate::ui::text_input::CompositionStarted> =
@@ -238,7 +425,13 @@ pub trait InputSelectors: Component {
     const CompositionEnded: EventKey<crate::ui::text_input::CompositionEnded> =
         crate::ui::text_input::CompositionEnded::EVENT;
     const Key: EventKey<Key> = Key::EVENT;
+    const Magnify: EventKey<Magnify> = Magnify::EVENT;
+    const PointerCancel: EventKey<PointerCancel> = PointerCancel::EVENT;
+    const PointerDown: EventKey<PointerDown> = PointerDown::EVENT;
+    const PointerMove: EventKey<PointerMove> = PointerMove::EVENT;
+    const PointerUp: EventKey<PointerUp> = PointerUp::EVENT;
     const TextCommitted: EventKey<TextCommitted> = TextCommitted::EVENT;
+    const Wheel: EventKey<Wheel> = Wheel::EVENT;
 }
 
 impl<T: Component> InputSelectors for T {}
@@ -265,7 +458,7 @@ impl InputEvent {
             | Self::PointerLeave { .. }
             | Self::Rotary { .. }
             | Self::Wheel { .. }
-            | Self::Pinch { .. }
+            | Self::Magnify { .. }
             | Self::Key { .. }
             | Self::TextCommitted(_)
             | Self::TextInput(_)
@@ -290,6 +483,7 @@ mod tests {
             InputEvent::PointerDown {
                 kind: crate::input::event::input::PointerKind::Mouse,
                 id: 0,
+                button: PointerButton::Primary,
                 x: Fixed::ZERO,
                 y: Fixed::ZERO,
             },
@@ -302,6 +496,7 @@ mod tests {
             InputEvent::PointerUp {
                 kind: crate::input::event::input::PointerKind::Mouse,
                 id: 0,
+                button: PointerButton::Primary,
                 x: Fixed::ZERO,
                 y: Fixed::ZERO,
             },
@@ -318,7 +513,7 @@ mod tests {
                 x: Fixed::ZERO,
                 y: Fixed::ZERO,
             },
-            InputEvent::Pinch {
+            InputEvent::Magnify {
                 delta: Fixed::ONE,
                 x: Fixed::ZERO,
                 y: Fixed::ZERO,

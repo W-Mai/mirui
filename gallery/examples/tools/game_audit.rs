@@ -111,6 +111,7 @@ fn pointer(kind: u8, x: i32, y: i32) -> InputEvent {
         0 => InputEvent::PointerDown {
             kind: k,
             id: 0,
+            button: mirui::surface::PointerButton::Primary,
             x,
             y,
         },
@@ -123,6 +124,7 @@ fn pointer(kind: u8, x: i32, y: i32) -> InputEvent {
         _ => InputEvent::PointerUp {
             kind: k,
             id: 0,
+            button: mirui::surface::PointerButton::Primary,
             x,
             y,
         },

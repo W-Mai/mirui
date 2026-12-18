@@ -168,6 +168,7 @@ mod tests {
         app.render().unwrap();
         let events = [
             InputEvent::PointerDown {
+                button: mirui::surface::PointerButton::Primary,
                 kind: mirui::input::event::input::PointerKind::Mouse,
                 id: 0,
                 x: 10.into(),
@@ -192,6 +193,7 @@ mod tests {
                 y: 10.into(),
             },
             InputEvent::PointerUp {
+                button: mirui::surface::PointerButton::Primary,
                 kind: mirui::input::event::input::PointerKind::Mouse,
                 id: 0,
                 x: 80.into(),

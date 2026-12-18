@@ -31,9 +31,9 @@ help: the following other types implement trait `mirui::input::event::contract::
 error[E0277]: the trait bound `AppSource: mirui::input::event::contract::EntitySourceFor<Pad>` is not satisfied
   --> tests/event_type_contracts/fail/callback_capabilities.rs:16:17
    |
-16 |           let _ = event_callback::<Wheel, EntityContext<Pad>, (), bool>(
+16 |           let _ = event_callback::<Rotary, EntityContext<Pad>, (), bool>(
    |  _________________^
-17 | |             "entity-wheel",
+17 | |             "entity-rotary",
 18 | |             &[],
 19 | |             |(), _, _: Entity, _scope| true,
 20 | |         );
@@ -45,7 +45,7 @@ error[E0277]: the trait bound `AppSource: mirui::input::event::contract::EntityS
              ScrollSource
              WidgetSource<W>
              mirui::input::event::contract::LayoutSource
-   = note: required for `mirui::__macro_support::EntityContext<Pad>` to implement `mirui::__macro_support::CallbackContext<mirui::prelude::Wheel>`
+   = note: required for `mirui::__macro_support::EntityContext<Pad>` to implement `mirui::__macro_support::CallbackContext<mirui::prelude::Rotary>`
 
 error[E0277]: the trait bound `WidgetSource<mirui::ui::widgets::Slider>: mirui::input::event::contract::EntitySourceFor<Pad>` is not satisfied
   --> tests/event_type_contracts/fail/callback_capabilities.rs:21:17

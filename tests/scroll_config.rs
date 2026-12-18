@@ -65,6 +65,7 @@ fn a_policy_on_a_regular_widget_keeps_paint_hit_testing_and_input_in_sync() {
             assert_eq!(app.world.get::<ScrollOffset>(node), Some(&offset(8)));
             let kind = PointerKind::Mouse;
             app.send_input(InputEvent::PointerDown {
+                button: mirui::surface::PointerButton::Primary,
                 kind,
                 id: 1,
                 x: 8.into(),
@@ -86,6 +87,7 @@ fn a_policy_on_a_regular_widget_keeps_paint_hit_testing_and_input_in_sync() {
             assert!(!state.active);
             assert_eq!(state.last_resolved_target, None);
             app.send_input(InputEvent::PointerUp {
+                button: mirui::surface::PointerButton::Primary,
                 kind,
                 id: 1,
                 x: 8.into(),

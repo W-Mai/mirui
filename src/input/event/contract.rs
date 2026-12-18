@@ -27,6 +27,11 @@ pub trait Event: Sized + 'static {
     /// when this is set.
     #[doc(hidden)]
     const __GESTURE: Option<fn(Self::Options, u8) -> bool> = None;
+
+    /// Whether installing a listener for this event automatically marks the
+    /// target entity as a [`HitTarget`](crate::ui::HitTarget).
+    #[doc(hidden)]
+    const __HIT_TARGET: bool = false;
 }
 
 /// The callback decision required by an event route.

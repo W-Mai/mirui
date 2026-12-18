@@ -119,6 +119,7 @@ impl MirrorService {
                         PointerEventKind::Down => InputEvent::PointerDown {
                             kind: PointerKind::Touch,
                             id: 0,
+                            button: mirui::surface::PointerButton::Primary,
                             x: fx,
                             y: fy,
                         },
@@ -131,6 +132,7 @@ impl MirrorService {
                         PointerEventKind::Up => InputEvent::PointerUp {
                             kind: PointerKind::Touch,
                             id: 0,
+                            button: mirui::surface::PointerButton::Primary,
                             x: fx,
                             y: fy,
                         },
