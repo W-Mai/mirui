@@ -2025,25 +2025,41 @@ fn value_size(format: u16) -> Result<usize, ShapeError> {
 fn coverage_index(table: Table<'_>, glyph: u16) -> Result<Option<u16>, ShapeError> {
     match table.u16(0).ok_or_else(malformed)? {
         1 => {
-            let count = table.u16(2).ok_or_else(malformed)?;
-            for index in 0..count {
-                match table.u16(4 + usize::from(index) * 2) {
-                    Some(current) if current == glyph => return Ok(Some(index)),
-                    Some(current) if current > glyph => return Ok(None),
-                    Some(_) => {}
-                    None => return Err(malformed()),
+            let count = usize::from(table.u16(2).ok_or_else(malformed)?);
+            let required = 4usize.checked_add(count * 2).ok_or_else(malformed)?;
+            if table.bytes.len() < required {
+                return Err(malformed());
+            }
+            let (mut lo, mut hi) = (0usize, count);
+            while lo < hi {
+                let mid = lo + (hi - lo) / 2;
+                let current = table.u16(4 + mid * 2).ok_or_else(malformed)?;
+                match current.cmp(&glyph) {
+                    core::cmp::Ordering::Less => lo = mid + 1,
+                    core::cmp::Ordering::Greater => hi = mid,
+                    core::cmp::Ordering::Equal => return Ok(Some(mid as u16)),
                 }
             }
             Ok(None)
         }
         2 => {
-            let count = table.u16(2).ok_or_else(malformed)?;
-            for index in 0..count {
-                let offset = 4 + usize::from(index) * 6;
+            let count = usize::from(table.u16(2).ok_or_else(malformed)?);
+            let required = 4usize.checked_add(count * 6).ok_or_else(malformed)?;
+            if table.bytes.len() < required {
+                return Err(malformed());
+            }
+            let (mut lo, mut hi) = (0usize, count);
+            while lo < hi {
+                let mid = lo + (hi - lo) / 2;
+                let offset = 4 + mid * 6;
                 let start = table.u16(offset).ok_or_else(malformed)?;
                 let end = table.u16(offset + 2).ok_or_else(malformed)?;
-                let base = table.u16(offset + 4).ok_or_else(malformed)?;
-                if (start..=end).contains(&glyph) {
+                if glyph < start {
+                    hi = mid;
+                } else if glyph > end {
+                    lo = mid + 1;
+                } else {
+                    let base = table.u16(offset + 4).ok_or_else(malformed)?;
                     return base
                         .checked_add(glyph - start)
                         .ok_or_else(malformed)
@@ -2067,14 +2083,23 @@ fn class_index(table: Table<'_>, glyph: u16) -> Result<u16, ShapeError> {
             table.u16(6 + usize::from(index) * 2).ok_or_else(malformed)
         }
         2 => {
-            let count = table.u16(2).ok_or_else(malformed)?;
-            for index in 0..count {
-                let offset = 4 + usize::from(index) * 6;
+            let count = usize::from(table.u16(2).ok_or_else(malformed)?);
+            let required = 4usize.checked_add(count * 6).ok_or_else(malformed)?;
+            if table.bytes.len() < required {
+                return Err(malformed());
+            }
+            let (mut lo, mut hi) = (0usize, count);
+            while lo < hi {
+                let mid = lo + (hi - lo) / 2;
+                let offset = 4 + mid * 6;
                 let start = table.u16(offset).ok_or_else(malformed)?;
                 let end = table.u16(offset + 2).ok_or_else(malformed)?;
-                let class = table.u16(offset + 4).ok_or_else(malformed)?;
-                if (start..=end).contains(&glyph) {
-                    return Ok(class);
+                if glyph < start {
+                    hi = mid;
+                } else if glyph > end {
+                    lo = mid + 1;
+                } else {
+                    return table.u16(offset + 4).ok_or_else(malformed);
                 }
             }
             Ok(0)

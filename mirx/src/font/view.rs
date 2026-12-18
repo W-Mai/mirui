@@ -261,7 +261,7 @@ impl<'a> FontView<'a> {
                 .sum(),
         };
         for index in 0..representation_count {
-            view.resolve_representation(index)?;
+            view.resolve_representation(index, true)?;
         }
         if map_record_count % glyph_count != 0 {
             return Err(FontError::AtlasMapRecordCount {
@@ -531,13 +531,14 @@ impl<'a> FontView<'a> {
     }
 
     pub fn representation(self, index: usize) -> Option<FontRepresentationView<'a>> {
-        self.resolve_representation(index)
+        self.resolve_representation(index, false)
             .expect("admitted representation")
     }
 
     fn resolve_representation(
         self,
         index: usize,
+        validate_atlas: bool,
     ) -> Result<Option<FontRepresentationView<'a>>, FontError> {
         let Some(record) = self.metadata.representations().get(index) else {
             return Ok(None);
@@ -601,14 +602,17 @@ impl<'a> FontView<'a> {
                         .ok_or(FontError::AtlasMapOutOfBounds {
                             representation: index,
                         })?;
-                GlyphMap::atlas(
+                let atlas = if validate_atlas {
                     AtlasMap::open(surface.width(), surface.height(), bytes).map_err(|error| {
                         FontError::AtlasMap {
                             representation: index,
                             error,
                         }
-                    })?,
-                )
+                    })?
+                } else {
+                    AtlasMap::from_validated_bytes(surface.width(), surface.height(), bytes)
+                };
+                GlyphMap::atlas(atlas)
             }
         };
         Ok(Some(FontRepresentationView {

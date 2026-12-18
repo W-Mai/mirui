@@ -69,6 +69,16 @@ impl<'a> AtlasMap<'a> {
         Self::from_source(width, height, Records::Wire(bytes))
     }
 
+    /// Reconstructs an [`AtlasMap`] from canonical little-endian 16-byte records
+    /// that were already validated during container admission (`O(1)`, zero scan).
+    pub(crate) const fn from_validated_bytes(width: u32, height: u32, bytes: &'a [u8]) -> Self {
+        Self {
+            width,
+            height,
+            records: Records::Wire(bytes),
+        }
+    }
+
     fn from_source(width: u32, height: u32, records: Records<'a>) -> Result<Self, AtlasMapError> {
         let encoded_len = records
             .len()
