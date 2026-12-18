@@ -30,6 +30,9 @@ impl SwRenderer<'_> {
         let r = radius.min(area.w / 2).min(area.h / 2);
         let (px_x0, px_y0, px_x1, px_y1) = draw_area.pixel_bounds();
         let effective_opa = ((color.a as u16 * opa as u16) / 255) as u8;
+        if effective_opa == 0 {
+            return;
+        }
         let opa_norm =
             Fixed::from_int(effective_opa as i32).map_range((0, 255), (Fixed::ZERO, Fixed::ONE));
 
@@ -131,7 +134,11 @@ impl SwRenderer<'_> {
                                 area.h,
                                 r,
                             );
-                            let final_opa = (cov * opa_norm).map01(255).to_int() as u8;
+                            let final_opa = if cov == Fixed::ONE {
+                                effective_opa
+                            } else {
+                                (cov * opa_norm).map01(255).to_int() as u8
+                            };
                             if final_opa > 0 {
                                 target.blend_pixel_int(px, py, color, final_opa);
                             }
@@ -216,19 +223,42 @@ impl SwRenderer<'_> {
         } else {
             Fixed::ZERO
         };
+        let full_x0 = area.x.ceil().to_int();
+        let full_x1 = area_x_end.floor().to_int();
+        let full_y0 = area.y.ceil().to_int();
+        let full_y1 = area_y_end.floor().to_int();
         let mid_x0 = (area.x + r_int).ceil().to_int();
-        let mid_x1 = (area_x_end - r_int).to_int();
+        let mid_x1 = (area_x_end - r_int).floor().to_int();
         let mid_y0 = (area.y + r_int).ceil().to_int();
-        let mid_y1 = (area_y_end - r_int).to_int();
+        let mid_y1 = (area_y_end - r_int).floor().to_int();
         let has_corners = r > Fixed::ZERO;
         let opa_full = effective_opa == 255;
-        let inner_x0 = mid_x0.max(px_x0);
-        let inner_x1 = mid_x1.min(px_x1);
-        let inner_y0 = mid_y0.max(px_y0);
-        let inner_y1 = mid_y1.min(px_y1);
-        let bulk_interior = !has_corners && opa_full && inner_x0 < inner_x1 && inner_y0 < inner_y1;
-        if bulk_interior {
-            overwrite_rect(&mut target, inner_x0, inner_y0, inner_x1, inner_y1, color);
+
+        // Every pixel inside the clipped interior cross has `cov_x == 1`,
+        // `cov_y == 1`, and `corner_cov == 1`, so bulk-fill those disjoint
+        // spans via the SIMD `fill_axis_aligned` path (both opaque and
+        // translucent, sharp and rounded) and let the per-pixel AA loop
+        // handle only the thin edge strips and four `r×r` corner boxes.
+        let fx0 = full_x0.max(px_x0);
+        let fx1 = full_x1.min(px_x1);
+        let fy0 = full_y0.max(px_y0);
+        let fy1 = full_y1.min(px_y1);
+        let ix0 = mid_x0.max(px_x0);
+        let ix1 = mid_x1.min(px_x1);
+        let iy0 = mid_y0.max(px_y0);
+        let iy1 = mid_y1.min(px_y1);
+        let has_mid_band = iy0 < iy1 && fx0 < fx1;
+        let top_y1 = if has_mid_band { iy0.min(fy1) } else { fy1 };
+        let has_top_strip = ix0 < ix1 && fy0 < top_y1;
+        let has_bot_strip = has_mid_band && ix0 < ix1 && iy1 < fy1;
+        if has_mid_band {
+            fill_axis_aligned(&mut target, fx0, iy0, fx1, iy1, color, effective_opa);
+        }
+        if has_top_strip {
+            fill_axis_aligned(&mut target, ix0, fy0, ix1, top_y1, color, effective_opa);
+        }
+        if has_bot_strip {
+            fill_axis_aligned(&mut target, ix0, iy1, ix1, fy1, color, effective_opa);
         }
 
         // The pixel bounds already intersect the target; reuse that admission for each row.
@@ -251,8 +281,12 @@ impl SwRenderer<'_> {
             let row_full_y = cov_y == Fixed::ONE;
             let in_mid_y = py >= mid_y0 && py < mid_y1;
 
-            let (left_end, right_start) = if bulk_interior && py >= inner_y0 && py < inner_y1 {
-                (inner_x0, inner_x1)
+            let (left_end, right_start) = if has_mid_band && py >= iy0 && py < iy1 {
+                (fx0, fx1)
+            } else if (has_top_strip && py >= fy0 && py < top_y1)
+                || (has_bot_strip && py >= iy1 && py < fy1)
+            {
+                (ix0, ix1)
             } else {
                 (px_x1, px_x1)
             };
@@ -265,7 +299,7 @@ impl SwRenderer<'_> {
 
                     // Hot path: straight-zone fully-opaque pixel — skip
                     // every Fixed multiply and the SDF call.
-                    if row_full_y && col_full_x && in_mid_y && in_mid_x && opa_full {
+                    if row_full_y && col_full_x && (in_mid_y || in_mid_x) && opa_full {
                         format.blend_pixel(
                             pixels,
                             row_start + px as usize * pixel_bytes,
@@ -283,7 +317,7 @@ impl SwRenderer<'_> {
                             .max(Fixed::ZERO)
                             .min(Fixed::ONE)
                     };
-                    let corner_cov = if has_corners && !(in_mid_y && in_mid_x) {
+                    let corner_cov = if has_corners && !(in_mid_y || in_mid_x) {
                         rounded_rect_coverage(
                             Fixed::from_int(px) - area.x,
                             Fixed::from_int(py) - area.y,
@@ -295,8 +329,12 @@ impl SwRenderer<'_> {
                         Fixed::ONE
                     };
 
-                    let final_opa =
-                        (cov_x * cov_y * corner_cov * opa_norm).map01(255).to_int() as u8;
+                    let cov = cov_x * cov_y * corner_cov;
+                    let final_opa = if cov == Fixed::ONE {
+                        effective_opa
+                    } else {
+                        (cov * opa_norm).map01(255).to_int() as u8
+                    };
                     if final_opa > 0 {
                         format.blend_pixel(
                             pixels,

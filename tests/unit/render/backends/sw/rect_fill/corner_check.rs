@@ -651,3 +651,92 @@ fn fill_axis_aligned_blend_mode_honours_caller_folded_opa() {
         p.a,
     );
 }
+
+#[test]
+fn fractional_rounded_fills_match_reference_across_opacities_without_allocating() {
+    for format in [
+        ColorFormat::RGB565,
+        ColorFormat::RGB888,
+        ColorFormat::RGBA8888,
+        ColorFormat::BGRA8888,
+    ] {
+        for alpha_mode in [
+            crate::render::texture::AlphaMode::Opaque,
+            crate::render::texture::AlphaMode::Blend,
+        ] {
+            for origin in [Fixed::from_ratio(-3, 4), Fixed::from_ratio(5, 4)] {
+                for radius in [Fixed::ZERO, Fixed::from_int(3), Fixed::from_ratio(7, 2)] {
+                    for (alpha, opa) in [(255u8, 255u8), (255, 96), (200, 148)] {
+                        for clip in [Rect::new(0, 0, 24, 20), Rect::new(3, 2, 11, 9)] {
+                            let area = Rect {
+                                x: origin,
+                                y: Fixed::from_ratio(7, 4),
+                                w: Fixed::from_ratio(59, 4),
+                                h: Fixed::from_ratio(49, 4),
+                            };
+                            let mut actual = std::vec![29u8; 24 * 20 * format.bytes_per_pixel()];
+                            let mut expected = actual.clone();
+                            let mut target = Texture::new(&mut actual, 24, 20, format).unwrap();
+                            target.alpha_mode = alpha_mode;
+                            let mut reference =
+                                Texture::new(&mut expected, 24, 20, format).unwrap();
+                            reference.alpha_mode = alpha_mode;
+                            let color = Color::rgba(42, 137, 211, alpha);
+                            let mut renderer = SwRenderer::new(target);
+                            let allocations = crate::test_support::tracked_allocations(|| {
+                                renderer.fill_rect(&area, &clip, &color, radius, opa);
+                            });
+                            assert_eq!(allocations, 0);
+
+                            let screen = Rect::new(0, 0, 24, 20);
+                            if let Some(draw) =
+                                area.intersect(&clip).and_then(|d| d.intersect(&screen))
+                            {
+                                let r = radius.min(area.w / 2).min(area.h / 2);
+                                let effective_opa =
+                                    ((u16::from(color.a) * u16::from(opa)) / 255) as u8;
+                                let opa_norm = Fixed::from_int(i32::from(effective_opa))
+                                    .map_range((0, 255), (Fixed::ZERO, Fixed::ONE));
+                                let (x0, y0, x1, y1) = draw.pixel_bounds();
+                                let mut pixels = reference.pixels_mut().unwrap();
+                                for py in y0..y1 {
+                                    for px in x0..x1 {
+                                        let cov_x =
+                                            pixel_axis_coverage(area.x, area.x + area.w, px);
+                                        let cov_y =
+                                            pixel_axis_coverage(area.y, area.y + area.h, py);
+                                        let corner = if r > Fixed::ZERO {
+                                            rounded_rect_coverage(
+                                                Fixed::from_int(px) - area.x,
+                                                Fixed::from_int(py) - area.y,
+                                                area.w,
+                                                area.h,
+                                                r,
+                                            )
+                                        } else {
+                                            Fixed::ONE
+                                        };
+                                        let cov = cov_x * cov_y * corner;
+                                        let final_opa = if cov == Fixed::ONE {
+                                            effective_opa
+                                        } else {
+                                            (cov * opa_norm).map01(255).to_int() as u8
+                                        };
+                                        if final_opa > 0 {
+                                            pixels.blend_pixel_int(px, py, &color, final_opa);
+                                        }
+                                    }
+                                }
+                            }
+                            assert_eq!(
+                                renderer.target.read_pixels().unwrap().bytes(),
+                                reference.read_pixels().unwrap().bytes(),
+                                "format={format:?}, alpha_mode={alpha_mode:?}, origin={origin:?}, radius={radius:?}, alpha={alpha}, opa={opa}, clip={clip:?}"
+                            );
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

@@ -185,3 +185,83 @@ fn rounded_borders_match_the_per_pixel_ring_formula() {
         }
     }
 }
+
+#[test]
+fn aligned_rounded_borders_match_ring_formula_across_formats_clips_and_zero_allocs() {
+    let (width, height) = (44_u16, 36_u16);
+    for format in [
+        ColorFormat::RGB565,
+        ColorFormat::RGB888,
+        ColorFormat::RGBA8888,
+        ColorFormat::BGRA8888,
+    ] {
+        for alpha_mode in [AlphaMode::Opaque, AlphaMode::Blend] {
+            for (radius, border) in [
+                (Fixed::from_int(2), Fixed::ONE),
+                (Fixed::from_int(8), Fixed::from_int(3)),
+                (Fixed::from_int(5), Fixed::from_int(10)),
+            ] {
+                for (alpha, opa) in [(255u8, 255u8), (255, 96), (180, 148)] {
+                    for clip in [Rect::new(0, 0, 44, 36), Rect::new(5, 3, 21, 18)] {
+                        let area = Rect::new(2, 2, 38, 30);
+                        let color = Color::rgba(32, 184, 240, alpha);
+                        let mut actual = alloc::vec![23; usize::from(width) * usize::from(height) * format.bytes_per_pixel()];
+                        let mut expected = actual.clone();
+                        let mut target = Texture::new(&mut actual, width, height, format).unwrap();
+                        target.alpha_mode = alpha_mode;
+                        let mut reference =
+                            Texture::new(&mut expected, width, height, format).unwrap();
+                        reference.alpha_mode = alpha_mode;
+                        let mut renderer = SwRenderer::new(target);
+                        let allocations = crate::test_support::tracked_allocations(|| {
+                            renderer.stroke_rect_inner(&area, &clip, border, &color, radius, opa);
+                        });
+                        assert_eq!(allocations, 0);
+
+                        let r = radius.min(area.w / 2).min(area.h / 2);
+                        let inner_r = (r - border).max(Fixed::ZERO);
+                        let inner_w = (area.w - border * 2).max(Fixed::ZERO);
+                        let inner_h = (area.h - border * 2).max(Fixed::ZERO);
+                        let inner = Rect::new(area.x + border, area.y + border, inner_w, inner_h);
+                        let opacity = Fixed::from_int(i32::from(opa))
+                            .map_range((0, 255), (Fixed::ZERO, Fixed::ONE));
+                        let (x0, y0, x1, y1) = area.intersect(&clip).unwrap().pixel_bounds();
+                        let mut pixels = reference.pixels_mut().unwrap();
+                        for y in y0..y1 {
+                            for x in x0..x1 {
+                                let rel_x = Fixed::from_int(x) - area.x;
+                                let rel_y = Fixed::from_int(y) - area.y;
+                                let outer = rect_pixel_coverage(area, x, y)
+                                    * rounded_rect_coverage(rel_x, rel_y, area.w, area.h, r);
+                                let inside = rect_pixel_coverage(inner, x, y)
+                                    * rounded_rect_coverage(
+                                        rel_x - border,
+                                        rel_y - border,
+                                        inner_w,
+                                        inner_h,
+                                        inner_r,
+                                    );
+                                let base_opa = ((outer - inside).max(Fixed::ZERO) * opacity)
+                                    .map01(255)
+                                    .to_int() as u8;
+                                if base_opa > 0 {
+                                    pixels.blend_pixel(
+                                        Fixed::from_int(x),
+                                        Fixed::from_int(y),
+                                        &color,
+                                        base_opa,
+                                    );
+                                }
+                            }
+                        }
+                        assert_eq!(
+                            renderer.target.read_pixels().unwrap().bytes(),
+                            reference.read_pixels().unwrap().bytes(),
+                            "format={format:?} alpha_mode={alpha_mode:?} r={radius:?} bw={border:?} alpha={alpha} opa={opa} clip={clip:?}"
+                        );
+                    }
+                }
+            }
+        }
+    }
+}

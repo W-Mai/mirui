@@ -74,6 +74,83 @@ impl SwRenderer<'_> {
             }
             return;
         }
+        // Axis-aligned rounded border with integer width: bulk-fill the four
+        // straight edge segments via `fill_axis_aligned` and evaluate the ring
+        // SDF only inside the four `max(ceil(r), bw)` corner boxes.
+        if r > Fixed::ZERO && clip_mask.is_none() && area.is_aligned() && bw.is_integer() {
+            let ax0 = area.x.to_int();
+            let ay0 = area.y.to_int();
+            let ax1 = (area.x + area.w).to_int();
+            let ay1 = (area.y + area.h).to_int();
+            let bw_px = bw.to_int();
+            let c_px = r.ceil().to_int().max(bw_px);
+            if ax1 - ax0 > 2 * c_px && ay1 - ay0 > 2 * c_px {
+                let base_opa = opa_norm.map01(255).to_int() as u8;
+                let effective_opa = ((u16::from(color.a) * u16::from(base_opa)) / 255) as u8;
+                let cx0 = ax0 + c_px;
+                let cx1 = ax1 - c_px;
+                let cy0 = ay0 + c_px;
+                let cy1 = ay1 - c_px;
+                for (left, top, right, bottom) in [
+                    (cx0, ay0, cx1, ay0 + bw_px),
+                    (cx0, ay1 - bw_px, cx1, ay1),
+                    (ax0, cy0, ax0 + bw_px, cy1),
+                    (ax1 - bw_px, cy0, ax1, cy1),
+                ] {
+                    fill_axis_aligned(
+                        &mut target,
+                        left.max(px_x0),
+                        top.max(px_y0),
+                        right.min(px_x1),
+                        bottom.min(px_y1),
+                        color,
+                        effective_opa,
+                    );
+                }
+                let inner = Rect::new(area.x + bw, area.y + bw, inner_w, inner_h);
+                for (qx0, qy0, qx1, qy1) in [
+                    (ax0, ay0, cx0, cy0),
+                    (cx1, ay0, ax1, cy0),
+                    (ax0, cy1, cx0, ay1),
+                    (cx1, cy1, ax1, ay1),
+                ] {
+                    let bx0 = qx0.max(px_x0);
+                    let by0 = qy0.max(px_y0);
+                    let bx1 = qx1.min(px_x1);
+                    let by1 = qy1.min(px_y1);
+                    for py in by0..by1 {
+                        let rel_y = Fixed::from_int(py) - area.y;
+                        let inner_rel_y = rel_y - bw;
+                        for px in bx0..bx1 {
+                            let rel_x = Fixed::from_int(px) - area.x;
+                            let outer_cov = rounded_rect_coverage(rel_x, rel_y, area.w, area.h, r);
+                            if outer_cov == Fixed::ZERO {
+                                continue;
+                            }
+                            let inner_cov = rect_pixel_coverage(inner, px, py)
+                                * rounded_rect_coverage(
+                                    rel_x - bw,
+                                    inner_rel_y,
+                                    inner_w,
+                                    inner_h,
+                                    inner_r,
+                                );
+                            let border_cov = (outer_cov - inner_cov).max(Fixed::ZERO);
+                            let final_opa = (border_cov * opa_norm).map01(255).to_int() as u8;
+                            if final_opa > 0 {
+                                target.blend_pixel(
+                                    Fixed::from_int(px),
+                                    Fixed::from_int(py),
+                                    color,
+                                    final_opa,
+                                );
+                            }
+                        }
+                    }
+                }
+                return;
+            }
+        }
         let inner = Rect::new(area.x + bw, area.y + bw, inner_w, inner_h);
         let inner_x0 = inner.x.ceil().to_int().clamp(px_x0, px_x1);
         // If no whole pixel fits, the interval to skip is empty.
