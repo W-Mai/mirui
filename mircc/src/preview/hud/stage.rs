@@ -26,9 +26,10 @@ use mirui::render::factory::RendererFactory;
 use mirui::render::texture::{AlignedBytes, ColorFormat, SharedTexturePixels, Texture};
 use mirui::surface::Surface;
 use mirui::types::{Color, Fixed, Point, Rect};
+use mirui::ui::ComputedRect;
+use mirui::ui::branch::is_hidden_in_tree;
 use mirui::ui::theme::Theme;
 use mirui::ui::view::PaintCtx;
-use mirui::ui::{ComputedRect, Hidden};
 
 use super::state::SharedHostState;
 use super::style::{
@@ -210,7 +211,7 @@ pub(crate) fn point_in_host_overlay(world: &World, x: Fixed, y: Fixed) -> bool {
     ] {
         if let Some(entity) = world.find_by_id(id)
             && world.is_alive(entity)
-            && !world.has::<Hidden>(entity)
+            && !is_hidden_in_tree(world, entity)
             && let Some(rect) = world.get::<ComputedRect>(entity)
         {
             let r = rect.0;
@@ -233,6 +234,8 @@ pub(crate) fn point_in_host_overlay(world: &World, x: Fixed, y: Fixed) -> bool {
 /// [`guest_viewport_view`] pure and side-effect free.
 pub(crate) fn sync_guest_rect(world: &World, state: &mut SharedHostState) {
     if let Some(entity) = world.find_by_id(GUEST_VIEWPORT_ID)
+        && world.is_alive(entity)
+        && !is_hidden_in_tree(world, entity)
         && let Some(rect) = world.get::<ComputedRect>(entity)
     {
         state.guest_rect = snap_stage_rect(rect.0);

@@ -1450,4 +1450,153 @@ mod tests {
         );
         assert_matches_clean_redraw(&mut app, win_w, win_h, "state sidebar settled closed");
     }
+
+    #[test]
+    fn guest_pointer_clicks_survive_matrix_inspector_help_and_hud_toggle() {
+        let (win_w, win_h) = (960u16, 720u16);
+        let (mut app, shared, _hud, _models) = spawn_pace_studio_app(win_w, win_h);
+
+        let read_moving = |shared: &Rc<RefCell<SharedHostState>>| -> bool {
+            let st = shared.borrow();
+            let models = st.session.inspect_models();
+            let pace = models.first().expect("Pace model");
+            matches!(
+                pace.fields
+                    .iter()
+                    .find(|f| f.name == "moving")
+                    .map(|f| &f.value),
+                Some(mirvm::inspect::InspectedValue::Bool(true))
+            )
+        };
+
+        let click_resume_button =
+            |app: &mut HeadlessHostApp, shared: &Rc<RefCell<SharedHostState>>| {
+                // `Pace` (348×436) puts the primary `Resume` / `Pause` pill near (x=38%, y=87%).
+                let r = shared.borrow().guest_rect;
+                let cx = Fixed::from_f32(r.x.to_f32() + r.w.to_f32() * 0.38);
+                let cy = Fixed::from_f32(r.y.to_f32() + r.h.to_f32() * 0.87);
+                app.send_input(InputEvent::PointerMove {
+                    kind: PointerKind::Mouse,
+                    id: 0,
+                    x: cx,
+                    y: cy,
+                });
+                app.send_input(InputEvent::PointerDown {
+                    kind: PointerKind::Mouse,
+                    id: 0,
+                    x: cx,
+                    y: cy,
+                });
+                app.send_input(InputEvent::PointerUp {
+                    kind: PointerKind::Mouse,
+                    id: 0,
+                    x: cx,
+                    y: cy,
+                });
+                app.step();
+            };
+
+        let tap_key = |app: &mut HeadlessHostApp, key: PhysicalKey| {
+            app.send_input(InputEvent::Key {
+                code: 0,
+                physical: Some(key),
+                pressed: true,
+                repeat: Some(false),
+                modifiers: None,
+            });
+            app.step();
+        };
+
+        // 1. Click inside Guest immediately at startup.
+        let m0 = read_moving(&shared);
+        click_resume_button(&mut app, &shared);
+        let m1 = read_moving(&shared);
+        assert_ne!(
+            m0, m1,
+            "clicking Guest Resume button at startup must toggle Pace.moving"
+        );
+
+        // 2. Open and close Preview Matrix (`A` -> `A`), then click Guest again.
+        tap_key(&mut app, PhysicalKey::KeyA);
+        assert!(shared.borrow().preview_matrix_open);
+        tap_key(&mut app, PhysicalKey::KeyA);
+        assert!(!shared.borrow().preview_matrix_open);
+        click_resume_button(&mut app, &shared);
+        let m2 = read_moving(&shared);
+        assert_ne!(
+            m1, m2,
+            "clicking Guest after closing Preview Matrix must still reach Guest"
+        );
+
+        // 3. Open Preview Matrix (`A`), mouse-click card #0 (`Pace`), drain pending action, then click Guest again.
+        tap_key(&mut app, PhysicalKey::KeyA);
+        assert!(shared.borrow().preview_matrix_open);
+        let card0_x = Fixed::from_int(110);
+        let card0_y = Fixed::from_int(160);
+        app.send_input(InputEvent::PointerMove {
+            kind: PointerKind::Mouse,
+            id: 0,
+            x: card0_x,
+            y: card0_y,
+        });
+        app.send_input(InputEvent::PointerDown {
+            kind: PointerKind::Mouse,
+            id: 0,
+            x: card0_x,
+            y: card0_y,
+        });
+        app.send_input(InputEvent::PointerUp {
+            kind: PointerKind::Mouse,
+            id: 0,
+            x: card0_x,
+            y: card0_y,
+        });
+        app.step();
+        {
+            let mut st = shared.borrow_mut();
+            let actions: Vec<HudAction> = st.pending_actions.drain(..).collect();
+            assert_eq!(actions, vec![HudAction::SelectEntry(0)]);
+            for act in actions {
+                st.apply_action(act);
+            }
+        }
+        app.step();
+        assert!(
+            !shared.borrow().preview_matrix_open,
+            "clicking card #0 in Preview Matrix must close matrix"
+        );
+        for _ in 0..30 {
+            app.advance_clock_ns(16_000_000);
+            let _ = app.try_step();
+        }
+        let m3_before = read_moving(&shared);
+        click_resume_button(&mut app, &shared);
+        let m3_after = read_moving(&shared);
+        assert_ne!(
+            m3_before, m3_after,
+            "clicking Guest after mouse-selecting a tile in Preview Matrix must still reach Guest"
+        );
+
+        // 4. Open and close Inspector (`I` -> `I`) and Shortcuts (`/` -> `/`), then click Guest.
+        tap_key(&mut app, PhysicalKey::KeyI);
+        tap_key(&mut app, PhysicalKey::KeyI);
+        tap_key(&mut app, PhysicalKey::Slash);
+        tap_key(&mut app, PhysicalKey::Slash);
+        click_resume_button(&mut app, &shared);
+        let m4 = read_moving(&shared);
+        assert_ne!(
+            m3_after, m4,
+            "clicking Guest after closing Inspector/Help popovers must still reach Guest"
+        );
+
+        // 5. Hide HUD (`Tab`) and verify the hidden floating dock does NOT block clicks.
+        tap_key(&mut app, PhysicalKey::Tab);
+        assert!(!shared.borrow().hud_visible);
+        let dock_center_x = Fixed::from_int(i32::from(win_w) / 2);
+        let dock_center_y = Fixed::from_int(i32::from(win_h) - 24);
+        assert!(
+            !point_in_host_overlay(&app.world, dock_center_x, dock_center_y),
+            "hidden dock after Tab must not intercept pointer events"
+        );
+    }
 }
