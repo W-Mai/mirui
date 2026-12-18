@@ -3,6 +3,7 @@
 //! drag-to-pan, double-click Fit reset, true source-pixel grid & eyedropper,
 //! and an automatic 1:1 actual-size loupe for small sprites/icons.
 
+use std::cell::RefCell;
 use std::time::Instant;
 
 use mirui::app::App;
@@ -12,23 +13,166 @@ use mirui::ecs::World;
 use mirui::input::event::input::InputEvent;
 use mirui::render::command::{CompositeMode, DrawCommand};
 use mirui::render::factory::RendererFactory;
-use mirui::render::texture::Texture;
+use mirui::render::texture::{AlignedBytes, ColorFormat, SharedTexturePixels, Texture};
 use mirui::surface::Surface;
-use mirui::types::{Fixed, Point, Rect};
+use mirui::types::{Color, Fixed, Point, Rect};
 use mirui::ui::theme::Theme;
 
-use super::{AssetBackdrop, AssetCanvasControl, AssetPixelSample, AssetZoom};
+use super::{AssetBackdrop, AssetCanvasControl, AssetCanvasState, AssetPixelSample, AssetZoom};
 use crate::preview::hud::style::{
     BACKDROP_DARK, BACKDROP_LIGHT, BORDER, CHECKER_A, CHECKER_B, CHROME, INFO, INK, PRIMARY, SHADOW,
 };
 
-/// Resource wrapper stored inside Guest `App` so the reactive sync system can
-/// mirror Host/plugin `AssetCanvasState::rev` into `AssetCanvasView` with zero
-/// Guest rebuilds.
-pub(crate) struct AssetControlRes(pub(crate) AssetCanvasControl);
+const CHECKER_CELL_PX: i32 = 14;
+const CHECKER_TILE_CELLS: i32 = 16; // Even cell count guarantees seamless tiling.
+const CHECKER_TILE_PX: i32 = CHECKER_CELL_PX * CHECKER_TILE_CELLS;
 
-/// Draw a clipped transparency backdrop (`Checker`, `Dark`, or `Light`) using
-/// half the draw calls of a naive checkerboard by filling the base color once.
+struct CheckerTile {
+    light: Color,
+    dark: Color,
+    texture: Texture<'static>,
+}
+
+impl CheckerTile {
+    fn new(light: Color, dark: Color) -> Option<Self> {
+        let side = CHECKER_TILE_PX as usize;
+        let mut bytes = AlignedBytes::zeroed(side * side * 4, 16)?;
+        let light_px = [light.r, light.g, light.b, 255];
+        let dark_px = [dark.r, dark.g, dark.b, 255];
+        let cell = CHECKER_CELL_PX as usize;
+        let slice = bytes.as_mut_slice();
+        for y in 0..side {
+            let cy = y / cell;
+            let row = &mut slice[y * side * 4..(y + 1) * side * 4];
+            for (x, px) in row.chunks_exact_mut(4).enumerate() {
+                let cx = x / cell;
+                px.copy_from_slice(if (cx + cy) & 1 == 0 {
+                    &light_px
+                } else {
+                    &dark_px
+                });
+            }
+        }
+        let shared = SharedTexturePixels::new(bytes);
+        let texture = Texture::from_shared_pixels(
+            shared,
+            CHECKER_TILE_PX as u16,
+            CHECKER_TILE_PX as u16,
+            ColorFormat::RGBA8888,
+        )
+        .ok()?;
+        Some(Self {
+            light,
+            dark,
+            texture,
+        })
+    }
+}
+
+thread_local! {
+    static CHECKER_TILE: RefCell<Option<CheckerTile>> = const { RefCell::new(None) };
+}
+
+#[inline]
+pub(super) fn union_rects(a: Rect, b: Rect) -> Rect {
+    if a.w <= Fixed::ZERO || a.h <= Fixed::ZERO {
+        return b;
+    }
+    if b.w <= Fixed::ZERO || b.h <= Fixed::ZERO {
+        return a;
+    }
+    let x0 = a.x.min(b.x);
+    let y0 = a.y.min(b.y);
+    let x1 = (a.x + a.w).max(b.x + b.w);
+    let y1 = (a.y + a.h).max(b.y + b.h);
+    Rect::new(
+        x0,
+        y0,
+        (x1 - x0).max(Fixed::ZERO),
+        (y1 - y0).max(Fixed::ZERO),
+    )
+}
+
+#[inline]
+pub(super) fn asset_halo_rect(dst: Rect, is_vector: bool) -> Rect {
+    if dst.w <= Fixed::ZERO || dst.h <= Fixed::ZERO {
+        return Rect::new(0, 0, 0, 0);
+    }
+    if is_vector {
+        let pad = Fixed::from_int(16);
+        return Rect::new(
+            dst.x - pad,
+            dst.y - pad,
+            dst.w + pad * Fixed::from_int(2),
+            dst.h + pad * Fixed::from_int(2),
+        );
+    }
+    // Encloses shadow `[-3, +1, +6, +5]`, 1px border `[-1, -1, +2, +2]`, plus 2px AA guard.
+    Rect::new(
+        dst.x - Fixed::from_int(5),
+        dst.y - Fixed::from_int(3),
+        dst.w + Fixed::from_int(10),
+        dst.h + Fixed::from_int(10),
+    )
+}
+
+pub(super) fn hover_cell_rect(dst: Rect, asset_size: (u16, u16), sample: AssetPixelSample) -> Rect {
+    let src_w = asset_size.0.max(1);
+    let src_h = asset_size.1.max(1);
+    let px_w = dst.w.to_f32() / f32::from(src_w);
+    let px_h = dst.h.to_f32() / f32::from(src_h);
+    let cx = dst.x.to_f32() + (f32::from(sample.x) * px_w).floor() - 2.0;
+    let cy = dst.y.to_f32() + (f32::from(sample.y) * px_h).floor() - 2.0;
+    Rect::new(
+        Fixed::from_f32(cx),
+        Fixed::from_f32(cy),
+        Fixed::from_f32(px_w.ceil().max(2.0) + 4.0),
+        Fixed::from_f32(px_h.ceil().max(2.0) + 4.0),
+    )
+}
+
+pub(super) fn corner_loupe_rect(
+    rect: Rect,
+    asset_size: (u16, u16),
+    has_frames: bool,
+) -> Option<Rect> {
+    let (src_w, src_h) = (asset_size.0.max(1), asset_size.1.max(1));
+    if src_w > 96 || src_h > 96 || rect.w.to_f32() < 260.0 || rect.h.to_f32() < 160.0 {
+        return None;
+    }
+    let pad = 8.0;
+    let box_w = f32::from(src_w).max(24.0) + pad * 2.0;
+    let box_h = f32::from(src_h).max(24.0) + pad * 2.0;
+    let margin = 14.0;
+    let bottom_reserve = if has_frames { 10.0 } else { 0.0 };
+    let bx = (rect.x.to_f32() + rect.w.to_f32() - box_w - margin).floor();
+    let by = (rect.y.to_f32() + rect.h.to_f32() - box_h - margin - bottom_reserve).floor();
+    Some(Rect::new(
+        Fixed::from_f32(bx - 2.0),
+        Fixed::from_f32(by - 2.0),
+        Fixed::from_f32(box_w + 4.0),
+        Fixed::from_f32(box_h + 4.0),
+    ))
+}
+
+pub(super) fn recompute_asset_rect(st: &mut AssetCanvasState) -> Option<Rect> {
+    if st.viewport_rect.w <= Fixed::ZERO || st.viewport_rect.h <= Fixed::ZERO {
+        return None;
+    }
+    let (sw, sh) = st
+        .asset_extent
+        .or_else(|| st.asset_size.map(|(w, h)| (f32::from(w), f32::from(h))))?;
+    let (dst, scale) = compute_contain_rect(st.viewport_rect, sw, sh, st.zoom, st.pan_x, st.pan_y);
+    st.asset_rect = dst;
+    st.effective_scale = scale;
+    Some(dst)
+}
+
+/// Draw a clipped transparency backdrop (`Checker`, `Dark`, or `Light`).
+///
+/// The checkerboard uses a cached `224×224` opaque RGBA tile anchored to
+/// `(rect.x, rect.y)` so partial dirty repaints and fullscreen backdrops blit
+/// via `memcpy` instead of emitting thousands of per-cell `Fill` commands.
 pub(super) fn draw_backdrop(
     paint: &mut mirui::ui::view::PaintCtx<'_>,
     rect: Rect,
@@ -62,59 +206,63 @@ pub(super) fn draw_backdrop(
             });
         }
         AssetBackdrop::Checker => {
-            let cell = 14i32;
             let light = theme.resolve(CHECKER_A);
             let dark = theme.resolve(CHECKER_B);
-            // Fill the clipped region with `dark` once, then paint only alternating `light` cells.
-            paint.draw(&DrawCommand::Fill {
-                area: vis,
-                transform,
-                quad,
-                color: dark,
-                radius: Fixed::ZERO,
-                opa: 255,
-            });
             let ox = rect.x.to_int();
             let oy = rect.y.to_int();
             let vx0 = vis.x.floor().to_int();
             let vy0 = vis.y.floor().to_int();
             let vx1 = (vis.x + vis.w).ceil().to_int();
             let vy1 = (vis.y + vis.h).ceil().to_int();
-            let col0 = ((vx0 - ox).max(0)) / cell;
-            let row0 = ((vy0 - oy).max(0)) / cell;
-            let col1 = ((vx1 - ox).max(0) + cell - 1) / cell;
-            let row1 = ((vy1 - oy).max(0) + cell - 1) / cell;
-            for row in row0..row1 {
-                let py = oy + row * cell;
-                let y0 = py.max(vy0);
-                let y1 = (py + cell).min(vy1);
-                if y1 <= y0 {
-                    continue;
-                }
-                // Advance directly by 2 columns on matching parity.
-                let first_col = if (row + col0) & 1 == 0 {
-                    col0
-                } else {
-                    col0 + 1
-                };
-                let mut col = first_col;
-                while col < col1 {
-                    let px = ox + col * cell;
-                    let x0 = px.max(vx0);
-                    let x1 = (px + cell).min(vx1);
-                    if x1 > x0 {
-                        paint.draw(&DrawCommand::Fill {
-                            area: Rect::new(x0, y0, x1 - x0, y1 - y0),
-                            transform,
-                            quad,
-                            color: light,
-                            radius: Fixed::ZERO,
-                            opa: 255,
-                        });
-                    }
-                    col += 2;
-                }
+            if vx1 <= vx0 || vy1 <= vy0 {
+                return;
             }
+            CHECKER_TILE.with(|cell| {
+                let mut guard = cell.borrow_mut();
+                let needs_build = !matches!(
+                    guard.as_ref(),
+                    Some(t) if t.light == light && t.dark == dark
+                );
+                if needs_build {
+                    *guard = CheckerTile::new(light, dark);
+                }
+                if let Some(tile) = guard.as_ref() {
+                    let tx0 = (vx0 - ox).div_euclid(CHECKER_TILE_PX);
+                    let ty0 = (vy0 - oy).div_euclid(CHECKER_TILE_PX);
+                    let tx1 = (vx1 - ox - 1).div_euclid(CHECKER_TILE_PX);
+                    let ty1 = (vy1 - oy - 1).div_euclid(CHECKER_TILE_PX);
+                    let tile_size = Point {
+                        x: Fixed::from_int(CHECKER_TILE_PX),
+                        y: Fixed::from_int(CHECKER_TILE_PX),
+                    };
+                    for ty in ty0..=ty1 {
+                        let py = Fixed::from_int(oy + ty * CHECKER_TILE_PX);
+                        for tx in tx0..=tx1 {
+                            let px = Fixed::from_int(ox + tx * CHECKER_TILE_PX);
+                            paint.draw(&DrawCommand::Blit {
+                                pos: Point { x: px, y: py },
+                                size: tile_size,
+                                transform,
+                                quad,
+                                texture: &tile.texture,
+                                opa: 255,
+                                radius: Fixed::ZERO,
+                                composite: CompositeMode::SourceOver,
+                            });
+                        }
+                    }
+                    return;
+                }
+                // Fallback if aligned tile allocation failed.
+                paint.draw(&DrawCommand::Fill {
+                    area: vis,
+                    transform,
+                    quad,
+                    color: dark,
+                    radius: Fixed::ZERO,
+                    opa: 255,
+                });
+            });
         }
     }
 }
@@ -202,26 +350,10 @@ pub(crate) struct AssetCanvasView {
     pub(crate) texture: Option<Handle<Texture<'static>>>,
     #[property]
     pub(crate) control: Option<AssetCanvasControl>,
-    #[property]
-    pub(crate) rev: u64,
-}
-
-#[mirui::system(order = Animation)]
-pub(crate) fn asset_canvas_sync_system(
-    control: res!(AssetControlRes),
-    canvases: query!(mut AssetCanvasView),
-) {
-    let target_rev = control.0.borrow().rev;
-    for canvas in canvases {
-        if canvas.rev != target_rev {
-            canvas.rev = target_rev;
-        }
-    }
 }
 
 #[mirui::view(component = AssetCanvasView, name = "AssetCanvasView", priority = 50)]
 pub(crate) fn asset_canvas_view(comp: component!(), paint: paint!(), theme: res!(Theme)) {
-    let _ = comp.rev;
     let Some(control) = comp.control.as_ref() else {
         return;
     };
@@ -267,26 +399,29 @@ pub(crate) fn asset_canvas_view(comp: component!(), paint: paint!(), theme: res!
     let info = theme.resolve(INFO);
 
     // Subtle elevation halo + 1px hairline artboard frame so transparent icons have clear bounds.
+    let shadow_rect = Rect::new(
+        dst.x - Fixed::from_int(3),
+        dst.y + Fixed::ONE,
+        dst.w + Fixed::from_int(6),
+        dst.h + Fixed::from_int(5),
+    );
     let frame_outer = Rect::new(
         dst.x - Fixed::ONE,
         dst.y - Fixed::ONE,
         dst.w + Fixed::from_int(2),
         dst.h + Fixed::from_int(2),
     );
-    if frame_outer.intersect(&clip).is_some() {
+    if shadow_rect.intersect(&clip).is_some() {
         paint.draw(&DrawCommand::Fill {
-            area: Rect::new(
-                dst.x - Fixed::from_int(3),
-                dst.y + Fixed::ONE,
-                dst.w + Fixed::from_int(6),
-                dst.h + Fixed::from_int(5),
-            ),
+            area: shadow_rect,
             transform,
             quad,
             color: shadow,
             radius: Fixed::from_int(4),
             opa: 72,
         });
+    }
+    if frame_outer.intersect(&clip).is_some() {
         paint.draw(&DrawCommand::Border {
             area: frame_outer,
             transform,
@@ -473,11 +608,16 @@ pub(crate) fn asset_canvas_view(comp: component!(), paint: paint!(), theme: res!
 /// double-click Fit reset, and live source-pixel eyedropper on `IMAGE`/`FRAMES`/`VECTOR`.
 pub(crate) struct AssetCanvasPlugin {
     control: AssetCanvasControl,
+    last_full_rev: u64,
 }
 
 impl AssetCanvasPlugin {
     pub(crate) fn new(control: AssetCanvasControl) -> Self {
-        Self { control }
+        let rev = control.borrow().rev;
+        Self {
+            control,
+            last_full_rev: rev,
+        }
     }
 }
 
@@ -502,6 +642,24 @@ fn clamp_canvas_pan(st: &mut super::AssetCanvasState) {
 impl<B: Surface, F: RendererFactory<B>> Plugin<B, F> for AssetCanvasPlugin {
     fn build(&mut self, _app: &mut App<B, F>) {}
 
+    fn pre_render(&mut self, world: &mut World) {
+        let mut st = self.control.borrow_mut();
+        if st.rev != self.last_full_rev {
+            self.last_full_rev = st.rev;
+            st.pending_damage = [None; 3];
+            let vp = st.viewport_rect;
+            if vp.w > Fixed::ZERO && vp.h > Fixed::ZERO {
+                world.invalidate_rect(vp);
+            }
+            return;
+        }
+        for slot in &mut st.pending_damage {
+            if let Some(rect) = slot.take() {
+                world.invalidate_rect(rect);
+            }
+        }
+    }
+
     fn on_event(&mut self, _world: &mut World, event: &InputEvent) -> bool {
         let mut st = self.control.borrow_mut();
         match event {
@@ -523,7 +681,9 @@ impl<B: Surface, F: RendererFactory<B>> Plugin<B, F> for AssetCanvasPlugin {
                 {
                     return false;
                 }
+                let old_dst = st.asset_rect;
                 let old_scale = st.effective_scale.max(0.1);
+                let old_hover = st.hovered_pixel;
                 let factor = d.clamp(-1.0, 1.0).exp();
                 let new_scale = (old_scale * factor).clamp(0.25, 32.0);
                 if (new_scale - old_scale).abs() < 1e-4 {
@@ -537,7 +697,9 @@ impl<B: Surface, F: RendererFactory<B>> Plugin<B, F> for AssetCanvasPlugin {
                 st.zoom = AssetZoom::Fixed(new_scale);
                 st.effective_scale = new_scale;
                 clamp_canvas_pan(&mut st);
-                st.bump();
+                let _ = recompute_asset_rect(&mut st);
+                st.hovered_pixel = sample_hovered_pixel(&st, px, py);
+                st.invalidate_geometry_change(old_dst, old_scale, old_hover);
                 true
             }
             InputEvent::Wheel { dx, dy, x, y } => {
@@ -559,6 +721,9 @@ impl<B: Surface, F: RendererFactory<B>> Plugin<B, F> for AssetCanvasPlugin {
                 {
                     return false;
                 }
+                let old_dst = st.asset_rect;
+                let old_scale = st.effective_scale;
+                let old_hover = st.hovered_pixel;
                 if matches!(st.zoom, AssetZoom::AutoFit) {
                     st.zoom = AssetZoom::Fixed(st.effective_scale.max(0.25));
                 }
@@ -566,7 +731,9 @@ impl<B: Surface, F: RendererFactory<B>> Plugin<B, F> for AssetCanvasPlugin {
                 st.pan_x -= dx_f;
                 st.pan_y += dy_f;
                 clamp_canvas_pan(&mut st);
-                st.bump();
+                let _ = recompute_asset_rect(&mut st);
+                st.hovered_pixel = sample_hovered_pixel(&st, px, py);
+                st.invalidate_geometry_change(old_dst, old_scale, old_hover);
                 true
             }
             InputEvent::PointerDown { x, y, .. } => {
@@ -599,7 +766,10 @@ impl<B: Surface, F: RendererFactory<B>> Plugin<B, F> for AssetCanvasPlugin {
             InputEvent::PointerMove { x, y, .. } => {
                 let px = x.to_f32();
                 let py = y.to_f32();
-                let mut repaint_canvas = false;
+                let old_dst = st.asset_rect;
+                let old_scale = st.effective_scale;
+                let old_hover = st.hovered_pixel;
+                let mut moved = false;
                 if st.dragging {
                     let dx = px - st.drag_last.0;
                     let dy = py - st.drag_last.1;
@@ -612,20 +782,31 @@ impl<B: Surface, F: RendererFactory<B>> Plugin<B, F> for AssetCanvasPlugin {
                         st.pan_x += dx;
                         st.pan_y += dy;
                         clamp_canvas_pan(&mut st);
-                        repaint_canvas = true;
+                        let _ = recompute_asset_rect(&mut st);
+                        moved = true;
                     }
                 }
 
                 let next_hover = sample_hovered_pixel(&st, px, py);
-                if st.hovered_pixel != next_hover {
+                let hover_changed = st.hovered_pixel != next_hover;
+                if hover_changed {
                     st.hovered_pixel = next_hover;
-                    // Only repaint the full Guest canvas when the hovered-cell border is visible.
-                    if st.effective_scale >= 3.0 {
-                        repaint_canvas = true;
-                    }
                 }
-                if repaint_canvas {
-                    st.bump();
+
+                if moved {
+                    st.invalidate_geometry_change(old_dst, old_scale, old_hover);
+                } else if hover_changed && st.effective_scale >= 3.0 {
+                    if let Some(size) = st.asset_size {
+                        let rect = st.asset_rect;
+                        if let Some(prev) = old_hover {
+                            st.queue_damage_slot(0, hover_cell_rect(rect, size, prev));
+                        }
+                        if let Some(curr) = next_hover {
+                            st.queue_damage_slot(0, hover_cell_rect(rect, size, curr));
+                        }
+                    } else {
+                        st.bump();
+                    }
                 }
                 st.dragging
             }

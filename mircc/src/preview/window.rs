@@ -989,4 +989,199 @@ mod tests {
             "shrink spring frames must not dirty the full stage ({max_shrink_spring_dirty} >= {stage_phys_area})"
         );
     }
+
+    #[test]
+    fn fullscreen_asset_pan_isolates_damage_and_stays_fast() {
+        let dir = std::env::temp_dir().join("mircc_fullscreen_asset_pan_test");
+        let _ = std::fs::create_dir_all(&dir);
+        let mirx_path = dir.join("fx_48x48_i4.mirx");
+
+        // Build a 48x48 I4 indexed sprite matching pixel_fx.mirx (~25% opaque pixels).
+        let surface = mirx::image::SurfaceDescriptor::new(
+            48,
+            48,
+            mirx::image::SampleLayout::I4,
+            mirx::image::ColorDescription::SRGB,
+        )
+        .expect("i4 descriptor");
+        let mut palette = vec![0u8; 16 * 4];
+        for i in 1..16 {
+            palette[i * 4..i * 4 + 4].copy_from_slice(&[
+                (i as u8) * 14,
+                160 + (i as u8) * 5,
+                255,
+                if i == 1 { 140 } else { 255 },
+            ]);
+        }
+        let mut indices = vec![0u8; 48 * 24];
+        for y in 6..42 {
+            for x in 6..42 {
+                if (x as i32 - y as i32).abs() <= 2 || (x as i32 + y as i32 - 47).abs() <= 2 {
+                    let byte = y * 24 + x / 2;
+                    let nib = ((x + y) % 15 + 1) as u8;
+                    if x % 2 == 0 {
+                        indices[byte] |= nib << 4;
+                    } else {
+                        indices[byte] |= nib;
+                    }
+                }
+            }
+        }
+        let payload = mirx::image::RawImageAsset::new(surface, &[&indices])
+            .with_color_table(&palette)
+            .encode()
+            .expect("encode 48x48 i4");
+        let mut doc = mirx::Document::new();
+        doc.push_image_ref(mirx::image::ImageRef::open(&payload).expect("open i4"))
+            .expect("push i4");
+        std::fs::write(
+            &mirx_path,
+            doc.encode(&mirx::document::EncodeOptions::default())
+                .expect("encode doc"),
+        )
+        .expect("write mirx");
+
+        // Large Free-mode stage verifying O(damage) pan and hover isolation.
+        let win_w = 1280u16;
+        let win_h = 800u16;
+        let stage_h = win_h - HUD_HEIGHT as u16;
+        let cfg = PreviewConfig::new(&mirx_path).with_hud(true);
+        let mut session = PreviewSession::open_interactive(cfg).expect("open i4 mirx");
+        session.resize_guest(win_w, stage_h);
+        let _ = session.asset_zoom_set(super::super::assets::AssetZoom::Fixed(6.0));
+        let (w, h, rgba) = session.guest_rgba_pixels();
+        let initial_frame = GuestFrameBuffer::from_rgba(w, h, rgba);
+
+        let shared = Rc::new(RefCell::new(SharedHostState {
+            session,
+            frame: initial_frame,
+            guest_rect: Rect::new(0, 0, win_w, stage_h),
+            stage_size: (win_w, stage_h),
+            scale: 1,
+            hud_visible: true,
+            diag_expanded: false,
+            inspector_open: false,
+            models_open: false,
+            help_open: false,
+            pixel_grid: false,
+            watcher: None,
+            flash_note: None,
+            hovered_hint: None,
+            eyedropper: None,
+            last_asset_hover: None,
+            cursor_pointer: false,
+            pending_actions: Vec::new(),
+            pending_model_actions: Vec::new(),
+            model_tree: ModelTreeController::default(),
+            hud_dirty: false,
+            models_dirty: false,
+            model_sync_accum_ns: 0,
+            request_editor_focus: false,
+            clear_editor_focus: false,
+            hover_dirty: false,
+            eyedropper_dirty: false,
+            frame_dirty: false,
+            pending_guest_damage: mirui::types::PhysicalRect::EMPTY,
+            guest_input_pending: false,
+            title_dirty: false,
+        }));
+
+        let flushed = Rc::new(RefCell::new(Vec::<mirui::types::PhysicalRect>::new()));
+        let flushed_cb = Rc::clone(&flushed);
+        let surface = FramebufSurface::new(win_w, win_h, move |_, rect| {
+            flushed_cb.borrow_mut().push(rect);
+        });
+        let hud_slot: Rc<RefCell<Option<PreviewHudHandle>>> = Rc::new(RefCell::new(None));
+        let fonts = build_preview_font_manager(&[]).expect("fonts");
+        let mut app = App::builder(surface)
+            .with_fonts(fonts)
+            .with_config(AppConfig::default())
+            .build();
+        let _ = app.set_theme(studio_theme());
+        app.with_default_systems();
+        app.with_widget(stage_dot_grid_view::view());
+        app.with_widget(stage_bezel_view::view());
+        app.with_widget(guest_viewport_view::view());
+        app.with_widget(studio_btn_view::view());
+        app.add_resource(StudioHoverTracker(Rc::clone(&shared)));
+        app.add_system(studio_hover_sync_system::system());
+        app.add_plugin(PreviewHostPlugin {
+            state: Rc::clone(&shared),
+            hud_slot: Rc::clone(&hud_slot),
+        });
+
+        let initial_hud = shared.borrow().build_hud_model();
+        let hud = app.add_model(initial_hud).finish();
+        *hud_slot.borrow_mut() = Some(hud.clone());
+        let models = app.add_model(ModelInspectorHud::default()).finish();
+        let root = app.spawn_root().id();
+        app.compose(root, preview_host_ui(hud, models, Rc::clone(&shared)));
+        app.step();
+
+        // 1. Drag pan across checkerboard (must dirty only sprite halo union, not full stage).
+        app.send_input(InputEvent::PointerDown {
+            kind: PointerKind::Mouse,
+            id: 0,
+            x: Fixed::from_int(640),
+            y: Fixed::from_int(380),
+        });
+        let _ = app.try_step();
+
+        let mut drag_dirty_px = Vec::with_capacity(20);
+        for i in 1..=20 {
+            flushed.borrow_mut().clear();
+            app.send_input(InputEvent::PointerMove {
+                kind: PointerKind::Mouse,
+                id: 0,
+                x: Fixed::from_int(640 + i * 6),
+                y: Fixed::from_int(380 - i * 3),
+            });
+            app.advance_clock_ns(8_333_333);
+            if matches!(app.try_step(), Ok(mirui::app::StepOutcome::Presented)) {
+                let area: u64 = flushed
+                    .borrow()
+                    .iter()
+                    .map(|r| u64::from(r.width()) * u64::from(r.height()))
+                    .sum();
+                drag_dirty_px.push(area);
+            }
+        }
+        app.send_input(InputEvent::PointerUp {
+            kind: PointerKind::Mouse,
+            id: 0,
+            x: Fixed::from_int(760),
+            y: Fixed::from_int(320),
+        });
+        let _ = app.try_step();
+
+        // 2. Pure hover across magnified sprite (must dirty only tiny pixel highlight cell).
+        flushed.borrow_mut().clear();
+        app.send_input(InputEvent::PointerMove {
+            kind: PointerKind::Mouse,
+            id: 0,
+            x: Fixed::from_int(778),
+            y: Fixed::from_int(332),
+        });
+        app.advance_clock_ns(8_333_333);
+        let _ = app.try_step();
+        let hover_dirty_px: u64 = flushed
+            .borrow()
+            .iter()
+            .map(|r| u64::from(r.width()) * u64::from(r.height()))
+            .sum();
+
+        let full_stage_px = u64::from(win_w) * u64::from(stage_h);
+        let max_drag_dirty = drag_dirty_px.iter().skip(1).copied().max().unwrap_or(0);
+        let _ = std::fs::remove_dir_all(&dir);
+        assert!(drag_dirty_px.len() >= 15);
+        assert!(
+            max_drag_dirty < full_stage_px / 4,
+            "drag pan must stay tightly O(damage) ({max_drag_dirty} >= {})",
+            full_stage_px / 4
+        );
+        assert!(
+            hover_dirty_px < 40_000,
+            "hover cell move must only dirty tiny cell area, got {hover_dirty_px}px"
+        );
+    }
 }

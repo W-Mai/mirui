@@ -32,7 +32,7 @@ use super::hud::style::{
     BORDER, CANVAS, CHROME, ELEVATED, INK, MUTED, PRIMARY_BG, PRIMARY_BORDER, PRIMARY_SOFT,
 };
 
-pub(crate) use canvas::{AssetCanvasPlugin, AssetCanvasView, asset_canvas_sync_system};
+pub(crate) use canvas::{AssetCanvasPlugin, AssetCanvasView};
 
 /// Descriptor for one previewable asset chunk inside a `.mirx` container.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -156,6 +156,10 @@ pub(crate) struct AssetCanvasState {
     pub(crate) viewport_rect: Rect,
     pub(crate) asset_rect: Rect,
     pub(crate) asset_size: Option<(u16, u16)>,
+    /// Exact unrounded asset extent `(w, h)` (`IMAGE`/`FRAMES` pixel dims or
+    /// `VECTOR` scene bounds) so pan/zoom dirty-rect prediction matches paint
+    /// geometry pixel-for-pixel.
+    pub(crate) asset_extent: Option<(f32, f32)>,
     pub(crate) hovered_pixel: Option<AssetPixelSample>,
     pub(crate) dragging: bool,
     pub(crate) drag_last: (f32, f32),
@@ -164,6 +168,9 @@ pub(crate) struct AssetCanvasState {
     pub(crate) pending_select_asset: Option<usize>,
     pub(crate) frame_status: Option<(u32, u32, f32)>,
     pub(crate) active_texture: Option<Handle<Texture<'static>>>,
+    /// Coalesced partial dirty rects flushed in `AssetCanvasPlugin::pre_render`:
+    /// `[0]` primary sprite/hover union, `[1]` 1:1 corner loupe, `[2]` timeline rail.
+    pub(crate) pending_damage: [Option<Rect>; 3],
     pub(crate) rev: u64,
 }
 
@@ -179,6 +186,7 @@ impl Default for AssetCanvasState {
             viewport_rect: Rect::new(0, 0, 0, 0),
             asset_rect: Rect::new(0, 0, 0, 0),
             asset_size: None,
+            asset_extent: None,
             hovered_pixel: None,
             dragging: false,
             drag_last: (0.0, 0.0),
@@ -187,6 +195,7 @@ impl Default for AssetCanvasState {
             pending_select_asset: None,
             frame_status: None,
             active_texture: None,
+            pending_damage: [None; 3],
             rev: 0,
         }
     }
@@ -197,45 +206,151 @@ impl AssetCanvasState {
         self.rev = self.rev.wrapping_add(1);
     }
 
+    pub(crate) fn queue_damage_slot(&mut self, slot: usize, rect: Rect) {
+        if rect.w <= Fixed::ZERO || rect.h <= Fixed::ZERO {
+            return;
+        }
+        let clamped = if self.viewport_rect.w > Fixed::ZERO && self.viewport_rect.h > Fixed::ZERO {
+            let Some(inter) = rect.intersect(&self.viewport_rect) else {
+                return;
+            };
+            inter
+        } else {
+            rect
+        };
+        if clamped.w <= Fixed::ZERO || clamped.h <= Fixed::ZERO {
+            return;
+        }
+        self.pending_damage[slot] = Some(match self.pending_damage[slot] {
+            Some(existing) => canvas::union_rects(existing, clamped),
+            None => clamped,
+        });
+    }
+
+    pub(crate) fn invalidate_geometry_change(
+        &mut self,
+        old_dst: Rect,
+        old_scale: f32,
+        old_hover: Option<AssetPixelSample>,
+    ) {
+        let Some(new_dst) = canvas::recompute_asset_rect(self) else {
+            self.bump();
+            return;
+        };
+        let is_vector = self.active_texture.is_none();
+        let old_halo = canvas::asset_halo_rect(old_dst, is_vector);
+        let new_halo = canvas::asset_halo_rect(new_dst, is_vector);
+        self.queue_damage_slot(0, canvas::union_rects(old_halo, new_halo));
+        if let Some(size) = self.asset_size {
+            if old_scale >= 3.0
+                && let Some(sample) = old_hover
+            {
+                self.queue_damage_slot(0, canvas::hover_cell_rect(old_dst, size, sample));
+            }
+            if self.effective_scale >= 3.0
+                && let Some(sample) = self.hovered_pixel
+            {
+                self.queue_damage_slot(0, canvas::hover_cell_rect(new_dst, size, sample));
+            }
+            let old_loupe = (old_scale >= 3.0)
+                .then(|| {
+                    canvas::corner_loupe_rect(self.viewport_rect, size, self.frame_status.is_some())
+                })
+                .flatten();
+            let new_loupe = (self.effective_scale >= 3.0)
+                .then(|| {
+                    canvas::corner_loupe_rect(self.viewport_rect, size, self.frame_status.is_some())
+                })
+                .flatten();
+            if old_loupe != new_loupe {
+                if let Some(r) = old_loupe {
+                    self.queue_damage_slot(1, r);
+                }
+                if let Some(r) = new_loupe {
+                    self.queue_damage_slot(1, r);
+                }
+            }
+        }
+    }
+
+    pub(crate) fn invalidate_frame_content(&mut self) {
+        if self.viewport_rect.w <= Fixed::ZERO
+            || self.viewport_rect.h <= Fixed::ZERO
+            || self.asset_rect.w <= Fixed::ZERO
+            || self.asset_rect.h <= Fixed::ZERO
+        {
+            self.bump();
+            return;
+        }
+        let is_vector = self.active_texture.is_none();
+        self.queue_damage_slot(0, canvas::asset_halo_rect(self.asset_rect, is_vector));
+        if let Some(size) = self.asset_size
+            && self.effective_scale >= 3.0
+            && let Some(loupe) =
+                canvas::corner_loupe_rect(self.viewport_rect, size, self.frame_status.is_some())
+        {
+            self.queue_damage_slot(1, loupe);
+        }
+        if let Some((_, total, _)) = self.frame_status
+            && total > 1
+        {
+            let vp = self.viewport_rect;
+            let rail_h = Fixed::from_int(4);
+            self.queue_damage_slot(2, Rect::new(vp.x, vp.y + vp.h - rail_h, vp.w, rail_h));
+        }
+    }
+
     pub(crate) fn reset_view(&mut self) {
+        let (old_dst, old_scale, old_hover) =
+            (self.asset_rect, self.effective_scale, self.hovered_pixel);
         self.zoom = AssetZoom::AutoFit;
         self.pan_x = 0.0;
         self.pan_y = 0.0;
-        self.bump();
+        self.invalidate_geometry_change(old_dst, old_scale, old_hover);
     }
 
     pub(crate) fn reset_for_new_asset(&mut self) {
         self.zoom = AssetZoom::AutoFit;
         self.pan_x = 0.0;
         self.pan_y = 0.0;
+        self.asset_extent = None;
         self.hovered_pixel = None;
         self.dragging = false;
         self.pending_frame_step = 0;
         self.frame_status = None;
         self.active_texture = None;
+        self.pending_damage = [None; 3];
         self.bump();
     }
 
     pub(crate) fn set_zoom(&mut self, zoom: AssetZoom) {
+        let (old_dst, old_scale, old_hover) =
+            (self.asset_rect, self.effective_scale, self.hovered_pixel);
         self.zoom = zoom;
         if matches!(zoom, AssetZoom::AutoFit) {
             self.pan_x = 0.0;
             self.pan_y = 0.0;
         }
-        self.bump();
+        self.invalidate_geometry_change(old_dst, old_scale, old_hover);
     }
 
     pub(crate) fn zoom_in(&mut self) {
+        let (old_dst, old_scale, old_hover) =
+            (self.asset_rect, self.effective_scale, self.hovered_pixel);
         self.zoom = self.zoom.zoom_in(self.effective_scale);
-        self.bump();
+        self.invalidate_geometry_change(old_dst, old_scale, old_hover);
     }
 
     pub(crate) fn zoom_out(&mut self) {
+        let (old_dst, old_scale, old_hover) =
+            (self.asset_rect, self.effective_scale, self.hovered_pixel);
         self.zoom = self.zoom.zoom_out(self.effective_scale);
-        self.bump();
+        self.invalidate_geometry_change(old_dst, old_scale, old_hover);
     }
 
     pub(crate) fn toggle_fit_or_actual(&mut self) {
+        let (old_dst, old_scale, old_hover) =
+            (self.asset_rect, self.effective_scale, self.hovered_pixel);
         match self.zoom {
             AssetZoom::AutoFit => {
                 self.zoom = AssetZoom::Fixed(1.0);
@@ -248,7 +363,7 @@ impl AssetCanvasState {
                 self.pan_y = 0.0;
             }
         }
-        self.bump();
+        self.invalidate_geometry_change(old_dst, old_scale, old_hover);
     }
 
     pub(crate) fn cycle_backdrop(&mut self) {
@@ -726,7 +841,6 @@ pub(super) fn asset_canvas_viewer_ui(
                 id: "asset_canvas",
                 texture: Some(texture),
                 control: Some(control),
-                rev: 0u64,
                 width: Dimension::FULL,
                 grow: Fixed::ONE
             )
@@ -744,6 +858,7 @@ fn build_image_viewer_app(
     {
         let mut st = params.control.borrow_mut();
         st.asset_size = Some((handle.width(), handle.height()));
+        st.asset_extent = Some((f32::from(handle.width()), f32::from(handle.height())));
         st.active_texture = Some(handle.clone());
         st.frame_status = None;
     }
@@ -756,8 +871,6 @@ fn build_image_viewer_app(
         flushed,
     );
     app.with_widget(canvas::asset_canvas_view::view());
-    app.add_resource(canvas::AssetControlRes(Rc::clone(&params.control)));
-    app.add_system(asset_canvas_sync_system::system());
     app.add_plugin(AssetCanvasPlugin::new(Rc::clone(&params.control)));
 
     let root = app.spawn_root().id();

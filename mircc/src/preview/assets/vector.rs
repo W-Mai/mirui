@@ -15,7 +15,7 @@ use mirui::types::{Dimension, Fixed, Rect, Transform};
 use mirui::ui::layout::AlignItems;
 use mirui::ui::theme::Theme;
 
-use super::canvas::{AssetCanvasPlugin, AssetControlRes, compute_contain_rect, draw_backdrop};
+use super::canvas::{AssetCanvasPlugin, compute_contain_rect, draw_backdrop};
 use super::{
     AssetBuildParams, AssetCanvasControl, GuestApp, GuestFlushDamage, compose_embedded_header,
     format_bytes, new_guest_app,
@@ -31,8 +31,6 @@ struct VectorStage {
     bounds: (f32, f32, f32, f32),
     #[property]
     control: Option<AssetCanvasControl>,
-    #[property]
-    rev: u64,
 }
 
 pub(super) fn estimate_scene_bounds(scene: &Scene) -> (f32, f32, f32, f32) {
@@ -92,19 +90,8 @@ pub(super) fn estimate_scene_bounds(scene: &Scene) -> (f32, f32, f32, f32) {
     }
 }
 
-#[mirui::system(order = Animation)]
-fn vector_stage_sync_system(control: res!(AssetControlRes), stages: query!(mut VectorStage)) {
-    let target_rev = control.0.borrow().rev;
-    for stage in stages {
-        if stage.rev != target_rev {
-            stage.rev = target_rev;
-        }
-    }
-}
-
 #[mirui::view(component = VectorStage, name = "VectorStage", priority = 60)]
 fn vector_stage_view(state: component!(), paint: paint!(), theme: res!(Theme)) {
-    let _ = state.rev;
     let rect = paint.rect();
     let (bx, by, bw, bh) = state.bounds;
 
@@ -191,7 +178,6 @@ fn vector_viewer_ui(
                 scene: RefCell::new(scene),
                 bounds: bounds,
                 control: Some(control),
-                rev: 0u64,
                 width: Dimension::FULL,
                 grow: Fixed::ONE
             )
@@ -214,6 +200,7 @@ pub(super) fn build_vector_viewer_app(
             bounds.2.round().clamp(1.0, f32::from(u16::MAX)) as u16,
             bounds.3.round().clamp(1.0, f32::from(u16::MAX)) as u16,
         ));
+        st.asset_extent = Some((bounds.2, bounds.3));
         st.active_texture = None;
         st.frame_status = None;
     }
@@ -227,8 +214,6 @@ pub(super) fn build_vector_viewer_app(
         flushed,
     );
     app.with_widget(vector_stage_view::view());
-    app.add_resource(AssetControlRes(Rc::clone(&params.control)));
-    app.add_system(vector_stage_sync_system::system());
     app.add_plugin(AssetCanvasPlugin::new(Rc::clone(&params.control)));
 
     let primary = format!("{ops_count} ops");

@@ -645,29 +645,29 @@ impl PreviewSession {
         self.asset_control.borrow().frame_status
     }
 
-    pub fn asset_zoom_in(&mut self) {
+    pub fn asset_zoom_in(&mut self) -> PhysicalRect {
         self.asset_control.borrow_mut().zoom_in();
-        self.step_asset_control_change();
+        self.step_asset_control_change()
     }
 
-    pub fn asset_zoom_out(&mut self) {
+    pub fn asset_zoom_out(&mut self) -> PhysicalRect {
         self.asset_control.borrow_mut().zoom_out();
-        self.step_asset_control_change();
+        self.step_asset_control_change()
     }
 
-    pub fn asset_zoom_reset(&mut self) {
+    pub fn asset_zoom_reset(&mut self) -> PhysicalRect {
         self.asset_control.borrow_mut().reset_view();
-        self.step_asset_control_change();
+        self.step_asset_control_change()
     }
 
-    pub fn asset_zoom_set(&mut self, zoom: AssetZoom) {
+    pub fn asset_zoom_set(&mut self, zoom: AssetZoom) -> PhysicalRect {
         self.asset_control.borrow_mut().set_zoom(zoom);
-        self.step_asset_control_change();
+        self.step_asset_control_change()
     }
 
-    pub fn asset_toggle_fit_or_actual(&mut self) {
+    pub fn asset_toggle_fit_or_actual(&mut self) -> PhysicalRect {
         self.asset_control.borrow_mut().toggle_fit_or_actual();
-        self.step_asset_control_change();
+        self.step_asset_control_change()
     }
 
     pub fn asset_cycle_backdrop(&mut self) {
@@ -675,7 +675,7 @@ impl PreviewSession {
         if self.is_asset_overview() {
             let _ = self.rebuild_guest_in_place();
         } else {
-            self.step_asset_control_change();
+            let _ = self.step_asset_control_change();
         }
     }
 
@@ -684,17 +684,17 @@ impl PreviewSession {
         if self.is_asset_overview() {
             let _ = self.rebuild_guest_in_place();
         } else {
-            self.step_asset_control_change();
+            let _ = self.step_asset_control_change();
         }
     }
 
-    pub fn asset_set_pixel_grid(&mut self, enabled: bool) {
+    pub fn asset_set_pixel_grid(&mut self, enabled: bool) -> PhysicalRect {
         {
             let mut st = self.asset_control.borrow_mut();
             st.pixel_grid = enabled;
-            st.bump();
+            st.invalidate_frame_content();
         }
-        self.step_asset_control_change();
+        self.step_asset_control_change()
     }
 
     pub fn toggle_asset_overview(&mut self) -> Result<bool, String> {
@@ -728,13 +728,15 @@ impl PreviewSession {
         flushed
     }
 
-    fn step_asset_control_change(&mut self) {
+    fn step_asset_control_change(&mut self) -> PhysicalRect {
         self.guest_flushed.set(PhysicalRect::EMPTY);
         let t0 = std::time::Instant::now();
         let _ = self.guest.try_step();
-        if !self.guest_flushed.take().is_empty() {
+        let damage = self.guest_flushed.take();
+        if !damage.is_empty() {
             self.last_render_us = t0.elapsed().as_micros().min(u128::from(u32::MAX)) as u32;
         }
+        damage
     }
 
     pub fn can_toggle_assets(&self) -> bool {

@@ -15,9 +15,7 @@ use mirx::frames::{FrameCursor, FrameGroupSlot, OwnedFramesPlaybackPlan};
 use mirx::image::BufferRequirements;
 use mirx::reader::PayloadLimits;
 
-use super::canvas::{
-    AssetCanvasPlugin, AssetControlRes, asset_canvas_sync_system, asset_canvas_view,
-};
+use super::canvas::{AssetCanvasPlugin, asset_canvas_view};
 use super::{
     AssetBuildParams, AssetCanvasControl, GuestApp, GuestFlushDamage, asset_canvas_viewer_ui,
     format_bytes, new_guest_app,
@@ -134,7 +132,7 @@ fn frames_playback_system(
         {
             let mut st = pb.control.borrow_mut();
             st.frame_status = Some((target + 1, pb.frame_count, pb.fps));
-            st.bump();
+            st.invalidate_frame_content();
         }
         if let Some(meta_ent) = pb.meta_entity
             && let Some(text) = texts.get(meta_ent)
@@ -211,6 +209,7 @@ pub(super) fn build_frames_viewer_app(
     {
         let mut st = params.control.borrow_mut();
         st.asset_size = Some((meta_tex.width, meta_tex.height));
+        st.asset_extent = Some((f32::from(meta_tex.width), f32::from(meta_tex.height)));
         st.active_texture = Some(handle.clone());
         st.frame_status = Some((1, frame_count, fps));
         st.pending_frame_step = 0;
@@ -231,7 +230,6 @@ pub(super) fn build_frames_viewer_app(
         flushed,
     );
     app.with_widget(asset_canvas_view::view());
-    app.add_resource(AssetControlRes(Rc::clone(&params.control)));
     app.add_plugin(AssetCanvasPlugin::new(Rc::clone(&params.control)));
 
     let root = app.spawn_root().id();
@@ -267,7 +265,6 @@ pub(super) fn build_frames_viewer_app(
         control: Rc::clone(&params.control),
     });
     app.add_system(frames_playback_system::system());
-    app.add_system(asset_canvas_sync_system::system());
 
     app.step();
     Ok((app, meta))

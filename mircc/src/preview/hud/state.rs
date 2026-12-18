@@ -153,7 +153,7 @@ pub struct PreviewHud {
 
 #[mirui::model]
 impl PreviewHud {
-    pub fn apply_snapshot(&mut self, next: PreviewHud) {
+    pub fn apply_snapshot(&mut self, next: PreviewHud, bump_frame: bool) {
         macro_rules! set_if_changed {
             ($field:ident) => {
                 if self.$field != next.$field {
@@ -205,7 +205,9 @@ impl PreviewHud {
         set_if_changed!(stage_vis_w);
         set_if_changed!(stage_vis_h);
         set_if_changed!(stage_bezel_alpha);
-        self.frame_rev = self.frame_rev.wrapping_add(1);
+        if bump_frame {
+            self.frame_rev = self.frame_rev.wrapping_add(1);
+        }
     }
 
     pub fn set_stage_targets(
@@ -457,7 +459,7 @@ impl SharedHostState {
         let damage = core::mem::replace(&mut self.pending_guest_damage, PhysicalRect::EMPTY);
 
         if hud_dirty {
-            self.push_hud(hud);
+            self.push_hud_with_frame(hud, frame_dirty);
         } else {
             if hover_dirty {
                 let (label, key) = self
@@ -469,13 +471,12 @@ impl SharedHostState {
             if eyedropper_dirty {
                 self.push_eyedropper(hud);
             }
-        }
-
-        if frame_dirty {
-            if !hud_dirty {
+            if frame_dirty {
                 hud.bump_frame();
             }
-        } else if !damage.is_empty() {
+        }
+
+        if !frame_dirty && !damage.is_empty() {
             if let Some(host_rect) = self.guest_damage_to_host_rect(damage) {
                 world.invalidate_rect(host_rect);
             } else {
@@ -795,7 +796,11 @@ impl SharedHostState {
     }
 
     pub(crate) fn push_hud(&self, hud: &mut PreviewHudHandle) {
-        hud.apply_snapshot(self.build_hud_model());
+        hud.apply_snapshot(self.build_hud_model(), true);
+    }
+
+    pub(crate) fn push_hud_with_frame(&self, hud: &mut PreviewHudHandle, bump_frame: bool) {
+        hud.apply_snapshot(self.build_hud_model(), bump_frame);
     }
 
     pub(crate) fn push_eyedropper(&self, hud: &mut PreviewHudHandle) {
@@ -937,8 +942,8 @@ impl SharedHostState {
             HudAction::TogglePixelGrid => {
                 self.pixel_grid = !self.pixel_grid;
                 if self.session.is_asset_mode() {
-                    self.session.asset_set_pixel_grid(self.pixel_grid);
-                    self.sync_guest_pixels();
+                    let damage = self.session.asset_set_pixel_grid(self.pixel_grid);
+                    self.sync_guest_damage(damage);
                 } else {
                     if self.pixel_grid && self.scale < 3 && self.session.is_size_locked() {
                         self.scale = 3;
@@ -978,8 +983,8 @@ impl SharedHostState {
             }
             HudAction::ZoomIn => {
                 if self.session.is_asset_spatial() {
-                    self.session.asset_zoom_in();
-                    self.sync_guest_pixels();
+                    let damage = self.session.asset_zoom_in();
+                    self.sync_guest_damage(damage);
                 } else {
                     self.scale = (self.scale + 1).min(6);
                     self.frame_dirty = true;
@@ -988,8 +993,8 @@ impl SharedHostState {
             }
             HudAction::ZoomOut => {
                 if self.session.is_asset_spatial() {
-                    self.session.asset_zoom_out();
-                    self.sync_guest_pixels();
+                    let damage = self.session.asset_zoom_out();
+                    self.sync_guest_damage(damage);
                 } else {
                     self.scale = self.scale.saturating_sub(1).max(1);
                     self.frame_dirty = true;
@@ -998,30 +1003,31 @@ impl SharedHostState {
             }
             HudAction::ZoomResetFit => {
                 if self.session.is_asset_spatial() {
-                    self.session.asset_zoom_reset();
-                    self.sync_guest_pixels();
+                    let damage = self.session.asset_zoom_reset();
+                    self.sync_guest_damage(damage);
                     self.hud_dirty = true;
                 }
             }
             HudAction::ZoomActualSize => {
                 if self.session.is_asset_spatial() {
-                    self.session.asset_zoom_set(AssetZoom::Fixed(1.0));
-                    self.sync_guest_pixels();
+                    let damage = self.session.asset_zoom_set(AssetZoom::Fixed(1.0));
+                    self.sync_guest_damage(damage);
                     self.hud_dirty = true;
                 }
             }
             HudAction::ZoomToggleFitActual => {
                 if self.session.is_asset_spatial() {
-                    self.session.asset_toggle_fit_or_actual();
-                    self.sync_guest_pixels();
+                    let damage = self.session.asset_toggle_fit_or_actual();
+                    self.sync_guest_damage(damage);
                     self.hud_dirty = true;
                 }
             }
             HudAction::SetAssetZoom(scale) => {
                 if self.session.is_asset_spatial() {
-                    self.session
+                    let damage = self
+                        .session
                         .asset_zoom_set(AssetZoom::Fixed(f32::from(scale.max(1))));
-                    self.sync_guest_pixels();
+                    self.sync_guest_damage(damage);
                     self.hud_dirty = true;
                 }
             }
