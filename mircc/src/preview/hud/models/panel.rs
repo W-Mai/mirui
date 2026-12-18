@@ -66,7 +66,7 @@ fn compose_inline_editor(models: model!(ModelInspectorHud), state: HostRef) -> E
                     } on Tap { push_model_action(&act_apply, ModelUiAction::CommitInlineEdit); }
                     StudioBtn (
                         style: MODEL_STEP_BTN_STYLE,
-                        tone: StudioBtnTone::Ghost,
+                        tone: StudioBtnTone::Control,
                         hint_label: "Cancel Edit",
                         hint_key: "Esc",
                         justify: JustifyContent::Center
@@ -111,7 +111,7 @@ fn compose_model_header_row(row: model!(ModelRowItem), state: HostRef) -> Entity
     let row_tap = row.clone();
     ui! {
         StudioBtn (
-            tone: StudioBtnTone::Ghost,
+            tone: StudioBtnTone::Card,
             hint_label: "Toggle Model",
             hint_key: "",
             grow: Fixed::ONE,
@@ -119,8 +119,6 @@ fn compose_model_header_row(row: model!(ModelRowItem), state: HostRef) -> Entity
             padding: Padding::hv_px(6, 0),
             gap: 5,
             border_radius: 6,
-            border: (BORDER, 1),
-            bg_color: ELEVATED,
             direction: FlexDirection::Row,
             align: AlignItems::Center,
             justify: JustifyContent::SpaceBetween
@@ -172,92 +170,159 @@ fn compose_model_header_row(row: model!(ModelRowItem), state: HostRef) -> Entity
 
 #[mirui::compose]
 fn compose_child_section_row(row: model!(ModelRowItem), state: HostRef) -> Entity {
-    let row_tap = row.clone();
+    let row_tap_full = row.clone();
+    let row_tap_split = row.clone();
     let row_add = row.clone();
     let row_clr = row.clone();
-    let st_tap = Rc::clone(&state);
+    let st_tap_full = Rc::clone(&state);
+    let st_tap_split = Rc::clone(&state);
     let st_add = Rc::clone(&state);
     let st_clr = Rc::clone(&state);
     ui! {
-        Row (
-            grow: Fixed::ONE,
-            height: 22,
-            padding: Padding::hv_px(5, 0),
-            gap: 4,
-            border_radius: 5,
-            border: (BORDER, 1),
-            bg_color: WELL,
-            align: AlignItems::Center,
-            justify: JustifyContent::SpaceBetween
-        ) {
-            StudioBtn (
-                tone: StudioBtnTone::Ghost,
-                hint_label: "Toggle Section",
-                hint_key: "",
-                grow: Fixed::ONE,
-                height: 20,
-                gap: 4,
-                direction: FlexDirection::Row,
-                align: AlignItems::Center
-            ) {
-                Icon (
-                    path: ${ if row.expanded() { ICON_CHEVRON_DOWN } else { ICON_CHEVRON_RIGHT } },
-                    color: MUTED,
-                    size: Dimension::px(9)
-                )
-                Text (
-                    ${ row.name().clone() },
-                    text_color: INK,
-                    font_size: 10,
-                    paragraph: label()
-                )
-                Text (
-                    ${ row.type_badge().clone() },
-                    text_color: MUTED,
-                    font_size: 8,
+        Row (grow: Fixed::ONE, align: AlignItems::Center) {
+            if ${ !row.can_add() && !row.can_clear() } {
+                StudioBtn (
+                    tone: StudioBtnTone::SubtleCard,
+                    hint_label: "Toggle Section",
+                    hint_key: "",
                     grow: Fixed::ONE,
-                    paragraph: label()
-                )
-            } on Tap {
-                let op = row_tap.read(|r| r.primary_op.clone());
-                push_model_action(&st_tap, ModelUiAction::RowOp(op));
-            }
-            Row (gap: 3, align: AlignItems::Center, shrink: Fixed::ZERO) {
-                Text (
-                    ${ row.aux_badge().clone() },
-                    text_color: MUTED,
-                    font_size: 9,
-                    paragraph: label()
-                )
-                if ${ row.can_add() } {
-                    StudioBtn (
-                        style: MODEL_STEP_BTN_STYLE,
-                        width: 17,
-                        height: 17,
-                        tone: ${ if row.is_editing() { StudioBtnTone::PrimaryActive } else { StudioBtnTone::Ghost } },
-                        hint_label: "Add Entry",
-                        hint_key: "",
-                        justify: JustifyContent::Center
-                    ) {
-                        Icon (path: ICON_PLUS, color: PRIMARY_SOFT, size: Dimension::px(9))
-                    } on Tap {
-                        let op = row_add.read(|r| r.add_op.clone());
-                        push_model_action(&st_add, ModelUiAction::RowOp(op));
+                    height: 24,
+                    padding: Padding::hv_px(7, 0),
+                    gap: 5,
+                    border_radius: 5,
+                    direction: FlexDirection::Row,
+                    align: AlignItems::Center,
+                    justify: JustifyContent::SpaceBetween
+                ) {
+                    Row (gap: 4, align: AlignItems::Center, grow: Fixed::ONE) {
+                        Icon (
+                            path: ${ if row.expanded() { ICON_CHEVRON_DOWN } else { ICON_CHEVRON_RIGHT } },
+                            color: MUTED,
+                            size: Dimension::px(9)
+                        )
+                        Text (
+                            ${ row.name().clone() },
+                            text_color: INK,
+                            font_size: 10,
+                            paragraph: label()
+                        )
+                        Text (
+                            ${ row.type_badge().clone() },
+                            text_color: MUTED,
+                            font_size: 8,
+                            grow: Fixed::ONE,
+                            paragraph: label()
+                        )
                     }
+                    if ${ !row.aux_badge().is_empty() } {
+                        Text (
+                            ${ row.aux_badge().clone() },
+                            text_color: MUTED,
+                            font_size: 9,
+                            shrink: Fixed::ZERO,
+                            paragraph: label()
+                        )
+                    }
+                } on Tap {
+                    let op = row_tap_full.read(|r| r.primary_op.clone());
+                    push_model_action(&st_tap_full, ModelUiAction::RowOp(op));
                 }
-                if ${ row.can_clear() } {
+            } else {
+                Row (
+                    grow: Fixed::ONE,
+                    height: 24,
+                    padding: Padding::hv_px(2, 2),
+                    gap: 3,
+                    border_radius: 5,
+                    border: (BORDER, 1),
+                    bg_color: WELL,
+                    align: AlignItems::Center,
+                    justify: JustifyContent::SpaceBetween
+                ) {
                     StudioBtn (
-                        style: MODEL_PILL_BTN_STYLE,
-                        height: 17,
-                        padding: Padding::hv_px(4, 0),
-                        tone: StudioBtnTone::Ghost,
-                        hint_label: "Clear All",
-                        hint_key: ""
+                        tone: StudioBtnTone::RowGhost,
+                        hint_label: "Toggle Section",
+                        hint_key: "",
+                        grow: Fixed::ONE,
+                        height: 18,
+                        padding: Padding::hv_px(5, 0),
+                        gap: 4,
+                        border_radius: 3,
+                        direction: FlexDirection::Row,
+                        align: AlignItems::Center,
+                        justify: JustifyContent::SpaceBetween
                     ) {
-                        Text ("Clr", text_color: MUTED, font_size: 8, paragraph: label())
+                        Row (gap: 4, align: AlignItems::Center, grow: Fixed::ONE) {
+                            Icon (
+                                path: ${ if row.expanded() { ICON_CHEVRON_DOWN } else { ICON_CHEVRON_RIGHT } },
+                                color: MUTED,
+                                size: Dimension::px(9)
+                            )
+                            Text (
+                                ${ row.name().clone() },
+                                text_color: INK,
+                                font_size: 10,
+                                paragraph: label()
+                            )
+                            Text (
+                                ${ row.type_badge().clone() },
+                                text_color: MUTED,
+                                font_size: 8,
+                                grow: Fixed::ONE,
+                                paragraph: label()
+                            )
+                        }
+                        if ${ !row.aux_badge().is_empty() } {
+                            Text (
+                                ${ row.aux_badge().clone() },
+                                text_color: MUTED,
+                                font_size: 9,
+                                shrink: Fixed::ZERO,
+                                paragraph: label()
+                            )
+                        }
                     } on Tap {
-                        let op = row_clr.read(|r| r.clear_op.clone());
-                        push_model_action(&st_clr, ModelUiAction::RowOp(op));
+                        let op = row_tap_split.read(|r| r.primary_op.clone());
+                        push_model_action(&st_tap_split, ModelUiAction::RowOp(op));
+                    }
+                    Row (gap: 2, align: AlignItems::Center, shrink: Fixed::ZERO) {
+                        if ${ row.can_add() } {
+                            StudioBtn (
+                                style: MODEL_STEP_BTN_STYLE,
+                                width: 18,
+                                height: 18,
+                                border_radius: 3,
+                                tone: ${ if row.is_editing() { StudioBtnTone::PrimaryActive } else { StudioBtnTone::Control } },
+                                hint_label: "Add Entry",
+                                hint_key: "",
+                                justify: JustifyContent::Center
+                            ) {
+                                Icon (
+                                    path: ICON_PLUS,
+                                    color: PRIMARY_SOFT,
+                                    size: Dimension::px(9)
+                                )
+                            } on Tap {
+                                let op = row_add.read(|r| r.add_op.clone());
+                                push_model_action(&st_add, ModelUiAction::RowOp(op));
+                            }
+                        }
+                        if ${ row.can_clear() } {
+                            StudioBtn (
+                                style: MODEL_PILL_BTN_STYLE,
+                                height: 18,
+                                padding: Padding::hv_px(5, 0),
+                                border_radius: 3,
+                                tone: StudioBtnTone::Control,
+                                hint_label: "Clear All",
+                                hint_key: ""
+                            ) {
+                                Text ("Clr", text_color: MUTED, font_size: 8, paragraph: label())
+                            } on Tap {
+                                let op = row_clr.read(|r| r.clear_op.clone());
+                                push_model_action(&st_clr, ModelUiAction::RowOp(op));
+                            }
+                        }
                     }
                 }
             }
@@ -267,27 +332,22 @@ fn compose_child_section_row(row: model!(ModelRowItem), state: HostRef) -> Entit
 
 #[mirui::compose]
 fn compose_item_header_row(row: model!(ModelRowItem), state: HostRef) -> Entity {
-    let row_tap = row.clone();
-    let st_tap = Rc::clone(&state);
+    let row_tap_full = row.clone();
+    let row_tap_split = row.clone();
+    let st_tap_full = Rc::clone(&state);
+    let st_tap_split = Rc::clone(&state);
     ui! {
-        Row (
-            grow: Fixed::ONE,
-            height: 20,
-            padding: Padding::hv_px(5, 0),
-            gap: 4,
-            border_radius: 4,
-            bg_color: CHROME,
-            align: AlignItems::Center,
-            justify: JustifyContent::SpaceBetween
-        ) {
-            if ${ row.has_caret() } {
+        Row (grow: Fixed::ONE, align: AlignItems::Center) {
+            if ${ row.has_caret() && !row.has_remove() } {
                 StudioBtn (
-                    tone: StudioBtnTone::Ghost,
+                    tone: StudioBtnTone::SubtleCard,
                     hint_label: "Toggle Item",
                     hint_key: "",
                     grow: Fixed::ONE,
-                    height: 18,
+                    height: 22,
+                    padding: Padding::hv_px(6, 0),
                     gap: 4,
+                    border_radius: 4,
                     direction: FlexDirection::Row,
                     align: AlignItems::Center
                 ) {
@@ -310,22 +370,76 @@ fn compose_item_header_row(row: model!(ModelRowItem), state: HostRef) -> Entity 
                         paragraph: label()
                     )
                 } on Tap {
-                    let op = row_tap.read(|r| r.primary_op.clone());
-                    push_model_action(&st_tap, ModelUiAction::RowOp(op));
+                    let op = row_tap_full.read(|r| r.primary_op.clone());
+                    push_model_action(&st_tap_full, ModelUiAction::RowOp(op));
                 }
             } else {
-                Row (gap: 4, align: AlignItems::Center, grow: Fixed::ONE) {
-                    Text (
-                        ${ row.name().clone() },
-                        text_color: INFO_SOFT,
-                        font_size: 9,
-                        grow: Fixed::ONE,
-                        paragraph: label()
-                    )
+                Row (
+                    grow: Fixed::ONE,
+                    height: 22,
+                    padding: Padding::hv_px(2, 2),
+                    gap: 3,
+                    border_radius: 4,
+                    border: (BORDER, 1),
+                    bg_color: CHROME,
+                    align: AlignItems::Center,
+                    justify: JustifyContent::SpaceBetween
+                ) {
+                    if ${ row.has_caret() } {
+                        StudioBtn (
+                            tone: StudioBtnTone::RowGhost,
+                            hint_label: "Toggle Item",
+                            hint_key: "",
+                            grow: Fixed::ONE,
+                            height: 16,
+                            padding: Padding::hv_px(4, 0),
+                            gap: 4,
+                            border_radius: 2,
+                            direction: FlexDirection::Row,
+                            align: AlignItems::Center
+                        ) {
+                            Icon (
+                                path: ${ if row.expanded() { ICON_CHEVRON_DOWN } else { ICON_CHEVRON_RIGHT } },
+                                color: MUTED,
+                                size: Dimension::px(9)
+                            )
+                            Text (
+                                ${ row.name().clone() },
+                                text_color: INFO_SOFT,
+                                font_size: 9,
+                                paragraph: label()
+                            )
+                            Text (
+                                ${ row.type_badge().clone() },
+                                text_color: MUTED,
+                                font_size: 8,
+                                grow: Fixed::ONE,
+                                paragraph: label()
+                            )
+                        } on Tap {
+                            let op = row_tap_split.read(|r| r.primary_op.clone());
+                            push_model_action(&st_tap_split, ModelUiAction::RowOp(op));
+                        }
+                    } else {
+                        Row (
+                            padding: Padding::hv_px(4, 0),
+                            gap: 4,
+                            align: AlignItems::Center,
+                            grow: Fixed::ONE
+                        ) {
+                            Text (
+                                ${ row.name().clone() },
+                                text_color: INFO_SOFT,
+                                font_size: 9,
+                                grow: Fixed::ONE,
+                                paragraph: label()
+                            )
+                        }
+                    }
+                    if ${ row.has_remove() } {
+                        compose_remove_btn (row.clone(), Rc::clone(&state))
+                    }
                 }
-            }
-            if ${ row.has_remove() } {
-                compose_remove_btn (row.clone(), Rc::clone(&state))
             }
         }
     }

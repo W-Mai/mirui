@@ -43,6 +43,9 @@ pub struct StudioSnapshotOptions {
     pub pixel_grid: bool,
     pub studio_light: bool,
     pub hover_pos: Option<(i32, i32)>,
+    /// Optional simulated mouse press (PointerMove + PointerDown without release)
+    /// to verify pressed visual feedback.
+    pub press_pos: Option<(i32, i32)>,
     pub eyedropper_guest_pos: Option<(u16, u16)>,
     /// Optional preset transition `(w, h, advance_ms)` to verify `mirui::anim::SNAPPY`
     /// spring interpolation mid-flight.
@@ -307,6 +310,28 @@ pub fn render_studio_chrome_snapshot_with_options(
         assert!(
             shared.borrow().cursor_pointer && shared.borrow().hovered_hint.is_some(),
             "hover must stay rock-solid across floating hint fade-in (zero flicker!)"
+        );
+    }
+
+    if let Some((px, py)) = opts.press_pos {
+        let fx = Fixed::from_int(px);
+        let fy = Fixed::from_int(py);
+        app.send_input(InputEvent::PointerMove {
+            kind: PointerKind::Mouse,
+            id: 0,
+            x: fx,
+            y: fy,
+        });
+        app.send_input(InputEvent::PointerDown {
+            kind: PointerKind::Mouse,
+            id: 0,
+            x: fx,
+            y: fy,
+        });
+        app.step();
+        assert!(
+            shared.borrow().cursor_pointer,
+            "press at ({px},{py}) should activate StudioBtn pressed state"
         );
     }
 

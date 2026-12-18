@@ -13,6 +13,7 @@ use mirui::render::font::{Font, FontManager, FontToken};
 use mirui::render::path::Path as VectorPath;
 use mirui::surface::framebuf::FramebufSurface;
 use mirui::ui::layout::{AlignItems, JustifyContent};
+use mirui::ui::theme::ThemeCatalog;
 use mirui_sprite_stack::{SpriteStackApi, SpriteStackPlugin};
 use mirvm::format::{ExportKind, INIT_MODEL_SLOT, ModuleView, VerifyLimits, verify_module};
 use mirvm::{
@@ -923,6 +924,7 @@ pub struct PlaygroundHost<B: Surface, F: RendererFactory<B>> {
     last_frame_us: u32,
     base_theme: Option<mirui::ui::Theme>,
     token_overrides: Vec<(String, Color)>,
+    default_dark: bool,
     virtual_assets: BTreeMap<String, Vec<u8>>,
 }
 
@@ -956,6 +958,8 @@ impl<B: Surface, F: RendererFactory<B>> PlaygroundHost<B, F> {
             .with_fonts(fonts)
             .try_build()
             .map_err(|e| format!("playground settings {e:?}"))?;
+        app.register_theme(palette::studio(true));
+        app.register_theme(palette::studio(false));
         app.with_theme(palette::studio(dark));
         app.with_default_systems();
         app.add_resource(MonoClock::manual(0));
@@ -1068,6 +1072,7 @@ impl<B: Surface, F: RendererFactory<B>> PlaygroundHost<B, F> {
             last_frame_us: 0,
             base_theme: None,
             token_overrides: Vec::new(),
+            default_dark: dark,
             virtual_assets: BTreeMap::new(),
         };
         if let Some(Ok(id)) = initial_outcome {
@@ -1182,6 +1187,15 @@ impl<B: Surface, F: RendererFactory<B>> PlaygroundHost<B, F> {
         self.run_project(files, theme, elapsed_ms, false)
     }
 
+    pub fn restart_project(
+        &mut self,
+        files: &BTreeMap<String, String>,
+        theme: BundleTheme,
+        elapsed_ms: f64,
+    ) -> CompileReport {
+        self.run_project(files, theme, elapsed_ms, true)
+    }
+
     fn run_project(
         &mut self,
         files: &BTreeMap<String, String>,
@@ -1271,8 +1285,11 @@ impl<B: Surface, F: RendererFactory<B>> PlaygroundHost<B, F> {
         // Only retire a live instance after the replacement has compiled,
         // packaged and reached the loader. A syntax error keeps the stage alive.
         self.stop_audio();
-        if restart && let Some(id) = self.active_module_id.take() {
-            self.app.unload_module(id);
+        if restart {
+            if let Some(id) = self.active_module_id.take() {
+                self.app.unload_module(id);
+            }
+            self.reset_studio_themes(self.default_dark);
         }
         self.app.update_tick();
         self.pending.mirx.borrow_mut().take();
@@ -1296,6 +1313,16 @@ impl<B: Surface, F: RendererFactory<B>> PlaygroundHost<B, F> {
         if error.is_none() {
             self.active_target = next_target.clone();
             self.active_preview = next_preview_idx;
+            if restart
+                && let Some(preview) =
+                    next_preview_idx.and_then(|i| compiled.summary.previews.get(i))
+            {
+                self.apply_preview_theme(preview.theme.as_deref());
+                if let Some(tag) = preview.locale.as_deref() {
+                    let locale = Locale::from_tag(tag).unwrap_or(Locale::EnUs);
+                    self.app.set_locale(locale);
+                }
+            }
             if target_changed {
                 self.remount_stage(&next_target);
                 self.showing_fault = false;
@@ -1359,17 +1386,7 @@ impl<B: Surface, F: RendererFactory<B>> PlaygroundHost<B, F> {
         };
         self.active_preview = Some(index);
         self.last_report.active_preview = Some(index);
-        if let Some(theme) = preview.theme.as_deref() {
-            if theme == "dark" {
-                self.set_dark(true);
-            } else if theme == "light" {
-                self.set_dark(false);
-            } else {
-                self.base_theme = None;
-                self.token_overrides.clear();
-                let _ = self.app.set_theme(theme.to_string());
-            }
-        }
+        self.apply_preview_theme(preview.theme.as_deref());
         if let Some(tag) = preview.locale.as_deref() {
             let locale = Locale::from_tag(tag).unwrap_or(Locale::EnUs);
             self.app.set_locale(locale);
@@ -1925,7 +1942,41 @@ impl<B: Surface, F: RendererFactory<B>> PlaygroundHost<B, F> {
         self.app.step();
     }
 
+    /// Prepare for switching to a different project/preset: records the
+    /// studio's default dark/light polarity and resets the active preview
+    /// index without stepping the outgoing module.
+    pub fn prepare_project_switch(&mut self, dark: bool) {
+        self.default_dark = dark;
+        self.active_preview = None;
+    }
+
+    fn reset_studio_themes(&mut self, dark: bool) {
+        self.base_theme = None;
+        self.token_overrides.clear();
+        let mut catalog = ThemeCatalog::new();
+        catalog.insert(palette::studio(true));
+        catalog.insert(palette::studio(false));
+        self.app.world.insert_resource(catalog);
+        self.app.with_theme(palette::studio(dark));
+    }
+
+    fn apply_preview_theme(&mut self, theme: Option<&str>) {
+        let Some(theme) = theme else {
+            return;
+        };
+        self.base_theme = None;
+        self.token_overrides.clear();
+        if theme == "dark" {
+            self.app.with_theme(palette::studio(true));
+        } else if theme == "light" {
+            self.app.with_theme(palette::studio(false));
+        } else {
+            let _ = self.app.set_theme(theme.to_owned());
+        }
+    }
+
     pub fn set_dark(&mut self, dark: bool) {
+        self.default_dark = dark;
         self.base_theme = None;
         self.token_overrides.clear();
         self.app.with_theme(palette::studio(dark));
@@ -4876,5 +4927,82 @@ pub fn preview_all(s: model!(StudioState)) -> Entity {
                 .iter()
                 .any(|t| t == "rows:0")
         );
+    }
+
+    #[test]
+    fn restart_project_isolates_theme_catalog_and_active_theme_across_projects() {
+        let mut host = headless_host(360, 260, true).expect("boot host");
+
+        // 1. Switch into Nearby Handheld: its system registers and activates `forest`.
+        let nearby_files = BTreeMap::from([(String::from("lib.rs"), presets::NEARBY.to_owned())]);
+        let r_nearby = host.restart_project(&nearby_files, BundleTheme::Nearby, 0.0);
+        assert!(r_nearby.ok, "nearby failed: {:?}", r_nearby.error);
+        assert_eq!(host.app.theme().id().as_str(), "forest");
+        assert!(host.app.themes().get("forest").is_some());
+
+        // Inject a custom token override on top of Nearby to verify overrides also clear.
+        assert!(host.set_theme_token("Primary", 255, 0, 128, 255));
+        assert!(
+            host.active_theme_palette_json()
+                .contains("\"overridden\":true")
+        );
+
+        // 2. Switch to Chimes (whose #[preview] omits `theme = ...`) with studio dark = true.
+        //    Nearby's `theme_nearby` system must NOT fire and re-apply `forest`,
+        //    `ThemeCatalog` must drop `forest`, and `token_overrides` must be cleared.
+        host.prepare_project_switch(true);
+        let chimes_files = BTreeMap::from([(String::from("lib.rs"), presets::CHIMES.to_owned())]);
+        let r_chimes = host.restart_project(&chimes_files, BundleTheme::Minimal, 0.0);
+        assert!(r_chimes.ok, "chimes failed: {:?}", r_chimes.error);
+        assert_eq!(host.app.theme().id().as_str(), "dark");
+        assert_eq!(
+            host.app.theme().resolve(ColorToken::Surface),
+            palette::studio(true).resolve(ColorToken::Surface)
+        );
+        assert!(
+            host.app.themes().get("forest").is_none(),
+            "stale custom theme from previous project must be evicted from ThemeCatalog"
+        );
+        assert_eq!(host.app.themes().len(), 2);
+        let pal_chimes = host.active_theme_palette_json();
+        assert!(!pal_chimes.contains("\"forest\""), "{pal_chimes}");
+        assert!(!pal_chimes.contains("\"overridden\":true"), "{pal_chimes}");
+
+        // 3. Switch to Telemetry HUD and select Daylight · Light (preview index 2).
+        host.prepare_project_switch(true);
+        let tele_files =
+            BTreeMap::from([(String::from("lib.rs"), presets::TELEMETRY_HUD.to_owned())]);
+        let r_tele = host.restart_project(&tele_files, BundleTheme::Telemetry, 0.0);
+        assert!(r_tele.ok, "telemetry failed: {:?}", r_tele.error);
+        assert!(host.select_preview(2));
+        assert_eq!(host.app.theme().id().as_str(), "light");
+
+        // 4. Switch to Chimes again with studio dark = true: must NOT inherit Telemetry's Light
+        //    theme or active preview index 2.
+        host.prepare_project_switch(true);
+        let r_chimes_2 = host.restart_project(&chimes_files, BundleTheme::Minimal, 0.0);
+        assert!(r_chimes_2.ok, "chimes 2 failed: {:?}", r_chimes_2.error);
+        assert_eq!(r_chimes_2.active_preview, Some(0));
+        assert_eq!(host.app.theme().id().as_str(), "dark");
+
+        // 5. Switch to Chimes with studio dark = false (Light Studio polarity):
+        //    preview without explicit `theme` must follow studio light polarity.
+        host.prepare_project_switch(false);
+        let r_chimes_light = host.restart_project(&chimes_files, BundleTheme::Minimal, 0.0);
+        assert!(r_chimes_light.ok);
+        assert_eq!(host.app.theme().id().as_str(), "light");
+        assert_eq!(
+            host.app.theme().resolve(ColorToken::Surface),
+            palette::studio(false).resolve(ColorToken::Surface)
+        );
+
+        // 6. Switch from Light Chimes to Glass & 3D Theme (preview 0 declares `theme = "dark"`):
+        //    explicit preview theme must win over studio light polarity.
+        host.prepare_project_switch(false);
+        let glass_files =
+            BTreeMap::from([(String::from("lib.rs"), presets::GLASS_THEME.to_owned())]);
+        let r_glass = host.restart_project(&glass_files, BundleTheme::Minimal, 0.0);
+        assert!(r_glass.ok, "glass failed: {:?}", r_glass.error);
+        assert_eq!(host.app.theme().id().as_str(), "dark");
     }
 }

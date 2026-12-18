@@ -1095,5 +1095,99 @@ fn studio_model_inspector_renders_and_interactively_edits_all_types() {
     .expect("render narrow studio models tree");
     assert_valid_png(&narrow_png);
 
+    // 13. Hover unified child-model card (`sub SubCfg #0`) in Dark theme
+    let hover_child_png = out_dir.join("13-studio-models-hover-child-dark-960x620.png");
+    mircc::preview::hud::render_studio_chrome_snapshot_with_options(
+        prepare_rich_session(),
+        960,
+        620,
+        mircc::preview::hud::StudioSnapshotOptions {
+            scale: 2,
+            models_open: true,
+            inspector_open: true,
+            hover_pos: Some((800, 455)),
+            ..Default::default()
+        },
+        &hover_child_png,
+    )
+    .expect("render hover child section card (dark)");
+    assert_valid_png(&hover_child_png);
+
+    // 14. Press unified child-model card (`sub SubCfg #0`) in Dark theme
+    let press_child_png = out_dir.join("14-studio-models-press-child-dark-960x620.png");
+    mircc::preview::hud::render_studio_chrome_snapshot_with_options(
+        prepare_rich_session(),
+        960,
+        620,
+        mircc::preview::hud::StudioSnapshotOptions {
+            scale: 2,
+            models_open: true,
+            inspector_open: true,
+            press_pos: Some((800, 455)),
+            ..Default::default()
+        },
+        &press_child_png,
+    )
+    .expect("render press child section card (dark)");
+    assert_valid_png(&press_child_png);
+
+    // 15. Hover split collection header (`tasks List<TaskRow> [1]`) with concentric RowGhost
+    let hover_coll_png = out_dir.join("15-studio-models-hover-collection-dark-960x620.png");
+    mircc::preview::hud::render_studio_chrome_snapshot_with_options(
+        prepare_rich_session(),
+        960,
+        620,
+        mircc::preview::hud::StudioSnapshotOptions {
+            scale: 2,
+            models_open: true,
+            inspector_open: true,
+            wheel_scroll: Some((820, 300, -280)),
+            hover_pos: Some((780, 298)),
+            ..Default::default()
+        },
+        &hover_coll_png,
+    )
+    .expect("render hover split collection section (dark)");
+    assert_valid_png(&hover_coll_png);
+
+    // 16. Hover expandable value row caret label (`limit Option<i32>`)
+    let hover_caret_png = out_dir.join("16-studio-models-hover-caret-dark-960x620.png");
+    mircc::preview::hud::render_studio_chrome_snapshot_with_options(
+        prepare_rich_session(),
+        960,
+        620,
+        mircc::preview::hud::StudioSnapshotOptions {
+            scale: 2,
+            models_open: true,
+            inspector_open: true,
+            hover_pos: Some((760, 179)),
+            ..Default::default()
+        },
+        &hover_caret_png,
+    )
+    .expect("render hover expandable value row (dark)");
+    assert_valid_png(&hover_caret_png);
+
+    // 17. Hover unified child-model card (`sub SubCfg #0`) in Light theme
+    let mut s_light_hover = prepare_rich_session();
+    s_light_hover.select_entry(1).expect("light preview");
+    let hover_light_png = out_dir.join("17-studio-models-hover-child-light-960x620.png");
+    mircc::preview::hud::render_studio_chrome_snapshot_with_options(
+        s_light_hover,
+        960,
+        620,
+        mircc::preview::hud::StudioSnapshotOptions {
+            scale: 2,
+            models_open: true,
+            inspector_open: true,
+            studio_light: true,
+            hover_pos: Some((800, 455)),
+            ..Default::default()
+        },
+        &hover_light_png,
+    )
+    .expect("render hover child section card (light)");
+    assert_valid_png(&hover_light_png);
+
     let _ = std::fs::remove_dir_all(&temp);
 }

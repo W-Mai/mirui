@@ -1646,19 +1646,7 @@ function openStudioProject(proj) {
   userResized.value = false;
   matrixMode.value = false;
   if (isStudio.value) saveLastStudioSession({ projectId: proj.id, presetId: activePreset.value, activeFile: activeFile.value });
-  if (playground) {
-    playground.set_dark(effectiveDark.value);
-    syncLivePalette();
-    compileNow();
-    if (report.value.previews?.length) {
-      const fileItems = previewsByFile.value.get(activeFile.value);
-      selectPreviewVariant(fileItems?.length ? fileItems[0].idx : 0);
-    } else {
-      applyStageViewportSize(null, null);
-    }
-  } else {
-    faultMode.value = false;
-  }
+  switchProjectRuntime();
 }
 
 function createProjectFromStarter(starter) {
@@ -1988,11 +1976,20 @@ async function boot() {
       && activePreset.value === defaultBootPreset.id
       && filesEqual(files.value, presetFilesOf(defaultBootPreset));
     if (!useInitial) {
-      compileNow();
+      if (typeof playground.prepare_project_switch === 'function') {
+        playground.prepare_project_switch(effectiveDark.value);
+      }
+      compileNow(false, true, false);
       if (report.value.previews?.length) {
         const fileItems = previewsByFile.value.get(activeFile.value);
         const startIdx = fileItems?.length ? fileItems[0].idx : 0;
-        selectPreviewVariant(startIdx, { preservePrefs: true });
+        if (startIdx !== activePreviewIdx.value) {
+          selectPreviewVariant(startIdx, { preservePrefs: true });
+        } else {
+          const p = report.value.previews[startIdx];
+          if (p?.width && p?.height) applyStageViewportSize(p.width, p.height);
+          syncLivePalette();
+        }
       }
     } else {
       if (initial.previews?.length) {
@@ -2005,9 +2002,10 @@ async function boot() {
 
     // Re-apply user's persisted preview theme / theme ID & device frame after initial mount
     if (!isCompact.value) {
+      const activePrev = report.value.previews?.[activePreviewIdx.value];
       if (savedThemeId.value && typeof playground.select_theme_id === 'function' && playground.select_theme_id(savedThemeId.value)) {
         syncLivePalette();
-      } else if (savedPreviewTheme.value === 'dark' || savedPreviewTheme.value === 'light') {
+      } else if (!activePrev?.theme && (savedPreviewTheme.value === 'dark' || savedPreviewTheme.value === 'light')) {
         const wantDark = savedPreviewTheme.value === 'dark';
         previewDark.value = wantDark;
         playground.set_dark(wantDark);
@@ -2035,10 +2033,10 @@ async function boot() {
   }
 }
 
-function compileNow(forceDevice = false, restart = false) {
+function compileNow(forceDevice = false, restart = false, syncDevice = !restart) {
   if (!playground) return;
   clearTimeout(autoCompileTimer);
-  if (isStudio.value && !restart) liveLink.value.invalidateMirx();
+  if (isStudio.value && syncDevice) liveLink.value.invalidateMirx();
   const raw = restart || isMultiFile.value
     ? playground.compile_and_reload_project(JSON.stringify(files.value), bundleTheme.value, restart)
     : playground.compile_and_reload(primarySourceOf(files.value), bundleTheme.value);
@@ -2047,6 +2045,11 @@ function compileNow(forceDevice = false, restart = false) {
     { ...report.value, ok: false, error: 'Invalid compile report JSON' },
   );
   report.value = next;
+  if (restart) {
+    lastPaletteJson = '';
+    lastModelTreeJson = '';
+    lastModelStateJson = '';
+  }
   if (next.ok) {
     faultMode.value = false;
     const prevIdx = activePreviewIdx.value;
@@ -2093,7 +2096,7 @@ function compileNow(forceDevice = false, restart = false) {
     }
   }
   pollRuntimeTelemetry();
-  if (isStudio.value && !restart && next.ok && playground) {
+  if (isStudio.value && syncDevice && next.ok && playground) {
     liveLink.value.pushMirx(playground.download_mirx(), {
       token: liveModuleToken.value,
       checkDevice: wasmModule.MirvmPlayground.check_device_json,
@@ -2107,6 +2110,41 @@ function compileNow(forceDevice = false, restart = false) {
   if (rafId === undefined) draw();
 }
 
+function switchProjectRuntime() {
+  if (!playground) {
+    faultMode.value = false;
+    return;
+  }
+  savedThemeId.value = null;
+  lastPaletteJson = '';
+  lastModelTreeJson = '';
+  lastModelStateJson = '';
+  if (typeof playground.prepare_project_switch === 'function') {
+    playground.prepare_project_switch(effectiveDark.value);
+  }
+  compileNow(false, true, true);
+  if (report.value.ok && report.value.previews?.length) {
+    const fileItems = previewsByFile.value.get(activeFile.value);
+    const startIdx = fileItems?.length ? fileItems[0].idx : 0;
+    if (startIdx !== activePreviewIdx.value) {
+      selectPreviewVariant(startIdx, { preservePrefs: true });
+    } else {
+      const p = report.value.previews[startIdx];
+      if (p?.width && p?.height) {
+        applyStageViewportSize(p.width, p.height);
+      }
+      if (p?.locale) {
+        localeZh.value = p.locale.toLowerCase().startsWith('zh');
+      }
+      syncLivePalette();
+      if (rafId === undefined) draw();
+    }
+  } else {
+    syncLivePalette();
+    applyStageViewportSize(null, null);
+  }
+}
+
 function selectPreviewVariant(idx, opts = {}) {
   activePreviewIdx.value = idx;
   if (!opts.preservePrefs) {
@@ -2118,22 +2156,11 @@ function selectPreviewVariant(idx, opts = {}) {
     if (p?.width && p?.height) {
       applyStageViewportSize(p.width, p.height);
     }
-    if (!opts.preservePrefs) {
-      if (p?.theme === 'dark') {
-        previewDark.value = true;
-        savedPreviewTheme.value = 'dark';
-        savedThemeId.value = null;
-        if (!isCompact.value) saveStudioPrefs({ previewTheme: 'dark', themeId: null });
-      } else if (p?.theme === 'light') {
-        previewDark.value = false;
-        savedPreviewTheme.value = 'light';
-        savedThemeId.value = null;
-        if (!isCompact.value) saveStudioPrefs({ previewTheme: 'light', themeId: null });
-      }
-    }
     if (p?.locale) {
       localeZh.value = p.locale.toLowerCase().startsWith('zh');
     }
+    lastPaletteJson = '';
+    syncLivePalette();
     if (isStudio.value) liveLink.value.selectPreview(idx);
     pollRuntimeTelemetry();
     if (rafId === undefined) draw();
@@ -2207,19 +2234,7 @@ function selectPreset(preset) {
   userResized.value = false;
   matrixMode.value = false;
   if (isStudio.value) saveLastStudioSession({ projectId: null, presetId: preset.id, activeFile: activeFile.value });
-  if (playground) {
-    playground.set_dark(effectiveDark.value);
-    syncLivePalette();
-    compileNow();
-    if (report.value.previews?.length) {
-      const fileItems = previewsByFile.value.get(activeFile.value);
-      selectPreviewVariant(fileItems?.length ? fileItems[0].idx : 0);
-    } else {
-      applyStageViewportSize(null, null);
-    }
-  } else {
-    faultMode.value = false;
-  }
+  switchProjectRuntime();
 }
 
 function resetPresetSource() {
@@ -2229,7 +2244,7 @@ function resetPresetSource() {
   activeSwapVariantId.value = currentPresetObj.value.swapVariants?.[0]?.id || 'v1';
   bundleTheme.value = currentPresetObj.value.theme;
   loadVirtualFilesIntoEditor(presetFilesOf(currentPresetObj.value), activeFile.value);
-  compileNow();
+  switchProjectRuntime();
 }
 
 function setDeviceFrame(id) {

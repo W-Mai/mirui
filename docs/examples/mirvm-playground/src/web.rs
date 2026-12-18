@@ -297,6 +297,10 @@ impl MirvmPlayground {
         let _ = self.host.app.prepare_text_layout();
     }
 
+    pub fn prepare_project_switch(&mut self, dark: bool) {
+        self.host.prepare_project_switch(dark);
+    }
+
     pub fn set_dark(&mut self, dark: bool) {
         self.host.set_dark(dark);
         let _ = self.host.app.prepare_text_layout();

@@ -13,7 +13,7 @@ use mirui::ui::widgets::{TextEditing, TextSelection};
 use mirui::ui::{HitTarget, InteractionFeedback, InteractionState, NamedId};
 
 use super::state::SharedHostState;
-use super::style::{BORDER, CANVAS, CHROME, ERR, INFO, INK, PRIMARY, WARN};
+use super::style::{BORDER, CANVAS, CHROME, ELEVATED, ERR, INFO, INK, PRIMARY, WARN, WELL};
 
 /// Visual tone for [`StudioBtn`], deriving idle / hover / pressed fill,
 /// hairline border, and specular top rim directly from active [`Theme`] tokens.
@@ -21,6 +21,18 @@ use super::style::{BORDER, CANVAS, CHROME, ERR, INFO, INK, PRIMARY, WARN};
 pub(crate) enum StudioBtnTone {
     #[default]
     Ghost,
+    /// Borderless rounded highlight for inline row toggles inside cards or lists.
+    RowGhost,
+    /// Borderless icon action with danger-tinted hover/press (e.g. remove row).
+    DangerGhost,
+    /// Elevated full-width collapsible card (e.g. model root header).
+    Card,
+    /// Recessed full-width collapsible row (e.g. child model / item section).
+    SubtleCard,
+    /// Bordered chrome control button (steppers, toggle pills, secondary actions).
+    Control,
+    /// Sunken editable value pill (numeric, text, color, enum readout).
+    Field,
     PrimaryActive,
     InfoActive,
     WarnActive,
@@ -94,6 +106,8 @@ pub(crate) fn studio_btn_view(comp: component!(), paint: paint!(), theme: res!(T
     let state = paint.state();
     let surface = theme.resolve(CANVAS);
     let chrome = theme.resolve(CHROME);
+    let well = theme.resolve(WELL);
+    let elevated = theme.resolve(ELEVATED);
     let ink = theme.resolve(INK);
     let outline = theme.resolve(BORDER);
     let primary = theme.resolve(PRIMARY);
@@ -111,6 +125,74 @@ pub(crate) fn studio_btn_view(comp: component!(), paint: paint!(), theme: res!(T
             None,
         ),
         (StudioBtnTone::Ghost, _) => (None, None, None),
+
+        (StudioBtnTone::RowGhost, WidgetState::Hovered) => {
+            (Some(mix(elevated, ink, 0.08)), None, None)
+        }
+        (StudioBtnTone::RowGhost, WidgetState::Pressed) => {
+            (Some(mix(elevated, primary, 0.16)), None, None)
+        }
+        (StudioBtnTone::RowGhost, _) => (None, None, None),
+
+        (StudioBtnTone::DangerGhost, WidgetState::Hovered) => (
+            Some(mix(chrome, err, 0.22)),
+            Some(mix(outline, err, 0.48)),
+            None,
+        ),
+        (StudioBtnTone::DangerGhost, WidgetState::Pressed) => (
+            Some(mix(well, err, 0.32)),
+            Some(mix(outline, err, 0.68)),
+            None,
+        ),
+        (StudioBtnTone::DangerGhost, _) => (None, None, None),
+
+        (StudioBtnTone::Card, WidgetState::Hovered) => (
+            Some(mix(elevated, ink, 0.07)),
+            Some(mix(outline, ink, 0.24)),
+            Some(mix(outline, ink, 0.34)),
+        ),
+        (StudioBtnTone::Card, WidgetState::Pressed) => (
+            Some(mix(well, primary, 0.12)),
+            Some(mix(outline, primary, 0.48)),
+            None,
+        ),
+        (StudioBtnTone::Card, _) => (Some(elevated), Some(outline), None),
+
+        (StudioBtnTone::SubtleCard, WidgetState::Hovered) => (
+            Some(mix(well, ink, 0.08)),
+            Some(mix(outline, ink, 0.22)),
+            Some(mix(outline, ink, 0.28)),
+        ),
+        (StudioBtnTone::SubtleCard, WidgetState::Pressed) => (
+            Some(mix(well, primary, 0.14)),
+            Some(mix(outline, primary, 0.48)),
+            None,
+        ),
+        (StudioBtnTone::SubtleCard, _) => (Some(well), Some(outline), None),
+
+        (StudioBtnTone::Control, WidgetState::Hovered) => (
+            Some(mix(chrome, ink, 0.09)),
+            Some(mix(outline, ink, 0.26)),
+            Some(mix(outline, ink, 0.30)),
+        ),
+        (StudioBtnTone::Control, WidgetState::Pressed) => (
+            Some(mix(well, primary, 0.14)),
+            Some(mix(outline, primary, 0.50)),
+            None,
+        ),
+        (StudioBtnTone::Control, _) => (Some(chrome), Some(outline), None),
+
+        (StudioBtnTone::Field, WidgetState::Hovered) => (
+            Some(mix(well, ink, 0.06)),
+            Some(mix(outline, primary, 0.42)),
+            None,
+        ),
+        (StudioBtnTone::Field, WidgetState::Pressed) => (
+            Some(mix(well, primary, 0.12)),
+            Some(mix(outline, primary, 0.62)),
+            None,
+        ),
+        (StudioBtnTone::Field, _) => (Some(well), Some(outline), None),
 
         (StudioBtnTone::PrimaryActive, st) => active_tone_colors(&theme, PRIMARY, st),
         (StudioBtnTone::InfoActive, st) => active_tone_colors(&theme, INFO, st),
@@ -185,7 +267,9 @@ pub(crate) fn studio_btn_view(comp: component!(), paint: paint!(), theme: res!(T
             opa: 255,
         });
     }
-    paint.set_background_handled(true);
+    if fill.is_some() {
+        paint.set_background_handled(true);
+    }
 }
 
 /// Resource holding [`SharedHostState`] so `studio_hover_sync_system` observes

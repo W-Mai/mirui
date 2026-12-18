@@ -35,7 +35,8 @@ pub(super) fn compose_remove_btn(row: model!(ModelRowItem), state: HostRef) -> E
             style: MODEL_STEP_BTN_STYLE,
             width: 16,
             height: 16,
-            tone: StudioBtnTone::Ghost,
+            border_radius: 3,
+            tone: StudioBtnTone::DangerGhost,
             hint_label: "Remove Entry",
             hint_key: "",
             justify: JustifyContent::Center
@@ -55,12 +56,14 @@ fn compose_row_label(row: model!(ModelRowItem), state: HostRef) -> Entity {
         Row (grow: Fixed::ONE, align: AlignItems::Center) {
             if ${ row.has_caret() } {
                 StudioBtn (
-                    tone: StudioBtnTone::Ghost,
+                    tone: StudioBtnTone::RowGhost,
                     hint_label: "Expand / Collapse",
                     hint_key: "",
                     grow: Fixed::ONE,
                     height: 20,
+                    padding: Padding::hv_px(4, 0),
                     gap: 4,
+                    border_radius: 4,
                     direction: FlexDirection::Row,
                     align: AlignItems::Center
                 ) {
@@ -89,7 +92,12 @@ fn compose_row_label(row: model!(ModelRowItem), state: HostRef) -> Entity {
                     push_model_action(&state, ModelUiAction::RowOp(op));
                 }
             } else {
-                Row (gap: 4, align: AlignItems::Center, grow: Fixed::ONE) {
+                Row (
+                    padding: Padding::hv_px(4, 0),
+                    gap: 4,
+                    align: AlignItems::Center,
+                    grow: Fixed::ONE
+                ) {
                     Text (
                         ${ row.name().clone() },
                         text_color: INK,
@@ -120,8 +128,7 @@ fn compose_bool_ctrl(row: model!(ModelRowItem), state: HostRef) -> Entity {
             height: 17,
             padding: Padding::hv_px(2, 0),
             border_radius: 9,
-            border: (BORDER, 1),
-            tone: ${ if row.bool_on() { StudioBtnTone::PrimaryActive } else { StudioBtnTone::Ghost } },
+            tone: ${ if row.bool_on() { StudioBtnTone::PrimaryActive } else { StudioBtnTone::Control } },
             hint_label: "Toggle Bool",
             hint_key: "",
             direction: FlexDirection::Row,
@@ -165,7 +172,7 @@ fn compose_toggle2_ctrl(row: model!(ModelRowItem), state: HostRef) -> Entity {
                             StudioBtnTone::PrimaryActive
                         }
                     } else {
-                        StudioBtnTone::Ghost
+                        StudioBtnTone::Control
                     }
                 },
                 hint_label: "Switch Variant",
@@ -183,7 +190,7 @@ fn compose_toggle2_ctrl(row: model!(ModelRowItem), state: HostRef) -> Entity {
             }
             StudioBtn (
                 style: MODEL_PILL_BTN_STYLE,
-                tone: ${ if row.bool_on() { StudioBtnTone::PrimaryActive } else { StudioBtnTone::Ghost } },
+                tone: ${ if row.bool_on() { StudioBtnTone::PrimaryActive } else { StudioBtnTone::Control } },
                 hint_label: "Switch Variant",
                 hint_key: ""
             ) {
@@ -212,7 +219,7 @@ fn compose_numeric_ctrl(row: model!(ModelRowItem), state: HostRef) -> Entity {
         Row (gap: 2, align: AlignItems::Center, shrink: Fixed::ZERO) {
             StudioBtn (
                 style: MODEL_STEP_BTN_STYLE,
-                tone: StudioBtnTone::Ghost,
+                tone: StudioBtnTone::Control,
                 hint_label: "Decrement",
                 hint_key: "",
                 justify: JustifyContent::Center
@@ -226,8 +233,7 @@ fn compose_numeric_ctrl(row: model!(ModelRowItem), state: HostRef) -> Entity {
                 style: MODEL_PILL_BTN_STYLE,
                 min_width: 44,
                 max_width: 82,
-                bg_color: WELL,
-                tone: ${ if row.is_editing() { StudioBtnTone::PrimaryActive } else { StudioBtnTone::Ghost } },
+                tone: ${ if row.is_editing() { StudioBtnTone::PrimaryActive } else { StudioBtnTone::Field } },
                 hint_label: "Type Exact Value",
                 hint_key: "",
                 justify: JustifyContent::Center
@@ -244,7 +250,7 @@ fn compose_numeric_ctrl(row: model!(ModelRowItem), state: HostRef) -> Entity {
             }
             StudioBtn (
                 style: MODEL_STEP_BTN_STYLE,
-                tone: StudioBtnTone::Ghost,
+                tone: StudioBtnTone::Control,
                 hint_label: "Increment",
                 hint_key: "",
                 justify: JustifyContent::Center
@@ -264,9 +270,9 @@ fn compose_text_ctrl(row: model!(ModelRowItem), state: HostRef) -> Entity {
     ui! {
         StudioBtn (
             style: MODEL_PILL_BTN_STYLE,
+            min_width: 36,
             max_width: 124,
-            bg_color: WELL,
-            tone: ${ if row.is_editing() { StudioBtnTone::PrimaryActive } else { StudioBtnTone::Ghost } },
+            tone: ${ if row.is_editing() { StudioBtnTone::PrimaryActive } else { StudioBtnTone::Field } },
             hint_label: "Edit Text",
             hint_key: ""
         ) {
@@ -290,8 +296,7 @@ fn compose_color_ctrl(row: model!(ModelRowItem), state: HostRef) -> Entity {
         StudioBtn (
             style: MODEL_PILL_BTN_STYLE,
             gap: 4,
-            bg_color: WELL,
-            tone: ${ if row.is_editing() { StudioBtnTone::PrimaryActive } else { StudioBtnTone::Ghost } },
+            tone: ${ if row.is_editing() { StudioBtnTone::PrimaryActive } else { StudioBtnTone::Field } },
             hint_label: "Edit #RRGGBBAA",
             hint_key: ""
         ) {
@@ -331,7 +336,7 @@ fn compose_cycle_ctrl(row: model!(ModelRowItem), state: HostRef) -> Entity {
         Row (gap: 2, align: AlignItems::Center, shrink: Fixed::ZERO) {
             StudioBtn (
                 style: MODEL_STEP_BTN_STYLE,
-                tone: StudioBtnTone::Ghost,
+                tone: StudioBtnTone::Control,
                 hint_label: "Previous",
                 hint_key: "",
                 justify: JustifyContent::Center
@@ -345,8 +350,7 @@ fn compose_cycle_ctrl(row: model!(ModelRowItem), state: HostRef) -> Entity {
                 style: MODEL_PILL_BTN_STYLE,
                 min_width: 48,
                 max_width: 84,
-                bg_color: WELL,
-                tone: ${ if row.is_editing() { StudioBtnTone::PrimaryActive } else { StudioBtnTone::Ghost } },
+                tone: ${ if row.is_editing() { StudioBtnTone::PrimaryActive } else { StudioBtnTone::Field } },
                 hint_label: "Cycle / Edit",
                 hint_key: "",
                 justify: JustifyContent::Center
@@ -363,7 +367,7 @@ fn compose_cycle_ctrl(row: model!(ModelRowItem), state: HostRef) -> Entity {
             }
             StudioBtn (
                 style: MODEL_STEP_BTN_STYLE,
-                tone: StudioBtnTone::Ghost,
+                tone: StudioBtnTone::Control,
                 hint_label: "Next",
                 hint_key: "",
                 justify: JustifyContent::Center
@@ -395,7 +399,7 @@ fn compose_composite_ctrl(row: model!(ModelRowItem), state: HostRef) -> Entity {
                     style: MODEL_STEP_BTN_STYLE,
                     width: 17,
                     height: 17,
-                    tone: StudioBtnTone::Ghost,
+                    tone: StudioBtnTone::Control,
                     hint_label: "Push Default",
                     hint_key: "",
                     justify: JustifyContent::Center
@@ -411,7 +415,7 @@ fn compose_composite_ctrl(row: model!(ModelRowItem), state: HostRef) -> Entity {
                     style: MODEL_PILL_BTN_STYLE,
                     height: 17,
                     padding: Padding::hv_px(4, 0),
-                    tone: StudioBtnTone::Ghost,
+                    tone: StudioBtnTone::Control,
                     hint_label: "Clear Vec",
                     hint_key: ""
                 ) {
@@ -460,7 +464,7 @@ pub(super) fn compose_value_row(row: model!(ModelRowItem), state: HostRef) -> En
         Row (
             grow: Fixed::ONE,
             height: 22,
-            padding: Padding::hv_px(4, 0),
+            padding: Padding::hv_px(2, 0),
             gap: 4,
             border_radius: 4,
             align: AlignItems::Center,
