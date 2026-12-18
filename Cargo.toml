@@ -52,7 +52,7 @@ sdl = ["dep:sdl2", "dep:objc2", "dep:objc2-foundation", "dep:objc2-app-kit", "de
 sdl-gpu = ["sdl", "dep:sdl2-sys", "dep:lyon"]
 wgpu = ["dep:wgpu", "dep:winit", "dep:bytemuck", "dep:lyon", "dep:pollster", "dep:objc2", "dep:objc2-foundation", "dep:objc2-app-kit", "dep:objc2-uniform-type-identifiers", "dep:objc2-ui-kit", "dep:objc2-core-foundation", "dep:block2", "dep:windows", "dep:windows-sys", "dep:raw-window-handle", "dep:url", "dep:x11rb", "dep:x11-dl", "dep:rustix", "dep:wayland-client", "dep:jni", "dep:ndk-context", "std"]
 wgpu-android = ["wgpu", "winit/android-native-activity"]
-softbuffer = ["std", "dep:winit", "dep:softbuffer"]
+softbuffer = ["std", "dep:winit", "dep:softbuffer", "dep:raw-window-handle", "dep:objc2", "dep:objc2-core-foundation", "dep:objc2-quartz-core"]
 web-canvas = [
     "dep:web-sys",
     "dep:js-sys",
@@ -101,10 +101,6 @@ optional = true
 version = "0.30"
 optional = true
 
-[dependencies.softbuffer]
-version = "0.4"
-optional = true
-
 [dependencies.bytemuck]
 version = "1"
 features = ["derive"]
@@ -117,15 +113,20 @@ optional = true
 [target.'cfg(any(target_os = "macos", target_os = "ios"))'.dependencies]
 objc2 = { version = "0.6", optional = true }
 objc2-foundation = { version = "0.3", optional = true, default-features = false, features = ["std", "NSArray", "NSData", "NSDictionary", "NSEnumerator", "NSString", "NSObject", "NSURL"] }
+objc2-core-foundation = { version = "0.3", optional = true, default-features = false, features = ["std", "CFCGTypes"] }
 objc2-uniform-type-identifiers = { version = "0.3", optional = true, default-features = false, features = ["std", "UTType"] }
+
+[target.'cfg(not(target_os = "macos"))'.dependencies]
+softbuffer = { version = "0.4", optional = true }
 
 [target.'cfg(target_os = "macos")'.dependencies]
 sdl2 = { version = "0.37", optional = true, features = ["raw-window-handle"] }
+raw-window-handle = { version = "0.6", optional = true }
 objc2-app-kit = { version = "0.3", optional = true, default-features = false, features = ["std", "NSPasteboard", "NSPasteboardItem", "NSBitmapImageRep", "NSImageRep", "NSResponder"] }
+objc2-quartz-core = { version = "0.3", optional = true, default-features = false, features = ["std", "objc2-core-foundation", "CALayer", "CATransaction"] }
 
 [target.'cfg(target_os = "ios")'.dependencies]
 objc2-ui-kit = { version = "0.3", optional = true, default-features = false, features = ["std", "UIPasteboard", "UIImage", "UIGraphicsImageRenderer", "UIGraphicsRenderer", "UIApplication", "UIResponder", "UIScene", "UISceneDefinitions", "UISceneSession", "UIView", "UIWindow", "UIWindowScene", "objc2-core-foundation", "objc2-core-graphics", "block2"] }
-objc2-core-foundation = { version = "0.3", optional = true, default-features = false, features = ["std"] }
 block2 = { version = "0.6", optional = true }
 
 [target.'cfg(target_os = "android")'.dependencies]
