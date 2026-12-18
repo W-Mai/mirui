@@ -26,7 +26,7 @@ pub(crate) use controls::{
 };
 pub use models::{ModelInspectorHud, ModelInspectorHudHandle};
 pub(crate) use models::{ModelTreeController, ModelUiAction};
-pub(crate) use stage::{guest_viewport_view, stage_backdrop_view};
+pub(crate) use stage::{guest_viewport_view, stage_bezel_view, stage_dot_grid_view};
 pub(crate) use state::{GuestFrameBuffer, SharedHostState};
 pub use state::{HudAction, PreviewHud, PreviewHudHandle};
 pub use style::{
@@ -155,7 +155,8 @@ pub fn render_studio_chrome_snapshot_with_options(
     };
     let _ = app.set_theme(host_theme);
     app.with_default_systems();
-    app.with_widget(stage_backdrop_view::view());
+    app.with_widget(stage_dot_grid_view::view());
+    app.with_widget(stage_bezel_view::view());
     app.with_widget(guest_viewport_view::view());
     app.with_widget(studio_btn_view::view());
     app.add_resource(StudioHoverTracker(Rc::clone(&shared)));

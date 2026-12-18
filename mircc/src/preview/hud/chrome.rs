@@ -16,7 +16,7 @@ use mirui::ui::theme::ThemedColor;
 use super::controls::{StudioBtn, StudioBtnTone};
 use super::icons::*;
 use super::models::{ModelInspectorHud, compose_models_sidebar};
-use super::stage::{GuestViewportView, StageBackdropView};
+use super::stage::{GuestViewportView, STAGE_FRAME_MARGIN, StageBezelView, StageDotGridView};
 use super::state::{HudAction, PreviewHud, SharedHostState};
 use super::style::*;
 use crate::preview::assets::AssetBackdrop;
@@ -298,7 +298,12 @@ fn compose_shortcuts_card() -> Entity {
                     )
                 }
                 Column (gap: 5, align: AlignItems::FlexStart) {
-                    Text ("PLAYBACK & ASSETS", text_color: MUTED, font_size: 9, paragraph: label())
+                    Text (
+                        "PLAYBACK & ASSETS",
+                        text_color: MUTED,
+                        font_size: 9,
+                        paragraph: label()
+                    )
                     Text (
                         "Space  Play / Pause   ·   , / .  Step Frame",
                         text_color: INK_SOFT,
@@ -417,7 +422,12 @@ fn compose_inspector_strip(hud: model!(PreviewHud), state: HostRef) -> Entity {
                         }
                     } else {
                         Row (style: TELEMETRY_CHIP_STYLE) {
-                            Text (${ hud.asset_kind_badge().clone() }, text_color: PRIMARY_SOFT, font_size: 9, paragraph: label())
+                            Text (
+                                ${ hud.asset_kind_badge().clone() },
+                                text_color: PRIMARY_SOFT,
+                                font_size: 9,
+                                paragraph: label()
+                            )
                             Text (
                                 ${ hud.asset_spec_label().clone() },
                                 text_color: INK,
@@ -495,27 +505,60 @@ fn compose_inspector_strip(hud: model!(PreviewHud), state: HostRef) -> Entity {
                                 Row (style: INSPECTOR_WELL_STYLE) {
                                     StudioBtn (
                                         style: COMPACT_BTN_STYLE,
-                                        tone: ${ if hud.backdrop_label() == "Checker" { StudioBtnTone::PrimaryActive } else { StudioBtnTone::Ghost } },
+                                        tone: ${
+                                            if hud.backdrop_label() == "Checker" {
+                                                StudioBtnTone::PrimaryActive
+                                            } else {
+                                                StudioBtnTone::Ghost
+                                            }
+                                        },
                                         hint_label: "Checker Backdrop",
                                         hint_key: "B"
                                     ) {
-                                        Text ("Checker", text_color: INK_SOFT, font_size: 9, paragraph: label())
+                                        Text (
+                                            "Checker",
+                                            text_color: INK_SOFT,
+                                            font_size: 9,
+                                            paragraph: label()
+                                        )
                                     } on Tap { push_action(&act_bg_chk, HudAction::SetBackdrop(AssetBackdrop::Checker)); }
                                     StudioBtn (
                                         style: COMPACT_BTN_STYLE,
-                                        tone: ${ if hud.backdrop_label() == "Dark" { StudioBtnTone::PrimaryActive } else { StudioBtnTone::Ghost } },
+                                        tone: ${
+                                            if hud.backdrop_label() == "Dark" {
+                                                StudioBtnTone::PrimaryActive
+                                            } else {
+                                                StudioBtnTone::Ghost
+                                            }
+                                        },
                                         hint_label: "Dark Backdrop",
                                         hint_key: "B"
                                     ) {
-                                        Text ("Dark", text_color: INK_SOFT, font_size: 9, paragraph: label())
+                                        Text (
+                                            "Dark",
+                                            text_color: INK_SOFT,
+                                            font_size: 9,
+                                            paragraph: label()
+                                        )
                                     } on Tap { push_action(&act_bg_dark, HudAction::SetBackdrop(AssetBackdrop::Dark)); }
                                     StudioBtn (
                                         style: COMPACT_BTN_STYLE,
-                                        tone: ${ if hud.backdrop_label() == "Light" { StudioBtnTone::PrimaryActive } else { StudioBtnTone::Ghost } },
+                                        tone: ${
+                                            if hud.backdrop_label() == "Light" {
+                                                StudioBtnTone::PrimaryActive
+                                            } else {
+                                                StudioBtnTone::Ghost
+                                            }
+                                        },
                                         hint_label: "Light Backdrop",
                                         hint_key: "B"
                                     ) {
-                                        Text ("Light", text_color: INK_SOFT, font_size: 9, paragraph: label())
+                                        Text (
+                                            "Light",
+                                            text_color: INK_SOFT,
+                                            font_size: 9,
+                                            paragraph: label()
+                                        )
                                     } on Tap { push_action(&act_bg_light, HudAction::SetBackdrop(AssetBackdrop::Light)); }
                                 }
                             }
@@ -523,35 +566,79 @@ fn compose_inspector_strip(hud: model!(PreviewHud), state: HostRef) -> Entity {
                                 Row (style: INSPECTOR_WELL_STYLE) {
                                     StudioBtn (
                                         style: COMPACT_BTN_STYLE,
-                                        tone: ${ if hud.asset_zoom_label().starts_with("Fit") { StudioBtnTone::PrimaryActive } else { StudioBtnTone::Ghost } },
+                                        tone: ${
+                                            if hud.asset_zoom_label().starts_with("Fit") {
+                                                StudioBtnTone::PrimaryActive
+                                            } else {
+                                                StudioBtnTone::Ghost
+                                            }
+                                        },
                                         hint_label: "Fit to Window",
                                         hint_key: "0"
                                     ) {
-                                        Text ("Fit", text_color: INK_SOFT, font_size: 9, paragraph: label())
+                                        Text (
+                                            "Fit",
+                                            text_color: INK_SOFT,
+                                            font_size: 9,
+                                            paragraph: label()
+                                        )
                                     } on Tap { push_action(&act_z_fit, HudAction::ZoomResetFit); }
                                     StudioBtn (
                                         style: COMPACT_BTN_STYLE,
-                                        tone: ${ if hud.asset_zoom_label() == "1×" { StudioBtnTone::PrimaryActive } else { StudioBtnTone::Ghost } },
+                                        tone: ${
+                                            if hud.asset_zoom_label() == "1×" {
+                                                StudioBtnTone::PrimaryActive
+                                            } else {
+                                                StudioBtnTone::Ghost
+                                            }
+                                        },
                                         hint_label: "Actual Size 1:1",
                                         hint_key: "1"
                                     ) {
-                                        Text ("1×", text_color: INK_SOFT, font_size: 9, paragraph: label())
+                                        Text (
+                                            "1×",
+                                            text_color: INK_SOFT,
+                                            font_size: 9,
+                                            paragraph: label()
+                                        )
                                     } on Tap { push_action(&act_z_1, HudAction::ZoomActualSize); }
                                     StudioBtn (
                                         style: COMPACT_BTN_STYLE,
-                                        tone: ${ if hud.asset_zoom_label() == "4×" { StudioBtnTone::PrimaryActive } else { StudioBtnTone::Ghost } },
+                                        tone: ${
+                                            if hud.asset_zoom_label() == "4×" {
+                                                StudioBtnTone::PrimaryActive
+                                            } else {
+                                                StudioBtnTone::Ghost
+                                            }
+                                        },
                                         hint_label: "Zoom 4×",
                                         hint_key: ""
                                     ) {
-                                        Text ("4×", text_color: INK_SOFT, font_size: 9, paragraph: label())
+                                        Text (
+                                            "4×",
+                                            text_color: INK_SOFT,
+                                            font_size: 9,
+                                            paragraph: label()
+                                        )
                                     } on Tap { push_action(&act_z_4, HudAction::SetAssetZoom(4)); }
                                     StudioBtn (
                                         style: COMPACT_BTN_STYLE,
-                                        tone: ${ if hud.asset_zoom_label() == "8×" { StudioBtnTone::PrimaryActive } else { StudioBtnTone::Ghost } },
+                                        tone: ${
+                                            if hud.asset_zoom_label() == "8×" {
+                                                StudioBtnTone::PrimaryActive
+                                            } else {
+                                                StudioBtnTone::Ghost
+                                            }
+                                        },
                                         hint_label: "Zoom 8×",
                                         hint_key: ""
                                     ) {
-                                        Text ("8×", text_color: INK_SOFT, font_size: 9, paragraph: label())
+                                        Text (
+                                            "8×",
+                                            text_color: INK_SOFT,
+                                            font_size: 9,
+                                            paragraph: label()
+                                        )
                                     } on Tap { push_action(&act_z_8, HudAction::SetAssetZoom(8)); }
                                 }
                             }
@@ -651,7 +738,13 @@ fn compose_left_cluster(hud: model!(PreviewHud), state: HostRef) -> Entity {
                         StudioBtn (
                             style: ICON_BTN_STYLE,
                             padding: Padding::hv_px(5, 4),
-                            tone: ${ if hud.asset_overview() { StudioBtnTone::PrimaryActive } else { StudioBtnTone::Ghost } },
+                            tone: ${
+                                if hud.asset_overview() {
+                                    StudioBtnTone::PrimaryActive
+                                } else {
+                                    StudioBtnTone::Ghost
+                                }
+                            },
                             hint_label: "All Assets Grid",
                             hint_key: "A"
                         ) {
@@ -813,7 +906,13 @@ fn compose_viewport_capsule(hud: model!(PreviewHud), state: HostRef) -> Entity {
                             StudioBtn (
                                 style: ICON_BTN_STYLE,
                                 padding: Padding::hv_px(6, 4),
-                                tone: ${ if hud.asset_zoom_label().starts_with("Fit") { StudioBtnTone::Ghost } else { StudioBtnTone::PrimaryActive } },
+                                tone: ${
+                                    if hud.asset_zoom_label().starts_with("Fit") {
+                                        StudioBtnTone::Ghost
+                                    } else {
+                                        StudioBtnTone::PrimaryActive
+                                    }
+                                },
                                 hint_label: "Toggle Fit / 1:1",
                                 hint_key: "0 / 1"
                             ) {
@@ -907,7 +1006,13 @@ fn compose_tools_capsule(hud: model!(PreviewHud), state: HostRef) -> Entity {
                 Row (gap: 1, align: AlignItems::Center, shrink: Fixed::ZERO) {
                     StudioBtn (
                         style: ICON_BTN_STYLE,
-                        tone: ${ if hud.backdrop_label() != "Checker" { StudioBtnTone::PrimaryActive } else { StudioBtnTone::Ghost } },
+                        tone: ${
+                            if hud.backdrop_label() != "Checker" {
+                                StudioBtnTone::PrimaryActive
+                            } else {
+                                StudioBtnTone::Ghost
+                            }
+                        },
                         hint_label: "Cycle Backdrop",
                         hint_key: "B"
                     ) {
@@ -1081,24 +1186,24 @@ pub(crate) fn preview_host_ui(
                 grow: Fixed::ONE,
                 align: AlignItems::Stretch
             ) {
-                StageBackdropView (
+                StageDotGridView (
                     state: Some(Rc::clone(&state)),
-                    vis_x: ${ hud.stage_vis_x() },
-                    vis_y: ${ hud.stage_vis_y() },
-                    vis_w: ${ hud.stage_vis_w() },
-                    vis_h: ${ hud.stage_vis_h() },
                     bezel_alpha: ${ hud.stage_bezel_alpha() },
-                    animate: (
-                        vis_x = SNAPPY,
-                        vis_y = SNAPPY,
-                        vis_w = SNAPPY,
-                        vis_h = SNAPPY,
-                        bezel_alpha = SNAPPY,
-                    ),
+                    animate: (bezel_alpha = SNAPPY),
                     grow: Fixed::ONE,
                     height: Dimension::FULL,
                     clip_children: true
                 ) {
+                    StageBezelView (
+                        state: Some(Rc::clone(&state)),
+                        bezel_alpha: ${ hud.stage_bezel_alpha() },
+                        position: Position::Absolute,
+                        left: ${ hud.stage_vis_x() - Fixed::from_int(STAGE_FRAME_MARGIN) },
+                        top: ${ hud.stage_vis_y() - Fixed::from_int(STAGE_FRAME_MARGIN) },
+                        width: ${ hud.stage_vis_w() + Fixed::from_int(STAGE_FRAME_MARGIN * 2) },
+                        height: ${ hud.stage_vis_h() + Fixed::from_int(STAGE_FRAME_MARGIN * 2) },
+                        animate: (left = SNAPPY, top = SNAPPY, width = SNAPPY, height = SNAPPY, bezel_alpha = SNAPPY)
+                    )
                     GuestViewportView (
                         state: Some(Rc::clone(&state)),
                         rev: ${ hud.frame_rev() },

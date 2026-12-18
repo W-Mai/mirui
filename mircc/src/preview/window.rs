@@ -19,7 +19,7 @@ use super::config::PreviewConfig;
 use super::hud::{
     GuestFrameBuffer, HUD_HEIGHT, HudAction, ModelInspectorHud, ModelInspectorHudHandle,
     ModelTreeController, ModelUiAction, PreviewHudHandle, SharedHostState, StudioHoverTracker,
-    guest_viewport_view, preview_host_ui, stage_backdrop_view, studio_btn_view,
+    guest_viewport_view, preview_host_ui, stage_bezel_view, stage_dot_grid_view, studio_btn_view,
     studio_hover_sync_system, studio_theme,
 };
 use super::session::{PreviewSession, build_preview_font_manager};
@@ -366,7 +366,8 @@ pub fn run_window(config: PreviewConfig) -> Result<(), String> {
                     .build();
                 let _ = app.set_theme(studio_theme());
                 app.with_default_systems();
-                app.with_widget(stage_backdrop_view::view());
+                app.with_widget(stage_dot_grid_view::view());
+                app.with_widget(stage_bezel_view::view());
                 app.with_widget(guest_viewport_view::view());
                 app.with_widget(studio_btn_view::view());
                 app.add_resource(StudioHoverTracker(Rc::clone(&build_state)));
@@ -599,7 +600,8 @@ mod tests {
             .build();
         let _ = app.set_theme(studio_theme());
         app.with_default_systems();
-        app.with_widget(stage_backdrop_view::view());
+        app.with_widget(stage_dot_grid_view::view());
+        app.with_widget(stage_bezel_view::view());
         app.with_widget(guest_viewport_view::view());
         app.with_widget(studio_btn_view::view());
         app.add_resource(StudioHoverTracker(Rc::clone(&shared)));
@@ -833,5 +835,158 @@ mod tests {
         }
 
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn preset_switch_isolates_stage_damage_and_snaps_geometry() {
+        let motion_lab = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../docs/examples/mirvm-playground/src/presets/motion_lab.rs");
+        let cfg = PreviewConfig::new(&motion_lab).with_hud(true);
+        let mut session = PreviewSession::open_interactive(cfg).expect("open motion_lab.rs");
+        let (gw, gh) = session.logical_size();
+        let (w, h, rgba) = session.guest_rgba_pixels();
+        let initial_frame = GuestFrameBuffer::from_rgba(w, h, rgba);
+        let win_w = 1300u16;
+        let win_h = 850u16;
+        let chrome_w = (super::super::hud::MODELS_PANEL_WIDTH + 1) as u16;
+        let chrome_h = (HUD_HEIGHT + super::super::hud::INSPECTOR_HEIGHT) as u16;
+        let stage_phys_area = u64::from(win_w - chrome_w) * u64::from(win_h - chrome_h);
+
+        let shared = Rc::new(RefCell::new(SharedHostState {
+            session,
+            frame: initial_frame,
+            guest_rect: Rect::new(0, 0, gw, gh),
+            stage_size: (win_w - chrome_w, win_h - chrome_h),
+            scale: 2,
+            hud_visible: true,
+            diag_expanded: false,
+            inspector_open: true,
+            models_open: true,
+            help_open: false,
+            pixel_grid: false,
+            watcher: None,
+            flash_note: None,
+            hovered_hint: None,
+            eyedropper: None,
+            last_asset_hover: None,
+            cursor_pointer: false,
+            pending_actions: Vec::new(),
+            pending_model_actions: Vec::new(),
+            model_tree: ModelTreeController::default(),
+            hud_dirty: false,
+            models_dirty: true,
+            model_sync_accum_ns: 0,
+            request_editor_focus: false,
+            clear_editor_focus: false,
+            hover_dirty: false,
+            eyedropper_dirty: false,
+            frame_dirty: false,
+            pending_guest_damage: mirui::types::PhysicalRect::EMPTY,
+            guest_input_pending: false,
+            title_dirty: false,
+        }));
+
+        let flushed = Rc::new(RefCell::new(Vec::<mirui::types::PhysicalRect>::new()));
+        let flushed_cb = Rc::clone(&flushed);
+        let surface = FramebufSurface::new(win_w, win_h, move |_, rect| {
+            flushed_cb.borrow_mut().push(rect);
+        });
+        let hud_slot: Rc<RefCell<Option<PreviewHudHandle>>> = Rc::new(RefCell::new(None));
+        let fonts = build_preview_font_manager(&[]).expect("fonts");
+        let mut app = App::builder(surface)
+            .with_fonts(fonts)
+            .with_config(AppConfig::default())
+            .build();
+        let _ = app.set_theme(studio_theme());
+        app.with_default_systems();
+        app.with_widget(stage_dot_grid_view::view());
+        app.with_widget(stage_bezel_view::view());
+        app.with_widget(guest_viewport_view::view());
+        app.with_widget(studio_btn_view::view());
+        app.add_resource(StudioHoverTracker(Rc::clone(&shared)));
+        app.add_system(studio_hover_sync_system::system());
+        app.add_plugin(PreviewHostPlugin {
+            state: Rc::clone(&shared),
+            hud_slot: Rc::clone(&hud_slot),
+        });
+
+        let initial_hud = shared.borrow().build_hud_model();
+        let mut hud = app.add_model(initial_hud).finish();
+        *hud_slot.borrow_mut() = Some(hud.clone());
+        let mut models = app.add_model(ModelInspectorHud::default()).finish();
+        shared.borrow_mut().sync_models_if_needed(&mut models, true);
+        let root = app.spawn_root().id();
+        app.compose(
+            root,
+            preview_host_ui(hud.clone(), models, Rc::clone(&shared)),
+        );
+        app.step();
+
+        // Settle at 320x240 first.
+        {
+            let mut st = shared.borrow_mut();
+            st.apply_action(HudAction::ApplyPreset(320, 240));
+            st.push_hud(&mut hud);
+        }
+        for _ in 0..80 {
+            app.advance_clock_ns(8_333_333);
+            app.step();
+        }
+
+        // 1. Expand 320x240 -> 480x320 across 120Hz spring frames.
+        shared
+            .borrow_mut()
+            .apply_action(HudAction::ApplyPreset(480, 320));
+        let mut expand_dirty = Vec::with_capacity(60);
+        for _ in 0..60 {
+            flushed.borrow_mut().clear();
+            app.advance_clock_ns(8_333_333);
+            if matches!(app.try_step(), Ok(mirui::app::StepOutcome::Presented)) {
+                assert!(
+                    shared.borrow().guest_rect.is_aligned(),
+                    "GuestViewportView rect must snap to integer logical pixels during spring"
+                );
+                let area: u64 = flushed
+                    .borrow()
+                    .iter()
+                    .map(|r| u64::from(r.width()) * u64::from(r.height()))
+                    .sum();
+                expand_dirty.push(area);
+            }
+        }
+        assert!(
+            expand_dirty.len() >= 10,
+            "preset switch should animate smoothly across multiple spring frames"
+        );
+        let max_expand_spring_dirty = expand_dirty.iter().skip(1).copied().max().unwrap_or(0);
+        assert!(
+            max_expand_spring_dirty < stage_phys_area,
+            "expand spring frames must not dirty the full stage ({max_expand_spring_dirty} >= {stage_phys_area})"
+        );
+
+        // 2. Shrink 480x320 -> 320x240 across 120Hz spring frames.
+        shared
+            .borrow_mut()
+            .apply_action(HudAction::ApplyPreset(320, 240));
+        let mut shrink_dirty = Vec::with_capacity(60);
+        for _ in 0..60 {
+            flushed.borrow_mut().clear();
+            app.advance_clock_ns(8_333_333);
+            if matches!(app.try_step(), Ok(mirui::app::StepOutcome::Presented)) {
+                assert!(shared.borrow().guest_rect.is_aligned());
+                let area: u64 = flushed
+                    .borrow()
+                    .iter()
+                    .map(|r| u64::from(r.width()) * u64::from(r.height()))
+                    .sum();
+                shrink_dirty.push(area);
+            }
+        }
+        assert!(shrink_dirty.len() >= 10);
+        let max_shrink_spring_dirty = shrink_dirty.iter().skip(1).copied().max().unwrap_or(0);
+        assert!(
+            max_shrink_spring_dirty < stage_phys_area,
+            "shrink spring frames must not dirty the full stage ({max_shrink_spring_dirty} >= {stage_phys_area})"
+        );
     }
 }

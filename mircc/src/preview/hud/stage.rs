@@ -1,13 +1,17 @@
-//! Studio stage canvas split into two dirty-isolated views:
+//! Studio stage canvas split into three dirty-isolated views:
 //!
-//! - [`StageBackdropView`]: dot-grid backdrop, 3-layer ambient elevation shadow,
-//!   dual-rim specular bezel, and corner registration ticks. Bound only to stage
-//!   geometry/spring properties (`vis_x/y/w/h`, `bezel_alpha`), never `frame_rev`,
-//!   and short-circuits immediately when `paint.clip()` lies inside the opaque
-//!   Guest viewport.
-//! - [`GuestViewportView`]: exact Guest rect blit + optional pixel-boundary grid
-//!   and eyedropper cell overlay. Bound to `frame_rev` so 120 Hz Guest updates
-//!   damage and repaint only the Guest pixels, never the backdrop or shadows.
+//! - [`StageDotGridView`]: static full-stage dot-grid backdrop bound only to
+//!   `bezel_alpha` (never `vis_x/y/w/h` or `frame_rev`), so switching presets
+//!   never dirties the surrounding stage margin and steady-state Guest ticks
+//!   short-circuit immediately when `paint.clip()` lies inside `guest_rect`.
+//! - [`StageBezelView`]: tightly bounded `Position::Absolute` device frame
+//!   (`vis ± STAGE_FRAME_MARGIN`) rendering the 3-layer diffused elevation
+//!   shadow, dual-rim specular bezel, and corner registration ticks using
+//!   O(perimeter) `DrawCommand::Border` rings with zero interior overdraw
+//!   behind the opaque Guest viewport.
+//! - [`GuestViewportView`]: exact Guest rect blit + optional pixel-boundary
+//!   grid and eyedropper cell overlay, snapped to integer logical coordinates
+//!   so spring transitions stay on the row-reusing aligned blit fast path.
 
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -19,20 +23,48 @@ use mirui::ui::theme::Theme;
 use super::state::SharedHostState;
 use super::style::{BORDER, CANVAS, INFO, INK, MUTED, SHADOW};
 
+/// Extra margin around the Guest viewport needed by [`StageBezelView`] to
+/// enclose the 3-layer drop shadow (`bottom +18 px`), dual-rim bezel (`±2 px`),
+/// and corner registration ticks (`±13 px`).
+pub(crate) const STAGE_FRAME_MARGIN: i32 = 18;
+
+/// Snap an animated stage rect to integer logical coordinates so `StageBezelView`
+/// and `GuestViewportView` remain pixel-flush with zero subpixel seams and hit
+/// the aligned SW border/blit fast paths on every spring frame.
+#[inline]
+fn snap_stage_rect(rect: Rect) -> Rect {
+    Rect::new(
+        rect.x.round(),
+        rect.y.round(),
+        rect.w.round().max(Fixed::ONE),
+        rect.h.round().max(Fixed::ONE),
+    )
+}
+
+#[inline]
+fn clip_inside_rect(clip: Rect, outer: Rect) -> bool {
+    clip.x >= outer.x
+        && clip.y >= outer.y
+        && clip.x + clip.w <= outer.x + outer.w
+        && clip.y + clip.h <= outer.y + outer.h
+}
+
 #[mirui::component]
 #[derive(Default)]
-pub(crate) struct StageBackdropView {
+pub(crate) struct StageDotGridView {
     #[property]
     pub(crate) state: Option<Rc<RefCell<SharedHostState>>>,
+    /// Spring-animated dot-grid opacity (`0.0` Free ↔ `1.0` Locked).
     #[property]
-    pub(crate) vis_x: Fixed,
+    pub(crate) bezel_alpha: Fixed,
+}
+
+#[mirui::component]
+#[derive(Default)]
+pub(crate) struct StageBezelView {
     #[property]
-    pub(crate) vis_y: Fixed,
-    #[property]
-    pub(crate) vis_w: Fixed,
-    #[property]
-    pub(crate) vis_h: Fixed,
-    /// Spring-animated bezel / dot-grid opacity (`0.0` Free ↔ `1.0` Locked).
+    pub(crate) state: Option<Rc<RefCell<SharedHostState>>>,
+    /// Spring-animated bezel / shadow opacity (`0.0` Free ↔ `1.0` Locked).
     #[property]
     pub(crate) bezel_alpha: Fixed,
 }
@@ -50,8 +82,8 @@ pub(crate) struct GuestViewportView {
     pub(crate) pixel_grid: bool,
 }
 
-#[mirui::view(component = StageBackdropView, name = "StageBackdropView", priority = 50)]
-pub(crate) fn stage_backdrop_view(comp: component!(), paint: paint!(), theme: res!(Theme)) {
+#[mirui::view(component = StageDotGridView, name = "StageDotGridView", priority = 50)]
+pub(crate) fn stage_dot_grid_view(comp: component!(), paint: paint!(), theme: res!(Theme)) {
     let bezel_alpha = comp.bezel_alpha.to_f32().clamp(0.0, 1.0);
     if bezel_alpha <= 0.02 {
         return;
@@ -62,35 +94,86 @@ pub(crate) fn stage_backdrop_view(comp: component!(), paint: paint!(), theme: re
     let rect = paint.rect();
     let clip = paint.clip();
 
-    let stage_w = rect.w.to_f32().max(1.0);
-    let stage_h = rect.h.to_f32().max(1.0);
-    let dw = if comp.vis_w > Fixed::ZERO {
-        comp.vis_w.to_f32().min(stage_w).max(1.0)
-    } else {
-        stage_w
+    // Steady-state Guest ticks only damage `GuestViewportView` (`guest_rect`).
+    // Skip dot-grid work immediately when the dirty clip lies wholly inside
+    // the opaque Guest frame.
+    let (has_frame, guest_rect) = {
+        let st = shared.borrow();
+        (st.frame.is_some(), st.guest_rect)
     };
-    let dh = if comp.vis_h > Fixed::ZERO {
-        comp.vis_h.to_f32().min(stage_h).max(1.0)
-    } else {
-        stage_h
-    };
-    let dst = Rect::new(
-        rect.x + comp.vis_x,
-        rect.y + comp.vis_y,
-        Fixed::from_f32(dw),
-        Fixed::from_f32(dh),
-    );
+    if has_frame && clip_inside_rect(clip, guest_rect) {
+        return;
+    }
 
-    // Steady-state Guest ticks only damage `GuestViewportView` (`dst`). Skip all
-    // dot-grid, shadow, bezel, and tick work when the dirty clip is completely
-    // covered by the opaque Guest frame.
+    let Some(vis) = rect.intersect(&clip) else {
+        return;
+    };
+    let surface = theme.resolve(CANVAS);
+    let outline = theme.resolve(BORDER);
+
+    let dot_step = 20i32;
+    let x0 = rect.x.to_int();
+    let y0 = rect.y.to_int();
+    let vx0 = vis.x.floor().to_int();
+    let vy0 = vis.y.floor().to_int();
+    let vx1 = (vis.x + vis.w).ceil().to_int();
+    let vy1 = (vis.y + vis.h).ceil().to_int();
+
+    let first_x = x0 + dot_step / 2;
+    let first_y = y0 + dot_step / 2;
+    let start_x = if vx0 > first_x {
+        first_x + ((vx0 - first_x + dot_step - 1) / dot_step) * dot_step
+    } else {
+        first_x
+    };
+    let start_y = if vy0 > first_y {
+        first_y + ((vy0 - first_y + dot_step - 1) / dot_step) * dot_step
+    } else {
+        first_y
+    };
+    let dot_color = surface.blend_with(outline, Fixed::from_f32(0.75));
+    let dot_opa = (bezel_alpha * 255.0).round().clamp(0.0, 255.0) as u8;
+    let transform = paint.transform();
+    let quad = paint.quad();
+    let mut py = start_y;
+    while py < vy1 {
+        let mut px = start_x;
+        while px < vx1 {
+            paint.draw(&DrawCommand::Fill {
+                area: Rect::new(px, py, 1, 1),
+                transform,
+                quad,
+                color: dot_color,
+                radius: Fixed::ZERO,
+                opa: dot_opa,
+            });
+            px += dot_step;
+        }
+        py += dot_step;
+    }
+}
+
+#[mirui::view(component = StageBezelView, name = "StageBezelView", priority = 50)]
+pub(crate) fn stage_bezel_view(comp: component!(), paint: paint!(), theme: res!(Theme)) {
+    let bezel_alpha = comp.bezel_alpha.to_f32().clamp(0.0, 1.0);
+    if bezel_alpha <= 0.02 {
+        return;
+    }
+    let Some(shared) = comp.state.as_ref() else {
+        return;
+    };
+    let margin = Fixed::from_int(STAGE_FRAME_MARGIN);
+    let raw = paint.rect();
+    let dst = snap_stage_rect(Rect::new(
+        raw.x + margin,
+        raw.y + margin,
+        (raw.w - margin * Fixed::from_int(2)).max(Fixed::ONE),
+        (raw.h - margin * Fixed::from_int(2)).max(Fixed::ONE),
+    ));
+    let clip = paint.clip();
+
     let has_frame = shared.borrow().frame.is_some();
-    if has_frame
-        && clip.x >= dst.x
-        && clip.y >= dst.y
-        && clip.x + clip.w <= dst.x + dst.w
-        && clip.y + clip.h <= dst.y + dst.h
-    {
+    if has_frame && clip_inside_rect(clip, dst) {
         return;
     }
 
@@ -99,63 +182,15 @@ pub(crate) fn stage_backdrop_view(comp: component!(), paint: paint!(), theme: re
     let ink = theme.resolve(INK);
     let muted = theme.resolve(MUTED);
     let shadow = theme.resolve(SHADOW);
-
-    // Subtle Studio dot-grid backdrop clipped strictly to `paint.clip()` and
-    // skipping dots occluded behind the opaque Guest viewport.
-    if let Some(vis) = rect.intersect(&clip) {
-        let dot_step = 20i32;
-        let x0 = rect.x.to_int();
-        let y0 = rect.y.to_int();
-        let vx0 = vis.x.floor().to_int();
-        let vy0 = vis.y.floor().to_int();
-        let vx1 = (vis.x + vis.w).ceil().to_int();
-        let vy1 = (vis.y + vis.h).ceil().to_int();
-        let gx0 = dst.x.to_int();
-        let gy0 = dst.y.to_int();
-        let gx1 = (dst.x + dst.w).to_int();
-        let gy1 = (dst.y + dst.h).to_int();
-
-        let first_x = x0 + dot_step / 2;
-        let first_y = y0 + dot_step / 2;
-        let start_x = if vx0 > first_x {
-            first_x + ((vx0 - first_x + dot_step - 1) / dot_step) * dot_step
-        } else {
-            first_x
-        };
-        let start_y = if vy0 > first_y {
-            first_y + ((vy0 - first_y + dot_step - 1) / dot_step) * dot_step
-        } else {
-            first_y
-        };
-        let dot_color = surface.blend_with(outline, Fixed::from_f32(0.75));
-        let dot_opa = (bezel_alpha * 255.0).round().clamp(0.0, 255.0) as u8;
-        let transform = paint.transform();
-        let quad = paint.quad();
-        let mut py = start_y;
-        while py < vy1 {
-            let row_in_guest = has_frame && py >= gy0 && py < gy1;
-            let mut px = start_x;
-            while px < vx1 {
-                if !row_in_guest || px < gx0 || px >= gx1 {
-                    paint.draw(&DrawCommand::Fill {
-                        area: Rect::new(px, py, 1, 1),
-                        transform,
-                        quad,
-                        color: dot_color,
-                        radius: Fixed::ZERO,
-                        opa: dot_opa,
-                    });
-                }
-                px += dot_step;
-            }
-            py += dot_step;
-        }
-    }
-
     let scale_opa =
         |base: u8| -> u8 { (f32::from(base) * bezel_alpha).round().clamp(0.0, 255.0) as u8 };
 
-    // 3-layer diffused ambient studio elevation shadow behind the viewport frame.
+    let transform = paint.transform();
+    let quad = paint.quad();
+
+    // 3-layer diffused ambient studio elevation shadow drawn as O(perimeter)
+    // rounded border rings whose inner cutouts sit safely behind the opaque
+    // Guest viewport, avoiding full-area interior overdraw on every frame.
     let shadow_outer = Rect::new(
         dst.x - Fixed::from_int(10),
         dst.y - Fixed::from_int(2),
@@ -163,12 +198,10 @@ pub(crate) fn stage_backdrop_view(comp: component!(), paint: paint!(), theme: re
         dst.h + Fixed::from_int(20),
     );
     if shadow_outer.intersect(&clip).is_some() {
-        let transform = paint.transform();
-        let quad = paint.quad();
-        for (ox, oy, ew, eh, rad, opa) in [
-            (10, 6, 20, 20, 12, 56u8),
-            (6, 3, 12, 12, 8, 96u8),
-            (3, 1, 6, 6, 5, 148u8),
+        for (ox, oy, ew, eh, bw, rad, opa) in [
+            (10, 6, 20, 20, 19, 12, 56u8),
+            (6, 3, 12, 12, 14, 8, 96u8),
+            (3, 1, 6, 6, 10, 5, 148u8),
         ] {
             let area = Rect::new(
                 dst.x - Fixed::from_int(ox),
@@ -177,19 +210,32 @@ pub(crate) fn stage_backdrop_view(comp: component!(), paint: paint!(), theme: re
                 dst.h + Fixed::from_int(eh),
             );
             if area.intersect(&clip).is_some() {
-                paint.draw(&DrawCommand::Fill {
-                    area,
-                    transform,
-                    quad,
-                    color: shadow,
-                    radius: Fixed::from_int(rad),
-                    opa: scale_opa(opa),
-                });
+                if has_frame {
+                    paint.draw(&DrawCommand::Border {
+                        area,
+                        transform,
+                        quad,
+                        color: shadow,
+                        width: Fixed::from_int(bw),
+                        radius: Fixed::from_int(rad),
+                        opa: scale_opa(opa),
+                    });
+                } else {
+                    paint.draw(&DrawCommand::Fill {
+                        area,
+                        transform,
+                        quad,
+                        color: shadow,
+                        radius: Fixed::from_int(rad),
+                        opa: scale_opa(opa),
+                    });
+                }
             }
         }
     }
 
-    // Precision dual-rim bezel + subtle specular top catch-light.
+    // Precision dual-rim bezel + subtle specular top catch-light, also using
+    // O(perimeter) borders so no pixels are overdrawn behind the Guest frame.
     let bezel_outer = Rect::new(
         dst.x - Fixed::from_int(2),
         dst.y - Fixed::from_int(2),
@@ -200,17 +246,16 @@ pub(crate) fn stage_backdrop_view(comp: component!(), paint: paint!(), theme: re
         let bezel_base = surface.blend_with(shadow, Fixed::from_f32(0.50));
         let bezel_rim = outline.blend_with(ink, Fixed::from_f32(0.08));
         let bezel_catch = outline.blend_with(ink, Fixed::from_f32(0.28));
-        let transform = paint.transform();
-        let quad = paint.quad();
-        paint.draw(&DrawCommand::Fill {
+        paint.draw(&DrawCommand::Border {
             area: bezel_outer,
             transform,
             quad,
             color: bezel_base,
+            width: Fixed::from_int(2),
             radius: Fixed::from_int(3),
             opa: scale_opa(255),
         });
-        paint.draw(&DrawCommand::Fill {
+        paint.draw(&DrawCommand::Border {
             area: Rect::new(
                 dst.x - Fixed::ONE,
                 dst.y - Fixed::ONE,
@@ -220,6 +265,7 @@ pub(crate) fn stage_backdrop_view(comp: component!(), paint: paint!(), theme: re
             transform,
             quad,
             color: bezel_rim,
+            width: Fixed::ONE,
             radius: Fixed::from_int(2),
             opa: scale_opa(255),
         });
@@ -245,8 +291,6 @@ pub(crate) fn stage_backdrop_view(comp: component!(), paint: paint!(), theme: re
     if ticks_bounds.intersect(&clip).is_some() {
         let tick_color = outline.blend_with(muted, Fixed::from_f32(0.45));
         let (x_l, x_r, y_t, y_b) = (dst.x, dst.x + dst.w, dst.y, dst.y + dst.h);
-        let transform = paint.transform();
-        let quad = paint.quad();
         let tick_opa = scale_opa(92);
         for area in [
             Rect::new(x_l - gap - tick_len, y_t - Fixed::ONE, tick_len, Fixed::ONE),
@@ -278,7 +322,7 @@ pub(crate) fn guest_viewport_view(comp: component!(), paint: paint!(), theme: re
     let Some(shared) = comp.state.as_ref() else {
         return;
     };
-    let dst = paint.rect();
+    let dst = snap_stage_rect(paint.rect());
     let mut state = shared.borrow_mut();
     state.guest_rect = dst;
 
