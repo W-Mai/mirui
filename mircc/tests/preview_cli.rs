@@ -381,9 +381,9 @@ fn preview_pure_mirx_assets_font_image_vector_and_frames() {
     assert!(session.is_asset_overview());
     session.select_asset(1).unwrap();
     assert!(!session.is_asset_overview());
-    session.asset_zoom_in();
-    session.asset_cycle_backdrop();
-    session.asset_set_pixel_grid(true);
+    session.zoom_asset_in();
+    session.cycle_asset_backdrop();
+    session.set_asset_pixel_grid(true);
     let clean_png = dir.join("clean_tall.png");
     let exported_dims = session.export_interactive_snapshot(&clean_png).unwrap();
     assert_eq!(exported_dims, Some((8, 32)));

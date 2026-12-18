@@ -12,11 +12,11 @@ use mirui::ui::icons::{ICON_CHEVRON_DOWN, ICON_CHEVRON_RIGHT, ICON_PLUS};
 use mirui::ui::layout::{AlignItems, FlexDirection, JustifyContent, Padding};
 use mirui::ui::widgets::TextEditing;
 
-use super::super::controls::{StudioBtn, StudioBtnTone};
+use super::super::controls::{StudioButton, StudioButtonTone};
 use super::super::icons::{ICON_CHECK_MINI, ICON_CLOSE_MINI, ICON_MODELS};
 use super::super::state::{HudAction, SharedHostState};
 use super::super::style::*;
-use super::value_row::{compose_remove_btn, compose_value_row, push_model_action};
+use super::value_row::{compose_remove_button, compose_value_row, push_model_action};
 use super::{ModelInspectorHud, ModelRowItem, ModelUiAction, RowKindTag};
 
 type HostRef = Rc<RefCell<SharedHostState>>;
@@ -55,18 +55,18 @@ fn compose_inline_editor(models: model!(ModelInspectorHud), state: HostRef) -> E
                     paragraph: label()
                 )
                 Row (gap: 3, align: AlignItems::Center, shrink: Fixed::ZERO) {
-                    StudioBtn (
-                        style: MODEL_STEP_BTN_STYLE,
-                        tone: StudioBtnTone::Accent,
+                    StudioButton (
+                        style: MODEL_STEP_BUTTON_STYLE,
+                        tone: StudioButtonTone::Accent,
                         hint_label: "Apply Value",
                         hint_key: "Enter",
                         justify: JustifyContent::Center
                     ) {
                         Icon (path: ICON_CHECK_MINI, color: ON_PRIMARY, size: Dimension::px(10))
                     } on Tap { push_model_action(&act_apply, ModelUiAction::CommitInlineEdit); }
-                    StudioBtn (
-                        style: MODEL_STEP_BTN_STYLE,
-                        tone: StudioBtnTone::Control,
+                    StudioButton (
+                        style: MODEL_STEP_BUTTON_STYLE,
+                        tone: StudioButtonTone::Control,
                         hint_label: "Cancel Edit",
                         hint_key: "Esc",
                         justify: JustifyContent::Center
@@ -110,8 +110,8 @@ fn compose_inline_editor(models: model!(ModelInspectorHud), state: HostRef) -> E
 fn compose_model_header_row(row: model!(ModelRowItem), state: HostRef) -> Entity {
     let row_tap = row.clone();
     ui! {
-        StudioBtn (
-            tone: StudioBtnTone::Card,
+        StudioButton (
+            tone: StudioButtonTone::Card,
             hint_label: "Toggle Model",
             hint_key: "",
             grow: Fixed::ONE,
@@ -181,8 +181,8 @@ fn compose_child_section_row(row: model!(ModelRowItem), state: HostRef) -> Entit
     ui! {
         Row (grow: Fixed::ONE, align: AlignItems::Center) {
             if ${ !row.can_add() && !row.can_clear() } {
-                StudioBtn (
-                    tone: StudioBtnTone::SubtleCard,
+                StudioButton (
+                    tone: StudioButtonTone::SubtleCard,
                     hint_label: "Toggle Section",
                     hint_key: "",
                     grow: Fixed::ONE,
@@ -239,8 +239,8 @@ fn compose_child_section_row(row: model!(ModelRowItem), state: HostRef) -> Entit
                     align: AlignItems::Center,
                     justify: JustifyContent::SpaceBetween
                 ) {
-                    StudioBtn (
-                        tone: StudioBtnTone::RowGhost,
+                    StudioButton (
+                        tone: StudioButtonTone::RowGhost,
                         hint_label: "Toggle Section",
                         hint_key: "",
                         grow: Fixed::ONE,
@@ -287,12 +287,18 @@ fn compose_child_section_row(row: model!(ModelRowItem), state: HostRef) -> Entit
                     }
                     Row (gap: 2, align: AlignItems::Center, shrink: Fixed::ZERO) {
                         if ${ row.can_add() } {
-                            StudioBtn (
-                                style: MODEL_STEP_BTN_STYLE,
+                            StudioButton (
+                                style: MODEL_STEP_BUTTON_STYLE,
                                 width: 18,
                                 height: 18,
                                 border_radius: 3,
-                                tone: ${ if row.is_editing() { StudioBtnTone::PrimaryActive } else { StudioBtnTone::Control } },
+                                tone: ${
+                                    if row.is_editing() {
+                                        StudioButtonTone::PrimaryActive
+                                    } else {
+                                        StudioButtonTone::Control
+                                    }
+                                },
                                 hint_label: "Add Entry",
                                 hint_key: "",
                                 justify: JustifyContent::Center
@@ -308,12 +314,12 @@ fn compose_child_section_row(row: model!(ModelRowItem), state: HostRef) -> Entit
                             }
                         }
                         if ${ row.can_clear() } {
-                            StudioBtn (
-                                style: MODEL_PILL_BTN_STYLE,
+                            StudioButton (
+                                style: MODEL_PILL_BUTTON_STYLE,
                                 height: 18,
                                 padding: Padding::hv_px(5, 0),
                                 border_radius: 3,
-                                tone: StudioBtnTone::Control,
+                                tone: StudioButtonTone::Control,
                                 hint_label: "Clear All",
                                 hint_key: ""
                             ) {
@@ -339,8 +345,8 @@ fn compose_item_header_row(row: model!(ModelRowItem), state: HostRef) -> Entity 
     ui! {
         Row (grow: Fixed::ONE, align: AlignItems::Center) {
             if ${ row.has_caret() && !row.has_remove() } {
-                StudioBtn (
-                    tone: StudioBtnTone::SubtleCard,
+                StudioButton (
+                    tone: StudioButtonTone::SubtleCard,
                     hint_label: "Toggle Item",
                     hint_key: "",
                     grow: Fixed::ONE,
@@ -386,8 +392,8 @@ fn compose_item_header_row(row: model!(ModelRowItem), state: HostRef) -> Entity 
                     justify: JustifyContent::SpaceBetween
                 ) {
                     if ${ row.has_caret() } {
-                        StudioBtn (
-                            tone: StudioBtnTone::RowGhost,
+                        StudioButton (
+                            tone: StudioButtonTone::RowGhost,
                             hint_label: "Toggle Item",
                             hint_key: "",
                             grow: Fixed::ONE,
@@ -437,7 +443,7 @@ fn compose_item_header_row(row: model!(ModelRowItem), state: HostRef) -> Entity 
                         }
                     }
                     if ${ row.has_remove() } {
-                        compose_remove_btn (row.clone(), Rc::clone(&state))
+                        compose_remove_button (row.clone(), Rc::clone(&state))
                     }
                 }
             }
@@ -513,10 +519,10 @@ pub(crate) fn compose_models_sidebar(models: model!(ModelInspectorHud), state: H
                             )
                         }
                     }
-                    StudioBtn (
-                        style: COMPACT_BTN_STYLE,
+                    StudioButton (
+                        style: COMPACT_BUTTON_STYLE,
                         padding: Padding::hv_px(5, 3),
-                        tone: StudioBtnTone::Ghost,
+                        tone: StudioButtonTone::Ghost,
                         hint_label: "Close Models",
                         hint_key: "S"
                     ) {

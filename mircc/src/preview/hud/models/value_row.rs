@@ -15,7 +15,7 @@ use mirui::ui::icons::{
 use mirui::ui::layout::{AlignItems, FlexDirection, JustifyContent, Padding};
 use mirui::ui::theme::ThemedColor;
 
-use super::super::controls::{StudioBtn, StudioBtnTone};
+use super::super::controls::{StudioButton, StudioButtonTone};
 use super::super::icons::ICON_CLOSE_MINI;
 use super::super::state::SharedHostState;
 use super::super::style::*;
@@ -28,15 +28,15 @@ pub(super) fn push_model_action(state: &HostRef, action: ModelUiAction) {
 }
 
 #[mirui::compose]
-pub(super) fn compose_remove_btn(row: model!(ModelRowItem), state: HostRef) -> Entity {
+pub(super) fn compose_remove_button(row: model!(ModelRowItem), state: HostRef) -> Entity {
     let row_del = row.clone();
     ui! {
-        StudioBtn (
-            style: MODEL_STEP_BTN_STYLE,
+        StudioButton (
+            style: MODEL_STEP_BUTTON_STYLE,
             width: 16,
             height: 16,
             border_radius: 3,
-            tone: StudioBtnTone::DangerGhost,
+            tone: StudioButtonTone::DangerGhost,
             hint_label: "Remove Entry",
             hint_key: "",
             justify: JustifyContent::Center
@@ -55,8 +55,8 @@ fn compose_row_label(row: model!(ModelRowItem), state: HostRef) -> Entity {
     ui! {
         Row (grow: Fixed::ONE, align: AlignItems::Center) {
             if ${ row.has_caret() } {
-                StudioBtn (
-                    tone: StudioBtnTone::RowGhost,
+                StudioButton (
+                    tone: StudioButtonTone::RowGhost,
                     hint_label: "Expand / Collapse",
                     hint_key: "",
                     grow: Fixed::ONE,
@@ -123,12 +123,18 @@ fn compose_row_label(row: model!(ModelRowItem), state: HostRef) -> Entity {
 fn compose_bool_ctrl(row: model!(ModelRowItem), state: HostRef) -> Entity {
     let row_tap = row.clone();
     ui! {
-        StudioBtn (
+        StudioButton (
             width: 32,
             height: 17,
             padding: Padding::hv_px(2, 0),
             border_radius: 9,
-            tone: ${ if row.bool_on() { StudioBtnTone::PrimaryActive } else { StudioBtnTone::Control } },
+            tone: ${
+                if row.bool_on() {
+                    StudioButtonTone::PrimaryActive
+                } else {
+                    StudioButtonTone::Control
+                }
+            },
             hint_label: "Toggle Bool",
             hint_key: "",
             direction: FlexDirection::Row,
@@ -162,17 +168,17 @@ fn compose_toggle2_ctrl(row: model!(ModelRowItem), state: HostRef) -> Entity {
     let st_l = Rc::clone(&state);
     ui! {
         Row (gap: 2, align: AlignItems::Center, shrink: Fixed::ZERO) {
-            StudioBtn (
-                style: MODEL_PILL_BTN_STYLE,
+            StudioButton (
+                style: MODEL_PILL_BUTTON_STYLE,
                 tone: ${
                     if !row.bool_on() {
                         if row.warn_left() {
-                            StudioBtnTone::ErrorActive
+                            StudioButtonTone::ErrorActive
                         } else {
-                            StudioBtnTone::PrimaryActive
+                            StudioButtonTone::PrimaryActive
                         }
                     } else {
-                        StudioBtnTone::Control
+                        StudioButtonTone::Control
                     }
                 },
                 hint_label: "Switch Variant",
@@ -188,9 +194,15 @@ fn compose_toggle2_ctrl(row: model!(ModelRowItem), state: HostRef) -> Entity {
                 let op = row_l.read(|r| r.dec_op.clone());
                 push_model_action(&st_l, ModelUiAction::RowOp(op));
             }
-            StudioBtn (
-                style: MODEL_PILL_BTN_STYLE,
-                tone: ${ if row.bool_on() { StudioBtnTone::PrimaryActive } else { StudioBtnTone::Control } },
+            StudioButton (
+                style: MODEL_PILL_BUTTON_STYLE,
+                tone: ${
+                    if row.bool_on() {
+                        StudioButtonTone::PrimaryActive
+                    } else {
+                        StudioButtonTone::Control
+                    }
+                },
                 hint_label: "Switch Variant",
                 hint_key: ""
             ) {
@@ -217,9 +229,9 @@ fn compose_numeric_ctrl(row: model!(ModelRowItem), state: HostRef) -> Entity {
     let st_p = Rc::clone(&state);
     ui! {
         Row (gap: 2, align: AlignItems::Center, shrink: Fixed::ZERO) {
-            StudioBtn (
-                style: MODEL_STEP_BTN_STYLE,
-                tone: StudioBtnTone::Control,
+            StudioButton (
+                style: MODEL_STEP_BUTTON_STYLE,
+                tone: StudioButtonTone::Control,
                 hint_label: "Decrement",
                 hint_key: "",
                 justify: JustifyContent::Center
@@ -229,11 +241,17 @@ fn compose_numeric_ctrl(row: model!(ModelRowItem), state: HostRef) -> Entity {
                 let op = row_d.read(|r| r.dec_op.clone());
                 push_model_action(&st_d, ModelUiAction::RowOp(op));
             }
-            StudioBtn (
-                style: MODEL_PILL_BTN_STYLE,
+            StudioButton (
+                style: MODEL_PILL_BUTTON_STYLE,
                 min_width: 44,
                 max_width: 82,
-                tone: ${ if row.is_editing() { StudioBtnTone::PrimaryActive } else { StudioBtnTone::Field } },
+                tone: ${
+                    if row.is_editing() {
+                        StudioButtonTone::PrimaryActive
+                    } else {
+                        StudioButtonTone::Field
+                    }
+                },
                 hint_label: "Type Exact Value",
                 hint_key: "",
                 justify: JustifyContent::Center
@@ -248,9 +266,9 @@ fn compose_numeric_ctrl(row: model!(ModelRowItem), state: HostRef) -> Entity {
                 let op = row_p.read(|r| r.primary_op.clone());
                 push_model_action(&st_p, ModelUiAction::RowOp(op));
             }
-            StudioBtn (
-                style: MODEL_STEP_BTN_STYLE,
-                tone: StudioBtnTone::Control,
+            StudioButton (
+                style: MODEL_STEP_BUTTON_STYLE,
+                tone: StudioButtonTone::Control,
                 hint_label: "Increment",
                 hint_key: "",
                 justify: JustifyContent::Center
@@ -268,11 +286,17 @@ fn compose_numeric_ctrl(row: model!(ModelRowItem), state: HostRef) -> Entity {
 fn compose_text_ctrl(row: model!(ModelRowItem), state: HostRef) -> Entity {
     let row_tap = row.clone();
     ui! {
-        StudioBtn (
-            style: MODEL_PILL_BTN_STYLE,
+        StudioButton (
+            style: MODEL_PILL_BUTTON_STYLE,
             min_width: 36,
             max_width: 124,
-            tone: ${ if row.is_editing() { StudioBtnTone::PrimaryActive } else { StudioBtnTone::Field } },
+            tone: ${
+                if row.is_editing() {
+                    StudioButtonTone::PrimaryActive
+                } else {
+                    StudioButtonTone::Field
+                }
+            },
             hint_label: "Edit Text",
             hint_key: ""
         ) {
@@ -293,10 +317,16 @@ fn compose_text_ctrl(row: model!(ModelRowItem), state: HostRef) -> Entity {
 fn compose_color_ctrl(row: model!(ModelRowItem), state: HostRef) -> Entity {
     let row_tap = row.clone();
     ui! {
-        StudioBtn (
-            style: MODEL_PILL_BTN_STYLE,
+        StudioButton (
+            style: MODEL_PILL_BUTTON_STYLE,
             gap: 4,
-            tone: ${ if row.is_editing() { StudioBtnTone::PrimaryActive } else { StudioBtnTone::Field } },
+            tone: ${
+                if row.is_editing() {
+                    StudioButtonTone::PrimaryActive
+                } else {
+                    StudioButtonTone::Field
+                }
+            },
             hint_label: "Edit #RRGGBBAA",
             hint_key: ""
         ) {
@@ -334,9 +364,9 @@ fn compose_cycle_ctrl(row: model!(ModelRowItem), state: HostRef) -> Entity {
     let st_p = Rc::clone(&state);
     ui! {
         Row (gap: 2, align: AlignItems::Center, shrink: Fixed::ZERO) {
-            StudioBtn (
-                style: MODEL_STEP_BTN_STYLE,
-                tone: StudioBtnTone::Control,
+            StudioButton (
+                style: MODEL_STEP_BUTTON_STYLE,
+                tone: StudioButtonTone::Control,
                 hint_label: "Previous",
                 hint_key: "",
                 justify: JustifyContent::Center
@@ -346,11 +376,17 @@ fn compose_cycle_ctrl(row: model!(ModelRowItem), state: HostRef) -> Entity {
                 let op = row_d.read(|r| r.dec_op.clone());
                 push_model_action(&st_d, ModelUiAction::RowOp(op));
             }
-            StudioBtn (
-                style: MODEL_PILL_BTN_STYLE,
+            StudioButton (
+                style: MODEL_PILL_BUTTON_STYLE,
                 min_width: 48,
                 max_width: 84,
-                tone: ${ if row.is_editing() { StudioBtnTone::PrimaryActive } else { StudioBtnTone::Field } },
+                tone: ${
+                    if row.is_editing() {
+                        StudioButtonTone::PrimaryActive
+                    } else {
+                        StudioButtonTone::Field
+                    }
+                },
                 hint_label: "Cycle / Edit",
                 hint_key: "",
                 justify: JustifyContent::Center
@@ -365,9 +401,9 @@ fn compose_cycle_ctrl(row: model!(ModelRowItem), state: HostRef) -> Entity {
                 let op = row_p.read(|r| r.primary_op.clone());
                 push_model_action(&st_p, ModelUiAction::RowOp(op));
             }
-            StudioBtn (
-                style: MODEL_STEP_BTN_STYLE,
-                tone: StudioBtnTone::Control,
+            StudioButton (
+                style: MODEL_STEP_BUTTON_STYLE,
+                tone: StudioButtonTone::Control,
                 hint_label: "Next",
                 hint_key: "",
                 justify: JustifyContent::Center
@@ -395,11 +431,11 @@ fn compose_composite_ctrl(row: model!(ModelRowItem), state: HostRef) -> Entity {
                 paragraph: label()
             )
             if ${ row.can_add() } {
-                StudioBtn (
-                    style: MODEL_STEP_BTN_STYLE,
+                StudioButton (
+                    style: MODEL_STEP_BUTTON_STYLE,
                     width: 17,
                     height: 17,
-                    tone: StudioBtnTone::Control,
+                    tone: StudioButtonTone::Control,
                     hint_label: "Push Default",
                     hint_key: "",
                     justify: JustifyContent::Center
@@ -411,11 +447,11 @@ fn compose_composite_ctrl(row: model!(ModelRowItem), state: HostRef) -> Entity {
                 }
             }
             if ${ row.can_clear() } {
-                StudioBtn (
-                    style: MODEL_PILL_BTN_STYLE,
+                StudioButton (
+                    style: MODEL_PILL_BUTTON_STYLE,
                     height: 17,
                     padding: Padding::hv_px(4, 0),
-                    tone: StudioBtnTone::Control,
+                    tone: StudioButtonTone::Control,
                     hint_label: "Clear Vec",
                     hint_key: ""
                 ) {
@@ -497,7 +533,7 @@ pub(super) fn compose_value_row(row: model!(ModelRowItem), state: HostRef) -> En
                     compose_readonly_ctrl (row.clone())
                 }
                 if ${ row.has_remove() } {
-                    compose_remove_btn (row.clone(), Rc::clone(&state))
+                    compose_remove_button (row.clone(), Rc::clone(&state))
                 }
             }
         }

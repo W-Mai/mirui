@@ -484,7 +484,7 @@ pub(super) fn draw_backdrop(
 /// Compute aspect-ratio-preserving display bounds `(rect, effective_scale)` for
 /// a `src_w × src_h` asset inside `canvas_rect`.
 ///
-/// In `AutoFit` mode, small pixel-art assets (`fit_scale >= 2.0`) snap to an
+/// In `Fit` mode, small pixel-art assets (`fit_scale >= 2.0`) snap to an
 /// exact integer multiple (`fit_scale.floor()`) so every source pixel renders
 /// as a crisp uniform square with zero mixel distortion.
 pub(super) fn compute_contain_rect(
@@ -518,7 +518,7 @@ pub(super) fn compute_contain_rect_padded(
     let avail_h = (ch - pad * 2.0).max(8.0);
 
     let scale = match zoom {
-        AssetZoom::AutoFit => {
+        AssetZoom::Fit => {
             let raw = (avail_w / sw).min(avail_h / sh);
             if raw >= 2.0 {
                 raw.floor().clamp(1.0, 32.0)
@@ -665,45 +665,20 @@ pub(crate) fn asset_sprite_view(comp: component!(), paint: paint!(), theme: res!
 
     // True source-pixel grid aligned strictly to `src_w × src_h` when zoomed >= 4×.
     let eff_scale = comp.effective_scale.to_f32();
-    let src_w = tex.width().max(1);
-    let src_h = tex.height().max(1);
-    if comp.pixel_grid
-        && eff_scale >= 4.0
-        && let Some(vis) = dst.intersect(&clip)
-    {
-        let px_w = dst.w.to_f32() / f32::from(src_w);
-        let px_h = dst.h.to_f32() / f32::from(src_h);
-        let start_col = (((vis.x - dst.x).to_f32() / px_w).floor().max(1.0) as u16).min(src_w);
-        let end_col = (((vis.x + vis.w - dst.x).to_f32() / px_w).ceil().max(0.0) as u16).min(src_w);
-        let start_row = (((vis.y - dst.y).to_f32() / px_h).floor().max(1.0) as u16).min(src_h);
-        let end_row = (((vis.y + vis.h - dst.y).to_f32() / px_h).ceil().max(0.0) as u16).min(src_h);
+    if comp.pixel_grid && eff_scale >= 4.0 {
         let grid_color = match comp.backdrop {
             AssetBackdrop::Light => shadow,
             AssetBackdrop::Checker | AssetBackdrop::Dark => ink,
         };
         let grid_opa = if eff_scale >= 8.0 { 42 } else { 28 };
-        for gx in start_col..end_col {
-            let x = dst.x.to_f32() + (f32::from(gx) * px_w).round();
-            paint.draw(&DrawCommand::Fill {
-                area: Rect::new(Fixed::from_f32(x), vis.y, Fixed::ONE, vis.h),
-                transform,
-                quad,
-                color: grid_color,
-                radius: Fixed::ZERO,
-                opa: grid_opa,
-            });
-        }
-        for gy in start_row..end_row {
-            let y = dst.y.to_f32() + (f32::from(gy) * px_h).round();
-            paint.draw(&DrawCommand::Fill {
-                area: Rect::new(vis.x, Fixed::from_f32(y), vis.w, Fixed::ONE),
-                transform,
-                quad,
-                color: grid_color,
-                radius: Fixed::ZERO,
-                opa: grid_opa,
-            });
-        }
+        crate::preview::hud::stage::draw_pixel_grid(
+            paint,
+            dst,
+            tex.width(),
+            tex.height(),
+            grid_color,
+            grid_opa,
+        );
     }
 }
 
@@ -846,7 +821,7 @@ impl<B: Surface, F: RendererFactory<B>> Plugin<B, F> for AssetCanvasPlugin {
                 {
                     return false;
                 }
-                if matches!(st.zoom, AssetZoom::AutoFit) {
+                if matches!(st.zoom, AssetZoom::Fit) {
                     st.zoom = AssetZoom::Fixed(st.effective_scale.max(0.25));
                 }
                 // Match native macOS trackpad natural scrolling (`wheel_delta` negates x and preserves y).
@@ -894,8 +869,8 @@ impl<B: Surface, F: RendererFactory<B>> Plugin<B, F> for AssetCanvasPlugin {
                     let dy = py - st.drag_last.1;
                     st.drag_last = (px, py);
                     if dx.abs() > 0.0 || dy.abs() > 0.0 {
-                        // Promote AutoFit to Fixed(eff) when the user explicitly pans.
-                        if matches!(st.zoom, AssetZoom::AutoFit) {
+                        // Promote Fit to Fixed(eff) when the user explicitly pans.
+                        if matches!(st.zoom, AssetZoom::Fit) {
                             st.zoom = AssetZoom::Fixed(st.effective_scale.max(0.25));
                         }
                         st.pan_x += dx;
@@ -954,13 +929,13 @@ mod tests {
         let canvas = Rect::new(0, 0, 640, 320);
 
         // 24x24 pixel-art icon inside 640x320 -> avail 584x264 -> raw 11.0 -> exact 11x = 264x264 square!
-        let (sq, sq_scale) = compute_contain_rect(canvas, 24.0, 24.0, AssetZoom::AutoFit, 0.0, 0.0);
+        let (sq, sq_scale) = compute_contain_rect(canvas, 24.0, 24.0, AssetZoom::Fit, 0.0, 0.0);
         assert_eq!(sq.w, sq.h, "square icon must stay strictly 1:1 square");
         assert_eq!(sq_scale, 11.0);
         assert_eq!(sq.w, Fixed::from_int(264));
 
         // 48x384 vertical tile strip inside 640x320 -> exact proportional 33x264, never stretched wide!
-        let (tall, _) = compute_contain_rect(canvas, 48.0, 384.0, AssetZoom::AutoFit, 0.0, 0.0);
+        let (tall, _) = compute_contain_rect(canvas, 48.0, 384.0, AssetZoom::Fit, 0.0, 0.0);
         let ratio = tall.h.to_f32() / tall.w.to_f32();
         assert!(
             (ratio - 8.0).abs() < 0.25,

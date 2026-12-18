@@ -19,8 +19,8 @@ use super::config::PreviewConfig;
 use super::hud::{
     GuestFrameBuffer, HUD_HEIGHT, HudAction, ModelInspectorHud, ModelInspectorHudHandle,
     ModelTreeController, ModelUiAction, PreviewHudHandle, SharedHostState, StudioHoverTracker,
-    guest_viewport_view, preview_host_ui, stage_bezel_view, stage_dot_grid_view, studio_btn_view,
-    studio_hover_sync_system, studio_theme,
+    guest_viewport_view, preview_host_ui, stage_bezel_view, stage_dot_grid_view,
+    studio_button_view, studio_hover_sync_system, studio_theme, sync_guest_rect,
 };
 use super::session::{PreviewSession, build_preview_font_manager};
 use super::watcher::FileWatcher;
@@ -38,6 +38,10 @@ impl<B: Surface, F: RendererFactory<B>> Plugin<B, F> for PreviewHostPlugin {
         if let Some(hud) = self.hud_slot.borrow_mut().as_mut() {
             st.flush_guest_and_hud_to_host(world, hud);
         }
+    }
+
+    fn post_render(&mut self, world: &mut World, _render_ns: Option<u64>) {
+        sync_guest_rect(world, &mut self.state.borrow_mut());
     }
 
     fn on_event(&mut self, world: &mut World, event: &InputEvent) -> bool {
@@ -369,7 +373,7 @@ pub fn run_window(config: PreviewConfig) -> Result<(), String> {
                 app.with_widget(stage_dot_grid_view::view());
                 app.with_widget(stage_bezel_view::view());
                 app.with_widget(guest_viewport_view::view());
-                app.with_widget(studio_btn_view::view());
+                app.with_widget(studio_button_view::view());
                 app.add_resource(StudioHoverTracker(Rc::clone(&build_state)));
                 app.add_system(studio_hover_sync_system::system());
                 app.add_plugin(PreviewHostPlugin {
@@ -475,7 +479,7 @@ pub fn run_window(config: PreviewConfig) -> Result<(), String> {
                 let keep_guest_clock =
                     st.session.is_animated_view() || st.session.guest_wants_keyboard();
                 if !st.session.paused() && tick.delta_ns > 0 && keep_guest_clock {
-                    let damage = st.session.tick_ns_damage(tick.delta_ns, false);
+                    let damage = st.session.step_ns(tick.delta_ns, false);
                     if !damage.is_empty() {
                         st.sync_guest_damage(damage);
                         if st.session.is_asset_spatial() {
@@ -603,7 +607,7 @@ mod tests {
         app.with_widget(stage_dot_grid_view::view());
         app.with_widget(stage_bezel_view::view());
         app.with_widget(guest_viewport_view::view());
-        app.with_widget(studio_btn_view::view());
+        app.with_widget(studio_button_view::view());
         app.add_resource(StudioHoverTracker(Rc::clone(&shared)));
         app.add_system(studio_hover_sync_system::system());
         app.add_plugin(PreviewHostPlugin {
@@ -902,7 +906,7 @@ mod tests {
         app.with_widget(stage_dot_grid_view::view());
         app.with_widget(stage_bezel_view::view());
         app.with_widget(guest_viewport_view::view());
-        app.with_widget(studio_btn_view::view());
+        app.with_widget(studio_button_view::view());
         app.add_resource(StudioHoverTracker(Rc::clone(&shared)));
         app.add_system(studio_hover_sync_system::system());
         app.add_plugin(PreviewHostPlugin {
@@ -1048,7 +1052,7 @@ mod tests {
         let cfg = PreviewConfig::new(&mirx_path).with_hud(true);
         let mut session = PreviewSession::open_interactive(cfg).expect("open i4 mirx");
         session.resize_guest(win_w, stage_h);
-        let _ = session.asset_zoom_set(super::super::assets::AssetZoom::Fixed(6.0));
+        let _ = session.set_asset_zoom(super::super::assets::AssetZoom::Fixed(6.0));
         let (w, h, rgba) = session.guest_rgba_pixels();
         let initial_frame = GuestFrameBuffer::from_rgba(w, h, rgba);
 
@@ -1102,7 +1106,7 @@ mod tests {
         app.with_widget(stage_dot_grid_view::view());
         app.with_widget(stage_bezel_view::view());
         app.with_widget(guest_viewport_view::view());
-        app.with_widget(studio_btn_view::view());
+        app.with_widget(studio_button_view::view());
         app.add_resource(StudioHoverTracker(Rc::clone(&shared)));
         app.add_system(studio_hover_sync_system::system());
         app.add_plugin(PreviewHostPlugin {

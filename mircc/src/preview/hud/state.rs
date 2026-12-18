@@ -942,7 +942,7 @@ impl SharedHostState {
             HudAction::TogglePixelGrid => {
                 self.pixel_grid = !self.pixel_grid;
                 if self.session.is_asset_mode() {
-                    let damage = self.session.asset_set_pixel_grid(self.pixel_grid);
+                    let damage = self.session.set_asset_pixel_grid(self.pixel_grid);
                     self.sync_guest_damage(damage);
                 } else {
                     if self.pixel_grid && self.scale < 3 && self.session.is_size_locked() {
@@ -983,7 +983,7 @@ impl SharedHostState {
             }
             HudAction::ZoomIn => {
                 if self.session.is_asset_spatial() {
-                    let damage = self.session.asset_zoom_in();
+                    let damage = self.session.zoom_asset_in();
                     self.sync_guest_damage(damage);
                 } else {
                     self.scale = (self.scale + 1).min(6);
@@ -993,7 +993,7 @@ impl SharedHostState {
             }
             HudAction::ZoomOut => {
                 if self.session.is_asset_spatial() {
-                    let damage = self.session.asset_zoom_out();
+                    let damage = self.session.zoom_asset_out();
                     self.sync_guest_damage(damage);
                 } else {
                     self.scale = self.scale.saturating_sub(1).max(1);
@@ -1003,21 +1003,21 @@ impl SharedHostState {
             }
             HudAction::ZoomResetFit => {
                 if self.session.is_asset_spatial() {
-                    let damage = self.session.asset_zoom_reset();
+                    let damage = self.session.reset_asset_zoom();
                     self.sync_guest_damage(damage);
                     self.hud_dirty = true;
                 }
             }
             HudAction::ZoomActualSize => {
                 if self.session.is_asset_spatial() {
-                    let damage = self.session.asset_zoom_set(AssetZoom::Fixed(1.0));
+                    let damage = self.session.set_asset_zoom(AssetZoom::Fixed(1.0));
                     self.sync_guest_damage(damage);
                     self.hud_dirty = true;
                 }
             }
             HudAction::ZoomToggleFitActual => {
                 if self.session.is_asset_spatial() {
-                    let damage = self.session.asset_toggle_fit_or_actual();
+                    let damage = self.session.toggle_asset_fit_actual();
                     self.sync_guest_damage(damage);
                     self.hud_dirty = true;
                 }
@@ -1026,14 +1026,14 @@ impl SharedHostState {
                 if self.session.is_asset_spatial() {
                     let damage = self
                         .session
-                        .asset_zoom_set(AssetZoom::Fixed(f32::from(scale.max(1))));
+                        .set_asset_zoom(AssetZoom::Fixed(f32::from(scale.max(1))));
                     self.sync_guest_damage(damage);
                     self.hud_dirty = true;
                 }
             }
             HudAction::CycleBackdrop => {
                 if self.session.is_asset_spatial() || self.session.is_asset_overview() {
-                    self.session.asset_cycle_backdrop();
+                    self.session.cycle_asset_backdrop();
                     self.sync_guest_pixels();
                     self.flash_note = Some((
                         format!("Backdrop · {}", self.session.asset_backdrop().label()),
@@ -1044,7 +1044,7 @@ impl SharedHostState {
             }
             HudAction::SetBackdrop(backdrop) => {
                 if self.session.is_asset_spatial() || self.session.is_asset_overview() {
-                    self.session.asset_set_backdrop(backdrop);
+                    self.session.set_asset_backdrop(backdrop);
                     self.sync_guest_pixels();
                     self.hud_dirty = true;
                 }

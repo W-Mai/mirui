@@ -13,7 +13,7 @@ use mirui::ui::IgnoreHitTest;
 use mirui::ui::layout::{AlignItems, FlexDirection, JustifyContent, Padding, Position};
 use mirui::ui::theme::ThemedColor;
 
-use super::controls::{StudioBtn, StudioBtnTone};
+use super::controls::{StudioButton, StudioButtonTone};
 use super::icons::*;
 use super::models::{ModelInspectorHud, compose_models_sidebar};
 use super::stage::{GuestViewportView, STAGE_FRAME_MARGIN, StageBezelView, StageDotGridView};
@@ -229,8 +229,8 @@ fn compose_diag_banner(hud: model!(PreviewHud), state: HostRef) -> Entity {
                         paragraph: label()
                     )
                 }
-                StudioBtn (
-                    tone: StudioBtnTone::Danger,
+                StudioButton (
+                    tone: StudioButtonTone::Danger,
                     hint_label: "Diagnostics",
                     hint_key: "",
                     padding: Padding::hv_px(9, 3),
@@ -350,7 +350,7 @@ fn compose_shortcuts_card() -> Entity {
 }
 
 #[mirui::compose]
-fn compose_preset_btn(
+fn compose_preset_button(
     hud: model!(PreviewHud),
     state: HostRef,
     w: u16,
@@ -359,13 +359,13 @@ fn compose_preset_btn(
     hint: &'static str,
 ) -> Entity {
     ui! {
-        StudioBtn (
-            style: COMPACT_BTN_STYLE,
+        StudioButton (
+            style: COMPACT_BUTTON_STYLE,
             tone: ${
                 if hud.size_label() == size_tag {
-                    StudioBtnTone::PrimaryActive
+                    StudioButtonTone::PrimaryActive
                 } else {
-                    StudioBtnTone::Ghost
+                    StudioButtonTone::Ghost
                 }
             },
             hint_label: hint,
@@ -466,7 +466,7 @@ fn compose_inspector_strip(hud: model!(PreviewHud), state: HostRef) -> Entity {
                 Row (gap: 5, align: AlignItems::Center, shrink: Fixed::ZERO) {
                     if ${ !hud.viewing_assets() } {
                         Row (style: INSPECTOR_WELL_STYLE) {
-                            compose_preset_btn (
+                            compose_preset_button (
                                 hud.clone(),
                                 Rc::clone(&state),
                                 160,
@@ -474,7 +474,7 @@ fn compose_inspector_strip(hud: model!(PreviewHud), state: HostRef) -> Entity {
                                 "160×80",
                                 "Compact"
                             )
-                            compose_preset_btn (
+                            compose_preset_button (
                                 hud.clone(),
                                 Rc::clone(&state),
                                 240,
@@ -482,7 +482,7 @@ fn compose_inspector_strip(hud: model!(PreviewHud), state: HostRef) -> Entity {
                                 "240×240",
                                 "Square"
                             )
-                            compose_preset_btn (
+                            compose_preset_button (
                                 hud.clone(),
                                 Rc::clone(&state),
                                 320,
@@ -490,7 +490,7 @@ fn compose_inspector_strip(hud: model!(PreviewHud), state: HostRef) -> Entity {
                                 "320×240",
                                 "QVGA"
                             )
-                            compose_preset_btn (
+                            compose_preset_button (
                                 hud.clone(),
                                 Rc::clone(&state),
                                 480,
@@ -503,13 +503,13 @@ fn compose_inspector_strip(hud: model!(PreviewHud), state: HostRef) -> Entity {
                         Row (gap: 5, align: AlignItems::Center, shrink: Fixed::ZERO) {
                             if ${ hud.asset_spatial() || hud.asset_overview() } {
                                 Row (style: INSPECTOR_WELL_STYLE) {
-                                    StudioBtn (
-                                        style: COMPACT_BTN_STYLE,
+                                    StudioButton (
+                                        style: COMPACT_BUTTON_STYLE,
                                         tone: ${
                                             if hud.backdrop_label() == "Checker" {
-                                                StudioBtnTone::PrimaryActive
+                                                StudioButtonTone::PrimaryActive
                                             } else {
-                                                StudioBtnTone::Ghost
+                                                StudioButtonTone::Ghost
                                             }
                                         },
                                         hint_label: "Checker Backdrop",
@@ -522,13 +522,13 @@ fn compose_inspector_strip(hud: model!(PreviewHud), state: HostRef) -> Entity {
                                             paragraph: label()
                                         )
                                     } on Tap { push_action(&act_bg_chk, HudAction::SetBackdrop(AssetBackdrop::Checker)); }
-                                    StudioBtn (
-                                        style: COMPACT_BTN_STYLE,
+                                    StudioButton (
+                                        style: COMPACT_BUTTON_STYLE,
                                         tone: ${
                                             if hud.backdrop_label() == "Dark" {
-                                                StudioBtnTone::PrimaryActive
+                                                StudioButtonTone::PrimaryActive
                                             } else {
-                                                StudioBtnTone::Ghost
+                                                StudioButtonTone::Ghost
                                             }
                                         },
                                         hint_label: "Dark Backdrop",
@@ -541,13 +541,13 @@ fn compose_inspector_strip(hud: model!(PreviewHud), state: HostRef) -> Entity {
                                             paragraph: label()
                                         )
                                     } on Tap { push_action(&act_bg_dark, HudAction::SetBackdrop(AssetBackdrop::Dark)); }
-                                    StudioBtn (
-                                        style: COMPACT_BTN_STYLE,
+                                    StudioButton (
+                                        style: COMPACT_BUTTON_STYLE,
                                         tone: ${
                                             if hud.backdrop_label() == "Light" {
-                                                StudioBtnTone::PrimaryActive
+                                                StudioButtonTone::PrimaryActive
                                             } else {
-                                                StudioBtnTone::Ghost
+                                                StudioButtonTone::Ghost
                                             }
                                         },
                                         hint_label: "Light Backdrop",
@@ -564,13 +564,13 @@ fn compose_inspector_strip(hud: model!(PreviewHud), state: HostRef) -> Entity {
                             }
                             if ${ hud.asset_spatial() } {
                                 Row (style: INSPECTOR_WELL_STYLE) {
-                                    StudioBtn (
-                                        style: COMPACT_BTN_STYLE,
+                                    StudioButton (
+                                        style: COMPACT_BUTTON_STYLE,
                                         tone: ${
                                             if hud.asset_zoom_label().starts_with("Fit") {
-                                                StudioBtnTone::PrimaryActive
+                                                StudioButtonTone::PrimaryActive
                                             } else {
-                                                StudioBtnTone::Ghost
+                                                StudioButtonTone::Ghost
                                             }
                                         },
                                         hint_label: "Fit to Window",
@@ -583,13 +583,13 @@ fn compose_inspector_strip(hud: model!(PreviewHud), state: HostRef) -> Entity {
                                             paragraph: label()
                                         )
                                     } on Tap { push_action(&act_z_fit, HudAction::ZoomResetFit); }
-                                    StudioBtn (
-                                        style: COMPACT_BTN_STYLE,
+                                    StudioButton (
+                                        style: COMPACT_BUTTON_STYLE,
                                         tone: ${
                                             if hud.asset_zoom_label() == "1×" {
-                                                StudioBtnTone::PrimaryActive
+                                                StudioButtonTone::PrimaryActive
                                             } else {
-                                                StudioBtnTone::Ghost
+                                                StudioButtonTone::Ghost
                                             }
                                         },
                                         hint_label: "Actual Size 1:1",
@@ -602,13 +602,13 @@ fn compose_inspector_strip(hud: model!(PreviewHud), state: HostRef) -> Entity {
                                             paragraph: label()
                                         )
                                     } on Tap { push_action(&act_z_1, HudAction::ZoomActualSize); }
-                                    StudioBtn (
-                                        style: COMPACT_BTN_STYLE,
+                                    StudioButton (
+                                        style: COMPACT_BUTTON_STYLE,
                                         tone: ${
                                             if hud.asset_zoom_label() == "4×" {
-                                                StudioBtnTone::PrimaryActive
+                                                StudioButtonTone::PrimaryActive
                                             } else {
-                                                StudioBtnTone::Ghost
+                                                StudioButtonTone::Ghost
                                             }
                                         },
                                         hint_label: "Zoom 4×",
@@ -621,13 +621,13 @@ fn compose_inspector_strip(hud: model!(PreviewHud), state: HostRef) -> Entity {
                                             paragraph: label()
                                         )
                                     } on Tap { push_action(&act_z_4, HudAction::SetAssetZoom(4)); }
-                                    StudioBtn (
-                                        style: COMPACT_BTN_STYLE,
+                                    StudioButton (
+                                        style: COMPACT_BUTTON_STYLE,
                                         tone: ${
                                             if hud.asset_zoom_label() == "8×" {
-                                                StudioBtnTone::PrimaryActive
+                                                StudioButtonTone::PrimaryActive
                                             } else {
-                                                StudioBtnTone::Ghost
+                                                StudioButtonTone::Ghost
                                             }
                                         },
                                         hint_label: "Zoom 8×",
@@ -646,10 +646,10 @@ fn compose_inspector_strip(hud: model!(PreviewHud), state: HostRef) -> Entity {
                     }
                     Row (style: INSPECTOR_WELL_STYLE, gap: 2) {
                         if ${ !hud.viewing_assets() } {
-                            StudioBtn (
-                                style: COMPACT_BTN_STYLE,
+                            StudioButton (
+                                style: COMPACT_BUTTON_STYLE,
                                 padding: Padding::hv_px(5, 3),
-                                tone: StudioBtnTone::Ghost,
+                                tone: StudioButtonTone::Ghost,
                                 hint_label: "Rotate W↔H",
                                 hint_key: "O"
                             ) {
@@ -657,10 +657,10 @@ fn compose_inspector_strip(hud: model!(PreviewHud), state: HostRef) -> Entity {
                             } on Tap { push_action(&act_rot, HudAction::RotateOrientation); }
                         }
                         if ${ !hud.viewing_assets() || hud.asset_spatial() } {
-                            StudioBtn (
-                                style: COMPACT_BTN_STYLE,
+                            StudioButton (
+                                style: COMPACT_BUTTON_STYLE,
                                 padding: Padding::hv_px(5, 3),
-                                tone: ${ if hud.pixel_grid() { StudioBtnTone::InfoActive } else { StudioBtnTone::Ghost } },
+                                tone: ${ if hud.pixel_grid() { StudioButtonTone::InfoActive } else { StudioButtonTone::Ghost } },
                                 hint_label: "Pixel Grid",
                                 hint_key: "G"
                             ) {
@@ -671,10 +671,16 @@ fn compose_inspector_strip(hud: model!(PreviewHud), state: HostRef) -> Entity {
                                 )
                             } on Tap { push_action(&act_grid, HudAction::TogglePixelGrid); }
                         }
-                        StudioBtn (
-                            style: COMPACT_BTN_STYLE,
+                        StudioButton (
+                            style: COMPACT_BUTTON_STYLE,
                             padding: Padding::hv_px(6, 2),
-                            tone: ${ if hud.help_open() { StudioBtnTone::PrimaryActive } else { StudioBtnTone::Ghost } },
+                            tone: ${
+                                if hud.help_open() {
+                                    StudioButtonTone::PrimaryActive
+                                } else {
+                                    StudioButtonTone::Ghost
+                                }
+                            },
                             hint_label: "Shortcuts",
                             hint_key: "?"
                         ) {
@@ -735,14 +741,14 @@ fn compose_left_cluster(hud: model!(PreviewHud), state: HostRef) -> Entity {
             if ${ hud.has_multiple_entries() } {
                 Row (style: WELL_STYLE) {
                     if ${ hud.can_overview() } {
-                        StudioBtn (
-                            style: ICON_BTN_STYLE,
+                        StudioButton (
+                            style: ICON_BUTTON_STYLE,
                             padding: Padding::hv_px(5, 4),
                             tone: ${
                                 if hud.asset_overview() {
-                                    StudioBtnTone::PrimaryActive
+                                    StudioButtonTone::PrimaryActive
                                 } else {
-                                    StudioBtnTone::Ghost
+                                    StudioButtonTone::Ghost
                                 }
                             },
                             hint_label: "All Assets Grid",
@@ -756,10 +762,10 @@ fn compose_left_cluster(hud: model!(PreviewHud), state: HostRef) -> Entity {
                         } on Tap { push_action(&act_overview, HudAction::ToggleAssetOverview); }
                         compose_divider ()
                     }
-                    StudioBtn (
-                        style: ICON_BTN_STYLE,
+                    StudioButton (
+                        style: ICON_BUTTON_STYLE,
                         padding: Padding::hv_px(3, 4),
-                        tone: StudioBtnTone::Ghost,
+                        tone: StudioButtonTone::Ghost,
                         hint_label: "Previous",
                         hint_key: "←"
                     ) {
@@ -792,10 +798,10 @@ fn compose_left_cluster(hud: model!(PreviewHud), state: HostRef) -> Entity {
                             )
                         }
                     }
-                    StudioBtn (
-                        style: ICON_BTN_STYLE,
+                    StudioButton (
+                        style: ICON_BUTTON_STYLE,
                         padding: Padding::hv_px(3, 4),
-                        tone: StudioBtnTone::Ghost,
+                        tone: StudioButtonTone::Ghost,
                         hint_label: "Next",
                         hint_key: "→"
                     ) {
@@ -840,11 +846,11 @@ fn compose_viewport_capsule(hud: model!(PreviewHud), state: HostRef) -> Entity {
         Row (style: WELL_STYLE) {
             if ${ !hud.viewing_assets() } {
                 Row (gap: 2, align: AlignItems::Center, shrink: Fixed::ZERO) {
-                    StudioBtn (
-                        style: ICON_BTN_STYLE,
+                    StudioButton (
+                        style: ICON_BUTTON_STYLE,
                         padding: Padding::hv_px(6, 4),
                         gap: 4,
-                        tone: ${ if hud.locked() { StudioBtnTone::PrimaryActive } else { StudioBtnTone::Ghost } },
+                        tone: ${ if hud.locked() { StudioButtonTone::PrimaryActive } else { StudioButtonTone::Ghost } },
                         hint_label: "Lock / Free Size",
                         hint_key: "L"
                     ) {
@@ -863,10 +869,10 @@ fn compose_viewport_capsule(hud: model!(PreviewHud), state: HostRef) -> Entity {
                     if ${ hud.locked() } {
                         Row (gap: 2, align: AlignItems::Center, shrink: Fixed::ZERO) {
                             compose_divider ()
-                            StudioBtn (
-                                style: ICON_BTN_STYLE,
+                            StudioButton (
+                                style: ICON_BUTTON_STYLE,
                                 padding: Padding::hv_px(3, 4),
-                                tone: StudioBtnTone::Ghost,
+                                tone: StudioButtonTone::Ghost,
                                 hint_label: "Zoom Out",
                                 hint_key: "-"
                             ) {
@@ -878,10 +884,10 @@ fn compose_viewport_capsule(hud: model!(PreviewHud), state: HostRef) -> Entity {
                                 font_size: 10,
                                 paragraph: label()
                             )
-                            StudioBtn (
-                                style: ICON_BTN_STYLE,
+                            StudioButton (
+                                style: ICON_BUTTON_STYLE,
                                 padding: Padding::hv_px(3, 4),
-                                tone: StudioBtnTone::Ghost,
+                                tone: StudioButtonTone::Ghost,
                                 hint_label: "Zoom In",
                                 hint_key: "+"
                             ) {
@@ -894,23 +900,23 @@ fn compose_viewport_capsule(hud: model!(PreviewHud), state: HostRef) -> Entity {
                 Row (gap: 2, align: AlignItems::Center, shrink: Fixed::ZERO) {
                     if ${ hud.asset_spatial() } {
                         Row (gap: 2, align: AlignItems::Center, shrink: Fixed::ZERO) {
-                            StudioBtn (
-                                style: ICON_BTN_STYLE,
+                            StudioButton (
+                                style: ICON_BUTTON_STYLE,
                                 padding: Padding::hv_px(3, 4),
-                                tone: StudioBtnTone::Ghost,
+                                tone: StudioButtonTone::Ghost,
                                 hint_label: "Zoom Out",
                                 hint_key: "-"
                             ) {
                                 Icon (path: ICON_MINUS, color: MUTED, size: Dimension::px(10))
                             } on Tap { push_action(&act_azout, HudAction::ZoomOut); }
-                            StudioBtn (
-                                style: ICON_BTN_STYLE,
+                            StudioButton (
+                                style: ICON_BUTTON_STYLE,
                                 padding: Padding::hv_px(6, 4),
                                 tone: ${
                                     if hud.asset_zoom_label().starts_with("Fit") {
-                                        StudioBtnTone::Ghost
+                                        StudioButtonTone::Ghost
                                     } else {
-                                        StudioBtnTone::PrimaryActive
+                                        StudioButtonTone::PrimaryActive
                                     }
                                 },
                                 hint_label: "Toggle Fit / 1:1",
@@ -923,10 +929,10 @@ fn compose_viewport_capsule(hud: model!(PreviewHud), state: HostRef) -> Entity {
                                     paragraph: label()
                                 )
                             } on Tap { push_action(&act_ztoggle, HudAction::ZoomToggleFitActual); }
-                            StudioBtn (
-                                style: ICON_BTN_STYLE,
+                            StudioButton (
+                                style: ICON_BUTTON_STYLE,
                                 padding: Padding::hv_px(3, 4),
-                                tone: StudioBtnTone::Ghost,
+                                tone: StudioButtonTone::Ghost,
                                 hint_label: "Zoom In",
                                 hint_key: "+"
                             ) {
@@ -939,10 +945,10 @@ fn compose_viewport_capsule(hud: model!(PreviewHud), state: HostRef) -> Entity {
             if ${ !hud.viewing_assets() || hud.asset_spatial() } {
                 compose_divider ()
             }
-            StudioBtn (
-                style: ICON_BTN_STYLE,
+            StudioButton (
+                style: ICON_BUTTON_STYLE,
                 padding: Padding::hv_px(6, 4),
-                tone: ${ if hud.is_rgb565() { StudioBtnTone::InfoActive } else { StudioBtnTone::Ghost } },
+                tone: ${ if hud.is_rgb565() { StudioButtonTone::InfoActive } else { StudioButtonTone::Ghost } },
                 hint_label: "Color Format",
                 hint_key: "F"
             ) {
@@ -971,9 +977,9 @@ fn compose_tools_capsule(hud: model!(PreviewHud), state: HostRef) -> Entity {
     ui! {
         Row (style: WELL_STYLE, gap: 1) {
             if ${ hud.is_animated() } {
-                StudioBtn (
-                    style: ICON_BTN_STYLE,
-                    tone: ${ if hud.paused() { StudioBtnTone::WarnActive } else { StudioBtnTone::Ghost } },
+                StudioButton (
+                    style: ICON_BUTTON_STYLE,
+                    tone: ${ if hud.paused() { StudioButtonTone::WarnActive } else { StudioButtonTone::Ghost } },
                     hint_label: "Play / Pause",
                     hint_key: "Space"
                 ) {
@@ -983,9 +989,9 @@ fn compose_tools_capsule(hud: model!(PreviewHud), state: HostRef) -> Entity {
                         size: Dimension::px(11)
                     )
                 } on Tap { push_action(&act_pause, HudAction::TogglePause); }
-                StudioBtn (
-                    style: ICON_BTN_STYLE,
-                    tone: StudioBtnTone::Ghost,
+                StudioButton (
+                    style: ICON_BUTTON_STYLE,
+                    tone: StudioButtonTone::Ghost,
                     hint_label: "Step Frame",
                     hint_key: "."
                 ) {
@@ -993,9 +999,9 @@ fn compose_tools_capsule(hud: model!(PreviewHud), state: HostRef) -> Entity {
                 } on Tap { push_action(&act_step, HudAction::StepFrame); }
                 compose_divider ()
             }
-            StudioBtn (
-                style: ICON_BTN_STYLE,
-                tone: StudioBtnTone::Ghost,
+            StudioButton (
+                style: ICON_BUTTON_STYLE,
+                tone: StudioButtonTone::Ghost,
                 hint_label: "Reload",
                 hint_key: "R"
             ) {
@@ -1004,13 +1010,13 @@ fn compose_tools_capsule(hud: model!(PreviewHud), state: HostRef) -> Entity {
             compose_divider ()
             if ${ hud.asset_spatial() || hud.asset_overview() } {
                 Row (gap: 1, align: AlignItems::Center, shrink: Fixed::ZERO) {
-                    StudioBtn (
-                        style: ICON_BTN_STYLE,
+                    StudioButton (
+                        style: ICON_BUTTON_STYLE,
                         tone: ${
                             if hud.backdrop_label() != "Checker" {
-                                StudioBtnTone::PrimaryActive
+                                StudioButtonTone::PrimaryActive
                             } else {
-                                StudioBtnTone::Ghost
+                                StudioButtonTone::Ghost
                             }
                         },
                         hint_label: "Cycle Backdrop",
@@ -1023,9 +1029,9 @@ fn compose_tools_capsule(hud: model!(PreviewHud), state: HostRef) -> Entity {
                         )
                     } on Tap { push_action(&act_bg, HudAction::CycleBackdrop); }
                     if ${ hud.asset_spatial() } {
-                        StudioBtn (
-                            style: ICON_BTN_STYLE,
-                            tone: ${ if hud.pixel_grid() { StudioBtnTone::InfoActive } else { StudioBtnTone::Ghost } },
+                        StudioButton (
+                            style: ICON_BUTTON_STYLE,
+                            tone: ${ if hud.pixel_grid() { StudioButtonTone::InfoActive } else { StudioButtonTone::Ghost } },
                             hint_label: "Pixel Grid",
                             hint_key: "G"
                         ) {
@@ -1038,9 +1044,9 @@ fn compose_tools_capsule(hud: model!(PreviewHud), state: HostRef) -> Entity {
                     }
                 }
             }
-            StudioBtn (
-                style: ICON_BTN_STYLE,
-                tone: ${ if hud.theme_dark() { StudioBtnTone::Ghost } else { StudioBtnTone::WarnActive } },
+            StudioButton (
+                style: ICON_BUTTON_STYLE,
+                tone: ${ if hud.theme_dark() { StudioButtonTone::Ghost } else { StudioButtonTone::WarnActive } },
                 hint_label: "Theme",
                 hint_key: "T"
             ) {
@@ -1051,9 +1057,15 @@ fn compose_tools_capsule(hud: model!(PreviewHud), state: HostRef) -> Entity {
                 )
             } on Tap { push_action(&act_theme, HudAction::ToggleTheme); }
             if ${ !hud.viewing_assets() } {
-                StudioBtn (
-                    style: ICON_BTN_STYLE,
-                    tone: ${ if hud.audio_muted() { StudioBtnTone::ErrorActive } else { StudioBtnTone::Ghost } },
+                StudioButton (
+                    style: ICON_BUTTON_STYLE,
+                    tone: ${
+                        if hud.audio_muted() {
+                            StudioButtonTone::ErrorActive
+                        } else {
+                            StudioButtonTone::Ghost
+                        }
+                    },
                     hint_label: "Audio Mute",
                     hint_key: "M"
                 ) {
@@ -1064,9 +1076,15 @@ fn compose_tools_capsule(hud: model!(PreviewHud), state: HostRef) -> Entity {
                     )
                 } on Tap { push_action(&act_audio, HudAction::ToggleAudioMute); }
                 compose_divider ()
-                StudioBtn (
-                    style: ICON_BTN_STYLE,
-                    tone: ${ if hud.models_open() { StudioBtnTone::PrimaryActive } else { StudioBtnTone::Ghost } },
+                StudioButton (
+                    style: ICON_BUTTON_STYLE,
+                    tone: ${
+                        if hud.models_open() {
+                            StudioButtonTone::PrimaryActive
+                        } else {
+                            StudioButtonTone::Ghost
+                        }
+                    },
                     hint_label: "Live Models",
                     hint_key: "S"
                 ) {
@@ -1077,13 +1095,13 @@ fn compose_tools_capsule(hud: model!(PreviewHud), state: HostRef) -> Entity {
                     )
                 } on Tap { push_action(&act_models, HudAction::ToggleModels); }
             }
-            StudioBtn (
-                style: ICON_BTN_STYLE,
+            StudioButton (
+                style: ICON_BUTTON_STYLE,
                 tone: ${
                     if hud.inspector_open() {
-                        StudioBtnTone::PrimaryActive
+                        StudioButtonTone::PrimaryActive
                     } else {
-                        StudioBtnTone::Ghost
+                        StudioButtonTone::Ghost
                     }
                 },
                 hint_label: "Inspector",
@@ -1121,12 +1139,12 @@ fn compose_dock(hud: model!(PreviewHud), state: HostRef) -> Entity {
                     compose_viewport_capsule (hud.clone(), Rc::clone(&state))
                     compose_tools_capsule (hud.clone(), Rc::clone(&state))
                     if ${ hud.has_assets() } {
-                        StudioBtn (
+                        StudioButton (
                             tone: ${
                                 if hud.viewing_assets() {
-                                    StudioBtnTone::PrimaryActive
+                                    StudioButtonTone::PrimaryActive
                                 } else {
-                                    StudioBtnTone::Ghost
+                                    StudioButtonTone::Ghost
                                 }
                             },
                             hint_label: "Bundle Assets",
@@ -1147,8 +1165,8 @@ fn compose_dock(hud: model!(PreviewHud), state: HostRef) -> Entity {
                             Text ("Assets", text_color: INK, font_size: 10, paragraph: label())
                         } on Tap { push_action(&act_assets, HudAction::ToggleAssets); }
                     }
-                    StudioBtn (
-                        tone: StudioBtnTone::Accent,
+                    StudioButton (
+                        tone: StudioButtonTone::Accent,
                         hint_label: "Save PNG",
                         hint_key: "Cmd+S",
                         padding: Padding::hv_px(9, 5),
@@ -1205,6 +1223,7 @@ pub(crate) fn preview_host_ui(
                         animate: (left = SNAPPY, top = SNAPPY, width = SNAPPY, height = SNAPPY, bezel_alpha = SNAPPY)
                     )
                     GuestViewportView (
+                        id: "studio_guest_viewport",
                         state: Some(Rc::clone(&state)),
                         rev: ${ hud.frame_rev() },
                         pixel_grid: ${ hud.pixel_grid() },

@@ -82,7 +82,7 @@ impl AssetBackdrop {
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub enum AssetZoom {
     #[default]
-    AutoFit,
+    Fit,
     Fixed(f32),
 }
 
@@ -93,7 +93,7 @@ const ZOOM_STEPS: &[f32] = &[
 impl AssetZoom {
     pub fn zoom_in(self, current_eff: f32) -> Self {
         let base = match self {
-            Self::AutoFit => current_eff.max(0.25),
+            Self::Fit => current_eff.max(0.25),
             Self::Fixed(z) => z,
         };
         let next = ZOOM_STEPS
@@ -106,7 +106,7 @@ impl AssetZoom {
 
     pub fn zoom_out(self, current_eff: f32) -> Self {
         let base = match self {
-            Self::AutoFit => current_eff.max(0.25),
+            Self::Fit => current_eff.max(0.25),
             Self::Fixed(z) => z,
         };
         let prev = ZOOM_STEPS
@@ -131,7 +131,7 @@ impl AssetZoom {
             }
         };
         match self {
-            Self::AutoFit => format!("Fit {}", fmt_scale(eff.max(0.1))),
+            Self::Fit => format!("Fit {}", fmt_scale(eff.max(0.1))),
             Self::Fixed(z) => fmt_scale(z),
         }
     }
@@ -180,7 +180,7 @@ impl Default for AssetCanvasState {
         Self {
             backdrop: AssetBackdrop::Checker,
             pixel_grid: false,
-            zoom: AssetZoom::AutoFit,
+            zoom: AssetZoom::Fit,
             pan_x: 0.0,
             pan_y: 0.0,
             effective_scale: 1.0,
@@ -203,13 +203,13 @@ impl Default for AssetCanvasState {
 
 impl AssetCanvasState {
     pub(crate) fn reset_view(&mut self) {
-        self.zoom = AssetZoom::AutoFit;
+        self.zoom = AssetZoom::Fit;
         self.pan_x = 0.0;
         self.pan_y = 0.0;
     }
 
     pub(crate) fn reset_for_new_asset(&mut self) {
-        self.zoom = AssetZoom::AutoFit;
+        self.zoom = AssetZoom::Fit;
         self.pan_x = 0.0;
         self.pan_y = 0.0;
         self.asset_extent = None;
@@ -223,7 +223,7 @@ impl AssetCanvasState {
 
     pub(crate) fn set_zoom(&mut self, zoom: AssetZoom) {
         self.zoom = zoom;
-        if matches!(zoom, AssetZoom::AutoFit) {
+        if matches!(zoom, AssetZoom::Fit) {
             self.pan_x = 0.0;
             self.pan_y = 0.0;
         }
@@ -239,13 +239,13 @@ impl AssetCanvasState {
 
     pub(crate) fn toggle_fit_or_actual(&mut self) {
         match self.zoom {
-            AssetZoom::AutoFit => {
+            AssetZoom::Fit => {
                 self.zoom = AssetZoom::Fixed(1.0);
                 self.pan_x = 0.0;
                 self.pan_y = 0.0;
             }
             AssetZoom::Fixed(_) => {
-                self.zoom = AssetZoom::AutoFit;
+                self.zoom = AssetZoom::Fit;
                 self.pan_x = 0.0;
                 self.pan_y = 0.0;
             }

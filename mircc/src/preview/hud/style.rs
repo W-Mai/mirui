@@ -256,7 +256,7 @@ pub(crate) const TELEMETRY_CHIP_STYLE: StylePreset = style! {
     shrink: Fixed::ZERO,
 };
 
-pub(crate) const ICON_BTN_STYLE: StylePreset = style! {
+pub(crate) const ICON_BUTTON_STYLE: StylePreset = style! {
     padding: Padding::hv_px(5, 4),
     border_radius: 5,
     direction: FlexDirection::Row,
@@ -264,7 +264,7 @@ pub(crate) const ICON_BTN_STYLE: StylePreset = style! {
     shrink: Fixed::ZERO,
 };
 
-pub(crate) const COMPACT_BTN_STYLE: StylePreset = style! {
+pub(crate) const COMPACT_BUTTON_STYLE: StylePreset = style! {
     padding: Padding::hv_px(5, 2),
     border_radius: 4,
     direction: FlexDirection::Row,
@@ -272,7 +272,7 @@ pub(crate) const COMPACT_BTN_STYLE: StylePreset = style! {
     shrink: Fixed::ZERO,
 };
 
-pub(crate) const MODEL_STEP_BTN_STYLE: StylePreset = style! {
+pub(crate) const MODEL_STEP_BUTTON_STYLE: StylePreset = style! {
     width: 18,
     height: 18,
     border_radius: 4,
@@ -281,7 +281,7 @@ pub(crate) const MODEL_STEP_BTN_STYLE: StylePreset = style! {
     shrink: Fixed::ZERO,
 };
 
-pub(crate) const MODEL_PILL_BTN_STYLE: StylePreset = style! {
+pub(crate) const MODEL_PILL_BUTTON_STYLE: StylePreset = style! {
     height: 19,
     padding: Padding::hv_px(6, 0),
     border_radius: 4,

@@ -645,32 +645,32 @@ impl PreviewSession {
         self.asset_control.borrow().frame_status
     }
 
-    pub fn asset_zoom_in(&mut self) -> PhysicalRect {
+    pub fn zoom_asset_in(&mut self) -> PhysicalRect {
         self.asset_control.borrow_mut().zoom_in();
         self.step_asset_control_change()
     }
 
-    pub fn asset_zoom_out(&mut self) -> PhysicalRect {
+    pub fn zoom_asset_out(&mut self) -> PhysicalRect {
         self.asset_control.borrow_mut().zoom_out();
         self.step_asset_control_change()
     }
 
-    pub fn asset_zoom_reset(&mut self) -> PhysicalRect {
+    pub fn reset_asset_zoom(&mut self) -> PhysicalRect {
         self.asset_control.borrow_mut().reset_view();
         self.step_asset_control_change()
     }
 
-    pub fn asset_zoom_set(&mut self, zoom: AssetZoom) -> PhysicalRect {
+    pub fn set_asset_zoom(&mut self, zoom: AssetZoom) -> PhysicalRect {
         self.asset_control.borrow_mut().set_zoom(zoom);
         self.step_asset_control_change()
     }
 
-    pub fn asset_toggle_fit_or_actual(&mut self) -> PhysicalRect {
+    pub fn toggle_asset_fit_actual(&mut self) -> PhysicalRect {
         self.asset_control.borrow_mut().toggle_fit_or_actual();
         self.step_asset_control_change()
     }
 
-    pub fn asset_cycle_backdrop(&mut self) {
+    pub fn cycle_asset_backdrop(&mut self) {
         self.asset_control.borrow_mut().cycle_backdrop();
         if self.is_asset_overview() {
             let _ = self.rebuild_guest_in_place();
@@ -679,7 +679,7 @@ impl PreviewSession {
         }
     }
 
-    pub fn asset_set_backdrop(&mut self, backdrop: AssetBackdrop) {
+    pub fn set_asset_backdrop(&mut self, backdrop: AssetBackdrop) {
         self.asset_control.borrow_mut().set_backdrop(backdrop);
         if self.is_asset_overview() {
             let _ = self.rebuild_guest_in_place();
@@ -688,7 +688,7 @@ impl PreviewSession {
         }
     }
 
-    pub fn asset_set_pixel_grid(&mut self, enabled: bool) -> PhysicalRect {
+    pub fn set_asset_pixel_grid(&mut self, enabled: bool) -> PhysicalRect {
         self.asset_control.borrow_mut().pixel_grid = enabled;
         self.step_asset_control_change()
     }
@@ -1057,7 +1057,7 @@ impl PreviewSession {
 
     /// Advance Guest manual clock by `delta_ns` nanoseconds and execute one live step
     /// (no-op if paused unless `force`). Returns the flushed damage rect (empty if idle).
-    pub fn tick_ns_damage(&mut self, delta_ns: u64, force: bool) -> PhysicalRect {
+    pub fn step_ns(&mut self, delta_ns: u64, force: bool) -> PhysicalRect {
         if self.paused && !force {
             return PhysicalRect::EMPTY;
         }
@@ -1078,7 +1078,7 @@ impl PreviewSession {
     /// Advance Guest manual clock by `delta_ns` nanoseconds and execute one live step
     /// (no-op if paused unless `force`). Returns `true` when Guest actually flushed new pixels.
     pub fn tick_ns(&mut self, delta_ns: u64, force: bool) -> bool {
-        !self.tick_ns_damage(delta_ns, force).is_empty()
+        !self.step_ns(delta_ns, force).is_empty()
     }
 
     /// Advance Guest manual clock by `ms` milliseconds and execute one step.
@@ -1167,6 +1167,7 @@ impl PreviewSession {
         dst_h: u16,
         rect: PhysicalRect,
     ) -> bool {
+        use mirui::render::texture::{Region, Texture};
         use mirui::surface::FramebufferAccess;
 
         let fb = self.guest.backend.framebuffer();
@@ -1178,69 +1179,18 @@ impl PreviewSession {
         let Some(clamped) = rect.intersection(PhysicalRect::from_size(w, h)) else {
             return true;
         };
-        let format = fb.format();
-        let Ok(pixels) = fb.read_pixels() else {
+        let Ok(src_pixels) = fb.read_pixels() else {
             return true;
         };
-        let stride = pixels.stride();
-        let src = pixels.bytes();
-        let full_w = usize::from(w);
-        let x0 = usize::from(clamped.x());
-        let x1 = usize::from(clamped.right());
-        let y0 = usize::from(clamped.y());
-        let y1 = usize::from(clamped.bottom());
-        let span = x1 - x0;
-
-        for y in y0..y1 {
-            let src_row = &src[y * stride..];
-            let dst_off = (y * full_w + x0) * 4;
-            let dst_row = &mut dst_rgba[dst_off..dst_off + span * 4];
-            match format {
-                ColorFormat::RGBA8888 => {
-                    dst_row.copy_from_slice(&src_row[x0 * 4..x1 * 4]);
-                }
-                ColorFormat::RGB565 | ColorFormat::RGB565Swapped => {
-                    for (pair, out) in src_row[x0 * 2..x1 * 2]
-                        .chunks_exact(2)
-                        .zip(dst_row.chunks_exact_mut(4))
-                    {
-                        let word = if format == ColorFormat::RGB565 {
-                            u16::from_le_bytes([pair[0], pair[1]])
-                        } else {
-                            u16::from_be_bytes([pair[0], pair[1]])
-                        };
-                        let r = (word >> 11) as u8;
-                        let g = ((word >> 5) & 0x3f) as u8;
-                        let b = (word & 0x1f) as u8;
-                        out[0] = (r << 3) | (r >> 2);
-                        out[1] = (g << 2) | (g >> 4);
-                        out[2] = (b << 3) | (b >> 2);
-                        out[3] = 255;
-                    }
-                }
-                ColorFormat::BGRA8888 => {
-                    for (px, out) in src_row[x0 * 4..x1 * 4]
-                        .chunks_exact(4)
-                        .zip(dst_row.chunks_exact_mut(4))
-                    {
-                        out[0] = px[2];
-                        out[1] = px[1];
-                        out[2] = px[0];
-                        out[3] = px[3];
-                    }
-                }
-                ColorFormat::RGB888 => {
-                    for (px, out) in src_row[x0 * 3..x1 * 3]
-                        .chunks_exact(3)
-                        .zip(dst_row.chunks_exact_mut(4))
-                    {
-                        out[0] = px[0];
-                        out[1] = px[1];
-                        out[2] = px[2];
-                        out[3] = 255;
-                    }
-                }
-            }
+        if let Ok(region) = Region::new(
+            u32::from(clamped.x()),
+            u32::from(clamped.y()),
+            u32::from(clamped.width()),
+            u32::from(clamped.height()),
+        ) && let Ok(mut dst_tex) = Texture::new(dst_rgba, dst_w, dst_h, ColorFormat::RGBA8888)
+            && let Ok(mut dst_pixels) = dst_tex.pixels_mut()
+        {
+            let _ = dst_pixels.copy_region_from(&src_pixels, region, [clamped.x(), clamped.y()]);
         }
         true
     }
@@ -1249,72 +1199,24 @@ impl PreviewSession {
     /// pixels `(width, height, &[u8])`, reusing an internal scratch buffer for zero
     /// steady-state allocations even when Guest simulates `RGB565`.
     pub fn guest_rgba_pixels(&mut self) -> (u16, u16, &[u8]) {
+        use mirui::render::texture::{Region, Texture};
         use mirui::surface::FramebufferAccess;
 
         let fb = self.guest.backend.framebuffer();
         let w = fb.width();
         let h = fb.height();
-        let format = fb.format();
         let needed = usize::from(w) * usize::from(h) * 4;
         if self.rgba_scratch.len() != needed {
             self.rgba_scratch.clear();
             self.rgba_scratch.resize(needed, 0);
         }
-        if let Ok(pixels) = fb.read_pixels() {
-            let stride = pixels.stride();
-            let src = pixels.bytes();
-            let dst = &mut self.rgba_scratch;
-            let row_w = usize::from(w);
-            for y in 0..usize::from(h) {
-                let src_row = &src[y * stride..];
-                let dst_row = &mut dst[y * row_w * 4..(y + 1) * row_w * 4];
-                match format {
-                    ColorFormat::RGBA8888 => {
-                        dst_row.copy_from_slice(&src_row[..row_w * 4]);
-                    }
-                    ColorFormat::RGB565 | ColorFormat::RGB565Swapped => {
-                        for (pair, out) in src_row[..row_w * 2]
-                            .chunks_exact(2)
-                            .zip(dst_row.chunks_exact_mut(4))
-                        {
-                            let word = if format == ColorFormat::RGB565 {
-                                u16::from_le_bytes([pair[0], pair[1]])
-                            } else {
-                                u16::from_be_bytes([pair[0], pair[1]])
-                            };
-                            let r = (word >> 11) as u8;
-                            let g = ((word >> 5) & 0x3f) as u8;
-                            let b = (word & 0x1f) as u8;
-                            out[0] = (r << 3) | (r >> 2);
-                            out[1] = (g << 2) | (g >> 4);
-                            out[2] = (b << 3) | (b >> 2);
-                            out[3] = 255;
-                        }
-                    }
-                    ColorFormat::BGRA8888 => {
-                        for (px, out) in src_row[..row_w * 4]
-                            .chunks_exact(4)
-                            .zip(dst_row.chunks_exact_mut(4))
-                        {
-                            out[0] = px[2];
-                            out[1] = px[1];
-                            out[2] = px[0];
-                            out[3] = px[3];
-                        }
-                    }
-                    ColorFormat::RGB888 => {
-                        for (px, out) in src_row[..row_w * 3]
-                            .chunks_exact(3)
-                            .zip(dst_row.chunks_exact_mut(4))
-                        {
-                            out[0] = px[0];
-                            out[1] = px[1];
-                            out[2] = px[2];
-                            out[3] = 255;
-                        }
-                    }
-                }
-            }
+        if let Ok(src_pixels) = fb.read_pixels()
+            && let Ok(region) = Region::new(0, 0, u32::from(w), u32::from(h))
+            && let Ok(mut dst_tex) =
+                Texture::new(&mut self.rgba_scratch, w, h, ColorFormat::RGBA8888)
+            && let Ok(mut dst_pixels) = dst_tex.pixels_mut()
+        {
+            let _ = dst_pixels.copy_region_from(&src_pixels, region, [0, 0]);
         }
         (w, h, &self.rgba_scratch)
     }

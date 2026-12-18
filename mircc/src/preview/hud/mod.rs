@@ -9,7 +9,7 @@ mod chrome;
 mod controls;
 mod icons;
 mod models;
-mod stage;
+pub(crate) mod stage;
 mod state;
 pub(crate) mod style;
 
@@ -22,11 +22,15 @@ use super::session::PreviewSession;
 
 pub(crate) use chrome::preview_host_ui;
 pub(crate) use controls::{
-    StudioBtn, StudioBtnTone, StudioHoverTracker, studio_btn_view, studio_hover_sync_system,
+    StudioButton, StudioButtonTone, StudioHoverTracker, studio_button_view,
+    studio_hover_sync_system,
 };
 pub use models::{ModelInspectorHud, ModelInspectorHudHandle};
 pub(crate) use models::{ModelTreeController, ModelUiAction};
-pub(crate) use stage::{guest_viewport_view, stage_bezel_view, stage_dot_grid_view};
+pub(crate) use stage::{
+    GuestRectSyncPlugin, guest_viewport_view, stage_bezel_view, stage_dot_grid_view,
+    sync_guest_rect,
+};
 pub(crate) use state::{GuestFrameBuffer, SharedHostState};
 pub use state::{HudAction, PreviewHud, PreviewHudHandle};
 pub use style::{
@@ -158,9 +162,10 @@ pub fn render_studio_chrome_snapshot_with_options(
     app.with_widget(stage_dot_grid_view::view());
     app.with_widget(stage_bezel_view::view());
     app.with_widget(guest_viewport_view::view());
-    app.with_widget(studio_btn_view::view());
+    app.with_widget(studio_button_view::view());
     app.add_resource(StudioHoverTracker(Rc::clone(&shared)));
     app.add_system(studio_hover_sync_system::system());
+    app.add_plugin(GuestRectSyncPlugin(Rc::clone(&shared)));
 
     let hud_model = shared.borrow().build_hud_model();
     let mut hud = app.add_model(hud_model).finish();
@@ -304,7 +309,7 @@ pub fn render_studio_chrome_snapshot_with_options(
             let st = shared.borrow();
             assert!(
                 st.cursor_pointer && st.hovered_hint.is_some(),
-                "hover at ({hx},{hy}) should activate StudioBtn hover hint, got cursor_pointer={} hint={:?}",
+                "hover at ({hx},{hy}) should activate StudioButton hover hint, got cursor_pointer={} hint={:?}",
                 st.cursor_pointer,
                 st.hovered_hint
             );
@@ -339,7 +344,7 @@ pub fn render_studio_chrome_snapshot_with_options(
         app.step();
         assert!(
             shared.borrow().cursor_pointer,
-            "press at ({px},{py}) should activate StudioBtn pressed state"
+            "press at ({px},{py}) should activate StudioButton pressed state"
         );
     }
 

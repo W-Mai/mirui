@@ -3,7 +3,6 @@
 //! [`AssetCanvasModel`] pipeline so pan/zoom inherits `mirui`'s automatic
 //! `PaintedCoverage` damage isolation.
 
-use std::cell::RefCell;
 use std::rc::Rc;
 
 use mirui::ecs::Entity;
@@ -31,7 +30,7 @@ use crate::preview::hud::style::{BORDER, CANVAS, INK};
 #[derive(Default)]
 struct VectorContentView {
     #[property]
-    scene: RefCell<Scene>,
+    scene: Scene,
     #[property]
     bounds: (f32, f32, f32, f32),
     #[property]
@@ -132,20 +131,14 @@ fn vector_content_view(state: component!(), paint: paint!(), theme: res!(Theme))
 
     let tx = dst.x.to_f32() - bx * scale;
     let ty = dst.y.to_f32() - by * scale;
-
-    let mut wrapped = Scene::new();
     let xf = Transform::translate(Fixed::from_f32(tx), Fixed::from_f32(ty)).compose(
         &Transform::scale(Fixed::from_f32(scale), Fixed::from_f32(scale)),
     );
-    let inner = state.scene.borrow();
-    wrapped.group(xf, |s| {
-        s.extend_from_slice(&inner.ops);
-    });
 
     let fonts: [(&str, &Font); 0] = [];
     let textures: [(&str, &Texture); 0] = [];
     let resolver = SliceResolver::new(&fonts, &textures);
-    paint.replay(&wrapped.ops, &resolver);
+    paint.replay_transformed(&state.scene.ops, &resolver, xf);
 }
 
 #[mirui::compose]
@@ -184,7 +177,7 @@ fn vector_viewer_ui(
                     top: ${ model.sprite_y() },
                     width: ${ model.sprite_w() },
                     height: ${ model.sprite_h() },
-                    scene: RefCell::new(scene),
+                    scene: scene,
                     bounds: bounds,
                     effective_scale: ${ model.effective_scale() }
                 )

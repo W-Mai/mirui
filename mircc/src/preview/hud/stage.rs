@@ -16,12 +16,155 @@
 use std::cell::RefCell;
 use std::rc::Rc;
 
+use mirui::app::App;
+use mirui::app::plugin::Plugin;
+use mirui::ecs::World;
 use mirui::render::command::{CompositeMode, DrawCommand};
-use mirui::types::{Fixed, Point, Rect};
+use mirui::render::factory::RendererFactory;
+use mirui::render::texture::{AlignedBytes, ColorFormat, SharedTexturePixels, Texture};
+use mirui::surface::Surface;
+use mirui::types::{Color, Fixed, Point, Rect};
+use mirui::ui::ComputedRect;
 use mirui::ui::theme::Theme;
+use mirui::ui::view::PaintCtx;
 
 use super::state::SharedHostState;
 use super::style::{BORDER, CANVAS, INFO, INK, MUTED, SHADOW};
+
+/// Named widget ID attached to [`GuestViewportView`] so Host plugins can read
+/// its laid-out [`ComputedRect`] in `post_render` without mutating state during
+/// paint.
+pub(crate) const GUEST_VIEWPORT_ID: &str = "studio_guest_viewport";
+
+const DOT_STEP_PX: i32 = 20;
+const DOT_TILE_CELLS: i32 = 8;
+const DOT_TILE_PX: i32 = DOT_STEP_PX * DOT_TILE_CELLS;
+
+struct DotGridTile {
+    surface: Color,
+    dot: Color,
+    texture: Texture<'static>,
+}
+
+impl DotGridTile {
+    fn new(surface: Color, dot: Color) -> Option<Self> {
+        let side = DOT_TILE_PX as usize;
+        let mut bytes = AlignedBytes::zeroed(side * side * 4, 16)?;
+        let bg_px = [surface.r, surface.g, surface.b, 255];
+        let dot_px = [dot.r, dot.g, dot.b, 255];
+        let slice = bytes.as_mut_slice();
+        for px in slice.chunks_exact_mut(4) {
+            px.copy_from_slice(&bg_px);
+        }
+        let step = DOT_STEP_PX as usize;
+        let half = step / 2;
+        for cy in 0..DOT_TILE_CELLS as usize {
+            let y = half + cy * step;
+            let row_off = y * side * 4;
+            for cx in 0..DOT_TILE_CELLS as usize {
+                let x = half + cx * step;
+                let off = row_off + x * 4;
+                slice[off..off + 4].copy_from_slice(&dot_px);
+            }
+        }
+        let shared = SharedTexturePixels::new(bytes);
+        let texture = Texture::from_shared_pixels(
+            shared,
+            DOT_TILE_PX as u16,
+            DOT_TILE_PX as u16,
+            ColorFormat::RGBA8888,
+        )
+        .ok()?;
+        Some(Self {
+            surface,
+            dot,
+            texture,
+        })
+    }
+}
+
+thread_local! {
+    static DOT_GRID_TILE: RefCell<Option<DotGridTile>> = const { RefCell::new(None) };
+}
+
+/// Synchronize [`SharedHostState::guest_rect`] from the laid-out
+/// [`GuestViewportView`] (`ComputedRect`) after each render pass, keeping
+/// [`guest_viewport_view`] pure and side-effect free.
+pub(crate) fn sync_guest_rect(world: &World, state: &mut SharedHostState) {
+    if let Some(entity) = world.find_by_id(GUEST_VIEWPORT_ID)
+        && let Some(rect) = world.get::<ComputedRect>(entity)
+    {
+        state.guest_rect = snap_stage_rect(rect.0);
+    }
+}
+
+/// Lightweight plugin for headless Studio snapshots that keeps
+/// [`SharedHostState::guest_rect`] synced via `Plugin::post_render`.
+///
+/// **Inserts**
+/// - hooks: `post_render`
+pub(crate) struct GuestRectSyncPlugin(pub(crate) Rc<RefCell<SharedHostState>>);
+
+impl<B: Surface, F: RendererFactory<B>> Plugin<B, F> for GuestRectSyncPlugin {
+    fn build(&mut self, _app: &mut App<B, F>) {}
+
+    fn post_render(&mut self, world: &mut World, _render_ns: Option<u64>) {
+        sync_guest_rect(world, &mut self.0.borrow_mut());
+    }
+}
+
+/// Draw a clipped 1px source-pixel boundary grid aligned to `src_w × src_h`
+/// inside `dst`, emitting only grid lines that intersect `paint.clip()`.
+pub(crate) fn draw_pixel_grid(
+    paint: &mut PaintCtx<'_>,
+    dst: Rect,
+    src_w: u16,
+    src_h: u16,
+    color: Color,
+    opa: u8,
+) {
+    if opa == 0 || (src_w <= 1 && src_h <= 1) {
+        return;
+    }
+    let Some(vis) = dst.intersect(&paint.clip()) else {
+        return;
+    };
+    let sw = src_w.max(1);
+    let sh = src_h.max(1);
+    let px_w = dst.w.to_f32() / f32::from(sw);
+    let px_h = dst.h.to_f32() / f32::from(sh);
+    if px_w < 3.0 || px_h < 3.0 {
+        return;
+    }
+    let start_col = (((vis.x - dst.x).to_f32() / px_w).floor().max(1.0) as u16).min(sw);
+    let end_col = (((vis.x + vis.w - dst.x).to_f32() / px_w).ceil().max(0.0) as u16).min(sw);
+    let start_row = (((vis.y - dst.y).to_f32() / px_h).floor().max(1.0) as u16).min(sh);
+    let end_row = (((vis.y + vis.h - dst.y).to_f32() / px_h).ceil().max(0.0) as u16).min(sh);
+    let transform = paint.transform();
+    let quad = paint.quad();
+    for gx in start_col..end_col {
+        let x = dst.x.to_f32() + (f32::from(gx) * px_w).round();
+        paint.draw(&DrawCommand::Fill {
+            area: Rect::new(Fixed::from_f32(x), vis.y, Fixed::ONE, vis.h),
+            transform,
+            quad,
+            color,
+            radius: Fixed::ZERO,
+            opa,
+        });
+    }
+    for gy in start_row..end_row {
+        let y = dst.y.to_f32() + (f32::from(gy) * px_h).round();
+        paint.draw(&DrawCommand::Fill {
+            area: Rect::new(vis.x, Fixed::from_f32(y), vis.w, Fixed::ONE),
+            transform,
+            quad,
+            color,
+            radius: Fixed::ZERO,
+            opa,
+        });
+    }
+}
 
 /// Extra margin around the Guest viewport needed by [`StageBezelView`] to
 /// enclose the 3-layer drop shadow (`bottom +18 px`), dual-rim bezel (`±2 px`),
@@ -110,47 +253,90 @@ pub(crate) fn stage_dot_grid_view(comp: component!(), paint: paint!(), theme: re
     };
     let surface = theme.resolve(CANVAS);
     let outline = theme.resolve(BORDER);
+    let dot_color = surface.blend_with(outline, Fixed::from_f32(0.75));
+    let dot_opa = (bezel_alpha * 255.0).round().clamp(0.0, 255.0) as u8;
+    if dot_opa == 0 {
+        return;
+    }
 
-    let dot_step = 20i32;
-    let x0 = rect.x.to_int();
-    let y0 = rect.y.to_int();
+    let ox = rect.x.to_int();
+    let oy = rect.y.to_int();
     let vx0 = vis.x.floor().to_int();
     let vy0 = vis.y.floor().to_int();
     let vx1 = (vis.x + vis.w).ceil().to_int();
     let vy1 = (vis.y + vis.h).ceil().to_int();
+    if vx1 <= vx0 || vy1 <= vy0 {
+        return;
+    }
 
-    let first_x = x0 + dot_step / 2;
-    let first_y = y0 + dot_step / 2;
-    let start_x = if vx0 > first_x {
-        first_x + ((vx0 - first_x + dot_step - 1) / dot_step) * dot_step
-    } else {
-        first_x
-    };
-    let start_y = if vy0 > first_y {
-        first_y + ((vy0 - first_y + dot_step - 1) / dot_step) * dot_step
-    } else {
-        first_y
-    };
-    let dot_color = surface.blend_with(outline, Fixed::from_f32(0.75));
-    let dot_opa = (bezel_alpha * 255.0).round().clamp(0.0, 255.0) as u8;
     let transform = paint.transform();
     let quad = paint.quad();
-    let mut py = start_y;
-    while py < vy1 {
-        let mut px = start_x;
-        while px < vx1 {
-            paint.draw(&DrawCommand::Fill {
-                area: Rect::new(px, py, 1, 1),
-                transform,
-                quad,
-                color: dot_color,
-                radius: Fixed::ZERO,
-                opa: dot_opa,
-            });
-            px += dot_step;
+    DOT_GRID_TILE.with(|cell| {
+        let mut guard = cell.borrow_mut();
+        let needs_build = !matches!(
+            guard.as_ref(),
+            Some(t) if t.surface == surface && t.dot == dot_color
+        );
+        if needs_build {
+            *guard = DotGridTile::new(surface, dot_color);
         }
-        py += dot_step;
-    }
+        if let Some(tile) = guard.as_ref() {
+            let tx0 = (vx0 - ox).div_euclid(DOT_TILE_PX);
+            let ty0 = (vy0 - oy).div_euclid(DOT_TILE_PX);
+            let tx1 = (vx1 - ox - 1).div_euclid(DOT_TILE_PX);
+            let ty1 = (vy1 - oy - 1).div_euclid(DOT_TILE_PX);
+            let tile_size = Point {
+                x: Fixed::from_int(DOT_TILE_PX),
+                y: Fixed::from_int(DOT_TILE_PX),
+            };
+            for ty in ty0..=ty1 {
+                let py = Fixed::from_int(oy + ty * DOT_TILE_PX);
+                for tx in tx0..=tx1 {
+                    let px = Fixed::from_int(ox + tx * DOT_TILE_PX);
+                    paint.draw(&DrawCommand::Blit {
+                        pos: Point { x: px, y: py },
+                        size: tile_size,
+                        transform,
+                        quad,
+                        texture: &tile.texture,
+                        opa: dot_opa,
+                        radius: Fixed::ZERO,
+                        composite: CompositeMode::SourceOver,
+                    });
+                }
+            }
+            return;
+        }
+        // Fallback if aligned tile allocation failed.
+        let first_x = ox + DOT_STEP_PX / 2;
+        let first_y = oy + DOT_STEP_PX / 2;
+        let start_x = if vx0 > first_x {
+            first_x + ((vx0 - first_x + DOT_STEP_PX - 1) / DOT_STEP_PX) * DOT_STEP_PX
+        } else {
+            first_x
+        };
+        let start_y = if vy0 > first_y {
+            first_y + ((vy0 - first_y + DOT_STEP_PX - 1) / DOT_STEP_PX) * DOT_STEP_PX
+        } else {
+            first_y
+        };
+        let mut py = start_y;
+        while py < vy1 {
+            let mut px = start_x;
+            while px < vx1 {
+                paint.draw(&DrawCommand::Fill {
+                    area: Rect::new(px, py, 1, 1),
+                    transform,
+                    quad,
+                    color: dot_color,
+                    radius: Fixed::ZERO,
+                    opa: dot_opa,
+                });
+                px += DOT_STEP_PX;
+            }
+            py += DOT_STEP_PX;
+        }
+    });
 }
 
 #[mirui::view(component = StageBezelView, name = "StageBezelView", priority = 50)]
@@ -323,8 +509,7 @@ pub(crate) fn guest_viewport_view(comp: component!(), paint: paint!(), theme: re
         return;
     };
     let dst = snap_stage_rect(paint.rect());
-    let mut state = shared.borrow_mut();
-    state.guest_rect = dst;
+    let state = shared.borrow();
 
     if let Some(frame) = state.frame.as_ref() {
         paint.draw(&DrawCommand::Blit {
@@ -342,55 +527,33 @@ pub(crate) fn guest_viewport_view(comp: component!(), paint: paint!(), theme: re
     // Crisp 1px pixel-boundary grid & active pixel cell highlight when zoomed >= 3×.
     if comp.pixel_grid && state.pixel_grid {
         let (gw, gh) = state.session.logical_size();
+        draw_pixel_grid(paint, dst, gw, gh, theme.resolve(INK), 26);
+
         let px_w = dst.w.to_f32() / f32::from(gw.max(1));
         let px_h = dst.h.to_f32() / f32::from(gh.max(1));
-        let transform = paint.transform();
-        let quad = paint.quad();
-        if px_w >= 3.0 && px_h >= 3.0 {
-            let grid_color = theme.resolve(INK);
-            for gx in 1..gw {
-                let x = dst.x.to_f32() + (f32::from(gx) * px_w).round();
-                paint.draw(&DrawCommand::Fill {
-                    area: Rect::new(Fixed::from_f32(x), dst.y, Fixed::ONE, dst.h),
-                    transform,
-                    quad,
-                    color: grid_color,
-                    radius: Fixed::ZERO,
-                    opa: 26,
-                });
-            }
-            for gy in 1..gh {
-                let y = dst.y.to_f32() + (f32::from(gy) * px_h).round();
-                paint.draw(&DrawCommand::Fill {
-                    area: Rect::new(dst.x, Fixed::from_f32(y), dst.w, Fixed::ONE),
-                    transform,
-                    quad,
-                    color: grid_color,
-                    radius: Fixed::ZERO,
-                    opa: 26,
-                });
-            }
-        }
         if let Some((gx, gy, _, _, _)) = state.eyedropper
             && px_w >= 2.0
             && px_h >= 2.0
         {
             let cx = dst.x.to_f32() + (f32::from(gx) * px_w).floor();
             let cy = dst.y.to_f32() + (f32::from(gy) * px_h).floor();
-            paint.draw(&DrawCommand::Border {
-                area: Rect::new(
-                    Fixed::from_f32(cx),
-                    Fixed::from_f32(cy),
-                    Fixed::from_f32(px_w.ceil().max(2.0)),
-                    Fixed::from_f32(px_h.ceil().max(2.0)),
-                ),
-                transform,
-                quad,
-                color: theme.resolve(INFO),
-                width: Fixed::ONE,
-                radius: Fixed::ZERO,
-                opa: 220,
-            });
+            let cell = Rect::new(
+                Fixed::from_f32(cx),
+                Fixed::from_f32(cy),
+                Fixed::from_f32(px_w.ceil().max(2.0)),
+                Fixed::from_f32(px_h.ceil().max(2.0)),
+            );
+            if cell.intersect(&paint.clip()).is_some() {
+                paint.draw(&DrawCommand::Border {
+                    area: cell,
+                    transform: paint.transform(),
+                    quad: paint.quad(),
+                    color: theme.resolve(INFO),
+                    width: Fixed::ONE,
+                    radius: Fixed::ZERO,
+                    opa: 220,
+                });
+            }
         }
     }
 }

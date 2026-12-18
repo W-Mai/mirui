@@ -4,7 +4,6 @@
 //! Renders aspect-ratio-preserving thumbnails inside mirui's `Scroll` container;
 //! clicking any card jumps immediately to that asset in Single Inspector mode.
 
-use std::cell::RefCell;
 use std::rc::Rc;
 
 use mirui::core::cache::Handle;
@@ -30,7 +29,7 @@ use super::{
 };
 use crate::preview::config::AssetKind;
 use crate::preview::hud::style::{BORDER, CANVAS, ELEVATED, INK, MUTED, PRIMARY_SOFT, label};
-use crate::preview::hud::{StudioBtn, StudioBtnTone, studio_btn_view};
+use crate::preview::hud::{StudioButton, StudioButtonTone, studio_button_view};
 
 const MAX_OVERVIEW_ITEMS: usize = 256;
 
@@ -55,7 +54,7 @@ struct OverviewTile {
 #[derive(Default)]
 struct OverviewThumbView {
     #[property]
-    media: RefCell<Option<ThumbMedia>>,
+    media: Option<ThumbMedia>,
     #[property]
     backdrop: AssetBackdrop,
 }
@@ -65,8 +64,7 @@ fn overview_thumb_view(comp: component!(), paint: paint!(), theme: res!(Theme)) 
     let rect = paint.rect();
     draw_backdrop(paint, rect, comp.backdrop, &theme);
 
-    let media_ref = comp.media.borrow();
-    let Some(media) = media_ref.as_ref() else {
+    let Some(media) = comp.media.as_ref() else {
         return;
     };
 
@@ -77,7 +75,7 @@ fn overview_thumb_view(comp: component!(), paint: paint!(), theme: res!(Theme)) 
                 f32::from(tex.width().max(1)),
                 f32::from(tex.height().max(1)),
                 4.0,
-                AssetZoom::AutoFit,
+                AssetZoom::Fit,
                 0.0,
                 0.0,
             );
@@ -94,20 +92,16 @@ fn overview_thumb_view(comp: component!(), paint: paint!(), theme: res!(Theme)) 
         }
         ThumbMedia::Vector(scene, (bx, by, bw, bh)) => {
             let (dst, scale) =
-                compute_contain_rect_padded(rect, *bw, *bh, 6.0, AssetZoom::AutoFit, 0.0, 0.0);
+                compute_contain_rect_padded(rect, *bw, *bh, 6.0, AssetZoom::Fit, 0.0, 0.0);
             let tx = dst.x.to_f32() - *bx * scale;
             let ty = dst.y.to_f32() - *by * scale;
-            let mut wrapped = Scene::new();
             let xf = Transform::translate(Fixed::from_f32(tx), Fixed::from_f32(ty)).compose(
                 &Transform::scale(Fixed::from_f32(scale), Fixed::from_f32(scale)),
             );
-            wrapped.group(xf, |s| {
-                s.extend_from_slice(&scene.ops);
-            });
             let fonts: [(&str, &Font); 0] = [];
             let textures: [(&str, &Texture); 0] = [];
             let resolver = SliceResolver::new(&fonts, &textures);
-            paint.replay(&wrapped.ops, &resolver);
+            paint.replay_transformed(&scene.ops, &resolver, xf);
         }
         ThumbMedia::FontGlyph => {}
     }
@@ -194,13 +188,13 @@ fn compose_overview_tile(
     let idx = tile.asset_pos;
     let is_font = matches!(tile.media, ThumbMedia::FontGlyph);
     let tone = if tile.selected {
-        StudioBtnTone::PrimaryActive
+        StudioButtonTone::PrimaryActive
     } else {
-        StudioBtnTone::Card
+        StudioButtonTone::Card
     };
     let title_col = if tile.selected { PRIMARY_SOFT } else { INK };
     ui! {
-        StudioBtn (
+        StudioButton (
             tone: tone,
             hint_label: "",
             hint_key: "",
@@ -233,7 +227,7 @@ fn compose_overview_tile(
                     }
                 } else {
                     OverviewThumbView (
-                        media: RefCell::new(Some(tile.media)),
+                        media: Some(tile.media),
                         backdrop: backdrop,
                         width: Dimension::FULL,
                         height: Dimension::FULL
@@ -372,7 +366,7 @@ pub(super) fn build_overview_app(
         flushed,
     );
     app.with_widget(overview_thumb_view::view());
-    app.with_widget(studio_btn_view::view());
+    app.with_widget(studio_button_view::view());
 
     let header_meta = format!("{total} assets");
     let size_chip = format_bytes(params.mirx_bytes.len());
