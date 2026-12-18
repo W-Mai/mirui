@@ -177,7 +177,7 @@ mod nested {
     ) {
         assert!(missing.is_none());
         settings.ticks += 1;
-        for (entity, position, velocity, integrated) in rows {
+        for (entity, position, mut velocity, integrated) in rows {
             counter.add(position.0 + velocity.0);
             velocity.0 += 1;
             if integrated.is_none() {

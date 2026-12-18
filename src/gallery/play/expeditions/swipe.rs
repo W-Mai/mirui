@@ -34,7 +34,7 @@ pub(crate) fn swipe_start(
     node: entity!(),
     rows: query!(mut SwipeStart),
 ) -> bool {
-    let Some(start) = rows.get(node) else {
+    let Some(mut start) = rows.get(node) else {
         return false;
     };
     start.0 = Some((event.x, event.y));
@@ -47,7 +47,7 @@ pub(crate) fn swipe_cancel(
     node: entity!(),
     rows: query!(mut SwipeStart),
 ) -> bool {
-    if let Some(start) = rows.get(node) {
+    if let Some(mut start) = rows.get(node) {
         start.0 = None;
     }
     true

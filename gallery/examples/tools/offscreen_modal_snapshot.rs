@@ -44,7 +44,7 @@ struct Anim {
 
 #[mirui::system(order = Animation)]
 fn slide(animations: query!(Entity, mut Anim), commands: commands!()) {
-    for (entity, animation) in animations {
+    for (entity, mut animation) in animations {
         animation.t += Fixed::ONE / Fixed::from_int(FRAMES);
         if animation.t > Fixed::ONE {
             animation.t = Fixed::ZERO;

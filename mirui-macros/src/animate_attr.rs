@@ -80,7 +80,11 @@ fn lower(
         BindingAccess::Write => quote!(mut #ty),
         BindingAccess::Command => unreachable!("components cannot use command access"),
     });
-    let component_names = components.iter().map(|(name, _, _)| name);
+    let component_bindings = components.iter().map(|(name, _, access)| match access {
+        BindingAccess::Read => quote!(#name),
+        BindingAccess::Write => quote!(mut #name),
+        BindingAccess::Command => unreachable!("components cannot use command access"),
+    });
 
     let system_constructor = if models.is_empty() {
         quote! {
@@ -139,9 +143,9 @@ fn lower(
             #commands: commands!(),
         ) {
             let #delta_ms = #delta.map_or(16, |value| value.0);
-            for (#entity, #motion, #(#component_names,)*) in #rows {
+            for (#entity, mut #motion, #(#component_bindings,)*) in #rows {
                 let #frame = ::mirui::__macro_support::step_motion(
-                    ::mirui::__macro_support::MotionComponent::motion_mut(#motion),
+                    ::mirui::__macro_support::MotionComponent::motion_mut(&mut *#motion),
                     #delta_ms,
                 );
                 #helper_name(#(#helper_arguments),*);
@@ -198,9 +202,20 @@ fn lower_helper_argument(
     commands: &Ident,
 ) -> syn::Result<TokenStream> {
     match &binding.source {
-        BindingSource::Model(ModelSource::Registered { .. }) | BindingSource::Component(_) => {
+        BindingSource::Model(ModelSource::Registered { .. }) => {
             let name = &binding.name;
             Ok(quote!(#name))
+        }
+        BindingSource::Component(_) => {
+            let name = &binding.name;
+            match binding.access {
+                BindingAccess::Read => Ok(quote!(#name)),
+                BindingAccess::Write => Ok(quote!(&mut *#name)),
+                BindingAccess::Command => Err(syn::Error::new(
+                    binding.syntax.span(),
+                    "component bindings cannot use command access",
+                )),
+            }
         }
         BindingSource::Capability(BindingCapability::Entity) => Ok(quote!(#entity)),
         BindingSource::Capability(BindingCapability::Motion) => Ok(quote!(#frame.value)),

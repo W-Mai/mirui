@@ -36,5 +36,7 @@ pub use vector_mandala_render::view as vector_mandala_view;
 
 #[mirui_macros::system(order = Animation)]
 pub fn vector_mandala_anim_system(states: query!(mut VectorMandala)) {
-    for _state in states {}
+    for mut state in states {
+        state.set_changed();
+    }
 }

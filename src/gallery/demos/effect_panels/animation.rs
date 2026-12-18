@@ -14,7 +14,7 @@ pub fn animate_color_flash(
     flashes: query!(Entity, mut ColorFlash; with Style;),
     styles: query!(mut Style),
 ) {
-    for (entity, flash) in flashes {
+    for (entity, mut flash) in flashes {
         let previous_phase = (flash.frame / 60) % 3;
         flash.frame = flash.frame.wrapping_add(1);
         let frame = flash.frame;
@@ -22,7 +22,7 @@ pub fn animate_color_flash(
         if frame != 1 && phase == previous_phase {
             continue;
         }
-        let Some(style) = styles.get(entity) else {
+        let Some(mut style) = styles.get(entity) else {
             continue;
         };
         let color = match phase {

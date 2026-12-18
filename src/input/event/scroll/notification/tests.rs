@@ -38,7 +38,7 @@ fn changed(
 ) {
     trace.push(node, Notice::Change(*event));
     if let Some((node, next)) = trace.redirect.take()
-        && let Some(offset) = offsets.get(node)
+        && let Some(mut offset) = offsets.get(node)
     {
         *offset = next;
     }

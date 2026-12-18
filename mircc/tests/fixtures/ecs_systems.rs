@@ -67,7 +67,7 @@ pub fn tick(
     out: query!(mut Out),
 ) {
     let mut matched = 0u32;
-    for (e, speed, tr, opt) in q {
+    for (e, mut speed, mut tr, opt) in q {
         matched += 1;
         if let Some(_user) = opt {
             c.insert(e, UserState::Errored);
@@ -85,7 +85,7 @@ pub fn tick(
         c.insert(e, Mark);
         c.insert(e, HitTarget);
     }
-    for o in out {
+    for mut o in out {
         o.count = matched;
     }
 }
@@ -108,7 +108,7 @@ pub fn style(
     rects: query!(ComputedRect),
     out: query!(mut Out),
 ) {
-    for s in q {
+    for mut s in q {
         s.layout.left = Dimension::Px(Fixed::from_int(2));
         s.layout.row_gap = Dimension::Px(Fixed::ONE);
         s.layout.direction = FlexDirection::Column;
@@ -117,7 +117,7 @@ pub fn style(
     }
     for rect in rects {
         if rect.0.w > Fixed::ZERO {
-            for o in out {
+            for mut o in out {
                 o.value = rect.0.w;
             }
             return;
@@ -133,14 +133,14 @@ pub fn access(
 ) {
     let mut seen = Fixed::ZERO;
     if let Some(e) = focus.focused {
-        if let Some((_, speed)) = q.get(e) {
+        if let Some((_, mut speed)) = q.get(e) {
             speed.0 += Fixed::ONE;
         }
         if let Some((_, speed)) = q.get(e) {
             seen = speed.0;
         }
     }
-    for o in out {
+    for mut o in out {
         o.value = seen;
     }
 }
@@ -158,7 +158,7 @@ pub fn cursor(q: query!(Entity, Speed), all: query!(Speed), out: query!(mut Out)
     for _ in all {
         count += 1;
     }
-    for o in out {
+    for mut o in out {
         o.count = count;
     }
 }
@@ -176,7 +176,7 @@ pub fn resources(
     if root.0 != e && focus.focused == Some(e) && *motion == MotionPolicy::Reduced {
         seen = dt.0 as u32;
     }
-    for o in out {
+    for mut o in out {
         o.count = seen;
     }
 }
@@ -188,11 +188,11 @@ pub fn builtins(
     interaction: query!(InteractionState),
     out: query!(mut Out),
 ) {
-    for fx in effects {
+    for mut fx in effects {
         fx.opacity = 100;
         fx.scale += Fixed::ONE;
     }
-    for t in text {
+    for mut t in text {
         let _ = t.try_set_str("updated");
     }
     let mut hovered = false;
@@ -201,7 +201,7 @@ pub fn builtins(
             hovered = true;
         }
     }
-    for o in out {
+    for mut o in out {
         o.flag = hovered;
     }
 }
@@ -212,7 +212,7 @@ pub fn optional(focus: res!(optional FocusState), out: query!(mut Out)) {
     if let Some(value) = focus {
         unfocused = value.focused.is_none();
     }
-    for o in out {
+    for mut o in out {
         o.flag = unfocused;
     }
 }
@@ -289,7 +289,7 @@ pub fn trap(
             c.despawn(other);
         }
         let result = 1u32 / dt.0 as u32;
-        for o in out {
+        for mut o in out {
             o.count = result;
         }
     }
@@ -299,10 +299,10 @@ pub fn trap(
 #[allow(clippy::never_loop)]
 #[system(export)]
 pub fn update_local(q: query!(mut Big, mut Spin), out: query!(mut Out)) {
-    for (big, spin) in q {
+    for (mut big, mut spin) in q {
         big.4 += 1;
         spin.active = false;
-        for o in out {
+        for mut o in out {
             o.number = big.4;
         }
         return;
@@ -315,7 +315,7 @@ pub fn count_style(q: query!(Style), out: query!(mut Out)) {
     for _ in q {
         count += 1;
     }
-    for o in out {
+    for mut o in out {
         o.count = count;
     }
 }
@@ -326,7 +326,7 @@ pub fn empty(q: query!(Speed; with Hidden; without HitTarget;), out: query!(mut 
     for _ in q {
         none = false;
     }
-    for o in out {
+    for mut o in out {
         o.flag = none;
     }
 }

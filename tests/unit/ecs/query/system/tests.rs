@@ -152,7 +152,7 @@ fn query_only_dependencies_do_not_reserve_entity_change_records() {
     type Rows<'w> = SystemQuery<'w, ComponentDriver<Position>, Write<Velocity>, ()>;
     let mut rows_written = 0;
     let allocations = tracked_allocations(|| {
-        for velocity in Rows::new(&mut world) {
+        for mut velocity in Rows::new(&mut world) {
             velocity.0 += 1;
             rows_written += 1;
         }
@@ -192,10 +192,10 @@ fn query_dependencies_preserve_yielded_entity_records_and_prepared_budget() {
         let mut rows = Rows::new(&mut world);
         assert!(rows.get(inactive).is_none());
         for _ in 0..64 {
-            let (_, velocity) = rows.get(first).expect("active row");
+            let (_, mut velocity) = rows.get(first).expect("active row");
             velocity.0 += 1;
         }
-        for (_, velocity) in rows {
+        for (_, mut velocity) in rows {
             velocity.0 += 1;
         }
     });
@@ -416,7 +416,7 @@ fn whole_query_yields_flat_rows_and_mutates_in_place() {
     >;
     let rows = Rows::new(&mut world);
     let mut seen = 0;
-    for (entity, position, velocity) in rows {
+    for (entity, position, mut velocity) in rows {
         assert!(entity == first || entity == second);
         velocity.0 += position.0;
         seen += 1;
@@ -488,10 +488,10 @@ fn mutable_get_reborrows_and_coalesces_changes_without_allocating() {
     let allocations = tracked_allocations(|| {
         let mut rows = Rows::new(&mut world);
         for _ in 0..64 {
-            let (velocity, position) = rows.get(first).expect("first row");
+            let (mut velocity, position) = rows.get(first).expect("first row");
             velocity.0 += position.0;
         }
-        for (velocity, position) in rows {
+        for (mut velocity, position) in rows {
             velocity.0 += position.0;
         }
     });
@@ -518,7 +518,7 @@ fn mutable_rows_record_only_entities_that_are_yielded() {
 
     type Rows<'w> =
         SystemQuery<'w, ComponentDriver<Position>, (EntityItem, Write<Velocity>), (With<Active>,)>;
-    for (_, velocity) in Rows::new(&mut world) {
+    for (_, mut velocity) in Rows::new(&mut world) {
         velocity.0 += 1;
     }
 
@@ -537,28 +537,48 @@ fn mutable_rows_record_only_entities_that_are_yielded() {
 }
 
 #[test]
-fn mutable_query_records_only_rows_requested_from_the_iterator() {
+fn mutable_query_records_changes_lazily_on_first_mutable_deref() {
     let mut world = World::new();
     let first = world.spawn_empty();
     world.insert(first, Velocity(1));
     let second = world.spawn_empty();
     world.insert(second, Velocity(2));
     world.watch_component_type(TypeId::of::<Velocity>());
+    world.watch_query_dependency_type(TypeId::of::<Velocity>());
     world.drain_component_changes(|_, _| {});
+    world.drain_query_dependency_changes(|_, _, _| {});
 
     type Rows<'world> =
         SystemQuery<'world, ComponentDriver<Velocity>, (EntityItem, Write<Velocity>), ()>;
 
-    let _ = Rows::new(&mut world);
+    // Constructing and reading every row via Deref must record zero changes.
+    let mut read_sum = 0;
+    for (_, velocity) in Rows::new(&mut world) {
+        assert!(!velocity.is_changed());
+        read_sum += velocity.0;
+    }
+    assert_eq!(read_sum, 3);
     let mut changes = alloc::vec::Vec::new();
     world.drain_component_changes(|_, change| changes.push(change));
     assert!(changes.is_empty());
+    let mut query_notifications = 0;
+    world.drain_query_dependency_changes(|_, _, _| query_notifications += 1);
+    assert_eq!(query_notifications, 0);
 
-    let mut rows = Rows::new(&mut world).into_iter();
-    let (yielded, _) = rows.next().expect("first mutable row");
+    // Mutating only `first` via DerefMut or `set_if_neq` records only `first`.
+    {
+        let mut rows = Rows::new(&mut world);
+        let (_, mut second_val) = rows.get(second).expect("second row");
+        assert!(!second_val.set_if_neq(Velocity(2)));
+        assert!(!second_val.is_changed());
+
+        let (_, mut first_val) = rows.get(first).expect("first row");
+        assert!(first_val.set_if_neq(Velocity(10)));
+        assert!(first_val.is_changed());
+        // Subsequent writes on the same Mut handle do not emit duplicate records.
+        first_val.0 += 5;
+    }
     world.drain_component_changes(|_, change| changes.push(change));
-
-    assert_eq!(yielded, first);
     assert_eq!(
         changes,
         [crate::ecs::world::ComponentChange {
@@ -567,7 +587,10 @@ fn mutable_query_records_only_rows_requested_from_the_iterator() {
             kind: crate::ecs::world::ComponentChangeKind::Component,
         }]
     );
-    assert_ne!(yielded, second);
+    world.drain_query_dependency_changes(|_, _, _| query_notifications += 1);
+    assert_eq!(query_notifications, 1);
+    assert_eq!(world.get::<Velocity>(first), Some(&Velocity(15)));
+    assert_eq!(world.get::<Velocity>(second), Some(&Velocity(2)));
 }
 
 #[test]
@@ -582,13 +605,13 @@ fn mutable_query_reuses_change_queue_after_warmup() {
     }
     type Rows<'w> = SystemQuery<'w, ComponentDriver<Position>, Write<Velocity>, ()>;
 
-    for velocity in Rows::new(&mut world) {
+    for mut velocity in Rows::new(&mut world) {
         velocity.0 += 1;
     }
     world.drain_component_changes(|_, _| {});
 
     let allocations = tracked_allocations(|| {
-        for velocity in Rows::new(&mut world) {
+        for mut velocity in Rows::new(&mut world) {
             velocity.0 += 1;
         }
         world.drain_component_changes(|_, _| {});
@@ -772,8 +795,8 @@ fn mutable_driver_rows_keep_distinct_slots_exclusive() {
     type Rows<'world> =
         SystemQuery<'world, ComponentDriver<Velocity>, (EntityItem, Write<Velocity>), ()>;
     let mut rows = Rows::new(&mut world).into_iter();
-    let (first_entity, first_value) = rows.next().expect("first row");
-    let (second_entity, second_value) = rows.next().expect("second row");
+    let (first_entity, mut first_value) = rows.next().expect("first row");
+    let (second_entity, mut second_value) = rows.next().expect("second row");
     first_value.0 += 10;
     second_value.0 += 20;
     assert!(rows.next().is_none());
@@ -812,7 +835,7 @@ fn warmed_query_construction_and_iteration_allocate_nothing() {
 
     let mut visited = 0;
     let allocations = tracked_allocations(|| {
-        for (_entity, position, velocity, label) in Rows::new(&mut world) {
+        for (_entity, position, mut velocity, label) in Rows::new(&mut world) {
             velocity.0 += position.0;
             visited += 1 + usize::from(label.is_some());
         }

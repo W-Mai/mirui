@@ -12,7 +12,7 @@ pub fn modal_slide_system(
     modals: query!(Entity, mut ModalAnim, optional ComputedRect),
     commands: commands!(),
 ) {
-    for (entity, animation, rect) in modals {
+    for (entity, mut animation, rect) in modals {
         animation.t += Fixed::ONE / 90;
         if animation.t > Fixed::ONE {
             animation.t -= Fixed::ONE;
@@ -76,7 +76,7 @@ pub fn fps_readout_system(
     };
     let offscreen = toggle.is_some_and(|toggle| toggle.offscreen);
 
-    for (entity, readout) in readouts {
+    for (entity, mut readout) in readouts {
         readout.accum_render_ns += render_ns;
         readout.counter += 1;
         let snapshot = if readout.counter >= UPDATE_EVERY {

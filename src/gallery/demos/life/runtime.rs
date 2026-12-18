@@ -23,7 +23,7 @@ pub fn life_step_system(
         return;
     }
 
-    for (board, computed) in boards {
+    for (mut board, computed) in boards {
         // Re-grid to the laid-out size: cell count tracks the canvas, no stretch.
         if let Some(rect) = computed.map(|computed| computed.0) {
             let (cols, rows) = dims_from_px(rect.w.to_int(), rect.h.to_int());

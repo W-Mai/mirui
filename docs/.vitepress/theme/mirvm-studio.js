@@ -115,7 +115,7 @@ fn paint_sketch(
     let outline = theme.resolve(ColorToken::Outline);
     let surface = theme.resolve(ColorToken::SurfaceVariant);
 
-    for (canvas, rect) in rows {
+    for (mut canvas, rect) in rows {
         let w = rect.0.w;
         let h = rect.0.h;
         let cx = w / 2;

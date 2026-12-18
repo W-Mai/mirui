@@ -46,7 +46,7 @@ pub fn movers(
     rects: query!(ComputedRect; with Mark;),
     commands: commands!(),
 ) {
-    for (entity, speed, mark) in rows {
+    for (entity, mut speed, mark) in rows {
         speed.0 += Fixed::from_int(dt.0 as i32);
         if mark.is_none() {
             commands.insert(entity, Mark);

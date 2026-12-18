@@ -67,7 +67,7 @@ Button(text: "DROP") on Tap { game.drop_ball(); }
 View () on Tap(|input| { game.select_at(input.x, input.y); })
 
 View () on DragMove(|input: event!(DragMove), node: entity!(), items: query!(mut Draggable)| {
-    if let Some(item) = items.get(node) {
+    if let Some(mut item) = items.get(node) {
         item.move_by(input.dx, input.dy);
     }
 })
@@ -320,10 +320,10 @@ fn moved(
     node: entity!(),
     positions: query!(mut Position),
 ) -> bool {
-    let Some(position) = positions.get(node) else {
+    let Some(mut position) = positions.get(node) else {
         return false;
     };
-    game.move_to(position, input.x, input.y, step);
+    game.move_to(&mut position, input.x, input.y, step);
     true
 }
 ```

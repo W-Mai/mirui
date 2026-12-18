@@ -6321,7 +6321,8 @@ pub(crate) fn native_row(e: &Expr) -> Option<NativeComp> {
 }
 
 /// Whether `e` evaluates to a component row (a query / `component!()` / helper
-/// row alias, a lent-row block such as `ctx.style()`, or a reborrow `&*row`).
+/// row alias, a lent-row block such as `ctx.style()`, a reborrow `&*row` /
+/// `&mut *row`, or an auto-deref'd reference `&row` / `&mut row`).
 fn is_row_arg(e: &Expr) -> bool {
     match &e.kind {
         ExprKind::ComponentRow { .. } => true,
@@ -6330,6 +6331,10 @@ fn is_row_arg(e: &Expr) -> bool {
         }) => is_row_arg(tail),
         ExprKind::Ref(_, inner) => match &inner.kind {
             ExprKind::Deref(inner) => is_row_arg(inner),
+            _ => false,
+        },
+        ExprKind::Deref(inner) => match &inner.kind {
+            ExprKind::Ref(_, inner) => is_row_arg(inner),
             _ => false,
         },
         _ => false,
@@ -6364,6 +6369,10 @@ fn rewrite_row_to_entity(e: Expr, entity_ty: &Ty) -> Option<(CompRef, Expr)> {
         }
         ExprKind::Ref(_, inner) => match inner.kind {
             ExprKind::Deref(inner) => rewrite_row_to_entity(*inner, entity_ty),
+            _ => None,
+        },
+        ExprKind::Deref(inner) => match inner.kind {
+            ExprKind::Ref(_, inner) => rewrite_row_to_entity(*inner, entity_ty),
             _ => None,
         },
         _ => None,

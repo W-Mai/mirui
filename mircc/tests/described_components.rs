@@ -113,7 +113,7 @@ mod native {
 
     #[system(export)]
     pub fn step(q: query!(mut Gauge; without Frozen;)) {
-        for g in q {
+        for mut g in q {
             g.level += 3;
             if g.level > 7 {
                 g.on = false;
@@ -133,7 +133,7 @@ mod native {
                 sum += g.doubled();
             }
         }
-        for t in out {
+        for mut t in out {
             t.sum = sum;
             t.count = count;
         }
@@ -157,7 +157,7 @@ const SOURCE: &str = r#"
 
     #[system(export)]
     fn step(q: query!(mut Gauge; without Frozen;)) {
-        for g in q {
+        for mut g in q {
             g.level += 3;
             if g.level > 7 {
                 g.on = false;
@@ -177,7 +177,7 @@ const SOURCE: &str = r#"
                 sum += g.doubled();
             }
         }
-        for t in out {
+        for mut t in out {
             t.sum = sum;
             t.count = count;
         }
@@ -467,7 +467,7 @@ fn filters_mix_local_and_described_components() {
 
         #[system(export)]
         fn step(q: query!(mut Gauge; with Tag;), tagged: query!(Tag; without Frozen;), out: query!(mut Total)) {
-            for g in q {
+            for mut g in q {
                 g.level += 100;
             }
             let mut n = 0;
@@ -563,7 +563,7 @@ mod native_staged {
                 seen -= 1000;
             }
         }
-        for t in out {
+        for mut t in out {
             t.sum = sum;
             t.count = seen as u32;
         }
@@ -637,7 +637,7 @@ const STAGED: &str = r#"
                 seen -= 1000;
             }
         }
-        for t in out {
+        for mut t in out {
             t.sum = sum;
             t.count = seen as u32;
         }
@@ -1435,7 +1435,7 @@ fn transform_value_types_build_like_native() {
 
         #[system(export)]
         fn probe(q: query!(mut Gauge)) {
-            for g in q {
+            for mut g in q {
                 let t = Transform3D::scale(Fixed::from_int(2), Fixed::ONE)
                     .compose(&Transform3D::rotate_y_deg(Fixed::from_int(g.level)));
                 g.on = !t.is_identity() && Transform3D::IDENTITY.is_identity() && t.inverse().is_some();

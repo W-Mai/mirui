@@ -7,6 +7,7 @@ use super::world::World;
 
 #[cfg_attr(not(test), allow(dead_code))]
 pub(crate) mod system;
+pub use system::Mut;
 
 pub struct QueryBuilder<'w, T: 'static> {
     world: &'w World,

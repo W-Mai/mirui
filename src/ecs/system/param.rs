@@ -369,7 +369,7 @@ mod tests {
             .into_iter()
             .map(|(entity, position, velocity)| (entity, position.0, velocity.map(|v| v.0)))
             .collect::<alloc::vec::Vec<_>>();
-        for velocity in velocities {
+        for mut velocity in velocities {
             velocity.0 += 1;
         }
 
@@ -435,10 +435,10 @@ mod tests {
         let (positions, velocities) =
             unsafe { fetch_system_params::<Params>(&mut world, "change-budget") };
         let allocations = tracked_allocations(|| {
-            for position in positions {
+            for mut position in positions {
                 position.0 += 1;
             }
-            for velocity in velocities {
+            for mut velocity in velocities {
                 velocity.0 += 1;
             }
         });

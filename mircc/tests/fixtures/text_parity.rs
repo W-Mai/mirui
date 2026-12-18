@@ -59,7 +59,7 @@ pub struct Probed;
 
 #[event]
 fn probe(rows: query!(mut TextEditing; with Probed;), state: model!(Notes)) {
-    for editor in rows {
+    for mut editor in rows {
         state.record(editor.read(|text| text.len()) as u32);
         if editor.set_text("Probed").is_err() {
             state.record(0);

@@ -38,7 +38,7 @@ pub(super) fn composition_ended(
     _event: event!(crate::ui::text_input::CompositionEnded),
     editors: query!(mut TextEditing),
 ) {
-    if let Some(editor) = editors.get(entity) {
+    if let Some(mut editor) = editors.get(entity) {
         editor.clear_preedit();
     }
 }
@@ -196,7 +196,7 @@ pub(super) fn attach(
     editors: query!(mut TextEditing, optional Focusable, optional crate::input::event::scroll::TouchAction),
     commands: commands!(),
 ) {
-    let Some((editor, focusable, touch_action)) = editors.get(entity) else {
+    let Some((mut editor, focusable, touch_action)) = editors.get(entity) else {
         return;
     };
     if focusable.is_none() {
@@ -322,7 +322,7 @@ pub(super) fn drag_cancel(
     _event: event!(crate::input::event::gesture::DragCancel),
     editors: query!(mut TextEditing),
 ) -> bool {
-    if let Some(editor) = editors.get(node) {
+    if let Some(mut editor) = editors.get(node) {
         editor.drag_revision = None;
     }
     true
@@ -383,7 +383,7 @@ pub(super) fn select_all(
     commands: commands!(),
 ) -> Result<(), crate::ui::selection::RequestError> {
     use crate::ui::selection::RequestError;
-    let editor = editors.get(node).ok_or(RequestError::Unavailable)?;
+    let mut editor = editors.get(node).ok_or(RequestError::Unavailable)?;
     if !editor.usable_by(crate::core::reactive::current_world_id()) {
         return Err(RequestError::Unavailable);
     }

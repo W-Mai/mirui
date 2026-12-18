@@ -51,7 +51,7 @@ pub(crate) fn sweep(
     dt: res!(DeltaTimeMs),
     rows: query!(mut Canvas, ComputedRect, mut Dial),
 ) {
-    for (c, rect, dial) in rows {
+    for (mut c, rect, mut dial) in rows {
         let cx = rect.0.w / 2;
         let cy = rect.0.h / 2;
         let radius = cx.min(cy);
@@ -144,7 +144,7 @@ pub(crate) fn heartbeat(
     hearts: query!(mut WidgetTransform; with Heart;),
 ) {
     let mut scale = Fixed::ZERO;
-    for (c, rect, rhythm) in traces {
+    for (mut c, rect, mut rhythm) in traces {
         let height = rect.0.h;
         if height <= Fixed::ZERO {
             if rhythm.height > Fixed::ZERO {
@@ -190,7 +190,7 @@ pub(crate) fn heartbeat(
         }
     }
     if scale > Fixed::ZERO {
-        for heart in hearts {
+        for mut heart in hearts {
             heart.0 = Transform::scale(scale, scale);
         }
     }

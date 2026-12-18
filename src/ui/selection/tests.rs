@@ -22,7 +22,7 @@ fn choose(
     _event: event!(SelectAll),
     papers: query!(mut Paper),
 ) -> Result<(), RequestError> {
-    let paper = papers.get(node).ok_or(RequestError::Unavailable)?;
+    let mut paper = papers.get(node).ok_or(RequestError::Unavailable)?;
     paper.selected = true;
     paper.revision += 1;
     Ok(())
@@ -49,7 +49,7 @@ fn cut(
     _event: event!(CutSelection),
     papers: query!(mut Paper),
 ) -> Result<(), ClipboardError> {
-    let paper = papers.get(node).ok_or(ClipboardError::Unavailable)?;
+    let mut paper = papers.get(node).ok_or(ClipboardError::Unavailable)?;
     paper.cut = true;
     paper.selected = false;
     paper.revision += 1;
@@ -63,7 +63,7 @@ fn paste(
     papers: query!(mut Paper),
 ) -> Result<(), ClipboardError> {
     assert_eq!(event.data().plain_text(), Ok("new"));
-    let paper = papers.get(node).ok_or(ClipboardError::Unavailable)?;
+    let mut paper = papers.get(node).ok_or(ClipboardError::Unavailable)?;
     paper.pasted = true;
     paper.revision += 1;
     Ok(())

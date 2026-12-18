@@ -14,7 +14,7 @@ mod tests {
 
     #[mirui::event]
     fn count_handler(node: entity!(), hits: query!(mut TapHits)) -> bool {
-        if let Some(counter) = hits.get(node) {
+        if let Some(mut counter) = hits.get(node) {
             counter.0 += 1;
         }
         true

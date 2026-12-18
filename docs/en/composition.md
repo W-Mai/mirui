@@ -304,7 +304,7 @@ fn update_selected(
     selected: res!(SelectedEntity),
     rows: query!(mut Position, optional Velocity),
 ) {
-    if let Some((position, velocity)) = rows.get(selected.0) {
+    if let Some((mut position, velocity)) = rows.get(selected.0) {
         if let Some(velocity) = velocity {
             position.x += velocity.x;
         }

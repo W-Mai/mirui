@@ -58,7 +58,7 @@ fn paint_wave(
     let surface = theme.resolve(ColorToken::SurfaceVariant);
     let outline = theme.resolve(ColorToken::Outline);
 
-    for (canvas, rect) in rows {
+    for (mut canvas, rect) in rows {
         let w = rect.0.w;
         let h = rect.0.h;
         let margin: Fixed = 8.into();

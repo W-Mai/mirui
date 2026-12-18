@@ -24,7 +24,7 @@ pub(crate) fn aim_progress(
     commands: commands!(),
 ) {
     let goal = progress_ratio(tasks.completed(), tasks.total());
-    for (entity, target, progress) in meters {
+    for (entity, mut target, progress) in meters {
         if target.0 != goal {
             target.0 = goal;
             commands.insert(entity, AnimateProgress(settings.0.motion(progress.0, goal)));

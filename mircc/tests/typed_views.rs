@@ -362,14 +362,14 @@ dual_module!(query_mod {
     ) {
         let step = trigger.step();
         if step == 1 {
-            for p in peers {
+            for mut p in peers {
                 if p.bar != 22 {
                     p.bar = 22;
                     p.tint = Color::rgb(30, 170, 220);
                 }
             }
         } else if step == 2 {
-            for s in peer_styles {
+            for mut s in peer_styles {
                 if s.border_width != Fixed::from_int(4) {
                     s.border_width = Fixed::from_int(4);
                 }

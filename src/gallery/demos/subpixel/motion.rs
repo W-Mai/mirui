@@ -12,7 +12,7 @@ pub fn bar_move_system(
     commands: commands!(),
 ) {
     let elapsed = Fixed::from_ratio(delta.0 as i32, 1_000);
-    for (entity, bar, parent) in bars {
+    for (entity, mut bar, parent) in bars {
         let Some(bounds) = rects.get(parent.0) else {
             continue;
         };
@@ -22,7 +22,8 @@ pub fn bar_move_system(
             bar.x = Fixed::from_int((bound_w - BAR_W - BAR_MARGIN).max(BAR_MARGIN));
         }
         let old_display = if bar.snap { bar.y.floor() } else { bar.y };
-        bar.y += bar.speed_per_second * elapsed;
+        let step = bar.speed_per_second * elapsed;
+        bar.y += step;
         if bar.y > Fixed::from_int((bound_h - BAR_H - BAR_MARGIN).max(START_Y)) {
             bar.y = Fixed::from_int(START_Y);
         }

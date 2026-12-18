@@ -47,7 +47,7 @@ pub fn fps_readout_system(
     };
     let offscreen = toggle.is_some_and(|toggle| toggle.offscreen);
 
-    for (entity, readout) in readouts {
+    for (entity, mut readout) in readouts {
         readout.accum_render_ns += render_ns;
         readout.counter += 1;
         let snapshot = if readout.counter >= UPDATE_EVERY {

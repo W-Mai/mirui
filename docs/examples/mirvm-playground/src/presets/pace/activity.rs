@@ -21,7 +21,7 @@ struct Profile {
 
 #[system(order = Animation, export)]
 pub(crate) fn reveal(dt: res!(DeltaTimeMs), rows: query!(mut Canvas, ComputedRect, mut Profile)) {
-    for (c, rect, chart) in rows {
+    for (mut c, rect, mut chart) in rows {
         if rect.0.w == Fixed::ZERO {
             continue;
         }

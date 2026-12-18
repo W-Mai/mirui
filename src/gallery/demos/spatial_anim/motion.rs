@@ -18,7 +18,7 @@ pub struct SpringBall {
 //~focus-start
 #[mirui_macros::system(order = Animation)]
 pub fn spring_system(delta: res!(DeltaTimeMs), balls: query!(mut SpringBall, mut Style)) {
-    for (ball, style) in balls {
+    for (mut ball, mut style) in balls {
         ball.spring.tick(delta.0);
         let pos = ball.spring.value();
         let settled = ball.spring.is_settled();

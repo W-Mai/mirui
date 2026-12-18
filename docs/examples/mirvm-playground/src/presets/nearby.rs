@@ -221,7 +221,7 @@ fn paint_nearby(
     let outline = theme.resolve(ColorToken::Outline);
     let fg = theme.resolve(ColorToken::OnSurface);
 
-    for (canvas, rect) in rows {
+    for (mut canvas, rect) in rows {
         let w = rect.0.w.to_int();
         let h = rect.0.h.to_int();
         canvas.clear();

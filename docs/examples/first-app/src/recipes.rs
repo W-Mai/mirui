@@ -991,7 +991,7 @@ fn pick_tab(
     followers: query!(mut FollowBounds),
 ) {
     tabs.set_active(index);
-    for follower in followers {
+    for mut follower in followers {
         follower.target = target;
     }
 }

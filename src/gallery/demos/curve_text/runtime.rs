@@ -20,7 +20,7 @@ pub(super) fn curve_text_animation_system(
     let dt = delta.0.min(MAX_STEP_MS);
     let expected = stages.into_iter().count();
     let mut updated = 0usize;
-    for (stage, motion) in animated {
+    for (stage, mut motion) in animated {
         updated += 1;
         let model = &stage.model;
         let (paused, reversed, speed) = crate::core::model::with_model_read_only(|| {

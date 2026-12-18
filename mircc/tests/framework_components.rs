@@ -41,7 +41,7 @@ mod native {
 
     #[system(export)]
     pub fn grow(q: query!(mut Style; with HitTarget; without Hidden;)) {
-        for s in q {
+        for mut s in q {
             s.layout = LayoutStyle {
                 direction: FlexDirection::Row,
                 grow: Fixed::ONE,
@@ -56,11 +56,12 @@ mod native {
 
     #[system(export)]
     pub fn spin(q: query!(mut TransformState), fx: query!(mut OffscreenRender)) {
-        for t in q {
+        for mut t in q {
             t.rotate_deg += Fixed::from_int(15);
-            t.tx += t.sx;
+            let sx = t.sx;
+            t.tx += sx;
         }
-        for o in fx {
+        for mut o in fx {
             if o.opacity > 40 {
                 o.opacity -= 40;
             }
@@ -93,7 +94,7 @@ mod native {
             }
         }
         let _ = root.0;
-        for o in out {
+        for mut o in out {
             o.x = width;
             o.y = Fixed::from_int(flags);
         }
@@ -122,7 +123,7 @@ const SOURCE: &str = r#"
 
     #[system(export)]
     fn grow(q: query!(mut Style; with HitTarget; without Hidden;)) {
-        for s in q {
+        for mut s in q {
             s.layout = LayoutStyle {
                 direction: FlexDirection::Row,
                 grow: Fixed::ONE,
@@ -137,11 +138,12 @@ const SOURCE: &str = r#"
 
     #[system(export)]
     fn spin(q: query!(mut TransformState), fx: query!(mut OffscreenRender)) {
-        for t in q {
+        for mut t in q {
             t.rotate_deg += Fixed::from_int(15);
-            t.tx += t.sx;
+            let sx = t.sx;
+            t.tx += sx;
         }
-        for o in fx {
+        for mut o in fx {
             if o.opacity > 40 {
                 o.opacity -= 40;
             }
@@ -174,7 +176,7 @@ const SOURCE: &str = r#"
             }
         }
         let _ = root.0;
-        for o in out {
+        for mut o in out {
             o.x = width;
             o.y = Fixed::from_int(flags);
         }

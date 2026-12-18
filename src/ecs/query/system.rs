@@ -1,6 +1,8 @@
 use core::any::{TypeId, type_name};
 use core::cell::Cell;
+use core::fmt;
 use core::marker::PhantomData;
+use core::ops::{Deref, DerefMut};
 
 use crate::ecs::bundle::Component;
 use crate::ecs::entity::Entity;
@@ -65,6 +67,117 @@ pub struct OptionalRead<T>(PhantomData<fn() -> T>);
 pub struct With<T>(PhantomData<fn() -> T>);
 pub struct Without<T>(PhantomData<fn() -> T>);
 pub struct ComponentDriver<T>(PhantomData<fn() -> T>);
+
+/// Exclusive component borrow yielded by `query!(mut T)` that records change
+/// notifications lazily on first mutable access (`DerefMut` / `AsMut`), so
+/// iterating or reading via `Deref` never triggers spurious redraws.
+pub struct Mut<'w, T: Component> {
+    value: &'w mut T,
+    entity: Entity,
+    changes: ComponentChangeSink<'w>,
+    changed: bool,
+}
+
+impl<'w, T: Component> Mut<'w, T> {
+    /// Returns `true` if this handle has already been mutably dereferenced.
+    #[inline]
+    pub fn is_changed(&self) -> bool {
+        self.changed
+    }
+
+    /// Explicitly record a change notification for this component without
+    /// modifying its value (for views driven by external time sources).
+    #[inline]
+    pub fn set_changed(&mut self) {
+        if !self.changed {
+            self.changed = true;
+            // SAFETY: `self.changes` and `self.value` originate from the same
+            // live `SystemWorldCell`; the change queue is disjoint from
+            // component storage and pre-reserved by `Write::pending_changes`.
+            unsafe { self.changes.record::<T>(self.entity) };
+        }
+    }
+
+    /// Replace the component value only when `value != *self`, avoiding change
+    /// notification when the value is unchanged.
+    #[inline]
+    pub fn set_if_neq(&mut self, value: T) -> bool
+    where
+        T: PartialEq,
+    {
+        if *self.value != value {
+            **self = value;
+            true
+        } else {
+            false
+        }
+    }
+
+    /// Consume this handle and return the inner `&'w mut T`, immediately
+    /// recording a change notification.
+    #[inline]
+    pub fn into_inner(mut self) -> &'w mut T {
+        self.set_changed();
+        self.value
+    }
+}
+
+impl<T: Component> Deref for Mut<'_, T> {
+    type Target = T;
+
+    #[inline]
+    fn deref(&self) -> &T {
+        self.value
+    }
+}
+
+impl<T: Component> DerefMut for Mut<'_, T> {
+    #[inline]
+    fn deref_mut(&mut self) -> &mut T {
+        self.set_changed();
+        self.value
+    }
+}
+
+impl<T: Component> AsRef<T> for Mut<'_, T> {
+    #[inline]
+    fn as_ref(&self) -> &T {
+        self.value
+    }
+}
+
+impl<T: Component> AsMut<T> for Mut<'_, T> {
+    #[inline]
+    fn as_mut(&mut self) -> &mut T {
+        self.deref_mut()
+    }
+}
+
+impl<T: Component + fmt::Debug> fmt::Debug for Mut<'_, T> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        fmt::Debug::fmt(self.value, f)
+    }
+}
+
+impl<T: Component + fmt::Display> fmt::Display for Mut<'_, T> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        fmt::Display::fmt(self.value, f)
+    }
+}
+
+impl<T: Component + PartialEq> PartialEq<T> for Mut<'_, T> {
+    #[inline]
+    fn eq(&self, other: &T) -> bool {
+        *self.value == *other
+    }
+}
+
+impl<T: Component + PartialEq> PartialEq<&T> for Mut<'_, T> {
+    #[inline]
+    fn eq(&self, other: &&T) -> bool {
+        *self.value == **other
+    }
+}
 
 /// Opaque component-storage state carried by generated system queries.
 pub struct ComponentState<'world, T>(Option<SparseSetParts<'world, T>>);
@@ -251,7 +364,7 @@ impl<T> sealed::QueryElement for Write<T> {}
 
 unsafe impl<T: Component> QueryElement for Write<T> {
     type State<'world> = WriteState<'world, T>;
-    type Item<'w> = &'w mut T;
+    type Item<'w> = Mut<'w, T>;
     type Mutability = ReadWrite;
 
     fn visit_access(visitor: &mut dyn FnMut(QueryAccess)) {
@@ -283,17 +396,21 @@ unsafe impl<T: Component> QueryElement for Write<T> {
     where
         'world: 'item,
     {
-        // SAFETY: this state and component reference originate from the same
-        // SystemWorldCell; the change queue is disjoint from component storage.
-        unsafe { state.changes.record::<T>(entity) };
         // SAFETY: the row matched and the caller guarantees exclusive access
-        // to this slot for the returned lifetime.
-        unsafe {
+        // to this slot for the returned lifetime; change recording is deferred
+        // to `Mut::deref_mut` so read-only inspection never dirties entities.
+        let value = unsafe {
             state
                 .components
                 .expect("required query storage")
                 .get_mut(entity)
                 .expect("required query component")
+        };
+        Mut {
+            value,
+            entity,
+            changes: state.changes,
+            changed: false,
         }
     }
 }

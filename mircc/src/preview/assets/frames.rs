@@ -135,7 +135,7 @@ fn frames_playback_system(
             st.invalidate_frame_content();
         }
         if let Some(meta_ent) = pb.meta_entity
-            && let Some(text) = texts.get(meta_ent)
+            && let Some(mut text) = texts.get(meta_ent)
         {
             text.set_content(format!(
                 "Frame {}/{} · {}",

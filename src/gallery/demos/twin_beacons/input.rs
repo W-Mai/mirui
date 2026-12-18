@@ -98,7 +98,7 @@ pub(super) fn swipe_end(
     node: entity!(),
     rows: query!(TwinSurface, mut SwipeStart, optional ComputedRect),
 ) -> bool {
-    let Some((surface, start, rect)) = rows.get(node) else {
+    let Some((surface, mut start, rect)) = rows.get(node) else {
         return false;
     };
     let Some(rect) = rect else {

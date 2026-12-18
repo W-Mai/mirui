@@ -142,7 +142,7 @@ fn update_pad(
     second: model!(Counter),
 ) {
     assert!(missing.is_none());
-    let Some((position, label)) = rows.get(node) else {
+    let Some((mut position, label)) = rows.get(node) else {
         return;
     };
     assert!(label.is_none());

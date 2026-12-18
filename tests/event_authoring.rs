@@ -809,7 +809,7 @@ mod third_party_notifications {
         };
         drive.clear_request();
         let hit = {
-            let pad = pads.get(node).expect("requested Pad");
+            let mut pad = pads.get(node).expect("requested Pad");
             let old = pad.strength;
             pad.strength = new;
             PadHit { old, new }

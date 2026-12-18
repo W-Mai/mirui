@@ -37,14 +37,14 @@ impl Pace {
 
 #[event]
 fn trigger_pulse(delay: i32, rows: query!(Entity, mut Beacon)) {
-    for (_, beacon) in rows {
+    for (_, mut beacon) in rows {
         beacon.elapsed = delay;
     }
 }
 
 #[system(export)]
 fn charge(rows: query!(Entity, mut Beacon), dt: res!(DeltaTimeMs), commands: commands!()) {
-    for (entity, beacon) in rows {
+    for (entity, mut beacon) in rows {
         beacon.elapsed += dt.0 as i32;
         if beacon.elapsed >= 1600 {
             beacon.elapsed = 0;
@@ -66,7 +66,7 @@ fn heartbeat(pace: model!(Pace)) {
 
 #[system(export)]
 fn show_beat(pace: model!(Pace), rows: query!(mut Beat, mut Style)) {
-    for (beat, style) in rows {
+    for (mut beat, mut style) in rows {
         if beat.count != pace.beats() {
             beat.count = pace.beats();
             style.layout.width = Dimension::Px((8 + (beat.count % 4) * 8).into());

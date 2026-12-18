@@ -35,21 +35,21 @@ pub fn panel(k: i32) -> Entity {
 
 #[system(export)]
 pub fn seeded(rows: query!(Seed, mut Style)) {
-    for (seed, style) in rows {
+    for (seed, mut style) in rows {
         style.layout.width = Dimension::Px(Fixed::from_int(seed.0));
     }
 }
 
 #[system(export)]
 pub fn marked(rows: query!(Marked, mut Style)) {
-    for (_, style) in rows {
+    for (_, mut style) in rows {
         style.layout.min_width = Dimension::Px(Fixed::from_int(11));
     }
 }
 
 #[system(export)]
 pub fn spanned(rows: query!(Span, mut Style)) {
-    for (span, style) in rows {
+    for (span, mut style) in rows {
         style.layout.width = Dimension::Px(Fixed::from_int(span.to - span.from));
     }
 }
@@ -57,7 +57,7 @@ pub fn spanned(rows: query!(Span, mut Style)) {
 #[system(order = Animation, export)]
 pub fn step(delta: res!(DeltaTimeMs), rows: query!(Entity, mut Pulse, mut Style), c: commands!()) {
     let ms = delta.0;
-    for (e, pulse, style) in rows {
+    for (e, mut pulse, mut style) in rows {
         let mut motion = pulse.0;
         let frame = mirui::__macro_support::step_motion(&mut motion, ms);
         pulse.0 = motion;

@@ -237,7 +237,7 @@ pub fn sync_stage(
     commands: commands!(),
 ) {
     let stage = state.stage();
-    for (entity, actor) in terrains {
+    for (entity, mut actor) in terrains {
         if !actor.mounted {
             actor.mounted = true;
             commands.stage(&stage).attach(
@@ -254,7 +254,7 @@ pub fn sync_stage(
         // StackViewport +roll tilts left wing down; negate so +roll = right wing down (+x turn)
         roll: -state.roll(),
     };
-    for (entity, actor) in jets {
+    for (entity, mut actor) in jets {
         if !actor.mounted {
             if let Some(jet) = stacks.get(assets::sprite_stack::JET) {
                 actor.mounted = true;

@@ -54,7 +54,7 @@ struct Pending(bool);
 #[system]
 fn move_content(offsets: query!(mut ScrollOffset), pending: res!(mut Pending)) {
     if core::mem::take(&mut pending.0) {
-        for offset in offsets {
+        for mut offset in offsets {
             offset.y += Fixed::ONE / 4;
         }
     }

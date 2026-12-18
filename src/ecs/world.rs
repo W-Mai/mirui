@@ -392,6 +392,7 @@ impl WatchedComponentType {
 }
 
 /// Disjoint access to component-change records and dependency flags while generated queries hold references into component storage.
+#[derive(Clone, Copy)]
 pub(crate) struct ComponentChangeSink<'world> {
     watched_component_types: NonNull<alloc::vec::Vec<WatchedComponentType>>,
     component_changes: NonNull<alloc::vec::Vec<NativeChange>>,

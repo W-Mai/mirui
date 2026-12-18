@@ -10,7 +10,7 @@ fn select(
     controls: model!(Studio),
     frames: query!(mut FollowBounds),
 ) {
-    if let Some(bounds) = frames.get(frame) {
+    if let Some(mut bounds) = frames.get(frame) {
         bounds.target = target;
         bounds.transition = Some(transition_config(controls.motion(), controls.preset()));
     }

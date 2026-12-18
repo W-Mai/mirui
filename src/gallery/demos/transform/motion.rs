@@ -12,8 +12,9 @@ pub struct Spinner {
 //~focus-start
 #[mirui_macros::system(order = Animation)]
 pub fn spin_system(spinners: query!(Entity, mut Spinner), commands: commands!()) {
-    for (entity, spinner) in spinners {
-        spinner.angle += spinner.speed;
+    for (entity, mut spinner) in spinners {
+        let step = spinner.speed;
+        spinner.angle += step;
         commands.insert(
             entity,
             WidgetTransform(Transform::rotate_deg(spinner.angle)),

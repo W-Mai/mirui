@@ -146,13 +146,13 @@ fn progress_tap(
     bars: query!(mut ProgressBar, ComputedRect),
     commands: commands!(),
 ) -> bool {
-    let Some((bar, rect)) = bars.get(node) else {
+    let Some((mut bar, rect)) = bars.get(node) else {
         return false;
     };
     if rect.0.w <= Fixed::ZERO {
         return false;
     }
-    if let Some(change) = set_progress(bar, rect.0, input.x) {
+    if let Some(change) = set_progress(&mut bar, rect.0, input.x) {
         commands.emit(node, change);
     }
     true
@@ -165,13 +165,13 @@ fn progress_drag(
     bars: query!(mut ProgressBar, ComputedRect),
     commands: commands!(),
 ) -> bool {
-    let Some((bar, rect)) = bars.get(node) else {
+    let Some((mut bar, rect)) = bars.get(node) else {
         return false;
     };
     if rect.0.w <= Fixed::ZERO {
         return false;
     }
-    if let Some(change) = set_progress(bar, rect.0, input.x) {
+    if let Some(change) = set_progress(&mut bar, rect.0, input.x) {
         commands.emit(node, change);
     }
     true

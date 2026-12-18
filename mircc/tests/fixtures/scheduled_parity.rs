@@ -25,7 +25,7 @@ impl Clock {
 
 #[system(order = Animation, export)]
 pub fn spin(q: query!(mut Spin)) {
-    for row in q {
+    for mut row in q {
         row.speed += Fixed::ONE;
     }
 }

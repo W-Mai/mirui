@@ -90,7 +90,7 @@ struct Drift {
 
 #[mirui::system]
 fn drift_system(drifters: query!(mut Drift, mut Style)) {
-    for (drift, style) in drifters {
+    for (mut drift, mut style) in drifters {
         drift.t += 0.016;
         let ox = Fixed::from_f32((drift.t * drift.speed).sin()) * drift.amplitude;
         let oy = Fixed::from_f32((drift.t * drift.speed * 0.7).cos())

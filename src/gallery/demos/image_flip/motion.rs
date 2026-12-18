@@ -19,7 +19,7 @@ pub fn spin_system(
     commands: commands!(),
 ) {
     let dt = delta.0.min(50);
-    for (entity, spinner) in spinners {
+    for (entity, mut spinner) in spinners {
         let step = spinner.speed_deg_per_second * Fixed::from_ratio(i32::from(dt), 1_000);
         spinner.angle += step;
         if spinner.angle >= 360 {

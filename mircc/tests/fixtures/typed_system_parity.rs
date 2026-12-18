@@ -43,7 +43,7 @@ impl Tally {
 
 #[system(export)]
 pub fn step(q: query!(Entity, mut Spin, Speed; without Mark;)) {
-    for (_entity, spin, speed) in q {
+    for (_entity, mut spin, speed) in q {
         spin.turns += speed.0;
         spin.rate += Fixed::ONE;
         if spin.turns > 12 {
@@ -57,7 +57,7 @@ pub fn feed(tally: model!(Tally), q: query!(mut Spin)) {
     if tally.calls() > 4 {
         return;
     }
-    for spin in q {
+    for mut spin in q {
         if spin.active {
             tally.add(spin.turns + 3);
         }
@@ -70,7 +70,7 @@ pub fn feed(tally: model!(Tally), q: query!(mut Spin)) {
 
 #[system(export)]
 pub fn mark(spins: query!(mut Spin; with Speed;)) {
-    'rows: for spin in spins {
+    'rows: for mut spin in spins {
         for _ in 0..2 {
             if spin.turns > 30 {
                 continue 'rows;
@@ -85,7 +85,7 @@ pub fn mark(spins: query!(mut Spin; with Speed;)) {
 
 #[system(export)]
 pub fn age(delta: res!(DeltaTimeMs), q: query!(Entity, mut Age), commands: commands!()) {
-    for (entity, age) in q {
+    for (entity, mut age) in q {
         age.0 += delta.0 as u32;
         if age.0 > 40 {
             commands.despawn(entity);

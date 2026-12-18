@@ -37,7 +37,7 @@ pub fn paint_pid_scope(
     let warn = theme.resolve(WARN_COLOR);
     let ink = theme.resolve(ColorToken::OnSurface);
 
-    for (canvas, rect) in rows {
+    for (mut canvas, rect) in rows {
         let w = rect.0.w;
         let h = rect.0.h;
         canvas.clear();

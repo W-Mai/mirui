@@ -88,7 +88,7 @@ struct RadarStage;
 
 #[system(order = Animation)]
 fn paint_radar(rows: query!(mut Canvas, optional ComputedRect; with RadarStage;)) {
-    for (canvas, rect) in rows {
+    for (mut canvas, rect) in rows {
         let (w, h) = rect.map_or((Fixed::from_int(200), Fixed::from_int(120)), |r| {
             (r.0.w, r.0.h)
         });

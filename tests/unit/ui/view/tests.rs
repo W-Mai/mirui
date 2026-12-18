@@ -1912,7 +1912,7 @@ fn mutable_query_rebinds_view_to_the_current_model_without_allocating() {
     ViewRegistry::reconcile_observations(&mut app.world);
 
     for replacement in [second.clone(), first.clone()] {
-        for tile in BoundTiles::new(&mut app.world) {
+        for mut tile in BoundTiles::new(&mut app.world) {
             tile.model = replacement.clone();
         }
         ViewRegistry::reconcile_observations(&mut app.world);
@@ -1921,7 +1921,7 @@ fn mutable_query_rebinds_view_to_the_current_model_without_allocating() {
 
     let replacement = second.clone();
     let allocations = tracked_allocations(|| {
-        for tile in BoundTiles::new(&mut app.world) {
+        for mut tile in BoundTiles::new(&mut app.world) {
             tile.model = replacement.clone();
         }
         ViewRegistry::reconcile_observations(&mut app.world);
@@ -2014,7 +2014,7 @@ fn pending_model_notifications_do_not_allocate_during_batch_rebind() {
     first.set(1);
     let replacement = second.clone();
     let allocations = tracked_allocations(|| {
-        for tile in BoundTiles::new(&mut app.world) {
+        for mut tile in BoundTiles::new(&mut app.world) {
             tile.model = replacement.clone();
         }
         ViewRegistry::reconcile_observations(&mut app.world);

@@ -44,7 +44,7 @@ pub fn pulse(
         Some(delta) => delta.0,
         None => 16,
     };
-    for (e, pulse, style) in rows {
+    for (e, mut pulse, mut style) in rows {
         let mut motion = pulse.0;
         let frame = mirui::__macro_support::step_motion(&mut motion, ms);
         pulse.0 = motion;

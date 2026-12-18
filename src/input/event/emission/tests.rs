@@ -137,7 +137,7 @@ fn hit(
     pending: res!(Rc<PendingNotifications>),
     commands: commands!(),
 ) {
-    let pad = pads.get(node).unwrap();
+    let mut pad = pads.get(node).unwrap();
     let old = pad.strength;
     pad.strength += 1;
     commands.emit_always(

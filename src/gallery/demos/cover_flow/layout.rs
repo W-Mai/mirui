@@ -52,7 +52,7 @@ pub fn layout_system(
     }
     commands.insert_resource(frame);
 
-    if let Some(scroll_config) = configs.into_iter().next() {
+    if let Some(mut scroll_config) = configs.into_iter().next() {
         scroll_config.content_width =
             Fixed::from_int(view_w + (card_w + card_gap) * (CARD_COUNT - 1));
     }
@@ -61,7 +61,7 @@ pub fn layout_system(
     let container_center = Fixed::from_int(view_w / 2);
     let card_top = Fixed::from_int((view_h - card_h) / 2);
 
-    for (entity, style, card) in styles {
+    for (entity, mut style, card) in styles {
         if entity == carousel {
             style.layout.width = Dimension::Px(Fixed::from_int(view_w));
             style.layout.height = Dimension::Px(Fixed::from_int(view_h));

@@ -287,14 +287,14 @@ dual_module!(query_helpers_mod {
         // Call the exact same helpers with query rows (&mut Counter, &mut Style).
         let mut row_score = 0;
         let mut row_border = 0;
-        for (c, s) in counters {
-            row_score += advance_chained(c, 2);
-            row_border += set_border_chained(s, Fixed::from_int(6)).to_int();
+        for (mut c, mut s) in counters {
+            row_score += advance_chained(&mut c, 2);
+            row_border += set_border_chained(&mut s, Fixed::from_int(6)).to_int();
         }
 
         let summary = format!("{val_score}|{val_read}|{row_score}|{row_border}");
-        for t in texts {
-            relabel_text(t, &summary);
+        for mut t in texts {
+            relabel_text(&mut t, &summary);
         }
     }
 });
@@ -388,7 +388,7 @@ dual_module!(fn_ptr_value_mod {
             via_row += read_val(c);
         }
         let msg = format!("{via_ptr}|{via_row}");
-        for t in texts {
+        for mut t in texts {
             let _ = t.try_set_str(&msg);
         }
     }

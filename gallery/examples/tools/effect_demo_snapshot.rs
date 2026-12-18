@@ -34,7 +34,7 @@ struct AnimX {
 #[mirui::system(order = Animation)]
 fn animate_x(animations: query!(Entity, mut AnimX), commands: commands!()) {
     use mirui::ui::widgets::WidgetTransform;
-    for (entity, animation) in animations {
+    for (entity, mut animation) in animations {
         animation.t += Fixed::ONE / 90;
         if animation.t > Fixed::ONE {
             animation.t -= Fixed::ONE;

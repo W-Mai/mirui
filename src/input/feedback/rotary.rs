@@ -137,7 +137,7 @@ pub fn rotary_feedback_system(
         Some(vp) if rotary_active(&feedback.rotary) => rotary_track_rect(&vp),
         _ => Rect::ZERO,
     };
-    for (overlay, style) in overlays {
+    for (overlay, mut style) in overlays {
         if overlay != entity {
             continue;
         }

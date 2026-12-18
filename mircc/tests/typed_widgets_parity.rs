@@ -138,7 +138,7 @@ crate::dual_module!(module {
 
     #[system(export)]
     pub fn paint_canvas(canvases: query!(mut Canvas)) {
-        for canvas in canvases {
+        for mut canvas in canvases {
             canvas.clear();
             canvas.fill_rect(2, 2, 24, 20, Color::rgb(30, 180, 210));
             canvas.fill_circle(14, 12, 6, Color::rgb(255, 240, 80));

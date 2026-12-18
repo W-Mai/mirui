@@ -69,10 +69,10 @@ fn sync_glass(
     }
     let angle = state.tilt();
     let radius = state.blur();
-    for xform in cards {
+    for mut xform in cards {
         xform.0 = Transform3D::rotate_y_perspective(angle, 220.into());
     }
-    for blur in pills {
+    for mut blur in pills {
         blur.radius = radius;
     }
 }

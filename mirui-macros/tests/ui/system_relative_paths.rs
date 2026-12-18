@@ -48,7 +48,7 @@ mod nested {
         let value = super::ROOT_OFFSET + self::LOCAL_OFFSET + self::local_offset();
         assert_eq!(value, 10);
         assert!(metrics.is_none());
-        for position in rows {
+        for mut position in rows {
             position.0 += clock.0;
             counter.add(position.0);
         }

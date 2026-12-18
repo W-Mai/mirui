@@ -77,7 +77,7 @@ crate::dual_module!(module {
         if let Some(state) = focus {
             flag = state.focused.is_some();
         }
-        for o in out {
+        for mut o in out {
             o.count = count;
             o.flag = flag;
         }

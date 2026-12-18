@@ -28,7 +28,7 @@ mod native {
     #[system(export)]
     pub fn draw(theme: res!(Theme), canvases: query!(mut Canvas)) {
         let accent = theme.resolve(ColorToken::Primary);
-        for canvas in canvases {
+        for mut canvas in canvases {
             canvas.clear();
             canvas.fill_rect(0, 0, 80, 60, ColorToken::SurfaceVariant);
             canvas.fill_rounded_rect(10, 12, 12, 12, 3, accent);
@@ -55,7 +55,7 @@ const SOURCE: &str = r#"
     #[system(export)]
     fn draw(theme: res!(Theme), canvases: query!(mut Canvas)) {
         let accent = theme.resolve(ColorToken::Primary);
-        for canvas in canvases {
+        for mut canvas in canvases {
             canvas.clear();
             canvas.fill_rect(0, 0, 80, 60, ColorToken::SurfaceVariant);
             canvas.fill_rounded_rect(10, 12, 12, 12, 3, accent);

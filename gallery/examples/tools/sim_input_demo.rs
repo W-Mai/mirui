@@ -15,7 +15,7 @@ struct TapCount(u32);
 fn tap_handler(entity: entity!(), counters: query!(mut TapCount), commands: commands!()) -> bool {
     let count = counters
         .get(entity)
-        .map(|c| {
+        .map(|mut c| {
             c.0 += 1;
             c.0
         })

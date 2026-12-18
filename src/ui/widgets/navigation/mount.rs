@@ -73,7 +73,7 @@ fn resize(
         return;
     };
     for &page in &children.0 {
-        if let Some((offset, transform)) = pages.get(page)
+        if let Some((offset, mut transform)) = pages.get(page)
             && offset.0 != Fixed::ZERO
         {
             transform.0 =

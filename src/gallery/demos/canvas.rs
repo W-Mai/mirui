@@ -67,7 +67,7 @@ fn paint_canvas(
     let deg = Fixed::from_int(state.angle());
     let show_grid = state.show_grid();
 
-    for (canvas, rect) in rows {
+    for (mut canvas, rect) in rows {
         let (w, h) = rect.map_or((360, 180), |r| {
             (r.0.w.to_int().max(120), r.0.h.to_int().max(96))
         });

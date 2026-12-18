@@ -47,7 +47,7 @@ fn layout_system(
     let slot_stride = Fixed::from_int(CARD_W + CARD_GAP);
     let container_center = Fixed::from_int(WINDOW_W / 2);
 
-    for (entity, card, style) in cards {
+    for (entity, card, mut style) in cards {
         let idx = card.index as i32;
         let tx =
             container_center + Fixed::from_int(idx) * slot_stride - Fixed::from_int(CARD_W / 2);

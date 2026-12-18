@@ -13,7 +13,7 @@ pub(super) fn compact_curve_animation_system(
     commands: commands!(),
 ) {
     let dt = delta.0.min(50);
-    for (entity, motion, path) in texts {
+    for (entity, mut motion, path) in texts {
         let phase = motion.0.advance(
             dt,
             520,

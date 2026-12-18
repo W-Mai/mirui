@@ -12,8 +12,9 @@ pub fn flip_system(
     commands: commands!(),
 ) {
     let dt = delta.0.min(50);
-    for (entity, page) in pages {
-        page.angle_deg += page.speed_deg_per_second * Fixed::from_ratio(i32::from(dt), 1_000);
+    for (entity, mut page) in pages {
+        let step = page.speed_deg_per_second * Fixed::from_ratio(i32::from(dt), 1_000);
+        page.angle_deg += step;
         let limit = Fixed::from_int(120);
         if page.angle_deg > limit {
             page.angle_deg = limit * 2 - page.angle_deg;

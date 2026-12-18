@@ -15,7 +15,7 @@ pub use commands::{
     StagedCommands,
 };
 pub use entity::Entity;
-pub use query::QueryBuilder;
+pub use query::{Mut, QueryBuilder};
 pub use sparse_set::SparseSet;
 pub use system::{System, SystemId, SystemRunError, SystemScheduler, SystemSlot};
 pub(crate) mod frame_timing;

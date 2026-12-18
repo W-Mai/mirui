@@ -75,7 +75,7 @@ fn invocation_combines_typed_payload_resources_and_point_query() {
             |(clock, mut settings, missing, mut rows), payload, target, _scope| {
                 assert!(missing.is_none());
                 settings.0 += clock.0;
-                let position = rows.get(target).unwrap();
+                let mut position = rows.get(target).unwrap();
                 position.0 += payload.0;
             },
         )

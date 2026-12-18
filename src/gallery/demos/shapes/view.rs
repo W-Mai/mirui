@@ -411,5 +411,7 @@ pub use shapes_render::view as shapes_view;
 
 #[mirui_macros::system(order = Animation)]
 pub fn shapes_anim_system(shapes: query!(mut Shapes)) {
-    for _shape in shapes {}
+    for mut shape in shapes {
+        shape.set_changed();
+    }
 }

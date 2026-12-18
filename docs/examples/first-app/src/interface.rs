@@ -46,7 +46,7 @@ fn select_filter(
     followers: query!(mut FollowBounds),
 ) {
     tasks.set_filter(filter);
-    if let Some(marker) = marker.and_then(|marker| followers.get(marker)) {
+    if let Some(mut marker) = marker.and_then(|marker| followers.get(marker)) {
         marker.target = selected;
     }
 }

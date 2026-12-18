@@ -305,7 +305,7 @@ pub(crate) fn studio_hover_sync_system(
         st.clear_editor_focus = false;
     }
     if st.request_editor_focus {
-        for (entity, id, editing) in named {
+        for (entity, id, mut editing) in named {
             if id.as_str() == "studio_model_editor_input" {
                 let end = editing.len();
                 let _ = editing.set_selection(TextSelection {
