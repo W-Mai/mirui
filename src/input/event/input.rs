@@ -191,6 +191,15 @@ typed_inputs! {
         /// Pointer anchor in logical surface coordinates.
         y: Fixed,
     },
+    /// Trackpad pinch magnification or modifier-wheel zoom anchored at `(x, y)`.
+    Pinch(AppSource) {
+        /// Incremental magnification delta (positive zooms in, negative zooms out).
+        delta: Fixed,
+        /// Pointer anchor in logical surface coordinates.
+        x: Fixed,
+        /// Pointer anchor in logical surface coordinates.
+        y: Fixed,
+    },
     Key(InputSource) {
         code: u32,
         /// Keyboard position, or `None` for sources without physical key identity.
@@ -256,6 +265,7 @@ impl InputEvent {
             | Self::PointerLeave { .. }
             | Self::Rotary { .. }
             | Self::Wheel { .. }
+            | Self::Pinch { .. }
             | Self::Key { .. }
             | Self::TextCommitted(_)
             | Self::TextInput(_)
@@ -305,6 +315,11 @@ mod tests {
             InputEvent::Wheel {
                 dx: Fixed::ONE,
                 dy: Fixed::ONE,
+                x: Fixed::ZERO,
+                y: Fixed::ZERO,
+            },
+            InputEvent::Pinch {
+                delta: Fixed::ONE,
                 x: Fixed::ZERO,
                 y: Fixed::ZERO,
             },

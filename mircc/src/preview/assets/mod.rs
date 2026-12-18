@@ -116,13 +116,14 @@ impl AssetZoom {
 
     pub fn label(self, eff: f32) -> String {
         let fmt_scale = |s: f32| {
-            if (s - s.round()).abs() < 0.02 && s >= 1.0 {
+            if (s - s.round()).abs() < 0.04 && s >= 1.0 {
                 format!("{}×", s.round() as u32)
+            } else if s >= 10.0 {
+                format!("{s:.1}×")
             } else {
-                format!("{s:.2}×")
-                    .trim_end_matches('0')
-                    .trim_end_matches('.')
-                    .to_string()
+                let num = format!("{s:.2}");
+                let trimmed = num.trim_end_matches('0').trim_end_matches('.');
+                format!("{trimmed}×")
             }
         };
         match self {
@@ -159,7 +160,6 @@ pub(crate) struct AssetCanvasState {
     pub(crate) dragging: bool,
     pub(crate) drag_last: (f32, f32),
     pub(crate) last_click: Option<(Instant, f32, f32)>,
-    pub(crate) wheel_accum: f32,
     pub(crate) pending_frame_step: i32,
     pub(crate) pending_select_asset: Option<usize>,
     pub(crate) frame_status: Option<(u32, u32, f32)>,
@@ -183,7 +183,6 @@ impl Default for AssetCanvasState {
             dragging: false,
             drag_last: (0.0, 0.0),
             last_click: None,
-            wheel_accum: 0.0,
             pending_frame_step: 0,
             pending_select_asset: None,
             frame_status: None,
@@ -211,7 +210,6 @@ impl AssetCanvasState {
         self.pan_y = 0.0;
         self.hovered_pixel = None;
         self.dragging = false;
-        self.wheel_accum = 0.0;
         self.pending_frame_step = 0;
         self.frame_status = None;
         self.active_texture = None;
@@ -479,19 +477,20 @@ pub fn select_asset<'a>(
 
 pub type GuestFlushCb = Box<dyn FnMut(&[u8], PhysicalRect)>;
 pub type GuestApp = App<FramebufSurface<GuestFlushCb>>;
+pub(crate) type GuestFlushDamage = Rc<Cell<PhysicalRect>>;
 
 pub(crate) fn new_guest_surface(
     width: u16,
     height: u16,
     format: ColorFormat,
-    flushed: Rc<Cell<bool>>,
+    flushed: GuestFlushDamage,
 ) -> FramebufSurface<GuestFlushCb> {
     FramebufSurface::with_format(
         width.max(1),
         height.max(1),
         format,
-        Box::new(move |_: &[u8], _: PhysicalRect| {
-            flushed.set(true);
+        Box::new(move |_: &[u8], rect: PhysicalRect| {
+            flushed.set(flushed.get().union(rect));
         }),
     )
 }
@@ -501,7 +500,7 @@ pub(crate) fn new_guest_surface(
 pub(crate) fn build_asset_app(
     params: AssetBuildParams<'_>,
     ui_fonts: FontManager,
-    flushed: Rc<Cell<bool>>,
+    flushed: GuestFlushDamage,
 ) -> Result<(GuestApp, String), String> {
     if params.overview_open && params.assets.len() > 1 {
         return overview::build_overview_app(params, ui_fonts, flushed);
@@ -583,7 +582,7 @@ pub(super) fn new_guest_app(
     format: ColorFormat,
     theme: PreviewTheme,
     fonts: FontManager,
-    flushed: Rc<Cell<bool>>,
+    flushed: GuestFlushDamage,
 ) -> GuestApp {
     let surface = new_guest_surface(width, height, format, flushed);
     let mut app = App::builder(surface)
@@ -739,7 +738,7 @@ fn build_image_viewer_app(
     decoded: DecodedImageAsset,
     params: &AssetBuildParams<'_>,
     fonts: FontManager,
-    flushed: Rc<Cell<bool>>,
+    flushed: GuestFlushDamage,
 ) -> GuestApp {
     let handle = Handle::new(decoded.tex);
     {

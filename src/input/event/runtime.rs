@@ -21,7 +21,7 @@ use super::emission::{
 };
 use super::focus::{FocusChanged, FocusObserver};
 use super::hover::{HoverChanged, HoverObservers};
-use super::input::{InputEvent, Key, Rotary, Wheel};
+use super::input::{InputEvent, Key, Pinch, Rotary, Wheel};
 use super::layout::{SizeChanged, SizeObservers};
 use super::lifecycle::AppNotice;
 use super::listeners::{
@@ -765,6 +765,17 @@ pub(crate) fn dispatch_input(
                     .snapshot(world, &input, ListenerTarget::App)?
                     .run(world)?;
             }
+        }
+        InputEvent::Pinch { delta, x, y } => {
+            let input = Pinch {
+                delta: *delta,
+                x: *x,
+                y: *y,
+            };
+            runtime
+                .listeners
+                .snapshot(world, &input, ListenerTarget::App)?
+                .run(world)?;
         }
         InputEvent::Rotary { id, delta } => {
             let input = Rotary {

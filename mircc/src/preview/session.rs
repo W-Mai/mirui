@@ -15,6 +15,7 @@ use mirui::ecs::MonoClock;
 use mirui::render::font::{Font, FontManager, FontToken};
 use mirui::render::texture::ColorFormat;
 use mirui::surface::InputEvent;
+use mirui::types::PhysicalRect;
 use mirui::ui::theme::Theme;
 use mirvm::format::{
     CapabilityMask, ExportKind, INIT_MODEL_SLOT, ModuleView, VerifyLimits, verify_module,
@@ -31,8 +32,8 @@ use crate::pack::{PackOptions, pack_manifest_in_memory};
 
 use super::assets::{
     AssetBackdrop, AssetBuildParams, AssetCanvasControl, AssetCanvasState, AssetEntry,
-    AssetPixelSample, AssetZoom, GuestApp, build_asset_app, export_clean_asset_png,
-    list_mirx_assets, new_guest_surface, select_asset,
+    AssetPixelSample, AssetZoom, GuestApp, GuestFlushDamage, build_asset_app,
+    export_clean_asset_png, list_mirx_assets, new_guest_surface, select_asset,
 };
 use super::config::{
     AssetKind, DEFAULT_LOGICAL_HEIGHT, DEFAULT_LOGICAL_WIDTH, PreviewColorFormat, PreviewConfig,
@@ -94,7 +95,7 @@ pub struct PreviewSession {
     config: PreviewConfig,
     target: PreviewTarget,
     guest: GuestApp,
-    guest_flushed: Rc<Cell<bool>>,
+    guest_flushed: GuestFlushDamage,
     active_module_id: Option<ModuleId>,
     guest_root: Option<mirui::ecs::Entity>,
     active_mount_id: Option<MountId>,
@@ -199,7 +200,7 @@ impl PreviewSession {
         let asset_control: AssetCanvasControl =
             Rc::new(std::cell::RefCell::new(AssetCanvasState::default()));
         let overview_cols = (usize::from(width).saturating_sub(24) / 108).clamp(2, 14);
-        let guest_flushed = Rc::new(Cell::new(true));
+        let guest_flushed: GuestFlushDamage = Rc::new(Cell::new(PhysicalRect::EMPTY));
         let mut built = build_guest(
             &payload.mirx_bytes,
             &payload.extensions,
@@ -400,7 +401,7 @@ impl PreviewSession {
             }
         }
 
-        let next_flushed = Rc::new(Cell::new(true));
+        let next_flushed: GuestFlushDamage = Rc::new(Cell::new(PhysicalRect::EMPTY));
         let next_overview = self.asset_overview && payload.assets.len() > 1;
         match build_guest(
             &payload.mirx_bytes,
@@ -717,10 +718,10 @@ impl PreviewSession {
             let mut st = self.asset_control.borrow_mut();
             st.pending_frame_step = st.pending_frame_step.saturating_add(delta);
         }
-        self.guest_flushed.set(false);
+        self.guest_flushed.set(PhysicalRect::EMPTY);
         let t0 = std::time::Instant::now();
         let _ = self.guest.try_step();
-        let flushed = self.guest_flushed.take();
+        let flushed = !self.guest_flushed.take().is_empty();
         if flushed {
             self.last_render_us = t0.elapsed().as_micros().min(u128::from(u32::MAX)) as u32;
         }
@@ -728,10 +729,10 @@ impl PreviewSession {
     }
 
     fn step_asset_control_change(&mut self) {
-        self.guest_flushed.set(false);
+        self.guest_flushed.set(PhysicalRect::EMPTY);
         let t0 = std::time::Instant::now();
         let _ = self.guest.try_step();
-        if self.guest_flushed.take() {
+        if !self.guest_flushed.take().is_empty() {
             self.last_render_us = t0.elapsed().as_micros().min(u128::from(u32::MAX)) as u32;
         }
     }
@@ -827,7 +828,9 @@ impl PreviewSession {
                 let _ = self.guest.try_step();
             }
             ViewMode::Asset(_) => {
-                let _ = self.rebuild_guest_in_place();
+                let _ = self.guest.set_theme(super::hud::studio_theme_for(theme));
+                self.guest.request_redraw();
+                let _ = self.guest.try_step();
             }
         }
     }
@@ -975,7 +978,7 @@ impl PreviewSession {
         #[cfg(feature = "audio")]
         self.audio.stop_all();
         self.overview_cols = (usize::from(self.width).saturating_sub(24) / 108).clamp(2, 14);
-        let next_flushed = Rc::new(Cell::new(true));
+        let next_flushed: GuestFlushDamage = Rc::new(Cell::new(PhysicalRect::EMPTY));
         let built = build_guest(
             &self.mirx_bytes,
             &self.resolved_extensions,
@@ -1043,11 +1046,11 @@ impl PreviewSession {
             .edit_model(mod_id, target, op)
             .map_err(|err| format!("{err}"))?;
         if changed {
-            self.guest_flushed.set(false);
+            self.guest_flushed.set(PhysicalRect::EMPTY);
             let t0 = std::time::Instant::now();
             self.guest.request_redraw();
             let _ = self.guest.try_step();
-            if self.guest_flushed.take() {
+            if !self.guest_flushed.take().is_empty() {
                 self.last_render_us = t0.elapsed().as_micros().min(u128::from(u32::MAX)) as u32;
             }
         }
@@ -1055,23 +1058,29 @@ impl PreviewSession {
     }
 
     /// Advance Guest manual clock by `delta_ns` nanoseconds and execute one live step
-    /// (no-op if paused unless `force`). Returns `true` when Guest actually flushed new pixels.
-    pub fn tick_ns(&mut self, delta_ns: u64, force: bool) -> bool {
+    /// (no-op if paused unless `force`). Returns the flushed damage rect (empty if idle).
+    pub fn tick_ns_damage(&mut self, delta_ns: u64, force: bool) -> PhysicalRect {
         if self.paused && !force {
-            return false;
+            return PhysicalRect::EMPTY;
         }
-        self.guest_flushed.set(false);
+        self.guest_flushed.set(PhysicalRect::EMPTY);
         let t0 = std::time::Instant::now();
         if delta_ns > 0 {
             let _ = self.guest.advance_frames(delta_ns);
             self.guest.advance_clock_ns(delta_ns);
         }
         let _ = self.guest.try_step();
-        let flushed = self.guest_flushed.take();
-        if flushed {
+        let damage = self.guest_flushed.take();
+        if !damage.is_empty() {
             self.last_render_us = t0.elapsed().as_micros().min(u128::from(u32::MAX)) as u32;
         }
-        flushed
+        damage
+    }
+
+    /// Advance Guest manual clock by `delta_ns` nanoseconds and execute one live step
+    /// (no-op if paused unless `force`). Returns `true` when Guest actually flushed new pixels.
+    pub fn tick_ns(&mut self, delta_ns: u64, force: bool) -> bool {
+        !self.tick_ns_damage(delta_ns, force).is_empty()
     }
 
     /// Advance Guest manual clock by `ms` milliseconds and execute one step.
@@ -1110,9 +1119,9 @@ impl PreviewSession {
             .and_then(|f| f.focused.take())
             .is_some();
         if had {
-            self.guest_flushed.set(false);
+            self.guest_flushed.set(PhysicalRect::EMPTY);
             let _ = self.guest.try_step();
-            return self.guest_flushed.take();
+            return !self.guest_flushed.take().is_empty();
         }
         false
     }
@@ -1123,18 +1132,119 @@ impl PreviewSession {
         self.guest.wants_pointer()
     }
 
-    /// Deliver a translated [`InputEvent`] directly into the Guest `App`.
-    /// Returns `true` if Guest flushed new pixels.
-    pub fn send_input(&mut self, event: InputEvent) -> bool {
-        self.guest_flushed.set(false);
-        let t0 = std::time::Instant::now();
+    /// Deliver a translated [`InputEvent`] into Guest without rendering yet so
+    /// multiple high-frequency OS events (trackpad pan/pinch/mouse move) coalesce
+    /// into one Guest step per frame via [`Self::step_after_input`].
+    pub fn queue_input(&mut self, event: InputEvent) {
         self.guest.send_input(event);
+    }
+
+    /// Execute one Guest step after queued inputs and return the flushed damage rect.
+    pub fn step_after_input(&mut self) -> PhysicalRect {
+        self.guest_flushed.set(PhysicalRect::EMPTY);
+        let t0 = std::time::Instant::now();
         let _ = self.guest.try_step();
-        let flushed = self.guest_flushed.take();
-        if flushed {
+        let damage = self.guest_flushed.take();
+        if !damage.is_empty() {
             self.last_render_us = t0.elapsed().as_micros().min(u128::from(u32::MAX)) as u32;
         }
-        flushed
+        damage
+    }
+
+    /// Deliver a translated [`InputEvent`] directly into the Guest `App` and step.
+    /// Returns `true` if Guest flushed new pixels.
+    pub fn send_input(&mut self, event: InputEvent) -> bool {
+        self.queue_input(event);
+        !self.step_after_input().is_empty()
+    }
+
+    /// Copy only `rect` (clamped to framebuffer bounds) from Guest's framebuffer
+    /// directly into a tightly-packed `dst_w × dst_h` RGBA8888 buffer (`O(damage)`).
+    /// Returns `false` if Guest dimensions differ from `(dst_w, dst_h)` (caller should
+    /// rebuild via [`Self::guest_rgba_pixels`]).
+    pub fn copy_guest_rgba_rect(
+        &mut self,
+        dst_rgba: &mut [u8],
+        dst_w: u16,
+        dst_h: u16,
+        rect: PhysicalRect,
+    ) -> bool {
+        use mirui::surface::FramebufferAccess;
+
+        let fb = self.guest.backend.framebuffer();
+        let w = fb.width();
+        let h = fb.height();
+        if w != dst_w || h != dst_h || dst_rgba.len() != usize::from(w) * usize::from(h) * 4 {
+            return false;
+        }
+        let Some(clamped) = rect.intersection(PhysicalRect::from_size(w, h)) else {
+            return true;
+        };
+        let format = fb.format();
+        let Ok(pixels) = fb.read_pixels() else {
+            return true;
+        };
+        let stride = pixels.stride();
+        let src = pixels.bytes();
+        let full_w = usize::from(w);
+        let x0 = usize::from(clamped.x());
+        let x1 = usize::from(clamped.right());
+        let y0 = usize::from(clamped.y());
+        let y1 = usize::from(clamped.bottom());
+        let span = x1 - x0;
+
+        for y in y0..y1 {
+            let src_row = &src[y * stride..];
+            let dst_off = (y * full_w + x0) * 4;
+            let dst_row = &mut dst_rgba[dst_off..dst_off + span * 4];
+            match format {
+                ColorFormat::RGBA8888 => {
+                    dst_row.copy_from_slice(&src_row[x0 * 4..x1 * 4]);
+                }
+                ColorFormat::RGB565 | ColorFormat::RGB565Swapped => {
+                    for (pair, out) in src_row[x0 * 2..x1 * 2]
+                        .chunks_exact(2)
+                        .zip(dst_row.chunks_exact_mut(4))
+                    {
+                        let word = if format == ColorFormat::RGB565 {
+                            u16::from_le_bytes([pair[0], pair[1]])
+                        } else {
+                            u16::from_be_bytes([pair[0], pair[1]])
+                        };
+                        let r = (word >> 11) as u8;
+                        let g = ((word >> 5) & 0x3f) as u8;
+                        let b = (word & 0x1f) as u8;
+                        out[0] = (r << 3) | (r >> 2);
+                        out[1] = (g << 2) | (g >> 4);
+                        out[2] = (b << 3) | (b >> 2);
+                        out[3] = 255;
+                    }
+                }
+                ColorFormat::BGRA8888 => {
+                    for (px, out) in src_row[x0 * 4..x1 * 4]
+                        .chunks_exact(4)
+                        .zip(dst_row.chunks_exact_mut(4))
+                    {
+                        out[0] = px[2];
+                        out[1] = px[1];
+                        out[2] = px[0];
+                        out[3] = px[3];
+                    }
+                }
+                ColorFormat::RGB888 => {
+                    for (px, out) in src_row[x0 * 3..x1 * 3]
+                        .chunks_exact(3)
+                        .zip(dst_row.chunks_exact_mut(4))
+                    {
+                        out[0] = px[0];
+                        out[1] = px[1];
+                        out[2] = px[2];
+                        out[3] = 255;
+                    }
+                }
+            }
+        }
+        true
     }
 
     /// Render (if needed) and return the Guest framebuffer as tightly packed RGBA8888
@@ -1484,7 +1594,7 @@ fn build_guest(
     locale: Option<&str>,
     extra_fonts: &[PathBuf],
     strict_extensions: bool,
-    flushed: Rc<Cell<bool>>,
+    flushed: GuestFlushDamage,
     #[cfg(feature = "audio")] audio: &super::audio::DesktopAudioController,
 ) -> Result<BuiltGuest, String> {
     let fonts = build_preview_font_manager(extra_fonts)?;

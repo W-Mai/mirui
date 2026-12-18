@@ -600,7 +600,15 @@ fn wheel_listener(
         ) else {
             return;
         };
-        q.borrow_mut().push_back(InputEvent::Wheel { dx, dy, x, y });
+        if evt.ctrl_key() || evt.meta_key() {
+            q.borrow_mut().push_back(InputEvent::Pinch {
+                delta: Fixed::from_f32(dy.to_f32() * 0.005),
+                x,
+                y,
+            });
+        } else {
+            q.borrow_mut().push_back(InputEvent::Wheel { dx, dy, x, y });
+        }
     });
     register_listener(canvas.clone().into(), "wheel", closure)
 }

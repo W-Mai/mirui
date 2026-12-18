@@ -5,15 +5,16 @@ use std::path::PathBuf;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use mirui::anim::without_animation;
+use mirui::ecs::World;
 use mirui::render::texture::{AlignedBytes, ColorFormat, SharedTexturePixels, Texture};
-use mirui::types::{Fixed, Rect};
+use mirui::types::{Fixed, PhysicalRect, Rect};
 
 use super::models::{ModelTreeController, ModelUiAction};
 use super::style::{
     DIAG_BAR_HEIGHT, DIAG_DRAWER_EXTRA, HELP_CARD_HEIGHT, HUD_HEIGHT, INSPECTOR_HEIGHT,
     MODELS_PANEL_WIDTH, STAGE_PADDING,
 };
-use crate::preview::assets::{AssetBackdrop, AssetZoom};
+use crate::preview::assets::{AssetBackdrop, AssetPixelSample, AssetZoom};
 use crate::preview::config::{AssetKind, PreviewColorFormat, PreviewTheme};
 use crate::preview::session::{PreviewSession, ViewMode};
 use crate::preview::watcher::FileWatcher;
@@ -313,6 +314,18 @@ impl GuestFrameBuffer {
         }
     }
 
+    pub(crate) fn update_rect_from_session(
+        &mut self,
+        session: &mut PreviewSession,
+        damage: PhysicalRect,
+    ) -> bool {
+        let mut ok = false;
+        let _ = self.pixels.update(|dst| {
+            ok = session.copy_guest_rgba_rect(dst, self.width, self.height, damage);
+        });
+        ok
+    }
+
     pub(crate) fn texture(&self) -> &Texture<'static> {
         &self.texture
     }
@@ -334,6 +347,7 @@ pub(crate) struct SharedHostState {
     pub(crate) flash_note: Option<(String, u64)>,
     pub(crate) hovered_hint: Option<(&'static str, &'static str)>,
     pub(crate) eyedropper: Option<(u16, u16, u8, u8, u8)>,
+    pub(crate) last_asset_hover: Option<AssetPixelSample>,
     pub(crate) cursor_pointer: bool,
     pub(crate) pending_actions: Vec<HudAction>,
     pub(crate) pending_model_actions: Vec<ModelUiAction>,
@@ -346,6 +360,8 @@ pub(crate) struct SharedHostState {
     pub(crate) hover_dirty: bool,
     pub(crate) eyedropper_dirty: bool,
     pub(crate) frame_dirty: bool,
+    pub(crate) pending_guest_damage: PhysicalRect,
+    pub(crate) guest_input_pending: bool,
     pub(crate) title_dirty: bool,
 }
 
@@ -357,7 +373,115 @@ impl SharedHostState {
         } else {
             self.frame = GuestFrameBuffer::from_rgba(w, h, rgba);
         }
+        self.pending_guest_damage = PhysicalRect::EMPTY;
         self.frame_dirty = true;
+    }
+
+    pub(crate) fn sync_guest_damage(&mut self, damage: PhysicalRect) {
+        if damage.is_empty() {
+            return;
+        }
+        let updated = self
+            .frame
+            .as_mut()
+            .is_some_and(|frame| frame.update_rect_from_session(&mut self.session, damage));
+        if updated {
+            self.pending_guest_damage = self.pending_guest_damage.union(damage);
+        } else {
+            self.sync_guest_pixels();
+        }
+    }
+
+    pub(crate) fn guest_damage_to_host_rect(&self, damage: PhysicalRect) -> Option<Rect> {
+        if damage.is_empty() || self.guest_rect.w <= Fixed::ZERO || self.guest_rect.h <= Fixed::ZERO
+        {
+            return None;
+        }
+        let (gw, gh) = self.session.logical_size();
+        let sx = self.guest_rect.w.to_f32() / f32::from(gw.max(1));
+        let sy = self.guest_rect.h.to_f32() / f32::from(gh.max(1));
+        let gx0 = self.guest_rect.x.to_f32();
+        let gy0 = self.guest_rect.y.to_f32();
+        let gx1 = gx0 + self.guest_rect.w.to_f32();
+        let gy1 = gy0 + self.guest_rect.h.to_f32();
+        let x0 = (gx0 + f32::from(damage.x()) * sx - 1.0).floor().max(gx0);
+        let y0 = (gy0 + f32::from(damage.y()) * sy - 1.0).floor().max(gy0);
+        let x1 = (gx0 + f32::from(damage.right()) * sx + 1.0).ceil().min(gx1);
+        let y1 = (gy0 + f32::from(damage.bottom()) * sy + 1.0)
+            .ceil()
+            .min(gy1);
+        if x1 <= x0 || y1 <= y0 {
+            return None;
+        }
+        Some(Rect::new(
+            Fixed::from_f32(x0),
+            Fixed::from_f32(y0),
+            Fixed::from_f32(x1 - x0),
+            Fixed::from_f32(y1 - y0),
+        ))
+    }
+
+    /// Flush coalesced Guest pixel damage and HUD/eyedropper state directly into
+    /// Host's `World` and `PreviewHud` before Host paints so interactive inputs
+    /// present in the exact same vsync frame with zero 1-frame latency.
+    pub(crate) fn flush_guest_and_hud_to_host(
+        &mut self,
+        world: &mut World,
+        hud: &mut PreviewHudHandle,
+    ) {
+        if self.guest_input_pending {
+            self.guest_input_pending = false;
+            let damage = self.session.step_after_input();
+            if let Some(selected) = self.session.take_pending_overview_select()
+                && self.session.select_asset(selected).is_ok()
+            {
+                self.sync_guest_pixels();
+                self.hud_dirty = true;
+                self.title_dirty = true;
+            } else if !damage.is_empty() {
+                self.sync_guest_damage(damage);
+            }
+            if self.session.is_asset_spatial() {
+                let cur = self.session.asset_hovered_pixel();
+                if self.last_asset_hover != cur {
+                    self.last_asset_hover = cur;
+                    self.eyedropper_dirty = true;
+                }
+            }
+        }
+
+        let hud_dirty = core::mem::take(&mut self.hud_dirty);
+        let hover_dirty = core::mem::take(&mut self.hover_dirty);
+        let eyedropper_dirty = core::mem::take(&mut self.eyedropper_dirty);
+        let frame_dirty = core::mem::take(&mut self.frame_dirty);
+        let damage = core::mem::replace(&mut self.pending_guest_damage, PhysicalRect::EMPTY);
+
+        if hud_dirty {
+            self.push_hud(hud);
+        } else {
+            if hover_dirty {
+                let (label, key) = self
+                    .hovered_hint
+                    .map(|(l, k)| (l.to_string(), k.to_string()))
+                    .unwrap_or_default();
+                hud.set_hover_hint(label, key);
+            }
+            if eyedropper_dirty {
+                self.push_eyedropper(hud);
+            }
+        }
+
+        if frame_dirty {
+            if !hud_dirty {
+                hud.bump_frame();
+            }
+        } else if !damage.is_empty() {
+            if let Some(host_rect) = self.guest_damage_to_host_rect(damage) {
+                world.invalidate_rect(host_rect);
+            } else {
+                hud.bump_frame();
+            }
+        }
     }
 
     pub(crate) fn window_title(&self) -> String {
@@ -527,8 +651,8 @@ impl SharedHostState {
 
     pub(crate) fn update_eyedropper(&mut self, guest_pos: Option<(Fixed, Fixed)>) {
         if self.session.is_asset_spatial() {
-            // Asset canvas tracks exact source-texture pixels inside `AssetCanvasPlugin`.
-            self.eyedropper_dirty = true;
+            // Asset canvas tracks exact source-texture pixels inside `AssetCanvasPlugin`;
+            // change detection runs after Guest processes the coalesced move batch.
             return;
         }
         if !self.inspector_open && !self.pixel_grid {

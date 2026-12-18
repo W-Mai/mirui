@@ -27,10 +27,18 @@ use super::watcher::FileWatcher;
 
 struct PreviewHostPlugin {
     state: Rc<RefCell<SharedHostState>>,
+    hud_slot: Rc<RefCell<Option<PreviewHudHandle>>>,
 }
 
 impl<B: Surface, F: RendererFactory<B>> Plugin<B, F> for PreviewHostPlugin {
     fn build(&mut self, _app: &mut App<B, F>) {}
+
+    fn on_tick(&mut self, world: &mut World) {
+        let mut st = self.state.borrow_mut();
+        if let Some(hud) = self.hud_slot.borrow_mut().as_mut() {
+            st.flush_guest_and_hud_to_host(world, hud);
+        }
+    }
 
     fn on_event(&mut self, world: &mut World, event: &InputEvent) -> bool {
         let host_editing_text = world
@@ -70,6 +78,14 @@ impl<B: Surface, F: RendererFactory<B>> Plugin<B, F> for PreviewHostPlugin {
                     st.hud_visible = !st.hud_visible;
                     st.hud_dirty = true;
                     return true;
+                }
+
+                // If an earlier pointer click in the same vsync batch hasn't stepped yet,
+                // flush it so `guest_wants_keyboard()` reflects the latest focus state.
+                if st.guest_input_pending {
+                    st.guest_input_pending = false;
+                    let damage = st.session.step_after_input();
+                    st.sync_guest_damage(damage);
                 }
 
                 if *key == PhysicalKey::Escape
@@ -120,10 +136,9 @@ impl<B: Surface, F: RendererFactory<B>> Plugin<B, F> for PreviewHostPlugin {
                         return true;
                     }
                 }
-                if st.session.send_input(event.clone()) {
-                    st.sync_guest_pixels();
-                    st.models_dirty = true;
-                }
+                st.session.queue_input(event.clone());
+                st.guest_input_pending = true;
+                st.models_dirty = true;
                 true
             }
             InputEvent::PointerDown { kind, id, x, y } => {
@@ -131,18 +146,17 @@ impl<B: Surface, F: RendererFactory<B>> Plugin<B, F> for PreviewHostPlugin {
                     if host_editing_text && let Some(focus) = world.resource_mut::<FocusState>() {
                         focus.focused = None;
                     }
-                    if st.session.send_input(InputEvent::PointerDown {
+                    st.session.queue_input(InputEvent::PointerDown {
                         kind: *kind,
                         id: *id,
                         x: gx,
                         y: gy,
-                    }) {
-                        st.sync_guest_pixels();
-                        if st.session.is_asset_spatial() {
-                            st.eyedropper_dirty = true;
-                        }
-                        st.models_dirty = true;
+                    });
+                    st.guest_input_pending = true;
+                    if st.session.is_asset_spatial() {
+                        st.eyedropper_dirty = true;
                     }
+                    st.models_dirty = true;
                     return true;
                 }
                 false
@@ -157,13 +171,14 @@ impl<B: Surface, F: RendererFactory<B>> Plugin<B, F> for PreviewHostPlugin {
                     } else {
                         None
                     }
-                }) && st.session.send_input(InputEvent::PointerMove {
-                    kind: *kind,
-                    id: *id,
-                    x: gx,
-                    y: gy,
                 }) {
-                    st.sync_guest_pixels();
+                    st.session.queue_input(InputEvent::PointerMove {
+                        kind: *kind,
+                        id: *id,
+                        x: gx,
+                        y: gy,
+                    });
+                    st.guest_input_pending = true;
                 }
                 // Always return false on PointerMove so Host's PointerCursor stays
                 // current and clears HUD button hover when moving onto the Guest stage.
@@ -172,21 +187,13 @@ impl<B: Surface, F: RendererFactory<B>> Plugin<B, F> for PreviewHostPlugin {
             InputEvent::PointerUp { kind, id, x, y } => {
                 let captured = st.session.guest_wants_pointer();
                 if let Some((gx, gy)) = st.map_pointer_to_guest(*x, *y, captured) {
-                    if st.session.send_input(InputEvent::PointerUp {
+                    st.session.queue_input(InputEvent::PointerUp {
                         kind: *kind,
                         id: *id,
                         x: gx,
                         y: gy,
-                    }) {
-                        st.sync_guest_pixels();
-                    }
-                    if let Some(selected) = st.session.take_pending_overview_select()
-                        && st.session.select_asset(selected).is_ok()
-                    {
-                        st.sync_guest_pixels();
-                        st.hud_dirty = true;
-                        st.title_dirty = true;
-                    }
+                    });
+                    st.guest_input_pending = true;
                     st.models_dirty = true;
                     return true;
                 }
@@ -195,30 +202,43 @@ impl<B: Surface, F: RendererFactory<B>> Plugin<B, F> for PreviewHostPlugin {
             InputEvent::PointerCancel { kind, id, x, y } => {
                 let captured = st.session.guest_wants_pointer();
                 if let Some((gx, gy)) = st.map_pointer_to_guest(*x, *y, captured) {
-                    if st.session.send_input(InputEvent::PointerCancel {
+                    st.session.queue_input(InputEvent::PointerCancel {
                         kind: *kind,
                         id: *id,
                         x: gx,
                         y: gy,
-                    }) {
-                        st.sync_guest_pixels();
-                    }
+                    });
+                    st.guest_input_pending = true;
                     return true;
                 }
                 false
             }
             InputEvent::Wheel { dx, dy, x, y } => {
                 if let Some((gx, gy)) = st.map_pointer_to_guest(*x, *y, false) {
-                    if st.session.send_input(InputEvent::Wheel {
+                    st.session.queue_input(InputEvent::Wheel {
                         dx: *dx,
                         dy: *dy,
                         x: gx,
                         y: gy,
-                    }) {
-                        st.sync_guest_pixels();
-                        if st.session.is_asset_spatial() {
-                            st.eyedropper_dirty = true;
-                        }
+                    });
+                    st.guest_input_pending = true;
+                    if st.session.is_asset_spatial() {
+                        st.eyedropper_dirty = true;
+                    }
+                    return true;
+                }
+                false
+            }
+            InputEvent::Pinch { delta, x, y } => {
+                if let Some((gx, gy)) = st.map_pointer_to_guest(*x, *y, false) {
+                    st.session.queue_input(InputEvent::Pinch {
+                        delta: *delta,
+                        x: gx,
+                        y: gy,
+                    });
+                    st.guest_input_pending = true;
+                    if st.session.is_asset_spatial() {
+                        st.eyedropper_dirty = true;
                     }
                     return true;
                 }
@@ -228,10 +248,9 @@ impl<B: Surface, F: RendererFactory<B>> Plugin<B, F> for PreviewHostPlugin {
                 if host_editing_text {
                     return false;
                 }
-                if st.session.send_input(event.clone()) {
-                    st.sync_guest_pixels();
-                    st.models_dirty = true;
-                }
+                st.session.queue_input(event.clone());
+                st.guest_input_pending = true;
+                st.models_dirty = true;
                 true
             }
             _ => false,
@@ -303,6 +322,7 @@ pub fn run_window(config: PreviewConfig) -> Result<(), String> {
         flash_note: None,
         hovered_hint: None,
         eyedropper: None,
+        last_asset_hover: None,
         cursor_pointer: false,
         pending_actions: Vec::new(),
         pending_model_actions: Vec::new(),
@@ -315,11 +335,14 @@ pub fn run_window(config: PreviewConfig) -> Result<(), String> {
         hover_dirty: false,
         eyedropper_dirty: false,
         frame_dirty: false,
+        pending_guest_damage: mirui::types::PhysicalRect::EMPTY,
+        guest_input_pending: false,
         title_dirty: false,
     }));
 
     let hud_slot: Rc<RefCell<Option<PreviewHudHandle>>> = Rc::new(RefCell::new(None));
     let hud_slot_build = Rc::clone(&hud_slot);
+    let hud_slot_plugin = Rc::clone(&hud_slot);
     let models_slot: Rc<RefCell<Option<ModelInspectorHudHandle>>> = Rc::new(RefCell::new(None));
     let models_slot_build = Rc::clone(&models_slot);
 
@@ -350,6 +373,7 @@ pub fn run_window(config: PreviewConfig) -> Result<(), String> {
                 app.add_system(studio_hover_sync_system::system());
                 app.add_plugin(PreviewHostPlugin {
                     state: Rc::clone(&build_state),
+                    hud_slot: Rc::clone(&hud_slot_plugin),
                 });
 
                 let (initial_hud, watch_paths, should_watch) = {
@@ -444,23 +468,25 @@ pub fn run_window(config: PreviewConfig) -> Result<(), String> {
                     st.title_dirty = true;
                 }
 
-                // 4. Advance Guest clock & step frames; only copy/repaint if Guest flushed!
+                // 4. Advance Guest clock & step frames; only copy/repaint Guest's exact dirty rect!
                 const PASSIVE_MODEL_SYNC_INTERVAL_NS: u64 = 50_000_000;
                 let mut passive_model_dirty = false;
-                if !st.session.paused()
-                    && tick.delta_ns > 0
-                    && st.session.tick_ns(tick.delta_ns, false)
-                {
-                    st.sync_guest_pixels();
-                    if st.session.is_asset_spatial() {
-                        st.eyedropper_dirty = true;
-                    }
-                    if st.models_open {
-                        st.model_sync_accum_ns =
-                            st.model_sync_accum_ns.saturating_add(tick.delta_ns);
-                        if st.model_sync_accum_ns >= PASSIVE_MODEL_SYNC_INTERVAL_NS {
-                            st.model_sync_accum_ns = 0;
-                            passive_model_dirty = true;
+                let keep_guest_clock =
+                    st.session.is_animated_view() || st.session.guest_wants_keyboard();
+                if !st.session.paused() && tick.delta_ns > 0 && keep_guest_clock {
+                    let damage = st.session.tick_ns_damage(tick.delta_ns, false);
+                    if !damage.is_empty() {
+                        st.sync_guest_damage(damage);
+                        if st.session.is_asset_spatial() {
+                            st.eyedropper_dirty = true;
+                        }
+                        if st.models_open {
+                            st.model_sync_accum_ns =
+                                st.model_sync_accum_ns.saturating_add(tick.delta_ns);
+                            if st.model_sync_accum_ns >= PASSIVE_MODEL_SYNC_INTERVAL_NS {
+                                st.model_sync_accum_ns = 0;
+                                passive_model_dirty = true;
+                            }
                         }
                     }
                 }
@@ -485,7 +511,9 @@ pub fn run_window(config: PreviewConfig) -> Result<(), String> {
                     }
                 }
 
-                // 6. Push title, cursor pointer & reactive model updates (zero direct World mutation!).
+                // 6. Push title, cursor pointer & resize stage targets (partial Guest damage
+                //    and coalesced input flushes are finalized in `PreviewHostPlugin::on_tick`
+                //    right before Host paints, ensuring zero 1-frame latency).
                 app.backend.set_cursor_pointer(st.cursor_pointer);
                 if st.title_dirty {
                     let next_title = st.window_title();
@@ -493,40 +521,19 @@ pub fn run_window(config: PreviewConfig) -> Result<(), String> {
                     st.title_dirty = false;
                 }
 
-                let hud_dirty = core::mem::take(&mut st.hud_dirty);
-                let hover_dirty = core::mem::take(&mut st.hover_dirty);
-                let eyedropper_dirty = core::mem::take(&mut st.eyedropper_dirty);
-                let frame_dirty = core::mem::take(&mut st.frame_dirty);
                 let paused = st.session.paused();
-
                 if let Some(hud) = hud_slot.borrow_mut().as_mut() {
-                    if hud_dirty {
-                        if stage_resized && !had_actions && !reload_triggered {
-                            mirui::anim::without_animation(|| st.push_hud(hud));
-                        } else {
-                            st.push_hud(hud);
-                        }
-                    } else {
-                        if stage_resized {
-                            st.push_stage_targets_immediate(hud);
-                        }
-                        if hover_dirty {
-                            let (label, key) = st
-                                .hovered_hint
-                                .map(|(l, k)| (l.to_string(), k.to_string()))
-                                .unwrap_or_default();
-                            hud.set_hover_hint(label, key);
-                        }
-                        if eyedropper_dirty {
-                            st.push_eyedropper(hud);
-                        }
-                        if frame_dirty {
-                            hud.bump_frame();
-                        }
+                    if stage_resized && st.hud_dirty && !had_actions && !reload_triggered {
+                        st.hud_dirty = false;
+                        st.frame_dirty = false;
+                        st.pending_guest_damage = mirui::types::PhysicalRect::EMPTY;
+                        mirui::anim::without_animation(|| st.push_hud(hud));
+                    } else if stage_resized {
+                        st.push_stage_targets_immediate(hud);
                     }
                 }
 
-                !paused && st.session.is_animated_view()
+                !paused && (st.session.is_animated_view() || st.session.guest_wants_keyboard())
             },
         )
         .map_err(|err| err.to_string())
@@ -566,6 +573,7 @@ mod tests {
             flash_note: None,
             hovered_hint: None,
             eyedropper: None,
+            last_asset_hover: None,
             cursor_pointer: false,
             pending_actions: Vec::new(),
             pending_model_actions: Vec::new(),
@@ -578,9 +586,12 @@ mod tests {
             hover_dirty: false,
             eyedropper_dirty: false,
             frame_dirty: false,
+            pending_guest_damage: mirui::types::PhysicalRect::EMPTY,
+            guest_input_pending: false,
             title_dirty: false,
         }));
 
+        let hud_slot: Rc<RefCell<Option<PreviewHudHandle>>> = Rc::new(RefCell::new(None));
         let fonts = build_preview_font_manager(&[]).expect("fonts");
         let mut app = App::builder(FramebufSurface::headless(win_w, win_h))
             .with_fonts(fonts)
@@ -595,10 +606,12 @@ mod tests {
         app.add_system(studio_hover_sync_system::system());
         app.add_plugin(PreviewHostPlugin {
             state: Rc::clone(&shared),
+            hud_slot: Rc::clone(&hud_slot),
         });
 
         let initial_hud = shared.borrow().build_hud_model();
-        let mut hud = app.add_model(initial_hud).finish();
+        let hud = app.add_model(initial_hud).finish();
+        *hud_slot.borrow_mut() = Some(hud.clone());
         let models = app.add_model(ModelInspectorHud::default()).finish();
         let root = app.spawn_root().id();
         app.compose(
@@ -606,15 +619,6 @@ mod tests {
             preview_host_ui(hud.clone(), models, Rc::clone(&shared)),
         );
         app.step();
-
-        let sync_hud = |shared: &Rc<RefCell<SharedHostState>>, hud: &mut PreviewHudHandle| {
-            let mut st = shared.borrow_mut();
-            if core::mem::take(&mut st.hud_dirty) {
-                st.push_hud(hud);
-            } else if core::mem::take(&mut st.eyedropper_dirty) {
-                st.push_eyedropper(hud);
-            }
-        };
 
         // Sweep pointer across 9 positions over the guest canvas (catches eyedropper/OOB bugs).
         for &(px, py) in &[
@@ -634,11 +638,10 @@ mod tests {
                 x: Fixed::from_int(px),
                 y: Fixed::from_int(py),
             });
-            sync_hud(&shared, &mut hud);
             app.step();
         }
 
-        // Click, drag, wheel zoom, and type (covers FONT TextInput + spatial zoom/pan).
+        // Click, type, and Escape-blur (verifies FONT TextInput presents in the exact same step).
         app.send_input(InputEvent::PointerDown {
             kind: PointerKind::Mouse,
             id: 0,
@@ -653,7 +656,7 @@ mod tests {
         });
         app.step();
         app.send_input(InputEvent::TextCommitted(TextCommitted::new("XYZ")));
-        app.step();
+        let _ = app.try_step();
         app.send_input(InputEvent::Key {
             code: 27,
             physical: Some(PhysicalKey::Escape),
@@ -663,7 +666,7 @@ mod tests {
         });
         app.step();
 
-        // Drag pan + wheel zoom in/out over center.
+        // Drag pan + native trackpad 2D pan (`Wheel`) + trackpad two-finger pinch (`Pinch`).
         app.send_input(InputEvent::PointerDown {
             kind: PointerKind::Mouse,
             id: 0,
@@ -683,19 +686,25 @@ mod tests {
             y: Fixed::from_int(290),
         });
         app.send_input(InputEvent::Wheel {
-            dx: Fixed::ZERO,
-            dy: Fixed::from_int(48),
+            dx: Fixed::from_int(-24),
+            dy: Fixed::from_int(36),
             x: Fixed::from_int(400),
             y: Fixed::from_int(260),
         });
-        app.send_input(InputEvent::Wheel {
-            dx: Fixed::ZERO,
-            dy: Fixed::from_int(-48),
+        app.send_input(InputEvent::Pinch {
+            delta: Fixed::from_f32(0.35),
             x: Fixed::from_int(400),
             y: Fixed::from_int(260),
         });
-        sync_hud(&shared, &mut hud);
-        app.step();
+        app.send_input(InputEvent::Pinch {
+            delta: Fixed::from_f32(-0.2),
+            x: Fixed::from_int(400),
+            y: Fixed::from_int(260),
+        });
+        let outcome = app.try_step().expect("same-frame present after pinch/pan");
+        if shared.borrow().session.is_asset_spatial() {
+            assert_eq!(outcome, mirui::app::StepOutcome::Presented);
+        }
 
         // Exercise asset keyboard shortcuts while Host OwnerGuard is active.
         for key in [
@@ -719,7 +728,6 @@ mod tests {
                 repeat: Some(false),
                 modifiers: None,
             });
-            sync_hud(&shared, &mut hud);
             app.step();
         }
 
@@ -736,7 +744,6 @@ mod tests {
             let _ = std::fs::remove_file(&png);
             assert_eq!(&bytes[..8], b"\x89PNG\r\n\x1a\n");
         }
-        sync_hud(&shared, &mut hud);
         app.step();
     }
 

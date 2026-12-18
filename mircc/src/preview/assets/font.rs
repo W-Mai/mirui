@@ -3,7 +3,6 @@
 //! and a scrollable `Scroll` glyph map covering up to 512 glyphs.
 
 use std::borrow::Cow;
-use std::cell::Cell;
 use std::rc::Rc;
 
 use mirui::core::resource::SharedBytes;
@@ -15,7 +14,10 @@ use mirui::ui::layout::{AlignItems, JustifyContent, Padding};
 use mirui::ui::widgets::{TextDocument, TextEditing};
 use mirx::reader::PayloadLimits;
 
-use super::{AssetBuildParams, GuestApp, compose_embedded_header, format_bytes, new_guest_app};
+use super::{
+    AssetBuildParams, GuestApp, GuestFlushDamage, compose_embedded_header, format_bytes,
+    new_guest_app,
+};
 use crate::preview::hud::style::{
     BORDER, CANVAS, ELEVATED, INK, MUTED, PANEL, PRIMARY, PRIMARY_BORDER, label,
 };
@@ -268,7 +270,7 @@ pub(super) fn build_font_viewer_app(
     payload: &[u8],
     params: &AssetBuildParams<'_>,
     ui_fonts: FontManager,
-    flushed: Rc<Cell<bool>>,
+    flushed: GuestFlushDamage,
 ) -> Result<(GuestApp, String), String> {
     let shared: SharedBytes = Rc::<[u8]>::from(payload).into();
     let face = mirx::font::FontView::open(&shared, &PayloadLimits::HOST)

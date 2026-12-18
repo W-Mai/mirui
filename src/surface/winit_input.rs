@@ -405,8 +405,25 @@ impl WinitInputState {
             WindowEvent::MouseWheel { delta, .. } => {
                 let (dx, dy) = wheel_delta(delta, scale);
                 let (x, y) = self.last_cursor;
-                self.event_queue
-                    .push_back(InputEvent::Wheel { dx, dy, x, y });
+                if self.modifiers.is_some_and(|m| m.control || m.meta) {
+                    self.event_queue.push_back(InputEvent::Pinch {
+                        delta: Fixed::from_f32(dy.to_f32() * 0.005),
+                        x,
+                        y,
+                    });
+                } else {
+                    self.event_queue
+                        .push_back(InputEvent::Wheel { dx, dy, x, y });
+                }
+                WinitEventOutcome::default()
+            }
+            WindowEvent::PinchGesture { delta, .. } => {
+                let (x, y) = self.last_cursor;
+                self.event_queue.push_back(InputEvent::Pinch {
+                    delta: Fixed::from_f32(delta as f32),
+                    x,
+                    y,
+                });
                 WinitEventOutcome::default()
             }
             WindowEvent::Touch(touch) => {

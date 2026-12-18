@@ -1,7 +1,7 @@
 //! Interactive `VECTOR` `.mirx` scene viewer with aspect-preserved zoom/pan,
 //! clipped backdrop switching, and subtle bounds framing.
 
-use std::cell::{Cell, RefCell};
+use std::cell::RefCell;
 use std::rc::Rc;
 
 use mirui::ecs::Entity;
@@ -17,8 +17,8 @@ use mirui::ui::theme::Theme;
 
 use super::canvas::{AssetCanvasPlugin, AssetControlRes, compute_contain_rect, draw_backdrop};
 use super::{
-    AssetBuildParams, AssetCanvasControl, GuestApp, compose_embedded_header, format_bytes,
-    new_guest_app,
+    AssetBuildParams, AssetCanvasControl, GuestApp, GuestFlushDamage, compose_embedded_header,
+    format_bytes, new_guest_app,
 };
 use crate::preview::hud::style::{BORDER, CANVAS, INK};
 
@@ -205,7 +205,7 @@ pub(super) fn build_vector_viewer_app(
     byte_len: usize,
     params: &AssetBuildParams<'_>,
     fonts: FontManager,
-    flushed: Rc<Cell<bool>>,
+    flushed: GuestFlushDamage,
 ) -> GuestApp {
     let bounds = estimate_scene_bounds(&scene);
     {

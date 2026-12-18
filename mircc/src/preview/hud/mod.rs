@@ -125,6 +125,7 @@ pub fn render_studio_chrome_snapshot_with_options(
         flash_note: None,
         hovered_hint: None,
         eyedropper: initial_eye,
+        last_asset_hover: None,
         cursor_pointer: false,
         pending_actions: Vec::new(),
         pending_model_actions: Vec::new(),
@@ -137,6 +138,8 @@ pub fn render_studio_chrome_snapshot_with_options(
         hover_dirty: false,
         eyedropper_dirty: false,
         frame_dirty: false,
+        pending_guest_damage: mirui::types::PhysicalRect::EMPTY,
+        guest_input_pending: false,
         title_dirty: false,
     }));
 

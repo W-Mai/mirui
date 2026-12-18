@@ -4,7 +4,7 @@
 //! Renders aspect-ratio-preserving thumbnails inside mirui's `Scroll` container;
 //! clicking any card jumps immediately to that asset in Single Inspector mode.
 
-use std::cell::{Cell, RefCell};
+use std::cell::RefCell;
 use std::rc::Rc;
 
 use mirui::core::cache::Handle;
@@ -26,7 +26,7 @@ use super::canvas::{compute_contain_rect_padded, draw_backdrop};
 use super::vector::estimate_scene_bounds;
 use super::{
     AssetBackdrop, AssetBuildParams, AssetCanvasControl, AssetEntry, AssetZoom, GuestApp,
-    compose_embedded_header, decode_image_asset, format_bytes, new_guest_app,
+    GuestFlushDamage, compose_embedded_header, decode_image_asset, format_bytes, new_guest_app,
 };
 use crate::preview::config::AssetKind;
 use crate::preview::hud::style::{BORDER, CANVAS, ELEVATED, INK, MUTED, PRIMARY_SOFT, label};
@@ -314,7 +314,7 @@ fn overview_grid_ui(
 pub(super) fn build_overview_app(
     params: AssetBuildParams<'_>,
     fonts: FontManager,
-    flushed: Rc<Cell<bool>>,
+    flushed: GuestFlushDamage,
 ) -> Result<(GuestApp, String), String> {
     let reader =
         mirx::Reader::open(params.mirx_bytes).map_err(|err| format!("invalid MIRX: {err:?}"))?;

@@ -285,13 +285,13 @@ fn compose_shortcuts_card() -> Entity {
                         paragraph: label()
                     )
                     Text (
-                        "+ / - / Wheel  Zoom   ·   0 / 1  Fit / 1:1",
+                        "Pinch / Cmd+Wheel  Zoom   ·   0 / 1  Fit / 1:1",
                         text_color: INK_SOFT,
                         font_size: 10,
                         paragraph: label()
                     )
                     Text (
-                        "Drag  Pan   ·   G  Pixel Grid   ·   B  Backdrop",
+                        "2-Finger / Drag  Pan   ·   G  Pixel Grid   ·   B  Backdrop",
                         text_color: INK_SOFT,
                         font_size: 10,
                         paragraph: label()

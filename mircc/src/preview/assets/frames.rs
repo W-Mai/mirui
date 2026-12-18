@@ -2,7 +2,6 @@
 //! single-frame stepping (`+1` / `-1`), timeline progress rail, zoom/pan,
 //! true source-pixel grid, and live eyedropper.
 
-use std::cell::Cell;
 use std::rc::Rc;
 
 use mirui::core::cache::Handle;
@@ -20,8 +19,8 @@ use super::canvas::{
     AssetCanvasPlugin, AssetControlRes, asset_canvas_sync_system, asset_canvas_view,
 };
 use super::{
-    AssetBuildParams, AssetCanvasControl, GuestApp, asset_canvas_viewer_ui, format_bytes,
-    new_guest_app,
+    AssetBuildParams, AssetCanvasControl, GuestApp, GuestFlushDamage, asset_canvas_viewer_ui,
+    format_bytes, new_guest_app,
 };
 
 struct FramesPlaybackState {
@@ -154,7 +153,7 @@ pub(super) fn build_frames_viewer_app(
     payload: &[u8],
     params: &AssetBuildParams<'_>,
     fonts: FontManager,
-    flushed: Rc<Cell<bool>>,
+    flushed: GuestFlushDamage,
 ) -> Result<(GuestApp, String), String> {
     let shared: SharedBytes = Rc::<[u8]>::from(payload).into();
     let owned_for_retain = shared.clone();
