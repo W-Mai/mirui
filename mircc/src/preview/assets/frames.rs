@@ -16,8 +16,8 @@ use mirx::image::BufferRequirements;
 use mirx::reader::PayloadLimits;
 
 use super::canvas::{
-    AssetCanvasModel, AssetCanvasPlugin, AssetLoupeImage, asset_backdrop_view, asset_sprite_view,
-    compute_snapshot, initial_stage_rect,
+    AssetCanvasHost, AssetCanvasModel, AssetLoupeImage, asset_backdrop_view,
+    asset_canvas_sync_system, asset_sprite_view, compute_snapshot, initial_stage_rect,
 };
 use super::{
     AssetBuildParams, AssetCanvasControl, GuestApp, GuestFlushDamage, asset_canvas_viewer_ui,
@@ -244,13 +244,14 @@ pub(super) fn build_frames_viewer_app(
     let model = app
         .add_model(AssetCanvasModel::from_snapshot(initial_snap))
         .finish();
-    app.add_plugin(AssetCanvasPlugin::new(
+    app.add_resource(AssetCanvasHost::new(
         Rc::clone(&params.control),
         model.clone(),
         params.embedded_chrome,
         false,
         initial_snap,
     ));
+    app.add_system(asset_canvas_sync_system::system());
 
     let root = app.spawn_root().id();
     app.compose(

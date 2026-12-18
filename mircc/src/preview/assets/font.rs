@@ -7,6 +7,7 @@ use std::rc::Rc;
 
 use mirui::core::resource::SharedBytes;
 use mirui::ecs::Entity;
+use mirui::input::event::focus::FocusState;
 use mirui::prelude::*;
 use mirui::render::font::{Font, FontManager, FontStack, FontToken};
 use mirui::types::{Dimension, Fixed};
@@ -105,6 +106,15 @@ fn pick_default_specimen(face: mirx::font::FontView<'_>, sample_chars: &[char]) 
     }
 }
 
+#[mirui::event]
+fn font_specimen_escape(ev: event!(Key), focus: res!(mut FocusState)) -> bool {
+    if ev.pressed && ev.physical == Some(PhysicalKey::Escape) {
+        focus.focused = None;
+        return true;
+    }
+    false
+}
+
 #[mirui::compose]
 fn font_viewer_ui(
     embedded_chrome: bool,
@@ -183,9 +193,9 @@ fn font_viewer_ui(
                             border_radius: 5
                         ) [
                             TextEditing::new(doc),
-                        ] on TextEditing::Changed {
-                            spec_on_change.sync_from_doc();
-                        }
+                        ]
+                            on Key(font_specimen_escape::callback())
+                            on TextEditing::Changed { spec_on_change.sync_from_doc(); }
                     }
                     Row (gap: 10, align: AlignItems::Center) {
                         Row (
@@ -199,7 +209,12 @@ fn font_viewer_ui(
                         ) {
                             Text ("26px", text_color: MUTED, font_size: 9, paragraph: label())
                         }
-                        Text (${ specimen.sample().clone() }, text_color: INK, font_size: 26, font: t1)
+                        Text (
+                            ${ specimen.sample().clone() },
+                            text_color: INK,
+                            font_size: 26,
+                            font: t1
+                        )
                     }
                     Row (gap: 10, align: AlignItems::Center) {
                         Row (
@@ -213,7 +228,12 @@ fn font_viewer_ui(
                         ) {
                             Text ("18px", text_color: MUTED, font_size: 9, paragraph: label())
                         }
-                        Text (${ specimen.sample().clone() }, text_color: INK, font_size: 18, font: t2)
+                        Text (
+                            ${ specimen.sample().clone() },
+                            text_color: INK,
+                            font_size: 18,
+                            font: t2
+                        )
                     }
                     Row (gap: 10, align: AlignItems::Center) {
                         Row (
@@ -227,7 +247,12 @@ fn font_viewer_ui(
                         ) {
                             Text ("12px", text_color: MUTED, font_size: 9, paragraph: label())
                         }
-                        Text (${ specimen.sample().clone() }, text_color: INK, font_size: 12, font: t3)
+                        Text (
+                            ${ specimen.sample().clone() },
+                            text_color: INK,
+                            font_size: 12,
+                            font: t3
+                        )
                     }
                 }
                 Column (
@@ -248,7 +273,12 @@ fn font_viewer_ui(
                         shrink: Fixed::ZERO
                     ) {
                         Text ("GLYPH MAP", text_color: MUTED, font_size: 9, paragraph: label())
-                        Text (grid_count_chip, text_color: MUTED, font_size: 9, paragraph: label())
+                        Text (
+                            grid_count_chip,
+                            text_color: MUTED,
+                            font_size: 9,
+                            paragraph: label()
+                        )
                     }
                     Scroll (
                         width: Dimension::FULL,
@@ -257,7 +287,12 @@ fn font_viewer_ui(
                         gap: 4
                     ) {
                         walk grid_lines with line {
-                            Text (line, text_color: INK, font_size: 14, font: preview_token.clone())
+                            Text (
+                                line,
+                                text_color: INK,
+                                font_size: 14,
+                                font: preview_token.clone()
+                            )
                         }
                     }
                 }

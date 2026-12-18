@@ -4,11 +4,10 @@
 use std::cell::RefCell;
 use std::rc::Rc;
 
-use mirui::app::plugin::Plugin;
 use mirui::app::{App, AppConfig};
-use mirui::ecs::World;
+use mirui::input::event::contract::Event;
 use mirui::input::event::focus::FocusState;
-use mirui::input::event::input::{InputEvent, PhysicalKey};
+use mirui::input::event::input::{InputEvent, Key, PhysicalKey, TextCommitted};
 use mirui::render::factory::RendererFactory;
 use mirui::surface::Surface;
 use mirui::surface::softbuffer::{SoftbufferConfig, SoftbufferSurface, softbuffer_host};
@@ -17,281 +16,165 @@ use mirui::ui::widgets::TextInput;
 use super::config::PreviewConfig;
 use super::hud::{
     DOCK_CLEARANCE, GuestFrameBuffer, HUD_HEIGHT, HudAction, ModelInspectorHud,
-    ModelInspectorHudHandle, ModelUiAction, PreviewHudHandle, SharedHostState, StudioHoverTracker,
-    guest_viewport_view, point_in_host_overlay, preview_host_ui, preview_tile_thumb_view,
+    ModelInspectorHudHandle, PreviewHudHandle, SharedHostState, StudioHostFlushSlot,
+    StudioHoverTracker, guest_viewport_view, preview_host_ui, preview_tile_thumb_view,
     stage_bezel_view, stage_dot_grid_view, studio_button_view, studio_elevation_view,
-    studio_hover_sync_system, studio_theme_for, sync_guest_rect,
+    studio_host_flush_system, studio_hover_sync_system, studio_theme_for,
 };
 use super::session::{PreviewSession, build_preview_font_manager};
 use super::watcher::FileWatcher;
 
-struct PreviewHostPlugin {
-    state: Rc<RefCell<SharedHostState>>,
-    hud_slot: Rc<RefCell<Option<PreviewHudHandle>>>,
+#[mirui::event]
+fn host_key_fallback(
+    ev: event!(Key),
+    tracker: res!(StudioHoverTracker),
+    focus: res!(FocusState),
+    inputs: query!(TextInput),
+) -> bool {
+    let host_editing_text = focus.focused.is_some_and(|e| inputs.get(e).is_some());
+    let mut st = tracker.0.borrow_mut();
+
+    let mods = ev.modifiers.unwrap_or_default();
+    let cmd_or_ctrl = mods.meta || mods.control;
+
+    if ev.pressed && cmd_or_ctrl && ev.physical == Some(PhysicalKey::KeyS) {
+        st.apply_action(HudAction::SaveSnapshot);
+        return true;
+    }
+
+    // When the Studio Model Inspector's inline `TextInput` holds focus,
+    // `Escape` cancels the inline edit cleanly while every other unhandled key
+    // (including `Cmd+A/C/V/X`, `Tab`, `F2`, `ArrowUp/Down`, and key-up) returns
+    // `false` (`BubbleControl::Allow`) so `TextInput`'s native selection and
+    // clipboard shortcuts (`Shortcut::apply`) keep working.
+    if host_editing_text {
+        if ev.pressed && ev.physical == Some(PhysicalKey::Escape) {
+            st.apply_action(HudAction::CancelModelEdit);
+            return true;
+        }
+        return false;
+    }
+
+    if ev.pressed
+        && ev.physical == Some(PhysicalKey::Tab)
+        && !mods.control
+        && !mods.alt
+        && !mods.meta
+    {
+        st.hud_visible = !st.hud_visible;
+        st.hud_dirty = true;
+        return true;
+    }
+
+    // If an earlier pointer click in the same vsync batch hasn't stepped yet,
+    // flush it so `guest_wants_keyboard()` reflects the latest focus state.
+    if st.guest_input_pending {
+        st.guest_input_pending = false;
+        let damage = st.session.step_after_input();
+        st.sync_guest_damage(damage);
+    }
+
+    // Single-key shortcuts only fire when neither Host nor Guest has a focused text editor.
+    if ev.pressed
+        && !cmd_or_ctrl
+        && !mods.alt
+        && !st.session.guest_wants_keyboard()
+        && let Some(key) = ev.physical
+    {
+        let asset_mode = st.session.is_asset_mode();
+        let action = match key {
+            PhysicalKey::BracketLeft => Some(HudAction::PrevEntry),
+            PhysicalKey::BracketRight => Some(HudAction::NextEntry),
+            PhysicalKey::ArrowLeft if asset_mode => Some(HudAction::PrevEntry),
+            PhysicalKey::ArrowRight if asset_mode => Some(HudAction::NextEntry),
+            PhysicalKey::Home if asset_mode => Some(HudAction::JumpFirstEntry),
+            PhysicalKey::End if asset_mode => Some(HudAction::JumpLastEntry),
+            PhysicalKey::KeyA if asset_mode => Some(HudAction::ToggleAssetOverview),
+            PhysicalKey::KeyA if !asset_mode => Some(HudAction::TogglePreviewMatrix),
+            PhysicalKey::KeyB if asset_mode => Some(HudAction::CycleBackdrop),
+            PhysicalKey::Digit0 if asset_mode => Some(HudAction::ZoomResetFit),
+            PhysicalKey::Digit1 if asset_mode => Some(HudAction::ZoomActualSize),
+            PhysicalKey::Comma if asset_mode => Some(HudAction::StepFramePrev),
+            PhysicalKey::Escape => Some(HudAction::DismissOverlay),
+            PhysicalKey::KeyT => Some(HudAction::ToggleTheme),
+            PhysicalKey::Space => Some(HudAction::TogglePause),
+            PhysicalKey::Period => Some(HudAction::StepFrame),
+            PhysicalKey::KeyL if !asset_mode => Some(HudAction::ToggleLock),
+            PhysicalKey::KeyO if !asset_mode => Some(HudAction::RotateOrientation),
+            PhysicalKey::KeyG => Some(HudAction::TogglePixelGrid),
+            PhysicalKey::KeyI => Some(HudAction::ToggleInspector),
+            PhysicalKey::KeyS if !asset_mode => Some(HudAction::ToggleModels),
+            PhysicalKey::Slash => Some(HudAction::ToggleHelp),
+            PhysicalKey::Equal => Some(HudAction::ZoomIn),
+            PhysicalKey::Minus => Some(HudAction::ZoomOut),
+            PhysicalKey::KeyF => Some(HudAction::ToggleFormat),
+            PhysicalKey::KeyM if !asset_mode => Some(HudAction::ToggleAudioMute),
+            PhysicalKey::KeyR => Some(HudAction::Reload),
+            PhysicalKey::F2 => Some(HudAction::ToggleAssets),
+            _ => None,
+        };
+        if let Some(action) = action {
+            st.apply_action(action);
+            return true;
+        }
+    }
+
+    st.session.queue_input(InputEvent::from(*ev));
+    st.guest_input_pending = true;
+    st.models_dirty = true;
+    true
 }
 
-impl<B: Surface, F: RendererFactory<B>> Plugin<B, F> for PreviewHostPlugin {
-    fn build(&mut self, _app: &mut App<B, F>) {}
-
-    fn on_tick(&mut self, world: &mut World) {
-        let mut st = self.state.borrow_mut();
-        if let Some(hud) = self.hud_slot.borrow_mut().as_mut() {
-            st.flush_guest_and_hud_to_host(world, hud);
-        }
+#[mirui::event]
+fn host_text_fallback(
+    ev: event!(TextCommitted),
+    tracker: res!(StudioHoverTracker),
+    focus: res!(FocusState),
+    inputs: query!(TextInput),
+) -> bool {
+    let host_editing_text = focus.focused.is_some_and(|e| inputs.get(e).is_some());
+    if host_editing_text {
+        return false;
     }
+    let mut st = tracker.0.borrow_mut();
+    st.session
+        .queue_input(InputEvent::TextCommitted(ev.clone()));
+    st.guest_input_pending = true;
+    st.models_dirty = true;
+    true
+}
 
-    fn post_render(&mut self, world: &mut World, _render_ns: Option<u64>) {
-        sync_guest_rect(world, &mut self.state.borrow_mut());
-    }
+fn install_preview_host<B: Surface, F: RendererFactory<B>>(
+    app: &mut App<B, F>,
+    shared: &Rc<RefCell<SharedHostState>>,
+) -> (PreviewHudHandle, ModelInspectorHudHandle) {
+    let initial_theme = shared.borrow().session.theme();
+    let _ = app.set_theme(studio_theme_for(initial_theme));
+    app.with_default_systems();
+    app.with_widget(stage_dot_grid_view::view());
+    app.with_widget(stage_bezel_view::view());
+    app.with_widget(guest_viewport_view::view());
+    app.with_widget(preview_tile_thumb_view::view());
+    app.with_widget(studio_elevation_view::view());
+    app.with_widget(studio_button_view::view());
 
-    fn on_event(&mut self, world: &mut World, event: &InputEvent) -> bool {
-        let host_editing_text = world
-            .resource::<FocusState>()
-            .and_then(|f| f.focused)
-            .is_some_and(|e| world.is_alive(e) && world.has::<TextInput>(e));
+    let initial_hud = shared.borrow().build_hud_model();
+    let hud = app.add_model(initial_hud).finish();
+    let models = app.add_model(ModelInspectorHud::default()).finish();
 
-        let mut st = self.state.borrow_mut();
+    app.add_resource(StudioHoverTracker(Rc::clone(shared)));
+    app.add_resource(StudioHostFlushSlot(hud.clone()));
+    app.add_system(studio_hover_sync_system::system());
+    app.add_system(studio_host_flush_system::system());
+    app.on_event(Key::EVENT, host_key_fallback::callback());
+    app.on_event(TextCommitted::EVENT, host_text_fallback::callback());
 
-        match event {
-            InputEvent::Key {
-                physical: Some(key),
-                pressed: true,
-                modifiers,
-                ..
-            } => {
-                let mods = modifiers.unwrap_or_default();
-                let cmd_or_ctrl = mods.meta || mods.control;
-
-                if cmd_or_ctrl && *key == PhysicalKey::KeyS {
-                    st.apply_action(HudAction::SaveSnapshot);
-                    return true;
-                }
-
-                // When the Studio Model Inspector's inline `TextInput` holds focus,
-                // let all typing, cursor navigation, and `Enter` pass through to Host `App`,
-                // while `Escape` cancels the inline edit session cleanly.
-                if host_editing_text {
-                    if *key == PhysicalKey::Escape {
-                        st.apply_action(HudAction::CancelModelEdit);
-                        return true;
-                    }
-                    return false;
-                }
-
-                if *key == PhysicalKey::Tab && !mods.control && !mods.alt && !mods.meta {
-                    st.hud_visible = !st.hud_visible;
-                    st.hud_dirty = true;
-                    return true;
-                }
-
-                // If an earlier pointer click in the same vsync batch hasn't stepped yet,
-                // flush it so `guest_wants_keyboard()` reflects the latest focus state.
-                if st.guest_input_pending {
-                    st.guest_input_pending = false;
-                    let damage = st.session.step_after_input();
-                    st.sync_guest_damage(damage);
-                }
-
-                if *key == PhysicalKey::Escape
-                    && st.session.is_asset_mode()
-                    && st.session.guest_wants_keyboard()
-                {
-                    if st.session.clear_guest_focus() {
-                        st.sync_guest_pixels();
-                    }
-                    return true;
-                }
-
-                // Single-key shortcuts only fire when neither Host nor Guest has a focused text editor.
-                if !cmd_or_ctrl && !mods.alt && !st.session.guest_wants_keyboard() {
-                    let asset_mode = st.session.is_asset_mode();
-                    let action = match key {
-                        PhysicalKey::BracketLeft => Some(HudAction::PrevEntry),
-                        PhysicalKey::BracketRight => Some(HudAction::NextEntry),
-                        PhysicalKey::ArrowLeft if asset_mode => Some(HudAction::PrevEntry),
-                        PhysicalKey::ArrowRight if asset_mode => Some(HudAction::NextEntry),
-                        PhysicalKey::Home if asset_mode => Some(HudAction::JumpFirstEntry),
-                        PhysicalKey::End if asset_mode => Some(HudAction::JumpLastEntry),
-                        PhysicalKey::KeyA if asset_mode => Some(HudAction::ToggleAssetOverview),
-                        PhysicalKey::KeyA if !asset_mode => Some(HudAction::TogglePreviewMatrix),
-                        PhysicalKey::KeyB if asset_mode => Some(HudAction::CycleBackdrop),
-                        PhysicalKey::Digit0 if asset_mode => Some(HudAction::ZoomResetFit),
-                        PhysicalKey::Digit1 if asset_mode => Some(HudAction::ZoomActualSize),
-                        PhysicalKey::Comma if asset_mode => Some(HudAction::StepFramePrev),
-                        PhysicalKey::Escape => Some(HudAction::DismissOverlay),
-                        PhysicalKey::KeyT => Some(HudAction::ToggleTheme),
-                        PhysicalKey::Space => Some(HudAction::TogglePause),
-                        PhysicalKey::Period => Some(HudAction::StepFrame),
-                        PhysicalKey::KeyL if !asset_mode => Some(HudAction::ToggleLock),
-                        PhysicalKey::KeyO if !asset_mode => Some(HudAction::RotateOrientation),
-                        PhysicalKey::KeyG => Some(HudAction::TogglePixelGrid),
-                        PhysicalKey::KeyI => Some(HudAction::ToggleInspector),
-                        PhysicalKey::KeyS if !asset_mode => Some(HudAction::ToggleModels),
-                        PhysicalKey::Slash => Some(HudAction::ToggleHelp),
-                        PhysicalKey::Equal => Some(HudAction::ZoomIn),
-                        PhysicalKey::Minus => Some(HudAction::ZoomOut),
-                        PhysicalKey::KeyF => Some(HudAction::ToggleFormat),
-                        PhysicalKey::KeyM if !asset_mode => Some(HudAction::ToggleAudioMute),
-                        PhysicalKey::KeyR => Some(HudAction::Reload),
-                        PhysicalKey::F2 => Some(HudAction::ToggleAssets),
-                        _ => None,
-                    };
-                    if let Some(action) = action {
-                        st.apply_action(action);
-                        return true;
-                    }
-                }
-                st.session.queue_input(event.clone());
-                st.guest_input_pending = true;
-                st.models_dirty = true;
-                true
-            }
-            InputEvent::PointerDown {
-                kind,
-                id,
-                button,
-                x,
-                y,
-            } => {
-                if point_in_host_overlay(world, *x, *y) {
-                    return false;
-                }
-                if let Some((gx, gy)) = st.map_pointer_to_guest(*x, *y, false) {
-                    if host_editing_text && let Some(focus) = world.resource_mut::<FocusState>() {
-                        focus.focused = None;
-                    }
-                    st.session.queue_input(InputEvent::PointerDown {
-                        kind: *kind,
-                        id: *id,
-                        button: *button,
-                        x: gx,
-                        y: gy,
-                    });
-                    st.guest_input_pending = true;
-                    if st.session.is_asset_spatial() {
-                        st.eyedropper_dirty = true;
-                    }
-                    st.models_dirty = true;
-                    return true;
-                }
-                false
-            }
-            InputEvent::PointerMove { kind, id, x, y } => {
-                let over_overlay = point_in_host_overlay(world, *x, *y);
-                let captured = st.session.guest_wants_pointer();
-                let inside = if over_overlay {
-                    None
-                } else {
-                    st.map_pointer_to_guest(*x, *y, false)
-                };
-                st.update_eyedropper(inside);
-                if let Some((gx, gy)) = inside.or_else(|| {
-                    if captured {
-                        st.map_pointer_to_guest(*x, *y, true)
-                    } else {
-                        None
-                    }
-                }) {
-                    st.session.queue_input(InputEvent::PointerMove {
-                        kind: *kind,
-                        id: *id,
-                        x: gx,
-                        y: gy,
-                    });
-                    st.guest_input_pending = true;
-                }
-                // Always return false on PointerMove so Host's PointerCursor stays
-                // current and clears HUD button hover when moving onto the Guest stage.
-                false
-            }
-            InputEvent::PointerUp {
-                kind,
-                id,
-                button,
-                x,
-                y,
-            } => {
-                let captured = st.session.guest_wants_pointer();
-                if !captured && point_in_host_overlay(world, *x, *y) {
-                    return false;
-                }
-                if let Some((gx, gy)) = st.map_pointer_to_guest(*x, *y, captured) {
-                    st.session.queue_input(InputEvent::PointerUp {
-                        kind: *kind,
-                        id: *id,
-                        button: *button,
-                        x: gx,
-                        y: gy,
-                    });
-                    st.guest_input_pending = true;
-                    st.models_dirty = true;
-                    return true;
-                }
-                false
-            }
-            InputEvent::PointerCancel { kind, id, x, y } => {
-                let captured = st.session.guest_wants_pointer();
-                if let Some((gx, gy)) = st.map_pointer_to_guest(*x, *y, captured) {
-                    st.session.queue_input(InputEvent::PointerCancel {
-                        kind: *kind,
-                        id: *id,
-                        x: gx,
-                        y: gy,
-                    });
-                    st.guest_input_pending = true;
-                    return true;
-                }
-                false
-            }
-            InputEvent::Wheel { dx, dy, x, y } => {
-                if point_in_host_overlay(world, *x, *y) {
-                    return false;
-                }
-                if let Some((gx, gy)) = st.map_pointer_to_guest(*x, *y, false) {
-                    st.session.queue_input(InputEvent::Wheel {
-                        dx: *dx,
-                        dy: *dy,
-                        x: gx,
-                        y: gy,
-                    });
-                    st.guest_input_pending = true;
-                    if st.session.is_asset_spatial() {
-                        st.eyedropper_dirty = true;
-                    }
-                    return true;
-                }
-                false
-            }
-            InputEvent::Magnify { delta, x, y } => {
-                if point_in_host_overlay(world, *x, *y) {
-                    return false;
-                }
-                if let Some((gx, gy)) = st.map_pointer_to_guest(*x, *y, false) {
-                    st.session.queue_input(InputEvent::Magnify {
-                        delta: *delta,
-                        x: gx,
-                        y: gy,
-                    });
-                    st.guest_input_pending = true;
-                    if st.session.is_asset_spatial() {
-                        st.eyedropper_dirty = true;
-                    }
-                    return true;
-                }
-                false
-            }
-            InputEvent::Key { .. } | InputEvent::TextCommitted(_) | InputEvent::TextInput(_) => {
-                if host_editing_text {
-                    return false;
-                }
-                st.session.queue_input(event.clone());
-                st.guest_input_pending = true;
-                st.models_dirty = true;
-                true
-            }
-            _ => false,
-        }
-    }
+    let root = app.spawn_root().id();
+    app.compose(
+        root,
+        preview_host_ui(hud.clone(), models.clone(), Rc::clone(shared)),
+    );
+    (hud, models)
 }
 
 fn initial_scale(config: &PreviewConfig, session: &PreviewSession) -> u8 {
@@ -358,7 +241,6 @@ pub fn run_window(config: PreviewConfig) -> Result<(), String> {
 
     let hud_slot: Rc<RefCell<Option<PreviewHudHandle>>> = Rc::new(RefCell::new(None));
     let hud_slot_build = Rc::clone(&hud_slot);
-    let hud_slot_plugin = Rc::clone(&hud_slot);
     let models_slot: Rc<RefCell<Option<ModelInspectorHudHandle>>> = Rc::new(RefCell::new(None));
     let models_slot_build = Rc::clone(&models_slot);
 
@@ -381,26 +263,11 @@ pub fn run_window(config: PreviewConfig) -> Result<(), String> {
                     .with_fonts(fonts)
                     .with_config(AppConfig::default())
                     .build();
-                let initial_theme = build_state.borrow().session.theme();
-                let _ = app.set_theme(studio_theme_for(initial_theme));
-                app.with_default_systems();
-                app.with_widget(stage_dot_grid_view::view());
-                app.with_widget(stage_bezel_view::view());
-                app.with_widget(guest_viewport_view::view());
-                app.with_widget(preview_tile_thumb_view::view());
-                app.with_widget(studio_elevation_view::view());
-                app.with_widget(studio_button_view::view());
-                app.add_resource(StudioHoverTracker(Rc::clone(&build_state)));
-                app.add_system(studio_hover_sync_system::system());
-                app.add_plugin(PreviewHostPlugin {
-                    state: Rc::clone(&build_state),
-                    hud_slot: Rc::clone(&hud_slot_plugin),
-                });
+                let (hud, models) = install_preview_host(&mut app, &build_state);
 
-                let (initial_hud, watch_paths, should_watch) = {
+                let (watch_paths, should_watch) = {
                     let st = build_state.borrow();
                     (
-                        st.build_hud_model(),
                         st.session.watched_paths().to_vec(),
                         watch_enabled && st.session.target().is_watchable(),
                     )
@@ -414,13 +281,8 @@ pub fn run_window(config: PreviewConfig) -> Result<(), String> {
                     build_state.borrow_mut().watcher = Some(watcher);
                 }
 
-                let hud = app.add_model(initial_hud).finish();
-                *hud_slot_build.borrow_mut() = Some(hud.clone());
-                let models = app.add_model(ModelInspectorHud::default()).finish();
-                *models_slot_build.borrow_mut() = Some(models.clone());
-
-                let root = app.spawn_root().id();
-                app.compose(root, preview_host_ui(hud, models, Rc::clone(&build_state)));
+                *hud_slot_build.borrow_mut() = Some(hud);
+                *models_slot_build.borrow_mut() = Some(models);
                 app.step();
                 app
             },
@@ -437,7 +299,7 @@ pub fn run_window(config: PreviewConfig) -> Result<(), String> {
                     }
                 }
                 if !st.pending_model_actions.is_empty() {
-                    let m_actions: Vec<ModelUiAction> =
+                    let m_actions: Vec<super::hud::ModelUiAction> =
                         st.pending_model_actions.drain(..).collect();
                     if let Some(models) = models_slot.borrow_mut().as_mut() {
                         for m_action in m_actions {
@@ -537,7 +399,7 @@ pub fn run_window(config: PreviewConfig) -> Result<(), String> {
                 }
 
                 // 6. Push title, cursor pointer & resize stage targets (partial Guest damage
-                //    and coalesced input flushes are finalized in `PreviewHostPlugin::on_tick`
+                //    and coalesced input flushes are finalized in `studio_host_flush_system`
                 //    right before Host paints, ensuring zero 1-frame latency).
                 app.backend.set_cursor_pointer(st.cursor_pointer);
                 if st.title_dirty {
@@ -567,6 +429,7 @@ pub fn run_window(config: PreviewConfig) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use mirui::core::model::ModelHandle;
     use mirui::input::event::input::{PointerKind, TextCommitted};
     use mirui::surface::framebuf::FramebufSurface;
     use mirui::types::Fixed;
@@ -589,36 +452,12 @@ mod tests {
             true,
         )));
 
-        let hud_slot: Rc<RefCell<Option<PreviewHudHandle>>> = Rc::new(RefCell::new(None));
         let fonts = build_preview_font_manager(&[]).expect("fonts");
         let mut app = App::builder(FramebufSurface::headless(win_w, win_h))
             .with_fonts(fonts)
             .with_config(AppConfig::default())
             .build();
-        let _ = app.set_theme(studio_theme_for(shared.borrow().session.theme()));
-        app.with_default_systems();
-        app.with_widget(stage_dot_grid_view::view());
-        app.with_widget(stage_bezel_view::view());
-        app.with_widget(guest_viewport_view::view());
-        app.with_widget(preview_tile_thumb_view::view());
-        app.with_widget(studio_elevation_view::view());
-        app.with_widget(studio_button_view::view());
-        app.add_resource(StudioHoverTracker(Rc::clone(&shared)));
-        app.add_system(studio_hover_sync_system::system());
-        app.add_plugin(PreviewHostPlugin {
-            state: Rc::clone(&shared),
-            hud_slot: Rc::clone(&hud_slot),
-        });
-
-        let initial_hud = shared.borrow().build_hud_model();
-        let hud = app.add_model(initial_hud).finish();
-        *hud_slot.borrow_mut() = Some(hud.clone());
-        let models = app.add_model(ModelInspectorHud::default()).finish();
-        let root = app.spawn_root().id();
-        app.compose(
-            root,
-            preview_host_ui(hud.clone(), models, Rc::clone(&shared)),
-        );
+        let (_hud, _models) = install_preview_host(&mut app, &shared);
         app.step();
 
         // Sweep pointer across 9 positions over the guest canvas (catches eyedropper/OOB bugs).
@@ -627,7 +466,7 @@ mod tests {
             (400, 260),
             (380, 240),
             (420, 280),
-            (620, 64),
+            (620, 98),
             (200, 400),
             (750, 480),
             (120, 120),
@@ -642,22 +481,33 @@ mod tests {
             app.step();
         }
 
-        // Click, type, and Escape-blur (verifies FONT TextInput presents in the exact same step).
+        // Click, type, and Escape-blur (verifies FONT TextInput presents and blurs cleanly).
+        let is_font = shared
+            .borrow()
+            .session
+            .active_asset()
+            .is_some_and(|a| a.kind == crate::preview::AssetKind::Font);
         app.send_input(InputEvent::PointerDown {
             kind: PointerKind::Mouse,
             id: 0,
             button: mirui::surface::PointerButton::Primary,
             x: Fixed::from_int(620),
-            y: Fixed::from_int(64),
+            y: Fixed::from_int(98),
         });
         app.send_input(InputEvent::PointerUp {
             kind: PointerKind::Mouse,
             id: 0,
             button: mirui::surface::PointerButton::Primary,
             x: Fixed::from_int(620),
-            y: Fixed::from_int(64),
+            y: Fixed::from_int(98),
         });
         app.step();
+        if is_font {
+            assert!(
+                shared.borrow().session.guest_wants_keyboard(),
+                "clicking FONT specimen input must focus Guest TextInput"
+            );
+        }
         app.send_input(InputEvent::TextCommitted(TextCommitted::new("XYZ")));
         let _ = app.try_step();
         app.send_input(InputEvent::Key {
@@ -668,6 +518,12 @@ mod tests {
             modifiers: None,
         });
         app.step();
+        if is_font {
+            assert!(
+                !shared.borrow().session.guest_wants_keyboard(),
+                "pressing Escape inside FONT specimen input must blur Guest focus cleanly"
+            );
+        }
 
         // Drag pan + native trackpad 2D pan (`Wheel`) + trackpad two-finger pinch (`Pinch`).
         app.send_input(InputEvent::PointerDown {
@@ -871,37 +727,13 @@ mod tests {
         let surface = FramebufSurface::new(win_w, win_h, move |_, rect| {
             flushed_cb.borrow_mut().push(rect);
         });
-        let hud_slot: Rc<RefCell<Option<PreviewHudHandle>>> = Rc::new(RefCell::new(None));
         let fonts = build_preview_font_manager(&[]).expect("fonts");
         let mut app = App::builder(surface)
             .with_fonts(fonts)
             .with_config(AppConfig::default())
             .build();
-        let _ = app.set_theme(studio_theme_for(shared.borrow().session.theme()));
-        app.with_default_systems();
-        app.with_widget(stage_dot_grid_view::view());
-        app.with_widget(stage_bezel_view::view());
-        app.with_widget(guest_viewport_view::view());
-        app.with_widget(preview_tile_thumb_view::view());
-        app.with_widget(studio_elevation_view::view());
-        app.with_widget(studio_button_view::view());
-        app.add_resource(StudioHoverTracker(Rc::clone(&shared)));
-        app.add_system(studio_hover_sync_system::system());
-        app.add_plugin(PreviewHostPlugin {
-            state: Rc::clone(&shared),
-            hud_slot: Rc::clone(&hud_slot),
-        });
-
-        let initial_hud = shared.borrow().build_hud_model();
-        let mut hud = app.add_model(initial_hud).finish();
-        *hud_slot.borrow_mut() = Some(hud.clone());
-        let mut models = app.add_model(ModelInspectorHud::default()).finish();
+        let (mut hud, mut models) = install_preview_host(&mut app, &shared);
         shared.borrow_mut().sync_models_if_needed(&mut models, true);
-        let root = app.spawn_root().id();
-        app.compose(
-            root,
-            preview_host_ui(hud.clone(), models, Rc::clone(&shared)),
-        );
         app.step();
 
         // Settle at 320x240 first.
@@ -1047,33 +879,12 @@ mod tests {
         let surface = FramebufSurface::new(win_w, win_h, move |_, rect| {
             flushed_cb.borrow_mut().push(rect);
         });
-        let hud_slot: Rc<RefCell<Option<PreviewHudHandle>>> = Rc::new(RefCell::new(None));
         let fonts = build_preview_font_manager(&[]).expect("fonts");
         let mut app = App::builder(surface)
             .with_fonts(fonts)
             .with_config(AppConfig::default())
             .build();
-        let _ = app.set_theme(studio_theme_for(shared.borrow().session.theme()));
-        app.with_default_systems();
-        app.with_widget(stage_dot_grid_view::view());
-        app.with_widget(stage_bezel_view::view());
-        app.with_widget(guest_viewport_view::view());
-        app.with_widget(preview_tile_thumb_view::view());
-        app.with_widget(studio_elevation_view::view());
-        app.with_widget(studio_button_view::view());
-        app.add_resource(StudioHoverTracker(Rc::clone(&shared)));
-        app.add_system(studio_hover_sync_system::system());
-        app.add_plugin(PreviewHostPlugin {
-            state: Rc::clone(&shared),
-            hud_slot: Rc::clone(&hud_slot),
-        });
-
-        let initial_hud = shared.borrow().build_hud_model();
-        let hud = app.add_model(initial_hud).finish();
-        *hud_slot.borrow_mut() = Some(hud.clone());
-        let models = app.add_model(ModelInspectorHud::default()).finish();
-        let root = app.spawn_root().id();
-        app.compose(root, preview_host_ui(hud, models, Rc::clone(&shared)));
+        let (_hud, _models) = install_preview_host(&mut app, &shared);
         app.step();
 
         // 1. Drag pan across checkerboard (must dirty only sprite halo union, not full stage).
@@ -1171,36 +982,12 @@ mod tests {
             1,
             true,
         )));
-        let hud_slot: Rc<RefCell<Option<PreviewHudHandle>>> = Rc::new(RefCell::new(None));
         let fonts = build_preview_font_manager(&[]).expect("fonts");
         let mut app = App::builder(FramebufSurface::headless(win_w, win_h))
             .with_fonts(fonts)
             .with_config(AppConfig::default())
             .build();
-        let _ = app.set_theme(studio_theme_for(shared.borrow().session.theme()));
-        app.with_default_systems();
-        app.with_widget(stage_dot_grid_view::view());
-        app.with_widget(stage_bezel_view::view());
-        app.with_widget(guest_viewport_view::view());
-        app.with_widget(preview_tile_thumb_view::view());
-        app.with_widget(studio_elevation_view::view());
-        app.with_widget(studio_button_view::view());
-        app.add_resource(StudioHoverTracker(Rc::clone(&shared)));
-        app.add_system(studio_hover_sync_system::system());
-        app.add_plugin(PreviewHostPlugin {
-            state: Rc::clone(&shared),
-            hud_slot: Rc::clone(&hud_slot),
-        });
-
-        let initial_hud = shared.borrow().build_hud_model();
-        let hud = app.add_model(initial_hud).finish();
-        *hud_slot.borrow_mut() = Some(hud.clone());
-        let models = app.add_model(ModelInspectorHud::default()).finish();
-        let root = app.spawn_root().id();
-        app.compose(
-            root,
-            preview_host_ui(hud.clone(), models.clone(), Rc::clone(&shared)),
-        );
+        let (hud, models) = install_preview_host(&mut app, &shared);
         app.step();
         (app, shared, hud, models)
     }
@@ -1225,8 +1012,7 @@ mod tests {
 
     fn assert_matches_clean_redraw(app: &mut HeadlessHostApp, win_w: u16, win_h: u16, label: &str) {
         let incremental = read_headless_rgba(app, win_w, win_h);
-        app.world
-            .invalidate_rect(mirui::types::Rect::new(0, 0, win_w, win_h));
+        app.request_redraw();
         app.step();
         let clean = read_headless_rgba(app, win_w, win_h);
         let mut diff_pixels = 0usize;
@@ -1366,7 +1152,7 @@ mod tests {
             );
         }
         assert!(
-            app.world.find_by_id("studio_preview_matrix").is_some(),
+            app.find_by_id("studio_preview_matrix").is_some(),
             "preview matrix overlay must mount"
         );
         assert_matches_clean_redraw(&mut app, win_w, win_h, "preview matrix open");
@@ -1385,20 +1171,15 @@ mod tests {
     #[test]
     fn state_sidebar_animates_smoothly_on_open_and_close() {
         use super::super::hud::MODELS_PANEL_WIDTH;
-        use mirui::ui::ComputedRect;
 
         let (win_w, win_h) = (960u16, 720u16);
         let (mut app, shared, _hud, mut models) = spawn_pace_studio_app(win_w, win_h);
 
         let sidebar_w = |app: &HeadlessHostApp| -> f32 {
             let e = app
-                .world
                 .find_by_id("studio_models_sidebar_wrap")
                 .expect("sidebar wrapper always mounted");
-            app.world
-                .get::<ComputedRect>(e)
-                .map(|r| r.0.w.to_f32())
-                .unwrap_or(0.0)
+            app.rect_of(e).map(|r| r.w.to_f32()).unwrap_or(0.0)
         };
         assert_eq!(sidebar_w(&app), 0.0, "sidebar starts closed at width 0");
 
@@ -1618,9 +1399,457 @@ mod tests {
         assert!(!shared.borrow().hud_visible);
         let dock_center_x = Fixed::from_int(i32::from(win_w) / 2);
         let dock_center_y = Fixed::from_int(i32::from(win_h) - 24);
+        let hit = app.hit_test(dock_center_x, dock_center_y);
         assert!(
-            !point_in_host_overlay(&app.world, dock_center_x, dock_center_y),
-            "hidden dock after Tab must not intercept pointer events"
+            hit.is_none() || hit == app.find_by_id("studio_guest_viewport"),
+            "hidden dock after Tab must not intercept pointer events, got {hit:?}"
+        );
+    }
+
+    #[test]
+    fn floating_overlay_non_button_space_blocks_guest_while_buttons_work() {
+        let dir = std::env::temp_dir().join("mircc_overlay_hit_target_test");
+        let _ = std::fs::create_dir_all(&dir);
+        let mirx_path = dir.join("overlay_guard.mirx");
+
+        let surface = mirx::image::SurfaceDescriptor::new(
+            48,
+            48,
+            mirx::image::SampleLayout::RGBA8888,
+            mirx::image::ColorDescription::SRGB,
+        )
+        .expect("rgba descriptor");
+        let pixels = vec![0x88u8; 48 * 48 * 4];
+        let payload = mirx::image::RawImageAsset::new(surface, &[&pixels])
+            .encode()
+            .expect("encode rgba");
+        let mut doc = mirx::Document::new();
+        doc.push_image_ref(mirx::image::ImageRef::open(&payload).expect("open rgba"))
+            .expect("push rgba");
+        std::fs::write(
+            &mirx_path,
+            doc.encode(&mirx::document::EncodeOptions::default())
+                .expect("encode doc"),
+        )
+        .expect("write mirx");
+
+        let (win_w, win_h) = (960u16, 680u16);
+        let stage_h = win_h - HUD_HEIGHT as u16;
+        let cfg = PreviewConfig::new(&mirx_path).with_hud(true);
+        let mut session = PreviewSession::open_interactive(cfg).expect("open asset mirx");
+        session.resize_guest(win_w, stage_h);
+        let (w, h, rgba) = session.guest_rgba_pixels();
+        let initial_frame = GuestFrameBuffer::from_rgba(w, h, rgba);
+        let mut host_state =
+            SharedHostState::new(session, initial_frame, (win_w, stage_h), 1, true);
+        host_state.inspector_open = true;
+        host_state.help_open = true;
+        let shared = Rc::new(RefCell::new(host_state));
+
+        let fonts = build_preview_font_manager(&[]).expect("fonts");
+        let mut app = App::builder(FramebufSurface::headless(win_w, win_h))
+            .with_fonts(fonts)
+            .with_config(AppConfig::default())
+            .build();
+        let (_hud, _models) = install_preview_host(&mut app, &shared);
+        app.step();
+
+        let viewport_ent = app
+            .find_by_id("studio_guest_viewport")
+            .expect("guest viewport");
+        let initial_zoom = shared.borrow().session.asset_zoom_label();
+
+        // Non-button space inside all 3 floating overlays must hit the overlay itself
+        // and never leak pointer drag, Wheel, or Magnify through to the Guest canvas.
+        for overlay_id in [
+            "studio_help_popover",
+            "studio_inspector_popover",
+            "studio_stage_dock",
+        ] {
+            let ent = app
+                .find_by_id(overlay_id)
+                .unwrap_or_else(|| panic!("{overlay_id} must be mounted"));
+            let rect = app
+                .rect_of(ent)
+                .unwrap_or_else(|| panic!("{overlay_id} must have ComputedRect"));
+            let (px, py) = if overlay_id == "studio_help_popover" {
+                (
+                    rect.x + Fixed::from_f32(rect.w.to_f32() * 0.5),
+                    rect.y + Fixed::from_f32(rect.h.to_f32() * 0.5),
+                )
+            } else {
+                // Inside container padding (`hv_px(5..7, 4)`), strictly off any child button.
+                (rect.x + Fixed::from_int(2), rect.y + Fixed::from_int(2))
+            };
+            assert_eq!(
+                app.hit_test(px, py),
+                Some(ent),
+                "non-button space in {overlay_id} must hit the overlay container, not Guest"
+            );
+
+            app.send_input(InputEvent::PointerDown {
+                kind: PointerKind::Mouse,
+                id: 0,
+                button: mirui::surface::PointerButton::Primary,
+                x: px,
+                y: py,
+            });
+            app.send_input(InputEvent::PointerMove {
+                kind: PointerKind::Mouse,
+                id: 0,
+                x: px + Fixed::from_int(24),
+                y: py + Fixed::from_int(16),
+            });
+            app.send_input(InputEvent::PointerUp {
+                kind: PointerKind::Mouse,
+                id: 0,
+                button: mirui::surface::PointerButton::Primary,
+                x: px + Fixed::from_int(24),
+                y: py + Fixed::from_int(16),
+            });
+            app.send_input(InputEvent::Wheel {
+                dx: Fixed::from_int(-40),
+                dy: Fixed::from_int(32),
+                x: px,
+                y: py,
+            });
+            app.send_input(InputEvent::Magnify {
+                delta: Fixed::from_f32(0.45),
+                x: px,
+                y: py,
+            });
+            app.step();
+
+            assert_eq!(
+                shared.borrow().session.asset_zoom_label(),
+                initial_zoom,
+                "events over {overlay_id} non-button space must not leak to Guest"
+            );
+        }
+
+        // Clicking an actual button inside `studio_stage_dock` must still dispatch its HudAction.
+        let dock_ent = app.find_by_id("studio_stage_dock").expect("stage dock");
+        let dock_rect = app.rect_of(dock_ent).expect("stage dock rect");
+        let dock_mid_y = dock_rect.y + Fixed::from_f32(dock_rect.h.to_f32() * 0.5);
+        let mut button_pt = None;
+        let x_start = dock_rect.x.to_int() + 8;
+        let x_end = (dock_rect.x + dock_rect.w).to_int() - 8;
+        let mut probe_x = x_start;
+        while probe_x < x_end {
+            let fx = Fixed::from_int(probe_x);
+            if let Some(hit) = app.hit_test(fx, dock_mid_y)
+                && hit != dock_ent
+                && hit != viewport_ent
+            {
+                button_pt = Some((fx, dock_mid_y));
+                break;
+            }
+            probe_x += 4;
+        }
+        let (bx, by) = button_pt.expect("studio_stage_dock must contain clickable StudioButton");
+        shared.borrow_mut().pending_actions.clear();
+        app.send_input(InputEvent::PointerDown {
+            kind: PointerKind::Mouse,
+            id: 0,
+            button: mirui::surface::PointerButton::Primary,
+            x: bx,
+            y: by,
+        });
+        app.send_input(InputEvent::PointerUp {
+            kind: PointerKind::Mouse,
+            id: 0,
+            button: mirui::surface::PointerButton::Primary,
+            x: bx,
+            y: by,
+        });
+        app.step();
+        assert!(
+            !shared.borrow().pending_actions.is_empty(),
+            "clicking button inside studio_stage_dock must enqueue HudAction"
+        );
+
+        // Magnifying on open stage space outside overlays must still reach Guest.
+        let stage_x = Fixed::from_int(i32::from(win_w) / 2);
+        let stage_y = Fixed::from_int(HUD_HEIGHT + 60);
+        assert_eq!(app.hit_test(stage_x, stage_y), Some(viewport_ent));
+        app.send_input(InputEvent::Magnify {
+            delta: Fixed::from_f32(0.45),
+            x: stage_x,
+            y: stage_y,
+        });
+        app.step();
+        assert_ne!(
+            shared.borrow().session.asset_zoom_label(),
+            initial_zoom,
+            "Magnify on open stage must reach Guest asset canvas"
+        );
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn model_editor_text_input_preserves_shortcuts_and_blocks_host_leaks() {
+        use mirui::input::event::input::{KEY_A, KeyModifiers};
+
+        let (win_w, win_h) = (960u16, 720u16);
+        let (mut app, shared, _hud, mut models) = spawn_pace_studio_app(win_w, win_h);
+
+        // Open State sidebar (`S`) and populate model rows.
+        app.send_input(InputEvent::Key {
+            code: 0,
+            physical: Some(PhysicalKey::KeyS),
+            pressed: true,
+            repeat: Some(false),
+            modifiers: None,
+        });
+        app.step();
+        shared.borrow_mut().sync_models_if_needed(&mut models, true);
+        app.step();
+
+        // Start inline editing on the first editable row in Pace's live model.
+        let inline_op = {
+            let mut found = None;
+            let len = models.rows().len();
+            for i in 0..len {
+                if let Some(row) = models.rows().get(i) {
+                    let op = row.read(|r| r.primary_op.clone());
+                    if matches!(op, super::super::hud::RowTapOp::Inline(_)) {
+                        found = Some(op);
+                        break;
+                    }
+                }
+            }
+            found.expect("Pace model must expose at least one inline-editable field")
+        };
+        shared.borrow_mut().apply_model_action(
+            super::super::hud::ModelUiAction::RowOp(inline_op),
+            &mut models,
+        );
+        app.step();
+        app.step();
+
+        assert!(
+            app.find_by_id("studio_model_editor_input").is_some(),
+            "inline model editor TextInput must be mounted"
+        );
+        assert!(
+            app.wants_keyboard(),
+            "inline model editor TextInput must hold focus"
+        );
+
+        // 1. `Cmd+A` must select all text (`BubbleControl::Allow` -> `Shortcut::apply`)
+        //    so subsequent `TextCommitted` replaces the entire text instead of appending.
+        let _ = models.editor_doc().set_text("12345");
+        app.step();
+        app.send_input(InputEvent::Key {
+            code: KEY_A,
+            physical: Some(PhysicalKey::KeyA),
+            pressed: true,
+            repeat: Some(false),
+            modifiers: Some(KeyModifiers {
+                meta: true,
+                ..KeyModifiers::default()
+            }),
+        });
+        app.send_input(InputEvent::TextCommitted(TextCommitted::new("99")));
+        app.step();
+        assert_eq!(
+            models.editor_doc().read(|s| s.to_string()),
+            "99",
+            "Cmd+A must select all inside studio_model_editor_input"
+        );
+
+        // 2. `Tab` and `F2` must not toggle HUD/Assets or leak to Guest while editing text.
+        shared.borrow_mut().guest_input_pending = false;
+        for key in [PhysicalKey::Tab, PhysicalKey::F2] {
+            app.send_input(InputEvent::Key {
+                code: 0,
+                physical: Some(key),
+                pressed: true,
+                repeat: Some(false),
+                modifiers: None,
+            });
+            assert!(
+                shared.borrow().hud_visible,
+                "{key:?} while editing TextInput must not toggle HUD"
+            );
+            assert!(
+                !shared.borrow().session.is_asset_mode(),
+                "{key:?} while editing TextInput must not toggle Assets"
+            );
+            assert!(
+                !shared.borrow().guest_input_pending,
+                "{key:?} while editing TextInput must not leak to Guest"
+            );
+            app.step();
+        }
+
+        // 3. `Cmd+S` must still trigger SaveSnapshot while editing text.
+        shared.borrow_mut().flash_note = None;
+        app.send_input(InputEvent::Key {
+            code: 0,
+            physical: Some(PhysicalKey::KeyS),
+            pressed: true,
+            repeat: Some(false),
+            modifiers: Some(KeyModifiers {
+                meta: true,
+                ..KeyModifiers::default()
+            }),
+        });
+        app.step();
+        let saved_note = shared
+            .borrow()
+            .flash_note
+            .as_ref()
+            .map(|(msg, _)| msg.clone())
+            .expect("Cmd+S while editing TextInput must trigger SaveSnapshot");
+        assert!(
+            saved_note.starts_with("Saved "),
+            "expected SaveSnapshot flash note, got `{saved_note}`"
+        );
+        if let Some(rest) = saved_note.strip_prefix("Saved ") {
+            let path = rest.split(" (").next().unwrap_or(rest).trim();
+            let _ = std::fs::remove_file(path);
+        }
+
+        // 4. `Escape` must enqueue `CancelInlineEdit` and close/blur inline edit cleanly.
+        shared.borrow_mut().pending_model_actions.clear();
+        app.send_input(InputEvent::Key {
+            code: 27,
+            physical: Some(PhysicalKey::Escape),
+            pressed: true,
+            repeat: Some(false),
+            modifiers: None,
+        });
+        app.step();
+        let m_actions: Vec<super::super::hud::ModelUiAction> = shared
+            .borrow_mut()
+            .pending_model_actions
+            .drain(..)
+            .collect();
+        assert!(
+            matches!(
+                m_actions.as_slice(),
+                [super::super::hud::ModelUiAction::CancelInlineEdit]
+            ),
+            "Escape while editing TextInput must cancel inline model edit, got {m_actions:?}"
+        );
+        for act in m_actions {
+            shared.borrow_mut().apply_model_action(act, &mut models);
+        }
+        app.step();
+        assert!(
+            !models.editing_active(),
+            "CancelInlineEdit must close the inline editor banner"
+        );
+        assert!(
+            !app.wants_keyboard(),
+            "CancelInlineEdit must blur studio_model_editor_input"
+        );
+    }
+
+    #[test]
+    fn hover_transitions_clear_eyedropper_and_button_hover() {
+        let (win_w, win_h) = (960u16, 720u16);
+        let (mut app, shared, _hud, _models) = spawn_pace_studio_app(win_w, win_h);
+
+        // Open Inspector (`I`) so UI-mode eyedropper sampling is active.
+        app.send_input(InputEvent::Key {
+            code: 0,
+            physical: Some(PhysicalKey::KeyI),
+            pressed: true,
+            repeat: Some(false),
+            modifiers: None,
+        });
+        app.step();
+
+        let vp_ent = app
+            .find_by_id("studio_guest_viewport")
+            .expect("guest viewport mounted");
+        let vp_rect = app.rect_of(vp_ent).expect("guest viewport rect");
+        let vp_cx = vp_rect.x + Fixed::from_f32(vp_rect.w.to_f32() * 0.5);
+        let vp_cy = vp_rect.y + Fixed::from_f32(vp_rect.h.to_f32() * 0.5);
+
+        // 1. Hovering inside GuestViewportView activates eyedropper.
+        app.send_input(InputEvent::PointerMove {
+            kind: PointerKind::Mouse,
+            id: 0,
+            x: vp_cx,
+            y: vp_cy,
+        });
+        app.step();
+        assert!(
+            shared.borrow().eyedropper.is_some(),
+            "hovering GuestViewportView must populate eyedropper"
+        );
+
+        // 2. Moving off GuestViewportView onto stage margin clears eyedropper via HoverChanged(false).
+        app.send_input(InputEvent::PointerMove {
+            kind: PointerKind::Mouse,
+            id: 0,
+            x: Fixed::from_int(20),
+            y: Fixed::from_int(HUD_HEIGHT + 20),
+        });
+        app.step();
+        assert!(
+            shared.borrow().eyedropper.is_none(),
+            "leaving GuestViewportView onto stage margin must clear eyedropper"
+        );
+
+        // 3. Re-enter GuestViewportView, then move onto floating inspector popover -> clears eyedropper.
+        app.send_input(InputEvent::PointerMove {
+            kind: PointerKind::Mouse,
+            id: 0,
+            x: vp_cx,
+            y: vp_cy,
+        });
+        app.step();
+        assert!(shared.borrow().eyedropper.is_some());
+
+        let insp_ent = app
+            .find_by_id("studio_inspector_popover")
+            .expect("inspector popover mounted");
+        let insp_rect = app.rect_of(insp_ent).expect("inspector popover rect");
+        app.send_input(InputEvent::PointerMove {
+            kind: PointerKind::Mouse,
+            id: 0,
+            x: insp_rect.x + Fixed::from_int(2),
+            y: insp_rect.y + Fixed::from_int(2),
+        });
+        app.step();
+        assert!(
+            shared.borrow().eyedropper.is_none(),
+            "moving onto floating overlay must clear eyedropper via HoverChanged(false)"
+        );
+
+        // 4. Hover a top-strip StudioButton (`Snap`), then move straight onto GuestViewportView:
+        //    StudioButton hover must clear cleanly while eyedropper re-activates.
+        app.send_input(InputEvent::PointerMove {
+            kind: PointerKind::Mouse,
+            id: 0,
+            x: Fixed::from_int(i32::from(win_w) - 36),
+            y: Fixed::from_int(18),
+        });
+        app.step();
+        assert!(
+            shared.borrow().cursor_pointer && shared.borrow().hovered_hint.is_some(),
+            "hovering top-strip StudioButton must activate pointer cursor and hint"
+        );
+
+        app.send_input(InputEvent::PointerMove {
+            kind: PointerKind::Mouse,
+            id: 0,
+            x: vp_cx,
+            y: vp_cy,
+        });
+        app.step();
+        assert!(
+            !shared.borrow().cursor_pointer && shared.borrow().hovered_hint.is_none(),
+            "moving from StudioButton onto GuestViewportView must clear button hover"
+        );
+        assert!(
+            shared.borrow().eyedropper.is_some(),
+            "moving from StudioButton onto GuestViewportView must re-activate eyedropper"
         );
     }
 }

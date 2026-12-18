@@ -6,7 +6,6 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use mirui::anim::without_animation;
 use mirui::core::model::ModelList;
-use mirui::ecs::World;
 use mirui::render::texture::{AlignedBytes, ColorFormat, SharedTexturePixels, Texture};
 use mirui::types::{Fixed, PhysicalRect, Rect};
 
@@ -622,6 +621,7 @@ pub(crate) struct SharedHostState {
     pub(crate) session: PreviewSession,
     pub(crate) frame: Option<GuestFrameBuffer>,
     pub(crate) guest_rect: Rect,
+    pub(crate) viewport_size: (Fixed, Fixed),
     pub(crate) stage_target_rect: Rect,
     pub(crate) stage_size: (u16, u16),
     pub(crate) scale: u8,
@@ -680,6 +680,10 @@ impl SharedHostState {
             session,
             frame,
             guest_rect: Rect::new(0, 0, gw, gh),
+            viewport_size: (
+                Fixed::from_int(i32::from(gw)),
+                Fixed::from_int(i32::from(gh)),
+            ),
             stage_target_rect: Rect::ZERO,
             stage_size,
             scale: scale.clamp(1, 6),
@@ -718,6 +722,8 @@ impl SharedHostState {
         };
         let targets = this.compute_stage_targets();
         this.record_stage_target_rect(targets);
+        this.guest_rect = this.stage_target_rect;
+        this.viewport_size = (targets.vis_w, targets.vis_h);
         this
     }
 
@@ -747,24 +753,20 @@ impl SharedHostState {
         }
     }
 
-    pub(crate) fn guest_damage_to_host_rect(&self, damage: PhysicalRect) -> Option<Rect> {
-        if damage.is_empty() || self.guest_rect.w <= Fixed::ZERO || self.guest_rect.h <= Fixed::ZERO
-        {
+    pub(crate) fn guest_damage_to_local_rect(&self, damage: PhysicalRect) -> Option<Rect> {
+        let (vw_fixed, vh_fixed) = self.effective_viewport_size();
+        if damage.is_empty() || vw_fixed <= Fixed::ZERO || vh_fixed <= Fixed::ZERO {
             return None;
         }
         let (gw, gh) = self.session.logical_size();
-        let sx = self.guest_rect.w.to_f32() / f32::from(gw.max(1));
-        let sy = self.guest_rect.h.to_f32() / f32::from(gh.max(1));
-        let gx0 = self.guest_rect.x.to_f32();
-        let gy0 = self.guest_rect.y.to_f32();
-        let gx1 = gx0 + self.guest_rect.w.to_f32();
-        let gy1 = gy0 + self.guest_rect.h.to_f32();
-        let x0 = (gx0 + f32::from(damage.x()) * sx - 1.0).floor().max(gx0);
-        let y0 = (gy0 + f32::from(damage.y()) * sy - 1.0).floor().max(gy0);
-        let x1 = (gx0 + f32::from(damage.right()) * sx + 1.0).ceil().min(gx1);
-        let y1 = (gy0 + f32::from(damage.bottom()) * sy + 1.0)
-            .ceil()
-            .min(gy1);
+        let vw = vw_fixed.to_f32();
+        let vh = vh_fixed.to_f32();
+        let sx = vw / f32::from(gw.max(1));
+        let sy = vh / f32::from(gh.max(1));
+        let x0 = (f32::from(damage.x()) * sx - 1.0).floor().max(0.0);
+        let y0 = (f32::from(damage.y()) * sy - 1.0).floor().max(0.0);
+        let x1 = (f32::from(damage.right()) * sx + 1.0).ceil().min(vw);
+        let y1 = (f32::from(damage.bottom()) * sy + 1.0).ceil().min(vh);
         if x1 <= x0 || y1 <= y0 {
             return None;
         }
@@ -776,14 +778,15 @@ impl SharedHostState {
         ))
     }
 
-    /// Flush coalesced Guest pixel damage and HUD/eyedropper state directly into
-    /// Host's `World` and `PreviewHud` before Host paints so interactive inputs
-    /// present in the exact same vsync frame with zero 1-frame latency.
+    /// Flush coalesced Guest pixel damage and HUD/eyedropper state into
+    /// [`PreviewHud`] before Host paints so interactive inputs present in the
+    /// exact same vsync frame with zero 1-frame latency. Returns any partial
+    /// Guest damage rect that should be submitted via `Commands::invalidate_local_rect`.
     pub(crate) fn flush_guest_and_hud_to_host(
         &mut self,
-        world: &mut World,
+        display_size: (u16, u16),
         hud: &mut PreviewHudHandle,
-    ) {
+    ) -> Option<PhysicalRect> {
         if self.guest_input_pending {
             self.guest_input_pending = false;
             let damage = self.session.step_after_input();
@@ -812,14 +815,12 @@ impl SharedHostState {
         let damage = core::mem::replace(&mut self.pending_guest_damage, PhysicalRect::EMPTY);
 
         if hud_dirty {
-            if let Some(info) = world.resource::<mirui::surface::DisplayInfo>() {
-                let next_stage = (
-                    info.width.saturating_sub(self.chrome_width()).max(1),
-                    info.height.saturating_sub(self.chrome_height()).max(1),
-                );
-                if self.stage_size != next_stage {
-                    self.stage_size = next_stage;
-                }
+            let next_stage = (
+                display_size.0.saturating_sub(self.chrome_width()).max(1),
+                display_size.1.saturating_sub(self.chrome_height()).max(1),
+            );
+            if self.stage_size != next_stage {
+                self.stage_size = next_stage;
             }
             self.push_hud_with_frame(hud, frame_dirty);
         } else {
@@ -838,13 +839,7 @@ impl SharedHostState {
             }
         }
 
-        if !frame_dirty && !damage.is_empty() {
-            if let Some(host_rect) = self.guest_damage_to_host_rect(damage) {
-                world.invalidate_rect(host_rect);
-            } else {
-                hud.bump_frame();
-            }
-        }
+        (!frame_dirty && !damage.is_empty()).then_some(damage)
     }
 
     pub(crate) fn window_title(&self) -> String {
@@ -1820,22 +1815,40 @@ impl SharedHostState {
         }
     }
 
-    pub(crate) fn map_pointer_to_guest(
+    fn effective_viewport_size(&self) -> (Fixed, Fixed) {
+        if self.viewport_size.0 > Fixed::ZERO && self.viewport_size.1 > Fixed::ZERO {
+            self.viewport_size
+        } else {
+            (self.guest_rect.w, self.guest_rect.h)
+        }
+    }
+
+    pub(crate) fn is_local_point_inside_viewport(&self, local_x: Fixed, local_y: Fixed) -> bool {
+        let (vw, vh) = self.effective_viewport_size();
+        vw > Fixed::ZERO
+            && vh > Fixed::ZERO
+            && local_x >= Fixed::ZERO
+            && local_x < vw
+            && local_y >= Fixed::ZERO
+            && local_y < vh
+    }
+
+    pub(crate) fn map_local_pointer_to_guest(
         &self,
-        hx: Fixed,
-        hy: Fixed,
+        local_x: Fixed,
+        local_y: Fixed,
         allow_outside: bool,
     ) -> Option<(Fixed, Fixed)> {
         if self.preview_matrix_open {
             return None;
         }
-        let r = self.guest_rect;
-        if r.w <= Fixed::ZERO || r.h <= Fixed::ZERO {
+        let (vw, vh) = self.effective_viewport_size();
+        if vw <= Fixed::ZERO || vh <= Fixed::ZERO {
             return None;
         }
         let (gw, gh) = self.session.logical_size();
-        let rel_x = (hx - r.x).to_f32() / r.w.to_f32();
-        let rel_y = (hy - r.y).to_f32() / r.h.to_f32();
+        let rel_x = local_x.to_f32() / vw.to_f32();
+        let rel_y = local_y.to_f32() / vh.to_f32();
         if !allow_outside && (!(0.0..=1.0).contains(&rel_x) || !(0.0..=1.0).contains(&rel_y)) {
             return None;
         }

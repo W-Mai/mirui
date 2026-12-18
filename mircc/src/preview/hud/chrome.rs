@@ -9,15 +9,17 @@ use std::rc::Rc;
 use mirui::anim::SNAPPY;
 use mirui::core::model::ModelHandle;
 use mirui::ecs::Entity;
+use mirui::input::event::focus::FocusState;
+use mirui::input::event::input::InputEvent;
 use mirui::input::event::scroll::{ScrollAxis, ScrollConfig};
 use mirui::prelude::*;
 use mirui::types::{Color, Dimension, Fixed};
 use mirui::ui::IgnoreHitTest;
 use mirui::ui::layout::{AlignItems, FlexDirection, FlexWrap, JustifyContent, Padding, Position};
 use mirui::ui::theme::ThemedColor;
-use mirui::ui::widgets::BackgroundBlur;
+use mirui::ui::widgets::{BackgroundBlur, TextInput};
 
-use super::controls::{StudioButton, StudioButtonTone, StudioElevation};
+use super::controls::{StudioButton, StudioButtonTone, StudioElevation, StudioHoverTracker};
 use super::icons::*;
 use super::models::{ModelInspectorHud, compose_models_sidebar};
 use super::stage::{
@@ -32,6 +34,145 @@ type HostRef = Rc<RefCell<SharedHostState>>;
 
 fn push_action(state: &HostRef, action: HudAction) {
     state.borrow_mut().pending_actions.push(action);
+}
+
+#[mirui::event]
+fn guest_viewport_size_changed(ev: event!(SizeChanged), tracker: res!(StudioHoverTracker)) {
+    tracker.0.borrow_mut().viewport_size = (ev.new.width, ev.new.height);
+}
+
+#[mirui::event]
+fn guest_viewport_pointer_down(
+    ev: event!(PointerDown),
+    tracker: res!(StudioHoverTracker),
+    focus: res!(mut FocusState),
+    inputs: query!(TextInput),
+) -> bool {
+    let mut st = tracker.0.borrow_mut();
+    let Some((gx, gy)) = st.map_local_pointer_to_guest(ev.local_x, ev.local_y, true) else {
+        return false;
+    };
+    if focus.focused.is_some_and(|e| inputs.get(e).is_some()) {
+        focus.focused = None;
+    }
+    st.session.queue_input(InputEvent::PointerDown {
+        kind: ev.kind,
+        id: ev.id,
+        button: ev.button,
+        x: gx,
+        y: gy,
+    });
+    st.guest_input_pending = true;
+    if st.session.is_asset_spatial() {
+        st.eyedropper_dirty = true;
+    }
+    st.models_dirty = true;
+    true
+}
+
+#[mirui::event]
+fn guest_viewport_pointer_move(ev: event!(PointerMove), tracker: res!(StudioHoverTracker)) -> bool {
+    let mut st = tracker.0.borrow_mut();
+    let inside = st.is_local_point_inside_viewport(ev.local_x, ev.local_y);
+    let mapped = st.map_local_pointer_to_guest(ev.local_x, ev.local_y, true);
+    st.update_eyedropper(if inside { mapped } else { None });
+    if let Some((gx, gy)) = mapped {
+        st.session.queue_input(InputEvent::PointerMove {
+            kind: ev.kind,
+            id: ev.id,
+            x: gx,
+            y: gy,
+        });
+        st.guest_input_pending = true;
+    }
+    false
+}
+
+#[mirui::event]
+fn guest_viewport_pointer_up(ev: event!(PointerUp), tracker: res!(StudioHoverTracker)) -> bool {
+    let mut st = tracker.0.borrow_mut();
+    if let Some((gx, gy)) = st.map_local_pointer_to_guest(ev.local_x, ev.local_y, true) {
+        st.session.queue_input(InputEvent::PointerUp {
+            kind: ev.kind,
+            id: ev.id,
+            button: ev.button,
+            x: gx,
+            y: gy,
+        });
+        st.guest_input_pending = true;
+        st.models_dirty = true;
+    }
+    false
+}
+
+#[mirui::event]
+fn guest_viewport_pointer_cancel(
+    ev: event!(PointerCancel),
+    tracker: res!(StudioHoverTracker),
+) -> bool {
+    let mut st = tracker.0.borrow_mut();
+    if let Some((gx, gy)) = st.map_local_pointer_to_guest(ev.local_x, ev.local_y, true) {
+        st.session.queue_input(InputEvent::PointerCancel {
+            kind: ev.kind,
+            id: ev.id,
+            x: gx,
+            y: gy,
+        });
+        st.guest_input_pending = true;
+    }
+    false
+}
+
+#[mirui::event]
+fn guest_viewport_hover_changed(ev: event!(HoverChanged), tracker: res!(StudioHoverTracker)) {
+    if !ev.hovered {
+        let mut st = tracker.0.borrow_mut();
+        st.update_eyedropper(None);
+        if st.session.is_asset_spatial() && !st.session.guest_wants_pointer() {
+            st.session.queue_input(InputEvent::PointerLeave {
+                kind: PointerKind::Mouse,
+                id: 0,
+            });
+            st.guest_input_pending = true;
+        }
+    }
+}
+
+#[mirui::event]
+fn guest_viewport_wheel(ev: event!(Wheel), tracker: res!(StudioHoverTracker)) -> bool {
+    let mut st = tracker.0.borrow_mut();
+    let Some((gx, gy)) = st.map_local_pointer_to_guest(ev.local_x, ev.local_y, false) else {
+        return false;
+    };
+    st.session.queue_input(InputEvent::Wheel {
+        dx: ev.dx,
+        dy: ev.dy,
+        x: gx,
+        y: gy,
+    });
+    st.guest_input_pending = true;
+    if st.session.is_asset_spatial() {
+        st.eyedropper_dirty = true;
+    }
+    true
+}
+
+#[mirui::event]
+fn guest_viewport_magnify(ev: event!(Magnify), tracker: res!(StudioHoverTracker)) -> bool {
+    let mut st = tracker.0.borrow_mut();
+    let Some((gx, gy)) = st.map_local_pointer_to_guest(ev.local_x, ev.local_y, false) else {
+        return false;
+    };
+    st.session.queue_input(InputEvent::Magnify {
+        delta: ev.delta,
+        x: gx,
+        y: gy,
+    });
+    st.guest_input_pending = true;
+    if st.session.is_asset_spatial() {
+        st.eyedropper_dirty = true;
+    }
+    true
 }
 
 #[mirui::compose]
@@ -658,6 +799,7 @@ fn compose_inspector_popover(hud: model!(PreviewHud), state: HostRef) -> Entity 
             align: AlignItems::Center,
             shrink: Fixed::ZERO
         ) [
+            HitTarget,
             StudioElevation { strength: 1 },
             BackgroundBlur::new(8),
         ] {
@@ -927,6 +1069,7 @@ fn compose_shortcuts_popover() -> Entity {
             align: AlignItems::FlexStart,
             shrink: Fixed::ZERO
         ) [
+            HitTarget,
             StudioElevation { strength: 1 },
             BackgroundBlur::new(8),
         ] {
@@ -1026,6 +1169,7 @@ fn compose_floating_stage_dock(hud: model!(PreviewHud), state: HostRef) -> Entit
             align: AlignItems::Center,
             shrink: Fixed::ZERO
         ) [
+            HitTarget,
             StudioElevation { strength: 1 },
             BackgroundBlur::new(8),
         ] {
@@ -1381,7 +1525,9 @@ fn compose_preview_matrix(hud: model!(PreviewHud), state: HostRef) -> Entity {
             width: Dimension::FULL,
             height: Dimension::FULL,
             align: AlignItems::Stretch
-        ) {
+        ) [
+            HitTarget,
+        ] {
             Row (
                 width: Dimension::FULL,
                 height: 30,
@@ -1510,6 +1656,14 @@ pub(crate) fn preview_host_ui(
                                 screen_radius = SNAPPY,
                             )
                         )
+                            on SizeChanged(guest_viewport_size_changed::callback())
+                            on PointerDown(guest_viewport_pointer_down::callback())
+                            on PointerMove(guest_viewport_pointer_move::callback())
+                            on PointerUp(guest_viewport_pointer_up::callback())
+                            on PointerCancel(guest_viewport_pointer_cancel::callback())
+                            on HoverChanged(guest_viewport_hover_changed::callback())
+                            on Wheel(guest_viewport_wheel::callback())
+                            on Magnify(guest_viewport_magnify::callback())
                     }
                     if ${ hud.preview_matrix_open() } {
                         compose_preview_matrix (hud.clone(), Rc::clone(&state))

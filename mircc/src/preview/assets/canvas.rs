@@ -8,16 +8,13 @@
 use std::cell::RefCell;
 use std::time::Instant;
 
-use mirui::app::App;
-use mirui::app::plugin::Plugin;
 use mirui::core::cache::Handle;
-use mirui::ecs::World;
-use mirui::input::event::input::InputEvent;
+use mirui::ecs::Entity;
+use mirui::prelude::*;
 use mirui::render::command::{CompositeMode, DrawCommand};
-use mirui::render::factory::RendererFactory;
 use mirui::render::texture::{AlignedBytes, ColorFormat, SharedTexturePixels, Texture};
-use mirui::surface::{DisplayInfo, Surface};
-use mirui::types::{Color, Fixed, Point, Rect};
+use mirui::surface::DisplayInfo;
+use mirui::types::{Color, Dimension, Fixed, Point, Rect};
 use mirui::ui::theme::Theme;
 
 use super::{AssetBackdrop, AssetCanvasControl, AssetCanvasState, AssetPixelSample, AssetZoom};
@@ -682,19 +679,18 @@ pub(crate) fn asset_sprite_view(comp: component!(), paint: paint!(), theme: res!
     }
 }
 
-/// Interactive Guest plugin handling native trackpad two-finger pan (`Wheel`),
-/// pinch-to-zoom & `Cmd`/`Ctrl`+wheel zoom (`Pinch`), left-drag pan,
-/// double-click Fit reset, live source-pixel eyedropper, and syncing
-/// [`AssetCanvasState`] into [`AssetCanvasModel`].
-pub(crate) struct AssetCanvasPlugin {
+/// Resource holding Guest asset canvas state & reactive model handle so
+/// `asset_canvas_sync_system` and `AssetBackdropView` pointer/wheel/magnify
+/// handlers coordinate pan, zoom, hover, and resize without `Plugin` or raw ECS access.
+pub(crate) struct AssetCanvasHost {
     control: AssetCanvasControl,
-    model: Option<AssetCanvasModelHandle>,
+    model: AssetCanvasModelHandle,
     embedded_chrome: bool,
     is_vector: bool,
     last_synced: Option<AssetCanvasSnapshot>,
 }
 
-impl AssetCanvasPlugin {
+impl AssetCanvasHost {
     pub(crate) fn new(
         control: AssetCanvasControl,
         model: AssetCanvasModelHandle,
@@ -704,22 +700,28 @@ impl AssetCanvasPlugin {
     ) -> Self {
         Self {
             control,
-            model: Some(model),
+            model,
             embedded_chrome,
             is_vector,
             last_synced: Some(initial),
         }
     }
+}
 
-    #[cfg(test)]
-    fn new_headless(control: AssetCanvasControl) -> Self {
-        Self {
-            control,
-            model: None,
-            embedded_chrome: false,
-            is_vector: false,
-            last_synced: None,
-        }
+#[mirui::system(order = PreRender)]
+pub(crate) fn asset_canvas_sync_system(
+    display: res!(DisplayInfo),
+    host: res!(mut AssetCanvasHost),
+) {
+    let (lw, lh) = display.viewport().logical_size();
+    let stage_rect = initial_stage_rect(lw, lh, host.embedded_chrome);
+    let snap = {
+        let mut st = host.control.borrow_mut();
+        compute_snapshot(&mut st, stage_rect, host.is_vector)
+    };
+    if host.last_synced != Some(snap) {
+        host.last_synced = Some(snap);
+        host.model.apply_snapshot(snap);
     }
 }
 
@@ -741,169 +743,176 @@ fn clamp_canvas_pan(st: &mut super::AssetCanvasState) {
     st.pan_y = st.pan_y.clamp(-max_y, max_y);
 }
 
-impl<B: Surface, F: RendererFactory<B>> Plugin<B, F> for AssetCanvasPlugin {
-    fn build(&mut self, _app: &mut App<B, F>) {}
+#[mirui::event]
+fn asset_canvas_magnify(ev: event!(Magnify), host: res!(AssetCanvasHost)) -> bool {
+    let mut st = host.control.borrow_mut();
+    let d = ev.delta.to_f32();
+    if !d.is_finite() || d.abs() < 1e-4 {
+        return false;
+    }
+    let vp = st.viewport_rect;
+    if vp.w <= Fixed::ZERO || vp.h <= Fixed::ZERO {
+        return false;
+    }
+    let lx = ev.local_x.to_f32();
+    let ly = ev.local_y.to_f32();
+    let old_scale = st.effective_scale.max(0.1);
+    let factor = d.clamp(-1.0, 1.0).exp();
+    let new_scale = (old_scale * factor).clamp(0.25, 32.0);
+    if (new_scale - old_scale).abs() < 1e-4 {
+        return true;
+    }
+    let cx = vp.w.to_f32() * 0.5;
+    let cy = vp.h.to_f32() * 0.5;
+    let ratio = new_scale / old_scale;
+    st.pan_x = (lx - cx) - ((lx - cx) - st.pan_x) * ratio;
+    st.pan_y = (ly - cy) - ((ly - cy) - st.pan_y) * ratio;
+    st.zoom = AssetZoom::Fixed(new_scale);
+    st.effective_scale = new_scale;
+    clamp_canvas_pan(&mut st);
+    let _ = recompute_asset_rect(&mut st);
+    st.hovered_pixel = sample_hovered_pixel_local(&st, lx, ly);
+    true
+}
 
-    fn pre_render(&mut self, world: &mut World) {
-        let Some(model) = self.model.as_ref() else {
-            return;
-        };
-        let stage_rect = world.resource::<DisplayInfo>().map(|display| {
-            let (lw, lh) = display.viewport().logical_size();
-            initial_stage_rect(lw, lh, self.embedded_chrome)
-        });
-        let snap = {
-            let mut st = self.control.borrow_mut();
-            let rect = stage_rect.unwrap_or(st.viewport_rect);
-            compute_snapshot(&mut st, rect, self.is_vector)
-        };
-        if self.last_synced != Some(snap) {
-            self.last_synced = Some(snap);
-            model.apply_snapshot(snap);
+#[mirui::event]
+fn asset_canvas_wheel(ev: event!(Wheel), host: res!(AssetCanvasHost)) -> bool {
+    let mut st = host.control.borrow_mut();
+    let dx_f = ev.dx.to_f32();
+    let dy_f = ev.dy.to_f32();
+    if dx_f.abs() < 0.01 && dy_f.abs() < 0.01 {
+        return false;
+    }
+    let vp = st.viewport_rect;
+    if vp.w <= Fixed::ZERO || vp.h <= Fixed::ZERO {
+        return false;
+    }
+    let lx = ev.local_x.to_f32();
+    let ly = ev.local_y.to_f32();
+    if matches!(st.zoom, AssetZoom::Fit) {
+        st.zoom = AssetZoom::Fixed(st.effective_scale.max(0.25));
+    }
+    // Match native macOS trackpad natural scrolling (`wheel_delta` negates x and preserves y).
+    st.pan_x -= dx_f;
+    st.pan_y += dy_f;
+    clamp_canvas_pan(&mut st);
+    let _ = recompute_asset_rect(&mut st);
+    st.hovered_pixel = sample_hovered_pixel_local(&st, lx, ly);
+    true
+}
+
+#[mirui::event]
+fn asset_canvas_pointer_down(ev: event!(PointerDown), host: res!(AssetCanvasHost)) -> bool {
+    if ev.button != PointerButton::Primary {
+        return false;
+    }
+    let mut st = host.control.borrow_mut();
+    let vp = st.viewport_rect;
+    if vp.w <= Fixed::ZERO || vp.h <= Fixed::ZERO {
+        return false;
+    }
+    let lx = ev.local_x.to_f32();
+    let ly = ev.local_y.to_f32();
+    let now = Instant::now();
+    if let Some((prev_t, prev_x, prev_y)) = st.last_click
+        && now.duration_since(prev_t).as_millis() <= 320
+        && (lx - prev_x).abs() <= 6.0
+        && (ly - prev_y).abs() <= 6.0
+    {
+        st.last_click = None;
+        st.dragging = false;
+        st.reset_view();
+        let _ = recompute_asset_rect(&mut st);
+        st.hovered_pixel = sample_hovered_pixel_local(&st, lx, ly);
+        return true;
+    }
+    st.last_click = Some((now, lx, ly));
+    st.dragging = true;
+    st.drag_last = (lx, ly);
+    true
+}
+
+#[mirui::event]
+fn asset_canvas_pointer_move(ev: event!(PointerMove), host: res!(AssetCanvasHost)) -> bool {
+    let mut st = host.control.borrow_mut();
+    let lx = ev.local_x.to_f32();
+    let ly = ev.local_y.to_f32();
+    if st.dragging {
+        let dx = lx - st.drag_last.0;
+        let dy = ly - st.drag_last.1;
+        st.drag_last = (lx, ly);
+        if dx.abs() > 0.0 || dy.abs() > 0.0 {
+            // Promote Fit to Fixed(eff) when the user explicitly pans.
+            if matches!(st.zoom, AssetZoom::Fit) {
+                st.zoom = AssetZoom::Fixed(st.effective_scale.max(0.25));
+            }
+            st.pan_x += dx;
+            st.pan_y += dy;
+            clamp_canvas_pan(&mut st);
+            let _ = recompute_asset_rect(&mut st);
         }
     }
+    st.hovered_pixel = sample_hovered_pixel_local(&st, lx, ly);
+    st.dragging
+}
 
-    fn on_event(&mut self, _world: &mut World, event: &InputEvent) -> bool {
-        let mut st = self.control.borrow_mut();
-        match event {
-            InputEvent::Magnify { delta, x, y } => {
-                let d = delta.to_f32();
-                if !d.is_finite() || d.abs() < 1e-4 {
-                    return false;
-                }
-                let vp = st.viewport_rect;
-                if vp.w <= Fixed::ZERO || vp.h <= Fixed::ZERO {
-                    return false;
-                }
-                let px = x.to_f32();
-                let py = y.to_f32();
-                if px < vp.x.to_f32()
-                    || py < vp.y.to_f32()
-                    || px > (vp.x + vp.w).to_f32()
-                    || py > (vp.y + vp.h).to_f32()
-                {
-                    return false;
-                }
-                let old_scale = st.effective_scale.max(0.1);
-                let factor = d.clamp(-1.0, 1.0).exp();
-                let new_scale = (old_scale * factor).clamp(0.25, 32.0);
-                if (new_scale - old_scale).abs() < 1e-4 {
-                    return true;
-                }
-                let cx = vp.x.to_f32() + vp.w.to_f32() * 0.5;
-                let cy = vp.y.to_f32() + vp.h.to_f32() * 0.5;
-                let ratio = new_scale / old_scale;
-                st.pan_x = (px - cx) - ((px - cx) - st.pan_x) * ratio;
-                st.pan_y = (py - cy) - ((py - cy) - st.pan_y) * ratio;
-                st.zoom = AssetZoom::Fixed(new_scale);
-                st.effective_scale = new_scale;
-                clamp_canvas_pan(&mut st);
-                let _ = recompute_asset_rect(&mut st);
-                st.hovered_pixel = sample_hovered_pixel(&st, px, py);
-                true
-            }
-            InputEvent::Wheel { dx, dy, x, y } => {
-                let dx_f = dx.to_f32();
-                let dy_f = dy.to_f32();
-                if dx_f.abs() < 0.01 && dy_f.abs() < 0.01 {
-                    return false;
-                }
-                let vp = st.viewport_rect;
-                if vp.w <= Fixed::ZERO || vp.h <= Fixed::ZERO {
-                    return false;
-                }
-                let px = x.to_f32();
-                let py = y.to_f32();
-                if px < vp.x.to_f32()
-                    || py < vp.y.to_f32()
-                    || px > (vp.x + vp.w).to_f32()
-                    || py > (vp.y + vp.h).to_f32()
-                {
-                    return false;
-                }
-                if matches!(st.zoom, AssetZoom::Fit) {
-                    st.zoom = AssetZoom::Fixed(st.effective_scale.max(0.25));
-                }
-                // Match native macOS trackpad natural scrolling (`wheel_delta` negates x and preserves y).
-                st.pan_x -= dx_f;
-                st.pan_y += dy_f;
-                clamp_canvas_pan(&mut st);
-                let _ = recompute_asset_rect(&mut st);
-                st.hovered_pixel = sample_hovered_pixel(&st, px, py);
-                true
-            }
-            InputEvent::PointerDown { x, y, .. } => {
-                let px = x.to_f32();
-                let py = y.to_f32();
-                let vp = st.viewport_rect;
-                if px < vp.x.to_f32()
-                    || py < vp.y.to_f32()
-                    || px > (vp.x + vp.w).to_f32()
-                    || py > (vp.y + vp.h).to_f32()
-                {
-                    return false;
-                }
-                let now = Instant::now();
-                if let Some((prev_t, prev_x, prev_y)) = st.last_click
-                    && now.duration_since(prev_t).as_millis() <= 320
-                    && (px - prev_x).abs() <= 6.0
-                    && (py - prev_y).abs() <= 6.0
-                {
-                    st.last_click = None;
-                    st.dragging = false;
-                    st.reset_view();
-                    let _ = recompute_asset_rect(&mut st);
-                    st.hovered_pixel = sample_hovered_pixel(&st, px, py);
-                    return true;
-                }
-                st.last_click = Some((now, px, py));
-                st.dragging = true;
-                st.drag_last = (px, py);
-                true
-            }
-            InputEvent::PointerMove { x, y, .. } => {
-                let px = x.to_f32();
-                let py = y.to_f32();
-                if st.dragging {
-                    let dx = px - st.drag_last.0;
-                    let dy = py - st.drag_last.1;
-                    st.drag_last = (px, py);
-                    if dx.abs() > 0.0 || dy.abs() > 0.0 {
-                        // Promote Fit to Fixed(eff) when the user explicitly pans.
-                        if matches!(st.zoom, AssetZoom::Fit) {
-                            st.zoom = AssetZoom::Fixed(st.effective_scale.max(0.25));
-                        }
-                        st.pan_x += dx;
-                        st.pan_y += dy;
-                        clamp_canvas_pan(&mut st);
-                        let _ = recompute_asset_rect(&mut st);
-                    }
-                }
-                st.hovered_pixel = sample_hovered_pixel(&st, px, py);
-                st.dragging
-            }
-            InputEvent::PointerUp { .. } | InputEvent::PointerCancel { .. } => {
-                let was_dragging = st.dragging;
-                st.dragging = false;
-                was_dragging
-            }
-            _ => false,
-        }
+#[mirui::event]
+fn asset_canvas_pointer_up(_ev: event!(PointerUp), host: res!(AssetCanvasHost)) -> bool {
+    let mut st = host.control.borrow_mut();
+    let was_dragging = st.dragging;
+    st.dragging = false;
+    was_dragging
+}
+
+#[mirui::event]
+fn asset_canvas_pointer_cancel(_ev: event!(PointerCancel), host: res!(AssetCanvasHost)) -> bool {
+    let mut st = host.control.borrow_mut();
+    let was_dragging = st.dragging;
+    st.dragging = false;
+    was_dragging
+}
+
+#[mirui::event]
+fn asset_canvas_hover_changed(ev: event!(HoverChanged), host: res!(AssetCanvasHost)) {
+    if !ev.hovered {
+        host.control.borrow_mut().hovered_pixel = None;
     }
 }
 
-fn sample_hovered_pixel(
+/// Interactive asset backdrop wiring native node-level pointer, wheel,
+/// magnify, and hover events directly onto [`AssetBackdropView`].
+#[mirui::compose]
+pub(crate) fn compose_asset_backdrop(model: model!(AssetCanvasModel)) -> Entity {
+    ui! {
+        AssetBackdropView (
+            backdrop: ${ model.backdrop() },
+            width: Dimension::FULL,
+            height: Dimension::FULL
+        )
+            on PointerDown(asset_canvas_pointer_down::callback())
+            on PointerMove(asset_canvas_pointer_move::callback())
+            on PointerUp(asset_canvas_pointer_up::callback())
+            on PointerCancel(asset_canvas_pointer_cancel::callback())
+            on HoverChanged(asset_canvas_hover_changed::callback())
+            on Wheel(asset_canvas_wheel::callback())
+            on Magnify(asset_canvas_magnify::callback())
+    }
+}
+
+fn sample_hovered_pixel_local(
     st: &super::AssetCanvasState,
-    px: f32,
-    py: f32,
+    lx: f32,
+    ly: f32,
 ) -> Option<AssetPixelSample> {
     let tex = st.active_texture.as_ref()?;
     let dst = st.asset_rect;
     if dst.w <= Fixed::ZERO || dst.h <= Fixed::ZERO {
         return None;
     }
-    let rx = (px - dst.x.to_f32()) / dst.w.to_f32();
-    let ry = (py - dst.y.to_f32()) / dst.h.to_f32();
+    let dst_lx = dst.x.to_f32() - st.viewport_rect.x.to_f32();
+    let dst_ly = dst.y.to_f32() - st.viewport_rect.y.to_f32();
+    let rx = (lx - dst_lx) / dst.w.to_f32();
+    let ry = (ly - dst_ly) / dst.h.to_f32();
     if !(0.0..1.0).contains(&rx) || !(0.0..1.0).contains(&ry) {
         return None;
     }
@@ -975,57 +984,68 @@ mod tests {
 
     #[test]
     fn trackpad_wheel_pans_in_2d_and_pinch_zooms_around_cursor() {
-        use mirui::app::plugin::Plugin;
-        use mirui::ecs::World;
-        use mirui::render::factory::SwRendererFactory;
+        use mirui::app::{App, AppConfig};
+        use mirui::input::event::input::InputEvent;
         use mirui::surface::framebuf::FramebufSurface;
 
         let ctrl: AssetCanvasControl = std::rc::Rc::new(std::cell::RefCell::new(
             crate::preview::assets::AssetCanvasState {
-                viewport_rect: Rect::new(0, 0, 800, 520),
-                asset_rect: Rect::new(200, 60, 400, 400),
                 asset_size: Some((24, 24)),
-                effective_scale: 16.0,
+                asset_extent: Some((24.0, 24.0)),
                 ..Default::default()
             },
         ));
-        let mut plugin = AssetCanvasPlugin::new_headless(std::rc::Rc::clone(&ctrl));
-        let mut world = World::new();
+        let initial_snap = {
+            let mut st = ctrl.borrow_mut();
+            compute_snapshot(&mut st, Rect::new(0, 0, 800, 520), false)
+        };
+        let mut app = App::builder(FramebufSurface::headless(800, 520))
+            .with_config(AppConfig::default())
+            .build();
+        app.with_default_systems();
+        app.with_widget(asset_backdrop_view::view());
+        let model = app
+            .add_model(AssetCanvasModel::from_snapshot(initial_snap))
+            .finish();
+        app.add_resource(AssetCanvasHost::new(
+            std::rc::Rc::clone(&ctrl),
+            model.clone(),
+            false,
+            false,
+            initial_snap,
+        ));
+        app.add_system(asset_canvas_sync_system::system());
+        let root = app.spawn_root().id();
+        app.compose(root, compose_asset_backdrop(model));
+        app.step();
 
-        type TestSurf = FramebufSurface<crate::preview::assets::GuestFlushCb>;
+        let fit_scale = ctrl.borrow().effective_scale;
+        assert!(fit_scale >= 1.0);
 
         // Two-finger swipe right (dx = -30) and down (dy = +20) -> pan_x += 30, pan_y += 20.
-        let handled = <AssetCanvasPlugin as Plugin<TestSurf, SwRendererFactory>>::on_event(
-            &mut plugin,
-            &mut world,
-            &InputEvent::Wheel {
-                dx: Fixed::from_int(-30),
-                dy: Fixed::from_int(20),
-                x: Fixed::from_int(400),
-                y: Fixed::from_int(260),
-            },
-        );
-        assert!(handled);
+        app.send_input(InputEvent::Wheel {
+            dx: Fixed::from_int(-30),
+            dy: Fixed::from_int(20),
+            x: Fixed::from_int(400),
+            y: Fixed::from_int(260),
+        });
+        app.step();
         {
             let st = ctrl.borrow();
             assert!((st.pan_x - 30.0).abs() < 0.01);
             assert!((st.pan_y - 20.0).abs() < 0.01);
-            assert!(matches!(st.zoom, AssetZoom::Fixed(z) if (z - 16.0).abs() < 0.01));
+            assert!(matches!(st.zoom, AssetZoom::Fixed(z) if (z - fit_scale).abs() < 0.01));
         }
 
-        // Two-finger pinch zoom-out (delta = -0.5 -> scale = 16 * exp(-0.5) ~= 9.704).
-        let handled_pinch = <AssetCanvasPlugin as Plugin<TestSurf, SwRendererFactory>>::on_event(
-            &mut plugin,
-            &mut world,
-            &InputEvent::Magnify {
-                delta: Fixed::from_f32(-0.5),
-                x: Fixed::from_int(400),
-                y: Fixed::from_int(260),
-            },
-        );
-        assert!(handled_pinch);
+        // Two-finger pinch zoom-out (delta = -0.5 -> scale = fit_scale * exp(-0.5)).
+        app.send_input(InputEvent::Magnify {
+            delta: Fixed::from_f32(-0.5),
+            x: Fixed::from_int(400),
+            y: Fixed::from_int(260),
+        });
+        app.step();
         let st = ctrl.borrow();
-        let expected = 16.0 * (-0.5f32).exp();
+        let expected = fit_scale * (-0.5f32).exp();
         assert!(
             (st.effective_scale - expected).abs() < 0.05,
             "expected ~{expected}, got {}",

@@ -18,16 +18,9 @@
 use std::cell::RefCell;
 use std::rc::Rc;
 
-use mirui::app::App;
-use mirui::app::plugin::Plugin;
-use mirui::ecs::World;
 use mirui::render::command::{CompositeMode, DrawCommand};
-use mirui::render::factory::RendererFactory;
 use mirui::render::texture::{AlignedBytes, ColorFormat, SharedTexturePixels, Texture};
-use mirui::surface::Surface;
 use mirui::types::{Color, Fixed, Point, Rect};
-use mirui::ui::ComputedRect;
-use mirui::ui::branch::is_hidden_in_tree;
 use mirui::ui::theme::Theme;
 use mirui::ui::view::PaintCtx;
 
@@ -45,14 +38,6 @@ pub(crate) const BEZEL_PAD_L: i32 = 86;
 pub(crate) const BEZEL_PAD_T: i32 = 64;
 pub(crate) const BEZEL_PAD_R: i32 = 86;
 pub(crate) const BEZEL_PAD_B: i32 = 64;
-
-/// Named widget IDs used by Host plugins for pure `post_render` rect syncing
-/// and floating overlay hit-testing.
-pub(crate) const GUEST_VIEWPORT_ID: &str = "studio_guest_viewport";
-pub(crate) const STAGE_DOCK_ID: &str = "studio_stage_dock";
-pub(crate) const INSPECTOR_POPOVER_ID: &str = "studio_inspector_popover";
-pub(crate) const HELP_POPOVER_ID: &str = "studio_help_popover";
-pub(crate) const PREVIEW_MATRIX_ID: &str = "studio_preview_matrix";
 
 /// Hardware-agnostic abstract viewport form factor selectable from the
 /// floating stage dock (no vendor/chip branding).
@@ -197,64 +182,6 @@ impl DotGridTile {
 
 thread_local! {
     static DOT_GRID_TILE: RefCell<Option<DotGridTile>> = const { RefCell::new(None) };
-}
-
-/// Returns `true` when logical host point `(x, y)` hits any active floating
-/// HUD overlay (frosted stage dock, inspector popover, or shortcuts card),
-/// preventing pointer/wheel/pinch input from leaking through to the Guest canvas.
-pub(crate) fn point_in_host_overlay(world: &World, x: Fixed, y: Fixed) -> bool {
-    for id in [
-        STAGE_DOCK_ID,
-        INSPECTOR_POPOVER_ID,
-        HELP_POPOVER_ID,
-        PREVIEW_MATRIX_ID,
-    ] {
-        if let Some(entity) = world.find_by_id(id)
-            && world.is_alive(entity)
-            && !is_hidden_in_tree(world, entity)
-            && let Some(rect) = world.get::<ComputedRect>(entity)
-        {
-            let r = rect.0;
-            if r.w > Fixed::ZERO
-                && r.h > Fixed::ZERO
-                && x >= r.x
-                && x < r.x + r.w
-                && y >= r.y
-                && y < r.y + r.h
-            {
-                return true;
-            }
-        }
-    }
-    false
-}
-
-/// Synchronize [`SharedHostState::guest_rect`] from the laid-out
-/// [`GuestViewportView`] (`ComputedRect`) after each render pass, keeping
-/// [`guest_viewport_view`] pure and side-effect free.
-pub(crate) fn sync_guest_rect(world: &World, state: &mut SharedHostState) {
-    if let Some(entity) = world.find_by_id(GUEST_VIEWPORT_ID)
-        && world.is_alive(entity)
-        && !is_hidden_in_tree(world, entity)
-        && let Some(rect) = world.get::<ComputedRect>(entity)
-    {
-        state.guest_rect = snap_stage_rect(rect.0);
-    }
-}
-
-/// Lightweight plugin for headless Studio snapshots that keeps
-/// [`SharedHostState::guest_rect`] synced via `Plugin::post_render`.
-///
-/// **Inserts**
-/// - hooks: `post_render`
-pub(crate) struct GuestRectSyncPlugin(pub(crate) Rc<RefCell<SharedHostState>>);
-
-impl<B: Surface, F: RendererFactory<B>> Plugin<B, F> for GuestRectSyncPlugin {
-    fn build(&mut self, _app: &mut App<B, F>) {}
-
-    fn post_render(&mut self, world: &mut World, _render_ns: Option<u64>) {
-        sync_guest_rect(world, &mut self.0.borrow_mut());
-    }
 }
 
 /// Draw a clipped 1px source-pixel boundary grid aligned to `src_w × src_h`

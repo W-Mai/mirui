@@ -10,12 +10,14 @@ use std::rc::Rc;
 
 use mirui::input::event::focus::FocusState;
 use mirui::render::command::DrawCommand;
+use mirui::surface::DisplayInfo;
 use mirui::types::{Color, Fixed, Rect};
 use mirui::ui::theme::{ColorToken, Theme, WidgetState};
 use mirui::ui::widgets::{TextEditing, TextSelection};
-use mirui::ui::{HitTarget, InteractionFeedback, InteractionState, NamedId};
+use mirui::ui::{ComputedRect, HitTarget, InteractionFeedback, InteractionState, NamedId};
 
-use super::state::SharedHostState;
+use super::stage::{GuestViewportView, snap_stage_rect};
+use super::state::{PreviewHudHandle, SharedHostState};
 use super::style::{
     BORDER, CHROME, ELEVATED, ERR, HOVER_WASH, INFO, INK, PANEL, PRIMARY, RULE, SHADOW, WARN, WELL,
     studio_theme_for,
@@ -323,9 +325,13 @@ pub(crate) fn studio_button_view(comp: component!(), paint: paint!(), theme: res
     }
 }
 
-/// Resource holding [`SharedHostState`] so `studio_hover_sync_system` observes
-/// native `InteractionState` without ever touching `app.world` directly.
+/// Resource holding [`SharedHostState`] so Studio systems and event callbacks
+/// observe native UI state without low-level ECS access.
 pub(crate) struct StudioHoverTracker(pub(crate) Rc<RefCell<SharedHostState>>);
+
+/// Resource holding the Host [`PreviewHudHandle`] so [`studio_host_flush_system`]
+/// flushes coalesced Guest damage and HUD updates before render.
+pub(crate) struct StudioHostFlushSlot(pub(crate) PreviewHudHandle);
 
 #[mirui::system]
 pub(crate) fn studio_hover_sync_system(
@@ -373,6 +379,40 @@ pub(crate) fn studio_hover_sync_system(
                 st.request_editor_focus = false;
                 break;
             }
+        }
+    }
+}
+
+#[mirui::system(order = PreRender)]
+pub(crate) fn studio_host_flush_system(
+    tracker: res!(StudioHoverTracker),
+    hud_slot: res!(mut StudioHostFlushSlot),
+    display: res!(DisplayInfo),
+    viewports: query!(Entity, GuestViewportView, ComputedRect),
+    commands: commands!(),
+) {
+    let mut st = tracker.0.borrow_mut();
+    let vp = if !st.preview_matrix_open {
+        let found = viewports
+            .into_iter()
+            .next()
+            .map(|(entity, _view, rect)| (entity, rect.0));
+        if let Some((_, rect)) = found {
+            st.guest_rect = snap_stage_rect(rect);
+        }
+        found
+    } else {
+        None
+    };
+
+    let display_size = (display.width, display.height);
+    if let Some(damage) = st.flush_guest_and_hud_to_host(display_size, &mut hud_slot.0) {
+        if let Some((vp_entity, _)) = vp
+            && let Some(local_rect) = st.guest_damage_to_local_rect(damage)
+        {
+            commands.invalidate_local_rect(vp_entity, local_rect);
+        } else {
+            hud_slot.0.bump_frame();
         }
     }
 }

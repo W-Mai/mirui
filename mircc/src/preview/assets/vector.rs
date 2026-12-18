@@ -17,8 +17,8 @@ use mirui::ui::layout::{AlignItems, Position};
 use mirui::ui::theme::Theme;
 
 use super::canvas::{
-    AssetBackdropView, AssetCanvasModel, AssetCanvasPlugin, VECTOR_HALO_PAD, asset_backdrop_view,
-    compute_snapshot, initial_stage_rect,
+    AssetCanvasHost, AssetCanvasModel, VECTOR_HALO_PAD, asset_backdrop_view,
+    asset_canvas_sync_system, compose_asset_backdrop, compute_snapshot, initial_stage_rect,
 };
 use super::{
     AssetBuildParams, GuestApp, GuestFlushDamage, compose_embedded_header, format_bytes,
@@ -166,11 +166,7 @@ fn vector_viewer_ui(
                 grow: Fixed::ONE,
                 clip_children: true
             ) {
-                AssetBackdropView (
-                    backdrop: ${ model.backdrop() },
-                    width: Dimension::FULL,
-                    height: Dimension::FULL
-                )
+                compose_asset_backdrop (model.clone())
                 VectorContentView (
                     position: Position::Absolute,
                     left: ${ model.sprite_x() },
@@ -222,13 +218,14 @@ pub(super) fn build_vector_viewer_app(
     let model = app
         .add_model(AssetCanvasModel::from_snapshot(initial_snap))
         .finish();
-    app.add_plugin(AssetCanvasPlugin::new(
+    app.add_resource(AssetCanvasHost::new(
         Rc::clone(&params.control),
         model.clone(),
         params.embedded_chrome,
         true,
         initial_snap,
     ));
+    app.add_system(asset_canvas_sync_system::system());
 
     let primary = format!("{ops_count} ops");
     let chips = vec![

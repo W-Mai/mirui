@@ -22,15 +22,16 @@ use super::session::PreviewSession;
 
 pub(crate) use chrome::preview_host_ui;
 pub(crate) use controls::{
-    StudioButton, StudioButtonTone, StudioHoverTracker, studio_button_view, studio_elevation_view,
-    studio_hover_sync_system,
+    StudioButton, StudioButtonTone, StudioHostFlushSlot, StudioHoverTracker, studio_button_view,
+    studio_elevation_view, studio_host_flush_system, studio_hover_sync_system,
 };
 pub(crate) use models::ModelUiAction;
+#[cfg(test)]
+pub(crate) use models::RowTapOp;
 pub use models::{ModelInspectorHud, ModelInspectorHudHandle};
 pub use stage::StageFrameKind;
 pub(crate) use stage::{
-    GuestRectSyncPlugin, guest_viewport_view, point_in_host_overlay, preview_tile_thumb_view,
-    stage_bezel_view, stage_dot_grid_view, sync_guest_rect,
+    guest_viewport_view, preview_tile_thumb_view, stage_bezel_view, stage_dot_grid_view,
 };
 pub(crate) use state::{GuestFrameBuffer, SharedHostState};
 pub use state::{HudAction, PreviewHud, PreviewHudHandle, PreviewMatrixTileItem, PreviewTabItem};
@@ -149,13 +150,13 @@ pub fn render_studio_chrome_snapshot_with_options(
     app.with_widget(preview_tile_thumb_view::view());
     app.with_widget(studio_elevation_view::view());
     app.with_widget(studio_button_view::view());
-    app.add_resource(StudioHoverTracker(Rc::clone(&shared)));
-    app.add_system(studio_hover_sync_system::system());
-    app.add_plugin(GuestRectSyncPlugin(Rc::clone(&shared)));
-
     let hud_model = shared.borrow().build_hud_model();
     let mut hud = app.add_model(hud_model).finish();
     let mut models = app.add_model(ModelInspectorHud::default()).finish();
+    app.add_resource(StudioHoverTracker(Rc::clone(&shared)));
+    app.add_resource(StudioHostFlushSlot(hud.clone()));
+    app.add_system(studio_hover_sync_system::system());
+    app.add_system(studio_host_flush_system::system());
     if opts.models_open {
         shared.borrow_mut().sync_models_if_needed(&mut models, true);
     }
@@ -270,14 +271,19 @@ pub fn render_studio_chrome_snapshot_with_options(
     }
 
     if let Some((pw, ph, advance_ms)) = opts.spring_preset_to {
-        let initial_rect = shared.borrow().guest_rect;
+        let vp_entity = app
+            .find_by_id("studio_guest_viewport")
+            .expect("GuestViewportView mounted");
+        let initial_rect = app.rect_of(vp_entity).expect("initial guest rect");
         {
             let mut st = shared.borrow_mut();
             st.apply_action(HudAction::ApplyPreset(pw, ph));
             st.push_hud(&mut hud);
+            st.hud_dirty = false;
+            st.frame_dirty = false;
         }
         app.advance_ms(advance_ms);
-        let mid_rect = shared.borrow().guest_rect;
+        let mid_rect = app.rect_of(vp_entity).expect("mid-spring guest rect");
         assert_ne!(
             (mid_rect.w, mid_rect.h),
             (initial_rect.w, initial_rect.h),

@@ -35,7 +35,8 @@ use super::hud::style::{
 };
 
 pub(crate) use canvas::{
-    AssetBackdropView, AssetCanvasModel, AssetCanvasPlugin, AssetLoupeImage, AssetSpriteView,
+    AssetCanvasHost, AssetCanvasModel, AssetLoupeImage, AssetSpriteView, asset_canvas_sync_system,
+    compose_asset_backdrop,
 };
 
 /// Descriptor for one previewable asset chunk inside a `.mirx` container.
@@ -731,11 +732,7 @@ pub(super) fn asset_canvas_viewer_ui(
                 grow: Fixed::ONE,
                 clip_children: true
             ) {
-                AssetBackdropView (
-                    backdrop: ${ model.backdrop() },
-                    width: Dimension::FULL,
-                    height: Dimension::FULL
-                )
+                compose_asset_backdrop (model.clone())
                 AssetSpriteView (
                     id: "asset_sprite",
                     position: Position::Absolute,
@@ -835,13 +832,14 @@ fn build_image_viewer_app(
     let model = app
         .add_model(AssetCanvasModel::from_snapshot(initial_snap))
         .finish();
-    app.add_plugin(AssetCanvasPlugin::new(
+    app.add_resource(AssetCanvasHost::new(
         Rc::clone(&params.control),
         model.clone(),
         params.embedded_chrome,
         false,
         initial_snap,
     ));
+    app.add_system(asset_canvas_sync_system::system());
 
     let root = app.spawn_root().id();
     app.compose(
