@@ -139,10 +139,7 @@ impl AudioSink for SharedAudioSink {
     }
 }
 
-// ============================================================================
-// Platform-native zero-external-dep audio playback backends
-// ============================================================================
-
+/// Platform-native zero-external-dep audio playback backends.
 #[cfg(target_os = "macos")]
 mod platform {
     use std::ffi::c_void;

@@ -3,12 +3,28 @@
 
 use std::collections::BTreeSet;
 
+use mirvm::ModelSlotId;
 use mirvm::inspect::{
     FieldPathSeg, InspectedChild, InspectedValue, ModelEditOp, ModelEditTarget, ModelNodeSnapshot,
     builtin_color_token_decl_names,
 };
 
+use super::values_composite::ValueRowMeta;
 use super::{InlineEditKind, InlineEditSession, ModelRowItem, RowKindTag, RowTapOp};
+
+/// Shared traversal context passed while flattening `ModelNodeSnapshot` trees into rows.
+pub(super) struct FlattenCx<'a> {
+    pub(super) editing_key: Option<&'a str>,
+    pub(super) color_tokens: &'a [(u32, &'static str)],
+    pub(super) out: &'a mut Vec<ModelRowItem>,
+}
+
+/// Slot identity carried down a recursive value path.
+#[derive(Clone, Copy)]
+pub(super) struct NodeOwner {
+    pub(super) slot: ModelSlotId,
+    pub(super) generation: u32,
+}
 
 /// Persistent tree expansion & inline edit controller stored inside `SharedHostState`.
 #[derive(Default)]
@@ -143,13 +159,17 @@ impl ModelTreeController {
 
     pub(crate) fn build_rows(&self, roots: &[ModelNodeSnapshot]) -> (String, Vec<ModelRowItem>) {
         let mut out = Vec::new();
-        let editing_key = self.editing_row_key();
         let color_tokens: Vec<(u32, &'static str)> = builtin_color_token_decl_names().collect();
+        let mut cx = FlattenCx {
+            editing_key: self.editing_row_key(),
+            color_tokens: &color_tokens,
+            out: &mut out,
+        };
 
         for root in roots {
             let root_key = format!("m:{}:{}", root.slot.0, root.generation);
             let expanded = !self.collapsed_keys.contains(&root_key);
-            out.push(ModelRowItem {
+            cx.out.push(ModelRowItem {
                 key: root_key.clone(),
                 indent_px: 0,
                 kind_tag: RowKindTag::ModelHeader,
@@ -166,14 +186,7 @@ impl ModelTreeController {
                 ..ModelRowItem::default()
             });
             if expanded {
-                self.flatten_node_contents(
-                    root,
-                    &root_key,
-                    1,
-                    editing_key,
-                    &color_tokens,
-                    &mut out,
-                );
+                self.flatten_node_contents(root, &root_key, 1, &mut cx);
             }
         }
 
@@ -185,27 +198,28 @@ impl ModelTreeController {
         node: &ModelNodeSnapshot,
         prefix_key: &str,
         depth: i32,
-        editing_key: Option<&str>,
-        color_tokens: &[(u32, &'static str)],
-        out: &mut Vec<ModelRowItem>,
+        cx: &mut FlattenCx<'_>,
     ) {
+        let owner = NodeOwner {
+            slot: node.slot,
+            generation: node.generation,
+        };
         for field in &node.fields {
             let field_key = format!("{prefix_key}/f:{}", field.index);
-            let path = vec![FieldPathSeg::Field(field.index)];
-            self.flatten_value(
-                node.slot,
-                node.generation,
-                &field_key,
+            let meta = ValueRowMeta {
+                owner,
+                row_key: &field_key,
                 depth,
-                &field.name,
-                &field.type_name,
-                field.editable,
-                path,
+                label: &field.name,
+                type_name: &field.type_name,
+                editable: field.editable,
+                vec_remove: None,
+            };
+            self.flatten_value(
+                &meta,
+                vec![FieldPathSeg::Field(field.index)],
                 &field.value,
-                None,
-                editing_key,
-                color_tokens,
-                out,
+                cx,
             );
         }
 
@@ -218,7 +232,7 @@ impl ModelTreeController {
                 } => {
                     let sec_key = format!("{prefix_key}/cm:{child_idx}");
                     let expanded = !self.collapsed_keys.contains(&sec_key);
-                    out.push(ModelRowItem {
+                    cx.out.push(ModelRowItem {
                         key: sec_key.clone(),
                         indent_px: depth * 10,
                         kind_tag: RowKindTag::ChildSection,
@@ -231,14 +245,7 @@ impl ModelTreeController {
                         ..ModelRowItem::default()
                     });
                     if expanded {
-                        self.flatten_node_contents(
-                            sub,
-                            &sec_key,
-                            depth + 1,
-                            editing_key,
-                            color_tokens,
-                            out,
-                        );
+                        self.flatten_node_contents(sub, &sec_key, depth + 1, cx);
                     }
                 }
                 InspectedChild::List {
@@ -250,7 +257,7 @@ impl ModelTreeController {
                     let sec_key = format!("{prefix_key}/cl:{child_idx}");
                     let expanded = !self.collapsed_keys.contains(&sec_key);
                     let target = ModelEditTarget::slot_only(node.slot, Some(node.generation));
-                    out.push(ModelRowItem {
+                    cx.out.push(ModelRowItem {
                         key: sec_key.clone(),
                         indent_px: depth * 10,
                         kind_tag: RowKindTag::ChildSection,
@@ -282,7 +289,7 @@ impl ModelTreeController {
                             let item_key =
                                 format!("{sec_key}/i:{}:{}", item.slot.0, item.generation);
                             let item_exp = !self.collapsed_keys.contains(&item_key);
-                            out.push(ModelRowItem {
+                            cx.out.push(ModelRowItem {
                                 key: item_key.clone(),
                                 indent_px: (depth + 1) * 10,
                                 kind_tag: RowKindTag::ItemHeader,
@@ -302,14 +309,7 @@ impl ModelTreeController {
                                 ..ModelRowItem::default()
                             });
                             if item_exp {
-                                self.flatten_node_contents(
-                                    item,
-                                    &item_key,
-                                    depth + 2,
-                                    editing_key,
-                                    color_tokens,
-                                    out,
-                                );
+                                self.flatten_node_contents(item, &item_key, depth + 2, cx);
                             }
                         }
                     }
@@ -324,7 +324,7 @@ impl ModelTreeController {
                     let sec_key = format!("{prefix_key}/cmap:{child_idx}");
                     let expanded = !self.collapsed_keys.contains(&sec_key);
                     let target = ModelEditTarget::slot_only(node.slot, Some(node.generation));
-                    out.push(ModelRowItem {
+                    cx.out.push(ModelRowItem {
                         key: sec_key.clone(),
                         indent_px: depth * 10,
                         kind_tag: RowKindTag::ChildSection,
@@ -335,7 +335,7 @@ impl ModelTreeController {
                         aux_badge: format!("[{}]", entries.len()),
                         can_add: true,
                         can_clear: !entries.is_empty(),
-                        is_editing: editing_key == Some(sec_key.as_str()),
+                        is_editing: cx.editing_key == Some(sec_key.as_str()),
                         primary_op: RowTapOp::ToggleCollapse(sec_key.clone()),
                         add_op: RowTapOp::Inline(InlineEditSession {
                             row_key: sec_key.clone(),
@@ -362,7 +362,7 @@ impl ModelTreeController {
                                 entry.node.slot.0, entry.node.generation
                             );
                             let item_exp = !self.collapsed_keys.contains(&item_key);
-                            out.push(ModelRowItem {
+                            cx.out.push(ModelRowItem {
                                 key: item_key.clone(),
                                 indent_px: (depth + 1) * 10,
                                 kind_tag: RowKindTag::ItemHeader,
@@ -382,14 +382,7 @@ impl ModelTreeController {
                                 ..ModelRowItem::default()
                             });
                             if item_exp {
-                                self.flatten_node_contents(
-                                    &entry.node,
-                                    &item_key,
-                                    depth + 2,
-                                    editing_key,
-                                    color_tokens,
-                                    out,
-                                );
+                                self.flatten_node_contents(&entry.node, &item_key, depth + 2, cx);
                             }
                         }
                     }
@@ -403,7 +396,7 @@ impl ModelTreeController {
                     let sec_key = format!("{prefix_key}/cset:{child_idx}");
                     let expanded = !self.collapsed_keys.contains(&sec_key);
                     let target = ModelEditTarget::slot_only(node.slot, Some(node.generation));
-                    out.push(ModelRowItem {
+                    cx.out.push(ModelRowItem {
                         key: sec_key.clone(),
                         indent_px: depth * 10,
                         kind_tag: RowKindTag::ChildSection,
@@ -414,7 +407,7 @@ impl ModelTreeController {
                         aux_badge: format!("[{}]", entries.len()),
                         can_add: true,
                         can_clear: !entries.is_empty(),
-                        is_editing: editing_key == Some(sec_key.as_str()),
+                        is_editing: cx.editing_key == Some(sec_key.as_str()),
                         primary_op: RowTapOp::ToggleCollapse(sec_key.clone()),
                         add_op: RowTapOp::Inline(InlineEditSession {
                             row_key: sec_key.clone(),
@@ -437,7 +430,7 @@ impl ModelTreeController {
                     if expanded {
                         for (idx, entry) in entries.iter().enumerate() {
                             let item_key = format!("{sec_key}/s:{idx}:{}", entry.key_label);
-                            out.push(ModelRowItem {
+                            cx.out.push(ModelRowItem {
                                 key: item_key,
                                 indent_px: (depth + 1) * 10,
                                 kind_tag: RowKindTag::ItemHeader,

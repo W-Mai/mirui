@@ -8,6 +8,7 @@
 //! - `values_scalar.rs` & `values_composite.rs`: type-aware `InspectedValue` row builders.
 //! - `panel.rs` & `value_row.rs`: 100% `ColorToken`-driven `#[mirui::compose]` Studio sidebar.
 
+mod actions;
 mod panel;
 mod tree;
 mod value_row;
@@ -17,7 +18,7 @@ mod values_scalar;
 use mirui::core::model::ModelList;
 use mirui::types::Fixed;
 use mirui::ui::widgets::TextDocument;
-use mirvm::inspect::{DimensionKind, ModelEditOp, ModelEditTarget, ScalarInput};
+use mirvm::inspect::{DimensionKind, ModelEditOp, ModelEditTarget, ScalarInput, parse_hex_color};
 
 use crate::preview::session::PreviewSession;
 
@@ -323,26 +324,6 @@ impl ModelInspectorHud {
     }
 }
 
-pub(crate) fn parse_hex_rgba(raw: &str) -> Option<(u8, u8, u8, u8)> {
-    let hex = raw.trim().strip_prefix('#')?;
-    match hex.len() {
-        6 => {
-            let r = u8::from_str_radix(&hex[0..2], 16).ok()?;
-            let g = u8::from_str_radix(&hex[2..4], 16).ok()?;
-            let b = u8::from_str_radix(&hex[4..6], 16).ok()?;
-            Some((r, g, b, 255))
-        }
-        8 => {
-            let r = u8::from_str_radix(&hex[0..2], 16).ok()?;
-            let g = u8::from_str_radix(&hex[2..4], 16).ok()?;
-            let b = u8::from_str_radix(&hex[4..6], 16).ok()?;
-            let a = u8::from_str_radix(&hex[6..8], 16).ok()?;
-            Some((r, g, b, a))
-        }
-        _ => None,
-    }
-}
-
 /// Apply or validate the text inside `inline_edit`.
 pub(crate) fn apply_inline_edit(
     session: &mut PreviewSession,
@@ -355,7 +336,7 @@ pub(crate) fn apply_inline_edit(
             session.edit_model(target, ModelEditOp::SetString(raw_text.to_string()))
         }
         InlineEditKind::Color { target, .. } => {
-            let Some((r, g, b, a)) = parse_hex_rgba(raw_text) else {
+            let Some((r, g, b, a)) = parse_hex_color(raw_text) else {
                 return if live_stream_only {
                     Ok(false)
                 } else {

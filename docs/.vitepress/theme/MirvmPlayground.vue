@@ -493,7 +493,9 @@ const PRESETS = [
 let vmModuleRequest;
 function loadMirvmModule() {
   if (!vmModuleRequest) {
-    const entry = new URL(withBase('/play-vm/mirui-mirvm-playground.js'), window.location.origin).href;
+    const url = new URL(withBase('/play-vm/mirui-mirvm-playground.js'), window.location.origin);
+    if (import.meta.env?.DEV) url.searchParams.set('v', String(Date.now()));
+    const entry = url.href;
     vmModuleRequest = import(/* @vite-ignore */ entry)
       .then(async mod => {
         await mod.default();
@@ -647,6 +649,8 @@ const livePalette = ref({ theme_id: 'dark', is_dark: true, available_themes: ['d
 const customTokenDraft = ref('');
 const themeCodeCopied = ref(false);
 let lastPaletteJson = '';
+let lastModelTreeJson = '';
+let lastModelStateJson = '';
 const frameStats = ref({
   mirx_bytes: 0,
   mrvm_bytes: 0,
@@ -1847,6 +1851,9 @@ function release() {
     playground.free();
     playground = undefined;
   }
+  lastPaletteJson = '';
+  lastModelTreeJson = '';
+  lastModelStateJson = '';
 }
 
 function onVisibilityChange() {
@@ -1876,9 +1883,16 @@ function pollRuntimeTelemetry() {
     xrayNodes.value = parseJsonSafe(playground.layout_tree_json(), []);
   }
   if (typeof playground.model_tree_json === 'function') {
-    modelTree.value = parseJsonSafe(playground.model_tree_json(), { color_tokens: [], nodes: [] });
+    const rawTree = playground.model_tree_json();
+    if (rawTree !== lastModelTreeJson) {
+      lastModelTreeJson = rawTree;
+      modelTree.value = parseJsonSafe(rawTree, { color_tokens: [], nodes: [] });
+    }
   }
-  const nextSlots = parseJsonSafe(playground.model_state_json(), []);
+  const rawState = playground.model_state_json();
+  if (rawState === lastModelStateJson) return;
+  lastModelStateJson = rawState;
+  const nextSlots = parseJsonSafe(rawState, []);
   const nextMap = new Map();
   const newlyFlashed = new Set();
   for (const slot of nextSlots) {

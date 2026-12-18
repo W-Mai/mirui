@@ -13,4 +13,5 @@ pub use types::{
     DimensionKind, FieldPathSeg, FloatWidth, InspectedChild, InspectedEnumVariant, InspectedField,
     InspectedMapEntry, InspectedNamedValue, InspectedSetEntry, InspectedValue, IntWidth,
     ModelEditOp, ModelEditTarget, ModelNodeSnapshot, ScalarInput, builtin_color_token_decl_names,
+    parse_hex_color,
 };

@@ -1,5 +1,16 @@
 <script setup>
 import { computed, ref } from 'vue';
+import {
+  COMPOSITE_TAGS,
+  LIVE_TEXT_TAGS,
+  NUMERIC_TAGS,
+  buildTopLevelWire,
+  clampBigIntStr,
+  compositeBadgeText,
+  formatReadOnlyValue,
+  numericStepSize,
+  opKindForTag,
+} from './live/model-value.js';
 
 defineOptions({ name: 'MirvmModelValue' });
 
@@ -26,22 +37,19 @@ const emit = defineEmits(['edit']);
 
 const collapsed = ref(props.depth >= 2);
 const focused = ref(false);
+const composing = ref(false);
 const draft = ref('');
+const originalValue = ref('');
+let skipNextBlur = false;
+
 const dimFocused = ref(false);
 const dimDraft = ref('');
+let skipNextDimBlur = false;
 
 const tag = computed(() => props.value?.tag || 'unit');
-const isNumeric = computed(() =>
-  tag.value === 'signed' || tag.value === 'unsigned' || tag.value === 'float' || tag.value === 'fixed',
-);
-
-const isComposite = computed(() =>
-  tag.value === 'struct'
-  || tag.value === 'tuple'
-  || tag.value === 'array'
-  || tag.value === 'vec'
-  || tag.value === 'cow_slice',
-);
+const isNumeric = computed(() => NUMERIC_TAGS.has(tag.value));
+const isComposite = computed(() => COMPOSITE_TAGS.has(tag.value));
+const isLiveText = computed(() => LIVE_TEXT_TAGS.has(tag.value));
 
 const compositeCount = computed(() => {
   const v = props.value;
@@ -51,12 +59,8 @@ const compositeCount = computed(() => {
   return 0;
 });
 
-const compositeBadge = computed(() => {
-  const n = compositeCount.value;
-  if (tag.value === 'struct') return `{${n}}`;
-  if (tag.value === 'tuple') return `(${n})`;
-  return `[${n}]`;
-});
+const compositeBadge = computed(() => compositeBadgeText(tag.value, compositeCount.value));
+const readOnlyDisplay = computed(() => formatReadOnlyValue(props.value));
 
 const displayInputValue = computed(() => {
   if (focused.value) return draft.value;
@@ -71,33 +75,6 @@ const displayDimNum = computed(() => {
   return String(props.value?.num ?? '0');
 });
 
-function buildTopLevelWire(opKind, rawValue) {
-  if (props.depth !== 0 || props.slotOffset == null) return null;
-  if (opKind === 'bool') return { slotOffset: props.slotOffset, raw: rawValue, kind: 'bool' };
-  if (opKind === 'signed') {
-    const w = props.value?.width || 'i32';
-    if (w === 'i64') return null;
-    return { slotOffset: props.slotOffset, raw: rawValue, kind: w };
-  }
-  if (opKind === 'unsigned') {
-    const w = props.value?.width || 'u32';
-    if (w === 'u64') return null;
-    return { slotOffset: props.slotOffset, raw: rawValue, kind: w };
-  }
-  if (opKind === 'fixed') return { slotOffset: props.slotOffset, raw: rawValue, kind: 'fixed' };
-  if (opKind === 'float' && props.value?.width === 'f32') {
-    return { slotOffset: props.slotOffset, raw: rawValue, kind: 'f32' };
-  }
-  if (opKind === 'string' && tag.value === 'string') {
-    return { slotOffset: props.slotOffset, raw: rawValue, kind: 'string' };
-  }
-  if (opKind === 'color') return { slotOffset: props.slotOffset, raw: rawValue, kind: 'color' };
-  if (opKind === 'enum_variant' && !(props.value?.variants || []).some(v => v.has_payload)) {
-    return { slotOffset: props.slotOffset, raw: `#${rawValue}`, kind: 'enum' };
-  }
-  return null;
-}
-
 function sendEdit(path, opKind, rawValue) {
   const str = String(rawValue ?? '');
   emit('edit', {
@@ -106,7 +83,16 @@ function sendEdit(path, opKind, rawValue) {
     path,
     opKind,
     rawValue: str,
-    topLevelWire: path === props.path ? buildTopLevelWire(opKind, str) : null,
+    topLevelWire: path === props.path
+      ? buildTopLevelWire({
+          depth: props.depth,
+          slotOffset: props.slotOffset,
+          tag: tag.value,
+          value: props.value,
+          opKind,
+          rawValue: str,
+        })
+      : null,
   });
 }
 
@@ -114,88 +100,85 @@ function forwardChildEdit(ev) {
   emit('edit', ev);
 }
 
-function opKindForCurrent() {
-  switch (tag.value) {
-    case 'signed': return 'signed';
-    case 'unsigned': return 'unsigned';
-    case 'float': return 'float';
-    case 'fixed': return 'fixed';
-    case 'string':
-    case 'text_document': return 'string';
-    case 'char': return 'char';
-    case 'color': return 'color';
-    default: return null;
-  }
-}
-
-function clampBigIntStr(rawStr) {
-  const v = props.value;
-  try {
-    let n = BigInt(String(rawStr).trim());
-    if (v?.min != null) {
-      const lo = BigInt(v.min);
-      if (n < lo) n = lo;
-    }
-    if (v?.max != null) {
-      const hi = BigInt(v.max);
-      if (n > hi) n = hi;
-    }
-    return n.toString();
-  } catch {
-    return null;
-  }
-}
-
 function onInputFocus() {
-  focused.value = true;
-  draft.value = tag.value === 'color'
+  const current = tag.value === 'color'
     ? (props.value?.hex8 || '#000000ff')
     : String(props.value?.value ?? '');
+  focused.value = true;
+  composing.value = false;
+  skipNextBlur = false;
+  originalValue.value = current;
+  draft.value = current;
 }
 
 function onInputChange(ev) {
   draft.value = ev.target.value;
+  if (isLiveText.value && !composing.value && !ev.isComposing) {
+    sendEdit(props.path, 'string', draft.value);
+  }
+}
+
+function onCompositionStart() {
+  composing.value = true;
+}
+
+function onCompositionEnd(ev) {
+  composing.value = false;
+  draft.value = ev.target.value;
+  if (isLiveText.value) {
+    sendEdit(props.path, 'string', draft.value);
+  }
 }
 
 function commitDraft(ev) {
-  const op = opKindForCurrent();
+  const op = opKindForTag(tag.value);
   const raw = ev?.target?.value ?? draft.value;
   focused.value = false;
+  composing.value = false;
   if (!op) return;
   if (op === 'signed' || op === 'unsigned') {
-    const clamped = clampBigIntStr(raw);
+    const clamped = clampBigIntStr(raw, props.value?.min, props.value?.max);
     if (clamped !== null) sendEdit(props.path, op, clamped);
     return;
   }
   sendEdit(props.path, op, raw);
 }
 
+function onInputBlur(ev) {
+  if (skipNextBlur) {
+    skipNextBlur = false;
+    return;
+  }
+  commitDraft(ev);
+}
+
 function onInputKeydown(ev) {
+  if (ev.isComposing || composing.value) return;
   if (ev.key === 'Enter') {
     ev.preventDefault();
+    skipNextBlur = true;
     commitDraft(ev);
     ev.target.blur();
   } else if (ev.key === 'Escape') {
+    ev.preventDefault();
+    skipNextBlur = true;
+    draft.value = originalValue.value;
     focused.value = false;
+    if (isLiveText.value) {
+      sendEdit(props.path, 'string', originalValue.value);
+    }
     ev.target.blur();
   }
 }
 
-function stepSize(shiftKey = false) {
-  const mult = shiftKey ? 10 : 1;
-  if (tag.value === 'fixed' || tag.value === 'float') return 0.25 * mult;
-  if (props.label === 'rpm') return 200 * mult;
-  return 1 * mult;
-}
-
 function nudgeNumeric(dir, ev) {
   if (!props.editable) return;
-  const step = stepSize(ev?.shiftKey);
+  const step = numericStepSize(tag.value, ev?.shiftKey);
   if (tag.value === 'signed' || tag.value === 'unsigned') {
     try {
       const curr = BigInt(props.value.value);
       const next = curr + BigInt(Math.round(dir * step));
-      const clamped = clampBigIntStr(next.toString());
+      const clamped = clampBigIntStr(next.toString(), props.value?.min, props.value?.max);
       if (clamped !== null) sendEdit(props.path, tag.value, clamped);
     } catch {
       /* ignore malformed draft */
@@ -219,10 +202,10 @@ function startScrub(ev) {
   document.body.style.cursor = 'ew-resize';
   const onMove = me => {
     const ticks = Math.round((me.clientX - startX) / 5);
-    const step = stepSize(me.shiftKey);
+    const step = numericStepSize(tag.value, me.shiftKey);
     if (isInt) {
       const next = startBig + BigInt(Math.round(ticks * step));
-      const clamped = clampBigIntStr(next.toString());
+      const clamped = clampBigIntStr(next.toString(), props.value?.min, props.value?.max);
       if (clamped !== null) sendEdit(props.path, tag.value, clamped);
     } else {
       const next = Number((startFloat + ticks * step).toFixed(2));
@@ -262,12 +245,24 @@ function commitDimNum(ev) {
   sendEdit(props.path, 'dimension', `${kind}:${raw}`);
 }
 
+function onDimBlur(ev) {
+  if (skipNextDimBlur) {
+    skipNextDimBlur = false;
+    return;
+  }
+  commitDimNum(ev);
+}
+
 function onDimKeydown(ev) {
+  if (ev.isComposing) return;
   if (ev.key === 'Enter') {
     ev.preventDefault();
+    skipNextDimBlur = true;
     commitDimNum(ev);
     ev.target.blur();
   } else if (ev.key === 'Escape') {
+    ev.preventDefault();
+    skipNextDimBlur = true;
     dimFocused.value = false;
     ev.target.blur();
   }
@@ -318,7 +313,9 @@ function onDimKeydown(ev) {
         :value="displayInputValue"
         @focus="onInputFocus"
         @input="onInputChange"
-        @blur="commitDraft"
+        @compositionstart="onCompositionStart"
+        @compositionend="onCompositionEnd"
+        @blur="onInputBlur"
         @keydown="onInputKeydown"
       />
 
@@ -335,7 +332,7 @@ function onDimKeydown(ev) {
           :value="displayInputValue"
           @focus="onInputFocus"
           @input="onInputChange"
-          @blur="commitDraft"
+          @blur="onInputBlur"
           @keydown="onInputKeydown"
         />
         <button
@@ -357,7 +354,9 @@ function onDimKeydown(ev) {
           :value="displayInputValue"
           @focus="onInputFocus"
           @input="onInputChange"
-          @blur="commitDraft"
+          @compositionstart="onCompositionStart"
+          @compositionend="onCompositionEnd"
+          @blur="onInputBlur"
           @keydown="onInputKeydown"
         />
       </div>
@@ -382,7 +381,7 @@ function onDimKeydown(ev) {
           :value="displayInputValue"
           @focus="onInputFocus"
           @input="onInputChange"
-          @blur="commitDraft"
+          @blur="onInputBlur"
           @keydown="onInputKeydown"
         />
       </div>
@@ -412,7 +411,7 @@ function onDimKeydown(ev) {
           :value="displayDimNum"
           @focus="dimFocused = true; dimDraft = String(value.num ?? '0')"
           @input="dimDraft = $event.target.value"
-          @blur="commitDimNum"
+          @blur="onDimBlur"
           @keydown="onDimKeydown"
         />
       </div>
@@ -503,21 +502,7 @@ function onDimKeydown(ev) {
           class="mvt-ro-swatch"
           :style="{ backgroundColor: value.hex8 }"
         ></span>
-        <code class="mvt-ro-code">{{
-          tag === 'static_str' || tag === 'string'
-            ? `"${value.value}"`
-            : tag === 'color'
-              ? value.hex8
-              : tag === 'color_token'
-                ? value.name
-                : tag === 'dimension'
-                  ? value.formatted
-                  : tag === 'opaque'
-                    ? (value.summary || value.type_name)
-                    : tag === 'unit'
-                      ? '()'
-                      : String(value.value ?? '')
-        }}</code>
+        <code class="mvt-ro-code">{{ readOnlyDisplay }}</code>
       </span>
 
       <!-- Vec element remove button -->
@@ -760,8 +745,8 @@ function onDimKeydown(ev) {
 }
 .mvt-input.str {
   width: 100%;
-  max-width: 176px;
-  min-width: 78px;
+  max-width: 240px;
+  min-width: 84px;
   text-align: left;
   font-weight: 500;
 }

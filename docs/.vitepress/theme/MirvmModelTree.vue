@@ -31,6 +31,14 @@ function forwardEdit(ev) {
   emit('edit', ev);
 }
 
+function onKeyInputKeydown(ev, child) {
+  if (ev.isComposing) return;
+  if (ev.key === 'Enter') {
+    ev.preventDefault();
+    pushCollection(child);
+  }
+}
+
 function pushCollection(child) {
   const k = `${child.kind}:${child.child_idx}`;
   collapsedChildren[k] = false;
@@ -209,7 +217,7 @@ function clearCollection(child) {
                 v-model="keyDrafts[`${child.kind}:${child.child_idx}`]"
                 class="mvt-key-input"
                 :placeholder="zh ? '键 (可选)' : 'key…'"
-                @keydown.enter.prevent="pushCollection(child)"
+                @keydown="onKeyInputKeydown($event, child)"
               />
               <span class="mvt-count">{{"{"}}{{ child.entries.length }}{{"}"}}</span>
               <button
@@ -263,7 +271,7 @@ function clearCollection(child) {
                 v-model="keyDrafts[`${child.kind}:${child.child_idx}`]"
                 class="mvt-key-input"
                 :placeholder="zh ? '元素键…' : 'key…'"
-                @keydown.enter.prevent="pushCollection(child)"
+                @keydown="onKeyInputKeydown($event, child)"
               />
               <span class="mvt-count">{{"{"}}{{ child.entries.length }}{{"}"}}</span>
               <button

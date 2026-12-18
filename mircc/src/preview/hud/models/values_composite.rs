@@ -1,66 +1,82 @@
 //! Algebraic & composite [`InspectedValue`] recursive flattener (`Option`,
 //! `Result`, `Enum` with payload, `Struct`, `Tuple`, `[T; N]`, `Vec<T>`, `CowSlice`).
 
-use mirvm::ModelSlotId;
 use mirvm::inspect::{FieldPathSeg, InspectedValue, ModelEditOp, ModelEditTarget};
 use mirvm::reflect::ReflectVariantStyle;
 
-use super::tree::ModelTreeController;
+use super::tree::{FlattenCx, ModelTreeController, NodeOwner};
 use super::values_scalar::{format_readonly, try_build_scalar_row};
 use super::{ModelRowItem, RowKindTag, RowTapOp};
 
+/// Per-row metadata passed down [`ModelTreeController::flatten_value`].
+pub(super) struct ValueRowMeta<'a> {
+    pub(super) owner: NodeOwner,
+    pub(super) row_key: &'a str,
+    pub(super) depth: i32,
+    pub(super) label: &'a str,
+    pub(super) type_name: &'a str,
+    pub(super) editable: bool,
+    pub(super) vec_remove: Option<(ModelEditTarget, u32)>,
+}
+
+/// Compact context passed to [`try_build_scalar_row`].
+pub(super) struct ScalarRowCtx<'a> {
+    pub(super) row_key: &'a str,
+    pub(super) indent_px: i32,
+    pub(super) label: &'a str,
+    pub(super) type_name: &'a str,
+    pub(super) editable: bool,
+    pub(super) has_remove: bool,
+    pub(super) remove_op: &'a RowTapOp,
+    pub(super) is_editing: bool,
+    pub(super) color_tokens: &'a [(u32, &'static str)],
+}
+
 impl ModelTreeController {
-    #[allow(clippy::too_many_arguments)]
     pub(super) fn flatten_value(
         &self,
-        slot: ModelSlotId,
-        generation: u32,
-        row_key: &str,
-        depth: i32,
-        label: &str,
-        type_name: &str,
-        editable: bool,
+        meta: &ValueRowMeta<'_>,
         path: Vec<FieldPathSeg>,
         val: &InspectedValue,
-        vec_remove: Option<(ModelEditTarget, u32)>,
-        editing_key: Option<&str>,
-        color_tokens: &[(u32, &'static str)],
-        out: &mut Vec<ModelRowItem>,
+        cx: &mut FlattenCx<'_>,
     ) {
-        let indent_px = depth * 10;
-        let is_editing = editing_key == Some(row_key);
-        let (has_remove, remove_op) = match vec_remove {
+        let indent_px = meta.depth * 10;
+        let is_editing = cx.editing_key == Some(meta.row_key);
+        let (has_remove, remove_op) = match &meta.vec_remove {
             Some((vec_target, index)) => (
                 true,
                 RowTapOp::Edit {
-                    target: vec_target,
-                    op: ModelEditOp::VecRemove { index },
+                    target: vec_target.clone(),
+                    op: ModelEditOp::VecRemove { index: *index },
                 },
             ),
             None => (false, RowTapOp::None),
         };
         let target = ModelEditTarget {
-            slot,
-            generation: Some(generation),
+            slot: meta.owner.slot,
+            generation: Some(meta.owner.generation),
             path: path.clone(),
         };
 
-        if let Some(scalar_row) = try_build_scalar_row(
-            row_key,
+        let scalar_ctx = ScalarRowCtx {
+            row_key: meta.row_key,
             indent_px,
-            label,
-            type_name,
-            editable,
-            &target,
-            val,
+            label: meta.label,
+            type_name: meta.type_name,
+            editable: meta.editable,
             has_remove,
-            &remove_op,
+            remove_op: &remove_op,
             is_editing,
-            color_tokens,
-        ) {
-            out.push(scalar_row);
+            color_tokens: cx.color_tokens,
+        };
+        if let Some(scalar_row) = try_build_scalar_row(&scalar_ctx, &target, val) {
+            cx.out.push(scalar_row);
             return;
         }
+
+        let row_key = meta.row_key;
+        let label = meta.label;
+        let editable = meta.editable;
 
         match val {
             InspectedValue::Option {
@@ -69,7 +85,7 @@ impl ModelTreeController {
                 value,
             } if editable => {
                 let expanded = !self.collapsed_keys.contains(row_key);
-                out.push(ModelRowItem {
+                cx.out.push(ModelRowItem {
                     key: row_key.to_string(),
                     indent_px,
                     kind_tag: RowKindTag::Toggle2,
@@ -104,21 +120,16 @@ impl ModelTreeController {
                     let mut sub_path = path;
                     sub_path.push(FieldPathSeg::OptionPayload);
                     let sub_key = format!("{row_key}/opt");
-                    self.flatten_value(
-                        slot,
-                        generation,
-                        &sub_key,
-                        depth + 1,
-                        "Some",
-                        inner_type,
+                    let sub_meta = ValueRowMeta {
+                        owner: meta.owner,
+                        row_key: &sub_key,
+                        depth: meta.depth + 1,
+                        label: "Some",
+                        type_name: inner_type,
                         editable,
-                        sub_path,
-                        inner,
-                        None,
-                        editing_key,
-                        color_tokens,
-                        out,
-                    );
+                        vec_remove: None,
+                    };
+                    self.flatten_value(&sub_meta, sub_path, inner, cx);
                 }
             }
             InspectedValue::Result {
@@ -128,7 +139,7 @@ impl ModelTreeController {
                 value,
             } if editable => {
                 let expanded = !self.collapsed_keys.contains(row_key);
-                out.push(ModelRowItem {
+                cx.out.push(ModelRowItem {
                     key: row_key.to_string(),
                     indent_px,
                     kind_tag: RowKindTag::Toggle2,
@@ -157,23 +168,16 @@ impl ModelTreeController {
                     let mut sub_path = path;
                     sub_path.push(FieldPathSeg::ResultPayload);
                     let sub_key = format!("{row_key}/res");
-                    let sub_label = if *is_ok { "Ok" } else { "Err" };
-                    let sub_ty = if *is_ok { ok_type } else { err_type };
-                    self.flatten_value(
-                        slot,
-                        generation,
-                        &sub_key,
-                        depth + 1,
-                        sub_label,
-                        sub_ty,
+                    let sub_meta = ValueRowMeta {
+                        owner: meta.owner,
+                        row_key: &sub_key,
+                        depth: meta.depth + 1,
+                        label: if *is_ok { "Ok" } else { "Err" },
+                        type_name: if *is_ok { ok_type } else { err_type },
                         editable,
-                        sub_path,
-                        value,
-                        None,
-                        editing_key,
-                        color_tokens,
-                        out,
-                    );
+                        vec_remove: None,
+                    };
+                    self.flatten_value(&sub_meta, sub_path, value, cx);
                 }
             }
             InspectedValue::Enum {
@@ -199,7 +203,7 @@ impl ModelTreeController {
                     variant_name.clone()
                 };
                 let has_payload = !fields.is_empty();
-                out.push(ModelRowItem {
+                cx.out.push(ModelRowItem {
                     key: row_key.to_string(),
                     indent_px,
                     kind_tag: RowKindTag::Cycle,
@@ -238,21 +242,16 @@ impl ModelTreeController {
                         } else {
                             sub.name.clone()
                         };
-                        self.flatten_value(
-                            slot,
-                            generation,
-                            &sub_key,
-                            depth + 1,
-                            &sub_label,
-                            &sub.type_name,
-                            editable && sub.editable,
-                            sub_path,
-                            &sub.value,
-                            None,
-                            editing_key,
-                            color_tokens,
-                            out,
-                        );
+                        let sub_meta = ValueRowMeta {
+                            owner: meta.owner,
+                            row_key: &sub_key,
+                            depth: meta.depth + 1,
+                            label: &sub_label,
+                            type_name: &sub.type_name,
+                            editable: editable && sub.editable,
+                            vec_remove: None,
+                        };
+                        self.flatten_value(&sub_meta, sub_path, &sub.value, cx);
                     }
                 }
             }
@@ -261,7 +260,7 @@ impl ModelTreeController {
                 fields,
             } => {
                 let expanded = !self.collapsed_keys.contains(row_key);
-                out.push(ModelRowItem {
+                cx.out.push(ModelRowItem {
                     key: row_key.to_string(),
                     indent_px,
                     kind_tag: RowKindTag::Composite,
@@ -280,27 +279,22 @@ impl ModelTreeController {
                         let mut sub_path = path.clone();
                         sub_path.push(FieldPathSeg::StructField(idx as u16));
                         let sub_key = format!("{row_key}/s:{idx}");
-                        self.flatten_value(
-                            slot,
-                            generation,
-                            &sub_key,
-                            depth + 1,
-                            &sub.name,
-                            &sub.type_name,
-                            editable && sub.editable,
-                            sub_path,
-                            &sub.value,
-                            None,
-                            editing_key,
-                            color_tokens,
-                            out,
-                        );
+                        let sub_meta = ValueRowMeta {
+                            owner: meta.owner,
+                            row_key: &sub_key,
+                            depth: meta.depth + 1,
+                            label: &sub.name,
+                            type_name: &sub.type_name,
+                            editable: editable && sub.editable,
+                            vec_remove: None,
+                        };
+                        self.flatten_value(&sub_meta, sub_path, &sub.value, cx);
                     }
                 }
             }
             InspectedValue::Tuple { elements } => {
                 let expanded = !self.collapsed_keys.contains(row_key);
-                out.push(ModelRowItem {
+                cx.out.push(ModelRowItem {
                     key: row_key.to_string(),
                     indent_px,
                     kind_tag: RowKindTag::Composite,
@@ -320,21 +314,16 @@ impl ModelTreeController {
                         sub_path.push(FieldPathSeg::TupleIndex(idx as u16));
                         let sub_key = format!("{row_key}/t:{idx}");
                         let sub_label = format!(".{}", sub.name);
-                        self.flatten_value(
-                            slot,
-                            generation,
-                            &sub_key,
-                            depth + 1,
-                            &sub_label,
-                            &sub.type_name,
-                            editable && sub.editable,
-                            sub_path,
-                            &sub.value,
-                            None,
-                            editing_key,
-                            color_tokens,
-                            out,
-                        );
+                        let sub_meta = ValueRowMeta {
+                            owner: meta.owner,
+                            row_key: &sub_key,
+                            depth: meta.depth + 1,
+                            label: &sub_label,
+                            type_name: &sub.type_name,
+                            editable: editable && sub.editable,
+                            vec_remove: None,
+                        };
+                        self.flatten_value(&sub_meta, sub_path, &sub.value, cx);
                     }
                 }
             }
@@ -343,7 +332,7 @@ impl ModelTreeController {
                 elements,
             } => {
                 let expanded = !self.collapsed_keys.contains(row_key);
-                out.push(ModelRowItem {
+                cx.out.push(ModelRowItem {
                     key: row_key.to_string(),
                     indent_px,
                     kind_tag: RowKindTag::Composite,
@@ -363,21 +352,16 @@ impl ModelTreeController {
                         sub_path.push(FieldPathSeg::ArrayIndex(idx as u32));
                         let sub_key = format!("{row_key}/a:{idx}");
                         let sub_label = format!("[{idx}]");
-                        self.flatten_value(
-                            slot,
-                            generation,
-                            &sub_key,
-                            depth + 1,
-                            &sub_label,
-                            elem_type,
+                        let sub_meta = ValueRowMeta {
+                            owner: meta.owner,
+                            row_key: &sub_key,
+                            depth: meta.depth + 1,
+                            label: &sub_label,
+                            type_name: elem_type,
                             editable,
-                            sub_path,
-                            elem,
-                            None,
-                            editing_key,
-                            color_tokens,
-                            out,
-                        );
+                            vec_remove: None,
+                        };
+                        self.flatten_value(&sub_meta, sub_path, elem, cx);
                     }
                 }
             }
@@ -386,7 +370,7 @@ impl ModelTreeController {
                 elements,
             } => {
                 let expanded = !self.collapsed_keys.contains(row_key);
-                out.push(ModelRowItem {
+                cx.out.push(ModelRowItem {
                     key: row_key.to_string(),
                     indent_px,
                     kind_tag: RowKindTag::Composite,
@@ -416,26 +400,16 @@ impl ModelTreeController {
                         sub_path.push(FieldPathSeg::VecIndex(idx as u32));
                         let sub_key = format!("{row_key}/v:{idx}");
                         let sub_label = format!("[{idx}]");
-                        let rem = if editable {
-                            Some((target.clone(), idx as u32))
-                        } else {
-                            None
-                        };
-                        self.flatten_value(
-                            slot,
-                            generation,
-                            &sub_key,
-                            depth + 1,
-                            &sub_label,
-                            elem_type,
+                        let sub_meta = ValueRowMeta {
+                            owner: meta.owner,
+                            row_key: &sub_key,
+                            depth: meta.depth + 1,
+                            label: &sub_label,
+                            type_name: elem_type,
                             editable,
-                            sub_path,
-                            elem,
-                            rem,
-                            editing_key,
-                            color_tokens,
-                            out,
-                        );
+                            vec_remove: editable.then(|| (target.clone(), idx as u32)),
+                        };
+                        self.flatten_value(&sub_meta, sub_path, elem, cx);
                     }
                 }
             }
@@ -445,7 +419,7 @@ impl ModelTreeController {
                 ..
             } => {
                 let expanded = !self.collapsed_keys.contains(row_key);
-                out.push(ModelRowItem {
+                cx.out.push(ModelRowItem {
                     key: row_key.to_string(),
                     indent_px,
                     kind_tag: RowKindTag::Composite,
@@ -465,32 +439,27 @@ impl ModelTreeController {
                         sub_path.push(FieldPathSeg::VecIndex(idx as u32));
                         let sub_key = format!("{row_key}/cw:{idx}");
                         let sub_label = format!("[{idx}]");
-                        self.flatten_value(
-                            slot,
-                            generation,
-                            &sub_key,
-                            depth + 1,
-                            &sub_label,
-                            elem_type,
-                            false,
-                            sub_path,
-                            elem,
-                            None,
-                            editing_key,
-                            color_tokens,
-                            out,
-                        );
+                        let sub_meta = ValueRowMeta {
+                            owner: meta.owner,
+                            row_key: &sub_key,
+                            depth: meta.depth + 1,
+                            label: &sub_label,
+                            type_name: elem_type,
+                            editable: false,
+                            vec_remove: None,
+                        };
+                        self.flatten_value(&sub_meta, sub_path, elem, cx);
                     }
                 }
             }
             other => {
                 let (disp, sr, sg, sb, sa, has_swatch) = format_readonly(other);
-                out.push(ModelRowItem {
+                cx.out.push(ModelRowItem {
                     key: row_key.to_string(),
                     indent_px,
                     kind_tag: RowKindTag::ReadOnly,
                     name: label.to_string(),
-                    type_badge: type_name.to_string(),
+                    type_badge: meta.type_name.to_string(),
                     display: disp,
                     bool_on: has_swatch,
                     swatch_r: sr,

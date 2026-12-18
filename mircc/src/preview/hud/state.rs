@@ -8,10 +8,7 @@ use mirui::anim::without_animation;
 use mirui::render::texture::{AlignedBytes, ColorFormat, SharedTexturePixels, Texture};
 use mirui::types::{Fixed, Rect};
 
-use super::models::{
-    ModelInspectorHudHandle, ModelTreeController, ModelUiAction, RowTapOp, apply_inline_edit,
-    revert_inline_edit,
-};
+use super::models::{ModelTreeController, ModelUiAction};
 use super::style::{
     DIAG_BAR_HEIGHT, DIAG_DRAWER_EXTRA, HELP_CARD_HEIGHT, HUD_HEIGHT, INSPECTOR_HEIGHT,
     MODELS_PANEL_WIDTH, STAGE_PADDING,
@@ -123,85 +120,48 @@ pub struct PreviewHud {
 
 #[mirui::model]
 impl PreviewHud {
-    #[allow(clippy::too_many_arguments)]
-    pub fn apply_snapshot(
-        &mut self,
-        entry_label: String,
-        entry_index_badge: String,
-        has_multiple_entries: bool,
-        size_label: String,
-        scale_label: String,
-        is_rgb565: bool,
-        stub_badge: String,
-        flash_note: String,
-        hover_label: String,
-        hover_key: String,
-        diag_summary: String,
-        diag_details: String,
-        diag_expanded: bool,
-        theme_dark: bool,
-        audio_muted: bool,
-        paused: bool,
-        locked: bool,
-        hud_visible: bool,
-        has_assets: bool,
-        viewing_assets: bool,
-        inspector_open: bool,
-        models_open: bool,
-        help_open: bool,
-        pixel_grid: bool,
-        render_time_label: String,
-        fb_ram_label: String,
-        eyedropper_label: String,
-        eyedropper_r: u8,
-        eyedropper_g: u8,
-        eyedropper_b: u8,
-        eyedropper_active: bool,
-        stage_vis_w: Fixed,
-        stage_vis_h: Fixed,
-        stage_bezel_alpha: Fixed,
-    ) {
+    pub fn apply_snapshot(&mut self, next: PreviewHud) {
         macro_rules! set_if_changed {
-            ($field:ident, $val:ident) => {
-                if self.$field != $val {
-                    self.$field = $val;
+            ($field:ident) => {
+                if self.$field != next.$field {
+                    self.$field = next.$field;
                 }
             };
         }
-        set_if_changed!(entry_label, entry_label);
-        set_if_changed!(entry_index_badge, entry_index_badge);
-        set_if_changed!(has_multiple_entries, has_multiple_entries);
-        set_if_changed!(size_label, size_label);
-        set_if_changed!(scale_label, scale_label);
-        set_if_changed!(is_rgb565, is_rgb565);
-        set_if_changed!(stub_badge, stub_badge);
-        set_if_changed!(flash_note, flash_note);
-        set_if_changed!(hover_label, hover_label);
-        set_if_changed!(hover_key, hover_key);
-        set_if_changed!(diag_summary, diag_summary);
-        set_if_changed!(diag_details, diag_details);
-        set_if_changed!(diag_expanded, diag_expanded);
-        set_if_changed!(theme_dark, theme_dark);
-        set_if_changed!(audio_muted, audio_muted);
-        set_if_changed!(paused, paused);
-        set_if_changed!(locked, locked);
-        set_if_changed!(hud_visible, hud_visible);
-        set_if_changed!(has_assets, has_assets);
-        set_if_changed!(viewing_assets, viewing_assets);
-        set_if_changed!(inspector_open, inspector_open);
-        set_if_changed!(models_open, models_open);
-        set_if_changed!(help_open, help_open);
-        set_if_changed!(pixel_grid, pixel_grid);
-        set_if_changed!(render_time_label, render_time_label);
-        set_if_changed!(fb_ram_label, fb_ram_label);
-        set_if_changed!(eyedropper_label, eyedropper_label);
-        set_if_changed!(eyedropper_r, eyedropper_r);
-        set_if_changed!(eyedropper_g, eyedropper_g);
-        set_if_changed!(eyedropper_b, eyedropper_b);
-        set_if_changed!(eyedropper_active, eyedropper_active);
-        set_if_changed!(stage_vis_w, stage_vis_w);
-        set_if_changed!(stage_vis_h, stage_vis_h);
-        set_if_changed!(stage_bezel_alpha, stage_bezel_alpha);
+        set_if_changed!(entry_label);
+        set_if_changed!(entry_index_badge);
+        set_if_changed!(has_multiple_entries);
+        set_if_changed!(size_label);
+        set_if_changed!(scale_label);
+        set_if_changed!(is_rgb565);
+        set_if_changed!(stub_badge);
+        set_if_changed!(flash_note);
+        set_if_changed!(hover_label);
+        set_if_changed!(hover_key);
+        set_if_changed!(diag_summary);
+        set_if_changed!(diag_details);
+        set_if_changed!(diag_expanded);
+        set_if_changed!(theme_dark);
+        set_if_changed!(audio_muted);
+        set_if_changed!(paused);
+        set_if_changed!(locked);
+        set_if_changed!(hud_visible);
+        set_if_changed!(has_assets);
+        set_if_changed!(viewing_assets);
+        set_if_changed!(inspector_open);
+        set_if_changed!(models_open);
+        set_if_changed!(help_open);
+        set_if_changed!(pixel_grid);
+        set_if_changed!(render_time_label);
+        set_if_changed!(fb_ram_label);
+        set_if_changed!(eyedropper_label);
+        set_if_changed!(eyedropper_r);
+        set_if_changed!(eyedropper_g);
+        set_if_changed!(eyedropper_b);
+        set_if_changed!(eyedropper_active);
+        set_if_changed!(stage_vis_w);
+        set_if_changed!(stage_vis_h);
+        set_if_changed!(stage_bezel_alpha);
         self.frame_rev = self.frame_rev.wrapping_add(1);
     }
 
@@ -543,59 +503,7 @@ impl SharedHostState {
     }
 
     pub(crate) fn push_hud(&self, hud: &mut PreviewHudHandle) {
-        let (w, h) = self.session.logical_size();
-        let (entry_label, entry_index_badge, has_multiple_entries) = self.entry_display();
-        let (diag_summary, diag_details) = format_diag(self.session.last_error());
-        let (hover_label, hover_key) = self
-            .hovered_hint
-            .map(|(l, k)| (l.to_string(), k.to_string()))
-            .unwrap_or_default();
-        let (render_time_label, fb_ram_label, eyedropper_label, er, eg, eb, eye_active) =
-            self.telemetry_labels();
-        let (stage_vis_w, stage_vis_h, stage_bezel_alpha) = self.compute_stage_targets();
-        hud.apply_snapshot(
-            entry_label,
-            entry_index_badge,
-            has_multiple_entries,
-            format!("{w}×{h}"),
-            format!("{}×", self.scale),
-            self.session.format() == PreviewColorFormat::Rgb565,
-            if self.session.stubbed_extensions().is_empty() {
-                String::new()
-            } else {
-                format!("stub: {}", self.session.stubbed_extensions().join(","))
-            },
-            self.flash_note
-                .as_ref()
-                .map(|(m, _)| m.clone())
-                .unwrap_or_default(),
-            hover_label,
-            hover_key,
-            diag_summary,
-            diag_details,
-            self.diag_expanded && self.session.last_error().is_some(),
-            self.session.theme() == PreviewTheme::Dark,
-            self.session.audio_muted(),
-            self.session.paused(),
-            self.session.is_size_locked(),
-            self.hud_visible,
-            self.session.can_toggle_assets(),
-            matches!(self.session.view_mode(), ViewMode::Asset(_)),
-            self.inspector_open,
-            self.models_open,
-            self.help_open,
-            self.pixel_grid,
-            render_time_label,
-            fb_ram_label,
-            eyedropper_label,
-            er,
-            eg,
-            eb,
-            eye_active,
-            stage_vis_w,
-            stage_vis_h,
-            stage_bezel_alpha,
-        );
+        hud.apply_snapshot(self.build_hud_model());
     }
 
     pub(crate) fn push_eyedropper(&self, hud: &mut PreviewHudHandle) {
@@ -832,114 +740,6 @@ impl SharedHostState {
         let gx = rel_x.clamp(0.0, 1.0) * f32::from(gw);
         let gy = rel_y.clamp(0.0, 1.0) * f32::from(gh);
         Some((Fixed::from_f32(gx), Fixed::from_f32(gy)))
-    }
-
-    pub(crate) fn sync_models_if_needed(
-        &mut self,
-        models_hud: &mut ModelInspectorHudHandle,
-        force: bool,
-    ) {
-        if !self.models_open {
-            return;
-        }
-        let roots = self.session.inspect_models();
-        let fp =
-            ModelTreeController::compute_fingerprint(&roots, self.model_tree.editing_row_key());
-        if !force && fp == self.model_tree.last_fingerprint {
-            return;
-        }
-        self.model_tree.last_fingerprint = fp;
-        let (badge, rows) = self.model_tree.build_rows(&roots);
-        models_hud.sync_rows(badge, rows);
-    }
-
-    pub(crate) fn apply_model_action(
-        &mut self,
-        action: ModelUiAction,
-        models_hud: &mut ModelInspectorHudHandle,
-    ) {
-        match action {
-            ModelUiAction::RowOp(RowTapOp::None) => {}
-            ModelUiAction::RowOp(RowTapOp::ToggleCollapse(key)) => {
-                if !self.model_tree.collapsed_keys.remove(&key) {
-                    self.model_tree.collapsed_keys.insert(key);
-                }
-                self.sync_models_if_needed(models_hud, true);
-            }
-            ModelUiAction::RowOp(RowTapOp::Edit { target, op }) => {
-                // Ensure expanding container when adding items!
-                match self.session.edit_model(&target, op) {
-                    Ok(true) => {
-                        self.sync_guest_pixels();
-                        self.hud_dirty = true;
-                    }
-                    Ok(false) => {}
-                    Err(err) => {
-                        self.flash_note = Some((format!("Edit error: {err}"), 2_000_000_000));
-                        self.hud_dirty = true;
-                    }
-                }
-                self.sync_models_if_needed(models_hud, true);
-            }
-            ModelUiAction::RowOp(RowTapOp::Inline(session)) => {
-                let title = session.title.clone();
-                let init = session.initial_text.clone();
-                self.model_tree.collapsed_keys.remove(&session.row_key);
-                let doc = models_hud.editor_doc();
-                if init.len() + 256 > doc.capacity() {
-                    let _ = doc.set_capacity((init.len() + 256).max(4096));
-                }
-                let _ = doc.set_text(&init);
-                self.model_tree.inline_edit = Some(session);
-                models_hud.set_editor_banner(true, title, String::new());
-                self.request_editor_focus = true;
-                self.sync_models_if_needed(models_hud, true);
-            }
-            ModelUiAction::InlineTextChanged => {
-                let Some(inline) = self.model_tree.inline_edit.clone() else {
-                    return;
-                };
-                let text = models_hud.editor_doc().read(|s| s.to_string());
-                if let Ok(true) = apply_inline_edit(&mut self.session, &inline, &text, true) {
-                    models_hud.set_editing_error(String::new());
-                    self.sync_guest_pixels();
-                    self.hud_dirty = true;
-                    self.sync_models_if_needed(models_hud, true);
-                }
-            }
-            ModelUiAction::CommitInlineEdit => {
-                let Some(inline) = self.model_tree.inline_edit.clone() else {
-                    return;
-                };
-                let text = models_hud.editor_doc().read(|s| s.to_string());
-                match apply_inline_edit(&mut self.session, &inline, &text, false) {
-                    Ok(changed) => {
-                        if changed {
-                            self.sync_guest_pixels();
-                            self.hud_dirty = true;
-                        }
-                        self.model_tree.inline_edit = None;
-                        models_hud.set_editor_banner(false, String::new(), String::new());
-                        self.clear_editor_focus = true;
-                        self.sync_models_if_needed(models_hud, true);
-                    }
-                    Err(err) => {
-                        models_hud.set_editing_error(err);
-                    }
-                }
-            }
-            ModelUiAction::CancelInlineEdit => {
-                if let Some(inline) = self.model_tree.inline_edit.take()
-                    && revert_inline_edit(&mut self.session, &inline)
-                {
-                    self.sync_guest_pixels();
-                    self.hud_dirty = true;
-                }
-                models_hud.set_editor_banner(false, String::new(), String::new());
-                self.clear_editor_focus = true;
-                self.sync_models_if_needed(models_hud, true);
-            }
-        }
     }
 }
 

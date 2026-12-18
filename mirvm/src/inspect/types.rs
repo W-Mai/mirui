@@ -422,3 +422,37 @@ pub enum ModelEditOp {
         child_idx: u16,
     },
 }
+
+/// Parse `#RGB`, `#RGBA`, `#RRGGBB`, or `#RRGGBBAA` into `(r, g, b, a)` with zero allocation.
+pub fn parse_hex_color(raw: &str) -> Option<(u8, u8, u8, u8)> {
+    let hex = raw.trim().strip_prefix('#').unwrap_or(raw.trim());
+    let hex_byte = |pair: &str| u8::from_str_radix(pair, 16).ok();
+    let hex_nib = |ch: &str| u8::from_str_radix(ch, 16).ok().map(|v| v * 17);
+    match hex.len() {
+        3 => Some((
+            hex_nib(&hex[0..1])?,
+            hex_nib(&hex[1..2])?,
+            hex_nib(&hex[2..3])?,
+            255,
+        )),
+        4 => Some((
+            hex_nib(&hex[0..1])?,
+            hex_nib(&hex[1..2])?,
+            hex_nib(&hex[2..3])?,
+            hex_nib(&hex[3..4])?,
+        )),
+        6 => Some((
+            hex_byte(&hex[0..2])?,
+            hex_byte(&hex[2..4])?,
+            hex_byte(&hex[4..6])?,
+            255,
+        )),
+        8 => Some((
+            hex_byte(&hex[0..2])?,
+            hex_byte(&hex[2..4])?,
+            hex_byte(&hex[4..6])?,
+            hex_byte(&hex[6..8])?,
+        )),
+        _ => None,
+    }
+}

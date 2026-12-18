@@ -4,25 +4,25 @@
 use mirui::types::Fixed;
 use mirvm::inspect::{DimensionKind, InspectedValue, ModelEditOp, ModelEditTarget, ScalarInput};
 
+use super::values_composite::ScalarRowCtx;
 use super::{InlineEditKind, InlineEditSession, ModelRowItem, RowKindTag, RowTapOp};
 
-#[allow(clippy::too_many_arguments)]
 pub(super) fn try_build_scalar_row(
-    row_key: &str,
-    indent_px: i32,
-    label: &str,
-    type_name: &str,
-    editable: bool,
+    ctx: &ScalarRowCtx<'_>,
     target: &ModelEditTarget,
     val: &InspectedValue,
-    has_remove: bool,
-    remove_op: &RowTapOp,
-    is_editing: bool,
-    color_tokens: &[(u32, &'static str)],
 ) -> Option<ModelRowItem> {
-    if !editable {
+    if !ctx.editable {
         return None;
     }
+    let row_key = ctx.row_key;
+    let indent_px = ctx.indent_px;
+    let label = ctx.label;
+    let type_name = ctx.type_name;
+    let has_remove = ctx.has_remove;
+    let remove_op = ctx.remove_op;
+    let is_editing = ctx.is_editing;
+    let color_tokens = ctx.color_tokens;
     match val {
         InspectedValue::Bool(b) => Some(ModelRowItem {
             key: row_key.to_string(),
