@@ -13,7 +13,8 @@ use super::style::{
     DIAG_BAR_HEIGHT, DIAG_DRAWER_EXTRA, HELP_CARD_HEIGHT, HUD_HEIGHT, INSPECTOR_HEIGHT,
     MODELS_PANEL_WIDTH, STAGE_PADDING,
 };
-use crate::preview::config::{PreviewColorFormat, PreviewTheme};
+use crate::preview::assets::{AssetBackdrop, AssetZoom};
+use crate::preview::config::{AssetKind, PreviewColorFormat, PreviewTheme};
 use crate::preview::session::{PreviewSession, ViewMode};
 use crate::preview::watcher::FileWatcher;
 
@@ -22,6 +23,8 @@ use crate::preview::watcher::FileWatcher;
 pub enum HudAction {
     PrevEntry,
     NextEntry,
+    JumpFirstEntry,
+    JumpLastEntry,
     ToggleLock,
     ApplyPreset(u16, u16),
     RotateOrientation,
@@ -32,15 +35,24 @@ pub enum HudAction {
     ToggleHelp,
     ZoomIn,
     ZoomOut,
+    ZoomResetFit,
+    ZoomActualSize,
+    ZoomToggleFitActual,
+    SetAssetZoom(u16),
+    CycleBackdrop,
+    SetBackdrop(AssetBackdrop),
+    ToggleAssetOverview,
     ToggleFormat,
     ToggleTheme,
     ToggleAudioMute,
     TogglePause,
     StepFrame,
+    StepFramePrev,
     Reload,
     ToggleAssets,
     SaveSnapshot,
     ToggleDiagDetails,
+    DismissOverlay,
 }
 
 /// Reactive host chrome state driven through mirui's high-level `#[model]` API.
@@ -86,6 +98,22 @@ pub struct PreviewHud {
     pub has_assets: bool,
     #[observe]
     pub viewing_assets: bool,
+    #[observe]
+    pub asset_overview: bool,
+    #[observe]
+    pub can_overview: bool,
+    #[observe]
+    pub asset_spatial: bool,
+    #[observe]
+    pub is_animated: bool,
+    #[observe]
+    pub asset_kind_badge: String,
+    #[observe]
+    pub asset_spec_label: String,
+    #[observe]
+    pub asset_zoom_label: String,
+    #[observe]
+    pub backdrop_label: String,
     #[observe]
     pub inspector_open: bool,
     #[observe]
@@ -152,6 +180,14 @@ impl PreviewHud {
         set_if_changed!(hud_visible);
         set_if_changed!(has_assets);
         set_if_changed!(viewing_assets);
+        set_if_changed!(asset_overview);
+        set_if_changed!(can_overview);
+        set_if_changed!(asset_spatial);
+        set_if_changed!(is_animated);
+        set_if_changed!(asset_kind_badge);
+        set_if_changed!(asset_spec_label);
+        set_if_changed!(asset_zoom_label);
+        set_if_changed!(backdrop_label);
         set_if_changed!(inspector_open);
         set_if_changed!(models_open);
         set_if_changed!(help_open);
@@ -211,6 +247,18 @@ impl PreviewHud {
         }
         if self.eyedropper_active != active {
             self.eyedropper_active = active;
+        }
+    }
+
+    pub fn set_asset_zoom_label(&mut self, label: String) {
+        if self.asset_zoom_label != label {
+            self.asset_zoom_label = label;
+        }
+    }
+
+    pub fn set_asset_spec_label(&mut self, label: String) {
+        if self.asset_spec_label != label {
+            self.asset_spec_label = label;
         }
     }
 
@@ -320,6 +368,19 @@ impl SharedHostState {
             .file_name()
             .and_then(|n| n.to_str())
             .unwrap_or("preview");
+        if self.session.is_asset_overview() {
+            return format!(
+                "mircc preview · {file} — All Assets ({} items)",
+                self.session.assets().len()
+            );
+        }
+        if let Some(asset) = self.session.active_asset() {
+            return format!(
+                "mircc preview · {file} — {} ({})",
+                asset.name,
+                self.session.status_label()
+            );
+        }
         let (w, h) = self.session.logical_size();
         format!(
             "mircc preview · {file} — {} ({w}×{h} {})",
@@ -347,6 +408,9 @@ impl SharedHostState {
             }
             ViewMode::Asset(idx) => {
                 let total = self.session.assets().len();
+                if self.session.is_asset_overview() {
+                    return ("All Assets".to_string(), format!("{total}"), total > 1);
+                }
                 let file_stem = self
                     .session
                     .config()
@@ -362,12 +426,11 @@ impl SharedHostState {
                             a.name.as_str(),
                             "font_0" | "image_0" | "frames_0" | "vector_0" | "image"
                         );
-                        let display = if total == 1 && is_default {
-                            file_stem.unwrap_or(&a.name)
+                        if total == 1 && is_default {
+                            file_stem.unwrap_or(&a.name).to_string()
                         } else {
-                            a.name.as_str()
-                        };
-                        format!("{} · {display}", a.kind.label())
+                            a.name.clone()
+                        }
                     })
                     .unwrap_or_else(|| self.session.status_label().to_string());
                 let badge = if total > 1 {
@@ -378,6 +441,40 @@ impl SharedHostState {
                 (name, badge, total > 1)
             }
         }
+    }
+
+    fn asset_badges(&self) -> (String, String) {
+        if !self.session.is_asset_mode() {
+            return (String::new(), String::new());
+        }
+        if self.session.is_asset_overview() {
+            return (
+                "ASSETS".to_string(),
+                format!("{} items", self.session.assets().len()),
+            );
+        }
+        let Some(asset) = self.session.active_asset() else {
+            return (String::new(), String::new());
+        };
+        let kind = asset.kind.label().to_string();
+        let size_str = if asset.byte_len < 1024 {
+            format!("{} B", asset.byte_len)
+        } else if asset.byte_len < 1024 * 1024 {
+            format!("{:.1} KB", asset.byte_len as f64 / 1024.0)
+        } else {
+            format!("{:.2} MB", asset.byte_len as f64 / (1024.0 * 1024.0))
+        };
+        let spec = if asset.kind == AssetKind::Frames
+            && let Some((cur, total, fps)) = self.session.asset_frame_status()
+        {
+            match (asset.width, asset.height) {
+                (Some(w), Some(h)) => format!("{w}×{h} · {cur}/{total} · {fps:.1}fps"),
+                _ => format!("{cur}/{total} · {fps:.1}fps"),
+            }
+        } else {
+            format!("{} · {size_str}", asset.detail)
+        };
+        (kind, spec)
     }
 
     fn telemetry_labels(&self) -> (String, String, String, u8, u8, u8, bool) {
@@ -395,14 +492,45 @@ impl SharedHostState {
         } else {
             format!("{bytes} B")
         };
-        let (eye_label, er, eg, eb, eye_active) = match self.eyedropper {
-            Some((x, y, r, g, b)) => (format!("#{r:02X}{g:02X}{b:02X} ({x},{y})"), r, g, b, true),
-            None => ("Hover canvas".to_string(), 0, 0, 0, false),
+        let (eye_label, er, eg, eb, eye_active) = if self.session.is_asset_spatial() {
+            match self.session.asset_hovered_pixel() {
+                Some(s) if s.a == 0 => (format!("Transparent · ({},{})", s.x, s.y), 0, 0, 0, true),
+                Some(s) if s.a < 255 => (
+                    format!(
+                        "#{:02X}{:02X}{:02X} α{} ({},{})",
+                        s.r, s.g, s.b, s.a, s.x, s.y
+                    ),
+                    s.r,
+                    s.g,
+                    s.b,
+                    true,
+                ),
+                Some(s) => (
+                    format!("#{:02X}{:02X}{:02X} ({},{})", s.r, s.g, s.b, s.x, s.y),
+                    s.r,
+                    s.g,
+                    s.b,
+                    true,
+                ),
+                None => ("Hover asset".to_string(), 0, 0, 0, false),
+            }
+        } else {
+            match self.eyedropper {
+                Some((x, y, r, g, b)) => {
+                    (format!("#{r:02X}{g:02X}{b:02X} ({x},{y})"), r, g, b, true)
+                }
+                None => ("Hover canvas".to_string(), 0, 0, 0, false),
+            }
         };
         (render_time, fb_ram, eye_label, er, eg, eb, eye_active)
     }
 
     pub(crate) fn update_eyedropper(&mut self, guest_pos: Option<(Fixed, Fixed)>) {
+        if self.session.is_asset_spatial() {
+            // Asset canvas tracks exact source-texture pixels inside `AssetCanvasPlugin`.
+            self.eyedropper_dirty = true;
+            return;
+        }
         if !self.inspector_open && !self.pixel_grid {
             if self.eyedropper.is_some() {
                 self.eyedropper = None;
@@ -482,6 +610,7 @@ impl SharedHostState {
             .unwrap_or_default();
         let (render_time_label, fb_ram_label, eyedropper_label, er, eg, eb, eye_active) =
             self.telemetry_labels();
+        let (asset_kind_badge, asset_spec_label) = self.asset_badges();
         let (stage_vis_x, stage_vis_y, stage_vis_w, stage_vis_h, stage_bezel_alpha) =
             self.compute_stage_targets();
         PreviewHud {
@@ -512,9 +641,17 @@ impl SharedHostState {
             locked: self.session.is_size_locked(),
             hud_visible: self.hud_visible,
             has_assets: self.session.can_toggle_assets(),
-            viewing_assets: matches!(self.session.view_mode(), ViewMode::Asset(_)),
+            viewing_assets: self.session.is_asset_mode(),
+            asset_overview: self.session.is_asset_overview(),
+            can_overview: self.session.can_toggle_asset_overview(),
+            asset_spatial: self.session.is_asset_spatial(),
+            is_animated: self.session.is_animated_view(),
+            asset_kind_badge,
+            asset_spec_label,
+            asset_zoom_label: self.session.asset_zoom_label(),
+            backdrop_label: self.session.asset_backdrop().label().to_string(),
             inspector_open: self.inspector_open,
-            models_open: self.models_open,
+            models_open: self.models_open && !self.session.is_asset_mode(),
             help_open: self.help_open,
             pixel_grid: self.pixel_grid,
             render_time_label,
@@ -540,10 +677,15 @@ impl SharedHostState {
     pub(crate) fn push_eyedropper(&self, hud: &mut PreviewHudHandle) {
         let (_, _, eye_label, er, eg, eb, eye_active) = self.telemetry_labels();
         hud.set_eyedropper(eye_label, er, eg, eb, eye_active);
+        if self.session.is_asset_spatial() {
+            hud.set_asset_zoom_label(self.session.asset_zoom_label());
+            let (_, spec) = self.asset_badges();
+            hud.set_asset_spec_label(spec);
+        }
     }
 
     pub(crate) fn chrome_width(&self) -> u16 {
-        if self.hud_visible && self.models_open {
+        if self.hud_visible && self.models_open && !self.session.is_asset_mode() {
             (MODELS_PANEL_WIDTH + 1) as u16
         } else {
             0
@@ -590,9 +732,20 @@ impl SharedHostState {
             .file_stem()
             .and_then(|s| s.to_str())
             .unwrap_or("preview");
-        let path = PathBuf::from(format!("{stem}-preview-{stamp}.png"));
-        match self.session.snapshot_to_png(&path, 0) {
-            Ok(()) => {
+        let path = if self.session.is_asset_mode()
+            && !self.session.is_asset_overview()
+            && let Some(asset) = self.session.active_asset()
+        {
+            PathBuf::from(format!("{stem}-{}.png", asset.name))
+        } else {
+            PathBuf::from(format!("{stem}-preview-{stamp}.png"))
+        };
+        match self.session.export_interactive_snapshot(&path) {
+            Ok(Some((w, h))) => {
+                self.flash_note =
+                    Some((format!("Saved {} ({w}×{h})", path.display()), 2_400_000_000));
+            }
+            Ok(None) => {
                 self.flash_note = Some((format!("Saved {}", path.display()), 2_400_000_000));
             }
             Err(err) => {
@@ -620,7 +773,26 @@ impl SharedHostState {
                 self.hud_dirty = true;
                 self.title_dirty = true;
             }
+            HudAction::JumpFirstEntry => {
+                let _ = self.session.jump_entry_edge(false);
+                self.sync_guest_pixels();
+                self.model_tree.invalidate();
+                self.models_dirty = true;
+                self.hud_dirty = true;
+                self.title_dirty = true;
+            }
+            HudAction::JumpLastEntry => {
+                let _ = self.session.jump_entry_edge(true);
+                self.sync_guest_pixels();
+                self.model_tree.invalidate();
+                self.models_dirty = true;
+                self.hud_dirty = true;
+                self.title_dirty = true;
+            }
             HudAction::ToggleLock => {
+                if self.session.is_asset_mode() {
+                    return;
+                }
                 self.session.toggle_size_lock();
                 self.frame_dirty = true;
                 self.hud_dirty = true;
@@ -640,10 +812,15 @@ impl SharedHostState {
             }
             HudAction::TogglePixelGrid => {
                 self.pixel_grid = !self.pixel_grid;
-                if self.pixel_grid && self.scale < 3 && self.session.is_size_locked() {
-                    self.scale = 3;
+                if self.session.is_asset_mode() {
+                    self.session.asset_set_pixel_grid(self.pixel_grid);
+                    self.sync_guest_pixels();
+                } else {
+                    if self.pixel_grid && self.scale < 3 && self.session.is_size_locked() {
+                        self.scale = 3;
+                    }
+                    self.frame_dirty = true;
                 }
-                self.frame_dirty = true;
                 self.hud_dirty = true;
             }
             HudAction::ToggleInspector => {
@@ -654,6 +831,9 @@ impl SharedHostState {
                 self.hud_dirty = true;
             }
             HudAction::ToggleModels => {
+                if self.session.is_asset_mode() {
+                    return;
+                }
                 self.models_open = !self.models_open;
                 if self.models_open {
                     self.model_tree.invalidate();
@@ -673,14 +853,79 @@ impl SharedHostState {
                 self.hud_dirty = true;
             }
             HudAction::ZoomIn => {
-                self.scale = (self.scale + 1).min(6);
-                self.frame_dirty = true;
+                if self.session.is_asset_spatial() {
+                    self.session.asset_zoom_in();
+                    self.sync_guest_pixels();
+                } else {
+                    self.scale = (self.scale + 1).min(6);
+                    self.frame_dirty = true;
+                }
                 self.hud_dirty = true;
             }
             HudAction::ZoomOut => {
-                self.scale = self.scale.saturating_sub(1).max(1);
-                self.frame_dirty = true;
+                if self.session.is_asset_spatial() {
+                    self.session.asset_zoom_out();
+                    self.sync_guest_pixels();
+                } else {
+                    self.scale = self.scale.saturating_sub(1).max(1);
+                    self.frame_dirty = true;
+                }
                 self.hud_dirty = true;
+            }
+            HudAction::ZoomResetFit => {
+                if self.session.is_asset_spatial() {
+                    self.session.asset_zoom_reset();
+                    self.sync_guest_pixels();
+                    self.hud_dirty = true;
+                }
+            }
+            HudAction::ZoomActualSize => {
+                if self.session.is_asset_spatial() {
+                    self.session.asset_zoom_set(AssetZoom::Fixed(1.0));
+                    self.sync_guest_pixels();
+                    self.hud_dirty = true;
+                }
+            }
+            HudAction::ZoomToggleFitActual => {
+                if self.session.is_asset_spatial() {
+                    self.session.asset_toggle_fit_or_actual();
+                    self.sync_guest_pixels();
+                    self.hud_dirty = true;
+                }
+            }
+            HudAction::SetAssetZoom(scale) => {
+                if self.session.is_asset_spatial() {
+                    self.session
+                        .asset_zoom_set(AssetZoom::Fixed(f32::from(scale.max(1))));
+                    self.sync_guest_pixels();
+                    self.hud_dirty = true;
+                }
+            }
+            HudAction::CycleBackdrop => {
+                if self.session.is_asset_spatial() || self.session.is_asset_overview() {
+                    self.session.asset_cycle_backdrop();
+                    self.sync_guest_pixels();
+                    self.flash_note = Some((
+                        format!("Backdrop · {}", self.session.asset_backdrop().label()),
+                        1_100_000_000,
+                    ));
+                    self.hud_dirty = true;
+                }
+            }
+            HudAction::SetBackdrop(backdrop) => {
+                if self.session.is_asset_spatial() || self.session.is_asset_overview() {
+                    self.session.asset_set_backdrop(backdrop);
+                    self.sync_guest_pixels();
+                    self.hud_dirty = true;
+                }
+            }
+            HudAction::ToggleAssetOverview => {
+                if self.session.can_toggle_asset_overview() {
+                    let _ = self.session.toggle_asset_overview();
+                    self.sync_guest_pixels();
+                    self.hud_dirty = true;
+                    self.title_dirty = true;
+                }
             }
             HudAction::ToggleFormat => {
                 if self.session.toggle_format().is_ok() {
@@ -695,6 +940,9 @@ impl SharedHostState {
                 self.hud_dirty = true;
             }
             HudAction::ToggleAudioMute => {
+                if self.session.is_asset_mode() {
+                    return;
+                }
                 let muted = self.session.toggle_audio_muted();
                 self.flash_note = Some((
                     if muted {
@@ -707,16 +955,37 @@ impl SharedHostState {
                 self.hud_dirty = true;
             }
             HudAction::TogglePause => {
+                if !self.session.is_animated_view() {
+                    return;
+                }
                 self.session.toggle_paused();
                 self.hud_dirty = true;
             }
             HudAction::StepFrame => {
-                self.session.set_paused(true);
-                if self.session.tick_ms(16, true) {
-                    self.sync_guest_pixels();
+                if !self.session.is_animated_view() {
+                    return;
                 }
-                self.models_dirty = true;
+                if self.session.is_asset_mode() {
+                    if self.session.step_frames(1) {
+                        self.sync_guest_pixels();
+                    }
+                } else {
+                    self.session.set_paused(true);
+                    if self.session.tick_ms(16, true) {
+                        self.sync_guest_pixels();
+                    }
+                    self.models_dirty = true;
+                }
                 self.hud_dirty = true;
+            }
+            HudAction::StepFramePrev => {
+                if self.session.is_asset_mode()
+                    && self.session.is_animated_view()
+                    && self.session.step_frames(-1)
+                {
+                    self.sync_guest_pixels();
+                    self.hud_dirty = true;
+                }
             }
             HudAction::Reload => {
                 match self.session.reload() {
@@ -748,6 +1017,17 @@ impl SharedHostState {
             HudAction::ToggleDiagDetails => {
                 self.diag_expanded = !self.diag_expanded;
                 self.hud_dirty = true;
+            }
+            HudAction::DismissOverlay => {
+                if self.help_open {
+                    self.help_open = false;
+                    self.hud_dirty = true;
+                } else if self.session.is_asset_overview() {
+                    let _ = self.session.toggle_asset_overview();
+                    self.sync_guest_pixels();
+                    self.hud_dirty = true;
+                    self.title_dirty = true;
+                }
             }
         }
     }

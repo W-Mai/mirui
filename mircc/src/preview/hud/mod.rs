@@ -21,7 +21,9 @@ use mirui::types::{Fixed, Rect};
 use super::session::PreviewSession;
 
 pub(crate) use chrome::preview_host_ui;
-pub(crate) use controls::{StudioHoverTracker, studio_btn_view, studio_hover_sync_system};
+pub(crate) use controls::{
+    StudioBtn, StudioBtnTone, StudioHoverTracker, studio_btn_view, studio_hover_sync_system,
+};
 pub use models::{ModelInspectorHud, ModelInspectorHudHandle};
 pub(crate) use models::{ModelTreeController, ModelUiAction};
 pub(crate) use stage::{guest_viewport_view, stage_backdrop_view};

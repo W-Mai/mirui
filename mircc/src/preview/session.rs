@@ -30,10 +30,12 @@ use crate::Compiler;
 use crate::pack::{PackOptions, pack_manifest_in_memory};
 
 use super::assets::{
-    AssetEntry, GuestApp, build_asset_app, list_mirx_assets, new_guest_surface, select_asset,
+    AssetBackdrop, AssetBuildParams, AssetCanvasControl, AssetCanvasState, AssetEntry,
+    AssetPixelSample, AssetZoom, GuestApp, build_asset_app, export_clean_asset_png,
+    list_mirx_assets, new_guest_surface, select_asset,
 };
 use super::config::{
-    DEFAULT_LOGICAL_HEIGHT, DEFAULT_LOGICAL_WIDTH, PreviewColorFormat, PreviewConfig,
+    AssetKind, DEFAULT_LOGICAL_HEIGHT, DEFAULT_LOGICAL_WIDTH, PreviewColorFormat, PreviewConfig,
     PreviewTarget, PreviewTheme,
 };
 use super::stub::{StubbedExtension, load_stubbed_extension};
@@ -116,6 +118,10 @@ pub struct PreviewSession {
     last_render_us: u32,
     reload_count: u32,
     rgba_scratch: Vec<u8>,
+    asset_control: AssetCanvasControl,
+    asset_overview: bool,
+    embedded_asset_chrome: bool,
+    overview_cols: usize,
     #[cfg(feature = "audio")]
     audio: super::audio::DesktopAudioController,
 }
@@ -123,15 +129,19 @@ pub struct PreviewSession {
 impl PreviewSession {
     /// Open and compile/load `config.input` in headless/silent mode (for `--snapshot` and tests).
     pub fn open(config: PreviewConfig) -> Result<Self, String> {
-        Self::open_with_audio(config, false)
+        Self::open_with_options(config, false, true)
     }
 
     /// Open and compile/load `config.input` with live native desktop audio output enabled.
     pub fn open_interactive(config: PreviewConfig) -> Result<Self, String> {
-        Self::open_with_audio(config, true)
+        Self::open_with_options(config, true, false)
     }
 
-    fn open_with_audio(config: PreviewConfig, enable_desktop_audio: bool) -> Result<Self, String> {
+    fn open_with_options(
+        config: PreviewConfig,
+        enable_desktop_audio: bool,
+        embedded_asset_chrome: bool,
+    ) -> Result<Self, String> {
         #[cfg(feature = "audio")]
         let audio = if enable_desktop_audio {
             super::audio::DesktopAudioController::open_desktop()
@@ -171,8 +181,12 @@ impl PreviewSession {
                 .filter(|e| e.is_preview_attr && e.width > 0 && e.height > 0)
                 .map(|e| (e.width, e.height))
         });
-        let (width, height) =
-            locked_size.unwrap_or((DEFAULT_LOGICAL_WIDTH, DEFAULT_LOGICAL_HEIGHT));
+        let default_size = if !embedded_asset_chrome && matches!(view_mode, ViewMode::Asset(_)) {
+            (800, 520)
+        } else {
+            (DEFAULT_LOGICAL_WIDTH, DEFAULT_LOGICAL_HEIGHT)
+        };
+        let (width, height) = locked_size.unwrap_or(default_size);
         let theme = config
             .theme
             .or_else(|| selected_entry.and_then(|e| e.theme))
@@ -182,6 +196,9 @@ impl PreviewSession {
             .clone()
             .or_else(|| selected_entry.and_then(|e| e.locale.clone()));
 
+        let asset_control: AssetCanvasControl =
+            Rc::new(std::cell::RefCell::new(AssetCanvasState::default()));
+        let overview_cols = (usize::from(width).saturating_sub(24) / 108).clamp(2, 14);
         let guest_flushed = Rc::new(Cell::new(true));
         let mut built = build_guest(
             &payload.mirx_bytes,
@@ -190,6 +207,9 @@ impl PreviewSession {
             &payload.assets,
             view_mode,
             active_entry,
+            false,
+            embedded_asset_chrome,
+            Rc::clone(&asset_control),
             width,
             height,
             config.format,
@@ -235,6 +255,10 @@ impl PreviewSession {
             last_render_us: initial_render_us,
             reload_count: 1,
             rgba_scratch: Vec::new(),
+            asset_control,
+            asset_overview: false,
+            embedded_asset_chrome,
+            overview_cols,
             #[cfg(feature = "audio")]
             audio,
         })
@@ -377,6 +401,7 @@ impl PreviewSession {
         }
 
         let next_flushed = Rc::new(Cell::new(true));
+        let next_overview = self.asset_overview && payload.assets.len() > 1;
         match build_guest(
             &payload.mirx_bytes,
             &payload.extensions,
@@ -384,6 +409,9 @@ impl PreviewSession {
             &payload.assets,
             next_view_mode,
             next_entry,
+            next_overview,
+            self.embedded_asset_chrome,
+            Rc::clone(&self.asset_control),
             self.width,
             self.height,
             self.format,
@@ -554,6 +582,160 @@ impl PreviewSession {
         &self.assets
     }
 
+    pub fn active_asset(&self) -> Option<&AssetEntry> {
+        match self.view_mode {
+            ViewMode::Asset(idx) => self.assets.get(idx),
+            ViewMode::Module => None,
+        }
+    }
+
+    pub fn is_asset_mode(&self) -> bool {
+        matches!(self.view_mode, ViewMode::Asset(_))
+    }
+
+    pub fn can_toggle_asset_overview(&self) -> bool {
+        self.is_asset_mode() && self.assets.len() > 1
+    }
+
+    pub fn is_asset_overview(&self) -> bool {
+        self.can_toggle_asset_overview() && self.asset_overview
+    }
+
+    /// True when viewing a single zoomable/pannable asset (`IMAGE`, `FRAMES`, `VECTOR`).
+    pub fn is_asset_spatial(&self) -> bool {
+        self.is_asset_mode()
+            && !self.is_asset_overview()
+            && self.active_asset().is_some_and(|a| {
+                matches!(
+                    a.kind,
+                    AssetKind::Image | AssetKind::Frames | AssetKind::Vector
+                )
+            })
+    }
+
+    /// True when Play/Pause and Step controls apply (`Module` or `FRAMES`).
+    pub fn is_animated_view(&self) -> bool {
+        matches!(self.view_mode, ViewMode::Module)
+            || (self.is_asset_mode()
+                && !self.is_asset_overview()
+                && self
+                    .active_asset()
+                    .is_some_and(|a| a.kind == AssetKind::Frames))
+    }
+
+    pub fn asset_zoom_label(&self) -> String {
+        let st = self.asset_control.borrow();
+        st.zoom.label(st.effective_scale)
+    }
+
+    pub fn asset_backdrop(&self) -> AssetBackdrop {
+        self.asset_control.borrow().backdrop
+    }
+
+    pub fn asset_pixel_grid(&self) -> bool {
+        self.asset_control.borrow().pixel_grid
+    }
+
+    pub fn asset_hovered_pixel(&self) -> Option<AssetPixelSample> {
+        self.asset_control.borrow().hovered_pixel
+    }
+
+    pub fn asset_frame_status(&self) -> Option<(u32, u32, f32)> {
+        self.asset_control.borrow().frame_status
+    }
+
+    pub fn asset_zoom_in(&mut self) {
+        self.asset_control.borrow_mut().zoom_in();
+        self.step_asset_control_change();
+    }
+
+    pub fn asset_zoom_out(&mut self) {
+        self.asset_control.borrow_mut().zoom_out();
+        self.step_asset_control_change();
+    }
+
+    pub fn asset_zoom_reset(&mut self) {
+        self.asset_control.borrow_mut().reset_view();
+        self.step_asset_control_change();
+    }
+
+    pub fn asset_zoom_set(&mut self, zoom: AssetZoom) {
+        self.asset_control.borrow_mut().set_zoom(zoom);
+        self.step_asset_control_change();
+    }
+
+    pub fn asset_toggle_fit_or_actual(&mut self) {
+        self.asset_control.borrow_mut().toggle_fit_or_actual();
+        self.step_asset_control_change();
+    }
+
+    pub fn asset_cycle_backdrop(&mut self) {
+        self.asset_control.borrow_mut().cycle_backdrop();
+        if self.is_asset_overview() {
+            let _ = self.rebuild_guest_in_place();
+        } else {
+            self.step_asset_control_change();
+        }
+    }
+
+    pub fn asset_set_backdrop(&mut self, backdrop: AssetBackdrop) {
+        self.asset_control.borrow_mut().set_backdrop(backdrop);
+        if self.is_asset_overview() {
+            let _ = self.rebuild_guest_in_place();
+        } else {
+            self.step_asset_control_change();
+        }
+    }
+
+    pub fn asset_set_pixel_grid(&mut self, enabled: bool) {
+        {
+            let mut st = self.asset_control.borrow_mut();
+            st.pixel_grid = enabled;
+            st.bump();
+        }
+        self.step_asset_control_change();
+    }
+
+    pub fn toggle_asset_overview(&mut self) -> Result<bool, String> {
+        if !self.can_toggle_asset_overview() {
+            return Ok(false);
+        }
+        self.asset_overview = !self.asset_overview;
+        self.asset_control.borrow_mut().hovered_pixel = None;
+        self.rebuild_guest_in_place()?;
+        Ok(self.asset_overview)
+    }
+
+    pub fn take_pending_overview_select(&mut self) -> Option<usize> {
+        self.asset_control.borrow_mut().pending_select_asset.take()
+    }
+
+    /// Step an animated `FRAMES` asset by an exact signed frame count (`+1` or `-1`).
+    pub fn step_frames(&mut self, delta: i32) -> bool {
+        self.paused = true;
+        {
+            let mut st = self.asset_control.borrow_mut();
+            st.pending_frame_step = st.pending_frame_step.saturating_add(delta);
+        }
+        self.guest_flushed.set(false);
+        let t0 = std::time::Instant::now();
+        let _ = self.guest.try_step();
+        let flushed = self.guest_flushed.take();
+        if flushed {
+            self.last_render_us = t0.elapsed().as_micros().min(u128::from(u32::MAX)) as u32;
+        }
+        flushed
+    }
+
+    fn step_asset_control_change(&mut self) {
+        self.guest_flushed.set(false);
+        let t0 = std::time::Instant::now();
+        let _ = self.guest.try_step();
+        if self.guest_flushed.take() {
+            self.last_render_us = t0.elapsed().as_micros().min(u128::from(u32::MAX)) as u32;
+        }
+    }
+
     pub fn can_toggle_assets(&self) -> bool {
         !self.entries.is_empty() && !self.assets.is_empty()
     }
@@ -615,6 +797,14 @@ impl PreviewSession {
         }
         self.width = w;
         self.height = h;
+        if self.is_asset_overview() {
+            let next_cols = (usize::from(w).saturating_sub(24) / 108).clamp(2, 14);
+            if next_cols != self.overview_cols {
+                self.overview_cols = next_cols;
+                let _ = self.rebuild_guest_in_place();
+                return;
+            }
+        }
         self.guest.backend.resize(w, h);
         self.guest.request_redraw();
         let _ = self.guest.try_step();
@@ -658,13 +848,35 @@ impl PreviewSession {
         Ok(self.format)
     }
 
-    /// Select a specific embedded `.mirx` asset by index.
+    /// Select a specific embedded `.mirx` asset by index (exiting overview grid if open).
     pub fn select_asset(&mut self, index: usize) -> Result<(), String> {
         if index >= self.assets.len() {
             return Err(format!("asset index {index} out of range"));
         }
         self.view_mode = ViewMode::Asset(index);
+        self.asset_overview = false;
+        self.asset_control.borrow_mut().reset_for_new_asset();
         self.rebuild_guest_in_place()
+    }
+
+    /// Jump directly to the first (`to_end = false`) or last (`to_end = true`) entry/asset.
+    pub fn jump_entry_edge(&mut self, to_end: bool) -> Result<(), String> {
+        match self.view_mode {
+            ViewMode::Module => {
+                if self.entries.len() <= 1 {
+                    return Ok(());
+                }
+                let target = if to_end { self.entries.len() - 1 } else { 0 };
+                self.select_entry(target)
+            }
+            ViewMode::Asset(_) => {
+                if self.assets.len() <= 1 {
+                    return Ok(());
+                }
+                let target = if to_end { self.assets.len() - 1 } else { 0 };
+                self.select_asset(target)
+            }
+        }
     }
 
     /// Cycle through `#[preview]` / `#[compose]` entries (or embedded assets in Asset mode).
@@ -685,6 +897,8 @@ impl PreviewSession {
                 let len = self.assets.len() as isize;
                 let next = (idx as isize + delta).rem_euclid(len) as usize;
                 self.view_mode = ViewMode::Asset(next);
+                self.asset_overview = false;
+                self.asset_control.borrow_mut().reset_for_new_asset();
                 self.rebuild_guest_in_place()
             }
         }
@@ -760,6 +974,7 @@ impl PreviewSession {
     fn rebuild_guest_in_place(&mut self) -> Result<(), String> {
         #[cfg(feature = "audio")]
         self.audio.stop_all();
+        self.overview_cols = (usize::from(self.width).saturating_sub(24) / 108).clamp(2, 14);
         let next_flushed = Rc::new(Cell::new(true));
         let built = build_guest(
             &self.mirx_bytes,
@@ -768,6 +983,9 @@ impl PreviewSession {
             &self.assets,
             self.view_mode,
             self.active_entry,
+            self.asset_overview && self.assets.len() > 1,
+            self.embedded_asset_chrome,
+            Rc::clone(&self.asset_control),
             self.width,
             self.height,
             self.format,
@@ -974,6 +1192,23 @@ impl PreviewSession {
             }
         }
         (w, h, &self.rgba_scratch)
+    }
+
+    /// Export a clean native-resolution PNG for `IMAGE`/`FRAMES` assets in
+    /// interactive mode (preserving exact dimensions & alpha), or fall back to
+    /// the current viewport snapshot for modules, vectors, fonts, and overviews.
+    pub fn export_interactive_snapshot(
+        &mut self,
+        path: &Path,
+    ) -> Result<Option<(u16, u16)>, String> {
+        if self.is_asset_mode()
+            && !self.is_asset_overview()
+            && let Some(res) = export_clean_asset_png(&self.asset_control, path)
+        {
+            return res.map(Some);
+        }
+        self.snapshot_to_png(path, 0)?;
+        Ok(None)
     }
 
     /// Advance by `at_ms` and export the current Guest framebuffer to a PNG file.
@@ -1222,6 +1457,9 @@ fn build_guest(
     assets: &[AssetEntry],
     view_mode: ViewMode,
     active_entry: usize,
+    asset_overview: bool,
+    embedded_asset_chrome: bool,
+    asset_control: AssetCanvasControl,
     width: u16,
     height: u16,
     format: PreviewColorFormat,
@@ -1235,16 +1473,19 @@ fn build_guest(
     let fonts = build_preview_font_manager(extra_fonts)?;
 
     if let ViewMode::Asset(asset_idx) = view_mode {
-        let entry = assets
-            .get(asset_idx)
-            .ok_or_else(|| "asset index out of range".to_string())?;
         let (app, meta) = build_asset_app(
-            mirx_bytes,
-            entry,
-            width,
-            height,
-            format.color_format(),
-            theme,
+            AssetBuildParams {
+                mirx_bytes,
+                assets,
+                active_index: asset_idx,
+                overview_open: asset_overview,
+                width,
+                height,
+                format: format.color_format(),
+                theme,
+                embedded_chrome: embedded_asset_chrome,
+                control: asset_control,
+            },
             fonts,
             flushed,
         )?;

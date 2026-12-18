@@ -92,6 +92,22 @@ static CHECK_MINI_PATH: VectorPath = path!(
 static CLOSE_MINI_PATH: VectorPath = path!(
     M 6.5 5 L 12 10.5 L 17.5 5 L 19 6.5 L 13.5 12 L 19 17.5 L 17.5 19 L 12 13.5 L 6.5 19 L 5 17.5 L 10.5 12 L 5 6.5 Z
 );
+static OVERVIEW_PATH: VectorPath = path!(
+    M 3 3 L 8 3 L 8 8 L 3 8 Z
+    M 10 3 L 15 3 L 15 8 L 10 8 Z
+    M 17 3 L 22 3 L 22 8 L 17 8 Z
+    M 3 10 L 8 10 L 8 15 L 3 15 Z
+    M 10 10 L 15 10 L 15 15 L 10 15 Z
+    M 17 10 L 22 10 L 22 15 L 17 15 Z
+    M 3 17 L 8 17 L 8 22 L 3 22 Z
+    M 10 17 L 15 17 L 15 22 L 10 22 Z
+    M 17 17 L 22 17 L 22 22 L 17 22 Z
+);
+static BACKDROP_PATH: VectorPath = path!(
+    M 4 4 L 20 4 L 20 20 L 4 20 Z
+    M 6 6 L 12 6 L 12 12 L 6 12 Z
+    M 12 12 L 18 12 L 18 18 L 12 18 Z
+);
 
 pub(crate) const ICON_LOCK: IconAsset = IconAsset::new(&LOCK_PATH);
 pub(crate) const ICON_UNLOCK: IconAsset = IconAsset::new(&UNLOCK_PATH);
@@ -110,3 +126,5 @@ pub(crate) const ICON_ROTATE: IconAsset = IconAsset::new(&ROTATE_PATH);
 pub(crate) const ICON_MODELS: IconAsset = IconAsset::new(&MODELS_PATH);
 pub(crate) const ICON_CHECK_MINI: IconAsset = IconAsset::new(&CHECK_MINI_PATH);
 pub(crate) const ICON_CLOSE_MINI: IconAsset = IconAsset::new(&CLOSE_MINI_PATH);
+pub(crate) const ICON_OVERVIEW: IconAsset = IconAsset::new(&OVERVIEW_PATH);
+pub(crate) const ICON_BACKDROP: IconAsset = IconAsset::new(&BACKDROP_PATH);

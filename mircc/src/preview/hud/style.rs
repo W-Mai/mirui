@@ -56,6 +56,8 @@ pub(crate) const ERR_SURFACE: ColorToken = ColorToken::custom("studio.err_surfac
 pub(crate) const ERR_BORDER: ColorToken = ColorToken::custom("studio.err_border");
 pub(crate) const CHECKER_A: ColorToken = ColorToken::custom("studio.checker_a");
 pub(crate) const CHECKER_B: ColorToken = ColorToken::custom("studio.checker_b");
+pub(crate) const BACKDROP_DARK: ColorToken = ColorToken::custom("studio.backdrop_dark");
+pub(crate) const BACKDROP_LIGHT: ColorToken = ColorToken::custom("studio.backdrop_light");
 
 /// Transparent sentinel for conditionally invisible chrome (e.g. idle floating pill).
 pub(crate) const CLEAR: ThemedColor = ThemedColor::Raw(Color::rgba(0, 0, 0, 0));
@@ -176,6 +178,8 @@ pub fn studio_theme_for(mode: PreviewTheme) -> Theme {
     } else {
         mix(surface, outline, 0.45)
     };
+    let backdrop_dark = rgb(13, 15, 20);
+    let backdrop_light = rgb(242, 244, 248);
 
     base.with_info(info).with_many([
         (ColorToken::Surface, surface),
@@ -210,6 +214,8 @@ pub fn studio_theme_for(mode: PreviewTheme) -> Theme {
         (ERR_BORDER, err_border),
         (CHECKER_A, checker_a),
         (CHECKER_B, checker_b),
+        (BACKDROP_DARK, backdrop_dark),
+        (BACKDROP_LIGHT, backdrop_light),
     ])
 }
 

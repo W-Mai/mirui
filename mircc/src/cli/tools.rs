@@ -143,10 +143,77 @@ pub(super) fn run_preview(args: PreviewArgs) -> ExitCode {
     }
 }
 
+#[derive(Serialize)]
+struct AssetListJson<'a> {
+    index: usize,
+    chunk_index: usize,
+    kind: &'a str,
+    name: &'a str,
+    detail: &'a str,
+    width: Option<u32>,
+    height: Option<u32>,
+    frame_count: Option<u32>,
+    bytes: usize,
+}
+
 fn run_preview_list(target: &Path, as_json: bool) -> ExitCode {
     if !target.exists() {
         eprintln!("error: path `{}` does not exist", target.display());
         return ExitCode::FAILURE;
+    }
+    if target.is_file() && has_extension_ci(target, "mirx") {
+        let bytes = match std::fs::read(target) {
+            Ok(b) => b,
+            Err(err) => {
+                eprintln!("error: failed to read `{}`: {err}", target.display());
+                return ExitCode::FAILURE;
+            }
+        };
+        let assets = match mircc::preview::assets::list_mirx_assets(&bytes) {
+            Ok(a) => a,
+            Err(err) => {
+                eprintln!("error: {err}");
+                return ExitCode::FAILURE;
+            }
+        };
+        if as_json {
+            let items: Vec<AssetListJson<'_>> = assets
+                .iter()
+                .enumerate()
+                .map(|(i, a)| AssetListJson {
+                    index: i,
+                    chunk_index: a.index,
+                    kind: a.kind.label(),
+                    name: &a.name,
+                    detail: &a.detail,
+                    width: a.width,
+                    height: a.height,
+                    frame_count: a.frame_count,
+                    bytes: a.byte_len,
+                })
+                .collect();
+            match serde_json::to_string_pretty(&items) {
+                Ok(json) => println!("{json}"),
+                Err(err) => {
+                    eprintln!("error: failed to serialize assets: {err}");
+                    return ExitCode::FAILURE;
+                }
+            }
+        } else if assets.is_empty() {
+            println!("No previewable assets found in `{}`.", target.display());
+        } else {
+            for (i, a) in assets.iter().enumerate() {
+                println!(
+                    "#{:<3} {:<16} {:<7} {:<20} {} B",
+                    i,
+                    a.name,
+                    a.kind.label(),
+                    a.detail,
+                    a.byte_len
+                );
+            }
+        }
+        return ExitCode::SUCCESS;
     }
     let mut files = Vec::new();
     collect_rs_files(target, &mut files);

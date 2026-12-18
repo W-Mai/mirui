@@ -80,6 +80,15 @@ pub(super) fn run_inspect(
     }
 
     let is_mrvm = bytes.starts_with(b"MRVM");
+    if !is_mrvm && bytes.starts_with(b"MIRX") {
+        let reader = mirx::Reader::open(&bytes).map_err(|err| format!("invalid MIRX: {err:?}"))?;
+        let has_module = reader
+            .chunks()
+            .any(|chunk| chunk.chunk_type() == mirx::ChunkType::MODULE);
+        if !has_module {
+            return inspect_pure_mirx_container(&bytes, as_json);
+        }
+    }
     let report = if is_mrvm {
         inspect_mrvm(&bytes)
     } else {
@@ -165,4 +174,72 @@ pub(super) fn run_inspect(
         report.exports.join(", ")
     );
     Ok(())
+}
+
+fn inspect_pure_mirx_container(bytes: &[u8], as_json: bool) -> Result<(), String> {
+    let reader = mirx::Reader::open(bytes).map_err(|err| format!("invalid MIRX: {err:?}"))?;
+    let assets = mircc::preview::assets::list_mirx_assets(bytes)?;
+    let layout = if reader.flat_image().is_some() {
+        "flat"
+    } else {
+        "chunked"
+    };
+    let chunk_count = if reader.flat_image().is_some() {
+        1
+    } else {
+        reader.chunks().count()
+    };
+
+    if as_json {
+        let items: Vec<serde_json::Value> = assets
+            .iter()
+            .enumerate()
+            .map(|(i, a)| {
+                serde_json::json!({
+                    "index": i,
+                    "chunk_index": a.index,
+                    "kind": a.kind.label(),
+                    "name": a.name,
+                    "detail": a.detail,
+                    "width": a.width,
+                    "height": a.height,
+                    "frame_count": a.frame_count,
+                    "bytes": a.byte_len,
+                })
+            })
+            .collect();
+        let value = serde_json::json!({
+            "kind": "mirx_assets",
+            "layout": layout,
+            "file_bytes": bytes.len(),
+            "chunk_count": chunk_count,
+            "asset_count": assets.len(),
+            "assets": items,
+        });
+        let rendered = serde_json::to_string_pretty(&value)
+            .map_err(|err| format!("failed to format JSON: {err}"))?;
+        return write_report(&format!("{rendered}\n"));
+    }
+
+    let mut out = String::new();
+    use std::fmt::Write;
+    let _ = writeln!(out, "Container       : MIRX ({layout})");
+    let _ = writeln!(
+        out,
+        "Size            : {} B file, {} chunk(s), {} previewable asset(s)",
+        bytes.len(),
+        chunk_count,
+        assets.len()
+    );
+    for (i, a) in assets.iter().enumerate() {
+        let _ = writeln!(
+            out,
+            "  [{i:>2}] {:<14} {:<7} {:<20} {} B",
+            a.name,
+            a.kind.label(),
+            a.detail,
+            a.byte_len
+        );
+    }
+    write_report(&out)
 }

@@ -326,6 +326,82 @@ fn preview_pure_mirx_assets_font_image_vector_and_frames() {
     );
     assert_valid_png(&vec_png);
 
+    // 5. Multi-asset `.mirx` pack: CLI `--list`, `inspect`, Contact Sheet overview,
+    //    aspect-safe zoom/backdrop/pixel-grid, and clean native-resolution PNG export.
+    let pack_mirx = dir.join("pack.mirx");
+    let mut pack = mirx::Document::new();
+    let img_a = mirx::image::ImageAsset::new(
+        16,
+        16,
+        mirx::image::ColorFormat::RGBA8888,
+        16 * 4,
+        std::borrow::Cow::Borrowed(&rgba),
+    );
+    let tall_rgba = vec![0x88u8; 8 * 32 * 4];
+    let img_b = mirx::image::ImageAsset::new(
+        8,
+        32,
+        mirx::image::ColorFormat::RGBA8888,
+        8 * 4,
+        std::borrow::Cow::Borrowed(&tall_rgba),
+    );
+    pack.push_image(&img_a).unwrap();
+    pack.push_image(&img_b).unwrap();
+    std::fs::write(
+        &pack_mirx,
+        pack.encode(&mirx::document::EncodeOptions::default())
+            .unwrap(),
+    )
+    .unwrap();
+
+    let out_list = Command::new(mircc_bin())
+        .args(["preview", "--list", "--json"])
+        .arg(&pack_mirx)
+        .output()
+        .unwrap();
+    assert!(out_list.status.success());
+    let list_stdout = String::from_utf8_lossy(&out_list.stdout);
+    assert!(list_stdout.contains("\"image_0\"") && list_stdout.contains("\"image_1\""));
+
+    let out_inspect = Command::new(mircc_bin())
+        .args(["inspect", "--json"])
+        .arg(&pack_mirx)
+        .output()
+        .unwrap();
+    assert!(out_inspect.status.success());
+    let inspect_stdout = String::from_utf8_lossy(&out_inspect.stdout);
+    assert!(
+        inspect_stdout.contains("\"mirx_assets\"") && inspect_stdout.contains("\"asset_count\": 2")
+    );
+
+    let mut session = PreviewSession::open(PreviewConfig::new(&pack_mirx)).unwrap();
+    assert!(session.is_asset_mode());
+    assert!(session.can_toggle_asset_overview());
+    assert!(session.toggle_asset_overview().unwrap());
+    assert!(session.is_asset_overview());
+    session.select_asset(1).unwrap();
+    assert!(!session.is_asset_overview());
+    session.asset_zoom_in();
+    session.asset_cycle_backdrop();
+    session.asset_set_pixel_grid(true);
+    let clean_png = dir.join("clean_tall.png");
+    let exported_dims = session.export_interactive_snapshot(&clean_png).unwrap();
+    assert_eq!(exported_dims, Some((8, 32)));
+    let clean_bytes = assert_valid_png(&clean_png);
+    let ihdr_w = u32::from_be_bytes([
+        clean_bytes[16],
+        clean_bytes[17],
+        clean_bytes[18],
+        clean_bytes[19],
+    ]);
+    let ihdr_h = u32::from_be_bytes([
+        clean_bytes[20],
+        clean_bytes[21],
+        clean_bytes[22],
+        clean_bytes[23],
+    ]);
+    assert_eq!((ihdr_w, ihdr_h), (8, 32));
+
     let _ = std::fs::remove_dir_all(&dir);
 }
 

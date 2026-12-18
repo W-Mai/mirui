@@ -74,22 +74,33 @@ impl<B: Surface, F: RendererFactory<B>> Plugin<B, F> for PreviewHostPlugin {
 
                 // Single-key shortcuts only fire when neither Host nor Guest has a focused text editor.
                 if !cmd_or_ctrl && !mods.alt && !st.session.guest_wants_keyboard() {
+                    let asset_mode = st.session.is_asset_mode();
                     let action = match key {
                         PhysicalKey::BracketLeft => Some(HudAction::PrevEntry),
                         PhysicalKey::BracketRight => Some(HudAction::NextEntry),
+                        PhysicalKey::ArrowLeft if asset_mode => Some(HudAction::PrevEntry),
+                        PhysicalKey::ArrowRight if asset_mode => Some(HudAction::NextEntry),
+                        PhysicalKey::Home if asset_mode => Some(HudAction::JumpFirstEntry),
+                        PhysicalKey::End if asset_mode => Some(HudAction::JumpLastEntry),
+                        PhysicalKey::KeyA if asset_mode => Some(HudAction::ToggleAssetOverview),
+                        PhysicalKey::KeyB if asset_mode => Some(HudAction::CycleBackdrop),
+                        PhysicalKey::Digit0 if asset_mode => Some(HudAction::ZoomResetFit),
+                        PhysicalKey::Digit1 if asset_mode => Some(HudAction::ZoomActualSize),
+                        PhysicalKey::Comma if asset_mode => Some(HudAction::StepFramePrev),
+                        PhysicalKey::Escape => Some(HudAction::DismissOverlay),
                         PhysicalKey::KeyT => Some(HudAction::ToggleTheme),
                         PhysicalKey::Space => Some(HudAction::TogglePause),
                         PhysicalKey::Period => Some(HudAction::StepFrame),
-                        PhysicalKey::KeyL => Some(HudAction::ToggleLock),
-                        PhysicalKey::KeyO => Some(HudAction::RotateOrientation),
+                        PhysicalKey::KeyL if !asset_mode => Some(HudAction::ToggleLock),
+                        PhysicalKey::KeyO if !asset_mode => Some(HudAction::RotateOrientation),
                         PhysicalKey::KeyG => Some(HudAction::TogglePixelGrid),
                         PhysicalKey::KeyI => Some(HudAction::ToggleInspector),
-                        PhysicalKey::KeyS => Some(HudAction::ToggleModels),
+                        PhysicalKey::KeyS if !asset_mode => Some(HudAction::ToggleModels),
                         PhysicalKey::Slash => Some(HudAction::ToggleHelp),
                         PhysicalKey::Equal => Some(HudAction::ZoomIn),
                         PhysicalKey::Minus => Some(HudAction::ZoomOut),
                         PhysicalKey::KeyF => Some(HudAction::ToggleFormat),
-                        PhysicalKey::KeyM => Some(HudAction::ToggleAudioMute),
+                        PhysicalKey::KeyM if !asset_mode => Some(HudAction::ToggleAudioMute),
                         PhysicalKey::KeyR => Some(HudAction::Reload),
                         PhysicalKey::F2 => Some(HudAction::ToggleAssets),
                         _ => None,
@@ -117,6 +128,9 @@ impl<B: Surface, F: RendererFactory<B>> Plugin<B, F> for PreviewHostPlugin {
                         y: gy,
                     }) {
                         st.sync_guest_pixels();
+                        if st.session.is_asset_spatial() {
+                            st.eyedropper_dirty = true;
+                        }
                         st.models_dirty = true;
                     }
                     return true;
@@ -156,6 +170,13 @@ impl<B: Surface, F: RendererFactory<B>> Plugin<B, F> for PreviewHostPlugin {
                     }) {
                         st.sync_guest_pixels();
                     }
+                    if let Some(selected) = st.session.take_pending_overview_select()
+                        && st.session.select_asset(selected).is_ok()
+                    {
+                        st.sync_guest_pixels();
+                        st.hud_dirty = true;
+                        st.title_dirty = true;
+                    }
                     st.models_dirty = true;
                     return true;
                 }
@@ -185,6 +206,9 @@ impl<B: Surface, F: RendererFactory<B>> Plugin<B, F> for PreviewHostPlugin {
                         y: gy,
                     }) {
                         st.sync_guest_pixels();
+                        if st.session.is_asset_spatial() {
+                            st.eyedropper_dirty = true;
+                        }
                     }
                     return true;
                 }
@@ -237,6 +261,11 @@ pub fn run_window(config: PreviewConfig) -> Result<(), String> {
         (
             scaled_w.clamp(640, 1280),
             scaled_h.clamp(280, 840).saturating_add(hud_h),
+        )
+    } else if session.is_asset_mode() {
+        (
+            gw.clamp(760, 1280),
+            gh.clamp(480, 840).saturating_add(hud_h),
         )
     } else {
         (
@@ -413,6 +442,9 @@ pub fn run_window(config: PreviewConfig) -> Result<(), String> {
                     && st.session.tick_ns(tick.delta_ns, false)
                 {
                     st.sync_guest_pixels();
+                    if st.session.is_asset_spatial() {
+                        st.eyedropper_dirty = true;
+                    }
                     if st.models_open {
                         st.model_sync_accum_ns =
                             st.model_sync_accum_ns.saturating_add(tick.delta_ns);
@@ -484,7 +516,7 @@ pub fn run_window(config: PreviewConfig) -> Result<(), String> {
                     }
                 }
 
-                !paused
+                !paused && st.session.is_animated_view()
             },
         )
         .map_err(|err| err.to_string())

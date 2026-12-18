@@ -308,7 +308,7 @@ pub(super) struct PreviewArgs {
     )]
     pub(super) input: Option<PathBuf>,
 
-    /// List `#[preview]` declarations in a Rust file or directory (defaults to `.`)
+    /// List `#[preview]` declarations in a Rust file/directory (defaults to `.`), or assets inside a `.mirx` file
     #[arg(long, help_heading = "Discovery")]
     pub(super) list: bool,
 
