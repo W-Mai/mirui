@@ -179,13 +179,12 @@ pub fn fill_rect_quad(
         return;
     }
 
-    let _ = (local_w, local_h);
     use super::quad_aa::{
         EdgeRowState, prepare_quad_edges, quad_pixel_coverage_row, shoelace_is_cw,
     };
     let cw = shoelace_is_cw(q);
     let edges = prepare_quad_edges(q, cw);
-    let corners = prepare_corners(q, radius);
+    let corners = prepare_corners(q, radius, local_w, local_h);
     let one = Fixed::ONE;
     for py in px_y0..px_y1 {
         let py_f = Fixed::from_int(py) + Fixed::HALF;
@@ -268,20 +267,28 @@ pub fn stroke_rect_quad(
     let inner_radius = (radius - width).max(Fixed::ZERO);
     let shapes = build_corner_shapes(q);
     let mut inner = [Point::ZERO; 4];
-    let outer_corners: [super::quad_aa::PreparedCorner; 4] =
-        core::array::from_fn(|i| super::quad_aa::PreparedCorner {
-            center: shapes[i].inset_center(radius),
+    let outer_corners: [super::quad_aa::PreparedCorner; 4] = core::array::from_fn(|i| {
+        let clamped_r = radius
+            .max(Fixed::ZERO)
+            .min(shapes[i].len_a / 2)
+            .min(shapes[i].len_b / 2);
+        super::quad_aa::PreparedCorner {
+            center: shapes[i].inset_center(clamped_r),
             ua: shapes[i].ua,
             ub: shapes[i].ub,
-            radius,
-        });
+            radius: clamped_r,
+        }
+    });
     let inner_corners: [super::quad_aa::PreparedCorner; 4] = core::array::from_fn(|i| {
         inner[i] = shapes[i].inset_center(width);
+        let max_inner_r = ((shapes[i].len_a - width * 2).max(Fixed::ZERO) / 2)
+            .min((shapes[i].len_b - width * 2).max(Fixed::ZERO) / 2);
+        let clamped_inner_r = inner_radius.min(max_inner_r);
         super::quad_aa::PreparedCorner {
-            center: shapes[i].inset_center(inner_radius),
+            center: shapes[i].inset_center(width + clamped_inner_r),
             ua: shapes[i].ua,
             ub: shapes[i].ub,
-            radius: inner_radius,
+            radius: clamped_inner_r,
         }
     });
     let degenerate_inner = inner_quad_is_degenerate(&inner);
@@ -370,13 +377,15 @@ fn inner_quad_is_degenerate(inner: &[Point; 4]) -> bool {
     d1_sq < Fixed::ONE || d2_sq < Fixed::ONE
 }
 
-/// Shape of the quad's four corners: vertex + two inward unit vectors.
-/// Depends only on the quad geometry, not the inset radius, so can be
-/// reused to derive multiple CornerInfo sets (outer, inner, offset).
+/// Shape of the quad's four corners: vertex, two inward unit vectors, and
+/// incident edge lengths. Depends only on the quad geometry, not the inset
+/// radius, so can be reused to derive multiple CornerInfo sets (outer, inner).
 struct CornerShape {
     vertex: Point,
     ua: Point,
     ub: Point,
+    len_a: Fixed,
+    len_b: Fixed,
 }
 
 impl CornerShape {
@@ -395,34 +404,80 @@ fn build_corner_shapes(q: &[Point; 4]) -> [CornerShape; 4] {
         let vertex = q[i];
         let next = q[(i + 1) % 4];
         let prev = q[(i + 3) % 4];
-        let ua = unit_vec(next.x - vertex.x, next.y - vertex.y);
-        let ub = unit_vec(prev.x - vertex.x, prev.y - vertex.y);
-        CornerShape { vertex, ua, ub }
+        let (ua, len_a) = unit_vec_and_len(next.x - vertex.x, next.y - vertex.y);
+        let (ub, len_b) = unit_vec_and_len(prev.x - vertex.x, prev.y - vertex.y);
+        CornerShape {
+            vertex,
+            ua,
+            ub,
+            len_a,
+            len_b,
+        }
     })
 }
 
-fn unit_vec(dx: Fixed, dy: Fixed) -> Point {
-    let len = (dx * dx + dy * dy).sqrt();
-    if len > Fixed::ZERO {
-        Point {
-            x: dx / len,
-            y: dy / len,
-        }
+fn unit_vec_and_len(dx: Fixed, dy: Fixed) -> (Point, Fixed) {
+    let dx64 = Fixed64::from_fixed(dx);
+    let dy64 = Fixed64::from_fixed(dy);
+    let len64 = (dx64 * dx64 + dy64 * dy64).sqrt();
+    let len = len64.to_fixed();
+    if len64 > Fixed64::ZERO {
+        (
+            Point {
+                x: (dx64 / len64).to_fixed(),
+                y: (dy64 / len64).to_fixed(),
+            },
+            len,
+        )
     } else {
-        Point::ZERO
+        (Point::ZERO, Fixed::ZERO)
     }
 }
 
-/// Bundle each corner's shape + radius into the form
-/// `quad_pixel_coverage_row` expects. If `radius <= 0` the corners don't
-/// carve anything; callers should skip this and pass `None` instead.
-fn prepare_corners(q: &[Point; 4], radius: Fixed) -> [super::quad_aa::PreparedCorner; 4] {
+/// Bundle each corner's shape + scaled, clamped radius into the form
+/// `quad_pixel_coverage_row` expects. Scales `radius` from local
+/// `(local_w, local_h)` coordinates into quad screen space and clamps each
+/// corner to half its shorter incident edge so adjacent corner disks never
+/// cross over each other.
+fn prepare_corners(
+    q: &[Point; 4],
+    radius: Fixed,
+    local_w: Fixed,
+    local_h: Fixed,
+) -> [super::quad_aa::PreparedCorner; 4] {
     let shapes = build_corner_shapes(q);
-    core::array::from_fn(|i| super::quad_aa::PreparedCorner {
-        center: shapes[i].inset_center(radius),
-        ua: shapes[i].ua,
-        ub: shapes[i].ub,
-        radius,
+    let has_local = local_w > Fixed::ZERO && local_h > Fixed::ZERO;
+    let clamped_local_r = if has_local {
+        radius.max(Fixed::ZERO).min(local_w / 2).min(local_h / 2)
+    } else {
+        radius.max(Fixed::ZERO)
+    };
+    core::array::from_fn(|i| {
+        let shape = &shapes[i];
+        let scaled_r = if has_local {
+            // Even vertices (0=TL, 2=BR): edge_a is horizontal (local_w), edge_b is vertical (local_h).
+            // Odd vertices (1=TR, 3=BL): edge_a is vertical (local_h), edge_b is horizontal (local_w).
+            let (loc_a, loc_b) = if i & 1 == 0 {
+                (local_w, local_h)
+            } else {
+                (local_h, local_w)
+            };
+            let sa = Fixed64::from_fixed(shape.len_a) / Fixed64::from_fixed(loc_a);
+            let sb = Fixed64::from_fixed(shape.len_b) / Fixed64::from_fixed(loc_b);
+            (Fixed64::from_fixed(clamped_local_r) * sa.min(sb)).to_fixed()
+        } else {
+            clamped_local_r
+        };
+        let r = scaled_r
+            .max(Fixed::ZERO)
+            .min(shape.len_a / 2)
+            .min(shape.len_b / 2);
+        super::quad_aa::PreparedCorner {
+            center: shape.inset_center(r),
+            ua: shape.ua,
+            ub: shape.ub,
+            radius: r,
+        }
     })
 }
 

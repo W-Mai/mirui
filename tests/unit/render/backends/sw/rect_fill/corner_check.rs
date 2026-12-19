@@ -698,15 +698,22 @@ fn fractional_rounded_fills_match_reference_across_opacities_without_allocating(
                                 let opa_norm = Fixed::from_int(i32::from(effective_opa))
                                     .map_range((0, 255), (Fixed::ZERO, Fixed::ONE));
                                 let (x0, y0, x1, y1) = draw.pixel_bounds();
+                                let r_int = if r > Fixed::ZERO {
+                                    r.ceil()
+                                } else {
+                                    Fixed::ZERO
+                                };
+                                let mid_x0 = (area.x + r_int).ceil().to_int();
+                                let mid_x1 = (area.x + area.w - r_int).floor().to_int();
+                                let mid_y0 = (area.y + r_int).ceil().to_int();
+                                let mid_y1 = (area.y + area.h - r_int).floor().to_int();
                                 let mut pixels = reference.pixels_mut().unwrap();
                                 for py in y0..y1 {
+                                    let in_mid_y = py >= mid_y0 && py < mid_y1;
                                     for px in x0..x1 {
-                                        let cov_x =
-                                            pixel_axis_coverage(area.x, area.x + area.w, px);
-                                        let cov_y =
-                                            pixel_axis_coverage(area.y, area.y + area.h, py);
-                                        let corner = if r > Fixed::ZERO {
-                                            rounded_rect_coverage(
+                                        let in_mid_x = px >= mid_x0 && px < mid_x1;
+                                        let cov = if r > Fixed::ZERO && !(in_mid_y || in_mid_x) {
+                                            rounded_rect_pixel_coverage(
                                                 Fixed::from_int(px) - area.x,
                                                 Fixed::from_int(py) - area.y,
                                                 area.w,
@@ -714,9 +721,12 @@ fn fractional_rounded_fills_match_reference_across_opacities_without_allocating(
                                                 r,
                                             )
                                         } else {
-                                            Fixed::ONE
+                                            let cov_x =
+                                                pixel_axis_coverage(area.x, area.x + area.w, px);
+                                            let cov_y =
+                                                pixel_axis_coverage(area.y, area.y + area.h, py);
+                                            cov_x * cov_y
                                         };
-                                        let cov = cov_x * cov_y * corner;
                                         let final_opa = if cov == Fixed::ONE {
                                             effective_opa
                                         } else {

@@ -206,11 +206,19 @@ impl Transform {
         })
     }
 
-    /// Epsilon-tolerant so `rotate_deg(90)` lands in `Rotate90`
-    /// instead of `General` (Q8.8 cos/sin rounding drifts by ~1 LSB).
+    /// Epsilon-tolerant for `AxisAlignedScale` / `Rotate90` so `rotate_deg(90)`
+    /// lands in `Rotate90` instead of `General` (Q24.8 cos/sin rounding drifts
+    /// by ~1 LSB).
+    ///
+    /// `Identity` and `Translate` are exact: backends drop `m00..m11` on those
+    /// classes, and dropping even a 1-LSB scale error around an origin shifts
+    /// widgets by several pixels away from their `PaintedCoverage`.
     pub fn classify(&self) -> TransformClass {
         if self.is_identity() {
             return TransformClass::Identity;
+        }
+        if self.is_translation() {
+            return TransformClass::Translate;
         }
 
         let eps = Fixed::from_ratio(1, 64);
@@ -219,9 +227,6 @@ impl Transform {
         let near_neg_one = |v: Fixed| (v + Fixed::ONE).abs() < eps;
 
         let scale_like = near_zero(self.m01) && near_zero(self.m10);
-        if scale_like && near_one(self.m00) && near_one(self.m11) {
-            return TransformClass::Translate;
-        }
         if scale_like {
             return TransformClass::AxisAlignedScale;
         }
@@ -423,6 +428,26 @@ mod tests {
     fn classify_axis_aligned_scale() {
         let t = Transform::scale(Fixed::from_int(2), Fixed::from_int(3));
         assert_eq!(t.classify(), TransformClass::AxisAlignedScale);
+    }
+
+    #[test]
+    fn classify_near_identity_scale_and_tiny_rotation_do_not_collapse_to_translate() {
+        for bits in [253, 254, 255, 257, 258, 259] {
+            let s = Fixed::from_bits(bits);
+            let t = Transform::translate(Fixed::from_int(125), Fixed::from_int(396))
+                .compose(&Transform::scale(s, s))
+                .compose(&Transform::translate(
+                    Fixed::from_int(-125),
+                    Fixed::from_int(-396),
+                ));
+            assert_eq!(
+                t.classify(),
+                TransformClass::AxisAlignedScale,
+                "near-identity scale bits={bits} must never collapse to Translate"
+            );
+        }
+        let tiny_rot = Transform::rotate_deg(Fixed::from_ratio(1, 2));
+        assert_ne!(tiny_rot.classify(), TransformClass::Translate);
     }
 
     #[test]

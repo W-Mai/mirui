@@ -121,7 +121,7 @@ impl SwRenderer<'_> {
                     let rel_y = Fixed::from_int(py) - area.y;
                     for edge in [cx0..solid_x0, solid_x1..cx1] {
                         for px in edge {
-                            let cov = rounded_rect_coverage(
+                            let cov = rounded_rect_pixel_coverage(
                                 Fixed::from_int(px) - area.x,
                                 rel_y,
                                 area.w,
@@ -304,15 +304,8 @@ impl SwRenderer<'_> {
                         continue;
                     }
 
-                    let cov_x = if col_full_x {
-                        Fixed::ONE
-                    } else {
-                        (pixel_right.min(area_x_end) - pixel_left.max(area.x))
-                            .max(Fixed::ZERO)
-                            .min(Fixed::ONE)
-                    };
-                    let corner_cov = if has_corners && !(in_mid_y || in_mid_x) {
-                        rounded_rect_coverage(
+                    let cov = if has_corners && !(in_mid_y || in_mid_x) {
+                        rounded_rect_pixel_coverage(
                             Fixed::from_int(px) - area.x,
                             Fixed::from_int(py) - area.y,
                             area.w,
@@ -320,10 +313,15 @@ impl SwRenderer<'_> {
                             r,
                         )
                     } else {
-                        Fixed::ONE
+                        let cov_x = if col_full_x {
+                            Fixed::ONE
+                        } else {
+                            (pixel_right.min(area_x_end) - pixel_left.max(area.x))
+                                .max(Fixed::ZERO)
+                                .min(Fixed::ONE)
+                        };
+                        cov_x * cov_y
                     };
-
-                    let cov = cov_x * cov_y * corner_cov;
                     let final_opa = if cov == Fixed::ONE {
                         effective_opa
                     } else {
@@ -398,18 +396,21 @@ impl SwRenderer<'_> {
                 if cov_x <= Fixed::ZERO {
                     continue;
                 }
-                let corner_cov = if has_corners {
+                let cov = if has_corners {
                     let dx = Fixed::from_int(px) - area.x;
                     let dy = Fixed::from_int(py) - area.y;
-                    if dx >= r && dx <= area.w - r && dy >= r && dy <= area.h - r {
-                        Fixed::ONE
+                    if dx >= r
+                        && dx + Fixed::ONE <= area.w - r
+                        && dy >= r
+                        && dy + Fixed::ONE <= area.h - r
+                    {
+                        cov_x * cov_y
                     } else {
-                        rounded_rect_coverage(dx, dy, area.w, area.h, r)
+                        rounded_rect_pixel_coverage(dx, dy, area.w, area.h, r)
                     }
                 } else {
-                    Fixed::ONE
-                };
-                let cov = cov_x * cov_y * corner_cov * opa_norm;
+                    cov_x * cov_y
+                } * opa_norm;
                 let base_alpha = cov.map01(255).to_int() as u8;
                 if base_alpha == 0 {
                     continue;
@@ -701,6 +702,84 @@ pub(super) fn rounded_row_spans(area: Rect, r: Fixed, py: i32) -> (i32, i32, i32
     };
 
     (outer_x0, solid_x0, solid_x1, outer_x1)
+}
+
+/// Exact 4×4 supersampled coverage of the rounded rectangle `[0, w] × [0, h]`
+/// with corner radius `r` (`0 < r <= min(w, h) / 2`) over `[px, px+1] × [py, py+1]`.
+///
+/// Evaluates both the box bounds and corner circles on the same 16 subpixel
+/// samples so fractional scaled pills and circles have linear subpixel AA
+/// without double-attenuating `cov_x * cov_y * corner_cov` or clipping pixels
+/// straddling the straight-to-arc transition lines.
+#[inline]
+pub(super) fn rounded_rect_pixel_coverage(
+    px: Fixed,
+    py: Fixed,
+    w: Fixed,
+    h: Fixed,
+    r: Fixed,
+) -> Fixed {
+    if px + Fixed::ONE <= Fixed::ZERO || px >= w || py + Fixed::ONE <= Fixed::ZERO || py >= h {
+        return Fixed::ZERO;
+    }
+    let inside_box =
+        px >= Fixed::ZERO && px + Fixed::ONE <= w && py >= Fixed::ZERO && py + Fixed::ONE <= h;
+    if inside_box {
+        let straddles_x =
+            (px < r && px + Fixed::ONE > r) || (px < w - r && px + Fixed::ONE > w - r);
+        let straddles_y =
+            (py < r && py + Fixed::ONE > r) || (py < h - r && py + Fixed::ONE > h - r);
+        if !straddles_x && !straddles_y {
+            return rounded_rect_coverage(px, py, w, h, r);
+        }
+    }
+
+    let r_bits = i64::from(r.to_bits());
+    let r_sq_bits = r_bits * r_bits;
+    let step = Fixed::ONE / 4;
+    let half_step = step / 2;
+    let base_x = px + half_step;
+    let base_y = py + half_step;
+    let rx_hi = w - r;
+    let ry_hi = h - r;
+    let mut hits: i32 = 0;
+    for sy in 0..4 {
+        let y = base_y + step * Fixed::from_int(sy);
+        if y < Fixed::ZERO || y > h {
+            continue;
+        }
+        let dy_sq = if y < r {
+            let d = i64::from((y - r).to_bits());
+            Some(d * d)
+        } else if y > ry_hi {
+            let d = i64::from((y - ry_hi).to_bits());
+            Some(d * d)
+        } else {
+            None
+        };
+        for sx in 0..4 {
+            let x = base_x + step * Fixed::from_int(sx);
+            if x < Fixed::ZERO || x > w {
+                continue;
+            }
+            if let Some(dy2) = dy_sq {
+                let dx = if x < r {
+                    Some(i64::from((x - r).to_bits()))
+                } else if x > rx_hi {
+                    Some(i64::from((x - rx_hi).to_bits()))
+                } else {
+                    None
+                };
+                if let Some(dx) = dx
+                    && dx * dx + dy2 > r_sq_bits
+                {
+                    continue;
+                }
+            }
+            hits += 1;
+        }
+    }
+    Fixed::from_int(hits) / 16
 }
 
 pub(super) fn rounded_rect_coverage(px: Fixed, py: Fixed, w: Fixed, h: Fixed, r: Fixed) -> Fixed {

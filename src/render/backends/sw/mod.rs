@@ -715,6 +715,45 @@ impl<'a> Canvas for SwRenderer<'a> {
 }
 
 impl SwRenderer<'_> {
+    /// If logical quad `q` is an axis-aligned rectangle uniformly scaled from
+    /// `area` (or unrounded axis-aligned scaled when `require_uniform == false`),
+    /// return `(scaled_logical_rect, uniform_scale_factor)`.
+    #[inline]
+    fn axis_aligned_quad_rect(
+        q: &[Point; 4],
+        area: &Rect,
+        require_uniform: bool,
+    ) -> Option<(Rect, crate::types::Fixed64)> {
+        if q[0].y != q[1].y
+            || q[1].x != q[2].x
+            || q[2].y != q[3].y
+            || q[3].x != q[0].x
+            || area.w <= Fixed::ZERO
+            || area.h <= Fixed::ZERO
+        {
+            return None;
+        }
+        let qw = q[1].x - q[0].x;
+        let qh = q[2].y - q[0].y;
+        if qw <= Fixed::ZERO || qh <= Fixed::ZERO {
+            return None;
+        }
+        let sx = crate::types::Fixed64::from_fixed(qw) / crate::types::Fixed64::from_fixed(area.w);
+        let sy = crate::types::Fixed64::from_fixed(qh) / crate::types::Fixed64::from_fixed(area.h);
+        if require_uniform && (sx - sy).abs() > crate::types::Fixed64::from_ratio(1, 256) {
+            return None;
+        }
+        Some((
+            Rect {
+                x: q[0].x,
+                y: q[0].y,
+                w: qw,
+                h: qh,
+            },
+            sx,
+        ))
+    }
+
     // Keep complex admission checks out of the plain submission body.
     #[inline(never)]
     fn dispatch_fill_quad(
@@ -728,6 +767,23 @@ impl SwRenderer<'_> {
     ) {
         #[cfg(feature = "perf")]
         let t0 = quad_perf::now();
+        // Axis-aligned uniformly scaled rectangle (e.g. button press `scale = 0.88`):
+        // route to `fill_rect_inner` in logical coordinates so rounded pills and
+        // circles use the exact same 4×4 supersampled circular AA + SIMD interior
+        // fast path as unscaled `scale = 1.0` rectangles at any HiDPI scale.
+        if let Some((scaled_area, scale_factor)) =
+            Self::axis_aligned_quad_rect(q, area, radius != Fixed::ZERO)
+        {
+            let clamped_local_r = radius.max(Fixed::ZERO).min(area.w / 2).min(area.h / 2);
+            let scaled_r = (crate::types::Fixed64::from_fixed(clamped_local_r) * scale_factor)
+                .to_fixed()
+                .min(scaled_area.w / 2)
+                .min(scaled_area.h / 2);
+            self.fill_rect_inner(&scaled_area, clip, color, scaled_r, opa);
+            #[cfg(feature = "perf")]
+            quad_perf::add_fill(quad_perf::now().wrapping_sub(t0));
+            return;
+        }
         let phys_clip = self.physical_draw_clip(*clip);
         let phys_q = [
             self.viewport.point_to_physical(q[0]),
@@ -817,15 +873,27 @@ impl SwRenderer<'_> {
     }
 
     #[inline(never)]
+    #[allow(clippy::too_many_arguments)]
     fn dispatch_border_quad(
         &mut self,
         q: &[Point; 4],
+        area: &Rect,
         color: &Color,
         width: Fixed,
         radius: Fixed,
         opa: u8,
         clip: &Rect,
     ) {
+        if let Some((scaled_area, scale_factor)) = Self::axis_aligned_quad_rect(q, area, true) {
+            let scaled_w = (crate::types::Fixed64::from_fixed(width) * scale_factor).to_fixed();
+            let clamped_local_r = radius.max(Fixed::ZERO).min(area.w / 2).min(area.h / 2);
+            let scaled_r = (crate::types::Fixed64::from_fixed(clamped_local_r) * scale_factor)
+                .to_fixed()
+                .min(scaled_area.w / 2)
+                .min(scaled_area.h / 2);
+            self.stroke_rect_inner(&scaled_area, clip, scaled_w, color, scaled_r, opa);
+            return;
+        }
         let phys_clip = self.physical_draw_clip(*clip);
         let phys_q = [
             self.viewport.point_to_physical(q[0]),
@@ -1157,6 +1225,7 @@ impl SwRenderer<'_> {
             return;
         }
         if let DrawCommand::Border {
+            area,
             quad: Some(q),
             color,
             width,
@@ -1166,7 +1235,7 @@ impl SwRenderer<'_> {
         } = cmd
         {
             crate::trace_span!("sw.border_quad");
-            self.dispatch_border_quad(q, color, *width, *radius, *opa, clip);
+            self.dispatch_border_quad(q, area, color, *width, *radius, *opa, clip);
             return;
         }
 
@@ -1433,7 +1502,7 @@ impl SwRenderer<'_> {
                 let quad = logical
                     .apply_rect(*area)
                     .ok_or(ProjectiveDrawError::InvalidProjection)?;
-                self.dispatch_border_quad(&quad, color, *width, *radius, *opa, clip);
+                self.dispatch_border_quad(&quad, area, color, *width, *radius, *opa, clip);
             }
             DrawCommand::Blit {
                 pos,
