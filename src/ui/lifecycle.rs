@@ -63,6 +63,10 @@ pub(crate) struct InputAttach {
 }
 
 impl InputAttach {
+    pub(crate) fn has_reconcile(&self) -> bool {
+        self.reconcile.is_some()
+    }
+
     pub(crate) fn inputs(&self) -> Option<(&Option<core::any::TypeId>, &view_input::SharedInputs)> {
         self.inputs
             .as_ref()
@@ -271,9 +275,20 @@ pub fn attach_handlers_for(world: &mut World, entity: Entity) {
 pub(crate) fn prepare(world: &mut World) {
     for _ in 0..1024 {
         super::flush_bindings(world);
+        let pending = world.pending_attachment_changes();
+        if pending == 0
+            && world
+                .resource::<crate::ui::view::ViewRegistry>()
+                .is_none_or(crate::ui::view::ViewRegistry::input_attach_fast_settled)
+        {
+            return;
+        }
         let plan = input_attach_plan(world);
         if let Some(plan) = &plan {
             prepare_plan(world, plan);
+            if let Some(registry) = world.resource::<crate::ui::view::ViewRegistry>() {
+                registry.mark_input_attach_ready();
+            }
         }
         let pending = world.pending_attachment_changes();
         let plan = if pending == 0 {

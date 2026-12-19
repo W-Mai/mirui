@@ -242,3 +242,23 @@ fn memory_warning_preserves_state_and_notifies_plugins() {
     assert!(app.paths().with(path, |_| ()).is_ok());
     assert_eq!(app.root, Some(root));
 }
+
+#[test]
+fn idle_step_settles_input_attach_and_skips_absent_text_input() {
+    let mut app = App::headless(64, 64);
+    let root = app.spawn_root().id();
+    assert!(!crate::ui::text_input::has_active_or_possible(&app.world));
+    assert!(!crate::ui::clipboard::has_pending_requests(&app.world));
+    assert_eq!(app.try_step().unwrap(), StepOutcome::Presented);
+
+    assert!(
+        app.world
+            .resource::<crate::ui::view::ViewRegistry>()
+            .unwrap()
+            .input_attach_fast_settled()
+    );
+    assert_eq!(app.try_step().unwrap(), StepOutcome::Idle);
+
+    app.world.insert(root, crate::ui::widgets::TextInput::new());
+    assert!(crate::ui::text_input::has_active_or_possible(&app.world));
+}

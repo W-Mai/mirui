@@ -96,29 +96,48 @@ pub(crate) fn flush(
     mark_dirty: impl Fn(&mut World, Entity),
     mark_visual_dirty: impl Fn(&mut World, Entity),
 ) {
-    let resource_ready = world
-        .resource::<Rc<PaintWake>>()
-        .is_some_and(|wake| wake.0.take_ready());
-    with_reactive(|r| {
-        if !r.dirty_visual_widgets.is_empty() {
-            r.dirty_visual_widgets.retain_mut(|entry| {
-                if entry.owner == Some(world.id())
-                    && entry.condition == PaintRequestCondition::OnResourceWake
-                {
-                    if !world.is_alive(entry.entity) {
-                        return false;
-                    }
-                    if resource_ready {
-                        entry.condition = PaintRequestCondition::Always;
-                    }
-                }
-                true
-            });
-        }
+    let world_id = world.id();
+    let retirement_rev = world.retirement_revision();
+    let (settled, has_visual_widgets) = with_reactive(|r| {
+        let has_visual = !r.dirty_visual_widgets.is_empty();
+        let is_settled = r.graph.owner_key(world_id).is_ok()
+            && r.dirty_effects.is_empty()
+            && r.dirty_widgets.is_empty()
+            && !has_visual
+            && r.computeds.is_empty()
+            && r.graph
+                .pending_reclamation(world_id, retirement_rev)
+                .is_none();
+        (is_settled, has_visual)
     });
+    if settled {
+        return;
+    }
+    if has_visual_widgets {
+        let resource_ready = world
+            .resource::<Rc<PaintWake>>()
+            .is_some_and(|wake| wake.0.take_ready());
+        with_reactive(|r| {
+            if !r.dirty_visual_widgets.is_empty() {
+                r.dirty_visual_widgets.retain_mut(|entry| {
+                    if entry.owner == Some(world_id)
+                        && entry.condition == PaintRequestCondition::OnResourceWake
+                    {
+                        if !world.is_alive(entry.entity) {
+                            return false;
+                        }
+                        if resource_ready {
+                            entry.condition = PaintRequestCondition::Always;
+                        }
+                    }
+                    true
+                });
+            }
+        });
+    }
     // Preserve cold preparation even when no callback needs a structural window.
     world.register_drop_hook::<ReactiveOwnerCleanup>(release_graph_owner);
-    register_graph_owner(world.id());
+    register_graph_owner(world_id);
     reclaim_dead_effects(world);
     // Retiring captures may enqueue work, so inspect the queues after cleanup.
     if with_reactive(|r| {

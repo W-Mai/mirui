@@ -688,6 +688,12 @@ fn capture_paste(
     })
 }
 
+pub(crate) fn has_pending_requests(world: &World) -> bool {
+    world
+        .resource::<Service>()
+        .is_some_and(|service| service.running.is_none() && !service.pending.is_empty())
+}
+
 pub(crate) fn take_request(world: &mut World) -> Option<ClipboardRequest> {
     let service = world.resource_mut::<Service>()?;
     if service.running.is_some() {

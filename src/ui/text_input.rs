@@ -618,6 +618,16 @@ pub(crate) fn software_selected(world: &World) -> bool {
     service(world).is_some_and(|service| service.state.borrow().mode == TextInputMode::Software)
 }
 
+pub(crate) fn has_active_or_possible(world: &World) -> bool {
+    service(world).is_some()
+        || world
+            .storage::<TextEditing>()
+            .is_some_and(|storage| !storage.is_empty())
+        || world
+            .storage::<super::widgets::TextInput>()
+            .is_some_and(|storage| !storage.is_empty())
+}
+
 #[cfg_attr(feature = "perf", crate::trace_fn("text_input.native_state"))]
 pub(crate) fn native_state(world: &mut World, unavailable: u8) -> Option<TextInputState> {
     super::lifecycle::prepare(world);

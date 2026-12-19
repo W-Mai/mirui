@@ -1,6 +1,7 @@
 use crate::ecs::ComponentKey;
 use alloc::{rc::Rc, vec::Vec};
 use core::any::TypeId;
+use core::cell::Cell;
 
 use super::{QueryScope, View, ViewInvalidation, ViewObservationBindings};
 use crate::ecs::{Entity, World};
@@ -12,6 +13,9 @@ pub struct ViewRegistry {
     pub(super) pending_systems: bool,
     pub(super) views: Vec<View>,
     input_attach_plan: Option<Rc<Vec<crate::ui::lifecycle::InputAttach>>>,
+    input_attach_ready: Cell<bool>,
+    has_reconcile_hooks: bool,
+    has_output_views: bool,
     prepared_layout_plan: Option<Rc<Vec<ui::prepared_layout::RegisteredLayout>>>,
     paint_order: Vec<usize>,
     /// Moves each time a paint hook is added or removed, so a cache keyed
@@ -64,11 +68,7 @@ impl ViewRegistry {
                     assert_eq!(registered, owner, "ViewRegistry belongs to a different App")
                 }
             }
-            if world.resource::<OutputRelations>().is_none()
-                && registry.views.iter().any(|view| {
-                    view.measurement().is_some() || !view.definition.output_dependencies.is_empty()
-                })
-            {
+            if registry.has_output_views && world.resource::<OutputRelations>().is_none() {
                 world.insert_resource(OutputRelations::default());
             }
             let tracking_changed = registry.prepare_tracking(world);
@@ -388,7 +388,14 @@ impl ViewRegistry {
         }
         let order = view.definition.order;
         let paint_priority = view.priority();
+        if view.measurement().is_some() || !view.definition.output_dependencies.is_empty() {
+            self.has_output_views = true;
+        }
         if let Some(hook) = crate::ui::lifecycle::InputAttach::for_view(&view) {
+            if hook.has_reconcile() {
+                self.has_reconcile_hooks = true;
+            }
+            self.input_attach_ready.set(false);
             let plan = self
                 .input_attach_plan
                 .get_or_insert_with(|| Rc::new(Vec::new()));
@@ -454,6 +461,12 @@ impl ViewRegistry {
                     "only a View without attach, input, reconcile, retire, layout or outputs can be removed"
                 );
                 let view = registry.views.remove(index);
+                if view.measurement().is_some() {
+                    registry.has_output_views = registry.views.iter().any(|other| {
+                        other.measurement().is_some()
+                            || !other.definition.output_dependencies.is_empty()
+                    });
+                }
                 for binding in &mut registry.bindings {
                     if binding.registration_id == registration {
                         binding.active = false;
@@ -500,6 +513,15 @@ impl ViewRegistry {
 
     pub(crate) fn input_attach_plan(&self) -> Option<Rc<Vec<crate::ui::lifecycle::InputAttach>>> {
         self.input_attach_plan.as_ref().map(Rc::clone)
+    }
+
+    pub(crate) fn input_attach_fast_settled(&self) -> bool {
+        self.input_attach_plan.is_none()
+            || (self.input_attach_ready.get() && !self.has_reconcile_hooks)
+    }
+
+    pub(crate) fn mark_input_attach_ready(&self) {
+        self.input_attach_ready.set(true);
     }
 
     pub(crate) fn prepared_layout_plan(

@@ -26,10 +26,23 @@ impl<B: Surface, F: RendererFactory<B>> App<B, F> {
     }
 
     pub(super) fn sync_platform_input(&mut self) {
+        let has_text = crate::ui::text_input::has_active_or_possible(&self.world);
+        let has_clipboard = crate::ui::clipboard::has_pending_requests(&self.world);
+        if !has_text && !has_clipboard {
+            self.backend.set_text_input(None);
+            return;
+        }
         let _owner_scope = crate::core::reactive::OwnerGuard::enter(&mut self.world);
-        let unavailable = self.text_input_unavailable();
-        let state = crate::ui::text_input::native_state(&mut self.world, unavailable);
+        let state = if has_text {
+            let unavailable = self.text_input_unavailable();
+            crate::ui::text_input::native_state(&mut self.world, unavailable)
+        } else {
+            None
+        };
         self.backend.set_text_input(state);
+        if !has_clipboard {
+            return;
+        }
         let limit = crate::input::event::runtime::delivery_limits(&self.world)
             .commands
             .map_or(0, |capacity| capacity.record_count());
@@ -111,12 +124,17 @@ impl<B: Surface, F: RendererFactory<B>> App<B, F> {
             }
         }
         let mut quit = false;
+        let mut had_events = false;
 
         {
             crate::trace_span!("frame.input");
+            self.sync_platform_input();
             loop {
-                let event = self.poll_event();
-                self.sync_surface_geometry(self.backend.viewport());
+                let event = self.backend.poll_event();
+                if event.is_some() {
+                    had_events = true;
+                    self.sync_surface_geometry(self.backend.viewport());
+                }
                 match event {
                     Some(InputEvent::Quit) => {
                         quit = true;
@@ -162,16 +180,25 @@ impl<B: Surface, F: RendererFactory<B>> App<B, F> {
                     }
                     None => break,
                 }
+                self.sync_platform_input();
             }
-            self.dispatch_gestures();
+            let has_gestures = self
+                .world
+                .resource::<GestureSystem>()
+                .is_some_and(|system| !system.events.buffer.is_empty());
+            if had_events || has_gestures {
+                self.dispatch_gestures();
+            }
 
             if quit {
                 self.finish_quit();
                 return true;
             }
-            self.flush_event_notifications();
+            if had_events || has_gestures {
+                self.flush_event_notifications();
+                self.sync_platform_input();
+            }
         }
-        self.sync_platform_input();
         false
     }
 
@@ -392,8 +419,8 @@ impl<B: Surface, F: RendererFactory<B>> App<B, F> {
             .is_some_and(|system| !system.events.buffer.is_empty())
         {
             self.dispatch_gestures();
+            self.flush_event_notifications();
         }
-        self.flush_event_notifications();
 
         let input_end = self.timing_clock_ns();
 
