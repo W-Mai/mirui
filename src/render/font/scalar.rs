@@ -113,6 +113,7 @@ impl<'a> ScalarField<'a> {
         })
     }
 
+    #[inline(always)]
     pub(crate) fn sample(&self, x: i32, y: i32) -> Fixed {
         let value = self.quantized(x, y);
         // Exact Q24.8 equivalent of `(value * 256) / max_value` for max_value in {1, 3, 15, 255}.
@@ -124,6 +125,7 @@ impl<'a> ScalarField<'a> {
         Fixed::from_bits(raw)
     }
 
+    #[inline(always)]
     pub(in crate::render) fn alpha(&self, x: u32, y: u32) -> u8 {
         debug_assert!(x < self.region.width());
         debug_assert!(y < self.region.height());
@@ -134,14 +136,17 @@ impl<'a> ScalarField<'a> {
         ((byte >> shift) & self.max_value) * self.alpha_scale
     }
 
+    #[inline(always)]
     pub(crate) fn width(&self) -> u32 {
         self.region.width()
     }
 
+    #[inline(always)]
     pub(crate) fn height(&self) -> u32 {
         self.region.height()
     }
 
+    #[inline(always)]
     pub(in crate::render) fn bits(&self) -> u8 {
         self.bits
     }
@@ -216,6 +221,7 @@ impl<'a> ScalarField<'a> {
         (value, dx, dy)
     }
 
+    #[inline(always)]
     fn quantized(&self, x: i32, y: i32) -> u8 {
         let x = x.clamp(0, self.region.width() as i32 - 1) as u32;
         let y = y.clamp(0, self.region.height() as i32 - 1) as u32;

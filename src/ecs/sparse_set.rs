@@ -44,6 +44,7 @@ impl<T> Clone for SparseSetParts<'_, T> {
 
 #[cfg_attr(not(test), allow(dead_code))]
 impl<'world, T> SparseSetParts<'world, T> {
+    #[inline(always)]
     pub(crate) const fn len(self) -> usize {
         self.dense_len
     }
@@ -52,11 +53,13 @@ impl<'world, T> SparseSetParts<'world, T> {
     ///
     /// `index` must be smaller than [`Self::len`], and the originating sparse
     /// set must retain its structure for `'world`.
+    #[inline(always)]
     pub(crate) unsafe fn entity_unchecked(self, index: usize) -> Entity {
         // SAFETY: guaranteed by the caller; dense stores initialized Entities.
         unsafe { self.dense.add(index).read() }
     }
 
+    #[inline(always)]
     fn dense_index(self, entity: Entity) -> Option<usize> {
         let sparse_index = entity.id as usize;
         if sparse_index >= self.sparse_len {
@@ -71,6 +74,7 @@ impl<'world, T> SparseSetParts<'world, T> {
         (unsafe { self.dense.add(dense_index).read() } == entity).then_some(dense_index)
     }
 
+    #[inline(always)]
     pub(crate) fn contains(self, entity: Entity) -> bool {
         self.dense_index(entity).is_some()
     }
@@ -79,6 +83,7 @@ impl<'world, T> SparseSetParts<'world, T> {
     ///
     /// No mutable reference to this component slot may be alive. The
     /// originating sparse set must retain its structure for `'world`.
+    #[inline(always)]
     pub(crate) unsafe fn get(self, entity: Entity) -> Option<&'world T> {
         let index = self.dense_index(entity)?;
         // SAFETY: dense and data use the same index, and the caller guarantees
@@ -90,6 +95,7 @@ impl<'world, T> SparseSetParts<'world, T> {
     ///
     /// This slot must not have any other live reference. The originating
     /// sparse set must retain its structure for `'world`.
+    #[inline(always)]
     pub(crate) unsafe fn get_mut(self, entity: Entity) -> Option<&'world mut T> {
         let index = self.dense_index(entity)?;
         // SAFETY: dense and data use the same index, and the caller guarantees
@@ -199,6 +205,7 @@ impl<T> SparseSet<T> {
         self.data.pop().map(UnsafeCell::into_inner)
     }
 
+    #[inline(always)]
     pub fn get(&self, entity: Entity) -> Option<&T> {
         let idx = self.sparse.get(entity.id as usize)?.as_ref()?.get();
         if self.dense[idx] != entity {
@@ -210,6 +217,7 @@ impl<T> SparseSet<T> {
         Some(unsafe { &*self.data[idx].get() })
     }
 
+    #[inline(always)]
     pub fn get_mut(&mut self, entity: Entity) -> Option<&mut T> {
         let idx = self.sparse.get(entity.id as usize)?.as_ref()?.get();
         if self.dense[idx] != entity {
@@ -218,6 +226,7 @@ impl<T> SparseSet<T> {
         Some(self.data[idx].get_mut())
     }
 
+    #[inline(always)]
     pub fn contains(&self, entity: Entity) -> bool {
         let Some(Some(index)) = self.sparse.get(entity.id as usize) else {
             return false;
@@ -225,6 +234,7 @@ impl<T> SparseSet<T> {
         self.dense[index.get()] == entity
     }
 
+    #[inline(always)]
     pub fn len(&self) -> usize {
         self.dense.len()
     }
@@ -234,6 +244,7 @@ impl<T> SparseSet<T> {
         (self.sparse.len(), self.dense.capacity())
     }
 
+    #[inline(always)]
     pub fn is_empty(&self) -> bool {
         self.dense.is_empty()
     }

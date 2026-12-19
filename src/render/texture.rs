@@ -177,6 +177,7 @@ pub enum ColorFormat {
 }
 
 impl ColorFormat {
+    #[inline(always)]
     pub const fn bytes_per_pixel(self) -> usize {
         match self {
             Self::RGB565 | Self::RGB565Swapped => 2,

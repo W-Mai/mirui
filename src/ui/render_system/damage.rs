@@ -392,6 +392,7 @@ pub(crate) fn acknowledge_painted_frame(world: &mut World, root: Entity, transfo
 fn acknowledge_paint(world: &mut World, root: Entity, transform: &Viewport, prepared: bool) {
     crate::trace_span!("frame.seed_prev");
     {
+        #[cfg(feature = "perf")]
         crate::trace_span!("paint.ack.scroll_baseline");
         scroll::PaintedScroll::invalidate_all(world);
     }
@@ -432,6 +433,7 @@ fn acknowledge_paint(world: &mut World, root: Entity, transform: &Viewport, prep
                 return;
             }
             if retired_paint {
+                #[cfg(feature = "perf")]
                 crate::trace_span!("paint.ack.retired");
                 for node in &snapshot.parked {
                     if let Some(entity) = node.entity {
@@ -1013,6 +1015,7 @@ fn try_collect_paint_only_damage(
             }
         }
     }
+    #[cfg(feature = "perf")]
     crate::trace_span!("dirty.walk");
     for &(entity, curr) in &snapshot.visual_dirty_updates {
         if ui::dirty::VisualDirty::prepare(world, entity).is_some() {
@@ -1129,7 +1132,7 @@ pub(crate) fn try_collect_dirty_regions_into(
     let result = if visual_only {
         match existing {
             Some(snapshot) => Ok(Some(snapshot)),
-            None => crate::trace_span!("dirty.layout", {
+            None => crate::core::perf::perf_detail_span!("dirty.layout", {
                 reconcile_layout_snapshot(world, root, logical_w, logical_h, true)
             }),
         }
@@ -1137,7 +1140,7 @@ pub(crate) fn try_collect_dirty_regions_into(
         if let Some(snapshot) = existing {
             world.put_resource_box(snapshot);
         }
-        crate::trace_span!("dirty.layout", {
+        crate::core::perf::perf_detail_span!("dirty.layout", {
             reconcile_layout_snapshot(world, root, logical_w, logical_h, true)
         })
     };
@@ -1264,6 +1267,7 @@ pub(crate) fn try_collect_dirty_regions_into(
 
     snapshot.paint_only_frame = used_paint_only;
     if !used_paint_only {
+        #[cfg(feature = "perf")]
         crate::trace_span!("dirty.walk");
         let mut idx = 0;
         collect_dirty_walk(

@@ -114,6 +114,7 @@ pub fn register_thread() -> Result<(), CaptureError> {
     })
 }
 
+#[inline(always)]
 pub fn is_enabled() -> bool {
     ENABLED.load(Ordering::Relaxed)
 }

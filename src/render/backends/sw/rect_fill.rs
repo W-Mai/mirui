@@ -56,6 +56,7 @@ impl SwRenderer<'_> {
             return;
         };
         if area.is_aligned() && r == Fixed::ZERO {
+            #[cfg(feature = "perf")]
             crate::trace_span!("sw.fill_aligned");
             fill_axis_aligned(
                 &mut target,
@@ -76,6 +77,7 @@ impl SwRenderer<'_> {
         // For large radii or narrow slivers, decompose each corner row via
         // `rounded_row_spans` so large interior spans still bulk-fill.
         if area.is_aligned() && r > Fixed::ZERO {
+            #[cfg(feature = "perf")]
             crate::trace_span!("sw.fill_aligned_rounded");
             let area_x0 = area.x.to_int();
             let area_y0 = area.y.to_int();
@@ -177,6 +179,7 @@ impl SwRenderer<'_> {
                 let clip_mid_y0 = mid_y0_aligned.max(px_y0);
                 let clip_mid_y1 = mid_y1_aligned.min(px_y1);
                 if clip_x1 > clip_x0 && clip_mid_y1 > clip_mid_y0 {
+                    #[cfg(feature = "perf")]
                     crate::trace_span!("sw.fill_aa_split_mid");
                     fill_axis_aligned(
                         &mut target,
@@ -192,6 +195,7 @@ impl SwRenderer<'_> {
                     let aa_bot_y0 = mid_y1_aligned.max(px_y0);
                     let aa_bot_y1 = px_y1;
                     if aa_top_y1 > aa_top_y0 {
+                        #[cfg(feature = "perf")]
                         crate::trace_span!("sw.fill_aa_split_top");
                         fill_aa_band(
                             &mut target,
@@ -206,6 +210,7 @@ impl SwRenderer<'_> {
                         );
                     }
                     if aa_bot_y1 > aa_bot_y0 {
+                        #[cfg(feature = "perf")]
                         crate::trace_span!("sw.fill_aa_split_bot");
                         fill_aa_band(
                             &mut target,
@@ -224,6 +229,7 @@ impl SwRenderer<'_> {
             }
         }
 
+        #[cfg(feature = "perf")]
         crate::trace_span!("sw.fill_aa_loop");
         let area_x_end = area.x + area.w;
         let area_y_end = area.y + area.h;

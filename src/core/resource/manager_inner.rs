@@ -272,8 +272,11 @@ impl<T: HasSize + 'static> ManagerInner<T> {
     }
 
     pub(crate) fn try_acquire_value_clone(&mut self, token: &str) -> Option<Handle<T>> {
-        self.resident(token)
-            .or_else(|| crate::trace_span!("res.cache_acquire", { self.values.acquire(token) }))
+        self.resident(token).or_else(|| {
+            crate::core::perf::perf_detail_span!("res.cache_acquire", {
+                self.values.acquire(token)
+            })
+        })
     }
 
     pub(crate) fn insert_value(&mut self, token: Cow<'static, str>, value: T) -> Handle<T> {
@@ -385,9 +388,10 @@ pub(crate) fn resolve<T: HasSize + 'static>(
 ) -> ResolveOutcome<T> {
     // Step 1: values cache hit
     {
-        let mut inner = crate::trace_span!("res.borrow_mut", { rc.borrow_mut() });
-        let acquired =
-            crate::trace_span!("res.try_acquire", { inner.try_acquire_value_clone(token) });
+        let mut inner = crate::core::perf::perf_detail_span!("res.borrow_mut", { rc.borrow_mut() });
+        let acquired = crate::core::perf::perf_detail_span!("res.try_acquire", {
+            inner.try_acquire_value_clone(token)
+        });
         if let Some(v) = acquired {
             return ResolveOutcome::CacheHit(v);
         }

@@ -703,7 +703,7 @@ pub(super) fn compute_layout_snapshot(
         },
         ..Default::default()
     };
-    let mut snapshot = crate::trace_span!("layout.build_tree", {
+    let mut snapshot = crate::core::perf::perf_detail_span!("layout.build_tree", {
         match previous {
             Some(mut snapshot) if snapshot.root == root => {
                 let refreshed = if snapshot.maintenance_current(world) {
@@ -783,7 +783,7 @@ pub(super) fn compute_layout_snapshot(
             }
         }
     });
-    crate::trace_span!("layout.initial_compute", {
+    crate::core::perf::perf_detail_span!("layout.initial_compute", {
         let solved_locally =
             local_solve && !changes.structure && changes.solve.apply(&mut snapshot.layout_tree);
         #[cfg(test)]
@@ -798,7 +798,7 @@ pub(super) fn compute_layout_snapshot(
             );
         }
     });
-    crate::trace_span!("layout.collect_entities", {
+    crate::core::perf::perf_detail_span!("layout.collect_entities", {
         snapshot.entities.clear();
         collect_entities_preorder(world, root, &mut snapshot.entities);
         snapshot.rebuild_entity_index();
@@ -818,7 +818,7 @@ pub(super) fn compute_layout_snapshot(
         .prepared_paint
         .prepare_subtrees(&snapshot.layout_tree, changes.structure);
     if !snapshot.maintenance_current(world) || changes.parked {
-        crate::trace_span!("layout.prune_parked", {
+        crate::core::perf::perf_detail_span!("layout.prune_parked", {
             prune_parked_layout_nodes(
                 world,
                 root,
@@ -829,7 +829,7 @@ pub(super) fn compute_layout_snapshot(
         });
     }
     let mut text_index = 0;
-    let intrinsic_changed = crate::trace_span!("layout.text", {
+    let intrinsic_changed = crate::core::perf::perf_detail_span!("layout.text", {
         layout_text_tree(
             &mut snapshot.layout_tree,
             world,
@@ -847,7 +847,7 @@ pub(super) fn compute_layout_snapshot(
         }
     };
     if intrinsic_changed {
-        crate::trace_span!("layout.final_compute", {
+        crate::core::perf::perf_detail_span!("layout.final_compute", {
             #[cfg(test)]
             local_layout_tests::record_solve(false);
             compute_layout(

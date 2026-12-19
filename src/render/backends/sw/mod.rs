@@ -1206,6 +1206,7 @@ impl SwRenderer<'_> {
             ..
         } = cmd
         {
+            #[cfg(feature = "perf")]
             crate::trace_span!("sw.fill_quad");
             self.dispatch_fill_quad(q, area, color, *radius, *opa, clip);
             return;
@@ -1220,6 +1221,7 @@ impl SwRenderer<'_> {
             ..
         } = cmd
         {
+            #[cfg(feature = "perf")]
             crate::trace_span!("sw.blit_quad");
             self.dispatch_blit_quad(q, texture, *size, clip, *radius, *opa, *composite);
             return;
@@ -1234,6 +1236,7 @@ impl SwRenderer<'_> {
             ..
         } = cmd
         {
+            #[cfg(feature = "perf")]
             crate::trace_span!("sw.border_quad");
             self.dispatch_border_quad(q, area, color, *width, *radius, *opa, clip);
             return;
@@ -1242,6 +1245,7 @@ impl SwRenderer<'_> {
         let tf = cmd.transform();
         let class = tf.classify();
         if !matches!(class, TransformClass::Identity | TransformClass::Translate) {
+            #[cfg(feature = "perf")]
             crate::trace_span!("sw.transformed");
             self.draw_transformed(cmd, clip, &tf);
             return;
@@ -1257,15 +1261,18 @@ impl SwRenderer<'_> {
                 transform,
                 fill_rule,
             } => {
+                #[cfg(feature = "perf")]
                 crate::trace_span!("sw.push_clip");
                 let phys_tf = self.viewport.as_transform().compose(transform);
                 self.push_clip_inner(path, &phys_tf, *fill_rule);
             }
             DrawCommand::PopClip => {
+                #[cfg(feature = "perf")]
                 crate::trace_span!("sw.pop_clip");
                 self.pop_clip();
             }
             DrawCommand::ApplyBlur { alpha, region } => {
+                #[cfg(feature = "perf")]
                 crate::trace_span!("sw.apply_blur");
                 let phys_region = self.viewport.rect_to_physical(*region);
                 let Some(mut target) = write_pixels(&mut self.target, &mut self.failure) else {
@@ -1284,6 +1291,7 @@ impl SwRenderer<'_> {
                 opa,
                 ..
             } => {
+                #[cfg(feature = "perf")]
                 crate::trace_span!("sw.fill");
                 self.dispatch_fill(area, color, *radius, *opa, tx, ty, clip);
             }
@@ -1295,6 +1303,7 @@ impl SwRenderer<'_> {
                 opa,
                 ..
             } => {
+                #[cfg(feature = "perf")]
                 crate::trace_span!("sw.border");
                 self.dispatch_border(area, color, *width, *radius, *opa, tx, ty, clip);
             }
@@ -1318,6 +1327,7 @@ impl SwRenderer<'_> {
                 opa,
                 ..
             } => {
+                #[cfg(feature = "perf")]
                 crate::trace_span!("sw.glyph_run");
                 self.dispatch_glyph_run(pos, glyphs, font, color, *opa, tx, ty, clip);
             }
@@ -1329,6 +1339,7 @@ impl SwRenderer<'_> {
                 opa,
                 transform,
             } => {
+                #[cfg(feature = "perf")]
                 crate::trace_span!("sw.posed_glyph_run");
                 let phys_tf = self.viewport.as_transform().compose(transform);
                 self.draw_posed_glyph_run_inner(label::PosedRun {
@@ -1350,6 +1361,7 @@ impl SwRenderer<'_> {
                 opa,
                 ..
             } => {
+                #[cfg(feature = "perf")]
                 crate::trace_span!("sw.line");
                 self.dispatch_line(p1, p2, color, *width, *opa, tx, ty, clip);
             }
@@ -1363,6 +1375,7 @@ impl SwRenderer<'_> {
                 opa,
                 ..
             } => {
+                #[cfg(feature = "perf")]
                 crate::trace_span!("sw.arc");
                 self.dispatch_arc(
                     center,
@@ -1384,6 +1397,7 @@ impl SwRenderer<'_> {
                 fill_rule,
                 ..
             } => {
+                #[cfg(feature = "perf")]
                 crate::trace_span!("sw.fill_path");
                 if tx == Fixed::ZERO && ty == Fixed::ZERO {
                     self.fill_path_inner(path, clip, paint, *opa, *fill_rule);
@@ -1407,6 +1421,7 @@ impl SwRenderer<'_> {
                 dash,
                 ..
             } => {
+                #[cfg(feature = "perf")]
                 crate::trace_span!("sw.stroke_path");
                 if tx == Fixed::ZERO && ty == Fixed::ZERO {
                     self.stroke_path_inner(

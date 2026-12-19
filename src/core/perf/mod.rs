@@ -94,6 +94,26 @@ pub struct Guard {
     _thread: core::marker::PhantomData<*mut ()>,
 }
 
+macro_rules! perf_detail_span {
+    ($name:literal) => {
+        #[cfg(feature = "perf")]
+        $crate::trace_span!($name);
+    };
+    ($name:literal, $body:block) => {{
+        #[cfg(feature = "perf")]
+        {
+            $crate::trace_span!($name, $body)
+        }
+        #[cfg(not(feature = "perf"))]
+        {
+            $body
+        }
+    }};
+}
+pub(crate) use perf_detail_span;
+
+#[cold]
+#[inline(never)]
 pub fn enter(name: &'static str) -> Guard {
     let entry = imp::enter();
     let start = entry
@@ -109,11 +129,11 @@ pub fn enter(name: &'static str) -> Guard {
         _thread: core::marker::PhantomData,
     }
 }
-impl Drop for Guard {
-    fn drop(&mut self) {
-        let Some(ticket) = self.ticket.take() else {
-            return;
-        };
+
+impl Guard {
+    #[cold]
+    #[inline(never)]
+    fn finish(&mut self, ticket: imp::Ticket) {
         let end = crate::core::time::try_clock_now_ns();
         let event = PerfEvent {
             name: self.name,
@@ -128,6 +148,15 @@ impl Drop for Guard {
                 end_ns: event.end_ns,
                 depth: event.depth,
             });
+        }
+    }
+}
+
+impl Drop for Guard {
+    #[inline(always)]
+    fn drop(&mut self) {
+        if let Some(ticket) = self.ticket.take() {
+            self.finish(ticket);
         }
     }
 }

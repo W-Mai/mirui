@@ -294,7 +294,7 @@ fn draw_tree_offset(
 }
 
 #[allow(clippy::too_many_arguments)]
-#[mirui::trace_fn("draw.entity")]
+#[cfg_attr(feature = "perf", mirui::trace_fn("draw.entity"))]
 fn draw_visible_tree_offset(
     node: &LayoutNode,
     world: &World,
@@ -654,6 +654,7 @@ fn render_views<'frame>(
     let Some(registry) = world.resource::<ViewRegistry>() else {
         return Ok(());
     };
+    #[cfg(feature = "perf")]
     crate::trace_span!("draw.view_dispatch");
     let matching =
         preparation.and_then(|prepared| prepared.matching_views(world, registry, entity, position));
@@ -732,6 +733,7 @@ pub(super) fn prepare_offscreen(
         None => return Ok(false),
     };
 
+    #[cfg(feature = "perf")]
     crate::trace_span!("draw.offscreen");
 
     if outputs.texture_matches(key)? {
@@ -750,6 +752,7 @@ pub(super) fn prepare_offscreen(
     let texture = write.texture_mut();
 
     if texture.is_native() {
+        #[cfg(feature = "perf")]
         crate::trace_span!("draw.offscreen.native");
         let workspace = &output_plan
             .ok_or(RenderError::MissingWorkspace)?
@@ -775,6 +778,7 @@ pub(super) fn prepare_offscreen(
             )
         })?;
     } else {
+        #[cfg(feature = "perf")]
         crate::trace_span!("draw.offscreen.software");
         let mut pixels = texture.pixels_mut()?;
         let stride = pixels.stride();
@@ -1317,6 +1321,7 @@ fn draw_prepared_region(
     output_plan: Option<&output_plan::TexturePlan>,
 ) -> Result<(), RenderError> {
     {
+        #[cfg(feature = "perf")]
         crate::trace_span!("render.draw_tree");
         let mut idx = 0;
         let mut renderer = ScopedRenderer::new(renderer, &Transform3D::IDENTITY, physical_clip);

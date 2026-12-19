@@ -140,11 +140,13 @@ impl Rect {
         }
     }
 
+    #[inline(always)]
     pub fn is_aligned(&self) -> bool {
         self.x.is_integer() && self.y.is_integer() && self.w.is_integer() && self.h.is_integer()
     }
 
     /// Pixel bounds: (x0, y0, x1, y1) — floor for top-left, ceil for bottom-right
+    #[inline(always)]
     pub fn pixel_bounds(&self) -> (i32, i32, i32, i32) {
         (
             self.x.to_int(),
@@ -155,6 +157,7 @@ impl Rect {
     }
 
     /// Construct from integer values
+    #[inline(always)]
     pub fn new(
         x: impl Into<Fixed>,
         y: impl Into<Fixed>,
@@ -181,10 +184,12 @@ pub struct Color {
 
 #[mirui::native]
 impl Color {
+    #[inline(always)]
     pub const fn rgba(r: u8, g: u8, b: u8, a: u8) -> Self {
         Self { r, g, b, a }
     }
 
+    #[inline(always)]
     pub const fn rgb(r: u8, g: u8, b: u8) -> Self {
         Self { r, g, b, a: 255 }
     }

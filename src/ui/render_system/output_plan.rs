@@ -322,6 +322,7 @@ impl TexturePlan {
 
     fn build(&mut self, world: &World, node: &LayoutNode, entities: &[Entity]) {
         self.damage_scan = None;
+        #[cfg(feature = "perf")]
         crate::trace_span!("outputs.build_plan");
         self.graph.clear();
         self.captures.clear();

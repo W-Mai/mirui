@@ -43,17 +43,17 @@ impl Fixed {
     pub const MIN: Self = Self(i32::MIN);
     pub const PI: Self = Self(804); // round(π * 256) = 804, error ≈ 0.001
 
-    #[inline]
+    #[inline(always)]
     pub const fn from_bits(bits: i32) -> Self {
         Self(bits)
     }
 
-    #[inline]
+    #[inline(always)]
     pub const fn to_bits(self) -> i32 {
         self.0
     }
 
-    #[inline]
+    #[inline(always)]
     pub const fn from_int(v: i32) -> Self {
         Self(v << FRAC_BITS)
     }
@@ -92,22 +92,22 @@ impl Fixed {
         Self(raw as i32)
     }
 
-    #[inline]
+    #[inline(always)]
     pub const fn to_int(self) -> i32 {
         self.0 >> FRAC_BITS
     }
 
-    #[inline]
+    #[inline(always)]
     pub const fn is_zero(self) -> bool {
         self.0 == 0
     }
 
-    #[inline]
+    #[inline(always)]
     pub const fn is_positive(self) -> bool {
         self.0 > 0
     }
 
-    #[inline]
+    #[inline(always)]
     pub const fn is_negative(self) -> bool {
         self.0 < 0
     }
@@ -124,21 +124,21 @@ impl Fixed {
     }
 
     /// Round to nearest integer, returning Fixed
-    #[inline]
+    #[inline(always)]
     #[native(check = "self.0 <= i32::MAX - (SCALE >> 1)", trap = Overflow)]
     pub const fn round(self) -> Self {
         Self((self.0 + (SCALE >> 1)) & !(SCALE - 1))
     }
 
     /// Round up (ceiling), returning Fixed
-    #[inline]
+    #[inline(always)]
     #[native(check = "self.0 <= i32::MAX - (SCALE - 1)", trap = Overflow)]
     pub const fn ceil(self) -> Self {
         Self((self.0 + SCALE - 1) & !(SCALE - 1))
     }
 
     /// Round down (floor), returning Fixed
-    #[inline]
+    #[inline(always)]
     pub const fn floor(self) -> Self {
         Self(self.0 & !(SCALE - 1))
     }
@@ -163,12 +163,12 @@ impl Fixed {
         if self.0 < 0 { Self(-self.0) } else { self }
     }
 
-    #[inline]
+    #[inline(always)]
     pub const fn is_integer(self) -> bool {
         self.0 & (SCALE - 1) == 0
     }
 
-    #[inline]
+    #[inline(always)]
     pub const fn fract(self) -> Self {
         Self(self.0 & (SCALE - 1))
     }
@@ -375,7 +375,7 @@ fn atan2_rad(y: Fixed, x: Fixed) -> Fixed {
 #[mirui::native]
 impl Add for Fixed {
     type Output = Self;
-    #[inline]
+    #[inline(always)]
     #[native(check = "self.0.checked_add(rhs.0).is_some()", trap = Overflow)]
     fn add(self, rhs: Self) -> Self {
         Self(self.0 + rhs.0)
@@ -384,7 +384,7 @@ impl Add for Fixed {
 
 #[mirui::native]
 impl AddAssign for Fixed {
-    #[inline]
+    #[inline(always)]
     #[native(check = "self.0.checked_add(rhs.0).is_some()", trap = Overflow)]
     fn add_assign(&mut self, rhs: Self) {
         self.0 += rhs.0;
@@ -394,7 +394,7 @@ impl AddAssign for Fixed {
 #[mirui::native]
 impl Sub for Fixed {
     type Output = Self;
-    #[inline]
+    #[inline(always)]
     #[native(check = "self.0.checked_sub(rhs.0).is_some()", trap = Overflow)]
     fn sub(self, rhs: Self) -> Self {
         Self(self.0 - rhs.0)
@@ -403,7 +403,7 @@ impl Sub for Fixed {
 
 #[mirui::native]
 impl SubAssign for Fixed {
-    #[inline]
+    #[inline(always)]
     #[native(check = "self.0.checked_sub(rhs.0).is_some()", trap = Overflow)]
     fn sub_assign(&mut self, rhs: Self) {
         self.0 -= rhs.0;
@@ -413,7 +413,7 @@ impl SubAssign for Fixed {
 #[mirui::native]
 impl Mul for Fixed {
     type Output = Self;
-    #[inline]
+    #[inline(always)]
     fn mul(self, rhs: Self) -> Self {
         // Keep the full product until rescaling, including for representable results.
         Self(((i64::from(self.0) * i64::from(rhs.0)) >> FRAC_BITS) as i32)
@@ -445,7 +445,7 @@ fn native_fixed_quotient(numerator: i32, denominator: i32) -> Option<i32> {
 #[mirui::native]
 impl Neg for Fixed {
     type Output = Self;
-    #[inline]
+    #[inline(always)]
     #[native(check = "self.0.checked_neg().is_some()", trap = Overflow)]
     fn neg(self) -> Self {
         Self(-self.0)
@@ -455,7 +455,7 @@ impl Neg for Fixed {
 #[mirui::native(name = "Mul_i32_for_Fixed")]
 impl Mul<i32> for Fixed {
     type Output = Self;
-    #[inline]
+    #[inline(always)]
     #[native(check = "self.0.checked_mul(rhs).is_some()", trap = Overflow)]
     fn mul(self, rhs: i32) -> Self {
         Self(self.0 * rhs)
@@ -475,7 +475,7 @@ impl Div<i32> for Fixed {
 
 #[mirui::native]
 impl From<i32> for Fixed {
-    #[inline]
+    #[inline(always)]
     fn from(v: i32) -> Self {
         Self::from_int(v)
     }
@@ -483,7 +483,7 @@ impl From<i32> for Fixed {
 
 #[mirui::native]
 impl From<u16> for Fixed {
-    #[inline]
+    #[inline(always)]
     fn from(v: u16) -> Self {
         Self::from_int(v as i32)
     }
@@ -491,7 +491,7 @@ impl From<u16> for Fixed {
 
 #[mirui::native]
 impl From<u32> for Fixed {
-    #[inline]
+    #[inline(always)]
     fn from(v: u32) -> Self {
         Self::from_int(v as i32)
     }

@@ -371,7 +371,7 @@ fn image_render(
     theme: res!(crate::ui::Theme),
     paint: paint!(),
 ) {
-    crate::trace_span!("image.render", {
+    crate::core::perf::perf_detail_span!("image.render", {
         let rect = paint.rect();
         if let ImageSource::Vector(path) = &img.src {
             let size = rect.w.min(rect.h) * img.scale;
@@ -387,9 +387,11 @@ fn image_render(
             );
             return;
         }
-        let rc = crate::trace_span!("image.resolve", { resolve_image(img, manager.as_deref()) });
+        let rc = crate::core::perf::perf_detail_span!("image.resolve", {
+            resolve_image(img, manager.as_deref())
+        });
         let Some(rc) = rc else { return };
-        crate::trace_span!("image.blit", {
+        crate::core::perf::perf_detail_span!("image.blit", {
             let command = DrawCommand::Blit {
                 pos: Point {
                     x: rect.x,
@@ -418,7 +420,7 @@ fn image_render(
                 paint.draw(&command);
             }
         });
-        crate::trace_span!("image.rc_drop", { drop(rc) });
+        crate::core::perf::perf_detail_span!("image.rc_drop", { drop(rc) });
     });
 }
 

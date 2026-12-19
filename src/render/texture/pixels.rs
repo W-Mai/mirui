@@ -1,6 +1,7 @@
 use super::{AlphaMode, ColorFormat, blend_straight_source_over};
 use crate::types::Color;
 
+#[inline(always)]
 fn blend_opaque(source: &Color, destination: &Color, alpha: u8) -> Color {
     let alpha = u32::from(alpha);
     let inverse = 255 - alpha;
@@ -132,8 +133,15 @@ impl ColorFormat {
     pub(super) fn write_pixel(self, bytes: &mut [u8], offset: usize, color: &Color) {
         match self {
             Self::RGB565 | Self::RGB565Swapped => {
-                let packed = self.pack(color).to_le_bytes();
-                bytes[offset..offset + 2].copy_from_slice(&packed[..2]);
+                let px = ((color.r as u16 >> 3) << 11)
+                    | ((color.g as u16 >> 2) << 5)
+                    | (color.b as u16 >> 3);
+                let packed = if self == Self::RGB565 {
+                    px.to_le_bytes()
+                } else {
+                    px.to_be_bytes()
+                };
+                bytes[offset..offset + 2].copy_from_slice(&packed);
             }
             Self::RGB888 => {
                 bytes[offset..offset + 3].copy_from_slice(&[color.r, color.g, color.b]);
