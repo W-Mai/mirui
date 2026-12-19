@@ -304,6 +304,7 @@ impl<B: Surface, F: RendererFactory<B>> App<B, F> {
         // any widget that shrinks or moves between the full render
         // and the first dirty render leaves residue.
         render_system::acknowledge_painted_frame(&mut self.world, root, &transform);
+        crate::ui::flush_bindings(&mut self.world);
         self.record_phase(FramePhase::SeedPrev, flush_end, self.timing_clock_ns());
         self.timing_outcome(TimingOutcome::Completed);
         self.dirty_plan.clear();
@@ -642,6 +643,7 @@ impl<B: Surface, F: RendererFactory<B>> App<B, F> {
             self.record_phase(FramePhase::Flush, render_end, self.timing_clock_ns());
             let seed_start = self.timing_clock_ns();
             render_system::acknowledge_painted_frame(&mut self.world, root, &transform);
+            crate::ui::flush_bindings(&mut self.world);
             self.record_phase(FramePhase::SeedPrev, seed_start, self.timing_clock_ns());
             self.timing_outcome(TimingOutcome::Completed);
             self.needs_full_redraw = false;

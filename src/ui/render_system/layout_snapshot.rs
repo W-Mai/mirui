@@ -766,6 +766,15 @@ pub(super) fn compute_layout_snapshot(
                     parked,
                     reachable: Vec::new(),
                     entities,
+                    entity_to_pos: Vec::new(),
+                    node_rects: Vec::new(),
+                    visual_dirty_updates: Vec::new(),
+                    seeded_geometry_revision: None,
+                    seeded_output_scale: Fixed::ZERO,
+                    seeded_paint_revision: 0,
+                    prepared_state_revision: 0,
+                    seeded_has_transforms_or_clips: true,
+                    paint_only_frame: false,
                     painted_damage: Vec::with_capacity(node_count),
                     prepared_paint: PreparedPaint::with_capacity(node_count),
                     paths: ui::layout::paths::LayoutPaths::default(),
@@ -792,7 +801,10 @@ pub(super) fn compute_layout_snapshot(
     crate::trace_span!("layout.collect_entities", {
         snapshot.entities.clear();
         collect_entities_preorder(world, root, &mut snapshot.entities);
+        snapshot.rebuild_entity_index();
     });
+    snapshot.seeded_geometry_revision = None;
+    snapshot.paint_only_frame = false;
     snapshot.prepared_paint.resize(
         snapshot.entities.len(),
         world
@@ -1262,6 +1274,15 @@ pub(crate) struct LayoutSnapshot {
     pub(super) parked: Vec<LayoutNode>,
     pub(super) reachable: Vec<Entity>,
     pub(crate) entities: Vec<Entity>,
+    entity_to_pos: Vec<u32>,
+    pub(super) node_rects: Vec<Rect>,
+    pub(super) visual_dirty_updates: Vec<(Entity, crate::ui::dirty::PaintCoverage)>,
+    pub(super) seeded_geometry_revision: Option<u64>,
+    pub(super) seeded_output_scale: Fixed,
+    pub(super) seeded_paint_revision: u64,
+    pub(super) prepared_state_revision: u64,
+    pub(super) seeded_has_transforms_or_clips: bool,
+    pub(super) paint_only_frame: bool,
     pub(crate) paths: ui::layout::paths::LayoutPaths,
     pub(crate) layout_participants: ui::prepared_layout::LayoutParticipants,
     pub(super) painted_damage: Vec<Entity>,
@@ -1271,6 +1292,8 @@ pub(crate) struct LayoutSnapshot {
 impl LayoutSnapshot {
     pub(crate) fn trim_memory(&mut self) {
         self.reachable = Vec::new();
+        self.visual_dirty_updates = Vec::new();
+        self.paint_only_frame = false;
         self.paths.release();
         self.layout_participants.release();
     }
@@ -1353,8 +1376,30 @@ impl LayoutSnapshot {
             && self.logical_h == logical_h
     }
 
+    pub(super) fn rebuild_entity_index(&mut self) {
+        let max_id = self
+            .entities
+            .iter()
+            .map(|e| e.id as usize)
+            .max()
+            .map_or(0, |m| m + 1);
+        self.entity_to_pos.clear();
+        self.entity_to_pos.resize(max_id, u32::MAX);
+        for (pos, entity) in self.entities.iter().enumerate() {
+            self.entity_to_pos[entity.id as usize] = pos as u32;
+        }
+    }
+
+    #[inline]
+    pub(super) fn position_of(&self, entity: Entity) -> Option<usize> {
+        let pos = *self.entity_to_pos.get(entity.id as usize)? as usize;
+        (self.entities.get(pos) == Some(&entity)).then_some(pos)
+    }
+
     pub(crate) fn invalidate(&mut self) {
         self.valid = false;
+        self.seeded_geometry_revision = None;
+        self.paint_only_frame = false;
         self.invalidate_geometry_plan();
     }
 }

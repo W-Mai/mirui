@@ -121,6 +121,7 @@ fn prepare(world: &mut World, entity: Entity) -> bool {
     world.watch_component_revision::<Parent>();
     let mut changed = motion::prepare(world, entity);
     if !world.has::<FollowState>(entity) {
+        world.watch_component_in_group::<FollowState>(crate::ecs::world::RevisionGroup::Geometry);
         world.insert(entity, FollowState::default());
         changed = true;
     }

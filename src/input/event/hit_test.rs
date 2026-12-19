@@ -33,6 +33,7 @@ struct HitTestGeometry {
     revision: u64,
     layout_revision: u64,
     visual_revision: u64,
+    geometry_group_revision: u64,
     preparation_blocked: bool,
     entries: Vec<HitGeometry>,
 }
@@ -117,8 +118,40 @@ pub(super) fn geometry_viewport(world: &World) -> Option<(Entity, u16, u16)> {
 }
 
 pub(crate) fn prepare_geometry_tracking(world: &mut World) {
+    if world.geometry_watches_registered() {
+        return;
+    }
+    use crate::ecs::world::RevisionGroup;
     world.watch_component_revision::<crate::ui::dirty::Dirty>();
     world.watch_component_revision::<crate::ui::dirty::VisualDirty>();
+    world.watch_component_in_group::<crate::ui::dirty::Dirty>(RevisionGroup::Geometry);
+    world.watch_component_in_group::<crate::ui::widgets::transform::WidgetTransform>(
+        RevisionGroup::Geometry,
+    );
+    world.watch_component_in_group::<crate::ui::widgets::transform_3d::WidgetTransform3D>(
+        RevisionGroup::Geometry,
+    );
+    world.watch_component_in_group::<crate::ui::widgets::transform_3d::TransformOrigin>(
+        RevisionGroup::Geometry,
+    );
+    world.watch_component_in_group::<ScrollOffset>(RevisionGroup::Geometry);
+    world.watch_component_in_group::<crate::ui::Style>(RevisionGroup::Geometry);
+    world.watch_component_in_group::<HitTarget>(RevisionGroup::Geometry);
+    world.watch_component_in_group::<IgnoreHitTest>(RevisionGroup::Geometry);
+    world.watch_component_in_group::<crate::ui::Hidden>(RevisionGroup::Geometry);
+    world.watch_component_in_group::<crate::ui::branch::CachedBranchVisibility>(
+        RevisionGroup::Geometry,
+    );
+    world.watch_component_in_group::<crate::anim::Exiting>(RevisionGroup::Geometry);
+    world.watch_component_in_group::<crate::ui::widgets::BackgroundBlur>(RevisionGroup::Geometry);
+    world.watch_component_in_group::<crate::text::TextPath>(RevisionGroup::Geometry);
+    world.watch_component_in_group::<crate::ui::dirty::PaintInflate>(RevisionGroup::Geometry);
+    world.watch_component_in_group::<crate::ui::OffscreenRender>(RevisionGroup::Geometry);
+    world.watch_component_in_group::<crate::ui::widgets::FollowBounds>(RevisionGroup::Geometry);
+    world.watch_component_in_group::<crate::ui::ComputedRect>(RevisionGroup::Geometry);
+    world.watch_component_in_group::<crate::ui::state::UserState>(RevisionGroup::State);
+    world.watch_component_in_group::<crate::ui::state::InteractionState>(RevisionGroup::State);
+    world.mark_geometry_watches_registered();
 }
 
 pub(crate) fn set_preparation_blocked(world: &mut World, blocked: bool) {
@@ -272,6 +305,17 @@ pub(crate) fn update_hit_test_geometry(
     subtree_end: &dyn Fn(usize) -> Option<usize>,
 ) {
     prepare_geometry_tracking(world);
+    let layout_rev = world.component_revision::<crate::ui::dirty::Dirty>();
+    let visual_rev = world.component_revision::<crate::ui::dirty::VisualDirty>();
+    let geom_rev = world.revision_group(crate::ecs::world::RevisionGroup::Geometry);
+    if let Some(geometry) = world.resource_mut::<HitTestGeometry>()
+        && geometry.matches(root, logical_w, logical_h)
+        && geometry.layout_revision == layout_rev
+        && geometry.geometry_group_revision == geom_rev
+    {
+        geometry.visual_revision = visual_rev;
+        return;
+    }
     let mut geometry = world
         .take_resource_box::<HitTestGeometry>()
         .unwrap_or_default();
@@ -286,8 +330,9 @@ pub(crate) fn update_hit_test_geometry(
         geometry.root = Some(root);
         geometry.logical_w = logical_w;
         geometry.logical_h = logical_h;
-        geometry.layout_revision = world.component_revision::<crate::ui::dirty::Dirty>();
-        geometry.visual_revision = world.component_revision::<crate::ui::dirty::VisualDirty>();
+        geometry.layout_revision = layout_rev;
+        geometry.visual_revision = visual_rev;
+        geometry.geometry_group_revision = geom_rev;
         if changed {
             geometry.revision = geometry.revision.wrapping_add(1);
         }
@@ -325,8 +370,9 @@ pub(crate) fn update_hit_test_geometry(
     geometry.root = Some(root);
     geometry.logical_w = logical_w;
     geometry.logical_h = logical_h;
-    geometry.layout_revision = world.component_revision::<crate::ui::dirty::Dirty>();
-    geometry.visual_revision = world.component_revision::<crate::ui::dirty::VisualDirty>();
+    geometry.layout_revision = layout_rev;
+    geometry.visual_revision = visual_rev;
+    geometry.geometry_group_revision = geom_rev;
     if geometry_changed {
         geometry.revision = geometry.revision.wrapping_add(1);
     }

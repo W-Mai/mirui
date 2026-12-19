@@ -84,6 +84,27 @@ const _: () = {
 /// component access stay crate-private. Snapshots obtained from this cell are
 /// only sound when the complete parameter set has already been checked for
 /// conflicting access and cannot structurally mutate the World.
+#[derive(Clone, Copy, PartialEq, Eq)]
+#[repr(u8)]
+pub(crate) enum RevisionGroup {
+    Geometry = 0,
+    State = 1,
+}
+
+impl RevisionGroup {
+    pub(crate) const COUNT: usize = 2;
+
+    #[inline]
+    const fn bit(self) -> u8 {
+        1u8 << (self as u8)
+    }
+
+    #[inline]
+    const fn index(self) -> usize {
+        self as usize
+    }
+}
+
 #[cfg_attr(not(test), allow(dead_code))]
 #[doc(hidden)]
 pub struct SystemWorldCell<'world> {
@@ -91,6 +112,7 @@ pub struct SystemWorldCell<'world> {
     storages: NonNull<HashMap<TypeId, Box<dyn ComponentStorage>, FxBuildHasher>>,
     resources: NonNull<ResourceMap>,
     watched_component_types: NonNull<alloc::vec::Vec<WatchedComponentType>>,
+    group_revisions: NonNull<[u64; RevisionGroup::COUNT]>,
     component_changes: NonNull<alloc::vec::Vec<NativeChange>>,
     _marker: PhantomData<&'world mut World>,
 }
@@ -103,6 +125,7 @@ impl<'world> SystemWorldCell<'world> {
             storages: NonNull::from(&mut world.storages),
             resources: NonNull::from(&mut world.resources),
             watched_component_types: NonNull::from(&mut world.watched_component_types),
+            group_revisions: NonNull::from(&mut world.group_revisions),
             component_changes: NonNull::from(&mut world.component_changes),
             _marker: PhantomData,
         }
@@ -168,6 +191,7 @@ impl<'world> SystemWorldCell<'world> {
     pub(crate) unsafe fn component_change_sink(&self) -> ComponentChangeSink<'world> {
         ComponentChangeSink {
             watched_component_types: self.watched_component_types,
+            group_revisions: self.group_revisions,
             component_changes: self.component_changes,
             _marker: PhantomData,
         }
@@ -359,6 +383,7 @@ struct WatchedComponentType {
     type_id: TypeId,
     revision: u64,
     membership_revision: u64,
+    groups: u8,
     filtered: Option<Box<FilteredComponentRevision>>,
     entity_tracking: bool,
     query_tracking: bool,
@@ -395,6 +420,7 @@ impl WatchedComponentType {
 #[derive(Clone, Copy)]
 pub(crate) struct ComponentChangeSink<'world> {
     watched_component_types: NonNull<alloc::vec::Vec<WatchedComponentType>>,
+    group_revisions: NonNull<[u64; RevisionGroup::COUNT]>,
     component_changes: NonNull<alloc::vec::Vec<NativeChange>>,
     _marker: PhantomData<&'world mut World>,
 }
@@ -409,9 +435,11 @@ impl ComponentChangeSink<'_> {
         // SAFETY: the pointers target distinct World fields and the caller
         // holds the system's exclusive World window.
         let watched = unsafe { &mut *self.watched_component_types.as_ptr() };
+        let group_revisions = unsafe { &mut *self.group_revisions.as_ptr() };
         let changes = unsafe { &mut *self.component_changes.as_ptr() };
         record_component_change(
             watched,
+            group_revisions,
             changes,
             entity,
             TypeId::of::<T>(),
@@ -422,6 +450,7 @@ impl ComponentChangeSink<'_> {
 
 fn record_component_change(
     watched_component_types: &mut [WatchedComponentType],
+    group_revisions: &mut [u64; RevisionGroup::COUNT],
     component_changes: &mut alloc::vec::Vec<NativeChange>,
     entity: Entity,
     type_id: TypeId,
@@ -435,6 +464,12 @@ fn record_component_change(
     };
     watched.record_query_change(QueryDependencyCause::Component);
     watched.revision = watched.revision.wrapping_add(1);
+    let mut mask = watched.groups;
+    while mask != 0 {
+        let bit = mask.trailing_zeros() as usize;
+        group_revisions[bit] = group_revisions[bit].wrapping_add(1);
+        mask &= mask - 1;
+    }
     if let Some(filtered) = watched.filtered.as_mut()
         && (filtered.accepts)(kind)
     {
@@ -489,6 +524,8 @@ pub struct World {
     storages: HashMap<TypeId, Box<dyn ComponentStorage>, FxBuildHasher>,
     resources: ResourceMap,
     watched_component_types: alloc::vec::Vec<WatchedComponentType>,
+    group_revisions: [u64; RevisionGroup::COUNT],
+    geometry_watches_registered: bool,
     component_changes: alloc::vec::Vec<NativeChange>,
     dynamic: dynamic::DynComponents,
     drop_hooks: RefCell<alloc::vec::Vec<WorldDropHook>>,
@@ -507,6 +544,8 @@ impl Default for World {
             storages: HashMap::default(),
             resources: HashMap::default(),
             watched_component_types: alloc::vec::Vec::new(),
+            group_revisions: [0; RevisionGroup::COUNT],
+            geometry_watches_registered: false,
             component_changes: alloc::vec::Vec::new(),
             dynamic: dynamic::DynComponents::default(),
             drop_hooks: RefCell::new(alloc::vec::Vec::new()),
@@ -766,6 +805,24 @@ impl World {
         self.watch_component_type_entry(TypeId::of::<T>());
     }
 
+    pub(crate) fn watch_component_in_group<T: 'static>(&mut self, group: RevisionGroup) {
+        self.watch_component_type_entry(TypeId::of::<T>()).groups |= group.bit();
+    }
+
+    #[inline]
+    pub(crate) fn revision_group(&self, group: RevisionGroup) -> u64 {
+        self.group_revisions[group.index()]
+    }
+
+    #[inline]
+    pub(crate) fn geometry_watches_registered(&self) -> bool {
+        self.geometry_watches_registered
+    }
+
+    pub(crate) fn mark_geometry_watches_registered(&mut self) {
+        self.geometry_watches_registered = true;
+    }
+
     /// Track a subset of writes to a component type, before change records are
     /// merged or drained. All callers for a type must use the same filter.
     pub(crate) fn watch_filtered_component_revision<T: 'static>(
@@ -852,6 +909,7 @@ impl World {
                 type_id,
                 revision: 0,
                 membership_revision: 0,
+                groups: 0,
                 filtered: None,
                 entity_tracking: false,
                 query_tracking: false,
@@ -875,6 +933,7 @@ impl World {
     fn record_component_change(&mut self, entity: Entity, type_id: TypeId) {
         record_component_change(
             &mut self.watched_component_types,
+            &mut self.group_revisions,
             &mut self.component_changes,
             entity,
             type_id,
@@ -979,6 +1038,7 @@ impl World {
             .get_mut(entity)?;
         record_component_change(
             &mut self.watched_component_types,
+            &mut self.group_revisions,
             &mut self.component_changes,
             entity,
             type_id,

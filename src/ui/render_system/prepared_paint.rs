@@ -148,14 +148,15 @@ impl PreparedPaint {
         }
     }
 
-    pub(super) fn clear_for_frame(&self, world: &World, registry: &ViewRegistry) {
-        self.clear_frame();
-        if !self.laid_out_for(registry) {
-            for entry in &self.views {
-                entry.set(0);
-            }
-            return;
+    pub(super) fn clear_states(&self) {
+        for entry in &self.nodes {
+            entry.state.set(None);
         }
+    }
+
+    /// Synchronize cached component membership revisions against `registry`.
+    /// Returns `true` when any paint view's membership changed since last frame.
+    fn sync_view_memberships(&self, world: &World, registry: &ViewRegistry) -> bool {
         let mut membership_changed = false;
         for (index, view) in registry.paint_iter().enumerate() {
             let previous = self.view_revisions[index].get();
@@ -174,7 +175,30 @@ impl PreparedPaint {
             });
             membership_changed |= previous.revision != revision;
         }
-        if membership_changed {
+        membership_changed
+    }
+
+    /// Keep cached geometry and view data when geometry and paint memberships are unchanged.
+    /// Returns `true` when `PreparedPaint` remained valid for reuse without a full clear.
+    pub(super) fn refresh_for_paint_only(
+        &self,
+        world: &World,
+        registry: &ViewRegistry,
+        keep_states: bool,
+    ) -> bool {
+        if !self.laid_out_for(registry) || self.sync_view_memberships(world, registry) {
+            self.clear();
+            return false;
+        }
+        if !keep_states {
+            self.clear_states();
+        }
+        true
+    }
+
+    pub(super) fn clear_for_frame(&self, world: &World, registry: &ViewRegistry) {
+        self.clear_frame();
+        if !self.laid_out_for(registry) || self.sync_view_memberships(world, registry) {
             for entry in &self.views {
                 entry.set(0);
             }
@@ -184,6 +208,13 @@ impl PreparedPaint {
     pub(super) fn clear_coverage(&self) {
         for entry in &self.coverage {
             entry.set(None);
+        }
+    }
+
+    #[inline]
+    pub(super) fn clear_coverage_at(&self, position: usize) {
+        if let Some(slot) = self.coverage.get(position) {
+            slot.set(None);
         }
     }
 

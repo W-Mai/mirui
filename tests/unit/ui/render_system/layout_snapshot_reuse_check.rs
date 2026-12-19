@@ -1397,3 +1397,81 @@ fn previous_scroll_rect_scratch_reuses_capacity() {
     assert_eq!(snapshot.painted_damage.len(), 1);
     assert_eq!(snapshot.painted_damage.as_ptr(), scratch_ptr);
 }
+
+#[test]
+fn paint_only_visual_dirty_reuses_prepared_paint_and_skips_geometry_rebuild() {
+    let mut app = crate::app::App::headless(64, 64);
+    let root = app.spawn_root().id();
+    let leaf = child(&mut app.world, root, None);
+    app.world.get_mut::<Style>(leaf).unwrap().bg_color =
+        Some(crate::types::Color::rgb(255, 0, 0).into());
+    app.world.insert(leaf, crate::ui::HitTarget);
+    let viewport = Viewport::new(64, 64, Fixed::ONE);
+    let mut plan = DirtyRegions::default();
+
+    try_collect_dirty_regions_into(&mut app.world, root, &viewport, &mut plan).unwrap();
+    acknowledge_painted_frame(&mut app.world, root, &viewport);
+    assert!(
+        app.world
+            .resource::<LayoutSnapshot>()
+            .unwrap()
+            .seeded_geometry_revision
+            .is_some()
+    );
+
+    let geom_rev_before = app
+        .world
+        .revision_group(crate::ecs::world::RevisionGroup::Geometry);
+    // Warm the visual-dirty scratch vector once before checking steady-state zero allocation.
+    app.world.invalidate_visual(leaf);
+    try_collect_dirty_regions_into(&mut app.world, root, &viewport, &mut plan).unwrap();
+    assert!(
+        app.world
+            .resource::<LayoutSnapshot>()
+            .unwrap()
+            .paint_only_frame
+    );
+    assert_eq!(plan.rects, [Rect::new(0, 0, 20, 10)]);
+    acknowledge_painted_frame(&mut app.world, root, &viewport);
+    assert_eq!(
+        app.world
+            .revision_group(crate::ecs::world::RevisionGroup::Geometry),
+        geom_rev_before
+    );
+
+    assert_eq!(
+        crate::test_support::tracked_allocations(|| {
+            app.world.invalidate_visual(leaf);
+            try_collect_dirty_regions_into(&mut app.world, root, &viewport, &mut plan).unwrap();
+            assert!(
+                app.world
+                    .resource::<LayoutSnapshot>()
+                    .unwrap()
+                    .paint_only_frame
+            );
+            acknowledge_painted_frame(&mut app.world, root, &viewport);
+        }),
+        0
+    );
+
+    app.world.insert(
+        leaf,
+        crate::ui::widgets::transform::WidgetTransform(Transform::translate(
+            Fixed::from_int(4),
+            Fixed::ZERO,
+        )),
+    );
+    app.world.invalidate_visual(leaf);
+    assert_ne!(
+        app.world
+            .revision_group(crate::ecs::world::RevisionGroup::Geometry),
+        geom_rev_before
+    );
+    try_collect_dirty_regions_into(&mut app.world, root, &viewport, &mut plan).unwrap();
+    assert!(
+        !app.world
+            .resource::<LayoutSnapshot>()
+            .unwrap()
+            .paint_only_frame
+    );
+}
