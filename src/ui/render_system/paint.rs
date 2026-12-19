@@ -537,74 +537,90 @@ fn draw_tree_content(
 
     if visible && *idx < entities.len() {
         if let Some(style) = style {
-            let state = prepared_paint::state(world, entity, *idx, preparation);
-            let clip_x = !matches!(
-                style.layout.width,
-                crate::types::Dimension::Auto | crate::types::Dimension::Content
-            ) || (style.layout.width == crate::types::Dimension::Auto
-                && node
-                    .intrinsic_width
-                    .is_some_and(|intrinsic| node.rect.w < intrinsic));
-            let clip_y = !matches!(
-                style.layout.height,
-                crate::types::Dimension::Auto | crate::types::Dimension::Content
-            ) || (style.layout.height == crate::types::Dimension::Auto
-                && node
-                    .intrinsic_height
-                    .is_some_and(|intrinsic| node.rect.h < intrinsic));
-            let view_clip = if (clip_x || clip_y)
-                && world.get::<crate::ui::widgets::Text>(entity).is_some()
-                && world.get::<crate::text::TextPath>(entity).is_none()
-            {
-                let mut bounds = transformed_clip_bounds(shifted_rect, tf, tf_3d)
-                    .map(|bounds| intersect_with_self(clip, &bounds))
-                    .unwrap_or(Rect {
-                        x: clip.x,
-                        y: clip.y,
-                        w: Fixed::ZERO,
-                        h: Fixed::ZERO,
-                    });
-                if !clip_x {
-                    bounds.x = clip.x;
-                    bounds.w = clip.w;
-                }
-                if !clip_y {
-                    bounds.y = clip.y;
-                    bounds.h = clip.h;
-                }
-                bounds
-            } else {
-                *clip
-            };
-            if !tf_3d.is_identity() {
-                let mut scoped = ScopedRenderer::new(renderer, &tf_3d, None);
-                let result = {
-                    let mut ctx = PaintCtx::new(
-                        &mut scoped,
-                        style,
-                        &shifted_rect,
-                        &view_clip,
-                        tf,
-                        quad,
-                        state,
-                    );
+            let occluded_by_child = !node.children.is_empty()
+                && tf.is_identity()
+                && tf_3d.is_identity()
+                && offscreen.is_none()
+                && child_clip == *clip
+                && first_visible_child_opaquely_covers(
+                    node,
+                    world,
+                    entities,
+                    *idx,
+                    scroll.map_or((offset_x, offset_y), |s| (offset_x + s.x, offset_y + s.y)),
+                    clip,
+                    preparation,
+                );
+            if !occluded_by_child {
+                let state = prepared_paint::state(world, entity, *idx, preparation);
+                let clip_x = !matches!(
+                    style.layout.width,
+                    crate::types::Dimension::Auto | crate::types::Dimension::Content
+                ) || (style.layout.width == crate::types::Dimension::Auto
+                    && node
+                        .intrinsic_width
+                        .is_some_and(|intrinsic| node.rect.w < intrinsic));
+                let clip_y = !matches!(
+                    style.layout.height,
+                    crate::types::Dimension::Auto | crate::types::Dimension::Content
+                ) || (style.layout.height == crate::types::Dimension::Auto
+                    && node
+                        .intrinsic_height
+                        .is_some_and(|intrinsic| node.rect.h < intrinsic));
+                let view_clip = if (clip_x || clip_y)
+                    && world.get::<crate::ui::widgets::Text>(entity).is_some()
+                    && world.get::<crate::text::TextPath>(entity).is_none()
+                {
+                    let mut bounds = transformed_clip_bounds(shifted_rect, tf, tf_3d)
+                        .map(|bounds| intersect_with_self(clip, &bounds))
+                        .unwrap_or(Rect {
+                            x: clip.x,
+                            y: clip.y,
+                            w: Fixed::ZERO,
+                            h: Fixed::ZERO,
+                        });
+                    if !clip_x {
+                        bounds.x = clip.x;
+                        bounds.w = clip.w;
+                    }
+                    if !clip_y {
+                        bounds.y = clip.y;
+                        bounds.h = clip.h;
+                    }
+                    bounds
+                } else {
+                    *clip
+                };
+                if !tf_3d.is_identity() {
+                    let mut scoped = ScopedRenderer::new(renderer, &tf_3d, None);
+                    let result = {
+                        let mut ctx = PaintCtx::new(
+                            &mut scoped,
+                            style,
+                            &shifted_rect,
+                            &view_clip,
+                            tf,
+                            quad,
+                            state,
+                        );
+                        if let Some(plan) = output_plan {
+                            ctx.set_workspace(&plan.workspace);
+                        }
+                        ctx.set_layout_offset(Point::new(offset_x, offset_y));
+                        ctx.set_parent_typography(parent_typography);
+                        render_views(world, entity, &mut ctx, requests, preparation, *idx)
+                    };
+                    result?;
+                } else {
+                    let mut ctx =
+                        PaintCtx::new(renderer, style, &shifted_rect, &view_clip, tf, quad, state);
                     if let Some(plan) = output_plan {
                         ctx.set_workspace(&plan.workspace);
                     }
                     ctx.set_layout_offset(Point::new(offset_x, offset_y));
                     ctx.set_parent_typography(parent_typography);
-                    render_views(world, entity, &mut ctx, requests, preparation, *idx)
-                };
-                result?;
-            } else {
-                let mut ctx =
-                    PaintCtx::new(renderer, style, &shifted_rect, &view_clip, tf, quad, state);
-                if let Some(plan) = output_plan {
-                    ctx.set_workspace(&plan.workspace);
+                    render_views(world, entity, &mut ctx, requests, preparation, *idx)?;
                 }
-                ctx.set_layout_offset(Point::new(offset_x, offset_y));
-                ctx.set_parent_typography(parent_typography);
-                render_views(world, entity, &mut ctx, requests, preparation, *idx)?;
             }
         }
     }
@@ -1059,21 +1075,26 @@ fn render_full_with(
     Ok(())
 }
 
-fn root_opaque_covers(world: &World, snapshot: &LayoutSnapshot, rect: &Rect) -> bool {
-    let Some(&root) = snapshot.entities.first() else {
-        return false;
-    };
-    if ui::branch::is_effectively_hidden(world, root)
-        || world.has::<ui::widgets::transform::WidgetTransform>(root)
-        || world.has::<ui::widgets::transform_3d::WidgetTransform3D>(root)
-        || world.has::<ui::OffscreenRender>(root)
-        || world.has::<ui::offscreen::CompositeFallback>(root)
-        || world.has::<ui::widgets::FollowBounds>(root)
-        || crate::anim::is_exiting(world, root)
+fn entity_opaque_covers(world: &World, entity: Entity, entity_rect: Rect, rect: &Rect) -> bool {
+    if entity_rect.x > rect.x
+        || entity_rect.y > rect.y
+        || entity_rect.x + entity_rect.w < rect.x + rect.w
+        || entity_rect.y + entity_rect.h < rect.y + rect.h
     {
         return false;
     }
-    let Some(style) = world.get::<Style>(root) else {
+    if ui::branch::is_effectively_hidden(world, entity)
+        || world.has::<ui::widgets::transform::WidgetTransform>(entity)
+        || world.has::<ui::widgets::transform_3d::WidgetTransform3D>(entity)
+        || world.has::<ui::OffscreenRender>(entity)
+        || world.has::<ui::offscreen::CompositeFallback>(entity)
+        || world.has::<ui::widgets::FollowBounds>(entity)
+        || world.has::<ui::widgets::BackgroundBlur>(entity)
+        || crate::anim::is_exiting(world, entity)
+    {
+        return false;
+    }
+    let Some(style) = world.get::<Style>(entity) else {
         return false;
     };
     if style.border_radius > Fixed::ZERO {
@@ -1097,7 +1118,7 @@ fn root_opaque_covers(world: &World, snapshot: &LayoutSnapshot, rect: &Rect) -> 
         // A matching paint view before Style may handle background painting itself.
         if view
             .component_filter_ref()
-            .is_none_or(|key| world.has_type_ref(root, key))
+            .is_none_or(|key| world.has_type_ref(entity, key))
         {
             return false;
         }
@@ -1105,16 +1126,93 @@ fn root_opaque_covers(world: &World, snapshot: &LayoutSnapshot, rect: &Rect) -> 
     if !style_ready {
         return false;
     }
-    let state = resolve_widget_state(world, root);
+    let state = resolve_widget_state(world, entity);
     let color = bg.resolve_in(theme, state);
-    if color.a != 255 {
+    color.a == 255
+}
+
+fn entity_only_style_view(
+    world: &World,
+    entity: Entity,
+    position: usize,
+    preparation: Option<&PreparedPaint>,
+) -> bool {
+    let Some(registry) = world.resource::<ViewRegistry>() else {
+        return false;
+    };
+    let matching =
+        preparation.and_then(|prepared| prepared.matching_views(world, registry, entity, position));
+    let mut saw_style = false;
+    if let Some(matching) = matching {
+        let mut idx = 0;
+        while let Some(next) = matching.next_index(idx) {
+            let Some(view) = registry.paint_at(next) else {
+                break;
+            };
+            if view.name() != "Style" {
+                return false;
+            }
+            saw_style = true;
+            idx = next + 1;
+        }
+    } else {
+        for view in registry.paint_iter() {
+            if view
+                .component_filter_ref()
+                .is_none_or(|key| world.has_type_ref(entity, key))
+            {
+                if view.name() != "Style" {
+                    return false;
+                }
+                saw_style = true;
+            }
+        }
+    }
+    saw_style
+}
+
+fn first_visible_child_opaquely_covers(
+    node: &LayoutNode,
+    world: &World,
+    entities: &[Entity],
+    parent_idx: usize,
+    child_offset: (Fixed, Fixed),
+    clip: &Rect,
+    preparation: Option<&PreparedPaint>,
+) -> bool {
+    let parent_entity = entities[parent_idx];
+    if !entity_only_style_view(world, parent_entity, parent_idx, preparation) {
         return false;
     }
-    let root_rect = snapshot.layout_tree.rect;
-    root_rect.x <= rect.x
-        && root_rect.y <= rect.y
-        && root_rect.x + root_rect.w >= rect.x + rect.w
-        && root_rect.y + root_rect.h >= rect.y + rect.h
+    // Check the first visible direct child: no earlier sibling exists to observe
+    // parent's background, and if it covers `clip` opaquely via Style, parent's
+    // background/border fill inside `clip` is 100% occluded.
+    let mut child_idx = parent_idx + 1;
+    for child in &node.children {
+        if child_idx >= entities.len() {
+            break;
+        }
+        let child_entity = entities[child_idx];
+        if ui::branch::is_hidden_in_tree(world, child_entity) {
+            skip_subtree(child, &mut child_idx, preparation, None);
+            continue;
+        }
+        let child_rect = Rect {
+            x: child.rect.x + child_offset.0,
+            y: child.rect.y + child_offset.1,
+            w: child.rect.w,
+            h: child.rect.h,
+        };
+        return entity_opaque_covers(world, child_entity, child_rect, clip);
+    }
+    false
+}
+
+fn root_opaque_covers(world: &World, snapshot: &LayoutSnapshot, rect: &Rect) -> bool {
+    let Some(&root) = snapshot.entities.first() else {
+        return false;
+    };
+    entity_opaque_covers(world, root, snapshot.layout_tree.rect, rect)
 }
 
 pub(crate) fn render_regions_cached(
