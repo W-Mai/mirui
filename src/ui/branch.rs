@@ -23,14 +23,77 @@ pub(crate) fn is_authored_hidden(world: &World, entity: Entity) -> bool {
             .is_some_and(|branch| !branch.selected)
 }
 
+/// Hoisted sparse-set handles for O(1)-per-hop visibility checks without
+/// repeated `World::storage` hash lookups inside tree/ancestor walks.
+pub(crate) struct VisibilityLookup<'a> {
+    hidden: Option<&'a crate::ecs::SparseSet<Hidden>>,
+    branch: Option<&'a crate::ecs::SparseSet<CachedBranchVisibility>>,
+    follow_bounds: Option<&'a crate::ecs::SparseSet<super::widgets::FollowBounds>>,
+    follow_state: Option<&'a crate::ecs::SparseSet<super::widgets::follow_bounds::FollowState>>,
+}
+
+impl<'a> VisibilityLookup<'a> {
+    #[inline]
+    pub(crate) fn new(world: &'a World) -> Self {
+        let hidden = world.storage::<Hidden>().filter(|s| !s.is_empty());
+        let branch = world
+            .storage::<CachedBranchVisibility>()
+            .filter(|s| !s.is_empty());
+        let follow_bounds = world
+            .storage::<super::widgets::FollowBounds>()
+            .filter(|s| !s.is_empty());
+        let follow_state = if follow_bounds.is_some() {
+            world
+                .storage::<super::widgets::follow_bounds::FollowState>()
+                .filter(|s| !s.is_empty())
+        } else {
+            None
+        };
+        Self {
+            hidden,
+            branch,
+            follow_bounds,
+            follow_state,
+        }
+    }
+
+    #[inline(always)]
+    pub(crate) fn is_effectively_hidden(&self, entity: Entity) -> bool {
+        if self.hidden.is_some_and(|s| s.contains(entity)) {
+            return true;
+        }
+        if self
+            .branch
+            .and_then(|s| s.get(entity))
+            .is_some_and(|b| !b.selected)
+        {
+            return true;
+        }
+        if self.follow_bounds.is_some_and(|s| s.contains(entity))
+            && self
+                .follow_state
+                .and_then(|s| s.get(entity))
+                .is_some_and(super::widgets::follow_bounds::FollowState::is_hidden)
+        {
+            return true;
+        }
+        false
+    }
+}
+
 /// Whether `entity` or any of its ancestors is hidden, so nothing of it is
 /// drawn or hit.
 pub fn is_hidden_in_tree(world: &World, mut entity: Entity) -> bool {
+    let vis = VisibilityLookup::new(world);
+    if vis.hidden.is_none() && vis.branch.is_none() && vis.follow_bounds.is_none() {
+        return false;
+    }
+    let parents = world.storage::<Parent>();
     loop {
-        if is_effectively_hidden(world, entity) {
+        if vis.is_effectively_hidden(entity) {
             return true;
         }
-        let Some(parent) = world.get::<Parent>(entity) else {
+        let Some(parent) = parents.and_then(|parents| parents.get(entity)) else {
             return false;
         };
         entity = parent.0;

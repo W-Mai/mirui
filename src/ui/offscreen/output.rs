@@ -632,6 +632,13 @@ impl Outputs<WidgetTexture> {
         })
     }
 
+    pub(crate) fn has_active_texture_plan(&self) -> bool {
+        self.storage()
+            .plan
+            .as_ref()
+            .is_some_and(crate::ui::render_system::output_plan::TexturePlan::has_retained_state)
+    }
+
     pub(crate) fn take_texture_plan(
         &self,
     ) -> Option<crate::ui::render_system::output_plan::TexturePlan> {

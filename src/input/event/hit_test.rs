@@ -117,10 +117,17 @@ pub(super) fn geometry_viewport(world: &World) -> Option<(Entity, u16, u16)> {
     Some((geometry.root?, geometry.logical_w, geometry.logical_h))
 }
 
+#[inline]
 pub(crate) fn prepare_geometry_tracking(world: &mut World) {
     if world.geometry_watches_registered() {
         return;
     }
+    register_geometry_watches(world);
+}
+
+#[cold]
+#[inline(never)]
+fn register_geometry_watches(world: &mut World) {
     use crate::ecs::world::RevisionGroup;
     world.watch_component_revision::<crate::ui::dirty::Dirty>();
     world.watch_component_revision::<crate::ui::dirty::VisualDirty>();
@@ -316,6 +323,35 @@ pub(crate) fn update_hit_test_geometry(
         geometry.visual_revision = visual_rev;
         return;
     }
+    rebuild_hit_test_geometry(
+        world,
+        root,
+        logical_w,
+        logical_h,
+        layout_rev,
+        visual_rev,
+        geom_rev,
+        layout_tree,
+        entities,
+        subtree_end,
+    );
+}
+
+#[cold]
+#[inline(never)]
+#[allow(clippy::too_many_arguments)]
+fn rebuild_hit_test_geometry(
+    world: &mut World,
+    root: Entity,
+    logical_w: u16,
+    logical_h: u16,
+    layout_rev: u64,
+    visual_rev: u64,
+    geom_rev: u64,
+    layout_tree: &LayoutNode,
+    entities: &[Entity],
+    subtree_end: &dyn Fn(usize) -> Option<usize>,
+) {
     let mut geometry = world
         .take_resource_box::<HitTestGeometry>()
         .unwrap_or_default();

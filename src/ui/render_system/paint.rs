@@ -497,42 +497,22 @@ fn draw_tree_content(
     }
     if output_plan.is_some_and(|plan| plan.ready(entity))
         && let Some(off) = offscreen
+        && draw_prepared_output_branch(
+            node,
+            world,
+            idx,
+            renderer,
+            clip,
+            &shifted_rect,
+            off,
+            entity,
+            &tf,
+            &tf_3d,
+            preparation,
+            output_plan,
+        )?
     {
-        let handled = if !tf_3d.is_identity() {
-            let mut scoped = ScopedRenderer::new(renderer, &tf_3d, None);
-            draw_prepared_output(
-                node,
-                world,
-                idx,
-                &mut scoped,
-                clip,
-                &shifted_rect,
-                off,
-                entity,
-                &tf,
-                true,
-                preparation,
-                output_plan,
-            )?
-        } else {
-            draw_prepared_output(
-                node,
-                world,
-                idx,
-                renderer,
-                clip,
-                &shifted_rect,
-                off,
-                entity,
-                &tf,
-                false,
-                preparation,
-                output_plan,
-            )?
-        };
-        if handled {
-            return Ok(());
-        }
+        return Ok(());
     }
 
     if visible && *idx < entities.len() {
@@ -553,64 +533,32 @@ fn draw_tree_content(
                 );
             if !occluded_by_child {
                 let state = prepared_paint::state(world, entity, *idx, preparation);
-                let clip_x = !matches!(
-                    style.layout.width,
-                    crate::types::Dimension::Auto | crate::types::Dimension::Content
-                ) || (style.layout.width == crate::types::Dimension::Auto
-                    && node
-                        .intrinsic_width
-                        .is_some_and(|intrinsic| node.rect.w < intrinsic));
-                let clip_y = !matches!(
-                    style.layout.height,
-                    crate::types::Dimension::Auto | crate::types::Dimension::Content
-                ) || (style.layout.height == crate::types::Dimension::Auto
-                    && node
-                        .intrinsic_height
-                        .is_some_and(|intrinsic| node.rect.h < intrinsic));
-                let view_clip = if (clip_x || clip_y)
-                    && world.get::<crate::ui::widgets::Text>(entity).is_some()
+                let view_clip = if world.get::<crate::ui::widgets::Text>(entity).is_some()
                     && world.get::<crate::text::TextPath>(entity).is_none()
                 {
-                    let mut bounds = transformed_clip_bounds(shifted_rect, tf, tf_3d)
-                        .map(|bounds| intersect_with_self(clip, &bounds))
-                        .unwrap_or(Rect {
-                            x: clip.x,
-                            y: clip.y,
-                            w: Fixed::ZERO,
-                            h: Fixed::ZERO,
-                        });
-                    if !clip_x {
-                        bounds.x = clip.x;
-                        bounds.w = clip.w;
-                    }
-                    if !clip_y {
-                        bounds.y = clip.y;
-                        bounds.h = clip.h;
-                    }
-                    bounds
+                    compute_text_view_clip(node, style, shifted_rect, tf, tf_3d, clip)
                 } else {
                     *clip
                 };
                 if !tf_3d.is_identity() {
-                    let mut scoped = ScopedRenderer::new(renderer, &tf_3d, None);
-                    let result = {
-                        let mut ctx = PaintCtx::new(
-                            &mut scoped,
-                            style,
-                            &shifted_rect,
-                            &view_clip,
-                            tf,
-                            quad,
-                            state,
-                        );
-                        if let Some(plan) = output_plan {
-                            ctx.set_workspace(&plan.workspace);
-                        }
-                        ctx.set_layout_offset(Point::new(offset_x, offset_y));
-                        ctx.set_parent_typography(parent_typography);
-                        render_views(world, entity, &mut ctx, requests, preparation, *idx)
-                    };
-                    result?;
+                    render_views_3d(
+                        world,
+                        entity,
+                        renderer,
+                        style,
+                        &shifted_rect,
+                        &view_clip,
+                        tf,
+                        &tf_3d,
+                        quad,
+                        state,
+                        output_plan,
+                        Point::new(offset_x, offset_y),
+                        parent_typography,
+                        requests,
+                        preparation,
+                        *idx,
+                    )?;
                 } else {
                     let mut ctx =
                         PaintCtx::new(renderer, style, &shifted_rect, &view_clip, tf, quad, state);
@@ -656,6 +604,134 @@ fn draw_tree_content(
             child_typography,
         )
     })
+}
+
+#[cold]
+#[inline(never)]
+#[allow(clippy::too_many_arguments)]
+fn draw_prepared_output_branch(
+    node: &LayoutNode,
+    world: &World,
+    idx: &mut usize,
+    renderer: &mut dyn Renderer,
+    clip: &Rect,
+    shifted_rect: &Rect,
+    off: ui::OffscreenRender,
+    entity: Entity,
+    tf: &Transform,
+    tf_3d: &Transform3D,
+    preparation: Option<&PreparedPaint>,
+    output_plan: Option<&output_plan::TexturePlan>,
+) -> Result<bool, RenderError> {
+    if !tf_3d.is_identity() {
+        let mut scoped = ScopedRenderer::new(renderer, tf_3d, None);
+        draw_prepared_output(
+            node,
+            world,
+            idx,
+            &mut scoped,
+            clip,
+            shifted_rect,
+            off,
+            entity,
+            tf,
+            true,
+            preparation,
+            output_plan,
+        )
+    } else {
+        draw_prepared_output(
+            node,
+            world,
+            idx,
+            renderer,
+            clip,
+            shifted_rect,
+            off,
+            entity,
+            tf,
+            false,
+            preparation,
+            output_plan,
+        )
+    }
+}
+
+#[cold]
+#[inline(never)]
+fn compute_text_view_clip(
+    node: &LayoutNode,
+    style: &Style,
+    shifted_rect: Rect,
+    tf: Transform,
+    tf_3d: Transform3D,
+    clip: &Rect,
+) -> Rect {
+    let clip_x = !matches!(
+        style.layout.width,
+        crate::types::Dimension::Auto | crate::types::Dimension::Content
+    ) || (style.layout.width == crate::types::Dimension::Auto
+        && node
+            .intrinsic_width
+            .is_some_and(|intrinsic| node.rect.w < intrinsic));
+    let clip_y = !matches!(
+        style.layout.height,
+        crate::types::Dimension::Auto | crate::types::Dimension::Content
+    ) || (style.layout.height == crate::types::Dimension::Auto
+        && node
+            .intrinsic_height
+            .is_some_and(|intrinsic| node.rect.h < intrinsic));
+    if !(clip_x || clip_y) {
+        return *clip;
+    }
+    let mut bounds = transformed_clip_bounds(shifted_rect, tf, tf_3d)
+        .map(|bounds| intersect_with_self(clip, &bounds))
+        .unwrap_or(Rect {
+            x: clip.x,
+            y: clip.y,
+            w: Fixed::ZERO,
+            h: Fixed::ZERO,
+        });
+    if !clip_x {
+        bounds.x = clip.x;
+        bounds.w = clip.w;
+    }
+    if !clip_y {
+        bounds.y = clip.y;
+        bounds.h = clip.h;
+    }
+    bounds
+}
+
+#[cold]
+#[inline(never)]
+#[allow(clippy::too_many_arguments)]
+fn render_views_3d(
+    world: &World,
+    entity: Entity,
+    renderer: &mut dyn Renderer,
+    style: &Style,
+    shifted_rect: &Rect,
+    view_clip: &Rect,
+    tf: Transform,
+    tf_3d: &Transform3D,
+    quad: Option<[Point; 4]>,
+    state: crate::ui::theme::WidgetState,
+    output_plan: Option<&output_plan::TexturePlan>,
+    layout_offset: Point,
+    parent_typography: Option<&ui::Typography>,
+    requests: &PaintRequestScope,
+    preparation: Option<&PreparedPaint>,
+    position: usize,
+) -> Result<(), RenderError> {
+    let mut scoped = ScopedRenderer::new(renderer, tf_3d, None);
+    let mut ctx = PaintCtx::new(&mut scoped, style, shifted_rect, view_clip, tf, quad, state);
+    if let Some(plan) = output_plan {
+        ctx.set_workspace(&plan.workspace);
+    }
+    ctx.set_layout_offset(layout_offset);
+    ctx.set_parent_typography(parent_typography);
+    render_views(world, entity, &mut ctx, requests, preparation, position)
 }
 
 fn render_views<'frame>(

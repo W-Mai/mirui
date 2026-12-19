@@ -73,31 +73,7 @@ impl ViewRegistry {
             }
             let tracking_changed = registry.prepare_tracking(world);
             if world.resource::<OutputRelations>().is_some() {
-                world.with_resource_box::<OutputRelations, _>(|relations, world| {
-                    let activated = relations.activate(world, &mut registry.output_registration);
-                    if activated {
-                        ui::render_system::output_plan::invalidate_measurements(world);
-                        for view in &registry.views {
-                            if !view.definition.output_dependencies.is_empty() {
-                                world.watch_component_type(
-                                    view.component_filter().expect("output component filter"),
-                                );
-                            }
-                        }
-                    }
-                    if tracking_changed || activated {
-                        for view in &registry.views {
-                            for dependency in view.definition.output_dependencies {
-                                relations.register(&dependency.descriptor);
-                            }
-                        }
-                    }
-                    world.drain_component_changes(|world, change| {
-                        registry.apply_change(world, change, Some(relations));
-                    });
-                    registry.invalidate_pending_queries(world);
-                    relations.reconcile(world);
-                });
+                registry.reconcile_with_output_relations(world, tracking_changed);
             } else {
                 world.drain_component_changes(|world, change| {
                     registry.apply_change(world, change, None);
@@ -106,18 +82,55 @@ impl ViewRegistry {
             }
         });
         if registered.is_none() {
-            ui::render_system::output_plan::invalidate_measurements(world);
-            world.with_resource_box::<OutputRelations, _>(|relations, world| {
-                relations.clear(world);
-                relations.reconcile(world);
-            });
+            Self::reconcile_unregistered(world);
         }
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn reconcile_with_output_relations(&mut self, world: &mut World, tracking_changed: bool) {
+        world.with_resource_box::<OutputRelations, _>(|relations, world| {
+            let activated = relations.activate(world, &mut self.output_registration);
+            if activated {
+                ui::render_system::output_plan::invalidate_measurements(world);
+                for view in &self.views {
+                    if !view.definition.output_dependencies.is_empty() {
+                        world.watch_component_type(
+                            view.component_filter().expect("output component filter"),
+                        );
+                    }
+                }
+            }
+            if tracking_changed || activated {
+                for view in &self.views {
+                    for dependency in view.definition.output_dependencies {
+                        relations.register(&dependency.descriptor);
+                    }
+                }
+            }
+            world.drain_component_changes(|world, change| {
+                self.apply_change(world, change, Some(relations));
+            });
+            self.invalidate_pending_queries(world);
+            relations.reconcile(world);
+        });
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn reconcile_unregistered(world: &mut World) {
+        ui::render_system::output_plan::invalidate_measurements(world);
+        world.with_resource_box::<OutputRelations, _>(|relations, world| {
+            relations.clear(world);
+            relations.reconcile(world);
+        });
     }
 
     pub(crate) fn invalidate_queries(world: &mut World) {
         Self::reconcile_observations(world);
     }
 
+    #[inline]
     fn prepare_tracking(&mut self, world: &mut World) -> bool {
         // Views are appended and prepared in registration order; the ready prefix is contiguous.
         if self
@@ -127,6 +140,12 @@ impl ViewRegistry {
         {
             return false;
         }
+        self.prepare_tracking_cold(world)
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn prepare_tracking_cold(&mut self, world: &mut World) -> bool {
         ui::render_system::output_plan::invalidate_measurements(world);
         if !self.views[0].definition.component_tracking_ready {
             world.watch_component_type(TypeId::of::<Style>());

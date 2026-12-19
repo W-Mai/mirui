@@ -156,6 +156,16 @@ impl TexturePlan {
         }
     }
 
+    pub(crate) fn has_retained_state(&self) -> bool {
+        self.structure_valid
+            || self.geometry_valid
+            || self.workspace_bytes != 0
+            || self.raster.is_some()
+            || !self.captures.is_empty()
+            || self.workspace.capacity() != 0
+            || self.target_workspace.capacity() != 0
+    }
+
     pub(super) fn subtree_end(&self, index: usize) -> Option<usize> {
         self.structure_valid.then_some(())?;
         self.nodes.get(index).map(|node| node.subtree_end)
@@ -858,6 +868,19 @@ impl Drop for PreparedTextures<'_> {
     }
 }
 
+#[cold]
+#[inline(never)]
+fn release_idle_plan(outputs: &Outputs<WidgetTexture>) {
+    if let Some(mut plan) = outputs.take_texture_plan() {
+        outputs.reserve_workspace(&mut plan.workspace, 0);
+        outputs.reserve_workspace(&mut plan.target_workspace, 0);
+        plan.raster = None;
+        plan.invalidate_structure();
+        outputs.put_texture_plan(plan);
+    }
+}
+
+#[inline]
 pub(super) fn prepare<'a>(
     world: &'a World,
     tree: &LayoutNode,
@@ -872,15 +895,23 @@ pub(super) fn prepare<'a>(
             .storage::<super::super::OffscreenRender>()
             .is_none_or(|storage| storage.is_empty())
     {
-        if let Some(mut plan) = outputs.take_texture_plan() {
-            outputs.reserve_workspace(&mut plan.workspace, 0);
-            outputs.reserve_workspace(&mut plan.target_workspace, 0);
-            plan.raster = None;
-            plan.invalidate_structure();
-            outputs.put_texture_plan(plan);
+        if outputs.has_active_texture_plan() {
+            release_idle_plan(outputs);
         }
         return Ok(None);
     }
+    prepare_active(world, outputs, tree, entities, renderer)
+}
+
+#[cold]
+#[inline(never)]
+fn prepare_active<'a>(
+    world: &'a World,
+    outputs: &'a Outputs<WidgetTexture>,
+    tree: &LayoutNode,
+    entities: &[Entity],
+    renderer: &mut dyn Renderer,
+) -> Result<Option<PreparedTextures<'a>>, RenderError> {
     if renderer.offscreen_format().is_none() {
         return Ok(None);
     }

@@ -80,7 +80,7 @@ struct Resolved {
 }
 
 #[derive(Default)]
-struct FollowState {
+pub(crate) struct FollowState {
     geometry: Option<Resolved>,
     warned: bool,
 }
@@ -137,6 +137,13 @@ fn retire(world: &mut World, entity: Entity) {
 
 pub(crate) fn active(world: &World) -> bool {
     world.query::<FollowState>().iter().next().is_some()
+}
+
+impl FollowState {
+    #[inline(always)]
+    pub(crate) fn is_hidden(&self) -> bool {
+        self.geometry.is_none()
+    }
 }
 
 pub(crate) fn hidden(world: &World, entity: Entity) -> bool {

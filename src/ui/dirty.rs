@@ -464,22 +464,23 @@ pub(crate) fn has_visible_dirty<T: 'static>(world: &World, root: Entity) -> bool
     let Some(storage) = world.storage::<T>().filter(|storage| !storage.is_empty()) else {
         return false;
     };
+    let vis = crate::ui::branch::VisibilityLookup::new(world);
     let parents = world.storage::<crate::ui::Parent>();
     storage
         .entities()
         .iter()
         .copied()
-        .any(|entity| is_visible_descendant(world, parents, root, entity))
+        .any(|entity| is_visible_descendant(&vis, parents, root, entity))
 }
 
 fn is_visible_descendant(
-    world: &World,
+    vis: &crate::ui::branch::VisibilityLookup<'_>,
     parents: Option<&SparseSet<crate::ui::Parent>>,
     root: Entity,
     mut entity: Entity,
 ) -> bool {
     loop {
-        if crate::ui::branch::is_effectively_hidden(world, entity) {
+        if vis.is_effectively_hidden(entity) {
             return false;
         }
         if entity == root {

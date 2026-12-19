@@ -432,63 +432,100 @@ fn acknowledge_paint(world: &mut World, root: Entity, transform: &Viewport, prep
                 world.put_resource_box(snapshot);
                 return;
             }
-            if retired_paint {
-                #[cfg(feature = "perf")]
-                crate::trace_span!("paint.ack.retired");
-                for node in &snapshot.parked {
-                    if let Some(entity) = node.entity {
-                        world.clear_subtree_paint(entity);
-                    }
-                }
-            }
-            let output_plan = world
-                .resource::<Outputs<WidgetTexture>>()
-                .and_then(Outputs::take_texture_plan);
-            let mut idx = 0;
-            let mut has_transforms_or_clips = false;
-            snapshot.node_rects.clear();
-            {
-                crate::trace_span!("paint.ack.walk");
-                let track_scroll = scroll::needs_tracking(world);
-                seed_prev_rect_walk(
-                    &snapshot.layout_tree,
-                    world,
-                    &snapshot.entities,
-                    &mut idx,
-                    &Transform::IDENTITY,
-                    &Transform3D::IDENTITY,
-                    transform.scale(),
-                    track_scroll,
-                    (Fixed::ZERO, Fixed::ZERO),
-                    Some(Rect::new(0, 0, logical_w, logical_h)),
-                    None,
-                    true,
-                    !ui::branch::is_hidden_in_tree(world, root),
-                    output_plan.as_ref().filter(|plan| plan.matches_root(root)),
-                    prepared.then_some(&snapshot.prepared_paint),
-                    Some(&mut snapshot.node_rects),
-                    &mut has_transforms_or_clips,
-                );
-            }
-            output_plan::return_plan(world, output_plan);
-            if world.geometry_watches_registered() && !retired_paint {
-                let paint_rev = world
-                    .resource::<ViewRegistry>()
-                    .map_or(0, ViewRegistry::paint_revision);
-                snapshot.seeded_geometry_revision =
-                    Some(world.revision_group(crate::ecs::world::RevisionGroup::Geometry));
-                snapshot.seeded_output_scale = transform.scale();
-                snapshot.seeded_paint_revision = paint_rev;
-                snapshot.seeded_has_transforms_or_clips = has_transforms_or_clips;
-            } else {
-                snapshot.seeded_geometry_revision = None;
-            }
-            snapshot.paint_only_frame = false;
-            world.put_resource_box(snapshot);
+            acknowledge_full_snapshot(
+                world,
+                root,
+                transform,
+                logical_w,
+                logical_h,
+                prepared,
+                retired_paint,
+                snapshot,
+            );
             return;
         }
         world.put_resource_box(snapshot);
     }
+    acknowledge_layout_fallback(world, root, transform, logical_w, logical_h);
+}
+
+#[cold]
+#[inline(never)]
+#[allow(clippy::too_many_arguments)]
+fn acknowledge_full_snapshot(
+    world: &mut World,
+    root: Entity,
+    transform: &Viewport,
+    logical_w: u16,
+    logical_h: u16,
+    prepared: bool,
+    retired_paint: bool,
+    mut snapshot: alloc::boxed::Box<LayoutSnapshot>,
+) {
+    if retired_paint {
+        #[cfg(feature = "perf")]
+        crate::trace_span!("paint.ack.retired");
+        for node in &snapshot.parked {
+            if let Some(entity) = node.entity {
+                world.clear_subtree_paint(entity);
+            }
+        }
+    }
+    let output_plan = world
+        .resource::<Outputs<WidgetTexture>>()
+        .and_then(Outputs::take_texture_plan);
+    let mut idx = 0;
+    let mut has_transforms_or_clips = false;
+    snapshot.node_rects.clear();
+    {
+        crate::trace_span!("paint.ack.walk");
+        let track_scroll = scroll::needs_tracking(world);
+        seed_prev_rect_walk(
+            &snapshot.layout_tree,
+            world,
+            &snapshot.entities,
+            &mut idx,
+            &Transform::IDENTITY,
+            &Transform3D::IDENTITY,
+            transform.scale(),
+            track_scroll,
+            (Fixed::ZERO, Fixed::ZERO),
+            Some(Rect::new(0, 0, logical_w, logical_h)),
+            None,
+            true,
+            !ui::branch::is_hidden_in_tree(world, root),
+            output_plan.as_ref().filter(|plan| plan.matches_root(root)),
+            prepared.then_some(&snapshot.prepared_paint),
+            Some(&mut snapshot.node_rects),
+            &mut has_transforms_or_clips,
+        );
+    }
+    output_plan::return_plan(world, output_plan);
+    if world.geometry_watches_registered() && !retired_paint {
+        let paint_rev = world
+            .resource::<ViewRegistry>()
+            .map_or(0, ViewRegistry::paint_revision);
+        snapshot.seeded_geometry_revision =
+            Some(world.revision_group(crate::ecs::world::RevisionGroup::Geometry));
+        snapshot.seeded_output_scale = transform.scale();
+        snapshot.seeded_paint_revision = paint_rev;
+        snapshot.seeded_has_transforms_or_clips = has_transforms_or_clips;
+    } else {
+        snapshot.seeded_geometry_revision = None;
+    }
+    snapshot.paint_only_frame = false;
+    world.put_resource_box(snapshot);
+}
+
+#[cold]
+#[inline(never)]
+fn acknowledge_layout_fallback(
+    world: &mut World,
+    root: Entity,
+    transform: &Viewport,
+    logical_w: u16,
+    logical_h: u16,
+) {
     crate::trace_span!("paint.ack.layout_fallback");
     let layout_tree = match build_layout_tree(world, root) {
         Ok(layout_tree) => layout_tree,
@@ -1033,6 +1070,7 @@ fn try_collect_paint_only_damage(
 }
 
 /// Build a dirty plan, reporting text layout failures before any blit or draw.
+#[inline(never)]
 pub(crate) fn try_collect_dirty_regions_into(
     world: &mut World,
     root: Entity,
@@ -1049,25 +1087,7 @@ pub(crate) fn try_collect_dirty_regions_into(
     }
 
     if ui::branch::is_authored_hidden(world, root) {
-        reset_paint_preparation(world);
-        let had_snapshot = world.resource::<LayoutSnapshot>().is_some();
-        if let Err(failure) = compute_layout_snapshot(world, root, logical_w, logical_h, false) {
-            record_text_layout_failure(world, root, failure);
-            return Err(failure);
-        }
-        crate::input::event::scroll::bounds::publish(world, &[]);
-        ui::view::ViewRegistry::invalidate_queries(world);
-        if had_snapshot {
-            world.invalidate_rect(Rect::new(0, 0, logical_w, logical_h));
-        }
-        prepare_dirty_rects(world, plan);
-        if had_snapshot || !plan.rects.is_empty() {
-            plan.rects.clear();
-            plan.rects.push(Rect::new(0, 0, logical_w, logical_h));
-            crate::input::event::hit_test::invalidate_hit_test_geometry(world);
-        }
-        world.remove_resource::<TextLayoutFailure>();
-        return Ok(());
+        return collect_hidden_root_damage(world, root, logical_w, logical_h, plan);
     }
 
     // Idle skip: with no visible Dirty markers the 5-step walk would just
@@ -1162,9 +1182,16 @@ pub(crate) fn try_collect_dirty_regions_into(
     };
 
     let prepare_outputs = needs_geometry_preparation(world);
-    let text_changed = if prepare_outputs {
-        match prepare_text_geometry(world, &snapshot.entities) {
-            Ok(changed) => changed,
+    let output_plan = if prepare_outputs {
+        match prepare_geometry_outputs(
+            world,
+            &mut snapshot,
+            logical_w,
+            logical_h,
+            transform.scale(),
+            layout_recomputed,
+        ) {
+            Ok(plan) => plan,
             Err(failure) => {
                 world.put_resource_box(snapshot);
                 record_text_layout_failure(world, root, failure);
@@ -1173,40 +1200,10 @@ pub(crate) fn try_collect_dirty_regions_into(
             }
         }
     } else {
-        false
-    };
-    // A reused snapshot and unchanged text handles produced no new component inputs.
-    if layout_recomputed || text_changed {
-        ui::view::ViewRegistry::invalidate_queries(world);
-    }
-    if prepare_outputs {
-        if let Err(failure) = publish_text_geometry(world, &snapshot.entities) {
-            world.put_resource_box(snapshot);
-            record_text_layout_failure(world, root, failure);
-            plan.clear();
-            return Err(failure);
+        if layout_recomputed {
+            ui::view::ViewRegistry::invalidate_queries(world);
+            snapshot.publish_scroll_bounds(world);
         }
-    }
-    if layout_recomputed {
-        snapshot.publish_scroll_bounds(world);
-    }
-    let output_plan = if prepare_outputs {
-        snapshot.prepare_geometry_plan(world);
-        ui::layout_geometry::publish(
-            world,
-            &snapshot.layout_tree,
-            &snapshot.entities,
-            &snapshot.paths,
-            Rect::new(0, 0, logical_w, logical_h),
-        );
-        ui::view::ViewRegistry::propagate_output_publications(world);
-        output_plan::measure_for_dirty(
-            world,
-            &snapshot.layout_tree,
-            &snapshot.entities,
-            transform.scale(),
-        )
-    } else {
         snapshot.paths.release();
         snapshot.layout_participants.retire_inactive(world);
         None
@@ -1267,61 +1264,24 @@ pub(crate) fn try_collect_dirty_regions_into(
 
     snapshot.paint_only_frame = used_paint_only;
     if !used_paint_only {
-        #[cfg(feature = "perf")]
-        crate::trace_span!("dirty.walk");
-        let mut idx = 0;
-        collect_dirty_walk(
-            &snapshot.layout_tree,
+        collect_full_dirty_damage(
             world,
-            &snapshot.entities,
-            &mut idx,
-            &Transform::IDENTITY,
-            &Transform3D::IDENTITY,
+            root,
+            &mut snapshot,
+            logical_w,
+            logical_h,
             transform.scale(),
             track_scroll,
-            (Fixed::ZERO, Fixed::ZERO),
-            Some(Rect::new(0, 0, logical_w, logical_h)),
-            None,
-            Some(Point::new(0, 0)),
-            false,
-            !ui::branch::is_hidden_in_tree(world, root),
+            output_plan.as_ref(),
             &mut bounds,
             plan,
-            &mut snapshot.painted_damage,
-            output_plan.as_ref(),
-            &snapshot.prepared_paint,
         );
     }
     output_plan::return_plan(world, output_plan);
-
-    for entity in &snapshot.painted_damage {
-        if let Some(painted) = world.get::<ui::dirty::PaintedCoverage>(*entity) {
-            for rect in painted.0.regions() {
-                if plan.shifts.is_empty() {
-                    bounds.include(rect);
-                } else {
-                    for &mapped in scroll::map_painted_damage(rect, &plan.shifts).as_slice() {
-                        bounds.include(mapped);
-                    }
-                }
-            }
-        }
-    }
     plan.rects.extend_from_slice(bounds.regions.as_slice());
 
     if !plan.shifts.is_empty() {
-        visit_overlay_rects(world, |overlay| {
-            if plan
-                .shifts
-                .iter()
-                .any(|shift| overlay.intersect(&shift.area).is_some())
-            {
-                plan.rects.push(overlay);
-                plan.rects.extend_from_slice(
-                    scroll::map_painted_damage(overlay, &plan.shifts).as_slice(),
-                );
-            }
-        });
+        collect_scroll_overlay_damage(world, plan);
     }
 
     prepare_dirty_rects(world, plan);
@@ -1339,6 +1299,141 @@ pub(crate) fn try_collect_dirty_regions_into(
     world.put_resource_box(snapshot);
     world.remove_resource::<TextLayoutFailure>();
     Ok(())
+}
+
+#[cold]
+#[inline(never)]
+fn collect_hidden_root_damage(
+    world: &mut World,
+    root: Entity,
+    logical_w: u16,
+    logical_h: u16,
+    plan: &mut DirtyRegions,
+) -> Result<(), TextLayoutFailure> {
+    reset_paint_preparation(world);
+    let had_snapshot = world.resource::<LayoutSnapshot>().is_some();
+    if let Err(failure) = compute_layout_snapshot(world, root, logical_w, logical_h, false) {
+        record_text_layout_failure(world, root, failure);
+        return Err(failure);
+    }
+    crate::input::event::scroll::bounds::publish(world, &[]);
+    ui::view::ViewRegistry::invalidate_queries(world);
+    if had_snapshot {
+        world.invalidate_rect(Rect::new(0, 0, logical_w, logical_h));
+    }
+    prepare_dirty_rects(world, plan);
+    if had_snapshot || !plan.rects.is_empty() {
+        plan.rects.clear();
+        plan.rects.push(Rect::new(0, 0, logical_w, logical_h));
+        crate::input::event::hit_test::invalidate_hit_test_geometry(world);
+    }
+    world.remove_resource::<TextLayoutFailure>();
+    Ok(())
+}
+
+#[cold]
+#[inline(never)]
+fn prepare_geometry_outputs(
+    world: &mut World,
+    snapshot: &mut LayoutSnapshot,
+    logical_w: u16,
+    logical_h: u16,
+    output_scale: Fixed,
+    layout_recomputed: bool,
+) -> Result<Option<output_plan::TexturePlan>, TextLayoutFailure> {
+    let text_changed = prepare_text_geometry(world, &snapshot.entities)?;
+    if layout_recomputed || text_changed {
+        ui::view::ViewRegistry::invalidate_queries(world);
+    }
+    publish_text_geometry(world, &snapshot.entities)?;
+    if layout_recomputed {
+        snapshot.publish_scroll_bounds(world);
+    }
+    snapshot.prepare_geometry_plan(world);
+    ui::layout_geometry::publish(
+        world,
+        &snapshot.layout_tree,
+        &snapshot.entities,
+        &snapshot.paths,
+        Rect::new(0, 0, logical_w, logical_h),
+    );
+    ui::view::ViewRegistry::propagate_output_publications(world);
+    Ok(output_plan::measure_for_dirty(
+        world,
+        &snapshot.layout_tree,
+        &snapshot.entities,
+        output_scale,
+    ))
+}
+
+#[cold]
+#[inline(never)]
+#[allow(clippy::too_many_arguments)]
+fn collect_full_dirty_damage(
+    world: &mut World,
+    root: Entity,
+    snapshot: &mut LayoutSnapshot,
+    logical_w: u16,
+    logical_h: u16,
+    output_scale: Fixed,
+    track_scroll: bool,
+    output_plan: Option<&output_plan::TexturePlan>,
+    bounds: &mut DirtyBounds,
+    plan: &mut DirtyRegions,
+) {
+    #[cfg(feature = "perf")]
+    crate::trace_span!("dirty.walk");
+    let mut idx = 0;
+    collect_dirty_walk(
+        &snapshot.layout_tree,
+        world,
+        &snapshot.entities,
+        &mut idx,
+        &Transform::IDENTITY,
+        &Transform3D::IDENTITY,
+        output_scale,
+        track_scroll,
+        (Fixed::ZERO, Fixed::ZERO),
+        Some(Rect::new(0, 0, logical_w, logical_h)),
+        None,
+        Some(Point::new(0, 0)),
+        false,
+        !ui::branch::is_hidden_in_tree(world, root),
+        bounds,
+        plan,
+        &mut snapshot.painted_damage,
+        output_plan,
+        &snapshot.prepared_paint,
+    );
+    for entity in &snapshot.painted_damage {
+        if let Some(painted) = world.get::<ui::dirty::PaintedCoverage>(*entity) {
+            for rect in painted.0.regions() {
+                if plan.shifts.is_empty() {
+                    bounds.include(rect);
+                } else {
+                    for &mapped in scroll::map_painted_damage(rect, &plan.shifts).as_slice() {
+                        bounds.include(mapped);
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[cold]
+#[inline(never)]
+fn collect_scroll_overlay_damage(world: &World, plan: &mut DirtyRegions) {
+    visit_overlay_rects(world, |overlay| {
+        if plan
+            .shifts
+            .iter()
+            .any(|shift| overlay.intersect(&shift.area).is_some())
+        {
+            plan.rects.push(overlay);
+            plan.rects
+                .extend_from_slice(scroll::map_painted_damage(overlay, &plan.shifts).as_slice());
+        }
+    });
 }
 
 pub(super) fn prepare_dirty_rects(world: &mut World, plan: &mut DirtyRegions) {

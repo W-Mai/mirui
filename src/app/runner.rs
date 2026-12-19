@@ -131,56 +131,14 @@ impl<B: Surface, F: RendererFactory<B>> App<B, F> {
             self.sync_platform_input();
             loop {
                 let event = self.backend.poll_event();
-                if event.is_some() {
-                    had_events = true;
-                    self.sync_surface_geometry(self.backend.viewport());
+                let Some(event) = event else {
+                    break;
+                };
+                had_events = true;
+                if self.handle_polled_event(event) {
+                    quit = true;
+                    break;
                 }
-                match event {
-                    Some(InputEvent::Quit) => {
-                        quit = true;
-                        break;
-                    }
-                    Some(InputEvent::Clipboard(response)) => {
-                        crate::ui::clipboard::complete(&mut self.world, &response);
-                        self.flush_event_notifications();
-                        self.apply_suspend_request();
-                    }
-                    Some(event) => {
-                        // Simulation owns interactive input, not host lifecycle requests.
-                        let sim_running = self
-                            .world
-                            .resource::<crate::input::event::sim::SimTimeline>()
-                            .is_some_and(|t| t.is_running());
-                        if sim_running && event.is_user_input() {
-                            continue;
-                        }
-                        let consumed = self.notify_raw_input(&event);
-                        if !event.is_user_input()
-                            && self
-                                .world
-                                .resource::<crate::app::lifecycle::SuspendRequest>()
-                                .is_some()
-                        {
-                            self.apply_suspend_request();
-                        } else if (!consumed || !event.is_user_input()) && !self.suspended {
-                            let info = self.backend.display_info();
-                            let (lw, lh) = (info.width, info.height);
-                            let now_ms = (self.clock_ns() / 1_000_000) as u32;
-                            crate::input::event::deliver_input(
-                                &mut self.world,
-                                self.root,
-                                &event,
-                                now_ms,
-                                lw,
-                                lh,
-                            );
-                        }
-                        self.flush_event_notifications();
-                        self.apply_suspend_request();
-                    }
-                    None => break,
-                }
-                self.sync_platform_input();
             }
             let has_gestures = self
                 .world
@@ -199,6 +157,55 @@ impl<B: Surface, F: RendererFactory<B>> App<B, F> {
                 self.sync_platform_input();
             }
         }
+        false
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn handle_polled_event(&mut self, event: InputEvent) -> bool {
+        self.sync_surface_geometry(self.backend.viewport());
+        match event {
+            InputEvent::Quit => return true,
+            InputEvent::Clipboard(response) => {
+                crate::ui::clipboard::complete(&mut self.world, &response);
+                self.flush_event_notifications();
+                self.apply_suspend_request();
+            }
+            event => {
+                // Simulation owns interactive input, not host lifecycle requests.
+                let sim_running = self
+                    .world
+                    .resource::<crate::input::event::sim::SimTimeline>()
+                    .is_some_and(|t| t.is_running());
+                if sim_running && event.is_user_input() {
+                    return false;
+                }
+                let consumed = self.notify_raw_input(&event);
+                if !event.is_user_input()
+                    && self
+                        .world
+                        .resource::<crate::app::lifecycle::SuspendRequest>()
+                        .is_some()
+                {
+                    self.apply_suspend_request();
+                } else if (!consumed || !event.is_user_input()) && !self.suspended {
+                    let info = self.backend.display_info();
+                    let (lw, lh) = (info.width, info.height);
+                    let now_ms = (self.clock_ns() / 1_000_000) as u32;
+                    crate::input::event::deliver_input(
+                        &mut self.world,
+                        self.root,
+                        &event,
+                        now_ms,
+                        lw,
+                        lh,
+                    );
+                }
+                self.flush_event_notifications();
+                self.apply_suspend_request();
+            }
+        }
+        self.sync_platform_input();
         false
     }
 
@@ -397,6 +404,7 @@ impl<B: Surface, F: RendererFactory<B>> App<B, F> {
         quit
     }
 
+    #[inline(never)]
     fn update_tick_inner(&mut self) -> bool {
         let frame_start = self.timing_clock_ns();
         if self.dispatch_pending_input() {

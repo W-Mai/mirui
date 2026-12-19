@@ -70,17 +70,38 @@ impl<B: Surface, F: RendererFactory<B>> App<B, F> {
             *info = self.backend.display_info();
         }
         if viewport_changed || safe_area_changed {
-            // Geometry from the previous viewport is stale, but its layout
-            // storage can be reused when the same root is recomputed.
-            if let Some(snapshot) = self
-                .world
-                .resource_mut::<crate::ui::render_system::LayoutSnapshot>()
-            {
-                snapshot.invalidate();
-            }
-            if let Some(root) = self.root {
-                self.world.mark_subtree_dirty(root);
-            }
+            self.on_surface_geometry_changed(
+                old_viewport,
+                viewport,
+                viewport_changed,
+                old_safe_area,
+                safe_area,
+                safe_area_changed,
+            );
+        }
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn on_surface_geometry_changed(
+        &mut self,
+        old_viewport: crate::types::Viewport,
+        viewport: crate::types::Viewport,
+        viewport_changed: bool,
+        old_safe_area: crate::surface::SafeAreaInsets,
+        safe_area: crate::surface::SafeAreaInsets,
+        safe_area_changed: bool,
+    ) {
+        // Geometry from the previous viewport is stale, but its layout
+        // storage can be reused when the same root is recomputed.
+        if let Some(snapshot) = self
+            .world
+            .resource_mut::<crate::ui::render_system::LayoutSnapshot>()
+        {
+            snapshot.invalidate();
+        }
+        if let Some(root) = self.root {
+            self.world.mark_subtree_dirty(root);
         }
         if viewport_changed {
             self.needs_full_redraw = true;
@@ -426,6 +447,7 @@ impl<B: Surface, F: RendererFactory<B>> App<B, F> {
         })
     }
 
+    #[inline(never)]
     #[mirui::trace_fn("frame.dirty")]
     fn render_dirty_inner(&mut self) -> Result<bool, crate::render::RenderError> {
         let _owner_scope = crate::core::reactive::OwnerGuard::enter(&mut self.world);
@@ -545,30 +567,14 @@ impl<B: Surface, F: RendererFactory<B>> App<B, F> {
                         &requests,
                     )
                 } else {
-                    let mut result = Ok(());
-                    for &area in physical.as_slice() {
-                        renderer.clear(&area, &crate::types::Color::rgba(0, 0, 0, 0));
-                        let (width, height) = transform.logical_size();
-                        let Some(rect) = transform
-                            .logical_cover(area)
-                            .intersect(&Rect::new(0, 0, width, height))
-                        else {
-                            continue;
-                        };
-                        result = render_system::render_region_in_batch(
-                            &self.world,
-                            root,
-                            &transform,
-                            &rect,
-                            &mut renderer,
-                            &requests,
-                            Some(area),
-                        );
-                        if result.is_err() {
-                            break;
-                        }
-                    }
-                    result
+                    render_regions_fallback(
+                        &self.world,
+                        root,
+                        &transform,
+                        physical.as_slice(),
+                        &mut renderer,
+                        &requests,
+                    )
                 };
                 result?;
                 Renderer::flush(&mut renderer)?;
@@ -698,6 +704,42 @@ impl<B: Surface, F: RendererFactory<B>> App<B, F> {
         self.sync_platform_input();
         Ok(false)
     }
+}
+
+#[cold]
+#[inline(never)]
+fn render_regions_fallback(
+    world: &crate::ecs::World,
+    root: crate::ecs::Entity,
+    transform: &crate::types::Viewport,
+    regions: &[crate::types::PhysicalRect],
+    renderer: &mut (impl crate::render::Renderer + crate::render::Canvas),
+    requests: &crate::core::reactive::PaintRequestScope,
+) -> Result<(), crate::render::RenderError> {
+    let mut result = Ok(());
+    for &area in regions {
+        renderer.clear(&area, &crate::types::Color::rgba(0, 0, 0, 0));
+        let (width, height) = transform.logical_size();
+        let Some(rect) = transform
+            .logical_cover(area)
+            .intersect(&Rect::new(0, 0, width, height))
+        else {
+            continue;
+        };
+        result = render_system::render_region_in_batch(
+            world,
+            root,
+            transform,
+            &rect,
+            renderer,
+            requests,
+            Some(area),
+        );
+        if result.is_err() {
+            break;
+        }
+    }
+    result
 }
 
 pub(super) fn clone_texture_owned(

@@ -104,62 +104,17 @@ impl SwRenderer<'_> {
                 return;
             }
 
-            if mid_y1 > mid_y0 {
-                fill_axis_aligned(
-                    &mut target,
-                    area_x0.max(px_x0),
-                    mid_y0,
-                    area_x1.min(px_x1),
-                    mid_y1,
-                    color,
-                    effective_opa,
-                );
-            }
-
-            let corner_bands = [(px_y0, mid_y0), (mid_y1, px_y1)];
-            for (band_y0, band_y1) in corner_bands {
-                for py in band_y0..band_y1 {
-                    let (ox0, sx0, sx1, ox1) = rounded_row_spans(*area, r, py);
-                    let cx0 = ox0.max(px_x0);
-                    let cx1 = ox1.min(px_x1);
-                    if cx0 >= cx1 {
-                        continue;
-                    }
-                    let solid_x0 = sx0.clamp(cx0, cx1);
-                    let solid_x1 = sx1.clamp(solid_x0, cx1);
-                    if solid_x1 > solid_x0 {
-                        fill_axis_aligned(
-                            &mut target,
-                            solid_x0,
-                            py,
-                            solid_x1,
-                            py + 1,
-                            color,
-                            effective_opa,
-                        );
-                    }
-                    let rel_y = Fixed::from_int(py) - area.y;
-                    for edge in [cx0..solid_x0, solid_x1..cx1] {
-                        for px in edge {
-                            let cov = rounded_rect_pixel_coverage(
-                                Fixed::from_int(px) - area.x,
-                                rel_y,
-                                area.w,
-                                area.h,
-                                r,
-                            );
-                            let final_opa = if cov == Fixed::ONE {
-                                effective_opa
-                            } else {
-                                (cov * opa_norm).map01(255).to_int() as u8
-                            };
-                            if final_opa > 0 {
-                                target.blend_pixel_int(px, py, color, final_opa);
-                            }
-                        }
-                    }
-                }
-            }
+            fill_aligned_rounded_large(
+                &mut target,
+                *area,
+                r,
+                (area_x0, area_x1),
+                (px_x0, px_y0, px_x1, px_y1),
+                (mid_y0, mid_y1),
+                color,
+                effective_opa,
+                opa_norm,
+            );
             return;
         }
 
@@ -168,203 +123,34 @@ impl SwRenderer<'_> {
         // band, so split the fill into top AA strip + memcpy mid +
         // bottom AA strip and skip per-pixel coverage on the bulk.
         let x_is_aligned = area.x.fract() == Fixed::ZERO && area.w.fract() == Fixed::ZERO;
-        if x_is_aligned && r == Fixed::ZERO && area.h >= Fixed::from_int(3) {
-            let area_x_end_int = (area.x + area.w).to_int();
-            let area_x_int = area.x.to_int();
-            let mid_y0_aligned = area.y.ceil().to_int();
-            let mid_y1_aligned = (area.y + area.h).floor().to_int();
-            if mid_y1_aligned > mid_y0_aligned {
-                let clip_x0 = area_x_int.max(px_x0);
-                let clip_x1 = area_x_end_int.min(px_x1);
-                let clip_mid_y0 = mid_y0_aligned.max(px_y0);
-                let clip_mid_y1 = mid_y1_aligned.min(px_y1);
-                if clip_x1 > clip_x0 && clip_mid_y1 > clip_mid_y0 {
-                    #[cfg(feature = "perf")]
-                    crate::trace_span!("sw.fill_aa_split_mid");
-                    fill_axis_aligned(
-                        &mut target,
-                        clip_x0,
-                        clip_mid_y0,
-                        clip_x1,
-                        clip_mid_y1,
-                        color,
-                        effective_opa,
-                    );
-                    let aa_top_y0 = px_y0;
-                    let aa_top_y1 = mid_y0_aligned.min(px_y1);
-                    let aa_bot_y0 = mid_y1_aligned.max(px_y0);
-                    let aa_bot_y1 = px_y1;
-                    if aa_top_y1 > aa_top_y0 {
-                        #[cfg(feature = "perf")]
-                        crate::trace_span!("sw.fill_aa_split_top");
-                        fill_aa_band(
-                            &mut target,
-                            *area,
-                            aa_top_y0,
-                            aa_top_y1,
-                            px_x0,
-                            px_x1,
-                            color,
-                            effective_opa,
-                            opa_norm,
-                        );
-                    }
-                    if aa_bot_y1 > aa_bot_y0 {
-                        #[cfg(feature = "perf")]
-                        crate::trace_span!("sw.fill_aa_split_bot");
-                        fill_aa_band(
-                            &mut target,
-                            *area,
-                            aa_bot_y0,
-                            aa_bot_y1,
-                            px_x0,
-                            px_x1,
-                            color,
-                            effective_opa,
-                            opa_norm,
-                        );
-                    }
-                    return;
-                }
-            }
+        if x_is_aligned
+            && r == Fixed::ZERO
+            && area.h >= Fixed::from_int(3)
+            && fill_y_fractional(
+                &mut target,
+                *area,
+                (px_x0, px_y0, px_x1, px_y1),
+                color,
+                effective_opa,
+                opa_norm,
+            )
+        {
+            return;
         }
 
-        #[cfg(feature = "perf")]
-        crate::trace_span!("sw.fill_aa_loop");
-        let area_x_end = area.x + area.w;
-        let area_y_end = area.y + area.h;
-        // Pixels strictly inside the corner-free zone don't need an SDF
-        // call; ceil/floor on the Fixed side gives the integer column /
-        // row range. When r == 0 the whole interior is corner-free.
-        let r_int = if r > Fixed::ZERO {
-            r.ceil()
-        } else {
-            Fixed::ZERO
-        };
-        let full_x0 = area.x.ceil().to_int();
-        let full_x1 = area_x_end.floor().to_int();
-        let full_y0 = area.y.ceil().to_int();
-        let full_y1 = area_y_end.floor().to_int();
-        let mid_x0 = (area.x + r_int).ceil().to_int();
-        let mid_x1 = (area_x_end - r_int).floor().to_int();
-        let mid_y0 = (area.y + r_int).ceil().to_int();
-        let mid_y1 = (area_y_end - r_int).floor().to_int();
-        let has_corners = r > Fixed::ZERO;
-        let opa_full = effective_opa == 255;
-
-        // Every pixel inside the clipped interior cross has `cov_x == 1`,
-        // `cov_y == 1`, and `corner_cov == 1`, so bulk-fill those disjoint
-        // spans via the SIMD `fill_axis_aligned` path (both opaque and
-        // translucent, sharp and rounded) and let the per-pixel AA loop
-        // handle only the thin edge strips and four `r×r` corner boxes.
-        let fx0 = full_x0.max(px_x0);
-        let fx1 = full_x1.min(px_x1);
-        let fy0 = full_y0.max(px_y0);
-        let fy1 = full_y1.min(px_y1);
-        let ix0 = mid_x0.max(px_x0);
-        let ix1 = mid_x1.min(px_x1);
-        let iy0 = mid_y0.max(px_y0);
-        let iy1 = mid_y1.min(px_y1);
-        let has_mid_band = iy0 < iy1 && fx0 < fx1;
-        let top_y1 = if has_mid_band { iy0.min(fy1) } else { fy1 };
-        let has_top_strip = ix0 < ix1 && fy0 < top_y1;
-        let has_bot_strip = has_mid_band && ix0 < ix1 && iy1 < fy1;
-        if has_mid_band {
-            fill_axis_aligned(&mut target, fx0, iy0, fx1, iy1, color, effective_opa);
-        }
-        if has_top_strip {
-            fill_axis_aligned(&mut target, ix0, fy0, ix1, top_y1, color, effective_opa);
-        }
-        if has_bot_strip {
-            fill_axis_aligned(&mut target, ix0, iy1, ix1, fy1, color, effective_opa);
-        }
-
-        // The pixel bounds already intersect the target; reuse that admission for each row.
-        let format = target.format();
-        let stride = target.stride();
-        let pixel_bytes = format.bytes_per_pixel();
-        let alpha_mode = target.alpha_mode();
-        let pixels = target.bytes_mut();
-        for py in px_y0..px_y1 {
-            let row_start = py as usize * stride;
-            let pixel_top = Fixed::from_int(py);
-            let pixel_bot = Fixed::from_int(py + 1);
-            let cov_y = if pixel_top >= area.y && pixel_bot <= area_y_end {
-                Fixed::ONE
-            } else {
-                (pixel_bot.min(area_y_end) - pixel_top.max(area.y))
-                    .max(Fixed::ZERO)
-                    .min(Fixed::ONE)
-            };
-            let row_full_y = cov_y == Fixed::ONE;
-            let in_mid_y = py >= mid_y0 && py < mid_y1;
-
-            let (left_end, right_start) = if has_mid_band && py >= iy0 && py < iy1 {
-                (fx0, fx1)
-            } else if (has_top_strip && py >= fy0 && py < top_y1)
-                || (has_bot_strip && py >= iy1 && py < fy1)
-            {
-                (ix0, ix1)
-            } else {
-                (px_x1, px_x1)
-            };
-            for columns in [px_x0..left_end, right_start..px_x1] {
-                for px in columns {
-                    let pixel_left = Fixed::from_int(px);
-                    let pixel_right = Fixed::from_int(px + 1);
-                    let col_full_x = pixel_left >= area.x && pixel_right <= area_x_end;
-                    let in_mid_x = px >= mid_x0 && px < mid_x1;
-
-                    // Hot path: straight-zone fully-opaque pixel — skip
-                    // every Fixed multiply and the SDF call.
-                    if row_full_y && col_full_x && (in_mid_y || in_mid_x) && opa_full {
-                        format.blend_pixel(
-                            pixels,
-                            row_start + px as usize * pixel_bytes,
-                            color,
-                            255,
-                            alpha_mode,
-                        );
-                        continue;
-                    }
-
-                    let cov = if has_corners && !(in_mid_y || in_mid_x) {
-                        rounded_rect_pixel_coverage(
-                            Fixed::from_int(px) - area.x,
-                            Fixed::from_int(py) - area.y,
-                            area.w,
-                            area.h,
-                            r,
-                        )
-                    } else {
-                        let cov_x = if col_full_x {
-                            Fixed::ONE
-                        } else {
-                            (pixel_right.min(area_x_end) - pixel_left.max(area.x))
-                                .max(Fixed::ZERO)
-                                .min(Fixed::ONE)
-                        };
-                        cov_x * cov_y
-                    };
-                    let final_opa = if cov == Fixed::ONE {
-                        effective_opa
-                    } else {
-                        (cov * opa_norm).map01(255).to_int() as u8
-                    };
-                    if final_opa > 0 {
-                        format.blend_pixel(
-                            pixels,
-                            row_start + px as usize * pixel_bytes,
-                            color,
-                            final_opa,
-                            alpha_mode,
-                        );
-                    }
-                }
-            }
-        }
+        fill_aa_general(
+            &mut target,
+            *area,
+            r,
+            (px_x0, px_y0, px_x1, px_y1),
+            color,
+            effective_opa,
+            opa_norm,
+        );
     }
 
+    #[cold]
+    #[inline(never)]
     #[allow(clippy::too_many_arguments)]
     fn fill_rect_masked(
         &mut self,
@@ -537,6 +323,279 @@ pub(super) fn fill_axis_aligned(
                 opa,
                 alpha_mode,
             );
+        }
+    }
+}
+
+#[cold]
+#[inline(never)]
+#[allow(clippy::too_many_arguments)]
+fn fill_aligned_rounded_large(
+    target: &mut TexturePixelsMut<'_>,
+    area: Rect,
+    r: Fixed,
+    (area_x0, area_x1): (i32, i32),
+    (px_x0, px_y0, px_x1, px_y1): (i32, i32, i32, i32),
+    (mid_y0, mid_y1): (i32, i32),
+    color: &Color,
+    effective_opa: u8,
+    opa_norm: Fixed,
+) {
+    if mid_y1 > mid_y0 {
+        fill_axis_aligned(
+            target,
+            area_x0.max(px_x0),
+            mid_y0,
+            area_x1.min(px_x1),
+            mid_y1,
+            color,
+            effective_opa,
+        );
+    }
+    let corner_bands = [(px_y0, mid_y0), (mid_y1, px_y1)];
+    for (band_y0, band_y1) in corner_bands {
+        for py in band_y0..band_y1 {
+            let (ox0, sx0, sx1, ox1) = rounded_row_spans(area, r, py);
+            let cx0 = ox0.max(px_x0);
+            let cx1 = ox1.min(px_x1);
+            if cx0 >= cx1 {
+                continue;
+            }
+            let solid_x0 = sx0.clamp(cx0, cx1);
+            let solid_x1 = sx1.clamp(solid_x0, cx1);
+            if solid_x1 > solid_x0 {
+                fill_axis_aligned(target, solid_x0, py, solid_x1, py + 1, color, effective_opa);
+            }
+            let rel_y = Fixed::from_int(py) - area.y;
+            for edge in [cx0..solid_x0, solid_x1..cx1] {
+                for px in edge {
+                    let cov = rounded_rect_pixel_coverage(
+                        Fixed::from_int(px) - area.x,
+                        rel_y,
+                        area.w,
+                        area.h,
+                        r,
+                    );
+                    let final_opa = if cov == Fixed::ONE {
+                        effective_opa
+                    } else {
+                        (cov * opa_norm).map01(255).to_int() as u8
+                    };
+                    if final_opa > 0 {
+                        target.blend_pixel_int(px, py, color, final_opa);
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[cold]
+#[inline(never)]
+#[allow(clippy::too_many_arguments)]
+fn fill_y_fractional(
+    target: &mut TexturePixelsMut<'_>,
+    area: Rect,
+    (px_x0, px_y0, px_x1, px_y1): (i32, i32, i32, i32),
+    color: &Color,
+    effective_opa: u8,
+    opa_norm: Fixed,
+) -> bool {
+    let area_x_end_int = (area.x + area.w).to_int();
+    let area_x_int = area.x.to_int();
+    let mid_y0_aligned = area.y.ceil().to_int();
+    let mid_y1_aligned = (area.y + area.h).floor().to_int();
+    if mid_y1_aligned <= mid_y0_aligned {
+        return false;
+    }
+    let clip_x0 = area_x_int.max(px_x0);
+    let clip_x1 = area_x_end_int.min(px_x1);
+    let clip_mid_y0 = mid_y0_aligned.max(px_y0);
+    let clip_mid_y1 = mid_y1_aligned.min(px_y1);
+    if clip_x1 <= clip_x0 || clip_mid_y1 <= clip_mid_y0 {
+        return false;
+    }
+    #[cfg(feature = "perf")]
+    crate::trace_span!("sw.fill_aa_split_mid");
+    fill_axis_aligned(
+        target,
+        clip_x0,
+        clip_mid_y0,
+        clip_x1,
+        clip_mid_y1,
+        color,
+        effective_opa,
+    );
+    let aa_top_y0 = px_y0;
+    let aa_top_y1 = mid_y0_aligned.min(px_y1);
+    let aa_bot_y0 = mid_y1_aligned.max(px_y0);
+    let aa_bot_y1 = px_y1;
+    if aa_top_y1 > aa_top_y0 {
+        #[cfg(feature = "perf")]
+        crate::trace_span!("sw.fill_aa_split_top");
+        fill_aa_band(
+            target,
+            area,
+            aa_top_y0,
+            aa_top_y1,
+            px_x0,
+            px_x1,
+            color,
+            effective_opa,
+            opa_norm,
+        );
+    }
+    if aa_bot_y1 > aa_bot_y0 {
+        #[cfg(feature = "perf")]
+        crate::trace_span!("sw.fill_aa_split_bot");
+        fill_aa_band(
+            target,
+            area,
+            aa_bot_y0,
+            aa_bot_y1,
+            px_x0,
+            px_x1,
+            color,
+            effective_opa,
+            opa_norm,
+        );
+    }
+    true
+}
+
+#[cold]
+#[inline(never)]
+#[allow(clippy::too_many_arguments)]
+fn fill_aa_general(
+    target: &mut TexturePixelsMut<'_>,
+    area: Rect,
+    r: Fixed,
+    (px_x0, px_y0, px_x1, px_y1): (i32, i32, i32, i32),
+    color: &Color,
+    effective_opa: u8,
+    opa_norm: Fixed,
+) {
+    #[cfg(feature = "perf")]
+    crate::trace_span!("sw.fill_aa_loop");
+    let area_x_end = area.x + area.w;
+    let area_y_end = area.y + area.h;
+    let r_int = if r > Fixed::ZERO {
+        r.ceil()
+    } else {
+        Fixed::ZERO
+    };
+    let full_x0 = area.x.ceil().to_int();
+    let full_x1 = area_x_end.floor().to_int();
+    let full_y0 = area.y.ceil().to_int();
+    let full_y1 = area_y_end.floor().to_int();
+    let mid_x0 = (area.x + r_int).ceil().to_int();
+    let mid_x1 = (area_x_end - r_int).floor().to_int();
+    let mid_y0 = (area.y + r_int).ceil().to_int();
+    let mid_y1 = (area_y_end - r_int).floor().to_int();
+    let has_corners = r > Fixed::ZERO;
+    let opa_full = effective_opa == 255;
+
+    let fx0 = full_x0.max(px_x0);
+    let fx1 = full_x1.min(px_x1);
+    let fy0 = full_y0.max(px_y0);
+    let fy1 = full_y1.min(px_y1);
+    let ix0 = mid_x0.max(px_x0);
+    let ix1 = mid_x1.min(px_x1);
+    let iy0 = mid_y0.max(px_y0);
+    let iy1 = mid_y1.min(px_y1);
+    let has_mid_band = iy0 < iy1 && fx0 < fx1;
+    let top_y1 = if has_mid_band { iy0.min(fy1) } else { fy1 };
+    let has_top_strip = ix0 < ix1 && fy0 < top_y1;
+    let has_bot_strip = has_mid_band && ix0 < ix1 && iy1 < fy1;
+    if has_mid_band {
+        fill_axis_aligned(target, fx0, iy0, fx1, iy1, color, effective_opa);
+    }
+    if has_top_strip {
+        fill_axis_aligned(target, ix0, fy0, ix1, top_y1, color, effective_opa);
+    }
+    if has_bot_strip {
+        fill_axis_aligned(target, ix0, iy1, ix1, fy1, color, effective_opa);
+    }
+
+    let format = target.format();
+    let stride = target.stride();
+    let pixel_bytes = format.bytes_per_pixel();
+    let alpha_mode = target.alpha_mode();
+    let pixels = target.bytes_mut();
+    for py in px_y0..px_y1 {
+        let row_start = py as usize * stride;
+        let pixel_top = Fixed::from_int(py);
+        let pixel_bot = Fixed::from_int(py + 1);
+        let cov_y = if pixel_top >= area.y && pixel_bot <= area_y_end {
+            Fixed::ONE
+        } else {
+            (pixel_bot.min(area_y_end) - pixel_top.max(area.y))
+                .max(Fixed::ZERO)
+                .min(Fixed::ONE)
+        };
+        let row_full_y = cov_y == Fixed::ONE;
+        let in_mid_y = py >= mid_y0 && py < mid_y1;
+
+        let (left_end, right_start) = if has_mid_band && py >= iy0 && py < iy1 {
+            (fx0, fx1)
+        } else if (has_top_strip && py >= fy0 && py < top_y1)
+            || (has_bot_strip && py >= iy1 && py < fy1)
+        {
+            (ix0, ix1)
+        } else {
+            (px_x1, px_x1)
+        };
+        for columns in [px_x0..left_end, right_start..px_x1] {
+            for px in columns {
+                let pixel_left = Fixed::from_int(px);
+                let pixel_right = Fixed::from_int(px + 1);
+                let col_full_x = pixel_left >= area.x && pixel_right <= area_x_end;
+                let in_mid_x = px >= mid_x0 && px < mid_x1;
+
+                if row_full_y && col_full_x && (in_mid_y || in_mid_x) && opa_full {
+                    format.blend_pixel(
+                        pixels,
+                        row_start + px as usize * pixel_bytes,
+                        color,
+                        255,
+                        alpha_mode,
+                    );
+                    continue;
+                }
+
+                let cov = if has_corners && !(in_mid_y || in_mid_x) {
+                    rounded_rect_pixel_coverage(
+                        Fixed::from_int(px) - area.x,
+                        Fixed::from_int(py) - area.y,
+                        area.w,
+                        area.h,
+                        r,
+                    )
+                } else {
+                    let cov_x = if col_full_x {
+                        Fixed::ONE
+                    } else {
+                        (pixel_right.min(area_x_end) - pixel_left.max(area.x))
+                            .max(Fixed::ZERO)
+                            .min(Fixed::ONE)
+                    };
+                    cov_x * cov_y
+                };
+                let final_opa = if cov == Fixed::ONE {
+                    effective_opa
+                } else {
+                    (cov * opa_norm).map01(255).to_int() as u8
+                };
+                if final_opa > 0 {
+                    format.blend_pixel(
+                        pixels,
+                        row_start + px as usize * pixel_bytes,
+                        color,
+                        final_opa,
+                        alpha_mode,
+                    );
+                }
+            }
         }
     }
 }
