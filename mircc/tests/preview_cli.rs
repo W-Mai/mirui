@@ -1175,7 +1175,7 @@ fn studio_model_inspector_renders_and_interactively_edits_all_types() {
         mircc::preview::hud::StudioSnapshotOptions {
             scale: 2,
             models_open: true,
-            click_positions: &[(934, 86)],
+            click_positions: &[(934, 122)],
             typed_text: Some("Grace Hopper"),
             submit_enter: false,
             ..Default::default()
@@ -1252,7 +1252,7 @@ fn studio_model_inspector_renders_and_interactively_edits_all_types() {
             scale: 2,
             models_open: true,
             inspector_open: true,
-            hover_pos: Some((800, 478)),
+            hover_pos: Some((800, 514)),
             ..Default::default()
         },
         &hover_child_png,
@@ -1270,7 +1270,7 @@ fn studio_model_inspector_renders_and_interactively_edits_all_types() {
             scale: 2,
             models_open: true,
             inspector_open: true,
-            press_pos: Some((800, 478)),
+            press_pos: Some((800, 514)),
             ..Default::default()
         },
         &press_child_png,
@@ -1307,7 +1307,7 @@ fn studio_model_inspector_renders_and_interactively_edits_all_types() {
             scale: 2,
             models_open: true,
             inspector_open: true,
-            hover_pos: Some((760, 184)),
+            hover_pos: Some((760, 220)),
             ..Default::default()
         },
         &hover_caret_png,
@@ -1328,7 +1328,7 @@ fn studio_model_inspector_renders_and_interactively_edits_all_types() {
             models_open: true,
             inspector_open: true,
             studio_light: true,
-            hover_pos: Some((800, 478)),
+            hover_pos: Some((800, 514)),
             ..Default::default()
         },
         &hover_light_png,

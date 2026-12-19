@@ -1593,9 +1593,10 @@ fn compose_preview_matrix(hud: model!(PreviewHud), state: HostRef) -> Entity {
 }
 
 /// Top-level Web-Playground-parity Studio host composition:
-/// 3-column Studio architecture with a left Stage column (`36px` top strip +
-/// dot-grid stage + floating frosted dock/popovers + optional diag bar) and an
-/// aligned full-height right-docked Live State sidebar with `SNAPPY` slide animation.
+/// full-width `36px` top preview strip over a full-width drafting dot-grid
+/// stage, with the floating frosted dock/popovers and right-docked `SNAPPY`
+/// Live State drawer layered cleanly in an overlay row so toggling `State`
+/// never reflows the top strip or invalidates the full stage canvas.
 #[mirui::compose]
 pub(crate) fn preview_host_ui(
     hud: model!(PreviewHud),
@@ -1603,114 +1604,122 @@ pub(crate) fn preview_host_ui(
     state: HostRef,
 ) -> Entity {
     ui! {
-        Row (
+        Column (
             width: Dimension::FULL,
             height: Dimension::FULL,
-            bg_color: CANVAS,
             align: AlignItems::Stretch
         ) {
-            Column (
+            if ${ hud.hud_visible() } {
+                compose_top_strip (hud.clone(), Rc::clone(&state))
+            }
+            StageDotGridView (
+                state: Some(Rc::clone(&state)),
+                bezel_alpha: ${ hud.stage_grid_alpha() },
+                animate: (bezel_alpha = SNAPPY),
+                width: Dimension::FULL,
                 grow: Fixed::ONE,
-                height: Dimension::FULL,
-                align: AlignItems::Stretch
+                clip_children: true
             ) {
-                if ${ hud.hud_visible() } {
-                    compose_top_strip (hud.clone(), Rc::clone(&state))
-                }
-                StageDotGridView (
-                    state: Some(Rc::clone(&state)),
-                    bezel_alpha: ${ hud.stage_grid_alpha() },
-                    animate: (bezel_alpha = SNAPPY),
+                Row (
                     width: Dimension::FULL,
-                    grow: Fixed::ONE,
-                    clip_children: true
+                    height: Dimension::FULL,
+                    align: AlignItems::Stretch
                 ) {
-                    if ${ !hud.preview_matrix_open() } {
-                        StageBezelView (
-                            state: Some(Rc::clone(&state)),
-                            frame_kind: ${ hud.frame_kind() },
-                            bezel_alpha: ${ hud.stage_bezel_alpha() },
-                            position: Position::Absolute,
-                            left: ${ hud.stage_vis_x() - Fixed::from_int(BEZEL_PAD_L) },
-                            top: ${ hud.stage_vis_y() - Fixed::from_int(BEZEL_PAD_T) },
-                            width: ${ hud.stage_vis_w() + Fixed::from_int(BEZEL_PAD_L + BEZEL_PAD_R) },
-                            height: ${ hud.stage_vis_h() + Fixed::from_int(BEZEL_PAD_T + BEZEL_PAD_B) },
-                            animate: (left = SNAPPY, top = SNAPPY, width = SNAPPY, height = SNAPPY, bezel_alpha = SNAPPY)
-                        )
-                        GuestViewportView (
-                            id: "studio_guest_viewport",
-                            state: Some(Rc::clone(&state)),
-                            rev: ${ hud.frame_rev() },
-                            pixel_grid: ${ hud.pixel_grid() },
-                            screen_radius: ${ hud.stage_screen_radius() },
-                            position: Position::Absolute,
-                            left: ${ hud.stage_vis_x() },
-                            top: ${ hud.stage_vis_y() },
-                            width: ${ hud.stage_vis_w() },
-                            height: ${ hud.stage_vis_h() },
-                            animate: (
-                                left = SNAPPY,
-                                top = SNAPPY,
-                                width = SNAPPY,
-                                height = SNAPPY,
-                                screen_radius = SNAPPY,
+                    Column (
+                        grow: Fixed::ONE,
+                        height: Dimension::FULL,
+                        clip_children: true,
+                        align: AlignItems::Stretch
+                    ) {
+                        if ${ !hud.preview_matrix_open() } {
+                            StageBezelView (
+                                state: Some(Rc::clone(&state)),
+                                frame_kind: ${ hud.frame_kind() },
+                                bezel_alpha: ${ hud.stage_bezel_alpha() },
+                                position: Position::Absolute,
+                                left: ${ hud.stage_vis_x() - Fixed::from_int(BEZEL_PAD_L) },
+                                top: ${ hud.stage_vis_y() - Fixed::from_int(BEZEL_PAD_T) },
+                                width: ${ hud.stage_vis_w() + Fixed::from_int(BEZEL_PAD_L + BEZEL_PAD_R) },
+                                height: ${ hud.stage_vis_h() + Fixed::from_int(BEZEL_PAD_T + BEZEL_PAD_B) },
+                                animate: (left = SNAPPY, top = SNAPPY, width = SNAPPY, height = SNAPPY, bezel_alpha = SNAPPY)
                             )
-                        )
-                            on SizeChanged(guest_viewport_size_changed::callback())
-                            on PointerDown(guest_viewport_pointer_down::callback())
-                            on PointerMove(guest_viewport_pointer_move::callback())
-                            on PointerUp(guest_viewport_pointer_up::callback())
-                            on PointerCancel(guest_viewport_pointer_cancel::callback())
-                            on HoverChanged(guest_viewport_hover_changed::callback())
-                            on Wheel(guest_viewport_wheel::callback())
-                            on Magnify(guest_viewport_magnify::callback())
-                    }
-                    if ${ hud.preview_matrix_open() } {
-                        compose_preview_matrix (hud.clone(), Rc::clone(&state))
-                    }
-                    compose_floating_hint (hud.clone())
-                    if ${ hud.hud_visible() && !hud.preview_matrix_open() } {
-                        Column (
-                            position: Position::Absolute,
-                            left: 0,
-                            top: 0,
-                            width: Dimension::FULL,
-                            height: Dimension::FULL,
-                            padding: Padding::hv_px(12, DOCK_BOTTOM_MARGIN),
-                            gap: 8,
-                            justify: JustifyContent::FlexEnd,
-                            align: AlignItems::Center
-                        ) [
-                            IgnoreHitTest,
-                        ] {
-                            if ${ hud.help_open() } {
-                                compose_shortcuts_popover ()
+                            GuestViewportView (
+                                id: "studio_guest_viewport",
+                                state: Some(Rc::clone(&state)),
+                                rev: ${ hud.frame_rev() },
+                                pixel_grid: ${ hud.pixel_grid() },
+                                screen_radius: ${ hud.stage_screen_radius() },
+                                position: Position::Absolute,
+                                left: ${ hud.stage_vis_x() },
+                                top: ${ hud.stage_vis_y() },
+                                width: ${ hud.stage_vis_w() },
+                                height: ${ hud.stage_vis_h() },
+                                animate: (
+                                    left = SNAPPY,
+                                    top = SNAPPY,
+                                    width = SNAPPY,
+                                    height = SNAPPY,
+                                    screen_radius = SNAPPY,
+                                )
+                            )
+                                on SizeChanged(guest_viewport_size_changed::callback())
+                                on PointerDown(guest_viewport_pointer_down::callback())
+                                on PointerMove(guest_viewport_pointer_move::callback())
+                                on PointerUp(guest_viewport_pointer_up::callback())
+                                on PointerCancel(guest_viewport_pointer_cancel::callback())
+                                on HoverChanged(guest_viewport_hover_changed::callback())
+                                on Wheel(guest_viewport_wheel::callback())
+                                on Magnify(guest_viewport_magnify::callback())
+                        }
+                        if ${ hud.preview_matrix_open() } {
+                            compose_preview_matrix (hud.clone(), Rc::clone(&state))
+                        }
+                        compose_floating_hint (hud.clone())
+                        if ${ hud.hud_visible() && !hud.preview_matrix_open() } {
+                            Column (
+                                position: Position::Absolute,
+                                left: 0,
+                                top: 0,
+                                width: Dimension::FULL,
+                                height: Dimension::FULL,
+                                padding: Padding::hv_px(12, DOCK_BOTTOM_MARGIN),
+                                gap: 8,
+                                justify: JustifyContent::FlexEnd,
+                                align: AlignItems::Center
+                            ) [
+                                IgnoreHitTest,
+                            ] {
+                                if ${ hud.help_open() } {
+                                    compose_shortcuts_popover ()
+                                }
+                                if ${ hud.inspector_open() } {
+                                    compose_inspector_popover (hud.clone(), Rc::clone(&state))
+                                }
+                                compose_floating_stage_dock (hud.clone(), Rc::clone(&state))
                             }
-                            if ${ hud.inspector_open() } {
-                                compose_inspector_popover (hud.clone(), Rc::clone(&state))
-                            }
-                            compose_floating_stage_dock (hud.clone(), Rc::clone(&state))
                         }
                     }
-                }
-                if ${ !hud.diag_summary().is_empty() } {
-                    compose_diag_banner (hud.clone(), Rc::clone(&state))
+                    Row (
+                        id: "studio_models_sidebar_wrap",
+                        width: ${
+                            Dimension::px(
+                                if hud.hud_visible() && hud.models_open() { MODELS_PANEL_WIDTH + 1 } else { 0 },
+                            )
+                        },
+                        height: Dimension::FULL,
+                        clip_children: true,
+                        align: AlignItems::Stretch,
+                        shrink: Fixed::ZERO,
+                        animate: (width = SNAPPY)
+                    ) [
+                        HitTarget,
+                    ] {
+                        compose_models_sidebar (models.clone(), Rc::clone(&state))
+                    }
                 }
             }
-            Row (
-                id: "studio_models_sidebar_wrap",
-                width: ${
-                    Dimension::px(
-                        if hud.hud_visible() && hud.models_open() { MODELS_PANEL_WIDTH + 1 } else { 0 },
-                    )
-                },
-                height: Dimension::FULL,
-                clip_children: true,
-                align: AlignItems::Stretch,
-                shrink: Fixed::ZERO,
-                animate: (width = SNAPPY)
-            ) {
-                compose_models_sidebar (models.clone(), Rc::clone(&state))
+            if ${ !hud.diag_summary().is_empty() } {
+                compose_diag_banner (hud.clone(), Rc::clone(&state))
             }
         }
     }

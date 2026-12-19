@@ -313,57 +313,121 @@ pub(crate) struct PreviewTileThumbView {
     pub(crate) rev: u64,
 }
 
+/// Subtract an opaque `occluder` rect from `area`, returning up to 4 disjoint
+/// exposed strips on the stack (zero heap allocations).
+fn subtract_rect(area: Rect, occluder: Rect) -> ([Rect; 4], usize) {
+    let Some(hit) = area.intersect(&occluder) else {
+        return ([area, Rect::ZERO, Rect::ZERO, Rect::ZERO], 1);
+    };
+    let mut out = [Rect::ZERO; 4];
+    let mut len = 0usize;
+    let ax1 = area.x + area.w;
+    let ay1 = area.y + area.h;
+    let hx1 = hit.x + hit.w;
+    let hy1 = hit.y + hit.h;
+    if hit.y > area.y {
+        out[len] = Rect::new(area.x, area.y, area.w, hit.y - area.y);
+        len += 1;
+    }
+    if ay1 > hy1 {
+        out[len] = Rect::new(area.x, hy1, area.w, ay1 - hy1);
+        len += 1;
+    }
+    if hit.x > area.x {
+        out[len] = Rect::new(area.x, hit.y, hit.x - area.x, hit.h);
+        len += 1;
+    }
+    if ax1 > hx1 {
+        out[len] = Rect::new(hx1, hit.y, ax1 - hx1, hit.h);
+        len += 1;
+    }
+    (out, len)
+}
+
 #[mirui::view(component = StageDotGridView, name = "StageDotGridView", priority = 50)]
 pub(crate) fn stage_dot_grid_view(comp: component!(), paint: paint!(), theme: res!(Theme)) {
-    let grid_alpha = comp.bezel_alpha.to_f32().clamp(0.0, 1.0);
-    if grid_alpha <= 0.02 {
-        return;
-    }
     let Some(shared) = comp.state.as_ref() else {
         return;
     };
     let rect = paint.rect();
     let clip = paint.clip();
-
-    // Steady-state Guest ticks only damage `GuestViewportView` (`guest_rect`).
-    // Skip dot-grid work immediately when the viewport is settled and the dirty
-    // clip lies wholly inside the opaque rectangular Guest frame.
-    let (has_frame, guest_rect, settled, is_round, matrix_open) = {
-        let st = shared.borrow();
-        (
-            st.frame.is_some(),
-            st.guest_rect,
-            st.guest_rect == st.stage_target_rect,
-            st.frame_kind == StageFrameKind::Watch,
-            st.preview_matrix_open,
-        )
-    };
-    if !matrix_open && has_frame && settled && !is_round && clip_inside_rect(clip, guest_rect) {
-        return;
-    }
-
     let Some(vis) = rect.intersect(&clip) else {
         return;
     };
+
+    // Subtract the guaranteed-opaque rectangular `GuestViewportView` area from
+    // `vis` without registering any ECS query dependency on `StageDotGridView`.
+    let occluder = {
+        let st = shared.borrow();
+        if st.preview_matrix_open || st.frame.is_none() || st.frame_kind == StageFrameKind::Watch {
+            None
+        } else if st.session.is_asset_mode() {
+            Some(rect)
+        } else if st.guest_rect == st.stage_target_rect {
+            Some(st.guest_rect)
+        } else {
+            // Mid-spring: only subtract the conservative interior overlap
+            // (inset by 8px to tolerate spring overshoot) so newly exposed
+            // margins repaint cleanly with zero ghosting.
+            st.guest_rect
+                .intersect(&st.stage_target_rect)
+                .and_then(|overlap| {
+                    let pad = Fixed::from_int(8);
+                    let w = overlap.w - pad * Fixed::from_int(2);
+                    let h = overlap.h - pad * Fixed::from_int(2);
+                    (w > Fixed::ZERO && h > Fixed::ZERO)
+                        .then(|| Rect::new(overlap.x + pad, overlap.y + pad, w, h))
+                })
+        }
+    };
+
+    let (strips, strip_len) = match occluder {
+        Some(occ) => subtract_rect(vis, occ),
+        None => ([vis, Rect::ZERO, Rect::ZERO, Rect::ZERO], 1),
+    };
+    if strip_len == 0 {
+        return;
+    }
+
+    let grid_alpha = comp.bezel_alpha.to_f32().clamp(0.0, 1.0);
     let surface = theme.resolve(CANVAS);
+    let transform = paint.transform();
+    let quad = paint.quad();
+
+    if grid_alpha <= 0.02 {
+        for &strip in &strips[..strip_len] {
+            paint.draw(&DrawCommand::Fill {
+                area: strip,
+                transform,
+                quad,
+                color: surface,
+                radius: Fixed::ZERO,
+                opa: 255,
+            });
+        }
+        return;
+    }
+
     let dot_color = theme.resolve(STAGE_DOT);
     let dot_opa = (grid_alpha * 255.0).round().clamp(0.0, 255.0) as u8;
+    if dot_opa < 255 {
+        for &strip in &strips[..strip_len] {
+            paint.draw(&DrawCommand::Fill {
+                area: strip,
+                transform,
+                quad,
+                color: surface,
+                radius: Fixed::ZERO,
+                opa: 255,
+            });
+        }
+    }
     if dot_opa == 0 {
         return;
     }
 
     let ox = rect.x.to_int();
     let oy = rect.y.to_int();
-    let vx0 = vis.x.floor().to_int();
-    let vy0 = vis.y.floor().to_int();
-    let vx1 = (vis.x + vis.w).ceil().to_int();
-    let vy1 = (vis.y + vis.h).ceil().to_int();
-    if vx1 <= vx0 || vy1 <= vy0 {
-        return;
-    }
-
-    let transform = paint.transform();
-    let quad = paint.quad();
     DOT_GRID_TILE.with(|cell| {
         let mut guard = cell.borrow_mut();
         let needs_build = !matches!(
@@ -373,60 +437,79 @@ pub(crate) fn stage_dot_grid_view(comp: component!(), paint: paint!(), theme: re
         if needs_build {
             *guard = DotGridTile::new(surface, dot_color);
         }
-        if let Some(tile) = guard.as_ref() {
-            let tx0 = (vx0 - ox).div_euclid(DOT_TILE_PX);
-            let ty0 = (vy0 - oy).div_euclid(DOT_TILE_PX);
-            let tx1 = (vx1 - ox - 1).div_euclid(DOT_TILE_PX);
-            let ty1 = (vy1 - oy - 1).div_euclid(DOT_TILE_PX);
-            let tile_size = Point {
-                x: Fixed::from_int(DOT_TILE_PX),
-                y: Fixed::from_int(DOT_TILE_PX),
-            };
-            for ty in ty0..=ty1 {
-                let py = Fixed::from_int(oy + ty * DOT_TILE_PX);
-                for tx in tx0..=tx1 {
-                    let px = Fixed::from_int(ox + tx * DOT_TILE_PX);
-                    paint.draw(&DrawCommand::Blit {
-                        pos: Point { x: px, y: py },
-                        size: tile_size,
-                        transform,
-                        quad,
-                        texture: &tile.texture,
-                        opa: dot_opa,
-                        radius: Fixed::ZERO,
-                        composite: CompositeMode::SourceOver,
-                    });
-                }
+        let tile_size = Point {
+            x: Fixed::from_int(DOT_TILE_PX),
+            y: Fixed::from_int(DOT_TILE_PX),
+        };
+        for &strip in &strips[..strip_len] {
+            let vx0 = strip.x.floor().to_int();
+            let vy0 = strip.y.floor().to_int();
+            let vx1 = (strip.x + strip.w).ceil().to_int();
+            let vy1 = (strip.y + strip.h).ceil().to_int();
+            if vx1 <= vx0 || vy1 <= vy0 {
+                continue;
             }
-            return;
-        }
-        let first_x = ox + DOT_STEP_PX / 2;
-        let first_y = oy + DOT_STEP_PX / 2;
-        let start_x = if vx0 > first_x {
-            first_x + ((vx0 - first_x + DOT_STEP_PX - 1) / DOT_STEP_PX) * DOT_STEP_PX
-        } else {
-            first_x
-        };
-        let start_y = if vy0 > first_y {
-            first_y + ((vy0 - first_y + DOT_STEP_PX - 1) / DOT_STEP_PX) * DOT_STEP_PX
-        } else {
-            first_y
-        };
-        let mut py = start_y;
-        while py < vy1 {
-            let mut px = start_x;
-            while px < vx1 {
+            if let Some(tile) = guard.as_ref() {
+                let tx0 = (vx0 - ox).div_euclid(DOT_TILE_PX);
+                let ty0 = (vy0 - oy).div_euclid(DOT_TILE_PX);
+                let tx1 = (vx1 - ox - 1).div_euclid(DOT_TILE_PX);
+                let ty1 = (vy1 - oy - 1).div_euclid(DOT_TILE_PX);
+                for ty in ty0..=ty1 {
+                    let py = Fixed::from_int(oy + ty * DOT_TILE_PX);
+                    for tx in tx0..=tx1 {
+                        let px = Fixed::from_int(ox + tx * DOT_TILE_PX);
+                        paint.draw(&DrawCommand::Blit {
+                            pos: Point { x: px, y: py },
+                            size: tile_size,
+                            transform,
+                            quad,
+                            texture: &tile.texture,
+                            opa: dot_opa,
+                            radius: Fixed::ZERO,
+                            composite: CompositeMode::SourceOver,
+                        });
+                    }
+                }
+                continue;
+            }
+            if dot_opa == 255 {
                 paint.draw(&DrawCommand::Fill {
-                    area: Rect::new(px, py, 1, 1),
+                    area: strip,
                     transform,
                     quad,
-                    color: dot_color,
+                    color: surface,
                     radius: Fixed::ZERO,
-                    opa: dot_opa,
+                    opa: 255,
                 });
-                px += DOT_STEP_PX;
             }
-            py += DOT_STEP_PX;
+            let first_x = ox + DOT_STEP_PX / 2;
+            let first_y = oy + DOT_STEP_PX / 2;
+            let start_x = if vx0 > first_x {
+                first_x + ((vx0 - first_x + DOT_STEP_PX - 1) / DOT_STEP_PX) * DOT_STEP_PX
+            } else {
+                first_x
+            };
+            let start_y = if vy0 > first_y {
+                first_y + ((vy0 - first_y + DOT_STEP_PX - 1) / DOT_STEP_PX) * DOT_STEP_PX
+            } else {
+                first_y
+            };
+            let mut py = start_y;
+            while py < vy1 {
+                let mut px = start_x;
+                while px < vx1 {
+                    paint.draw(&DrawCommand::Fill {
+                        area: Rect::new(px, py, 1, 1),
+                        transform,
+                        quad,
+                        color: dot_color,
+                        radius: Fixed::ZERO,
+                        opa: dot_opa,
+                    });
+                    px += DOT_STEP_PX;
+                }
+                py += DOT_STEP_PX;
+            }
         }
     });
 }
@@ -445,9 +528,9 @@ fn draw_rect_shadow(
     let quad = paint.quad();
     let scale_opa = |base: u8| -> u8 { (f32::from(base) * alpha).round().clamp(0.0, 255.0) as u8 };
     let layers: [(i32, i32, i32, u8); 3] = if is_dark {
-        [(10, 8, 16, 42), (6, 5, 11, 74), (3, 2, 7, 118)]
+        [(10, 8, 20, 42), (6, 5, 13, 74), (3, 2, 7, 118)]
     } else {
-        [(10, 8, 16, 14), (6, 5, 11, 24), (3, 2, 7, 38)]
+        [(10, 8, 20, 14), (6, 5, 13, 24), (3, 2, 7, 38)]
     };
     for (spread, dy, bw, opa) in layers {
         let s = Fixed::from_int(spread);
@@ -458,7 +541,7 @@ fn draw_rect_shadow(
             shell.h + s * Fixed::from_int(2),
         );
         if area.intersect(&clip).is_some() {
-            if hollow {
+            if hollow && Fixed::from_int(bw * 2) < area.w.min(area.h) {
                 paint.draw(&DrawCommand::Border {
                     area,
                     transform,
@@ -485,6 +568,7 @@ fn draw_rect_shadow(
 fn draw_machined_shell(
     paint: &mut PaintCtx<'_>,
     shell: Rect,
+    dst: Rect,
     radius: Fixed,
     theme: &Theme,
     alpha: f32,
@@ -500,6 +584,7 @@ fn draw_machined_shell(
     let shadow = theme.resolve(SHADOW);
     let is_dark = theme.resolve(CANVAS).r < 128;
     let opa = |base: u8| -> u8 { (f32::from(base) * alpha).round().clamp(0.0, 255.0) as u8 };
+    let shell_opa = opa(255);
 
     draw_rect_shadow(paint, shell, radius, shadow, alpha, is_dark, hollow);
 
@@ -511,26 +596,69 @@ fn draw_machined_shell(
         shell.h,
     );
     if lip_rect.intersect(&clip).is_some() {
-        paint.draw(&DrawCommand::Fill {
-            area: lip_rect,
-            transform,
-            quad,
-            color: lip,
-            radius,
-            opa: opa(255),
-        });
+        if hollow && shell_opa == 255 {
+            // Opaque shell covers the interior; draw only a perimeter band so
+            // the 3px lower lip and bottom rounded corners skip interior fill.
+            let lip_bw = radius.ceil().max(Fixed::from_int(8));
+            if lip_bw * Fixed::from_int(2) < lip_rect.w.min(lip_rect.h) {
+                paint.draw(&DrawCommand::Border {
+                    area: lip_rect,
+                    transform,
+                    quad,
+                    color: lip,
+                    width: lip_bw,
+                    radius,
+                    opa: 255,
+                });
+            } else {
+                paint.draw(&DrawCommand::Fill {
+                    area: lip_rect,
+                    transform,
+                    quad,
+                    color: lip,
+                    radius,
+                    opa: 255,
+                });
+            }
+        } else {
+            paint.draw(&DrawCommand::Fill {
+                area: lip_rect,
+                transform,
+                quad,
+                color: lip,
+                radius,
+                opa: shell_opa,
+            });
+        }
     }
 
     // Main housing body + outer crisp edge + top specular highlight rim.
     if shell.intersect(&clip).is_some() {
-        paint.draw(&DrawCommand::Fill {
-            area: shell,
-            transform,
-            quad,
-            color: housing,
-            radius,
-            opa: opa(255),
-        });
+        let inset_l = (dst.x - shell.x).max(Fixed::ZERO);
+        let inset_r = ((shell.x + shell.w) - (dst.x + dst.w)).max(Fixed::ZERO);
+        let inset_t = (dst.y - shell.y).max(Fixed::ZERO);
+        let inset_b = ((shell.y + shell.h) - (dst.y + dst.h)).max(Fixed::ZERO);
+        let ring_w = inset_l.max(inset_r).max(inset_t).max(inset_b).ceil();
+        if hollow && ring_w > Fixed::ZERO && ring_w * Fixed::from_int(2) < shell.w.min(shell.h) {
+            paint.draw(&DrawCommand::Border {
+                area: shell,
+                transform,
+                quad,
+                color: housing,
+                width: ring_w,
+                radius,
+                opa: shell_opa,
+            });
+        } else {
+            paint.draw(&DrawCommand::Fill {
+                area: shell,
+                transform,
+                quad,
+                color: housing,
+                radius,
+                opa: shell_opa,
+            });
+        }
         paint.draw(&DrawCommand::Border {
             area: shell,
             transform,
@@ -644,7 +772,13 @@ fn draw_free_card_frame(
     }
 }
 
-fn draw_watch_frame(paint: &mut PaintCtx<'_>, dst: Rect, theme: &Theme, alpha: f32) {
+fn draw_watch_frame(
+    paint: &mut PaintCtx<'_>,
+    dst: Rect,
+    theme: &Theme,
+    alpha: f32,
+    has_frame: bool,
+) {
     let clip = paint.clip();
     let transform = paint.transform();
     let quad = paint.quad();
@@ -784,17 +918,40 @@ fn draw_watch_frame(paint: &mut PaintCtx<'_>, dst: Rect, theme: &Theme, alpha: f
         Fixed::from_f32((outer_r * 2.0).round()),
     );
     let shell_rad = Fixed::from_f32(outer_r.round());
-    draw_rect_shadow(paint, shell, shell_rad, shadow, alpha, is_dark, false);
+    let ring = (5.0 * s).round().max(3.0);
+    let hollow_watch = has_frame && opa(255) == 255;
+    draw_rect_shadow(
+        paint,
+        shell,
+        shell_rad,
+        shadow,
+        alpha,
+        is_dark,
+        hollow_watch,
+    );
 
     if shell.intersect(&clip).is_some() {
-        paint.draw(&DrawCommand::Fill {
-            area: shell,
-            transform,
-            quad,
-            color: housing,
-            radius: shell_rad,
-            opa: opa(255),
-        });
+        let shell_ring_w = Fixed::from_f32((rim - ring + 3.0).ceil().max(4.0));
+        if hollow_watch && shell_ring_w * Fixed::from_int(2) < shell.w.min(shell.h) {
+            paint.draw(&DrawCommand::Border {
+                area: shell,
+                transform,
+                quad,
+                color: housing,
+                width: shell_ring_w,
+                radius: shell_rad,
+                opa: opa(255),
+            });
+        } else {
+            paint.draw(&DrawCommand::Fill {
+                area: shell,
+                transform,
+                quad,
+                color: housing,
+                radius: shell_rad,
+                opa: opa(255),
+            });
+        }
         paint.draw(&DrawCommand::Border {
             area: shell,
             transform,
@@ -847,7 +1004,6 @@ fn draw_watch_frame(paint: &mut PaintCtx<'_>, dst: Rect, theme: &Theme, alpha: f
     }
 
     // Dark recessed circular glass surround right behind the circular Guest clip.
-    let ring = (5.0 * s).round().max(3.0);
     let glass = Rect::new(
         Fixed::from_f32((cx - d * 0.5 - ring).round()),
         Fixed::from_f32((cy - d * 0.5 - ring).round()),
@@ -856,14 +1012,27 @@ fn draw_watch_frame(paint: &mut PaintCtx<'_>, dst: Rect, theme: &Theme, alpha: f
     );
     if glass.intersect(&clip).is_some() {
         let gr = Fixed::from_f32((d * 0.5 + ring).round());
-        paint.draw(&DrawCommand::Fill {
-            area: glass,
-            transform,
-            quad,
-            color: Color::rgb(6, 8, 11),
-            radius: gr,
-            opa: opa(255),
-        });
+        let glass_ring_w = Fixed::from_f32((ring + 3.0).ceil());
+        if hollow_watch && glass_ring_w * Fixed::from_int(2) < glass.w.min(glass.h) {
+            paint.draw(&DrawCommand::Border {
+                area: glass,
+                transform,
+                quad,
+                color: Color::rgb(6, 8, 11),
+                width: glass_ring_w,
+                radius: gr,
+                opa: opa(255),
+            });
+        } else {
+            paint.draw(&DrawCommand::Fill {
+                area: glass,
+                transform,
+                quad,
+                color: Color::rgb(6, 8, 11),
+                radius: gr,
+                opa: opa(255),
+            });
+        }
         paint.draw(&DrawCommand::Border {
             area: glass,
             transform,
@@ -936,7 +1105,7 @@ fn draw_handheld_frame(
         }
     }
 
-    draw_machined_shell(paint, shell, shell_rad, theme, alpha, has_frame);
+    draw_machined_shell(paint, shell, dst, shell_rad, theme, alpha, has_frame);
     draw_screen_opening(
         paint,
         dst,
@@ -1118,7 +1287,7 @@ fn draw_bar_frame(paint: &mut PaintCtx<'_>, dst: Rect, theme: &Theme, alpha: f32
         }
     }
 
-    draw_machined_shell(paint, shell, shell_rad, theme, alpha, has_frame);
+    draw_machined_shell(paint, shell, dst, shell_rad, theme, alpha, has_frame);
     draw_screen_opening(
         paint,
         dst,
@@ -1203,7 +1372,15 @@ fn draw_compact_or_custom_frame(
             dst.w + Fixed::from_int(28),
             dst.h + Fixed::from_int(20),
         );
-        draw_machined_shell(paint, shell, Fixed::from_int(10), theme, alpha, has_frame);
+        draw_machined_shell(
+            paint,
+            shell,
+            dst,
+            Fixed::from_int(10),
+            theme,
+            alpha,
+            has_frame,
+        );
         draw_screen_opening(paint, dst, 3, Fixed::from_int(2), theme, alpha);
         return;
     }
@@ -1317,7 +1494,7 @@ pub(crate) fn stage_bezel_view(comp: component!(), paint: paint!(), theme: res!(
 
     match comp.frame_kind {
         StageFrameKind::Free => draw_free_card_frame(paint, dst, &theme, bezel_alpha, has_frame),
-        StageFrameKind::Watch => draw_watch_frame(paint, dst, &theme, bezel_alpha),
+        StageFrameKind::Watch => draw_watch_frame(paint, dst, &theme, bezel_alpha, has_frame),
         StageFrameKind::Handheld => draw_handheld_frame(paint, dst, &theme, bezel_alpha, has_frame),
         StageFrameKind::Bar => draw_bar_frame(paint, dst, &theme, bezel_alpha, has_frame),
         StageFrameKind::Compact | StageFrameKind::Custom => draw_compact_or_custom_frame(
