@@ -46,6 +46,18 @@ fn pop_visual_widget_for(
     }
 }
 
+pub(crate) fn queue_has_non_display(remaining: usize) -> bool {
+    with_reactive(|runtime| {
+        let count = remaining.min(runtime.dirty_effects.len());
+        runtime.dirty_effects.iter().take(count).any(|entry| {
+            runtime
+                .effects
+                .get(&entry.id)
+                .is_some_and(|effect| effect.borrow().role != BindingRole::Display)
+        })
+    })
+}
+
 pub(crate) fn sort_effect_queue(
     world_id: WorldId,
     remaining: usize,

@@ -97,16 +97,22 @@ fn wake_matching(
 }
 
 pub(crate) fn display_enabled(world: &World, mut entity: Entity) -> bool {
-    if crate::anim::is_exiting_in_tree(world, entity) {
+    if world
+        .storage::<crate::anim::Exiting>()
+        .is_some_and(|exiting| !exiting.is_empty())
+        && crate::anim::is_exiting_in_tree(world, entity)
+    {
         return false;
     }
-    let branches = world.storage::<super::branch::CachedBranchVisibility>();
+    let Some(branches) = world
+        .storage::<super::branch::CachedBranchVisibility>()
+        .filter(|storage| !storage.is_empty())
+    else {
+        return true;
+    };
     let parents = world.storage::<Parent>();
     for _ in 0..=world.live_entity_count() {
-        if branches
-            .and_then(|branches| branches.get(entity))
-            .is_some_and(|branch| !branch.selected)
-        {
+        if branches.get(entity).is_some_and(|branch| !branch.selected) {
             return false;
         }
         let Some(parent) = parents.and_then(|parents| parents.get(entity)) else {
@@ -122,22 +128,31 @@ pub(crate) fn enabled(world: &World, entity: Entity) -> bool {
 }
 
 pub(crate) fn invalid_root(world: &World, mut entity: Entity) -> Option<Entity> {
+    let gates = world
+        .storage::<RetainedEffects>()
+        .filter(|storage| !storage.is_empty())?;
+    let parents = world.storage::<Parent>();
     for _ in 0..=world.live_entity_count() {
-        if let Some(gate) = world.get::<RetainedEffects>(entity)
+        if let Some(gate) = gates.get(entity)
             && (!gate.active || gate.incarnation == u64::MAX || !(gate.valid)(world, entity))
         {
             return Some(entity);
         }
-        entity = world.get::<Parent>(entity)?.0;
+        entity = parents.and_then(|parents| parents.get(entity))?.0;
     }
     None
 }
 
 fn enabled_at(world: &World, mut entity: Entity, issued: u64) -> bool {
-    let gates = world.storage::<RetainedEffects>();
+    let Some(gates) = world
+        .storage::<RetainedEffects>()
+        .filter(|storage| !storage.is_empty())
+    else {
+        return true;
+    };
     let parents = world.storage::<Parent>();
     for _ in 0..=world.live_entity_count() {
-        if let Some(gate) = gates.and_then(|gates| gates.get(entity))
+        if let Some(gate) = gates.get(entity)
             && (!gate.active
                 || gate.incarnation == u64::MAX
                 || gate.incarnation > issued

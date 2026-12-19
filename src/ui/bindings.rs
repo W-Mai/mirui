@@ -26,6 +26,9 @@ pub(crate) fn order_effects(world: &World, remaining: usize) {
     {
         return;
     }
+    if !retained && !schedule::queue_has_non_display(remaining) {
+        return;
+    }
     #[cfg(feature = "perf")]
     crate::trace_span!("reactive.order");
     let ancestry_depth = retained::ancestry_depth(world);

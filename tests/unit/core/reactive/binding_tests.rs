@@ -233,3 +233,64 @@ fn pending_membership_survives_foreign_rotation_and_reused_effect_slots() {
     flush_signal_dirty(&mut second);
     assert_eq!(calls.get(), 3);
 }
+
+#[test]
+fn display_only_queue_reports_no_non_display_and_preserves_maintenance_ordering() {
+    let mut world = World::new();
+    let root = world.spawn_empty();
+    let child = world.spawn_empty();
+    world.insert(child, Parent(root));
+    world.insert(root, CachedBranchVisibility { selected: true });
+    let source = Signal::new(0u32);
+    let log = Rc::new(core::cell::RefCell::new(alloc::vec::Vec::new()));
+
+    let _child_display = with_world_scope(&mut world, || {
+        let source = source.clone();
+        let log = log.clone();
+        Effect::spawn(
+            move || {
+                let v = source.get();
+                log.borrow_mut().push(("child_display", v));
+            },
+            Some(child),
+            BindingRole::Display,
+        )
+    });
+    let _root_display = with_world_scope(&mut world, || {
+        let source = source.clone();
+        let log = log.clone();
+        Effect::spawn(
+            move || {
+                let v = source.get();
+                log.borrow_mut().push(("root_display", v));
+            },
+            Some(root),
+            BindingRole::Display,
+        )
+    });
+    log.borrow_mut().clear();
+
+    source.set(1);
+    assert!(!schedule::queue_has_non_display(2));
+    flush_signal_dirty(&mut world);
+    assert_eq!(log.borrow().len(), 2);
+
+    let _root_maint = with_world_scope(&mut world, || {
+        let source = source.clone();
+        let log = log.clone();
+        Effect::spawn(
+            move || {
+                let v = source.get();
+                log.borrow_mut().push(("root_maint", v));
+            },
+            Some(root),
+            BindingRole::Maintenance,
+        )
+    });
+    log.borrow_mut().clear();
+
+    source.set(2);
+    assert!(schedule::queue_has_non_display(3));
+    flush_signal_dirty(&mut world);
+    assert_eq!(log.borrow()[0], ("root_maint", 2));
+}
