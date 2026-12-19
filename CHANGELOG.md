@@ -5,6 +5,45 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.63.0] - 2026-12-20
+
+### Added
+
+- **Built-in native desktop preview & `.mirx` Asset Studio (`mircc preview`)**:
+  - Added the `mircc preview` subcommand with interactive desktop windowing on macOS, Windows, and Linux GNU plus headless `--snapshot` PNG export across all targets (including static musl builds) for live `.rs`, `mirvm.toml`, and `.mirx` inputs.
+  - Built the interactive Studio HUD with frosted stage dock, Preview Matrix switcher, abstract device form factors, spring-animated stage transitions, dark/light theme sync, keycap hints, state-preserving file hot reload, and native desktop audio playback (macOS AudioToolbox, Windows winmm, Linux runtime ALSA).
+  - Added the `.mirx` Asset Studio for `IMAGE`, `FONT`, `VECTOR`, `FRAMES`, and `AUDIO` chunks with aspect-safe zoom/pan/trackpad gestures, contact-sheet overview, pixel grid, eyedropper, and RGB565/RGBA PNG export.
+  - Added the animated State sidebar backed by `mirvm::inspect` for live editing of scalar, `String` (with IME and Esc revert), `Color`, `Option`, `Enum`, struct, tuple, and collection fields.
+- **Softbuffer desktop surface & presentation pipeline (`mirui::surface::softbuffer`, `mirui::preview`)**:
+  - Added `SoftbufferSurface`, `SoftbufferConfig`, and `SoftbufferHost` behind the `softbuffer` feature with monitor-refresh pacing via `FrameRateCapPlugin`, pointer cursor switching, macOS triple-buffered `IOSurface` presentation, multi-rectangle `DamageRects` tracking (up to 8 disjoint rects), and strided RGBA-to-BGRA/XRGB packing.
+  - Extended `mirui::preview::save_png` to support `RGB565` framebuffers via `TexturePixelsMut::copy_region_from`.
+- **Pointer buttons, trackpad gestures & targeted invalidation (`mirui::input`, `mirui::ui`, `mirui::render`)**:
+  - Added `PointerButton` on pointer press/release events, `InputEvent::Pinch` for trackpad magnification, and entity-local node events `PointerDown`, `PointerMove`, `PointerUp`, `PointerCancel`, `Wheel`, and `Magnify`.
+  - Added `Commands::invalidate_local_rect` for sub-entity partial damage, `PaintCtx::replay_transformed` for zero-allocation transformed `SceneOp` replay, `TexturePixelsMut::copy_region_from`, and `Renderer::recycle_sampled_target` for readback buffer pooling.
+- **Dynamic model reflection & Web Playground recursive inspector (`mirvm`, `mircc`, `extensions/live`, `docs/`)**:
+  - Added `mirvm::inspect`, `SectionKind::ModelTypes`, and strippable `ModelTypesSchema` reflection metadata in `MRVM` modules for recursive runtime inspection and mutation of nested models, enums, structs, tuples, and collections.
+  - Upgraded the Web Playground State drawer to a recursive `mirvm::inspect` tree editor with live `String`, `Color`, and `Enum` editing and `mirui-live` zero-allocation field sync.
+
+### Changed
+
+- **Breaking** — Added `button: PointerButton` to `InputEvent::PointerDown` and `InputEvent::PointerUp`.
+- **Breaking** — `query!(mut T)` now yields `Mut<'w, T>` guards that lazily mark component revisions changed only on actual mutable dereference.
+- **Breaking** — Removed the board-specific `--cfg mirui_esp32c3` `link_section` placement attribute in favor of firmware linker scripts.
+- **Breaking** — Unified `mirvm` dynamic model and component storage onto `VmFieldStorage` alongside `SectionKind::ModelTypes` reflection metadata.
+- **Software renderer, layout, text & runtime performance (`mirui::render::sw`, `mirui::ui`, `mirui::text`, `mirui::ecs`, `mirui::app`)**:
+  - Accelerated software rasterization with integer `rounded_row_spans` for rounded rectangles, capsules, and circles (plus a 4-corner-symmetric fast path for `r <= 16`), active-edge-table (AET) scanline polygon rasterization, RGB565 span blending, fast 1×/2×/DDA/rounded blits, tiled single-sweep RGBA8888 IIR blur with in-place 2×2 HiDPI downsampling and pooled readbacks, exact 1:1 1/2/4/8-bpp coverage glyph blitting, and solid glyph cell fast paths.
+  - Added opaque ancestor `Style` occlusion culling and opaque root clear skipping, separated geometry and paint-only invalidation tiers across `ecs`, `render_system`, and `hit_test`, staged single-pass text layouts while preserving `PaintOnly` on unchanged-size text updates, and settled idle input, lifecycle, and reactive passes in O(1).
+  - Split cold layout/render/app paths for 32 KiB instruction caches, gated inner-loop trace spans behind the `perf` feature, skipped per-glyph `AtlasMap` re-validation in `mirx`, and switched OpenType coverage/class lookups to binary search.
+- Removed manual soft-wrap line breaks from workspace `README.md` files.
+
+### Fixed
+
+- Kept `Transform::classify()` exact for pure translations and scaled/clamped rounded quad radii consistently in `SwRenderer`.
+- Expanded partial damage intersecting `BackgroundBlur` to its full blur sample bounds to eliminate edge ghosting during animated transitions.
+- Ignored hidden reactive branches during preview overlay hit-testing so pointer events reach the guest canvas reliably.
+- Fixed indexed-texture eyedropper/PNG pixel decoding, nested-`App` `OwnerGuard` handling during `text_input::flush`, and Web Playground theme isolation when switching projects.
+- Fixed child scroll offset sign in opaque ancestor occlusion culling, packed `LayoutEntry` width and staged state into 8 bytes to preserve embedded text cache budgets, pre-allocated `LayoutSnapshot.visual_dirty_updates` for zero-allocation first paint-only frames, and restored unconditional pre-tick event notification flushes and idle surface geometry sync.
+
 ## [0.62.0] - 2026-12-17
 
 ### Added
