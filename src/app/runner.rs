@@ -132,6 +132,7 @@ impl<B: Surface, F: RendererFactory<B>> App<B, F> {
             loop {
                 let event = self.backend.poll_event();
                 let Some(event) = event else {
+                    self.sync_surface_geometry(self.backend.viewport());
                     break;
                 };
                 had_events = true;
@@ -427,8 +428,8 @@ impl<B: Surface, F: RendererFactory<B>> App<B, F> {
             .is_some_and(|system| !system.events.buffer.is_empty())
         {
             self.dispatch_gestures();
-            self.flush_event_notifications();
         }
+        self.flush_event_notifications();
 
         let input_end = self.timing_clock_ns();
 

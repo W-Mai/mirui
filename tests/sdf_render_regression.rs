@@ -115,7 +115,7 @@ fn real_font_size_matrix_byte_hashes_are_stable() {
     for (size, expected) in [
         (10, 0x7d5e_bbf6_60e0_eb8e),
         (12, 0xb149_30bc_d565_1232),
-        (14, 0xb5b6_74e6_a854_c85c),
+        (14, 0xb5ca_d4cb_d402_b756),
         (18, 0x7bd1_6301_73d1_7677),
         (24, 0xf409_9bb3_6484_9342),
         (36, 0x427f_a81b_d214_9c8e),

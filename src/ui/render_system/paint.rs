@@ -1274,8 +1274,8 @@ fn first_visible_child_opaquely_covers(
             continue;
         }
         let child_rect = Rect {
-            x: child.rect.x + child_offset.0,
-            y: child.rect.y + child_offset.1,
+            x: child.rect.x - child_offset.0,
+            y: child.rect.y - child_offset.1,
             w: child.rect.w,
             h: child.rect.h,
         };

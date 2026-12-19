@@ -623,7 +623,7 @@ impl TextLayoutCache {
             return None;
         }
         let entry = self.entries.get_mut(slot)?.as_mut()?;
-        if entry.key?.owner != owner || entry.width != Some(width) {
+        if entry.key?.owner != owner || entry.width != LayoutWidth::Constrained(width) {
             return None;
         }
         entry.last_used = self.frame;
@@ -746,8 +746,7 @@ impl TextLayoutCache {
         let entry = LayoutEntry {
             ink: Cell::new((Fixed::ZERO, Rect::ZERO)),
             key: Some(key),
-            width: None,
-            staged: true,
+            width: LayoutWidth::Staged,
             last_used: self.frame,
             order: self.next_order,
             lines: starts.lines..self.lines.len(),
@@ -864,7 +863,9 @@ impl TextLayoutCache {
                         .map(|entry| (slot, entry))
                 })
         {
-            entry.staged = false;
+            if entry.width.is_staged() {
+                entry.width = LayoutWidth::Unconstrained;
+            }
             entry.last_used = self.frame;
             return Ok(TextLayoutHandle {
                 slot: slot as u32,
@@ -883,7 +884,7 @@ impl TextLayoutCache {
             if let Some(slot) = self.entries.iter().position(|entry| {
                 entry
                     .as_ref()
-                    .is_some_and(|entry| entry.staged && entry.key == Some(staged_key))
+                    .is_some_and(|entry| entry.width.is_staged() && entry.key == Some(staged_key))
             }) {
                 let promotable = self.entries[slot]
                     .as_ref()
@@ -891,8 +892,7 @@ impl TextLayoutCache {
                 if promotable {
                     let entry = self.entries[slot].as_mut().unwrap();
                     entry.key = Some(key);
-                    entry.width = request.width;
-                    entry.staged = false;
+                    entry.width = LayoutWidth::from_option(request.width);
                     entry.last_used = self.frame;
                     return Ok(TextLayoutHandle {
                         slot: slot as u32,
@@ -934,8 +934,7 @@ impl TextLayoutCache {
         let entry = LayoutEntry {
             ink: Cell::new((Fixed::ZERO, Rect::ZERO)),
             key,
-            width: request.width,
-            staged: false,
+            width: LayoutWidth::from_option(request.width),
             last_used: self.frame,
             order: self.next_order,
             lines: starts.lines..self.lines.len(),
@@ -1225,7 +1224,7 @@ impl TextLayoutCache {
         for (slot, entry) in self.entries.iter_mut().enumerate() {
             let keep = entry
                 .as_ref()
-                .filter(|entry| !entry.staged)
+                .filter(|entry| !entry.width.is_staged())
                 .and_then(|entry| entry.key.map(|key| (key.owner, entry.last_used)))
                 .is_some_and(|(owner, last_used)| keep_owner(owner, last_used));
             if !keep && entry.take().is_some() {
@@ -1360,13 +1359,32 @@ impl OutputStarts {
     }
 }
 
+#[derive(Clone, Copy, Eq, PartialEq)]
+enum LayoutWidth {
+    Unconstrained,
+    Staged,
+    Constrained(i32),
+}
+
+impl LayoutWidth {
+    const fn from_option(width: Option<i32>) -> Self {
+        match width {
+            Some(width) => Self::Constrained(width),
+            None => Self::Unconstrained,
+        }
+    }
+
+    const fn is_staged(self) -> bool {
+        matches!(self, Self::Staged)
+    }
+}
+
 struct LayoutEntry {
     // Zero is never a target scale. The layout key already covers the font
     // identities, revisions, text and paragraph geometry.
     ink: Cell<(Fixed, Rect)>,
     key: Option<LayoutKey>,
-    width: Option<i32>,
-    staged: bool,
+    width: LayoutWidth,
     last_used: u32,
     order: u64,
     lines: core::ops::Range<usize>,

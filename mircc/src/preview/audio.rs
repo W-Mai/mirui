@@ -528,19 +528,13 @@ mod platform {
                 let p = unsafe { dlsym(lib, name.as_ptr()) };
                 (!p.is_null()).then_some(p)
             };
-            let (open, set_params, writei, recover, close): (
-                FnOpen,
-                FnSetParams,
-                FnWriteI,
-                FnRecover,
-                FnClose,
-            ) = unsafe {
+            let (open, set_params, writei, recover, close) = unsafe {
                 (
-                    std::mem::transmute(sym(c"snd_pcm_open")?),
-                    std::mem::transmute(sym(c"snd_pcm_set_params")?),
-                    std::mem::transmute(sym(c"snd_pcm_writei")?),
-                    std::mem::transmute(sym(c"snd_pcm_recover")?),
-                    std::mem::transmute(sym(c"snd_pcm_close")?),
+                    std::mem::transmute::<*mut c_void, FnOpen>(sym(c"snd_pcm_open")?),
+                    std::mem::transmute::<*mut c_void, FnSetParams>(sym(c"snd_pcm_set_params")?),
+                    std::mem::transmute::<*mut c_void, FnWriteI>(sym(c"snd_pcm_writei")?),
+                    std::mem::transmute::<*mut c_void, FnRecover>(sym(c"snd_pcm_recover")?),
+                    std::mem::transmute::<*mut c_void, FnClose>(sym(c"snd_pcm_close")?),
                 )
             };
 

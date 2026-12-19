@@ -274,6 +274,7 @@ mod tests {
             &InputEvent::PointerDown {
                 kind: crate::input::event::input::PointerKind::Mouse,
                 id: 0,
+                button: crate::input::event::input::PointerButton::Primary,
                 x: Fixed::ZERO,
                 y: Fixed::ZERO,
             },

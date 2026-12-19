@@ -11,7 +11,7 @@ use std::sync::Arc;
 
 #[cfg(not(any(target_os = "android", target_os = "ios")))]
 use winit::application::ApplicationHandler;
-use winit::event::{ElementState, KeyEvent, MouseButton, WindowEvent};
+use winit::event::{ElementState, KeyEvent, WindowEvent};
 #[cfg(not(any(target_os = "android", target_os = "ios")))]
 use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop};
 use winit::keyboard::Key;

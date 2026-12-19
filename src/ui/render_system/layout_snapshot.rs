@@ -919,7 +919,7 @@ fn build_initial_layout_snapshot(
         entities,
         entity_to_pos: Vec::with_capacity(entity_index_capacity),
         node_rects: Vec::with_capacity(node_count),
-        visual_dirty_updates: Vec::new(),
+        visual_dirty_updates: Vec::with_capacity(node_count),
         seeded_geometry_revision: None,
         seeded_output_scale: Fixed::ZERO,
         seeded_paint_revision: 0,
@@ -940,6 +940,11 @@ fn rebuild_snapshot_entities(world: &World, root: Entity, snapshot: &mut LayoutS
     snapshot.entities.clear();
     collect_entities_preorder(world, root, &mut snapshot.entities);
     snapshot.rebuild_entity_index();
+    let entity_count = snapshot.entities.len();
+    if snapshot.visual_dirty_updates.capacity() < entity_count {
+        snapshot.visual_dirty_updates.clear();
+        snapshot.visual_dirty_updates.reserve(entity_count);
+    }
 }
 
 #[inline(never)]
