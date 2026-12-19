@@ -20,12 +20,6 @@ type ResourceSlot = Option<Box<dyn Any>>;
 type ResourceMap = HashMap<TypeId, ResourceSlot, FxBuildHasher>;
 
 // Share table probes across typed accessors instead of inlining one per type.
-// SAFETY: only the C3 board build selects esp-hal's executable .rwtext.*.
-// Keep the probes in separate sections so unused functions can be discarded.
-#[cfg_attr(
-    all(mirui_esp32c3, not(debug_assertions)),
-    unsafe(link_section = ".rwtext.mirui.component_storage")
-)]
 #[inline(never)]
 fn component_storage<'a>(
     storages: &'a HashMap<TypeId, Box<dyn ComponentStorage>, FxBuildHasher>,
@@ -34,10 +28,6 @@ fn component_storage<'a>(
     storages.get(type_id).map(Box::as_ref)
 }
 
-#[cfg_attr(
-    all(mirui_esp32c3, not(debug_assertions)),
-    unsafe(link_section = ".rwtext.mirui.component_storage_mut")
-)]
 #[inline(never)]
 fn component_storage_mut(
     storages: &mut HashMap<TypeId, Box<dyn ComponentStorage>, FxBuildHasher>,
@@ -55,19 +45,11 @@ fn component_storage_or_insert(
     storages.entry(type_id).or_insert_with(create)
 }
 
-#[cfg_attr(
-    all(mirui_esp32c3, not(debug_assertions)),
-    unsafe(link_section = ".rwtext.mirui.resource_value")
-)]
 #[inline(never)]
 fn resource_value(resources: &ResourceMap, type_id: TypeId) -> Option<&dyn Any> {
     resources.get(&type_id)?.as_deref()
 }
 
-#[cfg_attr(
-    all(mirui_esp32c3, not(debug_assertions)),
-    unsafe(link_section = ".rwtext.mirui.resource_slot_mut")
-)]
 #[inline(never)]
 fn resource_slot_mut(resources: &mut ResourceMap, type_id: TypeId) -> Option<&mut ResourceSlot> {
     resources.get_mut(&type_id)

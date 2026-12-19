@@ -906,13 +906,19 @@ Complete board bring-up implementations live in [`W-Mai/mirui-examples`](https:/
 | **[`esp32c3-chord-prompter`](https://github.com/W-Mai/mirui-examples/tree/main/examples/esp32c3-chord-prompter)** | ESP32-C3 Super Mini + ST7735S + BLE radio (`esp-radio` + `trouble-host`) | Async Embassy runtime combining BLE GATT song uploads from a browser controller with real-time beat-aligned chord prompting on a `128×128` TFT. |
 | **[`nuttx_demo`](https://github.com/W-Mai/mirui-examples/tree/main/examples/nuttx_demo)** | Apache NuttX `rv-virt:fb` (QEMU `virtio-gpu`) | POSIX `/dev/fb0` framebuffer (`RGB565` / `RGBA8888`), touch + keyboard event polling, and partial refresh via the `nuttx` backend feature. |
 
-### ESP32-C3 instruction RAM {#esp32c3-iram}
+### Placing hot paths in instruction RAM {#hot-code-iram}
 
-For ESP32-C3 boards using esp-hal, identify the board in the target's `.cargo/config.toml`. The entry below keeps the standard linker script. Merge the last two arguments into any existing target flags.
+On XIP MCUs with small instruction caches, moving hot `mirui` modules from Flash into executable RAM (`.rwtext` on `esp-hal`, `.itcm` / `.ramfunc` on Cortex-M, etc.) can eliminate Flash cache-miss stalls. Because executable section names and RAM budgets vary by chip and board, `mirui` stays chip-agnostic and leaves code placement to the firmware's own linker script.
 
-```toml
-[target.riscv32imc-unknown-none-elf]
-rustflags = ["-C", "link-arg=-Tlinkall.x", "--cfg", "mirui_esp32c3"]
+With `esp-hal`, enable its `.rwtext` linker hook (`ESP_HAL_CONFIG_USE_RWTEXT_LD_HOOK = "true"` in `.cargo/config.toml`) and provide a board-local `rwtext_hook.x` on the linker search path (via `build.rs` `cargo:rustc-link-search`). Include both `.literal.*` and `.text.*` so Xtensa PC-relative literal pools stay next to their functions:
+
+```ld
+/* rwtext_hook.x — adjust the module list to fit your chip's IRAM budget */
+*(.literal.*mirui*ecs*world* .text.*mirui*ecs*world*)
+*(.literal.*mirui*app*frame* .text.*mirui*app*frame*)
+*(.literal.*mirui*app*runner* .text.*mirui*app*runner*)
+*(.literal.*mirui*ui*render_system* .text.*mirui*ui*render_system*)
+*(.literal.*mirui*render*backends*sw*rect_fill* .text.*mirui*render*backends*sw*rect_fill*)
 ```
 
-With debug assertions disabled, mirui places four shared ECS component and resource lookup functions in esp-hal's `.rwtext` section. Their size depends on the build. Check the linked stack reservation and measure stack use under load, since instruction RAM shares space with data on this chip. Omit the board flag to keep the normal code placement. Other boards can use the same Rust target triple.
+Because `rwtext_hook.x` is included inside `.rwtext` before `_rwtext_len`, `esp-hal` accounts for the extra IRAM usage automatically. Always check the linked `.rwtext` / stack reservation and measure peak stack use under load—especially on MCUs where instruction RAM shares SRAM with heap and stack. For Cortex-M or other HALs, place the selected `.text.*` input sections in that target's executable RAM section (such as `.itcm` or `.ramfunc`).

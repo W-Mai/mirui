@@ -903,13 +903,19 @@ impl AudioSink for I2sAudioSink {
 | **[`esp32c3-chord-prompter`](https://github.com/W-Mai/mirui-examples/tree/main/examples/esp32c3-chord-prompter)** | ESP32-C3 Super Mini + ST7735S + BLE 射频（`esp-radio` + `trouble-host`） | 基于 Embassy 异步运行时的浏览器 BLE GATT 曲谱下发，与 `128×128` 屏上的节拍同步和弦提词 UI 并行运行。 |
 | **[`nuttx_demo`](https://github.com/W-Mai/mirui-examples/tree/main/examples/nuttx_demo)** | Apache NuttX `rv-virt:fb`（QEMU `virtio-gpu`） | 通过 `nuttx` 后端特性接入 POSIX `/dev/fb0`（支持 `RGB565` / `RGBA8888`）、触控与键盘轮询以及局部刷新。 |
 
-### ESP32-C3 指令 RAM {#esp32c3-iram}
+### 将热路径代码放入指令 RAM {#hot-code-iram}
 
-使用 esp-hal 的 ESP32-C3 工程在目标的 `.cargo/config.toml` 中标明板型。已有 `rustflags` 时保留原参数，追加最后两项即可。
+在指令缓存较小的 XIP 单片机上，把 `mirui` 的高频模块从 Flash 移入可执行 RAM（如 `esp-hal` 的 `.rwtext`、Cortex-M 的 `.itcm` / `.ramfunc` 等）可显著消除 Flash XIP 缓存抖动。由于不同芯片和 HAL 的可执行段名与片上 RAM 预算差异很大，`mirui` 框架本身不写死芯片或链接段，而是由固件工程按板级预算通过链接脚本自行配置。
 
-```toml
-[target.riscv32imc-unknown-none-elf]
-rustflags = ["-C", "link-arg=-Tlinkall.x", "--cfg", "mirui_esp32c3"]
+以 `esp-hal` 为例，在 `.cargo/config.toml` 中开启其内置 `.rwtext` 钩子（`ESP_HAL_CONFIG_USE_RWTEXT_LD_HOOK = "true"`），并在链接搜索路径（如 `build.rs` 的 `cargo:rustc-link-search`）下提供板级 `rwtext_hook.x`。需同时匹配 `.literal.*` 与 `.text.*`，确保 Xtensa 架构的字面量池紧邻函数体：
+
+```ld
+/* rwtext_hook.x — 按具体芯片的 IRAM 余量增删模块 */
+*(.literal.*mirui*ecs*world* .text.*mirui*ecs*world*)
+*(.literal.*mirui*app*frame* .text.*mirui*app*frame*)
+*(.literal.*mirui*app*runner* .text.*mirui*app*runner*)
+*(.literal.*mirui*ui*render_system* .text.*mirui*ui*render_system*)
+*(.literal.*mirui*render*backends*sw*rect_fill* .text.*mirui*render*backends*sw*rect_fill*)
 ```
 
-关闭调试断言时，mirui 将四个共用的 ECS 组件和资源查询函数放入 esp-hal 的 `.rwtext` 段。实际大小取决于构建配置。C3 的指令与数据共享片上 RAM，请检查链接后的栈预留，并在实际负载下测量栈用量。去掉板型标记即可沿用普通代码布局。其他芯片也可能使用相同的 Rust 目标三元组。
+`rwtext_hook.x` 会被包含在 `.rwtext` 内、`_rwtext_len` 之前，`esp-hal` 会自动计入 IRAM 边界。启用后请务必检查链接产物的 `.rwtext` 体量与栈预留，并在真实负载下实测峰值栈用量——尤其在指令与数据共享片上 SRAM 的芯片上。Cortex-M 或其他 HAL 可按对应链接脚本将选定 `.text.*` 放入 `.itcm` / `.ramfunc` 等可执行 RAM 段。
