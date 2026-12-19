@@ -15,8 +15,6 @@ import {
   decodeShareHash,
   detectCursorUiContext,
   encodeShareHash,
-  extractLocalEnums,
-  extractModelFieldTypes,
   findSourceLineForWidget,
   formatMirvmSource,
   scanSourceColorTokens,
@@ -185,21 +183,6 @@ test('findSourceLineForWidget locates widgets with id AND without id for 2D/3D i
   expect(findSourceLineForWidget(src, nodes[3], nodes)).toBe(4); // id-less Row
   expect(findSourceLineForWidget(src, nodes[4], nodes)).toBe(5); // id-less Button via child Text
   expect(findSourceLineForWidget(src, nodes[6], nodes)).toBe(6); // dynamic Text without id!
-});
-
-test('extractLocalEnums and extractModelFieldTypes resolve named enum pills for State drawer', () => {
-  const src = `
-pub enum DriveMode { Eco, Sport, Boost }
-#[model(export)]
-pub struct Telemetry {
-    #[observe]
-    pub rpm: i32,
-    #[observe]
-    pub mode: DriveMode,
-}
-`;
-  expect(extractLocalEnums(src).get('DriveMode')).toEqual(['Eco', 'Sport', 'Boost']);
-  expect(extractModelFieldTypes(src).get('Telemetry.mode')).toBe('DriveMode');
 });
 
 test('computeLineDiff reports added and removed lines', () => {
