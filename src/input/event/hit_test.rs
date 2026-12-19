@@ -131,7 +131,6 @@ fn register_geometry_watches(world: &mut World) {
     use crate::ecs::world::RevisionGroup;
     world.watch_component_revision::<crate::ui::dirty::Dirty>();
     world.watch_component_revision::<crate::ui::dirty::VisualDirty>();
-    world.watch_component_in_group::<crate::ui::dirty::Dirty>(RevisionGroup::Geometry);
     world.watch_component_in_group::<crate::ui::widgets::transform::WidgetTransform>(
         RevisionGroup::Geometry,
     );
@@ -142,7 +141,6 @@ fn register_geometry_watches(world: &mut World) {
         RevisionGroup::Geometry,
     );
     world.watch_component_in_group::<ScrollOffset>(RevisionGroup::Geometry);
-    world.watch_component_in_group::<crate::ui::Style>(RevisionGroup::Geometry);
     world.watch_component_in_group::<HitTarget>(RevisionGroup::Geometry);
     world.watch_component_in_group::<IgnoreHitTest>(RevisionGroup::Geometry);
     world.watch_component_in_group::<crate::ui::Hidden>(RevisionGroup::Geometry);
@@ -300,6 +298,22 @@ fn collect_geometry(
     }
 }
 
+pub(crate) fn sync_unchanged_layout_revision(
+    world: &mut World,
+    root: Entity,
+    logical_w: u16,
+    logical_h: u16,
+    geom_rev: u64,
+) {
+    let layout_rev = world.component_revision::<crate::ui::dirty::Dirty>();
+    if let Some(geometry) = world.resource_mut::<HitTestGeometry>()
+        && geometry.matches(root, logical_w, logical_h)
+        && geometry.geometry_group_revision == geom_rev
+    {
+        geometry.layout_revision = layout_rev;
+    }
+}
+
 /// Refresh retained input geometry from the layout snapshot produced in the
 /// same pass. The backing allocation is cleared and reused.
 pub(crate) fn update_hit_test_geometry(
@@ -315,7 +329,10 @@ pub(crate) fn update_hit_test_geometry(
     let layout_rev = world.component_revision::<crate::ui::dirty::Dirty>();
     let visual_rev = world.component_revision::<crate::ui::dirty::VisualDirty>();
     let geom_rev = world.revision_group(crate::ecs::world::RevisionGroup::Geometry);
-    if let Some(geometry) = world.resource_mut::<HitTestGeometry>()
+    let style_reconciled = world.is_watching_component_entities::<crate::ui::Style>()
+        && !world.has_pending_component_changes();
+    if style_reconciled
+        && let Some(geometry) = world.resource_mut::<HitTestGeometry>()
         && geometry.matches(root, logical_w, logical_h)
         && geometry.layout_revision == layout_rev
         && geometry.geometry_group_revision == geom_rev

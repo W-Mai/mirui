@@ -1,7 +1,8 @@
 use super::text_layout::{
     TextInputReuse, TextLayoutFailure, apply_input_intrinsic, apply_static_glyph_intrinsic,
     apply_text_intrinsic, layout_text_node, layout_text_tree, prepare_text_geometry,
-    publish_text_geometry, reuse_text_inputs, reuse_text_intrinsic, visible_text_owner,
+    publish_text_geometry, resolve_text_layout, reuse_text_inputs, reuse_text_intrinsic,
+    text_layout_owner, visible_text_owner,
 };
 use super::{output_plan, prepared_paint::PreparedPaint};
 use crate::ecs::{Entity, World};
@@ -242,6 +243,8 @@ fn prune_parked_children(world: &World, node: &mut LayoutNode) {
     }
 }
 
+#[cold]
+#[inline(never)]
 fn prune_parked_layout_nodes(
     world: &World,
     root: Entity,
@@ -476,6 +479,7 @@ fn safe_area_padding(authored: Dimension, inset: Fixed) -> Dimension {
 
 // Incremental callers have delivered input invalidations before entering here.
 // Explicit layout preparation continues to inspect all current inputs.
+#[inline(never)]
 fn prepare_local_layout(
     world: &mut World,
     snapshot: &mut LayoutSnapshot,
@@ -565,6 +569,380 @@ fn prepare_local_layout(
     Ok(true)
 }
 
+const MAX_IN_PLACE_TEXT_DIRTY: usize = 16;
+
+#[derive(Clone, Copy)]
+struct InPlaceTextCandidate {
+    entity: Entity,
+    pos: usize,
+    owner: u64,
+    depends_w: bool,
+    depends_h: bool,
+    old_measure: crate::text::TextMeasure,
+    old_padded: (Fixed, Fixed),
+}
+
+/// Resolve active `Dirty` leaf `Text` updates in place when tree structure,
+/// styles, transforms, fonts, and the updated text's layout dimensions are all
+/// unchanged. On success, dirty flags are promoted to `VisualDirty` and the
+/// caller stays on the O(dirty) `PaintOnly` path while keeping `PreparedPaint`
+/// and `HitTestGeometry` intact.
+#[inline(never)]
+pub(super) fn try_update_geometry_preserving_text(
+    world: &mut World,
+    root: Entity,
+    snapshot: &mut LayoutSnapshot,
+    output_scale: Fixed,
+    paint_rev: u64,
+) -> Result<bool, TextLayoutFailure> {
+    use crate::text::{TextLayoutHandle, TextMeasure};
+    use crate::ui::widgets::Text;
+
+    let geom_rev = world.revision_group(crate::ecs::world::RevisionGroup::Geometry);
+    if snapshot.bindings_pending
+        || !world.is_watching_component_entities::<Style>()
+        || world.has_pending_component_changes()
+        || !snapshot.maintenance_current(world)
+        || !snapshot.scroll_config_current(world)
+        || super::damage::needs_geometry_preparation(world)
+        || snapshot.seeded_has_transforms_or_clips
+        || super::scroll::needs_tracking(world)
+        || snapshot.node_rects.len() != snapshot.entities.len()
+        || snapshot.seeded_geometry_revision != Some(geom_rev)
+        || snapshot.seeded_output_scale != output_scale
+        || snapshot.seeded_paint_revision != paint_rev
+        || ui::branch::is_hidden_in_tree(world, root)
+        || world
+            .storage::<ui::layout_binding::LayoutBinding>()
+            .is_some_and(|storage| !storage.is_empty())
+        || crate::input::event::runtime::size_observer_count(world) != 0
+        || ui::view::ViewRegistry::has_layout_updates(world)
+    {
+        return Ok(false);
+    }
+    let font_inputs = FontInputs::capture(world);
+    if !snapshot.font_inputs.matches(&font_inputs) {
+        return Ok(false);
+    }
+
+    let mut candidates = [None; MAX_IN_PLACE_TEXT_DIRTY];
+    let mut count = 0usize;
+    {
+        let Some(dirty_storage) = world
+            .storage::<ui::dirty::Dirty>()
+            .filter(|storage| !storage.is_empty())
+        else {
+            return Ok(false);
+        };
+        let Some(text_outputs) = world.resource::<Outputs<TextGeometry>>() else {
+            return Ok(false);
+        };
+        let storage = text_outputs.storage();
+        for &entity in dirty_storage.entities() {
+            let Some(pos) = snapshot.position_of(entity) else {
+                continue;
+            };
+            if count == MAX_IN_PLACE_TEXT_DIRTY || entity == root {
+                return Ok(false);
+            }
+            let Some(text) = world.get::<Text>(entity) else {
+                return Ok(false);
+            };
+            if text.is_localized() {
+                return Ok(false);
+            }
+            let Some(style) = world.get::<Style>(entity) else {
+                return Ok(false);
+            };
+            if world
+                .get::<Children>(entity)
+                .is_some_and(|children| !children.0.is_empty())
+                || world.has::<crate::text::TextPath>(entity)
+                || world.has::<ui::widgets::TextInput>(entity)
+                || world.has::<ui::widgets::StaticGlyphRun>(entity)
+                || world.has::<ui::widgets::Icon>(entity)
+                || world.has::<ui::widgets::Button>(entity)
+                || world.has::<ui::RespectSafeArea>(entity)
+            {
+                return Ok(false);
+            }
+            let depends_w = matches!(style.layout.width, Dimension::Auto | Dimension::Content)
+                || style.layout.min_width == Dimension::Content
+                || style.layout.max_width == Dimension::Content;
+            let depends_h = matches!(style.layout.height, Dimension::Auto | Dimension::Content)
+                || style.layout.min_height == Dimension::Content
+                || style.layout.max_height == Dimension::Content;
+            let owner = text_layout_owner(entity);
+            let (old_measure, old_padded) = if !depends_w && !depends_h {
+                (TextMeasure::default(), (Fixed::ZERO, Fixed::ZERO))
+            } else if !depends_w {
+                let Some(old_handle) = world.get::<TextLayoutHandle>(entity).copied() else {
+                    return Ok(false);
+                };
+                let Some(old_measure) = storage.layouts.entry_measure(old_handle) else {
+                    return Ok(false);
+                };
+                let old_padded =
+                    crate::ui::widgets::text::padded_text_intrinsic_size(style, old_measure);
+                (old_measure, old_padded)
+            } else {
+                let Some(old_handle) = world.get::<TextLayoutHandle>(entity).copied() else {
+                    return Ok(false);
+                };
+                let Some(old_layout_measure) = storage.layouts.entry_measure(old_handle) else {
+                    return Ok(false);
+                };
+                let Some(old_unconstrained) = storage.layouts.unique_measurement(owner) else {
+                    return Ok(false);
+                };
+                if old_layout_measure != old_unconstrained {
+                    return Ok(false);
+                }
+                let old_padded =
+                    crate::ui::widgets::text::padded_text_intrinsic_size(style, old_unconstrained);
+                (old_unconstrained, old_padded)
+            };
+            candidates[count] = Some(InPlaceTextCandidate {
+                entity,
+                pos,
+                owner,
+                depends_w,
+                depends_h,
+                old_measure,
+                old_padded,
+            });
+            count += 1;
+        }
+    }
+    if count == 0 {
+        return Ok(false);
+    }
+
+    if let Some(cache) = world.resource::<Outputs<TextGeometry>>() {
+        cache.storage_mut().layouts.retire_owners(|owner| {
+            candidates[..count]
+                .iter()
+                .any(|candidate| candidate.is_some_and(|c| c.owner == owner))
+        });
+    }
+
+    let mut handles = [None; MAX_IN_PLACE_TEXT_DIRTY];
+    for i in 0..count {
+        let candidate = candidates[i].unwrap();
+        let rect = snapshot.node_rects[candidate.pos];
+        if candidate.depends_w {
+            let mut probe = LayoutNode::new(LayoutStyle::default());
+            apply_text_intrinsic(world, candidate.entity, &mut probe)?;
+            if probe.intrinsic_width != Some(candidate.old_padded.0)
+                || (candidate.depends_h && probe.intrinsic_height != Some(candidate.old_padded.1))
+            {
+                return Ok(false);
+            }
+            let Some(laid_out) = resolve_text_layout(world, candidate.entity, rect.w)? else {
+                return Ok(false);
+            };
+            if laid_out.measure.width != candidate.old_measure.width
+                || (candidate.depends_h && laid_out.measure.height != candidate.old_measure.height)
+            {
+                return Ok(false);
+            }
+            handles[i] = Some(laid_out.handle);
+        } else {
+            let Some(laid_out) = resolve_text_layout(world, candidate.entity, rect.w)? else {
+                return Ok(false);
+            };
+            if candidate.depends_h && laid_out.measure.height != candidate.old_measure.height {
+                return Ok(false);
+            }
+            handles[i] = Some(laid_out.handle);
+        }
+    }
+
+    for i in 0..count {
+        let entity = candidates[i].unwrap().entity;
+        let handle = handles[i].unwrap();
+        world.insert(entity, handle);
+    }
+    // Drain the `TextLayoutHandle` query notifications just queued by `insert`
+    // before clearing `Dirty`, so `has_pending_component_changes()` stays false
+    // and `PaintOnly` damage collection runs directly on the updated leaves.
+    ui::view::ViewRegistry::invalidate_queries(world);
+    for candidate in candidates[..count].iter().flatten() {
+        world.remove::<ui::dirty::Dirty>(candidate.entity);
+        world.invalidate_visual(candidate.entity);
+    }
+    snapshot.text_inputs = TextInputRevisions::capture(world);
+    crate::input::event::hit_test::sync_unchanged_layout_revision(
+        world,
+        root,
+        snapshot.logical_w,
+        snapshot.logical_h,
+        geom_rev,
+    );
+    Ok(true)
+}
+
+#[cold]
+#[inline(never)]
+fn clear_hidden_root_layout(world: &mut World) {
+    output_plan::invalidate_structure(world);
+    if let Some(cache) = world.resource::<Outputs<TextGeometry>>() {
+        cache
+            .storage_mut()
+            .layouts
+            .begin_frame_with_owner_filter(|_| false);
+    }
+}
+
+#[cold]
+#[inline(never)]
+fn reserve_initial_layout_storage(world: &mut World, root: Entity) -> LayoutStorageDemand {
+    let mut demand = LayoutStorageDemand::default();
+    count_layout_storage(world, root, &mut demand);
+    if demand.parked_roots > 0 {
+        world.reserve_dirty_traversal_stack();
+    }
+    if demand.missing_visual_dirty > 0 {
+        world.reserve_component_storage::<ui::dirty::VisualDirty>(
+            demand.max_entity_id,
+            demand.missing_visual_dirty,
+        );
+    }
+    if demand.missing_scroll_bounds > 0 {
+        crate::input::event::scroll::bounds::reserve(
+            world,
+            demand.max_entity_id,
+            demand.missing_scroll_bounds,
+        );
+    }
+    if demand.missing_computed > 0 {
+        world.reserve_component_storage::<ui::ComputedRect>(
+            demand.max_entity_id,
+            demand.missing_computed,
+        );
+    }
+    if demand.missing_prev > 0 {
+        world.reserve_component_storage::<ui::dirty::PaintedCoverage>(
+            demand.max_entity_id,
+            demand.missing_prev,
+        );
+    }
+    if demand.missing_text_handles > 0 {
+        world.reserve_component_storage::<crate::text::TextLayoutHandle>(
+            demand.max_entity_id,
+            demand.missing_text_handles,
+        );
+    }
+    if demand.missing_input_handles > 0 {
+        world.reserve_component_storage::<ui::widgets::text_editing::geometry::TextEditingLayoutHandle>(
+            demand.max_entity_id,
+            demand.missing_input_handles,
+        );
+    }
+    demand
+}
+
+#[cold]
+#[inline(never)]
+fn begin_text_frame_from_tree(world: &World, root: Entity, entities: &mut Vec<Entity>) {
+    entities.clear();
+    collect_entities_preorder(world, root, entities);
+    entities.sort_unstable_by_key(|entity| (entity.id, entity.generation));
+    if let Some(cache) = world.resource::<Outputs<TextGeometry>>() {
+        cache
+            .storage_mut()
+            .layouts
+            .begin_frame_with_owner_filter(|owner| visible_text_owner(world, entities, owner));
+    }
+    entities.clear();
+}
+
+#[cold]
+#[inline(never)]
+fn refresh_structural_layout_tree(
+    world: &mut World,
+    root: Entity,
+    snapshot: &mut LayoutSnapshot,
+    changes: &mut LayoutTreeChanges,
+) -> Result<bool, TextLayoutFailure> {
+    let refreshed = refresh_layout_tree(
+        world,
+        root,
+        &mut snapshot.layout_tree,
+        &mut snapshot.parked,
+        changes,
+    );
+    if changes.structure || !matches!(refreshed, Ok(true)) {
+        snapshot.invalidate_geometry_plan();
+        output_plan::invalidate_structure(world);
+    }
+    refreshed
+}
+
+#[cold]
+#[inline(never)]
+#[allow(clippy::too_many_arguments)]
+fn build_initial_layout_snapshot(
+    world: &mut World,
+    root: Entity,
+    logical_w: u16,
+    logical_h: u16,
+    initial_demand: Option<&LayoutStorageDemand>,
+    entities: Vec<Entity>,
+    parked_changed: &mut bool,
+) -> Result<Option<Box<LayoutSnapshot>>, TextLayoutFailure> {
+    output_plan::invalidate_structure(world);
+    let node_count = initial_demand.map_or(0, |demand| demand.nodes);
+    let entity_index_capacity = initial_demand.map_or(0, |demand| {
+        (demand.max_entity_id as usize).saturating_add(1)
+    });
+    let parked_capacity = initial_demand.map_or(0, |demand| demand.parked_roots);
+    let mut parked = Vec::with_capacity(parked_capacity);
+    let Some(layout_tree) =
+        build_retained_layout_tree(world, root, true, &mut parked, parked_changed)?
+    else {
+        return Ok(None);
+    };
+    Ok(Some(Box::new(LayoutSnapshot {
+        root,
+        logical_w,
+        logical_h,
+        valid: false,
+        bindings_pending: false,
+        scroll_config_revision: [0; 2],
+        maintenance_revisions: [0; 6],
+        font_inputs: FontInputs::default(),
+        text_inputs: None,
+        layout_tree,
+        parked,
+        reachable: Vec::new(),
+        entities,
+        entity_to_pos: Vec::with_capacity(entity_index_capacity),
+        node_rects: Vec::with_capacity(node_count),
+        visual_dirty_updates: Vec::new(),
+        seeded_geometry_revision: None,
+        seeded_output_scale: Fixed::ZERO,
+        seeded_paint_revision: 0,
+        prepared_state_revision: 0,
+        seeded_has_transforms_or_clips: true,
+        paint_only_frame: false,
+        paint_only_dirty_revision: 0,
+        painted_damage: Vec::with_capacity(node_count),
+        prepared_paint: PreparedPaint::with_capacity(node_count),
+        paths: ui::layout::paths::LayoutPaths::default(),
+        layout_participants: Default::default(),
+    })))
+}
+
+#[cold]
+#[inline(never)]
+fn rebuild_snapshot_entities(world: &World, root: Entity, snapshot: &mut LayoutSnapshot) {
+    snapshot.entities.clear();
+    collect_entities_preorder(world, root, &mut snapshot.entities);
+    snapshot.rebuild_entity_index();
+}
+
+#[inline(never)]
 pub(super) fn compute_layout_snapshot(
     world: &mut World,
     root: Entity,
@@ -580,13 +958,7 @@ pub(super) fn compute_layout_snapshot(
     let font_inputs = FontInputs::capture(world);
     let text_inputs = TextInputRevisions::capture(world);
     if ui::branch::is_authored_hidden(world, root) {
-        output_plan::invalidate_structure(world);
-        if let Some(cache) = world.resource::<Outputs<TextGeometry>>() {
-            cache
-                .storage_mut()
-                .layouts
-                .begin_frame_with_owner_filter(|_| false);
-        }
+        clear_hidden_root_layout(world);
         return Ok(None);
     }
     if incremental
@@ -605,14 +977,19 @@ pub(super) fn compute_layout_snapshot(
             }
         }
     }
+    let stable_entities = previous
+        .as_ref()
+        .is_some_and(|snapshot| snapshot.root == root && snapshot.maintenance_current(world));
     let local_solve = previous.as_ref().is_some_and(|snapshot| {
         snapshot.matches(root, logical_w, logical_h) && !snapshot.bindings_pending
     });
     let reuse_inputs = if incremental
         && local_solve
-        && previous.as_ref().is_some_and(|snapshot| {
-            snapshot.maintenance_current(world) && snapshot.font_inputs.matches(&font_inputs)
-        }) {
+        && stable_entities
+        && previous
+            .as_ref()
+            .is_some_and(|snapshot| snapshot.font_inputs.matches(&font_inputs))
+    {
         if text_inputs.is_some()
             && previous.as_ref().and_then(|snapshot| snapshot.text_inputs) == text_inputs
         {
@@ -626,70 +1003,35 @@ pub(super) fn compute_layout_snapshot(
     let initial_demand = (!previous
         .as_ref()
         .is_some_and(|snapshot| snapshot.root == root))
-    .then(|| {
-        let mut demand = LayoutStorageDemand::default();
-        count_layout_storage(world, root, &mut demand);
-        demand
-    });
-    if let Some(demand) = &initial_demand {
-        if demand.parked_roots > 0 {
-            world.reserve_dirty_traversal_stack();
+    .then(|| reserve_initial_layout_storage(world, root));
+    let mut scratch_entities = if stable_entities {
+        if let Some(cache) = world.resource::<Outputs<TextGeometry>>() {
+            let snapshot = previous.as_ref().unwrap();
+            cache
+                .storage_mut()
+                .layouts
+                .begin_frame_with_owner_filter(|owner| {
+                    let entity = Entity {
+                        id: owner as u32,
+                        generation: (owner >> 32) as u32,
+                    };
+                    snapshot.position_of(entity).is_some()
+                        && world.get::<Widget>(entity).is_some()
+                        && world.get::<Style>(entity).is_some()
+                });
         }
-        if demand.missing_visual_dirty > 0 {
-            world.reserve_component_storage::<ui::dirty::VisualDirty>(
-                demand.max_entity_id,
-                demand.missing_visual_dirty,
-            );
+        None
+    } else {
+        let mut entities = previous
+            .as_mut()
+            .map(|snapshot| core::mem::take(&mut snapshot.entities))
+            .unwrap_or_default();
+        if let Some(demand) = &initial_demand {
+            entities.reserve(demand.nodes);
         }
-        if demand.missing_scroll_bounds > 0 {
-            crate::input::event::scroll::bounds::reserve(
-                world,
-                demand.max_entity_id,
-                demand.missing_scroll_bounds,
-            );
-        }
-        if demand.missing_computed > 0 {
-            world.reserve_component_storage::<ui::ComputedRect>(
-                demand.max_entity_id,
-                demand.missing_computed,
-            );
-        }
-        if demand.missing_prev > 0 {
-            world.reserve_component_storage::<ui::dirty::PaintedCoverage>(
-                demand.max_entity_id,
-                demand.missing_prev,
-            );
-        }
-        if demand.missing_text_handles > 0 {
-            world.reserve_component_storage::<crate::text::TextLayoutHandle>(
-                demand.max_entity_id,
-                demand.missing_text_handles,
-            );
-        }
-        if demand.missing_input_handles > 0 {
-            world.reserve_component_storage::<ui::widgets::text_editing::geometry::TextEditingLayoutHandle>(
-                demand.max_entity_id,
-                demand.missing_input_handles,
-            );
-        }
-    }
-    let mut entities = previous
-        .as_mut()
-        .map(|snapshot| core::mem::take(&mut snapshot.entities))
-        .unwrap_or_default();
-    entities.clear();
-    if let Some(demand) = &initial_demand {
-        entities.reserve(demand.nodes);
-    }
-    collect_entities_preorder(world, root, &mut entities);
-    entities.sort_unstable_by_key(|entity| (entity.id, entity.generation));
-    if let Some(cache) = world.resource::<Outputs<TextGeometry>>() {
-        cache
-            .storage_mut()
-            .layouts
-            .begin_frame_with_owner_filter(|owner| visible_text_owner(world, &entities, owner));
-    }
-    entities.clear();
+        begin_text_frame_from_tree(world, root, &mut entities);
+        Some(entities)
+    };
     let scroll_config_changed = !previous
         .as_ref()
         .is_some_and(|snapshot| snapshot.scroll_config_current(world));
@@ -706,80 +1048,43 @@ pub(super) fn compute_layout_snapshot(
     let mut snapshot = crate::core::perf::perf_detail_span!("layout.build_tree", {
         match previous {
             Some(mut snapshot) if snapshot.root == root => {
-                let refreshed = if snapshot.maintenance_current(world) {
+                let refreshed = if stable_entities {
                     refresh_stable_layout_tree(world, &mut snapshot.layout_tree, &mut changes)
                         .map(|()| true)
                 } else {
-                    refresh_layout_tree(
-                        world,
-                        root,
-                        &mut snapshot.layout_tree,
-                        &mut snapshot.parked,
-                        &mut changes,
-                    )
+                    refresh_structural_layout_tree(world, root, &mut snapshot, &mut changes)
                 };
-                if changes.structure || !matches!(refreshed, Ok(true)) {
-                    snapshot.invalidate_geometry_plan();
-                    output_plan::invalidate_structure(world);
-                }
                 match refreshed {
                     Ok(true) => {}
                     Ok(false) => return Ok(None),
                     Err(failure) => {
                         snapshot.valid = false;
-                        snapshot.entities = entities;
+                        if let Some(entities) = scratch_entities.take() {
+                            snapshot.entities = entities;
+                        }
                         world.put_resource_box(snapshot);
                         return Err(failure);
                     }
                 }
-                snapshot.entities = entities;
+                if let Some(entities) = scratch_entities.take() {
+                    snapshot.entities = entities;
+                }
                 snapshot
             }
             _ => {
-                output_plan::invalidate_structure(world);
-                let node_count = initial_demand.as_ref().map_or(0, |demand| demand.nodes);
-                let parked_capacity = initial_demand
-                    .as_ref()
-                    .map_or(0, |demand| demand.parked_roots);
-                let mut parked = Vec::with_capacity(parked_capacity);
-                let Some(layout_tree) = build_retained_layout_tree(
+                let Some(snapshot) = build_initial_layout_snapshot(
                     world,
                     root,
-                    true,
-                    &mut parked,
+                    logical_w,
+                    logical_h,
+                    initial_demand.as_ref(),
+                    scratch_entities.take().unwrap_or_default(),
                     &mut changes.parked,
                 )?
                 else {
                     return Ok(None);
                 };
-                Box::new(LayoutSnapshot {
-                    root,
-                    logical_w,
-                    logical_h,
-                    valid: false,
-                    bindings_pending: false,
-                    scroll_config_revision: [0; 2],
-                    maintenance_revisions: [0; 6],
-                    font_inputs: FontInputs::default(),
-                    text_inputs: None,
-                    layout_tree,
-                    parked,
-                    reachable: Vec::new(),
-                    entities,
-                    entity_to_pos: Vec::new(),
-                    node_rects: Vec::new(),
-                    visual_dirty_updates: Vec::new(),
-                    seeded_geometry_revision: None,
-                    seeded_output_scale: Fixed::ZERO,
-                    seeded_paint_revision: 0,
-                    prepared_state_revision: 0,
-                    seeded_has_transforms_or_clips: true,
-                    paint_only_frame: false,
-                    painted_damage: Vec::with_capacity(node_count),
-                    prepared_paint: PreparedPaint::with_capacity(node_count),
-                    paths: ui::layout::paths::LayoutPaths::default(),
-                    layout_participants: Default::default(),
-                })
+                snapshot
             }
         }
     });
@@ -798,11 +1103,11 @@ pub(super) fn compute_layout_snapshot(
             );
         }
     });
-    crate::core::perf::perf_detail_span!("layout.collect_entities", {
-        snapshot.entities.clear();
-        collect_entities_preorder(world, root, &mut snapshot.entities);
-        snapshot.rebuild_entity_index();
-    });
+    if !stable_entities {
+        crate::core::perf::perf_detail_span!("layout.collect_entities", {
+            rebuild_snapshot_entities(world, root, &mut snapshot);
+        });
+    }
     snapshot.seeded_geometry_revision = None;
     snapshot.paint_only_frame = false;
     snapshot.prepared_paint.resize(
@@ -817,7 +1122,7 @@ pub(super) fn compute_layout_snapshot(
     snapshot
         .prepared_paint
         .prepare_subtrees(&snapshot.layout_tree, changes.structure);
-    if !snapshot.maintenance_current(world) || changes.parked {
+    if !stable_entities || changes.parked {
         crate::core::perf::perf_detail_span!("layout.prune_parked", {
             prune_parked_layout_nodes(
                 world,
@@ -1283,6 +1588,7 @@ pub(crate) struct LayoutSnapshot {
     pub(super) prepared_state_revision: u64,
     pub(super) seeded_has_transforms_or_clips: bool,
     pub(super) paint_only_frame: bool,
+    pub(super) paint_only_dirty_revision: u64,
     pub(crate) paths: ui::layout::paths::LayoutPaths,
     pub(crate) layout_participants: ui::prepared_layout::LayoutParticipants,
     pub(super) painted_damage: Vec<Entity>,

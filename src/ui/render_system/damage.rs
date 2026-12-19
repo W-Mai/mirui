@@ -406,10 +406,14 @@ fn acknowledge_paint(world: &mut World, root: Entity, transform: &Viewport, prep
     if let Some(mut snapshot) = world.take_resource_box::<LayoutSnapshot>() {
         if snapshot.matches(root, logical_w, logical_h) {
             let geom_rev = world.revision_group(crate::ecs::world::RevisionGroup::Geometry);
+            let dirty_rev = world.component_revision::<ui::dirty::Dirty>();
             if prepared
                 && !retired_paint
                 && snapshot.paint_only_frame
+                && world.is_watching_component_entities::<Style>()
+                && !world.has_pending_component_changes()
                 && snapshot.seeded_geometry_revision == Some(geom_rev)
+                && snapshot.paint_only_dirty_revision == dirty_rev
                 && snapshot.seeded_output_scale == transform.scale()
             {
                 {
@@ -1137,10 +1141,13 @@ pub(crate) fn try_collect_dirty_regions_into(
     }
 
     let (_, visual_changed) = crate::input::event::hit_test::geometry_changes(world);
+    let paint_rev = world
+        .resource::<ViewRegistry>()
+        .map_or(0, ViewRegistry::paint_revision);
     let visual_only = !has_layout_dirty
         && !snapshot_stale
         && !(visual_changed && ui::view::ViewRegistry::prepared_layout_count(world) != 0);
-    let existing = match world.take_resource_box::<LayoutSnapshot>() {
+    let mut existing = match world.take_resource_box::<LayoutSnapshot>() {
         Some(snapshot) if snapshot.matches(root, logical_w, logical_h) => Some(snapshot),
         Some(snapshot) => {
             world.put_resource_box(snapshot);
@@ -1148,8 +1155,33 @@ pub(crate) fn try_collect_dirty_regions_into(
         }
         None => None,
     };
-    let layout_recomputed = !visual_only || existing.is_none();
-    let result = if visual_only {
+    let in_place_text_settled = if has_layout_dirty
+        && !snapshot_stale
+        && let Some(snapshot) = existing.as_mut()
+    {
+        match super::layout_snapshot::try_update_geometry_preserving_text(
+            world,
+            root,
+            snapshot,
+            transform.scale(),
+            paint_rev,
+        ) {
+            Ok(settled) => settled,
+            Err(failure) => {
+                if let Some(snapshot) = existing {
+                    world.put_resource_box(snapshot);
+                }
+                record_text_layout_failure(world, root, failure);
+                plan.clear();
+                return Err(failure);
+            }
+        }
+    } else {
+        false
+    };
+    let reuse_existing = visual_only || in_place_text_settled;
+    let layout_recomputed = !reuse_existing || existing.is_none();
+    let result = if reuse_existing {
         match existing {
             Some(snapshot) => Ok(Some(snapshot)),
             None => crate::core::perf::perf_detail_span!("dirty.layout", {
@@ -1215,12 +1247,11 @@ pub(crate) fn try_collect_dirty_regions_into(
 
     let geom_rev = world.revision_group(crate::ecs::world::RevisionGroup::Geometry);
     let state_rev = world.revision_group(crate::ecs::world::RevisionGroup::State);
-    let paint_rev = world
-        .resource::<ViewRegistry>()
-        .map_or(0, ViewRegistry::paint_revision);
     let track_scroll = scroll::needs_tracking(world);
     let can_paint_only = !layout_recomputed
         && !prepare_outputs
+        && world.is_watching_component_entities::<Style>()
+        && !world.has_pending_component_changes()
         && !snapshot.seeded_has_transforms_or_clips
         && !track_scroll
         && snapshot.node_rects.len() == snapshot.entities.len()
@@ -1263,7 +1294,9 @@ pub(crate) fn try_collect_dirty_regions_into(
         );
 
     snapshot.paint_only_frame = used_paint_only;
-    if !used_paint_only {
+    if used_paint_only {
+        snapshot.paint_only_dirty_revision = world.component_revision::<ui::dirty::Dirty>();
+    } else {
         collect_full_dirty_damage(
             world,
             root,

@@ -241,6 +241,17 @@ impl ViewRegistry {
     ) {
         if change.key == ComponentKey::of::<Style>() {
             use crate::ecs::world::ComponentChangeKind;
+            let affects_geometry = match change.kind {
+                ComponentChangeKind::Visual | ComponentChangeKind::Transform => false,
+                ComponentChangeKind::Layout | ComponentChangeKind::Component => true,
+                ComponentChangeKind::InheritedStyle(fields) => {
+                    ui::style::metrics_changed(fields)
+                        || fields & ComponentChangeKind::LOCAL_LAYOUT != 0
+                }
+            };
+            if affects_geometry && !ui::branch::is_hidden_in_tree(world, change.entity) {
+                world.bump_revision_group(crate::ecs::world::RevisionGroup::Geometry);
+            }
             match change.kind {
                 ComponentChangeKind::Component | ComponentChangeKind::InheritedStyle(_) => {
                     self.typography.update(world, change.entity, false);

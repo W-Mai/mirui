@@ -574,6 +574,42 @@ impl TextLayoutCache {
         self.read(entry)
     }
 
+    pub(crate) fn entry_measure(&self, handle: TextLayoutHandle) -> Option<TextMeasure> {
+        Some(self.entry(handle)?.measure)
+    }
+
+    pub(crate) fn unique_measurement(&self, owner: u64) -> Option<TextMeasure> {
+        let frame = self.frame;
+        let mut candidates = self
+            .measurements
+            .iter()
+            .filter(|entry| entry.key.owner == owner && entry.last_used == frame);
+        let entry = candidates.next()?;
+        if candidates.next().is_some() {
+            return None;
+        }
+        Some(entry.measure)
+    }
+
+    pub(crate) fn retire_owners(&mut self, mut should_retire: impl FnMut(u64) -> bool) {
+        let mut removed_entry = false;
+        for (slot, entry) in self.entries.iter_mut().enumerate() {
+            let retire = entry
+                .as_ref()
+                .and_then(|entry| entry.key.map(|key| key.owner))
+                .is_some_and(&mut should_retire);
+            if retire && entry.take().is_some() {
+                self.slot_generations[slot] = self.slot_generations[slot].saturating_add(1);
+                removed_entry = true;
+            }
+        }
+        self.measurements
+            .retain(|entry| !should_retire(entry.key.owner));
+        if removed_entry {
+            self.compact_outputs();
+        }
+    }
+
     // The caller certifies unchanged authored inputs and font resources. Width
     // and arena lifetime remain local cache checks, including frame pinning.
     pub(crate) fn reuse_layout(
@@ -609,6 +645,7 @@ impl TextLayoutCache {
         Some(entry.measure)
     }
 
+    #[cfg(test)]
     pub(crate) fn measure(
         &mut self,
         request: TextLayoutRequest<'_>,
@@ -632,16 +669,171 @@ impl TextLayoutCache {
             entry.last_used = self.frame;
             return Ok(entry.measure);
         }
-        let measure = self.measure(request, typefaces)?;
+        let starts = self.output_starts();
+        let output = match self.run(request, typefaces) {
+            Ok(output) => output,
+            Err(error) => {
+                self.truncate_outputs(starts);
+                return Err(error);
+            }
+        };
+        let measure = output.measure;
         let required = self.measurements.len().saturating_add(1);
-        self.check_bounded_capacity(TextLayoutBuffer::Measurements, required)?;
-        self.reserve_measurements(required)?;
+        if let Err(error) = self
+            .check_bounded_capacity(TextLayoutBuffer::Measurements, required)
+            .and_then(|()| self.reserve_measurements(required))
+        {
+            self.truncate_outputs(starts);
+            return Err(error);
+        }
         self.measurements.push(MeasureEntry {
             key,
             measure,
             last_used: self.frame,
         });
+        if !self.try_stage_unconstrained(key, request, starts, measure) {
+            self.truncate_outputs(starts);
+        }
         Ok(measure)
+    }
+
+    fn try_stage_unconstrained(
+        &mut self,
+        key: LayoutKey,
+        request: TextLayoutRequest<'_>,
+        starts: OutputStarts,
+        measure: TextMeasure,
+    ) -> bool {
+        if self.frame == 0
+            || request.width.is_some()
+            || request.max_width != i32::MAX
+            || request.line_widths.is_some()
+            || request.spacing.letter != 0
+            || request.spacing.word != 0
+            || self.lines.len().saturating_sub(starts.lines) > 1
+        {
+            return false;
+        }
+        if !self.glyphs[starts.glyphs..]
+            .iter()
+            .all(|glyph| glyph.advance.x >= 0)
+        {
+            return false;
+        }
+        if self
+            .entries
+            .iter()
+            .any(|entry| entry.as_ref().is_some_and(|e| e.key == Some(key)))
+        {
+            return false;
+        }
+        let vacant =
+            self.entries.iter().enumerate().position(|(slot, entry)| {
+                entry.is_none() && self.slot_generations[slot] < u32::MAX
+            });
+        if vacant.is_none() {
+            let required = self.entries.len().saturating_add(1);
+            if self
+                .check_bounded_capacity(TextLayoutBuffer::LayoutSlots, required)
+                .is_err()
+                || self.reserve_entries(required).is_err()
+                || self.reserve_slot_generations(required).is_err()
+            {
+                return false;
+            }
+        }
+        let slot = vacant.unwrap_or(self.entries.len());
+        let entry = LayoutEntry {
+            ink: Cell::new((Fixed::ZERO, Rect::ZERO)),
+            key: Some(key),
+            width: None,
+            staged: true,
+            last_used: self.frame,
+            order: self.next_order,
+            lines: starts.lines..self.lines.len(),
+            runs: starts.runs..self.runs.len(),
+            glyphs: starts.glyphs..self.glyphs.len(),
+            carets: starts.carets..self.carets.len(),
+            measure,
+        };
+        self.next_order = self.next_order.wrapping_add(1);
+        if slot == self.entries.len() {
+            self.entries.push(Some(entry));
+            self.slot_generations.push(0);
+        } else {
+            self.entries[slot] = Some(entry);
+        }
+        true
+    }
+
+    fn discard_staged_slot(&mut self, slot: usize) {
+        let Some(entry) = self.entries[slot].take() else {
+            return;
+        };
+        self.slot_generations[slot] = self.slot_generations[slot].saturating_add(1);
+        if entry.lines.end == self.lines.len()
+            && entry.runs.end == self.runs.len()
+            && entry.glyphs.end == self.glyphs.len()
+            && entry.carets.end == self.carets.len()
+        {
+            self.lines.truncate(entry.lines.start);
+            self.runs.truncate(entry.runs.start);
+            self.glyphs.truncate(entry.glyphs.start);
+            self.carets.truncate(entry.carets.start);
+        } else {
+            self.compact_outputs();
+        }
+    }
+
+    fn can_promote_staged(
+        &self,
+        entry: &LayoutEntry,
+        request: TextLayoutRequest<'_>,
+        target_width: i32,
+    ) -> bool {
+        let line_count = entry.lines.len();
+        if line_count > 1 || line_count > request.max_lines {
+            return false;
+        }
+        if line_count == 0 {
+            return true;
+        }
+        let advance = self.lines[entry.lines.start].advance();
+        if advance > request.max_width || advance > target_width {
+            return false;
+        }
+        // Ensure cumulative non-negative glyph advances cannot have crossed
+        // `max_width` before any trailing-space adjustment.
+        let mut sum_advance = 0i32;
+        let mut all_ltr = true;
+        for glyph in &self.glyphs[entry.glyphs.clone()] {
+            if glyph.advance.x < 0 {
+                return false;
+            }
+            let Some(next) = sum_advance.checked_add(glyph.advance.x) else {
+                return false;
+            };
+            sum_advance = next;
+            if glyph.bidi_level != 0 {
+                all_ltr = false;
+            }
+        }
+        if sum_advance > request.max_width {
+            return false;
+        }
+        if target_width == advance {
+            return true;
+        }
+        match request.alignment {
+            Alignment::Start | Alignment::Justify => {
+                request.direction == BaseDirection::LeftToRight
+                    || (request.direction == BaseDirection::Auto
+                        && all_ltr
+                        && !entry.glyphs.is_empty())
+            }
+            Alignment::End => request.direction == BaseDirection::RightToLeft,
+            Alignment::Center => false,
+        }
     }
 
     #[cfg(test)]
@@ -672,11 +864,43 @@ impl TextLayoutCache {
                         .map(|entry| (slot, entry))
                 })
         {
+            entry.staged = false;
             entry.last_used = self.frame;
             return Ok(TextLayoutHandle {
                 slot: slot as u32,
                 generation: self.slot_generations[slot],
             });
+        }
+        if let Some(target_width) = request.width
+            && request.line_widths.is_none()
+            && request.spacing.letter == 0
+            && request.spacing.word == 0
+        {
+            let mut unconstrained = request;
+            unconstrained.max_width = i32::MAX;
+            unconstrained.width = None;
+            let staged_key = LayoutKey::new(owner, font_fingerprint, unconstrained);
+            if let Some(slot) = self.entries.iter().position(|entry| {
+                entry
+                    .as_ref()
+                    .is_some_and(|entry| entry.staged && entry.key == Some(staged_key))
+            }) {
+                let promotable = self.entries[slot]
+                    .as_ref()
+                    .is_some_and(|entry| self.can_promote_staged(entry, request, target_width));
+                if promotable {
+                    let entry = self.entries[slot].as_mut().unwrap();
+                    entry.key = Some(key);
+                    entry.width = request.width;
+                    entry.staged = false;
+                    entry.last_used = self.frame;
+                    return Ok(TextLayoutHandle {
+                        slot: slot as u32,
+                        generation: self.slot_generations[slot],
+                    });
+                }
+                self.discard_staged_slot(slot);
+            }
         }
         self.layout_new(Some(key), request, typefaces)
     }
@@ -711,6 +935,7 @@ impl TextLayoutCache {
             ink: Cell::new((Fixed::ZERO, Rect::ZERO)),
             key,
             width: request.width,
+            staged: false,
             last_used: self.frame,
             order: self.next_order,
             lines: starts.lines..self.lines.len(),
@@ -1000,6 +1225,7 @@ impl TextLayoutCache {
         for (slot, entry) in self.entries.iter_mut().enumerate() {
             let keep = entry
                 .as_ref()
+                .filter(|entry| !entry.staged)
                 .and_then(|entry| entry.key.map(|key| (key.owner, entry.last_used)))
                 .is_some_and(|(owner, last_used)| keep_owner(owner, last_used));
             if !keep && entry.take().is_some() {
@@ -1008,7 +1234,10 @@ impl TextLayoutCache {
         }
         self.measurements
             .retain(|entry| keep_owner(entry.key.owner, entry.last_used));
+        self.compact_outputs();
+    }
 
+    fn compact_outputs(&mut self) {
         let mut lines = 0;
         let mut runs = 0;
         let mut glyphs = 0;
@@ -1137,6 +1366,7 @@ struct LayoutEntry {
     ink: Cell<(Fixed, Rect)>,
     key: Option<LayoutKey>,
     width: Option<i32>,
+    staged: bool,
     last_used: u32,
     order: u64,
     lines: core::ops::Range<usize>,
@@ -2169,5 +2399,216 @@ mod tests {
                 capacity: 1,
             })
         );
+    }
+
+    #[test]
+    fn staged_unconstrained_measure_promotes_bit_exact_and_reclaims_unpromotable() {
+        let cases: &[(&str, Alignment, BaseDirection, Overflow, i32, bool)] = &[
+            (
+                "46",
+                Alignment::Start,
+                BaseDirection::Auto,
+                Overflow::Clip,
+                2 * 256,
+                true,
+            ),
+            (
+                "46",
+                Alignment::Center,
+                BaseDirection::Auto,
+                Overflow::Clip,
+                2 * 256,
+                true,
+            ),
+            (
+                "46",
+                Alignment::End,
+                BaseDirection::Auto,
+                Overflow::Clip,
+                2 * 256,
+                true,
+            ),
+            (
+                "46",
+                Alignment::Justify,
+                BaseDirection::Auto,
+                Overflow::Clip,
+                2 * 256,
+                true,
+            ),
+            (
+                "46",
+                Alignment::Start,
+                BaseDirection::Auto,
+                Overflow::Clip,
+                6 * 256,
+                true,
+            ),
+            (
+                "46",
+                Alignment::Center,
+                BaseDirection::Auto,
+                Overflow::Clip,
+                6 * 256,
+                false,
+            ),
+            (
+                "46",
+                Alignment::End,
+                BaseDirection::Auto,
+                Overflow::Clip,
+                6 * 256,
+                false,
+            ),
+            (
+                "ab cd",
+                Alignment::Start,
+                BaseDirection::Auto,
+                Overflow::Clip,
+                3 * 256,
+                false,
+            ),
+            (
+                "abcd",
+                Alignment::Start,
+                BaseDirection::Auto,
+                Overflow::Ellipsis,
+                2 * 256,
+                false,
+            ),
+            (
+                "",
+                Alignment::Center,
+                BaseDirection::Auto,
+                Overflow::Clip,
+                4 * 256,
+                true,
+            ),
+            (
+                "a\nb",
+                Alignment::Start,
+                BaseDirection::Auto,
+                Overflow::Clip,
+                4 * 256,
+                false,
+            ),
+            (
+                "\u{05d0}\u{05d1}",
+                Alignment::Start,
+                BaseDirection::Auto,
+                Overflow::Clip,
+                2 * 256,
+                true,
+            ),
+            (
+                "\u{05d0}\u{05d1}",
+                Alignment::Start,
+                BaseDirection::Auto,
+                Overflow::Clip,
+                6 * 256,
+                false,
+            ),
+            (
+                "\u{05d0}\u{05d1}",
+                Alignment::End,
+                BaseDirection::RightToLeft,
+                Overflow::Clip,
+                6 * 256,
+                true,
+            ),
+        ];
+
+        for &(text, alignment, direction, overflow, target_w, expect_promoted) in cases {
+            let counting = CountingSource {
+                glyph_queries: Cell::new(0),
+            };
+            let face = textflow::shaping::SimpleTypeface::new(&counting);
+            let typefaces: [&dyn Typeface; 1] = [&face];
+
+            let mut staged = TextLayoutCache::default();
+            staged.begin_frame();
+            let mut unconst = request(text, i32::MAX);
+            unconst.width = None;
+            unconst.alignment = alignment;
+            unconst.direction = direction;
+            unconst.overflow = overflow;
+            staged.measure_cached(1, 7, unconst, &typefaces).unwrap();
+            let queries_after_measure = counting.glyph_queries.get();
+
+            let mut constrained = unconst;
+            constrained.max_width = target_w;
+            constrained.width = Some(target_w);
+            let handle = staged.layout_cached(1, 7, constrained, &typefaces).unwrap();
+            let queries_after_layout = counting.glyph_queries.get();
+            if expect_promoted {
+                assert_eq!(
+                    queries_after_layout, queries_after_measure,
+                    "expected single-pass promotion for ({text:?}, {alignment:?}, {direction:?}, w={target_w})"
+                );
+            } else if !text.is_empty() {
+                assert!(
+                    queries_after_layout > queries_after_measure,
+                    "expected second layout when unpromotable for ({text:?}, {alignment:?}, {direction:?}, w={target_w})"
+                );
+            }
+
+            let ref_source = CountingSource {
+                glyph_queries: Cell::new(0),
+            };
+            let ref_face = textflow::shaping::SimpleTypeface::new(&ref_source);
+            let ref_typefaces: [&dyn Typeface; 1] = [&ref_face];
+            let mut reference = TextLayoutCache::default();
+            reference.begin_frame();
+            let ref_handle = reference
+                .layout_cached(1, 7, constrained, &ref_typefaces)
+                .unwrap();
+
+            let got = staged.get(handle).unwrap();
+            let want = reference.get(ref_handle).unwrap();
+            assert_eq!(
+                got.measure(),
+                want.measure(),
+                "measure mismatch on {text:?}"
+            );
+            assert_eq!(got.lines(), want.lines(), "lines mismatch on {text:?}");
+            assert_eq!(got.runs(), want.runs(), "runs mismatch on {text:?}");
+            assert_eq!(got.glyphs(), want.glyphs(), "glyphs mismatch on {text:?}");
+            assert_eq!(got.carets(), want.carets(), "carets mismatch on {text:?}");
+            // Verify unpromotable staged slots were reclaimed without leaking arena space.
+            assert_eq!(
+                staged.glyphs.len(),
+                reference.glyphs.len(),
+                "arena glyphs leaked on {text:?}"
+            );
+            assert_eq!(
+                staged.entries.iter().filter(|e| e.is_some()).count(),
+                1,
+                "live layout slot count mismatch on {text:?}"
+            );
+        }
+
+        // Verify `retire_owners` drops only targeted owners while keeping others intact.
+        let source = Source;
+        let face = textflow::shaping::SimpleTypeface::new(&source);
+        let typefaces: [&dyn Typeface; 1] = [&face];
+        let mut cache = TextLayoutCache::default();
+        cache.begin_frame();
+        cache
+            .measure_cached(1, 1, request("keep", i32::MAX), &typefaces)
+            .unwrap();
+        let kept = cache
+            .layout_cached(1, 1, request("keep", 4 * 256), &typefaces)
+            .unwrap();
+        cache
+            .measure_cached(2, 1, request("drop", i32::MAX), &typefaces)
+            .unwrap();
+        let dropped = cache
+            .layout_cached(2, 1, request("drop", 4 * 256), &typefaces)
+            .unwrap();
+        cache.retire_owners(|owner| owner == 2);
+        assert!(cache.get(kept).is_some());
+        assert!(cache.get(dropped).is_none());
+        assert!(cache.unique_measurement(1).is_some());
+        assert!(cache.unique_measurement(2).is_none());
     }
 }

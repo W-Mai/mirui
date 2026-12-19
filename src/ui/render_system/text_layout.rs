@@ -95,12 +95,23 @@ impl TextInputReuse {
     }
 }
 
-struct LaidOutText {
-    handle: crate::text::TextLayoutHandle,
-    measure: crate::text::TextMeasure,
+pub(super) struct LaidOutText {
+    pub(super) handle: crate::text::TextLayoutHandle,
+    pub(super) measure: crate::text::TextMeasure,
 }
 
 type LabelLayoutResult = Result<Option<LaidOutText>, TextLayoutFailure>;
+
+pub(super) fn resolve_text_layout(
+    world: &World,
+    entity: Entity,
+    width: Fixed,
+) -> LabelLayoutResult {
+    let Some(text) = world.get::<Text>(entity) else {
+        return Ok(None);
+    };
+    (text.layout.resolve)(text, world, entity, width, TextInputReuse::Disabled)
+}
 
 // Constructing Text links both label layout passes. Nodes without a label
 // still run the independent input layout pass.

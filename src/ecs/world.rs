@@ -797,6 +797,23 @@ impl World {
     }
 
     #[inline]
+    pub(crate) fn bump_revision_group(&mut self, group: RevisionGroup) {
+        let slot = &mut self.group_revisions[group.index()];
+        *slot = slot.wrapping_add(1);
+    }
+
+    #[inline]
+    pub(crate) fn has_pending_component_changes(&self) -> bool {
+        !self.component_changes.is_empty() || !self.dynamic.changes.is_empty()
+    }
+
+    pub(crate) fn is_watching_component_entities<T: 'static>(&self) -> bool {
+        self.watched_component_types
+            .iter()
+            .any(|watched| watched.type_id == TypeId::of::<T>() && watched.entity_tracking)
+    }
+
+    #[inline]
     pub(crate) fn geometry_watches_registered(&self) -> bool {
         self.geometry_watches_registered
     }

@@ -1475,3 +1475,189 @@ fn paint_only_visual_dirty_reuses_prepared_paint_and_skips_geometry_rebuild() {
             .paint_only_frame
     );
 }
+
+#[test]
+fn same_size_and_fixed_box_text_updates_stay_paint_only_and_match_full_render() {
+    use crate::input::event::hit_test::geometry_revision;
+    use crate::prelude::*;
+    use crate::surface::FramebufferAccess;
+    use crate::ui::ComputedRect;
+    use crate::ui::property::{apply_to_world, prop};
+    use crate::ui::widgets::Text;
+
+    let mut app = App::headless(160, 120);
+    let root = app.spawn_root().id();
+    app.compose(root, |cx| {
+        ui! {
+            Column (width: 160, height: 120, gap: 4) {
+                Text ("46", id: "auto_fps", capacity: 16, font_size: 16)
+                Text ("AB", id: "fixed_label", width: 80, height: 20, capacity: 32, font_size: 8)
+                Text ("12", id: "fixed_w_auto_h", width: 40, capacity: 64, font_size: 8)
+                View (id: "accent", width: 20, height: 10, bg_color: Color::rgb(10, 20, 30))
+                Column (id: "hidden_page", width: 100, height: 20) {
+                    View (id: "hidden_bar", width: 30, height: 6, bg_color: Color::rgb(0, 200, 0))
+                }
+            }
+        };
+    });
+    let auto_fps = app.world.find_by_id("auto_fps").unwrap();
+    let fixed_label = app.world.find_by_id("fixed_label").unwrap();
+    let fixed_w_auto_h = app.world.find_by_id("fixed_w_auto_h").unwrap();
+    let accent = app.world.find_by_id("accent").unwrap();
+    let hidden_page = app.world.find_by_id("hidden_page").unwrap();
+    let hidden_bar = app.world.find_by_id("hidden_bar").unwrap();
+    apply_to_world::<prop::Visible>(&mut app.world, hidden_page, false);
+    app.render().unwrap();
+
+    let viewport = Viewport::new(160, 120, Fixed::ONE);
+    let mut plan = DirtyRegions::default();
+    let step_and_check_paint_only = |app: &mut App<_, _>, plan: &mut DirtyRegions| -> bool {
+        try_collect_dirty_regions_into(&mut app.world, root, &viewport, plan).unwrap();
+        let paint_only = app
+            .world
+            .resource::<LayoutSnapshot>()
+            .unwrap()
+            .paint_only_frame;
+        app.render_dirty().unwrap();
+        paint_only
+    };
+
+    // Seed geometry tracking + hit-test geometry on the first dirty pass.
+    app.world.invalidate_visual(accent);
+    app.render_dirty().unwrap();
+
+    // Warm one in-place paint-only text update before checking steady-state zero alloc & flat memory.
+    apply_to_world::<prop::TextContent>(&mut app.world, auto_fps, "47".into());
+    assert!(step_and_check_paint_only(&mut app, &mut plan));
+
+    let hit_rev_before = geometry_revision(&app.world);
+    let resident_before = app
+        .world
+        .resource::<Outputs<crate::text::TextGeometry>>()
+        .unwrap()
+        .storage()
+        .layouts
+        .resident_bytes();
+
+    // 1. 50 consecutive same-width Auto text updates + hidden-branch Style.width + visual bg_color:
+    //    stays PaintOnly, zero warm heap allocations, flat TextLayoutCache memory, no HitTest rebuild.
+    let samples = ["44", "45", "46", "47", "48"];
+    let owned: alloc::vec::Vec<alloc::string::String> = (0..50)
+        .map(|i| alloc::string::String::from(samples[i % samples.len()]))
+        .collect();
+    assert_eq!(
+        crate::test_support::tracked_allocations(|| {
+            for (i, text) in owned.into_iter().enumerate() {
+                apply_to_world::<prop::TextContent>(&mut app.world, auto_fps, text);
+                apply_to_world::<prop::Width>(
+                    &mut app.world,
+                    hidden_bar,
+                    Dimension::px(20 + (i as i32 % 40)),
+                );
+                apply_to_world::<prop::BackgroundColor>(
+                    &mut app.world,
+                    accent,
+                    Color::rgb(10 + (i as u8 % 50), 20, 30).into(),
+                );
+                assert!(
+                    step_and_check_paint_only(&mut app, &mut plan),
+                    "iter {i} unexpectedly fell out of PaintOnly"
+                );
+            }
+        }),
+        0
+    );
+    assert_eq!(
+        geometry_revision(&app.world),
+        hit_rev_before,
+        "HitTestGeometry should not rebuild on geometry-preserving text/visual/hidden-style updates"
+    );
+    assert_eq!(
+        app.world
+            .resource::<Outputs<crate::text::TextGeometry>>()
+            .unwrap()
+            .storage()
+            .layouts
+            .resident_bytes(),
+        resident_before,
+        "TextLayoutCache memory should stay flat across repeated in-place updates"
+    );
+
+    // Pixel-exact verification against a full invalidated render.
+    fn assert_matches_full<
+        S: crate::surface::Surface + FramebufferAccess,
+        R: crate::render::RendererFactory<S>,
+    >(
+        app: &mut App<S, R>,
+        accent: Entity,
+        label: &str,
+    ) {
+        let dirty_pixels = app
+            .backend
+            .framebuffer()
+            .read_pixels()
+            .unwrap()
+            .bytes()
+            .to_vec();
+        app.world
+            .resource_mut::<LayoutSnapshot>()
+            .unwrap()
+            .invalidate();
+        app.render().unwrap();
+        let full_pixels = app
+            .backend
+            .framebuffer()
+            .read_pixels()
+            .unwrap()
+            .bytes()
+            .to_vec();
+        assert_eq!(dirty_pixels, full_pixels, "pixel mismatch after {label}");
+        // Re-seed after invalidated full render.
+        app.world.invalidate_visual(accent);
+        app.render_dirty().unwrap();
+    }
+    assert_matches_full(&mut app, accent, "same-width auto text");
+
+    // 2. Fixed-box (Px x Px) text changing to a much wider string still stays PaintOnly.
+    apply_to_world::<prop::TextContent>(&mut app.world, fixed_label, "WIDER TEXT".into());
+    assert!(step_and_check_paint_only(&mut app, &mut plan));
+    assert_matches_full(&mut app, accent, "fixed-box text");
+
+    // Switching fixed_label from Px to Auto must cleanly re-measure "WIDER TEXT" (no stale width).
+    apply_to_world::<prop::Width>(&mut app.world, fixed_label, Dimension::Auto);
+    assert!(!step_and_check_paint_only(&mut app, &mut plan));
+    assert_eq!(
+        app.world.get::<ComputedRect>(fixed_label).unwrap().0.w,
+        Fixed::from_int(80)
+    );
+    assert_matches_full(&mut app, accent, "fixed-to-auto width");
+
+    // 3. Fixed-width Auto-height text: same line count stays PaintOnly; wrapping falls back cleanly.
+    apply_to_world::<prop::TextContent>(&mut app.world, fixed_w_auto_h, "99".into());
+    assert!(step_and_check_paint_only(&mut app, &mut plan));
+    let h_before = app.world.get::<ComputedRect>(fixed_w_auto_h).unwrap().0.h;
+    apply_to_world::<prop::TextContent>(
+        &mut app.world,
+        fixed_w_auto_h,
+        "one two three four five six".into(),
+    );
+    assert!(!step_and_check_paint_only(&mut app, &mut plan));
+    assert!(app.world.get::<ComputedRect>(fixed_w_auto_h).unwrap().0.h > h_before);
+    assert_matches_full(&mut app, accent, "wrapped fixed-w auto-h text");
+
+    // 4. Auto text growing wider falls back to full layout and updates ComputedRect.
+    let w_before = app.world.get::<ComputedRect>(auto_fps).unwrap().0.w;
+    apply_to_world::<prop::TextContent>(&mut app.world, auto_fps, "1234".into());
+    assert!(!step_and_check_paint_only(&mut app, &mut plan));
+    assert!(app.world.get::<ComputedRect>(auto_fps).unwrap().0.w > w_before);
+    assert_matches_full(&mut app, accent, "wider auto text");
+
+    // 5. Revealing the hidden branch picks up its updated Style.width cleanly.
+    apply_to_world::<prop::Visible>(&mut app.world, hidden_page, true);
+    app.render_dirty().unwrap();
+    assert_eq!(
+        app.world.get::<ComputedRect>(hidden_bar).unwrap().0.w,
+        Fixed::from_int(20 + (49 % 40))
+    );
+    assert!(app.world.get::<Text>(auto_fps).is_some());
+}
