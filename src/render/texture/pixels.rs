@@ -31,9 +31,13 @@ pub(super) fn pixel_offset(
 }
 
 impl ColorFormat {
-    /// Whether arbitrary-alpha fixed-source rows use the byte-channel kernel.
+    /// Whether arbitrary-alpha fixed-source rows use the batch span kernel.
     pub(crate) fn can_batch_solid(self, mode: AlphaMode) -> bool {
-        mode == AlphaMode::Opaque && matches!(self, Self::RGBA8888 | Self::BGRA8888 | Self::RGB888)
+        mode == AlphaMode::Opaque
+            && matches!(
+                self,
+                Self::RGBA8888 | Self::BGRA8888 | Self::RGB888 | Self::RGB565 | Self::RGB565Swapped
+            )
     }
 
     /// Blend complete pixels with a fixed source and effective alpha.
@@ -61,7 +65,14 @@ impl ColorFormat {
                     blend_constant_bytes::<3>(bytes, [color.r, color.g, color.b], alpha);
                     return;
                 }
-                Self::RGB565 | Self::RGB565Swapped => {}
+                Self::RGB565 => {
+                    blend_constant_565::<false>(bytes, color, alpha);
+                    return;
+                }
+                Self::RGB565Swapped => {
+                    blend_constant_565::<true>(bytes, color, alpha);
+                    return;
+                }
             }
         }
         let size = self.bytes_per_pixel();
@@ -187,6 +198,57 @@ fn copy_opaque_to_565<const SWAPPED: bool>(source: &[u8], destination: &mut [u8]
         out.copy_from_slice(
             &(format.pack(&Color::rgb(rgba[0], rgba[1], rgba[2])) as u16).to_le_bytes(),
         );
+    }
+}
+
+fn blend_constant_565<const SWAPPED: bool>(bytes: &mut [u8], color: &Color, alpha: u8) {
+    if alpha == 255 {
+        let px =
+            ((color.r as u16 >> 3) << 11) | ((color.g as u16 >> 2) << 5) | (color.b as u16 >> 3);
+        let pair = if SWAPPED {
+            px.to_be_bytes()
+        } else {
+            px.to_le_bytes()
+        };
+        let quad = [pair[0], pair[1], pair[0], pair[1]];
+        let mut chunks = bytes.chunks_exact_mut(4);
+        for chunk in &mut chunks {
+            chunk.copy_from_slice(&quad);
+        }
+        let rem = chunks.into_remainder();
+        if rem.len() >= 2 {
+            rem[..2].copy_from_slice(&pair);
+        }
+        return;
+    }
+    let a = u32::from(alpha);
+    let inv = 255 - a;
+    let src_rb = (u32::from(color.r) | (u32::from(color.b) << 16)) * a + 0x007F_007F;
+    let src_g = u32::from(color.g) * a + 127;
+    for pixel in bytes.chunks_exact_mut(2) {
+        let pair = [pixel[0], pixel[1]];
+        let raw = if SWAPPED {
+            u16::from_be_bytes(pair)
+        } else {
+            u16::from_le_bytes(pair)
+        };
+        let r5 = u32::from(raw >> 11);
+        let g6 = u32::from((raw >> 5) & 0x3F);
+        let b5 = u32::from(raw & 0x1F);
+        let dst_r = (r5 << 3) | (r5 >> 2);
+        let dst_g = (g6 << 2) | (g6 >> 4);
+        let dst_b = (b5 << 3) | (b5 >> 2);
+        let rb_sum = src_rb + (dst_r | (dst_b << 16)) * inv;
+        let rb = (rb_sum + ((rb_sum >> 8) & 0x00FF_00FF)) >> 8;
+        let g_sum = src_g + dst_g * inv;
+        let g = (g_sum + (g_sum >> 8)) >> 8;
+        let out = (((rb & 0xF8) << 8) | ((g & 0xFC) << 3) | ((rb >> 19) & 0x1F)) as u16;
+        let packed = if SWAPPED {
+            out.to_be_bytes()
+        } else {
+            out.to_le_bytes()
+        };
+        pixel.copy_from_slice(&packed);
     }
 }
 

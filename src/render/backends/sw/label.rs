@@ -29,6 +29,30 @@ impl GlyphTarget<'_> {
             self.pixels.blend_pixel_int(x, y, self.color, alpha);
         }
     }
+
+    #[inline]
+    fn fill_rect(&mut self, xs: core::ops::Range<i32>, ys: core::ops::Range<i32>, alpha: u8) {
+        if alpha == 0 || xs.is_empty() || ys.is_empty() {
+            return;
+        }
+        if self.mask.is_none() {
+            super::rect_fill::fill_axis_aligned(
+                &mut self.pixels,
+                xs.start,
+                ys.start,
+                xs.end,
+                ys.end,
+                self.color,
+                alpha,
+            );
+            return;
+        }
+        for py in ys {
+            for px in xs.clone() {
+                self.blend(px, py, alpha);
+            }
+        }
+    }
 }
 
 #[derive(Clone, Copy)]

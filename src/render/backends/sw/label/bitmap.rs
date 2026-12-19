@@ -270,12 +270,16 @@ impl Grid {
                     if bits == 0 {
                         continue;
                     }
+                    let (left, xs) = self.x.span(sx, size);
+                    if bits == 15 {
+                        target.fill_rect(xs, ys.clone(), opacity);
+                        continue;
+                    }
                     let edge = if small {
                         Edge::Square
                     } else {
                         Edge::classify(bits, above << shift, a, b, below << shift)
                     };
-                    let (left, xs) = self.x.span(sx, size);
                     let sample = |bit| if bits & bit != 0 { 255 } else { 0 };
                     let (tl, tr, bl, br) = (sample(8), sample(4), sample(2), sample(1));
                     for py in ys.clone() {
@@ -283,8 +287,15 @@ impl Grid {
                         let fy = (v + 128 - (size - half)).clamp(0, 256);
                         let l = (tl << 8) + (bl - tl) * fy;
                         let r = (tr << 8) + (br - tr) * fy;
-                        if matches!(edge, Edge::Square) && l == 0 && r == 0 {
-                            continue;
+                        if matches!(edge, Edge::Square) {
+                            if l == 0 && r == 0 {
+                                continue;
+                            }
+                            if !small && l == r {
+                                let row_alpha = scale_opacity(opacity, ((l + 128) >> 8) as u8);
+                                target.fill_rect(xs.clone(), py..py + 1, row_alpha);
+                                continue;
+                            }
                         }
                         for px in xs.clone() {
                             let u = (px << 8) + 128 - left;

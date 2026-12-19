@@ -92,8 +92,9 @@ impl SwRenderer<'_> {
                     let segs = &scratch.flatten_buf;
                     let acc = &mut scratch.scanline_acc;
                     let crossings = &mut scratch.scanline_crossings;
+                    let edges = &mut scratch.scanline_edges;
                     let mask = &mut scratch.clip_mask_buf;
-                    raster::scanline_fill(
+                    raster::scanline_fill_aet(
                         segs,
                         px_x0,
                         px_y0,
@@ -102,6 +103,7 @@ impl SwRenderer<'_> {
                         fill_rule,
                         acc,
                         crossings,
+                        edges,
                         |px, py, cov| {
                             let idx = py as usize * w + px as usize;
                             mask[idx] = cov.map01(255).to_int() as u8;
@@ -154,8 +156,9 @@ impl SwRenderer<'_> {
                 let segments = &scratch.flatten_buf;
                 let acc = &mut scratch.scanline_acc;
                 let crossings = &mut scratch.scanline_crossings;
+                let edges = &mut scratch.scanline_edges;
                 let mask = &mut scratch.clip_mask_buf;
-                raster::scanline_fill(
+                raster::scanline_fill_aet(
                     segments,
                     px_x0,
                     px_y0,
@@ -164,6 +167,7 @@ impl SwRenderer<'_> {
                     fill_rule,
                     acc,
                     crossings,
+                    edges,
                     |px, py, coverage| {
                         mask[py as usize * w + px as usize] = coverage.map01(255).to_int() as u8;
                     },
@@ -265,7 +269,8 @@ impl SwRenderer<'_> {
         let target_bytes = target.bytes_mut();
         let acc = &mut scratch.scanline_acc;
         let crossings = &mut scratch.scanline_crossings;
-        raster::scanline_fill(
+        let edges = &mut scratch.scanline_edges;
+        raster::scanline_fill_aet(
             segments,
             px_x0,
             px_y0,
@@ -274,6 +279,7 @@ impl SwRenderer<'_> {
             spec.fill_rule,
             acc,
             crossings,
+            edges,
             |px, py, coverage| {
                 let coverage = (coverage * opacity).map01(255).to_int() as u8;
                 let clip_alpha = clip_mask
@@ -443,6 +449,7 @@ impl SwRenderer<'_> {
         let target_bytes = target.bytes_mut();
         let acc = &mut scratch.scanline_acc;
         let crossings = &mut scratch.scanline_crossings;
+        let edges = &mut scratch.scanline_edges;
         if format.can_batch_solid(alpha_mode)
             && clip_mask.is_none()
             && gradient
@@ -450,7 +457,7 @@ impl SwRenderer<'_> {
                 .is_none_or(GradientPaint::has_constant_rows)
         {
             let is_gradient = gradient.is_some();
-            raster::scanline_fill_rows(
+            raster::scanline_fill_rows_aet(
                 segs,
                 px_x0,
                 px_y0,
@@ -459,6 +466,7 @@ impl SwRenderer<'_> {
                 fill_rule,
                 acc,
                 crossings,
+                edges,
                 |x, py, differences| {
                     let begin = py as usize * target_stride + x as usize * pixel_size;
                     let end = begin + differences.len() * pixel_size;
@@ -485,7 +493,7 @@ impl SwRenderer<'_> {
             );
             return;
         }
-        raster::scanline_fill(
+        raster::scanline_fill_aet(
             segs,
             px_x0,
             px_y0,
@@ -494,6 +502,7 @@ impl SwRenderer<'_> {
             fill_rule,
             acc,
             crossings,
+            edges,
             |px, py, cov| {
                 let base_alpha = (cov * combined_alpha).map01(255).to_int() as u8;
                 let clip_alpha = clip_mask
@@ -703,6 +712,7 @@ impl SwRenderer<'_> {
         let target_bytes = target.bytes_mut();
         let acc = &mut scratch.scanline_acc;
         let crossings = &mut scratch.scanline_crossings;
+        let edges = &mut scratch.scanline_edges;
         if format.can_batch_solid(alpha_mode)
             && clip_mask.is_none()
             && gradient
@@ -710,7 +720,7 @@ impl SwRenderer<'_> {
                 .is_none_or(GradientPaint::has_constant_rows)
         {
             let is_gradient = gradient.is_some();
-            raster::scanline_fill_rows(
+            raster::scanline_fill_rows_aet(
                 segs,
                 px_x0,
                 px_y0,
@@ -719,6 +729,7 @@ impl SwRenderer<'_> {
                 FillRule::EvenOdd,
                 acc,
                 crossings,
+                edges,
                 |x, py, differences| {
                     let begin = py as usize * target_stride + x as usize * pixel_size;
                     let end = begin + differences.len() * pixel_size;
@@ -745,7 +756,7 @@ impl SwRenderer<'_> {
             );
             return;
         }
-        raster::scanline_fill(
+        raster::scanline_fill_aet(
             segs,
             px_x0,
             px_y0,
@@ -754,6 +765,7 @@ impl SwRenderer<'_> {
             FillRule::EvenOdd,
             acc,
             crossings,
+            edges,
             |px, py, cov| {
                 let base_alpha = (cov * combined_alpha).map01(255).to_int() as u8;
                 let clip_alpha = clip_mask

@@ -1060,3 +1060,107 @@ fn fill_rule_non_zero_carves_hole_when_inner_reversed() {
         lit
     );
 }
+
+#[test]
+fn aet_scanline_fill_matches_reference_and_allocates_zero_warm() {
+    // Sloped diamond with power-of-two leg length (r = 8, dy = 8 so Q24.8 `t`
+    // in the scalar reference has zero truncation) plus an inner hole (r = 4).
+    let diamond = |cx: i32, cy: i32, r: i32, rev: bool| {
+        let pts = [
+            Point::new(cx, cy - r),
+            Point::new(cx + r, cy),
+            Point::new(cx, cy + r),
+            Point::new(cx - r, cy),
+        ];
+        let mut out = Vec::with_capacity(4);
+        for i in 0..4 {
+            let (a, b) = if rev {
+                (pts[(i + 1) % 4], pts[i])
+            } else {
+                (pts[i], pts[(i + 1) % 4])
+            };
+            out.push(LineSeg { p1: a, p2: b });
+        }
+        out
+    };
+    let mut segs = diamond(16, 16, 8, false);
+    segs.extend(diamond(16, 16, 4, true));
+
+    let (x0, y0, x1, y1) = (4, 4, 28, 28);
+    let w = (x1 - x0) as usize;
+    let h = (y1 - y0) as usize;
+    let mut acc = Vec::with_capacity(w);
+    let mut crossings = Vec::with_capacity(16);
+    let mut scratch = ScanlineScratch::new();
+
+    for rule in [FillRule::EvenOdd, FillRule::NonZero] {
+        let mut ref_cov = vec![Fixed::ZERO; w * h];
+        scanline_fill(
+            &segs,
+            x0,
+            y0,
+            x1,
+            y1,
+            rule,
+            &mut acc,
+            &mut crossings,
+            |px, py, cov| {
+                ref_cov[(py - y0) as usize * w + (px - x0) as usize] = cov;
+            },
+        );
+        let mut aet_cov = vec![Fixed::ZERO; w * h];
+        // Warm scratch once before measuring steady-state zero allocations.
+        scanline_fill_aet(
+            &segs,
+            x0,
+            y0,
+            x1,
+            y1,
+            rule,
+            &mut acc,
+            &mut crossings,
+            &mut scratch,
+            |_, _, _| {},
+        );
+        let allocs = crate::test_support::tracked_allocations(|| {
+            scanline_fill_aet(
+                &segs,
+                x0,
+                y0,
+                x1,
+                y1,
+                rule,
+                &mut acc,
+                &mut crossings,
+                &mut scratch,
+                |px, py, cov| {
+                    aet_cov[(py - y0) as usize * w + (px - x0) as usize] = cov;
+                },
+            );
+        });
+        assert_eq!(allocs, 0, "rule={rule:?}");
+        assert_eq!(aet_cov, ref_cov, "rule={rule:?}");
+    }
+
+    // Non-power-of-two 45-degree leg (r = 13): AET retains exact 0.5 coverage
+    // on diagonal edge pixel (15, 3) without Q24.8 `t` truncation drift.
+    let segs13 = diamond(16, 16, 13, false);
+    let mut edge_cov = Fixed::ZERO;
+    scanline_fill_aet(
+        &segs13,
+        14,
+        2,
+        18,
+        5,
+        FillRule::EvenOdd,
+        &mut acc,
+        &mut crossings,
+        &mut scratch,
+        |px, py, cov| {
+            if px == 15 && py == 3 {
+                edge_cov = cov;
+            }
+        },
+    );
+    assert_eq!(edge_cov, Fixed::HALF);
+}

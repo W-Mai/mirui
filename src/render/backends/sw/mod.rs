@@ -126,6 +126,7 @@ pub(crate) struct SwScratch {
     pub(super) dashed_semantic_joins: alloc::vec::Vec<usize>,
     pub(super) scanline_acc: alloc::vec::Vec<Fixed>,
     pub(super) scanline_crossings: alloc::vec::Vec<(Fixed, i8)>,
+    pub(super) scanline_edges: crate::render::raster::ScanlineScratch,
     pub(super) stroke_normals: alloc::vec::Vec<crate::types::Point>,
     pub(super) stroke_rail: alloc::vec::Vec<crate::types::Point>,
     pub(super) stroke_left_rail: alloc::vec::Vec<crate::types::Point>,
@@ -182,6 +183,7 @@ impl SwScratch {
             dashed_semantic_joins: alloc::vec::Vec::new(),
             scanline_acc: alloc::vec::Vec::new(),
             scanline_crossings: alloc::vec::Vec::new(),
+            scanline_edges: crate::render::raster::ScanlineScratch::new(),
             stroke_normals: alloc::vec::Vec::new(),
             stroke_rail: alloc::vec::Vec::new(),
             stroke_left_rail: alloc::vec::Vec::new(),
@@ -226,6 +228,7 @@ impl SwScratch {
     pub(crate) fn has_no_retained_buffers(&self) -> bool {
         self.flatten_buf.capacity() == 0
             && self.scanline_acc.capacity() == 0
+            && self.scanline_edges.is_empty_capacity()
             && self.stroke_rail.capacity() == 0
             && self.clip_recycled.capacity() == 0
             && self.clip_mask_buf.capacity() == 0

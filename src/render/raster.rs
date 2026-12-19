@@ -463,6 +463,402 @@ pub fn scanline_fill(
     );
 }
 
+#[derive(Clone, Copy)]
+struct ScanlineEdge {
+    first_sub: i32,
+    last_sub: i32,
+    x_cur: i64,
+    dx_sub: i64,
+    winding: i8,
+}
+
+/// Reusable scratch storage for the active-edge-table scanline rasterizer.
+pub(crate) struct ScanlineScratch {
+    edges: Vec<ScanlineEdge>,
+    active: Vec<ScanlineEdge>,
+}
+
+impl ScanlineScratch {
+    pub(crate) fn new() -> Self {
+        Self {
+            edges: Vec::new(),
+            active: Vec::new(),
+        }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn is_empty_capacity(&self) -> bool {
+        self.edges.capacity() == 0 && self.active.capacity() == 0
+    }
+}
+
+#[inline(never)]
+fn prepare_edges_aet(
+    segs: &[LineSeg],
+    sub_start: i32,
+    sub_end: i32,
+    edge_scratch: &mut ScanlineScratch,
+) -> bool {
+    let edges = &mut edge_scratch.edges;
+    let active = &mut edge_scratch.active;
+    edges.clear();
+    active.clear();
+
+    let mut uniform_crossings = true;
+    for s in segs {
+        if s.p1.y == s.p2.y {
+            continue;
+        }
+        let (x0, y0, x1, y1, winding) = if s.p1.y < s.p2.y {
+            (
+                s.p1.x.to_bits(),
+                s.p1.y.to_bits(),
+                s.p2.x.to_bits(),
+                s.p2.y.to_bits(),
+                1i8,
+            )
+        } else {
+            (
+                s.p2.x.to_bits(),
+                s.p2.y.to_bits(),
+                s.p1.x.to_bits(),
+                s.p1.y.to_bits(),
+                -1i8,
+            )
+        };
+        if !(x0 == x1 && (y0 & 0xFF) == 0 && (y1 & 0xFF) == 0) {
+            uniform_crossings = false;
+        }
+        let first_sub = (y0 + 31).div_euclid(64).max(sub_start);
+        let last_sub = (y1 + 31).div_euclid(64).min(sub_end);
+        if first_sub >= last_sub {
+            continue;
+        }
+        let dx = i64::from(x1) - i64::from(x0);
+        let dy = i64::from(y1) - i64::from(y0);
+        let (x_cur, dx_sub) = if dx == 0 {
+            (i64::from(x0) << 24, 0)
+        } else {
+            let y_first = (i64::from(first_sub) << 6) + 32;
+            let y_delta = y_first - i64::from(y0);
+            let dx_sub = (dx << 30) / dy;
+            let x_cur = if y_delta < 64 && dx.abs() < (1i64 << 32) {
+                (i64::from(x0) << 24) + ((dx * y_delta) << 24) / dy
+            } else {
+                let prod = dx * y_delta;
+                let q = prod / dy;
+                let r = prod - q * dy;
+                ((i64::from(x0) + q) << 24) + ((r << 24) / dy)
+            };
+            (x_cur, dx_sub)
+        };
+        edges.push(ScanlineEdge {
+            first_sub,
+            last_sub,
+            x_cur,
+            dx_sub,
+            winding,
+        });
+    }
+    if edges.len() > 1 {
+        // Ciura-gap shell sort: ~200 B code size (avoids pulling in a generic
+        // quicksort instantiation on 32 KiB I-Cache MCUs) and O(n) on nearly
+        // sorted polygon edge lists.
+        let mut gap = 1usize;
+        while gap < edges.len() / 3 {
+            gap = gap * 3 + 1;
+        }
+        while gap >= 1 {
+            for i in gap..edges.len() {
+                let item = edges[i];
+                let mut j = i;
+                while j >= gap && item.first_sub < edges[j - gap].first_sub {
+                    edges[j] = edges[j - gap];
+                    j -= gap;
+                }
+                edges[j] = item;
+            }
+            gap /= 3;
+        }
+    }
+    uniform_crossings
+}
+
+#[inline(never)]
+#[allow(clippy::too_many_arguments)]
+fn accumulate_row_aet(
+    row: core::ops::Range<i32>,
+    py: i32,
+    rule: FillRule,
+    uniform_crossings: bool,
+    acc: &mut [Fixed],
+    crossings: &mut Vec<(Fixed, i8)>,
+    edge_scratch: &mut ScanlineScratch,
+    next_edge: &mut usize,
+) -> (usize, usize) {
+    let (px_x0, px_x1) = (row.start, row.end);
+    let row_w = acc.len();
+    let row_sub0 = py * SUB_SCANLINES;
+    let row_sub1 = row_sub0 + SUB_SCANLINES;
+    let edges = &edge_scratch.edges;
+    let active = &mut edge_scratch.active;
+    let total_edges = edges.len();
+    if active.is_empty() && (*next_edge >= total_edges || edges[*next_edge].first_sub >= row_sub1) {
+        return (row_w, 0);
+    }
+    let sub_weight = if uniform_crossings {
+        Fixed::ONE
+    } else {
+        Fixed::ONE / SUB_SCANLINES
+    };
+    let mut dirty_lo = row_w;
+    let mut dirty_hi = 0usize;
+    if uniform_crossings {
+        let g = row_sub0;
+        while *next_edge < total_edges && edges[*next_edge].first_sub == g {
+            active.push(edges[*next_edge]);
+            *next_edge += 1;
+        }
+        if !active.is_empty() {
+            crossings.clear();
+            let mut i = 0;
+            while i < active.len() {
+                let e = &active[i];
+                crossings.push((Fixed::from_bits((e.x_cur >> 24) as i32), e.winding));
+                if row_sub1 >= e.last_sub {
+                    active.swap_remove(i);
+                } else {
+                    i += 1;
+                }
+            }
+            sort_crossings(crossings);
+            accumulate_crossings_tracked(
+                acc,
+                px_x0,
+                px_x1,
+                rule,
+                crossings,
+                sub_weight,
+                &mut dirty_lo,
+                &mut dirty_hi,
+            );
+        }
+    } else {
+        for sub in 0..SUB_SCANLINES {
+            let g = row_sub0 + sub;
+            while *next_edge < total_edges && edges[*next_edge].first_sub == g {
+                active.push(edges[*next_edge]);
+                *next_edge += 1;
+            }
+            if active.is_empty() {
+                continue;
+            }
+            crossings.clear();
+            let mut i = 0;
+            while i < active.len() {
+                let e = &mut active[i];
+                let x_bits = ((e.x_cur + (1 << 23)) >> 24) as i32;
+                crossings.push((Fixed::from_bits(x_bits), e.winding));
+                e.x_cur += e.dx_sub;
+                if g + 1 >= e.last_sub {
+                    active.swap_remove(i);
+                } else {
+                    i += 1;
+                }
+            }
+            sort_crossings(crossings);
+            accumulate_crossings_tracked(
+                acc,
+                px_x0,
+                px_x1,
+                rule,
+                crossings,
+                sub_weight,
+                &mut dirty_lo,
+                &mut dirty_hi,
+            );
+        }
+    }
+    (dirty_lo, dirty_hi)
+}
+
+/// Active-edge-table row rasterizer with precomputed per-edge slopes and
+/// horizontal dirty-span tracking. Reuses all scratch buffers (0 allocs after warmup).
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn scanline_fill_rows_aet(
+    segs: &[LineSeg],
+    px_x0: i32,
+    py_y0: i32,
+    px_x1: i32,
+    py_y1: i32,
+    rule: FillRule,
+    acc: &mut Vec<Fixed>,
+    crossings: &mut Vec<(Fixed, i8)>,
+    edge_scratch: &mut ScanlineScratch,
+    mut emit: impl FnMut(i32, i32, &[Fixed]),
+) {
+    if segs.is_empty() || px_x1 <= px_x0 || py_y1 <= py_y0 {
+        return;
+    }
+    let row_w = (px_x1 - px_x0) as usize;
+    acc.clear();
+    acc.resize(row_w, Fixed::ZERO);
+
+    let uniform_crossings = prepare_edges_aet(
+        segs,
+        py_y0 * SUB_SCANLINES,
+        py_y1 * SUB_SCANLINES,
+        edge_scratch,
+    );
+    if edge_scratch.edges.is_empty() {
+        return;
+    }
+
+    let mut next_edge = 0usize;
+    for py in py_y0..py_y1 {
+        let (dirty_lo, dirty_hi) = accumulate_row_aet(
+            px_x0..px_x1,
+            py,
+            rule,
+            uniform_crossings,
+            acc,
+            crossings,
+            edge_scratch,
+            &mut next_edge,
+        );
+        if dirty_lo < dirty_hi {
+            emit(px_x0 + dirty_lo as i32, py, &acc[dirty_lo..dirty_hi]);
+            acc[dirty_lo..dirty_hi].fill(Fixed::ZERO);
+        }
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn scanline_fill_aet(
+    segs: &[LineSeg],
+    px_x0: i32,
+    py_y0: i32,
+    px_x1: i32,
+    py_y1: i32,
+    rule: FillRule,
+    acc: &mut Vec<Fixed>,
+    crossings: &mut Vec<(Fixed, i8)>,
+    edge_scratch: &mut ScanlineScratch,
+    mut emit: impl FnMut(i32, i32, Fixed),
+) {
+    scanline_fill_rows_aet(
+        segs,
+        px_x0,
+        py_y0,
+        px_x1,
+        py_y1,
+        rule,
+        acc,
+        crossings,
+        edge_scratch,
+        |x, y, differences| {
+            let mut coverage = Fixed::ZERO;
+            for (i, difference) in differences.iter().enumerate() {
+                coverage += *difference;
+                if coverage > Fixed::ZERO {
+                    emit(x + i as i32, y, coverage);
+                }
+            }
+        },
+    );
+}
+
+#[allow(clippy::too_many_arguments)]
+fn accumulate_crossings_tracked(
+    acc: &mut [Fixed],
+    px_x0: i32,
+    px_x1: i32,
+    rule: FillRule,
+    crossings: &[(Fixed, i8)],
+    sub_weight: Fixed,
+    dirty_lo: &mut usize,
+    dirty_hi: &mut usize,
+) {
+    match rule {
+        FillRule::EvenOdd => {
+            let mut i = 0;
+            while i + 1 < crossings.len() {
+                accumulate_interval_tracked(
+                    acc,
+                    px_x0,
+                    px_x1,
+                    crossings[i].0,
+                    crossings[i + 1].0,
+                    sub_weight,
+                    dirty_lo,
+                    dirty_hi,
+                );
+                i += 2;
+            }
+        }
+        FillRule::NonZero => {
+            let mut count: i32 = 0;
+            let mut span_start: Option<Fixed> = None;
+            for &(x, winding) in crossings {
+                let prev = count;
+                count += winding as i32;
+                match (prev != 0, count != 0) {
+                    (false, true) => span_start = Some(x),
+                    (true, false) => {
+                        if let Some(start) = span_start.take() {
+                            accumulate_interval_tracked(
+                                acc, px_x0, px_x1, start, x, sub_weight, dirty_lo, dirty_hi,
+                            );
+                        }
+                    }
+                    _ => {}
+                }
+            }
+        }
+    }
+}
+
+#[inline]
+#[allow(clippy::too_many_arguments)]
+fn accumulate_interval_tracked(
+    acc: &mut [Fixed],
+    px_x0: i32,
+    px_x1: i32,
+    xa: Fixed,
+    xb: Fixed,
+    weight: Fixed,
+    dirty_lo: &mut usize,
+    dirty_hi: &mut usize,
+) {
+    let (xlo, xhi) = if xa <= xb { (xa, xb) } else { (xb, xa) };
+    if xhi <= Fixed::from_int(px_x0) || xlo >= Fixed::from_int(px_x1) {
+        return;
+    }
+    let lo_int = xlo.to_int().max(px_x0);
+    let hi_int = xhi.ceil().to_int().min(px_x1);
+    if lo_int >= hi_int {
+        return;
+    }
+    let lo = (lo_int - px_x0) as usize;
+    let hi = (hi_int - px_x0) as usize;
+    *dirty_lo = (*dirty_lo).min(lo);
+    *dirty_hi = (*dirty_hi).max((hi + 1).min(acc.len()));
+    let first = (xhi.min(Fixed::from_int(lo_int + 1)) - xlo.max(Fixed::from_int(lo_int))) * weight;
+    acc[lo] += first;
+    if hi == lo + 1 {
+        if hi < acc.len() {
+            acc[hi] -= first;
+        }
+        return;
+    }
+    let last = (xhi.min(Fixed::from_int(hi_int)) - xlo.max(Fixed::from_int(hi_int - 1))) * weight;
+    acc[lo + 1] += weight - first;
+    acc[hi - 1] += last - weight;
+    if hi < acc.len() {
+        acc[hi] -= last;
+    }
+}
+
 /// Emit borrowed coverage differences from the existing row scratch.
 /// Consumers reconstruct coverage in order while retaining their row-local state.
 #[allow(clippy::too_many_arguments)]
