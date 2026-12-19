@@ -926,6 +926,10 @@ pub trait Renderer: super::target::__private::TargetScopeDispatch {
         Err(RenderError::Unsupported(RenderFeature::Readback))
     }
 
+    /// Return a transient texture previously produced by [`Self::sample_target_region`]
+    /// so backends can reuse its backing pixel allocation across frames.
+    fn recycle_sampled_target(&mut self, _texture: crate::render::texture::Texture<'static>) {}
+
     /// Hand the closure a mutable `Texture` over physical pixels inside
     /// `src`. Software may borrow the target directly; other backends may
     /// read and replace the region.

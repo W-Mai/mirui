@@ -485,6 +485,14 @@ impl Texture<'static> {
         let layout = Self::checked_layout(buf.len(), width, height, format)?;
         Ok(Self::from_layout(TexBuf::Owned(buf), layout, true))
     }
+
+    /// Reclaim the owned byte buffer from a transient owned texture for pooling.
+    pub(crate) fn into_owned_vec(self) -> Option<Vec<u8>> {
+        match self.buf {
+            TexBuf::Owned(buf) => Some(buf),
+            _ => None,
+        }
+    }
 }
 
 impl<'a> Texture<'a> {

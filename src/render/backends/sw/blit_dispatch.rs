@@ -1,8 +1,57 @@
 use super::SwRenderer;
-use super::blit_fast::{blit_1to1_fast, blit_2to2_fast, blit_composite_dda, blit_dda};
+use super::blit_fast::{
+    blit_1to1_fast, blit_2to2_fast, blit_composite_dda, blit_dda, blit_rounded_source_over,
+};
 use crate::render::command::CompositeMode;
-use crate::render::texture::{Texture, TexturePixels};
+use crate::render::texture::{Texture, TexturePixels, TexturePixelsMut};
 use crate::types::{Fixed, Point, Rect};
+
+#[allow(clippy::too_many_arguments)]
+pub(super) fn blit_unrounded_aligned(
+    target: &mut TexturePixelsMut<'_>,
+    src: &TexturePixels<'_>,
+    sx0: i32,
+    sy0: i32,
+    sw: u16,
+    sh: u16,
+    dx0: i32,
+    dy0: i32,
+    dw: i32,
+    dh: i32,
+    clip_x0: i32,
+    clip_y0: i32,
+    clip_x1: i32,
+    clip_y1: i32,
+    opa: u8,
+    clip_mask: Option<&[u8]>,
+) {
+    if opa < 255 || clip_mask.is_some() {
+        blit_dda(
+            target, src, sx0, sy0, sw, sh, dx0, dy0, dw, dh, clip_x0, clip_y0, clip_x1, clip_y1,
+            opa, clip_mask,
+        );
+        return;
+    }
+
+    let sw_i = sw as i32;
+    let sh_i = sh as i32;
+    // 1× → format-specialized 1to1 fast path; 2× → 2to2; arbitrary → DDA.
+    #[allow(clippy::if_same_then_else)]
+    if dw == sw_i && dh == sh_i {
+        blit_1to1_fast(
+            target, src, sx0, sy0, sw, sh, dx0, dy0, clip_x0, clip_y0, clip_x1, clip_y1,
+        );
+    } else if dw == sw_i * 2 && dh == sh_i * 2 {
+        blit_2to2_fast(
+            target, src, sx0, sy0, sw, sh, dx0, dy0, clip_x0, clip_y0, clip_x1, clip_y1,
+        );
+    } else {
+        blit_dda(
+            target, src, sx0, sy0, sw, sh, dx0, dy0, dw, dh, clip_x0, clip_y0, clip_x1, clip_y1,
+            255, None,
+        );
+    }
+}
 
 impl SwRenderer<'_> {
     #[allow(clippy::too_many_arguments)]
@@ -72,8 +121,6 @@ impl SwRenderer<'_> {
         let Some(mut target) = super::write_pixels(&mut self.target, &mut self.failure) else {
             return;
         };
-        let needs_composite_path =
-            !matches!(composite, CompositeMode::SourceOver) || phys_radius != Fixed::ZERO;
         let clip_mask = self.scratch.clip_stack.last().map(|m| m.alpha.as_slice());
         let area = Rect::new(phys_dst.x, phys_dst.y, phys_dst_size.x, phys_dst_size.y);
         if !area.is_aligned() {
@@ -90,7 +137,31 @@ impl SwRenderer<'_> {
             );
             return;
         }
-        if needs_composite_path {
+        if matches!(composite, CompositeMode::SourceOver)
+            && phys_radius > Fixed::ZERO
+            && clip_mask.is_none()
+        {
+            blit_rounded_source_over(
+                &mut target,
+                src,
+                sx0,
+                sy0,
+                sw,
+                sh,
+                dx0,
+                dy0,
+                dw,
+                dh,
+                clip_x0,
+                clip_y0,
+                clip_x1,
+                clip_y1,
+                opa,
+                phys_radius,
+            );
+            return;
+        }
+        if !matches!(composite, CompositeMode::SourceOver) || phys_radius != Fixed::ZERO {
             blit_composite_dda(
                 &mut target,
                 src,
@@ -114,84 +185,23 @@ impl SwRenderer<'_> {
             return;
         }
 
-        // opa < 255 → bypass per-format fast paths and go through the
-        // per-pixel DDA so the alpha gets folded into each blend; the
-        // fast paths' memcpy-ish row copies have no per-pixel hook.
-        if opa < 255 || clip_mask.is_some() {
-            blit_dda(
-                &mut target,
-                src,
-                sx0,
-                sy0,
-                sw,
-                sh,
-                dx0,
-                dy0,
-                dw,
-                dh,
-                clip_x0,
-                clip_y0,
-                clip_x1,
-                clip_y1,
-                opa,
-                clip_mask,
-            );
-            return;
-        }
-
-        let sw_i = sw as i32;
-        let sh_i = sh as i32;
-        // 1× → format-specialized 1to1 fast path; 2× → 2to2; arbitrary → DDA.
-        #[allow(clippy::if_same_then_else)]
-        if dw == sw_i && dh == sh_i {
-            blit_1to1_fast(
-                &mut target,
-                src,
-                sx0,
-                sy0,
-                sw,
-                sh,
-                dx0,
-                dy0,
-                clip_x0,
-                clip_y0,
-                clip_x1,
-                clip_y1,
-            );
-        } else if dw == sw_i * 2 && dh == sh_i * 2 {
-            blit_2to2_fast(
-                &mut target,
-                src,
-                sx0,
-                sy0,
-                sw,
-                sh,
-                dx0,
-                dy0,
-                clip_x0,
-                clip_y0,
-                clip_x1,
-                clip_y1,
-            );
-        } else {
-            blit_dda(
-                &mut target,
-                src,
-                sx0,
-                sy0,
-                sw,
-                sh,
-                dx0,
-                dy0,
-                dw,
-                dh,
-                clip_x0,
-                clip_y0,
-                clip_x1,
-                clip_y1,
-                255,
-                None,
-            );
-        }
+        blit_unrounded_aligned(
+            &mut target,
+            src,
+            sx0,
+            sy0,
+            sw,
+            sh,
+            dx0,
+            dy0,
+            dw,
+            dh,
+            clip_x0,
+            clip_y0,
+            clip_x1,
+            clip_y1,
+            opa,
+            clip_mask,
+        );
     }
 }

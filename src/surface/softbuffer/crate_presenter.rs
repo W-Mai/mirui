@@ -13,7 +13,10 @@ use core::num::NonZeroU32;
 use winit::window::Window;
 
 use super::SoftbufferError;
-use super::presenter::{DamageHistory, DesktopPresenter, pack_rgba8888_rect_to_bgra_strided};
+use super::presenter::{
+    DAMAGE_RECT_CAPACITY, DamageHistory, DamageRects, DesktopPresenter,
+    pack_rgba8888_rect_to_bgra_strided,
+};
 use crate::render::RenderError;
 use crate::types::PhysicalRect;
 
@@ -68,7 +71,7 @@ impl DesktopPresenter for SoftbufferCratePresenter {
         src_rgba: &[u8],
         phys_w: u16,
         phys_h: u16,
-        cur_damage: PhysicalRect,
+        cur_damage: &DamageRects<DAMAGE_RECT_CAPACITY>,
     ) -> Result<(), RenderError> {
         self.ensure_surface_size(phys_w, phys_h)?;
         let full = PhysicalRect::from_size(phys_w, phys_h);
@@ -77,31 +80,45 @@ impl DesktopPresenter for SoftbufferCratePresenter {
             .surface
             .buffer_mut()
             .map_err(|_| RenderError::BackendFailure)?;
-        let pack_rect = self.history.pack_rect(buffer.age(), cur_damage, full);
+        let pack_rects = self.history.pack_rects(buffer.age(), cur_damage, full);
 
         let stride_px = usize::from(phys_w);
-        if !pack_rgba8888_rect_to_bgra_strided::<false>(
-            src_rgba,
-            stride_px,
-            &mut buffer,
-            stride_px,
-            pack_rect,
-        ) {
-            return Err(RenderError::BackendFailure);
+        for &rect in pack_rects.as_slice() {
+            if !pack_rgba8888_rect_to_bgra_strided::<false>(
+                src_rgba,
+                stride_px,
+                &mut buffer,
+                stride_px,
+                rect,
+            ) {
+                return Err(RenderError::BackendFailure);
+            }
         }
 
-        if let (Some(dw), Some(dh)) = (
-            NonZeroU32::new(u32::from(cur_damage.width())),
-            NonZeroU32::new(u32::from(cur_damage.height())),
-        ) {
-            let rect = softbuffer::Rect {
-                x: u32::from(cur_damage.x()),
-                y: u32::from(cur_damage.y()),
-                width: dw,
-                height: dh,
-            };
+        let mut sb_rects = [softbuffer::Rect {
+            x: 0,
+            y: 0,
+            width: NonZeroU32::MIN,
+            height: NonZeroU32::MIN,
+        }; DAMAGE_RECT_CAPACITY];
+        let mut sb_len = 0usize;
+        for &rect in cur_damage.as_slice() {
+            if let (Some(dw), Some(dh)) = (
+                NonZeroU32::new(u32::from(rect.width())),
+                NonZeroU32::new(u32::from(rect.height())),
+            ) {
+                sb_rects[sb_len] = softbuffer::Rect {
+                    x: u32::from(rect.x()),
+                    y: u32::from(rect.y()),
+                    width: dw,
+                    height: dh,
+                };
+                sb_len += 1;
+            }
+        }
+        if sb_len > 0 {
             buffer
-                .present_with_damage(&[rect])
+                .present_with_damage(&sb_rects[..sb_len])
                 .map_err(|_| RenderError::BackendFailure)?;
         } else {
             buffer.present().map_err(|_| RenderError::BackendFailure)?;

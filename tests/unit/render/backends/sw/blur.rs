@@ -232,3 +232,61 @@ fn gaussian_alpha_three_pass_decays_to_zero_at_two_radii_without_hard_edge() {
         "outer border must fade cleanly to 0, got {outer_edge_a}"
     );
 }
+
+#[test]
+fn iir_blur_rgba8888_matches_scalar_reference_bit_for_bit_without_allocating() {
+    for (w, h, x0, y0, rw, rh, pad) in [
+        (37u16, 25u16, 0usize, 0usize, 37usize, 25usize, 0usize),
+        (51u16, 19u16, 3usize, 2usize, 43usize, 15usize, 12usize),
+        (16u16, 16u16, 0usize, 0usize, 16usize, 16usize, 0usize),
+        (1u16, 7u16, 0usize, 0usize, 1usize, 7usize, 4usize),
+        (7u16, 1u16, 0usize, 0usize, 7usize, 1usize, 4usize),
+    ] {
+        let stride = usize::from(w) * 4 + pad;
+        let mut actual = alloc::vec![0u8; stride * usize::from(h)];
+        for (i, b) in actual.iter_mut().enumerate() {
+            *b = ((i.wrapping_mul(73) ^ (i >> 3).wrapping_mul(29)) & 0xFF) as u8;
+        }
+        let mut expected = actual.clone();
+
+        let alpha = alpha_for_radius(Fixed::from_int(8));
+        let alpha_q = (alpha * Fixed::from_int(256)).to_int().clamp(0, 256);
+        let one_minus_q = 256 - alpha_q;
+        let region = Rect::new(x0 as i32, y0 as i32, rw as i32, rh as i32);
+
+        let mut tex = Texture::new(&mut actual, w, h, ColorFormat::RGBA8888)
+            .unwrap()
+            .with_stride(stride)
+            .unwrap();
+        let allocs = crate::test_support::tracked_allocations(|| {
+            iir_blur_inplace(&mut tex.pixels_mut().unwrap(), alpha, region);
+        });
+        assert_eq!(allocs, 0);
+
+        for y in 0..rh {
+            let row_off = (y0 + y) * stride + x0 * 4;
+            for ch in 0..4 {
+                iir_pass(&mut expected, row_off + ch, rw, 4, alpha_q, one_minus_q);
+            }
+        }
+        for x in 0..rw {
+            let col_off = (x0 + x) * 4 + y0 * stride;
+            for ch in 0..4 {
+                iir_pass(
+                    &mut expected,
+                    col_off + ch,
+                    rh,
+                    stride,
+                    alpha_q,
+                    one_minus_q,
+                );
+            }
+        }
+
+        assert_eq!(
+            tex.read_pixels().unwrap().bytes(),
+            expected.as_slice(),
+            "mismatch for {w}x{h} region=({x0},{y0},{rw},{rh}) pad={pad}"
+        );
+    }
+}

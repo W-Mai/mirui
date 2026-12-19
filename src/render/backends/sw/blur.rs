@@ -246,20 +246,134 @@ fn iir_blur_rgba8888(
     rw: usize,
     rh: usize,
 ) {
-    let _ = h;
-    for y in 0..rh {
-        let row_off = (y0 + y) * stride + x0 * 4;
-        for ch in 0..4 {
-            iir_pass(buf, row_off + ch, rw, 4, alpha_q, one_minus_q);
+    let _ = (w, h, alpha_q);
+    // Horizontal forward + backward pass: sweep all 4 RGBA channels together
+    // in a single sequential pass per row (1 multiply per channel via the
+    // exact identity `(alpha * a + (256 - alpha) * v + 128) >> 8 == a + (((256 - alpha) * (v - a) + 128) >> 8)`).
+    if rw >= 2 {
+        let row_bytes = rw * 4;
+        let last = (rw - 1) * 4;
+        for y in 0..rh {
+            let row_start = (y0 + y) * stride + x0 * 4;
+            let row = &mut buf[row_start..row_start + row_bytes];
+
+            let mut a0 = (row[0] as i32) << 8;
+            let mut a1 = (row[1] as i32) << 8;
+            let mut a2 = (row[2] as i32) << 8;
+            let mut a3 = (row[3] as i32) << 8;
+            for px in row[4..].chunks_exact_mut(4) {
+                a0 += (one_minus_q * (((px[0] as i32) << 8) - a0) + 128) >> 8;
+                a1 += (one_minus_q * (((px[1] as i32) << 8) - a1) + 128) >> 8;
+                a2 += (one_minus_q * (((px[2] as i32) << 8) - a2) + 128) >> 8;
+                a3 += (one_minus_q * (((px[3] as i32) << 8) - a3) + 128) >> 8;
+                px[0] = ((a0 + 128) >> 8) as u8;
+                px[1] = ((a1 + 128) >> 8) as u8;
+                px[2] = ((a2 + 128) >> 8) as u8;
+                px[3] = ((a3 + 128) >> 8) as u8;
+            }
+
+            a0 = (row[last] as i32) << 8;
+            a1 = (row[last + 1] as i32) << 8;
+            a2 = (row[last + 2] as i32) << 8;
+            a3 = (row[last + 3] as i32) << 8;
+            for px in row[..last].chunks_exact_mut(4).rev() {
+                a0 += (one_minus_q * (((px[0] as i32) << 8) - a0) + 128) >> 8;
+                a1 += (one_minus_q * (((px[1] as i32) << 8) - a1) + 128) >> 8;
+                a2 += (one_minus_q * (((px[2] as i32) << 8) - a2) + 128) >> 8;
+                a3 += (one_minus_q * (((px[3] as i32) << 8) - a3) + 128) >> 8;
+                px[0] = ((a0 + 128) >> 8) as u8;
+                px[1] = ((a1 + 128) >> 8) as u8;
+                px[2] = ((a2 + 128) >> 8) as u8;
+                px[3] = ((a3 + 128) >> 8) as u8;
+            }
         }
     }
-    for x in 0..rw {
-        let col_off = (x0 + x) * 4 + y0 * stride;
-        for ch in 0..4 {
-            iir_pass(buf, col_off + ch, rh, stride, alpha_q, one_minus_q);
+
+    // Vertical forward + backward pass: tile across 16-pixel (64-byte cache-line)
+    // strips in row-major order using a 256-byte stack accumulator (zero heap allocs,
+    // sequential L1 cache access, and 64 independent lanes for SIMD vectorization).
+    if rh >= 2 {
+        const STRIP_PX: usize = 16;
+        const STRIP_BYTES: usize = STRIP_PX * 4;
+        let mut acc = [0i32; STRIP_BYTES];
+        let mut sx = 0usize;
+        while sx + STRIP_PX <= rw {
+            let col_base = (x0 + sx) * 4;
+            let top_off = y0 * stride + col_base;
+            let top: &[u8; STRIP_BYTES] = buf[top_off..top_off + STRIP_BYTES]
+                .try_into()
+                .expect("full strip width");
+            for i in 0..STRIP_BYTES {
+                acc[i] = (top[i] as i32) << 8;
+            }
+            for y in 1..rh {
+                let off = (y0 + y) * stride + col_base;
+                let row: &mut [u8; STRIP_BYTES] = (&mut buf[off..off + STRIP_BYTES])
+                    .try_into()
+                    .expect("full strip width");
+                for i in 0..STRIP_BYTES {
+                    let v = (row[i] as i32) << 8;
+                    let next = acc[i] + ((one_minus_q * (v - acc[i]) + 128) >> 8);
+                    acc[i] = next;
+                    row[i] = ((next + 128) >> 8) as u8;
+                }
+            }
+            let bot_off = (y0 + rh - 1) * stride + col_base;
+            let bot: &[u8; STRIP_BYTES] = buf[bot_off..bot_off + STRIP_BYTES]
+                .try_into()
+                .expect("full strip width");
+            for i in 0..STRIP_BYTES {
+                acc[i] = (bot[i] as i32) << 8;
+            }
+            for y in (0..rh - 1).rev() {
+                let off = (y0 + y) * stride + col_base;
+                let row: &mut [u8; STRIP_BYTES] = (&mut buf[off..off + STRIP_BYTES])
+                    .try_into()
+                    .expect("full strip width");
+                for i in 0..STRIP_BYTES {
+                    let v = (row[i] as i32) << 8;
+                    let next = acc[i] + ((one_minus_q * (v - acc[i]) + 128) >> 8);
+                    acc[i] = next;
+                    row[i] = ((next + 128) >> 8) as u8;
+                }
+            }
+            sx += STRIP_PX;
+        }
+        if sx < rw {
+            let w_bytes = (rw - sx) * 4;
+            let col_base = (x0 + sx) * 4;
+            let top_off = y0 * stride + col_base;
+            for (a, &b) in acc[..w_bytes]
+                .iter_mut()
+                .zip(&buf[top_off..top_off + w_bytes])
+            {
+                *a = (b as i32) << 8;
+            }
+            for y in 1..rh {
+                let off = (y0 + y) * stride + col_base;
+                for (a, b) in acc[..w_bytes].iter_mut().zip(&mut buf[off..off + w_bytes]) {
+                    let v = (*b as i32) << 8;
+                    *a += (one_minus_q * (v - *a) + 128) >> 8;
+                    *b = ((*a + 128) >> 8) as u8;
+                }
+            }
+            let bot_off = (y0 + rh - 1) * stride + col_base;
+            for (a, &b) in acc[..w_bytes]
+                .iter_mut()
+                .zip(&buf[bot_off..bot_off + w_bytes])
+            {
+                *a = (b as i32) << 8;
+            }
+            for y in (0..rh - 1).rev() {
+                let off = (y0 + y) * stride + col_base;
+                for (a, b) in acc[..w_bytes].iter_mut().zip(&mut buf[off..off + w_bytes]) {
+                    let v = (*b as i32) << 8;
+                    *a += (one_minus_q * (v - *a) + 128) >> 8;
+                    *b = ((*a + 128) >> 8) as u8;
+                }
+            }
         }
     }
-    let _ = w;
 }
 
 /// Pack/unpack an RGB565 word `[r5, g6, b5]` into u8 channels expanded

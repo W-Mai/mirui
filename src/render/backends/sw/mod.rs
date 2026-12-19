@@ -133,6 +133,7 @@ pub(crate) struct SwScratch {
     pub(super) clip_stack: alloc::vec::Vec<ClipMask>,
     pub(super) clip_recycled: alloc::vec::Vec<ClipMask>,
     pub(super) clip_mask_buf: alloc::vec::Vec<u8>,
+    pub(super) readback_buf: core::cell::Cell<alloc::vec::Vec<u8>>,
 }
 
 #[allow(
@@ -188,6 +189,7 @@ impl SwScratch {
             clip_stack: alloc::vec::Vec::new(),
             clip_recycled: alloc::vec::Vec::new(),
             clip_mask_buf: alloc::vec::Vec::new(),
+            readback_buf: core::cell::Cell::new(alloc::vec::Vec::new()),
         }
     }
 
@@ -1784,18 +1786,48 @@ impl SwRenderer<'_> {
             return Err(error);
         }
         let (sx0, sy0, sx1, sy1) = self.viewport.rect_to_physical_pixel_bounds(*src);
-        if sx0 >= i32::from(self.target.width)
-            || sy0 >= i32::from(self.target.height)
-            || sx1 <= 0
-            || sy1 <= 0
-        {
+        let target_w = i32::from(self.target.width);
+        let target_h = i32::from(self.target.height);
+        if sx0 >= target_w || sy0 >= target_h || sx1 <= 0 || sy1 <= 0 {
             return Ok(None);
         }
         let w = u16::try_from((sx1 - sx0).max(1)).map_err(|_| RenderError::InvalidGeometry)?;
         let h = u16::try_from((sy1 - sy0).max(1)).map_err(|_| RenderError::InvalidGeometry)?;
-        let mut tex = crate::render::texture::Texture::owned(w, h, self.target.format)?;
+        let needed = usize::from(w)
+            .checked_mul(usize::from(h))
+            .and_then(|px| px.checked_mul(self.target.format.bytes_per_pixel()))
+            .ok_or(RenderError::InvalidTexture)?;
+        let mut buf = self.scratch.readback_buf.take();
+        let in_bounds = sx0 >= 0 && sy0 >= 0 && sx1 <= target_w && sy1 <= target_h;
+        if buf.capacity() < needed {
+            buf.try_reserve(needed.saturating_sub(buf.len()))
+                .map_err(|_| {
+                    RenderError::ResourceLimit(crate::render::renderer::RenderResource::Texture)
+                })?;
+        }
+        if !in_bounds {
+            buf.clear();
+            buf.resize(needed, 0);
+        } else if buf.len() >= needed {
+            buf.truncate(needed);
+        } else {
+            buf.resize(needed, 0);
+        }
+        let mut tex = crate::render::texture::Texture::from_vec(buf, w, h, self.target.format)?;
         self.read_target_region(src, &mut tex)?;
         Ok(Some(tex))
+    }
+
+    fn recycle_sampled_target(&mut self, texture: crate::render::texture::Texture<'static>) {
+        let Some(vec) = texture.into_owned_vec() else {
+            return;
+        };
+        let existing = self.scratch.readback_buf.take();
+        if vec.capacity() >= existing.capacity() {
+            self.scratch.readback_buf.set(vec);
+        } else {
+            self.scratch.readback_buf.set(existing);
+        }
     }
 
     fn modify_target_region(
@@ -1989,6 +2021,10 @@ impl Renderer for SwRenderer<'_> {
 
     fn sample_target_region(&self, src: &Rect) -> Result<Option<Texture<'static>>, RenderError> {
         SwRenderer::sample_target_region(self, src)
+    }
+
+    fn recycle_sampled_target(&mut self, texture: Texture<'static>) {
+        SwRenderer::recycle_sampled_target(self, texture);
     }
 
     fn modify_target_region(

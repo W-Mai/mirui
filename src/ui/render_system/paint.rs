@@ -162,6 +162,10 @@ impl Renderer for ScopedRenderer<'_> {
     fn sample_target_region(&self, src: &Rect) -> Result<Option<Texture<'static>>, RenderError> {
         self.inner.sample_target_region(src)
     }
+
+    fn recycle_sampled_target(&mut self, texture: Texture<'static>) {
+        self.inner.recycle_sampled_target(texture);
+    }
 }
 
 /// Disabled (subtree) > Errored (self) > Pressed > Hovered > Enabled.

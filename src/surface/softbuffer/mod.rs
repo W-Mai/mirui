@@ -16,7 +16,7 @@ use alloc::vec::Vec;
 use core::time::Duration;
 use std::time::Instant;
 
-use presenter::DesktopPresenter;
+use presenter::{DAMAGE_RECT_CAPACITY, DamageRects, DesktopPresenter};
 
 #[cfg(target_os = "macos")]
 type PlatformPresenter = macos_iosurface::MacIoSurfacePresenter;
@@ -178,7 +178,7 @@ pub struct SoftbufferSurface {
     redraw_strategy: RedrawStrategy,
     input: WinitInputState,
     needs_redraw: bool,
-    frame_damage: PhysicalRect,
+    frame_damage: DamageRects<DAMAGE_RECT_CAPACITY>,
     cursor_pointer: bool,
 }
 
@@ -202,7 +202,7 @@ impl SoftbufferSurface {
             redraw_strategy: config.redraw_strategy,
             input: WinitInputState::new(),
             needs_redraw: true,
-            frame_damage: PhysicalRect::EMPTY,
+            frame_damage: DamageRects::new(),
             cursor_pointer: false,
         };
         this.resize_backing(inner.width, inner.height, this.window.scale_factor());
@@ -323,32 +323,32 @@ impl Surface for SoftbufferSurface {
     }
 
     fn flush(&mut self, area: PhysicalRect) -> Result<(), RenderError> {
-        self.frame_damage = self.frame_damage.union(area);
+        self.frame_damage.push(area);
         Ok(())
     }
 
     fn end_flush(&mut self) -> Result<(), RenderError> {
         let full = PhysicalRect::from_size(self.phys_w, self.phys_h);
-        let raw_damage = if self.needs_redraw {
-            full
+        let cur_damage = if self.needs_redraw {
+            DamageRects::from_rect(full)
         } else {
-            self.frame_damage
+            self.frame_damage.intersected(full)
         };
-        let Some(cur_damage) = raw_damage.intersection(full) else {
-            self.frame_damage = PhysicalRect::EMPTY;
+        if cur_damage.is_empty() {
+            self.frame_damage.clear();
             self.needs_redraw = false;
             return Ok(());
-        };
+        }
 
         self.presenter
-            .present(&self.buf, self.phys_w, self.phys_h, cur_damage)?;
-        self.frame_damage = PhysicalRect::EMPTY;
+            .present(&self.buf, self.phys_w, self.phys_h, &cur_damage)?;
+        self.frame_damage.clear();
         self.needs_redraw = false;
         Ok(())
     }
 
     fn abort_flush(&mut self) {
-        self.frame_damage = PhysicalRect::EMPTY;
+        self.frame_damage.clear();
     }
 
     fn poll_event(&mut self) -> Option<InputEvent> {

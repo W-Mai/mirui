@@ -1,5 +1,8 @@
 use super::SwRenderer;
-use super::rect_fill::{fill_axis_aligned, rect_pixel_coverage, rounded_rect_coverage};
+use super::rect_fill::{
+    fill_axis_aligned, pixel_axis_coverage, rect_pixel_coverage, rounded_rect_coverage,
+    rounded_row_spans,
+};
 use crate::types::{Color, Fixed, Rect};
 
 impl SwRenderer<'_> {
@@ -74,9 +77,11 @@ impl SwRenderer<'_> {
             }
             return;
         }
-        // Axis-aligned rounded border with integer width: bulk-fill the four
-        // straight edge segments via `fill_axis_aligned` and evaluate the ring
-        // SDF only inside the four `max(ceil(r), bw)` corner boxes.
+        // Axis-aligned rounded border with integer width: handle arbitrary
+        // radii including full circular rings (`w == 2r`, `h == 2r`) and
+        // capsules by skipping outside-outer and inside-inner spans per row,
+        // bulk-filling straight and solid ring spans via `fill_axis_aligned`,
+        // and running SDF only on the ~4px outer/inner AA bands.
         if r > Fixed::ZERO && clip_mask.is_none() && area.is_aligned() && bw.is_integer() {
             let ax0 = area.x.to_int();
             let ay0 = area.y.to_int();
@@ -84,105 +89,197 @@ impl SwRenderer<'_> {
             let ay1 = (area.y + area.h).to_int();
             let bw_px = bw.to_int();
             let c_px = r.ceil().to_int().max(bw_px);
-            if ax1 - ax0 > 2 * c_px && ay1 - ay0 > 2 * c_px {
-                let base_opa = opa_norm.map01(255).to_int() as u8;
-                let effective_opa = ((u16::from(color.a) * u16::from(base_opa)) / 255) as u8;
-                let cx0 = ax0 + c_px;
-                let cx1 = ax1 - c_px;
-                let cy0 = ay0 + c_px;
-                let cy1 = ay1 - c_px;
-                for (left, top, right, bottom) in [
-                    (cx0, ay0, cx1, ay0 + bw_px),
-                    (cx0, ay1 - bw_px, cx1, ay1),
-                    (ax0, cy0, ax0 + bw_px, cy1),
-                    (ax1 - bw_px, cy0, ax1, cy1),
-                ] {
+            let base_opa = opa_norm.map01(255).to_int() as u8;
+            let effective_opa = ((u16::from(color.a) * u16::from(base_opa)) / 255) as u8;
+            let inner = Rect::new(area.x + bw, area.y + bw, inner_w, inner_h);
+            let has_inner = inner_w > Fixed::ZERO && inner_h > Fixed::ZERO;
+            let inner_y0 = inner.y.to_int();
+            let inner_y1 = (inner.y + inner.h).to_int();
+
+            // Straight middle vertical band `[mid_y0..mid_y1)` has zero curvature
+            // on both outer and inner rings: bulk-fill only the left & right bars.
+            let mid_y0 = (ay0 + c_px).clamp(px_y0, px_y1);
+            let mid_y1 = (ay1 - c_px).clamp(mid_y0, px_y1);
+            if mid_y1 > mid_y0 {
+                if !has_inner {
                     fill_axis_aligned(
                         &mut target,
-                        left.max(px_x0),
-                        top.max(px_y0),
-                        right.min(px_x1),
-                        bottom.min(px_y1),
+                        ax0.max(px_x0),
+                        mid_y0,
+                        ax1.min(px_x1),
+                        mid_y1,
                         color,
                         effective_opa,
                     );
-                }
-                let inner = Rect::new(area.x + bw, area.y + bw, inner_w, inner_h);
-                for (qx0, qy0, qx1, qy1) in [
-                    (ax0, ay0, cx0, cy0),
-                    (cx1, ay0, ax1, cy0),
-                    (ax0, cy1, cx0, ay1),
-                    (cx1, cy1, ax1, ay1),
-                ] {
-                    let bx0 = qx0.max(px_x0);
-                    let by0 = qy0.max(px_y0);
-                    let bx1 = qx1.min(px_x1);
-                    let by1 = qy1.min(px_y1);
-                    for py in by0..by1 {
-                        let rel_y = Fixed::from_int(py) - area.y;
-                        let inner_rel_y = rel_y - bw;
-                        for px in bx0..bx1 {
-                            let rel_x = Fixed::from_int(px) - area.x;
-                            let outer_cov = rounded_rect_coverage(rel_x, rel_y, area.w, area.h, r);
-                            if outer_cov == Fixed::ZERO {
-                                continue;
-                            }
-                            let inner_cov = rect_pixel_coverage(inner, px, py)
-                                * rounded_rect_coverage(
-                                    rel_x - bw,
-                                    inner_rel_y,
-                                    inner_w,
-                                    inner_h,
-                                    inner_r,
-                                );
-                            let border_cov = (outer_cov - inner_cov).max(Fixed::ZERO);
-                            let final_opa = (border_cov * opa_norm).map01(255).to_int() as u8;
-                            if final_opa > 0 {
-                                target.blend_pixel(
-                                    Fixed::from_int(px),
-                                    Fixed::from_int(py),
-                                    color,
-                                    final_opa,
-                                );
-                            }
-                        }
+                } else {
+                    for (left, right) in [(ax0, ax0 + bw_px), (ax1 - bw_px, ax1)] {
+                        fill_axis_aligned(
+                            &mut target,
+                            left.max(px_x0),
+                            mid_y0,
+                            right.min(px_x1),
+                            mid_y1,
+                            color,
+                            effective_opa,
+                        );
                     }
                 }
-                return;
             }
+
+            let eval_span = |target: &mut crate::render::texture::TexturePixelsMut<'_>,
+                             py: i32,
+                             x_start: i32,
+                             x_end: i32| {
+                let rel_y = Fixed::from_int(py) - area.y;
+                let inner_rel_y = rel_y - bw;
+                let row_hits_inner = has_inner && py >= inner_y0 && py < inner_y1;
+                for px in x_start..x_end {
+                    let rel_x = Fixed::from_int(px) - area.x;
+                    let outer_cov = rounded_rect_coverage(rel_x, rel_y, area.w, area.h, r);
+                    if outer_cov == Fixed::ZERO {
+                        continue;
+                    }
+                    let inner_cov = if row_hits_inner {
+                        rect_pixel_coverage(inner, px, py)
+                            * rounded_rect_coverage(
+                                rel_x - bw,
+                                inner_rel_y,
+                                inner_w,
+                                inner_h,
+                                inner_r,
+                            )
+                    } else {
+                        Fixed::ZERO
+                    };
+                    let border_cov = (outer_cov - inner_cov).max(Fixed::ZERO);
+                    let final_opa = (border_cov * opa_norm).map01(255).to_int() as u8;
+                    if final_opa > 0 {
+                        target.blend_pixel(
+                            Fixed::from_int(px),
+                            Fixed::from_int(py),
+                            color,
+                            final_opa,
+                        );
+                    }
+                }
+            };
+
+            for (band_y0, band_y1) in [(px_y0, mid_y0), (mid_y1, px_y1)] {
+                for py in band_y0..band_y1 {
+                    let (ox0, os0, os1, ox1) = rounded_row_spans(*area, r, py);
+                    let cx0 = ox0.max(px_x0);
+                    let cx1 = ox1.min(px_x1);
+                    if cx0 >= cx1 {
+                        continue;
+                    }
+                    let os0 = os0.clamp(cx0, cx1);
+                    let os1 = os1.clamp(os0, cx1);
+
+                    let row_has_inner = has_inner && py >= inner_y0 && py < inner_y1;
+                    if !row_has_inner {
+                        if os1 > os0 {
+                            fill_axis_aligned(
+                                &mut target,
+                                os0,
+                                py,
+                                os1,
+                                py + 1,
+                                color,
+                                effective_opa,
+                            );
+                        }
+                        eval_span(&mut target, py, cx0, os0);
+                        eval_span(&mut target, py, os1, cx1);
+                        continue;
+                    }
+
+                    let (ix0_raw, is0_raw, is1_raw, ix1_raw) =
+                        rounded_row_spans(inner, inner_r, py);
+                    let ix0 = ix0_raw.clamp(cx0, cx1);
+                    let ix1 = ix1_raw.clamp(ix0, cx1);
+                    if ix0 >= ix1 {
+                        if os1 > os0 {
+                            fill_axis_aligned(
+                                &mut target,
+                                os0,
+                                py,
+                                os1,
+                                py + 1,
+                                color,
+                                effective_opa,
+                            );
+                        }
+                        eval_span(&mut target, py, cx0, os0);
+                        eval_span(&mut target, py, os1, cx1);
+                        continue;
+                    }
+
+                    let (is0, is1) = if is0_raw < is1_raw {
+                        let s0 = is0_raw.clamp(ix0, ix1);
+                        let s1 = is1_raw.clamp(s0, ix1);
+                        (s0, s1)
+                    } else {
+                        (ix0, ix0)
+                    };
+
+                    // Left half `[cx0 .. is0)`: solid where `outer == 1 && inner == 0`.
+                    let lss = os0.min(is0);
+                    let lse = ix0.min(os1).min(is0);
+                    if lss < lse {
+                        eval_span(&mut target, py, cx0, lss);
+                        fill_axis_aligned(&mut target, lss, py, lse, py + 1, color, effective_opa);
+                        eval_span(&mut target, py, lse, is0);
+                    } else {
+                        eval_span(&mut target, py, cx0, is0);
+                    }
+
+                    // Right half `[is1 .. cx1)`: solid where `outer == 1 && inner == 0`.
+                    let rss = ix1.max(os0).max(is1).min(cx1);
+                    let rse = os1.max(rss).min(cx1);
+                    if rss < rse {
+                        eval_span(&mut target, py, is1, rss);
+                        fill_axis_aligned(&mut target, rss, py, rse, py + 1, color, effective_opa);
+                        eval_span(&mut target, py, rse, cx1);
+                    } else {
+                        eval_span(&mut target, py, is1, cx1);
+                    }
+                }
+            }
+            return;
         }
         let inner = Rect::new(area.x + bw, area.y + bw, inner_w, inner_h);
+        let has_inner = inner_w > Fixed::ZERO && inner_h > Fixed::ZERO;
         let inner_x0 = inner.x.ceil().to_int().clamp(px_x0, px_x1);
-        // If no whole pixel fits, the interval to skip is empty.
         let inner_x1 = (inner.x + inner.w).floor().to_int().clamp(inner_x0, px_x1);
-        let inner_y0 = inner.y.ceil().to_int();
-        let inner_y1 = (inner.y + inner.h).floor().to_int();
-        // Pixels wholly inside the inner rect and outside its corner boxes
-        // have full inner coverage, so the border leaves them untouched.
-        // Skipping them turns a full-area scan into a scan of the ring.
-        let straight_y0 = (inner.y + inner_r).ceil().to_int();
-        let straight_y1 = (inner.y + inner.h - inner_r).ceil().to_int();
-        let cross_x0 = (inner.x + inner_r)
-            .ceil()
-            .to_int()
-            .clamp(inner_x0, inner_x1);
-        let cross_x1 = (inner.x + inner.w - inner_r)
-            .ceil()
-            .to_int()
-            .clamp(inner_x0, inner_x1);
         for py in px_y0..px_y1 {
             let row_mask_off = py as usize * target_w;
-            let (skip_start, skip_end) = if py < inner_y0 || py >= inner_y1 {
-                (px_x1, px_x1)
-            } else if py >= straight_y0 && py < straight_y1 {
-                (inner_x0, inner_x1)
+            let (ox0, _, _, ox1) = if r > Fixed::ZERO {
+                rounded_row_spans(*area, r, py)
             } else {
-                (cross_x0, cross_x1)
+                (px_x0, px_x0, px_x1, px_x1)
             };
+            let cx0 = ox0.max(px_x0);
+            let cx1 = ox1.min(px_x1);
+            if cx0 >= cx1 {
+                continue;
+            }
+            let (skip_start, skip_end) =
+                if has_inner && pixel_axis_coverage(inner.y, inner.y + inner.h, py) == Fixed::ONE {
+                    let (_, is0, is1, _) = if inner_r > Fixed::ZERO {
+                        rounded_row_spans(inner, inner_r, py)
+                    } else {
+                        (inner_x0, inner_x0, inner_x1, inner_x1)
+                    };
+                    let s0 = is0.max(inner_x0).clamp(cx0, cx1);
+                    let s1 = is1.min(inner_x1).clamp(s0, cx1);
+                    (s0, s1)
+                } else {
+                    (cx1, cx1)
+                };
             let spans = if skip_start < skip_end {
-                [(px_x0, skip_start), (skip_end, px_x1)]
+                [(cx0, skip_start), (skip_end, cx1)]
             } else {
-                [(px_x0, px_x1), (px_x1, px_x1)]
+                [(cx0, cx1), (cx1, cx1)]
             };
             for (start, end) in spans {
                 for px in start..end {

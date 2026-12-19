@@ -568,6 +568,10 @@ impl<'frame> PaintCtx<'frame> {
         }
     }
 
+    pub(crate) fn recycle_sampled_target(&mut self, texture: Texture<'static>) {
+        self.renderer.recycle_sampled_target(texture);
+    }
+
     pub(crate) fn draw_text_run(
         &mut self,
         command: &DrawCommand<'_>,

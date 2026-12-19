@@ -118,6 +118,17 @@ pub fn blit_1to1_fast(
     }
 }
 
+#[inline]
+fn row_all_opaque_rgba(row: &[u8]) -> bool {
+    let mut chunks = row.chunks_exact(16);
+    for c in &mut chunks {
+        if (c[3] & c[7] & c[11] & c[15]) != 255 {
+            return false;
+        }
+    }
+    chunks.remainder().chunks_exact(4).all(|p| p[3] == 255)
+}
+
 #[allow(clippy::too_many_arguments)]
 fn blit_1to1_argb_to_argb(
     dst: &mut TexturePixelsMut<'_>,
@@ -139,7 +150,7 @@ fn blit_1to1_argb_to_argb(
         let dst_row_off = (dy0 as usize + row) * dst_stride + dx0 as usize * 4;
         let source = &src_buf[src_row_off..src_row_off + run_w * 4];
         let destination = &mut dst_buf[dst_row_off..dst_row_off + run_w * 4];
-        if source.chunks_exact(4).all(|p| p[3] == 255) {
+        if row_all_opaque_rgba(source) {
             destination.copy_from_slice(source);
             continue;
         }
@@ -387,13 +398,14 @@ fn blit_2to2_argb_to_argb(
         let src_row_off = (sy0 as usize + block_row) * src_stride + sx0 as usize * 4;
         let dst_row0 = (dy0 as usize + block_row * 2) * dst_stride + dx0 as usize * 4;
         let source = &src_buf[src_row_off..src_row_off + block_w * 4];
-        if source.chunks_exact(4).all(|p| p[3] == 255) {
+        if row_all_opaque_rgba(source) {
             let (head, tail) =
                 dst_buf[dst_row0..dst_row0 + dst_stride + row_bytes].split_at_mut(dst_stride);
             let row0 = &mut head[..row_bytes];
             for (src_px, dst_pair) in source.chunks_exact(4).zip(row0.chunks_exact_mut(8)) {
-                dst_pair[0..4].copy_from_slice(src_px);
-                dst_pair[4..8].copy_from_slice(src_px);
+                let px = u32::from_ne_bytes([src_px[0], src_px[1], src_px[2], src_px[3]]);
+                let pair = (u64::from(px) << 32) | u64::from(px);
+                dst_pair.copy_from_slice(&pair.to_ne_bytes());
             }
             tail[..row_bytes].copy_from_slice(row0);
             continue;
@@ -738,6 +750,127 @@ pub fn blit_dda(
     }
 }
 
+/// Rounded `SourceOver` blit without a clip mask: routes the straight vertical
+/// band and every corner row's solid interior span through the fast unrounded
+/// blitters (`blit_1to1_fast` / `blit_2to2_fast` / `blit_dda`) and evaluates
+/// `rounded_rect_coverage` only on the ~3–5px AA rim pixels.
+#[allow(clippy::too_many_arguments)]
+pub fn blit_rounded_source_over(
+    dst: &mut TexturePixelsMut<'_>,
+    src: &TexturePixels<'_>,
+    sx0: i32,
+    sy0: i32,
+    sw: u16,
+    sh: u16,
+    dx0: i32,
+    dy0: i32,
+    dw: i32,
+    dh: i32,
+    clip_x0: i32,
+    clip_y0: i32,
+    clip_x1: i32,
+    clip_y1: i32,
+    opa: u8,
+    phys_radius: crate::types::Fixed,
+) {
+    use crate::types::{Fixed, Rect};
+
+    if dw <= 0 || dh <= 0 || opa == 0 {
+        return;
+    }
+    let area = Rect::new(dx0, dy0, dw, dh);
+    let r = phys_radius.min(area.w / 2).min(area.h / 2);
+    if r <= Fixed::ZERO {
+        super::blit_dispatch::blit_unrounded_aligned(
+            dst, src, sx0, sy0, sw, sh, dx0, dy0, dw, dh, clip_x0, clip_y0, clip_x1, clip_y1, opa,
+            None,
+        );
+        return;
+    }
+
+    let vx0 = dx0.max(clip_x0).max(0);
+    let vy0 = dy0.max(clip_y0).max(0);
+    let vx1 = (dx0 + dw).min(clip_x1).min(i32::from(dst.width()));
+    let vy1 = (dy0 + dh).min(clip_y1).min(i32::from(dst.height()));
+    if vx0 >= vx1 || vy0 >= vy1 {
+        return;
+    }
+
+    let r_px = r.ceil().to_int();
+    let mid_y0 = (dy0 + r_px).clamp(vy0, vy1);
+    let mid_y1 = (dy0 + dh - r_px).clamp(mid_y0, vy1);
+    if mid_y1 > mid_y0 {
+        super::blit_dispatch::blit_unrounded_aligned(
+            dst, src, sx0, sy0, sw, sh, dx0, dy0, dw, dh, vx0, mid_y0, vx1, mid_y1, opa, None,
+        );
+    }
+
+    let sx_step = crate::render::sampling::dda_step(sw, dw);
+    let sy_step = crate::render::sampling::dda_step(sh, dh);
+    let dst_w_fixed = Fixed::from_int(dw);
+    let dst_h_fixed = Fixed::from_int(dh);
+
+    for (band_y0, band_y1) in [(vy0, mid_y0), (mid_y1, vy1)] {
+        for iy in band_y0..band_y1 {
+            let (ox0, sx0_row, sx1_row, ox1) = super::rect_fill::rounded_row_spans(area, r, iy);
+            let cx0 = ox0.max(vx0);
+            let cx1 = ox1.min(vx1);
+            if cx0 >= cx1 {
+                continue;
+            }
+            let solid_x0 = sx0_row.clamp(cx0, cx1);
+            let solid_x1 = sx1_row.clamp(solid_x0, cx1);
+            if solid_x1 > solid_x0 {
+                super::blit_dispatch::blit_unrounded_aligned(
+                    dst,
+                    src,
+                    sx0,
+                    sy0,
+                    sw,
+                    sh,
+                    dx0,
+                    dy0,
+                    dw,
+                    dh,
+                    solid_x0,
+                    iy,
+                    solid_x1,
+                    iy + 1,
+                    opa,
+                    None,
+                );
+            }
+            let drow = iy - dy0;
+            let sy = sy0 + ((drow as u32).wrapping_mul(sy_step) >> 16) as i32;
+            let rel_y = Fixed::from_int(drow);
+            for edge in [cx0..solid_x0, solid_x1..cx1] {
+                for ix in edge {
+                    let dcol = ix - dx0;
+                    let sx = sx0 + ((dcol as u32).wrapping_mul(sx_step) >> 16) as i32;
+                    let src_color = src.get_pixel(sx, sy);
+                    let base_a = ((u16::from(src_color.a) * u16::from(opa)) / 255) as u8;
+                    if base_a == 0 {
+                        continue;
+                    }
+                    let cov = super::rect_fill::rounded_rect_coverage(
+                        Fixed::from_int(dcol),
+                        rel_y,
+                        dst_w_fixed,
+                        dst_h_fixed,
+                        r,
+                    );
+                    let effective_a = (cov * Fixed::from_int(i32::from(base_a)))
+                        .to_int()
+                        .clamp(0, 255) as u8;
+                    if effective_a > 0 {
+                        dst.blend_pixel_int(ix, iy, &src_color, effective_a);
+                    }
+                }
+            }
+        }
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 pub fn blit_composite_dda(
     dst: &mut TexturePixelsMut<'_>,
@@ -774,6 +907,7 @@ pub fn blit_composite_dda(
     let sy_step = crate::render::sampling::dda_step(sh, dh);
     let dst_w_logical = Fixed::from_int(dw);
     let dst_h_logical = Fixed::from_int(dh);
+    let r = phys_radius.min(dst_w_logical / 2).min(dst_h_logical / 2);
     let target_w = dst.width() as usize;
 
     let mut sy_acc: u32 = 0;
@@ -805,7 +939,7 @@ pub fn blit_composite_dda(
                     Fixed::from_int(drow),
                     dst_w_logical,
                     dst_h_logical,
-                    phys_radius,
+                    r,
                 );
                 effective_a = (cov * Fixed::from_int(effective_a as i32))
                     .to_int()

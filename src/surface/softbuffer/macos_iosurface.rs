@@ -25,7 +25,10 @@ use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 use winit::window::Window;
 
 use super::SoftbufferError;
-use super::presenter::{DamageRing, DesktopPresenter, pack_rgba8888_rect_to_bgra_strided};
+use super::presenter::{
+    DAMAGE_RECT_CAPACITY, DamageRects, DamageRing, DesktopPresenter,
+    pack_rgba8888_rect_to_bgra_strided,
+};
 use crate::render::RenderError;
 use crate::types::PhysicalRect;
 
@@ -188,18 +191,18 @@ impl IoSurfaceHandle {
         unsafe { &*self.raw.cast::<AnyObject>() }
     }
 
-    fn write_rgba_rect(
+    fn write_rgba_rects(
         &mut self,
         src_rgba: &[u8],
         src_stride_px: usize,
-        rect: PhysicalRect,
+        rects: &[PhysicalRect],
     ) -> Result<(), RenderError> {
-        if rect.is_empty() {
+        if rects.is_empty() {
             return Ok(());
         }
         let dst_stride_px = self.bytes_per_row / 4;
         // SAFETY: Lock before touching base address, validate pointer alignment and
-        // length, then always unlock before returning.
+        // length, pack all disjoint dirty rects under a single lock, then always unlock.
         unsafe {
             if IOSurfaceLock(self.raw, 0, ptr::null_mut()) != 0 {
                 return Err(RenderError::BackendFailure);
@@ -210,13 +213,20 @@ impl IoSurfaceHandle {
             } else {
                 let dst_u32 =
                     core::slice::from_raw_parts_mut(base.cast::<u32>(), self.alloc_size / 4);
-                if pack_rgba8888_rect_to_bgra_strided::<true>(
-                    src_rgba,
-                    src_stride_px,
-                    dst_u32,
-                    dst_stride_px,
-                    rect,
-                ) {
+                let mut ok = true;
+                for &rect in rects {
+                    if !pack_rgba8888_rect_to_bgra_strided::<true>(
+                        src_rgba,
+                        src_stride_px,
+                        dst_u32,
+                        dst_stride_px,
+                        rect,
+                    ) {
+                        ok = false;
+                        break;
+                    }
+                }
+                if ok {
                     Ok(())
                 } else {
                     Err(RenderError::BackendFailure)
@@ -301,7 +311,7 @@ impl DesktopPresenter for MacIoSurfacePresenter {
         src_rgba: &[u8],
         phys_w: u16,
         phys_h: u16,
-        cur_damage: PhysicalRect,
+        cur_damage: &DamageRects<DAMAGE_RECT_CAPACITY>,
     ) -> Result<(), RenderError> {
         if phys_w == 0 || phys_h == 0 {
             return Err(RenderError::SurfaceUnavailable);
@@ -325,8 +335,12 @@ impl DesktopPresenter for MacIoSurfacePresenter {
             }
         };
 
-        let copy_rect = self.ring.take_slot_damage(slot_idx, full);
-        self.slots[slot_idx].write_rgba_rect(src_rgba, usize::from(phys_w), copy_rect)?;
+        let copy_rects = self.ring.take_slot_damage(slot_idx, full);
+        self.slots[slot_idx].write_rgba_rects(
+            src_rgba,
+            usize::from(phys_w),
+            copy_rects.as_slice(),
+        )?;
 
         CATransaction::begin();
         CATransaction::setDisableActions(true);
@@ -380,9 +394,12 @@ mod tests {
         src[q..q + 4].copy_from_slice(&[0xAA, 0xBB, 0xCC, 0xFF]);
 
         let rect = PhysicalRect::new(3, 2, 2, 1).unwrap();
+        let rect2 = PhysicalRect::new(8, 5, 1, 1).unwrap();
+        let p2 = (5 * 10 + 8) * 4;
+        src[p2..p2 + 4].copy_from_slice(&[0x10, 0x20, 0x30, 0xFF]);
         handle
-            .write_rgba_rect(&src, 10, rect)
-            .expect("write partial damage rect");
+            .write_rgba_rects(&src, 10, &[rect, rect2])
+            .expect("write disjoint partial damage rects");
 
         unsafe {
             assert_eq!(IOSurfaceLock(handle.raw, 1, ptr::null_mut()), 0);
@@ -395,6 +412,9 @@ mod tests {
             assert_eq!(&row2[3 * 4..4 * 4], &[0x56, 0x34, 0x12, 0xFF]);
             assert_eq!(&row2[4 * 4..5 * 4], &[0xCC, 0xBB, 0xAA, 0xFF]);
             assert_eq!(&row2[5 * 4..6 * 4], &[0, 0, 0, 0]);
+            let row5 = core::slice::from_raw_parts(base.add(5 * bpr), bpr);
+            assert_eq!(&row5[7 * 4..8 * 4], &[0, 0, 0, 0]);
+            assert_eq!(&row5[8 * 4..9 * 4], &[0x30, 0x20, 0x10, 0xFF]);
             assert_eq!(IOSurfaceUnlock(handle.raw, 1, ptr::null_mut()), 0);
         }
     }

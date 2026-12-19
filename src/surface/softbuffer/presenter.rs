@@ -9,6 +9,158 @@ use super::SoftbufferError;
 use crate::render::RenderError;
 use crate::types::PhysicalRect;
 
+/// Maximum disjoint damage rectangles tracked per frame / swapchain slot on
+/// the stack (zero heap allocations). Exceeding this merges the minimum-waste
+/// pair so two distant small regions (e.g. top-left toast + bottom dock) never
+/// collapse into a full-window bounding box.
+pub(super) const DAMAGE_RECT_CAPACITY: usize = 8;
+
+/// Stack-resident bounded set of physical damage rectangles (`O(1)` storage,
+/// zero heap allocations).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct DamageRects<const CAP: usize> {
+    rects: [PhysicalRect; CAP],
+    len: usize,
+}
+
+impl<const CAP: usize> DamageRects<CAP> {
+    pub(super) const fn new() -> Self {
+        Self {
+            rects: [PhysicalRect::EMPTY; CAP],
+            len: 0,
+        }
+    }
+
+    pub(super) const fn from_rect(rect: PhysicalRect) -> Self {
+        let mut set = Self::new();
+        if !rect.is_empty() && CAP > 0 {
+            set.rects[0] = rect;
+            set.len = 1;
+        }
+        set
+    }
+
+    #[inline]
+    pub(super) fn clear(&mut self) {
+        self.len = 0;
+    }
+
+    #[inline]
+    pub(super) const fn is_empty(&self) -> bool {
+        self.len == 0
+    }
+
+    #[inline]
+    pub(super) fn as_slice(&self) -> &[PhysicalRect] {
+        &self.rects[..self.len]
+    }
+
+    #[inline]
+    fn rect_area(r: PhysicalRect) -> u64 {
+        u64::from(r.width()) * u64::from(r.height())
+    }
+
+    #[inline]
+    fn contains(outer: PhysicalRect, inner: PhysicalRect) -> bool {
+        outer.x() <= inner.x()
+            && outer.y() <= inner.y()
+            && outer.right() >= inner.right()
+            && outer.bottom() >= inner.bottom()
+    }
+
+    #[inline]
+    fn overlaps_or_touches(a: PhysicalRect, b: PhysicalRect) -> bool {
+        a.x() <= b.right() && a.right() >= b.x() && a.y() <= b.bottom() && a.bottom() >= b.y()
+    }
+
+    pub(super) fn push(&mut self, mut rect: PhysicalRect) {
+        if rect.is_empty() || CAP == 0 {
+            return;
+        }
+        // Absorb contained or overlapping rectangles in place.
+        loop {
+            let mut merged_any = false;
+            let mut i = 0;
+            while i < self.len {
+                let existing = self.rects[i];
+                if Self::contains(existing, rect) {
+                    return;
+                }
+                if Self::contains(rect, existing) || Self::overlaps_or_touches(existing, rect) {
+                    rect = existing.union(rect);
+                    self.len -= 1;
+                    self.rects[i] = self.rects[self.len];
+                    merged_any = true;
+                    continue;
+                }
+                i += 1;
+            }
+            if !merged_any {
+                break;
+            }
+        }
+
+        if self.len < CAP {
+            self.rects[self.len] = rect;
+            self.len += 1;
+            return;
+        }
+
+        // Capacity full: find the pair (either two existing rects or an existing
+        // rect with `rect`) whose union adds the least wasted pixels.
+        let mut best_waste = u64::MAX;
+        let mut best_pair: (usize, usize) = (0, CAP);
+        for i in 0..self.len {
+            let a = self.rects[i];
+            let a_area = Self::rect_area(a);
+            for j in (i + 1)..self.len {
+                let b = self.rects[j];
+                let u = a.union(b);
+                let waste = Self::rect_area(u).saturating_sub(a_area + Self::rect_area(b));
+                if waste < best_waste {
+                    best_waste = waste;
+                    best_pair = (i, j);
+                }
+            }
+            let u = a.union(rect);
+            let waste = Self::rect_area(u).saturating_sub(a_area + Self::rect_area(rect));
+            if waste < best_waste {
+                best_waste = waste;
+                best_pair = (i, CAP);
+            }
+        }
+
+        let (i, j) = best_pair;
+        if j == CAP {
+            self.rects[i] = self.rects[i].union(rect);
+        } else {
+            self.rects[i] = self.rects[i].union(self.rects[j]);
+            self.rects[j] = rect;
+        }
+    }
+
+    pub(super) fn extend(&mut self, other: &Self) {
+        for &rect in other.as_slice() {
+            self.push(rect);
+        }
+    }
+
+    pub(super) fn intersected(&self, bounds: PhysicalRect) -> Self {
+        let mut out = Self::new();
+        for &rect in self.as_slice() {
+            if let Some(clipped) = rect.intersection(bounds) {
+                out.push(clipped);
+            }
+        }
+        out
+    }
+
+    #[cfg(test)]
+    pub(super) fn total_pixels(&self) -> u64 {
+        self.as_slice().iter().copied().map(Self::rect_area).sum()
+    }
+}
+
 /// Platform presentation backend behind [`super::SoftbufferSurface`].
 ///
 /// Implementations own any OS swapchain/surface handles and must reconcile
@@ -18,14 +170,14 @@ pub(super) trait DesktopPresenter: Sized {
     /// Attach a presenter to the given desktop `window`.
     fn new(window: &Arc<Window>) -> Result<Self, SoftbufferError>;
 
-    /// Present the damaged region `cur_damage` from the `phys_w × phys_h`
+    /// Present the damaged regions `cur_damage` from the `phys_w × phys_h`
     /// `RGBA8888` shadow framebuffer (`src_rgba`).
     fn present(
         &mut self,
         src_rgba: &[u8],
         phys_w: u16,
         phys_h: u16,
-        cur_damage: PhysicalRect,
+        cur_damage: &DamageRects<DAMAGE_RECT_CAPACITY>,
     ) -> Result<(), RenderError>;
 }
 
@@ -33,11 +185,11 @@ pub(super) trait DesktopPresenter: Sized {
 /// (such as macOS `IOSurface` rings or N-slot Wayland `wl_shm` pools).
 ///
 /// Uses stack-resident fixed storage (zero heap allocations) and tracks each
-/// slot's accumulated missed-frame dirty rectangle so every steady-state
-/// present packs strictly `O(damage)` pixels.
+/// slot's accumulated missed-frame dirty rectangles so every steady-state
+/// present packs strictly `O(damage)` pixels without bridging distant regions.
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 pub(super) struct DamageRing<const MAX_SLOTS: usize> {
-    pending: [PhysicalRect; MAX_SLOTS],
+    pending: [DamageRects<DAMAGE_RECT_CAPACITY>; MAX_SLOTS],
     len: usize,
     last_presented: Option<usize>,
 }
@@ -46,21 +198,21 @@ pub(super) struct DamageRing<const MAX_SLOTS: usize> {
 impl<const MAX_SLOTS: usize> DamageRing<MAX_SLOTS> {
     pub(super) const fn new() -> Self {
         Self {
-            pending: [PhysicalRect::EMPTY; MAX_SLOTS],
+            pending: [DamageRects::new(); MAX_SLOTS],
             len: 0,
             last_presented: None,
         }
     }
 
     pub(super) fn reset(&mut self) {
-        self.pending = [PhysicalRect::EMPTY; MAX_SLOTS];
+        self.pending = [DamageRects::new(); MAX_SLOTS];
         self.len = 0;
         self.last_presented = None;
     }
 
-    pub(super) fn record_damage(&mut self, damage: PhysicalRect) {
-        for rect in &mut self.pending[..self.len] {
-            *rect = rect.union(damage);
+    pub(super) fn record_damage(&mut self, damage: &DamageRects<DAMAGE_RECT_CAPACITY>) {
+        for slot in &mut self.pending[..self.len] {
+            slot.extend(damage);
         }
     }
 
@@ -83,16 +235,18 @@ impl<const MAX_SLOTS: usize> DamageRing<MAX_SLOTS> {
     pub(super) fn push_slot(&mut self, full: PhysicalRect) -> usize {
         debug_assert!(self.len < MAX_SLOTS, "DamageRing exceeded MAX_SLOTS");
         let idx = self.len;
-        self.pending[idx] = full;
+        self.pending[idx] = DamageRects::from_rect(full);
         self.len += 1;
         idx
     }
 
-    pub(super) fn take_slot_damage(&mut self, idx: usize, full: PhysicalRect) -> PhysicalRect {
-        let copy = self.pending[idx]
-            .intersection(full)
-            .unwrap_or(PhysicalRect::EMPTY);
-        self.pending[idx] = PhysicalRect::EMPTY;
+    pub(super) fn take_slot_damage(
+        &mut self,
+        idx: usize,
+        full: PhysicalRect,
+    ) -> DamageRects<DAMAGE_RECT_CAPACITY> {
+        let copy = self.pending[idx].intersected(full);
+        self.pending[idx].clear();
         self.last_presented = Some(idx);
         copy
     }
@@ -102,13 +256,13 @@ impl<const MAX_SLOTS: usize> DamageRing<MAX_SLOTS> {
 /// (such as `softbuffer`'s Win32 / X11 / Wayland / KMS backends or EGL
 /// `EXT_buffer_age`).
 ///
-/// Tracks the last `DEPTH` presented damage rectangles in stack storage (zero
-/// heap allocations) and supports buffer ages `1..=(DEPTH + 1)`, falling back
-/// to `full` whenever a slot is brand new (`age == 0`) or older than tracked
+/// Tracks the last `DEPTH` presented damage sets in stack storage (zero heap
+/// allocations) and supports buffer ages `1..=(DEPTH + 1)`, falling back to
+/// `full` whenever a slot is brand new (`age == 0`) or older than tracked
 /// history.
 #[cfg_attr(target_os = "macos", allow(dead_code))]
 pub(super) struct DamageHistory<const DEPTH: usize> {
-    recent: [PhysicalRect; DEPTH],
+    recent: [DamageRects<DAMAGE_RECT_CAPACITY>; DEPTH],
     next_write: usize,
     len: usize,
 }
@@ -117,50 +271,55 @@ pub(super) struct DamageHistory<const DEPTH: usize> {
 impl<const DEPTH: usize> DamageHistory<DEPTH> {
     pub(super) const fn new() -> Self {
         Self {
-            recent: [PhysicalRect::EMPTY; DEPTH],
+            recent: [DamageRects::new(); DEPTH],
             next_write: 0,
             len: 0,
         }
     }
 
     pub(super) fn reset(&mut self) {
-        self.recent = [PhysicalRect::EMPTY; DEPTH];
+        self.recent = [DamageRects::new(); DEPTH];
         self.next_write = 0;
         self.len = 0;
     }
 
-    /// Compute the bounding region that must be repacked into a buffer whose
+    /// Compute the damaged regions that must be repacked into a buffer whose
     /// swapchain reports `age`.
-    pub(super) fn pack_rect(
+    pub(super) fn pack_rects(
         &self,
         age: u8,
-        cur_damage: PhysicalRect,
+        cur_damage: &DamageRects<DAMAGE_RECT_CAPACITY>,
         full: PhysicalRect,
-    ) -> PhysicalRect {
+    ) -> DamageRects<DAMAGE_RECT_CAPACITY> {
         if age == 0 {
-            return full;
+            return DamageRects::from_rect(full);
         }
         let missed_frames = usize::from(age - 1);
         if missed_frames == 0 {
-            return cur_damage.intersection(full).unwrap_or(PhysicalRect::EMPTY);
+            return cur_damage.intersected(full);
         }
         if missed_frames > DEPTH || missed_frames > self.len {
-            return full;
+            return DamageRects::from_rect(full);
         }
-        let mut combined = cur_damage;
+        let mut combined = *cur_damage;
         for step in 1..=missed_frames {
             let idx = (self.next_write + DEPTH - step) % DEPTH;
-            combined = combined.union(self.recent[idx]);
+            combined.extend(&self.recent[idx]);
         }
-        combined.intersection(full).unwrap_or(full)
+        let clipped = combined.intersected(full);
+        if clipped.is_empty() {
+            DamageRects::from_rect(full)
+        } else {
+            clipped
+        }
     }
 
-    /// Record the damage rectangle that was just presented on the current frame.
-    pub(super) fn record_presented(&mut self, cur_damage: PhysicalRect) {
+    /// Record the damage regions that were just presented on the current frame.
+    pub(super) fn record_presented(&mut self, cur_damage: &DamageRects<DAMAGE_RECT_CAPACITY>) {
         if DEPTH == 0 {
             return;
         }
-        self.recent[self.next_write] = cur_damage;
+        self.recent[self.next_write] = *cur_damage;
         self.next_write = (self.next_write + 1) % DEPTH;
         if self.len < DEPTH {
             self.len += 1;
@@ -259,37 +418,67 @@ mod tests {
     #[test]
     fn damage_ring_accumulates_missed_frames_without_full_repack() {
         let full = PhysicalRect::from_size(3840, 2160);
-        let d_a = PhysicalRect::new(100, 100, 640, 480).unwrap();
-        let d_b = PhysicalRect::new(200, 200, 640, 480).unwrap();
+        let d_a = DamageRects::from_rect(PhysicalRect::new(100, 100, 640, 480).unwrap());
+        let d_b = DamageRects::from_rect(PhysicalRect::new(200, 200, 640, 480).unwrap());
         let mut ring = DamageRing::<3>::new();
 
         // Frame 0: allocates slot 0, packs full.
-        ring.record_damage(d_a);
+        ring.record_damage(&d_a);
         assert_eq!(ring.choose_slot(|_| false), None);
         let s0 = ring.push_slot(full);
-        assert_eq!(ring.take_slot_damage(s0, full), full);
+        assert_eq!(ring.take_slot_damage(s0, full).as_slice(), &[full]);
 
         // Frame 1: slot 0 was just presented -> allocates slot 1, packs full; slot 0 records d_b.
-        ring.record_damage(d_b);
+        ring.record_damage(&d_b);
         assert_eq!(ring.choose_slot(|_| false), None);
         let s1 = ring.push_slot(full);
-        assert_eq!(ring.take_slot_damage(s1, full), full);
+        assert_eq!(ring.take_slot_damage(s1, full).as_slice(), &[full]);
 
         // Frame 2: slot 0 is idle -> reuses slot 0, packs ONLY d_b U d_a (never full 4K).
-        ring.record_damage(d_a);
+        ring.record_damage(&d_a);
         assert_eq!(ring.choose_slot(|_| false), Some(0));
-        assert_eq!(ring.take_slot_damage(0, full), d_b.union(d_a));
+        assert_eq!(
+            ring.take_slot_damage(0, full).as_slice(),
+            &[d_b.as_slice()[0].union(d_a.as_slice()[0])]
+        );
 
         // Frame 3: slot 1 is idle -> reuses slot 1, packs ONLY d_a.
-        ring.record_damage(d_a);
+        ring.record_damage(&d_a);
         assert_eq!(ring.choose_slot(|_| false), Some(1));
         assert_eq!(ring.take_slot_damage(1, full), d_a);
     }
 
     #[test]
+    fn damage_ring_preserves_disjoint_opposite_corner_regions() {
+        let full = PhysicalRect::from_size(2880, 1800);
+        let top_toast = PhysicalRect::new(10, 72, 240, 58).unwrap();
+        let bottom_dock = PhysicalRect::new(1026, 1690, 828, 104).unwrap();
+        let mut frame = DamageRects::new();
+        frame.push(top_toast);
+        frame.push(bottom_dock);
+        assert_eq!(frame.as_slice().len(), 2);
+        assert_eq!(
+            frame.total_pixels(),
+            240 * 58 + 828 * 104,
+            "opposite-corner regions must stay disjoint instead of uniting into 61% of the screen"
+        );
+
+        let mut ring = DamageRing::<3>::new();
+        let s0 = ring.push_slot(full);
+        ring.take_slot_damage(s0, full);
+        let s1 = ring.push_slot(full);
+        ring.take_slot_damage(s1, full);
+
+        ring.record_damage(&frame);
+        let taken = ring.take_slot_damage(0, full);
+        assert_eq!(taken.as_slice().len(), 2);
+        assert_eq!(taken.total_pixels(), 240 * 58 + 828 * 104);
+    }
+
+    #[test]
     fn damage_ring_allocates_third_slot_when_earlier_slots_busy_and_falls_back_round_robin() {
         let full = PhysicalRect::from_size(1920, 1080);
-        let d0 = PhysicalRect::new(10, 10, 100, 100).unwrap();
+        let d0 = DamageRects::from_rect(PhysicalRect::new(10, 10, 100, 100).unwrap());
         let mut ring = DamageRing::<3>::new();
 
         let s0 = ring.push_slot(full);
@@ -304,55 +493,60 @@ mod tests {
         assert_eq!(s2, 2);
 
         // All 3 slots busy -> round-robin fallback picks (last_presented + 1) % 3 = 0 != 2.
-        ring.record_damage(d0);
+        ring.record_damage(&d0);
         assert_eq!(ring.choose_slot(|_| true), Some(0));
     }
 
     #[test]
     fn damage_history_covers_single_double_triple_and_quad_buffer_ages() {
         let full = PhysicalRect::from_size(3840, 2160);
-        let d0 = PhysicalRect::new(10, 10, 100, 100).unwrap();
-        let d1 = PhysicalRect::new(200, 10, 100, 100).unwrap();
-        let d2 = PhysicalRect::new(400, 10, 100, 100).unwrap();
-        let d3 = PhysicalRect::new(600, 10, 100, 100).unwrap();
-        let d4 = PhysicalRect::new(800, 10, 100, 100).unwrap();
+        let r0 = PhysicalRect::new(10, 10, 100, 100).unwrap();
+        let r1 = PhysicalRect::new(200, 10, 100, 100).unwrap();
+        let r2 = PhysicalRect::new(400, 10, 100, 100).unwrap();
+        let r3 = PhysicalRect::new(600, 10, 100, 100).unwrap();
+        let r4 = PhysicalRect::new(800, 10, 100, 100).unwrap();
+        let d0 = DamageRects::from_rect(r0);
+        let d1 = DamageRects::from_rect(r1);
+        let d2 = DamageRects::from_rect(r2);
+        let d3 = DamageRects::from_rect(r3);
+        let d4 = DamageRects::from_rect(r4);
 
         let mut history = DamageHistory::<4>::new();
         // Brand-new buffer (age 0) always repacks full.
-        assert_eq!(history.pack_rect(0, d0, full), full);
+        assert_eq!(history.pack_rects(0, &d0, full).as_slice(), &[full]);
         // Insufficient history for age 2 falls back safely to full.
-        assert_eq!(history.pack_rect(2, d0, full), full);
-        history.record_presented(d0);
+        assert_eq!(history.pack_rects(2, &d0, full).as_slice(), &[full]);
+        history.record_presented(&d0);
 
         // Single-buffered (age 1): packs only current damage.
-        assert_eq!(history.pack_rect(1, d1, full), d1);
-        // Double-buffered (age 2): unions d1 + d0.
-        assert_eq!(history.pack_rect(2, d1, full), d1.union(d0));
+        assert_eq!(history.pack_rects(1, &d1, full).as_slice(), &[r1]);
+        // Double-buffered (age 2): keeps disjoint r1 and r0 separate (no wasted gap!).
+        assert_eq!(history.pack_rects(2, &d1, full).as_slice(), &[r1, r0]);
         // Triple-buffered (age 3) with only 1 prior frame -> falls back to full.
-        assert_eq!(history.pack_rect(3, d1, full), full);
-        history.record_presented(d1);
+        assert_eq!(history.pack_rects(3, &d1, full).as_slice(), &[full]);
+        history.record_presented(&d1);
 
-        // Triple-buffered (age 3) now has 2 prior frames (d1, d0) -> unions d2 + d1 + d0.
-        assert_eq!(history.pack_rect(3, d2, full), d2.union(d1).union(d0));
-        history.record_presented(d2);
+        // Triple-buffered (age 3) now has 2 prior frames (d1, d0).
+        assert_eq!(history.pack_rects(3, &d2, full).as_slice(), &[r2, r1, r0]);
+        history.record_presented(&d2);
 
-        // Quad-buffered (age 4) unions d3 + d2 + d1 + d0.
+        // Quad-buffered (age 4) covers r3 + r2 + r1 + r0 disjointly.
         assert_eq!(
-            history.pack_rect(4, d3, full),
-            d3.union(d2).union(d1).union(d0)
+            history.pack_rects(4, &d3, full).as_slice(),
+            &[r3, r2, r1, r0]
         );
-        history.record_presented(d3);
+        history.record_presented(&d3);
 
         // Age 5 uses all 4 tracked frames; age 6 exceeds DEPTH + 1 -> full.
         assert_eq!(
-            history.pack_rect(5, d4, full),
-            d4.union(d3).union(d2).union(d1).union(d0)
+            history.pack_rects(5, &d4, full).as_slice(),
+            &[r4, r3, r2, r1, r0]
         );
-        assert_eq!(history.pack_rect(6, d4, full), full);
+        assert_eq!(history.pack_rects(6, &d4, full).as_slice(), &[full]);
 
         // Reset clears history after resize.
         history.reset();
-        assert_eq!(history.pack_rect(2, d4, full), full);
+        assert_eq!(history.pack_rects(2, &d4, full).as_slice(), &[full]);
     }
 
     #[test]

@@ -307,3 +307,95 @@ fn indexed_i4_blit_dda_matches_reference_with_run_batching_and_zero_allocs() {
         }
     }
 }
+
+#[test]
+fn rounded_source_over_blit_matches_composite_dda_across_circles_scales_and_zero_allocs() {
+    use crate::render::command::CompositeMode;
+    use crate::types::Fixed;
+
+    let mut src_buf = alloc::vec![0u8; 16 * 16 * 4];
+    for y in 0..16usize {
+        for x in 0..16usize {
+            let off = (y * 16 + x) * 4;
+            src_buf[off] = (x * 16) as u8;
+            src_buf[off + 1] = (y * 16) as u8;
+            src_buf[off + 2] = ((x + y) * 8) as u8;
+            src_buf[off + 3] = if (x + y) % 7 == 0 { 160 } else { 255 };
+        }
+    }
+    let src_tex = Texture::new(&mut src_buf, 16, 16, ColorFormat::RGBA8888).unwrap();
+    let src_pixels = src_tex.read_pixels().unwrap();
+
+    for format in [ColorFormat::RGBA8888, ColorFormat::RGB565] {
+        for alpha_mode in [AlphaMode::Opaque, AlphaMode::Blend] {
+            for (dx0, dy0, dw, dh, radius) in [
+                (2, 2, 16, 16, Fixed::from_int(8)),   // 1:1 full circle
+                (3, 1, 32, 32, Fixed::from_int(16)),  // 2:2 full circle
+                (1, 2, 36, 16, Fixed::from_int(8)),   // horizontal capsule
+                (-3, -2, 28, 22, Fixed::from_int(6)), // clipped arbitrary scale
+                (2, 2, 20, 20, Fixed::from_int(30)),  // clamped over-large radius
+            ] {
+                for opa in [255u8, 180u8] {
+                    let (w, h) = (40u16, 36u16);
+                    let bpp = format.bytes_per_pixel();
+                    let mut actual_buf = alloc::vec![29u8; usize::from(w) * usize::from(h) * bpp];
+                    let mut expected_buf = actual_buf.clone();
+                    let mut actual = Texture::new(&mut actual_buf, w, h, format).unwrap();
+                    actual.alpha_mode = alpha_mode;
+                    let mut reference = Texture::new(&mut expected_buf, w, h, format).unwrap();
+                    reference.alpha_mode = alpha_mode;
+
+                    let (cx0, cy0, cx1, cy1) = (1, 1, 38, 34);
+                    let allocations = tracked_allocations(|| {
+                        blit_rounded_source_over(
+                            &mut actual.pixels_mut().unwrap(),
+                            &src_pixels,
+                            0,
+                            0,
+                            16,
+                            16,
+                            dx0,
+                            dy0,
+                            dw,
+                            dh,
+                            cx0,
+                            cy0,
+                            cx1,
+                            cy1,
+                            opa,
+                            radius,
+                        );
+                    });
+                    assert_eq!(allocations, 0);
+
+                    blit_composite_dda(
+                        &mut reference.pixels_mut().unwrap(),
+                        &src_pixels,
+                        0,
+                        0,
+                        16,
+                        16,
+                        dx0,
+                        dy0,
+                        dw,
+                        dh,
+                        cx0,
+                        cy0,
+                        cx1,
+                        cy1,
+                        opa,
+                        CompositeMode::SourceOver,
+                        radius,
+                        None,
+                    );
+
+                    assert_eq!(
+                        actual.read_pixels().unwrap().bytes(),
+                        reference.read_pixels().unwrap().bytes(),
+                        "format={format:?} alpha_mode={alpha_mode:?} dst=({dx0},{dy0},{dw},{dh}) r={radius:?} opa={opa}"
+                    );
+                }
+            }
+        }
+    }
+}

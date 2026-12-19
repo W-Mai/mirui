@@ -69,67 +69,61 @@ impl SwRenderer<'_> {
             return;
         }
 
-        // Axis-aligned + rounded: solid fill the inner cross, only run
-        // SDF coverage on the four r×r corner bboxes. r is ceil'd so
-        // the SDF region fully covers the curved boundary.
+        // Axis-aligned + rounded: bulk-fill the middle straight band and
+        // every corner row's solid interior span via `fill_axis_aligned`,
+        // running `rounded_rect_coverage` only on the ~2px AA rim pixels.
+        // Handles arbitrary radii including full circles (`w == 2r`, `h == 2r`)
+        // and capsules (`w == 2r` or `h == 2r`).
         if area.is_aligned() && r > Fixed::ZERO {
-            let r_px = r.ceil().to_int();
+            crate::trace_span!("sw.fill_aligned_rounded");
             let area_x0 = area.x.to_int();
             let area_y0 = area.y.to_int();
             let area_x1 = (area.x + area.w).to_int();
             let area_y1 = (area.y + area.h).to_int();
-            // Inner-cross requires the area to be wider/taller than 2r;
-            // otherwise the four corner bboxes overlap and there's no
-            // straight section to short-circuit.
-            if area_x1 - area_x0 > 2 * r_px && area_y1 - area_y0 > 2 * r_px {
-                crate::trace_span!("sw.fill_aligned_rounded");
-                let inner_x0 = area_x0 + r_px;
-                let inner_x1 = area_x1 - r_px;
-                let inner_y0 = area_y0 + r_px;
-                let inner_y1 = area_y1 - r_px;
-                fill_axis_aligned(
-                    &mut target,
-                    inner_x0.max(px_x0),
-                    area_y0.max(px_y0),
-                    inner_x1.min(px_x1),
-                    inner_y0.min(px_y1),
-                    color,
-                    effective_opa,
-                );
-                fill_axis_aligned(
-                    &mut target,
-                    inner_x0.max(px_x0),
-                    inner_y1.max(px_y0),
-                    inner_x1.min(px_x1),
-                    area_y1.min(px_y1),
-                    color,
-                    effective_opa,
-                );
+            let r_px = r.ceil().to_int();
+            let mid_y0 = (area_y0 + r_px).clamp(px_y0, px_y1);
+            let mid_y1 = (area_y1 - r_px).clamp(mid_y0, px_y1);
+
+            if mid_y1 > mid_y0 {
                 fill_axis_aligned(
                     &mut target,
                     area_x0.max(px_x0),
-                    inner_y0.max(px_y0),
+                    mid_y0,
                     area_x1.min(px_x1),
-                    inner_y1.min(px_y1),
+                    mid_y1,
                     color,
                     effective_opa,
                 );
-                let corners = [
-                    (area_x0, area_y0, inner_x0, inner_y0), // TL
-                    (inner_x1, area_y0, area_x1, inner_y0), // TR
-                    (area_x0, inner_y1, inner_x0, area_y1), // BL
-                    (inner_x1, inner_y1, area_x1, area_y1), // BR
-                ];
-                for (cx0, cy0, cx1, cy1) in corners {
-                    let bx0 = cx0.max(px_x0);
-                    let by0 = cy0.max(px_y0);
-                    let bx1 = cx1.min(px_x1);
-                    let by1 = cy1.min(px_y1);
-                    for py in by0..by1 {
-                        for px in bx0..bx1 {
+            }
+
+            let corner_bands = [(px_y0, mid_y0), (mid_y1, px_y1)];
+            for (band_y0, band_y1) in corner_bands {
+                for py in band_y0..band_y1 {
+                    let (ox0, sx0, sx1, ox1) = rounded_row_spans(*area, r, py);
+                    let cx0 = ox0.max(px_x0);
+                    let cx1 = ox1.min(px_x1);
+                    if cx0 >= cx1 {
+                        continue;
+                    }
+                    let solid_x0 = sx0.clamp(cx0, cx1);
+                    let solid_x1 = sx1.clamp(solid_x0, cx1);
+                    if solid_x1 > solid_x0 {
+                        fill_axis_aligned(
+                            &mut target,
+                            solid_x0,
+                            py,
+                            solid_x1,
+                            py + 1,
+                            color,
+                            effective_opa,
+                        );
+                    }
+                    let rel_y = Fixed::from_int(py) - area.y;
+                    for edge in [cx0..solid_x0, solid_x1..cx1] {
+                        for px in edge {
                             let cov = rounded_rect_coverage(
                                 Fixed::from_int(px) - area.x,
-                                Fixed::from_int(py) - area.y,
+                                rel_y,
                                 area.w,
                                 area.h,
                                 r,
@@ -145,8 +139,8 @@ impl SwRenderer<'_> {
                         }
                     }
                 }
-                return;
             }
+            return;
         }
 
         // Y-fractional fast path: a row scrolled to a sub-pixel Y
@@ -612,6 +606,101 @@ pub(super) fn pixel_axis_coverage(start: Fixed, end: Fixed, pixel: i32) -> Fixed
     } else {
         Fixed::ZERO
     }
+}
+
+/// Conservative integer-row span decomposition `(outer_x0, solid_x0, solid_x1, outer_x1)`
+/// for [`rounded_rect_coverage`] on integer pixel row `py` (zero floats, zero allocs):
+/// - Every pixel `px < outer_x0` or `px >= outer_x1` is guaranteed `rounded_rect_coverage == 0`.
+/// - Every pixel `px` in `[solid_x0 .. solid_x1)` is guaranteed `rounded_rect_coverage == 1`.
+/// - Only `[outer_x0 .. solid_x0)` and `[solid_x1 .. outer_x1)` (~3–5 px/side) need SDF evaluation.
+#[inline]
+pub(super) fn rounded_row_spans(area: Rect, r: Fixed, py: i32) -> (i32, i32, i32, i32) {
+    let ax0 = area.x.floor().to_int();
+    let ax1 = (area.x + area.w).ceil().to_int();
+    if ax1 <= ax0 {
+        return (ax0, ax0, ax0, ax0);
+    }
+    let rel_y = Fixed::from_int(py) - area.y;
+    if r <= Fixed::ZERO || (rel_y >= r && rel_y < area.h - r) {
+        return (ax0, ax0, ax1, ax1);
+    }
+
+    let cy = if rel_y < r { r } else { area.h - r };
+    let dy_bits = i128::from((rel_y - cy + Fixed::HALF).to_bits());
+    let dy_sq = dy_bits * dy_bits;
+
+    let has_horiz_mid = area.w > r * 2;
+    let mid_left_floor = (area.x + r).floor().to_int();
+    let mid_right_ceil = (area.x + area.w - r).ceil().to_int();
+    let mid_left_ceil = (area.x + r).ceil().to_int();
+    let mid_right_floor = (area.x + area.w - r).floor().to_int();
+
+    let r_out_bits = i128::from((r + Fixed::ONE).to_bits());
+    let r_out_sq = r_out_bits * r_out_bits;
+    let (outer_x0, outer_x1) = if dy_sq >= r_out_sq {
+        if has_horiz_mid {
+            let ox0 = mid_left_floor.clamp(ax0, ax1);
+            let ox1 = mid_right_ceil.clamp(ox0, ax1);
+            (ox0, ox1)
+        } else {
+            return (ax0, ax0, ax0, ax0);
+        }
+    } else {
+        let out_dx_bits = ((r_out_sq - dy_sq) as u128).isqrt().min(i32::MAX as u128) as i32;
+        let out_dx = Fixed::from_bits(out_dx_bits) + Fixed::from_int(2);
+        let ox0 = (area.x + r - Fixed::HALF - out_dx)
+            .floor()
+            .to_int()
+            .max(ax0);
+        let ox1 = (area.x + area.w - r - Fixed::HALF + out_dx)
+            .ceil()
+            .to_int()
+            .min(ax1);
+        if ox1 <= ox0 {
+            return (ax0, ax0, ax0, ax0);
+        }
+        (ox0, ox1)
+    };
+
+    const SAFETY_BITS: i32 = 512; // 2px in Q24.8
+    const MIN_RAW_FOR_SOLID: i32 = 768; // guarantees `in_dx > Fixed::ONE` (> 0.5 px)
+    let (solid_x0, solid_x1) = if r > Fixed::ONE {
+        let r_in_bits = i128::from((r - Fixed::ONE).to_bits());
+        let r_in_sq = r_in_bits * r_in_bits;
+        if dy_sq <= r_in_sq {
+            let raw_dx = ((r_in_sq - dy_sq) as u128).isqrt().min(i32::MAX as u128) as i32;
+            if raw_dx > MIN_RAW_FOR_SOLID {
+                let in_dx = Fixed::from_bits(raw_dx - SAFETY_BITS);
+                let sx0 = (area.x + r - Fixed::HALF - in_dx)
+                    .ceil()
+                    .to_int()
+                    .clamp(outer_x0, outer_x1);
+                let sx1 = ((area.x + area.w - r - Fixed::HALF + in_dx).floor().to_int() + 1)
+                    .clamp(sx0, outer_x1);
+                (sx0, sx1)
+            } else if has_horiz_mid {
+                let sx0 = mid_left_ceil.clamp(outer_x0, outer_x1);
+                let sx1 = mid_right_floor.clamp(sx0, outer_x1);
+                (sx0, sx1)
+            } else {
+                (outer_x0, outer_x0)
+            }
+        } else if has_horiz_mid {
+            let sx0 = mid_left_ceil.clamp(outer_x0, outer_x1);
+            let sx1 = mid_right_floor.clamp(sx0, outer_x1);
+            (sx0, sx1)
+        } else {
+            (outer_x0, outer_x0)
+        }
+    } else if has_horiz_mid {
+        let sx0 = mid_left_ceil.clamp(outer_x0, outer_x1);
+        let sx1 = mid_right_floor.clamp(sx0, outer_x1);
+        (sx0, sx1)
+    } else {
+        (outer_x0, outer_x0)
+    };
+
+    (outer_x0, solid_x0, solid_x1, outer_x1)
 }
 
 pub(super) fn rounded_rect_coverage(px: Fixed, py: Fixed, w: Fixed, h: Fixed, r: Fixed) -> Fixed {
