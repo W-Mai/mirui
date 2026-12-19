@@ -1055,6 +1055,64 @@ fn render_full_with(
     Ok(())
 }
 
+fn root_opaque_covers(world: &World, snapshot: &LayoutSnapshot, rect: &Rect) -> bool {
+    let Some(&root) = snapshot.entities.first() else {
+        return false;
+    };
+    if ui::branch::is_effectively_hidden(world, root)
+        || world.has::<ui::widgets::transform::WidgetTransform>(root)
+        || world.has::<ui::widgets::transform_3d::WidgetTransform3D>(root)
+        || world.has::<ui::OffscreenRender>(root)
+        || world.has::<ui::offscreen::CompositeFallback>(root)
+        || world.has::<ui::widgets::FollowBounds>(root)
+        || crate::anim::is_exiting(world, root)
+    {
+        return false;
+    }
+    let Some(style) = world.get::<Style>(root) else {
+        return false;
+    };
+    if style.border_radius > Fixed::ZERO {
+        return false;
+    }
+    let Some(bg) = style.bg_color else {
+        return false;
+    };
+    let Some(theme) = world.resource::<ui::Theme>() else {
+        return false;
+    };
+    let Some(registry) = world.resource::<ViewRegistry>() else {
+        return false;
+    };
+    let mut style_ready = false;
+    for view in registry.paint_iter() {
+        if view.name() == "Style" {
+            style_ready = true;
+            break;
+        }
+        // A matching paint view before Style may handle background painting itself.
+        if view
+            .component_filter_ref()
+            .is_none_or(|key| world.has_type_ref(root, key))
+        {
+            return false;
+        }
+    }
+    if !style_ready {
+        return false;
+    }
+    let state = resolve_widget_state(world, root);
+    let color = bg.resolve_in(theme, state);
+    if color.a != 255 {
+        return false;
+    }
+    let root_rect = snapshot.layout_tree.rect;
+    root_rect.x <= rect.x
+        && root_rect.y <= rect.y
+        && root_rect.x + root_rect.w >= rect.x + rect.w
+        && root_rect.y + root_rect.h >= rect.y + rect.h
+}
+
 pub(crate) fn render_regions_cached(
     world: &World,
     snapshot: &LayoutSnapshot,
@@ -1070,10 +1128,14 @@ pub(crate) fn render_regions_cached(
     let bounds = Rect::new(0, 0, width, height);
     let mut prepared = None;
     for &area in regions {
-        renderer.clear(&area, &crate::types::Color::rgba(0, 0, 0, 0));
-        let Some(rect) = viewport.logical_cover(area).intersect(&bounds) else {
+        let cover = viewport.logical_cover(area);
+        let Some(rect) = cover.intersect(&bounds) else {
+            renderer.clear(&area, &crate::types::Color::rgba(0, 0, 0, 0));
             continue;
         };
+        if !root_opaque_covers(world, snapshot, &cover) {
+            renderer.clear(&area, &crate::types::Color::rgba(0, 0, 0, 0));
+        }
         if prepared.is_none() {
             prepared = Some(output_plan::prepare(
                 world,

@@ -750,3 +750,55 @@ fn fractional_rounded_fills_match_reference_across_opacities_without_allocating(
         }
     }
 }
+
+#[test]
+fn small_radius_capsule_fast_path_matches_reference_under_clips() {
+    let color = Color::rgb(64, 180, 255);
+    let clips = [
+        Rect::new(0, 0, 48, 24),
+        Rect::new(4, 2, 14, 10),
+        Rect::new(26, 8, 18, 12),
+        Rect::new(10, 4, 20, 14),
+    ];
+    for (w, h, r) in [(40, 14, 7), (14, 14, 7), (32, 20, 5)] {
+        let area = Rect::new(4, 4, w, h);
+        let radius = Fixed::from_int(r);
+        for clip in clips {
+            let mut fast_buf = std::vec![0u8; 48 * 24 * 4];
+            let fast_tex = Texture::new(&mut fast_buf, 48, 24, ColorFormat::RGBA8888).unwrap();
+            let mut renderer = SwRenderer::new(fast_tex);
+            renderer.fill_rect(&area, &clip, &color, radius, 255);
+
+            let mut ref_buf = std::vec![0u8; 48 * 24 * 4];
+            let mut ref_tex = Texture::new(&mut ref_buf, 48, 24, ColorFormat::RGBA8888).unwrap();
+            if let Some(draw) = area.intersect(&clip) {
+                let (x0, y0, x1, y1) = draw.pixel_bounds();
+                let mut pixels = ref_tex.pixels_mut().unwrap();
+                for py in y0..y1 {
+                    for px in x0..x1 {
+                        let cov = rounded_rect_coverage(
+                            Fixed::from_int(px) - area.x,
+                            Fixed::from_int(py) - area.y,
+                            area.w,
+                            area.h,
+                            radius,
+                        );
+                        let opa = if cov == Fixed::ONE {
+                            255
+                        } else {
+                            cov.map01(255).to_int() as u8
+                        };
+                        if opa > 0 {
+                            pixels.blend_pixel_int(px, py, &color, opa);
+                        }
+                    }
+                }
+            }
+            assert_eq!(
+                renderer.target.read_pixels().unwrap().bytes(),
+                ref_tex.read_pixels().unwrap().bytes(),
+                "w={w}, h={h}, r={r}, clip={clip:?}"
+            );
+        }
+    }
+}

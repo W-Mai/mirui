@@ -25,10 +25,11 @@ impl SolveScope {
 
     /// Uses the parent's already resolved border rectangle, like the complete solver.
     pub(crate) fn apply(&self, root: &mut LayoutNode) -> bool {
-        let Self::Leaf(target) = *self else {
-            return false;
-        };
-        solve_leaf(root, target)
+        match *self {
+            Self::Unchanged => true,
+            Self::Leaf(target) => solve_leaf(root, target),
+            Self::Full => false,
+        }
     }
 }
 

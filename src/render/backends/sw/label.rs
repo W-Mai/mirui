@@ -947,40 +947,39 @@ impl SwRenderer<'_> {
         let Some(field) = ScalarField::new(coverage, stride, region, bpp) else {
             return;
         };
-        let exact_binary =
-            bpp == 1 && source_width == target_width && source_height == target_height;
-        let scale_x = Fixed::from_int(source_width as i32) / Fixed::from_int(target_width as i32);
-        let scale_y = Fixed::from_int(source_height as i32) / Fixed::from_int(target_height as i32);
-        let half_texel = Fixed::HALF;
+        let exact_1to1 = source_width == target_width && source_height == target_height;
+        let row_start = (clip_y - y0).max(0) as u32;
+        let row_end = (clip_y2 - y0).clamp(0, target_height as i32) as u32;
+        let col_start = (clip_x - x0).max(0) as u32;
+        let col_end = (clip_x2 - x0).clamp(0, target_width as i32) as u32;
+        if row_start >= row_end || col_start >= col_end {
+            return;
+        }
         let target_w = self.target.width as usize;
         let clip_mask = self.scratch.clip_stack.last().map(|m| m.alpha.as_slice());
         let Some(mut target) = super::write_pixels(&mut self.target, &mut self.failure) else {
             return;
         };
-        for row in 0..target_height {
-            let source_y = (Fixed::from_int(row as i32) + half_texel) * scale_y - half_texel;
-            for col in 0..target_width {
-                let mut alpha = if exact_binary {
-                    if field.alpha(col, row) == 0 {
+        if exact_1to1 {
+            for row in row_start..row_end {
+                let py = y0 + row as i32;
+                let mask_row = py as usize * target_w;
+                for col in col_start..col_end {
+                    let cov = field.alpha(col, row);
+                    if cov == 0 {
                         continue;
                     }
-                    base_opa
-                } else {
-                    let source_x =
-                        (Fixed::from_int(col as i32) + half_texel) * scale_x - half_texel;
-                    let coverage = field.sample_bilinear(source_x, source_y);
-                    (coverage * Fixed::from_int(i32::from(base_opa)))
-                        .to_int()
-                        .clamp(0, 255) as u8
-                };
-                if alpha == 0 {
-                    continue;
-                }
-                let px = x0 + col as i32;
-                let py = y0 + row as i32;
-                if px >= clip_x && px < clip_x2 && py >= clip_y && py < clip_y2 {
+                    let mut alpha = if base_opa == 255 {
+                        cov
+                    } else {
+                        ((u16::from(cov) * u16::from(base_opa) + 127) / 255) as u8
+                    };
+                    if alpha == 0 {
+                        continue;
+                    }
+                    let px = x0 + col as i32;
                     if let Some(mask) = clip_mask {
-                        let ca = mask[py as usize * target_w + px as usize];
+                        let ca = mask[mask_row + px as usize];
                         if ca == 0 {
                             continue;
                         }
@@ -993,6 +992,39 @@ impl SwRenderer<'_> {
                     }
                     target.blend_pixel_int(px, py, color, alpha);
                 }
+            }
+            return;
+        }
+        let scale_x = Fixed::from_int(source_width as i32) / Fixed::from_int(target_width as i32);
+        let scale_y = Fixed::from_int(source_height as i32) / Fixed::from_int(target_height as i32);
+        let half_texel = Fixed::HALF;
+        for row in row_start..row_end {
+            let source_y = (Fixed::from_int(row as i32) + half_texel) * scale_y - half_texel;
+            let py = y0 + row as i32;
+            let mask_row = py as usize * target_w;
+            for col in col_start..col_end {
+                let source_x = (Fixed::from_int(col as i32) + half_texel) * scale_x - half_texel;
+                let coverage = field.sample_bilinear(source_x, source_y);
+                let mut alpha = (coverage * Fixed::from_int(i32::from(base_opa)))
+                    .to_int()
+                    .clamp(0, 255) as u8;
+                if alpha == 0 {
+                    continue;
+                }
+                let px = x0 + col as i32;
+                if let Some(mask) = clip_mask {
+                    let ca = mask[mask_row + px as usize];
+                    if ca == 0 {
+                        continue;
+                    }
+                    if ca < 255 {
+                        alpha = ((alpha as u16 * ca as u16 + 127) / 255) as u8;
+                        if alpha == 0 {
+                            continue;
+                        }
+                    }
+                }
+                target.blend_pixel_int(px, py, color, alpha);
             }
         }
     }

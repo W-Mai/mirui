@@ -81,7 +81,8 @@ pub(crate) struct ScalarField<'a> {
     stride: u32,
     region: Region,
     bits: u8,
-    max_value: u16,
+    max_value: u8,
+    alpha_scale: u8,
 }
 
 impl<'a> ScalarField<'a> {
@@ -99,17 +100,28 @@ impl<'a> ScalarField<'a> {
         if required > samples.len() as u64 {
             return None;
         }
+        let max_value = ((1u16 << bits) - 1) as u8;
+        // Exact for all supported bit depths: 255 / {1, 3, 15, 255} = {255, 85, 17, 1}.
+        let alpha_scale = 255 / max_value;
         Some(Self {
             samples,
             stride,
             region,
             bits,
-            max_value: (1u16 << bits) - 1,
+            max_value,
+            alpha_scale,
         })
     }
 
     pub(crate) fn sample(&self, x: i32, y: i32) -> Fixed {
-        Fixed::from_ratio(i32::from(self.quantized(x, y)), i32::from(self.max_value))
+        let value = self.quantized(x, y);
+        // Exact Q24.8 equivalent of `(value * 256) / max_value` for max_value in {1, 3, 15, 255}.
+        let raw = if value == self.max_value {
+            256
+        } else {
+            i32::from(value) * i32::from(self.alpha_scale)
+        };
+        Fixed::from_bits(raw)
     }
 
     pub(in crate::render) fn alpha(&self, x: u32, y: u32) -> u8 {
@@ -119,8 +131,7 @@ impl<'a> ScalarField<'a> {
         let row = (self.region.y() + y) as usize * self.stride as usize;
         let byte = self.samples[row + (bit >> 3) as usize];
         let shift = 8 - self.bits - (bit & 7) as u8;
-        let value = u16::from((byte >> shift) & self.max_value as u8);
-        ((value * 255 + self.max_value / 2) / self.max_value) as u8
+        ((byte >> shift) & self.max_value) * self.alpha_scale
     }
 
     pub(crate) fn width(&self) -> u32 {
@@ -205,14 +216,14 @@ impl<'a> ScalarField<'a> {
         (value, dx, dy)
     }
 
-    fn quantized(&self, x: i32, y: i32) -> u16 {
-        let x = x.clamp(0, self.region.width() as i32 - 1) as u64;
-        let y = y.clamp(0, self.region.height() as i32 - 1) as u64;
-        let bit = (u64::from(self.region.y()) + y) * u64::from(self.stride) * 8
-            + (u64::from(self.region.x()) + x) * u64::from(self.bits);
-        let byte = self.samples[(bit / 8) as usize];
-        let shift = 8 - self.bits - (bit % 8) as u8;
-        u16::from((byte >> shift) & self.max_value as u8)
+    fn quantized(&self, x: i32, y: i32) -> u8 {
+        let x = x.clamp(0, self.region.width() as i32 - 1) as u32;
+        let y = y.clamp(0, self.region.height() as i32 - 1) as u32;
+        let bit = (self.region.x() + x) * u32::from(self.bits);
+        let row = (self.region.y() + y) as usize * self.stride as usize;
+        let byte = self.samples[row + (bit >> 3) as usize];
+        let shift = 8 - self.bits - (bit & 7) as u8;
+        (byte >> shift) & self.max_value
     }
 }
 

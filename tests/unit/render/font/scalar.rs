@@ -166,3 +166,20 @@ fn binary_windows_match_individual_bits_at_every_byte_alignment() {
         }
     }
 }
+
+#[test]
+fn division_free_alpha_and_sample_match_exact_ratios_across_all_depths() {
+    for bits in [1u8, 2, 4, 8] {
+        let max_value = (1u16 << bits) - 1;
+        for v in 0..=max_value {
+            let shift = 8 - bits;
+            let byte = ((v as u8) << shift) & 0xff;
+            let buf = [byte];
+            let field = ScalarField::new(&buf, 1, Region::new(0, 0, 1, 1).unwrap(), bits).unwrap();
+            let expected_alpha = ((v * 255 + max_value / 2) / max_value) as u8;
+            let expected_sample = Fixed::from_ratio(i32::from(v), i32::from(max_value));
+            assert_eq!(field.alpha(0, 0), expected_alpha, "bits={bits}, v={v}");
+            assert_eq!(field.sample(0, 0), expected_sample, "bits={bits}, v={v}");
+        }
+    }
+}

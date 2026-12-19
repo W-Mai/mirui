@@ -69,11 +69,12 @@ impl SwRenderer<'_> {
             return;
         }
 
-        // Axis-aligned + rounded: bulk-fill the middle straight band and
-        // every corner row's solid interior span via `fill_axis_aligned`,
-        // running `rounded_rect_coverage` only on the ~2px AA rim pixels.
-        // Handles arbitrary radii including full circles (`w == 2r`, `h == 2r`)
-        // and capsules (`w == 2r` or `h == 2r`).
+        // Axis-aligned + rounded: for small radii (`r_px <= 16`) with an
+        // integer center band, bulk-fill the center band(s) in 1–3 calls
+        // (preserving `fill_first_row_then_replicate`) and evaluate corner AA
+        // once per quadrant pixel via 4-corner symmetry (zero `isqrt`).
+        // For large radii or narrow slivers, decompose each corner row via
+        // `rounded_row_spans` so large interior spans still bulk-fill.
         if area.is_aligned() && r > Fixed::ZERO {
             crate::trace_span!("sw.fill_aligned_rounded");
             let area_x0 = area.x.to_int();
@@ -81,8 +82,25 @@ impl SwRenderer<'_> {
             let area_x1 = (area.x + area.w).to_int();
             let area_y1 = (area.y + area.h).to_int();
             let r_px = r.ceil().to_int();
+            let w_px = area_x1 - area_x0;
+            let h_px = area_y1 - area_y0;
             let mid_y0 = (area_y0 + r_px).clamp(px_y0, px_y1);
             let mid_y1 = (area_y1 - r_px).clamp(mid_y0, px_y1);
+
+            if r_px <= 16 && w_px >= 2 * r_px && h_px >= 2 * r_px {
+                fill_aligned_rounded_small(
+                    &mut target,
+                    *area,
+                    r,
+                    r_px,
+                    (px_x0, px_y0, px_x1, px_y1),
+                    (mid_y0, mid_y1),
+                    color,
+                    effective_opa,
+                    opa_norm,
+                );
+                return;
+            }
 
             if mid_y1 > mid_y0 {
                 fill_axis_aligned(
@@ -609,6 +627,138 @@ pub(super) fn pixel_axis_coverage(start: Fixed, end: Fixed, pixel: i32) -> Fixed
     }
 }
 
+/// Fast path for axis-aligned rounded rects with `r_px <= 16` and non-overlapping
+/// corners: bulk-fills the center band(s) in 1–3 calls and mirrors one TL quadrant's
+/// SDF coverage across all four corners without `isqrt`.
+#[allow(clippy::too_many_arguments)]
+fn fill_aligned_rounded_small(
+    target: &mut TexturePixelsMut<'_>,
+    area: Rect,
+    r: Fixed,
+    r_px: i32,
+    clip: (i32, i32, i32, i32),
+    mid_y: (i32, i32),
+    color: &Color,
+    effective_opa: u8,
+    opa_norm: Fixed,
+) {
+    let (px_x0, px_y0, px_x1, px_y1) = clip;
+    let (mid_y0, mid_y1) = mid_y;
+    let area_x0 = area.x.to_int();
+    let area_y0 = area.y.to_int();
+    let area_x1 = (area.x + area.w).to_int();
+    let area_y1 = (area.y + area.h).to_int();
+    let inner_x0 = (area_x0 + r_px).max(px_x0);
+    let inner_x1 = (area_x1 - r_px).min(px_x1);
+
+    if mid_y1 > mid_y0 {
+        fill_axis_aligned(
+            target,
+            area_x0.max(px_x0),
+            mid_y0,
+            area_x1.min(px_x1),
+            mid_y1,
+            color,
+            effective_opa,
+        );
+        if inner_x1 > inner_x0 {
+            if mid_y0 > px_y0 {
+                fill_axis_aligned(
+                    target,
+                    inner_x0,
+                    area_y0.max(px_y0),
+                    inner_x1,
+                    mid_y0,
+                    color,
+                    effective_opa,
+                );
+            }
+            if px_y1 > mid_y1 {
+                fill_axis_aligned(
+                    target,
+                    inner_x0,
+                    mid_y1,
+                    inner_x1,
+                    area_y1.min(px_y1),
+                    color,
+                    effective_opa,
+                );
+            }
+        }
+    } else if inner_x1 > inner_x0 {
+        // Horizontal capsule (`h == 2r`): single bulk fill for the entire center.
+        fill_axis_aligned(
+            target,
+            inner_x0,
+            area_y0.max(px_y0),
+            inner_x1,
+            area_y1.min(px_y1),
+            color,
+            effective_opa,
+        );
+    }
+
+    let unclipped = px_x0 <= area_x0 && px_x1 >= area_x1 && px_y0 <= area_y0 && px_y1 >= area_y1;
+    for ly in 0..r_px {
+        let y_top = area_y0 + ly;
+        let y_bot = area_y1 - 1 - ly;
+        let top_in = y_top >= px_y0 && y_top < px_y1;
+        let bot_in = y_bot != y_top && y_bot >= px_y0 && y_bot < px_y1;
+        if !top_in && !bot_in {
+            continue;
+        }
+        let fy = Fixed::from_int(ly);
+        for lx in 0..r_px {
+            let x_left = area_x0 + lx;
+            let x_right = area_x1 - 1 - lx;
+            let left_in = unclipped || (x_left >= px_x0 && x_left < px_x1);
+            let right_in =
+                x_right != x_left && (unclipped || (x_right >= px_x0 && x_right < px_x1));
+            if !left_in && !right_in {
+                continue;
+            }
+            let cov = rounded_rect_coverage(Fixed::from_int(lx), fy, area.w, area.h, r);
+            let final_opa = if cov == Fixed::ONE {
+                effective_opa
+            } else if cov == Fixed::ZERO {
+                continue;
+            } else {
+                (cov * opa_norm).map01(255).to_int() as u8
+            };
+            if final_opa == 0 {
+                continue;
+            }
+            if top_in {
+                if left_in {
+                    target.blend_pixel_int(x_left, y_top, color, final_opa);
+                }
+                if right_in {
+                    target.blend_pixel_int(x_right, y_top, color, final_opa);
+                }
+            }
+            if bot_in {
+                if left_in {
+                    target.blend_pixel_int(x_left, y_bot, color, final_opa);
+                }
+                if right_in {
+                    target.blend_pixel_int(x_right, y_bot, color, final_opa);
+                }
+            }
+        }
+    }
+}
+
+/// Exact integer square root of a `u64` clamped to `i32::MAX`, preferring 32-bit
+/// arithmetic whenever the operand fits in `u32`.
+#[inline]
+fn isqrt_u64_to_i32(value: u64) -> i32 {
+    if value <= u64::from(u32::MAX) {
+        (value as u32).isqrt() as i32
+    } else {
+        value.isqrt().min(i32::MAX as u64) as i32
+    }
+}
+
 /// Conservative integer-row span decomposition `(outer_x0, solid_x0, solid_x1, outer_x1)`
 /// for [`rounded_rect_coverage`] on integer pixel row `py` (zero floats, zero allocs):
 /// - Every pixel `px < outer_x0` or `px >= outer_x1` is guaranteed `rounded_rect_coverage == 0`.
@@ -627,8 +777,8 @@ pub(super) fn rounded_row_spans(area: Rect, r: Fixed, py: i32) -> (i32, i32, i32
     }
 
     let cy = if rel_y < r { r } else { area.h - r };
-    let dy_bits = i128::from((rel_y - cy + Fixed::HALF).to_bits());
-    let dy_sq = dy_bits * dy_bits;
+    let dy_abs = (rel_y - cy + Fixed::HALF).to_bits().unsigned_abs();
+    let dy_sq = u64::from(dy_abs) * u64::from(dy_abs);
 
     let has_horiz_mid = area.w > r * 2;
     let mid_left_floor = (area.x + r).floor().to_int();
@@ -636,8 +786,8 @@ pub(super) fn rounded_row_spans(area: Rect, r: Fixed, py: i32) -> (i32, i32, i32
     let mid_left_ceil = (area.x + r).ceil().to_int();
     let mid_right_floor = (area.x + area.w - r).floor().to_int();
 
-    let r_out_bits = i128::from((r + Fixed::ONE).to_bits());
-    let r_out_sq = r_out_bits * r_out_bits;
+    let r_out_abs = (r + Fixed::ONE).to_bits().unsigned_abs();
+    let r_out_sq = u64::from(r_out_abs) * u64::from(r_out_abs);
     let (outer_x0, outer_x1) = if dy_sq >= r_out_sq {
         if has_horiz_mid {
             let ox0 = mid_left_floor.clamp(ax0, ax1);
@@ -647,7 +797,7 @@ pub(super) fn rounded_row_spans(area: Rect, r: Fixed, py: i32) -> (i32, i32, i32
             return (ax0, ax0, ax0, ax0);
         }
     } else {
-        let out_dx_bits = ((r_out_sq - dy_sq) as u128).isqrt().min(i32::MAX as u128) as i32;
+        let out_dx_bits = isqrt_u64_to_i32(r_out_sq - dy_sq);
         let out_dx = Fixed::from_bits(out_dx_bits) + Fixed::from_int(2);
         let ox0 = (area.x + r - Fixed::HALF - out_dx)
             .floor()
@@ -666,10 +816,10 @@ pub(super) fn rounded_row_spans(area: Rect, r: Fixed, py: i32) -> (i32, i32, i32
     const SAFETY_BITS: i32 = 512; // 2px in Q24.8
     const MIN_RAW_FOR_SOLID: i32 = 768; // guarantees `in_dx > Fixed::ONE` (> 0.5 px)
     let (solid_x0, solid_x1) = if r > Fixed::ONE {
-        let r_in_bits = i128::from((r - Fixed::ONE).to_bits());
-        let r_in_sq = r_in_bits * r_in_bits;
+        let r_in_abs = (r - Fixed::ONE).to_bits().unsigned_abs();
+        let r_in_sq = u64::from(r_in_abs) * u64::from(r_in_abs);
         if dy_sq <= r_in_sq {
-            let raw_dx = ((r_in_sq - dy_sq) as u128).isqrt().min(i32::MAX as u128) as i32;
+            let raw_dx = isqrt_u64_to_i32(r_in_sq - dy_sq);
             if raw_dx > MIN_RAW_FOR_SOLID {
                 let in_dx = Fixed::from_bits(raw_dx - SAFETY_BITS);
                 let sx0 = (area.x + r - Fixed::HALF - in_dx)
