@@ -5250,19 +5250,26 @@ fn mirx_re_exports_alias_into_the_mirx_description() {
             .unwrap_or_else(|| panic!("{path}"))
     };
     for (path, target) in [
-        ("render::scene::MirxColor", "types::Color"),
-        ("render::scene::MirxFixed", "types::Fixed"),
-        ("render::scene::GradientStop", "scene::GradientStop"),
-        ("render::scene::SpreadMode", "scene::SpreadMode"),
-        ("render::canvas::LineCap", "scene::LineCap"),
-        ("render::raster::LineJoin", "scene::LineJoin"),
+        ("render::texture::Region", "image::Region"),
+        ("render::scene::CodecError", "scene::CodecError"),
+        ("render::scene::VectorReadError", "scene::VectorReadError"),
+        (
+            "render::scene::VectorEncodeError",
+            "scene::VectorEncodeError",
+        ),
     ] {
         let a = alias(path);
         assert_eq!((a.namespace, a.target), (Some("mirx"), target), "{path}");
         let name = target.rsplit("::").next().unwrap();
         assert!(mirx.find_type(name).is_some(), "{target}");
     }
-    assert_eq!(alias("render::Paint").namespace, Some("mirx"));
+    assert_eq!(alias("render::Paint").namespace, None);
+    assert_eq!(alias("render::Paint").target, "render::paint::Paint");
+    assert_eq!(alias("render::scene::LineCap").namespace, None);
+    assert_eq!(
+        alias("render::scene::LineCap").target,
+        "render::raster::LineCap"
+    );
     assert_eq!(alias("prelude::SMOOTH").namespace, None);
 }
 

@@ -119,7 +119,7 @@ fn fill_path_bbox_uses_path_extents() {
     let op = SceneOp::FillPath {
         path: crate::render::path::Path::from_owned(path),
         transform: Transform::IDENTITY,
-        paint: Paint::Color(mirx::types::Color {
+        paint: Paint::Color(Color {
             r: 0,
             g: 0,
             b: 0,
@@ -149,7 +149,7 @@ fn miter_stroke_bounds_include_the_outer_join() {
     let op = SceneOp::StrokePath {
         path,
         transform: Transform::IDENTITY,
-        paint: Paint::Color(mirx::types::Color {
+        paint: Paint::Color(Color {
             r: 255,
             g: 255,
             b: 255,

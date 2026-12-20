@@ -36,26 +36,25 @@ static BOLT: Path = path!("M 13 2 L 4 14 H 11 L 10 22 L 20 10 H 13 Z");
 use std::borrow::Cow;
 use mirui::prelude::*;
 use mirui::render::command::DrawCommand;
-use mirui::render::raster::FillRule;
-use mirui::render::scene::{
-    GradientStop, GradientUnits, LineCap, LineJoin, LinearGradient, MirxColor, MirxFixed, Paint,
-    SpreadMode,
+use mirui::render::paint::{
+    GradientStop, GradientUnits, LinearGradient, Paint, SpreadMode,
 };
+use mirui::render::raster::{FillRule, LineCap, LineJoin};
 use mirui::types::Transform;
 
 static STOPS: &[GradientStop] = &[
-    GradientStop { offset: MirxFixed::ZERO, color: MirxColor::rgb(52, 82, 255) },
-    GradientStop { offset: MirxFixed::ONE, color: MirxColor::rgb(207, 67, 43) },
+    GradientStop::new(Fixed::ZERO, Color::rgb(52, 82, 255)),
+    GradientStop::new(Fixed::ONE, Color::rgb(207, 67, 43)),
 ];
 
 let xform = paint.transform().compose(&Transform::translate(rect.x, rect.y));
 let fill = Paint::LinearGradient(LinearGradient {
-    start: Point::new(0, 0).into(),
-    end: Point::new(88, 84).into(),
+    start: Point::new(0, 0),
+    end: Point::new(88, 84),
     stops: Cow::Borrowed(STOPS),
     spread: SpreadMode::Pad,
     units: GradientUnits::UserSpaceOnUse,
-    transform: Transform::IDENTITY.into(),
+    transform: Transform::IDENTITY,
 });
 
 paint.draw(&DrawCommand::FillPath {
@@ -66,7 +65,7 @@ paint.draw(&DrawCommand::FillPath {
     fill_rule: FillRule::EvenOdd,
 });
 
-let outline = Paint::Color(MirxColor::rgb(240, 244, 252));
+let outline = Paint::Color(Color::rgb(240, 244, 252));
 paint.draw(&DrawCommand::StrokePath {
     path: &STAR,
     transform: xform,

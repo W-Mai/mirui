@@ -96,6 +96,7 @@ mod thread_tests;
 pub(crate) use source::SourceMirxLoader;
 mod upload;
 pub use access::{TexturePixels, TexturePixelsMut};
+pub use indexed::{IndexedFormat, IndexedPalette, SampleFormat};
 pub use mirx::image::Region;
 pub use region::TextureRegion;
 
@@ -911,7 +912,7 @@ pub(super) fn texture_from_surface(
         .ok_or(SurfaceTextureError::UnsupportedLayout(
             descriptor.sample_layout(),
         ))?;
-    if source_format.indexed_bit_depth().is_some() {
+    if let Some(indexed_format) = IndexedFormat::from_mirx(source_format) {
         if plane.memory().flags().bits() != 0 {
             return Err(SurfaceTextureError::UnsupportedLayout(
                 descriptor.sample_layout(),
@@ -927,8 +928,8 @@ pub(super) fn texture_from_surface(
             .color_table()
             .ok_or(SurfaceTextureError::UnsupportedFormat(source_format))?;
         let index = indexed::IndexPlane::new(
-            source_format,
-            palette,
+            indexed_format,
+            IndexedPalette::from_mirx(palette),
             plane.memory().stride() as usize,
             logical,
             plane.bytes(),
@@ -1071,13 +1072,17 @@ impl Texture<'static> {
         {
             return Ok(texture_from_surface(surface)?.with_transient(false));
         }
-        Self::decode_image(image, options, image.color_table())
+        Self::decode_image(
+            image,
+            options,
+            image.color_table().map(IndexedPalette::from_mirx),
+        )
     }
 
     fn decode_image(
         image: mirx::image::ImageView<'_>,
         options: MirxTextureOptions,
-        palette: Option<mirx::palette::ColorTableView<'static>>,
+        palette: Option<IndexedPalette<'static>>,
     ) -> Result<Self, MirxLoadError> {
         let group_count = image.encoded().map_or(0, |image| image.group_count());
         let group_bytes = group_count

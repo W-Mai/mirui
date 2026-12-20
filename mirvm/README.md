@@ -31,7 +31,7 @@ Both presets keep the same fuel, model slot and generation limits. Override indi
 
 The default `mirx-api` feature registers the `mirx` namespace in each `VmRuntime`. Hosts that only read MIRX packages, fonts or images can set `default-features = false` and select `features = ["builtins"]` on their `mirvm` dependency. The package and asset readers remain available.
 
-Check the compiled module's native dependencies when choosing a host. For example, `mirui::render::scene::MirxColor` is a re-export and a call to its `rgb` constructor can import `mirx`. Enable `mirx-api` or register `mirui::api::Mirx` explicitly with `with_native_api` for such modules. Cargo combines the features requested by dependencies of the same build.
+Check the compiled module's native dependencies when choosing a host. For example, `mirui::render::texture::Region` is a re-export and a call to its `new` constructor can import `mirx`. Enable `mirx-api` or register `mirui::api::Mirx` explicitly with `with_native_api` for such modules. Cargo combines the features requested by dependencies of the same build.
 
 ## Keeping a compiler catalog
 

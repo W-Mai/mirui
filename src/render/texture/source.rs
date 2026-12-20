@@ -6,16 +6,14 @@ use core::task::{Poll, ready};
 use super::access::CachedPixels;
 use super::identity::TextureIdentity;
 use super::{
-    TexBuf, Texture, TextureMeta, TexturePixels, map_mirx_format, open_mirx_image,
-    texture_from_surface,
+    IndexedFormat, IndexedPalette, SampleFormat, TexBuf, Texture, TextureMeta, TexturePixels,
+    map_mirx_format, open_mirx_image, texture_from_surface,
 };
 use crate::core::cache::Handle;
 use crate::core::resource::{
     AssetError, AssetSource, FormatMatch, LoadContext, LoadError, LoadInput, Loader, ProbeLoader,
 };
 use crate::render::{PlaneLayout, PlaneRequirements, RenderError};
-use mirx::image::ColorFormat as SampleFormat;
-use mirx::palette::ColorTableView;
 use mirx::reader::{ContainerLayout, ReadOptions};
 
 mod chunk;
@@ -44,14 +42,15 @@ impl MappedTexture {
     }
 
     pub(super) fn sample_format(&self) -> SampleFormat {
-        self.indexed
-            .as_ref()
-            .map_or(self.layout.format().samples(), |p| p.format)
+        self.indexed.as_ref().map_or_else(
+            || self.layout.format().sample_format(),
+            |p| SampleFormat::Indexed(p.format),
+        )
     }
 
-    pub(super) fn indexed_color_table(&self) -> Option<ColorTableView<'_>> {
+    pub(super) fn indexed_palette(&self) -> Option<IndexedPalette<'_>> {
         let palette = self.indexed.as_ref()?.palette.clone();
-        ColorTableView::from_rgba_bytes(self.source.mapped().ok()??.get(palette)?)
+        IndexedPalette::from_rgba_bytes(self.source.mapped().ok()??.get(palette)?)
     }
 
     pub(super) fn texture_pixels(
@@ -157,7 +156,7 @@ pub(super) struct SourceImage {
 }
 
 pub(super) struct IndexedSource {
-    pub(super) format: SampleFormat,
+    pub(super) format: IndexedFormat,
     pub(super) stride: usize,
     palette: Range<usize>,
 }
@@ -165,7 +164,7 @@ pub(super) struct IndexedSource {
 impl SourceImage {
     fn new(
         size: [u32; 2],
-        format: SampleFormat,
+        format: mirx::image::ColorFormat,
         stride: usize,
         range: Range<usize>,
         palette: Option<Range<usize>>,
@@ -176,11 +175,11 @@ impl SourceImage {
         let height =
             u16::try_from(size[1]).map_err(|_| LoadError::Failed("MIRX height exceeds u16"))?;
         let logical_format = map_mirx_format(format).map_err(super::MirxLoadError::from)?;
-        let (layout, indexed) = if let Some(entries) = format.palette_entries() {
+        let (layout, indexed) = if let Some(indexed_format) = IndexedFormat::from_mirx(format) {
             let palette = palette
-                .filter(|p| p.end <= logical_len && p.len() == entries as usize * 4)
+                .filter(|p| p.end <= logical_len && p.len() == indexed_format.palette_byte_len())
                 .ok_or(AssetError::InvalidSource)?;
-            let minimum = format
+            let minimum = indexed_format
                 .minimum_stride(size[0])
                 .ok_or(AssetError::OutOfBounds)?;
             if stride < minimum as usize {
@@ -189,7 +188,7 @@ impl SourceImage {
             (
                 PlaneLayout::packed(width, height, logical_format),
                 Some(IndexedSource {
-                    format,
+                    format: indexed_format,
                     stride,
                     palette,
                 }),
@@ -239,9 +238,9 @@ impl SourceImage {
                 .ok_or(AssetError::InvalidSource)?;
             Ok(start..end)
         };
-        let indexed = if let Some(table) = pixels.indexed_color_table() {
+        let indexed = if let Some(table) = pixels.indexed_palette() {
             Some(IndexedSource {
-                format: pixels.sample_format(),
+                format: pixels.indexed_format().ok_or(AssetError::InvalidSource)?,
                 stride: pixels.stride(),
                 palette: range(table.as_bytes())?,
             })

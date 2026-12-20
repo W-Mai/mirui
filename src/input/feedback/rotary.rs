@@ -177,7 +177,7 @@ fn rotary_render(feedback: res!(optional InputFeedback), paint_ctx: paint!()) {
         mid_y,
         rotary_membrane_state(&feedback.rotary, &membrane),
     );
-    let fill = Paint::Color(PRIMARY.into());
+    let fill = Paint::Color(PRIMARY);
     paint_ctx.draw(&DrawCommand::FillPath {
         path: &path,
         transform: paint_ctx.transform(),

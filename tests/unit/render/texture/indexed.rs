@@ -5,12 +5,11 @@ use mirx::image::{ColorDescription, RawImageAsset, SampleLayout, SurfaceDescript
 
 #[test]
 fn every_index_width_preserves_packed_samples_across_nested_crops_and_blits() {
-    use SampleFormat::*;
+    use IndexedFormat::*;
     for (bit, format) in [(1usize, I1), (2, I2), (4, I4), (8, I8)] {
         let colors: alloc::vec::Vec<u8> = (0..1usize << bit)
             .flat_map(|i| [i as u8, 12, 28, (255 - i) as u8])
             .collect();
-        let table = ColorTableView::from_rgba_bytes(&colors).unwrap();
         let stride = format.minimum_stride(17).unwrap() as usize + 2;
         let mut samples = alloc::vec![0; 3 * stride];
         let index_at = |x: usize, y: usize| (29 * x + 37 * y + 1) % (1usize << bit);
@@ -24,7 +23,7 @@ fn every_index_width_preserves_packed_samples_across_nested_crops_and_blits() {
                 }
             }
         }
-        let mut source = Texture::from_indexed(&samples, 17, 3, format, table)
+        let mut source = Texture::from_indexed(&samples, 17, 3, format, &colors)
             .unwrap()
             .with_stride(stride)
             .unwrap();
@@ -41,9 +40,10 @@ fn every_index_width_preserves_packed_samples_across_nested_crops_and_blits() {
             .unwrap();
         let sub = inner.pixels().unwrap();
         assert_eq!(sub.direct_format(), None);
-        assert_eq!(sub.sample_format(), format);
+        assert_eq!(sub.sample_format(), SampleFormat::Indexed(format));
+        assert_eq!(sub.indexed_format(), Some(format));
         assert_eq!(
-            sub.indexed_color_table().unwrap().as_bytes().as_ptr(),
+            sub.indexed_palette().unwrap().as_bytes().as_ptr(),
             colors.as_ptr()
         );
         assert_eq!(
@@ -82,7 +82,11 @@ fn raw_file_and_caller_reconstruction_keep_indices_and_palette() {
             .into_boxed_slice(),
     );
     let source = Texture::from_mirx(bytes).unwrap();
-    assert_eq!(source.sample_format(), SampleFormat::I1);
+    assert_eq!(
+        source.sample_format(),
+        SampleFormat::Indexed(IndexedFormat::I1)
+    );
+    assert_eq!(source.indexed_format(), Some(IndexedFormat::I1));
     let pixels = source.read_pixels().unwrap();
     assert_eq!(pixels.bytes(), samples);
     let plan = Texture::plan_mirx(bytes, super::super::MirxTextureOptions::new(), &mut []).unwrap();
@@ -93,8 +97,8 @@ fn raw_file_and_caller_reconstruction_keep_indices_and_palette() {
     assert_eq!(actual.bytes(), samples);
     assert_eq!(actual.get_pixel(1, 0), Color::rgba(255, 0, 0, 64));
     assert_eq!(
-        actual.indexed_color_table().unwrap().as_bytes().as_ptr(),
-        pixels.indexed_color_table().unwrap().as_bytes().as_ptr()
+        actual.indexed_palette().unwrap().as_bytes().as_ptr(),
+        pixels.indexed_palette().unwrap().as_bytes().as_ptr()
     );
 }
 
@@ -123,8 +127,11 @@ fn owned_indexed_decode_checks_storage_before_copy_and_keeps_the_table() {
         bytes.fill(0);
         texture
     };
-    assert_eq!(owned.sample_format(), SampleFormat::I1);
-    assert_eq!(owned.indexed_color_table().unwrap().as_bytes(), colors);
+    assert_eq!(
+        owned.sample_format(),
+        SampleFormat::Indexed(IndexedFormat::I1)
+    );
+    assert_eq!(owned.indexed_palette().unwrap().as_bytes(), colors);
     let pixels = owned.read_pixels().unwrap();
     assert_eq!(pixels.bytes(), samples);
     assert_eq!(pixels.get_pixel(1, 0), Color::rgba(1, 2, 4, 129));

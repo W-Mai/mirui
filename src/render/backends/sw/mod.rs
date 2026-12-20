@@ -427,7 +427,7 @@ impl<'a> SwRenderer<'a> {
                     area.h - *width,
                     (*radius - *width / 2).max(Fixed::ZERO),
                 );
-                let paint = Paint::Color((*color).into());
+                let paint = Paint::Color(*color);
                 self.stroke_commands_transformed(
                     path.commands(),
                     phys_clip,
@@ -450,7 +450,7 @@ impl<'a> SwRenderer<'a> {
                 ..
             } => {
                 let commands = [PathCmd::MoveTo(*p1), PathCmd::LineTo(*p2)];
-                let paint = Paint::Color((*color).into());
+                let paint = Paint::Color(*color);
                 self.stroke_commands_transformed(
                     &commands,
                     phys_clip,
@@ -561,7 +561,7 @@ impl<'a> Canvas for SwRenderer<'a> {
             return;
         }
         let commands = [PathCmd::MoveTo(p1), PathCmd::LineTo(p2)];
-        let paint = Paint::Color((*color).into());
+        let paint = Paint::Color(*color);
         self.stroke_commands_inner(
             &commands,
             clip,
@@ -1626,7 +1626,7 @@ impl SwRenderer<'_> {
                 opa,
             } => {
                 let commands = [PathCmd::MoveTo(*p1), PathCmd::LineTo(*p2)];
-                let paint = Paint::Color((*color).into());
+                let paint = Paint::Color(*color);
                 let physical_projective =
                     Transform3D::from_affine(self.viewport.as_transform()).compose(projective);
                 self.stroke_commands_projective(
@@ -1655,7 +1655,7 @@ impl SwRenderer<'_> {
             } => {
                 let mut path = core::mem::take(&mut self.scratch.primitive_path);
                 path.set_arc(*center, *radius, *start_angle, *end_angle);
-                let paint = Paint::Color((*color).into());
+                let paint = Paint::Color(*color);
                 let physical_projective =
                     Transform3D::from_affine(self.viewport.as_transform()).compose(projective);
                 let result = self.stroke_commands_projective(

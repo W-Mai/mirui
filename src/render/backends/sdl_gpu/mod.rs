@@ -56,16 +56,16 @@ use crate::surface::{DisplayInfo, InputEvent, Surface};
 
 fn paint_color(paint: &Paint) -> Color {
     match paint {
-        Paint::Color(color) => (*color).into(),
+        Paint::Color(color) => *color,
         Paint::LinearGradient(gradient) => gradient
             .stops
             .first()
-            .map(|stop| stop.color.into())
+            .map(|stop| stop.color)
             .unwrap_or(Color::rgba(0, 0, 0, 0)),
         Paint::RadialGradient(gradient) => gradient
             .stops
             .first()
-            .map(|stop| stop.color.into())
+            .map(|stop| stop.color)
             .unwrap_or(Color::rgba(0, 0, 0, 0)),
     }
 }

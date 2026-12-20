@@ -3003,8 +3003,8 @@ fn projective_solid_path_flattens_into_the_software_target() {
 
 #[test]
 fn projective_gradient_path_samples_back_in_paint_space() {
+    use crate::render::paint::{GradientStop, GradientUnits, LinearGradient, SpreadMode};
     use alloc::borrow::Cow;
-    use mirx::scene::{GradientStop, GradientUnits, LinearGradient, SpreadMode};
 
     let mut pixels = vec![0u8; 16 * 8 * 4];
     let mut renderer = SwRenderer::new(
@@ -3017,21 +3017,21 @@ fn projective_gradient_path_samples_back_in_paint_space() {
         Fixed::from_int(4),
     );
     let paint = Paint::LinearGradient(LinearGradient {
-        start: mirx::types::Point::new(mirx::types::Fixed::ZERO, mirx::types::Fixed::ZERO),
-        end: mirx::types::Point::new(mirx::types::Fixed::ONE, mirx::types::Fixed::ZERO),
+        start: crate::types::Point::new(crate::types::Fixed::ZERO, crate::types::Fixed::ZERO),
+        end: crate::types::Point::new(crate::types::Fixed::ONE, crate::types::Fixed::ZERO),
         stops: Cow::Owned(vec![
             GradientStop {
-                offset: mirx::types::Fixed::ZERO,
-                color: mirx::types::Color::rgb(0, 20, 240),
+                offset: crate::types::Fixed::ZERO,
+                color: crate::types::Color::rgb(0, 20, 240),
             },
             GradientStop {
-                offset: mirx::types::Fixed::ONE,
-                color: mirx::types::Color::rgb(240, 20, 0),
+                offset: crate::types::Fixed::ONE,
+                color: crate::types::Color::rgb(240, 20, 0),
             },
         ]),
         spread: SpreadMode::Pad,
         units: GradientUnits::ObjectBoundingBox,
-        transform: mirx::types::Transform::IDENTITY,
+        transform: crate::types::Transform::IDENTITY,
     });
     let command = DrawCommand::FillPath {
         path: &path,
@@ -3098,8 +3098,8 @@ fn projective_solid_stroke_uses_the_retained_outline() {
 
 #[test]
 fn projective_gradient_stroke_preserves_its_color_axis() {
+    use crate::render::paint::{GradientStop, GradientUnits, LinearGradient, SpreadMode};
     use alloc::borrow::Cow;
-    use mirx::scene::{GradientStop, GradientUnits, LinearGradient, SpreadMode};
 
     let mut pixels = vec![0u8; 16 * 8 * 4];
     let mut renderer = SwRenderer::new(
@@ -3108,21 +3108,21 @@ fn projective_gradient_stroke_preserves_its_color_axis() {
     let mut path = Path::new();
     path.move_to(Point::new(1, 3)).line_to(Point::new(9, 3));
     let paint = Paint::LinearGradient(LinearGradient {
-        start: mirx::types::Point::new(mirx::types::Fixed::ZERO, mirx::types::Fixed::ZERO),
-        end: mirx::types::Point::new(mirx::types::Fixed::ONE, mirx::types::Fixed::ZERO),
+        start: crate::types::Point::new(crate::types::Fixed::ZERO, crate::types::Fixed::ZERO),
+        end: crate::types::Point::new(crate::types::Fixed::ONE, crate::types::Fixed::ZERO),
         stops: Cow::Owned(vec![
             GradientStop {
-                offset: mirx::types::Fixed::ZERO,
-                color: mirx::types::Color::rgb(10, 240, 40),
+                offset: crate::types::Fixed::ZERO,
+                color: crate::types::Color::rgb(10, 240, 40),
             },
             GradientStop {
-                offset: mirx::types::Fixed::ONE,
-                color: mirx::types::Color::rgb(240, 20, 180),
+                offset: crate::types::Fixed::ONE,
+                color: crate::types::Color::rgb(240, 20, 180),
             },
         ]),
         spread: SpreadMode::Pad,
         units: GradientUnits::ObjectBoundingBox,
-        transform: mirx::types::Transform::IDENTITY,
+        transform: crate::types::Transform::IDENTITY,
     });
     let command = DrawCommand::StrokePath {
         path: &path,

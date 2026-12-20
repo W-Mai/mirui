@@ -42,21 +42,21 @@ const TEST_SAMPLES: u32 = 4;
 
 fn paint_color(paint: &Paint) -> Color {
     match paint {
-        Paint::Color(color) => (*color).into(),
+        Paint::Color(color) => *color,
         Paint::LinearGradient(gradient) => gradient
             .stops
             .first()
-            .map(|stop| stop.color.into())
+            .map(|stop| stop.color)
             .unwrap_or(Color::rgba(0, 0, 0, 0)),
         Paint::RadialGradient(gradient) => gradient
             .stops
             .first()
-            .map(|stop| stop.color.into())
+            .map(|stop| stop.color)
             .unwrap_or(Color::rgba(0, 0, 0, 0)),
     }
 }
 
-fn gradient_stops(paint: &Paint) -> Option<&[mirx::scene::GradientStop]> {
+fn gradient_stops(paint: &Paint) -> Option<&[crate::render::paint::GradientStop]> {
     match paint {
         Paint::Color(_) => None,
         Paint::LinearGradient(gradient) => Some(&gradient.stops),
@@ -64,11 +64,11 @@ fn gradient_stops(paint: &Paint) -> Option<&[mirx::scene::GradientStop]> {
     }
 }
 
-fn gradient_spread_code(spread: mirx::scene::SpreadMode) -> u32 {
+fn gradient_spread_code(spread: crate::render::paint::SpreadMode) -> u32 {
     match spread {
-        mirx::scene::SpreadMode::Pad => 0,
-        mirx::scene::SpreadMode::Repeat => 1,
-        mirx::scene::SpreadMode::Reflect => 2,
+        crate::render::paint::SpreadMode::Pad => 0,
+        crate::render::paint::SpreadMode::Repeat => 1,
+        crate::render::paint::SpreadMode::Reflect => 2,
     }
 }
 
@@ -91,17 +91,6 @@ impl GradientAffine {
             m10: transform.m10.to_f32(),
             m11: transform.m11.to_f32(),
             ty: transform.ty.to_f32(),
-        }
-    }
-
-    fn from_paint(transform: mirx::types::Transform) -> Self {
-        Self {
-            m00: Fixed::from(transform.m00).to_f32(),
-            m01: Fixed::from(transform.m01).to_f32(),
-            tx: Fixed::from(transform.tx).to_f32(),
-            m10: Fixed::from(transform.m10).to_f32(),
-            m11: Fixed::from(transform.m11).to_f32(),
-            ty: Fixed::from(transform.ty).to_f32(),
         }
     }
 
@@ -136,14 +125,14 @@ impl GradientAffine {
 fn gradient_inverse(
     draw: Transform,
     bbox: Rect,
-    units: mirx::scene::GradientUnits,
-    paint: mirx::types::Transform,
+    units: crate::render::paint::GradientUnits,
+    paint: Transform,
 ) -> Result<GradientAffine, RenderError> {
     let units = match units {
-        mirx::scene::GradientUnits::UserSpaceOnUse => {
+        crate::render::paint::GradientUnits::UserSpaceOnUse => {
             GradientAffine::from_draw(Transform::IDENTITY)
         }
-        mirx::scene::GradientUnits::ObjectBoundingBox => {
+        crate::render::paint::GradientUnits::ObjectBoundingBox => {
             if bbox.w <= Fixed::ZERO || bbox.h <= Fixed::ZERO {
                 return Err(RenderError::InvalidGeometry);
             }
@@ -159,7 +148,7 @@ fn gradient_inverse(
     };
     GradientAffine::from_draw(draw)
         .compose(units)
-        .compose(GradientAffine::from_paint(paint))
+        .compose(GradientAffine::from_draw(paint))
         .inverse()
         .ok_or(RenderError::InvalidGeometry)
 }
@@ -185,12 +174,11 @@ fn path_paint_uniform(
     let mut uniform = PathPaintUniform::default();
     match paint {
         Paint::Color(color) => {
-            let color: Color = (*color).into();
-            return Ok(solid_path_paint_uniform(color, opacity));
+            return Ok(solid_path_paint_uniform(*color, opacity));
         }
         Paint::LinearGradient(gradient) => {
-            let start = Point::new(Fixed::from(gradient.start.x), Fixed::from(gradient.start.y));
-            let end = Point::new(Fixed::from(gradient.end.x), Fixed::from(gradient.end.y));
+            let start = gradient.start;
+            let end = gradient.end;
             if start == end {
                 return Err(RenderError::InvalidGeometry);
             }
@@ -208,13 +196,10 @@ fn path_paint_uniform(
             ];
         }
         Paint::RadialGradient(gradient) => {
-            let center = Point::new(
-                Fixed::from(gradient.center.x),
-                Fixed::from(gradient.center.y),
-            );
-            let focal = Point::new(Fixed::from(gradient.focal.x), Fixed::from(gradient.focal.y));
-            let radius = Fixed::from(gradient.radius);
-            let focal_radius = Fixed::from(gradient.focal_radius);
+            let center = gradient.center;
+            let focal = gradient.focal;
+            let radius = gradient.radius;
+            let focal_radius = gradient.focal_radius;
             if radius < Fixed::ZERO
                 || focal_radius < Fixed::ZERO
                 || (center == focal && radius == focal_radius)
@@ -238,7 +223,7 @@ fn path_paint_uniform(
     }
 
     let stops = gradient_stops(paint).expect("gradient paint has stops");
-    if !mirx::scene::GradientStop::sequence_is_valid(stops) {
+    if !crate::render::paint::GradientStop::sequence_is_valid(stops) {
         return Err(RenderError::InvalidGeometry);
     }
     if stops.len() > PATH_GRADIENT_STOP_CAPACITY {
@@ -246,13 +231,13 @@ fn path_paint_uniform(
     }
     uniform.kind_spread_count[2] = stops.len() as u32;
     for (index, stop) in stops.iter().enumerate() {
-        let offset = Fixed::from(stop.offset).to_f32();
+        let offset = stop.offset.to_f32();
         if index < 4 {
             uniform.stop_offsets_0[index] = offset;
         } else {
             uniform.stop_offsets_1[index - 4] = offset;
         }
-        let color: Color = stop.color.into();
+        let color = stop.color;
         uniform.stop_colors[index] = [
             color.r as f32 / 255.0,
             color.g as f32 / 255.0,

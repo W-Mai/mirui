@@ -12,10 +12,11 @@ use mirui::core::i18n::Locale;
 use mirui::core::resource::ResourceManager;
 use mirui::render::FillRule;
 use mirui::render::font::FontManager;
+use mirui::render::paint::Paint;
 use mirui::render::path::Path;
-use mirui::render::scene::{MirxColor, Paint, SceneOp};
-use mirui::render::texture::Texture;
-use mirui::types::{Fixed, Point, Transform};
+use mirui::render::scene::SceneOp;
+use mirui::render::texture::{IndexedFormat, SampleFormat, Texture};
+use mirui::types::{Color, Fixed, Point, Transform};
 use mirvm::format::{FunctionFlags, Inst, ModuleBuilder, Op};
 use mirvm::{
     BundleFont, BundleImage, BundleVector, CapabilityMask, MirvmAppExt, Module, ModulePackage,
@@ -122,7 +123,7 @@ fn vector_mirx() -> Vec<u8> {
     let op: mirx::scene::SceneOp = SceneOp::FillPath {
         path,
         transform: Transform::IDENTITY,
-        paint: Paint::Color(MirxColor::rgba(255, 200, 0, 255)),
+        paint: Paint::Color(Color::rgba(255, 200, 0, 255)),
         opa: 255,
         fill_rule: FillRule::NonZero,
     }
@@ -437,7 +438,7 @@ fn indexed_color_images_package_and_decode_pixel_accurately() {
         let h1 = imgs.load("pal_i1");
         let t1 = h1.get();
         let g1 = t1.read_pixels().unwrap();
-        assert_eq!(t1.sample_format(), ColorFormat::I1);
+        assert_eq!(t1.sample_format(), SampleFormat::Indexed(IndexedFormat::I1));
         assert_eq!((t1.width(), t1.height()), (2, 2));
         assert_eq!(g1.get_pixel(0, 0), Color::rgba(240, 120, 40, 255));
         assert_eq!(g1.get_pixel(1, 0), Color::rgba(10, 20, 30, 255));
@@ -447,7 +448,7 @@ fn indexed_color_images_package_and_decode_pixel_accurately() {
         let h4 = imgs.load("pal_i4");
         let t4 = h4.get();
         let g4 = t4.read_pixels().unwrap();
-        assert_eq!(t4.sample_format(), ColorFormat::I4);
+        assert_eq!(t4.sample_format(), SampleFormat::Indexed(IndexedFormat::I4));
         assert_eq!((t4.width(), t4.height()), (2, 1));
         assert_eq!(g4.get_pixel(0, 0), Color::rgba(50, 180, 90, 255));
         assert_eq!(g4.get_pixel(1, 0), Color::rgba(200, 30, 210, 255));
@@ -455,7 +456,7 @@ fn indexed_color_images_package_and_decode_pixel_accurately() {
         let h8 = imgs.load("pal_i8");
         let t8 = h8.get();
         let g8 = t8.read_pixels().unwrap();
-        assert_eq!(t8.sample_format(), ColorFormat::I8);
+        assert_eq!(t8.sample_format(), SampleFormat::Indexed(IndexedFormat::I8));
         assert_eq!((t8.width(), t8.height()), (4, 1));
         assert_eq!(g8.get_pixel(0, 0), Color::rgba(1, 2, 3, 255));
         assert_eq!(g8.get_pixel(1, 0), Color::rgba(40, 50, 60, 255));

@@ -19,9 +19,10 @@ use core::fmt;
 use mirui::core::i18n::Locale;
 use mirui::render::FillRule;
 use mirui::render::mirx_frames::MirxFramesPlan;
+use mirui::render::paint::Paint;
 use mirui::render::path::Path;
-use mirui::render::scene::{MirxColor, Paint, SceneOp};
-use mirui::types::Transform;
+use mirui::render::scene::SceneOp;
+use mirui::types::{Color, Transform};
 use mirx::ChunkFlags;
 use mirx::document::{EditError, EncodeError, EncodeOptions};
 use mirx::extension::{Extension, Policy, Relocation};
@@ -846,7 +847,7 @@ impl<'a> ModulePackage<'a> {
                         let op: mirx::scene::SceneOp = SceneOp::FillPath {
                             path: (*path).clone(),
                             transform: Transform::IDENTITY,
-                            paint: Paint::Color(MirxColor::rgba(255, 255, 255, 255)),
+                            paint: Paint::Color(Color::rgba(255, 255, 255, 255)),
                             opa: 255,
                             fill_rule: FillRule::NonZero,
                         }

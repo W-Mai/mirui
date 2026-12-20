@@ -1303,7 +1303,7 @@ fn nonzero_fill_rule_is_rejected() {
     let ops = vec![SceneOp::FillPath {
         path: crate::render::path::Path::new(),
         transform: Transform::IDENTITY,
-        paint: Paint::Color(mirx::types::Color {
+        paint: Paint::Color(Color {
             r: 0,
             g: 0,
             b: 0,

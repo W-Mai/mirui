@@ -1,12 +1,11 @@
 //! Native paint sampling over the existing path geometry.
 pub(super) mod radial;
-use mirx::scene::{GradientStop, Paint, SpreadMode};
+use crate::render::paint::{GradientStop, LinearPaint, Paint, SpreadMode, sample_stops};
 use sdl2_sys::{SDL_Color, SDL_FPoint, SDL_Vertex};
 
 use super::tessellation::TessellationCache;
 use super::{SdlGpuRenderer, draw_geometry, sdl_pixel_rect};
 use crate::render::command::DrawCommand;
-use crate::render::paint::{LinearPaint, sample_stops};
 use crate::render::{DrawRequest, RenderError};
 use crate::types::{Color, Fixed64, Viewport};
 

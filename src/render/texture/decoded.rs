@@ -5,13 +5,14 @@ use core::task::{Context, Poll};
 use super::access::CachedPixels;
 use super::identity::TextureIdentity;
 use super::source::SourceImage;
-use super::{ColorFormat, Region, TexBuf, Texture, TexturePixels};
+use super::{
+    ColorFormat, IndexedFormat, IndexedPalette, Region, SampleFormat, TexBuf, Texture,
+    TexturePixels,
+};
 use crate::core::cache::{Entry, Handle, LruLinearCache};
 use crate::core::resource::{AssetError, AssetSource, LoadBudget, LoadError, SourceAccess};
 use crate::render::budget::{Allocation, MemoryBudget};
 use crate::render::{PlaneLayout, RenderError, RenderResource};
-use mirx::image::ColorFormat as SampleFormat;
-use mirx::palette::ColorTableView;
 
 mod encoded;
 pub(super) use encoded::{EncodedImage, EncodedPreparation};
@@ -238,7 +239,7 @@ impl DecodePool {
                 indexed.palette.clone(),
                 found.width as u16,
                 found.height as u16,
-                found.row_bytes(indexed.format)?,
+                found.row_bytes(SampleFormat::Indexed(indexed.format))?,
                 indexed.format,
             )?
         } else {
@@ -275,7 +276,7 @@ struct ReadState {
 }
 
 struct IndexedPixels {
-    format: SampleFormat,
+    format: IndexedFormat,
     stride: usize,
     palette: Handle<CachedPixels>,
 }
@@ -358,13 +359,14 @@ impl DecodedTexture {
     }
 
     pub(super) fn sample_format(&self) -> SampleFormat {
-        self.indexed
-            .as_ref()
-            .map_or(self.layout.format().samples(), |p| p.format)
+        self.indexed.as_ref().map_or_else(
+            || self.layout.format().sample_format(),
+            |p| SampleFormat::Indexed(p.format),
+        )
     }
 
-    pub(super) fn indexed_color_table(&self) -> Option<ColorTableView<'_>> {
-        ColorTableView::from_rgba_bytes(&self.indexed.as_ref()?.palette.bytes)
+    pub(super) fn indexed_palette(&self) -> Option<IndexedPalette<'_>> {
+        IndexedPalette::from_rgba_bytes(&self.indexed.as_ref()?.palette.bytes)
     }
 
     pub(super) fn cache_size(&self) -> usize {

@@ -5,7 +5,7 @@ static GEOMETRY: [PathCmd; 2] = [PathCmd::MoveTo(Point::ZERO), PathCmd::Close];
 static SCENE: &[SceneOp] = &[SceneOp::FillPath {
     path: Path::from_static(&GEOMETRY),
     transform: Transform::IDENTITY,
-    paint: Paint::Color(mirx::types::Color {
+    paint: Paint::Color(Color {
         r: 255,
         g: 0,
         b: 0,
@@ -32,7 +32,7 @@ fn owned_and_borrowed_geometry_compare_equal() {
     let owned = SceneOp::FillPath {
         path: Path::from_owned(GEOMETRY.to_vec()),
         transform: Transform::IDENTITY,
-        paint: Paint::Color(mirx::types::Color {
+        paint: Paint::Color(Color {
             r: 255,
             g: 0,
             b: 0,

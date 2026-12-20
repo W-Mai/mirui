@@ -808,11 +808,11 @@ fn check_native_rejection(profile: mirvm::NativeProfile, partial: bool) {
     let needs_mirx = compile_demo(
         r#"
         use mirui::prelude::*;
-        use mirui::render::scene::MirxColor;
+        use mirui::render::texture::Region;
         #[compose(export)]
         pub fn panel() -> Entity {
-            let c = MirxColor::rgb(10, 20, 30);
-            let total = c.r as i32 + c.b as i32;
+            let r = Region::new(10, 20, 30, 40).unwrap();
+            let total = r.x() as i32 + r.width() as i32;
             ui! { Text(id: "out", capacity: 32, "{}", total) }
         }
     "#,

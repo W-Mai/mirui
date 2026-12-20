@@ -7,7 +7,7 @@ use super::font::Font;
 use super::path::Path;
 use super::texture::Texture;
 
-pub use mirx::scene::{LineCap, LineJoin, Paint};
+pub use super::paint::Paint;
 
 /// Rasterization interface. All coordinate parameters (`area`, `clip`,
 /// `pos`, path points, widths, radii, `dst`, `dst_size`) are in
@@ -71,7 +71,7 @@ pub trait Canvas {
 
     fn fill_rect(&mut self, area: &Rect, clip: &Rect, color: &Color, radius: Fixed, opa: u8) {
         let path = Path::rounded_rect(area.x, area.y, area.w, area.h, radius);
-        let paint = Paint::Color((*color).into());
+        let paint = Paint::Color(*color);
         self.fill_path(&path, clip, &paint, opa, FillRule::EvenOdd);
     }
 
@@ -91,7 +91,7 @@ pub trait Canvas {
             area.h - width,
             (radius - width / 2).max(Fixed::ZERO),
         );
-        let paint = Paint::Color((*color).into());
+        let paint = Paint::Color(*color);
         self.stroke_path(
             &path,
             clip,
@@ -116,7 +116,7 @@ pub trait Canvas {
     ) {
         let mut path = Path::new();
         path.move_to(p1).line_to(p2);
-        let paint = Paint::Color((*color).into());
+        let paint = Paint::Color(*color);
         self.stroke_path(
             &path,
             clip,
@@ -146,7 +146,7 @@ pub trait Canvas {
         opa: u8,
     ) {
         let path = Path::arc(center, radius, start_angle, end_angle);
-        let paint = Paint::Color((*color).into());
+        let paint = Paint::Color(*color);
         self.stroke_path(
             &path,
             clip,

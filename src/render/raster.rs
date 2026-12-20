@@ -4,7 +4,23 @@ use crate::types::{Fixed, Point, Transform, Transform3D};
 
 use super::path::{Path, PathCmd};
 
-pub use mirx::scene::{LineCap, LineJoin};
+/// Stroke line-end cap shape.
+#[mirui::native]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LineCap {
+    Butt,
+    Round,
+    Square,
+}
+
+/// Stroke corner join shape.
+#[mirui::native]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LineJoin {
+    Miter,
+    Round,
+    Bevel,
+}
 
 /// Cap so a pathological path can't pin tens of KB on a 200 KB MCU heap.
 pub const MAX_SEG_CAP: usize = 2048;

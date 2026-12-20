@@ -161,12 +161,14 @@ fn indexed_region_pins_both_allocations_after_cache_and_source_exit() {
     let mut palette = cache.palette(256).unwrap();
     palette.get_mut().unwrap().bytes[12..16].copy_from_slice(&[0x16, 0x75, 0xe1, 127]);
     let indexed = IndexedPixels {
-        format: SampleFormat::I8,
+        format: IndexedFormat::I8,
         stride: 4,
         palette,
     };
     let key = Key::new(1, Region::new(0, 0, 4, 1).unwrap());
-    let mut pixels = cache.begin(key, indexed.format).unwrap();
+    let mut pixels = cache
+        .begin(key, SampleFormat::Indexed(indexed.format))
+        .unwrap();
     pixels.get_mut().unwrap().bytes.fill(3);
     let charge = pixels._allocation.bytes() + indexed.palette._allocation.bytes();
     cache.publish(key, pixels).unwrap();
@@ -195,7 +197,7 @@ fn evicted_pixel_owners_keep_their_charge_until_the_last_lease_drops() {
     let mut pixels = pool
         .try_take()
         .unwrap()
-        .begin(key, SampleFormat::RGBA8888)
+        .begin(key, SampleFormat::Direct(ColorFormat::RGBA8888))
         .unwrap();
     pixels.get_mut().unwrap().bytes.fill(0x71);
     let charge = pixels._allocation.bytes();
@@ -222,7 +224,7 @@ fn bounded_index_and_exclusive_pixels_recycle_without_allocating() {
     let pixels = pool
         .try_take()
         .unwrap()
-        .begin(first, SampleFormat::RGBA8888)
+        .begin(first, SampleFormat::Direct(ColorFormat::RGBA8888))
         .unwrap();
     let address = pixels.bytes.as_ptr();
     pool.try_take().unwrap().publish(first, pixels).unwrap();
@@ -232,7 +234,7 @@ fn bounded_index_and_exclusive_pixels_recycle_without_allocating() {
             let mut pixels = pool
                 .try_take()
                 .unwrap()
-                .begin(key, SampleFormat::RGBA8888)
+                .begin(key, SampleFormat::Direct(ColorFormat::RGBA8888))
                 .unwrap();
             assert_eq!(pixels.bytes.as_ptr(), address);
             pixels.get_mut().unwrap().bytes.fill(source as u8);

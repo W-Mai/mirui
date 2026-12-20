@@ -2,33 +2,27 @@ extern crate std;
 use super::*;
 use crate::prelude::Point;
 use crate::render::canvas::Canvas;
+use crate::render::paint::{GradientStop, GradientUnits, LinearGradient, SpreadMode};
 use crate::render::path::Path;
 use crate::render::texture::{ColorFormat, Texture};
-use mirx::scene::{GradientStop, GradientUnits, LinearGradient, SpreadMode};
 
 fn linear_paint_obb() -> Paint {
     Paint::LinearGradient(LinearGradient {
-        start: mirx::types::Point {
-            x: Fixed::ZERO.into(),
-            y: Fixed::ZERO.into(),
+        start: Point {
+            x: Fixed::ZERO,
+            y: Fixed::ZERO,
         },
-        end: mirx::types::Point {
-            x: Fixed::ONE.into(),
-            y: Fixed::ONE.into(),
+        end: Point {
+            x: Fixed::ONE,
+            y: Fixed::ONE,
         },
         stops: std::borrow::Cow::Owned(std::vec![
-            GradientStop {
-                offset: Fixed::ZERO.into(),
-                color: Color::rgb(50, 120, 255).into()
-            },
-            GradientStop {
-                offset: Fixed::ONE.into(),
-                color: Color::rgb(255, 70, 90).into()
-            },
+            GradientStop::new(Fixed::ZERO, Color::rgb(50, 120, 255)),
+            GradientStop::new(Fixed::ONE, Color::rgb(255, 70, 90)),
         ]),
         spread: SpreadMode::Pad,
         units: GradientUnits::ObjectBoundingBox,
-        transform: Transform::IDENTITY.into(),
+        transform: Transform::IDENTITY,
     })
 }
 

@@ -101,9 +101,19 @@ fn indexed_sources_borrow_or_prepare_packed_rows_and_the_original_palette() {
                 let area = Region::new(9, 1, 9, 3).unwrap();
                 let view = region(&texture, area).unwrap();
                 let pixels = view.pixels().unwrap();
-                assert_eq!(pixels.sample_format(), format);
+                let expected_indexed = match format {
+                    SampleFormat::I1 => mirui::render::texture::IndexedFormat::I1,
+                    SampleFormat::I2 => mirui::render::texture::IndexedFormat::I2,
+                    SampleFormat::I4 => mirui::render::texture::IndexedFormat::I4,
+                    SampleFormat::I8 => mirui::render::texture::IndexedFormat::I8,
+                    _ => unreachable!(),
+                };
+                assert_eq!(
+                    pixels.sample_format(),
+                    mirui::render::texture::SampleFormat::Indexed(expected_indexed)
+                );
                 assert_eq!(pixels.bit_offset(), (9 * bits) % 8);
-                assert_eq!(pixels.indexed_color_table().unwrap().len(), 1 << bits);
+                assert_eq!(pixels.indexed_palette().unwrap().len(), 1 << bits);
                 for y in area.y()..area.bottom() {
                     for x in area.x()..area.right() {
                         let [r, g, b, a] = color(index(x as usize, y as usize, bits));
@@ -125,7 +135,7 @@ fn indexed_sources_borrow_or_prepare_packed_rows_and_the_original_palette() {
                     let range = bytes.as_ptr() as usize..bytes.as_ptr() as usize + bytes.len();
                     assert!(range.contains(&(pixels.bytes().as_ptr() as usize)));
                     assert!(range.contains(
-                        &(pixels.indexed_color_table().unwrap().as_bytes().as_ptr() as usize)
+                        &(pixels.indexed_palette().unwrap().as_bytes().as_ptr() as usize)
                     ));
                 }
                 super::super::mapped::compare_region_routes(

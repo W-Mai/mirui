@@ -1,11 +1,10 @@
-use super::indexed::{IndexLayout, IndexPlane};
+use super::indexed::{IndexLayout, IndexPlane, IndexedFormat, IndexedPalette, SampleFormat};
 use super::{AlphaMode, ColorFormat, Region, TexBuf, Texture};
 use crate::core::cache::Handle;
 use crate::render::renderer::RenderError;
 use crate::render::scratch::{PlaneLayout, PlaneRequirements};
 use crate::types::{Color, Fixed};
 use core::ops::Range;
-use mirx::{image::ColorFormat as SampleFormat, palette::ColorTableView};
 
 pub(super) struct CachedPixels {
     pub(super) bytes: alloc::vec::Vec<u8>,
@@ -48,16 +47,16 @@ enum PixelBorrow<'a> {
 }
 
 enum PaletteBorrow<'a> {
-    Direct(ColorTableView<'a>),
+    Direct(IndexedPalette<'a>),
     Cached(Handle<CachedPixels>),
 }
 
 impl PaletteBorrow<'_> {
-    fn view(&self) -> ColorTableView<'_> {
+    fn view(&self) -> IndexedPalette<'_> {
         match self {
             Self::Direct(table) => *table,
             Self::Cached(owner) => {
-                ColorTableView::from_rgba_bytes(&owner.bytes).expect("validated color table")
+                IndexedPalette::from_rgba_bytes(&owner.bytes).expect("validated color table")
             }
         }
     }
@@ -73,8 +72,7 @@ impl<'a> TexturePixels<'a> {
         let y = region.y() as usize;
         let x = region.x() as usize;
         let (start, len) = if let Some((index, _)) = &mut self.indexed {
-            let bit = usize::from(index.bit)
-                + x * usize::from(index.format.indexed_bit_depth().expect("indexed layout"));
+            let bit = usize::from(index.bit) + x * usize::from(index.format.bit_depth());
             let start = y * index.stride + bit / 8;
             index.bit = (bit % 8) as u8;
             self.layout = PlaneLayout::packed(width, height, ColorFormat::RGBA8888)
@@ -151,12 +149,12 @@ impl<'a> TexturePixels<'a> {
         width: u16,
         height: u16,
         stride: usize,
-        format: SampleFormat,
+        format: IndexedFormat,
     ) -> Result<Self, RenderError> {
         let layout = PlaneLayout::packed(width, height, ColorFormat::RGBA8888)
             .map_err(|_| RenderError::InvalidTexture)?;
         let palette =
-            ColorTableView::from_rgba_bytes(palette_rgba).ok_or(RenderError::InvalidTexture)?;
+            IndexedPalette::from_rgba_bytes(palette_rgba).ok_or(RenderError::InvalidTexture)?;
         let index = IndexPlane::new(format, palette, stride, layout, bytes)?;
         Ok(Self::from_index_plane(bytes, layout, index))
     }
@@ -167,7 +165,7 @@ impl<'a> TexturePixels<'a> {
         width: u16,
         height: u16,
         stride: usize,
-        format: SampleFormat,
+        format: IndexedFormat,
     ) -> Result<Self, RenderError> {
         let view =
             TexturePixels::indexed(&owner.bytes, &palette.bytes, width, height, stride, format)?;
@@ -212,12 +210,19 @@ impl<'a> TexturePixels<'a> {
 
     /// Actual encoding of the bytes returned by this view.
     pub fn sample_format(&self) -> SampleFormat {
-        self.indexed
-            .as_ref()
-            .map_or_else(|| self.layout.format().samples(), |(index, _)| index.format)
+        self.indexed.as_ref().map_or_else(
+            || self.layout.format().sample_format(),
+            |(index, _)| SampleFormat::Indexed(index.format),
+        )
     }
 
-    pub fn indexed_color_table(&self) -> Option<ColorTableView<'_>> {
+    /// Indexed format when this view borrows packed palette indices.
+    pub fn indexed_format(&self) -> Option<IndexedFormat> {
+        self.indexed.as_ref().map(|(index, _)| index.format)
+    }
+
+    /// Palette backing this indexed view, if any.
+    pub fn indexed_palette(&self) -> Option<IndexedPalette<'_>> {
         self.indexed.as_ref().map(|(_, table)| table.view())
     }
 
@@ -253,9 +258,9 @@ impl<'a> TexturePixels<'a> {
             return None;
         }
         let row = &self.bytes()[y as usize * index.stride..];
-        let bits = index.format.indexed_bit_depth().expect("indexed format");
+        let bits = index.format.bit_depth();
         let bit = usize::from(index.bit) + x as usize * usize::from(bits);
-        mirx::image::read_index_at(row, bit, index.format)
+        mirx::image::read_index_at(row, bit, index.format.as_mirx())
     }
 
     /// Reads the palette index of a packed sample, returning `None` for direct pixels or coordinates outside the view.
@@ -271,11 +276,10 @@ impl<'a> TexturePixels<'a> {
             let Some(value) = self.index_at(*index, x, y) else {
                 return Color::rgb(0, 0, 0);
             };
-            let color = palette
+            return palette
                 .view()
                 .get(usize::from(value))
                 .expect("complete color table");
-            return Color::rgba(color.r, color.g, color.b, color.a);
         }
         let Some(offset) = offset(self.layout, x, y) else {
             return Color::rgb(0, 0, 0);
@@ -576,7 +580,7 @@ impl Texture<'_> {
             };
         }
         if let super::TexBuf::Mapped(source) = &self.buf
-            && source.sample_format().indexed_bit_depth().is_some()
+            && source.sample_format().is_indexed()
         {
             return (layout == source.layout())
                 .then_some(layout)
@@ -616,7 +620,7 @@ impl Texture<'_> {
         if matches!(
             self.buf,
             super::TexBuf::Native(_) | super::TexBuf::Decoded(_) | super::TexBuf::IndexedAligned(_)
-        ) || matches!(&self.buf, TexBuf::Mapped(source) if source.sample_format().indexed_bit_depth().is_some())
+        ) || matches!(&self.buf, TexBuf::Mapped(source) if source.sample_format().is_indexed())
         {
             return Err(RenderError::InvalidTexture);
         }

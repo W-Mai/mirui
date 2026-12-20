@@ -202,7 +202,7 @@ impl SpriteStackAsset {
         descriptor_range: Range<usize>,
         levels_meta: Option<LevelsMeta>,
     ) -> Result<Self, SpriteStackError> {
-        let check_alpha = match atlas.indexed_color_table() {
+        let check_alpha = match atlas.indexed_palette() {
             Some(table) => table.iter().any(|color| !matches!(color.a, 0 | 255)),
             None => matches!(
                 atlas.format(),

@@ -5,7 +5,8 @@ use crate::render::raster::FillRule;
 use crate::render::texture::Texture;
 use crate::types::{Color, Fixed, Opa, Point, Rect, Transform};
 
-pub use mirx::scene::{LineCap, LineJoin, Paint};
+pub use super::paint::Paint;
+pub use super::raster::{LineCap, LineJoin};
 
 #[path = "command_api.rs"]
 mod api;

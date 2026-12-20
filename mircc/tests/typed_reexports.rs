@@ -1,6 +1,6 @@
-//! Items `mirui` re-exports from another namespace (`render::scene`'s
-//! `MirxColor` is `mirx::types::Color`, `render::canvas::LineJoin` is
-//! `mirx::scene::LineJoin`) resolve in typed code at the path native code
+//! Items `mirui` re-exports from another namespace (`render::texture::Region`
+//! is `mirx::image::Region`) and within its own namespace (`render::command::LineJoin`
+//! is `render::raster::LineJoin`) resolve in typed code at the path native code
 //! names them by, renames included, and run as natively.
 
 mod support;
@@ -13,8 +13,9 @@ use support::Headless;
 use support::conformance::{compile_with, dump_tree};
 
 crate::dual_module!(module {
-    use mirui::render::canvas::LineJoin as Join;
-    use mirui::render::scene::{LineCap, MirxColor, MirxFixed};
+    use mirui::render::command::LineJoin as Join;
+    use mirui::render::scene::LineCap;
+    use mirui::render::texture::Region as CropRegion;
 
     fn cap_code(c: LineCap) -> i32 {
         match c {
@@ -34,15 +35,15 @@ crate::dual_module!(module {
 
     #[compose(export)]
     pub fn panel(k: i32) -> Entity {
-        let c = MirxColor::rgb(10, 20, 30);
-        let total = c.r as i32 + c.b as i32 + k;
+        let region = CropRegion::new(10, 20, 30, 40).unwrap();
+        let total = region.x() as i32 + region.width() as i32 + k;
         let cap = if k > 2 { LineCap::Round } else { LineCap::Square };
         let join = if k > 2 { Join::Bevel } else { mirui::render::scene::LineJoin::Miter };
-        let one = MirxFixed::from_int(k) == MirxFixed::ONE;
+        let empty = region.is_empty();
         let (cap, join) = (cap_code(cap), join_code(join));
         ui! {
             Column {
-                Text (id: "out", capacity: 32, "{} {} {} {}", total, cap, join, one)
+                Text (id: "out", capacity: 32, "{} {} {} {}", total, cap, join, empty)
             }
         }
     }

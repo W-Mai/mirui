@@ -131,7 +131,12 @@ fn successive_indexed_frames_borrow_one_canvas_with_the_original_palette() {
         let texture = session.present(frame).unwrap();
         assert!(texture.transient);
         let pixels = texture.read_pixels().unwrap();
-        assert_eq!(pixels.sample_format(), mirx::image::ColorFormat::I2);
+        assert_eq!(
+            pixels.sample_format(),
+            crate::render::texture::SampleFormat::Indexed(
+                crate::render::texture::IndexedFormat::I2
+            )
+        );
         let i = index * 4;
         assert_eq!(
             pixels.get_pixel(1, 0),

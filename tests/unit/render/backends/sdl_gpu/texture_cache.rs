@@ -4,7 +4,7 @@ use crate::types::Color;
 
 #[test]
 fn cropped_indexed_layers_keep_bit_offsets_palette_alpha_and_cached_uploads() {
-    use mirx::{image::ColorFormat::I2, palette::ColorTableView};
+    use crate::render::texture::IndexedFormat::I2;
     use sdl2::{pixels::PixelFormatEnum, render::BlendMode};
 
     let canvas = sdl2::surface::Surface::new(3, 2, PixelFormatEnum::RGBA32)
@@ -24,8 +24,7 @@ fn cropped_indexed_layers_keep_bit_offsets_palette_alpha_and_cached_uploads() {
     let mut b = a;
     b[1] = [47, 53, 59, 42];
     let mut read = |x, palette: &[[u8; 4]; 4]| {
-        let table = ColorTableView::from_rgba_bytes(palette.as_flattened()).unwrap();
-        let atlas = Texture::from_indexed(&bytes, 5, 2, I2, table).unwrap();
+        let atlas = Texture::from_indexed(&bytes, 5, 2, I2, palette.as_flattened()).unwrap();
         let slice = atlas
             .pixels_in(Region::new(x, 0, 3, 2).unwrap())
             .unwrap()

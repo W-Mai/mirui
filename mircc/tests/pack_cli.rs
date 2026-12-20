@@ -17,9 +17,11 @@ use mirui::core::i18n::{I18n, Locale};
 use mirui::core::resource::ResourceManager;
 use mirui::render::FillRule;
 use mirui::render::font::FontManager;
+use mirui::render::paint::Paint;
 use mirui::render::path::Path as MiruiPath;
-use mirui::render::scene::{MirxColor, Paint, SceneOp};
+use mirui::render::scene::SceneOp;
 use mirui::render::texture::Texture;
+use mirui::types::Color;
 use mirui::types::{Fixed, Point, Transform};
 use mirui::ui::IdMap;
 use mirui::ui::widgets::Text;
@@ -144,7 +146,7 @@ fn vector_mirx_bytes() -> Vec<u8> {
     let op: mirx::scene::SceneOp = SceneOp::FillPath {
         path,
         transform: Transform::IDENTITY,
-        paint: Paint::Color(MirxColor::rgba(255, 220, 40, 255)),
+        paint: Paint::Color(Color::rgba(255, 220, 40, 255)),
         opa: 255,
         fill_rule: FillRule::NonZero,
     }

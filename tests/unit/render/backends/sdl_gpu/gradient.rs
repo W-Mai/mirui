@@ -1,30 +1,33 @@
 use super::*;
+use crate::render::paint::{GradientUnits, LinearGradient};
 use crate::render::{path::Path, raster::FillRule};
 use crate::types::{Fixed, Rect, Transform};
 use alloc::borrow::Cow;
-use mirx::scene::{GradientUnits, LinearGradient};
 
 fn paint() -> Paint {
     Paint::LinearGradient(LinearGradient {
-        start: mirx::types::Point::new(mirx::types::Fixed::ZERO, mirx::types::Fixed::ZERO),
-        end: mirx::types::Point::new(mirx::types::Fixed::from_int(100), mirx::types::Fixed::ZERO),
+        start: crate::types::Point::new(crate::types::Fixed::ZERO, crate::types::Fixed::ZERO),
+        end: crate::types::Point::new(
+            crate::types::Fixed::from_int(100),
+            crate::types::Fixed::ZERO,
+        ),
         stops: Cow::Owned(alloc::vec![
             GradientStop {
-                offset: mirx::types::Fixed::ZERO,
-                color: mirx::types::Color::rgb(255, 0, 0)
+                offset: crate::types::Fixed::ZERO,
+                color: crate::types::Color::rgb(255, 0, 0)
             },
             GradientStop {
-                offset: mirx::types::Fixed::from_ratio(1, 4),
-                color: mirx::types::Color::rgb(0, 255, 0)
+                offset: crate::types::Fixed::from_ratio(1, 4),
+                color: crate::types::Color::rgb(0, 255, 0)
             },
             GradientStop {
-                offset: mirx::types::Fixed::ONE,
-                color: mirx::types::Color::rgb(0, 0, 255)
+                offset: crate::types::Fixed::ONE,
+                color: crate::types::Color::rgb(0, 0, 255)
             },
         ]),
         units: GradientUnits::UserSpaceOnUse,
         spread: SpreadMode::Pad,
-        transform: mirx::types::Transform::IDENTITY,
+        transform: crate::types::Transform::IDENTITY,
     })
 }
 
@@ -121,6 +124,6 @@ fn native_linear_admission_preserves_unsupported_spreads_and_hard_edges_for_fall
         unreachable!()
     };
     gradient.spread = SpreadMode::Pad;
-    gradient.stops.to_mut()[1].offset = mirx::types::Fixed::ZERO;
+    gradient.stops.to_mut()[1].offset = crate::types::Fixed::ZERO;
     assert!(!accepted(&paint, Transform::IDENTITY));
 }

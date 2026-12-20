@@ -1,29 +1,29 @@
 use super::*;
+use crate::render::paint::{GradientUnits, RadialGradient};
 use crate::render::{path::Path, raster::FillRule};
 use crate::types::{Rect, Transform};
 use alloc::borrow::Cow;
-use mirx::scene::{GradientUnits, RadialGradient};
 
 fn paint(end: Color) -> Paint {
-    let zero = mirx::types::Point::new(mirx::types::Fixed::ZERO, mirx::types::Fixed::ZERO);
+    let zero = crate::types::Point::new(crate::types::Fixed::ZERO, crate::types::Fixed::ZERO);
     Paint::RadialGradient(RadialGradient {
         center: zero,
         focal: zero,
-        radius: mirx::types::Fixed::from_int(20),
-        focal_radius: mirx::types::Fixed::ZERO,
+        radius: crate::types::Fixed::from_int(20),
+        focal_radius: crate::types::Fixed::ZERO,
         stops: Cow::Owned(alloc::vec![
             GradientStop {
-                offset: mirx::types::Fixed::ZERO,
-                color: mirx::types::Color::rgba(255, 255, 255, 255)
+                offset: crate::types::Fixed::ZERO,
+                color: crate::types::Color::rgba(255, 255, 255, 255)
             },
             GradientStop {
-                offset: mirx::types::Fixed::ONE,
+                offset: crate::types::Fixed::ONE,
                 color: end.into()
             }
         ]),
         spread: SpreadMode::Pad,
         units: GradientUnits::UserSpaceOnUse,
-        transform: mirx::types::Transform::IDENTITY,
+        transform: crate::types::Transform::IDENTITY,
     })
 }
 
@@ -51,11 +51,11 @@ pub(crate) fn with_plan<R>(end: Color, f: impl FnOnce(&Radial<'_>) -> R) -> R {
 fn palette_generation_preserves_quantized_samples_and_stride_without_allocations() {
     let path = Path::rect(0.into(), 0.into(), 100.into(), 100.into());
     for radius in [
-        mirx::types::Fixed::from_ratio(1, 2),
-        mirx::types::Fixed::from_ratio(133, 256),
-        mirx::types::Fixed::from_ratio(230, 256),
-        mirx::types::Fixed::from_int(20),
-        mirx::types::Fixed::from_int(2048),
+        crate::types::Fixed::from_ratio(1, 2),
+        crate::types::Fixed::from_ratio(133, 256),
+        crate::types::Fixed::from_ratio(230, 256),
+        crate::types::Fixed::from_int(20),
+        crate::types::Fixed::from_int(2048),
     ] {
         let mut paint = paint(Color::rgba(17, 43, 91, 3));
         let Paint::RadialGradient(gradient) = &mut paint else {
@@ -147,19 +147,19 @@ fn radial_admission_keeps_focal_spread_sharp_and_quantized_fields_on_exact_fallb
         unreachable!()
     };
     let mut gradient = original.clone();
-    gradient.focal.x = mirx::types::Fixed::ONE;
+    gradient.focal.x = crate::types::Fixed::ONE;
     assert!(!accepts(&Paint::RadialGradient(gradient)));
     let mut gradient = original.clone();
     gradient.spread = SpreadMode::Reflect;
     assert!(!accepts(&Paint::RadialGradient(gradient)));
     let mut gradient = original.clone();
-    gradient.radius = mirx::types::Fixed::from_ratio(1, 256);
+    gradient.radius = crate::types::Fixed::from_ratio(1, 256);
     assert!(!accepts(&Paint::RadialGradient(gradient)));
     let mut gradient = original.clone();
-    gradient.radius = mirx::types::Fixed::from_int(4096);
+    gradient.radius = crate::types::Fixed::from_int(4096);
     assert!(!accepts(&Paint::RadialGradient(gradient)));
     let mut gradient = original;
-    gradient.stops.to_mut()[1].offset = mirx::types::Fixed::from_ratio(1, 256);
+    gradient.stops.to_mut()[1].offset = crate::types::Fixed::from_ratio(1, 256);
     assert!(!accepts(&Paint::RadialGradient(gradient)));
 }
 

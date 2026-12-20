@@ -223,7 +223,7 @@ impl SwRenderer<'_> {
             Paint::Color(_) => None,
         };
         let solid_color = match spec.paint {
-            Paint::Color(color) => (*color).into(),
+            Paint::Color(color) => *color,
             _ => Color::rgba(255, 255, 255, 255),
         };
         let scratch = &mut *self.scratch;
@@ -431,7 +431,7 @@ impl SwRenderer<'_> {
 
         let (px_x0, px_y0, px_x1, px_y1) = draw_area.pixel_bounds();
         let solid_color = match paint {
-            Paint::Color(color) => (*color).into(),
+            Paint::Color(color) => *color,
             _ => Color::rgba(255, 255, 255, 255),
         };
         let combined_alpha = solid_alpha(opa, solid_color.a);
@@ -694,7 +694,7 @@ impl SwRenderer<'_> {
 
         let (px_x0, px_y0, px_x1, py_y1) = draw_area.pixel_bounds();
         let solid_color = match paint {
-            Paint::Color(color) => (*color).into(),
+            Paint::Color(color) => *color,
             _ => Color::rgba(255, 255, 255, 255),
         };
         let combined_alpha = solid_alpha(opa, solid_color.a);

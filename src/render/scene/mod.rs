@@ -16,13 +16,10 @@ use crate::render::path::Path;
 use crate::render::raster::FillRule;
 use crate::types::{Color, Fixed, Point, Rect, Transform};
 
-pub use mirx::{
-    scene::{
-        GradientStop, GradientUnits, LineCap, LineJoin, LinearGradient, Paint, RadialGradient,
-        SpreadMode,
-    },
-    types::{Color as MirxColor, Fixed as MirxFixed},
+pub use crate::render::paint::{
+    GradientStop, GradientUnits, LinearGradient, Paint, RadialGradient, SpreadMode,
 };
+pub use crate::render::raster::{LineCap, LineJoin};
 
 /// Reference to a font / texture / subtree resource.
 ///

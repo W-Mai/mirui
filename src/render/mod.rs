@@ -9,7 +9,7 @@ pub mod glyph_run;
 pub mod membrane;
 pub mod mirx_convert;
 pub mod mirx_frames;
-pub(crate) mod paint;
+pub mod paint;
 pub mod painter;
 pub mod partial;
 pub mod path;
@@ -30,14 +30,15 @@ pub use backends::sw;
 pub use backends::web_canvas;
 #[cfg(feature = "wgpu")]
 pub use backends::wgpu;
-pub use canvas::{Canvas, Paint};
+pub use canvas::Canvas;
 pub use command::{CompositeMode, DrawCommand};
 pub use engine::RenderEngine;
 pub use factory::{RendererFactory, SwRendererFactory};
 pub use glyph_run::PosedGlyphs;
+pub use paint::{GradientStop, GradientUnits, LinearGradient, Paint, RadialGradient, SpreadMode};
 pub use prepared::PreparedDraw;
 pub use projective_fallback::ProjectiveFallback;
-pub use raster::FillRule;
+pub use raster::{FillRule, LineCap, LineJoin};
 pub use renderer::{
     DrawRequest, FallbackRegion, ProjectiveDrawError, RenderError, RenderFeature, RenderResource,
     RenderRoute, Renderer, TextRunIdentity,

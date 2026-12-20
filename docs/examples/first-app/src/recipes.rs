@@ -17,12 +17,9 @@ use mirui::input::event::sim::{SimAction, SimTimeline, sim_timeline_system};
 use mirui::prelude::draw::*;
 use mirui::prelude::*;
 use mirui::render::command::{CompositeMode, DrawCommand};
+use mirui::render::paint::{GradientStop, GradientUnits, LinearGradient, Paint, SpreadMode};
 use mirui::render::path::{PathCmd, PathStore};
-use mirui::render::raster::FillRule;
-use mirui::render::scene::{
-    GradientStop, GradientUnits, LineCap, LineJoin, LinearGradient, MirxColor, MirxFixed, Paint,
-    SpreadMode,
-};
+use mirui::render::raster::{FillRule, LineCap, LineJoin};
 use mirui::render::texture::{ColorFormat, Texture};
 use mirui::t;
 use mirui::text::{PathCaretGeometry, PathDirection, TextGeometry, TextPath};
@@ -4282,14 +4279,8 @@ static STAR_PATH: Path = path!("M 44 6 L 68 78 L 8 32 L 80 32 L 20 78 Z");
 static BOLT_ICON: Path = path!("M 13 2 L 4 14 H 11 L 10 22 L 20 10 H 13 Z");
 
 static GRADIENT_STOPS: &[GradientStop] = &[
-    GradientStop {
-        offset: MirxFixed::ZERO,
-        color: MirxColor::rgb(52, 82, 255),
-    },
-    GradientStop {
-        offset: MirxFixed::ONE,
-        color: MirxColor::rgb(207, 67, 43),
-    },
+    GradientStop::new(Fixed::ZERO, Color::rgb(52, 82, 255)),
+    GradientStop::new(Fixed::ONE, Color::rgb(207, 67, 43)),
 ];
 
 #[derive(Default)]
@@ -4333,15 +4324,15 @@ fn vector_canvas_view(state: model!(component.state, watch(even_odd, gradient)),
     let xform = paint.transform().compose(&Transform::translate(tx, ty));
     let fill_paint = if state.gradient {
         Paint::LinearGradient(LinearGradient {
-            start: Point::new(0, 0).into(),
-            end: Point::new(88, 84).into(),
+            start: Point::new(0, 0),
+            end: Point::new(88, 84),
             stops: std::borrow::Cow::Borrowed(GRADIENT_STOPS),
             spread: SpreadMode::Pad,
             units: GradientUnits::UserSpaceOnUse,
-            transform: Transform::IDENTITY.into(),
+            transform: Transform::IDENTITY,
         })
     } else {
-        Paint::Color(MirxColor::rgb(82, 112, 255))
+        Paint::Color(Color::rgb(82, 112, 255))
     };
     let rule = if state.even_odd {
         FillRule::EvenOdd
@@ -4355,7 +4346,7 @@ fn vector_canvas_view(state: model!(component.state, watch(even_odd, gradient)),
         opa: 255,
         fill_rule: rule,
     });
-    let stroke = Paint::Color(MirxColor::rgb(240, 244, 252));
+    let stroke = Paint::Color(Color::rgb(240, 244, 252));
     paint.draw(&DrawCommand::StrokePath {
         path: &STAR_PATH,
         transform: xform,

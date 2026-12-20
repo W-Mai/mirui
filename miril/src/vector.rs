@@ -55,10 +55,6 @@ fn fixed(raw: i32) -> TokenStream {
     quote! { ::mirui::types::Fixed::from_ratio(#raw, 256) }
 }
 
-fn mirx_fixed(raw: i32) -> TokenStream {
-    quote! { ::mirx::types::Fixed::from_ratio(#raw, 256) }
-}
-
 fn parse_signed_f64(input: ParseStream) -> syn::Result<f64> {
     let neg = input.parse::<Token![-]>().is_ok();
     let lit: Lit = input.parse()?;
@@ -1020,10 +1016,6 @@ fn color_tokens(r: u8, g: u8, b: u8, a: u8) -> TokenStream {
     quote! { ::mirui::types::Color { r: #r, g: #g, b: #b, a: #a } }
 }
 
-fn mirx_color_tokens(r: u8, g: u8, b: u8, a: u8) -> TokenStream {
-    quote! { ::mirui::render::scene::MirxColor { r: #r, g: #g, b: #b, a: #a } }
-}
-
 // ---- Paint expression (solid color or gradient) ----
 
 enum PaintExpr {
@@ -1234,9 +1226,9 @@ fn stop_tokens(stops: &[(f64, u8, u8, u8, u8)]) -> Vec<TokenStream> {
         .map(|(off, r, g, b, a)| {
             let off_raw = (*off * (1i32 << FRAC_BITS) as f64).round() as i32;
             quote! {
-                ::mirui::render::scene::GradientStop {
-                    offset: ::mirx::types::Fixed::from_ratio(#off_raw, 256),
-                    color: ::mirui::render::scene::MirxColor { r: #r, g: #g, b: #b, a: #a },
+                ::mirui::render::paint::GradientStop {
+                    offset: ::mirui::types::Fixed::from_ratio(#off_raw, 256),
+                    color: ::mirui::types::Color { r: #r, g: #g, b: #b, a: #a },
                 }
             }
         })
@@ -1246,8 +1238,8 @@ fn stop_tokens(stops: &[(f64, u8, u8, u8, u8)]) -> Vec<TokenStream> {
 fn paint_expr_tokens(p: &PaintExpr) -> TokenStream {
     match p {
         PaintExpr::Solid(r, g, b, a) => {
-            let col = mirx_color_tokens(*r, *g, *b, *a);
-            quote! { ::mirui::render::scene::Paint::Color(#col) }
+            let col = color_tokens(*r, *g, *b, *a);
+            quote! { ::mirui::render::paint::Paint::Color(#col) }
         }
         PaintExpr::LinearGradient {
             start_x,
@@ -1258,22 +1250,22 @@ fn paint_expr_tokens(p: &PaintExpr) -> TokenStream {
             spread,
             units,
         } => {
-            let sx = mirx_fixed((*start_x * (1i32 << FRAC_BITS) as f64).round() as i32);
-            let sy = mirx_fixed((*start_y * (1i32 << FRAC_BITS) as f64).round() as i32);
-            let ex = mirx_fixed((*end_x * (1i32 << FRAC_BITS) as f64).round() as i32);
-            let ey = mirx_fixed((*end_y * (1i32 << FRAC_BITS) as f64).round() as i32);
+            let sx = fixed((*start_x * (1i32 << FRAC_BITS) as f64).round() as i32);
+            let sy = fixed((*start_y * (1i32 << FRAC_BITS) as f64).round() as i32);
+            let ex = fixed((*end_x * (1i32 << FRAC_BITS) as f64).round() as i32);
+            let ey = fixed((*end_y * (1i32 << FRAC_BITS) as f64).round() as i32);
             let stops_t = stop_tokens(stops);
             let spread_t = spread_tokens(*spread);
             let units_t = units_tokens(*units);
             quote! {
-                ::mirui::render::scene::Paint::LinearGradient(
-                    ::mirui::render::scene::LinearGradient {
-                        start: ::mirx::types::Point { x: #sx, y: #sy },
-                        end: ::mirx::types::Point { x: #ex, y: #ey },
+                ::mirui::render::paint::Paint::LinearGradient(
+                    ::mirui::render::paint::LinearGradient {
+                        start: ::mirui::types::Point { x: #sx, y: #sy },
+                        end: ::mirui::types::Point { x: #ex, y: #ey },
                         stops: ::mirui::__macro_support::__Cow::Borrowed(&[#(#stops_t),*]),
                         spread: #spread_t,
                         units: #units_t,
-                        transform: ::mirx::types::Transform::IDENTITY,
+                        transform: ::mirui::types::Transform::IDENTITY,
                     }
                 )
             }
@@ -1289,26 +1281,26 @@ fn paint_expr_tokens(p: &PaintExpr) -> TokenStream {
             spread,
             units,
         } => {
-            let cx_t = mirx_fixed((*cx * (1i32 << FRAC_BITS) as f64).round() as i32);
-            let cy_t = mirx_fixed((*cy * (1i32 << FRAC_BITS) as f64).round() as i32);
-            let r_t = mirx_fixed((*r * (1i32 << FRAC_BITS) as f64).round() as i32);
-            let fx_t = mirx_fixed((*fx * (1i32 << FRAC_BITS) as f64).round() as i32);
-            let fy_t = mirx_fixed((*fy * (1i32 << FRAC_BITS) as f64).round() as i32);
-            let fr_t = mirx_fixed((*fr * (1i32 << FRAC_BITS) as f64).round() as i32);
+            let cx_t = fixed((*cx * (1i32 << FRAC_BITS) as f64).round() as i32);
+            let cy_t = fixed((*cy * (1i32 << FRAC_BITS) as f64).round() as i32);
+            let r_t = fixed((*r * (1i32 << FRAC_BITS) as f64).round() as i32);
+            let fx_t = fixed((*fx * (1i32 << FRAC_BITS) as f64).round() as i32);
+            let fy_t = fixed((*fy * (1i32 << FRAC_BITS) as f64).round() as i32);
+            let fr_t = fixed((*fr * (1i32 << FRAC_BITS) as f64).round() as i32);
             let stops_t = stop_tokens(stops);
             let spread_t = spread_tokens(*spread);
             let units_t = units_tokens(*units);
             quote! {
-                ::mirui::render::scene::Paint::RadialGradient(
-                    ::mirui::render::scene::RadialGradient {
-                        center: ::mirx::types::Point { x: #cx_t, y: #cy_t },
+                ::mirui::render::paint::Paint::RadialGradient(
+                    ::mirui::render::paint::RadialGradient {
+                        center: ::mirui::types::Point { x: #cx_t, y: #cy_t },
                         radius: #r_t,
-                        focal: ::mirx::types::Point { x: #fx_t, y: #fy_t },
+                        focal: ::mirui::types::Point { x: #fx_t, y: #fy_t },
                         focal_radius: #fr_t,
                         stops: ::mirui::__macro_support::__Cow::Borrowed(&[#(#stops_t),*]),
                         spread: #spread_t,
                         units: #units_t,
-                        transform: ::mirx::types::Transform::IDENTITY,
+                        transform: ::mirui::types::Transform::IDENTITY,
                     }
                 )
             }

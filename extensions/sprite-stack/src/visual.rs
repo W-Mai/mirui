@@ -49,7 +49,7 @@ impl Material {
             return !matches!(geometry, Geometry::Field(_) | Geometry::LiveField(_));
         };
         let palette_size = match geometry {
-            Geometry::Sprite(sprite) => sprite.get().atlas().indexed_color_table().map(|p| p.len()),
+            Geometry::Sprite(sprite) => sprite.get().atlas().indexed_palette().map(|p| p.len()),
             Geometry::Prepared(sprite) | Geometry::Sampled(sprite) => Some(sprite.palette().len()),
             Geometry::Generated(sprite) => Some(sprite.data().palette().len()),
             Geometry::Solid(stack) => Some(stack.get().palette().len()),

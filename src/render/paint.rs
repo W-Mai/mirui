@@ -1,6 +1,97 @@
-use mirx::scene::{GradientStop, GradientUnits, LinearGradient, Paint, RadialGradient, SpreadMode};
+use alloc::borrow::Cow;
 
 use crate::types::{Color, Fixed, Fixed64, Point, Rect, Transform, Transform3D};
+
+/// Fill or stroke paint description using `mirui`-native types.
+#[mirui::native]
+#[derive(Clone, Debug, PartialEq)]
+pub enum Paint {
+    Color(Color),
+    LinearGradient(LinearGradient),
+    RadialGradient(RadialGradient),
+}
+
+impl From<Color> for Paint {
+    #[inline]
+    fn from(color: Color) -> Self {
+        Self::Color(color)
+    }
+}
+
+/// Linear gradient paint with borrowed or owned stop table.
+#[mirui::native]
+#[derive(Clone, Debug, PartialEq)]
+pub struct LinearGradient {
+    pub start: Point,
+    pub end: Point,
+    pub stops: Cow<'static, [GradientStop]>,
+    pub spread: SpreadMode,
+    pub units: GradientUnits,
+    pub transform: Transform,
+}
+
+/// Radial (conical two-circle) gradient paint with borrowed or owned stop table.
+#[mirui::native]
+#[derive(Clone, Debug, PartialEq)]
+pub struct RadialGradient {
+    pub center: Point,
+    pub radius: Fixed,
+    pub focal: Point,
+    pub focal_radius: Fixed,
+    pub stops: Cow<'static, [GradientStop]>,
+    pub spread: SpreadMode,
+    pub units: GradientUnits,
+    pub transform: Transform,
+}
+
+/// One normalized gradient color stop (`offset` in `0..=1`).
+#[mirui::native]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct GradientStop {
+    pub offset: Fixed,
+    pub color: Color,
+}
+
+#[mirui::native]
+impl GradientStop {
+    pub const fn new(offset: Fixed, color: Color) -> Self {
+        Self { offset, color }
+    }
+}
+
+impl GradientStop {
+    fn offset_follows(previous: Fixed, offset: Fixed) -> bool {
+        offset >= previous && offset <= Fixed::ONE
+    }
+
+    /// Checks a nonempty stop sequence for ascending offsets within `0..=1`.
+    pub fn sequence_is_valid(stops: &[Self]) -> bool {
+        let mut previous = Fixed::ZERO;
+        !stops.is_empty()
+            && stops.iter().all(|stop| {
+                let valid = Self::offset_follows(previous, stop.offset);
+                previous = stop.offset;
+                valid
+            })
+    }
+}
+
+/// Behavior outside a gradient's `[0, 1]` stop range.
+#[mirui::native]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SpreadMode {
+    Pad,
+    Reflect,
+    Repeat,
+}
+
+/// Coordinate space used to interpret gradient control points.
+#[mirui::native]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum GradientUnits {
+    UserSpaceOnUse,
+    ObjectBoundingBox,
+}
 
 #[derive(Clone, Copy)]
 struct Affine {
@@ -21,17 +112,6 @@ impl Affine {
             m10: transform.m10.into(),
             m11: transform.m11.into(),
             ty: transform.ty.into(),
-        }
-    }
-
-    fn from_paint(transform: mirx::types::Transform) -> Self {
-        Self {
-            m00: Fixed::from(transform.m00).into(),
-            m01: Fixed::from(transform.m01).into(),
-            tx: Fixed::from(transform.tx).into(),
-            m10: Fixed::from(transform.m10).into(),
-            m11: Fixed::from(transform.m11).into(),
-            ty: Fixed::from(transform.ty).into(),
         }
     }
 
@@ -84,11 +164,11 @@ impl Affine {
         draw: Transform,
         bbox: Rect,
         units: GradientUnits,
-        paint: mirx::types::Transform,
+        paint: Transform,
     ) -> Option<Self> {
         Self::from_draw(draw)
             .compose(Self::from_bbox(bbox, units)?)
-            .compose(Self::from_paint(paint))
+            .compose(Self::from_draw(paint))
             .inverse()
     }
 }
@@ -228,7 +308,7 @@ impl<'a> AxisRadialPaint<'a> {
             .pad_endpoint
             .is_some_and(|endpoint| discriminant > endpoint)
         {
-            return self.stops[self.stops.len() - 1].color.into();
+            return self.stops[self.stops.len() - 1].color;
         }
         centered_radial_interior_color(self.quadratic, discriminant, self.spread, self.stops)
     }
@@ -282,10 +362,10 @@ impl<'a> LinearPaint<'a> {
             return None;
         }
         let inverse = Affine::for_paint(draw, bbox, gradient.units, gradient.transform)?;
-        let sx: Fixed64 = Fixed::from(gradient.start.x).into();
-        let sy: Fixed64 = Fixed::from(gradient.start.y).into();
-        let dx = Fixed64::from_fixed(Fixed::from(gradient.end.x)) - sx;
-        let dy = Fixed64::from_fixed(Fixed::from(gradient.end.y)) - sy;
+        let sx: Fixed64 = gradient.start.x.into();
+        let sy: Fixed64 = gradient.start.y.into();
+        let dx = Fixed64::from_fixed(gradient.end.x) - sx;
+        let dy = Fixed64::from_fixed(gradient.end.y) - sy;
         let length = dx.mul_wide(dx) + dy.mul_wide(dy);
         if length == Fixed64::ZERO {
             return None;
@@ -336,12 +416,12 @@ impl<'a> RadialPaint<'a> {
             return None;
         }
         let inverse = Affine::for_paint(draw, bbox, gradient.units, gradient.transform)?;
-        let fx: Fixed64 = Fixed::from(gradient.focal.x).into();
-        let fy: Fixed64 = Fixed::from(gradient.focal.y).into();
-        let cx: Fixed64 = Fixed::from(gradient.center.x).into();
-        let cy: Fixed64 = Fixed::from(gradient.center.y).into();
-        let outer_radius: Fixed64 = Fixed::from(gradient.radius).into();
-        let inner_radius: Fixed64 = Fixed::from(gradient.focal_radius).into();
+        let fx: Fixed64 = gradient.focal.x.into();
+        let fy: Fixed64 = gradient.focal.y.into();
+        let cx: Fixed64 = gradient.center.x.into();
+        let cy: Fixed64 = gradient.center.y.into();
+        let outer_radius: Fixed64 = gradient.radius.into();
+        let inner_radius: Fixed64 = gradient.focal_radius.into();
         if inner_radius < Fixed64::ZERO || outer_radius < Fixed64::ZERO {
             return None;
         }
@@ -485,7 +565,7 @@ fn centered_radial_color(
         && discriminant > quadratic.mul_wide(quadratic)
     {
         // A discriminant above A² guarantees t >= 1 after integer truncation.
-        return stops[stops.len() - 1].color.into();
+        return stops[stops.len() - 1].color;
     }
     centered_radial_interior_color(quadratic, discriminant, mode, stops)
 }
@@ -518,17 +598,11 @@ fn spread(t: Fixed64, mode: SpreadMode) -> Fixed64 {
     }
 }
 
-fn stop_offset(offset: mirx::types::Fixed) -> Fixed64 {
-    // Normalized Q24.8 offsets are exactly representable in f32.
-    Fixed64::from_fixed(Fixed::from_f32(offset.to_f32()))
+fn stop_offset(offset: Fixed) -> Fixed64 {
+    Fixed64::from_fixed(offset)
 }
 
-fn interpolate_stop_color(
-    start: mirx::types::Color,
-    end: mirx::types::Color,
-    amount: Fixed64,
-) -> Color {
-    // The normalized fraction and byte channels keep all f32 intermediates exact.
+fn interpolate_stop_color(start: Color, end: Color, amount: Fixed64) -> Color {
     let channel = |start: u8, end: u8| {
         (Fixed64::from_int(i64::from(start)) + amount * (i64::from(end) - i64::from(start)))
             .to_int() as u8
@@ -547,7 +621,7 @@ pub(super) fn sample_stops(stops: &[GradientStop], t: Fixed64) -> Color {
     };
     let mut start_offset = stop_offset(first.offset);
     if t < start_offset {
-        return first.color.into();
+        return first.color;
     }
     for pair in stops.windows(2) {
         let [start, end] = pair else { unreachable!() };
@@ -555,7 +629,7 @@ pub(super) fn sample_stops(stops: &[GradientStop], t: Fixed64) -> Color {
         if t < end_offset {
             let interval = end_offset - start_offset;
             if interval == Fixed64::ZERO {
-                return end.color.into();
+                return end.color;
             }
             return interpolate_stop_color(
                 start.color,
@@ -565,7 +639,7 @@ pub(super) fn sample_stops(stops: &[GradientStop], t: Fixed64) -> Color {
         }
         start_offset = end_offset;
     }
-    stops[stops.len() - 1].color.into()
+    stops[stops.len() - 1].color
 }
 
 #[cfg(test)]

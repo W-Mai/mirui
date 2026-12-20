@@ -1,12 +1,11 @@
 use core::hash::{Hash, Hasher};
-use mirx::scene::{GradientStop, Paint, SpreadMode};
 use sdl2_sys::{SDL_Color, SDL_FPoint, SDL_Vertex};
 
 use super::{Axis, BATCH_VERTICES, MAX_STOPS, Vertex, cut, valid_stops};
 use crate::render::backends::sdl_gpu::tessellation::TessellationCache;
 use crate::render::backends::sdl_gpu::{SdlGpuRenderer, draw_geometry, sdl_pixel_rect};
 use crate::render::command::DrawCommand;
-use crate::render::paint::RadialPaint;
+use crate::render::paint::{GradientStop, Paint, RadialPaint, SpreadMode};
 use crate::render::{DrawRequest, RenderError};
 use crate::types::{Color, Fixed, Fixed64, Viewport};
 
@@ -59,7 +58,7 @@ pub(crate) fn plan<'a>(request: &DrawRequest<'_, 'a>, viewport: Viewport) -> Opt
         return None;
     }
     // Canonical corners require a discriminant up to 2*r^4 in Q48.16.
-    if gradient.radius > mirx::types::Fixed::from_int(2048) {
+    if gradient.radius > Fixed::from_int(2048) {
         return None;
     }
     let sampler = RadialPaint::new(
@@ -68,11 +67,11 @@ pub(crate) fn plan<'a>(request: &DrawRequest<'_, 'a>, viewport: Viewport) -> Opt
         path.bbox()?,
     )?;
     let mut space = sampler.centered_space()?;
-    let radius = gradient.radius.to_f64();
+    let radius = gradient.radius.to_f32() as f64;
     let mut slope = 0.0_f64;
     let mut first_slope = 0.0_f64;
     for (index, pair) in gradient.stops.windows(2).enumerate() {
-        let delta = pair[1].offset.to_f64() - pair[0].offset.to_f64();
+        let delta = pair[1].offset.to_f32() as f64 - pair[0].offset.to_f32() as f64;
         let a = pair[0].color;
         let b = pair[1].color;
         let contrast = [
@@ -107,8 +106,8 @@ pub(crate) fn plan<'a>(request: &DrawRequest<'_, 'a>, viewport: Viewport) -> Opt
         return None;
     }
     let empty = GradientStop {
-        offset: mirx::types::Fixed::ZERO,
-        color: mirx::types::Color::rgba(0, 0, 0, 0),
+        offset: Fixed::ZERO,
+        color: Color::rgba(0, 0, 0, 0),
     };
     let mut stops = [empty; MAX_STOPS];
     stops[..gradient.stops.len()].copy_from_slice(&gradient.stops);
@@ -116,12 +115,12 @@ pub(crate) fn plan<'a>(request: &DrawRequest<'_, 'a>, viewport: Viewport) -> Opt
         key: Key {
             size: size as u16,
             count: gradient.stops.len() as u8,
-            radius: gradient.radius.into(),
+            radius: gradient.radius,
             stops,
         },
         space,
         sampler,
-        last: gradient.stops.last()?.color.into(),
+        last: gradient.stops.last()?.color,
     })
 }
 

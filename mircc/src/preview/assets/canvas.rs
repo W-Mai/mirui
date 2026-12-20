@@ -954,8 +954,7 @@ mod tests {
 
     #[test]
     fn sample_texture_rgba_and_save_png_handle_indexed_i4_palette_without_oob() {
-        use mirx::image::ColorFormat as MirxFmt;
-        use mirx::palette::ColorTableView;
+        use mirui::render::texture::IndexedFormat;
 
         // 24x24 I4 indexed texture: stride = 12 bytes/row, 288 bytes total.
         let mut indices = vec![0u8; 24 * 12];
@@ -965,9 +964,8 @@ mod tests {
         palette[4..8].copy_from_slice(&[10, 20, 30, 255]);
         palette[12..16].copy_from_slice(&[240, 128, 64, 200]);
 
-        let table = ColorTableView::from_rgba_bytes(&palette).expect("valid 16-entry palette");
-        let tex =
-            Texture::from_indexed(&indices, 24, 24, MirxFmt::I4, table).expect("indexed texture");
+        let tex = Texture::from_indexed(&indices, 24, 24, IndexedFormat::I4, &palette)
+            .expect("indexed texture");
 
         assert_eq!(sample_texture_rgba(&tex, 20, 23), Some((10, 20, 30, 255)));
         assert_eq!(sample_texture_rgba(&tex, 21, 23), Some((240, 128, 64, 200)));

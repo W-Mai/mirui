@@ -38,16 +38,16 @@ use crate::types::{Color, Fixed, PhysicalRect, Point, Rect, Transform, Transform
 
 fn paint_color(paint: &Paint) -> Color {
     match paint {
-        Paint::Color(color) => (*color).into(),
+        Paint::Color(color) => *color,
         Paint::LinearGradient(gradient) => gradient
             .stops
             .first()
-            .map(|stop| stop.color.into())
+            .map(|stop| stop.color)
             .unwrap_or(Color::rgba(0, 0, 0, 0)),
         Paint::RadialGradient(gradient) => gradient
             .stops
             .first()
-            .map(|stop| stop.color.into())
+            .map(|stop| stop.color)
             .unwrap_or(Color::rgba(0, 0, 0, 0)),
     }
 }
@@ -501,19 +501,19 @@ struct PosedGlyphRunDraw<'a> {
 }
 
 fn map_point(
-    c: mirx::types::Point,
-    units: mirx::scene::GradientUnits,
+    c: Point,
+    units: crate::render::paint::GradientUnits,
     bbox: Option<Rect>,
 ) -> (f64, f64) {
     match units {
-        mirx::scene::GradientUnits::UserSpaceOnUse => (c.x.to_f32() as f64, c.y.to_f32() as f64),
-        mirx::scene::GradientUnits::ObjectBoundingBox => {
+        crate::render::paint::GradientUnits::UserSpaceOnUse => {
+            (c.x.to_f32() as f64, c.y.to_f32() as f64)
+        }
+        crate::render::paint::GradientUnits::ObjectBoundingBox => {
             let b = bbox.unwrap_or(Rect::new(0, 0, Fixed::ONE, Fixed::ONE));
-            let cx: Fixed = c.x.into();
-            let cy: Fixed = c.y.into();
             (
-                (b.x + cx * b.w).to_f32() as f64,
-                (b.y + cy * b.h).to_f32() as f64,
+                (b.x + c.x * b.w).to_f32() as f64,
+                (b.y + c.y * b.h).to_f32() as f64,
             )
         }
     }
@@ -533,24 +533,23 @@ fn compose_canvas_transform(base: [f64; 6], next: [f64; 6]) -> [f64; 6] {
 }
 
 fn map_scalar_grad(
-    v: mirx::types::Fixed,
-    units: mirx::scene::GradientUnits,
+    v: Fixed,
+    units: crate::render::paint::GradientUnits,
     bbox: Option<Rect>,
 ) -> f64 {
     match units {
-        mirx::scene::GradientUnits::UserSpaceOnUse => v.to_f32().max(0.0) as f64,
-        mirx::scene::GradientUnits::ObjectBoundingBox => {
+        crate::render::paint::GradientUnits::UserSpaceOnUse => v.to_f32().max(0.0) as f64,
+        crate::render::paint::GradientUnits::ObjectBoundingBox => {
             let b = bbox.unwrap_or(Rect::new(0, 0, Fixed::ONE, Fixed::ONE));
-            let vf: Fixed = v.into();
-            (vf * b.w).to_f32().max(0.0) as f64
+            (v * b.w).to_f32().max(0.0) as f64
         }
     }
 }
 
 fn map_gradient_points(
-    start: mirx::types::Point,
-    end: mirx::types::Point,
-    units: mirx::scene::GradientUnits,
+    start: Point,
+    end: Point,
+    units: crate::render::paint::GradientUnits,
     bbox: Option<Rect>,
 ) -> (f64, f64, f64, f64) {
     let (sx, sy) = map_point(start, units, bbox);
@@ -685,11 +684,11 @@ impl<S: AsRef<[u8]> + AsMut<[u8]>> WebCanvasRenderer<'_, S> {
             DrawCommand::FillPath {
                 paint: Paint::LinearGradient(gradient),
                 ..
-            } => gradient.spread != mirx::scene::SpreadMode::Pad,
+            } => gradient.spread != crate::render::paint::SpreadMode::Pad,
             DrawCommand::FillPath {
                 paint: Paint::RadialGradient(gradient),
                 ..
-            } => gradient.spread != mirx::scene::SpreadMode::Pad,
+            } => gradient.spread != crate::render::paint::SpreadMode::Pad,
             DrawCommand::StrokePath { paint, .. } => !matches!(paint, Paint::Color(_)),
             _ => false,
         }
@@ -776,7 +775,7 @@ impl<S: AsRef<[u8]> + AsMut<[u8]>> WebCanvasRenderer<'_, S> {
             Paint::RadialGradient(gradient) => (gradient.units, gradient.transform),
         };
         let ctx = self.ctx();
-        if units == mirx::scene::GradientUnits::ObjectBoundingBox {
+        if units == crate::render::paint::GradientUnits::ObjectBoundingBox {
             ctx.transform(
                 bbox.w.to_f32() as f64,
                 0.0,
@@ -801,13 +800,13 @@ impl<S: AsRef<[u8]> + AsMut<[u8]>> WebCanvasRenderer<'_, S> {
     fn set_paint_style(&self, paint: &Paint, opa: u8) {
         let ctx = self.ctx();
         match paint {
-            Paint::Color(color) => self.set_fill(&(*color).into(), opa),
+            Paint::Color(color) => self.set_fill(color, opa),
             Paint::LinearGradient(gradient) => {
                 ctx.set_global_alpha(1.0);
                 let (sx, sy, ex, ey) = map_gradient_points(
                     gradient.start,
                     gradient.end,
-                    mirx::scene::GradientUnits::UserSpaceOnUse,
+                    crate::render::paint::GradientUnits::UserSpaceOnUse,
                     None,
                 );
                 let grad = ctx.create_linear_gradient(sx, sy, ex, ey);
@@ -816,7 +815,7 @@ impl<S: AsRef<[u8]> + AsMut<[u8]>> WebCanvasRenderer<'_, S> {
             }
             Paint::RadialGradient(gradient) => {
                 ctx.set_global_alpha(1.0);
-                let units = mirx::scene::GradientUnits::UserSpaceOnUse;
+                let units = crate::render::paint::GradientUnits::UserSpaceOnUse;
                 let (fx, fy) = map_point(gradient.focal, units, None);
                 let fr = map_scalar_grad(gradient.focal_radius, units, None);
                 let (cx, cy) = map_point(gradient.center, units, None);
@@ -848,7 +847,7 @@ impl<S: AsRef<[u8]> + AsMut<[u8]>> WebCanvasRenderer<'_, S> {
         ctx.set_line_join(line_join_str(join));
         ctx.set_miter_limit(miter_limit.to_f32().max(0.0) as f64);
         match paint {
-            Paint::Color(color) => self.set_stroke(&(*color).into(), width, opa),
+            Paint::Color(color) => self.set_stroke(color, width, opa),
             Paint::LinearGradient(gradient) => {
                 ctx.set_global_alpha(1.0);
                 let (sx, sy, ex, ey) =
@@ -1268,7 +1267,7 @@ impl<S: AsRef<[u8]> + AsMut<[u8]>> WebCanvasRenderer<'_, S> {
     }
 
     fn classify_gradient_fill(paint: &Paint, bbox: Option<Rect>) -> Result<(), RenderError> {
-        use mirx::scene::SpreadMode;
+        use crate::render::paint::SpreadMode;
 
         let spread = match paint {
             Paint::Color(_) => return Ok(()),
@@ -1704,7 +1703,7 @@ impl<S: AsRef<[u8]> + AsMut<[u8]>> WebCanvasRenderer<'_, S> {
                 opa,
                 ..
             } => {
-                let paint = Paint::Color((*color).into());
+                let paint = Paint::Color(*color);
                 self.fill_quad_inner(q, area, clip, &paint, *radius, *opa);
             }
             DrawCommand::Fill {
@@ -1725,7 +1724,7 @@ impl<S: AsRef<[u8]> + AsMut<[u8]>> WebCanvasRenderer<'_, S> {
                 opa,
                 ..
             } => {
-                let paint = Paint::Color((*color).into());
+                let paint = Paint::Color(*color);
                 self.stroke_quad_inner(q, area, *width, clip, &paint, *radius, *opa);
             }
             DrawCommand::Border {
@@ -2317,11 +2316,14 @@ fn css_color_with_opa(c: impl Into<Color>, opa: u8) -> String {
     )
 }
 
-fn add_gradient_stops(gradient: &CanvasGradient, stops: &[mirx::scene::GradientStop], opa: u8) {
+fn add_gradient_stops(
+    gradient: &CanvasGradient,
+    stops: &[crate::render::paint::GradientStop],
+    opa: u8,
+) {
     for stop in stops {
-        let offset: Fixed = stop.offset.into();
         let _ = gradient.add_color_stop(
-            offset.to_f32().clamp(0.0, 1.0),
+            stop.offset.to_f32().clamp(0.0, 1.0),
             &css_color_with_opa(stop.color, opa),
         );
     }

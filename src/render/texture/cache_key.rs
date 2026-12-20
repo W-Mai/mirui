@@ -1,6 +1,6 @@
 #[cfg(test)]
 use super::ColorFormat;
-use super::Texture;
+use super::{SampleFormat, Texture};
 use crate::core::threading::Shared;
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
@@ -9,7 +9,7 @@ pub(crate) struct TextureKey {
     len: usize,
     width: u16,
     height: u16,
-    format: mirx::image::ColorFormat,
+    format: SampleFormat,
     palette: usize,
     bit: u8,
     stride: usize,

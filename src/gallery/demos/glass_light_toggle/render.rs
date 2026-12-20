@@ -3,11 +3,11 @@ use super::state::{GlassModel, Scene, TRAVEL, smooth};
 use super::textures;
 use crate::prelude::*;
 use crate::render::command::DrawCommand;
-use crate::render::path::Path;
-use crate::render::raster::FillRule;
-use crate::render::scene::{
+use crate::render::paint::{
     GradientStop, GradientUnits, LinearGradient, Paint, RadialGradient, SpreadMode,
 };
+use crate::render::path::Path;
+use crate::render::raster::FillRule;
 use crate::types::Transform;
 use crate::ui::view::PaintCtx;
 use alloc::borrow::Cow;
@@ -30,8 +30,8 @@ static LED_1_5: Path = Path::from_static(&super::geometry::ring(99_000, 99_000, 
 
 const fn stop(offset: i32, r: u8, g: u8, b: u8, a: u8) -> GradientStop {
     GradientStop {
-        offset: mirx::types::Fixed::from_ratio(offset, 100),
-        color: mirx::types::Color { r, g, b, a },
+        offset: Fixed::from_ratio(offset, 100),
+        color: Color { r, g, b, a },
     }
 }
 static TRACK_DARK: [GradientStop; 3] = [
@@ -100,29 +100,26 @@ static SHEEN: [GradientStop; 3] = [
     stop(100, 255, 255, 255, 0),
 ];
 
-fn fp(x: Fixed, y: Fixed) -> mirx::types::Point {
-    Point::new(x, y).into()
-}
 fn linear(stops: &'static [GradientStop]) -> Paint {
     Paint::LinearGradient(LinearGradient {
-        start: fp(Fixed::ZERO, Fixed::ZERO),
-        end: fp(Fixed::ZERO, Fixed::ONE),
+        start: Point::new(Fixed::ZERO, Fixed::ZERO),
+        end: Point::new(Fixed::ZERO, Fixed::ONE),
         stops: Cow::Borrowed(stops),
         spread: SpreadMode::Pad,
         units: GradientUnits::ObjectBoundingBox,
-        transform: Transform::IDENTITY.into(),
+        transform: Transform::IDENTITY,
     })
 }
 fn radial(stops: &'static [GradientStop], center: Point, radius: Fixed) -> Paint {
     Paint::RadialGradient(RadialGradient {
-        center: center.into(),
-        focal: center.into(),
-        radius: radius.into(),
-        focal_radius: Fixed::ZERO.into(),
+        center,
+        focal: center,
+        radius,
+        focal_radius: Fixed::ZERO,
         stops: Cow::Borrowed(stops),
         spread: SpreadMode::Pad,
         units: GradientUnits::ObjectBoundingBox,
-        transform: Transform::IDENTITY.into(),
+        transform: Transform::IDENTITY,
     })
 }
 fn alpha(value: Fixed) -> u8 {

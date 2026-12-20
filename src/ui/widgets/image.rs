@@ -288,7 +288,7 @@ pub(crate) fn draw_vector_transformed(
     color: Color,
     transform: Transform,
 ) {
-    let fill = crate::render::canvas::Paint::Color(color.into());
+    let fill = crate::render::paint::Paint::Color(color);
     paint.draw(&DrawCommand::FillPath {
         path,
         transform,

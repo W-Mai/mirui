@@ -200,9 +200,6 @@ fn integer_blits_match_pixel_blending_in_every_destination_format() {
 
 #[test]
 fn indexed_i4_blit_dda_matches_reference_with_run_batching_and_zero_allocs() {
-    use mirx::image::ColorFormat as MirxFmt;
-    use mirx::palette::ColorTableView;
-
     // 4x4 I4 indexed texture: row 0 fully opaque (tests vertical row memcpy reuse),
     // rows 1..3 mix transparent (0), translucent (1), and opaque (2, 3) entries.
     let mut palette = [0u8; 16 * 4];
@@ -216,8 +213,14 @@ fn indexed_i4_blit_dda_matches_reference_with_run_batching_and_zero_allocs() {
         0x11, 0x33, // row 2: translucent + opaque
         0x00, 0x02, // row 3: mostly transparent
     ];
-    let table = ColorTableView::from_rgba_bytes(&palette).unwrap();
-    let src_tex = Texture::from_indexed(&indices, 4, 4, MirxFmt::I4, table).unwrap();
+    let src_tex = Texture::from_indexed(
+        &indices,
+        4,
+        4,
+        crate::render::texture::IndexedFormat::I4,
+        &palette,
+    )
+    .unwrap();
     let src_pixels = src_tex.read_pixels().unwrap();
 
     for format in [

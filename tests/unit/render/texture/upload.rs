@@ -1,17 +1,20 @@
 use super::*;
-use crate::render::texture::{Region, Texture};
-use mirx::{image::ColorFormat as Sample, palette::ColorTableView};
+use crate::render::texture::{IndexedFormat, Region, Texture};
 
 #[test]
 fn indexed_upload_expands_only_the_cropped_rows_at_each_source_depth() {
-    for format in [Sample::I1, Sample::I2, Sample::I4, Sample::I8] {
-        let depth = usize::from(format.indexed_bit_depth().unwrap());
+    for format in [
+        IndexedFormat::I1,
+        IndexedFormat::I2,
+        IndexedFormat::I4,
+        IndexedFormat::I8,
+    ] {
+        let depth = usize::from(format.bit_depth());
         let max = (1usize << depth) - 1;
         let stride = format.minimum_stride(11).unwrap() as usize + 2;
         let palette: Vec<_> = (0..=max)
             .flat_map(|i| [i as u8, 22, 65, (255 - i) as u8])
             .collect();
-        let color_table = ColorTableView::from_rgba_bytes(&palette).unwrap();
         let mut bytes = alloc::vec![0; 3 * stride];
         let index = |x: usize, y: usize| max - (x + y * 7) % (max + 1);
         for y in 0..3 {
@@ -20,7 +23,7 @@ fn indexed_upload_expands_only_the_cropped_rows_at_each_source_depth() {
                 bytes[y * stride + bit / 8] |= (index(x, y) << (8 - depth - bit % 8)) as u8;
             }
         }
-        let src = Texture::from_indexed(&bytes, 11, 3, format, color_table)
+        let src = Texture::from_indexed(&bytes, 11, 3, format, &palette)
             .unwrap()
             .with_stride(stride)
             .unwrap();

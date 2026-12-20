@@ -1,6 +1,8 @@
 use super::*;
+use crate::render::paint::{
+    GradientStop, GradientUnits, LinearGradient, RadialGradient, SpreadMode,
+};
 use crate::render::texture::ColorFormat;
-use mirx::scene::{GradientStop, GradientUnits, LinearGradient, RadialGradient, SpreadMode};
 
 static GPU: std::sync::Mutex<()> = std::sync::Mutex::new(());
 type TestSurface = crate::surface::framebuf::FramebufSurface<fn(&[u8], PhysicalRect)>;
@@ -253,17 +255,17 @@ fn render_radial_path() -> Option<alloc::vec::Vec<u8>> {
         focal_radius: Fixed::ZERO.into(),
         stops: alloc::borrow::Cow::Owned(alloc::vec![
             GradientStop {
-                offset: mirx::types::Fixed::ZERO,
-                color: mirx::types::Color::rgb(255, 255, 255),
+                offset: crate::types::Fixed::ZERO,
+                color: crate::types::Color::rgb(255, 255, 255),
             },
             GradientStop {
-                offset: mirx::types::Fixed::ONE,
-                color: mirx::types::Color::rgb(0, 0, 0),
+                offset: crate::types::Fixed::ONE,
+                color: crate::types::Color::rgb(0, 0, 0),
             },
         ]),
         spread: SpreadMode::Pad,
         units: GradientUnits::ObjectBoundingBox,
-        transform: mirx::types::Transform::IDENTITY,
+        transform: crate::types::Transform::IDENTITY,
     });
     let transform = Transform::translate(Fixed::from_int(32), Fixed::from_int(32))
         .compose(&Transform::scale(Fixed::from_int(32), Fixed::from_int(32)));
@@ -649,12 +651,12 @@ fn rejects_commands_that_current_gpu_dispatch_ignores_or_reduces() {
         end: Point::new(10, 0).into(),
         stops: alloc::borrow::Cow::Owned(alloc::vec![
             GradientStop {
-                offset: mirx::types::Fixed::ZERO,
-                color: mirx::types::Color::rgb(0, 0, 0),
+                offset: crate::types::Fixed::ZERO,
+                color: crate::types::Color::rgb(0, 0, 0),
             },
             GradientStop {
-                offset: mirx::types::Fixed::ONE,
-                color: mirx::types::Color::rgb(255, 255, 255),
+                offset: crate::types::Fixed::ONE,
+                color: crate::types::Color::rgb(255, 255, 255),
             },
         ]),
         spread: SpreadMode::Pad,

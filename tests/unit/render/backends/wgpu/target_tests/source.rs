@@ -451,8 +451,7 @@ fn sample_color(
 #[test]
 fn indexed_layers_sample_their_own_palette_and_bit_offset() {
     use super::super::super::texture_pool::{new_pool, source_view};
-    use crate::render::texture::Region;
-    use mirx::{image::ColorFormat::I2, palette::ColorTableView};
+    use crate::render::texture::{IndexedFormat::I2, Region};
     let Some(context) = context() else { return };
     let mut pool = new_pool(8192);
     let samples = [0b00_01_10_11, 0, 0b11_10_01_00, 0];
@@ -460,14 +459,7 @@ fn indexed_layers_sample_their_own_palette_and_bit_offset() {
     let mut b = a;
     b[1] = [0, 0, 255, 128];
     let mut read = |x, palette: &[[u8; 4]; 4]| {
-        let atlas = Texture::from_indexed(
-            &samples,
-            5,
-            2,
-            I2,
-            ColorTableView::from_rgba_bytes(palette.as_flattened()).unwrap(),
-        )
-        .unwrap();
+        let atlas = Texture::from_indexed(&samples, 5, 2, I2, palette.as_flattened()).unwrap();
         let crop = atlas
             .pixels_in(Region::new(x, 0, 3, 2).unwrap())
             .unwrap()

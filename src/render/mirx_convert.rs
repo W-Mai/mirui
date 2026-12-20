@@ -2,8 +2,11 @@ use alloc::borrow::Cow;
 use alloc::vec::Vec;
 
 use crate::render::command::CompositeMode;
+use crate::render::paint::{
+    GradientStop, GradientUnits, LinearGradient, Paint, RadialGradient, SpreadMode,
+};
 use crate::render::path::{Path, PathCmd};
-use crate::render::raster::FillRule;
+use crate::render::raster::{FillRule, LineCap, LineJoin};
 use crate::render::scene::{PosedGlyphBuffer, ResourceRef, Scene, SceneOp};
 use crate::types::{Color, Fixed, Fixed64, Point, Rect, Transform, Transform3D, fixed::storage};
 
@@ -258,6 +261,178 @@ impl From<FillRule> for mirx::scene::FillRule {
     }
 }
 
+impl From<mirx::scene::LineCap> for LineCap {
+    fn from(cap: mirx::scene::LineCap) -> Self {
+        match cap {
+            mirx::scene::LineCap::Butt => Self::Butt,
+            mirx::scene::LineCap::Round => Self::Round,
+            mirx::scene::LineCap::Square => Self::Square,
+        }
+    }
+}
+
+impl From<LineCap> for mirx::scene::LineCap {
+    fn from(cap: LineCap) -> Self {
+        match cap {
+            LineCap::Butt => Self::Butt,
+            LineCap::Round => Self::Round,
+            LineCap::Square => Self::Square,
+        }
+    }
+}
+
+impl From<mirx::scene::LineJoin> for LineJoin {
+    fn from(join: mirx::scene::LineJoin) -> Self {
+        match join {
+            mirx::scene::LineJoin::Miter => Self::Miter,
+            mirx::scene::LineJoin::Round => Self::Round,
+            mirx::scene::LineJoin::Bevel => Self::Bevel,
+        }
+    }
+}
+
+impl From<LineJoin> for mirx::scene::LineJoin {
+    fn from(join: LineJoin) -> Self {
+        match join {
+            LineJoin::Miter => Self::Miter,
+            LineJoin::Round => Self::Round,
+            LineJoin::Bevel => Self::Bevel,
+        }
+    }
+}
+
+impl From<mirx::scene::SpreadMode> for SpreadMode {
+    fn from(mode: mirx::scene::SpreadMode) -> Self {
+        match mode {
+            mirx::scene::SpreadMode::Pad => Self::Pad,
+            mirx::scene::SpreadMode::Reflect => Self::Reflect,
+            mirx::scene::SpreadMode::Repeat => Self::Repeat,
+        }
+    }
+}
+
+impl From<SpreadMode> for mirx::scene::SpreadMode {
+    fn from(mode: SpreadMode) -> Self {
+        match mode {
+            SpreadMode::Pad => Self::Pad,
+            SpreadMode::Reflect => Self::Reflect,
+            SpreadMode::Repeat => Self::Repeat,
+        }
+    }
+}
+
+impl From<mirx::scene::GradientUnits> for GradientUnits {
+    fn from(units: mirx::scene::GradientUnits) -> Self {
+        match units {
+            mirx::scene::GradientUnits::UserSpaceOnUse => Self::UserSpaceOnUse,
+            mirx::scene::GradientUnits::ObjectBoundingBox => Self::ObjectBoundingBox,
+        }
+    }
+}
+
+impl From<GradientUnits> for mirx::scene::GradientUnits {
+    fn from(units: GradientUnits) -> Self {
+        match units {
+            GradientUnits::UserSpaceOnUse => Self::UserSpaceOnUse,
+            GradientUnits::ObjectBoundingBox => Self::ObjectBoundingBox,
+        }
+    }
+}
+
+impl From<mirx::scene::GradientStop> for GradientStop {
+    fn from(stop: mirx::scene::GradientStop) -> Self {
+        Self {
+            offset: stop.offset.into(),
+            color: stop.color.into(),
+        }
+    }
+}
+
+impl From<GradientStop> for mirx::scene::GradientStop {
+    fn from(stop: GradientStop) -> Self {
+        Self {
+            offset: stop.offset.into(),
+            color: stop.color.into(),
+        }
+    }
+}
+
+impl From<mirx::scene::LinearGradient> for LinearGradient {
+    fn from(gradient: mirx::scene::LinearGradient) -> Self {
+        Self {
+            start: gradient.start.into(),
+            end: gradient.end.into(),
+            stops: Cow::Owned(gradient.stops.iter().copied().map(Into::into).collect()),
+            spread: gradient.spread.into(),
+            units: gradient.units.into(),
+            transform: gradient.transform.into(),
+        }
+    }
+}
+
+impl From<LinearGradient> for mirx::scene::LinearGradient {
+    fn from(gradient: LinearGradient) -> Self {
+        Self {
+            start: gradient.start.into(),
+            end: gradient.end.into(),
+            stops: Cow::Owned(gradient.stops.iter().copied().map(Into::into).collect()),
+            spread: gradient.spread.into(),
+            units: gradient.units.into(),
+            transform: gradient.transform.into(),
+        }
+    }
+}
+
+impl From<mirx::scene::RadialGradient> for RadialGradient {
+    fn from(gradient: mirx::scene::RadialGradient) -> Self {
+        Self {
+            center: gradient.center.into(),
+            radius: gradient.radius.into(),
+            focal: gradient.focal.into(),
+            focal_radius: gradient.focal_radius.into(),
+            stops: Cow::Owned(gradient.stops.iter().copied().map(Into::into).collect()),
+            spread: gradient.spread.into(),
+            units: gradient.units.into(),
+            transform: gradient.transform.into(),
+        }
+    }
+}
+
+impl From<RadialGradient> for mirx::scene::RadialGradient {
+    fn from(gradient: RadialGradient) -> Self {
+        Self {
+            center: gradient.center.into(),
+            radius: gradient.radius.into(),
+            focal: gradient.focal.into(),
+            focal_radius: gradient.focal_radius.into(),
+            stops: Cow::Owned(gradient.stops.iter().copied().map(Into::into).collect()),
+            spread: gradient.spread.into(),
+            units: gradient.units.into(),
+            transform: gradient.transform.into(),
+        }
+    }
+}
+
+impl From<mirx::scene::Paint> for Paint {
+    fn from(paint: mirx::scene::Paint) -> Self {
+        match paint {
+            mirx::scene::Paint::Color(color) => Self::Color(color.into()),
+            mirx::scene::Paint::LinearGradient(gradient) => Self::LinearGradient(gradient.into()),
+            mirx::scene::Paint::RadialGradient(gradient) => Self::RadialGradient(gradient.into()),
+        }
+    }
+}
+
+impl From<Paint> for mirx::scene::Paint {
+    fn from(paint: Paint) -> Self {
+        match paint {
+            Paint::Color(color) => Self::Color(color.into()),
+            Paint::LinearGradient(gradient) => Self::LinearGradient(gradient.into()),
+            Paint::RadialGradient(gradient) => Self::RadialGradient(gradient.into()),
+        }
+    }
+}
+
 impl From<mirx::scene::CompositeMode> for CompositeMode {
     fn from(m: mirx::scene::CompositeMode) -> Self {
         match m {
@@ -326,7 +501,7 @@ impl From<mirx::scene::SceneOp> for SceneOp {
             } => Self::FillPath {
                 path: path.into(),
                 transform: transform.into(),
-                paint,
+                paint: paint.into(),
                 opa,
                 fill_rule: fill_rule.into(),
             },
@@ -343,11 +518,11 @@ impl From<mirx::scene::SceneOp> for SceneOp {
             } => Self::StrokePath {
                 path: path.into(),
                 transform: transform.into(),
-                paint,
+                paint: paint.into(),
                 width: width.into(),
                 opa,
-                line_cap,
-                line_join,
+                line_cap: line_cap.into(),
+                line_join: line_join.into(),
                 miter_limit: miter_limit.into(),
                 dash: dash
                     .iter()
@@ -556,7 +731,7 @@ impl From<SceneOp> for mirx::scene::SceneOp {
             } => Self::FillPath {
                 path: path.into(),
                 transform: transform.into(),
-                paint,
+                paint: paint.into(),
                 opa,
                 fill_rule: fill_rule.into(),
             },
@@ -573,11 +748,11 @@ impl From<SceneOp> for mirx::scene::SceneOp {
             } => Self::StrokePath {
                 path: path.into(),
                 transform: transform.into(),
-                paint,
+                paint: paint.into(),
                 width: width.into(),
                 opa,
-                line_cap,
-                line_join,
+                line_cap: line_cap.into(),
+                line_join: line_join.into(),
                 miter_limit: miter_limit.into(),
                 dash: dash
                     .iter()

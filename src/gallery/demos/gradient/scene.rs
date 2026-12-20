@@ -1,6 +1,7 @@
 use crate::path;
 use crate::prelude::draw::*;
-use crate::render::scene::GradientStop;
+use crate::render::paint::GradientStop;
+use crate::types::{Color, Fixed};
 
 pub(super) const LOGICAL_WIDTH: i32 = 480;
 pub(super) const LOGICAL_HEIGHT: i32 = 320;
@@ -28,31 +29,13 @@ pub(super) static RADIAL_DISC: Path = path!(
 );
 
 pub(super) static LINEAR_STOPS: [GradientStop; 3] = [
-    GradientStop {
-        offset: mirx::types::Fixed::ZERO,
-        color: mirx::types::Color::rgb(52, 196, 176),
-    },
-    GradientStop {
-        offset: mirx::types::Fixed::from_ratio(55, 100),
-        color: mirx::types::Color::rgb(68, 138, 224),
-    },
-    GradientStop {
-        offset: mirx::types::Fixed::ONE,
-        color: mirx::types::Color::rgb(246, 176, 72),
-    },
+    GradientStop::new(Fixed::ZERO, Color::rgb(52, 196, 176)),
+    GradientStop::new(Fixed::from_ratio(55, 100), Color::rgb(68, 138, 224)),
+    GradientStop::new(Fixed::ONE, Color::rgb(246, 176, 72)),
 ];
 
 pub(super) static RADIAL_STOPS: [GradientStop; 3] = [
-    GradientStop {
-        offset: mirx::types::Fixed::ZERO,
-        color: mirx::types::Color::rgb(255, 255, 255),
-    },
-    GradientStop {
-        offset: mirx::types::Fixed::from_ratio(42, 100),
-        color: mirx::types::Color::rgb(112, 218, 206),
-    },
-    GradientStop {
-        offset: mirx::types::Fixed::ONE,
-        color: mirx::types::Color::rgb(14, 92, 104),
-    },
+    GradientStop::new(Fixed::ZERO, Color::rgb(255, 255, 255)),
+    GradientStop::new(Fixed::from_ratio(42, 100), Color::rgb(112, 218, 206)),
+    GradientStop::new(Fixed::ONE, Color::rgb(14, 92, 104)),
 ];

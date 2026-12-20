@@ -675,6 +675,14 @@ mirror_opaque_copy! {
 #[mirui::native]
 impl MirxByteAlignment {
     pub const ONE: mirx::types::ByteAlignment = mirx::types::ByteAlignment::ONE;
+    pub const B1: mirx::types::ByteAlignment = mirx::types::ByteAlignment::B1;
+    pub const B4: mirx::types::ByteAlignment = mirx::types::ByteAlignment::B4;
+    pub const B8: mirx::types::ByteAlignment = mirx::types::ByteAlignment::B8;
+    pub const B16: mirx::types::ByteAlignment = mirx::types::ByteAlignment::B16;
+    pub const B32: mirx::types::ByteAlignment = mirx::types::ByteAlignment::B32;
+    pub const B64: mirx::types::ByteAlignment = mirx::types::ByteAlignment::B64;
+    pub const B128: mirx::types::ByteAlignment = mirx::types::ByteAlignment::B128;
+    pub const B256: mirx::types::ByteAlignment = mirx::types::ByteAlignment::B256;
 
     pub const fn new(
         bytes: u32,
@@ -1147,6 +1155,200 @@ mirror_opaque_copy! {
 // ---------------------------------------------------------------------------
 // Image & surface asset types (`mirx::image::*`)
 // ---------------------------------------------------------------------------
+
+mirror_opaque_copy! {
+    #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+    MirxSurfaceRequirements =
+        mirx::image::SurfaceRequirements as "SurfaceRequirements" at "image"
+}
+
+#[mirui::native]
+impl MirxSurfaceRequirements {
+    pub const fn new() -> mirx::image::SurfaceRequirements {
+        mirx::image::SurfaceRequirements::new()
+    }
+
+    pub const fn aligned(
+        alignment: mirx::types::ByteAlignment,
+    ) -> mirx::image::SurfaceRequirements {
+        mirx::image::SurfaceRequirements::aligned(alignment)
+    }
+
+    pub const fn with_base_alignment(
+        self,
+        alignment: mirx::types::ByteAlignment,
+    ) -> mirx::image::SurfaceRequirements {
+        self.0.with_base_alignment(alignment)
+    }
+
+    pub const fn with_plane_alignment(
+        self,
+        alignment: mirx::types::ByteAlignment,
+    ) -> mirx::image::SurfaceRequirements {
+        self.0.with_plane_alignment(alignment)
+    }
+
+    pub const fn with_width_multiple(self, multiple: u32) -> mirx::image::SurfaceRequirements {
+        self.0.with_width_multiple(multiple)
+    }
+
+    pub const fn with_height_multiple(self, multiple: u32) -> mirx::image::SurfaceRequirements {
+        self.0.with_height_multiple(multiple)
+    }
+
+    pub const fn with_stride_multiple(self, multiple: u32) -> mirx::image::SurfaceRequirements {
+        self.0.with_stride_multiple(multiple)
+    }
+
+    pub const fn base_alignment(self) -> mirx::types::ByteAlignment {
+        self.0.base_alignment()
+    }
+
+    pub const fn plane_alignment(self) -> mirx::types::ByteAlignment {
+        self.0.plane_alignment()
+    }
+
+    pub const fn width_multiple(self) -> u32 {
+        self.0.width_multiple()
+    }
+
+    pub const fn height_multiple(self) -> u32 {
+        self.0.height_multiple()
+    }
+
+    pub const fn stride_multiple(self) -> u32 {
+        self.0.stride_multiple()
+    }
+}
+
+#[mirui::native]
+impl Default for MirxSurfaceRequirements {
+    fn default() -> Self {
+        Self(mirx::image::SurfaceRequirements::default())
+    }
+}
+
+mirror_enum! {
+    #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
+    MirxDecodeExecution = mirx::image::DecodeExecution as "DecodeExecution" at "image" {
+        Reconstruct,
+        Compute,
+        DirectUpload,
+    }
+}
+
+mirror_enum! {
+    #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
+    MirxMemoryPlacement = mirx::image::MemoryPlacement as "MemoryPlacement" at "image" {
+        Cpu,
+        Flash,
+        SharedCoherent,
+        SharedNoncoherent,
+        Device,
+    }
+}
+
+mirror_enum! {
+    #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
+    MirxCacheSync = mirx::image::CacheSync as "CacheSync" at "image" {
+        None,
+        InvalidateBeforeRead,
+        CleanAfterWrite,
+    }
+}
+
+mirror_opaque_copy! {
+    #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+    MirxDecodeRequest = mirx::image::DecodeRequest as "DecodeRequest" at "image"
+}
+
+#[mirui::native]
+impl MirxDecodeRequest {
+    pub const fn new(requirements: mirx::image::SurfaceRequirements) -> mirx::image::DecodeRequest {
+        mirx::image::DecodeRequest::new(requirements)
+    }
+
+    pub const fn with_execution(
+        self,
+        execution: mirx::image::DecodeExecution,
+    ) -> mirx::image::DecodeRequest {
+        self.0.with_execution(execution)
+    }
+
+    pub const fn with_requirements(
+        self,
+        requirements: mirx::image::SurfaceRequirements,
+    ) -> mirx::image::DecodeRequest {
+        self.0.with_requirements(requirements)
+    }
+
+    pub const fn with_input(
+        self,
+        placement: mirx::image::MemoryPlacement,
+    ) -> mirx::image::DecodeRequest {
+        self.0.with_input(placement)
+    }
+
+    pub const fn with_output(
+        self,
+        placement: mirx::image::MemoryPlacement,
+    ) -> mirx::image::DecodeRequest {
+        self.0.with_output(placement)
+    }
+
+    pub const fn with_workspace(
+        self,
+        placement: mirx::image::MemoryPlacement,
+    ) -> mirx::image::DecodeRequest {
+        self.0.with_workspace(placement)
+    }
+
+    pub const fn with_workspace_alignment(
+        self,
+        alignment: mirx::types::ByteAlignment,
+    ) -> mirx::image::DecodeRequest {
+        self.0.with_workspace_alignment(alignment)
+    }
+
+    pub const fn requirements(self) -> mirx::image::SurfaceRequirements {
+        self.0.requirements()
+    }
+
+    pub const fn execution(self) -> mirx::image::DecodeExecution {
+        self.0.execution()
+    }
+
+    pub const fn input(self) -> mirx::image::MemoryPlacement {
+        self.0.input()
+    }
+
+    pub const fn output(self) -> mirx::image::MemoryPlacement {
+        self.0.output()
+    }
+
+    pub const fn workspace(self) -> mirx::image::MemoryPlacement {
+        self.0.workspace()
+    }
+
+    pub const fn workspace_alignment(self) -> mirx::types::ByteAlignment {
+        self.0.workspace_alignment()
+    }
+
+    pub const fn input_sync(self) -> mirx::image::CacheSync {
+        self.0.input_sync()
+    }
+
+    pub const fn output_sync(self) -> mirx::image::CacheSync {
+        self.0.output_sync()
+    }
+}
+
+#[mirui::native]
+impl Default for MirxDecodeRequest {
+    fn default() -> Self {
+        Self(mirx::image::DecodeRequest::default())
+    }
+}
 
 #[doc(hidden)]
 #[mirui::native(namespace = "mirx", name = "RegionError", path = "image")]

@@ -134,7 +134,7 @@ impl SwRenderer<'_> {
     ) {
         let mut path = core::mem::take(&mut self.scratch.primitive_path);
         path.set_arc(center, radius, start_angle, end_angle);
-        let paint = Paint::Color((*color).into());
+        let paint = Paint::Color(*color);
         self.stroke_commands_transformed(
             path.commands(),
             phys_clip,

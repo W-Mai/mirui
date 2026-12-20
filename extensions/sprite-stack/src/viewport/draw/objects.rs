@@ -659,11 +659,8 @@ fn draw_atlas<const STYLED: bool>(
         return Ok(());
     }
     let image = asset.atlas().read_pixels()?;
-    let table = (STYLED && material.palette.is_some()).then(|| {
-        image
-            .indexed_color_table()
-            .expect("validated indexed atlas")
-    });
+    let table = (STYLED && material.palette.is_some())
+        .then(|| image.indexed_palette().expect("validated indexed atlas"));
     for i in 0..d.layers().len() {
         let region = d.layers().get(i).expect("validated layer");
         let elevation = grid.elevation(i as u16, spacing);
@@ -678,7 +675,7 @@ fn draw_atlas<const STYLED: bool>(
                     let index =
                         usize::from(image.get_index(atlas_x, atlas_y).expect("atlas sample"));
                     let c = table.get(index).expect("validated palette index");
-                    (mirui::types::Color::rgba(c.r, c.g, c.b, c.a), Some(index))
+                    (c, Some(index))
                 } else {
                     (image.get_pixel(atlas_x, atlas_y), None)
                 };

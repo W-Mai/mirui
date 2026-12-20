@@ -115,10 +115,16 @@ fn translated_subrect_matches_masked_sampling_with_padding_and_half_pixel_ties()
 
 #[test]
 fn translated_blits_preserve_palette_alpha_and_fallback_outside_source() {
-    use mirx::{image::ColorFormat::I1, palette::ColorTableView};
+    use crate::render::texture::IndexedFormat;
 
-    let table = ColorTableView::from_rgba_bytes(&[1, 2, 3, 0, 91, 87, 129, 137]).unwrap();
-    let palette = Texture::from_indexed(&[0xa0, 0x50, 0xb0], 4, 3, I1, table).unwrap();
+    let palette = Texture::from_indexed(
+        &[0xa0, 0x50, 0xb0],
+        4,
+        3,
+        IndexedFormat::I1,
+        &[1, 2, 3, 0, 91, 87, 129, 137],
+    )
+    .unwrap();
     let direct = Texture::from_ref(&[213; 4 * 3 * 4], 4, 3, ColorFormat::RGBA8888).unwrap();
     let area = Rect::new(Fixed::HALF, Fixed::from_ratio(3, 4), 4, 3);
     for src in [&palette, &direct] {

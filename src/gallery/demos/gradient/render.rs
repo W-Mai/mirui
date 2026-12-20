@@ -5,20 +5,19 @@ use super::scene::{
 };
 use crate::prelude::draw::*;
 use crate::prelude::*;
+use crate::render::paint::{GradientUnits, LinearGradient, Paint, RadialGradient, SpreadMode};
 use crate::render::raster::FillRule;
-use crate::render::scene::{GradientUnits, LinearGradient, Paint, RadialGradient, SpreadMode};
 use crate::types::Transform;
 
-fn unit_point(x: f32, y: f32) -> mirx::types::Point {
+fn unit_point(x: f32, y: f32) -> Point {
     Point {
         x: Fixed::from_f32(x),
         y: Fixed::from_f32(y),
     }
-    .into()
 }
 
-fn unit(v: f32) -> mirx::types::Fixed {
-    Fixed::from_f32(v).into()
+fn unit(v: f32) -> Fixed {
+    Fixed::from_f32(v)
 }
 
 #[crate::component]
@@ -39,7 +38,7 @@ pub fn gradient_render(paint: paint!()) {
         stops: Cow::Borrowed(&LINEAR_STOPS),
         spread: SpreadMode::Pad,
         units: GradientUnits::ObjectBoundingBox,
-        transform: Transform::IDENTITY.into(),
+        transform: Transform::IDENTITY,
     });
     paint.draw(&DrawCommand::FillPath {
         path: &LINEAR_PANEL,
@@ -57,7 +56,7 @@ pub fn gradient_render(paint: paint!()) {
         stops: Cow::Borrowed(&RADIAL_STOPS),
         spread: SpreadMode::Pad,
         units: GradientUnits::ObjectBoundingBox,
-        transform: Transform::IDENTITY.into(),
+        transform: Transform::IDENTITY,
     });
     paint.draw(&DrawCommand::FillPath {
         path: &RADIAL_DISC,

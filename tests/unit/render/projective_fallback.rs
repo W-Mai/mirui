@@ -3,10 +3,10 @@ use crate::render::PosedGlyphs;
 use crate::render::canvas::Paint;
 use crate::render::command::CompositeMode;
 use crate::render::font::Font;
+use crate::render::paint::{GradientStop, GradientUnits, LinearGradient, SpreadMode};
 use crate::render::raster::{FillRule, LineCap, LineJoin};
 use crate::types::{Color, Point, Transform};
 use alloc::borrow::Cow;
-use mirx::scene::{GradientStop, GradientUnits, LinearGradient, SpreadMode};
 use textflow::placement::GlyphFrame;
 use textflow::shaping::{FlowPoint, GlyphId, PositionedGlyph};
 
@@ -326,27 +326,27 @@ fn translated_gradient_path_renders_inside_local_fallback() {
         Fixed::from_int(8),
     );
     let gradient = Paint::LinearGradient(LinearGradient {
-        start: mirx::types::Point::new(
-            mirx::types::Fixed::from_int(10),
-            mirx::types::Fixed::from_int(6),
+        start: crate::types::Point::new(
+            crate::types::Fixed::from_int(10),
+            crate::types::Fixed::from_int(6),
         ),
-        end: mirx::types::Point::new(
-            mirx::types::Fixed::from_int(30),
-            mirx::types::Fixed::from_int(6),
+        end: crate::types::Point::new(
+            crate::types::Fixed::from_int(30),
+            crate::types::Fixed::from_int(6),
         ),
         stops: Cow::Owned(alloc::vec![
             GradientStop {
-                offset: mirx::types::Fixed::ZERO,
-                color: mirx::types::Color::rgb(255, 0, 0),
+                offset: crate::types::Fixed::ZERO,
+                color: crate::types::Color::rgb(255, 0, 0),
             },
             GradientStop {
-                offset: mirx::types::Fixed::ONE,
-                color: mirx::types::Color::rgb(0, 0, 255),
+                offset: crate::types::Fixed::ONE,
+                color: crate::types::Color::rgb(0, 0, 255),
             },
         ]),
         spread: SpreadMode::Pad,
         units: GradientUnits::UserSpaceOnUse,
-        transform: mirx::types::Transform::IDENTITY,
+        transform: crate::types::Transform::IDENTITY,
     });
     let command = DrawCommand::FillPath {
         path: &path,
@@ -389,27 +389,27 @@ fn gradient_stroke_uses_bounded_local_fallback() {
         Fixed::from_int(8),
     );
     let gradient = Paint::LinearGradient(LinearGradient {
-        start: mirx::types::Point::new(
-            mirx::types::Fixed::from_int(8),
-            mirx::types::Fixed::from_int(8),
+        start: crate::types::Point::new(
+            crate::types::Fixed::from_int(8),
+            crate::types::Fixed::from_int(8),
         ),
-        end: mirx::types::Point::new(
-            mirx::types::Fixed::from_int(24),
-            mirx::types::Fixed::from_int(8),
+        end: crate::types::Point::new(
+            crate::types::Fixed::from_int(24),
+            crate::types::Fixed::from_int(8),
         ),
         stops: Cow::Owned(alloc::vec![
             GradientStop {
-                offset: mirx::types::Fixed::ZERO,
-                color: mirx::types::Color::rgb(255, 0, 0),
+                offset: crate::types::Fixed::ZERO,
+                color: crate::types::Color::rgb(255, 0, 0),
             },
             GradientStop {
-                offset: mirx::types::Fixed::ONE,
-                color: mirx::types::Color::rgb(0, 0, 255),
+                offset: crate::types::Fixed::ONE,
+                color: crate::types::Color::rgb(0, 0, 255),
             },
         ]),
         spread: SpreadMode::Pad,
         units: GradientUnits::UserSpaceOnUse,
-        transform: mirx::types::Transform::IDENTITY,
+        transform: crate::types::Transform::IDENTITY,
     });
     let command = DrawCommand::StrokePath {
         path: &path,

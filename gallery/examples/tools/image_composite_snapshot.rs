@@ -9,6 +9,9 @@ use std::time::Duration;
 
 use mirui::prelude::*;
 use mirui::render::command::{CompositeMode, DrawCommand};
+use mirui::render::paint::{
+    GradientStop, GradientUnits, LinearGradient, Paint, RadialGradient, SpreadMode,
+};
 use mirui::render::path::Path;
 use mirui::render::raster::FillRule;
 use mirui::render::sdl_gpu::SdlGpuFactory;
@@ -21,7 +24,6 @@ use mirui::surface::sdl_gpu::{SdlGpuConfig, SdlGpuDriver, SdlGpuSurface};
 #[cfg(feature = "wgpu")]
 use mirui::surface::wgpu_surface::WgpuSurface;
 use mirui::types::Transform;
-use mirx::scene::{GradientStop, GradientUnits, LinearGradient, Paint, RadialGradient, SpreadMode};
 
 use backend_snapshot_support::write_png;
 
@@ -91,45 +93,30 @@ fn draw_fixture(
             Fixed::from_int(18),
         );
         let mut paint = Paint::LinearGradient(LinearGradient {
-            start: mirx::types::Point::new(
-                mirx::types::Fixed::from_int(76),
-                mirx::types::Fixed::from_int(42),
-            ),
-            end: mirx::types::Point::new(
-                mirx::types::Fixed::from_int(242),
-                mirx::types::Fixed::from_int(187),
-            ),
+            start: Point::new(Fixed::from_int(76), Fixed::from_int(42)),
+            end: Point::new(Fixed::from_int(242), Fixed::from_int(187)),
             stops: Cow::Owned(vec![
-                GradientStop {
-                    offset: mirx::types::Fixed::ZERO,
-                    color: mirx::types::Color::rgb(52, 118, 255),
-                },
-                GradientStop {
-                    offset: mirx::types::Fixed::ONE,
-                    color: mirx::types::Color::rgb(250, 72, 120),
-                },
+                GradientStop::new(Fixed::ZERO, Color::rgb(52, 118, 255)),
+                GradientStop::new(Fixed::ONE, Color::rgb(250, 72, 120)),
             ]),
             spread: SpreadMode::Pad,
             units: GradientUnits::UserSpaceOnUse,
-            transform: mirx::types::Transform::IDENTITY,
+            transform: Transform::IDENTITY,
         });
         if matches!(gradient, GradientCase::Radial) {
             let Paint::LinearGradient(linear) = paint else {
                 unreachable!()
             };
-            let center = mirx::types::Point::new(
-                mirx::types::Fixed::from_ratio(1, 2),
-                mirx::types::Fixed::from_ratio(1, 2),
-            );
+            let center = Point::new(Fixed::from_ratio(1, 2), Fixed::from_ratio(1, 2));
             paint = Paint::RadialGradient(RadialGradient {
                 center,
                 focal: center,
-                radius: mirx::types::Fixed::from_ratio(1, 2),
-                focal_radius: mirx::types::Fixed::ZERO,
+                radius: Fixed::from_ratio(1, 2),
+                focal_radius: Fixed::ZERO,
                 stops: linear.stops,
                 spread: SpreadMode::Pad,
                 units: GradientUnits::ObjectBoundingBox,
-                transform: mirx::types::Transform::IDENTITY,
+                transform: Transform::IDENTITY,
             });
         }
         renderer.draw_request(&DrawRequest::new(

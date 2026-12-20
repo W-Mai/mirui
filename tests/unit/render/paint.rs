@@ -42,25 +42,25 @@ fn integer_axis_coordinates_preserve_lifting_and_wrapping() {
 #[test]
 fn stop_boundaries_match_right_continuous_integer_interpolation() {
     let colors = [
-        mirx::types::Color {
+        crate::types::Color {
             r: 19,
             g: 231,
             b: 87,
             a: 255,
         },
-        mirx::types::Color {
+        crate::types::Color {
             r: 254,
             g: 23,
             b: 99,
             a: 17,
         },
-        mirx::types::Color {
+        crate::types::Color {
             r: 0,
             g: 127,
             b: 251,
             a: 180,
         },
-        mirx::types::Color {
+        crate::types::Color {
             r: 231,
             g: 5,
             b: 18,
@@ -75,7 +75,7 @@ fn stop_boundaries_match_right_continuous_integer_interpolation() {
         [256, 256, 256, 256],
     ] {
         let stops: [_; 4] = core::array::from_fn(|i| GradientStop {
-            offset: mirx::types::Fixed::from_ratio(offsets[i], 256),
+            offset: crate::types::Fixed::from_ratio(offsets[i], 256),
             color: colors[i],
         });
         for count in 1..=4 {
@@ -122,18 +122,18 @@ fn stop_boundaries_match_right_continuous_integer_interpolation() {
     }
 }
 
-fn gradient(units: GradientUnits, transform: mirx::types::Transform) -> LinearGradient {
+fn gradient(units: GradientUnits, transform: crate::types::Transform) -> LinearGradient {
     LinearGradient {
-        start: mirx::types::Point::new(mirx::types::Fixed::ZERO, mirx::types::Fixed::ZERO),
-        end: mirx::types::Point::new(mirx::types::Fixed::ONE, mirx::types::Fixed::ZERO),
+        start: crate::types::Point::new(crate::types::Fixed::ZERO, crate::types::Fixed::ZERO),
+        end: crate::types::Point::new(crate::types::Fixed::ONE, crate::types::Fixed::ZERO),
         stops: Cow::Owned(alloc::vec![
             GradientStop {
-                offset: mirx::types::Fixed::ZERO,
-                color: mirx::types::Color::rgb(0, 0, 0),
+                offset: crate::types::Fixed::ZERO,
+                color: crate::types::Color::rgb(0, 0, 0),
             },
             GradientStop {
-                offset: mirx::types::Fixed::ONE,
-                color: mirx::types::Color::rgb(255, 0, 0),
+                offset: crate::types::Fixed::ONE,
+                color: crate::types::Color::rgb(255, 0, 0),
             },
         ]),
         spread: SpreadMode::Pad,
@@ -143,26 +143,26 @@ fn gradient(units: GradientUnits, transform: mirx::types::Transform) -> LinearGr
 }
 
 fn radial(
-    focal: mirx::types::Point,
-    focal_radius: mirx::types::Fixed,
-    transform: mirx::types::Transform,
+    focal: crate::types::Point,
+    focal_radius: crate::types::Fixed,
+    transform: crate::types::Transform,
 ) -> RadialGradient {
     RadialGradient {
-        center: mirx::types::Point::new(
-            mirx::types::Fixed::from_ratio(1, 2),
-            mirx::types::Fixed::from_ratio(1, 2),
+        center: crate::types::Point::new(
+            crate::types::Fixed::from_ratio(1, 2),
+            crate::types::Fixed::from_ratio(1, 2),
         ),
-        radius: mirx::types::Fixed::from_ratio(1, 2),
+        radius: crate::types::Fixed::from_ratio(1, 2),
         focal,
         focal_radius,
         stops: Cow::Owned(alloc::vec![
             GradientStop {
-                offset: mirx::types::Fixed::ZERO,
-                color: mirx::types::Color::rgb(0, 0, 0),
+                offset: crate::types::Fixed::ZERO,
+                color: crate::types::Color::rgb(0, 0, 0),
             },
             GradientStop {
-                offset: mirx::types::Fixed::ONE,
-                color: mirx::types::Color::rgb(255, 0, 0),
+                offset: crate::types::Fixed::ONE,
+                color: crate::types::Color::rgb(255, 0, 0),
             },
         ]),
         spread: SpreadMode::Pad,
@@ -195,12 +195,12 @@ fn integer_row_reuse_matches_independent_linear_sampling_in_any_order() {
             for draw in transforms {
                 let mut gradient = gradient(
                     GradientUnits::ObjectBoundingBox,
-                    mirx::types::Transform::IDENTITY,
+                    crate::types::Transform::IDENTITY,
                 );
                 gradient.spread = mode;
                 if vertical {
-                    gradient.end.x = mirx::types::Fixed::ZERO;
-                    gradient.end.y = mirx::types::Fixed::ONE;
+                    gradient.end.x = crate::types::Fixed::ZERO;
+                    gradient.end.y = crate::types::Fixed::ONE;
                 }
                 let bbox = Rect::new(-3, -2, 11, 7);
                 let paint = Paint::LinearGradient(gradient);
@@ -239,9 +239,9 @@ fn integer_row_reuse_matches_independent_linear_sampling_in_any_order() {
 
 #[test]
 fn radial_scanlines_match_independent_sampling_across_row_order_and_transforms() {
-    let center = mirx::types::Point::new(
-        mirx::types::Fixed::from_ratio(1, 2),
-        mirx::types::Fixed::from_ratio(1, 2),
+    let center = crate::types::Point::new(
+        crate::types::Fixed::from_ratio(1, 2),
+        crate::types::Fixed::from_ratio(1, 2),
     );
     let transforms = [
         Transform::IDENTITY,
@@ -267,17 +267,17 @@ fn radial_scanlines_match_independent_sampling_across_row_order_and_transforms()
         ] {
             for draw in transforms {
                 for paint_transform in [
-                    mirx::types::Transform::IDENTITY,
-                    mirx::types::Transform::translate(
-                        mirx::types::Fixed::from_ratio(3, 7),
-                        mirx::types::Fixed::from_ratio(-5, 9),
+                    crate::types::Transform::IDENTITY,
+                    crate::types::Transform::translate(
+                        crate::types::Fixed::from_ratio(3, 7),
+                        crate::types::Fixed::from_ratio(-5, 9),
                     ),
                 ] {
-                    let mut gradient = radial(center, mirx::types::Fixed::ZERO, paint_transform);
+                    let mut gradient = radial(center, crate::types::Fixed::ZERO, paint_transform);
                     gradient.spread = mode;
                     gradient.units = units;
                     if units == GradientUnits::UserSpaceOnUse {
-                        gradient.radius = mirx::types::Fixed::from_int(23);
+                        gradient.radius = crate::types::Fixed::from_int(23);
                     }
                     let bbox = Rect::new(-3, 4, 43, 29);
                     let paint = Paint::RadialGradient(gradient);
@@ -312,13 +312,13 @@ fn radial_scanlines_match_independent_sampling_across_row_order_and_transforms()
         }
     }
     for (focal, inner) in [
-        (center, mirx::types::Fixed::from_ratio(1, 8)),
+        (center, crate::types::Fixed::from_ratio(1, 8)),
         (
-            mirx::types::Point::new(mirx::types::Fixed::ZERO, mirx::types::Fixed::ZERO),
-            mirx::types::Fixed::ZERO,
+            crate::types::Point::new(crate::types::Fixed::ZERO, crate::types::Fixed::ZERO),
+            crate::types::Fixed::ZERO,
         ),
     ] {
-        let paint = Paint::RadialGradient(radial(focal, inner, mirx::types::Transform::IDENTITY));
+        let paint = Paint::RadialGradient(radial(focal, inner, crate::types::Transform::IDENTITY));
         assert!(matches!(
             GradientPaint::new(&paint, Transform::IDENTITY, Rect::new(0, 0, 40, 30)),
             Some(GradientPaint::Radial(_))
@@ -370,13 +370,13 @@ fn bounded_gradient_divisions_match_wide_arithmetic_at_numeric_limits() {
 fn integer_stop_colors_preserve_float_interpolation_and_normalized_offsets() {
     let check = |a: u8, b: u8, fraction: i64| {
         let amount = Fixed64::from_ratio(fraction, 65_536);
-        let start = mirx::types::Color {
+        let start = crate::types::Color {
             r: a,
             g: b,
             b: a ^ 0x55,
             a: 255 - a,
         };
-        let end = mirx::types::Color {
+        let end = crate::types::Color {
             r: b,
             g: a,
             b: b ^ 0xAA,
@@ -415,26 +415,26 @@ fn integer_stop_colors_preserve_float_interpolation_and_normalized_offsets() {
         }
     }
     for value in 0..=256 {
-        let offset = mirx::types::Fixed::from_ratio(value, 256);
+        let offset = crate::types::Fixed::from_ratio(value, 256);
         assert_eq!(stop_offset(offset), Fixed64::from_fixed(offset.into()));
     }
 }
 
 #[test]
 fn prepared_radial_endpoint_preserves_tiny_radii_and_square_boundaries() {
-    let center = mirx::types::Point::new(mirx::types::Fixed::ZERO, mirx::types::Fixed::ZERO);
+    let center = crate::types::Point::new(crate::types::Fixed::ZERO, crate::types::Fixed::ZERO);
     for radius in [
-        mirx::types::Fixed::from_ratio(1, 256),
-        mirx::types::Fixed::from_ratio(1, 2),
-        mirx::types::Fixed::ONE,
-        mirx::types::Fixed::from_int(2896),
-        mirx::types::Fixed::from_int(2897),
+        crate::types::Fixed::from_ratio(1, 256),
+        crate::types::Fixed::from_ratio(1, 2),
+        crate::types::Fixed::ONE,
+        crate::types::Fixed::from_int(2896),
+        crate::types::Fixed::from_int(2897),
     ] {
         for mode in [SpreadMode::Pad, SpreadMode::Repeat, SpreadMode::Reflect] {
             let mut gradient = radial(
                 center,
-                mirx::types::Fixed::ZERO,
-                mirx::types::Transform::IDENTITY,
+                crate::types::Fixed::ZERO,
+                crate::types::Transform::IDENTITY,
             );
             gradient.center = center;
             gradient.radius = radius;
@@ -472,9 +472,9 @@ fn prepared_radial_endpoint_preserves_tiny_radii_and_square_boundaries() {
 fn object_bbox_and_paint_transform_map_into_physical_pixels() {
     let gradient = gradient(
         GradientUnits::ObjectBoundingBox,
-        mirx::types::Transform::translate(
-            mirx::types::Fixed::from_ratio(1, 4),
-            mirx::types::Fixed::ZERO,
+        crate::types::Transform::translate(
+            crate::types::Fixed::from_ratio(1, 4),
+            crate::types::Fixed::ZERO,
         ),
     );
     let sampler = LinearPaint::new(
@@ -492,7 +492,7 @@ fn object_bbox_and_paint_transform_map_into_physical_pixels() {
 fn projective_sampler_recovers_the_original_paint_coordinate() {
     let paint = Paint::LinearGradient(gradient(
         GradientUnits::ObjectBoundingBox,
-        mirx::types::Transform::IDENTITY,
+        crate::types::Transform::IDENTITY,
     ));
     let bbox = Rect::new(10, 20, 100, 50);
     let projection =
@@ -511,23 +511,23 @@ fn projective_sampler_recovers_the_original_paint_coordinate() {
 
 #[test]
 fn duplicate_stops_form_a_hard_color_edge() {
-    let half = mirx::types::Fixed::from_ratio(1, 2);
+    let half = crate::types::Fixed::from_ratio(1, 2);
     let stops = [
         GradientStop {
-            offset: mirx::types::Fixed::ZERO,
-            color: mirx::types::Color::rgb(0, 0, 0),
+            offset: crate::types::Fixed::ZERO,
+            color: crate::types::Color::rgb(0, 0, 0),
         },
         GradientStop {
             offset: half,
-            color: mirx::types::Color::rgb(255, 0, 0),
+            color: crate::types::Color::rgb(255, 0, 0),
         },
         GradientStop {
             offset: half,
-            color: mirx::types::Color::rgb(0, 0, 255),
+            color: crate::types::Color::rgb(0, 0, 255),
         },
         GradientStop {
-            offset: mirx::types::Fixed::ONE,
-            color: mirx::types::Color::rgb(255, 255, 255),
+            offset: crate::types::Fixed::ONE,
+            color: crate::types::Color::rgb(255, 255, 255),
         },
     ];
     assert!(GradientStop::sequence_is_valid(&stops));
@@ -540,17 +540,17 @@ fn duplicate_stops_form_a_hard_color_edge() {
 
 #[test]
 fn centered_radial_parameters_match_the_general_solver_exactly() {
-    let center = mirx::types::Point::new(
-        mirx::types::Fixed::from_ratio(1, 2),
-        mirx::types::Fixed::from_ratio(1, 2),
+    let center = crate::types::Point::new(
+        crate::types::Fixed::from_ratio(1, 2),
+        crate::types::Fixed::from_ratio(1, 2),
     );
     let mut gradient = radial(
         center,
-        mirx::types::Fixed::ZERO,
-        mirx::types::Transform::IDENTITY,
+        crate::types::Fixed::ZERO,
+        crate::types::Transform::IDENTITY,
     );
     for radius in [1, 2, 7, 31, 127, 128, 129, 256, 1024] {
-        gradient.radius = mirx::types::Fixed::from_ratio(radius, 256);
+        gradient.radius = crate::types::Fixed::from_ratio(radius, 256);
         let sampler =
             RadialPaint::new(&gradient, Transform::IDENTITY, Rect::new(0, 0, 100, 50)).unwrap();
         for y in -35..=35 {
@@ -581,17 +581,17 @@ fn centered_radial_parameters_match_the_general_solver_exactly() {
 
 #[test]
 fn radial_endpoint_shortcut_preserves_repetition_and_large_square_boundaries() {
-    let center = mirx::types::Point::new(mirx::types::Fixed::ZERO, mirx::types::Fixed::ZERO);
+    let center = crate::types::Point::new(crate::types::Fixed::ZERO, crate::types::Fixed::ZERO);
     for radius in [1, 4096, 65536] {
         for mode in [SpreadMode::Pad, SpreadMode::Reflect, SpreadMode::Repeat] {
             let mut gradient = radial(
                 center,
-                mirx::types::Fixed::ZERO,
-                mirx::types::Transform::IDENTITY,
+                crate::types::Fixed::ZERO,
+                crate::types::Transform::IDENTITY,
             );
             gradient.center = center;
             gradient.units = GradientUnits::UserSpaceOnUse;
-            gradient.radius = mirx::types::Fixed::from_int(radius);
+            gradient.radius = crate::types::Fixed::from_int(radius);
             gradient.spread = mode;
             let sampler =
                 RadialPaint::new(&gradient, Transform::IDENTITY, Rect::new(0, 0, 100, 100))
@@ -613,12 +613,12 @@ fn radial_endpoint_shortcut_preserves_repetition_and_large_square_boundaries() {
 #[test]
 fn radial_focal_circle_and_object_bounds_map_as_an_ellipse() {
     let gradient = radial(
-        mirx::types::Point::new(
-            mirx::types::Fixed::from_ratio(1, 4),
-            mirx::types::Fixed::from_ratio(1, 2),
+        crate::types::Point::new(
+            crate::types::Fixed::from_ratio(1, 4),
+            crate::types::Fixed::from_ratio(1, 2),
         ),
-        mirx::types::Fixed::ZERO,
-        mirx::types::Transform::IDENTITY,
+        crate::types::Fixed::ZERO,
+        crate::types::Transform::IDENTITY,
     );
     let sampler =
         RadialPaint::new(&gradient, Transform::IDENTITY, Rect::new(0, 0, 100, 50)).unwrap();
@@ -631,14 +631,14 @@ fn radial_focal_circle_and_object_bounds_map_as_an_ellipse() {
 #[test]
 fn radial_paint_transform_moves_the_focal_circle() {
     let gradient = radial(
-        mirx::types::Point::new(
-            mirx::types::Fixed::from_ratio(1, 4),
-            mirx::types::Fixed::from_ratio(1, 2),
+        crate::types::Point::new(
+            crate::types::Fixed::from_ratio(1, 4),
+            crate::types::Fixed::from_ratio(1, 2),
         ),
-        mirx::types::Fixed::ZERO,
-        mirx::types::Transform::translate(
-            mirx::types::Fixed::from_ratio(1, 4),
-            mirx::types::Fixed::ZERO,
+        crate::types::Fixed::ZERO,
+        crate::types::Transform::translate(
+            crate::types::Fixed::from_ratio(1, 4),
+            crate::types::Fixed::ZERO,
         ),
     );
     let sampler =
@@ -649,14 +649,14 @@ fn radial_paint_transform_moves_the_focal_circle() {
 
 #[test]
 fn radial_focal_radius_sets_the_inner_circle() {
-    let center = mirx::types::Point::new(
-        mirx::types::Fixed::from_ratio(1, 2),
-        mirx::types::Fixed::from_ratio(1, 2),
+    let center = crate::types::Point::new(
+        crate::types::Fixed::from_ratio(1, 2),
+        crate::types::Fixed::from_ratio(1, 2),
     );
     let gradient = radial(
         center,
-        mirx::types::Fixed::from_ratio(1, 10),
-        mirx::types::Transform::IDENTITY,
+        crate::types::Fixed::from_ratio(1, 10),
+        crate::types::Transform::IDENTITY,
     );
     let sampler =
         RadialPaint::new(&gradient, Transform::IDENTITY, Rect::new(0, 0, 100, 50)).unwrap();
@@ -667,9 +667,9 @@ fn radial_focal_radius_sets_the_inner_circle() {
 #[test]
 fn radial_non_nested_circles_leave_uncovered_pixels_transparent() {
     let mut gradient = radial(
-        mirx::types::Point::new(mirx::types::Fixed::ZERO, mirx::types::Fixed::ZERO),
-        mirx::types::Fixed::ZERO,
-        mirx::types::Transform::IDENTITY,
+        crate::types::Point::new(crate::types::Fixed::ZERO, crate::types::Fixed::ZERO),
+        crate::types::Fixed::ZERO,
+        crate::types::Transform::IDENTITY,
     );
     let sampler =
         RadialPaint::new(&gradient, Transform::IDENTITY, Rect::new(0, 0, 100, 50)).unwrap();
