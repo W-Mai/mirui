@@ -16,7 +16,7 @@ pub(super) const FLIGHT_FONT: FontToken = FontToken::custom("pixel-flight-ui");
 #[mirui::compose]
 pub(super) fn build_widgets(model: model!(FlightModel), profile: Profile) {
     if profile == Profile::Desktop {
-        let font = Font::from_mirx(
+        let font = Font::from_mirx_with(
             "Flight UI",
             12,
             include_bytes!("../../../../src/gallery/demos/assets/nearby-menu.mirx"),

@@ -89,7 +89,7 @@ where
 #[compose]
 fn parity_content() {
     res!(FontManager).with(|manager| {
-        let font = Font::from_mirx(
+        let font = Font::from_mirx_with(
             "MiSans UI",
             16,
             FONT_BYTES,

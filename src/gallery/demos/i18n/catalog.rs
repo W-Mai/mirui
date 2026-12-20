@@ -17,7 +17,7 @@ pub(super) const TRANSLATIONS: &[Translation] = &[
 ];
 
 pub(super) fn register_font(manager: &FontManager) {
-    let font = Font::from_mirx("MiSans UI", 14, UI_FONT, &mirx::reader::PayloadLimits::HOST)
+    let font = Font::from_mirx_with("MiSans UI", 14, UI_FONT, &mirx::reader::PayloadLimits::HOST)
         .expect("UI font");
     manager.add_static(TOKEN_CJK, font);
 }

@@ -61,13 +61,7 @@ fn main() {
     let mut app = App::new(backend);
     app.with_default_systems();
 
-    let font = Font::from_mirx(
-        "MiSans UI",
-        16,
-        FONT_BYTES,
-        &mirx::reader::PayloadLimits::HOST,
-    )
-    .expect("parse production UI font");
+    let font = Font::from_mirx("MiSans UI", 16, FONT_BYTES).expect("parse production UI font");
 
     let root = app
         .spawn_root()

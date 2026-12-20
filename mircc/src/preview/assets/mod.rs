@@ -20,8 +20,9 @@ use mirui::core::cache::Handle;
 use mirui::ecs::{Entity, MonoClock};
 use mirui::prelude::*;
 use mirui::render::font::FontManager;
+use mirui::render::mirx::MirxDecodeOptions;
 use mirui::render::scene::Scene;
-use mirui::render::texture::{ColorFormat, MirxTextureOptions, Texture};
+use mirui::render::texture::{ColorFormat, Texture};
 use mirui::surface::framebuf::FramebufSurface;
 use mirui::types::{Dimension, Fixed, PhysicalRect, Rect};
 use mirui::ui::layout::{AlignItems, JustifyContent, Padding, Position};
@@ -609,9 +610,9 @@ pub(super) fn decode_image_asset(
         let surface_view = flat
             .surface()
             .map_err(|err| format!("invalid flat IMAGE surface: {err:?}"))?;
-        let tex = Texture::from_mirx_image_owned(
+        let tex = Texture::from_image(
             mirx::image::ImageView::Raw(surface_view),
-            MirxTextureOptions::default(),
+            MirxDecodeOptions::host(),
         )
         .map_err(|err| format!("failed to decode flat IMAGE: {err:?}"))?;
         let primary = format!("{}×{}", flat.width(), flat.height());
@@ -635,7 +636,7 @@ pub(super) fn decode_image_asset(
         .map_err(|err| format!("failed to read IMAGE chunk: {err:?}"))?
         .ok_or_else(|| "selected chunk is not an IMAGE".to_string())?;
     let surface = image_ref.surface();
-    let tex = Texture::from_mirx_image_owned(image_ref, MirxTextureOptions::default())
+    let tex = Texture::from_image(image_ref, MirxDecodeOptions::host())
         .map_err(|err| format!("failed to decode IMAGE payload: {err:?}"))?;
     let primary = format!("{}×{}", surface.width(), surface.height());
     let fmt = format!("{:?}", tex.sample_format());

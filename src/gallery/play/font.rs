@@ -35,9 +35,9 @@ where
 {
     fn build(&mut self, app: &mut App<B, F>) {
         let limits = &mirx::reader::PayloadLimits::HOST;
-        let geist = Font::from_mirx("MIRUI Play", 12, GEIST_BYTES, limits)
+        let geist = Font::from_mirx_with("MIRUI Play", 12, GEIST_BYTES, limits)
             .expect("MIRUI Play font must decode");
-        let misans = Font::from_mirx("MIRUI Play CJK", 12, FONT_BYTES, limits)
+        let misans = Font::from_mirx_with("MIRUI Play CJK", 12, FONT_BYTES, limits)
             .expect("MIRUI Play CJK font must decode");
         register_every_role(app, geist);
         if let Some(manager) = app.world.resource::<FontManager>() {
@@ -60,7 +60,7 @@ where
     F: RendererFactory<B>,
 {
     fn build(&mut self, app: &mut App<B, F>) {
-        let font = Font::from_mirx(
+        let font = Font::from_mirx_with(
             "MIRUI Pixel",
             GRID,
             PIXEL_FONT_BYTES,

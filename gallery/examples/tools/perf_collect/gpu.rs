@@ -139,23 +139,19 @@ pub(super) fn run() -> Result<(), String> {
         "page_studio" => page_studio::app_builder(backend),
         "shapes" => App::builder(backend),
         _ => {
-            let font = Font::from_mirx(
-                "MIRUI Play",
-                12,
-                if coverage {
-                    include_bytes!(concat!(
-                        env!("CARGO_MANIFEST_DIR"),
-                        "/../src/gallery/demos/assets/misans_ui.mirx"
-                    ))
-                } else {
-                    include_bytes!(concat!(
-                        env!("CARGO_MANIFEST_DIR"),
-                        "/../src/gallery/demos/assets/play_ui.mirx"
-                    ))
-                },
-                &mirx::reader::PayloadLimits::HOST,
-            )
-            .map_err(|error| format!("font: {error:?}"))?;
+            let font_bytes: &'static [u8] = if coverage {
+                include_bytes!(concat!(
+                    env!("CARGO_MANIFEST_DIR"),
+                    "/../src/gallery/demos/assets/misans_ui.mirx"
+                ))
+            } else {
+                include_bytes!(concat!(
+                    env!("CARGO_MANIFEST_DIR"),
+                    "/../src/gallery/demos/assets/play_ui.mirx"
+                ))
+            };
+            let font = Font::from_mirx("MIRUI Play", 12, font_bytes)
+                .map_err(|error| format!("font: {error}"))?;
             App::builder(backend)
                 .with_fonts(FontManager::new(mirui::core::cache::MaxSize::Unbound, font))
         }

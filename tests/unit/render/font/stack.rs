@@ -139,7 +139,6 @@ fn registered_fallback_face_closes_every_stack() {
             "backing",
             20,
             include_bytes!("../../../../src/gallery/demos/assets/play_pixel.mirx"),
-            &::mirx::reader::PayloadLimits::HOST,
         )
         .unwrap(),
     );

@@ -397,3 +397,25 @@ fn record_stream_accumulates_a_frame() {
     assert!(matches!(scene.ops[0], SceneOp::Line { .. }));
     assert!(matches!(scene.ops[1], SceneOp::Line { .. }));
 }
+
+#[test]
+fn scene_from_mirx_and_decode_with_roundtrip() {
+    let mut scene = Scene::new();
+    scene.extend_from_slice(SCENE);
+    let payload = scene.encode().unwrap();
+    let decoded = Scene::decode_with(&payload, &mirx::reader::PayloadLimits::EMBEDDED).unwrap();
+    assert_eq!(decoded, scene);
+
+    let mirx_scene =
+        mirx::scene::Scene::decode_with_limits(&payload, &mirx::reader::PayloadLimits::EMBEDDED)
+            .unwrap();
+    let mut doc = mirx::Document::new();
+    doc.push_vector(&mirx_scene).unwrap();
+    let container = doc.encode(&Default::default()).unwrap();
+
+    let loaded = Scene::from_mirx(&container).unwrap();
+    assert_eq!(loaded, scene);
+    let loaded_owned =
+        Scene::from_mirx_with(container, &mirx::reader::PayloadLimits::EMBEDDED).unwrap();
+    assert_eq!(loaded_owned, scene);
+}

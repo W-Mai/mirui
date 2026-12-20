@@ -672,18 +672,36 @@ impl Default for Font {
     /// Opens the embedded ASCII MIRX font at 8 px; clones share its provider.
     #[native(no_panic = "embedded font is validated during asset generation")]
     fn default() -> Self {
-        Self::from_mirx(
-            "default",
-            8,
+        let provider = mirx::MirxFontProvider::from_mirx(
             include_bytes!("assets/default.mirx"),
             &::mirx::reader::PayloadLimits::EMBEDDED,
         )
-        .expect("embedded font is validated during asset generation")
+        .expect("embedded font is validated during asset generation");
+        Self {
+            family: Cow::Borrowed("default"),
+            size: 8,
+            provider: Rc::new(provider),
+        }
     }
 }
 
 #[mirui::native]
 impl Font {
+    /// Derives a handle to the same underlying font face at a new logical pixel
+    /// size in `O(1)` without re-parsing or duplicating glyph storage.
+    ///
+    /// Returns `None` if `size == 0`.
+    pub fn with_size(&self, size: u16) -> Option<Self> {
+        if size == 0 {
+            return None;
+        }
+        Some(Self {
+            family: self.family.clone(),
+            size,
+            provider: Rc::clone(&self.provider),
+        })
+    }
+
     pub fn face_id(&self) -> FontFaceId {
         self.provider.face_id()
     }

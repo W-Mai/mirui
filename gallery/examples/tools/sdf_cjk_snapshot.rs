@@ -24,13 +24,7 @@ use mirui::ui::widgets::Text;
 const ATLAS_BYTES: &[u8] = include_bytes!("../../../tests/fixtures/misans_sdf_cjk_32.mirx");
 
 fn load_misans_font() -> Font {
-    Font::from_mirx(
-        "MiSans-Regular",
-        32,
-        ATLAS_BYTES,
-        &mirx::reader::PayloadLimits::HOST,
-    )
-    .expect("parse font")
+    Font::from_mirx("MiSans-Regular", 32, ATLAS_BYTES).expect("parse font")
 }
 
 #[compose]

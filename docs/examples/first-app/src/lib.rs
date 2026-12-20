@@ -50,8 +50,7 @@ impl Chapter {
 
 /// Load the typeface shared by the book chapters and interactive recipes.
 pub fn fonts() -> FontManager {
-    let font = Font::from_mirx("Geist", 14, UI_FONT, &Default::default())
-        .expect("decode the bundled tutorial font");
+    let font = Font::from_mirx("Geist", 14, UI_FONT).expect("decode the bundled tutorial font");
     FontManager::new(MaxSize::Unbound, font)
 }
 

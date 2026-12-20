@@ -75,7 +75,7 @@ fn raw_file_and_caller_reconstruction_keep_indices_and_palette() {
         .push_image(&RawImageAsset::new(descriptor, &[&samples]).with_color_table(&colors))
         .unwrap();
     document.set_primary(chunk).unwrap();
-    let bytes = alloc::boxed::Box::leak(
+    let bytes: &'static [u8] = alloc::boxed::Box::leak(
         document
             .encode(&mirx::document::EncodeOptions::new())
             .unwrap()
@@ -89,7 +89,7 @@ fn raw_file_and_caller_reconstruction_keep_indices_and_palette() {
     assert_eq!(source.indexed_format(), Some(IndexedFormat::I1));
     let pixels = source.read_pixels().unwrap();
     assert_eq!(pixels.bytes(), samples);
-    let plan = Texture::plan_mirx(bytes, super::super::MirxTextureOptions::new(), &mut []).unwrap();
+    let plan = Texture::plan_mirx(bytes, super::super::MirxDecodeOptions::new(), &mut []).unwrap();
     assert_eq!(plan.output_len(), samples.len());
     let mut out = [0; 2];
     let decoded = plan.decode_into(&mut out, &mut []).unwrap();
@@ -104,7 +104,7 @@ fn raw_file_and_caller_reconstruction_keep_indices_and_palette() {
 
 #[test]
 fn owned_indexed_decode_checks_storage_before_copy_and_keeps_the_table() {
-    use crate::render::texture::{MirxLoadError, MirxTextureOptions, open_mirx_image};
+    use crate::render::texture::{MirxDecodeOptions, MirxLoadError, open_mirx_image};
     let colors = [1, 2, 4, 129, 255, 0, 0, 255];
     let samples = [0b1011_1000, 0b0011_0000];
     let owned = {
@@ -117,13 +117,13 @@ fn owned_indexed_decode_checks_storage_before_copy_and_keeps_the_table() {
         let mut bytes = document
             .encode(&mirx::document::EncodeOptions::new())
             .unwrap();
-        let image = open_mirx_image(&bytes, mirx::reader::PayloadLimits::EMBEDDED).unwrap();
-        let options = MirxTextureOptions::new().with_memory_limit(samples.len() + colors.len() - 1);
+        let image = open_mirx_image(&bytes, &mirx::reader::PayloadLimits::EMBEDDED).unwrap();
+        let options = MirxDecodeOptions::new().with_memory_limit(samples.len() + colors.len() - 1);
         assert!(matches!(
-            Texture::from_mirx_image_owned(image, options),
+            Texture::from_image(image, options),
             Err(MirxLoadError::MemoryLimit)
         ));
-        let texture = Texture::from_mirx_image_owned(image, MirxTextureOptions::new()).unwrap();
+        let texture = Texture::from_image(image, MirxDecodeOptions::new()).unwrap();
         bytes.fill(0);
         texture
     };

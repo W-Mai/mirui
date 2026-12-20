@@ -17,20 +17,16 @@ use crate::render::font::{Font, FontManager};
 #[compose]
 pub(super) fn register_fonts() {
     res!(FontManager).with(|manager| {
-        let base = Font::from_mirx(
+        let base = Font::from_mirx_with(
             "Orbit Console",
             14,
             FONT_BYTES,
             &mirx::reader::PayloadLimits::HOST,
         )
         .expect("Orbit Console font must decode");
-        let mut body = base.clone();
-        body.size = 14;
-        let mut heading = base.clone();
-        heading.size = 24;
-        let mut mono = base;
-        mono.size = 11;
-        manager.add_static(FontToken::Default, body);
+        let heading = base.with_size(24).expect("nonzero heading size");
+        let mono = base.with_size(11).expect("nonzero mono size");
+        manager.add_static(FontToken::Default, base);
         manager.add_static(FontToken::Heading, heading);
         manager.add_static(FontToken::Mono, mono);
     });

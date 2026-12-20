@@ -560,10 +560,25 @@ fn from_mirx_zero_copy_borrow() {
 #[test]
 fn raw_mirx_with_explicit_reconstruction_owns_the_output() {
     let bytes = build_flat_rgb565_2x1();
-    let options = MirxTextureOptions::new().with_input_memory(mirx::image::MemoryPlacement::Flash);
+    let options = MirxDecodeOptions::embedded().with_request(
+        mirx::image::DecodeRequest::new(mirx::image::SurfaceRequirements::new())
+            .with_input(mirx::image::MemoryPlacement::Flash),
+    );
     let tex = Texture::from_mirx_with(bytes, options).unwrap();
     assert!(matches!(&tex.buf, TexBuf::Aligned(_)));
     assert_eq!(tex.buf.as_slice(), &[0xAA, 0xBB, 0xCC, 0xDD]);
+}
+
+#[test]
+fn from_mirx_accepts_owned_runtime_bytes_and_boxed_slices() {
+    let static_bytes = build_flat_rgb565_2x1();
+    let from_vec = Texture::from_mirx(static_bytes.to_vec()).unwrap();
+    assert!(matches!(&from_vec.buf, TexBuf::Aligned(_)));
+    assert_eq!(from_vec.buf.as_slice(), &[0xAA, 0xBB, 0xCC, 0xDD]);
+
+    let boxed: alloc::boxed::Box<[u8]> = static_bytes.to_vec().into_boxed_slice();
+    let from_box = Texture::from_mirx(boxed).unwrap();
+    assert_eq!(from_box.buf.as_slice(), &[0xAA, 0xBB, 0xCC, 0xDD]);
 }
 
 #[test]
@@ -606,7 +621,7 @@ fn mirx_plan_applies_gpu_width_stride_and_address_constraints() {
         .with_plane_alignment(mirx::types::ByteAlignment::new(64).unwrap())
         .with_width_multiple(64)
         .with_stride_multiple(64);
-    let options = MirxTextureOptions::new().with_requirements(requirements);
+    let options = MirxDecodeOptions::new().with_requirements(requirements);
     let tex = Texture::from_mirx_with(bytes, options).unwrap();
     assert_eq!(tex.width, 2);
     assert_eq!(tex.height, 1);
@@ -632,18 +647,25 @@ fn mirx_plan_decodes_into_fixed_caller_storage() {
     let requirements = mirx::image::SurfaceRequirements::new()
         .with_base_alignment(mirx::types::ByteAlignment::new(64).unwrap())
         .with_stride_multiple(64);
-    let options = MirxTextureOptions::new()
-        .with_requirements(requirements)
-        .with_input_memory(mirx::image::MemoryPlacement::Flash)
-        .with_output_memory(mirx::image::MemoryPlacement::SharedNoncoherent)
-        .with_workspace_memory(mirx::image::MemoryPlacement::SharedCoherent)
-        .with_workspace_alignment(mirx::types::ByteAlignment::new(64).unwrap());
+    let options = MirxDecodeOptions::embedded().with_request(
+        mirx::image::DecodeRequest::new(requirements)
+            .with_input(mirx::image::MemoryPlacement::Flash)
+            .with_output(mirx::image::MemoryPlacement::SharedNoncoherent)
+            .with_workspace(mirx::image::MemoryPlacement::SharedCoherent)
+            .with_workspace_alignment(mirx::types::ByteAlignment::B64),
+    );
     let mut groups = [None];
     let plan = Texture::plan_mirx(bytes, options, &mut groups).unwrap();
+    assert_eq!(plan.output_requirements().byte_len(), 64);
+    assert_eq!(plan.output_requirements().base_alignment(), 64);
+    assert_eq!(plan.workspace_requirements().byte_len(), 6);
+    assert_eq!(plan.workspace_requirements().base_alignment(), 64);
     assert_eq!(plan.output_len(), 64);
     assert_eq!(plan.output_alignment(), 64);
     assert_eq!(plan.workspace_len(), 6);
     assert_eq!(plan.workspace_alignment(), 64);
+    assert_eq!(plan.input_alignment(), mirx::types::ByteAlignment::B1);
+    assert!(plan.input_addresses_are_aligned());
     assert_eq!(plan.decode_request(), options.decode_request());
     assert_eq!(plan.input_sync(), mirx::image::CacheSync::None);
     assert_eq!(plan.output_sync(), mirx::image::CacheSync::CleanAfterWrite);
@@ -661,16 +683,20 @@ fn mirx_plan_decodes_into_fixed_caller_storage() {
 #[test]
 fn managed_mirx_load_rejects_external_memory_and_invalid_execution() {
     let bytes = build_encoded_rgb(TestCoding::Rle);
-    let external =
-        MirxTextureOptions::new().with_output_memory(mirx::image::MemoryPlacement::SharedCoherent);
+    let external = MirxDecodeOptions::embedded().with_request(
+        mirx::image::DecodeRequest::new(mirx::image::SurfaceRequirements::new())
+            .with_output(mirx::image::MemoryPlacement::SharedCoherent),
+    );
     assert!(matches!(
         Texture::from_mirx_with(bytes, external),
         Err(MirxLoadError::ExternalMemoryRequired)
     ));
 
     let bad: &'static [u8] = Box::leak(Box::new([0u8; 8]));
-    let direct =
-        MirxTextureOptions::new().with_execution(mirx::image::DecodeExecution::DirectUpload);
+    let direct = MirxDecodeOptions::embedded().with_request(
+        mirx::image::DecodeRequest::new(mirx::image::SurfaceRequirements::new())
+            .with_execution(mirx::image::DecodeExecution::DirectUpload),
+    );
     assert!(matches!(
         Texture::from_mirx_with(bad, direct),
         Err(MirxLoadError::Request(
@@ -719,10 +745,10 @@ fn texture_manager() -> ResourceManager<Texture<'static>> {
 }
 
 #[test]
-fn add_mirx_bytes_populates_probe_and_value() {
+fn add_mirx_populates_probe_and_value() {
     let m = texture_manager();
     let bytes = build_flat_rgb565_2x1();
-    m.add_mirx_bytes("logo", bytes).expect("register ok");
+    m.add_mirx("logo", bytes).expect("register ok");
 
     assert_eq!(
         m.probe("logo"),
@@ -739,10 +765,10 @@ fn add_mirx_bytes_populates_probe_and_value() {
 }
 
 #[test]
-fn add_mirx_bytes_probes_then_caches_decoded_storage() {
+fn add_mirx_probes_then_caches_decoded_storage() {
     let m = texture_manager();
     let bytes = build_encoded_rgb(TestCoding::Lz4);
-    m.add_mirx_bytes("compressed", bytes).unwrap();
+    m.add_mirx("compressed", bytes).unwrap();
 
     assert_eq!(
         m.probe("compressed"),
@@ -760,14 +786,16 @@ fn add_mirx_bytes_probes_then_caches_decoded_storage() {
 }
 
 #[test]
-fn add_mirx_bytes_rejects_bad_input() {
+fn add_mirx_rejects_bad_input() {
     let m = texture_manager();
     let bad: &'static [u8] = Box::leak(Box::new([0u8; 8]));
-    let err = m.add_mirx_bytes("bad", bad).unwrap_err();
+    let err = m.add_mirx("bad", bad).unwrap_err();
     assert!(matches!(
         err,
         MirxLoadError::Read(mirx::reader::ReadError::BadMagic)
     ));
+    assert!(!alloc::format!("{err}").is_empty());
+    assert!(core::error::Error::source(&err).is_some());
 }
 
 #[test]
@@ -775,7 +803,11 @@ fn mirx_loader_resolves_via_chain() {
     let m = texture_manager();
     let bytes = build_flat_rgb565_2x1();
     m.add_loader(MirxLoader::new(move |t| {
-        if t == "via-loader" { Some(bytes) } else { None }
+        if t == "via-loader" {
+            Some(bytes.to_vec())
+        } else {
+            None
+        }
     }));
 
     let tex = m.resolve("via-loader");
@@ -820,7 +852,7 @@ fn mirx_from_with_and_plan_respect_custom_payload_limits_for_critical_image() {
     let bytes: &'static [u8] =
         Box::leak(doc.encode(&Default::default()).unwrap().into_boxed_slice());
 
-    // Default EMBEDDED limits reject the oversized critical IMAGE chunk at container open.
+    // Explicit EMBEDDED limits reject the oversized critical IMAGE chunk at container open.
     assert!(
         mirx::Reader::open_for::<mirx::image::ImageView<'_>>(
             bytes,
@@ -828,13 +860,22 @@ fn mirx_from_with_and_plan_respect_custom_payload_limits_for_critical_image() {
         )
         .is_err()
     );
-    assert!(Texture::from_mirx(bytes).is_err());
+    assert!(Texture::from_mirx_with(bytes, MirxDecodeOptions::embedded()).is_err());
+    assert!(Texture::probe_mirx_with(bytes, MirxDecodeOptions::embedded()).is_err());
 
-    // Explicit HOST limits must reach container preflight as well as decode planning.
-    let options = MirxTextureOptions::new().with_limits(PayloadLimits::HOST);
+    // Explicit HOST limits must reach container preflight, probe, manager, and decode planning.
+    let options = MirxDecodeOptions::host();
+    let meta = Texture::probe_mirx_with(bytes, options).expect("probe_mirx_with accepts HOST");
+    assert_eq!((meta.width, meta.height), (256, 257));
     let tex = Texture::from_mirx_with(bytes, options).expect("HOST limits accepted");
     assert_eq!(tex.width(), 256);
     assert_eq!(tex.height(), 257);
+
+    let manager = texture_manager();
+    manager
+        .add_mirx_with("big", bytes, options)
+        .expect("add_mirx_with honors HOST limits in probe");
+    assert_eq!(manager.probe("big"), Some(meta));
 
     let mut slots = [None];
     let plan = Texture::plan_mirx(bytes, options, &mut slots).expect("plan_mirx accepts HOST");

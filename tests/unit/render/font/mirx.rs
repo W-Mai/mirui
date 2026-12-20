@@ -319,7 +319,7 @@ fn owned_mirx_font_opens_runtime_bytes_without_static_leak() {
 
     let bytes = include_bytes!("../../../../src/render/font/assets/default.mirx").to_vec();
     let byte_len = bytes.len();
-    let font = Font::from_mirx_owned(
+    let font = Font::from_mirx_with(
         alloc::string::String::from("runtime-default"),
         8,
         bytes,
@@ -335,6 +335,12 @@ fn owned_mirx_font_opens_runtime_bytes_without_static_leak() {
     let raster = font.raster(glyph_id, 8).expect("raster glyph present");
     assert!(raster.region.is_some());
     assert_eq!(font.metrics(8), Font::default().metrics(8));
+
+    // O(1) size derivation shares the same underlying provider.
+    let larger = font.with_size(24).expect("nonzero size");
+    assert_eq!(larger.size, 24);
+    assert_eq!(larger.face_id(), font.face_id());
+    assert!(font.with_size(0).is_none());
 }
 
 #[test]
@@ -389,7 +395,7 @@ fn owned_mirx_payload_matches_static_provider_metrics_and_raster() {
         .encode()
         .unwrap();
 
-    let font = Font::from_mirx_payload_owned("owned-atlas", 16, payload, &PayloadLimits::HOST)
+    let font = Font::from_mirx_payload_with("owned-atlas", 16, payload, &PayloadLimits::HOST)
         .expect("owned MIRX payload should open");
     let glyph_id = font.map_char('A').unwrap();
     assert_eq!(
@@ -402,4 +408,38 @@ fn owned_mirx_payload_matches_static_provider_metrics_and_raster() {
         (region.x(), region.y(), region.width(), region.height()),
         (3, 1, 3, 2)
     );
+}
+
+#[test]
+fn font_from_mirx_transparently_decodes_encoded_glyphs_and_reports_errors() {
+    use crate::core::cache::HasSize;
+
+    // Wrap the encoded FONT payload into a complete MIRX container.
+    let payload = encoded_face_payload();
+    let view = mirx::font::FontView::open(payload, &PayloadLimits::HOST).unwrap();
+    let mut doc = mirx::Document::new_with_limits(&PayloadLimits::HOST);
+    doc.push_font_view(view).unwrap();
+    let container = doc.encode(&Default::default()).unwrap();
+
+    // Both owned Vec<u8> and static &'static [u8] transparently decode encoded glyphs.
+    let owned = Font::from_mirx("encoded-owned", 8, container.clone()).unwrap();
+    assert!(owned.cache_size() >= container.len());
+    for ch in ['A', 'B'] {
+        let g = owned.raster(owned.map_char(ch).unwrap(), 8).unwrap();
+        assert_eq!(g.surface.samples(), &[42; 8]);
+    }
+
+    let leaked: &'static [u8] = alloc::boxed::Box::leak(container.into_boxed_slice());
+    let from_static = Font::from_mirx("encoded-static", 8, leaked).unwrap();
+    let g = from_static
+        .raster(from_static.map_char('A').unwrap(), 8)
+        .unwrap();
+    assert_eq!(g.surface.samples(), &[42; 8]);
+
+    // MirxFontError preserves root ReadError and implements Display + core::error::Error.
+    let err = Font::from_mirx("bad", 8, &b"not-mirx"[..]).unwrap_err();
+    assert!(matches!(err, MirxFontError::Container(ReadError::BadMagic)));
+    let msg = alloc::format!("{err}");
+    assert!(!msg.is_empty());
+    assert!(core::error::Error::source(&err).is_some());
 }

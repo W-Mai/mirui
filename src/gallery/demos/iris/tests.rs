@@ -24,7 +24,7 @@ fn fx(value: i32) -> Fixed {
 
 #[test]
 fn font_covers_every_readout_character() {
-    let font = crate::render::font::Font::from_mirx(
+    let font = crate::render::font::Font::from_mirx_with(
         "Iris",
         14,
         FONT_BYTES,

@@ -183,7 +183,7 @@ fn observed_fields_invalidate_only_their_canvas_consumers() {
 
 #[test]
 fn font_covers_every_label_character() {
-    let font = crate::render::font::Font::from_mirx(
+    let font = crate::render::font::Font::from_mirx_with(
         "Orbit Console",
         14,
         FONT_BYTES,

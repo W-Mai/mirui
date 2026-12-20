@@ -6,7 +6,7 @@ pub mod record;
 pub mod replay;
 pub mod resolver;
 
-pub use codec::{CodecError, VectorEncodeError, VectorReadError};
+pub use codec::{CodecError, VectorEncodeError, VectorLoadError, VectorReadError};
 
 use alloc::borrow::Cow;
 use alloc::vec::Vec;
@@ -310,8 +310,35 @@ impl Scene {
         codec::encode_scene(&self.ops)
     }
 
+    /// Decodes a standalone VECTOR chunk payload using target-default limits
+    /// (`HOST` with `std`, `EMBEDDED` on `no_std`).
     pub fn decode(payload: &[u8]) -> Result<Self, codec::VectorReadError> {
         codec::decode_scene(payload).map(|ops| Self { ops })
+    }
+
+    /// Decodes a standalone VECTOR chunk payload with explicit resource limits.
+    pub fn decode_with(
+        payload: &[u8],
+        limits: &mirx::reader::PayloadLimits,
+    ) -> Result<Self, codec::VectorReadError> {
+        codec::decode_scene_with(payload, limits).map(|ops| Self { ops })
+    }
+
+    /// Opens a MIRX container and decodes its primary (or single) VECTOR chunk
+    /// using target-default limits without linking unrelated media validators.
+    #[native(skip)]
+    pub fn from_mirx(bytes: impl AsRef<[u8]>) -> Result<Self, codec::VectorLoadError> {
+        Self::from_mirx_with(bytes, &crate::render::mirx::default_payload_limits())
+    }
+
+    /// Opens a MIRX container and decodes its primary (or single) VECTOR chunk
+    /// with explicit resource limits without linking unrelated media validators.
+    #[native(skip)]
+    pub fn from_mirx_with(
+        bytes: impl AsRef<[u8]>,
+        limits: &mirx::reader::PayloadLimits,
+    ) -> Result<Self, codec::VectorLoadError> {
+        codec::load_scene_from_mirx(bytes.as_ref(), limits).map(|ops| Self { ops })
     }
 
     #[native(skip)]

@@ -236,9 +236,7 @@ pub(crate) fn resolve_asset_bytes<'a>(
 /// (SpriteStack renders a 3/4 angled 2.5D view; standard IMAGE renders its pixels).
 pub fn render_mirx_asset_preview_rgba(bytes: &[u8]) -> Result<(u16, u16, Vec<u8>), String> {
     // 1. SpriteStack .mirx -> render angled 2.5D preview via `SpriteStack` widget
-    if let Ok(asset) =
-        mirui_sprite_stack::SpriteStackAsset::from_mirx_owned(Rc::<[u8]>::from(bytes))
-    {
+    if let Ok(asset) = mirui_sprite_stack::SpriteStackAsset::from_mirx(Rc::<[u8]>::from(bytes)) {
         let (cw, ch) = asset.descriptor().canvas();
         let max_dim = cw.max(ch).max(1) as i32;
         let layers = asset.descriptor().layers().len().max(1) as i32;
@@ -301,9 +299,9 @@ pub fn render_mirx_asset_preview_rgba(bytes: &[u8]) -> Result<(u16, u16, Vec<u8>
             .chunks()
             .find(|c| c.chunk_type() == mirx::ChunkType::IMAGE)
         && let Ok(Some(image_ref)) = chunk.image()
-        && let Ok(tex) = mirui::render::texture::Texture::from_mirx_image_owned(
+        && let Ok(tex) = mirui::render::texture::Texture::from_image(
             image_ref,
-            mirui::render::texture::MirxTextureOptions::default(),
+            mirui::render::mirx::MirxDecodeOptions::default(),
         )
     {
         let w: u16 = 160;
@@ -944,10 +942,10 @@ impl<B: Surface, F: RendererFactory<B>> PlaygroundHost<B, F> {
         sink: impl mirui::audio::AudioSink + 'static,
     ) -> Result<Self, String> {
         let limits = &mirx::reader::PayloadLimits::HOST;
-        let base_font = Font::from_mirx("Geist Studio", 12, UI_FONT_MIRX, limits)
-            .map_err(|err| format!("decode studio font: {err:?}"))?;
-        let fallback_font = Font::from_mirx("MiSans Studio", 12, FALLBACK_CJK_MIRX, limits)
-            .map_err(|err| format!("decode fallback font: {err:?}"))?;
+        let base_font = Font::from_mirx_with("Geist Studio", 12, UI_FONT_MIRX, limits)
+            .map_err(|err| format!("decode studio font: {err}"))?;
+        let fallback_font = Font::from_mirx_with("MiSans Studio", 12, FALLBACK_CJK_MIRX, limits)
+            .map_err(|err| format!("decode fallback font: {err}"))?;
         let fonts = FontManager::new(MaxSize::Unbound, base_font.clone());
         fonts.add_static(FontToken::Heading, base_font.clone());
         fonts.add_static(FontToken::Mono, base_font);
@@ -2361,11 +2359,11 @@ pub fn render_preview_variant_rgba(
     let mut builder = App::builder(FramebufSurface::headless(w, h))
         .with_config(AppConfig::default().with_offscreen_pool_budget(2 * 1024 * 1024));
     let limits = &mirx::reader::PayloadLimits::HOST;
-    if let Ok(base_font) = Font::from_mirx("Geist Studio", 12, UI_FONT_MIRX, limits) {
+    if let Ok(base_font) = Font::from_mirx_with("Geist Studio", 12, UI_FONT_MIRX, limits) {
         let fonts = FontManager::new(MaxSize::Unbound, base_font.clone());
         fonts.add_static(FontToken::Heading, base_font.clone());
         fonts.add_static(FontToken::Mono, base_font);
-        if let Ok(fb) = Font::from_mirx("MiSans Studio", 12, FALLBACK_CJK_MIRX, limits) {
+        if let Ok(fb) = Font::from_mirx_with("MiSans Studio", 12, FALLBACK_CJK_MIRX, limits) {
             fonts.add_static(FontToken::FALLBACK, fb);
         }
         builder = builder.with_fonts(fonts);
@@ -2941,9 +2939,9 @@ mod tests {
     #[test]
     fn all_playground_texts_have_mapped_glyphs_in_studio_fonts() {
         let limits = &mirx::reader::PayloadLimits::HOST;
-        let base_font = Font::from_mirx("Geist Studio", 12, UI_FONT_MIRX, limits).unwrap();
+        let base_font = Font::from_mirx_with("Geist Studio", 12, UI_FONT_MIRX, limits).unwrap();
         let fallback_font =
-            Font::from_mirx("MiSans Studio", 12, FALLBACK_CJK_MIRX, limits).unwrap();
+            Font::from_mirx_with("MiSans Studio", 12, FALLBACK_CJK_MIRX, limits).unwrap();
 
         let mut missing = Vec::new();
         for (name, project, theme) in [

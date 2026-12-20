@@ -6,11 +6,11 @@ use crate::app::plugins::StdInstantClockPlugin;
 use crate::ecs::DeltaTimeMs;
 use crate::gallery::demos::instruments::register_fonts;
 use crate::prelude::*;
-use crate::render::texture::MirxTextureOptions;
+use crate::render::mirx::MirxDecodeOptions;
 
-pub(super) const fn housing_texture_options() -> MirxTextureOptions {
-    MirxTextureOptions::new()
-        .with_limits(mirx::reader::PayloadLimits::EMBEDDED.with_max_decoded_bytes(800 * 480 * 2))
+pub(super) const fn housing_texture_options() -> MirxDecodeOptions {
+    MirxDecodeOptions::embedded()
+        .with_limits(&mirx::reader::PayloadLimits::EMBEDDED.with_max_decoded_bytes(800 * 480 * 2))
 }
 
 #[mirui_macros::system(order = Animation)]
@@ -29,11 +29,13 @@ where
     let model = app.add_model(ScopeModel::default()).finish();
     app.add_plugin(StdInstantClockPlugin)
         .add_plugin(
-            crate::app::plugins::ImageResourcesPlugin::empty().with_mirx_bytes_options(
-                "signal_scope_housing",
-                HOUSING_ART,
-                housing_texture_options(),
-            ),
+            crate::app::plugins::ImageResourcesPlugin::empty()
+                .with_mirx_with(
+                    "signal_scope_housing",
+                    HOUSING_ART,
+                    housing_texture_options(),
+                )
+                .expect("bundled signal scope housing art"),
         )
         .with_widget(scope_grid_render::view())
         .with_widget(scope_view())

@@ -128,16 +128,16 @@ fn from_mirx_with_and_owned_with_respect_custom_payload_limits() {
         )
         .is_err()
     );
-    assert!(SpriteStackAsset::from_mirx(bytes).is_err());
+    assert!(SpriteStackAsset::from_mirx_with(bytes, MirxDecodeOptions::embedded()).is_err());
 
-    let options = MirxTextureOptions::new().with_limits(PayloadLimits::HOST);
+    let options = MirxDecodeOptions::host();
     let static_asset =
         SpriteStackAsset::from_mirx_with(bytes, options).expect("from_mirx_with honors HOST");
     assert_eq!(static_asset.atlas().width(), 256);
     assert_eq!(static_asset.atlas().height(), 257);
 
-    let owned_asset = SpriteStackAsset::from_mirx_owned_with(bytes.to_vec(), options)
-        .expect("from_mirx_owned_with honors HOST");
+    let owned_asset = SpriteStackAsset::from_mirx_with(bytes.to_vec(), options)
+        .expect("from_mirx_with owned honors HOST");
     assert_eq!(owned_asset.atlas().width(), 256);
     assert_eq!(owned_asset.atlas().height(), 257);
 }

@@ -12,14 +12,14 @@ use mirui::ecs::Entity;
 use mirui::prelude::*;
 use mirui::render::command::{CompositeMode, DrawCommand};
 use mirui::render::font::{Font, FontManager};
-use mirui::render::mirx_frames::{MirxFramesPlan, MirxFramesStorage};
+use mirui::render::frames::Frames;
+use mirui::render::mirx::MirxDecodeOptions;
 use mirui::render::scene::Scene;
 use mirui::render::scene::resolver::SliceResolver;
-use mirui::render::texture::{AlignedBytes, MirxTextureOptions, SharedTexturePixels, Texture};
+use mirui::render::texture::Texture;
 use mirui::types::{Dimension, Fixed, Point, Transform};
 use mirui::ui::layout::{AlignItems, FlexDirection, JustifyContent, Padding};
 use mirui::ui::theme::Theme;
-use mirx::reader::PayloadLimits;
 
 use super::canvas::{compute_contain_rect_padded, draw_backdrop};
 use super::vector::estimate_scene_bounds;
@@ -109,45 +109,10 @@ fn overview_thumb_view(comp: component!(), paint: paint!(), theme: res!(Theme)) 
 
 fn decode_frames_thumb(payload: &[u8]) -> Option<Handle<Texture<'static>>> {
     let shared: SharedBytes = Rc::<[u8]>::from(payload).into();
-    let frames = mirx::frames::FramesView::open(&shared, &PayloadLimits::HOST).ok()?;
-    let mut planning_groups: Vec<Option<mirx::image::UnitGroup<'_>>> =
-        vec![None; frames.group_workspace_len()];
-    let plan = MirxFramesPlan::from_frames_view(
-        frames,
-        MirxTextureOptions::default(),
-        &mut planning_groups,
-    )
-    .ok()?;
-    let meta = plan.meta();
-    let canvas_req = plan.canvas_requirements();
-    let ws_req = plan.workspace_requirements();
-    let bk_req = plan.backup_requirements();
-    let mut canvas_bytes = AlignedBytes::zeroed(
-        canvas_req.byte_len(),
-        canvas_req.base_alignment().get() as usize,
-    )?;
-    let mut workspace =
-        AlignedBytes::zeroed(ws_req.byte_len(), ws_req.base_alignment().get() as usize)?;
-    let mut backup =
-        AlignedBytes::zeroed(bk_req.byte_len(), bk_req.base_alignment().get() as usize)?;
-    let mut session = plan
-        .bind(MirxFramesStorage {
-            groups: &mut planning_groups,
-            canvas: canvas_bytes.as_mut_slice(),
-            workspace: workspace.as_mut_slice(),
-            backup: backup.as_mut_slice(),
-        })
+    let (_, tex) = Frames::from_payload_with(shared, MirxDecodeOptions::host())
+        .ok()?
+        .into_live()
         .ok()?;
-    session.present(0).ok()?;
-    let _ = session;
-    drop(planning_groups);
-    let tex = Texture::from_shared_pixels(
-        SharedTexturePixels::new(canvas_bytes),
-        meta.width,
-        meta.height,
-        meta.format,
-    )
-    .ok()?;
     Some(Handle::new(tex))
 }
 

@@ -12,7 +12,7 @@ const FONT_BYTES: &[u8] = include_bytes!("assets/misans_ui.mirx");
 #[compose]
 pub(super) fn register_fonts() {
     res!(FontManager).with(|manager| {
-        let base = Font::from_mirx(
+        let base = Font::from_mirx_with(
             "Product Instruments",
             24,
             FONT_BYTES,

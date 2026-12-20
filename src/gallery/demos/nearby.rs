@@ -198,7 +198,7 @@ fn scene_animation(
 pub const DEMO_SIZE: crate::gallery::DemoSize = crate::gallery::DemoSize::at_least(360, 480);
 
 pub fn app_builder<B: crate::surface::Surface>(surface: B) -> crate::app::AppBuilder<B> {
-    let font = Font::from_mirx(
+    let font = Font::from_mirx_with(
         "Nearby Pixel",
         12,
         include_bytes!("assets/nearby-menu.mirx"),
@@ -209,7 +209,7 @@ pub fn app_builder<B: crate::surface::Surface>(surface: B) -> crate::app::AppBui
     fonts.add_static(style::FONT, font);
     fonts.add_static(
         style::TITLE_FONT,
-        Font::from_mirx(
+        Font::from_mirx_with(
             "Nearby Pixel Title",
             24,
             include_bytes!("assets/nearby-title.mirx"),

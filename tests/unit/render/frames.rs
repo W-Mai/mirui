@@ -2,7 +2,11 @@ use super::*;
 use mirx::{
     Document,
     frames::{FrameEncodingSet, FrameSequence, FramesEncoder},
-    image::{ColorDescription, SampleLayout, SurfaceDescriptor, SurfaceRequirements},
+    image::{
+        ColorDescription, DecodeRequest, MemoryPlacement, SampleLayout, SurfaceDescriptor,
+        SurfaceRequirements,
+    },
+    types::ByteAlignment,
 };
 
 #[repr(align(64))]
@@ -29,19 +33,26 @@ fn encoded_frames() -> alloc::vec::Vec<u8> {
 #[test]
 fn plan_binds_aligned_storage_and_presents_textures_without_reallocation() {
     let bytes = encoded_frames();
-    let options = MirxTextureOptions::new()
-        .with_requirements(
-            SurfaceRequirements::new()
-                .with_base_alignment(mirx::types::ByteAlignment::new(64).unwrap())
+    let meta = Frames::probe_mirx(&bytes).unwrap();
+    assert_eq!(meta.width, 2);
+    assert_eq!(meta.height, 1);
+    assert_eq!(meta.frame_count, 2);
+    assert_eq!(meta.timescale_hz, 1_000);
+    assert_eq!(meta.max_frame_groups, 1);
+
+    let options = MirxDecodeOptions::embedded().with_request(
+        DecodeRequest::new(
+            SurfaceRequirements::aligned(ByteAlignment::B64)
                 .with_width_multiple(64)
                 .with_stride_multiple(64),
         )
-        .with_input_memory(mirx::image::MemoryPlacement::Flash)
-        .with_output_memory(mirx::image::MemoryPlacement::SharedNoncoherent)
-        .with_workspace_memory(mirx::image::MemoryPlacement::SharedCoherent)
-        .with_workspace_alignment(mirx::types::ByteAlignment::new(64).unwrap());
+        .with_input(MemoryPlacement::Flash)
+        .with_output(MemoryPlacement::SharedNoncoherent)
+        .with_workspace(MemoryPlacement::SharedCoherent)
+        .with_workspace_alignment(ByteAlignment::B64),
+    );
     let mut slots = [None];
-    let plan = MirxFramesPlan::open(&bytes, options, &mut slots).unwrap();
+    let plan = Frames::plan_mirx(&bytes, options, &mut slots).unwrap();
     assert_eq!(plan.meta().width, 2);
     assert_eq!(plan.frame_count(), 2);
     assert_eq!(plan.timescale_hz(), 1_000);
@@ -62,7 +73,7 @@ fn plan_binds_aligned_storage_and_presents_textures_without_reallocation() {
     let mut canvas = Aligned([0; 256]);
     let mut workspace = Aligned([0; 64]);
     let mut session = plan
-        .bind(MirxFramesStorage {
+        .bind(FramesStorage {
             groups: &mut slots,
             canvas: &mut canvas.0,
             workspace: &mut workspace.0,
@@ -87,7 +98,7 @@ fn plan_binds_aligned_storage_and_presents_textures_without_reallocation() {
         );
         texture.read_pixels().unwrap().bytes().as_ptr()
     };
-    let (position, second) = session.present_at(40).unwrap().unwrap();
+    let (position, second) = session.present_at_ticks(40).unwrap().unwrap();
     assert_eq!(position.frame(), 1);
     assert_eq!(position.elapsed_ticks(), 0);
     assert_eq!(second.read_pixels().unwrap().bytes().as_ptr(), first_ptr);
@@ -96,6 +107,61 @@ fn plan_binds_aligned_storage_and_presents_textures_without_reallocation() {
         &[10, 20, 30, 41, 52, 63]
     );
     assert_eq!(session.current_frame(), Some(1));
+}
+
+#[test]
+fn owned_frames_and_live_frames_advance_and_present_without_glue() {
+    let bytes = encoded_frames();
+    let mut player = Frames::from_mirx(bytes.clone()).unwrap();
+    assert_eq!(player.current_frame(), Some(0));
+    assert!(player.memory_bytes() > 0);
+    assert_eq!(
+        &player
+            .current_texture()
+            .unwrap()
+            .read_pixels()
+            .unwrap()
+            .bytes()[..6],
+        &[10, 20, 30, 40, 50, 60]
+    );
+
+    // 20 ms stays on frame 0 (duration 40 ms); another 25 ms crosses to frame 1.
+    assert!(player.advance_ms(20).unwrap().is_none());
+    let f1 = player.advance_ms(25).unwrap().expect("crossed to frame 1");
+    assert_eq!(
+        &f1.read_pixels().unwrap().bytes()[..6],
+        &[10, 20, 30, 41, 52, 63]
+    );
+    assert_eq!(player.current_frame(), Some(1));
+
+    // Absolute millisecond lookup works directly.
+    let f0 = player.present_at_ms(10).unwrap().unwrap();
+    assert_eq!(
+        &f0.read_pixels().unwrap().bytes()[..6],
+        &[10, 20, 30, 40, 50, 60]
+    );
+
+    // Convert into LiveFrames + shared Texture<'static>.
+    let (mut live, tex) = Frames::from_mirx(bytes).unwrap().into_live().unwrap();
+    assert!(live.matches_texture(&tex));
+    assert_eq!(live.current_frame(), Some(0));
+    assert_eq!(
+        &tex.read_pixels().unwrap().bytes()[..6],
+        &[10, 20, 30, 40, 50, 60]
+    );
+    assert!(!live.advance_ms(20).unwrap());
+    assert!(live.advance_ms(25).unwrap());
+    assert_eq!(live.current_frame(), Some(1));
+    assert_eq!(
+        &tex.read_pixels().unwrap().bytes()[..6],
+        &[10, 20, 30, 41, 52, 63]
+    );
+    assert!(live.present(0).unwrap());
+    assert!(!live.present(0).unwrap());
+    assert_eq!(
+        &tex.read_pixels().unwrap().bytes()[..6],
+        &[10, 20, 30, 40, 50, 60]
+    );
 }
 
 #[test]
@@ -115,12 +181,12 @@ fn successive_indexed_frames_borrow_one_canvas_with_the_original_palette() {
     document.set_primary(id).unwrap();
     let bytes = document.encode(&Default::default()).unwrap();
     let mut groups = [None; 4];
-    let plan = MirxFramesPlan::open(&bytes, MirxTextureOptions::new(), &mut groups).unwrap();
+    let plan = Frames::plan_mirx(&bytes, MirxDecodeOptions::embedded(), &mut groups).unwrap();
     let mut canvas = Aligned([0; 128]);
     let mut workspace = Aligned([0; 512]);
     let mut backup = Aligned([0; 128]);
     let mut session = plan
-        .bind(MirxFramesStorage {
+        .bind(FramesStorage {
             groups: &mut groups,
             canvas: &mut canvas.0,
             workspace: &mut workspace.0,
@@ -143,6 +209,18 @@ fn successive_indexed_frames_borrow_one_canvas_with_the_original_palette() {
             crate::types::Color::rgba(palette[i], palette[i + 1], palette[i + 2], palette[i + 3])
         );
     }
+
+    // Owned Frames also supports indexed playback, while into_live rejects indexed format.
+    let mut owned = Frames::from_mirx(bytes).unwrap();
+    let tex1 = owned.present(1).unwrap();
+    assert_eq!(
+        tex1.read_pixels().unwrap().get_pixel(1, 0),
+        crate::types::Color::rgba(40, 50, 60, 0)
+    );
+    assert!(matches!(
+        owned.into_live(),
+        Err(FramesError::UnsupportedFormat(mirx::image::ColorFormat::I2))
+    ));
 }
 
 #[test]
@@ -159,8 +237,8 @@ fn plan_rejects_static_images_and_unsupported_render_layouts() {
     .unwrap()
     .into_owned();
     assert!(matches!(
-        MirxFramesPlan::open(&flat, MirxTextureOptions::new(), &mut []),
-        Err(MirxFramesError::NoFramesChunk)
+        Frames::plan_mirx(&flat, MirxDecodeOptions::embedded(), &mut []),
+        Err(FramesError::NoFramesChunk)
     ));
 
     let surface = SurfaceDescriptor::new(
@@ -187,8 +265,8 @@ fn plan_rejects_static_images_and_unsupported_render_layouts() {
     document.set_primary(id).unwrap();
     let bytes = document.encode(&Default::default()).unwrap();
     assert!(matches!(
-        MirxFramesPlan::open(&bytes, MirxTextureOptions::new(), &mut [None]),
-        Err(MirxFramesError::UnsupportedLayout(SampleLayout::I420))
+        Frames::plan_mirx(&bytes, MirxDecodeOptions::embedded(), &mut [None]),
+        Err(FramesError::UnsupportedLayout(SampleLayout::I420))
     ));
 }
 
@@ -215,7 +293,7 @@ fn plan_open_respects_custom_payload_limits_for_critical_frames() {
     doc.set_primary(id).unwrap();
     let bytes = doc.encode(&Default::default()).unwrap();
 
-    // Default EMBEDDED limits reject the critical FRAMES chunk during container preflight.
+    // Explicit EMBEDDED limits reject the critical FRAMES chunk during container preflight.
     assert!(
         mirx::Reader::open_for::<mirx::frames::FramesView<'_>>(
             &bytes,
@@ -224,21 +302,22 @@ fn plan_open_respects_custom_payload_limits_for_critical_frames() {
         .is_err()
     );
     let mut slots = [None; 4];
-    assert!(MirxFramesPlan::open(&bytes, MirxTextureOptions::new(), &mut slots).is_err());
+    assert!(Frames::plan_mirx(&bytes, MirxDecodeOptions::embedded(), &mut slots).is_err());
 
     // Explicit HOST limits must be forwarded to container preflight.
-    let options = MirxTextureOptions::new().with_limits(PayloadLimits::HOST);
-    let plan = MirxFramesPlan::open(&bytes, options, &mut slots).expect("HOST limits accepted");
+    let options = MirxDecodeOptions::host();
+    let plan = Frames::plan_mirx(&bytes, options, &mut slots).expect("HOST limits accepted");
     assert_eq!(plan.frame_count(), frame_count);
 }
 
 #[test]
-fn surface_texture_errors_map_without_panicking() {
-    let err = MirxFramesError::from(SurfaceTextureError::Texture(
+fn surface_texture_errors_map_without_panicking_and_display() {
+    let err = FramesError::from(SurfaceTextureError::Texture(
         crate::render::RenderError::InvalidTexture,
     ));
     assert_eq!(
         err,
-        MirxFramesError::Texture(crate::render::RenderError::InvalidTexture)
+        FramesError::Texture(crate::render::RenderError::InvalidTexture)
     );
+    assert!(!alloc::format!("{err}").is_empty());
 }

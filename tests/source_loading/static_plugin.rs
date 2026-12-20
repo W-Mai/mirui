@@ -34,7 +34,9 @@ fn empty_and_mirx() {
     .into_owned();
     let mut app = App::headless(8, 8);
     app.add_plugin(
-        ImageResourcesPlugin::empty().with_mirx_bytes("two", Box::leak(file.into_boxed_slice())),
+        ImageResourcesPlugin::empty()
+            .with_mirx("two", file)
+            .expect("valid flat MIRX"),
     );
     app.tick();
     let images = app

@@ -34,13 +34,8 @@ fn render_coverage_text(text: &str) -> Vec<u8> {
     let mut app = App::new(backend);
     app.with_default_systems();
 
-    let font = Font::from_mirx(
-        "MiSans-Regular",
-        16,
-        COVERAGE_FONT_BYTES,
-        &mirx::reader::PayloadLimits::HOST,
-    )
-    .expect("parse coverage face");
+    let font =
+        Font::from_mirx("MiSans-Regular", 16, COVERAGE_FONT_BYTES).expect("parse coverage face");
     app.world
         .resource::<FontManager>()
         .expect("FontManager")

@@ -38,13 +38,7 @@ const LAYERS: [(Fixed, u8); 3] = [
 ];
 
 pub(super) fn decode_emblem() -> Scene {
-    let reader = mirx::Reader::open(EMBLEM_MIRX).expect("baked EMBLEM_MIRX must parse");
-    let payload = reader
-        .chunks()
-        .find(|chunk| chunk.chunk_type() == mirx::ChunkType::VECTOR)
-        .map(|chunk| chunk.payload())
-        .expect("baked EMBLEM_MIRX must contain a VECTOR chunk");
-    Scene::decode(payload).expect("baked EMBLEM_MIRX must decode")
+    Scene::from_mirx(EMBLEM_MIRX).expect("baked EMBLEM_MIRX must decode")
 }
 
 pub(super) fn rebuild_frame(

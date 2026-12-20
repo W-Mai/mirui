@@ -26,7 +26,6 @@ fn scalar_admission_checks_actual_representation_and_surface_budget() {
         "Play",
         24,
         include_bytes!("../../../../../src/gallery/demos/assets/play_ui.mirx"),
-        &mirx::reader::PayloadLimits::HOST,
     )
     .unwrap();
     assert!(!scalar_admitted(
@@ -57,7 +56,6 @@ fn cached_runs_preserve_coverage_and_filterable_rgb() {
             "UI",
             size,
             include_bytes!("../../../../../src/gallery/demos/assets/misans_ui.mirx"),
-            &mirx::reader::PayloadLimits::HOST,
         )
         .unwrap();
         let glyphs = [textflow::shaping::PositionedGlyph::new(

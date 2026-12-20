@@ -1,7 +1,7 @@
 //! Shared immutable bytes with checked subranges and explicit backing lifetimes.
 
 use super::{AssetError, AssetReader, AssetSource, SourceConsistency, SourceInfo};
-use alloc::{rc::Rc, vec::Vec};
+use alloc::{boxed::Box, rc::Rc, vec::Vec};
 use core::{
     fmt,
     ops::{Deref, Range},
@@ -47,6 +47,14 @@ impl SharedBytes {
         Self {
             owner: Owner::Static(bytes),
             range: 0..bytes.len(),
+        }
+    }
+
+    /// Returns the underlying `'static` slice when this view is backed by static storage.
+    pub fn as_static(&self) -> Option<&'static [u8]> {
+        match self.owner {
+            Owner::Static(bytes) => Some(&bytes[self.range.clone()]),
+            _ => None,
         }
     }
 
@@ -147,6 +155,18 @@ impl TryFrom<AssetSource> for SharedBytes {
 impl From<&'static [u8]> for SharedBytes {
     fn from(bytes: &'static [u8]) -> Self {
         Self::from_static(bytes)
+    }
+}
+
+impl<const N: usize> From<&'static [u8; N]> for SharedBytes {
+    fn from(bytes: &'static [u8; N]) -> Self {
+        Self::from_static(bytes.as_slice())
+    }
+}
+
+impl From<Box<[u8]>> for SharedBytes {
+    fn from(bytes: Box<[u8]>) -> Self {
+        Self::from(Rc::<[u8]>::from(bytes))
     }
 }
 

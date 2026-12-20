@@ -34,7 +34,7 @@ impl Typeface for Face<'_> {
 #[test]
 fn original_fonts_produce_only_visible_glyphs_and_original_caret_offsets() {
     for (size, bytes) in [(12, MENU), (24, TITLE)] {
-        let font = Font::from_mirx("Nearby", size, bytes, &Default::default()).unwrap();
+        let font = Font::from_mirx("Nearby", size, bytes).unwrap();
         let face = Face(&font, size);
         let mut scratch = LayoutScratch::<16, 16, 8, 32>::new();
         let text = "A\r\n\nB\n";
@@ -85,7 +85,7 @@ fn measure_probe(
 fn public_text_measure_preserves_fractional_logical_pixels_across_scales() {
     use mirui::surface::framebuf::FramebufSurface;
 
-    let font = Font::from_mirx("Nearby", 12, MENU, &Default::default()).unwrap();
+    let font = Font::from_mirx("Nearby", 12, MENU).unwrap();
     for scale in [Fixed::ONE, Fixed::from_ratio(3, 2), Fixed::from_int(2)] {
         let mut app = App::builder(FramebufSurface::with_scale(128, 128, scale, |_, _| {}))
             .with_fonts(FontManager::new(
@@ -152,7 +152,7 @@ fn label(document: model!(Document), size: u16) -> Entity {
 #[test]
 fn cached_reactive_paragraphs_repaint_without_geometry_subscribers() {
     for (size, bytes) in [(12, MENU), (24, TITLE)] {
-        let font = Font::from_mirx("Nearby", size, bytes, &Default::default()).unwrap();
+        let font = Font::from_mirx("Nearby", size, bytes).unwrap();
         let mut app = App::builder(mirui::surface::framebuf::FramebufSurface::headless(
             128, 160,
         ))

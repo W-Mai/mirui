@@ -292,11 +292,7 @@ fn edge_on_camera_draws_the_nearest_slice_cells_for_atlases_and_prepared_levels(
     let stack =
         StackDescriptor::new((1, 2), [0; 2], 256, AtlasMap::new(1, 2, &regions).unwrap()).unwrap();
     file.push_extension(stack.extension()).unwrap();
-    let bytes = Box::leak(
-        file.encode(&EncodeOptions::new())
-            .unwrap()
-            .into_boxed_slice(),
-    );
+    let bytes = file.encode(&EncodeOptions::new()).unwrap();
     let atlas = Handle::new(SpriteStackAsset::from_mirx(bytes).unwrap());
 
     #[mirui::compose]

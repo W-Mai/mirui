@@ -124,6 +124,14 @@ impl BufferRequirements {
         })
     }
 
+    /// Zero-byte buffer requirement retaining the requested base alignment.
+    pub const fn zero(base_alignment: ByteAlignment) -> Self {
+        Self {
+            byte_len: 0,
+            base_alignment,
+        }
+    }
+
     pub const fn byte_len(self) -> usize {
         self.byte_len
     }

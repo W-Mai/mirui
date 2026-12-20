@@ -131,10 +131,10 @@ fn hidpi_output_selects_exact_coverage_for_logical_small_text() {
 
 #[test]
 fn font_construction_keeps_logical_size_out_of_the_raster_ladder() {
-    let font = Font::from_mirx("MiSans UI", 14, UI_FONT, &PayloadLimits::HOST).unwrap();
+    let font = Font::from_mirx_with("MiSans UI", 14, UI_FONT, &PayloadLimits::HOST).unwrap();
     assert_eq!(font.size, 14);
     assert!(matches!(
-        Font::from_mirx("MiSans UI", 0, UI_FONT, &PayloadLimits::HOST),
+        Font::from_mirx_with("MiSans UI", 0, UI_FONT, &PayloadLimits::HOST),
         Err(mirui::render::font::mirx::MirxFontError::InvalidSize)
     ));
 }

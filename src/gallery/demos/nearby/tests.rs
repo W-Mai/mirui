@@ -2912,8 +2912,8 @@ fn pixel_fonts_cover_the_demo_charset_at_native_sizes() {
         (12, include_bytes!("../assets/nearby-menu.mirx").as_slice()),
         (24, include_bytes!("../assets/nearby-title.mirx").as_slice()),
     ] {
-        let font =
-            Font::from_mirx("Nearby", size, bytes, &mirx::reader::PayloadLimits::HOST).unwrap();
+        let font = Font::from_mirx_with("Nearby", size, bytes, &mirx::reader::PayloadLimits::HOST)
+            .unwrap();
         for character in include_str!("../assets/nearby-charset.txt")
             .chars()
             .filter(|c| !c.is_control())

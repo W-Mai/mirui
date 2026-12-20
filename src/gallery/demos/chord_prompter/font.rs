@@ -4,7 +4,7 @@ use crate::render::font::Font;
 pub(super) const CONTENT_SIZE: u16 = 24;
 
 pub(super) fn body() -> Font {
-    Font::from_mirx(
+    Font::from_mirx_with(
         "Prompter Pixel",
         12,
         include_bytes!("../assets/prompter-pixel.mirx"),

@@ -18,7 +18,7 @@ use core::fmt;
 
 use mirui::core::i18n::Locale;
 use mirui::render::FillRule;
-use mirui::render::mirx_frames::MirxFramesPlan;
+use mirui::render::frames::FramesPlan;
 use mirui::render::paint::Paint;
 use mirui::render::path::Path;
 use mirui::render::scene::SceneOp;
@@ -734,9 +734,9 @@ impl<'a> ModulePackage<'a> {
                     crate::frames::validate_layout(view)
                         .map_err(|_| PackageError::InvalidFrames(name.clone()))?;
                     let mut groups = alloc::vec![None; view.group_workspace_len()];
-                    MirxFramesPlan::from_frames_view(
+                    FramesPlan::from_frames_view(
                         view,
-                        mirui::render::texture::MirxTextureOptions::new(),
+                        mirui::render::mirx::MirxDecodeOptions::new(),
                         &mut groups,
                     )
                     .map_err(|_| PackageError::InvalidFrames(name.clone()))?;

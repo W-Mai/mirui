@@ -277,7 +277,7 @@ crate::native_manifest! {
         crate::render::scene::SceneOp,
         crate::render::scene::VectorChunkHeader,
         crate::render::scene::Scene,
-        crate::render::texture::MirxTextureOptions,
+        crate::render::texture::MirxDecodeOptions,
     ];
     type_aliases: [
         crate::types::Opa,
@@ -567,8 +567,8 @@ crate::native_manifest! {
         crate::render::scene::VectorChunkHeader,
         crate::render::scene::Scene,
         crate::render::scene::Scene_fields,
-        crate::render::texture::MirxTextureOptions,
-        crate::render::texture::Default_for_MirxTextureOptions,
+        crate::render::texture::MirxDecodeOptions,
+        crate::render::texture::Default_for_MirxDecodeOptions,
     ];
     fns: [
         crate::ui::widget_steps::spawn,

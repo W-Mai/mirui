@@ -38,11 +38,7 @@ fn asset(colors: [[u8; 4]; 8]) -> Handle<SpriteStackAsset> {
     )
     .unwrap();
     file.push_extension(stack.extension()).unwrap();
-    let bytes = Box::leak(
-        file.encode(&EncodeOptions::new())
-            .unwrap()
-            .into_boxed_slice(),
-    );
+    let bytes = file.encode(&EncodeOptions::new()).unwrap();
     Handle::new(SpriteStackAsset::from_mirx(bytes).unwrap())
 }
 

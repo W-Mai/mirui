@@ -341,10 +341,9 @@ fn toggle_theme(theme: res!(Theme), commands: commands!()) {
 #[compose]
 fn register_studio_fonts() {
     res!(FontManager).with(|manager| {
-        let limits = &mirx::reader::PayloadLimits::HOST;
-        let base = Font::from_mirx("Geist Studio", 12, EMBEDDED_STUDIO_FONT_MIRX, limits)
-            .expect("Geist UI font");
-        let fallback = Font::from_mirx("MiSans Studio", 12, EMBEDDED_FALLBACK_CJK_MIRX, limits)
+        let base =
+            Font::from_mirx("Geist Studio", 12, EMBEDDED_STUDIO_FONT_MIRX).expect("Geist UI font");
+        let fallback = Font::from_mirx("MiSans Studio", 12, EMBEDDED_FALLBACK_CJK_MIRX)
             .expect("MiSans CJK fallback font");
         manager.add_static(FontToken::Default, base.clone());
         manager.add_static(FontToken::Heading, base.clone());

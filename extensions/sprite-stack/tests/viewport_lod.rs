@@ -5,7 +5,7 @@ use mirui_sprite_stack::{
     Camera, Pose, SpriteStackAsset, SpriteStackPlugin, StackStage, StackStageCommands,
     StackViewport, StackVisual,
     format::{
-        self, StackDescriptor,
+        StackDescriptor,
         lod::{self, LodColor, bake},
     },
 };
@@ -65,16 +65,10 @@ fn asset(indexed: bool, has_levels: bool) -> Handle<SpriteStackAsset> {
         let level = bake::encode(stack, samples, &[1, 2], &[], 4096, |_, _| Ok(blue))
             .unwrap()
             .unwrap();
-        doc.push_extension(
-            Extension::owned(lod::CHUNK_TYPE, level).with_policy(format::relocation_policy()),
-        )
-        .unwrap();
+        doc.push_extension(Extension::owned_for::<lod::StackLods<'_>>(level))
+            .unwrap();
     }
-    let bytes = Box::leak(
-        doc.encode(&EncodeOptions::new())
-            .unwrap()
-            .into_boxed_slice(),
-    );
+    let bytes = doc.encode(&EncodeOptions::new()).unwrap();
     Handle::new(SpriteStackAsset::from_mirx(bytes).unwrap())
 }
 

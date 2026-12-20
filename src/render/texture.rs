@@ -116,6 +116,7 @@ use alloc::vec::Vec;
 ///
 /// The backing allocation is over-sized once and never resized, so the aligned
 /// view remains stable for the lifetime of the value without custom allocation.
+#[derive(Debug)]
 pub struct AlignedBytes {
     storage: Vec<u8>,
     start: usize,
@@ -153,6 +154,10 @@ impl AlignedBytes {
 
     pub const fn alignment(&self) -> usize {
         self.alignment
+    }
+
+    pub(crate) fn capacity(&self) -> usize {
+        self.storage.capacity()
     }
 }
 
@@ -625,6 +630,56 @@ impl From<core::num::TryFromIntError> for MirxLoadError {
     }
 }
 
+impl core::fmt::Display for MirxLoadError {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        match self {
+            Self::Texture(err) => write!(f, "mirx texture storage is invalid: {err:?}"),
+            Self::Read(err) => write!(f, "mirx read failed: {err}"),
+            Self::Image(err) => write!(f, "mirx image metadata is invalid: {err}"),
+            Self::Surface(err) => write!(f, "mirx flat surface is invalid: {err}"),
+            Self::Plan(err) => write!(f, "mirx output layout is invalid: {err}"),
+            Self::Groups(err) => write!(f, "mirx image groups are invalid: {err}"),
+            Self::Request(err) => write!(f, "mirx decode request is unsupported: {err}"),
+            Self::Decode(err) => write!(f, "mirx image decode failed: {err}"),
+            Self::Copy(err) => write!(f, "mirx image transfer failed: {err}"),
+            Self::UnsupportedFormat(fmt) => write!(f, "mirx format {fmt:?} not supported by mirui"),
+            Self::UnsupportedLayout(layout) => {
+                write!(f, "mirx sample layout {layout:?} not supported by mirui")
+            }
+            Self::NoImageChunk => f.write_str("mirx file has no IMAGE chunk"),
+            Self::DimensionOverflow => f.write_str("mirx image dimensions exceed u16"),
+            Self::AllocationSizeOverflow => f.write_str("mirx decode allocation size overflow"),
+            Self::MemoryLimit => f.write_str("mirx decode exceeds the memory limit"),
+            Self::ExternalMemoryRequired => {
+                f.write_str("mirx output or workspace requires caller-owned memory")
+            }
+        }
+    }
+}
+
+impl core::error::Error for MirxLoadError {
+    fn source(&self) -> Option<&(dyn core::error::Error + 'static)> {
+        match self {
+            Self::Read(err) => Some(err),
+            Self::Image(err) => Some(err),
+            Self::Surface(err) => Some(err),
+            Self::Plan(err) => Some(err),
+            Self::Groups(err) => Some(err),
+            Self::Request(err) => Some(err),
+            Self::Decode(err) => Some(err),
+            Self::Copy(err) => Some(err),
+            Self::Texture(_)
+            | Self::UnsupportedFormat(_)
+            | Self::UnsupportedLayout(_)
+            | Self::NoImageChunk
+            | Self::DimensionOverflow
+            | Self::AllocationSizeOverflow
+            | Self::MemoryLimit
+            | Self::ExternalMemoryRequired => None,
+        }
+    }
+}
+
 pub(super) enum SurfaceTextureError {
     UnsupportedFormat(mirx::image::ColorFormat),
     UnsupportedLayout(mirx::image::SampleLayout),
@@ -666,18 +721,29 @@ pub(super) fn map_mirx_format(
     }
 }
 
-/// Decode execution, memory placement, physical layout, and limits for a MIRX texture.
+/// Decode execution, memory placement, physical layout, and limits for MIRX raster assets.
 #[mirui::native(opaque)]
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct MirxTextureOptions {
+pub struct MirxDecodeOptions {
     memory_limit: usize,
     request: mirx::image::DecodeRequest,
     limits: mirx::reader::PayloadLimits,
 }
 
 #[mirui::native]
-impl MirxTextureOptions {
+impl MirxDecodeOptions {
+    /// Creates decode options using target-appropriate payload limits
+    /// (`PayloadLimits::HOST` with `std`, `PayloadLimits::EMBEDDED` on `no_std`).
     pub const fn new() -> Self {
+        Self {
+            memory_limit: usize::MAX,
+            request: mirx::image::DecodeRequest::new(mirx::image::SurfaceRequirements::new()),
+            limits: crate::render::mirx::default_payload_limits(),
+        }
+    }
+
+    /// Creates decode options pinned to [`mirx::reader::PayloadLimits::EMBEDDED`].
+    pub const fn embedded() -> Self {
         Self {
             memory_limit: usize::MAX,
             request: mirx::image::DecodeRequest::new(mirx::image::SurfaceRequirements::new()),
@@ -685,15 +751,28 @@ impl MirxTextureOptions {
         }
     }
 
-    /// Bound the heap buffers used together by an owned decode, including
-    /// alignment, group slots, workspace and any retained color table.
+    /// Creates decode options pinned to [`mirx::reader::PayloadLimits::HOST`].
+    pub const fn host() -> Self {
+        Self {
+            memory_limit: usize::MAX,
+            request: mirx::image::DecodeRequest::new(mirx::image::SurfaceRequirements::new()),
+            limits: mirx::reader::PayloadLimits::HOST,
+        }
+    }
+
+    /// Bounds the heap buffers used together by an owned decode, including
+    /// alignment, group slots, workspace, backup, and any retained color table.
     #[native(skip)]
     pub const fn with_memory_limit(mut self, bytes: usize) -> Self {
         self.memory_limit = bytes;
         self
     }
 
-    #[native(skip)]
+    pub const fn with_limits(mut self, limits: &mirx::reader::PayloadLimits) -> Self {
+        self.limits = *limits;
+        self
+    }
+
     pub const fn with_requirements(
         mut self,
         requirements: mirx::image::SurfaceRequirements,
@@ -702,87 +781,20 @@ impl MirxTextureOptions {
         self
     }
 
-    #[native(skip)]
-    pub const fn with_decode_request(mut self, request: mirx::image::DecodeRequest) -> Self {
+    pub const fn with_request(mut self, request: mirx::image::DecodeRequest) -> Self {
         self.request = request;
         self
     }
 
     #[native(skip)]
-    pub const fn with_execution(mut self, execution: mirx::image::DecodeExecution) -> Self {
-        self.request = self.request.with_execution(execution);
-        self
+    pub const fn memory_limit(self) -> usize {
+        self.memory_limit
     }
 
-    #[native(skip)]
-    pub const fn with_input_memory(mut self, placement: mirx::image::MemoryPlacement) -> Self {
-        self.request = self.request.with_input(placement);
-        self
-    }
-
-    #[native(skip)]
-    pub const fn with_output_memory(mut self, placement: mirx::image::MemoryPlacement) -> Self {
-        self.request = self.request.with_output(placement);
-        self
-    }
-
-    #[native(skip)]
-    pub const fn with_workspace_memory(mut self, placement: mirx::image::MemoryPlacement) -> Self {
-        self.request = self.request.with_workspace(placement);
-        self
-    }
-
-    pub const fn with_workspace_alignment(mut self, alignment: mirx::types::ByteAlignment) -> Self {
-        self.request = self.request.with_workspace_alignment(alignment);
-        self
-    }
-
-    pub const fn with_base_alignment(mut self, alignment: mirx::types::ByteAlignment) -> Self {
-        self.request = self
-            .request
-            .with_requirements(self.request.requirements().with_base_alignment(alignment));
-        self
-    }
-
-    pub const fn with_plane_alignment(mut self, alignment: mirx::types::ByteAlignment) -> Self {
-        self.request = self
-            .request
-            .with_requirements(self.request.requirements().with_plane_alignment(alignment));
-        self
-    }
-
-    pub const fn with_width_multiple(mut self, multiple: u32) -> Self {
-        self.request = self
-            .request
-            .with_requirements(self.request.requirements().with_width_multiple(multiple));
-        self
-    }
-
-    pub const fn with_height_multiple(mut self, multiple: u32) -> Self {
-        self.request = self
-            .request
-            .with_requirements(self.request.requirements().with_height_multiple(multiple));
-        self
-    }
-
-    pub const fn with_stride_multiple(mut self, multiple: u32) -> Self {
-        self.request = self
-            .request
-            .with_requirements(self.request.requirements().with_stride_multiple(multiple));
-        self
-    }
-
-    pub const fn with_limits(mut self, limits: mirx::reader::PayloadLimits) -> Self {
-        self.limits = limits;
-        self
-    }
-
-    #[native(skip)]
     pub const fn requirements(self) -> mirx::image::SurfaceRequirements {
         self.request.requirements()
     }
 
-    #[native(skip)]
     pub const fn decode_request(self) -> mirx::image::DecodeRequest {
         self.request
     }
@@ -793,7 +805,7 @@ impl MirxTextureOptions {
 }
 
 #[mirui::native]
-impl Default for MirxTextureOptions {
+impl Default for MirxDecodeOptions {
     fn default() -> Self {
         Self::new()
     }
@@ -802,7 +814,7 @@ impl Default for MirxTextureOptions {
 // Boxing the encoded plan would make the explicit caller-owned planning path
 // allocate. This value is constructed once per load and never lives per frame.
 #[allow(clippy::large_enum_variant)]
-enum MirxTexturePlanInner<'source, 'groups> {
+enum TexturePlanInner<'source, 'groups> {
     Raw(mirx::image::SurfaceView<'source>),
     Encoded(mirx::image::ImageDecodePlan<'source, 'groups>),
 }
@@ -813,33 +825,50 @@ enum MirxTexturePlanInner<'source, 'groups> {
 /// the caller. Planning validates the complete selected image before output is
 /// touched and retains the decode request for cache maintenance at the adapter
 /// boundary.
-pub struct MirxTexturePlan<'source, 'groups> {
-    inner: MirxTexturePlanInner<'source, 'groups>,
+pub struct TexturePlan<'source, 'groups> {
+    inner: TexturePlanInner<'source, 'groups>,
     memory: mirx::image::SurfaceMemoryPlan,
     request: mirx::image::DecodeRequest,
+    input_alignment: mirx::types::ByteAlignment,
+    input_addresses_aligned: bool,
 }
 
-impl MirxTexturePlan<'_, '_> {
+impl TexturePlan<'_, '_> {
+    pub const fn output_requirements(&self) -> mirx::image::BufferRequirements {
+        self.memory.buffer_requirements()
+    }
+
+    pub const fn workspace_requirements(&self) -> mirx::image::BufferRequirements {
+        match self.inner {
+            TexturePlanInner::Raw(_) => {
+                mirx::image::BufferRequirements::zero(self.request.workspace_alignment())
+            }
+            TexturePlanInner::Encoded(plan) => plan.workspace_requirements(),
+        }
+    }
+
     pub const fn output_len(&self) -> usize {
-        self.memory.buffer_requirements().byte_len()
+        self.output_requirements().byte_len()
     }
 
     pub const fn output_alignment(&self) -> mirx::types::ByteAlignment {
-        self.memory.buffer_requirements().base_alignment()
+        self.output_requirements().base_alignment()
     }
 
     pub const fn workspace_len(&self) -> usize {
-        match self.inner {
-            MirxTexturePlanInner::Raw(_) => 0,
-            MirxTexturePlanInner::Encoded(plan) => plan.workspace_requirements().byte_len(),
-        }
+        self.workspace_requirements().byte_len()
     }
 
     pub const fn workspace_alignment(&self) -> mirx::types::ByteAlignment {
-        match self.inner {
-            MirxTexturePlanInner::Raw(_) => self.request.workspace_alignment(),
-            MirxTexturePlanInner::Encoded(plan) => plan.workspace_requirements().base_alignment(),
-        }
+        self.workspace_requirements().base_alignment()
+    }
+
+    pub const fn input_alignment(&self) -> mirx::types::ByteAlignment {
+        self.input_alignment
+    }
+
+    pub const fn input_addresses_are_aligned(&self) -> bool {
+        self.input_addresses_aligned
     }
 
     pub const fn decode_request(&self) -> mirx::image::DecodeRequest {
@@ -859,7 +888,7 @@ impl MirxTexturePlan<'_, '_> {
     }
 }
 
-impl<'source, 'groups> MirxTexturePlan<'source, 'groups> {
+impl<'source, 'groups> TexturePlan<'source, 'groups> {
     /// Reconstructs the preflighted texture into caller-owned storage.
     pub fn decode_into<'output>(
         self,
@@ -870,24 +899,86 @@ impl<'source, 'groups> MirxTexturePlan<'source, 'groups> {
         'source: 'output,
     {
         let surface = match self.inner {
-            MirxTexturePlanInner::Raw(source) => source.copy_into(output, self.memory)?,
-            MirxTexturePlanInner::Encoded(plan) => plan.decode_into(output, workspace)?,
+            TexturePlanInner::Raw(source) => source.copy_into(output, self.memory)?,
+            TexturePlanInner::Encoded(plan) => plan.decode_into(output, workspace)?,
         };
         Ok(texture_from_surface(surface)?)
     }
 }
 
-fn open_mirx_image(
-    bytes: &[u8],
-    limits: mirx::reader::PayloadLimits,
-) -> Result<mirx::image::ImageView<'_>, MirxLoadError> {
-    let options = mirx::reader::ReadOptions::new().with_payload_limits(&limits);
+fn open_mirx_image<'a>(
+    bytes: &'a [u8],
+    limits: &mirx::reader::PayloadLimits,
+) -> Result<mirx::image::ImageView<'a>, MirxLoadError> {
+    let options = mirx::reader::ReadOptions::new().with_payload_limits(limits);
     let reader = mirx::Reader::open_for::<mirx::image::ImageView<'_>>(bytes, &options)?;
-    if let Some(image) = reader.flat_image() {
-        return Ok(mirx::image::ImageView::Raw(image.surface()?));
+    reader
+        .open_primary::<mirx::image::ImageView<'_>>(limits)?
+        .ok_or(MirxLoadError::NoImageChunk)
+}
+
+pub(super) fn texture_from_plan<'a>(
+    memory: mirx::image::SurfaceMemoryPlan,
+    bytes: &'a [u8],
+    color_table: Option<mirx::palette::ColorTableView<'a>>,
+) -> Result<Texture<'a>, SurfaceTextureError> {
+    let descriptor = memory.surface();
+    if descriptor.plane_count() != 1 {
+        return Err(SurfaceTextureError::UnsupportedLayout(
+            descriptor.sample_layout(),
+        ));
     }
-    let primary = reader.primary().ok_or(MirxLoadError::NoImageChunk)?;
-    primary.image()?.ok_or(MirxLoadError::NoImageChunk)
+    let source_format =
+        descriptor
+            .sample_layout()
+            .color_format()
+            .ok_or(SurfaceTextureError::UnsupportedLayout(
+                descriptor.sample_layout(),
+            ))?;
+    let format = map_mirx_format(source_format)?;
+    let plane = memory
+        .plane(0)
+        .ok_or(SurfaceTextureError::UnsupportedLayout(
+            descriptor.sample_layout(),
+        ))?;
+    let plane_bytes = plane
+        .bytes(bytes)
+        .ok_or(SurfaceTextureError::Texture(RenderError::InvalidTexture))?;
+    if let Some(indexed_format) = IndexedFormat::from_mirx(source_format) {
+        if plane.flags().bits() != 0 {
+            return Err(SurfaceTextureError::UnsupportedLayout(
+                descriptor.sample_layout(),
+            ));
+        }
+        let logical = PlaneLayout::packed(
+            descriptor.width().try_into()?,
+            descriptor.height().try_into()?,
+            format,
+        )
+        .map_err(|_| SurfaceTextureError::Texture(RenderError::InvalidTexture))?;
+        let palette = color_table.ok_or(SurfaceTextureError::UnsupportedFormat(source_format))?;
+        let index = indexed::IndexPlane::new(
+            indexed_format,
+            IndexedPalette::from_mirx(palette),
+            plane.stride() as usize,
+            logical,
+            plane_bytes,
+        )
+        .map_err(SurfaceTextureError::Texture)?;
+        return Ok(Texture::from_layout(
+            TexBuf::Indexed(plane_bytes, index),
+            logical,
+            true,
+        ));
+    }
+    Texture::from_ref(
+        plane_bytes,
+        descriptor.width().try_into()?,
+        descriptor.height().try_into()?,
+        format,
+    )
+    .and_then(|texture| texture.with_stride(plane.stride() as usize))
+    .map_err(SurfaceTextureError::Texture)
 }
 
 pub(super) fn texture_from_surface(
@@ -951,24 +1042,102 @@ pub(super) fn texture_from_surface(
     .map_err(SurfaceTextureError::Texture)
 }
 
+fn static_texture_from_raw_in(
+    source: &crate::core::resource::SharedBytes,
+    surface: mirx::image::SurfaceView<'_>,
+) -> Result<Option<Texture<'static>>, SurfaceTextureError> {
+    if source.as_static().is_none() {
+        return Ok(None);
+    }
+    let descriptor = surface.surface();
+    if descriptor.plane_count() != 1 {
+        return Err(SurfaceTextureError::UnsupportedLayout(
+            descriptor.sample_layout(),
+        ));
+    }
+    let source_format =
+        descriptor
+            .sample_layout()
+            .color_format()
+            .ok_or(SurfaceTextureError::UnsupportedLayout(
+                descriptor.sample_layout(),
+            ))?;
+    let format = map_mirx_format(source_format)?;
+    let plane = surface
+        .plane(0)
+        .ok_or(SurfaceTextureError::UnsupportedLayout(
+            descriptor.sample_layout(),
+        ))?;
+    let Some(plane_bytes) = source.subslice(plane.bytes()).and_then(|s| s.as_static()) else {
+        return Ok(None);
+    };
+    if let Some(indexed_format) = IndexedFormat::from_mirx(source_format) {
+        if plane.memory().flags().bits() != 0 {
+            return Err(SurfaceTextureError::UnsupportedLayout(
+                descriptor.sample_layout(),
+            ));
+        }
+        let logical = PlaneLayout::packed(
+            descriptor.width().try_into()?,
+            descriptor.height().try_into()?,
+            format,
+        )
+        .map_err(|_| SurfaceTextureError::Texture(RenderError::InvalidTexture))?;
+        let palette = surface
+            .color_table()
+            .ok_or(SurfaceTextureError::UnsupportedFormat(source_format))?;
+        let Some(palette_bytes) = source
+            .subslice(palette.as_bytes())
+            .and_then(|s| s.as_static())
+        else {
+            return Ok(None);
+        };
+        let palette = IndexedPalette::from_rgba_bytes(palette_bytes)
+            .ok_or(SurfaceTextureError::UnsupportedFormat(source_format))?;
+        let index = indexed::IndexPlane::new(
+            indexed_format,
+            palette,
+            plane.memory().stride() as usize,
+            logical,
+            plane_bytes,
+        )
+        .map_err(SurfaceTextureError::Texture)?;
+        return Ok(Some(Texture::from_layout(
+            TexBuf::Indexed(plane_bytes, index),
+            logical,
+            false,
+        )));
+    }
+    let texture = Texture::from_static(
+        plane_bytes,
+        descriptor.width().try_into()?,
+        descriptor.height().try_into()?,
+        format,
+    )
+    .and_then(|texture| texture.with_stride(plane.memory().stride() as usize))
+    .map_err(SurfaceTextureError::Texture)?;
+    Ok(Some(texture))
+}
+
 impl Texture<'static> {
     /// Preflights a MIRX image into a caller-owned decode plan.
     pub fn plan_mirx<'source, 'groups>(
         bytes: &'source [u8],
-        options: MirxTextureOptions,
+        options: MirxDecodeOptions,
         group_slots: &'groups mut [Option<mirx::image::UnitGroup<'source>>],
-    ) -> Result<MirxTexturePlan<'source, 'groups>, MirxLoadError> {
+    ) -> Result<TexturePlan<'source, 'groups>, MirxLoadError> {
         let request = options.decode_request();
         request.validate_reconstruction()?;
-        let image = open_mirx_image(bytes, options.limits())?;
+        let limits = options.limits();
+        let image = open_mirx_image(bytes, &limits)?;
         Self::plan_image(image, options, group_slots)
     }
 
     fn plan_image<'source, 'groups>(
         image: mirx::image::ImageView<'source>,
-        options: MirxTextureOptions,
+        options: MirxDecodeOptions,
         group_slots: &'groups mut [Option<mirx::image::UnitGroup<'source>>],
-    ) -> Result<MirxTexturePlan<'source, 'groups>, MirxLoadError> {
+    ) -> Result<TexturePlan<'source, 'groups>, MirxLoadError> {
         let request = options.decode_request();
         let memory = image.surface().memory_plan(request.requirements())?;
         // Reject unsupported render layouts during planning, before any output
@@ -984,23 +1153,50 @@ impl Texture<'static> {
                 .ok_or(MirxLoadError::UnsupportedLayout(descriptor.sample_layout()))?,
         )?;
         let limits = options.limits();
-        let inner = match image {
-            mirx::image::ImageView::Raw(surface) => MirxTexturePlanInner::Raw(surface),
+        let (inner, input_alignment, input_addresses_aligned) = match image {
+            mirx::image::ImageView::Raw(surface) => {
+                let alignment = surface
+                    .plane(0)
+                    .map_or(mirx::types::ByteAlignment::B1, |plane| {
+                        plane.memory().required_alignment()
+                    });
+                let aligned = surface.plane(0).is_none_or(|plane| {
+                    plane.bytes().is_empty()
+                        || (plane.bytes().as_ptr() as usize) % (alignment.get() as usize) == 0
+                });
+                (TexturePlanInner::Raw(surface), alignment, aligned)
+            }
             mirx::image::ImageView::Encoded(image) => {
                 let groups = image.groups_into(group_slots, &limits)?;
-                MirxTexturePlanInner::Encoded(groups.decode_plan_for(request, &limits)?)
+                let plan = groups.decode_plan_for(request, &limits)?;
+                let alignment = plan.input_alignment();
+                let aligned = plan.input_addresses_are_aligned();
+                (TexturePlanInner::Encoded(plan), alignment, aligned)
             }
         };
-        Ok(MirxTexturePlan {
+        Ok(TexturePlan {
             inner,
             memory,
             request,
+            input_alignment,
+            input_addresses_aligned,
         })
     }
 
-    /// Returns display geometry without allocating or decoding samples.
+    /// Returns display geometry without allocating or decoding samples, using
+    /// target-appropriate default limits.
     pub fn probe_mirx(bytes: &[u8]) -> Result<TextureMeta, MirxLoadError> {
-        let surface = open_mirx_image(bytes, mirx::reader::PayloadLimits::EMBEDDED)?.surface();
+        Self::probe_mirx_with(bytes, MirxDecodeOptions::new())
+    }
+
+    /// Returns display geometry without allocating or decoding samples under
+    /// explicit decode limits.
+    pub fn probe_mirx_with(
+        bytes: &[u8],
+        options: MirxDecodeOptions,
+    ) -> Result<TextureMeta, MirxLoadError> {
+        let limits = options.limits();
+        let surface = open_mirx_image(bytes, &limits)?.surface();
         if surface.plane_count() != 1 {
             return Err(MirxLoadError::UnsupportedLayout(surface.sample_layout()));
         }
@@ -1017,40 +1213,70 @@ impl Texture<'static> {
         })
     }
 
-    /// Opens a MIRX image using embedded limits and tight output storage.
-    /// RAW samples stay borrowed; encoded samples become aligned owned storage.
-    pub fn from_mirx(bytes: &'static [u8]) -> Result<Self, MirxLoadError> {
-        Self::from_mirx_with(bytes, MirxTextureOptions::new())
+    /// Opens a MIRX image from static or owned runtime bytes using target-default
+    /// limits and tight output storage.
+    ///
+    /// Static `&'static [u8]` RAW images are borrowed with zero heap copies;
+    /// runtime owned buffers and encoded images decode into aligned owned storage.
+    pub fn from_mirx(
+        bytes: impl Into<crate::core::resource::SharedBytes>,
+    ) -> Result<Self, MirxLoadError> {
+        Self::from_mirx_with(bytes, MirxDecodeOptions::new())
     }
 
     /// Opens a MIRX image under explicit decode limits and hardware layout
-    /// requirements. RAW storage is copied only when requirements are non-tight.
+    /// requirements. Static RAW storage is borrowed without copying when
+    /// requirements are default/tight.
     pub fn from_mirx_with(
-        bytes: &'static [u8],
-        options: MirxTextureOptions,
+        bytes: impl Into<crate::core::resource::SharedBytes>,
+        options: MirxDecodeOptions,
     ) -> Result<Self, MirxLoadError> {
-        Self::load_image(options, || open_mirx_image(bytes, options.limits()))
+        Self::check_owned_request(options)?;
+        let bytes = bytes.into();
+        let limits = options.limits();
+        let image = open_mirx_image(&bytes, &limits)?;
+        Self::from_image_in(&bytes, image, options)
     }
 
-    /// Creates a texture from an image in an already open MIRX container.
-    pub fn from_mirx_image(
-        image: mirx::image::ImageView<'static>,
-        options: MirxTextureOptions,
-    ) -> Result<Self, MirxLoadError> {
-        Self::load_image(options, || Ok(image))
-    }
-
-    /// Reconstructs an image with an independent lifetime. Indexed samples
-    /// retain their bit depth, stride and palette without expanding to RGBA.
-    pub fn from_mirx_image_owned(
+    /// Reconstructs an already-opened MIRX image into an independent owned texture.
+    ///
+    /// Indexed samples retain their bit depth, stride, and palette without expanding
+    /// to RGBA.
+    pub fn from_image(
         image: mirx::image::ImageView<'_>,
-        options: MirxTextureOptions,
+        options: MirxDecodeOptions,
     ) -> Result<Self, MirxLoadError> {
         Self::check_owned_request(options)?;
         Self::decode_image(image, options, None)
     }
 
-    fn check_owned_request(options: MirxTextureOptions) -> Result<(), MirxLoadError> {
+    /// Creates a texture from an already-opened MIRX image backed by `source`.
+    ///
+    /// When `source` is backed by static bytes and `options` uses the default
+    /// tight decode request, RAW samples (and static palettes) are borrowed
+    /// directly without copying; otherwise pixels are decoded into aligned owned
+    /// storage.
+    pub fn from_image_in(
+        source: &crate::core::resource::SharedBytes,
+        image: mirx::image::ImageView<'_>,
+        options: MirxDecodeOptions,
+    ) -> Result<Self, MirxLoadError> {
+        Self::check_owned_request(options)?;
+        if options.decode_request() == mirx::image::DecodeRequest::default()
+            && let mirx::image::ImageView::Raw(surface) = image
+            && let Some(texture) = static_texture_from_raw_in(source, surface)?
+        {
+            return Ok(texture);
+        }
+        let static_palette = image
+            .color_table()
+            .and_then(|table| source.subslice(table.as_bytes()))
+            .and_then(|slice| slice.as_static())
+            .and_then(IndexedPalette::from_rgba_bytes);
+        Self::decode_image(image, options, static_palette)
+    }
+
+    fn check_owned_request(options: MirxDecodeOptions) -> Result<(), MirxLoadError> {
         let request = options.decode_request();
         request.validate_reconstruction()?;
         if request.output() != mirx::image::MemoryPlacement::Cpu
@@ -1061,27 +1287,9 @@ impl Texture<'static> {
         Ok(())
     }
 
-    fn load_image(
-        options: MirxTextureOptions,
-        image: impl FnOnce() -> Result<mirx::image::ImageView<'static>, MirxLoadError>,
-    ) -> Result<Self, MirxLoadError> {
-        Self::check_owned_request(options)?;
-        let image = image()?;
-        if options.decode_request() == mirx::image::DecodeRequest::default()
-            && let mirx::image::ImageView::Raw(surface) = image
-        {
-            return Ok(texture_from_surface(surface)?.with_transient(false));
-        }
-        Self::decode_image(
-            image,
-            options,
-            image.color_table().map(IndexedPalette::from_mirx),
-        )
-    }
-
     fn decode_image(
         image: mirx::image::ImageView<'_>,
-        options: MirxTextureOptions,
+        options: MirxDecodeOptions,
         palette: Option<IndexedPalette<'static>>,
     ) -> Result<Self, MirxLoadError> {
         let group_count = image.encoded().map_or(0, |image| image.group_count());
@@ -1203,32 +1411,37 @@ impl From<MirxLoadError> for crate::core::resource::LoadError {
     }
 }
 
-/// Looks up mirx bytes by token via `fetch`; `None` lets the chain continue.
+/// Looks up MIRX bytes by token via `fetch`; `None` lets the chain continue.
+///
+/// Accepts closures returning `&'static [u8]`, `Vec<u8>`, `Box<[u8]>`, `Rc<[u8]>`,
+/// or `SharedBytes`.
 pub struct MirxLoader<F> {
     fetch: F,
-    options: MirxTextureOptions,
+    options: MirxDecodeOptions,
 }
 
-impl<F> MirxLoader<F>
+impl<F, B> MirxLoader<F>
 where
-    F: Fn(&str) -> Option<&'static [u8]> + 'static,
+    F: Fn(&str) -> Option<B> + 'static,
+    B: Into<crate::core::resource::SharedBytes>,
 {
     pub fn new(fetch: F) -> Self {
         Self {
             fetch,
-            options: MirxTextureOptions::new(),
+            options: MirxDecodeOptions::new(),
         }
     }
 
-    pub const fn with_options(mut self, options: MirxTextureOptions) -> Self {
+    pub const fn with_options(mut self, options: MirxDecodeOptions) -> Self {
         self.options = options;
         self
     }
 }
 
-impl<F> crate::core::resource::Loader<Texture<'static>> for MirxLoader<F>
+impl<F, B> crate::core::resource::Loader<Texture<'static>> for MirxLoader<F>
 where
-    F: Fn(&str) -> Option<&'static [u8]> + 'static,
+    F: Fn(&str) -> Option<B> + 'static,
+    B: Into<crate::core::resource::SharedBytes>,
 {
     type State = ();
 
@@ -1253,42 +1466,47 @@ where
     }
 }
 
-impl<F> crate::core::resource::ProbeLoader<Texture<'static>> for MirxLoader<F>
+impl<F, B> crate::core::resource::ProbeLoader<Texture<'static>> for MirxLoader<F>
 where
-    F: Fn(&str) -> Option<&'static [u8]> + 'static,
+    F: Fn(&str) -> Option<B> + 'static,
+    B: Into<crate::core::resource::SharedBytes>,
 {
     fn poll_probe(
         &self,
         _: &mut (),
         cx: &mut crate::core::resource::LoadContext<'_>,
     ) -> core::task::Poll<Result<TextureMeta, crate::core::resource::LoadError>> {
-        let bytes = (self.fetch)(cx.token()).ok_or(crate::core::resource::LoadError::NotMine)?;
-        core::task::Poll::Ready(Texture::probe_mirx(bytes).map_err(Into::into))
+        let bytes: crate::core::resource::SharedBytes = (self.fetch)(cx.token())
+            .ok_or(crate::core::resource::LoadError::NotMine)?
+            .into();
+        core::task::Poll::Ready(Texture::probe_mirx_with(&bytes, self.options).map_err(Into::into))
     }
 }
 
 impl crate::core::resource::ResourceManager<Texture<'static>> {
-    /// Register `bytes` under `token`. Peeks meta eagerly so layout queries
-    /// skip the full decode path.
-    pub fn add_mirx_bytes(
+    /// Registers MIRX bytes (static or owned) under `token`. Peeks metadata eagerly
+    /// so layout queries skip the full decode path.
+    pub fn add_mirx(
         &self,
         token: impl Into<alloc::borrow::Cow<'static, str>>,
-        bytes: &'static [u8],
+        bytes: impl Into<crate::core::resource::SharedBytes>,
     ) -> Result<(), MirxLoadError> {
-        self.add_mirx_bytes_with(token, bytes, MirxTextureOptions::new())
+        self.add_mirx_with(token, bytes, MirxDecodeOptions::new())
     }
 
     /// Registers MIRX bytes with explicit decode limits and hardware layout
-    /// requirements. Metadata probing does not decode pixel storage.
-    pub fn add_mirx_bytes_with(
+    /// requirements. Metadata probing honors `options.limits()` without decoding
+    /// pixel storage.
+    pub fn add_mirx_with(
         &self,
         token: impl Into<alloc::borrow::Cow<'static, str>>,
-        bytes: &'static [u8],
-        options: MirxTextureOptions,
+        bytes: impl Into<crate::core::resource::SharedBytes>,
+        options: MirxDecodeOptions,
     ) -> Result<(), MirxLoadError> {
-        let meta = Texture::probe_mirx(bytes)?;
+        let bytes = bytes.into();
+        let meta = Texture::probe_mirx_with(&bytes, options)?;
         self.add_probed_factory(token, meta, move || {
-            Texture::from_mirx_with(bytes, options).ok()
+            Texture::from_mirx_with(bytes.clone(), options).ok()
         });
         Ok(())
     }

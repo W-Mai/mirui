@@ -406,30 +406,31 @@ impl HasProbe for Module {
     }
 }
 
+const BUNDLE_STANDARD_CRITICAL_CHUNKS: &[mirx::ChunkType] = &[
+    mirx::ChunkType::IMAGE,
+    mirx::ChunkType::FRAMES,
+    mirx::ChunkType::VECTOR,
+    mirx::ChunkType::FONT,
+    mirx::ChunkType::META,
+    mirx::ChunkType::PALETTE,
+];
+
 fn locate_mrvm_in_mirx(mirx_bytes: &[u8]) -> Result<(usize, usize), VmError> {
-    let reader = mirx::Reader::open(mirx_bytes).map_err(|_| VmError::Container)?;
+    let read_options =
+        mirx::reader::ReadOptions::new().with_critical_chunks(BUNDLE_STANDARD_CRITICAL_CHUNKS);
+    let reader = mirx::Reader::open_for::<mirx::module::ModuleView<'_>>(mirx_bytes, &read_options)
+        .map_err(|_| VmError::Container)?;
     let chunk = reader
         .primary()
         .filter(|c| c.chunk_type() == mirx::ChunkType::MODULE)
-        .or_else(|| {
-            reader
-                .chunks()
-                .find(|c| c.chunk_type() == mirx::ChunkType::MODULE)
-        })
+        .or_else(|| reader.chunks_of(mirx::ChunkType::MODULE).next())
         .ok_or(VmError::MissingModuleChunk)?;
-    let module = chunk
+    let _ = chunk
         .module()
         .map_err(|_| VmError::Container)?
         .ok_or(VmError::MissingModuleChunk)?;
-    let slice = module.bytes();
-    let base = mirx_bytes.as_ptr() as usize;
-    let ptr = slice.as_ptr() as usize;
-    let off = ptr.checked_sub(base).ok_or(VmError::Container)?;
-    let end = off.checked_add(slice.len()).ok_or(VmError::Container)?;
-    if end > mirx_bytes.len() {
-        return Err(VmError::Container);
-    }
-    Ok((off, slice.len()))
+    let range = chunk.payload_range();
+    Ok((range.start, range.len()))
 }
 
 /// Token-driven `.mirx` module loader mirroring `mirui::render::texture::MirxLoader`.

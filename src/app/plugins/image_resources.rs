@@ -6,9 +6,9 @@ use crate::app::plugin::Plugin;
 use crate::app::plugins::resources::ResourceHostWake;
 use crate::app::{App, RendererFactory};
 use crate::core::cache::MaxSize;
-use crate::core::resource::{ResourceManager, SourceBinding};
+use crate::core::resource::{ResourceManager, SharedBytes, SourceBinding};
 use crate::ecs::World;
-use crate::render::texture::{ColorFormat, MirxTextureOptions, Texture, TextureMeta};
+use crate::render::texture::{ColorFormat, MirxDecodeOptions, MirxLoadError, Texture, TextureMeta};
 use crate::surface::Surface;
 use crate::ui::widgets::assets::IMG_THUMBS_UP;
 
@@ -57,11 +57,16 @@ const FALLBACK_META: TextureMeta = TextureMeta {
 
 type ImageManager = ResourceManager<Texture<'static>>;
 type StaticEntry = (Cow<'static, str>, Texture<'static>);
-type MirxEntry = (Cow<'static, str>, &'static [u8], MirxTextureOptions);
+type MirxEntry = (
+    Cow<'static, str>,
+    SharedBytes,
+    TextureMeta,
+    MirxDecodeOptions,
+);
 type LoaderEntry = Box<dyn FnOnce(&ResourceManager<Texture<'static>>) + 'static>;
 
 /// Inserts a [`ResourceManager<Texture<'static>>`] into the world and seeds
-/// it with built-in assets. Use `with_static` / `with_mirx_bytes` /
+/// it with built-in assets. Use `with_static` / `with_mirx` /
 /// `with_loader` to extend before `app.add_plugin(...)`.
 ///
 /// **Inserts**
@@ -150,24 +155,29 @@ impl ImageResourcesPlugin {
         self
     }
 
-    pub fn with_mirx_bytes(
+    /// Registers static or owned MIRX bytes under `token`, probing metadata eagerly
+    /// so invalid input returns an error immediately instead of panicking in `build`.
+    pub fn with_mirx(
         self,
         token: impl Into<Cow<'static, str>>,
-        bytes: &'static [u8],
-    ) -> Self {
-        self.with_mirx_bytes_options(token, bytes, MirxTextureOptions::new())
+        bytes: impl Into<SharedBytes>,
+    ) -> Result<Self, MirxLoadError> {
+        self.with_mirx_with(token, bytes, MirxDecodeOptions::new())
     }
 
-    /// Registers MIRX bytes with explicit decode limits and output requirements.
-    pub fn with_mirx_bytes_options(
+    /// Registers static or owned MIRX bytes with explicit decode limits and output
+    /// requirements, probing metadata eagerly.
+    pub fn with_mirx_with(
         mut self,
         token: impl Into<Cow<'static, str>>,
-        bytes: &'static [u8],
-        options: MirxTextureOptions,
-    ) -> Self {
+        bytes: impl Into<SharedBytes>,
+        options: MirxDecodeOptions,
+    ) -> Result<Self, MirxLoadError> {
+        let bytes = bytes.into();
+        let meta = Texture::probe_mirx_with(&bytes, options)?;
         self.load_bytes = Some(Self::install_bytes);
-        self.mirx_bytes.push((token.into(), bytes, options));
-        self
+        self.mirx_bytes.push((token.into(), bytes, meta, options));
+        Ok(self)
     }
 
     pub fn with_loader<L>(mut self, configure: L) -> Self
@@ -228,13 +238,10 @@ where
 
 impl ImageResourcesPlugin {
     fn install_bytes(&mut self, manager: &ResourceManager<Texture<'static>>) {
-        for (token, bytes, options) in self.mirx_bytes.drain(..) {
-            // Errors here mean the user gave us bad bytes during plugin
-            // construction; surfacing via panic is the right call —
-            // there's no other reasonable place to report it.
-            if let Err(e) = manager.add_mirx_bytes_with(token.clone(), bytes, options) {
-                panic!("ImageResourcesPlugin: bad mirx bytes for {token:?}: {e:?}");
-            }
+        for (token, bytes, meta, options) in self.mirx_bytes.drain(..) {
+            manager.add_probed_factory(token, meta, move || {
+                Texture::from_mirx_with(bytes.clone(), options).ok()
+            });
         }
     }
 
@@ -277,8 +284,8 @@ mod tests {
         for (token, tex) in plugin.statics.drain(..) {
             manager.add_static(token, tex);
         }
-        for (token, bytes, options) in plugin.mirx_bytes.drain(..) {
-            manager.add_mirx_bytes_with(token, bytes, options).unwrap();
+        if let Some(install) = plugin.load_bytes {
+            install(plugin, &manager);
         }
         for configure in plugin.loaders.drain(..) {
             configure(&manager);
@@ -336,9 +343,11 @@ mod tests {
     }
 
     #[test]
-    fn with_mirx_bytes_seeds_probe_and_value() {
+    fn with_mirx_seeds_probe_and_value() {
         let bytes = build_flat_rgb565_2x1();
-        let mut plugin = ImageResourcesPlugin::default().with_mirx_bytes("logo", bytes);
+        let mut plugin = ImageResourcesPlugin::default()
+            .with_mirx("logo", bytes)
+            .unwrap();
         let manager = rebuild_into_manager(&mut plugin);
         assert_eq!(
             manager.probe("logo"),
@@ -349,5 +358,14 @@ mod tests {
             })
         );
         assert_eq!(manager.resolve("logo").width, 2);
+    }
+
+    #[test]
+    fn with_mirx_rejects_invalid_bytes_eagerly() {
+        assert!(
+            ImageResourcesPlugin::empty()
+                .with_mirx("bad", &b"nope"[..])
+                .is_err()
+        );
     }
 }

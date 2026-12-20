@@ -19,8 +19,9 @@ use mirui::core::reactive::{BindingRole, effect_with_role, effect_with_widget, w
 use mirui::core::resource::{ResourceLayer, ResourceManager};
 use mirui::ecs::{Component, Entity, World};
 use mirui::render::font::{Font, FontManager};
+use mirui::render::mirx::MirxDecodeOptions;
 use mirui::render::path::{Path, PathCmd};
-use mirui::render::texture::{ColorFormat, MirxTextureOptions, Texture};
+use mirui::render::texture::{ColorFormat, Texture};
 use mirui::surface::Surface;
 use mirui::types::{Color, Dimension, Fixed};
 use mirui::ui::property::{apply_to_world, prop};
@@ -6228,7 +6229,7 @@ fn decode_bundle_assets(
             BundleAssetKind::Font => {
                 charge_asset::<mirui::render::font::mirx::OwnedMirxFontProvider>(&mut budget, 1)?;
                 let size = entry.size_hint.max(8);
-                let font = Font::from_mirx_payload_owned(
+                let font = Font::from_mirx_payload_with(
                     asset_string(&mut budget, name)?,
                     size,
                     module.payload(chunk.payload())?,
@@ -6388,7 +6389,7 @@ fn decode_bundled_mirx_image(
     per_image_budget: usize,
     cumulative_budget: usize,
 ) -> Result<Texture<'static>, VmError> {
-    let options = MirxTextureOptions::new().with_memory_limit(budget.remaining());
+    let options = MirxDecodeOptions::new().with_memory_limit(budget.remaining());
     let descriptor = image.surface();
     // Limit logical work independently of the storage representation.
     let bytes = if descriptor
@@ -6408,7 +6409,7 @@ fn decode_bundled_mirx_image(
             .byte_len()
     };
     charge_bundled_image_bytes(bytes, cumulative_bytes, per_image_budget, cumulative_budget)?;
-    let texture = Texture::from_mirx_image_owned(image, options).map_err(|err| match err {
+    let texture = Texture::from_image(image, options).map_err(|err| match err {
         mirui::render::texture::MirxLoadError::MemoryLimit => VmError::ResourceLimitExceeded,
         _ => VmError::AssetLoadFailed,
     })?;

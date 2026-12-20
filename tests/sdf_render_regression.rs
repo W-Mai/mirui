@@ -29,13 +29,7 @@ fn render_text(text: &str, font_token: FontToken, size: Option<u16>) -> Vec<u8> 
     app.with_default_systems();
 
     if let Some(size) = size {
-        let font = Font::from_mirx(
-            "MiSans-Regular",
-            size,
-            UI_FONT_BYTES,
-            &mirx::reader::PayloadLimits::HOST,
-        )
-        .expect("parse font");
+        let font = Font::from_mirx("MiSans-Regular", size, UI_FONT_BYTES).expect("parse font");
         app.world
             .resource::<FontManager>()
             .expect("FontManager")
@@ -91,13 +85,7 @@ fn twelve_pixel_sample_exercises_enlarged_grayscale_glyphs() {
     use mirui::render::font::GlyphKind;
     use mirx::font::FontRepresentationKind;
 
-    let font = Font::from_mirx(
-        "MiSans-Regular",
-        12,
-        UI_FONT_BYTES,
-        &mirx::reader::PayloadLimits::HOST,
-    )
-    .unwrap();
+    let font = Font::from_mirx("MiSans-Regular", 12, UI_FONT_BYTES).unwrap();
     for ch in ['A', 'g'] {
         let GlyphKind::Raster { representation, .. } = font.glyph(ch, 12).unwrap().kind else {
             panic!("expected an atlas glyph for {ch}");

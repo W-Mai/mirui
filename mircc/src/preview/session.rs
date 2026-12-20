@@ -1920,8 +1920,8 @@ fn attach_scheduled_exports(
 /// user `--font` (highest priority) -> embedded `ui_geist.mirx` -> built-in `default.mirx` fallback.
 pub(crate) fn build_preview_font_manager(extra_fonts: &[PathBuf]) -> Result<FontManager, String> {
     let limits = &PayloadLimits::HOST;
-    let geist = Font::from_mirx("Geist Preview", 12, UI_GEIST_MIRX, limits)
-        .map_err(|err| format!("failed to decode embedded Geist preview font: {err:?}"))?;
+    let geist = Font::from_mirx_with("Geist Preview", 12, UI_GEIST_MIRX, limits)
+        .map_err(|err| format!("failed to decode embedded Geist preview font: {err}"))?;
 
     let mut base_font = geist.clone();
     let mut loaded_extras = Vec::new();
@@ -1933,8 +1933,8 @@ pub(crate) fn build_preview_font_manager(extra_fonts: &[PathBuf]) -> Result<Font
             .and_then(|s| s.to_str())
             .unwrap_or("UserFont")
             .to_string();
-        let font = Font::from_mirx_owned(family, 12, Rc::<[u8]>::from(bytes), limits)
-            .map_err(|err| format!("invalid MIRX font `{}`: {err:?}", path.display()))?;
+        let font = Font::from_mirx_with(family, 12, bytes, limits)
+            .map_err(|err| format!("invalid MIRX font `{}`: {err}", path.display()))?;
         loaded_extras.push(font);
     }
 

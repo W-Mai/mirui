@@ -317,8 +317,8 @@ pub(super) fn build_font_viewer_app(
     let default_sample = pick_default_specimen(face, &sample_chars);
 
     let preview_font =
-        Font::from_mirx_payload_owned("PreviewFont", 16, shared, &PayloadLimits::HOST)
-            .map_err(|err| format!("failed to decode FONT payload: {err:?}"))?;
+        Font::from_mirx_payload_with("PreviewFont", 16, shared, &PayloadLimits::HOST)
+            .map_err(|err| format!("failed to decode FONT payload: {err}"))?;
     let preview_token = FontToken::Custom(Cow::Borrowed("preview_font"));
     ui_fonts.add_static(preview_token.clone(), preview_font);
 

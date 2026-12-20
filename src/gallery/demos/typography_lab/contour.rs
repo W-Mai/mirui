@@ -143,7 +143,7 @@ mod paint_contract_tests {
     fn prepared_manager(with_custom_font: bool) -> FontManager {
         let manager = default_font_manager();
         if with_custom_font {
-            let font = Font::from_mirx(
+            let font = Font::from_mirx_with(
                 "contour",
                 24,
                 super::super::UI_FONT,

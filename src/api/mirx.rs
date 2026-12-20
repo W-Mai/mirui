@@ -2896,21 +2896,16 @@ mod tests {
         .expect("representation_count");
         assert!(matches!(repr_count[0], Slot::U32(n) if n >= 1));
 
-        // Decode mirui::render::font::Font::from_mirx using the same PayloadLimits handle.
+        // Decode mirui::render::font::Font::from_mirx_with using the same PayloadLimits handle.
         let family_slot = TestAbi::put_str(&mut cx, "default").unwrap();
+        let vec_slot = TestAbi::put_vec::<u8>(&mut cx, EMBEDDED.to_vec()).unwrap();
         let mut mirui_font_res = [Slot::Empty; 2];
-        mirui_thunks[find_method(mirui_desc, "Font", "from_mirx")](
+        mirui_thunks[find_method(mirui_desc, "Font", "from_mirx_with")](
             &mut cx,
-            &[
-                family_slot,
-                Slot::U32(8),
-                slice_slots[0],
-                slice_slots[1],
-                limits_slot[0],
-            ],
+            &[family_slot, Slot::U32(8), vec_slot, limits_slot[0]],
             &mut mirui_font_res,
         )
-        .expect("mirui::render::font::Font::from_mirx");
+        .expect("mirui::render::font::Font::from_mirx_with");
         assert_eq!(mirui_font_res[0], Slot::U32(0)); // Ok
 
         // Query Font::map_char('A') on the decoded mirui::render::font::Font.
@@ -2923,15 +2918,15 @@ mod tests {
         .expect("Font::map_char");
         assert_eq!(glyph_opt[0], Slot::U32(1)); // Some
 
-        // Decode mirui::render::font::Font::from_mirx_owned via Vec<u8> -> SharedBytes.
-        let vec_slot = TestAbi::put_vec::<u8>(&mut cx, EMBEDDED.to_vec()).unwrap();
+        // Decode mirui::render::font::Font::from_mirx via Vec<u8> -> SharedBytes (target-default limits).
+        let vec_slot_2 = TestAbi::put_vec::<u8>(&mut cx, EMBEDDED.to_vec()).unwrap();
         let mut owned_font_res = [Slot::Empty; 2];
-        mirui_thunks[find_method(mirui_desc, "Font", "from_mirx_owned")](
+        mirui_thunks[find_method(mirui_desc, "Font", "from_mirx")](
             &mut cx,
-            &[family_slot, Slot::U32(8), vec_slot, limits_slot[0]],
+            &[family_slot, Slot::U32(8), vec_slot_2],
             &mut owned_font_res,
         )
-        .expect("Font::from_mirx_owned");
+        .expect("Font::from_mirx");
         assert_eq!(owned_font_res[0], Slot::U32(0)); // Ok
 
         // Verify MirxFixed64::from_ratio traps cleanly on divide-by-zero and overflow.
@@ -2982,7 +2977,7 @@ mod tests {
             "PosedGlyphBuffer",
             "SceneOp",
             "Scene",
-            "MirxTextureOptions",
+            "MirxDecodeOptions",
         ] {
             assert!(
                 catalog.find_type("mirui", ty).is_some(),

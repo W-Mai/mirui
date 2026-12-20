@@ -22,16 +22,11 @@ use mirui::ui::widgets::Text;
 const FONT_BYTES: &[u8] = include_bytes!("../../../src/gallery/demos/assets/misans_ui.mirx");
 
 fn load_misans_font(size: u16, path: Option<&str>) -> Font {
-    let bytes = path.map_or(FONT_BYTES, |path| {
-        Box::leak(std::fs::read(path).expect("read font").into_boxed_slice())
-    });
-    Font::from_mirx(
-        "MiSans-Regular",
-        size,
-        bytes,
-        &mirx::reader::PayloadLimits::HOST,
-    )
-    .expect("parse font")
+    let bytes: mirui::core::resource::SharedBytes = match path {
+        Some(path) => std::fs::read(path).expect("read font").into(),
+        None => FONT_BYTES.into(),
+    };
+    Font::from_mirx("MiSans-Regular", size, bytes).expect("parse font")
 }
 
 #[compose]

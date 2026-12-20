@@ -6,9 +6,12 @@ use std::fs::File;
 use std::io::{BufWriter, Write};
 use std::path::PathBuf;
 
-use mirui::render::mirx_frames::{MirxFramesPlan, MirxFramesStorage};
-use mirui::render::texture::MirxTextureOptions;
-use mirx::image::{CacheSync, ColorDescription, MemoryPlacement, SampleLayout, SurfaceDescriptor};
+use mirui::render::frames::{Frames, FramesStorage};
+use mirui::render::mirx::{
+    ByteAlignment, CacheSync, DecodeRequest, MemoryPlacement, MirxDecodeOptions,
+    SurfaceRequirements,
+};
+use mirx::image::{ColorDescription, SampleLayout, SurfaceDescriptor};
 use mirx::{
     Document,
     frames::{FrameEncodingSet, FrameSequence, FramesEncoder},
@@ -94,17 +97,19 @@ fn output_path() -> PathBuf {
 
 fn main() {
     let bytes = encode_timeline();
-    let options = MirxTextureOptions::new()
-        .with_input_memory(MemoryPlacement::Flash)
-        .with_output_memory(MemoryPlacement::SharedNoncoherent)
-        .with_workspace_memory(MemoryPlacement::SharedCoherent)
-        .with_workspace_alignment(mirx::types::ByteAlignment::new(64).unwrap())
-        .with_base_alignment(mirx::types::ByteAlignment::new(64).unwrap())
-        .with_plane_alignment(mirx::types::ByteAlignment::new(64).unwrap())
-        .with_width_multiple(64)
-        .with_stride_multiple(64);
+    let options = MirxDecodeOptions::embedded().with_request(
+        DecodeRequest::new(
+            SurfaceRequirements::aligned(ByteAlignment::B64)
+                .with_width_multiple(64)
+                .with_stride_multiple(64),
+        )
+        .with_input(MemoryPlacement::Flash)
+        .with_output(MemoryPlacement::SharedNoncoherent)
+        .with_workspace(MemoryPlacement::SharedCoherent)
+        .with_workspace_alignment(ByteAlignment::B64),
+    );
     let mut groups = [None];
-    let plan = MirxFramesPlan::open(&bytes, options, &mut groups).expect("preflight timeline");
+    let plan = Frames::plan_mirx(&bytes, options, &mut groups).expect("preflight timeline");
     assert_eq!(plan.frame_count(), 3);
     assert_eq!(plan.timeline().cycle_duration_ticks(), 500);
     assert_eq!(plan.group_workspace_len(), groups.len());
@@ -119,7 +124,7 @@ fn main() {
     assert!(plan.workspace_requirements().byte_len() <= workspace.0.len());
     assert_eq!(plan.backup_requirements().byte_len(), 0);
     let mut session = plan
-        .bind(MirxFramesStorage {
+        .bind(FramesStorage {
             groups: &mut groups,
             canvas: &mut canvas.0,
             workspace: &mut workspace.0,
@@ -133,7 +138,7 @@ fn main() {
     let mut canvas_address = None;
     for (sample, elapsed_ticks) in SAMPLE_TICKS.into_iter().enumerate() {
         let (position, texture) = session
-            .present_at(elapsed_ticks)
+            .present_at_ticks(elapsed_ticks)
             .expect("present selected tick")
             .expect("tick is inside finite timeline");
         assert_eq!(position.frame(), sample as u32);

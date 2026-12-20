@@ -18,7 +18,7 @@ pub(super) const LIVE_SAMPLE: &str = "office AVATAR · 中文字体排版 · م�
 static WAVE_BASELINE: Path = path!(M 4 68 C 38 16 92 14 126 50 C 148 74 170 68 188 34);
 
 fn font(bytes: &'static [u8], family: &'static str) -> Font {
-    Font::from_mirx(family, 24, bytes, &mirx::reader::PayloadLimits::HOST)
+    Font::from_mirx_with(family, 24, bytes, &mirx::reader::PayloadLimits::HOST)
         .expect("Typography Lab font")
 }
 

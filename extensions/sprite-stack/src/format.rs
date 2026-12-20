@@ -11,13 +11,13 @@ pub use prepared::{
 };
 
 use alloc::vec;
-use mirx::extension::{Extension, Policy, Relocation};
-use mirx::image::{AtlasMap, AtlasMapError, ImageReadError};
-use mirx::reader::ReadError;
+use mirx::extension::{Extension, ExtensionSpec, Policy, Relocation};
+use mirx::image::{AtlasMap, AtlasMapError, ImageReadError, ImageView};
+use mirx::reader::{PayloadLimits, ReadError, ReadOptions, SingleChunkError};
 use mirx::{ChunkFlags, ChunkType, Reader};
 
 /// Noncritical sprite-stack descriptor chunk. Its payload starts with `SSTK`.
-pub const CHUNK_TYPE: ChunkType = ChunkType::new(0x5353).unwrap();
+pub const CHUNK_TYPE: ChunkType = ChunkType::from_tag(*b"SS").unwrap();
 const HEADER_BYTES: usize = 24;
 const REGION_BYTES: usize = 16;
 const VERSION: u16 = 1;
@@ -57,6 +57,11 @@ pub struct StackDescriptor<'a> {
     pivot: [i32; 2],
     spacing: i32,
     layers: AtlasMap<'a>,
+}
+
+impl ExtensionSpec for StackDescriptor<'_> {
+    const CHUNK_TYPE: ChunkType = CHUNK_TYPE;
+    const POLICY: Policy = relocation_policy();
 }
 
 impl<'a> StackDescriptor<'a> {
@@ -103,7 +108,10 @@ impl<'a> StackDescriptor<'a> {
 
     /// Opens the optional descriptor for the primary IMAGE and borrows its map.
     pub fn from_mirx(bytes: &'a [u8]) -> Result<Self, StackError> {
-        Self::from_reader(&Reader::open(bytes).map_err(StackError::Container)?)
+        let reader =
+            Reader::open_for::<(ImageView<'_>, StackDescriptor<'_>)>(bytes, &ReadOptions::new())
+                .map_err(StackError::Container)?;
+        Self::from_reader(&reader)
     }
 
     /// Reuses an open container and obtains atlas dimensions from its primary image.
@@ -114,21 +122,16 @@ impl<'a> StackDescriptor<'a> {
     /// Returns the validated placement and its primary image from one lookup.
     pub fn from_reader_with_atlas(
         reader: &Reader<'a>,
-    ) -> Result<(Self, mirx::image::ImageView<'a>), StackError> {
-        let mut matching = reader
-            .chunks()
-            .filter(|chunk| chunk.chunk_type() == CHUNK_TYPE);
-        let chunk = matching.next().ok_or(StackError::MissingDescriptor)?;
-        if matching.next().is_some() {
-            return Err(StackError::DuplicateDescriptor);
-        }
+    ) -> Result<(Self, ImageView<'a>), StackError> {
+        let chunk = reader.single_chunk(CHUNK_TYPE).map_err(|err| match err {
+            SingleChunkError::Missing { .. } => StackError::MissingDescriptor,
+            SingleChunkError::Duplicate { .. } => StackError::DuplicateDescriptor,
+        })?;
         if chunk.flags() != ChunkFlags::NONE {
             return Err(StackError::InvalidFlags);
         }
         let image = reader
-            .primary()
-            .ok_or(StackError::MissingPrimaryImage)?
-            .image()
+            .open_primary::<ImageView<'_>>(&PayloadLimits::EMBEDDED)
             .map_err(StackError::Image)?
             .ok_or(StackError::MissingPrimaryImage)?;
         let descriptor = Self::open(
@@ -225,7 +228,7 @@ impl<'a> StackDescriptor<'a> {
         let mut bytes = vec![0; self.encoded_len()];
         self.encode_into(&mut bytes)
             .expect("exact descriptor capacity");
-        Extension::owned(CHUNK_TYPE, bytes).with_policy(relocation_policy())
+        Extension::owned_for::<Self>(bytes)
     }
 }
 
