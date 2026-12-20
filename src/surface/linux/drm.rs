@@ -192,6 +192,16 @@ impl LinuxDrmSurface {
         )
         .map_err(|e| io::Error::other(alloc::format!("set_crtc: {e}")))?;
 
+        // Paravirtual drivers report bogus mm sizes; fall back to 1.0×.
+        let mm_lying = matches!(driver_name.as_ref(), "virtio_gpu" | "vmwgfx" | "qxl");
+        let scale_mode = match cfg.scale {
+            ScaleMode::AutoDpi { .. } if mm_lying => ScaleMode::Fixed(Fixed::ONE),
+            other => other,
+        };
+        let (mm_w, mm_h) = connector_info.size().unwrap_or((0, 0));
+        let scale = compute_scale(scale_mode, mode_w, mode_h, mm_w, mm_h);
+        let (logical_w, logical_h) = crate::surface::logical_from_physical(width, height, scale);
+
         let mut inputs = alloc::vec::Vec::new();
         let pointer_path_buf;
         let pointer_path = match cfg.input_path {
@@ -202,7 +212,7 @@ impl LinuxDrmSurface {
             }
         };
         if let Some(p) = pointer_path {
-            match EvdevInput::open_pointer(p, width, height) {
+            match EvdevInput::open_pointer(p, logical_w, logical_h) {
                 Ok(input) => inputs.push(input),
                 Err(err) => crate::warn!(target: "mirui::linux-drm", "skipping pointer {p}: {err}"),
             }
@@ -220,15 +230,6 @@ impl LinuxDrmSurface {
         for sig in [libc::SIGINT, libc::SIGTERM] {
             let _ = signal_hook::flag::register(sig, Arc::clone(&quit_flag));
         }
-
-        // Paravirtual drivers report bogus mm sizes; fall back to 1.0×.
-        let mm_lying = matches!(driver_name.as_ref(), "virtio_gpu" | "vmwgfx" | "qxl");
-        let scale_mode = match cfg.scale {
-            ScaleMode::AutoDpi { .. } if mm_lying => ScaleMode::Fixed(Fixed::ONE),
-            other => other,
-        };
-        let (mm_w, mm_h) = connector_info.size().unwrap_or((0, 0));
-        let scale = compute_scale(scale_mode, mode_w, mode_h, mm_w, mm_h);
 
         Ok(Self {
             card,
@@ -450,12 +451,18 @@ impl Surface for LinuxDrmSurface {
         Ok(())
     }
     fn display_info(&self) -> DisplayInfo {
+        let (width, height) =
+            crate::surface::logical_from_physical(self.width, self.height, self.scale);
         DisplayInfo {
-            width: self.width,
-            height: self.height,
+            width,
+            height,
             scale: self.scale,
             format: self.format,
         }
+    }
+
+    fn physical_size(&self) -> (u32, u32) {
+        (self.width as u32, self.height as u32)
     }
 
     fn flush(

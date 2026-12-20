@@ -82,8 +82,12 @@ impl NuttxFbSurface {
             _ => return Err(io::Error::other("nuttx fb: view extents exceed fblen")),
         }
 
+        let scale = compute_scale(cfg.scale, fb.xres, fb.yres, 0, 0);
+        let (logical_w, logical_h) = crate::surface::logical_from_physical(width, height, scale);
+
         let touch = match cfg.touch_path {
-            Some(p) => match TouchInput::open(p, width, height, off_x, off_y) {
+            Some(p) => match TouchInput::open(p, logical_w, logical_h, width, height, off_x, off_y)
+            {
                 Ok(t) => Some(t),
                 Err(err) => {
                     crate::warn!(target: "mirui::nuttx", "skipping touch {p}: {err}");
@@ -107,8 +111,6 @@ impl NuttxFbSurface {
         if let Err(err) = signal::install() {
             crate::error!(target: "mirui::nuttx", "sigaction install failed: {err}");
         }
-
-        let scale = compute_scale(cfg.scale, fb.xres, fb.yres, 0, 0);
 
         Ok(Self {
             fb,
@@ -134,9 +136,11 @@ impl InspectCaches for NuttxFbSurface {}
 
 impl Surface for NuttxFbSurface {
     fn display_info(&self) -> DisplayInfo {
+        let (width, height) =
+            crate::surface::logical_from_physical(self.width, self.height, self.scale);
         DisplayInfo {
-            width: self.width,
-            height: self.height,
+            width,
+            height,
             scale: self.scale,
             format: self.fb.format,
         }

@@ -10,6 +10,7 @@ mod ioctl;
 mod signal;
 mod surface;
 
+pub use crate::surface::scale::ScaleMode;
 pub use surface::{NuttxConfig, NuttxFbSurface};
 
 pub fn init(cfg: NuttxConfig<'_>) -> std::io::Result<NuttxFbSurface> {

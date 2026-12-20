@@ -1167,6 +1167,7 @@ impl<B: Surface, F: RendererFactory<B>> App<B, F> {
 /// Chainable override for the root spawned by [`App::spawn_root`].
 /// [`id`][Self::id] finalizes by registering the root via
 /// [`App::set_root`].
+#[must_use = "call `.id()` to attach the spawned root to the app"]
 pub struct RootBuilder<'a, B: Surface, F: RendererFactory<B>> {
     app: &'a mut App<B, F>,
     entity: Entity,

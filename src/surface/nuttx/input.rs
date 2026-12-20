@@ -20,8 +20,10 @@ pub(super) struct TouchInput {
 impl TouchInput {
     pub(super) fn open(
         path: &str,
-        width: u16,
-        height: u16,
+        logical_width: u16,
+        logical_height: u16,
+        phys_width: u16,
+        phys_height: u16,
         off_x: u16,
         off_y: u16,
     ) -> io::Result<Self> {
@@ -32,15 +34,16 @@ impl TouchInput {
         if fd < 0 {
             return Err(io::Error::last_os_error());
         }
-        // Driver reports physical pixel coords; map the overscan'd view span
-        // [off, off+dim) onto the cropped [0, dim) the renderer expects.
+        // Driver reports physical pixel coords; map the overscan'd physical
+        // view span [off, off + phys_dim) onto the logical [0, logical_dim)
+        // coordinate space the UI expects.
         let state = PointerState::new(
-            width,
-            height,
+            logical_width,
+            logical_height,
             off_x as i32,
-            off_x as i32 + width as i32,
+            off_x as i32 + phys_width as i32,
             off_y as i32,
-            off_y as i32 + height as i32,
+            off_y as i32 + phys_height as i32,
             crate::surface::PointerKind::Touch,
         );
         let buf =

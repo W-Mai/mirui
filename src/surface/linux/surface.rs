@@ -103,6 +103,9 @@ impl LinuxFbSurface {
         // of the mapping; `_file` keeps it alive.
         let mmap = unsafe { MmapOptions::new().len(map_len).map_mut(&file)? };
 
+        let scale = compute_scale(cfg.scale, fb_width, fb_height, var.width, var.height);
+        let (logical_w, logical_h) = crate::surface::logical_from_physical(width, height, scale);
+
         // Open the framebuffer first so a missing / locked input
         // device degrades to display-only rather than failing the
         // whole surface — the screen is the more disruptive thing to
@@ -117,7 +120,7 @@ impl LinuxFbSurface {
             }
         };
         if let Some(p) = pointer_path {
-            match EvdevInput::open_pointer(p, width, height) {
+            match EvdevInput::open_pointer(p, logical_w, logical_h) {
                 Ok(input) => inputs.push(input),
                 Err(err) => crate::warn!(target: "mirui::linux", "skipping pointer {p}: {err}"),
             }
@@ -139,8 +142,6 @@ impl LinuxFbSurface {
             let _ = signal_hook::flag::register(sig, Arc::clone(&quit_flag));
         }
 
-        let scale = compute_scale(cfg.scale, fb_width, fb_height, var.width, var.height);
-
         Ok(Self {
             _file: file,
             mmap,
@@ -161,9 +162,11 @@ impl InspectCaches for LinuxFbSurface {}
 
 impl Surface for LinuxFbSurface {
     fn display_info(&self) -> DisplayInfo {
+        let (width, height) =
+            crate::surface::logical_from_physical(self.width, self.height, self.scale);
         DisplayInfo {
-            width: self.width,
-            height: self.height,
+            width,
+            height,
             scale: self.scale,
             format: self.format,
         }

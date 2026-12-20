@@ -2,10 +2,9 @@
 
 mod input;
 
-// linux-drm wins when both features are on (e.g. `--all-features` builds).
-#[cfg(all(feature = "linux-fb", not(feature = "linux-drm")))]
+#[cfg(feature = "linux-fb")]
 mod ioctl;
-#[cfg(all(feature = "linux-fb", not(feature = "linux-drm")))]
+#[cfg(feature = "linux-fb")]
 mod surface;
 
 #[cfg(feature = "linux-drm")]
@@ -13,10 +12,10 @@ mod drm;
 
 pub use crate::surface::scale::ScaleMode;
 
-#[cfg(all(feature = "linux-fb", not(feature = "linux-drm")))]
+#[cfg(feature = "linux-fb")]
 pub use surface::{LinuxConfig, LinuxFbSurface};
 
-#[cfg(all(feature = "linux-fb", not(feature = "linux-drm")))]
+#[cfg(feature = "linux-fb")]
 pub fn init(cfg: LinuxConfig<'_>) -> std::io::Result<LinuxFbSurface> {
     LinuxFbSurface::open(cfg)
 }

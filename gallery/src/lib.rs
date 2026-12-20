@@ -581,7 +581,6 @@ mod backend {
     not(feature = "wgpu"),
     not(feature = "sdl-gpu"),
     not(feature = "sdl"),
-    not(feature = "linux-fb"),
     not(all(feature = "web-canvas", target_arch = "wasm32")),
 ))]
 mod backend {
@@ -666,6 +665,7 @@ where
     // `MIRUI_FPS_CAP=<n>`. 0 disables the cap for benchmarks.
     #[cfg(not(all(feature = "web-canvas", target_arch = "wasm32")))]
     {
+        app.add_plugin(mirui::app::plugins::StdInstantClockPlugin);
         let cap = std::env::var("MIRUI_FPS_CAP")
             .ok()
             .and_then(|s| s.parse::<u32>().ok())
