@@ -18,6 +18,7 @@ pub trait Property: Sized + 'static {
     type Value;
 
     /// Scheduling role for reactive bindings targeting this property.
+    #[doc(hidden)]
     const EFFECT_ROLE: crate::core::reactive::BindingRole =
         crate::core::reactive::BindingRole::Display;
 
