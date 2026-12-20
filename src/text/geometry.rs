@@ -18,6 +18,24 @@ pub struct TextGeometry;
 pub struct TextGeometryStorage {
     pub(crate) layouts: TextLayoutCache,
     pub(crate) paths: PathTextRuntime,
+    pub(crate) font_stacks: core::cell::RefCell<crate::render::font::ResolvedFontStackCache>,
+}
+
+impl TextGeometryStorage {
+    pub(crate) fn resolve_font_stack(
+        &self,
+        manager: Option<&crate::render::font::FontManager>,
+        stack: &crate::render::font::FontStack,
+        font_size: Option<u16>,
+        limit: usize,
+    ) -> Result<
+        Option<crate::render::font::ResolvedFontStack>,
+        crate::render::font::FontStackCapacityError,
+    > {
+        self.font_stacks
+            .borrow_mut()
+            .resolve(manager, stack, font_size, limit)
+    }
 }
 
 #[doc(hidden)]
@@ -88,6 +106,9 @@ impl Outputs<TextGeometry> {
         Self::new(TextGeometryStorage {
             layouts,
             paths: PathTextRuntime::default(),
+            font_stacks: core::cell::RefCell::new(
+                crate::render::font::ResolvedFontStackCache::new(),
+            ),
         })
     }
 
@@ -96,6 +117,7 @@ impl Outputs<TextGeometry> {
             let mut storage = self.storage_mut();
             storage.layouts = cache;
             storage.paths.trim_memory();
+            storage.font_stacks.borrow_mut().clear();
         }
         self.reset_all();
     }
@@ -105,6 +127,7 @@ impl Outputs<TextGeometry> {
             let mut storage = self.storage_mut();
             storage.layouts.trim_memory();
             storage.paths.trim_memory();
+            storage.font_stacks.borrow_mut().clear();
         }
         self.reset_all();
     }

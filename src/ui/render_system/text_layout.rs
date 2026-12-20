@@ -132,8 +132,6 @@ fn layout_text(
     width: Fixed,
     reuse_inputs: TextInputReuse,
 ) -> LabelLayoutResult {
-    use crate::render::font::ResolvedFontStack;
-
     let Some(style) = world.get::<Style>(entity) else {
         return Ok(None);
     };
@@ -163,14 +161,16 @@ fn layout_text(
     }
     #[cfg(test)]
     super::local_layout_tests::record_text_preparation(false);
-    let face_limit = resource.storage().layouts.limits().fallback_faces;
     let typography = ui::Typography::inherited(world, entity, style);
-    let Some(fonts) = ResolvedFontStack::resolve(
-        world.resource::<crate::render::font::FontManager>(),
-        typography.font_stack,
-        typography.font_size,
-        face_limit,
-    )
+    let Some(fonts) = ({
+        let storage = resource.storage();
+        storage.resolve_font_stack(
+            world.resource::<crate::render::font::FontManager>(),
+            typography.font_stack,
+            typography.font_size,
+            storage.layouts.limits().fallback_faces,
+        )
+    })
     .map_err(|error| {
         TextLayoutFailure::font_stack(entity, TextLayoutStage::Layout, error.required, error.limit)
     })?
@@ -200,6 +200,7 @@ fn layout_text(
             let crate::text::geometry::TextGeometryStorage {
                 layouts,
                 paths: baselines,
+                ..
             } = &mut *storage;
             let line_limit = request.max_lines.min(layouts.limits().lines);
             baselines
@@ -302,7 +303,6 @@ pub(super) fn publish_text_geometry(
     world: &World,
     entities: &[Entity],
 ) -> Result<(), TextLayoutFailure> {
-    use crate::render::font::ResolvedFontStack;
     use crate::text::baseline::{DEFAULT_TOLERANCE, PlacementKey};
     use crate::text::geometry::TextGeometryRecord;
     use crate::text::{TextLayoutHandle, TextPath};
@@ -329,13 +329,14 @@ pub(super) fn publish_text_geometry(
             let storage = outputs.storage();
             let layout = storage.layouts.get(handle)?;
             let typography = ui::Typography::inherited(world, entity, style);
-            let fonts = ResolvedFontStack::resolve(
-                world.resource::<crate::render::font::FontManager>(),
-                typography.font_stack,
-                typography.font_size,
-                storage.layouts.limits().fallback_faces,
-            )
-            .ok()??;
+            let fonts = storage
+                .resolve_font_stack(
+                    world.resource::<crate::render::font::FontManager>(),
+                    typography.font_stack,
+                    typography.font_size,
+                    storage.layouts.limits().fallback_faces,
+                )
+                .ok()??;
             let metrics = fonts.metrics();
             let text_path = world.get::<TextPath>(entity).copied();
             let placement = match text_path {
@@ -416,6 +417,7 @@ fn prepare_path_text_placements(
     let crate::text::geometry::TextGeometryStorage {
         layouts,
         paths: baselines,
+        ..
     } = &mut *storage;
     baselines.begin_placements();
     if !world.has_any_by_id(core::any::TypeId::of::<TextPath>()) {
@@ -549,22 +551,22 @@ fn measure_text(
     entity: Entity,
     node: &mut LayoutNode,
 ) -> Result<(), TextLayoutFailure> {
-    use crate::render::font::ResolvedFontStack;
-
     #[cfg(test)]
     super::local_layout_tests::record_text_preparation(true);
     let style = world.get::<Style>(entity).expect("text widget style");
     let Some(cache) = world.resource::<Outputs<TextGeometry>>() else {
         return Ok(());
     };
-    let face_limit = cache.storage().layouts.limits().fallback_faces;
     let typography = ui::Typography::inherited(world, entity, style);
-    let Some(fonts) = ResolvedFontStack::resolve(
-        world.resource::<crate::render::font::FontManager>(),
-        typography.font_stack,
-        typography.font_size,
-        face_limit,
-    )
+    let Some(fonts) = ({
+        let storage = cache.storage();
+        storage.resolve_font_stack(
+            world.resource::<crate::render::font::FontManager>(),
+            typography.font_stack,
+            typography.font_size,
+            storage.layouts.limits().fallback_faces,
+        )
+    })
     .map_err(|error| {
         TextLayoutFailure::font_stack(
             entity,
@@ -595,6 +597,7 @@ fn measure_text(
             let crate::text::geometry::TextGeometryStorage {
                 layouts,
                 paths: baselines,
+                ..
             } = &mut *storage;
             let line_limit = request.max_lines.min(layouts.limits().lines);
             baselines

@@ -58,13 +58,17 @@ impl<T: HasSize + 'static> Drop for ResourceLayer<T> {
 /// Token-indexed resources shared through reference-counted values. Resource values do not need to implement `Clone`.
 pub struct ResourceManager<T: HasSize + 'static> {
     inner: Rc<RefCell<ManagerInner<T>>>,
+    revision: Rc<core::cell::Cell<u64>>,
     probe_sidecar: RefCell<Option<Box<dyn Any>>>,
 }
 
 impl<T: HasSize + 'static> ResourceManager<T> {
     pub fn new(values_budget: MaxSize, fallback: T) -> Self {
+        let inner = ManagerInner::new(values_budget, fallback);
+        let revision = inner.revision_cell();
         Self {
-            inner: Rc::new(RefCell::new(ManagerInner::new(values_budget, fallback))),
+            inner: Rc::new(RefCell::new(inner)),
+            revision,
             probe_sidecar: RefCell::new(None),
         }
     }
@@ -185,6 +189,9 @@ impl<T: HasSize + 'static> ResourceManager<T> {
     pub(crate) fn resolve_registered(&self, token: &str) -> Option<Handle<T>> {
         let registered = {
             let mut inner = self.inner.borrow_mut();
+            if inner.has_no_registrations() {
+                return None;
+            }
             if let Some(value) = inner.try_acquire_value_clone(token) {
                 return Some(value);
             }
@@ -194,7 +201,12 @@ impl<T: HasSize + 'static> ResourceManager<T> {
     }
 
     pub(crate) fn revision_cell(&self) -> Rc<core::cell::Cell<u64>> {
-        self.inner.borrow().revision_cell()
+        self.revision.clone()
+    }
+
+    #[inline]
+    pub(crate) fn revision_snapshot(&self) -> (*const core::cell::Cell<u64>, u64) {
+        (Rc::as_ptr(&self.revision), self.revision.get())
     }
 
     pub(crate) fn visit_resident(&self, visit: impl FnMut(&T)) {

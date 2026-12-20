@@ -17,7 +17,7 @@ use alloc::{borrow::Cow, rc::Rc};
 use crate::core::resource::{HasProbe, ResourceManager};
 use crate::ecs::World;
 use crate::types::{Fixed, Point, Rect, Transform, fixed::to_textflow};
-pub(crate) use stack::ResolvedFontStack;
+pub(crate) use stack::{FontStackCapacityError, ResolvedFontStack, ResolvedFontStackCache};
 
 pub use textflow::shaping::{FontId as FontFaceId, GlyphId};
 

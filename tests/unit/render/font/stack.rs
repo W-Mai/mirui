@@ -163,3 +163,91 @@ fn registered_fallback_face_closes_every_stack() {
         .unwrap();
     assert_eq!(full.len, 1);
 }
+
+#[test]
+fn stack_cache_reuses_entries_zero_alloc_and_invalidates_on_manager_changes() {
+    let manager = default_font_manager();
+    let mut cache = ResolvedFontStackCache::new();
+    let default_stack = FontStack::default();
+
+    let first = cache
+        .resolve(Some(&manager), &default_stack, Some(14), 4)
+        .unwrap()
+        .unwrap();
+    assert_eq!(first.len, 1);
+    assert_eq!(first.ppem, 14);
+    assert_eq!(
+        crate::test_support::tracked_allocations(|| {
+            let hit = cache
+                .resolve(Some(&manager), &default_stack, Some(14), 4)
+                .unwrap()
+                .unwrap();
+            assert_eq!(hit.len, 1);
+            assert_eq!(hit.ppem, 14);
+            hit.with_typefaces(None, crate::ui::widgets::ShapingPolicy::Auto, |faces| {
+                assert_eq!(faces.len(), 1);
+            });
+        }),
+        0
+    );
+
+    // Adding a FALLBACK face bumps manager revision and invalidates cached stacks.
+    manager.add_static(
+        FontToken::FALLBACK,
+        Font {
+            family: Cow::Borrowed("backing"),
+            size: 20,
+            ..Font::default()
+        },
+    );
+    let backed = cache
+        .resolve(Some(&manager), &default_stack, Some(14), 4)
+        .unwrap()
+        .unwrap();
+    assert_eq!(backed.len, 2);
+    assert_eq!(backed.fonts[1].as_ref().unwrap().family.as_ref(), "backing");
+
+    // limit == 1 must not reuse the allow_backing=true cached slot.
+    let single = cache
+        .resolve(Some(&manager), &default_stack, Some(14), 1)
+        .unwrap()
+        .unwrap();
+    assert_eq!(single.len, 1);
+
+    // Layer overlay and layer drop both invalidate the cached resolution.
+    {
+        let _layer = manager.overlay(
+            FontToken::Default.cache_key(),
+            Font {
+                family: Cow::Borrowed("overlaid"),
+                size: 16,
+                ..Font::default()
+            },
+        );
+        let overlaid = cache
+            .resolve(Some(&manager), &default_stack, None, 4)
+            .unwrap()
+            .unwrap();
+        assert_eq!(overlaid.primary().family.as_ref(), "overlaid");
+        assert_eq!(overlaid.ppem, 16);
+    }
+    let restored = cache
+        .resolve(Some(&manager), &default_stack, None, 4)
+        .unwrap()
+        .unwrap();
+    assert_eq!(restored.primary().family.as_ref(), "default");
+
+    // Swapping to a brand-new manager cannot alias the previous manager's slots.
+    let other = default_font_manager();
+    other.set_fallback(Font {
+        family: Cow::Borrowed("other"),
+        size: 12,
+        ..Font::default()
+    });
+    let switched = cache
+        .resolve(Some(&other), &default_stack, None, 4)
+        .unwrap()
+        .unwrap();
+    assert_eq!(switched.primary().family.as_ref(), "other");
+    assert_eq!(switched.ppem, 12);
+}

@@ -160,14 +160,16 @@ fn with_layout_request<R>(
     let Some(outputs) = world.resource::<Outputs<TextGeometry>>() else {
         return Ok(None);
     };
-    let face_limit = outputs.storage().layouts.limits().fallback_faces;
     let typography = crate::ui::Typography::inherited(world, entity, style);
-    let Some(fonts) = crate::render::font::ResolvedFontStack::resolve(
-        world.resource::<crate::render::font::FontManager>(),
-        typography.font_stack,
-        typography.font_size,
-        face_limit,
-    )
+    let Some(fonts) = ({
+        let storage = outputs.storage();
+        storage.resolve_font_stack(
+            world.resource::<crate::render::font::FontManager>(),
+            typography.font_stack,
+            typography.font_size,
+            storage.layouts.limits().fallback_faces,
+        )
+    })
     .map_err(|error| {
         TextLayoutFailure::font_stack(entity, TextLayoutStage::Layout, error.required, error.limit)
     })?

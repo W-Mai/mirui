@@ -263,17 +263,15 @@ fn fill_aa_band(
         if cov_y <= Fixed::ZERO {
             continue;
         }
-        let final_opa = if cov_y == Fixed::ONE && effective_opa == 255 {
-            255
+        let final_opa = if cov_y == Fixed::ONE {
+            effective_opa
         } else {
             (cov_y * opa_norm).map01(255).to_int() as u8
         };
         if final_opa == 0 {
             continue;
         }
-        for px in x0..x1 {
-            target.blend_pixel_int(px, py, color, final_opa);
-        }
+        fill_axis_aligned(target, x0, py, x1, py + 1, color, final_opa);
     }
 }
 

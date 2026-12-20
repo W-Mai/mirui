@@ -256,14 +256,22 @@ impl<T: HasSize + 'static> ManagerInner<T> {
         Some((value, visible))
     }
 
+    pub(crate) fn has_no_registrations(&self) -> bool {
+        self.layers.is_empty() && self.by_token.is_empty() && self.values.is_empty()
+    }
+
     pub(super) fn resident(&self, token: &str) -> Option<Handle<T>> {
-        if let Some((_, value)) = self
-            .layers
-            .iter()
-            .rev()
-            .find(|(key, _)| key.as_ref() == token)
+        if !self.layers.is_empty()
+            && let Some((_, value)) = self
+                .layers
+                .iter()
+                .rev()
+                .find(|(key, _)| key.as_ref() == token)
         {
             return Some(value.clone());
+        }
+        if self.by_token.is_empty() {
+            return None;
         }
         match self.by_token.get(token) {
             Some(Entry::Resident(value)) => Some(value.clone()),
@@ -272,11 +280,13 @@ impl<T: HasSize + 'static> ManagerInner<T> {
     }
 
     pub(crate) fn try_acquire_value_clone(&mut self, token: &str) -> Option<Handle<T>> {
-        self.resident(token).or_else(|| {
-            crate::core::perf::perf_detail_span!("res.cache_acquire", {
-                self.values.acquire(token)
-            })
-        })
+        if let Some(value) = self.resident(token) {
+            return Some(value);
+        }
+        if self.values.is_empty() {
+            return None;
+        }
+        crate::core::perf::perf_detail_span!("res.cache_acquire", { self.values.acquire(token) })
     }
 
     pub(crate) fn insert_value(&mut self, token: Cow<'static, str>, value: T) -> Handle<T> {

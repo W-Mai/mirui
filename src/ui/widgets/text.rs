@@ -1055,7 +1055,7 @@ fn text_render(
     };
     let storage = outputs.storage();
     let face_limit = storage.layouts.limits().fallback_faces;
-    let Ok(Some(fonts)) = ResolvedFontStack::resolve(
+    let Ok(Some(fonts)) = storage.resolve_font_stack(
         manager.as_deref(),
         typography.font_stack,
         typography.font_size,
@@ -1243,16 +1243,17 @@ fn label_fonts(
     world: &World,
     entity: Entity,
     style: &crate::ui::Style,
-    face_limit: usize,
+    storage: &crate::text::geometry::TextGeometryStorage,
 ) -> Option<ResolvedFontStack> {
     let typography = crate::ui::Typography::inherited(world, entity, style);
-    ResolvedFontStack::resolve(
-        world.resource::<crate::render::font::FontManager>(),
-        typography.font_stack,
-        typography.font_size,
-        face_limit,
-    )
-    .ok()?
+    storage
+        .resolve_font_stack(
+            world.resource::<crate::render::font::FontManager>(),
+            typography.font_stack,
+            typography.font_size,
+            storage.layouts.limits().fallback_faces,
+        )
+        .ok()?
 }
 
 fn text_measurement(
@@ -1279,12 +1280,7 @@ fn text_measurement(
         let outputs = world.resource::<crate::ui::Outputs<crate::text::TextGeometry>>()?;
         let storage = outputs.storage();
         let (measure, ink) = storage.layouts.raster_ink(handle, scale, |layout| {
-            let fonts = label_fonts(
-                world,
-                entity,
-                style,
-                storage.layouts.limits().fallback_faces,
-            )?;
+            let fonts = label_fonts(world, entity, style, &storage)?;
             Some(
                 linear_runs(layout)
                     .filter_map(|run| {
@@ -1326,12 +1322,7 @@ pub(in crate::ui) fn path_text_ink_bounds(
     let style = world.get::<crate::ui::Style>(entity)?;
     let outputs = world.resource::<crate::ui::Outputs<crate::text::TextGeometry>>()?;
     let storage = outputs.storage();
-    let fonts = label_fonts(
-        world,
-        entity,
-        style,
-        storage.layouts.limits().fallback_faces,
-    )?;
+    let fonts = label_fonts(world, entity, style, &storage)?;
     let handle = world
         .get::<crate::text::TextLayoutHandle>(entity)
         .copied()?;

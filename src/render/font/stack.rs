@@ -46,7 +46,7 @@ impl ResolvedFontStack {
             .flatten();
         let primary = manager.resolve(stack.primary().cache_key());
         let ppem = primary.ppem_for(font_size);
-        let mut fonts = core::array::from_fn(|_| None);
+        let mut fonts = [const { None }; MAX_RESOLVED_FONT_STACK];
         fonts[0] = Some(primary);
         for (slot, token) in fonts[1..].iter_mut().zip(stack.fallbacks()) {
             *slot = Some(manager.resolve(token.cache_key()));
@@ -56,6 +56,18 @@ impl ResolvedFontStack {
             len += 1;
         }
         Ok(Some(Self { fonts, len, ppem }))
+    }
+
+    fn from_cached(primary: Handle<Font>, backing: Option<Handle<Font>>, ppem: u16) -> Self {
+        let mut fonts = [const { None }; MAX_RESOLVED_FONT_STACK];
+        fonts[0] = Some(primary);
+        let len = if let Some(backing) = backing {
+            fonts[1] = Some(backing);
+            2
+        } else {
+            1
+        };
+        Self { fonts, len, ppem }
     }
 
     fn primary(&self) -> &Font {
@@ -148,6 +160,24 @@ impl ResolvedFontStack {
         shaping: crate::ui::widgets::ShapingPolicy,
         f: impl FnOnce(&[&dyn textflow::shaping::Typeface]) -> R,
     ) -> R {
+        if self.len == 1 {
+            let face = FontTypeface::new(self.primary(), self.ppem)
+                .with_language(language)
+                .with_shaping(shaping);
+            let typeface: &dyn textflow::shaping::Typeface = &face;
+            return f(core::slice::from_ref(&typeface));
+        }
+        self.with_typefaces_multi(language, shaping, f)
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn with_typefaces_multi<'a, R>(
+        &'a self,
+        language: Option<&'a str>,
+        shaping: crate::ui::widgets::ShapingPolicy,
+        f: impl FnOnce(&[&dyn textflow::shaping::Typeface]) -> R,
+    ) -> R {
         let primary = self.primary();
         let faces: [FontTypeface<'_>; MAX_RESOLVED_FONT_STACK] = core::array::from_fn(|index| {
             let font = self.fonts[index].as_deref().unwrap_or(primary);
@@ -158,6 +188,128 @@ impl ResolvedFontStack {
         let typefaces: [&dyn textflow::shaping::Typeface; MAX_RESOLVED_FONT_STACK] =
             core::array::from_fn(|index| &faces[index] as &dyn textflow::shaping::Typeface);
         f(&typefaces[..self.len])
+    }
+}
+
+const RESOLVED_FONT_CACHE_SLOTS: usize = 4;
+
+struct CachedFontStackEntry {
+    revision_cell: Rc<core::cell::Cell<u64>>,
+    revision: u64,
+    primary_token: FontToken,
+    font_size: Option<u16>,
+    allow_backing: bool,
+    primary: Handle<Font>,
+    backing: Option<Handle<Font>>,
+    ppem: u16,
+}
+
+/// Fixed-size inline cache for single-token font stacks keyed by manager
+/// revision, avoiding repeated `FontManager` lookups across measure, layout,
+/// measurement and paint passes of the same frame.
+pub(crate) struct ResolvedFontStackCache {
+    slots: [Option<CachedFontStackEntry>; RESOLVED_FONT_CACHE_SLOTS],
+    next_slot: usize,
+}
+
+impl Default for ResolvedFontStackCache {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl ResolvedFontStackCache {
+    pub(crate) const fn new() -> Self {
+        Self {
+            slots: [const { None }; RESOLVED_FONT_CACHE_SLOTS],
+            next_slot: 0,
+        }
+    }
+
+    pub(crate) fn clear(&mut self) {
+        for slot in &mut self.slots {
+            *slot = None;
+        }
+        self.next_slot = 0;
+    }
+
+    pub(crate) fn resolve(
+        &mut self,
+        manager: Option<&FontManager>,
+        stack: &FontStack,
+        font_size: Option<u16>,
+        limit: usize,
+    ) -> Result<Option<ResolvedFontStack>, FontStackCapacityError> {
+        let required = 1 + stack.fallbacks().len();
+        let clamped_limit = limit.min(MAX_RESOLVED_FONT_STACK);
+        if required > clamped_limit {
+            return Err(FontStackCapacityError {
+                required,
+                limit: clamped_limit,
+            });
+        }
+        let Some(manager) = manager else {
+            return Ok(None);
+        };
+        if !stack.fallbacks().is_empty()
+            || matches!(
+                stack.primary(),
+                FontToken::Custom(alloc::borrow::Cow::Owned(_))
+            )
+        {
+            return ResolvedFontStack::resolve(Some(manager), stack, font_size, limit);
+        }
+
+        let allow_backing = clamped_limit > 1;
+        let (rev_ptr, revision) = manager.revision_snapshot();
+        let mut has_stale = false;
+        for entry in self.slots.iter().flatten() {
+            if Rc::as_ptr(&entry.revision_cell) != rev_ptr || entry.revision != revision {
+                has_stale = true;
+                continue;
+            }
+            if entry.font_size == font_size
+                && entry.allow_backing == allow_backing
+                && entry.primary_token == *stack.primary()
+            {
+                return Ok(Some(ResolvedFontStack::from_cached(
+                    entry.primary.clone(),
+                    entry.backing.clone(),
+                    entry.ppem,
+                )));
+            }
+        }
+        if has_stale {
+            self.clear();
+        }
+
+        let resolved = ResolvedFontStack::resolve(Some(manager), stack, font_size, limit)?;
+        if let Some(ref resolved) = resolved
+            && let Some(primary) = resolved.fonts[0].as_ref()
+        {
+            let backing = if resolved.len > 1 {
+                resolved.fonts[1].clone()
+            } else {
+                None
+            };
+            // Re-read revision in case resolving populated a static/factory entry.
+            let (_, post_revision) = manager.revision_snapshot();
+            if post_revision != revision {
+                self.clear();
+            }
+            self.slots[self.next_slot] = Some(CachedFontStackEntry {
+                revision_cell: manager.revision_cell(),
+                revision: post_revision,
+                primary_token: stack.primary().clone(),
+                font_size,
+                allow_backing,
+                primary: primary.clone(),
+                backing,
+                ppem: resolved.ppem,
+            });
+            self.next_slot = (self.next_slot + 1) % RESOLVED_FONT_CACHE_SLOTS;
+        }
+        Ok(resolved)
     }
 }
 

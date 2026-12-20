@@ -254,9 +254,10 @@ fn text_input_render(
     let Some(outputs) = outputs else {
         return;
     };
-    let face_limit = outputs.storage().layouts.limits().fallback_faces;
+    let storage = outputs.storage();
+    let face_limit = storage.layouts.limits().fallback_faces;
     let typography = paint.typography();
-    let Ok(Some(fonts)) = crate::render::font::ResolvedFontStack::resolve(
+    let Ok(Some(fonts)) = storage.resolve_font_stack(
         manager.as_deref(),
         typography.font_stack,
         typography.font_size,
@@ -264,7 +265,6 @@ fn text_input_render(
     ) else {
         return;
     };
-    let storage = outputs.storage();
     let Some(layout) = storage.layouts.get(handle.0) else {
         return;
     };

@@ -802,3 +802,73 @@ fn small_radius_capsule_fast_path_matches_reference_under_clips() {
         }
     }
 }
+
+#[test]
+fn fractional_y_aa_band_matches_pixel_reference_across_formats_and_alpha_modes() {
+    use crate::render::texture::AlphaMode;
+
+    let area = Rect {
+        x: Fixed::from_int(2),
+        y: Fixed::from_bits((3 << 8) + 96),
+        w: Fixed::from_int(20),
+        h: Fixed::from_bits((7 << 8) + 160),
+    };
+    let clip = Rect::new(0, 0, 24, 16);
+    for format in [ColorFormat::RGBA8888, ColorFormat::RGB565Swapped] {
+        let bpp = format.bytes_per_pixel();
+        for alpha_mode in [AlphaMode::Opaque, AlphaMode::Blend] {
+            for (color, opa) in [
+                (Color::rgb(72, 190, 240), 255_u8),
+                (Color::rgba(72, 190, 240, 160), 255_u8),
+                (Color::rgba(220, 90, 40, 200), 180_u8),
+            ] {
+                let mut fast_buf = std::vec![0x35u8; 24 * 16 * bpp];
+                let mut ref_buf = fast_buf.clone();
+                let mut fast_tex = Texture::new(&mut fast_buf, 24, 16, format).unwrap();
+                fast_tex.alpha_mode = alpha_mode;
+                let mut renderer = SwRenderer::new(fast_tex);
+                renderer.fill_rect(&area, &clip, &color, Fixed::ZERO, opa);
+
+                let mut ref_tex = Texture::new(&mut ref_buf, 24, 16, format).unwrap();
+                ref_tex.alpha_mode = alpha_mode;
+                let effective_opa = ((color.a as u16 * opa as u16) / 255) as u8;
+                let opa_norm = Fixed::from_int(effective_opa as i32)
+                    .map_range((0, 255), (Fixed::ZERO, Fixed::ONE));
+                let draw = area.intersect(&clip).unwrap();
+                let (x0, y0, x1, y1) = draw.pixel_bounds();
+                let area_y_end = area.y + area.h;
+                let mut pixels = ref_tex.pixels_mut().unwrap();
+                for py in y0..y1 {
+                    let pixel_top = Fixed::from_int(py);
+                    let pixel_bot = Fixed::from_int(py + 1);
+                    let cov_y = if pixel_top >= area.y && pixel_bot <= area_y_end {
+                        Fixed::ONE
+                    } else {
+                        (pixel_bot.min(area_y_end) - pixel_top.max(area.y))
+                            .max(Fixed::ZERO)
+                            .min(Fixed::ONE)
+                    };
+                    if cov_y <= Fixed::ZERO {
+                        continue;
+                    }
+                    let final_opa = if cov_y == Fixed::ONE {
+                        effective_opa
+                    } else {
+                        (cov_y * opa_norm).map01(255).to_int() as u8
+                    };
+                    if final_opa == 0 {
+                        continue;
+                    }
+                    for px in x0..x1 {
+                        pixels.blend_pixel_int(px, py, &color, final_opa);
+                    }
+                }
+                assert_eq!(
+                    renderer.target.read_pixels().unwrap().bytes(),
+                    ref_tex.read_pixels().unwrap().bytes(),
+                    "format={format:?}, alpha_mode={alpha_mode:?}, color={color:?}, opa={opa}"
+                );
+            }
+        }
+    }
+}
