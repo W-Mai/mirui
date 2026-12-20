@@ -16,7 +16,9 @@ impl PhysicalDamage {
         if self.len < 2 {
             return;
         }
-        self.rects[..self.len].sort_unstable_by_key(|r| (r.y(), r.x(), r.height(), r.width()));
+        crate::core::sort::insertion_sort_by(&mut self.rects[..self.len], |a, b| {
+            (a.y(), a.x(), a.height(), a.width()).cmp(&(b.y(), b.x(), b.height(), b.width()))
+        });
         let mut original = [0; DIRTY_PLAN_RECT_CAPACITY];
         for (dst, rect) in original.iter_mut().zip(self.as_slice()) {
             *dst = area(*rect);

@@ -4,6 +4,7 @@ pub(crate) mod baseline;
 pub(crate) mod geometry;
 pub(crate) mod layout;
 pub mod mirx;
+#[cfg(feature = "complex-scripts")]
 mod opentype;
 pub(crate) mod path;
 

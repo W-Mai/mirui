@@ -16,6 +16,7 @@ pub mod perf;
 pub mod persistence;
 pub mod reactive;
 pub mod resource;
+pub(crate) mod sort;
 pub mod storage;
 #[doc(hidden)]
 pub mod threading;

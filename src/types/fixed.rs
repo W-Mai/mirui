@@ -859,8 +859,9 @@ pub(crate) mod storage {
     }
 
     #[inline]
-    pub fn from_mirx(value: mirx::types::Fixed) -> Fixed {
-        Fixed((value.to_f64() * super::SCALE as f64) as i32)
+    pub const fn from_mirx(value: mirx::types::Fixed) -> Fixed {
+        let (whole, fractional) = value.to_parts();
+        Fixed((whole << super::FRAC_BITS) | (fractional as i32))
     }
 
     #[inline]

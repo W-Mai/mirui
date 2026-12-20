@@ -301,8 +301,10 @@ impl HoverObservers {
             state.entries[index].published = old;
             state.entries[index].pending = pending;
         }
-        state.entries.sort_unstable_by_key(|entry| {
-            core::cmp::Reverse(entry.published.map_or(0, |old| old.depth))
+        crate::core::sort::heapsort_by(&mut state.entries, |a, b| {
+            let ka = a.published.map_or(0, |old| old.depth);
+            let kb = b.published.map_or(0, |old| old.depth);
+            kb.cmp(&ka)
         });
         let count = state.entries.len();
         drop(state);
@@ -332,10 +334,11 @@ impl HoverObservers {
                 },
             );
         }
-        self.0
-            .borrow_mut()
-            .entries
-            .sort_unstable_by_key(|entry| entry.pending.map_or(usize::MAX, |next| next.depth));
+        crate::core::sort::heapsort_by(&mut self.0.borrow_mut().entries, |a, b| {
+            let ka = a.pending.map_or(usize::MAX, |next| next.depth);
+            let kb = b.pending.map_or(usize::MAX, |next| next.depth);
+            ka.cmp(&kb)
+        });
         for index in 0..count {
             let mut state = self.0.borrow_mut();
             let entry = &mut state.entries[index];

@@ -106,7 +106,8 @@ impl MirxFontProvider {
     /// Opens exactly one FONT face from a complete MIRX file.
     #[native(no_panic = "chunk is pre-filtered to ChunkType::FONT")]
     pub fn from_mirx(bytes: &'static [u8], limits: &PayloadLimits) -> Result<Self, MirxFontError> {
-        let reader = mirx::Reader::open(bytes).map_err(|_| MirxFontError::Container)?;
+        let reader =
+            mirx::Reader::open_font(bytes, limits).map_err(|_| MirxFontError::Container)?;
         let mut faces = reader
             .chunks()
             .filter(|chunk| chunk.chunk_type() == mirx::ChunkType::FONT);
@@ -118,7 +119,9 @@ impl MirxFontProvider {
             .font(limits)
             .map_err(MirxFontError::InvalidFace)?
             .expect("FONT filter");
-        face.preflight(limits).map_err(MirxFontError::InvalidFace)?;
+        if !chunk.flags().is_critical() {
+            face.preflight(limits).map_err(MirxFontError::InvalidFace)?;
+        }
         Self::from_raw_view(face, face_id(bytes))
     }
 
@@ -140,7 +143,8 @@ impl MirxFontProvider {
         limits: &PayloadLimits,
         storage: MirxFontStorage<'_>,
     ) -> Result<Self, MirxFontError> {
-        let reader = mirx::Reader::open(bytes).map_err(|_| MirxFontError::Container)?;
+        let reader =
+            mirx::Reader::open_font(bytes, limits).map_err(|_| MirxFontError::Container)?;
         let mut faces = reader
             .chunks()
             .filter(|chunk| chunk.chunk_type() == mirx::ChunkType::FONT);
@@ -152,7 +156,9 @@ impl MirxFontProvider {
             .font(limits)
             .map_err(MirxFontError::InvalidFace)?
             .expect("FONT filter");
-        face.preflight(limits).map_err(MirxFontError::InvalidFace)?;
+        if !chunk.flags().is_critical() {
+            face.preflight(limits).map_err(MirxFontError::InvalidFace)?;
+        }
         Self::from_view_with_storage(face, face_id(bytes), limits, storage)
     }
 
@@ -388,7 +394,8 @@ impl OwnedMirxFontProvider {
     ) -> Result<Self, MirxFontError> {
         let bytes: SharedBytes = bytes.into();
         let (payload, index) = {
-            let reader = mirx::Reader::open(&bytes).map_err(|_| MirxFontError::Container)?;
+            let reader =
+                mirx::Reader::open_font(&bytes, limits).map_err(|_| MirxFontError::Container)?;
             let mut faces = reader
                 .chunks()
                 .filter(|chunk| chunk.chunk_type() == mirx::ChunkType::FONT);
@@ -400,7 +407,9 @@ impl OwnedMirxFontProvider {
                 .font(limits)
                 .map_err(MirxFontError::InvalidFace)?
                 .expect("FONT filter");
-            face.preflight(limits).map_err(MirxFontError::InvalidFace)?;
+            if !chunk.flags().is_critical() {
+                face.preflight(limits).map_err(MirxFontError::InvalidFace)?;
+            }
             ensure_raw_glyphs(face)?;
             let payload = bytes
                 .subslice(chunk.payload())

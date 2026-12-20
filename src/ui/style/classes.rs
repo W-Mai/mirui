@@ -407,7 +407,9 @@ impl StyleSheetPlugin {
         let configured = core::mem::take(&mut self.0);
         if let Some(sheet) = world.resource_mut::<StyleSheet>() {
             let mut rules = configured.rules;
-            rules.sort_unstable_by_key(|rule| rule.pending_order);
+            crate::core::sort::heapsort_by(&mut rules, |a, b| {
+                a.pending_order.cmp(&b.pending_order)
+            });
             for rule in rules {
                 let order = sheet.next_change_order();
                 let entry = sheet.rule_mut(rule.name);

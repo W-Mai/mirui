@@ -803,3 +803,18 @@ fn preserved_trailing_bytes_are_not_part_of_critical_payload_preflight() {
         Ok(())
     );
 }
+
+#[test]
+fn open_font_validates_font_and_rejects_critical_non_font_chunks() {
+    let font = font_file(ChunkFlags::CRITICAL.bits());
+    assert!(Reader::open_font(&font, &PayloadLimits::EMBEDDED).is_ok());
+
+    let image = image_file(ChunkFlags::CRITICAL.bits());
+    assert!(matches!(
+        Reader::open_font(&image, &PayloadLimits::EMBEDDED),
+        Err(ReadError::CriticalPayload(PayloadValidationError {
+            failure: PayloadValidationFailure::UnsupportedStandardPayload,
+            ..
+        }))
+    ));
+}

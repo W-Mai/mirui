@@ -107,6 +107,26 @@ impl<'a> Reader<'a> {
         }
         Ok(())
     }
+
+    pub(super) fn validate_critical_font_payloads(
+        &self,
+        limits: &PayloadLimits,
+    ) -> Result<(), ReadError> {
+        for chunk in self.chunks().filter(|chunk| chunk.flags().is_critical()) {
+            let preflight = match chunk.chunk_type() {
+                ChunkType::FONT => {
+                    FontView::open_at(chunk.payload(), chunk.payload_offset(), limits)
+                        .and_then(|font| font.preflight(limits))
+                        .map(|()| PreflightStatus::Validated)
+                        .map_err(PayloadValidationFailure::Font)
+                }
+                chunk_type if is_standard(chunk_type) => Ok(PreflightStatus::UnsupportedStandard),
+                _ => Ok(PreflightStatus::Custom),
+            };
+            require_understood_critical(chunk, preflight)?;
+        }
+        Ok(())
+    }
 }
 
 pub(crate) fn require_understood_critical(

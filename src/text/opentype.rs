@@ -63,6 +63,8 @@ impl ShapingData for OpenTypeShaping<'_> {
     }
 }
 
+#[cold]
+#[inline(never)]
 pub(super) fn shape(
     source: &impl GlyphSource,
     shaping: MirxShapingData<'_>,

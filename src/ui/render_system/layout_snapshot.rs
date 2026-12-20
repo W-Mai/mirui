@@ -262,7 +262,7 @@ fn prune_parked_layout_nodes(
     reachable.clear();
     let indexed = collect_layout_reachability(world, root, reachable);
     if indexed {
-        reachable.sort_unstable_by_key(|entity| (entity.id, entity.generation));
+        crate::core::sort::sort_entities(reachable);
     }
     parked.retain(|node| {
         node.entity.is_some_and(|entity| {
@@ -847,7 +847,7 @@ fn reserve_initial_layout_storage(world: &mut World, root: Entity) -> LayoutStor
 fn begin_text_frame_from_tree(world: &World, root: Entity, entities: &mut Vec<Entity>) {
     entities.clear();
     collect_entities_preorder(world, root, entities);
-    entities.sort_unstable_by_key(|entity| (entity.id, entity.generation));
+    crate::core::sort::sort_entities(entities);
     if let Some(cache) = world.resource::<Outputs<TextGeometry>>() {
         cache
             .storage_mut()

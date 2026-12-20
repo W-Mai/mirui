@@ -93,7 +93,7 @@ impl TexturePlan {
                 selection: Selection::Undecided,
             });
         }
-        self.admissions.sort_unstable_by_key(|entry| entry.capture);
+        crate::core::sort::heapsort_by(&mut self.admissions, |a, b| a.capture.cmp(&b.capture));
         let paint = self
             .workspace_bytes
             .saturating_sub(self.workspace.capacity());
@@ -183,7 +183,7 @@ impl TexturePlan {
         renderer: &mut dyn Renderer,
         mut binding_required: bool,
     ) -> Result<(), RenderError> {
-        self.admissions.sort_unstable_by_key(|entry| entry.capture);
+        crate::core::sort::heapsort_by(&mut self.admissions, |a, b| a.capture.cmp(&b.capture));
         for position in start..self.graph.order().len() {
             let id = self.graph.order()[position];
             let mut state = self.prepare_capture(id, outputs)?;

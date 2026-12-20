@@ -71,6 +71,10 @@ impl Fixed {
         self.0 >> 8
     }
 
+    pub const fn to_parts(self) -> (i32, u8) {
+        (self.to_int(), self.0 as u8)
+    }
+
     pub const fn is_zero(self) -> bool {
         self.0 == 0
     }
@@ -128,5 +132,28 @@ mod tests {
     fn to_f32_is_subpixel_aware() {
         let half = Fixed::from_ratio(1, 2);
         assert!((half.to_f32() - 0.5).abs() < 1e-6);
+    }
+
+    #[test]
+    fn to_parts_roundtrips_extremes_and_negatives() {
+        for raw in [
+            0,
+            1,
+            -1,
+            127,
+            -128,
+            255,
+            -255,
+            256,
+            -256,
+            12345,
+            -12345,
+            i32::MIN,
+            i32::MAX,
+        ] {
+            let fixed = Fixed::from_le_bytes(raw.to_le_bytes());
+            let (whole, frac) = fixed.to_parts();
+            assert_eq!((whole << 8) | i32::from(frac), raw);
+        }
     }
 }

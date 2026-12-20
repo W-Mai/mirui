@@ -23,14 +23,18 @@ contract-tests = ["compose_backend_fail", "compose_resource_contracts", "event_t
 mirui-schema = { version = "0.63.0", path = "mirui-schema", features = ["alloc"] }
 mirui-macros = { version = "0.63.0", path = "mirui-macros" }
 mirx = { version = "0.63.0", path = "mirx" }
-textflow-rs = { version = "0.3.4", default-features = false, features = ["alloc", "script-arabic", "script-devanagari", "script-thai"] }
+textflow-rs = { version = "0.3.4", default-features = false, features = ["alloc"] }
 critical-section = { version = "1.2", default-features = false }
 hashbrown = { version = "0.15", default-features = false, features = ["default-hasher"] }
 rustc-hash = { version = "2", default-features = false }
 libm = { version = "0.2", optional = true }
 
 [features]
-default = ["quad-aa", "log-stderr"]
+default = ["quad-aa", "log-stderr", "complex-scripts"]
+# Complex script shapers (Arabic, Devanagari, Thai). Enabled by default;
+# disable via `default-features = false` on minimal embedded targets to save
+# Flash and I-Cache footprint (unsupported scripts return `ShapeError::UnsupportedScript`).
+complex-scripts = ["textflow-rs/script-arabic", "textflow-rs/script-devanagari", "textflow-rs/script-thai"]
 std = ["critical-section/std", "dep:web-time", "dep:libc", "dep:windows-sys"]
 log-stderr = ["std"]
 log-nuttx-syslog = ["std"]
@@ -73,7 +77,7 @@ persistence = ["dep:serde", "dep:postcard"]
 # hard-edge binary fill back — embedded targets that can't spare the
 # cycles should `default-features = false`.
 quad-aa = []
-gallery = ["dep:libm"]
+gallery = ["dep:libm", "complex-scripts"]
 audio = []
 web-audio = ["audio", "web-canvas"]
 sdl-audio = ["audio", "sdl"]

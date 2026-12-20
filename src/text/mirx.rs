@@ -1,9 +1,12 @@
 //! Borrowed MIRX FONT access for the renderer-neutral textflow pipeline.
 
 use textflow::shaping::{
-    FlowPoint, FontAccessError, FontId, FontMetrics, GlyphId, GlyphSource, ScriptProvider,
-    ScriptTypeface, ShapeError, ShapeRequest, ShapedGlyph, SimpleTypeface, Typeface,
+    FlowPoint, FontAccessError, FontId, FontMetrics, GlyphId, GlyphSource, ShapeError,
+    ShapeRequest, ShapedGlyph, SimpleTypeface, Typeface,
 };
+#[cfg(feature = "complex-scripts")]
+use textflow::shaping::{ScriptProvider, ScriptTypeface};
+#[cfg(feature = "complex-scripts")]
 use textflow::unicode::Script;
 
 #[derive(Clone, Copy, Debug)]
@@ -34,6 +37,7 @@ impl<'a> MirxGlyphSource<'a> {
         MirxTypeface { source: self, ppem }
     }
 
+    #[cfg(feature = "complex-scripts")]
     const fn shaping_data(self) -> Option<::mirx::font::ShapingData<'a>> {
         self.face.shaping_data()
     }
@@ -95,7 +99,14 @@ impl Typeface for MirxTypeface<'_, '_> {
     }
 
     fn supports_complex_shaping(&self) -> bool {
-        self.source.shaping_data().is_some()
+        #[cfg(feature = "complex-scripts")]
+        {
+            self.source.shaping_data().is_some()
+        }
+        #[cfg(not(feature = "complex-scripts"))]
+        {
+            false
+        }
     }
 
     fn shape_into(
@@ -103,6 +114,7 @@ impl Typeface for MirxTypeface<'_, '_> {
         request: &ShapeRequest<'_>,
         output: &mut [ShapedGlyph],
     ) -> Result<usize, ShapeError> {
+        #[cfg(feature = "complex-scripts")]
         let count = match self.source.shaping_data() {
             Some(shaping)
                 if matches!(
@@ -110,19 +122,13 @@ impl Typeface for MirxTypeface<'_, '_> {
                     Script::Arabic | Script::Devanagari | Script::Thai
                 ) =>
             {
-                let shaping = crate::text::opentype::OpenTypeShaping::new(shaping);
-                let scripts: [&dyn ScriptProvider; 3] = [
-                    &textflow::scripts::ARABIC,
-                    &textflow::scripts::DEVANAGARI,
-                    &textflow::scripts::THAI,
-                ];
-                ScriptTypeface::new(self.source, &shaping)
-                    .with_scripts(&scripts)
-                    .shape_into(request, output)
+                shape_complex_script(self.source, shaping, request, output)
             }
             Some(shaping) => crate::text::opentype::shape(self.source, shaping, request, output),
             None => SimpleTypeface::new(self.source).shape_into(request, output),
         }?;
+        #[cfg(not(feature = "complex-scripts"))]
+        let count = SimpleTypeface::new(self.source).shape_into(request, output)?;
         for glyph in &mut output[..count] {
             glyph.advance.x = self.scale(glyph.advance.x)?;
             glyph.advance.y = self.scale(glyph.advance.y)?;
@@ -179,8 +185,30 @@ impl GlyphSource for MirxGlyphSource<'_> {
     }
 }
 
-fn fixed_raw(value: ::mirx::types::Fixed) -> i32 {
-    (value.to_f64() * 256.0) as i32
+#[cfg(feature = "complex-scripts")]
+#[cold]
+#[inline(never)]
+fn shape_complex_script(
+    source: &MirxGlyphSource<'_>,
+    shaping: ::mirx::font::ShapingData<'_>,
+    request: &ShapeRequest<'_>,
+    output: &mut [ShapedGlyph],
+) -> Result<usize, ShapeError> {
+    let shaping = crate::text::opentype::OpenTypeShaping::new(shaping);
+    let scripts: [&dyn ScriptProvider; 3] = [
+        &textflow::scripts::ARABIC,
+        &textflow::scripts::DEVANAGARI,
+        &textflow::scripts::THAI,
+    ];
+    ScriptTypeface::new(source, &shaping)
+        .with_scripts(&scripts)
+        .shape_into(request, output)
+}
+
+#[inline]
+const fn fixed_raw(value: ::mirx::types::Fixed) -> i32 {
+    let (whole, fractional) = value.to_parts();
+    (whole << 8) | (fractional as i32)
 }
 
 fn horizontal_advance(
@@ -310,13 +338,17 @@ fn read_u32(bytes: &[u8], offset: usize) -> Option<u32> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use textflow::shaping::{ShapeRequest, TextRange, Typeface};
+    #[cfg(feature = "complex-scripts")]
+    use textflow::shaping::TextRange;
+    use textflow::shaping::{ShapeRequest, Typeface};
     use textflow::{bidi::Direction, unicode::Script};
 
     const FONT: &[u8] = include_bytes!("../gallery/demos/assets/misans_ui.mirx");
     const ARABIC_FONT: &[u8] = include_bytes!("../gallery/demos/assets/typography_arabic.mirx");
+    #[cfg(feature = "complex-scripts")]
     const DEVANAGARI_FONT: &[u8] =
         include_bytes!("../gallery/demos/assets/typography_devanagari.mirx");
+    #[cfg(feature = "complex-scripts")]
     const THAI_FONT: &[u8] = include_bytes!("../gallery/demos/assets/typography_thai.mirx");
 
     fn source() -> MirxGlyphSource<'static> {
@@ -403,6 +435,31 @@ mod tests {
         assert_eq!(legacy_kerning_table(&table, 4, 8), Ok(0));
     }
 
+    #[cfg(not(feature = "complex-scripts"))]
+    #[test]
+    fn complex_scripts_disabled_shapes_simple_latin_and_rejects_arabic() {
+        let source = source();
+        let typeface = source.typeface(24);
+        assert!(!typeface.supports_complex_shaping());
+        let request = ShapeRequest::new("AV", 0..2, Direction::LeftToRight, Script::Latin);
+        let mut glyphs = [textflow::shaping::ShapedGlyph::default(); 2];
+        assert_eq!(typeface.shape_into(&request, &mut glyphs).unwrap(), 2);
+
+        let arabic_source = source_from(ARABIC_FONT, 18);
+        let arabic_typeface = arabic_source.typeface(48);
+        let text = "مَرْحَبًا";
+        let arabic_req =
+            ShapeRequest::new(text, 0..text.len(), Direction::RightToLeft, Script::Arabic);
+        let mut arabic_glyphs = [textflow::shaping::ShapedGlyph::default(); 16];
+        assert_eq!(
+            arabic_typeface.shape_into(&arabic_req, &mut arabic_glyphs),
+            Err(ShapeError::UnsupportedScript {
+                script: Script::Arabic,
+            })
+        );
+    }
+
+    #[cfg(feature = "complex-scripts")]
     #[test]
     fn shapes_mirx_cmap_hmtx_and_pair_positioning_into_caller_storage() {
         let source = source();
@@ -428,6 +485,7 @@ mod tests {
         assert!(glyphs.iter().all(|glyph| glyph.advance.x > 0));
     }
 
+    #[cfg(feature = "complex-scripts")]
     #[test]
     fn shapes_arabic_forms_marks_and_rtl_order_from_mirx() {
         let source = source_from(ARABIC_FONT, 18);
@@ -457,6 +515,7 @@ mod tests {
         );
     }
 
+    #[cfg(feature = "complex-scripts")]
     #[test]
     fn shapes_thai_marks_and_decomposition_from_mirx() {
         let source = source_from(THAI_FONT, 19);
@@ -484,6 +543,7 @@ mod tests {
         );
     }
 
+    #[cfg(feature = "complex-scripts")]
     #[test]
     fn shapes_thai_stacked_marks_from_mirx() {
         let source = source_from(THAI_FONT, 19);
@@ -517,6 +577,7 @@ mod tests {
         assert!(!glyphs[3].unsafe_to_break());
     }
 
+    #[cfg(feature = "complex-scripts")]
     #[test]
     fn shapes_devanagari_matra_and_conjuncts_from_mirx() {
         let source = source_from(DEVANAGARI_FONT, 20);

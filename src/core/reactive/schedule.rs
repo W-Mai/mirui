@@ -94,8 +94,10 @@ pub(crate) fn sort_effect_queue(
                 (lane << 35) | (depth << 2) | u64::from(effect.role as u8)
             });
         }
-        runtime.dirty_effects.make_contiguous()[..count]
-            .sort_unstable_by_key(|entry| (entry.order, entry.id));
+        crate::core::sort::heapsort_by(
+            &mut runtime.dirty_effects.make_contiguous()[..count],
+            |a, b| (a.order, a.id).cmp(&(b.order, b.id)),
+        );
     });
 }
 
@@ -262,8 +264,10 @@ pub(crate) fn wake_entity_effects(
             }
             if runtime.dirty_effects.len() - queued > 1 {
                 // Wake order follows the registry even when entity IDs differ.
-                runtime.dirty_effects.make_contiguous()[queued..]
-                    .sort_unstable_by_key(|entry| entry.id);
+                crate::core::sort::heapsort_by(
+                    &mut runtime.dirty_effects.make_contiguous()[queued..],
+                    |a, b| a.id.cmp(&b.id),
+                );
             }
             return;
         }

@@ -83,6 +83,15 @@ impl<'a> Reader<'a> {
         Ok(reader)
     }
 
+    /// Validates container structure and critical FONT chunks without linking
+    /// unrelated media payload validators (IMAGE, VECTOR, FRAMES, MODULE).
+    pub fn open_font(bytes: &'a [u8], limits: &PayloadLimits) -> Result<Self, ReadError> {
+        let options = ReadOptions::default().with_payload_limits(*limits);
+        let reader = Self::open_structural_with(bytes, &options)?;
+        reader.validate_critical_font_payloads(limits)?;
+        Ok(reader)
+    }
+
     /// Opens a structurally valid source without applying critical-payload policy.
     ///
     /// Document opening uses this seam to apply explicit per-type capability

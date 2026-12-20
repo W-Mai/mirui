@@ -186,9 +186,7 @@ impl PressObserver {
                 depth,
             });
         }
-        state
-            .receivers
-            .sort_unstable_by_key(|receiver| core::cmp::Reverse(receiver.depth));
+        crate::core::sort::heapsort_by(&mut state.receivers, |a, b| b.depth.cmp(&a.depth));
         state.active = Some(ActivePress {
             press,
             lease: InputLease::capture(world, press.target),
