@@ -128,7 +128,7 @@ impl PreparedPaint {
             view_count: 0,
             paint_revision: 0,
             view_revisions: Vec::new(),
-            affine: Vec::with_capacity(capacity),
+            affine: Vec::new(),
             nodes: Vec::with_capacity(capacity),
             subtree_bounds: Vec::with_capacity(capacity),
             subtree_bounds_ready: Cell::new(false),
@@ -137,10 +137,30 @@ impl PreparedPaint {
 
     /// Lay the rows out for `len` nodes and a paint order of `view_count`
     /// views at the registry's `paint_revision`.
+    #[cfg_attr(not(test), allow(dead_code))]
     pub(super) fn resize(&mut self, len: usize, view_count: usize, paint_revision: u64) {
+        self.resize_for_world(len, view_count, paint_revision, true);
+    }
+
+    /// Lay the rows out for `len` nodes, allocating the per-node affine cache
+    /// lazily only once the world actually contains transform components.
+    pub(super) fn resize_for_world(
+        &mut self,
+        len: usize,
+        view_count: usize,
+        paint_revision: u64,
+        has_transforms: bool,
+    ) {
         self.paint_revision = paint_revision;
         self.coverage.resize_with(len, || Cell::new(None));
-        self.affine.resize_with(len, || Cell::new(None));
+        if has_transforms || !self.affine.is_empty() {
+            let affine_capacity = self.coverage.capacity().max(len);
+            if self.affine.capacity() < affine_capacity {
+                self.affine
+                    .reserve_exact(affine_capacity - self.affine.len());
+            }
+            self.affine.resize_with(len, || Cell::new(None));
+        }
         self.nodes.resize_with(len, PreparedNode::default);
         self.subtree_bounds
             .resize_with(len, || Cell::new(Rect::ZERO));

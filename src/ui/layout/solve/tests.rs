@@ -56,7 +56,7 @@ fn admitted_leaf_uses_the_complete_absolute_solver_without_allocating() {
                 leaf.style.max_height = Dimension::px(4);
                 leaf.style.left = Dimension::percent(75);
                 leaf.style.top = Dimension::px(-3);
-                leaf.intrinsic_width = Some(13.into());
+                leaf.set_intrinsic_width(Some(13.into()));
             }
             let mut scope = SolveScope::default();
             scope.observe(&local.children[0], true);

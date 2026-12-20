@@ -311,10 +311,13 @@ pub(crate) struct ComponentChange {
 }
 
 /// The queued record of a [`ComponentChange`] of a native type.
+///
+/// Stores the append-only index into `World::watched_component_types` instead of
+/// a 16-byte `TypeId`, keeping each queued entry to 12 bytes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct NativeChange {
     entity: Entity,
-    type_id: TypeId,
+    watched_index: u16,
     kind: ComponentChangeKind,
 }
 
@@ -438,12 +441,13 @@ fn record_component_change(
     type_id: TypeId,
     kind: ComponentChangeKind,
 ) {
-    let Some(watched) = watched_component_types
-        .iter_mut()
-        .find(|watched| watched.type_id == type_id)
+    let Some(index) = watched_component_types
+        .iter()
+        .position(|watched| watched.type_id == type_id)
     else {
         return;
     };
+    let watched = &mut watched_component_types[index];
     watched.record_query_change(QueryDependencyCause::Component);
     watched.revision = watched.revision.wrapping_add(1);
     let mut mask = watched.groups;
@@ -460,21 +464,30 @@ fn record_component_change(
     if !watched.entity_tracking {
         return;
     }
+    let watched_index = u16::try_from(index).expect("watched component type capacity exhausted");
     let change = NativeChange {
         entity,
-        type_id,
+        watched_index,
         kind,
     };
     if let Some(existing) = component_changes
         .iter_mut()
-        .find(|existing| existing.entity == entity && existing.type_id == type_id)
+        .find(|existing| existing.entity == entity && existing.watched_index == watched_index)
     {
         existing.kind = existing.kind.merge(kind);
     } else {
         if component_changes.len() == component_changes.capacity() {
-            component_changes
-                .try_reserve(1)
-                .expect("component change queue capacity exhausted");
+            if component_changes.capacity() >= 64 {
+                let extra = component_changes.len().div_ceil(2);
+                component_changes
+                    .try_reserve_exact(extra)
+                    .or_else(|_| component_changes.try_reserve_exact(1))
+                    .expect("component change queue capacity exhausted");
+            } else {
+                component_changes
+                    .try_reserve(1)
+                    .expect("component change queue capacity exhausted");
+            }
         }
         component_changes.push(change);
     }
@@ -959,11 +972,12 @@ impl World {
         loop {
             if let Some(change) = self.component_changes.get(native).copied() {
                 native += 1;
+                let type_id = self.watched_component_types[change.watched_index as usize].type_id;
                 visit(
                     self,
                     ComponentChange {
                         entity: change.entity,
-                        key: ComponentKey::Type(change.type_id),
+                        key: ComponentKey::Type(type_id),
                         kind: change.kind,
                     },
                 );

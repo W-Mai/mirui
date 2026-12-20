@@ -43,12 +43,12 @@ fn eligible(node: &LayoutNode) -> bool {
     };
     style.position == Position::Absolute
         && node.children.is_empty()
-        && size_known(style.width, node.intrinsic_width)
-        && size_known(style.height, node.intrinsic_height)
-        && constraint_known(style.min_width, node.intrinsic_width)
-        && constraint_known(style.max_width, node.intrinsic_width)
-        && constraint_known(style.min_height, node.intrinsic_height)
-        && constraint_known(style.max_height, node.intrinsic_height)
+        && size_known(style.width, node.intrinsic_width())
+        && size_known(style.height, node.intrinsic_height())
+        && constraint_known(style.min_width, node.intrinsic_width())
+        && constraint_known(style.max_width, node.intrinsic_width())
+        && constraint_known(style.min_height, node.intrinsic_height())
+        && constraint_known(style.max_height, node.intrinsic_height())
 }
 
 fn solve_leaf(node: &mut LayoutNode, target: Entity) -> bool {

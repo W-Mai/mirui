@@ -1,4 +1,5 @@
 use alloc::borrow::Cow;
+use alloc::boxed::Box;
 use alloc::string::String;
 use alloc::vec::Vec;
 use core::fmt;
@@ -74,18 +75,18 @@ pub enum ShapingPolicy {
 
 #[mirui::native(opaque)]
 #[derive(Clone, Debug, Eq, Hash, PartialEq)]
-pub struct LanguageTag(Cow<'static, str>);
+pub struct LanguageTag(Box<Cow<'static, str>>);
 
 #[mirui::native]
 impl LanguageTag {
     pub fn parse(tag: impl Into<Cow<'static, str>>) -> Result<Self, LanguageTagError> {
         let tag = tag.into();
         validate_language_tag(&tag)?;
-        Ok(Self(tag))
+        Ok(Self(Box::new(tag)))
     }
 
     pub fn as_str(&self) -> &str {
-        &self.0
+        self.0.as_ref()
     }
 }
 
@@ -119,31 +120,39 @@ fn validate_language_tag(tag: &str) -> Result<(), LanguageTagError> {
 
 #[mirui::native(opaque)]
 #[derive(Clone, Debug, Eq, PartialEq)]
-pub struct FontFeatures(Cow<'static, [FontFeature]>);
+pub struct FontFeatures(Option<Box<Cow<'static, [FontFeature]>>>);
 
 #[mirui::native]
 impl FontFeatures {
     pub const fn new() -> Self {
-        Self(Cow::Borrowed(&[]))
+        Self(None)
     }
 
     pub fn borrowed(features: &'static [FontFeature]) -> Result<Self, FontFeatureCapacityError> {
         Self::validate(features.len())?;
-        Ok(Self(Cow::Borrowed(features)))
+        Ok(if features.is_empty() {
+            Self(None)
+        } else {
+            Self(Some(Box::new(Cow::Borrowed(features))))
+        })
     }
 
     pub fn owned(features: Vec<FontFeature>) -> Result<Self, FontFeatureCapacityError> {
         Self::validate(features.len())?;
-        Ok(Self(Cow::Owned(features)))
+        Ok(if features.is_empty() {
+            Self(None)
+        } else {
+            Self(Some(Box::new(Cow::Owned(features))))
+        })
     }
 
     #[native(skip)]
     pub fn as_slice(&self) -> &[FontFeature] {
-        &self.0
+        self.0.as_deref().map_or(&[], |features| features.as_ref())
     }
 
     pub fn is_borrowed(&self) -> bool {
-        matches!(self.0, Cow::Borrowed(_))
+        matches!(self.0.as_deref(), None | Some(Cow::Borrowed(_)))
     }
 
     fn validate(count: usize) -> Result<(), FontFeatureCapacityError> {

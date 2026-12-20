@@ -1,23 +1,29 @@
 use alloc::vec::Vec;
 use core::cell::UnsafeCell;
 use core::marker::PhantomData;
-use core::num::NonZeroUsize;
+use core::num::NonZeroU32;
 
 use super::entity::Entity;
 
-/// A one-based slot leaves zero for an absent component. This keeps each
-/// sparse entry to one machine word, including on 32-bit targets.
+/// A one-based 32-bit slot leaves zero for an absent component and matches
+/// [`Entity::id`]'s `u32` range, keeping each sparse entry to 4 bytes on all
+/// targets.
 #[derive(Clone, Copy)]
-struct DenseIndex(NonZeroUsize);
+struct DenseIndex(NonZeroU32);
 
 impl DenseIndex {
     fn new(index: usize) -> Self {
-        // A slot in Vec<Entity> always fits in isize.
-        Self(NonZeroUsize::new(index + 1).expect("dense index overflow"))
+        let one_based = u32::try_from(index)
+            .ok()
+            .and_then(|value| value.checked_add(1))
+            .and_then(NonZeroU32::new)
+            .expect("dense index overflow");
+        Self(one_based)
     }
 
+    #[inline(always)]
     fn get(self) -> usize {
-        self.0.get() - 1
+        self.0.get() as usize - 1
     }
 }
 
@@ -145,6 +151,25 @@ impl<T> SparseSet<T> {
         self.data.reserve(additional);
     }
 
+    fn reserve_sparse_for(&mut self, id: usize) -> Result<(), alloc::collections::TryReserveError> {
+        let needed_len = id + 1;
+        if needed_len <= self.sparse.capacity() {
+            return Ok(());
+        }
+        let cap = self.sparse.capacity();
+        if cap >= 16 {
+            let target = needed_len.max(cap.saturating_add(cap / 2));
+            self.sparse
+                .try_reserve_exact(target - self.sparse.len())
+                .or_else(|_| {
+                    self.sparse
+                        .try_reserve_exact(needed_len - self.sparse.len())
+                })
+        } else {
+            self.sparse.try_reserve(needed_len - self.sparse.len())
+        }
+    }
+
     /// Prepare a single insertion without publishing a sparse entry. Large
     /// payloads grow by half to keep the old and new buffers in RAM together.
     pub(crate) fn try_reserve_insert(
@@ -167,7 +192,7 @@ impl<T> SparseSet<T> {
         }
         self.dense.try_reserve(1)?;
         if id >= self.sparse.len() {
-            self.sparse.try_reserve(id - self.sparse.len() + 1)?;
+            self.reserve_sparse_for(id)?;
         }
         Ok(())
     }
@@ -175,12 +200,22 @@ impl<T> SparseSet<T> {
     pub fn insert(&mut self, entity: Entity, value: T) {
         let id = entity.id as usize;
         if id >= self.sparse.len() {
+            if id >= self.sparse.capacity() {
+                self.reserve_sparse_for(id)
+                    .expect("sparse storage capacity exhausted");
+            }
             self.sparse.resize(id + 1, None);
         }
         if let Some(idx) = self.sparse[id] {
             *self.data[idx.get()].get_mut() = value;
             self.dense[idx.get()] = entity;
         } else {
+            if self.data.len() == self.data.capacity()
+                && core::mem::size_of_val(self.data.as_slice()) >= 4096
+            {
+                let extra = self.data.len().div_ceil(2);
+                self.data.reserve_exact(extra);
+            }
             self.sparse[id] = Some(DenseIndex::new(self.dense.len()));
             self.dense.push(entity);
             self.data.push(UnsafeCell::new(value));

@@ -720,14 +720,14 @@ fn compute_text_view_clip(
         crate::types::Dimension::Auto | crate::types::Dimension::Content
     ) || (style.layout.width == crate::types::Dimension::Auto
         && node
-            .intrinsic_width
+            .intrinsic_width()
             .is_some_and(|intrinsic| node.rect.w < intrinsic));
     let clip_y = !matches!(
         style.layout.height,
         crate::types::Dimension::Auto | crate::types::Dimension::Content
     ) || (style.layout.height == crate::types::Dimension::Auto
         && node
-            .intrinsic_height
+            .intrinsic_height()
             .is_some_and(|intrinsic| node.rect.h < intrinsic));
     if !(clip_x || clip_y) {
         return *clip;

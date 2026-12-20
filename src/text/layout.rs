@@ -963,7 +963,7 @@ impl TextLayoutCache {
         typefaces: &[&dyn Typeface],
     ) -> Result<LayoutOutput, TextLayoutError> {
         self.validate_request(request, typefaces.len())?;
-        self.prepare_output_slots(request.text);
+        self.prepare_output_slots(request);
         let starts = self.output_starts();
         match self.try_layout(request, typefaces) {
             Ok(output) => Ok(output),
@@ -980,7 +980,7 @@ impl TextLayoutCache {
         mut starts: OutputStarts,
         mut error: AttemptError,
     ) -> Result<LayoutOutput, TextLayoutError> {
-        for _ in 0..9 {
+        for _ in 0..16 {
             match error {
                 AttemptError::Grow(kind, required) => {
                     self.truncate_outputs(starts);
@@ -1171,7 +1171,32 @@ impl TextLayoutCache {
         if required > limit {
             return Err(kind.limit_error(required, limit));
         }
-        self.output_slots.set(kind, required);
+        let next = if self.bounded_capacity.is_some() {
+            required
+        } else {
+            let current = self.output_slots.get(kind);
+            required.max(current.saturating_mul(2)).min(limit)
+        };
+        self.output_slots.set(kind, next);
+        if self.bounded_capacity.is_none() {
+            if matches!(kind, BufferKind::LayoutLines) {
+                let runs_limit = BufferKind::VisualRuns.limit(self.limits);
+                if self.output_slots.runs < next {
+                    self.output_slots.runs = next.min(runs_limit);
+                }
+            }
+            if matches!(kind, BufferKind::LayoutLines | BufferKind::PositionedGlyphs) {
+                let carets_limit = BufferKind::Carets.limit(self.limits);
+                let needed_carets = self
+                    .output_slots
+                    .glyphs
+                    .saturating_add(self.output_slots.lines)
+                    .min(carets_limit);
+                if self.output_slots.carets < needed_carets {
+                    self.output_slots.carets = needed_carets;
+                }
+            }
+        }
         Ok(())
     }
 
@@ -1212,17 +1237,58 @@ impl TextLayoutCache {
         }
     }
 
-    fn prepare_output_slots(&mut self, text: &str) {
-        let clusters = text.chars().count();
-        let glyphs = clusters.saturating_mul(2).min(self.limits.glyphs);
+    fn prepare_output_slots(&mut self, request: TextLayoutRequest<'_>) {
+        let text = request.text;
+        let is_ascii = text.is_ascii();
+        let clusters = if is_ascii {
+            text.len()
+        } else {
+            text.chars().count()
+        };
+        let single_line = (request.wrap == WrapMode::NoWrap || request.max_lines == 1)
+            && !text.as_bytes().contains(&b'\n');
+        let ellipsis_slack = usize::from(request.overflow == Overflow::Ellipsis) * 3;
+        let glyphs = if is_ascii {
+            clusters
+                .saturating_add(ellipsis_slack)
+                .min(self.limits.glyphs)
+        } else {
+            clusters
+                .saturating_add(clusters / 4)
+                .saturating_add(ellipsis_slack)
+                .min(self.limits.glyphs)
+        };
         let lines = if clusters == 0 {
             0
+        } else if single_line {
+            1.min(self.limits.lines)
         } else {
-            clusters.saturating_add(1).min(self.limits.lines)
+            let newlines = text
+                .as_bytes()
+                .iter()
+                .filter(|&&b| b == b'\n')
+                .count()
+                .saturating_add(1);
+            request
+                .max_lines
+                .min(clusters)
+                .min(newlines.max(4))
+                .max(1)
+                .min(self.limits.lines)
+        };
+        let runs = if clusters == 0 {
+            0
+        } else if is_ascii {
+            lines.min(self.limits.glyphs)
+        } else {
+            lines
+                .saturating_mul(2)
+                .min(clusters.max(1))
+                .min(self.limits.glyphs)
         };
         self.output_slots = OutputStarts {
             lines,
-            runs: clusters.saturating_mul(2).min(self.limits.glyphs),
+            runs,
             glyphs,
             carets: glyphs
                 .saturating_add(lines)

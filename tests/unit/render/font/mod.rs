@@ -325,7 +325,9 @@ fn font_stack_keeps_borrowed_fallback_order() {
             &FontToken::custom("symbols")
         ]
     );
-    assert!(matches!(stack.fallbacks, Cow::Borrowed(_)));
+    assert!(matches!(stack.fallbacks.as_deref(), Some(Cow::Borrowed(_))));
+    let empty = FontStack::new(FontToken::Heading);
+    assert!(empty.fallbacks.is_none());
 }
 
 #[test]

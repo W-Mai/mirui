@@ -12,7 +12,7 @@ pub(crate) mod scalar;
 pub(super) mod sdf;
 mod stack;
 
-use alloc::{borrow::Cow, rc::Rc};
+use alloc::{borrow::Cow, boxed::Box, rc::Rc};
 
 use crate::core::resource::{HasProbe, ResourceManager};
 use crate::ecs::World;
@@ -1059,7 +1059,7 @@ pub enum FontToken {
 #[derive(Clone, Debug, Eq, Hash, PartialEq)]
 pub struct FontStack {
     primary: FontToken,
-    fallbacks: Cow<'static, [FontToken]>,
+    fallbacks: Option<Box<Cow<'static, [FontToken]>>>,
 }
 
 #[mirui::native]
@@ -1067,12 +1067,17 @@ impl FontStack {
     pub const fn new(primary: FontToken) -> Self {
         Self {
             primary,
-            fallbacks: Cow::Borrowed(&[]),
+            fallbacks: None,
         }
     }
 
     pub fn with_fallbacks(mut self, fallbacks: impl Into<Cow<'static, [FontToken]>>) -> Self {
-        self.fallbacks = fallbacks.into();
+        let fallbacks = fallbacks.into();
+        self.fallbacks = if fallbacks.is_empty() {
+            None
+        } else {
+            Some(Box::new(fallbacks))
+        };
         self
     }
 
@@ -1082,12 +1087,14 @@ impl FontStack {
 
     #[native(skip)]
     pub fn fallbacks(&self) -> &[FontToken] {
-        &self.fallbacks
+        self.fallbacks
+            .as_deref()
+            .map_or(&[], |fallbacks| fallbacks.as_ref())
     }
 
     #[native(skip)]
     pub fn iter(&self) -> impl Iterator<Item = &FontToken> {
-        core::iter::once(&self.primary).chain(self.fallbacks.iter())
+        core::iter::once(&self.primary).chain(self.fallbacks().iter())
     }
 }
 

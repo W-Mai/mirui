@@ -836,8 +836,11 @@ fn path_text_intrinsic_size_ignores_widget_padding() {
     let mut padded_node = LayoutNode::new(padded_layout);
     apply_text_intrinsic(&world, padded, &mut padded_node).unwrap();
 
-    assert_eq!(padded_node.intrinsic_width, plain_node.intrinsic_width);
-    assert_eq!(padded_node.intrinsic_height, plain_node.intrinsic_height);
+    assert_eq!(padded_node.intrinsic_width(), plain_node.intrinsic_width());
+    assert_eq!(
+        padded_node.intrinsic_height(),
+        plain_node.intrinsic_height()
+    );
 }
 
 #[test]

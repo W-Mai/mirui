@@ -12,9 +12,24 @@ use crate::types::{Color, Fixed};
 
 /// Stable 64-bit key for custom colour tokens so dynamic modules can address
 /// custom theme entries without holding `&'static str` or losing `Copy`.
+///
+/// Stored as `(hi, lo)` so 32-bit targets keep 4-byte alignment (saving padding
+/// in `ColorToken` and `ThemedColor`) while preserving numeric `u64` order.
 #[mirui::native(opaque)]
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub struct ColorTokenKey(u64);
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub struct ColorTokenKey(u32, u32);
+
+impl core::fmt::Debug for ColorTokenKey {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.debug_tuple("ColorTokenKey").field(&self.raw()).finish()
+    }
+}
+
+impl core::hash::Hash for ColorTokenKey {
+    fn hash<H: core::hash::Hasher>(&self, state: &mut H) {
+        self.raw().hash(state);
+    }
+}
 
 #[mirui::native]
 impl ColorTokenKey {
@@ -29,11 +44,11 @@ impl ColorTokenKey {
             hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
             i += 1;
         }
-        Self(hash)
+        Self((hash >> 32) as u32, hash as u32)
     }
 
     pub const fn raw(self) -> u64 {
-        self.0
+        ((self.0 as u64) << 32) | (self.1 as u64)
     }
 }
 
@@ -995,7 +1010,17 @@ mod tests {
 
     #[test]
     fn custom_color_token_equality_and_size_invariant() {
-        assert_eq!(core::mem::size_of::<ColorToken>(), 16);
+        assert_eq!(core::mem::size_of::<ColorTokenKey>(), 8);
+        assert_eq!(core::mem::align_of::<ColorTokenKey>(), 4);
+        assert_eq!(core::mem::size_of::<ColorToken>(), 12);
+        assert_eq!(core::mem::size_of::<ThemedColor>(), 12);
+        assert_eq!(core::mem::size_of::<Option<ThemedColor>>(), 12);
+
+        let low = ColorTokenKey(0, u32::MAX);
+        let high = ColorTokenKey(1, 0);
+        assert!(low < high);
+        assert_eq!(low.raw(), u32::MAX as u64);
+        assert_eq!(high.raw(), 1u64 << 32);
 
         let mut theme = Theme::dark();
         let accent = Color::rgb(42, 180, 210);

@@ -517,14 +517,14 @@ pub(super) fn layout_text_node(
             // floor so wrapping to a constrained rect updates height without
             // shrinking `rect.w` below the width `layout_text` aligned against.
             let next_w = node
-                .intrinsic_width
+                .intrinsic_width()
                 .map_or(padded_w, |current| current.max(padded_w));
             (next_w, padded_h)
         } else {
             measured
         };
         intrinsic_changed =
-            node.intrinsic_width != Some(width) || node.intrinsic_height != Some(height);
+            node.intrinsic_width() != Some(width) || node.intrinsic_height() != Some(height);
         node.set_intrinsic_size(width, height);
         if world.get::<crate::text::TextLayoutHandle>(entity) != Some(&layout.handle) {
             world.insert(entity, layout.handle);

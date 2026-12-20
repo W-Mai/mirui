@@ -10,8 +10,7 @@ pub fn compute_layout(node: &mut LayoutNode, x: Fixed, y: Fixed, avail_w: Fixed,
 }
 
 fn measure_node(node: &mut LayoutNode) {
-    node.content_width = None;
-    node.content_height = None;
+    node.clear_content_measure();
     node.min_content_width = Fixed::ZERO;
     node.flags.set(LayoutFlags::FLEX_WIDTH, false);
     node.flags.set(LayoutFlags::FLEX_HEIGHT, false);
@@ -20,7 +19,7 @@ fn measure_node(node: &mut LayoutNode) {
         let mut compressible = false;
         if node.flags.contains(LayoutFlags::CLAMP_AUTO_WIDTH)
             && node.style.width == Dimension::Auto
-            && let Some(intrinsic_w) = node.intrinsic_width
+            && let Some(intrinsic_w) = node.intrinsic_width()
         {
             let preferred_w = static_child_extent(
                 node.style.width,
@@ -145,10 +144,14 @@ fn measure_node(node: &mut LayoutNode) {
     let total_h = inner_h + pad_y;
 
     if total_w > Fixed::ZERO {
-        node.content_width = Some(node.intrinsic_width.map_or(total_w, |i| i.max(total_w)));
+        node.set_content_width(Some(
+            node.intrinsic_width().map_or(total_w, |i| i.max(total_w)),
+        ));
     }
     if total_h > Fixed::ZERO {
-        node.content_height = Some(node.intrinsic_height.map_or(total_h, |i| i.max(total_h)));
+        node.set_content_height(Some(
+            node.intrinsic_height().map_or(total_h, |i| i.max(total_h)),
+        ));
     }
     let flex_width = node.style.width == Dimension::Auto && any_flex_x;
     let flex_height = node.style.height == Dimension::Auto && any_flex_y;
@@ -222,12 +225,12 @@ fn compute_node(
     resolve_self: bool,
 ) {
     let natural_w = if resolve_self {
-        resolve_dimension(node.style.width, avail_w, node.intrinsic_width).unwrap_or(avail_w)
+        resolve_dimension(node.style.width, avail_w, node.intrinsic_width()).unwrap_or(avail_w)
     } else {
         avail_w
     };
     let natural_h = if resolve_self {
-        resolve_dimension(node.style.height, avail_h, node.intrinsic_height).unwrap_or(avail_h)
+        resolve_dimension(node.style.height, avail_h, node.intrinsic_height()).unwrap_or(avail_h)
     } else {
         avail_h
     };
@@ -236,14 +239,14 @@ fn compute_node(
         node.style.min_width,
         node.style.max_width,
         avail_w,
-        node.intrinsic_width,
+        node.intrinsic_width(),
     );
     let h = constrain_size(
         natural_h,
         node.style.min_height,
         node.style.max_height,
         avail_h,
-        node.intrinsic_height,
+        node.intrinsic_height(),
     );
 
     node.rect = Rect { x, y, w, h };
@@ -399,18 +402,18 @@ pub(super) fn layout_absolute(child: &mut LayoutNode, x: Fixed, y: Fixed, w: Fix
     let abs_x = x + child.style.left.resolve(w).unwrap_or(Fixed::ZERO);
     let abs_y = y + child.style.top.resolve(h).unwrap_or(Fixed::ZERO);
     let abs_w = constrain_size(
-        resolve_dimension(child.style.width, w, child.intrinsic_width).unwrap_or(Fixed::ZERO),
+        resolve_dimension(child.style.width, w, child.intrinsic_width()).unwrap_or(Fixed::ZERO),
         child.style.min_width,
         child.style.max_width,
         w,
-        child.intrinsic_width,
+        child.intrinsic_width(),
     );
     let abs_h = constrain_size(
-        resolve_dimension(child.style.height, h, child.intrinsic_height).unwrap_or(Fixed::ZERO),
+        resolve_dimension(child.style.height, h, child.intrinsic_height()).unwrap_or(Fixed::ZERO),
         child.style.min_height,
         child.style.max_height,
         h,
-        child.intrinsic_height,
+        child.intrinsic_height(),
     );
     compute_node(child, abs_x, abs_y, abs_w, abs_h, false);
 }

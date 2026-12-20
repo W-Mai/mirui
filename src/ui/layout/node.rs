@@ -196,22 +196,26 @@ impl Padding {
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub(crate) struct LayoutFlags(u8);
+pub(crate) struct LayoutFlags(u16);
 
 impl LayoutFlags {
-    pub(crate) const FLEX_WIDTH: u8 = 1 << 0;
-    pub(crate) const FLEX_HEIGHT: u8 = 1 << 1;
-    pub(crate) const CLAMP_AUTO_WIDTH: u8 = 1 << 2;
-    pub(crate) const SCROLLS_X: u8 = 1 << 3;
-    pub(crate) const COMPRESSIBLE_WIDTH: u8 = 1 << 4;
+    pub(crate) const FLEX_WIDTH: u16 = 1 << 0;
+    pub(crate) const FLEX_HEIGHT: u16 = 1 << 1;
+    pub(crate) const CLAMP_AUTO_WIDTH: u16 = 1 << 2;
+    pub(crate) const SCROLLS_X: u16 = 1 << 3;
+    pub(crate) const COMPRESSIBLE_WIDTH: u16 = 1 << 4;
+    const HAS_INTRINSIC_WIDTH: u16 = 1 << 5;
+    const HAS_INTRINSIC_HEIGHT: u16 = 1 << 6;
+    const HAS_CONTENT_WIDTH: u16 = 1 << 7;
+    const HAS_CONTENT_HEIGHT: u16 = 1 << 8;
 
     #[inline]
-    pub(crate) const fn contains(self, bit: u8) -> bool {
+    pub(crate) const fn contains(self, bit: u16) -> bool {
         self.0 & bit != 0
     }
 
     #[inline]
-    pub(crate) fn set(&mut self, bit: u8, enabled: bool) {
+    pub(crate) fn set(&mut self, bit: u16, enabled: bool) {
         if enabled {
             self.0 |= bit;
         } else {
@@ -225,10 +229,10 @@ pub struct LayoutNode {
     pub children: Vec<LayoutNode>,
     pub rect: Rect,
     pub(crate) entity: Option<Entity>,
-    pub(crate) intrinsic_width: Option<Fixed>,
-    pub(crate) intrinsic_height: Option<Fixed>,
-    pub(crate) content_width: Option<Fixed>,
-    pub(crate) content_height: Option<Fixed>,
+    intrinsic_width: Fixed,
+    intrinsic_height: Fixed,
+    content_width: Fixed,
+    content_height: Fixed,
     pub(crate) min_content_width: Fixed,
     pub(crate) flags: LayoutFlags,
 }
@@ -240,21 +244,129 @@ impl LayoutNode {
             children: Vec::new(),
             rect: Rect::ZERO,
             entity: None,
-            intrinsic_width: None,
-            intrinsic_height: None,
-            content_width: None,
-            content_height: None,
+            intrinsic_width: Fixed::ZERO,
+            intrinsic_height: Fixed::ZERO,
+            content_width: Fixed::ZERO,
+            content_height: Fixed::ZERO,
             min_content_width: Fixed::ZERO,
             flags: LayoutFlags::default(),
         }
     }
 
+    #[inline]
+    pub(crate) const fn intrinsic_width(&self) -> Option<Fixed> {
+        if self.flags.contains(LayoutFlags::HAS_INTRINSIC_WIDTH) {
+            Some(self.intrinsic_width)
+        } else {
+            None
+        }
+    }
+
+    #[inline]
+    pub(crate) const fn intrinsic_height(&self) -> Option<Fixed> {
+        if self.flags.contains(LayoutFlags::HAS_INTRINSIC_HEIGHT) {
+            Some(self.intrinsic_height)
+        } else {
+            None
+        }
+    }
+
+    #[inline]
+    pub(crate) const fn content_width(&self) -> Option<Fixed> {
+        if self.flags.contains(LayoutFlags::HAS_CONTENT_WIDTH) {
+            Some(self.content_width)
+        } else {
+            None
+        }
+    }
+
+    #[inline]
+    pub(crate) const fn content_height(&self) -> Option<Fixed> {
+        if self.flags.contains(LayoutFlags::HAS_CONTENT_HEIGHT) {
+            Some(self.content_height)
+        } else {
+            None
+        }
+    }
+
+    #[inline]
+    pub(crate) fn set_intrinsic_width(&mut self, value: Option<Fixed>) {
+        match value {
+            Some(v) => {
+                self.intrinsic_width = v;
+                self.flags.set(LayoutFlags::HAS_INTRINSIC_WIDTH, true);
+            }
+            None => {
+                self.intrinsic_width = Fixed::ZERO;
+                self.flags.set(LayoutFlags::HAS_INTRINSIC_WIDTH, false);
+            }
+        }
+    }
+
+    #[inline]
+    pub(crate) fn set_intrinsic_height_opt(&mut self, value: Option<Fixed>) {
+        match value {
+            Some(v) => {
+                self.intrinsic_height = v;
+                self.flags.set(LayoutFlags::HAS_INTRINSIC_HEIGHT, true);
+            }
+            None => {
+                self.intrinsic_height = Fixed::ZERO;
+                self.flags.set(LayoutFlags::HAS_INTRINSIC_HEIGHT, false);
+            }
+        }
+    }
+
+    #[inline]
+    pub(crate) fn clear_intrinsic(&mut self) {
+        self.intrinsic_width = Fixed::ZERO;
+        self.intrinsic_height = Fixed::ZERO;
+        self.flags.set(LayoutFlags::HAS_INTRINSIC_WIDTH, false);
+        self.flags.set(LayoutFlags::HAS_INTRINSIC_HEIGHT, false);
+    }
+
+    #[inline]
+    pub(crate) fn set_content_width(&mut self, value: Option<Fixed>) {
+        match value {
+            Some(v) => {
+                self.content_width = v;
+                self.flags.set(LayoutFlags::HAS_CONTENT_WIDTH, true);
+            }
+            None => {
+                self.content_width = Fixed::ZERO;
+                self.flags.set(LayoutFlags::HAS_CONTENT_WIDTH, false);
+            }
+        }
+    }
+
+    #[inline]
+    pub(crate) fn set_content_height(&mut self, value: Option<Fixed>) {
+        match value {
+            Some(v) => {
+                self.content_height = v;
+                self.flags.set(LayoutFlags::HAS_CONTENT_HEIGHT, true);
+            }
+            None => {
+                self.content_height = Fixed::ZERO;
+                self.flags.set(LayoutFlags::HAS_CONTENT_HEIGHT, false);
+            }
+        }
+    }
+
+    #[inline]
+    pub(crate) fn clear_content_measure(&mut self) {
+        self.content_width = Fixed::ZERO;
+        self.content_height = Fixed::ZERO;
+        self.flags.set(LayoutFlags::HAS_CONTENT_WIDTH, false);
+        self.flags.set(LayoutFlags::HAS_CONTENT_HEIGHT, false);
+    }
+
     pub(crate) fn measured_width(&self) -> Option<Fixed> {
-        self.content_width.or(self.intrinsic_width)
+        self.content_width().or(self.intrinsic_width())
     }
 
     pub(crate) fn measured_height(&self) -> Option<Fixed> {
-        self.content_height.or(self.intrinsic_height)
+        self.content_height().or(self.intrinsic_height())
     }
 
     pub fn add_child(&mut self, child: LayoutNode) {
@@ -277,12 +389,15 @@ impl LayoutNode {
     }
 
     pub(crate) fn set_intrinsic_height(&mut self, height: Fixed) {
-        self.intrinsic_height = Some(height);
+        self.intrinsic_height = height;
+        self.flags.set(LayoutFlags::HAS_INTRINSIC_HEIGHT, true);
     }
 
     pub(crate) fn set_intrinsic_size(&mut self, width: Fixed, height: Fixed) {
-        self.intrinsic_width = Some(width);
-        self.intrinsic_height = Some(height);
+        self.intrinsic_width = width;
+        self.intrinsic_height = height;
+        self.flags.set(LayoutFlags::HAS_INTRINSIC_WIDTH, true);
+        self.flags.set(LayoutFlags::HAS_INTRINSIC_HEIGHT, true);
     }
 }
 

@@ -7,13 +7,13 @@ use crate::ecs::Entity;
 #[derive(Clone, Copy)]
 struct Instance {
     entity: Entity,
-    kind: TypeId,
+    kind_index: u16,
     generation: u64,
 }
 
 impl Instance {
-    fn key(&self) -> (u32, u32, TypeId) {
-        (self.entity.id, self.entity.generation, self.kind)
+    fn key(&self) -> (u32, u32, u16) {
+        (self.entity.id, self.entity.generation, self.kind_index)
     }
 }
 
@@ -39,10 +39,15 @@ impl ComponentLifetimes {
         true
     }
 
+    fn kind_index(&self, kind: TypeId) -> Option<u16> {
+        let index = self.kinds.iter().position(|&watched| watched == kind)?;
+        u16::try_from(index).ok()
+    }
+
     pub(super) fn replace(&mut self, entity: Entity, kind: TypeId) {
-        if !self.kinds.contains(&kind) {
+        let Some(kind_index) = self.kind_index(kind) else {
             return;
-        }
+        };
         let Some(generation) = self.next.checked_add(1) else {
             self.remove(entity, kind);
             crate::warn!("component attachment identity exhausted");
@@ -51,10 +56,10 @@ impl ComponentLifetimes {
         self.next = generation;
         let instance = Instance {
             entity,
-            kind,
+            kind_index,
             generation,
         };
-        match self.locate(entity, kind) {
+        match self.locate(entity, kind_index) {
             Ok(index) => self.instances[index] = instance,
             Err(index) => self.instances.insert(index, instance),
         }
@@ -89,7 +94,9 @@ impl ComponentLifetimes {
     }
 
     pub(super) fn remove(&mut self, entity: Entity, kind: TypeId) {
-        if let Ok(index) = self.locate(entity, kind) {
+        if let Some(kind_index) = self.kind_index(kind)
+            && let Ok(index) = self.locate(entity, kind_index)
+        {
             self.instances.remove(index);
             self.enqueue(entity);
         }
@@ -101,14 +108,15 @@ impl ComponentLifetimes {
     }
 
     pub(super) fn generation(&self, entity: Entity, kind: TypeId) -> Option<u64> {
-        self.locate(entity, kind)
+        let kind_index = self.kind_index(kind)?;
+        self.locate(entity, kind_index)
             .ok()
             .map(|index| self.instances[index].generation)
     }
 
-    fn locate(&self, entity: Entity, kind: TypeId) -> Result<usize, usize> {
+    fn locate(&self, entity: Entity, kind_index: u16) -> Result<usize, usize> {
         self.instances
-            .binary_search_by_key(&(entity.id, entity.generation, kind), Instance::key)
+            .binary_search_by_key(&(entity.id, entity.generation, kind_index), Instance::key)
     }
 
     pub(super) fn next_pending(&mut self) -> Option<(Entity, bool)> {
@@ -170,7 +178,10 @@ mod tests {
             crate::test_support::tracked_allocations(|| {
                 for instance in &original {
                     assert_eq!(
-                        lifetimes.generation(instance.entity, instance.kind),
+                        lifetimes.generation(
+                            instance.entity,
+                            lifetimes.kinds[instance.kind_index as usize],
+                        ),
                         Some(instance.generation)
                     );
                 }

@@ -307,7 +307,7 @@ fn query_dependencies_share_registration_with_late_entity_tracking() {
         world.component_changes,
         [NativeChange {
             entity,
-            type_id: kind,
+            watched_index: 0,
             kind: ComponentChangeKind::Component,
         }]
     );
@@ -355,7 +355,7 @@ fn get_mut_records_only_successful_watched_component_access() {
                 world.component_changes,
                 [NativeChange {
                     entity: first,
-                    type_id: kind,
+                    watched_index: 0,
                     kind: ComponentChangeKind::Component,
                 }]
             );
@@ -416,12 +416,9 @@ fn structural_query_dependencies_coalesce_without_extra_entity_records() {
             .iter()
             .all(|change| change.entity == entity)
     );
-    assert!(
-        world
-            .component_changes
-            .iter()
-            .all(|change| change.type_id != query_only)
-    );
+    assert!(world.component_changes.iter().all(|change| {
+        world.watched_component_types[change.watched_index as usize].type_id != query_only
+    }));
 }
 
 #[test]

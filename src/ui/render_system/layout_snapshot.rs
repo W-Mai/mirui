@@ -28,11 +28,19 @@ fn node_scrolls_x(world: &World, entity: Entity) -> bool {
     })
 }
 
+fn world_has_transforms(world: &World) -> bool {
+    world.has_any_by_id(core::any::TypeId::of::<
+        crate::ui::widgets::transform::WidgetTransform,
+    >()) || world.has_any_by_id(core::any::TypeId::of::<
+        crate::ui::widgets::transform_3d::WidgetTransform3D,
+    >())
+}
+
 fn apply_leaf_intrinsics(world: &World, entity: Entity, style: &Style, node: &mut LayoutNode) {
     apply_static_glyph_intrinsic(world, entity, style, node);
     apply_input_intrinsic(world, entity, style, node);
-    if node.intrinsic_width.is_none()
-        && node.intrinsic_height.is_none()
+    if node.intrinsic_width().is_none()
+        && node.intrinsic_height().is_none()
         && let Some(icon) = world.get::<ui::widgets::Icon>(entity)
     {
         ui::widgets::icon::apply_intrinsic(icon, node);
@@ -351,13 +359,12 @@ fn refresh_layout_values(
         || node.flags.contains(LayoutFlags::SCROLLS_X) != next_scrolls_x;
     let style_unchanged = node.style == next_style && !flags_changed;
     let style_changed = observe_solve && !style_unchanged;
-    let old_intrinsic = (node.intrinsic_width, node.intrinsic_height);
+    let old_intrinsic = (node.intrinsic_width(), node.intrinsic_height());
     node.style = next_style;
     node.flags
         .set(LayoutFlags::CLAMP_AUTO_WIDTH, next_clamp_auto_width);
     node.flags.set(LayoutFlags::SCROLLS_X, next_scrolls_x);
-    node.intrinsic_width = None;
-    node.intrinsic_height = None;
+    node.clear_intrinsic();
     let settled_intrinsic = style_unchanged
         .then_some(old_intrinsic)
         .and_then(|(w, h)| w.zip(h));
@@ -369,7 +376,7 @@ fn refresh_layout_values(
     }
     apply_leaf_intrinsics(world, entity, style, node);
     if observe_solve
-        && (style_changed || old_intrinsic != (node.intrinsic_width, node.intrinsic_height))
+        && (style_changed || old_intrinsic != (node.intrinsic_width(), node.intrinsic_height()))
     {
         changes.solve.observe(node, was_absolute);
     }
@@ -525,8 +532,8 @@ fn prepare_local_layout(
     let mut candidate = LayoutNode::new(node.style);
     candidate.entity = Some(target);
     candidate.rect = node.rect;
-    candidate.intrinsic_width = node.intrinsic_width;
-    candidate.intrinsic_height = node.intrinsic_height;
+    candidate.set_intrinsic_width(node.intrinsic_width());
+    candidate.set_intrinsic_height_opt(node.intrinsic_height());
     candidate.min_content_width = node.min_content_width;
     candidate.flags = node.flags;
     let mut changes = LayoutTreeChanges::default();
@@ -535,8 +542,8 @@ fn prepare_local_layout(
         return Ok(false);
     }
     node.style = candidate.style;
-    node.intrinsic_width = candidate.intrinsic_width;
-    node.intrinsic_height = candidate.intrinsic_height;
+    node.set_intrinsic_width(candidate.intrinsic_width());
+    node.set_intrinsic_height_opt(candidate.intrinsic_height());
     node.min_content_width = candidate.min_content_width;
     node.flags = candidate.flags;
     if changes.solve != SolveScope::Unchanged && !changes.solve.apply(&mut snapshot.layout_tree) {
@@ -555,7 +562,7 @@ fn prepare_local_layout(
         snapshot.invalidate();
         return Ok(false);
     }
-    snapshot.prepared_paint.resize(
+    snapshot.prepared_paint.resize_for_world(
         snapshot.entities.len(),
         world
             .resource::<ViewRegistry>()
@@ -563,6 +570,7 @@ fn prepare_local_layout(
         world
             .resource::<ViewRegistry>()
             .map_or(0, ViewRegistry::paint_revision),
+        world_has_transforms(world),
     );
     #[cfg(test)]
     local_layout_tests::record_preparation();
@@ -733,8 +741,8 @@ pub(super) fn try_update_geometry_preserving_text(
         if candidate.depends_w {
             let mut probe = LayoutNode::new(LayoutStyle::default());
             apply_text_intrinsic(world, candidate.entity, &mut probe)?;
-            if probe.intrinsic_width != Some(candidate.old_padded.0)
-                || (candidate.depends_h && probe.intrinsic_height != Some(candidate.old_padded.1))
+            if probe.intrinsic_width() != Some(candidate.old_padded.0)
+                || (candidate.depends_h && probe.intrinsic_height() != Some(candidate.old_padded.1))
             {
                 return Ok(false);
             }
@@ -1115,7 +1123,7 @@ pub(super) fn compute_layout_snapshot(
     }
     snapshot.seeded_geometry_revision = None;
     snapshot.paint_only_frame = false;
-    snapshot.prepared_paint.resize(
+    snapshot.prepared_paint.resize_for_world(
         snapshot.entities.len(),
         world
             .resource::<ViewRegistry>()
@@ -1123,6 +1131,7 @@ pub(super) fn compute_layout_snapshot(
         world
             .resource::<ViewRegistry>()
             .map_or(0, ViewRegistry::paint_revision),
+        world_has_transforms(world),
     );
     snapshot
         .prepared_paint

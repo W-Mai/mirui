@@ -47,8 +47,8 @@ fn stable_value_refresh_matches_structural_refresh_without_allocating() {
         assert_eq!(left.entity, right.entity);
         assert_eq!(left.style, right.style);
         assert_eq!(left.rect, right.rect);
-        assert_eq!(left.intrinsic_width, right.intrinsic_width);
-        assert_eq!(left.intrinsic_height, right.intrinsic_height);
+        assert_eq!(left.intrinsic_width(), right.intrinsic_width());
+        assert_eq!(left.intrinsic_height(), right.intrinsic_height());
         assert_eq!(left.children.len(), right.children.len());
         for (left, right) in left.children.iter().zip(&right.children) {
             same_tree(left, right);
