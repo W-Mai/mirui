@@ -82,6 +82,7 @@ pub struct ImageResourcesPlugin {
     values_budget: MaxSize,
     probes_budget: MaxSize,
     decode_budget: usize,
+    source_options: MirxDecodeOptions,
     bundle_thumbs_up: bool,
     statics: alloc::vec::Vec<StaticEntry>,
     mirx_bytes: alloc::vec::Vec<MirxEntry>,
@@ -95,6 +96,7 @@ impl Default for ImageResourcesPlugin {
             values_budget: DEFAULT_VALUES_BUDGET,
             probes_budget: DEFAULT_PROBES_BUDGET,
             decode_budget: DEFAULT_DECODE_BUDGET,
+            source_options: MirxDecodeOptions::new(),
             load_bytes: None,
             bind: None,
             poll: None,
@@ -138,6 +140,16 @@ impl ImageResourcesPlugin {
     /// Limit the built-in source decoder's shared pixel storage, including pending reads, pinned leases, read state and cache metadata. The default is 128 KiB, allocated on demand; static and mapped RAW pixels do not consume this budget. Resource indexes, source byte blocks and custom loader allocations have separate budgets.
     pub fn with_decode_budget(mut self, bytes: usize) -> Self {
         self.decode_budget = bytes;
+        self
+    }
+
+    /// Configures decode options and payload limits used by the built-in MIRX
+    /// source loader registered via [`Self::with_source`].
+    ///
+    /// Defaults to [`MirxDecodeOptions::new`] (`PayloadLimits::HOST` on `std`,
+    /// `PayloadLimits::EMBEDDED` on `no_std`).
+    pub fn with_source_options(mut self, options: MirxDecodeOptions) -> Self {
+        self.source_options = options;
         self
     }
 
@@ -252,6 +264,7 @@ impl ImageResourcesPlugin {
         if !self.sources.is_empty() {
             images.add_probed_loader(crate::render::texture::SourceMirxLoader::new(
                 self.decode_budget,
+                self.source_options,
             ));
         }
     }

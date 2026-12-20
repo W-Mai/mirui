@@ -11,8 +11,23 @@ use crate::{
 #[cfg(test)]
 mod tests;
 
+enum Limits<'a> {
+    Borrowed(&'a PayloadLimits),
+    Owned(PayloadLimits),
+}
+
+impl Limits<'_> {
+    #[inline]
+    const fn get(&self) -> &PayloadLimits {
+        match self {
+            Self::Borrowed(limits) => limits,
+            Self::Owned(limits) => limits,
+        }
+    }
+}
+
 pub(crate) struct Preflight<'a> {
-    limits: &'a PayloadLimits,
+    limits: Limits<'a>,
     budget: CoverageBudget,
     total_groups: usize,
     total_units: u64,
@@ -80,10 +95,34 @@ impl<'a> ImageValidation<'a> {
     }
 }
 
+impl ImageValidation<'static> {
+    /// Creates a self-contained validation state carrying its own `PayloadLimits`
+    /// copy without heap allocation, suitable for async or streaming state machines.
+    pub fn owned(limits: PayloadLimits) -> Self {
+        Self {
+            inner: Preflight::owned(limits, 0).expect("zero groups fit every limit"),
+        }
+    }
+}
+
 impl<'a> Preflight<'a> {
     pub(crate) fn new(limits: &'a PayloadLimits, groups: usize) -> Result<Self, EncodedImageError> {
         let mut preflight = Self {
-            limits,
+            limits: Limits::Borrowed(limits),
+            budget: CoverageBudget::new(limits.max_raster_work()),
+            total_groups: 0,
+            total_units: 0,
+        };
+        preflight.add_groups(groups)?;
+        Ok(preflight)
+    }
+
+    pub(crate) fn owned(
+        limits: PayloadLimits,
+        groups: usize,
+    ) -> Result<Preflight<'static>, EncodedImageError> {
+        let mut preflight = Preflight {
+            limits: Limits::Owned(limits),
             budget: CoverageBudget::new(limits.max_raster_work()),
             total_groups: 0,
             total_units: 0,
@@ -97,9 +136,9 @@ impl<'a> Preflight<'a> {
             .total_groups
             .checked_add(count)
             .ok_or(EncodedImageError::SizeOverflow)?;
-        if total > self.limits.max_raster_groups() as usize {
+        if total > self.limits.get().max_raster_groups() as usize {
             return Err(EncodedImageError::TooManyGroups {
-                limit: self.limits.max_raster_groups(),
+                limit: self.limits.get().max_raster_groups(),
                 actual: total,
             });
         }
@@ -178,7 +217,7 @@ impl<'a> Preflight<'a> {
     }
 
     pub(crate) fn work(&self) -> u64 {
-        self.limits.max_raster_work() - self.budget.remaining()
+        self.limits.get().max_raster_work() - self.budget.remaining()
     }
 
     pub(crate) fn group_with<C: UnitCodec + ?Sized>(
@@ -208,9 +247,9 @@ impl<'a> Preflight<'a> {
             .total_units
             .checked_add(count)
             .ok_or(EncodedImageError::SizeOverflow)?;
-        if self.total_units > u64::from(self.limits.max_raster_units()) {
+        if self.total_units > u64::from(self.limits.get().max_raster_units()) {
             return Err(EncodedImageError::TooManyUnits {
-                limit: self.limits.max_raster_units(),
+                limit: self.limits.get().max_raster_units(),
                 actual: self.total_units,
             });
         }
@@ -233,11 +272,11 @@ impl<'a> Preflight<'a> {
             .memory_plan(SurfaceRequirements::new())
             .map_err(|error| fail(UnitDecodeError::Memory(error)))?;
         let size = memory.sample_byte_len();
-        if size > self.limits.max_decoded_bytes() {
+        if size > self.limits.get().max_decoded_bytes() {
             return Err(EncodedImageError::DecodedUnitTooLarge {
                 group: index,
                 ordinal,
-                limit: self.limits.max_decoded_bytes(),
+                limit: self.limits.get().max_decoded_bytes(),
                 actual: size,
             });
         }
@@ -267,11 +306,11 @@ impl<'a> Preflight<'a> {
             .memory_plan(SurfaceRequirements::new())
             .map_err(|error| fail(UnitDecodeError::Memory(error)))?;
         let size = memory.sample_byte_len();
-        if size > self.limits.max_decoded_bytes() {
+        if size > self.limits.get().max_decoded_bytes() {
             return Err(EncodedImageError::DecodedUnitTooLarge {
                 group: index,
                 ordinal,
-                limit: self.limits.max_decoded_bytes(),
+                limit: self.limits.get().max_decoded_bytes(),
                 actual: size,
             });
         }

@@ -881,3 +881,92 @@ fn mirx_from_with_and_plan_respect_custom_payload_limits_for_critical_image() {
     let plan = Texture::plan_mirx(bytes, options, &mut slots).expect("plan_mirx accepts HOST");
     assert_eq!(plan.output_len(), raw.len());
 }
+
+#[test]
+fn plan_mirx_region_crops_raw_and_tiled_encoded_images() {
+    // 1. FLAT RAW 4x4 RGB565 cropped to (1, 1, 2, 2).
+    let mut raw = [0u8; 4 * 4 * 2];
+    for (i, b) in raw.iter_mut().enumerate() {
+        *b = (i as u8).wrapping_add(10);
+    }
+    let flat = mirx::Document::new_flat(mirx::image::FlatImageAsset::new(
+        4,
+        4,
+        mirx::image::ColorFormat::RGB565,
+        8,
+        alloc::borrow::Cow::Borrowed(&raw),
+    ))
+    .unwrap()
+    .finish()
+    .unwrap()
+    .into_owned();
+    let roi = mirx::image::Region::new(1, 1, 2, 2).unwrap();
+    let plan = Texture::plan_mirx_region(&flat, roi, MirxDecodeOptions::new(), &mut []).unwrap();
+    assert_eq!(plan.workspace_len(), 0);
+    assert_eq!(plan.output_len(), 8);
+    let mut out = [0u8; 8];
+    let tex = plan.decode_into(&mut out, &mut []).unwrap();
+    assert_eq!((tex.width(), tex.height()), (2, 2));
+    assert_eq!(
+        tex.read_pixels().unwrap().bytes(),
+        &[
+            raw[(1 * 4 + 1) * 2],
+            raw[(1 * 4 + 1) * 2 + 1],
+            raw[(1 * 4 + 2) * 2],
+            raw[(1 * 4 + 2) * 2 + 1],
+            raw[(2 * 4 + 1) * 2],
+            raw[(2 * 4 + 1) * 2 + 1],
+            raw[(2 * 4 + 2) * 2],
+            raw[(2 * 4 + 2) * 2 + 1],
+        ]
+    );
+
+    // 2. Tiled RLE CHUNK Encoded 4x2 RGB565 (2x1 tiles of 2x2) cropped to right tile (2, 0, 2, 2).
+    let surface = mirx::image::SurfaceDescriptor::new(
+        4,
+        2,
+        mirx::image::SampleLayout::RGB565,
+        mirx::image::ColorDescription::SRGB,
+    )
+    .unwrap();
+    // Tile 0 (left 2x2 = 8B of 0x11), Tile 1 (right 2x2 = 8B of 0x22)
+    let tile_data = [0x87u8, 0x11, 0x87u8, 0x22];
+    let group =
+        mirx::image::UnitGroup::builder(surface, mirx::coding::Rle::new().record(), &tile_data)
+            .with_tiles(2, 2)
+            .build()
+            .unwrap();
+    let asset = mirx::image::EncodedImageAsset::from_groups(surface, core::slice::from_ref(&group));
+    let mut doc = mirx::Document::new();
+    let id = doc
+        .push_encoded_image_with_flags(&asset, mirx::ChunkFlags::CRITICAL)
+        .unwrap();
+    doc.set_primary(id).unwrap();
+    let encoded = doc.finish().unwrap().into_owned();
+
+    let req = mirx::image::SurfaceRequirements::aligned(mirx::types::ByteAlignment::B64)
+        .with_stride_multiple(64);
+    let opts = MirxDecodeOptions::new().with_requirements(req);
+    let mut slots = [None];
+    let enc_plan = Texture::plan_mirx_region(
+        &encoded,
+        mirx::image::Region::new(2, 0, 2, 2).unwrap(),
+        opts,
+        &mut slots,
+    )
+    .unwrap();
+    assert_eq!(enc_plan.output_len(), 128);
+    assert_eq!(enc_plan.workspace_len(), 8);
+
+    #[repr(C, align(64))]
+    struct Aligned64<const N: usize>([u8; N]);
+    let mut enc_out = Aligned64([0xEE; 128]);
+    let mut enc_ws = [0u8; 16];
+    let enc_tex = enc_plan.decode_into(&mut enc_out.0, &mut enc_ws).unwrap();
+    assert_eq!((enc_tex.width(), enc_tex.height()), (2, 2));
+    assert_eq!(enc_tex.stride, 64);
+    let pixels = enc_tex.read_pixels().unwrap();
+    let bytes = pixels.bytes();
+    assert_eq!(&bytes[0..4], &[0x22; 4]);
+    assert_eq!(&bytes[64..68], &[0x22; 4]);
+}

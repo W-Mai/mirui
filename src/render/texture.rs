@@ -816,6 +816,10 @@ impl Default for MirxDecodeOptions {
 #[allow(clippy::large_enum_variant)]
 enum TexturePlanInner<'source, 'groups> {
     Raw(mirx::image::SurfaceView<'source>),
+    RawRegion {
+        source: mirx::image::SurfaceView<'source>,
+        region: mirx::image::RegionMemoryPlan,
+    },
     Encoded(mirx::image::ImageDecodePlan<'source, 'groups>),
 }
 
@@ -840,7 +844,7 @@ impl TexturePlan<'_, '_> {
 
     pub const fn workspace_requirements(&self) -> mirx::image::BufferRequirements {
         match self.inner {
-            TexturePlanInner::Raw(_) => {
+            TexturePlanInner::Raw(_) | TexturePlanInner::RawRegion { .. } => {
                 mirx::image::BufferRequirements::zero(self.request.workspace_alignment())
             }
             TexturePlanInner::Encoded(plan) => plan.workspace_requirements(),
@@ -900,6 +904,9 @@ impl<'source, 'groups> TexturePlan<'source, 'groups> {
     {
         let surface = match self.inner {
             TexturePlanInner::Raw(source) => source.copy_into(output, self.memory)?,
+            TexturePlanInner::RawRegion { source, region } => {
+                source.copy_region_into(output, region)?
+            }
             TexturePlanInner::Encoded(plan) => plan.decode_into(output, workspace)?,
         };
         Ok(texture_from_surface(surface)?)
@@ -1131,6 +1138,84 @@ impl Texture<'static> {
         let limits = options.limits();
         let image = open_mirx_image(bytes, &limits)?;
         Self::plan_image(image, options, group_slots)
+    }
+
+    /// Preflights an exact cropped region (`region` in source pixel coordinates)
+    /// of a MIRX image into a caller-owned decode plan.
+    ///
+    /// For tiled encoded images, only units intersecting `region` are decoded
+    /// into workspace and placed into the cropped output. For RAW images, only
+    /// `region` is copied into caller output with zero workspace.
+    pub fn plan_mirx_region<'source, 'groups>(
+        bytes: &'source [u8],
+        region: mirx::image::Region,
+        options: MirxDecodeOptions,
+        group_slots: &'groups mut [Option<mirx::image::UnitGroup<'source>>],
+    ) -> Result<TexturePlan<'source, 'groups>, MirxLoadError> {
+        let request = options.decode_request();
+        request.validate_reconstruction()?;
+        let limits = options.limits();
+        let image = open_mirx_image(bytes, &limits)?;
+        Self::plan_image_region(image, region, options, group_slots)
+    }
+
+    fn plan_image_region<'source, 'groups>(
+        image: mirx::image::ImageView<'source>,
+        region: mirx::image::Region,
+        options: MirxDecodeOptions,
+        group_slots: &'groups mut [Option<mirx::image::UnitGroup<'source>>],
+    ) -> Result<TexturePlan<'source, 'groups>, MirxLoadError> {
+        let request = options.decode_request();
+        let descriptor = image.surface();
+        if descriptor.plane_count() != 1 {
+            return Err(MirxLoadError::UnsupportedLayout(descriptor.sample_layout()));
+        }
+        map_mirx_format(
+            descriptor
+                .sample_layout()
+                .color_format()
+                .ok_or(MirxLoadError::UnsupportedLayout(descriptor.sample_layout()))?,
+        )?;
+        let region_plan = descriptor.region_plan(region, request.requirements())?;
+        let memory = region_plan.memory_plan();
+        let _ = u16::try_from(memory.surface().width())?;
+        let _ = u16::try_from(memory.surface().height())?;
+        let limits = options.limits();
+        let (inner, input_alignment, input_addresses_aligned) = match image {
+            mirx::image::ImageView::Raw(surface) => {
+                let alignment = surface
+                    .plane(0)
+                    .map_or(mirx::types::ByteAlignment::B1, |plane| {
+                        plane.memory().required_alignment()
+                    });
+                let aligned = surface.plane(0).is_none_or(|plane| {
+                    plane.bytes().is_empty()
+                        || (plane.bytes().as_ptr() as usize) % (alignment.get() as usize) == 0
+                });
+                (
+                    TexturePlanInner::RawRegion {
+                        source: surface,
+                        region: region_plan,
+                    },
+                    alignment,
+                    aligned,
+                )
+            }
+            mirx::image::ImageView::Encoded(image) => {
+                let groups = image.groups_into(group_slots, &limits)?;
+                let plan = groups.decode_region_plan_for(region, request, &limits)?;
+                let alignment = plan.input_alignment();
+                let aligned = plan.input_addresses_are_aligned();
+                (TexturePlanInner::Encoded(plan), alignment, aligned)
+            }
+        };
+        Ok(TexturePlan {
+            inner,
+            memory,
+            request,
+            input_alignment,
+            input_addresses_aligned,
+        })
     }
 
     fn plan_image<'source, 'groups>(

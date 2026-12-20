@@ -124,13 +124,15 @@ mod tests;
 
 pub(crate) struct SourceMirxLoader {
     decode_budget: usize,
+    options: super::MirxDecodeOptions,
     pool: RefCell<Option<super::decoded::Pool>>,
 }
 
 impl SourceMirxLoader {
-    pub(crate) fn new(decode_budget: usize) -> Self {
+    pub(crate) fn new(decode_budget: usize, options: super::MirxDecodeOptions) -> Self {
         Self {
             decode_budget,
+            options,
             pool: RefCell::new(None),
         }
     }
@@ -214,10 +216,11 @@ impl SourceImage {
         })
     }
 
-    fn mapped(bytes: &[u8]) -> Result<Option<Self>, LoadError> {
-        let mirx::image::ImageView::Raw(surface) =
-            open_mirx_image(bytes, &mirx::reader::PayloadLimits::EMBEDDED)?
-        else {
+    fn mapped(
+        bytes: &[u8],
+        limits: &mirx::reader::PayloadLimits,
+    ) -> Result<Option<Self>, LoadError> {
+        let mirx::image::ImageView::Raw(surface) = open_mirx_image(bytes, limits)? else {
             return Ok(None);
         };
         let texture = texture_from_surface(surface).map_err(super::MirxLoadError::from)?;
@@ -411,7 +414,9 @@ impl ProbeLoader<Texture<'static>> for SourceMirxLoader {
             }
             let len = state.header_len.expect("parsed header length");
             ready!(cx.poll_read_exact(8, &mut state.header[8..len]))?;
-            let container = ContainerLayout::parse(&state.header[..len], &ReadOptions::default())
+            let limits = self.options.limits();
+            let read_options = ReadOptions::new().with_payload_limits(&limits);
+            let container = ContainerLayout::parse(&state.header[..len], &read_options)
                 .map_err(|_| LoadError::Failed("invalid MIRX container"))?;
             if cx
                 .source_info()
@@ -439,10 +444,11 @@ impl ProbeLoader<Texture<'static>> for SourceMirxLoader {
                     state.source = Some(cx.take_source()?);
                 }
                 let source = state.source.as_mut().unwrap();
+                let limits = self.options.limits();
                 let mapped = if state.chunk.is_none() {
                     source
                         .mapped()?
-                        .map(SourceImage::mapped)
+                        .map(|bytes| SourceImage::mapped(bytes, &limits))
                         .transpose()?
                         .flatten()
                 } else {
@@ -464,7 +470,9 @@ impl ProbeLoader<Texture<'static>> for SourceMirxLoader {
                         .map_err(|_| AssetError::Capacity)?
                         .workspace(core::mem::size_of::<chunk::ChunkRead>())
                         .map_err(|_| AssetError::Capacity)?;
-                        state.chunk = Some(Box::new(chunk::ChunkRead::new(container, allocation)?));
+                        state.chunk = Some(Box::new(chunk::ChunkRead::new(
+                            container, allocation, limits,
+                        )?));
                     }
                     let image = ready!(
                         state

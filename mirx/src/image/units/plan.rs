@@ -47,19 +47,30 @@ impl DecodeUnitRef<'_> {
         self,
         requirements: SurfaceRequirements,
     ) -> Result<UnitMemoryPlan, SurfacePlanError> {
+        UnitMemoryPlan::for_unit_spec(self.surface, self.region, self.planes, requirements)
+    }
+}
+
+impl UnitMemoryPlan {
+    pub(crate) fn for_unit_spec(
+        surface: SurfaceDescriptor,
+        region: Region,
+        planes: GroupPlanes,
+        requirements: SurfaceRequirements,
+    ) -> Result<Self, SurfacePlanError> {
         requirements.validate()?;
         let alignment = requirements
             .base_alignment()
             .max(requirements.plane_alignment());
-        let mut plan = UnitMemoryPlan {
-            surface: self.surface,
-            region: self.region,
-            planes: self.planes,
+        let mut plan = Self {
+            surface,
+            region,
+            planes,
             requirements,
             buffer: BufferRequirements::new(0, alignment)?,
         };
         let mut end = 0;
-        for index in 0..self.surface.plane_count() {
+        for index in 0..surface.plane_count() {
             if let Some(plane) = plan.planned_plane(index, end)? {
                 end = plane.memory.data_end();
             }
@@ -67,9 +78,7 @@ impl DecodeUnitRef<'_> {
         plan.buffer = BufferRequirements::new(end, alignment)?;
         Ok(plan)
     }
-}
 
-impl UnitMemoryPlan {
     /// Original logical surface; output planes have their own local extents.
     pub const fn source_surface(self) -> SurfaceDescriptor {
         self.surface

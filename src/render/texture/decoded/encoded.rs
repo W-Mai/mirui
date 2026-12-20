@@ -63,13 +63,13 @@ pub(crate) struct EncodedPreparation {
     admitted: bool,
 }
 
-impl Default for EncodedPreparation {
-    fn default() -> Self {
+impl EncodedPreparation {
+    pub(crate) fn new(limits: PayloadLimits) -> Self {
         Self {
             section: 0,
             group: 0,
             ordinal: 0,
-            validation: ImageValidation::new(&PayloadLimits::EMBEDDED),
+            validation: ImageValidation::owned(limits),
             admitted: false,
         }
     }

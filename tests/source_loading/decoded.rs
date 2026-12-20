@@ -687,3 +687,68 @@ fn metadata_waits_for_unknown_length_validation_and_resumes_the_same_source() {
         Some(Color::rgb(24, 104, 255))
     );
 }
+
+#[test]
+fn with_source_options_propagates_payload_limits_to_encoded_source_loader() {
+    let surface = mirx::image::SurfaceDescriptor::new(
+        8,
+        8,
+        mirx::image::SampleLayout::RGBA8888,
+        mirx::image::ColorDescription::SRGB,
+    )
+    .unwrap();
+    let rle = [0xFFu8, 0xAA, 0xFFu8, 0xAA]; // 128 + 128 = 256 bytes (8x8 RGBA8888)
+    let group = mirx::image::UnitGroup::builder(surface, mirx::coding::Rle::new().record(), &rle)
+        .build()
+        .unwrap();
+    let asset = mirx::image::EncodedImageAsset::from_groups(surface, core::slice::from_ref(&group));
+    let mut doc = mirx::Document::new();
+    let id = doc
+        .push_encoded_image_with_flags(&asset, mirx::ChunkFlags::CRITICAL)
+        .unwrap();
+    doc.set_primary(id).unwrap();
+    let encoded_bytes = Rc::new(doc.finish().unwrap().into_owned());
+
+    let run_with_options = |options: mirui::render::texture::MirxDecodeOptions| {
+        let control = Rc::new(Control::default());
+        control.ready.set(true);
+        let bytes = encoded_bytes.clone();
+        let mut app: Headless = App::headless(32, 32);
+        app.add_plugin(
+            ImageResourcesPlugin::empty()
+                .with_decode_budget(8192)
+                .with_source_options(options)
+                .with_source("files", |token| Some(token.to_owned().into())),
+        );
+        app.add_plugin(ResourcePlugin::new().with_source("files", move |_| {
+            control.opens.set(control.opens.get() + 1);
+            ready(Ok(File {
+                bytes: bytes.clone(),
+                control: control.clone(),
+                known_length: true,
+            }))
+        }));
+        app.tick();
+        let images = app
+            .world
+            .resource::<ResourceManager<Texture<'static>>>()
+            .unwrap();
+        let mut cx = Context::from_waker(Waker::noop());
+        for _ in 0..32 {
+            let _ = images.resolve("hero");
+            images.poll_pending(&mut cx);
+        }
+        images.resolve("hero").width()
+    };
+
+    // Strict max_decoded_bytes = 64 rejects the 256-byte encoded unit (falls back to 16x16 checkerboard).
+    let tight = mirui::render::texture::MirxDecodeOptions::embedded()
+        .with_limits(&mirx::reader::PayloadLimits::EMBEDDED.with_max_decoded_bytes(64));
+    assert_eq!(run_with_options(tight), 16);
+
+    // Default HOST options accept the 256-byte encoded unit cleanly (width = 8).
+    assert_eq!(
+        run_with_options(mirui::render::texture::MirxDecodeOptions::host()),
+        8
+    );
+}

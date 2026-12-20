@@ -10,6 +10,7 @@ mod preflight;
 mod primary;
 #[cfg(test)]
 mod ranges;
+mod stream;
 
 pub use crate::error::{ChunkOpenError, DuplicateChunkError, ReadError, SingleChunkError};
 pub use crate::media::integrity::{
@@ -30,6 +31,7 @@ pub use preflight::{
     PayloadValidationError, PayloadValidationFailure, StaticChunkProfile,
 };
 pub(crate) use preflight::{PreflightStatus, preflight_chunk, require_understood_critical};
+pub use stream::{ReadAt, SliceReadError, StreamError, StreamImage, StreamImageInfo, StreamReader};
 
 use crate::crc32;
 use crate::header::{

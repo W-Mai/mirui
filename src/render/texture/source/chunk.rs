@@ -31,6 +31,7 @@ enum Stage {
 
 pub(super) struct ChunkRead {
     container: ContainerLayout,
+    limits: mirx::reader::PayloadLimits,
     index: usize,
     offset: usize,
     length: usize,
@@ -51,12 +52,14 @@ impl ChunkRead {
     pub(super) fn new(
         container: ContainerLayout,
         allocation: Allocation,
+        limits: mirx::reader::PayloadLimits,
     ) -> Result<Self, LoadError> {
         if container.primary_type() != Some(mirx::ChunkType::IMAGE) {
             return Err(AssetError::Unsupported.into());
         }
         Ok(Self {
             container,
+            limits,
             index: 0,
             offset: 0,
             length: 0,
@@ -193,7 +196,7 @@ impl ChunkRead {
                             start..start + section.size() as usize
                         });
                         self.stage = Stage::EncodedRead {
-                            preparation: EncodedPreparation::default(),
+                            preparation: EncodedPreparation::new(self.limits),
                             palette,
                         };
                     }
