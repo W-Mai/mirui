@@ -105,32 +105,40 @@ static BACKDROP_PATH: VectorPath = path!(
 // Abstract viewport form-factor icons matching Web `MirvmDevicePicker.vue`
 // (strictly hardware-agnostic silhouettes, no chip/board branding).
 static FRAME_FREE_PATH: VectorPath = path!(
-    M 4 4 L 9 4 L 9 6 L 6 6 L 6 9 L 4 9 Z
-    M 15 4 L 20 4 L 20 9 L 18 9 L 18 6 L 15 6 Z
-    M 4 15 L 6 15 L 6 18 L 9 18 L 9 20 L 4 20 Z
-    M 18 15 L 20 15 L 20 20 L 15 20 L 15 18 L 18 18 Z
-    M 12.5 14.5 L 16.5 14.5 L 16.5 16.5 L 14.5 16.5 L 14.5 16.5 L 12.5 16.5 Z
+    M 3.5 3.5 L 8.5 3.5 L 8.5 5.4 L 5.4 5.4 L 5.4 8.5 L 3.5 8.5 Z
+    M 15.5 3.5 L 20.5 3.5 L 20.5 8.5 L 18.6 8.5 L 18.6 5.4 L 15.5 5.4 Z
+    M 3.5 15.5 L 5.4 15.5 L 5.4 18.6 L 8.5 18.6 L 8.5 20.5 L 3.5 20.5 Z
+    M 18.6 15.5 L 20.5 15.5 L 20.5 20.5 L 15.5 20.5 L 15.5 18.6 L 18.6 18.6 Z
+    M 15.8 12.8 L 17.6 12.8 L 17.6 17.6 L 12.8 17.6 L 12.8 15.8 L 15.8 15.8 Z
 );
 static FRAME_COMPACT_PATH: VectorPath = path!(
-    M 4 7 L 20 7 L 20 17 L 4 17 Z
-    M 6 9 L 18 9 L 18 15 L 6 15 Z
-    M 8 11.2 L 16 11.2 L 16 12.8 L 8 12.8 Z
+    M 6 6 L 18 6 L 18 18 L 6 18 Z
+    M 7.9 7.9 L 16.1 7.9 L 16.1 16.1 L 7.9 16.1 Z
+    M 8.2 2.5 L 10.0 2.5 L 10.0 5.5 L 8.2 5.5 Z
+    M 14.0 2.5 L 15.8 2.5 L 15.8 5.5 L 14.0 5.5 Z
+    M 8.2 18.5 L 10.0 18.5 L 10.0 21.5 L 8.2 21.5 Z
+    M 14.0 18.5 L 15.8 18.5 L 15.8 21.5 L 14.0 21.5 Z
+    M 2.5 8.2 L 5.5 8.2 L 5.5 10.0 L 2.5 10.0 Z
+    M 2.5 14.0 L 5.5 14.0 L 5.5 15.8 L 2.5 15.8 Z
+    M 18.5 8.2 L 21.5 8.2 L 21.5 10.0 L 18.5 10.0 Z
+    M 18.5 14.0 L 21.5 14.0 L 21.5 15.8 L 18.5 15.8 Z
 );
 static FRAME_WATCH_PATH: VectorPath = path!(
-    M 9 2 L 15 2 L 15 4.2 L 9 4.2 Z
-    M 9 19.8 L 15 19.8 L 15 22 L 9 22 Z
-    M 12 5 A 7 7 0 1 0 12 19 A 7 7 0 1 0 12 5 Z
-    M 12 7.2 A 4.8 4.8 0 1 1 12 16.8 A 4.8 4.8 0 1 1 12 7.2 Z
+    M 9.0 2.6 L 15.0 2.6 L 15.0 4.4 L 9.0 4.4 Z
+    M 9.0 19.6 L 15.0 19.6 L 15.0 21.4 L 9.0 21.4 Z
+    M 12 4.8 A 7.2 7.2 0 1 0 12 19.2 A 7.2 7.2 0 1 0 12 4.8 Z
+    M 12 6.8 A 5.2 5.2 0 1 1 12 17.2 A 5.2 5.2 0 1 1 12 6.8 Z
+    M 19.2 10.2 L 20.6 10.2 L 20.6 13.8 L 19.2 13.8 Z
 );
 static FRAME_HANDHELD_PATH: VectorPath = path!(
-    M 3 5.5 L 21 5.5 L 21 18.5 L 3 18.5 Z
-    M 5 7.5 L 19 7.5 L 19 16.5 L 5 16.5 Z
-    M 6.5 10.6 A 1.4 1.4 0 1 0 6.5 13.4 A 1.4 1.4 0 1 0 6.5 10.6 Z
-    M 17.5 10.6 A 1.4 1.4 0 1 0 17.5 13.4 A 1.4 1.4 0 1 0 17.5 10.6 Z
+    M 2.6 5.2 L 21.4 5.2 L 21.4 18.8 L 2.6 18.8 Z
+    M 4.6 7.2 L 19.4 7.2 L 19.4 16.8 L 4.6 16.8 Z
+    M 7.2 10.5 A 1.5 1.5 0 1 0 7.2 13.5 A 1.5 1.5 0 1 0 7.2 10.5 Z
+    M 16.8 10.5 A 1.5 1.5 0 1 0 16.8 13.5 A 1.5 1.5 0 1 0 16.8 10.5 Z
 );
 static FRAME_BAR_PATH: VectorPath = path!(
-    M 2 7.5 L 22 7.5 L 22 16.5 L 2 16.5 Z
-    M 4 9.5 L 20 9.5 L 20 14.5 L 4 14.5 Z
+    M 2.0 7.2 L 22.0 7.2 L 22.0 16.8 L 2.0 16.8 Z
+    M 4.0 9.2 L 20.0 9.2 L 20.0 14.8 L 4.0 14.8 Z
 );
 
 pub(crate) const ICON_STEP: IconAsset = IconAsset::new(&STEP_PATH);

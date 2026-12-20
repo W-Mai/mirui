@@ -124,7 +124,7 @@ impl PreviewMatrixTileItem {
     }
 }
 
-/// Computed target stage layout & chassis geometry pushed into [`PreviewHud`].
+/// Computed target stage layout & unified morphing chassis geometry pushed into [`PreviewHud`].
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) struct StageTargets {
     pub vis_x: Fixed,
@@ -133,8 +133,69 @@ pub(crate) struct StageTargets {
     pub vis_h: Fixed,
     pub grid_alpha: Fixed,
     pub bezel_alpha: Fixed,
+    pub inset_l: Fixed,
+    pub inset_t: Fixed,
+    pub inset_r: Fixed,
+    pub inset_b: Fixed,
+    pub shell_radius: Fixed,
     pub screen_radius: Fixed,
+    pub ring_w: Fixed,
+    pub shell_alpha: Fixed,
+    pub free_alpha: Fixed,
+    pub custom_ticks_alpha: Fixed,
+    pub pcb_t: Fixed,
+    pub lip_alpha: Fixed,
+    pub compact_alpha: Fixed,
+    pub watch_alpha: Fixed,
+    pub handheld_alpha: Fixed,
+    pub bar_alpha: Fixed,
     pub frame_kind: StageFrameKind,
+}
+
+impl StageTargets {
+    fn from_kind(
+        vis_x: Fixed,
+        vis_y: Fixed,
+        vis_w: Fixed,
+        vis_h: Fixed,
+        grid_alpha: Fixed,
+        bezel_alpha: Fixed,
+        kind: StageFrameKind,
+    ) -> Self {
+        let g = kind.chassis_geometry(vis_w.to_f32(), vis_h.to_f32());
+        let active = |k: StageFrameKind| {
+            if kind == k && bezel_alpha > Fixed::ZERO {
+                Fixed::ONE
+            } else {
+                Fixed::ZERO
+            }
+        };
+        Self {
+            vis_x,
+            vis_y,
+            vis_w,
+            vis_h,
+            grid_alpha,
+            bezel_alpha,
+            inset_l: g.inset_l,
+            inset_t: g.inset_t,
+            inset_r: g.inset_r,
+            inset_b: g.inset_b,
+            shell_radius: g.shell_radius,
+            screen_radius: g.screen_radius,
+            ring_w: g.ring_w,
+            shell_alpha: g.shell_alpha,
+            free_alpha: g.free_alpha,
+            custom_ticks_alpha: g.custom_ticks_alpha,
+            pcb_t: g.pcb_t,
+            lip_alpha: g.lip_alpha,
+            compact_alpha: active(StageFrameKind::Compact),
+            watch_alpha: active(StageFrameKind::Watch),
+            handheld_alpha: active(StageFrameKind::Handheld),
+            bar_alpha: active(StageFrameKind::Bar),
+            frame_kind: kind,
+        }
+    }
 }
 
 /// Plain snapshot of all [`PreviewHud`] fields pushed atomically on state change.
@@ -302,7 +363,37 @@ pub struct PreviewHud {
     #[observe]
     pub stage_bezel_alpha: Fixed,
     #[observe]
+    pub stage_inset_l: Fixed,
+    #[observe]
+    pub stage_inset_t: Fixed,
+    #[observe]
+    pub stage_inset_r: Fixed,
+    #[observe]
+    pub stage_inset_b: Fixed,
+    #[observe]
+    pub stage_shell_radius: Fixed,
+    #[observe]
     pub stage_screen_radius: Fixed,
+    #[observe]
+    pub stage_ring_w: Fixed,
+    #[observe]
+    pub stage_shell_alpha: Fixed,
+    #[observe]
+    pub stage_free_alpha: Fixed,
+    #[observe]
+    pub stage_custom_ticks_alpha: Fixed,
+    #[observe]
+    pub stage_pcb_t: Fixed,
+    #[observe]
+    pub stage_lip_alpha: Fixed,
+    #[observe]
+    pub stage_compact_alpha: Fixed,
+    #[observe]
+    pub stage_watch_alpha: Fixed,
+    #[observe]
+    pub stage_handheld_alpha: Fixed,
+    #[observe]
+    pub stage_bar_alpha: Fixed,
     #[observe]
     pub frame_kind: StageFrameKind,
     #[observe]
@@ -381,7 +472,22 @@ impl PreviewHud {
             stage_vis_h: snap.stage.vis_h,
             stage_grid_alpha: snap.stage.grid_alpha,
             stage_bezel_alpha: snap.stage.bezel_alpha,
+            stage_inset_l: snap.stage.inset_l,
+            stage_inset_t: snap.stage.inset_t,
+            stage_inset_r: snap.stage.inset_r,
+            stage_inset_b: snap.stage.inset_b,
+            stage_shell_radius: snap.stage.shell_radius,
             stage_screen_radius: snap.stage.screen_radius,
+            stage_ring_w: snap.stage.ring_w,
+            stage_shell_alpha: snap.stage.shell_alpha,
+            stage_free_alpha: snap.stage.free_alpha,
+            stage_custom_ticks_alpha: snap.stage.custom_ticks_alpha,
+            stage_pcb_t: snap.stage.pcb_t,
+            stage_lip_alpha: snap.stage.lip_alpha,
+            stage_compact_alpha: snap.stage.compact_alpha,
+            stage_watch_alpha: snap.stage.watch_alpha,
+            stage_handheld_alpha: snap.stage.handheld_alpha,
+            stage_bar_alpha: snap.stage.bar_alpha,
             frame_kind: snap.stage.frame_kind,
             picker_slider_visible: snap.picker_slider_visible,
             picker_slider_x: snap.picker_slider_x,
@@ -493,30 +599,36 @@ impl PreviewHud {
     }
 
     pub(crate) fn set_stage_targets(&mut self, stage: StageTargets) {
-        if self.stage_vis_x != stage.vis_x {
-            self.stage_vis_x = stage.vis_x;
+        macro_rules! sync_field {
+            ($dst:ident, $src:ident) => {
+                if self.$dst != stage.$src {
+                    self.$dst = stage.$src;
+                }
+            };
         }
-        if self.stage_vis_y != stage.vis_y {
-            self.stage_vis_y = stage.vis_y;
-        }
-        if self.stage_vis_w != stage.vis_w {
-            self.stage_vis_w = stage.vis_w;
-        }
-        if self.stage_vis_h != stage.vis_h {
-            self.stage_vis_h = stage.vis_h;
-        }
-        if self.stage_grid_alpha != stage.grid_alpha {
-            self.stage_grid_alpha = stage.grid_alpha;
-        }
-        if self.stage_bezel_alpha != stage.bezel_alpha {
-            self.stage_bezel_alpha = stage.bezel_alpha;
-        }
-        if self.stage_screen_radius != stage.screen_radius {
-            self.stage_screen_radius = stage.screen_radius;
-        }
-        if self.frame_kind != stage.frame_kind {
-            self.frame_kind = stage.frame_kind;
-        }
+        sync_field!(stage_vis_x, vis_x);
+        sync_field!(stage_vis_y, vis_y);
+        sync_field!(stage_vis_w, vis_w);
+        sync_field!(stage_vis_h, vis_h);
+        sync_field!(stage_grid_alpha, grid_alpha);
+        sync_field!(stage_bezel_alpha, bezel_alpha);
+        sync_field!(stage_inset_l, inset_l);
+        sync_field!(stage_inset_t, inset_t);
+        sync_field!(stage_inset_r, inset_r);
+        sync_field!(stage_inset_b, inset_b);
+        sync_field!(stage_shell_radius, shell_radius);
+        sync_field!(stage_screen_radius, screen_radius);
+        sync_field!(stage_ring_w, ring_w);
+        sync_field!(stage_shell_alpha, shell_alpha);
+        sync_field!(stage_free_alpha, free_alpha);
+        sync_field!(stage_custom_ticks_alpha, custom_ticks_alpha);
+        sync_field!(stage_pcb_t, pcb_t);
+        sync_field!(stage_lip_alpha, lip_alpha);
+        sync_field!(stage_compact_alpha, compact_alpha);
+        sync_field!(stage_watch_alpha, watch_alpha);
+        sync_field!(stage_handheld_alpha, handheld_alpha);
+        sync_field!(stage_bar_alpha, bar_alpha);
+        sync_field!(frame_kind, frame_kind);
     }
 
     pub fn set_eyedropper(&mut self, label: String, r: u8, g: u8, b: u8, active: bool) {
@@ -1082,8 +1194,8 @@ impl SharedHostState {
         }
     }
 
-    /// Target stage & chassis geometry driven through mirui's declarative
-    /// `animate: (... = SNAPPY)` property animation pool.
+    /// Target stage & unified morphing chassis geometry driven through mirui's
+    /// declarative `animate: (... = STAGE_MORPH)` property animation pool.
     pub(crate) fn compute_stage_targets(&self) -> StageTargets {
         let stage_w = f32::from(self.stage_size.0.max(1));
         let stage_h = f32::from(self.stage_size.1.max(1));
@@ -1091,46 +1203,43 @@ impl SharedHostState {
         // Pure Asset mode (`IMAGE` / `FRAMES` / `VECTOR` / `FONT` / Overview):
         // full-bleed checkerboard/canvas behind the frosted floating dock.
         if self.session.is_asset_mode() {
-            return StageTargets {
-                vis_x: Fixed::ZERO,
-                vis_y: Fixed::ZERO,
-                vis_w: Fixed::from_f32(stage_w),
-                vis_h: Fixed::from_f32(stage_h),
-                grid_alpha: Fixed::ZERO,
-                bezel_alpha: Fixed::ZERO,
-                screen_radius: Fixed::ZERO,
-                frame_kind: StageFrameKind::Free,
-            };
+            return StageTargets::from_kind(
+                Fixed::ZERO,
+                Fixed::ZERO,
+                Fixed::from_f32(stage_w),
+                Fixed::from_f32(stage_h),
+                Fixed::ZERO,
+                Fixed::ZERO,
+                StageFrameKind::Free,
+            );
         }
 
         if !self.session.is_size_locked() {
             if !self.hud_visible {
-                return StageTargets {
-                    vis_x: Fixed::ZERO,
-                    vis_y: Fixed::ZERO,
-                    vis_w: Fixed::from_f32(stage_w),
-                    vis_h: Fixed::from_f32(stage_h),
-                    grid_alpha: Fixed::ZERO,
-                    bezel_alpha: Fixed::ZERO,
-                    screen_radius: Fixed::ZERO,
-                    frame_kind: StageFrameKind::Free,
-                };
+                return StageTargets::from_kind(
+                    Fixed::ZERO,
+                    Fixed::ZERO,
+                    Fixed::from_f32(stage_w),
+                    Fixed::from_f32(stage_h),
+                    Fixed::ZERO,
+                    Fixed::ZERO,
+                    StageFrameKind::Free,
+                );
             }
             let (fw, fh) = self.free_guest_target_size();
             let vis_w = f32::from(fw);
             let vis_h = f32::from(fh);
             let vis_x = ((stage_w - vis_w) * 0.5).floor().max(0.0);
             let vis_y = (FREE_CARD_MARGIN as f32).min((stage_h - vis_h).max(0.0));
-            return StageTargets {
-                vis_x: Fixed::from_f32(vis_x),
-                vis_y: Fixed::from_f32(vis_y),
-                vis_w: Fixed::from_f32(vis_w),
-                vis_h: Fixed::from_f32(vis_h),
-                grid_alpha: Fixed::ONE,
-                bezel_alpha: Fixed::ONE,
-                screen_radius: Fixed::ZERO,
-                frame_kind: StageFrameKind::Free,
-            };
+            return StageTargets::from_kind(
+                Fixed::from_f32(vis_x),
+                Fixed::from_f32(vis_y),
+                Fixed::from_f32(vis_w),
+                Fixed::from_f32(vis_h),
+                Fixed::ONE,
+                Fixed::ONE,
+                StageFrameKind::Free,
+            );
         }
 
         // Locked UI frame (`Compact` / `Watch` / `Handheld` / `Bar` / `Custom`).
@@ -1150,10 +1259,11 @@ impl SharedHostState {
         };
 
         let desired_scale = f32::from(self.scale.max(1));
-        // Estimate shell thickness at desired scale, then refine once for exact fit.
+        // Estimate total outer surround (housing + protruding hardware clearance)
+        // at desired scale, then refine once for exact stage fit.
         let mut eff_scale = desired_scale;
         for _ in 0..2 {
-            let (sl, st, sr, sb) = kind.shell_insets(gw_f * eff_scale, gh_f * eff_scale);
+            let (sl, st, sr, sb) = kind.total_insets(gw_f * eff_scale, gh_f * eff_scale);
             let avail_w = (stage_w - side_pad * 2.0 - sl - sr).max(24.0);
             let avail_h = (stage_h - top_pad - bottom_pad - st - sb).max(24.0);
             let max_fit = (avail_w / gw_f).min(avail_h / gh_f).max(0.1);
@@ -1161,28 +1271,26 @@ impl SharedHostState {
         }
         let vis_w = (gw_f * eff_scale).round().min(stage_w).max(1.0);
         let vis_h = (gh_f * eff_scale).round().min(stage_h).max(1.0);
-        let (sl, st, sr, sb) = kind.shell_insets(vis_w, vis_h);
+        let (sl, st, sr, sb) = kind.total_insets(vis_w, vis_h);
         let total_w = vis_w + sl + sr;
         let total_h = vis_h + st + sb;
         let usable_h = (stage_h - bottom_pad).max(total_h);
         let vis_x = (((stage_w - total_w) * 0.5) + sl).floor().max(0.0);
         let vis_y = (((usable_h - total_h) * 0.5) + st).floor().max(0.0);
-        let screen_radius = kind.screen_radius(vis_w, vis_h);
 
-        StageTargets {
-            vis_x: Fixed::from_f32(vis_x),
-            vis_y: Fixed::from_f32(vis_y),
-            vis_w: Fixed::from_f32(vis_w),
-            vis_h: Fixed::from_f32(vis_h),
-            grid_alpha: if self.hud_visible {
+        StageTargets::from_kind(
+            Fixed::from_f32(vis_x),
+            Fixed::from_f32(vis_y),
+            Fixed::from_f32(vis_w),
+            Fixed::from_f32(vis_h),
+            if self.hud_visible {
                 Fixed::ONE
             } else {
                 Fixed::ZERO
             },
-            bezel_alpha: Fixed::ONE,
-            screen_radius,
-            frame_kind: kind,
-        }
+            Fixed::ONE,
+            kind,
+        )
     }
 
     /// Snap stage targets immediately without spring animation (used during
@@ -1359,8 +1467,10 @@ impl SharedHostState {
         }
     }
 
-    pub(crate) fn build_hud_model(&self) -> PreviewHud {
-        PreviewHud::from_snapshot(self.build_hud_snapshot())
+    pub(crate) fn build_hud_model(&mut self) -> PreviewHud {
+        let snap = self.build_hud_snapshot();
+        self.record_stage_target_rect(snap.stage);
+        PreviewHud::from_snapshot(snap)
     }
 
     pub(crate) fn push_hud(&mut self, hud: &mut PreviewHudHandle) {

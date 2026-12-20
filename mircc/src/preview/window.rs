@@ -158,7 +158,7 @@ fn install_preview_host<B: Surface, F: RendererFactory<B>>(
     app.with_widget(studio_elevation_view::view());
     app.with_widget(studio_button_view::view());
 
-    let initial_hud = shared.borrow().build_hud_model();
+    let initial_hud = shared.borrow_mut().build_hud_model();
     let hud = app.add_model(initial_hud).finish();
     let models = app.add_model(ModelInspectorHud::default()).finish();
 
@@ -1010,7 +1010,7 @@ mod tests {
     fn assert_matches_clean_redraw(app: &mut HeadlessHostApp, win_w: u16, win_h: u16, label: &str) {
         let incremental = read_headless_rgba(app, win_w, win_h);
         app.request_redraw();
-        app.step();
+        let _ = app.snapshot().expect("clean redraw snapshot");
         let clean = read_headless_rgba(app, win_w, win_h);
         let mut diff_pixels = 0usize;
         let mut min_x = win_w;
@@ -1065,6 +1065,60 @@ mod tests {
             let _ = app.try_step();
         }
         assert_matches_clean_redraw(&mut app, win_w, win_h, "all form-factor transitions");
+    }
+
+    #[test]
+    fn stage_chassis_morphs_smoothly_between_watch_and_handheld() {
+        use crate::preview::hud::StageFrameKind;
+
+        let (win_w, win_h) = (960u16, 720u16);
+        let (mut app, shared, _hud, _models) = spawn_pace_studio_app(win_w, win_h);
+
+        // Settle cleanly in Watch form factor first.
+        shared
+            .borrow_mut()
+            .apply_action(HudAction::SelectFrame(StageFrameKind::Watch));
+        for _ in 0..45 {
+            app.advance_clock_ns(16_000_000);
+            let _ = app.try_step();
+        }
+        let vp_entity = app
+            .find_by_id("studio_guest_viewport")
+            .expect("GuestViewportView mounted");
+        let watch_rect = app.rect_of(vp_entity).expect("watch viewport rect");
+
+        // Trigger unified 540ms morph from Watch -> Handheld.
+        shared
+            .borrow_mut()
+            .apply_action(HudAction::SelectFrame(StageFrameKind::Handheld));
+        // Advance ~224ms (14 frames × 16ms): strictly mid-morph.
+        for _ in 0..14 {
+            app.advance_clock_ns(16_000_000);
+            let _ = app.try_step();
+        }
+        let mid_rect = app.rect_of(vp_entity).expect("mid-morph viewport rect");
+        assert_matches_clean_redraw(&mut app, win_w, win_h, "watch->handheld mid-morph @ 224ms");
+
+        // Finish the 540ms morph (advance another 400ms).
+        for _ in 0..26 {
+            app.advance_clock_ns(16_000_000);
+            let _ = app.try_step();
+        }
+        let handheld_rect = app.rect_of(vp_entity).expect("handheld viewport rect");
+        assert!(
+            handheld_rect.w > watch_rect.w,
+            "handheld viewport ({}) should be wider than watch ({})",
+            handheld_rect.w,
+            watch_rect.w
+        );
+        assert!(
+            mid_rect.w > watch_rect.w && mid_rect.w < handheld_rect.w,
+            "540ms STAGE_MORPH should still be smoothly interpolating width at 224ms: watch={}, mid={}, handheld={}",
+            watch_rect.w,
+            mid_rect.w,
+            handheld_rect.w
+        );
+        assert_matches_clean_redraw(&mut app, win_w, win_h, "watch->handheld settled");
     }
 
     #[test]

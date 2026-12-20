@@ -1,12 +1,12 @@
 //! Declarative Web-Playground-parity Studio host UI decomposed into focused
 //! `#[mirui::compose]` sub-views using `StylePreset`, semantic [`ColorToken`]s,
-//! native `BackgroundBlur` frosted pills, `SNAPPY` springs, and `[IgnoreHitTest]`
-//! floating overlays.
+//! native `BackgroundBlur` frosted pills, choreographed `STAGE_MORPH` /
+//! `FITTINGS_FADE` / `DOCK_SLIDE` / `SIDEBAR_SLIDE` transitions, and
+//! `[IgnoreHitTest]` floating overlays.
 
 use std::cell::RefCell;
 use std::rc::Rc;
 
-use mirui::anim::SNAPPY;
 use mirui::core::model::ModelHandle;
 use mirui::ecs::Entity;
 use mirui::input::event::focus::FocusState;
@@ -424,6 +424,24 @@ fn compose_top_strip(hud: model!(PreviewHud), state: HostRef) -> Entity {
                                     paragraph: label()
                                 )
                             }
+                            if ${ !hud.viewing_assets() && !hud.size_label().is_empty() } {
+                                Row (
+                                    height: 20,
+                                    padding: Padding::hv_px(6, 0),
+                                    border_radius: 5,
+                                    border: (RULE, 1),
+                                    bg_color: PANEL,
+                                    align: AlignItems::Center,
+                                    shrink: Fixed::ZERO
+                                ) {
+                                    Text (
+                                        ${ hud.size_label().clone() },
+                                        text_color: MUTED,
+                                        font_size: 9,
+                                        paragraph: label()
+                                    )
+                                }
+                            }
                         }
                     }
                     if ${ !hud.viewing_assets() && hud.has_multiple_entries() } {
@@ -684,7 +702,7 @@ fn compose_floating_hint(hud: model!(PreviewHud)) -> Entity {
 }
 
 /// Five-icon abstract form-factor picker matching Web `MirvmDevicePicker.vue`,
-/// with a `SNAPPY` spring-animated sliding active pill underneath the icons.
+/// with a `DOCK_SLIDE` animated sliding active pill underneath the icons.
 #[mirui::compose]
 fn compose_device_picker(hud: model!(PreviewHud), state: HostRef) -> Entity {
     let act_free = Rc::clone(&state);
@@ -704,7 +722,7 @@ fn compose_device_picker(hud: model!(PreviewHud), state: HostRef) -> Entity {
                     border_radius: 5,
                     bg_color: ELEVATED,
                     border: (BORDER, 1),
-                    animate: (left = SNAPPY)
+                    animate: (left = DOCK_SLIDE)
                 ) [
                     IgnoreHitTest,
                 ]
@@ -724,7 +742,7 @@ fn compose_device_picker(hud: model!(PreviewHud), state: HostRef) -> Entity {
             StudioButton (
                 style: DOCK_ICON_BUTTON_STYLE,
                 tone: StudioButtonTone::DockItem,
-                hint_label: "Compact 160×80",
+                hint_label: "Dev Module 160×80",
                 hint_key: ""
             ) {
                 Icon (
@@ -1615,7 +1633,7 @@ pub(crate) fn preview_host_ui(
             StageDotGridView (
                 state: Some(Rc::clone(&state)),
                 bezel_alpha: ${ hud.stage_grid_alpha() },
-                animate: (bezel_alpha = SNAPPY),
+                animate: (bezel_alpha = STAGE_MORPH),
                 width: Dimension::FULL,
                 grow: Fixed::ONE,
                 clip_children: true
@@ -1633,15 +1651,54 @@ pub(crate) fn preview_host_ui(
                     ) {
                         if ${ !hud.preview_matrix_open() } {
                             StageBezelView (
+                                id: "studio_stage_bezel",
                                 state: Some(Rc::clone(&state)),
                                 frame_kind: ${ hud.frame_kind() },
                                 bezel_alpha: ${ hud.stage_bezel_alpha() },
+                                inset_l: ${ hud.stage_inset_l() },
+                                inset_t: ${ hud.stage_inset_t() },
+                                inset_r: ${ hud.stage_inset_r() },
+                                inset_b: ${ hud.stage_inset_b() },
+                                shell_radius: ${ hud.stage_shell_radius() },
+                                screen_radius: ${ hud.stage_screen_radius() },
+                                ring_w: ${ hud.stage_ring_w() },
+                                shell_alpha: ${ hud.stage_shell_alpha() },
+                                free_alpha: ${ hud.stage_free_alpha() },
+                                custom_ticks_alpha: ${ hud.stage_custom_ticks_alpha() },
+                                pcb_t: ${ hud.stage_pcb_t() },
+                                lip_alpha: ${ hud.stage_lip_alpha() },
+                                compact_alpha: ${ hud.stage_compact_alpha() },
+                                watch_alpha: ${ hud.stage_watch_alpha() },
+                                handheld_alpha: ${ hud.stage_handheld_alpha() },
+                                bar_alpha: ${ hud.stage_bar_alpha() },
                                 position: Position::Absolute,
                                 left: ${ hud.stage_vis_x() - Fixed::from_int(BEZEL_PAD_L) },
                                 top: ${ hud.stage_vis_y() - Fixed::from_int(BEZEL_PAD_T) },
                                 width: ${ hud.stage_vis_w() + Fixed::from_int(BEZEL_PAD_L + BEZEL_PAD_R) },
                                 height: ${ hud.stage_vis_h() + Fixed::from_int(BEZEL_PAD_T + BEZEL_PAD_B) },
-                                animate: (left = SNAPPY, top = SNAPPY, width = SNAPPY, height = SNAPPY, bezel_alpha = SNAPPY)
+                                animate: (
+                                    left = STAGE_MORPH,
+                                    top = STAGE_MORPH,
+                                    width = STAGE_MORPH,
+                                    height = STAGE_MORPH,
+                                    bezel_alpha = STAGE_MORPH,
+                                    inset_l = STAGE_MORPH,
+                                    inset_t = STAGE_MORPH,
+                                    inset_r = STAGE_MORPH,
+                                    inset_b = STAGE_MORPH,
+                                    shell_radius = STAGE_MORPH,
+                                    screen_radius = STAGE_MORPH,
+                                    ring_w = STAGE_MORPH,
+                                    shell_alpha = STAGE_MORPH,
+                                    free_alpha = STAGE_MORPH,
+                                    custom_ticks_alpha = STAGE_MORPH,
+                                    pcb_t = STAGE_MORPH,
+                                    lip_alpha = STAGE_MORPH,
+                                    compact_alpha = FITTINGS_FADE,
+                                    watch_alpha = FITTINGS_FADE,
+                                    handheld_alpha = FITTINGS_FADE,
+                                    bar_alpha = FITTINGS_FADE,
+                                )
                             )
                             GuestViewportView (
                                 id: "studio_guest_viewport",
@@ -1655,11 +1712,11 @@ pub(crate) fn preview_host_ui(
                                 width: ${ hud.stage_vis_w() },
                                 height: ${ hud.stage_vis_h() },
                                 animate: (
-                                    left = SNAPPY,
-                                    top = SNAPPY,
-                                    width = SNAPPY,
-                                    height = SNAPPY,
-                                    screen_radius = SNAPPY,
+                                    left = STAGE_MORPH,
+                                    top = STAGE_MORPH,
+                                    width = STAGE_MORPH,
+                                    height = STAGE_MORPH,
+                                    screen_radius = STAGE_MORPH,
                                 )
                             )
                                 on SizeChanged(guest_viewport_size_changed::callback())
@@ -1710,7 +1767,7 @@ pub(crate) fn preview_host_ui(
                         clip_children: true,
                         align: AlignItems::Stretch,
                         shrink: Fixed::ZERO,
-                        animate: (width = SNAPPY)
+                        animate: (width = SIDEBAR_SLIDE)
                     ) [
                         HitTarget,
                     ] {

@@ -7,6 +7,7 @@
 
 mod chrome;
 mod controls;
+mod device_art;
 mod icons;
 mod models;
 pub(crate) mod stage;
@@ -150,7 +151,7 @@ pub fn render_studio_chrome_snapshot_with_options(
     app.with_widget(preview_tile_thumb_view::view());
     app.with_widget(studio_elevation_view::view());
     app.with_widget(studio_button_view::view());
-    let hud_model = shared.borrow().build_hud_model();
+    let hud_model = shared.borrow_mut().build_hud_model();
     let mut hud = app.add_model(hud_model).finish();
     let mut models = app.add_model(ModelInspectorHud::default()).finish();
     app.add_resource(StudioHoverTracker(Rc::clone(&shared)));

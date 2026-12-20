@@ -7,6 +7,7 @@
 //! reference only semantic [`ColorToken`] roles (or resolve them from
 //! `res!(Theme)`), never scattered raw RGB literals.
 
+use mirui::anim::{Easing, Transition, ease};
 use mirui::prelude::*;
 use mirui::types::{Color, Fixed};
 use mirui::ui::layout::{AlignItems, FlexDirection, JustifyContent, Padding};
@@ -14,6 +15,57 @@ use mirui::ui::theme::{ColorToken, Theme, ThemeInfo, ThemedColor};
 use mirui::ui::widgets::{ParagraphStyle, TextWrap};
 
 use super::super::PreviewTheme;
+
+/// Solve 1D cubic Bezier easing `cubic-bezier(x1, y1, x2, y2)` at `t in [0, 1]`.
+fn cubic_bezier_sample(x1: f32, y1: f32, x2: f32, y2: f32, t: Fixed) -> Fixed {
+    let x_target = t.to_f32().clamp(0.0, 1.0);
+    if x_target <= 0.0 {
+        return Fixed::ZERO;
+    }
+    if x_target >= 1.0 {
+        return Fixed::ONE;
+    }
+    let ax = 3.0 * x1 - 3.0 * x2 + 1.0;
+    let bx = 3.0 * x2 - 6.0 * x1;
+    let cx = 3.0 * x1;
+    let ay = 3.0 * y1 - 3.0 * y2 + 1.0;
+    let by = 3.0 * y2 - 6.0 * y1;
+    let cy = 3.0 * y1;
+    let mut u = x_target;
+    for _ in 0..5 {
+        let x = ((ax * u + bx) * u + cx) * u - x_target;
+        let dx = (3.0 * ax * u + 2.0 * bx) * u + cx;
+        if dx.abs() < 1e-5 {
+            break;
+        }
+        u = (u - x / dx).clamp(0.0, 1.0);
+    }
+    let y = ((ay * u + by) * u + cy) * u;
+    Fixed::from_f32(y.clamp(0.0, 1.0))
+}
+
+fn stage_morph_curve(t: Fixed) -> Fixed {
+    // Matches Web Playground `--morph: 540ms cubic-bezier(.42, 0, .18, 1)`.
+    cubic_bezier_sample(0.42, 0.0, 0.18, 1.0, t)
+}
+
+fn dock_slide_curve(t: Fixed) -> Fixed {
+    // Matches Web Playground `.device-picker::before` `340ms cubic-bezier(.22, .75, .18, 1)`.
+    cubic_bezier_sample(0.22, 0.75, 0.18, 1.0, t)
+}
+
+static STAGE_MORPH_EASE: Easing = Easing::new(stage_morph_curve);
+static DOCK_SLIDE_EASE: Easing = Easing::new(dock_slide_curve);
+
+/// Fluid 540ms chassis morph curve matching Web Playground's `MirvmDeviceFrame`.
+pub(crate) const STAGE_MORPH: Transition = Transition::tween(540, &STAGE_MORPH_EASE);
+/// Choreographed 480ms hardware-fittings cross-fade curve paired with [`STAGE_MORPH`]
+/// (outgoing dissolves ~0–150ms; incoming blooms ~245–480ms, matching Web `MirvmDeviceFrame`).
+pub(crate) const FITTINGS_FADE: Transition = Transition::tween(480, &ease::IN_OUT_CUBIC);
+/// Velvety 340ms floating-dock active-pill slide matching Web `MirvmDevicePicker`.
+pub(crate) const DOCK_SLIDE: Transition = Transition::tween(340, &DOCK_SLIDE_EASE);
+/// Critically damped 380ms drawer transition for the right-docked Live State sidebar.
+pub(crate) const SIDEBAR_SLIDE: Transition = Transition::spring(380, Fixed::ZERO);
 
 /// Height of the edge-to-edge top preview tab strip and right sidebar header
 /// (matching Web Playground `.mv-preview-strip { height: 36px }`).
@@ -79,6 +131,15 @@ pub(crate) const CASE_LIP: ColorToken = ColorToken::custom("studio.case_lip");
 pub(crate) const CASE_EDGE: ColorToken = ColorToken::custom("studio.case_edge");
 pub(crate) const CASE_HIGHLIGHT: ColorToken = ColorToken::custom("studio.case_highlight");
 pub(crate) const CASE_TRIM: ColorToken = ColorToken::custom("studio.case_trim");
+pub(crate) const CASE_SHEEN_HI: ColorToken = ColorToken::custom("studio.case_sheen_hi");
+pub(crate) const CASE_SHEEN_MID: ColorToken = ColorToken::custom("studio.case_sheen_mid");
+pub(crate) const CASE_SHEEN_LO: ColorToken = ColorToken::custom("studio.case_sheen_lo");
+pub(crate) const CASE_STRAP: ColorToken = ColorToken::custom("studio.case_strap");
+pub(crate) const CASE_PCB: ColorToken = ColorToken::custom("studio.case_pcb");
+pub(crate) const CASE_CONTACT: ColorToken = ColorToken::custom("studio.case_contact");
+pub(crate) const CASE_METAL_HI: ColorToken = ColorToken::custom("studio.case_metal_hi");
+pub(crate) const CASE_METAL_LO: ColorToken = ColorToken::custom("studio.case_metal_lo");
+pub(crate) const CASE_GLASS: ColorToken = ColorToken::custom("studio.case_glass");
 pub(crate) const CHECKER_A: ColorToken = ColorToken::custom("studio.checker_a");
 pub(crate) const CHECKER_B: ColorToken = ColorToken::custom("studio.checker_b");
 pub(crate) const BACKDROP_DARK: ColorToken = ColorToken::custom("studio.backdrop_dark");
@@ -239,6 +300,39 @@ pub fn studio_theme_for(mode: PreviewTheme) -> Theme {
     } else {
         rgb(224, 226, 231)
     };
+    let (
+        case_sheen_hi,
+        case_sheen_mid,
+        case_sheen_lo,
+        case_strap,
+        case_pcb,
+        case_contact,
+        case_metal_hi,
+        case_metal_lo,
+    ) = if is_dark {
+        (
+            rgb(76, 84, 98),    // --case-1 dark machined top-left catchlight
+            rgb(44, 50, 61),    // --case-2 dark brushed gunmetal body
+            rgb(23, 27, 34),    // --case-3 dark bottom-right falloff
+            rgb(39, 44, 54),    // --strap dark fluoroelastomer band
+            rgb(16, 24, 32),    // --pcb dark slate-teal board (#101820)
+            rgb(200, 162, 101), // --contact dark brushed gold (#c8a265)
+            rgb(196, 204, 216), // brushed steel crown/shield highlight
+            rgb(92, 101, 115),  // brushed steel shadow
+        )
+    } else {
+        (
+            rgb(238, 243, 249), // --case-1 light anodized silver top-left
+            rgb(214, 222, 233), // --case-2 light brushed aluminum body
+            rgb(176, 186, 200), // --case-3 light anodized shadow
+            rgb(194, 202, 214), // --strap light fluoroelastomer band
+            rgb(225, 233, 235), // --pcb light board (#e1e9eb)
+            rgb(175, 121, 51),  // --contact light gold (#af7933)
+            rgb(236, 241, 246), // brushed steel highlight
+            rgb(142, 152, 166), // brushed steel shadow
+        )
+    };
+    let case_glass = rgb(6, 8, 11);
     let backdrop_dark = rgb(14, 15, 17);
     let backdrop_light = rgb(247, 247, 248);
 
@@ -284,6 +378,15 @@ pub fn studio_theme_for(mode: PreviewTheme) -> Theme {
         (CASE_EDGE, case_edge),
         (CASE_HIGHLIGHT, case_highlight),
         (CASE_TRIM, case_trim),
+        (CASE_SHEEN_HI, case_sheen_hi),
+        (CASE_SHEEN_MID, case_sheen_mid),
+        (CASE_SHEEN_LO, case_sheen_lo),
+        (CASE_STRAP, case_strap),
+        (CASE_PCB, case_pcb),
+        (CASE_CONTACT, case_contact),
+        (CASE_METAL_HI, case_metal_hi),
+        (CASE_METAL_LO, case_metal_lo),
+        (CASE_GLASS, case_glass),
         (CHECKER_A, checker_a),
         (CHECKER_B, checker_b),
         (BACKDROP_DARK, backdrop_dark),

@@ -687,52 +687,81 @@ fn studio_chrome_renders_locked_hud_narrow_window_and_diagnostic_drawer() {
     .expect("render studio shortcuts cheatsheet");
     assert_valid_png(&help_png);
 
-    // 7. Declarative `mirui::anim::SNAPPY` spring transition mid-flight (160×80 -> 320×240 @ 80ms)
+    // 7. Declarative 540ms `STAGE_MORPH` transition mid-flight (Watch 240×240 -> Handheld 320×240 @ 220ms)
     let mut spring_session =
         PreviewSession::open(PreviewConfig::new(&src)).expect("open spring session");
-    spring_session.set_locked_size(160, 80);
-    let spring_png = out_dir.join("07-studio-spring-midflight-800x480.png");
+    spring_session.set_locked_size(240, 240);
+    let spring_png = out_dir.join("07-studio-morph-midflight-900x580.png");
     mircc::preview::hud::render_studio_chrome_snapshot_with_options(
         spring_session,
-        800,
-        480,
+        900,
+        580,
         mircc::preview::hud::StudioSnapshotOptions {
             scale: 1,
-            inspector_open: true,
-            spring_preset_to: Some((320, 240, 80)),
+            frame_kind: Some(mircc::preview::hud::StageFrameKind::Watch),
+            spring_preset_to: Some((320, 240, 220)),
             ..Default::default()
         },
         &spring_png,
     )
-    .expect("render studio SNAPPY spring mid-flight");
+    .expect("render studio STAGE_MORPH mid-flight");
     assert_valid_png(&spring_png);
 
-    // 7b-7e. Abstract hardware-agnostic chassis form factors (Watch, Handheld, Bar, Free)
-    for (name, kind, light) in [
+    // 7b-7i. Hardware-agnostic chassis form factors (Dark & Light)
+    for (name, kind, light, scale) in [
         (
-            "07b-studio-chassis-watch-800x520.png",
+            "07b-studio-chassis-watch-dark-900x600.png",
             mircc::preview::hud::StageFrameKind::Watch,
             false,
+            1u8,
         ),
         (
-            "07c-studio-chassis-handheld-800x520.png",
+            "07c-studio-chassis-handheld-dark-900x600.png",
             mircc::preview::hud::StageFrameKind::Handheld,
             false,
+            1,
         ),
         (
-            "07d-studio-chassis-bar-800x520.png",
+            "07d-studio-chassis-bar-dark-900x600.png",
             mircc::preview::hud::StageFrameKind::Bar,
             false,
+            1,
         ),
         (
-            "07e-studio-chassis-watch-light-800x520.png",
+            "07e-studio-chassis-compact-dark-900x600.png",
+            mircc::preview::hud::StageFrameKind::Compact,
+            false,
+            2,
+        ),
+        (
+            "07f-studio-chassis-watch-light-900x600.png",
             mircc::preview::hud::StageFrameKind::Watch,
             true,
+            1,
         ),
         (
-            "07f-studio-chassis-free-800x520.png",
+            "07g-studio-chassis-handheld-light-900x600.png",
+            mircc::preview::hud::StageFrameKind::Handheld,
+            true,
+            1,
+        ),
+        (
+            "07h-studio-chassis-compact-light-900x600.png",
+            mircc::preview::hud::StageFrameKind::Compact,
+            true,
+            2,
+        ),
+        (
+            "07i-studio-chassis-bar-light-900x600.png",
+            mircc::preview::hud::StageFrameKind::Bar,
+            true,
+            1,
+        ),
+        (
+            "07j-studio-chassis-free-dark-900x600.png",
             mircc::preview::hud::StageFrameKind::Free,
             false,
+            1,
         ),
     ] {
         let mut s = PreviewSession::open(PreviewConfig::new(&src)).expect("open chassis session");
@@ -742,10 +771,10 @@ fn studio_chrome_renders_locked_hud_narrow_window_and_diagnostic_drawer() {
         let png = out_dir.join(name);
         mircc::preview::hud::render_studio_chrome_snapshot_with_options(
             s,
-            800,
-            520,
+            900,
+            600,
             mircc::preview::hud::StudioSnapshotOptions {
-                scale: 1,
+                scale,
                 studio_light: light,
                 frame_kind: Some(kind),
                 ..Default::default()
