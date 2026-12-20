@@ -216,7 +216,7 @@ impl<S: AsRef<[u8]> + AsMut<[u8]>> SdlGpuRenderer<'_, S> {
         };
         let mut canvas = self.device.canvas()?;
         canvas.set_clip_rect(clip);
-        canvas.set_blend_mode(sdl2::render::BlendMode::Blend);
+        canvas.set_blend_mode(sdl2::render::BlendMode::BLEND);
         let result = plan.emit(self.tessellator, *opa, |vertices| {
             draw_geometry(&mut canvas, None, vertices, None)
         });

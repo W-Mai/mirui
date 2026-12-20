@@ -68,7 +68,7 @@ pub(super) fn edit<T: RenderTarget>(
         update.is_ok(),
     );
     update?;
-    uploaded.set_blend_mode(sdl2::render::BlendMode::None);
+    uploaded.set_blend_mode(sdl2::render::BlendMode::NONE);
     let previous_clip = canvas.clip_rect();
     canvas.set_clip_rect(None);
     let result = canvas

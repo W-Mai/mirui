@@ -122,7 +122,7 @@ impl<T: RenderTarget + 'static> TextureCache<T> {
                 {
                     return Err(RenderError::BackendFailure);
                 }
-                texture.set_blend_mode(sdl2::render::BlendMode::Blend);
+                texture.set_blend_mode(sdl2::render::BlendMode::BLEND);
                 Ok::<_, RenderError>(RefCell::new(CachedTexture::new(texture, bytes)))
             })?;
         let mut cached = handle

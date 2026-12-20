@@ -164,7 +164,7 @@ impl<S: AsRef<[u8]> + AsMut<[u8]>> SdlGpuRenderer<'_, S> {
             |tex, alpha| {
                 let mut canvas = self.device.canvas()?;
                 if alpha == crate::render::TargetAlpha::Straight {
-                    tex.set_blend_mode(sdl2::render::BlendMode::Blend);
+                    tex.set_blend_mode(sdl2::render::BlendMode::BLEND);
                 } else {
                     for vertex in &mut verts {
                         vertex.color.r = opa;

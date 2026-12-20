@@ -37,7 +37,7 @@ mirui-macros = { path = "../mirui-macros" }
 mirx = { path = "../mirx" }
 mirvm = { path = "../mirvm", features = ["std"], optional = true }
 mircc = { path = "../mircc", default-features = false, features = ["audio"], optional = true }
-sdl2 = { version = "0.37", optional = true }
+sdl2 = { version = "0.39", optional = true }
 
 [dev-dependencies]
 png = "0.18"

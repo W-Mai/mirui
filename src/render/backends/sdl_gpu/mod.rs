@@ -1009,9 +1009,9 @@ impl<S: AsRef<[u8]> + AsMut<[u8]>> SdlGpuRenderer<'_, S> {
         };
         canvas.set_clip_rect(clip_rect);
         canvas.set_blend_mode(if needs_blend {
-            sdl2::render::BlendMode::Blend
+            sdl2::render::BlendMode::BLEND
         } else {
-            sdl2::render::BlendMode::None
+            sdl2::render::BlendMode::NONE
         });
 
         let verts = &self.tessellator.verts;
@@ -1899,9 +1899,9 @@ pub(super) fn sdl_pixel_rect(area: &Rect, clip: &Rect) -> Option<sdl2::rect::Rec
 pub(super) fn apply_solid_color(canvas: &mut SdlCanvas<Window>, color: &Color, opa: u8) {
     let a = ((color.a as u16) * (opa as u16) / 255) as u8;
     canvas.set_blend_mode(if a == 255 {
-        sdl2::render::BlendMode::None
+        sdl2::render::BlendMode::NONE
     } else {
-        sdl2::render::BlendMode::Blend
+        sdl2::render::BlendMode::BLEND
     });
     canvas.set_draw_color(sdl2::pixels::Color::RGBA(color.r, color.g, color.b, a));
 }

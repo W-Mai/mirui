@@ -136,7 +136,7 @@ impl<T: RenderTarget> Device<T> {
             .create_texture_target(PixelFormatEnum::RGBA32, size.0, size.1)
             .map_err(|_| RenderError::BackendFailure)?;
         // Presentation replaces window pixels, including transparent pixels.
-        texture.set_blend_mode(BlendMode::None);
+        texture.set_blend_mode(BlendMode::NONE);
         // TextureCreator is owned by this Device for the entire texture lifetime.
         let texture =
             unsafe { core::mem::transmute::<SdlTexture<'_>, SdlTexture<'static>>(texture) };

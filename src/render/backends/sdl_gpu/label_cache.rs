@@ -687,7 +687,7 @@ fn rasterize_scalar_surface(
     texture
         .update(None, ctx.raster_buf, stride)
         .map_err(|_| RenderError::BackendFailure)?;
-    texture.set_blend_mode(sdl2::render::BlendMode::Blend);
+    texture.set_blend_mode(sdl2::render::BlendMode::BLEND);
     if unsafe {
         sdl2_sys::SDL_SetTextureScaleMode(texture.raw(), SDL_ScaleMode::SDL_ScaleModeLinear)
     } != 0
@@ -736,7 +736,7 @@ fn rasterize_label(
     new_tex
         .update(None, ctx.raster_buf, byte_stride)
         .map_err(|_| RenderError::BackendFailure)?;
-    new_tex.set_blend_mode(sdl2::render::BlendMode::Blend);
+    new_tex.set_blend_mode(sdl2::render::BlendMode::BLEND);
     if unsafe {
         sdl2_sys::SDL_SetTextureScaleMode(new_tex.raw(), SDL_ScaleMode::SDL_ScaleModeLinear)
     } != 0

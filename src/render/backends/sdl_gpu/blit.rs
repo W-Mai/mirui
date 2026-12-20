@@ -115,9 +115,9 @@ impl<S: AsRef<[u8]> + AsMut<[u8]>> SdlGpuRenderer<'_, S> {
         // factor combinations the safe `sdl2` crate doesn't expose,
         // so fall back to a panic that points users at SwRenderer.
         let sdl_blend = match composite {
-            CompositeMode::SourceOver => sdl2::render::BlendMode::Blend,
-            CompositeMode::Add => sdl2::render::BlendMode::Add,
-            CompositeMode::Multiply => sdl2::render::BlendMode::Mul,
+            CompositeMode::SourceOver => sdl2::render::BlendMode::BLEND,
+            CompositeMode::Add => sdl2::render::BlendMode::ADD,
+            CompositeMode::Multiply => sdl2::render::BlendMode::MUL,
             CompositeMode::Screen
             | CompositeMode::Darken
             | CompositeMode::Lighten
