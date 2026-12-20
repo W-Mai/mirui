@@ -42,7 +42,7 @@ use super::config::{
 use super::stub::{StubbedExtension, load_stubbed_extension};
 
 /// Default preview UI font embedded ONLY in `mircc`'s `preview` feature (248 KB raw).
-const UI_GEIST_MIRX: &[u8] = include_bytes!("../../../src/gallery/demos/assets/ui_geist.mirx");
+pub(super) const UI_GEIST_MIRX: &[u8] = include_bytes!("../../assets/ui_geist.mirx");
 
 /// One selectable entry exposed by a previewed module (`#[preview]` or `#[compose(export)]`).
 #[derive(Clone, Debug, PartialEq, Eq)]

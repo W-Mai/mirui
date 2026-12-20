@@ -286,8 +286,22 @@ panic = "abort"
 inherits = "release"
 opt-level = 3
 
-# The profile that 'dist' will build with
+# The profile that 'dist' will build with.
+# Optimize CLI/HUD glue and third-party parsers for size under fat LTO while
+# keeping the renderer, VM, asset codecs, and DSL frontend at opt-level = 3.
 [profile.dist]
 inherits = "release"
+opt-level = "s"
+lto = "fat"
+
+[profile.dist.package.mirui]
 opt-level = 3
-lto = "thin"
+
+[profile.dist.package.mirvm]
+opt-level = 3
+
+[profile.dist.package.mirx]
+opt-level = 3
+
+[profile.dist.package.miril]
+opt-level = 3

@@ -615,11 +615,8 @@ mod tests {
 
         // 1. FONT specimen .mirx (dual-App TextInput + Model + Theme + Resize)
         let font_mirx = dir.join("test_font.mirx");
-        std::fs::write(
-            &font_mirx,
-            include_bytes!("../../../src/gallery/demos/assets/ui_geist.mirx"),
-        )
-        .expect("write test font .mirx");
+        std::fs::write(&font_mirx, crate::preview::session::UI_GEIST_MIRX)
+            .expect("write test font .mirx");
         exercise_dual_app_mirx(&font_mirx);
 
         // 2. Multi-asset pack with 4-bit indexed I4 + RGBA8888 images (hover/eyedropper/Snap/Contact Sheet)

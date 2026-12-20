@@ -4,8 +4,9 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use super::{
     RELEASE_WORKFLOW_TIMEOUT, RELEASE_WORKFLOWS, RemoteTagState, TAG_RELEASE_WORKFLOWS,
-    WorkflowRun, ensure_clean_worktree, is_retryable_crates_io_index_lag, parse_remote_tag_sha,
-    parse_workflow_run, patch_dep_version, stage_changed_files, update_workflow_progress,
+    WorkflowRun, check_crate_src_includes, check_publishable_crates_self_contained,
+    ensure_clean_worktree, is_retryable_crates_io_error, parse_remote_tag_sha, parse_workflow_run,
+    patch_dep_version, project_root, stage_changed_files, update_workflow_progress,
     verify_local_tag, verify_release_branch, verify_release_head, verify_remote_tag,
     workflow_run_list_args, workflow_run_list_args_for_ref, workspace_manifests_from_metadata,
 };
@@ -380,15 +381,62 @@ mirui = { path = "../my-version-dir", version = "0.58.0" }
 }
 
 #[test]
-fn crates_io_index_lag_classifier_matches_transient_errors() {
-    assert!(is_retryable_crates_io_index_lag(
+fn crates_io_retry_classifier_matches_transient_errors() {
+    assert!(is_retryable_crates_io_error(
         "error: no matching package named `mirvm` found"
     ));
-    assert!(is_retryable_crates_io_index_lag(
+    assert!(is_retryable_crates_io_error(
         "error: failed to select a version for the requirement `miril = \"^0.59.0\"`"
     ));
-    assert!(is_retryable_crates_io_index_lag("429 Too Many Requests"));
-    assert!(!is_retryable_crates_io_index_lag(
+    assert!(is_retryable_crates_io_error("429 Too Many Requests"));
+    assert!(is_retryable_crates_io_error(
+        "Caused by:\n  failed to get a 200 OK response, got 408"
+    ));
+    assert!(is_retryable_crates_io_error(
+        "failed to get a 200 OK response, got 502"
+    ));
+    assert!(is_retryable_crates_io_error(
+        "failed to get a 200 OK response, got 503"
+    ));
+    assert!(is_retryable_crates_io_error(
+        "failed to get a 200 OK response, got 504"
+    ));
+    assert!(is_retryable_crates_io_error("connection reset by peer"));
+    assert!(is_retryable_crates_io_error("operation timed out"));
+    assert!(!is_retryable_crates_io_error(
         "error: crate version `0.59.0` is already uploaded"
     ));
+    assert!(!is_retryable_crates_io_error(
+        "failed to get a 200 OK response, got 403"
+    ));
+}
+
+#[test]
+fn publishable_crate_includes_stay_inside_crate_roots_and_assets_match() {
+    let root = PathBuf::from(project_root());
+    if let Err(violations) = check_publishable_crates_self_contained(&root) {
+        panic!(
+            "publishable crate packaging violations:\n  - {}",
+            violations.join("\n  - ")
+        );
+    }
+}
+
+#[test]
+fn check_crate_src_includes_rejects_paths_escaping_crate_root() {
+    let repo = TempRepo::new("include-escape");
+    let crate_root = repo.path().join("pkg");
+    let src_dir = crate_root.join("src/nested");
+    std::fs::create_dir_all(&src_dir).unwrap();
+    std::fs::write(repo.path().join("outside.bin"), b"secret").unwrap();
+    std::fs::write(
+        src_dir.join("lib.rs"),
+        "const FIXTURE: &str = r#\"include_bytes!(\"../../../ignored.bin\")\"#;\n\
+         const DATA: &[u8] = include_bytes!(\n    \"../../../outside.bin\"\n);\n",
+    )
+    .unwrap();
+
+    let err = check_crate_src_includes("pkg", &crate_root).unwrap_err();
+    assert_eq!(err.len(), 1);
+    assert!(err[0].contains("escapes crate root"));
 }

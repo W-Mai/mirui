@@ -951,10 +951,183 @@ fn replace_first_quoted_after(line: &str, from: usize, new: &str) -> Option<Stri
     ))
 }
 
-fn is_retryable_crates_io_index_lag(stderr: &str) -> bool {
+const PUBLISHABLE_CRATES: &[(&str, &str)] = &[
+    ("mirx", "mirx"),
+    ("mirui-schema", "mirui-schema"),
+    ("miril", "miril"),
+    ("mirui-macros", "mirui-macros"),
+    ("mirui", "."),
+    ("mirvm", "mirvm"),
+    ("mircc", "mircc"),
+    ("mirui-sprite-stack", "extensions/sprite-stack"),
+    ("mirui-live", "extensions/live"),
+];
+
+const BUNDLED_ASSET_COPIES: &[(&str, &str)] = &[(
+    "src/gallery/demos/assets/ui_geist.mirx",
+    "mircc/assets/ui_geist.mirx",
+)];
+
+fn is_retryable_crates_io_error(stderr: &str) -> bool {
     stderr.contains("no matching package named")
         || stderr.contains("failed to select a version")
         || stderr.contains("429 Too Many Requests")
+        || stderr.contains("got 408")
+        || stderr.contains("got 500")
+        || stderr.contains("got 502")
+        || stderr.contains("got 503")
+        || stderr.contains("got 504")
+        || stderr.contains("408 Request Timeout")
+        || stderr.contains("502 Bad Gateway")
+        || stderr.contains("503 Service Unavailable")
+        || stderr.contains("504 Gateway Timeout")
+        || stderr.contains("connection reset")
+        || stderr.contains("timed out")
+}
+
+fn normalize_path(path: &std::path::Path) -> std::path::PathBuf {
+    use std::path::{Component, PathBuf};
+    let mut normalized = PathBuf::new();
+    for component in path.components() {
+        match component {
+            Component::CurDir => {}
+            Component::ParentDir => {
+                if !matches!(
+                    normalized.components().next_back(),
+                    None | Some(Component::ParentDir)
+                ) {
+                    normalized.pop();
+                } else {
+                    normalized.push(component);
+                }
+            }
+            other => normalized.push(other),
+        }
+    }
+    normalized
+}
+
+fn collect_include_macro_paths(stream: proc_macro2::TokenStream, out: &mut Vec<String>) {
+    use proc_macro2::TokenTree;
+    let tokens: Vec<TokenTree> = stream.into_iter().collect();
+    let mut i = 0;
+    while i < tokens.len() {
+        if let TokenTree::Ident(ident) = &tokens[i]
+            && (ident == "include_bytes" || ident == "include_str")
+            && let Some(TokenTree::Punct(bang)) = tokens.get(i + 1)
+            && bang.as_char() == '!'
+            && let Some(TokenTree::Group(group)) = tokens.get(i + 2)
+        {
+            if let Ok(lit) = syn::parse2::<syn::LitStr>(group.stream()) {
+                out.push(lit.value());
+            }
+            i += 3;
+            continue;
+        }
+        if let TokenTree::Group(group) = &tokens[i] {
+            collect_include_macro_paths(group.stream(), out);
+        }
+        i += 1;
+    }
+}
+
+fn extract_include_macro_paths(source: &str) -> Vec<String> {
+    let Ok(stream) = source.parse::<proc_macro2::TokenStream>() else {
+        return Vec::new();
+    };
+    let mut paths = Vec::new();
+    collect_include_macro_paths(stream, &mut paths);
+    paths
+}
+
+fn collect_rs_files(dir: &std::path::Path, out: &mut Vec<std::path::PathBuf>) -> Result {
+    if !dir.exists() {
+        return Ok(());
+    }
+    for entry in std::fs::read_dir(dir)? {
+        let path = entry?.path();
+        if path.is_dir() {
+            collect_rs_files(&path, out)?;
+        } else if path.extension().and_then(|e| e.to_str()) == Some("rs") {
+            out.push(path);
+        }
+    }
+    Ok(())
+}
+
+fn check_crate_src_includes(
+    crate_name: &str,
+    crate_root: &std::path::Path,
+) -> std::result::Result<(), Vec<String>> {
+    let normalized_root = normalize_path(crate_root);
+    let mut rs_files = Vec::new();
+    if let Err(err) = collect_rs_files(&normalized_root.join("src"), &mut rs_files) {
+        return Err(vec![format!("{crate_name}: failed to walk src/: {err}")]);
+    }
+    let mut violations = Vec::new();
+    for file in rs_files {
+        let Ok(content) = std::fs::read_to_string(&file) else {
+            violations.push(format!("{crate_name}: failed to read {}", file.display()));
+            continue;
+        };
+        let parent = file.parent().unwrap_or(&normalized_root);
+        for rel in extract_include_macro_paths(&content) {
+            let resolved = normalize_path(&parent.join(&rel));
+            if !resolved.starts_with(&normalized_root) {
+                violations.push(format!(
+                    "{crate_name}: {} includes `{rel}` which escapes crate root {}",
+                    file.display(),
+                    normalized_root.display()
+                ));
+            } else if !resolved.exists() {
+                violations.push(format!(
+                    "{crate_name}: {} includes missing file `{rel}` ({})",
+                    file.display(),
+                    resolved.display()
+                ));
+            }
+        }
+    }
+    if violations.is_empty() {
+        Ok(())
+    } else {
+        Err(violations)
+    }
+}
+
+fn check_publishable_crates_self_contained(
+    workspace_root: &std::path::Path,
+) -> std::result::Result<(), Vec<String>> {
+    let mut violations = Vec::new();
+    for &(crate_name, rel_dir) in PUBLISHABLE_CRATES {
+        let crate_root = if rel_dir == "." {
+            workspace_root.to_path_buf()
+        } else {
+            workspace_root.join(rel_dir)
+        };
+        if let Err(mut crate_violations) = check_crate_src_includes(crate_name, &crate_root) {
+            violations.append(&mut crate_violations);
+        }
+    }
+    for &(canonical, copy) in BUNDLED_ASSET_COPIES {
+        let canonical_path = workspace_root.join(canonical);
+        let copy_path = workspace_root.join(copy);
+        match (std::fs::read(&canonical_path), std::fs::read(&copy_path)) {
+            (Ok(a), Ok(b)) if a == b => {}
+            (Ok(_), Ok(_)) => violations.push(format!(
+                "bundled asset `{copy}` differs from canonical `{canonical}`"
+            )),
+            (Err(err), _) => {
+                violations.push(format!("failed to read canonical `{canonical}`: {err}"))
+            }
+            (_, Err(err)) => violations.push(format!("failed to read bundled `{copy}`: {err}")),
+        }
+    }
+    if violations.is_empty() {
+        Ok(())
+    } else {
+        Err(violations)
+    }
 }
 
 fn cmd_publish(dry_run: bool) -> Result {
@@ -966,20 +1139,17 @@ fn cmd_publish(dry_run: bool) -> Result {
     if !output.stdout.is_empty() {
         return Err("working tree not clean".into());
     }
+    if let Err(violations) = check_publishable_crates_self_contained(std::path::Path::new(&root)) {
+        return Err(format!(
+            "publishable crate packaging check failed:\n  - {}",
+            violations.join("\n  - ")
+        )
+        .into());
+    }
 
     const MAX_INDEX_RETRIES: u32 = 8;
 
-    for package in [
-        "mirx",
-        "mirui-schema",
-        "miril",
-        "mirui-macros",
-        "mirui",
-        "mirvm",
-        "mircc",
-        "mirui-sprite-stack",
-        "mirui-live",
-    ] {
+    for &(package, _) in PUBLISHABLE_CRATES {
         let mut args = vec![
             "publish",
             "-p",
@@ -1014,12 +1184,12 @@ fn cmd_publish(dry_run: bool) -> Result {
                 Err(e)
                     if !dry_run
                         && attempt < MAX_INDEX_RETRIES
-                        && is_retryable_crates_io_index_lag(&e.to_string()) =>
+                        && is_retryable_crates_io_error(&e.to_string()) =>
                 {
                     attempt += 1;
                     let wait_secs = (attempt * 5).min(30);
                     println!(
-                        "  ⏳ crates.io index propagation lag for {package}; retrying in {wait_secs}s ({attempt}/{MAX_INDEX_RETRIES})..."
+                        "  ⏳ transient crates.io error for {package}; retrying in {wait_secs}s ({attempt}/{MAX_INDEX_RETRIES})..."
                     );
                     std::thread::sleep(std::time::Duration::from_secs(u64::from(wait_secs)));
                 }
