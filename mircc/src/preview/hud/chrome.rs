@@ -23,8 +23,7 @@ use super::controls::{StudioButton, StudioButtonTone, StudioElevation, StudioHov
 use super::icons::*;
 use super::models::{ModelInspectorHud, compose_models_sidebar};
 use super::stage::{
-    BEZEL_PAD_B, BEZEL_PAD_L, BEZEL_PAD_R, BEZEL_PAD_T, GuestViewportView, PreviewTileThumbView,
-    StageBezelView, StageDotGridView, StageFrameKind,
+    GuestViewportView, PreviewTileThumbView, StageBezelView, StageDotGridView, StageFrameKind,
 };
 use super::state::{HudAction, PreviewHud, PreviewMatrixTileItem, PreviewTabItem, SharedHostState};
 use super::style::*;
@@ -1655,6 +1654,10 @@ pub(crate) fn preview_host_ui(
                                 state: Some(Rc::clone(&state)),
                                 frame_kind: ${ hud.frame_kind() },
                                 bezel_alpha: ${ hud.stage_bezel_alpha() },
+                                pad_l: ${ hud.stage_pad_l() },
+                                pad_t: ${ hud.stage_pad_t() },
+                                pad_r: ${ hud.stage_pad_r() },
+                                pad_b: ${ hud.stage_pad_b() },
                                 inset_l: ${ hud.stage_inset_l() },
                                 inset_t: ${ hud.stage_inset_t() },
                                 inset_r: ${ hud.stage_inset_r() },
@@ -1672,16 +1675,20 @@ pub(crate) fn preview_host_ui(
                                 handheld_alpha: ${ hud.stage_handheld_alpha() },
                                 bar_alpha: ${ hud.stage_bar_alpha() },
                                 position: Position::Absolute,
-                                left: ${ hud.stage_vis_x() - Fixed::from_int(BEZEL_PAD_L) },
-                                top: ${ hud.stage_vis_y() - Fixed::from_int(BEZEL_PAD_T) },
-                                width: ${ hud.stage_vis_w() + Fixed::from_int(BEZEL_PAD_L + BEZEL_PAD_R) },
-                                height: ${ hud.stage_vis_h() + Fixed::from_int(BEZEL_PAD_T + BEZEL_PAD_B) },
+                                left: ${ hud.stage_vis_x() - hud.stage_pad_l() },
+                                top: ${ hud.stage_vis_y() - hud.stage_pad_t() },
+                                width: ${ hud.stage_vis_w() + hud.stage_pad_l() + hud.stage_pad_r() },
+                                height: ${ hud.stage_vis_h() + hud.stage_pad_t() + hud.stage_pad_b() },
                                 animate: (
                                     left = STAGE_MORPH,
                                     top = STAGE_MORPH,
                                     width = STAGE_MORPH,
                                     height = STAGE_MORPH,
                                     bezel_alpha = STAGE_MORPH,
+                                    pad_l = STAGE_MORPH,
+                                    pad_t = STAGE_MORPH,
+                                    pad_r = STAGE_MORPH,
+                                    pad_b = STAGE_MORPH,
                                     inset_l = STAGE_MORPH,
                                     inset_t = STAGE_MORPH,
                                     inset_r = STAGE_MORPH,

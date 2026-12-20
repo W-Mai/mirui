@@ -707,61 +707,87 @@ fn studio_chrome_renders_locked_hud_narrow_window_and_diagnostic_drawer() {
     .expect("render studio STAGE_MORPH mid-flight");
     assert_valid_png(&spring_png);
 
-    // 7b-7i. Hardware-agnostic chassis form factors (Dark & Light)
-    for (name, kind, light, scale) in [
+    // 7b-7k. Hardware-agnostic chassis form factors (Dark, Light, and 4× Watch)
+    for (name, kind, light, scale, win_w, win_h) in [
         (
             "07b-studio-chassis-watch-dark-900x600.png",
             mircc::preview::hud::StageFrameKind::Watch,
             false,
             1u8,
+            900u16,
+            600u16,
         ),
         (
             "07c-studio-chassis-handheld-dark-900x600.png",
             mircc::preview::hud::StageFrameKind::Handheld,
             false,
             1,
+            900,
+            600,
         ),
         (
             "07d-studio-chassis-bar-dark-900x600.png",
             mircc::preview::hud::StageFrameKind::Bar,
             false,
             1,
+            900,
+            600,
         ),
         (
             "07e-studio-chassis-compact-dark-900x600.png",
             mircc::preview::hud::StageFrameKind::Compact,
             false,
             2,
+            900,
+            600,
         ),
         (
             "07f-studio-chassis-watch-light-900x600.png",
             mircc::preview::hud::StageFrameKind::Watch,
             true,
             1,
+            900,
+            600,
         ),
         (
             "07g-studio-chassis-handheld-light-900x600.png",
             mircc::preview::hud::StageFrameKind::Handheld,
             true,
             1,
+            900,
+            600,
         ),
         (
             "07h-studio-chassis-compact-light-900x600.png",
             mircc::preview::hud::StageFrameKind::Compact,
             true,
             2,
+            900,
+            600,
         ),
         (
             "07i-studio-chassis-bar-light-900x600.png",
             mircc::preview::hud::StageFrameKind::Bar,
             true,
             1,
+            900,
+            600,
         ),
         (
             "07j-studio-chassis-free-dark-900x600.png",
             mircc::preview::hud::StageFrameKind::Free,
             false,
             1,
+            900,
+            600,
+        ),
+        (
+            "07k-studio-chassis-watch-4x-light-1440x1020.png",
+            mircc::preview::hud::StageFrameKind::Watch,
+            true,
+            4,
+            1440,
+            1020,
         ),
     ] {
         let mut s = PreviewSession::open(PreviewConfig::new(&src)).expect("open chassis session");
@@ -771,8 +797,8 @@ fn studio_chrome_renders_locked_hud_narrow_window_and_diagnostic_drawer() {
         let png = out_dir.join(name);
         mircc::preview::hud::render_studio_chrome_snapshot_with_options(
             s,
-            900,
-            600,
+            win_w,
+            win_h,
             mircc::preview::hud::StudioSnapshotOptions {
                 scale,
                 studio_light: light,

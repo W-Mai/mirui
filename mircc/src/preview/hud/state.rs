@@ -133,6 +133,10 @@ pub(crate) struct StageTargets {
     pub vis_h: Fixed,
     pub grid_alpha: Fixed,
     pub bezel_alpha: Fixed,
+    pub pad_l: Fixed,
+    pub pad_t: Fixed,
+    pub pad_r: Fixed,
+    pub pad_b: Fixed,
     pub inset_l: Fixed,
     pub inset_t: Fixed,
     pub inset_r: Fixed,
@@ -177,6 +181,10 @@ impl StageTargets {
             vis_h,
             grid_alpha,
             bezel_alpha,
+            pad_l: g.pad_l,
+            pad_t: g.pad_t,
+            pad_r: g.pad_r,
+            pad_b: g.pad_b,
             inset_l: g.inset_l,
             inset_t: g.inset_t,
             inset_r: g.inset_r,
@@ -363,6 +371,14 @@ pub struct PreviewHud {
     #[observe]
     pub stage_bezel_alpha: Fixed,
     #[observe]
+    pub stage_pad_l: Fixed,
+    #[observe]
+    pub stage_pad_t: Fixed,
+    #[observe]
+    pub stage_pad_r: Fixed,
+    #[observe]
+    pub stage_pad_b: Fixed,
+    #[observe]
     pub stage_inset_l: Fixed,
     #[observe]
     pub stage_inset_t: Fixed,
@@ -472,6 +488,10 @@ impl PreviewHud {
             stage_vis_h: snap.stage.vis_h,
             stage_grid_alpha: snap.stage.grid_alpha,
             stage_bezel_alpha: snap.stage.bezel_alpha,
+            stage_pad_l: snap.stage.pad_l,
+            stage_pad_t: snap.stage.pad_t,
+            stage_pad_r: snap.stage.pad_r,
+            stage_pad_b: snap.stage.pad_b,
             stage_inset_l: snap.stage.inset_l,
             stage_inset_t: snap.stage.inset_t,
             stage_inset_r: snap.stage.inset_r,
@@ -612,6 +632,10 @@ impl PreviewHud {
         sync_field!(stage_vis_h, vis_h);
         sync_field!(stage_grid_alpha, grid_alpha);
         sync_field!(stage_bezel_alpha, bezel_alpha);
+        sync_field!(stage_pad_l, pad_l);
+        sync_field!(stage_pad_t, pad_t);
+        sync_field!(stage_pad_r, pad_r);
+        sync_field!(stage_pad_b, pad_b);
         sync_field!(stage_inset_l, inset_l);
         sync_field!(stage_inset_t, inset_t);
         sync_field!(stage_inset_r, inset_r);
@@ -733,8 +757,16 @@ pub(crate) struct SharedHostState {
     pub(crate) session: PreviewSession,
     pub(crate) frame: Option<GuestFrameBuffer>,
     pub(crate) guest_rect: Rect,
+    /// Stage-local `GuestViewportView` rect & corner radius sampled in `PreRender`
+    /// directly from post-animation `Style` so `StageDotGridView` gets exact
+    /// same-frame occlusion across both morph frames and OS window drag-resizes.
+    pub(crate) live_guest_local_rect: Option<Rect>,
+    pub(crate) live_screen_radius: Fixed,
     pub(crate) viewport_size: (Fixed, Fixed),
     pub(crate) stage_target_rect: Rect,
+    /// Brief debounce timer (ns) active during continuous OS window drag-resize
+    /// so cached hardware artwork scales smoothly without rebuilding on every drag pixel.
+    pub(crate) resize_art_hold_ns: u64,
     pub(crate) stage_size: (u16, u16),
     pub(crate) scale: u8,
     pub(crate) frame_kind: StageFrameKind,
@@ -792,11 +824,14 @@ impl SharedHostState {
             session,
             frame,
             guest_rect: Rect::new(0, 0, gw, gh),
+            live_guest_local_rect: None,
+            live_screen_radius: Fixed::ZERO,
             viewport_size: (
                 Fixed::from_int(i32::from(gw)),
                 Fixed::from_int(i32::from(gh)),
             ),
             stage_target_rect: Rect::ZERO,
+            resize_art_hold_ns: 0,
             stage_size,
             scale: scale.clamp(1, 6),
             frame_kind,

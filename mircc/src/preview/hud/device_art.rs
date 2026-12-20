@@ -107,16 +107,26 @@ thread_local! {
     static DEVICE_ART_CACHE: RefCell<Vec<DeviceArtEntry>> = const { RefCell::new(Vec::new()) };
 }
 
-/// Borrow a cached hardware artwork entry for `kind` at exact target `(ref_w, ref_h)`
-/// (building once on cache miss), or look up the most recently cached entry for an
-/// outgoing dissolving device without triggering mid-morph cache churn.
+/// Cache lookup policy for [`with_device_art`].
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ArtCachePolicy {
+    /// Require an exact `(kind, ref_w, ref_h, dpr, palette)` match, building once on miss.
+    Exact,
+    /// Reuse the most recent cached entry for `(kind, palette)` during active OS
+    /// window drag-resizing (zero alloc/rebuild), building once only if none exists yet.
+    ReuseIfCached,
+    /// Reuse an existing cached entry for an outgoing dissolving device; never build on miss.
+    ReuseOnly,
+}
+
+/// Borrow a cached hardware artwork entry for `kind` under [`ArtCachePolicy`].
 pub(crate) fn with_device_art<R>(
     kind: StageFrameKind,
     ref_w: u16,
     ref_h: u16,
     dpr: u8,
     palette: DevicePalette,
-    allow_build: bool,
+    policy: ArtCachePolicy,
     f: impl FnOnce(&DeviceArtEntry) -> R,
 ) -> Option<R> {
     if !matches!(
@@ -128,7 +138,14 @@ pub(crate) fn with_device_art<R>(
     ) {
         return None;
     }
-    let dpr = dpr.clamp(1, 2);
+    // Keep 1×/2× Retina devices at full native `dpr = 2`, while capping giant
+    // `3×`/`4×` zoomed enclosures (>640px logical) to `dpr = 1` so texture
+    // memory & blit bandwidth stay bounded (~3.5 MB instead of ~14.4 MB).
+    let dpr = if ref_w.max(ref_h) > 640 {
+        1
+    } else {
+        dpr.clamp(1, 2)
+    };
     DEVICE_ART_CACHE.with(|cell| {
         let mut cache = cell.borrow_mut();
 
@@ -148,16 +165,16 @@ pub(crate) fn with_device_art<R>(
             return cache.last().map(f);
         }
 
-        // For an outgoing dissolving device, reuse its most recent entry at the
-        // same DPR and theme palette so mid-morph frames perform zero allocation.
-        if !allow_build {
+        if policy != ArtCachePolicy::Exact {
             if let Some(pos) = cache
                 .iter()
-                .rposition(|e| e.kind == kind && e.dpr == dpr && e.palette == palette)
+                .rposition(|e| e.kind == kind && e.palette == palette)
             {
                 return cache.get(pos).map(f);
             }
-            return None;
+            if policy == ArtCachePolicy::ReuseOnly {
+                return None;
+            }
         }
 
         let built = build_device_art(kind, ref_w, ref_h, dpr, palette)?;
@@ -333,6 +350,15 @@ impl ArtRect {
     }
 }
 
+#[derive(Clone, Copy)]
+enum SkipInterior {
+    None,
+    /// Skip pixels strictly inside a circle `(cx, cy, radius)` per row.
+    Circle(f32, f32, f32),
+    /// Skip pixels strictly inside an axis-aligned rect `(x0, y0, x1, y1)` per row.
+    Rect(f32, f32, f32, f32),
+}
+
 /// Straight-alpha RGBA8888 procedural surface accepting logical coordinates
 /// anchored at the Guest screen's top-left corner `(0, 0)`.
 struct ArtCanvas {
@@ -372,14 +398,6 @@ impl ArtCanvas {
     #[inline]
     fn to_phys_y(&self, ly: f32) -> f32 {
         (ly + self.origin_y) * self.dpr
-    }
-
-    #[inline]
-    fn px_to_logical(&self, px: i32, py: i32) -> (f32, f32) {
-        (
-            (px as f32 + 0.5) / self.dpr - self.origin_x,
-            (py as f32 + 0.5) / self.dpr - self.origin_y,
-        )
     }
 
     #[inline]
@@ -426,6 +444,75 @@ impl ArtCanvas {
         slice[idx + 3] = (out_a * 255.0 + 0.5).min(255.0) as u8;
     }
 
+    /// Evaluate a custom logical-coordinate shader inside a tight logical bbox,
+    /// skipping a known-empty interior shape in O(1) per row so high-zoom `4×`
+    /// chassis builds stay O(perimeter) instead of O(area).
+    fn paint_region_skip(
+        &mut self,
+        x0: f32,
+        y0: f32,
+        x1: f32,
+        y1: f32,
+        skip: SkipInterior,
+        mut shader: impl FnMut(f32, f32) -> (u8, u8, u8, u8),
+    ) {
+        let (px0, py0, px1, py1) = self.bounds_for_logical(x0, y0, x1, y1);
+        for py in py0..py1 {
+            let ly = (py as f32 + 0.5) / self.dpr - self.origin_y;
+            let skip_x = match skip {
+                SkipInterior::None => None,
+                SkipInterior::Circle(cx, cy, sr) => {
+                    let dy = ly - cy;
+                    let rem = sr * sr - dy * dy;
+                    if rem <= 0.0 {
+                        None
+                    } else {
+                        let hx = rem.sqrt();
+                        let sx0 = (self.to_phys_x(cx - hx).ceil() as i32).clamp(px0, px1);
+                        let sx1 = (self.to_phys_x(cx + hx).floor() as i32).clamp(sx0, px1);
+                        (sx1 > sx0).then_some((sx0, sx1))
+                    }
+                }
+                SkipInterior::Rect(rx0, ry0, rx1, ry1) => {
+                    if ly > ry0 && ly < ry1 {
+                        let sx0 = (self.to_phys_x(rx0).ceil() as i32).clamp(px0, px1);
+                        let sx1 = (self.to_phys_x(rx1).floor() as i32).clamp(sx0, px1);
+                        (sx1 > sx0).then_some((sx0, sx1))
+                    } else {
+                        None
+                    }
+                }
+            };
+            match skip_x {
+                Some((sx0, sx1)) => {
+                    for px in px0..sx0 {
+                        let lx = (px as f32 + 0.5) / self.dpr - self.origin_x;
+                        let (r, g, b, a) = shader(lx, ly);
+                        if a > 0 {
+                            self.blend_over_px(px, py, r, g, b, a);
+                        }
+                    }
+                    for px in sx1..px1 {
+                        let lx = (px as f32 + 0.5) / self.dpr - self.origin_x;
+                        let (r, g, b, a) = shader(lx, ly);
+                        if a > 0 {
+                            self.blend_over_px(px, py, r, g, b, a);
+                        }
+                    }
+                }
+                None => {
+                    for px in px0..px1 {
+                        let lx = (px as f32 + 0.5) / self.dpr - self.origin_x;
+                        let (r, g, b, a) = shader(lx, ly);
+                        if a > 0 {
+                            self.blend_over_px(px, py, r, g, b, a);
+                        }
+                    }
+                }
+            }
+        }
+    }
+
     /// Evaluate a custom logical-coordinate shader inside a tight logical bbox.
     fn paint_region(
         &mut self,
@@ -433,50 +520,9 @@ impl ArtCanvas {
         y0: f32,
         x1: f32,
         y1: f32,
-        mut shader: impl FnMut(f32, f32) -> (u8, u8, u8, u8),
+        shader: impl FnMut(f32, f32) -> (u8, u8, u8, u8),
     ) {
-        let (px0, py0, px1, py1) = self.bounds_for_logical(x0, y0, x1, y1);
-        for py in py0..py1 {
-            for px in px0..px1 {
-                let (lx, ly) = self.px_to_logical(px, py);
-                let (r, g, b, a) = shader(lx, ly);
-                if a > 0 {
-                    self.blend_over_px(px, py, r, g, b, a);
-                }
-            }
-        }
-    }
-
-    /// Multiply existing pixel alphas inside a rounded rect to `0` (with crisp
-    /// AA edge) so the Guest screen opening stays 100% transparent.
-    fn punch_rounded_rect(&mut self, x: f32, y: f32, w: f32, h: f32, r: f32) {
-        let cx = x + w * 0.5;
-        let cy = y + h * 0.5;
-        let hw = w * 0.5;
-        let hh = h * 0.5;
-        let aa = 0.75 / self.dpr;
-        let (px0, py0, px1, py1) =
-            self.bounds_for_logical(x - 1.0, y - 1.0, x + w + 1.0, y + h + 1.0);
-        let dpr = self.dpr;
-        let ox = self.origin_x;
-        let oy = self.origin_y;
-        let stride = self.w;
-        let slice = self.bytes.as_mut_slice();
-        for py in py0..py1 {
-            let ly = (py as f32 + 0.5) / dpr - oy;
-            for px in px0..px1 {
-                let lx = (px as f32 + 0.5) / dpr - ox;
-                let d = sdf_rounded_rect(lx, ly, cx, cy, hw, hh, r);
-                if d < -aa {
-                    let idx = ((py * stride + px) * 4) as usize;
-                    slice[idx + 3] = 0;
-                } else if d < aa {
-                    let keep = ((d + aa) / (2.0 * aa)).clamp(0.0, 1.0);
-                    let idx = ((py * stride + px) * 4) as usize;
-                    slice[idx + 3] = (f32::from(slice[idx + 3]) * keep + 0.5) as u8;
-                }
-            }
-        }
+        self.paint_region_skip(x0, y0, x1, y1, SkipInterior::None, shader);
     }
 
     /// AA capsule segment in logical coordinates.
@@ -519,11 +565,23 @@ impl ArtCanvas {
         let hi_strength = if pal.is_dark { 0.14 } else { 0.28 };
         let lo_strength = if pal.is_dark { 0.24 } else { 0.14 };
 
-        self.paint_region(
+        let safe = inner.r + aa + 1.0;
+        let skip = if inner.w > safe * 2.0 && inner.h > safe * 2.0 {
+            SkipInterior::Rect(
+                inner.x + safe,
+                inner.y + safe,
+                inner.x + inner.w - safe,
+                inner.y + inner.h - safe,
+            )
+        } else {
+            SkipInterior::None
+        };
+        self.paint_region_skip(
             outer.x,
             outer.y,
             outer.x + outer.w,
             outer.y + outer.h,
+            skip,
             |lx, ly| {
                 let d_in = sdf_rounded_rect(lx, ly, icx, icy, ihw, ihh, inner.r);
                 if d_in < -aa {
@@ -671,10 +729,13 @@ fn paint_watch_art(canvas: &mut ArtCanvas, vis_w: f32, vis_h: f32, pal: DevicePa
     let aa = 0.7 / canvas.dpr;
 
     // 1. Upper and lower tapered ribbed elastomer straps with smooth outer fade.
+    // `band_tuck` must exceed the circle sagitta `(1 - sqrt(1 - 0.52^2)) * outer_r`
+    // (~0.146 * outer_r) so the strap always tucks seamlessly behind the curved
+    // bezel at every scale (1× through 6×) with zero horizontal gap.
     let band_half_base = outer_r * 0.52;
     let band_half_tip = band_half_base * 0.84;
     let band_over = 62.0 * s;
-    let band_tuck = 26.0 * s;
+    let band_tuck = (outer_r * 0.20).max(26.0 * s);
     let strap_base = mix_color(
         pal.strap,
         pal.sheen_hi,
@@ -684,22 +745,26 @@ fn paint_watch_art(canvas: &mut ArtCanvas, vis_w: f32, vis_h: f32, pal: DevicePa
 
     for sign in [-1.0f32, 1.0f32] {
         let tip_y = cy + sign * (outer_r + band_over);
+        let pole_y = cy + sign * outer_r;
         let root_y = cy + sign * (outer_r - band_tuck);
         let y_min = tip_y.min(root_y);
         let y_max = tip_y.max(root_y);
-        canvas.paint_region(
+        canvas.paint_region_skip(
             cx - band_half_base - 2.0,
             y_min,
             cx + band_half_base + 2.0,
             y_max,
+            SkipInterior::Circle(cx, cy, (outer_r - 1.5).max(0.0)),
             |lx, ly| {
                 let r_case = ((lx - cx).powi(2) + (ly - cy).powi(2)).sqrt();
                 if r_case < outer_r - 1.0 {
                     return (0, 0, 0, 0);
                 }
-                // t = 0 at outer vanishing tip, 1 at inner bezel junction.
-                let t = ((ly - tip_y) / (root_y - tip_y)).clamp(0.0, 1.0);
-                let hw = lerp_f32(band_half_tip, band_half_base, t);
+                // Continuous straight taper from outer tip all the way under the bezel
+                // (zero knee at `pole_y`), while fade stays anchored to visible overhang.
+                let t_taper = ((ly - tip_y) / (root_y - tip_y)).clamp(0.0, 1.0);
+                let t_vis = ((ly - tip_y) / (pole_y - tip_y)).clamp(0.0, 1.0);
+                let hw = lerp_f32(band_half_tip, band_half_base, t_taper);
                 let dx = (lx - cx).abs();
                 let edge_cov = ((hw - dx + aa) / (2.0 * aa)).clamp(0.0, 1.0);
                 if edge_cov <= 0.0 {
@@ -707,7 +772,7 @@ fn paint_watch_art(canvas: &mut ArtCanvas, vis_w: f32, vis_h: f32, pal: DevicePa
                 }
 
                 // Vertical alpha fade mask matching Web `linear-gradient(transparent, #000 57%)`.
-                let fade = smoothstep(0.0, 0.62, t);
+                let fade = smoothstep(0.0, 0.72, t_vis);
                 if fade <= 0.004 {
                     return (0, 0, 0, 0);
                 }
@@ -780,11 +845,12 @@ fn paint_watch_art(canvas: &mut ArtCanvas, vis_w: f32, vis_h: f32, pal: DevicePa
 
     // 4. 135° brushed metallic circular bezel ring with directional catchlight.
     let inv_diam = 1.0 / (2.0 * outer_r).max(1.0);
-    canvas.paint_region(
+    canvas.paint_region_skip(
         cx - outer_r - 2.0,
         cy - outer_r - 2.0,
         cx + outer_r + 2.0,
         cy + outer_r + 2.0,
+        SkipInterior::Circle(cx, cy, (glass_r - aa - 1.0).max(0.0)),
         |lx, ly| {
             let dx = lx - cx;
             let dy = ly - cy;
@@ -878,9 +944,6 @@ fn paint_watch_art(canvas: &mut ArtCanvas, vis_w: f32, vis_h: f32, pal: DevicePa
             tick_alpha,
         );
     }
-
-    // Ensure strict transparency over the circular Guest screen opening.
-    canvas.punch_rounded_rect(0.0, 0.0, vis_w, vis_h, screen_r);
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1266,8 +1329,6 @@ fn paint_handheld_art(canvas: &mut ArtCanvas, vis_w: f32, vis_h: f32, pal: Devic
             );
         }
     }
-
-    canvas.punch_rounded_rect(0.0, 0.0, vis_w, vis_h, screen_r);
 }
 
 /// Paint Wide Bar fittings: top metallic rocker & power buttons, signature
@@ -1324,11 +1385,25 @@ fn paint_bar_art(canvas: &mut ArtCanvas, vis_w: f32, vis_h: f32, pal: DevicePale
         pal.metal_hi,
         if pal.is_dark { 0.42 } else { 0.30 },
     );
-    canvas.paint_region(
+    let bevel_skip = {
+        let inset = shell_r.max(4.4 * s) + 2.0;
+        if shell_w > inset * 2.0 && shell_h > inset * 2.0 {
+            SkipInterior::Rect(
+                shell_x + inset,
+                shell_y + inset,
+                shell_x + shell_w - inset,
+                shell_y + shell_h - inset,
+            )
+        } else {
+            SkipInterior::None
+        }
+    };
+    canvas.paint_region_skip(
         shell_x,
         shell_y,
         shell_x + shell_w,
         shell_y + shell_h,
+        bevel_skip,
         |lx, ly| {
             let d_in = sdf_rounded_rect(
                 lx,
@@ -1426,8 +1501,6 @@ fn paint_bar_art(canvas: &mut ArtCanvas, vis_w: f32, vis_h: f32, pal: DevicePale
         pal.info,
         core,
     );
-
-    canvas.punch_rounded_rect(0.0, 0.0, vis_w, vis_h, screen_r);
 }
 
 /// Paint hardware-agnostic precision Development Module fittings (`Compact`):
@@ -1630,8 +1703,6 @@ fn paint_compact_art(canvas: &mut ArtCanvas, vis_w: f32, vis_h: f32, pal: Device
             (col.r, col.g, col.b, a)
         },
     );
-
-    canvas.punch_rounded_rect(0.0, 0.0, vis_w, vis_h, 0.0);
 }
 
 fn paint_gold_via(
@@ -1783,6 +1854,7 @@ mod tests {
         let cases = [
             (StageFrameKind::Watch, 240u16, 240u16),
             (StageFrameKind::Watch, 300, 300),
+            (StageFrameKind::Watch, 810, 810),
             (StageFrameKind::Handheld, 320, 240),
             (StageFrameKind::Bar, 480, 160),
             (StageFrameKind::Compact, 160, 80),
@@ -1818,6 +1890,28 @@ mod tests {
                     center.a, 0,
                     "{kind:?} ({w}×{h}) screen center ({cx},{cy}) must be transparent"
                 );
+
+                // For Watch at any scale (including 4× 810×810), verify upper and
+                // lower straps tuck seamlessly behind the curved bezel outer edges
+                // with zero horizontal gap.
+                if kind == StageFrameKind::Watch {
+                    let d = f32::from(w.min(h));
+                    let s = (d / 240.0).clamp(0.55, 1.25);
+                    let outer_r = d * 0.5 + (21.0 * s).round();
+                    let shoulder_dx = outer_r * 0.48;
+                    let shoulder_dy = (outer_r * outer_r - shoulder_dx * shoulder_dx).sqrt() + 2.0;
+                    for sign in [-1.0f32, 1.0f32] {
+                        let sx = (entry.pad_l + f32::from(w) * 0.5 + shoulder_dx).round() as i32;
+                        let sy =
+                            (entry.pad_t + f32::from(h) * 0.5 + sign * shoulder_dy).round() as i32;
+                        let px = pixels.get_pixel(sx, sy);
+                        assert!(
+                            px.a > 120,
+                            "Watch ({w}×{h}) strap shoulder at ({sx},{sy}) must tuck cleanly behind bezel (alpha={})",
+                            px.a
+                        );
+                    }
+                }
             }
         }
     }

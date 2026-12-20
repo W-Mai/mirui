@@ -336,6 +336,17 @@ pub fn run_window(config: PreviewConfig) -> Result<(), String> {
                 let (lw, lh) = app.backend.logical_size();
                 let window_resized = last_window_size != (lw, lh);
                 last_window_size = (lw, lh);
+                if window_resized {
+                    st.resize_art_hold_ns = 120_000_000;
+                } else if st.resize_art_hold_ns > 0 {
+                    if st.resize_art_hold_ns <= tick.delta_ns {
+                        st.resize_art_hold_ns = 0;
+                        // Trigger one crisp 1:1 hardware art refresh once drag settles.
+                        app.request_redraw();
+                    } else {
+                        st.resize_art_hold_ns -= tick.delta_ns;
+                    }
+                }
                 let next_stage = (
                     lw.saturating_sub(st.chrome_width()).max(1),
                     lh.saturating_sub(st.chrome_height()).max(1),
@@ -420,7 +431,9 @@ pub fn run_window(config: PreviewConfig) -> Result<(), String> {
                     }
                 }
 
-                !paused && (st.session.is_animated_view() || st.session.guest_wants_keyboard())
+                st.resize_art_hold_ns > 0
+                    || (!paused
+                        && (st.session.is_animated_view() || st.session.guest_wants_keyboard()))
             },
         )
         .map_err(|err| err.to_string())
@@ -1119,6 +1132,60 @@ mod tests {
             handheld_rect.w
         );
         assert_matches_clean_redraw(&mut app, win_w, win_h, "watch->handheld settled");
+    }
+
+    #[test]
+    fn free_to_compact_large_window_morph_has_zero_ghosting() {
+        use crate::preview::hud::StageFrameKind;
+
+        let (win_w, win_h) = (1440u16, 900u16);
+        let (mut app, shared, _hud, _models) = spawn_pace_studio_app(win_w, win_h);
+        shared.borrow_mut().scale = 3;
+        shared.borrow_mut().inspector_open = true;
+
+        // Start settled in full-stage Free mode (like a maximized desktop window).
+        shared
+            .borrow_mut()
+            .apply_action(HudAction::SelectFrame(StageFrameKind::Free));
+        for _ in 0..45 {
+            app.advance_clock_ns(16_000_000);
+            let _ = app.try_step();
+        }
+        assert_matches_clean_redraw(&mut app, win_w, win_h, "large free settled");
+
+        // Morph Free -> Compact (160×80 @ 3× = 480×240) and verify mid-flight & settled.
+        shared
+            .borrow_mut()
+            .apply_action(HudAction::SelectFrame(StageFrameKind::Compact));
+        for frame in 1..=45 {
+            app.advance_clock_ns(16_000_000);
+            let _ = app.try_step();
+            if matches!(frame, 4 | 12 | 22 | 45) {
+                assert_matches_clean_redraw(
+                    &mut app,
+                    win_w,
+                    win_h,
+                    &format!("free->compact frame {frame}"),
+                );
+            }
+        }
+
+        // Morph back Compact -> Free and verify mid-flight & settled.
+        shared
+            .borrow_mut()
+            .apply_action(HudAction::SelectFrame(StageFrameKind::Free));
+        for frame in 1..=45 {
+            app.advance_clock_ns(16_000_000);
+            let _ = app.try_step();
+            if matches!(frame, 4 | 12 | 22 | 45) {
+                assert_matches_clean_redraw(
+                    &mut app,
+                    win_w,
+                    win_h,
+                    &format!("compact->free frame {frame}"),
+                );
+            }
+        }
     }
 
     #[test]

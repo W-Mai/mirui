@@ -25,7 +25,7 @@ use mirui::types::{Color, Fixed, Point, Rect};
 use mirui::ui::theme::Theme;
 use mirui::ui::view::PaintCtx;
 
-use super::device_art::{DevicePalette, with_device_art};
+use super::device_art::{ArtCachePolicy, DevicePalette, with_device_art};
 use super::state::SharedHostState;
 use super::style::{
     BORDER, CANVAS, CASE_EDGE, CASE_GLASS, CASE_HIGHLIGHT, CASE_HOUSING, CASE_LIP, CASE_PCB, INFO,
@@ -37,9 +37,13 @@ use super::style::{
 /// chin & USB-C port), and ambient drop shadow—even at maximum scale clamp and
 /// mid-flight morph transitions—guaranteeing [`StageBezelView`] never paints
 /// outside its own `PaintedCoverage` bounds.
+#[cfg(test)]
 pub(crate) const BEZEL_PAD_L: i32 = 116;
+#[cfg(test)]
 pub(crate) const BEZEL_PAD_T: i32 = 114;
+#[cfg(test)]
 pub(crate) const BEZEL_PAD_R: i32 = 116;
+#[cfg(test)]
 pub(crate) const BEZEL_PAD_B: i32 = 114;
 
 /// Hardware-agnostic abstract viewport form factor selectable from the
@@ -72,6 +76,13 @@ pub(crate) struct ChassisGeometry {
     pub clearance_t: Fixed,
     pub clearance_r: Fixed,
     pub clearance_b: Fixed,
+    /// Tight per-form-factor coverage padding around `dst` so `Free` mode
+    /// stays flush above the floating Stage Dock (zero spurious `BackgroundBlur`
+    /// invalidation) while hardware modes enclose straps, triggers, and shadows.
+    pub pad_l: Fixed,
+    pub pad_t: Fixed,
+    pub pad_r: Fixed,
+    pub pad_b: Fixed,
     pub shell_radius: Fixed,
     pub screen_radius: Fixed,
     pub ring_w: Fixed,
@@ -132,6 +143,10 @@ impl StageFrameKind {
                 clearance_t: Fixed::ONE,
                 clearance_r: Fixed::ONE,
                 clearance_b: Fixed::ONE,
+                pad_l: Fixed::from_int(10),
+                pad_t: Fixed::from_int(10),
+                pad_r: Fixed::from_int(10),
+                pad_b: Fixed::from_int(14),
                 shell_radius: Fixed::from_int(2),
                 screen_radius: Fixed::ZERO,
                 ring_w: Fixed::ZERO,
@@ -150,6 +165,10 @@ impl StageFrameKind {
                 clearance_t: Fixed::from_int(12),
                 clearance_r: Fixed::from_int(12),
                 clearance_b: Fixed::from_int(12),
+                pad_l: Fixed::from_int(14),
+                pad_t: Fixed::from_int(14),
+                pad_r: Fixed::from_int(14),
+                pad_b: Fixed::from_int(16),
                 shell_radius: Fixed::from_int(4),
                 screen_radius: Fixed::ZERO,
                 ring_w: Fixed::ZERO,
@@ -173,6 +192,10 @@ impl StageFrameKind {
                     clearance_t: Fixed::ZERO,
                     clearance_r: Fixed::ZERO,
                     clearance_b: f((7.0 * s).ceil()),
+                    pad_l: f(side + 14.0),
+                    pad_t: f(top + 14.0),
+                    pad_r: f(side + 14.0),
+                    pad_b: f(bot + (9.0 * s).ceil().max(24.0)),
                     shell_radius: f((9.0 * s).round()),
                     screen_radius: Fixed::ZERO,
                     ring_w: f((4.0 * s).round().max(3.0)),
@@ -198,6 +221,10 @@ impl StageFrameKind {
                     clearance_t: f(band_over),
                     clearance_r: f(crown_over),
                     clearance_b: f(band_over),
+                    pad_l: f(rim + 14.0),
+                    pad_t: f(rim + (64.0 * s).ceil().max(24.0)),
+                    pad_r: f(rim + (16.0 * s).ceil().max(16.0)),
+                    pad_b: f(rim + (64.0 * s).ceil().max(24.0)),
                     shell_radius: f((d * 0.5 + rim).round()),
                     screen_radius: f((d * 0.5).floor()),
                     ring_w: f((5.0 * s).round().max(3.0)),
@@ -221,6 +248,10 @@ impl StageFrameKind {
                     clearance_t: f((6.0 * s).ceil()),
                     clearance_r: Fixed::ZERO,
                     clearance_b: Fixed::ZERO,
+                    pad_l: f(side + 14.0),
+                    pad_t: f(vert + (10.0 * s).ceil().max(14.0)),
+                    pad_r: f(side + 14.0),
+                    pad_b: f(vert + 24.0),
                     shell_radius: f((39.0 * s).round()),
                     screen_radius: f((5.0 * s).round()),
                     ring_w: f((7.0 * s).round().max(4.0)),
@@ -244,6 +275,10 @@ impl StageFrameKind {
                     clearance_t: f((5.0 * s).ceil()),
                     clearance_r: Fixed::ZERO,
                     clearance_b: Fixed::ZERO,
+                    pad_l: f(side + 14.0),
+                    pad_t: f(vert + (9.0 * s).ceil().max(14.0)),
+                    pad_r: f(side + 14.0),
+                    pad_b: f(vert + 24.0),
                     shell_radius: f((25.0 * s).round()),
                     screen_radius: f((9.0 * s).round()),
                     ring_w: f((5.0 * s).round().max(3.0)),
@@ -267,11 +302,6 @@ impl StageFrameKind {
             (g.inset_r + g.clearance_r).to_f32(),
             (g.inset_b + g.clearance_b).to_f32(),
         )
-    }
-
-    /// Screen blit corner radius (`vis_w / 2` for `Watch`, `5..9` for `Handheld`/`Bar`).
-    pub(crate) fn screen_radius(self, vis_w: f32, vis_h: f32) -> Fixed {
-        self.chassis_geometry(vis_w, vis_h).screen_radius
     }
 }
 
@@ -393,38 +423,118 @@ pub(crate) fn snap_stage_rect(rect: Rect) -> Rect {
     )
 }
 
-#[inline]
-fn clip_inside_rect(clip: Rect, outer: Rect) -> bool {
-    clip.x >= outer.x
-        && clip.y >= outer.y
-        && clip.x + clip.w <= outer.x + outer.w
-        && clip.y + clip.h <= outer.y + outer.h
+/// Exact O(1) test for whether every point of `inner` lies strictly inside the
+/// opaque rounded rectangle `(outer, corner_radius)` (inset by `1px` for AA).
+/// Lets `StageDotGridView` and `StageBezelView` short-circuit in O(1) even for
+/// partial Guest damage near the circular rim of a `4×` Watch dial.
+fn rect_inside_rounded_rect(inner: Rect, outer: Rect, corner_radius: Fixed) -> bool {
+    let x0 = inner.x.to_f32();
+    let y0 = inner.y.to_f32();
+    let x1 = (inner.x + inner.w).to_f32();
+    let y1 = (inner.y + inner.h).to_f32();
+    let ox0 = outer.x.to_f32();
+    let oy0 = outer.y.to_f32();
+    let ox1 = (outer.x + outer.w).to_f32();
+    let oy1 = (outer.y + outer.h).to_f32();
+    if x0 < ox0 || y0 < oy0 || x1 > ox1 || y1 > oy1 {
+        return false;
+    }
+    let r = corner_radius
+        .to_f32()
+        .max(0.0)
+        .min((ox1 - ox0).min(oy1 - oy0) * 0.5);
+    if r <= 0.5 {
+        return true;
+    }
+    let safe_r = (r - 1.5).max(0.0);
+    let safe_r2 = safe_r * safe_r;
+    // Check the 4 corners of `inner` against the 4 rounded corner arcs of `outer`.
+    let cx_l = ox0 + r;
+    let cx_r = ox1 - r;
+    let cy_t = oy0 + r;
+    let cy_b = oy1 - r;
+    for (px, py) in [(x0, y0), (x1, y0), (x0, y1), (x1, y1)] {
+        let dx = if px < cx_l {
+            cx_l - px
+        } else if px > cx_r {
+            px - cx_r
+        } else {
+            0.0
+        };
+        let dy = if py < cy_t {
+            cy_t - py
+        } else if py > cy_b {
+            py - cy_b
+        } else {
+            0.0
+        };
+        if dx > 0.0 && dy > 0.0 && dx * dx + dy * dy > safe_r2 {
+            return false;
+        }
+    }
+    true
 }
 
 /// Largest axis-aligned rectangle guaranteed 100% covered by an opaque rounded
-/// rectangle `(dst, corner_radius)`. For corner radius `r`, the circle crosses
-/// the 45° diagonal at `r * (1 - 1/sqrt(2)) ≈ 0.293 * r`, so insetting by
-/// `(r * 0.32).ceil()` stays safely inside with zero corner artifacts.
-fn opaque_inner_rect(dst: Rect, corner_radius: Fixed) -> Option<Rect> {
+/// rectangle `(dst, corner_radius)` plus an optional extra snap margin.
+/// For corner radius `r`, the arc crosses the 45° diagonal at
+/// `r * (1 - 1/sqrt(2)) ≈ 0.293 * r`, so insetting by `(r * 0.32).ceil()` stays
+/// safely inside with zero corner artifacts.
+fn opaque_inner_rect_with_margin(
+    dst: Rect,
+    corner_radius: Fixed,
+    extra_margin: f32,
+) -> Option<Rect> {
     let r = corner_radius
         .to_f32()
         .max(0.0)
         .min(dst.w.min(dst.h).to_f32() * 0.5);
     let pad = if r <= 0.5 {
-        0.0
+        extra_margin
     } else {
-        (r * 0.32).ceil() + 1.0
+        (r * 0.32).ceil() + 1.0 + extra_margin
     };
     let w = dst.w.to_f32() - pad * 2.0;
     let h = dst.h.to_f32() - pad * 2.0;
     (w > 4.0 && h > 4.0).then(|| {
         Rect::new(
-            Fixed::from_f32(dst.x.to_f32() + pad),
-            Fixed::from_f32(dst.y.to_f32() + pad),
-            Fixed::from_f32(w),
-            Fixed::from_f32(h),
+            Fixed::from_f32((dst.x.to_f32() + pad).ceil()),
+            Fixed::from_f32((dst.y.to_f32() + pad).ceil()),
+            Fixed::from_f32(w.floor()),
+            Fixed::from_f32(h.floor()),
         )
     })
+}
+
+#[inline]
+fn opaque_inner_rect(dst: Rect, corner_radius: Fixed) -> Option<Rect> {
+    opaque_inner_rect_with_margin(dst, corner_radius, 0.0)
+}
+
+/// Submit a draw command clipped strictly to `bounds ∩ raw ∩ paint.clip()`
+/// minus the guaranteed-opaque `inner_occ` Guest screen interior, ensuring
+/// zero interior overdraw at every opacity and zero bleed outside `raw`.
+#[inline]
+fn draw_outside_occ(
+    paint: &mut PaintCtx<'_>,
+    cmd: &DrawCommand<'_>,
+    bounds: Rect,
+    raw: Rect,
+    inner_occ: Option<Rect>,
+) {
+    let Some(vis) = bounds
+        .intersect(&raw)
+        .and_then(|r| r.intersect(&paint.clip()))
+    else {
+        return;
+    };
+    let (strips, len) = match inner_occ {
+        Some(occ) => subtract_rect(vis, occ),
+        None => ([vis, Rect::ZERO, Rect::ZERO, Rect::ZERO], 1),
+    };
+    for &strip in &strips[..len] {
+        paint.draw_clipped(cmd, strip);
+    }
 }
 
 #[inline]
@@ -453,6 +563,15 @@ pub(crate) struct StageBezelView {
     /// Master shell visibility (`0.0` hidden / asset mode ↔ `1.0` active).
     #[property]
     pub(crate) bezel_alpha: Fixed,
+    /// Animated tight coverage padding matching `StageBezelView`'s own `left/top/width/height`.
+    #[property]
+    pub(crate) pad_l: Fixed,
+    #[property]
+    pub(crate) pad_t: Fixed,
+    #[property]
+    pub(crate) pad_r: Fixed,
+    #[property]
+    pub(crate) pad_b: Fixed,
     /// Animated unified chassis surround insets around the Guest screen.
     #[property]
     pub(crate) inset_l: Fixed,
@@ -566,22 +685,28 @@ pub(crate) fn stage_dot_grid_view(comp: component!(), paint: paint!(), theme: re
         return;
     };
 
-    // Subtract the guaranteed-opaque interior of `GuestViewportView` when settled
-    // so steady-state Guest frames skip 100% of background dot-grid drawing.
-    // During morph transitions (`guest_rect != stage_target_rect`), repaint the
-    // full dirty clip via the cached 160×160 tile so rounded/shrinking edges
-    // never leave stale pixels behind.
+    // Subtract the guaranteed-opaque interior of `GuestViewportView` using its
+    // exact current-frame stage-local `Style` rect & `screen_radius` sampled
+    // after `PropertyAnimationPool::advance` in `PreRender`. This skips ~90-98%
+    // of dot-grid tiling across steady-state ticks, OS window drag-resizes, and
+    // 540ms morphs while keeping rounded/circular Watch corners ghost-free.
     let occluder = {
         let st = shared.borrow();
         if st.preview_matrix_open || st.frame.is_none() {
             None
         } else if st.session.is_asset_mode() {
             Some(rect)
-        } else if st.guest_rect == st.stage_target_rect && st.frame_kind != StageFrameKind::Watch {
-            let sr = st
-                .frame_kind
-                .screen_radius(st.guest_rect.w.to_f32(), st.guest_rect.h.to_f32());
-            opaque_inner_rect(st.guest_rect, sr)
+        } else if let Some(local) = st.live_guest_local_rect {
+            let live_rect = snap_stage_rect(Rect::new(
+                rect.x + local.x,
+                rect.y + local.y,
+                local.w,
+                local.h,
+            ));
+            if rect_inside_rounded_rect(vis, live_rect, st.live_screen_radius) {
+                return;
+            }
+            opaque_inner_rect_with_margin(live_rect, st.live_screen_radius, 1.0)
         } else {
             None
         }
@@ -720,35 +845,40 @@ pub(crate) fn stage_dot_grid_view(comp: component!(), paint: paint!(), theme: re
     });
 }
 
-fn draw_rect_shadow(
+/// Draw one unified 3-layer ambient drop shadow strictly outside `inner_occ`,
+/// scaling spread & depth smoothly between `Free` card (`spread <= 8, dy <= 6`,
+/// keeping Free flush above the floating Stage Dock) and hardware chassis
+/// (`spread <= 12, dy <= 10`).
+#[allow(clippy::too_many_arguments)]
+fn draw_unified_shadow(
     paint: &mut PaintCtx<'_>,
     shell: Rect,
     radius: Fixed,
     shadow: Color,
     alpha: f32,
+    depth_t: f32,
     is_dark: bool,
-    hollow: bool,
+    raw: Rect,
+    inner_occ: Option<Rect>,
 ) {
-    let clip = paint.clip();
     let transform = paint.transform();
     let quad = paint.quad();
     let scale_opa = |base: u8| -> u8 { (f32::from(base) * alpha).round().clamp(0.0, 255.0) as u8 };
-    let layers: [(i32, i32, i32, u8); 4] = if is_dark {
+    let lerp_i = |a: f32, b: f32| -> i32 { (a + (b - a) * depth_t).round() as i32 };
+    let layers: [(i32, i32, u8); 3] = if is_dark {
         [
-            (14, 12, 26, 26),
-            (9, 8, 18, 46),
-            (5, 4, 11, 74),
-            (2, 2, 6, 112),
+            (lerp_i(8.0, 12.0), lerp_i(6.0, 10.0), 34),
+            (lerp_i(5.0, 7.0), lerp_i(4.0, 6.0), 62),
+            (lerp_i(2.0, 3.0), lerp_i(1.0, 2.0), 104),
         ]
     } else {
         [
-            (14, 12, 26, 5),
-            (9, 8, 18, 9),
-            (5, 4, 11, 14),
-            (2, 2, 6, 22),
+            (lerp_i(8.0, 12.0), lerp_i(6.0, 10.0), 7),
+            (lerp_i(5.0, 7.0), lerp_i(4.0, 6.0), 13),
+            (lerp_i(2.0, 3.0), lerp_i(1.0, 2.0), 22),
         ]
     };
-    for (spread, dy, bw, opa) in layers {
+    for (spread, dy, opa) in layers {
         let final_opa = scale_opa(opa);
         if final_opa == 0 {
             continue;
@@ -760,35 +890,40 @@ fn draw_rect_shadow(
             shell.w + s * Fixed::from_int(2),
             shell.h + s * Fixed::from_int(2),
         );
-        if area.intersect(&clip).is_some() {
-            let eff_r = (radius + s).min(area.w.min(area.h) / 2);
-            if hollow && Fixed::from_int(bw * 2) < area.w.min(area.h) {
-                paint.draw(&DrawCommand::Border {
+        let eff_r = (radius + s).min(area.w.min(area.h) / 2);
+        // For large circular corners (e.g. 4× Watch), `DrawCommand::Border`
+        // skips both outside-outer and inside-inner arc spans (~8× fewer pixels
+        // than filling the 4 large triangles outside the inscribed square).
+        let ring_bw = Fixed::from_int(spread + dy + 4);
+        let cmd =
+            if eff_r > Fixed::from_int(16) && ring_bw * Fixed::from_int(2) < area.w.min(area.h) {
+                DrawCommand::Border {
                     area,
                     transform,
                     quad,
                     color: shadow,
-                    width: Fixed::from_int(bw),
+                    width: ring_bw,
                     radius: eff_r,
                     opa: final_opa,
-                });
+                }
             } else {
-                paint.draw(&DrawCommand::Fill {
+                DrawCommand::Fill {
                     area,
                     transform,
                     quad,
                     color: shadow,
                     radius: eff_r,
                     opa: final_opa,
-                });
-            }
-        }
+                }
+            };
+        draw_outside_occ(paint, &cmd, area, raw, inner_occ);
     }
 }
 
-/// Draw the unified morphing device chassis (ambient shadow, 3D lower lip,
-/// housing body blending anodized metal ↔ PCB tint, outer edge, inner top
-/// specular rim, and recessed `#06080b` glass opening).
+/// Draw the unified morphing device chassis (3D lower lip, housing body
+/// blending anodized metal ↔ PCB tint, outer edge, inner top specular rim, and
+/// recessed `#06080b` glass opening), clipped strictly outside `inner_occ` so
+/// zero interior pixels behind the opaque Guest viewport are ever touched.
 #[allow(clippy::too_many_arguments)]
 fn draw_unified_chassis(
     paint: &mut PaintCtx<'_>,
@@ -801,9 +936,9 @@ fn draw_unified_chassis(
     lip_alpha: f32,
     theme: &Theme,
     alpha: f32,
-    hollow: bool,
+    raw: Rect,
+    inner_occ: Option<Rect>,
 ) {
-    let clip = paint.clip();
     let transform = paint.transform();
     let quad = paint.quad();
     let housing = mix(theme.resolve(CASE_HOUSING), theme.resolve(CASE_PCB), pcb_t);
@@ -811,7 +946,6 @@ fn draw_unified_chassis(
     let edge = theme.resolve(CASE_EDGE);
     let hi = theme.resolve(CASE_HIGHLIGHT);
     let glass_col = theme.resolve(CASE_GLASS);
-    let shadow = theme.resolve(SHADOW);
     let is_dark = theme.resolve(CANVAS).r < 128;
     let opa = |base: u8| -> u8 { (f32::from(base) * alpha).round().clamp(0.0, 255.0) as u8 };
     let shell_opa = opa(255);
@@ -821,10 +955,7 @@ fn draw_unified_chassis(
 
     let eff_shell_r = shell_radius.max(Fixed::ZERO).min(shell.w.min(shell.h) / 2);
 
-    // 1. Soft multi-step ambient drop shadow under the morphing chassis.
-    draw_rect_shadow(paint, shell, eff_shell_r, shadow, alpha, is_dark, hollow);
-
-    // 2. 3D lower chassis thickness lip (fades smoothly to 0 on circular Watch).
+    // 1. 3D lower chassis thickness lip (fades smoothly to 0 on circular Watch).
     let lip_opa = (f32::from(shell_opa) * lip_alpha.clamp(0.0, 1.0)).round() as u8;
     if lip_opa > 2 {
         let lip_rect = Rect::new(
@@ -833,67 +964,64 @@ fn draw_unified_chassis(
             (shell.w - Fixed::from_int(2)).max(Fixed::ONE),
             shell.h,
         );
-        if lip_rect.intersect(&clip).is_some() {
-            let lip_r = eff_shell_r.min(lip_rect.w.min(lip_rect.h) / 2);
-            let lip_bw = lip_r.ceil().max(Fixed::from_int(10));
-            if hollow
-                && shell_opa == 255
-                && lip_bw * Fixed::from_int(2) < lip_rect.w.min(lip_rect.h)
-            {
-                paint.draw(&DrawCommand::Border {
-                    area: lip_rect,
-                    transform,
-                    quad,
-                    color: lip,
-                    width: lip_bw,
-                    radius: lip_r,
-                    opa: lip_opa,
-                });
-            } else {
-                paint.draw(&DrawCommand::Fill {
-                    area: lip_rect,
-                    transform,
-                    quad,
-                    color: lip,
-                    radius: lip_r,
-                    opa: lip_opa,
-                });
-            }
-        }
+        let lip_r = eff_shell_r.min(lip_rect.w.min(lip_rect.h) / 2);
+        // When `shell` is opaque it hides the upper body of `lip_rect`, so clip
+        // strictly to the exposed bottom curve & 4px lower overhang.
+        let lip_bounds = if shell_opa == 255 {
+            let cut_y = (shell.y + shell.h - eff_shell_r - Fixed::from_int(2)).max(lip_rect.y);
+            let h = (lip_rect.y + lip_rect.h - cut_y).max(Fixed::ZERO);
+            Rect::new(lip_rect.x, cut_y, lip_rect.w, h)
+        } else {
+            lip_rect
+        };
+        let cmd = DrawCommand::Fill {
+            area: lip_rect,
+            transform,
+            quad,
+            color: lip,
+            radius: lip_r,
+            opa: lip_opa,
+        };
+        draw_outside_occ(paint, &cmd, lip_bounds, raw, inner_occ);
     }
 
-    // 3. Main chassis housing body + crisp 1px edge + inner specular bevel.
-    if shell.intersect(&clip).is_some() {
-        let inset_l = (dst.x - shell.x).max(Fixed::ZERO);
-        let inset_r = ((shell.x + shell.w) - (dst.x + dst.w)).max(Fixed::ZERO);
-        let inset_t = (dst.y - shell.y).max(Fixed::ZERO);
-        let inset_b = ((shell.y + shell.h) - (dst.y + dst.h)).max(Fixed::ZERO);
-        let max_inset = inset_l.max(inset_r).max(inset_t).max(inset_b).ceil();
-        if hollow
-            && shell_opa == 255
-            && max_inset > Fixed::ZERO
-            && max_inset * Fixed::from_int(2) < shell.w.min(shell.h)
-        {
-            paint.draw(&DrawCommand::Border {
-                area: shell,
-                transform,
-                quad,
-                color: housing,
-                width: max_inset + Fixed::from_int(2),
-                radius: eff_shell_r,
-                opa: shell_opa,
-            });
-        } else {
-            paint.draw(&DrawCommand::Fill {
-                area: shell,
-                transform,
-                quad,
-                color: housing,
-                radius: eff_shell_r,
-                opa: shell_opa,
-            });
+    // 2. Main chassis housing body + crisp 1px edge + inner specular bevel.
+    let inset_l = (dst.x - shell.x).max(Fixed::ZERO);
+    let inset_r = ((shell.x + shell.w) - (dst.x + dst.w)).max(Fixed::ZERO);
+    let inset_t = (dst.y - shell.y).max(Fixed::ZERO);
+    let inset_b = ((shell.y + shell.h) - (dst.y + dst.h)).max(Fixed::ZERO);
+    let max_inset = inset_l.max(inset_r).max(inset_t).max(inset_b).ceil();
+    let shell_ring_bw = max_inset + Fixed::from_int(3);
+    let shell_fill = if eff_shell_r > Fixed::from_int(16)
+        && max_inset > Fixed::ZERO
+        && shell_ring_bw * Fixed::from_int(2) < shell.w.min(shell.h)
+    {
+        DrawCommand::Border {
+            area: shell,
+            transform,
+            quad,
+            color: housing,
+            width: shell_ring_bw,
+            radius: eff_shell_r,
+            opa: shell_opa,
         }
-        paint.draw(&DrawCommand::Border {
+    } else {
+        DrawCommand::Fill {
+            area: shell,
+            transform,
+            quad,
+            color: housing,
+            radius: eff_shell_r,
+            opa: shell_opa,
+        }
+    };
+    draw_outside_occ(paint, &shell_fill, shell, raw, inner_occ);
+
+    if let Some(vis_shell) = shell
+        .intersect(&raw)
+        .and_then(|r| r.intersect(&paint.clip()))
+    {
+        let edge_cmd = DrawCommand::Border {
             area: shell,
             transform,
             quad,
@@ -901,14 +1029,16 @@ fn draw_unified_chassis(
             width: Fixed::ONE,
             radius: eff_shell_r,
             opa: opa(238),
-        });
+        };
+        paint.draw_clipped(&edge_cmd, vis_shell);
+
         let inner = Rect::new(
             shell.x + Fixed::ONE,
             shell.y + Fixed::ONE,
             (shell.w - Fixed::from_int(2)).max(Fixed::ONE),
             (shell.h - Fixed::from_int(2)).max(Fixed::ONE),
         );
-        paint.draw(&DrawCommand::Border {
+        let hi_cmd = DrawCommand::Border {
             area: inner,
             transform,
             quad,
@@ -916,10 +1046,11 @@ fn draw_unified_chassis(
             width: Fixed::ONE,
             radius: (eff_shell_r - Fixed::ONE).max(Fixed::ZERO),
             opa: opa(if is_dark { 54 } else { 165 }),
-        });
+        };
+        paint.draw_clipped(&hi_cmd, vis_shell);
     }
 
-    // 4. Recessed `#06080b` glass opening right behind the Guest screen.
+    // 3. Recessed `#06080b` glass opening right behind the Guest screen.
     let ring = ring_w.round().max(Fixed::ZERO);
     if ring > Fixed::ZERO {
         let glass = Rect::new(
@@ -928,15 +1059,11 @@ fn draw_unified_chassis(
             dst.w + ring * Fixed::from_int(2),
             dst.h + ring * Fixed::from_int(2),
         );
-        if glass.intersect(&clip).is_some() {
-            let gr = (screen_radius + ring).min(glass.w.min(glass.h) / 2);
-            let glass_bw = (ring + Fixed::from_int(2)).ceil();
-            if hollow
-                && shell_opa == 255
-                && screen_radius <= Fixed::from_int(12)
-                && glass_bw * Fixed::from_int(2) < glass.w.min(glass.h)
-            {
-                paint.draw(&DrawCommand::Border {
+        let gr = (screen_radius + ring).min(glass.w.min(glass.h) / 2);
+        let glass_bw = (ring + Fixed::from_int(3)).ceil();
+        let glass_cmd =
+            if gr > Fixed::from_int(16) && glass_bw * Fixed::from_int(2) < glass.w.min(glass.h) {
+                DrawCommand::Border {
                     area: glass,
                     transform,
                     quad,
@@ -944,24 +1071,27 @@ fn draw_unified_chassis(
                     width: glass_bw,
                     radius: gr,
                     opa: shell_opa,
-                });
+                }
             } else {
-                paint.draw(&DrawCommand::Fill {
+                DrawCommand::Fill {
                     area: glass,
                     transform,
                     quad,
                     color: glass_col,
                     radius: gr,
                     opa: shell_opa,
-                });
-            }
-            let rim = Rect::new(
-                glass.x - Fixed::ONE,
-                glass.y - Fixed::ONE,
-                glass.w + Fixed::from_int(2),
-                glass.h + Fixed::from_int(2),
-            );
-            paint.draw(&DrawCommand::Border {
+                }
+            };
+        draw_outside_occ(paint, &glass_cmd, glass, raw, inner_occ);
+
+        let rim = Rect::new(
+            glass.x - Fixed::ONE,
+            glass.y - Fixed::ONE,
+            glass.w + Fixed::from_int(2),
+            glass.h + Fixed::from_int(2),
+        );
+        if let Some(vis_rim) = rim.intersect(&raw).and_then(|r| r.intersect(&paint.clip())) {
+            let rim_cmd = DrawCommand::Border {
                 area: rim,
                 transform,
                 quad,
@@ -969,12 +1099,13 @@ fn draw_unified_chassis(
                 width: Fixed::ONE,
                 radius: (gr + Fixed::ONE).min(rim.w.min(rim.h) / 2),
                 opa: opa(46),
-            });
+            };
+            paint.draw_clipped(&rim_cmd, vis_rim);
         }
     }
 }
 
-/// Draw the clean Studio artboard card border (`Free` / `Custom`) plus subtle
+/// Draw the clean Studio artboard card outline (`Free` / `Custom`) plus subtle
 /// corner registration ticks when in arbitrary locked `Custom` mode.
 fn draw_free_or_custom_card(
     paint: &mut PaintCtx<'_>,
@@ -982,13 +1113,11 @@ fn draw_free_or_custom_card(
     theme: &Theme,
     free_alpha: f32,
     ticks_alpha: f32,
-    hollow: bool,
+    raw: Rect,
 ) {
     let clip = paint.clip();
     let transform = paint.transform();
     let quad = paint.quad();
-    let is_dark = theme.resolve(CANVAS).r < 128;
-    let shadow = theme.resolve(SHADOW);
     let outline = theme.resolve(BORDER);
     let muted = theme.resolve(MUTED);
     let opa = |base: u8, factor: f32| -> u8 {
@@ -1001,25 +1130,19 @@ fn draw_free_or_custom_card(
         dst.w + Fixed::from_int(2),
         dst.h + Fixed::from_int(2),
     );
-    draw_rect_shadow(
-        paint,
-        frame,
-        Fixed::from_int(2),
-        shadow,
-        free_alpha * 0.65,
-        is_dark,
-        hollow,
-    );
-    if frame.intersect(&clip).is_some() {
-        paint.draw(&DrawCommand::Border {
-            area: frame,
-            transform,
-            quad,
-            color: outline,
-            width: Fixed::ONE,
-            radius: Fixed::from_int(2),
-            opa: opa(255, free_alpha),
-        });
+    if let Some(vis_frame) = frame.intersect(&raw).and_then(|r| r.intersect(&clip)) {
+        paint.draw_clipped(
+            &DrawCommand::Border {
+                area: frame,
+                transform,
+                quad,
+                color: outline,
+                width: Fixed::ONE,
+                radius: Fixed::from_int(2),
+                opa: opa(255, free_alpha),
+            },
+            vis_frame,
+        );
     }
 
     if ticks_alpha > 0.02 {
@@ -1045,15 +1168,18 @@ fn draw_free_or_custom_card(
                 Rect::new(x_r + gap, y_b, tick_len, Fixed::ONE),
                 Rect::new(x_r, y_b + gap, Fixed::ONE, tick_len),
             ] {
-                if area.intersect(&clip).is_some() {
-                    paint.draw(&DrawCommand::Fill {
-                        area,
-                        transform,
-                        quad,
-                        color: tick_color,
-                        radius: Fixed::ZERO,
-                        opa: tick_opa,
-                    });
+                if let Some(vis) = area.intersect(&raw).and_then(|r| r.intersect(&clip)) {
+                    paint.draw_clipped(
+                        &DrawCommand::Fill {
+                            area,
+                            transform,
+                            quad,
+                            color: tick_color,
+                            radius: Fixed::ZERO,
+                            opa: tick_opa,
+                        },
+                        vis,
+                    );
                 }
             }
         }
@@ -1084,10 +1210,10 @@ pub(crate) fn stage_bezel_view(comp: component!(), paint: paint!(), theme: res!(
         return;
     };
     let raw = paint.rect();
-    let pad_l = Fixed::from_int(BEZEL_PAD_L);
-    let pad_t = Fixed::from_int(BEZEL_PAD_T);
-    let pad_r = Fixed::from_int(BEZEL_PAD_R);
-    let pad_b = Fixed::from_int(BEZEL_PAD_B);
+    let pad_l = comp.pad_l.max(Fixed::ZERO);
+    let pad_t = comp.pad_t.max(Fixed::ZERO);
+    let pad_r = comp.pad_r.max(Fixed::ZERO);
+    let pad_b = comp.pad_b.max(Fixed::ZERO);
     let dst = snap_stage_rect(Rect::new(
         raw.x + pad_l,
         raw.y + pad_t,
@@ -1096,7 +1222,7 @@ pub(crate) fn stage_bezel_view(comp: component!(), paint: paint!(), theme: res!(
     ));
     let clip = paint.clip();
 
-    let (has_frame, target_w, target_h) = {
+    let (has_frame, target_w, target_h, resize_hold) = {
         let st = shared.borrow();
         (
             st.frame.is_some(),
@@ -1110,35 +1236,22 @@ pub(crate) fn stage_bezel_view(comp: component!(), paint: paint!(), theme: res!(
                 .round()
                 .to_int()
                 .clamp(1, u16::MAX as i32) as u16,
+            st.resize_art_hold_ns > 0,
         )
     };
+    if has_frame && rect_inside_rounded_rect(clip, dst, comp.screen_radius) {
+        return;
+    }
     let inner_occ = if has_frame {
         opaque_inner_rect(dst, comp.screen_radius)
     } else {
         None
     };
-    if let Some(occ) = inner_occ
-        && clip_inside_rect(clip, occ)
-    {
-        return;
-    }
 
-    let shell_alpha = comp.shell_alpha.to_f32().clamp(0.0, 1.0) * bezel_alpha;
+    let raw_shell_alpha = comp.shell_alpha.to_f32().clamp(0.0, 1.0);
+    let shell_alpha = raw_shell_alpha * bezel_alpha;
     let free_alpha = comp.free_alpha.to_f32().clamp(0.0, 1.0) * bezel_alpha;
     let ticks_alpha = comp.custom_ticks_alpha.to_f32().clamp(0.0, 1.0) * bezel_alpha;
-    let hollow = has_frame && comp.screen_radius <= Fixed::from_int(12) && bezel_alpha >= 0.99;
-
-    // Layer 1: Unified morphing chassis / Studio card border.
-    if free_alpha > 0.01 {
-        draw_free_or_custom_card(
-            paint,
-            dst,
-            &theme,
-            free_alpha,
-            ticks_alpha,
-            hollow && free_alpha >= 0.99,
-        );
-    }
 
     let shell = Rect::new(
         (dst.x - comp.inset_l).round(),
@@ -1150,6 +1263,33 @@ pub(crate) fn stage_bezel_view(comp: component!(), paint: paint!(), theme: res!(
             .round()
             .max(Fixed::ONE),
     );
+
+    // Layer 1a: Single unified 3-layer ambient shadow (zero interior overdraw).
+    let shadow_alpha = (shell_alpha + free_alpha * 0.65).clamp(0.0, 1.0);
+    if shadow_alpha > 0.01 {
+        let eff_shadow_r = comp
+            .shell_radius
+            .max(Fixed::from_int(2))
+            .min(shell.w.min(shell.h) / 2);
+        let is_dark = theme.resolve(CANVAS).r < 128;
+        draw_unified_shadow(
+            paint,
+            shell,
+            eff_shadow_r,
+            theme.resolve(SHADOW),
+            shadow_alpha,
+            raw_shell_alpha,
+            is_dark,
+            raw,
+            inner_occ,
+        );
+    }
+
+    // Layer 1b: Unified morphing chassis / Studio card border (zero interior overdraw).
+    if free_alpha > 0.01 {
+        draw_free_or_custom_card(paint, dst, &theme, free_alpha, ticks_alpha, raw);
+    }
+
     if shell_alpha > 0.01 {
         draw_unified_chassis(
             paint,
@@ -1162,7 +1302,8 @@ pub(crate) fn stage_bezel_view(comp: component!(), paint: paint!(), theme: res!(
             comp.lip_alpha.to_f32().clamp(0.0, 1.0),
             &theme,
             shell_alpha,
-            hollow && shell_alpha >= 0.99,
+            raw,
+            inner_occ,
         );
     }
 
@@ -1182,11 +1323,17 @@ pub(crate) fn stage_bezel_view(comp: component!(), paint: paint!(), theme: res!(
     for (kind, raw_alpha) in fittings {
         let is_incoming = kind == comp.frame_kind;
         let vis_alpha = choreographed_fittings_alpha(raw_alpha, is_incoming) * bezel_alpha;
-        let opa = (vis_alpha * 255.0).round().clamp(0.0, 255.0) as u8;
-        if opa == 0 {
+        if vis_alpha <= 0.004 {
             continue;
         }
-        with_device_art(kind, target_w, target_h, dpr, pal, is_incoming, |art| {
+        let policy = if !is_incoming {
+            ArtCachePolicy::ReuseOnly
+        } else if resize_hold {
+            ArtCachePolicy::ReuseIfCached
+        } else {
+            ArtCachePolicy::Exact
+        };
+        with_device_art(kind, target_w, target_h, dpr, pal, policy, |art| {
             let ref_w = f32::from(art.ref_w.max(1));
             let ref_h = f32::from(art.ref_h.max(1));
             let art_geom = kind.chassis_geometry(ref_w, ref_h);
@@ -1200,41 +1347,45 @@ pub(crate) fn stage_bezel_view(comp: component!(), paint: paint!(), theme: res!(
                 && (dst.h.to_f32() - ref_h).abs() < 0.5
                 && (shell.w.to_f32() - art_shell_w).abs() < 1.0
                 && (shell.h.to_f32() - art_shell_h).abs() < 1.0;
-            let (pos_x, pos_y, draw_w, draw_h) = if exact_fit {
+
+            let (pos_x, pos_y, draw_w, draw_h, eff_alpha) = if exact_fit {
                 (
                     dst.x.to_f32() - art.pad_l,
                     dst.y.to_f32() - art.pad_t,
                     art.logical_w,
                     art.logical_h,
+                    vis_alpha,
                 )
             } else {
-                // Anchor the hardware artwork's shell bounds directly to the
-                // live morphing `shell` so fittings never protrude outside the
-                // chassis edge while emerging or dissolving mid-morph.
                 let sx = shell.w.to_f32() / art_shell_w;
                 let sy = shell.h.to_f32() / art_shell_h;
+                // On large scale-ratio jumps (e.g. Dev Module -> full-window Free),
+                // fade outgoing hardware smoothly before it stretches huge so we
+                // never pay for multi-megapixel non-1:1 alpha-blended `blit_dda`.
+                let stretch_fade = if !is_incoming {
+                    let stretch = sx.max(1.0 / sx.max(0.05)).max(sy).max(1.0 / sy.max(0.05));
+                    (1.0 - (stretch - 1.12) / 0.30).clamp(0.0, 1.0)
+                } else {
+                    1.0
+                };
                 (
                     shell.x.to_f32() - (art.pad_l - art_il) * sx,
                     shell.y.to_f32() - (art.pad_t - art_it) * sy,
                     art.logical_w * sx,
                     art.logical_h * sy,
+                    vis_alpha * stretch_fade,
                 )
             };
+            let opa = (eff_alpha * 255.0).round().clamp(0.0, 255.0) as u8;
+            if opa == 0 {
+                return;
+            }
             let art_rect = Rect::new(
                 Fixed::from_f32(pos_x.round()),
                 Fixed::from_f32(pos_y.round()),
                 Fixed::from_f32(draw_w.round().max(1.0)),
                 Fixed::from_f32(draw_h.round().max(1.0)),
             );
-            // Clamp blit clip strictly within StageBezelView's own `raw` bounds
-            // so even dramatic mid-morph scale shifts guarantee zero ghosting.
-            let Some(bounded) = art_rect.intersect(&raw).and_then(|r| r.intersect(&clip)) else {
-                return;
-            };
-            let (strips, strip_len) = match inner_occ {
-                Some(occ) => subtract_rect(bounded, occ),
-                None => ([bounded, Rect::ZERO, Rect::ZERO, Rect::ZERO], 1),
-            };
             let cmd = DrawCommand::Blit {
                 pos: Point {
                     x: art_rect.x,
@@ -1251,9 +1402,7 @@ pub(crate) fn stage_bezel_view(comp: component!(), paint: paint!(), theme: res!(
                 radius: Fixed::ZERO,
                 composite: CompositeMode::SourceOver,
             };
-            for &strip in &strips[..strip_len] {
-                paint.draw_clipped(&cmd, strip);
-            }
+            draw_outside_occ(paint, &cmd, art_rect, raw, inner_occ);
         });
     }
 }

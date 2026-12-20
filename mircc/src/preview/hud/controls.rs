@@ -11,10 +11,10 @@ use std::rc::Rc;
 use mirui::input::event::focus::FocusState;
 use mirui::render::command::DrawCommand;
 use mirui::surface::DisplayInfo;
-use mirui::types::{Color, Fixed, Rect};
+use mirui::types::{Color, Dimension, Fixed, Rect};
 use mirui::ui::theme::{ColorToken, Theme, WidgetState};
 use mirui::ui::widgets::{TextEditing, TextSelection};
-use mirui::ui::{ComputedRect, HitTarget, InteractionFeedback, InteractionState, NamedId};
+use mirui::ui::{ComputedRect, HitTarget, InteractionFeedback, InteractionState, NamedId, Style};
 
 use super::stage::{GuestViewportView, snap_stage_rect};
 use super::state::{PreviewHudHandle, SharedHostState};
@@ -388,25 +388,47 @@ pub(crate) fn studio_host_flush_system(
     tracker: res!(StudioHoverTracker),
     hud_slot: res!(mut StudioHostFlushSlot),
     display: res!(DisplayInfo),
-    viewports: query!(Entity, GuestViewportView, ComputedRect),
+    viewports: query!(Entity, GuestViewportView, Style, ComputedRect),
     commands: commands!(),
 ) {
     let mut st = tracker.0.borrow_mut();
+    let display_size = (display.width, display.height);
+    let damage_opt = st.flush_guest_and_hud_to_host(display_size, &mut hud_slot.0);
+
     let vp = if !st.preview_matrix_open {
         let found = viewports
             .into_iter()
             .next()
-            .map(|(entity, _view, rect)| (entity, rect.0));
-        if let Some((_, rect)) = found {
+            .map(|(entity, view, style, rect)| {
+                let local = match (
+                    style.layout.left,
+                    style.layout.top,
+                    style.layout.width,
+                    style.layout.height,
+                ) {
+                    (Dimension::Px(x), Dimension::Px(y), Dimension::Px(w), Dimension::Px(h))
+                        if w > Fixed::ZERO && h > Fixed::ZERO =>
+                    {
+                        Some(Rect::new(x, y, w, h))
+                    }
+                    _ => None,
+                };
+                (entity, rect.0, local, view.screen_radius)
+            });
+        if let Some((_, rect, local, screen_radius)) = found {
             st.guest_rect = snap_stage_rect(rect);
+            st.live_guest_local_rect = local;
+            st.live_screen_radius = screen_radius;
+        } else {
+            st.live_guest_local_rect = None;
         }
-        found
+        found.map(|(e, r, _, _)| (e, r))
     } else {
+        st.live_guest_local_rect = None;
         None
     };
 
-    let display_size = (display.width, display.height);
-    if let Some(damage) = st.flush_guest_and_hud_to_host(display_size, &mut hud_slot.0) {
+    if let Some(damage) = damage_opt {
         if let Some((vp_entity, _)) = vp
             && let Some(local_rect) = st.guest_damage_to_local_rect(damage)
         {
