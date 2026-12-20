@@ -1,5 +1,6 @@
 use super::{EncodedImageError, ImageGroups, preflight::Preflight};
-use crate::image::units::ScalarProfile;
+use crate::coding::{BuiltInCodecs, CodecUnitBudget, UnitCodec, UnitCodecError};
+use crate::image::units::{DecodedUnit, ScalarProfile};
 use crate::{
     ByteAlignment, PayloadLimits,
     image::{
@@ -10,6 +11,82 @@ use crate::{
 
 mod region;
 use region::DecodeScope;
+
+pub(crate) fn unit_workspace_bytes(
+    unit_bytes: u32,
+    codec_workspace: usize,
+    alignment: ByteAlignment,
+) -> Option<u32> {
+    if codec_workspace == 0 {
+        return Some(unit_bytes);
+    }
+    let align = alignment.get();
+    let aligned_unit = unit_bytes.checked_add(align - 1)? & !(align - 1);
+    let extra = u32::try_from(codec_workspace).ok()?;
+    aligned_unit.checked_add(extra)
+}
+
+pub(crate) fn split_unit_workspace(
+    workspace: &mut [u8],
+    unit_bytes: usize,
+    codec_workspace: usize,
+    alignment: ByteAlignment,
+) -> Result<(&mut [u8], &mut [u8]), BufferRequirementError> {
+    if codec_workspace == 0 {
+        if workspace.len() < unit_bytes {
+            return Err(BufferRequirementError::TooSmall {
+                needed: unit_bytes,
+                available: workspace.len(),
+            });
+        }
+        return Ok((&mut workspace[..unit_bytes], &mut []));
+    }
+    let align = usize::try_from(alignment.get()).expect("u32 fits usize");
+    let scratch_start = unit_bytes
+        .checked_add(align - 1)
+        .map(|v| v & !(align - 1))
+        .ok_or(BufferRequirementError::TooSmall {
+            needed: usize::MAX,
+            available: workspace.len(),
+        })?;
+    let total =
+        scratch_start
+            .checked_add(codec_workspace)
+            .ok_or(BufferRequirementError::TooSmall {
+                needed: usize::MAX,
+                available: workspace.len(),
+            })?;
+    if workspace.len() < total {
+        return Err(BufferRequirementError::TooSmall {
+            needed: total,
+            available: workspace.len(),
+        });
+    }
+    let (head, tail) = workspace.split_at_mut(scratch_start);
+    Ok((&mut head[..unit_bytes], &mut tail[..codec_workspace]))
+}
+
+pub(crate) fn plan_unit_with_codec<C: UnitCodec + ?Sized>(
+    unit: crate::image::DecodeUnitRef<'_>,
+    unit_memory: crate::image::UnitMemoryPlan,
+    codec: &C,
+    alignment: ByteAlignment,
+) -> Result<(u32, u64), UnitCodecError> {
+    if let Some(budget) = codec.plan_unit(unit, unit_memory) {
+        let CodecUnitBudget {
+            workspace_bytes,
+            extra_work,
+        } = budget?;
+        let needed = unit_workspace_bytes(unit_memory.byte_len(), workspace_bytes, alignment)
+            .ok_or(UnitCodecError::WorkspaceTooSmall)?;
+        return Ok((needed, extra_work));
+    }
+    let profile = ScalarProfile::for_unit(unit).expect("preflighted scalar profile");
+    let profile_work = profile
+        .extra_work(unit_memory)
+        .expect("preflighted profile work");
+    Ok((unit_memory.byte_len(), profile_work))
+}
 
 /// Scalar image reconstruction using one reusable caller-owned unit buffer.
 ///
@@ -62,7 +139,18 @@ impl<'a, 'g> ImageGroups<'a, 'g> {
         requirements: SurfaceRequirements,
         limits: &PayloadLimits,
     ) -> Result<ImageDecodePlan<'a, 'g>, DecodeError> {
-        self.decode_plan_for(DecodeRequest::new(requirements), limits)
+        self.decode_plan_for_with(&BuiltInCodecs, DecodeRequest::new(requirements), limits)
+    }
+
+    /// Preflights every unit using `codec` (falling back to built-in scalar codecs
+    /// whenever `codec.plan_unit` returns `None`) and plans complete reconstruction.
+    pub fn decode_plan_with<C: UnitCodec + ?Sized>(
+        self,
+        codec: &C,
+        requirements: SurfaceRequirements,
+        limits: &PayloadLimits,
+    ) -> Result<ImageDecodePlan<'a, 'g>, DecodeError> {
+        self.decode_plan_for_with(codec, DecodeRequest::new(requirements), limits)
     }
 
     /// Preflights complete reconstruction for explicit execution and memory policy.
@@ -73,6 +161,18 @@ impl<'a, 'g> ImageGroups<'a, 'g> {
     /// Compute and direct-upload requests are rejected before image preflight.
     pub fn decode_plan_for(
         self,
+        request: DecodeRequest,
+        limits: &PayloadLimits,
+    ) -> Result<ImageDecodePlan<'a, 'g>, DecodeError> {
+        self.decode_plan_for_with(&BuiltInCodecs, request, limits)
+    }
+
+    /// Preflights complete reconstruction for explicit execution/memory policy
+    /// using `codec`. The returned [`ImageDecodePlan`] stays `Copy` and carries
+    /// no reference to `codec`; pass `&mut codec` to [`ImageDecodePlan::decode_into_with`].
+    pub fn decode_plan_for_with<C: UnitCodec + ?Sized>(
+        self,
+        codec: &C,
         request: DecodeRequest,
         limits: &PayloadLimits,
     ) -> Result<ImageDecodePlan<'a, 'g>, DecodeError> {
@@ -88,25 +188,24 @@ impl<'a, 'g> ImageGroups<'a, 'g> {
         preflight
             .spend(u64::from(memory.byte_len()) + u64::from(self.image.checksum_bytes))
             .map_err(DecodeError::Image)?;
-        let mut workspace = 0;
-        let mut input_bytes = 0;
+        let mut workspace = 0u32;
+        let mut input_bytes = 0u64;
         let mut input_alignment = ByteAlignment::ONE;
         let mut input_addresses_aligned = true;
         for (index, group) in self.iter().enumerate() {
-            preflight.group(index, group).map_err(DecodeError::Image)?;
+            preflight
+                .group_with(index, group, codec)
+                .map_err(DecodeError::Image)?;
             for unit in group.iter() {
                 input_alignment = input_alignment.max(unit.input_alignment());
                 input_addresses_aligned &= unit.data_address_is_aligned();
                 let unit_memory = unit
                     .memory_plan(SurfaceRequirements::new())
                     .expect("preflighted unit geometry");
-                let profile =
-                    ScalarProfile::new(unit.coding(), self.image().surface().sample_layout())
-                        .expect("preflighted scalar profile");
-                let profile_work = profile
-                    .extra_work(unit_memory)
-                    .expect("preflighted profile work");
-                workspace = workspace.max(unit_memory.byte_len());
+                let (needed_ws, profile_work) =
+                    plan_unit_with_codec(unit, unit_memory, codec, request.workspace_alignment())
+                        .map_err(DecodeError::Codec)?;
+                workspace = workspace.max(needed_ws);
                 input_bytes += unit.data().len() as u64;
                 preflight
                     .spend_replay(
@@ -211,6 +310,20 @@ impl<'a> ImageDecodePlan<'a, '_> {
     where
         'a: 'output,
     {
+        self.decode_into_with(&mut BuiltInCodecs, output, workspace)
+    }
+
+    /// Reconstructs the requested samples using `codec` (falling back to built-in
+    /// scalar decoders when `codec.plan_unit` returns `None`).
+    pub fn decode_into_with<'output, C: UnitCodec + ?Sized>(
+        self,
+        codec: &mut C,
+        output: &'output mut [u8],
+        workspace: &mut [u8],
+    ) -> Result<SurfaceView<'output>, DecodeError>
+    where
+        'a: 'output,
+    {
         let memory = self.memory_plan();
         memory
             .buffer_requirements()
@@ -221,17 +334,42 @@ impl<'a> ImageDecodePlan<'a, '_> {
             .map_err(DecodeError::Workspace)?;
         let output = &mut output[..memory.byte_len() as usize];
         output.fill(0);
+        let ws_align = self.request.workspace_alignment();
         for group in self.groups.iter() {
             for unit in self.scope.units(group, self.memory) {
-                let plan = unit
-                    .decode_plan(SurfaceRequirements::new())
-                    .expect("immutable preflighted unit");
-                let decoded = plan
-                    .decode_into(workspace)
-                    .expect("validated unit workspace");
-                decoded
-                    .copy_region_into(output, self.memory)
-                    .expect("validated unit placement");
+                let unit_memory = unit
+                    .memory_plan(SurfaceRequirements::new())
+                    .expect("immutable preflighted unit geometry");
+                if let Some(budget_res) = codec.plan_unit(unit, unit_memory) {
+                    let budget = budget_res.map_err(DecodeError::Codec)?;
+                    let unit_len = unit_memory.byte_len() as usize;
+                    let (unit_out, codec_ws) =
+                        split_unit_workspace(workspace, unit_len, budget.workspace_bytes, ws_align)
+                            .map_err(DecodeError::Workspace)?;
+                    codec
+                        .decode_unit(unit, unit_memory, None, unit_out, codec_ws)
+                        .map_err(DecodeError::Codec)?;
+                    let decoded = DecodedUnit::from_bytes(unit_memory, unit_out);
+                    decoded
+                        .copy_region_into(output, self.memory)
+                        .expect("validated unit placement");
+                } else {
+                    let plan = unit
+                        .decode_plan(SurfaceRequirements::new())
+                        .map_err(|error| {
+                            DecodeError::Image(EncodedImageError::Unit {
+                                group: 0,
+                                ordinal: 0,
+                                error,
+                            })
+                        })?;
+                    let decoded = plan
+                        .decode_into(workspace)
+                        .expect("validated unit workspace");
+                    decoded
+                        .copy_region_into(output, self.memory)
+                        .expect("validated unit placement");
+                }
             }
         }
         Ok(SurfaceView::from_plan(
@@ -251,6 +389,7 @@ pub enum DecodeError {
     Memory(SurfacePlanError),
     Output(BufferRequirementError),
     Workspace(BufferRequirementError),
+    Codec(UnitCodecError),
 }
 
 #[cfg(test)]

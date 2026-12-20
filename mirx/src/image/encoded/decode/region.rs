@@ -1,6 +1,9 @@
-use super::{DecodeError, EncodedImageError, ImageDecodePlan, ImageGroups, Preflight};
+use super::{
+    DecodeError, EncodedImageError, ImageDecodePlan, ImageGroups, Preflight, unit_workspace_bytes,
+};
 use crate::{
     PayloadLimits,
+    coding::{BuiltInCodecs, UnitCodec},
     image::{
         BufferRequirements, DecodeRequest, DecodeUnitRef, DecodeUnits, EncodedImageView,
         GroupPlanes, Region, RegionMemoryPlan, RegionUnits, SurfaceRequirements, UnitGroup,
@@ -139,12 +142,39 @@ impl<'a, 'g> ImageGroups<'a, 'g> {
         requirements: SurfaceRequirements,
         limits: &PayloadLimits,
     ) -> Result<ImageDecodePlan<'a, 'g>, DecodeError> {
-        self.decode_region_plan_for(requested, DecodeRequest::new(requirements), limits)
+        self.decode_region_plan_for_with(
+            &BuiltInCodecs,
+            requested,
+            DecodeRequest::new(requirements),
+            limits,
+        )
+    }
+
+    /// Preflights selected units via `codec` and plans exact cropped reconstruction.
+    pub fn decode_region_plan_with<C: UnitCodec + ?Sized>(
+        self,
+        codec: &C,
+        requested: Region,
+        requirements: SurfaceRequirements,
+        limits: &PayloadLimits,
+    ) -> Result<ImageDecodePlan<'a, 'g>, DecodeError> {
+        self.decode_region_plan_for_with(codec, requested, DecodeRequest::new(requirements), limits)
     }
 
     /// Preflights cropped reconstruction for explicit execution and memory policy.
     pub fn decode_region_plan_for(
         self,
+        requested: Region,
+        request: DecodeRequest,
+        limits: &PayloadLimits,
+    ) -> Result<ImageDecodePlan<'a, 'g>, DecodeError> {
+        self.decode_region_plan_for_with(&BuiltInCodecs, requested, request, limits)
+    }
+
+    /// Preflights cropped reconstruction for explicit execution/memory policy using `codec`.
+    pub fn decode_region_plan_for_with<C: UnitCodec + ?Sized>(
+        self,
+        codec: &C,
         requested: Region,
         request: DecodeRequest,
         limits: &PayloadLimits,
@@ -161,8 +191,8 @@ impl<'a, 'g> ImageGroups<'a, 'g> {
         preflight
             .spend(u64::from(memory.memory_plan().byte_len()) + 2 * self.len() as u64)
             .map_err(DecodeError::Image)?;
-        let mut workspace = 0;
-        let mut input_bytes = 0;
+        let mut workspace = 0u32;
+        let mut input_bytes = 0u64;
         let mut input_alignment = crate::ByteAlignment::ONE;
         let mut input_addresses_aligned = true;
         let mut checksums = Checksums::default();
@@ -171,7 +201,6 @@ impl<'a, 'g> ImageGroups<'a, 'g> {
             preflight
                 .spend(units.work_bound() * 2)
                 .map_err(DecodeError::Image)?;
-            let mut profile = None;
             let base = self.image.data.descriptor().offset()
                 + self
                     .image
@@ -186,33 +215,38 @@ impl<'a, 'g> ImageGroups<'a, 'g> {
                 input_alignment = input_alignment.max(unit.input_alignment());
                 input_addresses_aligned &= unit.data_address_is_aligned();
                 preflight.add_units(1).map_err(DecodeError::Image)?;
-                let selected_profile = match profile {
-                    Some(profile) => profile,
-                    None => {
-                        let value =
-                            ScalarProfile::new(group.coding(), group.surface().sample_layout())
-                                .map_err(|error| {
-                                    DecodeError::Image(EncodedImageError::Coding {
-                                        group: index,
-                                        error,
-                                    })
-                                })?;
-                        profile = Some(value);
-                        value
-                    }
-                };
                 let ordinal = group
                     .selection()
                     .position(unit.cell())
                     .expect("selected ordinal");
-                let unit_memory = preflight
-                    .unit(index, ordinal, unit, selected_profile)
+                let (unit_memory, custom_budget) = preflight
+                    .unit_with(index, ordinal, unit, codec)
                     .map_err(DecodeError::Image)?;
-                workspace = workspace.max(unit_memory.byte_len());
+                let (needed_ws, profile_work) = match custom_budget {
+                    Some(budget) => (
+                        unit_workspace_bytes(
+                            unit_memory.byte_len(),
+                            budget.workspace_bytes,
+                            request.workspace_alignment(),
+                        )
+                        .ok_or(DecodeError::Codec(
+                            crate::coding::UnitCodecError::WorkspaceTooSmall,
+                        ))?,
+                        budget.extra_work,
+                    ),
+                    None => {
+                        let profile =
+                            ScalarProfile::for_unit(unit).expect("preflighted scalar profile");
+                        (
+                            unit_memory.byte_len(),
+                            profile
+                                .extra_work(unit_memory)
+                                .expect("preflighted profile work"),
+                        )
+                    }
+                };
+                workspace = workspace.max(needed_ws);
                 input_bytes += unit.data().len() as u64;
-                let profile_work = selected_profile
-                    .extra_work(unit_memory)
-                    .expect("preflighted profile work");
                 preflight
                     .spend_replay(
                         unit.data().len(),

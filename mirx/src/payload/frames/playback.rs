@@ -3,11 +3,12 @@ use super::{
 };
 use crate::{
     ByteAlignment, PayloadLimits,
+    coding::{BuiltInCodecs, UnitCodec, UnitCodecError},
     image::{
         AccessCapabilities, BufferRequirementError, BufferRequirements, CacheSync, CoverageBudget,
-        DecodeRequest, DecodeRequestError, EncodedImageError, Preflight, ReferenceMode,
-        ScalarProfile, SurfaceDescriptor, SurfaceMemoryPlan, SurfacePlanError, SurfaceRequirements,
-        SurfaceView, UnitGroup,
+        DecodeRequest, DecodeRequestError, DecodedUnit, EncodedImageError, Preflight,
+        ReferenceMode, SurfaceDescriptor, SurfaceMemoryPlan, SurfacePlanError, SurfaceRequirements,
+        SurfaceView, UnitGroup, plan_unit_with_codec, split_unit_workspace,
     },
 };
 
@@ -83,12 +84,32 @@ impl<'a, 'g> FrameGroups<'a, 'g> {
         requirements: SurfaceRequirements,
         limits: &PayloadLimits,
     ) -> Result<FrameDecodePlan<'a, 'g>, FrameDecodeError> {
-        self.decode_plan_for(DecodeRequest::new(requirements), limits)
+        self.decode_plan_for_with(&BuiltInCodecs, DecodeRequest::new(requirements), limits)
+    }
+
+    /// Preflights one frame via `codec`, falling back to built-in scalar codecs.
+    pub fn decode_plan_with<C: UnitCodec + ?Sized>(
+        self,
+        codec: &C,
+        requirements: SurfaceRequirements,
+        limits: &PayloadLimits,
+    ) -> Result<FrameDecodePlan<'a, 'g>, FrameDecodeError> {
+        self.decode_plan_for_with(codec, DecodeRequest::new(requirements), limits)
     }
 
     /// Preflights one frame for explicit execution and memory policy.
     pub fn decode_plan_for(
         self,
+        request: DecodeRequest,
+        limits: &PayloadLimits,
+    ) -> Result<FrameDecodePlan<'a, 'g>, FrameDecodeError> {
+        self.decode_plan_for_with(&BuiltInCodecs, request, limits)
+    }
+
+    /// Preflights one frame for explicit execution/memory policy via `codec`.
+    pub fn decode_plan_for_with<C: UnitCodec + ?Sized>(
+        self,
+        codec: &C,
         request: DecodeRequest,
         limits: &PayloadLimits,
     ) -> Result<FrameDecodePlan<'a, 'g>, FrameDecodeError> {
@@ -132,7 +153,7 @@ impl<'a, 'g> FrameGroups<'a, 'g> {
         let mut checksum_bytes = 0u64;
         for (group_index, group) in self.iter().enumerate() {
             preflight
-                .group(group_index, group)
+                .group_with(group_index, group, codec)
                 .map_err(FrameDecodeError::Image)?;
             for (ordinal, unit) in group.iter().enumerate() {
                 input_alignment = input_alignment.max(unit.input_alignment());
@@ -140,12 +161,9 @@ impl<'a, 'g> FrameGroups<'a, 'g> {
                 let unit_memory = unit
                     .memory_plan(SurfaceRequirements::new())
                     .expect("preflighted frame unit geometry");
-                let profile =
-                    ScalarProfile::new(unit.coding(), self.frames().surface().sample_layout())
-                        .expect("preflighted scalar profile");
-                let profile_work = profile
-                    .extra_work(unit_memory)
-                    .expect("preflighted scalar work");
+                let (needed_ws, profile_work) =
+                    plan_unit_with_codec(unit, unit_memory, codec, request.workspace_alignment())
+                        .map_err(FrameDecodeError::Codec)?;
                 if composition.blend() == BlendMode::SourceOver {
                     preflight
                         .spend(
@@ -155,7 +173,7 @@ impl<'a, 'g> FrameGroups<'a, 'g> {
                         )
                         .map_err(FrameDecodeError::Image)?;
                 }
-                workspace = workspace.max(unit_memory.byte_len());
+                workspace = workspace.max(needed_ws);
                 input_bytes = input_bytes
                     .checked_add(unit.data().len() as u64)
                     .ok_or(FrameDecodeError::SizeOverflow)?;
@@ -271,6 +289,21 @@ impl<'a> FrameDecodePlan<'a, '_> {
     where
         'a: 'output,
     {
+        self.decode_into_with(&mut BuiltInCodecs, canvas, workspace, backup)
+    }
+
+    /// Applies this frame using `codec` (falling back to built-in scalar decoders
+    /// when `codec.plan_unit` returns `None`).
+    pub fn decode_into_with<'output, C: UnitCodec + ?Sized>(
+        &self,
+        codec: &mut C,
+        canvas: &'output mut [u8],
+        workspace: &mut [u8],
+        backup: &mut [u8],
+    ) -> Result<SurfaceView<'output>, FrameDecodeError>
+    where
+        'a: 'output,
+    {
         self.memory
             .buffer_requirements()
             .validate(canvas)
@@ -293,22 +326,51 @@ impl<'a> FrameDecodePlan<'a, '_> {
         if self.initialize_canvas {
             canvas.fill(0);
         }
+        let ws_align = self.request.workspace_alignment();
         for group in self.groups.iter() {
             for unit in group.iter() {
-                let plan = unit
-                    .decode_plan(SurfaceRequirements::new())
-                    .expect("immutable preflighted frame unit");
-                let decoded = if unit.coding().id() == crate::coding::CodingId::FRAME_DELTA {
-                    let reference = SurfaceView::from_plan(
-                        self.memory,
-                        &*canvas,
-                        self.groups.frames().color_table(),
-                    );
-                    plan.decode_from(reference, workspace)
-                        .expect("validated frame reference and unit workspace")
+                let unit_memory = unit
+                    .memory_plan(SurfaceRequirements::new())
+                    .expect("immutable preflighted frame unit geometry");
+                let decoded = if let Some(budget_res) = codec.plan_unit(unit, unit_memory) {
+                    let budget = budget_res.map_err(FrameDecodeError::Codec)?;
+                    let unit_len = unit_memory.byte_len() as usize;
+                    let (unit_out, codec_ws) =
+                        split_unit_workspace(workspace, unit_len, budget.workspace_bytes, ws_align)
+                            .map_err(FrameDecodeError::Workspace)?;
+                    let reference = (unit.reference() == ReferenceMode::Previous).then(|| {
+                        SurfaceView::from_plan(
+                            self.memory,
+                            &*canvas,
+                            self.groups.frames().color_table(),
+                        )
+                    });
+                    codec
+                        .decode_unit(unit, unit_memory, reference, unit_out, codec_ws)
+                        .map_err(FrameDecodeError::Codec)?;
+                    DecodedUnit::from_bytes(unit_memory, unit_out)
                 } else {
-                    plan.decode_into(workspace)
-                        .expect("validated frame unit workspace")
+                    let plan = unit
+                        .decode_plan(SurfaceRequirements::new())
+                        .map_err(|error| {
+                            FrameDecodeError::Image(EncodedImageError::Unit {
+                                group: 0,
+                                ordinal: 0,
+                                error,
+                            })
+                        })?;
+                    if unit.coding().id() == crate::coding::CodingId::FRAME_DELTA {
+                        let reference = SurfaceView::from_plan(
+                            self.memory,
+                            &*canvas,
+                            self.groups.frames().color_table(),
+                        );
+                        plan.decode_from(reference, workspace)
+                            .expect("validated frame reference and unit workspace")
+                    } else {
+                        plan.decode_into(workspace)
+                            .expect("validated frame unit workspace")
+                    }
                 };
                 match self.composition.blend() {
                     BlendMode::Replace => decoded
@@ -636,12 +698,44 @@ impl<'a> FramesView<'a> {
         limits: &PayloadLimits,
         group_workspace: &mut [Option<UnitGroup<'a>>],
     ) -> Result<FramesPlaybackPlan<'a>, FrameDecodeError> {
-        self.playback_plan_for(DecodeRequest::new(requirements), limits, group_workspace)
+        self.playback_plan_for_with(
+            &BuiltInCodecs,
+            DecodeRequest::new(requirements),
+            limits,
+            group_workspace,
+        )
+    }
+
+    /// Preflights every frame via `codec` and returns exact reusable storage requirements.
+    pub fn playback_plan_with<C: UnitCodec + ?Sized>(
+        self,
+        codec: &C,
+        requirements: SurfaceRequirements,
+        limits: &PayloadLimits,
+        group_workspace: &mut [Option<UnitGroup<'a>>],
+    ) -> Result<FramesPlaybackPlan<'a>, FrameDecodeError> {
+        self.playback_plan_for_with(
+            codec,
+            DecodeRequest::new(requirements),
+            limits,
+            group_workspace,
+        )
     }
 
     /// Preflights every frame for explicit execution and memory policy.
     pub fn playback_plan_for(
         self,
+        request: DecodeRequest,
+        limits: &PayloadLimits,
+        group_workspace: &mut [Option<UnitGroup<'a>>],
+    ) -> Result<FramesPlaybackPlan<'a>, FrameDecodeError> {
+        self.playback_plan_for_with(&BuiltInCodecs, request, limits, group_workspace)
+    }
+
+    /// Preflights every frame for explicit execution/memory policy using `codec`.
+    pub fn playback_plan_for_with<C: UnitCodec + ?Sized>(
+        self,
+        codec: &C,
         request: DecodeRequest,
         limits: &PayloadLimits,
         group_workspace: &mut [Option<UnitGroup<'a>>],
@@ -667,8 +761,11 @@ impl<'a> FramesView<'a> {
             let groups = self
                 .groups_into(frame, group_workspace, &mut budget)
                 .map_err(FrameDecodeError::Frames)?;
-            let plan = groups
-                .decode_plan_for(request, &limits.with_max_raster_work(budget.remaining()))?;
+            let plan = groups.decode_plan_for_with(
+                codec,
+                request,
+                &limits.with_max_raster_work(budget.remaining()),
+            )?;
             required.include(&plan);
         }
 
@@ -944,6 +1041,16 @@ impl<'a> FrameSession<'a, '_> {
     /// write. A short forward move reuses the retained canvas; other seeks
     /// restart from the closest independent recovery frame.
     pub fn present(&mut self, frame: u32) -> Result<SurfaceView<'_>, FrameDecodeError> {
+        self.present_with(frame, &mut BuiltInCodecs)
+    }
+
+    /// Presents `frame` using `codec` (falling back to built-in scalar decoders
+    /// whenever `codec.plan_unit` returns `None`).
+    pub fn present_with<C: UnitCodec + ?Sized>(
+        &mut self,
+        frame: u32,
+        codec: &mut C,
+    ) -> Result<SurfaceView<'_>, FrameDecodeError> {
         if frame >= self.frames.sequence().frame_count() {
             return Err(FrameDecodeError::FrameOutOfBounds(frame));
         }
@@ -955,7 +1062,7 @@ impl<'a> FrameSession<'a, '_> {
             ));
         }
         let (dispose_current, start) = self.replay_start(frame)?;
-        let required = self.preflight_run(dispose_current, start, frame)?;
+        let required = self.preflight_run_with(dispose_current, start, frame, codec)?;
         required
             .workspace()
             .validate(self.unit_workspace)
@@ -969,9 +1076,9 @@ impl<'a> FrameSession<'a, '_> {
             self.dispose_current();
         }
         for replayed in start..frame {
-            self.decode_frame(replayed, true);
+            self.decode_frame_with(replayed, true, codec)?;
         }
-        self.decode_frame(frame, false);
+        self.decode_frame_with(frame, false, codec)?;
         self.current = Some(frame);
         Ok(SurfaceView::from_plan(
             self.memory,
@@ -995,11 +1102,12 @@ impl<'a> FrameSession<'a, '_> {
             .ok_or(FrameDecodeError::FrameOutOfBounds(target))
     }
 
-    fn preflight_run(
+    fn preflight_run_with<C: UnitCodec + ?Sized>(
         &mut self,
         dispose_current: bool,
         start: u32,
         target: u32,
+        codec: &C,
     ) -> Result<ReplayRequirements, FrameDecodeError> {
         // Playback performs the same immutable validation again while applying
         // frames. Reserving half the work bound accounts for both passes.
@@ -1013,7 +1121,7 @@ impl<'a> FrameSession<'a, '_> {
             )?;
         }
         for frame in start..=target {
-            self.preflight_frame(frame, &mut budget, &mut required)?;
+            self.preflight_frame_with(frame, &mut budget, &mut required, codec)?;
         }
         Ok(required)
     }
@@ -1040,18 +1148,19 @@ impl<'a> FrameSession<'a, '_> {
         Ok(())
     }
 
-    fn preflight_frame(
+    fn preflight_frame_with<C: UnitCodec + ?Sized>(
         &mut self,
         frame: u32,
         budget: &mut CoverageBudget,
         required: &mut ReplayRequirements,
+        codec: &C,
     ) -> Result<(), FrameDecodeError> {
         let groups = self
             .group_workspace
             .resolve(self.frames, frame, budget)
             .map_err(FrameDecodeError::Frames)?;
         let limits = self.limits.with_max_raster_work(budget.remaining());
-        let plan = groups.decode_plan_for(self.request, &limits)?;
+        let plan = groups.decode_plan_for_with(codec, self.request, &limits)?;
         budget
             .spend_many(plan.work())
             .map_err(EncodedImageError::Coverage)
@@ -1060,35 +1169,42 @@ impl<'a> FrameSession<'a, '_> {
         Ok(())
     }
 
-    fn execution_plan<'groups>(
+    fn execution_plan_with<'groups, C: UnitCodec + ?Sized>(
         frames: FramesView<'a>,
         request: DecodeRequest,
         limits: PayloadLimits,
         group_workspace: &'groups mut GroupWorkspace<'a, '_>,
         frame: u32,
+        codec: &C,
     ) -> FrameDecodePlan<'a, 'groups> {
         let groups = group_workspace
             .resolve(frames, frame, &mut CoverageBudget::new(u64::MAX))
             .expect("preflighted immutable frame groups");
         groups
-            .decode_plan_for(request, &limits.with_max_raster_work(u64::MAX))
+            .decode_plan_for_with(codec, request, &limits.with_max_raster_work(u64::MAX))
             .expect("preflighted immutable frame decode")
     }
 
-    fn decode_frame(&mut self, frame: u32, dispose: bool) {
-        let plan = Self::execution_plan(
+    fn decode_frame_with<C: UnitCodec + ?Sized>(
+        &mut self,
+        frame: u32,
+        dispose: bool,
+        codec: &mut C,
+    ) -> Result<(), FrameDecodeError> {
+        let plan = Self::execution_plan_with(
             self.frames,
             self.request,
             self.limits,
             &mut self.group_workspace,
             frame,
+            codec,
         );
-        plan.decode_into(self.canvas, self.unit_workspace, self.backup)
-            .expect("preflighted playback buffers");
+        plan.decode_into_with(codec, self.canvas, self.unit_workspace, self.backup)?;
         if dispose {
             plan.dispose_into(self.canvas, self.backup)
                 .expect("preflighted playback disposal");
         }
+        Ok(())
     }
 
     fn dispose_current(&mut self) {
@@ -1128,6 +1244,7 @@ pub enum FrameDecodeError {
     UnsupportedSourceOver(crate::image::SampleLayout),
     Memory(SurfacePlanError),
     Canvas(BufferRequirementError),
+    Codec(UnitCodecError),
     Workspace(BufferRequirementError),
     Backup(BufferRequirementError),
     SizeOverflow,
@@ -1155,6 +1272,7 @@ impl core::fmt::Display for FrameDecodeError {
             }
             Self::Memory(err) => write!(f, "frame surface memory error: {err}"),
             Self::Canvas(err) => write!(f, "frame canvas buffer error: {err}"),
+            Self::Codec(err) => write!(f, "frame unit codec error: {err}"),
             Self::Workspace(err) => write!(f, "frame workspace buffer error: {err}"),
             Self::Backup(err) => write!(f, "frame backup buffer error: {err}"),
             Self::SizeOverflow => f.write_str("frame decode size overflow"),

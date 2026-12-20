@@ -198,6 +198,80 @@ impl StaticChunkProfile for ImageView<'_> {
     }
 }
 
+/// Stateful [`ChunkProfile`] that validates critical `IMAGE` chunks using a custom
+/// or hardware-accelerated [`UnitCodec`](crate::coding::UnitCodec) (falling back
+/// to built-in scalar codecs when `plan_unit` returns `None`).
+pub struct ImageWithCodec<'c, C: ?Sized> {
+    codec: &'c C,
+}
+
+impl<'c, C: crate::coding::UnitCodec + ?Sized> ImageWithCodec<'c, C> {
+    pub const fn new(codec: &'c C) -> Self {
+        Self { codec }
+    }
+}
+
+impl<C: crate::coding::UnitCodec + ?Sized> ChunkProfile for ImageWithCodec<'_, C> {
+    fn preflight_critical(
+        &self,
+        chunk: ChunkRef<'_>,
+        limits: &PayloadLimits,
+    ) -> Result<bool, ReadError> {
+        if chunk.chunk_type() != ChunkType::IMAGE {
+            return Ok(false);
+        }
+        let image = ImageView::open_at(chunk.payload(), chunk.payload_offset()).map_err(|err| {
+            ReadError::CriticalPayload(PayloadValidationError::at_chunk(
+                chunk,
+                PayloadValidationFailure::Image(err),
+            ))
+        })?;
+        if let ImageView::Encoded(encoded) = image {
+            encoded.preflight_with(limits, self.codec).map_err(|err| {
+                ReadError::CriticalPayload(PayloadValidationError::at_chunk(
+                    chunk,
+                    PayloadValidationFailure::Image(ImageReadError::Encoded(err)),
+                ))
+            })?;
+        }
+        Ok(true)
+    }
+}
+
+/// Stateful [`ChunkProfile`] that validates critical `FRAMES` chunks using a custom
+/// or hardware-accelerated [`UnitCodec`](crate::coding::UnitCodec) (falling back
+/// to built-in scalar codecs when `plan_unit` returns `None`).
+pub struct FramesWithCodec<'c, C: ?Sized> {
+    codec: &'c C,
+}
+
+impl<'c, C: crate::coding::UnitCodec + ?Sized> FramesWithCodec<'c, C> {
+    pub const fn new(codec: &'c C) -> Self {
+        Self { codec }
+    }
+}
+
+impl<C: crate::coding::UnitCodec + ?Sized> ChunkProfile for FramesWithCodec<'_, C> {
+    fn preflight_critical(
+        &self,
+        chunk: ChunkRef<'_>,
+        limits: &PayloadLimits,
+    ) -> Result<bool, ReadError> {
+        if chunk.chunk_type() != ChunkType::FRAMES {
+            return Ok(false);
+        }
+        FramesView::open_at(chunk.payload(), chunk.payload_offset(), limits)
+            .and_then(|frames| frames.preflight_with(limits, self.codec))
+            .map_err(|err| {
+                ReadError::CriticalPayload(PayloadValidationError::at_chunk(
+                    chunk,
+                    PayloadValidationFailure::Frames(err),
+                ))
+            })?;
+        Ok(true)
+    }
+}
+
 impl StaticChunkProfile for FontView<'_> {
     fn preflight_critical(chunk: ChunkRef<'_>, limits: &PayloadLimits) -> Result<bool, ReadError> {
         if chunk.chunk_type() != ChunkType::FONT {

@@ -139,10 +139,21 @@ impl Document<'_> {
         image: &EncodedImageAsset<'_>,
         flags: ChunkFlags,
     ) -> Result<ChunkId, EditError> {
+        self.push_encoded_image_with_codec(image, flags, &crate::coding::BuiltInCodecs)
+    }
+
+    /// Appends encoded IMAGE storage validated through a custom [`crate::coding::UnitCodec`],
+    /// allowing private `CodingId` payloads to pass preflight before encoding.
+    pub fn push_encoded_image_with_codec<C: crate::coding::UnitCodec + ?Sized>(
+        &mut self,
+        image: &EncodedImageAsset<'_>,
+        flags: ChunkFlags,
+        codec: &C,
+    ) -> Result<ChunkId, EditError> {
         let limits = self.payload_limits;
         self.push_typed_owned_with(ChunkType::IMAGE, flags, || {
             image
-                .preflight(&limits)
+                .preflight_with(&limits, codec)
                 .map_err(|error| image_encode_error_for_edit(error.into()))?;
             image
                 .encode()
@@ -155,13 +166,22 @@ impl Document<'_> {
         id: ChunkId,
         image: &EncodedImageAsset<'_>,
     ) -> Result<(), EditError> {
+        self.replace_encoded_image_with_codec(id, image, &crate::coding::BuiltInCodecs)
+    }
+
+    pub(super) fn replace_encoded_image_with_codec<C: crate::coding::UnitCodec + ?Sized>(
+        &mut self,
+        id: ChunkId,
+        image: &EncodedImageAsset<'_>,
+        codec: &C,
+    ) -> Result<(), EditError> {
         let limits = self.payload_limits;
         self.replace_typed_owned_with(
             id,
             ChunkType::IMAGE,
             || {
                 image
-                    .preflight(&limits)
+                    .preflight_with(&limits, codec)
                     .map_err(|error| image_encode_error_for_edit(error.into()))?;
                 Ok(*image)
             },

@@ -68,6 +68,18 @@ impl<'document, 'source> DocumentChunkMut<'document, 'source> {
         self.document.replace_encoded_image(id, image)
     }
 
+    /// Replaces IMAGE storage with already encoded samples validated via a custom
+    /// [`crate::coding::UnitCodec`].
+    pub fn replace_encoded_image_with_codec<C: crate::coding::UnitCodec + ?Sized>(
+        &mut self,
+        image: &crate::image::EncodedImageAsset<'_>,
+        codec: &C,
+    ) -> Result<(), EditError> {
+        let id = self.id();
+        self.document
+            .replace_encoded_image_with_codec(id, image, codec)
+    }
+
     /// Replaces this chunk with a borrowed [`ImageView`] without decoding or
     /// re-encoding encoded image storage.
     pub fn replace_image_view(&mut self, image: ImageView<'source>) -> Result<(), EditError> {

@@ -1,6 +1,7 @@
 use super::{EncodedImageError, EncodedImageView, groups::GroupSource};
 use crate::{
     PayloadLimits,
+    coding::{BuiltInCodecs, CodecUnitBudget, UnitCodec},
     image::{
         CoverageBudget, DecodeUnitRef, SurfaceRequirements, UnitDecodeError, UnitGroup,
         UnitMemoryPlan, units::ScalarProfile,
@@ -109,8 +110,16 @@ impl<'a> Preflight<'a> {
     /// Adds static coverage and scalar syntax, without resetting resource counters.
     /// DATA integrity is scheduled separately by the complete media caller.
     pub(crate) fn image(&mut self, image: EncodedImageView<'_>) -> Result<(), EncodedImageError> {
+        self.image_with(image, &BuiltInCodecs)
+    }
+
+    pub(crate) fn image_with<C: UnitCodec + ?Sized>(
+        &mut self,
+        image: EncodedImageView<'_>,
+        codec: &C,
+    ) -> Result<(), EncodedImageError> {
         self.add_groups(image.group_count())?;
-        self.groups(image.group_source())
+        self.groups_with(image.group_source(), codec)
     }
 
     /// Charges a validated media payload's derived DATA size before scanning it.
@@ -129,27 +138,37 @@ impl<'a> Preflight<'a> {
             .map_err(EncodedImageError::Coverage)
     }
 
+    #[cfg(test)]
     pub(super) fn groups(&mut self, source: GroupSource<'_>) -> Result<(), EncodedImageError> {
+        self.groups_with(source, &BuiltInCodecs)
+    }
+
+    pub(super) fn groups_with<C: UnitCodec + ?Sized>(
+        &mut self,
+        source: GroupSource<'_>,
+        codec: &C,
+    ) -> Result<(), EncodedImageError> {
         let metadata = source.metadata()?;
         metadata.validate_groups(&mut self.budget)?;
         for index in 0..metadata.group_count() {
             let record = metadata.record(index)?;
             self.spend(metadata.resolution_cost(record))?;
-            self.group(index, source.resolve_record(index, record)?.0)?;
+            self.group_with(index, source.resolve_record(index, record)?.0, codec)?;
         }
         Ok(())
     }
 
-    pub(crate) fn native_groups(
+    pub(crate) fn native_groups_with<C: UnitCodec + ?Sized>(
         &mut self,
         surface: crate::image::SurfaceDescriptor,
         groups: &[UnitGroup<'_>],
+        codec: &C,
     ) -> Result<(), EncodedImageError> {
         surface
             .validate_coverage(groups, &mut self.budget)
             .map_err(EncodedImageError::Coverage)?;
         for (index, &group) in groups.iter().enumerate() {
-            self.group(index, group)?;
+            self.group_with(index, group, codec)?;
         }
         Ok(())
     }
@@ -162,20 +181,24 @@ impl<'a> Preflight<'a> {
         self.limits.max_raster_work() - self.budget.remaining()
     }
 
-    pub(crate) fn group(
+    pub(crate) fn group_with<C: UnitCodec + ?Sized>(
         &mut self,
         index: usize,
         group: UnitGroup<'_>,
+        codec: &C,
     ) -> Result<(), EncodedImageError> {
         self.add_units(group.len() as u64)?;
-        let profile = ScalarProfile::new(group.coding(), group.surface().sample_layout()).map_err(
-            |error| EncodedImageError::Coding {
-                group: index,
-                error,
-            },
-        )?;
+        if group.is_empty() {
+            ScalarProfile::new(group.coding(), group.surface().sample_layout()).map_err(
+                |error| EncodedImageError::Coding {
+                    group: index,
+                    error,
+                },
+            )?;
+            return Ok(());
+        }
         for (ordinal, unit) in group.iter().enumerate() {
-            self.unit(index, ordinal, unit, profile)?;
+            let _ = self.unit_with(index, ordinal, unit, codec)?;
         }
         Ok(())
     }
@@ -228,6 +251,53 @@ impl<'a> Preflight<'a> {
         Ok(memory)
     }
 
+    pub(crate) fn unit_with<C: UnitCodec + ?Sized>(
+        &mut self,
+        index: usize,
+        ordinal: usize,
+        unit: DecodeUnitRef<'_>,
+        codec: &C,
+    ) -> Result<(UnitMemoryPlan, Option<CodecUnitBudget>), EncodedImageError> {
+        let fail = |error| EncodedImageError::Unit {
+            group: index,
+            ordinal,
+            error,
+        };
+        let memory = unit
+            .memory_plan(SurfaceRequirements::new())
+            .map_err(|error| fail(UnitDecodeError::Memory(error)))?;
+        let size = memory.sample_byte_len();
+        if size > self.limits.max_decoded_bytes() {
+            return Err(EncodedImageError::DecodedUnitTooLarge {
+                group: index,
+                ordinal,
+                limit: self.limits.max_decoded_bytes(),
+                actual: size,
+            });
+        }
+        if let Some(plan_result) = codec.plan_unit(unit, memory) {
+            let budget = plan_result.map_err(|err| fail(UnitDecodeError::Codec(err)))?;
+            let work = (size as u64)
+                .checked_add(unit.data().len() as u64)
+                .and_then(|work| work.checked_add(budget.extra_work))
+                .ok_or(EncodedImageError::SizeOverflow)?;
+            self.spend(work)?;
+            return Ok((memory, Some(budget)));
+        }
+        let profile = ScalarProfile::for_unit(unit).map_err(|error| EncodedImageError::Coding {
+            group: index,
+            error,
+        })?;
+        let profile_work = profile.extra_work(memory).map_err(fail)?;
+        let work = (size as u64)
+            .checked_add(unit.data().len() as u64)
+            .and_then(|work| work.checked_add(profile_work))
+            .ok_or(EncodedImageError::SizeOverflow)?;
+        self.spend(work)?;
+        profile.plan(unit.data(), memory).map_err(fail)?;
+        Ok((memory, None))
+    }
+
     pub(crate) fn spend_replay(
         &mut self,
         input: usize,
@@ -259,8 +329,18 @@ impl EncodedImageView<'_> {
     /// Target-specific stride, addresses and allocation requirements remain a
     /// separate decode-plan concern.
     pub fn preflight(self, limits: &PayloadLimits) -> Result<(), EncodedImageError> {
+        self.preflight_with(limits, &BuiltInCodecs)
+    }
+
+    /// Checks static groups, unit coding via `codec` (falling back to built-in
+    /// scalar codecs when `codec.plan_unit` returns `None`), and DATA integrity.
+    pub fn preflight_with<C: UnitCodec + ?Sized>(
+        self,
+        limits: &PayloadLimits,
+        codec: &C,
+    ) -> Result<(), EncodedImageError> {
         let mut preflight = Preflight::new(limits, 0)?;
-        preflight.image(self)?;
+        preflight.image_with(self, codec)?;
         preflight.data(self.media, self.checksum_bytes)
     }
 }

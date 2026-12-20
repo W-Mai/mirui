@@ -360,6 +360,10 @@ impl<'a> FrequencyUnitDecodePlan<'a> {
     }
 }
 impl<'a> DecodedUnit<'a> {
+    pub(crate) const fn from_bytes(memory: UnitMemoryPlan, bytes: &'a [u8]) -> Self {
+        Self { memory, bytes }
+    }
+
     pub const fn memory_plan(self) -> UnitMemoryPlan {
         self.memory
     }
@@ -413,4 +417,5 @@ pub enum UnitDecodeError {
     Reference(SurfaceCopyError),
     Memory(SurfacePlanError),
     Output(BufferRequirementError),
+    Codec(crate::coding::UnitCodecError),
 }

@@ -21,6 +21,7 @@ mod timeline;
 #[path = "frames/timing.rs"]
 mod timing;
 
+pub use crate::reader::FramesWithCodec;
 pub use composition::{
     FrameComposition, FrameCompositionError, FrameCompositionOverride, FrameCompositionTable,
 };

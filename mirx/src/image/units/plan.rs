@@ -75,7 +75,8 @@ impl UnitMemoryPlan {
         self.surface
     }
 
-    pub(crate) fn sample_byte_len(self) -> usize {
+    /// Tight byte length of all selected planes' logical rows without stride padding.
+    pub fn sample_byte_len(self) -> usize {
         self.planes().fold(0usize, |total, plane| {
             let geometry = plane.geometry();
             (geometry.minimum_stride().expect("planned sample row") as usize)
@@ -83,6 +84,32 @@ impl UnitMemoryPlan {
                 .and_then(|bytes| total.checked_add(bytes))
                 .expect("logical rows fit the checked unit allocation")
         })
+    }
+
+    /// Expands tightly packed selected-plane sample bytes (`tight[..self.sample_byte_len()]`)
+    /// into `output[..self.byte_len()]`, zeroing all stride/alignment padding and masking
+    /// unused sub-byte row tail bits.
+    ///
+    /// Intended for custom [`crate::coding::UnitCodec`] implementations whose decoder
+    /// writes tight pixels into a staging workspace.
+    pub fn expand_tight_into(
+        self,
+        tight: &[u8],
+        output: &mut [u8],
+    ) -> Result<(), crate::coding::UnitCodecError> {
+        let sample_len = self.sample_byte_len();
+        let out_len = self.byte_len() as usize;
+        if tight.len() < sample_len {
+            return Err(crate::coding::UnitCodecError::WorkspaceTooSmall);
+        }
+        if output.len() < out_len {
+            return Err(crate::coding::UnitCodecError::OutputTooSmall);
+        }
+        let dst = &mut output[..out_len];
+        dst[..sample_len].copy_from_slice(&tight[..sample_len]);
+        super::output::UnitOutput::expand_tight(self, dst);
+        super::output::UnitOutput::mask_row_tails(self, dst);
+        Ok(())
     }
 
     pub const fn requirements(self) -> SurfaceRequirements {

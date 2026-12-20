@@ -569,6 +569,17 @@ impl<'a> EncodedImageAsset<'a> {
     /// or group table is allocated. Low-level encoding alone checks metadata,
     /// not profile support; this explicit gate admits typed document edits.
     pub fn preflight(self, limits: &crate::PayloadLimits) -> Result<(), ImageEncodeError> {
+        self.preflight_with(limits, &crate::coding::BuiltInCodecs)
+    }
+
+    /// Validates metadata, unit coding via `codec` (falling back to built-in
+    /// scalar codecs when `codec.plan_unit` returns `None`), and resource
+    /// limits before allocation.
+    pub fn preflight_with<C: crate::coding::UnitCodec + ?Sized>(
+        self,
+        limits: &crate::PayloadLimits,
+        codec: &C,
+    ) -> Result<(), ImageEncodeError> {
         let mut preflight = Preflight::new(limits, 0).map_err(ImageEncodeError::Preflight)?;
         let group_count = match self.groups {
             AssetGroups::Authored(groups) => groups.len(),
@@ -594,7 +605,7 @@ impl<'a> EncodedImageAsset<'a> {
         preflight
             .spend(plan.payload_len as u64)
             .map_err(ImageEncodeError::Preflight)?;
-        storage.preflight_in(&mut preflight)?;
+        storage.preflight_in_with(&mut preflight, codec)?;
         preflight
             .spend(plan.data_len as u64)
             .map_err(ImageEncodeError::Preflight)
@@ -945,12 +956,20 @@ impl<'a> StoragePlan<'a> {
         &self,
         preflight: &mut Preflight<'_>,
     ) -> Result<(), ImageEncodeError> {
+        self.preflight_in_with(preflight, &crate::coding::BuiltInCodecs)
+    }
+
+    pub(crate) fn preflight_in_with<C: crate::coding::UnitCodec + ?Sized>(
+        &self,
+        preflight: &mut Preflight<'_>,
+        codec: &C,
+    ) -> Result<(), ImageEncodeError> {
         if let Some(groups) = self.asset.authored_groups() {
             preflight
                 .add_groups(groups.len())
                 .map_err(ImageEncodeError::Preflight)?;
             preflight
-                .native_groups(self.asset.surface, groups)
+                .native_groups_with(self.asset.surface, groups, codec)
                 .map_err(ImageEncodeError::Preflight)
         } else {
             let source = self.source();
@@ -963,7 +982,7 @@ impl<'a> StoragePlan<'a> {
                 )
                 .map_err(ImageEncodeError::Preflight)?;
             preflight
-                .groups(source)
+                .groups_with(source, codec)
                 .map_err(ImageEncodeError::Preflight)
         }
     }

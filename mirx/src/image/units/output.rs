@@ -198,4 +198,23 @@ impl<'a> UnitOutput<'a> {
         }
         output[clear_from..memory.byte_len() as usize].fill(0);
     }
+
+    pub(super) fn mask_row_tails(memory: UnitMemoryPlan, output: &mut [u8]) {
+        for plane in memory.planes() {
+            let geometry = plane.geometry();
+            let mask = geometry.row_tail_mask();
+            if mask == 0xff {
+                continue;
+            }
+            let row_len = geometry.minimum_stride().expect("sample row") as usize;
+            let target = plane.memory();
+            for row in 0..geometry.height() {
+                let last = target.data_offset() as usize
+                    + row as usize * target.stride() as usize
+                    + row_len
+                    - 1;
+                output[last] &= mask;
+            }
+        }
+    }
 }

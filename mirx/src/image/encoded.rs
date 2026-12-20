@@ -22,6 +22,7 @@ pub use layout::{EncodedImageLayout, ImageGroupLayout};
 pub use scan::EncodedImageScan;
 mod preflight;
 pub use decode::{DecodeError, ImageDecodePlan};
+pub(crate) use decode::{plan_unit_with_codec, split_unit_workspace};
 pub use encode::EncodedImageAsset;
 pub(crate) use encode::StoragePlan;
 pub use preflight::ImageValidation;

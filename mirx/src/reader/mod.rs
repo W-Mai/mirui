@@ -26,8 +26,8 @@ pub use flat_layout::FlatImageLayout;
 pub use limits::PayloadLimits;
 pub use options::{ReadOptions, TrailingBytesPolicy, UnknownCriticalPolicy};
 pub use preflight::{
-    ChunkProfile, ChunkView, PayloadLocation, PayloadValidationError, PayloadValidationFailure,
-    StaticChunkProfile,
+    ChunkProfile, ChunkView, FramesWithCodec, ImageWithCodec, PayloadLocation,
+    PayloadValidationError, PayloadValidationFailure, StaticChunkProfile,
 };
 pub(crate) use preflight::{PreflightStatus, preflight_chunk, require_understood_critical};
 

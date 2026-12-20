@@ -1064,6 +1064,35 @@ impl<'a> FramesView<'a> {
         self.media.validate_data().map_err(FramesError::Media)
     }
 
+    /// Validates DATA integrity and every unit group across the sequence using
+    /// `codec` (falling back to built-in scalar codecs when `codec.plan_unit`
+    /// returns `None`), without allocating a group workspace.
+    pub fn preflight_with<C: crate::coding::UnitCodec + ?Sized>(
+        self,
+        limits: &PayloadLimits,
+        codec: &C,
+    ) -> Result<(), FramesError> {
+        self.validate_data()?;
+        let source = self.group_source();
+        let metadata = source.metadata().map_err(FramesError::Storage)?;
+        let mut preflight = crate::image::Preflight::new(limits, metadata.group_count())
+            .map_err(FramesError::Storage)?;
+        for index in 0..metadata.group_count() {
+            let record = metadata.record(index).map_err(FramesError::Storage)?;
+            preflight
+                .spend(metadata.resolution_cost(record))
+                .map_err(FramesError::Storage)?;
+            let group = source
+                .resolve_record(index, record)
+                .map_err(FramesError::Storage)?
+                .0;
+            preflight
+                .group_with(index, group, codec)
+                .map_err(FramesError::Storage)?;
+        }
+        Ok(())
+    }
+
     fn group_source(self) -> GroupSource<'a> {
         GroupSource {
             surface: self.surface,

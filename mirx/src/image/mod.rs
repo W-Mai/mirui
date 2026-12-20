@@ -75,6 +75,7 @@ mod surface;
 mod units;
 mod view;
 
+pub use crate::reader::ImageWithCodec;
 pub use access::AccessCapabilities;
 pub(crate) use atlas::ATLAS_REGION_LEN;
 pub use atlas::{AtlasMap, AtlasMapError, AtlasRegions};
@@ -87,12 +88,12 @@ pub use color::{
 };
 pub use coverage::{CoverageBudget, CoverageError};
 pub use encode::{ImageEncodeError, RawImageAsset};
-pub(crate) use encoded::Preflight;
 pub use encoded::{
     DecodeError, EncodedImageAsset, EncodedImageError, EncodedImageLayout, EncodedImageScan,
     EncodedImageView, ImageDecodePlan, ImageGroupIter, ImageGroupLayout, ImageGroups,
     ImageValidation,
 };
+pub(crate) use encoded::{Preflight, plan_unit_with_codec, split_unit_workspace};
 pub use execution::{
     CacheSync, DecodeExecution, DecodeRequest, DecodeRequestError, MemoryPlacement,
 };
@@ -114,7 +115,6 @@ pub use region::RegionMemoryPlan;
 pub use samples::read_index_at;
 pub(crate) use surface::SURFACE_RECORD_LEN;
 pub use surface::{SurfaceDescriptor, SurfaceError, SurfaceFlags, SurfaceRecordError};
-pub(crate) use units::ScalarProfile;
 pub use units::{
     DecodeUnitRef, DecodeUnits, DecodedUnit, EncodedGroupError, GroupPlanes, ReferenceMode,
     RegionUnits, UnitDecodeError, UnitDecodePlan, UnitGroup, UnitGroupBuilder, UnitGroupError,
