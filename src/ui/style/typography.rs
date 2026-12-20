@@ -228,8 +228,20 @@ impl<'a> Typography<'a> {
     }
 
     pub(crate) fn inherited(world: &'a World, entity: Entity, style: &'a Style) -> Self {
-        let parents = world.storage::<Parent>();
-        let styles = world.storage::<Style>();
+        Self::inherited_with(
+            world.storage::<Parent>(),
+            world.storage::<Style>(),
+            entity,
+            style,
+        )
+    }
+
+    pub(crate) fn inherited_with(
+        parents: Option<&'a crate::ecs::SparseSet<Parent>>,
+        styles: Option<&'a crate::ecs::SparseSet<Style>>,
+        entity: Entity,
+        style: &'a Style,
+    ) -> Self {
         let ancestors = core::iter::successors(Some(entity), |child| Some(parents?.get(*child)?.0))
             .skip(1)
             .filter_map(|ancestor| styles?.get(ancestor));

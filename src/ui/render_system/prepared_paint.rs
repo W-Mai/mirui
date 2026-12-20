@@ -63,6 +63,18 @@ impl PaintVisibility {
             Self::Unclipped
         }
     }
+
+    fn resolve_with(
+        world: &World,
+        entity: Entity,
+        lookup: &crate::ui::branch::VisibilityLookup,
+    ) -> Self {
+        if lookup.is_effectively_hidden(entity) {
+            Self::Hidden
+        } else {
+            Self::resolve_clip(world, entity)
+        }
+    }
 }
 
 impl PreparedPaint {
@@ -331,6 +343,31 @@ pub(super) fn visibility(
         .map(|node| &node.visibility);
     let visibility = match entry.map(Cell::get) {
         Some(PaintVisibility::Unknown) | None => PaintVisibility::resolve(world, entity),
+        Some(PaintVisibility::Visible) => PaintVisibility::resolve_clip(world, entity),
+        Some(visibility) => return visibility,
+    };
+    if let Some(entry) = entry {
+        entry.set(visibility);
+    }
+    visibility
+}
+
+/// `visibility` with a pre-hoisted `VisibilityLookup` (render walk avoids
+/// per-node `is_effectively_hidden` storage probes on cache misses).
+pub(super) fn visibility_with(
+    world: &World,
+    entity: Entity,
+    position: usize,
+    preparation: Option<&PreparedPaint>,
+    lookup: &crate::ui::branch::VisibilityLookup,
+) -> PaintVisibility {
+    let entry = preparation
+        .and_then(|prepared| prepared.nodes.get(position))
+        .map(|node| &node.visibility);
+    let visibility = match entry.map(Cell::get) {
+        Some(PaintVisibility::Unknown) | None => {
+            PaintVisibility::resolve_with(world, entity, lookup)
+        }
         Some(PaintVisibility::Visible) => PaintVisibility::resolve_clip(world, entity),
         Some(visibility) => return visibility,
     };
