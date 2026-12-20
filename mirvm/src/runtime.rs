@@ -6208,7 +6208,12 @@ fn decode_bundle_assets(
     if count == 0 {
         return Ok(Vec::new());
     }
-    let reader = mirx::Reader::open(module.raw_bytes()).map_err(|_| VmError::Container)?;
+    let limits = mirui::render::mirx::MirxDecodeOptions::new().limits();
+    let reader = mirx::Reader::open_with(
+        module.raw_bytes(),
+        &mirx::reader::ReadOptions::new().with_payload_limits(&limits),
+    )
+    .map_err(|_| VmError::Container)?;
     let mut budget = AssetBudget::new(max_bytes as usize);
     let mut decoded = asset_items(&mut budget, usize::from(count))?;
     let mut cumulative_image_bytes: usize = 0;
@@ -6233,7 +6238,7 @@ fn decode_bundle_assets(
                     asset_string(&mut budget, name)?,
                     size,
                     module.payload(chunk.payload())?,
-                    &mirx::reader::PayloadLimits::EMBEDDED,
+                    &limits,
                 )
                 .map_err(|_| VmError::AssetLoadFailed)?;
                 decoded.push(DecodedBundleAsset::Font {
@@ -6242,11 +6247,8 @@ fn decode_bundle_assets(
                 });
             }
             BundleAssetKind::I18n => {
-                let meta_view = mirx::meta::MetaView::open(
-                    chunk.payload(),
-                    &mirx::reader::PayloadLimits::EMBEDDED,
-                )
-                .map_err(|_| VmError::AssetLoadFailed)?;
+                let meta_view = mirx::meta::MetaView::open(chunk.payload(), &limits)
+                    .map_err(|_| VmError::AssetLoadFailed)?;
                 let count = meta_view
                     .entries()
                     .filter(|entry| {
@@ -6288,7 +6290,7 @@ fn decode_bundle_assets(
             }
             BundleAssetKind::Frames => {
                 let frames = chunk
-                    .frames(&mirx::reader::PayloadLimits::EMBEDDED)
+                    .frames(&limits)
                     .map_err(|_| VmError::AssetLoadFailed)?
                     .ok_or(VmError::AssetLoadFailed)?;
                 let (playback, texture) =
@@ -6300,7 +6302,6 @@ fn decode_bundle_assets(
                 });
             }
             BundleAssetKind::Vector => {
-                let limits = mirx::reader::PayloadLimits::EMBEDDED;
                 let vector = chunk
                     .vector(&limits)
                     .map_err(|_| VmError::AssetLoadFailed)?

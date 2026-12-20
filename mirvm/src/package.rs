@@ -179,7 +179,10 @@ pub fn inspect_mrvm(mrvm_bytes: &[u8]) -> Result<InspectReport, PackageError> {
 
 /// Verify and inspect a `.mirx` package containing a `ChunkType::MODULE` chunk.
 pub fn inspect_mirx(mirx_bytes: &[u8]) -> Result<InspectReport, PackageError> {
-    let reader = mirx::Reader::open(mirx_bytes)?;
+    let reader = mirx::Reader::open_with(
+        mirx_bytes,
+        &mirx::reader::ReadOptions::host().allow_unknown_critical(),
+    )?;
     let chunk = reader
         .primary()
         .filter(|c| c.chunk_type() == mirx::ChunkType::MODULE)
@@ -307,9 +310,17 @@ pub struct BundleImage<'a> {
 
 impl<'a> BundleImage<'a> {
     /// Open a pre-encoded `.mirx` image container (flat or chunked) for
-    /// zero-reencode grafting while preserving original chunk flags.
+    /// zero-reencode grafting using [`PayloadLimits::EMBEDDED`] while
+    /// preserving original chunk flags.
     pub fn from_mirx(bytes: &'a [u8]) -> Result<Self, PackageError> {
-        let reader = Reader::open(bytes)?;
+        Self::from_mirx_with(bytes, &PayloadLimits::EMBEDDED)
+    }
+
+    /// Open a pre-encoded `.mirx` image container (flat or chunked) for
+    /// zero-reencode grafting with explicit [`PayloadLimits`].
+    pub fn from_mirx_with(bytes: &'a [u8], limits: &PayloadLimits) -> Result<Self, PackageError> {
+        let options = mirx::reader::ReadOptions::new().with_payload_limits(limits);
+        let reader = Reader::open_with(bytes, &options)?;
         if let Some(flat) = reader.flat_image() {
             return Ok(Self::from(flat));
         }
@@ -476,12 +487,10 @@ impl<'a> BundleFrames<'a> {
         self
     }
 
-    fn view(&self) -> Result<FramesView<'_>, mirx::frames::FramesError> {
+    fn view(&self, limits: &PayloadLimits) -> Result<FramesView<'_>, mirx::frames::FramesError> {
         match &self.payload {
             FramesPayload::View(view) => Ok(**view),
-            FramesPayload::Encoded(encoded) => {
-                FramesView::open(encoded.payload(), &PayloadLimits::EMBEDDED)
-            }
+            FramesPayload::Encoded(encoded) => FramesView::open(encoded.payload(), limits),
         }
     }
 }
@@ -549,16 +558,28 @@ pub struct ModulePackage<'a> {
     mrvm_bytes: Cow<'a, [u8]>,
     i18n_overlay: Vec<(Locale, String, String)>,
     assets: Vec<PackagedAsset<'a>>,
+    payload_limits: PayloadLimits,
 }
 
 impl<'a> ModulePackage<'a> {
     /// Start packaging a verified `MRVM` bytecode buffer (borrowed or owned).
+    ///
+    /// Defaults to target-appropriate MIRX payload limits (`PayloadLimits::HOST`
+    /// with `std`, `PayloadLimits::EMBEDDED` on `no_std`).
     pub fn new(mrvm_bytes: impl Into<Cow<'a, [u8]>>) -> Self {
         Self {
             mrvm_bytes: mrvm_bytes.into(),
             i18n_overlay: Vec::new(),
             assets: Vec::new(),
+            payload_limits: mirui::render::mirx::MirxDecodeOptions::new().limits(),
         }
+    }
+
+    /// Override the MIRX [`PayloadLimits`] used while validating and encoding
+    /// bundled assets into the container.
+    pub const fn with_payload_limits(mut self, limits: &PayloadLimits) -> Self {
+        self.payload_limits = *limits;
+        self
     }
 
     /// Attach one co-packaged i18n overlay entry `(locale, key, value)`.
@@ -691,7 +712,7 @@ impl<'a> ModulePackage<'a> {
 
         let has_assets = !self.i18n_overlay.is_empty() || !self.assets.is_empty();
         if !has_assets {
-            let mut doc = mirx::Document::new();
+            let mut doc = mirx::Document::new_with_limits(&self.payload_limits);
             let mod_id = doc.push_module(&self.mrvm_bytes)?;
             doc.set_primary(mod_id)?;
             return Ok(doc.encode(&EncodeOptions::default())?);
@@ -729,14 +750,15 @@ impl<'a> ModulePackage<'a> {
                 }
                 PackagedAsset::Frames { name, frames } => {
                     let view = frames
-                        .view()
+                        .view(&self.payload_limits)
                         .map_err(|_| PackageError::InvalidFrames(name.clone()))?;
                     crate::frames::validate_layout(view)
                         .map_err(|_| PackageError::InvalidFrames(name.clone()))?;
                     let mut groups = alloc::vec![None; view.group_workspace_len()];
                     FramesPlan::from_frames_view(
                         view,
-                        mirui::render::mirx::MirxDecodeOptions::new(),
+                        mirui::render::mirx::MirxDecodeOptions::new()
+                            .with_limits(&self.payload_limits),
                         &mut groups,
                     )
                     .map_err(|_| PackageError::InvalidFrames(name.clone()))?;
@@ -773,7 +795,7 @@ impl<'a> ModulePackage<'a> {
 
         let patched_mrvm = append_bundle_assets(&self.mrvm_bytes, &entries)?;
 
-        let mut doc = mirx::Document::new();
+        let mut doc = mirx::Document::new_with_limits(&self.payload_limits);
         let mod_id = doc.push_module(&patched_mrvm)?;
         doc.set_primary(mod_id)?;
 
@@ -833,7 +855,9 @@ impl<'a> ModulePackage<'a> {
                     doc.push_image(&img)?;
                 }
                 PackagedAsset::Frames { frames, .. } => {
-                    let view = frames.view().expect("validated FRAMES layout");
+                    let view = frames
+                        .view(&self.payload_limits)
+                        .expect("validated FRAMES layout");
                     doc.push_frames_view_with_flags(view, frames.flags)?;
                 }
                 PackagedAsset::Vector { vector, .. } => match &vector.payload {

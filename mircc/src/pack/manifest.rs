@@ -31,6 +31,10 @@ pub struct ModuleSection {
     pub strip_previews: bool,
     #[serde(default)]
     pub strip_reflection: bool,
+    /// Optional MIRX payload limit profile (`"host"` or `"embedded"`).
+    /// Defaults to `"host"` when omitted.
+    #[serde(default)]
+    pub profile: Option<String>,
 }
 
 #[derive(Debug, Clone, Default, Deserialize)]
@@ -224,6 +228,13 @@ impl Manifest {
             return Err(PackError::Manifest(
                 "`[module].entry` must not be empty".to_string(),
             ));
+        }
+        if let Some(profile) = self.module.profile.as_deref()
+            && !matches!(profile, "host" | "embedded")
+        {
+            return Err(PackError::Manifest(format!(
+                "`[module].profile` must be \"host\" or \"embedded\", got \"{profile}\""
+            )));
         }
         for (name, spec) in &self.assets.images {
             spec.validate(name)?;

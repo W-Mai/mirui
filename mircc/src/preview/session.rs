@@ -1451,8 +1451,7 @@ fn load_payload(target: &PreviewTarget, config: &PreviewConfig) -> Result<Compil
 }
 
 fn extract_mrvm_from_mirx(mirx_bytes: &[u8]) -> Result<Vec<u8>, String> {
-    let reader =
-        mirx::Reader::open(mirx_bytes).map_err(|err| format!("invalid MIRX container: {err:?}"))?;
+    let reader = super::assets::open_host_mirx(mirx_bytes)?;
     let chunk = reader
         .primary()
         .filter(|c| c.chunk_type() == mirx::ChunkType::MODULE)

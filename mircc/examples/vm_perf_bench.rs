@@ -267,7 +267,7 @@ mod native_view_bench {
     pub fn tile_render(component: component!(), paint: paint!()) {
         let r = paint.rect();
         let t = paint.transform().compose(&Transform::translate(r.x, r.y));
-        let fill = Paint::Color(component.color.into());
+        let fill = Paint::Color(component.color);
         paint.draw(&DrawCommand::FillPath {
             path: &TRI,
             transform: t,

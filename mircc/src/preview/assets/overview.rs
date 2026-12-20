@@ -37,7 +37,7 @@ const MAX_OVERVIEW_ITEMS: usize = 256;
 enum ThumbMedia {
     Texture(Handle<Texture<'static>>),
     Vector(Rc<Scene>, (f32, f32, f32, f32)),
-    FontGlyph,
+    GlyphBadge(&'static str),
 }
 
 #[derive(Clone)]
@@ -103,7 +103,7 @@ fn overview_thumb_view(comp: component!(), paint: paint!(), theme: res!(Theme)) 
             let resolver = SliceResolver::new(&fonts, &textures);
             paint.replay_transformed(&scene.ops, &resolver, xf);
         }
-        ThumbMedia::FontGlyph => {}
+        ThumbMedia::GlyphBadge(_) => {}
     }
 }
 
@@ -124,23 +124,25 @@ fn decode_tile_media(
     match entry.kind {
         AssetKind::Image => decode_image_asset(reader, mirx_bytes, entry.index)
             .map(|d| ThumbMedia::Texture(Handle::new(d.tex)))
-            .unwrap_or(ThumbMedia::FontGlyph),
+            .unwrap_or(ThumbMedia::GlyphBadge("IMG")),
         AssetKind::Frames => reader
             .chunks()
             .nth(entry.index)
             .and_then(|c| decode_frames_thumb(c.payload()))
             .map(ThumbMedia::Texture)
-            .unwrap_or(ThumbMedia::FontGlyph),
+            .unwrap_or(ThumbMedia::GlyphBadge("FRM")),
         AssetKind::Vector => reader
             .chunks()
             .nth(entry.index)
-            .and_then(|c| Scene::decode(c.payload()).ok())
+            .and_then(|c| Scene::decode_with(c.payload(), &mirx::reader::PayloadLimits::HOST).ok())
             .map(|scene| {
                 let bounds = estimate_scene_bounds(&scene);
                 ThumbMedia::Vector(Rc::new(scene), bounds)
             })
-            .unwrap_or(ThumbMedia::FontGlyph),
-        AssetKind::Font => ThumbMedia::FontGlyph,
+            .unwrap_or(ThumbMedia::GlyphBadge("VEC")),
+        AssetKind::Font => ThumbMedia::GlyphBadge("Aa"),
+        AssetKind::Meta => ThumbMedia::GlyphBadge("{}"),
+        AssetKind::Extension => ThumbMedia::GlyphBadge("EXT"),
     }
 }
 
@@ -151,7 +153,10 @@ fn compose_overview_tile(
     control: AssetCanvasControl,
 ) -> Entity {
     let idx = tile.asset_pos;
-    let is_font = matches!(tile.media, ThumbMedia::FontGlyph);
+    let badge_text = match &tile.media {
+        ThumbMedia::GlyphBadge(label) => Some(*label),
+        _ => None,
+    };
     let tone = if tile.selected {
         StudioButtonTone::PrimaryActive
     } else {
@@ -180,7 +185,7 @@ fn compose_overview_tile(
                 align: AlignItems::Center,
                 justify: JustifyContent::Center
             ) {
-                if is_font {
+                if let Some(badge) = badge_text {
                     Row (
                         width: Dimension::FULL,
                         height: Dimension::FULL,
@@ -188,7 +193,7 @@ fn compose_overview_tile(
                         align: AlignItems::Center,
                         justify: JustifyContent::Center
                     ) {
-                        Text ("Aa", text_color: PRIMARY_SOFT, font_size: 20, paragraph: label())
+                        Text (badge, text_color: PRIMARY_SOFT, font_size: 20, paragraph: label())
                     }
                 } else {
                     OverviewThumbView (
@@ -274,8 +279,7 @@ pub(super) fn build_overview_app(
     fonts: FontManager,
     flushed: GuestFlushDamage,
 ) -> Result<(GuestApp, String), String> {
-    let reader =
-        mirx::Reader::open(params.mirx_bytes).map_err(|err| format!("invalid MIRX: {err:?}"))?;
+    let reader = super::open_host_mirx(params.mirx_bytes)?;
     let backdrop = params.control.borrow().backdrop;
     let total = params.assets.len();
     let visible = total.min(MAX_OVERVIEW_ITEMS);
@@ -287,6 +291,8 @@ pub(super) fn build_overview_app(
             AssetKind::Frames => "FRM",
             AssetKind::Vector => "VEC",
             AssetKind::Font => "FNT",
+            AssetKind::Meta => "META",
+            AssetKind::Extension => "EXT",
         };
         let subtitle = format!("{} · {}", entry.detail, format_bytes(entry.byte_len));
         let media = decode_tile_media(&reader, params.mirx_bytes, entry);

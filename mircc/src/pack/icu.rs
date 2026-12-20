@@ -245,6 +245,7 @@ impl IcuRunner {
         name: &str,
         src_path: &Path,
         spec: &FramesAssetSpec,
+        limits: &mirx::reader::PayloadLimits,
     ) -> Result<Vec<u8>, PackError> {
         let src_bytes = std::fs::read(src_path).map_err(|err| PackError::Io {
             path: src_path.to_path_buf(),
@@ -286,7 +287,7 @@ impl IcuRunner {
             }
         }
         let bytes = self.run_and_collect_single_mirx(name, &mut cmd, tmp.path())?;
-        super::open_bundle_frames(name, &bytes)?;
+        super::open_bundle_frames(name, &bytes, limits)?;
         self.write_cache(&key, &bytes)?;
         Ok(bytes)
     }

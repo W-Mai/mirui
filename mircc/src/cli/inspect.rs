@@ -81,7 +81,7 @@ pub(super) fn run_inspect(
 
     let is_mrvm = bytes.starts_with(b"MRVM");
     if !is_mrvm && bytes.starts_with(b"MIRX") {
-        let reader = mirx::Reader::open(&bytes).map_err(|err| format!("invalid MIRX: {err:?}"))?;
+        let reader = mircc::preview::assets::open_host_mirx(&bytes)?;
         let has_module = reader
             .chunks()
             .any(|chunk| chunk.chunk_type() == mirx::ChunkType::MODULE);
@@ -177,20 +177,51 @@ pub(super) fn run_inspect(
 }
 
 fn inspect_pure_mirx_container(bytes: &[u8], as_json: bool) -> Result<(), String> {
-    let reader = mirx::Reader::open(bytes).map_err(|err| format!("invalid MIRX: {err:?}"))?;
+    let reader = mircc::preview::assets::open_host_mirx(bytes)?;
+    let chunks = mircc::preview::assets::inspect_mirx_chunks(bytes)?;
     let assets = mircc::preview::assets::list_mirx_assets(bytes)?;
     let layout = if reader.flat_image().is_some() {
         "flat"
     } else {
         "chunked"
     };
-    let chunk_count = if reader.flat_image().is_some() {
-        1
-    } else {
-        reader.chunks().count()
-    };
+    let chunk_count = chunks.len();
 
     if as_json {
+        let chunk_items: Vec<serde_json::Value> = chunks
+            .iter()
+            .map(|c| {
+                let meta: serde_json::Map<String, serde_json::Value> = c
+                    .meta_entries
+                    .iter()
+                    .map(|(k, v)| (k.clone(), serde_json::Value::String(v.clone())))
+                    .collect();
+                let ext = c.extension.as_ref().map(|e| {
+                    let fields: serde_json::Map<String, serde_json::Value> = e
+                        .fields
+                        .iter()
+                        .map(|(k, v)| (k.clone(), serde_json::Value::String(v.clone())))
+                        .collect();
+                    serde_json::json!({
+                        "name": e.name,
+                        "badge": e.badge,
+                        "summary": e.summary,
+                        "fields": fields,
+                    })
+                });
+                serde_json::json!({
+                    "index": c.index,
+                    "type": c.type_label,
+                    "type_raw": format!("0x{:04x}", c.chunk_type.raw()),
+                    "critical": c.critical,
+                    "primary": c.primary,
+                    "bytes": c.byte_len,
+                    "detail": c.detail,
+                    "meta": meta,
+                    "extension": ext,
+                })
+            })
+            .collect();
         let items: Vec<serde_json::Value> = assets
             .iter()
             .enumerate()
@@ -199,6 +230,8 @@ fn inspect_pure_mirx_container(bytes: &[u8], as_json: bool) -> Result<(), String
                     "index": i,
                     "chunk_index": a.index,
                     "kind": a.kind.label(),
+                    "type": a.type_label,
+                    "critical": a.critical,
                     "name": a.name,
                     "detail": a.detail,
                     "width": a.width,
@@ -213,6 +246,7 @@ fn inspect_pure_mirx_container(bytes: &[u8], as_json: bool) -> Result<(), String
             "layout": layout,
             "file_bytes": bytes.len(),
             "chunk_count": chunk_count,
+            "chunks": chunk_items,
             "asset_count": assets.len(),
             "assets": items,
         });
@@ -226,20 +260,33 @@ fn inspect_pure_mirx_container(bytes: &[u8], as_json: bool) -> Result<(), String
     let _ = writeln!(out, "Container       : MIRX ({layout})");
     let _ = writeln!(
         out,
-        "Size            : {} B file, {} chunk(s), {} previewable asset(s)",
+        "Size            : {} B file, {} chunk(s), {} inspectable item(s)",
         bytes.len(),
         chunk_count,
         assets.len()
     );
-    for (i, a) in assets.iter().enumerate() {
+    for c in &chunks {
+        let crit = if c.critical { " [CRITICAL]" } else { "" };
+        let prim = if c.primary { " *" } else { "" };
         let _ = writeln!(
             out,
-            "  [{i:>2}] {:<14} {:<7} {:<20} {} B",
-            a.name,
-            a.kind.label(),
-            a.detail,
-            a.byte_len
+            "  [{:>2}] {:<8} (0x{:04X}){}{}  {:<28} {} B",
+            c.index,
+            c.type_label,
+            c.chunk_type.raw(),
+            prim,
+            crit,
+            c.detail,
+            c.byte_len
         );
+        for (k, v) in &c.meta_entries {
+            let _ = writeln!(out, "       meta {k} = {v}");
+        }
+        if let Some(ext) = &c.extension {
+            for (k, v) in &ext.fields {
+                let _ = writeln!(out, "       {}: {k} = {v}", ext.badge);
+            }
+        }
     }
     write_report(&out)
 }

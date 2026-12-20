@@ -1072,6 +1072,16 @@ fn bundle_from_mirx_with_forwards_custom_payload_limits_to_reader() {
         .is_err()
     );
     assert!(BundleFrames::from_mirx(&bytes).is_err());
-    BundleFrames::from_mirx_with(&bytes, &PayloadLimits::HOST)
+    let host_frames = BundleFrames::from_mirx_with(&bytes, &PayloadLimits::HOST)
         .expect("BundleFrames::from_mirx_with must forward HOST limits to Reader");
+
+    // ModulePackage must also honor configured HOST limits when encoding large frame counts
+    // (both grafted Views and owned EncodedFrames).
+    let bundled_bytes = ModulePackage::new(minimal_mrvm("host_frames"))
+        .with_payload_limits(&PayloadLimits::HOST)
+        .with_frames("long_anim", host_frames)
+        .encode_mirx()
+        .expect("ModulePackage with HOST limits packages >4096 frames cleanly");
+    let report = mirvm::inspect_mirx(&bundled_bytes).expect("inspect_mirx opens HOST bundle");
+    assert_eq!(report.bundle_asset_count, 1);
 }

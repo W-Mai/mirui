@@ -663,7 +663,7 @@ fn copackaged_font_image_vector_and_i18n_mount_reload_and_unload() {
         SceneOp::FillPath {
             path,
             transform: Transform::IDENTITY,
-            paint: Paint::Color(Color::rgb(255, 255, 255).into()),
+            paint: Paint::Color(Color::rgb(255, 255, 255)),
             opa: 255,
             fill_rule: FillRule::EvenOdd,
         }

@@ -1310,3 +1310,155 @@ strip_previews = true
     assert!(!typo.status.success());
     assert!(String::from_utf8_lossy(&typo.stderr).contains("mircc inspect"));
 }
+
+#[test]
+fn pack_validates_ext_mirx_containers_and_preview_inspects_extensions_and_meta() {
+    use mirx::ChunkType;
+    use mirx::extension::{Critical, Extension, Policy, Relocation, ReservedFlags};
+    use mirx::meta::{Meta, MetaEntry};
+
+    let ws = TempWorkspace::new("ext-inspect");
+    ws.write(
+        "src/panel.rs",
+        br#"
+#[compose(export)]
+pub fn panel() {
+    ui! { Text ("hello") }
+}
+"#,
+    );
+
+    // 1. Corrupt `[assets.ext.*]` payload must be rejected during pack.
+    ws.write("assets/bad.mirx", b"NOT_A_MIRX_CONTAINER");
+    let bad_manifest = ws.write(
+        "bad.toml",
+        br#"
+[module]
+entry = "src/panel.rs"
+
+[assets.ext.broken]
+kind = "sprite-stack"
+mirx = "assets/bad.mirx"
+"#,
+    );
+    let err = pack_manifest(&bad_manifest, &PackOptions::default()).unwrap_err();
+    assert!(
+        matches!(err, PackError::AssetContainer { ref asset, .. } if asset == "broken"),
+        "expected AssetContainer error for corrupt ext mirx, got {err:?}"
+    );
+
+    // 2. Build a composite `.mirx` with IMAGE + META + SSTK (sprite-stack) + custom CRITICAL chunk.
+    let mut doc = Document::new();
+    let pixels = vec![0xFFu8; 4 * 2 * 4];
+    let img_id = doc
+        .push_image(&FlatImageAsset::new(
+            4,
+            2,
+            ColorFormat::RGBA8888,
+            16,
+            Cow::Borrowed(&pixels),
+        ))
+        .unwrap();
+    doc.set_primary(img_id).unwrap();
+
+    let mut meta = Meta::new();
+    meta.push(MetaEntry::text("author", "mirui-team")).unwrap();
+    doc.push_meta(&meta).unwrap();
+
+    // Valid 24-byte SSTK v1 header (canvas 2x2, 2 layers, pivot (1.0, 1.0), spacing 1.0) + 2*16B records.
+    let mut sstk = Vec::new();
+    sstk.extend_from_slice(b"SSTK");
+    sstk.extend_from_slice(&1u16.to_le_bytes());
+    sstk.extend_from_slice(&2u16.to_le_bytes());
+    sstk.extend_from_slice(&2u16.to_le_bytes());
+    sstk.extend_from_slice(&2u16.to_le_bytes());
+    sstk.extend_from_slice(&256i32.to_le_bytes());
+    sstk.extend_from_slice(&256i32.to_le_bytes());
+    sstk.extend_from_slice(&256i32.to_le_bytes());
+    sstk.resize(24 + 32, 0);
+    doc.push_extension(
+        Extension::borrowed(ChunkType::from_tag(*b"SS").unwrap(), &sstk)
+            .with_policy(Policy::infer().with_relocation(Relocation::AssumeRelocatable)),
+    )
+    .unwrap();
+
+    let crit_custom = ChunkType::new(0x9001).unwrap();
+    doc.push_extension(
+        Extension::borrowed(crit_custom, b"custom-critical")
+            .with_flags(ChunkFlags::CRITICAL)
+            .with_policy(Policy {
+                relocation: Relocation::AssumeRelocatable,
+                critical_semantics: Critical::AssumeCriticalUnderstood,
+                reserved_flag_bits: ReservedFlags::Reject,
+            }),
+    )
+    .unwrap();
+    let composite = doc.encode(&EncodeOptions::new()).unwrap();
+    let composite_path = ws.write("assets/ship.mirx", &composite);
+
+    // 3. Valid `[assets.ext.*]` packs cleanly with `profile = "host"`.
+    let good_manifest = ws.write(
+        "good.toml",
+        br#"
+[module]
+entry = "src/panel.rs"
+profile = "host"
+
+[assets.ext.ship]
+kind = "sprite-stack"
+mirx = "assets/ship.mirx"
+"#,
+    );
+    let packed = pack_manifest(
+        &good_manifest,
+        &PackOptions {
+            out_mirx: Some(ws.path("dist/ship_mod.mirx")),
+            no_bind: true,
+            ..PackOptions::default()
+        },
+    )
+    .expect("valid ext mirx packs cleanly");
+    assert_eq!(packed.asset_count, 1);
+
+    // 4. `mircc` preview/inspector opens custom CRITICAL chunk without crashing,
+    //    decodes META entries, and runs the built-in `SpriteStackInspector`.
+    let chunks = mircc::preview::inspect_mirx_chunks(&composite).unwrap();
+    assert_eq!(chunks.len(), 4);
+    assert_eq!(
+        chunks[1].meta_entries,
+        vec![("author".into(), "mirui-team".into())]
+    );
+    let sstk_ext = chunks[2]
+        .extension
+        .as_ref()
+        .expect("SpriteStackInspector must recognize SSTK");
+    assert_eq!(sstk_ext.name, "sprite-stack");
+    assert_eq!(sstk_ext.badge, "SSTK");
+    assert!(sstk_ext.summary.contains("2×2"));
+    assert!(sstk_ext.summary.contains("2 layers"));
+    assert!(chunks[3].critical);
+    assert_eq!(chunks[3].type_label, "0x9001");
+
+    let assets = mircc::preview::assets::list_mirx_assets(&composite).unwrap();
+    assert_eq!(assets.len(), 4);
+    assert_eq!(assets[1].kind, mircc::preview::AssetKind::Meta);
+    assert_eq!(assets[2].kind, mircc::preview::AssetKind::Extension);
+    assert!(assets[3].critical);
+
+    // 5. CLI `mircc inspect --json` prints all chunks, META, and sprite-stack fields.
+    let inspected = Command::new(mircc_bin())
+        .args(["inspect", "--json"])
+        .arg(&composite_path)
+        .output()
+        .unwrap();
+    assert!(
+        inspected.status.success(),
+        "{}",
+        String::from_utf8_lossy(&inspected.stderr)
+    );
+    let json: serde_json::Value = serde_json::from_slice(&inspected.stdout).unwrap();
+    assert_eq!(json["chunk_count"], 4);
+    assert_eq!(json["chunks"][1]["meta"]["author"], "mirui-team");
+    assert_eq!(json["chunks"][2]["extension"]["name"], "sprite-stack");
+    assert_eq!(json["chunks"][3]["critical"], true);
+}

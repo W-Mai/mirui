@@ -6,6 +6,7 @@
 mod canvas;
 mod font;
 mod frames;
+pub mod inspect;
 mod overview;
 mod vector;
 
@@ -39,12 +40,18 @@ pub(crate) use canvas::{
     AssetCanvasHost, AssetCanvasModel, AssetLoupeImage, AssetSpriteView, asset_canvas_sync_system,
     compose_asset_backdrop,
 };
+pub use inspect::{
+    ContainerChunkInfo, ExtensionInspector, ExtensionSummary, SpriteStackInspector,
+    default_extension_inspectors, inspect_mirx_chunks, inspect_mirx_chunks_with, open_host_mirx,
+};
 
-/// Descriptor for one previewable asset chunk inside a `.mirx` container.
+/// Descriptor for one previewable asset or metadata/extension chunk inside a `.mirx` container.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct AssetEntry {
     pub index: usize,
     pub kind: AssetKind,
+    pub type_label: String,
+    pub critical: bool,
     pub name: String,
     pub detail: String,
     pub byte_len: usize,
@@ -278,15 +285,19 @@ pub(crate) struct AssetBuildParams<'a> {
     pub(crate) control: AssetCanvasControl,
 }
 
-/// Enumerate all previewable assets (`IMAGE`, `FRAMES`, `VECTOR`, `FONT`) in a
-/// `.mirx` container (supports both Flat and Chunk layouts, including composite
-/// module packages).
+/// Enumerate all inspectable chunks (`IMAGE`, `FRAMES`, `VECTOR`, `FONT`,
+/// `META`, `PALETTE`, and custom/extension chunks) in a `.mirx` container.
+///
+/// Uses host payload limits and allows unrecognized `CRITICAL` chunks so large
+/// host assets and custom extensions always open cleanly.
 pub fn list_mirx_assets(bytes: &[u8]) -> Result<Vec<AssetEntry>, String> {
-    let reader = mirx::Reader::open(bytes).map_err(|err| format!("invalid MIRX: {err:?}"))?;
+    let reader = open_host_mirx(bytes)?;
     if let Some(flat) = reader.flat_image() {
         return Ok(vec![AssetEntry {
             index: 0,
             kind: AssetKind::Image,
+            type_label: mirx::ChunkType::IMAGE.to_string(),
+            critical: true,
             name: "image".to_string(),
             detail: format!(
                 "{}×{} flat {:?}",
@@ -301,15 +312,23 @@ pub fn list_mirx_assets(bytes: &[u8]) -> Result<Vec<AssetEntry>, String> {
         }]);
     }
 
+    let inspectors = default_extension_inspectors();
     let mut entries = Vec::new();
     let bundled_names = read_bundled_asset_names(&reader);
     let mut img_i = 0usize;
     let mut frames_i = 0usize;
     let mut vec_i = 0usize;
     let mut font_i = 0usize;
+    let mut meta_i = 0usize;
+    let mut ext_i = 0usize;
 
     for (chunk_idx, chunk) in reader.chunks().enumerate() {
         let ct = chunk.chunk_type();
+        let type_label = ct.to_string();
+        let critical = chunk.flags().is_critical();
+        if ct == mirx::ChunkType::MODULE {
+            continue;
+        }
         if ct == mirx::ChunkType::IMAGE {
             let name = bundled_names
                 .get(&chunk_idx)
@@ -330,6 +349,8 @@ pub fn list_mirx_assets(bytes: &[u8]) -> Result<Vec<AssetEntry>, String> {
             entries.push(AssetEntry {
                 index: chunk_idx,
                 kind: AssetKind::Image,
+                type_label,
+                critical,
                 name,
                 detail,
                 byte_len: chunk.payload().len(),
@@ -364,6 +385,8 @@ pub fn list_mirx_assets(bytes: &[u8]) -> Result<Vec<AssetEntry>, String> {
             entries.push(AssetEntry {
                 index: chunk_idx,
                 kind: AssetKind::Frames,
+                type_label,
+                critical,
                 name,
                 detail,
                 byte_len: chunk.payload().len(),
@@ -377,13 +400,15 @@ pub fn list_mirx_assets(bytes: &[u8]) -> Result<Vec<AssetEntry>, String> {
                 .cloned()
                 .unwrap_or_else(|| format!("vector_{vec_i}"));
             vec_i += 1;
-            let detail = match Scene::decode(chunk.payload()) {
+            let detail = match Scene::decode_with(chunk.payload(), &PayloadLimits::HOST) {
                 Ok(scene) => format!("{} ops", scene.ops.len()),
                 Err(_) => "vector".to_string(),
             };
             entries.push(AssetEntry {
                 index: chunk_idx,
                 kind: AssetKind::Vector,
+                type_label,
+                critical,
                 name,
                 detail,
                 byte_len: chunk.payload().len(),
@@ -404,6 +429,64 @@ pub fn list_mirx_assets(bytes: &[u8]) -> Result<Vec<AssetEntry>, String> {
             entries.push(AssetEntry {
                 index: chunk_idx,
                 kind: AssetKind::Font,
+                type_label,
+                critical,
+                name,
+                detail,
+                byte_len: chunk.payload().len(),
+                width: None,
+                height: None,
+                frame_count: None,
+            });
+        } else if ct == mirx::ChunkType::META {
+            let name = bundled_names
+                .get(&chunk_idx)
+                .cloned()
+                .unwrap_or_else(|| format!("meta_{meta_i}"));
+            meta_i += 1;
+            let count = inspect::decode_meta_entries(chunk).len();
+            entries.push(AssetEntry {
+                index: chunk_idx,
+                kind: AssetKind::Meta,
+                type_label,
+                critical,
+                name,
+                detail: format!("{count} entries"),
+                byte_len: chunk.payload().len(),
+                width: None,
+                height: None,
+                frame_count: None,
+            });
+        } else {
+            let ext_summary = inspectors
+                .iter()
+                .find_map(|insp| insp.inspect(chunk, &reader));
+            let name = bundled_names.get(&chunk_idx).cloned().unwrap_or_else(|| {
+                if let Some(ext) = &ext_summary {
+                    format!("{}_{ext_i}", ext.badge.to_ascii_lowercase())
+                } else {
+                    format!("{}_{ext_i}", type_label.to_ascii_lowercase())
+                }
+            });
+            ext_i += 1;
+            let mut detail = if ct == mirx::ChunkType::PALETTE {
+                match chunk.palette(&PayloadLimits::HOST) {
+                    Ok(Some(pal)) => format!("{} colors", pal.len()),
+                    _ => "palette".to_string(),
+                }
+            } else if let Some(ext) = &ext_summary {
+                ext.summary.clone()
+            } else {
+                format!("{type_label} extension")
+            };
+            if critical {
+                detail.push_str(" · CRITICAL");
+            }
+            entries.push(AssetEntry {
+                index: chunk_idx,
+                kind: AssetKind::Extension,
+                type_label: ext_summary.map_or(type_label, |e| e.badge),
+                critical,
                 name,
                 detail,
                 byte_len: chunk.payload().len(),
@@ -509,8 +592,7 @@ pub(crate) fn build_asset_app(
         .assets
         .get(params.active_index)
         .ok_or_else(|| "asset index out of range".to_string())?;
-    let reader =
-        mirx::Reader::open(params.mirx_bytes).map_err(|err| format!("invalid MIRX: {err:?}"))?;
+    let reader = open_host_mirx(params.mirx_bytes)?;
 
     match entry.kind {
         AssetKind::Image => {
@@ -531,8 +613,8 @@ pub(crate) fn build_asset_app(
                 .chunks()
                 .nth(entry.index)
                 .ok_or_else(|| "VECTOR chunk index out of range".to_string())?;
-            let scene = Scene::decode(chunk.payload())
-                .map_err(|err| format!("failed to decode VECTOR scene: {err:?}"))?;
+            let scene = Scene::decode_with(chunk.payload(), &PayloadLimits::HOST)
+                .map_err(|err| format!("failed to decode VECTOR scene: {err}"))?;
             let ops_count = scene.ops.len();
             let byte_len = chunk.payload().len();
             let meta = format!("VECTOR · {ops_count} ops · {}", format_bytes(byte_len));
@@ -547,6 +629,13 @@ pub(crate) fn build_asset_app(
                 .nth(entry.index)
                 .ok_or_else(|| "FONT chunk index out of range".to_string())?;
             font::build_font_viewer_app(chunk.payload(), &params, ui_fonts, flushed)
+        }
+        AssetKind::Meta | AssetKind::Extension => {
+            let chunk = reader
+                .chunks()
+                .nth(entry.index)
+                .ok_or_else(|| "chunk index out of range".to_string())?;
+            build_chunk_inspector_app(&reader, chunk, entry, &params, ui_fonts, flushed)
         }
     }
 }
@@ -641,11 +730,17 @@ pub(super) fn decode_image_asset(
     let primary = format!("{}×{}", surface.width(), surface.height());
     let fmt = format!("{:?}", tex.sample_format());
     let size = format_bytes(chunk.payload().len());
+    let mut chips = vec![fmt.clone(), size.clone()];
+    for ext_chunk in reader.chunks() {
+        if let Some(ext) = SpriteStackInspector.inspect(ext_chunk, reader) {
+            chips.push(format!("{} {}", ext.badge, ext.summary));
+        }
+    }
     let meta = format!("IMAGE · {primary} · {fmt} · {size}");
     Ok(DecodedImageAsset {
         tex,
         primary,
-        chips: vec![fmt, size],
+        chips,
         meta,
     })
 }
@@ -857,4 +952,146 @@ fn build_image_viewer_app(
     );
     app.step();
     app
+}
+
+#[mirui::compose]
+fn chunk_inspector_ui(
+    embedded_chrome: bool,
+    badge: String,
+    primary_meta: String,
+    chips: Vec<String>,
+    rows: Vec<(String, String)>,
+) -> Entity {
+    ui! {
+        Column (
+            width: Dimension::FULL,
+            height: Dimension::FULL,
+            bg_color: CANVAS,
+            align: AlignItems::Stretch
+        ) {
+            if embedded_chrome {
+                compose_embedded_header (badge, primary_meta, chips)
+            }
+            Scroll (
+                width: Dimension::FULL,
+                grow: Fixed::ONE,
+                padding: Padding::all(14),
+                clip_children: true
+            ) {
+                Column (
+                    width: Dimension::FULL,
+                    gap: 6,
+                    align: AlignItems::Stretch
+                ) {
+                    walk rows with row {
+                        Row (
+                            width: Dimension::FULL,
+                            padding: Padding::hv_px(10, 6),
+                            gap: 10,
+                            border_radius: 6,
+                            border_width: 1,
+                            border_color: BORDER,
+                            bg_color: ELEVATED,
+                            align: AlignItems::Center,
+                            justify: JustifyContent::SpaceBetween
+                        ) {
+                            Text (row.0, text_color: PRIMARY_SOFT, font_size: 10)
+                            Text (row.1, text_color: INK, font_size: 10)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+fn build_chunk_inspector_app(
+    reader: &mirx::Reader<'_>,
+    chunk: mirx::ChunkRef<'_>,
+    entry: &AssetEntry,
+    params: &AssetBuildParams<'_>,
+    fonts: FontManager,
+    flushed: GuestFlushDamage,
+) -> Result<(GuestApp, String), String> {
+    {
+        let mut st = params.control.borrow_mut();
+        st.asset_size = None;
+        st.asset_extent = None;
+        st.active_texture = None;
+        st.frame_status = None;
+        st.frame_rev = 0;
+        st.hovered_pixel = None;
+    }
+
+    let ct = chunk.chunk_type();
+    let size = format_bytes(chunk.payload().len());
+    let mut chips = vec![format!("0x{:04X}", ct.raw()), size.clone()];
+    if chunk.flags().is_critical() {
+        chips.push("CRITICAL".to_string());
+    }
+    let mut rows: Vec<(String, String)> = Vec::new();
+    let badge;
+    let primary_meta;
+
+    if ct == mirx::ChunkType::META {
+        badge = "META".to_string();
+        let meta_rows = inspect::decode_meta_entries(chunk);
+        primary_meta = format!("{} entries", meta_rows.len());
+        rows.extend(meta_rows);
+    } else if ct == mirx::ChunkType::PALETTE {
+        badge = "PALETTE".to_string();
+        let count = chunk
+            .palette(&PayloadLimits::HOST)
+            .ok()
+            .flatten()
+            .map_or(0, |p| p.len());
+        primary_meta = format!("{count} colors");
+        rows.push(("Colors".into(), format!("{count}")));
+    } else {
+        let inspectors = default_extension_inspectors();
+        if let Some(ext) = inspectors
+            .iter()
+            .find_map(|insp| insp.inspect(chunk, reader))
+        {
+            badge = ext.badge;
+            primary_meta = format!("{} · {}", ext.name, ext.summary);
+            rows.extend(ext.fields);
+        } else {
+            badge = entry.type_label.clone();
+            primary_meta = format!("Extension chunk #{}", chunk.index());
+            rows.push(("Chunk Type".into(), format!("{ct} (0x{:04X})", ct.raw())));
+            rows.push((
+                "Flags".into(),
+                if chunk.flags().is_critical() {
+                    "CRITICAL".into()
+                } else {
+                    "NONE".into()
+                },
+            ));
+            rows.push(("Payload".into(), format!("{} B", chunk.payload().len())));
+            if !chunk.payload().is_empty() {
+                rows.push((
+                    "Bytes".into(),
+                    inspect::format_hex_preview(chunk.payload(), 24),
+                ));
+            }
+        }
+    }
+
+    let meta_summary = format!("{badge} · {primary_meta} · {size}");
+    let mut app = new_guest_app(
+        params.width,
+        params.height,
+        params.format,
+        params.theme,
+        fonts,
+        flushed,
+    );
+    let root = app.spawn_root().id();
+    app.compose(
+        root,
+        chunk_inspector_ui(params.embedded_chrome, badge, primary_meta, chips, rows),
+    );
+    app.step();
+    Ok((app, meta_summary))
 }

@@ -33,6 +33,9 @@ pub struct PackOptions {
     pub extensions: Vec<PathBuf>,
     pub strip_previews: bool,
     pub strip_reflection: bool,
+    /// Optional explicit MIRX payload limits override (defaults to manifest
+    /// `[module].profile` or `PayloadLimits::HOST`).
+    pub payload_limits: Option<mirx::reader::PayloadLimits>,
 }
 
 /// Direct (non-manifest) single-file packaging request for pre-encoded `.mirx` assets.
@@ -245,20 +248,58 @@ fn map_asset_err(asset: &str, err: PackageError) -> PackError {
     }
 }
 
-fn open_bundle_image<'a>(asset: &str, bytes: &'a [u8]) -> Result<BundleImage<'a>, PackError> {
-    BundleImage::from_mirx(bytes).map_err(|err| map_asset_err(asset, err))
+fn resolve_pack_limits(
+    opts: &PackOptions,
+    manifest_profile: Option<&str>,
+) -> mirx::reader::PayloadLimits {
+    if let Some(limits) = opts.payload_limits {
+        return limits;
+    }
+    match manifest_profile {
+        Some("embedded") => mirx::reader::PayloadLimits::EMBEDDED,
+        _ => mirx::reader::PayloadLimits::HOST,
+    }
 }
 
-fn open_bundle_font<'a>(asset: &str, bytes: &'a [u8]) -> Result<BundleFont<'a>, PackError> {
-    BundleFont::from_mirx(bytes).map_err(|err| map_asset_err(asset, err))
+fn validate_ext_mirx(asset: &str, bytes: &[u8]) -> Result<(), PackError> {
+    let options = mirx::reader::ReadOptions::host().allow_unknown_critical();
+    mirx::Reader::open_with(bytes, &options).map_err(|err| PackError::AssetContainer {
+        asset: asset.to_string(),
+        message: err.to_string(),
+    })?;
+    Ok(())
 }
 
-fn open_bundle_vector<'a>(asset: &str, bytes: &'a [u8]) -> Result<BundleVector<'a>, PackError> {
-    BundleVector::from_mirx(bytes).map_err(|err| map_asset_err(asset, err))
+fn open_bundle_image<'a>(
+    asset: &str,
+    bytes: &'a [u8],
+    limits: &mirx::reader::PayloadLimits,
+) -> Result<BundleImage<'a>, PackError> {
+    BundleImage::from_mirx_with(bytes, limits).map_err(|err| map_asset_err(asset, err))
 }
 
-fn open_bundle_frames<'a>(asset: &str, bytes: &'a [u8]) -> Result<BundleFrames<'a>, PackError> {
-    BundleFrames::from_mirx(bytes).map_err(|err| map_asset_err(asset, err))
+fn open_bundle_font<'a>(
+    asset: &str,
+    bytes: &'a [u8],
+    limits: &mirx::reader::PayloadLimits,
+) -> Result<BundleFont<'a>, PackError> {
+    BundleFont::from_mirx_with(bytes, limits).map_err(|err| map_asset_err(asset, err))
+}
+
+fn open_bundle_vector<'a>(
+    asset: &str,
+    bytes: &'a [u8],
+    limits: &mirx::reader::PayloadLimits,
+) -> Result<BundleVector<'a>, PackError> {
+    BundleVector::from_mirx_with(bytes, limits).map_err(|err| map_asset_err(asset, err))
+}
+
+fn open_bundle_frames<'a>(
+    asset: &str,
+    bytes: &'a [u8],
+    limits: &mirx::reader::PayloadLimits,
+) -> Result<BundleFrames<'a>, PackError> {
+    BundleFrames::from_mirx_with(bytes, limits).map_err(|err| map_asset_err(asset, err))
 }
 
 fn build_compiler(
@@ -418,6 +459,7 @@ pub fn pack_manifest_in_memory(
                 .unwrap_or_else(|| base_dir.join(".mircc-cache")),
         )
     };
+    let pack_limits = resolve_pack_limits(opts, manifest.module.profile.as_deref());
     let mut icu = IcuRunner::new(opts.icu_bin.clone(), cache_dir, opts.offline);
 
     let mut image_bufs: Vec<(String, Vec<u8>)> = Vec::with_capacity(manifest.assets.images.len());
@@ -449,7 +491,7 @@ pub fn pack_manifest_in_memory(
         } else {
             let src_full = resolve_rel(base_dir, spec.src.as_ref().expect("validated src"));
             watched_paths.push(src_full.clone());
-            icu.encode_frames(name, &src_full, spec)?
+            icu.encode_frames(name, &src_full, spec, &pack_limits)?
         };
         frames_bufs.push((name.clone(), bytes));
     }
@@ -516,30 +558,35 @@ pub fn pack_manifest_in_memory(
             path: full,
             message: err.to_string(),
         })?;
+        validate_ext_mirx(name, &bytes)?;
         ext_bufs.push((spec.kind.clone(), name.clone(), bytes));
     }
 
     // 3. Open typed zero-copy MIRX views at the boundary and graft into ModulePackage.
-    let mut pkg = ModulePackage::new(compiled.mrvm_bytes);
+    let mut pkg = ModulePackage::new(compiled.mrvm_bytes).with_payload_limits(&pack_limits);
     let mut asset_count = 0usize;
     if !i18n_entries.is_empty() {
         pkg = pkg.with_i18n_entries(i18n_entries);
         asset_count += 1;
     }
     for (name, bytes) in &image_bufs {
-        pkg = pkg.with_image(name.clone(), open_bundle_image(name, bytes)?);
+        pkg = pkg.with_image(name.clone(), open_bundle_image(name, bytes, &pack_limits)?);
         asset_count += 1;
     }
     for (name, bytes) in &frames_bufs {
-        pkg = pkg.with_frames(name.clone(), open_bundle_frames(name, bytes)?);
+        pkg = pkg.with_frames(name.clone(), open_bundle_frames(name, bytes, &pack_limits)?);
         asset_count += 1;
     }
     for (name, bytes) in &vector_bufs {
-        pkg = pkg.with_vector(name.clone(), open_bundle_vector(name, bytes)?);
+        pkg = pkg.with_vector(name.clone(), open_bundle_vector(name, bytes, &pack_limits)?);
         asset_count += 1;
     }
     for (name, size, bytes) in &font_bufs {
-        pkg = pkg.with_font(name.clone(), *size, open_bundle_font(name, bytes)?);
+        pkg = pkg.with_font(
+            name.clone(),
+            *size,
+            open_bundle_font(name, bytes, &pack_limits)?,
+        );
         asset_count += 1;
     }
     for (kind, name, bytes) in &ext_bufs {
@@ -703,26 +750,31 @@ pub fn pack_direct(req: &DirectPackRequest) -> Result<PackOutput, PackError> {
         font_bufs.push((name.clone(), *size_hint, bytes));
     }
 
-    let mut pkg = ModulePackage::new(compiled.mrvm_bytes);
+    let pack_limits = resolve_pack_limits(&req.options, None);
+    let mut pkg = ModulePackage::new(compiled.mrvm_bytes).with_payload_limits(&pack_limits);
     let mut asset_count = 0usize;
     if !i18n_entries.is_empty() {
         pkg = pkg.with_i18n_entries(i18n_entries);
         asset_count += 1;
     }
     for (name, bytes) in &image_bufs {
-        pkg = pkg.with_image(name.clone(), open_bundle_image(name, bytes)?);
+        pkg = pkg.with_image(name.clone(), open_bundle_image(name, bytes, &pack_limits)?);
         asset_count += 1;
     }
     for (name, bytes) in &frames_bufs {
-        pkg = pkg.with_frames(name.clone(), open_bundle_frames(name, bytes)?);
+        pkg = pkg.with_frames(name.clone(), open_bundle_frames(name, bytes, &pack_limits)?);
         asset_count += 1;
     }
     for (name, bytes) in &vector_bufs {
-        pkg = pkg.with_vector(name.clone(), open_bundle_vector(name, bytes)?);
+        pkg = pkg.with_vector(name.clone(), open_bundle_vector(name, bytes, &pack_limits)?);
         asset_count += 1;
     }
     for (name, size_hint, bytes) in &font_bufs {
-        pkg = pkg.with_font(name.clone(), *size_hint, open_bundle_font(name, bytes)?);
+        pkg = pkg.with_font(
+            name.clone(),
+            *size_hint,
+            open_bundle_font(name, bytes, &pack_limits)?,
+        );
         asset_count += 1;
     }
 

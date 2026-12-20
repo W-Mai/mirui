@@ -20,7 +20,10 @@ pub mod watcher;
 ))]
 pub mod window;
 
-pub use assets::AssetEntry;
+pub use assets::{
+    AssetEntry, ContainerChunkInfo, ExtensionInspector, ExtensionSummary, SpriteStackInspector,
+    default_extension_inspectors, inspect_mirx_chunks, inspect_mirx_chunks_with, open_host_mirx,
+};
 pub use config::{
     AssetKind, DEFAULT_LOGICAL_HEIGHT, DEFAULT_LOGICAL_WIDTH, PreviewColorFormat, PreviewConfig,
     PreviewTarget, PreviewTheme, parse_size,

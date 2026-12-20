@@ -61,13 +61,13 @@ This 1,661-byte layout contains a 44-byte CHUNK header, five 16-byte descriptors
 
 | Type | Purpose | Read access | Authoring value |
 | --- | --- | --- | --- |
-| `IMAGE` | RAW and coded packed, indexed, alpha, and planar YUV surfaces | `ImageRef` | `ImageAsset` / `RawImageAsset` / `EncodedImageAsset` |
+| `IMAGE` | RAW and coded packed, indexed, alpha, and planar YUV surfaces | `ImageView` | `FlatImageAsset` / `RawImageAsset` / `EncodedImageAsset` |
 | `FONT` | Glyph identity, shaping data, placement, and RAW or coded raster representations | `FontView` | `FontAsset` / `Font` |
 | `VECTOR` | Ordered scene operations | `VectorView` / bounded decode (`decoded_bytes()`) | `Scene` |
 | `META` | Ordered text, bytes, and extension values | `MetaView` | `Meta` |
 | `PALETTE` | Ordered RGBA colors | `PaletteView` | `Palette` |
 | `FRAMES` | Timed coded surfaces with sparse and previous-frame groups | `FramesView` | `FramesAsset` / `FramesEncoder` / `EncodedFrames` |
-| `MODULE` | Verified `MRVM` dynamic UI module bytecode | `ModuleRef` | `Vec<u8>` (`push_module`) |
+| `MODULE` | Verified `MRVM` dynamic UI module bytecode | `ModuleView` | `Vec<u8>` (`push_module`) |
 
 IMAGE, FONT, META, PALETTE, FRAMES, and MODULE expose borrowed views. `ChunkRef::decode_vector` and `DocumentChunkRef::{decode_font, decode_vector}` make owned allocation visible at the call site.
 
@@ -153,7 +153,7 @@ fn inspect(bytes: &[u8]) {
 
 `ReadOptions` configures chunk-count limits, payload limits, and trailing-byte handling. `PayloadLimits::EMBEDDED` is the bounded default; `PayloadLimits::HOST` is the explicit larger profile for host tools. FONT and VECTOR provide zero-allocation preflight before bounded decoding.
 
-`Reader` exposes sectioned IMAGE references, including RAW planar YUV and encoded storage, without allocating container metadata. `ChunkRef::image` returns `ImageRef`; use `raw()` for borrowed samples or `encoded()` for explicit group/decode access.
+`Reader` exposes sectioned IMAGE views, including RAW planar YUV and encoded storage, without allocating container metadata. Use `Reader::open_for::<S>` (for single or tuple profiles) to link only the critical-chunk validators you need and dead-code-eliminate unused media validators. `ChunkRef::image` returns `ImageView`; use `raw()` for borrowed samples or `encoded()` for explicit group/decode access. For external storage or SPI Flash that does not fit in RAM, `reader::StreamReader` implements zero-allocation random-access ROI decoding over `reader::ReadAt`.
 
 ## Image geometry
 
@@ -191,7 +191,7 @@ Each on-disk group record occupies 36 bytes and stores a coding ordinal, DATA ra
 
 `EncodedImageAsset::new(surface, coding, data)` writes a canonical single-stream IMAGE from borrowed encoded bytes. `from_groups(surface, groups)` accepts borrowed semantic groups, deduplicates coding profiles, chooses compact selection and range tables, and places each group at its requested DATA alignment. Exact sizing, checked caller-buffer encoding and byte comparison allocate nothing. Default single-stream groups/indexes are omitted; palettes remain separate metadata. Authoring validates structural metadata without claiming codec support or decoding DATA; bounded preflight checks complete coverage and syntax. RAW and encoded authoring share `image::ImageEncodeError`. See [encoded images](docs/encoded-images.md) for encode/store/decode examples and validation boundaries.
 
-`ImageRef::open` and `open_at` inspect either RAW or encoded IMAGE storage through one metadata parse. The `Raw(SurfaceView)` and `Encoded(EncodedImageView)` variants expose the same surface and palette metadata but distinct sample-access contracts. `raw()` returns verified borrowed samples; `encoded()` retains explicit group, integrity and decode planning. Dispatch follows CODINGS presence without parser fallback, allocation or implicit decoding.
+`ImageView::open` and `open_at` inspect either RAW or encoded IMAGE storage through one metadata parse. The `Raw(SurfaceView)` and `Encoded(EncodedImageView)` variants expose the same surface and palette metadata but distinct sample-access contracts. `raw()` returns verified borrowed samples; `encoded()` retains explicit group, integrity and decode planning. Dispatch follows CODINGS presence without parser fallback, allocation or implicit decoding.
 
 Execution intent, memory placement, cache boundaries, alignment, and the implemented-versus-verified target ledger are documented in [decode execution and memory](docs/decode-memory.md).
 
@@ -199,7 +199,7 @@ Execution intent, memory placement, cache boundaries, alignment, and the impleme
 
 Critical IMAGE chunks pass complete RAW or encoded preflight during `Reader::open_with`, using its configured `PayloadLimits`. `validate_known_payloads` applies the same gate explicitly to every implemented standard payload. Unknown encoded profiles remain inspectable in noncritical chunks but fail explicit or critical validation; metadata opening alone never establishes codec support.
 
-`Document::get(id)?.image()` returns `ImageRef`, retaining RAW or encoded storage without allocating samples. `Document::push_image` and `DocumentChunkMut::replace_image` accept decoded `ImageSource` inputs: packed `ImageAsset`, planar `RawImageAsset`, `RawImageView`, or `SurfaceView`. Use `raw()` before accessing planes; its `packed()` projection returns `None` when the color or storage contract cannot be expressed as a packed image.
+`Document::get(id)?.image()` returns `ImageView`, retaining RAW or encoded storage without allocating samples. `Document::push_image` and `DocumentChunkMut::replace_image` accept decoded `ImageSource` inputs: packed `FlatImageAsset`, planar `RawImageAsset`, or `SurfaceView`. Use `raw()` before accessing planes; its `packed()` projection returns `None` when the color or storage contract cannot be expressed as a packed image.
 
 Encoded payload bytes can be inserted as an atomic `extension::Extension`: bounded preflight establishes the understood contract before mutation. Primary dimensions and sample layout follow the surface; encoded primary stride is zero because output stride belongs to the decode plan. Document reordering and encoding preserve payload bytes and the maximum declared group input alignment. Unknown coding requires an explicit extension policy and is not implicitly decoded for FLAT demotion.
 

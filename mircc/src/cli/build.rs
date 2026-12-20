@@ -115,6 +115,7 @@ pub(super) fn run_compile(args: CompileArgs) -> ExitCode {
             extensions: args.extensions,
             strip_previews: args.strip_previews,
             strip_reflection: args.strip_reflection,
+            payload_limits: None,
         };
         return print_pack_result(&input_path, pack_manifest(&input_path, &opts));
     }

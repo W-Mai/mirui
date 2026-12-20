@@ -82,7 +82,7 @@ paint_fns! {
     pub fn paths(ctx: &mut PaintCtx) {
         let path = Path::from_static(TRIANGLE);
         let transform = ctx.transform();
-        let fill = Paint::Color(Color::rgb(0, 160, 60).into());
+        let fill = Paint::Color(Color::rgb(0, 160, 60));
         ctx.draw(&DrawCommand::FillPath {
             path: &path,
             transform,
@@ -90,7 +90,7 @@ paint_fns! {
             opa: 255,
             fill_rule: FillRule::NonZero,
         });
-        let stroke = Paint::Color(Color::rgb(250, 200, 0).into());
+        let stroke = Paint::Color(Color::rgb(250, 200, 0));
         ctx.draw(&DrawCommand::StrokePath {
             path: &path,
             transform,
@@ -103,7 +103,7 @@ paint_fns! {
             dash: DASH,
         });
         let dash = [Fixed::from_int(1), Fixed::from_int(3), Fixed::from_int(2)];
-        let thin = Paint::Color(Color::rgb(20, 20, 20).into());
+        let thin = Paint::Color(Color::rgb(20, 20, 20));
         ctx.draw(&DrawCommand::StrokePath {
             path: &path,
             transform,

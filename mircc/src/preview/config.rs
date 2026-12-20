@@ -84,6 +84,8 @@ pub enum AssetKind {
     Frames,
     Vector,
     Font,
+    Meta,
+    Extension,
 }
 
 impl AssetKind {
@@ -93,6 +95,8 @@ impl AssetKind {
             Self::Frames => "FRAMES",
             Self::Vector => "VECTOR",
             Self::Font => "FONT",
+            Self::Meta => "META",
+            Self::Extension => "EXT",
         }
     }
 }
@@ -178,8 +182,8 @@ impl PreviewTarget {
 }
 
 fn sniff_mirx_target(path: &Path, bytes: &[u8]) -> Result<PreviewTarget, String> {
-    let reader = mirx::Reader::open(bytes)
-        .map_err(|err| format!("invalid MIRX container `{}`: {err:?}", path.display()))?;
+    let reader = super::assets::open_host_mirx(bytes)
+        .map_err(|err| format!("invalid MIRX container `{}`: {err}", path.display()))?;
     if reader.flat_image().is_some() {
         return Ok(PreviewTarget::MirxAsset {
             path: path.to_path_buf(),
@@ -201,12 +205,8 @@ fn sniff_mirx_target(path: &Path, bytes: &[u8]) -> Result<PreviewTarget, String>
         Some(t) if t == mirx::ChunkType::FRAMES => AssetKind::Frames,
         Some(t) if t == mirx::ChunkType::VECTOR => AssetKind::Vector,
         Some(t) if t == mirx::ChunkType::FONT => AssetKind::Font,
-        Some(other) => {
-            return Err(format!(
-                "MIRX container `{}` has no previewable MODULE/IMAGE/FRAMES/VECTOR/FONT chunk (found {other:?})",
-                path.display()
-            ));
-        }
+        Some(t) if t == mirx::ChunkType::META => AssetKind::Meta,
+        Some(_) => AssetKind::Extension,
         None => {
             return Err(format!(
                 "MIRX container `{}` contains no chunks",

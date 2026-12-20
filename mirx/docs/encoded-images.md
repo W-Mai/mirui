@@ -7,17 +7,14 @@
 `mirui::render::texture::Texture::plan_mirx` connects an IMAGE decode plan to renderer storage without hiding group or codec scratch allocations. The caller supplies `[Option<UnitGroup>]`, an output buffer satisfying the reported address alignment, and one reusable workspace. RAW sources use the same output layout transfer; `Texture::from_mirx` retains the zero-copy path when the RAW layout already matches the default requirements.
 
 ```rust
-use mirui::render::texture::{MirxTextureOptions, Texture};
-use mirx::types::ByteAlignment;
+use mirui::render::mirx::{ByteAlignment, MirxDecodeOptions, SurfaceRequirements};
+use mirui::render::texture::Texture;
 
 #[repr(align(64))]
 struct Output([u8; 4096]);
 
-let options = MirxTextureOptions::new().with_requirements(
-    mirx::image::SurfaceRequirements::new()
-        .with_base_alignment(ByteAlignment::new(64).unwrap())
-        .with_plane_alignment(ByteAlignment::new(64).unwrap())
-        .with_stride_multiple(64),
+let options = MirxDecodeOptions::new().with_requirements(
+    SurfaceRequirements::aligned(ByteAlignment::B64).with_stride_multiple(64),
 );
 let mut groups = [None; 8];
 let plan = Texture::plan_mirx(bytes, options, &mut groups)?;
@@ -106,7 +103,7 @@ UNIT_GROUPS and UNIT_INDEX are omitted: the only coding and complete DATA range 
 
 ## Validation boundaries
 
-`image::ImageRef::open(payload)` and `open_at(payload, file_offset)` inspect either storage form. Match `ImageRef::Raw(surface)` for direct verified samples or `ImageRef::Encoded(image)` for explicit group/decode work. `surface()` and `color_table()` expose common metadata; `raw()` and `encoded()` are optional typed projections, not conversion requests.
+`image::ImageView::open(payload)` and `open_at(payload, file_offset)` inspect either storage form. Match `ImageView::Raw(surface)` for direct verified samples or `ImageView::Encoded(image)` for explicit group/decode work. `surface()` and `color_table()` expose common metadata; `raw()` and `encoded()` are optional typed projections, not conversion requests.
 
 The common media header and metadata CRC are parsed once. CODINGS presence selects the encoded parser; a malformed encoded payload is not retried as RAW. RAW checks DATA integrity before returning samples. Encoded opening retains its metadata-only behavior and carries the file offset into group preparation.
 
@@ -203,7 +200,7 @@ Partitions are covered by the metadata CRC. Author preflight bounds their native
 
 `decode_plan` transfers RAW bytes through the shared strided output path, with no tight staging buffer or heap. Output address, plane alignment, allocation extent and stride are independent of stored input layout. Row tails and allocation padding are normalized exactly as for compressed units. The caller chooses RAW where compression is not useful; this API does not make that size comparison automatically.
 
-Whole-surface RAW without independent groups uses `RawImageAsset`, omitting CODINGS. The single-stream encoded constructor rejects RAW instead of writing redundant metadata. An IMAGE with explicit RAW groups is still an `ImageRef::Encoded`: group/index addressing and a decode plan remain necessary, and opening does not claim a directly borrowed contiguous surface.
+Whole-surface RAW without independent groups uses `RawImageAsset`, omitting CODINGS. The single-stream encoded constructor rejects RAW instead of writing redundant metadata. An IMAGE with explicit RAW groups is still an `ImageView::Encoded`: group/index addressing and a decode plan remain necessary, and opening does not claim a directly borrowed contiguous surface.
 
 ## Complete scalar reconstruction
 
@@ -245,7 +242,7 @@ The caller can reuse one decoded-unit buffer across RAW, PIXEL, RLE, LZ4 and fre
 
 ## Container reading
 
-`ChunkRef::image` returns `Result<Option<ImageRef>, ImageReadError>`. Other chunk types return `None` without interpreting payload bytes. IMAGE retains its actual chunk offset; RAW alignment checks occur while opening samples, and encoded alignment checks occur during group preparation or preflight.
+`ChunkRef::image` returns `Result<Option<ImageView>, ImageReadError>`. Other chunk types return `None` without interpreting payload bytes. IMAGE retains its actual chunk offset; RAW alignment checks occur while opening samples, and encoded alignment checks occur during group preparation or preflight.
 
 `Reader::open` uses embedded limits to preflight every critical IMAGE. `Reader::open_with` accepts custom `ReadOptions` with `PayloadLimits`; `validate_known_payloads` explicitly checks noncritical payloads as well. Encoded validation includes profile syntax and DATA integrity, not just metadata. Failures retain chunk location plus the group/unit location when applicable.
 
@@ -253,7 +250,7 @@ Noncritical unknown coding can be inspected as encoded metadata and preserved as
 
 ## Document access and relocation
 
-`Document::get(id)?.image()` returns the same `ImageRef` distinction, including borrowed RAW surfaces from promoted FLAT nodes. Encoded access keeps its metadata-only contract. Inserting complete encoded payload bytes with `push_extension` checks syntax, integrity and document limits before changing state. Unknown profiles require explicit extension relocation and critical-understanding assumptions; metadata inspection grants neither.
+`Document::get(id)?.image()` returns the same `ImageView` distinction, including borrowed RAW surfaces from promoted FLAT nodes. Encoded access keeps its metadata-only contract. Inserting complete encoded payload bytes with `push_extension` checks syntax, integrity and document limits before changing state. Unknown profiles require explicit extension relocation and critical-understanding assumptions; metadata inspection grants neither.
 
 Encoded primary hints contain the surface's sample layout and logical dimensions with stride zero. RAW hints retain the first stored plane's stride. A decode target chooses its own pitch and allocation extent; compressed DATA has no pixel-row stride.
 

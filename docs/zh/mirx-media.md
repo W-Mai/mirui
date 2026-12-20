@@ -16,9 +16,9 @@
 
 | 块类型 / API | 存储与编码方式 | 运行期内存模型 |
 | --- | --- | --- |
-| **`IMAGE`**（`Texture::from_mirx`、`Texture::plan_mirx`） | `RAW`、原生像素、`RLE`、`LZ4`、可逆频域、量化频域 | 兼容的 `RAW` 直接零拷贝借用 `include_bytes!`；压缩图像解码到托管 CPU 缓冲或调用方自有缓冲 |
-| **`FONT`**（`MirxFontProvider::from_mirx`、`from_mirx_with_storage`） | `RAW` 或压缩字形点阵 | `RAW` 直接借用 Flash 切片；压缩字体在构造期一次性解包进调用方静态 `MirxFontStorage`，查字零分配 |
-| **`FRAMES`**（`MirxFramesPlan::open`、`MirxFramesSession`） | 整帧、稀疏分块（`--tile 32x32`）、前帧残差 + 任意编解码 | 调用方一次性绑定 `groups`、`canvas`、`workspace`、`backup` 切片；`present` / `present_at` 返回借用 `Texture<'_>` |
+| **`IMAGE`**（`Texture::from_mirx`、`Texture::plan_mirx`、`Texture::plan_mirx_region`） | `RAW`、原生像素、`RLE`、`LZ4`、可逆频域、量化频域、自定义 `UnitCodec` | 兼容的静态 `RAW` 直接零拷贝借用 `include_mirx!`；压缩图像解码到托管 CPU 缓冲或调用方自有缓冲 |
+| **`FONT`**（`Font::from_mirx`、`MirxFontProvider::from_mirx`、`from_mirx_with_storage`） | `RAW` 或压缩字形点阵 | `RAW` 直接借用 Flash 切片；`Font::from_mirx` 透明解码压缩字形，或用 `MirxFontStorage` 构造零分配静态区 |
+| **`FRAMES`**（`Frames::from_mirx`、`Frames::plan_mirx`、`FramesSession`） | 整帧、稀疏分块（`--tile 32x32`）、前帧残差 + 任意编解码 | 调用方一次性绑定 `groups`、`canvas`、`workspace`、`backup` 切片；`present` / `present_at_ticks` / `present_at_ms` 返回借用 `Texture<'_>` |
 
 ## 使用 `gen-mirx` 生成资产 {#gen-mirx}
 
@@ -40,36 +40,38 @@ cargo xtask gen-mirx frames \
 
 ## 图像加载与 `DecodeRequest` {#image-loading}
 
-`Texture::from_mirx` 使用默认限额，并在格式兼容时直接零拷贝借用 `RAW` 像素平面。当硬件 DMA 或 GPU 上传要求基址对齐、平面地址对齐或行步幅倍数时，通过 `MirxTextureOptions` 传入约束：
+`Texture::from_mirx` 默认采用目标适配限额（`std` 下为 `PayloadLimits::HOST`，`no_std` 下为 `PayloadLimits::EMBEDDED`），并在格式兼容时直接零拷贝借用静态 `RAW` 像素平面。当硬件 DMA 或 GPU 上传要求基址对齐、平面地址对齐或行步幅倍数时，通过 `MirxDecodeOptions` 与 `SurfaceRequirements` 传入约束：
 
 ```rust,ignore
-use mirui::render::texture::{MirxTextureOptions, Texture};
-use mirx::types::ByteAlignment;
+use mirui::render::mirx::{ByteAlignment, MirxDecodeOptions, SurfaceRequirements, include_mirx};
+use mirui::render::texture::Texture;
 
-let options = MirxTextureOptions::new()
-    .with_base_alignment(ByteAlignment::new(64).unwrap())
-    .with_plane_alignment(ByteAlignment::new(64).unwrap())
-    .with_stride_multiple(64);
+static LOGO: &[u8] = include_mirx!(align = 64, "logo.mirx");
 
-let texture = Texture::from_mirx_with(include_bytes!("logo.mirx"), options)?;
+let options = MirxDecodeOptions::new()
+    .with_requirements(SurfaceRequirements::aligned(ByteAlignment::B64).with_stride_multiple(64));
+
+let texture = Texture::from_mirx_with(LOGO, options)?;
 ```
 
-- **调用方定长缓冲规划**：调用 `Texture::plan_mirx` 可预先获取精确的分组槽位数、对齐后的输出字节数以及可复用工作区字节数，再解码到调用方自有 RAM 或共享 DMA 缓冲。
+- **调用方定长缓冲与 ROI 局部规划**：调用 `Texture::plan_mirx`（或局部区域裁剪 `Texture::plan_mirx_region`）可预先获取精确的分组槽位数、对齐后的输出字节数以及可复用工作区字节数，再解码到调用方自有 RAM 或共享 DMA 缓冲。
+- **外置存储随机读（`ReadAt` + `StreamReader`）**：对于放不进整帧 RAM 的外置 SPI Flash 或大文件，`mirx::reader::StreamReader` 仅用 64 字节栈缓冲解析头部，通过 `open_primary_image(meta_buf)` 一次缓存瓦片索引表，ROI 解码只读取相交瓦片或行。
+- **自定义编解码插件（`UnitCodec`）**：支持 `0x8000..=0xFFFF` 私有 `CodingId` 及硬件加速覆盖内建编码，未启用时以 ZST `BuiltInCodecs` 做到零额外体积。
 - **非 CPU 内存域保护**：当 `DecodeRequest` 将输出或工作区置于非 CPU / 非一致性共享内存时，托管 CPU 加载器会显式拒绝，确保平台缓存维护（`input_sync` / `output_sync`）完全由调用方边界显式掌控。
 - **行几何唯一真源**：主平面像素位宽与最小行字节数统一经 `ColorFormat::bits_per_pixel()` 与 `minimum_stride(width)` 计算。
 
-## 帧序列播放（`MirxFramesSession`） {#frames-playback}
+## 帧序列播放（`Frames` 与 `FramesSession`） {#frames-playback}
 
-`MirxFramesPlan::open` 一次性校验整条时间线的每帧表示，并报告所需缓冲大小、宿主输入地址对齐检查结果与缓存同步动作。调用 `bind(MirxFramesStorage { .. })` 绑定调用方缓冲后，逐帧播放全程零堆分配：
+桌面与托管场景可直接通过 `Frames::from_mirx` / `into_live()` 两行完成解码与播放。在 `no_std` 目标上，`Frames::plan_mirx` 一次性校验整条时间线的每帧表示，并报告所需缓冲大小、宿主输入地址对齐检查结果与缓存同步动作；绑定 `FramesStorage` 后逐帧播放全程零堆分配：
 
 ```rust,ignore
-use mirui::render::mirx_frames::{MirxFramesPlan, MirxFramesStorage};
-use mirui::render::texture::MirxTextureOptions;
+use mirui::render::frames::{Frames, FramesStorage};
+use mirui::render::mirx::MirxDecodeOptions;
 
 let mut groups = [None; 8];
-let plan = MirxFramesPlan::open(
+let plan = Frames::plan_mirx(
     include_bytes!("animation.mirx"),
-    MirxTextureOptions::new(),
+    MirxDecodeOptions::new(),
     &mut groups,
 )?;
 
@@ -77,20 +79,20 @@ let mut canvas = vec![0u8; plan.canvas_bytes()];
 let mut workspace = vec![0u8; plan.workspace_bytes()];
 let mut backup = vec![0u8; plan.backup_bytes()];
 
-let mut session = plan.bind(MirxFramesStorage {
+let mut session = plan.bind(FramesStorage {
     groups: &mut groups,
     canvas: &mut canvas,
     workspace: &mut workspace,
     backup: &mut backup,
 })?;
 
-if let Some((_pos, frame_tex)) = session.present_at(elapsed_ticks)? {
+if let Some((_pos, frame_tex)) = session.present_at_ticks(elapsed_ticks)? {
     // `frame_tex` 直接借用 `canvas`；若 `session.output_sync()` 有要求则在提交前执行缓存清理。
     let _ = frame_tex.size();
 }
 ```
 
-`present_at(elapsed_ticks)` 直接按绝对 tick 解析变长帧持续时间与有限/无限循环次数，不额外分配时间查找表。可运行 `cargo run -p gallery --example mirx_frames_snapshot -- /tmp/mirx-frames.ppm` 查看完整的缓冲规划与接触表输出。
+`present_at_ticks(elapsed_ticks)`（以及 `present_at_ms(elapsed_ms)`）直接按绝对 tick 解析变长帧持续时间与有限/无限循环次数，不额外分配时间查找表。可运行 `cargo run -p gallery --example mirx_frames_snapshot -- /tmp/mirx-frames.ppm` 查看完整的缓冲规划与接触表输出。
 
 ## 静态字体区（`MirxFontProvider`） {#font-arenas}
 
