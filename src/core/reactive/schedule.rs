@@ -46,15 +46,24 @@ fn pop_visual_widget_for(
     }
 }
 
-pub(crate) fn queue_has_non_display(remaining: usize) -> bool {
+pub(crate) fn queue_needs_display_order(remaining: usize) -> bool {
     with_reactive(|runtime| {
         let count = remaining.min(runtime.dirty_effects.len());
-        runtime.dirty_effects.iter().take(count).any(|entry| {
-            runtime
-                .effects
-                .get(&entry.id)
-                .is_some_and(|effect| effect.borrow().role != BindingRole::Display)
-        })
+        let mut has_display = false;
+        let mut has_non_display = false;
+        for entry in runtime.dirty_effects.iter().take(count) {
+            if let Some(effect) = runtime.effects.get(&entry.id) {
+                if effect.borrow().role == BindingRole::Display {
+                    has_display = true;
+                } else {
+                    has_non_display = true;
+                }
+                if has_display && has_non_display {
+                    return true;
+                }
+            }
+        }
+        false
     })
 }
 

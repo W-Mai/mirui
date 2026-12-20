@@ -284,7 +284,7 @@ fn display_only_queue_reports_no_non_display_and_preserves_maintenance_ordering(
     log.borrow_mut().clear();
 
     source.set(1);
-    assert!(!schedule::queue_has_non_display(2));
+    assert!(!schedule::queue_needs_display_order(2));
     flush_signal_dirty(&mut world);
     assert_eq!(log.borrow().len(), 2);
 
@@ -303,7 +303,7 @@ fn display_only_queue_reports_no_non_display_and_preserves_maintenance_ordering(
     log.borrow_mut().clear();
 
     source.set(2);
-    assert!(schedule::queue_has_non_display(3));
+    assert!(schedule::queue_needs_display_order(3));
     flush_signal_dirty(&mut world);
     assert_eq!(log.borrow()[0], ("root_maint", 2));
 }

@@ -24,7 +24,7 @@ pub(crate) fn order_effects(world: &World, remaining: usize) {
         return;
     }
     let retained = world.component_count(core::any::TypeId::of::<retained::RetainedEffects>()) > 0;
-    if !retained && !schedule::queue_has_non_display(remaining) {
+    if !retained && !schedule::queue_needs_display_order(remaining) {
         return;
     }
     #[cfg(feature = "perf")]
