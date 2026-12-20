@@ -36,3 +36,142 @@ fn spans_follow_structure_and_survive_paint_cache_resets() {
         0
     );
 }
+
+#[crate::component]
+struct SubtreeProbeView(alloc::rc::Rc<core::cell::Cell<usize>>);
+
+#[crate::view(component = SubtreeProbeView)]
+fn paint_subtree_probe(probe: component!(), paint: paint!()) {
+    probe.0.set(probe.0.get() + 1);
+    paint.draw(&crate::render::DrawCommand::Fill {
+        area: paint.rect(),
+        transform: paint.transform(),
+        quad: paint.quad(),
+        color: crate::types::Color::rgb(40, 120, 200),
+        radius: crate::types::Fixed::ZERO,
+        opa: 255,
+    });
+}
+
+#[test]
+fn subtree_bounds_prune_untouched_non_clipping_containers_and_invalidate_on_growth() {
+    use crate::app::App;
+    use crate::types::{Color, Dimension, Fixed, Rect};
+    use crate::ui::layout::{FlexDirection, LayoutStyle};
+    use crate::ui::{Children, Parent, Style, Widget};
+    use alloc::rc::Rc;
+    use core::cell::Cell;
+
+    let mut app = App::headless(160, 120);
+    app.with_widget(
+        paint_subtree_probe::view().with_invalidation(crate::ui::ViewInvalidation::Visual),
+    );
+
+    let top_paints = Rc::new(Cell::new(0));
+    let bot_paints = Rc::new(Cell::new(0));
+
+    let root = app.world.spawn((
+        Widget::default(),
+        Style {
+            layout: LayoutStyle {
+                direction: FlexDirection::Column,
+                width: Dimension::Px(Fixed::from_int(160)),
+                height: Dimension::Px(Fixed::from_int(120)),
+                ..LayoutStyle::default()
+            },
+            bg_color: Some(Color::rgb(12, 14, 18).into()),
+            ..Style::default()
+        },
+    ));
+    let top_box = app.world.spawn((
+        Widget::default(),
+        Style {
+            layout: LayoutStyle {
+                width: Dimension::Px(Fixed::from_int(160)),
+                height: Dimension::Px(Fixed::from_int(40)),
+                ..LayoutStyle::default()
+            },
+            ..Style::default()
+        },
+        Parent(root),
+    ));
+    let top_leaf = app.world.spawn((
+        Widget::default(),
+        Style {
+            layout: LayoutStyle {
+                width: Dimension::Px(Fixed::from_int(40)),
+                height: Dimension::Px(Fixed::from_int(20)),
+                ..LayoutStyle::default()
+            },
+            ..Style::default()
+        },
+        SubtreeProbeView(Rc::clone(&top_paints)),
+        Parent(top_box),
+    ));
+    let bot_box = app.world.spawn((
+        Widget::default(),
+        Style {
+            layout: LayoutStyle {
+                width: Dimension::Px(Fixed::from_int(160)),
+                height: Dimension::Px(Fixed::from_int(80)),
+                ..LayoutStyle::default()
+            },
+            ..Style::default()
+        },
+        Parent(root),
+    ));
+    let bot_leaf = app.world.spawn((
+        Widget::default(),
+        Style {
+            layout: LayoutStyle {
+                width: Dimension::Px(Fixed::from_int(40)),
+                height: Dimension::Px(Fixed::from_int(20)),
+                ..LayoutStyle::default()
+            },
+            ..Style::default()
+        },
+        SubtreeProbeView(Rc::clone(&bot_paints)),
+        Parent(bot_box),
+    ));
+    app.world.insert(top_box, Children(alloc::vec![top_leaf]));
+    app.world.insert(bot_box, Children(alloc::vec![bot_leaf]));
+    app.world
+        .insert(root, Children(alloc::vec![top_box, bot_box]));
+    app.set_root(root);
+
+    // Frame 1 seeds subtree_bounds on the full snapshot.
+    app.try_step().unwrap();
+    assert_eq!((top_paints.get(), bot_paints.get()), (1, 1));
+    let snapshot = app
+        .world
+        .resource::<crate::ui::render_system::LayoutSnapshot>()
+        .unwrap();
+    let top_pos = snapshot.position_of(top_box).unwrap();
+    assert_eq!(
+        snapshot.prepared_paint.subtree_bounds(top_pos),
+        Some(Rect::new(0, 0, 40, 20))
+    );
+
+    // PaintOnly dirty on bot_leaf skips the non-clipping top_box subtree completely.
+    app.world.invalidate_visual(bot_leaf);
+    let allocs = crate::test_support::tracked_allocations(|| {
+        app.try_step().unwrap();
+    });
+    assert_eq!(allocs, 0);
+    assert_eq!((top_paints.get(), bot_paints.get()), (1, 2));
+
+    // Growing bot_leaf's visual coverage invalidates cached subtree_bounds rather
+    // than clipping the grown visual bounds.
+    app.world.insert(
+        bot_leaf,
+        crate::ui::dirty::PaintInflate {
+            left: Fixed::ZERO,
+            right: Fixed::ZERO,
+            top: Fixed::from_int(8),
+            bottom: Fixed::from_int(8),
+        },
+    );
+    app.world.invalidate_visual(bot_leaf);
+    app.try_step().unwrap();
+    assert_eq!(bot_paints.get(), 3);
+}

@@ -19,6 +19,8 @@ pub(super) struct PreparedPaint {
     view_revisions: Vec<Cell<ViewMembership>>,
     affine: Vec<Cell<Option<Transform>>>,
     nodes: Vec<PreparedNode>,
+    subtree_bounds: Vec<Cell<Rect>>,
+    subtree_bounds_ready: Cell<bool>,
 }
 
 #[derive(Clone, Copy)]
@@ -94,6 +96,31 @@ impl PreparedPaint {
         (end > index && end <= self.nodes.len()).then_some(end)
     }
 
+    #[inline]
+    pub(super) fn set_subtree_bounds(&self, index: usize, bounds: Rect) {
+        if let Some(slot) = self.subtree_bounds.get(index) {
+            slot.set(bounds);
+        }
+    }
+
+    #[inline]
+    pub(super) fn mark_subtree_bounds_ready(&self) {
+        self.subtree_bounds_ready.set(true);
+    }
+
+    #[inline]
+    pub(super) fn invalidate_subtree_bounds(&self) {
+        self.subtree_bounds_ready.set(false);
+    }
+
+    #[inline]
+    pub(super) fn subtree_bounds(&self, index: usize) -> Option<Rect> {
+        if !self.subtree_bounds_ready.get() {
+            return None;
+        }
+        self.subtree_bounds.get(index).map(Cell::get)
+    }
+
     pub(super) fn with_capacity(capacity: usize) -> Self {
         Self {
             coverage: Vec::with_capacity(capacity),
@@ -103,6 +130,8 @@ impl PreparedPaint {
             view_revisions: Vec::new(),
             affine: Vec::with_capacity(capacity),
             nodes: Vec::with_capacity(capacity),
+            subtree_bounds: Vec::with_capacity(capacity),
+            subtree_bounds_ready: Cell::new(false),
         }
     }
 
@@ -113,6 +142,8 @@ impl PreparedPaint {
         self.coverage.resize_with(len, || Cell::new(None));
         self.affine.resize_with(len, || Cell::new(None));
         self.nodes.resize_with(len, PreparedNode::default);
+        self.subtree_bounds
+            .resize_with(len, || Cell::new(Rect::ZERO));
         self.view_count = view_count;
         self.view_revisions.resize_with(view_count, || {
             Cell::new(ViewMembership {
@@ -137,6 +168,7 @@ impl PreparedPaint {
     }
 
     pub(super) fn clear_frame(&self) {
+        self.subtree_bounds_ready.set(false);
         self.clear_coverage();
         for entry in &self.affine {
             entry.set(None);

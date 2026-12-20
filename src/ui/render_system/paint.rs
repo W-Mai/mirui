@@ -193,18 +193,33 @@ fn skip_subtree(
         .unwrap_or_else(|| *index + count_nodes(node));
 }
 
+#[derive(Clone, Copy)]
+struct FramePaintEnv<'a> {
+    registry: Option<&'a ViewRegistry>,
+    has_exits: bool,
+}
+
+impl<'a> FramePaintEnv<'a> {
+    fn capture(world: &'a World) -> Self {
+        Self {
+            registry: world.resource::<ViewRegistry>(),
+            has_exits: world.component_count(core::any::TypeId::of::<crate::anim::Exiting>()) != 0,
+        }
+    }
+}
+
 fn draw_children(
     node: &LayoutNode,
     world: &World,
+    env: FramePaintEnv<'_>,
     index: &mut usize,
     preparation: Option<&PreparedPaint>,
     plan: Option<&output_plan::TexturePlan>,
     mut draw: impl FnMut(&LayoutNode, &mut usize) -> Result<(), RenderError>,
 ) -> Result<(), RenderError> {
-    use crate::anim::{ExitCompletion, Exiting, is_exiting_for};
+    use crate::anim::{ExitCompletion, is_exiting_for};
 
-    let has_exits =
-        node.children.len() > 1 && world.component_count(core::any::TypeId::of::<Exiting>()) != 0;
+    let has_exits = env.has_exits && node.children.len() > 1;
     let cached_exit = |child: &LayoutNode| {
         child
             .entity
@@ -252,6 +267,7 @@ fn intersect_with_self(clip: &Rect, rect: &Rect) -> Rect {
 fn draw_tree_offset(
     node: &LayoutNode,
     world: &World,
+    env: FramePaintEnv<'_>,
     entities: &[Entity],
     idx: &mut usize,
     renderer: &mut dyn Renderer,
@@ -278,6 +294,7 @@ fn draw_tree_offset(
     draw_visible_tree_offset(
         node,
         world,
+        env,
         entities,
         idx,
         renderer,
@@ -298,6 +315,7 @@ fn draw_tree_offset(
 fn draw_visible_tree_offset(
     node: &LayoutNode,
     world: &World,
+    env: FramePaintEnv<'_>,
     entities: &[Entity],
     idx: &mut usize,
     renderer: &mut dyn Renderer,
@@ -314,13 +332,22 @@ fn draw_visible_tree_offset(
     let Some(&entity) = entities.get(*idx) else {
         return Ok(());
     };
-    if node.children.is_empty()
-        && output_plan.is_none()
-        && let Some(coverage) = preparation.and_then(|prepared| prepared.get(*idx))
-        && !rects_intersect(&coverage.outer, clip)
+    if output_plan.is_none()
+        && let Some(prepared) = preparation
     {
-        *idx += 1;
-        return Ok(());
+        if let Some(bounds) = prepared.subtree_bounds(*idx) {
+            if bounds.w <= Fixed::ZERO || bounds.h <= Fixed::ZERO || !rects_intersect(&bounds, clip)
+            {
+                skip_subtree(node, idx, preparation, output_plan);
+                return Ok(());
+            }
+        } else if node.children.is_empty()
+            && let Some(coverage) = prepared.get(*idx)
+            && !rects_intersect(&coverage.outer, clip)
+        {
+            *idx += 1;
+            return Ok(());
+        }
     }
     let visibility = prepared_paint::visibility(world, entity, *idx, preparation);
     if visibility == prepared_paint::PaintVisibility::Hidden {
@@ -331,6 +358,7 @@ fn draw_visible_tree_offset(
         return draw_tree_content(
             node,
             world,
+            env,
             entities,
             idx,
             renderer,
@@ -372,6 +400,7 @@ fn draw_visible_tree_offset(
             draw_tree_content(
                 node,
                 world,
+                env,
                 entities,
                 idx,
                 renderer,
@@ -397,6 +426,7 @@ fn draw_visible_tree_offset(
 fn draw_tree_content(
     node: &LayoutNode,
     world: &World,
+    env: FramePaintEnv<'_>,
     entities: &[Entity],
     idx: &mut usize,
     renderer: &mut dyn Renderer,
@@ -543,6 +573,7 @@ fn draw_tree_content(
                 if !tf_3d.is_identity() {
                     render_views_3d(
                         world,
+                        env,
                         entity,
                         renderer,
                         style,
@@ -567,7 +598,15 @@ fn draw_tree_content(
                     }
                     ctx.set_layout_offset(Point::new(offset_x, offset_y));
                     ctx.set_parent_typography(parent_typography);
-                    render_views(world, entity, &mut ctx, requests, preparation, *idx)?;
+                    render_views(
+                        world,
+                        env.registry,
+                        entity,
+                        &mut ctx,
+                        requests,
+                        preparation,
+                        *idx,
+                    )?;
                 }
             }
         }
@@ -586,24 +625,33 @@ fn draw_tree_content(
         (offset_x + scroll.x, offset_y + scroll.y)
     });
 
-    draw_children(node, world, idx, preparation, output_plan, |child, idx| {
-        draw_visible_tree_offset(
-            child,
-            world,
-            entities,
-            idx,
-            renderer,
-            &child_clip,
-            sx,
-            sy,
-            &tf,
-            &tf_3d,
-            output_plan,
-            requests,
-            preparation,
-            child_typography,
-        )
-    })
+    draw_children(
+        node,
+        world,
+        env,
+        idx,
+        preparation,
+        output_plan,
+        |child, idx| {
+            draw_visible_tree_offset(
+                child,
+                world,
+                env,
+                entities,
+                idx,
+                renderer,
+                &child_clip,
+                sx,
+                sy,
+                &tf,
+                &tf_3d,
+                output_plan,
+                requests,
+                preparation,
+                child_typography,
+            )
+        },
+    )
 }
 
 #[cold]
@@ -708,6 +756,7 @@ fn compute_text_view_clip(
 #[allow(clippy::too_many_arguments)]
 fn render_views_3d(
     world: &World,
+    env: FramePaintEnv<'_>,
     entity: Entity,
     renderer: &mut dyn Renderer,
     style: &Style,
@@ -731,11 +780,20 @@ fn render_views_3d(
     }
     ctx.set_layout_offset(layout_offset);
     ctx.set_parent_typography(parent_typography);
-    render_views(world, entity, &mut ctx, requests, preparation, position)
+    render_views(
+        world,
+        env.registry,
+        entity,
+        &mut ctx,
+        requests,
+        preparation,
+        position,
+    )
 }
 
 fn render_views<'frame>(
     world: &World,
+    registry: Option<&ViewRegistry>,
     entity: Entity,
     ctx: &mut PaintCtx<'frame>,
     requests: &'frame PaintRequestScope,
@@ -743,7 +801,7 @@ fn render_views<'frame>(
     position: usize,
 ) -> Result<(), RenderError> {
     ctx.set_waker(requests.waker());
-    let Some(registry) = world.resource::<ViewRegistry>() else {
+    let Some(registry) = registry else {
         return Ok(());
     };
     #[cfg(feature = "perf")]
@@ -952,7 +1010,8 @@ pub(super) fn draw_output_subtree(
                     ctx.set_workspace(&plan.workspace);
                 }
                 ctx.set_layout_offset(Point::new(offset_x, offset_y));
-                render_views(world, entity, &mut ctx, requests, None, *idx)?;
+                let env = FramePaintEnv::capture(world);
+                render_views(world, env.registry, entity, &mut ctx, requests, None, *idx)?;
             }
             *idx += 1;
 
@@ -968,10 +1027,12 @@ pub(super) fn draw_output_subtree(
                 clip
             };
 
-            draw_children(node, world, idx, None, output_plan, |child, idx| {
+            let env = FramePaintEnv::capture(world);
+            draw_children(node, world, env, idx, None, output_plan, |child, idx| {
                 draw_tree_offset(
                     child,
                     world,
+                    env,
                     entities,
                     idx,
                     renderer,
@@ -1131,9 +1192,11 @@ fn render_full_with(
     let prepared = output_plan::prepare(world, layout_tree, entities, renderer)?;
 
     let mut idx = 0;
+    let env = FramePaintEnv::capture(world);
     draw_tree_offset(
         layout_tree,
         world,
+        env,
         entities,
         &mut idx,
         renderer,
@@ -1151,14 +1214,12 @@ fn render_full_with(
     Ok(())
 }
 
-fn entity_opaque_covers(world: &World, entity: Entity, entity_rect: Rect, rect: &Rect) -> bool {
-    if entity_rect.x > rect.x
-        || entity_rect.y > rect.y
-        || entity_rect.x + entity_rect.w < rect.x + rect.w
-        || entity_rect.y + entity_rect.h < rect.y + rect.h
-    {
-        return false;
-    }
+fn entity_is_opaque_unclipped_bg(
+    world: &World,
+    entity: Entity,
+    theme: Option<&ui::Theme>,
+    registry: Option<&ViewRegistry>,
+) -> bool {
     if ui::branch::is_effectively_hidden(world, entity)
         || world.has::<ui::widgets::transform::WidgetTransform>(entity)
         || world.has::<ui::widgets::transform_3d::WidgetTransform3D>(entity)
@@ -1179,10 +1240,10 @@ fn entity_opaque_covers(world: &World, entity: Entity, entity_rect: Rect, rect: 
     let Some(bg) = style.bg_color else {
         return false;
     };
-    let Some(theme) = world.resource::<ui::Theme>() else {
+    let Some(theme) = theme else {
         return false;
     };
-    let Some(registry) = world.resource::<ViewRegistry>() else {
+    let Some(registry) = registry else {
         return false;
     };
     let mut style_ready = false;
@@ -1205,6 +1266,22 @@ fn entity_opaque_covers(world: &World, entity: Entity, entity_rect: Rect, rect: 
     let state = resolve_widget_state(world, entity);
     let color = bg.resolve_in(theme, state);
     color.a == 255
+}
+
+fn entity_opaque_covers(world: &World, entity: Entity, entity_rect: Rect, rect: &Rect) -> bool {
+    if entity_rect.x > rect.x
+        || entity_rect.y > rect.y
+        || entity_rect.x + entity_rect.w < rect.x + rect.w
+        || entity_rect.y + entity_rect.h < rect.y + rect.h
+    {
+        return false;
+    }
+    entity_is_opaque_unclipped_bg(
+        world,
+        entity,
+        world.resource::<ui::Theme>(),
+        world.resource::<ViewRegistry>(),
+    )
 }
 
 fn entity_only_style_view(
@@ -1284,13 +1361,6 @@ fn first_visible_child_opaquely_covers(
     false
 }
 
-fn root_opaque_covers(world: &World, snapshot: &LayoutSnapshot, rect: &Rect) -> bool {
-    let Some(&root) = snapshot.entities.first() else {
-        return false;
-    };
-    entity_opaque_covers(world, root, snapshot.layout_tree.rect, rect)
-}
-
 pub(crate) fn render_regions_cached(
     world: &World,
     snapshot: &LayoutSnapshot,
@@ -1304,6 +1374,11 @@ pub(crate) fn render_regions_cached(
         .map(Outputs::begin_batch);
     let (width, height) = viewport.logical_size();
     let bounds = Rect::new(0, 0, width, height);
+    let env = FramePaintEnv::capture(world);
+    let root_opaque_rect = snapshot.entities.first().and_then(|&root| {
+        entity_is_opaque_unclipped_bg(world, root, world.resource::<ui::Theme>(), env.registry)
+            .then_some(snapshot.layout_tree.rect)
+    });
     let mut prepared = None;
     for &area in regions {
         let cover = viewport.logical_cover(area);
@@ -1311,7 +1386,13 @@ pub(crate) fn render_regions_cached(
             renderer.clear(&area, &crate::types::Color::rgba(0, 0, 0, 0));
             continue;
         };
-        if !root_opaque_covers(world, snapshot, &cover) {
+        let root_covers = root_opaque_rect.is_some_and(|root_rect| {
+            root_rect.x <= cover.x
+                && root_rect.y <= cover.y
+                && root_rect.x + root_rect.w >= cover.x + cover.w
+                && root_rect.y + root_rect.h >= cover.y + cover.h
+        });
+        if !root_covers {
             renderer.clear(&area, &crate::types::Color::rgba(0, 0, 0, 0));
         }
         if prepared.is_none() {
@@ -1324,6 +1405,7 @@ pub(crate) fn render_regions_cached(
         }
         draw_prepared_region(
             world,
+            env,
             &snapshot.layout_tree,
             &snapshot.entities,
             &rect,
@@ -1469,8 +1551,10 @@ fn render_region_with(
     preparation: Option<&PreparedPaint>,
 ) -> Result<(), RenderError> {
     let prepared = output_plan::prepare(world, layout_tree, entities, renderer)?;
+    let env = FramePaintEnv::capture(world);
     draw_prepared_region(
         world,
+        env,
         layout_tree,
         entities,
         dirty_rect,
@@ -1485,6 +1569,7 @@ fn render_region_with(
 #[allow(clippy::too_many_arguments)]
 fn draw_prepared_region(
     world: &World,
+    env: FramePaintEnv<'_>,
     layout_tree: &LayoutNode,
     entities: &[Entity],
     dirty_rect: &Rect,
@@ -1502,6 +1587,7 @@ fn draw_prepared_region(
         draw_tree_offset(
             layout_tree,
             world,
+            env,
             entities,
             &mut idx,
             &mut renderer,

@@ -502,6 +502,7 @@ type ComponentDespawnHook = (TypeId, fn(&mut World, Entity));
 pub struct World {
     id: WorldId,
     retirement_revision: u64,
+    membership_revision: u64,
     allocator: EntityAllocator,
     storages: HashMap<TypeId, Box<dyn ComponentStorage>, FxBuildHasher>,
     resources: ResourceMap,
@@ -522,6 +523,7 @@ impl Default for World {
         Self {
             id: WorldId::next(),
             retirement_revision: 0,
+            membership_revision: 0,
             allocator: EntityAllocator::new(),
             storages: HashMap::default(),
             resources: HashMap::default(),
@@ -574,6 +576,7 @@ impl World {
     }
 
     pub fn spawn_empty(&mut self) -> Entity {
+        self.membership_revision = self.membership_revision.wrapping_add(1);
         self.allocator.allocate()
     }
 
@@ -614,6 +617,7 @@ impl World {
             .retirement_revision
             .checked_add(1)
             .expect("entity retirement revision exhausted");
+        self.membership_revision = self.membership_revision.wrapping_add(1);
         for index in 0..self.watched_component_types.len() {
             let type_id = self.watched_component_types[index].type_id;
             if self.has_type(entity, type_id) {
@@ -644,6 +648,10 @@ impl World {
 
     pub(crate) fn retirement_revision(&self) -> u64 {
         self.retirement_revision
+    }
+
+    pub(crate) fn membership_revision(&self) -> u64 {
+        self.membership_revision
     }
 
     pub(crate) fn allocated_entity_slots(&self) -> u32 {
@@ -886,6 +894,7 @@ impl World {
     }
 
     fn record_membership_change(&mut self, type_id: TypeId) {
+        self.membership_revision = self.membership_revision.wrapping_add(1);
         if let Some(watched) = self
             .watched_component_types
             .iter_mut()

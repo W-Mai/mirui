@@ -554,6 +554,18 @@ impl ViewRegistry {
         self.input_attach_ready.set(true);
     }
 
+    pub(crate) fn input_attach_version(&self) -> (usize, u64, bool) {
+        let plan_ptr = self
+            .input_attach_plan
+            .as_ref()
+            .map_or(0, |plan| Rc::as_ptr(plan) as usize);
+        (
+            plan_ptr,
+            self.next_registration,
+            self.input_attach_ready.get(),
+        )
+    }
+
     pub(crate) fn prepared_layout_plan(
         &self,
     ) -> Option<Rc<Vec<ui::prepared_layout::RegisteredLayout>>> {

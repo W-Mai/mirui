@@ -44,28 +44,31 @@ impl<B: Surface, F: RendererFactory<B>> App<B, F> {
         self.world.reserve_dirty_traversal_stack();
     }
 
-    pub(super) fn sync_surface_geometry(&mut self, viewport: crate::types::Viewport) {
-        let old_viewport = {
-            let current = self
-                .world
+    pub(super) fn sync_surface_geometry(&mut self, viewport: crate::types::Viewport) -> bool {
+        let old_viewport = self
+            .world
+            .resource::<RenderViewport>()
+            .expect("App always owns a RenderViewport")
+            .0;
+        let viewport_changed = old_viewport != viewport;
+        if viewport_changed {
+            self.world
                 .resource_mut::<RenderViewport>()
-                .expect("App always owns a RenderViewport");
-            let old = current.0;
-            current.0 = viewport;
-            old
-        };
+                .expect("App always owns a RenderViewport")
+                .0 = viewport;
+        }
         let safe_area = self.backend.safe_area_insets();
-        let old_safe_area = {
-            let current = self
+        let old_safe_area = *self
+            .world
+            .resource::<crate::surface::SafeAreaInsets>()
+            .expect("App always owns SafeAreaInsets");
+        let safe_area_changed = old_safe_area != safe_area;
+        if safe_area_changed {
+            *self
                 .world
                 .resource_mut::<crate::surface::SafeAreaInsets>()
-                .expect("App always owns SafeAreaInsets");
-            let old = *current;
-            *current = safe_area;
-            old
-        };
-        let viewport_changed = old_viewport != viewport;
-        let safe_area_changed = old_safe_area != safe_area;
+                .expect("App always owns SafeAreaInsets") = safe_area;
+        }
         if let Some(info) = self.world.resource_mut::<crate::surface::DisplayInfo>() {
             *info = self.backend.display_info();
         }
@@ -78,7 +81,9 @@ impl<B: Surface, F: RendererFactory<B>> App<B, F> {
                 safe_area,
                 safe_area_changed,
             );
+            return true;
         }
+        false
     }
 
     #[cold]
@@ -119,17 +124,29 @@ impl<B: Surface, F: RendererFactory<B>> App<B, F> {
     }
 
     pub(super) fn prepare_render(&mut self, viewport: crate::types::Viewport) {
-        self.prepare_dirty_storage();
-        self.sync_surface_geometry(viewport);
-        for plugin in &mut self.plugins {
-            plugin.pre_render(&mut self.world);
-        }
-        self.prepare_pending_paint();
+        self.prepare_render_with_flush(viewport, false);
     }
 
-    fn prepare_pending_paint(&mut self) {
-        self.flush_event_notifications();
+    pub(super) fn prepare_render_with_flush(
+        &mut self,
+        viewport: crate::types::Viewport,
+        already_flushed: bool,
+    ) {
         self.prepare_dirty_storage();
+        let surface_changed = self.sync_surface_geometry(viewport);
+        let mut pre_render_ran = false;
+        for plugin in &mut self.plugins {
+            plugin.pre_render(&mut self.world);
+            pre_render_ran = true;
+        }
+        self.prepare_pending_paint(already_flushed && !surface_changed && !pre_render_ran);
+    }
+
+    fn prepare_pending_paint(&mut self, skip_redundant_flush: bool) {
+        if !skip_redundant_flush {
+            self.flush_event_notifications();
+            self.prepare_dirty_storage();
+        }
         ViewRegistry::reconcile_observations(&mut self.world);
         crate::ui::flush_bindings(&mut self.world);
         if let Some(wake) = self
@@ -390,7 +407,7 @@ impl<B: Surface, F: RendererFactory<B>> App<B, F> {
         let transform = self.backend.viewport();
         self.prepare_dirty_storage();
         self.sync_surface_geometry(transform);
-        self.prepare_pending_paint();
+        self.prepare_pending_paint(false);
         if self.text_content_failure(true).is_some() {
             self.world.mark_subtree_dirty(root);
             return Err(crate::render::RenderError::TextContent);
@@ -440,8 +457,15 @@ impl<B: Surface, F: RendererFactory<B>> App<B, F> {
     }
 
     pub(super) fn render_pending(&mut self) -> Result<bool, crate::render::RenderError> {
+        self.render_pending_with_flush(false)
+    }
+
+    pub(super) fn render_pending_with_flush(
+        &mut self,
+        already_flushed: bool,
+    ) -> Result<bool, crate::render::RenderError> {
         self.with_timing(FrameOperation::Draw, |app| {
-            let result = app.render_dirty_inner();
+            let result = app.render_dirty_inner(already_flushed);
             app.record_render_result(&result);
             result
         })
@@ -449,7 +473,10 @@ impl<B: Surface, F: RendererFactory<B>> App<B, F> {
 
     #[inline(never)]
     #[mirui::trace_fn("frame.dirty")]
-    fn render_dirty_inner(&mut self) -> Result<bool, crate::render::RenderError> {
+    fn render_dirty_inner(
+        &mut self,
+        already_flushed: bool,
+    ) -> Result<bool, crate::render::RenderError> {
         let _owner_scope = crate::core::reactive::OwnerGuard::enter(&mut self.world);
         let Some(root) = self.root else {
             return Ok(false);
@@ -458,7 +485,7 @@ impl<B: Surface, F: RendererFactory<B>> App<B, F> {
             .map_err(|_| crate::render::RenderError::TextPreparation)?;
         let transform = self.backend.viewport();
         self.prepare_text_raster_scratch(&transform);
-        self.prepare_render(transform);
+        self.prepare_render_with_flush(transform, already_flushed);
         let revision = self.paint_revision();
         if self.resource_wait_revision == Some(revision) {
             return Err(crate::render::RenderError::ResourcePending);

@@ -3,7 +3,7 @@
 use alloc::rc::Rc;
 use alloc::vec::Vec;
 use core::any::TypeId;
-use core::cell::{RefCell, RefMut};
+use core::cell::{Cell, RefCell, RefMut};
 use core::marker::PhantomData;
 use core::mem::size_of;
 use core::ptr::NonNull;
@@ -329,9 +329,25 @@ pub struct EventListeners {
     owner: WorldId,
     entries: RefCell<Entries>,
     scratch: RefCell<Scratch>,
+    revision: Cell<u64>,
 }
 
 impl EventListeners {
+    #[inline]
+    pub(crate) fn revision(&self) -> u64 {
+        self.revision.get()
+    }
+
+    #[inline]
+    fn bump_revision(&self) {
+        self.revision.set(self.revision.get().wrapping_add(1));
+    }
+
+    pub(crate) fn check_idle(&self) -> Result<(), ListenerError> {
+        let _entries = self.entries.try_borrow().map_err(|_| ListenerError::Busy)?;
+        let _scratch = self.scratch.try_borrow().map_err(|_| ListenerError::Busy)?;
+        Ok(())
+    }
     pub(crate) fn listener_count(&self, world: &World) -> Result<usize, ListenerError> {
         self.check_owner(world)?;
         self.prune_retired_entities(world)?;
@@ -417,6 +433,7 @@ impl EventListeners {
             owner: world.id(),
             entries: RefCell::new(Entries::default()),
             scratch: RefCell::new(Scratch::default()),
+            revision: Cell::new(0),
         }
     }
 
@@ -442,6 +459,7 @@ impl EventListeners {
             .map_err(|_| ListenerError::AllocationFailed)?;
         entries.limit = requested;
         scratch.limit = steps;
+        self.bump_revision();
         Ok(())
     }
 
@@ -478,6 +496,7 @@ impl EventListeners {
                     entries.raw_pointer_counts[slot] =
                         entries.raw_pointer_counts[slot].saturating_sub(1);
                 }
+                self.bump_revision();
                 removed
             };
             drop(removed);
@@ -513,6 +532,7 @@ impl EventListeners {
             target,
             callback: Rc::new(listener),
         });
+        self.bump_revision();
         id
     }
 
@@ -580,6 +600,7 @@ impl EventListeners {
                 entries.raw_pointer_counts[slot] =
                     entries.raw_pointer_counts[slot].saturating_sub(1);
             }
+            self.bump_revision();
             removed
         };
         drop(removed);

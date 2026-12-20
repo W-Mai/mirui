@@ -38,9 +38,10 @@ impl KeyboardDelivery {
 
 pub fn flush(world: &mut World) -> Result<usize, runtime::RuntimeRunError> {
     let _owner_scope = crate::core::reactive::OwnerGuard::enter(world);
-    prepare(world);
     let result = runtime::flush(world, prepare);
-    super::text_input::flush(world);
+    if super::text_input::has_active_or_possible(world) {
+        super::text_input::flush(world);
+    }
     result
 }
 
@@ -110,7 +111,9 @@ pub(crate) fn notify_app<E: AppNotice>(
     let _owner_scope = crate::core::reactive::OwnerGuard::enter(world);
     prepare(world);
     let result = runtime::notify_app(world, event, prepare);
-    super::text_input::flush(world);
+    if super::text_input::has_active_or_possible(world) {
+        super::text_input::flush(world);
+    }
     result
 }
 

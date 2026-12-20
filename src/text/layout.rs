@@ -956,6 +956,7 @@ impl TextLayoutCache {
         })
     }
 
+    #[inline(never)]
     fn run(
         &mut self,
         request: TextLayoutRequest<'_>,
@@ -963,21 +964,50 @@ impl TextLayoutCache {
     ) -> Result<LayoutOutput, TextLayoutError> {
         self.validate_request(request, typefaces.len())?;
         self.prepare_output_slots(request.text);
-        for _ in 0..10 {
-            let starts = self.output_starts();
-            match self.try_layout(request, typefaces) {
-                Ok(output) => return Ok(output),
-                Err(AttemptError::Grow(kind, required)) => {
+        let starts = self.output_starts();
+        match self.try_layout(request, typefaces) {
+            Ok(output) => Ok(output),
+            Err(error) => self.run_retry_or_fail(request, typefaces, starts, error),
+        }
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn run_retry_or_fail(
+        &mut self,
+        request: TextLayoutRequest<'_>,
+        typefaces: &[&dyn Typeface],
+        mut starts: OutputStarts,
+        mut error: AttemptError,
+    ) -> Result<LayoutOutput, TextLayoutError> {
+        for _ in 0..9 {
+            match error {
+                AttemptError::Grow(kind, required) => {
                     self.truncate_outputs(starts);
                     self.grow(kind, required)?;
                 }
-                Err(AttemptError::Public(error)) => {
+                AttemptError::Public(public) => {
                     self.truncate_outputs(starts);
-                    return Err(error);
+                    return Err(public);
                 }
             }
+            starts = self.output_starts();
+            match self.try_layout(request, typefaces) {
+                Ok(output) => return Ok(output),
+                Err(next) => error = next,
+            }
         }
-        Err(TextLayoutError::DimensionOverflow)
+        match error {
+            AttemptError::Grow(kind, required) => {
+                self.truncate_outputs(starts);
+                self.grow(kind, required)?;
+                Err(TextLayoutError::DimensionOverflow)
+            }
+            AttemptError::Public(public) => {
+                self.truncate_outputs(starts);
+                Err(public)
+            }
+        }
     }
 
     fn try_layout(
@@ -1094,6 +1124,31 @@ impl TextLayoutCache {
     }
 
     fn prepare_output_storage(&mut self, starts: OutputStarts) -> Result<(), AttemptError> {
+        if self.bounded_capacity.is_none() {
+            let req_glyphs = starts.glyphs.checked_add(self.output_slots.glyphs);
+            let req_runs = starts.runs.checked_add(self.output_slots.runs);
+            let req_lines = starts.lines.checked_add(self.output_slots.lines);
+            let req_carets = starts.carets.checked_add(self.output_slots.carets);
+            if let (Some(g), Some(r), Some(l), Some(c)) =
+                (req_glyphs, req_runs, req_lines, req_carets)
+                && g <= self.glyphs.capacity()
+                && r <= self.runs.capacity()
+                && l <= self.lines.capacity()
+                && c <= self.carets.capacity()
+            {
+                self.glyphs.resize(g, PositionedGlyph::default());
+                self.runs.resize(r, VisualRun::empty());
+                self.lines.resize(l, LayoutLine::empty());
+                self.carets.resize(c, CaretStop::default());
+                return Ok(());
+            }
+        }
+        self.prepare_output_storage_slow(starts)
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn prepare_output_storage_slow(&mut self, starts: OutputStarts) -> Result<(), AttemptError> {
         self.resize_output(BufferKind::PositionedGlyphs, starts.glyphs)?;
         self.resize_output(BufferKind::VisualRuns, starts.runs)?;
         self.resize_output(BufferKind::LayoutLines, starts.lines)?;
@@ -1109,6 +1164,8 @@ impl TextLayoutCache {
         self.ensure(kind, required).map_err(AttemptError::Public)
     }
 
+    #[cold]
+    #[inline(never)]
     fn grow(&mut self, kind: BufferKind, required: usize) -> Result<(), TextLayoutError> {
         let limit = kind.limit(self.limits);
         if required > limit {
@@ -1118,6 +1175,8 @@ impl TextLayoutCache {
         Ok(())
     }
 
+    #[cold]
+    #[inline(never)]
     fn ensure(&mut self, kind: BufferKind, required: usize) -> Result<(), TextLayoutError> {
         self.check_bounded_capacity(kind.into(), required)?;
         let resident = self.resident_bytes();
@@ -1570,6 +1629,8 @@ impl From<BufferKind> for TextLayoutBuffer {
     }
 }
 
+#[cold]
+#[inline(never)]
 fn map_workspace_error(
     error: WorkspaceError,
     non_workspace: usize,
@@ -1610,6 +1671,8 @@ fn map_workspace_error(
     }
 }
 
+#[cold]
+#[inline(never)]
 fn map_workspace(
     error: WorkspaceError,
     non_workspace: usize,
@@ -1727,6 +1790,8 @@ fn visible_counts(lines: &[LayoutLine]) -> OutputStarts {
     }
 }
 
+#[cold]
+#[inline(never)]
 fn reserve_slots<T: Clone>(
     slots: &mut Vec<T>,
     required: usize,

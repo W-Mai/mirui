@@ -756,10 +756,27 @@ struct ReactiveOwnerCleanup;
 pub(crate) struct OwnerGuard {
     prev: Option<WorldId>,
     prev_lifetime: Option<Weak<()>>,
+    noop: bool,
 }
 
 impl OwnerGuard {
+    #[inline]
     pub(crate) fn enter(world: &mut World) -> Self {
+        let id = world.id();
+        let already_active =
+            with_reactive(|r| r.world_id == Some(id) && r.world_lifetime.is_some());
+        if already_active {
+            return Self {
+                prev: None,
+                prev_lifetime: None,
+                noop: true,
+            };
+        }
+        Self::enter_slow(world)
+    }
+
+    #[inline(never)]
+    fn enter_slow(world: &mut World) -> Self {
         world.register_drop_hook::<ReactiveOwnerCleanup>(release_graph_owner);
         Self::enter_id(Some(world.id()), Some(world.lifetime()))
     }
@@ -778,16 +795,25 @@ impl OwnerGuard {
         Self {
             prev,
             prev_lifetime,
+            noop: false,
         }
     }
-}
 
-impl Drop for OwnerGuard {
-    fn drop(&mut self) {
+    #[inline(never)]
+    fn restore(&mut self) {
         with_reactive(|r| {
             r.world_id = self.prev;
             r.world_lifetime = self.prev_lifetime.take();
         });
+    }
+}
+
+impl Drop for OwnerGuard {
+    #[inline]
+    fn drop(&mut self) {
+        if !self.noop {
+            self.restore();
+        }
     }
 }
 

@@ -227,15 +227,17 @@ impl<B: Surface, F: RendererFactory<B>> App<B, F> {
 
     fn step_inner(&mut self, pace: bool) -> Result<StepOutcome, RenderError> {
         let outcome = self.with_timing(FrameOperation::Tick, |app| {
+            let _owner_scope = crate::core::reactive::OwnerGuard::enter(&mut app.world);
             if app.update_tick_inner() {
                 return Ok(StepOutcome::Quit);
             }
             let result = if app.suspended {
                 Ok(StepOutcome::Idle)
             } else {
-                app.draw_tick_inner()
+                app.draw_tick_inner(true)
             };
-            app.maintain_tick_inner();
+            let flush_maintenance = app.suspended || !matches!(result, Ok(StepOutcome::Idle));
+            app.maintain_tick_inner(flush_maintenance);
             result
         });
         if !matches!(outcome, Ok(StepOutcome::Quit)) {
@@ -393,10 +395,11 @@ impl<B: Surface, F: RendererFactory<B>> App<B, F> {
     /// presenting the finished tree with [`Self::render_dirty`].
     pub fn update_tick(&mut self) -> bool {
         let quit = self.with_timing(FrameOperation::Update, |app| {
+            let _owner_scope = crate::core::reactive::OwnerGuard::enter(&mut app.world);
             if app.update_tick_inner() {
                 return true;
             }
-            app.maintain_tick_inner();
+            app.maintain_tick_inner(false);
             false
         });
         if !quit {
@@ -466,13 +469,14 @@ impl<B: Surface, F: RendererFactory<B>> App<B, F> {
     ))]
     pub(crate) fn draw_tick(&mut self) {
         self.with_timing(FrameOperation::Draw, |app| {
-            let _ = app.draw_tick_inner();
-            app.maintain_tick_inner();
+            let _owner_scope = crate::core::reactive::OwnerGuard::enter(&mut app.world);
+            let result = app.draw_tick_inner(false);
+            app.maintain_tick_inner(!matches!(result, Ok(StepOutcome::Idle)));
         });
     }
 
-    fn draw_tick_inner(&mut self) -> Result<StepOutcome, RenderError> {
-        match self.render_pending() {
+    fn draw_tick_inner(&mut self, already_flushed: bool) -> Result<StepOutcome, RenderError> {
+        match self.render_pending_with_flush(already_flushed) {
             Ok(true) => Ok(StepOutcome::Presented),
             Ok(false) => Ok(StepOutcome::Idle),
             Err(error) => {
@@ -487,9 +491,11 @@ impl<B: Surface, F: RendererFactory<B>> App<B, F> {
         }
     }
 
-    fn maintain_tick_inner(&mut self) {
+    fn maintain_tick_inner(&mut self, flush_notifications: bool) {
         let _owner_scope = crate::core::reactive::OwnerGuard::enter(&mut self.world);
-        self.flush_event_notifications();
+        if flush_notifications {
+            self.flush_event_notifications();
+        }
         if let Err(error) = self.backend.frame_end()
             && error != crate::render::RenderError::SurfaceUnavailable
         {

@@ -33,6 +33,15 @@ use super::notification::{NotificationError, NotificationFlushError};
 use super::press::{PressCancelReason, PressCancelled, PressObserver, Pressed, Released};
 use super::scroll::{ScrollChanged, ScrollEnded, ScrollStarted, notification::ScrollObservers};
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct PreparedRuntimeState {
+    world_revision: u64,
+    view_plan_ptr: usize,
+    view_registration: u64,
+    view_attach_ready: bool,
+    listener_revision: u64,
+}
+
 struct EventRuntime {
     owner: WorldId,
     listeners: EventListeners,
@@ -43,6 +52,7 @@ struct EventRuntime {
     press: PressObserver,
     scroll: ScrollObservers,
     view_raw_pointer_mask: Cell<u8>,
+    prepared_state: Cell<Option<PreparedRuntimeState>>,
 }
 
 impl EventRuntime {
@@ -51,6 +61,29 @@ impl EventRuntime {
             return Err(ListenerError::ForeignOwner);
         }
         Ok(())
+    }
+
+    fn current_prepared_state(&self, world: &World) -> PreparedRuntimeState {
+        let (view_plan_ptr, view_registration, view_attach_ready) = world
+            .resource::<ViewRegistry>()
+            .map_or((0, 0, false), ViewRegistry::input_attach_version);
+        PreparedRuntimeState {
+            world_revision: world.membership_revision(),
+            view_plan_ptr,
+            view_registration,
+            view_attach_ready,
+            listener_revision: self.listeners.revision(),
+        }
+    }
+
+    fn prepare_cached(&self, world: &World) -> Result<(), ListenerError> {
+        self.check_owner(world)?;
+        self.listeners.check_idle()?;
+        let current = self.current_prepared_state(world);
+        if self.prepared_state.get() == Some(current) {
+            return Ok(());
+        }
+        self.prepare(world, 0)
     }
 
     fn prepare(&self, world: &World, additional: usize) -> Result<(), ListenerError> {
@@ -91,7 +124,14 @@ impl EventRuntime {
         self.listeners.reserve(ListenerCapacity {
             listeners,
             snapshot_steps,
-        })
+        })?;
+        if additional == 0 {
+            self.prepared_state
+                .set(Some(self.current_prepared_state(world)));
+        } else {
+            self.prepared_state.set(None);
+        }
+        Ok(())
     }
 
     fn flush(
@@ -101,17 +141,23 @@ impl EventRuntime {
         before_dispatch: fn(&mut World),
     ) -> Result<usize, RuntimeRunError> {
         self.check_owner(world)?;
+        before_dispatch(world);
         self.focus.observe(world);
         self.hover.observe(world, &self.listeners)?;
         self.press.observe(world);
         self.scroll.observe(world, &self.listeners)?;
+        let mut prepared_initial = true;
         match flush_notifications_with(world, &self.listeners, limit, |world| {
-            before_dispatch(world);
-            self.prepare(world, 0)
+            if core::mem::take(&mut prepared_initial) {
+                self.prepare_cached(world)
+            } else {
+                before_dispatch(world);
+                self.prepare_cached(world)
+            }
         }) {
             Some(result) => result.map_err(RuntimeRunError::Notification),
             None => {
-                self.prepare(world, 0)?;
+                self.prepare_cached(world)?;
                 Ok(0)
             }
         }
@@ -226,6 +272,7 @@ fn install_limits(world: &mut World, limits: EventLimits) {
         press: PressObserver::default(),
         scroll: ScrollObservers::default(),
         view_raw_pointer_mask: Cell::new(0),
+        prepared_state: Cell::new(None),
         limits,
     }));
     world.set_callback_observer(observe_interaction);
@@ -860,7 +907,10 @@ pub(crate) fn flush(
             let limit = runtime.limits.flush_limit.unwrap_or(0);
             runtime.flush(world, limit, before_dispatch)
         }
-        None => Ok(0),
+        None => {
+            before_dispatch(world);
+            Ok(0)
+        }
     }
 }
 

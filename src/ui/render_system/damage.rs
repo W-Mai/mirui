@@ -229,6 +229,35 @@ pub(super) fn visible_paint_coverage(
     coverage
 }
 
+#[inline]
+fn union_rect_opt(a: Option<Rect>, b: Option<Rect>) -> Option<Rect> {
+    match (a, b) {
+        (Some(a), Some(b)) => {
+            let x0 = a.x.min(b.x);
+            let y0 = a.y.min(b.y);
+            let x1 = (a.x + a.w).max(b.x + b.w);
+            let y1 = (a.y + a.h).max(b.y + b.h);
+            Some(Rect {
+                x: x0,
+                y: y0,
+                w: x1 - x0,
+                h: y1 - y0,
+            })
+        }
+        (a, b) => a.or(b),
+    }
+}
+
+#[inline]
+fn rect_contains_rect(outer: Rect, inner: Rect) -> bool {
+    outer.w > Fixed::ZERO
+        && outer.h > Fixed::ZERO
+        && outer.x <= inner.x
+        && outer.y <= inner.y
+        && outer.x + outer.w >= inner.x + inner.w
+        && outer.y + outer.h >= inner.y + inner.h
+}
+
 #[allow(clippy::too_many_arguments)]
 fn seed_prev_rect_walk(
     node: &LayoutNode,
@@ -248,11 +277,12 @@ fn seed_prev_rect_walk(
     preparation: Option<&PreparedPaint>,
     mut node_rects: Option<&mut Vec<Rect>>,
     has_transforms_or_clips: &mut bool,
-) {
+) -> Option<Rect> {
     if *idx >= entities.len() {
-        return;
+        return None;
     }
-    let entity = entities[*idx];
+    let pos = *idx;
+    let entity = entities[pos];
     let visible = ancestors_visible
         && preparation
             .and_then(|prepared| prepared.cached_visibility(*idx))
@@ -329,9 +359,13 @@ fn seed_prev_rect_walk(
         world.insert(entity, ui::dirty::PaintedCoverage(coverage));
     }
     ui::dirty::VisualDirty::acknowledge(world, entity);
+    let mut subtree_bounds = (!coverage.is_empty()).then_some(coverage.outer);
     *idx += 1;
     if node.children.is_empty() {
-        return;
+        if let Some(prepared) = preparation {
+            prepared.set_subtree_bounds(pos, subtree_bounds.unwrap_or(Rect::ZERO));
+        }
+        return subtree_bounds;
     }
     let child_scroll = current_scroll.map_or(scroll_offset, |scroll| {
         (
@@ -354,7 +388,7 @@ fn seed_prev_rect_walk(
     let child_scroll_pixels =
         scroll_pixels && (!track_scroll || scroll::children_are_transferable(world, entity));
     for child in &node.children {
-        seed_prev_rect_walk(
+        let child_bounds = seed_prev_rect_walk(
             child,
             world,
             entities,
@@ -377,7 +411,12 @@ fn seed_prev_rect_walk(
             node_rects.as_deref_mut(),
             has_transforms_or_clips,
         );
+        subtree_bounds = union_rect_opt(subtree_bounds, child_bounds);
     }
+    if let Some(prepared) = preparation {
+        prepared.set_subtree_bounds(pos, subtree_bounds.unwrap_or(Rect::ZERO));
+    }
+    subtree_bounds
 }
 
 /// Record paint bounds and acknowledge prepared damage after successfully drawing the full pending plan, including descendants moved by scroll transfers. Call before subsequent state changes; collecting damage does not advance these bounds.
@@ -514,6 +553,9 @@ fn acknowledge_full_snapshot(
         snapshot.seeded_output_scale = transform.scale();
         snapshot.seeded_paint_revision = paint_rev;
         snapshot.seeded_has_transforms_or_clips = has_transforms_or_clips;
+        if prepared {
+            snapshot.prepared_paint.mark_subtree_bounds_ready();
+        }
     } else {
         snapshot.seeded_geometry_revision = None;
     }
@@ -1052,6 +1094,12 @@ fn try_collect_paint_only_damage(
                 curr = inflated_coverage(world, entity, rect, curr)
                     .clipped(screen_clip)
                     .pixel_aligned();
+                if !curr.is_empty()
+                    && let Some(cached_subtree) = snapshot.prepared_paint.subtree_bounds(pos)
+                    && !rect_contains_rect(cached_subtree, curr.outer)
+                {
+                    snapshot.prepared_paint.invalidate_subtree_bounds();
+                }
                 snapshot.visual_dirty_updates.push((entity, curr));
             }
         }
@@ -1134,12 +1182,45 @@ pub(crate) fn try_collect_dirty_regions_into(
             .is_some_and(|snapshot| snapshot.matches(root, logical_w, logical_h))
         && hit_geometry_valid
     {
-        reset_paint_preparation(world);
-        prepare_dirty_rects(world, plan);
-        world.remove_resource::<TextLayoutFailure>();
-        return Ok(());
+        return collect_exact_dirty_only(world, plan);
     }
 
+    collect_active_dirty_regions(
+        world,
+        root,
+        transform,
+        logical_w,
+        logical_h,
+        has_layout_dirty,
+        snapshot_stale,
+        plan,
+    )
+}
+
+#[cold]
+#[inline(never)]
+fn collect_exact_dirty_only(
+    world: &mut World,
+    plan: &mut DirtyRegions,
+) -> Result<(), TextLayoutFailure> {
+    reset_paint_preparation(world);
+    prepare_dirty_rects(world, plan);
+    world.remove_resource::<TextLayoutFailure>();
+    Ok(())
+}
+
+#[inline(never)]
+#[allow(clippy::too_many_arguments)]
+fn collect_active_dirty_regions(
+    world: &mut World,
+    root: Entity,
+    transform: &Viewport,
+    logical_w: u16,
+    logical_h: u16,
+    has_layout_dirty: bool,
+    snapshot_stale: bool,
+    plan: &mut DirtyRegions,
+) -> Result<(), TextLayoutFailure> {
     let (_, visual_changed) = crate::input::event::hit_test::geometry_changes(world);
     let paint_rev = world
         .resource::<ViewRegistry>()
@@ -1171,9 +1252,7 @@ pub(crate) fn try_collect_dirty_regions_into(
                 if let Some(snapshot) = existing {
                     world.put_resource_box(snapshot);
                 }
-                record_text_layout_failure(world, root, failure);
-                plan.clear();
-                return Err(failure);
+                return fail_dirty_collection(world, root, failure, plan);
             }
         }
     } else {
@@ -1181,36 +1260,12 @@ pub(crate) fn try_collect_dirty_regions_into(
     };
     let reuse_existing = visual_only || in_place_text_settled;
     let layout_recomputed = !reuse_existing || existing.is_none();
-    let result = if reuse_existing {
-        match existing {
-            Some(snapshot) => Ok(Some(snapshot)),
-            None => crate::core::perf::perf_detail_span!("dirty.layout", {
-                reconcile_layout_snapshot(world, root, logical_w, logical_h, true)
-            }),
-        }
+    let Some(mut snapshot) = (if reuse_existing && existing.is_some() {
+        existing
     } else {
-        if let Some(snapshot) = existing {
-            world.put_resource_box(snapshot);
-        }
-        crate::core::perf::perf_detail_span!("dirty.layout", {
-            reconcile_layout_snapshot(world, root, logical_w, logical_h, true)
-        })
-    };
-    let snapshot = match result {
-        Ok(snapshot) => snapshot,
-        Err(failure) => {
-            record_text_layout_failure(world, root, failure);
-            plan.clear();
-            return Err(failure);
-        }
-    };
-    let Some(mut snapshot) = snapshot else {
-        if let Some(outputs) = world.resource::<Outputs<ui::LayoutGeometry>>() {
-            outputs.reset_all();
-        }
-        world.remove_resource::<TextLayoutFailure>();
-        ui::view::ViewRegistry::invalidate_queries(world);
-        return Ok(());
+        reconcile_dirty_snapshot(world, root, logical_w, logical_h, existing, plan)?
+    }) else {
+        return finish_empty_snapshot(world);
     };
 
     let prepare_outputs = needs_geometry_preparation(world);
@@ -1226,9 +1281,7 @@ pub(crate) fn try_collect_dirty_regions_into(
             Ok(plan) => plan,
             Err(failure) => {
                 world.put_resource_box(snapshot);
-                record_text_layout_failure(world, root, failure);
-                plan.clear();
-                return Err(failure);
+                return fail_dirty_collection(world, root, failure, plan);
             }
         }
     } else {
@@ -1272,12 +1325,7 @@ pub(crate) fn try_collect_dirty_regions_into(
         }
         reused
     } else {
-        if let Some(registry) = world.resource::<ViewRegistry>() {
-            snapshot.prepared_paint.clear_for_frame(world, registry);
-        } else {
-            snapshot.prepared_paint.clear();
-        }
-        snapshot.prepared_state_revision = state_rev;
+        clear_prepared_paint_for_frame(world, &mut snapshot, state_rev);
         false
     };
 
@@ -1332,6 +1380,66 @@ pub(crate) fn try_collect_dirty_regions_into(
     world.put_resource_box(snapshot);
     world.remove_resource::<TextLayoutFailure>();
     Ok(())
+}
+
+#[cold]
+#[inline(never)]
+fn fail_dirty_collection(
+    world: &mut World,
+    root: Entity,
+    failure: TextLayoutFailure,
+    plan: &mut DirtyRegions,
+) -> Result<(), TextLayoutFailure> {
+    record_text_layout_failure(world, root, failure);
+    plan.clear();
+    Err(failure)
+}
+
+#[cold]
+#[inline(never)]
+fn reconcile_dirty_snapshot(
+    world: &mut World,
+    root: Entity,
+    logical_w: u16,
+    logical_h: u16,
+    existing: Option<alloc::boxed::Box<LayoutSnapshot>>,
+    plan: &mut DirtyRegions,
+) -> Result<Option<alloc::boxed::Box<LayoutSnapshot>>, TextLayoutFailure> {
+    if let Some(snapshot) = existing {
+        world.put_resource_box(snapshot);
+    }
+    match crate::core::perf::perf_detail_span!("dirty.layout", {
+        reconcile_layout_snapshot(world, root, logical_w, logical_h, true)
+    }) {
+        Ok(snapshot) => Ok(snapshot),
+        Err(failure) => {
+            record_text_layout_failure(world, root, failure);
+            plan.clear();
+            Err(failure)
+        }
+    }
+}
+
+#[cold]
+#[inline(never)]
+fn finish_empty_snapshot(world: &mut World) -> Result<(), TextLayoutFailure> {
+    if let Some(outputs) = world.resource::<Outputs<ui::LayoutGeometry>>() {
+        outputs.reset_all();
+    }
+    world.remove_resource::<TextLayoutFailure>();
+    ui::view::ViewRegistry::invalidate_queries(world);
+    Ok(())
+}
+
+#[cold]
+#[inline(never)]
+fn clear_prepared_paint_for_frame(world: &World, snapshot: &mut LayoutSnapshot, state_rev: u64) {
+    if let Some(registry) = world.resource::<ViewRegistry>() {
+        snapshot.prepared_paint.clear_for_frame(world, registry);
+    } else {
+        snapshot.prepared_paint.clear();
+    }
+    snapshot.prepared_state_revision = state_rev;
 }
 
 #[cold]
