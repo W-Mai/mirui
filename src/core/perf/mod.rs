@@ -38,6 +38,248 @@ pub use mirui_macros::{trace_fn, trace_span};
 pub(crate) fn thread_cpu_time_enabled() -> bool {
     imp::thread_cpu_time()
 }
+#[cfg(feature = "perf")]
+use core::sync::atomic::{AtomicU32, Ordering};
+
+/// Diagnostic-only counters for the tree walks performed per frame
+/// (visible-dirty probes, dirty collection, paint acknowledgement, layout
+/// refresh, region rendering), for proving which walks actually run.
+///
+/// Counters are recorded only when the `perf` feature is enabled; in
+/// default builds the instrumentation call sites compile away and
+/// [`take_walk_probe_stats`] returns all zeros. Counts are `u32` and wrap
+/// on overflow; callers should take (reset) regularly — e.g. once per
+/// batch of presented frames — and normalize by frame count themselves.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct WalkProbeStats {
+    /// Storage entities examined by `has_visible_dirty` (for both the
+    /// `Dirty` and `VisualDirty` probes), stopping at the first visible
+    /// match per call. Zero when the queried storage is empty/absent.
+    pub visible_dirty_candidates: u32,
+    /// Iterations of the ancestor walk in `is_visible_descendant`: one per
+    /// entity checked (the candidate itself, then each parent) per
+    /// candidate examined.
+    pub visible_dirty_ancestor_steps: u32,
+    /// Entries into the full dirty-collection walk
+    /// (`collect_full_dirty_damage`).
+    pub collect_full_calls: u32,
+    /// Entries into `collect_dirty_walk`, including the root call and any
+    /// call that returns immediately on an exhausted entity index.
+    pub collect_full_nodes: u32,
+    /// Entries into `scan_subtree_dirty` (offscreen-subtree scans during
+    /// full collection), including immediate-return calls.
+    pub collect_subtree_scan_nodes: u32,
+    /// Entries into `try_collect_paint_only_damage`, including calls that
+    /// bail to the full walk on a subtree-transforming dirty.
+    pub collect_paint_only_calls: u32,
+    /// Entries yielded by the `VisualDirty` storage iterator in the
+    /// paint-only collector, up to and including a bailing
+    /// transforms-subtree entry if one occurs.
+    pub collect_paint_only_candidates: u32,
+    /// Pushes into `snapshot.visual_dirty_updates` by the paint-only
+    /// collector. A later transforms-subtree bail clears the vec but does
+    /// not retract these counts.
+    pub collect_paint_only_updates: u32,
+    /// Entries into a full acknowledge walk (`acknowledge_full_snapshot`,
+    /// or the layout fallback in `acknowledge_layout_fallback`).
+    pub ack_full_calls: u32,
+    /// Entries into `seed_prev_rect_walk`, including immediate-return calls.
+    pub ack_full_nodes: u32,
+    /// Entries into the paint-only acknowledge branch of `acknowledge_paint`.
+    pub ack_paint_only_calls: u32,
+    /// Alive entries of `snapshot.visual_dirty_updates` actually applied
+    /// (coverage written, `VisualDirty` acknowledged) by the paint-only
+    /// acknowledge branch.
+    pub ack_paint_only_updates: u32,
+    /// Entries into the retained-tree layout refresh walks
+    /// (`refresh_layout_tree` and `refresh_stable_layout_tree`). The two
+    /// walks are disjoint, so a node is not double-counted within one walk.
+    pub layout_refresh_nodes: u32,
+    /// Entries into `draw_prepared_region`: one per region actually drawn
+    /// (`render_regions_cached` draws per region; `render_region_with`
+    /// draws once). Full renders are not counted here.
+    pub render_regions: u32,
+    /// Entries into `draw_visible_tree_offset`, including calls that
+    /// immediately skip or return.
+    pub render_node_entries: u32,
+    /// Snapshot nodes skipped via `skip_subtree`: the entity-index advance
+    /// per skip (1 for a leaf, otherwise the subtree size), summed — not
+    /// the number of skip calls.
+    pub render_skipped_nodes: u32,
+    /// Actual `view.paint` invocations in `render_views`, the single paint
+    /// funnel (the 3D and offscreen paths route through it).
+    pub render_view_paints: u32,
+}
+
+#[cfg(feature = "perf")]
+static WALK_PROBE_VISIBLE_DIRTY_CANDIDATES: AtomicU32 = AtomicU32::new(0);
+#[cfg(feature = "perf")]
+static WALK_PROBE_VISIBLE_DIRTY_ANCESTOR_STEPS: AtomicU32 = AtomicU32::new(0);
+#[cfg(feature = "perf")]
+static WALK_PROBE_COLLECT_FULL_CALLS: AtomicU32 = AtomicU32::new(0);
+#[cfg(feature = "perf")]
+static WALK_PROBE_COLLECT_FULL_NODES: AtomicU32 = AtomicU32::new(0);
+#[cfg(feature = "perf")]
+static WALK_PROBE_COLLECT_SUBTREE_SCAN_NODES: AtomicU32 = AtomicU32::new(0);
+#[cfg(feature = "perf")]
+static WALK_PROBE_COLLECT_PAINT_ONLY_CALLS: AtomicU32 = AtomicU32::new(0);
+#[cfg(feature = "perf")]
+static WALK_PROBE_COLLECT_PAINT_ONLY_CANDIDATES: AtomicU32 = AtomicU32::new(0);
+#[cfg(feature = "perf")]
+static WALK_PROBE_COLLECT_PAINT_ONLY_UPDATES: AtomicU32 = AtomicU32::new(0);
+#[cfg(feature = "perf")]
+static WALK_PROBE_ACK_FULL_CALLS: AtomicU32 = AtomicU32::new(0);
+#[cfg(feature = "perf")]
+static WALK_PROBE_ACK_FULL_NODES: AtomicU32 = AtomicU32::new(0);
+#[cfg(feature = "perf")]
+static WALK_PROBE_ACK_PAINT_ONLY_CALLS: AtomicU32 = AtomicU32::new(0);
+#[cfg(feature = "perf")]
+static WALK_PROBE_ACK_PAINT_ONLY_UPDATES: AtomicU32 = AtomicU32::new(0);
+#[cfg(feature = "perf")]
+static WALK_PROBE_LAYOUT_REFRESH_NODES: AtomicU32 = AtomicU32::new(0);
+#[cfg(feature = "perf")]
+static WALK_PROBE_RENDER_REGIONS: AtomicU32 = AtomicU32::new(0);
+#[cfg(feature = "perf")]
+static WALK_PROBE_RENDER_NODE_ENTRIES: AtomicU32 = AtomicU32::new(0);
+#[cfg(feature = "perf")]
+static WALK_PROBE_RENDER_SKIPPED_NODES: AtomicU32 = AtomicU32::new(0);
+#[cfg(feature = "perf")]
+static WALK_PROBE_RENDER_VIEW_PAINTS: AtomicU32 = AtomicU32::new(0);
+
+/// Atomically returns all walk-probe counters accumulated since the
+/// previous call and resets them to zero. Without the `perf` feature this
+/// is a no-op returning all zeros.
+pub fn take_walk_probe_stats() -> WalkProbeStats {
+    #[cfg(feature = "perf")]
+    let stats = WalkProbeStats {
+        visible_dirty_candidates: WALK_PROBE_VISIBLE_DIRTY_CANDIDATES.swap(0, Ordering::Relaxed),
+        visible_dirty_ancestor_steps: WALK_PROBE_VISIBLE_DIRTY_ANCESTOR_STEPS
+            .swap(0, Ordering::Relaxed),
+        collect_full_calls: WALK_PROBE_COLLECT_FULL_CALLS.swap(0, Ordering::Relaxed),
+        collect_full_nodes: WALK_PROBE_COLLECT_FULL_NODES.swap(0, Ordering::Relaxed),
+        collect_subtree_scan_nodes: WALK_PROBE_COLLECT_SUBTREE_SCAN_NODES
+            .swap(0, Ordering::Relaxed),
+        collect_paint_only_calls: WALK_PROBE_COLLECT_PAINT_ONLY_CALLS.swap(0, Ordering::Relaxed),
+        collect_paint_only_candidates: WALK_PROBE_COLLECT_PAINT_ONLY_CANDIDATES
+            .swap(0, Ordering::Relaxed),
+        collect_paint_only_updates: WALK_PROBE_COLLECT_PAINT_ONLY_UPDATES
+            .swap(0, Ordering::Relaxed),
+        ack_full_calls: WALK_PROBE_ACK_FULL_CALLS.swap(0, Ordering::Relaxed),
+        ack_full_nodes: WALK_PROBE_ACK_FULL_NODES.swap(0, Ordering::Relaxed),
+        ack_paint_only_calls: WALK_PROBE_ACK_PAINT_ONLY_CALLS.swap(0, Ordering::Relaxed),
+        ack_paint_only_updates: WALK_PROBE_ACK_PAINT_ONLY_UPDATES.swap(0, Ordering::Relaxed),
+        layout_refresh_nodes: WALK_PROBE_LAYOUT_REFRESH_NODES.swap(0, Ordering::Relaxed),
+        render_regions: WALK_PROBE_RENDER_REGIONS.swap(0, Ordering::Relaxed),
+        render_node_entries: WALK_PROBE_RENDER_NODE_ENTRIES.swap(0, Ordering::Relaxed),
+        render_skipped_nodes: WALK_PROBE_RENDER_SKIPPED_NODES.swap(0, Ordering::Relaxed),
+        render_view_paints: WALK_PROBE_RENDER_VIEW_PAINTS.swap(0, Ordering::Relaxed),
+    };
+    #[cfg(not(feature = "perf"))]
+    let stats = WalkProbeStats::default();
+    stats
+}
+
+#[cfg(feature = "perf")]
+#[inline(always)]
+pub(crate) fn probe_visible_dirty_candidate() {
+    WALK_PROBE_VISIBLE_DIRTY_CANDIDATES.fetch_add(1, Ordering::Relaxed);
+}
+
+#[cfg(feature = "perf")]
+#[inline(always)]
+pub(crate) fn probe_visible_dirty_ancestor_step() {
+    WALK_PROBE_VISIBLE_DIRTY_ANCESTOR_STEPS.fetch_add(1, Ordering::Relaxed);
+}
+
+#[cfg(feature = "perf")]
+#[inline(always)]
+pub(crate) fn probe_collect_full_call() {
+    WALK_PROBE_COLLECT_FULL_CALLS.fetch_add(1, Ordering::Relaxed);
+}
+
+#[cfg(feature = "perf")]
+#[inline(always)]
+pub(crate) fn probe_collect_full_node() {
+    WALK_PROBE_COLLECT_FULL_NODES.fetch_add(1, Ordering::Relaxed);
+}
+
+#[cfg(feature = "perf")]
+#[inline(always)]
+pub(crate) fn probe_collect_subtree_scan_node() {
+    WALK_PROBE_COLLECT_SUBTREE_SCAN_NODES.fetch_add(1, Ordering::Relaxed);
+}
+
+#[cfg(feature = "perf")]
+#[inline(always)]
+pub(crate) fn probe_collect_paint_only_call() {
+    WALK_PROBE_COLLECT_PAINT_ONLY_CALLS.fetch_add(1, Ordering::Relaxed);
+}
+
+#[cfg(feature = "perf")]
+#[inline(always)]
+pub(crate) fn probe_collect_paint_only_candidate() {
+    WALK_PROBE_COLLECT_PAINT_ONLY_CANDIDATES.fetch_add(1, Ordering::Relaxed);
+}
+
+#[cfg(feature = "perf")]
+#[inline(always)]
+pub(crate) fn probe_collect_paint_only_update() {
+    WALK_PROBE_COLLECT_PAINT_ONLY_UPDATES.fetch_add(1, Ordering::Relaxed);
+}
+
+#[cfg(feature = "perf")]
+#[inline(always)]
+pub(crate) fn probe_ack_full_call() {
+    WALK_PROBE_ACK_FULL_CALLS.fetch_add(1, Ordering::Relaxed);
+}
+
+#[cfg(feature = "perf")]
+#[inline(always)]
+pub(crate) fn probe_ack_full_node() {
+    WALK_PROBE_ACK_FULL_NODES.fetch_add(1, Ordering::Relaxed);
+}
+
+#[cfg(feature = "perf")]
+#[inline(always)]
+pub(crate) fn probe_ack_paint_only_call() {
+    WALK_PROBE_ACK_PAINT_ONLY_CALLS.fetch_add(1, Ordering::Relaxed);
+}
+
+#[cfg(feature = "perf")]
+#[inline(always)]
+pub(crate) fn probe_ack_paint_only_update() {
+    WALK_PROBE_ACK_PAINT_ONLY_UPDATES.fetch_add(1, Ordering::Relaxed);
+}
+
+#[cfg(feature = "perf")]
+#[inline(always)]
+pub(crate) fn probe_layout_refresh_node() {
+    WALK_PROBE_LAYOUT_REFRESH_NODES.fetch_add(1, Ordering::Relaxed);
+}
+
+#[cfg(feature = "perf")]
+#[inline(always)]
+pub(crate) fn probe_render_region() {
+    WALK_PROBE_RENDER_REGIONS.fetch_add(1, Ordering::Relaxed);
+}
+
+#[cfg(feature = "perf")]
+#[inline(always)]
+pub(crate) fn probe_render_node_entry() {
+    WALK_PROBE_RENDER_NODE_ENTRIES.fetch_add(1, Ordering::Relaxed);
+}
+
+#[cfg(feature = "perf")]
+#[inline(always)]
+pub(crate) fn probe_add_render_skipped_nodes(count: u32) {
+    WALK_PROBE_RENDER_SKIPPED_NODES.fetch_add(count, Ordering::Relaxed);
+}
+
+#[cfg(feature = "perf")]
+#[inline(always)]
+pub(crate) fn probe_render_view_paint() {
+    WALK_PROBE_RENDER_VIEW_PAINTS.fetch_add(1, Ordering::Relaxed);
+}
 
 /// Default bytes per registered producer, including export and aggregation workspace. The workspace is shared by the capture, so additional producers conservatively leave the same allowance unused.
 pub const DEFAULT_TRACE_BUDGET: usize = if cfg!(feature = "std") {

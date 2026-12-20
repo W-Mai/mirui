@@ -249,6 +249,8 @@ fn seed_prev_rect_walk(
     mut node_rects: Option<&mut Vec<Rect>>,
     has_transforms_or_clips: &mut bool,
 ) {
+    #[cfg(feature = "perf")]
+    crate::core::perf::probe_ack_full_node();
     if *idx >= entities.len() {
         return;
     }
@@ -418,10 +420,14 @@ fn acknowledge_paint(world: &mut World, root: Entity, transform: &Viewport, prep
             {
                 {
                     crate::trace_span!("paint.ack.walk");
+                    #[cfg(feature = "perf")]
+                    crate::core::perf::probe_ack_paint_only_call();
                     for &(entity, coverage) in &snapshot.visual_dirty_updates {
                         if !world.is_alive(entity) {
                             continue;
                         }
+                        #[cfg(feature = "perf")]
+                        crate::core::perf::probe_ack_paint_only_update();
                         if let Some(painted) = world.get_mut::<ui::dirty::PaintedCoverage>(entity) {
                             if painted.0 != coverage {
                                 painted.0 = coverage;
@@ -466,6 +472,8 @@ fn acknowledge_full_snapshot(
     retired_paint: bool,
     mut snapshot: alloc::boxed::Box<LayoutSnapshot>,
 ) {
+    #[cfg(feature = "perf")]
+    crate::core::perf::probe_ack_full_call();
     if retired_paint {
         #[cfg(feature = "perf")]
         crate::trace_span!("paint.ack.retired");
@@ -530,6 +538,8 @@ fn acknowledge_layout_fallback(
     logical_w: u16,
     logical_h: u16,
 ) {
+    #[cfg(feature = "perf")]
+    crate::core::perf::probe_ack_full_call();
     crate::trace_span!("paint.ack.layout_fallback");
     let layout_tree = match build_layout_tree(world, root) {
         Ok(layout_tree) => layout_tree,
@@ -618,6 +628,8 @@ fn collect_dirty_walk(
     preparation: &PreparedPaint,
 ) {
     use ui::dirty::VisualDirty;
+    #[cfg(feature = "perf")]
+    crate::core::perf::probe_collect_full_node();
     if *idx >= entities.len() {
         return;
     }
@@ -945,6 +957,8 @@ fn scan_subtree_dirty(
     idx: &mut usize,
 ) -> Option<ui::dirty::VisualDirty> {
     use ui::dirty::VisualDirty;
+    #[cfg(feature = "perf")]
+    crate::core::perf::probe_collect_subtree_scan_node();
     if *idx >= entities.len() {
         return None;
     }
@@ -1023,9 +1037,13 @@ fn try_collect_paint_only_damage(
     output_scale: Fixed,
     bounds: &mut DirtyBounds,
 ) -> bool {
+    #[cfg(feature = "perf")]
+    crate::core::perf::probe_collect_paint_only_call();
     let screen_clip = Rect::new(0, 0, logical_w, logical_h);
     if let Some(storage) = world.storage::<ui::dirty::VisualDirty>() {
         for (entity, state) in storage.iter() {
+            #[cfg(feature = "perf")]
+            crate::core::perf::probe_collect_paint_only_candidate();
             if state.transforms_subtree() {
                 snapshot.visual_dirty_updates.clear();
                 if let Some(registry) = world.resource::<ViewRegistry>() {
@@ -1053,6 +1071,8 @@ fn try_collect_paint_only_damage(
                     .clipped(screen_clip)
                     .pixel_aligned();
                 snapshot.visual_dirty_updates.push((entity, curr));
+                #[cfg(feature = "perf")]
+                crate::core::perf::probe_collect_paint_only_update();
             }
         }
     }
@@ -1414,6 +1434,8 @@ fn collect_full_dirty_damage(
     bounds: &mut DirtyBounds,
     plan: &mut DirtyRegions,
 ) {
+    #[cfg(feature = "perf")]
+    crate::core::perf::probe_collect_full_call();
     #[cfg(feature = "perf")]
     crate::trace_span!("dirty.walk");
     let mut idx = 0;

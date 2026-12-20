@@ -303,6 +303,8 @@ pub(super) fn refresh_layout_tree(
     parked: &mut Vec<LayoutNode>,
     changes: &mut LayoutTreeChanges,
 ) -> Result<bool, TextLayoutFailure> {
+    #[cfg(feature = "perf")]
+    crate::core::perf::probe_layout_refresh_node();
     if node.entity != Some(entity)
         || world.get::<Widget>(entity).is_none()
         || ui::branch::is_authored_hidden(world, entity)
@@ -383,6 +385,8 @@ pub(super) fn refresh_stable_layout_tree(
     node: &mut LayoutNode,
     changes: &mut LayoutTreeChanges,
 ) -> Result<(), TextLayoutFailure> {
+    #[cfg(feature = "perf")]
+    crate::core::perf::probe_layout_refresh_node();
     let entity = node.entity.expect("retained layout entity");
     let style = world.get::<Style>(entity).expect("retained layout style");
     refresh_layout_values(world, entity, node, style, changes)?;

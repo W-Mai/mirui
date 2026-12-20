@@ -466,11 +466,11 @@ pub(crate) fn has_visible_dirty<T: 'static>(world: &World, root: Entity) -> bool
     };
     let vis = crate::ui::branch::VisibilityLookup::new(world);
     let parents = world.storage::<crate::ui::Parent>();
-    storage
-        .entities()
-        .iter()
-        .copied()
-        .any(|entity| is_visible_descendant(&vis, parents, root, entity))
+    storage.entities().iter().copied().any(|entity| {
+        #[cfg(feature = "perf")]
+        crate::core::perf::probe_visible_dirty_candidate();
+        is_visible_descendant(&vis, parents, root, entity)
+    })
 }
 
 fn is_visible_descendant(
@@ -480,6 +480,8 @@ fn is_visible_descendant(
     mut entity: Entity,
 ) -> bool {
     loop {
+        #[cfg(feature = "perf")]
+        crate::core::perf::probe_visible_dirty_ancestor_step();
         if vis.is_effectively_hidden(entity) {
             return false;
         }
