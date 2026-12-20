@@ -37,9 +37,9 @@ fn owned_asset(
     stride: u32,
     main_byte: u8,
     extra_byte: u8,
-) -> ImageAsset<'static> {
+) -> FlatImageAsset<'static> {
     let (main_len, extra_len) = plane_lengths(format, width, height, stride);
-    let asset = ImageAsset::new(
+    let asset = FlatImageAsset::new(
         width,
         height,
         format,
@@ -53,7 +53,7 @@ fn owned_asset(
     }
 }
 
-fn new_flat_error(image: ImageAsset<'static>) -> EditError {
+fn new_flat_error(image: FlatImageAsset<'static>) -> EditError {
     match Document::new_flat(image) {
         Ok(_) => panic!("expected invalid FLAT asset"),
         Err(error) => error,
@@ -161,7 +161,7 @@ fn borrowed_owned_and_mixed_planes_retain_pointer_and_capacity() {
     let owned_extra_pointer = owned_extra.as_ptr();
     let owned_extra_capacity = owned_extra.capacity();
     let document = Document::new_flat(
-        ImageAsset::new(3, 2, ColorFormat::I4, 3, Cow::Borrowed(&borrowed_main))
+        FlatImageAsset::new(3, 2, ColorFormat::I4, 3, Cow::Borrowed(&borrowed_main))
             .with_extra(Cow::Owned(owned_extra)),
     )
     .unwrap();
@@ -187,7 +187,7 @@ fn borrowed_owned_and_mixed_planes_retain_pointer_and_capacity() {
     let owned_main_capacity = owned_main.capacity();
     let borrowed_extra = [0x44; 64];
     let document = Document::new_flat(
-        ImageAsset::new(3, 2, ColorFormat::I4, 3, Cow::Owned(owned_main))
+        FlatImageAsset::new(3, 2, ColorFormat::I4, 3, Cow::Owned(owned_main))
             .with_extra(Cow::Borrowed(&borrowed_extra)),
     )
     .unwrap();
@@ -228,7 +228,7 @@ fn replacement_moves_owned_planes_without_changing_the_origin_allocation() {
     let mut document = Document::open(&source).unwrap();
     document
         .replace_flat_image(
-            ImageAsset::new(3, 2, ColorFormat::I4, 2, Cow::Owned(main))
+            FlatImageAsset::new(3, 2, ColorFormat::I4, 2, Cow::Owned(main))
                 .with_extra(Cow::Owned(extra)),
         )
         .unwrap();
@@ -274,7 +274,7 @@ fn same_content_replacement_preserves_source_storage_and_noop_finish() {
     };
     borrowed
         .replace_flat_image(
-            ImageAsset::new(3, 2, ColorFormat::I4, 2, Cow::Owned(pixels.to_vec()))
+            FlatImageAsset::new(3, 2, ColorFormat::I4, 2, Cow::Owned(pixels.to_vec()))
                 .with_extra(Cow::Borrowed(&palette)),
         )
         .unwrap();
@@ -305,7 +305,7 @@ fn same_content_replacement_preserves_source_storage_and_noop_finish() {
     let mut owned = Document::from_vec(owned_source).unwrap();
     owned
         .replace_flat_image(
-            ImageAsset::new(3, 2, ColorFormat::I4, 2, Cow::Borrowed(&pixels))
+            FlatImageAsset::new(3, 2, ColorFormat::I4, 2, Cow::Borrowed(&pixels))
                 .with_extra(Cow::Borrowed(&palette)),
         )
         .unwrap();
@@ -333,7 +333,7 @@ fn changed_replacement_stays_flat_and_force_chunk_reuses_segmented_emission() {
     let mut document = Document::open(&source).unwrap();
     document
         .replace_flat_image(
-            ImageAsset::new(3, 2, ColorFormat::I4, 2, Cow::Borrowed(&main))
+            FlatImageAsset::new(3, 2, ColorFormat::I4, 2, Cow::Borrowed(&main))
                 .with_extra(Cow::Borrowed(&palette)),
         )
         .unwrap();
@@ -372,7 +372,7 @@ fn changed_replacement_stays_flat_and_force_chunk_reuses_segmented_emission() {
     let mut chunks = reader.chunks();
     let chunk = chunks.next().unwrap();
     assert_eq!(chunk.chunk_type(), ChunkType::IMAGE);
-    let image = ImageView::open_payload_at(chunk.payload(), chunk.payload_offset()).unwrap();
+    let image = FlatImageView::open_at(chunk.payload(), chunk.payload_offset()).unwrap();
     assert_eq!(image.main(), main);
     assert_eq!(image.extra(), Some(palette.as_slice()));
     assert!(chunks.next().is_none());
@@ -388,7 +388,7 @@ fn new_flat_finish_emits_owned_canonical_bytes_and_reopens() {
     let main = [0x10, 0x20, 0x30, 0x40];
     let palette = [0x80; 64];
     let document = Document::new_flat(
-        ImageAsset::new(3, 2, ColorFormat::I4, 2, Cow::Borrowed(&main))
+        FlatImageAsset::new(3, 2, ColorFormat::I4, 2, Cow::Borrowed(&main))
             .with_extra(Cow::Borrowed(&palette)),
     )
     .unwrap();
@@ -409,7 +409,7 @@ fn new_flat_finish_emits_owned_canonical_bytes_and_reopens() {
 #[test]
 fn flat_asset_validation_reports_stride_plane_and_overflow_errors() {
     assert_eq!(
-        new_flat_error(ImageAsset::new(
+        new_flat_error(FlatImageAsset::new(
             2,
             1,
             ColorFormat::RGB565,
@@ -422,7 +422,7 @@ fn flat_asset_validation_reports_stride_plane_and_overflow_errors() {
         })
     );
     assert_eq!(
-        new_flat_error(ImageAsset::new(
+        new_flat_error(FlatImageAsset::new(
             2,
             2,
             ColorFormat::A8,
@@ -435,7 +435,7 @@ fn flat_asset_validation_reports_stride_plane_and_overflow_errors() {
         })
     );
     assert_eq!(
-        new_flat_error(ImageAsset::new(
+        new_flat_error(FlatImageAsset::new(
             3,
             2,
             ColorFormat::I4,
@@ -448,7 +448,7 @@ fn flat_asset_validation_reports_stride_plane_and_overflow_errors() {
         })
     );
     assert_eq!(
-        new_flat_error(ImageAsset::new(
+        new_flat_error(FlatImageAsset::new(
             u32::MAX,
             1,
             ColorFormat::RGBA8888,
@@ -458,7 +458,7 @@ fn flat_asset_validation_reports_stride_plane_and_overflow_errors() {
         EditError::InvalidPayload(ImagePayloadError::SizeOverflow)
     );
     assert_eq!(
-        new_flat_error(ImageAsset::new(
+        new_flat_error(FlatImageAsset::new(
             1,
             2,
             ColorFormat::A8,
@@ -474,7 +474,7 @@ fn empty_extra_is_normalized_and_zero_sized_images_remain_representable() {
     let mut empty = Vec::with_capacity(19);
     empty.clear();
     let document = Document::new_flat(
-        ImageAsset::new(0, 3, ColorFormat::A8, 0, Cow::Owned(Vec::new()))
+        FlatImageAsset::new(0, 3, ColorFormat::A8, 0, Cow::Owned(Vec::new()))
             .with_extra(Cow::Owned(empty)),
     )
     .unwrap();
@@ -490,7 +490,7 @@ fn empty_extra_is_normalized_and_zero_sized_images_remain_representable() {
 
     let indexed_palette = [0x5a; 8];
     let indexed = Document::new_flat(
-        ImageAsset::new(0, 0, ColorFormat::I1, 0, Cow::Owned(Vec::new()))
+        FlatImageAsset::new(0, 0, ColorFormat::I1, 0, Cow::Owned(Vec::new()))
             .with_extra(Cow::Borrowed(&indexed_palette)),
     )
     .unwrap();
@@ -500,7 +500,7 @@ fn empty_extra_is_normalized_and_zero_sized_images_remain_representable() {
     );
 
     let alpha = Document::new_flat(
-        ImageAsset::new(0, 3, ColorFormat::RGB565A8, 0, Cow::Owned(Vec::new()))
+        FlatImageAsset::new(0, 3, ColorFormat::RGB565A8, 0, Cow::Owned(Vec::new()))
             .with_extra(Cow::Owned(Vec::new())),
     )
     .unwrap();

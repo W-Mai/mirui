@@ -5,7 +5,7 @@ use crate::font::{
     GlyphId, GlyphMap, GlyphSurfaceAsset, RasterMetrics, RawGlyphs, RepresentationAsset,
 };
 use crate::image::SampleLayout;
-use crate::{ColorFormat, ImageAsset, PayloadLimits, encode_chunks, types::Fixed};
+use crate::{ColorFormat, FlatImageAsset, PayloadLimits, encode_chunks, types::Fixed};
 use alloc::{borrow::Cow, vec::Vec};
 
 fn font() -> Font {
@@ -73,16 +73,16 @@ fn retained_limits_gate_typed_reads_and_writes() {
     let expected = font();
     let source = file(&expected, ChunkFlags::NONE);
     let low = PayloadLimits::HOST.with_max_font_glyphs(1);
-    let options = crate::document::OpenOptions::new().with_payload_limits(low);
+    let options = crate::document::OpenOptions::new().with_payload_limits(&low);
     let document = Document::open_with(&source, &options).unwrap();
     let id = document.chunks().next().unwrap().id();
     assert!(matches!(
         document.decode_font_at(id),
-        Err(FontAccessError::InvalidPayload(FontError::Metadata(
+        Err(ChunkAccessError::InvalidPayload(FontError::Metadata(
             FontMetadataError::TooManyGlyphs { .. }
         )))
     ));
-    let mut authored = Document::new_with_limits(low);
+    let mut authored = Document::new_with_limits(&low);
     assert!(matches!(
         authored.push_font(&expected),
         Err(EditError::InvalidFont(FontError::TooManyGlyphs { .. }))
@@ -151,7 +151,7 @@ fn successful_metadata_edit_reauthors_canonical_payload() {
 #[test]
 fn layout_and_type_errors_precede_working_value_creation() {
     let main = [1, 2, 3, 4];
-    let mut flat = Document::new_flat(ImageAsset::new(
+    let mut flat = Document::new_flat(FlatImageAsset::new(
         2,
         2,
         ColorFormat::A8,

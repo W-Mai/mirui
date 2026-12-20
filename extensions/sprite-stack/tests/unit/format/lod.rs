@@ -4,7 +4,7 @@ use mirx::{
     Document,
     document::EncodeOptions,
     extension::Extension,
-    image::{AtlasMap, ColorFormat, ImageAsset, Region},
+    image::{AtlasMap, ColorFormat, FlatImageAsset, Region},
 };
 
 fn rgba_file(payload: &[u8]) -> Vec<u8> {
@@ -15,7 +15,7 @@ fn rgba_file(payload: &[u8]) -> Vec<u8> {
     let desc =
         StackDescriptor::new((3, 1), [0; 2], 256, AtlasMap::new(3, 1, &regions).unwrap()).unwrap();
     let mut doc = Document::new();
-    let asset = ImageAsset::new(
+    let asset = FlatImageAsset::new(
         3,
         1,
         ColorFormat::RGBA8888,
@@ -98,7 +98,7 @@ fn bake_samples_base_levels_directly_preserving_color_ties_and_transparency() {
     let mut asset = Document::new();
     let rgba = [255; 20];
     let image = asset
-        .push_image(&ImageAsset::new(
+        .push_image(&FlatImageAsset::new(
             5,
             1,
             ColorFormat::RGBA8888,

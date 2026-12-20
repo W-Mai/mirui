@@ -1,11 +1,13 @@
 use super::raw::RawChunkPolicy;
 use super::{ChunkEdit, ChunkNode, Document, DocumentState, EditError};
 use crate::extension::Extension;
-use crate::font::Font;
-use crate::frames::EncodedFrames;
-use crate::meta::Meta;
-use crate::palette::Palette;
-use crate::scene::Scene;
+use crate::font::{Font, FontView};
+use crate::frames::{EncodedFrames, FramesView};
+use crate::image::ImageView;
+use crate::meta::{Meta, MetaView};
+use crate::module::ModuleView;
+use crate::palette::{Palette, PaletteView};
+use crate::scene::{Scene, VectorView};
 use crate::{ChunkFlags, ChunkId, ChunkType};
 
 /// Mutable handle to one chunk in an editable document.
@@ -66,10 +68,24 @@ impl<'document, 'source> DocumentChunkMut<'document, 'source> {
         self.document.replace_encoded_image(id, image)
     }
 
+    /// Replaces this chunk with a borrowed [`ImageView`] without decoding or
+    /// re-encoding encoded image storage.
+    pub fn replace_image_view(&mut self, image: ImageView<'source>) -> Result<(), EditError> {
+        let id = self.id();
+        self.document.replace_image_view(id, image)
+    }
+
     /// Replaces this chunk with a checked FONT payload.
     pub fn replace_font(&mut self, font: &Font) -> Result<(), EditError> {
         let id = self.id();
         self.document.replace_font(id, font)
+    }
+
+    /// Replaces this chunk with a borrowed [`FontView`] without decoding or
+    /// re-encoding its payload.
+    pub fn replace_font_view(&mut self, font: FontView<'source>) -> Result<(), EditError> {
+        let id = self.id();
+        self.document.replace_font_view(id, font)
     }
 
     /// Opens an owned FONT working value for explicit commit.
@@ -90,6 +106,13 @@ impl<'document, 'source> DocumentChunkMut<'document, 'source> {
         self.document.replace_vector(id, scene)
     }
 
+    /// Replaces this chunk with a borrowed [`VectorView`] without decoding or
+    /// re-encoding its payload.
+    pub fn replace_vector_view(&mut self, vector: VectorView<'source>) -> Result<(), EditError> {
+        let id = self.id();
+        self.document.replace_vector_view(id, vector)
+    }
+
     /// Opens an owned VECTOR working value for explicit commit.
     pub fn edit_vector(self) -> Result<ChunkEdit<'document, 'source, Scene>, EditError> {
         let id = self.id();
@@ -106,6 +129,13 @@ impl<'document, 'source> DocumentChunkMut<'document, 'source> {
     pub fn replace_meta(&mut self, meta: &Meta) -> Result<(), EditError> {
         let id = self.id();
         self.document.replace_meta(id, meta)
+    }
+
+    /// Replaces this chunk with a borrowed [`MetaView`] without decoding or
+    /// re-encoding its payload.
+    pub fn replace_meta_view(&mut self, meta: MetaView<'source>) -> Result<(), EditError> {
+        let id = self.id();
+        self.document.replace_meta_view(id, meta)
     }
 
     /// Opens an owned META working value for explicit commit.
@@ -126,6 +156,13 @@ impl<'document, 'source> DocumentChunkMut<'document, 'source> {
         self.document.replace_palette(id, palette)
     }
 
+    /// Replaces this chunk with a borrowed [`PaletteView`] without decoding or
+    /// re-encoding its payload.
+    pub fn replace_palette_view(&mut self, palette: PaletteView<'source>) -> Result<(), EditError> {
+        let id = self.id();
+        self.document.replace_palette_view(id, palette)
+    }
+
     /// Opens an owned PALETTE working value for explicit commit.
     pub fn edit_palette(self) -> Result<ChunkEdit<'document, 'source, Palette>, EditError> {
         let id = self.id();
@@ -139,9 +176,29 @@ impl<'document, 'source> DocumentChunkMut<'document, 'source> {
     }
 
     /// Replaces this chunk with a checked FRAMES payload.
-    pub fn replace_frames(&mut self, frames: EncodedFrames) -> Result<(), EditError> {
+    pub fn replace_frames(&mut self, frames: &EncodedFrames) -> Result<(), EditError> {
         let id = self.id();
         self.document.replace_frames(id, frames)
+    }
+
+    /// Replaces this chunk with a borrowed [`FramesView`] without decoding or
+    /// re-encoding its payload.
+    pub fn replace_frames_view(&mut self, frames: FramesView<'source>) -> Result<(), EditError> {
+        let id = self.id();
+        self.document.replace_frames_view(id, frames)
+    }
+
+    /// Replaces this chunk with a checked MODULE (`MRVM`) payload.
+    pub fn replace_module(&mut self, bytes: &[u8]) -> Result<(), EditError> {
+        let id = self.id();
+        self.document.replace_module(id, bytes)
+    }
+
+    /// Replaces this chunk with a borrowed [`ModuleView`] without copying its
+    /// payload bytes.
+    pub fn replace_module_view(&mut self, module: ModuleView<'source>) -> Result<(), EditError> {
+        let id = self.id();
+        self.document.replace_module_view(id, module)
     }
 
     fn node(&self) -> &ChunkNode<'source> {

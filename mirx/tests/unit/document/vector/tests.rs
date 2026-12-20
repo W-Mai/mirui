@@ -14,7 +14,7 @@ use crate::scene::{
 };
 use crate::types::{Color, Fixed, Point, Transform};
 use crate::{
-    ColorFormat, ImageAsset, Layout, PayloadLimits, TrailingBytesPolicy, crc32, encode_chunks,
+    ColorFormat, FlatImageAsset, Layout, PayloadLimits, TrailingBytesPolicy, crc32, encode_chunks,
 };
 
 fn id(counter: u32) -> ChunkId {
@@ -102,7 +102,7 @@ fn preserve_policy() -> RawChunkPolicy {
 }
 
 fn flat_document() -> Document<'static> {
-    Document::new_flat(ImageAsset::new(
+    Document::new_flat(FlatImageAsset::new(
         2,
         2,
         ColorFormat::A8,
@@ -185,7 +185,7 @@ fn typed_push_promotes_flat_without_losing_the_original_image() {
 #[test]
 fn retained_limits_bound_reads_typed_writes_and_raw_inference() {
     let expected = representative_scene();
-    let payload = expected.encode_payload().unwrap();
+    let payload = expected.encode().unwrap();
     let source = vector_file(&payload, ChunkFlags::NONE);
     let decoded_bytes = 5 * size_of::<SceneOp>()
         + 4 * size_of::<PathCmd>()
@@ -238,7 +238,7 @@ fn retained_limits_bound_reads_typed_writes_and_raw_inference() {
         ),
     ];
 
-    let exact_options = OpenOptions::new().with_payload_limits(exact);
+    let exact_options = OpenOptions::new().with_payload_limits(&exact);
     let exact_document = Document::open_with(&source, &exact_options).unwrap();
     let vector_id = exact_document.chunks().next().unwrap().id();
     assert_eq!(
@@ -246,7 +246,7 @@ fn retained_limits_bound_reads_typed_writes_and_raw_inference() {
         expected
     );
 
-    let mut critical = Document::new_with_limits(exact);
+    let mut critical = Document::new_with_limits(&exact);
     let critical_id = critical
         .push_raw(RawChunkInput {
             chunk_type: ChunkType::VECTOR,
@@ -257,7 +257,7 @@ fn retained_limits_bound_reads_typed_writes_and_raw_inference() {
         .unwrap();
     assert_eq!(critical.decode_vector_at(critical_id).unwrap(), expected);
 
-    let mut malformed = Document::new_with_limits(exact);
+    let mut malformed = Document::new_with_limits(&exact);
     assert_eq!(
         malformed.push_raw(RawChunkInput {
             chunk_type: ChunkType::VECTOR,
@@ -272,15 +272,15 @@ fn retained_limits_bound_reads_typed_writes_and_raw_inference() {
     assert_eq!(malformed.chunks().len(), 0);
 
     for (limits, error) in cases {
-        let options = OpenOptions::new().with_payload_limits(limits);
+        let options = OpenOptions::new().with_payload_limits(&limits);
         let document = Document::open_with(&source, &options).unwrap();
         let vector_id = document.chunks().next().unwrap().id();
         assert_eq!(
             document.decode_vector_at(vector_id),
-            Err(VectorAccessError::InvalidPayload(error))
+            Err(ChunkAccessError::InvalidPayload(error))
         );
 
-        let mut authored = Document::new_with_limits(limits);
+        let mut authored = Document::new_with_limits(&limits);
         assert_eq!(
             authored.push_vector(&expected),
             Err(EditError::InvalidVector(VectorEncodeError::InvalidPayload(
@@ -291,7 +291,7 @@ fn retained_limits_bound_reads_typed_writes_and_raw_inference() {
     }
 
     let low = exact.with_max_scene_ops(4);
-    let mut inferred = Document::new_with_limits(low);
+    let mut inferred = Document::new_with_limits(&low);
     assert_eq!(
         inferred.push_raw(RawChunkInput {
             chunk_type: ChunkType::VECTOR,
@@ -313,7 +313,7 @@ fn retained_limits_bound_reads_typed_writes_and_raw_inference() {
         .unwrap();
     assert_eq!(
         inferred.decode_vector_at(opaque),
-        Err(VectorAccessError::InvalidPayload(
+        Err(ChunkAccessError::InvalidPayload(
             VectorReadError::TooManySceneOps { count: 5, limit: 4 }
         ))
     );
@@ -322,7 +322,7 @@ fn retained_limits_bound_reads_typed_writes_and_raw_inference() {
 #[test]
 fn replacement_is_an_explicit_canonical_rewrite_and_repairs_malformed_payloads() {
     let expected = representative_scene();
-    let canonical = expected.encode_payload().unwrap();
+    let canonical = expected.encode().unwrap();
     let source = vector_file(&canonical, ChunkFlags::NONE);
     let mut document = Document::open(&source).unwrap();
     let vector_id = document.chunks().next().unwrap().id();
@@ -358,7 +358,7 @@ fn replacement_is_an_explicit_canonical_rewrite_and_repairs_malformed_payloads()
     let vector_id = malformed.chunks().next().unwrap().id();
     assert!(matches!(
         malformed.decode_vector_at(vector_id),
-        Err(VectorAccessError::InvalidPayload(_))
+        Err(ChunkAccessError::InvalidPayload(_))
     ));
     malformed.replace_vector(vector_id, &expected).unwrap();
     assert_eq!(malformed.decode_vector_at(vector_id).unwrap(), expected);
@@ -367,7 +367,7 @@ fn replacement_is_an_explicit_canonical_rewrite_and_repairs_malformed_payloads()
 #[test]
 fn edits_commit_only_after_explicit_commit_and_validation() {
     let expected = representative_scene();
-    let source = vector_file(&expected.encode_payload().unwrap(), ChunkFlags::NONE);
+    let source = vector_file(&expected.encode().unwrap(), ChunkFlags::NONE);
     let mut document = Document::open(&source).unwrap();
     let vector_id = document.chunks().next().unwrap().id();
     let original_pointer = document
@@ -423,9 +423,9 @@ fn edits_commit_only_after_explicit_commit_and_validation() {
 #[test]
 fn commit_limit_failure_preserves_the_original_payload() {
     let expected = representative_scene();
-    let source = vector_file(&expected.encode_payload().unwrap(), ChunkFlags::NONE);
+    let source = vector_file(&expected.encode().unwrap(), ChunkFlags::NONE);
     let limits = PayloadLimits::HOST.with_max_scene_ops(5);
-    let options = OpenOptions::new().with_payload_limits(limits);
+    let options = OpenOptions::new().with_payload_limits(&limits);
     let mut document = Document::open_with(&source, &options).unwrap();
     let vector_id = document.chunks().next().unwrap().id();
     let payload = document.get(vector_id).unwrap().payload_bytes().unwrap();
@@ -470,7 +470,7 @@ fn typed_empty_edit_canonicalizes_extension_records_and_crc() {
         .commit()
         .unwrap();
 
-    let canonical = Scene::default().encode_payload().unwrap();
+    let canonical = Scene::default().encode().unwrap();
     let rewritten = document.get(vector_id).unwrap().payload_bytes().unwrap();
     assert_eq!(rewritten, canonical);
     assert_ne!(rewritten, payload);
@@ -485,7 +485,7 @@ fn typed_empty_edit_canonicalizes_extension_records_and_crc() {
 #[test]
 fn access_and_edit_errors_keep_container_and_payload_layers_distinct() {
     let expected = representative_scene();
-    let payload = expected.encode_payload().unwrap();
+    let payload = expected.encode().unwrap();
     let source = encode_chunks(&[
         (ChunkType::META.raw(), 0, b"meta"),
         (ChunkType::VECTOR.raw(), 0, b"\0"),
@@ -496,17 +496,18 @@ fn access_and_edit_errors_keep_container_and_payload_layers_distinct() {
     let malformed = chunks.next().unwrap().id();
     assert_eq!(
         document.decode_vector_at(meta),
-        Err(VectorAccessError::UnexpectedChunkType {
-            actual: ChunkType::META
+        Err(ChunkAccessError::UnexpectedChunkType {
+            expected: ChunkType::VECTOR,
+            actual: ChunkType::META,
         })
     );
     assert_eq!(
         document.decode_vector_at(id(99)),
-        Err(VectorAccessError::InvalidChunkId)
+        Err(ChunkAccessError::InvalidChunkId)
     );
     assert!(matches!(
         document.decode_vector_at(malformed),
-        Err(VectorAccessError::InvalidPayload(_))
+        Err(ChunkAccessError::InvalidPayload(_))
     ));
     assert!(matches!(
         document.get_mut(malformed).unwrap().edit_vector(),
@@ -516,7 +517,7 @@ fn access_and_edit_errors_keep_container_and_payload_layers_distinct() {
     let flat = flat_document();
     assert_eq!(
         flat.decode_vector_at(id(0)),
-        Err(VectorAccessError::ChunkLayoutRequired)
+        Err(ChunkAccessError::ChunkLayoutRequired)
     );
 
     let mut trailing_source = vector_file(&payload, ChunkFlags::NONE);
@@ -546,7 +547,7 @@ fn segmented_vector_can_be_repaired_without_decode() {
         .unwrap();
     assert_eq!(
         document.decode_vector_at(promoted),
-        Err(VectorAccessError::NonContiguousPayload)
+        Err(ChunkAccessError::NonContiguousPayload)
     );
     assert!(matches!(
         document.get_mut(promoted).unwrap().edit_vector(),
@@ -616,7 +617,7 @@ fn structural_and_reserved_flag_errors_precede_payload_work() {
 fn reserved_vector_flags_require_a_grant_for_typed_rewrite() {
     let expected = representative_scene();
     let reserved = ChunkFlags::from_bits_retain(2);
-    let source = vector_file(&expected.encode_payload().unwrap(), reserved);
+    let source = vector_file(&expected.encode().unwrap(), reserved);
     let mut document = Document::open(&source).unwrap();
     let vector_id = document.chunks().next().unwrap().id();
     assert_eq!(
@@ -641,11 +642,11 @@ fn reserved_vector_flags_require_a_grant_for_typed_rewrite() {
 #[test]
 fn allocation_failures_map_to_document_level_errors() {
     assert_eq!(
-        VectorAccessError::from(VectorReadError::AllocationFailed),
-        VectorAccessError::AllocationFailed
+        map_vector_access_error(VectorReadError::AllocationFailed),
+        ChunkAccessError::AllocationFailed
     );
     assert_eq!(
-        vector_access_error_for_edit(VectorAccessError::AllocationFailed),
+        vector_access_error_for_edit(ChunkAccessError::AllocationFailed),
         EditError::AllocationFailed
     );
     assert_eq!(

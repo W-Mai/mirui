@@ -188,7 +188,7 @@ fn parse_image_chunk<'a>(buf: &'a [u8], entry: &ChunkEntry) -> Result<ImageChunk
         .checked_add(entry.chunk_size as usize)
         .ok_or(ParseError::DimensionOverflow)?;
     let payload = buf.get(start..end).ok_or(ParseError::Truncated)?;
-    let image = crate::ImageView::open_payload_at(payload, entry.chunk_offset)
+    let image = crate::FlatImageView::open_at(payload, entry.chunk_offset)
         .map_err(ParseError::InvalidImage)?;
     Ok(ImageChunk {
         width: image.width(),
@@ -204,7 +204,7 @@ fn parse_image_chunk<'a>(buf: &'a [u8], entry: &ChunkEntry) -> Result<ImageChunk
 pub(crate) fn encode_chunk_image(image: &ImageChunkInput<'_>) -> Vec<u8> {
     use crate::image::ImageSource;
     use crate::wire::{write_u16_le, write_u32_le};
-    let mut asset = crate::ImageAsset::new(
+    let mut asset = crate::FlatImageAsset::new(
         image.width,
         image.height,
         image.format,

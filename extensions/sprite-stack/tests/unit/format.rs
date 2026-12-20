@@ -35,7 +35,7 @@ fn editor_roundtrip_keeps_primary_atlas_and_ordered_empty_layers() {
     let reordered = editor.encode(&EncodeOptions::new()).unwrap();
     for bytes in [&source, &reordered] {
         let reader = Reader::open(bytes).unwrap();
-        let primary = reader.primary().unwrap().unwrap();
+        let primary = reader.primary().unwrap();
         assert_eq!(
             primary
                 .image()

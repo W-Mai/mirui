@@ -610,7 +610,7 @@ pub(super) fn decode_image_asset(
             .surface()
             .map_err(|err| format!("invalid flat IMAGE surface: {err:?}"))?;
         let tex = Texture::from_mirx_image_owned(
-            mirx::image::ImageRef::Raw(surface_view),
+            mirx::image::ImageView::Raw(surface_view),
             MirxTextureOptions::default(),
         )
         .map_err(|err| format!("failed to decode flat IMAGE: {err:?}"))?;

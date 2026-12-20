@@ -33,9 +33,42 @@ impl From<ImageReadError> for ImagePayloadError {
             ImageReadError::Media(error) => Self::Media(RawImageViewError::Media(error)),
             ImageReadError::Raw(error) => Self::Media(error),
             ImageReadError::Encoded(error) => Self::Encoded(error),
+            ImageReadError::Flat(error) => Self::Surface(error),
         }
     }
 }
+
+impl core::fmt::Display for ImagePayloadError {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        match self {
+            Self::Media(err) => write!(f, "invalid IMAGE media layout: {err}"),
+            Self::Encoded(err) => write!(f, "invalid encoded IMAGE payload: {err:?}"),
+            Self::Surface(err) => write!(f, "invalid IMAGE surface: {err:?}"),
+            Self::NotRepresentableAsPacked => {
+                f.write_str("IMAGE cannot be represented as a packed FLAT image")
+            }
+            Self::Truncated { needed, available } => write!(
+                f,
+                "truncated IMAGE payload: needed {needed} bytes, available {available}"
+            ),
+            Self::StrideTooSmall { minimum, actual } => write!(
+                f,
+                "IMAGE stride {actual} is smaller than minimum stride {minimum}"
+            ),
+            Self::MainPlaneLengthMismatch { expected, actual } => write!(
+                f,
+                "IMAGE main plane length mismatch: expected {expected} bytes, got {actual}"
+            ),
+            Self::ExtraPlaneLengthMismatch { expected, actual } => write!(
+                f,
+                "IMAGE extra plane length mismatch: expected {expected} bytes, got {actual}"
+            ),
+            Self::SizeOverflow => f.write_str("IMAGE payload size overflow"),
+        }
+    }
+}
+
+impl core::error::Error for ImagePayloadError {}
 
 /// Failure while encoding a canonical MIRX IMAGE payload.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -45,6 +78,21 @@ pub enum ImageAssetEncodeError {
     BufferTooSmall { needed: usize, available: usize },
     AllocationFailed,
 }
+
+impl core::fmt::Display for ImageAssetEncodeError {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        match self {
+            Self::InvalidPayload(err) => write!(f, "invalid IMAGE asset: {err}"),
+            Self::BufferTooSmall { needed, available } => write!(
+                f,
+                "IMAGE output buffer too small: needed {needed} bytes, available {available}"
+            ),
+            Self::AllocationFailed => f.write_str("failed to allocate IMAGE payload buffer"),
+        }
+    }
+}
+
+impl core::error::Error for ImageAssetEncodeError {}
 
 impl From<ImagePayloadError> for ImageAssetEncodeError {
     fn from(value: ImagePayloadError) -> Self {
@@ -72,18 +120,18 @@ pub(crate) struct ImageAssetParts<'a> {
     pub(crate) extra: Option<Cow<'a, [u8]>>,
 }
 
-/// Editable MIRX image metadata and copy-on-write planes.
+/// Editable packed/FLAT MIRX image metadata and copy-on-write planes.
 ///
 /// Construction does not validate plane lengths. Document mutations validate
 /// the complete asset before changing document state.
 #[derive(Debug, Eq, PartialEq)]
-pub struct ImageAsset<'a> {
+pub struct FlatImageAsset<'a> {
     meta: ImageMeta,
     main: Cow<'a, [u8]>,
     extra: Option<Cow<'a, [u8]>>,
 }
 
-impl<'a> ImageAsset<'a> {
+impl<'a> FlatImageAsset<'a> {
     pub const fn new(
         width: u32,
         height: u32,
@@ -101,6 +149,30 @@ impl<'a> ImageAsset<'a> {
             main,
             extra: None,
         }
+    }
+
+    /// Creates a tightly packed FLAT image using [`ColorFormat::minimum_stride`].
+    pub fn packed(
+        width: u32,
+        height: u32,
+        format: ColorFormat,
+        main: &'a [u8],
+    ) -> Result<Self, ImagePayloadError> {
+        let stride = format
+            .minimum_stride(width)
+            .ok_or(ImagePayloadError::SizeOverflow)?;
+        let meta = ImageMeta {
+            width,
+            height,
+            stride,
+            format,
+        };
+        validate_image_planes(meta, main, None)?;
+        Ok(Self {
+            meta,
+            main: Cow::Borrowed(main),
+            extra: None,
+        })
     }
 
     pub fn with_extra(mut self, extra: Cow<'a, [u8]>) -> Self {
@@ -133,7 +205,7 @@ impl<'a> ImageAsset<'a> {
     }
 
     /// Returns the exact size of this asset's canonical IMAGE payload.
-    pub fn encoded_payload_len(&self) -> Result<usize, ImageAssetEncodeError> {
+    pub fn encoded_len(&self) -> Result<usize, ImageAssetEncodeError> {
         Ok(self.payload_plan()?.encoded_len())
     }
 
@@ -141,12 +213,12 @@ impl<'a> ImageAsset<'a> {
     ///
     /// The complete asset is validated before output capacity is inspected.
     /// Errors leave `out` unchanged, and success preserves any unused suffix.
-    pub fn encode_payload_into(&self, out: &mut [u8]) -> Result<usize, ImageAssetEncodeError> {
+    pub fn encode_into(&self, out: &mut [u8]) -> Result<usize, ImageAssetEncodeError> {
         self.payload_plan()?.copy_payload_into(out)
     }
 
     /// Allocates and encodes one exact-length canonical IMAGE payload.
-    pub fn encode_payload(&self) -> Result<Vec<u8>, ImageAssetEncodeError> {
+    pub fn encode(&self) -> Result<Vec<u8>, ImageAssetEncodeError> {
         self.payload_plan()?.payload_to_vec()
     }
 
@@ -248,7 +320,7 @@ impl<'a> ImagePlanes<'a> {
         })
     }
 
-    pub(crate) fn from_view(image: ImageView<'a>) -> Result<Self, ImagePayloadError> {
+    pub(crate) fn from_view(image: FlatImageView<'a>) -> Result<Self, ImagePayloadError> {
         let main_size =
             u32::try_from(image.main.len()).map_err(|_| ImagePayloadError::SizeOverflow)?;
         let extra_size = u32::try_from(image.extra.map_or(0, <[u8]>::len))
@@ -274,7 +346,7 @@ pub(crate) struct ImagePayloadPlan<'a> {
 
 impl<'a> ImagePayloadPlan<'a> {
     pub(crate) fn from_planes(planes: ImagePlanes<'a>) -> Result<Self, ImagePayloadError> {
-        let surface = ImageView::from_validated_planes(
+        let surface = FlatImageView::from_validated_planes(
             ImageMeta {
                 width: planes.width,
                 height: planes.height,
@@ -297,7 +369,7 @@ impl<'a> ImagePayloadPlan<'a> {
 
     pub(crate) fn surface(self) -> SurfaceView<'a> {
         let planes = self.planes;
-        ImageView::from_validated_planes(
+        FlatImageView::from_validated_planes(
             ImageMeta {
                 width: planes.width,
                 height: planes.height,
@@ -350,29 +422,29 @@ impl From<SurfaceEncodeError> for ImageAssetEncodeError {
     }
 }
 
-impl crate::image::ImageSource for ImageAsset<'_> {
+impl crate::image::ImageSource for FlatImageAsset<'_> {
     fn view(&self) -> Result<SurfaceView<'_>, ImagePayloadError> {
         let planes = ImagePlanes::new(self.meta, self.main(), self.extra())?;
         Ok(ImagePayloadPlan::from_planes(planes)?.surface())
     }
 }
 
-impl crate::image::ImageSource for ImageView<'_> {
+impl crate::image::ImageSource for FlatImageView<'_> {
     fn view(&self) -> Result<SurfaceView<'_>, ImagePayloadError> {
         let planes = ImagePlanes::new(self.meta, self.main, self.extra)?;
         Ok(ImagePayloadPlan::from_planes(planes)?.surface())
     }
 }
 
-/// Borrowed view over validated MIRX image planes.
+/// Borrowed view over validated packed/FLAT MIRX image planes.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct ImageView<'a> {
+pub struct FlatImageView<'a> {
     meta: ImageMeta,
     main: &'a [u8],
     extra: Option<&'a [u8]>,
 }
 
-impl<'a> ImageView<'a> {
+impl<'a> FlatImageView<'a> {
     pub(crate) const fn from_validated_planes(
         meta: ImageMeta,
         main: &'a [u8],
@@ -423,7 +495,7 @@ impl<'a> ImageView<'a> {
     }
 
     /// Opens a sectioned RAW IMAGE representable by the packed FLAT model.
-    pub fn open_payload(payload: &'a [u8]) -> Result<Self, ImagePayloadError> {
+    pub fn open(payload: &'a [u8]) -> Result<Self, ImagePayloadError> {
         RawImageView::open(payload)
             .map_err(ImagePayloadError::Media)?
             .packed()
@@ -431,10 +503,7 @@ impl<'a> ImageView<'a> {
     }
 
     /// Opens a packed sectioned RAW IMAGE and validates its file placement.
-    pub fn open_payload_at(
-        payload: &'a [u8],
-        payload_offset: u32,
-    ) -> Result<Self, ImagePayloadError> {
+    pub fn open_at(payload: &'a [u8], payload_offset: u32) -> Result<Self, ImagePayloadError> {
         RawImageView::open_at(payload, payload_offset)
             .map_err(ImagePayloadError::Media)?
             .packed()
@@ -504,7 +573,7 @@ mod tests {
         bytes
     }
 
-    fn first_image(bytes: &[u8]) -> ImageView<'_> {
+    fn first_image(bytes: &[u8]) -> FlatImageView<'_> {
         let reader = Reader::open(bytes).unwrap();
         for chunk in reader.chunks() {
             if let Some(image) = chunk.image().unwrap() {
@@ -533,28 +602,28 @@ mod tests {
             let extra: Vec<u8> = (0..extra_len)
                 .map(|index| (index as u8).wrapping_mul(29).wrapping_add(3))
                 .collect();
-            let asset = ImageAsset::new(width, height, format, stride, Cow::Borrowed(&main));
+            let asset = FlatImageAsset::new(width, height, format, stride, Cow::Borrowed(&main));
             let asset = if extra.is_empty() {
                 asset
             } else {
                 asset.with_extra(Cow::Borrowed(&extra))
             };
-            let needed = asset.encoded_payload_len().unwrap();
-            assert_eq!(asset.encoded_payload_len(), Ok(needed), "{format:?}");
+            let needed = asset.encoded_len().unwrap();
+            assert_eq!(asset.encoded_len(), Ok(needed), "{format:?}");
 
-            let encoded = asset.encode_payload().unwrap();
+            let encoded = asset.encode().unwrap();
             let mut output = vec![0xa5; needed + 3];
-            assert_eq!(asset.encode_payload_into(&mut output), Ok(needed));
+            assert_eq!(asset.encode_into(&mut output), Ok(needed));
             assert_eq!(&output[..needed], encoded, "{format:?}");
             assert_eq!(&output[needed..], &[0xa5; 3], "{format:?}");
             let raw = RawImageView::open(&encoded).unwrap();
             assert_eq!(raw.plane(0).unwrap().bytes(), main);
             assert!(raw.media().section(MediaSectionKind::PLANES).is_some());
 
-            let image = ImageView::open_payload(&encoded).unwrap();
+            let image = FlatImageView::open(&encoded).unwrap();
             assert_eq!(
                 image,
-                ImageView::open_payload_at(&encoded, 0).unwrap(),
+                FlatImageView::open_at(&encoded, 0).unwrap(),
                 "{format:?}"
             );
             assert_eq!(image.width(), width, "{format:?}");
@@ -568,22 +637,23 @@ mod tests {
             );
         }
 
-        let empty = ImageAsset::new(0, 0, ColorFormat::A8, 0, Cow::Borrowed(&[]))
+        let empty = FlatImageAsset::new(0, 0, ColorFormat::A8, 0, Cow::Borrowed(&[]))
             .with_extra(Cow::Borrowed(&[]));
-        let encoded = empty.encode_payload().unwrap();
+        let encoded = empty.encode().unwrap();
         assert_eq!(encoded.len(), 68);
-        assert_eq!(ImageView::open_payload(&encoded).unwrap().extra(), None);
+        assert_eq!(FlatImageView::open(&encoded).unwrap().extra(), None);
     }
 
     #[test]
     fn encode_into_validates_before_capacity_and_is_failure_atomic() {
-        let valid = ImageAsset::new(2, 1, ColorFormat::RGB565A8, 4, Cow::Borrowed(&[1, 2, 3, 4]))
-            .with_extra(Cow::Borrowed(&[5, 6]));
-        let needed = valid.encoded_payload_len().unwrap();
+        let valid =
+            FlatImageAsset::new(2, 1, ColorFormat::RGB565A8, 4, Cow::Borrowed(&[1, 2, 3, 4]))
+                .with_extra(Cow::Borrowed(&[5, 6]));
+        let needed = valid.encoded_len().unwrap();
         let mut short = vec![0xa5; needed - 1];
         let before = short.clone();
         assert_eq!(
-            valid.encode_payload_into(&mut short),
+            valid.encode_into(&mut short),
             Err(ImageAssetEncodeError::BufferTooSmall {
                 needed,
                 available: needed - 1,
@@ -591,11 +661,12 @@ mod tests {
         );
         assert_eq!(short, before);
 
-        let bad_main = ImageAsset::new(2, 1, ColorFormat::RGB565A8, 4, Cow::Borrowed(&[1, 2, 3]))
-            .with_extra(Cow::Borrowed(&[5, 6]));
+        let bad_main =
+            FlatImageAsset::new(2, 1, ColorFormat::RGB565A8, 4, Cow::Borrowed(&[1, 2, 3]))
+                .with_extra(Cow::Borrowed(&[5, 6]));
         let mut output = [0xa5; 8];
         assert_eq!(
-            bad_main.encode_payload_into(&mut output),
+            bad_main.encode_into(&mut output),
             Err(ImageAssetEncodeError::InvalidPayload(
                 ImagePayloadError::MainPlaneLengthMismatch {
                     expected: 4,
@@ -606,10 +677,10 @@ mod tests {
         assert_eq!(output, [0xa5; 8]);
 
         let bad_extra =
-            ImageAsset::new(2, 1, ColorFormat::RGB565A8, 4, Cow::Borrowed(&[1, 2, 3, 4]))
+            FlatImageAsset::new(2, 1, ColorFormat::RGB565A8, 4, Cow::Borrowed(&[1, 2, 3, 4]))
                 .with_extra(Cow::Borrowed(&[5]));
         assert_eq!(
-            bad_extra.encode_payload_into(&mut output),
+            bad_extra.encode_into(&mut output),
             Err(ImageAssetEncodeError::InvalidPayload(
                 ImagePayloadError::ExtraPlaneLengthMismatch {
                     expected: 2,
@@ -619,9 +690,9 @@ mod tests {
         );
         assert_eq!(output, [0xa5; 8]);
 
-        let bad_stride = ImageAsset::new(2, 1, ColorFormat::RGB565, 3, Cow::Borrowed(&[]));
+        let bad_stride = FlatImageAsset::new(2, 1, ColorFormat::RGB565, 3, Cow::Borrowed(&[]));
         assert_eq!(
-            bad_stride.encode_payload_into(&mut output),
+            bad_stride.encode_into(&mut output),
             Err(ImageAssetEncodeError::InvalidPayload(
                 ImagePayloadError::StrideTooSmall {
                     minimum: 4,
@@ -635,9 +706,9 @@ mod tests {
     #[test]
     fn payload_size_arithmetic_checks_wire_boundaries_without_allocating() {
         let geometry_overflow =
-            ImageAsset::new(u32::MAX, 1, ColorFormat::RGBA8888, 0, Cow::Borrowed(&[]));
+            FlatImageAsset::new(u32::MAX, 1, ColorFormat::RGBA8888, 0, Cow::Borrowed(&[]));
         assert_eq!(
-            geometry_overflow.encoded_payload_len(),
+            geometry_overflow.encoded_len(),
             Err(ImageAssetEncodeError::InvalidPayload(
                 ImagePayloadError::SizeOverflow
             ))
@@ -669,10 +740,10 @@ mod tests {
                 })
                 .collect();
 
-            let asset = ImageAsset::new(width, height, format, stride, Cow::Borrowed(&main))
+            let asset = FlatImageAsset::new(width, height, format, stride, Cow::Borrowed(&main))
                 .with_extra(Cow::Borrowed(&rgba));
-            let payload = asset.encode_payload().unwrap();
-            let image = ImageView::open_payload(&payload).unwrap();
+            let payload = asset.encode().unwrap();
+            let image = FlatImageView::open(&payload).unwrap();
             let palette = image.inline_palette().unwrap();
 
             assert_eq!(palette.len(), entries, "{format:?}");
@@ -712,10 +783,10 @@ mod tests {
                 flat[extra_start..].as_ptr()
             );
 
-            let zero = ImageAsset::new(0, 0, format, 0, Cow::Borrowed(&[]))
+            let zero = FlatImageAsset::new(0, 0, format, 0, Cow::Borrowed(&[]))
                 .with_extra(Cow::Borrowed(&rgba));
             assert_eq!(
-                ImageView::open_payload(&zero.encode_payload().unwrap())
+                FlatImageView::open(&zero.encode().unwrap())
                     .unwrap()
                     .inline_palette()
                     .unwrap()
@@ -738,14 +809,14 @@ mod tests {
                 usize::try_from(format.extra_size(width, height, stride).unwrap())
                     .unwrap()
             ];
-            let asset = ImageAsset::new(width, height, format, stride, Cow::Borrowed(&main));
+            let asset = FlatImageAsset::new(width, height, format, stride, Cow::Borrowed(&main));
             let asset = if extra.is_empty() {
                 asset
             } else {
                 asset.with_extra(Cow::Borrowed(extra.as_slice()))
             };
-            let payload = asset.encode_payload().unwrap();
-            let image = ImageView::open_payload(&payload).unwrap();
+            let payload = asset.encode().unwrap();
+            let image = FlatImageView::open(&payload).unwrap();
             assert_eq!(image.inline_palette(), None, "{format:?}");
             if format == ColorFormat::RGB565A8 {
                 assert_eq!(image.extra(), Some(extra.as_slice()));
@@ -786,9 +857,8 @@ mod tests {
                 .unwrap()
                 .packed()
                 .unwrap();
-            let direct =
-                ImageView::open_payload_at(chunk.payload(), chunk.payload_offset()).unwrap();
-            let relative = ImageView::open_payload(chunk.payload()).unwrap();
+            let direct = FlatImageView::open_at(chunk.payload(), chunk.payload_offset()).unwrap();
+            let relative = FlatImageView::open(chunk.payload()).unwrap();
             let media = MediaPayload::open(chunk.payload()).unwrap();
             let data_offset = media
                 .section(MediaSectionKind::DATA)
@@ -880,15 +950,15 @@ mod tests {
 
     #[test]
     fn payload_openers_separate_relative_layout_from_absolute_alignment() {
-        let payload = ImageAsset::new(1, 1, ColorFormat::A8, 1, Cow::Borrowed(&[0x56]))
-            .encode_payload()
+        let payload = FlatImageAsset::new(1, 1, ColorFormat::A8, 1, Cow::Borrowed(&[0x56]))
+            .encode()
             .unwrap();
-        let relative = ImageView::open_payload(&payload).unwrap();
-        let placed = ImageView::open_payload_at(&payload, 4).unwrap();
+        let relative = FlatImageView::open(&payload).unwrap();
+        let placed = FlatImageView::open_at(&payload, 4).unwrap();
         assert_eq!(relative.main().as_ptr(), placed.main().as_ptr());
         // Tight RAW data has byte alignment; the container adds its own padding.
-        assert_eq!(relative, ImageView::open_payload_at(&payload, 3).unwrap());
-        assert!(ImageView::open_payload_at(&payload, u32::MAX).is_err());
+        assert_eq!(relative, FlatImageView::open_at(&payload, 3).unwrap());
+        assert!(FlatImageView::open_at(&payload, u32::MAX).is_err());
     }
 
     #[test]
@@ -902,9 +972,9 @@ mod tests {
                     available,
                 },
             )));
-            assert_eq!(ImageView::open_payload(&bytes[..available]), expected);
+            assert_eq!(FlatImageView::open(&bytes[..available]), expected);
             assert_eq!(
-                ImageView::open_payload_at(&bytes[..available], u32::MAX),
+                FlatImageView::open_at(&bytes[..available], u32::MAX),
                 expected
             );
         }

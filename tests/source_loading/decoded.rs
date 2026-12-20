@@ -103,7 +103,7 @@ fn fixture(format: ColorFormat) -> Rc<Vec<u8>> {
             .copy_from_slice(&source.bytes()[row * source.stride()..(row + 1) * source.stride()]);
     }
     Rc::new(
-        mirx::Document::new_flat(mirx::image::ImageAsset::new(
+        mirx::Document::new_flat(mirx::image::FlatImageAsset::new(
             32,
             32,
             format,
@@ -197,7 +197,7 @@ fn chunk_fixture(indexed: bool) -> Rc<Vec<u8>> {
     let mut document = mirx::Document::new();
     document
         .push_image_with_flags(
-            &mirx::image::ImageAsset::new(
+            &mirx::image::FlatImageAsset::new(
                 1,
                 1,
                 mirx::image::ColorFormat::RGB565,
@@ -221,7 +221,7 @@ fn chunk_fixture(indexed: bool) -> Rc<Vec<u8>> {
 fn indexed_primary(mut file: Vec<u8>) -> Vec<u8> {
     use mirx::reader::{ContainerLayout, MediaLayout, MediaSectionKind, ReadOptions};
     let reader = mirx::Reader::open(&file).unwrap();
-    let primary = reader.primary().unwrap().unwrap();
+    let primary = reader.primary().unwrap();
     let record = ContainerLayout::parse(&file[..44], &ReadOptions::default())
         .unwrap()
         .chunk_record_range(primary.index())
@@ -273,7 +273,6 @@ fn indexed_primary(mut file: Vec<u8>) -> Vec<u8> {
         .unwrap()
         .primary()
         .unwrap()
-        .unwrap()
         .image()
         .unwrap();
     file
@@ -287,7 +286,6 @@ fn chunk_sources_share_raw_validation_and_regional_render_routes() {
             let reader = mirx::Reader::open(&bytes).unwrap();
             let surface = reader
                 .primary()
-                .unwrap()
                 .unwrap()
                 .image()
                 .unwrap()

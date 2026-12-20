@@ -1,11 +1,11 @@
 use alloc::vec::Vec;
 
 use super::{ChunkNode, Document, DocumentState, EncodeError, FlatRecord, PayloadStorage};
-use crate::image::{EncodedImageAsset, EncodedImageView, ImageRef, RawImageView, SurfaceView};
+use crate::image::{EncodedImageAsset, EncodedImageView, ImageView, RawImageView, SurfaceView};
 use crate::payload::image::{
     ImageAssetEncodeError, ImagePayloadError, ImagePayloadPlan, ImagePlanes,
 };
-use crate::{ChunkType, ImageView, PayloadLimits, PrimaryHints};
+use crate::{ChunkType, FlatImageView, PayloadLimits, PrimaryHints};
 
 #[derive(Clone, Copy)]
 pub(super) enum PayloadPlacement {
@@ -116,12 +116,12 @@ impl<'a> ResolvedNodePayload<'a> {
     ) -> Result<PrimaryHints, ImagePayloadError> {
         let view = self.image_view()?;
         let stride = match view {
-            ImageRef::Raw(raw) => raw
+            ImageView::Raw(raw) => raw
                 .plane(0)
                 .expect("validated main plane")
                 .memory()
                 .stride(),
-            ImageRef::Encoded(encoded) => {
+            ImageView::Encoded(encoded) => {
                 encoded
                     .preflight(limits)
                     .map_err(ImagePayloadError::Encoded)?;
@@ -137,15 +137,15 @@ impl<'a> ResolvedNodePayload<'a> {
         ))
     }
 
-    pub(super) fn image_view(self) -> Result<ImageRef<'a>, ImagePayloadError> {
+    pub(super) fn image_view(self) -> Result<ImageView<'a>, ImagePayloadError> {
         match self {
             Self::Contiguous { bytes, placement } => match placement {
-                PayloadPlacement::Fixed(offset) => ImageRef::open_at(bytes, offset),
-                PayloadPlacement::Unplaced => ImageRef::open(bytes),
+                PayloadPlacement::Fixed(offset) => ImageView::open_at(bytes, offset),
+                PayloadPlacement::Unplaced => ImageView::open(bytes),
             }
             .map_err(Into::into),
             Self::PromotedImage(image) => {
-                ImagePayloadPlan::from_planes(image).map(|plan| ImageRef::Raw(plan.surface()))
+                ImagePayloadPlan::from_planes(image).map(|plan| ImageView::Raw(plan.surface()))
             }
         }
     }
@@ -211,7 +211,7 @@ impl<'a> ResolvedNodePayload<'a> {
 }
 
 fn resolved_image_planes(
-    image: ImageView<'_>,
+    image: FlatImageView<'_>,
 ) -> Result<ResolvedImagePlanes<'_>, ImagePayloadError> {
     ImagePlanes::from_view(image)
 }

@@ -106,7 +106,7 @@ impl<'a, 'g> ImageGroups<'a, 'g> {
     ///
     /// ```
     /// use mirx::{reader::PayloadLimits, types::{ByteAlignment, DataIntegrity}, coding::Rle, image::{
-    ///     ColorDescription, CoverageBudget, EncodedImageAsset, EncodedImageView,
+    ///     ColorDescription, EncodedImageAsset, EncodedImageView,
     ///     SampleLayout, SurfaceDescriptor, SurfaceRequirements, UnitGroup,
     /// }};
     /// let surface = SurfaceDescriptor::new(4, 2, SampleLayout::A8, ColorDescription::NONE).unwrap();
@@ -117,9 +117,9 @@ impl<'a, 'g> ImageGroups<'a, 'g> {
     ///     .with_integrity(DataIntegrity::Indexed(&[2, 4, 6, 8])).encode().unwrap();
     /// let image = EncodedImageView::open(&bytes).unwrap();
     /// let mut slots = [None];
-    /// let groups = image.groups_into(&mut slots, &mut CoverageBudget::new(100)).unwrap();
+    /// let groups = image.groups_into(&mut slots, &PayloadLimits::EMBEDDED).unwrap();
     /// let plan = groups.decode_region_plan(surface.region(2, 0, 2, 2).unwrap(),
-    ///     SurfaceRequirements::new().with_base_alignment(ByteAlignment::new(64).unwrap()).with_stride_multiple(64),
+    ///     SurfaceRequirements::aligned(ByteAlignment::B64).with_stride_multiple(64),
     ///     &PayloadLimits::EMBEDDED).unwrap();
     /// assert_eq!(plan.unit_count(), 2);
     /// assert_eq!(plan.input_byte_len(), 4);

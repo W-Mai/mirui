@@ -11,7 +11,7 @@ mod primary;
 #[cfg(test)]
 mod ranges;
 
-pub use crate::error::ReadError;
+pub use crate::error::{ChunkOpenError, DuplicateChunkError, ReadError, SingleChunkError};
 pub use crate::media::integrity::{
     IntegrityError, IntegrityRange, IntegrityScan, MediaIntegrityScan, RangeCheck,
 };
@@ -20,22 +20,26 @@ pub use crate::media::{
     MediaSectionFlags, MediaSectionKind, MetadataScan, SectionScan, WholeDataScan,
 };
 pub use container_layout::{ChunkLocation, ContainerLayout};
-pub use entry::{ChunkRef, EntryIter};
+pub use entry::{ChunkRef, ChunksOf, EntryIter};
 pub use finding::{ComplianceFinding, FindingIter};
 pub use flat_layout::FlatImageLayout;
 pub use limits::PayloadLimits;
-pub use options::{ReadOptions, TrailingBytesPolicy};
-pub use preflight::{PayloadLocation, PayloadValidationError, PayloadValidationFailure};
+pub use options::{ReadOptions, TrailingBytesPolicy, UnknownCriticalPolicy};
+pub use preflight::{
+    ChunkProfile, ChunkView, PayloadLocation, PayloadValidationError, PayloadValidationFailure,
+    StaticChunkProfile,
+};
 pub(crate) use preflight::{PreflightStatus, preflight_chunk, require_understood_critical};
 
-use crate::ImageView;
 use crate::crc32;
 use crate::header::{
     CHUNK_FILE_HEADER_LEN, ChunkFileHeader, FILE_HEADER_LEN, FLAT_HEADER_LEN, FileHeader,
     FlatHeader, Layout, MAGIC, VERSION_MAJOR, VERSION_MINOR,
 };
 use crate::wire::{read_u16_le, read_u32_le, slice};
+use crate::{ChunkType, FlatImageView};
 use entry::ChunkTableMeta;
+use preflight::StaticProfile;
 
 /// Parsed MIRX container header without payload allocation.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -65,49 +69,73 @@ pub struct Reader<'a> {
     bytes: &'a [u8],
     logical_len: usize,
     header: ContainerHeader,
-    flat_image: Option<ImageView<'a>>,
+    flat_image: Option<FlatImageView<'a>>,
     chunk_table: Option<ChunkTableMeta>,
 }
 
 impl<'a> Reader<'a> {
-    /// Validates the container structure and critical payload semantics without
-    /// allocating.
+    /// Validates the container structure and rejects unrecognized `CRITICAL`
+    /// chunks without linking standard payload validators or allocating.
     ///
+    /// To validate specific critical chunk payloads with full dead-code
+    /// elimination of unused media validators, use [`Self::open_for`] or
+    /// [`Self::open_with_profile`]. To validate all known standard payloads in
+    /// a container, call [`Self::validate_known_payloads`].
     pub fn open(bytes: &'a [u8]) -> Result<Self, ReadError> {
         Self::open_with(bytes, &ReadOptions::default())
     }
 
-    pub fn open_with(bytes: &'a [u8], options: &ReadOptions) -> Result<Self, ReadError> {
+    /// Validates the container structure and critical-chunk policy using
+    /// `options`, without linking standard payload validators.
+    pub fn open_with(bytes: &'a [u8], options: &ReadOptions<'_>) -> Result<Self, ReadError> {
         let reader = Self::open_structural_with(bytes, options)?;
-        reader.validate_critical_payloads(&options.payload_limits())?;
+        reader.validate_structural_critical(options)?;
         Ok(reader)
     }
 
-    /// Validates container structure and critical FONT chunks without linking
-    /// unrelated media payload validators (IMAGE, VECTOR, FRAMES, MODULE).
-    pub fn open_font(bytes: &'a [u8], limits: &PayloadLimits) -> Result<Self, ReadError> {
-        let options = ReadOptions::default().with_payload_limits(*limits);
-        let reader = Self::open_structural_with(bytes, &options)?;
-        reader.validate_critical_font_payloads(limits)?;
+    /// Validates the container structure and every `CRITICAL` chunk recognized
+    /// by the static profile `S`, rejecting unrecognized `CRITICAL` chunks
+    /// unless declared in `options`.
+    ///
+    /// Only the validators referenced by `S` are linked; unrelated standard
+    /// media validators are dead-code-eliminated.
+    pub fn open_for<S: StaticChunkProfile>(
+        bytes: &'a [u8],
+        options: &ReadOptions<'_>,
+    ) -> Result<Self, ReadError> {
+        Self::open_with_profile(bytes, options, &StaticProfile::<S>::new())
+    }
+
+    /// Validates the container structure and every `CRITICAL` chunk recognized
+    /// by `profile`, rejecting unrecognized `CRITICAL` chunks unless declared
+    /// in `options`.
+    pub fn open_with_profile<P: ChunkProfile>(
+        bytes: &'a [u8],
+        options: &ReadOptions<'_>,
+        profile: &P,
+    ) -> Result<Self, ReadError> {
+        let reader = Self::open_structural_with(bytes, options)?;
+        reader.validate_critical_with_profile(options, profile)?;
         Ok(reader)
     }
 
     /// Opens a structurally valid source without applying critical-payload policy.
     ///
     /// Document opening uses this seam to apply explicit per-type capability
-    /// grants. Public Reader entry points remain strict.
+    /// grants. Public Reader entry points remain strict unless explicitly
+    /// configured via [`ReadOptions::allow_unknown_critical`].
     pub(crate) fn open_structural_with(
         bytes: &'a [u8],
-        options: &ReadOptions,
+        options: &ReadOptions<'_>,
     ) -> Result<Self, ReadError> {
         Self::open_structural_impl(bytes, options)
     }
 
-    fn open_structural_impl(bytes: &'a [u8], options: &ReadOptions) -> Result<Self, ReadError> {
+    fn open_structural_impl(bytes: &'a [u8], options: &ReadOptions<'_>) -> Result<Self, ReadError> {
         let (layout, flat) = ContainerLayout::inspect(bytes, Some(bytes.len()), options)?;
         let header = layout.header;
         let logical_len = layout.logical_len();
-        let flat_image = flat.map(|flat| ImageView::from_flat_layout(bytes, flat));
+        let flat_image = flat.map(|flat| FlatImageView::from_flat_layout(bytes, flat));
         let chunk_table = layout.table;
         if let Some(table) = chunk_table {
             table.validate_records(&bytes[..logical_len], logical_len)?;
@@ -165,7 +193,7 @@ impl<'a> Reader<'a> {
     }
 
     /// Returns the validated FLAT image.
-    pub const fn flat_image(&self) -> Option<ImageView<'a>> {
+    pub const fn flat_image(&self) -> Option<FlatImageView<'a>> {
         self.flat_image
     }
 
@@ -175,6 +203,81 @@ impl<'a> Reader<'a> {
             Some(table) => EntryIter::new(bytes, table),
             None => EntryIter::empty(bytes),
         }
+    }
+
+    /// Iterates lazily over chunks matching `chunk_type` in table order.
+    pub fn chunks_of(&self, chunk_type: ChunkType) -> ChunksOf<'a> {
+        ChunksOf::new(self.chunks(), chunk_type)
+    }
+
+    /// Returns the unique chunk matching `chunk_type`, or an explicit error if
+    /// missing or duplicated.
+    pub fn single_chunk(&self, chunk_type: ChunkType) -> Result<ChunkRef<'a>, SingleChunkError> {
+        let mut iter = self.chunks_of(chunk_type);
+        let first = iter
+            .next()
+            .ok_or(SingleChunkError::Missing { chunk_type })?;
+        if iter.next().is_some() {
+            return Err(SingleChunkError::Duplicate { chunk_type });
+        }
+        Ok(first)
+    }
+
+    /// Returns the optional unique chunk matching `chunk_type`, or an error if
+    /// more than one matching chunk exists.
+    pub fn optional_single_chunk(
+        &self,
+        chunk_type: ChunkType,
+    ) -> Result<Option<ChunkRef<'a>>, DuplicateChunkError> {
+        let mut iter = self.chunks_of(chunk_type);
+        let Some(first) = iter.next() else {
+            return Ok(None);
+        };
+        if iter.next().is_some() {
+            return Err(DuplicateChunkError::Duplicate { chunk_type });
+        }
+        Ok(Some(first))
+    }
+
+    /// Locates and opens the unique typed view `T` in this container.
+    ///
+    /// For [`crate::image::ImageView`], a `FLAT` container is adapted
+    /// automatically without extra branching.
+    pub fn open_single<T: ChunkView<'a>>(
+        &self,
+        limits: &PayloadLimits,
+    ) -> Result<T, ChunkOpenError<T::Error>> {
+        if let Some(flat) = self.flat_image {
+            if let Some(result) = T::from_flat(flat, limits) {
+                return result.map_err(ChunkOpenError::InvalidPayload);
+            }
+        }
+        let chunk = self.single_chunk(T::chunk_type())?;
+        T::from_chunk(chunk, limits).map_err(ChunkOpenError::InvalidPayload)
+    }
+
+    /// Opens the primary asset as typed view `T` when present and matching
+    /// `T::chunk_type()`.
+    ///
+    /// For [`crate::image::ImageView`], a `FLAT` container is adapted
+    /// automatically so callers do not branch on container layout.
+    pub fn open_primary<T: ChunkView<'a>>(
+        &self,
+        limits: &PayloadLimits,
+    ) -> Result<Option<T>, T::Error> {
+        if let Some(flat) = self.flat_image {
+            return match T::from_flat(flat, limits) {
+                Some(result) => result.map(Some),
+                None => Ok(None),
+            };
+        }
+        let Some(chunk) = self.primary() else {
+            return Ok(None);
+        };
+        if chunk.chunk_type() != T::chunk_type() {
+            return Ok(None);
+        }
+        T::from_chunk(chunk, limits).map(Some)
     }
 }
 

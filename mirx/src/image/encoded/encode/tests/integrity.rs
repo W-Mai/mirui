@@ -34,7 +34,7 @@ fn indexed_authoring_has_exact_local_coverage_and_no_whole_data_trailer() {
     assert_eq!(data as usize + 4, bytes.len());
     let mut slots = [None];
     let groups = image
-        .groups_into(&mut slots, &mut CoverageBudget::new(100))
+        .groups_into_budget(&mut slots, &mut CoverageBudget::new(100))
         .unwrap();
     assert_eq!(groups.validate_unit(0, 0), Ok(2));
     assert_eq!(groups.validate_unit(0, 1), Ok(2));
@@ -42,7 +42,7 @@ fn indexed_authoring_has_exact_local_coverage_and_no_whole_data_trailer() {
     let image = EncodedImageView::open(&bytes).unwrap();
     let mut slots = [None];
     let groups = image
-        .groups_into(&mut slots, &mut CoverageBudget::new(100))
+        .groups_into_budget(&mut slots, &mut CoverageBudget::new(100))
         .unwrap();
     assert_eq!(groups.validate_unit(0, 0), Ok(2));
     assert!(matches!(
@@ -80,7 +80,7 @@ fn partitioned_padding_and_work_bounds_match_wire_admission() {
         let image = EncodedImageView::open_at(&payload, 0).unwrap();
         let mut slots = [None];
         let groups = image
-            .groups_into(&mut slots, &mut CoverageBudget::new(1024))
+            .groups_into_budget(&mut slots, &mut CoverageBudget::new(1024))
             .unwrap();
         assert_eq!(groups.validate_unit(0, 0), Ok(ends[0]));
         assert_eq!(groups.validate_unit(0, 1), Ok(2));

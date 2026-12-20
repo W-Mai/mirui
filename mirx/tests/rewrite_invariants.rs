@@ -84,7 +84,7 @@ fn generated_raw_sequences_rewrite_deterministically_and_reopen_every_payload() 
         let reader = Reader::open(&first).unwrap();
         assert_eq!(reader.primary_hints(), hints, "seed {seed}");
         assert_eq!(
-            reader.primary().unwrap().unwrap().chunk_type(),
+            reader.primary().unwrap().chunk_type(),
             primary.chunk_type,
             "seed {seed}"
         );

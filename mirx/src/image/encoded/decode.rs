@@ -41,13 +41,13 @@ impl<'a, 'g> ImageGroups<'a, 'g> {
     ///
     /// ```
     /// use mirx::{reader::PayloadLimits, coding::Rle, image::{ColorDescription,
-    ///     CoverageBudget, EncodedImageAsset, EncodedImageView, SampleLayout,
+    ///     EncodedImageAsset, EncodedImageView, SampleLayout,
     ///     SurfaceDescriptor, SurfaceRequirements}};
     /// let surface = SurfaceDescriptor::new(4, 2, SampleLayout::A8, ColorDescription::NONE).unwrap();
     /// let bytes = EncodedImageAsset::new(surface, Rle::new().record(), &[0x87, 42]).encode().unwrap();
     /// let image = EncodedImageView::open(&bytes).unwrap();
     /// let mut slots = [None];
-    /// let groups = image.groups_into(&mut slots, &mut CoverageBudget::new(100)).unwrap();
+    /// let groups = image.groups_into(&mut slots, &PayloadLimits::EMBEDDED).unwrap();
     /// let plan = groups.decode_plan(SurfaceRequirements::new().with_stride_multiple(8),
     ///     &PayloadLimits::EMBEDDED).unwrap();
     /// assert_eq!(plan.memory_plan().byte_len(), 16);

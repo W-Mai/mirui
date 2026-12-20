@@ -1134,6 +1134,16 @@ impl From<MirxCodecError> for mirx::scene::CodecError {
 
 mirror_codec!(MirxCodecError = mirx::scene::CodecError);
 
+mirror_opaque_copy! {
+    #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+    MirxVectorReadError = mirx::scene::VectorReadError as "VectorReadError" at "scene"
+}
+
+mirror_opaque_copy! {
+    #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+    MirxVectorEncodeError = mirx::scene::VectorEncodeError as "VectorEncodeError" at "scene"
+}
+
 // ---------------------------------------------------------------------------
 // Image & surface asset types (`mirx::image::*`)
 // ---------------------------------------------------------------------------

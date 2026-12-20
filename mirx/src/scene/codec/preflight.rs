@@ -45,6 +45,46 @@ pub enum VectorReadError {
     SizeOverflow,
 }
 
+impl core::fmt::Display for VectorReadError {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        match self {
+            Self::Codec(err) => write!(f, "VECTOR codec error: {err}"),
+            Self::PayloadLengthMismatch { expected, actual } => write!(
+                f,
+                "VECTOR payload length mismatch: expected {expected} bytes, got {actual}"
+            ),
+            Self::TooManySceneOps { count, limit } => {
+                write!(f, "VECTOR scene op count {count} exceeds limit {limit}")
+            }
+            Self::TooManyPathCommands { count, limit } => {
+                write!(f, "VECTOR path command count {count} exceeds limit {limit}")
+            }
+            Self::TooManyGradientStops { count, limit } => {
+                write!(
+                    f,
+                    "VECTOR gradient stop count {count} exceeds limit {limit}"
+                )
+            }
+            Self::TooManyDashElements { count, limit } => {
+                write!(f, "VECTOR dash element count {count} exceeds limit {limit}")
+            }
+            Self::TooManyPositionedGlyphs { count, limit } => {
+                write!(f, "VECTOR glyph count {count} exceeds limit {limit}")
+            }
+            Self::StringBytesLimitExceeded { needed, limit } => {
+                write!(f, "VECTOR string bytes {needed} exceed limit {limit}")
+            }
+            Self::DecodedBytesLimitExceeded { needed, limit } => {
+                write!(f, "VECTOR decoded bytes {needed} exceed limit {limit}")
+            }
+            Self::AllocationFailed => f.write_str("VECTOR decode allocation failed"),
+            Self::SizeOverflow => f.write_str("VECTOR payload size overflow"),
+        }
+    }
+}
+
+impl core::error::Error for VectorReadError {}
+
 impl From<CodecError> for VectorReadError {
     fn from(value: CodecError) -> Self {
         Self::Codec(value)
@@ -61,6 +101,11 @@ impl Scene {
         decoded_bytes(payload, limits).map(|_| ())
     }
 
+    /// Validates and decodes one complete VECTOR payload under [`PayloadLimits::EMBEDDED`].
+    pub fn decode(payload: &[u8]) -> Result<Self, VectorReadError> {
+        Self::decode_with_limits(payload, &PayloadLimits::EMBEDDED)
+    }
+
     /// Validates and decodes one complete VECTOR payload with bounded allocation.
     ///
     /// Complete wire and budget validation finishes before any owned scene
@@ -73,23 +118,23 @@ impl Scene {
     }
 
     /// Opens a complete MIRX container and decodes its primary (or first) VECTOR chunk
-    /// using the host resource profile.
+    /// using [`PayloadLimits::EMBEDDED`].
     pub fn from_mirx(bytes: &[u8]) -> Result<Self, crate::scene::VectorLoadError> {
-        Self::from_mirx_with_limits(bytes, &PayloadLimits::HOST)
+        Self::from_mirx_with_limits(bytes, &PayloadLimits::EMBEDDED)
     }
 
     /// Opens a complete MIRX container and decodes its primary (or first) VECTOR chunk
-    /// under explicit resource limits.
+    /// under explicit resource limits without linking unrelated media validators.
     pub fn from_mirx_with_limits(
         bytes: &[u8],
         limits: &PayloadLimits,
     ) -> Result<Self, crate::scene::VectorLoadError> {
-        let reader = crate::Reader::open_with(
+        let reader = crate::Reader::open_for::<crate::scene::VectorView<'_>>(
             bytes,
-            &crate::ReadOptions::new().with_payload_limits(*limits),
+            &crate::ReadOptions::new().with_payload_limits(limits),
         )?;
         let chunk = reader
-            .primary()?
+            .primary()
             .filter(|chunk| chunk.chunk_type() == crate::ChunkType::VECTOR)
             .or_else(|| {
                 reader
@@ -1342,7 +1387,13 @@ mod tests {
                 actual: VectorChunkHeader::SIZE + 2,
             })
         );
-        assert_eq!(Scene::decode(&trailing), Ok(Scene::default()));
+        assert_eq!(
+            Scene::decode(&trailing),
+            Err(VectorReadError::PayloadLengthMismatch {
+                expected: VectorChunkHeader::SIZE + 1,
+                actual: VectorChunkHeader::SIZE + 2,
+            })
+        );
 
         let empty_body = payload_from_body(&[]);
         assert_eq!(
@@ -1548,13 +1599,18 @@ mod tests {
             },
         ]);
 
-        assert_eq!(scene.encode(), Err(CodecError::InvalidGradientStops));
+        assert_eq!(
+            scene.encode(),
+            Err(crate::scene::VectorEncodeError::InvalidPayload(
+                VectorReadError::Codec(CodecError::InvalidGradientStops)
+            ))
+        );
         assert_eq!(
             scene.validate_limits(&PayloadLimits::HOST),
             Err(VectorReadError::Codec(CodecError::InvalidGradientStops))
         );
         let mut output = [0xa5; 512];
-        assert!(scene.encode_payload_into(&mut output).is_err());
+        assert!(scene.encode_into(&mut output).is_err());
         assert!(output.iter().all(|byte| *byte == 0xa5));
 
         let stop_bytes = |offsets: &[Fixed]| {
@@ -1604,7 +1660,7 @@ mod tests {
         );
         assert_eq!(
             Scene::decode(&payload),
-            Err(CodecError::InvalidGradientStops)
+            Err(VectorReadError::Codec(CodecError::InvalidGradientStops))
         );
     }
 }

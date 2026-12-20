@@ -414,6 +414,72 @@ impl<'a> Document<'a> {
         )
     }
 
+    pub(super) fn replace_typed_borrowed_with<V, ResolveError>(
+        &mut self,
+        id: ChunkId,
+        chunk_type: ChunkType,
+        bytes: &'a [u8],
+        validate: V,
+        resolve_error: ResolveError,
+    ) -> Result<(), EditError>
+    where
+        V: FnOnce(&[u8], &crate::PayloadLimits) -> Result<(), EditError>,
+        ResolveError: FnOnce(ImagePayloadError) -> EditError,
+    {
+        self.ensure_mutable()?;
+        let index = chunk_index(&self.state, id)?;
+        let (actual_type, flags, capability, is_primary) = {
+            let DocumentState::Chunk(chunks) = &self.state else {
+                unreachable!("layout checked before preparing typed borrowed replacement");
+            };
+            let node = &chunks.chunks[index];
+            (
+                node.chunk_type,
+                node.flags,
+                node.capability,
+                chunks.primary == Some(node.id),
+            )
+        };
+        if actual_type != chunk_type {
+            return Err(EditError::InvalidChunkType);
+        }
+
+        validate(bytes, &self.payload_limits)?;
+
+        let matches_existing = {
+            let DocumentState::Chunk(chunks) = &self.state else {
+                unreachable!("layout checked before comparing typed borrowed replacement");
+            };
+            let existing =
+                resolve_node_payload(self, &chunks.chunks[index]).map_err(resolve_error)?;
+            existing.equals(bytes)
+        };
+        if matches_existing {
+            return Ok(());
+        }
+
+        let reserved_policy = if capability.preserves_reserved_bits() {
+            ReservedBitsPolicy::Preserve
+        } else {
+            ReservedBitsPolicy::Reject
+        };
+        let flags = reserved_policy.apply(flags)?.flags;
+        self.commit_prepared_replacement(
+            index,
+            is_primary,
+            PreparedRaw {
+                chunk_type,
+                flags,
+                payload: PayloadStorage::Borrowed(bytes),
+                capability: RewriteCapability::new(
+                    true,
+                    true,
+                    capability.preserves_reserved_bits(),
+                ),
+            },
+        )
+    }
+
     #[cfg(test)]
     fn replace_payload_at_with<C, P>(
         &mut self,

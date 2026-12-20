@@ -193,7 +193,7 @@ fn single_stream_omission_round_trips_each_scalar_profile() {
         view.validate_data().unwrap();
         let mut slots = [None];
         let groups = view
-            .groups_into(&mut slots, &mut CoverageBudget::new(100))
+            .groups_into_budget(&mut slots, &mut CoverageBudget::new(100))
             .unwrap();
         assert_eq!(groups.validate_unit(0, 0), Ok(len as u32));
         let unit = groups.get(0).unwrap().get(0).unwrap();
@@ -236,7 +236,7 @@ fn stored_input_alignment_and_actual_addresses_are_distinct() {
     assert_eq!(&bytes.0[136..192], &[0; 56]);
     let mut slots = [None];
     let groups = view
-        .groups_into(&mut slots, &mut CoverageBudget::new(100))
+        .groups_into_budget(&mut slots, &mut CoverageBudget::new(100))
         .unwrap();
     assert!(
         groups
@@ -249,7 +249,7 @@ fn stored_input_alignment_and_actual_addresses_are_distinct() {
     view.validate_data().unwrap();
     let unaligned = EncodedImageView::open_at(&bytes.0[..len], 1).unwrap();
     assert!(matches!(
-        unaligned.groups_into(&mut slots, &mut CoverageBudget::new(100)),
+        unaligned.groups_into_budget(&mut slots, &mut CoverageBudget::new(100)),
         Err(EncodedImageError::FileAddressUnaligned { alignment, .. }) if alignment == 64
     ));
     // The writer accepts byte slices; serialization cannot align their allocation.
@@ -257,7 +257,7 @@ fn stored_input_alignment_and_actual_addresses_are_distinct() {
     asset.encode_into(&mut shifted.0[1..]).unwrap();
     let view = EncodedImageView::open(&shifted.0[1..1 + len]).unwrap();
     let groups = view
-        .groups_into(&mut slots, &mut CoverageBudget::new(100))
+        .groups_into_budget(&mut slots, &mut CoverageBudget::new(100))
         .unwrap();
     assert!(
         !groups
@@ -306,7 +306,7 @@ fn palette_and_yuv_metadata_remain_outside_the_coded_stream() {
     let view = EncodedImageView::open(&bytes).unwrap();
     let mut slots = [None];
     let groups = view
-        .groups_into(&mut slots, &mut CoverageBudget::new(100))
+        .groups_into_budget(&mut slots, &mut CoverageBudget::new(100))
         .unwrap();
     let plan = groups
         .get(0)
@@ -332,7 +332,7 @@ fn metadata_authoring_preserves_unknown_profiles_without_promising_decodability(
     view.validate_data().unwrap();
     let mut slots = [None];
     let groups = view
-        .groups_into(&mut slots, &mut CoverageBudget::new(100))
+        .groups_into_budget(&mut slots, &mut CoverageBudget::new(100))
         .unwrap();
     assert_eq!(
         groups
@@ -349,7 +349,7 @@ fn metadata_authoring_preserves_unknown_profiles_without_promising_decodability(
     let view = EncodedImageView::open(&malformed).unwrap();
     view.validate_data().unwrap();
     let groups = view
-        .groups_into(&mut slots, &mut CoverageBudget::new(100))
+        .groups_into_budget(&mut slots, &mut CoverageBudget::new(100))
         .unwrap();
     assert!(matches!(
         groups
@@ -373,7 +373,7 @@ fn omitted_empty_groups_and_preflight_errors_preserve_output() {
     let view = EncodedImageView::open(&bytes).unwrap();
     let mut slots = [None];
     let groups = view
-        .groups_into(&mut slots, &mut CoverageBudget::new(100))
+        .groups_into_budget(&mut slots, &mut CoverageBudget::new(100))
         .unwrap();
     assert!(groups.get(0).unwrap().is_empty());
     let mut output = [0xad; 256];

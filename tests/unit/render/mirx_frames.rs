@@ -21,7 +21,7 @@ fn encoded_frames() -> alloc::vec::Vec<u8> {
         .push_with_duration(&[10, 20, 30, 41, 52, 63], 75)
         .unwrap();
     let mut document = Document::new();
-    let id = document.push_frames(encoder.finish().unwrap()).unwrap();
+    let id = document.push_frames(&encoder.finish().unwrap()).unwrap();
     document.set_primary(id).unwrap();
     document.encode(&Default::default()).unwrap()
 }
@@ -111,7 +111,7 @@ fn successive_indexed_frames_borrow_one_canvas_with_the_original_palette() {
     encoder.push(&[0b00_01_10_11]).unwrap();
     encoder.push(&[0b11_10_01_00]).unwrap();
     let mut document = Document::new();
-    let id = document.push_frames(encoder.finish().unwrap()).unwrap();
+    let id = document.push_frames(&encoder.finish().unwrap()).unwrap();
     document.set_primary(id).unwrap();
     let bytes = document.encode(&Default::default()).unwrap();
     let mut groups = [None; 4];
@@ -142,7 +142,7 @@ fn successive_indexed_frames_borrow_one_canvas_with_the_original_palette() {
 
 #[test]
 fn plan_rejects_static_images_and_unsupported_render_layouts() {
-    let flat = Document::new_flat(mirx::image::ImageAsset::new(
+    let flat = Document::new_flat(mirx::image::FlatImageAsset::new(
         1,
         1,
         mirx::image::ColorFormat::RGB565,
@@ -178,7 +178,7 @@ fn plan_rejects_static_images_and_unsupported_render_layouts() {
         .unwrap();
     encoder.push(&[1, 2, 3, 4, 5, 6]).unwrap();
     let mut document = Document::new();
-    let id = document.push_frames(encoder.finish().unwrap()).unwrap();
+    let id = document.push_frames(&encoder.finish().unwrap()).unwrap();
     document.set_primary(id).unwrap();
     let bytes = document.encode(&Default::default()).unwrap();
     assert!(matches!(
@@ -203,15 +203,21 @@ fn plan_open_respects_custom_payload_limits_for_critical_frames() {
     for _ in 0..frame_count {
         encoder.push(&[0x5A, 0xA5]).unwrap();
     }
-    let mut doc = Document::new_with_limits(PayloadLimits::HOST);
+    let mut doc = Document::new_with_limits(&PayloadLimits::HOST);
     let id = doc
-        .push_frames_with_flags(encoder.finish().unwrap(), ChunkFlags::CRITICAL)
+        .push_frames_with_flags(&encoder.finish().unwrap(), ChunkFlags::CRITICAL)
         .unwrap();
     doc.set_primary(id).unwrap();
     let bytes = doc.encode(&Default::default()).unwrap();
 
     // Default EMBEDDED limits reject the critical FRAMES chunk during container preflight.
-    assert!(mirx::Reader::open(&bytes).is_err());
+    assert!(
+        mirx::Reader::open_for::<mirx::frames::FramesView<'_>>(
+            &bytes,
+            &mirx::reader::ReadOptions::new()
+        )
+        .is_err()
+    );
     let mut slots = [None; 4];
     assert!(MirxFramesPlan::open(&bytes, MirxTextureOptions::new(), &mut slots).is_err());
 

@@ -30,6 +30,17 @@ impl SurfaceRequirements {
         }
     }
 
+    /// Creates requirements with matching base and per-plane byte alignment.
+    pub const fn aligned(alignment: ByteAlignment) -> Self {
+        Self {
+            base_alignment: alignment,
+            plane_alignment: alignment,
+            width_multiple: 1,
+            height_multiple: 1,
+            stride_multiple: 1,
+        }
+    }
+
     pub const fn with_base_alignment(mut self, alignment: ByteAlignment) -> Self {
         self.base_alignment = alignment;
         self
@@ -316,6 +327,23 @@ pub enum SurfacePlanError {
     SizeOverflow,
 }
 
+impl core::fmt::Display for SurfacePlanError {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        match self {
+            Self::Region(err) => write!(f, "invalid surface region: {err:?}"),
+            Self::InvalidWidthMultiple => f.write_str("surface width multiple must be nonzero"),
+            Self::InvalidHeightMultiple => f.write_str("surface height multiple must be nonzero"),
+            Self::InvalidStrideMultiple => f.write_str("surface stride multiple must be nonzero"),
+            Self::InvalidPlane { index, error } => {
+                write!(f, "invalid plane {index} memory layout: {error:?}")
+            }
+            Self::SizeOverflow => f.write_str("surface memory plan size overflow"),
+        }
+    }
+}
+
+impl core::error::Error for SurfacePlanError {}
+
 /// Failure while validating a caller-owned output buffer.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 #[non_exhaustive]
@@ -323,6 +351,23 @@ pub enum BufferRequirementError {
     TooSmall { needed: usize, available: usize },
     AddressUnaligned { address: usize, alignment: usize },
 }
+
+impl core::fmt::Display for BufferRequirementError {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        match self {
+            Self::TooSmall { needed, available } => write!(
+                f,
+                "buffer too small: needed {needed} bytes, available {available} bytes"
+            ),
+            Self::AddressUnaligned { address, alignment } => write!(
+                f,
+                "buffer address {address:#x} is not aligned to {alignment} bytes"
+            ),
+        }
+    }
+}
+
+impl core::error::Error for BufferRequirementError {}
 
 impl SurfaceRequirements {
     pub(super) fn plan_plane(

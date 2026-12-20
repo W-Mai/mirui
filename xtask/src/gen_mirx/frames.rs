@@ -228,7 +228,7 @@ pub fn run(args: &[String]) -> Result {
     let reports = encoded.reports().to_vec();
     let mut document = Document::new();
     let frames_id = document
-        .push_frames_with_flags(encoded, ChunkFlags::CRITICAL)
+        .push_frames_with_flags(&encoded, ChunkFlags::CRITICAL)
         .map_err(|error| format!("cannot add encoded frames: {error:?}"))?;
     document
         .set_primary(frames_id)
@@ -329,10 +329,7 @@ fn decode_frame(path: &Path, format: &str) -> Result<DecodedFrame> {
             .surface()
             .map_err(|error| format!("generated FLAT image is invalid: {error:?}"))?
     } else {
-        let primary = reader
-            .primary()
-            .map_err(|error| format!("cannot resolve generated image: {error:?}"))?
-            .ok_or("icu output has no primary IMAGE")?;
+        let primary = reader.primary().ok_or("icu output has no primary IMAGE")?;
         primary
             .image()
             .map_err(|error| format!("generated IMAGE is invalid: {error:?}"))?
@@ -364,7 +361,6 @@ fn inspect_output(bytes: &[u8], request: DecodeRequest) -> Result<OutputReport> 
         .map_err(|error| format!("generated FRAMES preflight failed: {error:?}"))?;
     let entry = reader
         .primary()
-        .map_err(|error| format!("generated FRAMES primary is invalid: {error:?}"))?
         .ok_or("generated container has no primary FRAMES chunk")?;
     if entry.chunk_type() != ChunkType::FRAMES {
         return Err("generated container primary is not FRAMES".into());
@@ -378,7 +374,7 @@ fn inspect_output(bytes: &[u8], request: DecodeRequest) -> Result<OutputReport> 
         .map_err(|error| format!("generated FRAMES DATA is invalid: {error:?}"))?;
     let mut group_slots = vec![None; frames.group_count()];
     let plan = frames
-        .playback_plan_for(request, PayloadLimits::HOST, &mut group_slots)
+        .playback_plan_for(request, &PayloadLimits::HOST, &mut group_slots)
         .map_err(|error| format!("generated FRAMES playback plan failed: {error:?}"))?;
     Ok(OutputReport {
         memory: plan.memory_plan(),
@@ -599,12 +595,12 @@ mod tests {
         let encoded = encoder.finish().unwrap();
 
         let mut missing_primary = Document::new();
-        missing_primary.push_frames(encoded.clone()).unwrap();
+        missing_primary.push_frames(&encoded).unwrap();
         let bytes = missing_primary.encode(&EncodeOptions::new()).unwrap();
         assert!(inspect_output(&bytes, DecodeRequest::default()).is_err());
 
         let mut document = Document::new();
-        let id = document.push_frames(encoded).unwrap();
+        let id = document.push_frames(&encoded).unwrap();
         document.set_primary(id).unwrap();
         let bytes = document.encode(&EncodeOptions::new()).unwrap();
         let report = inspect_output(

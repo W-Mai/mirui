@@ -2,12 +2,35 @@ use alloc::vec::Vec;
 
 use crate::document::raw::{PayloadInput, RawChunkInput};
 use crate::document::{Document, EditError};
+use crate::reader::{ChunkRef, PayloadLimits};
 use crate::{ChunkFlags, ChunkId, ChunkType};
 
 pub use crate::document::raw::{
     CriticalAssumption as Critical, RawChunkPolicy as Policy, RelocationAssumption as Relocation,
     ReservedBitsPolicy as ReservedFlags,
 };
+
+/// Declares the wire chunk type and default document rewrite policy for a MIRX extension chunk.
+///
+/// Implement this once per extension chunk type to share its type ID, rewrite policy,
+/// [`SourcePolicy`], and static [`crate::reader::StaticChunkProfile`] support across
+/// `Reader` and `Document` without repeating policy boilerplate.
+pub trait ExtensionSpec {
+    const CHUNK_TYPE: ChunkType;
+    const POLICY: Policy;
+    const SOURCE_POLICY: SourcePolicy = SourcePolicy::new(Self::CHUNK_TYPE, Self::POLICY);
+}
+
+/// Self-contained zero-copy parser for an extension chunk.
+///
+/// Implementing `ExtensionChunk<'a>` automatically integrates the type with
+/// [`crate::Reader::open_single`], [`crate::Reader::open_primary`],
+/// [`crate::ChunkRef::extension`], and [`crate::DocumentChunkRef::extension`].
+pub trait ExtensionChunk<'a>: ExtensionSpec + Sized {
+    type Error;
+
+    fn open_chunk(chunk: ChunkRef<'a>, limits: &PayloadLimits) -> Result<Self, Self::Error>;
+}
 
 /// Rewrite policy granted to matching source chunks while opening a document.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -41,6 +64,16 @@ impl<'a> Extension<'a> {
         Self {
             input: RawChunkInput::new(chunk_type, PayloadInput::Owned(payload)),
         }
+    }
+
+    /// Creates a borrowed extension preconfigured with `T::CHUNK_TYPE` and `T::POLICY`.
+    pub fn borrowed_for<T: ExtensionSpec>(payload: &'a [u8]) -> Self {
+        Self::borrowed(T::CHUNK_TYPE, payload).with_policy(T::POLICY)
+    }
+
+    /// Creates an owned extension preconfigured with `T::CHUNK_TYPE` and `T::POLICY`.
+    pub fn owned_for<T: ExtensionSpec>(payload: Vec<u8>) -> Self {
+        Self::owned(T::CHUNK_TYPE, payload).with_policy(T::POLICY)
     }
 
     /// Sets the complete chunk flag set.

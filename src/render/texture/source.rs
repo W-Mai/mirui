@@ -216,7 +216,7 @@ impl SourceImage {
     }
 
     fn mapped(bytes: &[u8]) -> Result<Option<Self>, LoadError> {
-        let mirx::image::ImageRef::Raw(surface) =
+        let mirx::image::ImageView::Raw(surface) =
             open_mirx_image(bytes, mirx::reader::PayloadLimits::EMBEDDED)?
         else {
             return Ok(None);

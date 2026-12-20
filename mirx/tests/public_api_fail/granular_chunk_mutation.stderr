@@ -16,11 +16,11 @@ error[E0599]: no method named `replace_raw` found for struct `DocumentChunkMut<'
 8 |     chunk.replace_raw(b"payload", Policy::infer()).unwrap();
   |           ^^^^^^^^^^^
   |
-help: there is a method `replace_frames` with a similar name, but with different arguments
+help: there is a method `replace_frames_view` with a similar name, but with different arguments
  --> src/document/chunk_mut.rs
   |
-  |     pub fn replace_frames(&mut self, frames: EncodedFrames) -> Result<(), EditError> {
-  |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  |     pub fn replace_frames_view(&mut self, frames: FramesView<'source>) -> Result<(), EditError> {
+  |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 
 error[E0061]: this method takes 1 argument but 2 arguments were supplied
  --> tests/public_api_fail/granular_chunk_mutation.rs:9:11

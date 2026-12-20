@@ -410,7 +410,6 @@ fn locate_mrvm_in_mirx(mirx_bytes: &[u8]) -> Result<(usize, usize), VmError> {
     let reader = mirx::Reader::open(mirx_bytes).map_err(|_| VmError::Container)?;
     let chunk = reader
         .primary()
-        .map_err(|_| VmError::Container)?
         .filter(|c| c.chunk_type() == mirx::ChunkType::MODULE)
         .or_else(|| {
             reader

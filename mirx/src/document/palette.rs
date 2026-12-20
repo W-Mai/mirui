@@ -1,14 +1,16 @@
 use super::payload::resolve_node_payload;
-use super::{Document, DocumentChunkRef, DocumentState, EditError};
+use super::raw::{PayloadInput, RawChunkInput, RawChunkPolicy};
+use super::{ChunkAccessError, Document, DocumentChunkRef, DocumentState, EditError};
 use crate::palette::{Palette, PaletteDecodeError, PaletteEncodeError, PaletteView};
 use crate::payload::image::ImagePayloadError;
-use crate::{ChunkFlags, ChunkId, ChunkType, palette::PaletteAccessError};
+use crate::{ChunkFlags, ChunkId, ChunkType};
 
 impl<'a> DocumentChunkRef<'a> {
     /// Returns this chunk as a borrowed PALETTE view.
-    pub fn palette(&self) -> Result<PaletteView<'a>, PaletteAccessError> {
+    pub fn palette(&self) -> Result<PaletteView<'a>, ChunkAccessError<PaletteDecodeError>> {
         if self.chunk_type() != ChunkType::PALETTE {
-            return Err(PaletteAccessError::UnexpectedChunkType {
+            return Err(ChunkAccessError::UnexpectedChunkType {
+                expected: ChunkType::PALETTE,
                 actual: self.chunk_type(),
             });
         }
@@ -16,8 +18,56 @@ impl<'a> DocumentChunkRef<'a> {
             .map_err(palette_access_resolution_error)?;
         let bytes = payload
             .bytes()
-            .ok_or(PaletteAccessError::NonContiguousPayload)?;
-        PaletteView::open_payload(bytes, &self.document().payload_limits).map_err(Into::into)
+            .ok_or(ChunkAccessError::NonContiguousPayload)?;
+        PaletteView::open(bytes, &self.document().payload_limits).map_err(map_palette_access_error)
+    }
+
+    /// Decodes this chunk into an owned PALETTE value.
+    pub fn decode_palette(&self) -> Result<Palette, ChunkAccessError<PaletteDecodeError>> {
+        let view = self.palette()?;
+        view.decode(&self.document().payload_limits)
+            .map_err(map_palette_access_error)
+    }
+}
+
+impl<'a> Document<'a> {
+    /// Appends a typed borrowed [`PaletteView`] without decoding or re-encoding
+    /// its payload.
+    pub fn push_palette_view(&mut self, palette: PaletteView<'a>) -> Result<ChunkId, EditError> {
+        self.push_palette_view_with_flags(palette, ChunkFlags::NONE)
+    }
+
+    /// Appends a typed borrowed [`PaletteView`] with explicit chunk flags
+    /// without decoding or re-encoding its payload.
+    pub fn push_palette_view_with_flags(
+        &mut self,
+        palette: PaletteView<'a>,
+        flags: ChunkFlags,
+    ) -> Result<ChunkId, EditError> {
+        self.push_raw(RawChunkInput {
+            chunk_type: ChunkType::PALETTE,
+            flags,
+            payload: PayloadInput::Borrowed(palette.payload()),
+            policy: RawChunkPolicy::infer(),
+        })
+    }
+
+    pub(super) fn replace_palette_view(
+        &mut self,
+        id: ChunkId,
+        palette: PaletteView<'a>,
+    ) -> Result<(), EditError> {
+        self.replace_typed_borrowed_with(
+            id,
+            ChunkType::PALETTE,
+            palette.payload(),
+            |bytes, limits| {
+                PaletteView::open(bytes, limits)
+                    .map(|_| ())
+                    .map_err(invalid_palette_decode_error)
+            },
+            palette_edit_resolution_error,
+        )
     }
 }
 
@@ -26,17 +76,21 @@ impl Document<'_> {
     ///
     /// The document's retained resource profile bounds the color scan.
     /// Preserved trailing bytes do not block reads.
-    pub(super) fn palette_at(&self, id: ChunkId) -> Result<PaletteView<'_>, PaletteAccessError> {
+    pub(super) fn palette_at(
+        &self,
+        id: ChunkId,
+    ) -> Result<PaletteView<'_>, ChunkAccessError<PaletteDecodeError>> {
         let DocumentState::Chunk(chunks) = &self.state else {
-            return Err(PaletteAccessError::ChunkLayoutRequired);
+            return Err(ChunkAccessError::ChunkLayoutRequired);
         };
         let node = chunks
             .chunks
             .iter()
             .find(|node| node.id == id)
-            .ok_or(PaletteAccessError::InvalidChunkId)?;
+            .ok_or(ChunkAccessError::InvalidChunkId)?;
         if node.chunk_type != ChunkType::PALETTE {
-            return Err(PaletteAccessError::UnexpectedChunkType {
+            return Err(ChunkAccessError::UnexpectedChunkType {
+                expected: ChunkType::PALETTE,
                 actual: node.chunk_type,
             });
         }
@@ -44,8 +98,8 @@ impl Document<'_> {
         let payload = resolve_node_payload(self, node).map_err(palette_access_resolution_error)?;
         let bytes = payload
             .bytes()
-            .ok_or(PaletteAccessError::NonContiguousPayload)?;
-        PaletteView::open_payload(bytes, &self.payload_limits).map_err(Into::into)
+            .ok_or(ChunkAccessError::NonContiguousPayload)?;
+        PaletteView::open(bytes, &self.payload_limits).map_err(map_palette_access_error)
     }
 
     /// Appends one checked PALETTE payload with no chunk flags.
@@ -108,6 +162,13 @@ impl Document<'_> {
     }
 }
 
+fn map_palette_access_error(error: PaletteDecodeError) -> ChunkAccessError<PaletteDecodeError> {
+    match error {
+        PaletteDecodeError::AllocationFailed => ChunkAccessError::AllocationFailed,
+        error => ChunkAccessError::InvalidPayload(error),
+    }
+}
+
 fn invalid_palette_decode_error(error: PaletteDecodeError) -> EditError {
     match error {
         PaletteDecodeError::AllocationFailed => EditError::AllocationFailed,
@@ -125,23 +186,24 @@ fn palette_encode_error_for_edit(error: PaletteEncodeError) -> EditError {
     }
 }
 
-fn palette_access_resolution_error(_: ImagePayloadError) -> PaletteAccessError {
-    PaletteAccessError::InvalidPayload(PaletteDecodeError::SizeOverflow)
+fn palette_access_resolution_error(_: ImagePayloadError) -> ChunkAccessError<PaletteDecodeError> {
+    ChunkAccessError::InvalidPayload(PaletteDecodeError::SizeOverflow)
 }
 
 fn palette_edit_resolution_error(_: ImagePayloadError) -> EditError {
     invalid_palette_decode_error(PaletteDecodeError::SizeOverflow)
 }
 
-fn palette_access_error_for_edit(error: PaletteAccessError) -> EditError {
+fn palette_access_error_for_edit(error: ChunkAccessError<PaletteDecodeError>) -> EditError {
     match error {
-        PaletteAccessError::ChunkLayoutRequired => EditError::ChunkLayoutRequired,
-        PaletteAccessError::InvalidChunkId => EditError::InvalidChunkId,
-        PaletteAccessError::UnexpectedChunkType { .. } => EditError::InvalidChunkType,
-        PaletteAccessError::NonContiguousPayload => EditError::NonContiguousPayload {
+        ChunkAccessError::ChunkLayoutRequired => EditError::ChunkLayoutRequired,
+        ChunkAccessError::InvalidChunkId => EditError::InvalidChunkId,
+        ChunkAccessError::UnexpectedChunkType { .. } => EditError::InvalidChunkType,
+        ChunkAccessError::NonContiguousPayload => EditError::NonContiguousPayload {
             chunk_type: ChunkType::PALETTE,
         },
-        PaletteAccessError::InvalidPayload(error) => invalid_palette_decode_error(error),
+        ChunkAccessError::InvalidPayload(error) => invalid_palette_decode_error(error),
+        ChunkAccessError::AllocationFailed => EditError::AllocationFailed,
     }
 }
 
@@ -156,7 +218,7 @@ mod tests {
         RawChunkPolicy, RelocationAssumption, ReservedBitsPolicy,
     };
     use crate::extension::SourcePolicy;
-    use crate::{ColorFormat, ImageAsset, PayloadLimits, crc32, encode_chunks, types::Color};
+    use crate::{ColorFormat, FlatImageAsset, PayloadLimits, crc32, encode_chunks, types::Color};
 
     fn id(counter: u32) -> ChunkId {
         ChunkId::new(counter)
@@ -219,7 +281,7 @@ mod tests {
     #[test]
     fn exact_replacement_is_a_storage_noop_and_changed_replacement_keeps_identity() {
         let expected = sample_palette();
-        let payload = expected.encode_payload().unwrap();
+        let payload = expected.encode().unwrap();
         let source = palette_file(&payload, ChunkFlags::NONE);
         let mut document = Document::open(&source).unwrap();
         let palette_id = document.chunks().next().unwrap().id();
@@ -259,7 +321,7 @@ mod tests {
 
     #[test]
     fn edits_commit_only_after_explicit_commit() {
-        let payload = sample_palette().encode_payload().unwrap();
+        let payload = sample_palette().encode().unwrap();
         let source = palette_file(&payload, ChunkFlags::NONE);
         let mut document = Document::open(&source).unwrap();
         let palette_id = document.chunks().next().unwrap().id();
@@ -303,14 +365,14 @@ mod tests {
     #[test]
     fn retained_limits_separate_borrowed_reads_from_owned_edits_and_writes() {
         let expected = sample_palette();
-        let payload = expected.encode_payload().unwrap();
+        let payload = expected.encode().unwrap();
         let source = palette_file(&payload, ChunkFlags::NONE);
         let decoded = expected.colors.len() * size_of::<Color>();
         let exact = PayloadLimits::HOST
             .with_max_palette_colors(3)
             .with_max_decoded_bytes(decoded);
         let borrowed_only = exact.with_max_decoded_bytes(0);
-        let options = OpenOptions::new().with_payload_limits(borrowed_only);
+        let options = OpenOptions::new().with_payload_limits(&borrowed_only);
         let mut document = Document::open_with(&source, &options).unwrap();
         let palette_id = document.chunks().next().unwrap().id();
 
@@ -325,7 +387,7 @@ mod tests {
             )) if needed == decoded
         ));
 
-        let mut authored = Document::new_with_limits(exact.with_max_palette_colors(2));
+        let mut authored = Document::new_with_limits(&exact.with_max_palette_colors(2));
         assert_eq!(
             authored.push_palette(&expected),
             Err(EditError::InvalidPalette(
@@ -337,7 +399,7 @@ mod tests {
         );
         assert_eq!(authored.chunks().len(), 0);
 
-        let mut authored = Document::new_with_limits(exact.with_max_decoded_bytes(decoded - 1));
+        let mut authored = Document::new_with_limits(&exact.with_max_decoded_bytes(decoded - 1));
         assert!(matches!(
             authored.push_palette(&expected),
             Err(EditError::InvalidPalette(
@@ -351,7 +413,7 @@ mod tests {
 
     #[test]
     fn raw_inference_recognizes_valid_palette_and_keeps_invalid_payloads_explicit() {
-        let payload = sample_palette().encode_payload().unwrap();
+        let payload = sample_palette().encode().unwrap();
         let mut document = Document::new();
         let valid_id = document
             .push_raw(RawChunkInput {
@@ -389,7 +451,7 @@ mod tests {
             .unwrap();
         assert!(matches!(
             document.palette_at(opaque_id),
-            Err(PaletteAccessError::InvalidPayload(
+            Err(ChunkAccessError::InvalidPayload(
                 PaletteDecodeError::CrcMismatch { .. }
             ))
         ));
@@ -398,7 +460,7 @@ mod tests {
     #[test]
     fn access_errors_and_reserved_flag_rewrites_are_explicit() {
         let pixels = [0u8; 1];
-        let flat = Document::new_flat(ImageAsset::new(
+        let flat = Document::new_flat(FlatImageAsset::new(
             1,
             1,
             ColorFormat::A8,
@@ -408,17 +470,17 @@ mod tests {
         .unwrap();
         assert_eq!(
             flat.palette_at(id(0)),
-            Err(PaletteAccessError::ChunkLayoutRequired)
+            Err(ChunkAccessError::ChunkLayoutRequired)
         );
 
         let expected = sample_palette();
-        let payload = expected.encode_payload().unwrap();
+        let payload = expected.encode().unwrap();
         let source = palette_file(&payload, ChunkFlags::from_bits_retain(0x0002));
         let mut document = Document::open(&source).unwrap();
         let palette_id = document.chunks().next().unwrap().id();
         assert_eq!(
             document.palette_at(id(99)),
-            Err(PaletteAccessError::InvalidChunkId)
+            Err(ChunkAccessError::InvalidChunkId)
         );
 
         document.replace_palette(palette_id, &expected).unwrap();
@@ -459,7 +521,7 @@ mod tests {
         let palette_id = opaque.chunks().next().unwrap().id();
         assert_eq!(
             opaque.palette_at(palette_id),
-            Err(PaletteAccessError::InvalidPayload(
+            Err(ChunkAccessError::InvalidPayload(
                 PaletteDecodeError::UnknownFlags(1)
             ))
         );
@@ -475,12 +537,13 @@ mod tests {
             .unwrap();
         assert_eq!(
             wrong_type.palette_at(font_id),
-            Err(PaletteAccessError::UnexpectedChunkType {
+            Err(ChunkAccessError::UnexpectedChunkType {
+                expected: ChunkType::PALETTE,
                 actual: ChunkType::FONT,
             })
         );
 
-        let mut segmented = Document::new_flat(ImageAsset::new(
+        let mut segmented = Document::new_flat(FlatImageAsset::new(
             1,
             1,
             ColorFormat::A8,
@@ -496,7 +559,7 @@ mod tests {
             .unwrap();
         assert_eq!(
             segmented.palette_at(image_id),
-            Err(PaletteAccessError::NonContiguousPayload)
+            Err(ChunkAccessError::NonContiguousPayload)
         );
     }
 }

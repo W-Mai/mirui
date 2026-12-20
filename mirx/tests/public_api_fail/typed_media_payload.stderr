@@ -1,3 +1,15 @@
+error[E0603]: struct `RawImageView` is private
+ --> tests/public_api_fail/typed_media_payload.rs:4:31
+  |
+4 |     image::{EncodedImageView, RawImageView},
+  |                               ^^^^^^^^^^^^ private struct
+  |
+note: the struct `RawImageView` is defined here
+ --> src/image/mod.rs
+  |
+  | pub(crate) use view::RawImageView;
+  |                ^^^^^^^^^^^^^^^^^^
+
 error[E0624]: method `media` is private
  --> tests/public_api_fail/typed_media_payload.rs:8:18
   |
@@ -16,17 +28,6 @@ error[E0624]: method `media` is private
    |                  ^^^^^ private method
    |
   ::: src/payload/frames/sectioned.rs
-   |
-   |     pub(crate) const fn media(self) -> MediaPayload<'a> {
-   |     --------------------------------------------------- private method defined here
-
-error[E0624]: method `media` is private
-  --> tests/public_api_fail/typed_media_payload.rs:16:18
-   |
-16 |     let _ = view.media();
-   |                  ^^^^^ private method
-   |
-  ::: src/image/view.rs
    |
    |     pub(crate) const fn media(self) -> MediaPayload<'a> {
    |     --------------------------------------------------- private method defined here

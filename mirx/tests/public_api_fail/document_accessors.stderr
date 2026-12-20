@@ -7,8 +7,8 @@ error[E0599]: no method named `image` found for reference `&Document<'_>` in the
 help: there is a method `flat_image` with a similar name, but with different arguments
  --> src/document/mod.rs
   |
-  |     pub fn flat_image(&self) -> Option<ImageView<'_>> {
-  |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  |     pub fn flat_image(&self) -> Option<FlatImageView<'_>> {
+  |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 
 error[E0599]: no method named `decode_font` found for reference `&Document<'_>` in the current scope
  --> tests/public_api_fail/document_accessors.rs:5:22

@@ -26,7 +26,7 @@ fn refresh_crc(bytes: &mut [u8]) {
     bytes[40..44].copy_from_slice(&checksum.to_le_bytes());
 }
 
-fn preserve() -> ReadOptions {
+fn preserve() -> ReadOptions<'static> {
     ReadOptions::new().with_trailing_bytes(TrailingBytesPolicy::Preserve)
 }
 

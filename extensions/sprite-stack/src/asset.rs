@@ -138,7 +138,8 @@ impl SpriteStackAsset {
         bytes: &'static [u8],
         options: MirxTextureOptions,
     ) -> Result<Self, SpriteStackError> {
-        let read_options = mirx::reader::ReadOptions::new().with_payload_limits(options.limits());
+        let limits = options.limits();
+        let read_options = mirx::reader::ReadOptions::new().with_payload_limits(&limits);
         mirx::Reader::open_with(bytes, &read_options)
             .map_err(|err| SpriteStackError::Placement(StackError::Container(err)))?
             .sprite_stack_with(options)
@@ -158,8 +159,8 @@ impl SpriteStackAsset {
         let bytes: SharedBytes = bytes.into();
         let (atlas, atlas_extent, descriptor_range, levels_meta) = {
             let source: &[u8] = &bytes;
-            let read_options =
-                mirx::reader::ReadOptions::new().with_payload_limits(options.limits());
+            let limits = options.limits();
+            let read_options = mirx::reader::ReadOptions::new().with_payload_limits(&limits);
             let reader = mirx::Reader::open_with(source, &read_options)
                 .map_err(|err| SpriteStackError::Placement(StackError::Container(err)))?;
             let (descriptor, image) = StackDescriptor::from_reader_with_atlas(&reader)

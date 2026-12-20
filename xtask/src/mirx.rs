@@ -116,7 +116,7 @@ fn extract_payload(
     expected_crc: Option<u32>,
 ) -> std::result::Result<&[u8], String> {
     let options = ReadOptions::new()
-        .with_payload_limits(PayloadLimits::HOST)
+        .with_payload_limits(&PayloadLimits::HOST)
         .with_trailing_bytes(TrailingBytesPolicy::Preserve);
     let reader = Reader::open_with(bytes, &options)
         .map_err(|error| format!("container error: {error:?}"))?;
@@ -704,7 +704,7 @@ fn open_edit_document(
     if let Some(chunk_type) = grant_type {
         raw_policies.push(SourcePolicy { chunk_type, policy });
     }
-    let open_options = OpenOptions::host_tools().with_source_policies(&raw_policies);
+    let open_options = OpenOptions::host().with_source_policies(&raw_policies);
     Document::from_vec_with(source, &open_options)
         .map_err(|error| format!("container error: {error:?}"))
 }
@@ -863,7 +863,7 @@ fn parse_radix(value: &str, name: &str) -> Result<u64> {
 }
 
 fn validate_bytes(bytes: &[u8], known_payloads: bool) -> std::result::Result<String, String> {
-    let options = ReadOptions::new().with_payload_limits(PayloadLimits::HOST);
+    let options = ReadOptions::new().with_payload_limits(&PayloadLimits::HOST);
     let reader = Reader::open_with(bytes, &options)
         .map_err(|error| format!("container error: {error:?}"))?;
     let mut report = String::new();
@@ -903,7 +903,7 @@ fn format_payload_validation_error(error: PayloadValidationError) -> String {
 
 fn inspect_bytes(bytes: &[u8]) -> std::result::Result<String, String> {
     let options = ReadOptions::new()
-        .with_payload_limits(PayloadLimits::HOST)
+        .with_payload_limits(&PayloadLimits::HOST)
         .with_trailing_bytes(TrailingBytesPolicy::Preserve);
     let reader = Reader::open_with(bytes, &options).map_err(|error| format!("{error:?}"))?;
     let mut report = String::new();
@@ -927,7 +927,7 @@ fn inspect_bytes(bytes: &[u8]) -> std::result::Result<String, String> {
             hints.stride(),
         )
         .unwrap(),
-        Layout::Chunk => match reader.primary().map_err(|error| format!("{error:?}"))? {
+        Layout::Chunk => match reader.primary() {
             Some(primary) => writeln!(
                 report,
                 "primary=index:{} type:{} sample_layout=0x{:04x} width={} height={} stride={}",
@@ -996,7 +996,7 @@ fn type_name(chunk_type: ChunkType) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use mirx::image::{ColorFormat, ImageAsset};
+    use mirx::image::{ColorFormat, FlatImageAsset};
     use mirx::{Document, PrimaryHints};
     use std::borrow::Cow;
     use std::sync::atomic::{AtomicU32, Ordering};
@@ -1095,7 +1095,7 @@ mod tests {
 
     #[test]
     fn flat_and_trailing_bytes_are_reported_without_chunk_rows() {
-        let mut bytes = Document::new_flat(ImageAsset::new(
+        let mut bytes = Document::new_flat(FlatImageAsset::new(
             2,
             1,
             ColorFormat::A8,
@@ -1145,7 +1145,7 @@ mod tests {
 
     #[test]
     fn validation_rejects_trailing_and_structurally_invalid_sources() {
-        let valid = Document::new_flat(ImageAsset::new(
+        let valid = Document::new_flat(FlatImageAsset::new(
             1,
             1,
             ColorFormat::A8,
@@ -1305,7 +1305,7 @@ mod tests {
         }];
         let reopened = Document::open_with(
             &replaced_critical,
-            &OpenOptions::host_tools().with_source_policies(&raw_policy),
+            &OpenOptions::host().with_source_policies(&raw_policy),
         )
         .unwrap();
         assert_eq!(
@@ -1417,11 +1417,11 @@ mod tests {
         .unwrap();
         let selected_reader = Reader::open(&selected).unwrap();
         assert_eq!(selected_reader.primary_hints(), hints);
-        assert_eq!(selected_reader.primary().unwrap().unwrap().payload(), b"c");
+        assert_eq!(selected_reader.primary().unwrap().payload(), b"c");
 
         let cleared =
             clear_primary_bytes(selected, Some(custom), Some(crc32(b"c")), policy, &[]).unwrap();
-        assert!(Reader::open(&cleared).unwrap().primary().unwrap().is_none());
+        assert!(Reader::open(&cleared).unwrap().primary().is_none());
 
         let other = ChunkType::new(0xcafe).unwrap();
         let mut mixed = encode_chunks(&[(custom.raw(), 0, b"left"), (other.raw(), 0, b"right")]);
@@ -1441,12 +1441,7 @@ mod tests {
         )
         .unwrap();
         assert_eq!(
-            Reader::open(&mixed)
-                .unwrap()
-                .primary()
-                .unwrap()
-                .unwrap()
-                .payload(),
+            Reader::open(&mixed).unwrap().primary().unwrap().payload(),
             b"right"
         );
     }

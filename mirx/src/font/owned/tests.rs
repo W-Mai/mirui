@@ -312,7 +312,7 @@ fn font_from_mirx_and_chunk_ref_decode_font() {
             .find(|c| c.chunk_type() == ChunkType::META)
             .unwrap();
         assert_eq!(meta_chunk.decode_font(&PayloadLimits::HOST).unwrap(), None);
-        let font_chunk = reader.primary().unwrap().unwrap();
+        let font_chunk = reader.primary().unwrap();
         assert_eq!(
             font_chunk.decode_font(&PayloadLimits::HOST).unwrap(),
             Some(expected.clone())

@@ -7,7 +7,6 @@ use crate::wire::{read_u16_le, read_u32_le};
 #[path = "meta/owned.rs"]
 mod owned;
 
-pub use crate::error::MetaAccessError;
 pub use owned::{Meta, MetaEncodeError, MetaEntry, MetaMutationError, MetaValue};
 
 const HEADER_LEN: usize = 4;
@@ -66,6 +65,56 @@ pub enum MetaDecodeError {
     SizeOverflow,
 }
 
+impl core::fmt::Display for MetaDecodeError {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        match self {
+            Self::Truncated { needed, available } => write!(
+                f,
+                "truncated META payload: needed {needed} bytes, available {available}"
+            ),
+            Self::UnsupportedVersion(v) => write!(f, "unsupported META payload version {v}"),
+            Self::UnknownFlags(flags) => write!(f, "unknown META payload flags {flags:#x}"),
+            Self::TooManyEntries { count, limit } => {
+                write!(f, "META entry count {count} exceeds limit {limit}")
+            }
+            Self::EntryOutOfBounds {
+                index,
+                declared_end,
+                available,
+            } => write!(
+                f,
+                "META entry {index} end {declared_end} exceeds available {available} bytes"
+            ),
+            Self::EmptyKey { index } => write!(f, "META entry {index} has an empty key"),
+            Self::MetaBytesLimitExceeded { needed, limit } => {
+                write!(f, "META byte total {needed} exceeds limit {limit}")
+            }
+            Self::InvalidKeyUtf8 { index } => {
+                write!(f, "META entry {index} key is not valid UTF-8")
+            }
+            Self::KeyContainsNul { index } => write!(f, "META entry {index} key contains NUL byte"),
+            Self::InvalidTextUtf8 { index } => {
+                write!(f, "META entry {index} text value is not valid UTF-8")
+            }
+            Self::PayloadLengthMismatch { expected, actual } => write!(
+                f,
+                "META payload length mismatch: expected {expected} bytes, got {actual}"
+            ),
+            Self::CrcMismatch { expected, actual } => write!(
+                f,
+                "META CRC mismatch: expected {expected:#010x}, got {actual:#010x}"
+            ),
+            Self::DecodedBytesLimitExceeded { needed, limit } => {
+                write!(f, "META decoded size {needed} exceeds limit {limit}")
+            }
+            Self::AllocationFailed => f.write_str("META allocation failed"),
+            Self::SizeOverflow => f.write_str("META size overflow"),
+        }
+    }
+}
+
+impl core::error::Error for MetaDecodeError {}
+
 /// One borrowed META value.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum MetaValueRef<'a> {
@@ -88,18 +137,25 @@ pub struct MetaEntryRef<'a> {
 /// Zero-allocation view over one validated ordered META payload.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct MetaView<'a> {
-    entries: &'a [u8],
+    payload: &'a [u8],
     entry_count: u16,
     meta_bytes: usize,
 }
 
 impl<'a> MetaView<'a> {
     /// Opens and validates one complete META payload without allocating.
-    pub fn open_payload(
-        payload: &'a [u8],
-        limits: &PayloadLimits,
-    ) -> Result<Self, MetaDecodeError> {
+    pub fn open(payload: &'a [u8], limits: &PayloadLimits) -> Result<Self, MetaDecodeError> {
         validate_payload_layout(payload, limits)?.validate_crc()
+    }
+
+    /// Returns the complete validated META payload bytes (including header and CRC).
+    pub const fn payload(&self) -> &'a [u8] {
+        self.payload
+    }
+
+    /// Decodes this META view into an owned [`Meta`] within `limits`.
+    pub fn decode(self, limits: &PayloadLimits) -> Result<Meta, MetaDecodeError> {
+        Meta::decode_view_with_limits(self, limits)
     }
 
     /// Returns the number of entries in wire order.
@@ -113,9 +169,10 @@ impl<'a> MetaView<'a> {
     }
 
     /// Iterates over all entries in wire order without allocating.
-    pub const fn entries(&self) -> MetaEntryIter<'a> {
+    pub fn entries(&self) -> MetaEntryIter<'a> {
+        let end = self.payload.len() - crate::payload::envelope::CRC_TRAILER_LEN;
         MetaEntryIter {
-            remaining: self.entries,
+            remaining: &self.payload[HEADER_LEN..end],
             remaining_entries: self.entry_count,
         }
     }
@@ -144,7 +201,7 @@ impl<'a> MetaView<'a> {
 
 pub(crate) struct ValidatedMetaLayout<'a> {
     exact: ExactEnvelope<'a>,
-    entries: &'a [u8],
+    payload: &'a [u8],
     entry_count: u16,
     meta_bytes: usize,
 }
@@ -161,7 +218,7 @@ impl<'a> ValidatedMetaLayout<'a> {
     pub(crate) fn validate_crc(self) -> Result<MetaView<'a>, MetaDecodeError> {
         self.exact.validate_crc().map_err(map_envelope_error)?;
         Ok(MetaView {
-            entries: self.entries,
+            payload: self.payload,
             entry_count: self.entry_count,
             meta_bytes: self.meta_bytes,
         })
@@ -213,12 +270,12 @@ pub(crate) fn validate_payload_layout<'a>(
         .validate_exact_end(offset)
         .map_err(map_envelope_error)?;
 
-    let entries = covered
+    let _ = covered
         .get(HEADER_LEN..offset)
         .ok_or(MetaDecodeError::SizeOverflow)?;
     Ok(ValidatedMetaLayout {
         exact,
-        entries,
+        payload,
         entry_count,
         meta_bytes,
     })
@@ -248,7 +305,7 @@ impl<'a> Iterator for MetaEntryIter<'a> {
             return None;
         }
         let (entry, remaining) = decode_validated_entry(self.remaining)
-            .expect("MetaView::open_payload validated every META entry");
+            .expect("MetaView::open validated every META entry");
         self.remaining = remaining;
         self.remaining_entries -= 1;
         Some(entry)
@@ -458,12 +515,12 @@ mod tests {
             .with_max_meta_entries(0)
             .with_max_meta_bytes(0)
             .with_max_decoded_bytes(0);
-        let empty = MetaView::open_payload(&EMPTY, &zero).unwrap();
+        let empty = MetaView::open(&EMPTY, &zero).unwrap();
         assert!(empty.is_empty());
         assert_eq!(empty.len(), 0);
         assert_eq!(empty.meta_bytes, 0);
 
-        let text = MetaView::open_payload(&TEXT, &PayloadLimits::HOST).unwrap();
+        let text = MetaView::open(&TEXT, &PayloadLimits::HOST).unwrap();
         assert_eq!(
             text.entries().next(),
             Some(MetaEntryRef {
@@ -473,7 +530,7 @@ mod tests {
         );
         assert_eq!(text.meta_bytes, 2);
 
-        let bytes = MetaView::open_payload(&BYTES, &PayloadLimits::HOST).unwrap();
+        let bytes = MetaView::open(&BYTES, &PayloadLimits::HOST).unwrap();
         assert_eq!(
             bytes.entries().next(),
             Some(MetaEntryRef {
@@ -482,7 +539,7 @@ mod tests {
             })
         );
 
-        let extension = MetaView::open_payload(&EXTENSION, &PayloadLimits::HOST).unwrap();
+        let extension = MetaView::open(&EXTENSION, &PayloadLimits::HOST).unwrap();
         assert_eq!(
             extension.entries().next(),
             Some(MetaEntryRef {
@@ -520,7 +577,7 @@ mod tests {
                 value: &[0xfe],
             },
         ]);
-        let view = MetaView::open_payload(&payload, &PayloadLimits::HOST).unwrap();
+        let view = MetaView::open(&payload, &PayloadLimits::HOST).unwrap();
         let entries: Vec<_> = view.entries().collect();
         assert_eq!(entries.len(), 5);
         assert_eq!(entries[0].value, MetaValueRef::Text("dashboard"));
@@ -570,7 +627,7 @@ mod tests {
             text("é".as_bytes(), b"composed"),
             text("e\u{301}".as_bytes(), b"decomposed"),
         ]);
-        let view = MetaView::open_payload(&payload, &PayloadLimits::HOST).unwrap();
+        let view = MetaView::open(&payload, &PayloadLimits::HOST).unwrap();
 
         assert_eq!(
             view.get_first("tag").unwrap().value,
@@ -611,7 +668,7 @@ mod tests {
         fn assert_fused<I: FusedIterator>(_iter: &I) {}
 
         let payload = payload(&[text(b"a", b"1"), text(b"b", b"2")]);
-        let view = MetaView::open_payload(&payload, &PayloadLimits::HOST).unwrap();
+        let view = MetaView::open(&payload, &PayloadLimits::HOST).unwrap();
         let mut first = view.entries();
         let mut clone = first.clone();
         assert_exact(&first);
@@ -635,18 +692,18 @@ mod tests {
     #[test]
     fn version_flags_exact_end_and_crc_have_stable_priority() {
         assert_eq!(
-            MetaView::open_payload(&[], &PayloadLimits::HOST),
+            MetaView::open(&[], &PayloadLimits::HOST),
             Err(MetaDecodeError::Truncated {
                 needed: 1,
                 available: 0,
             })
         );
         assert_eq!(
-            MetaView::open_payload(&[2], &PayloadLimits::HOST),
+            MetaView::open(&[2], &PayloadLimits::HOST),
             Err(MetaDecodeError::UnsupportedVersion(2))
         );
         assert_eq!(
-            MetaView::open_payload(&[1], &PayloadLimits::HOST),
+            MetaView::open(&[1], &PayloadLimits::HOST),
             Err(MetaDecodeError::Truncated {
                 needed: 8,
                 available: 1,
@@ -655,7 +712,7 @@ mod tests {
 
         let flags = seal(alloc::vec![1, 0xa5, 0xff, 0xff]);
         assert_eq!(
-            MetaView::open_payload(&flags, &PayloadLimits::HOST),
+            MetaView::open(&flags, &PayloadLimits::HOST),
             Err(MetaDecodeError::UnknownFlags(0xa5))
         );
 
@@ -663,7 +720,7 @@ mod tests {
         trailing_covered.push(0xaa);
         let trailing = seal(trailing_covered);
         assert_eq!(
-            MetaView::open_payload(&trailing, &PayloadLimits::HOST),
+            MetaView::open(&trailing, &PayloadLimits::HOST),
             Err(MetaDecodeError::PayloadLengthMismatch {
                 expected: EMPTY.len(),
                 actual: EMPTY.len() + 1,
@@ -673,7 +730,7 @@ mod tests {
         let mut bad_crc = EMPTY;
         bad_crc[7] ^= 0x80;
         assert!(matches!(
-            MetaView::open_payload(&bad_crc, &PayloadLimits::HOST),
+            MetaView::open(&bad_crc, &PayloadLimits::HOST),
             Err(MetaDecodeError::CrcMismatch { .. })
         ));
     }
@@ -683,7 +740,7 @@ mod tests {
         let one_without_entry = seal(alloc::vec![1, 0, 1, 0]);
         let zero_limit = PayloadLimits::HOST.with_max_meta_entries(0);
         assert_eq!(
-            MetaView::open_payload(&one_without_entry, &zero_limit),
+            MetaView::open(&one_without_entry, &zero_limit),
             Err(MetaDecodeError::Truncated {
                 needed: 16,
                 available: 8,
@@ -692,7 +749,7 @@ mod tests {
 
         let maximum_without_entries = seal(alloc::vec![1, 0, 0xff, 0xff]);
         assert_eq!(
-            MetaView::open_payload(&maximum_without_entries, &zero_limit),
+            MetaView::open(&maximum_without_entries, &zero_limit),
             Err(MetaDecodeError::Truncated {
                 needed: 524_288,
                 available: 8,
@@ -701,7 +758,7 @@ mod tests {
 
         let two = payload(&[text(b"a", b""), text(b"b", b"")]);
         assert_eq!(
-            MetaView::open_payload(&two, &PayloadLimits::HOST.with_max_meta_entries(1)),
+            MetaView::open(&two, &PayloadLimits::HOST.with_max_meta_entries(1)),
             Err(MetaDecodeError::TooManyEntries { count: 2, limit: 1 })
         );
     }
@@ -717,7 +774,7 @@ mod tests {
 
         let missing_value = declared_value_payload(1);
         assert_eq!(
-            MetaView::open_payload(&missing_value, &PayloadLimits::HOST),
+            MetaView::open(&missing_value, &PayloadLimits::HOST),
             Err(MetaDecodeError::EntryOutOfBounds {
                 index: 0,
                 declared_end: 14,
@@ -727,7 +784,7 @@ mod tests {
 
         let largest_wire_value = declared_value_payload(0xffff_ffee);
         assert_eq!(
-            MetaView::open_payload(&largest_wire_value, &PayloadLimits::HOST),
+            MetaView::open(&largest_wire_value, &PayloadLimits::HOST),
             Err(MetaDecodeError::EntryOutOfBounds {
                 index: 0,
                 declared_end: u64::from(u32::MAX) - 4,
@@ -735,7 +792,7 @@ mod tests {
             })
         );
         assert_eq!(
-            MetaView::open_payload(&declared_value_payload(0xffff_ffef), &PayloadLimits::HOST),
+            MetaView::open(&declared_value_payload(0xffff_ffef), &PayloadLimits::HOST),
             Err(MetaDecodeError::SizeOverflow)
         );
     }
@@ -743,28 +800,28 @@ mod tests {
     #[test]
     fn keys_and_known_text_enforce_their_string_contracts() {
         assert_eq!(
-            MetaView::open_payload(&payload(&[text(b"", b"value")]), &PayloadLimits::HOST,),
+            MetaView::open(&payload(&[text(b"", b"value")]), &PayloadLimits::HOST,),
             Err(MetaDecodeError::EmptyKey { index: 0 })
         );
         assert_eq!(
-            MetaView::open_payload(&payload(&[text(&[0xff], b"value")]), &PayloadLimits::HOST,),
+            MetaView::open(&payload(&[text(&[0xff], b"value")]), &PayloadLimits::HOST,),
             Err(MetaDecodeError::InvalidKeyUtf8 { index: 0 })
         );
         assert_eq!(
-            MetaView::open_payload(
+            MetaView::open(
                 &payload(&[text(b"bad\0key", b"value")]),
                 &PayloadLimits::HOST,
             ),
             Err(MetaDecodeError::KeyContainsNul { index: 0 })
         );
         assert_eq!(
-            MetaView::open_payload(&payload(&[text(b"key", &[0xff])]), &PayloadLimits::HOST,),
+            MetaView::open(&payload(&[text(b"key", &[0xff])]), &PayloadLimits::HOST,),
             Err(MetaDecodeError::InvalidTextUtf8 { index: 0 })
         );
 
         let text_nul = payload(&[text(b"key", b"a\0b")]);
         assert_eq!(
-            MetaView::open_payload(&text_nul, &PayloadLimits::HOST)
+            MetaView::open(&text_nul, &PayloadLimits::HOST)
                 .unwrap()
                 .get_first("key")
                 .unwrap()
@@ -788,10 +845,10 @@ mod tests {
             .with_max_meta_entries(2)
             .with_max_meta_bytes(8)
             .with_max_decoded_bytes(0);
-        let view = MetaView::open_payload(&aggregate_payload, &exact).unwrap();
+        let view = MetaView::open(&aggregate_payload, &exact).unwrap();
         assert_eq!(view.meta_bytes, 8);
         assert_eq!(
-            MetaView::open_payload(&aggregate_payload, &exact.with_max_meta_bytes(7)),
+            MetaView::open(&aggregate_payload, &exact.with_max_meta_bytes(7)),
             Err(MetaDecodeError::MetaBytesLimitExceeded {
                 needed: 8,
                 limit: 7,
@@ -800,7 +857,7 @@ mod tests {
 
         let invalid_key = payload(&[text(&[0xff], b"v")]);
         assert_eq!(
-            MetaView::open_payload(&invalid_key, &PayloadLimits::HOST.with_max_meta_bytes(1),),
+            MetaView::open(&invalid_key, &PayloadLimits::HOST.with_max_meta_bytes(1),),
             Err(MetaDecodeError::MetaBytesLimitExceeded {
                 needed: 2,
                 limit: 1,

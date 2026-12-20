@@ -22,6 +22,19 @@ pub enum PaletteMutationError {
     AllocationFailed,
 }
 
+impl core::fmt::Display for PaletteMutationError {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        match self {
+            Self::IndexOutOfBounds { index, len } => {
+                write!(f, "PALETTE index {index} out of bounds for length {len}")
+            }
+            Self::AllocationFailed => f.write_str("PALETTE mutation allocation failed"),
+        }
+    }
+}
+
+impl core::error::Error for PaletteMutationError {}
+
 /// Failure while validating or encoding an editable PALETTE value.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 #[non_exhaustive]
@@ -31,6 +44,24 @@ pub enum PaletteEncodeError {
     BufferTooSmall { needed: usize, available: usize },
     AllocationFailed,
 }
+
+impl core::fmt::Display for PaletteEncodeError {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        match self {
+            Self::InvalidPayload(err) => write!(f, "invalid PALETTE payload: {err}"),
+            Self::ColorCountOverflow { actual } => {
+                write!(f, "PALETTE color count {actual} exceeds wire limit")
+            }
+            Self::BufferTooSmall { needed, available } => write!(
+                f,
+                "PALETTE output buffer too small: needed {needed} bytes, available {available}"
+            ),
+            Self::AllocationFailed => f.write_str("PALETTE encode allocation failed"),
+        }
+    }
+}
+
+impl core::error::Error for PaletteEncodeError {}
 
 impl From<PaletteDecodeError> for PaletteEncodeError {
     fn from(value: PaletteDecodeError) -> Self {
@@ -118,7 +149,7 @@ impl Palette {
     }
 
     /// Returns the exact size of this value's canonical PALETTE payload.
-    pub fn encoded_payload_len(&self) -> Result<usize, PaletteEncodeError> {
+    pub fn encoded_len(&self) -> Result<usize, PaletteEncodeError> {
         Ok(self.payload_plan()?.encoded_len())
     }
 
@@ -126,12 +157,12 @@ impl Palette {
     ///
     /// Complete sizing precedes the capacity check. Errors leave all of `out`
     /// unchanged, and success preserves its unused suffix.
-    pub fn encode_payload_into(&self, out: &mut [u8]) -> Result<usize, PaletteEncodeError> {
+    pub fn encode_into(&self, out: &mut [u8]) -> Result<usize, PaletteEncodeError> {
         self.payload_plan()?.copy_payload_into(out)
     }
 
     /// Allocates and encodes one exact-length canonical PALETTE payload.
-    pub fn encode_payload(&self) -> Result<Vec<u8>, PaletteEncodeError> {
+    pub fn encode(&self) -> Result<Vec<u8>, PaletteEncodeError> {
         self.payload_plan()?.payload_to_vec()
     }
 
@@ -382,7 +413,7 @@ mod tests {
     #[test]
     fn owned_decode_and_canonical_encode_preserve_order_and_duplicates() {
         let palette = sample();
-        let payload = palette.encode_payload().unwrap();
+        let payload = palette.encode().unwrap();
         assert_eq!(payload.len(), 24);
         assert_eq!(payload[..8], [1, 0x61, 0, 0, 3, 0, 0, 0]);
         assert_eq!(
@@ -398,7 +429,7 @@ mod tests {
         assert!(palette.payload_plan().unwrap().equals_payload(&payload));
 
         let empty = Palette::new();
-        let payload = empty.encode_payload().unwrap();
+        let payload = empty.encode().unwrap();
         assert_eq!(payload.len(), 12);
         assert_eq!(
             Palette::decode_with_limits(&payload, &PayloadLimits::EMBEDDED),
@@ -408,7 +439,7 @@ mod tests {
 
     #[test]
     fn owned_budget_precedes_crc_and_decode_reserve() {
-        let payload = sample().encode_payload().unwrap();
+        let payload = sample().encode().unwrap();
         let limit = size_of::<Color>() * 3 - 1;
         let limits = PayloadLimits::HOST.with_max_decoded_bytes(limit);
         assert_eq!(
@@ -490,11 +521,11 @@ mod tests {
     #[test]
     fn encode_into_is_atomic_suffix_safe_and_reserve_fallible() {
         let palette = sample();
-        let needed = palette.encoded_payload_len().unwrap();
+        let needed = palette.encoded_len().unwrap();
         let mut short = vec![0xa5; needed - 1];
         let before = short.clone();
         assert_eq!(
-            palette.encode_payload_into(&mut short),
+            palette.encode_into(&mut short),
             Err(PaletteEncodeError::BufferTooSmall {
                 needed,
                 available: needed - 1,
@@ -503,7 +534,7 @@ mod tests {
         assert_eq!(short, before);
 
         let mut out = vec![0xa5; needed + 7];
-        assert_eq!(palette.encode_payload_into(&mut out), Ok(needed));
+        assert_eq!(palette.encode_into(&mut out), Ok(needed));
         assert_eq!(&out[needed..], &[0xa5; 7]);
         assert_eq!(
             Palette::decode_with_limits(&out[..needed], &PayloadLimits::HOST),
@@ -546,7 +577,7 @@ mod tests {
             Err(PaletteDecodeError::DecodedBytesLimitExceeded { .. })
         ));
 
-        let payload = palette.encode_payload().unwrap();
+        let payload = palette.encode().unwrap();
         let mut wrong_header = payload.clone();
         wrong_header[2] = 1;
         assert!(!plan.equals_payload(&wrong_header));

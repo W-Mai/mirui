@@ -13,7 +13,7 @@ mod surface;
 mod table;
 mod view;
 
-pub use crate::error::{FontAccessError, FontLoadError};
+pub use crate::error::FontLoadError;
 pub use asset::{FontAdvanceSource, FontAsset, GlyphSurfaceAsset, RepresentationAsset};
 pub use owned::Font;
 

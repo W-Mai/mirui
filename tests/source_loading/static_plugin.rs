@@ -21,7 +21,7 @@ fn static_and_bundle() {
 }
 #[test]
 fn empty_and_mirx() {
-    let file = mirx::Document::new_flat(mirx::image::ImageAsset::new(
+    let file = mirx::Document::new_flat(mirx::image::FlatImageAsset::new(
         2,
         1,
         mirx::image::ColorFormat::RGB565,

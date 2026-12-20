@@ -328,7 +328,7 @@ fn housing_art_uses_lossless_lz4_storage() {
     assert_eq!((meta.width, meta.height), (800, 480));
 
     let reader = mirx::Reader::open(HOUSING_ART).unwrap();
-    let image = reader.primary().unwrap().unwrap().image().unwrap().unwrap();
+    let image = reader.primary().unwrap().image().unwrap().unwrap();
     let encoded = image.encoded().unwrap();
     assert_eq!(
         encoded.codings().get(0).unwrap().id(),

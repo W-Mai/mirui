@@ -4,19 +4,20 @@ use alloc::vec::Vec;
 use super::DocumentState;
 use super::payload::resolve_node_payload;
 use super::raw::{PayloadInput, RawChunkInput, RawChunkPolicy};
-use super::{Document, DocumentChunkRef, EditError};
-use crate::payload::image::ImageAssetEncodeError;
-use crate::{ChunkFlags, ChunkId, ChunkType, image::ImageAccessError};
+use super::{ChunkAccessError, Document, DocumentChunkRef, EditError};
+use crate::payload::image::{ImageAssetEncodeError, ImagePayloadError};
+use crate::{ChunkFlags, ChunkId, ChunkType};
 
 #[cfg(test)]
-use crate::ImageAsset;
-use crate::image::{EncodedImageAsset, ImageRef, ImageSource};
+use crate::FlatImageAsset;
+use crate::image::{EncodedImageAsset, ImageSource, ImageView};
 
 impl<'a> DocumentChunkRef<'a> {
     /// Returns this chunk as a borrowed IMAGE view.
-    pub fn image(&self) -> Result<ImageRef<'a>, ImageAccessError> {
+    pub fn image(&self) -> Result<ImageView<'a>, ChunkAccessError<ImagePayloadError>> {
         if self.chunk_type() != ChunkType::IMAGE {
-            return Err(ImageAccessError::UnexpectedChunkType {
+            return Err(ChunkAccessError::UnexpectedChunkType {
+                expected: ChunkType::IMAGE,
                 actual: self.chunk_type(),
             });
         }
@@ -27,27 +28,48 @@ impl<'a> DocumentChunkRef<'a> {
 }
 
 impl<'a> Document<'a> {
-    /// Appends a typed borrowed [`ImageRef`] without decoding or re-encoding
+    /// Appends a typed borrowed [`ImageView`] without decoding or re-encoding
     /// encoded image storage.
-    pub fn push_image_ref(&mut self, image: ImageRef<'a>) -> Result<ChunkId, EditError> {
-        self.push_image_ref_with_flags(image, ChunkFlags::NONE)
+    pub fn push_image_view(&mut self, image: ImageView<'a>) -> Result<ChunkId, EditError> {
+        self.push_image_view_with_flags(image, ChunkFlags::NONE)
     }
 
-    /// Appends a typed borrowed [`ImageRef`] with explicit chunk flags without
+    /// Appends a typed borrowed [`ImageView`] with explicit chunk flags without
     /// decoding or re-encoding encoded image storage.
-    pub fn push_image_ref_with_flags(
+    pub fn push_image_view_with_flags(
         &mut self,
-        image: ImageRef<'a>,
+        image: ImageView<'a>,
         flags: ChunkFlags,
     ) -> Result<ChunkId, EditError> {
         match image {
-            ImageRef::Raw(surface) => self.push_image_with_flags(&surface, flags),
-            ImageRef::Encoded(encoded) => self.push_raw(RawChunkInput {
+            ImageView::Raw(surface) => self.push_image_with_flags(&surface, flags),
+            ImageView::Encoded(encoded) => self.push_raw(RawChunkInput {
                 chunk_type: ChunkType::IMAGE,
                 flags,
                 payload: PayloadInput::Borrowed(encoded.payload_bytes()),
                 policy: RawChunkPolicy::infer(),
             }),
+        }
+    }
+
+    pub(super) fn replace_image_view(
+        &mut self,
+        id: ChunkId,
+        image: ImageView<'a>,
+    ) -> Result<(), EditError> {
+        match image {
+            ImageView::Raw(surface) => self.replace_image(id, &surface),
+            ImageView::Encoded(encoded) => self.replace_typed_borrowed_with(
+                id,
+                ChunkType::IMAGE,
+                encoded.payload_bytes(),
+                |_, limits| {
+                    encoded
+                        .preflight(limits)
+                        .map_err(|err| EditError::InvalidPayload(ImagePayloadError::Encoded(err)))
+                },
+                EditError::InvalidPayload,
+            ),
         }
     }
 }
@@ -59,17 +81,21 @@ impl Document<'_> {
     /// source position for explicit group, integrity and decode checks, without
     /// allocating decoded samples.
     #[cfg(test)]
-    pub(super) fn image(&self, id: ChunkId) -> Result<ImageRef<'_>, ImageAccessError> {
+    pub(super) fn image(
+        &self,
+        id: ChunkId,
+    ) -> Result<ImageView<'_>, ChunkAccessError<ImagePayloadError>> {
         let DocumentState::Chunk(chunks) = &self.state else {
-            return Err(ImageAccessError::ChunkLayoutRequired);
+            return Err(ChunkAccessError::ChunkLayoutRequired);
         };
         let node = chunks
             .chunks
             .iter()
             .find(|node| node.id == id)
-            .ok_or(ImageAccessError::InvalidChunkId)?;
+            .ok_or(ChunkAccessError::InvalidChunkId)?;
         if node.chunk_type != ChunkType::IMAGE {
-            return Err(ImageAccessError::UnexpectedChunkType {
+            return Err(ChunkAccessError::UnexpectedChunkType {
+                expected: ChunkType::IMAGE,
                 actual: node.chunk_type,
             });
         }

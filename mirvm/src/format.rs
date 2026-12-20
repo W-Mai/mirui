@@ -5797,7 +5797,7 @@ impl ModuleBuilder {
     pub fn encode_mirx(&self) -> Result<Vec<u8>, mirx::document::EncodeError> {
         let mut doc = mirx::Document::new();
         let id = doc
-            .push_module(self.encode())
+            .push_module(&self.encode())
             .expect("ModuleBuilder produces valid MRVM header");
         doc.set_primary(id).expect("primary MODULE chunk");
         doc.encode(&mirx::document::EncodeOptions::default())

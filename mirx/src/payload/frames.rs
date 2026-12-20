@@ -21,7 +21,6 @@ mod timeline;
 #[path = "frames/timing.rs"]
 mod timing;
 
-pub use crate::error::FramesAccessError;
 pub use composition::{
     FrameComposition, FrameCompositionError, FrameCompositionOverride, FrameCompositionTable,
 };
@@ -33,7 +32,7 @@ pub use frame_map::{FrameCounts, FrameMap, FrameMapError, FrameMapIter};
 pub use keyframes::{KeyframeIndex, KeyframeIndexError, KeyframeIter};
 pub use playback::{
     FrameCursor, FrameDecodeError, FrameDecodePlan, FrameDisposalPlan, FrameSession,
-    FramesPlaybackPlan, OwnedFramesPlaybackPlan, PlaybackStorage,
+    FramesPlaybackPlan, OwnedFramesPlaybackPlan, OwnedPlaybackStorage, PlaybackStorage,
 };
 pub use sectioned::{
     FrameGroupIter, FrameGroupSlot, FrameGroups, FramePresentation, FramesAsset, FramesEncodeError,

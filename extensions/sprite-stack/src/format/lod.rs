@@ -4,7 +4,7 @@ pub mod bake;
 use super::StackDescriptor;
 use mirx::{
     ChunkFlags, ChunkType, Reader,
-    image::{ImageRef, SampleLayout},
+    image::{ImageView, SampleLayout},
 };
 
 pub const CHUNK_TYPE: ChunkType = ChunkType::new(0x534c).unwrap();
@@ -84,7 +84,7 @@ impl<'a> StackLods<'a> {
     pub fn from_reader(
         reader: &Reader<'a>,
         stack: StackDescriptor<'a>,
-        image: ImageRef<'a>,
+        image: ImageView<'a>,
     ) -> Result<Option<Self>, LodError> {
         let mut chunks = reader.chunks().filter(|c| c.chunk_type() == CHUNK_TYPE);
         let Some(chunk) = chunks.next() else {
@@ -101,7 +101,7 @@ impl<'a> StackLods<'a> {
     pub fn open(
         p: &'a [u8],
         stack: StackDescriptor<'a>,
-        image: ImageRef<'a>,
+        image: ImageView<'a>,
     ) -> Result<Self, LodError> {
         if p.len() < HEADER
             || &p[..4] != b"SLOD"

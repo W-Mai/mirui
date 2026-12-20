@@ -277,7 +277,7 @@ fn open_classifies_derived_default_and_opaque_hints_for_borrowed_and_owned_sourc
 #[test]
 fn frames_primary_hints_follow_surface_geometry() {
     let mut authored = Document::new();
-    authored.push_frames(encoded_frames(3, 2)).unwrap();
+    authored.push_frames(&encoded_frames(3, 2)).unwrap();
     let mut source = authored.encode(&EncodeOptions::new()).unwrap();
     set_wire_primary(&mut source, ChunkType::FRAMES.raw(), WIRE_HINTS);
     let mut document = Document::open(&source).unwrap();
@@ -293,7 +293,7 @@ fn frames_primary_hints_follow_surface_geometry() {
         })
     );
 
-    document.replace_frames(id, encoded_frames(4, 1)).unwrap();
+    document.replace_frames(id, &encoded_frames(4, 1)).unwrap();
     assert_eq!(
         document.primary_hints(),
         PrimaryHints::new(SampleLayout::A8, 4, 1, 4)
@@ -308,8 +308,8 @@ fn frames_primary_hints_follow_surface_geometry() {
 #[test]
 fn valid_frames_can_be_selected_as_primary_without_explicit_hints() {
     let mut document = Document::new();
-    let small_id = document.push_frames(encoded_frames(2, 1)).unwrap();
-    let large_id = document.push_frames(encoded_frames(6, 3)).unwrap();
+    let small_id = document.push_frames(&encoded_frames(2, 1)).unwrap();
+    let large_id = document.push_frames(&encoded_frames(6, 3)).unwrap();
 
     document.clear_primary().unwrap();
     document.set_primary(large_id).unwrap();

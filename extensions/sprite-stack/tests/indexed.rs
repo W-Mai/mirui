@@ -15,7 +15,6 @@ fn direct_jet() -> &'static [u8] {
         .unwrap()
         .primary()
         .unwrap()
-        .unwrap()
         .image()
         .unwrap()
         .unwrap()

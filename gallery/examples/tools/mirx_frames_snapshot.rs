@@ -75,7 +75,7 @@ fn encode_timeline() -> Vec<u8> {
 
     let mut document = Document::new();
     let id = document
-        .push_frames(encoder.finish().expect("finish frame payload"))
+        .push_frames(&encoder.finish().expect("finish frame payload"))
         .expect("insert frame payload");
     document.set_primary(id).expect("select frame timeline");
     document

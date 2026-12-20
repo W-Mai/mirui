@@ -3,7 +3,6 @@ mod color_table;
 #[path = "palette/owned.rs"]
 mod owned;
 
-pub use crate::error::PaletteAccessError;
 pub use color_table::{ColorTableIter, ColorTableView};
 pub use owned::{Palette, PaletteEncodeError, PaletteMutationError};
 
@@ -29,39 +28,83 @@ pub enum PaletteDecodeError {
     SizeOverflow,
 }
 
+impl core::fmt::Display for PaletteDecodeError {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        match self {
+            Self::Truncated { needed, available } => write!(
+                f,
+                "truncated PALETTE payload: needed {needed} bytes, available {available}"
+            ),
+            Self::UnsupportedVersion(v) => write!(f, "unsupported PALETTE payload version {v}"),
+            Self::UnsupportedColorFormat(fmt) => {
+                write!(f, "unsupported PALETTE color format {fmt}")
+            }
+            Self::UnknownFlags(flags) => write!(f, "unknown PALETTE payload flags {flags:#x}"),
+            Self::TooManyColors { count, limit } => {
+                write!(f, "PALETTE color count {count} exceeds limit {limit}")
+            }
+            Self::PayloadLengthMismatch { expected, actual } => write!(
+                f,
+                "PALETTE payload length mismatch: expected {expected} bytes, got {actual}"
+            ),
+            Self::CrcMismatch { expected, actual } => write!(
+                f,
+                "PALETTE CRC mismatch: expected {expected:#010x}, got {actual:#010x}"
+            ),
+            Self::DecodedBytesLimitExceeded { needed, limit } => {
+                write!(f, "PALETTE decoded size {needed} exceeds limit {limit}")
+            }
+            Self::AllocationFailed => f.write_str("PALETTE allocation failed"),
+            Self::SizeOverflow => f.write_str("PALETTE size overflow"),
+        }
+    }
+}
+
+impl core::error::Error for PaletteDecodeError {}
+
 /// Zero-allocation view over one validated ordered PALETTE payload.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct PaletteView<'a> {
-    colors: ColorTableView<'a>,
+    payload: &'a [u8],
 }
 
 impl<'a> PaletteView<'a> {
     /// Opens and validates one complete PALETTE payload without allocating.
-    pub fn open_payload(
-        payload: &'a [u8],
-        limits: &PayloadLimits,
-    ) -> Result<Self, PaletteDecodeError> {
+    pub fn open(payload: &'a [u8], limits: &PayloadLimits) -> Result<Self, PaletteDecodeError> {
         validate_payload_layout(payload, limits)?.validate_crc()
+    }
+
+    /// Returns the complete validated PALETTE payload bytes (including header and CRC).
+    pub const fn payload(&self) -> &'a [u8] {
+        self.payload
+    }
+
+    /// Decodes this PALETTE view into an owned [`Palette`] within `limits`.
+    pub fn decode(self, limits: &PayloadLimits) -> Result<Palette, PaletteDecodeError> {
+        Palette::decode_view_with_limits(self, limits)
     }
 
     /// Returns the number of colors in wire order.
     pub const fn len(&self) -> usize {
-        self.colors.len()
+        (self.payload.len() - HEADER_LEN - crate::payload::envelope::CRC_TRAILER_LEN) / COLOR_LEN
     }
 
     /// Returns whether this PALETTE contains no colors.
     pub const fn is_empty(&self) -> bool {
-        self.colors.is_empty()
+        self.len() == 0
     }
 
     /// Returns the borrowed ordered straight-alpha RGBA color table.
-    pub const fn colors(&self) -> ColorTableView<'a> {
-        self.colors
+    pub fn colors(&self) -> ColorTableView<'a> {
+        let end = self.payload.len() - crate::payload::envelope::CRC_TRAILER_LEN;
+        ColorTableView::from_rgba_bytes(&self.payload[HEADER_LEN..end])
+            .expect("PaletteView::open validated complete RGBA entries")
     }
 }
 
 pub(crate) struct ValidatedPaletteLayout<'a> {
     exact: ExactEnvelope<'a>,
+    payload: &'a [u8],
     colors: ColorTableView<'a>,
 }
 
@@ -73,7 +116,7 @@ impl<'a> ValidatedPaletteLayout<'a> {
     pub(crate) fn validate_crc(self) -> Result<PaletteView<'a>, PaletteDecodeError> {
         self.exact.validate_crc().map_err(map_envelope_error)?;
         Ok(PaletteView {
-            colors: self.colors,
+            payload: self.payload,
         })
     }
 }
@@ -120,7 +163,11 @@ pub(crate) fn validate_payload_layout<'a>(
         .and_then(ColorTableView::from_rgba_bytes)
         .ok_or(PaletteDecodeError::SizeOverflow)?;
 
-    Ok(ValidatedPaletteLayout { exact, colors })
+    Ok(ValidatedPaletteLayout {
+        exact,
+        payload,
+        colors,
+    })
 }
 
 fn map_envelope_error(error: EnvelopeError) -> PaletteDecodeError {
@@ -175,7 +222,7 @@ mod tests {
     #[test]
     fn opens_empty_and_ordered_duplicate_straight_rgba_tables() {
         let empty_payload = palette_payload(&[]);
-        let empty = PaletteView::open_payload(&empty_payload, &PayloadLimits::EMBEDDED).unwrap();
+        let empty = PaletteView::open(&empty_payload, &PayloadLimits::EMBEDDED).unwrap();
         assert!(empty.is_empty());
         assert_eq!(empty.len(), 0);
         assert!(empty.colors().as_bytes().is_empty());
@@ -184,7 +231,7 @@ mod tests {
             0x10, 0x20, 0x30, 0x40, 0xaa, 0xbb, 0xcc, 0xdd, 0x10, 0x20, 0x30, 0x40,
         ];
         let payload = palette_payload(&rgba);
-        let palette = PaletteView::open_payload(&payload, &PayloadLimits::EMBEDDED).unwrap();
+        let palette = PaletteView::open(&payload, &PayloadLimits::EMBEDDED).unwrap();
 
         assert_eq!(palette.len(), 3);
         assert_eq!(palette.colors().as_bytes(), rgba);
@@ -210,9 +257,9 @@ mod tests {
         let limits = PayloadLimits::EMBEDDED
             .with_max_palette_colors(3)
             .with_max_decoded_bytes(0);
-        assert!(PaletteView::open_payload(&payload, &limits).is_ok());
+        assert!(PaletteView::open(&payload, &limits).is_ok());
         assert_eq!(
-            PaletteView::open_payload(&payload, &limits.with_max_palette_colors(2)),
+            PaletteView::open(&payload, &limits.with_max_palette_colors(2)),
             Err(PaletteDecodeError::TooManyColors { count: 3, limit: 2 })
         );
     }
@@ -223,7 +270,7 @@ mod tests {
         for available in 0..complete.len() {
             let expected_needed = if available == 0 { 1 } else { complete.len() };
             assert_eq!(
-                PaletteView::open_payload(&complete[..available], &PayloadLimits::HOST),
+                PaletteView::open(&complete[..available], &PayloadLimits::HOST),
                 Err(PaletteDecodeError::Truncated {
                     needed: expected_needed,
                     available,
@@ -234,14 +281,14 @@ mod tests {
         let mut payload = palette_payload(&[]);
         payload[0] = 2;
         assert_eq!(
-            PaletteView::open_payload(&payload, &PayloadLimits::HOST),
+            PaletteView::open(&payload, &PayloadLimits::HOST),
             Err(PaletteDecodeError::UnsupportedVersion(2))
         );
 
         let mut payload = palette_payload(&[]);
         payload[1] = ColorFormat::BGRA8888.to_u8();
         assert_eq!(
-            PaletteView::open_payload(&payload, &PayloadLimits::HOST),
+            PaletteView::open(&payload, &PayloadLimits::HOST),
             Err(PaletteDecodeError::UnsupportedColorFormat(
                 ColorFormat::BGRA8888.to_u8()
             ))
@@ -250,21 +297,21 @@ mod tests {
         let mut payload = palette_payload(&[]);
         payload[2..4].copy_from_slice(&0x8001u16.to_le_bytes());
         assert_eq!(
-            PaletteView::open_payload(&payload, &PayloadLimits::HOST),
+            PaletteView::open(&payload, &PayloadLimits::HOST),
             Err(PaletteDecodeError::UnknownFlags(0x8001))
         );
 
         let mut payload = palette_payload(&[]);
         payload[4..8].copy_from_slice(&u32::MAX.to_le_bytes());
         assert_eq!(
-            PaletteView::open_payload(&payload, &PayloadLimits::HOST),
+            PaletteView::open(&payload, &PayloadLimits::HOST),
             Err(PaletteDecodeError::TooManyColors {
                 count: u32::MAX,
                 limit: PayloadLimits::HOST.max_palette_colors(),
             })
         );
         assert_eq!(
-            PaletteView::open_payload(
+            PaletteView::open(
                 &payload,
                 &PayloadLimits::HOST.with_max_palette_colors(u32::MAX),
             ),
@@ -279,7 +326,7 @@ mod tests {
         let mut short = payload.clone();
         short.pop();
         assert_eq!(
-            PaletteView::open_payload(&short, &PayloadLimits::HOST),
+            PaletteView::open(&short, &PayloadLimits::HOST),
             Err(PaletteDecodeError::PayloadLengthMismatch {
                 expected: payload.len(),
                 actual: short.len(),
@@ -289,7 +336,7 @@ mod tests {
         let mut trailing = payload.clone();
         trailing.push(0);
         assert_eq!(
-            PaletteView::open_payload(&trailing, &PayloadLimits::HOST),
+            PaletteView::open(&trailing, &PayloadLimits::HOST),
             Err(PaletteDecodeError::PayloadLengthMismatch {
                 expected: payload.len(),
                 actual: trailing.len(),
@@ -303,7 +350,7 @@ mod tests {
                 continue;
             }
             assert!(matches!(
-                PaletteView::open_payload(&corrupted, &PayloadLimits::HOST),
+                PaletteView::open(&corrupted, &PayloadLimits::HOST),
                 Err(PaletteDecodeError::CrcMismatch { .. })
             ));
         }
@@ -311,7 +358,7 @@ mod tests {
         let mut count_mismatch = payload.clone();
         count_mismatch[4..8].copy_from_slice(&0u32.to_le_bytes());
         assert_eq!(
-            PaletteView::open_payload(&count_mismatch, &PayloadLimits::HOST),
+            PaletteView::open(&count_mismatch, &PayloadLimits::HOST),
             Err(PaletteDecodeError::PayloadLengthMismatch {
                 expected: 12,
                 actual: payload.len(),
@@ -322,7 +369,7 @@ mod tests {
         valid_change[8] ^= 0x80;
         refresh_crc(&mut valid_change);
         assert_eq!(
-            PaletteView::open_payload(&valid_change, &PayloadLimits::HOST)
+            PaletteView::open(&valid_change, &PayloadLimits::HOST)
                 .unwrap()
                 .colors()
                 .as_bytes(),

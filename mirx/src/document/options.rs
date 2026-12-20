@@ -74,8 +74,8 @@ impl<'p> OpenOptions<'p> {
         }
     }
 
-    /// Creates an explicit larger profile for host-side tools.
-    pub const fn host_tools() -> Self {
+    /// Creates an explicit larger profile for host-side tools and applications.
+    pub const fn host() -> Self {
         Self {
             max_chunks: Self::HOST_MAX_CHUNKS,
             payload_limits: PayloadLimits::HOST,
@@ -93,13 +93,13 @@ impl<'p> OpenOptions<'p> {
         self.max_chunks
     }
 
-    pub const fn with_payload_limits(mut self, limits: PayloadLimits) -> Self {
-        self.payload_limits = limits;
+    pub const fn with_payload_limits(mut self, limits: &PayloadLimits) -> Self {
+        self.payload_limits = *limits;
         self
     }
 
-    pub const fn payload_limits(&self) -> PayloadLimits {
-        self.payload_limits
+    pub const fn payload_limits(&self) -> &PayloadLimits {
+        &self.payload_limits
     }
 
     /// Selects whether bytes after the logical MIRX boundary may be retained.
@@ -171,16 +171,16 @@ mod tests {
     #[test]
     fn default_and_host_profiles_are_explicit_and_const_constructible() {
         const DEFAULT: OpenOptions<'static> = OpenOptions::new();
-        const HOST: OpenOptions<'static> = OpenOptions::host_tools();
+        const HOST: OpenOptions<'static> = OpenOptions::host();
 
         assert_eq!(DEFAULT.max_chunks(), 256);
-        assert_eq!(DEFAULT.payload_limits(), PayloadLimits::EMBEDDED);
+        assert_eq!(*DEFAULT.payload_limits(), PayloadLimits::EMBEDDED);
         assert_eq!(DEFAULT.trailing_bytes_policy(), TrailingBytesPolicy::Reject);
         assert!(DEFAULT.source_policies().is_empty());
         assert_eq!(OpenOptions::default(), DEFAULT);
 
         assert_eq!(HOST.max_chunks(), 4_096);
-        assert_eq!(HOST.payload_limits(), PayloadLimits::HOST);
+        assert_eq!(*HOST.payload_limits(), PayloadLimits::HOST);
         assert_eq!(HOST.trailing_bytes_policy(), TrailingBytesPolicy::Reject);
         assert!(HOST.source_policies().is_empty());
     }
@@ -190,12 +190,12 @@ mod tests {
         const POLICIES: [SourcePolicy; 1] = [POLICY];
         const OPTIONS: OpenOptions<'static> = OpenOptions::new()
             .with_max_chunks(17)
-            .with_payload_limits(PayloadLimits::HOST)
+            .with_payload_limits(&PayloadLimits::HOST)
             .with_trailing_bytes(TrailingBytesPolicy::Preserve)
             .with_source_policies(&POLICIES);
 
         assert_eq!(OPTIONS.max_chunks(), 17);
-        assert_eq!(OPTIONS.payload_limits(), PayloadLimits::HOST);
+        assert_eq!(*OPTIONS.payload_limits(), PayloadLimits::HOST);
         assert_eq!(
             OPTIONS.trailing_bytes_policy(),
             TrailingBytesPolicy::Preserve

@@ -83,7 +83,7 @@ let request = DecodeRequest::new(
 .with_workspace(MemoryPlacement::SharedCoherent)
 .with_workspace_alignment(ByteAlignment::new(64).unwrap());
 
-let plan = frames.playback_plan_for(request, PayloadLimits::EMBEDDED, slots)?;
+let plan = frames.playback_plan_for(request, &PayloadLimits::EMBEDDED, slots)?;
 assert_eq!(plan.canvas_requirements().base_alignment(), 64);
 assert_eq!(plan.workspace_requirements().base_alignment(), 64);
 let _session = plan.bind(PlaybackStorage {

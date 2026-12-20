@@ -72,7 +72,7 @@ fn encoded_metadata_integrity_and_strided_pixel_execution_share_unit_geometry() 
         let view = EncodedImageView::open(&bytes).unwrap();
         let mut slots = [None];
         let groups = view
-            .groups_into(&mut slots, &mut CoverageBudget::new(100))
+            .groups_into_budget(&mut slots, &mut CoverageBudget::new(100))
             .unwrap();
         assert_eq!(groups.validate_unit(0, 0), Ok(1));
         let unit = groups.get(0).unwrap().get(0).unwrap();
@@ -98,7 +98,7 @@ fn encoded_metadata_integrity_and_strided_pixel_execution_share_unit_geometry() 
         let view = EncodedImageView::open(&bytes).unwrap();
         let mut slots = [None];
         let groups = view
-            .groups_into(&mut slots, &mut CoverageBudget::new(100))
+            .groups_into_budget(&mut slots, &mut CoverageBudget::new(100))
             .unwrap();
         assert!(groups.validate_unit(0, 0).is_err());
     }
@@ -219,7 +219,7 @@ fn constant_space_and_prepared_validation_share_static_contracts() {
         let image = EncodedImageView::open(&bytes).unwrap();
         let mut workspace = [None; 2];
         let prepared = image
-            .groups_into(&mut workspace, &mut CoverageBudget::new(10_000))
+            .groups_into_budget(&mut workspace, &mut CoverageBudget::new(10_000))
             .map(|_| ());
         assert_eq!(
             image.validate_groups(&mut CoverageBudget::new(10_000)),
@@ -274,7 +274,7 @@ fn constant_space_validation_charges_repeated_parsing_before_work() {
     let mut workspace = [None; 2];
     let mut cached_budget = CoverageBudget::new(10_000);
     image
-        .groups_into(&mut workspace, &mut cached_budget)
+        .groups_into_budget(&mut workspace, &mut cached_budget)
         .unwrap();
     assert!(used > 10_000 - cached_budget.remaining() + 2 * (1 + 2 + 16));
     assert_eq!(
@@ -321,7 +321,7 @@ fn group_validation_does_not_claim_checksum_or_codec_support() {
     assert!(image.validate_data().is_err());
     let mut workspace = [None; 2];
     let groups = image
-        .groups_into(&mut workspace, &mut CoverageBudget::new(100))
+        .groups_into_budget(&mut workspace, &mut CoverageBudget::new(100))
         .unwrap();
     assert!(matches!(
         groups
@@ -349,7 +349,7 @@ fn implicit_group_metadata_and_data_validation_remain_separate() {
     assert_eq!(image.group_count(), 1);
     let mut workspace = [None; 2];
     let groups = image
-        .groups_into(&mut workspace, &mut CoverageBudget::new(10))
+        .groups_into_budget(&mut workspace, &mut CoverageBudget::new(10))
         .unwrap();
     assert_eq!(groups.len(), 1);
     assert_eq!(groups.get(0).unwrap().get(0).unwrap().data(), &[1, 2, 3, 4]);
@@ -375,7 +375,7 @@ fn implicit_group_metadata_and_data_validation_remain_separate() {
     let mut workspace = [None];
     assert!(
         image
-            .groups_into(&mut workspace, &mut CoverageBudget::new(10))
+            .groups_into_budget(&mut workspace, &mut CoverageBudget::new(10))
             .is_ok()
     );
     assert!(image.validate_data().is_err());
@@ -386,7 +386,7 @@ fn implicit_group_metadata_and_data_validation_remain_separate() {
     assert!(
         EncodedImageView::open(&empty)
             .unwrap()
-            .groups_into(&mut workspace, &mut CoverageBudget::new(10))
+            .groups_into_budget(&mut workspace, &mut CoverageBudget::new(10))
             .unwrap()
             .get(0)
             .unwrap()
@@ -410,7 +410,7 @@ fn prepared_sparse_groups_preserve_local_checksum_boundaries() {
     let image = EncodedImageView::open(&bytes).unwrap();
     let mut workspace = [None; 3];
     let groups = image
-        .groups_into(&mut workspace, &mut CoverageBudget::new(100))
+        .groups_into_budget(&mut workspace, &mut CoverageBudget::new(100))
         .unwrap();
     assert_eq!(
         groups.get(1).unwrap().cell(3).unwrap().data().as_ptr(),
@@ -517,7 +517,7 @@ fn static_coverage_order_and_reference_checks_precede_success() {
     assert!(matches!(
         EncodedImageView::open(&overlap)
             .unwrap()
-            .groups_into(&mut workspace, &mut CoverageBudget::new(100)),
+            .groups_into_budget(&mut workspace, &mut CoverageBudget::new(100)),
         Err(EncodedImageError::Coverage(CoverageError::Overlap { .. }))
     ));
     let mut records = split_records();
@@ -534,7 +534,7 @@ fn static_coverage_order_and_reference_checks_precede_success() {
     assert!(matches!(
         EncodedImageView::open(&reference)
             .unwrap()
-            .groups_into(&mut workspace, &mut CoverageBudget::new(100)),
+            .groups_into_budget(&mut workspace, &mut CoverageBudget::new(100)),
         Err(EncodedImageError::ReferenceInStaticImage(1))
     ));
     records = split_records();
@@ -555,7 +555,7 @@ fn static_coverage_order_and_reference_checks_precede_success() {
     assert!(matches!(
         EncodedImageView::open(&overlap_data)
             .unwrap()
-            .groups_into(&mut workspace, &mut CoverageBudget::new(100)),
+            .groups_into_budget(&mut workspace, &mut CoverageBudget::new(100)),
         Err(EncodedImageError::NonCanonicalDataRange { index: 1, .. })
     ));
     let suffix = payload(
@@ -570,7 +570,7 @@ fn static_coverage_order_and_reference_checks_precede_success() {
     assert!(matches!(
         EncodedImageView::open(&suffix)
             .unwrap()
-            .groups_into(&mut workspace, &mut CoverageBudget::new(100)),
+            .groups_into_budget(&mut workspace, &mut CoverageBudget::new(100)),
         Err(EncodedImageError::UnreferencedData)
     ));
 }
@@ -623,13 +623,13 @@ fn palette_alignment_and_workspace_contracts_are_explicit() {
     assert!(
         EncodedImageView::open_at(&aligned, origin)
             .unwrap()
-            .groups_into(&mut workspace, &mut CoverageBudget::new(10))
+            .groups_into_budget(&mut workspace, &mut CoverageBudget::new(10))
             .is_ok()
     );
     assert!(matches!(
         EncodedImageView::open_at(&aligned, origin + 1)
             .unwrap()
-            .groups_into(&mut workspace, &mut CoverageBudget::new(10)),
+            .groups_into_budget(&mut workspace, &mut CoverageBudget::new(10)),
         Err(EncodedImageError::FileAddressUnaligned { .. })
     ));
     let mut empty = [];
@@ -637,7 +637,7 @@ fn palette_alignment_and_workspace_contracts_are_explicit() {
     assert!(matches!(
         EncodedImageView::open(&aligned)
             .unwrap()
-            .groups_into(&mut empty, &mut budget),
+            .groups_into_budget(&mut empty, &mut budget),
         Err(EncodedImageError::WorkspaceTooSmall {
             needed: 1,
             available: 0
@@ -647,7 +647,7 @@ fn palette_alignment_and_workspace_contracts_are_explicit() {
     assert!(matches!(
         EncodedImageView::open(&aligned)
             .unwrap()
-            .groups_into(&mut workspace, &mut CoverageBudget::new(0)),
+            .groups_into_budget(&mut workspace, &mut CoverageBudget::new(0)),
         Err(EncodedImageError::Coverage(CoverageError::BudgetExceeded))
     ));
 }

@@ -11,7 +11,7 @@ use mirui::render::font::FontManager;
 use mirui::render::mirx_frames::{MirxFramesPlan, MirxFramesStorage};
 use mirui::render::texture::{AlignedBytes, MirxTextureOptions, SharedTexturePixels, Texture};
 use mirui::ui::widgets::{Image, Text};
-use mirx::frames::{FrameCursor, FrameGroupSlot, OwnedFramesPlaybackPlan};
+use mirx::frames::{FrameCursor, FrameGroupSlot, OwnedFramesPlaybackPlan, OwnedPlaybackStorage};
 use mirx::image::BufferRequirements;
 use mirx::reader::PayloadLimits;
 
@@ -80,10 +80,12 @@ fn frames_playback_system(
                 let mut session = pb
                     .plan
                     .bind(
-                        &mut pb.groups,
-                        canvas_bytes,
-                        pb.workspace.as_mut_slice(),
-                        pb.backup.as_mut_slice(),
+                        OwnedPlaybackStorage {
+                            groups: &mut pb.groups,
+                            canvas: canvas_bytes,
+                            workspace: pb.workspace.as_mut_slice(),
+                            backup: pb.backup.as_mut_slice(),
+                        },
                         &pb.cursor,
                     )
                     .ok()?;
@@ -109,10 +111,12 @@ fn frames_playback_system(
                     let mut session = pb
                         .plan
                         .bind(
-                            &mut pb.groups,
-                            canvas_bytes,
-                            pb.workspace.as_mut_slice(),
-                            pb.backup.as_mut_slice(),
+                            OwnedPlaybackStorage {
+                                groups: &mut pb.groups,
+                                canvas: canvas_bytes,
+                                workspace: pb.workspace.as_mut_slice(),
+                                backup: pb.backup.as_mut_slice(),
+                            },
                             &pb.cursor,
                         )
                         .ok()?;

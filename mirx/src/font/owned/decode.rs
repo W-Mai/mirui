@@ -8,9 +8,9 @@ use crate::{
 
 impl Font {
     /// Opens a complete MIRX container and decodes its primary (or first) FONT chunk
-    /// using the host resource profile.
+    /// using the embedded resource profile.
     pub fn from_mirx(bytes: &[u8]) -> Result<Self, FontLoadError> {
-        Self::from_mirx_with_limits(bytes, &PayloadLimits::HOST)
+        Self::from_mirx_with_limits(bytes, &PayloadLimits::EMBEDDED)
     }
 
     /// Opens a complete MIRX container and decodes its primary (or first) FONT chunk
@@ -19,9 +19,10 @@ impl Font {
         bytes: &[u8],
         limits: &PayloadLimits,
     ) -> Result<Self, FontLoadError> {
-        let reader = Reader::open_with(bytes, &ReadOptions::new().with_payload_limits(*limits))?;
+        let options = ReadOptions::new().with_payload_limits(limits);
+        let reader = Reader::open_for::<FontView<'_>>(bytes, &options)?;
         let chunk = reader
-            .primary()?
+            .primary()
             .filter(|chunk| chunk.chunk_type() == ChunkType::FONT)
             .or_else(|| {
                 reader
@@ -33,9 +34,9 @@ impl Font {
             .map_err(FontLoadError::InvalidFont)
     }
 
-    /// Decodes stored components using the host resource profile.
+    /// Decodes stored components using the embedded resource profile.
     pub fn decode(bytes: &[u8]) -> Result<Self, FontError> {
-        Self::decode_with_limits(bytes, &PayloadLimits::HOST)
+        Self::decode_with_limits(bytes, &PayloadLimits::EMBEDDED)
     }
     /// Copies stored bytes and native metadata after complete bounded admission.
     /// Codec samples are validated but remain encoded in the owned value.

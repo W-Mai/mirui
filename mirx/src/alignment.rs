@@ -4,6 +4,14 @@ pub struct ByteAlignment(u32);
 
 impl ByteAlignment {
     pub const ONE: Self = Self(1);
+    pub const B1: Self = Self(1);
+    pub const B4: Self = Self(4);
+    pub const B8: Self = Self(8);
+    pub const B16: Self = Self(16);
+    pub const B32: Self = Self(32);
+    pub const B64: Self = Self(64);
+    pub const B128: Self = Self(128);
+    pub const B256: Self = Self(256);
 
     /// Creates a validated byte alignment.
     ///
@@ -77,6 +85,19 @@ pub enum InvalidByteAlignment {
     Zero,
     NotPowerOfTwo { bytes: u32 },
 }
+
+impl core::fmt::Display for InvalidByteAlignment {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        match self {
+            Self::Zero => f.write_str("byte alignment must be nonzero"),
+            Self::NotPowerOfTwo { bytes } => {
+                write!(f, "byte alignment {bytes} is not a power of two")
+            }
+        }
+    }
+}
+
+impl core::error::Error for InvalidByteAlignment {}
 
 #[cfg(test)]
 mod tests {

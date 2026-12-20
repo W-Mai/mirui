@@ -42,20 +42,20 @@ fn borrowed_asset<'a>(
     stride: u32,
     main: &'a [u8],
     extra: Option<&'a [u8]>,
-) -> ImageAsset<'a> {
-    let asset = ImageAsset::new(width, height, format, stride, Cow::Borrowed(main));
+) -> FlatImageAsset<'a> {
+    let asset = FlatImageAsset::new(width, height, format, stride, Cow::Borrowed(main));
     match extra {
         Some(extra) => asset.with_extra(Cow::Borrowed(extra)),
         None => asset,
     }
 }
 
-fn a8_asset(main: &[u8], width: u32, height: u32) -> ImageAsset<'_> {
+fn a8_asset(main: &[u8], width: u32, height: u32) -> FlatImageAsset<'_> {
     let stride = ColorFormat::A8.minimum_stride(width).unwrap();
     borrowed_asset(width, height, ColorFormat::A8, stride, main, None)
 }
 
-fn invalid_asset() -> ImageAsset<'static> {
+fn invalid_asset() -> FlatImageAsset<'static> {
     a8_asset(&[0], 2, 2)
 }
 
@@ -235,7 +235,7 @@ fn typed_query_preserves_borrowed_owned_and_promoted_plane_pointers() {
         owned_base + main_offset
     );
 
-    let borrowed_payload = a8_asset(&main, 2, 2).encode_payload().unwrap();
+    let borrowed_payload = a8_asset(&main, 2, 2).encode().unwrap();
     let owned_payload = borrowed_payload.clone();
     let owned_payload_pointer = owned_payload.as_ptr();
     let mut mixed = Document::new();
@@ -301,7 +301,7 @@ fn typed_query_preserves_borrowed_owned_and_promoted_plane_pointers() {
     let mut promoted = Document::new_flat(a8_asset(&promoted_main, 2, 2)).unwrap();
     assert_eq!(
         promoted.image(id(0)),
-        Err(ImageAccessError::ChunkLayoutRequired)
+        Err(ChunkAccessError::ChunkLayoutRequired)
     );
     let inserted = promoted
         .push_image(&a8_asset(&inserted_main, 2, 2))
@@ -343,23 +343,24 @@ fn typed_query_reports_lookup_type_and_payload_boundaries() {
     let image = chunks.next().unwrap();
     assert_eq!(
         document.image(meta.id()),
-        Err(ImageAccessError::UnexpectedChunkType {
+        Err(ChunkAccessError::UnexpectedChunkType {
+            expected: ChunkType::IMAGE,
             actual: ChunkType::META,
         })
     );
     assert_eq!(
         document.image(id(99)),
-        Err(ImageAccessError::InvalidChunkId)
+        Err(ChunkAccessError::InvalidChunkId)
     );
     assert!(matches!(
         document.image(image.id()),
-        Err(ImageAccessError::InvalidPayload(ImagePayloadError::Media(
+        Err(ChunkAccessError::InvalidPayload(ImagePayloadError::Media(
             _
         )))
     ));
 
     let valid_main = [1, 2, 3, 4];
-    let valid_payload = a8_asset(&valid_main, 2, 2).encode_payload().unwrap();
+    let valid_payload = a8_asset(&valid_main, 2, 2).encode().unwrap();
     let mut with_trailing = image_file(&valid_payload, ChunkFlags::NONE);
     with_trailing.extend_from_slice(b"tail");
     let options = OpenOptions::new().with_trailing_bytes(TrailingBytesPolicy::Preserve);
@@ -381,7 +382,7 @@ fn typed_query_reports_lookup_type_and_payload_boundaries() {
 #[test]
 fn typed_query_keeps_absolute_alignment_checks_for_source_payloads() {
     let main = [1, 2, 3, 4];
-    let payload = a8_asset(&main, 2, 2).encode_payload().unwrap();
+    let payload = a8_asset(&main, 2, 2).encode().unwrap();
     let payload = crate::image::test_support::pad_data(payload, 0, 2);
     let mut source = image_file(&payload, ChunkFlags::NONE);
     let entry = CHUNK_FILE_HEADER_LEN;
@@ -404,7 +405,7 @@ fn typed_query_keeps_absolute_alignment_checks_for_source_payloads() {
             .unwrap();
     assert_eq!(
         document.image(image_id),
-        Err(ImageAccessError::InvalidPayload(ImagePayloadError::Media(
+        Err(ChunkAccessError::InvalidPayload(ImagePayloadError::Media(
             crate::image::RawImageViewError::PlaneFileAddressUnaligned {
                 index: 0,
                 absolute_offset,
@@ -465,7 +466,7 @@ fn typed_push_preserves_structural_error_priority_and_flat_atomicity() {
     );
     assert_eq!(reserved.chunks().len(), 0);
 
-    let valid_payload = a8_asset(&flat_main, 2, 2).encode_payload().unwrap();
+    let valid_payload = a8_asset(&flat_main, 2, 2).encode().unwrap();
     let mut trailing_source = image_file(&valid_payload, ChunkFlags::NONE);
     trailing_source.extend_from_slice(b"tail");
     let options = OpenOptions::new().with_trailing_bytes(TrailingBytesPolicy::Preserve);
@@ -479,7 +480,7 @@ fn typed_push_preserves_structural_error_priority_and_flat_atomicity() {
 #[test]
 fn canonical_typed_replacement_is_an_allocation_free_storage_noop() {
     let main = [1, 2, 3, 4];
-    let payload = a8_asset(&main, 2, 2).encode_payload().unwrap();
+    let payload = a8_asset(&main, 2, 2).encode().unwrap();
     let source = image_file(&payload, ChunkFlags::NONE);
     let mut document = Document::open(&source).unwrap();
     let image_id = document.chunks().next().unwrap().id();
@@ -667,7 +668,7 @@ fn typed_replace_checks_layout_id_and_type_before_the_asset() {
 fn typed_replace_requires_or_reuses_reserved_bit_preservation_grants() {
     let original = [1, 2, 3, 4];
     let changed = [4, 3, 2, 1];
-    let payload = a8_asset(&original, 2, 2).encode_payload().unwrap();
+    let payload = a8_asset(&original, 2, 2).encode().unwrap();
     let source = image_file(&payload, ChunkFlags::from_bits_retain(2));
 
     let mut exact = Document::open(&source).unwrap();

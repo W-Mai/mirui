@@ -214,7 +214,7 @@ fn planar_groups_share_profiles_and_preserve_alignment_without_unit_tables() {
     );
     let mut slots = [None; 2];
     let groups = view
-        .groups_into(&mut slots, &mut CoverageBudget::new(1024))
+        .groups_into_budget(&mut slots, &mut CoverageBudget::new(1024))
         .unwrap();
     for (index, value, expected) in [(0, 16, 9), (1, 128, 8)] {
         let unit = groups.get(index).unwrap().get(0).unwrap();
@@ -304,7 +304,7 @@ fn variable_indexes_preserve_exact_lengths_padding_and_canonical_work() {
             .unwrap();
         let mut slots = [None];
         let groups = image
-            .groups_into(&mut slots, &mut CoverageBudget::new(1024))
+            .groups_into_budget(&mut slots, &mut CoverageBudget::new(1024))
             .unwrap();
         for (ordinal, expected) in [&[1, 2][..], &[3, 3][..], &[4][..]].into_iter().enumerate() {
             let unit = groups.get(0).unwrap().get(ordinal).unwrap();

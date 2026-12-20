@@ -1,8 +1,10 @@
 use alloc::string::String;
 use alloc::vec::Vec;
 
+#[cfg(test)]
 use crate::crc32;
 use crate::path::{Path, PathCmd};
+#[cfg(test)]
 use crate::scene::header::VectorChunkHeader;
 use crate::scene::op::{
     CompositeMode, FillRule, GlyphPlacement, GlyphPose, LineCap, LineJoin, ResourceRef, Scene,
@@ -129,6 +131,34 @@ pub enum CodecError {
     InvalidGlyphDirection,
 }
 
+impl core::fmt::Display for CodecError {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        match self {
+            Self::UnexpectedEof => f.write_str("unexpected end of VECTOR payload"),
+            Self::BadMagic => f.write_str("invalid VECTOR header magic"),
+            Self::UnknownVersion(v) => write!(f, "unknown VECTOR version {v}"),
+            Self::UnknownTag(tag) => write!(f, "unknown VECTOR op tag {tag:#x}"),
+            Self::CrcMismatch { expected, actual } => write!(
+                f,
+                "VECTOR CRC mismatch: expected {expected:#010x}, got {actual:#010x}"
+            ),
+            Self::BadFillRule(v) => write!(f, "invalid VECTOR fill rule {v}"),
+            Self::BadResourceKind(v) => write!(f, "invalid VECTOR resource kind {v}"),
+            Self::BadUtf8 => f.write_str("invalid UTF-8 in VECTOR payload"),
+            Self::UnbalancedGroup => f.write_str("unbalanced VECTOR group begin/end"),
+            Self::BadSkipOffset => f.write_str("invalid VECTOR group skip offset"),
+            Self::UnsupportedScale(s) => write!(f, "unsupported VECTOR fixed-point scale {s}"),
+            Self::UnknownFlags(flags) => write!(f, "unknown VECTOR header flags {flags:#x}"),
+            Self::BadComposite(v) => write!(f, "invalid VECTOR enum value {v}"),
+            Self::InvalidGradientStops => f.write_str("invalid VECTOR gradient stops"),
+            Self::InvalidPpem => f.write_str("invalid VECTOR glyph run ppem"),
+            Self::InvalidGlyphDirection => f.write_str("invalid VECTOR posed glyph direction"),
+        }
+    }
+}
+
+impl core::error::Error for CodecError {}
+
 struct Reader<'a> {
     buf: &'a [u8],
     pos: usize,
@@ -252,21 +282,6 @@ trait DecodeAllocator {
 
     fn reserve<T>(&mut self, values: &mut Vec<T>, additional: usize) -> Result<(), Self::Error>;
     fn copy_string(&mut self, value: &str) -> Result<String, Self::Error>;
-}
-
-struct LegacyDecodeAllocator;
-
-impl DecodeAllocator for LegacyDecodeAllocator {
-    type Error = CodecError;
-
-    fn reserve<T>(&mut self, values: &mut Vec<T>, additional: usize) -> Result<(), Self::Error> {
-        values.reserve_exact(additional);
-        Ok(())
-    }
-
-    fn copy_string(&mut self, value: &str) -> Result<String, Self::Error> {
-        Ok(String::from(value))
-    }
 }
 
 struct CheckedDecodeAllocator;
@@ -1316,124 +1331,6 @@ fn decode_body_with<A: DecodeAllocator>(
     }
 }
 
-impl Scene {
-    pub fn encode(&self) -> Result<Vec<u8>, CodecError> {
-        let mut body = Vec::new();
-        let mut group_stack: Vec<usize> = Vec::new();
-        for op in &self.ops {
-            match op {
-                SceneOp::GroupBegin {
-                    transform,
-                    projective,
-                    opacity,
-                    clip,
-                    mask,
-                    filter,
-                    disjoint_hint,
-                } => {
-                    body.push(TAG_GROUP_BEGIN);
-                    let mut bits = 0u32;
-                    if transform.is_some() {
-                        bits |= SLOT_TRANSFORM;
-                    }
-                    if projective.is_some_and(|value| !value.is_identity()) {
-                        bits |= SLOT_PROJECTIVE;
-                    }
-                    if opacity.is_some() {
-                        bits |= SLOT_OPACITY;
-                    }
-                    if clip.is_some() {
-                        bits |= SLOT_CLIP;
-                    }
-                    if mask.is_some() {
-                        bits |= SLOT_MASK;
-                    }
-                    if filter.is_some() {
-                        bits |= SLOT_FILTER;
-                    }
-                    if *disjoint_hint {
-                        bits |= SLOT_DISJOINT_HINT;
-                    }
-                    write_varuint(&mut body, bits);
-                    let patch_pos = body.len();
-                    body.extend_from_slice(&0u32.to_le_bytes());
-                    if let Some(t) = transform {
-                        write_transform(&mut body, *t);
-                    }
-                    if let Some(value) = projective.filter(|value| !value.is_identity()) {
-                        write_transform_3d(&mut body, value);
-                    }
-                    if let Some(o) = opacity {
-                        body.push(*o);
-                    }
-                    if let Some(c) = clip {
-                        write_resource_ref(&mut body, c);
-                    }
-                    if let Some(m) = mask {
-                        write_resource_ref(&mut body, m);
-                    }
-                    if let Some(f) = filter {
-                        write_resource_ref(&mut body, f);
-                    }
-                    group_stack.push(patch_pos);
-                }
-                SceneOp::GroupEnd => {
-                    let patch_pos = group_stack.pop().ok_or(CodecError::UnbalancedGroup)?;
-                    body.push(TAG_GROUP_END);
-                    let target = body.len() as u32;
-                    body[patch_pos..patch_pos + 4].copy_from_slice(&target.to_le_bytes());
-                }
-                _ => write_op(&mut body, op)?,
-            }
-        }
-        if !group_stack.is_empty() {
-            return Err(CodecError::UnbalancedGroup);
-        }
-        body.push(TAG_EOF);
-
-        let crc = crc32::compute(&body);
-        let mut out = Vec::with_capacity(VectorChunkHeader::SIZE + body.len());
-        out.push(VectorChunkHeader::MAGIC);
-        out.push(VERSION);
-        out.push(DEFAULT_SCALE);
-        out.push(0);
-        out.extend_from_slice(&crc.to_le_bytes());
-        out.extend_from_slice(&body);
-        Ok(out)
-    }
-
-    pub fn decode(payload: &[u8]) -> Result<Self, CodecError> {
-        let mut head = Reader::new(payload);
-        if head.u8()? != VectorChunkHeader::MAGIC {
-            return Err(CodecError::BadMagic);
-        }
-        let version = head.u8()?;
-        if version != VERSION {
-            return Err(CodecError::UnknownVersion(version));
-        }
-        let scale = head.u8()?;
-        if scale != DEFAULT_SCALE {
-            return Err(CodecError::UnsupportedScale(scale));
-        }
-        let flags = head.u8()?;
-        if flags != 0 {
-            return Err(CodecError::UnknownFlags(flags));
-        }
-        let stored_crc = head.u32()?;
-
-        let body = &payload[VectorChunkHeader::SIZE..];
-        let actual_crc = crc32::compute(body);
-        if stored_crc != actual_crc {
-            return Err(CodecError::CrcMismatch {
-                expected: stored_crc,
-                actual: actual_crc,
-            });
-        }
-
-        decode_body_with(body, None, &mut LegacyDecodeAllocator)
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1543,9 +1440,8 @@ mod tests {
             glyphs: Vec::new(),
         }]);
 
-        assert_eq!(scene.encode(), Err(CodecError::InvalidPpem));
         assert!(matches!(
-            scene.encode_payload(),
+            scene.encode(),
             Err(VectorEncodeError::InvalidPayload(VectorReadError::Codec(
                 CodecError::InvalidPpem
             )))
@@ -1652,7 +1548,7 @@ mod tests {
         bytes[last] ^= 0xFF;
         assert!(matches!(
             Scene::decode(&bytes),
-            Err(CodecError::CrcMismatch { .. })
+            Err(VectorReadError::Codec(CodecError::CrcMismatch { .. }))
         ));
     }
 
@@ -1661,7 +1557,12 @@ mod tests {
         let scene = Scene {
             ops: vec![SceneOp::GroupEnd],
         };
-        assert!(matches!(scene.encode(), Err(CodecError::UnbalancedGroup)));
+        assert!(matches!(
+            scene.encode(),
+            Err(VectorEncodeError::InvalidPayload(VectorReadError::Codec(
+                CodecError::UnbalancedGroup
+            )))
+        ));
     }
 
     #[test]
@@ -1673,7 +1574,7 @@ mod tests {
         bytes[4..8].copy_from_slice(&new_crc.to_le_bytes());
         assert!(matches!(
             Scene::decode(&bytes),
-            Err(CodecError::UnsupportedScale(7))
+            Err(VectorReadError::Codec(CodecError::UnsupportedScale(7)))
         ));
     }
 }

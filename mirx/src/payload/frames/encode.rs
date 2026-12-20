@@ -1495,7 +1495,7 @@ mod tests {
         let mut playback = frames
             .test_session(
                 SurfaceRequirements::new(),
-                PayloadLimits::HOST,
+                &PayloadLimits::HOST,
                 &mut groups,
                 &mut canvas,
                 &mut workspace,
@@ -1659,7 +1659,7 @@ mod tests {
         let mut playback = frames
             .test_session(
                 SurfaceRequirements::new(),
-                PayloadLimits::HOST,
+                &PayloadLimits::HOST,
                 &mut groups,
                 &mut canvas,
                 &mut workspace,
@@ -1735,7 +1735,7 @@ mod tests {
         let mut playback = frames
             .test_session(
                 SurfaceRequirements::new(),
-                PayloadLimits::HOST,
+                &PayloadLimits::HOST,
                 &mut groups,
                 &mut canvas,
                 &mut workspace,
@@ -1797,7 +1797,7 @@ mod tests {
         let mut playback = frames
             .test_session(
                 SurfaceRequirements::new(),
-                PayloadLimits::HOST,
+                &PayloadLimits::HOST,
                 &mut slots,
                 &mut canvas,
                 &mut workspace,
@@ -2004,7 +2004,7 @@ mod tests {
             let mut playback = frames
                 .test_session(
                     SurfaceRequirements::new(),
-                    PayloadLimits::HOST,
+                    &PayloadLimits::HOST,
                     &mut slots,
                     &mut canvas,
                     &mut workspace,
@@ -2074,7 +2074,7 @@ mod tests {
         let mut playback = frames
             .test_session(
                 SurfaceRequirements::new(),
-                PayloadLimits::HOST,
+                &PayloadLimits::HOST,
                 &mut slots,
                 &mut canvas,
                 &mut workspace,

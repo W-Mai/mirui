@@ -6,7 +6,7 @@ pub mod record;
 pub mod replay;
 pub mod resolver;
 
-pub use codec::CodecError;
+pub use codec::{CodecError, VectorEncodeError, VectorReadError};
 
 use alloc::borrow::Cow;
 use alloc::vec::Vec;
@@ -309,11 +309,11 @@ impl Scene {
         self.ops
     }
 
-    pub fn encode(&self) -> Result<Vec<u8>, codec::CodecError> {
+    pub fn encode(&self) -> Result<Vec<u8>, codec::VectorEncodeError> {
         codec::encode_scene(&self.ops)
     }
 
-    pub fn decode(payload: &[u8]) -> Result<Self, codec::CodecError> {
+    pub fn decode(payload: &[u8]) -> Result<Self, codec::VectorReadError> {
         codec::decode_scene(payload).map(|ops| Self { ops })
     }
 

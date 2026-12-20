@@ -1,11 +1,13 @@
-use super::{BlendMode, DisposalMode, FrameGroupSlot, FrameGroups, FramesError, FramesView};
+use super::{
+    BlendMode, DisposalMode, FrameGroupSlot, FrameGroups, FrameSequence, FramesError, FramesView,
+};
 use crate::{
     ByteAlignment, PayloadLimits,
     image::{
         AccessCapabilities, BufferRequirementError, BufferRequirements, CacheSync, CoverageBudget,
         DecodeRequest, DecodeRequestError, EncodedImageError, Preflight, ReferenceMode,
-        ScalarProfile, SurfaceMemoryPlan, SurfacePlanError, SurfaceRequirements, SurfaceView,
-        UnitGroup,
+        ScalarProfile, SurfaceDescriptor, SurfaceMemoryPlan, SurfacePlanError, SurfaceRequirements,
+        SurfaceView, UnitGroup,
     },
 };
 
@@ -468,6 +470,7 @@ pub struct FramesPlaybackPlan<'a> {
 
 #[derive(Clone, Copy, Debug)]
 struct PlaybackLayout {
+    sequence: FrameSequence,
     request: DecodeRequest,
     limits: PayloadLimits,
     memory: SurfaceMemoryPlan,
@@ -486,6 +489,14 @@ pub struct PlaybackStorage<'a, 'storage> {
     pub backup: &'storage mut [u8],
 }
 
+/// Caller-owned storage bound to an [`OwnedFramesPlaybackPlan`].
+pub struct OwnedPlaybackStorage<'storage> {
+    pub groups: &'storage mut [FrameGroupSlot],
+    pub canvas: &'storage mut [u8],
+    pub workspace: &'storage mut [u8],
+    pub backup: &'storage mut [u8],
+}
+
 /// Owned bytes and preflighted storage requirements for a FRAMES sequence.
 #[derive(Debug)]
 pub struct OwnedFramesPlaybackPlan<B> {
@@ -495,8 +506,72 @@ pub struct OwnedFramesPlaybackPlan<B> {
     layout: PlaybackLayout,
 }
 
+impl<B> OwnedFramesPlaybackPlan<B> {
+    /// Reports access proven by complete sequence preflight.
+    pub const fn access_capabilities(&self) -> AccessCapabilities {
+        AccessCapabilities::frames()
+    }
+
+    pub const fn sequence(&self) -> FrameSequence {
+        self.layout.sequence
+    }
+
+    pub const fn frame_count(&self) -> u32 {
+        self.layout.sequence.frame_count()
+    }
+
+    pub const fn surface(&self) -> SurfaceDescriptor {
+        self.layout.memory.surface()
+    }
+
+    pub const fn memory_plan(&self) -> SurfaceMemoryPlan {
+        self.layout.memory
+    }
+
+    pub const fn request(&self) -> DecodeRequest {
+        self.layout.request
+    }
+
+    pub const fn input_sync(&self) -> CacheSync {
+        self.layout.request.input_sync()
+    }
+
+    pub const fn output_sync(&self) -> CacheSync {
+        self.layout.request.output_sync()
+    }
+
+    pub const fn group_workspace_len(&self) -> usize {
+        self.layout.group_workspace_len
+    }
+
+    pub const fn canvas_requirements(&self) -> BufferRequirements {
+        self.layout.memory.buffer_requirements()
+    }
+
+    pub const fn workspace_requirements(&self) -> BufferRequirements {
+        self.layout.workspace
+    }
+
+    pub const fn backup_requirements(&self) -> BufferRequirements {
+        self.layout.backup
+    }
+
+    pub const fn input_alignment(&self) -> ByteAlignment {
+        self.layout.input_alignment
+    }
+
+    pub const fn input_addresses_are_aligned(&self) -> bool {
+        self.layout.input_addresses_aligned
+    }
+
+    pub const fn payload(&self) -> &B {
+        &self.payload
+    }
+}
+
 impl<B: AsRef<[u8]>> OwnedFramesPlaybackPlan<B> {
-    fn frames(&self) -> Result<FramesView<'_>, FrameDecodeError> {
+    /// Re-opens the retained preflighted sequence view without copying or allocating.
+    pub fn frames(&self) -> Result<FramesView<'_>, FrameDecodeError> {
         let bytes = self.payload.as_ref();
         if bytes.len() != self.len || bytes.as_ptr().addr() != self.address {
             return Err(FrameDecodeError::PayloadChanged);
@@ -507,12 +582,15 @@ impl<B: AsRef<[u8]>> OwnedFramesPlaybackPlan<B> {
     /// Borrows reusable storage for a playback operation.
     pub fn bind<'a, 'storage>(
         &'a self,
-        groups: &'storage mut [FrameGroupSlot],
-        canvas: &'storage mut [u8],
-        workspace: &'storage mut [u8],
-        backup: &'storage mut [u8],
+        storage: OwnedPlaybackStorage<'storage>,
         current: &FrameCursor,
     ) -> Result<FrameSession<'a, 'storage>, FrameDecodeError> {
+        let OwnedPlaybackStorage {
+            groups,
+            canvas,
+            workspace,
+            backup,
+        } = storage;
         FramesPlaybackPlan {
             frames: self.frames()?,
             layout: self.layout,
@@ -555,7 +633,7 @@ impl<'a> FramesView<'a> {
     pub fn playback_plan(
         self,
         requirements: SurfaceRequirements,
-        limits: PayloadLimits,
+        limits: &PayloadLimits,
         group_workspace: &mut [Option<UnitGroup<'a>>],
     ) -> Result<FramesPlaybackPlan<'a>, FrameDecodeError> {
         self.playback_plan_for(DecodeRequest::new(requirements), limits, group_workspace)
@@ -565,7 +643,7 @@ impl<'a> FramesView<'a> {
     pub fn playback_plan_for(
         self,
         request: DecodeRequest,
-        limits: PayloadLimits,
+        limits: &PayloadLimits,
         group_workspace: &mut [Option<UnitGroup<'a>>],
     ) -> Result<FramesPlaybackPlan<'a>, FrameDecodeError> {
         request
@@ -597,8 +675,9 @@ impl<'a> FramesView<'a> {
         Ok(FramesPlaybackPlan {
             frames: self,
             layout: PlaybackLayout {
+                sequence: self.sequence(),
                 request,
-                limits,
+                limits: *limits,
                 memory,
                 group_workspace_len,
                 workspace: required.workspace(),
@@ -613,7 +692,7 @@ impl<'a> FramesView<'a> {
     pub(crate) fn test_session<'storage>(
         self,
         requirements: SurfaceRequirements,
-        limits: PayloadLimits,
+        limits: &PayloadLimits,
         group_workspace: &'storage mut [Option<UnitGroup<'a>>],
         canvas: &'storage mut [u8],
         unit_workspace: &'storage mut [u8],
@@ -1054,6 +1133,37 @@ pub enum FrameDecodeError {
     SizeOverflow,
 }
 
+impl core::fmt::Display for FrameDecodeError {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        match self {
+            Self::PayloadChanged => {
+                f.write_str("retained FRAMES payload changed address or length")
+            }
+            Self::Request(err) => write!(f, "invalid frame decode request: {err}"),
+            Self::FrameOutOfBounds(frame) => write!(f, "frame index {frame} is out of bounds"),
+            Self::GroupWorkspaceTooSmall { needed, available } => write!(
+                f,
+                "frame group workspace too small: need {needed} slots, got {available}"
+            ),
+            Self::Frames(err) => write!(f, "invalid FRAMES payload: {err}"),
+            Self::Image(err) => write!(f, "frame image decode error: {err}"),
+            Self::UnsupportedSourceOver(layout) => {
+                write!(
+                    f,
+                    "source-over blending unsupported for sample layout {layout:?}"
+                )
+            }
+            Self::Memory(err) => write!(f, "frame surface memory error: {err}"),
+            Self::Canvas(err) => write!(f, "frame canvas buffer error: {err}"),
+            Self::Workspace(err) => write!(f, "frame workspace buffer error: {err}"),
+            Self::Backup(err) => write!(f, "frame backup buffer error: {err}"),
+            Self::SizeOverflow => f.write_str("frame decode size overflow"),
+        }
+    }
+}
+
+impl core::error::Error for FrameDecodeError {}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1291,7 +1401,7 @@ mod tests {
             let mut session = frames
                 .test_session(
                     SurfaceRequirements::new(),
-                    PayloadLimits::HOST,
+                    &PayloadLimits::HOST,
                     &mut slots,
                     &mut canvas,
                     &mut workspace,
@@ -1347,7 +1457,7 @@ mod tests {
             .playback_plan(
                 SurfaceRequirements::new()
                     .with_base_alignment(crate::ByteAlignment::new(2).unwrap()),
-                PayloadLimits::HOST,
+                &PayloadLimits::HOST,
                 &mut planning_slots,
             )
             .unwrap();
@@ -1387,13 +1497,20 @@ mod tests {
         }
         let frames = FramesView::open(&bytes, &PayloadLimits::HOST).unwrap();
         let plan = frames
-            .playback_plan(SurfaceRequirements::new(), PayloadLimits::HOST, &mut [None])
+            .playback_plan(
+                SurfaceRequirements::new(),
+                &PayloadLimits::HOST,
+                &mut [None],
+            )
             .unwrap();
         assert!(matches!(
             plan.retain(bytes.as_ref().clone()),
             Err(FrameDecodeError::PayloadChanged)
         ));
         let kept = plan.retain(Owner(bytes.clone())).unwrap();
+        assert_eq!(kept.frame_count(), 4);
+        assert_eq!(kept.group_workspace_len(), 1);
+        assert_eq!(kept.canvas_requirements().byte_len(), 2);
         drop(bytes);
         assert_eq!(weak.strong_count(), 1);
         let mut slots = [FrameGroupSlot::default()];
@@ -1401,10 +1518,12 @@ mod tests {
         let mut workspace = [0; 2];
         let mut session = kept
             .bind(
-                &mut slots,
-                &mut canvas,
-                &mut workspace,
-                &mut [],
+                OwnedPlaybackStorage {
+                    groups: &mut slots,
+                    canvas: &mut canvas,
+                    workspace: &mut workspace,
+                    backup: &mut [],
+                },
                 &FrameCursor::default(),
             )
             .unwrap();
@@ -1425,7 +1544,7 @@ mod tests {
             .playback_plan(
                 SurfaceRequirements::new()
                     .with_base_alignment(crate::ByteAlignment::new(4).unwrap()),
-                PayloadLimits::HOST,
+                &PayloadLimits::HOST,
                 &mut planning_slots,
             )
             .unwrap();
@@ -1466,7 +1585,7 @@ mod tests {
         .with_workspace_alignment(crate::ByteAlignment::new(64).unwrap());
         let mut planning_slots = [None];
         let plan = frames
-            .playback_plan_for(request, PayloadLimits::HOST, &mut planning_slots)
+            .playback_plan_for(request, &PayloadLimits::HOST, &mut planning_slots)
             .unwrap();
 
         assert_eq!(plan.request(), request);
@@ -1502,7 +1621,7 @@ mod tests {
                 .playback_plan_for(
                     DecodeRequest::default()
                         .with_execution(crate::image::DecodeExecution::DirectUpload),
-                    PayloadLimits::HOST,
+                    &PayloadLimits::HOST,
                     &mut [],
                 )
                 .unwrap_err(),
@@ -1522,7 +1641,7 @@ mod tests {
         assert!(matches!(
             frames.test_session(
                 SurfaceRequirements::new(),
-                PayloadLimits::HOST,
+                &PayloadLimits::HOST,
                 &mut no_slots,
                 &mut canvas,
                 &mut workspace,
@@ -1541,7 +1660,7 @@ mod tests {
         assert!(matches!(
             frames.test_session(
                 SurfaceRequirements::new(),
-                PayloadLimits::HOST,
+                &PayloadLimits::HOST,
                 &mut slots,
                 &mut canvas,
                 &mut short_workspace,
@@ -1563,7 +1682,7 @@ mod tests {
             frames
                 .test_session(
                     SurfaceRequirements::new(),
-                    PayloadLimits::HOST.with_max_raster_work(0),
+                    &PayloadLimits::HOST.with_max_raster_work(0),
                     &mut slots,
                     &mut canvas,
                     &mut workspace,
@@ -1582,7 +1701,7 @@ mod tests {
         assert!(matches!(
             frames.test_session(
                 SurfaceRequirements::new(),
-                PayloadLimits::HOST,
+                &PayloadLimits::HOST,
                 &mut slots,
                 &mut canvas,
                 &mut workspace,
@@ -1645,7 +1764,7 @@ mod tests {
             let mut session = frames
                 .test_session(
                     SurfaceRequirements::new(),
-                    PayloadLimits::HOST,
+                    &PayloadLimits::HOST,
                     &mut slots,
                     &mut canvas,
                     &mut workspace,
@@ -1666,7 +1785,7 @@ mod tests {
         assert!(matches!(
             frames.test_session(
                 SurfaceRequirements::new(),
-                PayloadLimits::HOST,
+                &PayloadLimits::HOST,
                 &mut slots,
                 &mut canvas,
                 &mut workspace,

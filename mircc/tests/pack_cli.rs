@@ -27,7 +27,8 @@ use mirvm::{Module, VmRuntime, inspect_mirx};
 use mirx::coding::Rle;
 use mirx::document::EncodeOptions;
 use mirx::image::{
-    ColorDescription, ColorFormat, EncodedImageAsset, ImageAsset, SampleLayout, SurfaceDescriptor,
+    ColorDescription, ColorFormat, EncodedImageAsset, FlatImageAsset, SampleLayout,
+    SurfaceDescriptor,
 };
 use mirx::scene::Scene;
 use mirx::{ChunkFlags, Document};
@@ -127,7 +128,7 @@ fn rle_image_mirx_bytes() -> Vec<u8> {
 
 fn flat_image_mirx_bytes() -> Vec<u8> {
     let pixels = vec![0xab; 2 * 2 * 4];
-    let asset = ImageAsset::new(2, 2, ColorFormat::RGBA8888, 8, Cow::Borrowed(&pixels));
+    let asset = FlatImageAsset::new(2, 2, ColorFormat::RGBA8888, 8, Cow::Borrowed(&pixels));
     Document::new_flat(asset)
         .unwrap()
         .encode(&EncodeOptions::default())
@@ -184,7 +185,7 @@ fn animation_mirx() -> Vec<u8> {
     encoder.push(&[0, 255, 0, 255]).unwrap();
     let mut doc = Document::new();
     let id = doc
-        .push_frames_with_flags(encoder.finish().unwrap(), ChunkFlags::CRITICAL)
+        .push_frames_with_flags(&encoder.finish().unwrap(), ChunkFlags::CRITICAL)
         .unwrap();
     doc.set_primary(id).unwrap();
     doc.encode(&EncodeOptions::new()).unwrap()

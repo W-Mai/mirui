@@ -1,15 +1,18 @@
+#[cfg(test)]
 use core::iter::FusedIterator;
 
+#[cfg(test)]
+use super::SampleLayout;
 use super::{
-    PlaneGeometry, PlaneMemoryLayout, PlaneMemoryRecordError, RawImageLayout, SampleLayout,
-    SurfaceDescriptor, SurfaceRecordError,
+    PlaneGeometry, PlaneMemoryLayout, PlaneMemoryRecordError, RawImageLayout, SurfaceDescriptor,
+    SurfaceRecordError,
 };
 use crate::media::{MediaPayload, MediaPayloadError, MediaSection, MediaSectionKind};
 use crate::palette::ColorTableView;
 
-/// Borrowed zero-allocation view of one RAW sectioned IMAGE payload.
+/// Internal zero-allocation view of one RAW sectioned IMAGE payload.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct RawImageView<'a> {
+pub(crate) struct RawImageView<'a> {
     media: MediaPayload<'a>,
     surface: SurfaceDescriptor,
     plane_records: Option<MediaSection<'a>>,
@@ -39,14 +42,11 @@ impl<'a> RawImageView<'a> {
         self.surface
     }
 
-    pub const fn sample_layout(self) -> SampleLayout {
-        self.surface.sample_layout()
-    }
-
     pub const fn color_table(self) -> Option<ColorTableView<'a>> {
         self.color_table
     }
 
+    #[cfg(test)]
     pub const fn plane_count(self) -> u8 {
         self.surface.plane_count()
     }
@@ -62,18 +62,13 @@ impl<'a> RawImageView<'a> {
         })
     }
 
+    #[cfg(test)]
     pub fn planes(self) -> RawImagePlanes<'a> {
         RawImagePlanes {
             image: self,
             front: 0,
             back: self.plane_count(),
         }
-    }
-
-    /// Returns whether every plane can use its declared alignment at the
-    /// actual in-memory DATA address.
-    pub fn data_addresses_are_aligned(self) -> bool {
-        self.planes().all(|plane| plane.address_is_aligned())
     }
 
     pub(super) fn from_media(
@@ -172,13 +167,15 @@ impl<'a> SurfacePlane<'a> {
 }
 
 /// Exact-size iterator over borrowed RAW image planes.
+#[cfg(test)]
 #[derive(Clone, Debug)]
-pub struct RawImagePlanes<'a> {
+pub(crate) struct RawImagePlanes<'a> {
     image: RawImageView<'a>,
     front: u8,
     back: u8,
 }
 
+#[cfg(test)]
 impl<'a> Iterator for RawImagePlanes<'a> {
     type Item = SurfacePlane<'a>;
 
@@ -197,6 +194,7 @@ impl<'a> Iterator for RawImagePlanes<'a> {
     }
 }
 
+#[cfg(test)]
 impl DoubleEndedIterator for RawImagePlanes<'_> {
     fn next_back(&mut self) -> Option<Self::Item> {
         if self.front == self.back {
@@ -207,12 +205,14 @@ impl DoubleEndedIterator for RawImagePlanes<'_> {
     }
 }
 
+#[cfg(test)]
 impl ExactSizeIterator for RawImagePlanes<'_> {
     fn len(&self) -> usize {
         usize::from(self.back - self.front)
     }
 }
 
+#[cfg(test)]
 impl FusedIterator for RawImagePlanes<'_> {}
 
 /// Failure while opening a typed zero-copy RAW IMAGE payload.
@@ -258,6 +258,66 @@ pub enum RawImageViewError {
     },
     SizeOverflow,
 }
+
+impl core::fmt::Display for RawImageViewError {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        match self {
+            Self::Media(err) => write!(f, "invalid RAW image media payload: {err:?}"),
+            Self::MissingSection(kind) => write!(f, "missing required RAW image section {kind:?}"),
+            Self::DuplicateSection(kind) => write!(f, "duplicate RAW image section {kind:?}"),
+            Self::SectionMustBeRequired(kind) => {
+                write!(f, "RAW image section {kind:?} must be marked required")
+            }
+            Self::UnknownRequiredSection(kind) => {
+                write!(f, "unknown required RAW image section {kind:?}")
+            }
+            Self::UnexpectedSection(kind) => write!(f, "unexpected RAW image section {kind:?}"),
+            Self::SectionSizeMismatch {
+                kind,
+                expected,
+                actual,
+            } => write!(
+                f,
+                "RAW image section {kind:?} size mismatch: expected {expected} bytes, got {actual}"
+            ),
+            Self::Surface(err) => write!(f, "invalid RAW surface record: {err:?}"),
+            Self::InvalidPlaneRecord { index, error } => {
+                write!(f, "invalid RAW plane {index} record: {error:?}")
+            }
+            Self::MissingColorTable => f.write_str("indexed RAW image is missing color table"),
+            Self::UnexpectedColorTable => {
+                f.write_str("non-indexed RAW image carries unexpected color table")
+            }
+            Self::PlaneRangesOverlap { previous, next } => {
+                write!(f, "RAW image planes {previous} and {next} overlap")
+            }
+            Self::PlaneDataOutOfBounds {
+                index,
+                offset,
+                size,
+                data_size,
+            } => write!(
+                f,
+                "RAW image plane {index} range {offset}..+({size}) exceeds DATA size {data_size}"
+            ),
+            Self::PlaneFileAddressUnaligned {
+                index,
+                absolute_offset,
+                alignment,
+            } => write!(
+                f,
+                "RAW image plane {index} file offset {absolute_offset:#x} is not aligned to {alignment} bytes"
+            ),
+            Self::CanonicalDataSizeMismatch { expected, actual } => write!(
+                f,
+                "RAW image canonical DATA size mismatch: expected {expected} bytes, got {actual}"
+            ),
+            Self::SizeOverflow => f.write_str("RAW image size overflow"),
+        }
+    }
+}
+
+impl core::error::Error for RawImageViewError {}
 
 impl From<super::color_table::ColorTableError> for RawImageViewError {
     fn from(error: super::color_table::ColorTableError) -> Self {

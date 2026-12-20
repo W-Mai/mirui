@@ -11,7 +11,7 @@ use super::{
     PayloadStorage, PrimaryHintState, TrailingState,
 };
 use crate::header::FileHeader;
-use crate::image::ImageRef;
+use crate::image::ImageView;
 use crate::media::{MediaPayload, MediaSectionKind};
 use crate::payload::image::{ImagePayloadError, ImagePayloadPlan};
 use crate::wire::{write_u16_le, write_u32_le};
@@ -95,13 +95,13 @@ impl<'a> PayloadPlan<'a> {
                     Some(data) => {
                         let mut alignment = crate::ByteAlignment::new(CONTAINER_ALIGNMENT)
                             .expect("container alignment is valid");
-                        match ImageRef::open(payload) {
-                            Ok(ImageRef::Raw(view)) => {
+                        match ImageView::open(payload) {
+                            Ok(ImageView::Raw(view)) => {
                                 for plane in view.planes() {
                                     alignment = alignment.max(plane.memory().required_alignment());
                                 }
                             }
-                            Ok(ImageRef::Encoded(view)) => {
+                            Ok(ImageView::Encoded(view)) => {
                                 if let Ok(required) = view.input_alignment() {
                                     alignment = alignment.max(required);
                                 }

@@ -108,7 +108,7 @@ impl RawChunkPolicy {
             }
         } else if chunk_type == ChunkType::MODULE {
             match payload.bytes() {
-                Some(bytes) => match crate::module::ModuleRef::open(bytes) {
+                Some(bytes) => match crate::module::ModuleView::open(bytes) {
                     Ok(_) => true,
                     Err(_)
                         if matches!(self.relocation, RelocationAssumption::AssumeRelocatable) =>
@@ -148,7 +148,7 @@ impl RawChunkPolicy {
             }
         } else if chunk_type == ChunkType::META {
             match payload.bytes() {
-                Some(bytes) => match MetaView::open_payload(bytes, &limits) {
+                Some(bytes) => match MetaView::open(bytes, &limits) {
                     Ok(_) => true,
                     Err(_)
                         if matches!(self.relocation, RelocationAssumption::AssumeRelocatable) =>
@@ -170,7 +170,7 @@ impl RawChunkPolicy {
             }
         } else if chunk_type == ChunkType::PALETTE {
             match payload.bytes() {
-                Some(bytes) => match PaletteView::open_payload(bytes, &limits) {
+                Some(bytes) => match PaletteView::open(bytes, &limits) {
                     Ok(_) => true,
                     Err(_)
                         if matches!(self.relocation, RelocationAssumption::AssumeRelocatable) =>

@@ -879,13 +879,13 @@ impl<'source, 'groups> MirxTexturePlan<'source, 'groups> {
 fn open_mirx_image(
     bytes: &[u8],
     limits: mirx::reader::PayloadLimits,
-) -> Result<mirx::image::ImageRef<'_>, MirxLoadError> {
-    let options = mirx::reader::ReadOptions::new().with_payload_limits(limits);
-    let reader = mirx::Reader::open_with(bytes, &options)?;
+) -> Result<mirx::image::ImageView<'_>, MirxLoadError> {
+    let options = mirx::reader::ReadOptions::new().with_payload_limits(&limits);
+    let reader = mirx::Reader::open_for::<mirx::image::ImageView<'_>>(bytes, &options)?;
     if let Some(image) = reader.flat_image() {
-        return Ok(mirx::image::ImageRef::Raw(image.surface()?));
+        return Ok(mirx::image::ImageView::Raw(image.surface()?));
     }
-    let primary = reader.primary()?.ok_or(MirxLoadError::NoImageChunk)?;
+    let primary = reader.primary().ok_or(MirxLoadError::NoImageChunk)?;
     primary.image()?.ok_or(MirxLoadError::NoImageChunk)
 }
 
@@ -964,7 +964,7 @@ impl Texture<'static> {
     }
 
     fn plan_image<'source, 'groups>(
-        image: mirx::image::ImageRef<'source>,
+        image: mirx::image::ImageView<'source>,
         options: MirxTextureOptions,
         group_slots: &'groups mut [Option<mirx::image::UnitGroup<'source>>],
     ) -> Result<MirxTexturePlan<'source, 'groups>, MirxLoadError> {
@@ -982,13 +982,12 @@ impl Texture<'static> {
                 .color_format()
                 .ok_or(MirxLoadError::UnsupportedLayout(descriptor.sample_layout()))?,
         )?;
+        let limits = options.limits();
         let inner = match image {
-            mirx::image::ImageRef::Raw(surface) => MirxTexturePlanInner::Raw(surface),
-            mirx::image::ImageRef::Encoded(image) => {
-                let mut budget =
-                    mirx::image::CoverageBudget::new(options.limits().max_raster_work());
-                let groups = image.groups_into(group_slots, &mut budget)?;
-                MirxTexturePlanInner::Encoded(groups.decode_plan_for(request, &options.limits())?)
+            mirx::image::ImageView::Raw(surface) => MirxTexturePlanInner::Raw(surface),
+            mirx::image::ImageView::Encoded(image) => {
+                let groups = image.groups_into(group_slots, &limits)?;
+                MirxTexturePlanInner::Encoded(groups.decode_plan_for(request, &limits)?)
             }
         };
         Ok(MirxTexturePlan {
@@ -1034,7 +1033,7 @@ impl Texture<'static> {
 
     /// Creates a texture from an image in an already open MIRX container.
     pub fn from_mirx_image(
-        image: mirx::image::ImageRef<'static>,
+        image: mirx::image::ImageView<'static>,
         options: MirxTextureOptions,
     ) -> Result<Self, MirxLoadError> {
         Self::load_image(options, || Ok(image))
@@ -1043,7 +1042,7 @@ impl Texture<'static> {
     /// Reconstructs an image with an independent lifetime. Indexed samples
     /// retain their bit depth, stride and palette without expanding to RGBA.
     pub fn from_mirx_image_owned(
-        image: mirx::image::ImageRef<'_>,
+        image: mirx::image::ImageView<'_>,
         options: MirxTextureOptions,
     ) -> Result<Self, MirxLoadError> {
         Self::check_owned_request(options)?;
@@ -1063,12 +1062,12 @@ impl Texture<'static> {
 
     fn load_image(
         options: MirxTextureOptions,
-        image: impl FnOnce() -> Result<mirx::image::ImageRef<'static>, MirxLoadError>,
+        image: impl FnOnce() -> Result<mirx::image::ImageView<'static>, MirxLoadError>,
     ) -> Result<Self, MirxLoadError> {
         Self::check_owned_request(options)?;
         let image = image()?;
         if options.decode_request() == mirx::image::DecodeRequest::default()
-            && let mirx::image::ImageRef::Raw(surface) = image
+            && let mirx::image::ImageView::Raw(surface) = image
         {
             return Ok(texture_from_surface(surface)?.with_transient(false));
         }
@@ -1076,7 +1075,7 @@ impl Texture<'static> {
     }
 
     fn decode_image(
-        image: mirx::image::ImageRef<'_>,
+        image: mirx::image::ImageView<'_>,
         options: MirxTextureOptions,
         palette: Option<mirx::palette::ColorTableView<'static>>,
     ) -> Result<Self, MirxLoadError> {

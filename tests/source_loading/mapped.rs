@@ -57,7 +57,7 @@ impl Future for OpenMapping {
 
 fn flat() -> Rc<Vec<u8>> {
     Rc::new(
-        mirx::Document::new_flat(mirx::image::ImageAsset::new(
+        mirx::Document::new_flat(mirx::image::FlatImageAsset::new(
             1,
             2,
             mirx::image::ColorFormat::RGBA8888,
@@ -75,7 +75,7 @@ fn chunk() -> Rc<Vec<u8>> {
     let mut document = mirx::Document::new();
     document
         .push_image_with_flags(
-            &mirx::image::ImageAsset::new(
+            &mirx::image::FlatImageAsset::new(
                 1,
                 1,
                 mirx::image::ColorFormat::RGB565,
@@ -86,7 +86,7 @@ fn chunk() -> Rc<Vec<u8>> {
         )
         .unwrap();
     let primary = document
-        .push_image(&mirx::image::ImageAsset::new(
+        .push_image(&mirx::image::FlatImageAsset::new(
             1,
             2,
             mirx::image::ColorFormat::RGBA8888,
@@ -103,8 +103,8 @@ fn pixel_offset(bytes: &[u8]) -> usize {
     let surface = if let Some(image) = reader.flat_image() {
         image.surface().unwrap()
     } else {
-        let mirx::image::ImageRef::Raw(surface) =
-            reader.primary().unwrap().unwrap().image().unwrap().unwrap()
+        let mirx::image::ImageView::Raw(surface) =
+            reader.primary().unwrap().image().unwrap().unwrap()
         else {
             panic!("raw fixture");
         };
@@ -269,7 +269,13 @@ fn mapped_chunk_validates_critical_payloads_outside_the_selected_image() {
     let offset = first.payload_offset() as usize;
     let mut corrupted = (*valid).clone();
     corrupted[offset] = 0xff;
-    assert!(mirx::Reader::open(&corrupted).is_err());
+    assert!(
+        mirx::Reader::open_for::<mirx::image::ImageView<'_>>(
+            &corrupted,
+            &mirx::reader::ReadOptions::new()
+        )
+        .is_err()
+    );
     let control = Rc::new(Control::default());
     control.complete();
     let mut app = app(Rc::new(corrupted), control, true);
@@ -300,10 +306,9 @@ fn mapped_source_does_not_promote_encoded_storage_to_implicit_full_decode() {
             .unwrap()
             .primary()
             .unwrap()
-            .unwrap()
             .image()
             .unwrap(),
-        Some(mirx::image::ImageRef::Encoded(_))
+        Some(mirx::image::ImageView::Encoded(_))
     ));
     let control = Rc::new(Control::default());
     control.complete();

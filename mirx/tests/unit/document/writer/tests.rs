@@ -10,7 +10,7 @@ use crate::document::{
 use crate::extension::SourcePolicy;
 use crate::wire::{read_u16_le, read_u32_le};
 use crate::{
-    FlatImageInput, ImageView, Layout, Reader, TrailingBytesPolicy, encode_chunks, encode_flat,
+    FlatImageInput, FlatImageView, Layout, Reader, TrailingBytesPolicy, encode_chunks, encode_flat,
 };
 
 const CUSTOM_A: ChunkType = match ChunkType::new(0xa001) {
@@ -72,21 +72,21 @@ fn flat_plan<'document>(
 }
 
 fn image_payload(padding: u32) -> Vec<u8> {
-    let payload = crate::ImageAsset::new(1, 1, ColorFormat::A8, 1, Cow::Borrowed(&[0x5a]))
-        .encode_payload()
+    let payload = crate::FlatImageAsset::new(1, 1, ColorFormat::A8, 1, Cow::Borrowed(&[0x5a]))
+        .encode()
         .unwrap();
     crate::image::test_support::pad_data(payload, padding as usize, 2)
 }
 
 fn padded_image_payload(padding: u32) -> Vec<u8> {
-    let payload = crate::ImageAsset::new(
+    let payload = crate::FlatImageAsset::new(
         1,
         2,
         ColorFormat::A8,
         4,
         Cow::Borrowed(&[0x11, 0xa1, 0xa2, 0xa3, 0x22, 0xb1, 0xb2, 0xb3]),
     )
-    .encode_payload()
+    .encode()
     .unwrap();
     crate::image::test_support::pad_data(payload, padding as usize, 2)
 }
@@ -299,7 +299,7 @@ fn malformed_image_remains_verbatim_and_following_payloads_realign() {
     let plan = chunk_plan(&document, &EncodeOptions::new());
     let placements: Vec<_> = plan.placements().collect();
     assert_eq!(align_relative(93, 33, 4), Ok(95));
-    assert!(ImageView::open_payload_at(&malformed, 95).is_err());
+    assert!(FlatImageView::open_at(&malformed, 95).is_err());
     assert_eq!(placements[0].chunk_offset, 92);
     assert_eq!(placements[0].output_range, 92..93);
     assert_eq!(placements[1].chunk_offset, 96);
@@ -885,7 +885,7 @@ fn force_chunk_flat_emits_one_canonical_segmented_image() {
     assert_eq!(surface.surface().height(), height);
     assert_eq!(surface.plane(0).unwrap().memory().stride(), stride);
 
-    let image = ImageView::open_payload_at(payload, 60).unwrap();
+    let image = FlatImageView::open_at(payload, 60).unwrap();
     assert_eq!(image.main(), main);
     assert_eq!(image.extra(), Some(alpha.as_slice()));
 }

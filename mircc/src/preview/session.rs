@@ -1455,8 +1455,6 @@ fn extract_mrvm_from_mirx(mirx_bytes: &[u8]) -> Result<Vec<u8>, String> {
         mirx::Reader::open(mirx_bytes).map_err(|err| format!("invalid MIRX container: {err:?}"))?;
     let chunk = reader
         .primary()
-        .ok()
-        .flatten()
         .filter(|c| c.chunk_type() == mirx::ChunkType::MODULE)
         .or_else(|| {
             reader

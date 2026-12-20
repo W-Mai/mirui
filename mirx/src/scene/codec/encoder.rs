@@ -24,6 +24,21 @@ pub enum VectorEncodeError {
     AllocationFailed,
 }
 
+impl core::fmt::Display for VectorEncodeError {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        match self {
+            Self::InvalidPayload(err) => write!(f, "invalid VECTOR scene: {err}"),
+            Self::BufferTooSmall { needed, available } => write!(
+                f,
+                "VECTOR output buffer too small: needed {needed} bytes, available {available}"
+            ),
+            Self::AllocationFailed => f.write_str("VECTOR encode allocation failed"),
+        }
+    }
+}
+
+impl core::error::Error for VectorEncodeError {}
+
 impl From<VectorReadError> for VectorEncodeError {
     fn from(value: VectorReadError) -> Self {
         Self::InvalidPayload(value)
@@ -32,7 +47,7 @@ impl From<VectorReadError> for VectorEncodeError {
 
 impl Scene {
     /// Returns the exact size of this scene's canonical VECTOR payload.
-    pub fn encoded_payload_len(&self) -> Result<usize, VectorEncodeError> {
+    pub fn encoded_len(&self) -> Result<usize, VectorEncodeError> {
         Ok(self.payload_plan()?.encoded_len())
     }
 
@@ -40,12 +55,12 @@ impl Scene {
     ///
     /// The complete scene is validated before output capacity is inspected.
     /// Errors leave `out` unchanged, and success preserves any unused suffix.
-    pub fn encode_payload_into(&self, out: &mut [u8]) -> Result<usize, VectorEncodeError> {
+    pub fn encode_into(&self, out: &mut [u8]) -> Result<usize, VectorEncodeError> {
         self.payload_plan()?.copy_payload_into(out)
     }
 
     /// Allocates and encodes one exact-length canonical VECTOR payload.
-    pub fn encode_payload(&self) -> Result<Vec<u8>, VectorEncodeError> {
+    pub fn encode(&self) -> Result<Vec<u8>, VectorEncodeError> {
         self.payload_plan()?.payload_to_vec()
     }
 
@@ -472,11 +487,17 @@ fn paint_len(paint: &Paint) -> Result<usize, VectorEncodeError> {
     match paint {
         Paint::Color(_) => Ok(5),
         Paint::LinearGradient(gradient) => {
+            if !crate::scene::GradientStop::sequence_is_valid(&gradient.stops) {
+                return Err(invalid_scene(CodecError::InvalidGradientStops));
+            }
             let mut len = CheckedLen::new(43);
             len.add(wire_collection_len(gradient.stops.len(), 4, 8)?)?;
             Ok(len.get())
         }
         Paint::RadialGradient(gradient) => {
+            if !crate::scene::GradientStop::sequence_is_valid(&gradient.stops) {
+                return Err(invalid_scene(CodecError::InvalidGradientStops));
+            }
             let mut len = CheckedLen::new(51);
             len.add(wire_collection_len(gradient.stops.len(), 4, 8)?)?;
             Ok(len.get())
@@ -838,23 +859,20 @@ mod tests {
     }
 
     fn assert_same_bytes(scene: &Scene) {
-        assert_eq!(scene.encode_payload().unwrap(), scene.encode().unwrap());
+        assert_eq!(scene.encode().unwrap(), scene.encode().unwrap());
     }
 
     #[test]
     fn checked_encoder_matches_legacy_for_every_wire_shape() {
         let scene = representative_scene();
         let legacy = scene.encode().unwrap();
-        let needed = scene.encoded_payload_len().unwrap();
+        let needed = scene.encoded_len().unwrap();
         assert_eq!(needed, legacy.len());
-        assert_eq!(scene.encode_payload().unwrap(), legacy);
-        assert_eq!(
-            scene.encode_payload().unwrap(),
-            scene.encode_payload().unwrap()
-        );
+        assert_eq!(scene.encode().unwrap(), legacy);
+        assert_eq!(scene.encode().unwrap(), scene.encode().unwrap());
 
         let mut out = vec![0xa5; needed + 3];
-        assert_eq!(scene.encode_payload_into(&mut out), Ok(needed));
+        assert_eq!(scene.encode_into(&mut out), Ok(needed));
         assert_eq!(&out[..needed], legacy);
         assert_eq!(&out[needed..], &[0xa5; 3]);
         assert_eq!(Scene::preflight(&legacy, &PayloadLimits::HOST), Ok(()));
@@ -892,16 +910,13 @@ mod tests {
             SceneOp::GroupEnd,
         ]);
 
+        assert_eq!(without.encode().unwrap(), with_identity.encode().unwrap());
         assert_eq!(
-            without.encode_payload().unwrap(),
-            with_identity.encode_payload().unwrap()
+            with_perspective.encoded_len().unwrap(),
+            without.encoded_len().unwrap() + Transform3D::WIRE_SIZE
         );
         assert_eq!(
-            with_perspective.encoded_payload_len().unwrap(),
-            without.encoded_payload_len().unwrap() + Transform3D::WIRE_SIZE
-        );
-        assert_eq!(
-            Scene::decode(&with_perspective.encode_payload().unwrap()).unwrap(),
+            Scene::decode(&with_perspective.encode().unwrap()).unwrap(),
             with_perspective
         );
     }
@@ -926,8 +941,8 @@ mod tests {
             Point::new(Fixed::ONE, Fixed::ZERO),
         )]);
         assert_eq!(
-            one.encoded_payload_len().unwrap(),
-            empty.encoded_payload_len().unwrap() + crate::scene::GlyphPose::WIRE_SIZE
+            one.encoded_len().unwrap(),
+            empty.encoded_len().unwrap() + crate::scene::GlyphPose::WIRE_SIZE
         );
 
         let invalid = make_scene(vec![crate::scene::GlyphPose::new(
@@ -936,14 +951,14 @@ mod tests {
             Point::ZERO,
         )]);
         assert_eq!(
-            invalid.encoded_payload_len(),
+            invalid.encoded_len(),
             Err(VectorEncodeError::InvalidPayload(VectorReadError::Codec(
                 CodecError::InvalidGlyphDirection
             )))
         );
         let mut output = [0xa5; 64];
         let before = output;
-        assert!(invalid.encode_payload_into(&mut output).is_err());
+        assert!(invalid.encode_into(&mut output).is_err());
         assert_eq!(output, before);
     }
 
@@ -961,8 +976,8 @@ mod tests {
             TAG_EOF,
         ];
         let scene = Scene::default();
-        assert_eq!(scene.encoded_payload_len(), Ok(expected.len()));
-        assert_eq!(scene.encode_payload().as_deref(), Ok(expected.as_slice()));
+        assert_eq!(scene.encoded_len(), Ok(expected.len()));
+        assert_eq!(scene.encode().as_deref(), Ok(expected.as_slice()));
     }
 
     #[test]
@@ -1049,7 +1064,7 @@ mod tests {
             SceneOp::GroupEnd,
             SceneOp::GroupEnd,
         ]);
-        let payload = scene.encode_payload().unwrap();
+        let payload = scene.encode().unwrap();
         let body = &payload[VectorChunkHeader::SIZE..];
         assert_eq!(body[0], TAG_GROUP_BEGIN);
         assert_eq!(body[6], TAG_GROUP_BEGIN);
@@ -1074,7 +1089,7 @@ mod tests {
             Scene::from_ops(vec![SceneOp::GroupEnd]),
             Scene::from_ops(vec![empty_group()]),
         ] {
-            assert_eq!(invalid.encoded_payload_len(), Err(group_error));
+            assert_eq!(invalid.encoded_len(), Err(group_error));
 
             let mut reserve_called = false;
             assert_eq!(
@@ -1088,19 +1103,16 @@ mod tests {
 
             let mut backing = [0xa5; 16];
             let before = backing;
-            assert_eq!(
-                invalid.encode_payload_into(&mut backing[3..13]),
-                Err(group_error)
-            );
+            assert_eq!(invalid.encode_into(&mut backing[3..13]), Err(group_error));
             assert_eq!(backing, before);
         }
 
         let scene = representative_scene();
-        let needed = scene.encoded_payload_len().unwrap();
+        let needed = scene.encoded_len().unwrap();
         let mut backing = vec![0xa5; needed + 8];
         let before = backing.clone();
         assert_eq!(
-            scene.encode_payload_into(&mut backing[3..3 + needed - 1]),
+            scene.encode_into(&mut backing[3..3 + needed - 1]),
             Err(VectorEncodeError::BufferTooSmall {
                 needed,
                 available: needed - 1,
@@ -1109,7 +1121,7 @@ mod tests {
         assert_eq!(backing, before);
 
         assert_eq!(
-            scene.encode_payload_into(&mut backing[3..3 + needed + 2]),
+            scene.encode_into(&mut backing[3..3 + needed + 2]),
             Ok(needed)
         );
         assert_eq!(&backing[..3], &[0xa5; 3]);
@@ -1119,7 +1131,7 @@ mod tests {
     #[test]
     fn allocation_failure_is_reported_after_exact_sizing() {
         let scene = representative_scene();
-        let needed = scene.encoded_payload_len().unwrap();
+        let needed = scene.encoded_len().unwrap();
         let mut reserve_called = false;
         assert_eq!(
             scene.encode_payload_with(|out, requested| {

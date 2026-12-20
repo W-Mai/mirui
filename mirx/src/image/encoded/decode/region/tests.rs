@@ -31,7 +31,7 @@ fn exact_sub_byte_regions_bound_staging_and_deduplicate_checksum_partitions() {
         let image = EncodedImageView::open(&payload).unwrap();
         let mut slots = [None];
         let groups = image
-            .groups_into(&mut slots, &mut CoverageBudget::new(1000))
+            .groups_into_budget(&mut slots, &mut CoverageBudget::new(1000))
             .unwrap();
         let requested = surface.region(4, 0, 1, 2).unwrap();
         let requirements = SurfaceRequirements::new()
@@ -122,7 +122,7 @@ fn planar_yuv_queries_project_chroma_and_preserve_odd_outer_edges() {
     let image = EncodedImageView::open(&payload).unwrap();
     let mut slots = [None; 2];
     let groups = image
-        .groups_into(&mut slots, &mut CoverageBudget::new(1000))
+        .groups_into_budget(&mut slots, &mut CoverageBudget::new(1000))
         .unwrap();
     let plan = groups
         .decode_region_plan(
@@ -189,7 +189,7 @@ fn unselected_syntax_is_not_decoded_but_declared_checksum_expansion_remains_requ
             let image = EncodedImageView::open(&payload).unwrap();
             let mut slots = [None; 2];
             let groups = image
-                .groups_into(&mut slots, &mut CoverageBudget::new(1000))
+                .groups_into_budget(&mut slots, &mut CoverageBudget::new(1000))
                 .unwrap();
             assert!(
                 groups
@@ -220,7 +220,7 @@ fn unselected_syntax_is_not_decoded_but_declared_checksum_expansion_remains_requ
             let image = EncodedImageView::open(&payload).unwrap();
             let mut slots = [None; 2];
             let groups = image
-                .groups_into(&mut slots, &mut CoverageBudget::new(1000))
+                .groups_into_budget(&mut slots, &mut CoverageBudget::new(1000))
                 .unwrap();
             assert_eq!(
                 groups

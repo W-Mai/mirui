@@ -907,7 +907,7 @@ fn copackaged_i18n_overlay_scoped_to_module_lifecycle() {
     let mrvm = b.encode();
 
     let mut doc = mirx::Document::new();
-    doc.push_module(mrvm).expect("push module");
+    doc.push_module(&mrvm).expect("push module");
     let meta = mirx::meta::Meta::from_entries(vec![mirx::meta::MetaEntry::text(
         "en-US:vm.hello",
         "Hello from MIRX",
@@ -1051,10 +1051,7 @@ fn module_package_bundles_mrvm_and_mirx_assets_independently_of_mircc() {
         .expect("package plain mirx");
     let plain_reader = mirx::Reader::open(&plain_mirx).expect("open plain mirx");
     assert_eq!(
-        plain_reader
-            .primary()
-            .expect("primary")
-            .map(|c| c.chunk_type()),
+        plain_reader.primary().map(|c| c.chunk_type()),
         Some(mirx::ChunkType::MODULE)
     );
 

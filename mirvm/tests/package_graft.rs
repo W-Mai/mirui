@@ -24,7 +24,8 @@ use mirvm::{
 use mirx::coding::{Lz4, Rle};
 use mirx::document::EncodeOptions;
 use mirx::image::{
-    ColorDescription, ColorFormat, EncodedImageAsset, ImageAsset, SampleLayout, SurfaceDescriptor,
+    ColorDescription, ColorFormat, EncodedImageAsset, FlatImageAsset, SampleLayout,
+    SurfaceDescriptor,
 };
 use mirx::meta::{Meta, MetaEntry};
 use mirx::reader::PayloadLimits;
@@ -106,7 +107,7 @@ fn encoded_lz4_image_mirx() -> Vec<u8> {
 
 fn flat_rgb565_image_mirx() -> Vec<u8> {
     let pixels = vec![0x1fu8; 2 * 2 * 2];
-    let asset = ImageAsset::new(2, 2, ColorFormat::RGB565, 4, Cow::Borrowed(&pixels));
+    let asset = FlatImageAsset::new(2, 2, ColorFormat::RGB565, 4, Cow::Borrowed(&pixels));
     let doc = Document::new_flat(asset).unwrap();
     assert_eq!(doc.layout(), Layout::Flat);
     doc.encode(&EncodeOptions::default()).unwrap()
@@ -340,7 +341,6 @@ fn package_rejects_duplicate_and_already_bundled_inputs() {
         .unwrap()
         .primary()
         .unwrap()
-        .unwrap()
         .module()
         .unwrap()
         .unwrap()
@@ -363,7 +363,7 @@ fn indexed_color_images_package_and_decode_pixel_accurately() {
         240, 120, 40, 255, // index 1
     ];
     let i1_pixels: [u8; 2] = [0b1000_0000, 0b0100_0000];
-    let i1_asset = ImageAsset::new(2, 2, ColorFormat::I1, 1, Cow::Borrowed(&i1_pixels))
+    let i1_asset = FlatImageAsset::new(2, 2, ColorFormat::I1, 1, Cow::Borrowed(&i1_pixels))
         .with_extra(Cow::Borrowed(&i1_palette));
 
     // 2. Flat I4 image promoted during packaging (2x1: indices [3, 12] => byte 0x3C)
@@ -372,7 +372,7 @@ fn indexed_color_images_package_and_decode_pixel_accurately() {
     i4_palette[12 * 4..12 * 4 + 4].copy_from_slice(&[200, 30, 210, 255]);
     let i4_pixels = [0x3Cu8];
     let i4_flat_mirx = Document::new_flat(
-        ImageAsset::new(2, 1, ColorFormat::I4, 1, Cow::Borrowed(&i4_pixels))
+        FlatImageAsset::new(2, 1, ColorFormat::I4, 1, Cow::Borrowed(&i4_pixels))
             .with_extra(Cow::Borrowed(&i4_palette)),
     )
     .unwrap()
@@ -613,7 +613,7 @@ fn frames_graft_playback_completion_reload_and_unload() {
     let payload = encoded.payload().to_vec();
     let mut source = Document::new();
     source
-        .push_frames_with_flags(encoded, ChunkFlags::CRITICAL)
+        .push_frames_with_flags(&encoded, ChunkFlags::CRITICAL)
         .unwrap();
     let source = source.encode(&EncodeOptions::new()).unwrap();
     let original = Reader::open(&source).unwrap().chunks().next().unwrap();
@@ -716,7 +716,7 @@ fn frames_pack_rejects_unsupported_layout_and_shared_image_name() {
         Err(PackageError::InvalidFrames(name)) if name == "anim"
     ));
     let frames = animation_frames(SampleLayout::RGBA8888, &[0; 8], &[255; 8]);
-    let image = ImageAsset::new(1, 1, ColorFormat::RGBA8888, 4, Cow::Borrowed(&[0; 4]));
+    let image = FlatImageAsset::new(1, 1, ColorFormat::RGBA8888, 4, Cow::Borrowed(&[0; 4]));
     assert!(matches!(
         ModulePackage::new(animation_mrvm()).with_frames("anim", frames)
             .with_image("anim", image).encode_mirx(),
@@ -791,7 +791,7 @@ fn indexed_color_images_enforce_per_image_and_cumulative_rgba_budgets() {
         usize::from(oversized_w) * usize::from(oversized_h) * 4 > MAX_BUNDLED_IMAGE_DECODED_BYTES
     );
     let oversized_i1_pixels = vec![0xAAu8; usize::from(oversized_w / 8) * usize::from(oversized_h)];
-    let oversized_i1 = ImageAsset::new(
+    let oversized_i1 = FlatImageAsset::new(
         u32::from(oversized_w),
         u32::from(oversized_h),
         ColorFormat::I1,
@@ -859,7 +859,7 @@ fn indexed_color_images_enforce_per_image_and_cumulative_rgba_budgets() {
     assert!(tile_rgba * 6 > MAX_BUNDLED_TOTAL_IMAGE_DECODED_BYTES);
     let tile_pixels = vec![0x55u8; usize::from(tile_w / 8) * usize::from(tile_h)];
     let make_tile = || {
-        ImageAsset::new(
+        FlatImageAsset::new(
             u32::from(tile_w),
             u32::from(tile_h),
             ColorFormat::I1,
@@ -959,7 +959,7 @@ fn retained_font_pins_only_its_original_package_until_the_last_handle_drops() {
 fn aggregate_asset_budget_rejects_a_second_decode_before_publishing_anything() {
     use mirvm::{VmError, VmLimits};
     let pixels = vec![0x1fu8; 64 * 48 * 2];
-    let image = ImageAsset::new(64, 48, ColorFormat::RGB565, 128, Cow::Borrowed(&pixels));
+    let image = FlatImageAsset::new(64, 48, ColorFormat::RGB565, 128, Cow::Borrowed(&pixels));
     let encoded = Document::new_flat(image)
         .unwrap()
         .encode(&EncodeOptions::default())
@@ -1056,14 +1056,20 @@ fn bundle_from_mirx_with_forwards_custom_payload_limits_to_reader() {
     for _ in 0..frame_count {
         encoder.push(&[0x3C, 0xC3]).unwrap();
     }
-    let mut doc = Document::new_with_limits(PayloadLimits::HOST);
+    let mut doc = Document::new_with_limits(&PayloadLimits::HOST);
     let id = doc
-        .push_frames_with_flags(encoder.finish().unwrap(), ChunkFlags::CRITICAL)
+        .push_frames_with_flags(&encoder.finish().unwrap(), ChunkFlags::CRITICAL)
         .unwrap();
     doc.set_primary(id).unwrap();
     let bytes = doc.encode(&EncodeOptions::default()).unwrap();
 
-    assert!(mirx::Reader::open(&bytes).is_err());
+    assert!(
+        mirx::Reader::open_for::<mirx::frames::FramesView<'_>>(
+            &bytes,
+            &mirx::reader::ReadOptions::new()
+        )
+        .is_err()
+    );
     assert!(BundleFrames::from_mirx(&bytes).is_err());
     BundleFrames::from_mirx_with(&bytes, &PayloadLimits::HOST)
         .expect("BundleFrames::from_mirx_with must forward HOST limits to Reader");

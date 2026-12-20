@@ -5,7 +5,9 @@ use alloc::vec::Vec;
 use mirui::core::resource::{ResourceManager, SharedBytes};
 use mirui::render::mirx_frames::MirxFramesPlan;
 use mirui::render::texture::{AlignedBytes, MirxTextureOptions, SharedTexturePixels, Texture};
-use mirx::frames::{FrameCursor, FrameGroupSlot, FramesView, OwnedFramesPlaybackPlan};
+use mirx::frames::{
+    FrameCursor, FrameGroupSlot, FramesView, OwnedFramesPlaybackPlan, OwnedPlaybackStorage,
+};
 use mirx::image::BufferRequirements;
 
 use crate::error::VmError;
@@ -150,10 +152,12 @@ impl BundledPlayback {
         let mut session = self
             .plan
             .bind(
-                &mut self.groups,
-                canvas,
-                self.workspace.as_mut_slice(),
-                self.backup.as_mut_slice(),
+                OwnedPlaybackStorage {
+                    groups: &mut self.groups,
+                    canvas,
+                    workspace: self.workspace.as_mut_slice(),
+                    backup: self.backup.as_mut_slice(),
+                },
                 &self.cursor,
             )
             .ok()?;

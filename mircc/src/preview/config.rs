@@ -194,8 +194,6 @@ fn sniff_mirx_target(path: &Path, bytes: &[u8]) -> Result<PreviewTarget, String>
     }
     let primary_type = reader
         .primary()
-        .ok()
-        .flatten()
         .map(|c| c.chunk_type())
         .or_else(|| reader.chunks().next().map(|c| c.chunk_type()));
     let kind = match primary_type {

@@ -6,8 +6,8 @@ mod support;
 
 use mirx::frames::{FrameSequence, FramesEncoder};
 use mirx::image::{
-    ColorDescription, ColorFormat, ImageAsset, PlaneMemoryLayout, RawImageAsset, RawImageLayout,
-    RawImageView, SampleLayout, SurfaceDescriptor, SurfaceRequirements,
+    ColorDescription, ColorFormat, FlatImageAsset, PlaneMemoryLayout, RawImageAsset,
+    RawImageLayout, SampleLayout, SurfaceDescriptor, SurfaceRequirements, SurfaceView,
 };
 use mirx::meta::{Meta, MetaEntry};
 use mirx::palette::Palette;
@@ -219,7 +219,7 @@ fn media_windows_scan_without_owning_the_directory_or_samples() {
         assert_eq!(
             raw.plane(0),
             Some(
-                RawImageView::open(&bytes)
+                SurfaceView::open(&bytes)
                     .unwrap()
                     .plane(0)
                     .unwrap()
@@ -270,7 +270,7 @@ fn media_windows_scan_without_owning_the_directory_or_samples() {
         assert_eq!(
             raw.finish().unwrap().plane(0),
             Some(
-                RawImageView::open(&bytes)
+                SurfaceView::open(&bytes)
                     .unwrap()
                     .plane(0)
                     .unwrap()
@@ -297,7 +297,7 @@ fn container_windows_share_reader_validation_without_payload_allocations() {
         assert_eq!(layout.chunk_count(), 2);
         assert_eq!(
             layout.primary_type(),
-            expected.primary().unwrap().map(|chunk| chunk.chunk_type())
+            expected.primary().map(|chunk| chunk.chunk_type())
         );
         assert_eq!(layout.flat_image(), None);
         assert_eq!(layout.chunk_record_range(usize::MAX), None);
@@ -335,7 +335,7 @@ fn flat_windows_reuse_packed_geometry_without_reading_samples() {
         let stride = format.minimum_stride(3).unwrap() + 2;
         let main = vec![7; stride as usize * 2];
         let extra = vec![0; format.extra_size(3, 2, stride).unwrap() as usize];
-        let mut image = ImageAsset::new(3, 2, format, stride, Cow::Borrowed(&main));
+        let mut image = FlatImageAsset::new(3, 2, format, stride, Cow::Borrowed(&main));
         if !extra.is_empty() {
             image = image.with_extra(Cow::Borrowed(&extra));
         }
@@ -457,7 +457,7 @@ fn sectioned_frames_authoring_and_inspection_allocate_nothing() {
         assert_eq!(timeline.cycle_duration_ticks(), 80);
         assert_eq!(timeline.locate(40).unwrap().frame(), 1);
         let plan = frames
-            .playback_plan_for(request, PayloadLimits::EMBEDDED, &mut slots)
+            .playback_plan_for(request, &PayloadLimits::EMBEDDED, &mut slots)
             .unwrap();
         assert!(plan.access_capabilities().supports_random_frame());
         assert_eq!(plan.canvas_requirements().byte_len(), 64);
@@ -505,7 +505,7 @@ fn frequency_authoring_preflight_and_aligned_decode_allocate_nothing() {
         let image = EncodedImageView::open(&payload.0[..payload_len]).unwrap();
         let mut slots = [None];
         let groups = image
-            .groups_into(&mut slots, &mut CoverageBudget::new(1024))
+            .groups_into_budget(&mut slots, &mut CoverageBudget::new(1024))
             .unwrap();
         let plan = groups
             .decode_plan(
@@ -748,7 +748,7 @@ fn indexed_region_decode_borrows_palette_and_uses_only_caller_output_and_workspa
         let image = EncodedImageView::open(&payload).unwrap();
         let mut slots = [None];
         let groups = image
-            .groups_into(&mut slots, &mut CoverageBudget::new(1000))
+            .groups_into_budget(&mut slots, &mut CoverageBudget::new(1000))
             .unwrap();
         let plan = groups
             .decode_region_plan_for(
@@ -863,7 +863,7 @@ fn prepared_image_decode_uses_only_caller_output_workspace_and_borrowed_palette(
         let image = EncodedImageView::open(&payload).unwrap();
         let mut slots = [None];
         let groups = image
-            .groups_into(&mut slots, &mut CoverageBudget::new(1000))
+            .groups_into_budget(&mut slots, &mut CoverageBudget::new(1000))
             .unwrap();
         let plan = groups
             .decode_plan(
@@ -1234,7 +1234,7 @@ fn critical_encoded_reader_uses_no_decoder_or_group_allocation() {
             .encoded()
             .unwrap();
         let groups = image
-            .groups_into(&mut slots, &mut CoverageBudget::new(100))
+            .groups_into_budget(&mut slots, &mut CoverageBudget::new(100))
             .unwrap();
         groups
             .get(0)
@@ -1316,7 +1316,7 @@ fn constant_space_group_validation_has_no_hidden_table() {
 fn image_storage_dispatch_does_not_allocate_or_decode() {
     use mirx::{
         coding::Rle,
-        image::{EncodedImageAsset, ImageRef},
+        image::{EncodedImageAsset, ImageView},
     };
     let surface = SurfaceDescriptor::new(4, 2, SampleLayout::A8, ColorDescription::NONE).unwrap();
     let raw = RawImageAsset::new(surface, &[&[42; 8]]).encode().unwrap();
@@ -1324,7 +1324,7 @@ fn image_storage_dispatch_does_not_allocate_or_decode() {
         .encode()
         .unwrap();
     let (_, allocations) = count_allocations(|| {
-        let image = ImageRef::open_at(&raw, 0).unwrap();
+        let image = ImageView::open_at(&raw, 0).unwrap();
         assert_eq!(image.surface(), surface);
         assert_eq!(image.raw().unwrap().plane(0).unwrap().bytes(), &[42; 8]);
         assert!(image.encoded().is_none());
@@ -1335,7 +1335,7 @@ fn image_storage_dispatch_does_not_allocate_or_decode() {
                 .access_capabilities()
                 .supports_direct_borrow()
         );
-        let image = ImageRef::open_at(&encoded, 0).unwrap();
+        let image = ImageView::open_at(&encoded, 0).unwrap();
         assert_eq!(image.surface(), surface);
         assert!(image.raw().is_none());
         assert!(image.encoded().is_some());
@@ -1370,7 +1370,7 @@ fn encoded_image_authoring_and_decode_use_only_caller_storage() {
         assert_eq!(asset.matches_payload(&bytes[..size]), Ok(true));
         let view = EncodedImageView::open_at(&bytes[..size], 0).unwrap();
         let groups = view
-            .groups_into(&mut slots, &mut CoverageBudget::new(100))
+            .groups_into_budget(&mut slots, &mut CoverageBudget::new(100))
             .unwrap();
         assert!(groups.access_capabilities().unwrap().supports_region());
         assert_eq!(groups.validate_unit(0, 0), Ok(len as u32));
@@ -1660,14 +1660,14 @@ fn count_allocations<T>(operation: impl FnOnce() -> T) -> (T, usize) {
 
 fn typed_container() -> Vec<u8> {
     let pixels = [0x00, 0x40, 0x80, 0xff];
-    let image = ImageAsset::new(2, 2, ColorFormat::A8, 2, Cow::Borrowed(&pixels))
-        .encode_payload()
+    let image = FlatImageAsset::new(2, 2, ColorFormat::A8, 2, Cow::Borrowed(&pixels))
+        .encode()
         .unwrap();
     let meta = Meta::from_entries(vec![MetaEntry::text("name", "fixture")])
-        .encode_payload()
+        .encode()
         .unwrap();
     let palette = Palette::from_colors(vec![Color::rgba(1, 2, 3, 4), Color::rgba(5, 6, 7, 8)])
-        .encode_payload()
+        .encode()
         .unwrap();
     let sequence = FrameSequence::new(1, 1_000, 40).unwrap();
     let surface = SurfaceDescriptor::new(2, 2, SampleLayout::A8, ColorDescription::NONE).unwrap();
@@ -1753,7 +1753,7 @@ fn image_plane_geometry_allocates_nothing() {
 fn raw_image_open_and_plane_iteration_allocate_nothing() {
     let bytes = raw_a8_media_payload();
     let (observed, allocations) = count_allocations(|| {
-        let image = RawImageView::open(&bytes).unwrap();
+        let image = SurfaceView::open(&bytes).unwrap();
         let plane = image.planes().next().unwrap();
         (
             image.plane_count(),
@@ -1786,7 +1786,7 @@ fn raw_image_sizing_encoding_and_reopen_allocate_nothing() {
         let view = asset.view().unwrap();
         let written = view.encode_into(&mut output).unwrap();
         assert!(view.matches_payload(&output[..written]).unwrap());
-        let image = RawImageView::open(&output[..written]).unwrap();
+        let image = SurfaceView::open(&output[..written]).unwrap();
         (
             written,
             image.plane_count(),
@@ -1835,10 +1835,10 @@ fn image_surface_memory_planning_allocates_nothing() {
 #[test]
 fn decoded_surface_views_allocate_nothing_and_keep_plane_pointers() {
     let payload = raw_a8_media_payload();
-    let image = RawImageView::open(&payload).unwrap();
+    let image = SurfaceView::open(&payload).unwrap();
     let pixel_pointer = image.plane(0).unwrap().bytes().as_ptr();
     let ((wire_view, authored_view), allocations) = count_allocations(|| {
-        let view = image.view();
+        let view = image;
         let planes = [view.plane(0).unwrap().bytes()];
         let authored = RawImageAsset::new(view.surface(), &planes).view().unwrap();
         assert_eq!(view.planes().len(), 1);
@@ -2119,7 +2119,7 @@ fn encoded_image_open_prepare_and_integrity_allocate_nothing() {
     let (_, allocations) = count_allocations(|| {
         let image = EncodedImageView::open(&bytes).unwrap();
         let groups = image
-            .groups_into(&mut workspace, &mut CoverageBudget::new(10))
+            .groups_into_budget(&mut workspace, &mut CoverageBudget::new(10))
             .unwrap();
         assert_eq!(
             groups.get(0).unwrap().get(0).unwrap().data().as_ptr(),

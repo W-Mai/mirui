@@ -6,7 +6,7 @@ use alloc::vec::Vec;
 use super::*;
 use crate::header::CHUNK_FILE_HEADER_LEN;
 use crate::{
-    ColorFormat, FlatImageInput, ImageAsset, ImageChunkInput, ImagePayloadError,
+    ColorFormat, FlatImageAsset, FlatImageInput, ImageChunkInput, ImagePayloadError,
     TrailingBytesPolicy, crc32, encode_chunk_image, encode_chunks, encode_flat,
 };
 
@@ -480,7 +480,7 @@ fn complete_snapshot_distinguishes_origin_and_document_state_variants() {
 
     let authored_main = [1, 2, 3, 4];
     let authored_flat = Document::new_flat(
-        ImageAsset::new(3, 2, ColorFormat::I4, 2, Cow::Borrowed(&authored_main))
+        FlatImageAsset::new(3, 2, ColorFormat::I4, 2, Cow::Borrowed(&authored_main))
             .with_extra(Cow::Owned(vec![0xa5; 64])),
     )
     .unwrap();
@@ -792,7 +792,7 @@ fn flat_replacement_errors_and_noops_preserve_the_complete_snapshot() {
     let mut document = Document::open(&source).unwrap();
     let before = snapshot(&document);
 
-    let result = document.replace_flat_image(ImageAsset::new(
+    let result = document.replace_flat_image(FlatImageAsset::new(
         2,
         2,
         ColorFormat::A8,
@@ -809,7 +809,7 @@ fn flat_replacement_errors_and_noops_preserve_the_complete_snapshot() {
         }),
     );
 
-    let result = document.replace_flat_image(ImageAsset::new(
+    let result = document.replace_flat_image(FlatImageAsset::new(
         2,
         2,
         ColorFormat::A8,
@@ -826,7 +826,7 @@ fn flat_replacement_errors_and_noops_preserve_the_complete_snapshot() {
         }),
     );
 
-    let result = document.replace_flat_image(ImageAsset::new(
+    let result = document.replace_flat_image(FlatImageAsset::new(
         3,
         2,
         ColorFormat::I4,
@@ -845,7 +845,7 @@ fn flat_replacement_errors_and_noops_preserve_the_complete_snapshot() {
 
     document
         .replace_flat_image(
-            ImageAsset::new(2, 2, ColorFormat::A8, 2, Cow::Owned(vec![1, 2, 3, 4]))
+            FlatImageAsset::new(2, 2, ColorFormat::A8, 2, Cow::Owned(vec![1, 2, 3, 4]))
                 .with_extra(Cow::Owned(Vec::new())),
         )
         .unwrap();
@@ -871,7 +871,7 @@ fn payload_backed_flat_failures_preserve_backing_and_plane_ranges() {
     let result = document.promote_to_chunk_with(|_, _| Err(EditError::AllocationFailed));
     assert_atomic_error(&document, &before, result, EditError::AllocationFailed);
 
-    let result = document.replace_flat_image(ImageAsset::new(
+    let result = document.replace_flat_image(FlatImageAsset::new(
         2,
         2,
         ColorFormat::A8,
@@ -891,7 +891,7 @@ fn payload_backed_flat_failures_preserve_backing_and_plane_ranges() {
 
 #[test]
 fn flat_replacement_blockers_precede_payload_validation_atomically() {
-    let bad_asset = || ImageAsset::new(2, 2, ColorFormat::A8, 2, Cow::Owned(vec![0; 3]));
+    let bad_asset = || FlatImageAsset::new(2, 2, ColorFormat::A8, 2, Cow::Owned(vec![0; 3]));
 
     let mut chunk = Document::new();
     let before = snapshot(&chunk);
@@ -922,7 +922,7 @@ fn flat_replacement_blockers_precede_payload_validation_atomically() {
 #[test]
 fn typed_image_push_failures_preserve_complete_state() {
     let stride = ColorFormat::A8.minimum_stride(2).unwrap();
-    let bad_asset = || ImageAsset::new(2, 2, ColorFormat::A8, stride, Cow::Owned(vec![0; 3]));
+    let bad_asset = || FlatImageAsset::new(2, 2, ColorFormat::A8, stride, Cow::Owned(vec![0; 3]));
 
     let mut chunk = Document::new();
     chunk.next_id = u32::MAX;
@@ -931,7 +931,7 @@ fn typed_image_push_failures_preserve_complete_state() {
     assert_atomic_error(&chunk, &before, result, EditError::ChunkIdExhausted);
 
     let flat_main = [1, 2, 3, 4];
-    let mut flat = Document::new_flat(ImageAsset::new(
+    let mut flat = Document::new_flat(FlatImageAsset::new(
         2,
         2,
         ColorFormat::A8,
@@ -965,7 +965,7 @@ fn typed_image_replace_failures_and_noops_preserve_complete_state() {
     ]);
     let mut document = Document::from_vec(source).unwrap();
     let before = snapshot(&document);
-    let bad_asset = ImageAsset::new(2, 2, ColorFormat::A8, stride, Cow::Owned(vec![0; 3]));
+    let bad_asset = FlatImageAsset::new(2, 2, ColorFormat::A8, stride, Cow::Owned(vec![0; 3]));
 
     let result = document.replace_image(id(99), &bad_asset);
     assert_atomic_error(&document, &before, result, EditError::InvalidChunkId);
@@ -986,7 +986,7 @@ fn typed_image_replace_failures_and_noops_preserve_complete_state() {
     document
         .replace_image(
             id(0),
-            &ImageAsset::new(2, 2, ColorFormat::A8, stride, Cow::Borrowed(&main)),
+            &FlatImageAsset::new(2, 2, ColorFormat::A8, stride, Cow::Borrowed(&main)),
         )
         .unwrap();
     assert_eq!(snapshot(&document), before);
@@ -997,7 +997,7 @@ fn typed_image_replace_failures_and_noops_preserve_complete_state() {
     let changed = [8; 4];
     let result = reserved.replace_image(
         id(0),
-        &ImageAsset::new(2, 2, ColorFormat::A8, stride, Cow::Borrowed(&changed)),
+        &FlatImageAsset::new(2, 2, ColorFormat::A8, stride, Cow::Borrowed(&changed)),
     );
     assert_atomic_error(
         &reserved,

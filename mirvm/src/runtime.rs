@@ -6241,7 +6241,7 @@ fn decode_bundle_assets(
                 });
             }
             BundleAssetKind::I18n => {
-                let meta_view = mirx::meta::MetaView::open_payload(
+                let meta_view = mirx::meta::MetaView::open(
                     chunk.payload(),
                     &mirx::reader::PayloadLimits::EMBEDDED,
                 )
@@ -6382,7 +6382,7 @@ fn charge_bundled_image_bytes(
 }
 
 fn decode_bundled_mirx_image(
-    image: mirx::image::ImageRef<'_>,
+    image: mirx::image::ImageView<'_>,
     budget: &mut AssetBudget,
     cumulative_bytes: &mut usize,
     per_image_budget: usize,

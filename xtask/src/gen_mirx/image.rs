@@ -4,7 +4,7 @@ use std::process::Command;
 
 use mirx::{
     Reader,
-    image::{BufferRequirements, CoverageBudget, DecodeRequest, SurfaceMemoryPlan, SurfaceView},
+    image::{BufferRequirements, DecodeRequest, SurfaceMemoryPlan, SurfaceView},
     reader::PayloadLimits,
 };
 
@@ -123,7 +123,6 @@ impl Options {
         }
         let primary = reader
             .primary()
-            .map_err(|error| format!("cannot resolve generated primary image: {error:?}"))?
             .ok_or("generated MIRX has no primary IMAGE")?;
         let image = primary
             .image()
@@ -294,7 +293,6 @@ fn inspect_output(bytes: &[u8], request: DecodeRequest) -> Result<OutputReport> 
     }
     let entry = reader
         .primary()
-        .map_err(|error| format!("generated IMAGE primary is invalid: {error:?}"))?
         .ok_or("generated container has no primary IMAGE chunk")?;
     let image = entry
         .image()
@@ -311,9 +309,8 @@ fn inspect_output(bytes: &[u8], request: DecodeRequest) -> Result<OutputReport> 
 
     let encoded = image.encoded().expect("IMAGE storage variant");
     let mut slots = vec![None; encoded.group_count()];
-    let mut budget = CoverageBudget::new(PayloadLimits::HOST.max_raster_work());
     let groups = encoded
-        .groups_into(&mut slots, &mut budget)
+        .groups_into(&mut slots, &PayloadLimits::HOST)
         .map_err(|error| format!("generated IMAGE groups are invalid: {error:?}"))?;
     let plan = groups
         .decode_plan_for(request, &PayloadLimits::HOST)
@@ -619,10 +616,10 @@ mod tests {
     #[test]
     fn reports_flat_storage_without_a_chunk_primary() {
         use mirx::Document;
-        use mirx::image::{ColorFormat, ImageAsset, SurfaceRequirements};
+        use mirx::image::{ColorFormat, FlatImageAsset, SurfaceRequirements};
         use std::borrow::Cow;
 
-        let bytes = Document::new_flat(ImageAsset::new(
+        let bytes = Document::new_flat(FlatImageAsset::new(
             2,
             1,
             ColorFormat::RGBA8888,

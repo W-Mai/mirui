@@ -40,9 +40,9 @@ fn image_payload(
     let extra: Vec<_> = (0..format.extra_size(width, height, stride).unwrap())
         .map(|index| index as u8 ^ 0xa5)
         .collect();
-    let asset = ImageAsset::new(width, height, format, stride, Cow::Borrowed(&main))
+    let asset = FlatImageAsset::new(width, height, format, stride, Cow::Borrowed(&main))
         .with_extra(Cow::Borrowed(&extra));
-    crate::image::test_support::pad_data(asset.encode_payload().unwrap(), padding as usize, 0)
+    crate::image::test_support::pad_data(asset.encode().unwrap(), padding as usize, 0)
 }
 
 fn push_image<'a>(document: &mut Document<'a>, payload: PayloadInput<'a>) -> ChunkId {
@@ -146,7 +146,7 @@ fn promoted_image_demotes_without_copying_and_ids_are_not_reused() {
 fn borrowed_and_owned_unplaced_payloads_keep_their_storage() {
     for data_offset in 32..=35 {
         let borrowed = image_payload(ColorFormat::A8, 2, 2, 2, data_offset % 4);
-        let expected_main = ImageView::open_payload(&borrowed).unwrap().main().as_ptr();
+        let expected_main = FlatImageView::open(&borrowed).unwrap().main().as_ptr();
         let mut document = Document::new();
         push_image(&mut document, PayloadInput::Borrowed(&borrowed));
         assert_eq!(document.demote_to_flat(), Ok(true));
@@ -160,7 +160,7 @@ fn borrowed_and_owned_unplaced_payloads_keep_their_storage() {
     let pointer = owned.as_ptr();
     let capacity = owned.capacity();
     let main_offset = crate::image::test_support::data_offset(&owned);
-    let extra_offset = ImageView::open_payload(&owned)
+    let extra_offset = FlatImageView::open(&owned)
         .unwrap()
         .extra()
         .unwrap()
@@ -197,7 +197,7 @@ fn payload_backed_flat_survives_exact_replacement_and_forced_chunk_encoding() {
     let height = 2;
     let stride = format.minimum_stride(width).unwrap();
     let payload = image_payload(format, width, height, stride, 3);
-    let view = ImageView::open_payload(&payload).unwrap();
+    let view = FlatImageView::open(&payload).unwrap();
     let expected_main = view.main().to_vec();
     let expected_extra = view.extra().unwrap().to_vec();
     let backing_pointer = payload.as_ptr();
@@ -209,7 +209,7 @@ fn payload_backed_flat_survives_exact_replacement_and_forced_chunk_encoding() {
     document.dirty = false;
     document
         .replace_flat_image(
-            ImageAsset::new(width, height, format, stride, Cow::Borrowed(&expected_main))
+            FlatImageAsset::new(width, height, format, stride, Cow::Borrowed(&expected_main))
                 .with_extra(Cow::Borrowed(&expected_extra)),
         )
         .unwrap();
@@ -248,8 +248,7 @@ fn payload_backed_flat_survives_exact_replacement_and_forced_chunk_encoding() {
     let chunks = reader.chunks().collect::<Vec<_>>();
     assert_eq!(chunks.len(), 1);
     assert_eq!(chunks[0].chunk_type(), ChunkType::IMAGE);
-    let image =
-        ImageView::open_payload_at(chunks[0].payload(), chunks[0].payload_offset()).unwrap();
+    let image = FlatImageView::open_at(chunks[0].payload(), chunks[0].payload_offset()).unwrap();
     assert_eq!(image.main(), expected_main);
     assert_eq!(image.extra(), Some(expected_extra.as_slice()));
 }
@@ -259,7 +258,7 @@ fn opened_source_payloads_keep_origin_allocation_and_exact_plane_ranges() {
     let data_offset = 33;
     let payload = image_payload(ColorFormat::I4, 3, 2, 2, data_offset % 4);
     let data_offset = crate::image::test_support::data_offset(&payload) as u32;
-    let palette_offset = ImageView::open_payload(&payload)
+    let palette_offset = FlatImageView::open(&payload)
         .unwrap()
         .extra()
         .unwrap()
@@ -350,7 +349,7 @@ fn every_color_format_demotes_and_reopens_with_identical_planes() {
             .checked_add(1)
             .unwrap();
         let payload = image_payload(format, width, height, stride, 1);
-        let view = ImageView::open_payload(&payload).unwrap();
+        let view = FlatImageView::open(&payload).unwrap();
         let expected_main = view.main().to_vec();
         let expected_extra = view.extra().unwrap_or(&[]).to_vec();
         let mut document = Document::new();

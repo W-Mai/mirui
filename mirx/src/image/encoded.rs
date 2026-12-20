@@ -4,11 +4,11 @@ use super::{
     AccessCapabilities, CoverageBudget, CoverageError, EncodedGroupError, SurfaceDescriptor,
     SurfaceRecordError, UNIT_GROUP_RECORD_LEN, UnitGroup,
 };
-use crate::ByteAlignment;
 use crate::media::{
     CodingTable, CodingTableError, MediaPayload, MediaPayloadError, MediaSection, MediaSectionKind,
 };
 use crate::palette::ColorTableView;
+use crate::{ByteAlignment, PayloadLimits};
 
 mod decode;
 mod encode;
@@ -204,12 +204,24 @@ impl<'a> EncodedImageView<'a> {
         }
     }
 
-    /// Prepares exact static coverage in caller-owned scratch, without allocation.
+    /// Prepares exact static coverage in caller-owned scratch within `limits`,
+    /// without allocation.
+    pub fn groups_into<'g>(
+        self,
+        workspace: &'g mut [Option<UnitGroup<'a>>],
+        limits: &PayloadLimits,
+    ) -> Result<ImageGroups<'a, 'g>, EncodedImageError> {
+        let mut budget = CoverageBudget::new(limits.max_raster_work());
+        self.groups_into_budget(workspace, &mut budget)
+    }
+
+    /// Prepares exact static coverage in caller-owned scratch, charging an
+    /// explicit shared [`CoverageBudget`] without allocation.
     ///
     /// Capacity errors preserve scratch. Other failures may overwrite its used
     /// prefix; only a returned handle guarantees prepared groups. The budget
     /// bounds geometric coverage, not the linear parsing of stored metadata.
-    pub fn groups_into<'g>(
+    pub fn groups_into_budget<'g>(
         self,
         workspace: &'g mut [Option<UnitGroup<'a>>],
         budget: &mut CoverageBudget,

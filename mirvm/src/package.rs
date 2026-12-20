@@ -6,7 +6,7 @@
 //! [`BundleVector`], [`BundleFrames`], i18n overlay) into a self-contained `.mirx` file whose
 //! `BundleAssets` table stays aligned with container chunk indices.
 //!
-//! Borrowed MIRX views (`mirx::image::ImageRef`, `mirx::image::ImageView`,
+//! Borrowed MIRX views (`mirx::image::ImageView`, `mirx::image::FlatImageView`,
 //! `mirx::font::FontView`, `mirx::scene::VectorView`, `mirx::frames::FramesView`) are grafted directly without
 //! decoding, re-encoding, or copying their encoded payloads.
 
@@ -27,7 +27,9 @@ use mirx::document::{EditError, EncodeError, EncodeOptions};
 use mirx::extension::{Extension, Policy, Relocation};
 use mirx::font::{Font, FontView};
 use mirx::frames::{EncodedFrames, FramesView};
-use mirx::image::{ColorFormat, EncodedImageAsset, ImageAsset, ImageRef, ImageView, SurfaceView};
+use mirx::image::{
+    ColorFormat, EncodedImageAsset, FlatImageAsset, FlatImageView, ImageView, SurfaceView,
+};
 use mirx::meta::{Meta, MetaEntry};
 use mirx::reader::PayloadLimits;
 use mirx::scene::{Scene, VectorView};
@@ -178,7 +180,7 @@ pub fn inspect_mrvm(mrvm_bytes: &[u8]) -> Result<InspectReport, PackageError> {
 pub fn inspect_mirx(mirx_bytes: &[u8]) -> Result<InspectReport, PackageError> {
     let reader = mirx::Reader::open(mirx_bytes)?;
     let chunk = reader
-        .primary()?
+        .primary()
         .filter(|c| c.chunk_type() == mirx::ChunkType::MODULE)
         .or_else(|| {
             reader
@@ -225,7 +227,7 @@ fn open_single_chunk<'a>(
     bytes: &'a [u8],
     limits: &PayloadLimits,
 ) -> Result<mirx::ChunkRef<'a>, PackageError> {
-    let options = mirx::reader::ReadOptions::new().with_payload_limits(*limits);
+    let options = mirx::reader::ReadOptions::new().with_payload_limits(limits);
     let reader = Reader::open_with(bytes, &options)?;
     single_chunk_from_reader(expected, &reader)
 }
@@ -288,10 +290,10 @@ impl<'a> From<FontView<'a>> for BundleFont<'a> {
 
 #[derive(Debug)]
 enum ImagePayload<'a> {
-    Ref(ImageRef<'a>),
-    Flat(ImageView<'a>),
+    View(ImageView<'a>),
+    Flat(FlatImageView<'a>),
     Surface(SurfaceView<'a>),
-    Asset(ImageAsset<'a>),
+    Asset(FlatImageAsset<'a>),
     Encoded(EncodedImageAsset<'a>),
 }
 
@@ -325,17 +327,17 @@ impl<'a> BundleImage<'a> {
     }
 }
 
-impl<'a> From<ImageRef<'a>> for BundleImage<'a> {
-    fn from(image: ImageRef<'a>) -> Self {
+impl<'a> From<ImageView<'a>> for BundleImage<'a> {
+    fn from(image: ImageView<'a>) -> Self {
         Self {
-            payload: ImagePayload::Ref(image),
+            payload: ImagePayload::View(image),
             flags: ChunkFlags::NONE,
         }
     }
 }
 
-impl<'a> From<ImageView<'a>> for BundleImage<'a> {
-    fn from(flat: ImageView<'a>) -> Self {
+impl<'a> From<FlatImageView<'a>> for BundleImage<'a> {
+    fn from(flat: FlatImageView<'a>) -> Self {
         Self {
             payload: ImagePayload::Flat(flat),
             flags: ChunkFlags::NONE,
@@ -352,8 +354,8 @@ impl<'a> From<SurfaceView<'a>> for BundleImage<'a> {
     }
 }
 
-impl<'a> From<ImageAsset<'a>> for BundleImage<'a> {
-    fn from(asset: ImageAsset<'a>) -> Self {
+impl<'a> From<FlatImageAsset<'a>> for BundleImage<'a> {
+    fn from(asset: FlatImageAsset<'a>) -> Self {
         Self {
             payload: ImagePayload::Asset(asset),
             flags: ChunkFlags::NONE,
@@ -689,7 +691,7 @@ impl<'a> ModulePackage<'a> {
         let has_assets = !self.i18n_overlay.is_empty() || !self.assets.is_empty();
         if !has_assets {
             let mut doc = mirx::Document::new();
-            let mod_id = doc.push_module(self.mrvm_bytes.into_owned())?;
+            let mod_id = doc.push_module(&self.mrvm_bytes)?;
             doc.set_primary(mod_id)?;
             return Ok(doc.encode(&EncodeOptions::default())?);
         }
@@ -771,7 +773,7 @@ impl<'a> ModulePackage<'a> {
         let patched_mrvm = append_bundle_assets(&self.mrvm_bytes, &entries)?;
 
         let mut doc = mirx::Document::new();
-        let mod_id = doc.push_module(patched_mrvm)?;
+        let mod_id = doc.push_module(&patched_mrvm)?;
         doc.set_primary(mod_id)?;
 
         if !self.i18n_overlay.is_empty() {
@@ -794,8 +796,8 @@ impl<'a> ModulePackage<'a> {
                     }
                 },
                 PackagedAsset::Image { image, .. } => match &image.payload {
-                    ImagePayload::Ref(img_ref) => {
-                        doc.push_image_ref_with_flags(*img_ref, image.flags)?;
+                    ImagePayload::View(img_view) => {
+                        doc.push_image_view_with_flags(*img_view, image.flags)?;
                     }
                     ImagePayload::Flat(flat) => {
                         doc.push_image_with_flags(flat, image.flags)?;
@@ -820,7 +822,7 @@ impl<'a> ModulePackage<'a> {
                     let stride = format
                         .minimum_stride(*width)
                         .ok_or(PackageError::InvalidImage("image stride overflow"))?;
-                    let img = ImageAsset::new(
+                    let img = FlatImageAsset::new(
                         *width,
                         *height,
                         *format,

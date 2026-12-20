@@ -107,6 +107,49 @@ impl<'a> DocumentChunkRef<'a> {
             .map_err(encode_error_for_image)?
             .to_vec()
     }
+
+    /// Opens this chunk as a typed self-contained extension chunk `T`.
+    pub fn extension<T: crate::extension::ExtensionChunk<'a>>(
+        &self,
+    ) -> Result<T, super::ChunkAccessError<T::Error>> {
+        if self.chunk_type() != T::CHUNK_TYPE {
+            return Err(super::ChunkAccessError::UnexpectedChunkType {
+                expected: T::CHUNK_TYPE,
+                actual: self.chunk_type(),
+            });
+        }
+        let payload = resolve_node_payload(self.document, self.node)
+            .map_err(|_| super::ChunkAccessError::NonContiguousPayload)?;
+        let (bytes, payload_offset) = match payload {
+            super::payload::ResolvedNodePayload::Contiguous { bytes, placement } => (
+                bytes,
+                match placement {
+                    super::payload::PayloadPlacement::Fixed(offset) => offset,
+                    super::payload::PayloadPlacement::Unplaced => 0,
+                },
+            ),
+            super::payload::ResolvedNodePayload::PromotedImage(_) => {
+                return Err(super::ChunkAccessError::NonContiguousPayload);
+            }
+        };
+        let index = match &self.document.state {
+            DocumentState::Chunk(chunks) => chunks
+                .chunks
+                .iter()
+                .position(|node| node.id == self.node.id)
+                .unwrap_or(0),
+            DocumentState::Flat(_) => 0,
+        };
+        let chunk_ref = crate::ChunkRef::new(
+            index,
+            self.node.chunk_type,
+            self.node.flags,
+            payload_offset,
+            bytes,
+        );
+        T::open_chunk(chunk_ref, &self.document.payload_limits)
+            .map_err(super::ChunkAccessError::InvalidPayload)
+    }
 }
 
 /// Lazy iterator over document chunks in table order.
@@ -230,13 +273,12 @@ mod tests {
     use alloc::vec::Vec;
 
     use super::*;
+    use crate::document::ChunkAccessError;
     use crate::document::{
         CriticalAssumption, RawChunkInput, RawChunkPolicy, RelocationAssumption,
     };
     use crate::header::{CHUNK_FILE_HEADER_LEN, CHUNK_TABLE_ENTRY_LEN, chunk_type};
-    use crate::{
-        ColorFormat, FlatImageInput, crc32, encode_chunks, encode_flat, image::ImageAccessError,
-    };
+    use crate::{ColorFormat, FlatImageInput, crc32, encode_chunks, encode_flat};
 
     fn explicit_policy() -> RawChunkPolicy {
         RawChunkPolicy::infer()
@@ -313,7 +355,7 @@ mod tests {
         let chunk = document.get(id).unwrap();
         assert!(matches!(
             chunk.image(),
-            Err(ImageAccessError::UnexpectedChunkType { actual }) if actual == custom
+            Err(ChunkAccessError::UnexpectedChunkType { actual, .. }) if actual == custom
         ));
         assert!(document.get_mut(ChunkId::new(99)).is_none());
         assert_eq!(document.get_mut(id).unwrap().id(), id);

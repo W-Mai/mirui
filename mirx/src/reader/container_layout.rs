@@ -25,14 +25,14 @@ impl ContainerLayout {
     }
 
     /// Parse a complete header window. Trailing-byte policy applies when the complete source is checked, not to this window.
-    pub fn parse(header: &[u8], options: &ReadOptions) -> Result<Self, ReadError> {
+    pub fn parse(header: &[u8], options: &ReadOptions<'_>) -> Result<Self, ReadError> {
         Self::inspect(header, None, options).map(|(layout, _)| layout)
     }
 
     pub(super) fn inspect(
         bytes: &[u8],
         available: Option<usize>,
-        options: &ReadOptions,
+        options: &ReadOptions<'_>,
     ) -> Result<(Self, Option<FlatImageLayout>), ReadError> {
         let file = super::parse_file_header(bytes)?;
         let (header, logical_len, flat) = match file.layout {

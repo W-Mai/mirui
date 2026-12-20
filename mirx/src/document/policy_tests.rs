@@ -141,7 +141,15 @@ fn reader_remains_strict_while_document_accepts_explicit_critical_capability() {
 
     for (chunk_type, payload) in cases {
         let source = encode_chunks(&[(chunk_type.raw(), ChunkFlags::CRITICAL.bits(), payload)]);
-        let strict = reader_error(Reader::open(&source));
+        let strict = reader_error(match chunk_type {
+            ChunkType::FONT => {
+                Reader::open_for::<crate::font::FontView<'_>>(&source, &ReadOptions::default())
+            }
+            ChunkType::IMAGE => {
+                Reader::open_for::<crate::image::ImageView<'_>>(&source, &ReadOptions::default())
+            }
+            _ => Reader::open(&source),
+        });
         assert_eq!(
             document_error(Document::open(&source)),
             DocumentError::Read(strict.clone())
@@ -290,7 +298,7 @@ fn host_and_custom_chunk_limits_are_applied_to_document_materialization() {
         })
     );
     assert_eq!(
-        Document::open_with(&source, &OpenOptions::host_tools())
+        Document::open_with(&source, &OpenOptions::host())
             .unwrap()
             .chunks()
             .len(),

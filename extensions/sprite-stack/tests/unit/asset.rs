@@ -106,7 +106,7 @@ fn from_mirx_with_and_owned_with_respect_custom_payload_limits() {
     let encoded_len = codec.encode_into(&raw, &mut encoded).unwrap();
     let image = EncodedImageAsset::new(surface, codec.record(), &encoded[..encoded_len]);
 
-    let mut doc = Document::new_with_limits(PayloadLimits::HOST);
+    let mut doc = Document::new_with_limits(&PayloadLimits::HOST);
     let atlas = doc
         .push_encoded_image_with_flags(&image, ChunkFlags::CRITICAL)
         .unwrap();
@@ -121,7 +121,13 @@ fn from_mirx_with_and_owned_with_respect_custom_payload_limits() {
             .into_boxed_slice(),
     );
 
-    assert!(mirx::Reader::open(bytes).is_err());
+    assert!(
+        mirx::Reader::open_for::<mirx::image::ImageView<'_>>(
+            bytes,
+            &mirx::reader::ReadOptions::new()
+        )
+        .is_err()
+    );
     assert!(SpriteStackAsset::from_mirx(bytes).is_err());
 
     let options = MirxTextureOptions::new().with_limits(PayloadLimits::HOST);

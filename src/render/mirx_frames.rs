@@ -76,11 +76,12 @@ impl<'source> MirxFramesPlan<'source> {
         options: MirxTextureOptions,
         group_slots: &mut [Option<mirx::image::UnitGroup<'source>>],
     ) -> Result<Self, MirxFramesError> {
-        let read_options = mirx::reader::ReadOptions::new().with_payload_limits(options.limits());
-        let reader = mirx::Reader::open_with(bytes, &read_options)?;
-        let primary = reader.primary()?.ok_or(MirxFramesError::NoFramesChunk)?;
+        let limits = options.limits();
+        let read_options = mirx::reader::ReadOptions::new().with_payload_limits(&limits);
+        let reader = mirx::Reader::open_for::<FramesView<'_>>(bytes, &read_options)?;
+        let primary = reader.primary().ok_or(MirxFramesError::NoFramesChunk)?;
         let frames = primary
-            .frames(&options.limits())?
+            .frames(&limits)?
             .ok_or(MirxFramesError::NoFramesChunk)?;
         Self::from_frames_view(frames, options, group_slots)
     }
@@ -92,8 +93,8 @@ impl<'source> MirxFramesPlan<'source> {
         group_slots: &mut [Option<mirx::image::UnitGroup<'source>>],
     ) -> Result<Self, MirxFramesError> {
         let meta = Self::texture_meta(frames)?;
-        let inner =
-            frames.playback_plan_for(options.decode_request(), options.limits(), group_slots)?;
+        let limits = options.limits();
+        let inner = frames.playback_plan_for(options.decode_request(), &limits, group_slots)?;
         Ok(Self { inner, meta })
     }
 

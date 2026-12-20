@@ -12,7 +12,7 @@ type TestApp = App<FramebufSurface<fn(&[u8], PhysicalRect)>>;
 
 #[test]
 fn mapped_opens_have_distinct_upload_identity_even_for_the_same_address() {
-    let bytes = mirx::Document::new_flat(mirx::image::ImageAsset::new(
+    let bytes = mirx::Document::new_flat(mirx::image::FlatImageAsset::new(
         1,
         1,
         mirx::image::ColorFormat::RGB565,

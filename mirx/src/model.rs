@@ -22,8 +22,66 @@ impl ChunkType {
         if value == 0 { None } else { Some(Self(value)) }
     }
 
+    /// Constructs an open/extension chunk type from a two-byte big-endian ASCII tag
+    /// (for example `*b"SS"` -> `0x5353`). Values in the standard core range
+    /// `0x0000..=0x00FF` are rejected.
+    pub const fn from_tag(tag: [u8; 2]) -> Option<Self> {
+        let value = u16::from_be_bytes(tag);
+        if value <= 0x00FF {
+            None
+        } else {
+            Some(Self(value))
+        }
+    }
+
     pub const fn raw(self) -> u16 {
         self.0
+    }
+
+    /// Returns whether this type lies in the reserved core standard range `0x0001..=0x00FF`.
+    pub const fn is_standard(self) -> bool {
+        self.0 <= 0x00FF
+    }
+
+    /// Returns whether this type lies in the application-private range `0x8000..=0xFFFF`.
+    pub const fn is_private(self) -> bool {
+        self.0 >= 0x8000
+    }
+
+    /// Returns whether this type is one of the seven standard MIRX v1 chunk types.
+    pub const fn is_known_standard(self) -> bool {
+        matches!(
+            self,
+            Self::IMAGE
+                | Self::FRAMES
+                | Self::VECTOR
+                | Self::FONT
+                | Self::MODULE
+                | Self::META
+                | Self::PALETTE
+        )
+    }
+}
+
+impl core::fmt::Display for ChunkType {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        match *self {
+            Self::IMAGE => f.write_str("IMAGE"),
+            Self::FRAMES => f.write_str("FRAMES"),
+            Self::VECTOR => f.write_str("VECTOR"),
+            Self::FONT => f.write_str("FONT"),
+            Self::MODULE => f.write_str("MODULE"),
+            Self::META => f.write_str("META"),
+            Self::PALETTE => f.write_str("PALETTE"),
+            other => {
+                let [hi, lo] = other.0.to_be_bytes();
+                if hi.is_ascii_graphic() && lo.is_ascii_graphic() {
+                    write!(f, "{}{} ({:#06x})", hi as char, lo as char, other.0)
+                } else {
+                    write!(f, "{:#06x}", other.0)
+                }
+            }
+        }
     }
 }
 
@@ -44,6 +102,14 @@ impl From<ChunkType> for u16 {
 /// Error returned when chunk type zero is used as a table-entry type.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct InvalidChunkType;
+
+impl core::fmt::Display for InvalidChunkType {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.write_str("MIRX chunk type zero is reserved")
+    }
+}
+
+impl core::error::Error for InvalidChunkType {}
 
 /// Open MIRX chunk flags.
 ///

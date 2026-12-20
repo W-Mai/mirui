@@ -21,7 +21,7 @@ fn explicit_memory_contract_is_checked_before_image_preflight() {
     let image = EncodedImageView::open(&payload).unwrap();
     let mut slots = [None];
     let groups = image
-        .groups_into(&mut slots, &mut CoverageBudget::new(100))
+        .groups_into_budget(&mut slots, &mut CoverageBudget::new(100))
         .unwrap();
     let request = DecodeRequest::new(
         SurfaceRequirements::new()
@@ -92,7 +92,7 @@ fn empty_surfaces_omit_units_and_need_no_output_or_workspace() {
         let image = EncodedImageView::open(&payload).unwrap();
         let mut slots = [None];
         let groups = image
-            .groups_into(&mut slots, &mut CoverageBudget::new(100))
+            .groups_into_budget(&mut slots, &mut CoverageBudget::new(100))
             .unwrap();
         let plan = groups
             .decode_plan(SurfaceRequirements::new(), &PayloadLimits::EMBEDDED)
@@ -127,7 +127,7 @@ fn complete_sub_byte_tiles_share_one_byte_workspace_and_exact_work_limits() {
     let image = EncodedImageView::open(&payload).unwrap();
     let mut slots = [None];
     let groups = image
-        .groups_into(&mut slots, &mut CoverageBudget::new(1000))
+        .groups_into_budget(&mut slots, &mut CoverageBudget::new(1000))
         .unwrap();
     let requirements = SurfaceRequirements::new()
         .with_base_alignment(crate::ByteAlignment::new(64).unwrap())
@@ -187,7 +187,7 @@ fn all_input_and_binding_failures_precede_final_writes() {
         let image = EncodedImageView::open(&payload).unwrap();
         let mut slots = [None];
         let groups = image
-            .groups_into(&mut slots, &mut CoverageBudget::new(1000))
+            .groups_into_budget(&mut slots, &mut CoverageBudget::new(1000))
             .unwrap();
         assert!(
             groups
@@ -207,7 +207,7 @@ fn all_input_and_binding_failures_precede_final_writes() {
         .offset() as usize;
     let mut slots = [None];
     let groups = image
-        .groups_into(&mut slots, &mut CoverageBudget::new(1000))
+        .groups_into_budget(&mut slots, &mut CoverageBudget::new(1000))
         .unwrap();
     let plan = groups
         .decode_plan(
@@ -236,7 +236,7 @@ fn all_input_and_binding_failures_precede_final_writes() {
     let image = EncodedImageView::open(&payload).unwrap();
     let mut slots = [None];
     let groups = image
-        .groups_into(&mut slots, &mut CoverageBudget::new(1000))
+        .groups_into_budget(&mut slots, &mut CoverageBudget::new(1000))
         .unwrap();
     assert!(matches!(
         groups.decode_plan(SurfaceRequirements::new(), &PayloadLimits::EMBEDDED),

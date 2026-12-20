@@ -1,28 +1,30 @@
 use super::payload::resolve_node_payload;
 use super::raw::{PayloadInput, RawChunkInput, RawChunkPolicy};
-use super::{Document, DocumentChunkRef, DocumentState, EditError};
-use crate::font::{Font, FontAccessError, FontError, FontView};
+use super::{ChunkAccessError, Document, DocumentChunkRef, DocumentState, EditError};
+use crate::font::{Font, FontError, FontView};
 use crate::payload::image::ImagePayloadError;
 use crate::{ChunkFlags, ChunkId, ChunkType};
 
 impl<'a> DocumentChunkRef<'a> {
     /// Returns this chunk as a borrowed FONT view.
-    pub fn font(&self) -> Result<FontView<'a>, FontAccessError> {
+    pub fn font(&self) -> Result<FontView<'a>, ChunkAccessError<FontError>> {
         if self.chunk_type() != ChunkType::FONT {
-            return Err(FontAccessError::UnexpectedChunkType {
+            return Err(ChunkAccessError::UnexpectedChunkType {
+                expected: ChunkType::FONT,
                 actual: self.chunk_type(),
             });
         }
         resolve_node_payload(self.document(), self.node())
             .map_err(font_access_resolution_error)?
             .font_view(&self.document().payload_limits)
-            .map_err(Into::into)
+            .map_err(map_font_access_error)
     }
 
     /// Decodes this chunk into an owned FONT value.
-    pub fn decode_font(&self) -> Result<Font, FontAccessError> {
+    pub fn decode_font(&self) -> Result<Font, ChunkAccessError<FontError>> {
         if self.chunk_type() != ChunkType::FONT {
-            return Err(FontAccessError::UnexpectedChunkType {
+            return Err(ChunkAccessError::UnexpectedChunkType {
+                expected: ChunkType::FONT,
                 actual: self.chunk_type(),
             });
         }
@@ -31,8 +33,9 @@ impl<'a> DocumentChunkRef<'a> {
             .map_err(font_access_resolution_error)?;
         let bytes = payload
             .bytes()
-            .ok_or(FontAccessError::NonContiguousPayload)?;
-        Font::decode_with_limits(bytes, &self.document().payload_limits).map_err(Into::into)
+            .ok_or(ChunkAccessError::NonContiguousPayload)?;
+        Font::decode_with_limits(bytes, &self.document().payload_limits)
+            .map_err(map_font_access_error)
     }
 }
 
@@ -57,24 +60,43 @@ impl<'a> Document<'a> {
             policy: RawChunkPolicy::infer(),
         })
     }
+
+    pub(super) fn replace_font_view(
+        &mut self,
+        id: ChunkId,
+        font: FontView<'a>,
+    ) -> Result<(), EditError> {
+        self.replace_typed_borrowed_with(
+            id,
+            ChunkType::FONT,
+            font.payload_bytes(),
+            |bytes, limits| {
+                FontView::open(bytes, limits)
+                    .and_then(|view| view.preflight(limits))
+                    .map_err(font_encode_error_for_edit)
+            },
+            font_edit_resolution_error,
+        )
+    }
 }
 
 impl Document<'_> {
     /// Resolves and bounded-decodes one FONT node by its stable identity.
     ///
-    /// The document's retained [`PayloadLimits`] profile bounds both owned
+    /// The document's retained [`crate::PayloadLimits`] profile bounds both owned
     /// FONT metadata and stored bytes. Preserved trailing bytes do not block typed reads.
-    pub(super) fn decode_font_at(&self, id: ChunkId) -> Result<Font, FontAccessError> {
+    pub(super) fn decode_font_at(&self, id: ChunkId) -> Result<Font, ChunkAccessError<FontError>> {
         let DocumentState::Chunk(chunks) = &self.state else {
-            return Err(FontAccessError::ChunkLayoutRequired);
+            return Err(ChunkAccessError::ChunkLayoutRequired);
         };
         let node = chunks
             .chunks
             .iter()
             .find(|node| node.id == id)
-            .ok_or(FontAccessError::InvalidChunkId)?;
+            .ok_or(ChunkAccessError::InvalidChunkId)?;
         if node.chunk_type != ChunkType::FONT {
-            return Err(FontAccessError::UnexpectedChunkType {
+            return Err(ChunkAccessError::UnexpectedChunkType {
+                expected: ChunkType::FONT,
                 actual: node.chunk_type,
             });
         }
@@ -82,11 +104,11 @@ impl Document<'_> {
         let payload = resolve_node_payload(self, node).map_err(font_access_resolution_error)?;
         let bytes = payload
             .bytes()
-            .ok_or(FontAccessError::NonContiguousPayload)?;
+            .ok_or(ChunkAccessError::NonContiguousPayload)?;
         payload
             .font_view(&self.payload_limits)
-            .map_err(FontAccessError::from)?;
-        Font::decode_with_limits(bytes, &self.payload_limits).map_err(Into::into)
+            .map_err(map_font_access_error)?;
+        Font::decode_with_limits(bytes, &self.payload_limits).map_err(map_font_access_error)
     }
 
     /// Appends one checked FONT payload with no chunk flags.
@@ -148,6 +170,13 @@ impl Document<'_> {
     }
 }
 
+fn map_font_access_error(error: FontError) -> ChunkAccessError<FontError> {
+    match error {
+        FontError::AllocationFailed => ChunkAccessError::AllocationFailed,
+        error => ChunkAccessError::InvalidPayload(error),
+    }
+}
+
 fn font_encode_error_for_edit(error: FontError) -> EditError {
     match error {
         FontError::AllocationFailed => EditError::AllocationFailed,
@@ -155,24 +184,24 @@ fn font_encode_error_for_edit(error: FontError) -> EditError {
     }
 }
 
-fn font_access_resolution_error(_: ImagePayloadError) -> FontAccessError {
-    FontAccessError::InvalidPayload(FontError::SizeOverflow)
+fn font_access_resolution_error(_: ImagePayloadError) -> ChunkAccessError<FontError> {
+    ChunkAccessError::InvalidPayload(FontError::SizeOverflow)
 }
 
 fn font_edit_resolution_error(_: ImagePayloadError) -> EditError {
     font_encode_error_for_edit(FontError::SizeOverflow)
 }
 
-fn font_access_error_for_edit(error: FontAccessError) -> EditError {
+fn font_access_error_for_edit(error: ChunkAccessError<FontError>) -> EditError {
     match error {
-        FontAccessError::ChunkLayoutRequired => EditError::ChunkLayoutRequired,
-        FontAccessError::InvalidChunkId => EditError::InvalidChunkId,
-        FontAccessError::UnexpectedChunkType { .. } => EditError::InvalidChunkType,
-        FontAccessError::NonContiguousPayload => EditError::NonContiguousPayload {
+        ChunkAccessError::ChunkLayoutRequired => EditError::ChunkLayoutRequired,
+        ChunkAccessError::InvalidChunkId => EditError::InvalidChunkId,
+        ChunkAccessError::UnexpectedChunkType { .. } => EditError::InvalidChunkType,
+        ChunkAccessError::NonContiguousPayload => EditError::NonContiguousPayload {
             chunk_type: ChunkType::FONT,
         },
-        FontAccessError::InvalidPayload(error) => font_encode_error_for_edit(error),
-        FontAccessError::AllocationFailed => EditError::AllocationFailed,
+        ChunkAccessError::InvalidPayload(error) => font_encode_error_for_edit(error),
+        ChunkAccessError::AllocationFailed => EditError::AllocationFailed,
     }
 }
 

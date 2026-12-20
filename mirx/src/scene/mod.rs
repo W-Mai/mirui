@@ -4,7 +4,7 @@ mod op;
 mod paint;
 mod view;
 
-pub use crate::error::{VectorAccessError, VectorLoadError};
+pub use crate::error::VectorLoadError;
 pub use crate::path::{Path, PathCmd};
 pub use codec::{CodecError, VectorEncodeError, VectorReadError};
 pub(crate) use header::VectorChunkHeader;

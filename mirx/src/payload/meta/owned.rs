@@ -75,6 +75,19 @@ pub enum MetaMutationError {
     AllocationFailed,
 }
 
+impl core::fmt::Display for MetaMutationError {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        match self {
+            Self::IndexOutOfBounds { index, len } => {
+                write!(f, "META index {index} out of bounds for length {len}")
+            }
+            Self::AllocationFailed => f.write_str("META mutation allocation failed"),
+        }
+    }
+}
+
+impl core::error::Error for MetaMutationError {}
+
 /// Failure while validating or encoding an editable META value.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 #[non_exhaustive]
@@ -87,6 +100,40 @@ pub enum MetaEncodeError {
     BufferTooSmall { needed: usize, available: usize },
     AllocationFailed,
 }
+
+impl core::fmt::Display for MetaEncodeError {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        match self {
+            Self::InvalidPayload(err) => write!(f, "invalid META payload: {err}"),
+            Self::EntryCountOverflow { actual } => {
+                write!(f, "META entry count {actual} exceeds wire limit")
+            }
+            Self::KeyLengthOverflow { index, actual } => {
+                write!(
+                    f,
+                    "META entry {index} key length {actual} exceeds wire limit"
+                )
+            }
+            Self::ValueLengthOverflow { index, actual } => {
+                write!(
+                    f,
+                    "META entry {index} value length {actual} exceeds wire limit"
+                )
+            }
+            Self::KnownValueKindAsExtension { index, kind } => write!(
+                f,
+                "META entry {index} uses built-in value kind {kind} as extension"
+            ),
+            Self::BufferTooSmall { needed, available } => write!(
+                f,
+                "META output buffer too small: needed {needed} bytes, available {available}"
+            ),
+            Self::AllocationFailed => f.write_str("META encode allocation failed"),
+        }
+    }
+}
+
+impl core::error::Error for MetaEncodeError {}
 
 impl From<MetaDecodeError> for MetaEncodeError {
     fn from(value: MetaDecodeError) -> Self {
@@ -169,7 +216,7 @@ impl Meta {
     }
 
     /// Returns the exact size of this value's canonical META payload.
-    pub fn encoded_payload_len(&self) -> Result<usize, MetaEncodeError> {
+    pub fn encoded_len(&self) -> Result<usize, MetaEncodeError> {
         Ok(self.payload_plan()?.encoded_len())
     }
 
@@ -177,12 +224,12 @@ impl Meta {
     ///
     /// Complete validation precedes the capacity check. Errors leave all of
     /// `out` unchanged, and success preserves its unused suffix.
-    pub fn encode_payload_into(&self, out: &mut [u8]) -> Result<usize, MetaEncodeError> {
+    pub fn encode_into(&self, out: &mut [u8]) -> Result<usize, MetaEncodeError> {
         self.payload_plan()?.copy_payload_into(out)
     }
 
     /// Allocates and encodes one exact-length canonical META payload.
-    pub fn encode_payload(&self) -> Result<Vec<u8>, MetaEncodeError> {
+    pub fn encode(&self) -> Result<Vec<u8>, MetaEncodeError> {
         self.payload_plan()?.payload_to_vec()
     }
 
@@ -594,9 +641,9 @@ mod tests {
 
     fn assert_invalid(meta: &Meta, expected: MetaEncodeError) {
         let mut out = [0xa5; 1];
-        assert_eq!(meta.encoded_payload_len(), Err(expected));
-        assert_eq!(meta.encode_payload_into(&mut out), Err(expected));
-        assert_eq!(meta.encode_payload(), Err(expected));
+        assert_eq!(meta.encoded_len(), Err(expected));
+        assert_eq!(meta.encode_into(&mut out), Err(expected));
+        assert_eq!(meta.encode(), Err(expected));
         assert_eq!(out, [0xa5]);
     }
 
@@ -678,8 +725,8 @@ mod tests {
         for (expected, literal) in cases {
             let decoded = Meta::decode_with_limits(literal, &PayloadLimits::HOST).unwrap();
             assert_eq!(decoded, expected);
-            assert_eq!(expected.encoded_payload_len(), Ok(literal.len()));
-            assert_eq!(expected.encode_payload().unwrap(), literal);
+            assert_eq!(expected.encoded_len(), Ok(literal.len()));
+            assert_eq!(expected.encode().unwrap(), literal);
         }
     }
 
@@ -691,16 +738,16 @@ mod tests {
             MetaEntry::extension("reserved", 2, 0, vec![0xfd]),
             MetaEntry::extension("application", 0xff, 0xa5, vec![0xfc]),
         ]);
-        let payload = meta.encode_payload().unwrap();
+        let payload = meta.encode().unwrap();
         let decoded = Meta::decode_with_limits(&payload, &PayloadLimits::HOST).unwrap();
         assert_eq!(decoded, meta);
-        assert_eq!(decoded.encode_payload().unwrap(), payload);
+        assert_eq!(decoded.encode().unwrap(), payload);
     }
 
     #[test]
     fn decoded_budget_precedes_crc_and_every_owned_reserve() {
         let meta = sample_meta();
-        let payload = meta.encode_payload().unwrap();
+        let payload = meta.encode().unwrap();
         let needed = decoded_bytes(&meta);
         let exact = PayloadLimits::HOST
             .with_max_meta_entries(2)
@@ -752,7 +799,7 @@ mod tests {
     #[test]
     fn owned_decode_reports_every_component_reserve_failure() {
         let meta = sample_meta();
-        let payload = meta.encode_payload().unwrap();
+        let payload = meta.encode().unwrap();
         let limits = PayloadLimits::HOST.with_max_decoded_bytes(decoded_bytes(&meta));
         let request_count = 5;
 
@@ -841,7 +888,7 @@ mod tests {
 
         let mut out = [0xa5; 1];
         assert_eq!(
-            empty.encode_payload_into(&mut out),
+            empty.encode_into(&mut out),
             Err(invalid_payload(MetaDecodeError::EmptyKey { index: 0 }))
         );
         assert_eq!(out, [0xa5]);
@@ -854,13 +901,13 @@ mod tests {
     #[test]
     fn encode_into_is_failure_atomic_suffix_safe_and_reserve_fallible() {
         let meta = sample_meta();
-        let expected = meta.encode_payload().unwrap();
+        let expected = meta.encode().unwrap();
         let needed = expected.len();
 
         let mut short = vec![0xa5; needed - 1];
         let before = short.clone();
         assert_eq!(
-            meta.encode_payload_into(&mut short),
+            meta.encode_into(&mut short),
             Err(MetaEncodeError::BufferTooSmall {
                 needed,
                 available: needed - 1,
@@ -869,7 +916,7 @@ mod tests {
         assert_eq!(short, before);
 
         let mut out = vec![0xa5; needed + 3];
-        assert_eq!(meta.encode_payload_into(&mut out), Ok(needed));
+        assert_eq!(meta.encode_into(&mut out), Ok(needed));
         assert_eq!(&out[..needed], expected);
         assert_eq!(&out[needed..], &[0xa5; 3]);
 
@@ -896,7 +943,7 @@ mod tests {
     fn payload_plan_matches_only_the_complete_canonical_payload() {
         let meta = sample_meta();
         let plan = meta.payload_plan().unwrap();
-        let mut payload = meta.encode_payload().unwrap();
+        let mut payload = meta.encode().unwrap();
         assert!(plan.equals_payload(&payload));
 
         for index in 0..payload.len() {

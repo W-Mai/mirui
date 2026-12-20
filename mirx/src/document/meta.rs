@@ -1,14 +1,16 @@
 use super::payload::resolve_node_payload;
-use super::{Document, DocumentChunkRef, DocumentState, EditError};
+use super::raw::{PayloadInput, RawChunkInput, RawChunkPolicy};
+use super::{ChunkAccessError, Document, DocumentChunkRef, DocumentState, EditError};
 use crate::meta::{Meta, MetaDecodeError, MetaEncodeError, MetaView};
 use crate::payload::image::ImagePayloadError;
-use crate::{ChunkFlags, ChunkId, ChunkType, meta::MetaAccessError};
+use crate::{ChunkFlags, ChunkId, ChunkType};
 
 impl<'a> DocumentChunkRef<'a> {
     /// Returns this chunk as a borrowed META view.
-    pub fn meta(&self) -> Result<MetaView<'a>, MetaAccessError> {
+    pub fn meta(&self) -> Result<MetaView<'a>, ChunkAccessError<MetaDecodeError>> {
         if self.chunk_type() != ChunkType::META {
-            return Err(MetaAccessError::UnexpectedChunkType {
+            return Err(ChunkAccessError::UnexpectedChunkType {
+                expected: ChunkType::META,
                 actual: self.chunk_type(),
             });
         }
@@ -16,8 +18,56 @@ impl<'a> DocumentChunkRef<'a> {
             .map_err(meta_access_resolution_error)?;
         let bytes = payload
             .bytes()
-            .ok_or(MetaAccessError::NonContiguousPayload)?;
-        MetaView::open_payload(bytes, &self.document().payload_limits).map_err(Into::into)
+            .ok_or(ChunkAccessError::NonContiguousPayload)?;
+        MetaView::open(bytes, &self.document().payload_limits).map_err(map_meta_access_error)
+    }
+
+    /// Decodes this chunk into an owned META value.
+    pub fn decode_meta(&self) -> Result<Meta, ChunkAccessError<MetaDecodeError>> {
+        let view = self.meta()?;
+        view.decode(&self.document().payload_limits)
+            .map_err(map_meta_access_error)
+    }
+}
+
+impl<'a> Document<'a> {
+    /// Appends a typed borrowed [`MetaView`] without decoding or re-encoding
+    /// its payload.
+    pub fn push_meta_view(&mut self, meta: MetaView<'a>) -> Result<ChunkId, EditError> {
+        self.push_meta_view_with_flags(meta, ChunkFlags::NONE)
+    }
+
+    /// Appends a typed borrowed [`MetaView`] with explicit chunk flags without
+    /// decoding or re-encoding its payload.
+    pub fn push_meta_view_with_flags(
+        &mut self,
+        meta: MetaView<'a>,
+        flags: ChunkFlags,
+    ) -> Result<ChunkId, EditError> {
+        self.push_raw(RawChunkInput {
+            chunk_type: ChunkType::META,
+            flags,
+            payload: PayloadInput::Borrowed(meta.payload()),
+            policy: RawChunkPolicy::infer(),
+        })
+    }
+
+    pub(super) fn replace_meta_view(
+        &mut self,
+        id: ChunkId,
+        meta: MetaView<'a>,
+    ) -> Result<(), EditError> {
+        self.replace_typed_borrowed_with(
+            id,
+            ChunkType::META,
+            meta.payload(),
+            |bytes, limits| {
+                MetaView::open(bytes, limits)
+                    .map(|_| ())
+                    .map_err(invalid_meta_decode_error)
+            },
+            meta_edit_resolution_error,
+        )
     }
 }
 
@@ -26,17 +76,21 @@ impl Document<'_> {
     ///
     /// The document's retained resource profile bounds the entry scan and
     /// aggregate key/value bytes. Preserved trailing bytes do not block reads.
-    pub(super) fn meta_at(&self, id: ChunkId) -> Result<MetaView<'_>, MetaAccessError> {
+    pub(super) fn meta_at(
+        &self,
+        id: ChunkId,
+    ) -> Result<MetaView<'_>, ChunkAccessError<MetaDecodeError>> {
         let DocumentState::Chunk(chunks) = &self.state else {
-            return Err(MetaAccessError::ChunkLayoutRequired);
+            return Err(ChunkAccessError::ChunkLayoutRequired);
         };
         let node = chunks
             .chunks
             .iter()
             .find(|node| node.id == id)
-            .ok_or(MetaAccessError::InvalidChunkId)?;
+            .ok_or(ChunkAccessError::InvalidChunkId)?;
         if node.chunk_type != ChunkType::META {
-            return Err(MetaAccessError::UnexpectedChunkType {
+            return Err(ChunkAccessError::UnexpectedChunkType {
+                expected: ChunkType::META,
                 actual: node.chunk_type,
             });
         }
@@ -44,8 +98,8 @@ impl Document<'_> {
         let payload = resolve_node_payload(self, node).map_err(meta_access_resolution_error)?;
         let bytes = payload
             .bytes()
-            .ok_or(MetaAccessError::NonContiguousPayload)?;
-        MetaView::open_payload(bytes, &self.payload_limits).map_err(Into::into)
+            .ok_or(ChunkAccessError::NonContiguousPayload)?;
+        MetaView::open(bytes, &self.payload_limits).map_err(map_meta_access_error)
     }
 
     /// Appends one checked META payload with no chunk flags.
@@ -104,6 +158,13 @@ impl Document<'_> {
     }
 }
 
+fn map_meta_access_error(error: MetaDecodeError) -> ChunkAccessError<MetaDecodeError> {
+    match error {
+        MetaDecodeError::AllocationFailed => ChunkAccessError::AllocationFailed,
+        error => ChunkAccessError::InvalidPayload(error),
+    }
+}
+
 fn invalid_meta_decode_error(error: MetaDecodeError) -> EditError {
     match error {
         MetaDecodeError::AllocationFailed => EditError::AllocationFailed,
@@ -121,23 +182,24 @@ fn meta_encode_error_for_edit(error: MetaEncodeError) -> EditError {
     }
 }
 
-fn meta_access_resolution_error(_: ImagePayloadError) -> MetaAccessError {
-    MetaAccessError::InvalidPayload(MetaDecodeError::SizeOverflow)
+fn meta_access_resolution_error(_: ImagePayloadError) -> ChunkAccessError<MetaDecodeError> {
+    ChunkAccessError::InvalidPayload(MetaDecodeError::SizeOverflow)
 }
 
 fn meta_edit_resolution_error(_: ImagePayloadError) -> EditError {
     invalid_meta_decode_error(MetaDecodeError::SizeOverflow)
 }
 
-fn meta_access_error_for_edit(error: MetaAccessError) -> EditError {
+fn meta_access_error_for_edit(error: ChunkAccessError<MetaDecodeError>) -> EditError {
     match error {
-        MetaAccessError::ChunkLayoutRequired => EditError::ChunkLayoutRequired,
-        MetaAccessError::InvalidChunkId => EditError::InvalidChunkId,
-        MetaAccessError::UnexpectedChunkType { .. } => EditError::InvalidChunkType,
-        MetaAccessError::NonContiguousPayload => EditError::NonContiguousPayload {
+        ChunkAccessError::ChunkLayoutRequired => EditError::ChunkLayoutRequired,
+        ChunkAccessError::InvalidChunkId => EditError::InvalidChunkId,
+        ChunkAccessError::UnexpectedChunkType { .. } => EditError::InvalidChunkType,
+        ChunkAccessError::NonContiguousPayload => EditError::NonContiguousPayload {
             chunk_type: ChunkType::META,
         },
-        MetaAccessError::InvalidPayload(error) => invalid_meta_decode_error(error),
+        ChunkAccessError::InvalidPayload(error) => invalid_meta_decode_error(error),
+        ChunkAccessError::AllocationFailed => EditError::AllocationFailed,
     }
 }
 
@@ -153,7 +215,7 @@ mod tests {
     };
     use crate::extension::SourcePolicy;
     use crate::meta::{MetaEntry, MetaValue, MetaValueRef};
-    use crate::{ColorFormat, ImageAsset, PayloadLimits, crc32, encode_chunks};
+    use crate::{ColorFormat, FlatImageAsset, PayloadLimits, crc32, encode_chunks};
 
     fn id(counter: u32) -> ChunkId {
         ChunkId::new(counter)
@@ -242,7 +304,7 @@ mod tests {
     #[test]
     fn exact_replacement_is_a_storage_noop_and_changed_replacement_keeps_identity() {
         let expected = sample_meta();
-        let payload = expected.encode_payload().unwrap();
+        let payload = expected.encode().unwrap();
         let source = meta_file(&payload, ChunkFlags::NONE);
         let mut document = Document::open(&source).unwrap();
         let meta_id = document.chunks().next().unwrap().id();
@@ -287,7 +349,7 @@ mod tests {
 
     #[test]
     fn edits_commit_only_after_explicit_commit_and_validation() {
-        let payload = sample_meta().encode_payload().unwrap();
+        let payload = sample_meta().encode().unwrap();
         let source = meta_file(&payload, ChunkFlags::NONE);
         let mut document = Document::open(&source).unwrap();
         let meta_id = document.chunks().next().unwrap().id();
@@ -329,7 +391,7 @@ mod tests {
     #[test]
     fn retained_limits_separate_borrowed_reads_from_owned_edits() {
         let expected = sample_meta();
-        let payload = expected.encode_payload().unwrap();
+        let payload = expected.encode().unwrap();
         let source = meta_file(&payload, ChunkFlags::NONE);
         let meta_bytes = expected
             .entries
@@ -350,7 +412,7 @@ mod tests {
             .with_max_meta_bytes(meta_bytes)
             .with_max_decoded_bytes(decoded);
         let borrowed_only = exact.with_max_decoded_bytes(0);
-        let options = OpenOptions::new().with_payload_limits(borrowed_only);
+        let options = OpenOptions::new().with_payload_limits(&borrowed_only);
         let mut document = Document::open_with(&source, &options).unwrap();
         let meta_id = document.chunks().next().unwrap().id();
 
@@ -365,7 +427,7 @@ mod tests {
             ))) if needed == decoded
         ));
 
-        let mut authored = Document::new_with_limits(exact.with_max_meta_entries(2));
+        let mut authored = Document::new_with_limits(&exact.with_max_meta_entries(2));
         assert_eq!(
             authored.push_meta(&expected),
             Err(EditError::InvalidMeta(MetaEncodeError::InvalidPayload(
@@ -374,7 +436,7 @@ mod tests {
         );
         assert_eq!(authored.chunks().len(), 0);
 
-        let mut authored = Document::new_with_limits(exact.with_max_meta_bytes(meta_bytes - 1));
+        let mut authored = Document::new_with_limits(&exact.with_max_meta_bytes(meta_bytes - 1));
         assert!(matches!(
             authored.push_meta(&expected),
             Err(EditError::InvalidMeta(MetaEncodeError::InvalidPayload(
@@ -386,7 +448,7 @@ mod tests {
 
     #[test]
     fn raw_inference_recognizes_valid_meta_and_keeps_invalid_payloads_explicit() {
-        let payload = sample_meta().encode_payload().unwrap();
+        let payload = sample_meta().encode().unwrap();
         let mut document = Document::new();
         let valid_id = document
             .push_raw(RawChunkInput {
@@ -424,7 +486,7 @@ mod tests {
             .unwrap();
         assert!(matches!(
             document.meta_at(opaque_id),
-            Err(MetaAccessError::InvalidPayload(
+            Err(ChunkAccessError::InvalidPayload(
                 MetaDecodeError::CrcMismatch { .. }
             ))
         ));
@@ -433,7 +495,7 @@ mod tests {
     #[test]
     fn access_errors_and_reserved_flag_rewrites_are_explicit() {
         let pixels = [0u8; 1];
-        let flat = Document::new_flat(ImageAsset::new(
+        let flat = Document::new_flat(FlatImageAsset::new(
             1,
             1,
             ColorFormat::A8,
@@ -443,17 +505,17 @@ mod tests {
         .unwrap();
         assert_eq!(
             flat.meta_at(id(0)),
-            Err(MetaAccessError::ChunkLayoutRequired)
+            Err(ChunkAccessError::ChunkLayoutRequired)
         );
 
         let expected = sample_meta();
-        let payload = expected.encode_payload().unwrap();
+        let payload = expected.encode().unwrap();
         let source = meta_file(&payload, ChunkFlags::from_bits_retain(0x0002));
         let mut document = Document::open(&source).unwrap();
         let meta_id = document.chunks().next().unwrap().id();
         assert_eq!(
             document.meta_at(id(99)),
-            Err(MetaAccessError::InvalidChunkId)
+            Err(ChunkAccessError::InvalidChunkId)
         );
 
         document.replace_meta(meta_id, &expected).unwrap();
@@ -494,7 +556,7 @@ mod tests {
         let meta_id = opaque.chunks().next().unwrap().id();
         assert_eq!(
             opaque.meta_at(meta_id),
-            Err(MetaAccessError::InvalidPayload(
+            Err(ChunkAccessError::InvalidPayload(
                 MetaDecodeError::UnknownFlags(1)
             ))
         );
@@ -510,7 +572,8 @@ mod tests {
             .unwrap();
         assert_eq!(
             wrong_type.meta_at(font_id),
-            Err(MetaAccessError::UnexpectedChunkType {
+            Err(ChunkAccessError::UnexpectedChunkType {
+                expected: ChunkType::META,
                 actual: ChunkType::FONT,
             })
         );

@@ -42,11 +42,12 @@
 #[cfg(test)]
 pub(crate) mod test_support;
 
-pub use crate::error::ImageAccessError;
 pub use crate::format::ColorFormat;
 pub use crate::media::index::{UnitIndex, UnitIndexError, UnitRanges};
 pub use crate::media::selection::{SelectedUnits, UnitSelection, UnitSelectionError};
-pub use crate::payload::image::{ImageAsset, ImageAssetEncodeError, ImagePayloadError, ImageView};
+pub use crate::payload::image::{
+    FlatImageAsset, FlatImageView, ImageAssetEncodeError, ImagePayloadError,
+};
 
 mod access;
 mod atlas;
@@ -108,7 +109,7 @@ pub use plan::{
 };
 pub use raw_layout::RawImageLayout;
 pub use raw_scan::RawImageScan;
-pub use reference::{ImageReadError, ImageRef};
+pub use reference::{ImageReadError, ImageView};
 pub use region::RegionMemoryPlan;
 pub use samples::read_index_at;
 pub(crate) use surface::SURFACE_RECORD_LEN;
@@ -120,4 +121,6 @@ pub use units::{
     UnitMemoryPlan, UnitPlane, UnitPlanes,
 };
 pub(crate) use units::{GroupSelection, UNIT_GROUP_RECORD_LEN, UnitGroupRecord};
-pub use view::{RawImagePlanes, RawImageView, RawImageViewError, SurfacePlane};
+#[allow(unused_imports)]
+pub(crate) use view::RawImageView;
+pub use view::{RawImageViewError, SurfacePlane};

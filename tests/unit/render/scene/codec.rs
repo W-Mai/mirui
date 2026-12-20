@@ -145,7 +145,7 @@ fn corrupt_crc_is_rejected() {
     bytes[last] ^= 0xFF;
     assert!(matches!(
         decode_scene(&bytes),
-        Err(CodecError::CrcMismatch { .. })
+        Err(VectorReadError::Codec(CodecError::CrcMismatch { .. }))
     ));
 }
 
@@ -153,6 +153,8 @@ fn corrupt_crc_is_rejected() {
 fn unbalanced_group_end_is_rejected_at_encode() {
     assert!(matches!(
         encode_scene(&[SceneOp::GroupEnd]),
-        Err(CodecError::UnbalancedGroup)
+        Err(VectorEncodeError::InvalidPayload(VectorReadError::Codec(
+            CodecError::UnbalancedGroup
+        )))
     ));
 }

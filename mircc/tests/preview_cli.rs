@@ -188,7 +188,7 @@ fn preview_pure_mirx_assets_font_image_vector_and_frames() {
     for (i, px) in rgba.chunks_exact_mut(4).enumerate() {
         px.copy_from_slice(&[((i % 16) * 16) as u8, ((i / 16) * 16) as u8, 220, 255]);
     }
-    let asset = mirx::image::ImageAsset::new(
+    let asset = mirx::image::FlatImageAsset::new(
         16,
         16,
         mirx::image::ColorFormat::RGBA8888,
@@ -246,7 +246,7 @@ fn preview_pure_mirx_assets_font_image_vector_and_frames() {
     enc.push(&f1).unwrap();
     let encoded_frames = enc.finish().unwrap();
     let mut f_doc = mirx::Document::new();
-    f_doc.push_frames(encoded_frames).unwrap();
+    f_doc.push_frames(&encoded_frames).unwrap();
     std::fs::write(
         &frames_mirx,
         f_doc
@@ -330,7 +330,7 @@ fn preview_pure_mirx_assets_font_image_vector_and_frames() {
     //    aspect-safe zoom/backdrop/pixel-grid, and clean native-resolution PNG export.
     let pack_mirx = dir.join("pack.mirx");
     let mut pack = mirx::Document::new();
-    let img_a = mirx::image::ImageAsset::new(
+    let img_a = mirx::image::FlatImageAsset::new(
         16,
         16,
         mirx::image::ColorFormat::RGBA8888,
@@ -338,7 +338,7 @@ fn preview_pure_mirx_assets_font_image_vector_and_frames() {
         std::borrow::Cow::Borrowed(&rgba),
     );
     let tall_rgba = vec![0x88u8; 8 * 32 * 4];
-    let img_b = mirx::image::ImageAsset::new(
+    let img_b = mirx::image::FlatImageAsset::new(
         8,
         32,
         mirx::image::ColorFormat::RGBA8888,

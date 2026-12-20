@@ -120,7 +120,7 @@ impl<'map, 'data> EncodedGlyphs<'map, 'data> {
     ) -> Result<GlyphGroups<'map, 'data, 'g>, EncodedGlyphError> {
         let groups = self
             .image
-            .groups_into(workspace, budget)
+            .groups_into_budget(workspace, budget)
             .map_err(EncodedGlyphError::Encoding)?;
         Ok(GlyphGroups {
             map: self.map,

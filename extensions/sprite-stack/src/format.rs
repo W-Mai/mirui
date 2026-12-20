@@ -114,7 +114,7 @@ impl<'a> StackDescriptor<'a> {
     /// Returns the validated placement and its primary image from one lookup.
     pub fn from_reader_with_atlas(
         reader: &Reader<'a>,
-    ) -> Result<(Self, mirx::image::ImageRef<'a>), StackError> {
+    ) -> Result<(Self, mirx::image::ImageView<'a>), StackError> {
         let mut matching = reader
             .chunks()
             .filter(|chunk| chunk.chunk_type() == CHUNK_TYPE);
@@ -127,7 +127,6 @@ impl<'a> StackDescriptor<'a> {
         }
         let image = reader
             .primary()
-            .map_err(StackError::Container)?
             .ok_or(StackError::MissingPrimaryImage)?
             .image()
             .map_err(StackError::Image)?

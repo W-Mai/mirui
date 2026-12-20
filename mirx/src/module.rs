@@ -23,16 +23,33 @@ pub enum ModuleReadError {
     UnsupportedVersion { major: u16, minor: u16 },
 }
 
+impl core::fmt::Display for ModuleReadError {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        match self {
+            Self::Truncated { needed, available } => write!(
+                f,
+                "truncated MRVM module payload: needed {needed} bytes, available {available}"
+            ),
+            Self::BadMagic => f.write_str("invalid MRVM module magic"),
+            Self::UnsupportedVersion { major, minor } => {
+                write!(f, "unsupported MRVM module version {major}.{minor}")
+            }
+        }
+    }
+}
+
+impl core::error::Error for ModuleReadError {}
+
 /// Zero-copy borrowed view of one `ChunkType::MODULE` payload inside a MIRX file.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct ModuleRef<'a> {
+pub struct ModuleView<'a> {
     bytes: &'a [u8],
     format_major: u16,
     format_minor: u16,
     abi_fingerprint: u64,
 }
 
-impl<'a> ModuleRef<'a> {
+impl<'a> ModuleView<'a> {
     pub fn open(bytes: &'a [u8]) -> Result<Self, ModuleReadError> {
         if bytes.len() < MODULE_HEADER_MIN_LEN {
             return Err(ModuleReadError::Truncated {
@@ -99,7 +116,7 @@ mod tests {
     fn module_chunk_round_trips_zero_copy_with_crc_and_preflight() {
         let payload = sample_mrvm(0x1234_5678_9abc_def0, b"bytecode-body");
         let mut doc = Document::new();
-        let id = doc.push_module(payload.clone()).unwrap();
+        let id = doc.push_module(&payload).unwrap();
         doc.set_primary(id).unwrap();
         let bytes = doc
             .encode(&crate::document::EncodeOptions::default())
@@ -109,7 +126,7 @@ mod tests {
         reader
             .validate_known_payloads(&PayloadLimits::EMBEDDED)
             .unwrap();
-        let primary = reader.primary().unwrap().unwrap();
+        let primary = reader.primary().unwrap();
         assert_eq!(primary.chunk_type(), ChunkType::MODULE);
         let module = primary.module().unwrap().unwrap();
         assert_eq!(module.format_major(), MODULE_FORMAT_MAJOR);
@@ -127,18 +144,18 @@ mod tests {
     #[test]
     fn module_rejects_bad_magic_truncation_and_unknown_major() {
         assert_eq!(
-            ModuleRef::open(b"MRV"),
+            ModuleView::open(b"MRV"),
             Err(ModuleReadError::Truncated {
                 needed: MODULE_HEADER_MIN_LEN,
                 available: 3,
             })
         );
-        assert_eq!(ModuleRef::open(&[0u8; 16]), Err(ModuleReadError::BadMagic));
+        assert_eq!(ModuleView::open(&[0u8; 16]), Err(ModuleReadError::BadMagic));
 
         let mut bad_ver = sample_mrvm(1, &[]);
         bad_ver[4..6].copy_from_slice(&2u16.to_le_bytes());
         assert_eq!(
-            ModuleRef::open(&bad_ver),
+            ModuleView::open(&bad_ver),
             Err(ModuleReadError::UnsupportedVersion { major: 2, minor: 0 })
         );
     }

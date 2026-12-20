@@ -84,11 +84,8 @@ fn chunk_golden_preserves_entries_and_supports_checked_rewrite() {
             policy: relocatable_policy(),
         },
     ];
-    let mut document = Document::open_with(
-        &bytes,
-        &OpenOptions::host_tools().with_source_policies(&policies),
-    )
-    .unwrap();
+    let mut document =
+        Document::open_with(&bytes, &OpenOptions::host().with_source_policies(&policies)).unwrap();
     let mut chunks = document.chunks();
     let first = chunks.next().unwrap().id();
     let second = chunks.next().unwrap().id();

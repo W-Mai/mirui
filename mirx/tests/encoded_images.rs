@@ -40,7 +40,7 @@ fn frequency_profiles_round_trip_through_container_preflight_and_decode() {
         image.preflight(&PayloadLimits::HOST).unwrap();
         let mut slots = [None];
         let groups = image
-            .groups_into(&mut slots, &mut CoverageBudget::new(256))
+            .groups_into_budget(&mut slots, &mut CoverageBudget::new(256))
             .unwrap();
         let plan = groups
             .decode_plan(
@@ -136,7 +136,8 @@ fn grouped_profiles_round_trip_typed_edits_and_independent_aligned_tiles() {
     let meta = document.push_meta(&Meta::default()).unwrap();
     document.move_before(meta, id).unwrap();
     let bytes = document.encode(&EncodeOptions::new()).unwrap();
-    let reader = Reader::open(&bytes).unwrap();
+    let reader =
+        Reader::open_for::<mirx::image::ImageView<'_>>(&bytes, &ReadOptions::default()).unwrap();
     let chunk = reader
         .chunks()
         .find(|c| c.chunk_type() == ChunkType::IMAGE)
@@ -146,7 +147,7 @@ fn grouped_profiles_round_trip_typed_edits_and_independent_aligned_tiles() {
     image.validate_data().unwrap();
     let mut slots = [None; 4];
     let groups = image
-        .groups_into(&mut slots, &mut CoverageBudget::new(4096))
+        .groups_into_budget(&mut slots, &mut CoverageBudget::new(4096))
         .unwrap();
     #[repr(align(64))]
     struct Aligned([u8; 128]);
@@ -307,7 +308,9 @@ fn document_relocation_preserves_encoded_storage_alignment_and_derived_hints() {
             Err(EditError::NotRepresentableAsFlat)
         );
         let bytes = reopened.encode(&EncodeOptions::new()).unwrap();
-        let reader = Reader::open(&bytes).unwrap();
+        let reader =
+            Reader::open_for::<mirx::image::ImageView<'_>>(&bytes, &ReadOptions::default())
+                .unwrap();
         reader
             .validate_known_payloads(&PayloadLimits::EMBEDDED)
             .unwrap();
@@ -342,7 +345,7 @@ fn document_inference_checks_encoded_syntax_and_limits_before_mutation() {
         (&valid, PayloadLimits::EMBEDDED.with_max_raster_units(0)),
         (&valid, PayloadLimits::EMBEDDED.with_max_raster_work(0)),
     ] {
-        let mut document = Document::new_with_limits(limits);
+        let mut document = Document::new_with_limits(&limits);
         let before = document.encode(&EncodeOptions::new()).unwrap();
         assert!(matches!(
             document.push_extension(Extension::borrowed(ChunkType::IMAGE, payload)),
@@ -392,7 +395,8 @@ fn opaque_encoded_relocation_remains_an_explicit_policy_and_keeps_alignment() {
         })
     );
     let bytes = document.encode(&EncodeOptions::new()).unwrap();
-    let reader = Reader::open(&bytes).unwrap();
+    let reader =
+        Reader::open_for::<mirx::image::ImageView<'_>>(&bytes, &ReadOptions::default()).unwrap();
     let chunk = reader.chunks().next().unwrap();
     assert_eq!(chunk.payload(), payload);
     let image = chunk.image().unwrap().unwrap().encoded().unwrap();
@@ -445,7 +449,9 @@ fn critical_scalar_images_reach_aligned_caller_output_through_document_and_reade
                 .unwrap();
             document.set_primary(id).unwrap();
             let bytes = document.encode(&EncodeOptions::new()).unwrap();
-            let reader = Reader::open(&bytes).unwrap();
+            let reader =
+                Reader::open_for::<mirx::image::ImageView<'_>>(&bytes, &ReadOptions::default())
+                    .unwrap();
             reader
                 .validate_known_payloads(&PayloadLimits::EMBEDDED)
                 .unwrap();
@@ -456,7 +462,7 @@ fn critical_scalar_images_reach_aligned_caller_output_through_document_and_reade
             let groups = image
                 .encoded()
                 .unwrap()
-                .groups_into(&mut slots, &mut CoverageBudget::new(100))
+                .groups_into_budget(&mut slots, &mut CoverageBudget::new(100))
                 .unwrap();
             assert_eq!(groups.validate_unit(0, 0), Ok(size as u32));
             let unit = groups.get(0).unwrap().get(0).unwrap();
@@ -488,7 +494,8 @@ fn lazy_encoded_inspection_does_not_bypass_critical_or_explicit_preflight() {
         .encode()
         .unwrap();
     let bytes = encode_chunks(&[(ChunkType::IMAGE.raw(), 0, &payload)]);
-    let reader = Reader::open(&bytes).unwrap();
+    let reader =
+        Reader::open_for::<mirx::image::ImageView<'_>>(&bytes, &ReadOptions::default()).unwrap();
     let chunk = reader.chunks().next().unwrap();
     let image = chunk.image().unwrap().unwrap().encoded().unwrap();
     assert_eq!(image.codings().get(0), Some(coding));
@@ -516,7 +523,7 @@ fn lazy_encoded_inspection_does_not_bypass_critical_or_explicit_preflight() {
         &payload,
     )]);
     assert!(matches!(
-        Reader::open(&critical),
+        Reader::open_for::<mirx::image::ImageView<'_>>(&critical, &ReadOptions::default()),
         Err(ReadError::CriticalPayload(_))
     ));
     let malformed = EncodedImageAsset::new(surface, Rle::new().record(), &[0xff])
@@ -527,7 +534,9 @@ fn lazy_encoded_inspection_does_not_bypass_critical_or_explicit_preflight() {
         ChunkFlags::CRITICAL.bits(),
         &malformed,
     )]);
-    let Err(ReadError::CriticalPayload(error)) = Reader::open(&bytes) else {
+    let Err(ReadError::CriticalPayload(error)) =
+        Reader::open_for::<mirx::image::ImageView<'_>>(&bytes, &ReadOptions::default())
+    else {
         panic!("malformed coding was accepted")
     };
     assert!(matches!(
@@ -558,7 +567,10 @@ fn reader_limits_and_data_integrity_are_enforced_before_critical_success() {
         PayloadLimits::EMBEDDED.with_max_raster_work(0),
     ] {
         assert!(matches!(
-            Reader::open_with(&bytes, &ReadOptions::new().with_payload_limits(limits)),
+            Reader::open_for::<mirx::image::ImageView<'_>>(
+                &bytes,
+                &ReadOptions::new().with_payload_limits(&limits)
+            ),
             Err(ReadError::CriticalPayload(_))
         ));
     }
@@ -570,7 +582,9 @@ fn reader_limits_and_data_integrity_are_enforced_before_critical_success() {
         ChunkFlags::CRITICAL.bits(),
         &payload,
     )]);
-    let Err(ReadError::CriticalPayload(error)) = Reader::open(&bytes) else {
+    let Err(ReadError::CriticalPayload(error)) =
+        Reader::open_for::<mirx::image::ImageView<'_>>(&bytes, &ReadOptions::default())
+    else {
         panic!("corrupt data was accepted")
     };
     assert!(matches!(
@@ -593,7 +607,9 @@ fn encoded_input_alignment_uses_the_chunk_position() {
         ChunkFlags::CRITICAL.bits(),
         &payload,
     )]);
-    let Err(ReadError::CriticalPayload(error)) = Reader::open(&unaligned) else {
+    let Err(ReadError::CriticalPayload(error)) =
+        Reader::open_for::<mirx::image::ImageView<'_>>(&unaligned, &ReadOptions::default())
+    else {
         panic!("unaligned input was accepted")
     };
     assert!(matches!(
@@ -610,7 +626,8 @@ fn encoded_input_alignment_uses_the_chunk_position() {
             &payload,
         ),
     ]);
-    let reader = Reader::open(&bytes).unwrap();
+    let reader =
+        Reader::open_for::<mirx::image::ImageView<'_>>(&bytes, &ReadOptions::default()).unwrap();
     let mut chunks = reader.chunks();
     assert_eq!(chunks.next().unwrap().image(), Ok(None));
     let image = chunks.next().unwrap();
@@ -692,11 +709,11 @@ fn typed_encoded_replacement_refreshes_primary_and_repairs_source_placement() {
 #[test]
 fn typed_encoded_edit_failures_leave_flat_and_primary_storage_unchanged() {
     use mirx::Layout;
-    use mirx::image::{ColorFormat, ImageAsset};
+    use mirx::image::{ColorFormat, FlatImageAsset};
     let surface = SurfaceDescriptor::new(8, 1, SampleLayout::A8, ColorDescription::NONE).unwrap();
     let valid = EncodedImageAsset::new(surface, Rle::new().record(), &[0x87, 42]);
     let invalid = EncodedImageAsset::new(surface, Rle::new().record(), &[0xff]);
-    let mut document = Document::new_flat(ImageAsset::new(
+    let mut document = Document::new_flat(FlatImageAsset::new(
         8,
         1,
         ColorFormat::A8,
@@ -748,7 +765,7 @@ fn typed_encoded_edit_failures_leave_flat_and_primary_storage_unchanged() {
         PayloadLimits::EMBEDDED.with_max_raster_units(0),
         PayloadLimits::EMBEDDED.with_max_raster_work(0),
     ] {
-        let mut document = Document::new_with_limits(limits);
+        let mut document = Document::new_with_limits(&limits);
         assert!(document.push_encoded_image(&valid).is_err());
         assert_eq!(document.chunks().count(), 0);
     }

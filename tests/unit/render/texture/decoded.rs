@@ -49,7 +49,7 @@ fn shared_decoded_pixels_keep_one_address_and_charge_after_app_and_source_exit()
     }
     let pixels = alloc::vec![0x71; 16];
     let bytes = Shared::new(
-        mirx::Document::new_flat(mirx::image::ImageAsset::new(
+        mirx::Document::new_flat(mirx::image::FlatImageAsset::new(
             2,
             2,
             mirx::image::ColorFormat::RGBA8888,

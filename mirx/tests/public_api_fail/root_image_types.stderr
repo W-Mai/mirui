@@ -1,11 +1,14 @@
-error[E0432]: unresolved imports `mirx::ImageAccessError`, `mirx::ImageDecodeError`, `mirx::ImageEncodeError`
+error[E0432]: unresolved imports `mirx::ImageAccessError`, `mirx::ImageAsset`, `mirx::ImageDecodeError`, `mirx::ImageEncodeError`, `mirx::ImageView`
  --> tests/public_api_fail/root_image_types.rs:2:18
   |
 2 |     ColorFormat, ImageAccessError, ImageAsset, ImageDecodeError, ImageEncodeError,
-  |                  ^^^^^^^^^^^^^^^^              ^^^^^^^^^^^^^^^^  ^^^^^^^^^^^^^^^^ no `ImageEncodeError` in the root
-  |                  |                             |
-  |                  |                             no `ImageDecodeError` in the root
+  |                  ^^^^^^^^^^^^^^^^  ^^^^^^^^^^  ^^^^^^^^^^^^^^^^  ^^^^^^^^^^^^^^^^ no `ImageEncodeError` in the root
+  |                  |                 |           |
+  |                  |                 |           no `ImageDecodeError` in the root
+  |                  |                 no `ImageAsset` in the root
   |                  no `ImageAccessError` in the root
+3 |     ImagePayloadError, ImageView,
+  |                        ^^^^^^^^^ no `ImageView` in the root
 
 error[E0603]: enum `ColorFormat` is private
  --> tests/public_api_fail/root_image_types.rs:2:5
@@ -19,18 +22,6 @@ note: the enum `ColorFormat` is defined here
   | pub(crate) use format::ColorFormat;
   |                ^^^^^^^^^^^^^^^^^^^
 
-error[E0603]: struct `ImageAsset` is private
- --> tests/public_api_fail/root_image_types.rs:2:36
-  |
-2 |     ColorFormat, ImageAccessError, ImageAsset, ImageDecodeError, ImageEncodeError,
-  |                                    ^^^^^^^^^^ private struct
-  |
-note: the struct `ImageAsset` is defined here
- --> src/lib.rs
-  |
-  | pub(crate) use payload::image::{ImageAsset, ImagePayloadError, ImageView};
-  |                                 ^^^^^^^^^^
-
 error[E0603]: enum `ImagePayloadError` is private
  --> tests/public_api_fail/root_image_types.rs:3:5
   |
@@ -40,22 +31,10 @@ error[E0603]: enum `ImagePayloadError` is private
 note: the enum `ImagePayloadError` is defined here
  --> src/lib.rs
   |
-  | pub(crate) use payload::image::{ImageAsset, ImagePayloadError, ImageView};
-  |                                             ^^^^^^^^^^^^^^^^^
+  | pub(crate) use payload::image::{FlatImageAsset, FlatImageView, ImagePayloadError};
+  |                                                                ^^^^^^^^^^^^^^^^^
   |
  ::: src/payload/image.rs
   |
   | #[non_exhaustive]
   | ----------------- cannot be constructed because it is `#[non_exhaustive]`
-
-error[E0603]: struct `ImageView` is private
- --> tests/public_api_fail/root_image_types.rs:3:24
-  |
-3 |     ImagePayloadError, ImageView,
-  |                        ^^^^^^^^^ private struct
-  |
-note: the struct `ImageView` is defined here
- --> src/lib.rs
-  |
-  | pub(crate) use payload::image::{ImageAsset, ImagePayloadError, ImageView};
-  |                                                                ^^^^^^^^^

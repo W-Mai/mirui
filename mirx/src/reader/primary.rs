@@ -1,13 +1,11 @@
-use super::{ContainerHeader, ReadError, Reader};
+use super::{ContainerHeader, Reader};
 use crate::{ChunkRef, PrimaryHints};
 
 impl<'a> Reader<'a> {
     /// Resolves the first table entry matching the wire primary type.
-    pub fn primary(&self) -> Result<Option<ChunkRef<'a>>, ReadError> {
-        let Some(chunk_type) = self.header.primary_type() else {
-            return Ok(None);
-        };
-        Ok(self.chunks().find(|chunk| chunk.chunk_type() == chunk_type))
+    pub fn primary(&self) -> Option<ChunkRef<'a>> {
+        let chunk_type = self.header.primary_type()?;
+        self.chunks().find(|chunk| chunk.chunk_type() == chunk_type)
     }
 
     /// Returns the raw primary display hints without normalizing legacy or
@@ -74,7 +72,7 @@ mod tests {
     fn flat_has_image_hints_but_no_chunk_primary() {
         let bytes = flat_a8();
         let reader = Reader::open(&bytes).unwrap();
-        assert_eq!(reader.primary(), Ok(None));
+        assert_eq!(reader.primary(), None);
         assert_eq!(
             reader.primary_hints(),
             PrimaryHints::new(
@@ -91,7 +89,7 @@ mod tests {
         let mut bytes = encode_chunks(&[]);
         set_primary(&mut bytes, 0, 0xfedc, 13, 21, 55);
         let reader = Reader::open(&bytes).unwrap();
-        assert_eq!(reader.primary(), Ok(None));
+        assert_eq!(reader.primary(), None);
         assert_eq!(
             reader.primary_hints(),
             PrimaryHints::new(crate::image::SampleLayout::new(0xfedc), 13, 21, 55)
@@ -131,7 +129,7 @@ mod tests {
             0,
         );
         let reader = Reader::open(&bytes).unwrap();
-        let primary = reader.primary().unwrap().unwrap();
+        let primary = reader.primary().unwrap();
         assert_eq!(primary.index(), 1);
         assert_eq!(primary.payload(), b"first");
         assert_eq!(primary.chunk_type(), ChunkType::FONT);
@@ -142,7 +140,7 @@ mod tests {
         let mut bytes = encode_chunks(&[(0xbeef, 0, b"custom")]);
         set_primary(&mut bytes, 0xbeef, 0, 0, 0, 0);
         let reader = Reader::open(&bytes).unwrap();
-        let primary = reader.primary().unwrap().unwrap();
+        let primary = reader.primary().unwrap();
         assert_eq!(primary.chunk_type().raw(), 0xbeef);
         assert_eq!(primary.payload(), b"custom");
         assert_eq!(reader.primary_hints(), PrimaryHints::ZERO);
@@ -153,7 +151,7 @@ mod tests {
         let mut bytes = encode_chunks(&[(chunk_type::META, 0, b"meta")]);
         set_primary(&mut bytes, chunk_type::VECTOR, 0xa5, 3, 4, 12);
         let reader = Reader::open(&bytes).unwrap();
-        assert_eq!(reader.primary(), Ok(None));
+        assert_eq!(reader.primary(), None);
         assert_eq!(
             reader.primary_hints(),
             PrimaryHints::new(crate::image::SampleLayout::new(0xa5), 3, 4, 12)
@@ -173,7 +171,7 @@ mod tests {
             8,
         );
         let reader = Reader::open(&bytes).unwrap();
-        let primary = reader.primary().unwrap().unwrap();
+        let primary = reader.primary().unwrap();
         assert_eq!(
             primary.payload().as_ptr(),
             bytes[primary.payload_offset() as usize..].as_ptr()

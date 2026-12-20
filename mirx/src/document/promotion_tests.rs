@@ -6,8 +6,8 @@ use core::cell::Cell;
 use super::payload::ResolvedNodePayload;
 use super::*;
 use crate::{
-    ColorFormat, FlatImageInput, ImageAsset, ImageView, ReadOptions, Reader, TrailingBytesPolicy,
-    encode_flat,
+    ColorFormat, FlatImageAsset, FlatImageInput, FlatImageView, ReadOptions, Reader,
+    TrailingBytesPolicy, encode_flat,
 };
 
 const CUSTOM: ChunkType = match ChunkType::new(0xbeef) {
@@ -210,7 +210,7 @@ fn borrowed_and_owned_assets_keep_both_plane_allocations() {
     let borrowed_extra = [2; 4];
     assert_eq!(borrowed_extra.len(), extra_len);
     let mut borrowed = Document::new_flat(
-        ImageAsset::new(width, height, format, stride, Cow::Borrowed(&borrowed_main))
+        FlatImageAsset::new(width, height, format, stride, Cow::Borrowed(&borrowed_main))
             .with_extra(Cow::Borrowed(&borrowed_extra)),
     )
     .unwrap();
@@ -232,7 +232,7 @@ fn borrowed_and_owned_assets_keep_both_plane_allocations() {
     let extra_pointer = owned_extra.as_ptr();
     let extra_capacity = owned_extra.capacity();
     let mut owned = Document::new_flat(
-        ImageAsset::new(width, height, format, stride, Cow::Owned(owned_main))
+        FlatImageAsset::new(width, height, format, stride, Cow::Owned(owned_main))
             .with_extra(Cow::Owned(owned_extra)),
     )
     .unwrap();
@@ -256,13 +256,13 @@ fn borrowed_and_owned_assets_keep_both_plane_allocations() {
     let replacement_extra_pointer = replacement_extra.as_ptr();
     let replacement_extra_capacity = replacement_extra.capacity();
     let mut replaced = Document::new_flat(
-        ImageAsset::new(width, height, format, stride, Cow::Borrowed(&borrowed_main))
+        FlatImageAsset::new(width, height, format, stride, Cow::Borrowed(&borrowed_main))
             .with_extra(Cow::Borrowed(&borrowed_extra)),
     )
     .unwrap();
     replaced
         .replace_flat_image(
-            ImageAsset::new(width, height, format, stride, Cow::Owned(replacement_main))
+            FlatImageAsset::new(width, height, format, stride, Cow::Owned(replacement_main))
                 .with_extra(Cow::Owned(replacement_extra)),
         )
         .unwrap();
@@ -365,7 +365,7 @@ fn synthesized_query_materializes_one_canonical_image_payload_atomically() {
     assert_eq!(materialized, target[..72]);
     assert_eq!(materialized[0], 1);
     assert_eq!(&materialized[2..4], &2u16.to_le_bytes());
-    let image = ImageView::open_payload_at(&materialized, 0).unwrap();
+    let image = FlatImageView::open_at(&materialized, 0).unwrap();
     assert_eq!(image.main(), &[1, 2, 3, 4]);
     assert_eq!(image.extra(), None);
 }
@@ -395,7 +395,7 @@ fn exact_raw_replacement_keeps_sidecar_but_other_encoding_clears_it() {
     );
 
     let offset_36 = crate::image::test_support::pad_data(canonical, 4, 0);
-    ImageView::open_payload_at(&offset_36, 0).unwrap();
+    FlatImageView::open_at(&offset_36, 0).unwrap();
     document
         .replace_raw(
             image_id,
@@ -743,7 +743,7 @@ fn primary_descriptor_and_reorder_operations_keep_the_tag_sidecar_pair() {
     );
     let second_primary = document.encode(&EncodeOptions::new()).unwrap();
     let second_primary = Reader::open(&second_primary).unwrap();
-    assert_eq!(second_primary.primary().unwrap().unwrap().index(), 1);
+    assert_eq!(second_primary.primary().unwrap().index(), 1);
     let second_primary_chunks = second_primary.chunks().collect::<Vec<_>>();
     assert_eq!(second_primary_chunks[1].payload(), second_payload);
     assert_eq!(second_primary_chunks[2].payload(), promoted_payload);
@@ -775,7 +775,7 @@ fn primary_descriptor_and_reorder_operations_keep_the_tag_sidecar_pair() {
     assert_eq!(chunks[1].chunk_type(), ChunkType::IMAGE);
     assert_eq!(chunks[1].payload(), promoted_payload);
     assert_eq!(chunks[2].payload(), second_payload);
-    assert_eq!(reader.primary().unwrap().unwrap().index(), 1);
+    assert_eq!(reader.primary().unwrap().index(), 1);
 }
 
 #[test]
@@ -822,7 +822,7 @@ fn promoted_writer_policies_share_chunk_output_and_finish_uses_default() {
     let chunks = reader.chunks().collect::<Vec<_>>();
     assert_eq!(chunks[0].chunk_type(), ChunkType::META);
     assert_eq!(chunks[1].chunk_type(), ChunkType::IMAGE);
-    assert_eq!(reader.primary().unwrap().unwrap().index(), 1);
+    assert_eq!(reader.primary().unwrap().index(), 1);
     let meta_end = chunks[0].payload_offset() as usize + chunks[0].payload().len();
     let image_start = chunks[1].payload_offset() as usize;
     assert!(default[meta_end..image_start].iter().all(|&byte| byte == 0));

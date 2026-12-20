@@ -109,7 +109,7 @@ fn whole_decode_and_preflight_charge_every_data_body_they_verify() {
         );
         let mut slots = [None];
         let groups = image
-            .groups_into(&mut slots, &mut CoverageBudget::new(100))
+            .groups_into_budget(&mut slots, &mut CoverageBudget::new(100))
             .unwrap();
         let plan = groups
             .decode_plan(SurfaceRequirements::new(), &PayloadLimits::HOST)
@@ -170,7 +170,7 @@ fn empty_selected_surface_still_accounts_for_whole_media_validation() {
         .unwrap();
         let mut slots = [None];
         let groups = image
-            .groups_into(&mut slots, &mut CoverageBudget::new(100))
+            .groups_into_budget(&mut slots, &mut CoverageBudget::new(100))
             .unwrap();
         let plan = groups
             .decode_plan(SurfaceRequirements::new(), &PayloadLimits::HOST)
@@ -201,7 +201,7 @@ fn region_integrity_is_partition_scoped_while_whole_integrity_covers_all_data() 
         let image = bind(&bytes);
         let mut slots = [None];
         let groups = image
-            .groups_into(&mut slots, &mut CoverageBudget::new(100))
+            .groups_into_budget(&mut slots, &mut CoverageBudget::new(100))
             .unwrap();
         assert!(matches!(
             groups.decode_plan(SurfaceRequirements::new(), &PayloadLimits::HOST),

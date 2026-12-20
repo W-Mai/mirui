@@ -287,7 +287,7 @@ mod tests {
     }
 
     fn build_flat_rgb565_2x1() -> &'static [u8] {
-        let bytes = mirx::Document::new_flat(mirx::image::ImageAsset::new(
+        let bytes = mirx::Document::new_flat(mirx::image::FlatImageAsset::new(
             2,
             1,
             mirx::image::ColorFormat::RGB565,

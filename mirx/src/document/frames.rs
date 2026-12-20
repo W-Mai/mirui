@@ -1,17 +1,20 @@
+use alloc::vec::Vec;
+
 #[cfg(test)]
 use super::DocumentState;
 use super::payload::resolve_node_payload;
 use super::raw::{PayloadInput, RawChunkInput, RawChunkPolicy};
-use super::{Document, DocumentChunkRef, EditError};
-use crate::frames::{EncodedFrames, FramesView};
+use super::{ChunkAccessError, Document, DocumentChunkRef, EditError};
+use crate::frames::{EncodedFrames, FramesError, FramesView};
 use crate::payload::image::ImagePayloadError;
-use crate::{ChunkFlags, ChunkId, ChunkType, frames::FramesAccessError};
+use crate::{ChunkFlags, ChunkId, ChunkType};
 
 impl<'a> DocumentChunkRef<'a> {
     /// Returns this chunk as a borrowed FRAMES view.
-    pub fn frames(&self) -> Result<FramesView<'a>, FramesAccessError> {
+    pub fn frames(&self) -> Result<FramesView<'a>, ChunkAccessError<FramesError>> {
         if self.chunk_type() != ChunkType::FRAMES {
-            return Err(FramesAccessError::UnexpectedChunkType {
+            return Err(ChunkAccessError::UnexpectedChunkType {
+                expected: ChunkType::FRAMES,
                 actual: self.chunk_type(),
             });
         }
@@ -41,6 +44,20 @@ impl<'a> Document<'a> {
             policy: RawChunkPolicy::infer(),
         })
     }
+
+    pub(super) fn replace_frames_view(
+        &mut self,
+        id: ChunkId,
+        frames: FramesView<'a>,
+    ) -> Result<(), EditError> {
+        self.replace_typed_borrowed_with(
+            id,
+            ChunkType::FRAMES,
+            frames.payload_bytes(),
+            validate_frames,
+            frames_edit_resolution_error,
+        )
+    }
 }
 
 impl Document<'_> {
@@ -49,17 +66,21 @@ impl Document<'_> {
     /// The view retains the source file position so declared input alignment
     /// is checked against the actual chunk placement.
     #[cfg(test)]
-    pub(super) fn frames(&self, id: ChunkId) -> Result<FramesView<'_>, FramesAccessError> {
+    pub(super) fn frames(
+        &self,
+        id: ChunkId,
+    ) -> Result<FramesView<'_>, ChunkAccessError<FramesError>> {
         let DocumentState::Chunk(chunks) = &self.state else {
-            return Err(FramesAccessError::ChunkLayoutRequired);
+            return Err(ChunkAccessError::ChunkLayoutRequired);
         };
         let node = chunks
             .chunks
             .iter()
             .find(|node| node.id == id)
-            .ok_or(FramesAccessError::InvalidChunkId)?;
+            .ok_or(ChunkAccessError::InvalidChunkId)?;
         if node.chunk_type != ChunkType::FRAMES {
-            return Err(FramesAccessError::UnexpectedChunkType {
+            return Err(ChunkAccessError::UnexpectedChunkType {
+                expected: ChunkType::FRAMES,
                 actual: node.chunk_type,
             });
         }
@@ -71,21 +92,21 @@ impl Document<'_> {
     }
 
     /// Appends one finished FRAMES sequence with no chunk flags.
-    pub fn push_frames(&mut self, frames: EncodedFrames) -> Result<ChunkId, EditError> {
+    pub fn push_frames(&mut self, frames: &EncodedFrames) -> Result<ChunkId, EditError> {
         self.push_frames_with_flags(frames, ChunkFlags::NONE)
     }
 
     /// Appends one finished FRAMES sequence with explicit chunk flags.
     pub fn push_frames_with_flags(
         &mut self,
-        frames: EncodedFrames,
+        frames: &EncodedFrames,
         flags: ChunkFlags,
     ) -> Result<ChunkId, EditError> {
         let limits = self.payload_limits;
         self.push_typed_owned_with(ChunkType::FRAMES, flags, || {
-            let payload = frames.into_payload();
-            validate_frames(&payload, &limits)?;
-            Ok(payload)
+            let bytes = frames.payload();
+            validate_frames(bytes, &limits)?;
+            copy_bytes(bytes)
         })
     }
 
@@ -93,22 +114,35 @@ impl Document<'_> {
     pub(super) fn replace_frames(
         &mut self,
         id: ChunkId,
-        frames: EncodedFrames,
+        frames: &EncodedFrames,
     ) -> Result<(), EditError> {
         let limits = self.payload_limits;
+        let bytes = frames.payload();
         self.replace_typed_owned_with(
             id,
             ChunkType::FRAMES,
             || {
-                let payload = frames.into_payload();
-                validate_frames(&payload, &limits)?;
-                Ok(payload)
+                validate_frames(bytes, &limits)?;
+                Ok(bytes)
             },
-            |payload, existing| Ok(existing.bytes().is_some_and(|bytes| bytes == payload)),
-            Ok,
+            |payload, existing| {
+                Ok(existing
+                    .bytes()
+                    .is_some_and(|existing| existing == *payload))
+            },
+            copy_bytes,
             frames_edit_resolution_error,
         )
     }
+}
+
+fn copy_bytes(bytes: &[u8]) -> Result<Vec<u8>, EditError> {
+    let mut owned = Vec::new();
+    owned
+        .try_reserve_exact(bytes.len())
+        .map_err(|_| EditError::AllocationFailed)?;
+    owned.extend_from_slice(bytes);
+    Ok(owned)
 }
 
 fn validate_frames(payload: &[u8], limits: &crate::PayloadLimits) -> Result<(), EditError> {
@@ -117,8 +151,8 @@ fn validate_frames(payload: &[u8], limits: &crate::PayloadLimits) -> Result<(), 
         .map_err(EditError::InvalidFrames)
 }
 
-fn frames_access_resolution_error(_: ImagePayloadError) -> FramesAccessError {
-    FramesAccessError::NonContiguousPayload
+fn frames_access_resolution_error(_: ImagePayloadError) -> ChunkAccessError<FramesError> {
+    ChunkAccessError::NonContiguousPayload
 }
 
 fn frames_edit_resolution_error(_: ImagePayloadError) -> EditError {
@@ -163,15 +197,17 @@ mod tests {
     #[test]
     fn typed_insert_access_and_replacement_share_the_sectioned_contract() {
         let mut document = Document::new();
-        let id = document.push_frames(encoded(1, 1)).unwrap();
+        let first = encoded(1, 1);
+        let id = document.push_frames(&first).unwrap();
         let view = document.get(id).unwrap().frames().unwrap();
         assert_eq!(view.sequence().frame_count(), 2);
         assert_eq!(view.surface().sample_layout(), SampleLayout::A8);
 
+        let second = encoded(10, 1);
         document
             .get_mut(id)
             .unwrap()
-            .replace_frames(encoded(10, 1))
+            .replace_frames(&second)
             .unwrap();
         assert_eq!(
             document
@@ -189,7 +225,8 @@ mod tests {
     #[test]
     fn writer_places_aligned_frame_data_at_an_absolute_address() {
         let mut document = Document::new();
-        document.push_frames(encoded(1, 64)).unwrap();
+        let aligned = encoded(1, 64);
+        document.push_frames(&aligned).unwrap();
         let bytes = document.encode(&EncodeOptions::new()).unwrap();
         let reader = Reader::open(&bytes).unwrap();
         reader
@@ -217,13 +254,14 @@ mod tests {
         let meta_id = document.push_meta(&meta).unwrap();
         assert!(matches!(
             document.frames(meta_id),
-            Err(FramesAccessError::UnexpectedChunkType {
+            Err(ChunkAccessError::UnexpectedChunkType {
+                expected: ChunkType::FRAMES,
                 actual: ChunkType::META
             })
         ));
         assert_eq!(
             document.frames(ChunkId::new(99)),
-            Err(FramesAccessError::InvalidChunkId)
+            Err(ChunkAccessError::InvalidChunkId)
         );
     }
 }

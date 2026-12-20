@@ -1,10 +1,12 @@
-use crate::image::{ImageReadError, ImageRef};
+use crate::image::{ImageReadError, ImageView};
 use core::iter::FusedIterator;
+use core::ops::Range;
 
+use crate::extension::ExtensionChunk;
 use crate::frames::{FramesError, FramesView};
 use crate::header::{CHUNK_FILE_HEADER_LEN, CHUNK_TABLE_ENTRY_LEN, ChunkFileHeader};
-use crate::meta::{MetaDecodeError, MetaView};
-use crate::palette::{PaletteDecodeError, PaletteView};
+use crate::meta::{Meta, MetaDecodeError, MetaView};
+use crate::palette::{Palette, PaletteDecodeError, PaletteView};
 use crate::reader::ReadError;
 use crate::scene::{Scene, VectorReadError};
 use crate::wire::{read_u16_le, read_u32_le, slice};
@@ -173,6 +175,22 @@ pub struct ChunkRef<'a> {
 }
 
 impl<'a> ChunkRef<'a> {
+    pub(crate) const fn new(
+        index: usize,
+        chunk_type: ChunkType,
+        flags: ChunkFlags,
+        payload_offset: u32,
+        payload: &'a [u8],
+    ) -> Self {
+        Self {
+            index,
+            chunk_type,
+            flags,
+            payload_offset,
+            payload,
+        }
+    }
+
     pub const fn index(&self) -> usize {
         self.index
     }
@@ -189,6 +207,12 @@ impl<'a> ChunkRef<'a> {
         self.payload_offset
     }
 
+    /// Returns the byte range of this chunk's payload within the container source.
+    pub fn payload_range(&self) -> Range<usize> {
+        let start = self.payload_offset as usize;
+        start..start + self.payload.len()
+    }
+
     pub const fn payload(&self) -> &'a [u8] {
         self.payload
     }
@@ -198,11 +222,11 @@ impl<'a> ChunkRef<'a> {
     /// RAW exposes verified samples at their file position. Encoded metadata
     /// retains that position for explicit group, integrity and decode checks.
     /// Other types return `Ok(None)` without interpreting their payload bytes.
-    pub fn image(&self) -> Result<Option<ImageRef<'a>>, ImageReadError> {
+    pub fn image(&self) -> Result<Option<ImageView<'a>>, ImageReadError> {
         if self.chunk_type != ChunkType::IMAGE {
             return Ok(None);
         }
-        ImageRef::open_at(self.payload, self.payload_offset).map(Some)
+        ImageView::open_at(self.payload, self.payload_offset).map(Some)
     }
 
     /// Borrows one FONT face and retains its file placement without scanning DATA.
@@ -247,11 +271,11 @@ impl<'a> ChunkRef<'a> {
     /// Other chunk types return `Ok(None)` without interpreting their payload.
     pub fn module(
         &self,
-    ) -> Result<Option<crate::module::ModuleRef<'a>>, crate::module::ModuleReadError> {
+    ) -> Result<Option<crate::module::ModuleView<'a>>, crate::module::ModuleReadError> {
         if self.chunk_type != ChunkType::MODULE {
             return Ok(None);
         }
-        crate::module::ModuleRef::open(self.payload).map(Some)
+        crate::module::ModuleView::open(self.payload).map(Some)
     }
 
     /// Returns a borrowed META view when this record has the META type.
@@ -262,7 +286,15 @@ impl<'a> ChunkRef<'a> {
         if self.chunk_type != ChunkType::META {
             return Ok(None);
         }
-        MetaView::open_payload(self.payload, limits).map(Some)
+        MetaView::open(self.payload, limits).map(Some)
+    }
+
+    /// Decodes an owned META value when this record has the META type.
+    pub fn decode_meta(&self, limits: &PayloadLimits) -> Result<Option<Meta>, MetaDecodeError> {
+        if self.chunk_type != ChunkType::META {
+            return Ok(None);
+        }
+        Meta::decode_with_limits(self.payload, limits).map(Some)
     }
 
     /// Returns a borrowed PALETTE view when this record has the PALETTE type.
@@ -276,7 +308,18 @@ impl<'a> ChunkRef<'a> {
         if self.chunk_type != ChunkType::PALETTE {
             return Ok(None);
         }
-        PaletteView::open_payload(self.payload, limits).map(Some)
+        PaletteView::open(self.payload, limits).map(Some)
+    }
+
+    /// Decodes an owned PALETTE value when this record has the PALETTE type.
+    pub fn decode_palette(
+        &self,
+        limits: &PayloadLimits,
+    ) -> Result<Option<Palette>, PaletteDecodeError> {
+        if self.chunk_type != ChunkType::PALETTE {
+            return Ok(None);
+        }
+        Palette::decode_with_limits(self.payload, limits).map(Some)
     }
 
     /// Returns a borrowed FRAMES view when this record has the FRAMES type.
@@ -296,6 +339,17 @@ impl<'a> ChunkRef<'a> {
             return Ok(None);
         }
         Scene::decode_with_limits(self.payload, limits).map(Some)
+    }
+
+    /// Opens a typed self-contained extension chunk when this record matches `T::CHUNK_TYPE`.
+    pub fn extension<T: ExtensionChunk<'a>>(
+        &self,
+        limits: &PayloadLimits,
+    ) -> Result<Option<T>, T::Error> {
+        if self.chunk_type != T::CHUNK_TYPE {
+            return Ok(None);
+        }
+        T::open_chunk(*self, limits).map(Some)
     }
 }
 
@@ -385,6 +439,41 @@ impl DoubleEndedIterator for EntryIter<'_> {
 }
 
 impl ExactSizeIterator for EntryIter<'_> {}
+
+/// Lazy, zero-allocation iterator over chunks of one requested [`ChunkType`].
+#[derive(Clone, Debug)]
+pub struct ChunksOf<'a> {
+    inner: EntryIter<'a>,
+    chunk_type: ChunkType,
+}
+
+impl<'a> ChunksOf<'a> {
+    pub(crate) const fn new(inner: EntryIter<'a>, chunk_type: ChunkType) -> Self {
+        Self { inner, chunk_type }
+    }
+}
+
+impl<'a> Iterator for ChunksOf<'a> {
+    type Item = ChunkRef<'a>;
+
+    fn next(&mut self) -> Option<Self::Item> {
+        self.inner
+            .find(|chunk| chunk.chunk_type() == self.chunk_type)
+    }
+
+    fn size_hint(&self) -> (usize, Option<usize>) {
+        (0, Some(self.inner.len()))
+    }
+}
+
+impl DoubleEndedIterator for ChunksOf<'_> {
+    fn next_back(&mut self) -> Option<Self::Item> {
+        self.inner
+            .rfind(|chunk| chunk.chunk_type() == self.chunk_type)
+    }
+}
+
+impl FusedIterator for ChunksOf<'_> {}
 
 #[cfg(test)]
 mod range_tests {

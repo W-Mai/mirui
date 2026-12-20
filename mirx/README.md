@@ -328,11 +328,11 @@ extern crate alloc;
 
 use alloc::borrow::Cow;
 
-use mirx::{Document, document::EncodeOptions, image::{ColorFormat, ImageAsset}};
+use mirx::{Document, document::EncodeOptions, image::{ColorFormat, FlatImageAsset}};
 
 let pixels = [0_u8, 64, 128, 255];
 let stride = ColorFormat::A8.minimum_stride(2).unwrap();
-let image = ImageAsset::new(
+let image = FlatImageAsset::new(
     2,
     2,
     ColorFormat::A8,
@@ -388,13 +388,13 @@ Typed edit guards implement `DerefMut` to their owned value. Only `commit()` cha
 
 | Type | Access on `DocumentChunkRef` | Add on `Document` | Edit on `DocumentChunkMut` |
 | --- | --- | --- | --- |
-| `IMAGE` | `image` | `push_image` | `replace_image` |
-| `FONT` | `font`, `decode_font` | `push_font` | `replace_font`, `edit_font` |
-| `VECTOR` | `decode_vector` | `push_vector` | `replace_vector`, `edit_vector` |
-| `META` | `meta` | `push_meta` | `replace_meta`, `edit_meta` |
-| `PALETTE` | `palette` | `push_palette` | `replace_palette`, `edit_palette` |
-| `FRAMES` | `frames` | `push_frames` | `replace_frames` |
-| `MODULE` | `module` | `push_module` | *(replace via remove + push)* |
+| `IMAGE` | `image` | `push_image`, `push_encoded_image`, `push_image_view` | `replace_image`, `replace_encoded_image`, `replace_image_view` |
+| `FONT` | `font`, `decode_font` | `push_font`, `push_font_view` | `replace_font`, `replace_font_view`, `edit_font` |
+| `VECTOR` | `vector`, `decode_vector` | `push_vector`, `push_vector_view` | `replace_vector`, `replace_vector_view`, `edit_vector` |
+| `META` | `meta`, `decode_meta` | `push_meta`, `push_meta_view` | `replace_meta`, `replace_meta_view`, `edit_meta` |
+| `PALETTE` | `palette`, `decode_palette` | `push_palette`, `push_palette_view` | `replace_palette`, `replace_palette_view`, `edit_palette` |
+| `FRAMES` | `frames` | `push_frames`, `push_frames_view` | `replace_frames`, `replace_frames_view` |
+| `MODULE` | `module` | `push_module`, `push_module_view` | `replace_module`, `replace_module_view` |
 
 Typed `push_*` methods use `ChunkFlags::NONE`. Their `push_*_with_flags(value, flags)` counterparts retain explicit descriptor control.
 
@@ -402,7 +402,7 @@ Typed `push_*` methods use `ChunkFlags::NONE`. Their `push_*_with_flags(value, f
 
 ## Composing typed values
 
-`ImageAsset::new` accepts the required geometry and main plane. `with_extra` adds an inline palette or alpha plane only when the selected format needs one.
+`FlatImageAsset::new` accepts the required geometry and main plane. `with_extra` adds an inline palette or alpha plane only when the selected format needs one.
 
 FRAMES construction reuses the sectioned surface model:
 
@@ -413,11 +413,12 @@ let surface = SurfaceDescriptor::new(2, 1, SampleLayout::RGBA8888, ColorDescript
 let sequence = FrameSequence::new(1, 1_000, 40).unwrap();
 let mut encoder = FramesEncoder::new(sequence, surface)
     .unwrap()
-    .with_input_alignment(ByteAlignment::new(64).unwrap())
+    .with_input_alignment(ByteAlignment::B64)
     .unwrap();
 encoder.push(&[255, 0, 0, 255, 0, 0, 0, 255]).unwrap();
+let encoded = encoder.finish().unwrap();
 let mut document = Document::new();
-let id = document.push_frames(encoder.finish().unwrap()).unwrap();
+let id = document.push_frames(&encoded).unwrap();
 let frames = document.get(id).unwrap().frames().unwrap();
 # let _ = frames;
 ```

@@ -449,7 +449,7 @@ fn blend_subpixel_spreads_to_neighbors() {
 use crate::core::resource::HasProbe;
 
 fn build_flat_rgb565_2x1() -> &'static [u8] {
-    let bytes = mirx::Document::new_flat(mirx::image::ImageAsset::new(
+    let bytes = mirx::Document::new_flat(mirx::image::FlatImageAsset::new(
         2,
         1,
         mirx::image::ColorFormat::RGB565,
@@ -812,7 +812,7 @@ fn mirx_from_with_and_plan_respect_custom_payload_limits_for_critical_image() {
     let mut encoded = alloc::vec![0u8; 4096];
     let encoded_len = codec.encode_into(&raw, &mut encoded).unwrap();
     let asset = EncodedImageAsset::new(surface, codec.record(), &encoded[..encoded_len]);
-    let mut doc = Document::new_with_limits(PayloadLimits::HOST);
+    let mut doc = Document::new_with_limits(&PayloadLimits::HOST);
     let id = doc
         .push_encoded_image_with_flags(&asset, ChunkFlags::CRITICAL)
         .unwrap();
@@ -821,7 +821,13 @@ fn mirx_from_with_and_plan_respect_custom_payload_limits_for_critical_image() {
         Box::leak(doc.encode(&Default::default()).unwrap().into_boxed_slice());
 
     // Default EMBEDDED limits reject the oversized critical IMAGE chunk at container open.
-    assert!(mirx::Reader::open(bytes).is_err());
+    assert!(
+        mirx::Reader::open_for::<mirx::image::ImageView<'_>>(
+            bytes,
+            &mirx::reader::ReadOptions::new()
+        )
+        .is_err()
+    );
     assert!(Texture::from_mirx(bytes).is_err());
 
     // Explicit HOST limits must reach container preflight as well as decode planning.

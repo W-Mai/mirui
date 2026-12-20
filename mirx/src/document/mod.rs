@@ -30,7 +30,7 @@ mod source;
 mod vector;
 mod writer;
 
-pub use crate::error::{DocumentError, EditError, EncodeError};
+pub use crate::error::{ChunkAccessError, DocumentError, EditError, EncodeError};
 pub use chunk_mut::DocumentChunkMut;
 pub use edit::ChunkEdit;
 pub use options::{EncodeOptions, LayoutPolicy, OpenOptions};
@@ -50,8 +50,8 @@ use source::{Origin, SourceRange};
 use crate::payload::image::{ImageAssetParts, ImageMeta, validate_image_planes};
 use crate::reader::{PreflightStatus, ReadError, preflight_chunk, require_understood_critical};
 use crate::{
-    ChunkFlags, ChunkId, ChunkType, FLAT_HEADER_LEN, ImageAsset, ImageView, Layout, PayloadLimits,
-    PrimaryHints, ReadOptions, Reader,
+    ChunkFlags, ChunkId, ChunkType, FLAT_HEADER_LEN, FlatImageAsset, FlatImageView, Layout,
+    PayloadLimits, PrimaryHints, ReadOptions, Reader,
 };
 
 #[cfg(test)]
@@ -367,14 +367,14 @@ impl<'a> Document<'a> {
     ///
     /// Borrowed planes remain borrowed and owned planes move into the document
     /// without changing their allocations.
-    pub fn new_flat(image: ImageAsset<'a>) -> Result<Self, EditError> {
-        Self::new_flat_with_limits(image, PayloadLimits::EMBEDDED)
+    pub fn new_flat(image: FlatImageAsset<'a>) -> Result<Self, EditError> {
+        Self::new_flat_with_limits(image, &PayloadLimits::EMBEDDED)
     }
 
     /// Creates a MIRX 1.0 FLAT document with an explicit typed-operation budget.
     pub fn new_flat_with_limits(
-        image: ImageAsset<'a>,
-        payload_limits: PayloadLimits,
+        image: FlatImageAsset<'a>,
+        payload_limits: &PayloadLimits,
     ) -> Result<Self, EditError> {
         let record = prepare_flat_record(image)?;
         Ok(Self {
@@ -382,7 +382,7 @@ impl<'a> Document<'a> {
             logical_len: 0,
             state: DocumentState::Flat(record),
             trailing: TrailingState::None,
-            payload_limits,
+            payload_limits: *payload_limits,
             dirty: true,
             next_id: 0,
         })
@@ -390,11 +390,11 @@ impl<'a> Document<'a> {
 
     /// Creates an empty MIRX 1.0 CHUNK document.
     pub const fn new() -> Self {
-        Self::new_with_limits(PayloadLimits::EMBEDDED)
+        Self::new_with_limits(&PayloadLimits::EMBEDDED)
     }
 
     /// Creates an empty MIRX 1.0 CHUNK document with an explicit typed-operation budget.
-    pub const fn new_with_limits(payload_limits: PayloadLimits) -> Self {
+    pub const fn new_with_limits(payload_limits: &PayloadLimits) -> Self {
         Self {
             origin: Origin::New,
             logical_len: 0,
@@ -405,7 +405,7 @@ impl<'a> Document<'a> {
                 promoted_flat: None,
             }),
             trailing: TrailingState::None,
-            payload_limits,
+            payload_limits: *payload_limits,
             dirty: true,
             next_id: 0,
         }
@@ -472,15 +472,15 @@ impl<'a> Document<'a> {
     }
 
     /// Returns the per-payload resource profile used by typed operations.
-    pub const fn payload_limits(&self) -> PayloadLimits {
-        self.payload_limits
+    pub const fn payload_limits(&self) -> &PayloadLimits {
+        &self.payload_limits
     }
 
     /// Replaces the sole image of a current FLAT document without changing layout.
     ///
     /// An image with identical metadata and plane bytes is a no-op that retains
     /// the original source and plane storage.
-    pub fn replace_flat_image(&mut self, image: ImageAsset<'a>) -> Result<(), EditError> {
+    pub fn replace_flat_image(&mut self, image: FlatImageAsset<'a>) -> Result<(), EditError> {
         self.ensure_mutable()?;
         if !matches!(&self.state, DocumentState::Flat(_)) {
             return Err(EditError::FlatLayoutRequired);
@@ -515,12 +515,16 @@ impl<'a> Document<'a> {
     }
 
     /// Returns the validated image planes of a FLAT document.
-    pub fn flat_image(&self) -> Option<ImageView<'_>> {
+    pub fn flat_image(&self) -> Option<FlatImageView<'_>> {
         let DocumentState::Flat(record) = &self.state else {
             return None;
         };
         let (main, extra) = record.resolve_planes(&self.origin)?;
-        Some(ImageView::from_validated_planes(record.image, main, extra))
+        Some(FlatImageView::from_validated_planes(
+            record.image,
+            main,
+            extra,
+        ))
     }
 
     fn from_origin(origin: Origin<'a>, options: &OpenOptions<'_>) -> Result<Self, DocumentError> {
@@ -535,7 +539,7 @@ impl<'a> Document<'a> {
             logical_len: opened.logical_len,
             state: opened.state,
             trailing: opened.trailing,
-            payload_limits: options.payload_limits(),
+            payload_limits: *options.payload_limits(),
             dirty: opened.dirty,
             next_id: opened.next_id,
         };
@@ -616,7 +620,7 @@ fn reserve_promoted_nodes(
         .map_err(|_| EditError::AllocationFailed)
 }
 
-fn prepare_flat_record<'a>(image: ImageAsset<'a>) -> Result<FlatRecord<'a>, EditError> {
+fn prepare_flat_record<'a>(image: FlatImageAsset<'a>) -> Result<FlatRecord<'a>, EditError> {
     let sizes = validate_image_planes(image.meta(), image.main(), image.extra())
         .map_err(EditError::InvalidPayload)?;
     let ImageAssetParts { meta, main, extra } = image.into_parts();
@@ -701,7 +705,7 @@ fn inspect_chunks<'document>(
 ) -> Result<(ChunkSet<'document>, u32, bool), DocumentError> {
     let entries = reader.chunks();
     let count = entries.len();
-    let primary_index = reader.primary()?.map(|chunk| chunk.index());
+    let primary_index = reader.primary().map(|chunk| chunk.index());
     let wire_primary_hints = reader.primary_hints();
     let mut chunks = Vec::new();
     reserve_chunk_nodes(&mut chunks, count)?;
@@ -710,7 +714,7 @@ fn inspect_chunks<'document>(
     let mut dirty = false;
     let mut primary_hints = PrimaryHintState::Missing;
     for chunk in entries {
-        let preflight = preflight_chunk(chunk, &options.payload_limits());
+        let preflight = preflight_chunk(chunk, options.payload_limits());
         let known_contract = matches!(preflight, Ok(PreflightStatus::Validated));
         let policy = extension_policy(options, chunk.chunk_type());
         let (descriptor, normalized) = EvaluatedDescriptor::for_open(
@@ -792,7 +796,7 @@ fn take_next_chunk_id(next_id: &mut u32) -> Option<ChunkId> {
 }
 
 fn inspect_flat_image<'document>(
-    image: ImageView<'_>,
+    image: FlatImageView<'_>,
     logical_len: usize,
 ) -> Result<FlatRecord<'document>, DocumentError> {
     let main_len = image.main().len();
@@ -1061,7 +1065,7 @@ mod tests {
         assert_eq!(document.layout(), Layout::Chunk);
         assert_eq!(document.chunks().len(), 0);
         assert_eq!(document.primary(), None);
-        assert_eq!(document.payload_limits(), PayloadLimits::EMBEDDED);
+        assert_eq!(*document.payload_limits(), PayloadLimits::EMBEDDED);
     }
 
     #[test]

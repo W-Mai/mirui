@@ -46,3 +46,8 @@ note: found an item that was configured out
   |       ---- the item is gated here
   | pub(crate) use flat::{FlatImageInput, encode_flat};
   |                                       ^^^^^^^^^^^
+help: a similar name exists in the module
+  |
+2 -     FlatImageInput, ImageChunkInput, encode_chunk_generic, encode_chunk_image, encode_chunks,
+2 +     FlatImageAsset, ImageChunkInput, encode_chunk_generic, encode_chunk_image, encode_chunks,
+  |

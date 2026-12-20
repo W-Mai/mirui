@@ -7,10 +7,11 @@ pub use transfer::SurfaceCopyError;
 
 use super::{
     AccessCapabilities, ColorDescription, ImageEncodeError, PlaneMemoryLayout, RawImageAsset,
-    RawImageView, SampleLayout, SurfaceDescriptor, SurfaceMemoryPlan, SurfacePlane,
+    RawImageView, RawImageViewError, SampleLayout, SurfaceDescriptor, SurfaceMemoryPlan,
+    SurfacePlane,
 };
 use crate::palette::ColorTableView;
-use crate::{ColorFormat, ImageView};
+use crate::{ColorFormat, FlatImageView};
 
 // All decodable sample layouts have at most three planes. Unknown layouts
 // remain opaque and cannot construct a SurfaceDescriptor.
@@ -28,6 +29,17 @@ pub struct SurfaceView<'a> {
 }
 
 impl<'a> SurfaceView<'a> {
+    /// Opens a RAW sectioned IMAGE payload without assuming its outer file position.
+    pub fn open(payload: &'a [u8]) -> Result<Self, RawImageViewError> {
+        RawImageView::open(payload).map(RawImageView::view)
+    }
+
+    /// Opens a RAW sectioned IMAGE payload and validates file-relative DATA and
+    /// plane alignment against its outer MIRX position.
+    pub fn open_at(payload: &'a [u8], payload_file_offset: u32) -> Result<Self, RawImageViewError> {
+        RawImageView::open_at(payload, payload_file_offset).map(RawImageView::view)
+    }
+
     /// Reports direct sample access available from this validated surface.
     pub fn access_capabilities(self) -> AccessCapabilities {
         let has_linear_rows = self
@@ -38,6 +50,10 @@ impl<'a> SurfaceView<'a> {
 
     pub const fn surface(self) -> SurfaceDescriptor {
         self.surface
+    }
+
+    pub const fn sample_layout(self) -> SampleLayout {
+        self.surface.sample_layout()
     }
 
     pub const fn color_table(self) -> Option<ColorTableView<'a>> {
@@ -131,7 +147,7 @@ impl<'a> RawImageView<'a> {
     }
 }
 
-impl<'a> ImageView<'a> {
+impl<'a> FlatImageView<'a> {
     /// Exposes packed FLAT or atlas pixels through the common surface model.
     pub fn surface(self) -> Result<SurfaceView<'a>, ImageEncodeError> {
         let layout = SampleLayout::from_color_format(self.format());
@@ -235,7 +251,7 @@ impl ImageSource for RawImageView<'_> {
 impl<'a> SurfaceView<'a> {
     /// Projects a surface into the packed FLAT/atlas model without dropping
     /// color, geometry, or physical storage requirements.
-    pub fn packed(self) -> Option<ImageView<'a>> {
+    pub fn packed(self) -> Option<FlatImageView<'a>> {
         let surface = self.surface();
         let format = surface.sample_layout().color_format()?;
         let expected_color = if surface.sample_layout().is_alpha() {
@@ -269,7 +285,7 @@ impl<'a> SurfaceView<'a> {
         } else {
             self.color_table().map(|table| table.as_bytes())
         };
-        Some(ImageView::from_validated_planes(
+        Some(FlatImageView::from_validated_planes(
             crate::payload::image::ImageMeta {
                 width: surface.width(),
                 height: surface.height(),
@@ -284,7 +300,7 @@ impl<'a> SurfaceView<'a> {
 
 impl<'a> RawImageView<'a> {
     /// Projects a packed surface only when FLAT can retain its storage contract.
-    pub fn packed(self) -> Option<ImageView<'a>> {
+    pub(crate) fn packed(self) -> Option<FlatImageView<'a>> {
         use crate::media::{MediaSectionFlags, MediaSectionKind};
         let media = self.media();
         if media.header().flags().unknown_bits() != 0
@@ -389,7 +405,7 @@ mod tests {
             let stride = format.minimum_stride(3).unwrap() + 2;
             let main = alloc::vec![0; (stride * 2) as usize];
             let extra = alloc::vec![0; format.extra_size(3, 2, stride).unwrap() as usize];
-            let packed = ImageView::from_validated_planes(
+            let packed = FlatImageView::from_validated_planes(
                 ImageMeta {
                     width: 3,
                     height: 2,

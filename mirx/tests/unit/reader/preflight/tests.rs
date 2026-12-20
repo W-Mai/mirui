@@ -152,100 +152,135 @@ fn mark_first_chunk_critical(bytes: &mut [u8]) {
 
 fn assert_critical_image_failure(bytes: &[u8], expected: ImageReadError) {
     let offset = payload_offset(bytes, 0);
+    let err = PayloadValidationError {
+        location: PayloadLocation::Chunk {
+            index: 0,
+            chunk_type: ChunkType::IMAGE,
+            payload_offset: offset,
+        },
+        failure: PayloadValidationFailure::Image(expected),
+    };
     assert_eq!(
-        Reader::open(bytes),
-        Err(ReadError::CriticalPayload(PayloadValidationError {
-            location: PayloadLocation::Chunk {
-                index: 0,
-                chunk_type: ChunkType::IMAGE,
-                payload_offset: offset,
-            },
-            failure: PayloadValidationFailure::Image(expected),
-        }))
+        Reader::open_for::<ImageView<'_>>(bytes, &ReadOptions::default()),
+        Err(ReadError::CriticalPayload(err))
+    );
+    assert_eq!(
+        Reader::open(bytes)
+            .unwrap()
+            .validate_known_payloads(&PayloadLimits::EMBEDDED),
+        Err(err)
     );
 }
 
 fn assert_critical_font_failure(bytes: &[u8], expected: FontError) {
     let offset = payload_offset(bytes, 0);
+    let err = PayloadValidationError {
+        location: PayloadLocation::Chunk {
+            index: 0,
+            chunk_type: ChunkType::FONT,
+            payload_offset: offset,
+        },
+        failure: PayloadValidationFailure::Font(expected),
+    };
     assert_eq!(
-        Reader::open(bytes),
-        Err(ReadError::CriticalPayload(PayloadValidationError {
-            location: PayloadLocation::Chunk {
-                index: 0,
-                chunk_type: ChunkType::FONT,
-                payload_offset: offset,
-            },
-            failure: PayloadValidationFailure::Font(expected),
-        }))
+        Reader::open_for::<FontView<'_>>(bytes, &ReadOptions::default()),
+        Err(ReadError::CriticalPayload(err))
+    );
+    assert_eq!(
+        Reader::open(bytes)
+            .unwrap()
+            .validate_known_payloads(&PayloadLimits::EMBEDDED),
+        Err(err)
     );
 }
 
 fn assert_critical_meta_failure(bytes: &[u8], expected: MetaDecodeError) {
     let offset = payload_offset(bytes, 0);
+    let err = PayloadValidationError {
+        location: PayloadLocation::Chunk {
+            index: 0,
+            chunk_type: ChunkType::META,
+            payload_offset: offset,
+        },
+        failure: PayloadValidationFailure::Meta(expected),
+    };
     assert_eq!(
-        Reader::open(bytes),
-        Err(ReadError::CriticalPayload(PayloadValidationError {
-            location: PayloadLocation::Chunk {
-                index: 0,
-                chunk_type: ChunkType::META,
-                payload_offset: offset,
-            },
-            failure: PayloadValidationFailure::Meta(expected),
-        }))
+        Reader::open_for::<MetaView<'_>>(bytes, &ReadOptions::default()),
+        Err(ReadError::CriticalPayload(err))
+    );
+    assert_eq!(
+        Reader::open(bytes)
+            .unwrap()
+            .validate_known_payloads(&PayloadLimits::EMBEDDED),
+        Err(err)
     );
 }
 
 fn assert_critical_palette_failure(bytes: &[u8], expected: PaletteDecodeError) {
     let offset = payload_offset(bytes, 0);
+    let err = PayloadValidationError {
+        location: PayloadLocation::Chunk {
+            index: 0,
+            chunk_type: ChunkType::PALETTE,
+            payload_offset: offset,
+        },
+        failure: PayloadValidationFailure::Palette(expected),
+    };
     assert_eq!(
-        Reader::open(bytes),
-        Err(ReadError::CriticalPayload(PayloadValidationError {
-            location: PayloadLocation::Chunk {
-                index: 0,
-                chunk_type: ChunkType::PALETTE,
-                payload_offset: offset,
-            },
-            failure: PayloadValidationFailure::Palette(expected),
-        }))
+        Reader::open_for::<PaletteView<'_>>(bytes, &ReadOptions::default()),
+        Err(ReadError::CriticalPayload(err))
+    );
+    assert_eq!(
+        Reader::open(bytes)
+            .unwrap()
+            .validate_known_payloads(&PayloadLimits::EMBEDDED),
+        Err(err)
     );
 }
 
 fn assert_critical_frames_failure(bytes: &[u8], expected: FramesError) {
     let offset = payload_offset(bytes, 0);
+    let err = PayloadValidationError {
+        location: PayloadLocation::Chunk {
+            index: 0,
+            chunk_type: ChunkType::FRAMES,
+            payload_offset: offset,
+        },
+        failure: PayloadValidationFailure::Frames(expected),
+    };
     assert_eq!(
-        Reader::open(bytes),
-        Err(ReadError::CriticalPayload(PayloadValidationError {
-            location: PayloadLocation::Chunk {
-                index: 0,
-                chunk_type: ChunkType::FRAMES,
-                payload_offset: offset,
-            },
-            failure: PayloadValidationFailure::Frames(expected),
-        }))
+        Reader::open_for::<FramesView<'_>>(bytes, &ReadOptions::default()),
+        Err(ReadError::CriticalPayload(err))
+    );
+    assert_eq!(
+        Reader::open(bytes)
+            .unwrap()
+            .validate_known_payloads(&PayloadLimits::EMBEDDED),
+        Err(err)
     );
 }
 
 #[test]
 fn valid_critical_image_passes_open_and_explicit_preflight() {
     let bytes = image_file(ChunkFlags::CRITICAL.bits());
-    let reader = Reader::open(&bytes).unwrap();
+    let reader = Reader::open_for::<ImageView<'_>>(&bytes, &ReadOptions::default()).unwrap();
     assert_eq!(
         reader.validate_known_payloads(&PayloadLimits::EMBEDDED),
         Ok(())
     );
 
-    let options = ReadOptions::new().with_payload_limits(PayloadLimits::HOST);
-    assert_eq!(options.payload_limits(), PayloadLimits::HOST);
-    assert!(Reader::open_with(&bytes, &options).is_ok());
+    let options = ReadOptions::new().with_payload_limits(&PayloadLimits::HOST);
+    assert_eq!(*options.payload_limits(), PayloadLimits::HOST);
+    assert!(Reader::open_for::<ImageView<'_>>(&bytes, &options).is_ok());
 
     // IMAGE validation only borrows its planes, so an allocation budget of
     // zero does not reject the payload.
     let zero_allocation = PayloadLimits::EMBEDDED.with_max_decoded_bytes(0);
     assert_eq!(reader.validate_known_payloads(&zero_allocation), Ok(()));
     assert!(
-        Reader::open_with(
+        Reader::open_for::<ImageView<'_>>(
             &bytes,
-            &ReadOptions::new().with_payload_limits(zero_allocation),
+            &ReadOptions::new().with_payload_limits(&zero_allocation),
         )
         .is_ok()
     );
@@ -264,7 +299,7 @@ fn critical_image_accepts_inline_palette_and_alpha_planes() {
         extra: Some(&palette),
     });
     mark_first_chunk_critical(&mut indexed);
-    assert!(Reader::open(&indexed).is_ok());
+    assert!(Reader::open_for::<ImageView<'_>>(&indexed, &ReadOptions::default()).is_ok());
 
     let rgb = [0; 16];
     let alpha = [0; 6];
@@ -277,13 +312,13 @@ fn critical_image_accepts_inline_palette_and_alpha_planes() {
         extra: Some(&alpha),
     });
     mark_first_chunk_critical(&mut rgb565a8);
-    assert!(Reader::open(&rgb565a8).is_ok());
+    assert!(Reader::open_for::<ImageView<'_>>(&rgb565a8, &ReadOptions::default()).is_ok());
 }
 
 #[test]
 fn valid_critical_font_passes_open_and_bounded_explicit_preflight() {
     let bytes = font_file(ChunkFlags::CRITICAL.bits());
-    let reader = Reader::open(&bytes).unwrap();
+    let reader = Reader::open_for::<FontView<'_>>(&bytes, &ReadOptions::default()).unwrap();
     assert_eq!(
         reader.validate_known_payloads(&PayloadLimits::EMBEDDED),
         Ok(())
@@ -293,13 +328,16 @@ fn valid_critical_font_passes_open_and_bounded_explicit_preflight() {
         .with_max_font_glyphs(2)
         .with_max_decoded_bytes(32);
     assert_eq!(reader.validate_known_payloads(&exact), Ok(()));
-    assert!(Reader::open_with(&bytes, &ReadOptions::new().with_payload_limits(exact)).is_ok());
+    assert!(
+        Reader::open_for::<FontView<'_>>(&bytes, &ReadOptions::new().with_payload_limits(&exact))
+            .is_ok()
+    );
 
     let glyph_limited = exact.with_max_font_glyphs(1);
     assert_eq!(
-        Reader::open_with(
+        Reader::open_for::<FontView<'_>>(
             &bytes,
-            &ReadOptions::new().with_payload_limits(glyph_limited),
+            &ReadOptions::new().with_payload_limits(&glyph_limited),
         ),
         Err(ReadError::CriticalPayload(PayloadValidationError {
             location: PayloadLocation::Chunk {
@@ -379,11 +417,17 @@ fn valid_critical_vector_passes_open_and_bounded_explicit_preflight() {
         .with_max_scene_ops(1)
         .with_max_decoded_bytes(decoded_bytes);
     assert_eq!(reader.validate_known_payloads(&exact), Ok(()));
-    assert!(Reader::open_with(&bytes, &ReadOptions::new().with_payload_limits(exact)).is_ok());
+    assert!(
+        Reader::open_for::<VectorView<'_>>(&bytes, &ReadOptions::new().with_payload_limits(&exact))
+            .is_ok()
+    );
 
     let limited = exact.with_max_scene_ops(0);
     assert_eq!(
-        Reader::open_with(&bytes, &ReadOptions::new().with_payload_limits(limited),),
+        Reader::open_for::<VectorView<'_>>(
+            &bytes,
+            &ReadOptions::new().with_payload_limits(&limited),
+        ),
         Err(ReadError::CriticalPayload(PayloadValidationError {
             location: PayloadLocation::Chunk {
                 index: 0,
@@ -402,18 +446,25 @@ fn valid_critical_vector_passes_open_and_bounded_explicit_preflight() {
 fn malformed_vector_is_strict_only_when_critical_or_explicitly_scanned() {
     let mut critical = vector_file(ChunkFlags::CRITICAL.bits(), &Scene::default());
     set_payload_byte(&mut critical, 1, 2);
+    let expected_err = PayloadValidationError {
+        location: PayloadLocation::Chunk {
+            index: 0,
+            chunk_type: ChunkType::VECTOR,
+            payload_offset: payload_offset(&critical, 0),
+        },
+        failure: PayloadValidationFailure::Vector(VectorReadError::Codec(
+            crate::scene::CodecError::UnknownVersion(2),
+        )),
+    };
     assert_eq!(
-        Reader::open(&critical),
-        Err(ReadError::CriticalPayload(PayloadValidationError {
-            location: PayloadLocation::Chunk {
-                index: 0,
-                chunk_type: ChunkType::VECTOR,
-                payload_offset: payload_offset(&critical, 0),
-            },
-            failure: PayloadValidationFailure::Vector(VectorReadError::Codec(
-                crate::scene::CodecError::UnknownVersion(2),
-            )),
-        }))
+        Reader::open_for::<VectorView<'_>>(&critical, &ReadOptions::default()),
+        Err(ReadError::CriticalPayload(expected_err))
+    );
+    assert_eq!(
+        Reader::open(&critical)
+            .unwrap()
+            .validate_known_payloads(&PayloadLimits::EMBEDDED),
+        Err(expected_err)
     );
 
     let mut noncritical = vector_file(0, &Scene::default());
@@ -442,7 +493,8 @@ fn valid_critical_meta_passes_open_explicit_preflight_and_typed_access() {
         .with_max_meta_bytes(2)
         .with_max_decoded_bytes(0);
     let reader =
-        Reader::open_with(&bytes, &ReadOptions::new().with_payload_limits(limits)).unwrap();
+        Reader::open_for::<MetaView<'_>>(&bytes, &ReadOptions::new().with_payload_limits(&limits))
+            .unwrap();
     assert_eq!(reader.validate_known_payloads(&limits), Ok(()));
 
     let chunk = reader.chunks().next().unwrap();
@@ -454,7 +506,7 @@ fn valid_critical_meta_passes_open_explicit_preflight_and_typed_access() {
         0xbe, 0xef, 0xdd, 0x4a, 0x22, 0xdb,
     ];
     let extension = encode_chunks(&[(chunk_type::META, ChunkFlags::CRITICAL.bits(), &EXTENSION)]);
-    assert!(Reader::open(&extension).is_ok());
+    assert!(Reader::open_for::<MetaView<'_>>(&extension, &ReadOptions::default()).is_ok());
 }
 
 #[test]
@@ -489,8 +541,11 @@ fn valid_critical_palette_passes_bounded_preflight_and_typed_access() {
     let limits = PayloadLimits::EMBEDDED
         .with_max_palette_colors(3)
         .with_max_decoded_bytes(0);
-    let reader =
-        Reader::open_with(&bytes, &ReadOptions::new().with_payload_limits(limits)).unwrap();
+    let reader = Reader::open_for::<PaletteView<'_>>(
+        &bytes,
+        &ReadOptions::new().with_payload_limits(&limits),
+    )
+    .unwrap();
     assert_eq!(reader.validate_known_payloads(&limits), Ok(()));
 
     let palette = reader
@@ -523,10 +578,10 @@ fn malformed_palette_is_strict_only_when_critical_or_explicitly_scanned() {
         },
     );
     assert!(matches!(
-        Reader::open_with(
+        Reader::open_for::<PaletteView<'_>>(
             &palette_file(ChunkFlags::CRITICAL.bits()),
             &ReadOptions::new()
-                .with_payload_limits(PayloadLimits::EMBEDDED.with_max_palette_colors(2),),
+                .with_payload_limits(&PayloadLimits::EMBEDDED.with_max_palette_colors(2)),
         ),
         Err(ReadError::CriticalPayload(PayloadValidationError {
             failure: PayloadValidationFailure::Palette(PaletteDecodeError::TooManyColors {
@@ -559,8 +614,11 @@ fn frames_preflight_is_bounded_and_exposes_typed_access() {
     let limits = PayloadLimits::EMBEDDED
         .with_max_frame_records(1)
         .with_max_decoded_bytes(0);
-    let reader =
-        Reader::open_with(&bytes, &ReadOptions::new().with_payload_limits(limits)).unwrap();
+    let reader = Reader::open_for::<FramesView<'_>>(
+        &bytes,
+        &ReadOptions::new().with_payload_limits(&limits),
+    )
+    .unwrap();
     assert_eq!(reader.validate_known_payloads(&limits), Ok(()));
 
     let frames = reader
@@ -575,7 +633,10 @@ fn frames_preflight_is_bounded_and_exposes_typed_access() {
 
     let limited = PayloadLimits::EMBEDDED.with_max_frame_records(0);
     assert!(matches!(
-        Reader::open_with(&bytes, &ReadOptions::new().with_payload_limits(limited),),
+        Reader::open_for::<FramesView<'_>>(
+            &bytes,
+            &ReadOptions::new().with_payload_limits(&limited),
+        ),
         Err(ReadError::CriticalPayload(PayloadValidationError {
             failure: PayloadValidationFailure::Frames(FramesError::TooManyFrames {
                 count: 1,
@@ -662,7 +723,7 @@ fn critical_image_preflight_uses_the_sectioned_contract() {
         if offset != 7 && offset != 64 {
             crate::image::test_support::refresh_crc(&mut payload);
         }
-        let error = ImageRef::open_at(&payload, 60).unwrap_err();
+        let error = ImageView::open_at(&payload, 60).unwrap_err();
         if offset == MEDIA_HEADER_LEN {
             assert_eq!(
                 error,
@@ -687,14 +748,14 @@ fn critical_image_checks_exact_payload_boundary_and_crc() {
         if payload.len() == valid.len() {
             payload.push(0);
         }
-        let expected = ImageRef::open_at(&payload, 60).unwrap_err();
+        let expected = ImageView::open_at(&payload, 60).unwrap_err();
         let bytes = encode_chunks(&[(chunk_type::IMAGE, ChunkFlags::CRITICAL.bits(), &payload)]);
         assert_critical_image_failure(&bytes, expected);
     }
     let mut corrupt = valid;
     let last = corrupt.len() - 1;
     corrupt[last] ^= 1;
-    let error = ImageRef::open_at(&corrupt, 60).unwrap_err();
+    let error = ImageView::open_at(&corrupt, 60).unwrap_err();
     let bytes = encode_chunks(&[(chunk_type::IMAGE, ChunkFlags::CRITICAL.bits(), &corrupt)]);
     assert_critical_image_failure(&bytes, error);
 }
@@ -805,16 +866,91 @@ fn preserved_trailing_bytes_are_not_part_of_critical_payload_preflight() {
 }
 
 #[test]
-fn open_font_validates_font_and_rejects_critical_non_font_chunks() {
+fn open_for_validates_profile_and_rejects_unrecognized_critical_chunks() {
     let font = font_file(ChunkFlags::CRITICAL.bits());
-    assert!(Reader::open_font(&font, &PayloadLimits::EMBEDDED).is_ok());
+    assert!(Reader::open_for::<FontView<'_>>(&font, &ReadOptions::default()).is_ok());
 
     let image = image_file(ChunkFlags::CRITICAL.bits());
     assert!(matches!(
-        Reader::open_font(&image, &PayloadLimits::EMBEDDED),
+        Reader::open_for::<FontView<'_>>(&image, &ReadOptions::default()),
         Err(ReadError::CriticalPayload(PayloadValidationError {
             failure: PayloadValidationFailure::UnsupportedStandardPayload,
             ..
         }))
     ));
+
+    // Custom CRITICAL extension via ExtensionSpec + ExtensionChunk
+    struct AudioBank<'a>(&'a [u8]);
+    #[derive(Debug, Eq, PartialEq)]
+    struct BadBank;
+    impl crate::extension::ExtensionSpec for AudioBank<'_> {
+        const CHUNK_TYPE: ChunkType = ChunkType::from_tag(*b"AB").unwrap();
+        const POLICY: crate::extension::Policy = crate::extension::Policy::infer()
+            .with_relocation(crate::extension::Relocation::AssumeRelocatable)
+            .with_critical_semantics(crate::extension::Critical::AssumeCriticalUnderstood);
+    }
+    impl<'a> crate::extension::ExtensionChunk<'a> for AudioBank<'a> {
+        type Error = BadBank;
+        fn open_chunk(chunk: ChunkRef<'a>, _limits: &PayloadLimits) -> Result<Self, Self::Error> {
+            chunk
+                .payload()
+                .starts_with(b"ABNK")
+                .then_some(Self(chunk.payload()))
+                .ok_or(BadBank)
+        }
+    }
+
+    let custom = encode_chunks(&[(
+        AudioBank::CHUNK_TYPE.raw(),
+        ChunkFlags::CRITICAL.bits(),
+        b"ABNK1234",
+    )]);
+    assert!(matches!(
+        Reader::open(&custom),
+        Err(ReadError::UnknownCriticalChunk { chunk_type, .. }) if chunk_type == AudioBank::CHUNK_TYPE
+    ));
+    let reader = Reader::open_for::<AudioBank<'_>>(&custom, &ReadOptions::default()).unwrap();
+    let bank = reader
+        .open_single::<AudioBank<'_>>(&PayloadLimits::EMBEDDED)
+        .unwrap();
+    assert_eq!(bank.0, b"ABNK1234");
+    assert_eq!(
+        reader
+            .single_chunk(AudioBank::CHUNK_TYPE)
+            .unwrap()
+            .payload_range()
+            .len(),
+        8
+    );
+
+    // Inspector mode allows unknown critical chunks
+    let inspected =
+        Reader::open_with(&custom, &ReadOptions::host().allow_unknown_critical()).unwrap();
+    assert_eq!(inspected.chunks().len(), 1);
+
+    // Tuple profile allows IMAGE + AudioBank together while still rejecting FONT
+    let img_payload = valid_image_payload();
+    let combined = encode_chunks(&[
+        (chunk_type::IMAGE, ChunkFlags::CRITICAL.bits(), &img_payload),
+        (
+            AudioBank::CHUNK_TYPE.raw(),
+            ChunkFlags::CRITICAL.bits(),
+            b"ABNK99",
+        ),
+    ]);
+    let reader =
+        Reader::open_for::<(ImageView<'_>, AudioBank<'_>)>(&combined, &ReadOptions::default())
+            .unwrap();
+    assert!(
+        reader
+            .open_single::<ImageView<'_>>(&PayloadLimits::EMBEDDED)
+            .is_ok()
+    );
+    assert_eq!(
+        reader
+            .open_single::<AudioBank<'_>>(&PayloadLimits::EMBEDDED)
+            .unwrap()
+            .0,
+        b"ABNK99"
+    );
 }

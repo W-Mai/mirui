@@ -1,6 +1,6 @@
 use mirx::image::{
-    ColorDescription, ImageSource, RawImageAsset, RawImageView, SampleLayout, SurfaceDescriptor,
-    SurfaceRequirements,
+    ColorDescription, ImageSource, RawImageAsset, SampleLayout, SurfaceDescriptor,
+    SurfaceRequirements, SurfaceView,
 };
 use mirx::meta::Meta;
 use mirx::{
@@ -60,7 +60,7 @@ fn planar_images_preserve_geometry_hints_alignment_and_noop_edits() {
             .chunks()
             .find(|chunk| chunk.chunk_type() == ChunkType::IMAGE)
             .unwrap();
-        let raw = RawImageView::open_at(chunk.payload(), chunk.payload_offset()).unwrap();
+        let raw = SurfaceView::open_at(chunk.payload(), chunk.payload_offset()).unwrap();
         let observed = chunk.image().unwrap().unwrap().raw().unwrap();
         assert_eq!(observed.surface(), surface);
         assert!(observed.data_addresses_are_aligned());

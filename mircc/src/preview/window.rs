@@ -668,9 +668,9 @@ mod tests {
             .expect("encode rgba image");
 
         let mut doc = mirx::Document::new();
-        doc.push_image_ref(mirx::image::ImageRef::open(&i4_payload).expect("open i4"))
+        doc.push_image_view(mirx::image::ImageView::open(&i4_payload).expect("open i4"))
             .expect("push i4");
-        doc.push_image_ref(mirx::image::ImageRef::open(&rgba_payload).expect("open rgba"))
+        doc.push_image_view(mirx::image::ImageView::open(&rgba_payload).expect("open rgba"))
             .expect("push rgba");
         std::fs::write(
             &pack_mirx,
@@ -856,7 +856,7 @@ mod tests {
             .encode()
             .expect("encode 48x48 i4");
         let mut doc = mirx::Document::new();
-        doc.push_image_ref(mirx::image::ImageRef::open(&payload).expect("open i4"))
+        doc.push_image_view(mirx::image::ImageView::open(&payload).expect("open i4"))
             .expect("push i4");
         std::fs::write(
             &mirx_path,
@@ -1542,7 +1542,7 @@ mod tests {
             .encode()
             .expect("encode rgba");
         let mut doc = mirx::Document::new();
-        doc.push_image_ref(mirx::image::ImageRef::open(&payload).expect("open rgba"))
+        doc.push_image_view(mirx::image::ImageView::open(&payload).expect("open rgba"))
             .expect("push rgba");
         std::fs::write(
             &mirx_path,

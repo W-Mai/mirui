@@ -25,6 +25,39 @@ pub enum ComplianceFinding {
     },
 }
 
+impl core::fmt::Display for ComplianceFinding {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        match self {
+            Self::StalePrimaryHints { hints } => write!(
+                f,
+                "stale primary hints ({}x{}, stride {}) set without a primary chunk type",
+                hints.width(),
+                hints.height(),
+                hints.stride(),
+            ),
+            Self::StalePrimaryType { chunk_type, .. } => {
+                write!(
+                    f,
+                    "primary chunk type {chunk_type} has no matching chunk entry"
+                )
+            }
+            Self::LegacyZeroPrimaryHints { index, chunk_type } => write!(
+                f,
+                "primary chunk #{index} ({chunk_type}) uses legacy all-zero primary hints"
+            ),
+            Self::OverlappingPayloads {
+                first_index,
+                second_index,
+                overlap_offset,
+                overlap_size,
+            } => write!(
+                f,
+                "chunks #{first_index} and #{second_index} overlap by {overlap_size} bytes at offset {overlap_offset}"
+            ),
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug)]
 enum PrimaryCheck {
     Skip,

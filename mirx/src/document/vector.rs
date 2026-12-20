@@ -1,18 +1,19 @@
 use super::payload::resolve_node_payload;
 use super::raw::{PayloadInput, RawChunkInput, RawChunkPolicy};
-use super::{Document, DocumentChunkRef, DocumentState, EditError};
+use super::{ChunkAccessError, Document, DocumentChunkRef, DocumentState, EditError};
 use crate::payload::image::ImagePayloadError;
-use crate::scene::{Scene, VectorAccessError, VectorEncodeError, VectorReadError, VectorView};
+use crate::scene::{Scene, VectorEncodeError, VectorReadError, VectorView};
 use crate::{ChunkFlags, ChunkId, ChunkType};
 
 #[cfg(test)]
 use crate::scene::{CodecError, SceneOp, VectorChunkHeader};
 
 impl<'a> DocumentChunkRef<'a> {
-    /// Decodes this chunk into an owned VECTOR scene.
-    pub fn decode_vector(&self) -> Result<Scene, VectorAccessError> {
+    /// Returns this chunk as a zero-copy, preflight-validated VECTOR view.
+    pub fn vector(&self) -> Result<VectorView<'a>, ChunkAccessError<VectorReadError>> {
         if self.chunk_type() != ChunkType::VECTOR {
-            return Err(VectorAccessError::UnexpectedChunkType {
+            return Err(ChunkAccessError::UnexpectedChunkType {
+                expected: ChunkType::VECTOR,
                 actual: self.chunk_type(),
             });
         }
@@ -20,8 +21,25 @@ impl<'a> DocumentChunkRef<'a> {
             .map_err(vector_access_resolution_error)?;
         let bytes = payload
             .bytes()
-            .ok_or(VectorAccessError::NonContiguousPayload)?;
-        Scene::decode_with_limits(bytes, &self.document().payload_limits).map_err(Into::into)
+            .ok_or(ChunkAccessError::NonContiguousPayload)?;
+        VectorView::open(bytes, &self.document().payload_limits).map_err(map_vector_access_error)
+    }
+
+    /// Decodes this chunk into an owned VECTOR scene.
+    pub fn decode_vector(&self) -> Result<Scene, ChunkAccessError<VectorReadError>> {
+        if self.chunk_type() != ChunkType::VECTOR {
+            return Err(ChunkAccessError::UnexpectedChunkType {
+                expected: ChunkType::VECTOR,
+                actual: self.chunk_type(),
+            });
+        }
+        let payload = resolve_node_payload(self.document(), self.node())
+            .map_err(vector_access_resolution_error)?;
+        let bytes = payload
+            .bytes()
+            .ok_or(ChunkAccessError::NonContiguousPayload)?;
+        Scene::decode_with_limits(bytes, &self.document().payload_limits)
+            .map_err(map_vector_access_error)
     }
 }
 
@@ -46,6 +64,20 @@ impl<'a> Document<'a> {
             policy: RawChunkPolicy::infer(),
         })
     }
+
+    pub(super) fn replace_vector_view(
+        &mut self,
+        id: ChunkId,
+        vector: VectorView<'a>,
+    ) -> Result<(), EditError> {
+        self.replace_typed_borrowed_with(
+            id,
+            ChunkType::VECTOR,
+            vector.payload(),
+            |bytes, limits| Scene::preflight(bytes, limits).map_err(invalid_vector_read_error),
+            vector_edit_resolution_error,
+        )
+    }
 }
 
 impl Document<'_> {
@@ -53,17 +85,21 @@ impl Document<'_> {
     ///
     /// The document's retained [`crate::PayloadLimits`] profile bounds every owned
     /// scene component. Preserved trailing bytes do not block typed reads.
-    pub(super) fn decode_vector_at(&self, id: ChunkId) -> Result<Scene, VectorAccessError> {
+    pub(super) fn decode_vector_at(
+        &self,
+        id: ChunkId,
+    ) -> Result<Scene, ChunkAccessError<VectorReadError>> {
         let DocumentState::Chunk(chunks) = &self.state else {
-            return Err(VectorAccessError::ChunkLayoutRequired);
+            return Err(ChunkAccessError::ChunkLayoutRequired);
         };
         let node = chunks
             .chunks
             .iter()
             .find(|node| node.id == id)
-            .ok_or(VectorAccessError::InvalidChunkId)?;
+            .ok_or(ChunkAccessError::InvalidChunkId)?;
         if node.chunk_type != ChunkType::VECTOR {
-            return Err(VectorAccessError::UnexpectedChunkType {
+            return Err(ChunkAccessError::UnexpectedChunkType {
+                expected: ChunkType::VECTOR,
                 actual: node.chunk_type,
             });
         }
@@ -71,8 +107,8 @@ impl Document<'_> {
         let payload = resolve_node_payload(self, node).map_err(vector_access_resolution_error)?;
         let bytes = payload
             .bytes()
-            .ok_or(VectorAccessError::NonContiguousPayload)?;
-        Scene::decode_with_limits(bytes, &self.payload_limits).map_err(Into::into)
+            .ok_or(ChunkAccessError::NonContiguousPayload)?;
+        Scene::decode_with_limits(bytes, &self.payload_limits).map_err(map_vector_access_error)
     }
 
     /// Appends one checked VECTOR payload with no chunk flags.
@@ -128,6 +164,13 @@ impl Document<'_> {
     }
 }
 
+fn map_vector_access_error(error: VectorReadError) -> ChunkAccessError<VectorReadError> {
+    match error {
+        VectorReadError::AllocationFailed => ChunkAccessError::AllocationFailed,
+        error => ChunkAccessError::InvalidPayload(error),
+    }
+}
+
 fn invalid_vector_read_error(error: VectorReadError) -> EditError {
     match error {
         VectorReadError::AllocationFailed => EditError::AllocationFailed,
@@ -145,24 +188,24 @@ fn vector_encode_error_for_edit(error: VectorEncodeError) -> EditError {
     }
 }
 
-fn vector_access_resolution_error(_: ImagePayloadError) -> VectorAccessError {
-    VectorAccessError::InvalidPayload(VectorReadError::SizeOverflow)
+fn vector_access_resolution_error(_: ImagePayloadError) -> ChunkAccessError<VectorReadError> {
+    ChunkAccessError::InvalidPayload(VectorReadError::SizeOverflow)
 }
 
 fn vector_edit_resolution_error(_: ImagePayloadError) -> EditError {
     invalid_vector_read_error(VectorReadError::SizeOverflow)
 }
 
-fn vector_access_error_for_edit(error: VectorAccessError) -> EditError {
+fn vector_access_error_for_edit(error: ChunkAccessError<VectorReadError>) -> EditError {
     match error {
-        VectorAccessError::ChunkLayoutRequired => EditError::ChunkLayoutRequired,
-        VectorAccessError::InvalidChunkId => EditError::InvalidChunkId,
-        VectorAccessError::UnexpectedChunkType { .. } => EditError::InvalidChunkType,
-        VectorAccessError::NonContiguousPayload => EditError::NonContiguousPayload {
+        ChunkAccessError::ChunkLayoutRequired => EditError::ChunkLayoutRequired,
+        ChunkAccessError::InvalidChunkId => EditError::InvalidChunkId,
+        ChunkAccessError::UnexpectedChunkType { .. } => EditError::InvalidChunkType,
+        ChunkAccessError::NonContiguousPayload => EditError::NonContiguousPayload {
             chunk_type: ChunkType::VECTOR,
         },
-        VectorAccessError::InvalidPayload(error) => invalid_vector_read_error(error),
-        VectorAccessError::AllocationFailed => EditError::AllocationFailed,
+        ChunkAccessError::InvalidPayload(error) => invalid_vector_read_error(error),
+        ChunkAccessError::AllocationFailed => EditError::AllocationFailed,
     }
 }
 

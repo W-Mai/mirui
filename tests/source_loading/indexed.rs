@@ -1,7 +1,7 @@
 use super::*;
 use mirx::document::{EncodeOptions, LayoutPolicy};
 use mirx::image::{
-    ColorDescription, ColorFormat as SampleFormat, EncodedImageAsset, ImageAsset, SampleLayout,
+    ColorDescription, ColorFormat as SampleFormat, EncodedImageAsset, FlatImageAsset, SampleLayout,
     SurfaceDescriptor,
 };
 
@@ -47,7 +47,7 @@ fn fixture(format: SampleFormat, chunk: bool, encoded: bool) -> Rc<Vec<u8>> {
         return Rc::new(doc.finish().unwrap().into_owned());
     }
     let doc = mirx::Document::new_flat(
-        ImageAsset::new(
+        FlatImageAsset::new(
             WIDTH as u32,
             HEIGHT as u32,
             format,
@@ -143,7 +143,7 @@ fn pending_palette_and_packed_regions_share_the_source_decode_budget() {
     let height = 512;
     let data = vec![0x55; 4 * height];
     let palette = [255, 127, 0, 0, 32, 192, 64, 128];
-    let image = ImageAsset::new(
+    let image = FlatImageAsset::new(
         WIDTH as u32,
         height as u32,
         SampleFormat::I1,
