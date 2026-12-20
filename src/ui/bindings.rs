@@ -13,19 +13,17 @@ fn effect_tree_revision(world: &World) -> (u64, u64) {
     )
 }
 
+fn on_hidden_removed(world: &World, entity: Entity) {
+    if retained::display_enabled(world, entity) {
+        retained::wake_display(world, entity);
+    }
+}
+
 pub(crate) fn order_effects(world: &World, remaining: usize) {
     if remaining < 2 {
         return;
     }
     let retained = world.component_count(core::any::TypeId::of::<retained::RetainedEffects>()) > 0;
-    if !retained
-        && world.component_count(core::any::TypeId::of::<super::branch::CachedBranchVisibility>())
-            == 0
-        && world.component_count(core::any::TypeId::of::<crate::anim::EntityPresence>()) == 0
-        && world.component_count(core::any::TypeId::of::<crate::anim::Exiting>()) == 0
-    {
-        return;
-    }
     if !retained && !schedule::queue_has_non_display(remaining) {
         return;
     }
@@ -80,6 +78,9 @@ pub(crate) fn register_display_effect(
         with_world(|world| {
             world.watch_component_revision::<super::Parent>();
             world.watch_component_revision::<super::Children>();
+            if role == BindingRole::Display {
+                world.register_component_removal_hook::<super::Hidden>(on_hidden_removed);
+            }
         });
     }
     register_entity_effect(entity, role, f)

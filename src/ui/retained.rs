@@ -104,15 +104,21 @@ pub(crate) fn display_enabled(world: &World, mut entity: Entity) -> bool {
     {
         return false;
     }
-    let Some(branches) = world
+    let hidden = world
+        .storage::<super::Hidden>()
+        .filter(|storage| !storage.is_empty());
+    let branches = world
         .storage::<super::branch::CachedBranchVisibility>()
-        .filter(|storage| !storage.is_empty())
-    else {
+        .filter(|storage| !storage.is_empty());
+    if hidden.is_none() && branches.is_none() {
         return true;
-    };
+    }
     let parents = world.storage::<Parent>();
     for _ in 0..=world.live_entity_count() {
-        if branches.get(entity).is_some_and(|branch| !branch.selected) {
+        if hidden.is_some_and(|hidden| hidden.contains(entity))
+            || branches
+                .is_some_and(|branches| branches.get(entity).is_some_and(|branch| !branch.selected))
+        {
             return false;
         }
         let Some(parent) = parents.and_then(|parents| parents.get(entity)) else {

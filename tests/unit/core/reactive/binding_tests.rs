@@ -55,7 +55,20 @@ fn cached_visibility_only_defers_display_and_wakes_latest_state_once() {
     world.insert(root, crate::ui::Hidden);
     source.set(4);
     flush_signal_dirty(&mut world);
-    assert_eq!(display.get(), 3, "authored Hidden is not an execution gate");
+    assert_eq!(
+        display.get(),
+        2,
+        "Hidden defers display bindings until removed"
+    );
+    assert_eq!(maintenance.get(), 5);
+    assert_eq!(ordinary.get(), 5);
+    world.remove::<crate::ui::Hidden>(root);
+    flush_signal_dirty(&mut world);
+    assert_eq!(
+        display.get(),
+        3,
+        "removing Hidden wakes deferred display bindings once with latest state"
+    );
     let gate = retained::RetainedEffects::new(&mut world, |_, _| true);
     world.insert(root, gate);
     world
@@ -293,4 +306,134 @@ fn display_only_queue_reports_no_non_display_and_preserves_maintenance_ordering(
     assert!(schedule::queue_has_non_display(3));
     flush_signal_dirty(&mut world);
     assert_eq!(log.borrow()[0], ("root_maint", 2));
+}
+
+#[test]
+fn hidden_parks_display_and_wakes_on_world_and_command_removal_without_allocating() {
+    use crate::ecs::commands::StagedCommands;
+
+    let mut world = World::new();
+    let outer = world.spawn_empty();
+    let inner = world.spawn_empty();
+    let leaf = world.spawn_empty();
+    world.insert(inner, Parent(outer));
+    world.insert(leaf, Parent(inner));
+
+    let source = Signal::new(0u32);
+    let observed = Rc::new(Cell::new(0u32));
+    let calls = Rc::new(Cell::new(0u32));
+    {
+        let source = source.clone();
+        let observed = observed.clone();
+        let calls = calls.clone();
+        with_world_scope(&mut world, || {
+            effect_with_role(leaf, BindingRole::Display, move || {
+                observed.set(source.get());
+                calls.set(calls.get() + 1);
+            });
+        });
+    }
+    let maint = install(&mut world, leaf, BindingRole::Maintenance, &source);
+    let ordinary = install(&mut world, leaf, BindingRole::Ordinary, &source);
+    flush_signal_dirty(&mut world);
+    assert_eq!(
+        (calls.get(), observed.get(), maint.get(), ordinary.get()),
+        (1, 0, 1, 1)
+    );
+
+    // Nested Hidden: removing only the inner marker keeps Display parked while outer stays Hidden.
+    world.insert(outer, crate::ui::Hidden);
+    world.insert(inner, crate::ui::Hidden);
+    for value in 1..4 {
+        source.set(value);
+        assert_eq!(
+            crate::test_support::tracked_allocations(|| flush_signal_dirty(&mut world)),
+            0
+        );
+    }
+    assert_eq!(
+        (calls.get(), observed.get(), maint.get(), ordinary.get()),
+        (1, 0, 4, 4)
+    );
+
+    world.remove::<crate::ui::Hidden>(inner);
+    flush_signal_dirty(&mut world);
+    assert_eq!((calls.get(), observed.get()), (1, 0));
+
+    // Removing the outer marker via deferred commands wakes Display once with the latest signal value.
+    let mut staged = StagedCommands::begin();
+    staged.commands().remove::<crate::ui::Hidden>(outer);
+    staged.commit(&mut world).unwrap();
+    flush_signal_dirty(&mut world);
+    assert_eq!((calls.get(), observed.get()), (2, 3));
+}
+
+#[test]
+fn same_batch_visible_toggle_orders_maintenance_before_display_and_never_deadlocks() {
+    use crate::ui::Widget;
+    use crate::ui::property::prop;
+    use crate::ui::recipe::bind_property;
+
+    let mut app = crate::app::App::headless(64, 64);
+    let root = app.spawn_root().id();
+    let panel = app.world.spawn_empty();
+    let leaf = app.world.spawn_empty();
+    app.world.insert(panel, Widget::default());
+    app.world.insert(panel, crate::ui::Style::default());
+    app.world.insert(panel, Parent(root));
+    app.world.insert(leaf, Widget::default());
+    app.world.insert(leaf, crate::ui::Style::default());
+    app.world.insert(leaf, Parent(panel));
+
+    let shown = Signal::new(true);
+    let counter = Signal::new(0u32);
+    let display_calls = Rc::new(Cell::new(0u32));
+    let seen = Rc::new(Cell::new(0u32));
+
+    // Register leaf Display binding BEFORE panel's Visible binding so ordering must come from roles.
+    {
+        let counter = counter.clone();
+        let display_calls = display_calls.clone();
+        let seen = seen.clone();
+        with_world_scope(&mut app.world, || {
+            effect_with_role(leaf, BindingRole::Display, move || {
+                seen.set(counter.get());
+                display_calls.set(display_calls.get() + 1);
+            });
+        });
+    }
+    {
+        let shown = shown.clone();
+        bind_property::<prop::Visible>(&mut app.world, panel, move || shown.get());
+    }
+    flush_signal_dirty(&mut app.world);
+    assert_eq!((display_calls.get(), seen.get()), (1, 0));
+    assert!(!app.world.has::<crate::ui::Hidden>(panel));
+
+    // Same-batch true -> false when Hidden storage starts empty: Visible runs first and parks leaf.
+    counter.set(1);
+    shown.set(false);
+    flush_signal_dirty(&mut app.world);
+    assert!(app.world.has::<crate::ui::Hidden>(panel));
+    assert_eq!(
+        (display_calls.get(), seen.get()),
+        (1, 0),
+        "leaf display must not run when hidden in the same batch"
+    );
+
+    // Further updates while hidden remain parked.
+    counter.set(2);
+    flush_signal_dirty(&mut app.world);
+    assert_eq!((display_calls.get(), seen.get()), (1, 0));
+
+    // Same-batch false -> true: Visible (Maintenance) still runs and wakes leaf exactly once.
+    counter.set(3);
+    shown.set(true);
+    flush_signal_dirty(&mut app.world);
+    assert!(!app.world.has::<crate::ui::Hidden>(panel));
+    assert_eq!(
+        (display_calls.get(), seen.get()),
+        (2, 3),
+        "unhiding must wake leaf exactly once with latest state"
+    );
 }

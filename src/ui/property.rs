@@ -17,6 +17,10 @@ impl<T: alloc::string::ToString> IntoText for T {
 pub trait Property: Sized + 'static {
     type Value;
 
+    /// Scheduling role for reactive bindings targeting this property.
+    const EFFECT_ROLE: crate::core::reactive::BindingRole =
+        crate::core::reactive::BindingRole::Display;
+
     /// Applies the value and classifies the invalidation it requires.
     fn apply(world: &mut World, entity: Entity, value: Self::Value) -> PropertyChange;
 
@@ -424,9 +428,10 @@ pub mod prop {
     // Use the component's generated field for every entry point, including
     // typed commands and VM calls through the built-in property markers.
     macro_rules! constrained_property {
-        ($name:ident, $ty:ty, $component:ident, $field:ident $(, $after:path)?) => {
+        ($name:ident, $ty:ty, $component:ident, $field:ident $(, role = $role:ident)? $(, after = $after:path)?) => {
             impl Property for $name {
                 type Value = $ty;
+                $(const EFFECT_ROLE: crate::core::reactive::BindingRole = crate::core::reactive::BindingRole::$role;)?
                 fn apply(world: &mut World, entity: Entity, value: Self::Value) -> PropertyChange {
                     let Some(component) = world.get::<crate::ui::widgets::$component>(entity)
                     else {
@@ -465,14 +470,16 @@ pub mod prop {
         u8,
         TabBar,
         __mirui_property_count,
-        crate::ui::widgets::tab_pages::selection_committed
+        role = Maintenance,
+        after = crate::ui::widgets::tab_pages::selection_committed
     );
     constrained_property!(
         TabBarSelected,
         u8,
         TabBar,
         __mirui_property_selected,
-        crate::ui::widgets::tab_pages::selection_committed
+        role = Maintenance,
+        after = crate::ui::widgets::tab_pages::selection_committed
     );
     constrained_property!(SliderMin, Fixed, Slider, __mirui_property_min);
     constrained_property!(SliderMax, Fixed, Slider, __mirui_property_max);
@@ -498,6 +505,8 @@ pub mod prop {
 
     impl Property for LazyListItems {
         type Value = crate::ui::widgets::ListItems;
+        const EFFECT_ROLE: crate::core::reactive::BindingRole =
+            crate::core::reactive::BindingRole::Maintenance;
         fn apply(world: &mut World, entity: Entity, value: Self::Value) -> PropertyChange {
             let Some(list) = world.get_mut::<crate::ui::widgets::LazyList>(entity) else {
                 return PropertyChange::Unchanged;
@@ -512,6 +521,8 @@ pub mod prop {
 
     impl Property for LazyListExtent {
         type Value = crate::types::Fixed;
+        const EFFECT_ROLE: crate::core::reactive::BindingRole =
+            crate::core::reactive::BindingRole::Maintenance;
         fn apply(world: &mut World, entity: Entity, value: crate::types::Fixed) -> PropertyChange {
             let Some(list) = world.get_mut::<crate::ui::widgets::LazyList>(entity) else {
                 return PropertyChange::Unchanged;
@@ -568,6 +579,8 @@ pub mod prop {
 
     impl Property for Visible {
         type Value = bool;
+        const EFFECT_ROLE: crate::core::reactive::BindingRole =
+            crate::core::reactive::BindingRole::Maintenance;
 
         fn apply(world: &mut World, entity: Entity, value: Self::Value) -> PropertyChange {
             set_visible(world, entity, value, true)
@@ -626,7 +639,6 @@ pub mod prop {
         if value {
             world.remove::<Hidden>(entity);
             invalidate_hit_test_geometry(world);
-            retained::wake_display(world, entity);
             world.mark_subtree_dirty(entity);
             if !initial && !was_exiting && !branch::is_hidden_in_tree(world, entity) {
                 begin_enter(world, entity);
@@ -664,9 +676,10 @@ pub mod prop {
     }
 
     macro_rules! slot_property {
-        ($name:ident, $slot:ident, $ty:ty, $target:expr) => {
+        ($name:ident, $slot:ident, $ty:ty, $target:expr $(, role = $role:ident)?) => {
             impl Property for $name {
                 type Value = $ty;
+                $(const EFFECT_ROLE: crate::core::reactive::BindingRole = crate::core::reactive::BindingRole::$role;)?
 
                 fn apply(world: &mut World, entity: Entity, value: Self::Value) -> PropertyChange {
                     let target = ($target)(value);
@@ -702,14 +715,50 @@ pub mod prop {
     slot_property!(RotateDeg, RotateDeg, Fixed, AnimValue::Fixed);
     slot_property!(Width, Width, Dimension, AnimValue::Dimension);
     slot_property!(Height, Height, Dimension, AnimValue::Dimension);
-    slot_property!(MinWidth, MinWidth, Dimension, AnimValue::Dimension);
-    slot_property!(MaxWidth, MaxWidth, Dimension, AnimValue::Dimension);
-    slot_property!(MinHeight, MinHeight, Dimension, AnimValue::Dimension);
-    slot_property!(MaxHeight, MaxHeight, Dimension, AnimValue::Dimension);
+    slot_property!(
+        MinWidth,
+        MinWidth,
+        Dimension,
+        AnimValue::Dimension,
+        role = Ordinary
+    );
+    slot_property!(
+        MaxWidth,
+        MaxWidth,
+        Dimension,
+        AnimValue::Dimension,
+        role = Ordinary
+    );
+    slot_property!(
+        MinHeight,
+        MinHeight,
+        Dimension,
+        AnimValue::Dimension,
+        role = Ordinary
+    );
+    slot_property!(
+        MaxHeight,
+        MaxHeight,
+        Dimension,
+        AnimValue::Dimension,
+        role = Ordinary
+    );
     slot_property!(Left, Left, Dimension, AnimValue::Dimension);
     slot_property!(Top, Top, Dimension, AnimValue::Dimension);
-    slot_property!(RowGap, RowGap, Dimension, AnimValue::Dimension);
-    slot_property!(ColumnGap, ColumnGap, Dimension, AnimValue::Dimension);
+    slot_property!(
+        RowGap,
+        RowGap,
+        Dimension,
+        AnimValue::Dimension,
+        role = Ordinary
+    );
+    slot_property!(
+        ColumnGap,
+        ColumnGap,
+        Dimension,
+        AnimValue::Dimension,
+        role = Ordinary
+    );
     slot_property!(FontSize, FontSize, crate::ui::FontSize, AnimValue::FontSize);
     slot_property!(Opacity, Opacity, u8, AnimValue::Opacity);
 
@@ -917,6 +966,8 @@ pub mod prop {
 
     impl Property for Padding {
         type Value = crate::ui::layout::Padding;
+        const EFFECT_ROLE: crate::core::reactive::BindingRole =
+            crate::core::reactive::BindingRole::Ordinary;
 
         fn apply(world: &mut World, entity: Entity, value: Self::Value) -> PropertyChange {
             if !world
@@ -2978,6 +3029,95 @@ mod tests {
             Err(PropDispatchError::TypeMismatch {
                 prop: PropId::Visible,
             })
+        );
+    }
+
+    #[test]
+    fn property_effect_roles_match_schema_table() {
+        use crate::core::reactive::BindingRole;
+        use mirui_schema::prop::{PropertyEffectRole, effect_role_for_marker};
+
+        fn expect_role<P: Property>(name: &str) {
+            let expected = match effect_role_for_marker(name) {
+                PropertyEffectRole::Ordinary => BindingRole::Ordinary,
+                PropertyEffectRole::Display => BindingRole::Display,
+                PropertyEffectRole::Maintenance => BindingRole::Maintenance,
+            };
+            assert_eq!(
+                P::EFFECT_ROLE,
+                expected,
+                "Property::EFFECT_ROLE drifted from mirui-schema for {name}"
+            );
+        }
+
+        macro_rules! check_all {
+            ($($prop:ident),+ $(,)?) => {
+                $(expect_role::<prop::$prop>(stringify!($prop));)+
+            };
+        }
+
+        check_all!(
+            Class,
+            TabBarCount,
+            TabBarSelected,
+            TabBarIndicatorColor,
+            TabBarIndicatorHeight,
+            ProgressTrackColor,
+            ProgressFillColor,
+            SliderTrackColor,
+            SliderFillColor,
+            SliderThumbColor,
+            CheckboxUncheckedColor,
+            CheckboxCheckedColor,
+            SwitchOffColor,
+            SwitchOnColor,
+            IconColor,
+            ImageCompositeMode,
+            SliderMin,
+            SliderMax,
+            IconPath,
+            LazyListItems,
+            LazyListExtent,
+            ImageSource,
+            TextContent,
+            Visible,
+            BackgroundColor,
+            TextColor,
+            BorderColor,
+            ButtonNormalColor,
+            BorderWidth,
+            BorderRadius,
+            TranslateX,
+            TranslateY,
+            ScaleX,
+            ScaleY,
+            RotateDeg,
+            Width,
+            Height,
+            MinWidth,
+            MaxWidth,
+            MinHeight,
+            MaxHeight,
+            Left,
+            Top,
+            RowGap,
+            ColumnGap,
+            FontSize,
+            Opacity,
+            Origin,
+            Translate,
+            Scale,
+            ProgressValue,
+            SliderValue,
+            SwitchOn,
+            CheckboxChecked,
+            RenderKey,
+            Transform,
+            ScrollOffset,
+            Paragraph,
+            Direction,
+            Padding,
+            TextPath,
         );
     }
 }

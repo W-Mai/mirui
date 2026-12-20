@@ -124,7 +124,6 @@ fn apply_visibility(world: &mut World, changed_bar: Option<Entity>) {
             }
             (false, true) => {
                 world.remove::<Hidden>(e);
-                crate::ui::retained::wake_display(world, e);
                 // Mark the whole subtree, not just `e`. While `e` was
                 // Hidden any global event (theme swap, viewport
                 // resize) that walked from the root via

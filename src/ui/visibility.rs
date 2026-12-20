@@ -1,5 +1,7 @@
 /// Marker that hides the entity (and its descendants) from layout,
-/// rendering, and hit-test. Toggle by inserting / removing.
+/// rendering, and hit-test, and defers display-only reactive bindings
+/// (`BindingRole::Display`) within the hidden subtree until `Hidden` is
+/// removed. Toggle by inserting / removing.
 #[mirui::native(component)]
 #[derive(Clone, Copy)]
 pub struct Hidden;

@@ -511,6 +511,7 @@ struct WorldDropHook {
 }
 
 type ComponentDespawnHook = (TypeId, fn(&mut World, Entity));
+type ComponentRemovalHook = (TypeId, fn(&World, Entity));
 
 pub struct World {
     id: WorldId,
@@ -526,6 +527,7 @@ pub struct World {
     dynamic: dynamic::DynComponents,
     drop_hooks: RefCell<alloc::vec::Vec<WorldDropHook>>,
     component_despawn_hooks: alloc::vec::Vec<ComponentDespawnHook>,
+    component_removal_hooks: alloc::vec::Vec<ComponentRemovalHook>,
     lifetime: Option<Rc<()>>,
     callback_observer: Option<fn(&mut World)>,
     component_lifetimes: Option<Box<ComponentLifetimes>>,
@@ -547,6 +549,7 @@ impl Default for World {
             dynamic: dynamic::DynComponents::default(),
             drop_hooks: RefCell::new(alloc::vec::Vec::new()),
             component_despawn_hooks: alloc::vec::Vec::new(),
+            component_removal_hooks: alloc::vec::Vec::new(),
             lifetime: Some(Rc::new(())),
             callback_observer: None,
             component_lifetimes: None,
@@ -619,6 +622,21 @@ impl World {
             registered.1 = hook;
         } else {
             self.component_despawn_hooks.push((type_id, hook));
+        }
+    }
+
+    /// Register a read-only observer notified immediately after `World::remove::<T>`
+    /// removes a live component from an entity. Despawning does not fire this hook.
+    pub(crate) fn register_component_removal_hook<T: 'static>(&mut self, hook: fn(&World, Entity)) {
+        let type_id = TypeId::of::<T>();
+        if let Some(registered) = self
+            .component_removal_hooks
+            .iter_mut()
+            .find(|entry| entry.0 == type_id)
+        {
+            registered.1 = hook;
+        } else {
+            self.component_removal_hooks.push((type_id, hook));
         }
     }
 
@@ -715,11 +733,17 @@ impl World {
     pub fn remove<T: 'static>(&mut self, entity: Entity) -> Option<T> {
         let removed = self.storage_mut_if_exists::<T>()?.remove(entity);
         if removed.is_some() {
-            self.record_membership_change(TypeId::of::<T>());
+            let type_id = TypeId::of::<T>();
+            self.record_membership_change(type_id);
             if let Some(lifetimes) = &mut self.component_lifetimes {
-                lifetimes.remove(entity, TypeId::of::<T>());
+                lifetimes.remove(entity, type_id);
             }
-            self.record_component_change(entity, TypeId::of::<T>());
+            self.record_component_change(entity, type_id);
+            for &(hook_type, hook) in &self.component_removal_hooks {
+                if hook_type == type_id {
+                    hook(self, entity);
+                }
+            }
         }
         removed
     }
