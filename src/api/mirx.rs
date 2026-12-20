@@ -2635,6 +2635,14 @@ mod tests {
                 .find_type("mirui", "OwnedMirxFontProvider")
                 .is_some()
         );
+        // mirui::render::texture::ColorFormat (5 variants) is distinct from
+        // mirx::image::ColorFormat (16 variants) and must not be aliased to it.
+        assert!(
+            !Mirui::description()
+                .aliases
+                .iter()
+                .any(|alias| { alias.path.ends_with("ColorFormat") })
+        );
     }
 
     #[test]

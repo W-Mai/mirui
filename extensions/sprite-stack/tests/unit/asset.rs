@@ -89,3 +89,49 @@ fn missing_metadata_and_partial_alpha_have_specific_load_errors() {
         })
     );
 }
+
+#[test]
+fn from_mirx_with_and_owned_with_respect_custom_payload_limits() {
+    use mirx::ChunkFlags;
+    use mirx::coding::Rle;
+    use mirx::image::EncodedImageAsset;
+    use mirx::reader::PayloadLimits;
+
+    // 256 × 257 RGB565 = 131,584 decoded bytes (> PayloadLimits::EMBEDDED's 128 KiB).
+    let raw = alloc::vec![0xFFu8; 256 * 257 * 2];
+    let surface =
+        SurfaceDescriptor::new(256, 257, SampleLayout::RGB565, ColorDescription::SRGB).unwrap();
+    let codec = Rle::new().with_element_size(2).unwrap();
+    let mut encoded = alloc::vec![0u8; 4096];
+    let encoded_len = codec.encode_into(&raw, &mut encoded).unwrap();
+    let image = EncodedImageAsset::new(surface, codec.record(), &encoded[..encoded_len]);
+
+    let mut doc = Document::new_with_limits(PayloadLimits::HOST);
+    let atlas = doc
+        .push_encoded_image_with_flags(&image, ChunkFlags::CRITICAL)
+        .unwrap();
+    doc.set_primary(atlas).unwrap();
+    let regions = [Region::new(0, 0, 1, 1).unwrap()];
+    let map = AtlasMap::new(256, 257, &regions).unwrap();
+    let stack = StackDescriptor::new((1, 1), [0, 0], 256, map).unwrap();
+    doc.push_extension(stack.extension()).unwrap();
+    let bytes: &'static [u8] = Box::leak(
+        doc.encode(&EncodeOptions::new())
+            .unwrap()
+            .into_boxed_slice(),
+    );
+
+    assert!(mirx::Reader::open(bytes).is_err());
+    assert!(SpriteStackAsset::from_mirx(bytes).is_err());
+
+    let options = MirxTextureOptions::new().with_limits(PayloadLimits::HOST);
+    let static_asset =
+        SpriteStackAsset::from_mirx_with(bytes, options).expect("from_mirx_with honors HOST");
+    assert_eq!(static_asset.atlas().width(), 256);
+    assert_eq!(static_asset.atlas().height(), 257);
+
+    let owned_asset = SpriteStackAsset::from_mirx_owned_with(bytes.to_vec(), options)
+        .expect("from_mirx_owned_with honors HOST");
+    assert_eq!(owned_asset.atlas().width(), 256);
+    assert_eq!(owned_asset.atlas().height(), 257);
+}

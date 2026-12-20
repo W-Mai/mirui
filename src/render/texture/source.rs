@@ -175,7 +175,7 @@ impl SourceImage {
             u16::try_from(size[0]).map_err(|_| LoadError::Failed("MIRX width exceeds u16"))?;
         let height =
             u16::try_from(size[1]).map_err(|_| LoadError::Failed("MIRX height exceeds u16"))?;
-        let logical_format = map_mirx_format(format)?;
+        let logical_format = map_mirx_format(format).map_err(super::MirxLoadError::from)?;
         let (layout, indexed) = if let Some(entries) = format.palette_entries() {
             let palette = palette
                 .filter(|p| p.end <= logical_len && p.len() == entries as usize * 4)
@@ -216,10 +216,12 @@ impl SourceImage {
     }
 
     fn mapped(bytes: &[u8]) -> Result<Option<Self>, LoadError> {
-        let mirx::image::ImageRef::Raw(surface) = open_mirx_image(bytes)? else {
+        let mirx::image::ImageRef::Raw(surface) =
+            open_mirx_image(bytes, mirx::reader::PayloadLimits::EMBEDDED)?
+        else {
             return Ok(None);
         };
-        let texture = texture_from_surface(surface)?;
+        let texture = texture_from_surface(surface).map_err(super::MirxLoadError::from)?;
         let layout = texture
             .storage_layout()
             .map_err(super::MirxLoadError::Texture)?;

@@ -113,7 +113,7 @@ fn owned_indexed_decode_checks_storage_before_copy_and_keeps_the_table() {
         let mut bytes = document
             .encode(&mirx::document::EncodeOptions::new())
             .unwrap();
-        let image = open_mirx_image(&bytes).unwrap();
+        let image = open_mirx_image(&bytes, mirx::reader::PayloadLimits::EMBEDDED).unwrap();
         let options = MirxTextureOptions::new().with_memory_limit(samples.len() + colors.len() - 1);
         assert!(matches!(
             Texture::from_mirx_image_owned(image, options),

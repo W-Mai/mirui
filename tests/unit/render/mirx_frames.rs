@@ -186,3 +186,48 @@ fn plan_rejects_static_images_and_unsupported_render_layouts() {
         Err(MirxFramesError::UnsupportedLayout(SampleLayout::I420))
     ));
 }
+
+#[test]
+fn plan_open_respects_custom_payload_limits_for_critical_frames() {
+    use mirx::{ChunkFlags, reader::PayloadLimits};
+
+    // 4,097 frames exceeds PayloadLimits::EMBEDDED.max_frame_records (4,096) at container open.
+    let frame_count = PayloadLimits::EMBEDDED.max_frame_records() + 1;
+    let surface =
+        SurfaceDescriptor::new(1, 1, SampleLayout::RGB565, ColorDescription::SRGB).unwrap();
+    let mut encoder =
+        FramesEncoder::new(FrameSequence::new(frame_count, 1_000, 1).unwrap(), surface)
+            .unwrap()
+            .with_profiles(FrameEncodingSet::lossless())
+            .unwrap();
+    for _ in 0..frame_count {
+        encoder.push(&[0x5A, 0xA5]).unwrap();
+    }
+    let mut doc = Document::new_with_limits(PayloadLimits::HOST);
+    let id = doc
+        .push_frames_with_flags(encoder.finish().unwrap(), ChunkFlags::CRITICAL)
+        .unwrap();
+    doc.set_primary(id).unwrap();
+    let bytes = doc.encode(&Default::default()).unwrap();
+
+    // Default EMBEDDED limits reject the critical FRAMES chunk during container preflight.
+    assert!(mirx::Reader::open(&bytes).is_err());
+    let mut slots = [None; 4];
+    assert!(MirxFramesPlan::open(&bytes, MirxTextureOptions::new(), &mut slots).is_err());
+
+    // Explicit HOST limits must be forwarded to container preflight.
+    let options = MirxTextureOptions::new().with_limits(PayloadLimits::HOST);
+    let plan = MirxFramesPlan::open(&bytes, options, &mut slots).expect("HOST limits accepted");
+    assert_eq!(plan.frame_count(), frame_count);
+}
+
+#[test]
+fn surface_texture_errors_map_without_panicking() {
+    let err = MirxFramesError::from(SurfaceTextureError::Texture(
+        crate::render::RenderError::InvalidTexture,
+    ));
+    assert_eq!(
+        err,
+        MirxFramesError::Texture(crate::render::RenderError::InvalidTexture)
+    );
+}

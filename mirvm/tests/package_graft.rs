@@ -1036,3 +1036,35 @@ fn zero_asset_budget_accepts_code_and_denies_asset_tables_without_installing_the
             .is_none()
     );
 }
+
+#[test]
+fn bundle_from_mirx_with_forwards_custom_payload_limits_to_reader() {
+    use mirvm::BundleFrames;
+    use mirx::ChunkFlags;
+    use mirx::frames::{FrameEncodingSet, FrameSequence, FramesEncoder};
+    use mirx::reader::PayloadLimits;
+
+    // Exceed EMBEDDED's max_frame_records (4,096) so Reader::open rejects it at container preflight.
+    let frame_count = PayloadLimits::EMBEDDED.max_frame_records() + 1;
+    let surface =
+        SurfaceDescriptor::new(1, 1, SampleLayout::RGB565, ColorDescription::SRGB).unwrap();
+    let mut encoder =
+        FramesEncoder::new(FrameSequence::new(frame_count, 1_000, 1).unwrap(), surface)
+            .unwrap()
+            .with_profiles(FrameEncodingSet::lossless())
+            .unwrap();
+    for _ in 0..frame_count {
+        encoder.push(&[0x3C, 0xC3]).unwrap();
+    }
+    let mut doc = Document::new_with_limits(PayloadLimits::HOST);
+    let id = doc
+        .push_frames_with_flags(encoder.finish().unwrap(), ChunkFlags::CRITICAL)
+        .unwrap();
+    doc.set_primary(id).unwrap();
+    let bytes = doc.encode(&EncodeOptions::default()).unwrap();
+
+    assert!(mirx::Reader::open(&bytes).is_err());
+    assert!(BundleFrames::from_mirx(&bytes).is_err());
+    BundleFrames::from_mirx_with(&bytes, &PayloadLimits::HOST)
+        .expect("BundleFrames::from_mirx_with must forward HOST limits to Reader");
+}

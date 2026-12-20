@@ -689,8 +689,6 @@ crate::native_manifest! {
         render::scene::SpreadMode = ::mirx::scene::SpreadMode,
         render::scene::codec::CodecError = ::mirx::scene::CodecError,
         render::texture::Region = ::mirx::image::Region,
-        render::texture::ColorFormat = ::mirx::image::ColorFormat,
-        prelude::backend::ColorFormat = ::mirx::image::ColorFormat,
         text::FontId = render::font::FontFaceId,
         text::GlyphId = render::font::GlyphId,
         text::FontFeature = ui::widgets::text::FontFeature,

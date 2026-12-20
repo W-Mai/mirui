@@ -190,11 +190,10 @@ pub fn inspect_mirx(mirx_bytes: &[u8]) -> Result<InspectReport, PackageError> {
     inspect_mrvm(module.bytes())
 }
 
-fn open_single_chunk<'a>(
+fn single_chunk_from_reader<'a>(
     expected: ChunkType,
-    bytes: &'a [u8],
+    reader: &Reader<'a>,
 ) -> Result<mirx::ChunkRef<'a>, PackageError> {
-    let reader = Reader::open(bytes)?;
     if reader.flat_image().is_some() {
         return Err(PackageError::InvalidAsset(format!(
             "expected {expected:?} chunk, found FLAT IMAGE"
@@ -221,6 +220,16 @@ fn open_single_chunk<'a>(
     }
 }
 
+fn open_single_chunk<'a>(
+    expected: ChunkType,
+    bytes: &'a [u8],
+    limits: &PayloadLimits,
+) -> Result<mirx::ChunkRef<'a>, PackageError> {
+    let options = mirx::reader::ReadOptions::new().with_payload_limits(*limits);
+    let reader = Reader::open_with(bytes, &options)?;
+    single_chunk_from_reader(expected, &reader)
+}
+
 #[derive(Clone, Debug)]
 enum FontPayload<'a> {
     Owned(Font),
@@ -244,7 +253,7 @@ impl<'a> BundleFont<'a> {
     /// Open a pre-encoded `.mirx` font container for zero-reencode grafting
     /// with explicit [`PayloadLimits`].
     pub fn from_mirx_with(bytes: &'a [u8], limits: &PayloadLimits) -> Result<Self, PackageError> {
-        let chunk = open_single_chunk(ChunkType::FONT, bytes)?;
+        let chunk = open_single_chunk(ChunkType::FONT, bytes, limits)?;
         let font = chunk
             .font(limits)
             .map_err(|err| PackageError::InvalidAsset(format!("invalid FONT payload: {err:?}")))?
@@ -301,7 +310,7 @@ impl<'a> BundleImage<'a> {
         if let Some(flat) = reader.flat_image() {
             return Ok(Self::from(flat));
         }
-        let chunk = open_single_chunk(ChunkType::IMAGE, bytes)?;
+        let chunk = single_chunk_from_reader(ChunkType::IMAGE, &reader)?;
         let img = chunk
             .image()
             .map_err(|err| PackageError::InvalidAsset(format!("invalid IMAGE payload: {err:?}")))?
@@ -385,7 +394,7 @@ impl<'a> BundleVector<'a> {
     /// Open a pre-encoded `.mirx` vector container for zero-reencode grafting
     /// with explicit [`PayloadLimits`].
     pub fn from_mirx_with(bytes: &'a [u8], limits: &PayloadLimits) -> Result<Self, PackageError> {
-        let chunk = open_single_chunk(ChunkType::VECTOR, bytes)?;
+        let chunk = open_single_chunk(ChunkType::VECTOR, bytes, limits)?;
         let vector = chunk
             .vector(limits)
             .map_err(|err| PackageError::InvalidAsset(format!("invalid VECTOR payload: {err:?}")))?
@@ -450,7 +459,7 @@ impl<'a> BundleFrames<'a> {
     /// Open a pre-encoded `.mirx` `FRAMES` container for zero-reencode grafting
     /// with explicit [`PayloadLimits`].
     pub fn from_mirx_with(bytes: &'a [u8], limits: &PayloadLimits) -> Result<Self, PackageError> {
-        let chunk = open_single_chunk(ChunkType::FRAMES, bytes)?;
+        let chunk = open_single_chunk(ChunkType::FRAMES, bytes, limits)?;
         let frames = chunk
             .frames(limits)
             .map_err(|err| PackageError::InvalidAsset(format!("invalid FRAMES payload: {err:?}")))?

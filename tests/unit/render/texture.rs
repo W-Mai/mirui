@@ -794,3 +794,43 @@ fn mirx_loader_returns_not_mine_when_fetch_misses() {
     let tex = m.resolve("nope");
     assert_eq!(tex.width, 2, "unhandled tokens fall through to fallback");
 }
+
+#[test]
+fn mirx_from_with_and_plan_respect_custom_payload_limits_for_critical_image() {
+    use mirx::{
+        ChunkFlags, Document,
+        coding::Rle,
+        image::{ColorDescription, EncodedImageAsset, SampleLayout, SurfaceDescriptor},
+        reader::PayloadLimits,
+    };
+
+    // 256 × 257 RGB565 = 131,584 decoded bytes (> PayloadLimits::EMBEDDED's 128 KiB).
+    let raw = alloc::vec![0xABu8; 256 * 257 * 2];
+    let surface =
+        SurfaceDescriptor::new(256, 257, SampleLayout::RGB565, ColorDescription::SRGB).unwrap();
+    let codec = Rle::new().with_element_size(2).unwrap();
+    let mut encoded = alloc::vec![0u8; 4096];
+    let encoded_len = codec.encode_into(&raw, &mut encoded).unwrap();
+    let asset = EncodedImageAsset::new(surface, codec.record(), &encoded[..encoded_len]);
+    let mut doc = Document::new_with_limits(PayloadLimits::HOST);
+    let id = doc
+        .push_encoded_image_with_flags(&asset, ChunkFlags::CRITICAL)
+        .unwrap();
+    doc.set_primary(id).unwrap();
+    let bytes: &'static [u8] =
+        Box::leak(doc.encode(&Default::default()).unwrap().into_boxed_slice());
+
+    // Default EMBEDDED limits reject the oversized critical IMAGE chunk at container open.
+    assert!(mirx::Reader::open(bytes).is_err());
+    assert!(Texture::from_mirx(bytes).is_err());
+
+    // Explicit HOST limits must reach container preflight as well as decode planning.
+    let options = MirxTextureOptions::new().with_limits(PayloadLimits::HOST);
+    let tex = Texture::from_mirx_with(bytes, options).expect("HOST limits accepted");
+    assert_eq!(tex.width(), 256);
+    assert_eq!(tex.height(), 257);
+
+    let mut slots = [None];
+    let plan = Texture::plan_mirx(bytes, options, &mut slots).expect("plan_mirx accepts HOST");
+    assert_eq!(plan.output_len(), raw.len());
+}

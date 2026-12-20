@@ -1,6 +1,8 @@
 //! Allocation-free MIRX frame playback over caller-owned storage.
 
-use super::texture::{MirxLoadError, MirxTextureOptions, Texture, TextureMeta, map_mirx_format};
+use super::texture::{
+    MirxTextureOptions, SurfaceTextureError, Texture, TextureMeta, map_mirx_format,
+};
 use mirx::frames::{
     FrameDecodeError, FramePosition, FrameSession, FrameTimeline, FramesError, FramesPlaybackPlan,
     FramesView, PlaybackStorage,
@@ -13,6 +15,7 @@ pub enum MirxFramesError {
     Read(mirx::reader::ReadError),
     Frames(FramesError),
     Playback(FrameDecodeError),
+    Texture(crate::render::RenderError),
     UnsupportedFormat(mirx::image::ColorFormat),
     UnsupportedLayout(mirx::image::SampleLayout),
     NoFramesChunk,
@@ -37,13 +40,13 @@ impl From<FrameDecodeError> for MirxFramesError {
     }
 }
 
-impl From<MirxLoadError> for MirxFramesError {
-    fn from(error: MirxLoadError) -> Self {
+impl From<SurfaceTextureError> for MirxFramesError {
+    fn from(error: SurfaceTextureError) -> Self {
         match error {
-            MirxLoadError::UnsupportedFormat(format) => Self::UnsupportedFormat(format),
-            MirxLoadError::UnsupportedLayout(layout) => Self::UnsupportedLayout(layout),
-            MirxLoadError::DimensionOverflow => Self::DimensionOverflow,
-            _ => unreachable!("surface conversion only returns render-layout errors"),
+            SurfaceTextureError::UnsupportedFormat(format) => Self::UnsupportedFormat(format),
+            SurfaceTextureError::UnsupportedLayout(layout) => Self::UnsupportedLayout(layout),
+            SurfaceTextureError::DimensionOverflow => Self::DimensionOverflow,
+            SurfaceTextureError::Texture(error) => Self::Texture(error),
         }
     }
 }
@@ -73,7 +76,8 @@ impl<'source> MirxFramesPlan<'source> {
         options: MirxTextureOptions,
         group_slots: &mut [Option<mirx::image::UnitGroup<'source>>],
     ) -> Result<Self, MirxFramesError> {
-        let reader = mirx::Reader::open(bytes)?;
+        let read_options = mirx::reader::ReadOptions::new().with_payload_limits(options.limits());
+        let reader = mirx::Reader::open_with(bytes, &read_options)?;
         let primary = reader.primary()?.ok_or(MirxFramesError::NoFramesChunk)?;
         let frames = primary
             .frames(&options.limits())?

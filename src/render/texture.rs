@@ -624,7 +624,33 @@ impl From<core::num::TryFromIntError> for MirxLoadError {
     }
 }
 
-pub(super) fn map_mirx_format(fmt: mirx::image::ColorFormat) -> Result<ColorFormat, MirxLoadError> {
+pub(super) enum SurfaceTextureError {
+    UnsupportedFormat(mirx::image::ColorFormat),
+    UnsupportedLayout(mirx::image::SampleLayout),
+    DimensionOverflow,
+    Texture(RenderError),
+}
+
+impl From<core::num::TryFromIntError> for SurfaceTextureError {
+    fn from(_: core::num::TryFromIntError) -> Self {
+        Self::DimensionOverflow
+    }
+}
+
+impl From<SurfaceTextureError> for MirxLoadError {
+    fn from(error: SurfaceTextureError) -> Self {
+        match error {
+            SurfaceTextureError::UnsupportedFormat(format) => Self::UnsupportedFormat(format),
+            SurfaceTextureError::UnsupportedLayout(layout) => Self::UnsupportedLayout(layout),
+            SurfaceTextureError::DimensionOverflow => Self::DimensionOverflow,
+            SurfaceTextureError::Texture(error) => Self::Texture(error),
+        }
+    }
+}
+
+pub(super) fn map_mirx_format(
+    fmt: mirx::image::ColorFormat,
+) -> Result<ColorFormat, SurfaceTextureError> {
     match fmt {
         mirx::image::ColorFormat::RGB565 => Ok(ColorFormat::RGB565),
         mirx::image::ColorFormat::RGB565Swapped => Ok(ColorFormat::RGB565Swapped),
@@ -635,7 +661,7 @@ pub(super) fn map_mirx_format(fmt: mirx::image::ColorFormat) -> Result<ColorForm
         }
         mirx::image::ColorFormat::BGRA8888 => Ok(ColorFormat::BGRA8888),
         indexed if indexed.indexed_bit_depth().is_some() => Ok(ColorFormat::RGBA8888),
-        other => Err(MirxLoadError::UnsupportedFormat(other)),
+        other => Err(SurfaceTextureError::UnsupportedFormat(other)),
     }
 }
 
@@ -846,12 +872,16 @@ impl<'source, 'groups> MirxTexturePlan<'source, 'groups> {
             MirxTexturePlanInner::Raw(source) => source.copy_into(output, self.memory)?,
             MirxTexturePlanInner::Encoded(plan) => plan.decode_into(output, workspace)?,
         };
-        texture_from_surface(surface)
+        Ok(texture_from_surface(surface)?)
     }
 }
 
-fn open_mirx_image(bytes: &[u8]) -> Result<mirx::image::ImageRef<'_>, MirxLoadError> {
-    let reader = mirx::Reader::open(bytes)?;
+fn open_mirx_image(
+    bytes: &[u8],
+    limits: mirx::reader::PayloadLimits,
+) -> Result<mirx::image::ImageRef<'_>, MirxLoadError> {
+    let options = mirx::reader::ReadOptions::new().with_payload_limits(limits);
+    let reader = mirx::Reader::open_with(bytes, &options)?;
     if let Some(image) = reader.flat_image() {
         return Ok(mirx::image::ImageRef::Raw(image.surface()?));
     }
@@ -861,32 +891,41 @@ fn open_mirx_image(bytes: &[u8]) -> Result<mirx::image::ImageRef<'_>, MirxLoadEr
 
 pub(super) fn texture_from_surface(
     surface: mirx::image::SurfaceView<'_>,
-) -> Result<Texture<'_>, MirxLoadError> {
+) -> Result<Texture<'_>, SurfaceTextureError> {
     let descriptor = surface.surface();
     if descriptor.plane_count() != 1 {
-        return Err(MirxLoadError::UnsupportedLayout(descriptor.sample_layout()));
+        return Err(SurfaceTextureError::UnsupportedLayout(
+            descriptor.sample_layout(),
+        ));
     }
-    let source_format = descriptor
-        .sample_layout()
-        .color_format()
-        .ok_or(MirxLoadError::UnsupportedLayout(descriptor.sample_layout()))?;
+    let source_format =
+        descriptor
+            .sample_layout()
+            .color_format()
+            .ok_or(SurfaceTextureError::UnsupportedLayout(
+                descriptor.sample_layout(),
+            ))?;
     let format = map_mirx_format(source_format)?;
     let plane = surface
         .plane(0)
-        .ok_or(MirxLoadError::UnsupportedLayout(descriptor.sample_layout()))?;
+        .ok_or(SurfaceTextureError::UnsupportedLayout(
+            descriptor.sample_layout(),
+        ))?;
     if source_format.indexed_bit_depth().is_some() {
         if plane.memory().flags().bits() != 0 {
-            return Err(MirxLoadError::UnsupportedLayout(descriptor.sample_layout()));
+            return Err(SurfaceTextureError::UnsupportedLayout(
+                descriptor.sample_layout(),
+            ));
         }
         let logical = PlaneLayout::packed(
             descriptor.width().try_into()?,
             descriptor.height().try_into()?,
             format,
         )
-        .map_err(|_| MirxLoadError::Texture(RenderError::InvalidTexture))?;
+        .map_err(|_| SurfaceTextureError::Texture(RenderError::InvalidTexture))?;
         let palette = surface
             .color_table()
-            .ok_or(MirxLoadError::UnsupportedFormat(source_format))?;
+            .ok_or(SurfaceTextureError::UnsupportedFormat(source_format))?;
         let index = indexed::IndexPlane::new(
             source_format,
             palette,
@@ -894,7 +933,7 @@ pub(super) fn texture_from_surface(
             logical,
             plane.bytes(),
         )
-        .map_err(MirxLoadError::Texture)?;
+        .map_err(SurfaceTextureError::Texture)?;
         return Ok(Texture::from_layout(
             TexBuf::Indexed(plane.bytes(), index),
             logical,
@@ -908,7 +947,7 @@ pub(super) fn texture_from_surface(
         format,
     )
     .and_then(|texture| texture.with_stride(plane.memory().stride() as usize))
-    .map_err(MirxLoadError::Texture)
+    .map_err(SurfaceTextureError::Texture)
 }
 
 impl Texture<'static> {
@@ -920,7 +959,7 @@ impl Texture<'static> {
     ) -> Result<MirxTexturePlan<'source, 'groups>, MirxLoadError> {
         let request = options.decode_request();
         request.validate_reconstruction()?;
-        let image = open_mirx_image(bytes)?;
+        let image = open_mirx_image(bytes, options.limits())?;
         Self::plan_image(image, options, group_slots)
     }
 
@@ -961,7 +1000,7 @@ impl Texture<'static> {
 
     /// Returns display geometry without allocating or decoding samples.
     pub fn probe_mirx(bytes: &[u8]) -> Result<TextureMeta, MirxLoadError> {
-        let surface = open_mirx_image(bytes)?.surface();
+        let surface = open_mirx_image(bytes, mirx::reader::PayloadLimits::EMBEDDED)?.surface();
         if surface.plane_count() != 1 {
             return Err(MirxLoadError::UnsupportedLayout(surface.sample_layout()));
         }
@@ -990,7 +1029,7 @@ impl Texture<'static> {
         bytes: &'static [u8],
         options: MirxTextureOptions,
     ) -> Result<Self, MirxLoadError> {
-        Self::load_image(options, || open_mirx_image(bytes))
+        Self::load_image(options, || open_mirx_image(bytes, options.limits()))
     }
 
     /// Creates a texture from an image in an already open MIRX container.
@@ -1031,7 +1070,7 @@ impl Texture<'static> {
         if options.decode_request() == mirx::image::DecodeRequest::default()
             && let mirx::image::ImageRef::Raw(surface) = image
         {
-            return texture_from_surface(surface).map(|texture| texture.with_transient(false));
+            return Ok(texture_from_surface(surface)?.with_transient(false));
         }
         Self::decode_image(image, options, image.color_table())
     }
