@@ -129,30 +129,32 @@ pub(crate) fn prepare_geometry_tracking(world: &mut World) {
 #[inline(never)]
 fn register_geometry_watches(world: &mut World) {
     use crate::ecs::world::RevisionGroup;
+    macro_rules! watch_non_style_geometry {
+        ($($ty:ty),+ $(,)?) => {
+            $(
+                world.watch_component_in_group::<$ty>(RevisionGroup::Geometry);
+                world.watch_component_in_group::<$ty>(RevisionGroup::NonStyleGeometry);
+            )+
+        };
+    }
     world.watch_component_revision::<crate::ui::dirty::Dirty>();
     world.watch_component_revision::<crate::ui::dirty::VisualDirty>();
-    world.watch_component_in_group::<crate::ui::widgets::transform::WidgetTransform>(
-        RevisionGroup::Geometry,
+    watch_non_style_geometry!(
+        crate::ui::widgets::transform::WidgetTransform,
+        crate::ui::widgets::transform_3d::WidgetTransform3D,
+        crate::ui::widgets::transform_3d::TransformOrigin,
+        ScrollOffset,
+        HitTarget,
+        IgnoreHitTest,
+        crate::ui::Hidden,
+        crate::ui::branch::CachedBranchVisibility,
+        crate::anim::Exiting,
+        crate::ui::widgets::BackgroundBlur,
+        crate::text::TextPath,
+        crate::ui::dirty::PaintInflate,
+        crate::ui::OffscreenRender,
+        crate::ui::widgets::FollowBounds,
     );
-    world.watch_component_in_group::<crate::ui::widgets::transform_3d::WidgetTransform3D>(
-        RevisionGroup::Geometry,
-    );
-    world.watch_component_in_group::<crate::ui::widgets::transform_3d::TransformOrigin>(
-        RevisionGroup::Geometry,
-    );
-    world.watch_component_in_group::<ScrollOffset>(RevisionGroup::Geometry);
-    world.watch_component_in_group::<HitTarget>(RevisionGroup::Geometry);
-    world.watch_component_in_group::<IgnoreHitTest>(RevisionGroup::Geometry);
-    world.watch_component_in_group::<crate::ui::Hidden>(RevisionGroup::Geometry);
-    world.watch_component_in_group::<crate::ui::branch::CachedBranchVisibility>(
-        RevisionGroup::Geometry,
-    );
-    world.watch_component_in_group::<crate::anim::Exiting>(RevisionGroup::Geometry);
-    world.watch_component_in_group::<crate::ui::widgets::BackgroundBlur>(RevisionGroup::Geometry);
-    world.watch_component_in_group::<crate::text::TextPath>(RevisionGroup::Geometry);
-    world.watch_component_in_group::<crate::ui::dirty::PaintInflate>(RevisionGroup::Geometry);
-    world.watch_component_in_group::<crate::ui::OffscreenRender>(RevisionGroup::Geometry);
-    world.watch_component_in_group::<crate::ui::widgets::FollowBounds>(RevisionGroup::Geometry);
     world.watch_component_in_group::<crate::ui::ComputedRect>(RevisionGroup::Geometry);
     world.watch_component_in_group::<crate::ui::state::UserState>(RevisionGroup::State);
     world.watch_component_in_group::<crate::ui::state::InteractionState>(RevisionGroup::State);

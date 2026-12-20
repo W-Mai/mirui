@@ -1661,3 +1661,139 @@ fn same_size_and_fixed_box_text_updates_stay_paint_only_and_match_full_render() 
     );
     assert!(app.world.get::<Text>(auto_fps).is_some());
 }
+
+#[test]
+fn fixed_box_leaf_resize_and_mixed_text_stay_paint_only_with_zero_allocs_and_no_shrink_ghosts() {
+    use crate::surface::FramebufferAccess;
+    use crate::ui::ComputedRect;
+    use crate::ui::layout::FlexDirection;
+    use crate::ui::property::{apply_to_world, prop};
+    use crate::ui::widgets::Text;
+
+    let mut app = crate::app::App::headless(160, 80);
+    let root = app.spawn_root().id();
+    let track_color = crate::types::Color::rgb(30, 34, 42);
+    let fill_color = crate::types::Color::rgb(64, 180, 240);
+    let sibling_color = crate::types::Color::rgb(200, 120, 40);
+
+    let panel = child(&mut app.world, root, None);
+    {
+        let s = app.world.get_mut::<Style>(panel).unwrap();
+        s.layout.direction = FlexDirection::Column;
+        s.layout.width = Dimension::px(140);
+        s.layout.height = Dimension::px(70);
+    }
+
+    let track = child(&mut app.world, panel, None);
+    {
+        let s = app.world.get_mut::<Style>(track).unwrap();
+        s.layout.width = Dimension::px(120);
+        s.layout.height = Dimension::px(10);
+        s.bg_color = Some(track_color.into());
+    }
+    let fill = child(&mut app.world, track, None);
+    {
+        let s = app.world.get_mut::<Style>(fill).unwrap();
+        s.layout.width = Dimension::px(40);
+        s.layout.height = Dimension::px(10);
+        s.bg_color = Some(fill_color.into());
+    }
+
+    let label = child(&mut app.world, panel, None);
+    app.world
+        .insert(label, Text::new("10").with_capacity(8).unwrap());
+    app.world.get_mut::<Style>(label).unwrap().font_size = crate::ui::FontSize::pixels(8);
+
+    let row = child(&mut app.world, panel, None);
+    {
+        let s = app.world.get_mut::<Style>(row).unwrap();
+        s.layout.direction = FlexDirection::Row;
+        s.layout.width = Dimension::px(120);
+        s.layout.height = Dimension::px(12);
+    }
+    let first_sib = child(&mut app.world, row, None);
+    {
+        let s = app.world.get_mut::<Style>(first_sib).unwrap();
+        s.layout.width = Dimension::px(30);
+        s.layout.height = Dimension::px(12);
+        s.bg_color = Some(sibling_color.into());
+    }
+    let second_sib = child(&mut app.world, row, None);
+    {
+        let s = app.world.get_mut::<Style>(second_sib).unwrap();
+        s.layout.width = Dimension::px(30);
+        s.layout.height = Dimension::px(12);
+        s.bg_color = Some(fill_color.into());
+    }
+
+    app.render().unwrap();
+    // Warm PaintOnly scratch once before checking zero steady-state allocations.
+    apply_to_world::<prop::Width>(&mut app.world, fill, Dimension::px(60));
+    app.render_dirty().unwrap();
+
+    // 1. Mixed frame: grow progress fill AND update same-width text in one PaintOnly pass.
+    apply_to_world::<prop::Width>(&mut app.world, fill, Dimension::px(108));
+    app.world
+        .get_mut::<Text>(label)
+        .unwrap()
+        .try_set_str("20")
+        .unwrap();
+    app.world.invalidate(label);
+    let grow_allocs = crate::test_support::tracked_allocations(|| app.render_dirty().unwrap());
+    assert_eq!(grow_allocs, 0);
+    assert_eq!(
+        app.world.get::<ComputedRect>(fill).unwrap().0.w,
+        Fixed::from_int(108)
+    );
+    let grown_pixels = app
+        .backend
+        .framebuffer()
+        .read_pixels()
+        .unwrap()
+        .bytes()
+        .to_vec();
+    app.world
+        .resource_mut::<LayoutSnapshot>()
+        .unwrap()
+        .invalidate();
+    app.render().unwrap();
+    assert_eq!(
+        app.backend.framebuffer().read_pixels().unwrap().bytes(),
+        grown_pixels.as_slice(),
+        "growing fixed-box leaf + same-width text must match full render"
+    );
+
+    // 2. Shrink progress fill (108 -> 24): zero allocations, no ghost pixels in [24..108).
+    apply_to_world::<prop::Width>(&mut app.world, fill, Dimension::px(24));
+    let shrink_allocs = crate::test_support::tracked_allocations(|| app.render_dirty().unwrap());
+    assert_eq!(shrink_allocs, 0);
+    assert_eq!(
+        app.world.get::<ComputedRect>(fill).unwrap().0.w,
+        Fixed::from_int(24)
+    );
+    let shrunk_pixels = app
+        .backend
+        .framebuffer()
+        .read_pixels()
+        .unwrap()
+        .bytes()
+        .to_vec();
+    app.world
+        .resource_mut::<LayoutSnapshot>()
+        .unwrap()
+        .invalidate();
+    app.render().unwrap();
+    assert_eq!(
+        app.backend.framebuffer().read_pixels().unwrap().bytes(),
+        shrunk_pixels.as_slice(),
+        "shrinking fixed-box leaf must clear vacated track pixels with zero ghosts"
+    );
+
+    // 3. Resizing an earlier sibling in a Row falls back safely and shifts the later sibling.
+    apply_to_world::<prop::Width>(&mut app.world, first_sib, Dimension::px(50));
+    app.render_dirty().unwrap();
+    assert_eq!(
+        app.world.get::<ComputedRect>(second_sib).unwrap().0.x,
+        app.world.get::<ComputedRect>(first_sib).unwrap().0.x + Fixed::from_int(50)
+    );
+}

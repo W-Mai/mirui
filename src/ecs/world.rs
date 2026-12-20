@@ -71,10 +71,11 @@ const _: () = {
 pub(crate) enum RevisionGroup {
     Geometry = 0,
     State = 1,
+    NonStyleGeometry = 2,
 }
 
 impl RevisionGroup {
-    pub(crate) const COUNT: usize = 2;
+    pub(crate) const COUNT: usize = 3;
 
     #[inline]
     const fn bit(self) -> u8 {

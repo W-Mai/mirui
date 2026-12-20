@@ -577,7 +577,8 @@ fn prepare_local_layout(
     Ok(true)
 }
 
-const MAX_IN_PLACE_TEXT_DIRTY: usize = 16;
+const MAX_LOCAL_LEAF_DIRTY: usize = 16;
+const MAX_LOCAL_LEAF_DEPTH: usize = 16;
 
 #[derive(Clone, Copy)]
 struct InPlaceTextCandidate {
@@ -590,23 +591,115 @@ struct InPlaceTextCandidate {
     old_padded: (Fixed, Fixed),
 }
 
-/// Resolve active `Dirty` leaf `Text` updates in place when tree structure,
-/// styles, transforms, fonts, and the updated text's layout dimensions are all
-/// unchanged. On success, dirty flags are promoted to `VisualDirty` and the
+#[derive(Clone, Copy)]
+struct FixedBoxLeafCandidate {
+    entity: Entity,
+    pos: usize,
+    new_rect: Rect,
+}
+
+#[derive(Clone, Copy)]
+enum LocalLeafCandidate {
+    Text(InPlaceTextCandidate),
+    FixedBox(FixedBoxLeafCandidate),
+}
+
+impl LocalLeafCandidate {
+    const fn entity(self) -> Entity {
+        match self {
+            Self::Text(c) => c.entity,
+            Self::FixedBox(c) => c.entity,
+        }
+    }
+}
+
+/// Trace `entity` up to `root` via `Parent` links into a fixed stack buffer
+/// `[child_of_root, ..., entity]` (excluding `root`) and return the depth.
+fn collect_ancestor_path(
+    world: &World,
+    root: Entity,
+    entity: Entity,
+) -> Option<(u8, [Entity; MAX_LOCAL_LEAF_DEPTH])> {
+    let mut rev = [Entity {
+        id: 0,
+        generation: 0,
+    }; MAX_LOCAL_LEAF_DEPTH];
+    let mut len = 0usize;
+    let mut cur = entity;
+    while cur != root {
+        if len == MAX_LOCAL_LEAF_DEPTH {
+            return None;
+        }
+        rev[len] = cur;
+        len += 1;
+        cur = world.get::<Parent>(cur)?.0;
+    }
+    if len == 0 {
+        return None;
+    }
+    let mut path = [Entity {
+        id: 0,
+        generation: 0,
+    }; MAX_LOCAL_LEAF_DEPTH];
+    for i in 0..len {
+        path[i] = rev[len - 1 - i];
+    }
+    Some((len as u8, path))
+}
+
+fn locate_parent_and_child<'a>(
+    tree: &'a LayoutNode,
+    path: &[Entity],
+) -> Option<(&'a LayoutNode, usize)> {
+    let (&leaf, ancestors) = path.split_last()?;
+    let mut node = tree;
+    for &step in ancestors {
+        node = node
+            .children
+            .iter()
+            .find(|child| child.entity == Some(step))?;
+    }
+    let child_index = node
+        .children
+        .iter()
+        .position(|child| child.entity == Some(leaf))?;
+    Some((node, child_index))
+}
+
+fn locate_leaf_mut<'a>(tree: &'a mut LayoutNode, path: &[Entity]) -> Option<&'a mut LayoutNode> {
+    let mut node = tree;
+    for &step in path {
+        node = node
+            .children
+            .iter_mut()
+            .find(|child| child.entity == Some(step))?;
+    }
+    Some(node)
+}
+
+/// Resolve active `Dirty` leaf updates in place when tree structure, non-style
+/// geometry, transforms, clips, and fonts are unchanged.
+///
+/// Admits both geometry-preserving `Text` leaves (text changes whose measured
+/// dimensions stay identical) and fixed-box non-text flow leaves (such as
+/// progress-bar fills resizing inside fixed-size tracks), including frames that
+/// mix both. On success, dirty flags are promoted to `VisualDirty` and the
 /// caller stays on the O(dirty) `PaintOnly` path while keeping `PreparedPaint`
 /// and `HitTestGeometry` intact.
 #[inline(never)]
-pub(super) fn try_update_geometry_preserving_text(
+pub(super) fn try_update_local_leaf_geometry(
     world: &mut World,
     root: Entity,
     snapshot: &mut LayoutSnapshot,
     output_scale: Fixed,
     paint_rev: u64,
 ) -> Result<bool, TextLayoutFailure> {
+    use crate::ecs::world::RevisionGroup;
     use crate::text::{TextLayoutHandle, TextMeasure};
     use crate::ui::widgets::Text;
 
-    let geom_rev = world.revision_group(crate::ecs::world::RevisionGroup::Geometry);
+    let geom_rev = world.revision_group(RevisionGroup::Geometry);
+    let non_style_rev = world.revision_group(RevisionGroup::NonStyleGeometry);
     if snapshot.bindings_pending
         || !world.is_watching_component_entities::<Style>()
         || world.has_pending_component_changes()
@@ -616,7 +709,8 @@ pub(super) fn try_update_geometry_preserving_text(
         || snapshot.seeded_has_transforms_or_clips
         || super::scroll::needs_tracking(world)
         || snapshot.node_rects.len() != snapshot.entities.len()
-        || snapshot.seeded_geometry_revision != Some(geom_rev)
+        || snapshot.seeded_geometry_revision.is_none()
+        || snapshot.seeded_non_style_geometry_revision != Some(non_style_rev)
         || snapshot.seeded_output_scale != output_scale
         || snapshot.seeded_paint_revision != paint_rev
         || ui::branch::is_hidden_in_tree(world, root)
@@ -632,9 +726,15 @@ pub(super) fn try_update_geometry_preserving_text(
     if !snapshot.font_inputs.matches(&font_inputs) {
         return Ok(false);
     }
+    let style_geometry_changed = snapshot.seeded_geometry_revision != Some(geom_rev);
+    let current_text_inputs = TextInputRevisions::capture(world);
+    let text_style_metrics_changed = snapshot.text_inputs.map(|t| t.style_metrics)
+        != current_text_inputs.map(|t| t.style_metrics);
 
-    let mut candidates = [None; MAX_IN_PLACE_TEXT_DIRTY];
+    let mut candidates = [None; MAX_LOCAL_LEAF_DIRTY];
     let mut count = 0usize;
+    let mut has_text_candidates = false;
+    let mut has_fixed_box_candidates = false;
     {
         let Some(dirty_storage) = world
             .storage::<ui::dirty::Dirty>()
@@ -642,29 +742,23 @@ pub(super) fn try_update_geometry_preserving_text(
         else {
             return Ok(false);
         };
-        let Some(text_outputs) = world.resource::<Outputs<TextGeometry>>() else {
-            return Ok(false);
-        };
-        let storage = text_outputs.storage();
+        let text_storage = world
+            .resource::<Outputs<TextGeometry>>()
+            .map(Outputs::storage);
         for &entity in dirty_storage.entities() {
             let Some(pos) = snapshot.position_of(entity) else {
                 continue;
             };
-            if count == MAX_IN_PLACE_TEXT_DIRTY || entity == root {
-                return Ok(false);
-            }
-            let Some(text) = world.get::<Text>(entity) else {
-                return Ok(false);
-            };
-            if text.is_localized() {
+            if count == MAX_LOCAL_LEAF_DIRTY || entity == root {
                 return Ok(false);
             }
             let Some(style) = world.get::<Style>(entity) else {
                 return Ok(false);
             };
-            if world
-                .get::<Children>(entity)
-                .is_some_and(|children| !children.0.is_empty())
+            if style.clip_children
+                || world
+                    .get::<Children>(entity)
+                    .is_some_and(|children| !children.0.is_empty())
                 || world.has::<crate::text::TextPath>(entity)
                 || world.has::<ui::widgets::TextInput>(entity)
                 || world.has::<ui::widgets::StaticGlyphRun>(entity)
@@ -674,51 +768,125 @@ pub(super) fn try_update_geometry_preserving_text(
             {
                 return Ok(false);
             }
-            let depends_w = matches!(style.layout.width, Dimension::Auto | Dimension::Content)
-                || style.layout.min_width == Dimension::Content
-                || style.layout.max_width == Dimension::Content;
-            let depends_h = matches!(style.layout.height, Dimension::Auto | Dimension::Content)
-                || style.layout.min_height == Dimension::Content
-                || style.layout.max_height == Dimension::Content;
-            let owner = text_layout_owner(entity);
-            let (old_measure, old_padded) = if !depends_w && !depends_h {
-                (TextMeasure::default(), (Fixed::ZERO, Fixed::ZERO))
-            } else if !depends_w {
-                let Some(old_handle) = world.get::<TextLayoutHandle>(entity).copied() else {
-                    return Ok(false);
-                };
-                let Some(old_measure) = storage.layouts.entry_measure(old_handle) else {
-                    return Ok(false);
-                };
-                let old_padded =
-                    crate::ui::widgets::text::padded_text_intrinsic_size(style, old_measure);
-                (old_measure, old_padded)
-            } else {
-                let Some(old_handle) = world.get::<TextLayoutHandle>(entity).copied() else {
-                    return Ok(false);
-                };
-                let Some(old_layout_measure) = storage.layouts.entry_measure(old_handle) else {
-                    return Ok(false);
-                };
-                let Some(old_unconstrained) = storage.layouts.unique_measurement(owner) else {
-                    return Ok(false);
-                };
-                if old_layout_measure != old_unconstrained {
+
+            if let Some(text) = world.get::<Text>(entity) {
+                if text.is_localized() || text_style_metrics_changed {
                     return Ok(false);
                 }
-                let old_padded =
-                    crate::ui::widgets::text::padded_text_intrinsic_size(style, old_unconstrained);
-                (old_unconstrained, old_padded)
+                if style_geometry_changed {
+                    let Some((depth, path)) = collect_ancestor_path(world, root, entity) else {
+                        return Ok(false);
+                    };
+                    let Some((parent_node, child_index)) =
+                        locate_parent_and_child(&snapshot.layout_tree, &path[..depth as usize])
+                    else {
+                        return Ok(false);
+                    };
+                    if parent_node.children[child_index].style != style.layout {
+                        return Ok(false);
+                    }
+                }
+                let Some(ref storage) = text_storage else {
+                    return Ok(false);
+                };
+                let depends_w = matches!(style.layout.width, Dimension::Auto | Dimension::Content)
+                    || style.layout.min_width == Dimension::Content
+                    || style.layout.max_width == Dimension::Content;
+                let depends_h = matches!(style.layout.height, Dimension::Auto | Dimension::Content)
+                    || style.layout.min_height == Dimension::Content
+                    || style.layout.max_height == Dimension::Content;
+                let owner = text_layout_owner(entity);
+                let (old_measure, old_padded) = if !depends_w && !depends_h {
+                    (TextMeasure::default(), (Fixed::ZERO, Fixed::ZERO))
+                } else if !depends_w {
+                    let Some(old_handle) = world.get::<TextLayoutHandle>(entity).copied() else {
+                        return Ok(false);
+                    };
+                    let Some(old_measure) = storage.layouts.entry_measure(old_handle) else {
+                        return Ok(false);
+                    };
+                    let old_padded =
+                        crate::ui::widgets::text::padded_text_intrinsic_size(style, old_measure);
+                    (old_measure, old_padded)
+                } else {
+                    let Some(old_handle) = world.get::<TextLayoutHandle>(entity).copied() else {
+                        return Ok(false);
+                    };
+                    let Some(old_layout_measure) = storage.layouts.entry_measure(old_handle) else {
+                        return Ok(false);
+                    };
+                    let Some(old_unconstrained) = storage.layouts.unique_measurement(owner) else {
+                        return Ok(false);
+                    };
+                    if old_layout_measure != old_unconstrained {
+                        return Ok(false);
+                    }
+                    let old_padded = crate::ui::widgets::text::padded_text_intrinsic_size(
+                        style,
+                        old_unconstrained,
+                    );
+                    (old_unconstrained, old_padded)
+                };
+                candidates[count] = Some(LocalLeafCandidate::Text(InPlaceTextCandidate {
+                    entity,
+                    pos,
+                    owner,
+                    depends_w,
+                    depends_h,
+                    old_measure,
+                    old_padded,
+                }));
+                has_text_candidates = true;
+                count += 1;
+                continue;
+            }
+
+            // Fixed-box non-text leaf candidate.
+            if world.has::<ui::HitTarget>(entity)
+                || world.has::<ScrollOffset>(entity)
+                || world.has::<ScrollConfig>(entity)
+                || world.has::<ui::widgets::FollowBounds>(entity)
+                || world.has::<ui::widgets::transform::WidgetTransform>(entity)
+                || world.has::<ui::widgets::transform_3d::WidgetTransform3D>(entity)
+                || world.has::<ui::OffscreenRender>(entity)
+                || world.has::<ui::dirty::PaintInflate>(entity)
+                || world.has::<ui::widgets::BackgroundBlur>(entity)
+            {
+                return Ok(false);
+            }
+            let Some((depth, path)) = collect_ancestor_path(world, root, entity) else {
+                return Ok(false);
             };
-            candidates[count] = Some(InPlaceTextCandidate {
+            let Some(parent_entity) = world.get::<Parent>(entity).map(|p| p.0) else {
+                return Ok(false);
+            };
+            if world.has::<ScrollOffset>(parent_entity) || world.has::<ScrollConfig>(parent_entity)
+            {
+                return Ok(false);
+            }
+            let Some((parent_node, child_index)) =
+                locate_parent_and_child(&snapshot.layout_tree, &path[..depth as usize])
+            else {
+                return Ok(false);
+            };
+            let next_style = style.layout;
+            let current_node = &parent_node.children[child_index];
+            let new_rect = if current_node.style == next_style {
+                current_node.rect
+            } else {
+                let Some(rect) =
+                    ui::layout::flex::solve_fixed_box_leaf(parent_node, child_index, next_style)
+                else {
+                    return Ok(false);
+                };
+                rect
+            };
+            candidates[count] = Some(LocalLeafCandidate::FixedBox(FixedBoxLeafCandidate {
                 entity,
                 pos,
-                owner,
-                depends_w,
-                depends_h,
-                old_measure,
-                old_padded,
-            });
+                new_rect,
+            }));
+            has_fixed_box_candidates = true;
             count += 1;
         }
     }
@@ -726,66 +894,106 @@ pub(super) fn try_update_geometry_preserving_text(
         return Ok(false);
     }
 
-    if let Some(cache) = world.resource::<Outputs<TextGeometry>>() {
-        cache.storage_mut().layouts.retire_owners(|owner| {
-            candidates[..count]
-                .iter()
-                .any(|candidate| candidate.is_some_and(|c| c.owner == owner))
-        });
-    }
-
-    let mut handles = [None; MAX_IN_PLACE_TEXT_DIRTY];
-    for i in 0..count {
-        let candidate = candidates[i].unwrap();
-        let rect = snapshot.node_rects[candidate.pos];
-        if candidate.depends_w {
-            let mut probe = LayoutNode::new(LayoutStyle::default());
-            apply_text_intrinsic(world, candidate.entity, &mut probe)?;
-            if probe.intrinsic_width() != Some(candidate.old_padded.0)
-                || (candidate.depends_h && probe.intrinsic_height() != Some(candidate.old_padded.1))
-            {
-                return Ok(false);
-            }
-            let Some(laid_out) = resolve_text_layout(world, candidate.entity, rect.w)? else {
-                return Ok(false);
+    // Phase 1b: validate all text candidates before committing any tree mutations.
+    let mut handles = [None; MAX_LOCAL_LEAF_DIRTY];
+    if has_text_candidates {
+        if let Some(cache) = world.resource::<Outputs<TextGeometry>>() {
+            cache.storage_mut().layouts.retire_owners(|owner| {
+                candidates[..count].iter().any(|candidate| {
+                    matches!(candidate, Some(LocalLeafCandidate::Text(c)) if c.owner == owner)
+                })
+            });
+        }
+        for i in 0..count {
+            let Some(LocalLeafCandidate::Text(candidate)) = candidates[i] else {
+                continue;
             };
-            if laid_out.measure.width != candidate.old_measure.width
-                || (candidate.depends_h && laid_out.measure.height != candidate.old_measure.height)
-            {
-                return Ok(false);
+            let rect = snapshot.node_rects[candidate.pos];
+            if candidate.depends_w {
+                let mut probe = LayoutNode::new(LayoutStyle::default());
+                apply_text_intrinsic(world, candidate.entity, &mut probe)?;
+                if probe.intrinsic_width() != Some(candidate.old_padded.0)
+                    || (candidate.depends_h
+                        && probe.intrinsic_height() != Some(candidate.old_padded.1))
+                {
+                    return Ok(false);
+                }
+                let Some(laid_out) = resolve_text_layout(world, candidate.entity, rect.w)? else {
+                    return Ok(false);
+                };
+                if laid_out.measure.width != candidate.old_measure.width
+                    || (candidate.depends_h
+                        && laid_out.measure.height != candidate.old_measure.height)
+                {
+                    return Ok(false);
+                }
+                handles[i] = Some(laid_out.handle);
+            } else {
+                let Some(laid_out) = resolve_text_layout(world, candidate.entity, rect.w)? else {
+                    return Ok(false);
+                };
+                if candidate.depends_h && laid_out.measure.height != candidate.old_measure.height {
+                    return Ok(false);
+                }
+                handles[i] = Some(laid_out.handle);
             }
-            handles[i] = Some(laid_out.handle);
-        } else {
-            let Some(laid_out) = resolve_text_layout(world, candidate.entity, rect.w)? else {
-                return Ok(false);
-            };
-            if candidate.depends_h && laid_out.measure.height != candidate.old_measure.height {
-                return Ok(false);
-            }
-            handles[i] = Some(laid_out.handle);
         }
     }
 
+    // Phase 2: atomic commit (cannot fail).
     for i in 0..count {
-        let entity = candidates[i].unwrap().entity;
-        let handle = handles[i].unwrap();
-        world.insert(entity, handle);
+        match candidates[i].unwrap() {
+            LocalLeafCandidate::Text(candidate) => {
+                world.insert(candidate.entity, handles[i].unwrap());
+            }
+            LocalLeafCandidate::FixedBox(candidate) => {
+                let next_style = world
+                    .get::<Style>(candidate.entity)
+                    .expect("validated fixed-box leaf style")
+                    .layout;
+                if let Some((depth, path)) = collect_ancestor_path(world, root, candidate.entity)
+                    && let Some(node) =
+                        locate_leaf_mut(&mut snapshot.layout_tree, &path[..depth as usize])
+                {
+                    node.style = next_style;
+                    node.rect = candidate.new_rect;
+                }
+                snapshot.node_rects[candidate.pos] = candidate.new_rect;
+                if let Some(computed) = world.get_mut::<ui::ComputedRect>(candidate.entity) {
+                    if computed.0 != candidate.new_rect {
+                        computed.0 = candidate.new_rect;
+                    }
+                } else {
+                    world.insert(candidate.entity, ui::ComputedRect(candidate.new_rect));
+                }
+                snapshot.prepared_paint.clear_coverage_at(candidate.pos);
+            }
+        }
     }
-    // Drain the `TextLayoutHandle` query notifications just queued by `insert`
-    // before clearing `Dirty`, so `has_pending_component_changes()` stays false
+    // Drain component query notifications queued by `TextLayoutHandle` / `ComputedRect`
+    // writes before clearing `Dirty`, so `has_pending_component_changes()` stays false
     // and `PaintOnly` damage collection runs directly on the updated leaves.
     ui::view::ViewRegistry::invalidate_queries(world);
     for candidate in candidates[..count].iter().flatten() {
-        world.remove::<ui::dirty::Dirty>(candidate.entity);
-        world.invalidate_visual(candidate.entity);
+        let entity = candidate.entity();
+        world.remove::<ui::dirty::Dirty>(entity);
+        world.invalidate_visual(entity);
     }
-    snapshot.text_inputs = TextInputRevisions::capture(world);
+    if has_text_candidates || has_fixed_box_candidates {
+        snapshot.text_inputs = TextInputRevisions::capture(world);
+    }
+    let final_geom_rev = world.revision_group(RevisionGroup::Geometry);
+    if has_fixed_box_candidates || style_geometry_changed {
+        snapshot.seeded_geometry_revision = Some(final_geom_rev);
+        snapshot.seeded_non_style_geometry_revision =
+            Some(world.revision_group(RevisionGroup::NonStyleGeometry));
+    }
     crate::input::event::hit_test::sync_unchanged_layout_revision(
         world,
         root,
         snapshot.logical_w,
         snapshot.logical_h,
-        geom_rev,
+        final_geom_rev,
     );
     Ok(true)
 }
@@ -929,6 +1137,7 @@ fn build_initial_layout_snapshot(
         node_rects: Vec::with_capacity(node_count),
         visual_dirty_updates: Vec::with_capacity(node_count),
         seeded_geometry_revision: None,
+        seeded_non_style_geometry_revision: None,
         seeded_output_scale: Fixed::ZERO,
         seeded_paint_revision: 0,
         prepared_state_revision: 0,
@@ -1122,6 +1331,7 @@ pub(super) fn compute_layout_snapshot(
         });
     }
     snapshot.seeded_geometry_revision = None;
+    snapshot.seeded_non_style_geometry_revision = None;
     snapshot.paint_only_frame = false;
     snapshot.prepared_paint.resize_for_world(
         snapshot.entities.len(),
@@ -1597,6 +1807,7 @@ pub(crate) struct LayoutSnapshot {
     pub(super) node_rects: Vec<Rect>,
     pub(super) visual_dirty_updates: Vec<(Entity, crate::ui::dirty::PaintCoverage)>,
     pub(super) seeded_geometry_revision: Option<u64>,
+    pub(super) seeded_non_style_geometry_revision: Option<u64>,
     pub(super) seeded_output_scale: Fixed,
     pub(super) seeded_paint_revision: u64,
     pub(super) prepared_state_revision: u64,

@@ -1,8 +1,181 @@
 use crate::types::{Dimension, Fixed, Fixed64, Rect};
 
 use super::node::{
-    AlignItems, FlexDirection, FlexWrap, JustifyContent, LayoutFlags, LayoutNode, Position,
+    AlignItems, FlexDirection, FlexWrap, JustifyContent, LayoutFlags, LayoutNode, LayoutStyle,
+    Position,
 };
+
+/// Recompute a single non-intrinsic flow leaf's rectangle inside an already
+/// laid-out fixed-box container without traversing siblings or ancestors.
+///
+/// Returns `Some(new_rect)` only when changing the leaf from its current style
+/// to `next_style` is guaranteed to leave the parent's bounds and every sibling
+/// unchanged and match `compute_layout` bit-for-bit.
+pub(crate) fn solve_fixed_box_leaf(
+    parent: &LayoutNode,
+    child_index: usize,
+    next_style: LayoutStyle,
+) -> Option<Rect> {
+    let child = parent.children.get(child_index)?;
+    if !child.children.is_empty()
+        || child.intrinsic_width().is_some()
+        || child.intrinsic_height().is_some()
+        || child.flags.contains(LayoutFlags::CLAMP_AUTO_WIDTH)
+        || parent.flags.contains(LayoutFlags::SCROLLS_X)
+    {
+        return None;
+    }
+    let is_fixed_dim = |d: Dimension| matches!(d, Dimension::Px(_) | Dimension::Percent(_));
+    if !is_fixed_dim(parent.style.width)
+        || !is_fixed_dim(parent.style.height)
+        || parent.style.min_width == Dimension::Content
+        || parent.style.max_width == Dimension::Content
+        || parent.style.min_height == Dimension::Content
+        || parent.style.max_height == Dimension::Content
+    {
+        return None;
+    }
+    if child.style.position != Position::Flex
+        || next_style.position != Position::Flex
+        || next_style.min_width == Dimension::Content
+        || next_style.max_width == Dimension::Content
+        || next_style.min_height == Dimension::Content
+        || next_style.max_height == Dimension::Content
+    {
+        return None;
+    }
+
+    let inner = parent.content_rect();
+    let (x, y, w, h) = match parent.style.direction {
+        FlexDirection::Stack => {
+            if next_style.width == Dimension::Content || next_style.height == Dimension::Content {
+                return None;
+            }
+            let natural_w = resolve_dimension(next_style.width, inner.w, None).unwrap_or(inner.w);
+            let natural_h = resolve_dimension(next_style.height, inner.h, None).unwrap_or(inner.h);
+            let child_w = constrain_size(
+                natural_w,
+                next_style.min_width,
+                next_style.max_width,
+                inner.w,
+                None,
+            );
+            let child_h = constrain_size(
+                natural_h,
+                next_style.min_height,
+                next_style.max_height,
+                inner.h,
+                None,
+            );
+            let offset_x = match parent.style.justify {
+                JustifyContent::Center => (inner.w - child_w) / 2,
+                JustifyContent::FlexEnd => inner.w - child_w,
+                JustifyContent::FlexStart
+                | JustifyContent::SpaceBetween
+                | JustifyContent::SpaceAround
+                | JustifyContent::SpaceEvenly => Fixed::ZERO,
+            };
+            let offset_y = match parent.style.align {
+                AlignItems::Center => (inner.h - child_h) / 2,
+                AlignItems::FlexEnd => inner.h - child_h,
+                AlignItems::FlexStart | AlignItems::Stretch => Fixed::ZERO,
+            };
+            (inner.x + offset_x, inner.y + offset_y, child_w, child_h)
+        }
+        FlexDirection::Row | FlexDirection::Column => {
+            if parent.style.wrap != FlexWrap::NoWrap
+                || child.style.grow != Fixed::ZERO
+                || child.style.shrink != Fixed::ZERO
+                || next_style.grow != Fixed::ZERO
+                || next_style.shrink != Fixed::ZERO
+            {
+                return None;
+            }
+            let mut flow_count = 0usize;
+            let mut last_flow_index = 0usize;
+            for (idx, sibling) in parent.children.iter().enumerate() {
+                if sibling.style.position == Position::Absolute {
+                    continue;
+                }
+                flow_count += 1;
+                last_flow_index = idx;
+                if idx != child_index
+                    && (sibling.style.grow != Fixed::ZERO
+                        || sibling.style.shrink != Fixed::ZERO
+                        || sibling.flags.contains(LayoutFlags::COMPRESSIBLE_WIDTH))
+                {
+                    return None;
+                }
+            }
+            if flow_count > 1
+                && (child_index != last_flow_index
+                    || parent.style.justify != JustifyContent::FlexStart)
+            {
+                return None;
+            }
+            let is_row = parent.style.direction == FlexDirection::Row;
+            let (main_size, cross_size) = if is_row {
+                (inner.w, inner.h)
+            } else {
+                (inner.h, inner.w)
+            };
+            let (main_dim, min_main, max_main, cross_dim, min_cross, max_cross) = if is_row {
+                (
+                    next_style.width,
+                    next_style.min_width,
+                    next_style.max_width,
+                    next_style.height,
+                    next_style.min_height,
+                    next_style.max_height,
+                )
+            } else {
+                (
+                    next_style.height,
+                    next_style.min_height,
+                    next_style.max_height,
+                    next_style.width,
+                    next_style.min_width,
+                    next_style.max_width,
+                )
+            };
+            let natural_main = resolve_dimension(main_dim, main_size, None).unwrap_or(Fixed::ZERO);
+            let main = constrain_size(natural_main, min_main, max_main, main_size, None);
+            let natural_cross =
+                if cross_dim == Dimension::Auto && parent.style.align == AlignItems::Stretch {
+                    cross_size
+                } else {
+                    resolve_dimension(cross_dim, cross_size, None).unwrap_or(cross_size)
+                };
+            let cross = constrain_size(natural_cross, min_cross, max_cross, cross_size, None);
+            let item_cross_offset = match parent.style.align {
+                AlignItems::FlexStart | AlignItems::Stretch => Fixed::ZERO,
+                AlignItems::FlexEnd => cross_size - cross,
+                AlignItems::Center => (cross_size - cross) / 2,
+            };
+            if flow_count == 1 {
+                let free_space = (main_size - main).max(Fixed::ZERO);
+                let (offset, _) = justify_spacing(parent.style.justify, free_space, 1);
+                if is_row {
+                    (inner.x + offset, inner.y + item_cross_offset, main, cross)
+                } else {
+                    (inner.x + item_cross_offset, inner.y + offset, cross, main)
+                }
+            } else if is_row {
+                (child.rect.x, inner.y + item_cross_offset, main, cross)
+            } else {
+                (inner.x + item_cross_offset, child.rect.y, cross, main)
+            }
+        }
+    };
+    let final_w = constrain_size(w, next_style.min_width, next_style.max_width, w, None);
+    let final_h = constrain_size(h, next_style.min_height, next_style.max_height, h, None);
+    Some(Rect {
+        x,
+        y,
+        w: final_w,
+        h: final_h,
+    })
+}
 
 pub fn compute_layout(node: &mut LayoutNode, x: Fixed, y: Fixed, avail_w: Fixed, avail_h: Fixed) {
     measure_node(node);
@@ -1469,6 +1642,157 @@ mod tests {
         assert_eq!(
             centered.children[1].children[0].rect,
             Rect::new(8, 38, 84, 14)
+        );
+    }
+
+    #[test]
+    fn solve_fixed_box_leaf_matches_compute_layout_across_containers_and_rejects_moving_siblings() {
+        let justifies = [
+            JustifyContent::FlexStart,
+            JustifyContent::FlexEnd,
+            JustifyContent::Center,
+            JustifyContent::SpaceBetween,
+            JustifyContent::SpaceAround,
+            JustifyContent::SpaceEvenly,
+        ];
+        let aligns = [
+            AlignItems::FlexStart,
+            AlignItems::FlexEnd,
+            AlignItems::Center,
+            AlignItems::Stretch,
+        ];
+        let directions = [
+            FlexDirection::Row,
+            FlexDirection::Column,
+            FlexDirection::Stack,
+        ];
+
+        // 1. Sole flow child inside fixed-box Row / Column / Stack across all justify/align pairs.
+        for direction in directions {
+            for justify in justifies {
+                for align in aligns {
+                    let parent_style = LayoutStyle {
+                        direction,
+                        justify,
+                        align,
+                        padding: Padding::hv_px(4, 3),
+                        width: Dimension::px(120),
+                        height: Dimension::px(40),
+                        ..Default::default()
+                    };
+                    let initial_child = LayoutStyle {
+                        width: Dimension::px(30),
+                        height: Dimension::px(10),
+                        ..Default::default()
+                    };
+                    let mut tree = LayoutNode::new(parent_style);
+                    tree.add_child(LayoutNode::new(initial_child));
+                    compute_layout(&mut tree, 5.into(), 7.into(), 200.into(), 100.into());
+
+                    for next_child in [
+                        LayoutStyle {
+                            width: Dimension::px(95),
+                            height: Dimension::px(12),
+                            ..Default::default()
+                        },
+                        LayoutStyle {
+                            width: Dimension::px(0),
+                            height: Dimension::Auto,
+                            ..Default::default()
+                        },
+                        LayoutStyle {
+                            width: Dimension::Percent(Fixed::from_f32(0.5)),
+                            height: Dimension::px(24),
+                            min_width: Dimension::px(20),
+                            max_width: Dimension::px(50),
+                            ..Default::default()
+                        },
+                    ] {
+                        let local = solve_fixed_box_leaf(&tree, 0, next_child)
+                            .expect("sole child in fixed box must solve locally");
+                        let mut full = LayoutNode::new(parent_style);
+                        full.add_child(LayoutNode::new(next_child));
+                        compute_layout(&mut full, 5.into(), 7.into(), 200.into(), 100.into());
+                        assert_eq!(
+                            local, full.children[0].rect,
+                            "mismatch for dir={direction:?} justify={justify:?} align={align:?}"
+                        );
+                    }
+                }
+            }
+        }
+
+        // 2. Multi-child Row: last child solves under FlexStart; earlier sibling is rejected.
+        let row_style = LayoutStyle {
+            direction: FlexDirection::Row,
+            justify: JustifyContent::FlexStart,
+            align: AlignItems::Center,
+            column_gap: Dimension::px(6),
+            width: Dimension::px(160),
+            height: Dimension::px(24),
+            ..Default::default()
+        };
+        let mut row = LayoutNode::new(row_style);
+        row.add_child(LayoutNode::new(LayoutStyle {
+            width: Dimension::px(30),
+            height: Dimension::px(12),
+            ..Default::default()
+        }));
+        row.add_child(LayoutNode::new(LayoutStyle {
+            width: Dimension::px(40),
+            height: Dimension::px(10),
+            ..Default::default()
+        }));
+        compute_layout(&mut row, 0.into(), 0.into(), 160.into(), 24.into());
+        assert!(
+            solve_fixed_box_leaf(
+                &row,
+                0,
+                LayoutStyle {
+                    width: Dimension::px(50),
+                    height: Dimension::px(12),
+                    ..Default::default()
+                }
+            )
+            .is_none(),
+            "non-last flow child must fall back because it shifts later siblings"
+        );
+        let next_last = LayoutStyle {
+            width: Dimension::px(85),
+            height: Dimension::px(16),
+            ..Default::default()
+        };
+        let local_last = solve_fixed_box_leaf(&row, 1, next_last).expect("last child solves");
+        let mut full_row = LayoutNode::new(row_style);
+        full_row.add_child(LayoutNode::new(row.children[0].style));
+        full_row.add_child(LayoutNode::new(next_last));
+        compute_layout(&mut full_row, 0.into(), 0.into(), 160.into(), 24.into());
+        assert_eq!(local_last, full_row.children[1].rect);
+
+        // 3. Auto-sized parent or Wrap parent must be rejected.
+        let mut auto_parent = LayoutNode::new(LayoutStyle {
+            direction: FlexDirection::Row,
+            width: Dimension::Auto,
+            height: Dimension::px(20),
+            ..Default::default()
+        });
+        auto_parent.add_child(LayoutNode::new(LayoutStyle {
+            width: Dimension::px(20),
+            height: Dimension::px(10),
+            ..Default::default()
+        }));
+        compute_layout(&mut auto_parent, 0.into(), 0.into(), 100.into(), 20.into());
+        assert!(
+            solve_fixed_box_leaf(
+                &auto_parent,
+                0,
+                LayoutStyle {
+                    width: Dimension::px(40),
+                    height: Dimension::px(10),
+                    ..Default::default()
+                }
+            )
+            .is_none()
         );
     }
 }

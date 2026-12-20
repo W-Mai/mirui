@@ -946,9 +946,62 @@ fn draw_arc_matches_explicit_path_across_sweeps_clips_and_scale() {
             &[],
         );
 
-        assert_eq!(
-            actual.target.read_pixels().unwrap().bytes(),
-            expected.target.read_pixels().unwrap().bytes()
+        let actual_px = actual.target.read_pixels().unwrap();
+        let expected_px = expected.target.read_pixels().unwrap();
+        let actual_bytes = actual_px.bytes();
+        let expected_bytes = expected_px.bytes();
+        if start == end {
+            assert_eq!(actual_bytes, expected_bytes);
+            continue;
+        }
+        let phys_clip = viewport.rect_to_physical(clip);
+        let (cx0, cy0, cx1, cy1) = phys_clip.pixel_bounds();
+        let mut actual_sum = 0u64;
+        let mut expected_sum = 0u64;
+        let mut diff_sum = 0u64;
+        let mut max_diff = 0u8;
+        let mut solid_actual = 0usize;
+        let mut solid_expected = 0usize;
+        let mut solid_overlap = 0usize;
+        for py in 0..64i32 {
+            for px in 0..64i32 {
+                let off = ((py as usize) * 64 + (px as usize)) * 4;
+                let a = &actual_bytes[off..off + 4];
+                let e = &expected_bytes[off..off + 4];
+                if px < cx0 || px >= cx1 || py < cy0 || py >= cy1 {
+                    assert_eq!(a, &[0, 0, 0, 0], "arc leaked outside clip at ({px},{py})");
+                }
+                let a_lum = u64::from(a[0]) + u64::from(a[1]) + u64::from(a[2]);
+                let e_lum = u64::from(e[0]) + u64::from(e[1]) + u64::from(e[2]);
+                actual_sum += a_lum;
+                expected_sum += e_lum;
+                for c in 0..4 {
+                    let d = a[c].abs_diff(e[c]);
+                    diff_sum += u64::from(d);
+                    max_diff = max_diff.max(d);
+                }
+                if a[1] >= 120 {
+                    solid_actual += 1;
+                }
+                if e[1] >= 120 {
+                    solid_expected += 1;
+                }
+                if a[1] >= 120 && e[1] >= 120 {
+                    solid_overlap += 1;
+                }
+            }
+        }
+        // Analytic radial SDF and cubic-Bezier flattened stroke must agree closely on
+        // silhouette, total coverage mass, and lit interior pixels across all sweeps/scales.
+        let mass_delta = actual_sum.abs_diff(expected_sum);
+        assert!(
+            mass_delta * 20 <= expected_sum.max(1),
+            "coverage mass diverged: actual={actual_sum} expected={expected_sum} max_diff={max_diff} diff_sum={diff_sum} solid=({solid_actual},{solid_expected},{solid_overlap}) for ({start:?}..{end:?}, scale={scale}, w={width:?})"
+        );
+        let union = (solid_actual + solid_expected - solid_overlap).max(1);
+        assert!(
+            solid_overlap * 100 >= union * 85,
+            "silhouette IoU too low: overlap={solid_overlap} union={union} actual={solid_actual} expected={solid_expected} max_diff={max_diff} for ({start:?}..{end:?}, scale={scale}, w={width:?})"
         );
     }
 }

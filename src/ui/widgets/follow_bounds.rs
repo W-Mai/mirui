@@ -122,6 +122,9 @@ fn prepare(world: &mut World, entity: Entity) -> bool {
     let mut changed = motion::prepare(world, entity);
     if !world.has::<FollowState>(entity) {
         world.watch_component_in_group::<FollowState>(crate::ecs::world::RevisionGroup::Geometry);
+        world.watch_component_in_group::<FollowState>(
+            crate::ecs::world::RevisionGroup::NonStyleGeometry,
+        );
         world.insert(entity, FollowState::default());
         changed = true;
     }

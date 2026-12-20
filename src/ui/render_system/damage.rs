@@ -550,6 +550,8 @@ fn acknowledge_full_snapshot(
             .map_or(0, ViewRegistry::paint_revision);
         snapshot.seeded_geometry_revision =
             Some(world.revision_group(crate::ecs::world::RevisionGroup::Geometry));
+        snapshot.seeded_non_style_geometry_revision =
+            Some(world.revision_group(crate::ecs::world::RevisionGroup::NonStyleGeometry));
         snapshot.seeded_output_scale = transform.scale();
         snapshot.seeded_paint_revision = paint_rev;
         snapshot.seeded_has_transforms_or_clips = has_transforms_or_clips;
@@ -558,6 +560,7 @@ fn acknowledge_full_snapshot(
         }
     } else {
         snapshot.seeded_geometry_revision = None;
+        snapshot.seeded_non_style_geometry_revision = None;
     }
     snapshot.paint_only_frame = false;
     world.put_resource_box(snapshot);
@@ -1236,11 +1239,11 @@ fn collect_active_dirty_regions(
         }
         None => None,
     };
-    let in_place_text_settled = if has_layout_dirty
+    let in_place_settled = if has_layout_dirty
         && !snapshot_stale
         && let Some(snapshot) = existing.as_mut()
     {
-        match super::layout_snapshot::try_update_geometry_preserving_text(
+        match super::layout_snapshot::try_update_local_leaf_geometry(
             world,
             root,
             snapshot,
@@ -1258,7 +1261,7 @@ fn collect_active_dirty_regions(
     } else {
         false
     };
-    let reuse_existing = visual_only || in_place_text_settled;
+    let reuse_existing = visual_only || in_place_settled;
     let layout_recomputed = !reuse_existing || existing.is_none();
     let Some(mut snapshot) = (if reuse_existing && existing.is_some() {
         existing

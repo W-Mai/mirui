@@ -14,6 +14,7 @@ pub mod perf;
 #[cfg(feature = "perf")]
 pub use perf::{PerfCtx, quad_perf};
 
+mod arc;
 mod blit_dispatch;
 mod blit_fast;
 mod blit_fractional;
@@ -472,24 +473,17 @@ impl<'a> SwRenderer<'a> {
                 width,
                 opa,
                 ..
-            } => {
-                let mut path = core::mem::take(&mut self.scratch.primitive_path);
-                path.set_arc(*center, *radius, *start_angle, *end_angle);
-                let paint = Paint::Color((*color).into());
-                self.stroke_commands_transformed(
-                    path.commands(),
-                    phys_clip,
-                    &phys_tf,
-                    *width,
-                    &paint,
-                    *opa,
-                    crate::render::raster::LineCap::Butt,
-                    crate::render::raster::LineJoin::Miter,
-                    Fixed::from_int(4),
-                    &[],
-                );
-                self.scratch.primitive_path = path;
-            }
+            } => self.draw_arc_transformed(
+                *center,
+                *radius,
+                *start_angle,
+                *end_angle,
+                phys_clip,
+                &phys_tf,
+                *width,
+                color,
+                *opa,
+            ),
             DrawCommand::GlyphRun {
                 pos,
                 glyphs,
@@ -592,21 +586,16 @@ impl<'a> Canvas for SwRenderer<'a> {
         color: &Color,
         opa: u8,
     ) {
-        let mut path = core::mem::take(&mut self.scratch.primitive_path);
-        path.set_arc(center, radius, start_angle, end_angle);
-        let paint = Paint::Color((*color).into());
-        self.stroke_commands_inner(
-            path.commands(),
+        self.draw_arc_inner(
+            center,
+            radius,
+            start_angle,
+            end_angle,
             clip,
             width,
-            &paint,
+            color,
             opa,
-            crate::render::raster::LineCap::Butt,
-            crate::render::raster::LineJoin::Miter,
-            Fixed::from_int(4),
-            &[],
         );
-        self.scratch.primitive_path = path;
     }
 
     fn fill_rect(&mut self, area: &Rect, clip: &Rect, color: &Color, radius: Fixed, opa: u8) {
