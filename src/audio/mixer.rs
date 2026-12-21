@@ -24,7 +24,7 @@ struct Voice {
     active_note: usize,
     phase: u32,
     noise: u32,
-    serial: u32,
+    serial: u64,
     delay: u64,
 }
 
@@ -89,7 +89,7 @@ pub struct AudioMixer<const V: usize = 8> {
     bus_gains: [u8; MIX_BUS_COUNT],
     ducks: [DuckState; MIX_BUS_COUNT],
     muted: bool,
-    serial: u32,
+    serial: u64,
 }
 
 impl<const V: usize> AudioMixer<V> {
@@ -111,20 +111,13 @@ impl<const V: usize> AudioMixer<V> {
 
     pub fn apply(&mut self, command: AudioCommand) -> Result<(), MixerError> {
         match command {
-            AudioCommand::Play { cue, gain } => {
-                self.play(cue, MixBus::SFX, gain, DEFAULT_VOICE_PRIORITY)
-            }
-            AudioCommand::PlayOn {
+            AudioCommand::Play {
                 cue,
                 bus,
                 gain,
                 priority,
             } => self.play(cue, bus, gain, priority),
-            AudioCommand::Tone(tone) => {
-                self.play_tone(tone, MixBus::SFX, DEFAULT_VOICE_PRIORITY);
-                Ok(())
-            }
-            AudioCommand::ToneOn {
+            AudioCommand::Tone {
                 tone,
                 bus,
                 priority,
@@ -266,7 +259,7 @@ impl<const V: usize> AudioMixer<V> {
             note_index: 0,
             active_note: 0,
             phase: 0,
-            noise: 0x9e37_79b9 ^ self.serial,
+            noise: 0x9e37_79b9 ^ (self.serial as u32),
             serial: self.serial,
             delay: u64::from(tone.delay_ms) * u64::from(self.sample_rate) / 1_000,
         };

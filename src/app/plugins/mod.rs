@@ -15,6 +15,8 @@ mod persistence;
 pub mod resources;
 mod style_sheet;
 
+#[cfg(feature = "persistence")]
+pub use crate::core::persistence::PersistencePlugin;
 #[cfg(feature = "audio")]
 pub use audio::AudioPlugin;
 pub use auto_suspend::AutoSuspendPlugin;

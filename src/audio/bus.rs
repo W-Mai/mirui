@@ -29,14 +29,13 @@ impl MixBus {
 
 #[mirui::native]
 impl MixBus {
-    /// Creates a mix bus handle, clamping out-of-range indices to the last slot.
-    pub const fn new(index: u8) -> Self {
-        let clamped = if (index as usize) < MIX_BUS_COUNT {
-            index
+    /// Creates a mix bus handle, returning `None` when `index >= MIX_BUS_COUNT`.
+    pub const fn new(index: u8) -> Option<Self> {
+        if (index as usize) < MIX_BUS_COUNT {
+            Some(Self(index))
         } else {
-            (MIX_BUS_COUNT - 1) as u8
-        };
-        Self(clamped)
+            None
+        }
     }
 
     pub const fn sfx() -> Self {
@@ -99,16 +98,11 @@ impl DuckConfig {
 pub enum AudioCommand {
     Play {
         cue: CueId,
-        gain: u8,
-    },
-    PlayOn {
-        cue: CueId,
         bus: MixBus,
         gain: u8,
         priority: u8,
     },
-    Tone(AudioTone),
-    ToneOn {
+    Tone {
         tone: AudioTone,
         bus: MixBus,
         priority: u8,
@@ -146,10 +140,33 @@ enum CoalesceKey {
 }
 
 impl AudioCommand {
+    /// Builds a default-priority full-gain cue playback command on [`MixBus::SFX`].
+    pub const fn play(cue: CueId) -> Self {
+        Self::Play {
+            cue,
+            bus: MixBus::SFX,
+            gain: u8::MAX,
+            priority: DEFAULT_VOICE_PRIORITY,
+        }
+    }
+
+    /// Builds a default-priority tone playback command on [`MixBus::SFX`].
+    pub const fn tone(tone: AudioTone) -> Self {
+        Self::Tone {
+            tone,
+            bus: MixBus::SFX,
+            priority: DEFAULT_VOICE_PRIORITY,
+        }
+    }
+
     const fn is_disposable(self) -> bool {
+        matches!(self, Self::Play { .. } | Self::Tone { .. })
+    }
+
+    const fn is_state_control(self) -> bool {
         matches!(
             self,
-            Self::Play { .. } | Self::PlayOn { .. } | Self::Tone(_) | Self::ToneOn { .. }
+            Self::SetMuted(_) | Self::SetMasterGain(_) | Self::SetBusGain { .. }
         )
     }
 
@@ -215,16 +232,36 @@ impl<const N: usize> AudioBus<N> {
         }
     }
 
+    /// Enqueues a single [`AudioCommand`], updating cached bus control state when accepted.
+    pub fn submit(&mut self, command: AudioCommand) -> bool {
+        let accepted = self.enqueue(command);
+        if accepted {
+            match command {
+                AudioCommand::SetMuted(muted) => self.muted = muted,
+                AudioCommand::SetMasterGain(gain) => self.master_gain = gain,
+                AudioCommand::SetBusGain { bus, gain } => {
+                    self.bus_gains[bus.index()] = gain;
+                }
+                _ => {}
+            }
+        }
+        accepted
+    }
+
     pub fn play(&mut self, cue: CueId) -> bool {
-        self.play_with_gain(cue, u8::MAX)
+        self.submit(AudioCommand::play(cue))
     }
 
     pub fn play_with_gain(&mut self, cue: CueId, gain: u8) -> bool {
-        self.enqueue(AudioCommand::Play { cue, gain })
+        self.play_on(cue, MixBus::SFX, gain, DEFAULT_VOICE_PRIORITY)
+    }
+
+    pub fn play_on_bus(&mut self, cue: CueId, bus: MixBus) -> bool {
+        self.play_on(cue, bus, u8::MAX, DEFAULT_VOICE_PRIORITY)
     }
 
     pub fn play_on(&mut self, cue: CueId, bus: MixBus, gain: u8, priority: u8) -> bool {
-        self.enqueue(AudioCommand::PlayOn {
+        self.submit(AudioCommand::Play {
             cue,
             bus,
             gain,
@@ -233,11 +270,15 @@ impl<const N: usize> AudioBus<N> {
     }
 
     pub fn tone(&mut self, tone: AudioTone) -> bool {
-        self.enqueue(AudioCommand::Tone(tone))
+        self.submit(AudioCommand::tone(tone))
+    }
+
+    pub fn tone_on_bus(&mut self, tone: AudioTone, bus: MixBus) -> bool {
+        self.tone_on(tone, bus, DEFAULT_VOICE_PRIORITY)
     }
 
     pub fn tone_on(&mut self, tone: AudioTone, bus: MixBus, priority: u8) -> bool {
-        self.enqueue(AudioCommand::ToneOn {
+        self.submit(AudioCommand::Tone {
             tone,
             bus,
             priority,
@@ -245,23 +286,19 @@ impl<const N: usize> AudioBus<N> {
     }
 
     pub fn stop(&mut self, cue: CueId) -> bool {
-        self.enqueue(AudioCommand::Stop { cue })
+        self.submit(AudioCommand::Stop { cue })
     }
 
     pub fn stop_bus(&mut self, bus: MixBus) -> bool {
-        self.enqueue(AudioCommand::StopBus { bus })
+        self.submit(AudioCommand::StopBus { bus })
     }
 
     pub fn stop_all(&mut self) -> bool {
-        self.enqueue(AudioCommand::StopAll)
+        self.submit(AudioCommand::StopAll)
     }
 
     pub fn set_muted(&mut self, muted: bool) -> bool {
-        let accepted = self.enqueue(AudioCommand::SetMuted(muted));
-        if accepted {
-            self.muted = muted;
-        }
-        accepted
+        self.submit(AudioCommand::SetMuted(muted))
     }
 
     pub fn toggle_muted(&mut self) -> bool {
@@ -269,31 +306,23 @@ impl<const N: usize> AudioBus<N> {
     }
 
     pub fn set_master_gain(&mut self, gain: u8) -> bool {
-        let accepted = self.enqueue(AudioCommand::SetMasterGain(gain));
-        if accepted {
-            self.master_gain = gain;
-        }
-        accepted
+        self.submit(AudioCommand::SetMasterGain(gain))
     }
 
     pub fn set_bus_gain(&mut self, bus: MixBus, gain: u8) -> bool {
-        let accepted = self.enqueue(AudioCommand::SetBusGain { bus, gain });
-        if accepted {
-            self.bus_gains[bus.index()] = gain;
-        }
-        accepted
+        self.submit(AudioCommand::SetBusGain { bus, gain })
     }
 
     pub fn set_cue_gain(&mut self, cue: CueId, gain: u8) -> bool {
-        self.enqueue(AudioCommand::SetCueGain { cue, gain })
+        self.submit(AudioCommand::SetCueGain { cue, gain })
     }
 
     pub fn set_ducking(&mut self, config: DuckConfig) -> bool {
-        self.enqueue(AudioCommand::SetDucking(config))
+        self.submit(AudioCommand::SetDucking(config))
     }
 
     pub fn clear_ducking(&mut self, target_bus: MixBus) -> bool {
-        self.enqueue(AudioCommand::ClearDucking { target_bus })
+        self.submit(AudioCommand::ClearDucking { target_bus })
     }
 
     pub const fn is_muted(&self) -> bool {
@@ -306,6 +335,10 @@ impl<const N: usize> AudioBus<N> {
 
     pub const fn bus_gain(&self, bus: MixBus) -> u8 {
         self.bus_gains[bus.index()]
+    }
+
+    pub const fn bus_gains(&self) -> [u8; MIX_BUS_COUNT] {
+        self.bus_gains
     }
 
     pub const fn pending(&self) -> usize {
@@ -333,7 +366,8 @@ impl<const N: usize> AudioBus<N> {
         self.state = AudioOutputState::Failed;
     }
 
-    pub(crate) fn pop(&mut self) -> Option<AudioCommand> {
+    /// Removes and returns the oldest queued command, if any.
+    pub fn pop(&mut self) -> Option<AudioCommand> {
         if self.len == 0 || N == 0 {
             return None;
         }
@@ -341,6 +375,14 @@ impl<const N: usize> AudioBus<N> {
         self.head = (self.head + 1) % N;
         self.len -= 1;
         command
+    }
+
+    /// Drains queued commands in FIFO order without allocating.
+    ///
+    /// The iterator pops one command per [`Iterator::next`] call; dropping it
+    /// early leaves any unread commands queued in the bus.
+    pub fn drain(&mut self) -> impl Iterator<Item = AudioCommand> + '_ {
+        ::core::iter::from_fn(|| self.pop())
     }
 
     fn enqueue(&mut self, command: AudioCommand) -> bool {
@@ -359,14 +401,19 @@ impl<const N: usize> AudioBus<N> {
         }
         if self.len == N {
             if command.is_priority()
-                && let Some(offset) = (0..self.len).find(|offset| {
-                    let index = (self.head + *offset) % N;
-                    self.queue[index].is_some_and(AudioCommand::is_disposable)
-                })
+                && let Some(offset) = (0..self.len)
+                    .find(|offset| {
+                        let index = (self.head + *offset) % N;
+                        self.queue[index].is_some_and(AudioCommand::is_disposable)
+                    })
+                    .or_else(|| {
+                        (0..self.len).find(|offset| {
+                            let index = (self.head + *offset) % N;
+                            self.queue[index].is_some_and(|queued| !queued.is_state_control())
+                        })
+                    })
             {
                 self.remove(offset);
-            } else if command.is_priority() {
-                let _ = self.pop();
             } else {
                 self.saturation_count = self.saturation_count.saturating_add(1);
                 return false;

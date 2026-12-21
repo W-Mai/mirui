@@ -18,6 +18,9 @@ mod tests;
 
 pub(super) trait ModelEndpoint {
     fn matches(&self, reference: &PersistenceTarget) -> bool;
+    fn requires_world(&self) -> bool {
+        false
+    }
     fn restore(
         &self,
         owner: WorldId,
@@ -238,10 +241,15 @@ impl PersistenceRegistry {
     where
         M: PersistModel + PersistValue + Model<Persistence = Candidate>,
     {
-        if let Err(error) = self.core.borrow().check_key(&key) {
-            return reject_registration(world, value, error);
-        }
-        let codec = self.core.borrow().codecs.find::<M>();
+        let codec = {
+            let Ok(core) = self.shared.core.try_borrow() else {
+                return reject_registration(world, value, PersistenceError::ModelBusy);
+            };
+            if let Err(error) = core.check_key(&key) {
+                return reject_registration(world, value, error);
+            }
+            core.codecs.find::<M>()
+        };
         if let Some(codec) = codec {
             return codec.register(self, world, value, key);
         }
@@ -263,7 +271,9 @@ impl PersistenceRegistry {
         C: ModelCodec<Model = M>,
     {
         let restored = {
-            let core = self.core.borrow();
+            let Ok(core) = self.shared.core.try_borrow() else {
+                return reject_registration(world, value, PersistenceError::ModelBusy);
+            };
             if core.enabled {
                 core.storage
                     .read(&key)
@@ -287,7 +297,12 @@ impl PersistenceRegistry {
         let (registration, handle) = model::register(world, value);
         let endpoint = registration.save_endpoint(codec, restored == Ok(true));
         {
-            let mut core = self.core.borrow_mut();
+            let Ok(mut core) = self.shared.core.try_borrow_mut() else {
+                registration.reject_persistence(PersistenceError::ModelBusy);
+                let entity = world.spawn_empty();
+                world.insert(entity, registration);
+                return handle;
+            };
             core.models.retain(|item| item.endpoint.is_alive());
             core.models
                 .push(ModelEntry::new(key, Box::new(endpoint), protected));

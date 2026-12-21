@@ -52,12 +52,7 @@ fn every_cue_is_finite_audible_and_unclipped() {
     assert_eq!(bank.cues().len(), Cue::Restored as usize + 1);
     for cue in bank.cues() {
         let mut mixer = AudioMixer::<4>::new(bank, 48_000).unwrap();
-        mixer
-            .apply(AudioCommand::Play {
-                cue: cue.id,
-                gain: 255,
-            })
-            .unwrap();
+        mixer.apply(AudioCommand::play(cue.id)).unwrap();
         let mut pcm = alloc::vec![0; 24_000];
         mixer.render_mono(&mut pcm);
         assert!(pcm.iter().any(|sample| *sample != 0));

@@ -1,4 +1,4 @@
-use super::{AudioBus, AudioOutputState};
+use super::{AudioBus, AudioOutputState, MIX_BUS_COUNT, MixBus};
 use crate::core::reactive::Signal;
 
 /// UI-facing snapshot of audio output and controls.
@@ -7,6 +7,7 @@ use crate::core::reactive::Signal;
 pub struct AudioState {
     pub muted: bool,
     pub master_gain: u8,
+    pub bus_gains: [u8; MIX_BUS_COUNT],
     pub output: AudioOutputState,
 }
 
@@ -15,8 +16,18 @@ impl AudioState {
         Self {
             muted: bus.is_muted(),
             master_gain: bus.master_gain(),
+            bus_gains: bus.bus_gains(),
             output: bus.state(),
         }
+    }
+}
+
+#[mirui::native]
+impl AudioState {
+    /// Returns the configured gain (`0..=255`) for `bus`.
+    #[native(no_panic = "MixBus guarantees index() < MIX_BUS_COUNT")]
+    pub const fn bus_gain(&self, bus: MixBus) -> u8 {
+        self.bus_gains[bus.index()]
     }
 }
 

@@ -4,8 +4,8 @@ use web_sys::{
 };
 
 use super::{
-    AudioBank, AudioCommand, AudioOutputState, AudioSink, AudioTone, CueId, DEFAULT_VOICE_PRIORITY,
-    DuckConfig, MIX_BUS_COUNT, MixBus, Score, Waveform,
+    AudioBank, AudioCommand, AudioOutputState, AudioSink, AudioTone, CueId, DuckConfig,
+    MIX_BUS_COUNT, MixBus, Score, Waveform,
 };
 
 const NODE_CAPACITY: usize = 64;
@@ -34,6 +34,8 @@ struct ScheduledNode {
     cue: Option<CueId>,
     bus: MixBus,
     priority: u8,
+    audible: bool,
+    note_audible: bool,
     source: ScheduledSource,
     _env_gain: GainNode,
     cue_gain: GainNode,
@@ -48,6 +50,7 @@ struct LoopSlot {
     priority: u8,
     cycle_start: f64,
     next_note: usize,
+    serial: u64,
 }
 
 struct BusNodes {
@@ -68,6 +71,7 @@ pub struct WebAudioSink {
     bus_gains: [u8; MIX_BUS_COUNT],
     ducks: [Option<DuckConfig>; MIX_BUS_COUNT],
     key_until: [f64; MIX_BUS_COUNT],
+    serial: u64,
     muted: bool,
     state: AudioOutputState,
 }
@@ -84,15 +88,16 @@ impl WebAudioSink {
             bank: None,
             context: None,
             master: None,
-            buses: core::array::from_fn(|_| None),
+            buses: ::core::array::from_fn(|_| None),
             compressor: None,
             noise_buffer: None,
-            nodes: core::array::from_fn(|_| None),
+            nodes: ::core::array::from_fn(|_| None),
             loops: [None; LOOP_CAPACITY],
             master_gain: 220,
             bus_gains: [u8::MAX; MIX_BUS_COUNT],
             ducks: [None; MIX_BUS_COUNT],
             key_until: [0.0; MIX_BUS_COUNT],
+            serial: 0,
             muted: false,
             state: AudioOutputState::Starting,
         }
@@ -238,6 +243,76 @@ impl WebAudioSink {
         Ok(())
     }
 
+    fn schedule_duck_release(param: &web_sys::AudioParam, config: DuckConfig, at: f64) {
+        let _ = param.cancel_scheduled_values(at);
+        if config.release_ms == 0 {
+            let _ = param.set_value_at_time(1.0, at);
+        } else {
+            let release_tau = (f64::from(config.release_ms) / 3_000.0).max(0.0005);
+            let _ = param.set_target_at_time(1.0, at, release_tau);
+        }
+    }
+
+    fn reconcile_ducking_for_key(&mut self, key_bus: MixBus, now: f64) {
+        let key_idx = key_bus.index();
+        let remaining_end = if self.bus_gains[key_idx] == 0 {
+            None
+        } else {
+            self.nodes
+                .iter()
+                .flatten()
+                .filter(|node| node.bus == key_bus && node.audible && node.ends_at > now)
+                .map(|node| node.ends_at)
+                .reduce(f64::max)
+        };
+        let release_at = match remaining_end {
+            Some(end) if end < self.key_until[key_idx] => {
+                self.key_until[key_idx] = end;
+                end.max(now)
+            }
+            Some(_) => return,
+            None => {
+                if self.key_until[key_idx] == 0.0 {
+                    return;
+                }
+                self.key_until[key_idx] = 0.0;
+                now
+            }
+        };
+        if self.context.is_none() {
+            return;
+        }
+        for target_idx in 0..MIX_BUS_COUNT {
+            let Some(config) = self.ducks[target_idx] else {
+                continue;
+            };
+            if config.key_bus != key_bus {
+                continue;
+            }
+            let Some(nodes) = &self.buses[target_idx] else {
+                continue;
+            };
+            Self::schedule_duck_release(&nodes.duck_gain.gain(), config, release_at);
+        }
+    }
+
+    fn release_all_ducking(&mut self) {
+        self.key_until = [0.0; MIX_BUS_COUNT];
+        let Some(context) = &self.context else {
+            return;
+        };
+        let now = context.current_time();
+        for target_idx in 0..MIX_BUS_COUNT {
+            let Some(config) = self.ducks[target_idx] else {
+                continue;
+            };
+            let Some(nodes) = &self.buses[target_idx] else {
+                continue;
+            };
+            Self::schedule_duck_release(&nodes.duck_gain.gain(), config, now);
+        }
+    }
+
     fn reset_duck_gain(&self, target_bus: MixBus) -> Result<(), wasm_bindgen::JsValue> {
         let (Some(context), Some(nodes)) = (&self.context, &self.buses[target_bus.index()]) else {
             return Ok(());
@@ -253,6 +328,16 @@ impl WebAudioSink {
         if let Some(slot) = self.nodes.iter().position(Option::is_none) {
             return Some(slot);
         }
+        let now = self
+            .context
+            .as_ref()
+            .map_or(0.0, AudioContext::current_time);
+        if self.context.is_some() {
+            self.cleanup(now);
+            if let Some(slot) = self.nodes.iter().position(Option::is_none) {
+                return Some(slot);
+            }
+        }
         let victim = self
             .nodes
             .iter()
@@ -267,6 +352,25 @@ impl WebAudioSink {
             .map(|(idx, _)| idx)?;
         if let Some(old) = self.nodes[victim].take() {
             old.source.stop();
+            self.reconcile_ducking_for_key(old.bus, now);
+        }
+        Some(victim)
+    }
+
+    fn allocate_loop_slot(&mut self, incoming_priority: u8) -> Option<usize> {
+        if let Some(slot) = self.loops.iter().position(Option::is_none) {
+            return Some(slot);
+        }
+        let victim = self
+            .loops
+            .iter()
+            .enumerate()
+            .filter_map(|(idx, slot)| slot.map(|s| (idx, s)))
+            .filter(|(_, slot)| slot.priority <= incoming_priority)
+            .min_by_key(|(_, slot)| (slot.priority, slot.serial))
+            .map(|(idx, _)| idx)?;
+        if let Some(old) = self.loops[victim] {
+            self.stop_cue(old.cue);
         }
         Some(victim)
     }
@@ -288,13 +392,18 @@ impl WebAudioSink {
             .score;
         let tps = f64::from(score.ticks_per_second.max(1));
         let duration = f64::from(score.length_ticks) / tps;
+        let mut scheduled = false;
+        let mut max_end = starts_at;
         for note in score.notes {
             let start = starts_at + f64::from(note.start_ticks) / tps;
             let end = start + f64::from(note.duration_ticks) / tps;
-            let _ = self.schedule_note(Some(cue), bus, gain, priority, *note, start, end)?;
+            if self.schedule_note(Some(cue), bus, gain, priority, *note, start, end)? {
+                scheduled = true;
+                max_end = max_end.max(end);
+            }
         }
-        if gain > 0 && duration > 0.0 {
-            self.trigger_ducking(bus, starts_at, starts_at + duration)?;
+        if scheduled && gain > 0 && max_end > starts_at {
+            self.trigger_ducking(bus, starts_at, max_end)?;
         }
         Ok(duration)
     }
@@ -376,10 +485,13 @@ impl WebAudioSink {
             }
         };
 
+        let note_audible = note.velocity > 0;
         self.nodes[slot] = Some(ScheduledNode {
             cue,
             bus,
             priority,
+            audible: note_audible && cue_gain_u8 > 0,
+            note_audible,
             source,
             _env_gain: env_gain,
             cue_gain,
@@ -400,7 +512,7 @@ impl WebAudioSink {
             .ok_or_else(|| wasm_bindgen::JsValue::from_str("audio context is locked"))?;
         let start = context.current_time() + 0.006 + f64::from(tone.delay_ms) / 1_000.0;
         let end = start + f64::from(tone.duration_ms) / 1_000.0;
-        let _ = self.schedule_note(
+        let scheduled = self.schedule_note(
             None,
             bus,
             u8::MAX,
@@ -409,7 +521,7 @@ impl WebAudioSink {
             start,
             end,
         )?;
-        if tone.gain > 0 && tone.duration_ms > 0 {
+        if scheduled && tone.gain > 0 && tone.duration_ms > 0 {
             self.trigger_ducking(bus, start, end)?;
         }
         Ok(())
@@ -487,8 +599,12 @@ impl WebAudioSink {
     }
 
     fn stop_cue(&mut self, cue: CueId) {
+        let mut stopped_buses = [false; MIX_BUS_COUNT];
         for slot in &mut self.loops {
-            if slot.is_some_and(|slot| slot.cue == cue) {
+            if let Some(active) = slot
+                && active.cue == cue
+            {
+                stopped_buses[active.bus.index()] = true;
                 *slot = None;
             }
         }
@@ -496,7 +612,17 @@ impl WebAudioSink {
             if node.as_ref().is_some_and(|node| node.cue == Some(cue))
                 && let Some(active) = node.take()
             {
+                stopped_buses[active.bus.index()] = true;
                 active.source.stop();
+            }
+        }
+        let now = self
+            .context
+            .as_ref()
+            .map_or(0.0, AudioContext::current_time);
+        for (idx, stopped) in stopped_buses.iter().enumerate() {
+            if *stopped && let Some(bus) = MixBus::new(idx as u8) {
+                self.reconcile_ducking_for_key(bus, now);
             }
         }
     }
@@ -514,20 +640,39 @@ impl WebAudioSink {
                 active.source.stop();
             }
         }
+        let now = self
+            .context
+            .as_ref()
+            .map_or(0.0, AudioContext::current_time);
+        self.reconcile_ducking_for_key(bus, now);
     }
 
     fn set_cue_gain(&mut self, cue: CueId, gain: u8) -> Result<(), wasm_bindgen::JsValue> {
+        let mut affected_buses = [false; MIX_BUS_COUNT];
         for slot in self.loops.iter_mut().flatten() {
             if slot.cue == cue {
                 slot.gain = gain;
+                affected_buses[slot.bus.index()] = true;
             }
         }
-        if let Some(context) = &self.context {
-            let now = context.current_time();
-            let linear = f32::from(gain) / 255.0;
-            for node in self.nodes.iter().flatten() {
-                if node.cue == Some(cue) {
+        let now = self
+            .context
+            .as_ref()
+            .map_or(0.0, AudioContext::current_time);
+        let linear = f32::from(gain) / 255.0;
+        for node in self.nodes.iter_mut().flatten() {
+            if node.cue == Some(cue) {
+                node.audible = node.note_audible && gain > 0;
+                affected_buses[node.bus.index()] = true;
+                if self.context.is_some() {
                     node.cue_gain.gain().set_value_at_time(linear, now)?;
+                }
+            }
+        }
+        if gain == 0 {
+            for (idx, affected) in affected_buses.iter().enumerate() {
+                if *affected && let Some(bus) = MixBus::new(idx as u8) {
+                    self.reconcile_ducking_for_key(bus, now);
                 }
             }
         }
@@ -557,14 +702,16 @@ impl WebAudioSink {
             if self.loops.iter().flatten().any(|slot| slot.cue == cue) {
                 return Ok(());
             }
-            if let Some(slot) = self.loops.iter_mut().find(|slot| slot.is_none()) {
-                *slot = Some(LoopSlot {
+            if let Some(slot) = self.allocate_loop_slot(priority) {
+                self.serial = self.serial.wrapping_add(1);
+                self.loops[slot] = Some(LoopSlot {
                     cue,
                     bus,
                     gain,
                     priority,
                     cycle_start: now,
                     next_note: 0,
+                    serial: self.serial,
                 });
                 self.pump_loops()?;
             }
@@ -604,19 +751,13 @@ impl AudioSink for WebAudioSink {
 
     fn submit(&mut self, command: AudioCommand) -> Result<(), Self::Error> {
         match command {
-            AudioCommand::Play { cue, gain } => {
-                self.play(cue, MixBus::SFX, gain, DEFAULT_VOICE_PRIORITY)
-            }
-            AudioCommand::PlayOn {
+            AudioCommand::Play {
                 cue,
                 bus,
                 gain,
                 priority,
             } => self.play(cue, bus, gain, priority),
-            AudioCommand::Tone(tone) => {
-                self.schedule_tone(tone, MixBus::SFX, DEFAULT_VOICE_PRIORITY)
-            }
-            AudioCommand::ToneOn {
+            AudioCommand::Tone {
                 tone,
                 bus,
                 priority,
@@ -638,6 +779,7 @@ impl AudioSink for WebAudioSink {
                         active.source.stop();
                     }
                 }
+                self.release_all_ducking();
                 Ok(())
             }
             AudioCommand::SetMasterGain(gain) => {
@@ -646,7 +788,15 @@ impl AudioSink for WebAudioSink {
             }
             AudioCommand::SetBusGain { bus, gain } => {
                 self.bus_gains[bus.index()] = gain;
-                self.apply_bus_gain(bus)
+                self.apply_bus_gain(bus)?;
+                if gain == 0 {
+                    let now = self
+                        .context
+                        .as_ref()
+                        .map_or(0.0, AudioContext::current_time);
+                    self.reconcile_ducking_for_key(bus, now);
+                }
+                Ok(())
             }
             AudioCommand::SetCueGain { cue, gain } => self.set_cue_gain(cue, gain),
             AudioCommand::SetDucking(config) => {

@@ -71,3 +71,15 @@ fn shared_storage_clones_share_one_backend() {
     b.remove("profile").unwrap();
     assert_eq!(a.read("profile"), Ok(None));
 }
+
+#[test]
+fn shared_storage_uses_single_rc_allocation_without_double_boxing() {
+    let mem = MemoryStorage::new();
+    let mut shared = None;
+    let allocs = crate::test_support::tracked_allocations(|| {
+        shared = Some(SharedStorage::new(mem));
+    });
+    // One Rc<RefCell<dyn Storage>> allocation, no extra Box<dyn Storage>.
+    assert_eq!(allocs, 1);
+    drop(shared);
+}

@@ -10,11 +10,49 @@ use alloc::string::String;
 use std::sync::{Arc, Mutex};
 
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
-use cpal::{SampleFormat, Stream, StreamConfig};
+use cpal::{Device, SampleFormat, SizedSample, Stream, StreamConfig};
 
 use super::{AudioBank, AudioCommand, AudioMixer, AudioOutputState, AudioSink};
 
 const RT_CHUNK_SAMPLES: usize = 1024;
+
+fn build_converted_stream<T, F>(
+    device: &Device,
+    config: StreamConfig,
+    mixer: Arc<Mutex<AudioMixer<16>>>,
+    channels: u8,
+    silence: T,
+    convert: F,
+) -> Result<Stream, String>
+where
+    T: SizedSample + Copy + Send + 'static,
+    F: Fn(i16) -> T + Send + 'static,
+{
+    let chunk_len = (RT_CHUNK_SAMPLES / usize::from(channels)).max(1) * usize::from(channels);
+    device
+        .build_output_stream(
+            config,
+            move |out: &mut [T], _| {
+                let mut scratch = [0_i16; RT_CHUNK_SAMPLES];
+                if let Ok(mut guard) = mixer.lock() {
+                    for chunk in out.chunks_mut(chunk_len) {
+                        let buf = &mut scratch[..chunk.len()];
+                        guard.render_interleaved(buf, channels);
+                        for (dst, &src) in chunk.iter_mut().zip(buf.iter()) {
+                            *dst = convert(src);
+                        }
+                    }
+                } else {
+                    out.fill(silence);
+                }
+            },
+            |error| {
+                crate::warn!(target: "mirui::audio::cpal", "audio stream error: {error}");
+            },
+            None,
+        )
+        .map_err(|error| format!("build audio output stream: {error}"))
+}
 
 /// Audio sink powered by `cpal`, driving a 16-voice [`AudioMixer`].
 pub struct CpalAudioSink {
@@ -37,12 +75,8 @@ impl CpalAudioSink {
             state: AudioOutputState::Starting,
         }
     }
-}
 
-impl AudioSink for CpalAudioSink {
-    type Error = String;
-
-    fn start(&mut self, bank: &'static AudioBank) -> Result<(), Self::Error> {
+    fn start_inner(&mut self, bank: &'static AudioBank) -> Result<(), String> {
         let host = cpal::default_host();
         let device = host
             .default_output_device()
@@ -58,82 +92,48 @@ impl AudioSink for CpalAudioSink {
             AudioMixer::<16>::new(bank, sample_rate)
                 .map_err(|error| format!("audio mixer init error: {error:?}"))?,
         ));
-        let err_fn = |error| {
-            crate::warn!(target: "mirui::audio::cpal", "audio stream error: {error}");
-        };
-
-        let chunk_len = (RT_CHUNK_SAMPLES / usize::from(channels)).max(1) * usize::from(channels);
-
         let stream = match sample_format {
             SampleFormat::I16 => {
-                let mixer = Arc::clone(&mixer);
-                device.build_output_stream(
-                    config,
-                    move |out: &mut [i16], _| {
-                        if let Ok(mut guard) = mixer.lock() {
-                            guard.render_interleaved(out, channels);
-                        } else {
-                            out.fill(0);
-                        }
-                    },
-                    err_fn,
-                    None,
-                )
+                build_converted_stream(&device, config, Arc::clone(&mixer), channels, 0_i16, |s| s)
             }
-            SampleFormat::F32 => {
-                let mixer = Arc::clone(&mixer);
-                device.build_output_stream(
-                    config,
-                    move |out: &mut [f32], _| {
-                        const INV: f32 = 1.0 / 32_768.0;
-                        let mut scratch = [0_i16; RT_CHUNK_SAMPLES];
-                        if let Ok(mut guard) = mixer.lock() {
-                            for chunk in out.chunks_mut(chunk_len) {
-                                let buf = &mut scratch[..chunk.len()];
-                                guard.render_interleaved(buf, channels);
-                                for (dst, &src) in chunk.iter_mut().zip(buf.iter()) {
-                                    *dst = f32::from(src) * INV;
-                                }
-                            }
-                        } else {
-                            out.fill(0.0);
-                        }
-                    },
-                    err_fn,
-                    None,
-                )
-            }
-            SampleFormat::U16 => {
-                let mixer = Arc::clone(&mixer);
-                device.build_output_stream(
-                    config,
-                    move |out: &mut [u16], _| {
-                        let mut scratch = [0_i16; RT_CHUNK_SAMPLES];
-                        if let Ok(mut guard) = mixer.lock() {
-                            for chunk in out.chunks_mut(chunk_len) {
-                                let buf = &mut scratch[..chunk.len()];
-                                guard.render_interleaved(buf, channels);
-                                for (dst, &src) in chunk.iter_mut().zip(buf.iter()) {
-                                    *dst = (i32::from(src) + 32_768) as u16;
-                                }
-                            }
-                        } else {
-                            out.fill(32_768);
-                        }
-                    },
-                    err_fn,
-                    None,
-                )
-            }
+            SampleFormat::F32 => build_converted_stream(
+                &device,
+                config,
+                Arc::clone(&mixer),
+                channels,
+                0.0_f32,
+                |src| f32::from(src) * (1.0 / 32_768.0),
+            ),
+            SampleFormat::U16 => build_converted_stream(
+                &device,
+                config,
+                Arc::clone(&mixer),
+                channels,
+                32_768_u16,
+                |src| (i32::from(src) + 32_768) as u16,
+            ),
             other => {
                 return Err(format!("unsupported cpal sample format: {other:?}"));
             }
-        }
-        .map_err(|error| format!("build audio output stream: {error}"))?;
+        }?;
 
         self.mixer = Some(mixer);
         self.stream = Some(stream);
         self.resume()
+    }
+}
+
+impl AudioSink for CpalAudioSink {
+    type Error = String;
+
+    fn start(&mut self, bank: &'static AudioBank) -> Result<(), Self::Error> {
+        if let Err(error) = self.start_inner(bank) {
+            self.stream = None;
+            self.mixer = None;
+            self.state = AudioOutputState::Failed;
+            return Err(error);
+        }
+        Ok(())
     }
 
     fn submit(&mut self, command: AudioCommand) -> Result<(), Self::Error> {

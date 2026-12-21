@@ -41,6 +41,10 @@ impl ModelEndpoint for DynamicEndpoint {
         false
     }
 
+    fn requires_world(&self) -> bool {
+        true
+    }
+
     fn restore(
         &self,
         _: crate::ecs::world::WorldId,
@@ -124,29 +128,43 @@ impl PersistenceRegistry {
         model: Box<dyn DynamicModel>,
         restore: &mut DynamicRestore<'_>,
     ) -> Result<(), PersistenceError> {
-        let mut core = self.core.borrow_mut();
-        if let Err(error) = core.check_key(&key) {
-            crate::warn!(target: "mirui::persistence", "model persistence registration failed: {error}");
-            return Err(error);
-        }
-        let candidate = model.candidate().ok_or(PersistenceError::Unregistered)?;
-        let restored = if core.enabled {
-            core.storage
-                .read(&key)
-                .map_err(Into::into)
-                .and_then(|bytes| match bytes {
-                    Some(bytes) => restore(&bytes).map(|()| true),
-                    None => Ok(false),
-                })
-        } else {
-            Ok(false)
+        let (candidate, read_result) = {
+            let core = self
+                .shared
+                .core
+                .try_borrow()
+                .map_err(|_| PersistenceError::ModelBusy)?;
+            if let Err(error) = core.check_key(&key) {
+                crate::warn!(target: "mirui::persistence", "model persistence registration failed: {error}");
+                return Err(error);
+            }
+            let candidate = model.candidate().ok_or(PersistenceError::Unregistered)?;
+            let read_result = if core.enabled {
+                core.storage.read(&key).map_err(PersistenceError::from)
+            } else {
+                Ok(None)
+            };
+            (candidate, read_result)
         };
+        let restored = read_result.and_then(|bytes| match bytes {
+            Some(bytes) => restore(&bytes).map(|()| true),
+            None => Ok(false),
+        });
         let protected = restored.as_ref().err().copied();
         if let Some(error) = protected {
             crate::warn!(target: "mirui::persistence", "model persistence restore failed: {error}");
         }
         if restored == Ok(true) {
             candidate.confirm(candidate.stamp());
+        }
+        let mut core = self
+            .shared
+            .core
+            .try_borrow_mut()
+            .map_err(|_| PersistenceError::ModelBusy)?;
+        if let Err(error) = core.check_key(&key) {
+            crate::warn!(target: "mirui::persistence", "model persistence registration failed: {error}");
+            return Err(error);
         }
         core.models.retain(|item| item.endpoint.is_alive());
         core.models.push(super::models::ModelEntry::new(

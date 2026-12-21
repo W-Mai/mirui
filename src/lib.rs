@@ -353,8 +353,19 @@ pub mod prelude {
         EventCapacityError, PluginContext, ProjectiveFallbackSurface, RendererFactory, RootBuilder,
         Runner, Setup, StepOutcome,
     };
+    #[cfg(feature = "audio")]
+    pub use crate::audio::{AudioHandle, AudioOutputState, AudioState, AudioStateSignal, MixBus};
     pub use crate::core::cache::MaxSize;
+    #[cfg(feature = "persistence")]
+    pub use crate::core::persistence::{
+        Persistence, PersistenceError, PersistenceHandle, PersistenceStatus,
+    };
     pub use crate::core::reactive::{Computed, Effect, Signal};
+    #[cfg(feature = "std")]
+    pub use crate::core::storage::{
+        FileStorage, FileStorageOpen, FileStorageOptions, QuarantinedStore,
+    };
+    pub use crate::core::storage::{SharedStorage, Storage, StorageError};
     pub use crate::ecs::{
         CommandCapacity, Component, Entity, FixedTimestep, IntoBundle, MonoClock,
     };
@@ -428,9 +439,9 @@ pub mod prelude {
     };
     pub use crate::ui::{
         ClassList, FontSize, HitTarget, InteractionFeedback, NodeOpacity, Prop, RespectSafeArea,
-        SafeAreaMode, Style, StylePreset, StyleSheet, StyleSheetPlugin, Widget,
+        SafeAreaMode, Style, StylePreset, StyleSheet, StyleSheetPlugin, Widget, WidgetMut,
+        property,
     };
-    pub use crate::ui::{WidgetMut, property};
 
     pub use mirui_macros::{
         animate, com, component, compose, event, install, model, path, preview, scene, style,
@@ -456,12 +467,16 @@ pub mod prelude {
     /// Plugin authorship — writing a custom `Plugin` impl.
     pub mod plugin {
         pub use crate::app::plugin::{Plugin, PluginContext};
+        #[cfg(feature = "audio")]
+        pub use crate::app::plugins::AudioPlugin;
         #[cfg(feature = "gamepad")]
         pub use crate::app::plugins::GamepadPlugin;
         pub use crate::app::plugins::{
             AutoSuspendPlugin, FpsSummaryPlugin, FrameRateCapPlugin, InputFeedbackPlugin,
         };
         pub use crate::core::perf;
+        #[cfg(feature = "persistence")]
+        pub use crate::core::persistence::PersistencePlugin;
         pub use crate::ecs::{FrameStats, FrameTimings, System, SystemScheduler, SystemSlot};
     }
 

@@ -107,7 +107,7 @@ impl mirui::audio::AudioSink for CountingAudioSink {
     }
 
     fn submit(&mut self, command: mirui::audio::AudioCommand) -> Result<(), Self::Error> {
-        if matches!(command, mirui::audio::AudioCommand::Tone(_)) {
+        if matches!(command, mirui::audio::AudioCommand::Tone { .. }) {
             self.0.set(self.0.get() + 1);
         }
         Ok(())

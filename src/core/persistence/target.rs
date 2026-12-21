@@ -17,6 +17,15 @@ use crate::{
 /// Borrow targets with `&value`. Keys accept static strings, owned `String`, or `Cow<'static, str>`. Conversion retains identity rather than borrowing or copying the value to save.
 pub trait SaveTarget: sealed::Sealed {}
 
+/// Subset of [`SaveTarget`] that can be saved synchronously through
+/// [`super::PersistenceHandle::save`] without borrowing `&World`.
+///
+/// Implemented for registered Models, [`Signal`]s, and storage keys; World-only
+/// resource borrows (`&ResourceRef` / `&ResourceMut`) are intentionally excluded
+/// at compile time — save those through [`super::Persistence::save`] or
+/// [`super::PersistenceCommands::save`].
+pub trait HandleSaveTarget: SaveTarget {}
+
 mod sealed {
     pub trait Sealed {
         fn into_request(self) -> super::SaveRequest;
@@ -40,6 +49,7 @@ pub(super) enum Source {
 }
 
 impl<H: ModelHandle> SaveTarget for &H {}
+impl<H: ModelHandle> HandleSaveTarget for &H {}
 impl<H: ModelHandle> sealed::Sealed for &H {
     fn into_request(self) -> SaveRequest {
         SaveRequest(SaveKind::Model(self.access().persistence_target()))
@@ -47,6 +57,7 @@ impl<H: ModelHandle> sealed::Sealed for &H {
 }
 
 impl<T: 'static> SaveTarget for &Signal<T> {}
+impl<T: 'static> HandleSaveTarget for &Signal<T> {}
 impl<T: 'static> sealed::Sealed for &Signal<T> {
     fn into_request(self) -> SaveRequest {
         SaveRequest(SaveKind::Signal(self.source_id()))
@@ -74,6 +85,7 @@ impl<T: 'static> sealed::Sealed for &ResourceMut<'_, T> {
 }
 
 impl SaveTarget for &'static str {}
+impl HandleSaveTarget for &'static str {}
 impl sealed::Sealed for &'static str {
     fn into_request(self) -> SaveRequest {
         SaveRequest(SaveKind::Key(Cow::Borrowed(self)))
@@ -81,6 +93,7 @@ impl sealed::Sealed for &'static str {
 }
 
 impl SaveTarget for String {}
+impl HandleSaveTarget for String {}
 impl sealed::Sealed for String {
     fn into_request(self) -> SaveRequest {
         SaveRequest(SaveKind::Key(Cow::Owned(self)))
@@ -88,6 +101,7 @@ impl sealed::Sealed for String {
 }
 
 impl SaveTarget for Cow<'static, str> {}
+impl HandleSaveTarget for Cow<'static, str> {}
 impl sealed::Sealed for Cow<'static, str> {
     fn into_request(self) -> SaveRequest {
         SaveRequest(SaveKind::Key(self))

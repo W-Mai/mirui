@@ -14,12 +14,7 @@ static BANK: AudioBank = AudioBank::new(&CUES);
 #[test]
 fn mixer_generates_bounded_nonzero_pcm() {
     let mut mixer = AudioMixer::<4>::new(&BANK, 8_000).unwrap();
-    mixer
-        .apply(AudioCommand::Play {
-            cue: TONE,
-            gain: 255,
-        })
-        .unwrap();
+    mixer.apply(AudioCommand::play(TONE)).unwrap();
     let mut output = [0_i16; 256];
     mixer.render_stereo(&mut output);
     assert!(output.iter().any(|sample| *sample != 0));
@@ -29,18 +24,8 @@ fn mixer_generates_bounded_nonzero_pcm() {
 #[test]
 fn looping_cue_is_idempotent_and_survives_wrap() {
     let mut mixer = AudioMixer::<2>::new(&BANK, 1_000).unwrap();
-    mixer
-        .apply(AudioCommand::Play {
-            cue: LOOP,
-            gain: 255,
-        })
-        .unwrap();
-    mixer
-        .apply(AudioCommand::Play {
-            cue: LOOP,
-            gain: 255,
-        })
-        .unwrap();
+    mixer.apply(AudioCommand::play(LOOP)).unwrap();
+    mixer.apply(AudioCommand::play(LOOP)).unwrap();
     assert_eq!(mixer.active_voice_count(), 1);
     let mut output = [0_i16; 400];
     mixer.render_stereo(&mut output);
@@ -50,12 +35,7 @@ fn looping_cue_is_idempotent_and_survives_wrap() {
 #[test]
 fn mute_and_stop_are_immediate() {
     let mut mixer = AudioMixer::<2>::new(&BANK, 8_000).unwrap();
-    mixer
-        .apply(AudioCommand::Play {
-            cue: LOOP,
-            gain: 255,
-        })
-        .unwrap();
+    mixer.apply(AudioCommand::play(LOOP)).unwrap();
     mixer.apply(AudioCommand::SetMuted(true)).unwrap();
     let mut output = [1_i16; 64];
     mixer.render_mono(&mut output);
@@ -68,10 +48,7 @@ fn mute_and_stop_are_immediate() {
 fn unknown_cue_is_reported() {
     let mut mixer = AudioMixer::<2>::new(&BANK, 8_000).unwrap();
     assert_eq!(
-        mixer.apply(AudioCommand::Play {
-            cue: CueId::new(99),
-            gain: 255,
-        }),
+        mixer.apply(AudioCommand::play(CueId::new(99))),
         Err(MixerError::UnknownCue(CueId::new(99)))
     );
 }
@@ -80,7 +57,7 @@ fn unknown_cue_is_reported() {
 fn direct_tone_uses_fixed_voice_storage() {
     let mut mixer = AudioMixer::<2>::new(&BANK, 8_000).unwrap();
     mixer
-        .apply(AudioCommand::Tone(AudioTone::new(
+        .apply(AudioCommand::tone(AudioTone::new(
             72,
             Waveform::Triangle,
             40,
@@ -99,7 +76,7 @@ fn direct_tone_uses_fixed_voice_storage() {
 fn direct_tone_delay_defers_pcm_without_allocating_another_voice() {
     let mut mixer = AudioMixer::<1>::new(&BANK, 1_000).unwrap();
     mixer
-        .apply(AudioCommand::Tone(
+        .apply(AudioCommand::tone(
             AudioTone::new(72, Waveform::Sine, 40, 210).with_delay_ms(20),
         ))
         .unwrap();
@@ -119,7 +96,7 @@ fn direct_tone_delay_defers_pcm_without_allocating_another_voice() {
 fn cue_and_direct_tone_occupy_distinct_voices() {
     let mut mixer = AudioMixer::<2>::new(&BANK, 8_000).unwrap();
     mixer
-        .apply(AudioCommand::Tone(AudioTone::new(
+        .apply(AudioCommand::tone(AudioTone::new(
             72,
             Waveform::Sine,
             100,
@@ -129,7 +106,9 @@ fn cue_and_direct_tone_occupy_distinct_voices() {
     mixer
         .apply(AudioCommand::Play {
             cue: TONE,
+            bus: MixBus::SFX,
             gain: 180,
+            priority: DEFAULT_VOICE_PRIORITY,
         })
         .unwrap();
     assert_eq!(mixer.active_voice_count(), 2);
@@ -160,7 +139,7 @@ fn set_bus_gain_and_set_cue_gain_apply_immediately_to_active_voices() {
     let mut scaled = AudioMixer::<4>::new(&EXT_BANK, 8_000).unwrap();
 
     for m in [&mut full, &mut scaled] {
-        m.apply(AudioCommand::PlayOn {
+        m.apply(AudioCommand::Play {
             cue: LOOP,
             bus: MixBus::MUSIC,
             gain: 120,
@@ -206,7 +185,7 @@ fn set_bus_gain_and_set_cue_gain_apply_immediately_to_active_voices() {
 fn voice_priority_protects_higher_priority_voices_from_stealing() {
     let mut mixer = AudioMixer::<2>::new(&EXT_BANK, 8_000).unwrap();
     mixer
-        .apply(AudioCommand::PlayOn {
+        .apply(AudioCommand::Play {
             cue: TONE,
             bus: MixBus::VOICE,
             gain: 255,
@@ -214,7 +193,7 @@ fn voice_priority_protects_higher_priority_voices_from_stealing() {
         })
         .unwrap();
     mixer
-        .apply(AudioCommand::PlayOn {
+        .apply(AudioCommand::Play {
             cue: KEY_CUE,
             bus: MixBus::MUSIC,
             gain: 255,
@@ -225,7 +204,7 @@ fn voice_priority_protects_higher_priority_voices_from_stealing() {
 
     // Lower-priority SFX cannot steal either voice.
     mixer
-        .apply(AudioCommand::PlayOn {
+        .apply(AudioCommand::Play {
             cue: LOOP,
             bus: MixBus::SFX,
             gain: 255,
@@ -244,7 +223,7 @@ fn voice_priority_protects_higher_priority_voices_from_stealing() {
 
     // Equal or higher priority steals the lowest-priority voice first.
     mixer
-        .apply(AudioCommand::PlayOn {
+        .apply(AudioCommand::Play {
             cue: TONE,
             bus: MixBus::VOICE,
             gain: 255,
@@ -252,7 +231,7 @@ fn voice_priority_protects_higher_priority_voices_from_stealing() {
         })
         .unwrap();
     mixer
-        .apply(AudioCommand::PlayOn {
+        .apply(AudioCommand::Play {
             cue: KEY_CUE,
             bus: MixBus::SFX,
             gain: 255,
@@ -260,7 +239,7 @@ fn voice_priority_protects_higher_priority_voices_from_stealing() {
         })
         .unwrap();
     mixer
-        .apply(AudioCommand::PlayOn {
+        .apply(AudioCommand::Play {
             cue: LOOP,
             bus: MixBus::MUSIC,
             gain: 255,
@@ -290,7 +269,7 @@ fn sidechain_ducking_attenuates_target_and_releases_smoothly_without_allocating(
 
         // Start a steady SFX loop on both mixers (gain 100 to stay below soft-knee limiter).
         for m in [&mut ducked, &mut dry] {
-            m.apply(AudioCommand::PlayOn {
+            m.apply(AudioCommand::Play {
                 cue: LOOP,
                 bus: MixBus::SFX,
                 gain: 100,
@@ -300,7 +279,7 @@ fn sidechain_ducking_attenuates_target_and_releases_smoothly_without_allocating(
         }
         // Silent key (gain 0) must NOT duck.
         ducked
-            .apply(AudioCommand::PlayOn {
+            .apply(AudioCommand::Play {
                 cue: KEY_CUE,
                 bus: MixBus::VOICE,
                 gain: 0,
@@ -318,7 +297,7 @@ fn sidechain_ducking_attenuates_target_and_releases_smoothly_without_allocating(
         for m in [&mut ducked, &mut key_only] {
             m.apply(AudioCommand::StopBus { bus: MixBus::VOICE })
                 .unwrap();
-            m.apply(AudioCommand::PlayOn {
+            m.apply(AudioCommand::Play {
                 cue: KEY_CUE,
                 bus: MixBus::VOICE,
                 gain: 60,
@@ -378,7 +357,7 @@ fn self_ducking_is_ignored_and_clear_ducking_restores_full_gain() {
         )))
         .unwrap();
     mixer
-        .apply(AudioCommand::PlayOn {
+        .apply(AudioCommand::Play {
             cue: LOOP,
             bus: MixBus::SFX,
             gain: 200,
@@ -399,7 +378,7 @@ fn self_ducking_is_ignored_and_clear_ducking_restores_full_gain() {
         )))
         .unwrap();
     mixer
-        .apply(AudioCommand::PlayOn {
+        .apply(AudioCommand::Play {
             cue: KEY_CUE,
             bus: MixBus::VOICE,
             gain: 200,

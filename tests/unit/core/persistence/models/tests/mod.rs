@@ -87,7 +87,7 @@ fn save(world: &mut World, key: Option<&str>) -> Result<(), PersistenceError> {
     world
         .with_resource_box::<PersistenceRegistry, _>(|registry, world| match key {
             Some(key) => {
-                let mut core = registry.core.borrow_mut();
+                let mut core = registry.shared.core.borrow_mut();
                 let core = &mut *core;
                 let item = core
                     .models
@@ -208,7 +208,8 @@ fn disabled_registration_and_reenable_keep_current_memory() {
     app.world
         .resource_mut::<PersistenceRegistry>()
         .unwrap()
-        .set_enabled(true);
+        .set_enabled(true)
+        .unwrap();
     save(&mut app.world, None).unwrap();
     assert_eq!(value.value(), 2);
     assert_eq!(stored(&store, "settings"), 2);

@@ -1,13 +1,9 @@
 use alloc::rc::Weak;
-use core::cell::RefCell;
 
-use super::{
-    PersistenceCore, PersistenceError, PersistenceStatus, SaveTarget,
-    target::{SaveKind, SaveRequest, Source},
-};
+use super::{HandleSaveTarget, PersistenceError, PersistenceShared, PersistenceStatus};
 use crate::{
     core::{
-        model::{BindType, BindingOwner, ModelHandle, SharedValue, try_registered_owner},
+        model::{BindType, BindingOwner, ModelHandle, SharedValue},
         reactive::Signal,
     },
     ecs::world::WorldId,
@@ -21,138 +17,79 @@ use crate::{
 /// save failures via [`Self::last_error_signal`] without borrowing `&mut World`.
 #[derive(Clone)]
 pub struct PersistenceHandle {
-    core: Weak<RefCell<PersistenceCore>>,
+    shared: Weak<PersistenceShared>,
     owner: WorldId,
 }
 
 impl PersistenceHandle {
-    pub(super) fn new(core: Weak<RefCell<PersistenceCore>>, owner: WorldId) -> Self {
-        Self { core, owner }
+    pub(super) fn new(shared: Weak<PersistenceShared>, owner: WorldId) -> Self {
+        Self { shared, owner }
     }
 
     /// Read registration, pending-save, and failure state without accessing storage.
     pub fn status<H: ModelHandle>(&self, model: &H) -> PersistenceStatus {
-        let Some(core) = self.core.upgrade() else {
+        let Some(shared) = self.shared.upgrade() else {
             return PersistenceStatus::Unavailable;
         };
-        let Ok(core) = core.try_borrow() else {
-            return PersistenceStatus::Failed {
-                error: PersistenceError::ModelBusy,
-                protected: false,
-            };
-        };
-        let Some(owner) = try_registered_owner(model) else {
-            return PersistenceStatus::Unregistered;
-        };
-        let error = if owner != self.owner {
-            Some(PersistenceError::WrongOwner)
-        } else {
-            model
-                .access()
-                .upgrade()
-                .and_then(|access| access.persistence_registration_error())
-        };
-        if let Some(error) = error {
-            return PersistenceStatus::Failed {
-                error,
-                protected: false,
-            };
-        }
-        let Some(target) = model.access().persistence_target() else {
-            return PersistenceStatus::Unregistered;
-        };
-        let Some(entry) = core
-            .models
-            .iter()
-            .find(|entry| entry.endpoint.matches(&target))
-        else {
-            return PersistenceStatus::Unregistered;
-        };
-        if !core.enabled {
-            return PersistenceStatus::Disabled;
-        }
-        entry.status(self.owner)
+        shared.status(self.owner, model)
     }
 
     /// Synchronously save a registered Model, Signal, or non-resource key.
     ///
     /// Returns the immediate storage/codec outcome and updates
-    /// [`Self::last_error_signal`]. Resource targets require `&World` and return
-    /// [`PersistenceError::Unavailable`] here; use
-    /// [`super::PersistenceCommands::save`] or [`super::Persistence::save`] for
-    /// resources.
-    pub fn save(&self, target: impl SaveTarget) -> Result<(), PersistenceError> {
-        self.save_request(target.into_request())
-    }
-
-    fn save_request(&self, request: SaveRequest) -> Result<(), PersistenceError> {
-        let core = self.core.upgrade().ok_or(PersistenceError::Unavailable)?;
-        let mut core = core
-            .try_borrow_mut()
-            .map_err(|_| PersistenceError::ModelBusy)?;
-        let result = match request.0 {
-            SaveKind::Model(target) => core.save_model_target(self.owner, None, target),
-            SaveKind::Resource { owner, .. } => {
-                if owner != self.owner {
-                    Err(PersistenceError::WrongOwner)
-                } else {
-                    Err(PersistenceError::Unavailable)
-                }
-            }
-            SaveKind::Signal(id) => core.save_source(None, Source::Signal(id)),
-            SaveKind::Key(key) => core.save_key(None, &key),
-        };
-        core.record_save_result(result)
-    }
-
-    /// Synchronously save every pending registered Model, Signal, and byte entry
-    /// without overriding failed-restore protection.
+    /// [`Self::last_error_signal`]. World-only resource borrows are rejected at
+    /// compile time; use [`super::PersistenceCommands::save`] or
+    /// [`super::Persistence::save`] for resources.
     ///
-    /// If any `Source::Resource` or dynamic-module Model entries require `&World`,
-    /// all other entries are still saved and [`PersistenceError::Unavailable`] is
-    /// returned as the first unresolved error.
+    /// ```compile_fail,E0277
+    /// use mirui::core::persistence::PersistenceHandle;
+    /// use mirui::ecs::resource::ResourceRef;
+    ///
+    /// fn rejects_resource(handle: &PersistenceHandle, res: &ResourceRef<'_, u32>) {
+    ///     let _ = handle.save(res);
+    /// }
+    /// ```
+    pub fn save(&self, target: impl HandleSaveTarget) -> Result<(), PersistenceError> {
+        let shared = self.shared.upgrade().ok_or(PersistenceError::Unavailable)?;
+        shared.save_request(self.owner, None, target.into_request())
+    }
+
+    /// Synchronously save every pending World-independent entry (registered
+    /// Models, Signals, and byte registrations) without overriding
+    /// failed-restore protection.
+    ///
+    /// World-only resources and dynamic-module Models require `&World`, so they
+    /// are cleanly skipped here without recording a spurious
+    /// [`PersistenceError::Unavailable`]; flush those via
+    /// [`super::Persistence::save_all`], [`super::PersistenceCommands::save_all`],
+    /// autosave, suspend, or quit.
     pub fn save_all(&self) -> Result<(), PersistenceError> {
-        let core = self.core.upgrade().ok_or(PersistenceError::Unavailable)?;
-        let mut core = core
-            .try_borrow_mut()
-            .map_err(|_| PersistenceError::ModelBusy)?;
-        let result = core.save_all_inner(self.owner, None);
-        core.record_save_result(result)
+        let shared = self.shared.upgrade().ok_or(PersistenceError::Unavailable)?;
+        shared.save_all(self.owner, None)
     }
 
     /// Synchronously restore a registered Model root from storage.
     pub fn restore<H: ModelHandle>(&self, model: &H) -> Result<(), PersistenceError> {
-        let core = self.core.upgrade().ok_or(PersistenceError::Unavailable)?;
-        let mut core = core
-            .try_borrow_mut()
-            .map_err(|_| PersistenceError::ModelBusy)?;
-        core.restore_model_target(self.owner, model.access().persistence_target())
+        let shared = self.shared.upgrade().ok_or(PersistenceError::Unavailable)?;
+        shared.restore_model_target(self.owner, model.access().persistence_target())
     }
 
     /// Remove stored bytes for `key` without unregistering its source.
     pub fn remove(&self, key: &str) -> Result<(), PersistenceError> {
-        let core = self.core.upgrade().ok_or(PersistenceError::Unavailable)?;
-        let mut core = core
-            .try_borrow_mut()
-            .map_err(|_| PersistenceError::ModelBusy)?;
-        core.remove(key)
+        let shared = self.shared.upgrade().ok_or(PersistenceError::Unavailable)?;
+        shared.remove(key)
     }
 
     /// Enable or suspend persistence IO.
     pub fn set_enabled(&self, enabled: bool) -> Result<(), PersistenceError> {
-        let core = self.core.upgrade().ok_or(PersistenceError::Unavailable)?;
-        let mut core = core
-            .try_borrow_mut()
-            .map_err(|_| PersistenceError::ModelBusy)?;
-        core.set_enabled(enabled);
-        Ok(())
+        let shared = self.shared.upgrade().ok_or(PersistenceError::Unavailable)?;
+        shared.set_enabled(enabled)
     }
 
     /// Returns the error from the most recent save attempt, or `None` if the
     /// last save succeeded or persistence is unavailable.
     pub fn last_error(&self) -> Option<PersistenceError> {
-        self.last_error_signal()
-            .and_then(|signal| signal.get_untracked())
+        self.shared.upgrade().and_then(|shared| shared.last_error())
     }
 
     /// Reactive signal carrying the error of the most recent save attempt
@@ -160,9 +97,9 @@ impl PersistenceHandle {
     ///
     /// Returns `None` after the owning app is dropped.
     pub fn last_error_signal(&self) -> Option<Signal<Option<PersistenceError>>> {
-        let core = self.core.upgrade()?;
-        let core = core.try_borrow().ok()?;
-        Some(core.last_error.clone())
+        self.shared
+            .upgrade()
+            .map(|shared| shared.last_error_signal())
     }
 }
 

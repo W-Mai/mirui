@@ -1019,9 +1019,9 @@ fn chimes_reaches_the_installed_audio_resource() {
         assert_eq!(
             output.0.take(),
             [
-                AudioCommand::Tone(AudioTone::new(pitch, Waveform::Sine, 240, 128)),
-                AudioCommand::Tone(
-                    AudioTone::new(pitch + 12, Waveform::Triangle, 180, 60).with_delay_ms(80)
+                AudioCommand::tone(AudioTone::new(pitch, Waveform::Sine, 240, 128)),
+                AudioCommand::tone(
+                    AudioTone::new(pitch + 12, Waveform::Triangle, 180, 60).with_delay_ms(80),
                 ),
             ]
         );

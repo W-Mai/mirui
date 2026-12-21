@@ -132,8 +132,69 @@ impl Directory {
 
 const QUARANTINE_LIMIT: usize = 16;
 
+/// Configuration for opening a [`FileStorage`] store.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct FileStorageOptions {
+    quarantine_corrupt: bool,
+}
+
+impl FileStorageOptions {
+    /// Default options: fail with [`StorageError::InvalidData`] if the store is corrupt.
+    pub const fn new() -> Self {
+        Self {
+            quarantine_corrupt: false,
+        }
+    }
+
+    /// When `true`, move a corrupt store aside to the first unused
+    /// `<path>.corrupt-<n>` (`0..16`) beside it and open a fresh store instead
+    /// of failing with [`StorageError::InvalidData`].
+    pub const fn with_quarantine_corrupt(mut self, enabled: bool) -> Self {
+        self.quarantine_corrupt = enabled;
+        self
+    }
+
+    /// Returns whether corrupt stores are quarantined on open.
+    pub const fn quarantine_corrupt(&self) -> bool {
+        self.quarantine_corrupt
+    }
+}
+
+/// Metadata for a corrupt store preserved beside the live store path.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct QuarantinedStore {
+    pub path: PathBuf,
+}
+
+impl QuarantinedStore {
+    /// Returns the filesystem path where the corrupt store was moved.
+    pub fn path(&self) -> &Path {
+        &self.path
+    }
+}
+
+impl AsRef<Path> for QuarantinedStore {
+    fn as_ref(&self) -> &Path {
+        &self.path
+    }
+}
+
+/// Outcome of opening a [`FileStorage`] with [`FileStorageOptions`].
+pub struct FileStorageOpen {
+    pub storage: FileStorage,
+    pub quarantined: Option<QuarantinedStore>,
+}
+
 fn is_single_path_component(name: &str) -> bool {
-    !name.is_empty() && name != "." && name != ".." && !name.contains(['/', '\\', '\0'])
+    !name.is_empty() && name != "." && name != ".." && !name.contains(['/', '\\', ':', '\0'])
+}
+
+fn app_data_file_path(app_name: &str, file_name: &str) -> Result<PathBuf, StorageError> {
+    if !is_single_path_component(file_name) {
+        return Err(StorageError::Unavailable);
+    }
+    let dir = FileStorage::app_data_dir(app_name).ok_or(StorageError::Unavailable)?;
+    Ok(dir.join(file_name))
 }
 
 fn env_path(name: &str) -> Option<PathBuf> {
@@ -197,47 +258,48 @@ impl FileStorage {
         })
     }
 
-    /// Open a store at `<app_data_dir(app_name)>/<file_name>`.
-    pub fn open_app_data(app_name: &str, file_name: &str) -> Result<Self, StorageError> {
-        if !is_single_path_component(file_name) {
-            return Err(StorageError::Unavailable);
-        }
-        let dir = Self::app_data_dir(app_name).ok_or(StorageError::Unavailable)?;
-        Self::open(dir.join(file_name))
-    }
-
-    /// Open `path`, quarantining a corrupt store instead of blocking startup.
+    /// Open `path` using [`FileStorageOptions`], optionally quarantining a
+    /// corrupt store instead of blocking startup.
     ///
-    /// When `path` fails index validation with [`StorageError::InvalidData`],
-    /// the unreadable file is moved intact to the first unused
-    /// `<path>.corrupt-<n>` (`0..16`) beside it and a fresh store is opened.
-    /// Other errors (such as permission or I/O failures) propagate untouched.
-    pub fn open_or_quarantine(
+    /// When [`FileStorageOptions::quarantine_corrupt`] is enabled and `path`
+    /// fails index validation with [`StorageError::InvalidData`], the unreadable
+    /// file is moved intact to the first unused `<path>.corrupt-<n>` (`0..16`)
+    /// beside it and a fresh store is opened. Other errors (such as permission
+    /// or I/O failures) propagate untouched.
+    pub fn open_with(
         path: impl Into<PathBuf>,
-    ) -> Result<(Self, Option<PathBuf>), StorageError> {
+        options: FileStorageOptions,
+    ) -> Result<FileStorageOpen, StorageError> {
         let path = path.into();
         match Self::open(&path) {
-            Ok(storage) => Ok((storage, None)),
-            Err(StorageError::InvalidData) => {
+            Ok(storage) => Ok(FileStorageOpen {
+                storage,
+                quarantined: None,
+            }),
+            Err(StorageError::InvalidData) if options.quarantine_corrupt => {
                 let aside = quarantine_corrupt_file(&path)?;
                 let storage = Self::open(path)?;
-                Ok((storage, Some(aside)))
+                Ok(FileStorageOpen {
+                    storage,
+                    quarantined: Some(QuarantinedStore { path: aside }),
+                })
             }
             Err(error) => Err(error),
         }
     }
 
-    /// Open `<app_data_dir(app_name)>/<file_name>`, quarantining a corrupt file
-    /// as in [`Self::open_or_quarantine`].
-    pub fn open_app_data_or_quarantine(
+    /// Open a store at `<app_data_dir(app_name)>/<file_name>`.
+    pub fn open_app_data(app_name: &str, file_name: &str) -> Result<Self, StorageError> {
+        Self::open(app_data_file_path(app_name, file_name)?)
+    }
+
+    /// Open `<app_data_dir(app_name)>/<file_name>` using [`FileStorageOptions`].
+    pub fn open_app_data_with(
         app_name: &str,
         file_name: &str,
-    ) -> Result<(Self, Option<PathBuf>), StorageError> {
-        if !is_single_path_component(file_name) {
-            return Err(StorageError::Unavailable);
-        }
-        let dir = Self::app_data_dir(app_name).ok_or(StorageError::Unavailable)?;
-        Self::open_or_quarantine(dir.join(file_name))
+        options: FileStorageOptions,
+    ) -> Result<FileStorageOpen, StorageError> {
+        Self::open_with(app_data_file_path(app_name, file_name)?, options)
     }
 
     fn replace(&self, key: &str, remove: bool) -> Result<Option<FileWrite>, StorageError> {

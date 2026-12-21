@@ -186,7 +186,16 @@ fn temporary_path_never_aliases_a_tmp_extension_destination() {
 
 #[test]
 fn app_data_dir_validates_name_and_resolves_platform_directory() {
-    for bad in ["", ".", "..", "a/b", "a\\b", "bad\0name"] {
+    for bad in [
+        "",
+        ".",
+        "..",
+        "a/b",
+        "a\\b",
+        "bad\0name",
+        "C:save.bin",
+        "save:ads",
+    ] {
         assert!(FileStorage::app_data_dir(bad).is_none(), "{bad:?}");
         assert_eq!(
             FileStorage::open_app_data(bad, "save.bin").err(),
@@ -194,6 +203,24 @@ fn app_data_dir_validates_name_and_resolves_platform_directory() {
         );
         assert_eq!(
             FileStorage::open_app_data("mirui-test-app", bad).err(),
+            Some(StorageError::Unavailable)
+        );
+        assert_eq!(
+            FileStorage::open_app_data_with(
+                bad,
+                "save.bin",
+                FileStorageOptions::new().with_quarantine_corrupt(true),
+            )
+            .err(),
+            Some(StorageError::Unavailable)
+        );
+        assert_eq!(
+            FileStorage::open_app_data_with(
+                "mirui-test-app",
+                bad,
+                FileStorageOptions::new().with_quarantine_corrupt(true),
+            )
+            .err(),
             Some(StorageError::Unavailable)
         );
     }
@@ -208,8 +235,12 @@ fn app_data_dir_validates_name_and_resolves_platform_directory() {
 }
 
 #[test]
-fn open_or_quarantine_preserves_corrupt_files_sequentially_and_starts_fresh() {
+fn open_with_quarantine_preserves_corrupt_files_sequentially_and_starts_fresh() {
     let path = tmp_path("quarantine");
+    let quarantine = FileStorageOptions::new().with_quarantine_corrupt(true);
+    assert!(quarantine.quarantine_corrupt());
+    assert!(!FileStorageOptions::default().quarantine_corrupt());
+
     let clean_quarantines = |base: &Path| {
         let _ = fs::remove_file(base);
         for index in 0..QUARANTINE_LIMIT {
@@ -221,28 +252,35 @@ fn open_or_quarantine_preserves_corrupt_files_sequentially_and_starts_fresh() {
     clean_quarantines(&path);
 
     // Valid or missing file opens without quarantining anything.
-    let (mut store, moved) = FileStorage::open_or_quarantine(&path).unwrap();
-    assert!(moved.is_none());
-    assert_eq!(store.path(), path.as_path());
-    store.write("ok", b"good").unwrap();
-    drop(store);
+    let mut opened = FileStorage::open_with(&path, quarantine).unwrap();
+    assert!(opened.quarantined.is_none());
+    assert_eq!(opened.storage.path(), path.as_path());
+    opened.storage.write("ok", b"good").unwrap();
+    drop(opened);
+
+    // Default options reject a corrupt store without quarantining it.
+    fs::write(&path, b"corrupt-payload-0").unwrap();
+    assert_eq!(
+        FileStorage::open_with(&path, FileStorageOptions::default()).err(),
+        Some(StorageError::InvalidData)
+    );
+    assert_eq!(fs::read(&path).unwrap(), b"corrupt-payload-0");
 
     // First corrupt payload moves to .corrupt-0, preserving bytes intact.
-    fs::write(&path, b"corrupt-payload-0").unwrap();
-    let (mut fresh, aside0) = FileStorage::open_or_quarantine(&path).unwrap();
-    let aside0 = aside0.expect("first corrupt file quarantined");
+    let mut fresh = FileStorage::open_with(&path, quarantine).unwrap();
+    let aside0 = fresh.quarantined.expect("first corrupt file quarantined");
     assert_eq!(fs::read(&aside0).unwrap(), b"corrupt-payload-0");
-    assert_eq!(fresh.read("ok"), Ok(None));
-    fresh.write("ok", b"recovered").unwrap();
-    drop(fresh);
+    assert_eq!(fresh.storage.read("ok"), Ok(None));
+    fresh.storage.write("ok", b"recovered").unwrap();
+    drop(fresh.storage);
 
     // Second corrupt payload moves to .corrupt-1 without clobbering .corrupt-0.
     fs::write(&path, b"corrupt-payload-1").unwrap();
-    let (_fresh2, aside1) = FileStorage::open_or_quarantine(&path).unwrap();
-    let aside1 = aside1.expect("second corrupt file quarantined");
+    let fresh2 = FileStorage::open_with(&path, quarantine).unwrap();
+    let aside1 = fresh2.quarantined.expect("second corrupt file quarantined");
     assert_ne!(aside0, aside1);
-    assert_eq!(fs::read(&aside0).unwrap(), b"corrupt-payload-0");
-    assert_eq!(fs::read(&aside1).unwrap(), b"corrupt-payload-1");
+    assert_eq!(fs::read(aside0.path()).unwrap(), b"corrupt-payload-0");
+    assert_eq!(fs::read(aside1.path()).unwrap(), b"corrupt-payload-1");
 
     // Exhausting all 16 slots fails with Capacity without deleting the file.
     for index in 2..QUARANTINE_LIMIT {
@@ -252,7 +290,7 @@ fn open_or_quarantine_preserves_corrupt_files_sequentially_and_starts_fresh() {
     }
     fs::write(&path, b"corrupt-overflow").unwrap();
     assert_eq!(
-        FileStorage::open_or_quarantine(&path).err(),
+        FileStorage::open_with(&path, quarantine).err(),
         Some(StorageError::Capacity)
     );
     assert_eq!(fs::read(&path).unwrap(), b"corrupt-overflow");
@@ -264,7 +302,7 @@ fn open_or_quarantine_preserves_corrupt_files_sequentially_and_starts_fresh() {
     let _ = fs::remove_dir_all(&dir_path);
     fs::create_dir(&dir_path).unwrap();
     assert_eq!(
-        FileStorage::open_or_quarantine(&dir_path).err(),
+        FileStorage::open_with(&dir_path, quarantine).err(),
         Some(StorageError::Io)
     );
     assert!(dir_path.is_dir());

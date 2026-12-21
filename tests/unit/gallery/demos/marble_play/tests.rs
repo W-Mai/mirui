@@ -679,8 +679,8 @@ fn installed_model_routes_pad_sound_to_the_shared_audio_core() {
     let board = app.world.find_by_id("marble_play_board").unwrap();
     let model = app.world.get::<MarbleBoard>(board).unwrap().model.clone();
     model.adjust_pitch(1);
-    assert!(matches!(core.pop(), Some(AudioCommand::Tone(_))));
-    assert!(matches!(core.pop(), Some(AudioCommand::Tone(_))));
+    assert!(matches!(core.pop(), Some(AudioCommand::Tone { .. })));
+    assert!(matches!(core.pop(), Some(AudioCommand::Tone { .. })));
     assert_eq!(core.pop(), None);
 }
 
@@ -974,7 +974,7 @@ fn external_mute_updates_shared_state_without_playing_a_pad() {
         crate::__macro_support::flush_entity_events(world).unwrap();
     };
     assert_eq!(core.pop(), Some(AudioCommand::SetMuted(false)));
-    assert!(matches!(core.pop(), Some(AudioCommand::Tone(_))));
+    assert!(matches!(core.pop(), Some(AudioCommand::Tone { .. })));
 }
 
 #[test]

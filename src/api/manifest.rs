@@ -1034,6 +1034,7 @@ crate::native_manifest! {
         crate::audio::bank::NoteEvent,
         crate::audio::bus::MixBus,
         crate::audio::bus::DuckConfig,
+        crate::audio::state::AudioState,
         crate::audio::state::AudioStateSignal,
         crate::audio::handle::AudioHandle,
     ];

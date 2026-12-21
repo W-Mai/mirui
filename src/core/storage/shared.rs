@@ -1,6 +1,6 @@
+use ::core::cell::RefCell;
 use alloc::rc::Rc;
 use alloc::vec::Vec;
-use core::cell::RefCell;
 
 use super::{Storage, StorageError, StorageHandle, WriteOutcome};
 
@@ -10,17 +10,18 @@ use super::{Storage, StorageError, StorageHandle, WriteOutcome};
 /// `.tmp` writer contention when both [`crate::core::persistence::PersistencePlugin`]
 /// and auxiliary key-value code write to one store.
 #[derive(Clone)]
-pub struct SharedStorage(Rc<RefCell<StorageHandle>>);
+pub struct SharedStorage(Rc<RefCell<dyn Storage>>);
 
 impl SharedStorage {
     /// Wrap a concrete [`Storage`] backend in a clonable shared handle.
     pub fn new(storage: impl Storage + 'static) -> Self {
-        Self::from_handle(storage.into_handle())
+        let inner: Rc<RefCell<dyn Storage>> = Rc::new(RefCell::new(storage));
+        Self(inner)
     }
 
     /// Wrap a type-erased [`StorageHandle`] in a clonable shared handle.
     pub fn from_handle(handle: StorageHandle) -> Self {
-        Self(Rc::new(RefCell::new(handle)))
+        Self::new(handle)
     }
 }
 

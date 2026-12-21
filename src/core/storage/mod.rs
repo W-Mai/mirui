@@ -40,7 +40,7 @@ pub use stream::{Reader, StreamingStorage, Writer};
 mod local;
 
 #[cfg(feature = "std")]
-pub use file::FileStorage;
+pub use file::{FileStorage, FileStorageOpen, FileStorageOptions, QuarantinedStore};
 
 #[cfg(all(feature = "web-canvas", target_arch = "wasm32"))]
 pub use local::LocalStorageStorage;

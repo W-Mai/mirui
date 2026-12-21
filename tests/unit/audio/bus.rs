@@ -8,8 +8,8 @@ fn queue_preserves_command_order() {
     let mut bus = AudioBus::<4>::new();
     assert!(bus.play(A));
     assert!(bus.play(B));
-    assert_eq!(bus.pop(), Some(AudioCommand::Play { cue: A, gain: 255 }));
-    assert_eq!(bus.pop(), Some(AudioCommand::Play { cue: B, gain: 255 }));
+    assert_eq!(bus.pop(), Some(AudioCommand::play(A)));
+    assert_eq!(bus.pop(), Some(AudioCommand::play(B)));
     assert_eq!(bus.pop(), None);
 }
 
@@ -20,7 +20,7 @@ fn priority_command_replaces_disposable_play_when_full() {
     bus.play(B);
     assert!(bus.set_muted(true));
     assert_eq!(bus.saturation_count(), 1);
-    assert_eq!(bus.pop(), Some(AudioCommand::Play { cue: B, gain: 255 }));
+    assert_eq!(bus.pop(), Some(AudioCommand::play(B)));
     assert_eq!(bus.pop(), Some(AudioCommand::SetMuted(true)));
 }
 
@@ -73,14 +73,19 @@ fn direct_tones_share_the_bounded_command_queue() {
     assert!(bus.tone(tone));
     assert!(!bus.tone(tone));
     assert_eq!(bus.saturation_count(), 1);
-    assert_eq!(bus.pop(), Some(AudioCommand::Tone(tone)));
+    assert_eq!(bus.pop(), Some(AudioCommand::tone(tone)));
 }
 
 #[test]
-fn mix_bus_clamps_out_of_range_and_tracks_per_bus_gains() {
-    assert_eq!(MixBus::new(0), MixBus::SFX);
-    assert_eq!(MixBus::new(1), MixBus::MUSIC);
-    assert_eq!(MixBus::new(99).get(), (MIX_BUS_COUNT - 1) as u8);
+fn mix_bus_rejects_out_of_range_and_tracks_per_bus_gains() {
+    assert_eq!(MixBus::new(0), Some(MixBus::SFX));
+    assert_eq!(MixBus::new(1), Some(MixBus::MUSIC));
+    assert_eq!(
+        MixBus::new((MIX_BUS_COUNT - 1) as u8).map(MixBus::get),
+        Some((MIX_BUS_COUNT - 1) as u8)
+    );
+    assert_eq!(MixBus::new(MIX_BUS_COUNT as u8), None);
+    assert_eq!(MixBus::new(99), None);
 
     let mut bus = AudioBus::<4>::new();
     assert_eq!(bus.bus_gain(MixBus::MUSIC), 255);
@@ -120,7 +125,7 @@ fn cue_gain_and_ducking_coalesce_by_target_and_outrank_disposable_plays() {
     assert_eq!(bus.pending(), 2);
     assert_eq!(
         bus.pop(),
-        Some(AudioCommand::PlayOn {
+        Some(AudioCommand::Play {
             cue: B,
             bus: MixBus::MUSIC,
             gain: 180,
@@ -141,4 +146,82 @@ fn cue_gain_and_ducking_coalesce_by_target_and_outrank_disposable_plays() {
         bus.pop(),
         Some(AudioCommand::SetCueGain { cue: A, gain: 160 })
     );
+}
+
+#[test]
+fn bus_submit_drain_and_handle_state_updates_allocate_zero_bytes() {
+    use super::super::{SharedAudioCore, Waveform};
+
+    let mut bus = AudioBus::<8>::new();
+    let tone = AudioTone::new(69, Waveform::Sine, 120, 180);
+
+    let core = SharedAudioCore::new(AudioBus::<8>::new());
+    let handle = SharedAudioCore::handle(&core);
+    let signal = core.state_signal();
+
+    let allocs = crate::test_support::tracked_allocations(|| {
+        for step in 0_u8..16 {
+            assert!(bus.submit(AudioCommand::play(A)));
+            assert!(bus.play_on_bus(B, MixBus::MUSIC));
+            assert!(bus.tone_on_bus(tone, MixBus::UI));
+            assert!(bus.submit(AudioCommand::SetBusGain {
+                bus: MixBus::MUSIC,
+                gain: step.wrapping_mul(13),
+            }));
+            let drained = bus.drain().count();
+            assert_eq!(drained, 4);
+
+            assert!(handle.play_on_bus(B, MixBus::MUSIC));
+            assert!(handle.tone_on_bus(tone, MixBus::VOICE));
+            assert!(handle.set_bus_gain(MixBus::MUSIC, step.wrapping_mul(17)));
+            assert!(handle.set_master_gain(step.wrapping_mul(11)));
+            assert!(handle.set_muted(step % 2 == 0));
+            let snapshot = signal.get_untracked();
+            assert_eq!(snapshot.bus_gain(MixBus::MUSIC), step.wrapping_mul(17));
+            assert_eq!(
+                snapshot.bus_gains[MixBus::MUSIC.index()],
+                step.wrapping_mul(17)
+            );
+            assert_eq!(snapshot.master_gain, step.wrapping_mul(11));
+            assert_eq!(snapshot.muted, step % 2 == 0);
+            while core.pop().is_some() {}
+        }
+    });
+    assert_eq!(allocs, 0);
+}
+
+#[test]
+fn full_state_queue_never_evicts_state_controls_or_desyncs_cached_state() {
+    let mut bus = AudioBus::<2>::new();
+    assert!(bus.set_muted(true));
+    assert!(bus.set_master_gain(100));
+    // Updating an already-queued state slot coalesces in place even when full.
+    assert!(bus.set_master_gain(110));
+    assert_eq!(bus.saturation_count(), 0);
+    // Distinct state control cannot evict SetMuted or SetMasterGain; it is rejected
+    // without mutating cached bus_gain so cached state matches drained commands.
+    assert!(!bus.set_bus_gain(MixBus::MUSIC, 64));
+    assert_eq!(bus.saturation_count(), 1);
+    assert!(bus.is_muted());
+    assert_eq!(bus.master_gain(), 110);
+    assert_eq!(bus.bus_gain(MixBus::MUSIC), u8::MAX);
+    assert_eq!(bus.pending(), 2);
+    assert_eq!(bus.pop(), Some(AudioCommand::SetMuted(true)));
+    assert_eq!(bus.pop(), Some(AudioCommand::SetMasterGain(110)));
+    assert_eq!(bus.pop(), None);
+
+    // Non-state priority commands (e.g. Stop) may still be evicted to admit a state control.
+    assert!(bus.stop(A));
+    assert!(bus.set_muted(false));
+    assert!(bus.set_bus_gain(MixBus::MUSIC, 64));
+    assert_eq!(bus.bus_gain(MixBus::MUSIC), 64);
+    assert_eq!(bus.pop(), Some(AudioCommand::SetMuted(false)));
+    assert_eq!(
+        bus.pop(),
+        Some(AudioCommand::SetBusGain {
+            bus: MixBus::MUSIC,
+            gain: 64,
+        })
+    );
+    assert_eq!(bus.pop(), None);
 }

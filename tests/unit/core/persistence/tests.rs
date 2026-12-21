@@ -44,7 +44,8 @@ fn autosave_runs_at_frame_boundaries_and_suspend_without_a_clock() {
     app.world
         .resource_mut::<PersistenceRegistry>()
         .unwrap()
-        .autosave(0);
+        .autosave(0)
+        .unwrap();
     NOW.set(10_000);
     app.tick();
     assert_eq!(saves.get(), 2);
@@ -64,8 +65,8 @@ fn signal_round_trip_through_storage() {
     let count_back = Signal::new(0i32);
     let (_, mut restored) = fresh_world();
     core::mem::swap(
-        &mut restored.core.borrow_mut().storage,
-        &mut reg.core.borrow_mut().storage,
+        &mut restored.shared.core.borrow_mut().storage,
+        &mut reg.shared.core.borrow_mut().storage,
     );
     restored.signal("count", count_back.clone()).unwrap();
     assert_eq!(count_back.get_untracked(), 42);
@@ -75,7 +76,7 @@ fn signal_round_trip_through_storage() {
 fn signal_first_register_seeds_from_disk() {
     let (_, mut reg) = fresh_world();
     write_value(
-        &mut *reg.core.borrow_mut().storage,
+        &mut *reg.shared.core.borrow_mut().storage,
         "score",
         &postcard::to_allocvec(&99u32).unwrap(),
     )
@@ -94,10 +95,14 @@ fn save_single_key_skips_other_items() {
     reg.signal("b", b.clone()).unwrap();
     a.set(10);
     b.set(20);
-    reg.core.borrow_mut().save_key(Some(&world), "a").unwrap();
+    reg.shared
+        .core
+        .borrow_mut()
+        .save_key(Some(&world), "a")
+        .unwrap();
 
-    let storage_a = read_value(&*reg.core.borrow().storage, "a").unwrap();
-    let storage_b = read_value(&*reg.core.borrow().storage, "b").unwrap();
+    let storage_a = read_value(&*reg.shared.core.borrow().storage, "a").unwrap();
+    let storage_b = read_value(&*reg.shared.core.borrow().storage, "b").unwrap();
     let decoded_a: i32 = postcard::from_bytes(&storage_a.expect("a written")).unwrap();
     assert_eq!(decoded_a, 10);
     assert!(storage_b.is_none(), "save(\"a\") must not flush b");
@@ -107,7 +112,10 @@ fn save_single_key_skips_other_items() {
 fn unknown_key_returns_unregistered() {
     let (world, reg) = fresh_world();
     assert_eq!(
-        reg.core.borrow_mut().save_key(Some(&world), "missing-key"),
+        reg.shared
+            .core
+            .borrow_mut()
+            .save_key(Some(&world), "missing-key"),
         Err(PersistenceError::Unregistered)
     );
 }
@@ -115,7 +123,8 @@ fn unknown_key_returns_unregistered() {
 #[test]
 fn corrupt_payload_prevents_registration_and_overwrite() {
     let (world, mut reg) = fresh_world();
-    reg.core
+    reg.shared
+        .core
         .borrow_mut()
         .storage
         .write("count", b"garbage")
@@ -132,7 +141,7 @@ fn corrupt_payload_prevents_registration_and_overwrite() {
     );
     reg.save_all(&world).unwrap();
     assert_eq!(
-        reg.core.borrow().storage.read("count"),
+        reg.shared.core.borrow().storage.read("count"),
         Ok(Some(b"garbage".to_vec()))
     );
 }
@@ -146,7 +155,8 @@ fn bytes_escape_hatch_round_trip() {
     let captured_save = captured.clone();
     let captured_restore = captured.clone();
     // Raw bytes — no VALUE_VERSION frame.
-    reg.core
+    reg.shared
+        .core
         .borrow_mut()
         .storage
         .write("custom", b"\x05")
@@ -166,6 +176,7 @@ fn bytes_escape_hatch_round_trip() {
     captured.set(9);
     reg.save_all(&world).unwrap();
     let stored = reg
+        .shared
         .core
         .borrow()
         .storage
@@ -203,7 +214,7 @@ fn plugin_restores_before_return_and_reuses_mutable_save_callbacks() {
         app.suspend();
         let registry = app.world.resource::<PersistenceRegistry>().unwrap();
         assert_eq!(
-            registry.core.borrow().storage.read("custom"),
+            registry.shared.core.borrow().storage.read("custom"),
             Ok(Some(vec![expected]))
         );
         app.resume();
@@ -213,7 +224,8 @@ fn plugin_restores_before_return_and_reuses_mutable_save_callbacks() {
 #[test]
 fn unrecognized_framing_does_not_register_a_save_endpoint() {
     let (_, mut reg) = fresh_world();
-    reg.core
+    reg.shared
+        .core
         .borrow_mut()
         .storage
         .write("k", &[99, 0x10, 0x00, 0x00, 0x00])
@@ -224,7 +236,7 @@ fn unrecognized_framing_does_not_register_a_save_endpoint() {
         Err(PersistenceError::InvalidArchive)
     );
     assert_eq!(v.get_untracked(), 7);
-    assert!(reg.core.borrow().items.is_empty());
+    assert!(reg.shared.core.borrow().items.is_empty());
 }
 
 #[test]
@@ -259,7 +271,7 @@ fn failed_item_does_not_block_others_and_is_retried() {
 
     let (world, mut registry) = fresh_world();
     let fail = Rc::new(Cell::new(true));
-    registry.core.borrow_mut().storage = Box::new(FailingStorage {
+    registry.shared.core.borrow_mut().storage = Box::new(FailingStorage {
         inner: MemoryStorage::new(),
         fail: fail.clone(),
     });
@@ -268,6 +280,7 @@ fn failed_item_does_not_block_others_and_is_retried() {
         Err(PersistenceError::Storage(StorageError::Unavailable))
     );
     registry
+        .shared
         .core
         .borrow_mut()
         .storage
@@ -287,24 +300,27 @@ fn failed_item_does_not_block_others_and_is_retried() {
     registry
         .bytes("other", || Some(vec![2]), |_| Ok(()))
         .unwrap();
-    assert_eq!(registry.core.borrow().items.len(), 2);
+    assert_eq!(registry.shared.core.borrow().items.len(), 2);
     assert_eq!(
         registry.save_all(&world),
         Err(PersistenceError::Storage(StorageError::Io))
     );
-    assert_eq!(registry.core.borrow().storage.read("retry"), Ok(None));
     assert_eq!(
-        registry.core.borrow().storage.read("other"),
+        registry.shared.core.borrow().storage.read("retry"),
+        Ok(None)
+    );
+    assert_eq!(
+        registry.shared.core.borrow().storage.read("other"),
         Ok(Some(vec![2]))
     );
     assert_eq!(
-        registry.core.borrow().storage.read("rejected"),
+        registry.shared.core.borrow().storage.read("rejected"),
         Ok(Some(vec![9]))
     );
     fail.set(false);
     registry.save_all(&world).unwrap();
     assert_eq!(
-        registry.core.borrow().storage.read("retry"),
+        registry.shared.core.borrow().storage.read("retry"),
         Ok(Some(vec![1]))
     );
 }
@@ -325,7 +341,7 @@ fn flush_retains_the_registry_allocation() {
     assert_eq!(allocations, 0);
     let registry = world.resource::<PersistenceRegistry>().unwrap();
     assert_eq!(registry as *const _, address);
-    assert_eq!(registry.core.borrow().items.len(), 1);
+    assert_eq!(registry.shared.core.borrow().items.len(), 1);
 }
 
 #[test]
@@ -355,7 +371,7 @@ fn flush_restores_the_registry_when_a_save_callback_unwinds() {
     flush_and_stamp(&mut world, Some(20));
     let registry = world.resource::<PersistenceRegistry>().unwrap();
     assert_eq!(
-        registry.core.borrow().storage.read("custom"),
+        registry.shared.core.borrow().storage.read("custom"),
         Ok(Some(vec![7]))
     );
 }
@@ -501,4 +517,211 @@ fn reentrant_persistence_handle_save_returns_model_busy() {
         .unwrap();
     handle.save("reentrant").unwrap();
     assert_eq!(*seen.borrow(), Some(Err(PersistenceError::ModelBusy)));
+}
+
+#[test]
+fn last_error_signal_effect_can_read_status_without_borrow_conflict() {
+    use crate::core::reactive::Effect;
+    use crate::core::storage::{SharedStorage, StorageError, WriteOutcome};
+    use core::cell::Cell;
+
+    #[derive(Clone)]
+    struct FailSwitch {
+        inner: SharedStorage,
+        fail: Rc<Cell<bool>>,
+    }
+    impl Storage for FailSwitch {
+        fn read(&self, key: &str) -> Result<Option<Vec<u8>>, StorageError> {
+            self.inner.read(key)
+        }
+        fn write(&mut self, key: &str, value: &[u8]) -> Result<WriteOutcome, StorageError> {
+            if self.fail.get() {
+                return Err(StorageError::Io);
+            }
+            self.inner.write(key, value)
+        }
+        fn remove(&mut self, key: &str) -> Result<(), StorageError> {
+            self.inner.remove(key)
+        }
+    }
+
+    let fail = Rc::new(Cell::new(false));
+    let store = FailSwitch {
+        inner: MemoryStorage::new().into_shared(),
+        fail: fail.clone(),
+    };
+    let mut app = App::headless(16, 16);
+    app.add_plugin(PersistencePlugin::new(store));
+    let profile = app.add_model(SyncProfile { score: 1 }).finish();
+    let handle = app.persistence_handle().expect("handle installed");
+    let err_sig = handle.last_error_signal().expect("error signal");
+
+    let observed_status = Rc::new(RefCell::new(PersistenceStatus::Unavailable));
+    let observed_err = Rc::new(RefCell::new(None));
+    let h_obs = handle.clone();
+    let p_obs = profile.clone();
+    let st_obs = observed_status.clone();
+    let err_obs = observed_err.clone();
+    let _effect = Effect::new(move || {
+        *err_obs.borrow_mut() = err_sig.get();
+        // Reading status and last_error inside an effect triggered by record_save_result
+        // must never panic with BorrowMutError or observe ModelBusy.
+        *st_obs.borrow_mut() = h_obs.status(&p_obs);
+    });
+
+    fail.set(true);
+    assert_eq!(
+        handle.save(&profile),
+        Err(PersistenceError::Storage(StorageError::Io))
+    );
+    crate::core::reactive::flush_signal_dirty(&mut app.world);
+    assert_eq!(
+        *observed_err.borrow(),
+        Some(PersistenceError::Storage(StorageError::Io))
+    );
+    assert_eq!(
+        *observed_status.borrow(),
+        PersistenceStatus::Failed {
+            error: PersistenceError::Storage(StorageError::Io),
+            protected: false,
+        }
+    );
+
+    fail.set(false);
+    handle.save(&profile).unwrap();
+    crate::core::reactive::flush_signal_dirty(&mut app.world);
+    assert_eq!(*observed_err.borrow(), None);
+    assert_eq!(*observed_status.borrow(), PersistenceStatus::Clean);
+}
+
+#[test]
+fn last_error_signal_remains_accessible_while_persistence_core_is_borrowed() {
+    let mut app = App::headless(16, 16);
+    app.add_plugin(PersistencePlugin::new(MemoryStorage::new()));
+    let handle = app.persistence_handle().expect("handle installed");
+    let nested = handle.clone();
+    let signal_accessible = Rc::new(RefCell::new(false));
+    let flag = signal_accessible.clone();
+    app.persistence()
+        .register_bytes(
+            "probe",
+            move || {
+                *flag.borrow_mut() = nested.last_error_signal().is_some();
+                Some(alloc::vec![1])
+            },
+            |_| Ok(()),
+        )
+        .unwrap();
+    handle.save("probe").unwrap();
+    assert!(*signal_accessible.borrow());
+}
+
+#[test]
+fn handle_save_all_skips_world_only_resources_without_polluting_last_error() {
+    use crate::core::storage::{SharedStorage, StorageError, WriteOutcome};
+    use core::cell::Cell;
+
+    #[derive(serde::Serialize, serde::Deserialize, Debug, PartialEq)]
+    struct AppSettings {
+        volume: u8,
+    }
+
+    #[derive(Clone)]
+    struct FailSwitch {
+        inner: SharedStorage,
+        fail: Rc<Cell<bool>>,
+    }
+    impl Storage for FailSwitch {
+        fn read(&self, key: &str) -> Result<Option<Vec<u8>>, StorageError> {
+            self.inner.read(key)
+        }
+        fn write(&mut self, key: &str, value: &[u8]) -> Result<WriteOutcome, StorageError> {
+            if self.fail.get() {
+                return Err(StorageError::Io);
+            }
+            self.inner.write(key, value)
+        }
+        fn remove(&mut self, key: &str) -> Result<(), StorageError> {
+            self.inner.remove(key)
+        }
+    }
+
+    let backing = MemoryStorage::new().into_shared();
+    let fail = Rc::new(Cell::new(false));
+    let store = FailSwitch {
+        inner: backing.clone(),
+        fail: fail.clone(),
+    };
+    let mut app = App::headless(16, 16);
+    app.add_resource(AppSettings { volume: 42 });
+    let sig = Signal::new(9_u32);
+    app.add_plugin(
+        PersistencePlugin::new(store)
+            .resource::<AppSettings>("settings")
+            .signal("counter", sig.clone()),
+    );
+    let profile = app.add_model(SyncProfile { score: 77 }).finish();
+    let handle = app.persistence_handle().expect("handle installed");
+    let err_sig = handle.last_error_signal().expect("error signal");
+
+    sig.set(123);
+    assert_eq!(handle.save_all(), Ok(()));
+    assert_eq!(handle.last_error(), None);
+    assert_eq!(err_sig.get_untracked(), None);
+    assert_eq!(handle.status(&profile), PersistenceStatus::Clean);
+    assert!(backing.read("profile").unwrap().is_some());
+    assert!(backing.read("counter").unwrap().is_some());
+    assert_eq!(backing.read("settings").unwrap(), None);
+
+    // Real storage errors still propagate and update last_error_signal even when
+    // World-only resources are registered alongside models and signals.
+    fail.set(true);
+    sig.set(124);
+    assert_eq!(
+        handle.save_all(),
+        Err(PersistenceError::Storage(StorageError::Io))
+    );
+    assert_eq!(
+        handle.last_error(),
+        Some(PersistenceError::Storage(StorageError::Io))
+    );
+    assert_eq!(
+        err_sig.get_untracked(),
+        Some(PersistenceError::Storage(StorageError::Io))
+    );
+
+    // Full Persistence::save_all with &World recovers and flushes the resource as well.
+    fail.set(false);
+    app.persistence().save_all().unwrap();
+    assert!(backing.read("settings").unwrap().is_some());
+    assert_eq!(handle.last_error(), None);
+}
+
+#[test]
+fn bytes_restore_callback_can_query_handle_status_without_model_busy() {
+    let mut backing = MemoryStorage::new().into_shared();
+    backing.write("custom", b"seed").unwrap();
+
+    let mut app = App::headless(16, 16);
+    app.add_plugin(PersistencePlugin::new(backing));
+    let profile = app.add_model(SyncProfile { score: 5 }).finish();
+    let handle = app.persistence_handle().expect("handle installed");
+
+    let observed = Rc::new(RefCell::new(PersistenceStatus::Unavailable));
+    let observed_cb = observed.clone();
+    let h_cb = handle.clone();
+    let p_cb = profile.clone();
+    app.persistence()
+        .register_bytes(
+            "custom",
+            || None,
+            move |bytes| {
+                assert_eq!(bytes, b"seed");
+                *observed_cb.borrow_mut() = h_cb.status(&p_cb);
+                Ok(())
+            },
+        )
+        .unwrap();
+
+    assert_eq!(*observed.borrow(), PersistenceStatus::Pending);
 }

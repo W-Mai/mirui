@@ -1,9 +1,9 @@
+use ::core::cell::RefCell;
 use alloc::rc::{Rc, Weak};
-use core::cell::RefCell;
 
 use super::{
     AudioBus, AudioCommand, AudioOutputState, AudioState, AudioStateSignal, AudioTone, CueId,
-    DuckConfig, MixBus,
+    DEFAULT_VOICE_PRIORITY, DuckConfig, MixBus,
 };
 use crate::core::model::{BindType, BindingOwner, SharedValue};
 
@@ -22,15 +22,19 @@ pub struct AudioHandle(Weak<dyn AudioControl>);
 #[mirui::native]
 impl AudioHandle {
     pub fn play(&self, cue: CueId) -> bool {
-        self.submit(AudioCommand::Play { cue, gain: u8::MAX })
+        self.submit(AudioCommand::play(cue))
     }
 
     pub fn play_with_gain(&self, cue: CueId, gain: u8) -> bool {
-        self.submit(AudioCommand::Play { cue, gain })
+        self.play_on(cue, MixBus::SFX, gain, DEFAULT_VOICE_PRIORITY)
+    }
+
+    pub fn play_on_bus(&self, cue: CueId, bus: MixBus) -> bool {
+        self.play_on(cue, bus, u8::MAX, DEFAULT_VOICE_PRIORITY)
     }
 
     pub fn play_on(&self, cue: CueId, bus: MixBus, gain: u8, priority: u8) -> bool {
-        self.submit(AudioCommand::PlayOn {
+        self.submit(AudioCommand::Play {
             cue,
             bus,
             gain,
@@ -39,11 +43,15 @@ impl AudioHandle {
     }
 
     pub fn tone(&self, tone: AudioTone) -> bool {
-        self.submit(AudioCommand::Tone(tone))
+        self.submit(AudioCommand::tone(tone))
+    }
+
+    pub fn tone_on_bus(&self, tone: AudioTone, bus: MixBus) -> bool {
+        self.tone_on(tone, bus, DEFAULT_VOICE_PRIORITY)
     }
 
     pub fn tone_on(&self, tone: AudioTone, bus: MixBus, priority: u8) -> bool {
-        self.submit(AudioCommand::ToneOn {
+        self.submit(AudioCommand::Tone {
             tone,
             bus,
             priority,
@@ -169,33 +177,7 @@ impl<const N: usize> SharedAudioCore<N> {
 
 impl<const N: usize> AudioControl for SharedAudioCore<N> {
     fn submit(&self, command: AudioCommand) -> bool {
-        let accepted = {
-            let mut bus = self.bus.borrow_mut();
-            match command {
-                AudioCommand::Play { cue, gain } => bus.play_with_gain(cue, gain),
-                AudioCommand::PlayOn {
-                    cue,
-                    bus: mix_bus,
-                    gain,
-                    priority,
-                } => bus.play_on(cue, mix_bus, gain, priority),
-                AudioCommand::Tone(tone) => bus.tone(tone),
-                AudioCommand::ToneOn {
-                    tone,
-                    bus: mix_bus,
-                    priority,
-                } => bus.tone_on(tone, mix_bus, priority),
-                AudioCommand::Stop { cue } => bus.stop(cue),
-                AudioCommand::StopBus { bus: mix_bus } => bus.stop_bus(mix_bus),
-                AudioCommand::StopAll => bus.stop_all(),
-                AudioCommand::SetMasterGain(gain) => bus.set_master_gain(gain),
-                AudioCommand::SetBusGain { bus: mix_bus, gain } => bus.set_bus_gain(mix_bus, gain),
-                AudioCommand::SetCueGain { cue, gain } => bus.set_cue_gain(cue, gain),
-                AudioCommand::SetDucking(config) => bus.set_ducking(config),
-                AudioCommand::ClearDucking { target_bus } => bus.clear_ducking(target_bus),
-                AudioCommand::SetMuted(muted) => bus.set_muted(muted),
-            }
-        };
+        let accepted = self.bus.borrow_mut().submit(command);
         if accepted {
             self.publish_state();
         }
