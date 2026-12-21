@@ -608,11 +608,13 @@ fn compose_top_strip(hud: model!(PreviewHud), state: HostRef) -> Entity {
 fn compose_floating_hint(hud: model!(PreviewHud)) -> Entity {
     ui! {
         Row (
+            id: "studio_floating_hint_bar",
             position: Position::Absolute,
             left: 0,
             top: 10,
             width: Dimension::FULL,
-            padding: Padding::hv_px(12, 0),
+            height: 24,
+            padding: Padding::hv_px(10, 0),
             align: AlignItems::Center
         ) [
             IgnoreHitTest,
@@ -622,10 +624,11 @@ fn compose_floating_hint(hud: model!(PreviewHud)) -> Entity {
                     || !hud.stub_badge().is_empty()
             } {
                 Row (
+                    id: "studio_floating_hint_pill",
                     height: 24,
-                    padding: Padding::hv_px(9, 0),
-                    gap: 6,
-                    border_radius: 7,
+                    padding: Padding::hv_px(4, 0),
+                    gap: 0,
+                    border_radius: 8,
                     border_width: 1,
                     border_color: ${
                         if !hud.flash_note().is_empty() {
@@ -652,36 +655,46 @@ fn compose_floating_hint(hud: model!(PreviewHud)) -> Entity {
                     StudioElevation { strength: 1 },
                     BackgroundBlur::new(6),
                 ] {
-                    Text (
-                        ${
-                            if !hud.flash_note().is_empty() {
-                                hud.flash_note().clone()
-                            } else if !hud.hover_label().is_empty() {
-                                hud.hover_label().clone()
-                            } else {
-                                hud.stub_badge().clone()
-                            }
-                        },
-                        text_color: ${
-                            if !hud.flash_note().is_empty() {
-                                OK
-                            } else if !hud.hover_label().is_empty() {
-                                INK
-                            } else {
-                                WARN
-                            }
-                        },
-                        font_size: 10,
-                        paragraph: label()
-                    )
+                    Row (
+                        padding: Padding::hv_px(5, 0),
+                        align: AlignItems::Center,
+                        shrink: Fixed::ZERO
+                    ) [
+                        IgnoreHitTest,
+                    ] {
+                        Text (
+                            ${
+                                if !hud.flash_note().is_empty() {
+                                    hud.flash_note().clone()
+                                } else if !hud.hover_label().is_empty() {
+                                    hud.hover_label().clone()
+                                } else {
+                                    hud.stub_badge().clone()
+                                }
+                            },
+                            text_color: ${
+                                if !hud.flash_note().is_empty() {
+                                    OK
+                                } else if !hud.hover_label().is_empty() {
+                                    INK
+                                } else {
+                                    WARN
+                                }
+                            },
+                            font_size: 10,
+                            paragraph: label()
+                        )
+                    }
                     if ${ hud.flash_note().is_empty() && !hud.hover_key().is_empty() } {
                         Row (
-                            height: 15,
-                            padding: Padding::hv_px(5, 0),
+                            height: 16,
+                            min_width: 16,
+                            padding: Padding::hv_px(4, 0),
                             border_radius: 4,
                             border: (BORDER, 1),
                             bg_color: KEYCAP,
                             align: AlignItems::Center,
+                            justify: JustifyContent::Center,
                             shrink: Fixed::ZERO
                         ) [
                             IgnoreHitTest,

@@ -402,11 +402,12 @@ fn preview_pure_mirx_assets_font_image_vector_and_frames() {
     ]);
     assert_eq!((ihdr_w, ihdr_h), (8, 32));
 
-    // Also render Asset mode through the full Studio Host Chrome (full-bleed checkerboard + frosted dock).
-    let asset_chrome_png = std::env::var_os("MIRCC_STUDIO_DUMP_DIR")
+    // Also render Asset mode through the full Studio Host Chrome (Dark frosted dock + Light hover hint).
+    let asset_dump_dir = std::env::var_os("MIRCC_STUDIO_DUMP_DIR")
         .map(PathBuf::from)
-        .unwrap_or_else(|| dir.clone())
-        .join("18-studio-asset-frosted-dock-760x480.png");
+        .unwrap_or_else(|| dir.clone());
+    let _ = std::fs::create_dir_all(&asset_dump_dir);
+    let asset_chrome_png = asset_dump_dir.join("18-studio-asset-frosted-dock-760x480.png");
     let mut asset_session =
         PreviewSession::open_interactive(PreviewConfig::new(&pack_mirx)).unwrap();
     asset_session.resize_guest(760, 480 - mircc::preview::hud::HUD_HEIGHT as u16);
@@ -423,6 +424,28 @@ fn preview_pure_mirx_assets_font_image_vector_and_frames() {
     )
     .expect("render asset studio chrome with frosted dock");
     assert_valid_png(&asset_chrome_png);
+
+    // Light theme asset preview with top-left floating hover hint (`All Assets Grid [A]`).
+    let asset_light_hover_png = asset_dump_dir.join("18b-studio-asset-light-hover-760x480.png");
+    let mut asset_light_session = PreviewSession::open_interactive(
+        PreviewConfig::new(&pack_mirx).with_theme(PreviewTheme::Light),
+    )
+    .unwrap();
+    asset_light_session.resize_guest(760, 480 - mircc::preview::hud::HUD_HEIGHT as u16);
+    mircc::preview::hud::render_studio_chrome_snapshot_with_options(
+        asset_light_session,
+        760,
+        480,
+        mircc::preview::hud::StudioSnapshotOptions {
+            scale: 1,
+            studio_light: true,
+            hover_pos: Some((32, 18)),
+            ..Default::default()
+        },
+        &asset_light_hover_png,
+    )
+    .expect("render light asset studio chrome with hover hint");
+    assert_valid_png(&asset_light_hover_png);
 
     let _ = std::fs::remove_dir_all(&dir);
 }
@@ -588,6 +611,29 @@ fn studio_chrome_renders_locked_hud_narrow_window_and_diagnostic_drawer() {
     )
     .expect("render snap hover studio chrome");
     assert_valid_png(&snap_hover_png);
+
+    // 1c. Light theme with hover over floating dock button (`Play / Pause [Space]`)
+    let session_light_hover = PreviewSession::open(
+        PreviewConfig::new(&src)
+            .with_theme(PreviewTheme::Light)
+            .with_format(PreviewColorFormat::Rgba8888),
+    )
+    .expect("open light hover session");
+    let light_hover_png = out_dir.join("01c-studio-light-hover-800x480.png");
+    mircc::preview::hud::render_studio_chrome_snapshot_with_options(
+        session_light_hover,
+        800,
+        480,
+        mircc::preview::hud::StudioSnapshotOptions {
+            scale: 2,
+            studio_light: true,
+            hover_pos: Some((500, 451)),
+            ..Default::default()
+        },
+        &light_hover_png,
+    )
+    .expect("render light studio chrome with floating hover hint");
+    assert_valid_png(&light_hover_png);
 
     // 2. Narrow 620×340 Studio window WITH hover on floating dock Free Size button:
     //    floating top-left hint must NEVER push or wrap any capsule!

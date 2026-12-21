@@ -108,14 +108,15 @@ pub(crate) fn studio_elevation_view(comp: component!(), paint: paint!(), theme: 
     let quad = paint.quad();
     let is_dark = theme.resolve(CHROME).r < 128;
     let (o1, o2, o3) = if is_dark {
-        (26u8, 44u8, 68u8)
+        (16u8, 28u8, 44u8)
     } else {
-        (10u8, 18u8, 28u8)
+        (4u8, 6u8, 10u8)
     };
     let scale = |v: u8| -> u8 { (u16::from(v) * u16::from(comp.strength.min(2))).min(255) as u8 };
-    // Stay strictly within `BackgroundBlur::new(8)`'s `8px` visual-bounds inflation
-    // so floating frosted pills clear their drop shadow cleanly on hide/resize.
-    for (spread, dy, opa) in [(6, 2, o1), (4, 2, o2), (2, 1, o3)] {
+    // Stay strictly within `BackgroundBlur::new(6)`'s `6px` visual-bounds inflation
+    // (max reach: 2px top, 4px sides, 6px bottom) so floating frosted pills clear
+    // their drop shadow cleanly on hide/resize without heavy concentric rings.
+    for (spread, dy, opa) in [(4, 2, o1), (2, 1, o2), (1, 1, o3)] {
         let s = Fixed::from_int(spread);
         let area = Rect::new(
             rect.x - s,
