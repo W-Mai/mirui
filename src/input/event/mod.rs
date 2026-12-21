@@ -2,6 +2,7 @@ pub(crate) mod binding;
 pub(crate) mod callback;
 pub(crate) mod capacity;
 pub mod contract;
+pub mod drag_drop;
 pub(crate) mod emission;
 pub mod focus;
 pub mod gesture;
@@ -212,7 +213,8 @@ fn has_active_primary_recognizers(world: &World, pointer: (PointerKind, u8)) -> 
 }
 
 fn entity_has_single_gesture_listener(world: &World, entity: Entity) -> bool {
-    runtime::has_entity_listener::<gesture::Tap>(world, entity).unwrap_or(false)
+    world.has::<drag_drop::Draggable>(entity)
+        || runtime::has_entity_listener::<gesture::Tap>(world, entity).unwrap_or(false)
         || runtime::has_entity_listener::<gesture::DragStart>(world, entity).unwrap_or(false)
         || runtime::has_entity_listener::<gesture::DragMove>(world, entity).unwrap_or(false)
         || runtime::has_entity_listener::<gesture::LongPress>(world, entity).unwrap_or(false)

@@ -13,11 +13,15 @@ enum HitShape {
     Quad([Point; 4]),
 }
 
+const HIT_INTERACTIVE: u8 = 1 << 0;
+const HIT_DROP_TARGET: u8 = 1 << 1;
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 struct HitGeometry {
     entity: Entity,
     shape: HitShape,
     scroll_clip: Option<Rect>,
+    flags: u8,
 }
 
 /// Layout-derived input geometry retained between pointer events.
@@ -43,13 +47,27 @@ fn is_hit_target(world: &World, entity: Entity) -> bool {
         && (world.has::<HitTarget>(entity) || world.has::<ScrollOffset>(entity))
 }
 
+fn hit_flags(world: &World, entity: Entity) -> u8 {
+    if world.has::<IgnoreHitTest>(entity) {
+        return 0;
+    }
+    let mut flags = 0;
+    if world.has::<HitTarget>(entity) || world.has::<ScrollOffset>(entity) {
+        flags |= HIT_INTERACTIVE;
+    }
+    if world.has::<super::drag_drop::DropTarget>(entity) {
+        flags |= HIT_DROP_TARGET;
+    }
+    flags
+}
+
 fn count_potential_targets(world: &World, entity: Entity) -> usize {
     if world.get::<crate::ui::Widget>(entity).is_none()
         || world.get::<crate::ui::Style>(entity).is_none()
     {
         return 0;
     }
-    let mut count = usize::from(is_hit_target(world, entity));
+    let mut count = usize::from(hit_flags(world, entity) != 0);
     if let Some(children) = world.get::<crate::ui::Children>(entity) {
         for &child in &children.0 {
             count = count.saturating_add(count_potential_targets(world, child));
@@ -146,6 +164,7 @@ fn register_geometry_watches(world: &mut World) {
         ScrollOffset,
         HitTarget,
         IgnoreHitTest,
+        super::drag_drop::DropTarget,
         crate::ui::Hidden,
         crate::ui::branch::CachedBranchVisibility,
         crate::anim::Exiting,
@@ -250,7 +269,8 @@ fn collect_geometry(
     let (effective_2d, effective_3d) =
         crate::ui::geometry::render_transforms(parent_2d, parent_3d, world, entity, rect);
 
-    if is_hit_target(world, entity) {
+    let flags = hit_flags(world, entity);
+    if flags != 0 {
         let shape = if effective_3d.is_identity() {
             if effective_2d.is_identity() {
                 Some(HitShape::Rect(rect))
@@ -267,6 +287,7 @@ fn collect_geometry(
                 entity,
                 shape,
                 scroll_clip,
+                flags,
             });
         }
     }
@@ -458,7 +479,7 @@ pub fn hit_test(
     let point = Point { x, y };
     let mut hit = None;
     for entry in &geometry.entries {
-        if !is_hit_target(world, entry.entity) {
+        if entry.flags & HIT_INTERACTIVE == 0 || !is_hit_target(world, entry.entity) {
             continue;
         }
         let contains = match entry.shape {
@@ -482,6 +503,67 @@ pub fn hit_test(
         }
     }
     hit
+}
+
+/// Find the topmost visible, enabled [`DropTarget`][super::drag_drop::DropTarget]
+/// matching `group` at logical `(x, y)` while ignoring `dragged_source`'s subtree
+/// and respecting occlusion from higher interactive widgets (such as modal scrims
+/// on [`AppLayer::Top`][crate::app::AppLayer::Top]). Performs zero heap allocations.
+pub(crate) fn hit_test_drop_target(
+    world: &World,
+    x: Fixed,
+    y: Fixed,
+    group: u16,
+    dragged_source: Entity,
+) -> Option<Entity> {
+    let root = crate::app::AppLayers::render_root_in(world)?;
+    let geometry = world
+        .resource::<HitTestGeometry>()
+        .filter(|geometry| !geometry.preparation_blocked && geometry.root == Some(root))?;
+    let point = Point { x, y };
+    let mut best: Option<Entity> = None;
+    for entry in &geometry.entries {
+        if entry.entity == dragged_source
+            || crate::ui::branch::is_in_subtree(world, dragged_source, entry.entity)
+        {
+            continue;
+        }
+        let contains = match entry.shape {
+            HitShape::Rect(rect) => {
+                inside(rect, point) && entry.scroll_clip.is_none_or(|clip| inside(clip, point))
+            }
+            HitShape::TransformedRect { rect, inverse } => {
+                let probe = inverse.apply_point(point);
+                inside(rect, probe) && entry.scroll_clip.is_none_or(|clip| inside(clip, point))
+            }
+            HitShape::Quad(quad) => {
+                crate::types::transform_3d::point_in_quad(&quad, point)
+                    && entry.scroll_clip.is_none_or(|clip| inside(clip, point))
+            }
+        };
+        if !contains
+            || crate::ui::branch::is_hidden_in_tree(world, entry.entity)
+            || crate::anim::is_exiting_in_tree(world, entry.entity)
+        {
+            continue;
+        }
+        if entry.flags & HIT_DROP_TARGET != 0
+            && world
+                .get::<super::drag_drop::DropTarget>(entry.entity)
+                .is_some_and(|target| target.group == group)
+            && crate::ui::retained::enabled(world, entry.entity)
+            && !super::entity_or_ancestor_disabled(world, entry.entity)
+        {
+            best = Some(entry.entity);
+        } else if entry.flags & HIT_INTERACTIVE != 0
+            && best.is_some_and(|current| {
+                !crate::ui::branch::is_in_subtree(world, current, entry.entity)
+            })
+        {
+            best = None;
+        }
+    }
+    best
 }
 
 /// Map a logical surface coordinate `(x, y)` into `entity`'s pre-transform

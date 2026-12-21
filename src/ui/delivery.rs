@@ -125,6 +125,9 @@ pub fn dispatch_gesture(
     prepare(world);
     let branch = InputBranch::scan(world, event.target())?;
     if branch.is_hidden() || !crate::ui::retained::enabled(world, event.target()) {
+        if matches!(event, GestureEvent::DragCancel { .. }) {
+            crate::input::event::drag_drop::observe_cancel(world, event.target());
+        }
         return Ok(BubbleControl::Allow);
     }
     let _owner_scope = crate::core::reactive::OwnerGuard::enter(world);
@@ -136,6 +139,7 @@ pub fn dispatch_gesture(
         focus.focused = branch.focus_target();
     }
     multi_tap::observe_gesture(world, event, now_ms);
+    crate::input::event::drag_drop::observe_gesture(world, event);
     runtime::initialize(world);
     if matches!(event, GestureEvent::Tap { .. })
         && let Err(error) = flush(world)

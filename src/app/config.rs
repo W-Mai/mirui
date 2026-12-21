@@ -387,6 +387,7 @@ impl<B: Surface, F: ResolveRenderer<B>> AppBuilder<B, F> {
         world.insert_resource(GestureSystem::default());
         world.insert_resource(MultiTapTracker::new());
         world.insert_resource(FocusState::default());
+        world.insert_resource(crate::input::event::drag_drop::DragDropState::default());
         let info = backend.display_info();
         world.insert_resource(info);
         let safe_area = backend.safe_area_insets();

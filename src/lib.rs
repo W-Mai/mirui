@@ -359,6 +359,10 @@ pub mod prelude {
     };
     pub use crate::input::event::KeyboardState;
     pub use crate::input::event::contract::{Event, EventKey};
+    pub use crate::input::event::drag_drop::{
+        ActiveDrag, DragDrop, DragDropState, DragEnter, DragLeave, DragOver, Draggable,
+        DropSelectors, DropTarget,
+    };
     pub use crate::input::event::focus::{
         FocusChanged, FocusDirection, FocusScope, FocusSelectors, Focusable, PointerFocus,
     };
