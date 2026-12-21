@@ -90,21 +90,7 @@ macro_rules! tuple {
 tuple!(A);
 tuple!(A, B);
 
-impl<B: crate::surface::Surface, F: crate::app::RendererFactory<B>> crate::app::App<B, F> {
-    /// Replace the App's input method. Invalid registrations leave the current provider installed.
-    pub fn with_input_method<C: InputMethodCallbacks>(
-        &mut self,
-        method: InputMethod<C>,
-    ) -> &mut Self {
-        let unavailable = self.text_input_unavailable();
-        if let Err(error) = install(&mut self.world, method, unavailable) {
-            crate::warn!(target: "mirui::input", "input-method registration rejected: {:?}", error);
-        }
-        self
-    }
-}
-
-fn install<C: InputMethodCallbacks>(
+pub(crate) fn install<C: InputMethodCallbacks>(
     world: &mut World,
     method: InputMethod<C>,
     unavailable: u8,

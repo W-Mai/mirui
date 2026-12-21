@@ -171,7 +171,7 @@ pub enum FocusDirection {
 
 /// Marks a subtree as a focus navigation scope, optionally trapping keyboard
 /// and directional focus inside it while it is live, visible, and enabled
-/// (for example a modal dialog on [`AppLayer::Top`][crate::app::AppLayer::Top]).
+/// (for example a modal dialog on [`AppLayer::Top`][crate::ui::AppLayer::Top]).
 #[crate::component]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct FocusScope {
@@ -253,7 +253,9 @@ pub fn active_focus_trap(world: &World) -> Option<Entity> {
     if scopes.is_empty() {
         return None;
     }
-    if let Some(layers) = world.resource::<crate::app::AppLayers>() {
+    if let Some(layers) = world.resource::<crate::ui::layers::AppLayers>()
+        && layers.has_live_roots(world)
+    {
         for (_, root) in layers.top_down() {
             if let Some(found) = find_topmost_trap_in_subtree(world, root, 0) {
                 return Some(found);
@@ -282,6 +284,7 @@ fn focus_candidate_eligible(world: &World, entity: Entity, trap: Option<Entity>)
         && world.has::<Focusable>(entity)
         && crate::ui::retained::enabled(world, entity)
         && InputBranch::scan(world, entity).is_ok_and(|branch| branch.allowed())
+        && crate::ui::layers::AppLayers::is_mounted_or_unmanaged(world, entity)
         && trap.is_none_or(|scope| crate::ui::branch::is_in_subtree(world, scope, entity))
 }
 

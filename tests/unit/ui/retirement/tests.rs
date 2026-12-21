@@ -68,6 +68,32 @@ fn root_protection_precedes_mutation_and_does_not_stop_the_command_batch() {
 }
 
 #[test]
+fn root_protection_guards_non_main_layers_their_ancestors_and_stage() {
+    let mut app = App::headless(32, 32);
+    let main = app.spawn_root().id();
+    let top = app.spawn_top_layer().id();
+    let top_ancestor = app.world.spawn_empty();
+    app.world.insert(top_ancestor, Children(vec![top]));
+    app.world.insert(top, Parent(top_ancestor));
+    let top_child = attach(&mut app.world, top);
+    let stage = app
+        .world
+        .resource::<crate::ui::layers::AppLayers>()
+        .and_then(|layers| layers.stage())
+        .expect("multi-layer stage entity");
+
+    despawn_subtree(&mut app.world, top);
+    despawn_subtree(&mut app.world, top_ancestor);
+    despawn_subtree(&mut app.world, stage);
+
+    assert!(app.world.is_alive(main));
+    assert!(app.world.is_alive(top));
+    assert!(app.world.is_alive(top_ancestor));
+    assert!(app.world.is_alive(top_child));
+    assert!(app.world.is_alive(stage));
+}
+
+#[test]
 fn retirement_of_a_deep_bound_tree_needs_no_heap_or_recursive_stack() {
     let mut world = World::new();
     let root = world.spawn_empty();

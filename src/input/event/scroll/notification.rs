@@ -102,9 +102,7 @@ fn baseline(world: &World, entity: Entity) -> Option<Baseline> {
     let offset = *world.get::<ScrollOffset>(entity)?;
     if !retained::enabled(world, entity)
         || !InputBranch::scan(world, entity).is_ok_and(|branch| branch.allowed())
-        || world
-            .resource::<crate::ui::WidgetRoot>()
-            .is_some_and(|root| !crate::ui::branch::is_in_subtree(world, root.0, entity))
+        || !crate::ui::layers::AppLayers::is_mounted_or_unmanaged(world, entity)
     {
         return None;
     }

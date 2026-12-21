@@ -465,7 +465,7 @@ impl TransferService {
             }
             self.faulted = false;
             mirror.seed_model_cache(&app.world, self.active_module_id());
-        } else if app.root.is_some() {
+        } else if app.root().is_some() {
             app.request_redraw();
             report.step = Some(app.try_step());
         }

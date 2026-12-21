@@ -29,7 +29,7 @@ fn paste_completions_do_not_cross_retained_item_rebinding() {
 
     for denied in [false, true] {
         let (mut app, node) = fixture();
-        let root = app.root.unwrap();
+        let root = app.root().unwrap();
         let gate = RetainedEffects::new(&mut app.world, |_, _| true);
         app.world.insert(root, gate);
         let read = start(&mut app, node);

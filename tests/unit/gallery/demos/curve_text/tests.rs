@@ -105,7 +105,7 @@ fn size_events_update_all_path_ranges_while_animation_is_paused() {
     model.toggle_paused();
     assert!(model.paused());
     let phase = model.phase();
-    let root = app.root.expect("root");
+    let root = app.root().expect("root");
     crate::ui::render_system::try_update_layout(
         &mut app.world,
         root,
@@ -185,7 +185,7 @@ fn controls_and_stage_share_the_available_height_at_medium_sizes() {
         [(672, 666, 104, 300), (960, 540, 62, 250)]
     {
         let mut app = fixture();
-        let root = app.root.expect("root");
+        let root = app.root().expect("root");
         crate::ui::render_system::try_update_layout(
             &mut app.world,
             root,

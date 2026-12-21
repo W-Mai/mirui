@@ -24,6 +24,7 @@ use crate::input::event::{BubbleControl, runtime};
 use crate::types::Rect;
 
 mod registration;
+pub(crate) use registration::install as install_input_method;
 pub use registration::{InputMethod, InputMethodCallbacks};
 
 /// Selected producer of text for the focused editor.

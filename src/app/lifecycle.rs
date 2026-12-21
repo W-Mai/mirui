@@ -24,3 +24,18 @@ pub enum SuspendRequest {
 /// and calling `Plugin::on_quit`) before exiting its loop.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct AppExit;
+
+impl crate::ecs::CommandCapacity {
+    /// Reserve a programmatic application exit request (`commands.exit_app()`).
+    pub const fn exit_app(self) -> Self {
+        self.insert_resource::<AppExit>(1)
+    }
+}
+
+impl crate::ecs::commands::DeferredCommands<'_> {
+    /// Request a clean application shutdown at the end of the current input or
+    /// frame boundary.
+    pub fn exit_app(&mut self) {
+        self.insert_resource(AppExit);
+    }
+}

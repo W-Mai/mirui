@@ -209,7 +209,7 @@ fn compute_pointer_target(
     x: crate::types::Fixed,
     y: crate::types::Fixed,
 ) -> Option<Entity> {
-    let root = crate::app::AppLayers::render_root_in(world)?;
+    let root = super::layers::AppLayers::render_root_in(world)?;
     let info = world.resource::<DisplayInfo>()?;
     hit_test(world, root, x, y, info.width, info.height)
 }

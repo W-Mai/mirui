@@ -22,11 +22,11 @@ fn into_backend_resets_root() {
     let mut app = App::headless(64, 64);
     let root = app.spawn_root().id();
     app.set_root(root);
-    assert!(app.root.is_some());
+    assert!(app.root().is_some());
 
     let backend = app.into_backend();
     let app = App::new(backend);
-    assert!(app.root.is_none());
+    assert!(app.root().is_none());
 }
 
 #[test]
@@ -72,7 +72,7 @@ fn swap_cycle_leaves_a_rooted_app() {
         let app = guard
             .as_ref()
             .expect("swap must restore the app, never leave None");
-        assert!(app.root.is_some(), "rebuilt app must have a root");
+        assert!(app.root().is_some(), "rebuilt app must have a root");
     }
 }
 

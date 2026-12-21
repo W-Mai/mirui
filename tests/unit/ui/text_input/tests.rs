@@ -830,9 +830,10 @@ fn software_keys_intercept_platform_input_but_do_not_reenter_for_provider_output
         repeat: None,
     };
     for code in [KEY_BACKSPACE, KEY_LEFT] {
+        let root = app.root();
         crate::input::event::deliver_input(
             &mut app.world,
-            app.root,
+            root,
             &InputEvent::Key {
                 physical: None,
                 code,
@@ -853,9 +854,10 @@ fn software_keys_intercept_platform_input_but_do_not_reenter_for_provider_output
         .unwrap()
         .read(|text| assert_eq!(text, "b"));
     assert_eq!(app.world.resource::<Trace>().unwrap().keys, 2);
+    let root = app.root();
     crate::input::event::deliver_input(
         &mut app.world,
-        app.root,
+        root,
         &TextCommitted::new("ignored").into(),
         2,
         200,

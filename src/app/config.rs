@@ -437,8 +437,8 @@ impl<B: Surface, F: ResolveRenderer<B>> AppBuilder<B, F> {
             sim_timeline_registered: false,
             backend,
             factory,
-            root: None,
             layers: super::AppLayers::default(),
+            widget_root_box: None,
             systems: SystemScheduler::new(),
             plugins: Vec::new(),
             #[cfg(feature = "perf")]

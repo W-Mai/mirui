@@ -198,7 +198,7 @@ impl<B: Surface, F: RendererFactory<B>> App<B, F> {
                     let info = self.backend.display_info();
                     let (lw, lh) = (info.width, info.height);
                     let now_ms = (self.clock_ns() / 1_000_000) as u32;
-                    self.sync_direct_root_if_changed();
+                    self.prune_dead_layers();
                     let render_root = self.render_root();
                     crate::input::event::deliver_input(
                         &mut self.world,
@@ -330,7 +330,7 @@ impl<B: Surface, F: RendererFactory<B>> App<B, F> {
                     let info = self.backend.display_info();
                     let (lw, lh) = (info.width, info.height);
                     let now_ms = (self.clock_ns() / 1_000_000) as u32;
-                    self.sync_direct_root_if_changed();
+                    self.prune_dead_layers();
                     let render_root = self.render_root();
                     crate::input::event::deliver_input(
                         &mut self.world,
@@ -423,6 +423,7 @@ impl<B: Surface, F: RendererFactory<B>> App<B, F> {
     #[inline(never)]
     fn update_tick_inner(&mut self) -> bool {
         let frame_start = self.timing_clock_ns();
+        self.prune_dead_layers();
         if self.dispatch_pending_input() {
             self.record_phase(FramePhase::Input, frame_start, self.timing_clock_ns());
             return true;
@@ -452,6 +453,7 @@ impl<B: Surface, F: RendererFactory<B>> App<B, F> {
             plugin.on_tick(&mut self.world);
         }
 
+        self.prune_dead_layers();
         self.install_view_systems();
         let mut systems_failed = false;
         {

@@ -22,6 +22,7 @@ pub mod icons;
 pub mod id;
 #[doc(hidden)]
 pub mod keyed;
+pub(crate) mod layers;
 pub mod layout;
 pub(crate) mod layout_binding;
 mod layout_geometry;
@@ -53,6 +54,7 @@ pub(crate) mod widget_steps;
 pub mod widgets;
 
 pub use id::{IdMap, NamedId};
+pub use layers::AppLayer;
 pub use layout_binding::{
     LAYOUT_DEPENDENCY_CAPACITY, LayoutAxis, LayoutContainer, LayoutDependency, LayoutSource,
     LayoutValues,

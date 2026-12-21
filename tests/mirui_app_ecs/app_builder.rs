@@ -122,7 +122,7 @@ fn unconfigured_builder_leaves_out_software_scratch_and_rasterizer() {
     assert_eq!(app.viewport(), selected.build().viewport());
     let root = app.spawn_root().id();
     app.render().unwrap();
-    assert_eq!(app.root, Some(root));
+    assert_eq!(app.root(), Some(root));
 }
 
 #[test]
@@ -381,7 +381,7 @@ fn app_setters_chain_and_preludes_cover_authoring_and_backends() {
                 .set_motion_policy(MotionPolicy::Reduced)
                 .set_root(root);
             assert_eq!(app.motion_policy(), MotionPolicy::Reduced);
-            assert_eq!(app.root, Some(root));
+            assert_eq!(app.root(), Some(root));
             assert!(!SwRasterizer::AFFINE.supports_projective());
 
             #[cfg(feature = "std")]

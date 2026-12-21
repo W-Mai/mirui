@@ -247,7 +247,7 @@ fn targets(app: &AuditApp, (width, height): (u16, u16)) -> Vec<Target> {
         .collect();
     // Keep only the controls a tap at their centre reaches; a dialog covers
     // the page under it.
-    if let Some(root) = app.root {
+    if let Some(root) = app.root() {
         found.retain(|target| {
             let hit = mirui::input::event::hit_test::hit_test(
                 &app.world,

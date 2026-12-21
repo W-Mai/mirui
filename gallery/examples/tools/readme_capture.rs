@@ -383,7 +383,7 @@ impl Export {
             };
             mirui::ui::render_system::render(
                 &app.world,
-                app.root.expect("root"),
+                app.root().expect("root"),
                 &app.backend.viewport(),
                 &mut recorder,
             )

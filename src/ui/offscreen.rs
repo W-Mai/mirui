@@ -257,9 +257,7 @@ pub fn reconcile_texture_outputs(world: &World) {
             |entity| world.get::<OffscreenRender>(entity).is_some(),
             |entity| {
                 !super::branch::is_hidden_in_tree(world, entity)
-                    && world
-                        .resource::<super::WidgetRoot>()
-                        .is_none_or(|root| super::branch::is_in_subtree(world, root.0, entity))
+                    && super::layers::AppLayers::is_mounted_or_unmanaged(world, entity)
             },
         );
     }

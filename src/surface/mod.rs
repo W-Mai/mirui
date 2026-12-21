@@ -141,6 +141,13 @@ pub struct DisplayInfo {
     pub format: crate::render::texture::ColorFormat,
 }
 
+/// Viewport used by the frame currently entering layout and rendering.
+///
+/// Plugins can read this resource from `pre_render` without retaining a
+/// surface reference or duplicating platform resize state.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct RenderViewport(pub Viewport);
+
 /// Logical padding required to keep UI content clear of system-owned screen areas.
 #[mirui::native]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]

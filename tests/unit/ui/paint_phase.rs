@@ -39,7 +39,7 @@ fn hosts_run_around_each_painted_frame() {
     // A dirty frame with nothing to paint calls neither hook.
     app.render_dirty().unwrap();
     assert_eq!(app.world.resource::<Log>().unwrap().events.get(), 2);
-    app.world.insert(app.root.unwrap(), crate::ui::Hidden);
+    app.world.insert(app.root().unwrap(), crate::ui::Hidden);
     app.render_dirty().unwrap();
     let log = app.world.resource::<Log>().unwrap();
     assert_eq!(log.events.get(), 4);

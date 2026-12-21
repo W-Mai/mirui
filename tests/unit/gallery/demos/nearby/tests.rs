@@ -269,9 +269,10 @@ fn save_manager_keys_route_one_actor_to_the_active_list_or_modal_at_both_sizes()
                 _ => alloc::vec![PhysicalKey::ArrowRight],
             };
             for key in keys {
+                let root = app.root();
                 crate::input::event::dispatch_input(
                     &mut app.world,
-                    app.root,
+                    root,
                     &crate::test_support::physical_key(key).into(),
                     1,
                     width,
@@ -451,9 +452,10 @@ fn unavailable_configuration_owns_one_retry_and_recovers_through_the_same_input_
             .any(|text| text == "Y" || text == "此核心未提供可编辑选项")
     );
     library.set_configuration_scenario(configuration::service::Scenario::Success);
+    let root = app.root();
     crate::input::event::dispatch_input(
         &mut app.world,
-        app.root,
+        root,
         &crate::test_support::physical_key(PhysicalKey::KeyX).into(),
         1,
         640,
@@ -492,9 +494,10 @@ fn configuration_input_keeps_the_actual_row_actor_and_nested_routes_inside_the_p
                 _ => alloc::vec![PhysicalKey::KeyB],
             };
             for key in keys {
+                let root = app.root();
                 crate::input::event::dispatch_input(
                     &mut app.world,
-                    app.root,
+                    root,
                     &crate::test_support::physical_key(key).into(),
                     stage as u32 + 1,
                     width,
@@ -733,7 +736,7 @@ fn wifi_actor_scope_facts_and_keyboard_pointer_input_follow_the_active_page() {
 fn wifi_keys_use_the_shared_tools_owner_and_never_enter_game_hold() {
     use crate::input::event::input::PhysicalKey;
     let (mut app, state) = fixture();
-    let root = app.root.unwrap();
+    let root = app.root().unwrap();
     let library = state.launcher();
     library.resume();
     library.open_wifi(false);
@@ -810,14 +813,8 @@ fn wifi_software_input_orders_a_burst_and_retires_old_editor_sessions() {
     document.read(|text| assert_eq!(text, "qqqqqqqq"));
     assert_eq!(library.wifi_page(), wifi::Page::Connecting);
     library.wifi_fixture(wifi::Page::Password);
-    crate::input::event::deliver_input(
-        &mut app.world,
-        app.root,
-        &session.commit("stale"),
-        1,
-        640,
-        480,
-    );
+    let root = app.root();
+    crate::input::event::deliver_input(&mut app.world, root, &session.commit("stale"), 1, 640, 480);
     for _ in 0..4 {
         app.tick();
         app.render_dirty().unwrap();
@@ -1895,7 +1892,7 @@ fn modal_keys_and_repeats_do_not_escape_or_trigger_a_pending_game_launch() {
     let mut press = |position, repeat| {
         let mut key = crate::test_support::physical_key(position);
         key.repeat = Some(repeat);
-        let root = app.root;
+        let root = app.root();
         crate::input::event::dispatch_input(&mut app.world, root, &key.into(), 1, 640, 480);
     };
     for key in [PhysicalKey::Tab, PhysicalKey::KeyJ, PhysicalKey::KeyK] {
@@ -2501,7 +2498,7 @@ fn launcher_j_k_shortcuts_keep_connection_and_settings_interactive() {
     library.resume();
     app.render_dirty().unwrap();
     let mut press = |key, now| {
-        let root = app.root;
+        let root = app.root();
         crate::input::event::dispatch_input(
             &mut app.world,
             root,
@@ -2552,7 +2549,7 @@ fn physical_keyboard_controls_the_active_launcher_instead_of_the_hidden_connecti
     let library = state.launcher();
     library.resume();
     app.render_dirty().unwrap();
-    let root = app.root;
+    let root = app.root();
     crate::input::event::dispatch_input(
         &mut app.world,
         root,

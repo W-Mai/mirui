@@ -508,7 +508,7 @@ pub fn hit_test(
 /// Find the topmost visible, enabled [`DropTarget`][super::drag_drop::DropTarget]
 /// matching `group` at logical `(x, y)` while ignoring `dragged_source`'s subtree
 /// and respecting occlusion from higher interactive widgets (such as modal scrims
-/// on [`AppLayer::Top`][crate::app::AppLayer::Top]). Performs zero heap allocations.
+/// on [`AppLayer::Top`][crate::ui::AppLayer::Top]). Performs zero heap allocations.
 pub(crate) fn hit_test_drop_target(
     world: &World,
     x: Fixed,
@@ -516,7 +516,7 @@ pub(crate) fn hit_test_drop_target(
     group: u16,
     dragged_source: Entity,
 ) -> Option<Entity> {
-    let root = crate::app::AppLayers::render_root_in(world)?;
+    let root = crate::ui::layers::AppLayers::render_root_in(world)?;
     let geometry = world
         .resource::<HitTestGeometry>()
         .filter(|geometry| !geometry.preparation_blocked && geometry.root == Some(root))?;

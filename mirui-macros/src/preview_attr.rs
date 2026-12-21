@@ -117,7 +117,7 @@ fn expand_inner(attr: TokenStream, item: TokenStream) -> syn::Result<TokenStream
                 B: ::mirui::surface::Surface,
                 F: ::mirui::app::RendererFactory<B>,
             {
-                let root = app.root.unwrap_or_else(|| app.spawn_root().id());
+                let root = app.root().unwrap_or_else(|| app.spawn_root().id());
                 app.compose(root, super::#helper_ident())
             }
 
@@ -187,7 +187,7 @@ fn expand_inner(attr: TokenStream, item: TokenStream) -> syn::Result<TokenStream
                 B: ::mirui::surface::Surface,
                 F: ::mirui::app::RendererFactory<B>,
             {
-                let root = app.root.unwrap_or_else(|| app.spawn_root().id());
+                let root = app.root().unwrap_or_else(|| app.spawn_root().id());
                 app.compose(root, super::#helper_ident(#(#param_names),*))
             }
 

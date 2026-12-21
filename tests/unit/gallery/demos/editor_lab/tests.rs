@@ -36,9 +36,10 @@ fn clipboard_shortcuts_use_the_focused_shared_editors_selection() {
     app.world.resource_mut::<FocusState>().unwrap().focused = Some(first);
     let second_selection = app.world.get::<TextEditing>(second).unwrap().selection();
     for code in [KEY_A, KEY_C] {
+        let root = app.root();
         crate::input::event::deliver_input(
             &mut app.world,
-            app.root,
+            root,
             &InputEvent::Key {
                 physical: None,
                 code,
@@ -69,9 +70,10 @@ fn clipboard_shortcuts_use_the_focused_shared_editors_selection() {
         .shared()
         .read(|text| alloc::string::String::from(text));
     for code in [KEY_X, KEY_V] {
+        let root = app.root();
         crate::input::event::deliver_input(
             &mut app.world,
-            app.root,
+            root,
             &InputEvent::Key {
                 physical: None,
                 code,
@@ -181,7 +183,8 @@ fn screen_keyboard_composes_into_custom_editors_without_changing_the_shared_prev
                 y: rect.y + Fixed::from_int(4),
             },
         ] {
-            crate::input::event::deliver_input(&mut app.world, app.root, &event, 1, 440, 760);
+            let root = app.root();
+            crate::input::event::deliver_input(&mut app.world, root, &event, 1, 440, 760);
         }
         app.tick();
         app.render().unwrap();

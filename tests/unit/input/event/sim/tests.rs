@@ -18,7 +18,7 @@ fn setup_world() -> World {
         format: crate::render::texture::ColorFormat::RGBA8888,
     });
     let root = world.spawn_empty();
-    world.insert_resource(SimRootFallback(root));
+    world.insert_resource(SimRootFallback(Some(root)));
     // Caller must hold mock::install()'s guard for the test's
     // duration so parallel tests don't share the same mock clock.
     mock::set_ns(0);
@@ -519,7 +519,7 @@ fn scheduled_input_and_timeline_share_retained_gesture_batch_storage() {
 
     let _guard = mock::install();
     let mut world = setup_world();
-    let root = world.resource::<SimRootFallback>().unwrap().0;
+    let root = world.resource::<SimRootFallback>().unwrap().0.unwrap();
     world.insert_resource(SimBatchTrace::default());
     crate::input::event::runtime::install_entity(
         &mut world,
@@ -981,7 +981,7 @@ fn install_root(world: &mut World) -> Entity {
             ..Default::default()
         },
     );
-    world.insert_resource(SimRootFallback(root));
+    world.insert_resource(SimRootFallback(Some(root)));
     root
 }
 

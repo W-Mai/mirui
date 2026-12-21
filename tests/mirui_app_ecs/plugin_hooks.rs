@@ -70,12 +70,7 @@ fn pre_and_post_render_fire_per_render_call() {
 
     // render() always fires hooks once. render_dirty() also fires once,
     // regardless of whether there was actually a dirty region.
-    use mirui::ecs::Entity;
-    let root = Entity {
-        id: 0,
-        generation: 0,
-    };
-    app.set_root(root);
+    let _root = app.spawn_root().id();
 
     app.render().unwrap();
     app.render_dirty().unwrap();

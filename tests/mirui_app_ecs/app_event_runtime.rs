@@ -778,7 +778,7 @@ fn rootless_app_dispatches_all_four_typed_input_kinds_once() {
         .on_event(TextCommitted::EVENT, char_input::callback())
         .on_event(Wheel::EVENT, wheel::callback())
         .on_event(Rotary::EVENT, rotary::callback());
-    assert!(app.root.is_none());
+    assert!(app.root().is_none());
     assert!(!app.tick());
     assert!(!app.tick());
     assert_eq!(

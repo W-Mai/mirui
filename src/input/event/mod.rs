@@ -422,7 +422,7 @@ pub(crate) fn deliver_input(
             return;
         }
         let viewport = world
-            .resource::<crate::app::RenderViewport>()
+            .resource::<crate::surface::RenderViewport>()
             .map(|viewport| viewport.0)
             .unwrap_or_else(|| crate::types::Viewport::new(width, height, Fixed::ONE));
         if let Err(error) = crate::ui::render_system::prepare_input_geometry(world, root, &viewport)
@@ -876,6 +876,7 @@ pub(crate) fn retire_subtree_interaction(world: &mut World, root: Entity) {
             index += 1;
         }
     }
+    drag_drop::retire_subtree(world, root);
     for event in cancellations[..cancel_len].iter().flatten() {
         if let Err(error) = runtime::dispatch_gesture(world, event) {
             crate::warn!(target: "mirui::event", "retained cell cancellation skipped: {:?}", error);
@@ -899,11 +900,23 @@ pub(crate) fn retire_subtree_interaction(world: &mut World, root: Entity) {
             .last = None;
     }
     RawPointerCapture::retire_subtree(world, root);
-    if world
-        .resource::<ScrollDragState>()
-        .is_some_and(|drag| drag.active && is_in_subtree(world, root, drag.target))
-    {
+    if world.resource::<ScrollDragState>().is_some_and(|drag| {
+        drag.active
+            && if drag.resolved {
+                is_in_subtree(world, root, drag.target)
+            } else {
+                is_in_subtree(world, root, drag.target)
+                    || is_in_subtree(world, root, drag.hit_entity)
+            }
+    }) {
         scroll::system::cancel(world);
+    }
+    if let Some(target) = world
+        .resource::<scroll::ScrollMotion>()
+        .and_then(|motion| motion.target_entity)
+        .filter(|&target| is_in_subtree(world, root, target))
+    {
+        scroll::system::retire(world, target);
     }
     crate::ui::state::clear_subtree_interaction_states(world, root);
 }

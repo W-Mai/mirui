@@ -138,7 +138,7 @@ fn clipboard_completions_do_not_cross_retained_item_rebinding() {
     {
         for response in [Ok(()), Err(ClipboardError::PermissionDenied)] {
             let (mut app, node) = fixture();
-            let root = app.root.unwrap();
+            let root = app.root().unwrap();
             let gate = RetainedEffects::new(&mut app.world, |_, _| true);
             app.world.insert(root, gate);
             select(&mut app, node, 0, 1);
@@ -178,7 +178,7 @@ fn clipboard_completions_do_not_cross_retained_item_rebinding() {
 #[test]
 fn commands_snapshot_the_selection_at_their_own_execution_position() {
     let (mut app, node) = fixture();
-    let root = app.root.unwrap();
+    let root = app.root().unwrap();
     let button = app.compose(root, |cx| {
         ui! {
             View () on Tap {

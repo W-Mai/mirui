@@ -7,7 +7,6 @@ use std::sync::atomic::{AtomicU32, Ordering};
 
 use mirui::app::App;
 use mirui::app::plugins::{PerfReport, PerfReportPlugin};
-use mirui::ecs::Entity;
 use mirui::surface::framebuf::FramebufSurface;
 use mirui::types::PhysicalRect;
 
@@ -42,11 +41,7 @@ fn report_sink_and_perfetto_line_sink_both_run() {
             .with_perfetto_line_sink(line_sink),
     );
 
-    let root = Entity {
-        id: 0,
-        generation: 0,
-    };
-    app.set_root(root);
+    let _root = app.spawn_root().id();
 
     {
         mirui::trace_span!("test.builder_compose");
@@ -74,11 +69,7 @@ fn with_perfetto_writer_keeps_report_sink() {
             .with_perfetto_writer(&path),
     );
 
-    let root = Entity {
-        id: 0,
-        generation: 0,
-    };
-    app.set_root(root);
+    let _root = app.spawn_root().id();
     {
         mirui::trace_span!("test.writer_compose");
     }

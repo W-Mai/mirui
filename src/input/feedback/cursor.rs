@@ -1,15 +1,17 @@
 use crate::ecs::{Entity, World};
 use crate::input::event::PointerCursor;
-use crate::input::event::hit_test::hit_test;
+use crate::input::event::hit_test::{geometry_revision, hit_test};
 use crate::input::feedback::{
-    CursorFeedbackMode, CursorVisual, InputFeedback, OverlayCursor, write_overlay_layout,
+    CursorFeedbackMode, CursorVisual, InputFeedback, OverlayCursor, overlay_pair_at_tail,
+    sync_overlay_root, write_overlay_layout,
 };
 use crate::render::command::DrawCommand;
 use crate::types::{Color, Fixed, Rect};
 use crate::ui::dirty::Dirty;
+use crate::ui::layers::AppLayers;
 use crate::ui::render_system::LastDirtyRegions;
 use crate::ui::view::PaintCtx;
-use crate::ui::{Children, ComputedRect, IgnoreHitTest, Parent, Style, Widget, WidgetRoot};
+use crate::ui::{ComputedRect, IgnoreHitTest, Style, Widget};
 
 const PRIMARY: Color = Color::rgb(88, 166, 255);
 
@@ -25,16 +27,12 @@ fn cursor_dot_rect(visual: &CursorVisual) -> Rect {
 }
 
 fn current_visual(world: &World, cursor: PointerCursor) -> CursorVisual {
-    let target = world
-        .resource::<WidgetRoot>()
-        .copied()
+    let target = AppLayers::render_root_in(world)
         .filter(|_| cursor.present)
         .and_then(|root| {
             world
                 .resource::<crate::surface::DisplayInfo>()
-                .and_then(|info| {
-                    hit_test(world, root.0, cursor.x, cursor.y, info.width, info.height)
-                })
+                .and_then(|info| hit_test(world, root, cursor.x, cursor.y, info.width, info.height))
         });
     let target_rect = target.and_then(|e| world.get::<ComputedRect>(e).map(|r| r.0));
     CursorVisual {
@@ -65,18 +63,12 @@ fn entity_target_rect(visual: &CursorVisual, mode: CursorFeedbackMode) -> Rect {
     }
 }
 
-fn spawn_overlay_cursor(world: &mut World, root: Entity, initial_rect: Rect) -> Entity {
+fn spawn_overlay_cursor(world: &mut World, initial_rect: Rect) -> Entity {
     let entity = world.spawn_empty();
     world.insert(entity, Widget::default());
     world.insert(entity, OverlayCursor);
     world.insert(entity, IgnoreHitTest);
     world.insert(entity, Style::absolute_at(initial_rect));
-    world.insert(entity, Parent(root));
-    if let Some(children) = world.get_mut::<Children>(root) {
-        children.0.push(entity);
-    } else {
-        world.insert(root, Children(alloc::vec![entity]));
-    }
     entity
 }
 
@@ -98,22 +90,33 @@ pub(crate) fn cursor_feedback_system(world: &mut World) -> Result<(), crate::ecs
     let Some(cursor) = world.resource::<PointerCursor>().copied() else {
         return Ok(());
     };
-    if !cursor.present && feedback.cursor.entity.is_none() {
+    let render_root = AppLayers::render_root_in(world);
+    let live_entity = feedback.cursor.entity.filter(|&e| world.is_alive(e));
+    let live_rotary = feedback.rotary.entity.filter(|&e| world.is_alive(e));
+    if !cursor.present && live_entity.is_none() {
+        if feedback.cursor.entity.is_some() {
+            feedback.cursor.entity = None;
+            world.insert_resource(feedback);
+        }
         return Ok(());
     }
+    let attached = match (live_entity, render_root) {
+        (Some(e), Some(root)) => overlay_pair_at_tail(world, root, live_rotary, Some(e)),
+        _ => false,
+    };
+    let geom_rev = geometry_revision(world);
     // event_seq doesn't tick on Move events, so it can't gate this
-    // whole system; compare the raw pointer fields instead and skip
-    // the ~3 ms hit_test in `current_visual` when nothing changed.
+    // whole system; compare the raw pointer fields and hit-test geometry
+    // revision instead and skip the ~3 ms hit_test in `current_visual` when
+    // nothing changed.
     //
-    // The pointer-unchanged check alone misses one case: cursor stays
-    // put while content under it scrolls or otherwise moves. The
-    // already-cached `target_rect` then references entities whose
-    // `ComputedRect` shifted, leaving the magnetic overlay frozen on
-    // a position that no longer corresponds to anything. Force
-    // recompute when the previous frame moved entities (any
-    // `RegionShift` published) or when scroll containers carry
-    // an offset different from their painted position.
-    if feedback.cursor.entity.is_some()
+    // The pointer-unchanged check alone misses two cases: content shifting
+    // under a static pointer (scroll / RegionShift) or hit-test geometry
+    // rebuilding (e.g. a modal opening on AppLayer::Top). Force recompute
+    // whenever geometry_revision advances or layout motion occurred.
+    if live_entity.is_some()
+        && (render_root.is_none() || attached)
+        && feedback.cursor.last_geometry_revision == geom_rev
         && feedback.cursor.current.present == cursor.present
         && feedback.cursor.current.x == cursor.x
         && feedback.cursor.current.y == cursor.y
@@ -123,30 +126,43 @@ pub(crate) fn cursor_feedback_system(world: &mut World) -> Result<(), crate::ecs
         return Ok(());
     }
     let visual = current_visual(world, cursor);
-    let unchanged =
-        feedback.cursor.last_event_seq == cursor.event_seq && feedback.cursor.current == visual;
+    let unchanged = live_entity.is_some()
+        && (render_root.is_none() || attached)
+        && feedback.cursor.last_event_seq == cursor.event_seq
+        && feedback.cursor.current == visual;
     if unchanged {
+        if feedback.cursor.last_geometry_revision != geom_rev {
+            feedback.cursor.last_geometry_revision = geom_rev;
+            world.insert_resource(feedback);
+        }
         return Ok(());
     }
 
     feedback.cursor.current = visual;
     feedback.cursor.last_event_seq = cursor.event_seq;
+    feedback.cursor.last_geometry_revision = geom_rev;
     let rect = entity_target_rect(&visual, feedback.cursor.mode);
 
-    let entity = if let Some(e) = feedback.cursor.entity {
+    let entity = if let Some(e) = live_entity {
         write_overlay_layout(world, e, rect);
+        world.insert_resource(feedback);
+        if let Some(root) = render_root {
+            sync_overlay_root(world, Some(root));
+        }
         e
     } else {
-        let Some(root) = world.resource::<WidgetRoot>().copied() else {
+        let Some(root) = render_root else {
             // Visual change recorded but root not ready; commit and bail.
+            feedback.cursor.entity = None;
             world.insert_resource(feedback);
             return Ok(());
         };
-        let e = spawn_overlay_cursor(world, root.0, rect);
+        let e = spawn_overlay_cursor(world, rect);
         feedback.cursor.entity = Some(e);
+        world.insert_resource(feedback);
+        sync_overlay_root(world, Some(root));
         e
     };
-    world.insert_resource(feedback);
     world.insert(entity, Dirty);
     Ok(())
 }

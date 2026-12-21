@@ -300,7 +300,7 @@ pub(crate) fn sim_input_system(world: &mut World) -> Result<(), crate::ecs::Comm
     let root = root.or_else(|| {
         world
             .resource::<SimRootFallback>()
-            .map(|fallback| fallback.0)
+            .and_then(|fallback| fallback.0)
     });
 
     for command in &commands[due] {
@@ -313,10 +313,20 @@ pub(crate) fn sim_input_system(world: &mut World) -> Result<(), crate::ecs::Comm
 
 crate::ecs::system::framework_system!(pub sim_input_system, SimInput);
 
-struct SimRootFallback(Entity);
+struct SimRootFallback(Option<Entity>);
 
 pub(crate) fn set_sim_root(world: &mut World, root: Entity) {
-    world.insert_resource(SimRootFallback(root));
+    if let Some(fallback) = world.resource_mut::<SimRootFallback>() {
+        fallback.0 = Some(root);
+    } else {
+        world.insert_resource(SimRootFallback(Some(root)));
+    }
+}
+
+pub(crate) fn clear_sim_root(world: &mut World) {
+    if let Some(fallback) = world.resource_mut::<SimRootFallback>() {
+        fallback.0 = None;
+    }
 }
 
 // ─── High-level timeline API ───────────────────────────────────────────
@@ -596,7 +606,7 @@ pub(crate) fn sim_timeline_system(world: &mut World) -> Result<(), crate::ecs::C
         .resource::<crate::surface::DisplayInfo>()
         .map(|d| (d.width, d.height))
         .unwrap_or((128, 128));
-    let root = world.resource::<SimRootFallback>().map(|f| f.0);
+    let root = world.resource::<SimRootFallback>().and_then(|f| f.0);
 
     // Tight scope releases the &mut Timeline borrow before entity_centre.
     let (entry, action_elapsed, action_started) = {

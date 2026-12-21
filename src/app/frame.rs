@@ -1,4 +1,4 @@
-use super::{App, RenderViewport, clear_hidden_root, plugins};
+use super::{App, RenderViewport, clear_hidden_root, multi_layer_clear_color, plugins};
 use crate::ecs::{FrameOperation, FramePhase, TimingOutcome};
 use crate::render::canvas::Canvas;
 use crate::render::factory::RendererFactory;
@@ -108,6 +108,7 @@ impl<B: Surface, F: RendererFactory<B>> App<B, F> {
         {
             snapshot.invalidate();
         }
+        self.prune_dead_layers();
         if let Some(root) = self.render_root() {
             self.world.mark_subtree_dirty(root);
         }
@@ -209,7 +210,7 @@ impl<B: Surface, F: RendererFactory<B>> App<B, F> {
         ) -> Result<R, crate::render::RenderError>,
     ) -> Result<Option<R>, crate::render::RenderError> {
         let _owner_scope = crate::core::reactive::OwnerGuard::enter(&mut self.world);
-        self.sync_direct_root_if_changed();
+        self.prune_dead_layers();
         let Some(root) = self.render_root() else {
             return Ok(None);
         };
@@ -268,7 +269,8 @@ impl<B: Surface, F: RendererFactory<B>> App<B, F> {
             } else {
                 let (width, height) = transform.physical_size();
                 let area = PhysicalRect::from_size(width, height);
-                renderer.clear(&area, &crate::types::Color::rgba(0, 0, 0, 0));
+                let clear = multi_layer_clear_color(&self.world, &self.layers);
+                renderer.clear(&area, &clear);
                 let (width, height) = transform.logical_size();
                 let rect = Rect::new(0, 0, width, height);
                 if let Some(snapshot) = self.world.resource::<render_system::LayoutSnapshot>() {
@@ -406,7 +408,7 @@ impl<B: Surface, F: RendererFactory<B>> App<B, F> {
         &mut self,
     ) -> Result<&crate::ui::dirty::DirtyRegions, crate::render::RenderError> {
         let _owner_scope = crate::core::reactive::OwnerGuard::enter(&mut self.world);
-        self.sync_direct_root_if_changed();
+        self.prune_dead_layers();
         let Some(root) = self.render_root() else {
             self.dirty_plan.clear();
             return Ok(&self.dirty_plan);
@@ -487,7 +489,7 @@ impl<B: Surface, F: RendererFactory<B>> App<B, F> {
         already_flushed: bool,
     ) -> Result<bool, crate::render::RenderError> {
         let _owner_scope = crate::core::reactive::OwnerGuard::enter(&mut self.world);
-        self.sync_direct_root_if_changed();
+        self.prune_dead_layers();
         let Some(root) = self.render_root() else {
             return Ok(false);
         };
@@ -591,6 +593,7 @@ impl<B: Surface, F: RendererFactory<B>> App<B, F> {
                 let snapshot = self
                     .world
                     .resource::<crate::ui::render_system::LayoutSnapshot>();
+                let clear = multi_layer_clear_color(&self.world, &self.layers);
                 let result = if root_hidden {
                     clear_hidden_root(&self.world, root, &transform, &mut renderer);
                     Ok(())
@@ -602,6 +605,7 @@ impl<B: Surface, F: RendererFactory<B>> App<B, F> {
                         &transform,
                         &mut renderer,
                         &requests,
+                        clear,
                     )
                 } else {
                     render_regions_fallback(
@@ -611,6 +615,7 @@ impl<B: Surface, F: RendererFactory<B>> App<B, F> {
                         physical.as_slice(),
                         &mut renderer,
                         &requests,
+                        clear,
                     )
                 };
                 result?;
@@ -752,10 +757,11 @@ fn render_regions_fallback(
     regions: &[crate::types::PhysicalRect],
     renderer: &mut (impl crate::render::Renderer + crate::render::Canvas),
     requests: &crate::core::reactive::PaintRequestScope,
+    clear_color: crate::types::Color,
 ) -> Result<(), crate::render::RenderError> {
     let mut result = Ok(());
     for &area in regions {
-        renderer.clear(&area, &crate::types::Color::rgba(0, 0, 0, 0));
+        renderer.clear(&area, &clear_color);
         let (width, height) = transform.logical_size();
         let Some(rect) = transform
             .logical_cover(area)

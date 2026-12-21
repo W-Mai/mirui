@@ -1387,6 +1387,48 @@ fn first_visible_child_opaquely_covers(
     false
 }
 
+fn opaque_cover_rects(
+    world: &World,
+    snapshot: &LayoutSnapshot,
+    env: FramePaintEnv<'_>,
+) -> ([Option<Rect>; 4], usize) {
+    let theme = world.resource::<ui::Theme>();
+    let mut rects = [None; 4];
+    let mut len = 0usize;
+    let Some(&root) = snapshot.entities.first() else {
+        return (rects, 0);
+    };
+    if entity_is_opaque_unclipped_bg(world, root, theme, env.registry) {
+        rects[0] = Some(snapshot.layout_tree.rect);
+        return (rects, 1);
+    }
+    let is_stage = world
+        .resource::<ui::layers::AppLayers>()
+        .and_then(ui::layers::AppLayers::stage)
+        == Some(root);
+    if !is_stage {
+        return (rects, 0);
+    }
+    // Multi-layer stage: check direct visible layer roots so adding a small
+    // Top toast or System HUD never re-introduces full-region clear overdraw
+    // when Main or Bottom already covers the dirty region opaquely.
+    let mut child_idx = 1usize;
+    for child in &snapshot.layout_tree.children {
+        if child_idx >= snapshot.entities.len() {
+            break;
+        }
+        let child_entity = snapshot.entities[child_idx];
+        if entity_is_opaque_unclipped_bg(world, child_entity, theme, env.registry)
+            && len < rects.len()
+        {
+            rects[len] = Some(child.rect);
+            len += 1;
+        }
+        skip_subtree(child, &mut child_idx, Some(&snapshot.prepared_paint), None);
+    }
+    (rects, len)
+}
+
 pub(crate) fn render_regions_cached(
     world: &World,
     snapshot: &LayoutSnapshot,
@@ -1394,6 +1436,7 @@ pub(crate) fn render_regions_cached(
     viewport: &Viewport,
     renderer: &mut (impl Renderer + crate::render::Canvas),
     requests: &PaintRequestScope,
+    clear_color: crate::types::Color,
 ) -> Result<(), RenderError> {
     let _outputs_batch = world
         .resource::<Outputs<WidgetTexture>>()
@@ -1401,25 +1444,25 @@ pub(crate) fn render_regions_cached(
     let (width, height) = viewport.logical_size();
     let bounds = Rect::new(0, 0, width, height);
     let env = FramePaintEnv::capture(world);
-    let root_opaque_rect = snapshot.entities.first().and_then(|&root| {
-        entity_is_opaque_unclipped_bg(world, root, world.resource::<ui::Theme>(), env.registry)
-            .then_some(snapshot.layout_tree.rect)
-    });
+    let (opaque_rects, opaque_len) = opaque_cover_rects(world, snapshot, env);
     let mut prepared = None;
     for &area in regions {
         let cover = viewport.logical_cover(area);
         let Some(rect) = cover.intersect(&bounds) else {
-            renderer.clear(&area, &crate::types::Color::rgba(0, 0, 0, 0));
+            renderer.clear(&area, &clear_color);
             continue;
         };
-        let root_covers = root_opaque_rect.is_some_and(|root_rect| {
-            root_rect.x <= cover.x
-                && root_rect.y <= cover.y
-                && root_rect.x + root_rect.w >= cover.x + cover.w
-                && root_rect.y + root_rect.h >= cover.y + cover.h
-        });
+        let root_covers = opaque_rects[..opaque_len]
+            .iter()
+            .flatten()
+            .any(|root_rect| {
+                root_rect.x <= cover.x
+                    && root_rect.y <= cover.y
+                    && root_rect.x + root_rect.w >= cover.x + cover.w
+                    && root_rect.y + root_rect.h >= cover.y + cover.h
+            });
         if !root_covers {
-            renderer.clear(&area, &crate::types::Color::rgba(0, 0, 0, 0));
+            renderer.clear(&area, &clear_color);
         }
         if prepared.is_none() {
             prepared = Some(output_plan::prepare(

@@ -1,18 +1,21 @@
 //! Input feedback plugin — wires the cursor and rotary overlay
-//! [`crate::input::feedback`] systems and views into [`App`].
+//! [`crate::input::feedback`] systems and views into [`crate::app::App`].
 //!
 //! Cursor entity is lazily spawned by `cursor_feedback_system` on the
 //! first [`PointerCursor`](crate::input::event::PointerCursor). Rotary entity is spawned eagerly in this
-//! plugin's `pre_render` once `WidgetRoot` is set, so its absolute
-//! Style is in place before the rotary system runs.
+//! plugin's `pre_render` once a render root is set, so its absolute
+//! Style is in place before the rotary system runs. Both overlay entities stay
+//! attached in deterministic `[OverlayRotary, OverlayCursor]` order at the tail
+//! of the active render root (the sole layer root or the multi-layer stage
+//! container) so they always paint above `Top` and `System` layers.
 
 use crate::app::plugin::{Plugin, PluginContext};
 use crate::ecs::World;
 use crate::input::event::input::InputEvent;
 use crate::input::feedback::{
-    InputFeedback, InputFeedbackInput, cursor, input as feedback_input, rotary,
+    InputFeedback, InputFeedbackInput, cursor, input as feedback_input, rotary, sync_overlay_root,
 };
-use crate::ui::WidgetRoot;
+use crate::ui::layers::AppLayers;
 use crate::ui::view::ViewRegistry;
 
 /// Cursor + rotary visual feedback overlays. Default off; opt-in via
@@ -24,28 +27,31 @@ use crate::ui::view::ViewRegistry;
 /// - view: `input_feedback_cursor` (priority 90), `input_feedback_rotary` (priority 91)
 /// - entity: `OverlayCursor` (lazy on first `PointerCursor`), `OverlayRotary` (eager via `pre_render`)
 /// - hooks: `on_event` (Rotary / Wheel / `KEY_ROTARY_PRESS` → `InputFeedbackInput`),
-///   `pre_render` (lazy spawn rotary entity once `WidgetRoot` is set)
-pub struct InputFeedbackPlugin {
-    rotary_spawned: bool,
-}
+///   `pre_render` (lazy spawn rotary entity and keep overlays attached above active layers)
+pub struct InputFeedbackPlugin;
 
 impl InputFeedbackPlugin {
     pub fn new() -> Self {
-        Self {
-            rotary_spawned: false,
-        }
+        Self
     }
 
-    /// Internal lazy spawn step. Exposed without `B/F` generics so tests
-    /// can drive it without instantiating the full `Plugin<B, F>` impl.
+    /// Internal lazy spawn and multi-layer reparent step. Exposed without `B/F`
+    /// generics so tests can drive it without instantiating the full `Plugin` impl.
     fn ensure_rotary_spawned(&mut self, world: &mut World) {
-        if self.rotary_spawned {
+        let Some(feedback) = world.resource::<InputFeedback>().copied() else {
             return;
+        };
+        let Some(target) = AppLayers::render_root_in(world) else {
+            return;
+        };
+        if !feedback
+            .rotary
+            .entity
+            .is_some_and(|entity| world.is_alive(entity))
+        {
+            rotary::spawn_overlay_rotary(world, target);
         }
-        if let Some(root) = world.resource::<WidgetRoot>().copied() {
-            rotary::spawn_overlay_rotary(world, root.0);
-            self.rotary_spawned = true;
-        }
+        sync_overlay_root(world, Some(target));
     }
 }
 

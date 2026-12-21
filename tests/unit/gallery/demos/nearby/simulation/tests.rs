@@ -197,7 +197,7 @@ fn docked_disabled_replies_do_not_block_scrolling_or_network_simulation() {
     let options = app.world.find_by_id("nearby_simulation_options").unwrap();
     let area = app.world.get::<ComputedRect>(options).unwrap().0;
     for (dy, y) in [(-200, area.y + Fixed::ONE), (100, area.y + area.h / 2)] {
-        let root = app.root;
+        let root = app.root();
         crate::input::event::dispatch_input(
             &mut app.world,
             root,

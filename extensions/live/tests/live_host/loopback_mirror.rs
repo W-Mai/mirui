@@ -852,7 +852,7 @@ fn check_native_rejection(profile: mirvm::NativeProfile, partial: bool) {
     )
     .unwrap_err();
     assert!(invalid.contains("invalid mirx"), "{invalid}");
-    assert_eq!(app.root, Some(splash));
+    assert_eq!(app.root(), Some(splash));
     assert_eq!(app.theme().resolve(ColorToken::Surface), light);
 
     let err = transfer(
@@ -864,7 +864,7 @@ fn check_native_rejection(profile: mirvm::NativeProfile, partial: bool) {
         true,
     )
     .unwrap_err();
-    assert_eq!(app.root, Some(splash));
+    assert_eq!(app.root(), Some(splash));
     assert_eq!(app.theme().resolve(ColorToken::Surface), light);
     assert_eq!(device.active_module_id(), None);
     assert_eq!(device.reloads(), 0);
@@ -880,14 +880,14 @@ fn check_native_rejection(profile: mirvm::NativeProfile, partial: bool) {
     )
     .unwrap();
     let active = device.active_module_id().unwrap();
-    let root = app.root;
+    let root = app.root();
     let original = app.find_by_id("out").unwrap();
     for token in ["playground", "other"] {
         let err = transfer(&mut host, &mut device, &mut app, token, &needs_mirx, true).unwrap_err();
         assert_eq!(err, expected);
         assert_eq!(device.active_module_id(), Some(active));
         assert_eq!(device.reloads(), 1);
-        assert_eq!(app.root, root);
+        assert_eq!(app.root(), root);
         assert_eq!(app.theme().resolve(ColorToken::Surface), light);
         assert_eq!(app.find_by_id("out"), Some(original));
         assert_eq!(app.text_of(original).as_deref(), Some("original"));
@@ -1198,7 +1198,7 @@ fn commit_and_selection_require_the_requested_preview_to_present() {
     ));
     let err = transfer(&mut host, &mut device, &mut app, "run", &broken, true).unwrap_err();
     assert!(err.to_lowercase().contains("division"), "{err}");
-    assert_eq!(app.root, Some(splash));
+    assert_eq!(app.root(), Some(splash));
     assert_eq!(app.theme().resolve(ColorToken::Surface), light);
     assert_eq!(device.active_module_id(), None);
     assert_eq!(device.reloads(), 0);

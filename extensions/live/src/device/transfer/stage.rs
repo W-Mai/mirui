@@ -241,7 +241,7 @@ impl Stage {
     ) -> Result<Self, Failure> {
         let id =
             VmRuntime::instantiate_module_with_namespace(&mut app.world, &module, Some(token))?;
-        let previous = app.root;
+        let previous = app.root();
         let root = app.spawn_root().id();
         let shell = app.compose(root, stage_shell());
         let mut stage = Self {
@@ -263,8 +263,7 @@ impl Stage {
             if let Some(old) = previous {
                 app.set_root(old);
             } else {
-                app.root = None;
-                app.world.remove_resource::<mirui::ui::WidgetRoot>();
+                app.detach_root();
             }
             despawn_subtree(&mut app.world, root);
             return Err(error);

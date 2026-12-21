@@ -165,7 +165,7 @@ impl MirrorService {
             QueryLayout::ID => {
                 self.layout_scratch.clear();
                 let (vp_w, vp_h) = app.viewport().logical_size();
-                if let Some(root) = app.root {
+                if let Some(root) = app.root() {
                     collect_layout_nodes(&app.world, root, &mut self.layout_scratch);
                 }
                 if let Err(status) = tx.send_layout_pages(hdr.seq, vp_w, vp_h, &self.layout_scratch)

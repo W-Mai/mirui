@@ -398,7 +398,7 @@ fn replacement_source() {
 fn replacing_the_source_clears_frozen_temporal_history() {
     let (mut app, _, owner) = test_app(255, BUDGET);
     app.render().unwrap();
-    let root = app.root.unwrap();
+    let root = app.root().unwrap();
     app.compose(root, replacement_source());
     let replacement = app.world.find_by_id("replacement_source").unwrap();
     app.world.get_mut::<TemporalMix>(owner).unwrap().source = replacement;

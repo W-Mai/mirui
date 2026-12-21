@@ -92,9 +92,10 @@ fn fixture() -> (TestApp, Entity) {
 }
 
 fn key(app: &mut TestApp, code: u32, pressed: bool, repeat: bool, modifiers: KeyModifiers) {
+    let root = app.root();
     crate::input::event::deliver_input(
         &mut app.world,
-        app.root,
+        root,
         &InputEvent::Key {
             physical: None,
             code,
@@ -161,7 +162,7 @@ fn cut_and_paste_shortcuts_use_captured_component_capabilities() {
         for redirect_focus in [false, true] {
             let (mut app, original) = fixture();
             app.world.get_mut::<Paper>(original).unwrap().selected = true;
-            let root = app.root.unwrap();
+            let root = app.root().unwrap();
             let other = app.compose(root, |cx| {
                 ui! {
                     View () [
@@ -289,7 +290,7 @@ fn redirect(_event: event!(Key), target: Entity, focus: res!(mut FocusState)) ->
 #[test]
 fn focus_changes_in_key_callbacks_do_not_redirect_the_default_request() {
     let (mut app, original) = fixture();
-    let root = app.root.unwrap();
+    let root = app.root().unwrap();
     let other = app.compose(root, |cx| {
         ui! {
             View () [

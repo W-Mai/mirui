@@ -1,8 +1,6 @@
 mod config;
 pub use config::{AppBuilder, AppConfig, AppConfigError};
 mod frame;
-mod layers;
-pub use layers::{AppLayer, AppLayers};
 pub mod lifecycle;
 #[cfg(all(feature = "wgpu", any(target_os = "android", target_os = "ios")))]
 pub(crate) mod mobile_host;
@@ -11,6 +9,10 @@ pub mod plugin;
 pub mod plugins;
 mod runner;
 mod timing;
+
+pub use crate::surface::RenderViewport;
+pub use crate::ui::layers::AppLayer;
+pub(crate) use crate::ui::layers::AppLayers;
 
 #[cfg(test)]
 use crate::ecs::{FrameOperation, FramePhase, TimingOutcome};
@@ -150,13 +152,6 @@ impl Setup<'_> {
     }
 }
 
-/// Viewport used by the frame currently entering layout and rendering.
-///
-/// Plugins can read this resource from `pre_render` without retaining a
-/// surface reference or duplicating platform resize state.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct RenderViewport(pub crate::types::Viewport);
-
 /// The first bounded text error attached to the current root.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct TextContentFailure {
@@ -172,27 +167,7 @@ enum TextLayoutReservation {
     Absolute,
 }
 
-fn text_belongs_to_root(world: &World, root: Entity, mut entity: Entity) -> bool {
-    let max_depth = world.query::<crate::ui::Parent>().iter().count();
-    for _ in 0..=max_depth {
-        if entity == root {
-            return true;
-        }
-        let Some(parent) = world.get::<crate::ui::Parent>(entity) else {
-            return false;
-        };
-        entity = parent.0;
-    }
-    false
-}
-
-fn clear_hidden_root(
-    world: &World,
-    root: Entity,
-    transform: &crate::types::Viewport,
-    renderer: &mut impl Canvas,
-) {
-    let (pw, ph) = transform.physical_size();
+fn hidden_root_clear_color(world: &World, root: Entity) -> crate::types::Color {
     let theme = world
         .resource::<Theme>()
         .expect("App always owns an active Theme");
@@ -203,12 +178,35 @@ fn clear_hidden_root(
                 None => true,
                 Some(bg) => bg.resolve(theme).a == 0,
             });
-    let clear = if transparent_root {
+    if transparent_root {
         crate::types::Color::rgba(0, 0, 0, 0)
     } else {
         theme.resolve(crate::ui::theme::ColorToken::Surface)
-    };
+    }
+}
+
+fn clear_hidden_root(
+    world: &World,
+    root: Entity,
+    transform: &crate::types::Viewport,
+    renderer: &mut impl Canvas,
+) {
+    let (pw, ph) = transform.physical_size();
+    let clear = hidden_root_clear_color(world, root);
     renderer.clear(&PhysicalRect::from_size(pw, ph), &clear);
+}
+
+fn multi_layer_clear_color(world: &World, layers: &AppLayers) -> crate::types::Color {
+    if layers.active_count() < 2 {
+        return crate::types::Color::rgba(0, 0, 0, 0);
+    }
+    let Some(main) = layers.get(AppLayer::Main) else {
+        return crate::types::Color::rgba(0, 0, 0, 0);
+    };
+    if !crate::ui::branch::is_effectively_hidden(world, main) {
+        return crate::types::Color::rgba(0, 0, 0, 0);
+    }
+    hidden_root_clear_color(world, main)
 }
 
 /// Main application entry point — ties World + Surface + Renderer factory together
@@ -218,8 +216,8 @@ pub struct App<B: Surface, F = SwRendererFactory> {
     sim_timeline_registered: bool,
     pub backend: B,
     pub factory: F,
-    pub root: Option<Entity>,
     layers: AppLayers,
+    widget_root_box: Option<Box<crate::ui::WidgetRoot>>,
     pub systems: SystemScheduler,
     plugins: Vec<Box<dyn Plugin>>,
     #[cfg(feature = "perf")]
@@ -355,6 +353,20 @@ impl<B: Surface, F: RendererFactory<B>> App<B, F> {
         u8::from(self.host_focus == Some(false))
             | (u8::from(self.host_visibility == Some(false)) << 1)
             | (u8::from(self.suspended) << 2)
+    }
+
+    /// Replace the App's input method. Invalid registrations leave the current provider installed.
+    pub fn with_input_method<C: crate::ui::text_input::InputMethodCallbacks>(
+        &mut self,
+        method: crate::ui::text_input::InputMethod<C>,
+    ) -> &mut Self {
+        let unavailable = self.text_input_unavailable();
+        if let Err(error) =
+            crate::ui::text_input::install_input_method(&mut self.world, method, unavailable)
+        {
+            crate::warn!(target: "mirui::input", "input-method registration rejected: {:?}", error);
+        }
+        self
     }
 
     /// Install an App lifecycle or input-fallback callback in declaration order. Rejected bindings log a warning without failing application construction.
@@ -589,46 +601,42 @@ impl<B: Surface, F: RendererFactory<B>> App<B, F> {
     }
 
     fn active_layer_belongs(&self, entity: Entity) -> bool {
-        if self.layers.get(AppLayer::Main) == self.root {
-            self.layers
-                .bottom_up()
-                .any(|(_, root)| text_belongs_to_root(&self.world, root, entity))
-        } else {
-            self.root
-                .is_some_and(|root| text_belongs_to_root(&self.world, root, entity))
-                || self
-                    .layers
-                    .bottom_up()
-                    .filter(|(layer, _)| *layer != AppLayer::Main)
-                    .any(|(_, root)| text_belongs_to_root(&self.world, root, entity))
-        }
+        AppLayers::contains_entity(&self.world, entity)
     }
 
     pub(super) fn render_root(&self) -> Option<Entity> {
-        if self.layers.get(AppLayer::Main) == self.root {
-            self.layers.render_root()
-        } else if !self.layers.has_extra_layers() {
-            self.root
-        } else {
-            self.layers.render_root().or(self.root)
+        self.layers.render_root()
+    }
+
+    fn sync_layer_resources(&mut self) {
+        if let Some(main) = self.layers.get(AppLayer::Main) {
+            if let Some(existing) = self.world.resource_mut::<crate::ui::WidgetRoot>() {
+                existing.0 = main;
+            } else if let Some(mut recycled) = self.widget_root_box.take() {
+                recycled.0 = main;
+                self.world.put_resource_box(recycled);
+            } else {
+                self.world.insert_resource(crate::ui::WidgetRoot(main));
+            }
+        } else if let Some(boxed) = self.world.take_resource_box::<crate::ui::WidgetRoot>() {
+            self.widget_root_box = Some(boxed);
+        }
+        match self.layers.render_root() {
+            Some(render_root) => {
+                crate::input::event::sim::set_sim_root(&mut self.world, render_root);
+            }
+            None => {
+                crate::input::event::sim::clear_sim_root(&mut self.world);
+            }
         }
     }
 
-    pub(super) fn sync_direct_root_if_changed(&mut self) {
-        if self.layers.get(AppLayer::Main) == self.root {
-            return;
-        }
-        match self.root {
-            Some(root) => {
-                self.layers.set_slot(AppLayer::Main, root);
-            }
-            None => {
-                self.layers.clear_slot(AppLayer::Main);
-            }
-        }
-        self.layers.sync_stage(&mut self.world);
-        if let Some(render_root) = self.layers.render_root() {
-            crate::input::event::sim::set_sim_root(&mut self.world, render_root);
+    pub(super) fn prune_dead_layers(&mut self) {
+        if self.layers.has_dead(&self.world) {
+            self.layers.sync_stage(&mut self.world);
+            self.sync_layer_resources();
+            crate::input::event::hit_test::invalidate_hit_test_geometry(&mut self.world);
+            self.needs_full_redraw = true;
         }
     }
 
@@ -995,6 +1003,7 @@ impl<B: Surface, F: RendererFactory<B>> App<B, F> {
 
     /// Releases reconstructible caches while preserving application state.
     pub fn handle_memory_warning(&mut self) {
+        self.prune_dead_layers();
         if let Some(relations) = self
             .world
             .resource_mut::<crate::ui::outputs::relations::OutputRelations>()
@@ -1136,7 +1145,7 @@ impl<B: Surface, F: RendererFactory<B>> App<B, F> {
     /// geometry has not been prepared for the current viewport, or no
     /// interactive widget covers the coordinate.
     pub fn hit_test(&self, x: crate::types::Fixed, y: crate::types::Fixed) -> Option<Entity> {
-        let root = self.render_root()?;
+        let root = AppLayers::render_root_in(&self.world)?;
         let (lw, lh) = self.backend.viewport().logical_size();
         crate::input::event::hit_test::hit_test(&self.world, root, x, y, lw, lh)
     }
@@ -1196,19 +1205,37 @@ impl<B: Surface, F: RendererFactory<B>> App<B, F> {
             && crate::ui::retained::enabled(&self.world, focused)
     }
 
+    /// Return the primary ([`AppLayer::Main`]) root entity, if installed and alive.
+    #[inline]
+    pub fn root(&self) -> Option<Entity> {
+        self.layers
+            .get(AppLayer::Main)
+            .filter(|&entity| self.world.is_alive(entity))
+    }
+
     /// Select a constructed root without rebuilding or reattaching its descendants.
     pub fn set_root(&mut self, root: Entity) -> &mut Self {
         self.set_layer(AppLayer::Main, root)
     }
 
-    /// Return the entity currently registered on `layer`, if any.
+    /// Detach and return the live primary ([`AppLayer::Main`]) root without despawning its entity.
+    pub fn detach_root(&mut self) -> Option<Entity> {
+        self.detach_layer(AppLayer::Main)
+    }
+
+    /// Detach the primary ([`AppLayer::Main`]) root and recursively despawn its subtree.
+    ///
+    /// Returns `true` when a live root was removed and despawned.
+    pub fn despawn_root(&mut self) -> bool {
+        self.despawn_layer(AppLayer::Main)
+    }
+
+    /// Return the live entity currently registered on `layer`, if any.
     #[inline]
     pub fn layer(&self, layer: AppLayer) -> Option<Entity> {
-        if layer == AppLayer::Main {
-            self.root
-        } else {
-            self.layers.get(layer)
-        }
+        self.layers
+            .get(layer)
+            .filter(|&entity| self.world.is_alive(entity))
     }
 
     /// Assign an existing widget root to a same-display [`AppLayer`].
@@ -1217,16 +1244,24 @@ impl<B: Surface, F: RendererFactory<B>> App<B, F> {
     /// and resolve pointer hit-testing top-to-bottom (`System -> Top -> Main -> Bottom`).
     /// Setting [`AppLayer::Main`] is equivalent to [`Self::set_root`].
     pub fn set_layer(&mut self, layer: AppLayer, root: Entity) -> &mut Self {
-        self.layers.set_slot(layer, root);
-        self.root = self.layers.get(AppLayer::Main);
-        if let Some(main) = self.root {
-            self.world.insert_resource(crate::ui::WidgetRoot(main));
-        } else {
-            self.world.remove_resource::<crate::ui::WidgetRoot>();
+        if !self.world.is_alive(root) || self.layers.stage() == Some(root) {
+            crate::warn!(
+                target: "mirui::app",
+                "ignoring invalid layer root {:?} for {:?}",
+                root,
+                layer
+            );
+            return self;
         }
+        let replaced = self
+            .layers
+            .get(layer)
+            .filter(|&prev| prev != root && self.world.is_alive(prev));
+        self.layers.set_slot(layer, root);
         self.layers.sync_stage(&mut self.world);
-        if let Some(render_root) = self.layers.render_root() {
-            crate::input::event::sim::set_sim_root(&mut self.world, render_root);
+        self.sync_layer_resources();
+        if let Some(prev) = replaced {
+            crate::input::event::retire_subtree_interaction(&mut self.world, prev);
         }
         crate::input::event::hit_test::invalidate_hit_test_geometry(&mut self.world);
         self.needs_full_redraw = true;
@@ -1234,22 +1269,32 @@ impl<B: Surface, F: RendererFactory<B>> App<B, F> {
         self
     }
 
-    /// Remove the root attached to `layer` without despawning its entity.
-    pub fn clear_layer(&mut self, layer: AppLayer) -> &mut Self {
+    /// Detach and return the live root attached to `layer` without despawning its entity.
+    pub fn detach_layer(&mut self, layer: AppLayer) -> Option<Entity> {
         let removed = self.layers.clear_slot(layer);
-        if layer == AppLayer::Main {
-            self.root = None;
-            self.world.remove_resource::<crate::ui::WidgetRoot>();
-        }
-        if removed.is_some() {
+        let pruned = self.layers.has_dead(&self.world);
+        if removed.is_some() || pruned {
             self.layers.sync_stage(&mut self.world);
-            if let Some(render_root) = self.layers.render_root() {
-                crate::input::event::sim::set_sim_root(&mut self.world, render_root);
-            }
+            self.sync_layer_resources();
             crate::input::event::hit_test::invalidate_hit_test_geometry(&mut self.world);
             self.needs_full_redraw = true;
         }
-        self
+        let live = removed.filter(|&entity| self.world.is_alive(entity));
+        if let Some(root) = live {
+            crate::input::event::retire_subtree_interaction(&mut self.world, root);
+        }
+        live
+    }
+
+    /// Detach `layer` and recursively despawn its root subtree.
+    ///
+    /// Returns `true` when a live root was removed and despawned.
+    pub fn despawn_layer(&mut self, layer: AppLayer) -> bool {
+        let Some(root) = self.detach_layer(layer) else {
+            return false;
+        };
+        crate::ui::despawn_subtree(&mut self.world, root);
+        true
     }
 
     /// Spawn a same-display overlay or background layer root with fill-viewport

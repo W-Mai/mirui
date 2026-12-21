@@ -23,7 +23,7 @@ fn fixture(width: u16, height: u16) -> TestApp {
 #[test]
 fn build_widgets_smoke() {
     let app = fixture(super::DEFAULT_VIEW.0, super::DEFAULT_VIEW.1);
-    let parent = app.root.expect("root");
+    let parent = app.root().expect("root");
     assert!(
         app.world
             .get::<Children>(parent)
@@ -125,7 +125,7 @@ fn portrait_layout_reflows_the_target_between_status_and_footer() {
     use crate::ui::render_system::try_update_layout;
 
     let mut app = fixture(360, 480);
-    let root = app.root.expect("root");
+    let root = app.root().expect("root");
     try_update_layout(&mut app.world, root, &Viewport::new(360, 480, Fixed::ONE)).unwrap();
 
     let target = app.world.find_by_id("pinch_target").expect("target id");

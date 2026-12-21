@@ -13,10 +13,11 @@ fn select_all(
 }
 
 fn deliver(app: &mut TestApp, input: ClipboardInput) {
+    let root = app.root();
     assert!(
         crate::ui::delivery::dispatch_input(
             &mut app.world,
-            app.root,
+            root,
             &InputEvent::ClipboardInput(input),
             0,
             64,
@@ -40,7 +41,7 @@ fn requested_native_paste_keeps_the_original_target_and_selection_guard() {
             panic!("expected the existing platform read protocol");
         };
         assert!(take_request(&mut app.world).is_none());
-        app.world.resource_mut::<FocusState>().unwrap().focused = app.root;
+        app.world.resource_mut::<FocusState>().unwrap().focused = app.root();
         if changed {
             select(&mut app, node, 1, 1);
         }
@@ -68,7 +69,7 @@ fn requested_native_paste_keeps_the_original_target_and_selection_guard() {
 fn native_selection_does_not_access_the_clipboard_or_require_text() {
     let (mut app, editor) = fixture();
     app.add_resource(Selected(0));
-    let target = app.compose(app.root.unwrap(), |cx| {
+    let target = app.compose(app.root().unwrap(), |cx| {
         ui! { View () on SelectAll(select_all::callback()) }
     });
     app.add_resource(FocusState {

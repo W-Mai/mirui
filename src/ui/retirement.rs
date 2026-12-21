@@ -22,16 +22,7 @@ fn apply_despawn(
     Ok(())
 }
 
-fn contains_active_root(world: &World, target: Entity) -> bool {
-    if world
-        .resource::<crate::app::AppLayers>()
-        .is_some_and(|layers| layers.contains_root(target))
-    {
-        return true;
-    }
-    let Some(WidgetRoot(mut current)) = world.resource::<WidgetRoot>().copied() else {
-        return false;
-    };
+fn is_ancestor_or_self(world: &World, mut current: Entity, target: Entity) -> bool {
     for _ in 0..world.live_entity_count() {
         if current == target {
             return true;
@@ -46,6 +37,29 @@ fn contains_active_root(world: &World, target: Entity) -> bool {
             break;
         }
         current = parent;
+    }
+    false
+}
+
+fn contains_active_root(world: &World, target: Entity) -> bool {
+    if let Some(layers) = world.resource::<super::layers::AppLayers>() {
+        if let Some(stage) = layers.stage()
+            && world.is_alive(stage)
+            && is_ancestor_or_self(world, stage, target)
+        {
+            return true;
+        }
+        for (_, root) in layers.bottom_up() {
+            if world.is_alive(root) && is_ancestor_or_self(world, root, target) {
+                return true;
+            }
+        }
+    }
+    if let Some(WidgetRoot(root)) = world.resource::<WidgetRoot>().copied()
+        && world.is_alive(root)
+        && is_ancestor_or_self(world, root, target)
+    {
+        return true;
     }
     false
 }

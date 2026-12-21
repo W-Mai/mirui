@@ -4,7 +4,7 @@ use crate::render::texture::ColorFormat;
 use crate::surface::DisplayInfo;
 use crate::types::{Dimension, Transform};
 use crate::ui::layout::{LayoutStyle, Position};
-use crate::ui::{HitTarget, Style};
+use crate::ui::{Children, HitTarget, Parent, Style, WidgetRoot};
 
 fn make_world() -> World {
     crate::app::App::headless(128, 128).world

@@ -232,7 +232,7 @@ fn memory_warning_preserves_state_and_notifies_plugins() {
 
     assert_eq!(trace.borrow().on_memory_warning, 1);
     assert!(app.paths().with(path, |_| ()).is_ok());
-    assert_eq!(app.root, Some(root));
+    assert_eq!(app.root(), Some(root));
 }
 
 #[test]

@@ -210,6 +210,50 @@ fn store_active(world: &mut World, active: Option<ActiveDrag>) {
     }
 }
 
+/// Clean up an active drag-and-drop session when `root` (containing either the
+/// dragged source or the currently hovered drop target) is hidden, detached, or
+/// retired.
+pub(crate) fn retire_subtree(world: &mut World, root: Entity) {
+    let Some(mut active) = world
+        .resource::<DragDropState>()
+        .and_then(|state| state.active)
+    else {
+        return;
+    };
+    let source_retired = !world.is_alive(active.source)
+        || crate::ui::branch::is_in_subtree(world, root, active.source);
+    if source_retired {
+        store_active(world, None);
+        if let Some(prev) = active.hovered_target {
+            notify(
+                world,
+                prev,
+                DragLeave {
+                    source: active.source,
+                    group: active.group,
+                    payload: active.payload,
+                },
+            );
+        }
+        return;
+    }
+    if let Some(prev) = active.hovered_target
+        && (!world.is_alive(prev) || crate::ui::branch::is_in_subtree(world, root, prev))
+    {
+        active.hovered_target = None;
+        store_active(world, Some(active));
+        notify(
+            world,
+            prev,
+            DragLeave {
+                source: active.source,
+                group: active.group,
+                payload: active.payload,
+            },
+        );
+    }
+}
+
 /// Clean up an active drag session on cancellation even if the dragged source
 /// was hidden, disabled, or retired mid-drag.
 pub(crate) fn observe_cancel(world: &mut World, gesture_target: Entity) {
