@@ -665,6 +665,7 @@ crate::native_manifest! {
         crate::input::event::input::KEY_RIGHT,
         crate::input::event::input::KEY_HOME,
         crate::input::event::input::KEY_END,
+        crate::input::event::input::KEY_BACK,
         crate::input::event::input::KEY_RETURN,
         crate::input::event::input::KEY_ESCAPE,
         crate::input::event::input::KEY_A,

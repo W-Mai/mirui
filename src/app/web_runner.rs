@@ -4,7 +4,7 @@ use wasm_bindgen::{JsCast, JsValue, closure::Closure};
 
 use super::{App, RendererFactory, Surface};
 
-const EVENTS: &[&str] = &[
+const WINDOW_EVENTS: &[&str] = &[
     "pointerdown",
     "pointerup",
     "pointercancel",
@@ -22,12 +22,18 @@ const EVENTS: &[&str] = &[
     "focusout",
     "focus",
     "blur",
-    "visibilitychange",
+    "pagehide",
 ];
+
+const TOUCH_GESTURE_EVENTS: &[&str] = &["touchstart", "touchend"];
+
+const DOCUMENT_EVENTS: &[&str] = &["visibilitychange"];
 
 pub(super) struct InputBoundary {
     window: web_sys::Window,
+    document: Option<web_sys::Document>,
     callback: Closure<dyn Fn(JsValue)>,
+    touch_callback: Closure<dyn Fn(JsValue)>,
 }
 
 impl InputBoundary {
@@ -36,9 +42,11 @@ impl InputBoundary {
         B: Surface + 'static,
         F: RendererFactory<B> + 'static,
     {
-        let app = Rc::downgrade(app);
+        let weak_app = Rc::downgrade(app);
         let callback = Closure::<dyn Fn(JsValue)>::new(move |_| {
-            let Some(app) = app.upgrade() else { return };
+            let Some(app) = weak_app.upgrade() else {
+                return;
+            };
             // Focusing the DOM text transport can synchronously dispatch focus events.
             let Ok(mut borrowed) = app.try_borrow_mut() else {
                 return;
@@ -47,22 +55,66 @@ impl InputBoundary {
                 app.dispatch_pending_input();
             }
         });
+        let weak_touch_app = Rc::downgrade(app);
+        let touch_callback = Closure::<dyn Fn(JsValue)>::new(move |_| {
+            let Some(app) = weak_touch_app.upgrade() else {
+                return;
+            };
+            let Ok(mut borrowed) = app.try_borrow_mut() else {
+                return;
+            };
+            if let Some(app) = borrowed.as_mut() {
+                app.dispatch_pending_input();
+                app.unlock_plugins_for_gesture();
+            }
+        });
         let window = web_sys::window().expect("no global window");
-        for event in EVENTS {
+        for event in WINDOW_EVENTS {
             window
                 .add_event_listener_with_callback(event, callback.as_ref().unchecked_ref())
                 .expect("input boundary listener");
         }
-        Self { window, callback }
+        for event in TOUCH_GESTURE_EVENTS {
+            window
+                .add_event_listener_with_callback(event, touch_callback.as_ref().unchecked_ref())
+                .expect("touch gesture boundary listener");
+        }
+        let document = window.document();
+        if let Some(doc) = &document {
+            for event in DOCUMENT_EVENTS {
+                doc.add_event_listener_with_callback(event, callback.as_ref().unchecked_ref())
+                    .expect("document input boundary listener");
+            }
+        }
+        Self {
+            window,
+            document,
+            callback,
+            touch_callback,
+        }
     }
 }
 
 impl Drop for InputBoundary {
     fn drop(&mut self) {
-        for event in EVENTS {
+        for event in WINDOW_EVENTS {
             let _ = self
                 .window
                 .remove_event_listener_with_callback(event, self.callback.as_ref().unchecked_ref());
+        }
+        for event in TOUCH_GESTURE_EVENTS {
+            let _ = self.window.remove_event_listener_with_callback(
+                event,
+                self.touch_callback.as_ref().unchecked_ref(),
+            );
+        }
+        if let Some(doc) = &self.document {
+            for event in DOCUMENT_EVENTS {
+                let _ = doc.remove_event_listener_with_callback(
+                    event,
+                    self.callback.as_ref().unchecked_ref(),
+                );
+            }
         }
     }
 }

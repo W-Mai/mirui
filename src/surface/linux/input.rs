@@ -291,6 +291,7 @@ fn linux_keycode_to_mirui(code: u16) -> u32 {
         KeyCode::KEY_HOME => KEY_HOME,
         KeyCode::KEY_END => KEY_END,
         KeyCode::KEY_DELETE => KEY_DELETE,
+        KeyCode::KEY_BACK => KEY_BACK,
         _ if crate::surface::keyboard::from_evdev(code).is_some() => KEY_UNKNOWN,
         _ => u32::from(code),
     }

@@ -468,7 +468,7 @@ fn attach_listeners(
     let document = canvas.owner_document().expect("canvas document");
     let targets: [(EventTarget, [&str; 2]); 2] = [
         (document.clone().into(), ["focusin", "focusout"]),
-        (window.into(), ["focus", "blur"]),
+        (window.clone().into(), ["focus", "blur"]),
     ];
     for (target, names) in targets {
         for name in names {
@@ -513,6 +513,18 @@ fn attach_listeners(
                 .push_back(InputEvent::HostVisibility {
                     visible: !observed_document.hidden(),
                 });
+        }),
+    ));
+    let pagehide_queue = queue.clone();
+    let pagehide_pointers = pointers.clone();
+    listeners.push(register_listener(
+        window.into(),
+        "pagehide",
+        Closure::<dyn FnMut(JsValue)>::new(move |_| {
+            pagehide_pointers.borrow_mut().clear();
+            pagehide_queue
+                .borrow_mut()
+                .push_back(InputEvent::HostVisibility { visible: false });
         }),
     ));
     enqueue_host_focus(focus.focused(&document), queue, &pointers);

@@ -22,6 +22,7 @@ enum ClockSource {
 pub struct MonoClock {
     source: ClockSource,
     pub last_ns: u64,
+    rem_ns: u32,
 }
 
 #[mirui::native]
@@ -32,6 +33,7 @@ impl MonoClock {
         Self {
             source: ClockSource::Fn(clock),
             last_ns: now,
+            rem_ns: 0,
         }
     }
 
@@ -46,6 +48,7 @@ impl MonoClock {
         Self {
             source: ClockSource::Manual(initial_ns),
             last_ns: initial_ns,
+            rem_ns: 0,
         }
     }
 
@@ -92,5 +95,33 @@ impl MonoClock {
 
     pub fn now_ms(&self) -> u32 {
         (self.now_ns() / 1_000_000) as u32
+    }
+
+    /// Re-anchor the frame baseline to the current clock reading and drop any
+    /// carried sub-millisecond remainder (for example after returning from
+    /// suspension so paused wall time does not leak into the next frame delta).
+    pub fn resync(&mut self) {
+        self.last_ns = self.now_ns();
+        self.rem_ns = 0;
+    }
+
+    #[native(skip)]
+    pub(crate) fn step_delta_ms(&mut self, max_ms: u16) -> u16 {
+        let now = self.now_ns();
+        let elapsed_ns = now.saturating_sub(self.last_ns);
+        self.last_ns = now;
+        let total_ns = elapsed_ns.saturating_add(u64::from(self.rem_ns));
+        let ms = total_ns / 1_000_000;
+        let max_ms_u64 = u64::from(max_ms.max(1));
+        if ms == 0 {
+            self.rem_ns = 0;
+            1
+        } else if ms >= max_ms_u64 {
+            self.rem_ns = 0;
+            max_ms.max(1)
+        } else {
+            self.rem_ns = (total_ns % 1_000_000) as u32;
+            ms as u16
+        }
     }
 }

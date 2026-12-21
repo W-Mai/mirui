@@ -806,8 +806,8 @@ fn lifecycle_notifications_follow_hooks_and_ignore_duplicate_transitions() {
     assert_eq!(
         app.world.resource::<Trace>().unwrap().steps(),
         &[
-            Step::SuspendHook,
             Step::Suspended,
+            Step::SuspendHook,
             Step::ResumeHook,
             Step::Resumed,
             Step::HostHook,
@@ -832,7 +832,7 @@ fn run_and_tick_start_and_quit_only_once() {
         }
         assert_eq!(
             app.world.resource::<Trace>().unwrap().steps(),
-            &[Step::StartHook, Step::Started, Step::QuitHook, Step::Quit],
+            &[Step::StartHook, Step::Started, Step::Quit, Step::QuitHook],
         );
     }
 }
@@ -878,12 +878,12 @@ fn plugin_consumption_blocks_user_callbacks_but_not_lifecycle_requests() {
         &[
             Step::StartHook,
             Step::Started,
-            Step::SuspendHook,
             Step::Suspended,
+            Step::SuspendHook,
             Step::ResumeHook,
             Step::Resumed,
-            Step::QuitHook,
             Step::Quit,
+            Step::QuitHook,
         ],
     );
 }
@@ -895,10 +895,7 @@ const RUNNER_COMPLETED: &str = "MIRUI_APP_EVENT_RUNNER_CALLBACK_COMPLETED";
 #[mirui::event]
 fn runner_quit(trace: res!(mut Trace)) {
     trace.push(Step::Quit);
-    assert_eq!(
-        trace.steps(),
-        &[Step::StartHook, Step::Started, Step::QuitHook, Step::Quit]
-    );
+    assert_eq!(trace.steps(), &[Step::StartHook, Step::Started, Step::Quit]);
     println!("{RUNNER_COMPLETED}");
 }
 

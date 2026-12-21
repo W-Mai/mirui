@@ -94,7 +94,9 @@ where
     fn on_event(&mut self, _world: &mut World, event: &InputEvent) -> bool {
         let unlock = matches!(
             event,
-            InputEvent::PointerDown { .. } | InputEvent::Key { pressed: true, .. }
+            InputEvent::PointerDown { .. }
+                | InputEvent::PointerUp { .. }
+                | InputEvent::Key { pressed: true, .. }
         );
         if unlock {
             self.unlock_if_needed();

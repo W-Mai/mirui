@@ -729,3 +729,94 @@ mod dual_channel {
         );
     }
 }
+
+#[derive(Default)]
+struct CancelTrace {
+    down: u32,
+    cancel: u32,
+    drag_cancel: u32,
+}
+
+#[crate::event]
+fn on_raw_down(trace: res!(mut CancelTrace)) -> bool {
+    trace.down += 1;
+    true
+}
+
+#[crate::event]
+fn on_raw_cancel(trace: res!(mut CancelTrace)) -> bool {
+    trace.cancel += 1;
+    true
+}
+
+#[crate::event]
+fn on_raw_drag_cancel(trace: res!(mut CancelTrace)) -> bool {
+    trace.drag_cancel += 1;
+    true
+}
+
+#[test]
+fn raw_pointer_capture_cancel_does_not_leak_into_recognizers() {
+    use crate::app::App;
+    use crate::input::event::contract::Event;
+    use crate::input::event::input::{PointerButton, PointerCancel, PointerDown, PointerKind};
+    use crate::prelude::*;
+
+    let mut app = App::headless(64, 64);
+    app.add_resource(CancelTrace::default());
+    let root = app.spawn_root().id();
+    let pad = app.compose(root, |cx| {
+        crate::ui! {
+            View (id: "pad", frame: (64, 64)) [HitTarget]
+        }
+    });
+    binding::install_entity_event(
+        &mut app.world,
+        pad,
+        PointerDown::EVENT,
+        on_raw_down::callback::<PointerDown, callback::NodeContext>(),
+    );
+    binding::install_entity_event(
+        &mut app.world,
+        pad,
+        PointerCancel::EVENT,
+        on_raw_cancel::callback::<PointerCancel, callback::NodeContext>(),
+    );
+    binding::install_entity_event(
+        &mut app.world,
+        pad,
+        gesture::DragCancel::EVENT,
+        on_raw_drag_cancel::callback::<gesture::DragCancel, callback::NodeContext>(),
+    );
+    app.step();
+
+    // Seed an active gesture press on a DIFFERENT entity (or verify recognizer stays untouched
+    // when a captured pointer cancels).
+    app.send_input(InputEvent::PointerDown {
+        kind: PointerKind::Touch,
+        id: 1,
+        button: PointerButton::Primary,
+        x: Fixed::from_int(16),
+        y: Fixed::from_int(16),
+    });
+    assert!(has_active_raw_pointer_capture(&app.world));
+
+    app.send_input(InputEvent::PointerCancel {
+        kind: PointerKind::Touch,
+        id: 1,
+        x: Fixed::from_int(16),
+        y: Fixed::from_int(16),
+    });
+    assert!(!has_active_raw_pointer_capture(&app.world));
+    assert!(
+        app.world
+            .resource::<GestureSystem>()
+            .unwrap()
+            .events
+            .buffer
+            .is_empty(),
+        "captured PointerCancel must not feed gesture recognizers"
+    );
+    let trace = app.world.resource::<CancelTrace>().unwrap();
+    assert_eq!((trace.down, trace.cancel, trace.drag_cancel), (1, 1, 0));
+}

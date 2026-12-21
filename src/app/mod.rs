@@ -867,6 +867,13 @@ impl<B: Surface, F: RendererFactory<B>> App<B, F> {
         self.notify_app(crate::input::event::lifecycle::HostInteraction);
     }
 
+    #[cfg(all(target_arch = "wasm32", feature = "web-canvas"))]
+    pub(super) fn unlock_plugins_for_gesture(&mut self) {
+        for plugin in &mut self.plugins {
+            plugin.on_host_interaction(&mut self.world);
+        }
+    }
+
     pub fn suspend(&mut self) {
         if !self.suspended {
             crate::ui::text_input::host_input(&self.world, &InputEvent::AppSuspend);
@@ -878,10 +885,11 @@ impl<B: Surface, F: RendererFactory<B>> App<B, F> {
                 crate::input::event::press::PressCancelReason::Suspended,
             );
             self.dispatch_gestures();
+            self.notify_app(crate::input::event::lifecycle::Suspended);
+            self.flush_event_notifications();
             for p in &mut self.plugins {
                 p.on_suspend(&mut self.world);
             }
-            self.notify_app(crate::input::event::lifecycle::Suspended);
         }
     }
 
@@ -889,6 +897,9 @@ impl<B: Surface, F: RendererFactory<B>> App<B, F> {
         if self.suspended {
             crate::ui::text_input::host_input(&self.world, &InputEvent::AppResume);
             self.suspended = false;
+            if let Some(clock) = self.world.resource_mut::<crate::ecs::MonoClock>() {
+                clock.resync();
+            }
             for p in &mut self.plugins {
                 p.on_resume(&mut self.world);
             }
@@ -973,10 +984,11 @@ impl<B: Surface, F: RendererFactory<B>> App<B, F> {
                 crate::input::event::press::PressCancelReason::Platform,
             );
             self.dispatch_gestures();
+            self.notify_app(crate::input::event::lifecycle::Quit);
+            self.flush_event_notifications();
             for plugin in &mut self.plugins {
                 plugin.on_quit(&mut self.world);
             }
-            self.notify_app(crate::input::event::lifecycle::Quit);
         }
     }
 

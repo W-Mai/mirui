@@ -1,7 +1,7 @@
 use crate::input::event::input::{
-    KEY_BACKSPACE, KEY_DELETE, KEY_END, KEY_ESCAPE, KEY_HOME, KEY_LEFT, KEY_RETURN, KEY_RIGHT,
-    KEY_UNKNOWN, Key, KeyModifiers, PhysicalKey, PointerButton, PointerKind, TextCommitted,
-    WHEEL_LINE_PIXELS,
+    KEY_BACK, KEY_BACKSPACE, KEY_DELETE, KEY_END, KEY_ESCAPE, KEY_HOME, KEY_LEFT, KEY_RETURN,
+    KEY_RIGHT, KEY_UNKNOWN, Key, KeyModifiers, PhysicalKey, PointerButton, PointerKind,
+    TextCommitted, WHEEL_LINE_PIXELS,
 };
 use crate::types::Fixed;
 use alloc::string::String;
@@ -64,6 +64,7 @@ pub(super) fn keyboard_input(
         "End" => Some(KEY_END),
         "Enter" => Some(KEY_RETURN),
         "Escape" => Some(KEY_ESCAPE),
+        "BrowserBack" => Some(KEY_BACK),
         _ => shortcut,
     };
     if code.is_some() || physical.is_some() {

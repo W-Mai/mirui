@@ -254,3 +254,95 @@ fn idle_step_settles_input_attach_and_skips_absent_text_input() {
     app.world.insert(root, crate::ui::widgets::TextInput::new());
     assert!(crate::ui::text_input::has_active_or_possible(&app.world));
 }
+
+#[derive(Default)]
+struct PendingSave {
+    generation: u32,
+    flushed_on_suspend: u32,
+    flushed_on_quit: u32,
+}
+
+struct FlushObserverPlugin;
+impl Plugin for FlushObserverPlugin {
+    fn build(&mut self, _app: &mut PluginContext<'_>) {}
+
+    fn on_suspend(&mut self, world: &mut World) {
+        let state = world.resource_mut::<PendingSave>().unwrap();
+        state.flushed_on_suspend = state.generation;
+    }
+
+    fn on_quit(&mut self, world: &mut World) {
+        let state = world.resource_mut::<PendingSave>().unwrap();
+        state.flushed_on_quit = state.generation;
+    }
+}
+
+#[crate::event]
+fn commit_save(state: res!(mut PendingSave)) {
+    state.generation += 1;
+}
+
+#[test]
+fn suspend_and_quit_commit_app_callback_state_before_plugin_flush() {
+    use crate::app::queued_surface::QueuedSurface;
+    use crate::input::event::contract::Event;
+    use crate::input::event::lifecycle::{Quit, Suspended};
+
+    let mut app = App::new(QueuedSurface::new(32, 32, crate::types::Fixed::ONE));
+    app.add_resource(PendingSave::default());
+    app.add_plugin(FlushObserverPlugin);
+    app.on_event(Suspended::EVENT, commit_save::callback())
+        .on_event(Quit::EVENT, commit_save::callback());
+
+    app.suspend();
+    {
+        let state = app.world.resource::<PendingSave>().unwrap();
+        assert_eq!(state.generation, 1);
+        assert_eq!(
+            state.flushed_on_suspend, 1,
+            "plugin on_suspend must observe state committed by Suspended callbacks"
+        );
+    }
+
+    app.resume();
+    app.backend.events.push_back(InputEvent::Quit);
+    assert!(app.tick());
+    {
+        let state = app.world.resource::<PendingSave>().unwrap();
+        assert_eq!(state.generation, 2);
+        assert_eq!(
+            state.flushed_on_quit, 2,
+            "plugin on_quit must observe state committed by Quit callbacks"
+        );
+    }
+}
+
+#[test]
+fn mono_clock_carries_sub_ms_remainder_and_resyncs_on_resume() {
+    use crate::ecs::{DeltaTimeMs, MonoClock};
+
+    let mut app = App::headless(32, 32);
+    app.world.insert_resource(MonoClock::manual(0));
+    app.spawn_root().id();
+
+    // 120 Hz frames (8.333_333 ms each) must accumulate to ~1000 ms over 120 frames,
+    // not truncate down to 960 ms.
+    let mut total_ms: u32 = 0;
+    for _ in 0..120 {
+        app.advance_clock_ns(8_333_333);
+        app.step();
+        total_ms += u32::from(app.world.resource::<DeltaTimeMs>().unwrap().0);
+    }
+    assert!(
+        (999..=1000).contains(&total_ms),
+        "120 frames at 120 Hz should sum to ~1000 ms, got {total_ms}"
+    );
+
+    // Suspending for 5 seconds and resuming must not inject a 100 ms dt spike on the next frame.
+    app.suspend();
+    app.advance_clock_ns(5_000_000_000);
+    app.resume();
+    app.advance_clock_ns(16_000_000);
+    app.step();
+    assert_eq!(app.world.resource::<DeltaTimeMs>().unwrap().0, 16);
+}

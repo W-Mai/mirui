@@ -93,6 +93,7 @@ pub(crate) fn keyboard_input(event: &Event) -> Option<InputEvent> {
         Some(Keycode::V) => selection_shortcut_key("v", modifiers).unwrap_or(KEY_UNKNOWN),
         Some(Keycode::X) => selection_shortcut_key("x", modifiers).unwrap_or(KEY_UNKNOWN),
         Some(Keycode::Escape) => KEY_ESCAPE,
+        Some(Keycode::AcBack) => KEY_BACK,
         _ => KEY_UNKNOWN,
     };
     if code == KEY_UNKNOWN && physical.is_none() {

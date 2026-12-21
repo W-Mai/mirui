@@ -135,6 +135,7 @@ macro_rules! for_each_physical_key {
             F22, F22, KEY_F22, false;
             F23, F23, KEY_F23, false;
             F24, F24, KEY_F24, false;
+            BrowserBack, AcBack, KEY_BACK, false;
         }
     };
 }

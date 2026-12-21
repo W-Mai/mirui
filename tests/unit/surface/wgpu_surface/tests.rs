@@ -254,23 +254,28 @@ fn physical_position_and_committed_character_remain_independent() {
 }
 
 #[test]
-fn keyboard_translation_does_not_duplicate_quit_or_text() {
+fn keyboard_translation_delivers_browser_back_as_key_and_does_not_duplicate_text() {
+    use crate::input::event::input::{KEY_BACK, PhysicalKey};
+
     let (mut app, editor, mut runtime) = native_fixture();
     {
         let key = NamedKey::BrowserBack;
-        assert!(runtime.keyboard_input(&Key::Named(key), ElementState::Pressed, None, false, None));
-        assert!(matches!(
-            runtime.event_queue.pop_front(),
-            Some(InputEvent::Quit)
-        ));
-        assert!(!runtime.keyboard_input(
-            &Key::Named(key),
-            ElementState::Released,
-            None,
-            false,
-            None
-        ));
-        assert!(runtime.event_queue.is_empty());
+        for (state, expected_pressed) in [
+            (ElementState::Pressed, true),
+            (ElementState::Released, false),
+        ] {
+            assert!(!runtime.keyboard_input(&Key::Named(key), state, None, false, None));
+            assert!(matches!(
+                runtime.event_queue.pop_front(),
+                Some(InputEvent::Key {
+                    physical: Some(PhysicalKey::BrowserBack),
+                    code: KEY_BACK,
+                    pressed,
+                    ..
+                }) if pressed == expected_pressed
+            ));
+            assert!(runtime.event_queue.is_empty());
+        }
     }
     let key = Key::Character("A中🙂".into());
     assert!(!runtime.keyboard_input(&key, ElementState::Pressed, Some("A中🙂"), false, None));

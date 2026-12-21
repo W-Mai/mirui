@@ -604,6 +604,12 @@ fn dispatch_prepared_input(
             }
             update_pointer_cursor(world, |cursor| cursor.update(event, lw, lh));
             runtime::observe_pointer(world, event, lw, lh);
+            if let Some(slot) = captured {
+                let owns_primary = slot.buttons & PointerButton::Primary.bit() != 0;
+                if owns_primary || !has_active_primary_recognizers(world, (*kind, *id)) {
+                    return;
+                }
+            }
             if let Some(root) = root {
                 feed_recognizers(world, root, event, now_ms, lw, lh, None);
             }

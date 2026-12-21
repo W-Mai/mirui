@@ -1,6 +1,6 @@
 use web_sys::{
-    AudioContext, AudioContextState, DynamicsCompressorNode, GainNode, OscillatorNode,
-    OscillatorType,
+    AudioBuffer, AudioBufferSourceNode, AudioContext, AudioContextState, AudioScheduledSourceNode,
+    DynamicsCompressorNode, GainNode, OscillatorNode, OscillatorType,
 };
 
 use super::{
@@ -9,10 +9,29 @@ use super::{
 
 const NODE_CAPACITY: usize = 64;
 const LOOP_CAPACITY: usize = 4;
+const LOOKAHEAD_SECS: f64 = 0.35;
+
+enum ScheduledSource {
+    Oscillator(OscillatorNode),
+    Noise(AudioBufferSourceNode),
+}
+
+impl ScheduledSource {
+    fn stop(&self) {
+        match self {
+            Self::Oscillator(osc) => {
+                let _ = osc.stop();
+            }
+            Self::Noise(buf) => {
+                let _ = AudioScheduledSourceNode::stop(buf);
+            }
+        }
+    }
+}
 
 struct ScheduledNode {
     cue: Option<CueId>,
-    oscillator: OscillatorNode,
+    source: ScheduledSource,
     _gain: GainNode,
     ends_at: f64,
 }
@@ -21,7 +40,8 @@ struct ScheduledNode {
 struct LoopSlot {
     cue: CueId,
     gain: u8,
-    next_start: f64,
+    cycle_start: f64,
+    next_note: usize,
 }
 
 pub struct WebAudioSink {
@@ -29,6 +49,7 @@ pub struct WebAudioSink {
     context: Option<AudioContext>,
     master: Option<GainNode>,
     compressor: Option<DynamicsCompressorNode>,
+    noise_buffer: Option<AudioBuffer>,
     nodes: [Option<ScheduledNode>; NODE_CAPACITY],
     loops: [Option<LoopSlot>; LOOP_CAPACITY],
     master_gain: u8,
@@ -49,12 +70,29 @@ impl WebAudioSink {
             context: None,
             master: None,
             compressor: None,
+            noise_buffer: None,
             nodes: core::array::from_fn(|_| None),
             loops: [None; LOOP_CAPACITY],
             master_gain: 220,
             muted: false,
             state: AudioOutputState::Starting,
         }
+    }
+
+    fn build_noise_buffer(context: &AudioContext) -> Result<AudioBuffer, wasm_bindgen::JsValue> {
+        let sample_rate = context.sample_rate().max(8_000.0);
+        let length = (sample_rate as u32).max(8_000);
+        let buffer = context.create_buffer(1, length, sample_rate)?;
+        let mut samples = alloc::vec![0.0_f32; length as usize];
+        let mut state: u32 = 0x9e37_79b9;
+        for sample in &mut samples {
+            state ^= state << 13;
+            state ^= state >> 17;
+            state ^= state << 5;
+            *sample = f32::from((state >> 16) as i16) / 32_768.0;
+        }
+        buffer.copy_to_channel(&samples, 0)?;
+        Ok(buffer)
     }
 
     fn ensure_context(&mut self) -> Result<(), wasm_bindgen::JsValue> {
@@ -71,9 +109,11 @@ impl WebAudioSink {
         compressor.release().set_value(0.18);
         master.connect_with_audio_node(&compressor)?;
         compressor.connect_with_audio_node(&context.destination())?;
+        let noise_buffer = Self::build_noise_buffer(&context)?;
         self.context = Some(context);
         self.master = Some(master);
         self.compressor = Some(compressor);
+        self.noise_buffer = Some(noise_buffer);
         self.apply_master_gain()?;
         Ok(())
     }
@@ -127,13 +167,12 @@ impl WebAudioSink {
             .cue(cue)
             .ok_or_else(|| wasm_bindgen::JsValue::from_str("unknown audio cue"))?
             .score;
-        let duration = f64::from(score.length_ticks) / f64::from(score.ticks_per_second.max(1));
+        let tps = f64::from(score.ticks_per_second.max(1));
+        let duration = f64::from(score.length_ticks) / tps;
         for note in score.notes {
-            let start =
-                starts_at + f64::from(note.start_ticks) / f64::from(score.ticks_per_second.max(1));
-            let end =
-                start + f64::from(note.duration_ticks) / f64::from(score.ticks_per_second.max(1));
-            self.schedule_note(Some(cue), gain, *note, start, end)?;
+            let start = starts_at + f64::from(note.start_ticks) / tps;
+            let end = start + f64::from(note.duration_ticks) / tps;
+            let _ = self.schedule_note(Some(cue), gain, *note, start, end)?;
         }
         Ok(duration)
     }
@@ -145,9 +184,9 @@ impl WebAudioSink {
         note: super::NoteEvent,
         start: f64,
         end: f64,
-    ) -> Result<(), wasm_bindgen::JsValue> {
+    ) -> Result<bool, wasm_bindgen::JsValue> {
         let Some(slot) = self.nodes.iter().position(Option::is_none) else {
-            return Ok(());
+            return Ok(false);
         };
         let context = self
             .context
@@ -157,33 +196,65 @@ impl WebAudioSink {
             .master
             .as_ref()
             .ok_or_else(|| wasm_bindgen::JsValue::from_str("master gain is unavailable"))?;
-        let oscillator = context.create_oscillator()?;
-        oscillator.set_type(match note.waveform {
-            Waveform::Sine => OscillatorType::Sine,
-            Waveform::Triangle => OscillatorType::Triangle,
-            Waveform::Square => OscillatorType::Square,
-            Waveform::Noise => OscillatorType::Sawtooth,
-        });
-        let frequency = 440.0_f32 * 2.0_f32.powf((f32::from(note.pitch) - 69.0) / 12.0);
-        oscillator.frequency().set_value(frequency);
+
         let gain = context.create_gain()?;
-        let peak = (f32::from(note.velocity) / 255.0) * (f32::from(cue_gain) / 255.0) * 0.24;
-        let attack_end = (start + 0.008).min(end);
-        gain.gain().set_value_at_time(0.0001, start)?;
-        gain.gain()
-            .exponential_ramp_to_value_at_time(peak.max(0.0001), attack_end)?;
-        gain.gain().exponential_ramp_to_value_at_time(0.0001, end)?;
-        oscillator.connect_with_audio_node(&gain)?;
+        let peak =
+            ((f32::from(note.velocity) / 255.0) * (f32::from(cue_gain) / 255.0) * 0.24).max(0.0001);
+        let duration = (end - start).max(0.001);
+        let end = start + duration;
+        let param = gain.gain();
+        param.set_value_at_time(0.0001, start)?;
+        if cue.is_some() {
+            // Match AudioMixer::envelope: 5ms attack, sustain plateau, 25ms release (capped at dur/2).
+            let attack = 0.005_f64.min(duration * 0.5);
+            let release = 0.025_f64.min(duration * 0.5);
+            let attack_end = start + attack;
+            let release_start = (end - release).max(attack_end);
+            param.linear_ramp_to_value_at_time(peak, attack_end)?;
+            param.set_value_at_time(peak, release_start)?;
+            param.linear_ramp_to_value_at_time(0.0001, end)?;
+        } else {
+            // Match AudioMixer::tone_envelope: 8ms attack followed by smooth decay.
+            let attack_end = (start + 0.008).min(end);
+            param.linear_ramp_to_value_at_time(peak, attack_end)?;
+            param.exponential_ramp_to_value_at_time(0.0001, end)?;
+        }
         gain.connect_with_audio_node(master)?;
-        oscillator.start_with_when(start)?;
-        oscillator.stop_with_when(end + 0.01)?;
+
+        let source = match note.waveform {
+            Waveform::Noise => {
+                let noise = context.create_buffer_source()?;
+                noise.set_buffer(self.noise_buffer.as_ref());
+                noise.set_loop(true);
+                noise.connect_with_audio_node(&gain)?;
+                noise.start_with_when(start)?;
+                AudioScheduledSourceNode::stop_with_when(&noise, end + 0.01)?;
+                ScheduledSource::Noise(noise)
+            }
+            waveform => {
+                let oscillator = context.create_oscillator()?;
+                oscillator.set_type(match waveform {
+                    Waveform::Sine => OscillatorType::Sine,
+                    Waveform::Triangle => OscillatorType::Triangle,
+                    Waveform::Square => OscillatorType::Square,
+                    Waveform::Noise => unreachable!(),
+                });
+                let frequency = 440.0_f32 * 2.0_f32.powf((f32::from(note.pitch) - 69.0) / 12.0);
+                oscillator.frequency().set_value(frequency);
+                oscillator.connect_with_audio_node(&gain)?;
+                oscillator.start_with_when(start)?;
+                oscillator.stop_with_when(end + 0.01)?;
+                ScheduledSource::Oscillator(oscillator)
+            }
+        };
+
         self.nodes[slot] = Some(ScheduledNode {
             cue,
-            oscillator,
+            source,
             _gain: gain,
             ends_at: end + 0.02,
         });
-        Ok(())
+        Ok(true)
     }
 
     fn schedule_tone(&mut self, tone: AudioTone) -> Result<(), wasm_bindgen::JsValue> {
@@ -193,13 +264,14 @@ impl WebAudioSink {
             .ok_or_else(|| wasm_bindgen::JsValue::from_str("audio context is locked"))?;
         let start = context.current_time() + 0.006 + f64::from(tone.delay_ms) / 1_000.0;
         let end = start + f64::from(tone.duration_ms) / 1_000.0;
-        self.schedule_note(
+        let _ = self.schedule_note(
             None,
             u8::MAX,
             super::NoteEvent::new(0, 1, tone.pitch, tone.gain, tone.waveform),
             start,
             end,
-        )
+        )?;
+        Ok(())
     }
 
     fn cleanup(&mut self, now: f64) {
@@ -211,20 +283,53 @@ impl WebAudioSink {
     }
 
     fn pump_loops(&mut self) -> Result<(), wasm_bindgen::JsValue> {
-        let Some(context) = &self.context else {
+        let (Some(bank), Some(context)) = (self.bank, &self.context) else {
             return Ok(());
         };
         let now = context.current_time();
+        let horizon = now + LOOKAHEAD_SECS;
         self.cleanup(now);
         for index in 0..LOOP_CAPACITY {
             let Some(mut slot) = self.loops[index] else {
                 continue;
             };
-            if slot.next_start <= now + 0.35 {
-                let duration = self.schedule_cue(slot.cue, slot.gain, slot.next_start)?;
-                slot.next_start += duration.max(0.05);
-                self.loops[index] = Some(slot);
+            let Some(cue) = bank.cue(slot.cue) else {
+                self.loops[index] = None;
+                continue;
+            };
+            let score = &cue.score;
+            if score.notes.is_empty() || score.length_ticks == 0 {
+                continue;
             }
+            let tps = f64::from(score.ticks_per_second.max(1));
+            let duration = (f64::from(score.length_ticks) / tps).max(0.05);
+            if slot.cycle_start + duration < now {
+                let missed = ((now - slot.cycle_start) / duration).floor();
+                slot.cycle_start += missed * duration;
+                slot.next_note = 0;
+            }
+            loop {
+                if slot.next_note >= score.notes.len() {
+                    slot.cycle_start += duration;
+                    slot.next_note = 0;
+                }
+                let note = score.notes[slot.next_note];
+                let start = slot.cycle_start + f64::from(note.start_ticks) / tps;
+                if start > horizon {
+                    break;
+                }
+                let end = start + f64::from(note.duration_ticks) / tps;
+                if end <= now {
+                    slot.next_note += 1;
+                    continue;
+                }
+                if !self.schedule_note(Some(slot.cue), slot.gain, note, start, end)? {
+                    // Node pool is full; retry from this exact note on the next tick.
+                    break;
+                }
+                slot.next_note += 1;
+            }
+            self.loops[index] = Some(slot);
         }
         Ok(())
     }
@@ -236,10 +341,10 @@ impl WebAudioSink {
             }
         }
         for node in &mut self.nodes {
-            if node.as_ref().is_some_and(|node| node.cue == Some(cue)) {
-                if let Some(active) = node.take() {
-                    let _ = active.oscillator.stop();
-                }
+            if node.as_ref().is_some_and(|node| node.cue == Some(cue))
+                && let Some(active) = node.take()
+            {
+                active.source.stop();
             }
         }
     }
@@ -265,7 +370,8 @@ impl WebAudioSink {
                 *slot = Some(LoopSlot {
                     cue,
                     gain,
-                    next_start: now,
+                    cycle_start: now,
+                    next_note: 0,
                 });
                 self.pump_loops()?;
             }
@@ -317,7 +423,7 @@ impl AudioSink for WebAudioSink {
                 }
                 for node in &mut self.nodes {
                     if let Some(active) = node.take() {
-                        let _ = active.oscillator.stop();
+                        active.source.stop();
                     }
                 }
                 Ok(())
@@ -358,6 +464,7 @@ impl AudioSink for WebAudioSink {
         }
         self.master = None;
         self.compressor = None;
+        self.noise_buffer = None;
         self.state = AudioOutputState::Stopped;
     }
 

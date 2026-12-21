@@ -216,8 +216,8 @@ pub(crate) fn translate_keyboard_input(
     physical: Option<PhysicalKey>,
 ) -> bool {
     use crate::input::event::input::{
-        KEY_BACKSPACE, KEY_DELETE, KEY_END, KEY_ESCAPE, KEY_HOME, KEY_LEFT, KEY_RETURN, KEY_RIGHT,
-        KEY_UNKNOWN,
+        KEY_BACK, KEY_BACKSPACE, KEY_DELETE, KEY_END, KEY_ESCAPE, KEY_HOME, KEY_LEFT, KEY_RETURN,
+        KEY_RIGHT, KEY_UNKNOWN,
     };
 
     let shortcut = match key {
@@ -231,6 +231,7 @@ pub(crate) fn translate_keyboard_input(
     }
 
     let pressed = state == ElementState::Pressed;
+    let mut physical = physical;
     let code = match key {
         Key::Named(NamedKey::Backspace) => Some(KEY_BACKSPACE),
         Key::Named(NamedKey::Delete) => Some(KEY_DELETE),
@@ -241,10 +242,10 @@ pub(crate) fn translate_keyboard_input(
         Key::Named(NamedKey::Enter) => Some(KEY_RETURN),
         Key::Named(NamedKey::Escape) => Some(KEY_ESCAPE),
         Key::Named(NamedKey::BrowserBack) => {
-            if pressed {
-                event_queue.push_back(InputEvent::Quit);
+            if physical.is_none() {
+                physical = Some(PhysicalKey::BrowserBack);
             }
-            return pressed;
+            Some(KEY_BACK)
         }
         _ => shortcut,
     };

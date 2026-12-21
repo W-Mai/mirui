@@ -33,6 +33,8 @@ pub const KEY_HOME: u32 = 0x0052;
 #[mirui::native]
 pub const KEY_END: u32 = 0x0053;
 #[mirui::native]
+pub const KEY_BACK: u32 = 0x0054;
+#[mirui::native]
 pub const KEY_RETURN: u32 = 0x000D;
 #[mirui::native]
 pub const KEY_ESCAPE: u32 = 0x001B;
