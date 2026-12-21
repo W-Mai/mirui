@@ -156,6 +156,7 @@ fn fetch_layout(host: &mut LiveHost<Link>, app: &mut TestApp) {
 
 #[test]
 fn layouts_use_the_current_handshake_including_exact_fit_and_larger_renegotiation() {
+    let _lock = crate::LOG_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let (mut host, mut app) = with_layout();
     for (limit, nodes) in [(64, 2), (75, 3), (244, 11), (300, 12)] {
         hello(&mut host, &mut app, 50, limit);
@@ -174,6 +175,7 @@ fn layouts_use_the_current_handshake_including_exact_fit_and_larger_renegotiatio
 
 #[test]
 fn layout_backpressure_stops_at_the_first_lost_page_and_reports_busy() {
+    let _lock = crate::LOG_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let (mut host, mut app) = with_layout();
     hello(&mut host, &mut app, 50, 64);
     host.link_mut().stall_at = Some(2);
@@ -192,6 +194,7 @@ fn layout_backpressure_stops_at_the_first_lost_page_and_reports_busy() {
 
 #[test]
 fn empty_layout_still_completes_with_one_header() {
+    let _lock = crate::LOG_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let (mut host, mut app) = setup();
     hello(&mut host, &mut app, 50, 64);
     fetch_layout(&mut host, &mut app);
@@ -200,6 +203,7 @@ fn empty_layout_still_completes_with_one_header() {
 
 #[test]
 fn compact_calls_are_paged_from_the_live_registry_without_allocating() {
+    let _lock = crate::LOG_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let (mut host, mut app) = setup();
     hello(&mut host, &mut app, 10, 64);
     let mut query = query(10);
@@ -256,6 +260,7 @@ fn compact_calls_are_paged_from_the_live_registry_without_allocating() {
 
 #[test]
 fn stale_sessions_are_rejected_and_busy_pages_can_be_retried() {
+    let _lock = crate::LOG_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let (mut host, mut app) = setup();
     let q = query(17);
     let ack = |frame: &[u8]| decode_message::<Ack>(frame).unwrap().1.status;
@@ -280,6 +285,7 @@ fn stale_sessions_are_rejected_and_busy_pages_can_be_retried() {
 
 #[test]
 fn live_frames_report_renderer_failure_and_recovery_only_when_the_result_changes() {
+    let _lock = crate::LOG_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     use mirui::render::{RenderError, RenderFeature};
     use mirui::types::Transform3D;
     use mirui::ui::widgets::WidgetTransform3D;
@@ -356,6 +362,7 @@ fn live_frames_report_renderer_failure_and_recovery_only_when_the_result_changes
 
 #[test]
 fn a_device_without_a_script_runtime_reports_the_draw_error_too() {
+    let _lock = crate::LOG_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     use mirui::types::Transform3D;
     use mirui::ui::widgets::WidgetTransform3D;
     use mirui_live::wire::RenderStatus;

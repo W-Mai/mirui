@@ -1,15 +1,12 @@
 //! Dynamic Model persistence writes and reads the records a generated Model
 //! with the same declaration does: slot-layout fields (`i64`, arrays,
 //! vectors) included.
-use std::cell::RefCell;
-use std::rc::Rc;
-
 use mirui::app::App;
 
 type HeadlessApp =
     App<mirui::surface::framebuf::FramebufSurface<fn(&[u8], mirui::types::PhysicalRect)>>;
 use mirui::core::persistence::PersistencePlugin;
-use mirui::core::storage::{MemoryStorage, Storage, StorageError, WriteOutcome};
+use mirui::core::storage::Storage;
 use mirui::ecs::World;
 use mirui::model;
 use mirvm::format::{

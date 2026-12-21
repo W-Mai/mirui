@@ -1123,14 +1123,13 @@ fn input_fallback_and_layout_notification_events_bind_like_native() {
     }
 
     // AppSource-only input events cannot bind on an entity.
-    for name in ["Rotary"] {
-        let mut cx = NativeCx::new(&mut app.world, all).with_handler(make_handler(name, true));
-        assert_eq!(
-            r.call(bind_id(name), &mut cx, &[Val::from_entity(target)], &mut []),
-            Err(Trap::Unsupported),
-            "{name} is AppSource-only"
-        );
-    }
+    let name = "Rotary";
+    let mut cx = NativeCx::new(&mut app.world, all).with_handler(make_handler(name, true));
+    assert_eq!(
+        r.call(bind_id(name), &mut cx, &[Val::from_entity(target)], &mut []),
+        Err(Trap::Unsupported),
+        "{name} is AppSource-only"
+    );
 
     // Focus target and dispatch Key + TextCommitted.
     app.world.insert_resource(FocusState {

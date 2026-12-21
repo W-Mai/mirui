@@ -1,5 +1,8 @@
 mirui_test_support::install_tracking_allocator!();
 
+#[cfg(feature = "device")]
+pub(crate) static LOG_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
 #[path = "../support/mod.rs"]
 pub(crate) mod support;
 

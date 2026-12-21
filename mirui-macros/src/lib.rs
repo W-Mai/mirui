@@ -342,7 +342,6 @@ pub fn scene(input: TokenStream) -> TokenStream {
 ///
 /// fn main() {
 ///     let mut app = App::headless(64, 32);
-///     app.with_default_systems();
 ///     let counter = app.add_model(Counter { count: 0 }).finish();
 ///     app.add_timer(cycle::timer(counter.clone()));
 ///     app.advance_ms(0).advance_ms(99);
@@ -371,7 +370,7 @@ pub fn timer(args: TokenStream, item: TokenStream) -> TokenStream {
 ///
 /// fn main() {
 ///     let mut app = App::headless(64, 32);
-///     app.with_default_systems().add_system(AnimateX::system());
+///     app.add_system(AnimateX::system());
 ///     let root = app.spawn_root().id();
 ///     let tile = app.compose(root, |ui| {
 ///         let mut style = Style::default();

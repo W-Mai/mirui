@@ -7,7 +7,7 @@ fn readback_reuses_mapping_storage_and_preserves_destination_layout() {
     let Some(ctx) = crate::test_support::WgpuTestContext::try_default("readback checks") else {
         return;
     };
-    let (device, queue) = (ctx.device, ctx.queue);
+    let (adapter, device, queue) = (ctx.adapter, ctx.device, ctx.queue);
     for (width, height, bytes) in [(1, 1, 256), (63, 2, 512), (64, 2, 512), (65, 2, 1024)] {
         assert_eq!(Readback::required_bytes(&device, width, height), Ok(bytes));
     }

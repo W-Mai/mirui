@@ -17,6 +17,10 @@ const CHECKS: &[Check] = &[
         run: super::schema::check,
     },
     Check {
+        name: "test-layout",
+        run: super::test_layout::check,
+    },
+    Check {
         name: "format",
         run: super::cmd_format,
     },
@@ -321,6 +325,47 @@ fn test_suite(linux: bool, contracts: bool) -> Result {
                 &feature_list,
                 "--test",
                 &target.name,
+            ])?;
+        }
+        if !linux {
+            // Exercise non-default feature-gated tests that workspace default features skip.
+            super::cargo(&[
+                "test",
+                "-p",
+                "mirui",
+                "--features",
+                "std,preview-registry",
+                "--test",
+                "mirui_app_ecs",
+                "preview",
+            ])?;
+            super::cargo(&[
+                "test",
+                "-p",
+                "mirui",
+                "--features",
+                "std,sync",
+                "--test",
+                "mirui_render_text",
+                "backend_target",
+            ])?;
+            super::cargo(&[
+                "test",
+                "-p",
+                "mirui",
+                "--features",
+                "std,sdl-gpu",
+                "--lib",
+                "--no-run",
+            ])?;
+            super::cargo(&[
+                "test",
+                "-p",
+                "mirui",
+                "--features",
+                "std,wgpu",
+                "--lib",
+                "--no-run",
             ])?;
         }
         let mut args = base.to_vec();

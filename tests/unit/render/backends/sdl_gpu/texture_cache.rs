@@ -33,7 +33,7 @@ fn cropped_indexed_layers_keep_bit_offsets_palette_alpha_and_cached_uploads() {
         let texture = pixels.as_texture().with_cache_revision(19);
         cache
             .with_texture(&texture, CompositeMode::SourceOver, None, |source, _| {
-                source.set_blend_mode(BlendMode::None);
+                source.set_blend_mode(BlendMode::NONE);
                 let mut canvas = device.canvas().unwrap();
                 canvas.copy(source, None, None).unwrap();
                 canvas.read_pixels(None, PixelFormatEnum::RGBA32).unwrap()

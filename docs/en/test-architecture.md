@@ -82,7 +82,7 @@ mod my_feature;
 
 | Crate | Grouped Binaries (`tests/<name>/main.rs`) | Isolated / Contract Binaries |
 | --- | --- | --- |
-| `mirui` | `mirui_app_ecs`, `mirui_compose_ui`, `mirui_events_widgets`, `mirui_model_persist`, `mirui_render_text`, `mirui_resources_gallery` | `mirui_contracts` (trybuild), `sdl_poll_event` (SDL env vars), `native_clipboard` (`harness = false`), `log_bridge` (one-shot global logger) |
+| `mirui` | `mirui_app_ecs`, `mirui_observability`, `mirui_compose_ui`, `mirui_events_widgets`, `mirui_model_persist`, `mirui_render_text`, `mirui_resources_gallery` | `mirui_contracts` (trybuild), `sdl_poll_event` (SDL env vars), `native_clipboard` (`harness = false`), `log_bridge` (one-shot global logger) |
 | `mircc` | `mircc_typed`, `mircc_e2e`, `mircc_conformance`, `mircc_cli`, `mircc_logging` | — |
 | `mirvm` | `mirvm_runtime`, `mirvm_models` | — |
 | `mirx` | `mirx_integration` | `mirx_contracts` (trybuild) |

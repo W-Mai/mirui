@@ -82,7 +82,7 @@ mod my_feature;
 
 | Crate | 分组二进制（`tests/<name>/main.rs`） | 隔离单例 / 契约二进制 |
 | --- | --- | --- |
-| `mirui` | `mirui_app_ecs`、`mirui_compose_ui`、`mirui_events_widgets`、`mirui_model_persist`、`mirui_render_text`、`mirui_resources_gallery` | `mirui_contracts`（trybuild）、`sdl_poll_event`（SDL 环境变量）、`native_clipboard`（`harness = false`）、`log_bridge`（一次性全局 logger） |
+| `mirui` | `mirui_app_ecs`、`mirui_observability`、`mirui_compose_ui`、`mirui_events_widgets`、`mirui_model_persist`、`mirui_render_text`、`mirui_resources_gallery` | `mirui_contracts`（trybuild）、`sdl_poll_event`（SDL 环境变量）、`native_clipboard`（`harness = false`）、`log_bridge`（一次性全局 logger） |
 | `mircc` | `mircc_typed`、`mircc_e2e`、`mircc_conformance`、`mircc_cli`、`mircc_logging` | — |
 | `mirvm` | `mirvm_runtime`、`mirvm_models` | — |
 | `mirx` | `mirx_integration` | `mirx_contracts`（trybuild） |

@@ -158,7 +158,7 @@ fn target(device: &Rc<TestDevice>) -> Box<dyn BackendTarget> {
 
 fn fill(device: &TestDevice, rect: sdl2::rect::Rect, color: (u8, u8, u8, u8)) {
     let mut canvas = device.canvas().unwrap();
-    canvas.set_blend_mode(sdl2::render::BlendMode::Blend);
+    canvas.set_blend_mode(sdl2::render::BlendMode::BLEND);
     canvas.set_draw_color(sdl2::pixels::Color::RGBA(
         color.0, color.1, color.2, color.3,
     ));

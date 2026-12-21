@@ -7,7 +7,7 @@ fn clear_replaces_scissored_pixels_with_and_without_multisampling() {
     let Some(ctx) = crate::test_support::WgpuTestContext::try_default("clear checks") else {
         return;
     };
-    let (device, queue) = (ctx.device, ctx.queue);
+    let (adapter, device, queue) = (ctx.adapter, ctx.device, ctx.queue);
     let mut cache = PipelineCache::new(&device);
     let viewport = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
         label: None,

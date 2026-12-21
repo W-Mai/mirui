@@ -1,6 +1,12 @@
 use super::*;
 pub(super) use crate::support::SharedStore;
-use mirui::{app::App, core::persistence::PersistencePlugin};
+use mirui::{
+    app::App,
+    core::{
+        persistence::PersistencePlugin,
+        storage::{MemoryStorage, Storage},
+    },
+};
 
 pub(super) fn value(volume: u8) -> Settings {
     Settings {

@@ -46,7 +46,10 @@ fn edits_reuse_borrowed_storage_and_release_device_access_before_callbacks() {
         .unwrap();
     });
     assert_eq!(allocations, 0);
-    assert_eq!(device.canvas().unwrap().clip_rect(), Some(prior_clip));
+    assert_eq!(
+        device.canvas().unwrap().clip_rect(),
+        sdl2::render::ClippingRect::Some(prior_clip)
+    );
     assert_eq!(source, [32, 64, 16, 128]);
     assert_eq!(&bytes[8..16], &[0xa5; 8]);
     assert_eq!(&bytes[24..], &[0xa5; 8]);

@@ -75,7 +75,7 @@ fn draw(
             canvas.set_draw_color(sdl2::pixels::Color::RGBA(0, 0, 0, 0));
             canvas.clear();
             if alpha == TargetAlpha::Straight {
-                source.set_blend_mode(sdl2::render::BlendMode::Blend);
+                source.set_blend_mode(sdl2::render::BlendMode::BLEND);
             }
             source.set_alpha_mod(255);
             source.set_color_mod(255, 255, 255);
@@ -319,7 +319,7 @@ fn regional_uploads_do_not_publish_missing_coverage() {
     cache
         .with_texture(&texture, CompositeMode::SourceOver, None, |uploaded, _| {
             let mut canvas = destination.canvas().unwrap();
-            uploaded.set_blend_mode(sdl2::render::BlendMode::None);
+            uploaded.set_blend_mode(sdl2::render::BlendMode::NONE);
             canvas
                 .copy(uploaded, None, Some(sdl2::rect::Rect::new(0, 0, 4, 4)))
                 .unwrap();
@@ -358,7 +358,7 @@ fn upload_uses_pinned_region_after_residency_index_replacement() {
             Some(&lease),
             |uploaded, _| {
                 let mut canvas = destination.canvas().unwrap();
-                uploaded.set_blend_mode(sdl2::render::BlendMode::None);
+                uploaded.set_blend_mode(sdl2::render::BlendMode::NONE);
                 canvas
                     .copy(
                         uploaded,
@@ -641,7 +641,7 @@ fn closed_sources_support_regional_preparation_and_pinned_upload_after_cache_rep
                 assert_eq!(alpha, TargetAlpha::Straight);
                 let mut canvas = destination.canvas().unwrap();
                 canvas.set_clip_rect(sdl2::rect::Rect::new(0, 0, 1, 1));
-                uploaded.set_blend_mode(sdl2::render::BlendMode::None);
+                uploaded.set_blend_mode(sdl2::render::BlendMode::NONE);
                 canvas
                     .copy(uploaded, None, Some(sdl2::rect::Rect::new(0, 0, 16, 16)))
                     .unwrap();

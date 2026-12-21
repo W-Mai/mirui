@@ -484,7 +484,7 @@ app.add_plugin(
 
 自建 Rust 工具时，给 `mirui-live` 启用 `host` 和 `preflight`，并直接依赖 `mirvm`。下面的函数接收完整包，检查成功后可用 `module.raw_bytes()` 取得原始包并发送。
 
-<<< @/../extensions/live/tests/loopback_mirror.rs#live-package-check{rust}
+<<< @/../extensions/live/tests/live_host/loopback_mirror.rs#live-package-check{rust}
 
 对已打开传输的 `HostClient`，每次握手后重新获取清单。
 

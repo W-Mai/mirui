@@ -251,8 +251,8 @@ impl WgpuTestContext {
 
     pub(crate) fn into_device_context(
         self,
-    ) -> alloc::sync::Arc<crate::render::backends::wgpu::WgpuDeviceContext> {
-        crate::render::backends::wgpu::WgpuDeviceContext::new(
+    ) -> alloc::sync::Arc<crate::surface::wgpu_surface::WgpuDeviceContext> {
+        crate::surface::wgpu_surface::WgpuDeviceContext::new(
             self.instance,
             self.adapter,
             self.device,

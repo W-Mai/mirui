@@ -16,7 +16,7 @@ fn check_clear(alpha: TargetAlpha, encoded: [u8; 4]) {
     canvas.set_viewport(sdl2::rect::Rect::new(1, 1, 2, 2));
     canvas.set_clip_rect(sdl2::rect::Rect::new(0, 0, 1, 1));
     canvas.set_scale(1.5, 1.5).unwrap();
-    canvas.set_blend_mode(sdl2::render::BlendMode::Add);
+    canvas.set_blend_mode(sdl2::render::BlendMode::ADD);
     let before = (
         canvas.viewport(),
         canvas.clip_rect(),

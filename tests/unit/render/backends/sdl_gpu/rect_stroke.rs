@@ -34,7 +34,7 @@ fn clipped_outline_matches_cropped_complete_outline_and_restores_scissor() {
         canvas.clear();
         canvas.set_draw_color(sdl2::pixels::Color::RGB(255, 255, 255));
         stroke_pixel_rect(&mut canvas, area, clip, false).unwrap();
-        assert_eq!(canvas.clip_rect(), None);
+        assert_eq!(canvas.clip_rect(), sdl2::render::ClippingRect::None);
         canvas.read_pixels(None, PixelFormatEnum::RGBA32).unwrap()
     };
     for area in areas {

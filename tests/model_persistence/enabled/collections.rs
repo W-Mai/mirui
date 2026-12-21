@@ -138,7 +138,7 @@ impl mirui::core::persistence::ModelCodec for CheckedCollections {
     }
     fn apply(&self, value: &mut Collections, prepared: Self::Prepared) {
         assert_eq!(
-            crate::tracking_allocator::tracked_allocations(|| value.apply(prepared)),
+            super::tracking_allocator::tracked_allocations(|| value.apply(prepared)),
             0
         );
     }
@@ -162,7 +162,7 @@ fn collection_archives_are_deterministic_and_apply_without_framework_allocation(
         .unwrap();
     assert_eq!(target.items.get_by_id(old_id).unwrap().value(), 1);
     assert_eq!(
-        crate::tracking_allocator::tracked_allocations(|| target.apply(prepared)),
+        super::tracking_allocator::tracked_allocations(|| target.apply(prepared)),
         0
     );
     assert!(target.items.get_by_id(old_id).is_none());
@@ -224,7 +224,7 @@ fn runtime_restore_retires_members_preserves_facades_and_publishes_without_effec
     assert_eq!(effects.get(), 0);
     assert_eq!(app.persistence().status(&model), PersistenceStatus::Clean);
     assert_eq!(
-        crate::tracking_allocator::tracked_allocations(|| items.get(0).unwrap().increment()),
+        super::tracking_allocator::tracked_allocations(|| items.get(0).unwrap().increment()),
         0
     );
     assert_eq!(effects.get(), 1);
@@ -246,7 +246,7 @@ fn runtime_restore_retires_members_preserves_facades_and_publishes_without_effec
     assert_eq!(total.get(), 0);
     let input = item(30);
     assert_eq!(
-        crate::tracking_allocator::tracked_allocations(|| assert!(items.try_push(input).is_ok())),
+        super::tracking_allocator::tracked_allocations(|| assert!(items.try_push(input).is_ok())),
         0
     );
     assert_eq!(total.get(), 30);

@@ -6,11 +6,9 @@ use mirui::core::log::{Level, Sink};
 use mirui_live::device::LiveHost;
 use mirui_live::wire::{LinkError, LiveLink, Log, PROTOCOL_VERSION, WireMessage, decode_message};
 use std::sync::{
-    Arc, Mutex,
+    Arc,
     atomic::{AtomicUsize, Ordering},
 };
-
-static TEST: Mutex<()> = Mutex::new(());
 
 #[derive(Default)]
 struct Link {
@@ -82,7 +80,7 @@ impl Sink for Counter {
 #[test]
 fn disabling_application_logs_leaves_explicit_protocol_diagnostics_available() {
     use mirui::core::log::{Metadata, STATIC_MAX_LEVEL, dispatch};
-    let _lock = TEST.lock().unwrap_or_else(|e| e.into_inner());
+    let _lock = crate::LOG_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let (mut live, mut app) = setup();
     hello(&mut live, &mut app, 21, PROTOCOL_VERSION, 300);
     // Bypass the macro gate to exercise the attachment itself.
@@ -102,7 +100,7 @@ fn disabling_application_logs_leaves_explicit_protocol_diagnostics_available() {
 
 #[test]
 fn attached_listener_mirrors_accepted_events_once_and_leaves_app_sinks_alone() {
-    let _lock = TEST.lock().unwrap_or_else(|e| e.into_inner());
+    let _lock = crate::LOG_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let mut app = App::headless(32, 32);
     let count = Arc::new(AtomicUsize::new(0));
     app.with_log(Counter(count.clone()));
@@ -130,7 +128,7 @@ fn attached_listener_mirrors_accepted_events_once_and_leaves_app_sinks_alone() {
 
 #[test]
 fn new_or_invalid_hello_cannot_deliver_buffered_records_from_a_previous_peer() {
-    let _lock = TEST.lock().unwrap_or_else(|e| e.into_inner());
+    let _lock = crate::LOG_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let (mut live, mut app) = setup();
     hello(&mut live, &mut app, 1, PROTOCOL_VERSION, 300);
     mirui::error!("private to first client");
@@ -157,7 +155,7 @@ fn new_or_invalid_hello_cannot_deliver_buffered_records_from_a_previous_peer() {
 
 #[test]
 fn burst_overflow_mtu_changes_and_failed_writes_are_bounded_and_allocation_free() {
-    let _lock = TEST.lock().unwrap_or_else(|e| e.into_inner());
+    let _lock = crate::LOG_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let (mut live, mut app) = setup();
     hello(&mut live, &mut app, 17, PROTOCOL_VERSION, 64);
     let long = "你好🦀".repeat(100);
@@ -204,7 +202,7 @@ fn burst_overflow_mtu_changes_and_failed_writes_are_bounded_and_allocation_free(
 
 #[test]
 fn short_bursts_survive_a_busy_link_in_order_without_allocating() {
-    let _lock = TEST.lock().unwrap_or_else(|e| e.into_inner());
+    let _lock = crate::LOG_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let (mut live, mut app) = setup();
     hello(&mut live, &mut app, 19, PROTOCOL_VERSION, 300);
     let requests = tracking_allocator::tracked_allocations(|| {
@@ -239,7 +237,7 @@ fn short_bursts_survive_a_busy_link_in_order_without_allocating() {
 
 #[test]
 fn concurrent_hosts_have_independent_queues_and_reuse_only_released_slots() {
-    let _lock = TEST.lock().unwrap_or_else(|e| e.into_inner());
+    let _lock = crate::LOG_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let (mut first, mut a) = setup();
     let (mut second, mut b) = setup();
     hello(&mut first, &mut a, 1, PROTOCOL_VERSION, 300);
@@ -265,7 +263,7 @@ fn concurrent_hosts_have_independent_queues_and_reuse_only_released_slots() {
 #[test]
 fn active_upload_defers_logs_until_the_control_transaction_is_finished() {
     use mirui_live::wire::{ModuleAbort, ModuleBegin};
-    let _lock = TEST.lock().unwrap_or_else(|e| e.into_inner());
+    let _lock = crate::LOG_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let (mut live, mut app) = setup();
     hello(&mut live, &mut app, 1, PROTOCOL_VERSION, 300);
     mirui::info!(target: "upload", "wait");

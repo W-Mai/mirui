@@ -5,6 +5,7 @@ mod dyn_corpus;
 mod gen_mirx;
 mod mirx;
 mod schema;
+mod test_layout;
 
 type Result<T = ()> = std::result::Result<T, Box<dyn std::error::Error>>;
 
@@ -1211,6 +1212,8 @@ fn cargo_capture(args: &[&str]) -> Result {
 }
 
 fn cmd_release() -> Result {
+    println!("  → checking automated test layout (R1–R7)...");
+    test_layout::check()?;
     let root = project_root();
     let output = Command::new("git")
         .args(["status", "--porcelain"])

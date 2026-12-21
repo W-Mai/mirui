@@ -168,7 +168,7 @@ mod enabled {
             transient: true,
         };
         assert_eq!(
-            crate::tracking_allocator::tracked_allocations(|| {
+            tracking_allocator::tracked_allocations(|| {
                 let prepared = settings
                     .prepare(Archive::parse(&bytes).unwrap().root())
                     .unwrap();

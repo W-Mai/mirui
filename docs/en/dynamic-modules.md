@@ -504,7 +504,7 @@ For a Rust tool, enable `host` and `preflight` on `mirui-live` and depend on
 `mirvm` directly. This function takes the complete package. On success,
 `module.raw_bytes()` gives you the original bytes to send.
 
-<<< @/../extensions/live/tests/loopback_mirror.rs#live-package-check{rust}
+<<< @/../extensions/live/tests/live_host/loopback_mirror.rs#live-package-check{rust}
 
 With the transport open, obtain a fresh snapshot after each `HostClient` handshake.
 

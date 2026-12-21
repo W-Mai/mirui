@@ -2,6 +2,7 @@ use super::*;
 use crate::test_support::tracked_allocations;
 use crate::types::PhysicalRect;
 use alloc::rc::Rc;
+use sdl2::render::ClippingRect;
 
 fn device() -> Rc<Device<sdl2::surface::Surface<'static>>> {
     let canvas = sdl2::surface::Surface::new(4, 3, sdl2::pixels::PixelFormatEnum::RGBA32)
@@ -43,7 +44,7 @@ fn transient_frames_retain_clip_without_claiming_native_target_storage() {
             let mut canvas = device.canvas().unwrap();
             canvas.set_clip_rect(changed);
             device.finish_draw(&mut canvas);
-            assert_eq!(canvas.clip_rect(), Some(changed));
+            assert_eq!(canvas.clip_rect(), ClippingRect::Some(changed));
         }
         assert_eq!(
             tracked_allocations(|| {
@@ -56,16 +57,22 @@ fn transient_frames_retain_clip_without_claiming_native_target_storage() {
             0
         );
         assert!(!device.frame_active());
-        assert_eq!(device.canvas().unwrap().clip_rect(), Some(initial_clip));
+        assert_eq!(
+            device.canvas().unwrap().clip_rect(),
+            ClippingRect::Some(initial_clip)
+        );
     }
     assert!(!device.begin_frame().unwrap());
     device.canvas().unwrap().set_clip_rect(changed);
     device.invalidate();
     assert!(!device.frame_active());
-    assert_eq!(device.canvas().unwrap().clip_rect(), Some(initial_clip));
+    assert_eq!(
+        device.canvas().unwrap().clip_rect(),
+        ClippingRect::Some(initial_clip)
+    );
     let mut canvas = device.canvas().unwrap();
     device.finish_draw(&mut canvas);
-    assert_eq!(canvas.clip_rect(), None);
+    assert_eq!(canvas.clip_rect(), ClippingRect::None);
 }
 
 #[test]
@@ -97,10 +104,10 @@ fn transient_frames_restore_nested_target_and_original_driver_properties() {
         canvas.set_clip_rect(sdl2::rect::Rect::new(0, 0, 1, 1));
         device.finish_draw(&mut canvas);
         parent.restore(&canvas).unwrap();
-        assert_eq!(canvas.clip_rect(), Some(clip));
+        assert_eq!(canvas.clip_rect(), ClippingRect::Some(clip));
         canvas.set_viewport(sdl2::rect::Rect::new(1, 1, 2, 2));
         canvas.set_scale(1.5, 1.5).unwrap();
-        canvas.set_blend_mode(BlendMode::Add);
+        canvas.set_blend_mode(BlendMode::ADD);
     }
     assert!(!device.finish_frame().unwrap());
     assert_eq!(read_pixel(&device, 0, 0), original_pixel);
@@ -124,7 +131,7 @@ fn command_clip_reuse_is_confined_to_owned_frames_and_restores_on_abort() {
         let mut canvas = device.canvas().unwrap();
         canvas.set_clip_rect(clip);
         device.finish_draw(&mut canvas);
-        assert_eq!(canvas.clip_rect(), None);
+        assert_eq!(canvas.clip_rect(), ClippingRect::None);
         canvas.set_clip_rect(clip);
     }
     device.prepare_persistent_target((4, 3)).unwrap();
@@ -134,22 +141,25 @@ fn command_clip_reuse_is_confined_to_owned_frames_and_restores_on_abort() {
         let mut canvas = device.canvas().unwrap();
         canvas.set_clip_rect(changed);
         device.finish_draw(&mut canvas);
-        assert_eq!(canvas.clip_rect(), Some(changed));
+        assert_eq!(canvas.clip_rect(), ClippingRect::Some(changed));
         let outer = DriverState::capture(&canvas).unwrap();
         let inner = device
             .creator
             .create_texture_target(PixelFormatEnum::RGBA32, 2, 2)
             .unwrap();
         target_state::select(&canvas, &inner).unwrap();
-        assert_eq!(canvas.clip_rect(), None);
+        assert_eq!(canvas.clip_rect(), ClippingRect::None);
         canvas.set_clip_rect(clip);
         device.finish_draw(&mut canvas);
-        assert_eq!(canvas.clip_rect(), Some(clip));
+        assert_eq!(canvas.clip_rect(), ClippingRect::Some(clip));
         outer.restore(&canvas).unwrap();
-        assert_eq!(canvas.clip_rect(), Some(changed));
+        assert_eq!(canvas.clip_rect(), ClippingRect::Some(changed));
     }
     device.abort_frame();
-    assert_eq!(device.canvas().unwrap().clip_rect(), Some(clip));
+    assert_eq!(
+        device.canvas().unwrap().clip_rect(),
+        ClippingRect::Some(clip)
+    );
     device.begin_frame().unwrap();
     {
         let mut canvas = device.canvas().unwrap();
@@ -157,7 +167,10 @@ fn command_clip_reuse_is_confined_to_owned_frames_and_restores_on_abort() {
         device.finish_draw(&mut canvas);
     }
     device.finish_frame().unwrap();
-    assert_eq!(device.canvas().unwrap().clip_rect(), Some(clip));
+    assert_eq!(
+        device.canvas().unwrap().clip_rect(),
+        ClippingRect::Some(clip)
+    );
 }
 
 #[test]
@@ -168,7 +181,7 @@ fn persistent_frames_retain_undamaged_pixels_and_replace_window_alpha() {
         assert!(device.begin_frame().unwrap());
         {
             let mut canvas = device.canvas().unwrap();
-            canvas.set_blend_mode(BlendMode::None);
+            canvas.set_blend_mode(BlendMode::NONE);
             canvas.set_draw_color(sdl2::pixels::Color::RGBA(
                 color[0], color[1], color[2], color[3],
             ));
@@ -197,7 +210,7 @@ fn persistent_abort_restores_driver_state_and_reset_recreates_storage() {
         canvas.set_viewport(sdl2::rect::Rect::new(1, 1, 2, 2));
         canvas.set_clip_rect(sdl2::rect::Rect::new(0, 0, 1, 1));
         canvas.set_scale(1.5, 1.5).unwrap();
-        canvas.set_blend_mode(BlendMode::Add);
+        canvas.set_blend_mode(BlendMode::ADD);
         (
             canvas.viewport(),
             canvas.clip_rect(),
