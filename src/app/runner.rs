@@ -198,9 +198,11 @@ impl<B: Surface, F: RendererFactory<B>> App<B, F> {
                     let info = self.backend.display_info();
                     let (lw, lh) = (info.width, info.height);
                     let now_ms = (self.clock_ns() / 1_000_000) as u32;
+                    self.sync_direct_root_if_changed();
+                    let render_root = self.render_root();
                     crate::input::event::deliver_input(
                         &mut self.world,
-                        self.root,
+                        render_root,
                         &event,
                         now_ms,
                         lw,
@@ -328,9 +330,11 @@ impl<B: Surface, F: RendererFactory<B>> App<B, F> {
                     let info = self.backend.display_info();
                     let (lw, lh) = (info.width, info.height);
                     let now_ms = (self.clock_ns() / 1_000_000) as u32;
+                    self.sync_direct_root_if_changed();
+                    let render_root = self.render_root();
                     crate::input::event::deliver_input(
                         &mut self.world,
-                        self.root,
+                        render_root,
                         &event,
                         now_ms,
                         lw,

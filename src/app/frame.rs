@@ -108,7 +108,7 @@ impl<B: Surface, F: RendererFactory<B>> App<B, F> {
         {
             snapshot.invalidate();
         }
-        if let Some(root) = self.root {
+        if let Some(root) = self.render_root() {
             self.world.mark_subtree_dirty(root);
         }
         if viewport_changed {
@@ -209,7 +209,8 @@ impl<B: Surface, F: RendererFactory<B>> App<B, F> {
         ) -> Result<R, crate::render::RenderError>,
     ) -> Result<Option<R>, crate::render::RenderError> {
         let _owner_scope = crate::core::reactive::OwnerGuard::enter(&mut self.world);
-        let Some(root) = self.root else {
+        self.sync_direct_root_if_changed();
+        let Some(root) = self.render_root() else {
             return Ok(None);
         };
         self.prepare_text_layout()
@@ -405,7 +406,8 @@ impl<B: Surface, F: RendererFactory<B>> App<B, F> {
         &mut self,
     ) -> Result<&crate::ui::dirty::DirtyRegions, crate::render::RenderError> {
         let _owner_scope = crate::core::reactive::OwnerGuard::enter(&mut self.world);
-        let Some(root) = self.root else {
+        self.sync_direct_root_if_changed();
+        let Some(root) = self.render_root() else {
             self.dirty_plan.clear();
             return Ok(&self.dirty_plan);
         };
@@ -485,7 +487,8 @@ impl<B: Surface, F: RendererFactory<B>> App<B, F> {
         already_flushed: bool,
     ) -> Result<bool, crate::render::RenderError> {
         let _owner_scope = crate::core::reactive::OwnerGuard::enter(&mut self.world);
-        let Some(root) = self.root else {
+        self.sync_direct_root_if_changed();
+        let Some(root) = self.render_root() else {
             return Ok(false);
         };
         self.prepare_text_layout()

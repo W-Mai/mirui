@@ -437,6 +437,7 @@ impl<B: Surface, F: ResolveRenderer<B>> AppBuilder<B, F> {
             backend,
             factory,
             root: None,
+            layers: super::AppLayers::default(),
             systems: SystemScheduler::new(),
             plugins: Vec::new(),
             #[cfg(feature = "perf")]

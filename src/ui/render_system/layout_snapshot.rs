@@ -644,7 +644,16 @@ fn collect_ancestor_path(
         }
         rev[len] = cur;
         len += 1;
-        cur = world.get::<Parent>(cur)?.0;
+        cur = match world.get::<Parent>(cur) {
+            Some(parent) => parent.0,
+            None if world
+                .get::<Children>(root)
+                .is_some_and(|children| children.0.contains(&cur)) =>
+            {
+                root
+            }
+            None => return None,
+        };
     }
     if len == 0 {
         return None;

@@ -3,7 +3,7 @@ use crate::input::event::hit_test::hit_test;
 use crate::surface::DisplayInfo;
 use crate::types::Fixed;
 use crate::ui::dirty::Dirty;
-use crate::ui::{IgnoreHitTest, InteractionFeedback, Parent, WidgetRoot};
+use crate::ui::{IgnoreHitTest, InteractionFeedback, Parent};
 
 /// Skip hover/press hit_test when PointerCursor hasn't moved since last
 /// frame. Without this, idle frames pay a full hit_test walk twice per
@@ -209,7 +209,7 @@ fn compute_pointer_target(
     x: crate::types::Fixed,
     y: crate::types::Fixed,
 ) -> Option<Entity> {
-    let root = world.resource::<WidgetRoot>().copied()?.0;
+    let root = crate::app::AppLayers::render_root_in(world)?;
     let info = world.resource::<DisplayInfo>()?;
     hit_test(world, root, x, y, info.width, info.height)
 }

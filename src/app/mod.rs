@@ -1,6 +1,8 @@
 mod config;
 pub use config::{AppBuilder, AppConfig, AppConfigError};
 mod frame;
+mod layers;
+pub use layers::{AppLayer, AppLayers};
 pub mod lifecycle;
 #[cfg(all(feature = "wgpu", any(target_os = "android", target_os = "ios")))]
 pub(crate) mod mobile_host;
@@ -217,6 +219,7 @@ pub struct App<B: Surface, F = SwRendererFactory> {
     pub backend: B,
     pub factory: F,
     pub root: Option<Entity>,
+    layers: AppLayers,
     pub systems: SystemScheduler,
     plugins: Vec<Box<dyn Plugin>>,
     #[cfg(feature = "perf")]
@@ -568,7 +571,10 @@ impl<B: Surface, F: RendererFactory<B>> App<B, F> {
     }
 
     fn text_content_failure(&self, pending_initial_only: bool) -> Option<TextContentFailure> {
-        let root = self.root?;
+        let has_any = self.render_root().is_some();
+        if !has_any {
+            return None;
+        }
         self.world
             .query::<crate::ui::widgets::Text>()
             .iter()
@@ -577,9 +583,53 @@ impl<B: Surface, F: RendererFactory<B>> App<B, F> {
                     return None;
                 }
                 let error = text.last_content_error()?;
-                text_belongs_to_root(&self.world, root, entity)
-                    .then_some(TextContentFailure { entity, error })
+                let belongs = self.active_layer_belongs(entity);
+                belongs.then_some(TextContentFailure { entity, error })
             })
+    }
+
+    fn active_layer_belongs(&self, entity: Entity) -> bool {
+        if self.layers.get(AppLayer::Main) == self.root {
+            self.layers
+                .bottom_up()
+                .any(|(_, root)| text_belongs_to_root(&self.world, root, entity))
+        } else {
+            self.root
+                .is_some_and(|root| text_belongs_to_root(&self.world, root, entity))
+                || self
+                    .layers
+                    .bottom_up()
+                    .filter(|(layer, _)| *layer != AppLayer::Main)
+                    .any(|(_, root)| text_belongs_to_root(&self.world, root, entity))
+        }
+    }
+
+    pub(super) fn render_root(&self) -> Option<Entity> {
+        if self.layers.get(AppLayer::Main) == self.root {
+            self.layers.render_root()
+        } else if !self.layers.has_extra_layers() {
+            self.root
+        } else {
+            self.layers.render_root().or(self.root)
+        }
+    }
+
+    pub(super) fn sync_direct_root_if_changed(&mut self) {
+        if self.layers.get(AppLayer::Main) == self.root {
+            return;
+        }
+        match self.root {
+            Some(root) => {
+                self.layers.set_slot(AppLayer::Main, root);
+            }
+            None => {
+                self.layers.clear_slot(AppLayer::Main);
+            }
+        }
+        self.layers.sync_stage(&mut self.world);
+        if let Some(render_root) = self.layers.render_root() {
+            crate::input::event::sim::set_sim_root(&mut self.world, render_root);
+        }
     }
 
     /// Inspect bounded text errors in the current UI tree without allocating.
@@ -973,7 +1023,7 @@ impl<B: Surface, F: RendererFactory<B>> App<B, F> {
             plugin.on_memory_warning(&mut self.world);
         }
         self.needs_full_redraw = true;
-        if let Some(root) = self.root {
+        if let Some(root) = self.render_root() {
             self.world.invalidate(root);
         }
         self.notify_app(crate::input::event::lifecycle::MemoryWarning);
@@ -1086,7 +1136,7 @@ impl<B: Surface, F: RendererFactory<B>> App<B, F> {
     /// geometry has not been prepared for the current viewport, or no
     /// interactive widget covers the coordinate.
     pub fn hit_test(&self, x: crate::types::Fixed, y: crate::types::Fixed) -> Option<Entity> {
-        let root = self.root?;
+        let root = self.render_root()?;
         let (lw, lh) = self.backend.viewport().logical_size();
         crate::input::event::hit_test::hit_test(&self.world, root, x, y, lw, lh)
     }
@@ -1148,11 +1198,93 @@ impl<B: Surface, F: RendererFactory<B>> App<B, F> {
 
     /// Select a constructed root without rebuilding or reattaching its descendants.
     pub fn set_root(&mut self, root: Entity) -> &mut Self {
-        self.root = Some(root);
-        self.world.insert_resource(crate::ui::WidgetRoot(root));
-        crate::input::event::sim::set_sim_root(&mut self.world, root);
+        self.set_layer(AppLayer::Main, root)
+    }
+
+    /// Return the entity currently registered on `layer`, if any.
+    #[inline]
+    pub fn layer(&self, layer: AppLayer) -> Option<Entity> {
+        if layer == AppLayer::Main {
+            self.root
+        } else {
+            self.layers.get(layer)
+        }
+    }
+
+    /// Assign an existing widget root to a same-display [`AppLayer`].
+    ///
+    /// Layers render in bottom-to-top z-order (`Bottom -> Main -> Top -> System`)
+    /// and resolve pointer hit-testing top-to-bottom (`System -> Top -> Main -> Bottom`).
+    /// Setting [`AppLayer::Main`] is equivalent to [`Self::set_root`].
+    pub fn set_layer(&mut self, layer: AppLayer, root: Entity) -> &mut Self {
+        self.layers.set_slot(layer, root);
+        self.root = self.layers.get(AppLayer::Main);
+        if let Some(main) = self.root {
+            self.world.insert_resource(crate::ui::WidgetRoot(main));
+        } else {
+            self.world.remove_resource::<crate::ui::WidgetRoot>();
+        }
+        self.layers.sync_stage(&mut self.world);
+        if let Some(render_root) = self.layers.render_root() {
+            crate::input::event::sim::set_sim_root(&mut self.world, render_root);
+        }
+        crate::input::event::hit_test::invalidate_hit_test_geometry(&mut self.world);
+        self.needs_full_redraw = true;
         self.world.reserve_dirty_traversal_stack();
         self
+    }
+
+    /// Remove the root attached to `layer` without despawning its entity.
+    pub fn clear_layer(&mut self, layer: AppLayer) -> &mut Self {
+        let removed = self.layers.clear_slot(layer);
+        if layer == AppLayer::Main {
+            self.root = None;
+            self.world.remove_resource::<crate::ui::WidgetRoot>();
+        }
+        if removed.is_some() {
+            self.layers.sync_stage(&mut self.world);
+            if let Some(render_root) = self.layers.render_root() {
+                crate::input::event::sim::set_sim_root(&mut self.world, render_root);
+            }
+            crate::input::event::hit_test::invalidate_hit_test_geometry(&mut self.world);
+            self.needs_full_redraw = true;
+        }
+        self
+    }
+
+    /// Spawn a same-display overlay or background layer root with fill-viewport
+    /// defaults and attach it via [`Self::set_layer`] when [`RootBuilder::id`] is called.
+    ///
+    /// [`AppLayer::Main`] defaults to [`ColorToken::Surface`][crate::ui::theme::ColorToken::Surface];
+    /// [`AppLayer::Bottom`], [`AppLayer::Top`], and [`AppLayer::System`] default to a
+    /// transparent background so overlays composite cleanly over lower layers while passing
+    /// pointer input through empty space.
+    pub fn spawn_layer(&mut self, layer: AppLayer) -> RootBuilder<'_, B, F> {
+        let mut builder = crate::ui::builder::WidgetBuilder::new(&mut self.world).layout(
+            crate::ui::layout::LayoutStyle {
+                direction: crate::ui::layout::FlexDirection::Stack,
+                align: crate::ui::layout::AlignItems::Stretch,
+                grow: crate::types::Fixed::ONE,
+                ..Default::default()
+            },
+        );
+        if layer == AppLayer::Main {
+            builder = builder.bg_color(crate::ui::theme::ColorToken::Surface);
+        }
+        let entity = builder.id();
+        self.world.insert(entity, crate::ui::IgnoreHitTest);
+        self.world
+            .insert(entity, crate::ui::RespectSafeArea::default());
+        RootBuilder {
+            app: self,
+            entity,
+            layer,
+        }
+    }
+
+    /// Convenience shorthand for `app.spawn_layer(AppLayer::Top)`.
+    pub fn spawn_top_layer(&mut self) -> RootBuilder<'_, B, F> {
+        self.spawn_layer(AppLayer::Top)
     }
 
     /// Reclaim the backend by value, dropping the rest of the `App`.
@@ -1187,19 +1319,7 @@ impl<B: Surface, F: RendererFactory<B>> App<B, F> {
     ///     .id();
     /// ```
     pub fn spawn_root(&mut self) -> RootBuilder<'_, B, F> {
-        let entity = crate::ui::builder::WidgetBuilder::new(&mut self.world)
-            .bg_color(crate::ui::theme::ColorToken::Surface)
-            .layout(crate::ui::layout::LayoutStyle {
-                direction: crate::ui::layout::FlexDirection::Stack,
-                align: crate::ui::layout::AlignItems::Stretch,
-                grow: crate::types::Fixed::ONE,
-                ..Default::default()
-            })
-            .id();
-        self.world.insert(entity, crate::ui::IgnoreHitTest);
-        self.world
-            .insert(entity, crate::ui::RespectSafeArea::default());
-        RootBuilder { app: self, entity }
+        self.spawn_layer(AppLayer::Main)
     }
 
     /// Execute a composition under `parent` and return its output.
@@ -1238,13 +1358,14 @@ impl<B: Surface, F: RendererFactory<B>> App<B, F> {
     }
 }
 
-/// Chainable override for the root spawned by [`App::spawn_root`].
-/// [`id`][Self::id] finalizes by registering the root via
-/// [`App::set_root`].
+/// Chainable override for a root spawned by [`App::spawn_root`] or
+/// [`App::spawn_layer`]. [`id`][Self::id] finalizes by registering the root on
+/// its target [`AppLayer`].
 #[must_use = "call `.id()` to attach the spawned root to the app"]
 pub struct RootBuilder<'a, B: Surface, F: RendererFactory<B>> {
     app: &'a mut App<B, F>,
     entity: Entity,
+    layer: AppLayer,
 }
 
 impl<B: Surface, F: RendererFactory<B>> RootBuilder<'_, B, F> {
@@ -1305,10 +1426,10 @@ impl<B: Surface, F: RendererFactory<B>> RootBuilder<'_, B, F> {
         self
     }
 
-    /// Initialize the completed root, select it via [`App::set_root`], and return its entity.
+    /// Initialize the completed layer root, register it on its [`AppLayer`], and return its entity.
     pub fn id(self) -> Entity {
         crate::ui::lifecycle::attach_handlers_for(&mut self.app.world, self.entity);
-        self.app.set_root(self.entity);
+        self.app.set_layer(self.layer, self.entity);
         self.entity
     }
 }

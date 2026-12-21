@@ -23,6 +23,12 @@ fn apply_despawn(
 }
 
 fn contains_active_root(world: &World, target: Entity) -> bool {
+    if world
+        .resource::<crate::app::AppLayers>()
+        .is_some_and(|layers| layers.contains_root(target))
+    {
+        return true;
+    }
     let Some(WidgetRoot(mut current)) = world.resource::<WidgetRoot>().copied() else {
         return false;
     };

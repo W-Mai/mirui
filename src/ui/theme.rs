@@ -658,9 +658,7 @@ pub(crate) fn set_theme(
             .ok_or(ThemeError::NotFound(id))?,
     };
     world.insert_resource(theme);
-    if let Some(super::WidgetRoot(root)) = world.resource::<super::WidgetRoot>().copied() {
-        world.mark_subtree_dirty(root);
-    }
+    crate::app::AppLayers::mark_all_dirty(world);
     Ok(())
 }
 
@@ -705,9 +703,7 @@ pub(crate) fn edit(world: &mut World, update: impl FnOnce(&mut Theme)) -> bool {
     update(theme);
     let snapshot = theme.clone();
     register(world, snapshot);
-    if let Some(super::WidgetRoot(root)) = world.resource::<super::WidgetRoot>().copied() {
-        world.mark_subtree_dirty(root);
-    }
+    crate::app::AppLayers::mark_all_dirty(world);
     true
 }
 
@@ -732,9 +728,7 @@ pub(crate) fn edit_registered(
         .is_some_and(|theme| theme.id() == &id)
     {
         world.insert_resource(snapshot);
-        if let Some(super::WidgetRoot(root)) = world.resource::<super::WidgetRoot>().copied() {
-            world.mark_subtree_dirty(root);
-        }
+        crate::app::AppLayers::mark_all_dirty(world);
     }
     Ok(())
 }

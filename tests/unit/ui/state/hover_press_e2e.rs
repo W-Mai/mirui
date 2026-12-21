@@ -7,7 +7,7 @@ use crate::input::event::gesture::Tap;
 use crate::types::{Dimension, Fixed};
 use crate::ui::layout::{LayoutStyle, Position};
 use crate::ui::widgets::Text;
-use crate::ui::{Children, HitTarget, InteractionFeedback, Parent, Style, Widget};
+use crate::ui::{Children, HitTarget, InteractionFeedback, Parent, Style, Widget, WidgetRoot};
 
 #[test]
 fn dsl_gesture_handler_marks_widget_without_control_feedback() {
