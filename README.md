@@ -51,15 +51,15 @@ use mirui::prelude::*;
 use mirui::surface::sdl::SdlSurface;
 use mirui::ui::widgets::{ParagraphStyle, Text};
 
-fn main() {
-    let backend = SdlSurface::new("hello mirui", 480, 320);
+fn main() -> Result<(), mirui::surface::sdl::SdlSurfaceError> {
+    let backend = SdlSurface::new("hello mirui", 480, 320)?;
     let mut app = App::new(backend);
-    app.with_default_systems();
 
     // Root fills the viewport with Surface background and Stack + Stretch layout by default.
     let root = app.spawn_root().id();
     app.compose(root, build_root());
     app.run();
+    Ok(())
 }
 
 #[compose]
@@ -83,7 +83,7 @@ fn build_root() {
 ```
 
 - `mirui::prelude` exports `App`, layout types, `Color` / `Dimension` / `Fixed`, built-in icons, ECS roles, theme tokens, and authoring macros. Surface backends, plugins, and widget kinds remain on their canonical module paths.
-- Use `App::builder(backend).with_config(AppConfig::mcu_standard())` (or `AppConfig::desktop()`) to configure renderer factories (`SwRendererFactory::affine()` for affine-only firmware), font caches, and offscreen budgets; drive low-power loops cleanly with `App::try_step() -> Result<StepOutcome, RenderError>`.
+- Use `App::builder(backend).config(AppConfig::mcu_standard())` (or `AppConfig::desktop()`, which defaults to a lazy 64 MiB offscreen pool on `std`) to configure renderer mode (`.affine()` / `.projective()`), font caches, clocks, plugins, and budgets; default systems and the `std` monotonic clock are installed automatically. Drive low-power loops cleanly with `App::try_step() -> Result<StepOutcome, RenderError>`.
 - `#[compose]` builds a stack-held composition executed via `app.compose(root, build_root())`. Inside a `ui!` tree, invoke another compose function directly (`status_row(model, "ready")`), or via `ui!(status_row(model, "ready"))` inside a composition body.
 - Enable `sync` when sharing textures, pixel guards, byte sources, or immutable cache handles across threads. See [`docs/en/shared-textures.md`](docs/en/shared-textures.md).
 
@@ -354,7 +354,6 @@ Register with `app.add_system(AnimateOpacity::system())` and `app.add_timer(adva
 
 | Plugin | Inserts |
 | --- | --- |
-| `StdInstantClockPlugin` | `MonoClock` resource (`std`) |
 | `AutoSuspendPlugin` | Bridges `AppSuspend` / `AppResume` into `SuspendRequest` |
 | `FrameRateCapPlugin` | `FramePacing` target-FPS sleep pacing |
 | `PerfReportPlugin` | `SystemPerfSnapshot`, `PerfResetFlag`, `on_timing` hook |

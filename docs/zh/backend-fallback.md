@@ -114,13 +114,13 @@ let fallback = ProjectiveFallback::borrowed_with(&mut bytes, requirements)?;
 
 保留目标与多重采样窗口帧均在既有帧边界内保留命令裁剪，完成或中止帧都会恢复原始驱动状态；独立渲染器调用保留命令级清理，嵌套目标保留各自独立状态恢复。
 
-保留 SDL 目标遵循原生目标 Alpha 与回退规则：非 `SourceOver` 合成需要已配置的 `SdlGpuFactory::with_projective_fallback` 工作区，容量不足返回错误且不接受该帧。在输入事件之前探测到的窗口尺寸变化会在绘制前返回 `SurfaceUnavailable`、更新视口，并在重试时要求完整重构。
+保留 SDL 目标遵循原生目标 Alpha 与回退规则：非 `SourceOver` 合成需要已配置的 `SdlGpuRendererFactory::projective_fallback`（或 `AppBuilder::projective_fallback`）工作区，容量不足返回错误且不接受该帧。在输入事件之前探测到的窗口尺寸变化会在绘制前返回 `SurfaceUnavailable`、更新视口，并在重试时要求完整重构。
 
 `FrameRateCapPlugin` 在平台维护后限制逻辑 tick 频率（含空闲 tick 与失败绘制），依赖 `MonoClock`（未装插件或时钟时无隐式帧率上限）。移动端宿主将其截止时间用于事件循环等待，并独立于窗口重绘请求运行系统，平台重绘不会让系统多跑一轮；Web 端沿用浏览器动画帧调度。
 
-SDL 与 WGPU 的设备、呈现、多重采样与上传缓存配置见[环境搭建与多端工程](quickstart.md#desktop-sdl)。软件上传宿主通过 `SoftwareUploadConfig::render_scale` 配置光栅分辨率，通过 `framebuffer_budget_bytes` 限制 CPU 像素存储，两者独立于 GPU 呈现延迟与上传缓存。
+SDL 与 WGPU 的设备、呈现、多重采样与上传缓存配置见[环境搭建与多端工程](quickstart.md#desktop-sdl)。软件上传宿主通过 `SoftwareUploadSurfaceBuilder::render_scale` 配置光栅分辨率，通过 `framebuffer_budget_bytes` 限制 CPU 像素存储，两者独立于 GPU 呈现延迟与上传缓存。
 
-Linux DRM 通过 `LinuxDrmConfig::mode` 选择连接器模式，通过 `buffer_count` 分配扫描输出缓冲（默认 2 块；单缓冲直写扫描帧易撕裂，更多缓冲占用额外像素内存且不提升面板刷新率）。Gallery 支持通过 `MIRUI_DRM_MODE=640x480` 与 `MIRUI_DRM_BUFFERS=2` 调整。帧缓冲与嵌入式表面保持各自传输与同步行为，逻辑 tick 上限不会改变显示总线时钟。
+Linux DRM 通过 `LinuxDrmSurfaceBuilder::mode` 选择连接器模式，通过 `buffers` 分配扫描输出缓冲（默认 2 块；单缓冲直写扫描帧易撕裂，更多缓冲占用额外像素内存且不提升面板刷新率）。Gallery 支持通过 `MIRUI_DRM_MODE=640x480` 与 `MIRUI_DRM_BUFFERS=2` 调整。帧缓冲与嵌入式表面保持各自传输与同步行为，逻辑 tick 上限不会改变显示总线时钟。
 
 对比处理耗时时须统一场景、物理尺寸、构建配置、呈现模式与缓存预热，并将平均帧耗时、尾延迟与呈现节拍分开汇报；回读、追踪与同步日志会给被测路径引入额外开销，衡量常规交互性能时应排除诊断采集。
 
@@ -136,9 +136,9 @@ Linux DRM 通过 `LinuxDrmConfig::mode` 选择连接器模式，通过 `buffer_c
 
 SDL-GPU 与原生 WGPU 目标回读直接写入传入的目标区域切片而无需中间 CPU 纹理，共享区域映射自动裁剪到目标范围并保留未覆盖像素与行填充；WGPU 保留 staging 复用与 Alpha 转换，显式快照仍持有独立像素，驱动传输本身可能产生同步与内部分配。
 
-SDL-GPU 区域编辑借用既有的 `SdlGpuFactory::with_projective_fallback` 存储（含对齐与硬容量上限），缺失或不足会在进入回调前拒绝编辑。透视绘制与区域编辑共享同一套读取/转换/编辑/写回路径；进入回调期间释放设备访问锁，以便回调读取同一设备上的其他源，回调失败不会上传部分改动。显式快照仍分配独立像素，GPU 上传资源不计入 CPU 工作区复用保证。
+SDL-GPU 区域编辑借用既有的 `SdlGpuRendererFactory::projective_fallback` 存储（含对齐与硬容量上限），缺失或不足会在进入回调前拒绝编辑。透视绘制与区域编辑共享同一套读取/转换/编辑/写回路径；进入回调期间释放设备访问锁，以便回调读取同一设备上的其他源，回调失败不会上传部分改动。显式快照仍分配独立像素，GPU 上传资源不计入 CPU 工作区复用保证。
 
-原生 WGPU 区域编辑与合成回退共享由渲染器工厂保留的 CPU 平面，`with_target_edit_budget` 限定该平面容量，缺失或不足会在进入回调前被拒。存储在首次使用或扩容时准备、小编辑原地复用、调用 `trim_memory` 释放；回读映射在进入回调前结束，回调失败不上传半成品。GPU 回读 staging 与上传资源保持各自生命周期。
+原生 WGPU 区域编辑与合成回退共享由渲染器工厂保留的 CPU 平面，`target_edit_budget`（在 `WgpuSurfaceBuilder` 或 `WgpuRendererFactory` 上配置）限定该平面容量，缺失或不足会在进入回调前被拒。存储在首次使用或扩容时准备、小编辑原地复用、调用 `trim_memory` 释放；回读映射在进入回调前结束，回调失败不上传半成品。GPU 回读 staging 与上传资源保持各自生命周期。
 
 `Surface::begin_flush()` 在绘制前准备目标，`flush(area)` 传输每个物理脏区，`end_flush()` 接受已完成帧，三者均返回 `Result<(), RenderError>`。帧失败时 `App` 调用 `abort_flush()` 并保留待处理脏区。`SurfaceUnavailable` 表示可重试获取，由显式渲染返回且不刷屏 tick 警告。`frame_end()` 在包括空闲与失败 tick 在内的每轮维护平台完成状态与呈现重试。提交成功通常不代表屏幕已扫描完像素；DRM 会等待内核 flip 事件后才将释放的缓冲重新暴露给镜像拷贝，超时不会提前释放。
 
@@ -173,17 +173,17 @@ SDL、WGPU 与 Web Canvas 在上传缓存未命中时通过经校验的像素借
 
 SDL 与 WGPU 标量字形表面共用包含字面、修订号、表面身份、尺寸、跨距与采样布局的缓存键，但后端上传格式与字节预算独立（SDL 用 RGBA 覆盖纹理，WGPU 用单通道覆盖存储）。定位文本与沿路径文本共享表示缩放与字承（bearing）计算：定位段计入首字形原点、整形偏移与字体上升部，路径排字提供自身基线帧；WGPU 定位字形直接使用该几何而不改变采样或批处理。
 
-SDL-GPU 与 WGPU 共享受检路径三角化（tessellation）：非法几何、顶点超限与三角化失败沿既有渲染错误路径传播，均不会在失败后提交残缺网格，暂存缓冲保留容量复用。SDL-GPU 三角化暂存空间归属 `SdlGpuFactory`，`trim_memory()` 将其连同其他工厂绘制缓存一并释放，后续绘制按需重建。
+SDL-GPU 与 WGPU 共享受检路径三角化（tessellation）：非法几何、顶点超限与三角化失败沿既有渲染错误路径传播，均不会在失败后提交残缺网格，暂存缓冲保留容量复用。SDL-GPU 三角化暂存空间归属 `SdlGpuRendererFactory`，`trim_memory()` 将其连同其他工厂绘制缓存一并释放，后续绘制按需重建。
 
 SDL-GPU 使用原生顶点色填充最多 16 个严格递增色标的仿射线性渐变（三角形在色标边界拆分，填充区保持端点色，单批次上限 768 顶点）。重复/镜像渐变、重复色标、渐变描边及不支持的画刷映射走配置的精确回退；渐变绘制失败直接传播而不重放已提交几何。
 
-内径为零的居中径向填充使用归一化、线性滤波 GPU 调色板纹理（分辨率随色标斜率自适应，过陡或强量化场回退精确软件路径；几何在调色板边界拆分使填充区保持恒定端点色）。调色板与图像上传共享 `SdlGpuFactory::with_texture_cache_budget`（默认 16 MiB）、设备代数、LRU 淘汰与裁剪；调色板键自持有完整色标、半径与分辨率，不引用提交时的画刷值。调色板直接写入 SDL 纹理锁内存而不另建框架像素缓冲，初始化利用坐标对称与精确量化反射复用相同径向采样且不改变像素；驱动 staging 与显存后端不计入缓存字节估算。普通图像保持既有采样策略。
+内径为零的居中径向填充使用归一化、线性滤波 GPU 调色板纹理（分辨率随色标斜率自适应，过陡或强量化场回退精确软件路径；几何在调色板边界拆分使填充区保持恒定端点色）。调色板与图像上传共享 `SdlGpuRendererFactory::texture_cache_budget`（亦可在 `SdlGpuSurfaceBuilder::texture_cache_budget` 配置，默认 16 MiB）、设备代数、LRU 淘汰与裁剪；调色板键自持有完整色标、半径与分辨率，不引用提交时的画刷值。调色板直接写入 SDL 纹理锁内存而不另建框架像素缓冲，初始化利用坐标对称与精确量化反射复用相同径向采样且不改变像素；驱动 staging 与显存后端不计入缓存字节估算。普通图像保持既有采样策略。
 
-SDL-GPU 字形段、字形表面与文本暂存缓冲同样归属 `SdlGpuFactory`，仅在同一设备与代数下复用，设备重置或重绑后替换，调用 `trim_memory()` 释放。工厂 `InspectCaches` 暴露 `sdl_gpu/label` 与 `sdl_gpu/glyph_surface`（默认各 4 MiB 上限，暂存容量独立）。覆盖文本使用已上传字体表面与保留段几何：段条目校验完整整形字形签名、保持字形顺序，并跨平移、颜色与不透明度复用几何（几何存储与光栅化 SDF 段纹理共用 label 预算，覆盖表面用独立 surface 预算）。超出限制或不支持表示走光栅化段纹理；常规字形保留软件光栅舍入，路径文本用连续字形帧，两条路径均将采样裁剪至单个字形区。
+SDL-GPU 字形段、字形表面与文本暂存缓冲同样归属 `SdlGpuRendererFactory`，仅在同一设备与代数下复用，设备重置或重绑后替换，调用 `trim_memory()` 释放。工厂 `visit_caches` 暴露 `sdl_gpu/label` 与 `sdl_gpu/glyph_surface`（默认各 4 MiB 上限，暂存容量独立）。覆盖文本使用已上传字体表面与保留段几何：段条目校验完整整形字形签名、保持字形顺序，并跨平移、颜色与不透明度复用几何（几何存储与光栅化 SDF 段纹理共用 label 预算，覆盖表面用独立 surface 预算）。超出限制或不支持表示走光栅化段纹理；常规字形保留软件光栅舍入，路径文本用连续字形帧，两条路径均将采样裁剪至单个字形区。
 
-`RendererFactory` 要求实现 `InspectCaches`（无可见缓存的工厂用空默认实现）。`App` 帧统计在既有 `CacheRegistry` 中刷新表面与工厂快照并在容量足够时复用存储，空列表时释放快照存储。
+`Surface` 与 `RendererFactory` 提供默认空的 `visit_caches` 钩子以按需暴露内部缓存。`App` 帧统计在既有 `CacheRegistry` 中刷新表面与工厂快照并在容量足够时复用存储，空列表时释放快照存储。
 
-`SdlGpuFactory::with_geometry_cache_budget(bytes)` 限制保留路径签名与三角化网格容量（默认 1 MiB，`0` 关闭缓存）。物理路径内容、填充规则与描边参数决定复用，平移、颜色与裁剪不影响命中；命中时校验完整签名并直接复用网格，跳过三角化与虚线展开。圆角矩形、四边形与线段使用栈上命令避免临时堆路径；超大条目经暂存区绘制但不入缓存。`InspectCaches` 暴露 `sdl_gpu/geometry`，裁剪释放网格与暂存同时保留配置上限。
+`SdlGpuRendererFactory::geometry_cache_budget(bytes)`（亦可在 `SdlGpuSurfaceBuilder::geometry_cache_budget` 配置）限制保留路径签名与三角化网格容量（默认 1 MiB，`0` 关闭缓存）。物理路径内容、填充规则与描边参数决定复用，平移、颜色与裁剪不影响命中；命中时校验完整签名并直接复用网格，跳过三角化与虚线展开。圆角矩形、四边形与线段使用栈上命令避免临时堆路径；超大条目经暂存区绘制但不入缓存。`visit_caches` 暴露 `sdl_gpu/geometry`，裁剪释放网格与暂存同时保留配置上限。
 
 在 `View` 内，`paint.read_pixels(texture)` 借用源像素并将读取错误锁存给渲染遍历器；返回 `None` 表示绘制已出错而非输出缺失（输出是否存在应单独查 `outputs.get(entity)`）。该像素借用不占用 `paint` 上下文借用，回调可在读取期间继续提交绘制；残影、倒影与投影特效均走此路径。
 
@@ -206,7 +206,7 @@ fn marker() -> Result<Texture<'static>, RenderError> {
 
 Software、SDL-GPU、原生 WGPU 与 Web Canvas 均支持目标回读；浏览器 WGPU 不提供同步回读。帧快照读取实际渲染目标，不含宿主窗口边框或桌面合成器内容；显式回读可能触发分配与 GPU 同步，其耗时不代表常规渲染性能。
 
-`OffscreenRender` 将控件子树渲染至纹理并通过外层后端合成。构造输出消费者前须配置 `AppConfig::with_offscreen_pool_budget`（`0` 禁用输出存储并让显式离屏节点退回内联绘制）。`with_scale(scale)` 控制输出分辨率，`with_opacity(alpha)` 控制子树整体不透明度。生产在存储与回退工作区均满足时选原生目标，否则在绘制前选软件像素；两条路径共享同一输出图与历史，失败回调不会在软件路径重放。[原生目标预算](backend-targets.md#renderer-scopes)独立于后端上传与回退上限。
+`OffscreenRender` 将控件子树渲染至纹理并通过外层后端合成。构造输出消费者前可通过 `AppConfig::offscreen_pool_budget` 配置预算（`AppConfig::desktop()` 默认为按需分配的 `64 MiB`，`AppConfig::mcu_standard()` 默认为 `0`，禁用输出存储并让显式离屏节点退回内联绘制）。`with_scale(scale)` 控制输出分辨率，`with_opacity(alpha)` 控制子树整体不透明度。生产在存储与回退工作区均满足时选原生目标，否则在绘制前选软件像素；两条路径共享同一输出图与历史，失败回调不会在软件路径重放。[原生目标预算](backend-targets.md#renderer-scopes)独立于后端上传与回退上限。
 
 强类型回调可声明 `textures: res!(Outputs<WidgetTexture>)`（两类型均从 `mirui::ui` 导入）。`textures.get(source)` 返回借用结果，其 `texture()` 暴露可能驻留设备的已完成纹理，未就绪或失败返回 `None`；读取本身不会主动生产源、订阅变更或打破 `query!` 仅查组件的契约，源请求须由声明式依赖、显式 `OffscreenRender` 或特效控件建立。像素需超出回调借用期存活时使用 `App::snapshot_widget(entity)`。
 
@@ -274,7 +274,7 @@ fn panel() {
 fn main() -> Result<(), RenderError> {
     let surface = mirui::surface::framebuf::FramebufSurface::headless(32, 16);
     let mut app = App::builder(surface)
-        .with_config(mirui::app::AppConfig::default().with_offscreen_pool_budget(64 * 1024))
+        .config(mirui::app::AppConfig::default().offscreen_pool_budget(64 * 1024))
         .build();
     app.with_widget(preview::view());
     let root = app.spawn_root().id();

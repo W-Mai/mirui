@@ -121,4 +121,4 @@ mirui = { version = "0.63", default-features = false, features = ["web-canvas", 
 - **`no_std` 必须关闭 `default-features`**：默认特性包含 `log-stderr` 并传递开启 `std`。从 `default-features = false` 出发才能确保无硬件原子扩展的芯片（如 `riscv32imc-unknown-none-elf`）干净编过。
 - **最多开启一个 `log-max-level-*`**：多个级别上限同时启用时会按固定优先级（`off` → `error` → `warn` → `info` → `debug` → `trace`）取最严项；建议只在最终二进制 crate 中指定，而不在共享 UI 组件库中写死。
 - **按需保留 `quad-aa`**：若嵌入式界面从未使用 `WidgetTransform3D`，关闭 `quad-aa` 可直接省去 SDF / 超采样光栅化路径的代码体积。
-- **显式声明缓存与离屏上限**：`OffscreenRender` 默认离屏池预算为 `0` 字节（通过 `AppConfig::with_offscreen_pool_budget` 显式配置），`ResourceManager` 与 `AssetCacheConfig` 均要求显式字节或条目上限，避免在 100–200 KiB 堆空间上产生隐式增长。
+- **显式声明缓存与离屏上限**：`AppConfig::mcu_standard()` 默认离屏池预算为 `0` 字节（通过 `AppConfig::offscreen_pool_budget` 显式配置），`ResourceManager` 与 `AssetCacheConfig` 均要求显式字节或条目上限，避免在 100–200 KiB 堆空间上产生隐式增长。

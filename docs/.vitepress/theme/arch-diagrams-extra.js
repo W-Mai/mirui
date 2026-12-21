@@ -592,7 +592,7 @@ export const EXTRA_SPECS = {
             node: 0,
             en: '`OffscreenRender` isolates a widget subtree into a pooled `WidgetTexture` sized to its physical bounds within the configured pool budget.',
             zh: '`OffscreenRender` 在设定预算内将子树离屏渲染到池化 `WidgetTexture`，供后续滤镜或透视变换复用。',
-            code: 'let config = AppConfig::default().with_offscreen_pool_budget(512 * 1024);',
+            code: 'let config = AppConfig::default().offscreen_pool_budget(512 * 1024);',
             metric: 'Budgeted pool',
           },
           {

@@ -78,14 +78,14 @@ ui! {
 
 ## 离屏缓存与显存预算 {#offscreen-render}
 
-`OffscreenRender`、`DropShadow`、`MirrorOf` 与 `TemporalMix` 均从 `Outputs<WidgetTexture>` 申请离屏像素槽。默认离屏池预算为 `0`，确保嵌入式目标不会产生隐式帧缓冲内存占用；在组合特效节点前先于 `App` 上配置上限：
+`OffscreenRender`、`DropShadow`、`MirrorOf` 与 `TemporalMix` 均从 `Outputs<WidgetTexture>` 申请离屏像素槽。`no_std` 下 `AppConfig::mcu_standard()` 默认离屏池预算为 `0`，确保嵌入式目标不会产生隐式帧缓冲内存占用（桌面端 `AppConfig::desktop()` 默认为按需分配的 `64 MiB`）；在组合特效节点前可在 `AppConfig` 上显式覆盖上限：
 
 ```rust,ignore
 use mirui::prelude::*;
 use mirui::ui::OffscreenRender;
 
 let mut app = App::builder(surface)
-    .with_config(AppConfig::default().with_offscreen_pool_budget(512 * 1024))
+    .config(AppConfig::default().offscreen_pool_budget(512 * 1024))
     .build();
 
 ui! {
@@ -129,4 +129,4 @@ ui! {
 
 - 布局阶段仍在标准 2D 坐标系下完成；`WidgetTransform3D` 仅变换绘制四边形并自动扩大物理脏区包围盒。
 - 指针事件在匹配子控件前会先经过逆单应矩阵变换，倾斜后的按钮与滑块仍保持精准点击。
-- 在 `WebCanvasRendererFactory` 与 `SdlGpuFactory` 上，透视 `WidgetTransform3D` 绘制前必须通过 `.with_projective_fallback(ProjectiveFallback::new(vec![0; bytes]))` 预留回退工作区（例如 `2 * 1024 * 1024` 字节）；未配置工作区时，`render_dirty()` 会在遇到首个透视绘制命令时返回 `RenderError::MissingWorkspace` 并中止该帧后续节点的绘制。工作区尺寸核算规则见[精确后端回退](backend-fallback.md)。
+- 在 `WebCanvasSurface` 与 `SdlGpuSurface` 上，透视 `WidgetTransform3D` 绘制前必须通过 `App::builder(surface).projective_fallback(ProjectiveFallback::new(vec![0; bytes]))`（或在 `WebCanvasRendererFactory` / `SdlGpuRendererFactory` 上调用 `.projective_fallback(...)`，例如 `2 * 1024 * 1024` 字节）预留回退工作区；未配置工作区时，`render_dirty()` 会在遇到首个透视绘制命令时返回 `RenderError::MissingWorkspace` 并中止该帧后续节点的绘制。工作区尺寸核算规则见[精确后端回退](backend-fallback.md)。

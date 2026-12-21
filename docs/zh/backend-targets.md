@@ -5,8 +5,8 @@
 | 渲染后端 | 底层存储 (`Backing Storage`) | 线程归属 (`Thread Ownership`) | 回读支持 (`Readback Support`) | 目标预算范围 (`Target Budget Scope`) |
 | --- | --- | --- | --- | --- |
 | `Software (CPU)` | 经校验的 CPU 字节平面（直通 RGBA 或指定格式） | 跨线程可移交（启用 `sync` 时实现 `Send + Sync`） | 零拷贝常驻像素借用（`Texture::pixels`） | 共享 `Outputs` 离屏池账本（含像素与绘制工作区） |
-| `SDL-GPU` | 单重采样紧凑排列的预乘（`Premultiplied`）RGBA8 纹理 | 绑定创建线程（`ThreadOwner` + `ThreadResource<T>` 令牌） | 局部或整图直接回读入目标切片（`readback_bytes = 0`） | `Outputs` 离屏池 + 工厂 `with_projective_fallback` 工作区 |
-| `WGPU` | 解析视图（resolved view）+ 可选多重采样附件（`RGBA8`） | 便携式 `Device` / `Queue` 上下文（`Send + Sync`） | 原生宿主通过按行对齐的 staging buffer 回读（WASM 不提供同步回读） | `Outputs` 离屏池（含 `readback_bytes`）+ 工厂 `with_target_edit_budget` |
+| `SDL-GPU` | 单重采样紧凑排列的预乘（`Premultiplied`）RGBA8 纹理 | 绑定创建线程（`ThreadOwner` + `ThreadResource<T>` 令牌） | 局部或整图直接回读入目标切片（`readback_bytes = 0`） | `Outputs` 离屏池 + 工厂 `projective_fallback` 工作区 |
+| `WGPU` | 解析视图（resolved view）+ 可选多重采样附件（`RGBA8`） | 便携式 `Device` / `Queue` 上下文（`Send + Sync`） | 原生宿主通过按行对齐的 staging buffer 回读（WASM 不提供同步回读） | `Outputs` 离屏池（含 `readback_bytes`）+ 工厂 `target_edit_budget` |
 | `Web Canvas` | 离屏 `<canvas>` / 2D 上下文与 `ImageData` 缓存 | 浏览器主线程 / Worker 线程本地持有 | 2D 上下文同步 `getImageData`（浏览器 WGPU 不提供同步回读） | 共享 `Outputs` 离屏池 + 纹理上传缓存上限 |
 
 启用可选的 `sync` 特性后，目标载荷必须实现 `Send + Sync`。该约束作用于可跨线程移交的表示层；受创建线程限制的底层原生对象仍留在其线程属主中，默认特性集则保留线程本地载荷。应用层跨线程移交规则见[跨线程纹理移交](shared-textures.md)。
@@ -126,23 +126,23 @@ fn poll_draw(
 
 ## 渲染器目标作用域 (`Renderer scopes`) {#renderer-scopes}
 
-SDL-GPU 与原生 WGPU 规划原生目标时，要求工厂已配置足以容纳整张目标尺寸回退的目标工作区：SDL 检查既有 `ProjectiveFallback` 容量（含行对齐），WGPU 检查 `with_target_edit_budget` 与设备回读上限。容量不足在绘制前即返回 `None`。绑定阶段会再次复核工作区；WGPU 在进入回调前准备好可复用的编辑字节与 staging 缓冲。增量绑定绝不会为满足检查而替换目标存储。输出存储、历史帧、源 CPU 拷贝、源 staging 与共享绘制/绑定工作区计入输出预算；目标回退缓冲与上传缓存保留各自工厂上限，输出预算不是后端总内存上限。
+SDL-GPU 与原生 WGPU 规划原生目标时，要求工厂已配置足以容纳整张目标尺寸回退的目标工作区：SDL 检查既有 `ProjectiveFallback` 容量（含行对齐），WGPU 检查 `target_edit_budget` 与设备回读上限。容量不足在绘制前即返回 `None`。绑定阶段会再次复核工作区；WGPU 在进入回调前准备好可复用的编辑字节与 staging 缓冲。增量绑定绝不会为满足检查而替换目标存储。输出存储、历史帧、源 CPU 拷贝、源 staging 与共享绘制/绑定工作区计入输出预算；目标回退缓冲与上传缓存保留各自工厂上限，输出预算不是后端总内存上限。
 
-为 SDL-GPU 原生输出配置共享目标工作区：
+为 SDL-GPU 原生输出配置共享目标工作区（也可直接通过 `App::builder(surface).projective_fallback(...)` 传入）：
 
 ```rust
 use mirui::render::{PlaneLayout, ProjectiveFallback};
 use mirui::render::texture::ColorFormat;
-use mirui::surface::sdl_gpu::SdlGpuFactory;
+use mirui::surface::sdl_gpu::SdlGpuRendererFactory;
 
 let layout = PlaneLayout::packed(640, 480, ColorFormat::RGBA8888).unwrap();
-let factory = SdlGpuFactory::new().with_projective_fallback(
+let factory = SdlGpuRendererFactory::new().projective_fallback(
     ProjectiveFallback::new(vec![0; layout.required_bytes()])
 );
-// 将 factory 传给 App::builder(surface).with_factory(factory).build()。
+// 或直接写：App::builder(surface).projective_fallback(ProjectiveFallback::new(...)).build()。
 ```
 
-上例在初始化时为 `640×480` 紧凑 RGBA 目标预留了 `1,228,800` 字节工作区。请按预期最大的物理绘制足迹（含输出缩放比与溢出）设置容量；若窗口缩放或目标更大导致该固定容量不足，系统会自动回退到软件生产。同时并发存活的离屏槽位与源回读预留需通过 `AppConfig::with_offscreen_pool_budget` 单独配置，调大输出池本身不会补足 SDL 目标工作区。可通过 `sdl.target.workspace` 与 `output.target` 追踪决策区分这两项容量检查。
+上例在初始化时为 `640×480` 紧凑 RGBA 目标预留了 `1,228,800` 字节工作区。请按预期最大的物理绘制足迹（含输出缩放比与溢出）设置容量；若窗口缩放或目标更大导致该固定容量不足，系统会自动回退到软件生产。同时并发存活的离屏槽位与源回读预留需通过 `AppConfig::offscreen_pool_budget` 单独配置，调大输出池本身不会补足 SDL 目标工作区。可通过 `sdl.target.workspace` 与 `output.target` 追踪决策区分这两项容量检查。
 
 每个 `Renderer` 声明 `type TargetState`（不支持原生目标的渲染器设为 `()`）。原生后端实现 `plan_target`、`can_reuse_target`、`create_target`、`bind_target` 与 `restore_target`；不支持原生存储时规划返回 `None`，绑定状态不得借用渲染器或传入的工作区。
 

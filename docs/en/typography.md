@@ -18,7 +18,7 @@ Tap `Slide +18` to advance the leading offset along the Bézier curve, or tap `F
 
 ## Default font and providers
 
-`Font::default()` opens the embedded ASCII MIRX face at 8 px. Its A1 atlas is borrowed from program storage. `font_size` scales both metrics and drawing. Characters outside ASCII use the face's question-mark glyph unless a font stack supplies coverage. Applications that require more characters can register another MIRX font through `AppBuilder::with_fonts`.
+`Font::default()` opens the embedded ASCII MIRX face at 8 px. Its A1 atlas is borrowed from program storage. `font_size` scales both metrics and drawing. Characters outside ASCII use the face's question-mark glyph unless a font stack supplies coverage. Applications that require more characters can register another MIRX font through `AppBuilder::fonts`.
 
 `font`, `font_stack`, `font_size`, and `text_color` are inherited along the UI parent chain. Each field uses the nearest declaration. The root uses the default font stack, the selected font's native size, and `ColorToken::OnSurface`. Specify `font_size: FontSize::Native` to use the selected font's native size within a subtree that inherits a different size. Paragraph layout is supplied on each text widget. Custom paint callbacks read the effective values through `paint.typography()`.
 
@@ -75,7 +75,7 @@ The bounded write covers storage and formatting performed by `Text`; an expressi
 
 ## Reserve bounded layout storage
 
-Use `AppConfig::with_text_layout_capacity` for an absolute reservation. The builder checks it against the final `TextLayoutLimits`, so the two settings can appear in either order. `try_build()` returns `AppConfigError::Text` if the reservation fails. Omitting the reservation allows the cache to grow as needed within the limits.
+Use `AppConfig::text_layout_capacity` for an absolute reservation. The builder checks it against the final `TextLayoutLimits`, so the two settings can appear in either order. `try_build()` returns `AppConfigError::Text` if the reservation fails. Omitting the reservation allows the cache to grow as needed within the limits.
 
 To adjust limits on a running app, use `app.set_text_layout_limits(limits)?`. This preserves the declared capacity. Once a bounded cache is in use, attempts to replace it return `TextLayoutError::InUse`. A failed change leaves the active cache intact.
 
@@ -98,9 +98,9 @@ let capacity = TextLayoutCapacity {
     },
 };
 let config = AppConfig::default()
-    .with_text_layout_limits(TextLayoutLimits::EMBEDDED)
-    .with_text_layout_capacity(capacity);
-let mut app = App::builder(surface).with_config(config).try_build()?;
+    .text_layout_limits(TextLayoutLimits::EMBEDDED)
+    .text_layout_capacity(capacity);
+let mut app = App::builder(surface).config(config).try_build()?;
 ```
 
 `layout_slots` covers retained layout handles and their generation storage. The line, run, glyph, and caret capacities cover all retained paragraphs plus one paragraph's temporary output; they are aggregate counts, unlike the per-paragraph limits in `TextLayoutLimits`. `workspace` bounds private shaping buffers. The reservation checks actual retained vector capacities and the workspace against `TextLayoutLimits::cache_bytes`. Later requests above the declared capacities fail explicitly instead of growing those buffers. Other renderer and font caches have separate storage.
@@ -113,7 +113,7 @@ app.require_text_layout_capacity(module_text_capacity)?;
 app.prepare_text_layout()?;
 ```
 
-Registration does not replace the cache. Preparation checks the combined request against the active byte budget and leaves the previous cache intact on failure. Calls after layout starts and mixing additive requirements with `AppConfig::with_text_layout_capacity` return an error rather than discarding another module's reservation. `App::render()` and `App::render_dirty()` also prepare a pending requirement before layout; a failure returns `RenderError::TextPreparation`, with its cause available through `App::last_text_layout_preparation_error()`. Applications that control startup should call `prepare_text_layout` explicitly to report failures before entering the frame loop. Without an opt-in requirement, text layout keeps its existing on-demand behavior.
+Registration does not replace the cache. Preparation checks the combined request against the active byte budget and leaves the previous cache intact on failure. Calls after layout starts and mixing additive requirements with `AppConfig::text_layout_capacity` return an error rather than discarding another module's reservation. `App::render()` and `App::render_dirty()` also prepare a pending requirement before layout; a failure returns `RenderError::TextPreparation`, with its cause available through `App::last_text_layout_preparation_error()`. Applications that control startup should call `prepare_text_layout` explicitly to report failures before entering the frame loop. Without an opt-in requirement, text layout keeps its existing on-demand behavior.
 
 On Web Canvas, a demo can provide an untransformed, 1× per-run ink-extent hint during setup:
 
@@ -288,6 +288,6 @@ Set the live-path limit when constructing the app. Slots allocate on demand. Rem
 
 ```rust
 let mut app = App::builder(surface)
-    .with_config(AppConfig::default().with_path_capacity(24))
+    .config(AppConfig::default().path_capacity(24))
     .try_build()?;
 ```

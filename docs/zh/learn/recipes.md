@@ -146,7 +146,7 @@ title: 常用界面写法
 
 </MiruiSnippet>
 
-`BackgroundBlur` 应挂载在背景内容之上的独立前景层，不与 `DropShadow` 目标或 `WidgetTransform3D` 离屏隔离节点混挂；在 `WebCanvasRendererFactory` / `SdlGpuFactory` 上需配置 `ProjectiveFallback` 工作区。
+`BackgroundBlur` 应挂载在背景内容之上的独立前景层，不与 `DropShadow` 目标或 `WidgetTransform3D` 离屏隔离节点混挂；在 `WebCanvasRendererFactory` / `SdlGpuRendererFactory` 上需配置 `ProjectiveFallback` 工作区（或直接通过 `AppBuilder::projective_fallback` 传入）。
 
 ---
 

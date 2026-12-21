@@ -78,14 +78,14 @@ ui! {
 
 ## Retained offscreen buffers and budgets {#offscreen-render}
 
-`OffscreenRender`, `DropShadow`, `MirrorOf`, and `TemporalMix` allocate retained pixel slots from `Outputs<WidgetTexture>`. The default offscreen pool budget is `0` so embedded applications never incur hidden framebuffer RAM; configure it once on `App` before composing effect nodes:
+`OffscreenRender`, `DropShadow`, `MirrorOf`, and `TemporalMix` allocate retained pixel slots from `Outputs<WidgetTexture>`. On `no_std`, `AppConfig::mcu_standard()` defaults the offscreen pool budget to `0` so embedded applications never incur hidden framebuffer RAM (`AppConfig::desktop()` defaults to a lazy `64 MiB` pool); override it on `AppConfig` before composing effect nodes:
 
 ```rust,ignore
 use mirui::prelude::*;
 use mirui::ui::OffscreenRender;
 
 let mut app = App::builder(surface)
-    .with_config(AppConfig::default().with_offscreen_pool_budget(512 * 1024))
+    .config(AppConfig::default().offscreen_pool_budget(512 * 1024))
     .build();
 
 ui! {
@@ -129,4 +129,4 @@ ui! {
 
 - Layout runs in normal 2D coordinates; `WidgetTransform3D` warps only the visual quad and expands dirty-rect bounds automatically.
 - Pointer events pass through the inverse homography before matching child widgets, so buttons and sliders inside a tilted panel remain accurately clickable.
-- On `WebCanvasRendererFactory` and `SdlGpuFactory`, projective `WidgetTransform3D` commands require configuring `.with_projective_fallback(ProjectiveFallback::new(vec![0; bytes]))` (for example `2 * 1024 * 1024` bytes); without a fallback buffer, `render_dirty()` aborts the frame with `RenderError::MissingWorkspace` on the first projective draw. See [Exact backend fallback](backend-fallback.md) for buffer sizing rules.
+- On `WebCanvasSurface` and `SdlGpuSurface`, projective `WidgetTransform3D` commands require configuring `.projective_fallback(ProjectiveFallback::new(vec![0; bytes]))` on `App::builder(surface)` (or on `WebCanvasRendererFactory` / `SdlGpuRendererFactory`, for example `2 * 1024 * 1024` bytes); without a fallback buffer, `render_dirty()` aborts the frame with `RenderError::MissingWorkspace` on the first projective draw. See [Exact backend fallback](backend-fallback.md) for buffer sizing rules.

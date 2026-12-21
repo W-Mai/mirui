@@ -5,8 +5,8 @@
 | Backend | Backing Storage | Thread Ownership | Readback Support | Target Budget Scope |
 | --- | --- | --- | --- | --- |
 | `Software (CPU)` | Checked CPU byte plane (`Straight` RGBA / format-specific) | Portable (`Send + Sync` with `sync`) | Zero-copy resident borrow (`Texture::pixels`) | Shared `Outputs` pool ledger (pixels + paint workspace) |
-| `SDL-GPU` | Single-sample packed `Premultiplied` RGBA8 texture | Creating-thread bound (`ThreadOwner` + `ThreadResource<T>`) | Direct regional/full readback (`readback_bytes = 0` staging) | `Outputs` pool + Factory `with_projective_fallback` workspace |
-| `WGPU` | Resolved view + optional MSAA attachment (`RGBA8`) | Portable `Device` / `Queue` context (`Send + Sync`) | Native hosts via row-aligned staging buffer (none on WASM) | `Outputs` pool (incl. `readback_bytes`) + Factory `with_target_edit_budget` |
+| `SDL-GPU` | Single-sample packed `Premultiplied` RGBA8 texture | Creating-thread bound (`ThreadOwner` + `ThreadResource<T>`) | Direct regional/full readback (`readback_bytes = 0` staging) | `Outputs` pool + Factory `projective_fallback` workspace |
+| `WGPU` | Resolved view + optional MSAA attachment (`RGBA8`) | Portable `Device` / `Queue` context (`Send + Sync`) | Native hosts via row-aligned staging buffer (none on WASM) | `Outputs` pool (incl. `readback_bytes`) + Factory `target_edit_budget` |
 | `Web Canvas` | Offscreen `<canvas>` / 2D context & `ImageData` cache | Browser main / worker thread local | Synchronous 2D `getImageData` (unavailable on browser WGPU) | Shared `Outputs` pool + upload cache limits |
 
 With the optional `sync` feature, target payloads must implement `Send + Sync`. This constrains the transferable representation; raw objects with creating-thread restrictions remain in their thread owner. The default feature set retains local payloads. See [shared textures](shared-textures.md) for application handoff.
@@ -126,23 +126,23 @@ Binding workspace is required only by pending native writes, not by completed so
 
 ## Renderer scopes {#renderer-scopes}
 
-SDL-GPU and native WGPU target planning requires enough configured destination workspace for a complete target-sized fallback. SDL checks its existing `ProjectiveFallback` capacity, including row alignment; WGPU checks `with_target_edit_budget` and the device readback limit. Missing capacity returns `None` before drawing. Binding rechecks the workspace; WGPU prepares reusable edit bytes and staging before entering the callback. Incremental binding never replaces target storage to satisfy these checks. Output storage, history, source CPU copies, source staging and shared paint/binding workspace use the output budget; destination fallback buffers and upload caches retain their Factory limits. The output budget is not a total backend memory limit.
+SDL-GPU and native WGPU target planning requires enough configured destination workspace for a complete target-sized fallback. SDL checks its existing `ProjectiveFallback` capacity, including row alignment; WGPU checks `target_edit_budget` and the device readback limit. Missing capacity returns `None` before drawing. Binding rechecks the workspace; WGPU prepares reusable edit bytes and staging before entering the callback. Incremental binding never replaces target storage to satisfy these checks. Output storage, history, source CPU copies, source staging and shared paint/binding workspace use the output budget; destination fallback buffers and upload caches retain their Factory limits. The output budget is not a total backend memory limit.
 
-For SDL-GPU native outputs, configure the shared destination workspace when constructing the factory:
+For SDL-GPU native outputs, configure the shared destination workspace via `AppBuilder::projective_fallback` or directly on `SdlGpuRendererFactory`:
 
 ```rust
 use mirui::render::{PlaneLayout, ProjectiveFallback};
 use mirui::render::texture::ColorFormat;
-use mirui::surface::sdl_gpu::SdlGpuFactory;
+use mirui::surface::sdl_gpu::SdlGpuRendererFactory;
 
 let layout = PlaneLayout::packed(640, 480, ColorFormat::RGBA8888).unwrap();
-let factory = SdlGpuFactory::new().with_projective_fallback(
+let factory = SdlGpuRendererFactory::new().projective_fallback(
     ProjectiveFallback::new(vec![0; layout.required_bytes()])
 );
-// Pass factory to App::builder(surface).with_factory(factory).build().
+// Or directly: App::builder(surface).projective_fallback(ProjectiveFallback::new(...)).build().
 ```
 
-This example reserves one 1,228,800-byte workspace at setup for a packed 640×480 RGBA target. Use the largest intended physical paint footprint, including output scale and overflow; resized or larger targets can select software production when this fixed capacity is insufficient. Configure `AppConfig::with_offscreen_pool_budget` separately for simultaneously live output slots and source-read reservations. A larger output pool alone does not supply SDL destination workspace. Inspect `sdl.target.workspace` and `output.target` decisions to distinguish these two capacity checks.
+This example reserves one 1,228,800-byte workspace at setup for a packed 640×480 RGBA target. Use the largest intended physical paint footprint, including output scale and overflow; resized or larger targets can select software production when this fixed capacity is insufficient. Configure `AppConfig::offscreen_pool_budget` separately for simultaneously live output slots and source-read reservations. A larger output pool alone does not supply SDL destination workspace. Inspect `sdl.target.workspace` and `output.target` decisions to distinguish these two capacity checks.
 
 Each `Renderer` declares `type TargetState`; renderers without native target support use `()`. Native backends implement `plan_target`, `can_reuse_target`, `create_target`, `bind_target` and `restore_target`. Planning returns `None` when native storage is unsupported. The binding state must not borrow the renderer or the supplied workspace.
 

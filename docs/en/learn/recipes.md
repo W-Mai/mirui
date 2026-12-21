@@ -146,7 +146,7 @@ Click `Next Preset` to cycle backdrop blur radius (`6px`, `12px`, `3px`) and Y-a
 
 </MiruiSnippet>
 
-Keep `BackgroundBlur` on a sibling overlay above the backdrop content rather than on an offscreen-isolated `DropShadow` or `WidgetTransform3D` node, and reserve a `ProjectiveFallback` workspace on `WebCanvasRendererFactory` / `SdlGpuFactory`.
+Keep `BackgroundBlur` on a sibling overlay above the backdrop content rather than on an offscreen-isolated `DropShadow` or `WidgetTransform3D` node, and reserve a `ProjectiveFallback` workspace on `WebCanvasRendererFactory` / `SdlGpuRendererFactory` (or via `AppBuilder::projective_fallback`).
 
 ---
 

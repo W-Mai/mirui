@@ -61,22 +61,26 @@ Both SDL backends enable renderer command batching by default. An explicit `SDL_
 The `sdl-gpu` backend exposes driver, multisampling, presentation and window options:
 
 ```rust,no_run
-use mirui::surface::sdl_gpu::{SdlGpuConfig, SdlGpuDriver, SdlGpuSurface, SdlWindowMode};
+use mirui::prelude::*;
+use mirui::surface::sdl_gpu::{SdlGpuDriver, SdlGpuSurface};
 
-let surface = SdlGpuSurface::with_config("Demo", 640, 480, SdlGpuConfig {
-    driver: SdlGpuDriver::OpenGl { samples: 4 },
-    window: SdlWindowMode::Windowed { resizable: true },
-    vsync: true,
-})?;
+let surface = SdlGpuSurface::builder()
+    .title("Demo")
+    .size(640, 480)
+    .driver(SdlGpuDriver::OpenGl)
+    .msaa(Msaa::Samples(4))
+    .resizable(true)
+    .vsync(true)
+    .build()?;
 println!("Renderer: {}", surface.renderer_name());
 # Ok::<(), mirui::surface::sdl_gpu::SdlGpuError>(())
 ```
 
-`SdlGpuSurface::new(title, width, height)` uses windowed OpenGL with 4× MSAA and vsync. Both constructors return `Result`. Explicit `OpenGl` and `OpenGles2` selections do not fall back to another renderer; `Auto` lets SDL select an accelerated driver without a GL multisampling request. GL `samples: 0` disables MSAA, `1` is invalid, and larger values request at least that sample count. Unsupported settings return an error rather than silently reducing quality. `FullscreenDesktop` uses the desktop display mode; requested window dimensions do not override its actual size. Window geometry and pointer coordinates follow the current logical size, including resize and display changes.
+`SdlGpuSurface::new(title, width, height)` uses windowed OpenGL with 4× MSAA and vsync. Both `new` and `builder().build()` return `Result`. Explicit `OpenGl` and `OpenGles2` selections do not fall back to another renderer; `Auto` lets SDL select an accelerated driver with `Msaa::Off` by default. `Msaa::Off` disables MSAA, `Msaa::Samples(0 | 1)` is rejected, and larger counts request at least that sample count. Unsupported settings return an error rather than silently reducing quality. `WindowMode::FullscreenDesktop` uses the desktop display mode; requested window dimensions do not override its actual size. Window geometry and pointer coordinates follow the current logical size, including resize and display changes.
 
 Single-sample windows with render-target support retain their GPU pixels for partial redraws. Multisampled windows keep window MSAA and redraw the full frame when damaged; both paths remain idle when unchanged. Retained target memory and composite fallback requirements are described in [backend behavior](backend-fallback.md#backend-behavior).
 
-`SdlGpuFactory::new().with_texture_cache_budget(bytes)` and `WgpuRendererFactory::new().with_texture_cache_budget(bytes)` configure retained image uploads, separately from glyph caches and target-edit buffers. Both default to 16 MiB, allocated on demand; zero disables retention and oversized textures still draw without being cached. The SDL budget estimates four pixel bytes per texel, including formats that the driver may expand; driver allocation overhead is not included. Static textures and explicitly revised contents can be reused. Borrowed or mutable textures remain transient unless the producer supplies a content revision; reusing a buffer with changed pixels requires a new revision.
+`SdlGpuSurface::builder().texture_cache_budget(bytes)` / `WgpuSurface::builder().texture_cache_budget(bytes)` (or the matching `.texture_cache_budget(bytes)` methods on `SdlGpuRendererFactory` and `WgpuRendererFactory`) configure retained image uploads, separately from glyph caches and target-edit buffers. Both default to 16 MiB, allocated on demand; zero disables retention and oversized textures still draw without being cached. The SDL budget estimates four pixel bytes per texel, including formats that the driver may expand; driver allocation overhead is not included. Static textures and explicitly revised contents can be reused. Borrowed or mutable textures remain transient unless the producer supplies a content revision; reusing a buffer with changed pixels requires a new revision.
 
 Create a fresh project:
 
@@ -123,15 +127,15 @@ fn build_ui() {
     };
 }
 
-fn main() {
-    let backend = SdlSurface::new("hello mirui", 480, 320);
+fn main() -> Result<(), mirui::surface::sdl::SdlSurfaceError> {
+    let backend = SdlSurface::new("hello mirui", 480, 320)?;
     let mut app = App::new(backend);
-    app.with_default_systems();
 
     let root = app.spawn_root().id();
     app.compose(root, build_ui());
 
     app.run();
+    Ok(())
 }
 ```
 
@@ -191,16 +195,19 @@ espflash flash --monitor target/riscv32imc-unknown-none-elf/release/mirui-esp32c
 The piece that's universal across boards is the mirui side:
 
 ```rust
-let backend = FramebufSurface::with_format(
-    W, H,
-    mirui::render::texture::ColorFormat::RGB565Swapped,  // or RGB565
+let backend = FramebufSurface::builder(
+    W,
+    H,
     |bytes: &[u8], area: mirui::types::PhysicalRect| {
-        // Push `bytes` to the LCD over SPI for the window described by `area`.
+        // Transfer `bytes` to the LCD over SPI for the window described by `area`.
     },
-);
+)
+.format(mirui::render::texture::ColorFormat::RGB565Swapped) // or RGB565
+.build();
 
 let mut app = App::new(backend);
-app.with_default_systems();
+// Or borrow a static/DMA framebuffer with zero heap allocation:
+// FramebufSurface::from_buffer(&mut dma_buf, W, H, ColorFormat::RGB565Swapped, flush).build()?;
 // app.spawn_root(), build the ui! tree, app.run() — same as the desktop hello.
 ```
 
@@ -212,17 +219,15 @@ Choose all startup policies on `AppConfig`. Use `App::builder` to assemble the s
 
 ```rust
 use mirui::prelude::*;
-use mirui::surface::framebuf::FramebufSurface;
 
-const CONFIG: AppConfig = AppConfig::mcu_standard().with_path_capacity(8);
+const CONFIG: AppConfig = AppConfig::mcu_standard().path_capacity(8);
 let surface = FramebufSurface::headless(128, 128);
-let mut app = App::builder(surface).with_config(CONFIG).build();
-app.with_default_systems();
+let mut app = App::builder(surface).config(CONFIG).build();
 ```
 
-The default is `mcu_standard()` without the `std` feature and `desktop()` with it. You can select either explicitly. A device preset allows 32 live dynamic paths and a 32 KiB text layout cache. A desktop preset allows 4,096 paths and 128 MiB. These limits grow storage on demand. For a fixed shaping workspace and layout cache, supply [a text capacity](./typography.md) alongside the layout limits.
+The default is `mcu_standard()` without the `std` feature and `desktop()` with it. You can select either explicitly. A device preset allows 32 live dynamic paths, a 32 KiB text layout cache, and a `0`-byte offscreen pool budget. A desktop preset allows 4,096 paths, a 128 MiB text layout cache, and a lazy `64 MiB` offscreen pool budget (`AppConfig::DESKTOP_OFFSCREEN_POOL_BYTES`, allocating zero pixel bytes until offscreen nodes are rendered). These limits grow storage on demand. For a fixed shaping workspace and layout cache, supply [a text capacity](./typography.md) alongside the layout limits.
 
-Both presets start with normal motion, no offscreen pool and lazily prepared event buffers. Set `with_event_capacity` to reserve the declared buffers at build time. `with_offscreen_pool_budget` allows widget textures to acquire storage on demand. The framebuffer, fonts and [VM execution budgets](./dynamic-modules.md#execution-budgets) are independent. Pass an existing `FontManager` with `App::builder(surface).with_fonts(fonts)` to keep its fallback font and cache policy.
+Both presets start with normal motion and lazily prepared event buffers. Set `event_capacity` to reserve the declared buffers at build time. `offscreen_pool_budget` overrides the widget texture pool limit. Default systems and (on `std`) the monotonic clock are installed automatically; opt out with `.without_default_systems()` or `.without_clock()`. The framebuffer, fonts and [VM execution budgets](./dynamic-modules.md#execution-budgets) are independent. Pass an existing `FontManager` with `App::builder(surface).fonts(fonts)` to keep its fallback font and cache policy.
 
 ## Cargo workspace {#cargo-workspace}
 
@@ -308,24 +313,27 @@ Build it with `cargo build -p esp32s3`. Workspace membership is automatic — th
 
 ## WGPU configuration {#wgpu-configuration}
 
-`WgpuSurface::new` and `MobileWgpuSurface::new` return initialization errors. Their `with_config` constructors accept the same device and presentation settings:
+`WgpuSurface::new` and `MobileWgpuSurface::new` return initialization errors. Use `builder()` for custom window, device, MSAA, presentation, and GPU cache settings:
 
 ```rust
-use mirui::surface::wgpu_surface::{WgpuConfig, WgpuSurface, PresentMode, PowerPreference};
+use mirui::prelude::*;
+use mirui::surface::wgpu_surface::{PowerPreference, PresentMode, WgpuSurface};
 
-let surface = WgpuSurface::with_config("Demo", 640, 480, WgpuConfig {
-    present_mode: Some(PresentMode::Fifo),
-    power_preference: PowerPreference::LowPower,
-    maximum_frame_latency: 2,
-    samples: 4,
-})?;
+let surface = WgpuSurface::builder()
+    .title("Demo")
+    .size(640, 480)
+    .present_mode(PresentMode::Fifo)
+    .power_preference(PowerPreference::LowPower)
+    .maximum_frame_latency(2)
+    .msaa(Msaa::Samples(4))
+    .build()?;
 ```
 
-The default presentation preference is Mailbox, Immediate, then Fifo; explicit modes must be supported, while `AutoVsync` and `AutoNoVsync` retain WGPU's fallback behavior. Frame latency must be nonzero and is a platform-clamped hint, not a guaranteed queue depth. MSAA defaults to 4 samples on desktop and 1 on mobile; 1 disables it, and unsupported counts return an error. Window restoration reuses the selected device and configuration. Render pipelines use the actual attachment sample count.
+The default presentation preference is Mailbox, Immediate, then Fifo; explicit modes must be supported, while `vsync(true/false)` selects `AutoVsync` / `AutoNoVsync` (retaining WGPU's fallback behavior). Frame latency must be nonzero and is a platform-clamped hint, not a guaranteed queue depth. MSAA defaults to `Msaa::Samples(4)` on desktop and `Msaa::Off` on mobile; unsupported counts return an error. Window restoration reuses the selected device and configuration. Render pipelines use the actual attachment sample count.
 
-For a configured mobile host, use `MobileHost::new(title, move |window| MobileWgpuSurface::with_config(window, config), build_app)`. The existing `wgpu_mobile_host(title, build_app)` uses defaults. `SoftwareUploadConfig::gpu` exposes the same device and presentation configuration for software-upload hosts; it requires one sample because the uploaded image has already been rasterized. Its existing `render_scale` and `framebuffer_budget_bytes` control CPU pixels independently.
+For a configured mobile host, use `MobileHost::new(title, move |window| MobileWgpuSurface::builder(window).msaa(Msaa::Off).build(), build_app)`. The existing `wgpu_mobile_host(title, build_app)` uses defaults. `SoftwareUploadSurface::builder(window)` exposes the same presentation and power options for software-upload hosts (single-sample because the uploaded image has already been rasterized), alongside `.render_scale(...)` and `.framebuffer_budget_bytes(...)`.
 
-Presentation pacing is separate from logical updates: install `FrameRateCapPlugin` with a clock plugin to cap ticks, including idle or failed frames. Without it, native hosts remain uncapped. SDL uses `SdlGpuConfig::vsync` or `SdlSurface::new_with_vsync`; Web uses browser animation frames. Neither presentation mode nor a frame cap reduces rendering resolution. `with_texture_cache_budget` on either GPU factory limits retained image uploads, not the window target or glyph cache. Capture and readback can synchronize GPU work and should be excluded from ordinary frame-time measurements.
+Presentation pacing is separate from logical updates: install `FrameRateCapPlugin` to cap ticks, including idle or failed frames (`std` apps auto-install the monotonic clock; `no_std` apps supply `.clock(...)`). Without it, native hosts remain uncapped. Desktop window surfaces that support vsync implement `VsyncSurfaceBuilder::vsync(bool)`; Web uses browser animation frames. Neither presentation mode nor a frame cap reduces rendering resolution. `.texture_cache_budget(bytes)` on either GPU surface builder or renderer factory limits retained image uploads, not the window target or glyph cache. Capture and readback can synchronize GPU work and should be excluded from ordinary frame-time measurements.
 
 ## Android and iOS {#android-and-ios}
 

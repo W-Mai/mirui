@@ -1,11 +1,10 @@
 # Timing diagnostics
 
-Install a clock and the existing report plugin:
+Install the report plugin (`std` apps auto-install the monotonic clock; `no_std` apps supply `.clock(now_ns)` on `App::builder`):
 
 ```rust
-use mirui::app::plugins::{FpsSummaryPlugin, StdInstantClockPlugin};
+use mirui::app::plugins::FpsSummaryPlugin;
 
-app.add_plugin(StdInstantClockPlugin::default());
 app.add_plugin(FpsSummaryPlugin::new(120).with_sink(|report| {
     for operation in report.operations.iter().filter(|op| op.count != 0) {
         println!("{:?}: wall {:?} ns, rate {:?}/s", operation.operation,
@@ -177,7 +176,7 @@ Beyond timing capture, `mirui::app::plugins` provides opt-in operational plugins
 ```rust,ignore
 use mirui::app::plugins::{
     AutoSuspendPlugin, BudgetReportPlugin, BudgetViolation, FrameRateCapPlugin,
-    InputFeedbackPlugin, StdInstantClockPlugin,
+    InputFeedbackPlugin,
 };
 
 fn on_budget_overrun(v: BudgetViolation) {
@@ -187,7 +186,6 @@ fn on_budget_overrun(v: BudgetViolation) {
     );
 }
 
-app.add_plugin(StdInstantClockPlugin::default());
 app.add_plugin(AutoSuspendPlugin);
 app.add_plugin(FrameRateCapPlugin::new(60));
 app.add_plugin(

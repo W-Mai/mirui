@@ -26,7 +26,6 @@ use std::sync::atomic::{AtomicU64, Ordering};
 static TEST_CLOCK_NS: AtomicU64 = AtomicU64::new(1_000_000);
 
 let mut app = App::headless(320, 240);
-app.with_default_systems();
 app.add_resource(MonoClock::new(|| TEST_CLOCK_NS.load(Ordering::Relaxed)));
 
 let root = app.spawn_root().id();
@@ -110,11 +109,11 @@ app.add_resource(SimTimeline::new(vec![
 Mirui exposes two readback methods on `App` for pixel-level verification without custom surface boilerplate:
 
 - **`App::snapshot(&mut self)`**: Renders and presents one frame, returning `Result<Option<Texture<'static>>, RenderError>` containing the full physical framebuffer in the backend's pixel format (`RGBA8888` on `App::headless`). Returns `Ok(None)` when no root is attached.
-- **`App::snapshot_widget(&mut self, entity)`**: Copies a single widget's completed offscreen output into an owned `Texture<'static>`. If the entity does not already carry `OffscreenRender`, `snapshot_widget` temporarily attaches one, renders, clones the texture, and cleans up the temporary component. Requires an offscreen budget (`AppConfig::with_offscreen_pool_budget`).
+- **`App::snapshot_widget(&mut self, entity)`**: Copies a single widget's completed offscreen output into an owned `Texture<'static>`. If the entity does not already carry `OffscreenRender`, `snapshot_widget` temporarily attaches one, renders, clones the texture, and cleans up the temporary component. Requires an offscreen budget (`AppConfig::desktop()` defaults to 64 MiB; override via `AppConfig::offscreen_pool_budget`).
 
 ```rust,ignore
 let mut app = App::builder(surface)
-    .with_config(AppConfig::default().with_offscreen_pool_budget(256 * 1024))
+    .config(AppConfig::default().offscreen_pool_budget(256 * 1024))
     .build();
 let card_entity = mount_card(&mut app);
 let frame = app.snapshot()?.expect("root mounted");

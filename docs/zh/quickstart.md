@@ -61,22 +61,26 @@ macOS 桌面端构建要求 macOS 11 及以上版本。建议安装 `sdl2-compat
 `sdl-gpu` 后端支持显式配置图形驱动、多重采样（MSAA）、垂直同步与窗口模式：
 
 ```rust,no_run
-use mirui::surface::sdl_gpu::{SdlGpuConfig, SdlGpuDriver, SdlGpuSurface, SdlWindowMode};
+use mirui::prelude::*;
+use mirui::surface::sdl_gpu::{SdlGpuDriver, SdlGpuSurface};
 
-let surface = SdlGpuSurface::with_config("Demo", 640, 480, SdlGpuConfig {
-    driver: SdlGpuDriver::OpenGl { samples: 4 },
-    window: SdlWindowMode::Windowed { resizable: true },
-    vsync: true,
-})?;
+let surface = SdlGpuSurface::builder()
+    .title("Demo")
+    .size(640, 480)
+    .driver(SdlGpuDriver::OpenGl)
+    .msaa(Msaa::Samples(4))
+    .resizable(true)
+    .vsync(true)
+    .build()?;
 println!("Renderer: {}", surface.renderer_name());
 # Ok::<(), mirui::surface::sdl_gpu::SdlGpuError>(())
 ```
 
-`SdlGpuSurface::new(title, width, height)` 默认使用窗口化 OpenGL、4× MSAA 与垂直同步。显式指定 `OpenGl` 或 `OpenGles2` 时不会静默降级到其他渲染器；`Auto` 则交由 SDL 自动选择硬件加速驱动（不主动请求 GL 多重采样）。OpenGL 下 `samples: 0` 关闭 MSAA，`1` 为非法值，大于 1 的值请求至少对应倍数的采样；若硬件不支持所请求的配置，构造器会直接返回错误，而不会静默降低画质。
+`SdlGpuSurface::new(title, width, height)` 默认使用窗口化 OpenGL、4× MSAA 与垂直同步。显式指定 `OpenGl` 或 `OpenGles2` 时不会静默降级到其他渲染器；`Auto` 则交由 SDL 自动选择硬件加速驱动（默认 `Msaa::Off`）。`Msaa::Off` 关闭 MSAA，`Msaa::Samples(0 | 1)` 返回配置错误，更大采样数请求至少对应倍数的采样；若硬件不支持所请求的配置，构造器会直接返回错误，而不会静默降低画质。
 
 支持渲染目标（render target）的单重采样窗口会保留其 GPU 像素以支持局部脏区重绘；开启了多重采样的窗口则保留窗口级 MSAA 并在出现脏区时整帧重绘；两者在界面无变化时均保持零绘制开销。关于保留目标内存与复合回退规则，请参阅[混合后端与软件回退](backend-fallback.md#backend-behavior)。
 
-`SdlGpuFactory::new().with_texture_cache_budget(bytes)` 与 `WgpuRendererFactory::new().with_texture_cache_budget(bytes)` 用于配置已上传纹理的驻留缓存上限（独立于字形缓存与目标区域编辑缓冲），默认均为按需分配的 `16 MiB`（设为 `0` 则禁用驻留缓存，超大纹理仍可直接绘制但不缓存）。
+`SdlGpuSurface::builder().texture_cache_budget(bytes)` / `WgpuSurface::builder().texture_cache_budget(bytes)`（或对应 `SdlGpuRendererFactory` / `WgpuRendererFactory` 上的 `.texture_cache_budget(bytes)`）用于配置已上传纹理的驻留缓存上限（独立于字形缓存与目标区域编辑缓冲），默认均为按需分配的 `16 MiB`（设为 `0` 则禁用驻留缓存，超大纹理仍可直接绘制但不缓存）。
 
 下面从零创建一个桌面工程：
 
@@ -123,15 +127,15 @@ fn build_ui() {
     };
 }
 
-fn main() {
-    let backend = SdlSurface::new("hello mirui", 480, 320);
+fn main() -> Result<(), mirui::surface::sdl::SdlSurfaceError> {
+    let backend = SdlSurface::new("hello mirui", 480, 320)?;
     let mut app = App::new(backend);
-    app.with_default_systems();
 
     let root = app.spawn_root().id();
     app.compose(root, build_ui());
 
     app.run();
+    Ok(())
 }
 ```
 
@@ -187,16 +191,19 @@ espflash flash --monitor target/riscv32imc-unknown-none-elf/release/mirui-esp32c
 在任何 MCU 开发板上，`mirui` 一侧的接入方式完全通用：
 
 ```rust
-let backend = FramebufSurface::with_format(
-    W, H,
-    mirui::render::texture::ColorFormat::RGB565Swapped,  // 或 RGB565
+let backend = FramebufSurface::builder(
+    W,
+    H,
     |bytes: &[u8], area: mirui::types::PhysicalRect| {
         // 将 `area` 脏区矩形对应的 `bytes` 通过 SPI 写入 LCD 窗口。
     },
-);
+)
+.format(mirui::render::texture::ColorFormat::RGB565Swapped) // 或 RGB565
+.build();
 
 let mut app = App::new(backend);
-app.with_default_systems();
+// 或直接借用静态/DMA 缓冲实现零堆分配：
+// FramebufSurface::from_buffer(&mut dma_buf, W, H, ColorFormat::RGB565Swapped, flush).build()?;
 // 后续的 app.spawn_root()、构建 ui! 树与 app.run() 与桌面端完全一致。
 ```
 
@@ -208,17 +215,15 @@ app.with_default_systems();
 
 ```rust
 use mirui::prelude::*;
-use mirui::surface::framebuf::FramebufSurface;
 
-const CONFIG: AppConfig = AppConfig::mcu_standard().with_path_capacity(8);
+const CONFIG: AppConfig = AppConfig::mcu_standard().path_capacity(8);
 let surface = FramebufSurface::headless(128, 128);
-let mut app = App::builder(surface).with_config(CONFIG).build();
-app.with_default_systems();
+let mut app = App::builder(surface).config(CONFIG).build();
 ```
 
-关闭 `std` 时默认使用 `mcu_standard()`，开启时默认使用 `desktop()`。两档都能显式选择。设备档最多保留 32 条动态路径，文本布局缓存上限为 32 KiB。桌面档分别为 4,096 条和 128 MiB。两项存储都按需增长。需要固定整形工作区和布局缓存时，可同时指定文本上限和[文本容量](./typography.md)。
+关闭 `std` 时默认使用 `mcu_standard()`，开启时默认使用 `desktop()`。两档都能显式选择。设备档最多保留 32 条动态路径、文本布局缓存上限为 32 KiB、离屏池预算为 0；桌面档分别为 4,096 条路径、128 MiB 文本缓存与按需延迟分配的 64 MiB 离屏池（`AppConfig::DESKTOP_OFFSCREEN_POOL_BYTES`，未出现离屏节点时不占像素内存）。需要固定整形工作区和布局缓存时，可同时指定文本上限和[文本容量](./typography.md)。
 
-两档默认开启正常动效，离屏池预算为 0，事件缓冲按需准备。用 `with_event_capacity` 可在构造时预留指定的缓冲，用 `with_offscreen_pool_budget` 可让组件纹理按需使用离屏空间。帧缓冲、字体和 [VM 执行预算](./dynamic-modules.md#execution-budgets) 各自独立。已有 `FontManager` 时，通过 `App::builder(surface).with_fonts(fonts)` 传入，沿用它的回退字体和缓存策略。
+两档默认开启正常动效与默认系统（`std` 下同时自动挂载单调时钟；需要裁剪可用 `.without_default_systems()` / `.without_clock()`），事件缓冲按需准备。用 `event_capacity` 可在构造时预留指定的缓冲，用 `offscreen_pool_budget` 可覆盖离屏纹理空间上限。帧缓冲、字体和 [VM 执行预算](./dynamic-modules.md#execution-budgets) 各自独立。已有 `FontManager` 时，通过 `App::builder(surface).fonts(fonts)` 传入，沿用它的回退字体和缓存策略。
 
 ## Cargo 多端工作区 {#cargo-workspace}
 
@@ -298,24 +303,27 @@ pub fn build_ui() -> Entity {
 
 ## WGPU 渲染配置 {#wgpu-configuration}
 
-`WgpuSurface::with_config` 与 `MobileWgpuSurface::with_config` 接收统一的设备与呈现配置：
+`WgpuSurface::new` 与 `MobileWgpuSurface::new` 返回初始化错误；需要自定义窗口、设备、MSAA、呈现模式或 GPU 缓存预算时，使用链式 `builder()`：
 
 ```rust
-use mirui::surface::wgpu_surface::{WgpuConfig, WgpuSurface, PresentMode, PowerPreference};
+use mirui::prelude::*;
+use mirui::surface::wgpu_surface::{PowerPreference, PresentMode, WgpuSurface};
 
-let surface = WgpuSurface::with_config("Demo", 640, 480, WgpuConfig {
-    present_mode: Some(PresentMode::Fifo),
-    power_preference: PowerPreference::LowPower,
-    maximum_frame_latency: 2,
-    samples: 4,
-})?;
+let surface = WgpuSurface::builder()
+    .title("Demo")
+    .size(640, 480)
+    .present_mode(PresentMode::Fifo)
+    .power_preference(PowerPreference::LowPower)
+    .maximum_frame_latency(2)
+    .msaa(Msaa::Samples(4))
+    .build()?;
 ```
 
-默认呈现模式按 `Mailbox → Immediate → Fifo` 顺序优选；显式指定某一种模式时要求底层设备必须支持，而 `AutoVsync` 与 `AutoNoVsync` 则保留 WGPU 的自动回退策略。帧延迟（`maximum_frame_latency`）须非零，它仅作为平台可钳制的提示而非硬性队列深度。桌面端默认启用 4× MSAA，移动端默认为 1×（`samples: 1` 表示关闭 MSAA；不支持的采样数会返回错误）。窗口恢复复用既有设备与配置，渲染管线按实际附件采样数构建。
+默认呈现模式按 `Mailbox → Immediate → Fifo` 顺序优选；显式指定某一种模式时要求底层设备必须支持，而 `.vsync(true/false)` 对应 `AutoVsync` / `AutoNoVsync` 并保留 WGPU 的自动回退策略。帧延迟（`maximum_frame_latency`）须非零，它仅作为平台可钳制的提示而非硬性队列深度。桌面端默认启用 `Msaa::Samples(4)`，移动端默认为 `Msaa::Off`（不支持的采样数会返回错误）。窗口恢复复用既有设备与配置，渲染管线按实际附件采样数构建。
 
-移动端自定义配置时使用 `MobileHost::new(title, move |window| MobileWgpuSurface::with_config(window, config), build_app)`（既有 `wgpu_mobile_host(title, build_app)` 使用默认值）。软件上传宿主通过 `SoftwareUploadConfig::gpu` 暴露同一套设备与呈现配置；由于上传图像已完成光栅化，其 `samples` 必须为 `1`，CPU 像素密度与缓冲上限仍分别由 `render_scale` 和 `framebuffer_budget_bytes` 控制。
+移动端自定义配置时使用 `MobileHost::new(title, move |window| MobileWgpuSurface::builder(window).msaa(Msaa::Off).build(), build_app)`（既有 `wgpu_mobile_host(title, build_app)` 使用默认值）。软件上传宿主通过 `SoftwareUploadSurface::builder(window)` 暴露同一套呈现与电源配置（因上传图像已完成光栅化而固定单重采样），并独立提供 `.render_scale(...)` 与 `.framebuffer_budget_bytes(...)`。
 
-呈现节拍与逻辑更新相互独立：需要限制主循环帧率（包含空闲与失败帧）时，搭配时钟插件挂载 `FrameRateCapPlugin`，否则原生宿主默认不限速。SDL 通过 `SdlGpuConfig::vsync` 或 `SdlSurface::new_with_vsync` 控制垂直同步，Web 端沿用浏览器动画帧；呈现模式和帧率上限都不会降低渲染分辨率。GPU 工厂上的 `with_texture_cache_budget` 仅限制驻留的图像上传缓存（不含窗口目标与字形缓存）。抓帧与回读可能同步阻塞 GPU 管线，应排除在常规帧耗时统计之外。
+呈现节拍与逻辑更新相互独立：需要限制主循环帧率（包含空闲与失败帧）时，挂载 `FrameRateCapPlugin` 即可（`std` 下自动安装单调时钟，`no_std` 下通过 `AppBuilder::clock(...)` 注册时钟）；否则原生宿主默认不限速。支持垂直同步的桌面窗口表面统一实现 `VsyncSurfaceBuilder::vsync(bool)`，Web 端沿用浏览器动画帧；呈现模式和帧率上限都不会降低渲染分辨率。GPU 表面构造器或渲染器工厂上的 `.texture_cache_budget(bytes)` 仅限制驻留的图像上传缓存（不含窗口目标与字形缓存）。抓帧与回读可能同步阻塞 GPU 管线，应排除在常规帧耗时统计之外。
 
 ## Android 与 iOS 移动端工程 {#android-and-ios}
 

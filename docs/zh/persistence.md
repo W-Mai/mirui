@@ -249,7 +249,7 @@ let plugin = PersistencePlugin::new(MemoryStorage::new()).autosave(1000);
 let plugin = plugin.autosave(Duration::from_secs(2));
 ```
 
-默认情况下定期自动保存处于关闭状态；传入 `0` 可再次关闭。即使未开启定期保存，应用挂起（suspend）与正常退出（quit）生命周期钩子依然会尝试保存所有已注册的待决数据。若要启用基于时间间隔的定期保存，请在安装 `PersistencePlugin` 之前先安装时钟插件（如 `StdInstantClockPlugin`）。到期的自动保存在帧调度的持久化边界处同步执行，不会开启后台定时器线程。
+默认情况下定期自动保存处于关闭状态；传入 `0` 可再次关闭。即使未开启定期保存，应用挂起（suspend）与正常退出（quit）生命周期钩子依然会尝试保存所有已注册的待决数据。若要启用基于时间间隔的定期保存，需要可用的 `MonoClock`（`std` 下构造 `App` 时自动安装，`no_std` 下通过 `App::builder(surface).clock(now_ns)` 提供）。到期的自动保存在帧调度的持久化边界处同步执行，不会开启后台定时器线程。
 
 ## 存储后端与返回值契约 {#storage-results}
 

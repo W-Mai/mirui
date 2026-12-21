@@ -1,11 +1,10 @@
 # 帧耗时剖析与追踪 {#timing-diagnostics}
 
-安装时钟插件与内置的帧率汇总报告插件即可开启帧耗时统计：
+挂载内置的帧率汇总报告插件即可开启帧耗时统计（`std` 下自动安装单调时钟，`no_std` 下在 `App::builder` 上通过 `.clock(now_ns)` 提供时钟源）：
 
 ```rust
-use mirui::app::plugins::{FpsSummaryPlugin, StdInstantClockPlugin};
+use mirui::app::plugins::FpsSummaryPlugin;
 
-app.add_plugin(StdInstantClockPlugin::default());
 app.add_plugin(FpsSummaryPlugin::new(120).with_sink(|report| {
     for operation in report.operations.iter().filter(|op| op.count != 0) {
         println!("{:?}: wall {:?} ns, rate {:?}/s", operation.operation,
@@ -146,7 +145,7 @@ Linux、Android、macOS 与 iOS 使用 `CLOCK_THREAD_CPUTIME_ID`，Windows 汇�
 ```rust,ignore
 use mirui::app::plugins::{
     AutoSuspendPlugin, BudgetReportPlugin, BudgetViolation, FrameRateCapPlugin,
-    InputFeedbackPlugin, StdInstantClockPlugin,
+    InputFeedbackPlugin,
 };
 
 fn on_budget_overrun(v: BudgetViolation) {
@@ -156,7 +155,6 @@ fn on_budget_overrun(v: BudgetViolation) {
     );
 }
 
-app.add_plugin(StdInstantClockPlugin::default());
 app.add_plugin(AutoSuspendPlugin);
 app.add_plugin(FrameRateCapPlugin::new(60));
 app.add_plugin(

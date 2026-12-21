@@ -72,10 +72,9 @@ const H: u16 = 240;
 const BPP: usize = ColorFormat::RGB565Swapped.bytes_per_pixel(); // 2
 const STRIDE: usize = W as usize * BPP;
 
-let surface = FramebufSurface::with_format(
+let surface = FramebufSurface::builder(
     W,
     H,
-    ColorFormat::RGB565Swapped,
     |buf: &[u8], area: PhysicalRect| {
         if area.is_empty() {
             return;
@@ -105,11 +104,12 @@ let surface = FramebufSurface::with_format(
         let _ = (x1, y1);
     },
 )
+.format(ColorFormat::RGB565Swapped)
 // Coalesce sparse dirty rects into one bounding box when SPI CS/command overhead is high:
-.with_redraw_strategy(RedrawStrategy::BoundingBox);
+.redraw_strategy(RedrawStrategy::BoundingBox)
+.build();
 
 let mut app = App::new(surface);
-app.with_default_systems();
 let _root = app.spawn_root().id();
 app.render().unwrap();
 ```
@@ -252,19 +252,13 @@ impl FramebufferAccess for BoardSurface {
 }
 
 let mut app = App::new(BoardSurface::new());
-app.with_default_systems();
 let _root = app.spawn_root().id();
 app.render().unwrap();
 ```
 
 ### Affine software rendering {#affine-software-rendering}
 
-`App::new(surface)` includes software projection. For a board that draws only 2D
-content, choose `App::builder(surface).with_factory(SwRendererFactory::affine()).build()` with
-`SwRendererFactory` from `mirui::render`. Rotation, scale, translation and explicit
-quads remain available. A non-identity `DrawRequest::projective` requires the full
-renderer. The affine renderer rejects it during routing with
-`RenderError::Unsupported(RenderFeature::ProjectiveGeometry)`.
+On `no_std` targets, `SwRendererFactory::platform_default()` (used by `App::new(surface)` and `App::builder(surface).build()`) defaults to the 2D affine rasterizer so 3D projection code is dead-code-eliminated from MCU flash. On `std` desktop targets it defaults to projective 3D rendering. Use `App::builder(surface).affine().build()` to explicitly select 2D affine mode on any target, or `App::builder(surface).projective().build()` to enable 3D projection on `no_std`. Rotation, scale, translation and explicit quads remain available in affine mode; a non-identity `DrawRequest::projective` is rejected during routing with `RenderError::Unsupported(RenderFeature::ProjectiveGeometry)`.
 
 Use the full renderer for perspective effects or scripts that can introduce
 them. Software offscreen targets and fallback regions inherit the selection.
@@ -747,7 +741,7 @@ compose_backend! {
 }
 ```
 
-Pass the custom factory to `App::builder(surface).with_factory(Dma2dFactory::default()).build()`. For full GPU backends that own device textures rather than a CPU framebuffer, implement `Renderer` + `BackendTarget` directly; see [Backend target storage](backend-targets.md) and [Exact backend fallback](backend-fallback.md).
+Pass the custom factory to `App::builder(surface).renderer(Dma2dFactory::default()).build()`. For full GPU backends that own device textures rather than a CPU framebuffer, implement `Renderer` + `BackendTarget` directly; see [Backend target storage](backend-targets.md) and [Exact backend fallback](backend-fallback.md).
 
 ---
 
@@ -794,7 +788,6 @@ let surface = FramebufSurface::new(240, 240, |_buf, _area| {
     // Flush dirty pixels to the display bus (SPI/DMA).
 });
 let mut app = App::new(surface);
-app.with_default_systems();
 let _root = app.spawn_root().id();
 app.render().unwrap();
 

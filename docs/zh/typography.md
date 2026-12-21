@@ -18,7 +18,7 @@ mirui 先将文本整形（shaping）为带位置的字形（glyph），随后�
 
 ## 默认字体与提供方 {#default-font-and-providers}
 
-`Font::default()` 打开内嵌的 8 px ASCII MIRX 字体，其 A1 字形图集直接借用自程序只读存储。`font_size` 同时缩放字体度量与绘制尺寸。除非字体栈提供了额外字形覆盖，否则 ASCII 以外的字符会回退显示为该字体的问号字形。需要更多字符集的应用可通过 `AppBuilder::with_fonts` 注册其他 MIRX 字体。
+`Font::default()` 打开内嵌的 8 px ASCII MIRX 字体，其 A1 字形图集直接借用自程序只读存储。`font_size` 同时缩放字体度量与绘制尺寸。除非字体栈提供了额外字形覆盖，否则 ASCII 以外的字符会回退显示为该字体的问号字形。需要更多字符集的应用可通过 `AppBuilder::fonts` 注册其他 MIRX 字体。
 
 `font`、`font_stack`、`font_size` 与 `text_color` 沿 UI 父子链向下继承，每个字段各自取最近的祖先声明值。根节点默认使用默认字体栈、所选字体的原生字号以及 `ColorToken::OnSurface`。若子树继承了其他字号，可显式指定 `font_size: FontSize::Native` 以恢复所选字体的原生字号。段落排版属性（`paragraph`）在每个文本控件上单独指定。自定义绘制回调可通过 `paint.typography()` 读取最终生效的排版参数。
 
@@ -75,7 +75,7 @@ fn reading_label(reading: Signal<u16>) {
 
 ## 预留有界排版存储 {#reserve-bounded-layout-storage}
 
-用 `AppConfig::with_text_layout_capacity` 指定整份预留。构造器按最终的 `TextLayoutLimits` 校验，两项可以按任意顺序设置。预留失败时 `try_build()` 返回 `AppConfigError::Text`。省略预留时，缓存在上限内按需增长。
+用 `AppConfig::text_layout_capacity` 指定整份预留。构造器按最终的 `TextLayoutLimits` 校验，两项可以按任意顺序设置。预留失败时 `try_build()` 返回 `AppConfigError::Text`。省略预留时，缓存在上限内按需增长。
 
 运行中可用 `app.set_text_layout_limits(limits)?` 调整限制。调整会保留已声明的容量。固定容量的缓存投入使用后，再尝试替换会返回 `TextLayoutError::InUse`。调整失败时原缓存保持不变。
 
@@ -98,9 +98,9 @@ let capacity = TextLayoutCapacity {
     },
 };
 let config = AppConfig::default()
-    .with_text_layout_limits(TextLayoutLimits::EMBEDDED)
-    .with_text_layout_capacity(capacity);
-let mut app = App::builder(surface).with_config(config).try_build()?;
+    .text_layout_limits(TextLayoutLimits::EMBEDDED)
+    .text_layout_capacity(capacity);
+let mut app = App::builder(surface).config(config).try_build()?;
 ```
 
 `layout_slots` 涵盖保留的布局句柄及其代际（generation）存储。行（`lines`）、字形段（`runs`）、字形（`glyphs`）与光标（`carets`）容量涵盖所有常驻段落加上当前正在排版段落的临时输出——它们是全局总量上限，不同于 `TextLayoutLimits` 中的单段落上限。`workspace` 约束私有整形缓冲区的大小。预留操作会校验实际保留的向量容量与工作区之和是否未超出 `TextLayoutLimits::cache_bytes`。后续运行中一旦请求超出已声明的容量，将显式报错失败，而不会动态扩容这些缓冲区。渲染器与字体缓存各自拥有独立的存储空间。
@@ -113,7 +113,7 @@ app.require_text_layout_capacity(module_text_capacity)?;
 app.prepare_text_layout()?;
 ```
 
-声明需求阶段不会立即替换缓存；调用 `prepare_text_layout` 时才会对照当前字节预算校验汇总后的容量需求，若失败则保留原缓存不动。在布局启动后调用、或将累加式需求与 `AppConfig::with_text_layout_capacity` 混用都会返回错误，以免冲掉其他模块的预留配额。`App::render()` 与 `App::render_dirty()` 在进入布局前也会自动准备待生效的容量需求；若准备失败则返回 `RenderError::TextPreparation`，可通过 `App::last_text_layout_preparation_error()` 查询原因。自行控制启动流程的应用应当显式调用 `prepare_text_layout`，以便在进入帧循环前捕获配置错误。若未启用任何容量预留，文本布局保持原有的按需分配行为。
+声明需求阶段不会立即替换缓存；调用 `prepare_text_layout` 时才会对照当前字节预算校验汇总后的容量需求，若失败则保留原缓存不动。在布局启动后调用、或将累加式需求与 `AppConfig::text_layout_capacity` 混用都会返回错误，以免冲掉其他模块的预留配额。`App::render()` 与 `App::render_dirty()` 在进入布局前也会自动准备待生效的容量需求；若准备失败则返回 `RenderError::TextPreparation`，可通过 `App::last_text_layout_preparation_error()` 查询原因。自行控制启动流程的应用应当显式调用 `prepare_text_layout`，以便在进入帧循环前捕获配置错误。若未启用任何容量预留，文本布局保持原有的按需分配行为。
 
 在 Web Canvas 后端上，示例或应用可以在启动阶段提供未变换、1× 缩放下单条字形段（run）的墨迹范围提示：
 
@@ -288,6 +288,6 @@ SDL GPU 的带姿态覆盖率批次会在字形区域外侧纹素中心处切分
 
 ```rust
 let mut app = App::builder(surface)
-    .with_config(AppConfig::default().with_path_capacity(24))
+    .config(AppConfig::default().path_capacity(24))
     .try_build()?;
 ```

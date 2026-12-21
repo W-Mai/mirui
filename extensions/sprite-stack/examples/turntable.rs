@@ -37,9 +37,7 @@ fn preview(car: Handle<SpriteStackAsset>, table: model!(Turntable)) -> Entity {
 
 fn main() {
     let car = SpriteStackAsset::from_mirx(include_bytes!("car.mirx")).expect("embedded car atlas");
-    let mut app = App::builder(SdlSurface::new("SpriteStack", 240, 180).expect("SDL surface"))
-        .config(AppConfig::default().offscreen_pool_budget(1024 * 1024))
-        .build();
+    let mut app = App::new(SdlSurface::new("SpriteStack", 240, 180).expect("SDL surface"));
     app.with_widget(view())
         .add_plugin(FrameRateCapPlugin::new(60));
     let table = app.add_model(Turntable { heading: 0 }).finish();

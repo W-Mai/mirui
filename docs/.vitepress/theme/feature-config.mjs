@@ -2,7 +2,7 @@ export const TARGETS = [
   {
     id: 'esp32c3',
     preset: 'mcu_standard',
-    surface: 'framebuf::FramebufSurface::with_format(128, 128, mirui::render::texture::ColorFormat::RGB565Swapped, flush_spi)',
+    surface: 'framebuf::FramebufSurface::builder(128, 128, flush_spi).format(mirui::render::texture::ColorFormat::RGB565Swapped).build()',
     en: 'ESP32-C3 (no_std)',
     zh: 'ESP32-C3 (裸机)',
     baseFeatures: [],
@@ -17,7 +17,7 @@ export const TARGETS = [
   {
     id: 'nuttx',
     preset: 'mcu_standard',
-    surface: 'nuttx::NuttxFbSurface::open(Default::default())?',
+    surface: 'nuttx::NuttxFbSurface::open()?',
     en: 'Apache NuttX',
     zh: 'Apache NuttX',
     baseFeatures: ['nuttx'],
@@ -30,7 +30,7 @@ export const TARGETS = [
   },
   {
     id: 'linux-fb',
-    surface: 'linux::LinuxFbSurface::open(Default::default())?',
+    surface: 'linux::LinuxFbSurface::open()?',
     en: 'Linux fbdev',
     zh: 'Linux fbdev',
     baseFeatures: ['linux-fb'],
@@ -43,7 +43,7 @@ export const TARGETS = [
   },
   {
     id: 'linux-drm',
-    surface: 'linux::LinuxDrmSurface::open(Default::default())?',
+    surface: 'linux::LinuxDrmSurface::open()?',
     en: 'Linux DRM/KMS',
     zh: 'Linux DRM/KMS',
     baseFeatures: ['linux-drm'],
@@ -56,7 +56,7 @@ export const TARGETS = [
   },
   {
     id: 'sdl',
-    surface: 'sdl::SdlSurface::new("mirui", 800, 600)',
+    surface: 'sdl::SdlSurface::new("mirui", 800, 600)?',
     en: 'Desktop SDL2',
     zh: '桌面 SDL2',
     baseFeatures: ['sdl'],
@@ -83,7 +83,7 @@ export const TARGETS = [
   },
   {
     id: 'wasm',
-    surface: 'web_canvas::WebCanvasSurface::new(canvas)',
+    surface: 'web_canvas::WebCanvasSurface::new(canvas)?',
     factory: 'web_canvas::WebCanvasRendererFactory',
     en: 'WebAssembly',
     zh: 'WebAssembly',
@@ -150,24 +150,18 @@ export function generate(target, { version, selected, log, preset, affine }) {
 
   if (preset === 'auto') preset = target.preset || 'desktop';
   const inputs = target.input ? [target.input] : [];
-  const factory = target.factory || (affine && 'SwRendererFactory');
   const lines = ['let mut app = App::builder(surface)'];
-  if (factory) {
-    const ctor = target.factory ? 'new' : 'affine';
-    lines.push(`    .with_factory(mirui::render::${factory}::${ctor}())`);
+  if (!target.factory && affine) {
+    lines.push('    .affine()');
   }
   lines.push(
-    `    .with_config(AppConfig::${preset}())`,
+    `    .config(AppConfig::${preset}())`,
     '    .build();',
-    'app.with_default_systems();',
   );
   if (log === 'log-bridge') {
     lines.push('app.with_log(mirui::core::log::sinks::LogBridge::new());');
   } else if (log === 'tracing-bridge') {
     lines.push('app.with_log(mirui::core::log::sinks::TracingBridge::new());');
-  }
-  if (target.id !== 'esp32c3' && (features.has('persistence') || features.has('perf'))) {
-    lines.push('app.add_plugin(mirui::app::plugins::StdInstantClockPlugin);');
   }
   if (features.has('persistence')) {
     inputs.push('storage');

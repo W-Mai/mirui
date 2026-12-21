@@ -72,10 +72,9 @@ const H: u16 = 240;
 const BPP: usize = ColorFormat::RGB565Swapped.bytes_per_pixel(); // 2
 const STRIDE: usize = W as usize * BPP;
 
-let surface = FramebufSurface::with_format(
+let surface = FramebufSurface::builder(
     W,
     H,
-    ColorFormat::RGB565Swapped,
     |buf: &[u8], area: PhysicalRect| {
         if area.is_empty() {
             return;
@@ -105,11 +104,12 @@ let surface = FramebufSurface::with_format(
         let _ = (x1, y1);
     },
 )
+.format(ColorFormat::RGB565Swapped)
 // 当 SPI 片选/指令建立开销较大时，可将多块稀疏脏区合并为单个外接矩形一次性刷新：
-.with_redraw_strategy(RedrawStrategy::BoundingBox);
+.redraw_strategy(RedrawStrategy::BoundingBox)
+.build();
 
 let mut app = App::new(surface);
-app.with_default_systems();
 let _root = app.spawn_root().id();
 app.render().unwrap();
 ```
@@ -252,17 +252,13 @@ impl FramebufferAccess for BoardSurface {
 }
 
 let mut app = App::new(BoardSurface::new());
-app.with_default_systems();
 let _root = app.spawn_root().id();
 app.render().unwrap();
 ```
 
 ### 仿射软件渲染 {#affine-software-rendering}
 
-`App::new(surface)` 默认支持软件投影。只绘制二维内容的设备可从 `mirui::render` 引入
-`SwRendererFactory`，使用 `App::builder(surface).with_factory(SwRendererFactory::affine()).build()`。
-旋转、缩放、平移和显式四边形仍然可用。如果 `DrawRequest::projective` 为非单位矩阵，
-仿射渲染器会在路由时返回 `RenderError::Unsupported(RenderFeature::ProjectiveGeometry)`。
+在 `no_std` 目标上，`SwRendererFactory::platform_default()`（`App::new(surface)` 与 `App::builder(surface).build()` 的默认选择）默认使用 2D 仿射光栅器，从而让 3D 透视代码在 MCU 固件中被编译器彻底裁切（DCE）；在 `std` 桌面端则默认启用 3D 透视光栅器。调用 `App::builder(surface).affine().build()` 可在任意平台显式锁定 2D 仿射模式，调用 `App::builder(surface).projective().build()` 可在 `no_std` 上显式启用 3D 透视。仿射模式下旋转、缩放、平移与显式四边形均可用；非单位 `DrawRequest::projective` 会在路由阶段返回 `RenderError::Unsupported(RenderFeature::ProjectiveGeometry)`。
 
 使用透视效果或允许脚本引入透视效果时，保留默认渲染器。软件离屏目标和局部回退区域继承
 当前选择。自定义包装渲染器应转发 `Renderer::software_rasterizer()`。
@@ -744,7 +740,7 @@ compose_backend! {
 }
 ```
 
-构造应用时调用 `App::builder(surface).with_factory(Dma2dFactory::default()).build()`（或自定义的 `VgLiteFactory`）即可启用混合加速管线。如果目标平台是拥有独立显存纹理的完整 GPU 后端，请直接实现 `Renderer` 与 `BackendTarget`（详见[各平台渲染目标存储](backend-targets.md)与[混合后端与软件回退](backend-fallback.md)）。
+构造应用时调用 `App::builder(surface).renderer(Dma2dFactory::default()).build()`（或自定义的 `VgLiteFactory`）即可启用混合加速管线。如果目标平台是拥有独立显存纹理的完整 GPU 后端，请直接实现 `Renderer` 与 `BackendTarget`（详见[各平台渲染目标存储](backend-targets.md)与[混合后端与软件回退](backend-fallback.md)）。
 
 ---
 
@@ -791,7 +787,6 @@ let surface = FramebufSurface::new(240, 240, |_buf, _area| {
     // 将脏区像素刷到显示总线（SPI/DMA）。
 });
 let mut app = App::new(surface);
-app.with_default_systems();
 let _root = app.spawn_root().id();
 app.render().unwrap();
 

@@ -12,7 +12,7 @@
 //!
 //! The snippet below builds against mirui's default features and is
 //! verified by `cargo test --doc`. Swap `FramebufSurface` for
-//! `mirui::surface::sdl::SdlSurface::new("hello", 480, 320)` (with the
+//! `mirui::surface::sdl::SdlSurface::new("hello", 480, 320)?` (with the
 //! `sdl` feature) to run on a desktop window instead of into a
 //! user-supplied flush callback.
 //!

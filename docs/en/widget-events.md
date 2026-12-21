@@ -150,7 +150,7 @@ The hit node and its listening ancestors are captured at the initial down and no
 
 ## Scroll geometry
 
-Adding a `ScrollOffset` or a `LazyList` through `ui!` or a typed builder prepares drag and motion state in that App. Calling `app.with_default_systems()` also enables inertia once the first scrolling view is installed. The order of those two steps is flexible. The state and systems stay with the App when a list is hidden or removed.
+Adding a `ScrollOffset` or a `LazyList` through `ui!` or a typed builder prepares drag and motion state in that App. Default systems are installed automatically by `App::new` / `App::builder` (or manually via `app.enable_default_systems()` after `.without_default_systems()`) and enable inertia once the first scrolling view is installed. The order of those two steps is flexible. The state and systems stay with the App when a list is hidden or removed.
 
 For a container built with raw ECS insertion, register `app.with_widget(mirui::input::event::scroll::view())` explicitly. Replacing this view's systems replaces its programmatic scrolling system. It leaves input state and default inertia intact.
 

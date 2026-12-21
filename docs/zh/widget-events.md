@@ -150,7 +150,7 @@ Button("Open")
 
 ## 滚动几何 {#scroll-geometry}
 
-通过 `ui!` 或类型化构建器挂载 `ScrollOffset` 或 `LazyList` 时，App 会准备拖动和运动状态。调用 `app.with_default_systems()` 后，首个滚动视图还会启用惯性。两步先后顺序不限。隐藏或移除列表后，状态和系统继续归 App 所有。
+通过 `ui!` 或类型化构建器挂载 `ScrollOffset` 或 `LazyList` 时，App 会准备拖动和运动状态。`App::new` / `App::builder` 默认自动安装标准系统（若使用 `.without_default_systems()` 关闭，可稍后调用 `app.enable_default_systems()` 开启），首个滚动视图挂载时会自动启用惯性，先后顺序不限。隐藏或移除列表后，状态和系统继续归 App 所有。
 
 直接用底层 ECS 插入组件时，请显式注册 `app.with_widget(mirui::input::event::scroll::view())`。替换该视图的系统列表会替换程序化滚动系统。输入状态和默认惯性仍会按上述规则启用。
 

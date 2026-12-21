@@ -192,7 +192,7 @@ App provides a bounded event preset automatically. Ordinary widget notifications
 
 The automatic preset prepares storage only when installation needs it. Without an explicit override, applications using only direct input and Model callbacks without deferred commands do not allocate business notification storage; callbacks without `commands!()` do not allocate command queues. A deferred callback prepares notification storage because commands can emit notifications. An explicit capacity declaration prepares its requested notification storage immediately. Notification buffers are shared by the App, while each deferred callback owns a separate reusable command queue. The command quota applies to one callback invocation, not the sum of commands from every callback in a frame.
 
-`EventCapacity::default()` selects that preset. `EventCapacity::new()` starts an empty declaration. For larger payloads, longer notification chains or batches of commands, pass the declaration to `AppConfig::with_event_capacity` when building the app. The ordinary prelude exports both types.
+`EventCapacity::default()` selects that preset. `EventCapacity::new()` starts an empty declaration. For larger payloads, longer notification chains or batches of commands, pass the declaration to `AppConfig::event_capacity` when building the app. The ordinary prelude exports both types.
 
 ```rust,ignore
 let events = EventCapacity::new()
@@ -200,7 +200,7 @@ let events = EventCapacity::new()
     .commands(CommandCapacity::new().emit::<PadHit>(MAX_HITS_PER_CALLBACK))
     .flush_limit(MAX_DELIVERIES);
 let mut app = App::builder(surface)
-    .with_config(AppConfig::default().with_event_capacity(events))
+    .config(AppConfig::default().event_capacity(events))
     .try_build()?;
 ```
 

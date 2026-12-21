@@ -182,7 +182,7 @@ Gallery 中的 Atlas Restoration、Echo Walker、Pocket Post、Twin Beacons 与 
 
 自动预设仅在安装确实需要时才准备存储：仅用直接输入与模型回调而不带 `commands!()` 的应用不分配业务通知存储或命令队列；带 `commands!()` 的延迟回调会顺带准备通知存储。通知缓冲由 `App` 共享，每个延迟回调拥有各自独立的可复用命令队列（命令配额按单次回调调用计，而非整帧累加）。
 
-`EventCapacity::default()` 选用上述预设，`EventCapacity::new()` 从空白声明开始。若应用需要更大载荷、更长通知链或批量命令，构造应用时用 `AppConfig::with_event_capacity` 指定容量。prelude 已导出这两个类型。
+`EventCapacity::default()` 选用上述预设，`EventCapacity::new()` 从空白声明开始。若应用需要更大载荷、更长通知链或批量命令，构造应用时用 `AppConfig::event_capacity` 指定容量。prelude 已导出这两个类型。
 
 ```rust,ignore
 let events = EventCapacity::new()
@@ -190,7 +190,7 @@ let events = EventCapacity::new()
     .commands(CommandCapacity::new().emit::<PadHit>(MAX_HITS_PER_CALLBACK))
     .flush_limit(MAX_DELIVERIES);
 let mut app = App::builder(surface)
-    .with_config(AppConfig::default().with_event_capacity(events))
+    .config(AppConfig::default().event_capacity(events))
     .try_build()?;
 ```
 
