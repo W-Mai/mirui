@@ -5,6 +5,8 @@ pub mod budget;
 pub mod cache_report;
 pub mod fps_summary;
 pub mod frame_rate;
+#[cfg(feature = "gamepad")]
+pub mod gamepad;
 pub mod image_resources;
 pub mod input_feedback;
 pub mod perf_report;
@@ -20,6 +22,8 @@ pub use budget::{BudgetReportPlugin, BudgetViolation};
 pub use cache_report::{CacheReport, CacheReportPlugin};
 pub use fps_summary::{FpsSummary, FpsSummaryPlugin};
 pub use frame_rate::{FrameRateCapPlugin, FrameRateLimit};
+#[cfg(feature = "gamepad")]
+pub use gamepad::GamepadPlugin;
 pub use image_resources::ImageResourcesPlugin;
 pub use input_feedback::InputFeedbackPlugin;
 pub use perf_report::{

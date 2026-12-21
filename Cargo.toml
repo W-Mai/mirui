@@ -82,6 +82,9 @@ audio = []
 web-audio = ["audio", "web-canvas"]
 sdl-audio = ["audio", "sdl"]
 cpal-audio = ["audio", "dep:cpal", "std"]
+gamepad = []
+sdl-gamepad = ["gamepad", "sdl"]
+web-gamepad = ["gamepad", "web-canvas"]
 
 [dependencies.sdl2]
 version = "0.39"
@@ -243,6 +246,8 @@ web-sys = { version = "0.3.99", optional = true, features = [
     "DomRect",
     "EventTarget",
     "Event",
+    "Gamepad",
+    "GamepadButton",
     "Storage",
     "AudioBuffer",
     "AudioBufferSourceNode",

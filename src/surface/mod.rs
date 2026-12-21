@@ -194,6 +194,7 @@ pub enum InputDeviceKind {
     Touch,
     Pen,
     Keyboard,
+    Gamepad,
 }
 
 /// Host environment and input-modality capabilities injected by [`App::builder`][crate::app::App::builder].

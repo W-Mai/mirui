@@ -4,3 +4,5 @@
 
 pub mod event;
 pub mod feedback;
+#[cfg(feature = "gamepad")]
+pub mod gamepad;
