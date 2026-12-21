@@ -5,7 +5,7 @@ use sdl2::audio::{AudioCallback, AudioDevice, AudioSpecDesired};
 use super::{AudioBank, AudioCommand, AudioMixer, AudioOutputState, AudioSink};
 
 struct MixerCallback {
-    mixer: AudioMixer,
+    mixer: AudioMixer<16>,
     channels: u8,
 }
 

@@ -3,6 +3,7 @@ use core::cell::RefCell;
 
 use super::{
     AudioBus, AudioCommand, AudioOutputState, AudioState, AudioStateSignal, AudioTone, CueId,
+    DuckConfig, MixBus,
 };
 use crate::core::model::{BindType, BindingOwner, SharedValue};
 
@@ -10,6 +11,7 @@ trait AudioControl {
     fn submit(&self, command: AudioCommand) -> bool;
     fn state(&self) -> AudioState;
     fn state_signal(&self) -> AudioStateSignal;
+    fn bus_gain(&self, bus: MixBus) -> u8;
 }
 
 /// A shared command entry point for the audio output installed on an app.
@@ -27,12 +29,33 @@ impl AudioHandle {
         self.submit(AudioCommand::Play { cue, gain })
     }
 
+    pub fn play_on(&self, cue: CueId, bus: MixBus, gain: u8, priority: u8) -> bool {
+        self.submit(AudioCommand::PlayOn {
+            cue,
+            bus,
+            gain,
+            priority,
+        })
+    }
+
     pub fn tone(&self, tone: AudioTone) -> bool {
         self.submit(AudioCommand::Tone(tone))
     }
 
+    pub fn tone_on(&self, tone: AudioTone, bus: MixBus, priority: u8) -> bool {
+        self.submit(AudioCommand::ToneOn {
+            tone,
+            bus,
+            priority,
+        })
+    }
+
     pub fn stop(&self, cue: CueId) -> bool {
         self.submit(AudioCommand::Stop { cue })
+    }
+
+    pub fn stop_bus(&self, bus: MixBus) -> bool {
+        self.submit(AudioCommand::StopBus { bus })
     }
 
     pub fn stop_all(&self) -> bool {
@@ -50,6 +73,26 @@ impl AudioHandle {
 
     pub fn set_master_gain(&self, gain: u8) -> bool {
         self.submit(AudioCommand::SetMasterGain(gain))
+    }
+
+    pub fn set_bus_gain(&self, bus: MixBus, gain: u8) -> bool {
+        self.submit(AudioCommand::SetBusGain { bus, gain })
+    }
+
+    pub fn bus_gain(&self, bus: MixBus) -> Option<u8> {
+        self.0.upgrade().map(|control| control.bus_gain(bus))
+    }
+
+    pub fn set_cue_gain(&self, cue: CueId, gain: u8) -> bool {
+        self.submit(AudioCommand::SetCueGain { cue, gain })
+    }
+
+    pub fn set_ducking(&self, config: DuckConfig) -> bool {
+        self.submit(AudioCommand::SetDucking(config))
+    }
+
+    pub fn clear_ducking(&self, target_bus: MixBus) -> bool {
+        self.submit(AudioCommand::ClearDucking { target_bus })
     }
 
     pub fn state(&self) -> Option<AudioState> {
@@ -130,10 +173,26 @@ impl<const N: usize> AudioControl for SharedAudioCore<N> {
             let mut bus = self.bus.borrow_mut();
             match command {
                 AudioCommand::Play { cue, gain } => bus.play_with_gain(cue, gain),
+                AudioCommand::PlayOn {
+                    cue,
+                    bus: mix_bus,
+                    gain,
+                    priority,
+                } => bus.play_on(cue, mix_bus, gain, priority),
                 AudioCommand::Tone(tone) => bus.tone(tone),
+                AudioCommand::ToneOn {
+                    tone,
+                    bus: mix_bus,
+                    priority,
+                } => bus.tone_on(tone, mix_bus, priority),
                 AudioCommand::Stop { cue } => bus.stop(cue),
+                AudioCommand::StopBus { bus: mix_bus } => bus.stop_bus(mix_bus),
                 AudioCommand::StopAll => bus.stop_all(),
                 AudioCommand::SetMasterGain(gain) => bus.set_master_gain(gain),
+                AudioCommand::SetBusGain { bus: mix_bus, gain } => bus.set_bus_gain(mix_bus, gain),
+                AudioCommand::SetCueGain { cue, gain } => bus.set_cue_gain(cue, gain),
+                AudioCommand::SetDucking(config) => bus.set_ducking(config),
+                AudioCommand::ClearDucking { target_bus } => bus.clear_ducking(target_bus),
                 AudioCommand::SetMuted(muted) => bus.set_muted(muted),
             }
         };
@@ -149,5 +208,9 @@ impl<const N: usize> AudioControl for SharedAudioCore<N> {
 
     fn state_signal(&self) -> AudioStateSignal {
         self.state.clone()
+    }
+
+    fn bus_gain(&self, bus: MixBus) -> u8 {
+        self.bus.borrow().bus_gain(bus)
     }
 }

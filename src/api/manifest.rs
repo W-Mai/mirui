@@ -1018,6 +1018,8 @@ crate::native_manifest! {
         crate::audio::bank::AudioTone,
         crate::audio::bank::NoteEvent,
         crate::audio::bank::CueId,
+        crate::audio::bus::MixBus,
+        crate::audio::bus::DuckConfig,
         crate::audio::bus::AudioOutputState,
         crate::audio::state::AudioState,
         crate::audio::state::AudioStateSignal,
@@ -1027,6 +1029,8 @@ crate::native_manifest! {
         crate::audio::bank::CueId,
         crate::audio::bank::AudioTone,
         crate::audio::bank::NoteEvent,
+        crate::audio::bus::MixBus,
+        crate::audio::bus::DuckConfig,
         crate::audio::state::AudioStateSignal,
         crate::audio::handle::AudioHandle,
     ];

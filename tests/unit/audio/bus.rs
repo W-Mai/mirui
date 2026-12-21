@@ -75,3 +75,70 @@ fn direct_tones_share_the_bounded_command_queue() {
     assert_eq!(bus.saturation_count(), 1);
     assert_eq!(bus.pop(), Some(AudioCommand::Tone(tone)));
 }
+
+#[test]
+fn mix_bus_clamps_out_of_range_and_tracks_per_bus_gains() {
+    assert_eq!(MixBus::new(0), MixBus::SFX);
+    assert_eq!(MixBus::new(1), MixBus::MUSIC);
+    assert_eq!(MixBus::new(99).get(), (MIX_BUS_COUNT - 1) as u8);
+
+    let mut bus = AudioBus::<4>::new();
+    assert_eq!(bus.bus_gain(MixBus::MUSIC), 255);
+    assert!(bus.set_bus_gain(MixBus::MUSIC, 64));
+    assert!(bus.set_bus_gain(MixBus::MUSIC, 128));
+    assert!(bus.set_bus_gain(MixBus::SFX, 200));
+    assert_eq!(bus.bus_gain(MixBus::MUSIC), 128);
+    assert_eq!(bus.bus_gain(MixBus::SFX), 200);
+    // Same-bus gain coalesced, distinct bus preserved.
+    assert_eq!(bus.pending(), 2);
+    assert_eq!(
+        bus.pop(),
+        Some(AudioCommand::SetBusGain {
+            bus: MixBus::MUSIC,
+            gain: 128,
+        })
+    );
+    assert_eq!(
+        bus.pop(),
+        Some(AudioCommand::SetBusGain {
+            bus: MixBus::SFX,
+            gain: 200,
+        })
+    );
+}
+
+#[test]
+fn cue_gain_and_ducking_coalesce_by_target_and_outrank_disposable_plays() {
+    let mut bus = AudioBus::<2>::new();
+    assert!(bus.play_on(A, MixBus::SFX, 200, 64));
+    assert!(bus.play_on(B, MixBus::MUSIC, 180, 200));
+    let duck = DuckConfig::new(MixBus::VOICE, MixBus::SFX, 80, 4, 120);
+    assert!(bus.set_ducking(duck));
+    assert_eq!(bus.saturation_count(), 1);
+    assert!(bus.clear_ducking(MixBus::SFX));
+    // ClearDucking coalesced with SetDucking on the same target_bus.
+    assert_eq!(bus.pending(), 2);
+    assert_eq!(
+        bus.pop(),
+        Some(AudioCommand::PlayOn {
+            cue: B,
+            bus: MixBus::MUSIC,
+            gain: 180,
+            priority: 200,
+        })
+    );
+    assert_eq!(
+        bus.pop(),
+        Some(AudioCommand::ClearDucking {
+            target_bus: MixBus::SFX,
+        })
+    );
+
+    assert!(bus.set_cue_gain(A, 40));
+    assert!(bus.set_cue_gain(A, 160));
+    assert_eq!(bus.pending(), 1);
+    assert_eq!(
+        bus.pop(),
+        Some(AudioCommand::SetCueGain { cue: A, gain: 160 })
+    );
+}

@@ -1,4 +1,9 @@
-use super::{AudioBank, AudioCommand, AudioTone, CueId, Score, Waveform};
+use super::{
+    AudioBank, AudioCommand, AudioTone, CueId, DEFAULT_VOICE_PRIORITY, DuckConfig, MIX_BUS_COUNT,
+    MixBus, Score, Waveform,
+};
+
+const DUCK_ONE: u32 = 1 << 24;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum MixerError {
@@ -11,7 +16,9 @@ struct Voice {
     score: Option<&'static Score>,
     tone: Option<AudioTone>,
     cue: CueId,
+    bus: MixBus,
     gain: u8,
+    priority: u8,
     cursor: u64,
     note_index: usize,
     active_note: usize,
@@ -26,7 +33,9 @@ impl Voice {
         score: None,
         tone: None,
         cue: CueId::new(0),
+        bus: MixBus::SFX,
         gain: 0,
+        priority: DEFAULT_VOICE_PRIORITY,
         cursor: 0,
         note_index: 0,
         active_note: usize::MAX,
@@ -43,6 +52,33 @@ impl Voice {
     const fn is_active(&self) -> bool {
         self.score.is_some() || self.tone.is_some()
     }
+
+    const fn is_looping(&self) -> bool {
+        matches!(self.score, Some(score) if score.looping)
+    }
+
+    const fn is_audible(&self) -> bool {
+        if let Some(tone) = self.tone {
+            tone.gain > 0 && self.delay == 0
+        } else if self.score.is_some() {
+            self.gain > 0
+        } else {
+            false
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
+struct DuckState {
+    config: Option<DuckConfig>,
+    env: u32,
+}
+
+impl DuckState {
+    const NONE: Self = Self {
+        config: None,
+        env: DUCK_ONE,
+    };
 }
 
 pub struct AudioMixer<const V: usize = 8> {
@@ -50,6 +86,8 @@ pub struct AudioMixer<const V: usize = 8> {
     voices: [Voice; V],
     sample_rate: u32,
     master_gain: u8,
+    bus_gains: [u8; MIX_BUS_COUNT],
+    ducks: [DuckState; MIX_BUS_COUNT],
     muted: bool,
     serial: u32,
 }
@@ -64,6 +102,8 @@ impl<const V: usize> AudioMixer<V> {
             voices: [Voice::EMPTY; V],
             sample_rate,
             master_gain: 220,
+            bus_gains: [u8::MAX; MIX_BUS_COUNT],
+            ducks: [DuckState::NONE; MIX_BUS_COUNT],
             muted: false,
             serial: 0,
         })
@@ -71,14 +111,38 @@ impl<const V: usize> AudioMixer<V> {
 
     pub fn apply(&mut self, command: AudioCommand) -> Result<(), MixerError> {
         match command {
-            AudioCommand::Play { cue, gain } => self.play(cue, gain),
+            AudioCommand::Play { cue, gain } => {
+                self.play(cue, MixBus::SFX, gain, DEFAULT_VOICE_PRIORITY)
+            }
+            AudioCommand::PlayOn {
+                cue,
+                bus,
+                gain,
+                priority,
+            } => self.play(cue, bus, gain, priority),
             AudioCommand::Tone(tone) => {
-                self.play_tone(tone);
+                self.play_tone(tone, MixBus::SFX, DEFAULT_VOICE_PRIORITY);
+                Ok(())
+            }
+            AudioCommand::ToneOn {
+                tone,
+                bus,
+                priority,
+            } => {
+                self.play_tone(tone, bus, priority);
                 Ok(())
             }
             AudioCommand::Stop { cue } => {
                 for voice in &mut self.voices {
                     if voice.score.is_some() && voice.cue == cue {
+                        voice.stop();
+                    }
+                }
+                Ok(())
+            }
+            AudioCommand::StopBus { bus } => {
+                for voice in &mut self.voices {
+                    if voice.is_active() && voice.bus == bus {
                         voice.stop();
                     }
                 }
@@ -92,6 +156,31 @@ impl<const V: usize> AudioMixer<V> {
             }
             AudioCommand::SetMasterGain(gain) => {
                 self.master_gain = gain;
+                Ok(())
+            }
+            AudioCommand::SetBusGain { bus, gain } => {
+                self.bus_gains[bus.index()] = gain;
+                Ok(())
+            }
+            AudioCommand::SetCueGain { cue, gain } => {
+                for voice in &mut self.voices {
+                    if voice.score.is_some() && voice.cue == cue {
+                        voice.gain = gain;
+                    }
+                }
+                Ok(())
+            }
+            AudioCommand::SetDucking(config) => {
+                let target = config.target_bus.index();
+                if config.key_bus == config.target_bus {
+                    self.ducks[target] = DuckState::NONE;
+                } else {
+                    self.ducks[target].config = Some(config);
+                }
+                Ok(())
+            }
+            AudioCommand::ClearDucking { target_bus } => {
+                self.ducks[target_bus.index()] = DuckState::NONE;
                 Ok(())
             }
             AudioCommand::SetMuted(muted) => {
@@ -125,7 +214,11 @@ impl<const V: usize> AudioMixer<V> {
         self.voices.iter().filter(|voice| voice.is_active()).count()
     }
 
-    fn play(&mut self, cue: CueId, gain: u8) -> Result<(), MixerError> {
+    pub const fn bus_gain(&self, bus: MixBus) -> u8 {
+        self.bus_gains[bus.index()]
+    }
+
+    fn play(&mut self, cue: CueId, bus: MixBus, gain: u8, priority: u8) -> Result<(), MixerError> {
         let score = &self.bank.cue(cue).ok_or(MixerError::UnknownCue(cue))?.score;
         if score.looping
             && self
@@ -135,7 +228,7 @@ impl<const V: usize> AudioMixer<V> {
         {
             return Ok(());
         }
-        let Some(slot) = self.voice_slot() else {
+        let Some(slot) = self.voice_slot(priority) else {
             return Ok(());
         };
         self.serial = self.serial.wrapping_add(1);
@@ -143,7 +236,9 @@ impl<const V: usize> AudioMixer<V> {
             score: Some(score),
             tone: None,
             cue,
+            bus,
             gain,
+            priority,
             cursor: 0,
             note_index: 0,
             active_note: usize::MAX,
@@ -155,8 +250,8 @@ impl<const V: usize> AudioMixer<V> {
         Ok(())
     }
 
-    fn play_tone(&mut self, tone: AudioTone) {
-        let Some(slot) = self.voice_slot() else {
+    fn play_tone(&mut self, tone: AudioTone, bus: MixBus, priority: u8) {
+        let Some(slot) = self.voice_slot(priority) else {
             return;
         };
         self.serial = self.serial.wrapping_add(1);
@@ -164,7 +259,9 @@ impl<const V: usize> AudioMixer<V> {
             score: None,
             tone: Some(tone),
             cue: CueId::new(0),
+            bus,
             gain: u8::MAX,
+            priority,
             cursor: 0,
             note_index: 0,
             active_note: 0,
@@ -175,7 +272,7 @@ impl<const V: usize> AudioMixer<V> {
         };
     }
 
-    fn voice_slot(&self) -> Option<usize> {
+    fn voice_slot(&self, incoming_priority: u8) -> Option<usize> {
         self.voices
             .iter()
             .position(|voice| !voice.is_active())
@@ -183,26 +280,64 @@ impl<const V: usize> AudioMixer<V> {
                 self.voices
                     .iter()
                     .enumerate()
-                    .filter(|(_, voice)| {
-                        voice.tone.is_some() || voice.score.is_some_and(|score| !score.looping)
-                    })
-                    .min_by_key(|(_, voice)| voice.serial)
-                    .map(|(index, _)| index)
-            })
-            .or_else(|| {
-                self.voices
-                    .iter()
-                    .enumerate()
-                    .min_by_key(|(_, voice)| voice.serial)
+                    .filter(|(_, voice)| voice.priority <= incoming_priority)
+                    .min_by_key(|(_, voice)| (voice.priority, voice.is_looping(), voice.serial))
                     .map(|(index, _)| index)
             })
     }
 
     fn next_sample(&mut self) -> i16 {
-        let mut mixed = 0_i64;
+        let mut bus_sums = [0_i64; MIX_BUS_COUNT];
+        let mut bus_keyed = [false; MIX_BUS_COUNT];
         for voice in &mut self.voices {
-            mixed += i64::from(Self::voice_sample(voice, self.sample_rate));
+            if !voice.is_active() {
+                continue;
+            }
+            let bus = voice.bus.index();
+            let audible = voice.is_audible();
+            let sample = Self::voice_sample(voice, self.sample_rate);
+            bus_sums[bus] += i64::from(sample);
+            if audible && self.bus_gains[bus] > 0 && (sample != 0 || voice.is_active()) {
+                bus_keyed[bus] = true;
+            }
         }
+
+        let mut mixed = 0_i64;
+        for (bus, &sum) in bus_sums.iter().enumerate() {
+            let duck = &mut self.ducks[bus];
+            if let Some(config) = duck.config {
+                let keyed = bus_keyed[config.key_bus.index()];
+                let target = if keyed {
+                    ((u64::from(config.floor_gain) * u64::from(DUCK_ONE) + 127) / 255) as u32
+                } else {
+                    DUCK_ONE
+                };
+                let ms = if target < duck.env {
+                    config.attack_ms
+                } else {
+                    config.release_ms
+                };
+                if ms == 0 {
+                    duck.env = target;
+                } else {
+                    let diff = i64::from(target) - i64::from(duck.env);
+                    if diff != 0 {
+                        let denom =
+                            ((u64::from(ms) * u64::from(self.sample_rate)) / 3_000).max(1) as i64;
+                        let step = diff / denom;
+                        let step = if step == 0 { diff.signum() } else { step };
+                        duck.env =
+                            (i64::from(duck.env) + step).clamp(0, i64::from(DUCK_ONE)) as u32;
+                    }
+                }
+            }
+            let mut bus_sample = sum * i64::from(self.bus_gains[bus]) / 255;
+            if duck.env < DUCK_ONE {
+                bus_sample = (bus_sample * i64::from(duck.env >> 8)) >> 16;
+            }
+            mixed += bus_sample;
+        }
+
         if self.muted {
             return 0;
         }
