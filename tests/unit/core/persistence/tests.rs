@@ -4,15 +4,12 @@ use crate::core::storage::MemoryStorage;
 
 fn fresh_world() -> (World, PersistenceRegistry) {
     let world = World::new();
-    let registry = PersistenceRegistry {
-        storage: Box::new(MemoryStorage::new()),
-        items: Vec::new(),
-        autosave: Autosave::default(),
-        models: Vec::new(),
-        codecs: codec_registry::CodecRegistry::default(),
-        output: Vec::new(),
-        enabled: true,
-    };
+    let registry = PersistenceRegistry::new(
+        Box::new(MemoryStorage::new()),
+        Autosave::default(),
+        codec_registry::CodecRegistry::default(),
+        true,
+    );
     (world, registry)
 }
 
@@ -66,7 +63,10 @@ fn signal_round_trip_through_storage() {
 
     let count_back = Signal::new(0i32);
     let (_, mut restored) = fresh_world();
-    restored.storage = reg.storage;
+    core::mem::swap(
+        &mut restored.core.borrow_mut().storage,
+        &mut reg.core.borrow_mut().storage,
+    );
     restored.signal("count", count_back.clone()).unwrap();
     assert_eq!(count_back.get_untracked(), 42);
 }
@@ -75,7 +75,7 @@ fn signal_round_trip_through_storage() {
 fn signal_first_register_seeds_from_disk() {
     let (_, mut reg) = fresh_world();
     write_value(
-        &mut *reg.storage,
+        &mut *reg.core.borrow_mut().storage,
         "score",
         &postcard::to_allocvec(&99u32).unwrap(),
     )
@@ -94,10 +94,10 @@ fn save_single_key_skips_other_items() {
     reg.signal("b", b.clone()).unwrap();
     a.set(10);
     b.set(20);
-    reg.save(&world, "a").unwrap();
+    reg.core.borrow_mut().save_key(Some(&world), "a").unwrap();
 
-    let storage_a = read_value(&*reg.storage, "a").unwrap();
-    let storage_b = read_value(&*reg.storage, "b").unwrap();
+    let storage_a = read_value(&*reg.core.borrow().storage, "a").unwrap();
+    let storage_b = read_value(&*reg.core.borrow().storage, "b").unwrap();
     let decoded_a: i32 = postcard::from_bytes(&storage_a.expect("a written")).unwrap();
     assert_eq!(decoded_a, 10);
     assert!(storage_b.is_none(), "save(\"a\") must not flush b");
@@ -105,9 +105,9 @@ fn save_single_key_skips_other_items() {
 
 #[test]
 fn unknown_key_returns_unregistered() {
-    let (world, mut reg) = fresh_world();
+    let (world, reg) = fresh_world();
     assert_eq!(
-        reg.save(&world, "missing-key"),
+        reg.core.borrow_mut().save_key(Some(&world), "missing-key"),
         Err(PersistenceError::Unregistered)
     );
 }
@@ -115,7 +115,11 @@ fn unknown_key_returns_unregistered() {
 #[test]
 fn corrupt_payload_prevents_registration_and_overwrite() {
     let (world, mut reg) = fresh_world();
-    reg.storage.write("count", b"garbage").unwrap();
+    reg.core
+        .borrow_mut()
+        .storage
+        .write("count", b"garbage")
+        .unwrap();
     let count = Signal::new(3i32);
     assert_eq!(
         reg.signal("count", count.clone()),
@@ -127,7 +131,10 @@ fn corrupt_payload_prevents_registration_and_overwrite() {
         "garbage payload leaves signal default"
     );
     reg.save_all(&world).unwrap();
-    assert_eq!(reg.storage.read("count"), Ok(Some(b"garbage".to_vec())));
+    assert_eq!(
+        reg.core.borrow().storage.read("count"),
+        Ok(Some(b"garbage".to_vec()))
+    );
 }
 
 #[test]
@@ -139,7 +146,11 @@ fn bytes_escape_hatch_round_trip() {
     let captured_save = captured.clone();
     let captured_restore = captured.clone();
     // Raw bytes — no VALUE_VERSION frame.
-    reg.storage.write("custom", b"\x05").unwrap();
+    reg.core
+        .borrow_mut()
+        .storage
+        .write("custom", b"\x05")
+        .unwrap();
     reg.bytes(
         "custom",
         move || Some(vec![captured_save.get() as u8]),
@@ -154,7 +165,13 @@ fn bytes_escape_hatch_round_trip() {
     assert_eq!(captured.get(), 5, "restore ran on register");
     captured.set(9);
     reg.save_all(&world).unwrap();
-    let stored = reg.storage.read("custom").unwrap().expect("written");
+    let stored = reg
+        .core
+        .borrow()
+        .storage
+        .read("custom")
+        .unwrap()
+        .expect("written");
     assert_eq!(stored, vec![9], "bytes() writes raw user bytes, no frame");
 }
 
@@ -185,7 +202,10 @@ fn plugin_restores_before_return_and_reuses_mutable_save_callbacks() {
         app.suspend();
         app.suspend();
         let registry = app.world.resource::<PersistenceRegistry>().unwrap();
-        assert_eq!(registry.storage.read("custom"), Ok(Some(vec![expected])));
+        assert_eq!(
+            registry.core.borrow().storage.read("custom"),
+            Ok(Some(vec![expected]))
+        );
         app.resume();
     }
 }
@@ -193,7 +213,9 @@ fn plugin_restores_before_return_and_reuses_mutable_save_callbacks() {
 #[test]
 fn unrecognized_framing_does_not_register_a_save_endpoint() {
     let (_, mut reg) = fresh_world();
-    reg.storage
+    reg.core
+        .borrow_mut()
+        .storage
         .write("k", &[99, 0x10, 0x00, 0x00, 0x00])
         .unwrap();
     let v = Signal::new(7i32);
@@ -202,7 +224,7 @@ fn unrecognized_framing_does_not_register_a_save_endpoint() {
         Err(PersistenceError::InvalidArchive)
     );
     assert_eq!(v.get_untracked(), 7);
-    assert!(reg.items.is_empty());
+    assert!(reg.core.borrow().items.is_empty());
 }
 
 #[test]
@@ -237,7 +259,7 @@ fn failed_item_does_not_block_others_and_is_retried() {
 
     let (world, mut registry) = fresh_world();
     let fail = Rc::new(Cell::new(true));
-    registry.storage = Box::new(FailingStorage {
+    registry.core.borrow_mut().storage = Box::new(FailingStorage {
         inner: MemoryStorage::new(),
         fail: fail.clone(),
     });
@@ -245,7 +267,12 @@ fn failed_item_does_not_block_others_and_is_retried() {
         registry.bytes("unreadable", || Some(vec![0]), |_| panic!("read failed")),
         Err(PersistenceError::Storage(StorageError::Unavailable))
     );
-    registry.storage.write("rejected", &[9]).unwrap();
+    registry
+        .core
+        .borrow_mut()
+        .storage
+        .write("rejected", &[9])
+        .unwrap();
     assert_eq!(
         registry.bytes(
             "rejected",
@@ -260,17 +287,26 @@ fn failed_item_does_not_block_others_and_is_retried() {
     registry
         .bytes("other", || Some(vec![2]), |_| Ok(()))
         .unwrap();
-    assert_eq!(registry.items.len(), 2);
+    assert_eq!(registry.core.borrow().items.len(), 2);
     assert_eq!(
         registry.save_all(&world),
         Err(PersistenceError::Storage(StorageError::Io))
     );
-    assert_eq!(registry.storage.read("retry"), Ok(None));
-    assert_eq!(registry.storage.read("other"), Ok(Some(vec![2])));
-    assert_eq!(registry.storage.read("rejected"), Ok(Some(vec![9])));
+    assert_eq!(registry.core.borrow().storage.read("retry"), Ok(None));
+    assert_eq!(
+        registry.core.borrow().storage.read("other"),
+        Ok(Some(vec![2]))
+    );
+    assert_eq!(
+        registry.core.borrow().storage.read("rejected"),
+        Ok(Some(vec![9]))
+    );
     fail.set(false);
     registry.save_all(&world).unwrap();
-    assert_eq!(registry.storage.read("retry"), Ok(Some(vec![1])));
+    assert_eq!(
+        registry.core.borrow().storage.read("retry"),
+        Ok(Some(vec![1]))
+    );
 }
 
 #[test]
@@ -289,7 +325,7 @@ fn flush_retains_the_registry_allocation() {
     assert_eq!(allocations, 0);
     let registry = world.resource::<PersistenceRegistry>().unwrap();
     assert_eq!(registry as *const _, address);
-    assert_eq!(registry.items.len(), 1);
+    assert_eq!(registry.core.borrow().items.len(), 1);
 }
 
 #[test]
@@ -318,5 +354,151 @@ fn flush_restores_the_registry_when_a_save_callback_unwinds() {
 
     flush_and_stamp(&mut world, Some(20));
     let registry = world.resource::<PersistenceRegistry>().unwrap();
-    assert_eq!(registry.storage.read("custom"), Ok(Some(vec![7])));
+    assert_eq!(
+        registry.core.borrow().storage.read("custom"),
+        Ok(Some(vec![7]))
+    );
+}
+
+#[crate::model(persistence(key = "profile"))]
+struct SyncProfile {
+    #[observe]
+    #[persist]
+    score: u32,
+}
+#[crate::model]
+impl SyncProfile {
+    fn set_score(&mut self, score: u32) {
+        self.score = score;
+    }
+}
+
+#[derive(Default)]
+struct SyncSaveLog {
+    last: Option<Result<(), PersistenceError>>,
+    calls: u32,
+}
+
+#[crate::system]
+fn sync_save_system(
+    profile: model!(SyncProfile),
+    persistence: res!(PersistenceHandle),
+    log: res!(mut SyncSaveLog),
+) {
+    profile.set_score(log.calls + 10);
+    log.last = Some(persistence.save(profile));
+    log.calls += 1;
+}
+
+#[test]
+fn persistence_handle_saves_synchronously_in_systems_and_tracks_last_error() {
+    use crate::core::storage::{SharedStorage, StorageError, WriteOutcome};
+    use core::cell::Cell;
+
+    #[derive(Clone)]
+    struct ToggleStore {
+        inner: SharedStorage,
+        fail: Rc<Cell<bool>>,
+    }
+    impl Storage for ToggleStore {
+        fn read(&self, key: &str) -> Result<Option<Vec<u8>>, StorageError> {
+            self.inner.read(key)
+        }
+        fn write(&mut self, key: &str, value: &[u8]) -> Result<WriteOutcome, StorageError> {
+            if self.fail.get() {
+                return Err(StorageError::Io);
+            }
+            self.inner.write(key, value)
+        }
+        fn remove(&mut self, key: &str) -> Result<(), StorageError> {
+            self.inner.remove(key)
+        }
+    }
+
+    let backing = MemoryStorage::new().into_shared();
+    let fail = Rc::new(Cell::new(false));
+    let store = ToggleStore {
+        inner: backing.clone(),
+        fail: fail.clone(),
+    };
+
+    let mut app = App::headless(16, 16);
+    app.add_resource(SyncSaveLog::default());
+    app.add_plugin(PersistencePlugin::new(store));
+    let profile = app.add_model(SyncProfile { score: 0 }).finish();
+    let handle = app.persistence_handle().expect("handle installed");
+    let err_signal = handle.last_error_signal().expect("error signal installed");
+    app.add_system(sync_save_system::system(profile.clone()));
+
+    // System synchronously flushes model and observes Ok(()).
+    app.tick();
+    assert_eq!(
+        app.world.resource::<SyncSaveLog>().unwrap().last,
+        Some(Ok(()))
+    );
+    assert_eq!(handle.status(&profile), PersistenceStatus::Clean);
+    assert_eq!(err_signal.get_untracked(), None);
+    assert!(backing.read("profile").unwrap().is_some());
+
+    // Auxiliary SharedStorage writes coexist with PersistencePlugin on the same store.
+    let mut aux = backing.clone();
+    aux.write("run_checkpoint", b"wave-5").unwrap();
+    assert_eq!(
+        backing.read("run_checkpoint").unwrap().as_deref(),
+        Some(b"wave-5".as_slice())
+    );
+
+    // Storage failure propagates synchronously to the system AND updates last_error_signal.
+    fail.set(true);
+    app.tick();
+    assert_eq!(
+        app.world.resource::<SyncSaveLog>().unwrap().last,
+        Some(Err(PersistenceError::Storage(StorageError::Io)))
+    );
+    assert_eq!(
+        err_signal.get_untracked(),
+        Some(PersistenceError::Storage(StorageError::Io))
+    );
+    assert_eq!(
+        handle.last_error(),
+        Some(PersistenceError::Storage(StorageError::Io))
+    );
+
+    // Recovery clears last_error_signal.
+    fail.set(false);
+    app.tick();
+    assert_eq!(
+        app.world.resource::<SyncSaveLog>().unwrap().last,
+        Some(Ok(()))
+    );
+    assert_eq!(err_signal.get_untracked(), None);
+    assert_eq!(handle.status(&profile), PersistenceStatus::Clean);
+
+    // Handle expires cleanly after App drops.
+    drop(app);
+    assert_eq!(handle.save(&profile), Err(PersistenceError::Unavailable));
+    assert_eq!(handle.status(&profile), PersistenceStatus::Unavailable);
+    assert!(handle.last_error_signal().is_none());
+}
+
+#[test]
+fn reentrant_persistence_handle_save_returns_model_busy() {
+    let mut app = App::headless(16, 16);
+    app.add_plugin(PersistencePlugin::new(MemoryStorage::new()));
+    let handle = app.persistence_handle().expect("handle installed");
+    let nested = handle.clone();
+    let seen = Rc::new(RefCell::new(None));
+    let seen_cb = seen.clone();
+    app.persistence()
+        .register_bytes(
+            "reentrant",
+            move || {
+                *seen_cb.borrow_mut() = Some(nested.save("reentrant"));
+                Some(alloc::vec![1])
+            },
+            |_| Ok(()),
+        )
+        .unwrap();
+    handle.save("reentrant").unwrap();
+    assert_eq!(*seen.borrow(), Some(Err(PersistenceError::ModelBusy)));
 }

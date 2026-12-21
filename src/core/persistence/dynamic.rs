@@ -41,7 +41,12 @@ impl ModelEndpoint for DynamicEndpoint {
         false
     }
 
-    fn restore(&self, _: &World, _: &str, _: &dyn Storage) -> Result<bool, PersistenceError> {
+    fn restore(
+        &self,
+        _: crate::ecs::world::WorldId,
+        _: &str,
+        _: &dyn Storage,
+    ) -> Result<bool, PersistenceError> {
         // Dynamic roots have no handle to select them; they restore on registration.
         Err(PersistenceError::Unregistered)
     }
@@ -50,7 +55,7 @@ impl ModelEndpoint for DynamicEndpoint {
         self.0.candidate().is_some()
     }
 
-    fn pending(&self, _: &World) -> Result<bool, PersistenceError> {
+    fn pending(&self, _: crate::ecs::world::WorldId) -> Result<bool, PersistenceError> {
         Ok(self.live()?.pending())
     }
 
@@ -62,12 +67,14 @@ impl ModelEndpoint for DynamicEndpoint {
 
     fn save(
         &self,
-        world: &World,
+        _: crate::ecs::world::WorldId,
+        world: Option<&World>,
         key: &str,
         storage: &mut dyn Storage,
         output: &mut Vec<u8>,
         force: bool,
     ) -> Result<Option<WriteOutcome>, PersistenceError> {
+        let world = world.ok_or(PersistenceError::Unavailable)?;
         output.clear();
         let candidate = self.live()?;
         if force {
@@ -117,13 +124,14 @@ impl PersistenceRegistry {
         model: Box<dyn DynamicModel>,
         restore: &mut DynamicRestore<'_>,
     ) -> Result<(), PersistenceError> {
-        if let Err(error) = self.check_key(&key) {
+        let mut core = self.core.borrow_mut();
+        if let Err(error) = core.check_key(&key) {
             crate::warn!(target: "mirui::persistence", "model persistence registration failed: {error}");
             return Err(error);
         }
         let candidate = model.candidate().ok_or(PersistenceError::Unregistered)?;
-        let restored = if self.enabled {
-            self.storage
+        let restored = if core.enabled {
+            core.storage
                 .read(&key)
                 .map_err(Into::into)
                 .and_then(|bytes| match bytes {
@@ -140,8 +148,8 @@ impl PersistenceRegistry {
         if restored == Ok(true) {
             candidate.confirm(candidate.stamp());
         }
-        self.models.retain(|item| item.endpoint.is_alive());
-        self.models.push(super::models::ModelEntry::new(
+        core.models.retain(|item| item.endpoint.is_alive());
+        core.models.push(super::models::ModelEntry::new(
             key,
             Box::new(DynamicEndpoint(model)),
             protected,

@@ -36,12 +36,12 @@ where
 
     pub(crate) fn restore(
         &self,
-        world: &crate::ecs::World,
+        owner: WorldId,
         key: &str,
         storage: &dyn Storage,
     ) -> Result<bool, PersistenceError> {
         let root = self.root.upgrade().ok_or(PersistenceError::Unregistered)?;
-        self.validate(&root, world.id())?;
+        self.validate(&root, owner)?;
         if !crate::core::reactive::model_writes_allowed()
             || !root.metadata.children.is_writable()
             || root.value.try_borrow_mut().is_err()
@@ -49,7 +49,7 @@ where
             return Err(PersistenceError::ModelBusy);
         }
         let bytes = storage.read(key)?;
-        self.validate(&root, world.id())?;
+        self.validate(&root, owner)?;
         let Some(bytes) = bytes else {
             return Ok(false);
         };
@@ -64,13 +64,13 @@ where
             let _read_only = crate::core::reactive::ModelReadOnlyGuard::enter();
             self.codec.prepare(&value, &bytes)?
         };
-        self.validate(&root, world.id())?;
+        self.validate(&root, owner)?;
         if !root.metadata.children.is_writable() {
             return Err(PersistenceError::ModelBusy);
         }
         let mut guard = root.begin_transaction(&value);
         self.codec.apply(&mut value, prepared);
-        self.validate_identity(&root, world.id())?;
+        self.validate_identity(&root, owner)?;
         root.persistence.changed();
         root.metadata
             .finish(&mut value, <C::Model as Model>::pending_watches(), true);
@@ -110,9 +110,9 @@ where
             .is_some_and(|root| self.generation.is_some() && root.generation() == self.generation)
     }
 
-    pub(crate) fn pending(&self, world: &crate::ecs::World) -> Result<bool, PersistenceError> {
+    pub(crate) fn pending(&self, owner: WorldId) -> Result<bool, PersistenceError> {
         let root = self.root.upgrade().ok_or(PersistenceError::Unregistered)?;
-        self.validate(&root, world.id())?;
+        self.validate(&root, owner)?;
         Ok(root.persistence.pending())
     }
 
@@ -139,14 +139,13 @@ where
     /// Save a pending root, or encode unconditionally for an explicit save. Only a successful write confirms the captured candidate.
     pub(crate) fn save(
         &self,
-        world: &crate::ecs::World,
+        owner: WorldId,
         key: &str,
         storage: &mut dyn Storage,
         output: &mut Vec<u8>,
         force: bool,
     ) -> Result<Option<WriteOutcome>, PersistenceError> {
         output.clear();
-        let owner = world.id();
         let root = self.root.upgrade().ok_or(PersistenceError::Unregistered)?;
         self.validate(&root, owner)?;
         if force {

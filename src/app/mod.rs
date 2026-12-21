@@ -340,6 +340,14 @@ impl<B: Surface, F: RendererFactory<B>> App<B, F> {
         crate::core::persistence::Persistence::new(&mut self.world)
     }
 
+    /// Returns a clonable handle to the installed persistence service, if any.
+    #[cfg(feature = "persistence")]
+    pub fn persistence_handle(&self) -> Option<crate::core::persistence::PersistenceHandle> {
+        self.world
+            .resource::<crate::core::persistence::PersistenceHandle>()
+            .cloned()
+    }
+
     pub(crate) fn text_input_unavailable(&self) -> u8 {
         u8::from(self.host_focus == Some(false))
             | (u8::from(self.host_visibility == Some(false)) << 1)

@@ -10,6 +10,7 @@ mod codec_registry;
 pub(crate) mod commands;
 mod dynamic;
 pub(crate) mod error;
+mod handle;
 pub(crate) mod model_codec;
 mod models;
 mod status;
@@ -24,14 +25,17 @@ pub use commands::PersistenceCommands;
 #[doc(hidden)]
 pub use dynamic::{DynamicModel, DynamicRestore, register_dynamic_model};
 pub use error::PersistenceError;
+pub use handle::PersistenceHandle;
 #[doc(hidden)]
 pub use model_codec::FieldCodec;
 pub use model_codec::{EncodeOutcome, ModelCodec};
 pub use status::PersistenceStatus;
 
 use alloc::boxed::Box;
+use alloc::rc::Rc;
 use alloc::vec::Vec;
 use core::any::TypeId;
+use core::cell::RefCell;
 use core::marker::PhantomData;
 use target::Source;
 
@@ -40,11 +44,11 @@ use serde::de::DeserializeOwned;
 
 use crate::core::reactive::Signal;
 use crate::core::storage::Storage;
-use crate::ecs::World;
+use crate::ecs::{World, world::WorldId};
 
 const VALUE_VERSION: u8 = 1;
 
-type SaveFn = Box<dyn FnMut(&World) -> Result<Option<Vec<u8>>, PersistenceError>>;
+type SaveFn = Box<dyn FnMut(Option<&World>) -> Result<Option<Vec<u8>>, PersistenceError>>;
 
 struct TrackedItem {
     key: &'static str,
@@ -53,7 +57,11 @@ struct TrackedItem {
 }
 
 impl TrackedItem {
-    fn save(&mut self, world: &World, storage: &mut dyn Storage) -> Result<(), PersistenceError> {
+    fn save(
+        &mut self,
+        world: Option<&World>,
+        storage: &mut dyn Storage,
+    ) -> Result<(), PersistenceError> {
         if let Some(bytes) = (self.save)(world)? {
             if self.source != Source::Bytes {
                 write_value(storage, self.key, &bytes)?;
@@ -65,7 +73,7 @@ impl TrackedItem {
     }
 }
 
-pub(crate) struct PersistenceRegistry {
+struct PersistenceCore {
     storage: Box<dyn Storage>,
     items: Vec<TrackedItem>,
     autosave: Autosave,
@@ -73,11 +81,29 @@ pub(crate) struct PersistenceRegistry {
     codecs: codec_registry::CodecRegistry,
     output: Vec<u8>,
     enabled: bool,
+    last_error: Signal<Option<PersistenceError>>,
 }
 
-impl PersistenceRegistry {
-    /// Enable or suspend IO. Re-enabling keeps current Model values and marks them for saving; it does not restore storage.
-    pub fn set_enabled(&mut self, enabled: bool) {
+impl PersistenceCore {
+    fn new(
+        storage: Box<dyn Storage>,
+        autosave: Autosave,
+        codecs: codec_registry::CodecRegistry,
+        enabled: bool,
+    ) -> Self {
+        Self {
+            storage,
+            items: Vec::new(),
+            autosave,
+            models: Vec::new(),
+            codecs,
+            output: Vec::new(),
+            enabled,
+            last_error: Signal::new(None),
+        }
+    }
+
+    fn set_enabled(&mut self, enabled: bool) {
         if enabled && !self.enabled {
             for item in &self.models {
                 item.endpoint.mark_pending();
@@ -85,13 +111,109 @@ impl PersistenceRegistry {
         }
         self.enabled = enabled;
     }
+
+    fn record_save_result(
+        &self,
+        result: Result<(), PersistenceError>,
+    ) -> Result<(), PersistenceError> {
+        let next = result.err();
+        if self.last_error.get_untracked() != next {
+            self.last_error.set(next);
+        }
+        result
+    }
+
+    fn save_all_inner(
+        &mut self,
+        owner: WorldId,
+        world: Option<&World>,
+    ) -> Result<(), PersistenceError> {
+        if !self.enabled {
+            return Err(PersistenceError::Disabled);
+        }
+        let mut result = Ok(());
+        for item in &mut self.items {
+            let saved = item.save(world, &mut *self.storage);
+            result = result.and(saved);
+        }
+        self.models.retain(|item| item.endpoint.is_alive());
+        for item in &mut self.models {
+            result =
+                result.and(item.save(owner, world, &mut *self.storage, &mut self.output, false));
+        }
+        result
+    }
+
+    fn save_key(&mut self, world: Option<&World>, key: &str) -> Result<(), PersistenceError> {
+        if !self.enabled {
+            return Err(PersistenceError::Disabled);
+        }
+        for item in &mut self.items {
+            if item.key == key {
+                return item.save(world, &mut *self.storage);
+            }
+        }
+        Err(PersistenceError::Unregistered)
+    }
+
+    fn save_source(
+        &mut self,
+        world: Option<&World>,
+        source: Source,
+    ) -> Result<(), PersistenceError> {
+        if !self.enabled {
+            return Err(PersistenceError::Disabled);
+        }
+        let mut matches = self.items.iter_mut().filter(|item| item.source == source);
+        let item = matches.next().ok_or(PersistenceError::Unregistered)?;
+        if matches.next().is_some() {
+            return Err(PersistenceError::AmbiguousTarget);
+        }
+        item.save(world, &mut *self.storage)
+    }
+
+    fn remove(&mut self, key: &str) -> Result<(), PersistenceError> {
+        if !self.enabled {
+            return Err(PersistenceError::Disabled);
+        }
+        self.storage.remove(key).map_err(Into::into)
+    }
+}
+
+pub(crate) struct PersistenceRegistry {
+    core: Rc<RefCell<PersistenceCore>>,
+}
+
+impl PersistenceRegistry {
+    fn new(
+        storage: Box<dyn Storage>,
+        autosave: Autosave,
+        codecs: codec_registry::CodecRegistry,
+        enabled: bool,
+    ) -> Self {
+        Self {
+            core: Rc::new(RefCell::new(PersistenceCore::new(
+                storage, autosave, codecs, enabled,
+            ))),
+        }
+    }
+
+    pub(crate) fn handle(&self, owner: WorldId) -> PersistenceHandle {
+        PersistenceHandle::new(Rc::downgrade(&self.core), owner)
+    }
+
+    /// Enable or suspend IO. Re-enabling keeps current Model values and marks them for saving; it does not restore storage.
+    pub fn set_enabled(&mut self, enabled: bool) {
+        self.core.borrow_mut().set_enabled(enabled);
+    }
+
     /// Configure the periodic autosave interval, starting at the next clock sample.
     ///
     /// # Arguments
     ///
     /// * `interval` - Integer values are milliseconds. A `core::time::Duration` specifies the interval directly. Zero disables periodic autosaving. Invalid integers leave the configuration unchanged and emit a warning.
     pub fn autosave(&mut self, interval: impl IntoDuration) -> &mut Self {
-        self.autosave.configure(interval);
+        self.core.borrow_mut().autosave.configure(interval);
         self
     }
 
@@ -106,19 +228,20 @@ impl PersistenceRegistry {
     where
         T: Serialize + DeserializeOwned + Clone + 'static,
     {
-        self.check_key(key)?;
-        if self.enabled
-            && let Some(bytes) = read_value(&*self.storage, key)?
+        let mut core = self.core.borrow_mut();
+        core.check_key(key)?;
+        if core.enabled
+            && let Some(bytes) = read_value(&*core.storage, key)?
         {
             let value =
                 postcard::from_bytes::<T>(&bytes).map_err(|_| PersistenceError::InvalidArchive)?;
             signal.set(value);
         }
         let save_sig = signal;
-        self.items.push(TrackedItem {
+        core.items.push(TrackedItem {
             key,
             source: Source::Signal(save_sig.source_id()),
-            save: Box::new(move |_world: &World| {
+            save: Box::new(move |_world: Option<&World>| {
                 postcard::to_allocvec(&save_sig.get_untracked())
                     .map(Some)
                     .map_err(|_| PersistenceError::Encoding)
@@ -136,18 +259,20 @@ impl PersistenceRegistry {
     where
         T: Serialize + DeserializeOwned + 'static,
     {
-        self.check_key(key)?;
-        if self.enabled
-            && let Some(bytes) = read_value(&*self.storage, key)?
+        let mut core = self.core.borrow_mut();
+        core.check_key(key)?;
+        if core.enabled
+            && let Some(bytes) = read_value(&*core.storage, key)?
         {
             let value =
                 postcard::from_bytes::<T>(&bytes).map_err(|_| PersistenceError::InvalidArchive)?;
             world.insert_resource(value);
         }
-        self.items.push(TrackedItem {
+        core.items.push(TrackedItem {
             key,
             source: Source::Resource(TypeId::of::<T>()),
-            save: Box::new(|world: &World| {
+            save: Box::new(|world: Option<&World>| {
+                let world = world.ok_or(PersistenceError::Unavailable)?;
                 world
                     .resource::<T>()
                     .map(postcard::to_allocvec)
@@ -165,13 +290,14 @@ impl PersistenceRegistry {
         mut save: impl FnMut() -> Option<Vec<u8>> + 'static,
         mut restore: impl FnMut(&[u8]) -> Result<(), PersistenceError> + 'static,
     ) -> Result<(), PersistenceError> {
-        self.check_key(key)?;
-        if self.enabled
-            && let Some(bytes) = self.storage.read(key)?
+        let mut core = self.core.borrow_mut();
+        core.check_key(key)?;
+        if core.enabled
+            && let Some(bytes) = core.storage.read(key)?
         {
             restore(&bytes)?;
         }
-        self.items.push(TrackedItem {
+        core.items.push(TrackedItem {
             key,
             source: Source::Bytes,
             save: Box::new(move |_| Ok(save())),
@@ -181,41 +307,15 @@ impl PersistenceRegistry {
 
     /// Flush every tracked item. All items are attempted; the first error is returned.
     pub fn save_all(&mut self, world: &World) -> Result<(), PersistenceError> {
-        if !self.enabled {
-            return Err(PersistenceError::Disabled);
-        }
-        let mut result = Ok(());
-        for item in &mut self.items {
-            let saved = item.save(world, &mut *self.storage);
-            result = result.and(saved);
-        }
-        self.models.retain(|item| item.endpoint.is_alive());
-        for item in &mut self.models {
-            result = result.and(item.save(world, &mut *self.storage, &mut self.output, false));
-        }
-        result
-    }
-
-    /// Save one non-Model registration by key.
-    pub fn save(&mut self, world: &World, key: &str) -> Result<(), PersistenceError> {
-        if !self.enabled {
-            return Err(PersistenceError::Disabled);
-        }
-        for item in &mut self.items {
-            if item.key == key {
-                return item.save(world, &mut *self.storage);
-            }
-        }
-        Err(PersistenceError::Unregistered)
+        let mut core = self.core.borrow_mut();
+        let result = core.save_all_inner(world.id(), Some(world));
+        core.record_save_result(result)
     }
 
     /// Drop persisted bytes for `key`. The tracked item stays
     /// registered — future saves will repopulate storage.
     pub fn remove(&mut self, key: &str) -> Result<(), PersistenceError> {
-        if !self.enabled {
-            return Err(PersistenceError::Disabled);
-        }
-        self.storage.remove(key).map_err(Into::into)
+        self.core.borrow_mut().remove(key)
     }
 }
 
@@ -253,11 +353,11 @@ type Pending =
 /// Typed save / restore on top of a [`Storage`] backend.
 ///
 /// **Inserts**
-/// - resource: internal persistence registrations
+/// - resource: `PersistenceHandle` and internal persistence registrations
 /// - system:   none
 /// - view:     none
 /// - entity:   none
-/// - hooks:    `build` (installs the registry, restores tracked items)
+/// - hooks:    `build` (installs the registry and handle, restores tracked items)
 ///   / `post_render` (autosave when due) / `on_suspend` (flush) /
 ///   `on_quit` (flush)
 pub struct PersistencePlugin<S: Storage + 'static> {
@@ -363,44 +463,49 @@ impl<S: Storage + 'static> PersistencePlugin<S> {
         self.autosave.configure(interval);
         self
     }
+
     pub(crate) fn install(&mut self, world: &mut World) {
         let storage = self
             .storage
             .take()
             .expect("PersistencePlugin::build called twice");
-        let mut registry = PersistenceRegistry {
-            storage: Box::new(storage),
-            items: Vec::new(),
-            autosave: core::mem::take(&mut self.autosave),
-            models: Vec::new(),
-            codecs: core::mem::take(&mut self.codecs),
-            output: Vec::new(),
-            enabled: self.enabled,
-        };
-        registry.autosave.reset(clock_ns(world));
-        // No MonoClock → autosave never ticks; on_suspend/on_quit still flush.
-        if registry.autosave.enabled() && world.resource::<crate::ecs::MonoClock>().is_none() {
-            crate::warn!(
-                target: "mirui::persistence",
-                "PersistencePlugin: autosave set but no MonoClock resource installed; \
-                 periodic flushes will not fire. Configure AppBuilder::clock(...) \
-                 on no_std targets. on_suspend / on_quit flushes still work."
-            );
+        let mut registry = PersistenceRegistry::new(
+            Box::new(storage),
+            core::mem::take(&mut self.autosave),
+            core::mem::take(&mut self.codecs),
+            self.enabled,
+        );
+        {
+            let mut core = registry.core.borrow_mut();
+            core.autosave.reset(clock_ns(world));
+            // No MonoClock → autosave never ticks; on_suspend/on_quit still flush.
+            if core.autosave.enabled() && world.resource::<crate::ecs::MonoClock>().is_none() {
+                crate::warn!(
+                    target: "mirui::persistence",
+                    "PersistencePlugin: autosave set but no MonoClock resource installed; \
+                     periodic flushes will not fire. Configure AppBuilder::clock(...) \
+                     on no_std targets. on_suspend / on_quit flushes still work."
+                );
+            }
         }
         for register in self.pending.drain(..) {
             if let Err(error) = register(&mut registry, world) {
                 crate::warn!(target: "mirui::persistence", "persistence registration failed: {error}");
             }
         }
+        let handle = registry.handle(world.id());
+        world.insert_resource(handle);
         world.insert_resource(registry);
     }
 }
 
 pub(crate) fn flush_due(world: &mut World) {
     let now_ns = clock_ns(world);
-    let due = world
-        .resource_mut::<PersistenceRegistry>()
-        .is_some_and(|reg| reg.enabled && reg.autosave.due(now_ns));
+    let due = world.resource::<PersistenceRegistry>().is_some_and(|reg| {
+        reg.core
+            .try_borrow_mut()
+            .is_ok_and(|mut core| core.enabled && core.autosave.due(now_ns))
+    });
     if due {
         flush_and_stamp(world, now_ns);
     }
@@ -419,13 +524,17 @@ fn clock_ns(world: &World) -> Option<u64> {
 
 fn flush_and_stamp(world: &mut World, now_ns: Option<u64>) {
     world.with_resource_box::<PersistenceRegistry, _>(|registry, world| {
-        if !registry.enabled {
+        let Ok(mut core) = registry.core.try_borrow_mut() else {
+            return;
+        };
+        if !core.enabled {
             return;
         }
-        if let Err(error) = registry.save_all(world) {
+        let result = core.save_all_inner(world.id(), Some(world));
+        if let Err(error) = core.record_save_result(result) {
             crate::warn!(target: "mirui::persistence", "persistence save failed: {error}");
         }
-        registry.autosave.reset(now_ns);
+        core.autosave.reset(now_ns);
     });
 }
 

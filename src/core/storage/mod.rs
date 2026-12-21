@@ -29,9 +29,11 @@ use alloc::vec::Vec;
 mod file;
 
 mod memory;
+mod shared;
 mod stream;
 
 pub use memory::MemoryStorage;
+pub use shared::SharedStorage;
 pub use stream::{Reader, StreamingStorage, Writer};
 
 #[cfg(all(feature = "web-canvas", target_arch = "wasm32"))]
@@ -98,6 +100,14 @@ pub trait Storage {
         Self: Sized + 'static,
     {
         alloc::boxed::Box::new(self)
+    }
+
+    /// Wrap this backend in a clonable [`SharedStorage`] handle.
+    fn into_shared(self) -> SharedStorage
+    where
+        Self: Sized + 'static,
+    {
+        SharedStorage::new(self)
     }
 }
 

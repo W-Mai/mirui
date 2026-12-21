@@ -87,12 +87,20 @@ fn save(world: &mut World, key: Option<&str>) -> Result<(), PersistenceError> {
     world
         .with_resource_box::<PersistenceRegistry, _>(|registry, world| match key {
             Some(key) => {
-                let item = registry
+                let mut core = registry.core.borrow_mut();
+                let core = &mut *core;
+                let item = core
                     .models
                     .iter_mut()
                     .find(|entry| entry.key == key && entry.endpoint.is_alive())
                     .ok_or(PersistenceError::Unregistered)?;
-                item.save(world, &mut *registry.storage, &mut registry.output, true)
+                item.save(
+                    world.id(),
+                    Some(world),
+                    &mut *core.storage,
+                    &mut core.output,
+                    true,
+                )
             }
             None => registry.save_all(world),
         })

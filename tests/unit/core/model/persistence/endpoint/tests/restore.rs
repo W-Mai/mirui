@@ -93,7 +93,7 @@ fn restore_publishes_the_complete_tree_without_extracting_or_delivering_effects(
     // This storage clones its byte buffer once; preparing and applying the static tree adds no allocation.
     assert_eq!(
         tracked_allocations(|| {
-            assert_eq!(endpoint.restore(&world, "parent", &store), Ok(true));
+            assert_eq!(endpoint.restore(world.id(), "parent", &store), Ok(true));
         }),
         1
     );
@@ -138,10 +138,10 @@ fn missing_and_invalid_records_leave_data_and_candidate_unchanged() {
         reads: Cell::new(0),
         bytes: None,
     };
-    assert_eq!(endpoint.restore(&world, "state", &store), Ok(false));
+    assert_eq!(endpoint.restore(world.id(), "state", &store), Ok(false));
     store.bytes = Some(vec![0, 1, 2]);
     assert_eq!(
-        endpoint.restore(&world, "state", &store),
+        endpoint.restore(world.id(), "state", &store),
         Err(PersistenceError::InvalidArchive)
     );
     assert_eq!(handle.value(), 7);
@@ -161,24 +161,24 @@ fn foreign_busy_read_only_and_retired_roots_are_rejected_before_reading_storage(
         bytes: None,
     };
     assert_eq!(
-        endpoint.restore(&World::new(), "state", &store),
+        endpoint.restore(World::new().id(), "state", &store),
         Err(PersistenceError::WrongOwner)
     );
     let borrow = registration.root.value.borrow();
     assert_eq!(
-        endpoint.restore(&world, "state", &store),
+        endpoint.restore(world.id(), "state", &store),
         Err(PersistenceError::ModelBusy)
     );
     drop(borrow);
     let read_only = crate::core::reactive::ModelReadOnlyGuard::enter();
     assert_eq!(
-        endpoint.restore(&world, "state", &store),
+        endpoint.restore(world.id(), "state", &store),
         Err(PersistenceError::ModelBusy)
     );
     drop(read_only);
     drop(registration);
     assert_eq!(
-        endpoint.restore(&world, "state", &store),
+        endpoint.restore(world.id(), "state", &store),
         Err(PersistenceError::Unregistered)
     );
     assert_eq!(store.reads.get(), 0);
@@ -216,12 +216,12 @@ fn active_member_iteration_blocks_whole_root_restore_without_storage_io() {
     let rows = handle.rows();
     let iterator = rows.iter();
     assert_eq!(
-        endpoint.restore(&world, "root", &store),
+        endpoint.restore(world.id(), "root", &store),
         Err(PersistenceError::ModelBusy)
     );
     assert_eq!(store.reads.get(), 0);
     drop(iterator);
-    assert_eq!(endpoint.restore(&world, "root", &store), Ok(false));
+    assert_eq!(endpoint.restore(world.id(), "root", &store), Ok(false));
     assert_eq!(store.reads.get(), 1);
 }
 impl ModelCodec for FaultyCodec {
@@ -256,7 +256,7 @@ fn failed_preparation_does_not_poison_but_unwound_application_does() {
         },
     );
     assert_eq!(
-        fail.restore(&world, "state", &store),
+        fail.restore(world.id(), "state", &store),
         Err(PersistenceError::Capacity)
     );
     assert_eq!(handle.value(), 7);
@@ -269,15 +269,17 @@ fn failed_preparation_does_not_poison_but_unwound_application_does() {
         },
     );
     assert!(
-        std::panic::catch_unwind(std::panic::AssertUnwindSafe(
-            || panic.restore(&world, "state", &store)
-        ))
+        std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| panic.restore(
+            world.id(),
+            "state",
+            &store
+        )))
         .is_err()
     );
     assert!(registration.root.poisoned.get());
     assert!(!registration.root.updating.get());
     assert_eq!(
-        panic.restore(&world, "state", &store),
+        panic.restore(world.id(), "state", &store),
         Err(PersistenceError::Poisoned)
     );
 }
@@ -301,7 +303,7 @@ fn retirement_during_prepare_never_applies_the_prepared_patch() {
         bytes: Some(Vec::new()),
     };
     assert_eq!(
-        endpoint.restore(&world, "state", &store),
+        endpoint.restore(world.id(), "state", &store),
         Err(PersistenceError::Unregistered)
     );
     assert_eq!(root.value.borrow().value, 7);

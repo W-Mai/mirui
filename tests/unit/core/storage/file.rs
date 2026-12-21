@@ -183,3 +183,117 @@ fn temporary_path_never_aliases_a_tmp_extension_destination() {
     let path = Path::new("settings.tmp");
     assert_eq!(temporary_path(path), Path::new("settings.tmp.tmp"));
 }
+
+#[test]
+fn app_data_dir_validates_name_and_resolves_platform_directory() {
+    for bad in ["", ".", "..", "a/b", "a\\b", "bad\0name"] {
+        assert!(FileStorage::app_data_dir(bad).is_none(), "{bad:?}");
+        assert_eq!(
+            FileStorage::open_app_data(bad, "save.bin").err(),
+            Some(StorageError::Unavailable)
+        );
+        assert_eq!(
+            FileStorage::open_app_data("mirui-test-app", bad).err(),
+            Some(StorageError::Unavailable)
+        );
+    }
+    if let Some(dir) = FileStorage::app_data_dir("mirui-test-app") {
+        assert_eq!(
+            dir.file_name().and_then(|s| s.to_str()),
+            Some("mirui-test-app")
+        );
+        #[cfg(any(target_os = "macos", target_os = "ios"))]
+        assert!(dir.ends_with(Path::new("Library/Application Support/mirui-test-app")));
+    }
+}
+
+#[test]
+fn open_or_quarantine_preserves_corrupt_files_sequentially_and_starts_fresh() {
+    let path = tmp_path("quarantine");
+    let clean_quarantines = |base: &Path| {
+        let _ = fs::remove_file(base);
+        for index in 0..QUARANTINE_LIMIT {
+            let mut name = base.as_os_str().to_owned();
+            name.push(format!(".corrupt-{index}"));
+            let _ = fs::remove_file(PathBuf::from(name));
+        }
+    };
+    clean_quarantines(&path);
+
+    // Valid or missing file opens without quarantining anything.
+    let (mut store, moved) = FileStorage::open_or_quarantine(&path).unwrap();
+    assert!(moved.is_none());
+    assert_eq!(store.path(), path.as_path());
+    store.write("ok", b"good").unwrap();
+    drop(store);
+
+    // First corrupt payload moves to .corrupt-0, preserving bytes intact.
+    fs::write(&path, b"corrupt-payload-0").unwrap();
+    let (mut fresh, aside0) = FileStorage::open_or_quarantine(&path).unwrap();
+    let aside0 = aside0.expect("first corrupt file quarantined");
+    assert_eq!(fs::read(&aside0).unwrap(), b"corrupt-payload-0");
+    assert_eq!(fresh.read("ok"), Ok(None));
+    fresh.write("ok", b"recovered").unwrap();
+    drop(fresh);
+
+    // Second corrupt payload moves to .corrupt-1 without clobbering .corrupt-0.
+    fs::write(&path, b"corrupt-payload-1").unwrap();
+    let (_fresh2, aside1) = FileStorage::open_or_quarantine(&path).unwrap();
+    let aside1 = aside1.expect("second corrupt file quarantined");
+    assert_ne!(aside0, aside1);
+    assert_eq!(fs::read(&aside0).unwrap(), b"corrupt-payload-0");
+    assert_eq!(fs::read(&aside1).unwrap(), b"corrupt-payload-1");
+
+    // Exhausting all 16 slots fails with Capacity without deleting the file.
+    for index in 2..QUARANTINE_LIMIT {
+        let mut name = path.as_os_str().to_owned();
+        name.push(format!(".corrupt-{index}"));
+        fs::write(PathBuf::from(name), b"slot").unwrap();
+    }
+    fs::write(&path, b"corrupt-overflow").unwrap();
+    assert_eq!(
+        FileStorage::open_or_quarantine(&path).err(),
+        Some(StorageError::Capacity)
+    );
+    assert_eq!(fs::read(&path).unwrap(), b"corrupt-overflow");
+
+    clean_quarantines(&path);
+
+    // Non-InvalidData error (directory at store path) propagates untouched.
+    let dir_path = tmp_path("quarantine_dir");
+    let _ = fs::remove_dir_all(&dir_path);
+    fs::create_dir(&dir_path).unwrap();
+    assert_eq!(
+        FileStorage::open_or_quarantine(&dir_path).err(),
+        Some(StorageError::Io)
+    );
+    assert!(dir_path.is_dir());
+    let _ = fs::remove_dir(&dir_path);
+}
+
+#[test]
+fn shared_file_storage_serializes_plugin_and_auxiliary_writes() {
+    let path = tmp_path("shared_file");
+    let shared = FileStorage::open(&path).unwrap().into_shared();
+    let mut a = shared.clone();
+    let mut b = shared.clone();
+    a.write("profile", b"p1").unwrap();
+    b.write("run", b"r1").unwrap();
+    assert_eq!(
+        b.read("profile").unwrap().as_deref(),
+        Some(b"p1".as_slice())
+    );
+    assert_eq!(a.read("run").unwrap().as_deref(), Some(b"r1".as_slice()));
+    drop((a, b, shared));
+    let reopened = FileStorage::open(&path).unwrap();
+    assert_eq!(
+        reopened.read("profile").unwrap().as_deref(),
+        Some(b"p1".as_slice())
+    );
+    assert_eq!(
+        reopened.read("run").unwrap().as_deref(),
+        Some(b"r1".as_slice())
+    );
+    drop(reopened);
+    let _ = fs::remove_file(&path);
+}

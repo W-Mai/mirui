@@ -55,3 +55,19 @@ fn kv_codec_rejects_ambiguous_records_and_unrepresentable_lengths() {
     map.insert("x".repeat(u16::MAX as usize + 1), vec![]);
     assert_eq!(encode_kv(&map), Err(StorageError::Capacity));
 }
+
+#[test]
+fn shared_storage_clones_share_one_backend() {
+    let mut a = MemoryStorage::new().into_shared();
+    let mut b = a.clone();
+    assert_eq!(a.write("profile", b"v1"), Ok(WriteOutcome::Written));
+    assert_eq!(
+        b.read("profile").unwrap().as_deref(),
+        Some(b"v1".as_slice())
+    );
+    assert_eq!(b.write("run", b"chk"), Ok(WriteOutcome::Written));
+    assert_eq!(a.read("run").unwrap().as_deref(), Some(b"chk".as_slice()));
+    assert_eq!(a.write("run", b"chk"), Ok(WriteOutcome::Unchanged));
+    b.remove("profile").unwrap();
+    assert_eq!(a.read("profile"), Ok(None));
+}

@@ -1,15 +1,15 @@
 use alloc::{borrow::Cow, boxed::Box, vec::Vec};
 
 use super::{
-    FieldCodec, ModelCodec, PersistenceError, PersistenceRegistry, PersistenceStatus,
-    archive::Schema, value::PersistValue,
+    FieldCodec, ModelCodec, PersistenceCore, PersistenceError, PersistenceRegistry,
+    PersistenceStatus, archive::Schema, value::PersistValue,
 };
 use crate::{
     core::{
         model::{self, Candidate, Model, PersistModel, PersistenceEndpoint, PersistenceTarget},
         storage::{Storage, WriteOutcome},
     },
-    ecs::World,
+    ecs::{World, world::WorldId},
 };
 
 #[cfg(all(test, feature = "std"))]
@@ -20,16 +20,17 @@ pub(super) trait ModelEndpoint {
     fn matches(&self, reference: &PersistenceTarget) -> bool;
     fn restore(
         &self,
-        world: &World,
+        owner: WorldId,
         key: &str,
         storage: &dyn Storage,
     ) -> Result<bool, PersistenceError>;
     fn is_alive(&self) -> bool;
-    fn pending(&self, world: &World) -> Result<bool, PersistenceError>;
+    fn pending(&self, owner: WorldId) -> Result<bool, PersistenceError>;
     fn mark_pending(&self);
     fn save(
         &self,
-        world: &World,
+        owner: WorldId,
+        world: Option<&World>,
         key: &str,
         storage: &mut dyn Storage,
         output: &mut Vec<u8>,
@@ -46,30 +47,31 @@ where
     }
     fn restore(
         &self,
-        world: &World,
+        owner: WorldId,
         key: &str,
         storage: &dyn Storage,
     ) -> Result<bool, PersistenceError> {
-        self.restore(world, key, storage)
+        self.restore(owner, key, storage)
     }
     fn is_alive(&self) -> bool {
         self.is_alive()
     }
-    fn pending(&self, world: &World) -> Result<bool, PersistenceError> {
-        self.pending(world)
+    fn pending(&self, owner: WorldId) -> Result<bool, PersistenceError> {
+        self.pending(owner)
     }
     fn mark_pending(&self) {
         self.mark_pending();
     }
     fn save(
         &self,
-        world: &World,
+        owner: WorldId,
+        _world: Option<&World>,
         key: &str,
         storage: &mut dyn Storage,
         output: &mut Vec<u8>,
         force: bool,
     ) -> Result<Option<WriteOutcome>, PersistenceError> {
-        self.save(world, key, storage, output, force)
+        self.save(owner, key, storage, output, force)
     }
 }
 
@@ -94,8 +96,8 @@ impl ModelEntry {
         }
     }
 
-    pub fn status(&self, world: &World) -> PersistenceStatus {
-        let pending = self.endpoint.pending(world);
+    pub fn status(&self, owner: WorldId) -> PersistenceStatus {
+        let pending = self.endpoint.pending(owner);
         let error = pending.err().or(self.last_error).or(self.protected);
         if let Some(error) = error {
             PersistenceStatus::Failed {
@@ -111,10 +113,10 @@ impl ModelEntry {
 
     pub fn restore(
         &mut self,
-        world: &World,
+        owner: WorldId,
         storage: &dyn Storage,
     ) -> Result<(), PersistenceError> {
-        let result = self.endpoint.restore(world, &self.key, storage);
+        let result = self.endpoint.restore(owner, &self.key, storage);
         match result {
             Ok(true) => {
                 self.last_error = None;
@@ -140,7 +142,8 @@ impl ModelEntry {
 
     pub fn save(
         &mut self,
-        world: &World,
+        owner: WorldId,
+        world: Option<&World>,
         storage: &mut dyn Storage,
         output: &mut Vec<u8>,
         force: bool,
@@ -149,7 +152,10 @@ impl ModelEntry {
             self.last_error = Some(error);
             return Err(error);
         }
-        match self.endpoint.save(world, &self.key, storage, output, force) {
+        match self
+            .endpoint
+            .save(owner, world, &self.key, storage, output, force)
+        {
             Ok(Some(_)) => {
                 self.last_error = None;
                 self.protected = None;
@@ -164,7 +170,7 @@ impl ModelEntry {
     }
 }
 
-impl PersistenceRegistry {
+impl PersistenceCore {
     pub(super) fn check_key(&self, key: &str) -> Result<(), PersistenceError> {
         if key.is_empty() {
             return Err(PersistenceError::InvalidKey);
@@ -180,6 +186,49 @@ impl PersistenceRegistry {
         Ok(())
     }
 
+    pub(super) fn save_model_target(
+        &mut self,
+        owner: WorldId,
+        world: Option<&World>,
+        target: Option<PersistenceTarget>,
+    ) -> Result<(), PersistenceError> {
+        let target = target.ok_or(PersistenceError::Unregistered)?;
+        if target.owner != owner {
+            return Err(PersistenceError::WrongOwner);
+        }
+        if !self.enabled {
+            return Err(PersistenceError::Disabled);
+        }
+        let index = self
+            .models
+            .iter()
+            .position(|entry| entry.endpoint.matches(&target))
+            .ok_or(PersistenceError::Unregistered)?;
+        self.models[index].save(owner, world, &mut *self.storage, &mut self.output, true)
+    }
+
+    pub(super) fn restore_model_target(
+        &mut self,
+        owner: WorldId,
+        target: Option<PersistenceTarget>,
+    ) -> Result<(), PersistenceError> {
+        let target = target.ok_or(PersistenceError::Unregistered)?;
+        if target.owner != owner {
+            return Err(PersistenceError::WrongOwner);
+        }
+        if !self.enabled {
+            return Err(PersistenceError::Disabled);
+        }
+        let index = self
+            .models
+            .iter()
+            .position(|entry| entry.endpoint.matches(&target))
+            .ok_or(PersistenceError::Unregistered)?;
+        self.models[index].restore(owner, &*self.storage)
+    }
+}
+
+impl PersistenceRegistry {
     pub(crate) fn register_model<M>(
         &mut self,
         world: &mut World,
@@ -189,10 +238,11 @@ impl PersistenceRegistry {
     where
         M: PersistModel + PersistValue + Model<Persistence = Candidate>,
     {
-        if let Err(error) = self.check_key(&key) {
+        if let Err(error) = self.core.borrow().check_key(&key) {
             return reject_registration(world, value, error);
         }
-        if let Some(codec) = self.codecs.find::<M>() {
+        let codec = self.core.borrow().codecs.find::<M>();
+        if let Some(codec) = codec {
             return codec.register(self, world, value, key);
         }
         if !matches!(M::SCHEMA, Schema::Record(fields) if !fields.is_empty()) {
@@ -212,20 +262,23 @@ impl PersistenceRegistry {
         M: Model<Persistence = Candidate>,
         C: ModelCodec<Model = M>,
     {
-        let restored = if self.enabled {
-            self.storage
-                .read(&key)
-                .map_err(Into::into)
-                .and_then(|bytes| {
-                    let Some(bytes) = bytes else {
-                        return Ok(false);
-                    };
-                    let prepared = codec.prepare(&value, &bytes)?;
-                    codec.apply(&mut value, prepared);
-                    Ok(true)
-                })
-        } else {
-            Ok(false)
+        let restored = {
+            let core = self.core.borrow();
+            if core.enabled {
+                core.storage
+                    .read(&key)
+                    .map_err(Into::into)
+                    .and_then(|bytes| {
+                        let Some(bytes) = bytes else {
+                            return Ok(false);
+                        };
+                        let prepared = codec.prepare(&value, &bytes)?;
+                        codec.apply(&mut value, prepared);
+                        Ok(true)
+                    })
+            } else {
+                Ok(false)
+            }
         };
         let protected = restored.as_ref().err().copied();
         if let Some(error) = protected {
@@ -233,9 +286,12 @@ impl PersistenceRegistry {
         }
         let (registration, handle) = model::register(world, value);
         let endpoint = registration.save_endpoint(codec, restored == Ok(true));
-        self.models.retain(|item| item.endpoint.is_alive());
-        self.models
-            .push(ModelEntry::new(key, Box::new(endpoint), protected));
+        {
+            let mut core = self.core.borrow_mut();
+            core.models.retain(|item| item.endpoint.is_alive());
+            core.models
+                .push(ModelEntry::new(key, Box::new(endpoint), protected));
+        }
         let entity = world.spawn_empty();
         world.insert(entity, registration);
         handle

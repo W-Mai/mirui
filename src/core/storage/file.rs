@@ -130,7 +130,63 @@ impl Directory {
     }
 }
 
+const QUARANTINE_LIMIT: usize = 16;
+
+fn is_single_path_component(name: &str) -> bool {
+    !name.is_empty() && name != "." && name != ".." && !name.contains(['/', '\\', '\0'])
+}
+
+fn env_path(name: &str) -> Option<PathBuf> {
+    std::env::var_os(name)
+        .filter(|value| !value.is_empty())
+        .map(PathBuf::from)
+}
+
+fn quarantine_corrupt_file(path: &Path) -> Result<PathBuf, StorageError> {
+    for index in 0..QUARANTINE_LIMIT {
+        let mut name = path.as_os_str().to_owned();
+        name.push(alloc::format!(".corrupt-{index}"));
+        let aside = PathBuf::from(name);
+        if aside.try_exists().map_err(io_error)? {
+            continue;
+        }
+        fs::rename(path, &aside).map_err(io_error)?;
+        return Ok(aside);
+    }
+    Err(StorageError::Capacity)
+}
+
 impl FileStorage {
+    /// Returns the filesystem path backing this store.
+    pub fn path(&self) -> &Path {
+        &self.path
+    }
+
+    /// Resolves the platform user data directory for `app_name`:
+    /// - macOS / iOS: `$HOME/Library/Application Support/<app_name>`
+    /// - Windows: `%APPDATA%\<app_name>`
+    /// - Other Unix/Linux: `$XDG_DATA_HOME/<app_name>` (when absolute), else `$HOME/.local/share/<app_name>`
+    ///
+    /// Returns `None` if `app_name` is not a single safe path component or the
+    /// required environment variable is unset.
+    pub fn app_data_dir(app_name: &str) -> Option<PathBuf> {
+        if !is_single_path_component(app_name) {
+            return None;
+        }
+        let base = if cfg!(any(target_os = "macos", target_os = "ios")) {
+            env_path("HOME")?
+                .join("Library")
+                .join("Application Support")
+        } else if cfg!(target_os = "windows") {
+            env_path("APPDATA")?
+        } else {
+            env_path("XDG_DATA_HOME")
+                .filter(|path| path.is_absolute())
+                .or_else(|| env_path("HOME").map(|home| home.join(".local").join("share")))?
+        };
+        Some(base.join(app_name))
+    }
+
     /// Validate the index, leaving values on disk. Only a missing file starts empty.
     pub fn open(path: impl Into<PathBuf>) -> Result<Self, StorageError> {
         let path = path.into();
@@ -139,6 +195,49 @@ impl FileStorage {
             path,
             syncer: Arc::default(),
         })
+    }
+
+    /// Open a store at `<app_data_dir(app_name)>/<file_name>`.
+    pub fn open_app_data(app_name: &str, file_name: &str) -> Result<Self, StorageError> {
+        if !is_single_path_component(file_name) {
+            return Err(StorageError::Unavailable);
+        }
+        let dir = Self::app_data_dir(app_name).ok_or(StorageError::Unavailable)?;
+        Self::open(dir.join(file_name))
+    }
+
+    /// Open `path`, quarantining a corrupt store instead of blocking startup.
+    ///
+    /// When `path` fails index validation with [`StorageError::InvalidData`],
+    /// the unreadable file is moved intact to the first unused
+    /// `<path>.corrupt-<n>` (`0..16`) beside it and a fresh store is opened.
+    /// Other errors (such as permission or I/O failures) propagate untouched.
+    pub fn open_or_quarantine(
+        path: impl Into<PathBuf>,
+    ) -> Result<(Self, Option<PathBuf>), StorageError> {
+        let path = path.into();
+        match Self::open(&path) {
+            Ok(storage) => Ok((storage, None)),
+            Err(StorageError::InvalidData) => {
+                let aside = quarantine_corrupt_file(&path)?;
+                let storage = Self::open(path)?;
+                Ok((storage, Some(aside)))
+            }
+            Err(error) => Err(error),
+        }
+    }
+
+    /// Open `<app_data_dir(app_name)>/<file_name>`, quarantining a corrupt file
+    /// as in [`Self::open_or_quarantine`].
+    pub fn open_app_data_or_quarantine(
+        app_name: &str,
+        file_name: &str,
+    ) -> Result<(Self, Option<PathBuf>), StorageError> {
+        if !is_single_path_component(file_name) {
+            return Err(StorageError::Unavailable);
+        }
+        let dir = Self::app_data_dir(app_name).ok_or(StorageError::Unavailable)?;
+        Self::open_or_quarantine(dir.join(file_name))
     }
 
     fn replace(&self, key: &str, remove: bool) -> Result<Option<FileWrite>, StorageError> {

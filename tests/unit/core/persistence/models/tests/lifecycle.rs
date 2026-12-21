@@ -43,10 +43,12 @@ fn failed_saves_retry_at_save_boundaries_and_disabled_lifecycle_performs_no_io()
     NOW.set(0);
     let store = Store::default();
     let events = Rc::new(RefCell::new(VecDeque::new()));
-    let mut app = App::new(LifecycleSurface {
+    let mut app = App::builder(LifecycleSurface {
         frame: FramebufSurface::new(16, 16, |_, _| {}),
         events: events.clone(),
-    });
+    })
+    .without_clock()
+    .build();
     app.add_resource(crate::ecs::MonoClock::new(|| NOW.get()));
     app.add_plugin(PersistencePlugin::new(store.clone()).autosave(1));
     app.spawn_root().id();
@@ -109,10 +111,12 @@ fn failed_saves_retry_at_save_boundaries_and_disabled_lifecycle_performs_no_io()
 fn suspend_and_quit_save_current_models_without_an_autosave_clock() {
     let store = Store::default();
     let events = Rc::new(RefCell::new(VecDeque::new()));
-    let mut app = App::new(LifecycleSurface {
+    let mut app = App::builder(LifecycleSurface {
         frame: FramebufSurface::new(16, 16, |_, _| {}),
         events: events.clone(),
-    });
+    })
+    .without_clock()
+    .build();
     app.add_plugin(PersistencePlugin::new(store.clone()).autosave(1));
     app.spawn_root().id();
     let model = app.add_model(settings(4)).finish();

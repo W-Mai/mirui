@@ -81,12 +81,12 @@ fn write_receipts_control_candidates_and_reuse_encoding_capacity() {
     let mut store = Store::default();
     let mut output = Vec::new();
     assert_eq!(
-        endpoint.save(&world, "state", &mut store, &mut output, false),
+        endpoint.save(world.id(), "state", &mut store, &mut output, false),
         Ok(Some(WriteOutcome::Written))
     );
     assert!(!candidate.pending());
     assert_eq!(
-        endpoint.save(&world, "state", &mut store, &mut output, false),
+        endpoint.save(world.id(), "state", &mut store, &mut output, false),
         Ok(None)
     );
     assert_eq!(store.writes, 1);
@@ -94,7 +94,7 @@ fn write_receipts_control_candidates_and_reuse_encoding_capacity() {
     assert_eq!(
         tracked_allocations(|| {
             assert_eq!(
-                endpoint.save(&world, "state", &mut store, &mut output, false),
+                endpoint.save(world.id(), "state", &mut store, &mut output, false),
                 Ok(Some(WriteOutcome::Unchanged))
             );
         }),
@@ -104,18 +104,18 @@ fn write_receipts_control_candidates_and_reuse_encoding_capacity() {
     handle.increment();
     store.fail = true;
     assert_eq!(
-        endpoint.save(&world, "state", &mut store, &mut output, false),
+        endpoint.save(world.id(), "state", &mut store, &mut output, false),
         Err(PersistenceError::Storage(StorageError::Io))
     );
     assert!(candidate.pending());
     store.fail = false;
     assert_eq!(
-        endpoint.save(&world, "state", &mut store, &mut output, false),
+        endpoint.save(world.id(), "state", &mut store, &mut output, false),
         Ok(Some(WriteOutcome::Written))
     );
     assert!(!candidate.pending());
     assert_eq!(
-        endpoint.save(&world, "state", &mut store, &mut output, true),
+        endpoint.save(world.id(), "state", &mut store, &mut output, true),
         Ok(Some(WriteOutcome::Unchanged))
     );
     assert_eq!(store.writes, 5);
@@ -132,7 +132,7 @@ fn mutation_during_storage_write_cannot_acknowledge_newer_data() {
     };
     let mut output = Vec::new();
     endpoint
-        .save(&world, "state", &mut store, &mut output, false)
+        .save(world.id(), "state", &mut store, &mut output, false)
         .unwrap();
     assert!(registration.root.persistence.pending());
     assert_eq!(registration.root.value.borrow().value, 8);
@@ -143,7 +143,7 @@ fn mutation_during_storage_write_cannot_acknowledge_newer_data() {
     assert_eq!(stored.value, 7);
     store.on_write = None;
     endpoint
-        .save(&world, "state", &mut store, &mut output, false)
+        .save(world.id(), "state", &mut store, &mut output, false)
         .unwrap();
     assert!(!registration.root.persistence.pending());
 }
@@ -156,18 +156,18 @@ fn failed_explicit_save_becomes_retryable_even_for_a_clean_root() {
     let mut store = Store::default();
     let mut output = Vec::new();
     endpoint
-        .save(&world, "state", &mut store, &mut output, false)
+        .save(world.id(), "state", &mut store, &mut output, false)
         .unwrap();
     assert!(!registration.root.persistence.pending());
     store.fail = true;
     assert_eq!(
-        endpoint.save(&world, "state", &mut store, &mut output, true),
+        endpoint.save(world.id(), "state", &mut store, &mut output, true),
         Err(PersistenceError::Storage(StorageError::Io))
     );
     assert!(registration.root.persistence.pending());
     store.fail = false;
     assert_eq!(
-        endpoint.save(&world, "state", &mut store, &mut output, false),
+        endpoint.save(world.id(), "state", &mut store, &mut output, false),
         Ok(Some(WriteOutcome::Unchanged))
     );
     assert!(!registration.root.persistence.pending());
@@ -184,35 +184,35 @@ fn invalid_roots_never_reach_storage() {
     let mut output = Vec::new();
     let foreign = World::new();
     assert_eq!(
-        endpoint.save(&foreign, "state", &mut store, &mut output, true),
+        endpoint.save(foreign.id(), "state", &mut store, &mut output, true),
         Err(PersistenceError::WrongOwner)
     );
     let borrow = root.value.borrow_mut();
     assert_eq!(
-        endpoint.save(&world, "state", &mut store, &mut output, true),
+        endpoint.save(world.id(), "state", &mut store, &mut output, true),
         Err(PersistenceError::ModelBusy)
     );
     drop(borrow);
     root.updating.set(true);
     assert_eq!(
-        endpoint.save(&world, "state", &mut store, &mut output, true),
+        endpoint.save(world.id(), "state", &mut store, &mut output, true),
         Err(PersistenceError::ModelBusy)
     );
     root.updating.set(false);
     assert!(std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| handle.panic())).is_err());
     assert_eq!(
-        endpoint.save(&world, "state", &mut store, &mut output, true),
+        endpoint.save(world.id(), "state", &mut store, &mut output, true),
         Err(PersistenceError::Poisoned)
     );
     drop(registration);
     assert_eq!(
-        endpoint.save(&world, "state", &mut store, &mut output, true),
+        endpoint.save(world.id(), "state", &mut store, &mut output, true),
         Err(PersistenceError::Unregistered)
     );
     drop(root);
     assert!(weak.upgrade().is_none());
     assert_eq!(
-        endpoint.save(&world, "state", &mut store, &mut output, true),
+        endpoint.save(world.id(), "state", &mut store, &mut output, true),
         Err(PersistenceError::Unregistered)
     );
     assert_eq!(store.writes, 0);
@@ -266,7 +266,7 @@ fn custom_codec_owns_complete_bytes_and_failed_encoding_never_writes() {
     let mut store = Store::default();
     let mut output = alloc::vec![1, 2, 3];
     assert_eq!(
-        endpoint.save(&world, "state", &mut store, &mut output, false),
+        endpoint.save(world.id(), "state", &mut store, &mut output, false),
         Err(PersistenceError::Encoding)
     );
     assert!(output.is_empty());
@@ -274,7 +274,7 @@ fn custom_codec_owns_complete_bytes_and_failed_encoding_never_writes() {
     assert!(registration.root.persistence.pending());
     codec.fail.set(false);
     endpoint
-        .save(&world, "state", &mut store, &mut output, false)
+        .save(world.id(), "state", &mut store, &mut output, false)
         .unwrap();
     assert_eq!(store.bytes, [0xff, 7]);
     assert!(!registration.root.persistence.pending());
@@ -310,7 +310,7 @@ fn retirement_during_encoding_prevents_storage_access() {
     let mut store = Store::default();
     let mut output = Vec::new();
     assert_eq!(
-        endpoint.save(&world, "state", &mut store, &mut output, false),
+        endpoint.save(world.id(), "state", &mut store, &mut output, false),
         Err(PersistenceError::Unregistered)
     );
     assert!(output.is_empty());
@@ -354,7 +354,7 @@ fn deferred_encoding_discards_partial_output_and_reuses_capacity_until_saved() {
         tracked_allocations(|| {
             for force in [false, true] {
                 assert_eq!(
-                    endpoint.save(&world, "state", &mut store, &mut output, force),
+                    endpoint.save(world.id(), "state", &mut store, &mut output, force),
                     Ok(None)
                 );
                 assert!(output.is_empty());
@@ -367,7 +367,7 @@ fn deferred_encoding_discards_partial_output_and_reuses_capacity_until_saved() {
     assert_eq!(store.writes, 0);
     codec.outcome.set(EncodeOutcome::Encoded);
     assert_eq!(
-        endpoint.save(&world, "state", &mut store, &mut output, false),
+        endpoint.save(world.id(), "state", &mut store, &mut output, false),
         Ok(Some(WriteOutcome::Written))
     );
     assert_eq!(store.bytes, [0xff, 7]);

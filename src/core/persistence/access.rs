@@ -1,8 +1,8 @@
 use super::{
-    IntoDuration, SaveTarget,
+    IntoDuration, PersistenceError, PersistenceHandle, PersistenceRegistry, PersistenceStatus,
+    SaveTarget,
     target::{SaveKind, SaveRequest, Source},
 };
-use super::{PersistenceError, PersistenceRegistry, PersistenceStatus};
 use crate::core::reactive::Signal;
 use crate::{
     core::model::{ModelHandle, PersistenceTarget, try_registered_owner},
@@ -21,10 +21,36 @@ impl<'a> Persistence<'a> {
         Self { world }
     }
 
+    /// Returns a clonable handle to the installed persistence service, if any.
+    pub fn handle(&self) -> Option<PersistenceHandle> {
+        self.world
+            .resource::<PersistenceRegistry>()
+            .map(|registry| registry.handle(self.world.id()))
+    }
+
+    /// Returns the error from the most recent save attempt, if any.
+    pub fn last_error(&self) -> Option<PersistenceError> {
+        self.last_error_signal()
+            .and_then(|signal| signal.get_untracked())
+    }
+
+    /// Reactive signal carrying the error from the most recent save attempt.
+    pub fn last_error_signal(&self) -> Option<Signal<Option<PersistenceError>>> {
+        let registry = self.world.resource::<PersistenceRegistry>()?;
+        let core = registry.core.try_borrow().ok()?;
+        Some(core.last_error.clone())
+    }
+
     /// Read registration, pending-save, and failure state without accessing storage. Disabled registrations retain their errors until IO resumes; retired handles are unregistered.
     pub fn status<H: ModelHandle>(&self, model: &H) -> PersistenceStatus {
         let Some(registry) = self.world.resource::<PersistenceRegistry>() else {
             return PersistenceStatus::Unavailable;
+        };
+        let Ok(core) = registry.core.try_borrow() else {
+            return PersistenceStatus::Failed {
+                error: PersistenceError::ModelBusy,
+                protected: false,
+            };
         };
         let Some(owner) = try_registered_owner(model) else {
             return PersistenceStatus::Unregistered;
@@ -46,17 +72,17 @@ impl<'a> Persistence<'a> {
         let Some(target) = model.access().persistence_target() else {
             return PersistenceStatus::Unregistered;
         };
-        let Some(entry) = registry
+        let Some(entry) = core
             .models
             .iter()
             .find(|entry| entry.endpoint.matches(&target))
         else {
             return PersistenceStatus::Unregistered;
         };
-        if !registry.enabled {
+        if !core.enabled {
             return PersistenceStatus::Disabled;
         }
-        entry.status(self.world)
+        entry.status(self.world.id())
     }
 
     /// Save a registered Model, Signal, resource, or non-Model key from its current data. A source registered under multiple keys requires an explicit key. Saving a Model clears failed-restore protection only after a successful write.
@@ -65,40 +91,24 @@ impl<'a> Persistence<'a> {
     }
 
     pub(super) fn save_request(&mut self, request: SaveRequest) -> Result<(), PersistenceError> {
-        if let SaveKind::Model(target) = request.0 {
-            return self.with_target(target, |registry, world, index| {
-                registry.models[index].save(
-                    world,
-                    &mut *registry.storage,
-                    &mut registry.output,
-                    true,
-                )
-            });
-        }
         self.with_registry(|registry, world| {
-            let source = match request.0 {
+            let mut core = registry
+                .core
+                .try_borrow_mut()
+                .map_err(|_| PersistenceError::ModelBusy)?;
+            let result = match request.0 {
+                SaveKind::Model(target) => core.save_model_target(world.id(), Some(world), target),
                 SaveKind::Resource { owner, ty } => {
                     if owner != world.id() {
-                        return Err(PersistenceError::WrongOwner);
+                        Err(PersistenceError::WrongOwner)
+                    } else {
+                        core.save_source(Some(world), Source::Resource(ty))
                     }
-                    Source::Resource(ty)
                 }
-                SaveKind::Signal(id) => Source::Signal(id),
-                SaveKind::Key(key) => return registry.save(world, &key),
-                SaveKind::Model(_) => unreachable!(),
+                SaveKind::Signal(id) => core.save_source(Some(world), Source::Signal(id)),
+                SaveKind::Key(key) => core.save_key(Some(world), &key),
             };
-            if !registry.enabled {
-                return Err(PersistenceError::Disabled);
-            }
-            let mut matches = registry
-                .items
-                .iter_mut()
-                .filter(|item| item.source == source);
-            let item = matches.next().ok_or(PersistenceError::Unregistered)?;
-            if matches.next().is_some() {
-                return Err(PersistenceError::AmbiguousTarget);
-            }
-            item.save(world, &mut *registry.storage)
+            core.record_save_result(result)
         })
     }
 
@@ -154,8 +164,12 @@ impl<'a> Persistence<'a> {
         &mut self,
         target: Option<PersistenceTarget>,
     ) -> Result<(), PersistenceError> {
-        self.with_target(target, |registry, world, index| {
-            registry.models[index].restore(world, &*registry.storage)
+        self.with_registry(|registry, world| {
+            let mut core = registry
+                .core
+                .try_borrow_mut()
+                .map_err(|_| PersistenceError::ModelBusy)?;
+            core.restore_model_target(world.id(), target)
         })
     }
 
@@ -179,31 +193,5 @@ impl<'a> Persistence<'a> {
         self.world
             .with_resource_box::<PersistenceRegistry, _>(operation)
             .ok_or(PersistenceError::Unavailable)?
-    }
-
-    fn with_target(
-        &mut self,
-        target: Option<PersistenceTarget>,
-        operation: impl FnOnce(
-            &mut PersistenceRegistry,
-            &mut World,
-            usize,
-        ) -> Result<(), PersistenceError>,
-    ) -> Result<(), PersistenceError> {
-        self.with_registry(|registry, world| {
-            let target = target.ok_or(PersistenceError::Unregistered)?;
-            if target.owner != world.id() {
-                return Err(PersistenceError::WrongOwner);
-            }
-            if !registry.enabled {
-                return Err(PersistenceError::Disabled);
-            }
-            let index = registry
-                .models
-                .iter()
-                .position(|entry| entry.endpoint.matches(&target))
-                .ok_or(PersistenceError::Unregistered)?;
-            operation(registry, world, index)
-        })
     }
 }
