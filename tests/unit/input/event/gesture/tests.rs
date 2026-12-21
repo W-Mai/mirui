@@ -547,3 +547,118 @@ fn scroll_claimed_suppresses_gesture() {
     assert!(events.buffer.is_empty());
     assert_eq!(rec.state, GestureState::Idle);
 }
+
+#[test]
+fn simultaneous_taps_on_distinct_widgets_both_fire() {
+    let mut rec = GestureRecognizer::new();
+    let mut events = GestureEvents::new();
+    let btn_a = entity(30);
+    let btn_b = entity(31);
+
+    down(&mut rec, 0, 20, 20, 0, Some(btn_a), &mut events);
+    down(&mut rec, 1, 200, 20, 5, Some(btn_b), &mut events);
+    assert_eq!(rec.state, GestureState::Pending);
+    assert!(events.buffer.is_empty());
+
+    up(&mut rec, 1, 200, 20, 25, &mut events);
+    assert!(matches!(
+        events.buffer.as_slice(),
+        [GestureEvent::Tap { target, .. }] if *target == btn_b
+    ));
+    events.clear();
+
+    up(&mut rec, 0, 20, 20, 40, &mut events);
+    assert!(matches!(
+        events.buffer.as_slice(),
+        [GestureEvent::Tap { target, .. }] if *target == btn_a
+    ));
+    assert_eq!(rec.state, GestureState::Idle);
+}
+
+#[test]
+fn tap_on_button_succeeds_while_another_pointer_is_dragging() {
+    let mut rec = GestureRecognizer::new();
+    let mut events = GestureEvents::new();
+    let stick = entity(32);
+    let fire = entity(33);
+
+    down(&mut rec, 0, 30, 30, 0, Some(stick), &mut events);
+    motion(&mut rec, 0, 60, 30, 10, &mut events);
+    assert!(matches!(
+        events.buffer.first(),
+        Some(GestureEvent::DragStart { target, .. }) if *target == stick
+    ));
+    events.clear();
+
+    // Tap fire button while still holding and moving stick.
+    down(&mut rec, 1, 240, 30, 15, Some(fire), &mut events);
+    motion(&mut rec, 0, 75, 30, 20, &mut events);
+    up(&mut rec, 1, 240, 30, 30, &mut events);
+
+    assert!(
+        events
+            .buffer
+            .iter()
+            .any(|e| matches!(e, GestureEvent::DragMove { target, .. } if *target == stick))
+    );
+    assert!(
+        events
+            .buffer
+            .iter()
+            .any(|e| matches!(e, GestureEvent::Tap { target, .. } if *target == fire))
+    );
+    events.clear();
+
+    // Stick drag continues and ends cleanly.
+    motion(&mut rec, 0, 90, 30, 40, &mut events);
+    up(&mut rec, 0, 90, 30, 50, &mut events);
+    assert!(
+        events
+            .buffer
+            .iter()
+            .any(|e| matches!(e, GestureEvent::DragEnd { target, .. } if *target == stick))
+    );
+    assert_eq!(rec.state, GestureState::Idle);
+}
+
+#[test]
+fn cancel_or_scroll_claim_only_affects_the_matching_pointer() {
+    let mut rec = GestureRecognizer::new();
+    let mut events = GestureEvents::new();
+    let list = entity(34);
+    let action = entity(35);
+
+    down(&mut rec, 0, 20, 20, 0, Some(list), &mut events);
+    rec.claim_scroll((crate::input::event::input::PointerKind::Mouse, 0));
+    down(&mut rec, 1, 180, 20, 10, Some(action), &mut events);
+    motion(&mut rec, 0, 20, 80, 20, &mut events);
+    up(&mut rec, 1, 180, 20, 30, &mut events);
+
+    assert!(matches!(
+        events.buffer.as_slice(),
+        [GestureEvent::Tap { target, .. }] if *target == action
+    ));
+    events.clear();
+
+    // Cancelling one dragging pointer leaves a second dragging pointer alive.
+    up(&mut rec, 0, 20, 80, 40, &mut events);
+    down(&mut rec, 0, 10, 10, 50, Some(list), &mut events);
+    motion(&mut rec, 0, 40, 10, 60, &mut events);
+    down(&mut rec, 1, 100, 10, 65, Some(action), &mut events);
+    motion(&mut rec, 1, 130, 10, 70, &mut events);
+    events.clear();
+
+    cancel(&mut rec, 0, 40, 10, 80, &mut events);
+    assert!(matches!(
+        events.buffer.as_slice(),
+        [GestureEvent::DragCancel { target, .. }] if *target == list
+    ));
+    events.clear();
+
+    up(&mut rec, 1, 130, 10, 90, &mut events);
+    assert!(matches!(
+        events.buffer.as_slice(),
+        [GestureEvent::DragEnd { target, .. }] if *target == action
+    ));
+    assert_eq!(rec.state, GestureState::Idle);
+}

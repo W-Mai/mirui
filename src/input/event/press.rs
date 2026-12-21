@@ -237,6 +237,10 @@ impl PressObserver {
         }
     }
 
+    pub(super) fn active_pointer(&self) -> Option<(super::input::PointerKind, u8)> {
+        self.0.borrow().active.map(|active| active.press.pointer)
+    }
+
     pub(super) fn observe(&self, world: &mut World) {
         let active = self.0.borrow().active;
         if active.is_some_and(|active| {

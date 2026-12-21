@@ -211,6 +211,73 @@ fn has_active_primary_recognizers(world: &World, pointer: (PointerKind, u8)) -> 
             .is_some_and(|system| system.recognizer.has_active_pointer(pointer))
 }
 
+fn entity_has_single_gesture_listener(world: &World, entity: Entity) -> bool {
+    runtime::has_entity_listener::<gesture::Tap>(world, entity).unwrap_or(false)
+        || runtime::has_entity_listener::<gesture::DragStart>(world, entity).unwrap_or(false)
+        || runtime::has_entity_listener::<gesture::DragMove>(world, entity).unwrap_or(false)
+        || runtime::has_entity_listener::<gesture::LongPress>(world, entity).unwrap_or(false)
+}
+
+fn entity_has_multi_gesture_listener(world: &World, entity: Entity) -> bool {
+    runtime::has_entity_listener::<gesture::Pinch>(world, entity).unwrap_or(false)
+        || runtime::has_entity_listener::<gesture::Rotate>(world, entity).unwrap_or(false)
+}
+
+/// Returns a common ancestor listening to `Pinch` or `Rotate` when two fingers
+/// hit distinct entities `a` and `b` without an intervening single-pointer
+/// gesture widget below that ancestor. Uses fixed stack storage (0 allocs).
+fn resolve_multi_gesture_target(world: &World, a: Entity, b: Entity) -> Option<Entity> {
+    const MAX_DEPTH: usize = 32;
+    let mut chain_a = [(
+        Entity {
+            id: 0,
+            generation: 0,
+        },
+        false,
+    ); MAX_DEPTH];
+    let mut len_a = 0;
+    let mut cur = Some(a);
+    let mut single_below_a = false;
+    while let Some(node) = cur {
+        if len_a >= MAX_DEPTH {
+            return None;
+        }
+        chain_a[len_a] = (node, single_below_a);
+        len_a += 1;
+        single_below_a |= entity_has_single_gesture_listener(world, node);
+        cur = world.get::<Parent>(node).map(|parent| parent.0);
+    }
+
+    let mut cur_b = Some(b);
+    let mut single_below_b = false;
+    let mut lca = None;
+    let mut depth_b = 0;
+    while let Some(node) = cur_b {
+        if depth_b >= MAX_DEPTH {
+            return None;
+        }
+        if let Some(&(_, a_blocked)) = chain_a[..len_a].iter().find(|&&(cand, _)| cand == node) {
+            if a_blocked || single_below_b {
+                return None;
+            }
+            lca = Some(node);
+            break;
+        }
+        single_below_b |= entity_has_single_gesture_listener(world, node);
+        cur_b = world.get::<Parent>(node).map(|parent| parent.0);
+        depth_b += 1;
+    }
+
+    let mut anc = lca;
+    while let Some(node) = anc {
+        if entity_has_multi_gesture_listener(world, node) {
+            return Some(node);
+        }
+        anc = world.get::<Parent>(node).map(|parent| parent.0);
+    }
+    None
+}
+
 fn feed_recognizers(
     world: &mut World,
     root: Entity,
@@ -220,29 +287,75 @@ fn feed_recognizers(
     lh: u16,
     pointer_down_target: Option<Entity>,
 ) {
-    let can_start = world
-        .resource::<GestureSystem>()
-        .is_some_and(|system| system.recognizer.can_start_press());
+    let active_press = runtime::active_press_pointer(world);
+    let event_pointer = event.pointer_identity();
+    let can_start = active_press.is_none()
+        && event_pointer.is_some_and(|pointer| {
+            world
+                .resource::<GestureSystem>()
+                .is_some_and(|system| !system.recognizer.has_active_pointer(pointer))
+        });
     let scroll_was_claimed = world
         .resource::<ScrollDragState>()
-        .is_some_and(|s| s.active && s.resolved);
+        .filter(|s| s.active && s.resolved)
+        .map(|s| s.pointer);
     scroll::system::dispatch(world, root, event, lw, lh, pointer_down_target, now_ms);
 
-    let scroll_claimed = scroll_was_claimed
-        || world
+    let scroll_claimed_pointer = scroll_was_claimed.or_else(|| {
+        world
             .resource::<ScrollDragState>()
-            .is_some_and(|s| s.active && s.resolved);
-    if let Some(gs) = world.resource_mut::<GestureSystem>() {
-        if scroll_claimed {
-            gs.recognizer.scroll_claimed = true;
+            .filter(|s| s.active && s.resolved)
+            .map(|s| s.pointer)
+    });
+    let mut resolved_multi: [(Option<Entity>, Option<Entity>); 4] = [(None, None); 4];
+    if matches!(
+        event,
+        InputEvent::PointerDown {
+            button: PointerButton::Primary,
+            ..
         }
-        gs.recognizer
-            .update(event, now_ms, pointer_down_target, &mut gs.events);
+    ) && let Some(down_target) = pointer_down_target
+        && let Some(pending) = world
+            .resource::<GestureSystem>()
+            .map(|gs| gs.recognizer.pending_targets())
+    {
+        for (dst, candidate) in resolved_multi.iter_mut().zip(pending) {
+            if let Some(existing) = candidate
+                && existing != down_target
+            {
+                *dst = (
+                    Some(existing),
+                    resolve_multi_gesture_target(world, existing, down_target),
+                );
+            }
+        }
     }
-    let after = world
-        .resource::<GestureSystem>()
-        .and_then(|system| system.recognizer.single_press());
-    runtime::observe_press_input(world, event, can_start, after, scroll_claimed);
+
+    if let Some(gs) = world.resource_mut::<GestureSystem>() {
+        if let Some(scroll_ptr) = scroll_claimed_pointer {
+            gs.recognizer.claim_scroll(scroll_ptr);
+        }
+        gs.recognizer.update_with_multi_resolver(
+            event,
+            now_ms,
+            pointer_down_target,
+            |a, _| {
+                resolved_multi
+                    .iter()
+                    .find_map(|&(existing, common)| (existing == Some(a)).then_some(common)?)
+            },
+            &mut gs.events,
+        );
+    }
+    let press_pointer = active_press.or(event_pointer);
+    let after = press_pointer.and_then(|pointer| {
+        world
+            .resource::<GestureSystem>()
+            .and_then(|system| system.recognizer.single_press_for(pointer))
+    });
+    let scroll_claimed_for_press =
+        press_pointer.is_some() && scroll_claimed_pointer == press_pointer;
+    runtime::observe_press_input(world, event, can_start, after, scroll_claimed_for_press);
 }
 
 fn update_pointer_cursor(world: &mut World, update: impl FnOnce(&mut PointerCursor)) {
@@ -372,7 +485,11 @@ fn dispatch_prepared_input(
     crate::ui::text_input::flush(world);
     if let Some(invalid) = world
         .resource::<GestureSystem>()
-        .and_then(|system| system.recognizer.captured_target())
+        .and_then(|system| {
+            system.recognizer.find_captured_target(|target| {
+                crate::ui::retained::invalid_root(world, target).is_some()
+            })
+        })
         .and_then(|target| crate::ui::retained::invalid_root(world, target))
     {
         retire_subtree_interaction(world, invalid);
@@ -613,15 +730,19 @@ fn dispatch_prepared_input(
                     x: *x,
                     y: *y,
                 };
-                let can_start = world
-                    .resource::<GestureSystem>()
-                    .is_some_and(|system| system.recognizer.can_start_press());
+                let active_press = runtime::active_press_pointer(world);
+                let can_start = active_press.is_none()
+                    && world
+                        .resource::<GestureSystem>()
+                        .is_some_and(|system| !system.recognizer.has_active_pointer((*kind, *id)));
                 if let Some(gs) = world.resource_mut::<GestureSystem>() {
                     gs.recognizer.update(&cancel, now_ms, None, &mut gs.events);
                 }
-                let after = world
-                    .resource::<GestureSystem>()
-                    .and_then(|system| system.recognizer.single_press());
+                let after = active_press.and_then(|pointer| {
+                    world
+                        .resource::<GestureSystem>()
+                        .and_then(|system| system.recognizer.single_press_for(pointer))
+                });
                 runtime::observe_press_input(world, &cancel, can_start, after, false);
             } else {
                 feed_recognizers(world, root, event, now_ms, lw, lh, None);
@@ -705,16 +826,36 @@ pub(crate) fn retire_subtree_interaction(world: &mut World, root: Entity) {
     use crate::ui::branch::is_in_subtree;
     crate::ui::retained::retire(world, root);
     runtime::observe_press(world);
-    let captured = world
-        .resource::<GestureSystem>()
-        .and_then(|system| system.recognizer.captured_target());
-    let cancellation = if captured.is_some_and(|target| is_in_subtree(world, root, target)) {
-        world
-            .resource_mut::<GestureSystem>()
-            .and_then(|system| system.recognizer.release_capture())
-    } else {
-        None
-    };
+    let mut cancellations: [Option<gesture::GestureEvent>; 4] = [None, None, None, None];
+    let mut cancel_len = 0;
+    let mut retired_targets = [Entity {
+        id: 0,
+        generation: 0,
+    }; 5];
+    let mut retired_count = 0;
+    if let Some(system) = world.resource::<GestureSystem>() {
+        system.recognizer.find_captured_target(|target| {
+            if is_in_subtree(world, root, target) && retired_count < retired_targets.len() {
+                retired_targets[retired_count] = target;
+                retired_count += 1;
+            }
+            false
+        });
+    }
+    if retired_count > 0
+        && let Some(system) = world.resource_mut::<GestureSystem>()
+    {
+        let slice = &retired_targets[..retired_count];
+        system.recognizer.release_captures_matching(
+            |target| slice.contains(&target),
+            |event| {
+                if cancel_len < cancellations.len() {
+                    cancellations[cancel_len] = Some(event);
+                    cancel_len += 1;
+                }
+            },
+        );
+    }
     gesture::system::discard_pending_in_subtree(world, root);
     let mut index = 0;
     while let Some(target) = world
@@ -733,10 +874,10 @@ pub(crate) fn retire_subtree_interaction(world: &mut World, root: Entity) {
             index += 1;
         }
     }
-    if let Some(event) = cancellation
-        && let Err(error) = runtime::dispatch_gesture(world, &event)
-    {
-        crate::warn!(target: "mirui::event", "retained cell cancellation skipped: {:?}", error);
+    for event in cancellations[..cancel_len].iter().flatten() {
+        if let Err(error) = runtime::dispatch_gesture(world, event) {
+            crate::warn!(target: "mirui::event", "retained cell cancellation skipped: {:?}", error);
+        }
     }
     if world
         .resource::<focus::FocusState>()

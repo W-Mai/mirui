@@ -19,6 +19,17 @@ pub(super) enum GestureState {
     MultiActive,
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+enum FingerPhase {
+    #[default]
+    Inactive,
+    Pending,
+    Dragging,
+    LongPressed,
+    Multi,
+    ScrollClaimed,
+}
+
 const DRAG_THRESHOLD: Fixed = Fixed::from_int(12);
 const LONG_PRESS_MS: u16 = 500;
 /// 5% relative distance change wakes Pinch. Q24.8: 0.05 * 256 ≈ 13.
@@ -32,6 +43,8 @@ pub(super) const MAX_FINGERS: usize = 4;
 pub(super) struct Finger {
     pub pointer: (PointerKind, u8),
     pub active: bool,
+    phase: FingerPhase,
+    pub target: Option<Entity>,
     pub start_x: Fixed,
     pub start_y: Fixed,
     pub current_x: Fixed,
@@ -40,6 +53,18 @@ pub(super) struct Finger {
     pub prev_y: Fixed,
     pub prev_ms: u32,
     pub down_ms: u32,
+}
+
+#[derive(Clone, Copy)]
+struct MultiPair {
+    slots: [usize; 2],
+    target: Option<Entity>,
+    initial_dist: Fixed,
+    initial_angle: Fixed,
+    last_emit_dist: Fixed,
+    last_emit_angle: Fixed,
+    pinch_emitting: bool,
+    rotate_emitting: bool,
 }
 
 #[derive(Clone, Copy)]
@@ -54,50 +79,66 @@ pub(crate) struct SinglePress {
 pub struct GestureRecognizer {
     pub(super) state: GestureState,
     fingers: [Finger; MAX_FINGERS],
-    /// First-finger hit-test target; persists for the whole interaction
-    /// even after the finger lifts in multi-touch.
-    target: Option<Entity>,
+    multi: Option<MultiPair>,
 
-    // Multi-touch baseline captured when the second finger lands.
-    initial_dist: Fixed,
-    initial_angle: Fixed,
-    last_emit_dist: Fixed,
-    last_emit_angle: Fixed,
-    pinch_emitting: bool,
-    rotate_emitting: bool,
-
+    /// Global scroll-claim override for standalone callers; per-pointer scroll
+    /// claims use [`Self::claim_scroll`] so unrelated pointers remain active.
     pub scroll_claimed: bool,
 }
 
 impl GestureRecognizer {
-    pub(crate) fn can_start_press(&self) -> bool {
-        self.state == GestureState::Idle
-    }
-
     pub(crate) fn has_active_target(&self) -> bool {
-        self.target.is_some() && self.state != GestureState::Idle
+        self.captured_target().is_some() && self.state != GestureState::Idle
     }
 
     pub(crate) fn has_active_pointer(&self, pointer: (PointerKind, u8)) -> bool {
         self.find_slot(pointer).is_some()
     }
 
-    pub(crate) fn single_press(&self) -> Option<SinglePress> {
-        if self.scroll_claimed
-            || !matches!(
-                self.state,
-                GestureState::Pending | GestureState::LongPressed
-            )
-        {
+    pub(crate) fn pending_targets(&self) -> [Option<Entity>; MAX_FINGERS] {
+        let mut targets = [None; MAX_FINGERS];
+        for (dst, finger) in targets.iter_mut().zip(self.fingers.iter()) {
+            if finger.active && finger.phase == FingerPhase::Pending {
+                *dst = finger.target;
+            }
+        }
+        targets
+    }
+
+    pub(crate) fn single_press_for(&self, pointer: (PointerKind, u8)) -> Option<SinglePress> {
+        if self.scroll_claimed {
             return None;
         }
-        let finger = self.fingers.first().filter(|finger| finger.active)?;
+        let slot = self.find_slot(pointer)?;
+        let finger = &self.fingers[slot];
+        if !matches!(
+            finger.phase,
+            FingerPhase::Pending | FingerPhase::LongPressed
+        ) {
+            return None;
+        }
         Some(SinglePress {
-            target: self.target?,
+            target: finger.target?,
             pointer: finger.pointer,
             x: finger.current_x,
             y: finger.current_y,
         })
+    }
+
+    /// Marks `pointer` as claimed by a scroll gesture without suppressing
+    /// concurrent gestures on other pointers.
+    pub(crate) fn claim_scroll(&mut self, pointer: (PointerKind, u8)) {
+        let Some(slot) = self.find_slot(pointer) else {
+            return;
+        };
+        if self
+            .multi
+            .is_some_and(|pair| pair.slots[0] == slot || pair.slots[1] == slot)
+        {
+            self.end_multi_pair_keeping(Some(slot));
+        }
+        self.fingers[slot].phase = FingerPhase::ScrollClaimed;
+        self.refresh_summary_state();
     }
 
     pub fn new() -> Self {
@@ -109,6 +150,20 @@ impl GestureRecognizer {
         event: &InputEvent,
         elapsed_ms: u32,
         hit_target: Option<Entity>,
+        events_out: &mut GestureEvents,
+    ) {
+        self.update_with_multi_resolver(event, elapsed_ms, hit_target, |_, _| None, events_out);
+    }
+
+    /// Feeds one input event, using `resolve_multi` to decide whether two
+    /// fingers landing on distinct entities should pair into a `Pinch`/`Rotate`
+    /// multi-touch gesture on a shared ancestor or track independently.
+    pub(crate) fn update_with_multi_resolver(
+        &mut self,
+        event: &InputEvent,
+        elapsed_ms: u32,
+        hit_target: Option<Entity>,
+        resolve_multi: impl FnMut(Entity, Entity) -> Option<Entity>,
         events_out: &mut GestureEvents,
     ) {
         if self.scroll_claimed {
@@ -126,6 +181,8 @@ impl GestureRecognizer {
                 }
                 if self.active_count() == 0 {
                     self.reset();
+                } else {
+                    self.refresh_summary_state();
                 }
             } else if matches!(event, InputEvent::AppSuspend) {
                 self.reset();
@@ -140,7 +197,7 @@ impl GestureRecognizer {
                 button: PointerButton::Primary,
                 x,
                 y,
-            } => self.on_down((*kind, *id), *x, *y, elapsed_ms, hit_target, events_out),
+            } => self.on_down((*kind, *id), *x, *y, elapsed_ms, hit_target, resolve_multi),
             InputEvent::PointerMove { kind, id, x, y } => {
                 self.on_move((*kind, *id), *x, *y, elapsed_ms, events_out)
             }
@@ -166,17 +223,42 @@ impl GestureRecognizer {
         y: Fixed,
         elapsed_ms: u32,
         hit_target: Option<Entity>,
-        _events_out: &mut GestureEvents,
+        mut resolve_multi: impl FnMut(Entity, Entity) -> Option<Entity>,
     ) {
         if self.find_slot(pointer).is_some() {
             return;
         }
-        match self.state {
-            GestureState::Idle => {
-                let slot = 0;
-                self.fingers[slot] = Finger {
+        let Some(new_slot) = self.alloc_slot() else {
+            return;
+        };
+
+        // Check whether this finger should pair with an existing Pending finger
+        // into a 2-finger Pinch/Rotate interaction.
+        if self.multi.is_none() {
+            let mut partner: Option<(usize, Option<Entity>)> = None;
+            for (slot, finger) in self.fingers.iter().enumerate() {
+                if !finger.active || finger.phase != FingerPhase::Pending {
+                    continue;
+                }
+                if hit_target == finger.target || (hit_target.is_none() && finger.target.is_some())
+                {
+                    partner = Some((slot, finger.target));
+                    break;
+                }
+                if let (Some(a), Some(b)) = (finger.target, hit_target)
+                    && let Some(common) = resolve_multi(a, b)
+                {
+                    partner = Some((slot, Some(common)));
+                    break;
+                }
+            }
+            if let Some((s0, multi_target)) = partner {
+                self.fingers[s0].phase = FingerPhase::Multi;
+                self.fingers[new_slot] = Finger {
                     pointer,
                     active: true,
+                    phase: FingerPhase::Multi,
+                    target: hit_target,
                     start_x: x,
                     start_y: y,
                     current_x: x,
@@ -186,34 +268,34 @@ impl GestureRecognizer {
                     prev_ms: elapsed_ms,
                     down_ms: elapsed_ms,
                 };
-                self.target = hit_target;
-                self.state = GestureState::Pending;
-            }
-            GestureState::Pending => {
-                if let Some(slot) = self.alloc_slot() {
-                    self.fingers[slot] = Finger {
-                        pointer,
-                        active: true,
-                        start_x: x,
-                        start_y: y,
-                        current_x: x,
-                        current_y: y,
-                        prev_x: x,
-                        prev_y: y,
-                        prev_ms: elapsed_ms,
-                        down_ms: elapsed_ms,
-                    };
-                    self.capture_multi_baseline();
-                    self.state = GestureState::MultiPending;
-                }
-            }
-            // Drag in progress: ignore extra fingers (don't promote mid-drag,
-            // user-facing experience matters more than feature coverage).
-            GestureState::Dragging | GestureState::LongPressed => {}
-            GestureState::MultiPending | GestureState::MultiActive => {
-                // Ignore third / fourth finger while two are active.
+                self.capture_multi_baseline(s0, new_slot, multi_target);
+                self.refresh_summary_state();
+                return;
             }
         }
+
+        // Do not allocate a targetless finger while another interaction is
+        // already active (e.g., second finger landing off-target mid-drag).
+        if hit_target.is_none() && self.active_count() > 0 {
+            return;
+        }
+
+        // Independent concurrent gesture slot for this pointer.
+        self.fingers[new_slot] = Finger {
+            pointer,
+            active: true,
+            phase: FingerPhase::Pending,
+            target: hit_target,
+            start_x: x,
+            start_y: y,
+            current_x: x,
+            current_y: y,
+            prev_x: x,
+            prev_y: y,
+            prev_ms: elapsed_ms,
+            down_ms: elapsed_ms,
+        };
+        self.refresh_summary_state();
     }
 
     fn on_move(
@@ -227,6 +309,9 @@ impl GestureRecognizer {
         let Some(slot) = self.find_slot(pointer) else {
             return;
         };
+        if self.fingers[slot].phase == FingerPhase::ScrollClaimed {
+            return;
+        }
         let f = &mut self.fingers[slot];
         f.prev_x = f.current_x;
         f.prev_y = f.current_y;
@@ -234,14 +319,14 @@ impl GestureRecognizer {
         f.current_x = x;
         f.current_y = y;
 
-        match self.state {
-            GestureState::Pending => {
-                let f0 = self.fingers[0];
+        match f.phase {
+            FingerPhase::Pending => {
+                let f0 = *f;
                 let dx = f0.current_x - f0.start_x;
                 let dy = f0.current_y - f0.start_y;
                 if dist(dx, dy) > DRAG_THRESHOLD {
-                    self.state = GestureState::Dragging;
-                    if let Some(target) = self.target {
+                    self.fingers[slot].phase = FingerPhase::Dragging;
+                    if let Some(target) = f0.target {
                         events_out.push(GestureEvent::DragStart {
                             x: f0.start_x,
                             y: f0.start_y,
@@ -255,11 +340,12 @@ impl GestureRecognizer {
                             target,
                         });
                     }
+                    self.refresh_summary_state();
                 }
             }
-            GestureState::Dragging => {
-                let f0 = self.fingers[0];
-                if let Some(target) = self.target {
+            FingerPhase::Dragging => {
+                let f0 = *f;
+                if let Some(target) = f0.target {
                     events_out.push(GestureEvent::DragMove {
                         x: f0.current_x,
                         y: f0.current_y,
@@ -269,10 +355,11 @@ impl GestureRecognizer {
                     });
                 }
             }
-            GestureState::MultiPending | GestureState::MultiActive => {
+            FingerPhase::Multi => {
                 self.emit_multi(events_out);
+                self.refresh_summary_state();
             }
-            _ => {}
+            FingerPhase::LongPressed | FingerPhase::ScrollClaimed | FingerPhase::Inactive => {}
         }
     }
 
@@ -284,27 +371,26 @@ impl GestureRecognizer {
         elapsed_ms: u32,
         events_out: &mut GestureEvents,
     ) {
-        let was = self.state;
-        let active_before = self.active_count();
         let Some(slot) = self.find_slot(pointer) else {
             return;
         };
         let lifting = self.fingers[slot];
-        self.release_finger(pointer);
 
-        match was {
-            GestureState::Pending => {
-                if let Some(target) = self.target {
+        match lifting.phase {
+            FingerPhase::Pending => {
+                self.fingers[slot] = Finger::default();
+                if let Some(target) = lifting.target {
                     events_out.push(GestureEvent::Tap { x, y, target });
                 }
-                self.reset();
             }
-            GestureState::Dragging => {
-                if let Some(target) = self.target {
-                    let f = lifting;
-                    let dt_ms = elapsed_ms.wrapping_sub(f.prev_ms).max(1);
-                    let vx = (x - f.prev_x) * Fixed::from_int(1000) / Fixed::from_int(dt_ms as i32);
-                    let vy = (y - f.prev_y) * Fixed::from_int(1000) / Fixed::from_int(dt_ms as i32);
+            FingerPhase::Dragging => {
+                self.fingers[slot] = Finger::default();
+                if let Some(target) = lifting.target {
+                    let dt_ms = elapsed_ms.wrapping_sub(lifting.prev_ms).max(1);
+                    let vx = (x - lifting.prev_x) * Fixed::from_int(1000)
+                        / Fixed::from_int(dt_ms as i32);
+                    let vy = (y - lifting.prev_y) * Fixed::from_int(1000)
+                        / Fixed::from_int(dt_ms as i32);
                     events_out.push(GestureEvent::DragEnd {
                         x,
                         y,
@@ -313,21 +399,18 @@ impl GestureRecognizer {
                         target,
                     });
                 }
-                self.reset();
             }
-            GestureState::LongPressed => {
-                self.reset();
+            FingerPhase::LongPressed | FingerPhase::ScrollClaimed | FingerPhase::Inactive => {
+                self.fingers[slot] = Finger::default();
             }
-            GestureState::MultiPending | GestureState::MultiActive => {
-                // Either finger lifting ends multi-touch — simpler and matches
-                // the physical "let go" experience. Don't fall back to single-
-                // finger tracking on the survivor.
-                if active_before <= 2 {
-                    self.reset();
-                }
+            FingerPhase::Multi => {
+                // Lifting either finger ends the multi-touch pair without
+                // falling back to single-finger drag on the survivor, while
+                // keeping any unrelated concurrent pointers untouched.
+                self.end_multi_pair_keeping(None);
             }
-            GestureState::Idle => {}
         }
+        self.refresh_summary_state();
     }
 
     fn on_cancel(
@@ -337,59 +420,146 @@ impl GestureRecognizer {
         y: Fixed,
         events_out: &mut GestureEvents,
     ) {
-        if self.find_slot(pointer).is_none() {
+        let Some(slot) = self.find_slot(pointer) else {
             return;
+        };
+        let cancelling = self.fingers[slot];
+        match cancelling.phase {
+            FingerPhase::Dragging => {
+                self.fingers[slot] = Finger::default();
+                if let Some(target) = cancelling.target {
+                    events_out.push(GestureEvent::DragCancel { x, y, target });
+                }
+            }
+            FingerPhase::Multi => {
+                self.end_multi_pair_keeping(None);
+            }
+            _ => {
+                self.fingers[slot] = Finger::default();
+            }
         }
-        if self.state == GestureState::Dragging
-            && let Some(target) = self.target
-        {
-            events_out.push(GestureEvent::DragCancel { x, y, target });
-        }
-        self.reset();
+        self.refresh_summary_state();
     }
 
     pub(crate) fn captured_target(&self) -> Option<Entity> {
-        self.target
+        self.multi.and_then(|pair| pair.target).or_else(|| {
+            self.fingers
+                .iter()
+                .find(|f| f.active)
+                .and_then(|f| f.target)
+        })
     }
 
-    pub(crate) fn release_capture(&mut self) -> Option<GestureEvent> {
-        let finger = self.fingers.iter().find(|finger| finger.active).copied();
-        let cancellation = if self.state == GestureState::Dragging
-            && let (Some(target), Some(finger)) = (self.target, finger)
+    pub(crate) fn find_captured_target(
+        &self,
+        mut predicate: impl FnMut(Entity) -> bool,
+    ) -> Option<Entity> {
+        if let Some(target) = self.multi.and_then(|pair| pair.target)
+            && predicate(target)
         {
-            Some(GestureEvent::DragCancel {
-                x: finger.current_x,
-                y: finger.current_y,
-                target,
-            })
-        } else {
-            None
-        };
-        self.reset();
-        cancellation
+            return Some(target);
+        }
+        for finger in &self.fingers {
+            if finger.active
+                && let Some(target) = finger.target
+                && predicate(target)
+            {
+                return Some(target);
+            }
+        }
+        None
+    }
+
+    pub(crate) fn release_captures_matching(
+        &mut self,
+        mut predicate: impl FnMut(Entity) -> bool,
+        mut on_cancel: impl FnMut(GestureEvent),
+    ) {
+        if let Some(pair) = self.multi {
+            let matches_multi = pair.target.is_some_and(&mut predicate)
+                || self.fingers[pair.slots[0]]
+                    .target
+                    .is_some_and(&mut predicate)
+                || self.fingers[pair.slots[1]]
+                    .target
+                    .is_some_and(&mut predicate);
+            if matches_multi {
+                self.end_multi_pair_keeping(None);
+            }
+        }
+        for finger in &mut self.fingers {
+            if !finger.active {
+                continue;
+            }
+            if let Some(target) = finger.target
+                && predicate(target)
+            {
+                if finger.phase == FingerPhase::Dragging {
+                    on_cancel(GestureEvent::DragCancel {
+                        x: finger.current_x,
+                        y: finger.current_y,
+                        target,
+                    });
+                }
+                *finger = Finger::default();
+            }
+        }
+        if self.active_count() == 0 {
+            self.scroll_claimed = false;
+        }
+        self.refresh_summary_state();
     }
 
     fn cancel_active(&mut self, events_out: &mut GestureEvents) {
-        if let Some(event) = self.release_capture() {
-            events_out.push(event);
+        for finger in &self.fingers {
+            if finger.active
+                && finger.phase == FingerPhase::Dragging
+                && let Some(target) = finger.target
+            {
+                events_out.push(GestureEvent::DragCancel {
+                    x: finger.current_x,
+                    y: finger.current_y,
+                    target,
+                });
+            }
+        }
+        self.reset();
+    }
+
+    fn end_multi_pair_keeping(&mut self, keep_slot: Option<usize>) {
+        if let Some(pair) = self.multi.take() {
+            for slot in pair.slots {
+                if keep_slot != Some(slot) {
+                    self.fingers[slot] = Finger::default();
+                }
+            }
         }
     }
 
-    fn capture_multi_baseline(&mut self) {
-        let (f0, f1) = (self.fingers[0], self.fingers[1]);
+    fn capture_multi_baseline(&mut self, s0: usize, s1: usize, target: Option<Entity>) {
+        let (f0, f1) = (self.fingers[s0], self.fingers[s1]);
         let dx = f1.current_x - f0.current_x;
         let dy = f1.current_y - f0.current_y;
-        self.initial_dist = dist(dx, dy).max(Fixed::from_ratio(1, 256));
-        self.initial_angle = Fixed::atan2(dy, dx);
-        self.last_emit_dist = self.initial_dist;
-        self.last_emit_angle = self.initial_angle;
-        self.pinch_emitting = false;
-        self.rotate_emitting = false;
+        let initial_dist = dist(dx, dy).max(Fixed::from_ratio(1, 256));
+        let initial_angle = Fixed::atan2(dy, dx);
+        self.multi = Some(MultiPair {
+            slots: [s0, s1],
+            target,
+            initial_dist,
+            initial_angle,
+            last_emit_dist: initial_dist,
+            last_emit_angle: initial_angle,
+            pinch_emitting: false,
+            rotate_emitting: false,
+        });
     }
 
     fn emit_multi(&mut self, events_out: &mut GestureEvents) {
-        let f0 = self.fingers[0];
-        let f1 = self.fingers[1];
+        let Some(mut pair) = self.multi else {
+            return;
+        };
+        let f0 = self.fingers[pair.slots[0]];
+        let f1 = self.fingers[pair.slots[1]];
         if !f0.active || !f1.active {
             return;
         }
@@ -398,28 +568,24 @@ impl GestureRecognizer {
         let cur_dist = dist(dx, dy);
         let cur_angle = Fixed::atan2(dy, dx);
 
-        let scale = cur_dist / self.initial_dist;
-        let angle_total = wrap_pi(cur_angle - self.initial_angle);
+        let scale = cur_dist / pair.initial_dist;
+        let angle_total = wrap_pi(cur_angle - pair.initial_angle);
         let center_x = (f0.current_x + f1.current_x) / Fixed::from_int(2);
         let center_y = (f0.current_y + f1.current_y) / Fixed::from_int(2);
 
         let scale_off = (scale - Fixed::ONE).abs();
-        if !self.pinch_emitting && scale_off > PINCH_THRESHOLD {
-            self.pinch_emitting = true;
+        if !pair.pinch_emitting && scale_off > PINCH_THRESHOLD {
+            pair.pinch_emitting = true;
         }
-        if !self.rotate_emitting && angle_total.abs() > ROTATE_THRESHOLD {
-            self.rotate_emitting = true;
-        }
-
-        if self.pinch_emitting || self.rotate_emitting {
-            self.state = GestureState::MultiActive;
+        if !pair.rotate_emitting && angle_total.abs() > ROTATE_THRESHOLD {
+            pair.rotate_emitting = true;
         }
 
-        if let Some(target) = self.target {
-            if self.pinch_emitting {
+        if let Some(target) = pair.target {
+            if pair.pinch_emitting {
                 let pinch_increment = Fixed64::from_fixed(cur_dist)
-                    / Fixed64::from_fixed(self.last_emit_dist.max(Fixed::from_ratio(1, 256)));
-                self.last_emit_dist = cur_dist;
+                    / Fixed64::from_fixed(pair.last_emit_dist.max(Fixed::from_ratio(1, 256)));
+                pair.last_emit_dist = cur_dist;
                 events_out.push(GestureEvent::Pinch {
                     x: center_x,
                     y: center_y,
@@ -427,9 +593,9 @@ impl GestureRecognizer {
                     target,
                 });
             }
-            if self.rotate_emitting {
-                let rotate_increment = wrap_pi(cur_angle - self.last_emit_angle);
-                self.last_emit_angle = cur_angle;
+            if pair.rotate_emitting {
+                let rotate_increment = wrap_pi(cur_angle - pair.last_emit_angle);
+                pair.last_emit_angle = cur_angle;
                 events_out.push(GestureEvent::Rotate {
                     x: center_x,
                     y: center_y,
@@ -438,6 +604,7 @@ impl GestureRecognizer {
                 });
             }
         }
+        self.multi = Some(pair);
     }
 
     fn alloc_slot(&self) -> Option<usize> {
@@ -461,30 +628,72 @@ impl GestureRecognizer {
     }
 
     pub fn check_long_press(&mut self, elapsed_ms: u32, events_out: &mut GestureEvents) {
-        if self.state == GestureState::Pending && !self.scroll_claimed {
-            let held = elapsed_ms.wrapping_sub(self.fingers[0].down_ms);
-            if held >= LONG_PRESS_MS as u32 {
-                self.state = GestureState::LongPressed;
-                if let Some(target) = self.target {
-                    events_out.push(GestureEvent::LongPress {
-                        x: self.fingers[0].current_x,
-                        y: self.fingers[0].current_y,
-                        target,
-                    });
+        if self.scroll_claimed {
+            return;
+        }
+        let mut changed = false;
+        for finger in &mut self.fingers {
+            if finger.active && finger.phase == FingerPhase::Pending {
+                let held = elapsed_ms.wrapping_sub(finger.down_ms);
+                if held >= LONG_PRESS_MS as u32 {
+                    finger.phase = FingerPhase::LongPressed;
+                    changed = true;
+                    if let Some(target) = finger.target {
+                        events_out.push(GestureEvent::LongPress {
+                            x: finger.current_x,
+                            y: finger.current_y,
+                            target,
+                        });
+                    }
                 }
             }
         }
+        if changed {
+            self.refresh_summary_state();
+        }
+    }
+
+    fn refresh_summary_state(&mut self) {
+        if let Some(pair) = self.multi {
+            self.state = if pair.pinch_emitting || pair.rotate_emitting {
+                GestureState::MultiActive
+            } else {
+                GestureState::MultiPending
+            };
+            return;
+        }
+        let mut summary = GestureState::Idle;
+        for finger in &self.fingers {
+            if !finger.active {
+                continue;
+            }
+            let next = match finger.phase {
+                FingerPhase::Dragging => GestureState::Dragging,
+                FingerPhase::LongPressed => GestureState::LongPressed,
+                FingerPhase::Pending | FingerPhase::ScrollClaimed => GestureState::Pending,
+                FingerPhase::Multi => GestureState::MultiPending,
+                FingerPhase::Inactive => GestureState::Idle,
+            };
+            if matches!(next, GestureState::Dragging) {
+                summary = next;
+                break;
+            }
+            if summary == GestureState::Idle
+                || (summary == GestureState::Pending && next == GestureState::LongPressed)
+            {
+                summary = next;
+            }
+        }
+        self.state = summary;
     }
 
     fn reset(&mut self) {
         self.state = GestureState::Idle;
-        self.target = None;
+        self.multi = None;
         self.scroll_claimed = false;
         for f in self.fingers.iter_mut() {
             *f = Finger::default();
         }
-        self.pinch_emitting = false;
-        self.rotate_emitting = false;
     }
 }
 

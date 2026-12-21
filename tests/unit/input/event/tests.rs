@@ -820,3 +820,210 @@ fn raw_pointer_capture_cancel_does_not_leak_into_recognizers() {
     let trace = app.world.resource::<CancelTrace>().unwrap();
     assert_eq!((trace.down, trace.cancel, trace.drag_cancel), (1, 1, 0));
 }
+
+#[derive(Default)]
+struct MultiGestureTrace {
+    taps_a: u32,
+    taps_b: u32,
+    drag_moves: u32,
+    pinches: u32,
+}
+
+#[crate::event]
+fn on_tap_a(trace: res!(mut MultiGestureTrace)) -> bool {
+    trace.taps_a += 1;
+    true
+}
+
+#[crate::event]
+fn on_tap_b(trace: res!(mut MultiGestureTrace)) -> bool {
+    trace.taps_b += 1;
+    true
+}
+
+#[crate::event]
+fn on_drag_move(trace: res!(mut MultiGestureTrace)) -> bool {
+    trace.drag_moves += 1;
+    true
+}
+
+#[crate::event]
+fn on_pinch(trace: res!(mut MultiGestureTrace)) -> bool {
+    trace.pinches += 1;
+    true
+}
+
+#[test]
+fn concurrent_app_widgets_tap_and_drag_independently_while_pinch_ancestor_still_pairs() {
+    use crate::app::App;
+    use crate::input::event::contract::Event;
+    use crate::input::event::input::{PointerButton, PointerKind};
+    use crate::prelude::*;
+
+    let mut app = App::headless(200, 100);
+    app.add_resource(MultiGestureTrace::default());
+    let root = app.spawn_root().id();
+    let row = app.compose(root, |cx| {
+        crate::ui! {
+            Row (frame: (200, 100)) {
+                View (id: "pad", frame: (100, 100)) [HitTarget]
+                View (id: "btn", frame: (100, 100)) [HitTarget]
+            }
+        }
+    });
+    let children = app.world.get::<crate::ui::Children>(row).unwrap().0.clone();
+    let (pad, btn) = (children[0], children[1]);
+
+    binding::install_entity_event(
+        &mut app.world,
+        pad,
+        gesture::DragMove::EVENT,
+        on_drag_move::callback::<gesture::DragMove, callback::NodeContext>(),
+    );
+    binding::install_entity_event(
+        &mut app.world,
+        pad,
+        gesture::Tap::EVENT,
+        on_tap_a::callback::<gesture::Tap, callback::NodeContext>(),
+    );
+    binding::install_entity_event(
+        &mut app.world,
+        btn,
+        gesture::Tap::EVENT,
+        on_tap_b::callback::<gesture::Tap, callback::NodeContext>(),
+    );
+    app.step();
+
+    // 1. Hold finger 0 on pad and drag; simultaneously tap btn with finger 1.
+    app.send_input(InputEvent::PointerDown {
+        kind: PointerKind::Touch,
+        id: 0,
+        button: PointerButton::Primary,
+        x: Fixed::from_int(20),
+        y: Fixed::from_int(50),
+    });
+    app.send_input(InputEvent::PointerMove {
+        kind: PointerKind::Touch,
+        id: 0,
+        x: Fixed::from_int(50),
+        y: Fixed::from_int(50),
+    });
+    app.send_input(InputEvent::PointerDown {
+        kind: PointerKind::Touch,
+        id: 1,
+        button: PointerButton::Primary,
+        x: Fixed::from_int(150),
+        y: Fixed::from_int(50),
+    });
+    app.send_input(InputEvent::PointerUp {
+        kind: PointerKind::Touch,
+        id: 1,
+        button: PointerButton::Primary,
+        x: Fixed::from_int(150),
+        y: Fixed::from_int(50),
+    });
+    app.send_input(InputEvent::PointerMove {
+        kind: PointerKind::Touch,
+        id: 0,
+        x: Fixed::from_int(70),
+        y: Fixed::from_int(50),
+    });
+    app.send_input(InputEvent::PointerUp {
+        kind: PointerKind::Touch,
+        id: 0,
+        button: PointerButton::Primary,
+        x: Fixed::from_int(70),
+        y: Fixed::from_int(50),
+    });
+    {
+        let trace = app.world.resource::<MultiGestureTrace>().unwrap();
+        assert_eq!(
+            trace.taps_b, 1,
+            "button tap must fire while pad is dragging"
+        );
+        assert!(
+            trace.drag_moves >= 2,
+            "pad drag must continue uninterrupted"
+        );
+        assert_eq!(trace.taps_a, 0);
+    }
+
+    // 2. Simultaneous pending presses on two buttons both fire Tap.
+    app.send_input(InputEvent::PointerDown {
+        kind: PointerKind::Touch,
+        id: 2,
+        button: PointerButton::Primary,
+        x: Fixed::from_int(20),
+        y: Fixed::from_int(50),
+    });
+    app.send_input(InputEvent::PointerDown {
+        kind: PointerKind::Touch,
+        id: 3,
+        button: PointerButton::Primary,
+        x: Fixed::from_int(150),
+        y: Fixed::from_int(50),
+    });
+    app.send_input(InputEvent::PointerUp {
+        kind: PointerKind::Touch,
+        id: 2,
+        button: PointerButton::Primary,
+        x: Fixed::from_int(20),
+        y: Fixed::from_int(50),
+    });
+    app.send_input(InputEvent::PointerUp {
+        kind: PointerKind::Touch,
+        id: 3,
+        button: PointerButton::Primary,
+        x: Fixed::from_int(150),
+        y: Fixed::from_int(50),
+    });
+    {
+        let trace = app.world.resource::<MultiGestureTrace>().unwrap();
+        assert_eq!((trace.taps_a, trace.taps_b), (1, 2));
+    }
+
+    // 3. Two fingers on passive children inside a Pinch ancestor still emit Pinch.
+    let mut app2 = App::headless(200, 100);
+    app2.add_resource(MultiGestureTrace::default());
+    let root2 = app2.spawn_root().id();
+    let canvas = app2.compose(root2, |cx| {
+        crate::ui! {
+            Row (frame: (200, 100)) {
+                View (frame: (100, 100)) [HitTarget]
+                View (frame: (100, 100)) [HitTarget]
+            }
+        }
+    });
+    binding::install_entity_event(
+        &mut app2.world,
+        canvas,
+        gesture::Pinch::EVENT,
+        on_pinch::callback::<gesture::Pinch, callback::NodeContext>(),
+    );
+    app2.step();
+    app2.send_input(InputEvent::PointerDown {
+        kind: PointerKind::Touch,
+        id: 0,
+        button: PointerButton::Primary,
+        x: Fixed::from_int(50),
+        y: Fixed::from_int(50),
+    });
+    app2.send_input(InputEvent::PointerDown {
+        kind: PointerKind::Touch,
+        id: 1,
+        button: PointerButton::Primary,
+        x: Fixed::from_int(150),
+        y: Fixed::from_int(50),
+    });
+    app2.send_input(InputEvent::PointerMove {
+        kind: PointerKind::Touch,
+        id: 1,
+        x: Fixed::from_int(195),
+        y: Fixed::from_int(50),
+    });
+    let trace2 = app2.world.resource::<MultiGestureTrace>().unwrap();
+    assert!(
+        trace2.pinches >= 1,
+        "passive children inside Pinch container must still pair for Pinch"
+    );
+}

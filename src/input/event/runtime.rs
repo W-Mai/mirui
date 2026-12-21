@@ -298,6 +298,10 @@ pub(crate) fn cancel_scroll(world: &World, entity: Entity) {
     }
 }
 
+pub(crate) fn active_press_pointer(world: &World) -> Option<(super::input::PointerKind, u8)> {
+    runtime(world).and_then(|runtime| runtime.press.active_pointer())
+}
+
 pub(crate) fn observe_press(world: &mut World) {
     if let Some(runtime) = runtime(world) {
         runtime.press.observe(world);
