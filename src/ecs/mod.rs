@@ -23,7 +23,7 @@ pub use frame_timing::{
     FrameOperation, FramePhase, FramePhases, FrameStats, FrameTimings, PhaseStatistics,
     TimingOutcome, TimingSample,
 };
-pub use time::{DeltaTimeMs, MonoClock};
+pub use time::{DeltaTimeMs, FixedTimestep, MonoClock};
 #[cfg(feature = "std")]
 pub use world::EntityComponentInfo;
 pub use world::{ComponentKey, DynComponentId, DynDespawnHook, World};

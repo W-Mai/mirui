@@ -125,3 +125,133 @@ impl MonoClock {
         }
     }
 }
+
+/// Zero-allocation, `no_std` fixed-timestep accumulator for deterministic simulation loops.
+///
+/// Accumulates sub-millisecond elapsed nanoseconds from [`MonoClock`] or an external clock,
+/// clamps frame spikes (`max_frame_ns`) and per-frame work (`max_substeps`) to prevent
+/// spiral-of-death lag, and exposes the remaining fractional blend factor via [`Self::alpha`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct FixedTimestep {
+    step_ns: u64,
+    max_frame_ns: u64,
+    max_substeps: u32,
+    accumulator_ns: u64,
+    last_ns: Option<u64>,
+}
+
+impl FixedTimestep {
+    /// Default per-frame delta clamp (100 ms).
+    pub const DEFAULT_MAX_FRAME_NS: u64 = 100_000_000;
+    /// Default substep limit per frame.
+    pub const DEFAULT_MAX_SUBSTEPS: u32 = 8;
+
+    /// Create a fixed-timestep accumulator with a step duration in nanoseconds (`>= 1`).
+    pub const fn new(step_ns: u64) -> Self {
+        let step_ns = if step_ns == 0 { 1 } else { step_ns };
+        Self {
+            step_ns,
+            max_frame_ns: Self::DEFAULT_MAX_FRAME_NS,
+            max_substeps: Self::DEFAULT_MAX_SUBSTEPS,
+            accumulator_ns: 0,
+            last_ns: None,
+        }
+    }
+
+    /// Create a fixed-timestep accumulator from an integer tick rate in Hz (`>= 1`).
+    pub const fn from_hz(hz: u32) -> Self {
+        let hz = if hz == 0 { 1 } else { hz as u64 };
+        Self::new((1_000_000_000 + hz / 2) / hz)
+    }
+
+    /// Create a fixed-timestep accumulator from a step duration in milliseconds (`>= 1`).
+    pub const fn from_ms(step_ms: u32) -> Self {
+        let ms = if step_ms == 0 { 1 } else { step_ms as u64 };
+        Self::new(ms * 1_000_000)
+    }
+
+    /// Clamp individual frame deltas to `max_frame_ns` before accumulating.
+    pub const fn max_frame_ns(mut self, max_frame_ns: u64) -> Self {
+        self.max_frame_ns = max_frame_ns;
+        self
+    }
+
+    /// Limit how many simulation substeps a single `advance*` call may return.
+    pub const fn max_substeps(mut self, max_substeps: u32) -> Self {
+        self.max_substeps = max_substeps;
+        self
+    }
+
+    /// Fixed simulation step duration in nanoseconds.
+    pub const fn step_ns(&self) -> u64 {
+        self.step_ns
+    }
+
+    /// Unconsumed sub-step remainder currently stored in the accumulator, in nanoseconds.
+    pub const fn accumulator_ns(&self) -> u64 {
+        self.accumulator_ns
+    }
+
+    /// Normalized interpolation factor `accumulator_ns / step_ns` in `[0, 1)`.
+    pub const fn alpha(&self) -> crate::types::Fixed {
+        let raw = ((self.accumulator_ns as u128 * 256) / self.step_ns as u128) as i32;
+        let clamped = if raw < 0 {
+            0
+        } else if raw > 255 {
+            255
+        } else {
+            raw
+        };
+        crate::types::Fixed::from_bits(clamped)
+    }
+
+    /// Drop accumulated remainder and clear the anchored timestamp (for example on pause).
+    pub fn reset(&mut self) {
+        self.accumulator_ns = 0;
+        self.last_ns = None;
+    }
+
+    /// Drop accumulated remainder and re-anchor the baseline timestamp to `now_ns`.
+    pub fn resync(&mut self, now_ns: u64) {
+        self.accumulator_ns = 0;
+        self.last_ns = Some(now_ns);
+    }
+
+    /// Accumulate `delta_ns` (clamped to `max_frame_ns`) and return how many fixed substeps
+    /// should run this frame (bounded by `max_substeps`).
+    pub fn advance(&mut self, delta_ns: u64) -> u32 {
+        let clamped = delta_ns.min(self.max_frame_ns);
+        self.accumulator_ns = self.accumulator_ns.saturating_add(clamped);
+        let mut steps = 0u32;
+        while steps < self.max_substeps && self.accumulator_ns >= self.step_ns {
+            self.accumulator_ns -= self.step_ns;
+            steps += 1;
+        }
+        if self.accumulator_ns >= self.step_ns {
+            // Drop unpayable backlog past `max_substeps` to prevent spiral-of-death drift.
+            self.accumulator_ns = self.step_ns - 1;
+        }
+        steps
+    }
+
+    /// Advance using an absolute monotonic timestamp in nanoseconds.
+    ///
+    /// The first call (or the first call after [`Self::reset`]) anchors the baseline and returns `0`.
+    pub fn advance_to(&mut self, now_ns: u64) -> u32 {
+        let Some(prev) = self.last_ns else {
+            self.last_ns = Some(now_ns);
+            return 0;
+        };
+        self.last_ns = Some(now_ns);
+        self.advance(now_ns.saturating_sub(prev))
+    }
+
+    /// Advance using the current reading of a [`MonoClock`].
+    pub fn advance_clock(&mut self, clock: &MonoClock) -> u32 {
+        self.advance_to(clock.now_ns())
+    }
+}
+
+#[cfg(test)]
+#[path = "../../tests/unit/ecs/time.rs"]
+mod tests;

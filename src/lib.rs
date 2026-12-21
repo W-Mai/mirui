@@ -354,7 +354,9 @@ pub mod prelude {
     };
     pub use crate::core::cache::MaxSize;
     pub use crate::core::reactive::{Computed, Effect, Signal};
-    pub use crate::ecs::{CommandCapacity, Component, Entity, IntoBundle, MonoClock};
+    pub use crate::ecs::{
+        CommandCapacity, Component, Entity, FixedTimestep, IntoBundle, MonoClock,
+    };
     pub use crate::input::event::KeyboardState;
     pub use crate::input::event::contract::{Event, EventKey};
     pub use crate::input::event::focus::{FocusChanged, FocusSelectors, Focusable, PointerFocus};
