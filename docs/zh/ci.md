@@ -10,6 +10,7 @@
 
 ```sh
 cargo xtask ci format
+cargo xtask ci test-layout
 cargo xtask ci cha-policy cha-analysis
 cargo xtask ci tests-std
 cargo xtask ci contracts-std
@@ -31,7 +32,7 @@ GitHub Actions 从 `.github/ci-matrix.json` 读取检查分组，并在独立运
 
 | 矩阵分组 | `cargo xtask ci` 检查项 | 核心职责与前置条件 |
 | --- | --- | --- |
-| **格式与 Schema 校验** | `schema-check`, `format` | 校验 `mirui-schema` 元数据同步、全仓 Rust 代码的 `cargo fmt --check`，以及含 `ui!` 块的 `.rs` 文件的 `xrune-fmt --check` |
+| **格式与 Schema 校验** | `schema-check`, `format`, `test-layout` | 校验 `mirui-schema` 元数据同步、全仓 Rust 代码的 `cargo fmt --check`、含 `ui!` 块的 `xrune-fmt --check`，以及[自动化测试架构与规范](./test-architecture.md)的 7 条目录/布局静态门禁 |
 | **Cha 策略与静态分析** | `cha-policy`, `cha-analysis` | 先校验健康度夹具（必须触发预期诊断错误），再执行仓库 API 边界与架构规则检查（本地可用 `cargo xtask cha` 一并运行） |
 | **运行时测试集 (`std` & `linux-fb`)** | `tests-std`, `tests-linux-fb` | 在标准配置与 Linux 帧缓冲配置下分别运行库/二进制单元测试、自动发现的运行时集成测试与文档测试 |
 | **编译器契约测试 (`std` & `linux-fb`)** | `contracts-std`, `contracts-linux-fb` | 在锁定 `rustc 1.97.0` 工具链下运行 `[package.metadata.ci].contract-tests` 声明的 `trybuild` 编译失败 `.stderr` 快照与外部可见性契约 |
@@ -40,7 +41,7 @@ GitHub Actions 从 `.github/ci-matrix.json` 读取检查分组，并在独立运
 
 ### 集成测试自动发现与渲染器单测 {#test-discovery-and-renderer-unit-suites}
 
-集成测试目标通过 Cargo 元数据自动归类：
+集成测试目标通过 Cargo 元数据自动归类（完整分层、目录放置与共享夹具规范参见[自动化测试架构与编写规范](./test-architecture.md)）：
 - 各软件包在 `[package.metadata.ci].contract-tests` 中显式列出编译期契约测试目标；
 - 其余所有集成测试目标自动进入运行时测试组——新增普通集成测试**无需修改任何 CI 列表配置**；
 - 渲染器内部单元测试位于 `tests/unit/render/` 下，通过模块挂载保留对私有渲染类型的访问权限。可单独运行：

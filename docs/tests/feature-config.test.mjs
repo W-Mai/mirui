@@ -17,13 +17,13 @@ describe('app setup snippets', () => {
       const small = ['esp32c3', 'nuttx'].includes(t.id);
       expect(preset).toBe(small ? 'mcu_standard' : 'desktop');
       expect(rust).toContain('App::builder(surface)');
-      expect(rust).toContain(`.with_config(AppConfig::${preset}())`);
-      expect(rust.indexOf('.build();')).toBeLessThan(rust.indexOf('app.with_default_systems();'));
+      expect(rust).toContain(`.config(AppConfig::${preset}())`);
+      expect(rust).toContain('.build();');
+      expect(rust).not.toContain('with_default_systems');
       expect(rust).toContain('PersistencePlugin::new(storage)');
       expect(rust).toContain('AudioPlugin::new(');
       expect(rust).toContain('FpsSummaryPlugin::new(120)');
-      expect(rust.includes('SwRendererFactory::affine()')).toBe(!t.factory);
-      if (t.factory) expect(rust).toContain(t.factory);
+      expect(rust.includes('.affine()')).toBe(!t.factory);
       if (t.run) expect(rust).toContain(`app\n}).${t.run};`);
       else expect(rust).toContain(t.surface);
       const dep = Bun.TOML.parse(toml).dependencies.mirui;
@@ -51,15 +51,15 @@ describe('app setup snippets', () => {
     const cfg = generate(board, { ...options, log: 'log-bridge', affine: false });
     expect(cfg.log).toBe('log-max-level-warn');
     expect(cfg.toml).not.toContain('bridge');
-    expect(cfg.rust).toContain('FramebufSurface::with_format');
-    expect(cfg.rust).not.toContain('.with_factory(');
+    expect(cfg.rust).toContain('FramebufSurface::builder(128, 128, flush_spi)');
+    expect(cfg.rust).not.toContain('.affine()');
     expect(cfg.rust).not.toContain('.autosave(');
     expect(cfg.rust).not.toContain('StdInstantClockPlugin');
   });
 
-  test('perf installs a std clock without persistence, log bridges wire sinks, and log-off omits default sinks', () => {
+  test('perf wires FpsSummaryPlugin without manual clock setup, log bridges wire sinks, and log-off omits default sinks', () => {
     const perfOnly = generate(target('sdl'), { ...options, selected: ['perf'], log: 'default' });
-    expect(perfOnly.rust).toContain('StdInstantClockPlugin');
+    expect(perfOnly.rust).not.toContain('StdInstantClockPlugin');
     expect(perfOnly.rust).toContain('FpsSummaryPlugin::new(120)');
 
     const logBridge = generate(target('wgpu'), { ...options, selected: [], log: 'log-bridge' });

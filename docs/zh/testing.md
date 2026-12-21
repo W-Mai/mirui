@@ -132,3 +132,5 @@ assert_eq!(card_tex.width(), 160);
 - **脏区一致性**：在仿真点击前后分别抓取 `app.snapshot()`，期间严格调用 `app.render_dirty()` 而非全量 `app.render()`，验证自定义 `#[view]` 画布内部与被点按钮之外的区域均有像素变化。
 - **动效演进验证**：以 `16 ms` 步长推进 `MonoClock`，验证飞行中帧与起始帧、收敛终帧均不相同，并在飞行中途再次点击验证平滑折返（retarget）。
 - **明暗双主题覆盖**：分别在 `app.set_theme("light")` 与 `app.set_theme("dark")` 下执行布局和快照测试，提前暴露硬编码颜色在暗色底板上不可见的问题。
+
+关于 Mirui 仓库自身的四层测试金字塔、`src/` 零测试外置规范、集成测试分组及 `cargo xtask ci test-layout` 门禁，请参阅[自动化测试架构与编写规范](./test-architecture.md)。

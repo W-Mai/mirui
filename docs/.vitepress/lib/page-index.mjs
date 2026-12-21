@@ -73,6 +73,7 @@ function buildLlmsTxt(base, context) {
 - [Backend Fallback](${origin}en/backend-fallback.html) / [混合后端与软件回退](${origin}zh/backend-fallback.html): \`compose_backend!\`, partial damage redraws, and offscreen composition.
 - [Timing Diagnostics](${origin}en/timing-diagnostics.html) / [帧耗时剖析与追踪](${origin}zh/timing-diagnostics.html): Frame-phase profiling with the \`perf\` feature.
 - [Headless Testing & Simulation](${origin}en/testing.html) / [无头测试与输入仿真](${origin}zh/testing.html): \`App::headless\`, \`SimulatedInput\`, \`SimTimeline\`, \`App::snapshot\`, and \`App::snapshot_widget\`.
+- [Automated Test Architecture](${origin}en/test-architecture.html) / [自动化测试架构与规范](${origin}zh/test-architecture.html): Four-layer test pyramid, zero-test \`src/\` rule, domain-grouped integration binaries, shared \`mirui-test-support\`, and \`cargo xtask ci test-layout\`.
 - [Logging & Feature Flags](${origin}en/logging-features.html) / [日志系统与 Feature 裁剪](${origin}zh/logging-features.html): \`no_std\` logging sinks, compile-time \`log-max-level-*\` DCE, and Cargo feature footprint matrix.
 - [CI Checks](${origin}en/ci.html) / [编译期契约与门禁](${origin}zh/ci.html): Compile-fail and architectural contract tests.
 `;

@@ -10,6 +10,7 @@ Use `cargo xtask ci --list` to list all registered checks, or pass specific chec
 
 ```sh
 cargo xtask ci format
+cargo xtask ci test-layout
 cargo xtask ci cha-policy cha-analysis
 cargo xtask ci tests-std
 cargo xtask ci contracts-std
@@ -31,7 +32,7 @@ GitHub Actions reads `.github/ci-matrix.json` and runs up to six check groups co
 
 | Matrix Group | `cargo xtask ci` Checks | Key Responsibilities & Prerequisites |
 | --- | --- | --- |
-| **Formatting & Schema** | `schema-check`, `format` | Verifies `mirui-schema` metadata sync, `cargo fmt --check` across Rust crates, and `xrune-fmt --check` on `.rs` files containing `ui!` blocks |
+| **Formatting & Schema** | `schema-check`, `format`, `test-layout` | Verifies `mirui-schema` metadata sync, `cargo fmt --check`, `xrune-fmt --check` on `.rs` files containing `ui!` blocks, and the seven static layout rules in [Automated test architecture](./test-architecture.md) |
 | **Cha Policy & Analysis** | `cha-policy`, `cha-analysis` | Validates health fixtures (which must trigger their expected errors), repository API boundaries, and static architecture rules (`cargo xtask cha` runs both) |
 | **Runtime Suites (`std` & `linux-fb`)** | `tests-std`, `tests-linux-fb` | Workspace library & binary unit tests, auto-discovered runtime integration tests, and doctests under both standard and Linux framebuffer features |
 | **Compiler Contracts (`std` & `linux-fb`)** | `contracts-std`, `contracts-linux-fb` | Pinned `rustc 1.97.0` `trybuild` compile-fail `.stderr` diagnostics (`[package.metadata.ci].contract-tests`) and external-crate visibility contracts |
@@ -40,7 +41,7 @@ GitHub Actions reads `.github/ci-matrix.json` and runs up to six check groups co
 
 ### Test discovery and renderer unit suites {#test-discovery-and-renderer-unit-suites}
 
-Integration targets are discovered automatically from Cargo metadata:
+Integration targets are discovered automatically from Cargo metadata (see [Automated test architecture and guidelines](./test-architecture.md) for the four-layer pyramid, placement rules, and shared fixtures):
 - Packages list compile-fail / contract targets in `[package.metadata.ci].contract-tests`;
 - Every other integration target enters the runtime test group automatically—adding a new integration test requires **zero** edits to CI configuration files;
 - Renderer unit tests live under `tests/unit/render/` and retain access to private rendering types through their module declarations. Run them directly with:

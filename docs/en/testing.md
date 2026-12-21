@@ -132,3 +132,5 @@ assert_eq!(card_tex.width(), 160);
 - **Dirty-rect fidelity**: Capture `app.snapshot()` before and after a simulated tap, calling `app.render_dirty()` (not `app.render()`), and assert pixels change both inside custom `#[view]` canvases and outside the tapped button.
 - **Animation progression**: Advance `MonoClock` in `16 ms` steps and assert mid-flight frames differ from both the start frame and the settled end frame, including mid-flight retargeting.
 - **Dark and light themes**: Run layout and pixel assertions under both `app.set_theme("light")` and `app.set_theme("dark")` to catch hardcoded colors that disappear against dark surfaces.
+
+For Mirui's own workspace test pyramid, externalized `tests/unit/` rules, grouped integration binaries, and the `cargo xtask ci test-layout` gate, see [Automated test architecture and guidelines](./test-architecture.md).
