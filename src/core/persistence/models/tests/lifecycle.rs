@@ -12,8 +12,6 @@ struct LifecycleSurface {
     events: Rc<RefCell<VecDeque<InputEvent>>>,
 }
 
-impl crate::core::cache::InspectCaches for LifecycleSurface {}
-
 impl Surface for LifecycleSurface {
     fn display_info(&self) -> DisplayInfo {
         self.frame.display_info()
@@ -23,6 +21,13 @@ impl Surface for LifecycleSurface {
     }
     fn poll_event(&mut self) -> Option<InputEvent> {
         self.events.borrow_mut().pop_front()
+    }
+}
+
+impl crate::render::factory::DefaultRenderer for LifecycleSurface {
+    type Factory = crate::render::factory::SwRendererFactory;
+    fn default_renderer(&self) -> Self::Factory {
+        crate::render::factory::SwRendererFactory::platform_default()
     }
 }
 

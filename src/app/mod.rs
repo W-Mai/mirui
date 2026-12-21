@@ -28,7 +28,9 @@ use crate::input::event::multi_tap::MultiTapTracker;
 use crate::render::canvas::Canvas;
 #[cfg(test)]
 use crate::render::renderer::Renderer;
-use crate::surface::{FramebufferAccess, InputEvent, Surface};
+#[cfg(test)]
+use crate::surface::FramebufferAccess;
+use crate::surface::{InputEvent, Surface};
 use crate::text::TextGeometry;
 use crate::types::PhysicalRect;
 #[cfg(test)]
@@ -41,7 +43,10 @@ use crate::ui::view::{View, ViewRegistry};
 use crate::ui::{Theme, ThemeCatalog, ThemeError, ThemeSource};
 
 pub use crate::input::event::{EventCapacity, EventCapacityError};
-pub use crate::render::factory::{RendererFactory, SwRendererFactory};
+pub use crate::render::factory::{
+    DefaultRenderer, ProjectiveFallbackSurface, RendererFactory, SwRendererFactory,
+};
+pub use plugin::PluginContext;
 
 #[derive(Default)]
 struct DefaultSystems {
@@ -213,7 +218,7 @@ pub struct App<B: Surface, F = SwRendererFactory> {
     pub factory: F,
     pub root: Option<Entity>,
     pub systems: SystemScheduler,
-    plugins: Vec<Box<dyn Plugin<B, F>>>,
+    plugins: Vec<Box<dyn Plugin>>,
     #[cfg(feature = "perf")]
     pub perf: Option<crate::render::PerfCtx>,
     dirty_plan: DirtyRegions,
@@ -235,9 +240,9 @@ pub struct App<B: Surface, F = SwRendererFactory> {
     text_raster_scratch_preparation_error: Option<crate::render::RenderError>,
 }
 
-impl<B: FramebufferAccess> App<B, SwRendererFactory> {
+impl<B: DefaultRenderer> App<B, B::Factory> {
     pub fn new(backend: B) -> Self {
-        Self::builder(backend).build()
+        App::builder(backend).build()
     }
 }
 
@@ -814,11 +819,19 @@ impl<B: Surface, F: RendererFactory<B>> App<B, F> {
         self.setup().add_timer(timer)
     }
 
-    /// Register a plugin. Runs `plugin.build(self)` immediately, then stores
+    /// Register a plugin. Runs `plugin.build(ctx)` immediately, then stores
     /// the instance so later lifecycle hooks (pre/post_render, on_event,
     /// on_quit) can be dispatched to it.
-    pub fn add_plugin<P: Plugin<B, F> + 'static>(&mut self, mut plugin: P) -> &mut Self {
-        plugin.build(self);
+    pub fn add_plugin<P: Plugin + 'static>(&mut self, mut plugin: P) -> &mut Self {
+        let viewport = self.backend.viewport();
+        let mut ctx = PluginContext::new(
+            &mut self.world,
+            &mut self.systems,
+            &mut self.defaults,
+            &mut self.timing,
+            viewport,
+        );
+        plugin.build(&mut ctx);
         self.plugins.push(Box::new(plugin));
         self
     }

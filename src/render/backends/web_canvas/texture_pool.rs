@@ -390,7 +390,7 @@ impl BoundedGlyphScratch {
             )?;
             texture.stride = stride;
             texture.alpha_mode = AlphaMode::Blend;
-            let mut sw = SwRasterizer::FULL.with_scratch(texture, &mut self.sw_scratch);
+            let mut sw = SwRasterizer::PROJECTIVE.with_scratch(texture, &mut self.sw_scratch);
             sw.viewport = Viewport::new(bounds.width, bounds.height, scale);
             let origin = Point {
                 x: -bounds.offset.x,

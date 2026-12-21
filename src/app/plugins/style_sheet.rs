@@ -1,9 +1,8 @@
-use crate::app::{App, RendererFactory, plugin::Plugin};
-use crate::surface::Surface;
+use crate::app::plugin::{Plugin, PluginContext};
 use crate::ui::StyleSheetPlugin;
 
-impl<B: Surface, F: RendererFactory<B>> Plugin<B, F> for StyleSheetPlugin {
-    fn build(&mut self, app: &mut App<B, F>) {
-        self.install(&mut app.world);
+impl Plugin for StyleSheetPlugin {
+    fn build(&mut self, app: &mut PluginContext<'_>) {
+        self.install(app.world);
     }
 }

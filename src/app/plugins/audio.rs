@@ -1,10 +1,9 @@
 use alloc::rc::Rc;
 
-use crate::app::plugin::Plugin;
-use crate::app::{App, RendererFactory};
+use crate::app::plugin::{Plugin, PluginContext};
 use crate::audio::{AudioBank, AudioBus, AudioOutputState, AudioSink, SharedAudioCore};
 use crate::ecs::World;
-use crate::surface::{InputEvent, Surface};
+use crate::surface::InputEvent;
 
 /// Routes a fixed-capacity [`AudioBus`] into one platform audio sink.
 ///
@@ -70,13 +69,11 @@ impl<S: AudioSink, const N: usize> AudioPlugin<S, N> {
     }
 }
 
-impl<B, F, S, const N: usize> Plugin<B, F> for AudioPlugin<S, N>
+impl<S, const N: usize> Plugin for AudioPlugin<S, N>
 where
-    B: Surface,
-    F: RendererFactory<B>,
     S: AudioSink + 'static,
 {
-    fn build(&mut self, app: &mut App<B, F>) {
+    fn build(&mut self, app: &mut PluginContext<'_>) {
         assert!(
             app.audio().is_none(),
             "only one audio output plugin can be installed"
@@ -255,7 +252,7 @@ mod tests {
     fn app() -> App<FramebufSurface<impl FnMut(&[u8], PhysicalRect)>, SwRendererFactory> {
         let surface = FramebufSurface::new(16, 16, |_bytes, _area| {});
         App::builder(surface)
-            .with_factory(SwRendererFactory::new())
+            .with_factory(SwRendererFactory::projective())
             .build()
     }
 

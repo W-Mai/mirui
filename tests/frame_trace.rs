@@ -4,10 +4,9 @@ static CAPTURE: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
 #[test]
 fn capture_start_inside_business_hook_waits_for_the_next_operation() {
-    use mirui::app::{App, RendererFactory, plugin::Plugin};
+    use mirui::app::{App, PluginContext, plugin::Plugin};
     use mirui::core::perf;
     use mirui::ecs::{FrameStats, FrameTimings, World};
-    use mirui::surface::Surface;
     use std::{cell::RefCell, rc::Rc};
 
     let _capture = CAPTURE.lock().unwrap();
@@ -15,8 +14,8 @@ fn capture_start_inside_business_hook_waits_for_the_next_operation() {
         started: bool,
         capture: Rc<RefCell<Option<perf::Capture>>>,
     }
-    impl<B: Surface, F: RendererFactory<B>> Plugin<B, F> for StartCapture {
-        fn build(&mut self, _: &mut App<B, F>) {}
+    impl Plugin for StartCapture {
+        fn build(&mut self, _: &mut PluginContext<'_>) {}
         fn pre_render(&mut self, _: &mut World) {
             if !self.started {
                 self.started = true;

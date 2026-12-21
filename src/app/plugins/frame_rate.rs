@@ -1,7 +1,5 @@
-use crate::app::plugin::Plugin;
-use crate::app::{App, RendererFactory};
+use crate::app::plugin::{Plugin, PluginContext};
 use crate::ecs::MonoClock;
-use crate::surface::Surface;
 
 /// Caps logical ticks, including idle and failed drawing attempts. Blocking hosts sleep after surface maintenance; mobile hosts use the same deadline to schedule updates without blocking window events. Web animation frames already pace ticks externally.
 ///
@@ -77,12 +75,8 @@ impl FrameRateCapPlugin {
     }
 }
 
-impl<B, F> Plugin<B, F> for FrameRateCapPlugin
-where
-    B: Surface,
-    F: RendererFactory<B>,
-{
-    fn build(&mut self, app: &mut App<B, F>) {
+impl Plugin for FrameRateCapPlugin {
+    fn build(&mut self, app: &mut PluginContext<'_>) {
         app.world.insert_resource(FramePacing {
             period_ns: self.period_ns,
             next_tick_ns: None,

@@ -1,4 +1,3 @@
-use mirui::core::cache::InspectCaches;
 use mirui::input::event::input::PointerKind;
 use mirui::prelude::*;
 use mirui::render::texture::Texture;
@@ -14,8 +13,6 @@ struct QueuedSurface {
     events: VecDeque<InputEvent>,
 }
 
-impl InspectCaches for QueuedSurface {}
-
 impl Surface for QueuedSurface {
     fn display_info(&self) -> DisplayInfo {
         self.pixels.display_info()
@@ -25,6 +22,13 @@ impl Surface for QueuedSurface {
     }
     fn poll_event(&mut self) -> Option<InputEvent> {
         self.events.pop_front()
+    }
+}
+
+impl mirui::render::DefaultRenderer for QueuedSurface {
+    type Factory = mirui::render::SwRendererFactory;
+    fn default_renderer(&self) -> Self::Factory {
+        mirui::render::SwRendererFactory::platform_default()
     }
 }
 

@@ -1,17 +1,14 @@
-use crate::app::{App, RendererFactory, plugin::Plugin};
+use crate::app::plugin::{Plugin, PluginContext};
 use crate::core::persistence::{PersistencePlugin, flush, flush_due};
 use crate::core::storage::Storage;
 use crate::ecs::World;
-use crate::surface::Surface;
 
-impl<B, F, S> Plugin<B, F> for PersistencePlugin<S>
+impl<S> Plugin for PersistencePlugin<S>
 where
-    B: Surface,
-    F: RendererFactory<B>,
     S: Storage + 'static,
 {
-    fn build(&mut self, app: &mut App<B, F>) {
-        self.install(&mut app.world);
+    fn build(&mut self, app: &mut PluginContext<'_>) {
+        self.install(app.world);
     }
 
     fn post_render(&mut self, world: &mut World, _render_ns: Option<u64>) {

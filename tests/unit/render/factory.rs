@@ -8,7 +8,7 @@ use crate::types::{Color, Fixed, Rect};
 #[test]
 fn software_factory_retains_path_and_clip_buffers_between_frames() {
     let mut surface = FramebufSurface::new(64, 64, |_, _| {});
-    let mut factory = SwRendererFactory::new();
+    let mut factory = SwRendererFactory::projective();
     let viewport = Viewport::new(64, 64, Fixed::ONE);
     let clip = Rect::new(0, 0, 64, 64);
     let path = Path::rect(8.into(), 8.into(), 40.into(), 40.into());
@@ -47,7 +47,7 @@ fn software_factory_retains_path_and_clip_buffers_between_frames() {
 fn software_factory_releases_retained_buffers_on_memory_warning() {
     fn flush(_: &[u8], _: crate::types::PhysicalRect) {}
     let mut surface = FramebufSurface::new(64, 64, flush as fn(&[u8], crate::types::PhysicalRect));
-    let mut factory = SwRendererFactory::new();
+    let mut factory = SwRendererFactory::projective();
     assert!(factory.scratch.has_no_retained_buffers());
     let viewport = Viewport::new(64, 64, Fixed::ONE);
     let clip = Rect::new(0, 0, 64, 64);

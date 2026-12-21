@@ -194,12 +194,8 @@ impl SceneReplayWorkspace {
 }
 
 #[cfg(feature = "std")]
-impl<B, F> crate::app::plugin::Plugin<B, F> for SceneReplayWorkspacePlugin
-where
-    B: crate::surface::Surface,
-    F: crate::app::RendererFactory<B>,
-{
-    fn build(&mut self, app: &mut crate::app::App<B, F>) {
+impl crate::app::plugin::Plugin for SceneReplayWorkspacePlugin {
+    fn build(&mut self, app: &mut crate::app::PluginContext<'_>) {
         let mut workspace = SceneReplayWorkspace::new(0);
         workspace
             .prepare_viewport(app.viewport())

@@ -38,7 +38,7 @@ use self::texture_cache::TextureCache;
 use crate::render::PlaneRequirements;
 use crate::render::canvas::{Canvas, Paint};
 use crate::render::command::{CompositeMode, DrawCommand};
-use crate::render::factory::RendererFactory;
+use crate::render::factory::{DefaultRenderer, ProjectiveFallbackSurface, RendererFactory};
 use crate::render::path::Path;
 use crate::render::projective_fallback::{ProjectiveFallback, ProjectiveFallbackPlan};
 use crate::render::raster::{StrokeScratch, StrokeSpec};
@@ -51,7 +51,7 @@ use crate::types::{
     Color, Fixed, Fixed64, PhysicalRect, Point, Rect, Transform, Transform3D, Viewport,
 };
 
-use crate::core::cache::{CacheInspect, InspectCaches};
+use crate::core::cache::CacheInspect;
 use crate::surface::{DisplayInfo, InputEvent, Surface};
 
 fn paint_color(paint: &Paint) -> Color {
@@ -804,9 +804,29 @@ impl Surface for SdlGpuSurface {
 
 // NOTE: no `impl FramebufferAccess for SdlGpuSurface` — by design.
 
-impl InspectCaches for SdlGpuSurface {}
+impl DefaultRenderer for SdlGpuSurface {
+    type Factory = SdlGpuRendererFactory<Box<[u8]>>;
 
-pub struct SdlGpuFactory<S = Box<[u8]>> {
+    fn default_renderer(&self) -> Self::Factory {
+        SdlGpuRendererFactory::new()
+    }
+}
+
+impl ProjectiveFallbackSurface for SdlGpuSurface {
+    type FallbackFactory<S>
+        = SdlGpuRendererFactory<S>
+    where
+        S: AsRef<[u8]> + AsMut<[u8]>;
+
+    fn projective_fallback_renderer<S: AsRef<[u8]> + AsMut<[u8]>>(
+        &self,
+        fallback: ProjectiveFallback<S>,
+    ) -> Self::FallbackFactory<S> {
+        SdlGpuRendererFactory::new().with_projective_fallback(fallback)
+    }
+}
+
+pub struct SdlGpuRendererFactory<S = Box<[u8]>> {
     projective_fallback: Option<ProjectiveFallback<S>>,
     tessellator: TessellationCache,
     stroke_scratch: StrokeScratch,
@@ -815,7 +835,7 @@ pub struct SdlGpuFactory<S = Box<[u8]>> {
     texture_cache_budget: usize,
 }
 
-impl SdlGpuFactory<Box<[u8]>> {
+impl SdlGpuRendererFactory<Box<[u8]>> {
     pub fn new() -> Self {
         Self {
             projective_fallback: None,
@@ -836,16 +856,19 @@ impl SdlGpuFactory<Box<[u8]>> {
     /// ```
     /// use mirui::render::{PlaneLayout, ProjectiveFallback};
     /// use mirui::render::texture::ColorFormat;
-    /// use mirui::surface::sdl_gpu::SdlGpuFactory;
+    /// use mirui::surface::sdl_gpu::SdlGpuRendererFactory;
     ///
     /// let layout = PlaneLayout::packed(640, 480, ColorFormat::RGBA8888).unwrap();
-    /// let factory = SdlGpuFactory::new().with_projective_fallback(
+    /// let factory = SdlGpuRendererFactory::new().with_projective_fallback(
     ///     ProjectiveFallback::new(vec![0; layout.required_bytes()])
     /// );
     /// # let _ = factory;
     /// ```
-    pub fn with_projective_fallback<S>(self, fallback: ProjectiveFallback<S>) -> SdlGpuFactory<S> {
-        SdlGpuFactory {
+    pub fn with_projective_fallback<S>(
+        self,
+        fallback: ProjectiveFallback<S>,
+    ) -> SdlGpuRendererFactory<S> {
+        SdlGpuRendererFactory {
             projective_fallback: Some(fallback),
             tessellator: self.tessellator,
             stroke_scratch: self.stroke_scratch,
@@ -856,7 +879,7 @@ impl SdlGpuFactory<Box<[u8]>> {
     }
 }
 
-impl<S> SdlGpuFactory<S> {
+impl<S> SdlGpuRendererFactory<S> {
     /// Limits retained path signatures and tessellated meshes. Defaults to 1 MiB; zero disables retention.
     pub fn with_geometry_cache_budget(mut self, bytes: usize) -> Self {
         self.tessellator.geometry = super::tessellation::geometry::GeometryCache::new(bytes);
@@ -872,31 +895,13 @@ impl<S> SdlGpuFactory<S> {
     }
 }
 
-impl<S> InspectCaches for SdlGpuFactory<S> {
-    fn inspect_caches(&self) -> impl Iterator<Item = (&'static str, &dyn CacheInspect)> + '_ {
-        self.texture_cache
-            .iter()
-            .map(|cache| ("sdl_gpu/texture", cache.inspect()))
-            .chain(self.label_cache.iter().flat_map(|cache| {
-                [
-                    ("sdl_gpu/label", cache.as_inspect()),
-                    ("sdl_gpu/glyph_surface", cache.scalar_inspect()),
-                ]
-            }))
-            .chain(core::iter::once((
-                "sdl_gpu/geometry",
-                self.tessellator.geometry.inspect(),
-            )))
-    }
-}
-
-impl Default for SdlGpuFactory<Box<[u8]>> {
+impl Default for SdlGpuRendererFactory<Box<[u8]>> {
     fn default() -> Self {
         Self::new()
     }
 }
 
-impl<S: AsRef<[u8]> + AsMut<[u8]>> RendererFactory<SdlGpuSurface> for SdlGpuFactory<S> {
+impl<S: AsRef<[u8]> + AsMut<[u8]>> RendererFactory<SdlGpuSurface> for SdlGpuRendererFactory<S> {
     type Renderer<'a>
         = SdlGpuRenderer<'a, S>
     where
@@ -950,6 +955,17 @@ impl<S: AsRef<[u8]> + AsMut<[u8]>> RendererFactory<SdlGpuSurface> for SdlGpuFact
         self.tessellator = TessellationCache::new();
         self.tessellator.geometry = super::tessellation::geometry::GeometryCache::new(budget);
         self.stroke_scratch = StrokeScratch::new();
+    }
+
+    fn visit_caches(&self, visit: &mut dyn FnMut(&'static str, &dyn CacheInspect)) {
+        if let Some(cache) = &self.texture_cache {
+            visit("sdl_gpu/texture", cache.inspect());
+        }
+        if let Some(cache) = &self.label_cache {
+            visit("sdl_gpu/label", cache.as_inspect());
+            visit("sdl_gpu/glyph_surface", cache.scalar_inspect());
+        }
+        visit("sdl_gpu/geometry", self.tessellator.geometry.inspect());
     }
 }
 

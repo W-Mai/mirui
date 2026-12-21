@@ -1,7 +1,5 @@
-use crate::app::plugin::Plugin;
-use crate::app::{App, RendererFactory};
+use crate::app::plugin::{Plugin, PluginContext};
 use crate::ecs::World;
-use crate::surface::Surface;
 
 /// Watches `FrameStats` and fires a sink whenever avg or p99
 /// recorded phase wall time exceeds a configured budget. `budget_*_ns = 0`
@@ -65,12 +63,8 @@ impl Default for BudgetReportPlugin {
     }
 }
 
-impl<B, F> Plugin<B, F> for BudgetReportPlugin
-where
-    B: Surface,
-    F: RendererFactory<B>,
-{
-    fn build(&mut self, app: &mut App<B, F>) {
+impl Plugin for BudgetReportPlugin {
+    fn build(&mut self, app: &mut PluginContext<'_>) {
         app.enable_timing_reports();
     }
 
@@ -132,10 +126,7 @@ mod tests {
 
     fn run(plugin: &mut BudgetReportPlugin, world: &mut World, frames: u32) {
         for _ in 0..frames {
-            <BudgetReportPlugin as Plugin<
-                crate::surface::framebuf::FramebufSurface<fn(&[u8], crate::types::PhysicalRect)>,
-                crate::app::SwRendererFactory,
-            >>::on_timing(
+            <BudgetReportPlugin as Plugin>::on_timing(
                 plugin,
                 world,
                 &crate::ecs::TimingSample {

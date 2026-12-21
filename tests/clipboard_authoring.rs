@@ -1,6 +1,5 @@
 use std::collections::VecDeque;
 
-use mirui::core::cache::InspectCaches;
 use mirui::prelude::*;
 use mirui::render::texture::Texture;
 use mirui::surface::framebuf::FramebufSurface;
@@ -24,8 +23,6 @@ struct ClipboardSurface {
     incoming: Option<ClipboardData>,
 }
 
-impl InspectCaches for ClipboardSurface {}
-
 impl Surface for ClipboardSurface {
     fn display_info(&self) -> DisplayInfo {
         self.pixels.display_info()
@@ -48,6 +45,13 @@ impl Surface for ClipboardSurface {
         ClipboardDispatch::Complete(
             read.complete(self.incoming.take().ok_or(ClipboardError::Platform)),
         )
+    }
+}
+
+impl mirui::render::DefaultRenderer for ClipboardSurface {
+    type Factory = mirui::render::SwRendererFactory;
+    fn default_renderer(&self) -> Self::Factory {
+        mirui::render::SwRendererFactory::platform_default()
     }
 }
 

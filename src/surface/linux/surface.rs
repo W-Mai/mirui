@@ -11,7 +11,6 @@ use memmap2::{MmapMut, MmapOptions};
 
 use super::input::{EvdevInput, detect_keyboard_device, detect_pointer_device};
 use super::ioctl;
-use crate::core::cache::InspectCaches;
 use crate::input::event::input::InputEvent;
 use crate::render::texture::{ColorFormat, Texture};
 use crate::surface::scale::{ScaleMode, compute_scale};
@@ -158,7 +157,13 @@ impl LinuxFbSurface {
     }
 }
 
-impl InspectCaches for LinuxFbSurface {}
+impl crate::render::factory::DefaultRenderer for LinuxFbSurface {
+    type Factory = crate::render::factory::SwRendererFactory;
+
+    fn default_renderer(&self) -> Self::Factory {
+        crate::render::factory::SwRendererFactory::platform_default()
+    }
+}
 
 impl Surface for LinuxFbSurface {
     fn display_info(&self) -> DisplayInfo {

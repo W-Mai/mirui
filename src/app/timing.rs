@@ -21,33 +21,43 @@ pub(super) struct OperationTiming {
     accepted_last_count: u64,
 }
 
+impl OperationTiming {
+    pub(super) fn request_timings(&mut self, world: &mut crate::ecs::World, requested: bool) {
+        self.requested = requested;
+        if !requested && !self.active && !self.report && !crate::core::perf::is_enabled() {
+            self.clear_timings(world);
+        }
+    }
+
+    pub(super) fn clear_timings(&mut self, world: &mut crate::ecs::World) {
+        if !self.published {
+            return;
+        }
+        if let Some(current) = world.resource_mut::<FrameTimings>() {
+            *current = FrameTimings::default();
+        }
+        if let Some(stats) = world.resource_mut::<FrameStats>() {
+            stats.clear();
+        }
+        self.published = false;
+    }
+
+    pub(super) fn enable_cpu(&mut self) {
+        self.cpu = true;
+    }
+}
+
 impl<B: Surface, F: RendererFactory<B>> App<B, F> {
     /// Request timing samples and statistics without installing a reporter. The request applies to the next outer operation. Releasing it does not disable registered reporters or an active trace capture.
     ///
     /// When no demand remains, the last sample becomes unavailable and the statistics window becomes empty. Capture changes are reconciled at the next App operation; an explicit release outside an operation clears results immediately.
     pub fn request_timings(&mut self, requested: bool) -> &mut Self {
-        self.timing.requested = requested;
-        if !requested
-            && !self.timing.active
-            && !self.timing.report
-            && !crate::core::perf::is_enabled()
-        {
-            self.clear_timings();
-        }
+        self.timing.request_timings(&mut self.world, requested);
         self
     }
 
     fn clear_timings(&mut self) {
-        if !self.timing.published {
-            return;
-        }
-        if let Some(current) = self.world.resource_mut::<FrameTimings>() {
-            *current = FrameTimings::default();
-        }
-        if let Some(stats) = self.world.resource_mut::<FrameStats>() {
-            stats.clear();
-        }
-        self.timing.published = false;
+        self.timing.clear_timings(&mut self.world);
     }
 
     pub(super) fn record_acceptance(&mut self) {
@@ -74,11 +84,9 @@ impl<B: Surface, F: RendererFactory<B>> App<B, F> {
         self.timing.accepted_last_ns = Some(now);
     }
 
+    #[cfg(test)]
     pub(crate) fn enable_timing_reports(&mut self) {
         self.timing.report = true;
-    }
-    pub(crate) fn enable_cpu_timing(&mut self) {
-        self.timing.cpu = true;
     }
 
     pub(super) fn timing_clock_ns(&self) -> Option<u64> {
@@ -375,8 +383,8 @@ mod tests {
     fn post_render_remains_active_without_fabricating_a_duration() {
         let _serial = crate::core::perf::tests::SERIAL.lock().unwrap();
         struct RenderSamples(Rc<RefCell<Vec<Option<u64>>>>);
-        impl<B: Surface, F: RendererFactory<B>> Plugin<B, F> for RenderSamples {
-            fn build(&mut self, _: &mut App<B, F>) {}
+        impl Plugin for RenderSamples {
+            fn build(&mut self, _: &mut crate::app::PluginContext<'_>) {}
             fn post_render(&mut self, _: &mut World, nanos: Option<u64>) {
                 self.0.borrow_mut().push(nanos);
             }
@@ -398,8 +406,8 @@ mod tests {
 
     struct Samples(Rc<RefCell<Vec<(u64, TimingOutcome)>>>);
 
-    impl<B: Surface, F: RendererFactory<B>> Plugin<B, F> for Samples {
-        fn build(&mut self, app: &mut App<B, F>) {
+    impl Plugin for Samples {
+        fn build(&mut self, app: &mut crate::app::PluginContext<'_>) {
             app.request_timings(true);
         }
         fn on_timing(&mut self, _: &mut World, sample: &TimingSample<'_>) {

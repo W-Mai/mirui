@@ -1358,7 +1358,7 @@ fn commit_and_selection_require_the_requested_preview_to_present() {
     );
     // If even the original cannot be re-presented, keep its snapshot
     // accessible for a retry without claiming a working preview.
-    app.factory = mirui::app::SwRendererFactory::new();
+    app.factory = mirui::app::SwRendererFactory::projective();
     transfer(&mut host, &mut device, &mut app, "run", &projected, true).unwrap();
     let revision = device.reloads();
     let previous = device.active_module_id();
@@ -1367,7 +1367,7 @@ fn commit_and_selection_require_the_requested_preview_to_present() {
     assert!(error.contains("recovery failed"), "{error}");
     assert!(device.active_module_id().is_none());
     assert!(device.poll(&mut app, 800).step.is_none());
-    app.factory = mirui::app::SwRendererFactory::new();
+    app.factory = mirui::app::SwRendererFactory::projective();
     let seq = host.select_preview(0).unwrap();
     let report = device.poll(&mut app, 850);
     assert_eq!(report.step, Some(Ok(mirui::app::StepOutcome::Presented)));

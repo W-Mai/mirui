@@ -212,7 +212,7 @@ fn main() {
                 .expect("SDL GPU surface");
         capture(
             App::builder(backend)
-                .with_factory(mirui::render::sdl_gpu::SdlGpuFactory::new())
+                .with_factory(mirui::render::sdl_gpu::SdlGpuRendererFactory::new())
                 .build(),
             &output,
             size,

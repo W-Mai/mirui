@@ -34,7 +34,7 @@ pub use backends::wgpu;
 pub use canvas::Canvas;
 pub use command::{CompositeMode, DrawCommand};
 pub use engine::RenderEngine;
-pub use factory::{RendererFactory, SwRendererFactory};
+pub use factory::{DefaultRenderer, ProjectiveFallbackSurface, RendererFactory, SwRendererFactory};
 pub use glyph_run::PosedGlyphs;
 pub use paint::{GradientStop, GradientUnits, LinearGradient, Paint, RadialGradient, SpreadMode};
 pub use prepared::PreparedDraw;

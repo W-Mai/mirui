@@ -118,11 +118,51 @@ impl core::fmt::Display for AppConfigError {
 
 impl core::error::Error for AppConfigError {}
 
+mod sealed {
+    pub trait Sealed {}
+}
+
+/// Internal marker for an [`AppBuilder`] that selects the surface's [`DefaultRenderer`].
+#[doc(hidden)]
+pub struct UseDefaultRenderer;
+
+/// Internal wrapper for an explicitly chosen [`RendererFactory`] on [`AppBuilder`].
+#[doc(hidden)]
+pub struct ExplicitRenderer<F>(pub(crate) F);
+
+impl sealed::Sealed for UseDefaultRenderer {}
+impl<F> sealed::Sealed for ExplicitRenderer<F> {}
+
+/// Internal resolution trait turning [`AppBuilder`]'s renderer selection into a concrete
+/// [`RendererFactory`].
+#[doc(hidden)]
+pub trait ResolveRenderer<B: Surface>: sealed::Sealed {
+    type Factory: RendererFactory<B>;
+    fn resolve(self, backend: &B) -> Self::Factory;
+}
+
+impl<B: DefaultRenderer> ResolveRenderer<B> for UseDefaultRenderer {
+    type Factory = B::Factory;
+
+    #[inline(always)]
+    fn resolve(self, backend: &B) -> Self::Factory {
+        backend.default_renderer()
+    }
+}
+
+impl<B: Surface, F: RendererFactory<B>> ResolveRenderer<B> for ExplicitRenderer<F> {
+    type Factory = F;
+
+    #[inline(always)]
+    fn resolve(self, _backend: &B) -> Self::Factory {
+        self.0
+    }
+}
+
 /// Assemble an application before constructing its world and resources.
-/// An unconfigured builder keeps no renderer. Building it directly requires
-/// framebuffer access and selects the full software renderer.
+/// An unconfigured builder selects the surface's default renderer on build.
 #[must_use = "call build or try_build to construct the app"]
-pub struct AppBuilder<B: Surface, F = ()> {
+pub struct AppBuilder<B: Surface, F = UseDefaultRenderer> {
     backend: B,
     factory: F,
     config: AppConfig,
@@ -143,7 +183,7 @@ impl<B: Surface> App<B> {
     pub fn builder(backend: B) -> AppBuilder<B> {
         AppBuilder {
             backend,
-            factory: (),
+            factory: UseDefaultRenderer,
             config: AppConfig::default(),
             fonts: None,
         }
@@ -152,10 +192,13 @@ impl<B: Surface> App<B> {
 
 impl<B: Surface, F> AppBuilder<B, F> {
     /// Select a renderer for the supplied surface.
-    pub fn with_factory<G: RendererFactory<B>>(self, factory: G) -> AppBuilder<B, G> {
+    pub fn with_factory<G: RendererFactory<B>>(
+        self,
+        factory: G,
+    ) -> AppBuilder<B, ExplicitRenderer<G>> {
         AppBuilder {
             backend: self.backend,
-            factory,
+            factory: ExplicitRenderer(factory),
             config: self.config,
             fonts: self.fonts,
         }
@@ -179,32 +222,15 @@ impl<B: Surface, F> AppBuilder<B, F> {
 // On bare metal, inline both build paths through to the caller. This lets
 // constant configs drop event and text reservations even at opt-level "z".
 //
-// Construct the full software factory only on this path. Even a temporary
-// reference to its rasterizer can retain projective drawing in affine firmware.
-impl<B: FramebufferAccess> AppBuilder<B> {
-    /// Build with the default software renderer.
-    ///
-    /// # Panics
-    /// Panics if the configuration or a bounded reservation fails.
-    #[cfg_attr(target_os = "none", inline(always))]
-    pub fn build(self) -> App<B> {
-        self.with_factory(SwRendererFactory::new()).build()
-    }
-
-    /// Validate and build with the default software renderer.
-    #[cfg_attr(target_os = "none", inline(always))]
-    pub fn try_build(self) -> Result<App<B>, AppConfigError> {
-        self.with_factory(SwRendererFactory::new()).try_build()
-    }
-}
-
-impl<B: Surface, F: RendererFactory<B>> AppBuilder<B, F> {
+// `ResolveRenderer` resolves `UseDefaultRenderer` to `DefaultRenderer` only on
+// the default path, so switching renderers dead-code-eliminates the default one.
+impl<B: Surface, F: ResolveRenderer<B>> AppBuilder<B, F> {
     /// Construct the app.
     ///
     /// # Panics
     /// Panics if [`Self::try_build`] rejects the configuration.
     #[cfg_attr(target_os = "none", inline(always))]
-    pub fn build(self) -> App<B, F> {
+    pub fn build(self) -> App<B, F::Factory> {
         // Keep nested command and payload error formatters out of small firmware.
         self.try_build()
             .unwrap_or_else(|_| panic!("invalid app configuration, use try_build for details"))
@@ -212,13 +238,14 @@ impl<B: Surface, F: RendererFactory<B>> AppBuilder<B, F> {
 
     /// Validate resource declarations and construct the app with its final settings.
     #[cfg_attr(target_os = "none", inline(always))]
-    pub fn try_build(self) -> Result<App<B, F>, AppConfigError> {
+    pub fn try_build(self) -> Result<App<B, F::Factory>, AppConfigError> {
         let Self {
             backend,
             factory,
             config,
             fonts,
         } = self;
+        let factory = factory.resolve(&backend);
         let events = config
             .event_capacity
             .map(EventCapacity::resolve)

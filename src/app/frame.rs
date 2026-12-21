@@ -365,19 +365,23 @@ impl<B: Surface, F: RendererFactory<B>> App<B, F> {
     }
 
     pub(super) fn publish_cache_stats(&mut self) {
-        let snapshots = crate::core::cache::InspectCaches::inspect_caches(&self.backend)
-            .chain(crate::core::cache::InspectCaches::inspect_caches(
-                &self.factory,
-            ))
-            .map(|(_, c)| crate::core::cache::CacheStatsSnapshot::capture(c));
+        let backend = &self.backend;
+        let factory = &self.factory;
+        let fill = |out: &mut alloc::vec::Vec<crate::core::cache::CacheStatsSnapshot>| {
+            let mut push = |_: &'static str, c: &dyn crate::core::cache::CacheInspect| {
+                out.push(crate::core::cache::CacheStatsSnapshot::capture(c));
+            };
+            backend.visit_caches(&mut push);
+            factory.visit_caches(&mut push);
+        };
         if let Some(registry) = self
             .world
             .resource_mut::<crate::core::cache::CacheRegistry>()
         {
-            registry.refresh(snapshots);
+            registry.refresh_with(fill);
         } else {
             let mut registry = crate::core::cache::CacheRegistry::default();
-            registry.refresh(snapshots);
+            registry.refresh_with(fill);
             self.world.insert_resource(registry);
         }
     }

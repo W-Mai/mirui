@@ -1,5 +1,6 @@
 use super::backends::sw::SwScratch;
 use super::canvas::Canvas;
+use super::projective_fallback::ProjectiveFallback;
 use super::renderer::{RenderError, Renderer};
 use super::{SwRasterizer, SwRenderer};
 use crate::surface::{FramebufferAccess, Surface};
@@ -13,7 +14,7 @@ use crate::types::Viewport;
 /// resources (SDL canvas, wgpu device, VG-Lite context). CPU-raster
 /// factories (like [`SwRendererFactory`]) use the [`FramebufferAccess`]
 /// sub-trait bound to obtain a `Texture<'_>` from any compatible backend.
-pub trait RendererFactory<B: Surface>: crate::core::cache::InspectCaches {
+pub trait RendererFactory<B: Surface> {
     type Renderer<'a>: Renderer + Canvas
     where
         Self: 'a,
@@ -53,6 +54,36 @@ pub trait RendererFactory<B: Surface>: crate::core::cache::InspectCaches {
 
     /// Releases reconstructible renderer caches after a platform memory warning.
     fn trim_memory(&mut self) {}
+
+    /// Optional cache inspection hook. Factories without internal caches leave this empty.
+    fn visit_caches(
+        &self,
+        _visit: &mut dyn FnMut(&'static str, &dyn crate::core::cache::CacheInspect),
+    ) {
+    }
+}
+
+/// Declares the default [`RendererFactory`] paired with a [`Surface`].
+///
+/// Surfaces implementing this trait can be passed directly to [`crate::app::App::new`]
+/// or [`crate::app::App::builder`] without explicitly naming a factory.
+pub trait DefaultRenderer: Surface + Sized {
+    type Factory: RendererFactory<Self>;
+
+    fn default_renderer(&self) -> Self::Factory;
+}
+
+/// Surfaces whose default renderer accepts an opt-in software [`ProjectiveFallback`]
+/// workspace for 3D perspective drawing.
+pub trait ProjectiveFallbackSurface: Surface + Sized {
+    type FallbackFactory<S>: RendererFactory<Self>
+    where
+        S: AsRef<[u8]> + AsMut<[u8]>;
+
+    fn projective_fallback_renderer<S: AsRef<[u8]> + AsMut<[u8]>>(
+        &self,
+        fallback: ProjectiveFallback<S>,
+    ) -> Self::FallbackFactory<S>;
 }
 
 /// Default factory that retains software path and clip scratch across frames
@@ -63,31 +94,43 @@ pub struct SwRendererFactory {
 }
 
 impl SwRendererFactory {
-    pub fn new() -> Self {
-        Self {
-            scratch: SwScratch::new(),
-            rasterizer: SwRasterizer::FULL,
-        }
-    }
-
-    /// Select software rendering without projective operations. Rotations,
-    /// translations, scales and explicit quads remain available. A non-identity
-    /// projective request fails during routing, before any target write.
+    /// Select software rendering without 3D perspective projection. Rotations,
+    /// translations, scales and explicit quads remain available, while 3D
+    /// projection code can be dead-code eliminated on small targets.
     pub fn affine() -> Self {
         Self {
             scratch: SwScratch::new(),
             rasterizer: SwRasterizer::AFFINE,
         }
     }
+
+    /// Select software rendering with 3D perspective projection support.
+    pub fn projective() -> Self {
+        Self {
+            scratch: SwScratch::new(),
+            rasterizer: SwRasterizer::PROJECTIVE,
+        }
+    }
+
+    /// Platform default software factory: [`Self::projective`] with `std`,
+    /// [`Self::affine`] on `no_std`.
+    pub fn platform_default() -> Self {
+        #[cfg(feature = "std")]
+        {
+            Self::projective()
+        }
+        #[cfg(not(feature = "std"))]
+        {
+            Self::affine()
+        }
+    }
 }
 
 impl Default for SwRendererFactory {
     fn default() -> Self {
-        Self::new()
+        Self::platform_default()
     }
 }
-
-impl crate::core::cache::InspectCaches for SwRendererFactory {}
 
 impl<B: FramebufferAccess> RendererFactory<B> for SwRendererFactory {
     type Renderer<'a>

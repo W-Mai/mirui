@@ -1,8 +1,6 @@
-use crate::app::plugin::Plugin;
-use crate::app::{App, RendererFactory};
+use crate::app::plugin::{Plugin, PluginContext};
 use crate::core::cache::{CacheRegistry, CacheStatsSnapshot};
 use crate::ecs::World;
-use crate::surface::Surface;
 
 /// Calls a sink with the latest [`CacheRegistry`] snapshot every N
 /// frames so user code can observe live backend cache stats (entries,
@@ -43,12 +41,8 @@ impl Default for CacheReportPlugin {
     }
 }
 
-impl<B, F> Plugin<B, F> for CacheReportPlugin
-where
-    B: Surface,
-    F: RendererFactory<B>,
-{
-    fn build(&mut self, _app: &mut App<B, F>) {}
+impl Plugin for CacheReportPlugin {
+    fn build(&mut self, _app: &mut PluginContext<'_>) {}
 
     fn post_render(&mut self, world: &mut World, _render_ns: Option<u64>) {
         self.frame_count += 1;

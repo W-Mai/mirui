@@ -1,10 +1,9 @@
 use std::time::Instant;
 
-use mirui::core::cache::InspectCaches;
 use mirui::gallery::demos::{nearby, page_studio, shapes};
 use mirui::prelude::*;
 use mirui::render::font::{Font, FontManager};
-use mirui::surface::sdl_gpu::{SdlGpuConfig, SdlGpuDriver, SdlGpuFactory, SdlGpuSurface};
+use mirui::surface::sdl_gpu::{SdlGpuConfig, SdlGpuDriver, SdlGpuRendererFactory, SdlGpuSurface};
 use mirui::ui::widgets::Text;
 
 const WARMUP: usize = 30;
@@ -108,15 +107,26 @@ impl Options {
     }
 }
 
-fn report_caches(label: &str, owner: &impl InspectCaches) {
-    for (name, cache) in owner.inspect_caches() {
+fn report_surface_caches(label: &str, surface: &impl Surface) {
+    surface.visit_caches(&mut |name, cache| {
         println!(
             "cache phase={label} name={name} len={} limit={:?} stats={:?}",
             cache.cache_len(),
             cache.cache_max_size(),
             cache.cache_stats()
         );
-    }
+    });
+}
+
+fn report_factory_caches<B: Surface>(label: &str, factory: &impl RendererFactory<B>) {
+    factory.visit_caches(&mut |name, cache| {
+        println!(
+            "cache phase={label} name={name} len={} limit={:?} stats={:?}",
+            cache.cache_len(),
+            cache.cache_max_size(),
+            cache.cache_stats()
+        );
+    });
 }
 
 pub(super) fn run() -> Result<(), String> {
@@ -156,7 +166,7 @@ pub(super) fn run() -> Result<(), String> {
                 .with_fonts(FontManager::new(mirui::core::cache::MaxSize::Unbound, font))
         }
     };
-    let mut app = builder.with_factory(SdlGpuFactory::new()).build();
+    let mut app = builder.with_factory(SdlGpuRendererFactory::new()).build();
     app.with_default_systems();
     app.add_resource(MonoClock::new(|| 0));
     let root = app.spawn_root().ignore_safe_area().id();
@@ -216,8 +226,8 @@ pub(super) fn run() -> Result<(), String> {
             samples.push(elapsed);
         }
         if frame + 1 == WARMUP {
-            report_caches("warm", &app.backend);
-            report_caches("warm", &app.factory);
+            report_surface_caches("warm", &app.backend);
+            report_factory_caches("warm", &app.factory);
         }
     }
     samples.sort_unstable();
@@ -230,7 +240,7 @@ pub(super) fn run() -> Result<(), String> {
         percentile(99),
         samples.last().unwrap()
     );
-    report_caches("measured", &app.backend);
-    report_caches("measured", &app.factory);
+    report_surface_caches("measured", &app.backend);
+    report_factory_caches("measured", &app.factory);
     Ok(())
 }

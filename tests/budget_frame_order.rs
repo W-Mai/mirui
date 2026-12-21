@@ -1,13 +1,10 @@
 //! Timing reporters observe the current completed operation after business post-render hooks.
-use mirui::app::plugin::Plugin;
+use mirui::app::App;
+use mirui::app::plugin::{Plugin, PluginContext};
 use mirui::app::plugins::{BudgetReportPlugin, BudgetViolation};
-use mirui::app::{App, SwRendererFactory};
 use mirui::ecs::{FrameOperation, FramePhase, MonoClock, TimingSample};
-use mirui::surface::framebuf::FramebufSurface;
-use mirui::types::PhysicalRect;
 use std::cell::Cell;
 
-type Backend = FramebufSurface<fn(&[u8], PhysicalRect)>;
 thread_local! {
     static CLOCK: Cell<u64> = const { Cell::new(0) };
     static BUDGET: Cell<Option<(FrameOperation, u64)>> = const { Cell::new(None) };
@@ -25,8 +22,8 @@ fn sink(report: BudgetViolation) {
     BUDGET.with(|value| value.set(Some((report.operation, report.avg_ns))));
 }
 struct Observe;
-impl Plugin<Backend, SwRendererFactory> for Observe {
-    fn build(&mut self, _: &mut App<Backend>) {}
+impl Plugin for Observe {
+    fn build(&mut self, _: &mut PluginContext<'_>) {}
     fn post_render(&mut self, _: &mut mirui::ecs::World, _: Option<u64>) {
         POST_RENDER.with(|value| value.set(true));
     }

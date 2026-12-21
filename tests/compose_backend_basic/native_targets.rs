@@ -446,8 +446,6 @@ struct NativeSurface {
     screen: [u8; 4],
 }
 
-impl mirui::core::cache::InspectCaches for NativeSurface {}
-
 impl Surface for NativeSurface {
     fn display_info(&self) -> DisplayInfo {
         DisplayInfo {
@@ -472,8 +470,6 @@ struct NativeFactory {
     inner_count: Cell<u32>,
     outer_count: Cell<u32>,
 }
-
-impl mirui::core::cache::InspectCaches for NativeFactory {}
 
 impl RendererFactory<NativeSurface> for NativeFactory {
     type Renderer<'a> = NativeOuter<NativeInner<BorrowedDummy<'a>, Inner<'a>>, Outer<'a>>;

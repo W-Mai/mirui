@@ -29,8 +29,6 @@ impl CheckedSurface {
     }
 }
 
-impl crate::core::cache::InspectCaches for CheckedSurface {}
-
 impl Surface for CheckedSurface {
     fn display_info(&self) -> DisplayInfo {
         self.pixels.display_info()
@@ -64,6 +62,13 @@ impl Surface for CheckedSurface {
     }
     fn frame_end(&mut self) -> Result<(), RenderError> {
         self.step("maintain")
+    }
+}
+
+impl crate::render::factory::DefaultRenderer for CheckedSurface {
+    type Factory = SwRendererFactory;
+    fn default_renderer(&self) -> Self::Factory {
+        SwRendererFactory::platform_default()
     }
 }
 
@@ -109,8 +114,8 @@ fn fixture() -> (App<CheckedSurface>, Entity) {
 struct ObservedTimings(Vec<(crate::ecs::FrameTimings, TimingOutcome)>);
 
 struct ObserveTimings;
-impl Plugin<CheckedSurface, SwRendererFactory> for ObserveTimings {
-    fn build(&mut self, app: &mut App<CheckedSurface>) {
+impl Plugin for ObserveTimings {
+    fn build(&mut self, app: &mut crate::app::PluginContext<'_>) {
         app.enable_timing_reports();
         app.world.insert_resource(ObservedTimings::default());
     }
@@ -241,8 +246,8 @@ fn suspended_quit_and_maintenance_errors_close_the_owning_operation() {
 fn operation_wall_includes_business_hooks_but_excludes_reporting_and_pacing() {
     std::thread_local! { static NOW: core::cell::Cell<u64> = const { core::cell::Cell::new(0) }; }
     struct AdvanceClock;
-    impl Plugin<CheckedSurface, SwRendererFactory> for AdvanceClock {
-        fn build(&mut self, app: &mut App<CheckedSurface>) {
+    impl Plugin for AdvanceClock {
+        fn build(&mut self, app: &mut crate::app::PluginContext<'_>) {
             app.enable_timing_reports();
             app.world
                 .insert_resource(crate::ecs::MonoClock::new(|| NOW.get()));

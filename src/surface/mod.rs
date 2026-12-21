@@ -148,8 +148,15 @@ pub enum RedrawStrategy {
 /// without `FramebufferAccess`. CPU raster backends additionally
 /// implement [`FramebufferAccess`] to expose their framebuffer to
 /// `SwRendererFactory`.
-pub trait Surface: crate::core::cache::InspectCaches {
+pub trait Surface {
     fn display_info(&self) -> DisplayInfo;
+
+    /// Optional cache inspection hook. Surfaces without internal caches leave this empty.
+    fn visit_caches(
+        &self,
+        _visit: &mut dyn FnMut(&'static str, &dyn crate::core::cache::CacheInspect),
+    ) {
+    }
 
     /// Optional logical content-size control. Fixed displays do not create a controller.
     fn size_control(&mut self) -> Option<SurfaceSizeControl> {
@@ -369,7 +376,6 @@ mod tests {
     use super::*;
 
     struct NoOpBackend;
-    impl crate::core::cache::InspectCaches for NoOpBackend {}
     impl Surface for NoOpBackend {
         fn display_info(&self) -> DisplayInfo {
             DisplayInfo {
@@ -388,8 +394,6 @@ mod tests {
     }
 
     struct FixedCanvasBackend(CanvasMetrics);
-
-    impl crate::core::cache::InspectCaches for FixedCanvasBackend {}
 
     impl Surface for FixedCanvasBackend {
         fn display_info(&self) -> DisplayInfo {

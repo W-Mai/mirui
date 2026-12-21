@@ -1,9 +1,8 @@
 use std::collections::VecDeque;
 
-use mirui::app::plugin::Plugin;
+use mirui::app::plugin::{Plugin, PluginContext};
 use mirui::app::plugins::AutoSuspendPlugin;
-use mirui::app::{App, AppConfig, RendererFactory};
-use mirui::core::cache::InspectCaches;
+use mirui::app::{App, AppConfig};
 use mirui::ecs::World;
 use mirui::input::event::contract::Event;
 use mirui::input::event::input::{InputEvent, Key, KeyModifiers, Rotary, TextCommitted, Wheel};
@@ -36,8 +35,6 @@ impl QueuedSurface {
         }
     }
 }
-
-impl InspectCaches for QueuedSurface {}
 
 impl Surface for QueuedSurface {
     fn display_info(&self) -> DisplayInfo {
@@ -73,6 +70,13 @@ impl Surface for QueuedSurface {
             self.safe_area = safe_area;
         }
         self.events.pop_front()
+    }
+}
+
+impl mirui::render::DefaultRenderer for QueuedSurface {
+    type Factory = mirui::render::SwRendererFactory;
+    fn default_renderer(&self) -> Self::Factory {
+        mirui::render::SwRendererFactory::platform_default()
     }
 }
 
@@ -727,8 +731,8 @@ impl Trace {
 /// - hooks: on_start, on_suspend, on_resume, on_host_interaction, on_memory_warning, on_quit
 struct TraceHooks;
 
-impl<B: Surface, F: RendererFactory<B>> Plugin<B, F> for TraceHooks {
-    fn build(&mut self, app: &mut App<B, F>) {
+impl Plugin for TraceHooks {
+    fn build(&mut self, app: &mut PluginContext<'_>) {
         app.world.insert_resource(Trace::default());
     }
 
@@ -912,8 +916,8 @@ fn run_and_tick_start_and_quit_only_once() {
 /// - hooks: on_event
 struct ConsumeInput;
 
-impl<B: Surface, F: RendererFactory<B>> Plugin<B, F> for ConsumeInput {
-    fn build(&mut self, _: &mut App<B, F>) {}
+impl Plugin for ConsumeInput {
+    fn build(&mut self, _: &mut PluginContext<'_>) {}
 
     fn on_event(&mut self, _: &mut World, _: &InputEvent) -> bool {
         true

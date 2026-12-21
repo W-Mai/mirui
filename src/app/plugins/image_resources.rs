@@ -2,14 +2,12 @@ use alloc::borrow::Cow;
 use alloc::boxed::Box;
 use core::task::{Context, Waker};
 
-use crate::app::plugin::Plugin;
+use crate::app::plugin::{Plugin, PluginContext};
 use crate::app::plugins::resources::ResourceHostWake;
-use crate::app::{App, RendererFactory};
 use crate::core::cache::MaxSize;
 use crate::core::resource::{ResourceManager, SharedBytes, SourceBinding};
 use crate::ecs::World;
 use crate::render::texture::{ColorFormat, MirxDecodeOptions, MirxLoadError, Texture, TextureMeta};
-use crate::surface::Surface;
 use crate::ui::widgets::assets::IMG_THUMBS_UP;
 
 /// Default values-cache byte budget. 256 KiB covers a few small icons + a
@@ -202,12 +200,8 @@ impl ImageResourcesPlugin {
     }
 }
 
-impl<B, F> Plugin<B, F> for ImageResourcesPlugin
-where
-    B: Surface,
-    F: RendererFactory<B>,
-{
-    fn build(&mut self, app: &mut App<B, F>) {
+impl Plugin for ImageResourcesPlugin {
+    fn build(&mut self, app: &mut PluginContext<'_>) {
         let manager =
             ResourceManager::<Texture<'static>>::new(self.values_budget, FALLBACK_TEXTURE)
                 .with_probes(self.probes_budget, FALLBACK_META);

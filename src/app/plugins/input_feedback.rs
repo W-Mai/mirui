@@ -6,14 +6,12 @@
 //! plugin's `pre_render` once `WidgetRoot` is set, so its absolute
 //! Style is in place before the rotary system runs.
 
-use crate::app::plugin::Plugin;
-use crate::app::{App, RendererFactory};
+use crate::app::plugin::{Plugin, PluginContext};
 use crate::ecs::World;
 use crate::input::event::input::InputEvent;
 use crate::input::feedback::{
     InputFeedback, InputFeedbackInput, cursor, input as feedback_input, rotary,
 };
-use crate::surface::Surface;
 use crate::ui::WidgetRoot;
 use crate::ui::view::ViewRegistry;
 
@@ -57,12 +55,8 @@ impl Default for InputFeedbackPlugin {
     }
 }
 
-impl<B, F> Plugin<B, F> for InputFeedbackPlugin
-where
-    B: Surface,
-    F: RendererFactory<B>,
-{
-    fn build(&mut self, app: &mut App<B, F>) {
+impl Plugin for InputFeedbackPlugin {
+    fn build(&mut self, app: &mut PluginContext<'_>) {
         app.world.insert_resource(InputFeedback::enabled());
         app.world.insert_resource(InputFeedbackInput::default());
         app.add_system(cursor::cursor_feedback_system::system());
@@ -86,6 +80,7 @@ where
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::app::App;
     use crate::ecs::Entity;
     use crate::input::feedback::{OverlayCursor, OverlayRotary};
     use crate::ui::view::ViewRegistry;

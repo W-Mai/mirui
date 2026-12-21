@@ -1,5 +1,4 @@
 use super::*;
-use crate::core::cache::InspectCaches;
 use crate::render::texture::Texture;
 use crate::surface::framebuf::FramebufSurface;
 use crate::surface::{DisplayInfo, FramebufferAccess, InputEvent};
@@ -28,8 +27,6 @@ impl QueuedSurface {
         }
     }
 }
-
-impl InspectCaches for QueuedSurface {}
 
 impl Surface for QueuedSurface {
     fn display_info(&self) -> DisplayInfo {
@@ -66,6 +63,13 @@ impl Surface for QueuedSurface {
     ) -> crate::ui::clipboard::ClipboardDispatch {
         assert!(self.clipboard_read.replace(request).is_none());
         crate::ui::clipboard::ClipboardDispatch::Pending
+    }
+}
+
+impl crate::render::factory::DefaultRenderer for QueuedSurface {
+    type Factory = SwRendererFactory;
+    fn default_renderer(&self) -> Self::Factory {
+        SwRendererFactory::platform_default()
     }
 }
 

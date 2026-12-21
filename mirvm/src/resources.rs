@@ -29,7 +29,6 @@ use core::task::Poll;
 use mirui::__macro_support::ScopeWorldAccess as _;
 use mirui::app::plugin::Plugin;
 use mirui::app::plugins::ResourcePlugin;
-use mirui::app::{App, RendererFactory};
 use mirui::core::cache::{Handle, HasSize, MaxSize};
 use mirui::core::reactive::Signal;
 use mirui::core::resource::{
@@ -38,7 +37,6 @@ use mirui::core::resource::{
 };
 use mirui::core::time::clock_now_ns;
 use mirui::ecs::{Entity, World};
-use mirui::surface::Surface;
 use mirui::types::{Color, Dimension, Fixed};
 use mirui::ui::layout::Padding;
 use mirui::ui::theme::ThemedColor;
@@ -1279,12 +1277,8 @@ impl ModuleResourcesPlugin {
     }
 }
 
-impl<B, F> Plugin<B, F> for ModuleResourcesPlugin
-where
-    B: Surface,
-    F: RendererFactory<B>,
-{
-    fn build(&mut self, app: &mut App<B, F>) {
+impl Plugin for ModuleResourcesPlugin {
+    fn build(&mut self, app: &mut mirui::app::PluginContext<'_>) {
         VmRuntime::ensure_installed_with(&mut app.world, self.profile);
         let limits = self.limits.unwrap_or_else(|| {
             app.world

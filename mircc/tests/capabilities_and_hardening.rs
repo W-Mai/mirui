@@ -17,7 +17,12 @@ struct QueuedSurface {
     events: VecDeque<InputEvent>,
 }
 
-impl mirui::core::cache::InspectCaches for QueuedSurface {}
+impl mirui::render::DefaultRenderer for QueuedSurface {
+    type Factory = mirui::render::SwRendererFactory;
+    fn default_renderer(&self) -> Self::Factory {
+        mirui::render::SwRendererFactory::platform_default()
+    }
+}
 
 impl Surface for QueuedSurface {
     fn display_info(&self) -> mirui::surface::DisplayInfo {

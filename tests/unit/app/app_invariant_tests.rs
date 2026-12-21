@@ -57,17 +57,12 @@ fn completed_operation_statistics_recover_after_removal_without_hot_allocation()
 
 #[test]
 fn frame_cache_registry_includes_factory_owned_caches() {
-    use crate::core::cache::{CacheInspect, CacheRegistry, InspectCaches, LruCache};
+    use crate::core::cache::{CacheInspect, CacheRegistry, LruCache};
     use crate::types::Viewport;
 
     struct CachedFactory {
         software: SwRendererFactory,
         cache: LruCache<u32, u32>,
-    }
-    impl InspectCaches for CachedFactory {
-        fn inspect_caches(&self) -> impl Iterator<Item = (&'static str, &dyn CacheInspect)> {
-            core::iter::once(("factory/test", &self.cache as &dyn CacheInspect))
-        }
     }
     impl<B: FramebufferAccess> RendererFactory<B> for CachedFactory {
         type Renderer<'a>
@@ -78,9 +73,13 @@ fn frame_cache_registry_includes_factory_owned_caches() {
         fn make<'a>(&'a mut self, backend: &'a mut B, viewport: &Viewport) -> Self::Renderer<'a> {
             self.software.make(backend, viewport)
         }
+
+        fn visit_caches(&self, visit: &mut dyn FnMut(&'static str, &dyn CacheInspect)) {
+            visit("factory/test", &self.cache);
+        }
     }
     let mut factory = CachedFactory {
-        software: SwRendererFactory::new(),
+        software: SwRendererFactory::projective(),
         cache: LruCache::builder()
             .max_size(crate::core::cache::MaxSize::Count(1))
             .name("factory/test")
@@ -608,8 +607,6 @@ struct RotatingBuffers {
     persistence: crate::surface::BackbufferPersistence,
 }
 
-impl crate::core::cache::InspectCaches for RotatingBuffers {}
-
 impl Surface for RotatingBuffers {
     fn begin_flush(&mut self) -> Result<(), crate::render::RenderError> {
         self.active ^= 1;
@@ -639,6 +636,13 @@ impl Surface for RotatingBuffers {
 
     fn persistence(&self) -> crate::surface::BackbufferPersistence {
         self.persistence
+    }
+}
+
+impl crate::render::factory::DefaultRenderer for RotatingBuffers {
+    type Factory = SwRendererFactory;
+    fn default_renderer(&self) -> Self::Factory {
+        SwRendererFactory::platform_default()
     }
 }
 
@@ -768,8 +772,6 @@ struct FailingScratchFactory {
     requested_runs: usize,
 }
 
-impl crate::core::cache::InspectCaches for FailingScratchFactory {}
-
 impl<B: FramebufferAccess> RendererFactory<B> for FailingScratchFactory {
     type Renderer<'a>
         = crate::render::backends::sw::SwRenderer<'a>
@@ -809,7 +811,7 @@ fn optional_text_raster_scratch_failure_does_not_abort_frames() {
         crate::surface::framebuf::FramebufSurface::new(32, 32, (|_, _| {}) as HeadlessFlush);
     let mut app = App::builder(surface)
         .with_factory(FailingScratchFactory {
-            software: SwRendererFactory::new(),
+            software: SwRendererFactory::projective(),
             fail: true,
             requested_runs: 0,
         })

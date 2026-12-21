@@ -50,12 +50,8 @@ struct LifecycleTracePlugin {
     counters: LifecycleCounters,
 }
 
-impl<B, F> Plugin<B, F> for LifecycleTracePlugin
-where
-    B: Surface,
-    F: RendererFactory<B>,
-{
-    fn build(&mut self, _app: &mut App<B, F>) {}
+impl Plugin for LifecycleTracePlugin {
+    fn build(&mut self, _app: &mut mirui::app::PluginContext<'_>) {}
     fn on_suspend(&mut self, _world: &mut World) {
         self.counters.on_suspend.update(|n| *n += 1);
         self.counters.suspended.set(true);

@@ -6,7 +6,6 @@ use super::fb::FbDevice;
 use super::input::{KeyInput, TouchInput};
 
 use super::{fb_path_for_display, signal};
-use crate::core::cache::InspectCaches;
 use crate::input::event::input::InputEvent;
 use crate::render::texture::Texture;
 use crate::surface::scale::{ScaleMode, compute_scale};
@@ -132,7 +131,13 @@ impl NuttxFbSurface {
     }
 }
 
-impl InspectCaches for NuttxFbSurface {}
+impl crate::render::factory::DefaultRenderer for NuttxFbSurface {
+    type Factory = crate::render::factory::SwRendererFactory;
+
+    fn default_renderer(&self) -> Self::Factory {
+        crate::render::factory::SwRendererFactory::platform_default()
+    }
+}
 
 impl Surface for NuttxFbSurface {
     fn display_info(&self) -> DisplayInfo {

@@ -6,11 +6,10 @@ use mirui::{
         RuntimeInstallError, ViewDescriptor, assemble_view, prepare_attach, prepare_widget_effect,
         report_query_reads, with_owned_effects,
     },
-    app::{App, RendererFactory, plugin::Plugin},
+    app::plugin::{Plugin, PluginContext},
     core::model::{ModelHandle, SharedValue},
     ecs::{CommandCommitError, DeferredOperation, Entity, World},
     render::RenderError,
-    surface::Surface,
     types::Fixed,
     ui::{
         property::{Property, PropertyChange},
@@ -321,8 +320,8 @@ fn content_attachment() -> View {
 
 /// Registers SpriteStack and StackViewport paint and attachment views at priority 60.
 pub struct SpriteStackPlugin;
-impl<B: Surface, F: RendererFactory<B>> Plugin<B, F> for SpriteStackPlugin {
-    fn build(&mut self, app: &mut App<B, F>) {
+impl Plugin for SpriteStackPlugin {
+    fn build(&mut self, app: &mut PluginContext<'_>) {
         if app.world.resource::<crate::SpriteStackAssets>().is_none() {
             app.add_resource(crate::SpriteStackAssets::default());
         }

@@ -4,12 +4,8 @@ use core::cell::RefCell;
 
 struct SpawnBeforeRender(bool);
 
-impl<B, F> Plugin<B, F> for SpawnBeforeRender
-where
-    B: Surface,
-    F: RendererFactory<B>,
-{
-    fn build(&mut self, _app: &mut App<B, F>) {}
+impl Plugin for SpawnBeforeRender {
+    fn build(&mut self, _app: &mut PluginContext<'_>) {}
 
     fn pre_render(&mut self, world: &mut World) {
         if !self.0 {
@@ -86,12 +82,8 @@ struct TracePlugin {
     trace: Rc<RefCell<Trace>>,
 }
 
-impl<B, F> Plugin<B, F> for TracePlugin
-where
-    B: Surface,
-    F: RendererFactory<B>,
-{
-    fn build(&mut self, _app: &mut App<B, F>) {}
+impl Plugin for TracePlugin {
+    fn build(&mut self, _app: &mut PluginContext<'_>) {}
     fn on_start(&mut self, _world: &mut World) {
         self.trace.borrow_mut().on_start += 1;
     }

@@ -1,11 +1,133 @@
-use crate::app::{App, RendererFactory};
-use crate::ecs::World;
-use crate::surface::{InputEvent, Surface};
+use super::{DefaultSystems, Setup, timing};
+use crate::ecs::{Entity, System, SystemScheduler, World};
+use crate::input::event::input::InputEvent;
+use crate::types::Viewport;
+use crate::ui::view::View;
+
+/// Backend-independent registration handle passed to [`Plugin::build`].
+///
+/// Gives plugins access to [`World`], systems, widgets, viewport metadata, and
+/// timing controls without parameterizing `Plugin` over `Surface` or
+/// `RendererFactory`.
+pub struct PluginContext<'a> {
+    pub world: &'a mut World,
+    systems: &'a mut SystemScheduler,
+    defaults: &'a mut DefaultSystems,
+    timing: &'a mut timing::OperationTiming,
+    viewport: Viewport,
+}
+
+impl<'a> PluginContext<'a> {
+    pub(super) fn new(
+        world: &'a mut World,
+        systems: &'a mut SystemScheduler,
+        defaults: &'a mut DefaultSystems,
+        timing: &'a mut timing::OperationTiming,
+        viewport: Viewport,
+    ) -> Self {
+        Self {
+            world,
+            systems,
+            defaults,
+            timing,
+            viewport,
+        }
+    }
+
+    pub fn viewport(&self) -> Viewport {
+        self.viewport
+    }
+
+    pub fn add_resource<T: 'static>(&mut self, resource: T) -> &mut Self {
+        self.world.insert_resource(resource);
+        self
+    }
+
+    pub fn add_system(&mut self, system: System) -> &mut Self {
+        let mut setup = Setup {
+            world: self.world,
+            systems: self.systems,
+            defaults: self.defaults,
+        };
+        setup.add_system(system);
+        self
+    }
+
+    pub fn add_timer(&mut self, timer: crate::core::timer::Timer) -> Entity {
+        let mut setup = Setup {
+            world: self.world,
+            systems: self.systems,
+            defaults: self.defaults,
+        };
+        setup.add_timer(timer)
+    }
+
+    pub fn with_widget<S>(&mut self, view: View<S>) -> &mut Self
+    where
+        S: IntoIterator,
+        S::Item: Into<System>,
+    {
+        let mut setup = Setup {
+            world: self.world,
+            systems: self.systems,
+            defaults: self.defaults,
+        };
+        setup.with_widget(view);
+        self
+    }
+
+    pub fn with_widgets<S>(&mut self, views: impl IntoIterator<Item = View<S>>) -> &mut Self
+    where
+        S: IntoIterator,
+        S::Item: Into<System>,
+    {
+        let mut setup = Setup {
+            world: self.world,
+            systems: self.systems,
+            defaults: self.defaults,
+        };
+        setup.with_widgets(views);
+        self
+    }
+
+    pub fn with_style_sheet(&mut self, sheet: crate::ui::StyleSheet) -> &mut Self {
+        let mut setup = Setup {
+            world: self.world,
+            systems: self.systems,
+            defaults: self.defaults,
+        };
+        setup.with_style_sheet(sheet);
+        self
+    }
+
+    pub fn set_fonts(&mut self, fonts: crate::render::font::FontManager) -> &mut Self {
+        self.world.insert_resource(fonts);
+        self
+    }
+
+    pub fn request_timings(&mut self, requested: bool) -> &mut Self {
+        self.timing.request_timings(self.world, requested);
+        self
+    }
+
+    pub(crate) fn enable_timing_reports(&mut self) {
+        self.timing.report = true;
+    }
+
+    pub(crate) fn enable_cpu_timing(&mut self) {
+        self.timing.enable_cpu();
+    }
+
+    #[cfg(feature = "audio")]
+    pub fn audio(&self) -> Option<crate::audio::AudioHandle> {
+        self.world.resource::<crate::audio::AudioHandle>().cloned()
+    }
+}
 
 /// Extend `App` with cross-cutting behaviour — stats, custom clock, logging,
 /// hotkeys — without forking the run loop. `build` runs once at registration;
 /// the other methods are called by `App` at the matching point in the frame
-/// schedule. Any `FnMut(&mut App<B, F>)` is also a plugin via the blanket impl.
+/// schedule. Any `FnMut(&mut PluginContext<'_>)` is also a plugin via the blanket impl.
 ///
 /// # Documentation contract
 ///
@@ -23,15 +145,10 @@ use crate::surface::{InputEvent, Surface};
 ///
 /// Users reading `add_plugin(...)` can then tell what changes in their
 /// `World` without reading the plugin source. Existing built-in plugins
-/// (`PerfReportPlugin`, `FpsSummaryPlugin`, `StdInstantClockPlugin`,
-/// `InputFeedbackPlugin`) follow this contract; user-defined plugins are
-/// expected to as well.
-pub trait Plugin<B, F>
-where
-    B: Surface,
-    F: RendererFactory<B>,
-{
-    fn build(&mut self, app: &mut App<B, F>);
+/// (`PerfReportPlugin`, `FpsSummaryPlugin`, `InputFeedbackPlugin`) follow
+/// this contract; user-defined plugins are expected to as well.
+pub trait Plugin {
+    fn build(&mut self, app: &mut PluginContext<'_>);
 
     /// Runs once after every registered plugin's `build` finishes, before
     /// the first frame ticks. Use this for cross-plugin coordination that
@@ -81,13 +198,11 @@ where
     }
 }
 
-impl<B, F, G> Plugin<B, F> for G
+impl<G> Plugin for G
 where
-    B: Surface,
-    F: RendererFactory<B>,
-    G: FnMut(&mut App<B, F>) + 'static,
+    G: FnMut(&mut PluginContext<'_>) + 'static,
 {
-    fn build(&mut self, app: &mut App<B, F>) {
+    fn build(&mut self, app: &mut PluginContext<'_>) {
         (self)(app)
     }
 }

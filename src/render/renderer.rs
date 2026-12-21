@@ -730,7 +730,7 @@ pub trait Renderer: super::target::__private::TargetScopeDispatch {
     /// Software operations available when rendering into a CPU target.
     /// Wrappers forward the inner renderer's selection.
     fn software_rasterizer(&self) -> super::SwRasterizer {
-        super::SwRasterizer::FULL
+        super::SwRasterizer::platform_default()
     }
 
     /// Owned state restored after binding an independent native target. Use `()` when native targets are unsupported.

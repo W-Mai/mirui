@@ -14,8 +14,7 @@ use super::wgpu_surface::{
 use super::{
     BackbufferPersistence, DisplayInfo, FramebufferAccess, InputEvent, SafeAreaInsets, Surface,
 };
-use crate::core::cache::InspectCaches;
-use crate::render::factory::{RendererFactory, SwRendererFactory};
+use crate::render::factory::{DefaultRenderer, RendererFactory, SwRendererFactory};
 use crate::render::texture::{ColorFormat, Texture};
 use crate::types::{Fixed, PhysicalRect};
 
@@ -392,7 +391,13 @@ impl SoftwareUploadSurface {
     }
 }
 
-impl InspectCaches for SoftwareUploadSurface {}
+impl DefaultRenderer for SoftwareUploadSurface {
+    type Factory = SwRendererFactory;
+
+    fn default_renderer(&self) -> Self::Factory {
+        SwRendererFactory::platform_default()
+    }
+}
 
 impl MobileSurface for SoftwareUploadSurface {
     fn finish_input_batch(&mut self) {

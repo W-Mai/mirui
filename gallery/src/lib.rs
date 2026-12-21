@@ -484,13 +484,13 @@ mod backend {
 mod backend {
     use super::*;
     use mirui::render::ProjectiveFallback;
-    use mirui::render::sdl_gpu::SdlGpuFactory;
+    use mirui::render::sdl_gpu::SdlGpuRendererFactory;
     use mirui::surface::sdl_gpu::SdlGpuSurface;
 
     const DEMO_PROJECTIVE_RGBA_BYTES: usize = 2 * 1024 * 1024;
 
     pub type ActiveSurface = SdlGpuSurface;
-    pub type ActiveFactory = SdlGpuFactory;
+    pub type ActiveFactory = SdlGpuRendererFactory;
 
     pub fn build_app(
         title: &str,
@@ -499,7 +499,7 @@ mod backend {
         make: super::AppSetup,
     ) -> App<ActiveSurface, ActiveFactory> {
         let backend = SdlGpuSurface::new(title, w, h).expect("SDL GPU surface");
-        let factory = SdlGpuFactory::new()
+        let factory = SdlGpuRendererFactory::new()
             .with_projective_fallback(ProjectiveFallback::new(vec![0; DEMO_PROJECTIVE_RGBA_BYTES]));
         let mut app = make(backend).with_factory(factory).build();
         app.with_default_systems();
@@ -569,7 +569,9 @@ mod backend {
             ..linux::LinuxConfig::default()
         })
         .expect("open /dev/fb0");
-        let mut app = make(backend).with_factory(SwRendererFactory::new()).build();
+        let mut app = make(backend)
+            .with_factory(SwRendererFactory::projective())
+            .build();
         app.with_default_systems();
         app
     }
@@ -628,7 +630,9 @@ mod backend {
             ..linux::LinuxDrmConfig::default()
         })
         .expect("open DRM card");
-        let mut app = make(backend).with_factory(SwRendererFactory::new()).build();
+        let mut app = make(backend)
+            .with_factory(SwRendererFactory::projective())
+            .build();
         app.with_default_systems();
         app
     }

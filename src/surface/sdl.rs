@@ -348,7 +348,13 @@ fn rotate_scale_around(p: &mut (f32, f32), cx: f32, cy: f32, theta: f32, scale: 
     p.1 = cy + ry;
 }
 
-impl crate::core::cache::InspectCaches for SdlSurface {}
+impl crate::render::factory::DefaultRenderer for SdlSurface {
+    type Factory = crate::render::factory::SwRendererFactory;
+
+    fn default_renderer(&self) -> Self::Factory {
+        crate::render::factory::SwRendererFactory::platform_default()
+    }
+}
 
 impl Surface for SdlSurface {
     fn size_control(&mut self) -> Option<super::SurfaceSizeControl> {

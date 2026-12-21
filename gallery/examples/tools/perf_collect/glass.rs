@@ -37,7 +37,7 @@ pub(super) fn run() {
         ),
         #[cfg(feature = "sdl-gpu")]
         "--glass-sdl-gpu" => {
-            use mirui::surface::sdl_gpu::{SdlGpuConfig, SdlGpuFactory, SdlGpuSurface};
+            use mirui::surface::sdl_gpu::{SdlGpuConfig, SdlGpuRendererFactory, SdlGpuSurface};
             let surface = SdlGpuSurface::with_config(
                 "Glass perf / SDL GPU",
                 W,
@@ -48,7 +48,7 @@ pub(super) fn run() {
                 },
             )
             .unwrap();
-            let factory = SdlGpuFactory::new().with_projective_fallback(
+            let factory = SdlGpuRendererFactory::new().with_projective_fallback(
                 mirui::render::ProjectiveFallback::new(vec![0; 2 * 1024 * 1024]),
             );
             collect(App::builder(surface).with_factory(factory).build(), frames);

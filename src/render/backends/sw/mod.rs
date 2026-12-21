@@ -53,17 +53,31 @@ struct Projection {
 }
 
 impl SwRasterizer {
-    /// All software drawing operations, including perspective transforms.
-    pub const FULL: Self = Self(Some(&Projection {
+    /// All software drawing operations, including 3D perspective transforms
+    /// (~27 KiB extra Flash on RV32IMC).
+    pub const PROJECTIVE: Self = Self(Some(&Projection {
         validate: |renderer, cmd, clip, transform| {
             renderer.validate_projection(cmd, clip, transform)
         },
         draw: |renderer, cmd, clip, transform| renderer.paint_projection(cmd, clip, transform),
     }));
 
-    /// Retain affine transforms and explicit quads. Non-identity projective
+    /// Retain affine 2D transforms and explicit quads. Non-identity projective
     /// requests return invalid geometry or unsupported projective geometry.
     pub const AFFINE: Self = Self(None);
+
+    /// Platform default rasterizer: [`Self::PROJECTIVE`] when `std` is enabled,
+    /// [`Self::AFFINE`] on `no_std` targets to keep 3D projection DCE-able.
+    pub const fn platform_default() -> Self {
+        #[cfg(feature = "std")]
+        {
+            Self::PROJECTIVE
+        }
+        #[cfg(not(feature = "std"))]
+        {
+            Self::AFFINE
+        }
+    }
 
     /// Whether the software path includes projective drawing.
     pub const fn supports_projective(self) -> bool {
@@ -238,7 +252,15 @@ impl SwScratch {
 
 impl<'a> SwRenderer<'a> {
     pub fn new(target: Texture<'a>) -> Self {
-        SwRasterizer::FULL.renderer(target)
+        SwRasterizer::platform_default().renderer(target)
+    }
+
+    pub fn affine(target: Texture<'a>) -> Self {
+        SwRasterizer::AFFINE.renderer(target)
+    }
+
+    pub fn projective(target: Texture<'a>) -> Self {
+        SwRasterizer::PROJECTIVE.renderer(target)
     }
 
     fn physical_draw_clip(&self, clip: Rect) -> Rect {

@@ -14,7 +14,7 @@ use mirui::render::paint::{
 };
 use mirui::render::path::Path;
 use mirui::render::raster::FillRule;
-use mirui::render::sdl_gpu::SdlGpuFactory;
+use mirui::render::sdl_gpu::SdlGpuRendererFactory;
 use mirui::render::texture::{ColorFormat, Texture};
 #[cfg(feature = "wgpu")]
 use mirui::render::wgpu::WgpuRendererFactory;
@@ -193,7 +193,7 @@ fn main() {
                 ColorFormat::RGBA8888,
                 |_, _| {},
             );
-            let mut factory = SwRendererFactory::new();
+            let mut factory = SwRendererFactory::projective();
             capture(
                 &mut surface,
                 &mut factory,
@@ -216,7 +216,7 @@ fn main() {
             let mut surface =
                 SdlGpuSurface::with_config("mirui image composite parity", WIDTH, HEIGHT, config)
                     .expect("SDL GPU surface");
-            let mut factory = SdlGpuFactory::new()
+            let mut factory = SdlGpuRendererFactory::new()
                 .with_projective_fallback(ProjectiveFallback::new(vec![0; 512 * 1024]));
             capture(
                 &mut surface,

@@ -35,7 +35,6 @@ use super::{
     saturating_u16_from_u32,
 };
 use crate::app::{App, StepOutcome};
-use crate::core::cache::InspectCaches;
 use crate::render::RenderError;
 use crate::render::texture::{ColorFormat, Texture};
 use crate::types::{Fixed, PhysicalRect};
@@ -305,7 +304,13 @@ impl SoftbufferSurface {
     }
 }
 
-impl InspectCaches for SoftbufferSurface {}
+impl crate::render::factory::DefaultRenderer for SoftbufferSurface {
+    type Factory = crate::render::factory::SwRendererFactory;
+
+    fn default_renderer(&self) -> Self::Factory {
+        crate::render::factory::SwRendererFactory::platform_default()
+    }
+}
 
 impl Surface for SoftbufferSurface {
     fn display_info(&self) -> DisplayInfo {

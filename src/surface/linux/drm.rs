@@ -13,7 +13,6 @@ use drm::control::Device as ControlDevice;
 use drm::control::{ClipRect, Mode, connector, crtc, framebuffer};
 
 use super::input::{EvdevInput, detect_keyboard_device, detect_pointer_device};
-use crate::core::cache::InspectCaches;
 use crate::core::perf::{self, ClockDomain, PlatformTimestamp, SubmissionId, SubmissionOutcome};
 use crate::input::event::input::InputEvent;
 use crate::render::RenderError;
@@ -381,7 +380,13 @@ fn pick_crtc(
     ))
 }
 
-impl InspectCaches for LinuxDrmSurface {}
+impl crate::render::factory::DefaultRenderer for LinuxDrmSurface {
+    type Factory = crate::render::factory::SwRendererFactory;
+
+    fn default_renderer(&self) -> Self::Factory {
+        crate::render::factory::SwRendererFactory::platform_default()
+    }
+}
 
 impl Surface for LinuxDrmSurface {
     fn begin_flush(&mut self) -> Result<(), RenderError> {

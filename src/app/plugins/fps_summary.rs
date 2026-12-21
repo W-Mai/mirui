@@ -1,7 +1,5 @@
-use crate::app::plugin::Plugin;
-use crate::app::{App, RendererFactory};
+use crate::app::plugin::{Plugin, PluginContext};
 use crate::ecs::{FrameOperation, FramePhase, FramePhases, FrameStats, TimingSample, World};
-use crate::surface::Surface;
 
 const KINDS: [FrameOperation; 4] = [
     FrameOperation::Tick,
@@ -144,8 +142,8 @@ impl Default for FpsSummaryPlugin {
     }
 }
 
-impl<B: Surface, F: RendererFactory<B>> Plugin<B, F> for FpsSummaryPlugin {
-    fn build(&mut self, app: &mut App<B, F>) {
+impl Plugin for FpsSummaryPlugin {
+    fn build(&mut self, app: &mut PluginContext<'_>) {
         app.enable_timing_reports();
         if self.cpu {
             app.enable_cpu_timing();

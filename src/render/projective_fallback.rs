@@ -264,7 +264,7 @@ impl<S: AsRef<[u8]> + AsMut<[u8]>> ProjectiveFallback<S> {
         requirements: PlaneRequirements,
     ) -> Result<ProjectiveFallbackPlan, ProjectiveDrawError> {
         let mut pixel = [0; 4];
-        let mut validator = SwRenderer::new(
+        let mut validator = SwRenderer::projective(
             Texture::new(&mut pixel, 1, 1, ColorFormat::RGBA8888).expect("one RGBA pixel"),
         );
         validator.viewport = viewport;
@@ -545,7 +545,7 @@ impl<S: AsRef<[u8]> + AsMut<[u8]>> ProjectiveFallback<S> {
             .map_err(|_| ProjectiveDrawError::InvalidProjection)?;
         let mut texture = plane.texture();
         texture.alpha_mode = crate::render::texture::AlphaMode::Blend;
-        let mut renderer = SwRenderer::new(texture);
+        let mut renderer = SwRenderer::projective(texture);
         renderer.viewport = Viewport::new(plan.width(), plan.height(), scale);
         if matches!(command, DrawCommand::Line { .. } | DrawCommand::Arc { .. })
             || (!projective.is_identity()

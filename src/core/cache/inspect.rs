@@ -75,9 +75,21 @@ pub struct CacheRegistry {
 }
 
 impl CacheRegistry {
+    #[cfg(test)]
     pub(crate) fn refresh(&mut self, snapshots: impl Iterator<Item = CacheStatsSnapshot>) {
         self.snapshots.clear();
         self.snapshots.extend(snapshots);
+        if self.snapshots.is_empty() {
+            self.snapshots = alloc::vec::Vec::new();
+        }
+    }
+
+    pub(crate) fn refresh_with(
+        &mut self,
+        fill: impl FnOnce(&mut alloc::vec::Vec<CacheStatsSnapshot>),
+    ) {
+        self.snapshots.clear();
+        fill(&mut self.snapshots);
         if self.snapshots.is_empty() {
             self.snapshots = alloc::vec::Vec::new();
         }

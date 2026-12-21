@@ -149,14 +149,14 @@ fn solid_stroke_with_full_style_has_a_native_route() {
 #[test]
 fn borrowed_fallback_factory_keeps_the_caller_budget() {
     let mut bytes = [0u8; 256];
-    let factory =
-        SdlGpuFactory::new().with_projective_fallback(ProjectiveFallback::borrowed(&mut bytes));
+    let factory = SdlGpuRendererFactory::new()
+        .with_projective_fallback(ProjectiveFallback::borrowed(&mut bytes));
     assert_eq!(factory.projective_fallback.unwrap().capacity(), 256);
 }
 
 #[test]
 fn factory_configuration_retains_geometry_and_trim_releases_it() {
-    let mut factory = SdlGpuFactory::new().with_texture_cache_budget(1234);
+    let mut factory = SdlGpuRendererFactory::new().with_texture_cache_budget(1234);
     let path = Path::rect(0.into(), 0.into(), 10.into(), 6.into());
     let color = Color::rgb(20, 80, 120);
     factory

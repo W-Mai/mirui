@@ -33,7 +33,6 @@ impl Resizable {
     }
 }
 
-impl crate::core::cache::InspectCaches for Resizable {}
 impl Surface for Resizable {
     fn display_info(&self) -> DisplayInfo {
         self.pixels.display_info()
@@ -65,6 +64,13 @@ impl Surface for Resizable {
         None
     }
 }
+impl crate::render::factory::DefaultRenderer for Resizable {
+    type Factory = crate::render::factory::SwRendererFactory;
+    fn default_renderer(&self) -> Self::Factory {
+        crate::render::factory::SwRendererFactory::platform_default()
+    }
+}
+
 impl FramebufferAccess for Resizable {
     fn framebuffer(&mut self) -> Texture<'_> {
         self.pixels.framebuffer()

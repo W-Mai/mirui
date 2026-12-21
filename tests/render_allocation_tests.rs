@@ -81,7 +81,7 @@ fn warmed_software_frame_reuses_all_render_storage() {
     ];
 
     let mut surface = FramebufSurface::new(64, 64, |_, _| {});
-    let mut factory = SwRendererFactory::new();
+    let mut factory = SwRendererFactory::projective();
     let viewport = Viewport::new(64, 64, Fixed::ONE);
     let path = Path::rounded_rect(
         Fixed::from_int(2),
@@ -131,7 +131,7 @@ fn warmed_software_frame_reuses_all_render_storage() {
 #[test]
 fn warmed_software_arcs_reuse_path_storage_across_frames() {
     let mut surface = FramebufSurface::new(64, 64, |_, _| {});
-    let mut factory = SwRendererFactory::new();
+    let mut factory = SwRendererFactory::projective();
     let viewport = Viewport::new(64, 64, Fixed::ONE);
     let clip = Rect::new(0, 0, 64, 64);
     let color = Color::rgb(80, 220, 150);
@@ -174,7 +174,7 @@ fn warmed_software_arcs_reuse_path_storage_across_frames() {
 fn warmed_affine_lines_and_borders_use_borrowed_commands() {
     use mirui::render::Renderer;
     let mut surface = FramebufSurface::new(64, 64, |_, _| {});
-    let mut factory = SwRendererFactory::new();
+    let mut factory = SwRendererFactory::projective();
     let viewport = Viewport::new(64, 64, Fixed::ONE);
     let clip = Rect::new(0, 0, 64, 64);
     let transform = Transform::rotate_deg(Fixed::from_int(15));

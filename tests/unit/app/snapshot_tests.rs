@@ -64,8 +64,8 @@ struct Hooks {
     root: Entity,
 }
 
-impl Plugin<TestSurface, SwRendererFactory> for Hooks {
-    fn build(&mut self, _: &mut App<TestSurface>) {}
+impl Plugin for Hooks {
+    fn build(&mut self, _: &mut crate::app::PluginContext<'_>) {}
 
     fn pre_render(&mut self, world: &mut World) {
         self.trace.borrow_mut().push("prepare");
@@ -248,8 +248,6 @@ struct SubmissionRenderer {
     trace: Trace,
     fail: Rc<Cell<bool>>,
 }
-
-impl crate::core::cache::InspectCaches for SubmissionFactory {}
 
 impl RendererFactory<TestSurface> for SubmissionFactory {
     type Renderer<'a> = SubmissionRenderer;

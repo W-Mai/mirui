@@ -2425,7 +2425,7 @@ mod tests {
     > {
         PlaygroundHost::new(
             FramebufSurface::headless(width, height),
-            mirui::app::SwRendererFactory::new(),
+            mirui::app::SwRendererFactory::projective(),
             dark,
         )
     }
@@ -3406,7 +3406,7 @@ pub fn preview() -> Entity {
         let output = Output::default();
         let mut host = PlaygroundHost::with_audio(
             FramebufSurface::headless(208, 104),
-            mirui::app::SwRendererFactory::new(),
+            mirui::app::SwRendererFactory::projective(),
             false,
             output.clone(),
         )

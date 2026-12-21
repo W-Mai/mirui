@@ -4,7 +4,7 @@ use std::env;
 use std::path::PathBuf;
 
 use mirui::prelude::*;
-use mirui::surface::sdl_gpu::{SdlGpuConfig, SdlGpuFactory, SdlGpuSurface};
+use mirui::surface::sdl_gpu::{SdlGpuConfig, SdlGpuRendererFactory, SdlGpuSurface};
 
 use backend_snapshot_support::write_png;
 use gallery::backend_parity::{HEIGHT, WIDTH, build};
@@ -25,7 +25,7 @@ fn main() {
     )
     .expect("SDL GPU surface");
     let mut app = App::builder(backend)
-        .with_factory(SdlGpuFactory::new())
+        .with_factory(SdlGpuRendererFactory::new())
         .build();
     build(&mut app);
     let texture = app

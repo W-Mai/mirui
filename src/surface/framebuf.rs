@@ -93,7 +93,13 @@ impl<F: FnMut(&[u8], PhysicalRect)> FramebufSurface<F> {
     }
 }
 
-impl<F: FnMut(&[u8], PhysicalRect)> crate::core::cache::InspectCaches for FramebufSurface<F> {}
+impl<F: FnMut(&[u8], PhysicalRect)> crate::render::factory::DefaultRenderer for FramebufSurface<F> {
+    type Factory = crate::render::factory::SwRendererFactory;
+
+    fn default_renderer(&self) -> Self::Factory {
+        crate::render::factory::SwRendererFactory::platform_default()
+    }
+}
 
 impl<F: FnMut(&[u8], PhysicalRect)> Surface for FramebufSurface<F> {
     fn display_info(&self) -> DisplayInfo {

@@ -20,8 +20,10 @@ use web_sys::{
 use super::backbuffer_invalidation::BackbufferInvalidation;
 use super::web_input::KeyboardSource;
 use super::{BackbufferPersistence, DisplayInfo, InputEvent, PointerKind, Surface};
-use crate::core::cache::InspectCaches;
+use crate::render::ProjectiveFallback;
+use crate::render::factory::{DefaultRenderer, ProjectiveFallbackSurface};
 use crate::render::texture::ColorFormat;
+pub use crate::render::web_canvas::WebCanvasRendererFactory;
 use crate::types::Fixed;
 
 mod clipboard;
@@ -177,7 +179,27 @@ impl WebCanvasSurface {
     }
 }
 
-impl InspectCaches for WebCanvasSurface {}
+impl DefaultRenderer for WebCanvasSurface {
+    type Factory = WebCanvasRendererFactory<alloc::boxed::Box<[u8]>>;
+
+    fn default_renderer(&self) -> Self::Factory {
+        WebCanvasRendererFactory::new()
+    }
+}
+
+impl ProjectiveFallbackSurface for WebCanvasSurface {
+    type FallbackFactory<S>
+        = WebCanvasRendererFactory<S>
+    where
+        S: AsRef<[u8]> + AsMut<[u8]>;
+
+    fn projective_fallback_renderer<S: AsRef<[u8]> + AsMut<[u8]>>(
+        &self,
+        fallback: ProjectiveFallback<S>,
+    ) -> Self::FallbackFactory<S> {
+        WebCanvasRendererFactory::new().with_projective_fallback(fallback)
+    }
+}
 
 impl Surface for WebCanvasSurface {
     fn size_control(&mut self) -> Option<super::SurfaceSizeControl> {

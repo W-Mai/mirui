@@ -197,7 +197,6 @@ mod tests {
     fn third_party_hosts_keep_size_control_through_nested_surface_wrappers() {
         use crate::surface::{DisplayInfo, Surface};
         struct Host(SurfaceSizeHost);
-        impl crate::core::cache::InspectCaches for Host {}
         impl Surface for Host {
             fn display_info(&self) -> DisplayInfo {
                 let (width, height) = self.0.control().state_untracked().actual;

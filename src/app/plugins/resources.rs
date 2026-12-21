@@ -1,11 +1,10 @@
-use crate::app::{App, RendererFactory, plugin::Plugin};
+use crate::app::plugin::{Plugin, PluginContext};
 use crate::core::cache::HasSize;
 use crate::core::resource::{
     AssetCacheConfig, AssetError, AssetProvider, AssetSources, HasProbe, ResourceManager,
     SourceBinding,
 };
 use crate::ecs::World;
-use crate::surface::Surface;
 use alloc::{boxed::Box, rc::Rc, vec::Vec};
 use core::task::{Context, Waker};
 
@@ -80,8 +79,8 @@ impl ResourcePlugin {
         manager.poll_pending(&mut Context::from_waker(parent));
     }
 }
-impl<B: Surface, F: RendererFactory<B>> Plugin<B, F> for ResourcePlugin {
-    fn build(&mut self, app: &mut App<B, F>) {
+impl Plugin for ResourcePlugin {
+    fn build(&mut self, app: &mut PluginContext<'_>) {
         if self.providers.is_empty() {
             return;
         }
@@ -110,6 +109,7 @@ fn retire_sources(sources: res!(Rc<AssetSources>), host: res!(optional ResourceH
 #[cfg(all(test, feature = "std"))]
 mod tests {
     use super::*;
+    use crate::app::App;
     use crate::app::plugins::ImageResourcesPlugin;
     use crate::core::resource::{
         FormatMatch, LoadContext, LoadError, LoadInput, Loader, ResourceManager,

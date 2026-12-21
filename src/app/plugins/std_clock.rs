@@ -1,7 +1,5 @@
-use crate::app::plugin::Plugin;
-use crate::app::{App, RendererFactory};
+use crate::app::plugin::{Plugin, PluginContext};
 use crate::ecs::MonoClock;
-use crate::surface::Surface;
 
 /// Publishes `core::time::clock_now_ns` as the `MonoClock` resource so
 /// ECS systems can read frame timing without knowing about the process
@@ -14,12 +12,8 @@ use crate::surface::Surface;
 #[derive(Default)]
 pub struct StdInstantClockPlugin;
 
-impl<B, F> Plugin<B, F> for StdInstantClockPlugin
-where
-    B: Surface,
-    F: RendererFactory<B>,
-{
-    fn build(&mut self, app: &mut App<B, F>) {
+impl Plugin for StdInstantClockPlugin {
+    fn build(&mut self, app: &mut PluginContext<'_>) {
         app.world
             .insert_resource(MonoClock::new(crate::core::time::clock_now_ns));
     }

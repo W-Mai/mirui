@@ -1,7 +1,5 @@
-use crate::app::plugin::Plugin;
-use crate::app::{App, RendererFactory};
+use crate::app::plugin::{Plugin, PluginContext};
 use crate::render::font::{Font, FontManager, FontToken};
-use crate::surface::Surface;
 
 /// MiSans Normal, the gallery's CJK face. Shared with demos that need full
 /// ASCII punctuation, such as Iris readouts.
@@ -28,12 +26,8 @@ const FONT_CHARSET: &str = include_str!("../demos/assets/play_charset.txt");
 #[derive(Default)]
 pub(in crate::gallery) struct PlayFontPlugin;
 
-impl<B, F> Plugin<B, F> for PlayFontPlugin
-where
-    B: Surface,
-    F: RendererFactory<B>,
-{
-    fn build(&mut self, app: &mut App<B, F>) {
+impl Plugin for PlayFontPlugin {
+    fn build(&mut self, app: &mut PluginContext<'_>) {
         let limits = &mirx::reader::PayloadLimits::HOST;
         let geist = Font::from_mirx_with("MIRUI Play", 12, GEIST_BYTES, limits)
             .expect("MIRUI Play font must decode");
@@ -54,12 +48,8 @@ where
 #[derive(Default)]
 pub(in crate::gallery) struct GameFontPlugin;
 
-impl<B, F> Plugin<B, F> for GameFontPlugin
-where
-    B: Surface,
-    F: RendererFactory<B>,
-{
-    fn build(&mut self, app: &mut App<B, F>) {
+impl Plugin for GameFontPlugin {
+    fn build(&mut self, app: &mut PluginContext<'_>) {
         let font = Font::from_mirx_with(
             "MIRUI Pixel",
             GRID,
@@ -72,11 +62,7 @@ where
     }
 }
 
-fn register_every_role<B, F>(app: &mut App<B, F>, font: Font)
-where
-    B: Surface,
-    F: RendererFactory<B>,
-{
+fn register_every_role(app: &mut PluginContext<'_>, font: Font) {
     let Some(manager) = app.world.resource::<FontManager>() else {
         return;
     };

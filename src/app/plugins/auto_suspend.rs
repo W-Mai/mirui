@@ -5,11 +5,9 @@
 //! Host focus and visibility notifications do not request suspension.
 
 use crate::app::lifecycle::SuspendRequest;
-use crate::app::plugin::Plugin;
-use crate::app::{App, RendererFactory};
+use crate::app::plugin::{Plugin, PluginContext};
 use crate::ecs::World;
 use crate::input::event::input::InputEvent;
-use crate::surface::Surface;
 
 /// **Inserts**
 /// - resource: `SuspendRequest` (only on lifecycle events; otherwise none)
@@ -17,12 +15,8 @@ use crate::surface::Surface;
 #[derive(Default)]
 pub struct AutoSuspendPlugin;
 
-impl<B, F> Plugin<B, F> for AutoSuspendPlugin
-where
-    B: Surface,
-    F: RendererFactory<B>,
-{
-    fn build(&mut self, _app: &mut App<B, F>) {}
+impl Plugin for AutoSuspendPlugin {
+    fn build(&mut self, _app: &mut PluginContext<'_>) {}
 
     fn on_event(&mut self, world: &mut World, event: &InputEvent) -> bool {
         match event {

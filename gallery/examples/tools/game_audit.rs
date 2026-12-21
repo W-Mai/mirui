@@ -41,8 +41,6 @@ struct AuditSurface {
     events: VecDeque<InputEvent>,
 }
 
-impl mirui::core::cache::InspectCaches for AuditSurface {}
-
 impl Surface for AuditSurface {
     fn display_info(&self) -> DisplayInfo {
         self.inner.display_info()
@@ -58,6 +56,13 @@ impl Surface for AuditSurface {
     }
     fn redraw_strategy(&self) -> RedrawStrategy {
         self.inner.redraw_strategy()
+    }
+}
+
+impl mirui::render::DefaultRenderer for AuditSurface {
+    type Factory = mirui::render::SwRendererFactory;
+    fn default_renderer(&self) -> Self::Factory {
+        mirui::render::SwRendererFactory::platform_default()
     }
 }
 

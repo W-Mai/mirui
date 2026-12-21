@@ -28,9 +28,10 @@ use super::winit_input::{
     translate_keyboard_input, wheel_delta,
 };
 use super::{BackbufferPersistence, DisplayInfo, InputEvent, Surface, logical_from_physical};
-use crate::core::cache::InspectCaches;
 use crate::render::RenderError;
+use crate::render::factory::DefaultRenderer;
 use crate::render::texture::ColorFormat;
+pub use crate::render::wgpu::WgpuRendererFactory;
 use crate::types::Fixed;
 
 mod config;
@@ -1100,7 +1101,13 @@ fn create_msaa(
 }
 
 #[cfg(not(any(target_os = "android", target_os = "ios")))]
-impl InspectCaches for WgpuSurface {}
+impl DefaultRenderer for WgpuSurface {
+    type Factory = WgpuRendererFactory;
+
+    fn default_renderer(&self) -> Self::Factory {
+        WgpuRendererFactory::new()
+    }
+}
 
 #[cfg(not(any(target_os = "android", target_os = "ios")))]
 impl WgpuTarget for WgpuSurface {
@@ -1467,7 +1474,13 @@ impl MobileWgpuSurface {
 }
 
 #[cfg(any(target_os = "android", target_os = "ios"))]
-impl InspectCaches for MobileWgpuSurface {}
+impl DefaultRenderer for MobileWgpuSurface {
+    type Factory = WgpuRendererFactory;
+
+    fn default_renderer(&self) -> Self::Factory {
+        WgpuRendererFactory::new()
+    }
+}
 
 #[cfg(any(target_os = "android", target_os = "ios"))]
 impl WgpuTarget for MobileWgpuSurface {

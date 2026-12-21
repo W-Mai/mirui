@@ -3,7 +3,7 @@
 
 use mirui::app::plugins::{CacheReportPlugin, FpsSummaryPlugin, StdInstantClockPlugin};
 use mirui::prelude::*;
-use mirui::surface::sdl_gpu::{SdlGpuFactory, SdlGpuSurface};
+use mirui::surface::sdl_gpu::{SdlGpuRendererFactory, SdlGpuSurface};
 use mirui::ui::property::prop;
 use mirui::ui::widgets::assets::*;
 use mirui::ui::widgets::{Image, Text};
@@ -53,7 +53,7 @@ fn sized(width: i32, height: i32) -> Style {
 fn main() {
     let backend = SdlGpuSurface::new("mirui SDL GPU — drag me", 640, 480).expect("SDL GPU surface");
     let mut app = App::builder(backend)
-        .with_factory(SdlGpuFactory::new())
+        .with_factory(SdlGpuRendererFactory::new())
         .build();
     app.add_plugin(StdInstantClockPlugin)
         .add_plugin(FpsSummaryPlugin::default())

@@ -6,11 +6,9 @@
 //! periodically emits an aggregated `PerfReport` containing
 //! per-name span totals plus per-system scheduler timings.
 
-use crate::app::plugin::Plugin;
-use crate::app::{App, RendererFactory};
+use crate::app::plugin::{Plugin, PluginContext};
 use crate::core::perf::{Capture, CaptureStatus, DEFAULT_TRACE_BUDGET, StageStat};
 use crate::ecs::World;
-use crate::surface::Surface;
 
 /// Snapshot of per-system perf counters written by `App::run` after
 /// every `systems.run_all`. Plugins read this without needing direct
@@ -122,12 +120,8 @@ impl Default for PerfReportPlugin {
     }
 }
 
-impl<B, F> Plugin<B, F> for PerfReportPlugin
-where
-    B: Surface,
-    F: RendererFactory<B>,
-{
-    fn build(&mut self, app: &mut App<B, F>) {
+impl Plugin for PerfReportPlugin {
+    fn build(&mut self, app: &mut PluginContext<'_>) {
         match Capture::new(self.trace_budget) {
             Ok(mut capture) => {
                 capture.set_thread_cpu_time(self.cpu);
@@ -229,6 +223,7 @@ fn default_sink(report: &PerfReport) {
 #[cfg(all(test, feature = "std"))]
 mod tests {
     use super::*;
+    use crate::app::App;
 
     #[test]
     fn reports_borrow_reused_storage_and_duplicate_consumers_do_not_reset_it() {

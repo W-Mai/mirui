@@ -44,15 +44,22 @@ impl<S: Surface> SlowSurface<S> {
     }
 }
 
-impl<S: Surface> crate::core::cache::InspectCaches for SlowSurface<S> {
-    fn inspect_caches(
-        &self,
-    ) -> impl Iterator<Item = (&'static str, &dyn crate::core::cache::CacheInspect)> + '_ {
-        self.inner.inspect_caches()
+impl<S: FramebufferAccess> crate::render::factory::DefaultRenderer for SlowSurface<S> {
+    type Factory = crate::render::factory::SwRendererFactory;
+
+    fn default_renderer(&self) -> Self::Factory {
+        crate::render::factory::SwRendererFactory::platform_default()
     }
 }
 
 impl<S: Surface> Surface for SlowSurface<S> {
+    fn visit_caches(
+        &self,
+        visit: &mut dyn FnMut(&'static str, &dyn crate::core::cache::CacheInspect),
+    ) {
+        self.inner.visit_caches(visit);
+    }
+
     fn size_control(&mut self) -> Option<super::SurfaceSizeControl> {
         self.inner.size_control()
     }
@@ -174,8 +181,6 @@ mod tests {
         write_calls: usize,
         read_calls: usize,
     }
-
-    impl crate::core::cache::InspectCaches for SpySurface {}
 
     impl Surface for SpySurface {
         fn display_info(&self) -> DisplayInfo {

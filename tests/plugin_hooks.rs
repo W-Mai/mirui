@@ -4,11 +4,11 @@
 use std::cell::Cell;
 use std::rc::Rc;
 
-use mirui::app::plugin::Plugin;
-use mirui::app::{App, RendererFactory};
+use mirui::app::App;
+use mirui::app::plugin::{Plugin, PluginContext};
 use mirui::ecs::World;
+use mirui::surface::InputEvent;
 use mirui::surface::framebuf::FramebufSurface;
-use mirui::surface::{InputEvent, Surface};
 use mirui::types::PhysicalRect;
 
 #[derive(Default)]
@@ -25,12 +25,8 @@ struct CountPlugin {
     consume_next_event: bool,
 }
 
-impl<B, F> Plugin<B, F> for CountPlugin
-where
-    B: Surface,
-    F: RendererFactory<B>,
-{
-    fn build(&mut self, _app: &mut App<B, F>) {
+impl Plugin for CountPlugin {
+    fn build(&mut self, _app: &mut PluginContext<'_>) {
         self.counts.build.set(self.counts.build.get() + 1);
     }
     fn pre_render(&mut self, _world: &mut World) {
