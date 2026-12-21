@@ -218,5 +218,5 @@ impl Incoming {
 }
 
 #[cfg(test)]
-#[path = "transfer/tests.rs"]
+#[path = "../../../../tests/unit/surface/host_clipboard/x11/transfer/tests.rs"]
 mod tests;

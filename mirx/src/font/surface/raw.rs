@@ -61,4 +61,5 @@ impl GlyphSurfaceRecord {
 }
 
 #[cfg(test)]
+#[path = "../../../tests/unit/font/surface/raw/tests.rs"]
 mod tests;

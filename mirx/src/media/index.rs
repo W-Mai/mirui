@@ -4,6 +4,7 @@ use crate::ByteAlignment;
 use crate::wire::{read_u16_le, read_u32_le, write_u16_le, write_u32_le};
 
 #[cfg(test)]
+#[path = "../../tests/unit/media/index/aligned_tests.rs"]
 mod aligned_tests;
 
 #[cfg(test)]

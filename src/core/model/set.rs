@@ -196,4 +196,5 @@ impl<K: Ord + 'static> FromIterator<K> for ModelSetOwned<K> {
 }
 
 #[cfg(all(test, feature = "std"))]
+#[path = "../../../tests/unit/core/model/set/tests.rs"]
 mod tests;

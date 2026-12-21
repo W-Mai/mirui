@@ -8,6 +8,7 @@ mod state;
 mod style;
 
 #[cfg(test)]
+#[path = "../../../tests/unit/gallery/demos/typography_lab/tests.rs"]
 mod tests;
 
 pub use composition::setup_app;

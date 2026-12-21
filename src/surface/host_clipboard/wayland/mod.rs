@@ -3,6 +3,7 @@ mod seat;
 mod session;
 mod source;
 #[cfg(test)]
+#[path = "../../../../tests/unit/surface/host_clipboard/wayland/tests.rs"]
 mod tests;
 mod transfer;
 

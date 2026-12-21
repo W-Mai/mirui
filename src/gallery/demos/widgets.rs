@@ -6,6 +6,7 @@ mod runtime;
 mod state;
 
 #[cfg(test)]
+#[path = "../../../tests/unit/gallery/demos/widgets/tests.rs"]
 mod tests;
 
 pub use binding::slider_to_progress_system;

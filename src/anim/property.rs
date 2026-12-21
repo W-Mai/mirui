@@ -130,6 +130,7 @@ pub fn with_transition<R>(transition: Transition, f: impl FnOnce() -> R) -> R {
 crate::types::wire_mirror!(MotionPolicy = mirui_schema::state::MotionPolicy { Normal, Reduced });
 
 #[cfg(test)]
+#[path = "../../tests/unit/anim/property/transaction_tests.rs"]
 mod transaction_tests;
 
 pub(crate) use pool::write_field;

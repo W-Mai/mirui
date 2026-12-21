@@ -1063,4 +1063,5 @@ impl Drop for ListenerSnapshot<'_, '_> {
 }
 
 #[cfg(test)]
+#[path = "../../../tests/unit/input/event/listeners/tests.rs"]
 mod tests;

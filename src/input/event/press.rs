@@ -333,4 +333,5 @@ crate::types::wire_mirror!(
 );
 
 #[cfg(test)]
+#[path = "../../../tests/unit/input/event/press/tests.rs"]
 mod tests;

@@ -7,6 +7,7 @@ mod state;
 mod style;
 
 #[cfg(test)]
+#[path = "../../../tests/unit/gallery/demos/offscreen_modal/tests.rs"]
 mod tests;
 
 pub use animation::{fps_readout_system, modal_slide_system, mode_toggle_system};

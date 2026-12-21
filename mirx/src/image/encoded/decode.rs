@@ -393,4 +393,5 @@ pub enum DecodeError {
 }
 
 #[cfg(test)]
+#[path = "../../../tests/unit/image/encoded/decode/tests.rs"]
 mod tests;

@@ -196,4 +196,5 @@ pub enum EncodedGlyphError {
 }
 
 #[cfg(test)]
+#[path = "../../../tests/unit/font/surface/encoded/tests.rs"]
 mod tests;

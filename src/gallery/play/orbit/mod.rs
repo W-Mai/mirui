@@ -4,6 +4,7 @@ mod physics;
 mod types;
 
 #[cfg(test)]
+#[path = "../../../../tests/unit/gallery/play/orbit/tests.rs"]
 mod tests;
 
 #[allow(unused_imports)]

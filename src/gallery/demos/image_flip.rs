@@ -8,6 +8,7 @@ mod motion;
 mod runtime;
 
 #[cfg(test)]
+#[path = "../../../tests/unit/gallery/demos/image_flip/tests.rs"]
 mod tests;
 
 pub use composition::build_widgets;

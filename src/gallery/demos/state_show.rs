@@ -3,6 +3,7 @@ extern crate alloc;
 mod composition;
 
 #[cfg(test)]
+#[path = "../../../tests/unit/gallery/demos/state_show/tests.rs"]
 mod tests;
 
 pub use composition::build_widgets;

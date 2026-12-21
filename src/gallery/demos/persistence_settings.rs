@@ -3,6 +3,7 @@ mod model;
 #[cfg(feature = "std")]
 mod runtime;
 #[cfg(test)]
+#[path = "../../../tests/unit/gallery/demos/persistence_settings/tests.rs"]
 mod tests;
 
 pub use composition::build_widgets;

@@ -545,4 +545,5 @@ pub(super) fn chord_timeline(
 }
 
 #[cfg(test)]
+#[path = "../../../../tests/unit/gallery/demos/chord_prompter/strips/tests.rs"]
 mod tests;

@@ -69,4 +69,5 @@ fn solve_leaf(node: &mut LayoutNode, target: Entity) -> bool {
 }
 
 #[cfg(test)]
+#[path = "../../../tests/unit/ui/layout/solve/tests.rs"]
 mod tests;

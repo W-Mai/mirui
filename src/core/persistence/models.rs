@@ -13,6 +13,7 @@ use crate::{
 };
 
 #[cfg(all(test, feature = "std"))]
+#[path = "../../../tests/unit/core/persistence/models/tests/mod.rs"]
 mod tests;
 
 pub(super) trait ModelEndpoint {

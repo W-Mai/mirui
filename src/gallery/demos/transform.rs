@@ -6,6 +6,7 @@ mod motion;
 mod runtime;
 
 #[cfg(test)]
+#[path = "../../../tests/unit/gallery/demos/transform/tests.rs"]
 mod tests;
 
 pub use composition::build_widgets;

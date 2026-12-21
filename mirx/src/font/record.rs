@@ -239,4 +239,5 @@ pub enum RepresentationRecordError {
 }
 
 #[cfg(test)]
+#[path = "../../tests/unit/font/record/tests.rs"]
 mod tests;

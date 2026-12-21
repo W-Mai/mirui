@@ -3,6 +3,7 @@ mod model;
 mod types;
 
 #[cfg(test)]
+#[path = "../../../../tests/unit/gallery/play/echo/tests.rs"]
 pub(crate) mod tests;
 
 #[allow(unused_imports)]

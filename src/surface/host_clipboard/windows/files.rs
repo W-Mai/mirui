@@ -114,5 +114,5 @@ fn valid_unicode(units: impl Iterator<Item = u16>) -> Result<(), ClipboardError>
 }
 
 #[cfg(test)]
-#[path = "files/tests.rs"]
+#[path = "../../../../tests/unit/surface/host_clipboard/windows/files/tests.rs"]
 mod tests;

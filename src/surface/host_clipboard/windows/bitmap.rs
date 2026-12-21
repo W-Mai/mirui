@@ -160,5 +160,5 @@ fn half(bytes: &[u8], offset: usize) -> Result<u16, ClipboardError> {
 }
 
 #[cfg(test)]
-#[path = "bitmap/tests.rs"]
+#[path = "../../../../tests/unit/surface/host_clipboard/windows/bitmap/tests.rs"]
 mod tests;

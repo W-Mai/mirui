@@ -5,6 +5,7 @@ mod solver;
 mod types;
 
 #[cfg(test)]
+#[path = "../../../../tests/unit/gallery/play/twin/tests.rs"]
 mod tests;
 
 pub(crate) use chapters::{CHAPTER_MECHANICS, CHAPTER_NAMES, CHAPTER_TIPS};

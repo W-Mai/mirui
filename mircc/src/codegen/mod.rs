@@ -19,6 +19,7 @@ pub mod ops;
 mod pat;
 mod peephole;
 #[cfg(test)]
+#[path = "../../tests/unit/codegen/tests.rs"]
 mod tests;
 
 use std::collections::HashMap;

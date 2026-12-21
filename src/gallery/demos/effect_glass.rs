@@ -5,6 +5,7 @@ mod motion;
 mod runtime;
 
 #[cfg(test)]
+#[path = "../../../tests/unit/gallery/demos/effect_glass/tests.rs"]
 mod tests;
 
 pub use composition::build_widgets;

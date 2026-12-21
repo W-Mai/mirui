@@ -99,8 +99,10 @@ crate::types::wire_mirror!(
 );
 
 #[cfg(test)]
+#[path = "../../tests/unit/anim/transition_tests.rs"]
 mod transition_tests;
 #[cfg(test)]
+#[path = "../../tests/unit/anim/tween_tests.rs"]
 mod tween_tests;
 
 use crate::ecs::{Component, DeltaTimeMs, MonoClock};

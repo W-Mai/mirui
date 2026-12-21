@@ -162,7 +162,7 @@ mod tests {
     use core::convert::Infallible;
 
     use super::*;
-    use crate::app::SwRendererFactory;
+    use crate::app::{App, SwRendererFactory};
     use crate::audio::{AudioCommand, AudioCue, CueId, NoteEvent, Score, Waveform};
     use crate::core::reactive::Effect;
     use crate::surface::framebuf::FramebufSurface;

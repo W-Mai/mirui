@@ -5,6 +5,7 @@ use super::{
 use crate::media::CodingRecord;
 
 #[cfg(test)]
+#[path = "../../tests/unit/coding/rle/tests.rs"]
 mod tests;
 
 /// Lossless literal/run coding of fixed-width byte elements.

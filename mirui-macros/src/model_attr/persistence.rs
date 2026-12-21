@@ -6,6 +6,7 @@ use crate::function_attrs::cfg_attrs;
 use miril::model_decl::{PersistenceOptions, parse_persist_marker};
 
 #[cfg(test)]
+#[path = "../../tests/unit/model_attr/persistence/tests.rs"]
 mod tests;
 
 pub(super) struct Field {

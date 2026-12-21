@@ -904,4 +904,5 @@ pub enum FontError {
 }
 
 #[cfg(test)]
+#[path = "../../tests/unit/font/view/tests.rs"]
 mod tests;

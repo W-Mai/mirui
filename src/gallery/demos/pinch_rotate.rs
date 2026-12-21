@@ -10,6 +10,7 @@ mod simulation;
 mod state;
 
 #[cfg(test)]
+#[path = "../../../tests/unit/gallery/demos/pinch_rotate/tests.rs"]
 mod tests;
 
 #[cfg(feature = "std")]

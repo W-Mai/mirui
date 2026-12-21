@@ -9,6 +9,7 @@ mod state;
 mod wings;
 
 #[cfg(test)]
+#[path = "../../../tests/unit/gallery/demos/butterfly/tests.rs"]
 mod tests;
 
 pub use composition::build_widgets;

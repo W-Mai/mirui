@@ -254,4 +254,5 @@ crate::ecs::system::framework_system!(
 );
 
 #[cfg(test)]
+#[path = "../../../../../tests/unit/input/event/scroll/commands/animation/tests.rs"]
 mod tests;

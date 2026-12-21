@@ -198,5 +198,5 @@ impl TextGeometryRead<'_> {
 }
 
 #[cfg(test)]
-#[path = "geometry_tests.rs"]
+#[path = "../../tests/unit/text/geometry_tests.rs"]
 mod tests;

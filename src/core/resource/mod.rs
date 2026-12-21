@@ -6,6 +6,7 @@ extern crate alloc;
 
 mod assets;
 #[cfg(test)]
+#[path = "../../../tests/unit/core/resource/async_tests.rs"]
 mod async_tests;
 mod blocks;
 mod bytes;

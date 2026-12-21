@@ -525,6 +525,7 @@ pub fn view() -> crate::ui::View {
 }
 
 #[cfg(test)]
+#[path = "../../../../tests/unit/input/event/scroll/commands/tests.rs"]
 mod tests;
 
 pub(super) fn active(world: &World, entity: Entity) -> bool {

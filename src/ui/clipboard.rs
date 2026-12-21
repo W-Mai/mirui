@@ -752,4 +752,5 @@ pub(crate) fn complete(world: &mut World, response: &ClipboardResponse) {
 }
 
 #[cfg(test)]
+#[path = "../../tests/unit/ui/clipboard/tests/mod.rs"]
 pub(crate) mod tests;

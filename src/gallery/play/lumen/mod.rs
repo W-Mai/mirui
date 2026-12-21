@@ -21,4 +21,5 @@ pub(crate) use types::{
 const HISTORY_CAPACITY: usize = 32;
 
 #[cfg(test)]
+#[path = "../../../../tests/unit/gallery/play/lumen/tests.rs"]
 mod tests;

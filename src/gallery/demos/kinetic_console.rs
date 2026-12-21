@@ -7,6 +7,7 @@ mod state;
 mod style;
 
 #[cfg(test)]
+#[path = "../../../tests/unit/gallery/demos/kinetic_console/tests.rs"]
 mod tests;
 
 #[cfg(feature = "std")]

@@ -4,6 +4,7 @@ mod runtime;
 mod state;
 mod style;
 #[cfg(test)]
+#[path = "../../../tests/unit/gallery/demos/curve_text_compact/tests.rs"]
 mod tests;
 
 pub use composition::build_widgets;

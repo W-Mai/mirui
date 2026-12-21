@@ -3,6 +3,7 @@ mod model;
 mod types;
 
 #[cfg(test)]
+#[path = "../../../../tests/unit/gallery/play/tidal/tests.rs"]
 pub(crate) mod tests;
 
 #[cfg(test)]

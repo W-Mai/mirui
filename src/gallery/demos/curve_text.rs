@@ -6,6 +6,7 @@ mod state;
 mod style;
 
 #[cfg(test)]
+#[path = "../../../tests/unit/gallery/demos/curve_text/tests.rs"]
 mod tests;
 
 use crate::prelude::*;

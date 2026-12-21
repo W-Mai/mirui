@@ -486,6 +486,8 @@ impl<M: Model, const N: usize> From<[M; N]> for ModelList<M> {
 }
 
 #[cfg(all(test, feature = "std"))]
+#[path = "../../../tests/unit/core/model/list/registered_tests.rs"]
 mod registered_tests;
 #[cfg(all(test, feature = "std"))]
+#[path = "../../../tests/unit/core/model/list/tests.rs"]
 mod tests;

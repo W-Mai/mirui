@@ -18,6 +18,7 @@ mod state;
 mod style;
 
 #[cfg(test)]
+#[path = "../../../tests/unit/gallery/demos/iris/tests.rs"]
 mod tests;
 
 #[cfg(any(feature = "std", test))]

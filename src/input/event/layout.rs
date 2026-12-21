@@ -151,4 +151,5 @@ impl SizeObservers {
 }
 
 #[cfg(test)]
+#[path = "../../../tests/unit/input/event/layout/tests.rs"]
 mod tests;

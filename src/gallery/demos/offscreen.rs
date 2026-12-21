@@ -6,6 +6,7 @@ mod runtime;
 mod state;
 mod systems;
 #[cfg(test)]
+#[path = "../../../tests/unit/gallery/demos/offscreen/tests.rs"]
 mod tests;
 
 pub use composition::build_widgets;

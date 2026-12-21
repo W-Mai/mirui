@@ -104,4 +104,5 @@ impl EditTarget {
 }
 
 #[cfg(test)]
+#[path = "../../../../tests/unit/ui/widgets/text_editing/edit_target/tests.rs"]
 mod tests;

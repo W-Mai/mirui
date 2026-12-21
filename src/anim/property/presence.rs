@@ -759,4 +759,5 @@ pub(crate) fn finalize_exit(world: &mut World, entity: Entity) {
 }
 
 #[cfg(test)]
+#[path = "../../../tests/unit/anim/property/presence/tests.rs"]
 mod tests;

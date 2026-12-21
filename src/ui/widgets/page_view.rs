@@ -356,4 +356,5 @@ pub fn view<R: Clone + PartialEq + 'static>() -> crate::ui::view::View {
 }
 
 #[cfg(test)]
+#[path = "../../../tests/unit/ui/widgets/page_view/tests/mod.rs"]
 mod tests;

@@ -228,4 +228,5 @@ pub enum GlyphStorageError {
 }
 
 #[cfg(test)]
+#[path = "../../tests/unit/font/storage/tests.rs"]
 mod tests;

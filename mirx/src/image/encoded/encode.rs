@@ -20,6 +20,7 @@ use crate::{
 };
 
 #[cfg(test)]
+#[path = "../../../tests/unit/image/encoded/encode/tests/mod.rs"]
 mod tests;
 
 /// Borrowed single-stream or grouped IMAGE authoring input.

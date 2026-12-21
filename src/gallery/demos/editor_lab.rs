@@ -4,6 +4,7 @@ mod keyboard;
 mod model;
 
 #[cfg(test)]
+#[path = "../../../tests/unit/gallery/demos/editor_lab/tests.rs"]
 mod tests;
 
 use crate::prelude::*;

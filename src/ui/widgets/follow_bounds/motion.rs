@@ -113,4 +113,5 @@ crate::ecs::system::framework_system!(
 );
 
 #[cfg(test)]
+#[path = "../../../../tests/unit/ui/widgets/follow_bounds/motion/tests.rs"]
 mod tests;

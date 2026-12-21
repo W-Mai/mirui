@@ -206,4 +206,5 @@ fn font_access_error_for_edit(error: ChunkAccessError<FontError>) -> EditError {
 }
 
 #[cfg(test)]
+#[path = "../../tests/unit/document/font/tests.rs"]
 mod tests;

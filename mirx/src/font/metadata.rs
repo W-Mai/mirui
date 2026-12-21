@@ -354,4 +354,5 @@ const _: () = {
 };
 
 #[cfg(test)]
+#[path = "../../tests/unit/font/metadata/tests.rs"]
 mod tests;

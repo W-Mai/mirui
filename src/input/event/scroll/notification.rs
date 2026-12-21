@@ -277,4 +277,5 @@ crate::types::wire_mirror!(
 );
 
 #[cfg(test)]
+#[path = "../../../../tests/unit/input/event/scroll/notification/tests.rs"]
 mod tests;

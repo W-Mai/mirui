@@ -13,14 +13,19 @@ use crate::{
 };
 
 #[cfg(test)]
+#[path = "../../../tests/unit/image/units/decode/frame_delta_tests.rs"]
 mod frame_delta_tests;
 #[cfg(test)]
+#[path = "../../../tests/unit/image/units/decode/frequency_tests.rs"]
 mod frequency_tests;
 #[cfg(test)]
+#[path = "../../../tests/unit/image/units/decode/lz4_tests.rs"]
 mod lz4_tests;
 #[cfg(test)]
+#[path = "../../../tests/unit/image/units/decode/raw_tests.rs"]
 mod raw_tests;
 #[cfg(test)]
+#[path = "../../../tests/unit/image/units/decode/tests.rs"]
 mod tests;
 
 /// Validated scalar execution into independent, caller-owned unit storage.

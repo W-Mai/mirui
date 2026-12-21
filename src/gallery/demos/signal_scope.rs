@@ -7,6 +7,7 @@ mod signal;
 mod state;
 
 #[cfg(test)]
+#[path = "../../../tests/unit/gallery/demos/signal_scope/tests.rs"]
 mod tests;
 
 pub use runtime::setup_app;

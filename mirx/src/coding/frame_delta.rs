@@ -504,4 +504,5 @@ impl From<BufferError> for FrameDeltaError {
 }
 
 #[cfg(test)]
+#[path = "../../tests/unit/coding/frame_delta/tests.rs"]
 mod tests;

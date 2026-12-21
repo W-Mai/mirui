@@ -264,4 +264,5 @@ impl<T: PersistValue + Default> PersistValue for Vec<T> {
 }
 
 #[cfg(test)]
+#[path = "../../../tests/unit/core/persistence/value/tests.rs"]
 mod tests;

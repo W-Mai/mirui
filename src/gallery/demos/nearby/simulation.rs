@@ -9,6 +9,7 @@ mod host;
 pub(crate) use host::{InspectorHost, Visibility};
 
 #[cfg(test)]
+#[path = "../../../../tests/unit/gallery/demos/nearby/simulation/tests.rs"]
 mod tests;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]

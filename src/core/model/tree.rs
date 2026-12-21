@@ -430,4 +430,5 @@ impl<M: Model> ModelMetadata<M> {
 }
 
 #[cfg(all(test, feature = "std"))]
+#[path = "../../../tests/unit/core/model/tree/tests.rs"]
 mod tests;

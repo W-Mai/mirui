@@ -282,4 +282,5 @@ impl<'a, 'g> ImageGroups<'a, 'g> {
 }
 
 #[cfg(test)]
+#[path = "../../../../tests/unit/image/encoded/decode/region/tests.rs"]
 mod tests;

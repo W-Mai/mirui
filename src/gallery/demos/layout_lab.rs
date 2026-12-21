@@ -4,6 +4,7 @@ mod shell;
 mod style;
 
 #[cfg(test)]
+#[path = "../../../tests/unit/gallery/demos/layout_lab/tests.rs"]
 mod tests;
 
 pub use shell::build_widgets;

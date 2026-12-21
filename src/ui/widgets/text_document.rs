@@ -114,4 +114,5 @@ impl Default for TextDocument {
 }
 
 #[cfg(test)]
+#[path = "../../../tests/unit/ui/widgets/text_document/tests.rs"]
 mod tests;

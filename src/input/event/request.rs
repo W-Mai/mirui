@@ -264,4 +264,5 @@ where
 }
 
 #[cfg(test)]
+#[path = "../../../tests/unit/input/event/request/tests.rs"]
 mod tests;

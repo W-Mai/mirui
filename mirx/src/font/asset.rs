@@ -839,4 +839,5 @@ impl<S: Source> Plan<S> {
 }
 
 #[cfg(test)]
+#[path = "../../tests/unit/font/asset/tests.rs"]
 mod tests;

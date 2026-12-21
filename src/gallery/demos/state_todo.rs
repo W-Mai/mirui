@@ -5,6 +5,7 @@ mod model;
 #[cfg(feature = "std")]
 mod runtime;
 #[cfg(test)]
+#[path = "../../../tests/unit/gallery/demos/state_todo/tests.rs"]
 mod tests;
 
 pub use composition::build_widgets;

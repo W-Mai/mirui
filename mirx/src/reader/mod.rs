@@ -3,12 +3,14 @@ mod entry;
 mod finding;
 mod flat_layout;
 #[cfg(test)]
+#[path = "../../tests/unit/reader/length.rs"]
 mod length;
 mod limits;
 mod options;
 mod preflight;
 mod primary;
 #[cfg(test)]
+#[path = "../../tests/unit/reader/ranges.rs"]
 mod ranges;
 mod stream;
 

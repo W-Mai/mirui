@@ -74,6 +74,7 @@ fn register_every_role(app: &mut PluginContext<'_>, font: Font) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::app::App;
     use crate::render::font::FontProvider;
     use crate::render::font::mirx::MirxFontProvider;
     use mirx::font::FontRepresentationKind;
@@ -91,7 +92,7 @@ mod tests {
         "\n",
         include_str!("twin/model.rs"),
         "\n",
-        include_str!("twin/tests.rs"),
+        include_str!("../../../tests/unit/gallery/play/twin/tests.rs"),
         "\n",
         include_str!("../demos/twin_beacons.rs"),
         "\n",
@@ -105,7 +106,7 @@ mod tests {
         "\n",
         include_str!("../demos/twin_beacons/shell.rs"),
         "\n",
-        include_str!("../demos/twin_beacons/tests.rs"),
+        include_str!("../../../tests/unit/gallery/demos/twin_beacons/tests.rs"),
     );
 
     const FOLD_SOURCE: &str = concat!(
@@ -121,7 +122,7 @@ mod tests {
         "\n",
         include_str!("fold/model.rs"),
         "\n",
-        include_str!("fold/tests.rs"),
+        include_str!("../../../tests/unit/gallery/play/fold/tests.rs"),
         "\n",
         include_str!("../demos/folding_ark.rs"),
         "\n",
@@ -135,7 +136,7 @@ mod tests {
         "\n",
         include_str!("../demos/folding_ark/shell.rs"),
         "\n",
-        include_str!("../demos/folding_ark/tests.rs"),
+        include_str!("../../../tests/unit/gallery/demos/folding_ark/tests.rs"),
     );
 
     const PICTURE_SOURCE: &str = concat!(
@@ -147,7 +148,7 @@ mod tests {
         "\n",
         include_str!("picture/model.rs"),
         "\n",
-        include_str!("picture/tests.rs"),
+        include_str!("../../../tests/unit/gallery/play/picture/tests.rs"),
         "\n",
         include_str!("../demos/atlas_restoration.rs"),
         "\n",
@@ -165,7 +166,7 @@ mod tests {
         "\n",
         include_str!("../demos/atlas_restoration/shell.rs"),
         "\n",
-        include_str!("../demos/atlas_restoration/tests.rs"),
+        include_str!("../../../tests/unit/gallery/demos/atlas_restoration/tests.rs"),
     );
 
     /// UI sources of the other games. Only their string literals are

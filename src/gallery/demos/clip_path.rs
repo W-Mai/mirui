@@ -7,6 +7,7 @@ mod runtime;
 mod scene;
 
 #[cfg(test)]
+#[path = "../../../tests/unit/gallery/demos/clip_path/tests.rs"]
 mod tests;
 
 pub use composition::build_widgets;

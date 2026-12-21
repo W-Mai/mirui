@@ -171,4 +171,5 @@ impl Iterator for RegionCells<'_> {
 impl FusedIterator for RegionCells<'_> {}
 
 #[cfg(test)]
+#[path = "../../../tests/unit/image/units/region/tests.rs"]
 mod tests;

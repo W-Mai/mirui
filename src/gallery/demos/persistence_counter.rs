@@ -5,6 +5,7 @@ mod runtime;
 mod storage;
 
 #[cfg(test)]
+#[path = "../../../tests/unit/gallery/demos/persistence_counter/tests.rs"]
 mod tests;
 
 pub use composition::build_widgets;

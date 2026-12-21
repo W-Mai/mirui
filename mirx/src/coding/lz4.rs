@@ -8,6 +8,7 @@ mod encode;
 pub use encode::Lz4Encoder;
 
 #[cfg(test)]
+#[path = "../../tests/unit/coding/lz4/tests.rs"]
 mod tests;
 
 /// Independent LZ4 blocks with caller-supplied decoded length.

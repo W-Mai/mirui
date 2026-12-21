@@ -9,6 +9,7 @@ use crate::{
 };
 
 #[cfg(test)]
+#[path = "../../../tests/unit/image/encoded/preflight/tests.rs"]
 mod tests;
 
 enum Limits<'a> {

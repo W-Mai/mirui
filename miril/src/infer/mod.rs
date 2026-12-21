@@ -2710,6 +2710,7 @@ impl Ty {
 }
 
 #[cfg(test)]
+#[path = "../../tests/unit/infer/tests.rs"]
 mod tests;
 
 /// `Box`, `Rc`, `Arc`, `RefCell` or `Cell`, and what dynamic modules use

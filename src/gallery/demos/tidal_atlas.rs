@@ -9,6 +9,7 @@ mod state;
 mod style;
 
 #[cfg(test)]
+#[path = "../../../tests/unit/gallery/demos/tidal_atlas/tests.rs"]
 mod tests;
 
 use crate::prelude::{App, Entity, RendererFactory, Surface};

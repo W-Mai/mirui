@@ -154,4 +154,5 @@ impl<S: StreamingStorage> Writer<S> {
 }
 
 #[cfg(test)]
+#[path = "../../../tests/unit/core/storage/stream/tests.rs"]
 mod tests;

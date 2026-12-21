@@ -717,13 +717,17 @@ pub(super) fn cursor_blink(
 }
 
 #[cfg(test)]
+#[path = "../../../../tests/unit/ui/widgets/text_editing/input/tests.rs"]
 mod tests;
 
 #[cfg(test)]
+#[path = "../../../../tests/unit/ui/widgets/text_editing/input/event_tests.rs"]
 mod event_tests;
 
 #[cfg(test)]
+#[path = "../../../../tests/unit/ui/widgets/text_editing/input/queue_tests.rs"]
 mod queue_tests;
 
 #[cfg(test)]
+#[path = "../../../../tests/unit/ui/widgets/text_editing/input/drag_tests.rs"]
 mod drag_tests;

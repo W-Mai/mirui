@@ -134,4 +134,5 @@ fn rgba_over(source: &[u8], target: &mut [u8]) {
 }
 
 #[cfg(test)]
+#[path = "../../../tests/unit/image/units/transfer/tests.rs"]
 mod tests;

@@ -13,8 +13,10 @@ mod physical;
 mod regions;
 pub(crate) use regions::RegionSet;
 #[cfg(test)]
+#[path = "../../tests/unit/ui/dirty/baseline_tests.rs"]
 mod baseline_tests;
 #[cfg(test)]
+#[path = "../../tests/unit/ui/dirty/traversal_tests.rs"]
 mod traversal_tests;
 pub(crate) use coverage::PaintCoverage;
 

@@ -8,6 +8,7 @@ mod composition;
 mod runtime;
 mod state;
 #[cfg(test)]
+#[path = "../../../tests/unit/gallery/demos/book_flip/tests.rs"]
 mod tests;
 
 pub use animation::flip_system;

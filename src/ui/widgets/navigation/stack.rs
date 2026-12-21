@@ -444,4 +444,5 @@ pub fn view<R: Clone + 'static>() -> crate::ui::view::View {
 }
 
 #[cfg(test)]
+#[path = "../../../../tests/unit/ui/widgets/navigation/stack/tests.rs"]
 mod tests;

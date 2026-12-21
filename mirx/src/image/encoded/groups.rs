@@ -9,6 +9,7 @@ use crate::media::{CodingRecord, CodingTable, CodingTableError};
 use core::{iter::FusedIterator, ops::Range};
 
 #[cfg(test)]
+#[path = "../../../tests/unit/image/encoded/groups/tests.rs"]
 mod tests;
 
 #[derive(Clone, Copy, Debug)]

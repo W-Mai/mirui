@@ -599,4 +599,5 @@ pub fn view() -> crate::ui::View {
 }
 
 #[cfg(test)]
+#[path = "../../../tests/unit/ui/widgets/lazy_list/tests/mod.rs"]
 mod tests;

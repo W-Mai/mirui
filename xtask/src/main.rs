@@ -1733,6 +1733,7 @@ fn bump_version(version: &str, level: &str) -> Result<String> {
 }
 
 #[cfg(test)]
+#[path = "../tests/unit/tests.rs"]
 mod tests;
 
 fn cmd_templates_bump() -> Result {

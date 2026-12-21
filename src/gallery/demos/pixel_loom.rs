@@ -8,6 +8,7 @@ mod state;
 mod style;
 
 #[cfg(test)]
+#[path = "../../../tests/unit/gallery/demos/pixel_loom/tests.rs"]
 mod tests;
 
 use crate::prelude::{App, Entity, RendererFactory, Surface};

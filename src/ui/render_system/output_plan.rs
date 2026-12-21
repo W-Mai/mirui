@@ -13,14 +13,19 @@ mod admission;
 use admission::NativeAdmission;
 
 #[cfg(test)]
+#[path = "../../../tests/unit/ui/render_system/output_plan/drop_effect_tests.rs"]
 mod drop_effect_tests;
 #[cfg(test)]
+#[path = "../../../tests/unit/ui/render_system/output_plan/geometry_tests.rs"]
 mod geometry_tests;
 #[cfg(test)]
+#[path = "../../../tests/unit/ui/render_system/output_plan/raster_tests.rs"]
 mod raster_tests;
 #[cfg(test)]
+#[path = "../../../tests/unit/ui/render_system/output_plan/tests.rs"]
 mod tests;
 #[cfg(test)]
+#[path = "../../../tests/unit/ui/render_system/output_plan/workspace_tests.rs"]
 mod workspace_tests;
 
 #[derive(Clone, Copy, PartialEq, Eq)]

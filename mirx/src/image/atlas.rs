@@ -229,4 +229,5 @@ pub enum AtlasMapError {
 }
 
 #[cfg(test)]
+#[path = "../../tests/unit/image/atlas/tests.rs"]
 mod tests;

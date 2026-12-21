@@ -5,6 +5,7 @@ use super::{
 use crate::{image::SampleLayout, media::CodingRecord};
 
 #[cfg(test)]
+#[path = "../../tests/unit/coding/frequency/tests.rs"]
 mod tests;
 
 const BLOCK: usize = 8;

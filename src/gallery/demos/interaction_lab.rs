@@ -4,6 +4,7 @@ mod state;
 mod style;
 
 #[cfg(test)]
+#[path = "../../../tests/unit/gallery/demos/interaction_lab/tests.rs"]
 mod tests;
 
 pub use runtime::setup_app;

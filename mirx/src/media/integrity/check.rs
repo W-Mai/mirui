@@ -96,4 +96,5 @@ impl DataCheckPlan<'_> {
 }
 
 #[cfg(test)]
+#[path = "../../../tests/unit/media/integrity/check/tests.rs"]
 mod tests;

@@ -131,4 +131,5 @@ impl Default for GestureSystem {
 }
 
 #[cfg(test)]
+#[path = "../../../../tests/unit/input/event/gesture/system/tests.rs"]
 mod tests;

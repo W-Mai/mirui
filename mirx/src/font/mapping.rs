@@ -198,4 +198,5 @@ pub enum GlyphMapError {
 }
 
 #[cfg(test)]
+#[path = "../../tests/unit/font/mapping/tests.rs"]
 mod tests;

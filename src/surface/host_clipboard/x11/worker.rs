@@ -472,4 +472,5 @@ fn run(
 }
 
 #[cfg(test)]
+#[path = "../../../../tests/unit/surface/host_clipboard/x11/worker/tests/mod.rs"]
 mod tests;

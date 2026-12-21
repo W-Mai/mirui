@@ -143,4 +143,5 @@ pub(super) fn publish_changes(world: &mut World, entities: &[Entity]) {
 }
 
 #[cfg(test)]
+#[path = "../../../../tests/unit/input/event/scroll/bounds/tests.rs"]
 mod tests;

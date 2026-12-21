@@ -4,6 +4,7 @@ mod runtime;
 mod view;
 
 #[cfg(test)]
+#[path = "../../../tests/unit/gallery/demos/custom_view/tests.rs"]
 mod tests;
 
 pub use composition::build_widgets;

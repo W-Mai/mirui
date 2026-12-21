@@ -204,4 +204,5 @@ mod candidate {
 pub use candidate::{Candidate, DynCandidate};
 
 #[cfg(all(test, feature = "std", feature = "persistence"))]
+#[path = "../../../tests/unit/core/model/persistence/tests.rs"]
 mod tests;

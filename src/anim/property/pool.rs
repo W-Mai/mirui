@@ -921,4 +921,5 @@ impl PropertyAnimationPool {
 }
 
 #[cfg(test)]
+#[path = "../../../tests/unit/anim/property/pool/tests.rs"]
 mod tests;

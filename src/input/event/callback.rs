@@ -767,4 +767,5 @@ where
 }
 
 #[cfg(test)]
+#[path = "../../../tests/unit/input/event/callback/tests.rs"]
 mod tests;

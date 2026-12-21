@@ -15,6 +15,7 @@ use crate::{
 };
 
 #[cfg(test)]
+#[path = "../../../tests/unit/image/encoded/layout/tests.rs"]
 mod tests;
 
 /// Encoded IMAGE addressing from separate metadata windows, without DATA storage.

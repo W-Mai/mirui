@@ -498,4 +498,5 @@ impl Drop for PhaseReset<'_> {
 }
 
 #[cfg(test)]
+#[path = "../../../tests/unit/input/event/notification/tests.rs"]
 mod tests;

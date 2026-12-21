@@ -387,7 +387,7 @@ pub(crate) fn view_input_guard(
 }
 
 #[cfg(test)]
-#[path = "lifecycle/tests.rs"]
+#[path = "../../tests/unit/ui/lifecycle/tests.rs"]
 mod lifecycle_tests;
 
 #[cfg(test)]

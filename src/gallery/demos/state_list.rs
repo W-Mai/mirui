@@ -5,6 +5,7 @@ mod composition;
 mod runtime;
 mod state;
 #[cfg(test)]
+#[path = "../../../tests/unit/gallery/demos/state_list/tests.rs"]
 mod tests;
 
 pub use composition::build_widgets;

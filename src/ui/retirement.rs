@@ -190,4 +190,5 @@ pub fn despawn_subtree(world: &mut World, entity: Entity) {
 }
 
 #[cfg(test)]
+#[path = "../../tests/unit/ui/retirement/tests.rs"]
 mod tests;

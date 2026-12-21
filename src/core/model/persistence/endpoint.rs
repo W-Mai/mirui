@@ -203,4 +203,5 @@ impl<M: Model<Persistence = Candidate>> crate::core::model::RegisteredModel<M> {
 }
 
 #[cfg(all(test, feature = "std"))]
+#[path = "../../../../tests/unit/core/model/persistence/endpoint/tests/mod.rs"]
 mod tests;

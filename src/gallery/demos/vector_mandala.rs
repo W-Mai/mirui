@@ -9,6 +9,7 @@ mod runtime;
 mod scene;
 mod state;
 #[cfg(test)]
+#[path = "../../../tests/unit/gallery/demos/vector_mandala/tests.rs"]
 mod tests;
 
 pub use composition::build_widgets;

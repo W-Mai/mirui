@@ -3,6 +3,7 @@ mod model;
 mod types;
 
 #[cfg(test)]
+#[path = "../../../../tests/unit/gallery/play/picture/tests.rs"]
 mod tests;
 
 pub(crate) use chapters::{CHAPTER_MECHANICS, CHAPTER_NAMES};

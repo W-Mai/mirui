@@ -3,6 +3,7 @@ mod tasks;
 mod types;
 
 #[cfg(test)]
+#[path = "../../../../tests/unit/gallery/play/circuit/tests.rs"]
 mod tests;
 
 pub(crate) use model::CircuitModel;

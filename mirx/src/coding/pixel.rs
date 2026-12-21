@@ -9,6 +9,7 @@ const RGBA: u8 = 0x3f;
 const MAX_RUN: usize = 62;
 
 #[cfg(test)]
+#[path = "../../tests/unit/coding/pixel/tests.rs"]
 mod tests;
 
 /// Lossless RGB/RGBA pixel coding with a color cache, deltas, and previous runs.

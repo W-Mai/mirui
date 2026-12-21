@@ -4,6 +4,7 @@ mod input;
 mod render;
 mod state;
 #[cfg(test)]
+#[path = "../../../tests/unit/gallery/demos/glass_light_toggle/tests.rs"]
 mod tests;
 mod textures;
 

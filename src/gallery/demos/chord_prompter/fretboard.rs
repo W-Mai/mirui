@@ -160,4 +160,5 @@ pub fn fretboard(key: u8, scale: Scale, position: u8) -> Fretboard {
 }
 
 #[cfg(test)]
+#[path = "../../../../tests/unit/gallery/demos/chord_prompter/fretboard/tests.rs"]
 mod tests;

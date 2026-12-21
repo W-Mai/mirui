@@ -5,6 +5,7 @@ mod pages;
 mod style;
 
 #[cfg(test)]
+#[path = "../../../tests/unit/gallery/demos/page_studio/tests.rs"]
 mod tests;
 
 use crate::prelude::*;

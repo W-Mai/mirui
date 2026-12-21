@@ -206,4 +206,5 @@ pub enum RepresentationTableError {
 }
 
 #[cfg(test)]
+#[path = "../../tests/unit/font/table/tests.rs"]
 mod tests;

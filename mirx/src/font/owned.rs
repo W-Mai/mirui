@@ -464,6 +464,7 @@ impl OwnedSize {
 }
 
 #[cfg(test)]
+#[path = "../../tests/unit/font/owned/tests.rs"]
 mod tests;
 
 mod decode;

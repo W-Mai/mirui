@@ -136,27 +136,106 @@ split_demo_sources! {
     CHORD_PROMPTER => {
         demo: "chord_prompter",
         marker: "fn rhythm_strip",
-        parts: ["score.rs", "transport.rs", "state.rs", "strips.rs", "composition.rs", "header.rs", "label.rs", "palette.rs", "runtime.rs", "font.rs", "link.rs", "motion.rs", "sheet.rs", "fretboard.rs", "fretboard/tests.rs", "strips/tests.rs", "device.rs", "profile.rs", "tests.rs"]
+        parts: [
+            "score.rs",
+            "transport.rs",
+            "state.rs",
+            "strips.rs",
+            "composition.rs",
+            "header.rs",
+            "label.rs",
+            "palette.rs",
+            "runtime.rs",
+            "font.rs",
+            "link.rs",
+            "motion.rs",
+            "sheet.rs",
+            "fretboard.rs",
+        ]
     },
     GLASS_LIGHT_TOGGLE => {
         demo: "glass_light_toggle",
         marker: "fn glass_render",
-        parts: ["icons.rs", "geometry.rs", "state.rs", "input.rs", "render.rs", "textures.rs", "tests.rs"]
+        parts: [
+            "icons.rs",
+            "geometry.rs",
+            "state.rs",
+            "input.rs",
+            "render.rs",
+            "textures.rs",
+        ]
     },
     NEARBY => {
         demo: "nearby",
         marker: "fn create_page",
-        parts: ["data.rs", "model.rs", "launcher.rs", "consoles.rs", "launcher_view.rs", "library.rs", "catalog.rs", "list_layout.rs", "shelf.rs", "snapshot.rs", "simulation.rs", "simulation/host.rs", "simulation/tests.rs", "deck.rs", "actions.rs", "palette.rs", "pixel.rs", "motion.rs", "feedback.rs", "sound.rs", "sound/bank.rs", "sound/tests.rs", "actor.rs", "widgets.rs", "keyboard.rs", "text_input.rs", "details.rs", "detail_view.rs", "wifi.rs", "wifi_view.rs", "configuration.rs", "configuration/schema.rs", "configuration/service.rs", "configuration_view.rs", "saves.rs", "saves/schema.rs", "saves/service.rs", "saves_view.rs", "copy.rs", "style.rs", "chrome.rs", "choices.rs", "lists.rs", "sessions.rs", "pages.rs", "input.rs", "composition.rs", "tests.rs"]
+        parts: [
+            "data.rs",
+            "model.rs",
+            "launcher.rs",
+            "consoles.rs",
+            "launcher_view.rs",
+            "library.rs",
+            "catalog.rs",
+            "list_layout.rs",
+            "shelf.rs",
+            "snapshot.rs",
+            "simulation.rs",
+            "simulation/host.rs",
+            "deck.rs",
+            "actions.rs",
+            "palette.rs",
+            "pixel.rs",
+            "motion.rs",
+            "feedback.rs",
+            "sound.rs",
+            "sound/bank.rs",
+            "actor.rs",
+            "widgets.rs",
+            "keyboard.rs",
+            "text_input.rs",
+            "details.rs",
+            "detail_view.rs",
+            "wifi.rs",
+            "wifi_view.rs",
+            "configuration.rs",
+            "configuration/schema.rs",
+            "configuration/service.rs",
+            "configuration_view.rs",
+            "saves.rs",
+            "saves/schema.rs",
+            "saves/service.rs",
+            "saves_view.rs",
+            "copy.rs",
+            "style.rs",
+            "chrome.rs",
+            "choices.rs",
+            "lists.rs",
+            "sessions.rs",
+            "pages.rs",
+            "input.rs",
+            "composition.rs",
+        ]
     },
     PAGE_STUDIO => {
         demo: "page_studio",
         marker: "fn create_page",
-        parts: ["model.rs", "style.rs", "pages.rs", "following.rs", "composition.rs", "tests.rs"]
+        parts: [
+            "model.rs",
+            "style.rs",
+            "pages.rs",
+            "following.rs",
+            "composition.rs",
+        ]
     },
     EDITOR_LAB => {
         demo: "editor_lab",
         marker: "fn search_attach",
-        parts: ["model.rs", "editors.rs", "keyboard.rs", "composition.rs", "tests.rs"]
+        parts: [
+            "model.rs",
+            "editors.rs",
+            "keyboard.rs",
+            "composition.rs",
+        ]
     },
     IRIS => {
         demo: "iris",
@@ -168,7 +247,6 @@ split_demo_sources! {
             "meters.rs",
             "composition.rs",
             "runtime.rs",
-            "tests.rs",
         ]
     },
     ORBIT_CONSOLE => {
@@ -180,13 +258,17 @@ split_demo_sources! {
             "visuals.rs",
             "composition.rs",
             "runtime.rs",
-            "tests.rs",
         ]
     },
     LAYOUT_LAB => {
         demo: "layout_lab",
         marker: "fn compose_flex_card",
-        parts: ["style.rs", "chips.rs", "cards.rs", "shell.rs", "tests.rs"]
+        parts: [
+            "style.rs",
+            "chips.rs",
+            "cards.rs",
+            "shell.rs",
+        ]
     },
     TYPOGRAPHY_LAB => {
         demo: "typography_lab",
@@ -198,7 +280,6 @@ split_demo_sources! {
             "contour.rs",
             "runtime.rs",
             "composition.rs",
-            "tests.rs",
         ]
     },
     KINETIC_TYPE => {
@@ -211,7 +292,6 @@ split_demo_sources! {
             "stage.rs",
             "runtime.rs",
             "composition.rs",
-            "tests.rs",
         ]
     },
     CURVE_TEXT_COMPACT => {
@@ -223,7 +303,6 @@ split_demo_sources! {
             "geometry.rs",
             "composition.rs",
             "runtime.rs",
-            "tests.rs",
         ]
     },
     INTERACTION_LAB => {
@@ -234,7 +313,6 @@ split_demo_sources! {
             "state.rs",
             "composition.rs",
             "runtime.rs",
-            "tests.rs",
         ]
     },
     KINETIC_CONSOLE => {
@@ -246,7 +324,6 @@ split_demo_sources! {
             "render.rs",
             "composition.rs",
             "runtime.rs",
-            "tests.rs",
         ]
     },
     SIGNAL_SCOPE => {
@@ -258,7 +335,6 @@ split_demo_sources! {
             "render.rs",
             "controls.rs",
             "runtime.rs",
-            "tests.rs",
         ]
     },
     THREE_BODY => {
@@ -269,7 +345,6 @@ split_demo_sources! {
             "render.rs",
             "composition.rs",
             "runtime.rs",
-            "tests.rs",
         ]
     },
     LIFE => {
@@ -280,7 +355,6 @@ split_demo_sources! {
             "render.rs",
             "runtime.rs",
             "composition.rs",
-            "tests.rs",
         ]
     },
     EFFECT_PANELS => {
@@ -291,7 +365,6 @@ split_demo_sources! {
             "style.rs",
             "composition.rs",
             "runtime.rs",
-            "tests.rs",
         ]
     },
     OFFSCREEN_MODAL => {
@@ -303,7 +376,6 @@ split_demo_sources! {
             "animation.rs",
             "composition.rs",
             "runtime.rs",
-            "tests.rs",
         ]
     },
     VECTOR_MANDALA => {
@@ -315,7 +387,6 @@ split_demo_sources! {
             "render.rs",
             "composition.rs",
             "runtime.rs",
-            "tests.rs",
         ]
     },
     RENDER_SHOWCASE => {
@@ -326,7 +397,6 @@ split_demo_sources! {
             "render.rs",
             "composition.rs",
             "runtime.rs",
-            "tests.rs",
         ]
     },
     OFFSCREEN => {
@@ -337,23 +407,34 @@ split_demo_sources! {
             "systems.rs",
             "composition.rs",
             "runtime.rs",
-            "tests.rs",
         ]
     },
     SPATIAL_ANIM => {
         demo: "spatial_anim",
         marker: "pub fn spring_system",
-        parts: ["motion.rs", "composition.rs", "runtime.rs", "tests.rs"]
+        parts: [
+            "motion.rs",
+            "composition.rs",
+            "runtime.rs",
+        ]
     },
     ANIMATION => {
         demo: "animation",
         marker: "pub fn apply_x",
-        parts: ["motion.rs", "composition.rs", "runtime.rs", "tests.rs"]
+        parts: [
+            "motion.rs",
+            "composition.rs",
+            "runtime.rs",
+        ]
     },
     EFFECT_GLASS => {
         demo: "effect_glass",
         marker: "fn apply_gauss_radius",
-        parts: ["motion.rs", "composition.rs", "runtime.rs", "tests.rs"]
+        parts: [
+            "motion.rs",
+            "composition.rs",
+            "runtime.rs",
+        ]
     },
     SUBPIXEL => {
         demo: "subpixel",
@@ -363,18 +444,25 @@ split_demo_sources! {
             "motion.rs",
             "composition.rs",
             "runtime.rs",
-            "tests.rs",
         ]
     },
     IMAGE_FLIP => {
         demo: "image_flip",
         marker: "fn spin_system",
-        parts: ["motion.rs", "composition.rs", "runtime.rs", "tests.rs"]
+        parts: [
+            "motion.rs",
+            "composition.rs",
+            "runtime.rs",
+        ]
     },
     TRANSFORM => {
         demo: "transform",
         marker: "fn spin_system",
-        parts: ["motion.rs", "composition.rs", "runtime.rs", "tests.rs"]
+        parts: [
+            "motion.rs",
+            "composition.rs",
+            "runtime.rs",
+        ]
     },
     BOOK_FLIP => {
         demo: "book_flip",
@@ -384,7 +472,6 @@ split_demo_sources! {
             "animation.rs",
             "composition.rs",
             "runtime.rs",
-            "tests.rs",
         ]
     },
     FLIP_CARD => {
@@ -395,7 +482,6 @@ split_demo_sources! {
             "animation.rs",
             "composition.rs",
             "runtime.rs",
-            "tests.rs",
         ]
     },
     ICON => {
@@ -406,7 +492,6 @@ split_demo_sources! {
             "motion.rs",
             "composition.rs",
             "runtime.rs",
-            "tests.rs",
         ]
     },
     GRADIENT => {
@@ -417,7 +502,6 @@ split_demo_sources! {
             "render.rs",
             "composition.rs",
             "runtime.rs",
-            "tests.rs",
         ]
     },
     CLIP_PATH => {
@@ -428,13 +512,16 @@ split_demo_sources! {
             "render.rs",
             "composition.rs",
             "runtime.rs",
-            "tests.rs",
         ]
     },
     FILL_RULES => {
         demo: "fill_rules",
         marker: "fn fill_rules_render",
-        parts: ["render.rs", "composition.rs", "runtime.rs", "tests.rs"]
+        parts: [
+            "render.rs",
+            "composition.rs",
+            "runtime.rs",
+        ]
     },
     BLUR_FILTER => {
         demo: "blur_filter",
@@ -444,18 +531,25 @@ split_demo_sources! {
             "render.rs",
             "composition.rs",
             "runtime.rs",
-            "tests.rs",
         ]
     },
     CUSTOM_VIEW => {
         demo: "custom_view",
         marker: "fn diamond_render",
-        parts: ["view.rs", "composition.rs", "runtime.rs", "tests.rs"]
+        parts: [
+            "view.rs",
+            "composition.rs",
+            "runtime.rs",
+        ]
     },
     SHAPES => {
         demo: "shapes",
         marker: "fn shapes_render",
-        parts: ["view.rs", "composition.rs", "runtime.rs", "tests.rs"]
+        parts: [
+            "view.rs",
+            "composition.rs",
+            "runtime.rs",
+        ]
     },
     PARTICLES => {
         demo: "particles",
@@ -465,7 +559,6 @@ split_demo_sources! {
             "render.rs",
             "composition.rs",
             "runtime.rs",
-            "tests.rs",
         ]
     },
     BUTTERFLY => {
@@ -478,7 +571,6 @@ split_demo_sources! {
             "render.rs",
             "composition.rs",
             "runtime.rs",
-            "tests.rs",
         ]
     },
     PINCH_ROTATE => {
@@ -490,13 +582,16 @@ split_demo_sources! {
             "simulation.rs",
             "composition.rs",
             "runtime.rs",
-            "tests.rs",
         ]
     },
     THEME_SWAP => {
         demo: "theme_swap",
         marker: "fn dark_with_accent",
-        parts: ["state.rs", "composition.rs", "runtime.rs", "tests.rs"]
+        parts: [
+            "state.rs",
+            "composition.rs",
+            "runtime.rs",
+        ]
     },
     COVER_FLOW => {
         demo: "cover_flow",
@@ -506,53 +601,83 @@ split_demo_sources! {
             "layout.rs",
             "composition.rs",
             "runtime.rs",
-            "tests.rs",
         ]
     },
     STATE_SHOW => {
         demo: "state_show",
         marker: "fn setup_app",
-        parts: ["composition.rs", "tests.rs"]
+        parts: [
+            "composition.rs",
+        ]
     },
     STATE_LIST => {
         demo: "state_list",
         marker: "fn build_widgets",
-        parts: ["state.rs", "composition.rs", "runtime.rs", "tests.rs"]
+        parts: [
+            "state.rs",
+            "composition.rs",
+            "runtime.rs",
+        ]
     },
     STATE_COUNTER => {
         demo: "state_counter",
         marker: "pub fn increment",
-        parts: ["model.rs", "composition.rs", "runtime.rs", "tests.rs"]
+        parts: [
+            "model.rs",
+            "composition.rs",
+            "runtime.rs",
+        ]
     },
     STATE_TODO => {
         demo: "state_todo",
         marker: "fn todo_row",
-        parts: ["model.rs", "composition.rs", "runtime.rs", "tests.rs"]
+        parts: [
+            "model.rs",
+            "composition.rs",
+            "runtime.rs",
+        ]
     },
     NICHE => {
         demo: "niche",
         marker: "ui!(compose Card {",
-        parts: ["card.rs", "composition.rs", "runtime.rs", "tests.rs"]
+        parts: [
+            "card.rs",
+            "composition.rs",
+            "runtime.rs",
+        ]
     },
     I18N => {
         demo: "i18n",
         marker: "fn build_widgets",
-        parts: ["catalog.rs", "composition.rs", "tests.rs"]
+        parts: [
+            "catalog.rs",
+            "composition.rs",
+        ]
     },
     PERSISTENCE_COUNTER => {
         demo: "persistence_counter",
         marker: "fn pick_storage",
-        parts: ["storage.rs", "composition.rs", "runtime.rs", "tests.rs"]
+        parts: [
+            "storage.rs",
+            "composition.rs",
+            "runtime.rs",
+        ]
     },
     PERSISTENCE_SETTINGS => {
         demo: "persistence_settings",
         marker: "fn build_widgets",
-        parts: ["model.rs", "composition.rs", "runtime.rs", "tests.rs"]
+        parts: [
+            "model.rs",
+            "composition.rs",
+            "runtime.rs",
+        ]
     },
     LAZY_LIST => {
         demo: "lazy_list",
         marker: "create_numbered_row",
-        parts: ["composition.rs", "tests.rs"]
+        parts: [
+            "composition.rs",
+        ]
     },
     WIDGETS => {
         demo: "widgets",
@@ -562,7 +687,6 @@ split_demo_sources! {
             "binding.rs",
             "composition.rs",
             "runtime.rs",
-            "tests.rs",
         ]
     },
     WIDGETS_COMPACT => {
@@ -573,7 +697,6 @@ split_demo_sources! {
             "binding.rs",
             "composition.rs",
             "runtime.rs",
-            "tests.rs",
         ]
     },
     MARBLE_PLAY => {
@@ -588,7 +711,6 @@ split_demo_sources! {
             "inspector.rs",
             "persistence.rs",
             "shell.rs",
-            "tests.rs",
         ]
     },
     LUMEN_LAB => {
@@ -601,7 +723,6 @@ split_demo_sources! {
             "stars.rs",
             "persistence.rs",
             "shell.rs",
-            "tests.rs",
         ]
     },
     PIXEL_LOOM => {
@@ -615,7 +736,6 @@ split_demo_sources! {
             "clipboard.rs",
             "persistence.rs",
             "shell.rs",
-            "tests.rs",
         ]
     },
     MOSS_STUDY => {
@@ -628,7 +748,6 @@ split_demo_sources! {
             "input.rs",
             "persistence.rs",
             "shell.rs",
-            "tests.rs",
         ]
     },
     POCKET_POST => {
@@ -641,13 +760,18 @@ split_demo_sources! {
             "input.rs",
             "persistence.rs",
             "shell.rs",
-            "tests.rs",
         ]
     },
     ORBITAL_MISSION => {
         demo: "orbital_mission",
         marker: "fn paint_map",
-        parts: ["style.rs", "state.rs", "render.rs", "input.rs", "shell.rs", "tests.rs"]
+        parts: [
+            "style.rs",
+            "state.rs",
+            "render.rs",
+            "input.rs",
+            "shell.rs",
+        ]
     },
     LOGIC_CIRCUIT => {
         demo: "logic_circuit",
@@ -659,7 +783,6 @@ split_demo_sources! {
             "input.rs",
             "persistence.rs",
             "shell.rs",
-            "tests.rs",
         ]
     },
     MODULE_FACTORY => {
@@ -673,7 +796,6 @@ split_demo_sources! {
             "text.rs",
             "persistence.rs",
             "shell.rs",
-            "tests.rs",
         ]
     },
     TIDAL_ATLAS => {
@@ -686,7 +808,6 @@ split_demo_sources! {
             "input.rs",
             "persistence.rs",
             "shell.rs",
-            "tests.rs",
         ]
     },
     ECHO_WALKER => {
@@ -699,7 +820,6 @@ split_demo_sources! {
             "input.rs",
             "persistence.rs",
             "shell.rs",
-            "tests.rs",
         ]
     },
     TWIN_BEACONS => {
@@ -713,7 +833,6 @@ split_demo_sources! {
             "input.rs",
             "persistence.rs",
             "shell.rs",
-            "tests.rs",
         ]
     },
     FOLDING_ARK => {
@@ -727,7 +846,6 @@ split_demo_sources! {
             "input.rs",
             "persistence.rs",
             "shell.rs",
-            "tests.rs",
         ]
     },
     ATLAS_RESTORATION => {
@@ -741,7 +859,6 @@ split_demo_sources! {
             "input.rs",
             "persistence.rs",
             "shell.rs",
-            "tests.rs",
         ]
     },
 }

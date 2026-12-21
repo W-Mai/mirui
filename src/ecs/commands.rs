@@ -759,7 +759,7 @@ unsafe fn apply_remove_resource<T: 'static>(
 }
 
 #[cfg(test)]
-#[path = "command_event_tests.rs"]
+#[path = "../../tests/unit/ecs/command_event_tests.rs"]
 mod event_tests;
 
 #[cfg(test)]

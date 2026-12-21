@@ -176,5 +176,5 @@ fn range(
 }
 
 #[cfg(test)]
-#[path = "html/tests.rs"]
+#[path = "../../../../tests/unit/surface/host_clipboard/windows/html/tests.rs"]
 mod tests;

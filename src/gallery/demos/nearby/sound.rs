@@ -131,4 +131,5 @@ pub(super) fn submit(audio: &AudioHandle, effect: &Effect) {
 }
 
 #[cfg(test)]
+#[path = "../../../../tests/unit/gallery/demos/nearby/sound/tests.rs"]
 mod tests;

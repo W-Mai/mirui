@@ -546,4 +546,5 @@ mod native_api {
 pub use native_api::{__native_model_NavigationPath, __native_model_methods_NavigationPath};
 
 #[cfg(test)]
+#[path = "../../../../tests/unit/ui/widgets/navigation/path/tests.rs"]
 mod tests;

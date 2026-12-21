@@ -372,4 +372,5 @@ fn notify(world: &mut World, entity: Entity, event: HoverChanged) {
 }
 
 #[cfg(test)]
+#[path = "../../../tests/unit/input/event/hover/tests.rs"]
 mod tests;

@@ -15,6 +15,7 @@ mod style;
 mod visuals;
 
 #[cfg(test)]
+#[path = "../../../tests/unit/gallery/demos/orbit_console/tests.rs"]
 mod tests;
 
 #[cfg(feature = "std")]

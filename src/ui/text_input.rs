@@ -667,4 +667,5 @@ pub(crate) fn accepts_commit(world: &World, entity: Entity) -> bool {
 }
 
 #[cfg(test)]
+#[path = "../../tests/unit/ui/text_input/tests.rs"]
 mod tests;

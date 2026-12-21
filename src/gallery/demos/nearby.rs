@@ -40,6 +40,7 @@ pub mod wifi;
 mod wifi_view;
 
 #[cfg(test)]
+#[path = "../../../tests/unit/gallery/demos/nearby/tests.rs"]
 mod tests;
 
 use crate::prelude::*;

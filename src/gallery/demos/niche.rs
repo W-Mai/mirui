@@ -4,6 +4,7 @@ mod composition;
 mod runtime;
 
 #[cfg(test)]
+#[path = "../../../tests/unit/gallery/demos/niche/tests.rs"]
 mod tests;
 
 pub use card::Card;

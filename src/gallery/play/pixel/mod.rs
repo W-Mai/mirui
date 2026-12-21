@@ -2,6 +2,7 @@ mod model;
 mod types;
 
 #[cfg(test)]
+#[path = "../../../../tests/unit/gallery/play/pixel/tests.rs"]
 mod tests;
 
 pub(crate) use model::PixelModel;

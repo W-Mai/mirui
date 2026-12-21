@@ -173,4 +173,5 @@ pub(super) fn take_valid_capture(
 }
 
 #[cfg(test)]
+#[path = "../../../tests/unit/input/event/pointer_capture/tests.rs"]
 mod tests;

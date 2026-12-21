@@ -349,4 +349,5 @@ fn storage_error(error: NotificationError) -> CommandError {
 }
 
 #[cfg(test)]
+#[path = "../../../tests/unit/input/event/emission/tests.rs"]
 mod tests;

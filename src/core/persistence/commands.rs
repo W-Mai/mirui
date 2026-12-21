@@ -139,4 +139,5 @@ fn apply(world: &mut World, request: Request) {
 }
 
 #[cfg(all(test, feature = "std"))]
+#[path = "../../../tests/unit/core/persistence/commands/tests.rs"]
 mod tests;

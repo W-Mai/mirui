@@ -6,6 +6,7 @@ mod runtime;
 mod style;
 
 #[cfg(test)]
+#[path = "../../../tests/unit/gallery/demos/effect_panels/tests.rs"]
 mod tests;
 
 pub use animation::{BlurPan, ColorFlash, GlowPulse, ShadowOffset, animate_color_flash};

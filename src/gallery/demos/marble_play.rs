@@ -94,4 +94,5 @@ where
 pub const DEMO_SIZE: crate::gallery::DemoSize = crate::gallery::DemoSize::fixed(480, 320);
 
 #[cfg(test)]
+#[path = "../../../tests/unit/gallery/demos/marble_play/tests.rs"]
 mod tests;

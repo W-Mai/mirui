@@ -326,4 +326,5 @@ fn publish_record(
 }
 
 #[cfg(test)]
+#[path = "../../tests/unit/ui/layout_geometry/tests.rs"]
 mod tests;

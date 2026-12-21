@@ -241,4 +241,5 @@ impl<K: Ord + 'static, M: Model> DerefMut for ModelMapOwned<K, M> {
 }
 
 #[cfg(all(test, feature = "std"))]
+#[path = "../../../tests/unit/core/model/map/tests.rs"]
 mod tests;

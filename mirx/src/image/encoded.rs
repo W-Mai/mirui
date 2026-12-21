@@ -29,8 +29,10 @@ pub use preflight::ImageValidation;
 pub(crate) use preflight::Preflight;
 
 #[cfg(test)]
+#[path = "../../tests/unit/image/encoded/sections_tests.rs"]
 mod sections_tests;
 #[cfg(test)]
+#[path = "../../tests/unit/image/encoded/tests.rs"]
 mod tests;
 
 /// Borrowed encoded IMAGE metadata; opening does not decode or scan DATA.

@@ -152,4 +152,5 @@ impl Shortcut {
 }
 
 #[cfg(test)]
+#[path = "../../tests/unit/ui/selection/tests.rs"]
 mod tests;

@@ -3,6 +3,7 @@ mod runtime;
 mod state;
 
 #[cfg(test)]
+#[path = "../../../tests/unit/gallery/demos/theme_swap/tests.rs"]
 mod tests;
 
 pub use composition::build_widgets;

@@ -6,6 +6,7 @@ mod shell;
 mod state;
 mod style;
 #[cfg(test)]
+#[path = "../../../tests/unit/gallery/demos/orbital_mission/tests.rs"]
 mod tests;
 
 use crate::prelude::{App, Entity, RendererFactory, Surface};

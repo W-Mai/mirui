@@ -8,6 +8,7 @@ mod runtime;
 mod view;
 
 #[cfg(test)]
+#[path = "../../../tests/unit/gallery/demos/shapes/tests.rs"]
 mod tests;
 
 pub use composition::build_widgets;

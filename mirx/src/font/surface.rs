@@ -334,4 +334,5 @@ pub enum GlyphSurfaceRecordError {
 }
 
 #[cfg(test)]
+#[path = "../../tests/unit/font/surface/tests.rs"]
 mod tests;

@@ -6,6 +6,7 @@ use crate::media::{MediaPayload, MediaPayloadError, MediaSectionKind};
 use crate::palette::ColorTableView;
 
 #[cfg(test)]
+#[path = "../../tests/unit/image/reference/tests.rs"]
 mod tests;
 
 /// Borrowed IMAGE storage with explicit sample-access semantics.

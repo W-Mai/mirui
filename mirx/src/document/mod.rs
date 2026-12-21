@@ -1,16 +1,20 @@
 #[cfg(test)]
+#[path = "../../tests/unit/document/atomic_tests.rs"]
 mod atomic_tests;
 mod chunk_mut;
 mod demotion;
 #[cfg(test)]
+#[path = "../../tests/unit/document/demotion_tests.rs"]
 mod demotion_tests;
 mod descriptor;
 mod edit;
 #[cfg(test)]
+#[path = "../../tests/unit/document/flat_tests.rs"]
 mod flat_tests;
 mod font;
 mod frames;
 #[cfg(test)]
+#[path = "../../tests/unit/document/hint_tests.rs"]
 mod hint_tests;
 mod image;
 mod meta;
@@ -19,9 +23,11 @@ mod options;
 mod palette;
 mod payload;
 #[cfg(test)]
+#[path = "../../tests/unit/document/policy_tests.rs"]
 mod policy_tests;
 mod primary;
 #[cfg(test)]
+#[path = "../../tests/unit/document/promotion_tests.rs"]
 mod promotion_tests;
 mod query;
 pub(crate) mod raw;

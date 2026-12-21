@@ -170,4 +170,5 @@ pub fn schema_bytes(schema: &Schema) -> Result<Vec<u8>> {
 }
 
 #[cfg(test)]
+#[path = "../../../../tests/unit/core/persistence/archive/tests.rs"]
 mod tests;

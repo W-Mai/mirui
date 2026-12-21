@@ -429,6 +429,7 @@ fn set_position_inner(
 }
 
 #[cfg(test)]
+#[path = "../../tests/unit/ui/keyed_walk_tests.rs"]
 mod keyed_walk_tests;
 
 #[cfg(test)]

@@ -6,6 +6,7 @@ use crate::ui::theme::{ColorToken, ThemedColor};
 use crate::ui::{Children, Parent, Style};
 
 #[cfg(test)]
+#[path = "../../../tests/unit/ui/style/typography/tests.rs"]
 mod tests;
 
 pub(crate) const FONT_STACK: u8 = 1;

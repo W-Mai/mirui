@@ -126,4 +126,5 @@ impl RegionMemoryPlan {
 }
 
 #[cfg(test)]
+#[path = "../../tests/unit/image/region/tests.rs"]
 mod tests;

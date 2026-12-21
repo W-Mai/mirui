@@ -5,6 +5,7 @@ mod route;
 mod types;
 
 #[cfg(test)]
+#[path = "../../../../tests/unit/gallery/play/post/tests.rs"]
 mod tests;
 
 #[allow(unused_imports)]

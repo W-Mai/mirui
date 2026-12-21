@@ -545,4 +545,5 @@ fn process_id() -> u32 {
 }
 
 #[cfg(all(test, feature = "std"))]
+#[path = "../../../tests/unit/core/perf/tests.rs"]
 pub(crate) mod tests;

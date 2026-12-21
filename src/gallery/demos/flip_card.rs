@@ -9,6 +9,7 @@ mod runtime;
 mod state;
 
 #[cfg(test)]
+#[path = "../../../tests/unit/gallery/demos/flip_card/tests.rs"]
 mod tests;
 
 pub use animation::flip_system;

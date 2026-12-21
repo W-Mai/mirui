@@ -402,4 +402,5 @@ pub(crate) fn reconcile(
 }
 
 #[cfg(test)]
+#[path = "../../../tests/unit/ui/widgets/follow_bounds/tests.rs"]
 mod tests;

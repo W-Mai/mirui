@@ -33,10 +33,13 @@ pub const DEMO_SIZE: crate::gallery::DemoSize = crate::gallery::DemoSize::at_lea
 pub const PRACTICE: &str = include_str!("chord_prompter/chord-practice.md");
 
 #[cfg(test)]
+#[path = "../../../tests/unit/gallery/demos/chord_prompter/device.rs"]
 mod device;
 #[cfg(test)]
+#[path = "../../../tests/unit/gallery/demos/chord_prompter/profile.rs"]
 mod profile;
 #[cfg(test)]
+#[path = "../../../tests/unit/gallery/demos/chord_prompter/tests.rs"]
 mod tests;
 
 pub fn app_builder<B: crate::surface::Surface>(surface: B) -> crate::app::AppBuilder<B> {

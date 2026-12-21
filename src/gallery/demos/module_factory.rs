@@ -10,6 +10,7 @@ mod style;
 mod text;
 
 #[cfg(test)]
+#[path = "../../../tests/unit/gallery/demos/module_factory/tests.rs"]
 mod tests;
 
 use crate::prelude::{App, Entity, RendererFactory, Surface};

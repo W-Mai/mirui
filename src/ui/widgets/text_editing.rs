@@ -228,4 +228,5 @@ pub(crate) use text_editing_state::declaration as view_declaration;
 pub use text_editing_state::view;
 
 #[cfg(test)]
+#[path = "../../../tests/unit/ui/widgets/text_editing/tests.rs"]
 mod tests;

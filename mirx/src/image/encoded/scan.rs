@@ -258,4 +258,5 @@ fn incomplete() -> EncodedImageError {
 }
 
 #[cfg(test)]
+#[path = "../../../tests/unit/image/encoded/scan/tests.rs"]
 mod tests;
