@@ -44,7 +44,9 @@ struct HitTestGeometry {
 
 fn is_hit_target(world: &World, entity: Entity) -> bool {
     !world.has::<IgnoreHitTest>(entity)
-        && (world.has::<HitTarget>(entity) || world.has::<ScrollOffset>(entity))
+        && (world.has::<HitTarget>(entity)
+            || world.has::<ScrollOffset>(entity)
+            || world.has::<super::drag_drop::Draggable>(entity))
 }
 
 fn hit_flags(world: &World, entity: Entity) -> u8 {
@@ -52,13 +54,29 @@ fn hit_flags(world: &World, entity: Entity) -> u8 {
         return 0;
     }
     let mut flags = 0;
-    if world.has::<HitTarget>(entity) || world.has::<ScrollOffset>(entity) {
+    if world.has::<HitTarget>(entity)
+        || world.has::<ScrollOffset>(entity)
+        || world.has::<super::drag_drop::Draggable>(entity)
+    {
         flags |= HIT_INTERACTIVE;
     }
     if world.has::<super::drag_drop::DropTarget>(entity) {
         flags |= HIT_DROP_TARGET;
     }
     flags
+}
+
+impl HitGeometry {
+    fn contains(&self, point: Point) -> bool {
+        if !self.scroll_clip.is_none_or(|clip| inside(clip, point)) {
+            return false;
+        }
+        match self.shape {
+            HitShape::Rect(rect) => inside(rect, point),
+            HitShape::TransformedRect { rect, inverse } => inside(rect, inverse.apply_point(point)),
+            HitShape::Quad(quad) => crate::types::transform_3d::point_in_quad(&quad, point),
+        }
+    }
 }
 
 fn count_potential_targets(world: &World, entity: Entity) -> usize {
@@ -164,6 +182,7 @@ fn register_geometry_watches(world: &mut World) {
         ScrollOffset,
         HitTarget,
         IgnoreHitTest,
+        super::drag_drop::Draggable,
         super::drag_drop::DropTarget,
         crate::ui::Hidden,
         crate::ui::branch::CachedBranchVisibility,
@@ -399,6 +418,12 @@ fn rebuild_hit_test_geometry(
     let has_targets = world.storage::<HitTarget>().is_some_and(|s| !s.is_empty())
         || world
             .storage::<ScrollOffset>()
+            .is_some_and(|s| !s.is_empty())
+        || world
+            .storage::<super::drag_drop::Draggable>()
+            .is_some_and(|s| !s.is_empty())
+        || world
+            .storage::<super::drag_drop::DropTarget>()
             .is_some_and(|s| !s.is_empty());
     if !has_targets {
         let changed = !geometry.entries.is_empty() || !geometry.matches(root, logical_w, logical_h);
@@ -482,20 +507,7 @@ pub fn hit_test(
         if entry.flags & HIT_INTERACTIVE == 0 || !is_hit_target(world, entry.entity) {
             continue;
         }
-        let contains = match entry.shape {
-            HitShape::Rect(rect) => {
-                inside(rect, point) && entry.scroll_clip.is_none_or(|clip| inside(clip, point))
-            }
-            HitShape::TransformedRect { rect, inverse } => {
-                let probe = inverse.apply_point(point);
-                inside(rect, probe) && entry.scroll_clip.is_none_or(|clip| inside(clip, point))
-            }
-            HitShape::Quad(quad) => {
-                crate::types::transform_3d::point_in_quad(&quad, point)
-                    && entry.scroll_clip.is_none_or(|clip| inside(clip, point))
-            }
-        };
-        if contains
+        if entry.contains(point)
             && !crate::ui::branch::is_hidden_in_tree(world, entry.entity)
             && !crate::anim::is_exiting_in_tree(world, entry.entity)
         {
@@ -513,7 +525,7 @@ pub(crate) fn hit_test_drop_target(
     world: &World,
     x: Fixed,
     y: Fixed,
-    group: u16,
+    group: u32,
     dragged_source: Entity,
 ) -> Option<Entity> {
     let root = crate::ui::layers::AppLayers::render_root_in(world)?;
@@ -528,34 +540,25 @@ pub(crate) fn hit_test_drop_target(
         {
             continue;
         }
-        let contains = match entry.shape {
-            HitShape::Rect(rect) => {
-                inside(rect, point) && entry.scroll_clip.is_none_or(|clip| inside(clip, point))
-            }
-            HitShape::TransformedRect { rect, inverse } => {
-                let probe = inverse.apply_point(point);
-                inside(rect, probe) && entry.scroll_clip.is_none_or(|clip| inside(clip, point))
-            }
-            HitShape::Quad(quad) => {
-                crate::types::transform_3d::point_in_quad(&quad, point)
-                    && entry.scroll_clip.is_none_or(|clip| inside(clip, point))
-            }
-        };
-        if !contains
+        if !entry.contains(point)
             || crate::ui::branch::is_hidden_in_tree(world, entry.entity)
             || crate::anim::is_exiting_in_tree(world, entry.entity)
         {
             continue;
         }
         if entry.flags & HIT_DROP_TARGET != 0
+            && !world.has::<IgnoreHitTest>(entry.entity)
             && world
                 .get::<super::drag_drop::DropTarget>(entry.entity)
-                .is_some_and(|target| target.group == group)
+                .is_some_and(|target| target.accepts(group))
             && crate::ui::retained::enabled(world, entry.entity)
-            && !super::entity_or_ancestor_disabled(world, entry.entity)
+            && !super::entity_or_ancestor_disabled_or_blocked(world, entry.entity)
         {
             best = Some(entry.entity);
         } else if entry.flags & HIT_INTERACTIVE != 0
+            && is_hit_target(world, entry.entity)
+            && crate::ui::retained::enabled(world, entry.entity)
+            && !super::entity_or_ancestor_disabled_or_blocked(world, entry.entity)
             && best.is_some_and(|current| {
                 !crate::ui::branch::is_in_subtree(world, current, entry.entity)
             })

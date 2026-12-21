@@ -225,6 +225,9 @@ impl GestureRecognizer {
         hit_target: Option<Entity>,
         mut resolve_multi: impl FnMut(Entity, Entity) -> Option<Entity>,
     ) {
+        let Some(new_target) = hit_target else {
+            return;
+        };
         if self.find_slot(pointer).is_some() {
             return;
         }
@@ -235,20 +238,20 @@ impl GestureRecognizer {
         // Check whether this finger should pair with an existing Pending finger
         // into a 2-finger Pinch/Rotate interaction.
         if self.multi.is_none() {
-            let mut partner: Option<(usize, Option<Entity>)> = None;
+            let mut partner: Option<(usize, Entity)> = None;
             for (slot, finger) in self.fingers.iter().enumerate() {
                 if !finger.active || finger.phase != FingerPhase::Pending {
                     continue;
                 }
-                if hit_target == finger.target || (hit_target.is_none() && finger.target.is_some())
-                {
-                    partner = Some((slot, finger.target));
+                let Some(existing_target) = finger.target else {
+                    continue;
+                };
+                if existing_target == new_target {
+                    partner = Some((slot, existing_target));
                     break;
                 }
-                if let (Some(a), Some(b)) = (finger.target, hit_target)
-                    && let Some(common) = resolve_multi(a, b)
-                {
-                    partner = Some((slot, Some(common)));
+                if let Some(common) = resolve_multi(existing_target, new_target) {
+                    partner = Some((slot, common));
                     break;
                 }
             }
@@ -258,7 +261,7 @@ impl GestureRecognizer {
                     pointer,
                     active: true,
                     phase: FingerPhase::Multi,
-                    target: hit_target,
+                    target: Some(new_target),
                     start_x: x,
                     start_y: y,
                     current_x: x,
@@ -268,16 +271,10 @@ impl GestureRecognizer {
                     prev_ms: elapsed_ms,
                     down_ms: elapsed_ms,
                 };
-                self.capture_multi_baseline(s0, new_slot, multi_target);
+                self.capture_multi_baseline(s0, new_slot, Some(multi_target));
                 self.refresh_summary_state();
                 return;
             }
-        }
-
-        // Do not allocate a targetless finger while another interaction is
-        // already active (e.g., second finger landing off-target mid-drag).
-        if hit_target.is_none() && self.active_count() > 0 {
-            return;
         }
 
         // Independent concurrent gesture slot for this pointer.
@@ -285,7 +282,7 @@ impl GestureRecognizer {
             pointer,
             active: true,
             phase: FingerPhase::Pending,
-            target: hit_target,
+            target: Some(new_target),
             start_x: x,
             start_y: y,
             current_x: x,
@@ -445,8 +442,7 @@ impl GestureRecognizer {
         self.multi.and_then(|pair| pair.target).or_else(|| {
             self.fingers
                 .iter()
-                .find(|f| f.active)
-                .and_then(|f| f.target)
+                .find_map(|f| f.active.then_some(f.target).flatten())
         })
     }
 
@@ -622,7 +618,15 @@ impl GestureRecognizer {
     }
 
     fn release_finger(&mut self, pointer: (PointerKind, u8)) {
-        if let Some(slot) = self.find_slot(pointer) {
+        let Some(slot) = self.find_slot(pointer) else {
+            return;
+        };
+        if self
+            .multi
+            .is_some_and(|pair| pair.slots[0] == slot || pair.slots[1] == slot)
+        {
+            self.end_multi_pair_keeping(None);
+        } else {
             self.fingers[slot] = Finger::default();
         }
     }

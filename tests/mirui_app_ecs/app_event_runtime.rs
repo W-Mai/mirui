@@ -9,7 +9,7 @@ use mirui::input::event::lifecycle::{
     HostFocusChanged, HostInteraction, HostVisibilityChanged, MemoryWarning, Quit, Resumed,
     SafeAreaChanged, Started, Suspended, ViewportChanged,
 };
-use mirui::input::event::press::{PressCancelReason, PressCancelled, PressSelectors};
+use mirui::input::event::press::{PressCancelReason, PressCancelled};
 use mirui::surface::{DisplayInfo, FramebufferAccess, SafeAreaInsets, Surface};
 use mirui::types::{Fixed, Viewport};
 

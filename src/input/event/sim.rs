@@ -107,7 +107,7 @@ fn anchored_pinch_dist(
         return dist;
     };
     let left = center.x - rect.x;
-    let right = rect.x + rect.w - center.x;
+    let right = rect.x + rect.w - center.x - Fixed::from_bits(1);
     let max_half = left.min(right).max(Fixed::ZERO);
     let max_dist = max_half * Fixed::from_int(2);
     if max_dist <= Fixed::ZERO {
@@ -130,9 +130,9 @@ fn anchored_rotate_radius(
         return radius;
     };
     let left = center.x - rect.x;
-    let right = rect.x + rect.w - center.x;
+    let right = rect.x + rect.w - center.x - Fixed::from_bits(1);
     let top = center.y - rect.y;
-    let bottom = rect.y + rect.h - center.y;
+    let bottom = rect.y + rect.h - center.y - Fixed::from_bits(1);
     let max_radius = left.min(right).min(top).min(bottom).max(Fixed::ZERO);
     radius.clamp(Fixed::ZERO, max_radius)
 }

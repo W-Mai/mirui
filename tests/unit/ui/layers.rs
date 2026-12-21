@@ -688,16 +688,21 @@ fn detach_layer_cancels_active_drag_and_coasting_scroll_motion() {
     app.step();
 
     // Seed an active drag sourced on Top hovering a DropTarget on Main, plus coasting ScrollMotion on Top.
+    let active = ActiveDrag {
+        source: dragged,
+        group: 1,
+        payload: 99,
+        x: Fixed::from_int(10),
+        y: Fixed::from_int(10),
+        hovered_target: Some(drop_zone),
+    };
     app.world.insert_resource(DragDropState {
-        active: Some(ActiveDrag {
-            source: dragged,
-            group: 1,
-            payload: 99,
-            x: Fixed::from_int(10),
-            y: Fixed::from_int(10),
-            hovered_target: Some(drop_zone),
-        }),
+        active: Some(active),
     });
+    app.world
+        .resource::<crate::input::event::drag_drop::DragDropSignal>()
+        .unwrap()
+        .publish(Some(active));
     let mut motion = ScrollMotion::default();
     motion.target_entity = Some(scroller);
     app.world.insert_resource(motion);
@@ -709,6 +714,14 @@ fn detach_layer_cancels_active_drag_and_coasting_scroll_motion() {
         app.world.resource::<DragDropState>().unwrap().active,
         None,
         "detaching Top must clear DragDropState sourced on Top"
+    );
+    assert_eq!(
+        app.world
+            .resource::<crate::input::event::drag_drop::DragDropSignal>()
+            .unwrap()
+            .get_untracked(),
+        None,
+        "detaching Top must clear DragDropSignal sourced on Top"
     );
     assert_eq!(
         app.world.resource::<DragLeaveLog>().unwrap().leaves,

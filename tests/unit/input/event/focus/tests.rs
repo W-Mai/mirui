@@ -548,7 +548,7 @@ fn focus_scope_trap_on_top_layer_confines_navigation_and_auto_enters_initial() {
     let modal_cancel = spawn_focus_box(&mut app.world, modal, 0, 10, 40, 40);
     let modal_ok = spawn_focus_box(&mut app.world, modal, 50, 10, 40, 40);
     app.world
-        .insert(modal, FocusScope::trap().with_initial(modal_ok));
+        .insert(modal, FocusScope::modal().with_initial(modal_ok));
 
     // Focus starts on Main before flush; once modal trap is observed, focus moves to modal_ok.
     app.world.resource_mut::<FocusState>().unwrap().focused = Some(bg_left);
@@ -593,6 +593,11 @@ fn drive_focus_nav(req: res!(NavRequest), commands: commands!()) {
     commands.move_focus(req.0);
 }
 
+#[crate::event]
+fn drive_focus_nav_event(req: res!(NavRequest), commands: commands!()) {
+    commands.move_focus(req.0);
+}
+
 #[test]
 fn focus_navigation_and_deferred_commands_zero_alloc() {
     let mut app = crate::app::App::headless(200, 80);
@@ -609,15 +614,419 @@ fn focus_navigation_and_deferred_commands_zero_alloc() {
     app.step();
     assert_eq!(app.world.resource::<FocusState>().unwrap().focused, Some(c));
 
+    // Verify CommandCapacity::focus prepares and runs a deferred focus callback cleanly.
+    let prepared = drive_focus_nav_event::callback::<Tap, NodeContext>()
+        .prepare(&mut app.world, crate::ecs::CommandCapacity::new().focus(2))
+        .unwrap();
+    app.world.insert_resource(NavRequest(FocusDirection::Left));
+    prepared
+        .invoke(
+            &mut app.world,
+            &Tap {
+                target: c,
+                x: Fixed::ZERO,
+                y: Fixed::ZERO,
+            },
+            c,
+        )
+        .unwrap();
+    assert_eq!(app.world.resource::<FocusState>().unwrap().focused, Some(b));
+
     // Warmup done — verify 0 heap allocations during steady-state spatial & Tab nav.
     let allocs = tracked_allocations(|| {
-        assert_eq!(move_focus(&mut app.world, FocusDirection::Left), Some(b));
         assert_eq!(move_focus(&mut app.world, FocusDirection::Left), Some(a));
-        assert_eq!(focus_next(&mut app.world), Some(b));
-        assert_eq!(focus_prev(&mut app.world), Some(a));
+        assert_eq!(move_focus(&mut app.world, FocusDirection::Right), Some(b));
+        assert_eq!(focus_next(&mut app.world), Some(c));
+        assert_eq!(focus_prev(&mut app.world), Some(b));
     });
     assert_eq!(
         allocs, 0,
         "focus navigation must perform zero heap allocations"
     );
+}
+
+#[derive(Default)]
+struct FocusUiLog {
+    transitions: alloc::vec::Vec<(Entity, bool)>,
+}
+
+#[crate::event]
+fn record_focus_ui(event: event!(FocusChanged), node: entity!(), log: res!(mut FocusUiLog)) {
+    log.transitions.push((node, event.focused));
+}
+
+#[test]
+fn ui_macro_modal_initial_focus_and_app_focus_methods() {
+    use crate::app::App;
+
+    let mut app = App::headless(240, 140);
+    app.add_resource(FocusUiLog::default());
+    let main = app.spawn_root().id();
+    app.compose(main, |cx| {
+        crate::ui! {
+            Row (gap: 10) {
+                Button ("Main A", id: "main_a", width: 60, height: 30) [Focusable]
+                Button ("Main B", id: "main_b", width: 60, height: 30) [Focusable]
+            }
+        };
+    });
+    let main_a = app.find_by_id("main_a").unwrap();
+    let main_b = app.find_by_id("main_b").unwrap();
+
+    let top = app.spawn_top_layer().id();
+    app.compose(top, |cx| {
+        crate::ui! {
+            Row (id: "modal", gap: 10) [FocusScope::modal()] {
+                Button ("Cancel", id: "cancel", width: 60, height: 30)
+                    [Focusable]
+                    on FocusChanged(record_focus_ui::callback())
+                Button ("OK", id: "ok", width: 60, height: 30)
+                    [Focusable, InitialFocus]
+                    on FocusChanged(record_focus_ui::callback())
+            }
+        };
+    });
+    let modal = app.find_by_id("modal").unwrap();
+    let cancel = app.find_by_id("cancel").unwrap();
+    let ok = app.find_by_id("ok").unwrap();
+
+    app.step();
+    assert_eq!(active_focus_trap(&app.world), Some(modal));
+    // InitialFocus on "OK" beats earlier sibling "Cancel".
+    assert_eq!(app.focused(), Some(ok));
+    assert_eq!(
+        app.world.resource::<FocusUiLog>().unwrap().transitions,
+        alloc::vec![(ok, true)]
+    );
+    app.world
+        .resource_mut::<FocusUiLog>()
+        .unwrap()
+        .transitions
+        .clear();
+
+    // App focus methods navigate strictly inside the modal and emit FocusChanged.
+    assert!(!app.focus(main_a));
+    assert_eq!(app.focused(), Some(ok));
+    assert_eq!(app.move_focus(FocusDirection::Left), Some(cancel));
+    assert_eq!(app.focused(), Some(cancel));
+    assert_eq!(
+        app.world.resource::<FocusUiLog>().unwrap().transitions,
+        alloc::vec![(ok, false), (cancel, true)]
+    );
+    assert_eq!(app.focus_next(), Some(ok));
+    assert_eq!(app.focus_prev(), Some(cancel));
+    assert!(app.focus(ok));
+    assert_eq!(app.focused(), Some(ok));
+    assert!(app.blur());
+    assert_eq!(app.focused(), None);
+    assert!(!app.blur());
+
+    // Without InitialFocus or explicit scope.initial, trap falls back to reading order ("Cancel").
+    app.world.remove::<InitialFocus>(ok);
+    app.detach_layer(crate::app::AppLayer::Top);
+    app.step();
+    assert!(app.focus(main_a));
+    assert_eq!(app.move_focus(FocusDirection::Right), Some(main_b));
+    app.set_layer(crate::app::AppLayer::Top, top);
+    app.step();
+    assert_eq!(app.focused(), Some(cancel));
+}
+
+#[test]
+fn focus_scope_on_or_under_input_blocked_does_not_trap() {
+    let mut app = crate::app::App::headless(240, 140);
+    let main = app.spawn_root().id();
+    let main_btn = spawn_focus_box(&mut app.world, main, 10, 10, 40, 40);
+
+    let top = app.spawn_top_layer().id();
+    let wrapper = crate::ui::builder::WidgetBuilder::new(&mut app.world).id();
+    crate::ui::builder::WidgetBuilder::from_entity(&mut app.world, top).child(wrapper);
+    let modal = crate::ui::builder::WidgetBuilder::new(&mut app.world).id();
+    crate::ui::builder::WidgetBuilder::from_entity(&mut app.world, wrapper).child(modal);
+    let modal_btn = spawn_focus_box(&mut app.world, modal, 60, 10, 40, 40);
+    app.world.insert(modal, FocusScope::modal());
+    app.step();
+    assert_eq!(active_focus_trap(&app.world), Some(modal));
+    assert_eq!(app.focused(), Some(modal_btn));
+
+    // InputBlocked directly on the FocusScope disables the trap.
+    app.world.insert(modal, super::super::InputBlocked);
+    app.step();
+    assert_eq!(active_focus_trap(&app.world), None);
+    assert!(app.focus(main_btn));
+
+    // Removing InputBlocked from modal and putting it on an ancestor also disables the trap.
+    app.world.remove::<super::super::InputBlocked>(modal);
+    app.world.insert(wrapper, super::super::InputBlocked);
+    app.step();
+    assert_eq!(active_focus_trap(&app.world), None);
+    assert_eq!(app.focused(), Some(main_btn));
+
+    // Removing InputBlocked from the ancestor re-activates the trap.
+    app.world.remove::<super::super::InputBlocked>(wrapper);
+    app.step();
+    assert_eq!(active_focus_trap(&app.world), Some(modal));
+    assert_eq!(app.focused(), Some(modal_btn));
+}
+
+#[test]
+fn outside_trap_or_scrim_tap_preserves_current_focus_inside_modal() {
+    use crate::input::event::input::{InputEvent, PointerButton, PointerKind};
+
+    let mut app = crate::app::App::headless(240, 160);
+    let main = app.spawn_root().id();
+    let outside_btn = spawn_focus_box(&mut app.world, main, 10, 10, 40, 40);
+    app.world.insert(outside_btn, crate::ui::HitTarget);
+
+    let top = app.spawn_top_layer().id();
+    // Non-focusable scrim covering the right half.
+    let scrim = crate::ui::builder::WidgetBuilder::new(&mut app.world)
+        .layout(crate::ui::layout::LayoutStyle {
+            position: crate::ui::layout::Position::Absolute,
+            left: crate::types::Dimension::Px(Fixed::from_int(170)),
+            top: crate::types::Dimension::Px(Fixed::from_int(0)),
+            width: crate::types::Dimension::Px(Fixed::from_int(70)),
+            height: crate::types::Dimension::Px(Fixed::from_int(160)),
+            ..Default::default()
+        })
+        .id();
+    app.world.insert(scrim, crate::ui::HitTarget);
+    crate::ui::builder::WidgetBuilder::from_entity(&mut app.world, top).child(scrim);
+
+    let modal = crate::ui::builder::WidgetBuilder::new(&mut app.world)
+        .layout(crate::ui::layout::LayoutStyle {
+            position: crate::ui::layout::Position::Absolute,
+            left: crate::types::Dimension::Px(Fixed::from_int(60)),
+            top: crate::types::Dimension::Px(Fixed::from_int(20)),
+            width: crate::types::Dimension::Px(Fixed::from_int(100)),
+            height: crate::types::Dimension::Px(Fixed::from_int(60)),
+            ..Default::default()
+        })
+        .id();
+    crate::ui::builder::WidgetBuilder::from_entity(&mut app.world, top).child(modal);
+    let cancel = spawn_focus_box(&mut app.world, modal, 0, 10, 40, 40);
+    let ok = spawn_focus_box(&mut app.world, modal, 50, 10, 40, 40);
+    app.world.insert(cancel, crate::ui::HitTarget);
+    app.world.insert(ok, crate::ui::HitTarget);
+    app.world.insert(ok, InitialFocus);
+    app.world.insert(modal, FocusScope::modal());
+
+    app.step();
+    assert_eq!(app.focused(), Some(ok));
+
+    // Move focus to cancel inside the modal.
+    assert!(app.focus(cancel));
+    assert_eq!(app.focused(), Some(cancel));
+
+    let tap_at = |app: &mut crate::app::App<_>, x: i32, y: i32| {
+        app.send_input(InputEvent::PointerDown {
+            kind: PointerKind::Mouse,
+            id: 0,
+            button: PointerButton::Primary,
+            x: Fixed::from_int(x),
+            y: Fixed::from_int(y),
+        });
+        app.send_input(InputEvent::PointerUp {
+            kind: PointerKind::Mouse,
+            id: 0,
+            button: PointerButton::Primary,
+            x: Fixed::from_int(x),
+            y: Fixed::from_int(y),
+        });
+    };
+
+    // Tapping a focusable button outside the modal preserves `cancel` (does NOT clear or jump to `ok`).
+    tap_at(&mut app, 25, 25);
+    assert_eq!(app.focused(), Some(cancel));
+
+    // Tapping a non-focusable scrim preserves `cancel`.
+    tap_at(&mut app, 200, 50);
+    assert_eq!(app.focused(), Some(cancel));
+
+    // Tapping a different focusable control inside the modal moves focus to `ok`.
+    tap_at(&mut app, 125, 45);
+    assert_eq!(app.focused(), Some(ok));
+
+    // Direct out-of-trap FocusState write + flush also preserves `cancel` instead of snapping back.
+    assert!(app.focus(cancel));
+    app.world.resource_mut::<FocusState>().unwrap().focused = Some(outside_btn);
+    crate::ui::delivery::flush(&mut app.world).unwrap();
+    assert_eq!(app.focused(), Some(cancel));
+
+    // If `cancel` becomes disabled while focused, trap falls back to `InitialFocus` (`ok`).
+    app.world.insert(cancel, crate::ui::UserState::Disabled);
+    crate::ui::delivery::flush(&mut app.world).unwrap();
+    assert_eq!(app.focused(), Some(ok));
+}
+
+#[test]
+fn empty_app_layers_falls_back_to_widget_root_for_focus_trap() {
+    let mut world = World::new();
+    let root = crate::ui::builder::WidgetBuilder::new(&mut world).id();
+    let modal = crate::ui::builder::WidgetBuilder::new(&mut world).id();
+    crate::ui::builder::WidgetBuilder::from_entity(&mut world, root).child(modal);
+    let ok = spawn_focus_box(&mut world, modal, 10, 10, 40, 40);
+    world.insert(ok, InitialFocus);
+    world.insert(modal, FocusScope::modal());
+
+    // Install an empty AppLayers alongside WidgetRoot.
+    world.insert_resource(crate::ui::layers::AppLayers::default());
+    world.insert_resource(crate::ui::WidgetRoot(root));
+
+    assert_eq!(active_focus_trap(&world), Some(modal));
+    assert_eq!(focus_next(&mut world), Some(ok));
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ModalEventOrder {
+    Focus(Entity, bool),
+    Key(Entity),
+}
+
+#[derive(Default)]
+struct KeyDeliveryLog {
+    receivers: alloc::vec::Vec<Entity>,
+    order: alloc::vec::Vec<ModalEventOrder>,
+}
+
+#[crate::event]
+fn record_key_receiver(node: entity!(), log: res!(mut KeyDeliveryLog)) -> bool {
+    log.receivers.push(node);
+    log.order.push(ModalEventOrder::Key(node));
+    true
+}
+
+#[crate::event]
+fn record_modal_focus(event: event!(FocusChanged), node: entity!(), log: res!(mut KeyDeliveryLog)) {
+    log.order.push(ModalEventOrder::Focus(node, event.focused));
+}
+
+#[test]
+fn newly_composed_modal_blocks_main_keystroke_and_settles_focused_and_blur_immediately() {
+    use crate::app::App;
+    use crate::input::event::input::{InputEvent, KEY_RETURN};
+
+    let mut app = App::headless(240, 140);
+    app.add_resource(KeyDeliveryLog::default());
+    let main = app.spawn_root().id();
+    app.compose(main, |cx| {
+        crate::ui! {
+            Button ("Main", id: "main_btn", width: 60, height: 30)
+                [Focusable]
+                on FocusChanged(record_modal_focus::callback())
+                on Key(record_key_receiver::callback())
+        };
+    });
+    let main_btn = app.find_by_id("main_btn").unwrap();
+    app.step();
+    assert!(app.focus(main_btn));
+    assert_eq!(app.focused(), Some(main_btn));
+    app.world
+        .resource_mut::<KeyDeliveryLog>()
+        .unwrap()
+        .order
+        .clear();
+
+    // Compose a modal on Top and send a Key IMMEDIATELY without calling `app.step()` first.
+    let top = app.spawn_top_layer().id();
+    app.compose(top, |cx| {
+        crate::ui! {
+            Row (id: "modal", gap: 10) [FocusScope::modal()] {
+                Button ("Cancel", id: "cancel", width: 60, height: 30)
+                    [Focusable]
+                    on FocusChanged(record_modal_focus::callback())
+                    on Key(record_key_receiver::callback())
+                Button ("OK", id: "ok", width: 60, height: 30)
+                    [Focusable, InitialFocus]
+                    on FocusChanged(record_modal_focus::callback())
+                    on Key(record_key_receiver::callback())
+            }
+        };
+    });
+    let ok = app.find_by_id("ok").unwrap();
+
+    // Immediately after compose, `app.focused()` already points at `InitialFocus`.
+    assert_eq!(app.focused(), Some(ok));
+
+    // Immediate keystroke flushes `FocusChanged` BEFORE routing `Key` to `ok`
+    // and never leaks to `main_btn`.
+    app.send_input(InputEvent::Key {
+        physical: None,
+        code: KEY_RETURN,
+        pressed: true,
+        modifiers: None,
+        repeat: Some(false),
+    });
+    let log = app.world.resource::<KeyDeliveryLog>().unwrap();
+    assert_eq!(log.receivers, alloc::vec![ok]);
+    assert_eq!(
+        log.order,
+        alloc::vec![
+            ModalEventOrder::Focus(main_btn, false),
+            ModalEventOrder::Focus(ok, true),
+            ModalEventOrder::Key(ok),
+        ]
+    );
+
+    // Immediate `app.blur()` works consistently after mounting a modal.
+    assert!(app.blur());
+    assert_eq!(app.focused(), None);
+    assert!(!app.blur());
+}
+
+#[test]
+fn detached_focus_scope_never_traps_when_all_layers_detached() {
+    let mut app = crate::app::App::headless(160, 100);
+    let top = app.spawn_top_layer().id();
+    let modal = crate::ui::builder::WidgetBuilder::new(&mut app.world).id();
+    crate::ui::builder::WidgetBuilder::from_entity(&mut app.world, top).child(modal);
+    let ok = spawn_focus_box(&mut app.world, modal, 10, 10, 40, 40);
+    app.world.insert(ok, InitialFocus);
+    app.world.insert(modal, FocusScope::modal());
+    app.step();
+    assert_eq!(active_focus_trap(&app.world), Some(modal));
+    assert_eq!(app.focused(), Some(ok));
+
+    // Detaching the sole layer leaves AppLayers installed with 0 live roots:
+    // the detached modal must NOT trap focus.
+    assert_eq!(app.detach_layer(crate::app::AppLayer::Top), Some(top));
+    assert_eq!(active_focus_trap(&app.world), None);
+    assert_eq!(app.focused(), None);
+}
+
+#[test]
+fn hiding_or_retiring_focused_modal_control_falls_back_while_programmatic_blur_blurs() {
+    let mut app = crate::app::App::headless(240, 140);
+    let _main = app.spawn_root().id();
+    let top = app.spawn_top_layer().id();
+    app.compose(top, |cx| {
+        crate::ui! {
+            Row (id: "modal", gap: 10) [FocusScope::modal()] {
+                Button ("Cancel", id: "cancel", width: 60, height: 30) [Focusable]
+                Button ("OK", id: "ok", width: 60, height: 30) [Focusable, InitialFocus]
+            }
+        };
+    });
+    let cancel = app.find_by_id("cancel").unwrap();
+    let ok = app.find_by_id("ok").unwrap();
+    app.step();
+    assert_eq!(app.focused(), Some(ok));
+
+    // Focus `cancel`, then hide and retire it (matching `Visible` / branch retirement).
+    assert!(app.focus(cancel));
+    assert_eq!(app.focused(), Some(cancel));
+    app.world.insert(cancel, crate::ui::Hidden);
+    crate::input::event::retire_subtree_interaction(&mut app.world, cancel);
+    crate::ui::delivery::flush(&mut app.world).unwrap();
+    assert_eq!(
+        app.focused(),
+        Some(ok),
+        "hiding/retiring focused control inside active modal must fall back to InitialFocus"
+    );
+
+    // Programmatic `app.blur()` while `ok` is still live & valid must blur cleanly.
+    assert!(app.blur());
+    assert_eq!(app.focused(), None);
+    crate::ui::delivery::flush(&mut app.world).unwrap();
+    assert_eq!(app.focused(), None);
 }

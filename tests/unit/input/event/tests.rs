@@ -1027,3 +1027,217 @@ fn concurrent_app_widgets_tap_and_drag_independently_while_pinch_ancestor_still_
         "passive children inside Pinch container must still pair for Pinch"
     );
 }
+
+#[test]
+fn resolve_multi_gesture_target_checks_lca_single_and_multi_listeners() {
+    use crate::app::App;
+    use crate::input::event::contract::Event;
+    use crate::prelude::*;
+
+    let mut app = App::headless(200, 100);
+    app.add_resource(MultiGestureTrace::default());
+    let root = app.spawn_root().id();
+    let outer_pinch = app.compose(root, |cx| {
+        crate::ui! {
+            View (id: "outer", frame: (200, 100)) {
+                Row (id: "lca_tap", frame: (200, 100)) {
+                    View (id: "child_a", frame: (100, 100)) [HitTarget]
+                    View (id: "child_b", frame: (100, 100)) [HitTarget]
+                }
+            }
+        }
+    });
+    let lca_tap = app.find_by_id("lca_tap").unwrap();
+    let child_a = app.find_by_id("child_a").unwrap();
+    let child_b = app.find_by_id("child_b").unwrap();
+
+    // Outer listens to Pinch, while `lca_tap` itself listens to Tap.
+    binding::install_entity_event(
+        &mut app.world,
+        outer_pinch,
+        gesture::Pinch::EVENT,
+        on_pinch::callback::<gesture::Pinch, callback::NodeContext>(),
+    );
+    binding::install_entity_event(
+        &mut app.world,
+        lca_tap,
+        gesture::Tap::EVENT,
+        on_tap_a::callback::<gesture::Tap, callback::NodeContext>(),
+    );
+    app.step();
+
+    // Single-gesture listener on `lca_tap` must NOT be skipped when climbing to `outer_pinch`.
+    assert_eq!(
+        resolve_multi_gesture_target(&app.world, child_a, child_b),
+        None
+    );
+
+    // If `lca_tap` itself also listens to Pinch, `lca_tap` receives the multi-gesture target.
+    binding::install_entity_event(
+        &mut app.world,
+        lca_tap,
+        gesture::Pinch::EVENT,
+        on_pinch::callback::<gesture::Pinch, callback::NodeContext>(),
+    );
+    assert_eq!(
+        resolve_multi_gesture_target(&app.world, child_a, child_b),
+        Some(lca_tap)
+    );
+}
+
+#[test]
+fn two_sliders_inside_pinch_container_drag_independently_without_pinch_hijack() {
+    use crate::app::App;
+    use crate::input::event::contract::Event;
+    use crate::input::event::input::{PointerButton, PointerKind};
+    use crate::ui::widgets::Slider;
+
+    let mut app = App::headless(240, 120);
+    app.add_resource(MultiGestureTrace::default());
+    let root = app.spawn_root().id();
+    let container = app.compose(root, |cx| {
+        crate::ui! {
+            Column (id: "pinch_wrap", width: 240, height: 120, gap: 20) {
+                Slider (id: "s1", min: 0, max: 100, value: 10, width: 200, height: 40)
+                Slider (id: "s2", min: 0, max: 100, value: 10, width: 200, height: 40)
+            }
+        }
+    });
+    let s1 = app.find_by_id("s1").unwrap();
+    let s2 = app.find_by_id("s2").unwrap();
+    binding::install_entity_event(
+        &mut app.world,
+        container,
+        gesture::Pinch::EVENT,
+        on_pinch::callback::<gesture::Pinch, callback::NodeContext>(),
+    );
+    app.step();
+
+    // ViewRegistry hooks on Slider must prevent pairing into container's Pinch.
+    assert_eq!(resolve_multi_gesture_target(&app.world, s1, s2), None);
+
+    let r1 = app.rect_of(s1).unwrap();
+    let r2 = app.rect_of(s2).unwrap();
+    let y1 = r1.y + r1.h / Fixed::from_int(2);
+    let y2 = r2.y + r2.h / Fixed::from_int(2);
+
+    // Put both fingers down on the two sliders and drag them simultaneously.
+    app.send_input(InputEvent::PointerDown {
+        kind: PointerKind::Touch,
+        id: 0,
+        button: PointerButton::Primary,
+        x: r1.x + Fixed::from_int(20),
+        y: y1,
+    });
+    app.send_input(InputEvent::PointerDown {
+        kind: PointerKind::Touch,
+        id: 1,
+        button: PointerButton::Primary,
+        x: r2.x + Fixed::from_int(20),
+        y: y2,
+    });
+    app.send_input(InputEvent::PointerMove {
+        kind: PointerKind::Touch,
+        id: 0,
+        x: r1.x + Fixed::from_int(140),
+        y: y1,
+    });
+    app.send_input(InputEvent::PointerMove {
+        kind: PointerKind::Touch,
+        id: 1,
+        x: r2.x + Fixed::from_int(160),
+        y: y2,
+    });
+    app.send_input(InputEvent::PointerUp {
+        kind: PointerKind::Touch,
+        id: 0,
+        button: PointerButton::Primary,
+        x: r1.x + Fixed::from_int(140),
+        y: y1,
+    });
+    app.send_input(InputEvent::PointerUp {
+        kind: PointerKind::Touch,
+        id: 1,
+        button: PointerButton::Primary,
+        x: r2.x + Fixed::from_int(160),
+        y: y2,
+    });
+
+    assert_eq!(
+        app.world.resource::<MultiGestureTrace>().unwrap().pinches,
+        0,
+        "built-in Sliders inside Pinch container must not be hijacked into Pinch"
+    );
+    assert!(
+        app.world.get::<Slider>(s1).unwrap().value > Fixed::from_int(30),
+        "first slider must drag cleanly"
+    );
+    assert!(
+        app.world.get::<Slider>(s2).unwrap().value > Fixed::from_int(30),
+        "second slider must drag cleanly"
+    );
+}
+
+#[test]
+fn background_finger_first_keeps_second_finger_widget_wants_pointer_and_tap() {
+    use crate::app::App;
+    use crate::input::event::contract::Event;
+    use crate::input::event::input::{PointerButton, PointerKind};
+    use crate::prelude::*;
+
+    let mut app = App::headless(200, 100);
+    app.add_resource(MultiGestureTrace::default());
+    let root = app.spawn_root().id();
+    let btn = app.compose(root, |cx| {
+        crate::ui! {
+            View (position: Position::Absolute, left: 100, top: 20, width: 60, height: 60)
+                [HitTarget]
+        }
+    });
+    binding::install_entity_event(
+        &mut app.world,
+        btn,
+        gesture::Tap::EVENT,
+        on_tap_a::callback::<gesture::Tap, callback::NodeContext>(),
+    );
+    app.step();
+
+    // Finger 0 touches empty background (left side); Finger 1 touches btn (right side).
+    app.send_input(InputEvent::PointerDown {
+        kind: PointerKind::Touch,
+        id: 0,
+        button: PointerButton::Primary,
+        x: Fixed::from_int(20),
+        y: Fixed::from_int(50),
+    });
+    assert!(!app.wants_pointer());
+
+    app.send_input(InputEvent::PointerDown {
+        kind: PointerKind::Touch,
+        id: 1,
+        button: PointerButton::Primary,
+        x: Fixed::from_int(120),
+        y: Fixed::from_int(50),
+    });
+    assert!(
+        app.wants_pointer(),
+        "App::wants_pointer must be true when finger 2 captures a widget while finger 1 is on empty background"
+    );
+
+    app.send_input(InputEvent::PointerUp {
+        kind: PointerKind::Touch,
+        id: 1,
+        button: PointerButton::Primary,
+        x: Fixed::from_int(120),
+        y: Fixed::from_int(50),
+    });
+    app.send_input(InputEvent::PointerUp {
+        kind: PointerKind::Touch,
+        id: 0,
+        button: PointerButton::Primary,
+        x: Fixed::from_int(20),
+        y: Fixed::from_int(50),
+    });
+    assert_eq!(app.world.resource::<MultiGestureTrace>().unwrap().taps_a, 1);
+    assert!(!app.wants_pointer());
+}

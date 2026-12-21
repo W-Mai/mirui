@@ -346,7 +346,9 @@ fn returning_restores_valid_focus_without_overriding_another_focused_area() {
     );
     path.push(Route::Details(2)).unwrap();
     settle(&mut app);
-    let outside = app.world.spawn_empty();
+    let app_root = app.root().unwrap();
+    let outside = crate::ui::builder::WidgetBuilder::new(&mut app.world).id();
+    crate::ui::builder::WidgetBuilder::from_entity(&mut app.world, app_root).child(outside);
     app.world.insert(outside, Focusable);
     app.world.resource_mut::<FocusState>().unwrap().focused = Some(outside);
     path.pop().unwrap();

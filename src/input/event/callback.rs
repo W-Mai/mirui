@@ -224,8 +224,11 @@ impl CallbackInvocation<(), Entity> for super::contract::WidgetConstruction {
             previous_children,
             accepted: false,
         };
-        let result =
-            body((), &mut crate::ui::UiScope::new(construction.world, target)).into_decision();
+        let Ok(result) = crate::ui::id::with_widget_batch(construction.world, target, |world| {
+            Ok::<_, ::core::convert::Infallible>(
+                body((), &mut crate::ui::UiScope::new(world, target)).into_decision(),
+            )
+        });
         let valid = result.filter(|&entity| {
             construction.world.is_alive(target)
                 && construction

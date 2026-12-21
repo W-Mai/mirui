@@ -107,6 +107,10 @@ impl IdMap {
         }
     }
 
+    pub(crate) const fn is_building(&self) -> bool {
+        self.building
+    }
+
     pub fn get(&self, id: &str) -> Option<Entity> {
         self.map.get(id).copied()
     }

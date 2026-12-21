@@ -1205,6 +1205,85 @@ impl<B: Surface, F: RendererFactory<B>> App<B, F> {
             && crate::ui::retained::enabled(&self.world, focused)
     }
 
+    fn settle_focus(&mut self) {
+        self.flush_event_notifications();
+        crate::core::reactive::flush_signal_dirty(&mut self.world);
+        // Re-flush once if a FocusChanged listener or reactive effect mutated
+        // widget visibility or FocusScope traps.
+        self.flush_event_notifications();
+        crate::core::reactive::flush_signal_dirty(&mut self.world);
+        self.sync_platform_input();
+    }
+
+    /// Return the live entity that currently holds keyboard focus, if any.
+    pub fn focused(&self) -> Option<Entity> {
+        self.world
+            .resource::<FocusState>()
+            .and_then(|focus| focus.focused)
+            .filter(|&entity| self.world.is_alive(entity))
+    }
+
+    /// Focus `entity` if it is live, [`Focusable`][crate::input::event::focus::Focusable],
+    /// visible, enabled, and inside any active [`FocusScope`][crate::input::event::focus::FocusScope]
+    /// trap, then flush focus notifications and synchronize platform text input.
+    /// Returns `true` when `entity` holds focus after settling.
+    pub fn focus(&mut self, entity: Entity) -> bool {
+        self.prune_dead_layers();
+        crate::input::event::runtime::observe_focus(&mut self.world);
+        if !crate::input::event::focus::focus_entity(&mut self.world, entity) {
+            return false;
+        }
+        self.settle_focus();
+        self.focused() == Some(entity)
+    }
+
+    /// Clear keyboard focus, flush focus notifications, and synchronize platform text input.
+    ///
+    /// Returns `true` when an entity held focus before clearing.
+    pub fn blur(&mut self) -> bool {
+        self.prune_dead_layers();
+        crate::input::event::runtime::observe_focus(&mut self.world);
+        if self.focused().is_none() {
+            return false;
+        }
+        crate::input::event::focus::blur_focus(&mut self.world);
+        self.settle_focus();
+        true
+    }
+
+    /// Move keyboard focus spatially in `direction`, flush focus notifications,
+    /// and synchronize platform text input.
+    pub fn move_focus(
+        &mut self,
+        direction: crate::input::event::focus::FocusDirection,
+    ) -> Option<Entity> {
+        self.prune_dead_layers();
+        crate::input::event::runtime::observe_focus(&mut self.world);
+        crate::input::event::focus::move_focus(&mut self.world, direction)?;
+        self.settle_focus();
+        self.focused()
+    }
+
+    /// Advance keyboard focus to the next eligible focusable widget in reading
+    /// order, flush focus notifications, and synchronize platform text input.
+    pub fn focus_next(&mut self) -> Option<Entity> {
+        self.prune_dead_layers();
+        crate::input::event::runtime::observe_focus(&mut self.world);
+        crate::input::event::focus::focus_next(&mut self.world)?;
+        self.settle_focus();
+        self.focused()
+    }
+
+    /// Move keyboard focus to the previous eligible focusable widget in reading
+    /// order, flush focus notifications, and synchronize platform text input.
+    pub fn focus_prev(&mut self) -> Option<Entity> {
+        self.prune_dead_layers();
+        crate::input::event::runtime::observe_focus(&mut self.world);
+        crate::input::event::focus::focus_prev(&mut self.world)?;
+        self.settle_focus();
+        self.focused()
+    }
+
     /// Return the primary ([`AppLayer::Main`]) root entity, if installed and alive.
     #[inline]
     pub fn root(&self) -> Option<Entity> {
@@ -1263,6 +1342,7 @@ impl<B: Surface, F: RendererFactory<B>> App<B, F> {
         if let Some(prev) = replaced {
             crate::input::event::retire_subtree_interaction(&mut self.world, prev);
         }
+        crate::input::event::runtime::observe_focus(&mut self.world);
         crate::input::event::hit_test::invalidate_hit_test_geometry(&mut self.world);
         self.needs_full_redraw = true;
         self.world.reserve_dirty_traversal_stack();
@@ -1282,6 +1362,9 @@ impl<B: Surface, F: RendererFactory<B>> App<B, F> {
         let live = removed.filter(|&entity| self.world.is_alive(entity));
         if let Some(root) = live {
             crate::input::event::retire_subtree_interaction(&mut self.world, root);
+        }
+        if removed.is_some() || pruned {
+            crate::input::event::runtime::observe_focus(&mut self.world);
         }
         live
     }
@@ -1399,6 +1482,7 @@ impl<B: Surface, F: RendererFactory<B>> App<B, F> {
         });
         self.install_view_systems();
         self.prepare_dirty_storage();
+        crate::input::event::runtime::observe_focus(&mut self.world);
         output
     }
 }

@@ -69,11 +69,25 @@ impl FocusObserver {
                     .and_then(|focus| focus.focused)
                     .map(|entity| FocusIdentity::capture(world, entity)),
             );
-            self.active_trap.set(active_focus_trap(world));
+            if !world
+                .resource::<crate::ui::IdMap>()
+                .is_some_and(crate::ui::IdMap::is_building)
+            {
+                self.active_trap.set(active_focus_trap(world));
+            }
         }
     }
 
     pub(super) fn observe(&self, world: &mut World) {
+        // Never activate or clamp a FocusScope trap while a `ui!` composition
+        // batch is half-constructed (attach hooks can run before later siblings
+        // carrying `InitialFocus` have been spawned).
+        if world
+            .resource::<crate::ui::IdMap>()
+            .is_some_and(crate::ui::IdMap::is_building)
+        {
+            return;
+        }
         let old = self.published.get();
         let trap = active_focus_trap(world);
         let prev_trap = self.active_trap.replace(trap);
@@ -82,30 +96,53 @@ impl FocusObserver {
             .and_then(|focus| focus.focused);
         let valid = requested.filter(|&entity| {
             old.is_none_or(|old| old.entity() != entity || old.live(world))
-                && crate::ui::retained::enabled(world, entity)
-                && InputBranch::scan(world, entity).is_ok_and(|branch| branch.allowed())
-                && trap.is_none_or(|scope| crate::ui::branch::is_in_subtree(world, scope, entity))
+                && focus_observed_valid(world, entity, trap)
         });
+        let old_valid_in_trap = |scope| {
+            old.filter(|old| {
+                old.live(world) && focus_observed_valid(world, old.entity(), Some(scope))
+            })
+            .map(FocusIdentity::entity)
+        };
         let current = match (valid, trap) {
             (Some(entity), _) => Some(entity),
-            (None, Some(scope)) if prev_trap != Some(scope) || requested.is_some() => {
-                resolve_trap_initial(world, scope)
+            (None, Some(scope)) => {
+                let trap_entered = prev_trap != Some(scope);
+                let preserved = old_valid_in_trap(scope);
+                if trap_entered {
+                    resolve_trap_initial(world, scope)
+                } else if requested.is_some() {
+                    // If focus was already inside this active trap and an out-of-trap
+                    // focus target was requested, preserve the existing live focus
+                    // instead of snapping back to the scope's initial target.
+                    preserved
+                        .filter(|&prev| requested != Some(prev))
+                        .or_else(|| resolve_trap_initial(world, scope))
+                } else if old.is_some() && preserved.is_none() {
+                    // The previously focused control inside this active trap was
+                    // hidden, retired, disabled, or despawned (clearing
+                    // `FocusState.focused`); move focus to the trap's fallback.
+                    resolve_trap_initial(world, scope)
+                } else {
+                    // Intentional blur (or already blurred) while trap stays active.
+                    None
+                }
             }
-            _ => None,
+            (None, None) => None,
         };
         if current != requested
             && let Some(focus) = world.resource_mut::<FocusState>()
         {
             focus.focused = current;
         }
-        if !self.active.get() {
-            return;
-        }
         if old.map(FocusIdentity::entity) == current {
             return;
         }
         self.published
             .set(current.map(|entity| FocusIdentity::capture(world, entity)));
+        if !self.active.get() {
+            return;
+        }
         if let Some(old) = old.filter(|old| old.live(world)) {
             Self::notify(
                 world,
@@ -140,6 +177,12 @@ impl FocusObserver {
 #[derive(Clone, Copy)]
 pub struct Focusable;
 impl crate::ecs::Component for Focusable {}
+
+/// Marker component indicating the preferred initial focus target inside a
+/// trapping [`FocusScope`].
+#[crate::component]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct InitialFocus;
 
 /// Controls whether pointer activation changes keyboard focus. The closest explicit policy on the hit node or an ancestor applies.
 #[crate::component]
@@ -193,9 +236,9 @@ impl FocusScope {
         }
     }
 
-    /// Create a trapping focus scope (e.g. for a modal dialog).
+    /// Create a trapping modal focus scope (e.g. for a dialog overlay).
     #[inline]
-    pub const fn trap() -> Self {
+    pub const fn modal() -> Self {
         Self {
             trap: true,
             initial: None,
@@ -219,16 +262,31 @@ impl FocusScope {
 
 const MAX_SCOPE_DEPTH: usize = 64;
 
-fn scope_entity_active(world: &World, entity: Entity) -> bool {
+fn scope_node_active(world: &World, entity: Entity) -> bool {
     world.is_alive(entity)
-        && !crate::ui::branch::is_authored_hidden(world, entity)
+        && !crate::ui::branch::is_effectively_hidden(world, entity)
         && !crate::anim::is_exiting(world, entity)
         && crate::ui::retained::enabled(world, entity)
         && !matches!(world.get::<UserState>(entity), Some(UserState::Disabled))
+        && !world.has::<super::InputBlocked>(entity)
+}
+
+fn scope_entity_active(world: &World, entity: Entity) -> bool {
+    world.is_alive(entity)
+        && crate::ui::retained::enabled(world, entity)
+        && InputBranch::scan(world, entity).is_ok_and(|branch| branch.allowed())
 }
 
 fn find_topmost_trap_in_subtree(world: &World, entity: Entity, depth: usize) -> Option<Entity> {
-    if depth >= MAX_SCOPE_DEPTH || !scope_entity_active(world, entity) {
+    if depth >= MAX_SCOPE_DEPTH {
+        return None;
+    }
+    let active = if depth == 0 {
+        scope_entity_active(world, entity)
+    } else {
+        scope_node_active(world, entity)
+    };
+    if !active {
         return None;
     }
     if let Some(children) = world.get::<Children>(entity) {
@@ -242,6 +300,36 @@ fn find_topmost_trap_in_subtree(world: &World, entity: Entity, depth: usize) -> 
         .get::<FocusScope>(entity)
         .filter(|scope| scope.trap)
         .map(|_| entity)
+}
+
+fn find_initial_focus_in_subtree(
+    world: &World,
+    scope: Entity,
+    entity: Entity,
+    depth: usize,
+) -> Option<Entity> {
+    if depth >= MAX_SCOPE_DEPTH {
+        return None;
+    }
+    let active = if depth == 0 {
+        scope_entity_active(world, entity)
+    } else {
+        scope_node_active(world, entity)
+    };
+    if !active {
+        return None;
+    }
+    if world.has::<InitialFocus>(entity) && focus_candidate_eligible(world, entity, Some(scope)) {
+        return Some(entity);
+    }
+    if let Some(children) = world.get::<Children>(entity) {
+        for &child in &children.0 {
+            if let Some(found) = find_initial_focus_in_subtree(world, scope, child, depth + 1) {
+                return Some(found);
+            }
+        }
+    }
+    None
 }
 
 /// Return the topmost live, visible, enabled [`FocusScope`] with `trap == true`.
@@ -263,29 +351,33 @@ pub fn active_focus_trap(world: &World) -> Option<Entity> {
         }
         return None;
     }
-    if let Some(root) = world.resource::<crate::ui::WidgetRoot>() {
+    if let Some(root) = world.resource::<crate::ui::WidgetRoot>()
+        && world.is_alive(root.0)
+    {
         return find_topmost_trap_in_subtree(world, root.0, 0);
+    }
+    if world.resource::<crate::ui::layers::AppLayers>().is_some()
+        || world.resource::<crate::ui::WidgetRoot>().is_some()
+    {
+        return None;
     }
     let mut fallback = None;
     for (entity, scope) in scopes.iter() {
-        if scope.trap
-            && world.is_alive(entity)
-            && crate::ui::retained::enabled(world, entity)
-            && InputBranch::scan(world, entity).is_ok_and(|branch| branch.allowed())
-        {
+        if scope.trap && scope_entity_active(world, entity) {
             fallback = Some(entity);
         }
     }
     fallback
 }
 
-fn focus_candidate_eligible(world: &World, entity: Entity, trap: Option<Entity>) -> bool {
-    world.is_alive(entity)
-        && world.has::<Focusable>(entity)
-        && crate::ui::retained::enabled(world, entity)
-        && InputBranch::scan(world, entity).is_ok_and(|branch| branch.allowed())
+fn focus_observed_valid(world: &World, entity: Entity, trap: Option<Entity>) -> bool {
+    scope_entity_active(world, entity)
         && crate::ui::layers::AppLayers::is_mounted_or_unmanaged(world, entity)
         && trap.is_none_or(|scope| crate::ui::branch::is_in_subtree(world, scope, entity))
+}
+
+fn focus_candidate_eligible(world: &World, entity: Entity, trap: Option<Entity>) -> bool {
+    world.has::<Focusable>(entity) && focus_observed_valid(world, entity, trap)
 }
 
 fn focus_candidate_rect(world: &World, entity: Entity) -> Option<Rect> {
@@ -294,8 +386,40 @@ fn focus_candidate_rect(world: &World, entity: Entity) -> Option<Rect> {
 }
 
 fn resolve_trap_initial(world: &World, scope: Entity) -> Option<Entity> {
-    let initial = world.get::<FocusScope>(scope)?.initial?;
-    focus_candidate_eligible(world, initial, Some(scope)).then_some(initial)
+    if let Some(initial) = world.get::<FocusScope>(scope)?.initial
+        && focus_candidate_eligible(world, initial, Some(scope))
+    {
+        return Some(initial);
+    }
+    if world
+        .storage::<InitialFocus>()
+        .is_some_and(|storage| !storage.is_empty())
+        && let Some(marked) = find_initial_focus_in_subtree(world, scope, scope, 0)
+    {
+        return Some(marked);
+    }
+    first_eligible_in_reading_order(world, Some(scope))
+}
+
+/// Apply pointer-tap focus while respecting any active [`FocusScope`] trap.
+///
+/// Tapping a focusable widget inside the active trap focuses it; tapping
+/// outside the trap or on a non-focusable scrim/background preserves the
+/// current focus instead of clearing it or jumping back to the trap's initial
+/// target.
+pub(crate) fn apply_pointer_tap_focus(world: &mut World, target: Option<Entity>) {
+    if let Some(trap) = active_focus_trap(world) {
+        if let Some(entity) = target
+            && crate::ui::branch::is_in_subtree(world, trap, entity)
+            && let Some(focus) = world.resource_mut::<FocusState>()
+        {
+            focus.focused = Some(entity);
+        }
+        return;
+    }
+    if let Some(focus) = world.resource_mut::<FocusState>() {
+        focus.focused = target;
+    }
 }
 
 fn set_focused(world: &mut World, target: Option<Entity>) {
@@ -334,6 +458,19 @@ fn reading_key(entity: Entity, rect: Rect) -> ReadingKey {
     )
 }
 
+fn reading_key_of(world: &World, entity: Entity) -> ReadingKey {
+    focus_candidate_rect(world, entity)
+        .map(|rect| reading_key(entity, rect))
+        .unwrap_or((i32::MAX, i32::MAX, entity.id, entity.generation))
+}
+
+fn current_eligible_focus(world: &World, trap: Option<Entity>) -> Option<Entity> {
+    world
+        .resource::<FocusState>()
+        .and_then(|focus| focus.focused)
+        .filter(|&entity| focus_candidate_eligible(world, entity, trap))
+}
+
 fn first_eligible_in_reading_order(world: &World, trap: Option<Entity>) -> Option<Entity> {
     let focusables = world.storage::<Focusable>()?;
     let mut best: Option<(Entity, ReadingKey)> = None;
@@ -341,9 +478,7 @@ fn first_eligible_in_reading_order(world: &World, trap: Option<Entity>) -> Optio
         if !focus_candidate_eligible(world, entity, trap) {
             continue;
         }
-        let key = focus_candidate_rect(world, entity)
-            .map(|rect| reading_key(entity, rect))
-            .unwrap_or((i32::MAX, i32::MAX, entity.id, entity.generation));
+        let key = reading_key_of(world, entity);
         if best.is_none_or(|(_, best_key)| key < best_key) {
             best = Some((entity, key));
         }
@@ -430,10 +565,7 @@ fn spatial_score(
 /// exists in that direction. Performs zero heap allocations.
 pub fn move_focus(world: &mut World, direction: FocusDirection) -> Option<Entity> {
     let trap = active_focus_trap(world);
-    let current = world
-        .resource::<FocusState>()
-        .and_then(|focus| focus.focused)
-        .filter(|&entity| focus_candidate_eligible(world, entity, trap));
+    let current = current_eligible_focus(world, trap);
 
     let Some(cur_entity) = current else {
         let initial = trap
@@ -474,16 +606,8 @@ pub fn move_focus(world: &mut World, direction: FocusDirection) -> Option<Entity
 
 fn cycle_focus(world: &mut World, forward: bool) -> Option<Entity> {
     let trap = active_focus_trap(world);
-    let current = world
-        .resource::<FocusState>()
-        .and_then(|focus| focus.focused)
-        .filter(|&entity| focus_candidate_eligible(world, entity, trap));
-
-    let current_key = current.map(|entity| {
-        focus_candidate_rect(world, entity)
-            .map(|rect| reading_key(entity, rect))
-            .unwrap_or((i32::MAX, i32::MAX, entity.id, entity.generation))
-    });
+    let current = current_eligible_focus(world, trap);
+    let current_key = current.map(|entity| reading_key_of(world, entity));
 
     let mut wrap_target: Option<(Entity, ReadingKey)> = None;
     let mut adjacent: Option<(Entity, ReadingKey)> = None;
@@ -493,9 +617,7 @@ fn cycle_focus(world: &mut World, forward: bool) -> Option<Entity> {
             if !focus_candidate_eligible(world, entity, trap) {
                 continue;
             }
-            let key = focus_candidate_rect(world, entity)
-                .map(|rect| reading_key(entity, rect))
-                .unwrap_or((i32::MAX, i32::MAX, entity.id, entity.generation));
+            let key = reading_key_of(world, entity);
 
             if forward {
                 if wrap_target.is_none_or(|(_, k)| key < k) {
@@ -598,9 +720,9 @@ impl DeferredCommands<'_> {
 }
 
 impl crate::ecs::CommandCapacity {
-    /// Reserve deferred focus navigation operations (`focus`, `blur`, `move_focus`,
+    /// Reserve deferred focus operations (`focus`, `blur`, `move_focus`,
     /// `focus_next`, `focus_prev`).
-    pub const fn focus_nav(self, count: usize) -> Self {
+    pub const fn focus(self, count: usize) -> Self {
         self.resource_value::<FocusCommand>(count)
     }
 }

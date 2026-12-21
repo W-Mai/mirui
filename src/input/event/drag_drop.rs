@@ -1,11 +1,14 @@
 //! High-level drag-and-drop protocol built on top of [`GestureEvent`] and
-//! [`HitTestGeometry`].
+//! hit-test geometry.
 //!
-//! Attach [`Draggable`] to drag sources (alongside [`HitTarget`][crate::ui::HitTarget])
-//! and [`DropTarget`] to drop zones sharing the same `group`. During a drag gesture,
-//! MirUI tracks [`DragDropState`] and delivers typed [`DragEnter`], [`DragOver`],
-//! [`DragLeave`], and [`DragDrop`] notifications with zero steady-state heap allocations.
+//! Attach [`Draggable`] to drag sources and [`DropTarget`] to drop zones
+//! sharing a matching `group` (or [`DropTarget::any`]). During a drag gesture,
+//! MirUI tracks [`DragDropState`], publishes reactive updates through
+//! [`DragDropSignal`], and delivers typed [`DragEnter`], [`DragOver`],
+//! [`DragLeave`], and [`Dropped`] notifications with zero steady-state heap
+//! allocations.
 
+use crate::core::reactive::Signal;
 use crate::ecs::{Entity, World};
 use crate::types::Fixed;
 use crate::ui::Parent;
@@ -13,52 +16,71 @@ use crate::ui::Parent;
 use super::contract::{EntityNotification, EntitySource, Event, EventKey};
 use super::gesture::GestureEvent;
 use super::hit_test;
+use super::listeners::InputBranch;
 
 /// Marks an interactive widget as a drag-and-drop source belonging to `group`.
 ///
-/// The optional `payload` word lets game or UI code carry a lightweight item or
+/// [`Draggable`] participates in pointer hit-testing automatically without
+/// requiring a separate [`HitTarget`][crate::ui::HitTarget] marker. The
+/// optional `payload` word lets game or UI code carry a lightweight item or
 /// slot identifier without heap allocation.
 #[crate::component]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub struct Draggable {
-    pub group: u16,
+    pub group: u32,
     pub payload: u64,
 }
 
 impl Draggable {
     /// Create a drag source for `group` with payload `0`.
     #[inline]
-    pub const fn new(group: u16) -> Self {
+    pub const fn new(group: u32) -> Self {
         Self { group, payload: 0 }
     }
 
-    /// Create a drag source for `group` carrying `payload`.
+    /// Set the opaque user payload carried by drag-drop events.
     #[inline]
-    pub const fn with_payload(group: u16, payload: u64) -> Self {
-        Self { group, payload }
-    }
-
-    /// Override the opaque user payload carried by drag-drop events.
-    #[inline]
-    pub const fn payload(mut self, payload: u64) -> Self {
+    pub const fn with_payload(mut self, payload: u64) -> Self {
         self.payload = payload;
         self
     }
 }
 
 /// Marks a widget as a drop destination accepting [`Draggable`] items whose
-/// `group` matches.
+/// `group` matches (or any group when `group` is `None`).
 #[crate::component]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub struct DropTarget {
-    pub group: u16,
+    pub group: Option<u32>,
 }
 
 impl DropTarget {
     /// Create a drop target accepting drags from `group`.
     #[inline]
-    pub const fn new(group: u16) -> Self {
-        Self { group }
+    pub const fn new(group: u32) -> Self {
+        Self { group: Some(group) }
+    }
+
+    /// Create a drop target accepting drags from any group.
+    #[inline]
+    pub const fn any() -> Self {
+        Self { group: None }
+    }
+
+    /// Restrict this drop target to drags matching `group`.
+    #[inline]
+    pub const fn with_group(mut self, group: u32) -> Self {
+        self.group = Some(group);
+        self
+    }
+
+    /// Return `true` when this target accepts a drag belonging to `group`.
+    #[inline]
+    pub const fn accepts(self, group: u32) -> bool {
+        match self.group {
+            Some(expected) => expected == group,
+            None => true,
+        }
     }
 }
 
@@ -66,10 +88,12 @@ impl DropTarget {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct DragEnter {
     pub source: Entity,
-    pub group: u16,
+    pub group: u32,
     pub payload: u64,
     pub x: Fixed,
     pub y: Fixed,
+    pub local_x: Fixed,
+    pub local_y: Fixed,
 }
 
 impl Event for DragEnter {
@@ -82,10 +106,12 @@ impl Event for DragEnter {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct DragOver {
     pub source: Entity,
-    pub group: u16,
+    pub group: u32,
     pub payload: u64,
     pub x: Fixed,
     pub y: Fixed,
+    pub local_x: Fixed,
+    pub local_y: Fixed,
 }
 
 impl Event for DragOver {
@@ -98,7 +124,7 @@ impl Event for DragOver {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct DragLeave {
     pub source: Entity,
-    pub group: u16,
+    pub group: u32,
     pub payload: u64,
 }
 
@@ -110,15 +136,17 @@ impl Event for DragLeave {
 
 /// Delivered to a [`DropTarget`] when a compatible drag is released over it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct DragDrop {
+pub struct Dropped {
     pub source: Entity,
-    pub group: u16,
+    pub group: u32,
     pub payload: u64,
     pub x: Fixed,
     pub y: Fixed,
+    pub local_x: Fixed,
+    pub local_y: Fixed,
 }
 
-impl Event for DragDrop {
+impl Event for Dropped {
     type Route = EntityNotification;
     type Source = EntitySource;
     type Options = ();
@@ -130,7 +158,7 @@ pub trait DropSelectors: crate::ecs::Component {
     const DragEnter: EventKey<DragEnter> = DragEnter::EVENT;
     const DragOver: EventKey<DragOver> = DragOver::EVENT;
     const DragLeave: EventKey<DragLeave> = DragLeave::EVENT;
-    const DragDrop: EventKey<DragDrop> = DragDrop::EVENT;
+    const Dropped: EventKey<Dropped> = Dropped::EVENT;
 }
 
 impl<W: crate::ecs::Component> DropSelectors for W {}
@@ -139,7 +167,7 @@ impl<W: crate::ecs::Component> DropSelectors for W {}
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ActiveDrag {
     pub source: Entity,
-    pub group: u16,
+    pub group: u32,
     pub payload: u64,
     pub x: Fixed,
     pub y: Fixed,
@@ -148,8 +176,8 @@ pub struct ActiveDrag {
 
 /// World resource tracking the active drag-and-drop session (if any).
 ///
-/// Views and systems can read `res!(DragDropState)` to render drag ghosts or
-/// highlight eligible [`DropTarget`] slots without manual pointer tracking.
+/// Systems and imperative code can read `res!(DragDropState)`, while
+/// declarative `ui!` views can subscribe reactively via [`DragDropSignal`].
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct DragDropState {
     pub active: Option<ActiveDrag>,
@@ -167,6 +195,119 @@ impl DragDropState {
     pub const fn is_dragging(&self) -> bool {
         self.active.is_some()
     }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct DragSession {
+    source: Entity,
+    group: u32,
+    payload: u64,
+    hovered_target: Option<Entity>,
+}
+
+impl DragSession {
+    #[inline]
+    const fn from_active(active: ActiveDrag) -> Self {
+        Self {
+            source: active.source,
+            group: active.group,
+            payload: active.payload,
+            hovered_target: active.hovered_target,
+        }
+    }
+}
+
+/// Reactive drag-and-drop state resource published by [`App`][crate::app::App].
+///
+/// Updates automatically whenever a drag session starts, moves, changes its
+/// hovered [`DropTarget`], or ends so `#[compose]` views can declaratively
+/// drive drag ghosts and drop-zone highlights with zero steady-state heap
+/// allocations.
+///
+/// High-frequency pointer coordinates (`get`) are tracked separately from
+/// coarse session/hover state (`is_dragging`, `is_dragging_group`,
+/// `hovered_target`, `is_hovering`), so drop-zone highlights do not re-evaluate
+/// while the pointer moves within the same target.
+#[derive(Clone)]
+pub struct DragDropSignal {
+    active: Signal<Option<ActiveDrag>>,
+    session: Signal<Option<DragSession>>,
+}
+
+impl DragDropSignal {
+    pub(crate) fn new(initial: Option<ActiveDrag>) -> Self {
+        Self {
+            active: Signal::new(initial),
+            session: Signal::new(initial.map(DragSession::from_active)),
+        }
+    }
+
+    /// Read the active drag session (including live `(x, y)` coordinates) and
+    /// subscribe the active reactive owner.
+    pub fn get(&self) -> Option<ActiveDrag> {
+        self.active.get()
+    }
+
+    /// Read the active drag session without creating a reactive dependency.
+    pub fn get_untracked(&self) -> Option<ActiveDrag> {
+        self.active.get_untracked()
+    }
+
+    /// Return `true` while a drag-and-drop session is active (subscribes only
+    /// to session/hover transitions, not per-pixel pointer motion).
+    pub fn is_dragging(&self) -> bool {
+        self.session.get().is_some()
+    }
+
+    /// Return `true` while an active drag matching `group` is in progress
+    /// (subscribes only to session/hover transitions).
+    pub fn is_dragging_group(&self, group: u32) -> bool {
+        self.session
+            .get()
+            .is_some_and(|session| session.group == group)
+    }
+
+    /// Return the currently hovered [`DropTarget`] entity, if any (subscribes
+    /// only to session/hover transitions).
+    pub fn hovered_target(&self) -> Option<Entity> {
+        self.session
+            .get()
+            .and_then(|session| session.hovered_target)
+    }
+
+    /// Return `true` while the active drag hovers `target` (subscribes only to
+    /// session/hover transitions).
+    pub fn is_hovering(&self, target: Entity) -> bool {
+        self.hovered_target() == Some(target)
+    }
+
+    pub(crate) fn publish(&self, next: Option<ActiveDrag>) -> bool {
+        let mut changed = false;
+        if self.active.get_untracked() != next {
+            self.active.set(next);
+            changed = true;
+        }
+        let next_session = next.map(DragSession::from_active);
+        if self.session.get_untracked() != next_session {
+            self.session.set(next_session);
+            changed = true;
+        }
+        changed
+    }
+}
+
+impl Default for DragDropSignal {
+    fn default() -> Self {
+        Self::new(None)
+    }
+}
+
+#[derive(Clone, Copy)]
+enum DropEventKind {
+    Enter,
+    Over,
+    Leave,
+    Dropped,
 }
 
 fn find_draggable(world: &World, start: Entity) -> Option<(Entity, Draggable)> {
@@ -189,15 +330,87 @@ fn find_draggable(world: &World, start: Entity) -> Option<(Entity, Draggable)> {
     None
 }
 
-fn notify<E: Event<Route = EntityNotification, Source = EntitySource>>(
-    world: &mut World,
-    target: Entity,
-    event: E,
-) {
+fn active_drag(world: &World) -> Option<ActiveDrag> {
+    world
+        .resource::<DragDropState>()
+        .and_then(|state| state.active)
+}
+
+fn target_is_active(world: &World, entity: Entity) -> bool {
+    world.is_alive(entity)
+        && crate::ui::retained::enabled(world, entity)
+        && InputBranch::scan(world, entity).is_ok_and(|branch| branch.allowed())
+}
+
+fn source_is_active(world: &World, source: Entity) -> bool {
+    world.has::<Draggable>(source) && target_is_active(world, source)
+}
+
+fn session_matches_target(world: &World, source: Entity, target: Entity) -> bool {
+    source == target || crate::ui::branch::is_in_subtree(world, source, target)
+}
+
+fn emit_drop_event(world: &mut World, target: Entity, active: ActiveDrag, kind: DropEventKind) {
     if !world.is_alive(target) {
         return;
     }
-    if let Err(error) = super::emission::submit_if_listened(world, target, event) {
+    let result = match kind {
+        DropEventKind::Leave => super::emission::submit_if_listened(
+            world,
+            target,
+            DragLeave {
+                source: active.source,
+                group: active.group,
+                payload: active.payload,
+            },
+        ),
+        DropEventKind::Enter | DropEventKind::Over | DropEventKind::Dropped => {
+            let (local_x, local_y) = hit_test::local_point(world, target, active.x, active.y);
+            match kind {
+                DropEventKind::Enter => super::emission::submit_if_listened(
+                    world,
+                    target,
+                    DragEnter {
+                        source: active.source,
+                        group: active.group,
+                        payload: active.payload,
+                        x: active.x,
+                        y: active.y,
+                        local_x,
+                        local_y,
+                    },
+                ),
+                DropEventKind::Over => super::emission::submit_if_listened(
+                    world,
+                    target,
+                    DragOver {
+                        source: active.source,
+                        group: active.group,
+                        payload: active.payload,
+                        x: active.x,
+                        y: active.y,
+                        local_x,
+                        local_y,
+                    },
+                ),
+                DropEventKind::Dropped => super::emission::submit_if_listened(
+                    world,
+                    target,
+                    Dropped {
+                        source: active.source,
+                        group: active.group,
+                        payload: active.payload,
+                        x: active.x,
+                        y: active.y,
+                        local_x,
+                        local_y,
+                    },
+                ),
+                DropEventKind::Leave => unreachable!(),
+            }
+        }
+    };
+    if let Err(error) = result {
         crate::warn!(target: "mirui::event::drag_drop", "drag-drop notification skipped: {:?}", error);
     }
 }
@@ -208,33 +421,54 @@ fn store_active(world: &mut World, active: Option<ActiveDrag>) {
     } else if active.is_some() {
         world.insert_resource(DragDropState { active });
     }
+    if let Some(signal) = world.resource::<DragDropSignal>() {
+        signal.publish(active);
+    }
+}
+
+fn cancel_session(world: &mut World, active: ActiveDrag) {
+    store_active(world, None);
+    if let Some(prev) = active.hovered_target {
+        emit_drop_event(world, prev, active, DropEventKind::Leave);
+    }
+}
+
+impl ActiveDrag {
+    fn update_hover(
+        &mut self,
+        world: &mut World,
+        x: Fixed,
+        y: Fixed,
+        next_target: Option<Entity>,
+        keep_active: bool,
+    ) {
+        let prev_target = self.hovered_target;
+        self.x = x;
+        self.y = y;
+        self.hovered_target = next_target;
+        store_active(world, keep_active.then_some(*self));
+        if prev_target != next_target {
+            if let Some(prev) = prev_target {
+                emit_drop_event(world, prev, *self, DropEventKind::Leave);
+            }
+            if let Some(next) = next_target {
+                emit_drop_event(world, next, *self, DropEventKind::Enter);
+            }
+        }
+    }
 }
 
 /// Clean up an active drag-and-drop session when `root` (containing either the
 /// dragged source or the currently hovered drop target) is hidden, detached, or
 /// retired.
 pub(crate) fn retire_subtree(world: &mut World, root: Entity) {
-    let Some(mut active) = world
-        .resource::<DragDropState>()
-        .and_then(|state| state.active)
-    else {
+    let Some(mut active) = active_drag(world) else {
         return;
     };
     let source_retired = !world.is_alive(active.source)
         || crate::ui::branch::is_in_subtree(world, root, active.source);
     if source_retired {
-        store_active(world, None);
-        if let Some(prev) = active.hovered_target {
-            notify(
-                world,
-                prev,
-                DragLeave {
-                    source: active.source,
-                    group: active.group,
-                    payload: active.payload,
-                },
-            );
-        }
+        cancel_session(world, active);
         return;
     }
     if let Some(prev) = active.hovered_target
@@ -242,45 +476,22 @@ pub(crate) fn retire_subtree(world: &mut World, root: Entity) {
     {
         active.hovered_target = None;
         store_active(world, Some(active));
-        notify(
-            world,
-            prev,
-            DragLeave {
-                source: active.source,
-                group: active.group,
-                payload: active.payload,
-            },
-        );
+        emit_drop_event(world, prev, active, DropEventKind::Leave);
     }
 }
 
 /// Clean up an active drag session on cancellation even if the dragged source
 /// was hidden, disabled, or retired mid-drag.
 pub(crate) fn observe_cancel(world: &mut World, gesture_target: Entity) {
-    let Some(active) = world
-        .resource::<DragDropState>()
-        .and_then(|state| state.active)
-    else {
+    let Some(active) = active_drag(world) else {
         return;
     };
-    let matches = active.source == gesture_target
-        || crate::ui::branch::is_in_subtree(world, active.source, gesture_target)
-        || !world.is_alive(active.source);
+    let matches = session_matches_target(world, active.source, gesture_target)
+        || !source_is_active(world, active.source);
     if !matches {
         return;
     }
-    store_active(world, None);
-    if let Some(prev) = active.hovered_target {
-        notify(
-            world,
-            prev,
-            DragLeave {
-                source: active.source,
-                group: active.group,
-                payload: active.payload,
-            },
-        );
-    }
+    cancel_session(world, active);
 }
 
 /// Observe one recognized [`GestureEvent`] and emit drag-and-drop notifications
@@ -291,172 +502,71 @@ pub(crate) fn observe_gesture(world: &mut World, event: &GestureEvent) {
             let Some((source, drag)) = find_draggable(world, target) else {
                 return;
             };
-            // Cancel any stale prior session cleanly before beginning a new one.
-            if let Some(prev_session) = world
-                .resource::<DragDropState>()
-                .and_then(|state| state.active)
-                && let Some(prev_target) = prev_session.hovered_target
+            if !source_is_active(world, source)
+                || (target != source && !target_is_active(world, target))
             {
-                notify(
-                    world,
-                    prev_target,
-                    DragLeave {
-                        source: prev_session.source,
-                        group: prev_session.group,
-                        payload: prev_session.payload,
-                    },
-                );
+                return;
+            }
+            // Cancel any stale prior session cleanly before beginning a new one.
+            if let Some(prev_session) = active_drag(world) {
+                cancel_session(world, prev_session);
             }
             let hovered = hit_test::hit_test_drop_target(world, x, y, drag.group, source);
-            store_active(
-                world,
-                Some(ActiveDrag {
-                    source,
-                    group: drag.group,
-                    payload: drag.payload,
-                    x,
-                    y,
-                    hovered_target: hovered,
-                }),
-            );
+            let mut active = ActiveDrag {
+                source,
+                group: drag.group,
+                payload: drag.payload,
+                x,
+                y,
+                hovered_target: None,
+            };
+            active.update_hover(world, x, y, hovered, true);
             if let Some(drop_target) = hovered {
-                notify(
-                    world,
-                    drop_target,
-                    DragEnter {
-                        source,
-                        group: drag.group,
-                        payload: drag.payload,
-                        x,
-                        y,
-                    },
-                );
-                notify(
-                    world,
-                    drop_target,
-                    DragOver {
-                        source,
-                        group: drag.group,
-                        payload: drag.payload,
-                        x,
-                        y,
-                    },
-                );
+                emit_drop_event(world, drop_target, active, DropEventKind::Over);
             }
         }
         GestureEvent::DragMove { x, y, target, .. } => {
-            let Some(mut active) = world
-                .resource::<DragDropState>()
-                .and_then(|state| state.active)
-            else {
+            let Some(mut active) = active_drag(world) else {
                 return;
             };
-            if active.source != target
-                && !crate::ui::branch::is_in_subtree(world, active.source, target)
-            {
+            if !source_is_active(world, active.source) {
+                cancel_session(world, active);
+                return;
+            }
+            if !session_matches_target(world, active.source, target) {
+                return;
+            }
+            if target != active.source && !target_is_active(world, target) {
+                cancel_session(world, active);
                 return;
             }
             let next_target =
                 hit_test::hit_test_drop_target(world, x, y, active.group, active.source);
-            let prev_target = active.hovered_target;
-            active.x = x;
-            active.y = y;
-            active.hovered_target = next_target;
-            store_active(world, Some(active));
-            if prev_target != next_target {
-                if let Some(prev) = prev_target {
-                    notify(
-                        world,
-                        prev,
-                        DragLeave {
-                            source: active.source,
-                            group: active.group,
-                            payload: active.payload,
-                        },
-                    );
-                }
-                if let Some(next) = next_target {
-                    notify(
-                        world,
-                        next,
-                        DragEnter {
-                            source: active.source,
-                            group: active.group,
-                            payload: active.payload,
-                            x,
-                            y,
-                        },
-                    );
-                }
-            }
+            active.update_hover(world, x, y, next_target, true);
             if let Some(next) = next_target {
-                notify(
-                    world,
-                    next,
-                    DragOver {
-                        source: active.source,
-                        group: active.group,
-                        payload: active.payload,
-                        x,
-                        y,
-                    },
-                );
+                emit_drop_event(world, next, active, DropEventKind::Over);
             }
         }
         GestureEvent::DragEnd { x, y, target, .. } => {
-            let Some(active) = world
-                .resource::<DragDropState>()
-                .and_then(|state| state.active)
-            else {
+            let Some(mut active) = active_drag(world) else {
                 return;
             };
-            if active.source != target
-                && !crate::ui::branch::is_in_subtree(world, active.source, target)
-            {
+            if !source_is_active(world, active.source) {
+                cancel_session(world, active);
+                return;
+            }
+            if !session_matches_target(world, active.source, target) {
+                return;
+            }
+            if target != active.source && !target_is_active(world, target) {
+                cancel_session(world, active);
                 return;
             }
             let final_target =
                 hit_test::hit_test_drop_target(world, x, y, active.group, active.source);
-            let prev_target = active.hovered_target;
-            store_active(world, None);
-            if prev_target != final_target {
-                if let Some(prev) = prev_target {
-                    notify(
-                        world,
-                        prev,
-                        DragLeave {
-                            source: active.source,
-                            group: active.group,
-                            payload: active.payload,
-                        },
-                    );
-                }
-                if let Some(next) = final_target {
-                    notify(
-                        world,
-                        next,
-                        DragEnter {
-                            source: active.source,
-                            group: active.group,
-                            payload: active.payload,
-                            x,
-                            y,
-                        },
-                    );
-                }
-            }
+            active.update_hover(world, x, y, final_target, false);
             if let Some(target_entity) = final_target {
-                notify(
-                    world,
-                    target_entity,
-                    DragDrop {
-                        source: active.source,
-                        group: active.group,
-                        payload: active.payload,
-                        x,
-                        y,
-                    },
-                );
+                emit_drop_event(world, target_entity, active, DropEventKind::Dropped);
             }
         }
         GestureEvent::DragCancel { target, .. } => {

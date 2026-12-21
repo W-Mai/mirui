@@ -212,17 +212,73 @@ fn has_active_primary_recognizers(world: &World, pointer: (PointerKind, u8)) -> 
             .is_some_and(|system| system.recognizer.has_active_pointer(pointer))
 }
 
+fn is_single_gesture_kind(kind: ::core::any::TypeId) -> bool {
+    kind == ::core::any::TypeId::of::<gesture::Tap>()
+        || kind == ::core::any::TypeId::of::<gesture::DragStart>()
+        || kind == ::core::any::TypeId::of::<gesture::DragMove>()
+        || kind == ::core::any::TypeId::of::<gesture::DragEnd>()
+        || kind == ::core::any::TypeId::of::<gesture::DragCancel>()
+        || kind == ::core::any::TypeId::of::<gesture::LongPress>()
+}
+
+fn is_multi_gesture_kind(kind: ::core::any::TypeId) -> bool {
+    kind == ::core::any::TypeId::of::<gesture::Pinch>()
+        || kind == ::core::any::TypeId::of::<gesture::Rotate>()
+}
+
+fn entity_has_view_gesture_hook(
+    world: &World,
+    entity: Entity,
+    matches_kind: fn(::core::any::TypeId) -> bool,
+) -> bool {
+    let Some(registry) = world.resource::<crate::ui::view::ViewRegistry>() else {
+        return false;
+    };
+    for view in registry.iter() {
+        if view
+            .component_filter()
+            .is_some_and(|kind| !world.has_type(entity, kind))
+        {
+            continue;
+        }
+        let Some(inputs) = view.inputs() else {
+            continue;
+        };
+        if !crate::ui::lifecycle::view_input_ready(world, entity, view.registration_id()) {
+            continue;
+        }
+        let Ok(inputs) = inputs.try_borrow() else {
+            continue;
+        };
+        let view_input::InputState::Ready(inputs) = &*inputs else {
+            continue;
+        };
+        if inputs
+            .hooks
+            .iter()
+            .any(|hook| hook.gesture && matches_kind(hook.callback.kind()))
+        {
+            return true;
+        }
+    }
+    false
+}
+
 fn entity_has_single_gesture_listener(world: &World, entity: Entity) -> bool {
     world.has::<drag_drop::Draggable>(entity)
         || runtime::has_entity_listener::<gesture::Tap>(world, entity).unwrap_or(false)
         || runtime::has_entity_listener::<gesture::DragStart>(world, entity).unwrap_or(false)
         || runtime::has_entity_listener::<gesture::DragMove>(world, entity).unwrap_or(false)
+        || runtime::has_entity_listener::<gesture::DragEnd>(world, entity).unwrap_or(false)
+        || runtime::has_entity_listener::<gesture::DragCancel>(world, entity).unwrap_or(false)
         || runtime::has_entity_listener::<gesture::LongPress>(world, entity).unwrap_or(false)
+        || entity_has_view_gesture_hook(world, entity, is_single_gesture_kind)
 }
 
 fn entity_has_multi_gesture_listener(world: &World, entity: Entity) -> bool {
     runtime::has_entity_listener::<gesture::Pinch>(world, entity).unwrap_or(false)
         || runtime::has_entity_listener::<gesture::Rotate>(world, entity).unwrap_or(false)
+        || entity_has_view_gesture_hook(world, entity, is_multi_gesture_kind)
 }
 
 /// Returns a common ancestor listening to `Pinch` or `Rotate` when two fingers
@@ -271,11 +327,19 @@ fn resolve_multi_gesture_target(world: &World, a: Entity, b: Entity) -> Option<E
     }
 
     let mut anc = lca;
+    let mut depth = 0;
     while let Some(node) = anc {
+        if depth >= MAX_DEPTH {
+            return None;
+        }
         if entity_has_multi_gesture_listener(world, node) {
             return Some(node);
         }
+        if entity_has_single_gesture_listener(world, node) {
+            return None;
+        }
         anc = world.get::<Parent>(node).map(|parent| parent.0);
+        depth += 1;
     }
     None
 }
@@ -432,6 +496,18 @@ pub(crate) fn deliver_input(
             dispatch_pending_gestures(world, now_ms);
             return;
         }
+    }
+    if matches!(
+        event,
+        InputEvent::Key { .. }
+            | InputEvent::ClipboardInput(_)
+            | InputEvent::TextInput(_)
+            | InputEvent::TextCommitted(_)
+    ) {
+        if let Err(error) = crate::ui::delivery::flush(world) {
+            crate::warn!("pre-input focus flush failed: {:?}", error);
+        }
+        crate::core::reactive::flush_signal_dirty(world);
     }
     dispatch_prepared_input(world, root, event, now_ms, width, height);
     if let Err(error) = crate::ui::delivery::flush(world) {
@@ -921,20 +997,25 @@ pub(crate) fn retire_subtree_interaction(world: &mut World, root: Entity) {
     crate::ui::state::clear_subtree_interaction_states(world, root);
 }
 
-pub(crate) fn entity_or_ancestor_disabled(world: &World, entity: Entity) -> bool {
-    if crate::anim::is_exiting_in_tree(world, entity) {
-        return true;
-    }
-    let mut cur = Some(entity);
-    while let Some(e) = cur {
-        if matches!(world.get::<UserState>(e), Some(UserState::Disabled))
-            || world.has::<listeners::InputBlocked>(e)
+pub(crate) fn entity_or_ancestor_disabled_or_blocked(world: &World, mut entity: Entity) -> bool {
+    let limit = world.live_entity_count();
+    for _ in 0..=limit {
+        if matches!(world.get::<UserState>(entity), Some(UserState::Disabled))
+            || world.has::<listeners::InputBlocked>(entity)
         {
             return true;
         }
-        cur = world.get::<Parent>(e).map(|p| p.0);
+        let Some(parent) = world.get::<Parent>(entity) else {
+            return false;
+        };
+        entity = parent.0;
     }
-    false
+    true
+}
+
+pub(crate) fn entity_or_ancestor_disabled(world: &World, entity: Entity) -> bool {
+    crate::anim::is_exiting_in_tree(world, entity)
+        || entity_or_ancestor_disabled_or_blocked(world, entity)
 }
 
 /// Spelled-out bubble control for `on EventKind` body return values.

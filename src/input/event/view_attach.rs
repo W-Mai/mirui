@@ -59,7 +59,11 @@ impl Attachment {
         }
         match self {
             Self::Composition(compose) => {
-                compose(&mut UiScope::new(world, entity));
+                let _ = crate::ui::id::with_widget_batch(world, entity, |world| {
+                    compose(&mut UiScope::new(world, entity));
+                    Ok::<(), ::core::convert::Infallible>(())
+                });
+                super::runtime::observe_focus(world);
                 world.is_alive(entity)
             }
             Self::Callback(callback) => callback.invoke(world, entity),

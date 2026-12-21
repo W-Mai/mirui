@@ -53,15 +53,40 @@ impl MiruiRune {
             } else {
                 quote!(#host::#event)
             };
+            let resolved_selector = quote! {
+                {
+                    #[allow(unused_imports)]
+                    use ::mirui::input::event::drag_drop::DropSelectors as _;
+                    #[allow(unused_imports)]
+                    use ::mirui::input::event::focus::FocusSelectors as _;
+                    #[allow(unused_imports)]
+                    use ::mirui::input::event::gesture::GestureSelectors as _;
+                    #[allow(unused_imports)]
+                    use ::mirui::input::event::hover::HoverSelectors as _;
+                    #[allow(unused_imports)]
+                    use ::mirui::input::event::input::InputSelectors as _;
+                    #[allow(unused_imports)]
+                    use ::mirui::input::event::layout::LayoutSelectors as _;
+                    #[allow(unused_imports)]
+                    use ::mirui::input::event::press::PressSelectors as _;
+                    #[allow(unused_imports)]
+                    use ::mirui::input::event::scroll::ScrollSelectors as _;
+                    #[allow(unused_imports)]
+                    use ::mirui::ui::clipboard::ClipboardSelectors as _;
+                    #[allow(unused_imports)]
+                    use ::mirui::ui::selection::SelectionSelectors as _;
+                    #selector
+                }
+            };
             let options = &handler.options;
             let binding = if options.is_empty() {
                 quote! {
-                    let #key = #selector;
+                    let #key = #resolved_selector;
                     #install
                 }
             } else {
                 quote! {
-                    match (#selector).configure((#(#options,)*)) {
+                    match (#resolved_selector).configure((#(#options,)*)) {
                         ::core::result::Result::Ok(#key) => { #install }
                         ::core::result::Result::Err(error) => {
                             ::mirui::warn!(
@@ -75,15 +100,6 @@ impl MiruiRune {
             };
             tokens.extend(quote! {
                 {
-                    #[allow(unused_imports)]
-                    use ::mirui::input::event::gesture::GestureSelectors as _;
-                    #[allow(unused_imports)]
-                    use ::mirui::input::event::input::InputSelectors as _;
-                    #[allow(unused_imports)]
-                    use ::mirui::input::event::layout::LayoutSelectors as _;
-                    #[allow(unused_imports)]
-                    use ::mirui::ui::selection::SelectionSelectors as _;
-                    use ::mirui::ui::clipboard::ClipboardSelectors as _;
                     #binding
                 }
             });

@@ -385,7 +385,7 @@ fn pinch_recognised_when_distance_grows() {
 
     // f0 at (100, 100), f1 at (200, 100) → initial dist 100.
     down(&mut rec, 0, 100, 100, 0, Some(target), &mut events);
-    down(&mut rec, 1, 200, 100, 5, None, &mut events);
+    down(&mut rec, 1, 200, 100, 5, Some(target), &mut events);
     events.clear();
 
     // Pull f1 to (300, 100) → dist 200, scale 2.0, well over threshold.
@@ -420,7 +420,7 @@ fn rotate_recognised_when_angle_changes() {
 
     // Two fingers on horizontal axis, separated by 100 px.
     down(&mut rec, 0, 100, 100, 0, Some(target), &mut events);
-    down(&mut rec, 1, 200, 100, 5, None, &mut events);
+    down(&mut rec, 1, 200, 100, 5, Some(target), &mut events);
     events.clear();
 
     // Rotate the pair 90° — f1 moves to (150, 50), f0 to (150, 150).
@@ -481,7 +481,7 @@ fn lift_one_of_two_fingers_ends_multi_touch() {
     let target = entity(13);
 
     down(&mut rec, 0, 100, 100, 0, Some(target), &mut events);
-    down(&mut rec, 1, 200, 100, 5, None, &mut events);
+    down(&mut rec, 1, 200, 100, 5, Some(target), &mut events);
     motion(&mut rec, 1, 300, 100, 20, &mut events); // pinch active
     events.clear();
 
@@ -660,5 +660,128 @@ fn cancel_or_scroll_claim_only_affects_the_matching_pointer() {
         events.buffer.as_slice(),
         [GestureEvent::DragEnd { target, .. }] if *target == action
     ));
+    assert_eq!(rec.state, GestureState::Idle);
+}
+
+#[test]
+fn second_finger_on_empty_background_does_not_hijack_button_tap_or_drag() {
+    let mut rec = GestureRecognizer::new();
+    let mut events = GestureEvents::new();
+    let btn = entity(40);
+
+    // 1. Tap on btn while second finger touches empty background (None).
+    down(&mut rec, 0, 20, 20, 0, Some(btn), &mut events);
+    down(&mut rec, 1, 200, 200, 5, None, &mut events);
+    assert_eq!(
+        rec.state,
+        GestureState::Pending,
+        "targetless second finger must not promote button press into MultiPending"
+    );
+    motion(&mut rec, 1, 250, 200, 10, &mut events);
+    up(&mut rec, 1, 250, 200, 15, &mut events);
+    assert!(events.buffer.is_empty());
+
+    up(&mut rec, 0, 20, 20, 25, &mut events);
+    assert!(matches!(
+        events.buffer.as_slice(),
+        [GestureEvent::Tap { target, .. }] if *target == btn
+    ));
+    assert_eq!(rec.state, GestureState::Idle);
+    events.clear();
+
+    // 2. Drag on btn starting after second finger landed on empty background.
+    down(&mut rec, 0, 20, 20, 40, Some(btn), &mut events);
+    down(&mut rec, 1, 200, 200, 45, None, &mut events);
+    motion(&mut rec, 0, 50, 20, 55, &mut events);
+    assert!(
+        events
+            .buffer
+            .iter()
+            .any(|e| matches!(e, GestureEvent::DragStart { target, .. } if *target == btn))
+    );
+    events.clear();
+    up(&mut rec, 0, 50, 20, 70, &mut events);
+    assert!(matches!(
+        events.buffer.as_slice(),
+        [GestureEvent::DragEnd { target, .. }] if *target == btn
+    ));
+    assert_eq!(rec.state, GestureState::Idle);
+}
+
+#[test]
+fn release_finger_under_external_scroll_claimed_clears_multi_state() {
+    let mut rec = GestureRecognizer::new();
+    let mut events = GestureEvents::new();
+    let canvas = entity(41);
+    let side_btn = entity(42);
+
+    // Pair fingers 0 and 1 into MultiPending, plus an independent finger 2 on side_btn.
+    down(&mut rec, 0, 100, 100, 0, Some(canvas), &mut events);
+    down(&mut rec, 1, 200, 100, 5, Some(canvas), &mut events);
+    down(&mut rec, 2, 10, 10, 8, Some(side_btn), &mut events);
+    assert_eq!(rec.state, GestureState::MultiPending);
+
+    // External scroll claim while Multi pair is active; releasing finger 0 must clear `multi`.
+    rec.scroll_claimed = true;
+    up(&mut rec, 0, 100, 100, 20, &mut events);
+    assert_eq!(
+        rec.state,
+        GestureState::Pending,
+        "releasing a multi finger under scroll_claimed must clear self.multi"
+    );
+    assert_eq!(rec.captured_target(), Some(side_btn));
+
+    // Releasing the remaining finger resets scroll_claimed and returns to Idle.
+    up(&mut rec, 2, 10, 10, 30, &mut events);
+    assert_eq!(rec.state, GestureState::Idle);
+    assert!(!rec.scroll_claimed);
+}
+
+#[cfg(feature = "std")]
+#[test]
+fn concurrent_multi_pointer_pinch_rotate_and_drag_zero_alloc() {
+    let mut rec = GestureRecognizer::new();
+    let mut events = GestureEvents::new();
+    events.buffer.reserve(8);
+    let canvas = entity(50);
+    let stick = entity(51);
+
+    // Warm up slots before measuring steady-state multi-pointer allocations.
+    down(&mut rec, 0, 100, 100, 0, Some(canvas), &mut events);
+    down(&mut rec, 1, 200, 100, 5, Some(canvas), &mut events);
+    down(&mut rec, 2, 20, 20, 8, Some(stick), &mut events);
+    motion(&mut rec, 2, 50, 20, 12, &mut events);
+    events.clear();
+
+    let allocs = crate::test_support::tracked_allocations(|| {
+        for step in 0..8 {
+            let t = 20 + step * 16;
+            motion(
+                &mut rec,
+                0,
+                90 - step as i32 * 4,
+                100 + step as i32 * 5,
+                t,
+                &mut events,
+            );
+            motion(
+                &mut rec,
+                1,
+                210 + step as i32 * 4,
+                100 - step as i32 * 5,
+                t + 4,
+                &mut events,
+            );
+            motion(&mut rec, 2, 55 + step as i32 * 3, 20, t + 8, &mut events);
+            events.clear();
+        }
+        up(&mut rec, 0, 60, 140, 200, &mut events);
+        up(&mut rec, 2, 80, 20, 210, &mut events);
+        events.clear();
+    });
+    assert_eq!(
+        allocs, 0,
+        "concurrent multi-pointer pinch/rotate/drag recognition must not allocate"
+    );
     assert_eq!(rec.state, GestureState::Idle);
 }

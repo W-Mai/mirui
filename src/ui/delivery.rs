@@ -54,6 +54,24 @@ pub(crate) fn dispatch_input(
     height: u16,
 ) -> Result<bool, ListenerError> {
     use crate::input::event::input::{InputEvent, Key};
+    if matches!(
+        event,
+        InputEvent::Key { .. }
+            | InputEvent::ClipboardInput(_)
+            | InputEvent::TextInput(_)
+            | InputEvent::TextCommitted(_)
+    ) {
+        let before = world
+            .resource::<FocusState>()
+            .and_then(|focus| focus.focused);
+        runtime::observe_focus(world);
+        let after = world
+            .resource::<FocusState>()
+            .and_then(|focus| focus.focused);
+        if after != before && super::text_input::has_active_or_possible(world) {
+            super::text_input::flush(world);
+        }
+    }
     match event {
         InputEvent::ClipboardInput(input) => {
             if let Some(target) = world
@@ -125,18 +143,20 @@ pub fn dispatch_gesture(
     prepare(world);
     let branch = InputBranch::scan(world, event.target())?;
     if branch.is_hidden() || !crate::ui::retained::enabled(world, event.target()) {
-        if matches!(event, GestureEvent::DragCancel { .. }) {
+        if matches!(
+            event,
+            GestureEvent::DragMove { .. }
+                | GestureEvent::DragEnd { .. }
+                | GestureEvent::DragCancel { .. }
+        ) {
             crate::input::event::drag_drop::observe_cancel(world, event.target());
         }
         return Ok(BubbleControl::Allow);
     }
     let _owner_scope = crate::core::reactive::OwnerGuard::enter(world);
     let origin = crate::ui::retained::InputLease::capture(world, event.target());
-    if matches!(event, GestureEvent::Tap { .. })
-        && !branch.preserves_pointer_focus()
-        && let Some(focus) = world.resource_mut::<FocusState>()
-    {
-        focus.focused = branch.focus_target();
+    if matches!(event, GestureEvent::Tap { .. }) && !branch.preserves_pointer_focus() {
+        crate::input::event::focus::apply_pointer_tap_focus(world, branch.focus_target());
     }
     multi_tap::observe_gesture(world, event, now_ms);
     crate::input::event::drag_drop::observe_gesture(world, event);

@@ -372,6 +372,15 @@ impl ViewInputGuard {
     }
 }
 
+pub(crate) fn view_input_ready(world: &World, entity: Entity, registration: u64) -> bool {
+    let Some(plan) = input_attach_plan(world) else {
+        return false;
+    };
+    plan.iter()
+        .find(|hook| hook.registration == registration)
+        .is_some_and(|hook| hook.ready(world, entity))
+}
+
 pub(crate) fn view_input_guard(
     world: &World,
     entity: Entity,

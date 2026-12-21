@@ -302,6 +302,12 @@ pub(crate) fn active_press_pointer(world: &World) -> Option<(super::input::Point
     runtime(world).and_then(|runtime| runtime.press.active_pointer())
 }
 
+pub(crate) fn observe_focus(world: &mut World) {
+    if let Some(runtime) = runtime(world) {
+        runtime.focus.observe(world);
+    }
+}
+
 pub(crate) fn observe_press(world: &mut World) {
     if let Some(runtime) = runtime(world) {
         runtime.press.observe(world);
