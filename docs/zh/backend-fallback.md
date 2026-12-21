@@ -206,7 +206,7 @@ fn marker() -> Result<Texture<'static>, RenderError> {
 
 Software、SDL-GPU、原生 WGPU 与 Web Canvas 均支持目标回读；浏览器 WGPU 不提供同步回读。帧快照读取实际渲染目标，不含宿主窗口边框或桌面合成器内容；显式回读可能触发分配与 GPU 同步，其耗时不代表常规渲染性能。
 
-`OffscreenRender` 将控件子树渲染至纹理并通过外层后端合成。构造输出消费者前可通过 `AppConfig::offscreen_pool_budget` 配置预算（`AppConfig::desktop()` 默认为按需分配的 `64 MiB`，`AppConfig::mcu_standard()` 默认为 `0`，禁用输出存储并让显式离屏节点退回内联绘制）。`with_scale(scale)` 控制输出分辨率，`with_opacity(alpha)` 控制子树整体不透明度。生产在存储与回退工作区均满足时选原生目标，否则在绘制前选软件像素；两条路径共享同一输出图与历史，失败回调不会在软件路径重放。[原生目标预算](backend-targets.md#renderer-scopes)独立于后端上传与回退上限。
+`OffscreenRender` 将控件子树渲染至纹理并通过外层后端合成。构造输出消费者前可通过 `AppConfig::offscreen_pool_budget` 配置预算（`AppConfig::desktop()` 默认为按需分配的 `64 MiB`，`AppConfig::mcu_standard()` 默认为 `0`，禁用输出存储并让显式离屏节点退回内联绘制）。`OffscreenRender::with_scale(scale)` 控制输出分辨率；搭配 `opacity:` 或 `NodeOpacity` 可进行组级隔离透明合成。生产在存储与回退工作区均满足时选原生目标，否则在绘制前选软件像素；两条路径共享同一输出图与历史，失败回调不会在软件路径重放。[原生目标预算](backend-targets.md#renderer-scopes)独立于后端上传与回退上限。
 
 强类型回调可声明 `textures: res!(Outputs<WidgetTexture>)`（两类型均从 `mirui::ui` 导入）。`textures.get(source)` 返回借用结果，其 `texture()` 暴露可能驻留设备的已完成纹理，未就绪或失败返回 `None`；读取本身不会主动生产源、订阅变更或打破 `query!` 仅查组件的契约，源请求须由声明式依赖、显式 `OffscreenRender` 或特效控件建立。像素需超出回调借用期存活时使用 `App::snapshot_widget(entity)`。
 

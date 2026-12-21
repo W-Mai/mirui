@@ -69,10 +69,15 @@ enchant_table! {
     PointerFocus => (false, false, &[arg("mode", Enum)]),
     UserState => (false, false, &[arg("state", Enum)]),
     TouchAction => (false, false, &[arg("action", Enum)]),
+    NodeOpacity => (
+        false,
+        true,
+        &[arg("opacity", U8)]
+    ),
     OffscreenRender => (
         false,
         true,
-        &[arg("scale", Fixed), arg("opacity", U8)]
+        &[arg("scale", Fixed)]
     ),
     TransformOrigin => (
         false,

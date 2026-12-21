@@ -61,7 +61,8 @@ pub use layout_geometry::{LayoutGeometry, LayoutGeometryRead};
 pub use lifecycle::attach_handlers_for;
 pub use niche::NicheMap;
 pub use offscreen::{
-    OffscreenGeneration, OffscreenRender, WidgetTexture, WidgetTextureOwned, WidgetTextureRead,
+    NodeOpacity, OffscreenGeneration, OffscreenRender, WidgetTexture, WidgetTextureOwned,
+    WidgetTextureRead,
 };
 pub use outputs::{Output, Outputs};
 pub use paint_phase::{PaintPhaseHost, PaintPhaseHosts};

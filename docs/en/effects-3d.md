@@ -21,7 +21,7 @@ Click `Next Preset` to cycle backdrop blur radius (`6px`, `12px`, `3px`) on the 
 | **`BackgroundBlur`** | Attached directly to the translucent panel | `BackgroundBlur::new(radius)` (optional `.with_spread(px)`). Samples behind the clipped shape before drawing the panel's tint and children. |
 | **`DropShadow`** | Attached to a sibling `View` behind the source | `DropShadow::new(id("source")).with_blur_radius(r).with_offset(x, y).with_color(token).with_opacity(a)`. Expands the dirty region to cover blur spread and offset. |
 | **`DropGlow`** | Attached to a sibling `View` behind the source | `DropGlow::new(id("source")).with_blur_radius(r).with_color(token).with_opacity(a)`. Zero-offset colored halo around the source alpha silhouette. |
-| **`OffscreenRender`** | Attached to a cached or group-opacity subtree | `OffscreenRender::new().with_scale(Fixed::HALF).with_opacity(180)`. Caches local pixels in `Outputs<WidgetTexture>` and reuses them when the subtree is unchanged. |
+| **`OffscreenRender`** | Attached to a cached or group-opacity subtree | `OffscreenRender::with_scale(Fixed::HALF)`. Caches local pixels in `Outputs<WidgetTexture>` and reuses them when the subtree is unchanged; pair with `opacity:` or `NodeOpacity` for isolated group opacity. |
 | **`MirrorOf`** | Attached to a reflection `View` | `MirrorOf::new(id("source")).with_fade(120)`. Composites a vertically flipped copy of the referenced source output with bottom fade. |
 | **`TemporalMix`** | Attached to a trail / afterimage `View` | `TemporalMix::new(id("source")).with_mix(160)`. Retains a 2-slot ping-pong history (`previous(entity)`) to blend prior frames with the current output. |
 | **`WidgetTransform3D`** | Attached to any 2.5D warped subtree | `WidgetTransform3D(Transform3D::rotate_y_perspective(deg, dist))` plus optional `TransformOrigin`. Maps both rendering and inverse-projected pointer hit-testing. |
@@ -89,10 +89,8 @@ let mut app = App::builder(surface)
     .build();
 
 ui! {
-    View (width: 160, height: 80) [
-        OffscreenRender::new()
-            .with_scale(Fixed::HALF)
-            .with_opacity(220),
+    View (width: 160, height: 80, opacity: 220) [
+        OffscreenRender::with_scale(Fixed::HALF),
     ] {
         Text ("Half-res cached group")
     }

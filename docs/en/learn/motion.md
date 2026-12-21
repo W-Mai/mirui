@@ -35,7 +35,7 @@ fn card(model: model!(CardModel)) -> Entity {
 
 A `StyleSheet` class can supply transitions through a `style!` preset or a `ClassRule`. Register it with `sheet.set("card", CARD)` and select it with `class: "card"` or a reactive `class:` binding. For each property, an element's `animate:` takes precedence over its inline `style:` preset, then the last matching class that declares the property wins. A property without a transition snaps to its target.
 
-`translate: (x, y)` sets both translation channels. `scale` takes a uniform factor or an `(x, y)` pair. The `translate_x`, `translate_y`, `scale_x`, and `scale_y` fields control individual axes. `rotate` and `rotate_deg` take degrees. The local transform is composed as `Translate * Rotate * Scale`. Set the pivot with `origin: TransformOrigin::TOP_LEFT` or a normalized `TransformOrigin::new(x, y)`. The default is the centre. Use either a raw `transform:` or the decomposed channels on a widget. On a widget with `OffscreenRender`, `opacity` takes a value from 0 to 255 and reuses the offscreen texture during the transition.
+`translate: (x, y)` sets both translation channels. `scale` takes a uniform factor or an `(x, y)` pair. The `translate_x`, `translate_y`, `scale_x`, and `scale_y` fields control individual axes. `rotate` and `rotate_deg` take degrees. The local transform is composed as `Translate * Rotate * Scale`. Set the pivot with `origin: TransformOrigin::TOP_LEFT` or a normalized `TransformOrigin::new(x, y)`. The default is the centre. Use either a raw `transform:` or the decomposed channels on a widget. `opacity` takes a value from 0 to 255 on any widget (stored in `NodeOpacity` and propagated without offscreen allocation); when paired with `OffscreenRender`, mirui reuses the offscreen texture for isolated group composition.
 
 Colors, border widths, and corner radii update paint. Transform channels update geometry without recomputing layout. Setting a transition on `width`, `height`, or another layout property opts into layout work on each update. A `Dimension` interpolates within pixels or within percentages and snaps when the units change. Animating inherited `text_color` or `font_size` on a container can also invalidate descendants.
 
@@ -64,7 +64,6 @@ Declare `enter:` for the pose a node starts from and `exit:` for the pose it mov
 
 ```rust,ignore
 use mirui::anim::{INTERACTIVE, SNAPPY};
-use mirui::ui::OffscreenRender;
 
 const ALERT: StylePreset = style! {
     padding: 12,
@@ -75,14 +74,14 @@ const ALERT: StylePreset = style! {
 
 ui! {
     if ${ model.alert_open() } {
-        View (style: ALERT) [OffscreenRender::new()] {
+        View (style: ALERT) {
             Text ("Alert")
         }
     }
 }
 ```
 
-Declare each pose directly on the node, in a const `style!` preset, or through a `StyleSheet` class. Include `[OffscreenRender::new()]` on the node for opacity, including `.fade()`. Translation, scale, and rotation work without an offscreen capture.
+Declare each pose directly on the node, in a const `style!` preset, or through a `StyleSheet` class. Translation, scale, rotation, and opacity (including `.fade()`) all work directly without an offscreen buffer. Add `[OffscreenRender::new()]` only when you need isolated group opacity for overlapping children.
 
 Use presence with reactive `visible:`, cached `if` and `match` branches, dynamic `match`, and indexed or keyed `walk`. An exiting subtree still paints and immediately lets pointer input reach the content behind it. Its descendants cannot receive focus or keyboard input. Reopening a retained node during exit restores input and reverses from the current pose. Spring motion retains velocity.
 

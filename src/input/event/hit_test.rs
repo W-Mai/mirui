@@ -153,6 +153,7 @@ fn register_geometry_watches(world: &mut World) {
         crate::text::TextPath,
         crate::ui::dirty::PaintInflate,
         crate::ui::OffscreenRender,
+        crate::ui::NodeOpacity,
         crate::ui::widgets::FollowBounds,
     );
     world.watch_component_in_group::<crate::ui::ComputedRect>(RevisionGroup::Geometry);

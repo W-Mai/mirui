@@ -21,7 +21,7 @@
 | **`BackgroundBlur`** | 直接挂载在半透明面板节点上 | `BackgroundBlur::new(radius)`（可选 `.with_spread(px)`）。在绘制面板底色与子节点前对裁剪区背后的像素采样模糊。 |
 | **`DropShadow`** | 挂载在源节点下方的兄弟 `View` 上 | `DropShadow::new(id("source")).with_blur_radius(r).with_offset(x, y).with_color(token).with_opacity(a)`。自动向外扩展脏区覆盖模糊半径与偏移。 |
 | **`DropGlow`** | 挂载在源节点下方的兄弟 `View` 上 | `DropGlow::new(id("source")).with_blur_radius(r).with_color(token).with_opacity(a)`。围绕源节点轮廓绘制零偏移彩色光晕。 |
-| **`OffscreenRender`** | 挂载在需缓存或整体透明的子树上 | `OffscreenRender::new().with_scale(Fixed::HALF).with_opacity(180)`。将局部像素缓存到 `Outputs<WidgetTexture>`，子树未变化时直接复用。 |
+| **`OffscreenRender`** | 挂载在需缓存或整体透明的子树上 | `OffscreenRender::with_scale(Fixed::HALF)`。将局部像素缓存到 `Outputs<WidgetTexture>`，子树未变化时直接复用；搭配 `opacity:` 或 `NodeOpacity` 实现组级隔离透明。 |
 | **`MirrorOf`** | 挂载在倒影承载 `View` 上 | `MirrorOf::new(id("source")).with_fade(120)`。读取源节点离屏输出并垂直翻转，叠加底部渐隐。 |
 | **`TemporalMix`** | 挂载在残影 / 拖尾 `View` 上 | `TemporalMix::new(id("source")).with_mix(160)`。使用双槽乒乓历史缓冲（`previous(entity)`）将上一帧结果与当前帧混合。 |
 | **`WidgetTransform3D`** | 挂载在任意需要 2.5D 透视变形的子树上 | `WidgetTransform3D(Transform3D::rotate_y_perspective(deg, dist))`，可搭配 `TransformOrigin`。同时驱动透视渲染与指针逆投影命中测试。 |
@@ -89,10 +89,8 @@ let mut app = App::builder(surface)
     .build();
 
 ui! {
-    View (width: 160, height: 80) [
-        OffscreenRender::new()
-            .with_scale(Fixed::HALF)
-            .with_opacity(220),
+    View (width: 160, height: 80, opacity: 220) [
+        OffscreenRender::with_scale(Fixed::HALF),
     ] {
         Text ("Half-res cached group")
     }

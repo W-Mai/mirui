@@ -110,7 +110,8 @@ fixture! {
                     bg_color: Color::rgb(190, 65, 70),
                     opacity: 190
                 ) [
-                    OffscreenRender::with_scale(Fixed::ONE).with_opacity(51),
+                    OffscreenRender::with_scale(Fixed::ONE),
+                    NodeOpacity::new(51),
                     TransformOrigin::TOP_LEFT,
                     WidgetTransform(Transform::translate(Fixed::ONE, Fixed::ONE)),
                     WidgetTransform3D(
@@ -234,7 +235,7 @@ fn built_in_enchants_mount_with_native_component_and_pixel_parity() {
                 .transition
                 .is_some()
         );
-        assert_eq!(world.get::<OffscreenRender>(card).unwrap().opacity, 190);
+        assert_eq!(world.get::<NodeOpacity>(card).unwrap().0, 190);
         let label = world.get::<Text>(find("label")).unwrap();
         let text = world.get::<Text>(find("text")).unwrap();
         assert_eq!(

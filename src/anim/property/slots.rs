@@ -3,7 +3,7 @@ use alloc::borrow::Cow;
 use super::{AnimSlot, Animatable, Transition};
 use crate::ecs::{Component, Entity, World, world::ComponentChangeKind};
 use crate::types::{Dimension, Fixed, Transform};
-use crate::ui::offscreen::OffscreenRender;
+use crate::ui::offscreen::NodeOpacity;
 use crate::ui::property::{PropertyChange, invalidate_for_change};
 use crate::ui::style::{FONT_SIZE, TEXT_COLOR};
 use crate::ui::theme::{Theme, ThemedColor};
@@ -229,7 +229,12 @@ impl SlotAccess for AnimSlot {
                     _ => unreachable!(),
                 })
             }
-            Self::Opacity => AnimValue::Opacity(world.get::<OffscreenRender>(entity)?.opacity),
+            Self::Opacity => {
+                if !world.is_alive(entity) {
+                    return None;
+                }
+                AnimValue::Opacity(world.get::<NodeOpacity>(entity).map_or(255, |o| o.0))
+            }
             _ => return read_style(self, world.get::<Style>(entity)?),
         })
     }
@@ -274,13 +279,22 @@ impl SlotAccess for AnimSlot {
                 PropertyChange::Unchanged
             }
             (Self::Opacity, AnimValue::Opacity(opacity)) => {
-                if let Some(offscreen) = world
-                    .get_mut_with_change::<OffscreenRender>(entity, ComponentChangeKind::Transform)
-                {
-                    offscreen.opacity = opacity;
-                    return PropertyChange::Transform;
+                if opacity == 255 {
+                    if world.remove::<NodeOpacity>(entity).is_some() {
+                        world.invalidate_transform(entity);
+                        return PropertyChange::Transform;
+                    }
+                    return PropertyChange::Unchanged;
                 }
-                PropertyChange::Unchanged
+                if let Some(current) =
+                    world.get_mut_with_change::<NodeOpacity>(entity, ComponentChangeKind::Transform)
+                {
+                    current.0 = opacity;
+                } else {
+                    world.insert(entity, NodeOpacity(opacity));
+                    world.invalidate_transform(entity);
+                }
+                PropertyChange::Transform
             }
             (
                 Self::TranslateX | Self::TranslateY | Self::ScaleX | Self::ScaleY | Self::RotateDeg,

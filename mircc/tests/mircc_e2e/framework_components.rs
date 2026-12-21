@@ -11,7 +11,7 @@ use mirui::input::event::focus::Focusable;
 use mirui::types::Fixed;
 use mirui::ui::state::UserState;
 use mirui::ui::widgets::TransformOrigin;
-use mirui::ui::{Hidden, HitTarget, OffscreenRender, Style};
+use mirui::ui::{Hidden, HitTarget, NodeOpacity, Style};
 use mirvm::runtime::{MirvmAppExt, VmRuntime};
 
 use crate::support;
@@ -26,7 +26,7 @@ mod native {
     use mirui::ui::layout::{FlexDirection, LayoutStyle};
     use mirui::ui::state::UserState;
     use mirui::ui::widgets::TransformOrigin;
-    use mirui::ui::{ComputedRect, Hidden, HitTarget, OffscreenRender, Style, WidgetRoot};
+    use mirui::ui::{ComputedRect, Hidden, HitTarget, NodeOpacity, Style, WidgetRoot};
 
     #[compose(export)]
     pub fn panel() -> Entity {
@@ -55,15 +55,15 @@ mod native {
     }
 
     #[system(export)]
-    pub fn spin(q: query!(mut TransformState), fx: query!(mut OffscreenRender)) {
+    pub fn spin(q: query!(mut TransformState), fx: query!(mut NodeOpacity)) {
         for mut t in q {
             t.rotate_deg += Fixed::from_int(15);
             let sx = t.sx;
             t.tx += sx;
         }
         for mut o in fx {
-            if o.opacity > 40 {
-                o.opacity -= 40;
+            if o.0 > 40 {
+                o.0 -= 40;
             }
         }
     }
@@ -108,7 +108,7 @@ const SOURCE: &str = r#"
     use mirui::ui::layout::{FlexDirection, LayoutStyle};
     use mirui::ui::state::UserState;
     use mirui::ui::widgets::TransformOrigin;
-    use mirui::ui::{ComputedRect, Hidden, HitTarget, OffscreenRender, Style, WidgetRoot};
+    use mirui::ui::{ComputedRect, Hidden, HitTarget, NodeOpacity, Style, WidgetRoot};
 
     #[compose(export)]
     fn panel() -> Entity {
@@ -137,15 +137,15 @@ const SOURCE: &str = r#"
     }
 
     #[system(export)]
-    fn spin(q: query!(mut TransformState), fx: query!(mut OffscreenRender)) {
+    fn spin(q: query!(mut TransformState), fx: query!(mut NodeOpacity)) {
         for mut t in q {
             t.rotate_deg += Fixed::from_int(15);
             let sx = t.sx;
             t.tx += sx;
         }
         for mut o in fx {
-            if o.opacity > 40 {
-                o.opacity -= 40;
+            if o.0 > 40 {
+                o.0 -= 40;
             }
         }
     }
@@ -205,7 +205,7 @@ fn seed(world: &mut World) {
             ..TransformState::default()
         },
     );
-    world.insert(c, OffscreenRender::default().with_opacity(200));
+    world.insert(c, NodeOpacity(200));
     let root = entity(world, "root");
     world.insert(root, TransformOrigin::CENTER);
 }
@@ -222,7 +222,7 @@ fn state(world: &World) -> Vec<String> {
             style.border_width,
             style.clip_children,
             world.get::<TransformState>(e),
-            world.get::<OffscreenRender>(e).map(|o| o.opacity),
+            world.get::<NodeOpacity>(e).map(|o| o.0),
         ));
     }
     out.push(format!(

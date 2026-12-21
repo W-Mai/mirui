@@ -1170,9 +1170,10 @@ fn transformed_nested_captures() {
             id: "scaled_outer",
             width: 12,
             height: 12,
-            bg_color: Color::rgb(0, 0, 0)
+            bg_color: Color::rgb(0, 0, 0),
+            opacity: 128
         ) [
-            OffscreenRender::with_scale(Fixed::HALF).with_opacity(128),
+            OffscreenRender::with_scale(Fixed::HALF),
             ScrollOffset {
                 x: Fixed::ZERO,
                 y: Fixed::from_int(2),
@@ -1185,9 +1186,10 @@ fn transformed_nested_captures() {
                 top: 4,
                 width: 4,
                 height: 4,
-                bg_color: Color::rgb(240, 40, 20)
+                bg_color: Color::rgb(240, 40, 20),
+                opacity: 128
             ) [
-                OffscreenRender::with_scale(Fixed::HALF).with_opacity(128),
+                OffscreenRender::with_scale(Fixed::HALF),
             ]
         }
     };

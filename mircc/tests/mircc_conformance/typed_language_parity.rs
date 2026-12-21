@@ -720,9 +720,7 @@ fn commands_set_prop_staged_and_ownership_rejection() {
         Some(ThemedColor::from(Color::rgb(10, 20, 30)))
     );
     assert_eq!(
-        app.world
-            .get::<mirui::ui::OffscreenRender>(mover)
-            .map(|o| o.opacity),
+        app.world.get::<mirui::ui::NodeOpacity>(mover).map(|o| o.0),
         Some(180)
     );
 

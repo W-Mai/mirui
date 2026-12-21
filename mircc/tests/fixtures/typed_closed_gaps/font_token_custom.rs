@@ -12,6 +12,6 @@ fn probe() -> i32 {
     let other = BRAND != FontToken::custom("mono");
     let custom = matches!(FontToken::custom("x"), FontToken::Custom(_));
     let layer = OffscreenRender::default();
-    let default = layer.opacity == OffscreenRender::new().opacity;
+    let default = layer.scale == OffscreenRender::new().scale;
     same as i32 + 10 * other as i32 + 100 * custom as i32 + 1000 * default as i32
 }

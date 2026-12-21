@@ -35,7 +35,7 @@ fn card(model: model!(CardModel)) -> Entity {
 
 `StyleSheet` 的类可以通过 `style!` 预设或 `ClassRule` 提供过渡规则。用 `sheet.set("card", CARD)` 注册，再通过 `class: "card"` 或响应式 `class:` 绑定选用。对同一属性，元素上的 `animate:` 优先级最高，其次是内联 `style:`，再其次是最后一个为该属性声明过渡的匹配类。没有过渡规则时，属性立即取目标值。
 
-`translate: (x, y)` 同时设置两轴的平移。`scale` 接受统一倍数或 `(x, y)` 倍数对。需要单独设置某个轴时，使用 `translate_x`、`translate_y`、`scale_x`、`scale_y`。`rotate` 和 `rotate_deg` 都用角度制。局部变换矩阵为 `Translate * Rotate * Scale`。默认以中心为轴心，也可以设为 `origin: TransformOrigin::TOP_LEFT`，或用 `TransformOrigin::new(x, y)` 指定归一化坐标。原始 `transform:` 与分解变换通道应择一使用。带有 `OffscreenRender` 的控件可以用 0 到 255 的 `opacity` 控制透明度，过渡期间会复用离屏纹理。
+`translate: (x, y)` 同时设置两轴的平移。`scale` 接受统一倍数或 `(x, y)` 倍数对。需要单独设置某个轴时，使用 `translate_x`、`translate_y`、`scale_x`、`scale_y`。`rotate` 和 `rotate_deg` 都用角度制。局部变换矩阵为 `Translate * Rotate * Scale`。默认以中心为轴心，也可以设为 `origin: TransformOrigin::TOP_LEFT`，或用 `TransformOrigin::new(x, y)` 指定归一化坐标。原始 `transform:` 与分解变换通道应择一使用。任意控件都可以直接用 0 到 255 的 `opacity` 控制透明度（由 `NodeOpacity` 沿子树透传，无需离屏缓冲）；搭配 `OffscreenRender` 时会在过渡期间复用离屏纹理做组级隔离合成。
 
 颜色、边框宽度和圆角只更新绘制。变换通道更新几何，不会重算布局。对 `width`、`height` 等布局属性声明过渡时，每次更新都会触发布局工作。`Dimension` 只在相同单位的像素值或百分比值之间插值，单位变化时立即取目标值。容器上可继承的 `text_color` 和 `font_size` 也可能使后代失效。
 
@@ -64,7 +64,6 @@ fn gauge(model: model!(GaugeModel)) -> Entity {
 
 ```rust,ignore
 use mirui::anim::{INTERACTIVE, SNAPPY};
-use mirui::ui::OffscreenRender;
 
 const ALERT: StylePreset = style! {
     padding: 12,
@@ -75,14 +74,14 @@ const ALERT: StylePreset = style! {
 
 ui! {
     if ${ model.alert_open() } {
-        View (style: ALERT) [OffscreenRender::new()] {
+        View (style: ALERT) {
             Text ("Alert")
         }
     }
 }
 ```
 
-每个姿态可以直接写在节点上、放入常量 `style!` 预设，或由 `StyleSheet` 的类提供。透明度动效（包括 `.fade()`）需要在节点上显式挂载 `[OffscreenRender::new()]`。平移、缩放和旋转无需离屏捕获。
+每个姿态可以直接写在节点上、放入常量 `style!` 预设，或由 `StyleSheet` 的类提供。平移、缩放、旋转和透明度（包括 `.fade()`）全部无需离屏缓冲即可直接生效；仅当需要消除重叠子节点互相透色时，再按需挂载 `[OffscreenRender::new()]`。
 
 响应式 `visible:`、缓存的 `if` 和 `match` 分支、动态 `match`，以及按索引或键跟踪的 `walk` 都可声明进退场。退场子树仍参与绘制，指针输入立即传给后方内容，子树也停止接收焦点和键盘输入。缓存节点在退场期间重新显示时，恢复输入并从当前姿态反向过渡。弹簧保留当前速度。
 

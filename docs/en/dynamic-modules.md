@@ -115,7 +115,7 @@ pub fn panel(state: model!(Telemetry)) -> Entity {
 }
 ```
 
-Bind `enter:` and `exit:` to `Presence` poses built from transition chains. Use `[OffscreenRender::new()]` on the animated node when its pose includes opacity. `PageView` and `NavigationStack` accept `PageTransition::custom(enter, exit)` for page pairs. See [single-node presence](./learn/motion#presence) and [page transitions](./navigation#page-transitions).
+Bind `enter:` and `exit:` to `Presence` poses built from transition chains. Opacity and `.fade()` work directly on any node via `NodeOpacity` without allocating an offscreen buffer; add `[OffscreenRender::new()]` only when isolated group opacity is needed. `PageView` and `NavigationStack` accept `PageTransition::custom(enter, exit)` for page pairs. See [single-node presence](./learn/motion#presence) and [page transitions](./navigation#page-transitions).
 
 Give nested `#[compose]` functions an explicit widget root when assigning presence to that root or attaching an `animated!` projection. A nested compose with a prologue or runtime value arguments is mounted as a separate blueprint and can take up to four value arguments. A compose call takes no children block; use a slot declaration when the caller supplies children.
 

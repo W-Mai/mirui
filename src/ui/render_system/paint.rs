@@ -263,6 +263,17 @@ fn intersect_with_self(clip: &Rect, rect: &Rect) -> Rect {
     }
 }
 
+#[inline]
+const fn combine_opacity(parent: u8, local: u8) -> u8 {
+    if parent == 255 {
+        local
+    } else if local == 255 {
+        parent
+    } else {
+        ((parent as u16 * local as u16 + 127) / 255) as u8
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 fn draw_tree_offset(
     node: &LayoutNode,
@@ -307,6 +318,7 @@ fn draw_tree_offset(
         requests,
         preparation,
         parent_typography.as_ref(),
+        255,
     )
 }
 
@@ -328,6 +340,7 @@ fn draw_visible_tree_offset(
     requests: &PaintRequestScope,
     preparation: Option<&PreparedPaint>,
     parent_typography: Option<&ui::Typography<'_>>,
+    parent_opacity: u8,
 ) -> Result<(), RenderError> {
     let Some(&entity) = entities.get(*idx) else {
         return Ok(());
@@ -371,6 +384,7 @@ fn draw_visible_tree_offset(
             requests,
             preparation,
             parent_typography,
+            parent_opacity,
         );
     }
     let rect = Rect {
@@ -413,6 +427,7 @@ fn draw_visible_tree_offset(
                 requests,
                 preparation,
                 parent_typography,
+                parent_opacity,
             )
         },
     );
@@ -439,6 +454,7 @@ fn draw_tree_content(
     requests: &PaintRequestScope,
     preparation: Option<&PreparedPaint>,
     parent_typography: Option<&ui::Typography<'_>>,
+    parent_opacity: u8,
 ) -> Result<(), RenderError> {
     let shifted_rect = Rect {
         x: node.rect.x - offset_x,
@@ -513,20 +529,20 @@ fn draw_tree_content(
         return Ok(());
     }
 
-    let offscreen = prepared_paint::offscreen(world, entity, *idx, preparation).map(|mut off| {
-        if let Some(fallback) = world.get::<crate::ui::offscreen::CompositeFallback>(entity)
-            && !output_plan.is_some_and(|plan| plan.ready(entity) && plan.ready(fallback.required))
-        {
-            off.opacity = fallback.opacity;
-        }
-        off
-    });
-    if offscreen.is_some_and(|off| off.opacity == 0) {
+    let offscreen = prepared_paint::offscreen(world, entity, *idx, preparation);
+    let mut local_opacity = world.get::<ui::NodeOpacity>(entity).map_or(255, |o| o.0);
+    if let Some(fallback) = world.get::<crate::ui::offscreen::CompositeFallback>(entity)
+        && !output_plan.is_some_and(|plan| plan.ready(entity) && plan.ready(fallback.required))
+    {
+        local_opacity = fallback.opacity;
+    }
+    let effective_opacity = combine_opacity(parent_opacity, local_opacity);
+    if effective_opacity == 0 {
         skip_subtree(node, idx, preparation, output_plan);
         return Ok(());
     }
     if output_plan.is_some_and(|plan| plan.ready(entity))
-        && let Some(off) = offscreen
+        && offscreen.is_some()
         && draw_prepared_output_branch(
             node,
             world,
@@ -534,7 +550,7 @@ fn draw_tree_content(
             renderer,
             clip,
             &shifted_rect,
-            off,
+            effective_opacity,
             entity,
             &tf,
             &tf_3d,
@@ -551,6 +567,7 @@ fn draw_tree_content(
                 && tf.is_identity()
                 && tf_3d.is_identity()
                 && offscreen.is_none()
+                && effective_opacity == 255
                 && child_clip == *clip
                 && first_visible_child_opaquely_covers(
                     node,
@@ -586,6 +603,7 @@ fn draw_tree_content(
                         output_plan,
                         Point::new(offset_x, offset_y),
                         parent_typography,
+                        effective_opacity,
                         requests,
                         preparation,
                         *idx,
@@ -598,6 +616,7 @@ fn draw_tree_content(
                     }
                     ctx.set_layout_offset(Point::new(offset_x, offset_y));
                     ctx.set_parent_typography(parent_typography);
+                    ctx.set_opacity(effective_opacity);
                     render_views(
                         world,
                         env.registry,
@@ -649,6 +668,7 @@ fn draw_tree_content(
                 requests,
                 preparation,
                 child_typography,
+                effective_opacity,
             )
         },
     )
@@ -664,7 +684,7 @@ fn draw_prepared_output_branch(
     renderer: &mut dyn Renderer,
     clip: &Rect,
     shifted_rect: &Rect,
-    off: ui::OffscreenRender,
+    opacity: u8,
     entity: Entity,
     tf: &Transform,
     tf_3d: &Transform3D,
@@ -680,7 +700,7 @@ fn draw_prepared_output_branch(
             &mut scoped,
             clip,
             shifted_rect,
-            off,
+            opacity,
             entity,
             tf,
             true,
@@ -695,7 +715,7 @@ fn draw_prepared_output_branch(
             renderer,
             clip,
             shifted_rect,
-            off,
+            opacity,
             entity,
             tf,
             false,
@@ -769,6 +789,7 @@ fn render_views_3d(
     output_plan: Option<&output_plan::TexturePlan>,
     layout_offset: Point,
     parent_typography: Option<&ui::Typography>,
+    opacity: u8,
     requests: &PaintRequestScope,
     preparation: Option<&PreparedPaint>,
     position: usize,
@@ -780,6 +801,7 @@ fn render_views_3d(
     }
     ctx.set_layout_offset(layout_offset);
     ctx.set_parent_typography(parent_typography);
+    ctx.set_opacity(opacity);
     render_views(
         world,
         env.registry,
@@ -1058,7 +1080,7 @@ fn draw_prepared_output(
     renderer: &mut dyn Renderer,
     clip: &Rect,
     shifted_rect: &Rect,
-    off: ui::OffscreenRender,
+    opacity: u8,
     entity: Entity,
     outer_tf: &Transform,
     projective: bool,
@@ -1112,7 +1134,7 @@ fn draw_prepared_output(
             transform: *outer_tf,
             quad,
             texture: texture.texture(),
-            opa: off.opacity,
+            opa: opacity,
             radius: Fixed::ZERO,
             composite: CompositeMode::SourceOver,
         };
@@ -1224,6 +1246,9 @@ fn entity_is_opaque_unclipped_bg(
         || world.has::<ui::widgets::transform::WidgetTransform>(entity)
         || world.has::<ui::widgets::transform_3d::WidgetTransform3D>(entity)
         || world.has::<ui::OffscreenRender>(entity)
+        || world
+            .get::<ui::NodeOpacity>(entity)
+            .is_some_and(|opacity| opacity.0 < 255)
         || world.has::<ui::offscreen::CompositeFallback>(entity)
         || world.has::<ui::widgets::FollowBounds>(entity)
         || world.has::<ui::widgets::BackgroundBlur>(entity)

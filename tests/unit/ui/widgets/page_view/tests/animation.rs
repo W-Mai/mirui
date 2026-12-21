@@ -535,9 +535,8 @@ fn fade_composes_complete_groups_and_does_not_flash_before_outputs_are_ready() {
         let pair = transition::running(&app.world, container).unwrap();
         let alpha = app
             .world
-            .get::<crate::ui::OffscreenRender>(pair.to)
-            .unwrap()
-            .opacity;
+            .get::<crate::ui::NodeOpacity>(pair.to)
+            .map_or(255, |o| o.0);
         let red = (255 - u32::from(alpha)).pow(2) / 255;
         assert!(
             (i32::from(overlap.r) - red as i32).abs() <= 2,
@@ -742,9 +741,8 @@ fn registered_animation_system_advances_once_per_tick_and_clamps_fade_overshoot(
             overshot = true;
             assert_eq!(
                 app.world
-                    .get::<crate::ui::OffscreenRender>(pair.to)
-                    .unwrap()
-                    .opacity,
+                    .get::<crate::ui::NodeOpacity>(pair.to)
+                    .map_or(255, |o| o.0),
                 255
             );
             assert_eq!(pixel(&mut app, 20, 20), Color::rgb(0, 255, 0));

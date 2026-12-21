@@ -44,6 +44,7 @@ pub struct PaintCtx<'frame> {
     pub(super) query_reads_global: bool,
     waker: &'frame Waker,
     resource_pending: bool,
+    opacity: u8,
     /// The painting view's own word (see [`Self::view_data`]).
     pub(super) view_data: u64,
 }
@@ -75,8 +76,24 @@ impl<'frame> PaintCtx<'frame> {
             query_reads_global: true,
             waker: Waker::noop(),
             resource_pending: false,
+            opacity: 255,
             view_data: 0,
         }
+    }
+
+    /// Effective accumulated opacity (`0..=255`) for the current paint pass.
+    ///
+    /// Commands submitted through [`Self::draw`], [`Self::draw_clipped`],
+    /// [`Self::poll_draw`], [`Self::replay`], and [`Self::with_clip_path`] are
+    /// modulated by this value automatically.
+    #[inline]
+    pub fn opacity(&self) -> u8 {
+        self.opacity
+    }
+
+    #[inline]
+    pub(crate) fn set_opacity(&mut self, opacity: u8) {
+        self.opacity = opacity;
     }
 
     pub fn style(&self) -> &Style {
@@ -270,7 +287,13 @@ impl<'frame> PaintCtx<'frame> {
             return Poll::Ready(Err(RenderError::InvalidScope));
         }
         if let Some(clip) = self.clip.intersect(&clip) {
-            let request = DrawRequest::new(command, clip);
+            let modulated = modulate_command(command, self.opacity);
+            let cmd = match &modulated {
+                ModulatedCommand::Unchanged => command,
+                ModulatedCommand::Skip => return Poll::Ready(Ok(())),
+                ModulatedCommand::Modulated(cmd) => cmd,
+            };
+            let request = DrawRequest::new(cmd, clip);
             let result = self.renderer.poll_draw_request(
                 request,
                 None,
@@ -365,6 +388,7 @@ impl<'frame> PaintCtx<'frame> {
                 query_reads_global: self.query_reads_global,
                 waker: self.waker,
                 resource_pending: self.resource_pending,
+                opacity: self.opacity,
                 view_data: self.view_data,
             };
             paint.draw_clip_scope(push, body);
@@ -485,7 +509,7 @@ impl<'frame> PaintCtx<'frame> {
         transform: Transform,
         scratch: crate::render::scene::replay::ReplayScratch<'_>,
     ) {
-        if self.error.is_some() {
+        if self.error.is_some() || self.opacity == 0 {
             return;
         }
         self.error = crate::render::scene::replay::replay_scene_with_root(
@@ -494,7 +518,10 @@ impl<'frame> PaintCtx<'frame> {
             self.clip,
             resolver,
             scratch.with_waker(self.waker),
-            crate::render::scene::replay::ReplayFrame::with_transform(transform),
+            crate::render::scene::replay::ReplayFrame::with_transform_and_alpha(
+                transform,
+                self.opacity,
+            ),
         )
         .err()
         .map(Self::replay_error);
@@ -584,7 +611,13 @@ impl<'frame> PaintCtx<'frame> {
         let Some(clip) = self.clip.intersect(&clip) else {
             return;
         };
-        let request = DrawRequest::new(command, clip);
+        let modulated = modulate_command(command, self.opacity);
+        let cmd = match &modulated {
+            ModulatedCommand::Unchanged => command,
+            ModulatedCommand::Skip => return,
+            ModulatedCommand::Modulated(cmd) => cmd,
+        };
+        let request = DrawRequest::new(cmd, clip);
         let result = self.renderer.poll_draw_request(
             request,
             Some(identity),
@@ -614,5 +647,44 @@ impl<'frame> PaintCtx<'frame> {
         if let Err(error) = result {
             self.fail(error);
         }
+    }
+}
+
+enum ModulatedCommand<'a> {
+    Unchanged,
+    Skip,
+    Modulated(DrawCommand<'a>),
+}
+
+#[inline]
+fn scale_opa(opa: u8, factor: u8) -> u8 {
+    ((u16::from(opa) * u16::from(factor) + 127) / 255) as u8
+}
+
+#[inline]
+fn modulate_command<'a>(command: &DrawCommand<'a>, factor: u8) -> ModulatedCommand<'a> {
+    if factor == 255 {
+        return ModulatedCommand::Unchanged;
+    }
+    let mut cmd = *command;
+    let opa = match &mut cmd {
+        DrawCommand::Fill { opa, .. }
+        | DrawCommand::Border { opa, .. }
+        | DrawCommand::GlyphRun { opa, .. }
+        | DrawCommand::PosedGlyphRun { opa, .. }
+        | DrawCommand::Line { opa, .. }
+        | DrawCommand::Arc { opa, .. }
+        | DrawCommand::Blit { opa, .. }
+        | DrawCommand::FillPath { opa, .. }
+        | DrawCommand::StrokePath { opa, .. } => opa,
+        DrawCommand::PushClip { .. } | DrawCommand::PopClip | DrawCommand::ApplyBlur { .. } => {
+            return ModulatedCommand::Unchanged;
+        }
+    };
+    *opa = scale_opa(*opa, factor);
+    if *opa == 0 {
+        ModulatedCommand::Skip
+    } else {
+        ModulatedCommand::Modulated(cmd)
     }
 }

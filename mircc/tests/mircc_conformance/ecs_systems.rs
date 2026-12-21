@@ -7,7 +7,9 @@ use mirui::input::event::{focus::FocusState, scroll::ScrollOffset};
 use mirui::types::{Dimension, Fixed};
 use mirui::ui::state::{InteractionState, UserState};
 use mirui::ui::widgets::{Text, TextContent, WidgetTransform};
-use mirui::ui::{Children, ComputedRect, Hidden, HitTarget, IdMap, OffscreenRender, Parent, Style};
+use mirui::ui::{
+    Children, ComputedRect, Hidden, HitTarget, IdMap, NodeOpacity, OffscreenRender, Parent, Style,
+};
 use mirvm::error::TrapCode;
 use mirvm::runtime::local_component;
 use mirvm::{Module, Val, VmError, VmRuntime};
@@ -162,16 +164,14 @@ fn executes_queries_and_commands_and_reuses_warmed_storage() {
     );
 
     app.world.insert(moving, OffscreenRender::default());
+    app.world.insert(moving, NodeOpacity::default());
     app.world.insert(moving, Text::new_bounded(64).unwrap());
     app.world.insert(moving, InteractionState::Hovered);
     assert_eq!(
         run(&mut app.world, id, group, "builtins")[1],
         Val::bool(true)
     );
-    assert_eq!(
-        app.world.get::<OffscreenRender>(moving).unwrap().opacity,
-        100
-    );
+    assert_eq!(app.world.get::<NodeOpacity>(moving).unwrap().0, 100);
     assert_eq!(
         app.world.get::<OffscreenRender>(moving).unwrap().scale,
         Fixed::from_int(2)

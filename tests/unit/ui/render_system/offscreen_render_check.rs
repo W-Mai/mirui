@@ -1382,7 +1382,8 @@ fn offscreen_opacity_dims_outer_blit() {
             ..Default::default()
         },
     );
-    world.insert(panel, OffscreenRender::new().with_opacity(128));
+    world.insert(panel, OffscreenRender::new());
+    world.insert(panel, crate::ui::NodeOpacity(128));
 
     let mut buf = std::vec![0u8; 32 * 32 * 4];
     let tex = Texture::new(&mut buf, 32, 32, ColorFormat::RGBA8888).expect("valid pixel storage");
@@ -2597,5 +2598,206 @@ fn unhide_after_global_event_invalidates_offscreen_descendants() {
         g1 > g0,
         "OffscreenGeneration must bump on unhide so the cache \
              misses; got {g1}, frame-1 was {g0}"
+    );
+}
+
+#[test]
+fn node_opacity_fades_view_and_text_without_offscreen_or_allocations() {
+    use crate::app::{App, AppConfig};
+    use crate::prelude::*;
+    use crate::surface::{FramebufferAccess, framebuf::FramebufSurface};
+
+    let mut app = App::builder(FramebufSurface::headless(48, 24))
+        .config(AppConfig::default().offscreen_pool_budget(0))
+        .build();
+    let root = app.spawn_root().id();
+    app.world.get_mut::<Style>(root).unwrap().bg_color = Some(Color::rgb(0, 0, 0).into());
+    #[crate::compose]
+    fn card_with_text() {
+        crate::ui! {
+            View (id: "card", frame: (48, 24), bg_color: Color::rgb(255, 0, 0)) {
+                Text ("HI", width: 40, height: 18, font_size: 12, text_color: Color::rgb(0, 255, 0))
+            }
+        };
+    }
+    app.compose(root, card_with_text());
+    let card = app.world.find_by_id("card").unwrap();
+
+    let max_green = |pixels: &crate::render::texture::TexturePixels<'_>| -> u8 {
+        let mut best = 0;
+        for y in 0..24 {
+            for x in 0..40 {
+                best = best.max(pixels.get_pixel(x, y).g);
+            }
+        }
+        best
+    };
+
+    // Full opacity baseline.
+    app.render().unwrap();
+    assert!(!app.world.has::<OffscreenRender>(card));
+    let (bg_full, text_max_g_full) = {
+        let fb = app.backend.framebuffer();
+        let full = fb.read_pixels().unwrap();
+        (full.get_pixel(44, 20), max_green(&full))
+    };
+    assert_eq!(bg_full, Color::rgb(255, 0, 0));
+    assert!(
+        text_max_g_full > 120,
+        "expected green glyph pixels, got {text_max_g_full}"
+    );
+
+    // Half opacity propagates through PaintCtx to both View background and Text glyphs.
+    app.world.insert(card, NodeOpacity(128));
+    app.world.invalidate_transform(card);
+    app.render().unwrap();
+    let (bg_half, text_max_g_half) = {
+        let fb = app.backend.framebuffer();
+        let half = fb.read_pixels().unwrap();
+        (half.get_pixel(44, 20), max_green(&half))
+    };
+    assert!(
+        (i32::from(bg_half.r) - 128).abs() <= 2 && bg_half.g == 0 && bg_half.b == 0,
+        "expected ~50% red background without OffscreenRender, got {bg_half:?}"
+    );
+    assert!(
+        u16::from(text_max_g_half) > 20
+            && u16::from(text_max_g_half) < u16::from(text_max_g_full) * 2 / 3,
+        "expected attenuated text alpha: full={text_max_g_full}, half={text_max_g_half}"
+    );
+
+    // Warmed redraw with NodeOpacity must not allocate.
+    app.world.invalidate_visual(card);
+    app.render().unwrap();
+    let allocs = crate::test_support::tracked_allocations(|| {
+        for _ in 0..4 {
+            app.world.invalidate_visual(card);
+            app.render().unwrap();
+        }
+    });
+    assert_eq!(
+        allocs, 0,
+        "propagated NodeOpacity render must be zero-alloc"
+    );
+
+    // Zero opacity skips the entire subtree.
+    app.world.insert(card, NodeOpacity(0));
+    app.world.invalidate_transform(card);
+    app.render().unwrap();
+    let (bg_zero, text_max_g_zero) = {
+        let fb = app.backend.framebuffer();
+        let hidden = fb.read_pixels().unwrap();
+        (hidden.get_pixel(44, 20), max_green(&hidden))
+    };
+    assert_eq!(bg_zero, Color::rgb(0, 0, 0));
+    assert_eq!(text_max_g_zero, 0);
+}
+
+#[test]
+fn nested_node_opacity_multiplies_and_preserves_parent_behind_child() {
+    use crate::app::{App, AppConfig};
+    use crate::surface::{FramebufferAccess, framebuf::FramebufSurface};
+    use crate::ui::NodeOpacity;
+
+    let mut app = App::builder(FramebufSurface::headless(24, 24))
+        .config(AppConfig::default().offscreen_pool_budget(0))
+        .build();
+    let root = app.spawn_root().id();
+    let parent = spawn(
+        &mut app.world,
+        Some(root),
+        Style {
+            bg_color: Some(Color::rgb(0, 0, 255).into()),
+            layout: LayoutStyle {
+                width: Dimension::px(24),
+                height: Dimension::px(24),
+                ..Default::default()
+            },
+            ..Default::default()
+        },
+    );
+    // Child fills parent completely, so occlusion culling would skip parent's
+    // background if it didn't check NodeOpacity < 255.
+    let child = spawn(
+        &mut app.world,
+        Some(parent),
+        Style {
+            bg_color: Some(Color::rgb(255, 0, 0).into()),
+            layout: LayoutStyle {
+                width: Dimension::px(24),
+                height: Dimension::px(24),
+                ..Default::default()
+            },
+            ..Default::default()
+        },
+    );
+    app.world.insert(child, NodeOpacity(128));
+    let grandchild = spawn(
+        &mut app.world,
+        Some(child),
+        Style {
+            bg_color: Some(Color::rgb(0, 255, 0).into()),
+            layout: LayoutStyle {
+                width: Dimension::px(12),
+                height: Dimension::px(12),
+                ..Default::default()
+            },
+            ..Default::default()
+        },
+    );
+    app.world.insert(grandchild, NodeOpacity(128));
+
+    app.render().unwrap();
+    let fb = app.backend.framebuffer();
+    let frame = fb.read_pixels().unwrap();
+
+    // Outside grandchild: 50% red over 100% blue -> ~(128, 0, 127).
+    let mid = frame.get_pixel(18, 18);
+    assert!(
+        (i32::from(mid.r) - 128).abs() <= 2 && mid.g == 0 && (i32::from(mid.b) - 127).abs() <= 2,
+        "parent blue must not be occluded by semi-transparent child: {mid:?}"
+    );
+
+    // Inside grandchild: effective opacity = (128 * 128 + 127) / 255 = 64 (~25% green).
+    let inner = frame.get_pixel(4, 4);
+    assert!(
+        (i32::from(inner.g) - 64).abs() <= 3,
+        "nested NodeOpacity must multiply parent * child: {inner:?}"
+    );
+}
+
+#[test]
+fn offscreen_render_under_zero_budget_falls_back_to_propagated_node_opacity() {
+    use crate::app::{App, AppConfig};
+    use crate::surface::{FramebufferAccess, framebuf::FramebufSurface};
+    use crate::ui::NodeOpacity;
+
+    let mut app = App::builder(FramebufSurface::headless(16, 16))
+        .config(AppConfig::default().offscreen_pool_budget(0))
+        .build();
+    let root = app.spawn_root().id();
+    app.world.get_mut::<Style>(root).unwrap().bg_color = Some(Color::rgb(0, 0, 0).into());
+    let panel = spawn(
+        &mut app.world,
+        Some(root),
+        Style {
+            bg_color: Some(Color::rgb(255, 0, 0).into()),
+            layout: LayoutStyle {
+                width: Dimension::px(16),
+                height: Dimension::px(16),
+                ..Default::default()
+            },
+            ..Default::default()
+        },
+    );
+    app.world.insert(panel, OffscreenRender::new());
+    app.world.insert(panel, NodeOpacity(128));
+
+    app.render().unwrap();
+    let fb = app.backend.framebuffer();
+    let px = fb.read_pixels().unwrap().get_pixel(8, 8);
+    assert!(
+        (i32::from(px.r) - 128).abs() <= 2 && px.g == 0 && px.b == 0,
+        "zero-budget OffscreenRender must fall back to propagated opacity, got {px:?}"
     );
 }

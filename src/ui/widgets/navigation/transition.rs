@@ -300,6 +300,7 @@ pub(crate) fn cancel(world: &mut World, container: Entity) {
         }
         for page in offscreen_pages(motion).into_iter().flatten() {
             world.remove::<crate::ui::OffscreenRender>(page);
+            world.remove::<crate::ui::NodeOpacity>(page);
             world.remove::<crate::ui::offscreen::CompositeFallback>(page);
         }
     }
@@ -331,13 +332,21 @@ fn apply(world: &mut World, motion: PagePair) {
     if motion.fade {
         let opacity = ((progress * 255).to_int()).clamp(0, 255) as u8;
         for (page, opacity) in [(motion.from, 255 - opacity), (motion.to, opacity)] {
-            if let Some(offscreen) = world.get_mut::<crate::ui::OffscreenRender>(page) {
-                if offscreen.opacity == opacity {
-                    continue;
-                }
-                offscreen.opacity = opacity;
-                world.invalidate_visual(page);
+            if !world.is_alive(page) {
+                continue;
             }
+            let current = world
+                .get::<crate::ui::NodeOpacity>(page)
+                .map_or(255, |o| o.0);
+            if current == opacity {
+                continue;
+            }
+            if opacity == 255 {
+                world.remove::<crate::ui::NodeOpacity>(page);
+            } else {
+                world.insert(page, crate::ui::NodeOpacity(opacity));
+            }
+            world.invalidate_transform(page);
         }
         return;
     }
@@ -361,12 +370,19 @@ fn apply_pose(world: &mut World, page: Entity, pose: Presence, progress: Fixed) 
         }
     }
     if let Some(opacity) = pose.opacity_value()
-        && let Some(offscreen) = world.get_mut::<crate::ui::OffscreenRender>(page)
+        && world.is_alive(page)
     {
         let opacity = u8::lerp(255, opacity, progress);
-        if offscreen.opacity != opacity {
-            offscreen.opacity = opacity;
-            world.invalidate_visual(page);
+        let current = world
+            .get::<crate::ui::NodeOpacity>(page)
+            .map_or(255, |o| o.0);
+        if current != opacity {
+            if opacity == 255 {
+                world.remove::<crate::ui::NodeOpacity>(page);
+            } else {
+                world.insert(page, crate::ui::NodeOpacity(opacity));
+            }
+            world.invalidate_transform(page);
         }
     }
 }

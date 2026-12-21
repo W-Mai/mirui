@@ -115,7 +115,7 @@ pub fn panel(state: model!(Telemetry)) -> Entity {
 }
 ```
 
-`enter:` 和 `exit:` 接受由过渡方法链构造的 `Presence` 姿态。姿态包含透明度时，在动效节点上挂载 `[OffscreenRender::new()]`。`PageView` 和 `NavigationStack` 接受 `PageTransition::custom(enter, exit)`，用于一对页面的转场。参见[单节点进退场](./learn/motion#presence)和[页面转场](./navigation#page-transitions)。
+`enter:` 和 `exit:` 接受由过渡方法链构造的 `Presence` 姿态。透明度和 `.fade()` 直接通过 `NodeOpacity` 在任意节点上生效，无需离屏缓冲；仅当需要消除重叠子节点透色时再显式挂载 `[OffscreenRender::new()]`。`PageView` 和 `NavigationStack` 接受 `PageTransition::custom(enter, exit)`，用于一对页面的转场。参见[单节点进退场](./learn/motion#presence)和[页面转场](./navigation#page-transitions)。
 
 嵌套的 `#[compose]` 若要在根节点上声明进退场或挂载 `animated!` 投影，请写出明确的控件根节点。带局部变量声明或运行时值参数的嵌套组合会作为独立蓝图挂载，最多接受四个值参数。组合调用不带子节点块；需要由调用方提供子节点时使用插槽声明。
 

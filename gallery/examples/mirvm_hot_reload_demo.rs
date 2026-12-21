@@ -546,7 +546,6 @@ fn main() {
     }
 
     gallery::run("mirui — mirvm Studio", VIEWPORT.0, VIEWPORT.1, |setup| {
-        setup.app;
         setup_demo(setup.app, true).0
     });
 }
@@ -716,7 +715,12 @@ fn both_panes_enter_and_exit_with_either_module() {
             for &card in &cards {
                 assert_eq!(is_exiting(&app.world, card), !show);
                 if show {
-                    assert_eq!(app.world.get::<OffscreenRender>(card).unwrap().opacity, 0);
+                    assert_eq!(
+                        app.world
+                            .get::<mirui::ui::NodeOpacity>(card)
+                            .map_or(255, |o| o.0),
+                        0
+                    );
                 }
             }
             for _ in 0..30 {

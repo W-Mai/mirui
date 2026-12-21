@@ -3,7 +3,7 @@ use super::*;
 #[test]
 fn ecs_abi_changes_with_field_order_and_resource_additions() {
     const BASE: ecs::BuiltinCompDesc =
-        ecs::BUILTIN_ECS_COMPS[ecs::BuiltinCompId::OffscreenRender as usize];
+        ecs::BUILTIN_ECS_COMPS[ecs::BuiltinCompId::TransformOrigin as usize];
     const REORDERED: ecs::BuiltinCompDesc = ecs::BuiltinCompDesc {
         fields: &[BASE.fields[1], BASE.fields[0]],
         ..BASE
@@ -27,7 +27,7 @@ fn fingerprint_is_nonzero_and_deterministic() {
 
 #[test]
 fn enchant_abi_changes_with_wire_layout_and_scheduling() {
-    let base = enchant::BUILTIN_ENCHANTS[7];
+    let base = enchant::BUILTIN_ENCHANTS[enchant::EnchantId::OffscreenRender as usize];
     let fingerprint = hash_enchants(FNV_OFFSET_BASIS, &[base]);
     for modified in [
         enchant::EnchantDesc {

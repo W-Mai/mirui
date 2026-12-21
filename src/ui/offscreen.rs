@@ -1,4 +1,4 @@
-//! Retained widget output pixels. [`OffscreenRender`] renders an entity's subtree into a buffer covering its local paint bounds, then composites the completed buffer at that logical footprint. A scale below one reduces the buffer resolution; group opacity applies during composition.
+//! Retained widget output pixels and node opacity. [`OffscreenRender`] renders an entity's subtree into a buffer covering its local paint bounds, then composites the completed buffer at that logical footprint. A scale below one reduces the buffer resolution; pairing with [`NodeOpacity`] (or `opacity:` in `ui!`) applies isolated group opacity during composition.
 //!
 //! [`Outputs<WidgetTexture>`](crate::ui::Outputs) owns the pixel storage and published records for complete entity identities. The internal input key includes the source layout rectangle, local paint footprint, effective scale, pixel size, format, and dirty generation. An unchanged key reuses a completed result; rebuilding a same-size output reuses its allocated pixel slot.
 //!
@@ -51,21 +51,46 @@ use crate::ecs::{Entity, World};
 use crate::render::texture::ColorFormat;
 use crate::types::{Fixed, Fixed64, Rect};
 
+/// Per-node opacity (`0..=255`, default `255`).
+///
+/// Without [`OffscreenRender`], opacity propagates down the subtree through
+/// [`PaintCtx::opacity`](crate::ui::PaintCtx::opacity) with zero offscreen
+/// buffer allocation. Pair with [`OffscreenRender`] for isolated group opacity
+/// without overlapping-child bleed.
+#[mirui::native(component)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct NodeOpacity(pub u8);
+
+impl crate::ecs::Component for NodeOpacity {}
+
+#[mirui::native]
+impl Default for NodeOpacity {
+    fn default() -> Self {
+        Self::OPAQUE
+    }
+}
+
+#[mirui::native]
+impl NodeOpacity {
+    pub const OPAQUE: Self = Self(255);
+    pub const TRANSPARENT: Self = Self(0);
+
+    pub const fn new(opacity: u8) -> Self {
+        Self(opacity)
+    }
+}
+
 /// Mark an entity for offscreen rendering. Insert / remove to toggle.
 ///
-/// Default ([`Self::new`]) renders at full resolution and only buys
-/// caching. `with_scale(Fixed::HALF)` renders at half resolution and
-/// upscales on present. `with_opacity(128)` blends the cached subtree
-/// onto the outer surface at the chosen alpha.
+/// Default ([`Self::new`]) renders at full resolution and buys caching and
+/// group isolation. `with_scale(Fixed::HALF)` renders at half resolution and
+/// upscales on present. Control opacity via `opacity:` in `ui!` or [`NodeOpacity`].
 #[mirui::native(component)]
 #[derive(Clone, Copy, Debug)]
 #[non_exhaustive]
 pub struct OffscreenRender {
     /// Render scale for the entity's local paint bounds. A value of 1.0 keeps the logical resolution; 0.5 halves both axes before outward pixel rounding. Values below `Fixed::ONE / 8` are clamped at render time.
     pub scale: Fixed,
-    /// Group opacity applied when the cached buffer is blitted onto the
-    /// outer surface (not a per-pixel filter inside the subtree).
-    pub opacity: u8,
 }
 
 impl crate::ecs::Component for OffscreenRender {}
@@ -87,22 +112,11 @@ impl Default for OffscreenRender {
 #[mirui::native]
 impl OffscreenRender {
     pub const fn new() -> Self {
-        Self {
-            scale: Fixed::ONE,
-            opacity: 255,
-        }
+        Self { scale: Fixed::ONE }
     }
 
     pub const fn with_scale(scale: Fixed) -> Self {
-        Self {
-            scale,
-            opacity: 255,
-        }
-    }
-
-    pub const fn with_opacity(mut self, opacity: u8) -> Self {
-        self.opacity = opacity;
-        self
+        Self { scale }
     }
 }
 

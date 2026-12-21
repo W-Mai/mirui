@@ -483,7 +483,7 @@ mod output_contracts {
         world.insert(owner, OtherSource(third));
         let transform = Transform::translate(Fixed::from_int(7), Fixed::from_int(11));
         world.insert(owner, WidgetTransform(transform));
-        let explicit = OffscreenRender::default().with_opacity(73);
+        let explicit = OffscreenRender::with_scale(Fixed::HALF);
         world.insert(first, explicit);
         let mut views = registry::<Sources>();
         views.insert(make_view("another-registration", 61).with_filter::<Sources>());
@@ -494,14 +494,20 @@ mod output_contracts {
             assert!(requested(&world, source));
         }
         assert_eq!(world.get::<WidgetTransform>(owner).unwrap().0, transform);
-        assert_eq!(world.get::<OffscreenRender>(first).unwrap().opacity, 73);
+        assert_eq!(
+            world.get::<OffscreenRender>(first).unwrap().scale,
+            Fixed::HALF
+        );
 
         world.remove::<Sources>(owner);
         ViewRegistry::reconcile_observations(&mut world);
         assert!(!requested(&world, first));
         assert!(!requested(&world, second));
         assert!(requested(&world, third));
-        assert_eq!(world.get::<OffscreenRender>(first).unwrap().opacity, 73);
+        assert_eq!(
+            world.get::<OffscreenRender>(first).unwrap().scale,
+            Fixed::HALF
+        );
         assert_eq!(world.get::<WidgetTransform>(owner).unwrap().0, transform);
     }
 

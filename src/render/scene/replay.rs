@@ -70,9 +70,10 @@ impl ReplayFrame {
         blur_support: Fixed::ZERO,
     };
 
-    pub(crate) const fn with_transform(transform: Transform) -> Self {
+    pub(crate) const fn with_transform_and_alpha(transform: Transform, alpha: u8) -> Self {
         Self {
             transform,
+            alpha,
             ..Self::EMPTY
         }
     }

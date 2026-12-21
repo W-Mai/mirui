@@ -102,7 +102,7 @@ fixture! {
                     enter: ENTER,
                     exit: INTERACTIVE.fade(),
                     opacity: ${ if state.value() > 1 { 160 } else { 210 } }
-                ) [OffscreenRender::with_scale(Fixed::HALF).with_opacity(51)]
+                ) [OffscreenRender::with_scale(Fixed::HALF), NodeOpacity::new(51)]
                 Row (id: "branches") {
                     if ${ state.value() > 0 } {
                         branch_card ()
@@ -263,11 +263,11 @@ fn layout_and_presence_match_aot_at_mount_during_motion_and_after_reversal() {
         Fixed::HALF
     );
     assert_eq!(
-        vm.world.get::<OffscreenRender>(branch).unwrap().opacity,
+        vm.world.get::<NodeOpacity>(branch).map_or(255, |o| o.0),
         190
     );
     assert_eq!(
-        vm.world.get::<OffscreenRender>(visible).unwrap().opacity,
+        vm.world.get::<NodeOpacity>(visible).map_or(255, |o| o.0),
         210
     );
     for name in ["responsive", "stack", "page", "rows"] {
@@ -392,7 +392,7 @@ fn warmed_vm_presence_and_property_animation_cycles_do_not_allocate() {
             VmRuntime::call_model_method(world, id, slot, "set", &[Val::i32(value), Val::u32(0)])
                 .unwrap();
             flush_signal_dirty(world);
-            let opacity = world.get::<OffscreenRender>(card).unwrap().opacity;
+            let opacity = world.get::<NodeOpacity>(card).map_or(255, |o| o.0);
             if value == 1 {
                 assert_eq!(opacity, 0);
             } else if value == 0 {

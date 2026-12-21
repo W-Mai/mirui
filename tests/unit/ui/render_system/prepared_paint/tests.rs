@@ -309,11 +309,11 @@ fn offscreen_preparation_reuses_absence_and_refreshes_configuration() {
         core::mem::size_of::<PreparedNode>(),
         16 + core::mem::size_of::<usize>()
     );
-    let configuration = |value: Option<OffscreenRender>| value.map(|v| (v.scale, v.opacity));
+    let configuration = |value: Option<OffscreenRender>| value.map(|v| v.scale);
     for value in [
         None,
-        Some(OffscreenRender::with_scale(Fixed::HALF).with_opacity(128)),
-        Some(OffscreenRender::new().with_opacity(0)),
+        Some(OffscreenRender::with_scale(Fixed::HALF)),
+        Some(OffscreenRender::new()),
         None,
     ] {
         if let Some(value) = value {
@@ -358,10 +358,11 @@ fn offscreen_changes_after_damage_queries_are_applied_before_drawing() {
             app.world.invalidate_visual(entity);
             app.dirty_regions().unwrap();
             if let Some(opacity) = opacity {
-                app.world
-                    .insert(entity, OffscreenRender::new().with_opacity(opacity));
+                app.world.insert(entity, OffscreenRender::new());
+                app.world.insert(entity, crate::ui::NodeOpacity(opacity));
             } else {
                 app.world.remove::<OffscreenRender>(entity);
+                app.world.remove::<crate::ui::NodeOpacity>(entity);
             }
             app.world.invalidate_visual(entity);
             app.render_dirty().unwrap();

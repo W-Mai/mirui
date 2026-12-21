@@ -50,21 +50,12 @@ fn texture_is_unavailable_until_successfully_published() {
 }
 
 #[test]
-fn offscreen_render_default_is_fully_opaque() {
-    assert_eq!(OffscreenRender::default().opacity, 255);
-    assert_eq!(OffscreenRender::new().opacity, 255);
-    assert_eq!(OffscreenRender::with_scale(Fixed::HALF).opacity, 255);
-}
-
-#[test]
-fn offscreen_render_with_opacity_chains() {
-    let off = OffscreenRender::new().with_opacity(128);
-    assert_eq!(off.scale, Fixed::ONE);
-    assert_eq!(off.opacity, 128);
-
-    let off2 = OffscreenRender::with_scale(Fixed::HALF).with_opacity(64);
-    assert_eq!(off2.scale, Fixed::HALF);
-    assert_eq!(off2.opacity, 64);
+fn offscreen_render_default_is_full_scale() {
+    assert_eq!(OffscreenRender::default().scale, Fixed::ONE);
+    assert_eq!(OffscreenRender::new().scale, Fixed::ONE);
+    assert_eq!(OffscreenRender::with_scale(Fixed::HALF).scale, Fixed::HALF);
+    assert_eq!(NodeOpacity::default(), NodeOpacity::OPAQUE);
+    assert_eq!(NodeOpacity::new(128).0, 128);
 }
 
 #[test]
@@ -530,12 +521,6 @@ fn hidden_branch_clears_output_history_and_preserves_retention_demand() {
 }
 
 #[test]
-fn offscreen_render_default_is_full_scale() {
-    let off = OffscreenRender::default();
-    assert_eq!(off.scale, Fixed::ONE);
-}
-
-#[test]
 fn offscreen_render_with_scale() {
     let off = OffscreenRender::with_scale(Fixed::ONE / 2);
     assert_eq!(off.scale, Fixed::ONE / 2);
@@ -573,7 +558,7 @@ fn dependencies_are_inactive_without_their_view_registration() {
 #[test]
 fn shared_requests_do_not_modify_explicit_output_configuration() {
     let mut world = dependency_world();
-    let source = world.spawn(OffscreenRender::with_scale(Fixed::HALF).with_opacity(123));
+    let source = world.spawn((OffscreenRender::with_scale(Fixed::HALF), NodeOpacity(123)));
     let first = world.spawn(crate::ui::widgets::MirrorOf::new(source));
     let second = world.spawn(crate::ui::widgets::MirrorOf::new(source));
     reconcile(&mut world);
@@ -586,7 +571,7 @@ fn shared_requests_do_not_modify_explicit_output_configuration() {
     assert!(!texture_requested(&world, source));
     let explicit = world.get::<OffscreenRender>(source).unwrap();
     assert_eq!(explicit.scale, Fixed::HALF);
-    assert_eq!(explicit.opacity, 123);
+    assert_eq!(world.get::<NodeOpacity>(source).unwrap().0, 123);
     assert!(config(&world, source).is_some());
 }
 

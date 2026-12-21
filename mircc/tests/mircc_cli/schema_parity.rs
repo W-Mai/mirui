@@ -24,7 +24,7 @@ use quote::{format_ident, quote};
 fn schema_preserves_wire_fingerprint() {
     assert_eq!(
         mirui_schema::schema_abi_fingerprint(),
-        0xd11b_02ca_c81f_64c8
+        0x4727_8f45_d15a_b3b0
     );
 }
 
@@ -88,7 +88,8 @@ fn ecs_component_ids_map_to_core_types_and_fields() {
         let (ty, count) = match id {
             BuiltinCompId::Style => (TypeId::of::<ui::Style>(), 20),
             BuiltinCompId::TransformState => (TypeId::of::<TransformState>(), 5),
-            BuiltinCompId::OffscreenRender => (TypeId::of::<ui::OffscreenRender>(), 2),
+            BuiltinCompId::NodeOpacity => (TypeId::of::<ui::NodeOpacity>(), 1),
+            BuiltinCompId::OffscreenRender => (TypeId::of::<ui::OffscreenRender>(), 1),
             BuiltinCompId::ComputedRect => (TypeId::of::<ui::ComputedRect>(), 4),
             BuiltinCompId::Text => (TypeId::of::<Text>(), 1),
             BuiltinCompId::InteractionState => (TypeId::of::<ui::InteractionState>(), 1),

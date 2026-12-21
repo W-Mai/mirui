@@ -6,7 +6,7 @@ use mirui::prelude::*;
 use mirui::types::Transform;
 use mirui::ui::state::{InteractionState, UserState};
 use mirui::ui::widgets::{Text, WidgetTransform};
-use mirui::ui::{ComputedRect, Hidden, OffscreenRender, WidgetRoot};
+use mirui::ui::{ComputedRect, Hidden, NodeOpacity, OffscreenRender, WidgetRoot};
 
 #[component]
 pub struct Speed(pub Fixed);
@@ -184,13 +184,16 @@ pub fn resources(
 #[system(export)]
 pub fn builtins(
     effects: query!(mut OffscreenRender),
+    opacities: query!(mut NodeOpacity),
     text: query!(mut Text),
     interaction: query!(InteractionState),
     out: query!(mut Out),
 ) {
     for mut fx in effects {
-        fx.opacity = 100;
         fx.scale += Fixed::ONE;
+    }
+    for mut op in opacities {
+        op.0 = 100;
     }
     for mut t in text {
         let _ = t.try_set_str("updated");

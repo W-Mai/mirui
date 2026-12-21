@@ -123,8 +123,10 @@ ecs_comp_table! {
         "sy": Fixed: true,
         "rotate_deg": Fixed: true,
     ],
+    NodeOpacity => [
+        "0": U32: true,
+    ],
     OffscreenRender => [
-        "opacity": U32: true,
         "scale": Fixed: true,
     ],
     ComputedRect => [

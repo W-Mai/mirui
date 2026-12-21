@@ -85,6 +85,9 @@ impl PaintedScroll {
 pub(super) fn children_are_transferable(world: &World, entity: Entity) -> bool {
     crate::ui::offscreen::config(world, entity).is_none()
         && world
+            .get::<crate::ui::NodeOpacity>(entity)
+            .is_none_or(|opacity| opacity.0 == 255)
+        && world
             .get::<Style>(entity)
             .is_none_or(|style| !style.clip_children || style.border_radius == Fixed::ZERO)
 }

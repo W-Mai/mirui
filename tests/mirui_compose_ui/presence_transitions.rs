@@ -381,7 +381,7 @@ fn cached_and_visible_class_presence_cycles_reuse_allocations_and_fade_offscreen
         assert!(is_exiting(&app.world, cached));
         assert!(is_exiting(&app.world, visible));
         PropertyAnimationPool::advance(&mut app.world);
-        let opacity = app.world.get::<OffscreenRender>(visible).unwrap().opacity;
+        let opacity = app.world.get::<NodeOpacity>(visible).map_or(255, |o| o.0);
         assert!(opacity > 0 && opacity < 255);
         finish(&mut app.world);
         assert!(app.world.has::<Hidden>(visible));
@@ -389,13 +389,13 @@ fn cached_and_visible_class_presence_cycles_reuse_allocations_and_fade_offscreen
         open.set(true);
         flush_signal_dirty(&mut app.world);
         assert_eq!(
-            app.world.get::<OffscreenRender>(visible).unwrap().opacity,
+            app.world.get::<NodeOpacity>(visible).map_or(255, |o| o.0),
             0
         );
         assert_eq!(pose(&app.world, cached).ty, Fixed::from_int(12));
         finish(&mut app.world);
         assert_eq!(
-            app.world.get::<OffscreenRender>(visible).unwrap().opacity,
+            app.world.get::<NodeOpacity>(visible).map_or(255, |o| o.0),
             255
         );
     };
