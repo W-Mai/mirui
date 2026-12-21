@@ -338,3 +338,139 @@ fn builder_installs_default_systems_clock_theme_and_order_independent_plugins() 
         25_000_000
     );
 }
+
+#[test]
+fn app_setters_chain_and_preludes_cover_authoring_and_backends() {
+    let _guard = SERIAL.lock().unwrap_or_else(|error| error.into_inner());
+
+    mod app_authoring {
+        use mirui::prelude::*;
+
+        struct NoopPlugin;
+        impl Plugin for NoopPlugin {
+            fn build(&mut self, _cx: &mut PluginContext<'_>) {}
+        }
+
+        pub fn verify() {
+            let mut dma = [0u8; 16 * 16 * 4];
+            let surface = FramebufSurface::from_buffer(
+                &mut dma[..],
+                16,
+                16,
+                mirui::render::texture::ColorFormat::RGBA8888,
+                |_, _| {},
+            )
+            .build()
+            .expect("borrowed buffer fits");
+            let mut app = App::builder(surface)
+                .config(
+                    AppConfig::mcu_standard()
+                        .text_layout_limits(TextLayoutLimits::EMBEDDED)
+                        .text_layout_capacity(TextLayoutCapacity::default()),
+                )
+                .fonts(FontManager::new(MaxSize::Unbound, Font::default()))
+                .plugin(NoopPlugin)
+                .plugin(mirui::prelude::plugin::AutoSuspendPlugin)
+                .plugin(mirui::prelude::plugin::FrameRateCapPlugin::with_sleep_fn(
+                    60,
+                    |_| {},
+                ))
+                .affine()
+                .build();
+            let root = app.spawn_root().id();
+            app.set_fonts(FontManager::new(MaxSize::Unbound, Font::default()))
+                .set_motion_policy(MotionPolicy::Reduced)
+                .set_root(root);
+            assert_eq!(app.motion_policy(), MotionPolicy::Reduced);
+            assert_eq!(app.root, Some(root));
+            assert!(!SwRasterizer::AFFINE.supports_projective());
+
+            #[cfg(feature = "std")]
+            {
+                let opts = WindowOptions::new()
+                    .title("Prelude")
+                    .size(320, 240)
+                    .window_mode(WindowMode::Windowed);
+                assert_eq!(opts.title, "Prelude");
+                let _msaa = Msaa::Samples(4);
+            }
+
+            assert_eq!(app.try_step(), Ok(StepOutcome::Presented));
+            let _runner: Runner<_, _> = app.into_runner();
+        }
+    }
+
+    mod custom_backend {
+        use mirui::prelude::backend::*;
+        use mirui::types::{Fixed, PhysicalRect};
+
+        struct CustomFb {
+            pixels: [u8; 8 * 8 * 4],
+        }
+
+        impl Surface for CustomFb {
+            fn display_info(&self) -> DisplayInfo {
+                DisplayInfo {
+                    width: 8,
+                    height: 8,
+                    scale: Fixed::ONE,
+                    format: ColorFormat::RGBA8888,
+                }
+            }
+
+            fn flush(&mut self, _area: PhysicalRect) -> Result<(), RenderError> {
+                Ok(())
+            }
+
+            fn poll_event(&mut self) -> Option<InputEvent> {
+                None
+            }
+
+            fn persistence(&self) -> BackbufferPersistence {
+                BackbufferPersistence::Persistent
+            }
+
+            fn redraw_strategy(&self) -> RedrawStrategy {
+                RedrawStrategy::BoundingBox
+            }
+        }
+
+        impl FramebufferAccess for CustomFb {
+            fn framebuffer(&mut self) -> Texture<'_> {
+                Texture::new(&mut self.pixels, 8, 8, ColorFormat::RGBA8888).expect("valid")
+            }
+        }
+
+        impl DefaultRenderer for CustomFb {
+            type Factory = SwRendererFactory;
+
+            fn default_renderer(&self) -> Self::Factory {
+                SwRendererFactory::affine()
+            }
+        }
+
+        pub fn verify() {
+            let mut app = mirui::app::App::new(CustomFb {
+                pixels: [0; 8 * 8 * 4],
+            });
+            let _ = app.spawn_root().id();
+            app.render().unwrap();
+            let err: FramebufError = FramebufSurface::from_buffer(
+                &mut [0u8; 2][..],
+                8,
+                8,
+                ColorFormat::RGBA8888,
+                |_, _| {},
+            )
+            .build()
+            .err()
+            .unwrap();
+            assert!(matches!(err, FramebufError::BufferTooSmall { .. }));
+            fn _assert_cache_inspect<T: CacheInspect>() {}
+            let _ = SwRasterizer::PROJECTIVE;
+        }
+    }
+
+    app_authoring::verify();
+    custom_backend::verify();
+}

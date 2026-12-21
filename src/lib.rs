@@ -345,9 +345,13 @@ pub mod prelude {
         Animatable, AnimatedValue, BOUNCY, INTERACTIVE, MotionPolicy, Presence, PresencePhase,
         SMOOTH, SNAPPY, Transition, with_transition, without_animation,
     };
+    pub use crate::app::plugin::Plugin;
     pub use crate::app::{
-        App, AppBuilder, AppConfig, AppConfigError, EventCapacity, RendererFactory, Setup,
+        App, AppBuilder, AppConfig, AppConfigError, DefaultRenderer, EventCapacity,
+        EventCapacityError, PluginContext, ProjectiveFallbackSurface, RendererFactory, RootBuilder,
+        Runner, Setup, StepOutcome,
     };
+    pub use crate::core::cache::MaxSize;
     pub use crate::core::reactive::{Computed, Effect, Signal};
     pub use crate::ecs::{CommandCapacity, Component, Entity, IntoBundle, MonoClock};
     pub use crate::input::event::contract::{Event, EventKey};
@@ -373,12 +377,24 @@ pub mod prelude {
     };
     pub use crate::input::event::sim::{SimAction, SimAnchor, SimTimeline};
     pub use crate::preview::{PreviewApp, PreviewSpec};
-    pub use crate::render::font::FontToken;
+    pub use crate::render::SwRasterizer;
+    pub use crate::render::font::{Font, FontManager, FontToken};
     pub use crate::render::path::{Path, PathId};
+    pub use crate::surface::framebuf::FramebufSurface;
+    #[cfg(any(
+        all(any(feature = "linux-fb", feature = "linux-drm"), target_os = "linux"),
+        all(feature = "nuttx", target_os = "nuttx"),
+    ))]
+    pub use crate::surface::{DisplayDeviceBuilder, DisplayDeviceOptions};
+    #[cfg(feature = "std")]
+    pub use crate::surface::{
+        Msaa, MsaaSurfaceBuilder, VsyncSurfaceBuilder, WindowMode, WindowOptions,
+        WindowSurfaceBuilder,
+    };
     pub use crate::surface::{SafeAreaInsets, Surface};
     pub use crate::text::{
         PathCaretHit, PathDirection, PathSelectionRibbon, PathTextGeometryError, TextGeometry,
-        TextGeometryRead, TextPath,
+        TextGeometryRead, TextLayoutCapacity, TextLayoutLimits, TextPath,
     };
     pub use crate::types::{Color, Dimension, Fixed, PhysicalRect, Point, Rect};
     pub use crate::ui::icons::*;
@@ -406,15 +422,23 @@ pub mod prelude {
     /// Surface integration — picking and wiring a backend.
     pub mod backend {
         pub use crate::app::RendererFactory;
-        pub use crate::render::SwRendererFactory;
+        pub use crate::core::cache::CacheInspect;
+        pub use crate::render::factory::{DefaultRenderer, ProjectiveFallbackSurface};
         pub use crate::render::texture::{ColorFormat, Texture, TexturePixels, TexturePixelsMut};
-        pub use crate::surface::{FramebufferAccess, InputEvent, Surface};
+        pub use crate::render::{RenderError, SwRasterizer, SwRendererFactory};
+        pub use crate::surface::framebuf::{FramebufError, FramebufSurface};
+        pub use crate::surface::{
+            BackbufferPersistence, DisplayInfo, FramebufferAccess, InputEvent, RedrawStrategy,
+            Surface,
+        };
     }
 
     /// Plugin authorship — writing a custom `Plugin` impl.
     pub mod plugin {
-        pub use crate::app::plugin::Plugin;
-        pub use crate::app::plugins::{FpsSummaryPlugin, InputFeedbackPlugin};
+        pub use crate::app::plugin::{Plugin, PluginContext};
+        pub use crate::app::plugins::{
+            AutoSuspendPlugin, FpsSummaryPlugin, FrameRateCapPlugin, InputFeedbackPlugin,
+        };
         pub use crate::core::perf;
         pub use crate::ecs::{FrameStats, FrameTimings, System, SystemScheduler, SystemSlot};
     }

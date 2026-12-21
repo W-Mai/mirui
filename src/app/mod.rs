@@ -380,12 +380,13 @@ impl<B: Surface, F: RendererFactory<B>> App<B, F> {
     /// Replace the running app's font manager and invalidate Text and TextInput layouts.
     /// Use [`AppBuilder::fonts`] for the initial manager. Editing an installed
     /// manager directly does not automatically schedule layout or drawing.
-    pub fn set_fonts(&mut self, fonts: crate::render::font::FontManager) {
+    pub fn set_fonts(&mut self, fonts: crate::render::font::FontManager) -> &mut Self {
         self.world.insert_resource(fonts);
         self.world
             .invalidate_query_dependency::<crate::text::TextLayoutHandle>();
         self.world
             .invalidate_query_dependency::<crate::ui::widgets::text_editing::geometry::TextEditingLayoutHandle>();
+        self
     }
 
     /// Reconfigure a running app's text cache and invalidate cached layouts.
@@ -761,7 +762,7 @@ impl<B: Surface, F: RendererFactory<B>> App<B, F> {
         self
     }
 
-    pub fn set_motion_policy(&mut self, policy: crate::anim::MotionPolicy) {
+    pub fn set_motion_policy(&mut self, policy: crate::anim::MotionPolicy) -> &mut Self {
         if let Some(installed) = self.world.resource_mut::<crate::anim::MotionPolicy>() {
             *installed = policy;
         } else {
@@ -770,6 +771,7 @@ impl<B: Surface, F: RendererFactory<B>> App<B, F> {
         if policy == crate::anim::MotionPolicy::Reduced {
             crate::anim::PropertyAnimationPool::snap_reduced(&mut self.world);
         }
+        self
     }
 
     pub fn motion_policy(&self) -> crate::anim::MotionPolicy {
@@ -1101,11 +1103,12 @@ impl<B: Surface, F: RendererFactory<B>> App<B, F> {
     }
 
     /// Select a constructed root without rebuilding or reattaching its descendants.
-    pub fn set_root(&mut self, root: Entity) {
+    pub fn set_root(&mut self, root: Entity) -> &mut Self {
         self.root = Some(root);
         self.world.insert_resource(crate::ui::WidgetRoot(root));
         crate::input::event::sim::set_sim_root(&mut self.world, root);
         self.world.reserve_dirty_traversal_stack();
+        self
     }
 
     /// Reclaim the backend by value, dropping the rest of the `App`.
