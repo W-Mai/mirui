@@ -27,7 +27,7 @@ const WINDOW_EVENTS: &[&str] = &[
 
 const TOUCH_GESTURE_EVENTS: &[&str] = &["touchstart", "touchend"];
 
-const DOCUMENT_EVENTS: &[&str] = &["visibilitychange"];
+const DOCUMENT_EVENTS: &[&str] = &["visibilitychange", "fullscreenchange"];
 
 pub(super) struct InputBoundary {
     window: web_sys::Window,
@@ -53,6 +53,7 @@ impl InputBoundary {
             };
             if let Some(app) = borrowed.as_mut() {
                 app.dispatch_pending_input();
+                app.service_user_gesture();
             }
         });
         let weak_touch_app = Rc::downgrade(app);
@@ -66,6 +67,7 @@ impl InputBoundary {
             if let Some(app) = borrowed.as_mut() {
                 app.dispatch_pending_input();
                 app.unlock_plugins_for_gesture();
+                app.service_user_gesture();
             }
         });
         let window = web_sys::window().expect("no global window");

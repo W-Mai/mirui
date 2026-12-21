@@ -1,8 +1,11 @@
 //! App lifecycle state types.
 //!
-//! `App` owns the suspend/resume state machine and exposes
-//! `App::suspend` / `App::resume` directly. Plugins driving those
-//! transitions from inside an event handler write the [`SuspendRequest`] resource into `World`; `App::tick` applies it at input and frame boundaries. Typed lifecycle notifications follow the completed transition and plugin hooks.
+//! `App` owns the suspend/resume and quit state machines and exposes
+//! `App::suspend` / `App::resume` / `App::request_exit` directly. Plugins,
+//! systems, and event handlers driving transitions insert [`SuspendRequest`] or
+//! [`AppExit`] into `World` (or call `commands.exit_app()`); `App` applies them
+//! at input and frame boundaries. Typed lifecycle notifications follow the
+//! completed transition and plugin hooks.
 
 /// Plugin → App bridge for triggering suspend / resume from inside an
 /// event handler.
@@ -11,3 +14,13 @@ pub enum SuspendRequest {
     Suspend,
     Resume,
 }
+
+/// Resource requesting a clean application shutdown at the next input or frame
+/// boundary.
+///
+/// Insert via `commands.exit_app()` inside a `#[system]` or `#[event]`, or call
+/// [`crate::app::App::request_exit`]. `App` runs the full quit sequence
+/// (cancelling active input, dispatching [`crate::input::event::lifecycle::Quit`],
+/// and calling `Plugin::on_quit`) before exiting its loop.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct AppExit;

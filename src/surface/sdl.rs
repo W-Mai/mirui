@@ -207,6 +207,7 @@ impl SdlSurfaceBuilder {
 
         Ok(SdlSurface {
             size_host: None,
+            window_mode_host: None,
             #[cfg(target_os = "macos")]
             menu,
             tex,
@@ -263,6 +264,7 @@ struct MultiGestureState {
 
 pub struct SdlSurface {
     size_host: Option<super::SurfaceSizeHost>,
+    window_mode_host: Option<super::WindowModeHost>,
     #[cfg(target_os = "android")]
     clipboard: super::host_clipboard::android::Clipboard,
     #[cfg(target_os = "macos")]
@@ -440,6 +442,43 @@ impl SdlSurface {
         self.size_host.as_ref().unwrap().complete(request, result);
     }
 
+    fn current_window_mode(&self) -> WindowMode {
+        match self.canvas.window().fullscreen_state() {
+            sdl2::video::FullscreenType::Off => WindowMode::Windowed,
+            _ => WindowMode::FullscreenDesktop,
+        }
+    }
+
+    fn service_window_mode_request(&mut self) {
+        let Some(request) = self
+            .window_mode_host
+            .as_ref()
+            .and_then(super::WindowModeHost::take_request)
+        else {
+            if let Some(host) = &self.window_mode_host {
+                host.observe_mode(self.current_window_mode());
+            }
+            return;
+        };
+        let target = match request.mode() {
+            WindowMode::Windowed => sdl2::video::FullscreenType::Off,
+            WindowMode::FullscreenDesktop => sdl2::video::FullscreenType::Desktop,
+        };
+        let result = self
+            .canvas
+            .window_mut()
+            .set_fullscreen(target)
+            .map_err(|_| super::WindowModeError::Backend)
+            .and_then(|()| {
+                self.refresh_size()
+                    .map_err(|_| super::WindowModeError::Backend)?;
+                Ok(self.current_window_mode())
+            });
+        if let Some(host) = &self.window_mode_host {
+            host.complete(request, result);
+        }
+    }
+
     fn handle_multi_gesture(
         &mut self,
         cx: f32,
@@ -568,6 +607,15 @@ impl Surface for SdlSurface {
                 .control(),
         )
     }
+
+    fn window_mode_control(&mut self) -> Option<super::WindowModeControl> {
+        let mode = self.current_window_mode();
+        Some(
+            self.window_mode_host
+                .get_or_insert_with(|| super::WindowModeHost::new(mode))
+                .control(),
+        )
+    }
     fn display_info(&self) -> DisplayInfo {
         DisplayInfo {
             width: self.resolved.logical_width,
@@ -657,6 +705,7 @@ impl Surface for SdlSurface {
     }
 
     fn frame_end(&mut self) -> Result<(), crate::render::RenderError> {
+        self.service_window_mode_request();
         self.end_flush()
     }
 
@@ -727,6 +776,7 @@ impl Surface for SdlSurface {
     }
 
     fn poll_event(&mut self) -> Option<InputEvent> {
+        self.service_window_mode_request();
         self.service_size_request();
         if let Some(e) = self.pending.pop_front() {
             return Some(e);

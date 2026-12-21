@@ -124,6 +124,12 @@ mod size_control;
 pub use size_control::{
     SurfaceSizeControl, SurfaceSizeError, SurfaceSizeHost, SurfaceSizeRequest, SurfaceSizeState,
 };
+#[cfg(feature = "std")]
+mod window_mode;
+#[cfg(feature = "std")]
+pub use window_mode::{
+    WindowModeControl, WindowModeError, WindowModeHost, WindowModeRequest, WindowModeState,
+};
 
 /// Display information reported by a backend. `width` / `height` are in
 /// **logical pixels** — the units user code writes `Dimension::px(…)` in.
@@ -260,6 +266,17 @@ pub trait Surface {
     fn size_control(&mut self) -> Option<SurfaceSizeControl> {
         None
     }
+
+    /// Optional runtime window-mode control (windowed / borderless fullscreen).
+    /// Fixed displays and headless surfaces return `None`.
+    #[cfg(feature = "std")]
+    fn window_mode_control(&mut self) -> Option<WindowModeControl> {
+        None
+    }
+
+    /// Service pending host actions that must execute synchronously inside a
+    /// platform user-gesture callback (such as browser Fullscreen API requests).
+    fn service_user_gesture(&mut self) {}
 
     /// Current logical safe-area insets. Surfaces without cutouts or system overlays return zero.
     fn safe_area_insets(&self) -> SafeAreaInsets {

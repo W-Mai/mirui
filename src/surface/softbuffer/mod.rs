@@ -115,6 +115,7 @@ pub struct HostTick {
 /// surface in [`Surface::end_flush`].
 pub struct SoftbufferSurface {
     window: Arc<Window>,
+    window_mode_host: Option<super::WindowModeHost>,
     presenter: PlatformPresenter,
     buf: Vec<u8>,
     phys_w: u16,
@@ -142,6 +143,7 @@ impl SoftbufferSurface {
 
         let mut this = Self {
             window,
+            window_mode_host: None,
             presenter,
             buf,
             phys_w,
@@ -251,6 +253,30 @@ impl SoftbufferSurface {
     fn has_pending_work(&self) -> bool {
         self.needs_redraw || self.input.has_pending()
     }
+
+    fn current_window_mode(&self) -> WindowMode {
+        if self.window.fullscreen().is_some() {
+            WindowMode::FullscreenDesktop
+        } else {
+            WindowMode::Windowed
+        }
+    }
+
+    fn service_window_mode_request(&mut self) {
+        let Some(host) = &self.window_mode_host else {
+            return;
+        };
+        let Some(request) = host.take_request() else {
+            host.observe_mode(self.current_window_mode());
+            return;
+        };
+        let target = match request.mode() {
+            WindowMode::Windowed => None,
+            WindowMode::FullscreenDesktop => Some(winit::window::Fullscreen::Borderless(None)),
+        };
+        self.window.set_fullscreen(target);
+        host.complete(request, Ok(self.current_window_mode()));
+    }
 }
 
 impl crate::render::factory::DefaultRenderer for SoftbufferSurface {
@@ -262,6 +288,15 @@ impl crate::render::factory::DefaultRenderer for SoftbufferSurface {
 }
 
 impl Surface for SoftbufferSurface {
+    fn window_mode_control(&mut self) -> Option<super::WindowModeControl> {
+        let mode = self.current_window_mode();
+        Some(
+            self.window_mode_host
+                .get_or_insert_with(|| super::WindowModeHost::new(mode))
+                .control(),
+        )
+    }
+
     fn display_info(&self) -> DisplayInfo {
         let (lw, lh) = logical_from_physical(self.phys_w, self.phys_h, self.scale);
         DisplayInfo {
@@ -306,7 +341,13 @@ impl Surface for SoftbufferSurface {
     }
 
     fn poll_event(&mut self) -> Option<InputEvent> {
+        self.service_window_mode_request();
         self.input.poll_event()
+    }
+
+    fn frame_end(&mut self) -> Result<(), RenderError> {
+        self.service_window_mode_request();
+        Ok(())
     }
 
     fn set_text_input(&mut self, state: Option<crate::ui::text_input::TextInputState>) {

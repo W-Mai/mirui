@@ -875,6 +875,30 @@ impl<B: Surface, F: RendererFactory<B>> App<B, F> {
         self.notify_app(crate::input::event::lifecycle::HostInteraction);
     }
 
+    /// Returns the runtime window-mode controller installed by the surface, if supported.
+    #[cfg(feature = "std")]
+    pub fn window_mode_control(&self) -> Option<crate::surface::WindowModeControl> {
+        self.world
+            .resource::<crate::surface::WindowModeControl>()
+            .cloned()
+    }
+
+    /// Request a clean application shutdown at the next input or frame boundary.
+    pub fn request_exit(&mut self) {
+        self.world.insert_resource(crate::app::lifecycle::AppExit);
+    }
+
+    pub(super) fn take_exit_request(&mut self) -> bool {
+        self.world
+            .remove_resource::<crate::app::lifecycle::AppExit>()
+            .is_some()
+    }
+
+    #[cfg(all(target_arch = "wasm32", feature = "web-canvas"))]
+    pub(super) fn service_user_gesture(&mut self) {
+        self.backend.service_user_gesture();
+    }
+
     #[cfg(all(target_arch = "wasm32", feature = "web-canvas"))]
     pub(super) fn unlock_plugins_for_gesture(&mut self) {
         for plugin in &mut self.plugins {

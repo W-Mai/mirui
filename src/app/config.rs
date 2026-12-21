@@ -459,6 +459,10 @@ impl<B: Surface, F: ResolveRenderer<B>> AppBuilder<B, F> {
             text_raster_scratch_extent: None,
             text_raster_scratch_preparation_error: None,
         };
+        #[cfg(feature = "std")]
+        if let Some(control) = app.backend.window_mode_control() {
+            app.world.insert_resource(control);
+        }
         if default_systems {
             app.enable_default_systems();
         }

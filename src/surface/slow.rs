@@ -64,6 +64,14 @@ impl<S: Surface> Surface for SlowSurface<S> {
     fn size_control(&mut self) -> Option<super::SurfaceSizeControl> {
         self.inner.size_control()
     }
+
+    fn window_mode_control(&mut self) -> Option<super::WindowModeControl> {
+        self.inner.window_mode_control()
+    }
+
+    fn service_user_gesture(&mut self) {
+        self.inner.service_user_gesture();
+    }
     fn display_info(&self) -> DisplayInfo {
         self.inner.display_info()
     }

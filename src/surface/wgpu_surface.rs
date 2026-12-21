@@ -1062,6 +1062,7 @@ impl WgpuSurfaceBuilder {
 
         let mut this = WgpuSurface {
             size_host: None,
+            window_mode_host: None,
             pending_size: None,
             observed_size_revision: 0,
             event_loop,
@@ -1103,6 +1104,7 @@ impl WgpuSurfaceBuilder {
 #[cfg(not(any(target_os = "android", target_os = "ios")))]
 pub struct WgpuSurface {
     size_host: Option<super::SurfaceSizeHost>,
+    window_mode_host: Option<super::WindowModeHost>,
     pending_size: Option<(super::SurfaceSizeRequest, u64, WindowId)>,
     observed_size_revision: u64,
     event_loop: EventLoop<HostEvent>,
@@ -1126,6 +1128,38 @@ impl WgpuSurface {
 
     pub fn state_mut(&mut self) -> Option<&mut WgpuState> {
         self.handler.runtime.state.as_mut()
+    }
+
+    fn service_window_mode_request(&mut self) {
+        let Some(host) = &self.window_mode_host else {
+            return;
+        };
+        let Some(state) = self.handler.runtime.state.as_ref() else {
+            if let Some(request) = host.take_request() {
+                host.complete(request, Err(super::WindowModeError::Unavailable));
+            }
+            return;
+        };
+        let observed = if state.window.fullscreen().is_some() {
+            WindowMode::FullscreenDesktop
+        } else {
+            WindowMode::Windowed
+        };
+        let Some(request) = host.take_request() else {
+            host.observe_mode(observed);
+            return;
+        };
+        let target = match request.mode() {
+            WindowMode::Windowed => None,
+            WindowMode::FullscreenDesktop => Some(winit::window::Fullscreen::Borderless(None)),
+        };
+        state.window.set_fullscreen(target);
+        let actual = if state.window.fullscreen().is_some() {
+            WindowMode::FullscreenDesktop
+        } else {
+            WindowMode::Windowed
+        };
+        host.complete(request, Ok(actual));
     }
 
     /// Open a window of the given logical size and stand up the wgpu
@@ -1309,6 +1343,20 @@ impl Surface for WgpuSurface {
                 .control(),
         )
     }
+
+    fn window_mode_control(&mut self) -> Option<super::WindowModeControl> {
+        let state = self.state()?;
+        let initial = if state.window.fullscreen().is_some() {
+            WindowMode::FullscreenDesktop
+        } else {
+            WindowMode::Windowed
+        };
+        Some(
+            self.window_mode_host
+                .get_or_insert_with(|| super::WindowModeHost::new(initial))
+                .control(),
+        )
+    }
     fn needs_redraw(&self) -> bool {
         self.handler.runtime.needs_redraw
     }
@@ -1360,6 +1408,7 @@ impl Surface for WgpuSurface {
     }
 
     fn frame_end(&mut self) -> Result<(), crate::render::RenderError> {
+        self.service_window_mode_request();
         // Failed draws do not reach `flush`, but the next tick must still
         // pump winit so a temporarily unavailable drawable can recover.
         self.pumped_this_frame = false;
@@ -1378,6 +1427,7 @@ impl Surface for WgpuSurface {
     }
 
     fn poll_event(&mut self) -> Option<InputEvent> {
+        self.service_window_mode_request();
         self.service_size_request();
         if let Some(e) = self.handler.runtime.poll_event() {
             return Some(e);

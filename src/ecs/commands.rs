@@ -110,6 +110,11 @@ impl CommandCapacity {
         self.empty(count)
     }
 
+    /// Reserve a programmatic application exit request (`commands.exit_app()`).
+    pub const fn exit_app(self) -> Self {
+        self.insert_resource::<crate::app::lifecycle::AppExit>(1)
+    }
+
     /// Reserve operations of the given extension command type.
     pub const fn enqueue<O: DeferredOperation>(self, count: usize) -> Self {
         self.payload::<O>(count)
@@ -688,6 +693,12 @@ impl DeferredCommands<'_> {
     #[doc(hidden)]
     pub fn remove_resource<T: 'static>(&mut self) {
         self.queue.push_empty(None, apply_remove_resource::<T>);
+    }
+
+    /// Request a clean application shutdown at the end of the current input or
+    /// frame boundary.
+    pub fn exit_app(&mut self) {
+        self.insert_resource(crate::app::lifecycle::AppExit);
     }
 }
 

@@ -166,6 +166,7 @@ impl WebCanvasSurfaceBuilder {
 
         Ok(WebCanvasSurface {
             size_host: None,
+            window_mode_host: None,
             pending_size: None,
             size_sequence: 0,
             canvas: self.canvas,
@@ -282,6 +283,7 @@ impl Drop for SafeAreaProbe {
 /// uniform CSS display scale.
 pub struct WebCanvasSurface {
     size_host: Option<super::SurfaceSizeHost>,
+    window_mode_host: Option<super::WindowModeHost>,
     pending_size: Option<(super::SurfaceSizeRequest, u64)>,
     size_sequence: u64,
     canvas: HtmlCanvasElement,
@@ -419,6 +421,52 @@ impl WebCanvasSurface {
             }
         }
     }
+
+    fn observed_window_mode() -> super::WindowMode {
+        let is_fs = web_sys::window()
+            .and_then(|w| w.document())
+            .and_then(|d| d.fullscreen_element())
+            .is_some();
+        if is_fs {
+            super::WindowMode::FullscreenDesktop
+        } else {
+            super::WindowMode::Windowed
+        }
+    }
+
+    fn observe_window_mode(&self) {
+        if let Some(host) = &self.window_mode_host {
+            host.observe_mode(Self::observed_window_mode());
+        }
+    }
+
+    fn service_window_mode_in_gesture(&self) {
+        let Some(host) = &self.window_mode_host else {
+            return;
+        };
+        let Some(request) = host.take_request() else {
+            host.observe_mode(Self::observed_window_mode());
+            return;
+        };
+        let result = match request.mode() {
+            super::WindowMode::FullscreenDesktop => self
+                .canvas
+                .request_fullscreen()
+                .map(|()| super::WindowMode::FullscreenDesktop)
+                .map_err(|_| super::WindowModeError::Backend),
+            super::WindowMode::Windowed => {
+                if let Some(doc) = web_sys::window().and_then(|w| w.document()) {
+                    if doc.fullscreen_element().is_some() {
+                        doc.exit_fullscreen();
+                    }
+                    Ok(super::WindowMode::Windowed)
+                } else {
+                    Err(super::WindowModeError::Unavailable)
+                }
+            }
+        };
+        host.complete(request, result);
+    }
 }
 
 impl DefaultRenderer for WebCanvasSurface {
@@ -454,6 +502,19 @@ impl Surface for WebCanvasSurface {
                 .get_or_insert_with(|| super::SurfaceSizeHost::new(info.width, info.height))
                 .control(),
         )
+    }
+
+    fn window_mode_control(&mut self) -> Option<super::WindowModeControl> {
+        let initial = Self::observed_window_mode();
+        Some(
+            self.window_mode_host
+                .get_or_insert_with(|| super::WindowModeHost::new(initial))
+                .control(),
+        )
+    }
+
+    fn service_user_gesture(&mut self) {
+        self.service_window_mode_in_gesture();
     }
     fn display_info(&self) -> DisplayInfo {
         // Re-sync each query so window resizes / OS zoom are picked up
@@ -519,6 +580,7 @@ impl Surface for WebCanvasSurface {
 
     fn poll_event(&mut self) -> Option<InputEvent> {
         self.service_size_request();
+        self.observe_window_mode();
         self.event_queue.borrow_mut().pop_front()
     }
 

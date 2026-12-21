@@ -150,13 +150,17 @@ impl<B: Surface, F: RendererFactory<B>> App<B, F> {
                 self.dispatch_gestures();
             }
 
-            if quit {
+            if quit || self.take_exit_request() {
                 self.finish_quit();
                 return true;
             }
             if had_events || has_gestures {
                 self.flush_event_notifications();
                 self.sync_platform_input();
+                if self.take_exit_request() {
+                    self.finish_quit();
+                    return true;
+                }
             }
         }
         false
@@ -339,6 +343,9 @@ impl<B: Surface, F: RendererFactory<B>> App<B, F> {
             }
         }
         self.sync_platform_input();
+        if self.take_exit_request() {
+            self.finish_quit();
+        }
         self
     }
 
@@ -457,6 +464,14 @@ impl<B: Surface, F: RendererFactory<B>> App<B, F> {
             .resource_mut::<crate::input::event::KeyboardState>()
         {
             keyboard.clear_frame_edges();
+        }
+        if self.take_exit_request() {
+            self.finish_quit();
+            let systems_end = self.timing_clock_ns();
+            self.record_phase(FramePhase::Input, frame_start, input_end);
+            self.record_phase(FramePhase::Systems, input_end, systems_end);
+            self.timing_outcome(TimingOutcome::Completed);
+            return true;
         }
         let systems_end = self.timing_clock_ns();
 
@@ -627,7 +642,11 @@ impl<B: Surface, F: RendererFactory<B>> Runner<B, F> {
 
         *holder.borrow_mut() = Some(Closure::<dyn FnMut()>::new(move || {
             if let Some(app) = app.borrow_mut().as_mut() {
-                if app.tick() {
+                if app.quitting {
+                    input.take();
+                    return;
+                }
+                if !plugins::frame_rate::should_skip_frame(&mut app.world) && app.tick() {
                     input.take();
                     return;
                 }
