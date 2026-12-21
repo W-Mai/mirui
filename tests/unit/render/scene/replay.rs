@@ -1271,6 +1271,7 @@ fn unresolved_texture_errors() {
         size: Point::ZERO,
         transform: Transform::IDENTITY,
         quad: None,
+        src_rect: None,
         opa: 255,
         radius: crate::types::Fixed::ZERO,
         composite: crate::render::command::CompositeMode::SourceOver,

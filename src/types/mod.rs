@@ -18,7 +18,7 @@ pub use transform_3d::Transform3D;
 pub use viewport::Viewport;
 
 #[mirui::native]
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct Point {
     pub x: Fixed,
     pub y: Fixed,

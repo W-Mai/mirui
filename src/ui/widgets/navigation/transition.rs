@@ -332,21 +332,7 @@ fn apply(world: &mut World, motion: PagePair) {
     if motion.fade {
         let opacity = ((progress * 255).to_int()).clamp(0, 255) as u8;
         for (page, opacity) in [(motion.from, 255 - opacity), (motion.to, opacity)] {
-            if !world.is_alive(page) {
-                continue;
-            }
-            let current = world
-                .get::<crate::ui::NodeOpacity>(page)
-                .map_or(255, |o| o.0);
-            if current == opacity {
-                continue;
-            }
-            if opacity == 255 {
-                world.remove::<crate::ui::NodeOpacity>(page);
-            } else {
-                world.insert(page, crate::ui::NodeOpacity(opacity));
-            }
-            world.invalidate_transform(page);
+            crate::ui::offscreen::set_node_opacity(world, page, opacity);
         }
         return;
     }
@@ -369,21 +355,9 @@ fn apply_pose(world: &mut World, page: Entity, pose: Presence, progress: Fixed) 
             widget.set::<crate::ui::property::prop::Transform>(state.compose().0);
         }
     }
-    if let Some(opacity) = pose.opacity_value()
-        && world.is_alive(page)
-    {
+    if let Some(opacity) = pose.opacity_value() {
         let opacity = u8::lerp(255, opacity, progress);
-        let current = world
-            .get::<crate::ui::NodeOpacity>(page)
-            .map_or(255, |o| o.0);
-        if current != opacity {
-            if opacity == 255 {
-                world.remove::<crate::ui::NodeOpacity>(page);
-            } else {
-                world.insert(page, crate::ui::NodeOpacity(opacity));
-            }
-            world.invalidate_transform(page);
-        }
+        crate::ui::offscreen::set_node_opacity(world, page, opacity);
     }
 }
 

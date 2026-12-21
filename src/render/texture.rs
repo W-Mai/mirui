@@ -105,9 +105,7 @@ if_texture_upload_cache! {
     pub(crate) use cache_key::TextureKey;
     pub(crate) use coverage::UploadCoverage;
 }
-use crate::types::Color;
-#[cfg(test)]
-use crate::types::Fixed;
+use crate::types::{Color, Fixed, Rect};
 #[cfg(test)]
 use alloc::borrow::Cow;
 use alloc::vec::Vec;
@@ -229,6 +227,7 @@ enum TexBuf<'a> {
     Ref(&'a [u8]),
     Indexed(&'a [u8], indexed::IndexPlane<'a>),
     IndexedAligned(alloc::boxed::Box<indexed::AlignedIndex>),
+    RepalettedDecoded(&'a decoded::DecodedTexture, indexed::IndexedPalette<'a>),
     Mut(&'a mut [u8]),
     Owned(Vec<u8>),
     BudgetedOwned {
@@ -251,6 +250,7 @@ impl TexBuf<'_> {
             Self::Aligned(v) => Some(v.as_slice()),
             Self::Native(_)
             | Self::Decoded(_)
+            | Self::RepalettedDecoded(..)
             | Self::Indexed(..)
             | Self::IndexedAligned(_)
             | Self::Shared(_) => None,
@@ -350,6 +350,9 @@ impl HasSize for Texture<'_> {
             TexBuf::Native(native) => native.cache_size(),
             TexBuf::Mapped(source) => source.cache_size(),
             TexBuf::Decoded(source) => source.cache_size(),
+            TexBuf::RepalettedDecoded(source, palette) => {
+                source.cache_size() + palette.as_bytes().len()
+            }
         }
     }
 }
@@ -546,6 +549,42 @@ impl<'a> Texture<'a> {
 
     pub(crate) fn valid_storage(&self) -> bool {
         self.pixel_layout().is_ok()
+    }
+
+    /// Resolve an optional texel sub-rectangle against this texture's dimensions,
+    /// defaulting to `(0, 0, width, height)` when `None`.
+    #[inline]
+    pub fn resolve_src_rect(&self, src_rect: Option<Rect>) -> Rect {
+        src_rect.unwrap_or_else(|| Rect::new(0, 0, self.width, self.height))
+    }
+
+    /// Resolve and validate an optional texel sub-rectangle against this texture's
+    /// dimensions, returning [`RenderError::InvalidGeometry`] when empty or out of bounds.
+    #[inline]
+    pub fn validate_src_rect(&self, src_rect: Option<Rect>) -> Result<Rect, RenderError> {
+        match src_rect {
+            None => {
+                if self.width == 0 || self.height == 0 {
+                    return Err(RenderError::InvalidGeometry);
+                }
+                Ok(Rect::new(0, 0, self.width, self.height))
+            }
+            Some(src) => {
+                let (sx0, sy0, sx1, sy1) = src.pixel_bounds();
+                if src.w <= Fixed::ZERO
+                    || src.h <= Fixed::ZERO
+                    || sx0 < 0
+                    || sy0 < 0
+                    || sx1 <= sx0
+                    || sy1 <= sy0
+                    || sx1 > i32::from(self.width)
+                    || sy1 > i32::from(self.height)
+                {
+                    return Err(RenderError::InvalidGeometry);
+                }
+                Ok(src)
+            }
+        }
     }
 }
 

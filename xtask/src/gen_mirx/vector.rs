@@ -166,6 +166,7 @@ fn parse_op(kind: &str, a: &[&str]) -> Result<SceneOp> {
                 size,
                 transform: Transform::IDENTITY,
                 quad: None,
+                src_rect: None,
                 opa,
                 radius,
                 composite,

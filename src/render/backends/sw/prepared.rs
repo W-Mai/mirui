@@ -52,8 +52,7 @@ impl SwRenderer<'_> {
         else {
             return Err(RenderError::InvalidGeometry);
         };
-        let resolved_src =
-            src_rect.unwrap_or_else(|| Rect::new(0, 0, texture.width, texture.height));
+        let resolved_src = texture.resolve_src_rect(src_rect);
         let region = draw.texture_region().ok_or(RenderError::InvalidTexture)?;
         if region.region().is_empty() {
             return Ok(());

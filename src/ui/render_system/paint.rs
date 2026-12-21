@@ -796,6 +796,7 @@ fn render_views_3d(
 ) -> Result<(), RenderError> {
     let mut scoped = ScopedRenderer::new(renderer, tf_3d, None);
     let mut ctx = PaintCtx::new(&mut scoped, style, shifted_rect, view_clip, tf, quad, state);
+    ctx.set_projective_active(true);
     if let Some(plan) = output_plan {
         ctx.set_workspace(&plan.workspace);
     }

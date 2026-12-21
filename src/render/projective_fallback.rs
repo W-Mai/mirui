@@ -307,8 +307,7 @@ impl<S: AsRef<[u8]> + AsMut<[u8]>> ProjectiveFallback<S> {
                 if !projective.is_identity() {
                     return Err(ProjectiveDrawError::Unsupported);
                 }
-                let src =
-                    src_rect.unwrap_or_else(|| Rect::new(0, 0, texture.width, texture.height));
+                let src = texture.resolve_src_rect(*src_rect);
                 let source = Rect::new(0, 0, src.w, src.h);
                 let projection = Transform3D::from_quad(source, quad)
                     .ok_or(ProjectiveDrawError::InvalidProjection)?;

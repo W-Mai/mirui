@@ -213,3 +213,61 @@ fn sw_renderer_respects_color_alpha_and_transformed_blit_opa() {
         "transformed blit ignored opa: r={b_r}"
     );
 }
+
+#[cfg(feature = "std")]
+#[test]
+fn sw_quad_fill_and_transformed_blit_allocate_zero_bytes() {
+    use crate::render::backends::sw::SwRenderer;
+    use crate::render::command::{CompositeMode, DrawCommand};
+    use crate::render::texture::{ColorFormat, Texture};
+    use crate::types::{Color, Rect, Transform, Viewport};
+
+    let mut target_buf = alloc::vec![0u8; 32 * 32 * 4];
+    let mut src_buf = alloc::vec![200u8; 16 * 16 * 4];
+    let src = Texture::new(&mut src_buf, 16, 16, ColorFormat::RGBA8888).unwrap();
+    let target = Texture::new(&mut target_buf, 32, 32, ColorFormat::RGBA8888).unwrap();
+    let mut r = SwRenderer::new(target);
+    r.viewport = Viewport::new(32, 32, Fixed::ONE);
+
+    let clip = Rect::new(0, 0, 32, 32);
+    let quad_pts = [pt(4.0, 4.0), pt(28.0, 4.0), pt(28.0, 28.0), pt(4.0, 28.0)];
+    let tf = Transform::translate(Fixed::from_int(16), Fixed::from_int(16))
+        .compose(&Transform::rotate_deg(Fixed::from_int(30)))
+        .compose(&Transform::translate(
+            Fixed::from_int(-8),
+            Fixed::from_int(-8),
+        ));
+
+    let allocs = crate::test_support::tracked_allocations(|| {
+        r.draw(
+            &DrawCommand::Fill {
+                area: Rect::new(4, 4, 24, 24),
+                color: Color::rgba(200, 0, 0, 128),
+                radius: Fixed::from_int(4),
+                opa: 255,
+                transform: Transform::IDENTITY,
+                quad: Some(quad_pts),
+            },
+            &clip,
+        );
+        r.draw_transformed(
+            &DrawCommand::Blit {
+                pos: Point::ZERO,
+                size: Point::new(16, 16),
+                transform: Transform::IDENTITY,
+                quad: None,
+                texture: &src,
+                src_rect: None,
+                opa: 180,
+                radius: Fixed::ZERO,
+                composite: CompositeMode::SourceOver,
+            },
+            &clip,
+            &tf,
+        );
+    });
+    assert_eq!(
+        allocs, 0,
+        "SW quad fill and transformed blit must allocate 0 bytes"
+    );
+}

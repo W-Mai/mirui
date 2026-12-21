@@ -551,29 +551,47 @@ fn compute_node(
     avail_h: Fixed,
     resolve_self: bool,
 ) -> bool {
-    let natural_w = if resolve_self {
-        resolve_dimension(node.style.width, avail_w, node.intrinsic_width()).unwrap_or(avail_w)
+    let (natural_w, min_max_w_hint) = if resolve_self {
+        let content_hint = node.measured_width();
+        let natural_hint = if node.style.width == Dimension::Content {
+            content_hint
+        } else {
+            node.intrinsic_width()
+        };
+        (
+            resolve_dimension(node.style.width, avail_w, natural_hint).unwrap_or(avail_w),
+            content_hint,
+        )
     } else {
-        avail_w
+        (avail_w, node.intrinsic_width())
     };
-    let natural_h = if resolve_self {
-        resolve_dimension(node.style.height, avail_h, node.intrinsic_height()).unwrap_or(avail_h)
+    let (natural_h, min_max_h_hint) = if resolve_self {
+        let content_hint = node.measured_height();
+        let natural_hint = if node.style.height == Dimension::Content {
+            content_hint
+        } else {
+            node.intrinsic_height()
+        };
+        (
+            resolve_dimension(node.style.height, avail_h, natural_hint).unwrap_or(avail_h),
+            content_hint,
+        )
     } else {
-        avail_h
+        (avail_h, node.intrinsic_height())
     };
     let w = constrain_size(
         natural_w,
         node.style.min_width,
         node.style.max_width,
         avail_w,
-        node.intrinsic_width(),
+        min_max_w_hint,
     );
     let h = constrain_size(
         natural_h,
         node.style.min_height,
         node.style.max_height,
         avail_h,
-        node.intrinsic_height(),
+        min_max_h_hint,
     );
 
     node.rect = Rect { x, y, w, h };
@@ -616,13 +634,15 @@ fn compute_node(
     .max(Fixed::ZERO);
 
     let should_wrap = node.style.wrap == FlexWrap::Wrap;
-    if should_wrap && !resolve_self {
+    if should_wrap {
         let cross_depends_on_content = if is_row {
-            matches!(node.style.height, Dimension::Auto | Dimension::Content)
+            (!resolve_self && node.style.height == Dimension::Auto)
+                || node.style.height == Dimension::Content
                 || node.style.min_height == Dimension::Content
                 || node.style.max_height == Dimension::Content
         } else {
-            matches!(node.style.width, Dimension::Auto | Dimension::Content)
+            (!resolve_self && node.style.width == Dimension::Auto)
+                || node.style.width == Dimension::Content
                 || node.style.min_width == Dimension::Content
                 || node.style.max_width == Dimension::Content
         };

@@ -327,6 +327,7 @@ impl<'a> Texture<'a> {
         match &self.buf {
             TexBuf::Mapped(source) => source.sample_format(),
             TexBuf::Decoded(source) => source.sample_format(),
+            TexBuf::RepalettedDecoded(source, _) => source.sample_format(),
             _ => self.indexed_plane().map_or_else(
                 || self.format.sample_format(),
                 |(_, index)| SampleFormat::Indexed(index.layout.format),
@@ -344,40 +345,85 @@ impl<'a> Texture<'a> {
         match &self.buf {
             TexBuf::Mapped(source) => source.indexed_palette(),
             TexBuf::Decoded(source) => source.indexed_palette(),
+            TexBuf::RepalettedDecoded(_, palette) => Some(*palette),
             _ => self.indexed_plane().map(|(_, index)| index.palette),
         }
     }
 
-    /// Returns a zero-copy borrowed texture view sharing this indexed texture's packed
-    /// sample plane with a caller-supplied straight-alpha RGBA8888 palette.
+    /// Returns a zero-copy, zero-allocation borrowed texture view sharing this indexed
+    /// texture's packed samples with a caller-supplied [`IndexedPalette`].
     ///
-    /// Fails with [`RenderError::InvalidTexture`] if this texture does not expose a CPU
-    /// indexed sample plane or `palette_rgba` does not contain `format.palette_byte_len()` bytes.
-    pub fn with_palette<'p>(&'p self, palette_rgba: &'p [u8]) -> Result<Texture<'p>, RenderError> {
-        let (bytes, plane) = match &self.buf {
-            TexBuf::Indexed(bytes, plane) => (*bytes, *plane),
-            TexBuf::IndexedAligned(source) => source.plane(),
-            TexBuf::Mapped(source) => source.indexed_plane().ok_or(RenderError::InvalidTexture)?,
-            _ => return Err(RenderError::InvalidTexture),
-        };
-        let palette =
-            IndexedPalette::from_rgba_bytes(palette_rgba).ok_or(RenderError::InvalidTexture)?;
-        if palette.len() != plane.layout.format.palette_len() {
-            return Err(RenderError::InvalidTexture);
-        }
+    /// Supports borrowed, owned/aligned, mapped, and decoded indexed textures.
+    /// Fails with [`RenderError::InvalidTexture`] if this texture is not indexed or
+    /// `palette.len()` does not match `format.palette_len()`.
+    pub fn repaletted<'p>(
+        &'p self,
+        palette: IndexedPalette<'p>,
+    ) -> Result<Texture<'p>, RenderError> {
         let logical = PlaneLayout::packed(self.width, self.height, ColorFormat::RGBA8888)
             .map_err(|_| RenderError::InvalidTexture)?;
-        let mut view = Texture::from_layout(
-            TexBuf::Indexed(
-                bytes,
-                IndexPlane {
-                    layout: plane.layout,
-                    palette,
-                },
-            ),
-            logical,
-            true,
-        );
+        let buf = match &self.buf {
+            TexBuf::Indexed(bytes, plane) => {
+                if palette.len() != plane.layout.format.palette_len() {
+                    return Err(RenderError::InvalidTexture);
+                }
+                TexBuf::Indexed(
+                    bytes,
+                    IndexPlane {
+                        layout: plane.layout,
+                        palette,
+                    },
+                )
+            }
+            TexBuf::IndexedAligned(source) => {
+                let (bytes, plane) = source.plane();
+                if palette.len() != plane.layout.format.palette_len() {
+                    return Err(RenderError::InvalidTexture);
+                }
+                TexBuf::Indexed(
+                    bytes,
+                    IndexPlane {
+                        layout: plane.layout,
+                        palette,
+                    },
+                )
+            }
+            TexBuf::Mapped(source) => {
+                let (bytes, plane) = source.indexed_plane().ok_or(RenderError::InvalidTexture)?;
+                if palette.len() != plane.layout.format.palette_len() {
+                    return Err(RenderError::InvalidTexture);
+                }
+                TexBuf::Indexed(
+                    bytes,
+                    IndexPlane {
+                        layout: plane.layout,
+                        palette,
+                    },
+                )
+            }
+            TexBuf::Decoded(source) => {
+                let format = source
+                    .sample_format()
+                    .indexed()
+                    .ok_or(RenderError::InvalidTexture)?;
+                if palette.len() != format.palette_len() {
+                    return Err(RenderError::InvalidTexture);
+                }
+                TexBuf::RepalettedDecoded(source, palette)
+            }
+            TexBuf::RepalettedDecoded(source, _) => {
+                let format = source
+                    .sample_format()
+                    .indexed()
+                    .ok_or(RenderError::InvalidTexture)?;
+                if palette.len() != format.palette_len() {
+                    return Err(RenderError::InvalidTexture);
+                }
+                TexBuf::RepalettedDecoded(source, palette)
+            }
+            _ => return Err(RenderError::InvalidTexture),
+        };
+        let mut view = Texture::from_layout(buf, logical, true);
         view.alpha_mode = self.alpha_mode;
         Ok(view)
     }

@@ -656,8 +656,7 @@ impl<S: AsRef<[u8]> + AsMut<[u8]>> WebCanvasRenderer<'_, S> {
                 composite,
                 ..
             } => {
-                let resolved =
-                    src_rect.unwrap_or_else(|| Rect::new(0, 0, texture.width, texture.height));
+                let resolved = texture.resolve_src_rect(*src_rect);
                 *radius > Fixed::ZERO
                     || *composite != CompositeMode::SourceOver
                     || !quad_is_parallelogram(quad)
@@ -1115,7 +1114,9 @@ impl<S: AsRef<[u8]> + AsMut<[u8]>> WebCanvasRenderer<'_, S> {
         self.push_rect_clip(clip);
         let ctx = self.ctx();
         let prev_alpha = ctx.global_alpha();
+        let prev_smoothing = ctx.image_smoothing_enabled();
         ctx.set_global_alpha(opa as f64 / 255.0);
+        ctx.set_image_smoothing_enabled(false);
         let sx = src_rect.x.to_f32() as f64;
         let sy = src_rect.y.to_f32() as f64;
         let src_w = src_rect.w.to_f32() as f64;
@@ -1139,6 +1140,7 @@ impl<S: AsRef<[u8]> + AsMut<[u8]>> WebCanvasRenderer<'_, S> {
                 )
                 .is_err();
             ctx.set_global_alpha(prev_alpha);
+            ctx.set_image_smoothing_enabled(prev_smoothing);
             self.pop_rect_clip();
             if failed {
                 self.failure.get_or_insert(RenderError::BackendFailure);
@@ -1188,6 +1190,7 @@ impl<S: AsRef<[u8]> + AsMut<[u8]>> WebCanvasRenderer<'_, S> {
             }
         }
         ctx.set_global_alpha(prev_alpha);
+        ctx.set_image_smoothing_enabled(prev_smoothing);
         self.pop_rect_clip();
         if failed {
             self.failure.get_or_insert(RenderError::BackendFailure);
@@ -1748,8 +1751,7 @@ impl<S: AsRef<[u8]> + AsMut<[u8]>> WebCanvasRenderer<'_, S> {
                 opa,
                 ..
             } => {
-                let resolved =
-                    src_rect.unwrap_or_else(|| Rect::new(0, 0, texture.width, texture.height));
+                let resolved = texture.resolve_src_rect(*src_rect);
                 self.blit_quad_inner(texture, &resolved, q, clip, *opa, source);
             }
             DrawCommand::Blit {
@@ -1762,8 +1764,7 @@ impl<S: AsRef<[u8]> + AsMut<[u8]>> WebCanvasRenderer<'_, S> {
                 composite,
                 ..
             } => {
-                let src_rect =
-                    src_rect.unwrap_or_else(|| Rect::new(0, 0, texture.width, texture.height));
+                let src_rect = texture.resolve_src_rect(*src_rect);
                 self.blit_inner(
                     texture, &src_rect, *pos, *size, clip, *opa, *radius, *composite, source,
                 );

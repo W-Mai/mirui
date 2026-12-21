@@ -766,3 +766,150 @@ fn resource_publication_uses_view_subscription_lifetime() {
     app.render_dirty().unwrap();
     assert!(!missing.has_subscribers());
 }
+
+#[test]
+fn ui_macro_accepts_src_rect_nine_slice_and_repeat_sized_modes() {
+    let mut app = crate::app::App::headless(32, 32);
+    app.with_widget(view());
+    app.add_resource(image_manager());
+    let root = app.spawn_root().id();
+    let crop = Rect::new(2, 2, 8, 8);
+    let insets = NineSlice::all(4);
+    let tile = Point::new(4, 6);
+    let (panel, tiled) = app.compose(root, |cx| {
+        let panel = crate::ui! {
+            Image(
+                src: "blue",
+                src_rect: Some(crop),
+                mode: ImageMode::NineSlice(insets),
+            )
+        };
+        let tiled = crate::ui! {
+            Image(
+                src: "blue",
+                mode: ImageMode::repeat_sized(tile),
+            )
+        };
+        (panel, tiled)
+    });
+
+    let panel_img = app.world.get::<Image>(panel).unwrap();
+    assert_eq!(panel_img.src_rect, Some(crop));
+    assert_eq!(panel_img.mode, ImageMode::NineSlice(insets));
+
+    let tiled_img = app.world.get::<Image>(tiled).unwrap();
+    assert_eq!(tiled_img.src_rect, None);
+    assert_eq!(
+        tiled_img.mode,
+        ImageMode::Repeat {
+            tile_size: Some(tile)
+        }
+    );
+}
+
+#[test]
+fn pending_resource_falls_back_across_stretch_repeat_and_nine_slice() {
+    use core::task::{Context, Poll};
+
+    struct PendingForBlue {
+        blue_ptr: *const u8,
+        submitted_ptrs: alloc::vec::Vec<*const u8>,
+    }
+
+    impl Renderer for PendingForBlue {
+        type TargetState = ();
+
+        fn route(
+            &self,
+            _: &::mirui::render::DrawRequest<'_, '_>,
+        ) -> Result<::mirui::render::RenderRoute, RenderError> {
+            Ok(::mirui::render::RenderRoute::Native)
+        }
+
+        fn prepare<'data>(
+            &mut self,
+            request: ::mirui::render::DrawRequest<'_, 'data>,
+            route: ::mirui::render::RenderRoute,
+            cx: &mut Context<'_>,
+        ) -> Poll<Result<::mirui::render::PreparedDraw<'data>, RenderError>> {
+            if let DrawCommand::Blit { texture, .. } = *request.command
+                && texture.read_pixels().unwrap().bytes().as_ptr() == self.blue_ptr
+            {
+                return Poll::Pending;
+            }
+            ::mirui::render::PreparedDraw::poll_cpu(request, route, Fixed::ONE, cx)
+        }
+
+        fn submit(&mut self, draw: &::mirui::render::PreparedDraw<'_>) -> Result<(), RenderError> {
+            if let DrawCommand::Blit { texture, .. } = *draw.request().command {
+                self.submitted_ptrs
+                    .push(texture.read_pixels().unwrap().bytes().as_ptr());
+            }
+            Ok(())
+        }
+
+        fn flush(&mut self) -> Result<(), RenderError> {
+            Ok(())
+        }
+    }
+
+    static BLUE_4X4: [u8; 64] = [
+        0, 0, 255, 255, 0, 0, 255, 255, 0, 0, 255, 255, 0, 0, 255, 255, 0, 0, 255, 255, 0, 0, 255,
+        255, 0, 0, 255, 255, 0, 0, 255, 255, 0, 0, 255, 255, 0, 0, 255, 255, 0, 0, 255, 255, 0, 0,
+        255, 255, 0, 0, 255, 255, 0, 0, 255, 255, 0, 0, 255, 255, 0, 0, 255, 255,
+    ];
+
+    let manager = ResourceManager::new(
+        MaxSize::Bytes(256),
+        Texture::from_static(&RED, 1, 1, ColorFormat::RGBA8888).unwrap(),
+    )
+    .with_static(
+        "blue",
+        Texture::from_static(&BLUE_4X4, 4, 4, ColorFormat::RGBA8888).unwrap(),
+    );
+
+    let mut world = World::new();
+    world.insert_resource(Theme::default());
+    world.insert_resource(manager);
+    let render = view().render().unwrap();
+    let style = Style::default();
+    let rect = Rect::new(0, 0, 16, 16);
+    let clip = rect;
+
+    for mode in [
+        ImageMode::Stretch,
+        ImageMode::repeat(),
+        ImageMode::repeat_sized(Point::new(4, 4)),
+        ImageMode::NineSlice(NineSlice::all(1)),
+    ] {
+        let entity = world.spawn(Image::new("blue").with_mode(mode));
+        let mut renderer = PendingForBlue {
+            blue_ptr: BLUE_4X4.as_ptr(),
+            submitted_ptrs: alloc::vec::Vec::new(),
+        };
+        let mut paint = PaintCtx::new(
+            &mut renderer,
+            &style,
+            &rect,
+            &clip,
+            Transform::IDENTITY,
+            None,
+            WidgetState::Enabled,
+        );
+        render(&world, entity, &mut paint);
+        assert_eq!(
+            paint.error(),
+            None,
+            "mode {mode:?} must not fail on fallback"
+        );
+        assert!(
+            paint.resource_pending(),
+            "mode {mode:?} must record pending wait"
+        );
+        assert_eq!(
+            renderer.submitted_ptrs,
+            alloc::vec![RED.as_ptr()],
+            "mode {mode:?} must draw fallback texture on Poll::Pending"
+        );
+    }
+}

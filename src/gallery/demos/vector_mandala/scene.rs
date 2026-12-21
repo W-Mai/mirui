@@ -120,6 +120,7 @@ fn push_thumbs_ring(s: &mut Scene, cx: Fixed, cy: Fixed, spin_deg: Fixed) {
                 size: Point::new(Fixed::from_int(THUMB_SIZE), Fixed::from_int(THUMB_SIZE)),
                 transform: Transform::IDENTITY,
                 quad: Some([p0, p1, p2, p3]),
+                src_rect: None,
                 opa: 255,
                 radius: Fixed::ZERO,
                 composite: CompositeMode::SourceOver,

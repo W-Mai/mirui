@@ -153,29 +153,14 @@ fn resolve_src_bounds(
     texture: &crate::render::texture::Texture<'_>,
     src_rect: Option<Rect>,
 ) -> Result<(u32, u32, u16, u16), RenderError> {
-    match src_rect {
-        None => Ok((0, 0, texture.width, texture.height)),
-        Some(rect) => {
-            let (sx0, sy0, sx1, sy1) = rect.pixel_bounds();
-            if rect.w <= Fixed::ZERO
-                || rect.h <= Fixed::ZERO
-                || sx0 < 0
-                || sy0 < 0
-                || sx1 <= sx0
-                || sy1 <= sy0
-                || sx1 > i32::from(texture.width)
-                || sy1 > i32::from(texture.height)
-            {
-                return Err(RenderError::InvalidGeometry);
-            }
-            Ok((
-                sx0 as u32,
-                sy0 as u32,
-                (sx1 - sx0) as u16,
-                (sy1 - sy0) as u16,
-            ))
-        }
-    }
+    let rect = texture.validate_src_rect(src_rect)?;
+    let (sx0, sy0, sx1, sy1) = rect.pixel_bounds();
+    Ok((
+        sx0 as u32,
+        sy0 as u32,
+        (sx1 - sx0) as u16,
+        (sy1 - sy0) as u16,
+    ))
 }
 
 fn upload_region(request: &DrawRequest<'_, '_>, scale: Fixed) -> Result<Region, RenderError> {

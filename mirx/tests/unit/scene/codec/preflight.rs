@@ -173,6 +173,12 @@ fn representative_scene() -> Scene {
             size: point(2, 2),
             transform,
             quad,
+            src_rect: Some(Rect {
+                x: fixed(1),
+                y: fixed(2),
+                w: fixed(4),
+                h: fixed(5),
+            }),
             opa: 170,
             radius: fixed(1),
             composite: CompositeMode::Multiply,

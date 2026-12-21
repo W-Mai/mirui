@@ -123,6 +123,7 @@ fn blit_per_composite_mode_roundtrips() {
             size: Point::new(Fixed::from_int(8), Fixed::from_int(8)),
             transform: Transform::IDENTITY,
             quad: None,
+            src_rect: Some(Rect::new(2, 4, 6, 8)),
             opa: 255,
             radius: Fixed::ZERO,
             composite: m,

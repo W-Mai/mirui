@@ -391,8 +391,7 @@ impl<'a> SwRenderer<'a> {
                 let Some(pixels) = self.source_pixels(texture) else {
                     return;
                 };
-                let src_rect =
-                    src_rect.unwrap_or_else(|| Rect::new(0, 0, pixels.width(), pixels.height()));
+                let src_rect = texture.resolve_src_rect(*src_rect);
                 let dst = Rect {
                     x: pos.x,
                     y: pos.y,
@@ -852,7 +851,7 @@ impl SwRenderer<'_> {
         let Some(pixels) = self.source_pixels(texture) else {
             return;
         };
-        let resolved = src_rect.unwrap_or_else(|| Rect::new(0, 0, pixels.width(), pixels.height()));
+        let resolved = texture.resolve_src_rect(src_rect);
         self.dispatch_blit_quad_pixels(q, &pixels, resolved, size, clip, radius, opa, composite);
     }
 
@@ -1011,7 +1010,7 @@ impl SwRenderer<'_> {
     ) {
         #[cfg(feature = "perf")]
         let t0 = self.perf.as_ref().map(|p| (p.clock)());
-        let src_rect = src_rect.unwrap_or_else(|| Rect::new(0, 0, texture.width, texture.height));
+        let src_rect = texture.resolve_src_rect(src_rect);
         let pos = offset_point(pos, tx, ty);
         self.blit(texture, &src_rect, pos, size, clip, opa, radius, composite);
         #[cfg(feature = "perf")]

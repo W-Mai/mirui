@@ -54,7 +54,7 @@ use crate::types::{Fixed, Fixed64, Rect};
 /// Per-node opacity (`0..=255`, default `255`).
 ///
 /// Without [`OffscreenRender`], opacity propagates down the subtree through
-/// [`PaintCtx::opacity`](crate::ui::PaintCtx::opacity) with zero offscreen
+/// [`PaintCtx::opacity`](crate::ui::view::PaintCtx::opacity) with zero offscreen
 /// buffer allocation. Pair with [`OffscreenRender`] for isolated group opacity
 /// without overlapping-child bleed.
 #[mirui::native(component)]
@@ -78,6 +78,30 @@ impl NodeOpacity {
     pub const fn new(opacity: u8) -> Self {
         Self(opacity)
     }
+}
+
+/// Update or remove `entity`'s [`NodeOpacity`] component and invalidate its
+/// transform cache when the effective opacity changes. Returns `true` if changed.
+pub(crate) fn set_node_opacity(world: &mut World, entity: Entity, opacity: u8) -> bool {
+    if !world.is_alive(entity) {
+        return false;
+    }
+    let current = world.get::<NodeOpacity>(entity).map_or(255, |o| o.0);
+    if current == opacity {
+        return false;
+    }
+    if opacity == 255 {
+        world.remove::<NodeOpacity>(entity);
+    } else if let Some(slot) = world.get_mut_with_change::<NodeOpacity>(
+        entity,
+        crate::ecs::world::ComponentChangeKind::Transform,
+    ) {
+        slot.0 = opacity;
+    } else {
+        world.insert(entity, NodeOpacity(opacity));
+    }
+    world.invalidate_transform(entity);
+    true
 }
 
 /// Mark an entity for offscreen rendering. Insert / remove to toggle.

@@ -117,6 +117,23 @@ impl<'a> TexturePixels<'a> {
         }
     }
 
+    pub(super) fn repaletted<'p>(self, palette: IndexedPalette<'p>) -> TexturePixels<'p>
+    where
+        'a: 'p,
+    {
+        TexturePixels {
+            bytes: match self.bytes {
+                PixelBorrow::Direct(bytes) => PixelBorrow::Direct(bytes),
+                PixelBorrow::Shared { owner, range } => PixelBorrow::Shared { owner, range },
+                PixelBorrow::Cached { owner, range } => PixelBorrow::Cached { owner, range },
+            },
+            layout: self.layout,
+            indexed: self
+                .indexed
+                .map(|(index, _)| (index, PaletteBorrow::Direct(palette))),
+        }
+    }
+
     pub(super) fn new(bytes: &'a [u8], layout: PlaneLayout) -> Self {
         Self {
             bytes: PixelBorrow::Direct(bytes),
@@ -579,6 +596,13 @@ impl Texture<'_> {
                 Err(RenderError::InvalidTexture)
             };
         }
+        if let super::TexBuf::RepalettedDecoded(source, _) = &self.buf {
+            return if layout == source.layout() {
+                Ok(layout)
+            } else {
+                Err(RenderError::InvalidTexture)
+            };
+        }
         if let super::TexBuf::Mapped(source) = &self.buf
             && source.sample_format().is_indexed()
         {
@@ -619,7 +643,10 @@ impl Texture<'_> {
         }
         if matches!(
             self.buf,
-            super::TexBuf::Native(_) | super::TexBuf::Decoded(_) | super::TexBuf::IndexedAligned(_)
+            super::TexBuf::Native(_)
+                | super::TexBuf::Decoded(_)
+                | super::TexBuf::RepalettedDecoded(..)
+                | super::TexBuf::IndexedAligned(_)
         ) || matches!(&self.buf, TexBuf::Mapped(source) if source.sample_format().is_indexed())
         {
             return Err(RenderError::InvalidTexture);
@@ -639,6 +666,14 @@ impl Texture<'_> {
                 super::Region::new(0, 0, u32::from(self.width), u32::from(self.height))
                     .map_err(|_| RenderError::InvalidTexture)?,
             );
+        }
+        if let super::TexBuf::RepalettedDecoded(source, palette) = &self.buf {
+            return Ok(source
+                .pixels_in(
+                    super::Region::new(0, 0, u32::from(self.width), u32::from(self.height))
+                        .map_err(|_| RenderError::InvalidTexture)?,
+                )?
+                .map(|pixels| pixels.repaletted(*palette)));
         }
         self.direct_pixels(self.pixel_layout()?).map(Some)
     }
@@ -685,6 +720,7 @@ impl Texture<'_> {
             | super::TexBuf::Native(_)
             | super::TexBuf::Mapped(_)
             | super::TexBuf::Decoded(_)
+            | super::TexBuf::RepalettedDecoded(..)
             | super::TexBuf::Shared(_) => {
                 return Err(RenderError::InvalidTexture);
             }

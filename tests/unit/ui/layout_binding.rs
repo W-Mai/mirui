@@ -44,7 +44,7 @@ fn unchanged_layout_does_not_invoke_binding_again() {
     world.insert(target, Parent(root));
     world.insert(
         target,
-        LayoutBinding::new(
+        LayoutBinding::from_closure(
             const { &[LayoutDependency::container(LayoutAxis::Width)] },
             record_width,
         ),
@@ -84,7 +84,7 @@ fn binding_changes_converge_in_the_same_update() {
     world.insert(target, Parent(root));
     world.insert(
         target,
-        LayoutBinding::new(
+        LayoutBinding::from_closure(
             const { &[LayoutDependency::container(LayoutAxis::Width)] },
             size_child,
         ),
@@ -112,7 +112,7 @@ fn dirty_layout_reconciles_bindings_before_rendering() {
     world.insert(target, Parent(root));
     world.insert(
         target,
-        LayoutBinding::new(
+        LayoutBinding::from_closure(
             const { &[LayoutDependency::container(LayoutAxis::Width)] },
             size_child,
         ),
@@ -152,7 +152,7 @@ fn cyclic_binding_stops_with_a_completed_snapshot() {
     world.insert_resource(ids);
     world.insert(
         root,
-        LayoutBinding::new(
+        LayoutBinding::from_closure(
             const { &[LayoutDependency::named("root", LayoutAxis::Width)] },
             oscillate,
         ),
@@ -211,7 +211,10 @@ fn dependency_chain_longer_than_three_passes_converges() {
             const { &[LayoutDependency::named("third", LayoutAxis::Width)] },
         ),
     ] {
-        world.insert(target, LayoutBinding::new(dependencies, size_child));
+        world.insert(
+            target,
+            LayoutBinding::from_closure(dependencies, size_child),
+        );
     }
 
     crate::ui::render_system::try_update_layout(
@@ -249,7 +252,7 @@ fn named_and_nearest_container_sources_resolve_once_available() {
         .insert("stage", container);
     world.insert(
         target,
-        LayoutBinding::new(DEPENDENCIES, |world, _, values| {
+        LayoutBinding::from_closure(DEPENDENCIES, |world, _, values| {
             let probe = world.resource_mut::<Probe>().unwrap();
             probe.calls += 1;
             probe.last = values.get(0) + values.get(1);
@@ -293,7 +296,7 @@ fn named_source_follows_an_explicit_id_rebind() {
         .insert("stage", first);
     world.insert(
         target,
-        LayoutBinding::new(DEPENDENCIES, |world, _, values| {
+        LayoutBinding::from_closure(DEPENDENCIES, |world, _, values| {
             world.resource_mut::<Probe>().unwrap().last = values.get(0);
             false
         }),
@@ -337,7 +340,7 @@ fn nearest_container_source_follows_reparenting() {
     world.insert(target, Parent(first));
     world.insert(
         target,
-        LayoutBinding::new(DEPENDENCIES, |world, _, values| {
+        LayoutBinding::from_closure(DEPENDENCIES, |world, _, values| {
             world.resource_mut::<Probe>().unwrap().last = values.get(0);
             false
         }),
@@ -439,7 +442,10 @@ fn from_closure_is_zero_alloc_when_non_capturing_and_supports_outer_captures() {
     world.insert(captured_child, Parent(root));
 
     // Pre-warm LayoutBinding storage so tracked_allocations measures only the closure box.
-    world.insert(pure_child, LayoutBinding::new(&DEPS, |_, _, _| false));
+    world.insert(
+        pure_child,
+        LayoutBinding::from_closure(&DEPS, |_, _, _| false),
+    );
     world.remove::<LayoutBinding>(pure_child);
 
     let allocs = crate::test_support::tracked_allocations(|| {

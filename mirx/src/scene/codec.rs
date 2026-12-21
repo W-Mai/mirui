@@ -42,6 +42,7 @@ const FIELD_QUAD: u8 = 1 << 1;
 const FIELD_RADIUS: u8 = 1 << 2;
 const FIELD_ALPHA: u8 = 1 << 3;
 const FIELD_COMPOSITE: u8 = 1 << 4;
+const FIELD_SRC_RECT: u8 = 1 << 5;
 
 const SLOT_TRANSFORM: u32 = 1 << 0;
 const SLOT_OPACITY: u32 = 1 << 1;
@@ -935,6 +936,7 @@ pub(super) fn write_op<W: ByteSink>(out: &mut W, op: &SceneOp) -> Result<(), Cod
             size,
             transform,
             quad,
+            src_rect,
             opa,
             radius,
             composite,
@@ -947,6 +949,9 @@ pub(super) fn write_op<W: ByteSink>(out: &mut W, op: &SceneOp) -> Result<(), Cod
             if !matches!(composite, CompositeMode::SourceOver) {
                 bits |= FIELD_COMPOSITE;
             }
+            if src_rect.is_some() {
+                bits |= FIELD_SRC_RECT;
+            }
             out.push(bits);
             write_resource_ref(out, texture);
             write_point(out, *pos);
@@ -957,6 +962,9 @@ pub(super) fn write_op<W: ByteSink>(out: &mut W, op: &SceneOp) -> Result<(), Cod
             }
             if bits & FIELD_COMPOSITE != 0 {
                 out.push(composite_to_u8(*composite));
+            }
+            if let Some(src_rect) = src_rect {
+                write_rect(out, *src_rect);
             }
             Ok(())
         }
@@ -1201,12 +1209,18 @@ fn read_op_with<A: DecodeAllocator>(
             } else {
                 CompositeMode::SourceOver
             };
+            let src_rect = if bits & FIELD_SRC_RECT != 0 {
+                Some(r.rect()?)
+            } else {
+                None
+            };
             Ok(SceneOp::Blit {
                 texture,
                 pos,
                 size,
                 transform,
                 quad,
+                src_rect,
                 opa,
                 radius: radius_opt.unwrap_or(Fixed::ZERO),
                 composite,

@@ -774,3 +774,75 @@ fn wrapped_auto_row_in_centered_column_and_wrapped_column_measure_cross_size() {
     assert_eq!(outer_row.children[0].rect, Rect::new(0, 0, 106, 100));
     assert_eq!(outer_row.children[1].rect.x, Fixed::from_int(106));
 }
+
+#[test]
+fn wrapped_root_with_content_cross_size_computes_multiline_intrinsic_extent() {
+    // Row + Wrap root with width: FULL, height: Content in a 210x400 viewport.
+    // 5 items of 100x20 with column_gap=10, row_gap=6 -> 2 per row = 3 rows -> height = 72.
+    let mut wrap_row_root = LayoutNode::new(LayoutStyle {
+        direction: FlexDirection::Row,
+        wrap: FlexWrap::Wrap,
+        width: Dimension::FULL,
+        height: Dimension::Content,
+        column_gap: Dimension::px(10),
+        row_gap: Dimension::px(6),
+        ..Default::default()
+    });
+    for _ in 0..5 {
+        wrap_row_root.add_child(LayoutNode::new(LayoutStyle {
+            width: Dimension::px(100),
+            height: Dimension::px(20),
+            ..Default::default()
+        }));
+    }
+    compute_layout(
+        &mut wrap_row_root,
+        0.into(),
+        0.into(),
+        210.into(),
+        400.into(),
+    );
+    assert_eq!(wrap_row_root.rect, Rect::new(0, 0, 210, 72));
+    assert_eq!(wrap_row_root.children[4].rect, Rect::new(0, 52, 100, 20));
+
+    // Same root with width: Auto (fills viewport width 210) and padding=10 -> inner width 190 ->
+    // 1 item per row (100+10+100=210 > 190) -> 5 rows = 5*20 + 4*6 = 124 + 20 pad = 144.
+    wrap_row_root.style.width = Dimension::Auto;
+    wrap_row_root.style.padding = Padding::all(10);
+    compute_layout(
+        &mut wrap_row_root,
+        0.into(),
+        0.into(),
+        210.into(),
+        400.into(),
+    );
+    assert_eq!(wrap_row_root.rect, Rect::new(0, 0, 210, 144));
+
+    // Column + Wrap root with width: Content, height: FULL in a 400x100 viewport.
+    // 5 items of 30x40 with row_gap=10, column_gap=8 -> 2 per col = 3 cols -> width = 106.
+    let mut wrap_col_root = LayoutNode::new(LayoutStyle {
+        direction: FlexDirection::Column,
+        wrap: FlexWrap::Wrap,
+        width: Dimension::Content,
+        height: Dimension::FULL,
+        row_gap: Dimension::px(10),
+        column_gap: Dimension::px(8),
+        ..Default::default()
+    });
+    for _ in 0..5 {
+        wrap_col_root.add_child(LayoutNode::new(LayoutStyle {
+            width: Dimension::px(30),
+            height: Dimension::px(40),
+            ..Default::default()
+        }));
+    }
+    compute_layout(
+        &mut wrap_col_root,
+        0.into(),
+        0.into(),
+        400.into(),
+        100.into(),
+    );
+    assert_eq!(wrap_col_root.rect, Rect::new(0, 0, 106, 100));
+    assert_eq!(wrap_col_root.children[4].rect, Rect::new(76, 0, 30, 40));
+}

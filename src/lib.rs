@@ -437,7 +437,9 @@ pub mod prelude {
         pub use crate::app::RendererFactory;
         pub use crate::core::cache::CacheInspect;
         pub use crate::render::factory::{DefaultRenderer, ProjectiveFallbackSurface};
-        pub use crate::render::texture::{ColorFormat, Texture, TexturePixels, TexturePixelsMut};
+        pub use crate::render::texture::{
+            ColorFormat, IndexedFormat, IndexedPalette, Texture, TexturePixels, TexturePixelsMut,
+        };
         pub use crate::render::{RenderError, SwRasterizer, SwRendererFactory};
         pub use crate::surface::framebuf::{FramebufError, FramebufSurface};
         pub use crate::surface::{
@@ -459,7 +461,7 @@ pub mod prelude {
     /// Custom widget / view authorship — emitting `DrawCommand`s.
     pub mod draw {
         pub use crate::render::path::Path;
-        pub use crate::render::{CompositeMode, DrawCommand, FillRule, ImageMode, NineSlice};
-        pub use crate::ui::view::{PaintCtx, ViewInvalidation};
+        pub use crate::render::{CompositeMode, DrawCommand, FillRule, NineSlice};
+        pub use crate::ui::view::{BlitOptions, PaintCtx, ViewInvalidation};
     }
 }

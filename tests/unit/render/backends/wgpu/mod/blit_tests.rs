@@ -212,24 +212,28 @@ fn check_blit_alpha(premultiplied: bool, opacity: f32) {
             uvw: [0.0, 0.0, 1.0],
             params: [opacity, 10.0, 32.0, 32.0],
             premultiplied: source_encoding,
+            uv_rect: [0.0, 0.0, 1.0, 1.0],
         },
         BlitQuadVertex {
             pos: [32.0, 0.0],
             uvw: [0.5, 0.0, 0.5],
             params: [opacity, 10.0, 32.0, 32.0],
             premultiplied: source_encoding,
+            uv_rect: [0.0, 0.0, 1.0, 1.0],
         },
         BlitQuadVertex {
             pos: [32.0, 32.0],
             uvw: [0.5, 0.5, 0.5],
             params: [opacity, 10.0, 32.0, 32.0],
             premultiplied: source_encoding,
+            uv_rect: [0.0, 0.0, 1.0, 1.0],
         },
         BlitQuadVertex {
             pos: [0.0, 32.0],
             uvw: [0.0, 1.0, 1.0],
             params: [opacity, 10.0, 32.0, 32.0],
             premultiplied: source_encoding,
+            uv_rect: [0.0, 0.0, 1.0, 1.0],
         },
     ];
     let vertex_buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {

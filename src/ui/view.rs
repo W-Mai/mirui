@@ -28,7 +28,7 @@ pub use paint::__native_derived_PaintCtx;
 #[doc(hidden)]
 pub use paint::__native_type_PaintCtx;
 pub(crate) use paint::FrameRequest;
-pub use paint::PaintCtx;
+pub use paint::{BlitOptions, PaintCtx};
 #[doc(hidden)]
 pub use paint_api::__native_impl_PaintCtx;
 pub use paint_api::UNDESCRIBED as PAINT_UNDESCRIBED;

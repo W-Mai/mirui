@@ -279,22 +279,11 @@ impl SlotAccess for AnimSlot {
                 PropertyChange::Unchanged
             }
             (Self::Opacity, AnimValue::Opacity(opacity)) => {
-                if opacity == 255 {
-                    if world.remove::<NodeOpacity>(entity).is_some() {
-                        world.invalidate_transform(entity);
-                        return PropertyChange::Transform;
-                    }
-                    return PropertyChange::Unchanged;
-                }
-                if let Some(current) =
-                    world.get_mut_with_change::<NodeOpacity>(entity, ComponentChangeKind::Transform)
-                {
-                    current.0 = opacity;
+                if crate::ui::offscreen::set_node_opacity(world, entity, opacity) {
+                    PropertyChange::Transform
                 } else {
-                    world.insert(entity, NodeOpacity(opacity));
-                    world.invalidate_transform(entity);
+                    PropertyChange::Unchanged
                 }
-                PropertyChange::Transform
             }
             (
                 Self::TranslateX | Self::TranslateY | Self::ScaleX | Self::ScaleY | Self::RotateDeg,

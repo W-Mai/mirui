@@ -21,6 +21,127 @@ pub(crate) enum FrameRequest {
     IfOutputChanged,
 }
 
+/// Optional parameters for [`PaintCtx::blit_with`], [`PaintCtx::blit_tiled_with`],
+/// and [`PaintCtx::blit_nine_slice_with`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct BlitOptions {
+    /// Texel sub-rectangle to sample from the source texture (`None` = entire texture).
+    pub src_rect: Option<Rect>,
+    /// Override the view's current transform (`None` = inherit [`PaintCtx::transform`]).
+    pub transform: Option<Transform>,
+    /// Source opacity (`0..=255`, default `255`), further modulated by [`PaintCtx::opacity`].
+    pub opa: u8,
+    /// Corner radius in logical pixels (applied by [`PaintCtx::blit_with`], default `0`).
+    pub radius: Fixed,
+    /// Blend formula (default [`CompositeMode::SourceOver`]).
+    pub composite: CompositeMode,
+}
+
+impl Default for BlitOptions {
+    #[inline]
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl BlitOptions {
+    /// Default blit options: full texture, inherited view transform, full opacity,
+    /// zero corner radius, and [`CompositeMode::SourceOver`].
+    #[inline]
+    pub const fn new() -> Self {
+        Self {
+            src_rect: None,
+            transform: None,
+            opa: 255,
+            radius: Fixed::ZERO,
+            composite: CompositeMode::SourceOver,
+        }
+    }
+
+    /// Crop sampling to a texel sub-rectangle of the source texture (`Rect` or `Option<Rect>`).
+    #[inline]
+    pub fn with_src_rect(mut self, src_rect: impl Into<Option<Rect>>) -> Self {
+        self.src_rect = src_rect.into();
+        self
+    }
+
+    /// Override the inherited view transform for this blit.
+    #[inline]
+    pub const fn with_transform(mut self, transform: Transform) -> Self {
+        self.transform = Some(transform);
+        self
+    }
+
+    /// Set the source opacity (`0..=255`).
+    #[inline]
+    pub const fn with_opa(mut self, opa: u8) -> Self {
+        self.opa = opa;
+        self
+    }
+
+    /// Set the logical corner radius (used by [`PaintCtx::blit_with`]).
+    #[inline]
+    pub fn with_radius(mut self, radius: impl Into<Fixed>) -> Self {
+        self.radius = radius.into();
+        self
+    }
+
+    /// Set the blend formula for this blit.
+    #[inline]
+    pub const fn with_composite(mut self, composite: CompositeMode) -> Self {
+        self.composite = composite;
+        self
+    }
+}
+
+const MAX_TILED_BLIT_AXIS: i64 = 2048;
+const MAX_TILED_BLIT_TOTAL: i64 = 16_384;
+
+#[inline]
+fn scale_insets(first: Fixed, second: Fixed, limit: Fixed) -> (Fixed, Fixed) {
+    if limit <= Fixed::ZERO {
+        return (Fixed::ZERO, Fixed::ZERO);
+    }
+    let a = first.max(Fixed::ZERO);
+    let b = second.max(Fixed::ZERO);
+    let sum = i64::from(a.to_bits()) + i64::from(b.to_bits());
+    let cap = i64::from(limit.to_bits());
+    if sum <= cap {
+        return (a, b);
+    }
+    let scaled_a = Fixed::from_bits(((i64::from(a.to_bits()) * cap + sum / 2) / sum) as i32);
+    (scaled_a, limit - scaled_a)
+}
+
+#[inline]
+fn snap_source_insets(first: Fixed, second: Fixed, src_px: i32) -> (i32, i32) {
+    if src_px <= 0 {
+        return (0, 0);
+    }
+    let limit = Fixed::from_int(src_px);
+    let (scaled_a, scaled_b) = scale_insets(first, second, limit);
+    let mut a = scaled_a.round().to_int().clamp(0, src_px);
+    let mut b = scaled_b.round().to_int().clamp(0, src_px);
+    if a + b > src_px {
+        if scaled_a - Fixed::from_int(a) < scaled_b - Fixed::from_int(b) {
+            a = src_px - b;
+        } else {
+            b = src_px - a;
+        }
+    }
+    (a, b)
+}
+
+#[inline]
+fn quad_has_area(q: &[Point; 4]) -> bool {
+    let ax = i128::from(q[1].x.to_bits()) - i128::from(q[0].x.to_bits());
+    let ay = i128::from(q[1].y.to_bits()) - i128::from(q[0].y.to_bits());
+    let bx = i128::from(q[3].x.to_bits()) - i128::from(q[0].x.to_bits());
+    let by = i128::from(q[3].y.to_bits()) - i128::from(q[0].y.to_bits());
+    ax * by != ay * bx
+}
+
 /// Drawing context supplied to one View paint invocation.
 ///
 /// Module code receives it as `&mut PaintCtx`, a handle its paint call
@@ -45,6 +166,7 @@ pub struct PaintCtx<'frame> {
     waker: &'frame Waker,
     resource_pending: bool,
     opacity: u8,
+    projective_active: bool,
     /// The painting view's own word (see [`Self::view_data`]).
     pub(super) view_data: u64,
 }
@@ -77,8 +199,14 @@ impl<'frame> PaintCtx<'frame> {
             waker: Waker::noop(),
             resource_pending: false,
             opacity: 255,
+            projective_active: false,
             view_data: 0,
         }
+    }
+
+    #[inline]
+    pub(crate) fn set_projective_active(&mut self, active: bool) {
+        self.projective_active = active;
     }
 
     /// Effective accumulated opacity (`0..=255`) for the current paint pass.
@@ -269,32 +397,96 @@ impl<'frame> PaintCtx<'frame> {
         }
     }
 
+    /// Blit the full `texture` into logical `dst`.
+    ///
+    /// Uses this view's current transform, `SourceOver` compositing, and `opa`.
+    /// Performs zero heap allocations.
+    pub fn blit(&mut self, texture: &Texture<'_>, dst: Rect, opa: u8) {
+        self.blit_with(texture, dst, BlitOptions::new().with_opa(opa));
+    }
+
     /// Blit a texel sub-rectangle (`src_rect`) of `texture` into logical `dst`.
     ///
     /// Uses this view's current transform, `SourceOver` compositing, and `opa`.
     /// Performs zero heap allocations.
     pub fn blit_subrect(&mut self, texture: &Texture<'_>, src_rect: Rect, dst: Rect, opa: u8) {
-        if opa == 0 || dst.w <= Fixed::ZERO || dst.h <= Fixed::ZERO {
-            return;
+        self.blit_with(
+            texture,
+            dst,
+            BlitOptions::new().with_src_rect(src_rect).with_opa(opa),
+        );
+    }
+
+    /// Blit `texture` into logical `dst` with explicit [`BlitOptions`]
+    /// (optional `src_rect`, custom `transform`, `opa`, `radius`, and `composite`).
+    /// Performs zero heap allocations.
+    pub fn blit_with(&mut self, texture: &Texture<'_>, dst: Rect, options: BlitOptions) {
+        if self.poll_blit_with(texture, dst, options).is_pending() {
+            self.fail(RenderError::ResourcePending);
         }
-        self.draw(&DrawCommand::Blit {
+    }
+
+    pub(crate) fn poll_blit_with(
+        &mut self,
+        texture: &Texture<'_>,
+        dst: Rect,
+        options: BlitOptions,
+    ) -> Poll<()> {
+        if self.error.is_some()
+            || scale_opa(options.opa, self.opacity) == 0
+            || dst.w <= Fixed::ZERO
+            || dst.h <= Fixed::ZERO
+        {
+            return Poll::Ready(());
+        }
+        let transform = options.transform.unwrap_or(self.transform);
+        let quad = match self.quad {
+            Some(q)
+                if !self.projective_active && options.transform.is_none() && dst == *self.rect =>
+            {
+                if !quad_has_area(&q) {
+                    return Poll::Ready(());
+                }
+                Some(q)
+            }
+            _ if !self.projective_active
+                && !matches!(
+                    transform.classify(),
+                    crate::types::TransformClass::Identity
+                        | crate::types::TransformClass::Translate
+                ) =>
+            {
+                let q = transform.apply_rect(dst);
+                if !quad_has_area(&q) {
+                    return Poll::Ready(());
+                }
+                Some(q)
+            }
+            _ => None,
+        };
+        let command = DrawCommand::Blit {
             pos: Point::new(dst.x, dst.y),
             size: Point::new(dst.w, dst.h),
-            transform: self.transform,
-            quad: None,
+            transform,
+            quad,
             texture,
-            src_rect: Some(src_rect),
-            opa,
-            radius: Fixed::ZERO,
-            composite: CompositeMode::SourceOver,
-        });
+            src_rect: options.src_rect,
+            opa: options.opa,
+            radius: options.radius,
+            composite: options.composite,
+        };
+        match self.poll_draw(&command) {
+            Poll::Pending => Poll::Pending,
+            Poll::Ready(_) => Poll::Ready(()),
+        }
     }
 
     /// Tile `texture` (or `src_rect` when `Some`) repeatedly across logical `dst`
     /// with each tile sized to `tile_size`, clipping cleanly at `dst` edges.
     ///
-    /// Tile iteration is culled to the visible clip intersection for axis-aligned
-    /// transforms and performs zero heap allocations across all render backends.
+    /// Partial edge tiles crop both destination and source bounds proportionally
+    /// so tiles never overflow `dst` under any transform. Performs zero heap
+    /// allocations across all render backends.
     pub fn blit_tiled(
         &mut self,
         texture: &Texture<'_>,
@@ -305,46 +497,73 @@ impl<'frame> PaintCtx<'frame> {
     ) {
         self.blit_tiled_with(
             texture,
-            src_rect,
             dst,
             tile_size,
-            self.transform,
-            opa,
-            CompositeMode::SourceOver,
+            BlitOptions::new().with_src_rect(src_rect).with_opa(opa),
         );
     }
 
-    #[allow(clippy::too_many_arguments)]
-    pub(crate) fn blit_tiled_with(
+    /// Tile `texture` repeatedly across logical `dst` with explicit [`BlitOptions`].
+    ///
+    /// Note: [`BlitOptions::radius`] applies only to single-quad [`Self::blit_with`]
+    /// and is ignored when tiling. Performs zero heap allocations across all render backends.
+    pub fn blit_tiled_with(
         &mut self,
         texture: &Texture<'_>,
-        src_rect: Option<Rect>,
         dst: Rect,
         tile_size: Point,
-        transform: Transform,
-        opa: u8,
-        composite: CompositeMode,
+        options: BlitOptions,
     ) {
+        if self
+            .poll_blit_tiled_with(texture, dst, tile_size, options)
+            .is_pending()
+        {
+            self.fail(RenderError::ResourcePending);
+        }
+    }
+
+    pub(crate) fn poll_blit_tiled_with(
+        &mut self,
+        texture: &Texture<'_>,
+        dst: Rect,
+        tile_size: Point,
+        options: BlitOptions,
+    ) -> Poll<()> {
         if self.error.is_some()
-            || opa == 0
+            || scale_opa(options.opa, self.opacity) == 0
             || dst.w <= Fixed::ZERO
             || dst.h <= Fixed::ZERO
-            || tile_size.x <= Fixed::ZERO
-            || tile_size.y <= Fixed::ZERO
         {
-            return;
+            return Poll::Ready(());
+        }
+        let src = match texture.validate_src_rect(options.src_rect) {
+            Ok(rect) => rect,
+            Err(error) => {
+                self.fail(error);
+                return Poll::Ready(());
+            }
+        };
+        if tile_size.x <= Fixed::ZERO || tile_size.y <= Fixed::ZERO {
+            return Poll::Ready(());
         }
         let tile_w = tile_size.x;
         let tile_h = tile_size.y;
-        let (tx, ty, aligned) = match transform.classify() {
-            crate::types::TransformClass::Identity => (Fixed::ZERO, Fixed::ZERO, true),
-            crate::types::TransformClass::Translate => (transform.tx, transform.ty, true),
-            _ => (Fixed::ZERO, Fixed::ZERO, false),
+        let tile_w_bits = i64::from(tile_w.to_bits());
+        let tile_h_bits = i64::from(tile_h.to_bits());
+        let transform = options.transform.unwrap_or(self.transform);
+        let (tx, ty, aligned) = if self.projective_active {
+            (Fixed::ZERO, Fixed::ZERO, false)
+        } else {
+            match transform.classify() {
+                crate::types::TransformClass::Identity => (Fixed::ZERO, Fixed::ZERO, true),
+                crate::types::TransformClass::Translate => (transform.tx, transform.ty, true),
+                _ => (Fixed::ZERO, Fixed::ZERO, false),
+            }
         };
         let clip_rect = if aligned {
             let world_dst = Rect::new(dst.x + tx, dst.y + ty, dst.w, dst.h);
             let Some(visible) = world_dst.intersect(self.clip) else {
-                return;
+                return Poll::Ready(());
             };
             visible
         } else {
@@ -356,45 +575,126 @@ impl<'frame> PaintCtx<'frame> {
             let vis_x1 = (clip_rect.x + clip_rect.w - tx - dst.x).min(dst.w);
             let vis_y1 = (clip_rect.y + clip_rect.h - ty - dst.y).min(dst.h);
             if vis_x1 <= vis_x0 || vis_y1 <= vis_y0 {
-                return;
+                return Poll::Ready(());
             }
-            let c0 = (i64::from(vis_x0.to_bits()) / i64::from(tile_w.to_bits())) as i32;
-            let c1 = ((i64::from(vis_x1.to_bits()) + i64::from(tile_w.to_bits()) - 1)
-                / i64::from(tile_w.to_bits())) as i32;
-            let r0 = (i64::from(vis_y0.to_bits()) / i64::from(tile_h.to_bits())) as i32;
-            let r1 = ((i64::from(vis_y1.to_bits()) + i64::from(tile_h.to_bits()) - 1)
-                / i64::from(tile_h.to_bits())) as i32;
-            (c0.max(0), c1, r0.max(0), r1)
+            let c0 = (i64::from(vis_x0.to_bits()) / tile_w_bits).max(0);
+            let c1 = (i64::from(vis_x1.to_bits()) + tile_w_bits - 1) / tile_w_bits;
+            let r0 = (i64::from(vis_y0.to_bits()) / tile_h_bits).max(0);
+            let r1 = (i64::from(vis_y1.to_bits()) + tile_h_bits - 1) / tile_h_bits;
+            (c0, c1, r0, r1)
         } else {
-            let c1 = ((i64::from(dst.w.to_bits()) + i64::from(tile_w.to_bits()) - 1)
-                / i64::from(tile_w.to_bits())) as i32;
-            let r1 = ((i64::from(dst.h.to_bits()) + i64::from(tile_h.to_bits()) - 1)
-                / i64::from(tile_h.to_bits())) as i32;
+            let c1 = (i64::from(dst.w.to_bits()) + tile_w_bits - 1) / tile_w_bits;
+            let r1 = (i64::from(dst.h.to_bits()) + tile_h_bits - 1) / tile_h_bits;
             (0, c1, 0, r1)
         };
+        let cols = col1 - col0;
+        let rows = row1 - row0;
+        if cols <= 0 || rows <= 0 {
+            return Poll::Ready(());
+        }
+        if cols > MAX_TILED_BLIT_AXIS
+            || rows > MAX_TILED_BLIT_AXIS
+            || cols.saturating_mul(rows) > MAX_TILED_BLIT_TOTAL
+        {
+            self.fail(RenderError::InvalidGeometry);
+            return Poll::Ready(());
+        }
+
+        // Pre-poll and pin decoded/shared CPU sources before emitting tiles so a
+        // later tile cannot return Poll::Pending or trigger cache eviction mid-loop.
+        let _pinned = match texture.pre_poll_source_region(
+            src,
+            !aligned,
+            &mut Context::from_waker(self.waker),
+        ) {
+            Poll::Pending => {
+                self.resource_pending = true;
+                return Poll::Pending;
+            }
+            Poll::Ready(Err(error)) => {
+                self.fail(error);
+                return Poll::Ready(());
+            }
+            Poll::Ready(Ok(guard)) => guard,
+        };
+
+        let src_w_bits = i64::from(src.w.to_bits());
+        let src_h_bits = i64::from(src.h.to_bits());
+        let use_quad = !aligned && !self.projective_active;
+
         for row in row0..row1 {
-            let y = dst.y + Fixed::from_bits(tile_h.to_bits().saturating_mul(row));
+            let rel_y = Fixed::from_bits(
+                tile_h_bits
+                    .saturating_mul(row)
+                    .clamp(i64::from(i32::MIN), i64::from(i32::MAX)) as i32,
+            );
+            let rem_h = dst.h - rel_y;
+            if rem_h <= Fixed::ZERO {
+                continue;
+            }
+            let draw_h = tile_h.min(rem_h);
+            let tile_src_h = if draw_h == tile_h {
+                src.h
+            } else {
+                let bits =
+                    (src_h_bits * i64::from(draw_h.to_bits()) + tile_h_bits / 2) / tile_h_bits;
+                Fixed::from_bits(bits.clamp(1, src_h_bits) as i32)
+            };
+            let y = dst.y + rel_y;
             for col in col0..col1 {
-                let x = dst.x + Fixed::from_bits(tile_w.to_bits().saturating_mul(col));
-                self.draw_clipped(
-                    &DrawCommand::Blit {
-                        pos: Point::new(x, y),
-                        size: tile_size,
-                        transform,
-                        quad: None,
-                        texture,
-                        src_rect,
-                        opa,
-                        radius: Fixed::ZERO,
-                        composite,
-                    },
-                    clip_rect,
+                let rel_x = Fixed::from_bits(
+                    tile_w_bits
+                        .saturating_mul(col)
+                        .clamp(i64::from(i32::MIN), i64::from(i32::MAX)) as i32,
                 );
+                let rem_w = dst.w - rel_x;
+                if rem_w <= Fixed::ZERO {
+                    continue;
+                }
+                let draw_w = tile_w.min(rem_w);
+                let tile_src_w = if draw_w == tile_w {
+                    src.w
+                } else {
+                    let bits =
+                        (src_w_bits * i64::from(draw_w.to_bits()) + tile_w_bits / 2) / tile_w_bits;
+                    Fixed::from_bits(bits.clamp(1, src_w_bits) as i32)
+                };
+                let x = dst.x + rel_x;
+                let tile_dst = Rect::new(x, y, draw_w, draw_h);
+                let quad = if use_quad {
+                    let q = transform.apply_rect(tile_dst);
+                    if !quad_has_area(&q) {
+                        continue;
+                    }
+                    Some(q)
+                } else {
+                    None
+                };
+                let tile_src = if draw_w == tile_w && draw_h == tile_h {
+                    options.src_rect
+                } else {
+                    Some(Rect::new(src.x, src.y, tile_src_w, tile_src_h))
+                };
+                let command = DrawCommand::Blit {
+                    pos: Point::new(x, y),
+                    size: Point::new(draw_w, draw_h),
+                    transform,
+                    quad,
+                    texture,
+                    src_rect: tile_src,
+                    opa: options.opa,
+                    radius: Fixed::ZERO,
+                    composite: options.composite,
+                };
+                if self.poll_draw_clipped(&command, clip_rect).is_pending() {
+                    return Poll::Pending;
+                }
                 if self.error.is_some() {
-                    return;
+                    return Poll::Ready(());
                 }
             }
         }
+        Poll::Ready(())
     }
 
     /// Draw a 9-slice panel from `texture` (or atlas `src_rect` when `Some`) into
@@ -410,66 +710,106 @@ impl<'frame> PaintCtx<'frame> {
     ) {
         self.blit_nine_slice_with(
             texture,
-            src_rect,
             dst,
             insets,
-            self.transform,
-            opa,
-            CompositeMode::SourceOver,
+            BlitOptions::new().with_src_rect(src_rect).with_opa(opa),
         );
     }
 
-    #[allow(clippy::too_many_arguments)]
-    pub(crate) fn blit_nine_slice_with(
+    /// Draw a 9-slice panel from `texture` into logical `dst` with explicit [`BlitOptions`].
+    ///
+    /// Note: [`BlitOptions::radius`] applies only to single-quad [`Self::blit_with`]
+    /// and is ignored when 9-slicing. Performs zero heap allocations across all render backends.
+    pub fn blit_nine_slice_with(
         &mut self,
         texture: &Texture<'_>,
-        src_rect: Option<Rect>,
         dst: Rect,
         insets: NineSlice,
-        transform: Transform,
-        opa: u8,
-        composite: CompositeMode,
+        options: BlitOptions,
     ) {
-        if self.error.is_some() || opa == 0 || dst.w <= Fixed::ZERO || dst.h <= Fixed::ZERO {
-            return;
+        if self
+            .poll_blit_nine_slice_with(texture, dst, insets, options)
+            .is_pending()
+        {
+            self.fail(RenderError::ResourcePending);
         }
-        let src = src_rect.unwrap_or_else(|| Rect::new(0, 0, texture.width, texture.height));
-        let (sx0, sy0, sx1, sy1) = src.pixel_bounds();
-        let sw = (sx1 - sx0).max(0);
-        let sh = (sy1 - sy0).max(0);
-        if sw == 0 || sh == 0 {
-            return;
+    }
+
+    pub(crate) fn poll_blit_nine_slice_with(
+        &mut self,
+        texture: &Texture<'_>,
+        dst: Rect,
+        insets: NineSlice,
+        options: BlitOptions,
+    ) -> Poll<()> {
+        if self.error.is_some()
+            || scale_opa(options.opa, self.opacity) == 0
+            || dst.w <= Fixed::ZERO
+            || dst.h <= Fixed::ZERO
+        {
+            return Poll::Ready(());
         }
-
-        let sl = i32::from(insets.left).min(sw);
-        let sr = i32::from(insets.right).min(sw - sl);
-        let st = i32::from(insets.top).min(sh);
-        let sb = i32::from(insets.bottom).min(sh - st);
-
-        let raw_dl = Fixed::from_int(sl);
-        let raw_dr = Fixed::from_int(sr);
-        let (dl, dr) = if raw_dl + raw_dr > dst.w && raw_dl + raw_dr > Fixed::ZERO {
-            let scale = dst.w / (raw_dl + raw_dr);
-            let left = raw_dl * scale;
-            (left, dst.w - left)
-        } else {
-            (raw_dl, raw_dr)
+        let src = match texture.validate_src_rect(options.src_rect) {
+            Ok(rect) => rect,
+            Err(error) => {
+                self.fail(error);
+                return Poll::Ready(());
+            }
         };
 
-        let raw_dt = Fixed::from_int(st);
-        let raw_db = Fixed::from_int(sb);
-        let (dt, db) = if raw_dt + raw_db > dst.h && raw_dt + raw_db > Fixed::ZERO {
-            let scale = dst.h / (raw_dt + raw_db);
-            let top = raw_dt * scale;
+        let transform = options.transform.unwrap_or(self.transform);
+        let aligned = !self.projective_active
+            && matches!(
+                transform.classify(),
+                crate::types::TransformClass::Identity | crate::types::TransformClass::Translate
+            );
+        let _pinned = match texture.pre_poll_source_region(
+            src,
+            !aligned,
+            &mut Context::from_waker(self.waker),
+        ) {
+            Poll::Pending => {
+                self.resource_pending = true;
+                return Poll::Pending;
+            }
+            Poll::Ready(Err(error)) => {
+                self.fail(error);
+                return Poll::Ready(());
+            }
+            Poll::Ready(Ok(guard)) => guard,
+        };
+
+        let (sx0, sy0, sx1, sy1) = src.pixel_bounds();
+        let sw = sx1 - sx0;
+        let sh = sy1 - sy0;
+        let (sl, sr) = snap_source_insets(insets.left, insets.right, sw);
+        let (st, sb) = snap_source_insets(insets.top, insets.bottom, sh);
+
+        let (dl, dr) = if sl + sr >= sw {
+            let left = Fixed::from_bits(
+                ((i64::from(dst.w.to_bits()) * i64::from(sl) + i64::from(sw) / 2) / i64::from(sw))
+                    as i32,
+            );
+            (left, dst.w - left)
+        } else {
+            scale_insets(Fixed::from_int(sl), Fixed::from_int(sr), dst.w)
+        };
+        let (dt, db) = if st + sb >= sh {
+            let top = Fixed::from_bits(
+                ((i64::from(dst.h.to_bits()) * i64::from(st) + i64::from(sh) / 2) / i64::from(sh))
+                    as i32,
+            );
             (top, dst.h - top)
         } else {
-            (raw_dt, raw_db)
+            scale_insets(Fixed::from_int(st), Fixed::from_int(sb), dst.h)
         };
 
         let sx = [sx0, sx0 + sl, sx1 - sr, sx1];
         let sy = [sy0, sy0 + st, sy1 - sb, sy1];
         let dx = [dst.x, dst.x + dl, dst.x + dst.w - dr, dst.x + dst.w];
         let dy = [dst.y, dst.y + dt, dst.y + dst.h - db, dst.y + dst.h];
+
+        let use_quad = !aligned && !self.projective_active;
 
         for row in 0..3 {
             let sh_slice = sy[row + 1] - sy[row];
@@ -483,22 +823,36 @@ impl<'frame> PaintCtx<'frame> {
                 if sw_slice <= 0 || dw_slice <= Fixed::ZERO {
                     continue;
                 }
-                self.draw(&DrawCommand::Blit {
+                let slice_dst = Rect::new(dx[col], dy[row], dw_slice, dh_slice);
+                let quad = if use_quad {
+                    let q = transform.apply_rect(slice_dst);
+                    if !quad_has_area(&q) {
+                        continue;
+                    }
+                    Some(q)
+                } else {
+                    None
+                };
+                let command = DrawCommand::Blit {
                     pos: Point::new(dx[col], dy[row]),
                     size: Point::new(dw_slice, dh_slice),
                     transform,
-                    quad: None,
+                    quad,
                     texture,
                     src_rect: Some(Rect::new(sx[col], sy[row], sw_slice, sh_slice)),
-                    opa,
+                    opa: options.opa,
                     radius: Fixed::ZERO,
-                    composite,
-                });
+                    composite: options.composite,
+                };
+                if self.poll_draw(&command).is_pending() {
+                    return Poll::Pending;
+                }
                 if self.error.is_some() {
-                    return;
+                    return Poll::Ready(());
                 }
             }
         }
+        Poll::Ready(())
     }
 
     /// Prepare and submit a command. Pending leaves this command unsubmitted and permits drawing a fallback; source readiness invalidates the View. A real error is retained even when the caller ignores the result.
@@ -621,6 +975,7 @@ impl<'frame> PaintCtx<'frame> {
                 waker: self.waker,
                 resource_pending: self.resource_pending,
                 opacity: self.opacity,
+                projective_active: self.projective_active,
                 view_data: self.view_data,
             };
             paint.draw_clip_scope(push, body);

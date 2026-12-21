@@ -813,8 +813,7 @@ impl<B: WgpuTarget> WgpuRenderer<'_, B> {
                 let quad = transform
                     .apply_rect(Rect::new(pos.x, pos.y, size.x, size.y))
                     .ok_or(ProjectiveDrawError::InvalidProjection)?;
-                let resolved =
-                    src_rect.unwrap_or_else(|| Rect::new(0, 0, texture.width, texture.height));
+                let resolved = texture.resolve_src_rect(*src_rect);
                 self.blit_quad_inner(
                     texture,
                     &resolved,
@@ -1104,13 +1103,13 @@ impl<B: WgpuTarget> WgpuRenderer<'_, B> {
             } => Some((area.w, area.h, quad)),
             DrawCommand::Blit {
                 texture,
+                src_rect,
                 quad: Some(quad),
                 ..
-            } => Some((
-                Fixed::from_int(i32::from(texture.width)),
-                Fixed::from_int(i32::from(texture.height)),
-                quad,
-            )),
+            } => {
+                let src = texture.resolve_src_rect(*src_rect);
+                Some((src.w, src.h, quad))
+            }
             _ => None,
         };
         if explicit_quad
@@ -2767,8 +2766,7 @@ impl<B: WgpuTarget> WgpuRenderer<'_, B> {
                 size,
                 ..
             } => {
-                let resolved =
-                    src_rect.unwrap_or_else(|| Rect::new(0, 0, texture.width, texture.height));
+                let resolved = texture.resolve_src_rect(*src_rect);
                 self.blit_quad_inner(
                     texture,
                     &resolved,
@@ -2904,8 +2902,7 @@ impl<B: WgpuTarget> WgpuRenderer<'_, B> {
                 composite,
                 ..
             } => {
-                let src_rect =
-                    src_rect.unwrap_or_else(|| Rect::new(0, 0, texture.width, texture.height));
+                let src_rect = texture.resolve_src_rect(*src_rect);
                 let pos = offset_point(pos, tx, ty);
                 self.blit_inner(
                     texture, &src_rect, pos, *size, clip, *opa, *radius, *composite, source,
@@ -3012,16 +3009,17 @@ impl<B: WgpuTarget> WgpuRenderer<'_, B> {
                 .apply_rect(*area)
                 .is_some_and(|quad| quad_projection_valid(area.w, area.h, &quad)),
             DrawCommand::Blit {
-                pos, size, texture, ..
-            } => logical
-                .apply_rect(Rect::new(pos.x, pos.y, size.x, size.y))
-                .is_some_and(|quad| {
-                    quad_projection_valid(
-                        Fixed::from_int(i32::from(texture.width)),
-                        Fixed::from_int(i32::from(texture.height)),
-                        &quad,
-                    )
-                }),
+                pos,
+                size,
+                texture,
+                src_rect,
+                ..
+            } => {
+                let src = texture.resolve_src_rect(*src_rect);
+                logical
+                    .apply_rect(Rect::new(pos.x, pos.y, size.x, size.y))
+                    .is_some_and(|quad| quad_projection_valid(src.w, src.h, &quad))
+            }
             DrawCommand::PosedGlyphRun {
                 pos,
                 glyphs,

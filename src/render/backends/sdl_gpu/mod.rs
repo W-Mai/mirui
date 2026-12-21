@@ -1446,8 +1446,7 @@ impl<S: AsRef<[u8]> + AsMut<[u8]>> SdlGpuRenderer<'_, S> {
                 opa,
                 ..
             } => {
-                let resolved =
-                    src_rect.unwrap_or_else(|| Rect::new(0, 0, texture.width, texture.height));
+                let resolved = texture.resolve_src_rect(*src_rect);
                 self.blit_quad_inner(texture, &resolved, q, clip, *opa, source);
                 return;
             }
@@ -1594,8 +1593,7 @@ impl<S: AsRef<[u8]> + AsMut<[u8]>> SdlGpuRenderer<'_, S> {
                         "sdl_gpu backend: Blit.radius mask not implemented; use SwRenderer",
                     );
                 }
-                let src_rect =
-                    src_rect.unwrap_or_else(|| Rect::new(0, 0, texture.width, texture.height));
+                let src_rect = texture.resolve_src_rect(*src_rect);
                 let pos = offset_point(pos, tx, ty);
                 self.blit_inner(
                     texture, &src_rect, pos, *size, clip, *opa, *composite, source,

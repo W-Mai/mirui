@@ -66,7 +66,9 @@ impl Texture<'_> {
     pub(crate) fn direct_region(&self) -> Result<Option<TextureRegion<'_>>, RenderError> {
         if matches!(
             self.buf,
-            super::TexBuf::Native(_) | super::TexBuf::Decoded(_)
+            super::TexBuf::Native(_)
+                | super::TexBuf::Decoded(_)
+                | super::TexBuf::RepalettedDecoded(..)
         ) {
             return Ok(None);
         }
@@ -96,6 +98,9 @@ impl Texture<'_> {
             let pixels = match &self.buf {
                 super::TexBuf::Native(native) => native.pixels_in(self.cache_revision, region)?,
                 super::TexBuf::Decoded(source) => source.pixels_in(region)?,
+                super::TexBuf::RepalettedDecoded(source, palette) => source
+                    .pixels_in(region)?
+                    .map(|pixels| pixels.repaletted(*palette)),
                 _ => Some(self.direct_pixels(layout)?.into_region(region)?),
             };
             let Some(pixels) = pixels else {
@@ -136,6 +141,16 @@ impl Texture<'_> {
                 })
             });
         }
+        if let super::TexBuf::RepalettedDecoded(source, palette) = &self.buf {
+            let palette = *palette;
+            return source.poll_pixels_in(region, cx).map(|result| {
+                result.map(|pixels| TextureRegion {
+                    region,
+                    format: self.format(),
+                    pixels: Some(pixels.repaletted(palette)),
+                })
+            });
+        }
         #[cfg(feature = "sync")]
         if let super::TexBuf::Shared(source) = &self.buf {
             let layout = self.storage_layout()?;
@@ -165,6 +180,40 @@ impl Texture<'_> {
             })
     }
 
+    /// Pre-poll and pin a bounding CPU source region for asynchronously decoded
+    /// (or shared-sync) textures before multi-command blit loops.
+    ///
+    /// Direct CPU and native GPU textures return `Poll::Ready(Ok(None))` immediately
+    /// without performing I/O, allocation, or GPU readback.
+    pub(crate) fn pre_poll_source_region(
+        &self,
+        src: crate::types::Rect,
+        full_texture: bool,
+        cx: &mut Context<'_>,
+    ) -> Poll<Result<Option<TextureRegion<'_>>, RenderError>> {
+        let needs_pin = matches!(
+            self.buf,
+            super::TexBuf::Decoded(_) | super::TexBuf::RepalettedDecoded(..)
+        ) || (cfg!(feature = "sync")
+            && matches!(self.buf, super::TexBuf::Shared(_)));
+        if !needs_pin {
+            return Poll::Ready(Ok(None));
+        }
+        let region = if full_texture {
+            Region::new(0, 0, u32::from(self.width), u32::from(self.height))
+        } else {
+            let (sx0, sy0, sx1, sy1) = src.pixel_bounds();
+            Region::new(
+                sx0 as u32,
+                sy0 as u32,
+                (sx1 - sx0) as u32,
+                (sy1 - sy0) as u32,
+            )
+        }
+        .map_err(|_| RenderError::InvalidGeometry)?;
+        self.poll_pixels_in(region, cx).map(|res| res.map(Some))
+    }
+
     /// Prepare a complete contiguous CPU view, sharing the source's regional readback budget.
     ///
     /// Native readback is synchronous; this method does not make driver waits asynchronous.
@@ -178,6 +227,16 @@ impl Texture<'_> {
                     .map_err(|_| RenderError::InvalidTexture)?,
                 cx,
             );
+        }
+        if let super::TexBuf::RepalettedDecoded(source, palette) = &self.buf {
+            let palette = *palette;
+            return source
+                .poll_pixels_in(
+                    Region::new(0, 0, u32::from(self.width), u32::from(self.height))
+                        .map_err(|_| RenderError::InvalidTexture)?,
+                    cx,
+                )
+                .map(|result| result.map(|pixels| pixels.repaletted(palette)));
         }
         if let super::TexBuf::Native(native) = &self.buf {
             return native.poll_pixels_in(

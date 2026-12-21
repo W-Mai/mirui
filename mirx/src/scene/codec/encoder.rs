@@ -2,9 +2,10 @@ use alloc::vec::Vec;
 
 use super::{
     ByteSink, CodecError, DEFAULT_SCALE, FIELD_ALPHA, FIELD_COMPOSITE, FIELD_QUAD, FIELD_RADIUS,
-    FIELD_TRANSFORM, SLOT_CLIP, SLOT_DISJOINT_HINT, SLOT_FILTER, SLOT_MASK, SLOT_OPACITY,
-    SLOT_PROJECTIVE, SLOT_TRANSFORM, TAG_EOF, TAG_GROUP_BEGIN, TAG_GROUP_END, VERSION, field_bits,
-    write_op, write_resource_ref, write_transform, write_transform_3d, write_varuint,
+    FIELD_SRC_RECT, FIELD_TRANSFORM, SLOT_CLIP, SLOT_DISJOINT_HINT, SLOT_FILTER, SLOT_MASK,
+    SLOT_OPACITY, SLOT_PROJECTIVE, SLOT_TRANSFORM, TAG_EOF, TAG_GROUP_BEGIN, TAG_GROUP_END,
+    VERSION, field_bits, write_op, write_resource_ref, write_transform, write_transform_3d,
+    write_varuint,
 };
 use crate::path::{Path, PathCmd};
 use crate::scene::{
@@ -443,6 +444,7 @@ fn op_len(op: &SceneOp) -> Result<usize, VectorEncodeError> {
             texture,
             transform,
             quad,
+            src_rect,
             opa,
             radius,
             composite,
@@ -456,6 +458,11 @@ fn op_len(op: &SceneOp) -> Result<usize, VectorEncodeError> {
                     0
                 } else {
                     FIELD_COMPOSITE
+                }
+                | if src_rect.is_some() {
+                    FIELD_SRC_RECT
+                } else {
+                    0
                 };
             len.add(optional_len(bits))?;
             if bits & FIELD_ALPHA != 0 {
@@ -463,6 +470,9 @@ fn op_len(op: &SceneOp) -> Result<usize, VectorEncodeError> {
             }
             if bits & FIELD_COMPOSITE != 0 {
                 len.add(1)?;
+            }
+            if bits & FIELD_SRC_RECT != 0 {
+                len.add(16)?;
             }
         }
     }

@@ -76,46 +76,89 @@ impl CompositeMode {
 
 /// Inset borders (in source texels) that remain unstretched when drawing a
 /// 9-slice sprite or UI frame.
+///
+/// Fields follow CSS top / right / bottom / left order, matching
+/// [`crate::ui::layout::Padding`].
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub struct NineSlice {
-    pub left: u16,
-    pub top: u16,
-    pub right: u16,
-    pub bottom: u16,
+    pub top: Fixed,
+    pub right: Fixed,
+    pub bottom: Fixed,
+    pub left: Fixed,
 }
 
 impl NineSlice {
-    /// Construct a 9-slice inset specification in source texels.
+    /// Zero inset on every edge.
+    pub const ZERO: Self = Self {
+        top: Fixed::ZERO,
+        right: Fixed::ZERO,
+        bottom: Fixed::ZERO,
+        left: Fixed::ZERO,
+    };
+
+    /// Construct a `const`-evaluable 9-slice inset specification in CSS
+    /// top / right / bottom / left order.
     #[inline]
-    pub const fn new(left: u16, top: u16, right: u16, bottom: u16) -> Self {
+    pub const fn from_fixed(top: Fixed, right: Fixed, bottom: Fixed, left: Fixed) -> Self {
         Self {
-            left,
             top,
             right,
             bottom,
+            left,
         }
+    }
+
+    /// Construct equal integer-texel insets on all four sides (`const`-evaluable).
+    #[inline]
+    pub const fn px(v: i32) -> Self {
+        let v = Fixed::from_int(v);
+        Self::from_fixed(v, v, v, v)
+    }
+
+    /// Construct symmetric horizontal (`left`/`right`) and vertical (`top`/`bottom`)
+    /// integer-texel insets (`const`-evaluable).
+    #[inline]
+    pub const fn hv_px(horizontal: i32, vertical: i32) -> Self {
+        let h = Fixed::from_int(horizontal);
+        let v = Fixed::from_int(vertical);
+        Self::from_fixed(v, h, v, h)
+    }
+
+    /// Construct integer-texel insets in CSS top / right / bottom / left order (`const`-evaluable).
+    #[inline]
+    pub const fn new_px(top: i32, right: i32, bottom: i32, left: i32) -> Self {
+        Self::from_fixed(
+            Fixed::from_int(top),
+            Fixed::from_int(right),
+            Fixed::from_int(bottom),
+            Fixed::from_int(left),
+        )
+    }
+
+    /// Construct a 9-slice inset specification in CSS top / right / bottom / left order.
+    #[inline]
+    pub fn new(
+        top: impl Into<Fixed>,
+        right: impl Into<Fixed>,
+        bottom: impl Into<Fixed>,
+        left: impl Into<Fixed>,
+    ) -> Self {
+        Self::from_fixed(top.into(), right.into(), bottom.into(), left.into())
     }
 
     /// Construct equal insets on all four sides.
     #[inline]
-    pub const fn uniform(inset: u16) -> Self {
-        Self {
-            left: inset,
-            top: inset,
-            right: inset,
-            bottom: inset,
-        }
+    pub fn all(v: impl Into<Fixed>) -> Self {
+        let v = v.into();
+        Self::from_fixed(v, v, v, v)
     }
 
     /// Construct symmetric horizontal (`left`/`right`) and vertical (`top`/`bottom`) insets.
     #[inline]
-    pub const fn symmetric(horizontal: u16, vertical: u16) -> Self {
-        Self {
-            left: horizontal,
-            top: vertical,
-            right: horizontal,
-            bottom: vertical,
-        }
+    pub fn hv(horizontal: impl Into<Fixed>, vertical: impl Into<Fixed>) -> Self {
+        let h = horizontal.into();
+        let v = vertical.into();
+        Self::from_fixed(v, h, v, h)
     }
 }
 
@@ -127,9 +170,27 @@ pub enum ImageMode {
     Stretch,
     /// Repeat the source region across the destination bounds, clipped cleanly
     /// at the destination edges.
-    Repeat,
+    ///
+    /// When `tile_size` is `None`, each tile uses the source region's texel dimensions.
+    Repeat { tile_size: Option<Point> },
     /// Preserve source corner borders while stretching edges and center.
     NineSlice(NineSlice),
+}
+
+impl ImageMode {
+    /// Repeat using the source region's natural texel dimensions as the tile size.
+    #[inline]
+    pub const fn repeat() -> Self {
+        Self::Repeat { tile_size: None }
+    }
+
+    /// Repeat using an explicit logical tile size.
+    #[inline]
+    pub const fn repeat_sized(tile_size: Point) -> Self {
+        Self::Repeat {
+            tile_size: Some(tile_size),
+        }
+    }
 }
 
 /// Draw operation submitted to a renderer through a checked draw request.
@@ -276,7 +337,7 @@ crate::types::wire_mirror!(
 );
 
 #[cfg(test)]
-#[path = "../../tests/unit/render/blit_slice_tests.rs"]
+#[path = "../../tests/unit/render/command/blit_slice_tests.rs"]
 mod blit_slice_tests;
 #[cfg(test)]
 #[path = "../../tests/unit/render/command/composite_mode_tests.rs"]

@@ -212,6 +212,7 @@ pub enum SceneOp {
         size: Point,
         transform: Transform,
         quad: Option<[Point; 4]>,
+        src_rect: Option<Rect>,
         opa: u8,
         radius: Fixed,
         composite: CompositeMode,

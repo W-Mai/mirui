@@ -81,6 +81,7 @@ fn blit(ref_: ResourceRef) -> SceneOp {
         size: Point::new(2, 1),
         transform: Transform::IDENTITY,
         quad: None,
+        src_rect: None,
         opa: 255,
         radius: crate::types::Fixed::ZERO,
         composite: crate::render::command::CompositeMode::SourceOver,

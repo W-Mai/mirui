@@ -10,7 +10,7 @@ use crate::render::path::Path;
 use crate::render::texture::Texture;
 use crate::types::{Color, Fixed, Point, Rect, Transform};
 use crate::ui::theme::{ColorToken, ThemedColor};
-use crate::ui::view::PaintCtx;
+use crate::ui::view::{BlitOptions, PaintCtx};
 
 /// A resource token, vector path or directly retained texture.
 ///
@@ -110,13 +110,17 @@ impl From<crate::ui::icons::IconAsset> for ImageSource {
 pub struct Image {
     pub src: ImageSource,
     pub composite: CompositeMode,
+    /// Corner radius in logical pixels (applied in [`ImageMode::Stretch`]).
     pub radius: Fixed,
     pub color: ThemedColor,
     pub viewbox: Fixed,
     pub scale: Fixed,
-    src_rect: Option<Rect>,
-    mode: ImageMode,
-    tile_size: Option<Point>,
+    /// Optional texel sub-rectangle for raster blits (e.g. a sprite atlas cell).
+    #[native(skip)]
+    pub src_rect: Option<Rect>,
+    /// How a raster texture fills its destination bounds (`Stretch`, `Repeat`, or `NineSlice`).
+    #[native(skip)]
+    pub mode: ImageMode,
     resource: RefCell<Option<ResourceHandle<Texture<'static>>>>,
 }
 
@@ -131,7 +135,6 @@ impl Clone for Image {
             scale: self.scale,
             src_rect: self.src_rect,
             mode: self.mode,
-            tile_size: self.tile_size,
             resource: RefCell::new(None),
         }
     }
@@ -149,7 +152,6 @@ impl Default for Image {
             scale: Fixed::ONE,
             src_rect: None,
             mode: ImageMode::Stretch,
-            tile_size: None,
             resource: RefCell::new(None),
         }
     }
@@ -196,13 +198,6 @@ impl Image {
         self
     }
 
-    /// Return the configured texel source sub-rectangle, if any.
-    #[native(skip)]
-    #[inline]
-    pub const fn src_rect(&self) -> Option<Rect> {
-        self.src_rect
-    }
-
     /// Set how a raster texture fills its bounds (`Stretch`, `Repeat`, or `NineSlice`).
     #[native(skip)]
     pub fn with_mode(mut self, mode: ImageMode) -> Self {
@@ -210,32 +205,20 @@ impl Image {
         self
     }
 
-    /// Return the active raster fill mode.
-    #[native(skip)]
-    #[inline]
-    pub const fn mode(&self) -> ImageMode {
-        self.mode
-    }
-
-    /// Repeat the source texture (or `src_rect`) across the widget bounds.
+    /// Repeat the source texture (or `src_rect`) across the widget bounds at its
+    /// natural source dimensions.
     #[native(skip)]
     pub fn with_repeat(mut self) -> Self {
-        self.mode = ImageMode::Repeat;
+        self.mode = ImageMode::repeat();
         self
     }
 
-    /// Override logical tile dimensions when [`ImageMode::Repeat`] is active.
+    /// Repeat the source texture (or `src_rect`) across the widget bounds with
+    /// an explicit logical tile size.
     #[native(skip)]
-    pub fn with_tile_size(mut self, size: Point) -> Self {
-        self.tile_size = Some(size);
+    pub fn with_repeat_sized(mut self, tile_size: Point) -> Self {
+        self.mode = ImageMode::repeat_sized(tile_size);
         self
-    }
-
-    /// Return the configured logical tile size override, if any.
-    #[native(skip)]
-    #[inline]
-    pub const fn tile_size(&self) -> Option<Point> {
-        self.tile_size
     }
 
     /// Render the texture (or `src_rect`) as a 9-slice panel with unstretched borders.
@@ -421,12 +404,12 @@ impl<P, B, S> ImageBuilder<P, B, S> {
     }
 
     pub fn repeat(mut self) -> Self {
-        self.image.mode = ImageMode::Repeat;
+        self.image.mode = ImageMode::repeat();
         self
     }
 
-    pub fn tile_size(mut self, size: Point) -> Self {
-        self.image.tile_size = Some(size);
+    pub fn repeat_sized(mut self, tile_size: Point) -> Self {
+        self.image.mode = ImageMode::repeat_sized(tile_size);
         self
     }
 
@@ -482,72 +465,50 @@ fn image_render(
         });
         let Some(rc) = rc else { return };
         crate::core::perf::perf_detail_span!("image.blit", {
-            match img.mode {
-                ImageMode::Stretch => {
-                    let command = DrawCommand::Blit {
-                        pos: Point {
-                            x: rect.x,
-                            y: rect.y,
-                        },
-                        size: Point {
-                            x: rect.w,
-                            y: rect.h,
-                        },
-                        transform: paint.transform(),
-                        quad: paint.quad(),
-                        texture: &rc,
-                        src_rect: img.src_rect,
-                        opa: 255,
-                        radius: img.radius,
-                        composite: img.composite,
-                    };
-                    if paint.poll_draw(&command).is_pending()
-                        && matches!(img.src, ImageSource::Texture(_))
-                        && let Some(manager) = manager.as_ref()
-                    {
-                        let fallback = manager.fallback_value();
-                        let mut command = command;
-                        if let DrawCommand::Blit {
-                            texture, src_rect, ..
-                        } = &mut command
-                        {
-                            *texture = &fallback;
-                            *src_rect = None;
-                        }
-                        paint.draw(&command);
-                    }
-                }
-                ImageMode::Repeat => {
-                    let default_tile = img.src_rect.map_or_else(
-                        || Point::new(rc.width, rc.height),
-                        |sr| Point::new(sr.w, sr.h),
-                    );
-                    let tile_size = img.tile_size.unwrap_or(default_tile);
-                    paint.blit_tiled_with(
-                        &rc,
-                        img.src_rect,
-                        rect,
-                        tile_size,
-                        paint.transform(),
-                        255,
-                        img.composite,
-                    );
-                }
-                ImageMode::NineSlice(insets) => {
-                    paint.blit_nine_slice_with(
-                        &rc,
-                        img.src_rect,
-                        rect,
-                        insets,
-                        paint.transform(),
-                        255,
-                        img.composite,
-                    );
-                }
+            let radius = if matches!(img.mode, ImageMode::Stretch) {
+                img.radius
+            } else {
+                Fixed::ZERO
+            };
+            let options = BlitOptions::new()
+                .with_src_rect(img.src_rect)
+                .with_composite(img.composite)
+                .with_radius(radius);
+            if poll_image_blit(paint, img.mode, &rc, rect, options).is_pending()
+                && matches!(img.src, ImageSource::Texture(_))
+                && let Some(manager) = manager.as_ref()
+            {
+                let fallback = manager.fallback_value();
+                let fallback_options = BlitOptions::new()
+                    .with_composite(img.composite)
+                    .with_radius(radius);
+                paint.blit_with(&fallback, rect, fallback_options);
             }
         });
         crate::core::perf::perf_detail_span!("image.rc_drop", { drop(rc) });
     });
+}
+
+fn poll_image_blit(
+    paint: &mut PaintCtx<'_>,
+    mode: ImageMode,
+    texture: &Texture<'_>,
+    rect: Rect,
+    options: BlitOptions,
+) -> ::core::task::Poll<()> {
+    match mode {
+        ImageMode::Stretch => paint.poll_blit_with(texture, rect, options),
+        ImageMode::Repeat { tile_size } => {
+            let tile_size = tile_size.unwrap_or_else(|| {
+                let src = texture.resolve_src_rect(options.src_rect);
+                Point::new(src.w, src.h)
+            });
+            paint.poll_blit_tiled_with(texture, rect, tile_size, options)
+        }
+        ImageMode::NineSlice(insets) => {
+            paint.poll_blit_nine_slice_with(texture, rect, insets, options)
+        }
+    }
 }
 
 pub(crate) use image_render::declaration as view_declaration;

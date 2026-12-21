@@ -125,20 +125,7 @@ impl<'cmd, 'data> DrawRequest<'cmd, 'data> {
             if size.x <= Fixed::ZERO || size.y <= Fixed::ZERO {
                 return Err(RenderError::InvalidGeometry);
             }
-            if let Some(src) = src_rect {
-                let (sx0, sy0, sx1, sy1) = src.pixel_bounds();
-                if src.w <= Fixed::ZERO
-                    || src.h <= Fixed::ZERO
-                    || sx0 < 0
-                    || sy0 < 0
-                    || sx1 <= sx0
-                    || sy1 <= sy0
-                    || sx1 > i32::from(texture.width)
-                    || sy1 > i32::from(texture.height)
-                {
-                    return Err(RenderError::InvalidGeometry);
-                }
-            }
+            texture.validate_src_rect(*src_rect)?;
         }
         Ok(())
     }

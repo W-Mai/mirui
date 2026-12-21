@@ -33,6 +33,14 @@ impl TextureKey {
                     Some(owner),
                 )
             }
+            super::TexBuf::RepalettedDecoded(source, _) => {
+                let owner = source.identity.token();
+                (
+                    Shared::as_ptr(&owner) as usize,
+                    source.layout().required_bytes(),
+                    Some(owner),
+                )
+            }
             super::TexBuf::Mapped(source) => {
                 let owner = source.identity.token();
                 (
@@ -66,7 +74,9 @@ impl TextureKey {
             width: src.width,
             height: src.height,
             format: src.sample_format(),
-            palette: index.map_or(0, |index| index.palette.as_bytes().as_ptr() as usize),
+            palette: src
+                .indexed_palette()
+                .map_or(0, |palette| palette.as_bytes().as_ptr() as usize),
             bit: index.map_or(0, |index| index.layout.bit),
             stride: index.map_or(src.stride, |index| index.layout.stride),
             revision: src.cache_revision,

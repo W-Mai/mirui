@@ -2,7 +2,7 @@ use core::{mem::size_of, str};
 
 use super::{
     CheckedDecodeAllocator, CodecError, DEFAULT_SCALE, DecodeAllocator, FIELD_ALPHA,
-    FIELD_COMPOSITE, FIELD_QUAD, FIELD_RADIUS, FIELD_TRANSFORM, PAINT_KIND_COLOR,
+    FIELD_COMPOSITE, FIELD_QUAD, FIELD_RADIUS, FIELD_SRC_RECT, FIELD_TRANSFORM, PAINT_KIND_COLOR,
     PAINT_KIND_LINEAR, PAINT_KIND_RADIAL, RES_KIND_INDEX, RES_KIND_INLINE, RES_KIND_TOKEN,
     SLOT_CLIP, SLOT_FILTER, SLOT_MASK, SLOT_OPACITY, SLOT_PROJECTIVE, SLOT_TRANSFORM, TAG_ARC,
     TAG_BLIT, TAG_BORDER, TAG_EOF, TAG_FILL_PATH, TAG_FILL_RECT, TAG_GLYPH_RUN, TAG_GROUP_BEGIN,
@@ -763,6 +763,9 @@ impl<'a> Scanner<'a> {
                 }
                 if bits & FIELD_COMPOSITE != 0 {
                     let _ = composite_from_u8(self.cursor.u8()?)?;
+                }
+                if bits & FIELD_SRC_RECT != 0 {
+                    let _ = self.cursor.take(16)?;
                 }
                 Ok(())
             }
