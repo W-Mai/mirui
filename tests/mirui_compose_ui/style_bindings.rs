@@ -660,3 +660,59 @@ fn spacer_uses_normal_hit_target_rules() {
         assert_eq!(app.hit_test(10.into(), y.into()), Some(target), "{id:?}");
     }
 }
+
+#[test]
+fn responsive_layout_bindings_capture_outer_locals_and_models() {
+    use mirui::ui::ComputedRect;
+
+    #[mirui::model]
+    struct PanelConfig {
+        #[observe]
+        margin: i32,
+    }
+
+    #[mirui::model]
+    impl PanelConfig {
+        fn new(margin: i32) -> Self {
+            Self { margin }
+        }
+    }
+
+    #[compose]
+    fn responsive_panel(cfg: model!(PanelConfig), cap_px: i32) {
+        let cap = Fixed::from_int(cap_px);
+        ui! {
+            Column (id: "host", frame: (200, 100), container: true) {
+                View (
+                    id: "clamped",
+                    width: @width { (width - Fixed::from_int(cfg.margin() * 2)).min(cap) },
+                    height: 20,
+                )
+                View (
+                    id: "sibling_reads_same_model",
+                    width: ${ cfg.margin() * 4 },
+                    height: 10,
+                )
+            }
+        };
+    }
+
+    let mut app = App::headless(240, 120);
+    let root = app.spawn_root().id();
+    let cfg = app.add_model(PanelConfig::new(10)).finish();
+    app.compose(root, responsive_panel(cfg, 120));
+    app.render().unwrap();
+
+    let host = app.world.find_by_id("host").unwrap();
+    let clamped = app.world.find_by_id("clamped").unwrap();
+    let sibling = app.world.find_by_id("sibling_reads_same_model").unwrap();
+    // 200 - 20 = 180, clamped by captured `cap = 120`
+    assert_eq!(app.world.get::<ComputedRect>(clamped).unwrap().0.w, 120);
+    assert_eq!(app.world.get::<ComputedRect>(sibling).unwrap().0.w, 40);
+
+    // Shrink host to 100 -> 100 - 20 = 80 (< cap 120).
+    app.world.get_mut::<Style>(host).unwrap().layout.width = Dimension::px(100);
+    app.world.invalidate(host);
+    app.render().unwrap();
+    assert_eq!(app.world.get::<ComputedRect>(clamped).unwrap().0.w, 80);
+}

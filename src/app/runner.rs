@@ -452,6 +452,12 @@ impl<B: Surface, F: RendererFactory<B>> App<B, F> {
         }
         self.snapshot_system_perf();
         self.flush_event_notifications();
+        if let Some(keyboard) = self
+            .world
+            .resource_mut::<crate::input::event::KeyboardState>()
+        {
+            keyboard.clear_frame_edges();
+        }
         let systems_end = self.timing_clock_ns();
 
         self.record_phase(FramePhase::Input, frame_start, input_end);

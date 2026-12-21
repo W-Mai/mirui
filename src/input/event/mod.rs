@@ -8,6 +8,7 @@ pub mod gesture;
 pub mod hit_test;
 pub mod hover;
 pub mod input;
+pub mod keyboard_state;
 pub mod layout;
 pub mod lifecycle;
 pub(crate) mod listeners;
@@ -25,6 +26,7 @@ pub(crate) mod view_attach;
 pub(crate) mod view_input;
 
 pub use capacity::{EventCapacity, EventCapacityError};
+pub use keyboard_state::KeyboardState;
 pub use notification::NotificationError;
 pub(crate) use pointer_capture::{
     RawPointerCapture, has_active_raw_pointer_capture, raw_pointer_capture_active,
@@ -357,6 +359,22 @@ fn dispatch_prepared_input(
         crate::warn!("input route preparation failed: {:?}", error);
         return;
     }
+    if let InputEvent::Key {
+        physical,
+        pressed,
+        modifiers,
+        repeat,
+        ..
+    } = *event
+    {
+        if let Some(keyboard) = world.resource_mut::<KeyboardState>() {
+            keyboard.record_key(physical, pressed, modifiers, repeat);
+        } else {
+            let mut keyboard = KeyboardState::default();
+            keyboard.record_key(physical, pressed, modifiers, repeat);
+            world.insert_resource(keyboard);
+        }
+    }
     match crate::ui::delivery::dispatch_input(world, root, event, now_ms, lw, lh) {
         Ok(true) => return,
         Ok(false) => {}
@@ -635,6 +653,9 @@ pub(crate) fn cancel_active_input(
     runtime::cancel_press(world, reason);
     if let Some(capture) = world.resource_mut::<RawPointerCapture>() {
         capture.clear();
+    }
+    if let Some(keyboard) = world.resource_mut::<KeyboardState>() {
+        keyboard.clear();
     }
     if let Some(cursor) = world.resource_mut::<PointerCursor>() {
         cursor.down = false;

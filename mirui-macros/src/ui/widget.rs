@@ -637,9 +637,9 @@ impl MiruiRune {
                 tokens.extend(quote! {
                     (#world).insert(
                         #var,
-                        ::mirui::__macro_support::LayoutBinding::new(
+                        ::mirui::__macro_support::LayoutBinding::from_closure(
                             const { &[#(#emitted_dependencies),*] },
-                            |__layout_world, __layout_target, __layout_values| {
+                            move |__layout_world, __layout_target, __layout_values| {
                                 let mut __layout_changed = false;
                                 #(#applies)*
                                 __layout_changed

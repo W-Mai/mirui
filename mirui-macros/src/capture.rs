@@ -492,7 +492,11 @@ impl syn::visit_mut::VisitMut for BoundCaptureRewriter {
             .iter()
             .map(|part| part.ident.to_string())
             .eq(["mirui", "ui", "Prop", "new"].map(String::from));
+        let layout_closure = path.path.segments.len() >= 2
+            && path.path.segments[path.path.segments.len() - 2].ident == "LayoutBinding"
+            && path.path.segments[path.path.segments.len() - 1].ident == "from_closure";
         if !input_getter
+            && !layout_closure
             && !path.path.segments.last().is_some_and(|segment| {
                 segment.ident == "effect_with_widget"
                     || segment.ident == "effect_with_role"

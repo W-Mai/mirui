@@ -424,3 +424,84 @@ fn dynamic_binding_supports_captured_closure_and_owned_named_id_without_hot_allo
     );
     assert_eq!(calls.get(), 2);
 }
+
+#[test]
+fn from_closure_is_zero_alloc_when_non_capturing_and_supports_outer_captures() {
+    static DEPS: [LayoutDependency; 1] = [LayoutDependency::container(LayoutAxis::Width)];
+
+    let mut world = World::new();
+    let root = widget(&mut world, 240, 120);
+    world.insert(root, LayoutContainer);
+    let pure_child = widget(&mut world, 20, 20);
+    let captured_child = widget(&mut world, 20, 20);
+    world.insert(root, Children(alloc::vec![pure_child, captured_child]));
+    world.insert(pure_child, Parent(root));
+    world.insert(captured_child, Parent(root));
+
+    // Pre-warm LayoutBinding storage so tracked_allocations measures only the closure box.
+    world.insert(pure_child, LayoutBinding::new(&DEPS, |_, _, _| false));
+    world.remove::<LayoutBinding>(pure_child);
+
+    let allocs = crate::test_support::tracked_allocations(|| {
+        world.insert(
+            pure_child,
+            LayoutBinding::from_closure(&DEPS, move |world, entity, values| {
+                let target_w = if values.get(0) < Fixed::from_int(200) {
+                    Dimension::px(32)
+                } else {
+                    Dimension::px(64)
+                };
+                if let Some(style) = world.get_mut::<Style>(entity)
+                    && style.layout.width != target_w
+                {
+                    style.layout.width = target_w;
+                    return true;
+                }
+                false
+            }),
+        );
+    });
+    assert_eq!(
+        allocs, 0,
+        "non-capturing LayoutBinding::from_closure must not allocate"
+    );
+
+    let max_width = Fixed::from_int(80);
+    world.insert(
+        captured_child,
+        LayoutBinding::from_closure(&DEPS, move |world, entity, values| {
+            let clamped = (values.get(0) / 2).min(max_width);
+            let target_w = Dimension::Px(clamped);
+            if let Some(style) = world.get_mut::<Style>(entity)
+                && style.layout.width != target_w
+            {
+                style.layout.width = target_w;
+                return true;
+            }
+            false
+        }),
+    );
+
+    let wide = Viewport::new(240, 120, Fixed::ONE);
+    crate::ui::render_system::try_update_layout(&mut world, root, &wide).unwrap();
+    assert_eq!(
+        world.get::<Style>(pure_child).unwrap().layout.width,
+        Dimension::px(64)
+    );
+    assert_eq!(
+        world.get::<Style>(captured_child).unwrap().layout.width,
+        Dimension::px(80)
+    );
+
+    world.get_mut::<Style>(root).unwrap().layout.width = Dimension::px(120);
+    let narrow = Viewport::new(120, 120, Fixed::ONE);
+    crate::ui::render_system::try_update_layout(&mut world, root, &narrow).unwrap();
+    assert_eq!(
+        world.get::<Style>(pure_child).unwrap().layout.width,
+        Dimension::px(32)
+    );
+    assert_eq!(
+        world.get::<Style>(captured_child).unwrap().layout.width,
+        Dimension::px(60)
+    );
+}

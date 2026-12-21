@@ -88,6 +88,10 @@ enum BindingKind {
         dependencies: &'static [LayoutDependency],
         apply: LayoutApplyFn,
     },
+    Closure {
+        dependencies: &'static [LayoutDependency],
+        apply: DynamicLayoutApplyFn,
+    },
     Dynamic(Box<DynamicBinding>),
     Running,
 }
@@ -130,6 +134,32 @@ impl LayoutBinding {
         }
     }
 
+    pub fn from_closure(
+        dependencies: &'static [LayoutDependency],
+        apply: impl FnMut(&mut World, Entity, &LayoutValues) -> bool + 'static,
+    ) -> Self {
+        assert!(
+            !dependencies.is_empty(),
+            "layout binding requires at least one dependency"
+        );
+        assert!(
+            dependencies.len() <= LAYOUT_DEPENDENCY_CAPACITY,
+            "layout binding supports at most {LAYOUT_DEPENDENCY_CAPACITY} dependencies"
+        );
+        Self {
+            kind: BindingKind::Closure {
+                dependencies,
+                apply: Box::new(apply),
+            },
+            resolved: [INVALID_ENTITY; LAYOUT_DEPENDENCY_CAPACITY],
+            values: LayoutValues {
+                len: dependencies.len() as u8,
+                ..LayoutValues::EMPTY
+            },
+            initialized: false,
+        }
+    }
+
     pub fn dynamic(
         dependencies: impl Into<Box<[LayoutDependency]>>,
         apply: impl FnMut(&mut World, Entity, &LayoutValues) -> bool + 'static,
@@ -160,7 +190,8 @@ impl LayoutBinding {
 
     fn dependencies(&self) -> &[LayoutDependency] {
         match &self.kind {
-            BindingKind::Static { dependencies, .. } => dependencies,
+            BindingKind::Static { dependencies, .. }
+            | BindingKind::Closure { dependencies, .. } => dependencies,
             BindingKind::Dynamic(dynamic) => &dynamic.dependencies,
             BindingKind::Running => &[],
         }
@@ -208,6 +239,10 @@ fn resolve_cached_source(
 
 enum PendingApply {
     Static(LayoutApplyFn),
+    Closure {
+        dependencies: &'static [LayoutDependency],
+        apply: DynamicLayoutApplyFn,
+    },
     Dynamic(Box<DynamicBinding>),
 }
 
@@ -265,6 +300,19 @@ pub(crate) fn apply_layout_bindings(world: &mut World, invoke: bool) -> bool {
                 binding.initialized = true;
                 match &binding.kind {
                     BindingKind::Static { apply, .. } => Some(PendingApply::Static(*apply)),
+                    BindingKind::Closure { .. } => {
+                        let BindingKind::Closure {
+                            dependencies,
+                            apply,
+                        } = core::mem::replace(&mut binding.kind, BindingKind::Running)
+                        else {
+                            unreachable!();
+                        };
+                        Some(PendingApply::Closure {
+                            dependencies,
+                            apply,
+                        })
+                    }
                     BindingKind::Dynamic(_) => {
                         let BindingKind::Dynamic(dynamic) =
                             core::mem::replace(&mut binding.kind, BindingKind::Running)
@@ -281,6 +329,20 @@ pub(crate) fn apply_layout_bindings(world: &mut World, invoke: bool) -> bool {
         match apply {
             Some(PendingApply::Static(apply)) => {
                 any_changed |= apply(world, owner, &next);
+            }
+            Some(PendingApply::Closure {
+                dependencies,
+                mut apply,
+            }) => {
+                any_changed |= apply(world, owner, &next);
+                if let Some(binding) = world.get_mut::<LayoutBinding>(owner)
+                    && matches!(binding.kind, BindingKind::Running)
+                {
+                    binding.kind = BindingKind::Closure {
+                        dependencies,
+                        apply,
+                    };
+                }
             }
             Some(PendingApply::Dynamic(mut dynamic)) => {
                 any_changed |= (dynamic.apply)(world, owner, &next);
