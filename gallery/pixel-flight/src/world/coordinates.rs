@@ -21,6 +21,7 @@ pub(crate) fn pose(aircraft: &Aircraft) -> Pose {
         yaw: degrees(aircraft.yaw),
         pitch: degrees(aircraft.pitch),
         roll: -degrees(aircraft.roll + aircraft.spin()),
+        ..Pose::default()
     }
 }
 

@@ -48,7 +48,7 @@ fn visual(model: &FlightModel, slot: usize) -> SampledVisual {
     let lights = aircraft_lights(placed.axes, palette.sun, palette.day);
     StackVisual::new(Geometry::Sampled(&jet::MODEL))
         .at(pose)
-        .with_sampled_style(SampledStyle {
+        .sampled_style(SampledStyle {
             axes: placed.axes.map(|[x, horizontal, up]| [x, up, -horizontal]),
             scale: flight.settings.jet_scale,
             layer_spacing: flight.spread * Fixed::from_ratio(jet::MODEL.spacing_q8(), 256),
@@ -95,9 +95,7 @@ pub(crate) fn sync(
                     commands.remove::<StackVisual>(entity);
                     commands.stage(&stage).attach(
                         entity,
-                        StackVisual::new(ground)
-                            .at(pose)
-                            .with_role::<FlightTerrain>(),
+                        StackVisual::new(ground).at(pose).role::<FlightTerrain>(),
                     );
                 }
                 1
@@ -119,9 +117,7 @@ pub(crate) fn sync(
             let ground = model.read(|model| model.terrain.field());
             commands.stage(&stage).spawn(
                 (FlightMember { owner, slot: None }, FlightTerrain),
-                StackVisual::new(ground)
-                    .at(pose)
-                    .with_role::<FlightTerrain>(),
+                StackVisual::new(ground).at(pose).role::<FlightTerrain>(),
             );
         }
         for slot in 0..count {

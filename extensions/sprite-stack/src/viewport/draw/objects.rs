@@ -65,6 +65,12 @@ impl<I: Copy> ObjectWork<I> {
                 return;
             }
             result = (|| {
+                if !pose.scale[0].is_positive()
+                    || !pose.scale[1].is_positive()
+                    || !pose.scale[2].is_positive()
+                {
+                    return Ok(());
+                }
                 if let (Some(frame), Some(style)) = (frame, style) {
                     match geometry {
                         Geometry::Sampled(asset) => {
@@ -245,9 +251,27 @@ impl<I: Copy, S: ObjectSource<I>> Projected<'_, I, S> {
                             let stack = stack.get();
                             let transform =
                                 transform.stack(Fixed::from_ratio(stack.spacing_q8(), 256));
-                            stack.draw(tile, &self.camera.projection, &transform, |rgba, index| {
-                                material.shade(rgba, Some(index))
-                            });
+                            if material.is_default() {
+                                stack.draw(tile, &self.camera.projection, &transform, |rgba, _| {
+                                    u32::from_le_bytes(rgba)
+                                });
+                            } else if stack.palette().len() <= 256 {
+                                let mut baked = [0u32; 256];
+                                material.bake_palette(stack.palette(), &mut baked);
+                                stack.draw(
+                                    tile,
+                                    &self.camera.projection,
+                                    &transform,
+                                    |_, index| baked[index],
+                                );
+                            } else {
+                                stack.draw(
+                                    tile,
+                                    &self.camera.projection,
+                                    &transform,
+                                    |rgba, index| material.shade(rgba, Some(index)),
+                                );
+                            }
                         }
                         Geometry::Field(field) => draw_field(tile, &transform, field.get()),
                         Geometry::LiveField(field) => {
@@ -272,6 +296,12 @@ impl<I: Copy, S: ObjectSource<I>> Projected<'_, I, S> {
         if material.is_default() {
             view.draw(tile, &self.camera.projection, |s| {
                 u32::from_le_bytes(palette[usize::from(s.color)])
+            });
+        } else if palette.len() <= 256 {
+            let mut baked = [0u32; 256];
+            material.bake_palette(palette, &mut baked);
+            view.draw(tile, &self.camera.projection, |s| {
+                baked[usize::from(s.color)]
             });
         } else {
             view.draw(tile, &self.camera.projection, |s| {
@@ -399,7 +429,10 @@ fn styled_transform(
     if !center[2].is_positive() {
         return None;
     }
-    let reach = Fixed::from(length) * style.scale * center[2] + style.cull_margin;
+    let axis_scales = [pose.scale[0], pose.scale[2], pose.scale[1]];
+    let scaled_axes = core::array::from_fn(|axis| style.axes[axis].map(|v| v * axis_scales[axis]));
+    let max_axis_scale = pose.scale[0].max(pose.scale[1]).max(pose.scale[2]);
+    let reach = Fixed::from(length) * style.scale * max_axis_scale * center[2] + style.cull_margin;
     let [w, h] = frame.size.map(|v| Fixed::from_int(v as i32));
     if center[0] < -reach
         || center[1] < -reach - h
@@ -412,8 +445,8 @@ fn styled_transform(
         StackTransform {
             scale: style.scale,
             layer_spacing: style.layer_spacing,
-            depth_radius: style.depth_radius,
-            ..StackTransform::from_basis(offset, style.axes, into_camera)
+            depth_radius: style.depth_radius * max_axis_scale,
+            ..StackTransform::from_basis(offset, scaled_axes, into_camera)
         },
         depth,
     ))
@@ -516,7 +549,9 @@ impl LayerGrid {
         let projection = &object.camera.projection;
         let denominator = Fixed::ONE + projection.apply_perspective(stack.origin[1])
             - projection.apply_perspective(stack.depth_radius).abs();
-        projection.scale / denominator.max(crate::raster::Projection::NEAR_DENOMINATOR)
+        let horiz_scale = object.scale[0].max(object.scale[2]);
+        projection.scale * horiz_scale
+            / denominator.max(crate::raster::Projection::NEAR_DENOMINATOR)
     }
 
     /// Upright quarter turns map each local axis to one world axis. The orthographic
@@ -537,6 +572,12 @@ impl LayerGrid {
         }
         // Empty parts of a sparse canvas can reach farther than any occupied cell.
         // Only project its corners when every intermediate fits the raster coordinates.
+        let local_scale = t
+            .scale
+            .into_iter()
+            .map(|v| i64::from(v.to_int()).abs() + 1)
+            .max()
+            .unwrap();
         let extent = self
             .pivot
             .into_iter()
@@ -544,14 +585,16 @@ impl LayerGrid {
             .chain(t.camera.origin)
             .map(|v| i64::from(v.to_int()).abs() + 1)
             .sum::<i64>()
-            + i64::from(self.size[0])
-            + i64::from(self.size[1])
-            + elevations
-                .into_iter()
-                .map(|v| i64::from(v.to_int()).abs())
-                .max()
-                .unwrap()
-            + 4;
+            .saturating_mul(local_scale)
+            + (i64::from(self.size[0])
+                + i64::from(self.size[1])
+                + elevations
+                    .into_iter()
+                    .map(|v| i64::from(v.to_int()).abs())
+                    .max()
+                    .unwrap()
+                + 4)
+            .saturating_mul(local_scale);
         let scale = i64::from(t.camera.projection.scale.to_int()) + 1;
         let [cx, cy] = t.camera.projection.center;
         let center = cx.max(cy).to_int();
@@ -624,27 +667,52 @@ fn draw_atlas<const STYLED: bool>(
             .filter_map(|i| levels.level(i))
             .find(|l| crate::raster::sprites::fits_level(scale, l.step(), Fixed::ONE))
     {
+        let mut baked = [0u32; 256];
+        let baked_len = if STYLED && palette.len() / 4 <= 256 && !palette.is_empty() {
+            let count = palette.len() / 4;
+            for (index, (dst, chunk)) in baked
+                .iter_mut()
+                .zip(palette.chunks_exact(4))
+                .enumerate()
+                .take(count)
+            {
+                let rgba: [u8; 4] = chunk.try_into().expect("validated palette index");
+                *dst = material.shade(rgba, Some(index));
+            }
+            count
+        } else {
+            0
+        };
         for i in 0..d.layers().len() {
             let elevation = grid.elevation(i as u16, spacing);
             if !grid.intersects_band(&slice, [elevation; 2], tile.color.clip) {
                 continue;
             }
             for sample in level.layer(i).expect("validated layer") {
-                let (rgba, index) = match sample.color {
-                    crate::format::lod::LodColor::Rgba(rgba) => (rgba, None),
+                let color = match sample.color {
+                    crate::format::lod::LodColor::Rgba(rgba) => {
+                        if STYLED {
+                            material.shade(rgba, None)
+                        } else {
+                            u32::from_le_bytes(rgba)
+                        }
+                    }
                     crate::format::lod::LodColor::Indexed(index) => {
                         let index = usize::from(index);
-                        let start = index * 4;
-                        let rgba = palette[start..start + 4]
-                            .try_into()
-                            .expect("validated palette index");
-                        (rgba, Some(index))
+                        if STYLED && index < baked_len {
+                            baked[index]
+                        } else {
+                            let start = index * 4;
+                            let rgba = palette[start..start + 4]
+                                .try_into()
+                                .expect("validated palette index");
+                            if STYLED {
+                                material.shade(rgba, Some(index))
+                            } else {
+                                u32::from_le_bytes(rgba)
+                            }
+                        }
                     }
-                };
-                let color = if STYLED {
-                    material.shade(rgba, index)
-                } else {
-                    u32::from_le_bytes(rgba)
                 };
                 grid.cell(
                     &slice,
@@ -706,6 +774,12 @@ fn draw_sparse<const STYLED: bool>(
     let spacing = Fixed::from_ratio(asset.spacing_q8(), 256);
     let grid = LayerGrid::prepared(asset);
     let level = crate::raster::sprites::select_level(asset, scale, Fixed::ONE);
+    let mut baked = [0u32; 256];
+    let baked_len = if STYLED && asset.palette().len() <= 256 {
+        material.bake_palette(asset.palette(), &mut baked)
+    } else {
+        0
+    };
     for i in 0..layers {
         let samples = level.layer(usize::from(i)).expect("validated layer");
         if samples.is_empty() {
@@ -718,11 +792,14 @@ fn draw_sparse<const STYLED: bool>(
         for s in samples {
             let (x, y) = (u16::from(s.x), u16::from(s.y));
             let index = usize::from(s.color);
-            let rgba = asset.palette()[index];
             let color = if STYLED {
-                material.shade(rgba, Some(index))
+                if index < baked_len {
+                    baked[index]
+                } else {
+                    material.shade(asset.palette()[index], Some(index))
+                }
             } else {
-                u32::from_le_bytes(rgba)
+                u32::from_le_bytes(asset.palette()[index])
             };
             grid.cell(&slice, tile, [x, y], elevation, level.step(), color);
         }
@@ -747,7 +824,12 @@ fn draw_field(tile: &mut SceneCanvas<'_, '_>, t: &ObjectProjection<'_>, field: &
         ];
     }
     let radius = t.camera.radius;
-    if !field.has_finite_local_bounds() && t.camera.pitch == (Fixed::ZERO, Fixed::ONE) && upright {
+    let unit_scale = t.scale == [Fixed::ONE; 3];
+    if !field.has_finite_local_bounds()
+        && t.camera.pitch == (Fixed::ZERO, Fixed::ONE)
+        && upright
+        && unit_scale
+    {
         use crate::raster::terrain::{TerrainSurface, TerrainView};
         // Ray sampling increases depth toward negative Z. Scene-space forward points toward positive Z.
         struct FieldPlane<'a>(&'a HeightField);
@@ -772,13 +854,15 @@ fn draw_field(tile: &mut SceneCanvas<'_, '_>, t: &ObjectProjection<'_>, field: &
         .draw_layer(tile, &mut FieldPlane(field));
         return;
     }
+    let scale = [t.scale[0], t.scale[2]];
     let span = |i: usize| {
-        let to_cell = |v: Fixed| {
-            ((Fixed64::from(v) * 256).to_int()).div_euclid((Fixed64::from(cell) * 256).to_int())
-                as i32
+        let to_cell = |v: Fixed64| {
+            ((v * 256).to_int()).div_euclid((Fixed64::from(cell) * 256).to_int()) as i32
         };
-        let mut low = to_cell(center[i] - radius);
-        let mut high = to_cell(center[i] + radius);
+        let local_center = Fixed64::from(center[i]) / Fixed64::from(scale[i]);
+        let local_radius = Fixed64::from(radius) / Fixed64::from(scale[i]);
+        let mut low = to_cell(local_center - local_radius);
+        let mut high = to_cell(local_center + local_radius);
         if field.has_finite_local_bounds() {
             low = low.max(0);
             high = high.min(i32::from(g.size()[i]) - 1);

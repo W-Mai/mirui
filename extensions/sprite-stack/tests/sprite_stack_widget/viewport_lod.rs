@@ -337,9 +337,7 @@ mod stage_material {
                 Actor,
                 StackVisual::from_model(car, |car| {
                     let (palette, flash) = car.appearance();
-                    StackVisual::new(car.asset())
-                        .with_palette(palette)
-                        .with_flash(flash)
+                    StackVisual::new(car.asset()).palette(palette).flash(flash)
                 }),
             );
         }

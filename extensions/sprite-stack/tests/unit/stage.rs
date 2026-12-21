@@ -448,7 +448,7 @@ fn a_bound_visual_tracks_the_current_live_geometry_until_detached() {
             let field = if selection.is_zero() { &red } else { &green };
             let visual = StackVisual::new(field.clone());
             if selection.is_negative() {
-                visual.with_palette(&[[0; 4]])
+                visual.palette(&[[0; 4]])
             } else {
                 visual
             }

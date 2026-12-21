@@ -17,12 +17,36 @@ use mirui::{
 pub(crate) mod sampled;
 pub use sampled::{LayerEntrance, SampledStyle};
 
+/// Per-instance RGB tint with an optional palette index threshold.
+///
+/// Palette indices `>= preserve_from` bypass tinting (for example baked dark
+/// outlines). `preserve_from = u16::MAX` affects all indices.
+#[mirui::native]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct Tint {
+    pub color: Color,
+    pub strength: Fixed,
+    pub preserve_from: u16,
+}
+
+#[mirui::native]
+impl Default for Tint {
+    fn default() -> Self {
+        Self {
+            color: Color::rgba(0, 0, 0, 0),
+            strength: Fixed::ZERO,
+            preserve_from: u16::MAX,
+        }
+    }
+}
+
 /// Geometry and pose attached to a stage member.
 #[mirui::native(opaque(owned))]
 pub struct StackVisual {
     geometry: Geometry,
     pose: Pose,
     material: Material,
+    visible: bool,
     role: Option<fn() -> TypeId>,
     sampled_style: Option<Box<SampledStyle>>,
     pub(crate) membership: Option<Membership>,
@@ -30,15 +54,28 @@ pub struct StackVisual {
 
 impl Component for StackVisual {}
 
-#[derive(Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) struct Material {
     pub palette: Option<&'static [[u8; 4]]>,
-    flash: Fixed,
+    pub tint: Tint,
+    pub flash: Fixed,
+    pub flash_preserve_from: u16,
+}
+
+impl Default for Material {
+    fn default() -> Self {
+        Self {
+            palette: None,
+            tint: Tint::default(),
+            flash: Fixed::ZERO,
+            flash_preserve_from: u16::MAX,
+        }
+    }
 }
 
 impl Material {
     pub fn is_default(self) -> bool {
-        self.palette.is_none() && self.flash.is_zero()
+        self.palette.is_none() && self.tint.strength.is_zero() && self.flash.is_zero()
     }
 
     fn fits(self, geometry: &Geometry) -> bool {
@@ -64,13 +101,37 @@ impl Material {
             (Some(palette), Some(i)) => palette[i],
             _ => [r, g, b, alpha],
         };
-        let color = Color::rgba(r, g, b, alpha);
-        let color = if self.flash.is_zero() {
-            color
-        } else {
-            Color::lerp(color, Color::rgba(255, 255, 255, alpha), self.flash)
-        };
+        let mut color = Color::rgba(r, g, b, alpha);
+        if !self.tint.strength.is_zero()
+            && index.is_none_or(|i| i < usize::from(self.tint.preserve_from))
+        {
+            color = Color::lerp(
+                color,
+                Color::rgba(
+                    self.tint.color.r,
+                    self.tint.color.g,
+                    self.tint.color.b,
+                    alpha,
+                ),
+                self.tint.strength,
+            );
+        }
+        if !self.flash.is_zero() && index.is_none_or(|i| i < usize::from(self.flash_preserve_from))
+        {
+            color = Color::lerp(color, Color::rgba(255, 255, 255, alpha), self.flash);
+        }
         u32::from_le_bytes([color.r, color.g, color.b, color.a])
+    }
+
+    /// Pre-bake up to 256 indexed palette entries onto a stack buffer so hot
+    /// voxel loops perform O(1) table lookups instead of per-voxel blending.
+    #[inline]
+    pub fn bake_palette(self, source: &[[u8; 4]], out: &mut [u32; 256]) -> usize {
+        let len = source.len().min(out.len());
+        for (index, (&rgba, dst)) in source[..len].iter().zip(out[..len].iter_mut()).enumerate() {
+            *dst = self.shade(rgba, Some(index));
+        }
+        len
     }
 }
 
@@ -81,6 +142,7 @@ impl StackVisual {
             geometry: geometry.into(),
             pose: Pose::default(),
             material: Material::default(),
+            visible: true,
             role: None,
             sampled_style: None,
             membership: None,
@@ -94,22 +156,70 @@ impl StackVisual {
 
     /// Replace the RGB channels of an indexed sprite's palette. The table must have the source length. Source alpha continues to determine coverage.
     #[native(skip)]
-    pub fn with_palette(mut self, palette: &'static [[u8; 4]]) -> Self {
+    pub fn palette(mut self, palette: &'static [[u8; 4]]) -> Self {
         self.material.palette = Some(palette);
         self
     }
 
-    /// Mix the sprite's visible colors with white by an amount between zero and one.
-    pub fn with_flash(mut self, amount: Fixed) -> Self {
-        self.material.flash = amount.clamp(Fixed::ZERO, Fixed::ONE);
+    /// Mix the sprite's visible colors toward `color` by `strength` (`0..=1`).
+    pub fn tint(mut self, color: Color, strength: Fixed) -> Self {
+        self.material.tint = Tint {
+            color,
+            strength: strength.clamp(Fixed::ZERO, Fixed::ONE),
+            preserve_from: u16::MAX,
+        };
         self
+    }
+
+    /// Mix palette entries below `preserve_from` toward `color` by `strength` (`0..=1`).
+    pub fn tint_preserving(mut self, color: Color, strength: Fixed, preserve_from: u16) -> Self {
+        self.material.tint = Tint {
+            color,
+            strength: strength.clamp(Fixed::ZERO, Fixed::ONE),
+            preserve_from,
+        };
+        self
+    }
+
+    /// Mix the sprite's visible colors with white by an amount between zero and one.
+    pub fn flash(mut self, amount: Fixed) -> Self {
+        self.material.flash = amount.clamp(Fixed::ZERO, Fixed::ONE);
+        self.material.flash_preserve_from = u16::MAX;
+        self
+    }
+
+    /// Mix palette entries below `preserve_from` with white by an amount between zero and one.
+    pub fn flash_preserving(mut self, amount: Fixed, preserve_from: u16) -> Self {
+        self.material.flash = amount.clamp(Fixed::ZERO, Fixed::ONE);
+        self.material.flash_preserve_from = preserve_from;
+        self
+    }
+
+    /// Hide or show this visual without detaching it from the stage.
+    pub fn visible(mut self, visible: bool) -> Self {
+        self.visible = visible;
+        self
+    }
+
+    pub const fn is_visible(&self) -> bool {
+        self.visible
+    }
+
+    /// Update the live visibility of an attached visual and notify its stage to redraw.
+    pub fn set_visible(&mut self, visible: bool) {
+        if self.visible != visible {
+            self.visible = visible;
+            if let Some(membership) = &self.membership {
+                membership.members.publish();
+            }
+        }
     }
 
     pub(crate) const fn material(&self) -> Material {
         self.material
     }
 
-    pub fn with_sampled_style(self, style: SampledStyle) -> SampledVisual {
+    pub fn sampled_style(self, style: SampledStyle) -> SampledVisual {
         SampledVisual {
             visual: self,
             style,
@@ -118,16 +228,16 @@ impl StackVisual {
 
     /// Names the visual for selection by procedural viewport content.
     #[native(skip)]
-    pub fn with_role<R: 'static>(mut self) -> Self {
+    pub fn role<R: 'static>(mut self) -> Self {
         self.role = Some(TypeId::of::<R>);
         self
     }
 
-    pub(crate) fn role(&self) -> Option<TypeId> {
+    pub(crate) fn role_type(&self) -> Option<TypeId> {
         self.role.map(|role| role())
     }
 
-    pub(crate) fn sampled_style(&self) -> Option<&SampledStyle> {
+    pub(crate) fn sampled_style_ref(&self) -> Option<&SampledStyle> {
         self.sampled_style.as_deref()
     }
 
@@ -185,7 +295,7 @@ impl StackVisual {
                 operation: "stack visual material",
             });
         }
-        check_sampled_style(&self.geometry, self.sampled_style())
+        check_sampled_style(&self.geometry, self.sampled_style_ref())
     }
 }
 
@@ -416,8 +526,9 @@ fn install_bound<V: 'static>(
                 if current.pose == next.pose
                     && same_geometry(&current.geometry, &next.geometry)
                     && current.material == next.material
-                    && current.role() == next.role()
-                    && current.sampled_style() == style.as_ref()
+                    && current.visible == next.visible
+                    && current.role_type() == next.role_type()
+                    && current.sampled_style_ref() == style.as_ref()
                 {
                     return;
                 }
@@ -430,6 +541,7 @@ fn install_bound<V: 'static>(
                 visual.pose = next.pose;
                 visual.geometry = next.geometry;
                 visual.material = next.material;
+                visual.visible = next.visible;
                 visual.role = next.role;
                 match (visual.sampled_style.as_deref_mut(), style) {
                     (Some(current), Some(style)) => *current = style,

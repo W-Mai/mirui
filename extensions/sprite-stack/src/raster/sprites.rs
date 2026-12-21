@@ -883,12 +883,13 @@ impl ProjectionWork {
             let distance = -cu * up[0]
                 + (-p.divide_perspective(Fixed::ONE) - cv) * up[1]
                 + (p.divide_perspective(p.slope) - cw) * up[2];
-            let square = sc * sc;
-            // Tiny model scales can round the squared scale to zero in Q24.8.
-            let plane = if square.is_positive() {
-                Fixed64::from(distance / square)
+            let up_len_sq = Fixed64::from(up[0]).mul_wide(Fixed64::from(up[0]))
+                + Fixed64::from(up[1]).mul_wide(Fixed64::from(up[1]))
+                + Fixed64::from(up[2]).mul_wide(Fixed64::from(up[2]));
+            let plane = if up_len_sq.is_positive() {
+                Fixed64::from(distance).div_wide(up_len_sq)
             } else {
-                Fixed64::from(distance).div_wide(Fixed64::from(sc).mul_wide(Fixed64::from(sc)))
+                Fixed64::ZERO
             };
             order.sort_unstable_by_key(|&i| {
                 core::cmp::Reverse(
@@ -896,7 +897,15 @@ impl ProjectionWork {
                 )
             });
         }
-        let big = sc * p.scale
+        let axis_len = |axis: [Fixed; 3]| {
+            (Fixed64::from(axis[0]).mul_wide(Fixed64::from(axis[0]))
+                + Fixed64::from(axis[1]).mul_wide(Fixed64::from(axis[1]))
+                + Fixed64::from(axis[2]).mul_wide(Fixed64::from(axis[2])))
+            .sqrt()
+            .to_fixed()
+        };
+        let horiz_scale = axis_len(right).max(axis_len(forward));
+        let big = horiz_scale * p.scale
             / (Fixed::ONE + p.apply_perspective(cv) - p.apply_perspective(transform.depth_radius))
                 .max(Fixed::from_ratio(2, 10));
         // One sample footprint is shared by every cell. Choose a level that tiles

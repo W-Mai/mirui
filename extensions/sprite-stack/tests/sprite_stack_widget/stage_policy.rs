@@ -56,7 +56,7 @@ fn mount_ground(
             StackVisual::from_model(role, move |model| {
                 let visual = StackVisual::new(field.clone()).at(Pose::at(x, 0, 1));
                 if model.slot() == slot {
-                    visual.with_role::<PrimaryGround>()
+                    visual.role::<PrimaryGround>()
                 } else {
                     visual
                 }
@@ -81,7 +81,7 @@ fn conflict(
             (PrimaryGround, ConflictingGround),
             StackVisual::new(field.clone())
                 .at(Pose::at(0, 0, 4))
-                .with_role::<PrimaryGround>(),
+                .role::<PrimaryGround>(),
         );
     }
 }
@@ -197,7 +197,7 @@ fn mount_live_ground(
             StackVisual::from_model(owner, move |_| {
                 StackVisual::new(signal.get())
                     .at(Pose::at(-7, 0, 1))
-                    .with_role::<PrimaryGround>()
+                    .role::<PrimaryGround>()
             }),
         );
     }
@@ -414,13 +414,13 @@ fn mount_wide(stage: model!(StackStage), paint: model!(WidePaint), commands: com
                 let geometry = paint
                     .generated()
                     .map_or(Geometry::Sampled(&WIDE), Geometry::from);
-                let visual = StackVisual::new(geometry).with_flash(paint.flash());
+                let visual = StackVisual::new(geometry).flash(paint.flash());
                 let visual = if paint.recolor() {
-                    visual.with_palette(&RECOLOR)
+                    visual.palette(&RECOLOR)
                 } else {
                     visual
                 };
-                visual.with_sampled_style(SampledStyle {
+                visual.sampled_style(SampledStyle {
                     axes: [[u, o, o], [o, o, u], [o, u, o]],
                     scale: u,
                     layer_spacing: u,

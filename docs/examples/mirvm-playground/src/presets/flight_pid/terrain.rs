@@ -253,6 +253,7 @@ pub fn sync_stage(
         pitch: state.pitch(),
         // StackViewport +roll tilts left wing down; negate so +roll = right wing down (+x turn)
         roll: -state.roll(),
+        ..Pose::default()
     };
     for (entity, mut actor) in jets {
         if !actor.mounted {

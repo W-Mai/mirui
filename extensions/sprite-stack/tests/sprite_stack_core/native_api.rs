@@ -98,7 +98,7 @@ fn widget_and_pose_link_and_run_through_thunks() {
             }],
         )
         .unwrap()[0];
-    let mut out = [Val::UNIT; 6];
+    let mut out = [Val::UNIT; 9];
     registry
         .call(
             index,
@@ -113,4 +113,7 @@ fn widget_and_pose_link_and_run_through_thunks() {
         .unwrap();
     assert_eq!(out[1].as_fixed().unwrap(), Fixed::HALF);
     assert_eq!(out[3].as_fixed().unwrap(), Fixed::ZERO, "yaw");
+    assert_eq!(out[6].as_fixed().unwrap(), Fixed::ONE, "scale.x");
+    assert_eq!(out[7].as_fixed().unwrap(), Fixed::ONE, "scale.y");
+    assert_eq!(out[8].as_fixed().unwrap(), Fixed::ONE, "scale.z");
 }

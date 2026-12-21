@@ -1,20 +1,11 @@
 use crate::{
     Camera, Pose,
+    geometry::trig,
     raster::{FrameCamera, Projection, SceneCanvas, sprites::StackTransform},
 };
 use mirui::types::{Fixed, Fixed64};
 
 pub(super) type V3 = [Fixed; 3];
-fn trig(angle: Fixed) -> (Fixed, Fixed) {
-    let a = Fixed::from_int(angle.to_int().rem_euclid(360)) + angle.fract();
-    match a.to_int() {
-        0 if a.fract().is_zero() => (Fixed::ZERO, Fixed::ONE),
-        90 if a.fract().is_zero() => (Fixed::ONE, Fixed::ZERO),
-        180 if a.fract().is_zero() => (Fixed::ZERO, -Fixed::ONE),
-        270 if a.fract().is_zero() => (-Fixed::ONE, Fixed::ZERO),
-        _ => (Fixed::sin_deg(a), Fixed::cos_deg(a)),
-    }
-}
 /// Maps world X/Y/Z to a screen projection. Y is up.
 pub struct ViewProjection {
     pub(super) projection: Projection,
@@ -104,6 +95,7 @@ pub(super) struct InstancePose {
     pub(super) yaw: (Fixed, Fixed),
     pub(super) pitch: (Fixed, Fixed),
     pub(super) roll: (Fixed, Fixed),
+    pub(super) scale: V3,
 }
 impl InstancePose {
     pub(super) fn new(pose: Pose) -> Self {
@@ -112,6 +104,7 @@ impl InstancePose {
             yaw: trig(pose.yaw),
             pitch: trig(pose.pitch),
             roll: trig(pose.roll),
+            scale: pose.scale,
         }
     }
 }
@@ -165,11 +158,16 @@ impl<'a> ObjectProjection<'a> {
         let roll = inverse(self.roll);
         let (s, c) = self.pitch;
         let pitch = inverse((-s, c));
+        let inv_scale = self.scale.map(|s| Fixed64::ONE / Fixed64::from(s));
         let local = |[x, y, z]: [Fixed64; 3]| {
             let (x, z) = rotate(x, z, yaw);
             let (x, y) = rotate(x, y, roll);
             let (y, z) = rotate(y, z, pitch);
-            [x, y, z]
+            [
+                x.mul_wide(inv_scale[0]),
+                y.mul_wide(inv_scale[1]),
+                z.mul_wide(inv_scale[2]),
+            ]
         };
         let camera_pitch = inverse(self.camera.pitch);
         let camera_yaw = inverse(self.camera.yaw);
@@ -200,6 +198,7 @@ impl<'a> ObjectProjection<'a> {
     }
 
     fn vector(&self, [x, y, z]: V3) -> V3 {
+        let [x, y, z] = [x * self.scale[0], y * self.scale[1], z * self.scale[2]];
         let (sr, cr) = self.roll;
         let (sp, cp) = self.pitch;
         let (sy, cy) = self.yaw;

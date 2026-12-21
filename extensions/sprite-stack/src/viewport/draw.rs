@@ -92,9 +92,10 @@ impl ObjectSource<Entity> for StageObjects<'_> {
                 continue;
             }
             if let Some(visual) = self.world.get::<StackVisual>(entity)
+                && visual.is_visible()
                 && let Some(geometry) = visual.drawable_geometry()
             {
-                read(entity, geometry, visual.pose(), visual.sampled_style());
+                read(entity, geometry, visual.pose(), visual.sampled_style_ref());
             }
         }
     }
@@ -104,9 +105,13 @@ impl ObjectSource<Entity> for StageObjects<'_> {
         id: Entity,
         read: impl FnOnce(&Geometry, crate::visual::Material, Option<&SampledStyle>) -> R,
     ) -> Option<R> {
-        self.world
-            .get::<StackVisual>(id)
-            .map(|visual| read(visual.geometry(), visual.material(), visual.sampled_style()))
+        self.world.get::<StackVisual>(id).map(|visual| {
+            read(
+                visual.geometry(),
+                visual.material(),
+                visual.sampled_style_ref(),
+            )
+        })
     }
 }
 

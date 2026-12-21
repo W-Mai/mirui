@@ -109,7 +109,7 @@ A model-bound visual follows its source incarnation. When a `ModelList` item is 
 
 When a live height field used as geometry retires, its surface disappears from every viewport. The member stays attached, so a model-bound visual can resume drawing when the model selects another field.
 
-An indexed sprite can use `StackVisual::new(asset).at(pose).with_palette(skin).with_flash(hit_flash)`. The borrowed palette must have the same number of entries as the indexed source. Its RGB values apply at every level of detail, with coverage determined by the source alpha. `with_flash` blends visible sprite colors toward white and accepts a `Fixed` amount from zero to one. A visual bound with `StackVisual::from_model` retains its last valid value if the Model supplies an incompatible palette.
+An indexed sprite can use `StackVisual::new(asset).at(pose).palette(skin).tint(color, strength).flash(hit_flash)`. The borrowed palette must have the same number of entries as the indexed source. Its RGB values apply at every level of detail, with coverage determined by the source alpha. `tint` / `tint_preserving` and `flash` / `flash_preserving` apply in `palette -> tint -> flash` order with independent outline-preserving index cutoffs. A visual bound with `StackVisual::from_model` retains its last valid value if the Model supplies an incompatible palette.
 
 ### Camera and artwork
 
@@ -150,7 +150,7 @@ The landscape implements `FrameContent<Game>`. The instrument painter implements
 
 `SceneLayers` defines terrain, background, objects, world effects and sprites. SpriteStack uses one tile order for color and depth sampling, applies the screen-space overlay, and publishes the resulting texture. Use `ViewportOutput::Bounded` to draw through a reusable working tile and an opaque output of at most two bytes per pixel.
 
-`StackVisual::with_role::<T>()` identifies a field that a `FrameContent` implementation wants to shade. The viewport resolves its pose in `ContentFrame::terrain` and schedules the remaining members automatically. [Pixel Flight's attached content](../../gallery/pixel-flight/src/presentation/frame.rs) prepares the landscape and exhaust. Its [stage system](../../gallery/pixel-flight/src/presentation/stage.rs) publishes aircraft placement and material.
+`StackVisual::role::<T>()` identifies a field that a `FrameContent` implementation wants to shade. The viewport resolves its pose in `ContentFrame::terrain` and schedules the remaining members automatically. [Pixel Flight's attached content](../../gallery/pixel-flight/src/presentation/frame.rs) prepares the landscape and exhaust. Its [stage system](../../gallery/pixel-flight/src/presentation/stage.rs) publishes aircraft placement and material.
 
 ### Generate or load a sprite
 

@@ -52,7 +52,7 @@ pub use terrain::{
     HeightField, HeightFieldHandle, HeightFieldOwned, TerrainCell, TerrainError, TerrainGrid,
 };
 #[cfg(feature = "widget")]
-pub use visual::{LayerEntrance, SampledStyle, SampledVisual, StackVisual, StackVisualInput};
+pub use visual::{LayerEntrance, SampledStyle, SampledVisual, StackVisual, StackVisualInput, Tint};
 
 #[cfg(feature = "widget")]
 mod viewport;
@@ -89,6 +89,7 @@ mod native_api {
             crate::terrain::TerrainCell,
             crate::visual::sampled::LayerEntrance,
             crate::visual::sampled::SampledStyle,
+            crate::visual::Tint,
             crate::visual::StackVisual,
             crate::visual::SampledVisual,
             crate::visual::StackVisualInput,
@@ -97,6 +98,7 @@ mod native_api {
             crate::asset::SpriteStackAssets,
             crate::generated::GeneratedStackAsset,
             crate::geometry::Pose,
+            crate::geometry::Default_for_Pose,
             crate::geometry::From_Handle_SpriteStackAsset_for_Geometry,
             crate::geometry::From_GeneratedStackAsset_for_Geometry,
             crate::geometry::From_HeightFieldHandle_for_Geometry,
@@ -107,6 +109,7 @@ mod native_api {
             crate::viewport::resolution::FrameSize,
             crate::raster::Projection,
             crate::terrain::TerrainGrid,
+            crate::visual::Default_for_Tint,
             crate::visual::StackVisual,
             crate::visual::From_StackVisual_for_StackVisualInput,
             crate::visual::From_SampledVisual_for_StackVisualInput,

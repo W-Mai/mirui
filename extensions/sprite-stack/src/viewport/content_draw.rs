@@ -118,7 +118,7 @@ impl FrameDraw<'_> {
                 let Some(visual) = world.get::<StackVisual>(entity) else {
                     continue;
                 };
-                if visual.role() != Some(target.0) {
+                if !visual.is_visible() || visual.role_type() != Some(target.0) {
                     continue;
                 }
                 let Some(geometry) = visual.drawable_geometry() else {
