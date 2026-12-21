@@ -1153,7 +1153,7 @@ mod tests {
         }
         assert_matches_clean_redraw(&mut app, win_w, win_h, "large free settled");
 
-        // Morph Free -> Compact (160×80 @ 3× = 480×240) and verify mid-flight & settled.
+        // Morph Free -> Compact (128×128 @ 3× = 384×384) and verify mid-flight & settled.
         shared
             .borrow_mut()
             .apply_action(HudAction::SelectFrame(StageFrameKind::Compact));

@@ -32,27 +32,13 @@ use super::style::{
     INK, MUTED, RULE, SHADOW, STAGE_DOT, WELL,
 };
 
-/// Fixed padding enclosing every [`StageFrameKind`] enclosure, hardware
-/// protrusion (watch straps, crown, handheld grips & shoulders, compact bottom
-/// chin & USB-C port), and ambient drop shadow—even at maximum scale clamp and
-/// mid-flight morph transitions—guaranteeing [`StageBezelView`] never paints
-/// outside its own `PaintedCoverage` bounds.
-#[cfg(test)]
-pub(crate) const BEZEL_PAD_L: i32 = 116;
-#[cfg(test)]
-pub(crate) const BEZEL_PAD_T: i32 = 114;
-#[cfg(test)]
-pub(crate) const BEZEL_PAD_R: i32 = 116;
-#[cfg(test)]
-pub(crate) const BEZEL_PAD_B: i32 = 114;
-
 /// Hardware-agnostic abstract viewport form factor selectable from the
 /// floating stage dock (no vendor/chip branding).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum StageFrameKind {
     #[default]
     Free,
-    /// Compact development module display (`160×80`).
+    /// Compact development module display (`128×128`).
     Compact,
     /// Circular dial display (`240×240`) with round screen clip & side crown.
     Watch,
@@ -110,7 +96,7 @@ impl StageFrameKind {
     /// Logical preset `(width, height)` for the four locked form factors.
     pub const fn preset_size(self) -> Option<(u16, u16)> {
         match self {
-            Self::Compact => Some((160, 80)),
+            Self::Compact => Some((128, 128)),
             Self::Watch => Some((240, 240)),
             Self::Handheld => Some((320, 240)),
             Self::Bar => Some((480, 160)),
@@ -121,12 +107,20 @@ impl StageFrameKind {
     /// Match a preset `(w, h)` back to its form factor, falling back to `Custom`.
     pub const fn from_preset_size(w: u16, h: u16) -> Self {
         match (w, h) {
-            (160, 80) => Self::Compact,
+            (128, 128) => Self::Compact,
             (240, 240) => Self::Watch,
             (320, 240) => Self::Handheld,
             (480, 160) => Self::Bar,
             _ => Self::Custom,
         }
+    }
+
+    /// Uniform visual scale factor for the `128×128` Development Module chassis
+    /// so PCB border, MCU shield (`~2.13:1`), switches, LED, and USB-C scale
+    /// proportionally across `1×`–`3×` without stretching into a wide bar.
+    #[inline]
+    pub(crate) fn compact_scale(vis_w: f32, vis_h: f32) -> f32 {
+        (vis_w.min(vis_h) / 128.0).clamp(0.85, 3.0)
     }
 
     /// Unified morphable chassis geometry and outer hardware clearances at
@@ -179,10 +173,10 @@ impl StageFrameKind {
                 lip_alpha: Fixed::ZERO,
             },
             Self::Compact => {
-                let s = (vis_w / 160.0).clamp(0.85, 1.35);
+                let s = Self::compact_scale(vis_w, vis_h);
                 let side = (14.0 * s).round();
-                let top = (14.0 * s).round();
-                let bot = (50.0 * s).round();
+                let top = (16.0 * s).round();
+                let bot = (54.0 * s).round();
                 ChassisGeometry {
                     inset_l: f(side),
                     inset_t: f(top),
@@ -195,9 +189,9 @@ impl StageFrameKind {
                     pad_l: f(side + 14.0),
                     pad_t: f(top + 14.0),
                     pad_r: f(side + 14.0),
-                    pad_b: f(bot + (9.0 * s).ceil().max(24.0)),
+                    pad_b: f(bot + (10.0 * s).ceil().max(24.0)),
                     shell_radius: f((9.0 * s).round()),
-                    screen_radius: Fixed::ZERO,
+                    screen_radius: f((1.0 * s).round()),
                     ring_w: f((4.0 * s).round().max(3.0)),
                     shell_alpha: Fixed::ONE,
                     free_alpha: Fixed::ZERO,

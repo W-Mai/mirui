@@ -754,7 +754,7 @@ fn compose_device_picker(hud: model!(PreviewHud), state: HostRef) -> Entity {
             StudioButton (
                 style: DOCK_ICON_BUTTON_STYLE,
                 tone: StudioButtonTone::DockItem,
-                hint_label: "Dev Module 160×80",
+                hint_label: "Dev Module 128×128",
                 hint_key: ""
             ) {
                 Icon (

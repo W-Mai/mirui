@@ -233,7 +233,7 @@ pub(crate) fn build_device_art(
 }
 
 /// Tight logical bounding padding around `(0, 0, vis_w, vis_h)` for each device
-/// artwork texture. Every value stays strictly within `BEZEL_PAD_L/T/R/B`.
+/// artwork texture. Every value stays strictly within `ChassisGeometry::pad_*`.
 fn art_padding(kind: StageFrameKind, vis_w: f32, vis_h: f32) -> (f32, f32, f32, f32) {
     match kind {
         StageFrameKind::Watch => {
@@ -263,10 +263,10 @@ fn art_padding(kind: StageFrameKind, vis_w: f32, vis_h: f32) -> (f32, f32, f32, 
             (side + 4.0, vert + top_btn, side + 4.0, vert + 4.0)
         }
         StageFrameKind::Compact => {
-            let s = (vis_w / 160.0).clamp(0.85, 1.35);
+            let s = StageFrameKind::compact_scale(vis_w, vis_h);
             let side = (14.0 * s).round();
-            let top = (14.0 * s).round();
-            let bot = (50.0 * s).round();
+            let top = (16.0 * s).round();
+            let bot = (54.0 * s).round();
             let usb_over = (9.0 * s).ceil();
             (side + 4.0, top + 4.0, side + 4.0, bot + usb_over)
         }
@@ -680,8 +680,8 @@ impl ArtCanvas {
             ],
             'M' => &[
                 ((-1.0, 1.0), (-1.0, -1.0)),
-                ((-1.0, -1.0), (0.0, 0.25)),
-                ((0.0, 0.25), (1.0, -1.0)),
+                ((-1.0, -1.0), (0.0, 0.35)),
+                ((0.0, 0.35), (1.0, -1.0)),
                 ((1.0, -1.0), (1.0, 1.0)),
             ],
             'C' => &[
@@ -1508,10 +1508,10 @@ fn paint_bar_art(canvas: &mut ArtCanvas, vis_w: f32, vis_h: f32, pal: DevicePale
 /// shield (zero vendor/chip branding), glowing emerald status LED, 2 tactile
 /// micro-switches, and bottom centered USB-C port.
 fn paint_compact_art(canvas: &mut ArtCanvas, vis_w: f32, vis_h: f32, pal: DevicePalette) {
-    let s = (vis_w / 160.0).clamp(0.85, 1.35);
+    let s = StageFrameKind::compact_scale(vis_w, vis_h);
     let side = (14.0 * s).round();
-    let top = (14.0 * s).round();
-    let bot = (50.0 * s).round();
+    let top = (16.0 * s).round();
+    let bot = (54.0 * s).round();
     let shell_x = -side;
     let shell_y = -top;
     let shell_w = vis_w + side * 2.0;
@@ -1528,15 +1528,15 @@ fn paint_compact_art(canvas: &mut ArtCanvas, vis_w: f32, vis_h: f32, pal: Device
             -ring_w,
             vis_w + ring_w * 2.0,
             vis_h + ring_w * 2.0,
-            ring_w + 1.0,
+            ring_w + (1.0 * s).round(),
         ),
         pal,
     );
 
-    // 2. 4 gold-ringed corner mounting vias.
-    let via_inset = 7.5 * s;
+    // 2. 4 gold-ringed corner mounting vias (`8px` diameter, `4px` corner margin).
+    let via_inset = 8.0 * s;
     let via_r = 4.0 * s;
-    let hole_r = 2.1 * s;
+    let hole_r = 2.4 * s;
     for &(vx, vy) in &[
         (shell_x + via_inset, shell_y + via_inset),
         (shell_x + shell_w - via_inset, shell_y + via_inset),
@@ -1546,36 +1546,48 @@ fn paint_compact_art(canvas: &mut ArtCanvas, vis_w: f32, vis_h: f32, pal: Device
         paint_gold_via(canvas, vx, vy, via_r, hole_r, pal);
     }
 
-    // 3. Left & right vertical gold pin-header contact rows.
+    // 3. Left & right vertical gold pin-header contact rows (evenly distributed like CSS `round`).
     let contact_y0 = shell_y + 18.0 * s;
-    let contact_y1 = shell_y + shell_h - 19.0 * s;
-    let contact_pitch = 9.5 * s;
+    let contact_y1 = shell_y + shell_h - 20.0 * s;
+    let span = (contact_y1 - contact_y0).max(0.0);
     let pad_r = 2.2 * s;
-    let pad_hole = 0.95 * s;
+    let pad_hole = 1.05 * s;
+    let pad_count = ((span / (10.0 * s)).round() as usize).max(1);
+    let pitch = if pad_count > 1 {
+        span / (pad_count as f32)
+    } else {
+        0.0
+    };
     for cx_col in [shell_x + 5.5 * s, shell_x + shell_w - 5.5 * s] {
-        let mut cy_pad = contact_y0;
-        while cy_pad <= contact_y1 {
-            paint_gold_via(canvas, cx_col, cy_pad, pad_r, pad_hole, pal);
-            cy_pad += contact_pitch;
+        for idx in 0..=pad_count {
+            let cy_pad = contact_y0 + (idx as f32) * pitch;
+            if cy_pad <= contact_y1 + 0.5 {
+                paint_gold_via(canvas, cx_col, cy_pad, pad_r, pad_hole, pal);
+            }
         }
     }
 
-    // 4. Lower bay: brushed metallic MCU shield (strictly hardware-agnostic).
+    // 4. Lower bay: chunky ~2.13:1 brushed metallic MCU RF shield (strictly hardware-agnostic).
+    //    Matches Web `MirvmDeviceFrame` (`64×30` on `156px` shell) and caps width so wide
+    //    screens or >3× zoom never stretch the shield into a skinny bar.
     let shield_x = shell_x + 15.0 * s;
-    let shield_w = (shell_w - 94.0 * s).max(40.0 * s);
-    let shield_h = 25.0 * s;
-    let shield_y = shell_y + shell_h - 12.0 * s - shield_h;
-    let shield_r = 3.0 * s;
+    let shield_h = 30.0 * s;
+    let shield_w = (shell_w - 92.0 * s).clamp(48.0 * s, 70.0 * s);
+    let shield_y = shell_y + shell_h - 13.0 * s - shield_h;
+    let shield_r = 3.2 * s;
     let scx = shield_x + shield_w * 0.5;
     let scy = shield_y + shield_h * 0.5;
     let shw = shield_w * 0.5;
     let shh = shield_h * 0.5;
-    let metal_mid = mix_color(pal.metal_hi, pal.metal_lo, 0.56);
+    let shield_hi = mix_color(pal.metal_hi, pal.hi, if pal.is_dark { 0.24 } else { 0.14 });
+    let shield_mid = mix_color(pal.metal_hi, pal.metal_lo, 0.58);
+    let shield_tail = mix_color(pal.metal_hi, pal.metal_lo, 0.30);
+    let bevel_px = (1.3 * s).min(2.2);
 
     canvas.paint_region(
-        shield_x - 2.0,
-        shield_y - 2.0,
-        shield_x + shield_w + 2.0,
+        shield_x - 2.5,
+        shield_y - 2.5,
+        shield_x + shield_w + 2.5,
         shield_y + shield_h + 3.5 * s,
         |lx, ly| {
             let d = sdf_rounded_rect(lx, ly, scx, scy, shw, shh, shield_r);
@@ -1583,41 +1595,39 @@ fn paint_compact_art(canvas: &mut ArtCanvas, vis_w: f32, vis_h: f32, pal: Device
                 let sd = sdf_rounded_rect(lx, ly - 1.5 * s, scx, scy, shw, shh, shield_r);
                 if sd < 2.8 * s {
                     let sh = (1.0 - (sd / (2.8 * s)).clamp(0.0, 1.0)).powi(2)
-                        * if pal.is_dark { 0.55 } else { 0.25 };
+                        * if pal.is_dark { 0.58 } else { 0.24 };
                     let a = (sh * 255.0 + 0.5) as u8;
                     return (pal.shadow.r, pal.shadow.g, pal.shadow.b, a);
                 }
                 return (0, 0, 0, 0);
             }
             let cov = ((aa - d) / (2.0 * aa)).clamp(0.0, 1.0);
-            let gt = (((lx - shield_x) * 0.78 + (ly - shield_y) * 0.62)
-                / (shield_w * 0.78 + shield_h * 0.62).max(1.0))
+            let gt = (((lx - shield_x) * 0.64 + (ly - shield_y) * 0.77)
+                / (shield_w * 0.64 + shield_h * 0.77).max(1.0))
             .clamp(0.0, 1.0);
             let mut col = if gt < 0.60 {
-                mix_color(pal.metal_hi, pal.metal_lo, gt / 0.60)
+                mix_color(shield_hi, shield_mid, gt / 0.60)
             } else {
-                mix_color(pal.metal_lo, metal_mid, (gt - 0.60) / 0.40)
+                mix_color(shield_mid, shield_tail, (gt - 0.60) / 0.40)
             };
-            if ly < shield_y + 1.3 {
-                col = mix_color(col, pal.hi, 0.48);
-            } else if ly > shield_y + shield_h - 1.4 {
-                col = mix_color(col, pal.edge, 0.58);
-            } else if d > -0.9 {
-                col = mix_color(col, pal.edge, 0.35);
+            if ly < shield_y + bevel_px {
+                col = mix_color(col, pal.hi, 0.42);
+            } else if ly > shield_y + shield_h - bevel_px {
+                col = mix_color(col, pal.edge, 0.52);
+            } else if d > -1.0 {
+                col = mix_color(col, pal.edge, 0.28);
             }
             let a = (cov * 255.0 + 0.5).clamp(0.0, 255.0) as u8;
             (col.r, col.g, col.b, a)
         },
     );
 
-    // Laser-etched pin-1 alignment dot + crisp hardware-agnostic `"MCU"` stamp.
-    let etch = mix_color(pal.edge, pal.metal_lo, 0.28);
-    let pin1 = (shield_x + 4.5 * s, shield_y + 4.5 * s);
-    canvas.draw_capsule(pin1, pin1, 0.95 * s, etch, 0.65);
-    let glyph_hw = 2.6 * s;
-    let glyph_hh = 3.2 * s;
-    let glyph_step = 7.4 * s;
-    let glyph_r = (0.58 * s).max(0.48);
+    // Centered laser-etched `"MCU"` mark (clean shield face, matching Web Playground).
+    let etch = mix_color(pal.edge, pal.trim, 0.38);
+    let glyph_hw = 2.2 * s;
+    let glyph_hh = 3.1 * s;
+    let glyph_step = 6.5 * s;
+    let glyph_r = (0.56 * s).max(0.46);
     for (idx, ch) in ['M', 'C', 'U'].into_iter().enumerate() {
         let gx = scx + (idx as f32 - 1.0) * glyph_step;
         canvas.draw_mini_glyph(
@@ -1626,52 +1636,52 @@ fn paint_compact_art(canvas: &mut ArtCanvas, vis_w: f32, vis_h: f32, pal: Device
             (glyph_hw, glyph_hh),
             glyph_r,
             etch,
-            0.76,
+            0.84,
         );
     }
 
-    // 5. Glowing emerald status LED beside the shield.
-    let led_w = 5.5 * s;
+    // 5. Glowing emerald SMD status LED (`5×3`, right: 66, bottom: 34).
+    let led_w = 5.0 * s;
     let led_h = 3.0 * s;
-    let led_x = shell_x + shell_w - 69.0 * s;
-    let led_y = shell_y + shell_h - 35.0 * s;
-    let led_core = mix_color(pal.ok, pal.hi, 0.68);
+    let led_x = shell_x + shell_w - 71.0 * s;
+    let led_y = shell_y + shell_h - 37.0 * s;
+    let led_core = mix_color(pal.ok, pal.hi, 0.72);
     canvas.draw_led_bar(
         ArtRect::new(led_x, led_y, led_w, led_h, 0.0),
-        6.2 * s,
+        4.0 * s,
         pal.ok,
         led_core,
     );
 
-    // 6. Two tactile micro-switches on bottom-right.
-    let sw_size = 16.0 * s;
-    let sw_cy = shell_y + shell_h - 25.0 * s;
-    for sw_cx in [shell_x + shell_w - 49.0 * s, shell_x + shell_w - 25.0 * s] {
+    // 6. Two tactile micro-switches (`17×17`, bottom: 19, right: 42 & 17).
+    let sw_size = 17.0 * s;
+    let sw_cy = shell_y + shell_h - 27.5 * s;
+    for sw_cx in [shell_x + shell_w - 50.5 * s, shell_x + shell_w - 25.5 * s] {
         paint_tactile_switch(canvas, sw_cx, sw_cy, sw_size * 0.5, s, pal);
     }
 
-    // 7. Bottom centered protruding metallic USB-C port.
+    // 7. Bottom centered protruding metallic USB-C port (`33×12`, bottom: -5).
     let usb_w = 33.0 * s;
-    let usb_h = 11.5 * s;
+    let usb_h = 12.0 * s;
     let usb_cx = shell_x + shell_w * 0.5;
-    let usb_y0 = shell_y + shell_h - 6.0 * s;
+    let usb_y0 = shell_y + shell_h - 7.0 * s;
     let usb_cy = usb_y0 + usb_h * 0.5;
     let uhw = usb_w * 0.5;
     let uhh = usb_h * 0.5;
-    let usb_r = 3.4 * s;
+    let usb_r = 4.0 * s;
 
     canvas.paint_region(
-        usb_cx - uhw - 2.0,
-        usb_y0 - 2.0,
-        usb_cx + uhw + 2.0,
+        usb_cx - uhw - 2.5,
+        usb_y0 - 2.5,
+        usb_cx + uhw + 2.5,
         usb_y0 + usb_h + 3.0 * s,
         |lx, ly| {
             let d = sdf_rounded_rect(lx, ly, usb_cx, usb_cy, uhw, uhh, usb_r);
             if d > aa {
                 let sd = sdf_rounded_rect(lx, ly - 1.2 * s, usb_cx, usb_cy, uhw, uhh, usb_r);
-                if sd < 2.2 * s {
-                    let sh = (1.0 - (sd / (2.2 * s)).clamp(0.0, 1.0)).powi(2)
-                        * if pal.is_dark { 0.5 } else { 0.22 };
+                if sd < 2.4 * s {
+                    let sh = (1.0 - (sd / (2.4 * s)).clamp(0.0, 1.0)).powi(2)
+                        * if pal.is_dark { 0.52 } else { 0.22 };
                     let a = (sh * 255.0 + 0.5) as u8;
                     return (pal.shadow.r, pal.shadow.g, pal.shadow.b, a);
                 }
@@ -1679,25 +1689,30 @@ fn paint_compact_art(canvas: &mut ArtCanvas, vis_w: f32, vis_h: f32, pal: Device
             }
             let cov = ((aa - d) / (2.0 * aa)).clamp(0.0, 1.0);
             let u = ((lx - (usb_cx - uhw)) / usb_w).clamp(0.0, 1.0);
-            let cyl = 1.0 - ((u - 0.36).abs() / 0.64).clamp(0.0, 1.0);
-            let mut col = mix_color(pal.metal_lo, pal.metal_hi, cyl * 0.85);
+            let cyl = 1.0 - ((u - 0.45).abs() / 0.55).clamp(0.0, 1.0);
+            let v = ((ly - usb_y0) / usb_h).clamp(0.0, 1.0);
+            let mut col = mix_color(
+                pal.metal_lo,
+                shield_hi,
+                (0.35 + cyl * 0.65) * (1.0 - v * 0.35),
+            );
 
-            // Inner dark USB-C receptacle cavity.
+            // Inner dark USB-C receptacle cavity (`inset: 6px 4px 1px`).
             let cav_d = sdf_rounded_rect(
                 lx,
                 ly,
                 usb_cx,
-                usb_y0 + usb_h * 0.72,
+                usb_y0 + 8.5 * s,
                 uhw - 4.0 * s,
-                uhh * 0.42,
-                2.2 * s,
+                2.5 * s,
+                2.5 * s,
             );
             if cav_d < 0.0 {
-                col = mix_color(pal.glass, pal.edge, 0.5);
+                col = mix_color(pal.glass, pal.edge, 0.35);
+            } else if ly < usb_y0 + bevel_px {
+                col = mix_color(col, pal.hi, 0.48);
             } else if d > -1.0 {
-                col = mix_color(col, pal.edge, 0.65);
-            } else if ly < usb_y0 + 1.4 {
-                col = mix_color(col, pal.hi, 0.42);
+                col = mix_color(col, pal.edge, 0.38);
             }
             let a = (cov * 255.0 + 0.5).clamp(0.0, 255.0) as u8;
             (col.r, col.g, col.b, a)
@@ -1755,14 +1770,19 @@ fn paint_tactile_switch(
     pal: DevicePalette,
 ) {
     let aa = 0.7 / canvas.dpr;
-    let body_r = 2.8 * s;
-    let cap_r = 4.2 * s;
-    let collar_r = 5.6 * s;
+    let body_r = 3.0 * s;
+    let cap_r = 4.3 * s;
+    let groove_r = 5.1 * s;
+    let rim_r = 5.9 * s;
+    let body_hi = mix_color(pal.sheen_hi, pal.sheen_mid, 0.42);
+    let body_lo = mix_color(pal.sheen_mid, pal.sheen_lo, 0.55);
+    let rim_col = mix_color(pal.sheen_hi, pal.metal_lo, 0.45);
+    let bevel_px = (1.2 * s).min(2.0);
 
     canvas.paint_region(
-        cx - half - 2.0,
-        cy - half - 2.0,
-        cx + half + 2.0,
+        cx - half - 2.5,
+        cy - half - 2.5,
+        cx + half + 2.5,
         cy + half + 3.0 * s,
         |lx, ly| {
             let dx = lx - cx;
@@ -1770,9 +1790,9 @@ fn paint_tactile_switch(
             let d = sdf_rounded_rect(dx, dy, 0.0, 0.0, half, half, body_r);
             if d > aa {
                 let sd = sdf_rounded_rect(dx, dy - 1.4 * s, 0.0, 0.0, half, half, body_r);
-                if sd < 2.2 * s {
-                    let sh = (1.0 - (sd / (2.2 * s)).clamp(0.0, 1.0)).powi(2)
-                        * if pal.is_dark { 0.5 } else { 0.22 };
+                if sd < 2.4 * s {
+                    let sh = (1.0 - (sd / (2.4 * s)).clamp(0.0, 1.0)).powi(2)
+                        * if pal.is_dark { 0.55 } else { 0.22 };
                     let a = (sh * 255.0 + 0.5) as u8;
                     return (pal.shadow.r, pal.shadow.g, pal.shadow.b, a);
                 }
@@ -1781,22 +1801,21 @@ fn paint_tactile_switch(
             let cov = ((aa - d) / (2.0 * aa)).clamp(0.0, 1.0);
             let r = dx.hypot(dy);
             let mut col = if r < cap_r {
-                let gt = (((dx + dy) / (cap_r * 2.0)) * 0.7 + 0.5).clamp(0.0, 1.0);
-                mix_color(pal.trim, pal.glass, gt * 0.75)
-            } else if r < collar_r {
-                mix_color(
-                    pal.metal_lo,
-                    pal.metal_hi,
-                    if (dx + dy) < 0.0 { 0.55 } else { 0.25 },
-                )
+                let gt = (((dx + dy) / (cap_r * 2.0)) * 0.6 + 0.5).clamp(0.0, 1.0);
+                mix_color(pal.trim, pal.glass, 0.35 + gt * 0.45)
+            } else if r < groove_r {
+                mix_color(pal.glass, pal.edge, 0.45)
+            } else if r < rim_r {
+                let t = ((r - groove_r) / (rim_r - groove_r)).clamp(0.0, 1.0);
+                mix_color(rim_col, body_hi, t * 0.55)
             } else {
                 let gt = (((dx + dy) / (half * 2.0)) * 0.5 + 0.5).clamp(0.0, 1.0);
-                mix_color(pal.sheen_hi, pal.sheen_lo, gt * 0.85)
+                mix_color(body_hi, body_lo, gt)
             };
-            if d > -0.95 {
-                col = mix_color(col, pal.edge, 0.72);
-            } else if dy < -half + 1.2 {
-                col = mix_color(col, pal.hi, 0.35);
+            if d > -1.0 {
+                col = mix_color(col, pal.edge, 0.60);
+            } else if dy < -half + bevel_px {
+                col = mix_color(col, pal.hi, 0.32);
             }
             let a = (cov * 255.0 + 0.5).clamp(0.0, 255.0) as u8;
             (col.r, col.g, col.b, a)
@@ -1846,7 +1865,6 @@ fn paint_top_hardware_button(
 mod tests {
     use super::*;
     use crate::preview::PreviewTheme;
-    use crate::preview::hud::stage::{BEZEL_PAD_B, BEZEL_PAD_L, BEZEL_PAD_R, BEZEL_PAD_T};
     use crate::preview::hud::studio_theme_for;
 
     #[test]
@@ -1857,25 +1875,32 @@ mod tests {
             (StageFrameKind::Watch, 810, 810),
             (StageFrameKind::Handheld, 320, 240),
             (StageFrameKind::Bar, 480, 160),
-            (StageFrameKind::Compact, 160, 80),
-            (StageFrameKind::Compact, 216, 108),
+            (StageFrameKind::Compact, 128, 128),
+            (StageFrameKind::Compact, 256, 256),
+            (StageFrameKind::Compact, 384, 384),
+            (StageFrameKind::Compact, 512, 512),
         ];
 
         for theme_mode in [PreviewTheme::Dark, PreviewTheme::Light] {
             let pal = DevicePalette::from_theme(&studio_theme_for(theme_mode));
             for (kind, w, h) in cases {
+                let geom = kind.chassis_geometry(f32::from(w), f32::from(h));
                 let entry =
                     build_device_art(kind, w, h, 1, pal).expect("device artwork builds cleanly");
                 assert!(
-                    entry.pad_l <= BEZEL_PAD_L as f32
-                        && entry.pad_t <= BEZEL_PAD_T as f32
-                        && entry.pad_r <= BEZEL_PAD_R as f32
-                        && entry.pad_b <= BEZEL_PAD_B as f32,
-                    "{kind:?} ({w}×{h}) padding ({}, {}, {}, {}) exceeded BEZEL_PAD",
+                    entry.pad_l <= geom.pad_l.to_f32()
+                        && entry.pad_t <= geom.pad_t.to_f32()
+                        && entry.pad_r <= geom.pad_r.to_f32()
+                        && entry.pad_b <= geom.pad_b.to_f32(),
+                    "{kind:?} ({w}×{h}) padding ({}, {}, {}, {}) exceeded dynamic chassis pad ({}, {}, {}, {})",
                     entry.pad_l,
                     entry.pad_t,
                     entry.pad_r,
-                    entry.pad_b
+                    entry.pad_b,
+                    geom.pad_l.to_f32(),
+                    geom.pad_t.to_f32(),
+                    geom.pad_r.to_f32(),
+                    geom.pad_b.to_f32(),
                 );
 
                 let pixels = entry

@@ -835,6 +835,14 @@ fn studio_chrome_renders_locked_hud_narrow_window_and_diagnostic_drawer() {
             1440,
             1020,
         ),
+        (
+            "07l-studio-chassis-compact-3x-dark-1000x760.png",
+            mircc::preview::hud::StageFrameKind::Compact,
+            false,
+            3,
+            1000,
+            760,
+        ),
     ] {
         let mut s = PreviewSession::open(PreviewConfig::new(&src)).expect("open chassis session");
         if light {
