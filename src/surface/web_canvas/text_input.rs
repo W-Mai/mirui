@@ -235,6 +235,7 @@ impl Transport {
             true,
             Some(composing.clone()),
             super::KeyboardSource::TextInput,
+            false,
         ));
         listeners.push(keyboard_listener(
             input.clone().into(),
@@ -243,6 +244,7 @@ impl Transport {
             false,
             Some(composing),
             super::KeyboardSource::TextInput,
+            false,
         ));
         Self {
             input,

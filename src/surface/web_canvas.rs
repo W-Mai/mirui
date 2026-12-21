@@ -19,7 +19,10 @@ use web_sys::{
 
 use super::backbuffer_invalidation::BackbufferInvalidation;
 use super::web_input::KeyboardSource;
-use super::{BackbufferPersistence, DisplayInfo, InputEvent, PointerKind, Surface};
+use super::{
+    BackbufferPersistence, DisplayInfo, HostCapabilities, InputDeviceKind, InputEvent, PointerKind,
+    Surface,
+};
 use crate::render::ProjectiveFallback;
 use crate::render::factory::{DefaultRenderer, ProjectiveFallbackSurface};
 use crate::render::texture::ColorFormat;
@@ -76,12 +79,29 @@ impl core::error::Error for WebCanvasError {}
 pub struct WebCanvasSurfaceBuilder {
     canvas: HtmlCanvasElement,
     logical_size: Option<(u16, u16)>,
+    prevent_context_menu: bool,
+    capture_navigation_keys: bool,
 }
 
 impl WebCanvasSurfaceBuilder {
     /// Fix the logical viewport dimensions instead of tracking CSS layout size.
     pub const fn logical_size(mut self, width: u16, height: u16) -> Self {
         self.logical_size = Some((width, height));
+        self
+    }
+
+    /// Prevent the browser context menu (`contextmenu`) and auxiliary middle/right-click
+    /// default browser actions (`auxclick`) on the canvas.
+    pub const fn prevent_context_menu(mut self, enabled: bool) -> Self {
+        self.prevent_context_menu = enabled;
+        self
+    }
+
+    /// Prevent default browser scrolling and focus navigation for `Tab`, `Space`,
+    /// arrow keys, `PageUp`/`PageDown`, `Home`/`End`, and `Alt+Enter` while the
+    /// canvas owns keyboard focus (does not interfere with active text inputs).
+    pub const fn capture_navigation_keys(mut self, enabled: bool) -> Self {
+        self.capture_navigation_keys = enabled;
         self
     }
 
@@ -100,8 +120,14 @@ impl WebCanvasSurfaceBuilder {
 
         let event_queue: EventQueue = Rc::new(RefCell::new(VecDeque::new()));
         let text_input = NativeTextInput::new(&self.canvas, &event_queue, &logical_size);
-        let listeners =
-            attach_listeners(&self.canvas, &event_queue, &logical_size, &text_input.focus);
+        let listeners = attach_listeners(
+            &self.canvas,
+            &event_queue,
+            &logical_size,
+            &text_input.focus,
+            self.prevent_context_menu,
+            self.capture_navigation_keys,
+        );
 
         Ok(WebCanvasSurface {
             size_host: None,
@@ -145,6 +171,8 @@ impl WebCanvasSurface {
         WebCanvasSurfaceBuilder {
             canvas,
             logical_size: None,
+            prevent_context_menu: false,
+            capture_navigation_keys: false,
         }
     }
 
@@ -279,6 +307,24 @@ impl Surface for WebCanvasSurface {
         }
     }
 
+    fn host_capabilities(&self) -> HostCapabilities {
+        let Some(window) = web_sys::window() else {
+            return HostCapabilities::default();
+        };
+        let touch_capable = window.navigator().max_touch_points() > 0;
+        let coarse_pointer = window
+            .match_media("(pointer: coarse)")
+            .ok()
+            .flatten()
+            .is_some_and(|query| query.matches());
+        HostCapabilities {
+            headless: false,
+            touch_capable,
+            coarse_pointer,
+            last_input: InputDeviceKind::Unknown,
+        }
+    }
+
     fn flush(
         &mut self,
         _area: crate::types::PhysicalRect,
@@ -374,10 +420,21 @@ fn attach_listeners(
     queue: &EventQueue,
     logical_size: &LogicalSize,
     focus: &Rc<DomFocus>,
+    prevent_context_menu: bool,
+    capture_navigation_keys: bool,
 ) -> Vec<Listener> {
     use super::web_input::{PointerPhase, WebPointers};
     let pointers = Rc::new(RefCell::new(WebPointers::new()));
-    let mut listeners = Vec::with_capacity(18);
+    let mut listeners = Vec::with_capacity(20);
+    if prevent_context_menu {
+        for name in ["contextmenu", "auxclick"] {
+            let closure = Closure::<dyn FnMut(JsValue)>::new(move |raw: JsValue| {
+                let evt: web_sys::Event = raw.unchecked_into();
+                evt.prevent_default();
+            });
+            listeners.push(register_listener(canvas.clone().into(), name, closure));
+        }
+    }
     clipboard::attach(
         &canvas.owner_document().expect("canvas document"),
         queue,
@@ -455,6 +512,7 @@ fn attach_listeners(
         true,
         None,
         KeyboardSource::Canvas,
+        capture_navigation_keys,
     ));
     listeners.push(keyboard_listener(
         canvas.clone().into(),
@@ -463,6 +521,7 @@ fn attach_listeners(
         false,
         None,
         KeyboardSource::Canvas,
+        capture_navigation_keys,
     ));
     let window = web_sys::window().expect("no global window");
     let document = canvas.owner_document().expect("canvas document");
@@ -748,6 +807,7 @@ fn keyboard_listener(
     pressed: bool,
     composing: Option<Rc<Cell<bool>>>,
     source: KeyboardSource,
+    capture_navigation_keys: bool,
 ) -> Listener {
     let q = queue.clone();
     let closure = Closure::<dyn FnMut(JsValue)>::new(move |raw: JsValue| {
@@ -767,6 +827,7 @@ fn keyboard_listener(
                 || evt.key_code() == 229
                 || composing.as_ref().is_some_and(|state| state.get()),
             super::keyboard::from_web(&evt.code()),
+            capture_navigation_keys,
         );
         if input.prevent_default {
             evt.prevent_default();

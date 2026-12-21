@@ -2,7 +2,8 @@ use alloc::vec::Vec;
 use core::fmt;
 
 use super::{
-    DisplayInfo, FramebufferAccess, InputEvent, RedrawStrategy, Surface, logical_from_physical,
+    DisplayInfo, FramebufferAccess, HostCapabilities, InputEvent, RedrawStrategy, Surface,
+    logical_from_physical,
 };
 use crate::render::RenderError;
 use crate::render::factory::{DefaultRenderer, SwRendererFactory};
@@ -118,6 +119,7 @@ pub struct FramebufSurfaceBuilder<F, I = NoInput, S = OwnedStorage> {
     scale: Fixed,
     format: ColorFormat,
     redraw_strategy: RedrawStrategy,
+    headless: bool,
     flush: F,
     input: I,
 }
@@ -144,6 +146,12 @@ impl<F, I, S> FramebufSurfaceBuilder<F, I, S> {
         self
     }
 
+    /// Mark whether this surface runs without a live user-facing display (`HostCapabilities.headless`).
+    pub const fn headless(mut self, headless: bool) -> Self {
+        self.headless = headless;
+        self
+    }
+
     /// Attach an input polling callback or [`InputSource`].
     pub fn input<J: InputSource>(self, input: J) -> FramebufSurfaceBuilder<F, J, S> {
         FramebufSurfaceBuilder {
@@ -153,6 +161,7 @@ impl<F, I, S> FramebufSurfaceBuilder<F, I, S> {
             scale: self.scale,
             format: self.format,
             redraw_strategy: self.redraw_strategy,
+            headless: self.headless,
             flush: self.flush,
             input,
         }
@@ -171,6 +180,7 @@ impl<F, I, S> FramebufSurfaceBuilder<F, I, S> {
             scale: self.scale,
             format: self.format,
             redraw_strategy: self.redraw_strategy,
+            headless: self.headless,
             flush: FallibleFlush(flush),
             input: self.input,
         }
@@ -190,6 +200,7 @@ impl<F: FlushHandler, I: InputSource> FramebufSurfaceBuilder<F, I, OwnedStorage>
             scale: normalize_scale(self.scale),
             format: self.format,
             redraw_strategy: self.redraw_strategy,
+            headless: self.headless,
             flush_cb: self.flush,
             input: self.input,
         }
@@ -214,6 +225,7 @@ impl<F: FlushHandler, I: InputSource, S: AsRef<[u8]> + AsMut<[u8]>>
             scale: normalize_scale(self.scale),
             format: self.format,
             redraw_strategy: self.redraw_strategy,
+            headless: self.headless,
             flush_cb: self.flush,
             input: self.input,
         })
@@ -233,6 +245,7 @@ pub struct FramebufSurface<F, I = NoInput, S = Vec<u8>> {
     scale: Fixed,
     format: ColorFormat,
     redraw_strategy: RedrawStrategy,
+    headless: bool,
     flush_cb: F,
     input: I,
 }
@@ -240,7 +253,9 @@ pub struct FramebufSurface<F, I = NoInput, S = Vec<u8>> {
 impl FramebufSurface<fn(&[u8], PhysicalRect)> {
     /// In-memory RGBA8888 framebuffer without a display callback or external events.
     pub fn headless(width: u16, height: u16) -> Self {
-        Self::new(width, height, |_, _| {})
+        Self::builder(width, height, (|_, _| {}) as fn(&[u8], PhysicalRect))
+            .headless(true)
+            .build()
     }
 }
 
@@ -259,6 +274,7 @@ impl<F: FnMut(&[u8], PhysicalRect)> FramebufSurface<F> {
             scale: Fixed::ONE,
             format: ColorFormat::RGBA8888,
             redraw_strategy: RedrawStrategy::Adaptive,
+            headless: false,
             flush: flush_cb,
             input: NoInput,
         }
@@ -280,6 +296,7 @@ impl<F: FnMut(&[u8], PhysicalRect)> FramebufSurface<F> {
             scale: Fixed::ONE,
             format,
             redraw_strategy: RedrawStrategy::Adaptive,
+            headless: false,
             flush: flush_cb,
             input: NoInput,
         }
@@ -349,6 +366,13 @@ impl<F: FlushHandler, I: InputSource, S: AsRef<[u8]> + AsMut<[u8]>> Surface
 
     fn redraw_strategy(&self) -> RedrawStrategy {
         self.redraw_strategy
+    }
+
+    fn host_capabilities(&self) -> HostCapabilities {
+        HostCapabilities {
+            headless: self.headless,
+            ..HostCapabilities::default()
+        }
     }
 }
 

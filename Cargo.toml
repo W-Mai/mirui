@@ -204,6 +204,7 @@ futures-channel = { version = "0.3", optional = true }
 web-sys = { version = "0.3.99", optional = true, features = [
     "Window",
     "Navigator",
+    "MediaQueryList",
     "Clipboard",
     "ClipboardItem",
     "ClipboardEvent",

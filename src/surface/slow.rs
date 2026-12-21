@@ -3,7 +3,8 @@
 //! host. `std` only — bare metal has no `thread::sleep`.
 
 use super::{
-    BackbufferPersistence, DisplayInfo, FramebufferAccess, InputEvent, SafeAreaInsets, Surface,
+    BackbufferPersistence, DisplayInfo, FramebufferAccess, HostCapabilities, InputEvent,
+    SafeAreaInsets, Surface,
 };
 use crate::render::texture::Texture;
 use crate::types::{PhysicalRect, Rect, Viewport};
@@ -69,6 +70,10 @@ impl<S: Surface> Surface for SlowSurface<S> {
 
     fn safe_area_insets(&self) -> SafeAreaInsets {
         self.inner.safe_area_insets()
+    }
+
+    fn host_capabilities(&self) -> HostCapabilities {
+        self.inner.host_capabilities()
     }
 
     fn viewport(&self) -> Viewport {

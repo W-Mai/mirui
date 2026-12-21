@@ -196,6 +196,9 @@ impl SdlGpuSurfaceBuilder {
         sdl2::hint::set("SDL_RENDER_SCALE_QUALITY", "0");
         let sdl = crate::surface::sdl_events::init().map_err(|e| backend_error("SDL init", e))?;
         let video = sdl.video().map_err(|e| backend_error("SDL video", e))?;
+        if self.window.keep_screen_on {
+            video.disable_screen_saver();
+        }
         let driver = self.driver.select(self::config::driver_names())?;
         self.driver.configure_gl(msaa)?;
         let mut window = video.window(

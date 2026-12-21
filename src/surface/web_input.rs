@@ -37,6 +37,7 @@ pub(super) fn text_input_action(composing: bool, input_type: &str) -> TextInputA
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 pub(super) fn keyboard_input(
     source: KeyboardSource,
     key: String,
@@ -45,6 +46,7 @@ pub(super) fn keyboard_input(
     repeat: bool,
     composing: bool,
     physical: Option<PhysicalKey>,
+    capture_navigation_keys: bool,
 ) -> KeyboardInput {
     let mut input = KeyboardInput {
         key: None,
@@ -76,7 +78,23 @@ pub(super) fn keyboard_input(
             repeat: Some(repeat),
         });
     }
-    input.prevent_default = code.is_some();
+    let nav_captured = capture_navigation_keys
+        && matches!(source, KeyboardSource::Canvas)
+        && (matches!(
+            key.as_str(),
+            "Tab"
+                | " "
+                | "Spacebar"
+                | "ArrowUp"
+                | "ArrowDown"
+                | "ArrowLeft"
+                | "ArrowRight"
+                | "PageUp"
+                | "PageDown"
+                | "Home"
+                | "End"
+        ) || (modifiers.alt && key == "Enter"));
+    input.prevent_default = code.is_some() || nav_captured;
     if code.is_none()
         && matches!(source, KeyboardSource::Canvas)
         && pressed

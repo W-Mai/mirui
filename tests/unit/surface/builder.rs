@@ -9,6 +9,7 @@ fn window_options_chains_via_window_surface_builder_trait() {
             .min_size(320, 240)
             .max_size(1920, 1080)
             .window_mode(WindowMode::FullscreenDesktop)
+            .keep_screen_on(true)
     }
 
     let opts = configure(WindowOptions::new());
@@ -18,6 +19,8 @@ fn window_options_chains_via_window_surface_builder_trait() {
     assert_eq!(opts.min_size, Some((320, 240)));
     assert_eq!(opts.max_size, Some((1920, 1080)));
     assert_eq!(opts.mode, WindowMode::FullscreenDesktop);
+    assert!(opts.keep_screen_on);
+    assert!(!WindowOptions::default().keep_screen_on);
 }
 
 #[test]

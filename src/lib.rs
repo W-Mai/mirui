@@ -390,12 +390,12 @@ pub mod prelude {
         all(feature = "nuttx", target_os = "nuttx"),
     ))]
     pub use crate::surface::{DisplayDeviceBuilder, DisplayDeviceOptions};
+    pub use crate::surface::{HostCapabilities, InputDeviceKind, SafeAreaInsets, Surface};
     #[cfg(feature = "std")]
     pub use crate::surface::{
         Msaa, MsaaSurfaceBuilder, VsyncSurfaceBuilder, WindowMode, WindowOptions,
         WindowSurfaceBuilder,
     };
-    pub use crate::surface::{SafeAreaInsets, Surface};
     pub use crate::text::{
         PathCaretHit, PathDirection, PathSelectionRibbon, PathTextGeometryError, TextGeometry,
         TextGeometryRead, TextLayoutCapacity, TextLayoutLimits, TextPath,

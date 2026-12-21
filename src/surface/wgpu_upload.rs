@@ -569,6 +569,15 @@ impl Surface for SoftwareUploadSurface {
             })
     }
 
+    fn host_capabilities(&self) -> super::HostCapabilities {
+        super::HostCapabilities {
+            headless: false,
+            touch_capable: true,
+            coarse_pointer: true,
+            last_input: super::InputDeviceKind::Unknown,
+        }
+    }
+
     fn begin_flush(&mut self) -> Result<(), crate::render::RenderError> {
         if self.runtime.state.is_none() || self.presenter.is_none() {
             return Err(crate::render::RenderError::SurfaceUnavailable);

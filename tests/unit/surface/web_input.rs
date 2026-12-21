@@ -11,6 +11,7 @@ fn physical_keys_do_not_replace_dom_text_or_cancel_typing() {
             true,
             false,
             Some(PhysicalKey::KeyW),
+            false,
         );
         assert_eq!(input.key.unwrap().physical, Some(PhysicalKey::KeyW));
         assert!(input.text.is_none());
@@ -24,6 +25,7 @@ fn physical_keys_do_not_replace_dom_text_or_cancel_typing() {
         false,
         false,
         Some(PhysicalKey::KeyW),
+        false,
     );
     assert_eq!(input.key.unwrap().code, KEY_UNKNOWN);
     assert_eq!(input.text.unwrap().text(), "z");
@@ -36,9 +38,81 @@ fn physical_keys_do_not_replace_dom_text_or_cancel_typing() {
         false,
         true,
         Some(PhysicalKey::KeyW),
+        false,
     );
     assert!(input.key.is_none() && input.text.is_none());
     assert!(!input.prevent_default);
+}
+
+#[test]
+fn capture_navigation_keys_prevents_browser_scroll_on_canvas_only() {
+    for key in ["Tab", " ", "ArrowUp", "ArrowDown", "PageUp", "PageDown"] {
+        // Without capture, non-editing navigation keys do not prevent_default on keyup.
+        let uncaptured = super::keyboard_input(
+            KeyboardSource::Canvas,
+            key.into(),
+            false,
+            KeyModifiers::default(),
+            false,
+            false,
+            Some(PhysicalKey::Tab),
+            false,
+        );
+        assert!(
+            !uncaptured.prevent_default,
+            "{key} should not prevent_default when disabled"
+        );
+
+        // With capture enabled on Canvas, browser default is suppressed for both press and release.
+        for pressed in [true, false] {
+            let captured = super::keyboard_input(
+                KeyboardSource::Canvas,
+                key.into(),
+                pressed,
+                KeyModifiers::default(),
+                false,
+                false,
+                Some(PhysicalKey::Tab),
+                true,
+            );
+            assert!(
+                captured.prevent_default,
+                "{key} pressed={pressed} should be captured"
+            );
+        }
+
+        // TextInput source is NEVER hijacked by canvas navigation capture.
+        let text_input = super::keyboard_input(
+            KeyboardSource::TextInput,
+            key.into(),
+            true,
+            KeyModifiers::default(),
+            false,
+            false,
+            Some(PhysicalKey::Tab),
+            true,
+        );
+        assert!(
+            !text_input.prevent_default,
+            "{key} must not be hijacked inside TextInput"
+        );
+    }
+
+    // Alt+Enter chord on Canvas prevents default when navigation capture is enabled.
+    let alt_enter = super::keyboard_input(
+        KeyboardSource::Canvas,
+        "Enter".into(),
+        true,
+        KeyModifiers {
+            alt: true,
+            ..Default::default()
+        },
+        false,
+        false,
+        Some(PhysicalKey::Enter),
+        true,
+    );
+    assert!(alt_enter.prevent_default);
 }
 fn logical_input(
     source: KeyboardSource,
@@ -48,7 +122,9 @@ fn logical_input(
     repeat: bool,
     composing: bool,
 ) -> Option<InputEvent> {
-    let input = super::keyboard_input(source, key, pressed, modifiers, repeat, composing, None);
+    let input = super::keyboard_input(
+        source, key, pressed, modifiers, repeat, composing, None, false,
+    );
     input
         .key
         .map(InputEvent::from)

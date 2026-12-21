@@ -146,6 +146,32 @@ pub struct SafeAreaInsets {
     pub left: Fixed,
 }
 
+/// Most recent input modality observed by the host or application.
+#[mirui::native]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum InputDeviceKind {
+    #[default]
+    Unknown,
+    Mouse,
+    Touch,
+    Pen,
+    Keyboard,
+}
+
+/// Host environment and input-modality capabilities injected by [`App::builder`][crate::app::App::builder].
+///
+/// Surfaces report their static host traits (`headless`, `touch_capable`, `coarse_pointer`),
+/// and input delivery updates `last_input` (and sets `touch_capable` when touch arrives)
+/// without allocating.
+#[mirui::native(resource)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct HostCapabilities {
+    pub headless: bool,
+    pub touch_capable: bool,
+    pub coarse_pointer: bool,
+    pub last_input: InputDeviceKind,
+}
+
 impl DisplayInfo {
     #[inline]
     pub fn viewport(&self) -> Viewport {
@@ -206,6 +232,11 @@ pub trait Surface {
     /// Current logical safe-area insets. Surfaces without cutouts or system overlays return zero.
     fn safe_area_insets(&self) -> SafeAreaInsets {
         SafeAreaInsets::default()
+    }
+
+    /// Host environment and input-modality capabilities reported by this surface.
+    fn host_capabilities(&self) -> HostCapabilities {
+        HostCapabilities::default()
     }
 
     /// Authoritative logical-to-physical mapping for this surface.

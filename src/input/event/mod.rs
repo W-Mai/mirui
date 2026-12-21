@@ -255,6 +255,34 @@ fn update_pointer_cursor(world: &mut World, update: impl FnOnce(&mut PointerCurs
     }
 }
 
+fn record_host_input_modality(world: &mut World, event: &InputEvent) {
+    use crate::surface::{HostCapabilities, InputDeviceKind};
+
+    let modality = match event {
+        InputEvent::Key { .. } | InputEvent::TextCommitted { .. } => {
+            Some(InputDeviceKind::Keyboard)
+        }
+        InputEvent::PointerDown { kind, .. }
+        | InputEvent::PointerMove { kind, .. }
+        | InputEvent::PointerUp { kind, .. } => match kind {
+            PointerKind::Mouse => Some(InputDeviceKind::Mouse),
+            PointerKind::Touch => Some(InputDeviceKind::Touch),
+            PointerKind::Pen => Some(InputDeviceKind::Pen),
+            PointerKind::Unknown => None,
+        },
+        _ => None,
+    };
+    let Some(modality) = modality else {
+        return;
+    };
+    if let Some(caps) = world.resource_mut::<HostCapabilities>() {
+        caps.last_input = modality;
+        if modality == InputDeviceKind::Touch {
+            caps.touch_capable = true;
+        }
+    }
+}
+
 pub(crate) fn deliver_input(
     world: &mut World,
     root: Option<Entity>,
@@ -375,6 +403,7 @@ fn dispatch_prepared_input(
             world.insert_resource(keyboard);
         }
     }
+    record_host_input_modality(world, event);
     match crate::ui::delivery::dispatch_input(world, root, event, now_ms, lw, lh) {
         Ok(true) => return,
         Ok(false) => {}

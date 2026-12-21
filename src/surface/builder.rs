@@ -62,6 +62,9 @@ mod desktop {
         pub min_size: Option<(u16, u16)>,
         pub max_size: Option<(u16, u16)>,
         pub mode: WindowMode,
+        /// Request that the host prevent display sleep / screen saver while active.
+        /// Honored natively by SDL2 / SDL GPU backends; other backends store the preference.
+        pub keep_screen_on: bool,
     }
 
     impl Default for WindowOptions {
@@ -74,6 +77,7 @@ mod desktop {
                 min_size: None,
                 max_size: None,
                 mode: WindowMode::Windowed,
+                keep_screen_on: false,
             }
         }
     }
@@ -119,6 +123,11 @@ mod desktop {
 
         fn window_mode(mut self, mode: WindowMode) -> Self {
             self.window_options_mut().mode = mode;
+            self
+        }
+
+        fn keep_screen_on(mut self, enabled: bool) -> Self {
+            self.window_options_mut().keep_screen_on = enabled;
             self
         }
 

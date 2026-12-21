@@ -1794,6 +1794,15 @@ impl Surface for MobileWgpuSurface {
             })
     }
 
+    fn host_capabilities(&self) -> super::HostCapabilities {
+        super::HostCapabilities {
+            headless: false,
+            touch_capable: true,
+            coarse_pointer: true,
+            last_input: super::InputDeviceKind::Unknown,
+        }
+    }
+
     fn physical_size(&self) -> (u32, u32) {
         let state = self
             .runtime

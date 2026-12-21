@@ -390,6 +390,7 @@ impl<B: Surface, F: ResolveRenderer<B>> AppBuilder<B, F> {
         let info = backend.display_info();
         world.insert_resource(info);
         world.insert_resource(backend.safe_area_insets());
+        world.insert_resource(backend.host_capabilities());
         world.insert_resource(ViewRegistry::base());
         world.insert_resource(ThemeCatalog::default());
         world.insert_resource(theme.unwrap_or_default());

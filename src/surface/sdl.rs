@@ -79,6 +79,9 @@ impl SdlSurfaceBuilder {
         let video = sdl
             .video()
             .map_err(|e| SdlSurfaceError::Backend(alloc::format!("SDL2 video init failed: {e}")))?;
+        if self.window.keep_screen_on {
+            video.disable_screen_saver();
+        }
         let mut window_builder = video.window(
             &self.window.title,
             u32::from(self.window.width),
