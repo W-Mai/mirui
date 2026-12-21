@@ -109,13 +109,5 @@ fn validate_slot(slot: &Ident) -> syn::Result<()> {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn accepts_bare_export_in_either_position() {
-        assert!(syn::parse_str::<SystemArgs>("export, order = Animation").is_ok());
-        assert!(syn::parse_str::<SystemArgs>("order = Animation, export").is_ok());
-        assert!(syn::parse_str::<SystemArgs>("order = Animation, export, export").is_err());
-    }
-}
+#[path = "../tests/unit/system.rs"]
+mod tests;

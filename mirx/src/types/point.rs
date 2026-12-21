@@ -18,11 +18,5 @@ impl Point {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn zero_is_constructible() {
-        assert_eq!(Point::ZERO, Point::new(Fixed::ZERO, Fixed::ZERO));
-    }
-}
+#[path = "../../tests/unit/types/point.rs"]
+mod tests;

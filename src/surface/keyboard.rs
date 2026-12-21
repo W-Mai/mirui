@@ -37,24 +37,11 @@ macro_rules! mappings {
                 _ => None,
             }
         }
-
-        #[cfg(test)]
-        #[test]
-        fn declared_positions_round_trip_without_allocating() {
-            use crate::input::event::input::PhysicalKey;
-            assert_eq!(crate::test_support::tracked_allocations(|| {
-                $(
-                    assert_eq!(from_web(stringify!($key)), Some(PhysicalKey::$key));
-                    #[cfg(feature = "sdl")]
-                    assert_eq!(from_sdl(sdl2::keyboard::Scancode::$sdl), Some(PhysicalKey::$key));
-                    #[cfg(any(feature = "wgpu", feature = "softbuffer"))]
-                    assert_eq!(from_winit(winit::keyboard::PhysicalKey::Code(winit::keyboard::KeyCode::$key)), Some(PhysicalKey::$key));
-                )*
-                assert_eq!(from_web("Unidentified"), None);
-                assert_eq!(from_web("é"), None);
-            }), 0);
-        }
     };
 }
 
 mirui_schema::for_each_physical_key!(mappings);
+
+#[cfg(test)]
+#[path = "../../tests/unit/surface/keyboard.rs"]
+mod tests;

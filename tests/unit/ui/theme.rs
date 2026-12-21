@@ -1,0 +1,300 @@
+use super::*;
+
+#[test]
+fn dark_primary_pinned() {
+    assert_eq!(
+        Theme::dark().resolve(ColorToken::Primary),
+        Color::rgb(88, 166, 255),
+    );
+}
+
+#[test]
+fn bundled_themes_expose_stable_identity() {
+    let dark = Theme::dark();
+    assert_eq!(dark.id().as_str(), "dark");
+    assert_eq!(dark.name(), "Dark");
+    assert!(!dark.description().is_empty());
+
+    let light = Theme::light();
+    assert_eq!(light.id().as_str(), "light");
+    assert_eq!(light.name(), "Light");
+}
+
+#[test]
+fn custom_theme_metadata_is_all_borrowed() {
+    let theme = Theme::dark().with_info(ThemeInfo::new("ocean", "Ocean", "Low-glare cyan palette"));
+    assert_eq!(theme.info().id.as_str(), "ocean");
+    assert_eq!(theme.info().name, "Ocean");
+}
+
+#[test]
+fn edit_mutates_active_theme_and_invalidates_root() {
+    let mut world = World::new();
+    let root = world.spawn_empty();
+    world.insert_resource(super::super::WidgetRoot(root));
+    world.insert_resource(Theme::dark());
+
+    assert!(edit(&mut world, |theme| {
+        theme.set(ColorToken::Primary, Color::rgb(1, 2, 3));
+    }));
+    assert_eq!(
+        world
+            .resource::<Theme>()
+            .unwrap()
+            .resolve(ColorToken::Primary),
+        Color::rgb(1, 2, 3)
+    );
+    assert!(world.get::<crate::ui::dirty::Dirty>(root).is_some());
+}
+
+#[test]
+fn default_is_dark() {
+    let d = Theme::default();
+    let dark = Theme::dark();
+    for token in [
+        ColorToken::Primary,
+        ColorToken::OnPrimary,
+        ColorToken::Surface,
+        ColorToken::OnSurface,
+        ColorToken::Success,
+    ] {
+        assert_eq!(d.resolve(token), dark.resolve(token));
+    }
+}
+
+#[test]
+fn custom_token_round_trip() {
+    const BRAND: ColorToken = ColorToken::custom("brand_red");
+    let mut t = Theme::dark();
+    assert_eq!(t.resolve(BRAND), MISSING_TOKEN_FALLBACK);
+    t.set(BRAND, Color::rgb(220, 60, 70));
+    assert_eq!(t.resolve(BRAND), Color::rgb(220, 60, 70));
+    t.unset(BRAND);
+    assert_eq!(t.resolve(BRAND), MISSING_TOKEN_FALLBACK);
+}
+
+#[test]
+fn set_chain_returns_self() {
+    const A: ColorToken = ColorToken::custom("a");
+    const B: ColorToken = ColorToken::custom("b");
+    let mut t = Theme::dark();
+    t.set(A, Color::rgb(1, 0, 0)).set(B, Color::rgb(0, 1, 0));
+    assert_eq!(t.resolve(A), Color::rgb(1, 0, 0));
+    assert_eq!(t.resolve(B), Color::rgb(0, 1, 0));
+}
+
+#[test]
+fn themed_color_raw_ignores_theme() {
+    let dark = Theme::dark();
+    let light = Theme::light();
+    let red = ThemedColor::Raw(Color::rgb(255, 0, 0));
+    assert_eq!(red.resolve(&dark), Color::rgb(255, 0, 0));
+    assert_eq!(red.resolve(&light), Color::rgb(255, 0, 0));
+}
+
+#[test]
+fn themed_color_token_follows_theme() {
+    let dark = Theme::dark();
+    let light = Theme::light();
+    let primary = ThemedColor::Token(ColorToken::Primary);
+    assert_eq!(primary.resolve(&dark), Color::rgb(88, 166, 255));
+    assert_eq!(primary.resolve(&light), Color::rgb(0, 100, 200));
+}
+
+#[test]
+fn from_color_and_token() {
+    let from_color: ThemedColor = Color::rgb(1, 2, 3).into();
+    assert!(matches!(from_color, ThemedColor::Raw(_)));
+    let from_token: ThemedColor = ColorToken::Surface.into();
+    assert!(matches!(
+        from_token,
+        ThemedColor::Token(ColorToken::Surface)
+    ));
+}
+
+#[test]
+fn set_builtin_overrides_resolve() {
+    let mut t = Theme::dark();
+    t.set(ColorToken::Primary, Color::rgb(255, 0, 0));
+    assert_eq!(t.resolve(ColorToken::Primary), Color::rgb(255, 0, 0));
+}
+
+#[test]
+fn unset_builtin_is_noop() {
+    let mut t = Theme::dark();
+    let before = t.resolve(ColorToken::Primary);
+    t.unset(ColorToken::Primary);
+    assert_eq!(t.resolve(ColorToken::Primary), before);
+}
+
+#[test]
+fn with_chain_owning() {
+    const ACCENT: ColorToken = ColorToken::custom("accent");
+    let t = Theme::dark()
+        .with(ColorToken::Primary, Color::rgb(255, 0, 0))
+        .with(ACCENT, Color::rgb(0, 200, 0));
+    assert_eq!(t.resolve(ColorToken::Primary), Color::rgb(255, 0, 0));
+    assert_eq!(t.resolve(ACCENT), Color::rgb(0, 200, 0));
+    // untouched builtins keep their dark default
+    assert_eq!(t.resolve(ColorToken::Surface), Theme::dark().surface);
+}
+
+#[test]
+fn with_many_iterates_all_pairs() {
+    let pairs = [
+        (ColorToken::Primary, Color::rgb(1, 1, 1)),
+        (ColorToken::Surface, Color::rgb(2, 2, 2)),
+        (ColorToken::custom("brand"), Color::rgb(3, 3, 3)),
+    ];
+    let t = Theme::dark().with_many(pairs);
+    assert_eq!(t.resolve(ColorToken::Primary), Color::rgb(1, 1, 1));
+    assert_eq!(t.resolve(ColorToken::Surface), Color::rgb(2, 2, 2));
+    assert_eq!(t.resolve(ColorToken::custom("brand")), Color::rgb(3, 3, 3));
+}
+
+#[test]
+fn resolve_in_enabled_falls_through() {
+    let t = Theme::dark();
+    for tok in [
+        ColorToken::Primary,
+        ColorToken::OnSurface,
+        ColorToken::SurfaceVariant,
+        ColorToken::Outline,
+    ] {
+        assert_eq!(t.resolve_in(tok, WidgetState::Enabled), t.resolve(tok));
+    }
+}
+
+#[test]
+fn resolve_in_disabled_text_blends_38() {
+    let t = Theme::dark();
+    let expected = t.surface.blend_with(t.on_surface, Fixed::from_f32(0.38));
+    assert_eq!(
+        t.resolve_in(ColorToken::OnSurface, WidgetState::Disabled),
+        expected
+    );
+}
+
+#[test]
+fn resolve_in_disabled_container_blends_12() {
+    let t = Theme::dark();
+    let expected = t.surface.blend_with(t.on_surface, Fixed::from_f32(0.12));
+    assert_eq!(
+        t.resolve_in(ColorToken::Primary, WidgetState::Disabled),
+        expected
+    );
+    assert_eq!(
+        t.resolve_in(ColorToken::SurfaceVariant, WidgetState::Disabled),
+        expected
+    );
+}
+
+#[test]
+fn resolve_in_outline_unchanged_when_disabled() {
+    let t = Theme::dark();
+    assert_eq!(
+        t.resolve_in(ColorToken::Outline, WidgetState::Disabled),
+        t.resolve(ColorToken::Outline),
+    );
+}
+
+#[test]
+fn themed_color_raw_passes_through_when_enabled() {
+    let t = Theme::dark();
+    let raw = ThemedColor::Raw(Color::rgb(7, 8, 9));
+    assert_eq!(
+        raw.resolve_in(&t, WidgetState::Enabled),
+        Color::rgb(7, 8, 9)
+    );
+}
+
+#[test]
+fn themed_color_raw_blends_38_when_disabled() {
+    let t = Theme::dark();
+    let raw_color = Color::rgb(248, 81, 73);
+    let expected = t.surface.blend_with(raw_color, Fixed::from_f32(0.38));
+    assert_eq!(
+        ThemedColor::Raw(raw_color).resolve_in(&t, WidgetState::Disabled),
+        expected,
+    );
+}
+
+#[test]
+fn resolve_in_hovered_overlays_8_percent() {
+    let t = Theme::dark();
+    let base = t.resolve(ColorToken::Primary);
+    let expected = base.blend_with(t.on_surface, Fixed::from_f32(0.08));
+    assert_eq!(
+        t.resolve_in(ColorToken::Primary, WidgetState::Hovered),
+        expected,
+    );
+}
+
+#[test]
+fn resolve_in_pressed_overlays_12_percent() {
+    let t = Theme::dark();
+    let base = t.resolve(ColorToken::Primary);
+    let expected = base.blend_with(t.on_surface, Fixed::from_f32(0.12));
+    assert_eq!(
+        t.resolve_in(ColorToken::Primary, WidgetState::Pressed),
+        expected,
+    );
+}
+
+#[test]
+fn resolve_in_error_overlays_error_token() {
+    let t = Theme::dark();
+    let base = t.resolve(ColorToken::Primary);
+    let expected = base.blend_with(t.error, Fixed::from_f32(0.16));
+    assert_eq!(
+        t.resolve_in(ColorToken::Primary, WidgetState::Error),
+        expected,
+    );
+}
+
+#[test]
+fn raw_blends_in_hover_press_error() {
+    let t = Theme::dark();
+    let raw = Color::rgb(100, 200, 50);
+    let h = ThemedColor::Raw(raw).resolve_in(&t, WidgetState::Hovered);
+    assert_eq!(h, raw.blend_with(t.on_surface, Fixed::from_f32(0.08)));
+    let p = ThemedColor::Raw(raw).resolve_in(&t, WidgetState::Pressed);
+    assert_eq!(p, raw.blend_with(t.on_surface, Fixed::from_f32(0.12)));
+    let er = ThemedColor::Raw(raw).resolve_in(&t, WidgetState::Error);
+    assert_eq!(er, raw.blend_with(t.error, Fixed::from_f32(0.16)));
+}
+
+#[test]
+fn custom_color_token_equality_and_size_invariant() {
+    assert_eq!(core::mem::size_of::<ColorTokenKey>(), 8);
+    assert_eq!(core::mem::align_of::<ColorTokenKey>(), 4);
+    assert_eq!(core::mem::size_of::<ColorToken>(), 12);
+    assert_eq!(core::mem::size_of::<ThemedColor>(), 12);
+    assert_eq!(core::mem::size_of::<Option<ThemedColor>>(), 12);
+
+    let low = ColorTokenKey(0, u32::MAX);
+    let high = ColorTokenKey(1, 0);
+    assert!(low < high);
+    assert_eq!(low.raw(), u32::MAX as u64);
+    assert_eq!(high.raw(), 1u64 << 32);
+
+    let mut theme = Theme::dark();
+    let accent = Color::rgb(42, 180, 210);
+    let runtime_name = alloc::string::String::from("watch.accent");
+
+    theme.set_custom(&runtime_name, accent);
+    let dynamic_token = ColorToken::custom(&runtime_name);
+    let static_token = ColorToken::custom("watch.accent");
+
+    assert_eq!(dynamic_token, static_token);
+    assert_eq!(theme.resolve(dynamic_token), accent);
+    assert_eq!(theme.resolve(static_token), accent);
+    assert_eq!(
+        ColorToken::from_key(ColorTokenKey::from_str(&runtime_name)),
+        dynamic_token
+    );
+
+    theme.unset(dynamic_token);
+    assert_eq!(theme.resolve(static_token), MISSING_TOKEN_FALLBACK);
+    assert_eq!(theme.resolve(dynamic_token), MISSING_TOKEN_FALLBACK);
+}

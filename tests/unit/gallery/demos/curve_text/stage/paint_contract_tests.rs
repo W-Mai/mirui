@@ -1,0 +1,151 @@
+use super::*;
+use crate::render::path::PathCmd;
+use crate::render::renderer::{DrawRequest, RenderError, Renderer};
+use crate::test_support::tracked_allocations;
+use crate::ui::theme::WidgetState;
+
+struct Trace {
+    paths: [Option<*const PathCmd>; 3],
+    colors: [Color; 3],
+    transform: Transform,
+    clip: Rect,
+    calls: usize,
+    fail: bool,
+}
+
+impl Renderer for Trace {
+    type TargetState = ();
+
+    fn route(&self, _: &DrawRequest<'_, '_>) -> Result<crate::render::RenderRoute, RenderError> {
+        Ok(crate::render::RenderRoute::Native)
+    }
+
+    fn submit(&mut self, draw: &crate::render::PreparedDraw<'_>) -> Result<(), RenderError> {
+        let request = draw.request();
+        self.calls += 1;
+        if self.fail {
+            return Err(RenderError::BackendFailure);
+        }
+        let DrawCommand::StrokePath {
+            path,
+            transform,
+            paint: Paint::Color(color),
+            ..
+        } = request.command
+        else {
+            panic!("expected a path stroke");
+        };
+        let lane = self
+            .paths
+            .iter()
+            .position(|ptr| *ptr == Some(path.commands().as_ptr()))
+            .unwrap();
+        assert_eq!(Color::from(*color), self.colors[lane]);
+        assert_eq!(*transform, self.transform);
+        assert_eq!(request.clip, self.clip);
+        assert_eq!(request.projective, crate::types::Transform3D::IDENTITY);
+        Ok(())
+    }
+    fn flush(&mut self) -> Result<(), ::mirui::render::RenderError> {
+        Ok(())
+    }
+}
+
+fn assert_resource_contract(render: crate::ui::view::ViewRender) {
+    let mut app = App::headless(1, 1);
+    let model = app.add_model(CurveModel::default()).finish();
+    let node = app.world.spawn_empty();
+    app.world.insert(node, CurveStage { model });
+    let rect = Rect::new(11, 17, 640, 360);
+    let style = Style::default();
+    for step in 0..4 {
+        let mut store = PathStore::new(3).unwrap();
+        let ids = core::array::from_fn(|lane| {
+            store
+                .insert(super::super::geometry::make_lane(lane))
+                .unwrap()
+        });
+        if step == 2 {
+            store.remove(ids[0]).unwrap();
+        }
+        let paths = ids.map(|id| store.get(id).ok().map(|path| path.commands().as_ptr()));
+        app.world.insert_resource(CurvePaths { ids });
+        app.world.insert_resource(store);
+        if step >= 1 {
+            app.world.insert_resource(Theme::light());
+        } else {
+            app.world.insert_resource(Theme::default());
+        }
+        let theme = app.world.resource::<Theme>().unwrap();
+        let colors = LANE_COLORS.map(|token| theme.resolve(token));
+        let expected = 2 * paths.iter().flatten().count();
+        for transform in [
+            Transform::IDENTITY,
+            Transform {
+                m00: Fixed::from_ratio(5, 4),
+                m11: Fixed::from_ratio(3, 4),
+                tx: Fixed::from_int(7),
+                ty: Fixed::from_int(13),
+                ..Transform::IDENTITY
+            },
+        ] {
+            for fail in [false, true] {
+                for _ in 0..2 {
+                    let mut renderer = Trace {
+                        paths,
+                        colors,
+                        transform: transform.compose(&Transform::translate(rect.x, rect.y)),
+                        clip: rect,
+                        calls: 0,
+                        fail,
+                    };
+                    let mut paint = PaintCtx::new(
+                        &mut renderer,
+                        &style,
+                        &rect,
+                        &rect,
+                        transform,
+                        None,
+                        WidgetState::Enabled,
+                    );
+                    assert_eq!(
+                        tracked_allocations(|| render(&app.world, node, &mut paint)),
+                        0
+                    );
+                    assert_eq!(
+                        paint.error(),
+                        if fail && expected != 0 {
+                            Some(RenderError::BackendFailure)
+                        } else {
+                            None
+                        }
+                    );
+                    assert_eq!(
+                        renderer.calls,
+                        if fail {
+                            usize::from(expected != 0)
+                        } else {
+                            expected
+                        }
+                    );
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn curve_paths_view_borrows_current_resources_and_retained_paths_without_allocating() {
+    let view = curve_paths_view();
+    assert_eq!(view.name(), "CurvePaths");
+    assert_eq!(view.priority(), Some(61));
+    assert_eq!(
+        view.component_filter(),
+        Some(crate::ecs::ComponentKey::of::<CurveStage>())
+    );
+    assert_eq!(
+        view.invalidation(),
+        crate::ui::view::ViewInvalidation::Visual
+    );
+    assert_resource_contract(view.render().unwrap());
+}

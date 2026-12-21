@@ -225,53 +225,8 @@ impl Style {
 }
 
 #[cfg(test)]
-mod style_tests {
-    use super::*;
-    use crate::types::Color;
-
-    #[test]
-    fn default_text_color_tracks_on_surface() {
-        let s = Style::default();
-        assert_eq!(s.text_color, None);
-        assert_eq!(
-            Typography::local(&s).text_color,
-            ThemedColor::Token(ColorToken::OnSurface)
-        );
-    }
-
-    #[test]
-    fn default_bg_and_border_are_none() {
-        let s = Style::default();
-        assert!(s.bg_color.is_none());
-        assert!(s.border_color.is_none());
-    }
-
-    #[test]
-    fn set_bg_color_accepts_raw_and_token() {
-        let mut s = Style::default();
-        s.set_bg_color(Color::rgb(1, 2, 3));
-        assert_eq!(s.bg_color, Some(ThemedColor::Raw(Color::rgb(1, 2, 3))));
-        s.set_bg_color(ColorToken::Surface);
-        assert_eq!(s.bg_color, Some(ThemedColor::Token(ColorToken::Surface)));
-    }
-
-    #[test]
-    fn clear_bg_color_resets_to_none() {
-        let mut s = Style::default();
-        s.set_bg_color(Color::rgb(1, 2, 3));
-        s.clear_bg_color();
-        assert!(s.bg_color.is_none());
-    }
-
-    #[test]
-    fn font_size_is_optional_and_never_zero() {
-        let mut style = Style::default();
-        assert_eq!(style.font_size, FontSize::Inherit);
-        assert_eq!(style.set_font_size(24).font_size, FontSize::Pixels(24));
-        assert_eq!(style.set_font_size(0).font_size, FontSize::Pixels(1));
-        assert_eq!(style.clear_font_size().font_size, FontSize::Inherit);
-    }
-}
+#[path = "../../tests/unit/ui/style_tests.rs"]
+mod style_tests;
 
 pub struct Children(pub Vec<crate::ecs::Entity>);
 
@@ -287,88 +242,8 @@ pub struct Parent(pub crate::ecs::Entity);
 impl crate::ecs::Component for Parent {}
 
 #[cfg(test)]
-mod construction_tests {
-    use super::*;
-    use crate::app::App;
-    use crate::ecs::Component;
-
-    struct Tag(u32);
-    impl Component for Tag {}
-
-    #[test]
-    fn closure_children_wire_parent_and_children() {
-        let mut app = App::headless(32, 32);
-        let root = app.spawn_root().id();
-        let (panel, ()) = app.compose(root, |tree| {
-            tree.children(Tag(0), |c| {
-                c.spawn(Tag(1));
-                c.spawn(Tag(2));
-            })
-        });
-        let world = &app.world;
-        let kids = &world.get::<Children>(panel).unwrap().0;
-        assert_eq!(kids.len(), 2);
-        assert_eq!(world.get::<Tag>(kids[0]).unwrap().0, 1);
-        assert_eq!(world.get::<Tag>(kids[1]).unwrap().0, 2);
-        assert_eq!(world.get::<Parent>(kids[0]).unwrap().0, panel);
-        assert_eq!(world.get::<Parent>(kids[1]).unwrap().0, panel);
-        assert!(world.has::<Widget>(panel));
-    }
-
-    #[test]
-    fn nested_closure_children_return_their_results() {
-        let mut app = App::headless(32, 32);
-        let root = app.spawn_root().id();
-        let (panel, (child, leaf)) = app.compose(root, |tree| {
-            tree.children(Tag(0), |c| c.children(Tag(2), |gc| gc.spawn(Tag(3))))
-        });
-        let world = &app.world;
-        assert_eq!(world.get::<Children>(panel).unwrap().0, [child]);
-        assert_eq!(world.get::<Tag>(child).unwrap().0, 2);
-        assert_eq!(world.get::<Children>(child).unwrap().0, [leaf]);
-        assert_eq!(world.get::<Parent>(child).unwrap().0, panel);
-    }
-
-    #[test]
-    fn despawn_subtree_recurses_and_unlinks_parent() {
-        let mut app = App::headless(32, 32);
-        let root = app.spawn_root().id();
-        let (panel, (child, leaf)) = app.compose(root, |tree| {
-            tree.children(Tag(0), |c| {
-                let branch = c.children(Tag(1), |gc| gc.spawn(Tag(9)));
-                c.spawn(Tag(2));
-                branch
-            })
-        });
-        assert_eq!(app.world.get::<Children>(panel).unwrap().0.len(), 2);
-        despawn_subtree(&mut app.world, child);
-        assert!(!app.world.is_alive(child));
-        assert!(!app.world.is_alive(leaf));
-        let kids = &app.world.get::<Children>(panel).unwrap().0;
-        assert_eq!(kids.len(), 1);
-        assert!(!kids.contains(&child));
-    }
-
-    #[test]
-    fn despawn_subtree_clears_named_id() {
-        let mut app = App::headless(32, 32);
-        let root = app.spawn_root().id();
-        let entity = app.compose(root, |tree| tree.spawn((Tag(0), NamedId::new("panel"))));
-        assert_eq!(app.world.find_by_id("panel"), Some(entity));
-        despawn_subtree(&mut app.world, entity);
-        assert!(app.world.find_by_id("panel").is_none());
-    }
-
-    #[test]
-    fn despawn_subtree_on_dead_entity_is_noop() {
-        let mut app = App::headless(32, 32);
-        let root = app.spawn_root().id();
-        let entity = app.compose(root, |tree| tree.spawn(Tag(0)));
-        despawn_subtree(&mut app.world, entity);
-        despawn_subtree(&mut app.world, entity);
-        assert!(!app.world.is_alive(entity));
-    }
-}
+#[path = "../../tests/unit/ui/construction_tests.rs"]
+mod construction_tests;
 
 /// Resolved post-layout rect (cf. `Style.layout` declarations).
 #[mirui::native(component)]
@@ -433,21 +308,5 @@ fn set_position_inner(
 mod keyed_walk_tests;
 
 #[cfg(test)]
-mod position_tests {
-    use super::*;
-    use crate::ui::dirty::Dirty;
-
-    #[test]
-    fn unchanged_position_does_not_invalidate_widget() {
-        let mut world = crate::ecs::World::new();
-        let entity = world.spawn_empty();
-        let mut style = Style::default();
-        style.layout.left = crate::types::Dimension::px(12);
-        style.layout.top = crate::types::Dimension::px(24);
-        world.insert(entity, style);
-
-        set_position(&mut world, entity, 12, 24);
-
-        assert!(!world.has::<Dirty>(entity));
-    }
-}
+#[path = "../../tests/unit/ui/position_tests.rs"]
+mod position_tests;

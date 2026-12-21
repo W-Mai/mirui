@@ -139,15 +139,5 @@ pub fn tune_preview(p: model!(Pace)) -> Entity {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn goal_buttons_and_slider_share_the_same_limits() {
-        let mut run = Pace::new();
-        run.set_goal(15);
-        assert_eq!(run.goal, 20);
-        run.set_goal(65);
-        assert_eq!(run.goal, 60);
-    }
-}
+#[path = "../../../tests/unit/presets/pace/tune.rs"]
+mod tests;

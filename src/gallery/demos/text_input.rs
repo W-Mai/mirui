@@ -72,19 +72,5 @@ where
 pub const DEMO_SIZE: crate::gallery::DemoSize = crate::gallery::DemoSize::at_most(480, 340);
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::ui::Children;
-
-    #[test]
-    fn build_widgets_smoke() {
-        let mut app = App::headless(64, 64);
-        let parent = app.spawn_root().id();
-        app.compose(parent, build_widgets());
-        assert!(
-            app.world
-                .get::<Children>(parent)
-                .is_some_and(|c| !c.0.is_empty()),
-        );
-    }
-}
+#[path = "../../../tests/unit/gallery/demos/text_input.rs"]
+mod tests;

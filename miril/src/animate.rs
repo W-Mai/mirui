@@ -77,13 +77,5 @@ pub fn reject_motion_component_alias(
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn accepts_bare_export_in_either_position() {
-        assert!(syn::parse_str::<AnimateArgs>("export, component = Comp").is_ok());
-        assert!(syn::parse_str::<AnimateArgs>("component = Comp, export").is_ok());
-        assert!(syn::parse_str::<AnimateArgs>("component = Comp, export, export").is_err());
-    }
-}
+#[path = "../tests/unit/animate.rs"]
+mod tests;

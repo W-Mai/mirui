@@ -1,0 +1,494 @@
+use alloc::vec;
+use alloc::vec::Vec;
+
+use super::*;
+use crate::{
+    CHUNK_FILE_HEADER_LEN, CHUNK_TABLE_ENTRY_LEN, ColorFormat, FlatImageInput, ImageChunkInput,
+    crc32, encode_chunk_image, encode_chunks, encode_flat,
+    header::{VERSION_MINOR, chunk_type},
+};
+
+fn flat_source() -> Vec<u8> {
+    encode_flat(&FlatImageInput {
+        width: 2,
+        height: 1,
+        stride: 2,
+        format: ColorFormat::A8,
+        main: &[7, 9],
+        extra: None,
+    })
+}
+
+fn sized_flat_source(format: ColorFormat, width: u32, height: u32, stride: u32) -> Vec<u8> {
+    let main_len = usize::try_from(stride.checked_mul(height).unwrap()).unwrap();
+    let extra_len = usize::try_from(format.extra_size(width, height, stride).unwrap()).unwrap();
+    let main = vec![0x5a; main_len];
+    let extra = vec![0xa5; extra_len];
+    encode_flat(&FlatImageInput {
+        width,
+        height,
+        stride,
+        format,
+        main: &main,
+        extra: if extra.is_empty() { None } else { Some(&extra) },
+    })
+}
+
+fn take_error(result: Result<Document<'_>, DocumentError>) -> DocumentError {
+    match result {
+        Ok(_) => panic!("expected document open failure"),
+        Err(error) => error,
+    }
+}
+
+fn chunk_set<'document, 'source>(
+    document: &'document Document<'source>,
+) -> &'document ChunkSet<'source> {
+    match &document.state {
+        DocumentState::Chunk(chunks) => chunks,
+        _ => panic!("expected CHUNK document"),
+    }
+}
+
+fn source_range(node: &ChunkNode<'_>) -> SourceRange {
+    match &node.payload {
+        PayloadStorage::SourceRange(range) => *range,
+        _ => panic!("expected source-backed payload"),
+    }
+}
+
+fn set_primary(source: &mut [u8], chunk_type: u16) {
+    source[20..22].copy_from_slice(&chunk_type.to_le_bytes());
+    let checksum = crc32(&source[..40]);
+    source[40..44].copy_from_slice(&checksum.to_le_bytes());
+}
+
+fn table_payload_range(source: &[u8], index: usize) -> SourceRange {
+    let entry = CHUNK_FILE_HEADER_LEN + index * CHUNK_TABLE_ENTRY_LEN;
+    let start = table_payload_offset(source, index);
+    let len = u32::from_le_bytes(source[entry + 8..entry + 12].try_into().unwrap()) as usize;
+    SourceRange::checked(start, len, source.len()).unwrap()
+}
+
+fn table_payload_offset(source: &[u8], index: usize) -> usize {
+    let entry = CHUNK_FILE_HEADER_LEN + index * CHUNK_TABLE_ENTRY_LEN;
+    u32::from_le_bytes(source[entry + 4..entry + 8].try_into().unwrap()) as usize
+}
+
+#[test]
+fn flat_image_borrows_padded_rgb565_from_borrowed_and_owned_sources() {
+    let borrowed_source = sized_flat_source(ColorFormat::RGB565, 3, 2, 8);
+    let borrowed_pointer = borrowed_source[FLAT_HEADER_LEN..].as_ptr();
+    let borrowed = Document::open(&borrowed_source).unwrap();
+    let borrowed_image = borrowed.flat_image().unwrap();
+    assert_eq!(borrowed_image.width(), 3);
+    assert_eq!(borrowed_image.height(), 2);
+    assert_eq!(borrowed_image.stride(), 8);
+    assert_eq!(borrowed_image.format(), ColorFormat::RGB565);
+    assert_eq!(borrowed_image.main().len(), 16);
+    assert_eq!(borrowed_image.main().as_ptr(), borrowed_pointer);
+    assert_eq!(borrowed_image.extra(), None);
+
+    let owned_source = sized_flat_source(ColorFormat::RGB565, 3, 2, 8);
+    let owned_pointer = owned_source[FLAT_HEADER_LEN..].as_ptr();
+    let owned = Document::from_vec(owned_source).unwrap();
+    let owned_image = owned.flat_image().unwrap();
+    assert_eq!(owned_image.main().len(), 16);
+    assert_eq!(owned_image.main().as_ptr(), owned_pointer);
+    assert_eq!(owned_image.extra(), None);
+
+    assert_eq!(borrowed.layout(), owned.layout());
+    assert!(matches!(borrowed.state, DocumentState::Flat(_)));
+    assert!(matches!(owned.state, DocumentState::Flat(_)));
+    assert_eq!(borrowed.logical_len, owned.logical_len);
+    assert_eq!(borrowed.next_id, 0);
+    assert_eq!(owned.next_id, 0);
+    assert!(!borrowed.is_dirty());
+    assert!(!owned.is_dirty());
+}
+
+#[test]
+fn owned_source_ranges_survive_document_moves() {
+    fn move_document(document: Document<'_>) -> Document<'_> {
+        document
+    }
+
+    let source = sized_flat_source(ColorFormat::RGB565A8, 3, 2, 8);
+    let main_pointer = source[FLAT_HEADER_LEN..FLAT_HEADER_LEN + 16].as_ptr();
+    let extra_pointer = source[FLAT_HEADER_LEN + 16..].as_ptr();
+    let document = Document::from_vec(source).unwrap();
+    let document = move_document(document);
+    let image = document.flat_image().unwrap();
+
+    assert_eq!(image.format(), ColorFormat::RGB565A8);
+    assert_eq!(image.main().len(), 16);
+    assert_eq!(image.main().as_ptr(), main_pointer);
+    assert_eq!(image.extra().unwrap().len(), 6);
+    assert_eq!(image.extra().unwrap().as_ptr(), extra_pointer);
+}
+
+#[test]
+fn indexed_flat_image_resolves_main_and_palette_source_ranges() {
+    let source = sized_flat_source(ColorFormat::I4, 3, 2, 2);
+    let main_pointer = source[FLAT_HEADER_LEN..FLAT_HEADER_LEN + 4].as_ptr();
+    let palette_pointer = source[FLAT_HEADER_LEN + 4..].as_ptr();
+    let document = Document::open(&source).unwrap();
+    let image = document.flat_image().unwrap();
+
+    assert_eq!(image.format(), ColorFormat::I4);
+    assert_eq!(image.main().len(), 4);
+    assert_eq!(image.main().as_ptr(), main_pointer);
+    assert_eq!(image.extra().unwrap().len(), 64);
+    assert_eq!(image.extra().unwrap().as_ptr(), palette_pointer);
+}
+
+#[test]
+fn empty_flat_planes_resolve_at_valid_boundaries() {
+    let empty_source = sized_flat_source(ColorFormat::A8, 0, 0, 0);
+    let empty_document = Document::open(&empty_source).unwrap();
+    let empty_image = empty_document.flat_image().unwrap();
+    assert!(empty_image.main().is_empty());
+    assert_eq!(
+        empty_image.main().as_ptr(),
+        empty_source[FLAT_HEADER_LEN..].as_ptr()
+    );
+    assert_eq!(empty_image.extra(), None);
+
+    let palette_source = sized_flat_source(ColorFormat::I4, 3, 0, 2);
+    let palette_document = Document::open(&palette_source).unwrap();
+    let palette_image = palette_document.flat_image().unwrap();
+    assert!(palette_image.main().is_empty());
+    assert_eq!(
+        palette_image.main().as_ptr(),
+        palette_source[FLAT_HEADER_LEN..FLAT_HEADER_LEN].as_ptr()
+    );
+    assert_eq!(palette_image.extra().unwrap().len(), 64);
+    assert_eq!(
+        palette_image.extra().unwrap().as_ptr(),
+        palette_source[FLAT_HEADER_LEN..].as_ptr()
+    );
+}
+
+#[test]
+fn borrowed_and_owned_fail_with_the_same_reader_error() {
+    let malformed = vec![0; 8];
+    let borrowed = take_error(Document::open(&malformed));
+    let owned = take_error(Document::from_vec(malformed));
+
+    assert_eq!(borrowed, DocumentError::Read(ReadError::BadMagic));
+    assert_eq!(owned, borrowed);
+}
+
+#[test]
+fn rejects_noncurrent_container_semantics() {
+    let mut higher_minor = flat_source();
+    higher_minor[5] = VERSION_MINOR + 1;
+    let checksum = crc32(&higher_minor[..24]);
+    higher_minor[24..28].copy_from_slice(&checksum.to_le_bytes());
+    assert!(matches!(
+        take_error(Document::open(&higher_minor)),
+        DocumentError::Read(ReadError::UnsupportedVersion { .. })
+    ));
+
+    let mut flagged = flat_source();
+    flagged[7] = 1;
+    let checksum = crc32(&flagged[..24]);
+    flagged[24..28].copy_from_slice(&checksum.to_le_bytes());
+    assert_eq!(
+        take_error(Document::open(&flagged)),
+        DocumentError::Read(ReadError::ReservedNonZero { offset: 7 })
+    );
+}
+
+#[test]
+fn new_has_current_editable_dirty_state_without_a_source() {
+    let document = Document::new();
+
+    assert_eq!(document.layout(), Layout::Chunk);
+    assert_eq!(
+        document.state,
+        DocumentState::Chunk(ChunkSet {
+            chunks: Vec::new(),
+            primary: None,
+            primary_hints: PrimaryHintState::Missing,
+            promoted_flat: None,
+        })
+    );
+    assert!(document.is_dirty());
+    assert_eq!(document.logical_len, 0);
+    assert_eq!(document.next_id, 0);
+    assert!(document.origin.source().is_none());
+    assert!(document.origin_contains_logical_source());
+    assert_eq!(document.flat_image(), None);
+}
+
+#[test]
+fn default_is_an_empty_chunk_document_with_embedded_limits() {
+    let document = Document::default();
+
+    assert_eq!(document.layout(), Layout::Chunk);
+    assert_eq!(document.chunks().len(), 0);
+    assert_eq!(document.primary(), None);
+    assert_eq!(*document.payload_limits(), PayloadLimits::EMBEDDED);
+}
+
+#[test]
+fn document_default_accepts_256_chunks_and_rejects_257() {
+    let chunks = vec![(chunk_type::META, 0, &[][..]); 256];
+    let source = encode_chunks(&chunks);
+    let document = Document::open(&source).unwrap();
+    assert_eq!(chunk_set(&document).chunks.len(), 256);
+    assert_eq!(document.next_id, 256);
+
+    let chunks = vec![(chunk_type::META, 0, &[][..]); 257];
+    let source = encode_chunks(&chunks);
+    assert_eq!(
+        take_error(Document::open(&source)),
+        DocumentError::Read(ReadError::TooManyChunks {
+            count: 257,
+            limit: DEFAULT_MAX_CHUNKS,
+        })
+    );
+}
+
+#[test]
+fn opened_empty_chunk_materializes_an_empty_node_set() {
+    let source = encode_chunks(&[]);
+    let document = Document::open(&source).unwrap();
+
+    assert_eq!(document.layout(), Layout::Chunk);
+    assert_eq!(chunk_set(&document).chunks, []);
+    assert_eq!(chunk_set(&document).primary, None);
+    assert_eq!(document.next_id, 0);
+    assert!(!document.is_dirty());
+    assert_eq!(document.origin.source().unwrap().as_ptr(), source.as_ptr());
+    assert_eq!(document.flat_image(), None);
+}
+
+#[test]
+fn borrowed_and_owned_chunks_keep_table_order_ids_and_source_ranges() {
+    let source = encode_chunks(&[
+        (0xbeef, 0xa500, b"alpha"),
+        (chunk_type::FONT, 0, b"beta"),
+        (chunk_type::FONT, 0, b"gamma"),
+    ]);
+    let expected_ranges = [
+        table_payload_range(&source, 0),
+        table_payload_range(&source, 1),
+        table_payload_range(&source, 2),
+    ];
+    let borrowed = Document::open(&source).unwrap();
+
+    let owned_source = source.clone();
+    let owned_payload_pointer = owned_source[table_payload_offset(&owned_source, 1)..].as_ptr();
+    let owned = Document::from_vec(owned_source).unwrap();
+    let borrowed_chunks = chunk_set(&borrowed);
+    let owned_chunks = chunk_set(&owned);
+
+    assert_eq!(borrowed_chunks.chunks, owned_chunks.chunks);
+    assert_eq!(borrowed_chunks.chunks.len(), 3);
+    assert_eq!(borrowed_chunks.primary, Some(ChunkId::new(0)));
+    assert_eq!(owned_chunks.primary, borrowed_chunks.primary);
+    for (index, node) in borrowed_chunks.chunks.iter().enumerate() {
+        assert_eq!(node.id, ChunkId::new(index as u32));
+        assert_eq!(source_range(node), expected_ranges[index]);
+        assert_eq!(node.capability, RewriteCapability::PRESERVE_ONLY);
+    }
+    assert_eq!(borrowed.next_id, 3);
+    assert_eq!(owned.next_id, 3);
+    assert_eq!(
+        borrowed
+            .origin
+            .resolve(source_range(&borrowed_chunks.chunks[0]))
+            .unwrap()
+            .as_ptr(),
+        source[table_payload_offset(&source, 0)..].as_ptr()
+    );
+    assert_eq!(
+        owned
+            .origin
+            .resolve(source_range(&owned_chunks.chunks[1]))
+            .unwrap()
+            .as_ptr(),
+        owned_payload_pointer
+    );
+}
+
+#[test]
+fn owned_chunk_ranges_survive_document_moves() {
+    fn move_document(document: Document<'_>) -> Document<'_> {
+        document
+    }
+
+    let source = encode_chunks(&[(0xbeef, 0, b"payload")]);
+    let payload_pointer = source[table_payload_offset(&source, 0)..].as_ptr();
+    let document = Document::from_vec(source).unwrap();
+    let document = move_document(document);
+    let node = &chunk_set(&document).chunks[0];
+
+    assert_eq!(
+        document
+            .origin
+            .resolve(source_range(node))
+            .unwrap()
+            .as_ptr(),
+        payload_pointer
+    );
+    assert_eq!(
+        document.origin.resolve(source_range(node)).unwrap(),
+        b"payload"
+    );
+}
+
+#[test]
+fn duplicate_primary_type_selects_the_first_matching_chunk_id() {
+    let mut source = encode_chunks(&[
+        (chunk_type::META, 0, b"meta"),
+        (chunk_type::FONT, 0, b"first"),
+        (chunk_type::FONT, 0, b"second"),
+    ]);
+    set_primary(&mut source, chunk_type::FONT);
+
+    let document = Document::open(&source).unwrap();
+    let chunks = chunk_set(&document);
+    assert_eq!(chunks.primary, Some(ChunkId::new(1)));
+    assert_eq!(chunks.chunks[1].chunk_type, ChunkType::FONT);
+    assert_eq!(chunks.chunks[2].chunk_type, ChunkType::FONT);
+}
+
+#[test]
+fn zero_and_stale_primary_types_map_to_none_without_dropping_chunks() {
+    for primary_type in [0, chunk_type::VECTOR] {
+        let mut source = encode_chunks(&[(chunk_type::META, 0, b"meta")]);
+        set_primary(&mut source, primary_type);
+
+        let document = Document::open(&source).unwrap();
+        let chunks = chunk_set(&document);
+        assert_eq!(chunks.primary, None);
+        assert_eq!(chunks.chunks.len(), 1);
+        assert_eq!(chunks.chunks[0].chunk_type, ChunkType::META);
+    }
+}
+
+#[test]
+fn empty_and_overlapping_payload_ranges_are_retained_exactly() {
+    let empty_source = encode_chunks(&[(chunk_type::META, 0, b"body"), (chunk_type::FONT, 0, b"")]);
+    let empty_document = Document::open(&empty_source).unwrap();
+    let empty_node = &chunk_set(&empty_document).chunks[1];
+    assert_eq!(
+        source_range(empty_node),
+        table_payload_range(&empty_source, 1)
+    );
+    assert!(
+        empty_document
+            .origin
+            .resolve(source_range(empty_node))
+            .unwrap()
+            .is_empty()
+    );
+
+    let mut overlap_source =
+        encode_chunks(&[(chunk_type::META, 0, b"abcd"), (chunk_type::FONT, 0, b"xy")]);
+    let first = table_payload_range(&overlap_source, 0);
+    let first_start = table_payload_offset(&overlap_source, 0);
+    let second_entry = CHUNK_FILE_HEADER_LEN + CHUNK_TABLE_ENTRY_LEN;
+    overlap_source[second_entry + 4..second_entry + 8]
+        .copy_from_slice(&((first_start + 1) as u32).to_le_bytes());
+    overlap_source[second_entry + 8..second_entry + 12].copy_from_slice(&2u32.to_le_bytes());
+
+    let overlap_document = Document::open(&overlap_source).unwrap();
+    let nodes = &chunk_set(&overlap_document).chunks;
+    assert_eq!(source_range(&nodes[0]), first);
+    assert_eq!(
+        source_range(&nodes[1]),
+        table_payload_range(&overlap_source, 1)
+    );
+    assert_eq!(
+        overlap_document
+            .origin
+            .resolve(source_range(&nodes[0]))
+            .unwrap(),
+        b"abcd"
+    );
+    assert_eq!(
+        overlap_document
+            .origin
+            .resolve(source_range(&nodes[1]))
+            .unwrap(),
+        b"bc"
+    );
+}
+
+#[test]
+fn chunk_node_reservation_failure_is_explicit_and_failure_atomic() {
+    let mut chunks = Vec::new();
+    assert_eq!(
+        reserve_chunk_nodes(&mut chunks, usize::MAX),
+        Err(DocumentError::AllocationFailed)
+    );
+    assert!(chunks.is_empty());
+}
+
+#[test]
+fn checked_chunk_id_counter_stops_without_wrapping() {
+    let mut next_id = u32::MAX - 1;
+    assert_eq!(
+        take_next_chunk_id(&mut next_id),
+        Some(ChunkId::new(u32::MAX - 1))
+    );
+    assert_eq!(next_id, u32::MAX);
+    assert_eq!(take_next_chunk_id(&mut next_id), None);
+    assert_eq!(next_id, u32::MAX);
+}
+
+#[test]
+fn chunk_node_size_stays_within_the_embedded_budget() {
+    let size = core::mem::size_of::<ChunkNode>();
+    match core::mem::size_of::<usize>() {
+        4 => assert!(size <= 32),
+        8 => assert!(size <= 48),
+        _ => panic!("unsupported pointer width"),
+    }
+}
+
+#[test]
+fn critical_payloads_are_validated_before_chunk_nodes_are_available() {
+    let malformed = encode_chunks(&[(chunk_type::IMAGE, ChunkFlags::CRITICAL.bits(), b"short")]);
+    assert!(matches!(
+        take_error(Document::open(&malformed)),
+        DocumentError::Read(ReadError::CriticalPayload(_))
+    ));
+
+    let pixels = [1, 2, 3, 4];
+    let mut valid = encode_chunk_image(&ImageChunkInput {
+        width: 2,
+        height: 2,
+        format: ColorFormat::A8,
+        stride: 2,
+        main: &pixels,
+        extra: None,
+    });
+    valid[CHUNK_FILE_HEADER_LEN + 2..CHUNK_FILE_HEADER_LEN + 4]
+        .copy_from_slice(&ChunkFlags::CRITICAL.bits().to_le_bytes());
+    let document = Document::open(&valid).unwrap();
+    let chunks = chunk_set(&document);
+    assert_eq!(chunks.chunks.len(), 1);
+    assert_eq!(chunks.chunks[0].chunk_type, ChunkType::IMAGE);
+    assert!(chunks.chunks[0].flags.is_critical());
+}
+
+#[test]
+fn document_open_uses_exact_length_policy() {
+    for mut source in [flat_source(), encode_chunks(&[])] {
+        let logical_len = source.len();
+        source.extend_from_slice(&[1, 2, 3]);
+
+        assert_eq!(
+            take_error(Document::open(&source)),
+            DocumentError::Read(ReadError::TrailingBytes {
+                logical_len,
+                actual_len: source.len(),
+            })
+        );
+    }
+}
