@@ -21,7 +21,9 @@ fn description_lists_widget_props_and_value_types() {
     assert_eq!((handle.namespace, handle.name), ("mirui", "Handle"));
     assert!(desc.find_type("Pose").is_some());
     assert!(desc.find_type("ProjectedPoint").is_some());
-    assert!(desc.find_type("Tint").is_some());
+    assert!(desc.find_type("WorldRay").is_some());
+    assert!(desc.find_type("CameraPoint").is_some());
+    assert!(desc.find_type("Tint").is_none());
     assert!(desc.find_type("SpriteStackAsset").is_some());
     assert!(desc.find_type("FrameSize").is_some());
     assert!(desc.find_type("TerrainGrid").is_some());
@@ -75,7 +77,12 @@ fn description_lists_widget_props_and_value_types() {
         );
     }
 
-    for cmd in ["stage.attach", "stage.transfer", "stage.set_pose"] {
+    for cmd in [
+        "stage.attach",
+        "stage.transfer",
+        "stage.set_pose",
+        "stage.set_visible",
+    ] {
         assert!(
             desc.commands.iter().any(|c| c.name == cmd),
             "missing command {cmd}"

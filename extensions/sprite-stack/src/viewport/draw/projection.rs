@@ -1,7 +1,7 @@
 use crate::{
     Camera, FrameSize, Pose,
     geometry::trig,
-    raster::{FrameCamera, Projection, SceneCanvas, sprites::StackTransform},
+    raster::{CameraPoint, FrameCamera, Projection, SceneCanvas, sprites::StackTransform},
 };
 use mirui::types::{Fixed, Fixed64, Point, Rect};
 
@@ -14,6 +14,29 @@ pub struct ProjectedPoint {
     pub point: Point,
     pub scale: Fixed,
     pub depth: Fixed,
+}
+
+/// World-space picking ray parameterized by camera depth `t`:
+/// `point(t) = origin + direction * t`. Y is up.
+#[mirui::native]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct WorldRay {
+    pub origin: [Fixed64; 3],
+    pub direction: [Fixed64; 3],
+}
+
+#[mirui::native]
+impl WorldRay {
+    /// Evaluates `origin + direction * t` in world coordinates.
+    pub fn at(&self, t: Fixed64) -> [Fixed64; 3] {
+        let [ox, oy, oz] = self.origin;
+        let [dx, dy, dz] = self.direction;
+        [
+            ox + t.mul_wide(dx),
+            oy + t.mul_wide(dy),
+            oz + t.mul_wide(dz),
+        ]
+    }
 }
 
 /// Maps world X/Y/Z to a screen projection. Y is up.
@@ -47,13 +70,13 @@ fn fixed_in_range(value: Fixed64) -> bool {
 impl ViewProjection {
     pub(in crate::viewport) fn from_frame(camera: FrameCamera, range: Fixed) -> Self {
         let sin_cos = |radians| (Fixed::sin_rad(radians), Fixed::cos_rad(radians));
-        // `FrameCamera.roll` is already handled by 2D `RollMapping` on the output sheet.
+        // `FrameCamera.roll_rad` is already handled by 2D `RollMapping` on the output sheet.
         // Keep 3D camera-space roll at zero here so content viewports never double-roll.
         Self {
             projection: camera.projection,
             origin: camera.position,
-            yaw: sin_cos(camera.yaw),
-            pitch: sin_cos(camera.pitch),
+            yaw: sin_cos(camera.yaw_rad),
+            pitch: sin_cos(camera.pitch_rad),
             roll: (Fixed::ZERO, Fixed::ONE),
             radius: range,
         }
@@ -92,9 +115,9 @@ impl ViewProjection {
         Self {
             projection,
             origin: camera.center,
-            yaw: trig(camera.yaw),
-            pitch: trig(camera.pitch),
-            roll: trig(camera.roll),
+            yaw: trig(camera.yaw_deg),
+            pitch: trig(camera.pitch_deg),
+            roll: trig(camera.roll_deg),
             radius: camera.range,
         }
     }
@@ -121,15 +144,16 @@ impl ViewProjection {
         self.projection
     }
 
-    /// Transforms a world point into camera-space `[right, depth, up]` coordinates.
-    pub fn world_to_camera(&self, world: [Fixed; 3]) -> [Fixed; 3] {
-        self.camera_point(world)
+    /// Transforms a world point into camera-aligned `(right, up, depth)` coordinates.
+    pub fn world_to_camera(&self, world: [Fixed; 3]) -> CameraPoint {
+        CameraPoint::from_internal(self.camera_point(world))
     }
 
     /// Projects a world point into frame pixel coordinates, scale, and camera depth.
     pub fn project_world(&self, world: [Fixed; 3]) -> Option<ProjectedPoint> {
-        let [right, depth, up] = self.camera_point(world);
-        let [x, y, scale, depth] = self.projection.project_camera(right, up, depth)?;
+        let [x, y, scale, depth] = self
+            .projection
+            .project_camera(self.world_to_camera(world))?;
         Some(ProjectedPoint {
             point: Point::new(x, y),
             scale,
@@ -175,55 +199,20 @@ impl ViewProjection {
     /// Projects a 3D world segment into frame pixels, clipping against the near plane
     /// when perspective projection is active.
     pub fn project_segment(&self, a: [Fixed; 3], b: [Fixed; 3]) -> Option<[ProjectedPoint; 2]> {
-        let mut ca = self.camera_point(a);
-        let mut cb = self.camera_point(b);
-        let p = self.projection;
-        if p.perspective.is_zero() {
-            let project = |[right, depth, up]: V3| {
-                let [x, y] = p.screen_point(right, up + p.slope * depth, p.scale);
-                ProjectedPoint {
-                    point: Point::new(x, y),
-                    scale: p.scale,
-                    depth,
-                }
-            };
-            return Some([project(ca), project(cb)]);
-        }
-        let near = Projection::NEAR_DENOMINATOR;
-        let denom = |v: V3| Fixed::ONE + p.apply_perspective(v[1]);
-        let mut da = denom(ca);
-        let mut db = denom(cb);
-        if da < near && db < near {
-            return None;
-        }
-        let clip_edge = |inside: V3, d_in: Fixed, outside: V3, d_out: Fixed| {
-            let units = |v: Fixed| (Fixed64::from(v) * 256).to_int();
-            let near_units = units(near);
-            let in_weight = (units(d_out) - near_units).abs();
-            let out_weight = (units(d_in) - near_units).abs();
-            let total = in_weight + out_weight;
-            core::array::from_fn(|i| {
-                let sum = units(inside[i]) * in_weight + units(outside[i]) * out_weight;
-                Fixed::from_ratio(sum.div_euclid(total) as i32, 256)
-            })
+        let ca = self.camera_point(a);
+        let cb = self.camera_point(b);
+        let (sa, sb) = crate::raster::quads::clip_near_segment(&self.projection, ca, cb)?;
+        let perspective = !self.projection.perspective.is_zero();
+        let into_projected = |[x, y, depth, d]: [Fixed; 4]| ProjectedPoint {
+            point: Point::new(x, y),
+            scale: if perspective {
+                self.projection.scale / d
+            } else {
+                self.projection.scale
+            },
+            depth,
         };
-        if da < near {
-            ca = clip_edge(cb, db, ca, da);
-            da = near;
-        } else if db < near {
-            cb = clip_edge(ca, da, cb, db);
-            db = near;
-        }
-        let project = |[right, depth, up]: V3, d: Fixed| {
-            let scale = p.scale / d;
-            let [x, y] = p.screen_point(right, up + p.slope * depth, scale);
-            ProjectedPoint {
-                point: Point::new(x, y),
-                scale,
-                depth,
-            }
-        };
-        Some([project(ca, da), project(cb, db)])
+        Some([into_projected(sa), into_projected(sb)])
     }
 
     /// World-space eye position for perspective views, or `None` for orthographic views.
@@ -245,9 +234,9 @@ impl ViewProjection {
         }
     }
 
-    /// Unprojects a frame pixel point into a world-space ray `(origin, direction)`
+    /// Unprojects a frame pixel point into a world-space [`WorldRay`]
     /// parameterized by camera depth `t` (`point(t) = origin + direction * t`).
-    pub fn unproject_ray(&self, frame_point: Point) -> Option<([Fixed64; 3], [Fixed64; 3])> {
+    pub fn unproject_ray(&self, frame_point: Point) -> Option<WorldRay> {
         if !self.projection.scale.is_positive() {
             return None;
         }
@@ -265,7 +254,19 @@ impl ViewProjection {
         let origin = core::array::from_fn(|i| Fixed64::from(self.origin[i]) + offset[i]);
         let direction =
             core::array::from_fn(|i| forward[i] + offset[i].mul_wide(self.projection.perspective));
-        Some((origin, direction))
+        Some(WorldRay { origin, direction })
+    }
+
+    /// Unprojects a layout viewport point into a world-space [`WorldRay`] using
+    /// `viewport` and `frame_size` placement.
+    pub fn unproject_viewport_ray(
+        &self,
+        viewport_point: Point,
+        viewport: Rect,
+        frame_size: FrameSize,
+    ) -> Option<WorldRay> {
+        let frame_point = frame_size.frame_point(viewport, viewport_point)?;
+        self.unproject_ray(frame_point)
     }
 
     /// Intersects the unprojected ray through `frame_point` with the horizontal plane `y = plane_y`.
@@ -277,11 +278,31 @@ impl ViewProjection {
         frame_point: Point,
         plane_y: Fixed,
     ) -> Option<[Fixed; 3]> {
-        let (origin, dir) = self.unproject_ray(frame_point)?;
-        if dir[1].is_zero() {
+        let ray = self.unproject_ray(frame_point)?;
+        self.intersect_horizontal_plane(ray, plane_y)
+    }
+
+    /// Unprojects a layout viewport point onto the horizontal world plane `y = plane_y`.
+    ///
+    /// Returns `None` when the viewport or frame size is invalid, the ray is parallel
+    /// to the plane, hits behind the near plane, or lies outside representable `Fixed`
+    /// world coordinates.
+    pub fn unproject_viewport_plane(
+        &self,
+        viewport_point: Point,
+        viewport: Rect,
+        frame_size: FrameSize,
+        plane_y: Fixed,
+    ) -> Option<[Fixed; 3]> {
+        let ray = self.unproject_viewport_ray(viewport_point, viewport, frame_size)?;
+        self.intersect_horizontal_plane(ray, plane_y)
+    }
+
+    fn intersect_horizontal_plane(&self, ray: WorldRay, plane_y: Fixed) -> Option<[Fixed; 3]> {
+        if ray.direction[1].is_zero() {
             return None;
         }
-        let t = (Fixed64::from(plane_y) - origin[1]).div_wide(dir[1]);
+        let t = (Fixed64::from(plane_y) - ray.origin[1]).div_wide(ray.direction[1]);
         let max_t = Fixed64::from_int(1 << 25);
         if t.abs() > max_t {
             return None;
@@ -292,8 +313,8 @@ impl ViewProjection {
                 return None;
             }
         }
-        let wx = origin[0] + t.mul_wide(dir[0]);
-        let wz = origin[2] + t.mul_wide(dir[2]);
+        let wx = ray.origin[0] + t.mul_wide(ray.direction[0]);
+        let wz = ray.origin[2] + t.mul_wide(ray.direction[2]);
         if fixed_in_range(wx) && fixed_in_range(wz) {
             Some([wx.to_fixed(), plane_y, wz.to_fixed()])
         } else {

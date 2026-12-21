@@ -48,8 +48,12 @@ impl ContentStorage {
         output: &'a mut Frame,
     ) -> FrameDraw<'a> {
         let mut camera = view.camera;
-        let rotation = (view.roll || camera.roll != Fixed::ZERO)
-            .then(|| (Fixed::sin_rad(camera.roll), Fixed::cos_rad(camera.roll)));
+        let rotation = (view.roll || camera.roll_rad != Fixed::ZERO).then(|| {
+            (
+                Fixed::sin_rad(camera.roll_rad),
+                Fixed::cos_rad(camera.roll_rad),
+            )
+        });
         let mapping = RollMapping::new(self.size, view.pivot, rotation);
         if mapping.rolled {
             let axis = Fixed::from_int(self.size[0] as i32) / 2;

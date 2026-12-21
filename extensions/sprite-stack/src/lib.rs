@@ -13,7 +13,7 @@ mirui_test_support::install_tracking_allocator!();
 use mirui_test_support::alloc_track as allocations;
 
 pub mod format;
-pub use format::{OrthoShell, PreparedSpriteStack, SparseLevel, StackSample};
+pub use format::{OrthoShell, OrthoShellLevel, PreparedSpriteStack, SparseLevel, StackSample};
 
 #[cfg(feature = "widget")]
 mod asset;
@@ -22,7 +22,7 @@ mod generated;
 #[cfg(feature = "widget")]
 pub mod raster;
 #[cfg(feature = "widget")]
-pub use raster::SolidStack;
+pub use raster::{CameraPoint, SolidStack};
 #[cfg(feature = "widget")]
 mod widget;
 
@@ -52,7 +52,7 @@ pub use terrain::{
     HeightField, HeightFieldHandle, HeightFieldOwned, TerrainCell, TerrainError, TerrainGrid,
 };
 #[cfg(feature = "widget")]
-pub use visual::{LayerEntrance, SampledStyle, SampledVisual, StackVisual, StackVisualInput, Tint};
+pub use visual::{LayerEntrance, SampledStyle, SampledVisual, StackVisual, StackVisualInput};
 
 #[cfg(feature = "widget")]
 mod viewport;
@@ -60,7 +60,7 @@ mod viewport;
 pub use viewport::{
     Camera, ContentFrame, FrameContent, FrameSize, ProjectedPoint, Resolution, SpriteStackPlugin,
     StackViewport, TerrainMember, TerrainTarget, ViewProjection, ViewportCamera, ViewportContent,
-    ViewportOutput, ViewportOverlay, ViewportResolution, ViewportStage, WorldCamera,
+    ViewportOutput, ViewportOverlay, ViewportResolution, ViewportStage, WorldCamera, WorldRay,
 };
 
 /// Native API description and VM thunks of this crate for dynamic modules.
@@ -77,11 +77,13 @@ mod native_api {
             crate::geometry::Geometry,
             crate::viewport::Camera,
             crate::viewport::draw::projection::ProjectedPoint,
+            crate::viewport::draw::projection::WorldRay,
             crate::viewport::resolution::FrameSize,
             crate::viewport::resolution::Resolution,
             crate::viewport::StackViewport,
             crate::widget::LayerSpacing,
             crate::widget::SpriteStack,
+            crate::raster::CameraPoint,
             crate::raster::Projection,
             crate::raster::sprites::SpritePaint,
             crate::raster::sprites::StackTransform,
@@ -90,7 +92,6 @@ mod native_api {
             crate::terrain::TerrainCell,
             crate::visual::sampled::LayerEntrance,
             crate::visual::sampled::SampledStyle,
-            crate::visual::Tint,
             crate::visual::StackVisual,
             crate::visual::SampledVisual,
             crate::visual::StackVisualInput,
@@ -106,11 +107,12 @@ mod native_api {
             crate::widget::SpriteStack,
             crate::viewport::Camera,
             crate::viewport::Default_for_Camera,
+            crate::viewport::draw::projection::WorldRay,
             crate::viewport::resolution::Resolution,
             crate::viewport::resolution::FrameSize,
+            crate::raster::CameraPoint,
             crate::raster::Projection,
             crate::terrain::TerrainGrid,
-            crate::visual::Default_for_Tint,
             crate::visual::StackVisual,
             crate::visual::From_StackVisual_for_StackVisualInput,
             crate::visual::From_SampledVisual_for_StackVisualInput,

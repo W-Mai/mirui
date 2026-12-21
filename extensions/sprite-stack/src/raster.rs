@@ -29,7 +29,129 @@ pub enum BlendMode {
     #[default]
     SourceOver,
     /// Saturating additive compositing weighted by source alpha.
-    Additive,
+    Add,
+}
+
+/// Point in camera-aligned coordinates: `+right`, `+up`, and `+depth` forward.
+#[mirui::native]
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct CameraPoint {
+    pub right: Fixed,
+    pub up: Fixed,
+    pub depth: Fixed,
+}
+
+#[mirui::native]
+impl CameraPoint {
+    /// Creates a camera-space point from explicit `(right, up, depth)` coordinates.
+    pub const fn new(right: Fixed, up: Fixed, depth: Fixed) -> Self {
+        Self { right, up, depth }
+    }
+}
+
+impl CameraPoint {
+    pub(crate) const fn to_internal(self) -> [Fixed; 3] {
+        [self.right, self.depth, self.up]
+    }
+
+    pub(crate) const fn from_internal([right, depth, up]: [Fixed; 3]) -> Self {
+        Self { right, up, depth }
+    }
+}
+
+/// Camera-space 3D ribbon segment draw parameters for [`SceneCanvas::draw_depth_segment`].
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct DepthSegment {
+    /// Segment endpoints in camera coordinates.
+    pub endpoints: [CameraPoint; 2],
+    /// Screen-space ribbon width in pixels (clamped to at least 1 px).
+    pub width_px: Fixed,
+    /// Packed RGBA8888 color.
+    pub color: u32,
+    /// Pixel compositing mode.
+    pub mode: BlendMode,
+    /// Subtracted from interpolated depth for visibility testing and depth writes.
+    pub depth_bias: Fixed,
+    /// Whether visible samples overwrite the scene depth buffer.
+    pub write_depth: bool,
+}
+
+impl DepthSegment {
+    /// Creates a `SourceOver`, non-depth-writing segment with zero depth bias.
+    pub const fn new(start: CameraPoint, end: CameraPoint, width_px: Fixed, color: u32) -> Self {
+        Self {
+            endpoints: [start, end],
+            width_px,
+            color,
+            mode: BlendMode::SourceOver,
+            depth_bias: Fixed::ZERO,
+            write_depth: false,
+        }
+    }
+
+    /// Sets the pixel compositing mode used for visible samples.
+    pub const fn with_mode(mut self, mode: BlendMode) -> Self {
+        self.mode = mode;
+        self
+    }
+
+    /// Sets the depth bias subtracted from interpolated depth before testing and writes.
+    pub const fn with_depth_bias(mut self, depth_bias: Fixed) -> Self {
+        self.depth_bias = depth_bias;
+        self
+    }
+
+    /// Controls whether visible samples overwrite the scene depth buffer.
+    pub const fn with_write_depth(mut self, write_depth: bool) -> Self {
+        self.write_depth = write_depth;
+        self
+    }
+}
+
+/// Camera-space perspective-correct textured quad parameters for [`SceneCanvas::draw_textured_quad`].
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct TexturedQuad {
+    /// Quad corners in camera coordinates, ordered around the perimeter.
+    pub corners: [CameraPoint; 4],
+    /// Per-corner texture coordinates in Q48.16.
+    pub uvs: [[Fixed64; 2]; 4],
+    /// Pixel compositing mode.
+    pub mode: BlendMode,
+    /// Subtracted from interpolated depth for visibility testing and depth writes.
+    pub depth_bias: Fixed,
+    /// Whether visible samples overwrite the scene depth buffer.
+    pub write_depth: bool,
+}
+
+impl TexturedQuad {
+    /// Creates a `SourceOver`, non-depth-writing textured quad with zero depth bias.
+    pub const fn new(corners: [CameraPoint; 4], uvs: [[Fixed64; 2]; 4]) -> Self {
+        Self {
+            corners,
+            uvs,
+            mode: BlendMode::SourceOver,
+            depth_bias: Fixed::ZERO,
+            write_depth: false,
+        }
+    }
+
+    /// Sets the pixel compositing mode used for visible samples.
+    pub const fn with_mode(mut self, mode: BlendMode) -> Self {
+        self.mode = mode;
+        self
+    }
+
+    /// Sets the depth bias subtracted from interpolated depth before testing and writes.
+    pub const fn with_depth_bias(mut self, depth_bias: Fixed) -> Self {
+        self.depth_bias = depth_bias;
+        self
+    }
+
+    /// Controls whether visible samples overwrite the scene depth buffer.
+    pub const fn with_write_depth(mut self, write_depth: bool) -> Self {
+        self.write_depth = write_depth;
+        self
+    }
 }
 
 /// Camera-space projection. A zero reciprocal camera distance gives an orthographic view.
@@ -54,16 +176,16 @@ impl Projection {
     pub fn divide_perspective(&self, value: Fixed) -> Fixed {
         (Fixed64::from_fixed(value) / self.perspective).to_fixed()
     }
-    /// Projects right, up and forward camera coordinates into x, y, pixel scale and depth.
+    /// Projects a camera-space point into `[x, y, scale, depth]`.
     #[native(no_panic = "the denominator is at least `NEAR_DENOMINATOR` when it divides")]
-    pub fn project_camera(&self, right: Fixed, up: Fixed, depth: Fixed) -> Option<[Fixed; 4]> {
-        let denominator = Fixed::ONE + self.apply_perspective(depth);
+    pub fn project_camera(&self, point: CameraPoint) -> Option<[Fixed; 4]> {
+        let denominator = Fixed::ONE + self.apply_perspective(point.depth);
         if denominator < Self::NEAR_DENOMINATOR {
             return None;
         }
         let scale = self.scale / denominator;
-        let [x, y] = self.screen_point(right, up + self.slope * depth, scale);
-        Some([x, y, scale, depth])
+        let [x, y] = self.screen_point(point.right, point.up + self.slope * point.depth, scale);
+        Some([x, y, scale, point.depth])
     }
 }
 /// Owned output texture. Canvas methods require an RGBA8888 frame.
@@ -432,60 +554,26 @@ impl SceneCanvas<'_, '_> {
         }
         true
     }
-    /// Draws a depth-tested 3D camera-space `[right, depth, up]` ribbon segment.
+    /// Draws a depth-tested 3D camera-space ribbon segment.
     ///
     /// Clips against the near plane, interpolates perspective `1/w` depth minus
-    /// `depth_bias`, and rasterizes each pixel at most once using top-left edge ownership.
-    #[allow(clippy::too_many_arguments)]
-    pub fn draw_depth_segment(
-        &mut self,
-        projection: &Projection,
-        a: [Fixed; 3],
-        b: [Fixed; 3],
-        width_px: Fixed,
-        color: u32,
-        mode: BlendMode,
-        depth_bias: Fixed,
-        write_depth: bool,
-    ) {
-        quads::draw_depth_segment(
-            self,
-            projection,
-            a,
-            b,
-            width_px,
-            color,
-            mode,
-            depth_bias,
-            write_depth,
-        );
+    /// `segment.depth_bias`, and rasterizes each pixel at most once using top-left
+    /// edge ownership.
+    pub fn draw_depth_segment(&mut self, projection: &Projection, segment: DepthSegment) {
+        quads::draw_depth_segment(self, projection, segment);
     }
     /// Draws a perspective-correct, depth-tested textured quad from camera-space
-    /// `[right, depth, up]` corners and Q48.16 `uvs`.
+    /// corners and Q48.16 UVs.
     ///
     /// Uses top-left edge ownership to prevent shared-diagonal double blending and
     /// performs Early-Z depth rejection before invoking `sampler(u, v, depth)`.
-    #[allow(clippy::too_many_arguments)]
     pub fn draw_textured_quad(
         &mut self,
         projection: &Projection,
-        corners: [[Fixed; 3]; 4],
-        uvs: [[Fixed64; 2]; 4],
-        mode: BlendMode,
-        depth_bias: Fixed,
-        write_depth: bool,
+        quad: TexturedQuad,
         sampler: impl FnMut(Fixed64, Fixed64, Fixed) -> u32,
     ) {
-        quads::draw_textured_quad(
-            self,
-            projection,
-            corners,
-            uvs,
-            mode,
-            depth_bias,
-            write_depth,
-            sampler,
-        );
+        quads::draw_textured_quad(self, projection, quad, sampler);
     }
     /// Returns None while another tile owns the sample. Outside the virtual bounds the depth is unoccupied.
     pub fn sample_depth(&self, x: i32, y: i32) -> Option<Fixed> {
@@ -632,7 +720,7 @@ fn blend_pixel(dst: u32, src: u32, mode: BlendMode) -> u32 {
                 r | (g << 8) | (b << 16) | (out_a << 24)
             }
         }
-        BlendMode::Additive => {
+        BlendMode::Add => {
             let dst_a = dst >> 24;
             if dst_a == 0 {
                 return src;

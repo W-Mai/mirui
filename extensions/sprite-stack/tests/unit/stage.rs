@@ -41,6 +41,7 @@ enum Edit {
     Spawn(StackVisualInput),
     Attach(Entity, StackVisualInput),
     Transfer(Entity),
+    SetVisible(Entity, bool),
     Leave(Entity),
     Despawn(Entity),
 }
@@ -54,6 +55,9 @@ fn edit_stage(edit: res!(mut Operation), commands: commands!()) {
         Edit::Spawn(visual) => commands.stage(&edit.stage).spawn(Pilot, visual),
         Edit::Attach(entity, visual) => commands.stage(&edit.stage).attach(entity, visual),
         Edit::Transfer(entity) => commands.stage(&edit.stage).transfer(entity),
+        Edit::SetVisible(entity, visible) => {
+            commands.stage(&edit.stage).set_visible(entity, visible)
+        }
         Edit::Leave(entity) => commands.remove::<StackVisual>(entity),
         Edit::Despawn(entity) => commands.despawn(entity),
     }
@@ -682,5 +686,73 @@ fn a_stage_with_members_cannot_be_used_in_another_world() {
     assert_eq!(
         [0, 16, 32].map(|x| pixels.get_pixel(x + 8, 7) == Color::rgb(255, 255, 255)),
         [true, true, false]
+    );
+}
+
+#[test]
+fn stage_commands_set_visible_toggles_rendering_and_validates_membership() {
+    let mut app = App::headless(48, 16);
+    app.add_plugin(crate::SpriteStackPlugin);
+    app.add_system(edit_stage::system());
+    let stage = app.add_model(StackStage::bounded(2)).finish();
+    let other = app.add_model(StackStage::bounded(1)).finish();
+    apply(
+        &mut app,
+        &stage,
+        Edit::Spawn(StackVisual::new(geometry()).into()),
+    )
+    .unwrap();
+    let entity = stage.read(|s| s.with_entities(|members| members[0]));
+    let root = app.spawn_root().id();
+    app.compose(
+        root,
+        viewports(Signal::new(stage.clone()), stage.clone(), other.clone()),
+    );
+    let visible_lit = |app: &mut App<_>| {
+        let frame = app.snapshot().unwrap().unwrap();
+        let pixels = frame.read_pixels().unwrap();
+        pixels.get_pixel(8, 7) == Color::rgb(255, 255, 255)
+    };
+    assert!(visible_lit(&mut app));
+
+    // Hiding via StageCommands::set_visible updates StackVisual, bumps revision, and clears pixels.
+    let rev = stage.revision();
+    apply(&mut app, &stage, Edit::SetVisible(entity, false)).unwrap();
+    assert!(!app.world.get::<StackVisual>(entity).unwrap().is_visible());
+    assert_eq!(stage.revision(), rev + 1);
+    assert!(!visible_lit(&mut app));
+
+    // Redundant hide is a no-op and does not bump revision.
+    apply(&mut app, &stage, Edit::SetVisible(entity, false)).unwrap();
+    assert_eq!(stage.revision(), rev + 1);
+
+    // Showing restores pixels.
+    apply(&mut app, &stage, Edit::SetVisible(entity, true)).unwrap();
+    assert!(app.world.get::<StackVisual>(entity).unwrap().is_visible());
+    assert_eq!(stage.revision(), rev + 2);
+    assert!(visible_lit(&mut app));
+
+    // Wrong stage or non-member entity returns MissingSource; despawned entity returns MissingTarget.
+    assert_eq!(
+        apply(&mut app, &other, Edit::SetVisible(entity, false)),
+        Err(CommandError::Commit(CommandCommitError::MissingSource {
+            entity,
+            source: "stack stage member",
+        }))
+    );
+    let plain = app.world.spawn_empty();
+    assert_eq!(
+        apply(&mut app, &stage, Edit::SetVisible(plain, false)),
+        Err(CommandError::Commit(CommandCommitError::MissingSource {
+            entity: plain,
+            source: "stack stage member",
+        }))
+    );
+    apply(&mut app, &stage, Edit::Despawn(entity)).unwrap();
+    assert_eq!(
+        apply(&mut app, &stage, Edit::SetVisible(entity, true)),
+        Err(CommandError::Commit(CommandCommitError::MissingTarget {
+            entity,
+        }))
     );
 }

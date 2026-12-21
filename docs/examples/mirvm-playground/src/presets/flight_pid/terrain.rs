@@ -272,9 +272,9 @@ pub fn sync_stage(
 pub fn chase_camera(x: Fixed, z: Fixed, alt: Fixed) -> Camera {
     Camera {
         center: [x / 3, alt - Fixed::from(5), z + Fixed::from(9)],
-        yaw: CAMERA_YAW_DEG.into(),
-        pitch: CAMERA_PITCH_DEG.into(),
-        roll: Fixed::ZERO,
+        yaw_deg: CAMERA_YAW_DEG.into(),
+        pitch_deg: CAMERA_PITCH_DEG.into(),
+        roll_deg: Fixed::ZERO,
         scale: CAMERA_SCALE.into(),
         focal_distance: Some(140.into()),
         range: 86.into(),
@@ -284,9 +284,9 @@ pub fn chase_camera(x: Fixed, z: Fixed, alt: Fixed) -> Camera {
 pub fn overhead_camera(x: Fixed, z: Fixed) -> Camera {
     Camera {
         center: [x / 2, Fixed::ZERO, z + Fixed::from(10)],
-        yaw: Fixed::ZERO,
-        pitch: 62.into(),
-        roll: Fixed::ZERO,
+        yaw_deg: Fixed::ZERO,
+        pitch_deg: 62.into(),
+        roll_deg: Fixed::ZERO,
         scale: 1.05.into(),
         focal_distance: Some(180.into()),
         range: 92.into(),

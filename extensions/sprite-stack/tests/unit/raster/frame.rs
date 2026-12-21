@@ -212,7 +212,7 @@ fn post_tile_sees_rendered_depth_in_color_pass_and_skips_depth_pass() {
 
 #[test]
 fn translucent_runs_after_opaque_before_post_tile_only_in_color_pass_and_matches_across_tiles() {
-    use super::super::BlendMode;
+    use super::super::{BlendMode, CameraPoint, DepthSegment, TexturedQuad};
     use core::cell::Cell;
 
     struct TranslucentScene {
@@ -257,57 +257,64 @@ fn translucent_runs_after_opaque_before_post_tile_only_in_color_pass_and_matches
             // Translucent 3D laser crossing the 32x32 tile boundary AND the opaque wall.
             tile.draw_depth_segment(
                 &self.projection,
-                [
-                    Fixed::from_int(-20),
-                    Fixed::from_int(4),
-                    Fixed::from_int(-10),
-                ],
-                [
-                    Fixed::from_int(20),
-                    Fixed::from_int(20),
-                    Fixed::from_int(10),
-                ],
-                Fixed::from_int(5),
-                u32::from_le_bytes([255, 100, 40, 140]),
-                BlendMode::SourceOver,
-                Fixed::ZERO,
-                false,
+                DepthSegment::new(
+                    CameraPoint::new(
+                        Fixed::from_int(-20),
+                        Fixed::from_int(-10),
+                        Fixed::from_int(4),
+                    ),
+                    CameraPoint::new(
+                        Fixed::from_int(20),
+                        Fixed::from_int(10),
+                        Fixed::from_int(20),
+                    ),
+                    Fixed::from_int(5),
+                    u32::from_le_bytes([255, 100, 40, 140]),
+                ),
             );
             // Translucent textured glass panel crossing tile boundaries.
             tile.draw_textured_quad(
                 &self.projection,
-                [
+                TexturedQuad::new(
                     [
-                        Fixed::from_int(-16),
-                        Fixed::from_int(8),
-                        Fixed::from_int(-8),
+                        CameraPoint::new(
+                            Fixed::from_int(-16),
+                            Fixed::from_int(-8),
+                            Fixed::from_int(8),
+                        ),
+                        CameraPoint::new(
+                            Fixed::from_int(16),
+                            Fixed::from_int(-8),
+                            Fixed::from_int(16),
+                        ),
+                        CameraPoint::new(
+                            Fixed::from_int(16),
+                            Fixed::from_int(8),
+                            Fixed::from_int(16),
+                        ),
+                        CameraPoint::new(
+                            Fixed::from_int(-16),
+                            Fixed::from_int(8),
+                            Fixed::from_int(8),
+                        ),
                     ],
                     [
-                        Fixed::from_int(16),
-                        Fixed::from_int(16),
-                        Fixed::from_int(-8),
+                        [mirui::types::Fixed64::ZERO, mirui::types::Fixed64::ZERO],
+                        [
+                            mirui::types::Fixed64::from_int(32),
+                            mirui::types::Fixed64::ZERO,
+                        ],
+                        [
+                            mirui::types::Fixed64::from_int(32),
+                            mirui::types::Fixed64::from_int(32),
+                        ],
+                        [
+                            mirui::types::Fixed64::ZERO,
+                            mirui::types::Fixed64::from_int(32),
+                        ],
                     ],
-                    [Fixed::from_int(16), Fixed::from_int(16), Fixed::from_int(8)],
-                    [Fixed::from_int(-16), Fixed::from_int(8), Fixed::from_int(8)],
-                ],
-                [
-                    [mirui::types::Fixed64::ZERO, mirui::types::Fixed64::ZERO],
-                    [
-                        mirui::types::Fixed64::from_int(32),
-                        mirui::types::Fixed64::ZERO,
-                    ],
-                    [
-                        mirui::types::Fixed64::from_int(32),
-                        mirui::types::Fixed64::from_int(32),
-                    ],
-                    [
-                        mirui::types::Fixed64::ZERO,
-                        mirui::types::Fixed64::from_int(32),
-                    ],
-                ],
-                BlendMode::Additive,
-                Fixed::ZERO,
-                false,
+                )
+                .with_mode(BlendMode::Add),
                 |u, v, _| {
                     let stripe = ((u.to_int() + v.to_int()) & 4) != 0;
                     if stripe {
@@ -402,7 +409,7 @@ fn translucent_runs_after_opaque_before_post_tile_only_in_color_pass_and_matches
 
 #[test]
 fn parallel_rows_and_mapped_match_serial_bit_for_bit_across_worker_counts() {
-    use super::super::{BlendMode, SolidStack, sprites::StackTransform};
+    use super::super::{CameraPoint, DepthSegment, SolidStack, sprites::StackTransform};
     use crate::{PreparedSpriteStack, SparseLevel, StackSample};
 
     const VOXELS: &[StackSample] = &[
@@ -514,13 +521,12 @@ fn parallel_rows_and_mapped_match_serial_bit_for_bit_across_worker_counts() {
             solid.draw(tile, &proj, &transform, |rgba, _| u32::from_le_bytes(rgba));
             tile.draw_depth_segment(
                 &proj,
-                [Fixed::from_int(-4), Fixed::from_int(6), Fixed::from_int(-4)],
-                [Fixed::from_int(4), Fixed::from_int(10), Fixed::from_int(4)],
-                Fixed::from_int(3),
-                u32::from_le_bytes([255, 220, 40, 180]),
-                BlendMode::SourceOver,
-                Fixed::ZERO,
-                false,
+                DepthSegment::new(
+                    CameraPoint::new(Fixed::from_int(-4), Fixed::from_int(-4), Fixed::from_int(6)),
+                    CameraPoint::new(Fixed::from_int(4), Fixed::from_int(4), Fixed::from_int(10)),
+                    Fixed::from_int(3),
+                    u32::from_le_bytes([255, 220, 40, 180]),
+                ),
             );
             Ok(())
         };

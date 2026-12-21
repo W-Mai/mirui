@@ -14,7 +14,7 @@ use mirui::{
     render::RenderError,
 };
 use objects::{ObjectSource, ObjectWork, Projected};
-pub use projection::{ProjectedPoint, ViewProjection};
+pub use projection::{ProjectedPoint, ViewProjection, WorldRay};
 
 const BAND: usize = 16;
 
@@ -126,9 +126,9 @@ impl DefaultRenderer {
         Ok(FrameCamera {
             projection,
             position: camera.center,
-            yaw: radians(camera.yaw),
-            pitch: radians(camera.pitch),
-            roll: radians(camera.roll),
+            yaw_rad: radians(camera.yaw_deg),
+            pitch_rad: radians(camera.pitch_deg),
+            roll_rad: radians(camera.roll_deg),
         })
     }
 

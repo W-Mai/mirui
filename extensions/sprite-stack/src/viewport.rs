@@ -29,7 +29,7 @@ pub use content::{
     ContentFrame, FrameContent, TerrainMember, TerrainTarget, ViewportContent, ViewportOutput,
     WorldCamera,
 };
-pub use draw::{ProjectedPoint, ViewProjection};
+pub use draw::{ProjectedPoint, ViewProjection, WorldRay};
 pub use overlay::ViewportOverlay;
 
 /// Camera around a world point or a moving object. Positive pitch looks down.
@@ -37,10 +37,12 @@ pub use overlay::ViewportOverlay;
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct Camera {
     pub center: [Fixed; 3],
-    pub yaw: Fixed,
-    pub pitch: Fixed,
+    /// Rotation about the world Y axis, in degrees.
+    pub yaw_deg: Fixed,
+    /// Pitch angle in degrees, with positive values looking down.
+    pub pitch_deg: Fixed,
     /// Camera roll about its forward axis, in degrees.
-    pub roll: Fixed,
+    pub roll_deg: Fixed,
     pub scale: Fixed,
     /// Distance from the eye to the center plane in world units. None uses orthographic projection.
     pub focal_distance: Option<Fixed>,
@@ -52,9 +54,9 @@ impl Default for Camera {
     fn default() -> Self {
         Self {
             center: [Fixed::ZERO; 3],
-            yaw: Fixed::ZERO,
-            pitch: Fixed::from_int(35),
-            roll: Fixed::ZERO,
+            yaw_deg: Fixed::ZERO,
+            pitch_deg: Fixed::from_int(35),
+            roll_deg: Fixed::ZERO,
             scale: Fixed::ONE,
             focal_distance: None,
             range: Fixed::from_int(64),
@@ -65,7 +67,7 @@ impl Default for Camera {
 impl Camera {
     pub fn overhead() -> Self {
         Self {
-            pitch: Fixed::from_int(90),
+            pitch_deg: Fixed::from_int(90),
             ..Self::default()
         }
     }

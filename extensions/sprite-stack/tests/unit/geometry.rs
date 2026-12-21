@@ -1,8 +1,7 @@
 use super::*;
 use crate::{
     Camera, Geometry, PreparedSpriteStack, SolidStack, SparseLevel, SpriteStackPlugin, StackSample,
-    StackStage, StackStageCommands, StackStageHandle, StackViewport, StackVisual, Tint,
-    allocations,
+    StackStage, StackStageCommands, StackStageHandle, StackViewport, StackVisual, allocations,
 };
 use mirui::types::{Color, Fixed};
 
@@ -92,7 +91,7 @@ fn pose_compose_matches_exact_3d_rigid_hierarchy_and_gimbal_lock() {
 
 #[test]
 fn material_stacks_palette_tint_and_flash_with_independent_preserve_from() {
-    use crate::visual::Material;
+    use crate::visual::{Material, Tint};
 
     static RECOLOR: [[u8; 4]; 3] = [
         [200, 40, 40, 255],
@@ -219,9 +218,9 @@ fn anisotropic_scale_renders_solid_prepared_and_sampled_without_holes_and_hidden
     let solid = mirui::core::cache::Handle::new(SolidStack::new(&MODEL, 1024).unwrap());
     let camera = Camera {
         center: [Fixed::ZERO; 3],
-        yaw: Fixed::from_int(25),
-        pitch: Fixed::from_int(35),
-        roll: Fixed::ZERO,
+        yaw_deg: Fixed::from_int(25),
+        pitch_deg: Fixed::from_int(35),
+        roll_deg: Fixed::ZERO,
         scale: Fixed::from_int(4),
         focal_distance: Some(Fixed::from_int(60)),
         range: Fixed::from_int(64),
@@ -310,7 +309,7 @@ fn anisotropic_scale_renders_solid_prepared_and_sampled_without_holes_and_hidden
         );
         // Force a real camera redraw in steady state: must allocate 0 bytes.
         let mut next_camera = camera;
-        next_camera.yaw = Fixed::from_int(30);
+        next_camera.yaw_deg = Fixed::from_int(30);
         camera_signal.set(next_camera);
         app.tick();
         let allocs = allocations::tracked_allocations(|| {

@@ -363,13 +363,14 @@ impl GeneratedStack {
 /// Opt-in orthographic surface shell built by culling interior voxels enclosed
 /// by a complete 3×3×3 (26-neighbor) solid block in base level 0.
 ///
+/// [`OrthoShell::level`] returns a distinct [`OrthoShellLevel`] view rather
+/// than a [`SparseLevel`], making it a compile-time error to feed a shelled
+/// level into [`PreparedSpriteStack::new`] or `SolidStack::new`.
+///
 /// # Limitations
 /// - Valid **only** for orthographic projections at cell scale `<= 7/8` px/cell
 ///   with unit layer spacing (`spacing_q8 == 256`). Perspective projections or
 ///   magnified views can expose interior seams through culled cells.
-/// - **Never** pass a shelled level to [`crate::SolidStack::new`]: removed
-///   interior cells appear as empty air and cause `SolidStack` to emit ~2×
-///   hidden internal faces.
 /// - Never replaces [`PreparedSpriteStack`] level 0 by default; callers opt in
 ///   explicitly when orthographic cell scale qualifies.
 #[derive(Debug)]
@@ -380,10 +381,60 @@ pub struct OrthoShell {
     storage_bytes: usize,
 }
 
+/// Borrowed read-only surface-shell view of an [`OrthoShell`] for orthographic
+/// renderers.
+///
+/// Distinct from [`SparseLevel`] so a shelled level with culled interior cells
+/// cannot accidentally be used where a solid volume is required (such as
+/// perspective [`PreparedSpriteStack::new`] or `SolidStack::new`):
+///
+/// ```compile_fail,E0308
+/// use mirui_sprite_stack::{OrthoShell, PreparedSpriteStack, SparseLevel, StackSample};
+///
+/// let sample = [StackSample { x: 0, y: 0, color: 0 }];
+/// let palette = [[255; 4]];
+/// let base = SparseLevel::new(1, &[0, 1], &sample).unwrap();
+/// let levels = [base];
+/// let stack = PreparedSpriteStack::new([1, 1, 1], [0; 3], 256, &palette, &levels).unwrap();
+/// let shell = OrthoShell::from_prepared(&stack, 4096).unwrap();
+/// let bad_levels = [shell.level()];
+/// let _ = PreparedSpriteStack::new([1, 1, 1], [0; 3], 256, &palette, &bad_levels);
+/// ```
+#[derive(Clone, Copy, Debug)]
+pub struct OrthoShellLevel<'a>(SparseLevel<'a>);
+
+impl<'a> OrthoShellLevel<'a> {
+    /// Cell stride in base-level pixels (always `1` for an orthographic shell).
+    pub const fn step(self) -> u16 {
+        self.0.step()
+    }
+
+    /// Number of layers in the shelled stack, including empty layers.
+    pub const fn layer_count(self) -> usize {
+        self.0.layer_count()
+    }
+
+    /// Returns the retained surface samples for `index`, or `None` if out of range.
+    pub fn layer(self, index: usize) -> Option<&'a [StackSample]> {
+        self.0.layer(index)
+    }
+
+    /// Returns the two sample bounds, using the precomputed index.
+    /// An empty half has its minimum greater than its maximum.
+    pub fn layer_bounds(self, layer: usize) -> Option<[[[u8; 2]; 2]; 2]> {
+        self.0.layer_bounds(layer)
+    }
+
+    #[cfg(test)]
+    fn measure_bounds(self, layer: usize) -> LayerBounds {
+        self.0.measure_bounds(layer)
+    }
+}
+
 impl OrthoShell {
     /// Builds an opt-in 3×3×3 surface shell from `stack`'s full-resolution level 0
-    /// within `budget_bytes` (covering both temporary occupancy bitsets and the
-    /// retained shell storage).
+    /// within `budget_bytes` (strictly bounding peak heap allocation across both
+    /// temporary occupancy bitsets and retained shell storage).
     ///
     /// Rejects stacks whose layer spacing is not unit (`256`) or whose base level
     /// has `step != 1`.
@@ -401,7 +452,11 @@ impl OrthoShell {
     }
 
     /// Builds an opt-in 3×3×3 surface shell from a unit-step [`SparseLevel`]
-    /// whose coordinates lie inside `extent = [width, height, layers]` (`1..=256`).
+    /// whose coordinates lie inside `extent = [width, height, layers]`
+    /// (`width`/`height` in `1..=256`, `layers` in `1..=u16::MAX`).
+    ///
+    /// Peak live heap usage across temporary occupancy storage and output buffers
+    /// never exceeds `budget_bytes`.
     pub fn from_level(
         extent: [u16; 3],
         source: SparseLevel<'_>,
@@ -435,6 +490,13 @@ impl OrthoShell {
         rows.try_reserve_exact(total_words)
             .map_err(|_| Allocation)?;
         rows.resize(total_words, 0u64);
+        let rows_bytes = rows
+            .capacity()
+            .checked_mul(size_of::<u64>())
+            .ok_or(Budget)?;
+        if rows_bytes > budget_bytes {
+            return Err(Budget);
+        }
 
         let mut total_samples = 0usize;
         for z in 0..layers {
@@ -472,24 +534,15 @@ impl OrthoShell {
         }
 
         // Count retained surface samples first so exact-capacity output fits tightly in budget.
-        let mut retained_count = 0usize;
-        for z in 0..layers {
-            let mut cached_key = usize::MAX;
-            let mut interior = 0u64;
-            for &s in source.layer(z).ok_or(Invalid)? {
-                let x = usize::from(s.x);
-                let y = usize::from(s.y);
-                let w = x >> 6;
-                let key = (y << 2) | w;
-                if cached_key != key {
-                    cached_key = key;
-                    interior = interior_word(&rows, z, y, w, row_words, layer_stride);
-                }
-                if interior & (1u64 << (x & 63)) == 0 {
-                    retained_count += 1;
-                }
-            }
-        }
+        let retained_count = visit_surface_samples(
+            source,
+            &rows,
+            layers,
+            row_words,
+            layer_stride,
+            |_| {},
+            |_| {},
+        )?;
         debug_assert!(retained_count <= total_samples);
 
         let offsets_bytes = (layers + 1).checked_mul(size_of::<usize>()).ok_or(Budget)?;
@@ -497,11 +550,17 @@ impl OrthoShell {
             .checked_mul(size_of::<StackSample>())
             .ok_or(Budget)?;
         let bounds_bytes = layers.checked_mul(size_of::<LayerBounds>()).ok_or(Budget)?;
+        // Peak heap while populating `offsets` and `samples` includes `rows`.
+        // `rows` is dropped before allocating `bounds`, so final peak is `final_bytes`.
+        let fill_peak_bytes = rows_bytes
+            .checked_add(offsets_bytes)
+            .and_then(|v| v.checked_add(samples_bytes))
+            .ok_or(Budget)?;
         let final_bytes = offsets_bytes
             .checked_add(samples_bytes)
             .and_then(|v| v.checked_add(bounds_bytes))
             .ok_or(Budget)?;
-        if final_bytes > budget_bytes {
+        if fill_peak_bytes > budget_bytes || final_bytes > budget_bytes {
             return Err(Budget);
         }
 
@@ -513,25 +572,42 @@ impl OrthoShell {
         samples
             .try_reserve_exact(retained_count)
             .map_err(|_| Allocation)?;
+        let actual_offsets_bytes = offsets
+            .capacity()
+            .checked_mul(size_of::<usize>())
+            .ok_or(Budget)?;
+        let actual_samples_bytes = samples
+            .capacity()
+            .checked_mul(size_of::<StackSample>())
+            .ok_or(Budget)?;
+        let actual_fill_peak = rows_bytes
+            .checked_add(actual_offsets_bytes)
+            .and_then(|v| v.checked_add(actual_samples_bytes))
+            .ok_or(Budget)?;
+        if actual_fill_peak > budget_bytes {
+            return Err(Budget);
+        }
         offsets.push(0);
 
-        for z in 0..layers {
-            let mut cached_key = usize::MAX;
-            let mut interior = 0u64;
-            for &s in source.layer(z).ok_or(Invalid)? {
-                let x = usize::from(s.x);
-                let y = usize::from(s.y);
-                let w = x >> 6;
-                let key = (y << 2) | w;
-                if cached_key != key {
-                    cached_key = key;
-                    interior = interior_word(&rows, z, y, w, row_words, layer_stride);
-                }
-                if interior & (1u64 << (x & 63)) == 0 {
-                    samples.push(s);
-                }
-            }
-            offsets.push(samples.len());
+        visit_surface_samples(
+            source,
+            &rows,
+            layers,
+            row_words,
+            layer_stride,
+            |s| samples.push(s),
+            |end| offsets.push(end),
+        )?;
+
+        // Release temporary occupancy bitset before allocating spatial layer bounds.
+        drop(rows);
+
+        if actual_offsets_bytes
+            .checked_add(actual_samples_bytes)
+            .and_then(|v| v.checked_add(bounds_bytes))
+            .is_none_or(|n| n > budget_bytes)
+        {
+            return Err(Budget);
         }
 
         let unindexed = SparseLevel::new(1, &offsets, &samples).ok_or(Invalid)?;
@@ -539,9 +615,14 @@ impl OrthoShell {
         bounds.try_reserve_exact(layers).map_err(|_| Allocation)?;
         bounds.extend((0..layers).map(|layer| unindexed.measure_bounds(layer)));
 
-        let storage_bytes = offsets.capacity() * size_of::<usize>()
-            + samples.capacity() * size_of::<StackSample>()
-            + bounds.capacity() * size_of::<LayerBounds>();
+        let actual_bounds_bytes = bounds
+            .capacity()
+            .checked_mul(size_of::<LayerBounds>())
+            .ok_or(Budget)?;
+        let storage_bytes = actual_offsets_bytes
+            .checked_add(actual_samples_bytes)
+            .and_then(|v| v.checked_add(actual_bounds_bytes))
+            .ok_or(Budget)?;
         if storage_bytes > budget_bytes {
             return Err(Budget);
         }
@@ -554,14 +635,14 @@ impl OrthoShell {
         })
     }
 
-    /// Borrow the pre-indexed sparse level for orthographic rendering at cell scale `<= 7/8`.
-    pub fn level(&self) -> SparseLevel<'_> {
-        SparseLevel {
+    /// Borrow the pre-indexed orthographic surface shell level.
+    pub fn level(&self) -> OrthoShellLevel<'_> {
+        OrthoShellLevel(SparseLevel {
             step: 1,
             offsets: &self.offsets,
             samples: &self.samples,
             bounds: Some(&self.bounds),
-        }
+        })
     }
 
     /// Number of retained surface voxels in this shell.
@@ -573,6 +654,38 @@ impl OrthoShell {
     pub fn storage_bytes(&self) -> usize {
         self.storage_bytes
     }
+}
+
+fn visit_surface_samples(
+    source: SparseLevel<'_>,
+    rows: &[u64],
+    layers: usize,
+    row_words: usize,
+    layer_stride: usize,
+    mut on_sample: impl FnMut(StackSample),
+    mut on_layer_end: impl FnMut(usize),
+) -> Result<usize, GeneratedError> {
+    let mut emitted = 0usize;
+    for z in 0..layers {
+        let mut cached_key = usize::MAX;
+        let mut interior = 0u64;
+        for &s in source.layer(z).ok_or(GeneratedError::Invalid)? {
+            let x = usize::from(s.x);
+            let y = usize::from(s.y);
+            let w = x >> 6;
+            let key = (y << 2) | w;
+            if cached_key != key {
+                cached_key = key;
+                interior = interior_word(rows, z, y, w, row_words, layer_stride);
+            }
+            if interior & (1u64 << (x & 63)) == 0 {
+                on_sample(s);
+                emitted += 1;
+            }
+        }
+        on_layer_end(emitted);
+    }
+    Ok(emitted)
 }
 
 #[inline]

@@ -98,7 +98,7 @@ fn tilted_field_range_is_centered_in_its_own_grid() {
     let camera = ViewProjection::from_camera(
         Camera {
             center: [8.into(), 100.into(), 0.into()],
-            pitch: 0.into(),
+            pitch_deg: 0.into(),
             range: 4.into(),
             ..Camera::default()
         },
@@ -169,8 +169,8 @@ fn band_culling_preserves_rasterized_cells_at_fractional_and_edge_on_views() {
     let mut culled = 0;
     for pitch in [-34, 0, 29, 90] {
         let camera = Camera {
-            yaw: Fixed::from_int(33),
-            pitch: Fixed::from_int(pitch),
+            yaw_deg: Fixed::from_int(33),
+            pitch_deg: Fixed::from_int(pitch),
             scale: Fixed::from_ratio(17, 4),
             ..Camera::default()
         };
@@ -226,9 +226,9 @@ fn rolled_camera_field_rays_match_projected_quads() {
     let color = u32::from_le_bytes([77, 77, 77, 255]);
     let view = ViewProjection::from_camera(
         Camera {
-            yaw: Fixed::from_int(15),
-            pitch: Fixed::from_int(30),
-            roll: Fixed::from_int(25),
+            yaw_deg: Fixed::from_int(15),
+            pitch_deg: Fixed::from_int(30),
+            roll_deg: Fixed::from_int(25),
             scale: Fixed::from_int(2),
             focal_distance: Some(Fixed::from_int(80)),
             range: Fixed::from_int(1200),

@@ -1,5 +1,5 @@
 //! Camera-space sampling and coverage for sparse indexed sprite layers.
-use super::{Canvas, Projection, SceneCanvas};
+use super::{CameraPoint, Canvas, Projection, SceneCanvas};
 use crate::{PreparedSpriteStack, SparseLevel, StackSample};
 use alloc::vec::Vec;
 use core::mem::size_of;
@@ -120,17 +120,17 @@ impl VoxelScratch {
 
     /// Exact byte budget required for both the 64-slot perspective footprint cache
     /// and steep-angle exposed-face scratch up to `max_extent = [width, height, layers]`.
+    ///
+    /// Returns `None` when any axis is zero or exceeds `256`. Use
+    /// [`Self::perspective_bytes`] for perspective-only scratch.
     pub const fn required_bytes(max_extent: [u16; 3]) -> Option<usize> {
         let w = max_extent[0] as usize;
         let h = max_extent[1] as usize;
         let l = max_extent[2] as usize;
-        let base = Self::perspective_bytes();
-        if w == 0 || h == 0 || l == 0 {
-            return Some(base);
-        }
-        if w > 256 || h > 256 || l > 256 {
+        if w == 0 || h == 0 || l == 0 || w > 256 || h > 256 || l > 256 {
             return None;
         }
+        let base = Self::perspective_bytes();
         let Some(vol) = (w + 2).checked_mul(h + 2) else {
             return None;
         };
@@ -153,16 +153,41 @@ impl VoxelScratch {
         total.checked_add(max_face)
     }
 
+    fn alloc_footprints() -> Result<Vec<Footprint<64>>, RenderError> {
+        let mut footprints = Vec::new();
+        footprints
+            .try_reserve_exact(SCRATCH_FOOTPRINT_SLOTS)
+            .map_err(|_| RenderError::MissingWorkspace)?;
+        footprints.resize(SCRATCH_FOOTPRINT_SLOTS, Footprint::EMPTY);
+        Ok(footprints)
+    }
+
     /// Allocates only the 64-slot perspective footprint cache within `budget_bytes`.
     pub fn perspective_only(budget_bytes: usize) -> Result<Self, RenderError> {
-        Self::new([0, 0, 0], budget_bytes)
+        let required_bytes = Self::perspective_bytes();
+        if required_bytes > budget_bytes {
+            return Err(RenderError::InsufficientWorkspace {
+                required_bytes,
+                capacity_bytes: budget_bytes,
+            });
+        }
+        Ok(Self {
+            footprints: Self::alloc_footprints()?,
+            footprint_gen: 0,
+            volume: Vec::new(),
+            cells: Vec::new(),
+            max_extent: [0, 0, 0],
+            #[cfg(test)]
+            steep_unpacks: 0,
+        })
     }
 
     /// Allocates reusable scratch storage supporting steep-angle face rasterization
-    /// up to `max_extent = [width, height, layers]` (each `<= 256`) and a 64-slot
+    /// up to `max_extent = [width, height, layers]` (each in `1..=256`) and a 64-slot
     /// perspective footprint cache, bounded strictly by `budget_bytes`.
     ///
-    /// Pass `[0, 0, 0]` for `max_extent` to allocate only the perspective cache.
+    /// Rejects any zero or out-of-range axis with [`RenderError::InvalidGeometry`].
+    /// Use [`Self::perspective_only`] when steep-angle scratch is not needed.
     pub fn new(max_extent: [u16; 3], budget_bytes: usize) -> Result<Self, RenderError> {
         let Some(required_bytes) = Self::required_bytes(max_extent) else {
             return Err(RenderError::InvalidGeometry);
@@ -173,38 +198,27 @@ impl VoxelScratch {
                 capacity_bytes: budget_bytes,
             });
         }
-        let mut footprints = Vec::new();
-        footprints
-            .try_reserve_exact(SCRATCH_FOOTPRINT_SLOTS)
+        let footprints = Self::alloc_footprints()?;
+        let [w, h, l] = max_extent.map(usize::from);
+        let vol_len = (w + 2) * (h + 2) * (l + 2);
+        let face_len = (w * h).max(h * l).max(w * l);
+        let mut volume = Vec::new();
+        volume
+            .try_reserve_exact(vol_len)
             .map_err(|_| RenderError::MissingWorkspace)?;
-        footprints.resize(SCRATCH_FOOTPRINT_SLOTS, Footprint::EMPTY);
-
-        let (volume, cells, stored_extent) =
-            if max_extent[0] > 0 && max_extent[1] > 0 && max_extent[2] > 0 {
-                let [w, h, l] = max_extent.map(usize::from);
-                let vol_len = (w + 2) * (h + 2) * (l + 2);
-                let face_len = (w * h).max(h * l).max(w * l);
-                let mut volume = Vec::new();
-                volume
-                    .try_reserve_exact(vol_len)
-                    .map_err(|_| RenderError::MissingWorkspace)?;
-                volume.resize(vol_len, EMPTY_VOXEL);
-                let mut cells = Vec::new();
-                cells
-                    .try_reserve_exact(face_len)
-                    .map_err(|_| RenderError::MissingWorkspace)?;
-                cells.resize(face_len, EMPTY_VOXEL);
-                (volume, cells, max_extent)
-            } else {
-                (Vec::new(), Vec::new(), [0, 0, 0])
-            };
+        volume.resize(vol_len, EMPTY_VOXEL);
+        let mut cells = Vec::new();
+        cells
+            .try_reserve_exact(face_len)
+            .map_err(|_| RenderError::MissingWorkspace)?;
+        cells.resize(face_len, EMPTY_VOXEL);
 
         Ok(Self {
             footprints,
             footprint_gen: 0,
             volume,
             cells,
-            max_extent: stored_extent,
+            max_extent,
             #[cfg(test)]
             steep_unpacks: 0,
         })
@@ -1499,19 +1513,19 @@ fn dot64(a: [f64; 3], b: [f64; 3]) -> f64 {
 #[inline]
 fn floor_i32_f32(v: f32) -> i32 {
     let i = v as i32;
-    i - i32::from(v < i as f32)
+    i.saturating_sub(i32::from(v < i as f32))
 }
 
 #[inline]
 fn floor_i32_f64(v: f64) -> i32 {
     let i = v as i32;
-    i - i32::from(v < i as f64)
+    i.saturating_sub(i32::from(v < i as f64))
 }
 
 #[inline]
 fn ceil_i32_f64(v: f64) -> i32 {
     let i = v as i32;
-    i + i32::from(v > i as f64)
+    i.saturating_add(i32::from(v > i as f64))
 }
 
 fn slice_screen_bounds(
@@ -1705,11 +1719,13 @@ impl ProjectionWork {
         let [right, forward, up] = transform.axes.map(|axis| axis.map(|v| sc * v));
         // A model can cross the near plane even when its pivot is behind it.
         // The pivot scale normalizes the footprint; each cell still clips at its own depth.
-        let center = p.project_camera(cu, cw, cv).unwrap_or_else(|| {
-            let m = p.scale / Fixed::from_ratio(2, 10);
-            let [x, y] = p.screen_point(cu, cw + p.slope * cv, m);
-            [x, y, m, cv]
-        });
+        let center = p
+            .project_camera(CameraPoint::new(cu, cw, cv))
+            .unwrap_or_else(|| {
+                let m = p.scale / Fixed::from_ratio(2, 10);
+                let [x, y] = p.screen_point(cu, cw + p.slope * cv, m);
+                [x, y, m, cv]
+            });
         if !center[2].is_positive() {
             return None;
         }

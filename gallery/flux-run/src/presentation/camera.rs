@@ -9,7 +9,7 @@ use mirui::{
 };
 use mirui_sprite_stack::{
     Camera, FrameSize,
-    raster::{Projection, sprites::StackTransform},
+    raster::{CameraPoint, Projection, sprites::StackTransform},
 };
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -149,9 +149,9 @@ impl CameraFrame {
     ) -> Camera {
         let mut camera = Camera {
             center: self.center,
-            yaw: self.yaw,
-            pitch: self.pitch,
-            roll: Fixed::ZERO,
+            yaw_deg: self.yaw,
+            pitch_deg: self.pitch,
+            roll_deg: Fixed::ZERO,
             scale: base_scale * self.scale,
             range: Fixed::from_int(self.extent * 10 / 9),
             focal_distance: if compact {
@@ -329,7 +329,8 @@ impl HarborCamera {
 
     pub(crate) fn project_world(&self, world: [Fixed; 3]) -> Option<[Fixed; 4]> {
         let [right, depth, up] = self.world_to_camera(world);
-        self.projection.project_camera(right, up, depth)
+        self.projection
+            .project_camera(CameraPoint::new(right, up, depth))
     }
 
     pub(crate) fn object_transform(

@@ -2,7 +2,7 @@
 
 use core::num::NonZeroU16;
 use mirui::types::{Fixed, Fixed64};
-use mirui_sprite_stack::raster::Projection;
+use mirui_sprite_stack::raster::{CameraPoint, Projection};
 use mirui_sprite_stack::{Camera, Pose, Resolution, TerrainGrid};
 
 pub fn resolution() -> Resolution {
@@ -16,9 +16,9 @@ pub fn resolution() -> Resolution {
 pub fn camera(center: [Fixed; 3]) -> Camera {
     Camera {
         center,
-        yaw: Fixed::ZERO,
-        pitch: Fixed::from_int(55),
-        roll: Fixed::ZERO,
+        yaw_deg: Fixed::ZERO,
+        pitch_deg: Fixed::from_int(55),
+        roll_deg: Fixed::ZERO,
         scale: Fixed::ONE,
         focal_distance: None,
         range: Fixed::from_int(460),
@@ -36,13 +36,19 @@ pub fn project(camera: Camera, pixels: [u16; 2], world: [Fixed; 3]) -> Option<[F
     let x = world[0] - camera.center[0];
     let y = world[1] - camera.center[1];
     let z = world[2] - camera.center[2];
-    let (s, c) = (Fixed::sin_deg(camera.yaw), Fixed::cos_deg(camera.yaw));
-    let (sp, cp) = (Fixed::sin_deg(camera.pitch), Fixed::cos_deg(camera.pitch));
+    let (s, c) = (
+        Fixed::sin_deg(camera.yaw_deg),
+        Fixed::cos_deg(camera.yaw_deg),
+    );
+    let (sp, cp) = (
+        Fixed::sin_deg(camera.pitch_deg),
+        Fixed::cos_deg(camera.pitch_deg),
+    );
     let forward = x * s + z * c;
     let right = x * c - z * s;
     let depth = forward * cp - y * sp;
     let up = y * cp + forward * sp;
-    let [fx, fy, _, _] = projection.project_camera(right, up, depth)?;
+    let [fx, fy, _, _] = projection.project_camera(CameraPoint::new(right, up, depth))?;
     Some([fx, fy])
 }
 
@@ -86,8 +92,8 @@ pub fn probe() -> i32 {
         },
         Err(_) => -2,
     };
-    c.pitch.to_int() * 10_000_000
-        + o.pitch.to_int() * 100_000
+    c.pitch_deg.to_int() * 10_000_000
+        + o.pitch_deg.to_int() * 100_000
         + c.center[0].to_int() * 10_000
         + r
         + native

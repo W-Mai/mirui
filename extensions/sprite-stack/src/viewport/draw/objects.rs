@@ -5,7 +5,7 @@ use super::{
 use crate::{
     Geometry, HeightField, Pose, PreparedSpriteStack, SampledStyle, SpriteStackAsset,
     raster::{
-        Projection, SceneCanvas,
+        CameraPoint, Projection, SceneCanvas, SolidStack,
         sprites::{LayerGrid, SampleSource, SpritePaint, SpriteView, StackTransform, ViewStacks},
     },
     visual::Material,
@@ -255,21 +255,13 @@ impl<I: Copy, S: ObjectSource<I>> Projected<'_, I, S> {
                                 stack.draw(tile, &self.camera.projection, &transform, |rgba, _| {
                                     u32::from_le_bytes(rgba)
                                 });
-                            } else if stack.palette().len() <= 256 {
-                                let mut baked = [0u32; 256];
-                                material.bake_palette(stack.palette(), &mut baked);
-                                stack.draw(
-                                    tile,
-                                    &self.camera.projection,
-                                    &transform,
-                                    |_, index| baked[index],
-                                );
                             } else {
-                                stack.draw(
+                                draw_solid_styled(
                                     tile,
                                     &self.camera.projection,
+                                    stack,
                                     &transform,
-                                    |rgba, index| material.shade(rgba, Some(index)),
+                                    material,
                                 );
                             }
                         }
@@ -297,17 +289,8 @@ impl<I: Copy, S: ObjectSource<I>> Projected<'_, I, S> {
             view.draw(tile, &self.camera.projection, |s| {
                 u32::from_le_bytes(palette[usize::from(s.color)])
             });
-        } else if palette.len() <= 256 {
-            let mut baked = [0u32; 256];
-            material.bake_palette(palette, &mut baked);
-            view.draw(tile, &self.camera.projection, |s| {
-                baked[usize::from(s.color)]
-            });
         } else {
-            view.draw(tile, &self.camera.projection, |s| {
-                let index = usize::from(s.color);
-                material.shade(palette[index], Some(index))
-            });
+            draw_sampled_styled(tile, &self.camera.projection, view, palette, material);
         }
     }
     pub(super) fn draw_styled(&self, tile: &mut SceneCanvas<'_, '_>) -> Result<(), RenderError> {
@@ -417,7 +400,7 @@ fn styled_transform(
     if !style.paint.opacity.is_positive() {
         return None;
     }
-    let yaw = -frame.camera.yaw;
+    let yaw = -frame.camera.yaw_rad;
     let (sin, cos) = (Fixed::sin_rad(yaw), Fixed::cos_rad(yaw));
     let into_camera = |[x, y, z]: V3| {
         let horizontal = -z;
@@ -425,7 +408,10 @@ fn styled_transform(
     };
     let offset = core::array::from_fn(|i| pose.position[i] - frame.camera.position[i]);
     let [x, depth, up] = into_camera(offset);
-    let center = frame.camera.projection.project_camera(x, up, depth)?;
+    let center = frame
+        .camera
+        .projection
+        .project_camera(CameraPoint::new(x, up, depth))?;
     if !center[2].is_positive() {
         return None;
     }
@@ -645,6 +631,117 @@ impl LayerGrid {
         );
     }
 }
+#[inline(never)]
+fn draw_solid_styled(
+    tile: &mut SceneCanvas<'_, '_>,
+    projection: &Projection,
+    stack: &SolidStack<'_>,
+    transform: &StackTransform,
+    material: Material,
+) {
+    if stack.palette().len() <= 256 {
+        let mut baked = [0u32; 256];
+        material.bake_palette(stack.palette(), &mut baked);
+        stack.draw(tile, projection, transform, |_, index| baked[index]);
+    } else {
+        stack.draw(tile, projection, transform, |rgba, index| {
+            material.shade(rgba, Some(index))
+        });
+    }
+}
+
+#[inline(never)]
+fn draw_sampled_styled(
+    tile: &mut SceneCanvas<'_, '_>,
+    projection: &Projection,
+    view: SpriteView<'_, '_>,
+    palette: &[[u8; 4]],
+    material: Material,
+) {
+    if palette.len() <= 256 {
+        let mut baked = [0u32; 256];
+        material.bake_palette(palette, &mut baked);
+        view.draw(tile, projection, |s| baked[usize::from(s.color)]);
+    } else {
+        view.draw(tile, projection, |s| {
+            let index = usize::from(s.color);
+            material.shade(palette[index], Some(index))
+        });
+    }
+}
+
+fn draw_atlas_lod_with(
+    tile: &mut SceneCanvas<'_, '_>,
+    slice: &SliceProjection<'_, '_>,
+    grid: LayerGrid,
+    asset: &SpriteStackAsset,
+    level: crate::format::lod::LodLevel<'_>,
+    mut shade: impl FnMut(crate::format::lod::LodColor) -> u32,
+) {
+    let d = asset.descriptor();
+    let spacing = Fixed::from_ratio(d.spacing_q8(), 256);
+    for i in 0..d.layers().len() {
+        let elevation = grid.elevation(i as u16, spacing);
+        if !grid.intersects_band(slice, [elevation; 2], tile.color.clip) {
+            continue;
+        }
+        for sample in level.layer(i).expect("validated layer") {
+            let color = shade(sample.color);
+            grid.cell(
+                slice,
+                tile,
+                [sample.x, sample.y],
+                elevation,
+                level.step(),
+                color,
+            );
+        }
+    }
+}
+
+#[inline(never)]
+fn draw_atlas_lod_styled(
+    tile: &mut SceneCanvas<'_, '_>,
+    slice: &SliceProjection<'_, '_>,
+    grid: LayerGrid,
+    asset: &SpriteStackAsset,
+    level: crate::format::lod::LodLevel<'_>,
+    palette: &[u8],
+    material: Material,
+) {
+    let mut baked = [0u32; 256];
+    let baked_len = if palette.len() / 4 <= 256 && !palette.is_empty() {
+        let count = palette.len() / 4;
+        for (index, (dst, chunk)) in baked
+            .iter_mut()
+            .zip(palette.chunks_exact(4))
+            .enumerate()
+            .take(count)
+        {
+            let rgba: [u8; 4] = chunk.try_into().expect("validated palette index");
+            *dst = material.shade(rgba, Some(index));
+        }
+        count
+    } else {
+        0
+    };
+    draw_atlas_lod_with(tile, slice, grid, asset, level, |color| match color {
+        crate::format::lod::LodColor::Rgba(rgba) => material.shade(rgba, None),
+        crate::format::lod::LodColor::Indexed(index) => {
+            let index = usize::from(index);
+            if index < baked_len {
+                baked[index]
+            } else {
+                let start = index * 4;
+                let rgba = palette[start..start + 4]
+                    .try_into()
+                    .expect("validated palette index");
+                material.shade(rgba, Some(index))
+            }
+        }
+    });
+}
+
 fn draw_atlas<const STYLED: bool>(
     tile: &mut SceneCanvas<'_, '_>,
     t: &ObjectProjection<'_>,
@@ -668,62 +765,19 @@ fn draw_atlas<const STYLED: bool>(
             .filter_map(|i| levels.level(i))
             .find(|l| crate::raster::sprites::fits_level(scale, l.step(), Fixed::ONE))
     {
-        let mut baked = [0u32; 256];
-        let baked_len = if STYLED && palette.len() / 4 <= 256 && !palette.is_empty() {
-            let count = palette.len() / 4;
-            for (index, (dst, chunk)) in baked
-                .iter_mut()
-                .zip(palette.chunks_exact(4))
-                .enumerate()
-                .take(count)
-            {
-                let rgba: [u8; 4] = chunk.try_into().expect("validated palette index");
-                *dst = material.shade(rgba, Some(index));
-            }
-            count
+        if STYLED {
+            draw_atlas_lod_styled(tile, &slice, grid, asset, level, palette, material);
         } else {
-            0
-        };
-        for i in 0..d.layers().len() {
-            let elevation = grid.elevation(i as u16, spacing);
-            if !grid.intersects_band(&slice, [elevation; 2], tile.color.clip) {
-                continue;
-            }
-            for sample in level.layer(i).expect("validated layer") {
-                let color = match sample.color {
-                    crate::format::lod::LodColor::Rgba(rgba) => {
-                        if STYLED {
-                            material.shade(rgba, None)
-                        } else {
-                            u32::from_le_bytes(rgba)
-                        }
-                    }
-                    crate::format::lod::LodColor::Indexed(index) => {
-                        let index = usize::from(index);
-                        if STYLED && index < baked_len {
-                            baked[index]
-                        } else {
-                            let start = index * 4;
-                            let rgba = palette[start..start + 4]
-                                .try_into()
-                                .expect("validated palette index");
-                            if STYLED {
-                                material.shade(rgba, Some(index))
-                            } else {
-                                u32::from_le_bytes(rgba)
-                            }
-                        }
-                    }
-                };
-                grid.cell(
-                    &slice,
-                    tile,
-                    [sample.x, sample.y],
-                    elevation,
-                    level.step(),
-                    color,
-                );
-            }
+            draw_atlas_lod_with(tile, &slice, grid, asset, level, |color| match color {
+                crate::format::lod::LodColor::Rgba(rgba) => u32::from_le_bytes(rgba),
+                crate::format::lod::LodColor::Indexed(index) => {
+                    let start = usize::from(index) * 4;
+                    let rgba = palette[start..start + 4]
+                        .try_into()
+                        .expect("validated palette index");
+                    u32::from_le_bytes(rgba)
+                }
+            });
         }
         return Ok(());
     }
@@ -763,6 +817,55 @@ fn draw_atlas<const STYLED: bool>(
     }
     Ok(())
 }
+
+fn draw_sparse_with(
+    tile: &mut SceneCanvas<'_, '_>,
+    slice: &SliceProjection<'_, '_>,
+    grid: LayerGrid,
+    asset: &PreparedSpriteStack<'_>,
+    level: crate::SparseLevel<'_>,
+    mut shade: impl FnMut(usize) -> u32,
+) {
+    let [_, _, layers] = asset.extent();
+    let spacing = Fixed::from_ratio(asset.spacing_q8(), 256);
+    for i in 0..layers {
+        let samples = level.layer(usize::from(i)).expect("validated layer");
+        if samples.is_empty() {
+            continue;
+        }
+        let elevation = grid.elevation(i, spacing);
+        if !grid.intersects_band(slice, [elevation; 2], tile.color.clip) {
+            continue;
+        }
+        for s in samples {
+            let (x, y) = (u16::from(s.x), u16::from(s.y));
+            let color = shade(usize::from(s.color));
+            grid.cell(slice, tile, [x, y], elevation, level.step(), color);
+        }
+    }
+}
+
+#[inline(never)]
+fn draw_sparse_styled(
+    tile: &mut SceneCanvas<'_, '_>,
+    slice: &SliceProjection<'_, '_>,
+    grid: LayerGrid,
+    asset: &PreparedSpriteStack<'_>,
+    level: crate::SparseLevel<'_>,
+    material: Material,
+) {
+    let palette = asset.palette();
+    if palette.len() <= 256 {
+        let mut baked = [0u32; 256];
+        material.bake_palette(palette, &mut baked);
+        draw_sparse_with(tile, slice, grid, asset, level, |index| baked[index]);
+    } else {
+        draw_sparse_with(tile, slice, grid, asset, level, |index| {
+            material.shade(palette[index], Some(index))
+        });
+    }
+}
+
 fn draw_sparse<const STYLED: bool>(
     tile: &mut SceneCanvas<'_, '_>,
     t: &ObjectProjection<'_>,
@@ -771,39 +874,15 @@ fn draw_sparse<const STYLED: bool>(
     material: Material,
 ) {
     let slice = SliceProjection::new(t);
-    let [_, _, layers] = asset.extent();
-    let spacing = Fixed::from_ratio(asset.spacing_q8(), 256);
     let grid = LayerGrid::prepared(asset);
     let level = crate::raster::sprites::select_level(asset, scale, Fixed::ONE);
-    let mut baked = [0u32; 256];
-    let baked_len = if STYLED && asset.palette().len() <= 256 {
-        material.bake_palette(asset.palette(), &mut baked)
+    if STYLED {
+        draw_sparse_styled(tile, &slice, grid, asset, level, material);
     } else {
-        0
-    };
-    for i in 0..layers {
-        let samples = level.layer(usize::from(i)).expect("validated layer");
-        if samples.is_empty() {
-            continue;
-        }
-        let elevation = grid.elevation(i, spacing);
-        if !grid.intersects_band(&slice, [elevation; 2], tile.color.clip) {
-            continue;
-        }
-        for s in samples {
-            let (x, y) = (u16::from(s.x), u16::from(s.y));
-            let index = usize::from(s.color);
-            let color = if STYLED {
-                if index < baked_len {
-                    baked[index]
-                } else {
-                    material.shade(asset.palette()[index], Some(index))
-                }
-            } else {
-                u32::from_le_bytes(asset.palette()[index])
-            };
-            grid.cell(&slice, tile, [x, y], elevation, level.step(), color);
-        }
+        let palette = asset.palette();
+        draw_sparse_with(tile, &slice, grid, asset, level, |index| {
+            u32::from_le_bytes(palette[index])
+        });
     }
 }
 fn draw_field(tile: &mut SceneCanvas<'_, '_>, t: &ObjectProjection<'_>, field: &HeightField) {

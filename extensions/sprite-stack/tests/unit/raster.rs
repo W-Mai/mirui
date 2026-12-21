@@ -69,7 +69,7 @@ fn projection_shares_orthographic_and_perspective_coordinates() {
     };
     let v = Fixed::ONE;
     assert_eq!(
-        p.project_camera(v, v, v),
+        p.project_camera(CameraPoint::new(v, v, v)),
         Some([
             Fixed::from_int(6),
             Fixed::from_int(2),
@@ -77,12 +77,26 @@ fn projection_shares_orthographic_and_perspective_coordinates() {
             v
         ])
     );
+    // Distinct up vs depth values stay unambiguous via CameraPoint fields.
+    assert_eq!(
+        p.project_camera(CameraPoint::new(
+            Fixed::from_int(1),
+            Fixed::from_int(3),
+            Fixed::from_int(5)
+        )),
+        Some([
+            Fixed::from_int(6),
+            Fixed::from_int(-2),
+            Fixed::from_int(2),
+            Fixed::from_int(5),
+        ])
+    );
     p.perspective = Fixed64::ONE;
     assert_eq!(
-        p.project_camera(v, v, v),
+        p.project_camera(CameraPoint::new(v, v, v)),
         Some([Fixed::from_int(5), Fixed::from_int(3), v, v])
     );
-    assert!(p.project_camera(v, v, -v).is_none());
+    assert!(p.project_camera(CameraPoint::new(v, v, -v)).is_none());
 }
 
 #[test]
@@ -161,14 +175,14 @@ fn blend_visible_handles_transparent_dest_straight_alpha_additive_and_zero_alpha
         assert_eq!(opaque_blend[3], 255);
         assert_eq!(tile.sample_depth(1, 1), Some(depth_far));
 
-        // Additive onto opaque dest saturates cleanly and onto transparent dest preserves color.
+        // Add onto opaque dest saturates cleanly and onto transparent dest preserves color.
         assert!(tile.write_visible(2, 2, depth_far, u32::from_le_bytes([200, 100, 50, 255])));
         assert!(tile.blend_visible(
             2,
             2,
             depth_near,
             u32::from_le_bytes([200, 100, 40, 128]),
-            BlendMode::Additive,
+            BlendMode::Add,
             false,
         ));
         let add_opaque = tile.get(tile.color.index(2, 2)).to_le_bytes();
@@ -178,7 +192,7 @@ fn blend_visible_handles_transparent_dest_straight_alpha_additive_and_zero_alpha
         assert_eq!(add_opaque[3], 255);
 
         let glow = u32::from_le_bytes([80, 180, 255, 160]);
-        assert!(tile.blend_visible(3, 3, depth_near, glow, BlendMode::Additive, false));
+        assert!(tile.blend_visible(3, 3, depth_near, glow, BlendMode::Add, false));
         assert_eq!(tile.get(tile.color.index(3, 3)), glow);
     });
 }

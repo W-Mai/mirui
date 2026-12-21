@@ -699,3 +699,62 @@ fn steep_faces_culls_before_unpacking_and_allocates_zero_in_steady_state() {
         "steep ({steep_covered}) vs solid ({solid_covered}) overlap too low: {overlap}"
     );
 }
+
+#[test]
+fn voxel_scratch_rejects_zero_and_oversized_extents() {
+    let generous = 1024 * 1024;
+    for bad in [
+        [0, 0, 0],
+        [10, 0, 10],
+        [0, 5, 5],
+        [5, 5, 0],
+        [0, 0, 5],
+        [0, 5, 0],
+        [5, 0, 0],
+        [257, 1, 1],
+        [1, 257, 1],
+        [1, 1, 257],
+    ] {
+        assert_eq!(
+            VoxelScratch::required_bytes(bad),
+            None,
+            "required_bytes must reject {bad:?}"
+        );
+        assert_eq!(
+            VoxelScratch::new(bad, generous).err(),
+            Some(RenderError::InvalidGeometry),
+            "VoxelScratch::new must reject {bad:?}"
+        );
+    }
+
+    let scratch = VoxelScratch::perspective_only(VoxelScratch::perspective_bytes()).unwrap();
+    assert_eq!(scratch.max_extent(), [0, 0, 0]);
+    assert_eq!(scratch.bytes(), VoxelScratch::perspective_bytes());
+}
+
+#[test]
+fn floor_and_ceil_i32_saturate_without_overflow_at_extrema() {
+    assert_eq!(floor_i32_f32(-0.5), -1);
+    assert_eq!(floor_i32_f32(2.75), 2);
+    assert_eq!(floor_i32_f32(i32::MIN as f32), i32::MIN);
+    assert_eq!(floor_i32_f32(-3.0e10_f32), i32::MIN);
+    assert_eq!(floor_i32_f32(f32::NEG_INFINITY), i32::MIN);
+    assert_eq!(floor_i32_f32(f32::INFINITY), i32::MAX);
+    assert_eq!(floor_i32_f32(f32::NAN), 0);
+
+    assert_eq!(floor_i32_f64(-0.5), -1);
+    assert_eq!(floor_i32_f64(2.75), 2);
+    assert_eq!(floor_i32_f64(i32::MIN as f64), i32::MIN);
+    assert_eq!(floor_i32_f64(i32::MIN as f64 - 0.5), i32::MIN);
+    assert_eq!(floor_i32_f64(f64::NEG_INFINITY), i32::MIN);
+    assert_eq!(floor_i32_f64(f64::INFINITY), i32::MAX);
+    assert_eq!(floor_i32_f64(f64::NAN), 0);
+
+    assert_eq!(ceil_i32_f64(-0.5), 0);
+    assert_eq!(ceil_i32_f64(2.25), 3);
+    assert_eq!(ceil_i32_f64(i32::MAX as f64), i32::MAX);
+    assert_eq!(ceil_i32_f64(i32::MAX as f64 + 0.5), i32::MAX);
+    assert_eq!(ceil_i32_f64(f64::INFINITY), i32::MAX);
+    assert_eq!(ceil_i32_f64(f64::NEG_INFINITY), i32::MIN);
+    assert_eq!(ceil_i32_f64(f64::NAN), 0);
+}

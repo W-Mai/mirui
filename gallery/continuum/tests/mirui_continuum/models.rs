@@ -31,7 +31,7 @@ fn build_turntable_transform(
         ]
     };
 
-    let (c_cos, c_sin) = (cos(cam.yaw), sin(cam.yaw));
+    let (c_cos, c_sin) = (cos(cam.yaw_rad), sin(cam.yaw_rad));
     let w2c = |[wx, wy, wz]: [Fixed; 3]| -> [Fixed; 3] {
         let right = mul_wide(wx, c_cos) - mul_wide(wz, c_sin);
         let depth = mul_wide(wx, c_sin) + mul_wide(wz, c_cos);
@@ -148,9 +148,9 @@ fn model_bank_builds_all_procedural_solid_stacks() {
             center: [fxi(w as i32 / 2), fxi(h as i32 / 2 + 18)],
         },
         position: [Fixed::ZERO, Fixed::ZERO, Fixed::ZERO],
-        yaw: Fixed::ZERO,
-        pitch: fx(34, 100),
-        roll: Fixed::ZERO,
+        yaw_rad: Fixed::ZERO,
+        pitch_rad: fx(34, 100),
+        roll_rad: Fixed::ZERO,
     };
 
     ws.render_rows(&mut frame, |tile| {

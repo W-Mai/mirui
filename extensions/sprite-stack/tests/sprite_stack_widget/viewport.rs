@@ -43,9 +43,9 @@ fn attached_content_publishes_once_per_change_and_retries_failed_frames() {
                         center: [Fixed::from_int(8); 2],
                     },
                     position: [Fixed::ZERO; 3],
-                    yaw: Fixed::ZERO,
-                    pitch: Fixed::ZERO,
-                    roll: Fixed::ZERO,
+                    yaw_rad: Fixed::ZERO,
+                    pitch_rad: Fixed::ZERO,
+                    roll_rad: Fixed::ZERO,
                 },
                 pivot: Fixed::from_int(8),
                 roll: false,
@@ -301,7 +301,7 @@ fn edge_on_camera_draws_the_nearest_slice_cells_for_atlases_and_prepared_levels(
                 width: 16,
                 height: 16,
                 stage: stage,
-                camera: Camera { pitch: Fixed::ZERO, scale: Fixed::from_int(4), ..Camera::default() }
+                camera: Camera { pitch_deg: Fixed::ZERO, scale: Fixed::from_int(4), ..Camera::default() }
             )
         }
     }
@@ -349,7 +349,7 @@ fn stage_solid_cells_cover_the_whole_side_at_zero_pitch() {
                 width: 16,
                 height: 16,
                 stage: stage,
-                camera: Camera { pitch: Fixed::ZERO, scale: Fixed::from_int(4), ..Camera::default() }
+                camera: Camera { pitch_deg: Fixed::ZERO, scale: Fixed::from_int(4), ..Camera::default() }
             )
         }
     }

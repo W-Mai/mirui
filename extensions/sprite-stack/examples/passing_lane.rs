@@ -179,7 +179,7 @@ fn drive(race: model!(Race)) {
 fn course(race: model!(Race)) -> Entity {
     let stage = race.stage();
     let chase = Camera {
-        yaw: Fixed::from_int(25),
+        yaw_deg: Fixed::from_int(25),
         range: Fixed::from_int(112),
         scale: Fixed::from_int(2),
         ..Camera::default()
@@ -313,7 +313,7 @@ mod tests {
             .world
             .query::<StackViewport>()
             .iter()
-            .find(|(_, view)| view.camera.pitch == Fixed::from_int(90))
+            .find(|(_, view)| view.camera.pitch_deg == Fixed::from_int(90))
             .unwrap();
         let view = app.world.get::<ComputedRect>(camera).unwrap().0;
         let x = (view.x + view.w / 2).to_int();

@@ -59,9 +59,9 @@ fn project_and_unproject_horizontal_plane_round_trip_across_yaw_pitch_roll_and_s
         ViewProjection::from_camera(
             Camera {
                 center: [Fixed::from_int(10), Fixed::from_int(4), Fixed::from_int(-6)],
-                yaw: Fixed::from_int(30),
-                pitch: Fixed::from_int(40),
-                roll: Fixed::from_int(15),
+                yaw_deg: Fixed::from_int(30),
+                pitch_deg: Fixed::from_int(40),
+                roll_deg: Fixed::from_int(15),
                 scale: Fixed::from_int(3),
                 focal_distance: None,
                 range: Fixed::from_int(128),
@@ -73,9 +73,9 @@ fn project_and_unproject_horizontal_plane_round_trip_across_yaw_pitch_roll_and_s
         ViewProjection::from_camera(
             Camera {
                 center: [Fixed::from_int(-8), Fixed::from_int(5), Fixed::from_int(12)],
-                yaw: Fixed::from_int(-42),
-                pitch: Fixed::from_int(35),
-                roll: Fixed::from_int(-20),
+                yaw_deg: Fixed::from_int(-42),
+                pitch_deg: Fixed::from_int(35),
+                roll_deg: Fixed::from_int(-20),
                 scale: Fixed::from_int(2),
                 focal_distance: Some(Fixed::from_int(120)),
                 range: Fixed::from_int(128),
@@ -87,9 +87,9 @@ fn project_and_unproject_horizontal_plane_round_trip_across_yaw_pitch_roll_and_s
         ViewProjection::from_plane(
             Camera {
                 center: [Fixed::from_int(3), Fixed::from_int(12), Fixed::from_int(-5)],
-                yaw: Fixed::from_int(18),
-                pitch: Fixed::from_int(20),
-                roll: Fixed::ZERO,
+                yaw_deg: Fixed::from_int(18),
+                pitch_deg: Fixed::from_int(20),
+                roll_deg: Fixed::ZERO,
                 scale: Fixed::from_int(2),
                 focal_distance: Some(Fixed::from_int(100)),
                 range: Fixed::from_int(128),
@@ -138,9 +138,9 @@ fn project_to_viewport_matches_frame_point_inverse_for_native_and_integer() {
 
     let vp = ViewProjection::from_camera(
         Camera {
-            yaw: Fixed::from_int(20),
-            pitch: Fixed::from_int(45),
-            roll: Fixed::from_int(12),
+            yaw_deg: Fixed::from_int(20),
+            pitch_deg: Fixed::from_int(45),
+            roll_deg: Fixed::from_int(12),
             scale: Fixed::from_int(2),
             focal_distance: Some(Fixed::from_int(90)),
             ..Camera::default()
@@ -178,9 +178,9 @@ fn project_segment_clips_against_near_plane_and_rejects_behind_camera() {
     let vp = ViewProjection::from_camera(
         Camera {
             center: [Fixed::ZERO; 3],
-            yaw: Fixed::ZERO,
-            pitch: Fixed::ZERO,
-            roll: Fixed::ZERO,
+            yaw_deg: Fixed::ZERO,
+            pitch_deg: Fixed::ZERO,
+            roll_deg: Fixed::ZERO,
             scale: Fixed::from_int(4),
             focal_distance: Some(Fixed::from_int(10)),
             range: Fixed::from_int(64),
@@ -241,8 +241,8 @@ fn horizon_y_and_eye_position_handle_perspective_slope_overhead_and_roll() {
     // Rolled perspective: horizon is tilted -> horizon_y returns None.
     let rolled = ViewProjection::from_camera(
         Camera {
-            pitch: Fixed::from_int(20),
-            roll: Fixed::from_int(15),
+            pitch_deg: Fixed::from_int(20),
+            roll_deg: Fixed::from_int(15),
             focal_distance: Some(Fixed::from_int(80)),
             ..Camera::default()
         },
@@ -256,9 +256,9 @@ fn horizon_y_and_eye_position_handle_perspective_slope_overhead_and_roll() {
     let sloped = ViewProjection::from_plane(
         Camera {
             center: [Fixed::ZERO, Fixed::from_int(10), Fixed::ZERO],
-            yaw: Fixed::ZERO,
-            pitch: Fixed::from_int(20),
-            roll: Fixed::ZERO,
+            yaw_deg: Fixed::ZERO,
+            pitch_deg: Fixed::from_int(20),
+            roll_deg: Fixed::ZERO,
             scale: Fixed::from_int(2),
             focal_distance: Some(Fixed::from_int(60)),
             range: Fixed::from_int(100),
@@ -273,12 +273,12 @@ fn horizon_y_and_eye_position_handle_perspective_slope_overhead_and_roll() {
     let hy = sloped
         .horizon_y()
         .expect("unrolled perspective has horizon");
-    let (_, dir) = sloped
+    let ray = sloped
         .unproject_ray(Point::new(Fixed::from_int(100), hy))
         .unwrap();
     assert!(
-        dir[1].abs() <= Fixed64::from_ratio(1, 32),
-        "ray at horizon_y={hy:?} must be horizontal, got dir={dir:?}"
+        ray.direction[1].abs() <= Fixed64::from_ratio(1, 32),
+        "ray at horizon_y={hy:?} must be horizontal, got ray={ray:?}"
     );
     // Above the horizon (smaller screen y) cannot hit ground below camera.
     assert!(
@@ -303,9 +303,9 @@ fn horizon_y_and_eye_position_handle_perspective_slope_overhead_and_roll() {
 fn camera_roll_rotates_camera_space_without_double_rolling_frame_camera() {
     let base = Camera {
         center: [Fixed::ZERO; 3],
-        yaw: Fixed::ZERO,
-        pitch: Fixed::ZERO,
-        roll: Fixed::from_int(90),
+        yaw_deg: Fixed::ZERO,
+        pitch_deg: Fixed::ZERO,
+        roll_deg: Fixed::from_int(90),
         scale: Fixed::from_int(2),
         focal_distance: None,
         range: Fixed::from_int(64),
@@ -325,15 +325,15 @@ fn camera_roll_rotates_camera_space_without_double_rolling_frame_camera() {
         "{pt:?}"
     );
 
-    // ViewProjection::from_frame keeps 3D roll = 0 even when FrameCamera.roll != 0,
-    // because FrameCamera.roll is applied once via 2D RollMapping.
+    // ViewProjection::from_frame keeps 3D roll = 0 even when FrameCamera.roll_rad != 0,
+    // because FrameCamera.roll_rad is applied once via 2D RollMapping.
     let frame_vp = ViewProjection::from_frame(
         FrameCamera {
             projection: rolled.projection(),
             position: [Fixed::ZERO; 3],
-            yaw: Fixed::ZERO,
-            pitch: Fixed::ZERO,
-            roll: Fixed::PI / 2,
+            yaw_rad: Fixed::ZERO,
+            pitch_rad: Fixed::ZERO,
+            roll_rad: Fixed::PI / 2,
         },
         Fixed::from_int(64),
     );
@@ -344,5 +344,140 @@ fn camera_roll_rotates_camera_space_without_double_rolling_frame_camera() {
         (unrolled_pt.point.x - Fixed::from_int(52)).abs() <= Fixed::ONE
             && (unrolled_pt.point.y - Fixed::from_int(32)).abs() <= Fixed::ONE,
         "from_frame must not double-roll: {unrolled_pt:?}"
+    );
+}
+
+#[test]
+fn project_segment_handles_large_coordinates_near_clip_plane_without_overflow() {
+    let vp = ViewProjection::from_camera(
+        Camera {
+            center: [Fixed::ZERO; 3],
+            yaw_deg: Fixed::ZERO,
+            pitch_deg: Fixed::ZERO,
+            roll_deg: Fixed::ZERO,
+            scale: Fixed::ONE,
+            focal_distance: Some(Fixed::ONE),
+            range: Fixed::from_int(64),
+        },
+        [64, 64],
+    )
+    .unwrap();
+    let [start, end] = vp
+        .project_segment(
+            [
+                Fixed::from_int(-4_000_000),
+                Fixed::ZERO,
+                Fixed::from_int(-4_000_000),
+            ],
+            [
+                Fixed::from_int(4_000_000),
+                Fixed::ZERO,
+                Fixed::from_int(4_000_000),
+            ],
+        )
+        .expect("large segment crossing near plane must clip without i64 overflow");
+    assert!(start.depth < end.depth);
+    assert!(
+        (start.depth - (Projection::NEAR_DENOMINATOR - Fixed::ONE)).abs() <= Fixed::ONE,
+        "clipped start depth should sit on near plane, got {:?}",
+        start.depth
+    );
+}
+
+#[test]
+fn unproject_viewport_ray_and_plane_round_trip_without_allocating() {
+    use crate::allocations;
+    use core::num::NonZeroU16;
+
+    let cameras = [
+        ViewProjection::from_camera(
+            Camera {
+                center: [Fixed::from_int(6), Fixed::from_int(3), Fixed::from_int(-4)],
+                yaw_deg: Fixed::from_int(25),
+                pitch_deg: Fixed::from_int(40),
+                roll_deg: Fixed::from_int(10),
+                scale: Fixed::from_int(2),
+                focal_distance: None,
+                range: Fixed::from_int(128),
+            },
+            [160, 90],
+        )
+        .unwrap(),
+        ViewProjection::from_camera(
+            Camera {
+                center: [Fixed::from_int(-5), Fixed::from_int(8), Fixed::from_int(9)],
+                yaw_deg: Fixed::from_int(-30),
+                pitch_deg: Fixed::from_int(35),
+                roll_deg: Fixed::from_int(-12),
+                scale: Fixed::from_int(2),
+                focal_distance: Some(Fixed::from_int(100)),
+                range: Fixed::from_int(128),
+            },
+            [160, 90],
+        )
+        .unwrap(),
+    ];
+    let viewport = Rect::new(
+        Fixed::from_int(16),
+        Fixed::from_int(24),
+        Fixed::from_int(320),
+        Fixed::from_int(180),
+    );
+    let frame_sizes = [
+        FrameSize::stretch([160, 90]),
+        FrameSize::integer([160, 90], NonZeroU16::new(2).unwrap()),
+    ];
+    let plane_y = Fixed::from_int(3);
+    let world_points = [
+        [Fixed::from_int(0), plane_y, Fixed::from_int(0)],
+        [Fixed::from_int(18), plane_y, Fixed::from_int(12)],
+        [Fixed::from_int(-14), plane_y, Fixed::from_int(20)],
+    ];
+
+    let allocs = allocations::tracked_allocations(|| {
+        for vp in &cameras {
+            for frame_size in frame_sizes {
+                for world in world_points {
+                    let projected = vp
+                        .project_to_viewport(world, viewport, frame_size)
+                        .expect("visible world point projects to viewport");
+                    let ray = vp
+                        .unproject_viewport_ray(projected.point, viewport, frame_size)
+                        .expect("viewport point unprojects to ray");
+                    let on_ray = ray.at(Fixed64::from(projected.depth));
+                    for axis in 0..3 {
+                        assert!(
+                            (on_ray[axis] - Fixed64::from(world[axis])).abs() <= Fixed64::ONE,
+                            "ray.at mismatch axis={axis}: world={world:?} on_ray={on_ray:?}"
+                        );
+                    }
+                    let recovered = vp
+                        .unproject_viewport_plane(projected.point, viewport, frame_size, plane_y)
+                        .expect("viewport point unprojects onto plane");
+                    assert_eq!(recovered[1], plane_y);
+                    assert!(
+                        (recovered[0] - world[0]).abs() <= Fixed::ONE
+                            && (recovered[2] - world[2]).abs() <= Fixed::ONE,
+                        "world={world:?} recovered={recovered:?}"
+                    );
+                }
+            }
+        }
+        // Invalid viewport dimensions reject cleanly.
+        let empty = Rect::new(Fixed::ZERO, Fixed::ZERO, Fixed::ZERO, Fixed::from_int(10));
+        assert!(
+            cameras[0]
+                .unproject_viewport_ray(Point::ZERO, empty, frame_sizes[0])
+                .is_none()
+        );
+        assert!(
+            cameras[0]
+                .unproject_viewport_plane(Point::ZERO, empty, frame_sizes[0], plane_y)
+                .is_none()
+        );
+    });
+    assert_eq!(
+        allocs, 0,
+        "viewport unprojection must perform zero heap allocations"
     );
 }

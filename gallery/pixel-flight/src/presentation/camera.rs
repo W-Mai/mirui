@@ -27,9 +27,9 @@ impl Projection {
         mirui_sprite_stack::raster::FrameCamera {
             projection: self.camera,
             position: [self.position[0], self.position[2], -self.position[1]],
-            yaw: -self.yaw,
-            pitch: Fixed::ZERO,
-            roll: self.roll,
+            yaw_rad: -self.yaw,
+            pitch_rad: Fixed::ZERO,
+            roll_rad: self.roll,
         }
     }
     #[doc = " Returns screen x/y, scale and camera depth. Points behind the eye are rejected."]
@@ -45,7 +45,11 @@ impl Projection {
         let dy = point[1] - self.position[1];
         let depth = -(dx * sn + dy * cs);
         self.camera
-            .project_camera(dx * cs - dy * sn, point[2] - self.position[2], depth)
+            .project_camera(mirui_sprite_stack::CameraPoint::new(
+                dx * cs - dy * sn,
+                point[2] - self.position[2],
+                depth,
+            ))
     }
     pub fn cockpit_in(&self) -> Fixed {
         let t = ((self.cockpit - Fixed::from_ratio(16, 100)) / Fixed::from_ratio(84, 100))
@@ -66,9 +70,9 @@ impl Flight {
         let cockpit = self.cockpit[2].to_fixed();
         Projection {
             position: [camera.position[0], -camera.position[2], camera.position[1]],
-            yaw: -camera.yaw,
+            yaw: -camera.yaw_rad,
             camera: camera.projection,
-            roll: camera.roll,
+            roll: camera.roll_rad,
             jet_alpha: self.aircraft_opacity(),
             cockpit,
             steer_y: camera.projection.center[1],

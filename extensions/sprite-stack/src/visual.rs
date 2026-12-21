@@ -21,15 +21,13 @@ pub use sampled::{LayerEntrance, SampledStyle};
 ///
 /// Palette indices `>= preserve_from` bypass tinting (for example baked dark
 /// outlines). `preserve_from = u16::MAX` affects all indices.
-#[mirui::native]
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct Tint {
+pub(crate) struct Tint {
     pub color: Color,
     pub strength: Fixed,
     pub preserve_from: u16,
 }
 
-#[mirui::native]
 impl Default for Tint {
     fn default() -> Self {
         Self {

@@ -232,9 +232,9 @@ impl RoadCamera {
         let frame = FrameCamera {
             projection,
             position: eye,
-            yaw,
-            pitch: slope,
-            roll: total_roll,
+            yaw_rad: yaw,
+            pitch_rad: slope,
+            roll_rad: total_roll,
         };
 
         Self {

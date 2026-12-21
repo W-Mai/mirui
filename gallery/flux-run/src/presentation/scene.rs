@@ -52,9 +52,9 @@ impl FrameContent<FluxRun> for FluxContent {
             camera: FrameCamera {
                 projection: cam.projection,
                 position: cam.origin,
-                yaw: Fixed::ZERO,
-                pitch: Fixed::ZERO,
-                roll: Fixed::ZERO,
+                yaw_rad: Fixed::ZERO,
+                pitch_rad: Fixed::ZERO,
+                roll_rad: Fixed::ZERO,
             },
             pivot: Fixed::from_int(i32::from(h) / 2),
             roll: false,

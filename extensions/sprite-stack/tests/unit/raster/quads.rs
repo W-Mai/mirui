@@ -1,5 +1,5 @@
 use super::*;
-use crate::raster::{Frame, Workspace};
+use crate::raster::{CameraPoint, DepthSegment, Frame, TexturedQuad, Workspace};
 
 #[test]
 fn near_plane_coverage_is_independent_of_edge_direction() {
@@ -87,13 +87,12 @@ fn depth_segment_occludes_behind_opaque_wall_and_never_double_blends() {
             // to far-right (depth 20): left half is in front of wall, right half is behind wall.
             tile.draw_depth_segment(
                 &projection,
-                [Fixed::from_int(-14), Fixed::ZERO, Fixed::from_int(-6)],
-                [Fixed::from_int(14), Fixed::from_int(20), Fixed::from_int(6)],
-                Fixed::from_int(5),
-                beam,
-                BlendMode::SourceOver,
-                Fixed::ZERO,
-                false,
+                DepthSegment::new(
+                    CameraPoint::new(Fixed::from_int(-14), Fixed::from_int(-6), Fixed::ZERO),
+                    CameraPoint::new(Fixed::from_int(14), Fixed::from_int(6), Fixed::from_int(20)),
+                    Fixed::from_int(5),
+                    beam,
+                ),
             );
 
             let mut over_bg = 0usize;
@@ -160,26 +159,26 @@ fn textured_quad_has_zero_diagonal_seam_early_z_skips_sampler_and_interpolates_q
     // 1. Translucent perspective quad: top-left rule must blend every interior pixel EXACTLY ONCE
     // (no brighter seam along the shared diagonal between its two triangles).
     let corners = [
-        [
+        CameraPoint::new(
             Fixed::from_int(-12),
+            Fixed::from_int(-10),
             Fixed::from_int(4),
-            Fixed::from_int(-10),
-        ],
-        [
+        ),
+        CameraPoint::new(
             Fixed::from_int(12),
-            Fixed::from_int(18),
             Fixed::from_int(-10),
-        ],
-        [
-            Fixed::from_int(12),
             Fixed::from_int(18),
+        ),
+        CameraPoint::new(
+            Fixed::from_int(12),
             Fixed::from_int(10),
-        ],
-        [
+            Fixed::from_int(18),
+        ),
+        CameraPoint::new(
             Fixed::from_int(-12),
-            Fixed::from_int(4),
             Fixed::from_int(10),
-        ],
+            Fixed::from_int(4),
+        ),
     ];
     let uvs = [
         [Fixed64::ZERO, Fixed64::ZERO],
@@ -187,6 +186,7 @@ fn textured_quad_has_zero_diagonal_seam_early_z_skips_sampler_and_interpolates_q
         [Fixed64::from_int(64), Fixed64::from_int(64)],
         [Fixed64::ZERO, Fixed64::from_int(64)],
     ];
+    let quad = TexturedQuad::new(corners, uvs);
 
     let allocs = allocations::tracked_allocations(|| {
         workspace.with_canvas(&mut frame, |tile| {
@@ -198,28 +198,20 @@ fn textured_quad_has_zero_diagonal_seam_early_z_skips_sampler_and_interpolates_q
             let mut max_u = Fixed64::from_int(-1000);
             let mut min_depth = Fixed::MAX;
             let mut max_depth = Fixed::MIN;
-            tile.draw_textured_quad(
-                &projection,
-                corners,
-                uvs,
-                BlendMode::SourceOver,
-                Fixed::ZERO,
-                false,
-                |u, v, depth| {
-                    assert!(
-                        u >= Fixed64::from_int(-1)
-                            && u <= Fixed64::from_int(65)
-                            && v >= Fixed64::from_int(-1)
-                            && v <= Fixed64::from_int(65),
-                        "UV out of range: ({u:?}, {v:?})"
-                    );
-                    min_u = min_u.min(u);
-                    max_u = max_u.max(u);
-                    min_depth = min_depth.min(depth);
-                    max_depth = max_depth.max(depth);
-                    glass
-                },
-            );
+            tile.draw_textured_quad(&projection, quad, |u, v, depth| {
+                assert!(
+                    u >= Fixed64::from_int(-1)
+                        && u <= Fixed64::from_int(65)
+                        && v >= Fixed64::from_int(-1)
+                        && v <= Fixed64::from_int(65),
+                    "UV out of range: ({u:?}, {v:?})"
+                );
+                min_u = min_u.min(u);
+                max_u = max_u.max(u);
+                min_depth = min_depth.min(depth);
+                max_depth = max_depth.max(depth);
+                glass
+            });
             assert!(max_u - min_u > Fixed64::from_int(50));
             assert!(max_depth - min_depth > Fixed::from_int(10));
 
@@ -249,18 +241,10 @@ fn textured_quad_has_zero_diagonal_seam_early_z_skips_sampler_and_interpolates_q
             tile.clear_depth();
             tile.depth.fill(Fixed::ZERO);
             let mut calls = 0usize;
-            tile.draw_textured_quad(
-                &projection,
-                corners,
-                uvs,
-                BlendMode::SourceOver,
-                Fixed::ZERO,
-                false,
-                |_, _, _| {
-                    calls += 1;
-                    glass
-                },
-            );
+            tile.draw_textured_quad(&projection, quad, |_, _, _| {
+                calls += 1;
+                glass
+            });
             assert_eq!(
                 calls, 0,
                 "Early-Z must reject occluded pixels before invoking sampler"
@@ -268,4 +252,52 @@ fn textured_quad_has_zero_diagonal_seam_early_z_skips_sampler_and_interpolates_q
         });
     });
     assert_eq!(allocs, 0, "draw_textured_quad must not allocate");
+}
+
+#[test]
+fn near_plane_clip_handles_extreme_coordinates_without_i64_overflow() {
+    // Values near Fixed::MAX / Fixed::MIN produce products up to ~2^63 that overflow i64
+    // when interpolated without i128 intermediates.
+    let near = Projection::NEAR_DENOMINATOR;
+    let prev = [
+        Fixed::from_int(6_000_000),
+        Fixed::from_int(-6_000_000),
+        Fixed::from_int(6_000_000),
+    ];
+    let current = [
+        Fixed::from_int(-6_000_000),
+        Fixed::from_int(6_000_000),
+        Fixed::from_int(-6_000_000),
+    ];
+    let d_prev = Fixed::from_int(-6_000_000);
+    let d_curr = Fixed::from_int(6_000_000);
+    let forward = clip_near_point(prev, d_prev, current, d_curr, near);
+    let reverse = clip_near_point(current, d_curr, prev, d_prev, near);
+    assert_eq!(forward, reverse, "edge clipping must remain symmetric");
+    for coord in forward {
+        assert!(
+            coord.abs() < Fixed::from_int(2),
+            "expected midpoint near 0, got {coord:?}"
+        );
+    }
+
+    // Same extreme coordinates with UV attributes must also clip symmetrically without overflow.
+    let uv_a = [Fixed64::ZERO, Fixed64::from_int(1024)];
+    let uv_b = [Fixed64::from_int(1024), Fixed64::ZERO];
+    let va = ClipVertex {
+        pos: prev,
+        denom: d_prev,
+        attr: uv_a,
+    };
+    let vb = ClipVertex {
+        pos: current,
+        denom: d_curr,
+        attr: uv_b,
+    };
+    let (pos_f, uv_f) = clip_near_vertex(va, vb, near, interp_uv);
+    let (pos_r, uv_r) = clip_near_vertex(vb, va, near, interp_uv);
+    assert_eq!(pos_f, pos_r);
+    assert_eq!(uv_f, uv_r);
+    assert!((uv_f[0] - Fixed64::from_int(512)).abs() <= Fixed64::ONE);
+    assert!((uv_f[1] - Fixed64::from_int(512)).abs() <= Fixed64::ONE);
 }

@@ -67,6 +67,15 @@ impl StageCommands<'_, '_> {
             pose,
         });
     }
+
+    /// Update the visibility of an existing stage member in place and notify the stage to redraw.
+    pub fn set_visible(&mut self, entity: Entity, visible: bool) {
+        self.commands.enqueue(SetVisible {
+            stage: self.stage.clone(),
+            entity,
+            visible,
+        });
+    }
 }
 
 fn finish_mount(
@@ -185,6 +194,36 @@ impl DeferredOperation for Transfer {
     }
 }
 
+fn stage_member_mut<'w>(
+    world: &'w mut World,
+    stage_handle: &StackStageHandle,
+    entity: Entity,
+) -> Result<&'w mut StackVisual, CommandCommitError> {
+    if !world.is_alive(entity) {
+        return Err(CommandCommitError::MissingTarget { entity });
+    }
+    let (stage, _) = members(stage_handle, world)?;
+    let Some(visual) = world.get_mut::<StackVisual>(entity) else {
+        return Err(CommandCommitError::MissingSource {
+            entity,
+            source: "stack stage member",
+        });
+    };
+    let Some(membership) = visual.membership.as_ref() else {
+        return Err(CommandCommitError::MissingSource {
+            entity,
+            source: "stack stage member",
+        });
+    };
+    if !Rc::ptr_eq(&stage, &membership.members) {
+        return Err(CommandCommitError::MissingSource {
+            entity,
+            source: "stack stage member",
+        });
+    }
+    Ok(visual)
+}
+
 struct SetPose {
     stage: StackStageHandle,
     entity: Entity,
@@ -193,30 +232,20 @@ struct SetPose {
 
 impl DeferredOperation for SetPose {
     fn apply(self, world: &mut World) -> Result<(), CommandCommitError> {
-        let entity = self.entity;
-        if !world.is_alive(entity) {
-            return Err(CommandCommitError::MissingTarget { entity });
-        }
-        let (stage, _) = members(&self.stage, world)?;
-        let Some(visual) = world.get_mut::<StackVisual>(entity) else {
-            return Err(CommandCommitError::MissingSource {
-                entity,
-                source: "stack stage member",
-            });
-        };
-        let Some(membership) = visual.membership.as_ref() else {
-            return Err(CommandCommitError::MissingSource {
-                entity,
-                source: "stack stage member",
-            });
-        };
-        if !Rc::ptr_eq(&stage, &membership.members) {
-            return Err(CommandCommitError::MissingSource {
-                entity,
-                source: "stack stage member",
-            });
-        }
-        visual.set_pose(self.pose);
+        stage_member_mut(world, &self.stage, self.entity)?.set_pose(self.pose);
+        Ok(())
+    }
+}
+
+struct SetVisible {
+    stage: StackStageHandle,
+    entity: Entity,
+    visible: bool,
+}
+
+impl DeferredOperation for SetVisible {
+    fn apply(self, world: &mut World) -> Result<(), CommandCommitError> {
+        stage_member_mut(world, &self.stage, self.entity)?.set_visible(self.visible);
         Ok(())
     }
 }
