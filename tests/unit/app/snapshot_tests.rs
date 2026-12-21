@@ -81,9 +81,12 @@ fn app(format: ColorFormat, scale: Fixed, trace: Trace) -> App<TestSurface> {
     let flush: Flush = Box::new(move |_, _| {
         trace.borrow_mut().push("present");
     });
-    App::new(FramebufSurface::with_scale_and_format(
-        24, 18, scale, format, flush,
-    ))
+    App::new(
+        FramebufSurface::builder(24, 18, flush)
+            .scale(scale)
+            .format(format)
+            .build(),
+    )
 }
 
 #[test]

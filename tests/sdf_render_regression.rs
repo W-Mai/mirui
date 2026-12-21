@@ -24,7 +24,9 @@ fn render_text(text: &str, font_token: FontToken, size: Option<u16>) -> Vec<u8> 
     let text: String = text.into();
     let width: u16 = 240;
     let height = size.map_or(48, |value| value.saturating_mul(2).max(48));
-    let backend = FramebufSurface::with_format(width, height, ColorFormat::RGBA8888, |_, _| {});
+    let backend = FramebufSurface::builder(width, height, |_, _| {})
+        .format(ColorFormat::RGBA8888)
+        .build();
     let mut app = App::new(backend);
 
     if let Some(size) = size {

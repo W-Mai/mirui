@@ -16,7 +16,9 @@ type SnapshotApp = App<SnapshotBackend, SwRendererFactory>;
 
 fn snapshot_app(width: u16, height: u16) -> SnapshotApp {
     let flush: fn(&[u8], mirui::types::PhysicalRect) = |_, _| {};
-    let backend = FramebufSurface::with_format(width, height, ColorFormat::RGBA8888, flush);
+    let backend = FramebufSurface::builder(width, height, flush)
+        .format(ColorFormat::RGBA8888)
+        .build();
     let mut app = App::new(backend);
     app.add_plugin(mirui::app::plugins::ImageResourcesPlugin::default());
     app
@@ -286,7 +288,9 @@ fn three_body_renders() {
 
 #[test]
 fn custom_view_renders() {
-    let backend = FramebufSurface::with_format(480, 200, ColorFormat::RGBA8888, |_, _| {});
+    let backend = FramebufSurface::builder(480, 200, |_, _| {})
+        .format(ColorFormat::RGBA8888)
+        .build();
     let mut app = App::new(backend);
     app.with_widget(mirui::gallery::demos::custom_view::diamond_view());
 

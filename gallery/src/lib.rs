@@ -440,7 +440,9 @@ mod backend {
         make: super::AppSetup,
     ) -> App<ActiveSurface> {
         let flush: fn(&[u8], PhysicalRect) = |_, _| {};
-        let backend = FramebufSurface::with_format(width, height, ColorFormat::RGBA8888, flush);
+        let backend = FramebufSurface::builder(width, height, flush)
+            .format(ColorFormat::RGBA8888)
+            .build();
         make(backend).build()
     }
 }

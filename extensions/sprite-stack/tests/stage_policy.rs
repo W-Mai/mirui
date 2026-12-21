@@ -457,7 +457,9 @@ fn sampled_screen(stage: model!(StackStage), content: ViewportContent) -> Entity
 }
 
 fn sampled_pixels(output: ViewportOutput, format: ColorFormat) -> Vec<Color> {
-    let surface = FramebufSurface::with_format(64, 48, format, |_, _| {});
+    let surface = FramebufSurface::builder(64, 48, |_, _| {})
+        .format(format)
+        .build();
     let mut app = App::new(surface);
     let quantized = match (output, format) {
         (ViewportOutput::Bounded, ColorFormat::RGBA8888) => ColorFormat::RGB565,

@@ -47,12 +47,9 @@ impl FramebufferAccess for QueuedSurface {
 
 fn make_app() -> App<QueuedSurface, mirui::render::SwRendererFactory> {
     let backend = QueuedSurface {
-        inner: FramebufSurface::with_format(
-            240,
-            180,
-            ColorFormat::RGBA8888,
-            noop_flush as fn(&[u8], PhysicalRect),
-        ),
+        inner: FramebufSurface::builder(240, 180, noop_flush as fn(&[u8], PhysicalRect))
+            .format(ColorFormat::RGBA8888)
+            .build(),
         events: VecDeque::new(),
     };
     App::new(backend)

@@ -46,7 +46,9 @@ fn main() {
 
     let width: u16 = 320;
     let height: u16 = 60;
-    let backend = FramebufSurface::with_format(width, height, ColorFormat::RGBA8888, |_, _| {});
+    let backend = FramebufSurface::builder(width, height, |_, _| {})
+        .format(ColorFormat::RGBA8888)
+        .build();
     let mut app = App::new(backend);
 
     let mut editing = TextEditing::default();

@@ -75,12 +75,13 @@ fn following_panel(frame: model!(Frame), radius: Fixed) {
 }
 
 fn render_border_sequence(radius: f32, scale: f32, follow: bool) {
-    let surface = mirui::surface::framebuf::FramebufSurface::with_scale(
+    let surface = mirui::surface::framebuf::FramebufSurface::builder(
         (160.0 * scale) as u16,
         (120.0 * scale) as u16,
-        scale.into(),
         |_, _| {},
-    );
+    )
+    .scale(scale.into())
+    .build();
     let mut app = App::new(surface);
     let root = app.spawn_root().id();
     let frame = app

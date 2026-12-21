@@ -19,7 +19,9 @@ impl QueuedSurface {
     pub(super) fn new(physical_w: u16, physical_h: u16, scale: Fixed) -> Self {
         fn flush(_: &[u8], _: PhysicalRect) {}
         Self {
-            framebuffer: FramebufSurface::with_scale(physical_w, physical_h, scale, flush),
+            framebuffer: FramebufSurface::builder(physical_w, physical_h, flush as FlushFn)
+                .scale(scale)
+                .build(),
             events: VecDeque::new(),
             text_input: None,
             clipboard: None,

@@ -21,13 +21,17 @@ impl Resizable {
     fn new(width: u16, height: u16) -> Self {
         Self {
             size: SurfaceSizeHost::new(width, height),
-            pixels: FramebufSurface::with_format(width, height, ColorFormat::RGBA8888, flush),
+            pixels: FramebufSurface::builder(width, height, flush)
+                .format(ColorFormat::RGBA8888)
+                .build(),
             redraw: true,
             reject: false,
         }
     }
     fn resize(&mut self, width: u16, height: u16) {
-        self.pixels = FramebufSurface::with_format(width, height, ColorFormat::RGBA8888, flush);
+        self.pixels = FramebufSurface::builder(width, height, flush)
+            .format(ColorFormat::RGBA8888)
+            .build();
         self.redraw = true;
         self.size.observe_size(width, height);
     }

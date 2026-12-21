@@ -37,10 +37,12 @@
 //!     };
 //! }
 //!
-//! let backend = FramebufSurface::with_format(
-//!     480, 320, ColorFormat::RGBA8888,
-//!     |_bytes: &[u8], _area: PhysicalRect| { /* push to the display */ },
-//! );
+//! let backend = FramebufSurface::builder(
+//!     480, 320,
+//!     |_bytes: &[u8], _area: PhysicalRect| { /* flush to display */ },
+//! )
+//! .format(ColorFormat::RGBA8888)
+//! .build();
 //! let mut app = App::new(backend);
 //!
 //! let root = app.spawn_root().id();

@@ -19,13 +19,10 @@ fn main() {
         .unwrap_or_else(|| PathBuf::from(".local/screenshots/text-parity-sw.png"));
     let physical_width = WIDTH * SCALE;
     let physical_height = HEIGHT * SCALE;
-    let backend = FramebufSurface::with_scale_and_format(
-        physical_width,
-        physical_height,
-        Fixed::from(SCALE),
-        ColorFormat::RGBA8888,
-        |_, _| {},
-    );
+    let backend = FramebufSurface::builder(physical_width, physical_height, |_, _| {})
+        .scale(Fixed::from(SCALE))
+        .format(ColorFormat::RGBA8888)
+        .build();
     let mut app = App::new(backend);
     build(&mut app);
     let texture = app

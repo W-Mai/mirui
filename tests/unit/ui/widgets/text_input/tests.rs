@@ -215,12 +215,11 @@ fn tapped_document_edits_keep_partial_and_full_frames_identical() {
         };
         (first, second)
     }
-    let mut app = crate::app::App::new(crate::surface::framebuf::FramebufSurface::with_format(
-        128,
-        128,
-        crate::render::texture::ColorFormat::RGB565Swapped,
-        |_, _| {},
-    ));
+    let mut app = crate::app::App::new(
+        crate::surface::framebuf::FramebufSurface::builder(128, 128, |_, _| {})
+            .format(crate::render::texture::ColorFormat::RGB565Swapped)
+            .build(),
+    );
     app.add_resource(crate::ecs::MonoClock::new(|| 600_000_000));
     app.add_system(sim_input_system::system());
     let root = app

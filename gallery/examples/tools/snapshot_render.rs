@@ -50,7 +50,9 @@ pub fn capture(
 ) -> Vec<u8> {
     let (width, height) = viewport;
     let flush: fn(&[u8], PhysicalRect) = |_, _| {};
-    let backend = FramebufSurface::with_format(width, height, ColorFormat::RGBA8888, flush);
+    let backend = FramebufSurface::builder(width, height, flush)
+        .format(ColorFormat::RGBA8888)
+        .build();
     let mut app = make(backend).build();
 
     let root = setup(&mut app);

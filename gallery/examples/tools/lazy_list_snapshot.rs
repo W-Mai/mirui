@@ -87,7 +87,9 @@ fn main() {
     let mut out = PathBuf::from(dir);
     out.push(format!("lazylist-{scenario}.png"));
 
-    let backend = FramebufSurface::with_format(W, H, ColorFormat::RGBA8888, |_, _| {});
+    let backend = FramebufSurface::builder(W, H, |_, _| {})
+        .format(ColorFormat::RGBA8888)
+        .build();
     let mut app = App::new(backend);
 
     let root = app

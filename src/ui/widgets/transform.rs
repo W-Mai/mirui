@@ -38,12 +38,13 @@ mod tests {
         for scale_int in [1u16, 2u16] {
             let (logical_w, logical_h) = (348u16, 436u16);
             let (phys_w, phys_h) = (logical_w * scale_int, logical_h * scale_int);
-            let surface = FramebufSurface::with_scale(
+            let surface = FramebufSurface::builder(
                 phys_w,
                 phys_h,
-                Fixed::from_int(i32::from(scale_int)),
                 (|_, _| {}) as fn(&[u8], crate::types::PhysicalRect),
-            );
+            )
+            .scale(Fixed::from_int(i32::from(scale_int)))
+            .build();
             let mut app = App::builder(surface).config(AppConfig::default()).build();
             let held = Signal::new(false);
             let held_ui = held.clone();

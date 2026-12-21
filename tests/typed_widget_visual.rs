@@ -36,7 +36,9 @@ mod tests {
         let height: u16 = 100;
         let bg = (20, 20, 30);
 
-        let backend = FramebufSurface::with_format(width, height, ColorFormat::RGBA8888, |_, _| {});
+        let backend = FramebufSurface::builder(width, height, |_, _| {})
+            .format(ColorFormat::RGBA8888)
+            .build();
         let mut app: App<_, _> = App::new(backend);
 
         let root = app
@@ -116,7 +118,9 @@ mod tests {
         let height: u16 = 40;
         let bg = (0, 0, 0);
 
-        let backend = FramebufSurface::with_format(width, height, ColorFormat::RGBA8888, |_, _| {});
+        let backend = FramebufSurface::builder(width, height, |_, _| {})
+            .format(ColorFormat::RGBA8888)
+            .build();
         let mut app: App<_, _> = App::new(backend);
 
         let root = app
@@ -179,7 +183,9 @@ mod tests {
         let height: u16 = 200;
         let bg = (0, 0, 0);
 
-        let backend = FramebufSurface::with_format(width, height, ColorFormat::RGBA8888, |_, _| {});
+        let backend = FramebufSurface::builder(width, height, |_, _| {})
+            .format(ColorFormat::RGBA8888)
+            .build();
         let mut app: App<_, _> = App::new(backend);
 
         let root = app

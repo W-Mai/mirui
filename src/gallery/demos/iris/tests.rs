@@ -171,7 +171,9 @@ fn manual_focus_holds_the_distance() {
 
 /// Render a few capture frames and return the lens rectangle and the pixels.
 fn render(width: u16, height: u16, theme: &'static str) -> (Rect, alloc::vec::Vec<u8>) {
-    let surface = FramebufSurface::with_format(width, height, ColorFormat::RGBA8888, |_, _| {});
+    let surface = FramebufSurface::builder(width, height, |_, _| {})
+        .format(ColorFormat::RGBA8888)
+        .build();
     let mut app = App::new(surface);
     let root = app.spawn_root().id();
     setup(&mut app, root, IrisRun::Capture);

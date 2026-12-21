@@ -169,7 +169,9 @@ fn build(slug: &str, dark: bool) -> (AuditApp, (u16, u16)) {
     let (width, height) = size;
     let flush: fn(&[u8], PhysicalRect) = |_, _| {};
     let surface = AuditSurface {
-        inner: FramebufSurface::with_format(width, height, ColorFormat::RGBA8888, flush),
+        inner: FramebufSurface::builder(width, height, flush)
+            .format(ColorFormat::RGBA8888)
+            .build(),
         events: VecDeque::new(),
     };
     let mut app: AuditApp = gallery::demo_builder(slug, surface).build();

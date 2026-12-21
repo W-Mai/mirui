@@ -185,7 +185,9 @@ mod tests {
 
     fn render(width: u16, height: u16, logo: bool, dark: bool) -> alloc::vec::Vec<u8> {
         let flush: fn(&[u8], PhysicalRect) = |_, _| {};
-        let backend = FramebufSurface::with_format(width, height, ColorFormat::RGBA8888, flush);
+        let backend = FramebufSurface::builder(width, height, flush)
+            .format(ColorFormat::RGBA8888)
+            .build();
         let mut app = App::new(backend);
         install(&mut app);
         crate::gallery::showcase_theme::install(&mut app);

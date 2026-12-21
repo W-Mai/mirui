@@ -23,13 +23,10 @@ fn main() {
         .nth(2)
         .map_or(45, |s| s.parse().expect("frame count"));
     let demo = Demo::parse(&env::args().nth(3).unwrap_or_else(|| "flip_card".into()));
-    let backend = FramebufSurface::with_scale_and_format(
-        WIDTH * SCALE,
-        HEIGHT * SCALE,
-        Fixed::from(SCALE),
-        ColorFormat::RGBA8888,
-        |_, _| {},
-    );
+    let backend = FramebufSurface::builder(WIDTH * SCALE, HEIGHT * SCALE, |_, _| {})
+        .scale(Fixed::from(SCALE))
+        .format(ColorFormat::RGBA8888)
+        .build();
     let mut app = App::new(backend);
     build(&mut app, demo, frames);
 

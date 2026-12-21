@@ -226,12 +226,9 @@ fn main() {
     #[cfg(not(any(feature = "wgpu", feature = "sdl-gpu", feature = "sdl")))]
     {
         let flush: fn(&[u8], PhysicalRect) = |_, _| {};
-        let backend = mirui::surface::framebuf::FramebufSurface::with_format(
-            size.0,
-            size.1,
-            mirui::render::texture::ColorFormat::RGBA8888,
-            flush,
-        );
+        let backend = mirui::surface::framebuf::FramebufSurface::builder(size.0, size.1, flush)
+            .format(mirui::render::texture::ColorFormat::RGBA8888)
+            .build();
         capture(App::new(backend), &output, size, compact);
     }
 }

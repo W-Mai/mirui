@@ -46,8 +46,9 @@ fn main() {
     fs::create_dir_all(&output).expect("create output directory");
     for theme in [iris::DARK_ID, iris::LIGHT_ID] {
         for (width, height) in SIZES {
-            let surface =
-                FramebufSurface::with_format(width, height, ColorFormat::RGBA8888, |_, _| {});
+            let surface = FramebufSurface::builder(width, height, |_, _| {})
+                .format(ColorFormat::RGBA8888)
+                .build();
             let mut app = App::new(surface);
             let root = app.spawn_root().id();
             iris::setup(&mut app, root, IrisRun::Capture);

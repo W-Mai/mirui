@@ -12,7 +12,9 @@ use mirui::surface::framebuf::FramebufSurface;
 use mirui::types::PhysicalRect;
 
 fn dummy_backend() -> FramebufSurface<impl FnMut(&[u8], PhysicalRect)> {
-    FramebufSurface::with_format(8, 8, ColorFormat::RGBA8888, |_bytes, _area| {})
+    FramebufSurface::builder(8, 8, |_bytes, _area| {})
+        .format(ColorFormat::RGBA8888)
+        .build()
 }
 
 #[test]

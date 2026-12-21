@@ -186,13 +186,10 @@ fn main() {
 
     let image = match backend.as_str() {
         "sw" => {
-            let mut surface = FramebufSurface::with_scale_and_format(
-                WIDTH * SCALE,
-                HEIGHT * SCALE,
-                Fixed::from(SCALE),
-                ColorFormat::RGBA8888,
-                |_, _| {},
-            );
+            let mut surface = FramebufSurface::builder(WIDTH * SCALE, HEIGHT * SCALE, |_, _| {})
+                .scale(Fixed::from(SCALE))
+                .format(ColorFormat::RGBA8888)
+                .build();
             let mut factory = SwRendererFactory::projective();
             capture(
                 &mut surface,

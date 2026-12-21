@@ -44,13 +44,12 @@ fn pixels(app: &mut App<TestSurface>) -> Vec<u8> {
 
 #[test]
 fn frame_write_boundary_preserves_background_sampling() {
-    let mut app = App::new(FramebufSurface::with_scale_and_format(
-        41,
-        31,
-        Fixed::ONE,
-        ColorFormat::RGBA8888,
-        (|_, _| {}) as fn(&[u8], PhysicalRect),
-    ));
+    let mut app = App::new(
+        FramebufSurface::builder(41, 31, (|_, _| {}) as fn(&[u8], PhysicalRect))
+            .scale(Fixed::ONE)
+            .format(ColorFormat::RGBA8888)
+            .build(),
+    );
     let root = app.spawn_root().bg_color(Color::rgb(30, 50, 100)).id();
     app.compose(root, layers());
     let a = app.world.find_by_id("a").unwrap();
@@ -80,13 +79,12 @@ fn retained_frames_reconstruct_transparency_after_queries_moves_hiding_and_delet
             ColorFormat::RGB565,
             ColorFormat::BGRA8888,
         ] {
-            let mut app = App::new(FramebufSurface::with_scale_and_format(
-                41,
-                31,
-                scale,
-                format,
-                (|_, _| {}) as fn(&[u8], PhysicalRect),
-            ));
+            let mut app = App::new(
+                FramebufSurface::builder(41, 31, (|_, _| {}) as fn(&[u8], PhysicalRect))
+                    .scale(scale)
+                    .format(format)
+                    .build(),
+            );
             let root = app.spawn_root().bg_color(Color::rgba(30, 50, 100, 90)).id();
             app.compose(root, layers());
             let a = app.world.find_by_id("a").unwrap();

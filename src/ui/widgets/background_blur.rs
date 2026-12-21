@@ -529,12 +529,13 @@ mod tests {
 
         let (logical_w, logical_h) = (160u16, 120u16);
         let (phys_w, phys_h) = (logical_w * 2, logical_h * 2);
-        let surface = FramebufSurface::with_scale(
+        let surface = FramebufSurface::builder(
             phys_w,
             phys_h,
-            Fixed::from_int(2),
             (|_, _| {}) as fn(&[u8], crate::types::PhysicalRect),
-        );
+        )
+        .scale(Fixed::from_int(2))
+        .build();
         let mut app = App::builder(surface).config(AppConfig::default()).build();
 
         let child_x = Signal::new(10i32);

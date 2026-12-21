@@ -26,12 +26,11 @@ fn wheel() -> InputEvent {
 
 #[test]
 fn a_policy_on_a_regular_widget_keeps_paint_hit_testing_and_input_in_sync() {
-    let mut app = App::new(FramebufSurface::with_format(
-        64,
-        64,
-        ColorFormat::RGBA8888,
-        |_, _| {},
-    ));
+    let mut app = App::new(
+        FramebufSurface::builder(64, 64, |_, _| {})
+            .format(ColorFormat::RGBA8888)
+            .build(),
+    );
     let root = app.spawn_root().bg_color(Color::rgb(0, 0, 0)).id();
     let node = app.compose(root, |cx| ui! {
         Column (width: 32, height: 20) [ScrollConfig::default()] {

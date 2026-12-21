@@ -567,14 +567,12 @@ pub(crate) fn new_guest_surface(
     format: ColorFormat,
     flushed: GuestFlushDamage,
 ) -> FramebufSurface<GuestFlushCb> {
-    FramebufSurface::with_format(
-        width.max(1),
-        height.max(1),
-        format,
-        Box::new(move |_: &[u8], rect: PhysicalRect| {
-            flushed.set(flushed.get().union(rect));
-        }),
-    )
+    let flush: GuestFlushCb = Box::new(move |_: &[u8], rect: PhysicalRect| {
+        flushed.set(flushed.get().union(rect));
+    });
+    FramebufSurface::builder(width.max(1), height.max(1), flush)
+        .format(format)
+        .build()
 }
 
 /// Build a Guest `App<FramebufSurface>` that previews either the selected `.mirx`

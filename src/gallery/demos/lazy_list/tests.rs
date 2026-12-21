@@ -65,12 +65,9 @@ fn incremental_scroll_preserves_the_stationary_list_frame() {
     use crate::surface::{FramebufferAccess, framebuf::FramebufSurface};
 
     for (scale, radius) in [(1, 0), (1, 12), (2, 0), (2, 12)] {
-        let backend = FramebufSurface::with_scale(
-            320 * scale,
-            320 * scale,
-            Fixed::from_int(scale as i32),
-            |_, _| {},
-        );
+        let backend = FramebufSurface::builder(320 * scale, 320 * scale, |_, _| {})
+            .scale(Fixed::from_int(scale as i32))
+            .build();
         let mut app = App::new(backend);
         let root = app.spawn_root().id();
         app.compose(root, build_widgets());

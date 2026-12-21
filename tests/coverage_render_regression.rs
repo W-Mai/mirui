@@ -30,7 +30,9 @@ fn render_coverage_text(text: &str) -> Vec<u8> {
     let text: String = text.into();
     let width: u16 = 240;
     let height: u16 = 48;
-    let backend = FramebufSurface::with_format(width, height, ColorFormat::RGBA8888, |_, _| {});
+    let backend = FramebufSurface::builder(width, height, |_, _| {})
+        .format(ColorFormat::RGBA8888)
+        .build();
     let mut app = App::new(backend);
 
     let font =

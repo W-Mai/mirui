@@ -441,8 +441,9 @@ fn marble_board_pixels_follow_only_their_bound_model() {
         })
     }
 
-    let backend =
-        FramebufSurface::with_format(1440, BOARD_HEIGHT as _, ColorFormat::RGBA8888, |_, _| {});
+    let backend = FramebufSurface::builder(1440, BOARD_HEIGHT as _, |_, _| {})
+        .format(ColorFormat::RGBA8888)
+        .build();
     let mut app = App::new(backend);
     app.with_widget(board_render::view());
     let shared = app.add_model(MarbleModel::new()).finish();
@@ -560,8 +561,9 @@ fn independent_marble_boards_repaint_for_a_shared_selection_source() {
         })
     }
 
-    let backend =
-        FramebufSurface::with_format(960, BOARD_HEIGHT as _, ColorFormat::RGBA8888, |_, _| {});
+    let backend = FramebufSurface::builder(960, BOARD_HEIGHT as _, |_, _| {})
+        .format(ColorFormat::RGBA8888)
+        .build();
     let mut app = App::new(backend);
     app.with_widget(multi_source_board_render::view());
     let first = app.add_model(MarbleModel::new()).finish();
