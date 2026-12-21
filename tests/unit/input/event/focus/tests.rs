@@ -70,7 +70,7 @@ fn take(world: &mut World) -> alloc::vec::Vec<(Entity, FocusChanged)> {
 struct Targets(Entity, Entity);
 
 #[crate::event]
-fn move_focus(targets: res!(Targets), focus: res!(mut FocusState)) {
+fn fold_focus_writes(targets: res!(Targets), focus: res!(mut FocusState)) {
     focus.focused = Some(targets.0);
     focus.focused = None;
     focus.focused = Some(targets.1);
@@ -90,7 +90,7 @@ fn focus_second(targets: res!(Targets), focus: res!(mut FocusState)) {
 fn author_callback_folds_local_writes_and_systems_keep_separate_transitions() {
     let (mut world, [a, b, _]) = setup();
     world.insert_resource(Targets(a, b));
-    let callback = move_focus::callback::<Tap, NodeContext>()
+    let callback = fold_focus_writes::callback::<Tap, NodeContext>()
         .prepare(&mut world, crate::ecs::CommandCapacity::new())
         .unwrap();
     callback
@@ -452,4 +452,172 @@ fn focus_callback_hiding_an_ancestor_cancels_the_original_tap() {
     assert_eq!(events.len(), 2);
     assert!(events[0].1.focused);
     assert!(!events[1].1.focused);
+}
+
+fn spawn_focus_box(world: &mut World, parent: Entity, x: i32, y: i32, w: i32, h: i32) -> Entity {
+    let entity = crate::ui::builder::WidgetBuilder::new(world)
+        .layout(crate::ui::layout::LayoutStyle {
+            position: crate::ui::layout::Position::Absolute,
+            left: crate::types::Dimension::Px(Fixed::from_int(x)),
+            top: crate::types::Dimension::Px(Fixed::from_int(y)),
+            width: crate::types::Dimension::Px(Fixed::from_int(w)),
+            height: crate::types::Dimension::Px(Fixed::from_int(h)),
+            ..Default::default()
+        })
+        .id();
+    world.insert(entity, Focusable);
+    crate::ui::builder::WidgetBuilder::from_entity(world, parent).child(entity);
+    entity
+}
+
+#[test]
+fn spatial_navigation_moves_across_grid_and_prefers_adjacent_tall_sidebar() {
+    let mut app = crate::app::App::headless(300, 240);
+    let root = app.spawn_root().id();
+    let tl = spawn_focus_box(&mut app.world, root, 0, 0, 40, 40);
+    let tr = spawn_focus_box(&mut app.world, root, 60, 0, 40, 40);
+    let bl = spawn_focus_box(&mut app.world, root, 0, 60, 40, 40);
+    let br = spawn_focus_box(&mut app.world, root, 60, 60, 40, 40);
+    let sidebar = spawn_focus_box(&mut app.world, root, 110, 0, 40, 200);
+    let far_card = spawn_focus_box(&mut app.world, root, 180, 0, 40, 40);
+    app.step();
+
+    // Entering with no current focus picks top-left reading order.
+    assert_eq!(move_focus(&mut app.world, FocusDirection::Right), Some(tl));
+    assert_eq!(move_focus(&mut app.world, FocusDirection::Right), Some(tr));
+    // Adjacent tall sidebar (gap 10, center y=100) beats distant aligned card (gap 80, center y=20).
+    assert_eq!(
+        move_focus(&mut app.world, FocusDirection::Right),
+        Some(sidebar)
+    );
+    assert_eq!(
+        move_focus(&mut app.world, FocusDirection::Right),
+        Some(far_card)
+    );
+    assert_eq!(move_focus(&mut app.world, FocusDirection::Right), None);
+
+    // Move back and navigate down/left/up on the 2x2 grid.
+    assert!(focus_entity(&mut app.world, tl));
+    assert_eq!(move_focus(&mut app.world, FocusDirection::Down), Some(bl));
+    assert_eq!(move_focus(&mut app.world, FocusDirection::Right), Some(br));
+    assert_eq!(move_focus(&mut app.world, FocusDirection::Up), Some(tr));
+    assert_eq!(move_focus(&mut app.world, FocusDirection::Left), Some(tl));
+}
+
+#[test]
+fn spatial_navigation_skips_hidden_and_disabled_nodes() {
+    let mut app = crate::app::App::headless(240, 100);
+    let root = app.spawn_root().id();
+    let left = spawn_focus_box(&mut app.world, root, 0, 10, 40, 40);
+    let hidden_mid = spawn_focus_box(&mut app.world, root, 50, 10, 40, 40);
+    let disabled_mid = spawn_focus_box(&mut app.world, root, 100, 10, 40, 40);
+    let right = spawn_focus_box(&mut app.world, root, 150, 10, 40, 40);
+    app.world.insert(hidden_mid, crate::ui::Hidden);
+    app.world
+        .insert(disabled_mid, crate::ui::UserState::Disabled);
+    app.step();
+
+    assert!(focus_entity(&mut app.world, left));
+    assert_eq!(
+        move_focus(&mut app.world, FocusDirection::Right),
+        Some(right)
+    );
+    assert!(!focus_entity(&mut app.world, disabled_mid));
+    assert!(!focus_entity(&mut app.world, hidden_mid));
+}
+
+#[test]
+fn focus_scope_trap_on_top_layer_confines_navigation_and_auto_enters_initial() {
+    let mut app = crate::app::App::headless(240, 160);
+    let main = app.spawn_root().id();
+    let bg_left = spawn_focus_box(&mut app.world, main, 10, 10, 40, 40);
+    let bg_right = spawn_focus_box(&mut app.world, main, 180, 10, 40, 40);
+
+    let top = app.spawn_top_layer().id();
+    let modal = crate::ui::builder::WidgetBuilder::new(&mut app.world)
+        .layout(crate::ui::layout::LayoutStyle {
+            position: crate::ui::layout::Position::Absolute,
+            left: crate::types::Dimension::Px(Fixed::from_int(60)),
+            top: crate::types::Dimension::Px(Fixed::from_int(40)),
+            width: crate::types::Dimension::Px(Fixed::from_int(110)),
+            height: crate::types::Dimension::Px(Fixed::from_int(60)),
+            ..Default::default()
+        })
+        .id();
+    crate::ui::builder::WidgetBuilder::from_entity(&mut app.world, top).child(modal);
+    let modal_cancel = spawn_focus_box(&mut app.world, modal, 0, 10, 40, 40);
+    let modal_ok = spawn_focus_box(&mut app.world, modal, 50, 10, 40, 40);
+    app.world
+        .insert(modal, FocusScope::trap().with_initial(modal_ok));
+
+    // Focus starts on Main before flush; once modal trap is observed, focus moves to modal_ok.
+    app.world.resource_mut::<FocusState>().unwrap().focused = Some(bg_left);
+    app.step();
+
+    assert_eq!(active_focus_trap(&app.world), Some(modal));
+    assert_eq!(
+        app.world.resource::<FocusState>().unwrap().focused,
+        Some(modal_ok)
+    );
+    // Out-of-trap entity cannot be focused while trap is active.
+    assert!(!focus_entity(&mut app.world, bg_right));
+    // Moving right from modal_ok cannot escape to bg_right!
+    assert_eq!(move_focus(&mut app.world, FocusDirection::Right), None);
+    // Moving left reaches modal_cancel; moving left again cannot escape to bg_left!
+    assert_eq!(
+        move_focus(&mut app.world, FocusDirection::Left),
+        Some(modal_cancel)
+    );
+    assert_eq!(move_focus(&mut app.world, FocusDirection::Left), None);
+    // focus_next wraps strictly inside the trap.
+    assert_eq!(focus_next(&mut app.world), Some(modal_ok));
+    assert_eq!(focus_next(&mut app.world), Some(modal_cancel));
+    assert_eq!(focus_prev(&mut app.world), Some(modal_ok));
+
+    // Hiding the modal releases the trap so Main focusables become reachable again.
+    app.world.insert(modal, crate::ui::Hidden);
+    app.step();
+    assert_eq!(active_focus_trap(&app.world), None);
+    assert!(focus_entity(&mut app.world, bg_left));
+    assert_eq!(
+        move_focus(&mut app.world, FocusDirection::Right),
+        Some(bg_right)
+    );
+}
+
+#[derive(Clone, Copy)]
+struct NavRequest(FocusDirection);
+
+#[crate::system]
+fn drive_focus_nav(req: res!(NavRequest), commands: commands!()) {
+    commands.move_focus(req.0);
+}
+
+#[test]
+fn focus_navigation_and_deferred_commands_zero_alloc() {
+    let mut app = crate::app::App::headless(200, 80);
+    let root = app.spawn_root().id();
+    let a = spawn_focus_box(&mut app.world, root, 0, 10, 40, 40);
+    let b = spawn_focus_box(&mut app.world, root, 60, 10, 40, 40);
+    let c = spawn_focus_box(&mut app.world, root, 120, 10, 40, 40);
+    app.step(); // Initial layout computes ComputedRect for a, b, c.
+    app.world.insert_resource(NavRequest(FocusDirection::Right));
+    app.add_system(drive_focus_nav::system());
+    assert!(focus_entity(&mut app.world, a));
+    app.step();
+    assert_eq!(app.world.resource::<FocusState>().unwrap().focused, Some(b));
+    app.step();
+    assert_eq!(app.world.resource::<FocusState>().unwrap().focused, Some(c));
+
+    // Warmup done — verify 0 heap allocations during steady-state spatial & Tab nav.
+    let allocs = tracked_allocations(|| {
+        assert_eq!(move_focus(&mut app.world, FocusDirection::Left), Some(b));
+        assert_eq!(move_focus(&mut app.world, FocusDirection::Left), Some(a));
+        assert_eq!(focus_next(&mut app.world), Some(b));
+        assert_eq!(focus_prev(&mut app.world), Some(a));
+    });
+    assert_eq!(
+        allocs, 0,
+        "focus navigation must perform zero heap allocations"
+    );
 }
