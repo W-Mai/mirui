@@ -89,6 +89,9 @@ pub trait SceneLayers {
     }
     fn effects_behind_sprites(&self, _tile: &mut SceneCanvas<'_, '_>) {}
     fn sprites(&self, _tile: &mut SceneCanvas<'_, '_>) {}
+    /// Draws depth-tested translucent geometry after opaque scene layers and before `post_tile`.
+    /// Runs only during color passes.
+    fn translucent(&self, _tile: &mut SceneCanvas<'_, '_>) {}
     /// Runs in-place over finished tile color and depth during color passes.
     fn post_tile(&self, _tile: &mut SceneCanvas<'_, '_>) {}
 }
@@ -125,6 +128,7 @@ pub(crate) fn draw_layers_with_objects(
     layers.sprites(tile);
     objects(tile, true)?;
     if depth_limit.is_none() {
+        layers.translucent(tile);
         layers.post_tile(tile);
     }
     Ok(())

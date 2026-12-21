@@ -22,6 +22,16 @@ use mirui::render::{
 };
 use mirui::types::{Fixed, Fixed64};
 
+/// Pixel compositing mode for depth-tested scene draws.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub enum BlendMode {
+    /// Straight-alpha source-over compositing.
+    #[default]
+    SourceOver,
+    /// Saturating additive compositing weighted by source alpha.
+    Additive,
+}
+
 /// Camera-space projection. A zero reciprocal camera distance gives an orthographic view.
 #[mirui::native]
 #[derive(Clone, Copy, Debug)]
@@ -339,6 +349,88 @@ impl SceneCanvas<'_, '_> {
         self.put(index, color);
         true
     }
+    /// Composites a packed RGBA8888 sample when it is closer than the stored depth.
+    ///
+    /// Transparent samples (`alpha == 0`) are ignored and never modify depth.
+    pub fn blend_visible(
+        &mut self,
+        x: i32,
+        y: i32,
+        depth: Fixed,
+        color: u32,
+        mode: BlendMode,
+        write_depth: bool,
+    ) -> bool {
+        let src_a = color >> 24;
+        if src_a == 0 || !self.color.contains(x, y) {
+            return false;
+        }
+        let index = self.color.index(x, y);
+        if depth >= self.depth[index] {
+            return false;
+        }
+        let out = blend_pixel(self.get(index), color, mode);
+        self.put(index, out);
+        if write_depth {
+            self.depth[index] = depth;
+        }
+        true
+    }
+    /// Draws a depth-tested 3D camera-space `[right, depth, up]` ribbon segment.
+    ///
+    /// Clips against the near plane, interpolates perspective `1/w` depth minus
+    /// `depth_bias`, and rasterizes each pixel at most once using top-left edge ownership.
+    #[allow(clippy::too_many_arguments)]
+    pub fn draw_depth_segment(
+        &mut self,
+        projection: &Projection,
+        a: [Fixed; 3],
+        b: [Fixed; 3],
+        width_px: Fixed,
+        color: u32,
+        mode: BlendMode,
+        depth_bias: Fixed,
+        write_depth: bool,
+    ) {
+        quads::draw_depth_segment(
+            self,
+            projection,
+            a,
+            b,
+            width_px,
+            color,
+            mode,
+            depth_bias,
+            write_depth,
+        );
+    }
+    /// Draws a perspective-correct, depth-tested textured quad from camera-space
+    /// `[right, depth, up]` corners and Q48.16 `uvs`.
+    ///
+    /// Uses top-left edge ownership to prevent shared-diagonal double blending and
+    /// performs Early-Z depth rejection before invoking `sampler(u, v, depth)`.
+    #[allow(clippy::too_many_arguments)]
+    pub fn draw_textured_quad(
+        &mut self,
+        projection: &Projection,
+        corners: [[Fixed; 3]; 4],
+        uvs: [[Fixed64; 2]; 4],
+        mode: BlendMode,
+        depth_bias: Fixed,
+        write_depth: bool,
+        sampler: impl FnMut(Fixed64, Fixed64, Fixed) -> u32,
+    ) {
+        quads::draw_textured_quad(
+            self,
+            projection,
+            corners,
+            uvs,
+            mode,
+            depth_bias,
+            write_depth,
+            sampler,
+        );
+    }
     /// Returns None while another tile owns the sample. Outside the virtual bounds the depth is unoccupied.
     pub fn sample_depth(&self, x: i32, y: i32) -> Option<Fixed> {
         let [left, top, right, bottom] = self.color.bounds;
@@ -444,6 +536,60 @@ impl SceneCanvas<'_, '_> {
             self.depth[start..end].fill(Fixed::MAX);
         }
         self.columns.fill(self.color.clip[3]);
+    }
+}
+
+#[inline]
+fn blend_pixel(dst: u32, src: u32, mode: BlendMode) -> u32 {
+    let src_a = src >> 24;
+    let sr = src & 0xff;
+    let sg = (src >> 8) & 0xff;
+    let sb = (src >> 16) & 0xff;
+    match mode {
+        BlendMode::SourceOver => {
+            if src_a == 255 {
+                return src;
+            }
+            let dst_a = dst >> 24;
+            if dst_a == 0 {
+                return src;
+            }
+            let dr = dst & 0xff;
+            let dg = (dst >> 8) & 0xff;
+            let db = (dst >> 16) & 0xff;
+            if dst_a == 255 {
+                let inv = 255 - src_a;
+                let r = (sr * src_a + dr * inv + 127) / 255;
+                let g = (sg * src_a + dg * inv + 127) / 255;
+                let b = (sb * src_a + db * inv + 127) / 255;
+                r | (g << 8) | (b << 16) | 0xff00_0000
+            } else {
+                // Straight-alpha Porter-Duff Source-Over over partially transparent destination.
+                let sa_255 = src_a * 255;
+                let da_inv = dst_a * (255 - src_a);
+                let denom = sa_255 + da_inv;
+                let out_a = (denom + 127) / 255;
+                let half = denom / 2;
+                let r = (sr * sa_255 + dr * da_inv + half) / denom;
+                let g = (sg * sa_255 + dg * da_inv + half) / denom;
+                let b = (sb * sa_255 + db * da_inv + half) / denom;
+                r | (g << 8) | (b << 16) | (out_a << 24)
+            }
+        }
+        BlendMode::Additive => {
+            let dst_a = dst >> 24;
+            if dst_a == 0 {
+                return src;
+            }
+            let dr = dst & 0xff;
+            let dg = (dst >> 8) & 0xff;
+            let db = (dst >> 16) & 0xff;
+            let r = (dr + (sr * src_a + 127) / 255).min(255);
+            let g = (dg + (sg * src_a + 127) / 255).min(255);
+            let b = (db + (sb * src_a + 127) / 255).min(255);
+            let a = (dst_a + src_a).min(255);
+            r | (g << 8) | (b << 16) | (a << 24)
+        }
     }
 }
 
