@@ -10,6 +10,7 @@ description = "Layered MIRX sprites and a reactive mirui view"
 [features]
 default = ["widget"]
 widget = ["dep:mirui"]
+parallel = ["widget", "mirui/std"]
 
 [dependencies]
 mirx = { version = "0.63.0", path = "../../mirx" }

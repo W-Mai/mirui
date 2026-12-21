@@ -5,8 +5,8 @@ pub(crate) mod quads;
 mod solid;
 pub(crate) use frame::draw_layers_with_objects;
 pub use frame::{
-    CameraWorkspace, FrameCamera, FrameEffects, FrameOverlay, FramePass, OverlayFrame, SceneLayers,
-    draw_layers,
+    CameraWorkspace, FrameCamera, FrameEffects, FrameOverlay, FramePass, OverlayFrame,
+    ParallelWorkspaces, SceneLayers, draw_layers,
 };
 pub use solid::SolidStack;
 pub mod sprites;
@@ -90,6 +90,29 @@ pub struct Canvas<'a> {
     extent: [usize; 2],
 }
 impl Canvas<'_> {
+    pub(super) fn with_band_bytes<R>(
+        bytes: &mut [u8],
+        pitch: usize,
+        virtual_size: [usize; 2],
+        y: usize,
+        height: usize,
+        bounds: [i32; 4],
+        draw: impl FnOnce(&mut Canvas<'_>) -> R,
+    ) -> R {
+        let mut canvas = Canvas {
+            bytes,
+            width: virtual_size[0],
+            height: virtual_size[1],
+            bounds,
+            clip: bounds,
+            pitch,
+            origin: [0, y as i32],
+            extent: [pitch, height],
+        };
+        canvas.set_bounds(bounds);
+        draw(&mut canvas)
+    }
+
     /// Borrow the RGBA tile in its local storage coordinates.
     pub fn with_pixels<R>(
         &mut self,
@@ -268,6 +291,39 @@ impl Workspace {
             depth: &mut self.depth[..count],
             mask: &mut self.mask[..count],
             columns: &mut self.columns[..width],
+        })
+    }
+
+    /// Borrows a disjoint horizontal RGBA8888 band slice in place using this
+    /// workspace's depth, coverage, and column buffers.
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn with_band_bytes<R>(
+        &mut self,
+        bytes: &mut [u8],
+        pitch: usize,
+        virtual_size: [usize; 2],
+        y: usize,
+        height: usize,
+        bounds: [i32; 4],
+        draw: impl FnOnce(&mut SceneCanvas<'_, '_>) -> R,
+    ) -> R {
+        let count = height * pitch;
+        let mut color = Canvas {
+            bytes,
+            width: virtual_size[0],
+            height: virtual_size[1],
+            bounds,
+            clip: bounds,
+            pitch,
+            origin: [0, y as i32],
+            extent: [pitch, height],
+        };
+        color.set_bounds(bounds);
+        draw(&mut SceneCanvas {
+            color: &mut color,
+            depth: &mut self.depth[..count],
+            mask: &mut self.mask[..count],
+            columns: &mut self.columns[..pitch],
         })
     }
 

@@ -399,3 +399,247 @@ fn translucent_runs_after_opaque_before_post_tile_only_in_color_pass_and_matches
         );
     }
 }
+
+#[test]
+fn parallel_rows_and_mapped_match_serial_bit_for_bit_across_worker_counts() {
+    use super::super::{BlendMode, SolidStack, sprites::StackTransform};
+    use crate::{PreparedSpriteStack, SparseLevel, StackSample};
+
+    const VOXELS: &[StackSample] = &[
+        StackSample {
+            x: 0,
+            y: 0,
+            color: 0,
+        },
+        StackSample {
+            x: 1,
+            y: 0,
+            color: 1,
+        },
+        StackSample {
+            x: 0,
+            y: 1,
+            color: 1,
+        },
+        StackSample {
+            x: 1,
+            y: 1,
+            color: 0,
+        },
+        StackSample {
+            x: 0,
+            y: 0,
+            color: 1,
+        },
+        StackSample {
+            x: 1,
+            y: 1,
+            color: 0,
+        },
+    ];
+    const LEVELS: &[SparseLevel<'static>] = &[SparseLevel::new(1, &[0, 4, 6], VOXELS).unwrap()];
+    const PALETTE: &[[u8; 4]] = &[[220, 70, 50, 255], [60, 180, 230, 255]];
+    const MODEL: PreparedSpriteStack<'static> =
+        PreparedSpriteStack::new([2, 2, 2], [256, 256, 128], 256, PALETTE, LEVELS).unwrap();
+
+    struct CornerBadge;
+    impl FrameOverlay for CornerBadge {
+        fn paint(&self, canvas: &mut Canvas<'_>) {
+            let [l, t, r, b] = canvas.clip;
+            for y in t.max(2)..b.min(18) {
+                for x in l.max(3)..r.min(21) {
+                    canvas.point(x, y, 0xff22_ee88);
+                }
+            }
+        }
+    }
+
+    let solid = SolidStack::new(&MODEL, 4096).unwrap();
+    let size = [67usize, 53usize];
+    let pivot = Fixed::from_int(26);
+    let base_projection = Projection {
+        scale: Fixed::from_int(6),
+        slope: Fixed::from_ratio(1, 4),
+        perspective: mirui::types::Fixed64::from_ratio(1, 96),
+        center: [Fixed::from_int(33), Fixed::from_int(26)],
+    };
+    let transform = StackTransform {
+        origin: [Fixed::ZERO, Fixed::from_int(8), Fixed::ZERO],
+        axes: [
+            [
+                Fixed::from_ratio(3, 5),
+                -Fixed::from_ratio(4, 5),
+                Fixed::ZERO,
+            ],
+            [
+                Fixed::from_ratio(4, 5),
+                Fixed::from_ratio(3, 5),
+                Fixed::ZERO,
+            ],
+            [Fixed::ZERO, Fixed::ZERO, Fixed::ONE],
+        ],
+        scale: Fixed::from_int(2),
+        layer_spacing: Fixed::ONE,
+        depth_radius: Fixed::from_int(4),
+    };
+
+    for rotation in [
+        None,
+        Some((
+            Fixed::sin_rad(Fixed::from_ratio(35, 100)),
+            Fixed::cos_rad(Fixed::from_ratio(35, 100)),
+        )),
+    ] {
+        let mapping = RollMapping::new(size, pivot, rotation);
+        let mut proj = base_projection;
+        if mapping.rolled {
+            proj.center = mapping.projection_center(proj.center);
+        }
+
+        let draw_scene = |tile: &mut SceneCanvas<'_, '_>| -> Result<(), RenderError> {
+            tile.clear_depth();
+            let [l, t, r, b] = tile.color.clip;
+            for y in t..b {
+                for x in l..r {
+                    let at = tile.color.index(x, y);
+                    let color = u32::from_le_bytes([
+                        (x & 255) as u8,
+                        (y & 255) as u8,
+                        ((x + y) & 255) as u8,
+                        255,
+                    ]);
+                    tile.put(at, color);
+                }
+            }
+            solid.draw(tile, &proj, &transform, |rgba, _| u32::from_le_bytes(rgba));
+            tile.draw_depth_segment(
+                &proj,
+                [Fixed::from_int(-4), Fixed::from_int(6), Fixed::from_int(-4)],
+                [Fixed::from_int(4), Fixed::from_int(10), Fixed::from_int(4)],
+                Fixed::from_int(3),
+                u32::from_le_bytes([255, 220, 40, 180]),
+                BlendMode::SourceOver,
+                Fixed::ZERO,
+                false,
+            );
+            Ok(())
+        };
+        let finish_pass = |canvas: &mut Canvas<'_>| -> Result<(), RenderError> {
+            let [l, t, r, b] = canvas.clip;
+            for y in t..b {
+                if y % 11 == 0 {
+                    for x in l..r {
+                        let at = canvas.index(x, y);
+                        let px = canvas.get(at) ^ 0x0001_0101;
+                        canvas.put(at, px);
+                    }
+                }
+            }
+            Ok(())
+        };
+
+        // Serial baseline via CameraWorkspace (Rows when unrolled, Mapped when rolled).
+        let mut serial_ws = CameraWorkspace::new(size, pivot, false).unwrap();
+        let mut serial_out = Frame::new(size[0], size[1]).unwrap();
+        serial_ws
+            .render(
+                &mut serial_out,
+                &mapping,
+                Some(&CornerBadge),
+                draw_scene,
+                finish_pass,
+            )
+            .unwrap();
+        let expected = serial_out.texture.read_pixels().unwrap().bytes().to_vec();
+
+        let side = super::super::sheet_side(size[0], size[1], pivot);
+        let max_width = if mapping.rolled { side } else { size[0] };
+        let mut sheet = Frame::new(side, side).unwrap();
+        let mut parallel_out = Frame::new(size[0], size[1]).unwrap();
+
+        for requested_workers in [1usize, 2, 3, 4] {
+            let mut pool = ParallelWorkspaces::new(max_width, 7, requested_workers).unwrap();
+            #[cfg(all(feature = "parallel", not(target_arch = "wasm32")))]
+            assert_eq!(pool.worker_count(), requested_workers);
+            #[cfg(not(all(feature = "parallel", not(target_arch = "wasm32"))))]
+            assert_eq!(pool.worker_count(), 1);
+
+            let bytes_before = pool.bytes();
+            pool.render_mapped(
+                &mut parallel_out,
+                &mut sheet,
+                &mapping,
+                Some(&CornerBadge),
+                &draw_scene,
+                &finish_pass,
+            )
+            .unwrap();
+            assert_eq!(pool.bytes(), bytes_before);
+            assert_eq!(
+                parallel_out.texture.read_pixels().unwrap().bytes(),
+                expected.as_slice(),
+                "parallel output diverged (rolled={}, workers={requested_workers})",
+                mapping.rolled
+            );
+
+            // Also verify direct render_rows on unrolled frames.
+            if !mapping.rolled {
+                let mut rows_serial = Frame::new(size[0], size[1]).unwrap();
+                let mut ws = Workspace::new(size[0], 7).unwrap();
+                ws.render_rows(&mut rows_serial, draw_scene).unwrap();
+                let mut rows_parallel = Frame::new(size[0], size[1]).unwrap();
+                pool.render_rows(&mut rows_parallel, &draw_scene).unwrap();
+                assert_eq!(
+                    rows_parallel.texture.read_pixels().unwrap().bytes(),
+                    rows_serial.texture.read_pixels().unwrap().bytes(),
+                    "parallel render_rows diverged (workers={requested_workers})"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn parallel_workspaces_report_deterministic_errors_and_zero_alloc_on_serial_path() {
+    assert!(matches!(
+        ParallelWorkspaces::new(0, 8, 2),
+        Err(RenderError::InvalidGeometry)
+    ));
+    assert!(matches!(
+        ParallelWorkspaces::new(16, 8, 0),
+        Err(RenderError::InvalidGeometry)
+    ));
+
+    let mut frame = Frame::new(16, 20).unwrap();
+    let mut narrow = ParallelWorkspaces::new(8, 4, 2).unwrap();
+    assert!(matches!(
+        narrow.render_rows(&mut frame, &|_| Ok(())),
+        Err(RenderError::MissingWorkspace)
+    ));
+
+    // When multiple stripes fail, the topmost stripe error wins deterministically.
+    let mut pool = ParallelWorkspaces::new(16, 4, 4).unwrap();
+    let err = pool.render_rows(&mut frame, &|tile| {
+        if tile.color.clip[1] >= 10 {
+            Err(RenderError::MissingWorkspace)
+        } else if tile.color.clip[1] >= 5 {
+            Err(RenderError::InvalidGeometry)
+        } else {
+            Ok(())
+        }
+    });
+    assert_eq!(err, Err(RenderError::InvalidGeometry));
+
+    // Single-worker path executes on the caller thread with strictly 0 heap allocations.
+    let mut single = ParallelWorkspaces::new(16, 8, 1).unwrap();
+    let allocs = crate::allocations::tracked_allocations(|| {
+        single
+            .render_rows(&mut frame, &|tile| {
+                tile.clear_depth();
+                tile.color.bytes.fill(7);
+                Ok(())
+            })
+            .unwrap();
+    });
+    assert_eq!(allocs, 0);
+}

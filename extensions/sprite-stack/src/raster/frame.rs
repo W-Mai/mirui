@@ -1,4 +1,5 @@
 use super::{Canvas, DepthQuery, Frame, Projection, RollMapping, SceneCanvas, Workspace};
+use alloc::vec::Vec;
 use mirui::{
     render::{
         RenderError,
@@ -439,7 +440,7 @@ impl Workspace {
                 self.with_region(sheet, mapping.size, [0, 0], mapping.bounds, scene)?;
                 let pixels = sheet.texture.read_pixels()?;
                 output.with_canvas(|canvas| {
-                    sample_sheet(canvas, &pixels, [0, 0], sheet.width, mapping);
+                    sample_sheet(canvas, pixels.bytes(), [0, 0], sheet.width, mapping);
                     if let Some(overlay) = overlay {
                         overlay.paint(canvas);
                     }
@@ -537,7 +538,7 @@ impl Workspace {
                 })?;
                 let pixels = sheet.texture.read_pixels()?;
                 band.with_region(size, [0, rect[1]], rect, |canvas| {
-                    sample_sheet(canvas, &pixels, origin, SOURCE_SIDE, mapping);
+                    sample_sheet(canvas, pixels.bytes(), origin, SOURCE_SIDE, mapping);
                 });
             }
             if !strips {
@@ -578,15 +579,486 @@ fn source_bounds(
     Ok([x0, y0, x1, y1])
 }
 
+/// Reusable per-worker depth, coverage, and column workspaces for explicit `Sync`
+/// parallel horizontal band rendering of desktop `Rows` and rolled `Mapped` frames.
+///
+/// Allocates per-worker [`Workspace`] storage once at construction and reuses it
+/// across frames with zero `unsafe`. On `no_std`, `wasm32`, or builds without the
+/// `parallel` feature, retains one workspace and executes serially on the caller
+/// thread so call sites need no `#[cfg]` guards.
+///
+/// Bounded MCU `Tiled` layouts and `!Sync` scenes continue using [`Workspace`] /
+/// [`CameraWorkspace`] with zero overhead.
+pub struct ParallelWorkspaces {
+    workers: Vec<Workspace>,
+    results: Vec<Result<(), RenderError>>,
+    width: usize,
+    band_rows: usize,
+}
+
+impl ParallelWorkspaces {
+    /// Allocates reusable band workspaces up to `width` pixels wide and `band_rows`
+    /// tall for up to `worker_count` concurrent workers.
+    ///
+    /// On `no_std`, `wasm32`, or builds without the `parallel` feature, clamps the
+    /// retained pool to 1 worker so no RAM is wasted on unused thread buffers.
+    pub fn new(width: usize, band_rows: usize, worker_count: usize) -> Result<Self, RenderError> {
+        if width == 0
+            || band_rows == 0
+            || worker_count == 0
+            || width > u16::MAX as usize
+            || band_rows > u16::MAX as usize
+        {
+            return Err(RenderError::InvalidGeometry);
+        }
+        #[cfg(all(feature = "parallel", not(target_arch = "wasm32")))]
+        let active = worker_count;
+        #[cfg(not(all(feature = "parallel", not(target_arch = "wasm32"))))]
+        let active = 1usize;
+
+        let mut workers = Vec::new();
+        workers
+            .try_reserve_exact(active)
+            .map_err(|_| RenderError::MissingWorkspace)?;
+        for _ in 0..active {
+            workers.push(Workspace::new(width, band_rows)?);
+        }
+        let mut results = Vec::new();
+        results
+            .try_reserve_exact(active)
+            .map_err(|_| RenderError::MissingWorkspace)?;
+        results.resize_with(active, || Ok(()));
+
+        Ok(Self {
+            workers,
+            results,
+            width,
+            band_rows,
+        })
+    }
+
+    /// Total heap bytes retained across all worker workspaces.
+    pub fn bytes(&self) -> usize {
+        self.workers.iter().map(Workspace::bytes).sum()
+    }
+
+    /// Active worker count (`1` when `parallel` is disabled or targeting `wasm32`).
+    pub fn worker_count(&self) -> usize {
+        self.workers.len()
+    }
+
+    /// Maximum supported output or sheet row width in pixels.
+    pub const fn max_width(&self) -> usize {
+        self.width
+    }
+
+    /// Rows per depth/coverage band per worker.
+    pub const fn band_rows(&self) -> usize {
+        self.band_rows
+    }
+
+    /// Renders an RGBA8888 frame in disjoint horizontal bands across workers.
+    ///
+    /// Produces bit-for-bit identical pixels to [`Workspace::render_rows`] and
+    /// reports the first error in top-to-bottom stripe order if any band fails.
+    pub fn render_rows(
+        &mut self,
+        output: &mut Frame,
+        scene: &(impl Fn(&mut SceneCanvas<'_, '_>) -> Result<(), RenderError> + Sync),
+    ) -> Result<(), RenderError> {
+        self.render_rows_with_overlay(output, None, scene, &|_| Ok(()))
+    }
+
+    /// Renders an RGBA8888 frame in disjoint horizontal bands with optional `Sync`
+    /// foreground overlay and finish pass.
+    pub fn render_rows_with_overlay(
+        &mut self,
+        output: &mut Frame,
+        overlay: Option<&(dyn FrameOverlay + Sync)>,
+        scene: &(impl Fn(&mut SceneCanvas<'_, '_>) -> Result<(), RenderError> + Sync),
+        finish: &(impl Fn(&mut Canvas<'_>) -> Result<(), RenderError> + Sync),
+    ) -> Result<(), RenderError> {
+        if output.width == 0
+            || output.height == 0
+            || output.texture.format() != ColorFormat::RGBA8888
+        {
+            return Err(RenderError::InvalidGeometry);
+        }
+        let width = output.width;
+        let height = output.height;
+        if width > self.width {
+            return Err(RenderError::MissingWorkspace);
+        }
+        let bounds = [0, 0, width as i32, height as i32];
+        let mut pixels = output.texture.pixels_mut()?;
+        let bytes = pixels.bytes_mut();
+        render_stripes_parallel(
+            &mut self.workers,
+            &mut self.results,
+            bytes,
+            width,
+            [width, height],
+            height,
+            bounds,
+            &|tile| {
+                scene(tile)?;
+                if let Some(overlay) = overlay {
+                    overlay.paint(tile.color);
+                }
+                finish(tile.color)
+            },
+        )
+    }
+
+    /// Renders a rolled or unrolled RGBA8888 desktop camera frame using `Rows`
+    /// (unrolled) or `Mapped` (rolled source sheet + parallel resample).
+    ///
+    /// Produces bit-for-bit identical output to [`CameraWorkspace::render`] in
+    /// unbounded mode.
+    pub fn render_mapped(
+        &mut self,
+        output: &mut Frame,
+        sheet: &mut Frame,
+        mapping: &RollMapping,
+        overlay: Option<&(dyn FrameOverlay + Sync)>,
+        scene: &(impl Fn(&mut SceneCanvas<'_, '_>) -> Result<(), RenderError> + Sync),
+        finish: &(impl Fn(&mut Canvas<'_>) -> Result<(), RenderError> + Sync),
+    ) -> Result<(), RenderError> {
+        if mapping.output != [output.width, output.height]
+            || output.width == 0
+            || output.height == 0
+            || output.texture.format() != ColorFormat::RGBA8888
+        {
+            return Err(RenderError::InvalidGeometry);
+        }
+        if !mapping.rolled {
+            return self.render_rows_with_overlay(output, overlay, scene, finish);
+        }
+        source_bounds(mapping, [0, 0, output.width as i32, output.height as i32])?;
+        if sheet.texture.format() != ColorFormat::RGBA8888
+            || sheet.width < mapping.size[0]
+            || sheet.height < mapping.size[1]
+            || sheet.width > self.width
+            || output.width > self.width
+        {
+            return Err(RenderError::MissingWorkspace);
+        }
+
+        // Phase 1: render the rolled source sheet in disjoint horizontal bands.
+        {
+            let sheet_pitch = sheet.width;
+            let active_rows = mapping.size[1];
+            let mut sheet_pixels = sheet.texture.pixels_mut()?;
+            let active_bytes = &mut sheet_pixels.bytes_mut()[..active_rows * sheet_pitch * 4];
+            render_stripes_parallel(
+                &mut self.workers,
+                &mut self.results,
+                active_bytes,
+                sheet_pitch,
+                mapping.size,
+                active_rows,
+                mapping.bounds,
+                scene,
+            )?;
+        }
+
+        // Phase 2: resample from the completed source sheet into output stripes in parallel.
+        let sheet_pixels = sheet.texture.read_pixels()?;
+        let source_bytes = sheet_pixels.bytes();
+        let sheet_pitch = sheet.width;
+        let out_width = output.width;
+        let out_height = output.height;
+        let mut out_pixels = output.texture.pixels_mut()?;
+        let out_bytes = out_pixels.bytes_mut();
+        resample_stripes_parallel(
+            self.workers.len(),
+            &mut self.results,
+            out_bytes,
+            out_width,
+            out_height,
+            source_bytes,
+            sheet_pitch,
+            mapping,
+            overlay,
+            finish,
+        )
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn render_worker_stripe(
+    worker: &mut Workspace,
+    stripe_bytes: &mut [u8],
+    pitch: usize,
+    virtual_size: [usize; 2],
+    y_start: usize,
+    y_end: usize,
+    bounds: [i32; 4],
+    pass: &(impl Fn(&mut SceneCanvas<'_, '_>) -> Result<(), RenderError> + Sync),
+) -> Result<(), RenderError> {
+    let rows_per_band = (worker.depth.len() / pitch).max(1);
+    let row_bytes = pitch * 4;
+    let stripe_rows = y_end - y_start;
+    let mut local_y = 0usize;
+    while local_y < stripe_rows {
+        let band_h = rows_per_band.min(stripe_rows - local_y);
+        let byte_start = local_y * row_bytes;
+        let byte_end = (local_y + band_h) * row_bytes;
+        worker.with_band_bytes(
+            &mut stripe_bytes[byte_start..byte_end],
+            pitch,
+            virtual_size,
+            y_start + local_y,
+            band_h,
+            bounds,
+            |tile| pass(tile),
+        )?;
+        local_y += band_h;
+    }
+    Ok(())
+}
+
+#[allow(clippy::too_many_arguments)]
+fn render_stripes_parallel(
+    workers: &mut [Workspace],
+    results: &mut [Result<(), RenderError>],
+    bytes: &mut [u8],
+    pitch: usize,
+    virtual_size: [usize; 2],
+    active_rows: usize,
+    bounds: [i32; 4],
+    pass: &(impl Fn(&mut SceneCanvas<'_, '_>) -> Result<(), RenderError> + Sync),
+) -> Result<(), RenderError> {
+    if active_rows == 0 {
+        return Ok(());
+    }
+    let stripe_count = workers.len().min(active_rows).max(1);
+    if stripe_count == 1 {
+        return render_worker_stripe(
+            &mut workers[0],
+            bytes,
+            pitch,
+            virtual_size,
+            0,
+            active_rows,
+            bounds,
+            pass,
+        );
+    }
+
+    #[cfg(all(feature = "parallel", not(target_arch = "wasm32")))]
+    {
+        let row_bytes = pitch * 4;
+        for slot in &mut results[..stripe_count] {
+            *slot = Ok(());
+        }
+        std::thread::scope(|scope| {
+            let (first_worker, rest_workers) = workers[..stripe_count].split_first_mut().unwrap();
+            let (first_result, rest_results) = results[..stripe_count].split_first_mut().unwrap();
+            let first_end = active_rows / stripe_count;
+            let (first_bytes, mut remaining) = bytes.split_at_mut(first_end * row_bytes);
+
+            for (index, (worker, result)) in rest_workers
+                .iter_mut()
+                .zip(rest_results.iter_mut())
+                .enumerate()
+            {
+                let stripe_index = index + 1;
+                let y_start = active_rows * stripe_index / stripe_count;
+                let y_end = active_rows * (stripe_index + 1) / stripe_count;
+                let take = (y_end - y_start) * row_bytes;
+                let (stripe_bytes, tail) = remaining.split_at_mut(take);
+                remaining = tail;
+                scope.spawn(move || {
+                    *result = render_worker_stripe(
+                        worker,
+                        stripe_bytes,
+                        pitch,
+                        virtual_size,
+                        y_start,
+                        y_end,
+                        bounds,
+                        pass,
+                    );
+                });
+            }
+
+            *first_result = render_worker_stripe(
+                first_worker,
+                first_bytes,
+                pitch,
+                virtual_size,
+                0,
+                first_end,
+                bounds,
+                pass,
+            );
+        });
+        for result in &results[..stripe_count] {
+            if let Err(err) = result {
+                return Err(*err);
+            }
+        }
+        Ok(())
+    }
+
+    #[cfg(not(all(feature = "parallel", not(target_arch = "wasm32"))))]
+    {
+        let _ = results;
+        render_worker_stripe(
+            &mut workers[0],
+            bytes,
+            pitch,
+            virtual_size,
+            0,
+            active_rows,
+            bounds,
+            pass,
+        )
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn resample_worker_stripe(
+    stripe_bytes: &mut [u8],
+    out_width: usize,
+    out_height: usize,
+    y_start: usize,
+    y_end: usize,
+    source_bytes: &[u8],
+    sheet_pitch: usize,
+    mapping: &RollMapping,
+    overlay: Option<&(dyn FrameOverlay + Sync)>,
+    finish: &(impl Fn(&mut Canvas<'_>) -> Result<(), RenderError> + Sync),
+) -> Result<(), RenderError> {
+    let bounds = [0, 0, out_width as i32, out_height as i32];
+    Canvas::with_band_bytes(
+        stripe_bytes,
+        out_width,
+        [out_width, out_height],
+        y_start,
+        y_end - y_start,
+        bounds,
+        |canvas| {
+            sample_sheet(canvas, source_bytes, [0, 0], sheet_pitch, mapping);
+            if let Some(overlay) = overlay {
+                overlay.paint(canvas);
+            }
+            finish(canvas)
+        },
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn resample_stripes_parallel(
+    worker_count: usize,
+    results: &mut [Result<(), RenderError>],
+    out_bytes: &mut [u8],
+    out_width: usize,
+    out_height: usize,
+    source_bytes: &[u8],
+    sheet_pitch: usize,
+    mapping: &RollMapping,
+    overlay: Option<&(dyn FrameOverlay + Sync)>,
+    finish: &(impl Fn(&mut Canvas<'_>) -> Result<(), RenderError> + Sync),
+) -> Result<(), RenderError> {
+    let stripe_count = worker_count.min(out_height).max(1);
+    if stripe_count == 1 {
+        return resample_worker_stripe(
+            out_bytes,
+            out_width,
+            out_height,
+            0,
+            out_height,
+            source_bytes,
+            sheet_pitch,
+            mapping,
+            overlay,
+            finish,
+        );
+    }
+
+    #[cfg(all(feature = "parallel", not(target_arch = "wasm32")))]
+    {
+        let row_bytes = out_width * 4;
+        for slot in &mut results[..stripe_count] {
+            *slot = Ok(());
+        }
+        std::thread::scope(|scope| {
+            let (first_result, rest_results) = results[..stripe_count].split_first_mut().unwrap();
+            let first_end = out_height / stripe_count;
+            let (first_bytes, mut remaining) = out_bytes.split_at_mut(first_end * row_bytes);
+
+            for (index, result) in rest_results.iter_mut().enumerate() {
+                let stripe_index = index + 1;
+                let y_start = out_height * stripe_index / stripe_count;
+                let y_end = out_height * (stripe_index + 1) / stripe_count;
+                let take = (y_end - y_start) * row_bytes;
+                let (stripe_bytes, tail) = remaining.split_at_mut(take);
+                remaining = tail;
+                scope.spawn(move || {
+                    *result = resample_worker_stripe(
+                        stripe_bytes,
+                        out_width,
+                        out_height,
+                        y_start,
+                        y_end,
+                        source_bytes,
+                        sheet_pitch,
+                        mapping,
+                        overlay,
+                        finish,
+                    );
+                });
+            }
+
+            *first_result = resample_worker_stripe(
+                first_bytes,
+                out_width,
+                out_height,
+                0,
+                first_end,
+                source_bytes,
+                sheet_pitch,
+                mapping,
+                overlay,
+                finish,
+            );
+        });
+        for result in &results[..stripe_count] {
+            if let Err(err) = result {
+                return Err(*err);
+            }
+        }
+        Ok(())
+    }
+
+    #[cfg(not(all(feature = "parallel", not(target_arch = "wasm32"))))]
+    {
+        let _ = results;
+        resample_worker_stripe(
+            out_bytes,
+            out_width,
+            out_height,
+            0,
+            out_height,
+            source_bytes,
+            sheet_pitch,
+            mapping,
+            overlay,
+            finish,
+        )
+    }
+}
+
 fn sample_sheet(
     canvas: &mut Canvas<'_>,
-    pixels: &mirui::render::texture::TexturePixels<'_>,
+    pixels: &[u8],
     origin: [i32; 2],
     pitch: usize,
     mapping: &RollMapping,
 ) {
     let [left, top, right, bottom] = canvas.clip;
-    let pixels = pixels.bytes();
     for y in top..bottom {
         for x in left..right {
             let [sx, sy] = mapping.source_at(x, y);

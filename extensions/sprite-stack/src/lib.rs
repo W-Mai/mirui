@@ -5,7 +5,7 @@
 #![no_std]
 
 extern crate alloc;
-#[cfg(test)]
+#[cfg(any(test, all(feature = "parallel", not(target_arch = "wasm32"))))]
 extern crate std;
 #[cfg(all(test, feature = "widget"))]
 mirui_test_support::install_tracking_allocator!();
