@@ -238,7 +238,7 @@ fn setup<B: Surface, F: RendererFactory<B>>(app: &mut App<B, F>) -> RaceHandle {
 }
 
 fn main() {
-    let mut app = App::new(SdlSurface::new("Passing Lane", 360, 200));
+    let mut app = App::new(SdlSurface::new("Passing Lane", 360, 200).expect("SDL surface"));
     setup(&mut app);
     app.add_plugin(FrameRateCapPlugin::new(120));
     app.run();

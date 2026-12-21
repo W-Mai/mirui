@@ -44,7 +44,7 @@ fn sdl_view(expected_title: &str) -> Retained<NSResponder> {
 pub(super) fn verify_sdl(system_lookup: bool) {
     for index in 0..2 {
         let title = format!("Mirui menu contract {index}");
-        let mut surface = mirui::surface::sdl::SdlSurface::new(&title, 240, 120);
+        let mut surface = mirui::surface::sdl::SdlSurface::new(&title, 240, 120).unwrap();
         let view = sdl_view(&title);
         verify_sdl_routes(&mut surface, &view);
         verify_surface(surface, view, system_lookup, || unsafe {

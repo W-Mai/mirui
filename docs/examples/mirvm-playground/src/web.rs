@@ -32,12 +32,13 @@ impl MirvmPlayground {
 
     #[wasm_bindgen(constructor)]
     pub fn new(canvas: HtmlCanvasElement, dark: bool) -> Result<Self, JsError> {
-        let surface = WebCanvasSurface::new(canvas);
+        let surface =
+            WebCanvasSurface::new(canvas).map_err(|error| JsError::new(&format!("{error}")))?;
         let drawing = Rc::new(RefCell::new(Drawing::new()));
         let capture = Rc::clone(&drawing);
         let factory = WebCanvasRendererFactory::new()
-            .with_draw_observer(move |draw| capture.borrow_mut().observe(draw.geometry_feature()))
-            .with_projective_fallback(ProjectiveFallback::new(vec![0; PROJECTIVE_FALLBACK_BYTES]));
+            .draw_observer(move |draw| capture.borrow_mut().observe(draw.geometry_feature()))
+            .projective_fallback(ProjectiveFallback::new(vec![0; PROJECTIVE_FALLBACK_BYTES]));
         let mut host =
             PlaygroundHost::new(surface, factory, dark).map_err(|err| JsError::new(&err))?;
         host.app

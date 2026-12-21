@@ -11,19 +11,10 @@ mod surface;
 mod drm;
 
 pub use crate::surface::scale::ScaleMode;
+pub use crate::surface::{DisplayDeviceBuilder, DisplayDeviceOptions};
 
 #[cfg(feature = "linux-fb")]
-pub use surface::{LinuxConfig, LinuxFbSurface};
-
-#[cfg(feature = "linux-fb")]
-pub fn init(cfg: LinuxConfig<'_>) -> std::io::Result<LinuxFbSurface> {
-    LinuxFbSurface::open(cfg)
-}
+pub use surface::{LinuxFbSurface, LinuxFbSurfaceBuilder};
 
 #[cfg(feature = "linux-drm")]
-pub use drm::{LinuxDrmConfig, LinuxDrmSurface};
-
-#[cfg(feature = "linux-drm")]
-pub fn init_drm(cfg: LinuxDrmConfig<'_>) -> std::io::Result<LinuxDrmSurface> {
-    LinuxDrmSurface::open(cfg)
-}
+pub use drm::{LinuxDrmSurface, LinuxDrmSurfaceBuilder};

@@ -20,9 +20,10 @@ use mirui::render::texture::{ColorFormat, Texture};
 use mirui::render::wgpu::WgpuRendererFactory;
 use mirui::render::{DrawRequest, ProjectiveFallback, RenderError, Renderer, SwRendererFactory};
 use mirui::surface::framebuf::FramebufSurface;
-use mirui::surface::sdl_gpu::{SdlGpuConfig, SdlGpuDriver, SdlGpuSurface};
+use mirui::surface::sdl_gpu::{SdlGpuDriver, SdlGpuSurface};
 #[cfg(feature = "wgpu")]
 use mirui::surface::wgpu_surface::WgpuSurface;
+use mirui::surface::{Msaa, MsaaSurfaceBuilder, WindowSurfaceBuilder};
 use mirui::types::Transform;
 
 use backend_snapshot_support::write_png;
@@ -202,19 +203,15 @@ fn main() {
             .expect("software composite draw")
         }
         "sdl" | "gles" => {
-            let config = if backend == "gles" {
-                SdlGpuConfig {
-                    driver: SdlGpuDriver::OpenGles2 { samples: 0 },
-                    ..Default::default()
-                }
-            } else {
-                SdlGpuConfig::default()
-            };
-            let mut surface =
-                SdlGpuSurface::with_config("mirui image composite parity", WIDTH, HEIGHT, config)
-                    .expect("SDL GPU surface");
+            let mut builder = SdlGpuSurface::builder()
+                .title("mirui image composite parity")
+                .size(WIDTH, HEIGHT);
+            if backend == "gles" {
+                builder = builder.driver(SdlGpuDriver::OpenGles2).msaa(Msaa::Off);
+            }
+            let mut surface = builder.build().expect("SDL GPU surface");
             let mut factory = SdlGpuRendererFactory::new()
-                .with_projective_fallback(ProjectiveFallback::new(vec![0; 512 * 1024]));
+                .projective_fallback(ProjectiveFallback::new(vec![0; 512 * 1024]));
             capture(
                 &mut surface,
                 &mut factory,
@@ -229,7 +226,7 @@ fn main() {
         "wgpu" => {
             let mut surface = WgpuSurface::new("mirui image composite parity", WIDTH, HEIGHT)
                 .expect("WGPU surface initialization");
-            let mut factory = WgpuRendererFactory::new().with_target_edit_budget(512 * 1024);
+            let mut factory = WgpuRendererFactory::new().target_edit_budget(512 * 1024);
             let mut image = None;
             for _ in 0..16 {
                 while surface.poll_event().is_some() {}

@@ -1,30 +1,32 @@
 use alloc::string::String;
 
+use crate::surface::Msaa;
 pub use wgpu::{PowerPreference, PresentMode};
 
-/// Device selection, swapchain pacing, and color attachment configuration.
+/// Internal device selection, swapchain pacing, and color attachment configuration
+/// shared by desktop WGPU, mobile WGPU, and software-upload surfaces.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct WgpuConfig {
+pub(crate) struct WgpuDeviceOptions {
     /// None selects Mailbox, then Immediate, then Fifo. Explicit non-Auto modes must be supported by the surface.
     pub present_mode: Option<PresentMode>,
     /// Used only when selecting a device, not when restoring its window.
     pub power_preference: PowerPreference,
     /// Nonzero requested queue depth; the platform may clamp this hint.
     pub maximum_frame_latency: u32,
-    /// Color sample count. One disables MSAA; unsupported counts return an error.
-    pub samples: u32,
+    /// Multisample anti-aliasing request.
+    pub msaa: Msaa,
 }
 
-impl Default for WgpuConfig {
+impl Default for WgpuDeviceOptions {
     fn default() -> Self {
         Self {
             present_mode: None,
             power_preference: PowerPreference::default(),
             maximum_frame_latency: 2,
-            samples: if cfg!(any(target_os = "android", target_os = "ios")) {
-                1
+            msaa: if cfg!(any(target_os = "android", target_os = "ios")) {
+                Msaa::Off
             } else {
-                4
+                Msaa::Samples(4)
             },
         }
     }
@@ -33,6 +35,7 @@ impl Default for WgpuConfig {
 /// Failure to create or configure a WGPU surface.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum WgpuSurfaceError {
+    InvalidSize,
     InvalidFrameLatency,
     UnsupportedSamples(u32),
     UnsupportedPresentMode(PresentMode),
@@ -43,6 +46,7 @@ pub enum WgpuSurfaceError {
 impl core::fmt::Display for WgpuSurfaceError {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         match self {
+            Self::InvalidSize => f.write_str("WGPU window dimensions must be nonzero"),
             Self::InvalidFrameLatency => f.write_str("WGPU frame latency must be nonzero"),
             Self::UnsupportedSamples(count) => write!(f, "unsupported WGPU sample count: {count}"),
             Self::UnsupportedPresentMode(mode) => {
@@ -58,18 +62,26 @@ impl core::fmt::Display for WgpuSurfaceError {
 
 impl std::error::Error for WgpuSurfaceError {}
 
-impl WgpuConfig {
-    pub(super) fn validate(self) -> Result<(), WgpuSurfaceError> {
+impl WgpuDeviceOptions {
+    pub(crate) fn sample_count(self) -> u32 {
+        self.msaa.wgpu_sample_count()
+    }
+
+    pub(crate) fn validate(self) -> Result<(), WgpuSurfaceError> {
         if self.maximum_frame_latency == 0 {
             return Err(WgpuSurfaceError::InvalidFrameLatency);
         }
-        if !matches!(self.samples, 1 | 2 | 4 | 8 | 16) {
-            return Err(WgpuSurfaceError::UnsupportedSamples(self.samples));
+        match self.msaa {
+            Msaa::Off => {}
+            Msaa::Samples(2 | 4 | 8 | 16) => {}
+            Msaa::Samples(count) => {
+                return Err(WgpuSurfaceError::UnsupportedSamples(u32::from(count)));
+            }
         }
         Ok(())
     }
 
-    pub(super) fn select_present_mode(
+    pub(crate) fn select_present_mode(
         self,
         modes: &[PresentMode],
     ) -> Result<PresentMode, WgpuSurfaceError> {
@@ -95,7 +107,7 @@ mod tests {
 
     #[test]
     fn explicit_modes_never_silently_fallback_and_invalid_sizes_fail() {
-        let mut config = WgpuConfig::default();
+        let mut config = WgpuDeviceOptions::default();
         assert_eq!(
             config.select_present_mode(&[PresentMode::Fifo]),
             Ok(PresentMode::Fifo)
@@ -118,11 +130,13 @@ mod tests {
             Err(WgpuSurfaceError::InvalidFrameLatency)
         );
         config.maximum_frame_latency = 1;
-        for samples in [0, 3, 32] {
-            config.samples = samples;
+        config.msaa = Msaa::Off;
+        assert_eq!(config.validate(), Ok(()));
+        for samples in [0, 1, 3, 32] {
+            config.msaa = Msaa::Samples(samples);
             assert_eq!(
                 config.validate(),
-                Err(WgpuSurfaceError::UnsupportedSamples(samples))
+                Err(WgpuSurfaceError::UnsupportedSamples(u32::from(samples)))
             );
         }
     }

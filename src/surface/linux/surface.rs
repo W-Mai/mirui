@@ -13,63 +13,60 @@ use super::input::{EvdevInput, detect_keyboard_device, detect_pointer_device};
 use super::ioctl;
 use crate::input::event::input::InputEvent;
 use crate::render::texture::{ColorFormat, Texture};
-use crate::surface::scale::{ScaleMode, compute_scale};
-use crate::surface::{DisplayInfo, FramebufferAccess, Surface};
+use crate::surface::scale::compute_scale;
+use crate::surface::{
+    DisplayDeviceBuilder, DisplayDeviceOptions, DisplayInfo, FramebufferAccess, Surface,
+};
 use crate::types::Fixed;
 
-/// Configuration for [`super::init`]. `fb_path` defaults to
-/// `/dev/fb0`; `input_path` defaults to `None`, which triggers
-/// auto-detection of an absolute pointer.
+/// Chainable builder for [`LinuxFbSurface`].
+///
+/// Defaults to `/dev/fb0`, auto-detected evdev pointer/keyboard devices,
+/// zero overscan inset, and auto DPI scaling.
 #[derive(Debug, Clone)]
-pub struct LinuxConfig<'a> {
-    pub fb_path: &'a str,
-    /// `Some(path)` opens that device verbatim. `None` scans
-    /// `/dev/input/event0..15` for the first node that reports
-    /// `ABS_X` + `ABS_Y`; if none match the surface comes up
-    /// display-only.
-    pub input_path: Option<&'a str>,
-    /// Inset the view by N% on every side, centred on the panel.
-    /// 0 = full panel. Capped at 25%.
-    pub overscan_inset_percent: u8,
-    /// Override the auto-detected DPI scale. `None` reads
-    /// `var.width` / `var.height` (mm) and divides actual DPI by
-    /// `baseline_dpi` (default 96 = legacy desktop). Drivers that
-    /// report 0 mm fall through to scale 1.0.
-    pub scale: ScaleMode,
+#[must_use]
+pub struct LinuxFbSurfaceBuilder<'a> {
+    fb_path: &'a str,
+    input_path: Option<&'a str>,
+    display: DisplayDeviceOptions,
 }
 
-impl Default for LinuxConfig<'_> {
+impl Default for LinuxFbSurfaceBuilder<'_> {
     fn default() -> Self {
         Self {
             fb_path: "/dev/fb0",
             input_path: None,
-            overscan_inset_percent: 0,
-            scale: ScaleMode::default(),
+            display: DisplayDeviceOptions::default(),
         }
     }
 }
 
-pub struct LinuxFbSurface {
-    _file: std::fs::File,
-    mmap: MmapMut,
-    width: u16,
-    height: u16,
-    line_length: usize,
-    format: ColorFormat,
-    view_byte_offset: usize,
-    scale: Fixed,
-    inputs: alloc::vec::Vec<EvdevInput>,
-    queue: VecDeque<InputEvent>,
-    quit_flag: Arc<AtomicBool>,
+impl DisplayDeviceBuilder for LinuxFbSurfaceBuilder<'_> {
+    fn display_device_options_mut(&mut self) -> &mut DisplayDeviceOptions {
+        &mut self.display
+    }
 }
 
-impl LinuxFbSurface {
-    pub fn open(cfg: LinuxConfig<'_>) -> io::Result<Self> {
+impl<'a> LinuxFbSurfaceBuilder<'a> {
+    /// Override the framebuffer device path (defaults to `/dev/fb0`).
+    pub fn fb_path(mut self, path: &'a str) -> Self {
+        self.fb_path = path;
+        self
+    }
+
+    /// Pin an explicit evdev pointer path instead of scanning `/dev/input/event0..15`.
+    pub fn input_path(mut self, path: &'a str) -> Self {
+        self.input_path = Some(path);
+        self
+    }
+
+    /// Open and mmap the framebuffer device.
+    pub fn open(self) -> io::Result<LinuxFbSurface> {
         let file = OpenOptions::new()
             .read(true)
             .write(true)
-            .open(cfg.fb_path)
-            .map_err(|e| io::Error::new(e.kind(), alloc::format!("open {}: {e}", cfg.fb_path)))?;
+            .open(self.fb_path)
+            .map_err(|e| io::Error::new(e.kind(), alloc::format!("open {}: {e}", self.fb_path)))?;
         let fd = file.as_raw_fd();
 
         // SAFETY: `fd` outlives the ioctl call (kept by `file`); both
@@ -84,7 +81,7 @@ impl LinuxFbSurface {
         let fb_height = u16::try_from(var.yres).map_err(invalid_data)?;
 
         // Cap at 25% so a misconfigured value can't collapse the view.
-        let inset = cfg.overscan_inset_percent.min(25) as u32;
+        let inset = self.display.overscan_inset_percent.min(25) as u32;
         let width = u16::try_from(fb_width as u32 * (100 - 2 * inset) / 100).unwrap_or(fb_width);
         let height = u16::try_from(fb_height as u32 * (100 - 2 * inset) / 100).unwrap_or(fb_height);
         let off_x = (fb_width - width) / 2;
@@ -102,7 +99,13 @@ impl LinuxFbSurface {
         // of the mapping; `_file` keeps it alive.
         let mmap = unsafe { MmapOptions::new().len(map_len).map_mut(&file)? };
 
-        let scale = compute_scale(cfg.scale, fb_width, fb_height, var.width, var.height);
+        let scale = compute_scale(
+            self.display.scale,
+            fb_width,
+            fb_height,
+            var.width,
+            var.height,
+        );
         let (logical_w, logical_h) = crate::surface::logical_from_physical(width, height, scale);
 
         // Open the framebuffer first so a missing / locked input
@@ -111,7 +114,7 @@ impl LinuxFbSurface {
         // lose. Input errors are reported once on stderr and forgotten.
         let mut inputs = alloc::vec::Vec::new();
         let detected_pointer;
-        let pointer_path = match cfg.input_path {
+        let pointer_path = match self.input_path {
             Some(p) => Some(p),
             None => {
                 detected_pointer = detect_pointer_device();
@@ -141,7 +144,7 @@ impl LinuxFbSurface {
             let _ = signal_hook::flag::register(sig, Arc::clone(&quit_flag));
         }
 
-        Ok(Self {
+        Ok(LinuxFbSurface {
             _file: file,
             mmap,
             width,
@@ -154,6 +157,32 @@ impl LinuxFbSurface {
             queue: VecDeque::new(),
             quit_flag,
         })
+    }
+}
+
+pub struct LinuxFbSurface {
+    _file: std::fs::File,
+    mmap: MmapMut,
+    width: u16,
+    height: u16,
+    line_length: usize,
+    format: ColorFormat,
+    view_byte_offset: usize,
+    scale: Fixed,
+    inputs: alloc::vec::Vec<EvdevInput>,
+    queue: VecDeque<InputEvent>,
+    quit_flag: Arc<AtomicBool>,
+}
+
+impl LinuxFbSurface {
+    /// Open `/dev/fb0` with default calibration and auto-detected input devices.
+    pub fn open() -> io::Result<Self> {
+        Self::builder().open()
+    }
+
+    /// Create a chainable builder for framebuffer path, input path, overscan, and DPI scaling.
+    pub fn builder<'a>() -> LinuxFbSurfaceBuilder<'a> {
+        LinuxFbSurfaceBuilder::default()
     }
 }
 

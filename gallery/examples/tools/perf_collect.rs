@@ -89,7 +89,10 @@ fn main() {
     // SDL window with flush throttled. 50 ns/px keeps wall-clock
     // turnaround fast; raise toward 200 (~SPI 80 MHz RGB565) for
     // closer-to-device timing.
-    let backend = SlowSurface::new(SdlSurface::new("perf collect", 320, 320), 50);
+    let backend = SlowSurface::new(
+        SdlSurface::new("perf collect", 320, 320).expect("SDL surface"),
+        50,
+    );
 
     let mut app = App::new(backend);
 

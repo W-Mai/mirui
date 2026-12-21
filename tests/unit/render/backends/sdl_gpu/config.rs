@@ -1,4 +1,5 @@
 use super::*;
+use crate::surface::Msaa;
 
 #[test]
 fn explicit_drivers_require_the_matching_index() {
@@ -10,36 +11,41 @@ fn explicit_drivers_require_the_matching_index() {
         None
     );
     assert_eq!(
-        SdlGpuDriver::OpenGl { samples: 4 }
+        SdlGpuDriver::OpenGl
             .select(names.into_iter().map(Ok))
             .unwrap(),
         Some(2)
     );
     assert_eq!(
-        SdlGpuDriver::OpenGles2 { samples: 0 }
+        SdlGpuDriver::OpenGles2
             .select(names.into_iter().map(Ok))
             .unwrap(),
         Some(3)
     );
     assert!(
-        SdlGpuDriver::OpenGles2 { samples: 0 }
+        SdlGpuDriver::OpenGles2
             .select(["opengl"].into_iter().map(Ok))
             .is_err()
     );
 }
 
 #[test]
-fn configuration_defaults_and_msaa_contract() {
-    let config = SdlGpuConfig::default();
-    assert_eq!(config.driver, SdlGpuDriver::OpenGl { samples: 4 });
-    assert_eq!(config.window, SdlWindowMode::Windowed { resizable: false });
-    assert!(config.vsync);
-    for samples in [0, 2, 4, 8] {
-        assert!(SdlGpuDriver::OpenGl { samples }.validate().is_ok());
-        assert!(SdlGpuDriver::OpenGles2 { samples }.validate().is_ok());
+fn unified_msaa_contract_rejects_invalid_sample_counts_and_auto_msaa() {
+    for msaa in [
+        Msaa::Off,
+        Msaa::Samples(2),
+        Msaa::Samples(4),
+        Msaa::Samples(8),
+    ] {
+        assert!(SdlGpuDriver::OpenGl.validate(msaa).is_ok());
+        assert!(SdlGpuDriver::OpenGles2.validate(msaa).is_ok());
     }
-    assert!(SdlGpuDriver::OpenGl { samples: 1 }.validate().is_err());
-    assert!(SdlGpuDriver::OpenGles2 { samples: 1 }.validate().is_err());
+    assert!(SdlGpuDriver::Auto.validate(Msaa::Off).is_ok());
+    assert!(SdlGpuDriver::Auto.validate(Msaa::Samples(4)).is_err());
+    for bad in [Msaa::Samples(0), Msaa::Samples(1)] {
+        assert!(SdlGpuDriver::OpenGl.validate(bad).is_err());
+        assert!(SdlGpuDriver::OpenGles2.validate(bad).is_err());
+    }
 }
 
 #[test]

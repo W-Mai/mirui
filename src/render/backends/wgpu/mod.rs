@@ -342,7 +342,7 @@ impl WgpuRendererFactory {
     }
 
     /// Limit checked target edits to this many physical RGBA bytes.
-    pub fn with_target_edit_budget(mut self, bytes: usize) -> Self {
+    pub fn target_edit_budget(mut self, bytes: usize) -> Self {
         self.target_edit_budget_bytes = Some(bytes);
         #[cfg(not(target_arch = "wasm32"))]
         if self.target_edit_bytes.capacity() > bytes {
@@ -385,7 +385,7 @@ impl WgpuRendererFactory {
 
     /// Limits retained RGBA image uploads in bytes. Zero disables retention.
     /// Defaults to 16 MiB; glyph surfaces have a separate budget.
-    pub fn with_texture_cache_budget(mut self, bytes: usize) -> Self {
+    pub fn texture_cache_budget(mut self, bytes: usize) -> Self {
         self.texture_pool = new_pool(bytes);
         self.texture_cache_budget = bytes;
         self

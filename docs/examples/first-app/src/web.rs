@@ -57,7 +57,8 @@ impl Tutorial {
         // #region web-host
         //~focus-start:ch7
         //~add-start:ch7
-        let surface = WebCanvasSurface::new(canvas);
+        let surface =
+            WebCanvasSurface::new(canvas).map_err(|error| JsError::new(&format!("{error}")))?;
         let mut app = App::builder(surface)
             .fonts(crate::fonts())
             .renderer(WebCanvasRendererFactory::new())
@@ -87,9 +88,10 @@ impl Tutorial {
         dark: bool,
     ) -> Result<Self, JsError> {
         let recipe = Recipe::parse(name).ok_or_else(|| JsError::new("Unknown recipe"))?;
-        let surface = WebCanvasSurface::new(canvas);
+        let surface =
+            WebCanvasSurface::new(canvas).map_err(|error| JsError::new(&format!("{error}")))?;
         let factory = WebCanvasRendererFactory::new()
-            .with_projective_fallback(ProjectiveFallback::new(vec![0; PROJECTIVE_FALLBACK_BYTES]));
+            .projective_fallback(ProjectiveFallback::new(vec![0; PROJECTIVE_FALLBACK_BYTES]));
         let mut app = App::builder(surface)
             .fonts(crate::fonts())
             .renderer(factory)

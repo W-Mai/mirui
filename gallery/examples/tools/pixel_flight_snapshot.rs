@@ -220,7 +220,8 @@ fn main() {
     }
     #[cfg(all(not(feature = "wgpu"), not(feature = "sdl-gpu"), feature = "sdl"))]
     {
-        let backend = mirui::surface::sdl::SdlSurface::new("Pixel Flight capture", size.0, size.1);
+        let backend = mirui::surface::sdl::SdlSurface::new("Pixel Flight capture", size.0, size.1)
+            .expect("SDL surface");
         capture(App::new(backend), &output, size, compact);
     }
     #[cfg(not(any(feature = "wgpu", feature = "sdl-gpu", feature = "sdl")))]

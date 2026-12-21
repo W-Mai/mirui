@@ -16,7 +16,7 @@ fn poll_event_recovers_burst_and_window_leave() {
     }
     // SDL init is process-global; keep all assertions in one test
     // so the integration binary never tries to init SDL twice.
-    let mut surface = SdlSurface::new("poll", 100, 100);
+    let mut surface = SdlSurface::new("poll", 100, 100).expect("SDL surface");
     let sdl = sdl2::init().expect("sdl init");
     let ev = sdl.event().expect("event subsystem");
 

@@ -1,6 +1,6 @@
 use crate::types::Fixed;
 
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ScaleMode {
     AutoDpi { baseline_dpi: u32 },
     Fixed(Fixed),

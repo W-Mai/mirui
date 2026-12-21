@@ -9,8 +9,8 @@ use mirui::input::event::contract::Event;
 use mirui::input::event::focus::FocusState;
 use mirui::input::event::input::{InputEvent, Key, PhysicalKey, TextCommitted};
 use mirui::render::factory::RendererFactory;
-use mirui::surface::Surface;
-use mirui::surface::softbuffer::{SoftbufferConfig, SoftbufferSurface, softbuffer_host};
+use mirui::surface::softbuffer::{SoftbufferHost, SoftbufferSurface};
+use mirui::surface::{Surface, WindowSurfaceBuilder};
 use mirui::ui::widgets::TextInput;
 
 use super::config::PreviewConfig;
@@ -249,12 +249,9 @@ pub fn run_window(config: PreviewConfig) -> Result<(), String> {
     let watch_enabled = config.watch;
     let mut last_window_size = (win_w, win_h);
 
-    softbuffer_host(title, win_w, win_h)
-        .with_config(
-            SoftbufferConfig::default()
-                .with_resizable(true)
-                .with_min_size(620, 260),
-        )
+    SoftbufferHost::new(title, win_w, win_h)
+        .resizable(true)
+        .min_size(620, 260)
         .run_with_hooks(
             move |surface: SoftbufferSurface, waker| {
                 let fonts = build_preview_font_manager(&[]).expect("embedded Geist preview font");

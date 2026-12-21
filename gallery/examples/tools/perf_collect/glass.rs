@@ -26,32 +26,36 @@ pub(super) fn run() {
     assert!((1..=3600).contains(&frames));
     match backend.as_str() {
         "--glass-sw" => collect(App::headless(W, H), frames),
-        "--glass-sdl" => collect(
-            App::new(mirui::surface::sdl::SdlSurface::new_with_vsync(
-                "Glass perf / SDL",
-                W,
-                H,
-                false,
-            )),
-            frames,
-        ),
+        "--glass-sdl" => {
+            use mirui::surface::{VsyncSurfaceBuilder, WindowSurfaceBuilder};
+            let surface = mirui::surface::sdl::SdlSurface::builder()
+                .title("Glass perf / SDL")
+                .size(W, H)
+                .vsync(false)
+                .build()
+                .expect("SDL surface");
+            collect(App::new(surface), frames)
+        }
         #[cfg(feature = "sdl-gpu")]
         "--glass-sdl-gpu" => {
-            use mirui::surface::sdl_gpu::{SdlGpuConfig, SdlGpuRendererFactory, SdlGpuSurface};
-            let surface = SdlGpuSurface::with_config(
-                "Glass perf / SDL GPU",
-                W,
-                H,
-                SdlGpuConfig {
-                    vsync: false,
-                    ..Default::default()
-                },
-            )
-            .unwrap();
-            let factory = SdlGpuRendererFactory::new().with_projective_fallback(
-                mirui::render::ProjectiveFallback::new(vec![0; 2 * 1024 * 1024]),
+            use mirui::surface::sdl_gpu::SdlGpuSurface;
+            use mirui::surface::{VsyncSurfaceBuilder, WindowSurfaceBuilder};
+            let surface = SdlGpuSurface::builder()
+                .title("Glass perf / SDL GPU")
+                .size(W, H)
+                .vsync(false)
+                .build()
+                .unwrap();
+            collect(
+                App::builder(surface)
+                    .projective_fallback(mirui::render::ProjectiveFallback::new(vec![
+                        0;
+                        2 * 1024
+                            * 1024
+                    ]))
+                    .build(),
+                frames,
             );
-            collect(App::builder(surface).renderer(factory).build(), frames);
         }
         _ => panic!("use --glass-sw, --glass-sdl or --glass-sdl-gpu [frames]"),
     }

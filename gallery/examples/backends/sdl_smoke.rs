@@ -7,7 +7,7 @@ use mirui::ui::widgets::Text;
 use mirui::ui::widgets::assets::IMG_THUMBS_UP;
 
 fn main() {
-    let backend = SdlSurface::new("mirui sdl smoke", 480, 320);
+    let backend = SdlSurface::new("mirui sdl smoke", 480, 320).expect("SDL surface");
     let mut app = App::new(backend);
     app.add_plugin(mirui::app::plugins::ImageResourcesPlugin::default());
 

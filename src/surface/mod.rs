@@ -36,6 +36,7 @@ pub mod nuttx;
 ))]
 mod pointer_slots;
 #[cfg(any(
+    test,
     all(any(feature = "linux-fb", feature = "linux-drm"), target_os = "linux"),
     all(feature = "nuttx", target_os = "nuttx"),
 ))]
@@ -80,6 +81,18 @@ mod x11_clipboard_contracts;
 
 use crate::render::texture::Texture;
 use crate::types::{Fixed, PhysicalRect, Rect, Viewport};
+
+pub mod builder;
+#[cfg(any(
+    test,
+    all(any(feature = "linux-fb", feature = "linux-drm"), target_os = "linux"),
+    all(feature = "nuttx", target_os = "nuttx"),
+))]
+pub use builder::{DisplayDeviceBuilder, DisplayDeviceOptions};
+#[cfg(feature = "std")]
+pub use builder::{
+    Msaa, MsaaSurfaceBuilder, VsyncSurfaceBuilder, WindowMode, WindowOptions, WindowSurfaceBuilder,
+};
 
 mod size_control;
 pub use size_control::{

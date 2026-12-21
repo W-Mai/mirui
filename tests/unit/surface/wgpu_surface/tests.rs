@@ -3,7 +3,7 @@ use crate::{app::App, ecs::Entity, input::event::focus::FocusState, ui::widgets:
 
 #[test]
 fn platform_redraw_and_restore_remain_pending_until_acceptance() {
-    let mut runtime = WgpuRuntime::new(WgpuConfig::default());
+    let mut runtime = WgpuRuntime::new(WgpuDeviceOptions::default());
     for event in [WindowEvent::RedrawRequested, WindowEvent::Occluded(false)] {
         runtime.needs_redraw = false;
         assert!(!runtime.window_event(event));
@@ -32,7 +32,7 @@ fn native_fixture() -> (TestApp, Entity, WgpuRuntime) {
     let root = app.spawn_root().id();
     let editor = app.compose(root, editor());
     app.world.resource_mut::<FocusState>().unwrap().focused = Some(editor);
-    let mut runtime = WgpuRuntime::new(WgpuConfig::default());
+    let mut runtime = WgpuRuntime::new(WgpuDeviceOptions::default());
     runtime.set_text_input(crate::ui::text_input::native_state(&mut app.world, 0));
     (app, editor, runtime)
 }
@@ -52,7 +52,7 @@ fn display(app: &TestApp, editor: Entity, expected: &str) {
 
 #[test]
 fn host_state_preserves_input_order_without_requesting_suspend() {
-    let mut runtime = WgpuRuntime::new(WgpuConfig::default());
+    let mut runtime = WgpuRuntime::new(WgpuDeviceOptions::default());
     runtime.pending_move = Some((Fixed::ONE, Fixed::ZERO));
     for event in [
         WindowEvent::Focused(false),
@@ -87,7 +87,7 @@ fn host_state_preserves_input_order_without_requesting_suspend() {
 
 #[test]
 fn pointer_moves_only_coalesce_between_ordered_input_boundaries() {
-    let mut runtime = WgpuRuntime::new(WgpuConfig::default());
+    let mut runtime = WgpuRuntime::new(WgpuDeviceOptions::default());
     let device_id = winit::event::DeviceId::dummy();
     let moved = |x| WindowEvent::CursorMoved {
         device_id,
@@ -128,7 +128,7 @@ fn pointer_moves_only_coalesce_between_ordered_input_boundaries() {
 
 #[test]
 fn polling_retains_trailing_moves_and_reuses_queue_storage() {
-    let mut runtime = WgpuRuntime::new(WgpuConfig::default());
+    let mut runtime = WgpuRuntime::new(WgpuDeviceOptions::default());
     runtime.event_queue.reserve(2);
     let allocations = crate::test_support::tracked_allocations(|| {
         for x in 0..8 {
@@ -154,7 +154,7 @@ fn polling_retains_trailing_moves_and_reuses_queue_storage() {
 
 #[test]
 fn cursor_boundaries_preserve_position_and_native_input_order() {
-    let mut runtime = WgpuRuntime::new(WgpuConfig::default());
+    let mut runtime = WgpuRuntime::new(WgpuDeviceOptions::default());
     let device_id = winit::event::DeviceId::dummy();
     runtime.event_queue.reserve(4);
     assert_eq!(
@@ -206,7 +206,7 @@ fn keyboard_translation_preserves_pressed_and_released_states() {
         KEY_BACKSPACE, KEY_DELETE, KEY_END, KEY_HOME, KEY_LEFT, KEY_RETURN, KEY_RIGHT,
     };
 
-    let mut runtime = WgpuRuntime::new(WgpuConfig::default());
+    let mut runtime = WgpuRuntime::new(WgpuDeviceOptions::default());
     for (key, expected) in [
         (NamedKey::Backspace, KEY_BACKSPACE),
         (NamedKey::Delete, KEY_DELETE),
@@ -230,7 +230,7 @@ fn keyboard_translation_preserves_pressed_and_released_states() {
 #[test]
 fn physical_position_and_committed_character_remain_independent() {
     use crate::input::event::input::{KEY_UNKNOWN, PhysicalKey};
-    let mut runtime = WgpuRuntime::new(WgpuConfig::default());
+    let mut runtime = WgpuRuntime::new(WgpuDeviceOptions::default());
     for state in [ElementState::Pressed, ElementState::Released] {
         runtime.keyboard_input(
             &Key::Character("z".into()),
@@ -297,7 +297,7 @@ fn keyboard_text_reaches_app_callbacks_without_an_editor() {
     let mut app = App::headless(200, 100);
     app.add_resource(Received::default());
     app.on_event(TextCommitted::EVENT, receive::callback());
-    let mut runtime = WgpuRuntime::new(WgpuConfig::default());
+    let mut runtime = WgpuRuntime::new(WgpuDeviceOptions::default());
     for text in ["w", " ", "A中🙂"] {
         runtime.keyboard_input(
             &Key::Character(text.into()),
@@ -322,7 +322,7 @@ fn keyboard_text_reaches_app_callbacks_without_an_editor() {
 fn keyboard_metadata_is_captured_in_event_order_and_cleared_on_focus_loss() {
     use crate::input::event::input::KeyModifiers;
     use winit::keyboard::ModifiersState;
-    let mut runtime = WgpuRuntime::new(WgpuConfig::default());
+    let mut runtime = WgpuRuntime::new(WgpuDeviceOptions::default());
     let key = Key::Named(NamedKey::ArrowLeft);
     runtime.keyboard_input(&key, ElementState::Pressed, None, false, None);
     runtime.window_event(WindowEvent::ModifiersChanged(
@@ -364,7 +364,7 @@ fn keyboard_metadata_is_captured_in_event_order_and_cleared_on_focus_loss() {
 #[test]
 fn suspend_discards_transient_input_and_preserves_only_retained_window_state() {
     for retain_window in [false, true] {
-        let mut runtime = WgpuRuntime::new(WgpuConfig::default());
+        let mut runtime = WgpuRuntime::new(WgpuDeviceOptions::default());
         runtime.event_queue.push_back(InputEvent::PointerDown {
             button: crate::surface::PointerButton::Primary,
             kind: crate::input::event::input::PointerKind::Mouse,
@@ -501,7 +501,7 @@ fn opaque_touch_ids_map_to_stable_compact_slots() {
 
 #[test]
 fn native_touch_and_mouse_slots_stay_distinct_until_host_cancellation() {
-    let mut runtime = WgpuRuntime::new(WgpuConfig::default());
+    let mut runtime = WgpuRuntime::new(WgpuDeviceOptions::default());
     let device_id = winit::event::DeviceId::dummy();
     let touch = |phase| {
         WindowEvent::Touch(winit::event::Touch {
@@ -595,7 +595,7 @@ fn wheel_units_preserve_pixels_and_normalize_lines_independently_of_dpi() {
 #[test]
 fn selection_shortcuts_do_not_duplicate_reported_keyboard_text() {
     use crate::input::event::input::{KEY_A, KEY_C, KEY_V, KEY_X, KeyModifiers};
-    let mut runtime = WgpuRuntime::new(WgpuConfig::default());
+    let mut runtime = WgpuRuntime::new(WgpuDeviceOptions::default());
     for modifiers in [
         KeyModifiers {
             control: true,

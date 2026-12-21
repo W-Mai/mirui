@@ -1,8 +1,6 @@
 //! WGPU surfaces for desktop polling loops and native mobile event loops.
 
 use alloc::collections::VecDeque;
-#[cfg(not(any(target_os = "android", target_os = "ios")))]
-use alloc::string::String;
 use alloc::string::ToString;
 use core::ops::Deref;
 #[cfg(not(any(target_os = "android", target_os = "ios")))]
@@ -27,7 +25,12 @@ use super::winit_input::{
     MAX_NATIVE_TOUCHES, NativeTextInput, NativeTouchMap, physical_to_logical,
     translate_keyboard_input, wheel_delta,
 };
-use super::{BackbufferPersistence, DisplayInfo, InputEvent, Surface, logical_from_physical};
+use super::{
+    BackbufferPersistence, DisplayInfo, InputEvent, Msaa, MsaaSurfaceBuilder, Surface,
+    VsyncSurfaceBuilder, logical_from_physical,
+};
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
+use super::{WindowMode, WindowOptions, WindowSurfaceBuilder};
 use crate::render::RenderError;
 use crate::render::factory::DefaultRenderer;
 use crate::render::texture::ColorFormat;
@@ -35,7 +38,8 @@ pub use crate::render::wgpu::WgpuRendererFactory;
 use crate::types::Fixed;
 
 mod config;
-pub use config::{PowerPreference, PresentMode, WgpuConfig, WgpuSurfaceError};
+pub(crate) use config::WgpuDeviceOptions;
+pub use config::{PowerPreference, PresentMode, WgpuSurfaceError};
 #[cfg(target_os = "ios")]
 mod ios;
 #[cfg(target_os = "ios")]
@@ -226,8 +230,7 @@ struct WgpuHandler {
     #[cfg(target_os = "macos")]
     // Detach native responders before Runtime releases its window.
     menu: Option<super::native_menu::Registration>,
-    title: String,
-    requested_size: (u32, u32),
+    window: WindowOptions,
     runtime: WgpuRuntime,
     error: Option<WgpuSurfaceError>,
     #[cfg(target_os = "macos")]
@@ -284,7 +287,7 @@ pub(crate) struct WgpuRuntime {
     pub(crate) clipboard: super::host_clipboard::android::Clipboard,
     #[cfg(target_os = "linux")]
     clipboard: super::host_clipboard::linux::Clipboard,
-    config: WgpuConfig,
+    config: WgpuDeviceOptions,
     context: Option<Arc<WgpuDeviceContext>>,
     pub(crate) state: Option<WgpuState>,
     event_queue: VecDeque<InputEvent>,
@@ -358,7 +361,7 @@ impl WgpuRuntime {
         )
     }
 
-    pub(crate) fn new(config: WgpuConfig) -> Self {
+    pub(crate) fn new(config: WgpuDeviceOptions) -> Self {
         Self {
             config,
             context: None,
@@ -430,7 +433,7 @@ impl WgpuRuntime {
         state.config.width = size.width.max(1);
         state.config.height = size.height.max(1);
         state.surface.configure(&state.device, &state.config);
-        state.msaa = create_msaa(&state.device, &state.config, self.config.samples);
+        state.msaa = create_msaa(&state.device, &state.config, self.config.sample_count());
         self.reconfigure_before_acquire = false;
         true
     }
@@ -581,7 +584,8 @@ impl WgpuRuntime {
                     state.config.width = new_size.width.max(1);
                     state.config.height = new_size.height.max(1);
                     state.surface.configure(&state.device, &state.config);
-                    state.msaa = create_msaa(&state.device, &state.config, self.config.samples);
+                    state.msaa =
+                        create_msaa(&state.device, &state.config, self.config.sample_count());
                 }
                 self.reconfigure_before_acquire = false;
                 false
@@ -595,7 +599,8 @@ impl WgpuRuntime {
                     state.config.width = new_size.width.max(1);
                     state.config.height = new_size.height.max(1);
                     state.surface.configure(&state.device, &state.config);
-                    state.msaa = create_msaa(&state.device, &state.config, self.config.samples);
+                    state.msaa =
+                        create_msaa(&state.device, &state.config, self.config.sample_count());
                 }
                 self.reconfigure_before_acquire = false;
                 false
@@ -729,12 +734,28 @@ impl ApplicationHandler<HostEvent> for WgpuHandler {
             return;
         }
 
-        let attrs = Window::default_attributes()
-            .with_title(self.title.clone())
+        let mut attrs = Window::default_attributes()
+            .with_title(self.window.title.clone())
             .with_inner_size(winit::dpi::LogicalSize::new(
-                self.requested_size.0,
-                self.requested_size.1,
+                u32::from(self.window.width),
+                u32::from(self.window.height),
+            ))
+            .with_resizable(self.window.resizable);
+        if let Some((min_w, min_h)) = self.window.min_size {
+            attrs = attrs.with_min_inner_size(winit::dpi::LogicalSize::new(
+                u32::from(min_w),
+                u32::from(min_h),
             ));
+        }
+        if let Some((max_w, max_h)) = self.window.max_size {
+            attrs = attrs.with_max_inner_size(winit::dpi::LogicalSize::new(
+                u32::from(max_w),
+                u32::from(max_h),
+            ));
+        }
+        if self.window.mode == WindowMode::FullscreenDesktop {
+            attrs = attrs.with_fullscreen(Some(winit::window::Fullscreen::Borderless(None)));
+        }
         let result = event_loop
             .create_window(attrs)
             .map_err(|error| WgpuSurfaceError::Backend(error.to_string()))
@@ -756,7 +777,8 @@ impl ApplicationHandler<HostEvent> for WgpuHandler {
                 .window
                 .inner_size()
                 .to_logical::<u32>(state.window.scale_factor());
-            self.requested_size = (size.width, size.height);
+            self.window.width = super::saturating_u16_from_u32(size.width.max(1));
+            self.window.height = super::saturating_u16_from_u32(size.height.max(1));
         }
         #[cfg(target_os = "macos")]
         self.menu.take();
@@ -793,7 +815,7 @@ impl ApplicationHandler<HostEvent> for WgpuHandler {
 
 fn create_wgpu_state(
     window: Arc<Window>,
-    options: WgpuConfig,
+    options: WgpuDeviceOptions,
 ) -> Result<WgpuState, WgpuSurfaceError> {
     options.validate()?;
     let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
@@ -823,7 +845,7 @@ fn create_wgpu_state(
 fn create_wgpu_state_with_context(
     context: Arc<WgpuDeviceContext>,
     window: Arc<Window>,
-    options: WgpuConfig,
+    options: WgpuDeviceOptions,
 ) -> Result<WgpuState, WgpuSurfaceError> {
     context
         .check()
@@ -839,9 +861,10 @@ fn configure_wgpu_state(
     context: Arc<WgpuDeviceContext>,
     window: Arc<Window>,
     surface: wgpu::Surface<'static>,
-    options: WgpuConfig,
+    options: WgpuDeviceOptions,
 ) -> Result<WgpuState, WgpuSurfaceError> {
     options.validate()?;
+    let samples = options.sample_count();
     let size = mobile_window_drawable_size(&window);
     let surface_caps = surface.get_capabilities(&context.adapter);
     let surface_format = surface_caps
@@ -858,15 +881,13 @@ fn configure_wgpu_state(
         return Err(WgpuSurfaceError::UnsupportedSurface);
     }
     let format_features = context.format_features(surface_format);
-    if !format_features
-        .flags
-        .sample_count_supported(options.samples)
-        || (options.samples > 1
+    if !format_features.flags.sample_count_supported(samples)
+        || (samples > 1
             && !format_features
                 .flags
                 .contains(wgpu::TextureFormatFeatureFlags::MULTISAMPLE_RESOLVE))
     {
-        return Err(WgpuSurfaceError::UnsupportedSamples(options.samples));
+        return Err(WgpuSurfaceError::UnsupportedSamples(samples));
     }
     let config = wgpu::SurfaceConfiguration {
         usage,
@@ -882,7 +903,7 @@ fn configure_wgpu_state(
         desired_maximum_frame_latency: options.maximum_frame_latency,
     };
     surface.configure(&context.device, &config);
-    let msaa = create_msaa(&context.device, &config, options.samples);
+    let msaa = create_msaa(&context.device, &config, samples);
     Ok(WgpuState {
         context,
         window,
@@ -893,44 +914,80 @@ fn configure_wgpu_state(
 }
 
 #[cfg(not(any(target_os = "android", target_os = "ios")))]
-pub struct WgpuSurface {
-    size_host: Option<super::SurfaceSizeHost>,
-    pending_size: Option<(super::SurfaceSizeRequest, u64, WindowId)>,
-    observed_size_revision: u64,
-    event_loop: EventLoop<HostEvent>,
-    handler: WgpuHandler,
-    /// macOS `pump_app_events(Duration::ZERO)` costs ~6 ms per call
-    /// (it spins NSApp internally even with no events). mirui calls
-    /// `poll_event` until `None` every frame, so without this flag a
-    /// frame with N events would pump N+1 times = 6N ms of overhead.
-    /// Pump once per frame; `Surface::flush` resets the latch.
-    pumped_this_frame: bool,
+#[derive(Clone, Debug, Default)]
+#[must_use]
+pub struct WgpuSurfaceBuilder {
+    window: WindowOptions,
+    device: WgpuDeviceOptions,
+    texture_cache_budget: Option<usize>,
+    target_edit_budget: Option<usize>,
 }
 
 #[cfg(not(any(target_os = "android", target_os = "ios")))]
-impl WgpuSurface {
-    /// Current device and window state, absent while the surface is suspended.
-    pub fn state(&self) -> Option<&WgpuState> {
-        self.handler.runtime.state.as_ref()
+impl WindowSurfaceBuilder for WgpuSurfaceBuilder {
+    fn window_options_mut(&mut self) -> &mut WindowOptions {
+        &mut self.window
+    }
+}
+
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
+impl VsyncSurfaceBuilder for WgpuSurfaceBuilder {
+    fn vsync(mut self, enabled: bool) -> Self {
+        self.device.present_mode = Some(if enabled {
+            PresentMode::AutoVsync
+        } else {
+            PresentMode::AutoNoVsync
+        });
+        self
+    }
+}
+
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
+impl MsaaSurfaceBuilder for WgpuSurfaceBuilder {
+    fn msaa(mut self, msaa: Msaa) -> Self {
+        self.device.msaa = msaa;
+        self
+    }
+}
+
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
+impl WgpuSurfaceBuilder {
+    /// Request an explicit swapchain present mode.
+    pub fn present_mode(mut self, mode: PresentMode) -> Self {
+        self.device.present_mode = Some(mode);
+        self
     }
 
-    pub fn state_mut(&mut self) -> Option<&mut WgpuState> {
-        self.handler.runtime.state.as_mut()
+    /// Select the GPU adapter power preference used during device creation.
+    pub fn power_preference(mut self, preference: PowerPreference) -> Self {
+        self.device.power_preference = preference;
+        self
     }
 
-    /// Open a window of the given logical size and stand up the wgpu
-    /// device that backs it.
-    pub fn new(title: &str, width: u16, height: u16) -> Result<Self, WgpuSurfaceError> {
-        Self::with_config(title, width, height, WgpuConfig::default())
+    /// Set the desired maximum swapchain frame latency (must be nonzero).
+    pub fn maximum_frame_latency(mut self, latency: u32) -> Self {
+        self.device.maximum_frame_latency = latency;
+        self
     }
 
-    pub fn with_config(
-        title: &str,
-        width: u16,
-        height: u16,
-        config: WgpuConfig,
-    ) -> Result<Self, WgpuSurfaceError> {
-        config.validate()?;
+    /// Forward an explicit GPU texture cache budget to the surface's default renderer.
+    pub fn texture_cache_budget(mut self, bytes: usize) -> Self {
+        self.texture_cache_budget = Some(bytes);
+        self
+    }
+
+    /// Forward an explicit GPU target-edit staging budget to the surface's default renderer.
+    pub fn target_edit_budget(mut self, bytes: usize) -> Self {
+        self.target_edit_budget = Some(bytes);
+        self
+    }
+
+    /// Open the desktop window and initialize its WGPU device and swapchain.
+    pub fn build(self) -> Result<WgpuSurface, WgpuSurfaceError> {
+        if self.window.width == 0 || self.window.height == 0 {
+            return Err(WgpuSurfaceError::InvalidSize);
+        }
+        self.device.validate()?;
         let event_loop = EventLoop::<HostEvent>::with_user_event()
             .build()
             .map_err(|error| WgpuSurfaceError::Backend(error.to_string()))?;
@@ -938,16 +995,15 @@ impl WgpuSurface {
         #[cfg(target_os = "macos")]
         let proxy = event_loop.create_proxy();
 
-        let mut this = Self {
+        let mut this = WgpuSurface {
             size_host: None,
             pending_size: None,
             observed_size_revision: 0,
             event_loop,
             handler: WgpuHandler {
                 resize_revision: 0,
-                title: title.to_string(),
-                requested_size: (width as u32, height as u32),
-                runtime: WgpuRuntime::new(config),
+                window: self.window,
+                runtime: WgpuRuntime::new(self.device),
                 error: None,
                 #[cfg(target_os = "macos")]
                 menu: None,
@@ -957,6 +1013,8 @@ impl WgpuSurface {
                 proxy,
             },
             pumped_this_frame: false,
+            texture_cache_budget: self.texture_cache_budget,
+            target_edit_budget: self.target_edit_budget,
         };
 
         // winit creates windows from `resumed` only.
@@ -974,6 +1032,47 @@ impl WgpuSurface {
             ));
         }
         Ok(this)
+    }
+}
+
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
+pub struct WgpuSurface {
+    size_host: Option<super::SurfaceSizeHost>,
+    pending_size: Option<(super::SurfaceSizeRequest, u64, WindowId)>,
+    observed_size_revision: u64,
+    event_loop: EventLoop<HostEvent>,
+    handler: WgpuHandler,
+    /// macOS `pump_app_events(Duration::ZERO)` costs ~6 ms per call
+    /// (it spins NSApp internally even with no events). mirui calls
+    /// `poll_event` until `None` every frame, so without this flag a
+    /// frame with N events would pump N+1 times = 6N ms of overhead.
+    /// Pump once per frame; `Surface::flush` resets the latch.
+    pumped_this_frame: bool,
+    texture_cache_budget: Option<usize>,
+    target_edit_budget: Option<usize>,
+}
+
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
+impl WgpuSurface {
+    /// Current device and window state, absent while the surface is suspended.
+    pub fn state(&self) -> Option<&WgpuState> {
+        self.handler.runtime.state.as_ref()
+    }
+
+    pub fn state_mut(&mut self) -> Option<&mut WgpuState> {
+        self.handler.runtime.state.as_mut()
+    }
+
+    /// Open a window of the given logical size and stand up the wgpu
+    /// device that backs it.
+    pub fn new(title: &str, width: u16, height: u16) -> Result<Self, WgpuSurfaceError> {
+        Self::builder().title(title).size(width, height).build()
+    }
+
+    /// Create a chainable builder for configuring window, swapchain, MSAA,
+    /// and default GPU cache budgets.
+    pub fn builder() -> WgpuSurfaceBuilder {
+        WgpuSurfaceBuilder::default()
     }
 
     fn pump_once(&mut self) -> winit::platform::pump_events::PumpStatus {
@@ -1105,7 +1204,14 @@ impl DefaultRenderer for WgpuSurface {
     type Factory = WgpuRendererFactory;
 
     fn default_renderer(&self) -> Self::Factory {
-        WgpuRendererFactory::new()
+        let mut factory = WgpuRendererFactory::new();
+        if let Some(bytes) = self.texture_cache_budget {
+            factory = factory.texture_cache_budget(bytes);
+        }
+        if let Some(bytes) = self.target_edit_budget {
+            factory = factory.target_edit_budget(bytes);
+        }
+        factory
     }
 }
 
@@ -1451,25 +1557,95 @@ pub(crate) fn software_upload_region(
     })
 }
 
+/// Builder for [`MobileWgpuSurface`].
+#[cfg(any(target_os = "android", target_os = "ios"))]
+#[must_use]
+pub struct MobileWgpuSurfaceBuilder {
+    window: Arc<Window>,
+    device: WgpuDeviceOptions,
+    texture_cache_budget: Option<usize>,
+    target_edit_budget: Option<usize>,
+}
+
+#[cfg(any(target_os = "android", target_os = "ios"))]
+impl VsyncSurfaceBuilder for MobileWgpuSurfaceBuilder {
+    fn vsync(mut self, enabled: bool) -> Self {
+        self.device.present_mode = Some(if enabled {
+            PresentMode::AutoVsync
+        } else {
+            PresentMode::AutoNoVsync
+        });
+        self
+    }
+}
+
+#[cfg(any(target_os = "android", target_os = "ios"))]
+impl MsaaSurfaceBuilder for MobileWgpuSurfaceBuilder {
+    fn msaa(mut self, msaa: Msaa) -> Self {
+        self.device.msaa = msaa;
+        self
+    }
+}
+
+#[cfg(any(target_os = "android", target_os = "ios"))]
+impl MobileWgpuSurfaceBuilder {
+    pub fn present_mode(mut self, mode: PresentMode) -> Self {
+        self.device.present_mode = Some(mode);
+        self
+    }
+
+    pub fn power_preference(mut self, preference: PowerPreference) -> Self {
+        self.device.power_preference = preference;
+        self
+    }
+
+    pub fn maximum_frame_latency(mut self, latency: u32) -> Self {
+        self.device.maximum_frame_latency = latency;
+        self
+    }
+
+    pub fn texture_cache_budget(mut self, bytes: usize) -> Self {
+        self.texture_cache_budget = Some(bytes);
+        self
+    }
+
+    pub fn target_edit_budget(mut self, bytes: usize) -> Self {
+        self.target_edit_budget = Some(bytes);
+        self
+    }
+
+    pub fn build(self) -> Result<MobileWgpuSurface, MobileSurfaceError> {
+        let mut runtime = WgpuRuntime::new(self.device);
+        runtime.resume(self.window)?;
+        Ok(MobileWgpuSurface {
+            runtime,
+            texture_cache_budget: self.texture_cache_budget,
+            target_edit_budget: self.target_edit_budget,
+        })
+    }
+}
+
 /// Direct-WGPU surface driven by the native mobile application loop.
 #[cfg(any(target_os = "android", target_os = "ios"))]
 pub struct MobileWgpuSurface {
     runtime: WgpuRuntime,
+    texture_cache_budget: Option<usize>,
+    target_edit_budget: Option<usize>,
 }
 
 #[cfg(any(target_os = "android", target_os = "ios"))]
 impl MobileWgpuSurface {
     pub fn new(window: Arc<Window>) -> Result<Self, MobileSurfaceError> {
-        Self::with_config(window, WgpuConfig::default())
+        Self::builder(window).build()
     }
 
-    pub fn with_config(
-        window: Arc<Window>,
-        config: WgpuConfig,
-    ) -> Result<Self, MobileSurfaceError> {
-        let mut runtime = WgpuRuntime::new(config);
-        runtime.resume(window)?;
-        Ok(Self { runtime })
+    pub fn builder(window: Arc<Window>) -> MobileWgpuSurfaceBuilder {
+        MobileWgpuSurfaceBuilder {
+            window,
+            device: WgpuDeviceOptions::default(),
+            texture_cache_budget: None,
+            target_edit_budget: None,
+        }
     }
 }
 
@@ -1478,7 +1654,14 @@ impl DefaultRenderer for MobileWgpuSurface {
     type Factory = WgpuRendererFactory;
 
     fn default_renderer(&self) -> Self::Factory {
-        WgpuRendererFactory::new()
+        let mut factory = WgpuRendererFactory::new();
+        if let Some(bytes) = self.texture_cache_budget {
+            factory = factory.texture_cache_budget(bytes);
+        }
+        if let Some(bytes) = self.target_edit_budget {
+            factory = factory.target_edit_budget(bytes);
+        }
+        factory
     }
 }
 

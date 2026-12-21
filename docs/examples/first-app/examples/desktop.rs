@@ -19,7 +19,7 @@ fn main() {
     } else {
         None
     };
-    let mut app = App::builder(SdlSurface::new("Task list", 420, 440))
+    let mut app = App::builder(SdlSurface::new("Task list", 420, 440).expect("SDL surface"))
         .fonts(mirui_first_app::fonts())
         .build();
     install(&mut app, chapter, false, storage);

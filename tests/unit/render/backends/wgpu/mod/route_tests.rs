@@ -75,7 +75,7 @@ fn target_edit_storage_reuses_capacity_and_preserves_its_limit_after_trim() {
         factory.reserve_target_edit(4),
         Err(RenderError::MissingWorkspace)
     );
-    let mut factory = factory.with_target_edit_budget(128);
+    let mut factory = factory.target_edit_budget(128);
     assert!(factory.target_edit_bytes.is_empty());
     assert_eq!(
         crate::test_support::tracked_allocations(|| {
@@ -105,7 +105,7 @@ fn target_edit_storage_reuses_capacity_and_preserves_its_limit_after_trim() {
     );
     assert_eq!(factory.target_edit_bytes.as_ptr(), address);
     factory.reserve_target_edit(128).unwrap();
-    let mut factory = factory.with_target_edit_budget(64);
+    let mut factory = factory.target_edit_budget(64);
     assert_eq!(factory.target_edit_bytes.capacity(), 0);
     factory.reserve_target_edit(64).unwrap();
     <WgpuRendererFactory as RendererFactory<TestSurface>>::trim_memory(&mut factory);
@@ -122,7 +122,7 @@ fn target_edits_reject_unprepared_capacity_before_accessing_the_device() {
         2,
         (|_, _| {}) as fn(&[u8], PhysicalRect),
     );
-    let mut factory = WgpuRendererFactory::new().with_target_edit_budget(15);
+    let mut factory = WgpuRendererFactory::new().target_edit_budget(15);
     let mut renderer = WgpuRenderer {
         factory: &mut factory,
         surface: &mut surface,

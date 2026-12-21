@@ -1,6 +1,9 @@
+use alloc::boxed::Box;
 use alloc::collections::VecDeque;
+use alloc::string::String;
 use alloc::vec;
 use alloc::vec::Vec;
+use core::mem::ManuallyDrop;
 use std::time::Instant;
 
 use sdl2::EventPump;
@@ -10,9 +13,208 @@ use sdl2::rect::Rect as SdlRect;
 use sdl2::render::{Canvas, Texture as SdlTexture, TextureCreator};
 use sdl2::video::{Window, WindowContext};
 
-use super::{DisplayInfo, FramebufferAccess, InputEvent, Surface, logical_from_physical};
+use super::{
+    DisplayInfo, FramebufferAccess, InputEvent, Surface, VsyncSurfaceBuilder, WindowMode,
+    WindowOptions, WindowSurfaceBuilder, logical_from_physical,
+};
 use crate::render::texture::{ColorFormat, Texture};
 use crate::types::Fixed;
+
+/// Failure to initialize an [`SdlSurface`].
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum SdlSurfaceError {
+    InvalidSize,
+    Backend(String),
+}
+
+impl core::fmt::Display for SdlSurfaceError {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        match self {
+            Self::InvalidSize => f.write_str("SDL window dimensions must be nonzero"),
+            Self::Backend(message) => f.write_str(message),
+        }
+    }
+}
+
+impl std::error::Error for SdlSurfaceError {}
+
+/// Chainable builder for [`SdlSurface`].
+#[derive(Clone, Debug)]
+#[must_use]
+pub struct SdlSurfaceBuilder {
+    window: WindowOptions,
+    vsync: bool,
+}
+
+impl Default for SdlSurfaceBuilder {
+    fn default() -> Self {
+        Self {
+            window: WindowOptions::default(),
+            vsync: true,
+        }
+    }
+}
+
+impl WindowSurfaceBuilder for SdlSurfaceBuilder {
+    fn window_options_mut(&mut self) -> &mut WindowOptions {
+        &mut self.window
+    }
+}
+
+impl VsyncSurfaceBuilder for SdlSurfaceBuilder {
+    fn vsync(mut self, enabled: bool) -> Self {
+        self.vsync = enabled;
+        self
+    }
+}
+
+impl SdlSurfaceBuilder {
+    /// Open the SDL window and allocate its backing framebuffer and streaming texture.
+    pub fn build(self) -> Result<SdlSurface, SdlSurfaceError> {
+        if self.window.width == 0 || self.window.height == 0 {
+            return Err(SdlSurfaceError::InvalidSize);
+        }
+        let sdl = super::sdl_events::init()
+            .map_err(|e| SdlSurfaceError::Backend(alloc::format!("SDL2 init failed: {e}")))?;
+        let video = sdl
+            .video()
+            .map_err(|e| SdlSurfaceError::Backend(alloc::format!("SDL2 video init failed: {e}")))?;
+        let mut window_builder = video.window(
+            &self.window.title,
+            u32::from(self.window.width),
+            u32::from(self.window.height),
+        );
+        window_builder.position_centered().allow_highdpi();
+        match self.window.mode {
+            WindowMode::Windowed if self.window.resizable => {
+                window_builder.resizable();
+            }
+            WindowMode::Windowed => {}
+            WindowMode::FullscreenDesktop => {
+                window_builder.fullscreen_desktop();
+            }
+        }
+        let mut window = window_builder.build().map_err(|e| {
+            SdlSurfaceError::Backend(alloc::format!("SDL2 window creation failed: {e}"))
+        })?;
+        if let Some((min_w, min_h)) = self.window.min_size {
+            window
+                .set_minimum_size(u32::from(min_w), u32::from(min_h))
+                .map_err(|e| {
+                    SdlSurfaceError::Backend(alloc::format!("SDL2 minimum size failed: {e}"))
+                })?;
+        }
+        if let Some((max_w, max_h)) = self.window.max_size {
+            window
+                .set_maximum_size(u32::from(max_w), u32::from(max_h))
+                .map_err(|e| {
+                    SdlSurfaceError::Backend(alloc::format!("SDL2 maximum size failed: {e}"))
+                })?;
+        }
+        let mut canvas_builder = window.into_canvas();
+        if self.vsync {
+            canvas_builder = canvas_builder.present_vsync();
+        }
+        let canvas = canvas_builder
+            .build()
+            .map_err(|e| SdlSurfaceError::Backend(alloc::format!("SDL2 canvas failed: {e}")))?;
+        let event_pump = sdl
+            .event_pump()
+            .map_err(|e| SdlSurfaceError::Backend(alloc::format!("SDL2 event pump failed: {e}")))?;
+        let text_input = super::sdl_events::NativeTextInput::new(
+            &video,
+            sdl.event().map_err(|e| {
+                SdlSurfaceError::Backend(alloc::format!("SDL2 event subsystem failed: {e}"))
+            })?,
+        );
+        #[cfg(target_os = "macos")]
+        let menu = super::native_menu::SdlMenu::new(
+            canvas.window(),
+            sdl.event().map_err(|e| {
+                SdlSurfaceError::Backend(alloc::format!("SDL2 event subsystem failed: {e}"))
+            })?,
+        )
+        .map_err(|e| {
+            SdlSurfaceError::Backend(alloc::format!("SDL2 native menu registration failed: {e}"))
+        })?;
+
+        let (win_w, _) = canvas.window().size();
+        let (draw_w, draw_h) = canvas.output_size().map_err(|e| {
+            SdlSurfaceError::Backend(alloc::format!("SDL2 output size failed: {e}"))
+        })?;
+        let phys_w = u16::try_from(draw_w)
+            .ok()
+            .filter(|&v| v > 0)
+            .ok_or(SdlSurfaceError::InvalidSize)?;
+        let phys_h = u16::try_from(draw_h)
+            .ok()
+            .filter(|&v| v > 0)
+            .ok_or(SdlSurfaceError::InvalidSize)?;
+        let scale_int = u16::try_from(draw_w / win_w.max(1)).unwrap_or(1).max(1);
+        let scale = Fixed::from(scale_int);
+
+        let byte_len = usize::from(phys_w)
+            .checked_mul(usize::from(phys_h))
+            .and_then(|pixels| pixels.checked_mul(4))
+            .ok_or(SdlSurfaceError::InvalidSize)?;
+        let buf = vec![0u8; byte_len];
+
+        sdl2::hint::set("SDL_RENDER_SCALE_QUALITY", "0");
+        let texture_creator = Box::into_raw(Box::new(canvas.texture_creator()));
+        // SAFETY: `texture_creator` stays pinned at this heap address for the
+        // lifetime of `SdlSurface` and is reclaimed in `Drop` only after `tex`
+        // is dropped (or immediately below if texture creation fails).
+        let tex = match unsafe { &*texture_creator }.create_texture_streaming(
+            PixelFormatEnum::RGBA32,
+            u32::from(phys_w),
+            u32::from(phys_h),
+        ) {
+            Ok(tex) => ManuallyDrop::new(tex),
+            Err(err) => {
+                unsafe { drop(Box::from_raw(texture_creator)) };
+                return Err(SdlSurfaceError::Backend(alloc::format!(
+                    "SDL2 texture creation failed: {err}"
+                )));
+            }
+        };
+
+        #[cfg(target_os = "linux")]
+        let clipboard = {
+            let mut clipboard = super::host_clipboard::linux::Clipboard::default();
+            // The clipboard field is dropped before the canvas and its native window.
+            unsafe {
+                clipboard.attach_sdl(canvas.window());
+            }
+            clipboard
+        };
+
+        Ok(SdlSurface {
+            size_host: None,
+            #[cfg(target_os = "macos")]
+            menu,
+            tex,
+            texture_creator,
+            texture_lost: false,
+            canvas,
+            pending_present: false,
+            needs_redraw: true,
+            _event_pump: event_pump,
+            text_input,
+            #[cfg(target_os = "linux")]
+            clipboard,
+            #[cfg(target_os = "android")]
+            clipboard: Default::default(),
+            buf,
+            width: phys_w,
+            height: phys_h,
+            scale,
+            last_mouse_x: 0,
+            last_mouse_y: 0,
+            multi: MultiGestureState::default(),
+            pending: VecDeque::new(),
+        })
+    }
+}
 
 /// macOS trackpad pinch / rotate is delivered by SDL as `MultiGesture`,
 /// which has no "end" sentinel; if no `MultiGesture` arrives within
@@ -49,16 +251,13 @@ pub struct SdlSurface {
     #[cfg(target_os = "linux")]
     clipboard: super::host_clipboard::linux::Clipboard,
     /// Streaming texture sized to the framebuffer; `flush` updates
-    /// per-rect, `end_flush` does the single copy + present. `'static`
-    /// because the backing `TextureCreator` is `Box::leak`ed in `new`
-    /// — one leak per `SdlSurface` (typically one per program), the
-    /// OS reclaims it at exit. Avoids a self-referential struct.
+    /// per-rect, `end_flush` does the single copy + present.
     ///
-    /// Declared before `canvas` so it's dropped first: SDL textures
-    /// must be destroyed before the renderer that created them, and
-    /// Rust drops struct fields in declaration order.
-    tex: SdlTexture<'static>,
-    texture_creator: &'static TextureCreator<WindowContext>,
+    /// `Drop` destroys `tex` before freeing `texture_creator`, and both sit
+    /// before `canvas` so SDL destroys textures before the renderer that owns
+    /// them, without leaking `TextureCreator`.
+    tex: ManuallyDrop<SdlTexture<'static>>,
+    texture_creator: *mut TextureCreator<WindowContext>,
     texture_lost: bool,
     canvas: Canvas<Window>,
     pending_present: bool,
@@ -81,89 +280,27 @@ pub struct SdlSurface {
     pending: VecDeque<InputEvent>,
 }
 
+impl Drop for SdlSurface {
+    fn drop(&mut self) {
+        // SAFETY: `tex` borrows `texture_creator` and must be destroyed first;
+        // `texture_creator` came from `Box::into_raw` in `SdlSurfaceBuilder::build`
+        // and is freed before `canvas` drops in field order.
+        unsafe {
+            ManuallyDrop::drop(&mut self.tex);
+            drop(Box::from_raw(self.texture_creator));
+        }
+    }
+}
+
 impl SdlSurface {
-    pub fn new(title: &str, width: u16, height: u16) -> Self {
-        Self::new_with_vsync(title, width, height, true)
+    /// Open a windowed SDL2 surface with vsync enabled.
+    pub fn new(title: &str, width: u16, height: u16) -> Result<Self, SdlSurfaceError> {
+        Self::builder().title(title).size(width, height).build()
     }
 
-    pub fn new_with_vsync(title: &str, width: u16, height: u16, vsync: bool) -> Self {
-        let sdl = super::sdl_events::init().expect("SDL2 init failed");
-        let video = sdl.video().expect("SDL2 video init failed");
-        let window = video
-            .window(title, width as u32, height as u32)
-            .position_centered()
-            .allow_highdpi()
-            .build()
-            .expect("SDL2 window creation failed");
-        let mut canvas_builder = window.into_canvas();
-        if vsync {
-            canvas_builder = canvas_builder.present_vsync();
-        }
-        let canvas = canvas_builder.build().expect("SDL2 canvas failed");
-        let texture_creator: &'static TextureCreator<WindowContext> =
-            Box::leak(Box::new(canvas.texture_creator()));
-        let event_pump = sdl.event_pump().expect("SDL2 event pump failed");
-        let text_input = super::sdl_events::NativeTextInput::new(
-            &video,
-            sdl.event().expect("SDL2 event subsystem failed"),
-        );
-        #[cfg(target_os = "macos")]
-        let menu = super::native_menu::SdlMenu::new(
-            canvas.window(),
-            sdl.event().expect("SDL2 event subsystem failed"),
-        )
-        .expect("SDL2 native menu registration failed");
-
-        let (draw_w, _) = canvas.output_size().unwrap();
-        let scale_int = (draw_w as u16) / width;
-        let scale_int = if scale_int == 0 { 1 } else { scale_int };
-        let scale = Fixed::from(scale_int);
-
-        // Physical pixel framebuffer
-        let phys_w = width * scale_int;
-        let phys_h = height * scale_int;
-        let buf = vec![0u8; phys_w as usize * phys_h as usize * 4];
-
-        sdl2::hint::set("SDL_RENDER_SCALE_QUALITY", "0");
-        let tex = texture_creator
-            .create_texture_streaming(PixelFormatEnum::RGBA32, phys_w as u32, phys_h as u32)
-            .expect("texture creation failed");
-
-        #[cfg(target_os = "linux")]
-        let clipboard = {
-            let mut clipboard = super::host_clipboard::linux::Clipboard::default();
-            // The clipboard field is dropped before the canvas and its native window.
-            unsafe {
-                clipboard.attach_sdl(canvas.window());
-            }
-            clipboard
-        };
-
-        Self {
-            size_host: None,
-            #[cfg(target_os = "macos")]
-            menu,
-            tex,
-            texture_creator,
-            texture_lost: false,
-            canvas,
-            pending_present: false,
-            needs_redraw: true,
-            _event_pump: event_pump,
-            text_input,
-            #[cfg(target_os = "linux")]
-            clipboard,
-            #[cfg(target_os = "android")]
-            clipboard: Default::default(),
-            buf,
-            width: phys_w,
-            height: phys_h,
-            scale,
-            last_mouse_x: 0,
-            last_mouse_y: 0,
-            multi: MultiGestureState::default(),
-            pending: VecDeque::new(),
-        }
+    /// Create a chainable builder for window and vsync options.
+    pub fn builder() -> SdlSurfaceBuilder {
+        SdlSurfaceBuilder::default()
     }
 
     pub fn scale_factor(&self) -> Fixed {
@@ -190,8 +327,8 @@ impl SdlSurface {
         );
         if (self.width, self.height) != (width, height) {
             let len = usize::from(width) * usize::from(height) * 4;
-            let texture = self
-                .texture_creator
+            // SAFETY: `texture_creator` lives until `Drop`, after `tex` is dropped.
+            let texture = unsafe { &*self.texture_creator }
                 .create_texture_streaming(
                     PixelFormatEnum::RGBA32,
                     u32::from(width),
@@ -204,7 +341,7 @@ impl SdlSurface {
                     .map_err(|_| super::SurfaceSizeError::Backend)?;
             }
             self.buf.resize(len, 0);
-            self.tex = texture;
+            *self.tex = texture;
             self.width = width;
             self.height = height;
             self.needs_redraw = true;
@@ -384,8 +521,8 @@ impl Surface for SdlSurface {
 
     fn begin_flush(&mut self) -> Result<(), crate::render::RenderError> {
         if self.texture_lost {
-            self.tex = self
-                .texture_creator
+            // SAFETY: `texture_creator` lives until `Drop`, after `tex` is dropped.
+            *self.tex = unsafe { &*self.texture_creator }
                 .create_texture_streaming(
                     PixelFormatEnum::RGBA32,
                     u32::from(self.width),

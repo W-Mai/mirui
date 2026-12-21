@@ -93,7 +93,7 @@ impl FbDevice {
         let supports_update = probe_update(fd);
         let supports_vsync = probe_vsync(fd);
 
-        // ≥32bpp ⇒ virtio/DRM fb (PAN), narrower ⇒ SPI LCD — see `NuttxConfig::use_paninfo`.
+        // ≥32bpp ⇒ virtio/DRM fb (PAN), narrower ⇒ SPI LCD — see `NuttxFbSurfaceBuilder::use_paninfo`.
         let use_paninfo = use_paninfo.unwrap_or(format.bytes_per_pixel() >= 4);
 
         Ok(Self {

@@ -13,7 +13,7 @@ use crate::surface::wgpu_surface::{
     MobileEventFlow, MobileSurface, MobileSurfaceError, MobileWgpuSurface,
     window_event_is_deliverable,
 };
-use crate::surface::wgpu_upload::{SoftwareUploadConfig, SoftwareUploadSurface};
+use crate::surface::wgpu_upload::{SoftwareUploadOptions, SoftwareUploadSurface};
 
 pub fn wgpu_mobile_host<F, Build>(
     title: impl Into<alloc::string::String>,
@@ -267,7 +267,6 @@ where
 
 pub fn software_mobile_host<Build>(
     title: impl Into<alloc::string::String>,
-    config: SoftwareUploadConfig,
     build: Build,
 ) -> MobileHost<
     SoftwareUploadSurface,
@@ -280,7 +279,7 @@ where
 {
     MobileHost::new(
         title,
-        move |window| SoftwareUploadSurface::new(window, config),
+        move |window| SoftwareUploadSurface::from_options(window, SoftwareUploadOptions::default()),
         build,
     )
 }

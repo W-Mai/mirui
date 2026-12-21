@@ -6,7 +6,6 @@ use std::path::PathBuf;
 
 use mirui::prelude::*;
 use mirui::render::ProjectiveFallback;
-use mirui::render::sdl_gpu::SdlGpuRendererFactory;
 use mirui::surface::sdl_gpu::SdlGpuSurface;
 
 use backend_snapshot_support::write_png;
@@ -24,9 +23,9 @@ fn main() {
     let demo = Demo::parse(&env::args().nth(3).unwrap_or_else(|| "flip_card".into()));
     let backend =
         SdlGpuSurface::new("mirui projective parity", WIDTH, HEIGHT).expect("SDL GPU surface");
-    let factory = SdlGpuRendererFactory::new()
-        .with_projective_fallback(ProjectiveFallback::new(vec![0; 2 * 1024 * 1024]));
-    let mut app = App::builder(backend).renderer(factory).build();
+    let mut app = App::builder(backend)
+        .projective_fallback(ProjectiveFallback::new(vec![0; 2 * 1024 * 1024]))
+        .build();
     build(&mut app, demo, frames);
 
     let texture = app

@@ -3,7 +3,8 @@ use std::time::Instant;
 use mirui::gallery::demos::{nearby, page_studio, shapes};
 use mirui::prelude::*;
 use mirui::render::font::{Font, FontManager};
-use mirui::surface::sdl_gpu::{SdlGpuConfig, SdlGpuDriver, SdlGpuRendererFactory, SdlGpuSurface};
+use mirui::surface::sdl_gpu::{SdlGpuDriver, SdlGpuSurface};
+use mirui::surface::{Msaa, MsaaSurfaceBuilder, VsyncSurfaceBuilder, WindowSurfaceBuilder};
 use mirui::ui::widgets::Text;
 
 const WARMUP: usize = 30;
@@ -56,6 +57,7 @@ struct Options {
     scene: String,
     frames: usize,
     driver: SdlGpuDriver,
+    msaa: Msaa,
 }
 
 impl Options {
@@ -93,16 +95,22 @@ impl Options {
         if samples == 1 || args.next().is_some() {
             return Err(USAGE.into());
         }
+        let msaa = if samples == 0 {
+            Msaa::Off
+        } else {
+            Msaa::Samples(samples)
+        };
         let driver = match driver.as_str() {
             "auto" if samples == 0 => SdlGpuDriver::Auto,
-            "gl" => SdlGpuDriver::OpenGl { samples },
-            "gles2" => SdlGpuDriver::OpenGles2 { samples },
+            "gl" => SdlGpuDriver::OpenGl,
+            "gles2" => SdlGpuDriver::OpenGles2,
             _ => return Err(USAGE.into()),
         };
         Ok(Self {
             scene,
             frames,
             driver,
+            msaa,
         })
     }
 }
@@ -136,12 +144,13 @@ pub(super) fn run() -> Result<(), String> {
     } else {
         (640, 480)
     };
-    let config = SdlGpuConfig {
-        driver: options.driver,
-        vsync: false,
-        ..Default::default()
-    };
-    let backend = SdlGpuSurface::with_config("Mirui GPU perf", width, height, config)
+    let backend = SdlGpuSurface::builder()
+        .title("Mirui GPU perf")
+        .size(width, height)
+        .driver(options.driver)
+        .msaa(options.msaa)
+        .vsync(false)
+        .build()
         .map_err(|error| error.to_string())?;
     let coverage = matches!(options.scene.as_str(), "coverage_text" | "coverage_digits");
     let builder = match options.scene.as_str() {
@@ -166,7 +175,7 @@ pub(super) fn run() -> Result<(), String> {
                 .fonts(FontManager::new(mirui::core::cache::MaxSize::Unbound, font))
         }
     };
-    let mut app = builder.renderer(SdlGpuRendererFactory::new()).build();
+    let mut app = builder.build();
     app.add_resource(MonoClock::new(|| 0));
     let root = app.spawn_root().ignore_safe_area().id();
     let mut counter = None;
@@ -189,13 +198,15 @@ pub(super) fn run() -> Result<(), String> {
     app.add_resource(MonoClock::new(|| 0));
     let display = app.backend.display_info();
     println!(
-        "scene={} renderer={} logical={}x{} physical={:?} scale={:?} config={config:?} debug_assertions={} warmup={WARMUP} frames={} batching_hint={:?}",
+        "scene={} renderer={} logical={}x{} physical={:?} scale={:?} driver={:?} msaa={:?} vsync=false debug_assertions={} warmup={WARMUP} frames={} batching_hint={:?}",
         options.scene,
         app.backend.renderer_name(),
         display.width,
         display.height,
         app.backend.physical_size(),
         display.scale,
+        options.driver,
+        options.msaa,
         cfg!(debug_assertions),
         options.frames,
         sdl2::hint::get("SDL_RENDER_BATCHING")

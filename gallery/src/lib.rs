@@ -354,7 +354,7 @@ mod backend {
 
     pub fn configured_factory() -> ActiveFactory {
         WebCanvasRendererFactory::new()
-            .with_projective_fallback(ProjectiveFallback::new(vec![0; DEMO_PROJECTIVE_RGBA_BYTES]))
+            .projective_fallback(ProjectiveFallback::new(vec![0; DEMO_PROJECTIVE_RGBA_BYTES]))
     }
 
     pub fn build_app(
@@ -376,7 +376,7 @@ mod backend {
         let style = canvas.style();
         let _ = style.set_property("width", &format!("{w}px"));
         let _ = style.set_property("height", &format!("{h}px"));
-        let backend = WebCanvasSurface::new(canvas);
+        let backend = WebCanvasSurface::new(canvas).expect("web canvas 2d context");
         assemble_app(make(backend), configured_factory())
     }
 
@@ -389,7 +389,7 @@ mod backend {
             .expect("canvas element with id=\"mirui\"")
             .dyn_into::<web_sys::HtmlCanvasElement>()
             .expect("element is not <canvas>");
-        WebCanvasSurface::new(canvas)
+        WebCanvasSurface::new(canvas).expect("web canvas 2d context")
     }
 
     /// A second application, such as the homepage's game pane, needs its own canvas.
@@ -399,15 +399,14 @@ mod backend {
             .get_element_by_id(id)?
             .dyn_into::<web_sys::HtmlCanvasElement>()
             .ok()?;
-        Some(WebCanvasSurface::new(canvas))
+        WebCanvasSurface::new(canvas).ok()
     }
 
     pub fn assemble_app(
         builder: mirui::app::AppBuilder<ActiveSurface>,
         factory: ActiveFactory,
     ) -> App<ActiveSurface, ActiveFactory> {
-        let mut app = builder.renderer(factory).build();
-        app
+        builder.renderer(factory).build()
     }
 }
 
@@ -454,6 +453,7 @@ mod backend {
 mod backend {
     use super::*;
     use mirui::render::wgpu::WgpuRendererFactory;
+    use mirui::surface::WindowSurfaceBuilder;
     use mirui::surface::wgpu_surface::WgpuSurface;
 
     const DEMO_TARGET_EDIT_BYTES: usize = 2 * 1024 * 1024;
@@ -467,9 +467,13 @@ mod backend {
         h: u16,
         make: super::AppSetup,
     ) -> App<ActiveSurface, ActiveFactory> {
-        let backend = WgpuSurface::new(title, w, h).expect("WGPU surface initialization");
-        let factory = WgpuRendererFactory::new().with_target_edit_budget(DEMO_TARGET_EDIT_BYTES);
-        make(backend).renderer(factory).build()
+        let backend = WgpuSurface::builder()
+            .title(title)
+            .size(w, h)
+            .target_edit_budget(DEMO_TARGET_EDIT_BYTES)
+            .build()
+            .expect("WGPU surface initialization");
+        make(backend).build()
     }
 }
 
@@ -496,9 +500,9 @@ mod backend {
         make: super::AppSetup,
     ) -> App<ActiveSurface, ActiveFactory> {
         let backend = SdlGpuSurface::new(title, w, h).expect("SDL GPU surface");
-        let factory = SdlGpuRendererFactory::new()
-            .with_projective_fallback(ProjectiveFallback::new(vec![0; DEMO_PROJECTIVE_RGBA_BYTES]));
-        make(backend).renderer(factory).build()
+        make(backend)
+            .projective_fallback(ProjectiveFallback::new(vec![0; DEMO_PROJECTIVE_RGBA_BYTES]))
+            .build()
     }
 }
 
@@ -522,7 +526,7 @@ mod backend {
         h: u16,
         make: super::AppSetup,
     ) -> App<ActiveSurface, ActiveFactory> {
-        let backend = SdlSurface::new(title, w, h);
+        let backend = SdlSurface::new(title, w, h).expect("SDL surface");
         make(backend).build()
     }
 }
@@ -539,7 +543,8 @@ mod backend {
 mod backend {
     use super::*;
     use mirui::app::SwRendererFactory;
-    use mirui::surface::linux::{self, LinuxFbSurface};
+    use mirui::surface::DisplayDeviceBuilder;
+    use mirui::surface::linux::LinuxFbSurface;
 
     pub type ActiveSurface = LinuxFbSurface;
     pub type ActiveFactory = SwRendererFactory;
@@ -557,14 +562,11 @@ mod backend {
             .ok()
             .and_then(|s| s.parse::<u8>().ok())
             .unwrap_or(0);
-        let backend = linux::init(linux::LinuxConfig {
-            overscan_inset_percent: inset,
-            ..linux::LinuxConfig::default()
-        })
-        .expect("open /dev/fb0");
-        make(backend)
-            .renderer(SwRendererFactory::projective())
-            .build()
+        let backend = LinuxFbSurface::builder()
+            .overscan_inset(inset)
+            .open()
+            .expect("open /dev/fb0");
+        make(backend).build()
     }
 }
 
@@ -579,7 +581,8 @@ mod backend {
 mod backend {
     use super::*;
     use mirui::app::SwRendererFactory;
-    use mirui::surface::linux::{self, LinuxDrmSurface};
+    use mirui::surface::DisplayDeviceBuilder;
+    use mirui::surface::linux::LinuxDrmSurface;
 
     pub type ActiveSurface = LinuxDrmSurface;
     pub type ActiveFactory = SwRendererFactory;
@@ -612,18 +615,18 @@ mod backend {
             }
             parsed
         });
-        let backend = linux::init_drm(linux::LinuxDrmConfig {
-            card_path: &card_path,
-            connector_filter: connector_filter.as_deref(),
-            overscan_inset_percent: inset,
-            buffer_count,
-            mode,
-            ..linux::LinuxDrmConfig::default()
-        })
-        .expect("open DRM card");
-        make(backend)
-            .renderer(SwRendererFactory::projective())
-            .build()
+        let mut builder = LinuxDrmSurface::builder()
+            .card(&card_path)
+            .overscan_inset(inset)
+            .buffers(buffer_count);
+        if let Some(connector) = connector_filter.as_deref() {
+            builder = builder.connector(connector);
+        }
+        if let Some((mw, mh)) = mode {
+            builder = builder.mode(mw, mh);
+        }
+        let backend = builder.open().expect("open DRM card");
+        make(backend).build()
     }
 }
 

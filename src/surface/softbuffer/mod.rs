@@ -31,11 +31,12 @@ use winit::window::{CursorIcon, Window, WindowId};
 
 use super::winit_input::WinitInputState;
 use super::{
-    DisplayInfo, FramebufferAccess, InputEvent, RedrawStrategy, Surface, logical_from_physical,
-    saturating_u16_from_u32,
+    DisplayInfo, FramebufferAccess, InputEvent, RedrawStrategy, Surface, WindowMode, WindowOptions,
+    WindowSurfaceBuilder, logical_from_physical, saturating_u16_from_u32,
 };
 use crate::app::{App, StepOutcome};
 use crate::render::RenderError;
+use crate::render::factory::RendererFactory;
 use crate::render::texture::{ColorFormat, Texture};
 use crate::types::{Fixed, PhysicalRect};
 
@@ -44,61 +45,6 @@ const MAX_TICK_DELTA_NS: u64 = 100_000_000;
 
 /// Fallback monitor refresh rate in millihertz (60 Hz) when the OS reports none.
 const DEFAULT_REFRESH_MILLIHERTZ: u32 = 60_000;
-
-/// Window geometry and dirty-region configuration for [`SoftbufferHost`] / [`SoftbufferSurface`].
-///
-/// Active animations automatically pace to the window's live monitor refresh rate
-/// (e.g. 120 Hz ProMotion / 144 Hz / 240 Hz, falling back to 60 Hz when unreported).
-/// Install [`crate::app::plugins::FrameRateCapPlugin`] on the [`App`] to impose an
-/// explicit frame-rate cap.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct SoftbufferConfig {
-    /// Allow the user to resize the desktop window freely. Defaults to `true`.
-    pub resizable: bool,
-    /// Optional minimum logical window size `(width, height)`.
-    pub min_size: Option<(u16, u16)>,
-    /// Optional maximum logical window size `(width, height)`.
-    pub max_size: Option<(u16, u16)>,
-    /// How dirty regions are grouped before CPU rasterization.
-    pub redraw_strategy: RedrawStrategy,
-}
-
-impl Default for SoftbufferConfig {
-    fn default() -> Self {
-        Self {
-            resizable: true,
-            min_size: None,
-            max_size: None,
-            redraw_strategy: RedrawStrategy::Adaptive,
-        }
-    }
-}
-
-impl SoftbufferConfig {
-    /// Enable or disable user window resizing.
-    pub const fn with_resizable(mut self, resizable: bool) -> Self {
-        self.resizable = resizable;
-        self
-    }
-
-    /// Set a minimum logical window size `(width, height)`.
-    pub const fn with_min_size(mut self, width: u16, height: u16) -> Self {
-        self.min_size = Some((width, height));
-        self
-    }
-
-    /// Set a maximum logical window size `(width, height)`.
-    pub const fn with_max_size(mut self, width: u16, height: u16) -> Self {
-        self.max_size = Some((width, height));
-        self
-    }
-
-    /// Select how dirty regions are grouped before painting.
-    pub const fn with_redraw_strategy(mut self, strategy: RedrawStrategy) -> Self {
-        self.redraw_strategy = strategy;
-        self
-    }
-}
 
 #[inline]
 pub(crate) fn refresh_period_from_millihertz(millihertz: Option<u32>) -> Duration {
@@ -182,7 +128,10 @@ pub struct SoftbufferSurface {
 }
 
 impl SoftbufferSurface {
-    fn from_window(window: Arc<Window>, config: SoftbufferConfig) -> Result<Self, SoftbufferError> {
+    fn from_window(
+        window: Arc<Window>,
+        redraw_strategy: RedrawStrategy,
+    ) -> Result<Self, SoftbufferError> {
         let presenter = PlatformPresenter::new(&window)?;
 
         let inner = window.inner_size();
@@ -198,7 +147,7 @@ impl SoftbufferSurface {
             phys_w,
             phys_h,
             scale,
-            redraw_strategy: config.redraw_strategy,
+            redraw_strategy,
             input: WinitInputState::new(),
             needs_redraw: true,
             frame_damage: DamageRects::new(),
@@ -397,40 +346,56 @@ fn scale_from_f64(scale: f64) -> Fixed {
 /// Callback-driven desktop window host powered by `winit 0.30` + `softbuffer`.
 ///
 /// Mirrors [`crate::app::mobile_host::MobileHost`] for desktop platforms without
-/// leaking any `winit` types in its public API.
+/// leaking any `winit` types in its public API. Implements [`WindowSurfaceBuilder`]
+/// for shared window options and exposes [`SoftbufferHost::redraw_strategy`] for
+/// dirty-region batching. Active animations automatically pace to the live monitor
+/// refresh rate; install [`crate::app::plugins::FrameRateCapPlugin`] to impose an
+/// explicit frame-rate cap.
+#[derive(Clone, Debug)]
+#[must_use]
 pub struct SoftbufferHost {
-    title: String,
-    width: u16,
-    height: u16,
-    config: SoftbufferConfig,
+    window: WindowOptions,
+    redraw_strategy: RedrawStrategy,
 }
 
-/// Convenience constructor for [`SoftbufferHost`].
-pub fn softbuffer_host(title: impl Into<String>, width: u16, height: u16) -> SoftbufferHost {
-    SoftbufferHost::new(title, width, height)
+impl Default for SoftbufferHost {
+    fn default() -> Self {
+        Self {
+            window: WindowOptions::default(),
+            redraw_strategy: RedrawStrategy::Adaptive,
+        }
+    }
+}
+
+impl WindowSurfaceBuilder for SoftbufferHost {
+    fn window_options_mut(&mut self) -> &mut WindowOptions {
+        &mut self.window
+    }
 }
 
 impl SoftbufferHost {
     /// Create a desktop host with the given window title and initial logical size.
     pub fn new(title: impl Into<String>, width: u16, height: u16) -> Self {
-        Self {
-            title: title.into(),
-            width,
-            height,
-            config: SoftbufferConfig::default(),
-        }
+        Self::builder().title(title).size(width, height)
     }
 
-    /// Override default window geometry and redraw configuration.
-    pub fn with_config(mut self, config: SoftbufferConfig) -> Self {
-        self.config = config;
+    /// Create a desktop host configured via [`WindowSurfaceBuilder`] and
+    /// [`SoftbufferHost::redraw_strategy`].
+    pub fn builder() -> Self {
+        Self::default()
+    }
+
+    /// Select how dirty regions are grouped before CPU rasterization.
+    pub const fn redraw_strategy(mut self, strategy: RedrawStrategy) -> Self {
+        self.redraw_strategy = strategy;
         self
     }
 
-    /// Run a standard mirui [`App`] inside the native desktop event loop.
-    pub fn run<Build>(self, build: Build) -> Result<(), SoftbufferError>
+    /// Run a mirui [`App`] inside the native desktop event loop.
+    pub fn run<F, Build>(self, build: Build) -> Result<(), SoftbufferError>
     where
-        Build: FnOnce(SoftbufferSurface) -> App<SoftbufferSurface> + 'static,
+        F: RendererFactory<SoftbufferSurface> + 'static,
+        Build: FnOnce(SoftbufferSurface) -> App<SoftbufferSurface, F> + 'static,
     {
         self.run_with_hooks(move |surface, _waker| build(surface), |_, _| false)
     }
@@ -441,16 +406,17 @@ impl SoftbufferHost {
     /// while continuous pacing is needed (for example, a running Guest clock);
     /// return `false` to let the event loop sleep once native animations settle
     /// until the next OS event or [`HostWaker::wake`] call.
-    pub fn run_with_hooks<Build, OnTick>(
+    pub fn run_with_hooks<F, Build, OnTick>(
         self,
         build: Build,
         on_tick: OnTick,
     ) -> Result<(), SoftbufferError>
     where
-        Build: FnOnce(SoftbufferSurface, HostWaker) -> App<SoftbufferSurface> + 'static,
-        OnTick: FnMut(&mut App<SoftbufferSurface>, HostTick) -> bool + 'static,
+        F: RendererFactory<SoftbufferSurface> + 'static,
+        Build: FnOnce(SoftbufferSurface, HostWaker) -> App<SoftbufferSurface, F> + 'static,
+        OnTick: FnMut(&mut App<SoftbufferSurface, F>, HostTick) -> bool + 'static,
     {
-        if self.width == 0 || self.height == 0 {
+        if self.window.width == 0 || self.window.height == 0 {
             return Err(SoftbufferError::InvalidSize);
         }
         let event_loop = EventLoop::<HostWake>::with_user_event()
@@ -460,10 +426,8 @@ impl SoftbufferHost {
             proxy: event_loop.create_proxy(),
         };
         let mut runner = SoftbufferRunner {
-            title: self.title,
-            width: self.width,
-            height: self.height,
-            config: self.config,
+            window: self.window,
+            redraw_strategy: self.redraw_strategy,
             waker,
             build: Some(build),
             on_tick,
@@ -499,15 +463,16 @@ fn next_phase_deadline(
     }
 }
 
-struct SoftbufferRunner<Build, OnTick> {
-    title: String,
-    width: u16,
-    height: u16,
-    config: SoftbufferConfig,
+struct SoftbufferRunner<F, Build, OnTick>
+where
+    F: RendererFactory<SoftbufferSurface>,
+{
+    window: WindowOptions,
+    redraw_strategy: RedrawStrategy,
     waker: HostWaker,
     build: Option<Build>,
     on_tick: OnTick,
-    app: Option<App<SoftbufferSurface>>,
+    app: Option<App<SoftbufferSurface, F>>,
     error: Option<SoftbufferError>,
     woken: bool,
     stepped_in_redraw: bool,
@@ -515,10 +480,11 @@ struct SoftbufferRunner<Build, OnTick> {
     next_frame_at: Option<Instant>,
 }
 
-impl<Build, OnTick> SoftbufferRunner<Build, OnTick>
+impl<F, Build, OnTick> SoftbufferRunner<F, Build, OnTick>
 where
-    Build: FnOnce(SoftbufferSurface, HostWaker) -> App<SoftbufferSurface>,
-    OnTick: FnMut(&mut App<SoftbufferSurface>, HostTick) -> bool,
+    F: RendererFactory<SoftbufferSurface>,
+    Build: FnOnce(SoftbufferSurface, HostWaker) -> App<SoftbufferSurface, F>,
+    OnTick: FnMut(&mut App<SoftbufferSurface, F>, HostTick) -> bool,
 {
     fn drive_step(&mut self, event_loop: &ActiveEventLoop) {
         let Some(app) = self.app.as_mut() else {
@@ -571,27 +537,31 @@ where
     }
 }
 
-impl<Build, OnTick> ApplicationHandler<HostWake> for SoftbufferRunner<Build, OnTick>
+impl<F, Build, OnTick> ApplicationHandler<HostWake> for SoftbufferRunner<F, Build, OnTick>
 where
-    Build: FnOnce(SoftbufferSurface, HostWaker) -> App<SoftbufferSurface>,
-    OnTick: FnMut(&mut App<SoftbufferSurface>, HostTick) -> bool,
+    F: RendererFactory<SoftbufferSurface>,
+    Build: FnOnce(SoftbufferSurface, HostWaker) -> App<SoftbufferSurface, F>,
+    OnTick: FnMut(&mut App<SoftbufferSurface, F>, HostTick) -> bool,
 {
     fn resumed(&mut self, event_loop: &ActiveEventLoop) {
         if self.app.is_some() {
             return;
         }
         let mut attrs = Window::default_attributes()
-            .with_title(self.title.clone())
+            .with_title(self.window.title.clone())
             .with_inner_size(LogicalSize::new(
-                f64::from(self.width),
-                f64::from(self.height),
+                f64::from(self.window.width),
+                f64::from(self.window.height),
             ))
-            .with_resizable(self.config.resizable);
-        if let Some((min_w, min_h)) = self.config.min_size {
+            .with_resizable(self.window.resizable);
+        if let Some((min_w, min_h)) = self.window.min_size {
             attrs = attrs.with_min_inner_size(LogicalSize::new(f64::from(min_w), f64::from(min_h)));
         }
-        if let Some((max_w, max_h)) = self.config.max_size {
+        if let Some((max_w, max_h)) = self.window.max_size {
             attrs = attrs.with_max_inner_size(LogicalSize::new(f64::from(max_w), f64::from(max_h)));
+        }
+        if self.window.mode == WindowMode::FullscreenDesktop {
+            attrs = attrs.with_fullscreen(Some(winit::window::Fullscreen::Borderless(None)));
         }
         let window = match event_loop.create_window(attrs) {
             Ok(window) => Arc::new(window),
@@ -601,7 +571,7 @@ where
                 return;
             }
         };
-        let surface = match SoftbufferSurface::from_window(window, self.config) {
+        let surface = match SoftbufferSurface::from_window(window, self.redraw_strategy) {
             Ok(surface) => surface,
             Err(err) => {
                 self.error = Some(err);
@@ -679,16 +649,22 @@ mod tests {
     use super::*;
 
     #[test]
-    fn config_builders_and_monitor_refresh_periods() {
-        let cfg = SoftbufferConfig::default()
-            .with_resizable(false)
-            .with_min_size(160, 120)
-            .with_max_size(1920, 1080)
-            .with_redraw_strategy(RedrawStrategy::BoundingBox);
-        assert!(!cfg.resizable);
-        assert_eq!(cfg.min_size, Some((160, 120)));
-        assert_eq!(cfg.max_size, Some((1920, 1080)));
-        assert_eq!(cfg.redraw_strategy, RedrawStrategy::BoundingBox);
+    fn host_builder_and_monitor_refresh_periods() {
+        let host = SoftbufferHost::builder()
+            .title("Preview")
+            .size(640, 480)
+            .resizable(false)
+            .min_size(160, 120)
+            .max_size(1920, 1080)
+            .window_mode(WindowMode::FullscreenDesktop)
+            .redraw_strategy(RedrawStrategy::BoundingBox);
+        assert_eq!(host.window.title, "Preview");
+        assert_eq!((host.window.width, host.window.height), (640, 480));
+        assert!(!host.window.resizable);
+        assert_eq!(host.window.min_size, Some((160, 120)));
+        assert_eq!(host.window.max_size, Some((1920, 1080)));
+        assert_eq!(host.window.mode, WindowMode::FullscreenDesktop);
+        assert_eq!(host.redraw_strategy, RedrawStrategy::BoundingBox);
 
         // 120 Hz ProMotion -> 8_333_333 ns; 144 Hz -> 6_944_444 ns; unreported -> 60 Hz.
         assert_eq!(
@@ -727,8 +703,16 @@ mod tests {
 
     #[test]
     fn zero_window_size_returns_invalid_size() {
-        let err = softbuffer_host("test", 0, 100)
+        let err = SoftbufferHost::new("test", 0, 100)
             .run(|surface| App::new(surface))
+            .unwrap_err();
+        assert_eq!(err, SoftbufferError::InvalidSize);
+    }
+
+    #[test]
+    fn softbuffer_host_accepts_custom_renderer_factory() {
+        let err = SoftbufferHost::new("test", 0, 100)
+            .run(|surface| App::builder(surface).affine().build())
             .unwrap_err();
         assert_eq!(err, SoftbufferError::InvalidSize);
     }

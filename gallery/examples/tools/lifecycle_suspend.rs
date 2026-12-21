@@ -106,7 +106,7 @@ fn build_ui(counters: LifecycleCounters) {
 }
 
 fn main() {
-    let backend = SdlSurface::new("mirui - lifecycle suspend", 480, 240);
+    let backend = SdlSurface::new("mirui - lifecycle suspend", 480, 240).expect("SDL surface");
     let mut app = App::new(backend);
     app.add_plugin(AutoSuspendPlugin);
 

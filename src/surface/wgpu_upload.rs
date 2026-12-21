@@ -8,11 +8,12 @@ use winit::window::Window;
 
 pub use super::wgpu_surface::SoftwareRenderScale;
 use super::wgpu_surface::{
-    MobileEventFlow, MobileSurface, MobileSurfaceError, WgpuConfig, WgpuRuntime, WgpuState,
-    WgpuSurfaceError,
+    MobileEventFlow, MobileSurface, MobileSurfaceError, PowerPreference, PresentMode,
+    WgpuDeviceOptions, WgpuRuntime, WgpuState, WgpuSurfaceError,
 };
 use super::{
-    BackbufferPersistence, DisplayInfo, FramebufferAccess, InputEvent, SafeAreaInsets, Surface,
+    BackbufferPersistence, DisplayInfo, FramebufferAccess, InputEvent, Msaa, SafeAreaInsets,
+    Surface, VsyncSurfaceBuilder,
 };
 use crate::render::factory::{DefaultRenderer, RendererFactory, SwRendererFactory};
 use crate::render::texture::{ColorFormat, Texture};
@@ -58,25 +59,71 @@ fn fs_main(in: VertexOut) -> @location(0) vec4<f32> {
 "#;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct SoftwareUploadConfig {
-    /// Device and presentation settings. Software uploads require `samples: 1`.
-    pub gpu: WgpuConfig,
-    /// Resolution policy for the retained software framebuffer.
+pub(crate) struct SoftwareUploadOptions {
+    pub gpu: WgpuDeviceOptions,
     pub render_scale: SoftwareRenderScale,
-    /// Maximum RGBA framebuffer storage admitted by this surface.
     pub framebuffer_budget_bytes: usize,
 }
 
-impl Default for SoftwareUploadConfig {
+impl Default for SoftwareUploadOptions {
     fn default() -> Self {
         Self {
-            gpu: WgpuConfig {
-                samples: 1,
+            gpu: WgpuDeviceOptions {
+                msaa: Msaa::Off,
                 ..Default::default()
             },
             render_scale: SoftwareRenderScale::Device,
             framebuffer_budget_bytes: 32 * 1024 * 1024,
         }
+    }
+}
+
+/// Chainable builder for [`SoftwareUploadSurface`].
+#[must_use = "call build() to initialize the mobile software-upload surface"]
+pub struct SoftwareUploadSurfaceBuilder {
+    window: Arc<Window>,
+    options: SoftwareUploadOptions,
+}
+
+impl VsyncSurfaceBuilder for SoftwareUploadSurfaceBuilder {
+    fn vsync(mut self, enabled: bool) -> Self {
+        self.options.gpu.present_mode = Some(if enabled {
+            PresentMode::AutoVsync
+        } else {
+            PresentMode::AutoNoVsync
+        });
+        self
+    }
+}
+
+impl SoftwareUploadSurfaceBuilder {
+    pub fn present_mode(mut self, mode: PresentMode) -> Self {
+        self.options.gpu.present_mode = Some(mode);
+        self
+    }
+
+    pub fn power_preference(mut self, preference: PowerPreference) -> Self {
+        self.options.gpu.power_preference = preference;
+        self
+    }
+
+    pub fn maximum_frame_latency(mut self, frames: u32) -> Self {
+        self.options.gpu.maximum_frame_latency = frames;
+        self
+    }
+
+    pub fn render_scale(mut self, scale: SoftwareRenderScale) -> Self {
+        self.options.render_scale = scale;
+        self
+    }
+
+    pub fn framebuffer_budget(mut self, bytes: usize) -> Self {
+        self.options.framebuffer_budget_bytes = bytes;
+        self
+    }
+
+    pub fn build(self) -> Result<SoftwareUploadSurface, MobileSurfaceError> {
+        SoftwareUploadSurface::from_options(self.window, self.options)
     }
 }
 
@@ -206,7 +253,7 @@ impl Presenter {
 
 pub struct SoftwareUploadSurface {
     runtime: WgpuRuntime,
-    config: SoftwareUploadConfig,
+    config: SoftwareUploadOptions,
     buffer: Vec<u8>,
     width: u16,
     height: u16,
@@ -217,12 +264,23 @@ pub struct SoftwareUploadSurface {
 }
 
 impl SoftwareUploadSurface {
-    pub fn new(
+    pub fn builder(window: Arc<Window>) -> SoftwareUploadSurfaceBuilder {
+        SoftwareUploadSurfaceBuilder {
+            window,
+            options: SoftwareUploadOptions::default(),
+        }
+    }
+
+    pub fn new(window: Arc<Window>) -> Result<Self, MobileSurfaceError> {
+        Self::builder(window).build()
+    }
+
+    pub(crate) fn from_options(
         window: Arc<Window>,
-        config: SoftwareUploadConfig,
+        config: SoftwareUploadOptions,
     ) -> Result<Self, MobileSurfaceError> {
-        if config.gpu.samples != 1 {
-            return Err(WgpuSurfaceError::UnsupportedSamples(config.gpu.samples).into());
+        if config.gpu.msaa != Msaa::Off {
+            return Err(WgpuSurfaceError::UnsupportedSamples(config.gpu.sample_count()).into());
         }
         let mut runtime = WgpuRuntime::new(config.gpu);
         runtime.resume(window)?;

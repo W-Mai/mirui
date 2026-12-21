@@ -203,7 +203,7 @@ impl WebCanvasRendererFactory<Box<[u8]>> {
         }
     }
 
-    pub fn with_projective_fallback<S>(
+    pub fn projective_fallback<S>(
         self,
         fallback: ProjectiveFallback<S>,
     ) -> WebCanvasRendererFactory<S> {
@@ -236,10 +236,7 @@ impl WebCanvasRendererFactory<Box<[u8]>> {
 impl<S> WebCanvasRendererFactory<S> {
     /// Observe successful draw submissions after clipping. The callback is
     /// installed once and borrows the request only for the duration of the call.
-    pub fn with_draw_observer(
-        mut self,
-        observer: impl FnMut(&DrawRequest<'_, '_>) + 'static,
-    ) -> Self {
+    pub fn draw_observer(mut self, observer: impl FnMut(&DrawRequest<'_, '_>) + 'static) -> Self {
         self.draw_observer = Some(Box::new(observer));
         self
     }

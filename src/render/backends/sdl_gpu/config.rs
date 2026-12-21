@@ -1,41 +1,17 @@
 use core::fmt;
 
+use crate::surface::Msaa;
 use crate::types::{Fixed, Viewport};
 
 /// Accelerated renderer selection. Explicit GL variants never fall back to another driver.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SdlGpuDriver {
-    /// Let SDL select an accelerated renderer; no GL multisampling request is made.
+    /// Let SDL select an accelerated renderer (requires [`Msaa::Off`]).
     Auto,
-    /// Desktop OpenGL. Zero disables MSAA; values greater than one request at least this many samples.
-    OpenGl { samples: u8 },
-    /// OpenGL ES 2. Zero disables MSAA; values greater than one request at least this many samples.
-    OpenGles2 { samples: u8 },
-}
-
-/// SDL window behavior; desktop fullscreen does not change the display mode.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum SdlWindowMode {
-    Windowed { resizable: bool },
-    FullscreenDesktop,
-}
-
-/// Window and renderer configuration. Defaults to windowed OpenGL with 4× MSAA and vsync.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct SdlGpuConfig {
-    pub driver: SdlGpuDriver,
-    pub window: SdlWindowMode,
-    pub vsync: bool,
-}
-
-impl Default for SdlGpuConfig {
-    fn default() -> Self {
-        Self {
-            driver: SdlGpuDriver::OpenGl { samples: 4 },
-            window: SdlWindowMode::Windowed { resizable: false },
-            vsync: true,
-        }
-    }
+    /// Desktop OpenGL.
+    OpenGl,
+    /// OpenGL ES 2.
+    OpenGles2,
 }
 
 /// SDL initialization or output geometry failure.
@@ -66,8 +42,8 @@ impl SdlGpuDriver {
     pub(super) fn name(self) -> Option<&'static str> {
         match self {
             Self::Auto => None,
-            Self::OpenGl { .. } => Some("opengl"),
-            Self::OpenGles2 { .. } => Some("opengles2"),
+            Self::OpenGl => Some("opengl"),
+            Self::OpenGles2 => Some("opengles2"),
         }
     }
 
@@ -86,27 +62,30 @@ impl SdlGpuDriver {
         Err(SdlGpuError::UnsupportedDriver(self))
     }
 
-    pub(super) fn validate(self) -> Result<(), SdlGpuError> {
-        match self {
-            Self::OpenGl { samples: 1 } | Self::OpenGles2 { samples: 1 } => Err(
-                SdlGpuError::InvalidConfig("MSAA samples must be zero or greater than one"),
-            ),
+    pub(super) fn validate(self, msaa: Msaa) -> Result<(), SdlGpuError> {
+        match (self, msaa) {
+            (Self::Auto, Msaa::Samples(_)) => Err(SdlGpuError::InvalidConfig(
+                "MSAA requires an explicit OpenGL or OpenGL ES 2 driver",
+            )),
+            (_, Msaa::Samples(0 | 1)) => Err(SdlGpuError::InvalidConfig(
+                "MSAA sample count must be at least 2 (use Msaa::Off to disable)",
+            )),
             _ => Ok(()),
         }
     }
 
-    pub(super) fn configure_gl(self) -> Result<(), SdlGpuError> {
+    pub(super) fn configure_gl(self, msaa: Msaa) -> Result<(), SdlGpuError> {
         use sdl2::sys::SDL_GLattr::*;
+        let samples = msaa.sdl_sample_count();
         // SDL attributes are process-wide; reset before selecting a new context.
         unsafe { sdl2::sys::SDL_GL_ResetAttributes() };
-        let (profile, major, minor, samples) = match self {
+        let (profile, major, minor) = match self {
             Self::Auto => return Ok(()),
-            Self::OpenGl { samples } => (0, 2, 1, samples),
-            Self::OpenGles2 { samples } => (
+            Self::OpenGl => (0, 2, 1),
+            Self::OpenGles2 => (
                 sdl2::sys::SDL_GLprofile::SDL_GL_CONTEXT_PROFILE_ES as i32,
                 2,
                 0,
-                samples,
             ),
         };
         for (attribute, value) in [
@@ -124,11 +103,11 @@ impl SdlGpuDriver {
         Ok(())
     }
 
-    pub(super) fn verify_gl(self) -> Result<(), SdlGpuError> {
-        let samples = match self {
-            Self::Auto => return Ok(()),
-            Self::OpenGl { samples } | Self::OpenGles2 { samples } => samples,
-        };
+    pub(super) fn verify_gl(self, msaa: Msaa) -> Result<(), SdlGpuError> {
+        if matches!(self, Self::Auto) {
+            return Ok(());
+        }
+        let samples = msaa.sdl_sample_count();
         let (buffers, actual) = gl_multisampling()?;
         if (samples == 0 && buffers != 0)
             || (samples > 0 && (buffers == 0 || actual < i32::from(samples)))

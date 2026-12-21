@@ -100,7 +100,7 @@ fn drift_system(drifters: query!(mut Drift, mut Style)) {
 }
 
 fn main() {
-    let backend = SdlSurface::new("mirui - compose_backend DSL demo", W, H);
+    let backend = SdlSurface::new("mirui - compose_backend DSL demo", W, H).expect("SDL surface");
 
     let calls = Rc::new(RefCell::new(0u32));
     let factory = HybridFactory::new(Rc::clone(&calls));

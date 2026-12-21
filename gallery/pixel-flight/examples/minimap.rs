@@ -28,7 +28,8 @@ fn minimap(game: model!(FlightModel)) -> Entity {
 }
 
 fn main() {
-    let mut app = App::new(SdlSurface::new("Pixel Flight · Minimap", 720, 480));
+    let mut app =
+        App::new(SdlSurface::new("Pixel Flight · Minimap", 720, 480).expect("SDL surface"));
     app.add_plugin(FrameRateCapPlugin::new(60));
     let root = app.spawn_root().id();
     let game = mirui_pixel_flight::setup_app(&mut app, root);

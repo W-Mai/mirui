@@ -49,6 +49,75 @@ impl Drop for Listener {
     }
 }
 
+/// Failure to acquire a 2D rendering context for a DOM `<canvas>`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum WebCanvasError {
+    /// `canvas.getContext("2d")` threw a JS exception or returned `null`.
+    ContextUnavailable,
+    /// `canvas.getContext("2d")` returned a non-2D context object.
+    InvalidContext,
+}
+
+impl core::fmt::Display for WebCanvasError {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        match self {
+            Self::ContextUnavailable => f.write_str("canvas 2D context is unavailable"),
+            Self::InvalidContext => {
+                f.write_str("canvas getContext('2d') returned a non-2D context")
+            }
+        }
+    }
+}
+
+impl core::error::Error for WebCanvasError {}
+
+/// Chainable builder for [`WebCanvasSurface`].
+#[must_use]
+pub struct WebCanvasSurfaceBuilder {
+    canvas: HtmlCanvasElement,
+    logical_size: Option<(u16, u16)>,
+}
+
+impl WebCanvasSurfaceBuilder {
+    /// Fix the logical viewport dimensions instead of tracking CSS layout size.
+    pub const fn logical_size(mut self, width: u16, height: u16) -> Self {
+        self.logical_size = Some((width, height));
+        self
+    }
+
+    /// Initialize the 2D canvas context and attach DOM input listeners.
+    pub fn build(self) -> Result<WebCanvasSurface, WebCanvasError> {
+        let logical_size = Rc::new(Cell::new(self.logical_size));
+        let (css_w, css_h, scale, _) = sync_canvas_size(&self.canvas, logical_size.get());
+        let raw_ctx = self
+            .canvas
+            .get_context("2d")
+            .map_err(|_| WebCanvasError::ContextUnavailable)?
+            .ok_or(WebCanvasError::ContextUnavailable)?;
+        let ctx = raw_ctx
+            .dyn_into::<CanvasRenderingContext2d>()
+            .map_err(|_| WebCanvasError::InvalidContext)?;
+
+        let event_queue: EventQueue = Rc::new(RefCell::new(VecDeque::new()));
+        let text_input = NativeTextInput::new(&self.canvas, &event_queue, &logical_size);
+        let listeners =
+            attach_listeners(&self.canvas, &event_queue, &logical_size, &text_input.focus);
+
+        Ok(WebCanvasSurface {
+            size_host: None,
+            pending_size: None,
+            size_sequence: 0,
+            canvas: self.canvas,
+            ctx,
+            backbuffer: BackbufferInvalidation::new((css_w, css_h, scale)),
+            event_queue,
+            logical_size,
+            _listeners: listeners,
+            text_input,
+        })
+    }
+}
+
 /// The backing store tracks the logical viewport, device scale, and optional
 /// uniform CSS display scale.
 pub struct WebCanvasSurface {
@@ -67,31 +136,15 @@ pub struct WebCanvasSurface {
 impl WebCanvasSurface {
     /// `canvas` must already be in the DOM with its CSS size set —
     /// mirui only owns the backing store and the 2D context state.
-    pub fn new(canvas: HtmlCanvasElement) -> Self {
-        let logical_size = Rc::new(Cell::new(None));
-        let (css_w, css_h, scale, _) = sync_canvas_size(&canvas, logical_size.get());
-        let ctx = canvas
-            .get_context("2d")
-            .expect("canvas.getContext failed")
-            .expect("canvas has no 2d context")
-            .dyn_into::<CanvasRenderingContext2d>()
-            .expect("getContext('2d') returned a non-2d context");
+    pub fn new(canvas: HtmlCanvasElement) -> Result<Self, WebCanvasError> {
+        Self::builder(canvas).build()
+    }
 
-        let event_queue: EventQueue = Rc::new(RefCell::new(VecDeque::new()));
-        let text_input = NativeTextInput::new(&canvas, &event_queue, &logical_size);
-        let listeners = attach_listeners(&canvas, &event_queue, &logical_size, &text_input.focus);
-
-        Self {
-            size_host: None,
-            pending_size: None,
-            size_sequence: 0,
+    /// Create a chainable builder for configuring a DOM `<canvas>` surface.
+    pub fn builder(canvas: HtmlCanvasElement) -> WebCanvasSurfaceBuilder {
+        WebCanvasSurfaceBuilder {
             canvas,
-            ctx,
-            backbuffer: BackbufferInvalidation::new((css_w, css_h, scale)),
-            event_queue,
-            logical_size,
-            _listeners: listeners,
-            text_input,
+            logical_size: None,
         }
     }
 
@@ -197,7 +250,7 @@ impl ProjectiveFallbackSurface for WebCanvasSurface {
         &self,
         fallback: ProjectiveFallback<S>,
     ) -> Self::FallbackFactory<S> {
-        WebCanvasRendererFactory::new().with_projective_fallback(fallback)
+        WebCanvasRendererFactory::new().projective_fallback(fallback)
     }
 }
 

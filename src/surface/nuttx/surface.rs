@@ -8,37 +8,77 @@ use super::input::{KeyInput, TouchInput};
 use super::{fb_path_for_display, signal};
 use crate::input::event::input::InputEvent;
 use crate::render::texture::Texture;
-use crate::surface::scale::{ScaleMode, compute_scale};
-use crate::surface::{DisplayInfo, FramebufferAccess, Surface};
+use crate::surface::scale::compute_scale;
+use crate::surface::{
+    DisplayDeviceBuilder, DisplayDeviceOptions, DisplayInfo, FramebufferAccess, Surface,
+};
 use crate::types::Fixed;
 
+/// Chainable builder for [`NuttxFbSurface`].
 #[derive(Debug, Clone)]
-pub struct NuttxConfig<'a> {
-    pub fb_path: Option<&'a str>,
-    pub touch_path: Option<&'a str>,
-    pub keyboard_path: Option<&'a str>,
-    pub display_index: u8,
-    pub overscan_inset_percent: u8,
-    /// `AutoDpi` falls back to `Fixed::ONE` here: NuttX doesn't report panel mm.
-    pub scale: ScaleMode,
-    /// PAN every frame. virtio-gpu needs it (its vsync_loop only flushes on
-    /// a queued paninfo); SPI LCD drivers never consume paninfo, so PAN there
-    /// fills the ring and any later `FBIO_WAITFORVSYNC` blocks forever.
-    /// `None` auto-detects by pixel size: ≥32-bit → on, narrower → off.
-    pub use_paninfo: Option<bool>,
+#[must_use]
+pub struct NuttxFbSurfaceBuilder<'a> {
+    fb_path: Option<&'a str>,
+    touch_path: Option<&'a str>,
+    keyboard_path: Option<&'a str>,
+    display_index: u8,
+    use_paninfo: Option<bool>,
+    display: DisplayDeviceOptions,
 }
 
-impl<'a> Default for NuttxConfig<'a> {
+impl Default for NuttxFbSurfaceBuilder<'_> {
     fn default() -> Self {
         Self {
             fb_path: None,
             touch_path: Some("/dev/input0"),
             keyboard_path: None,
             display_index: 0,
-            overscan_inset_percent: 0,
-            scale: ScaleMode::default(),
             use_paninfo: None,
+            display: DisplayDeviceOptions::default(),
         }
+    }
+}
+
+impl DisplayDeviceBuilder for NuttxFbSurfaceBuilder<'_> {
+    fn display_device_options_mut(&mut self) -> &mut DisplayDeviceOptions {
+        &mut self.display
+    }
+}
+
+impl<'a> NuttxFbSurfaceBuilder<'a> {
+    /// Override the framebuffer device path instead of deriving `/dev/fb<display_index>`.
+    pub fn fb_path(mut self, path: &'a str) -> Self {
+        self.fb_path = Some(path);
+        self
+    }
+
+    /// Select the framebuffer index (`/dev/fb<index>`) when `fb_path` is unset.
+    pub fn display_index(mut self, index: u8) -> Self {
+        self.display_index = index;
+        self
+    }
+
+    /// Configure or disable (`None`) the NuttX touch input device path (defaults to `Some("/dev/input0")`).
+    pub fn touch_path(mut self, path: Option<&'a str>) -> Self {
+        self.touch_path = path;
+        self
+    }
+
+    /// Configure an optional NuttX keyboard input device path.
+    pub fn keyboard_path(mut self, path: &'a str) -> Self {
+        self.keyboard_path = Some(path);
+        self
+    }
+
+    /// Override whether PAN ioctls are issued each frame (otherwise auto-detected by bpp).
+    pub fn use_paninfo(mut self, enabled: bool) -> Self {
+        self.use_paninfo = Some(enabled);
+        self
+    }
+
+    /// Open the NuttX framebuffer and configured input devices.
+    pub fn open(self) -> io::Result<NuttxFbSurface> {
+        NuttxFbSurface::open_with(self)
     }
 }
 
@@ -55,7 +95,17 @@ pub struct NuttxFbSurface {
 }
 
 impl NuttxFbSurface {
-    pub fn open(cfg: NuttxConfig<'_>) -> io::Result<Self> {
+    /// Open `/dev/fb0` with default NuttX calibration and touch input.
+    pub fn open() -> io::Result<Self> {
+        Self::builder().open()
+    }
+
+    /// Create a chainable builder for NuttX framebuffer and input device options.
+    pub fn builder<'a>() -> NuttxFbSurfaceBuilder<'a> {
+        NuttxFbSurfaceBuilder::default()
+    }
+
+    fn open_with(cfg: NuttxFbSurfaceBuilder<'_>) -> io::Result<Self> {
         let derived;
         let fb_path = match cfg.fb_path {
             Some(p) => p,
@@ -66,7 +116,7 @@ impl NuttxFbSurface {
         };
         let fb = FbDevice::open(fb_path, cfg.use_paninfo)?;
 
-        let inset = cfg.overscan_inset_percent.min(25) as u32;
+        let inset = cfg.display.overscan_inset_percent.min(25) as u32;
         let width = u16::try_from(fb.xres as u32 * (100 - 2 * inset) / 100).unwrap_or(fb.xres);
         let height = u16::try_from(fb.yres as u32 * (100 - 2 * inset) / 100).unwrap_or(fb.yres);
         let bytes_per_pixel = fb.format.bytes_per_pixel();
@@ -81,7 +131,7 @@ impl NuttxFbSurface {
             _ => return Err(io::Error::other("nuttx fb: view extents exceed fblen")),
         }
 
-        let scale = compute_scale(cfg.scale, fb.xres, fb.yres, 0, 0);
+        let scale = compute_scale(cfg.display.scale, fb.xres, fb.yres, 0, 0);
         let (logical_w, logical_h) = crate::surface::logical_from_physical(width, height, scale);
 
         let touch = match cfg.touch_path {

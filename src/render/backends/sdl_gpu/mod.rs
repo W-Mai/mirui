@@ -30,7 +30,7 @@ use sdl2::event::Event;
 use sdl2::render::Canvas as SdlCanvas;
 use sdl2::video::Window;
 
-pub use self::config::{SdlGpuConfig, SdlGpuDriver, SdlGpuError, SdlWindowMode};
+pub use self::config::{SdlGpuDriver, SdlGpuError};
 use self::device::Device;
 use self::label_cache::LabelCache;
 use self::tessellation::TessellationCache;
@@ -52,7 +52,10 @@ use crate::types::{
 };
 
 use crate::core::cache::CacheInspect;
-use crate::surface::{DisplayInfo, InputEvent, Surface};
+use crate::surface::{
+    DisplayInfo, InputEvent, Msaa, MsaaSurfaceBuilder, Surface, VsyncSurfaceBuilder, WindowMode,
+    WindowOptions, WindowSurfaceBuilder,
+};
 
 fn paint_color(paint: &Paint) -> Color {
     match paint {
@@ -113,83 +116,128 @@ struct MultiGestureState {
     last_event: Option<Instant>,
 }
 
-pub struct SdlGpuSurface {
-    size_host: Option<crate::surface::SurfaceSizeHost>,
-    #[cfg(target_os = "macos")]
-    menu: Option<crate::surface::native_menu::SdlMenu>,
-    #[cfg(target_os = "linux")]
-    clipboard: crate::surface::host_clipboard::linux::Clipboard,
-    #[cfg(target_os = "android")]
-    clipboard: crate::surface::host_clipboard::android::Clipboard,
-    device: Rc<Device>,
-    #[cfg(not(any(
-        target_os = "macos",
-        target_os = "ios",
-        target_os = "windows",
-        target_os = "android"
-    )))]
-    video: sdl2::VideoSubsystem,
-    _event_pump: EventPump,
-    text_input: crate::surface::sdl_events::NativeTextInput,
-    viewport: Viewport,
-    needs_redraw: bool,
-    last_mouse_x: i32,
-    last_mouse_y: i32,
-    multi: MultiGestureState,
-    pending: alloc::collections::VecDeque<InputEvent>,
+/// Builder for [`SdlGpuSurface`].
+#[derive(Clone, Debug)]
+#[must_use]
+pub struct SdlGpuSurfaceBuilder {
+    window: WindowOptions,
+    driver: SdlGpuDriver,
+    msaa: Option<Msaa>,
+    vsync: bool,
+    geometry_cache_budget: Option<usize>,
+    texture_cache_budget: Option<usize>,
 }
 
-impl SdlGpuSurface {
-    /// Creates a windowed OpenGL surface with 4× MSAA and vsync.
-    pub fn new(title: &str, width: u16, height: u16) -> Result<Self, SdlGpuError> {
-        Self::with_config(title, width, height, SdlGpuConfig::default())
+impl Default for SdlGpuSurfaceBuilder {
+    fn default() -> Self {
+        Self {
+            window: WindowOptions::default(),
+            driver: SdlGpuDriver::OpenGl,
+            msaa: None,
+            vsync: true,
+            geometry_cache_budget: None,
+            texture_cache_budget: None,
+        }
+    }
+}
+
+impl WindowSurfaceBuilder for SdlGpuSurfaceBuilder {
+    fn window_options_mut(&mut self) -> &mut WindowOptions {
+        &mut self.window
+    }
+}
+
+impl VsyncSurfaceBuilder for SdlGpuSurfaceBuilder {
+    fn vsync(mut self, enabled: bool) -> Self {
+        self.vsync = enabled;
+        self
+    }
+}
+
+impl MsaaSurfaceBuilder for SdlGpuSurfaceBuilder {
+    fn msaa(mut self, msaa: Msaa) -> Self {
+        self.msaa = Some(msaa);
+        self
+    }
+}
+
+impl SdlGpuSurfaceBuilder {
+    /// Select the accelerated SDL render driver.
+    pub fn driver(mut self, driver: SdlGpuDriver) -> Self {
+        self.driver = driver;
+        self
     }
 
-    /// Creates a surface using the requested accelerated driver and actual window geometry.
-    pub fn with_config(
-        title: &str,
-        width: u16,
-        height: u16,
-        config: SdlGpuConfig,
-    ) -> Result<Self, SdlGpuError> {
+    /// Forward a tessellated geometry cache budget to the surface's default renderer.
+    pub fn geometry_cache_budget(mut self, bytes: usize) -> Self {
+        self.geometry_cache_budget = Some(bytes);
+        self
+    }
+
+    /// Forward an uploaded texture cache budget to the surface's default renderer.
+    pub fn texture_cache_budget(mut self, bytes: usize) -> Self {
+        self.texture_cache_budget = Some(bytes);
+        self
+    }
+
+    /// Open the SDL window and initialize the accelerated renderer.
+    pub fn build(self) -> Result<SdlGpuSurface, SdlGpuError> {
         use self::config::backend_error;
-        if width == 0 || height == 0 {
+        if self.window.width == 0 || self.window.height == 0 {
             return Err(SdlGpuError::InvalidConfig(
                 "window dimensions must be nonzero",
             ));
         }
-        config.driver.validate()?;
+        let msaa = self.msaa.unwrap_or(match self.driver {
+            SdlGpuDriver::Auto => Msaa::Off,
+            SdlGpuDriver::OpenGl | SdlGpuDriver::OpenGles2 => Msaa::Samples(4),
+        });
+        self.driver.validate(msaa)?;
         sdl2::hint::set("SDL_RENDER_SCALE_QUALITY", "0");
         let sdl = crate::surface::sdl_events::init().map_err(|e| backend_error("SDL init", e))?;
         let video = sdl.video().map_err(|e| backend_error("SDL video", e))?;
-        let driver = config.driver.select(self::config::driver_names())?;
-        config.driver.configure_gl()?;
-        let mut window = video.window(title, u32::from(width), u32::from(height));
+        let driver = self.driver.select(self::config::driver_names())?;
+        self.driver.configure_gl(msaa)?;
+        let mut window = video.window(
+            &self.window.title,
+            u32::from(self.window.width),
+            u32::from(self.window.height),
+        );
         window.position_centered().allow_highdpi();
         if driver.is_some() {
             window.opengl();
         }
-        match config.window {
-            SdlWindowMode::Windowed { resizable: true } => {
+        match self.window.mode {
+            WindowMode::Windowed if self.window.resizable => {
                 window.resizable();
             }
-            SdlWindowMode::Windowed { resizable: false } => {}
-            SdlWindowMode::FullscreenDesktop => {
+            WindowMode::Windowed => {}
+            WindowMode::FullscreenDesktop => {
                 window.fullscreen_desktop();
             }
         }
-        let window = window.build().map_err(|e| backend_error("SDL window", e))?;
+        let mut window = window.build().map_err(|e| backend_error("SDL window", e))?;
+        if let Some((min_w, min_h)) = self.window.min_size {
+            window
+                .set_minimum_size(u32::from(min_w), u32::from(min_h))
+                .map_err(|e| backend_error("SDL min size", e))?;
+        }
+        if let Some((max_w, max_h)) = self.window.max_size {
+            window
+                .set_maximum_size(u32::from(max_w), u32::from(max_h))
+                .map_err(|e| backend_error("SDL max size", e))?;
+        }
         let mut canvas_builder = window.into_canvas().accelerated();
         if let Some(index) = driver {
             canvas_builder = canvas_builder.index(index);
         }
-        if config.vsync {
+        if self.vsync {
             canvas_builder = canvas_builder.present_vsync();
         }
         let canvas = canvas_builder
             .build()
             .map_err(|e| backend_error("SDL renderer", e))?;
-        config.driver.verify_gl()?;
+        self.driver.verify_gl(msaa)?;
         let viewport = self::config::viewport(
             canvas.window().size(),
             canvas
@@ -208,12 +256,8 @@ impl SdlGpuSurface {
             Device::new(canvas, texture_creator)
                 .map_err(|_| backend_error("SDL renderer info", sdl2::get_error()))?,
         );
-        if config
-            .driver
-            .name()
-            .is_some_and(|name| device.name() != name)
-        {
-            return Err(SdlGpuError::UnsupportedDriver(config.driver));
+        if self.driver.name().is_some_and(|name| device.name() != name) {
+            return Err(SdlGpuError::UnsupportedDriver(self.driver));
         }
         let (physical_width, physical_height) = viewport.physical_size();
         device
@@ -243,7 +287,7 @@ impl SdlGpuSurface {
             }
             clipboard
         };
-        Ok(Self {
+        Ok(SdlGpuSurface {
             #[cfg(target_os = "macos")]
             menu,
             device,
@@ -267,7 +311,62 @@ impl SdlGpuSurface {
             last_mouse_y: 0,
             multi: MultiGestureState::default(),
             pending: alloc::collections::VecDeque::new(),
+            geometry_cache_budget: self.geometry_cache_budget,
+            texture_cache_budget: self.texture_cache_budget,
         })
+    }
+}
+
+pub struct SdlGpuSurface {
+    size_host: Option<crate::surface::SurfaceSizeHost>,
+    #[cfg(target_os = "macos")]
+    menu: Option<crate::surface::native_menu::SdlMenu>,
+    #[cfg(target_os = "linux")]
+    clipboard: crate::surface::host_clipboard::linux::Clipboard,
+    #[cfg(target_os = "android")]
+    clipboard: crate::surface::host_clipboard::android::Clipboard,
+    device: Rc<Device>,
+    #[cfg(not(any(
+        target_os = "macos",
+        target_os = "ios",
+        target_os = "windows",
+        target_os = "android"
+    )))]
+    video: sdl2::VideoSubsystem,
+    _event_pump: EventPump,
+    text_input: crate::surface::sdl_events::NativeTextInput,
+    viewport: Viewport,
+    needs_redraw: bool,
+    last_mouse_x: i32,
+    last_mouse_y: i32,
+    multi: MultiGestureState,
+    pending: alloc::collections::VecDeque<InputEvent>,
+    geometry_cache_budget: Option<usize>,
+    texture_cache_budget: Option<usize>,
+}
+
+impl SdlGpuSurface {
+    /// Creates a windowed OpenGL surface with 4× MSAA and vsync.
+    pub fn new(title: &str, width: u16, height: u16) -> Result<Self, SdlGpuError> {
+        Self::builder().title(title).size(width, height).build()
+    }
+
+    /// Creates a chainable builder for window, driver, MSAA, vsync, and default cache budgets.
+    pub fn builder() -> SdlGpuSurfaceBuilder {
+        SdlGpuSurfaceBuilder::default()
+    }
+
+    fn configure_factory<S>(
+        &self,
+        mut factory: SdlGpuRendererFactory<S>,
+    ) -> SdlGpuRendererFactory<S> {
+        if let Some(bytes) = self.geometry_cache_budget {
+            factory = factory.geometry_cache_budget(bytes);
+        }
+        if let Some(bytes) = self.texture_cache_budget {
+            factory = factory.texture_cache_budget(bytes);
+        }
+        factory
     }
 
     /// The accelerated renderer selected by SDL.
@@ -808,7 +907,7 @@ impl DefaultRenderer for SdlGpuSurface {
     type Factory = SdlGpuRendererFactory<Box<[u8]>>;
 
     fn default_renderer(&self) -> Self::Factory {
-        SdlGpuRendererFactory::new()
+        self.configure_factory(SdlGpuRendererFactory::new())
     }
 }
 
@@ -822,7 +921,7 @@ impl ProjectiveFallbackSurface for SdlGpuSurface {
         &self,
         fallback: ProjectiveFallback<S>,
     ) -> Self::FallbackFactory<S> {
-        SdlGpuRendererFactory::new().with_projective_fallback(fallback)
+        self.configure_factory(SdlGpuRendererFactory::new().projective_fallback(fallback))
     }
 }
 
@@ -859,12 +958,12 @@ impl SdlGpuRendererFactory<Box<[u8]>> {
     /// use mirui::surface::sdl_gpu::SdlGpuRendererFactory;
     ///
     /// let layout = PlaneLayout::packed(640, 480, ColorFormat::RGBA8888).unwrap();
-    /// let factory = SdlGpuRendererFactory::new().with_projective_fallback(
+    /// let factory = SdlGpuRendererFactory::new().projective_fallback(
     ///     ProjectiveFallback::new(vec![0; layout.required_bytes()])
     /// );
     /// # let _ = factory;
     /// ```
-    pub fn with_projective_fallback<S>(
+    pub fn projective_fallback<S>(
         self,
         fallback: ProjectiveFallback<S>,
     ) -> SdlGpuRendererFactory<S> {
@@ -881,14 +980,14 @@ impl SdlGpuRendererFactory<Box<[u8]>> {
 
 impl<S> SdlGpuRendererFactory<S> {
     /// Limits retained path signatures and tessellated meshes. Defaults to 1 MiB; zero disables retention.
-    pub fn with_geometry_cache_budget(mut self, bytes: usize) -> Self {
+    pub fn geometry_cache_budget(mut self, bytes: usize) -> Self {
         self.tessellator.geometry = super::tessellation::geometry::GeometryCache::new(bytes);
         self
     }
 
     /// Limits retained image uploads and generated gradient palettes in estimated bytes. Zero disables retention.
     /// Defaults to 16 MiB; entries are allocated only when used.
-    pub fn with_texture_cache_budget(mut self, bytes: usize) -> Self {
+    pub fn texture_cache_budget(mut self, bytes: usize) -> Self {
         self.texture_cache = None;
         self.texture_cache_budget = bytes;
         self

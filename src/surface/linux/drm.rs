@@ -18,35 +18,77 @@ use crate::input::event::input::InputEvent;
 use crate::render::RenderError;
 use crate::render::texture::{ColorFormat, Texture};
 use crate::surface::scale::{ScaleMode, compute_scale};
-use crate::surface::{BackbufferPersistence, DisplayInfo, FramebufferAccess, Surface};
+use crate::surface::{
+    BackbufferPersistence, DisplayDeviceBuilder, DisplayDeviceOptions, DisplayInfo,
+    FramebufferAccess, Surface,
+};
 use crate::types::Fixed;
 
+/// Chainable builder for [`LinuxDrmSurface`].
 #[derive(Debug, Clone)]
-pub struct LinuxDrmConfig<'a> {
-    pub card_path: &'a str,
-    /// `Some("HDMI-A-1")` to force connector; `None` picks first connected.
-    pub connector_filter: Option<&'a str>,
-    /// `None` → connector's preferred mode.
-    pub mode: Option<(u16, u16)>,
-    /// `None` → auto-detect.
-    pub input_path: Option<&'a str>,
-    /// Per-side inset in %, capped at 25.
-    pub overscan_inset_percent: u8,
-    pub scale: ScaleMode,
-    pub buffer_count: u8,
+#[must_use]
+pub struct LinuxDrmSurfaceBuilder<'a> {
+    card_path: &'a str,
+    connector_filter: Option<&'a str>,
+    mode: Option<(u16, u16)>,
+    input_path: Option<&'a str>,
+    buffer_count: u8,
+    display: DisplayDeviceOptions,
 }
 
-impl Default for LinuxDrmConfig<'_> {
+impl Default for LinuxDrmSurfaceBuilder<'_> {
     fn default() -> Self {
         Self {
             card_path: "/dev/dri/card0",
             connector_filter: None,
             mode: None,
             input_path: None,
-            overscan_inset_percent: 0,
-            scale: ScaleMode::default(),
             buffer_count: 2,
+            display: DisplayDeviceOptions::default(),
         }
+    }
+}
+
+impl DisplayDeviceBuilder for LinuxDrmSurfaceBuilder<'_> {
+    fn display_device_options_mut(&mut self) -> &mut DisplayDeviceOptions {
+        &mut self.display
+    }
+}
+
+impl<'a> LinuxDrmSurfaceBuilder<'a> {
+    /// Override the DRM card device path (defaults to `/dev/dri/card0`).
+    pub fn card(mut self, path: &'a str) -> Self {
+        self.card_path = path;
+        self
+    }
+
+    /// Pin an explicit connector name such as `"HDMI-A-1"`.
+    pub fn connector(mut self, name: &'a str) -> Self {
+        self.connector_filter = Some(name);
+        self
+    }
+
+    /// Pin an explicit display mode `(width, height)` instead of the preferred mode.
+    pub fn mode(mut self, width: u16, height: u16) -> Self {
+        self.mode = Some((width, height));
+        self
+    }
+
+    /// Configure the dumb-buffer ring count (defaults to `2`).
+    pub fn buffers(mut self, count: u8) -> Self {
+        self.buffer_count = count;
+        self
+    }
+
+    /// Pin an explicit evdev pointer path instead of auto-detecting.
+    pub fn input_path(mut self, path: &'a str) -> Self {
+        self.input_path = Some(path);
+        self
+    }
+
+    /// Acquire DRM master, perform modeset, and map dumb buffers.
+    pub fn open(self) -> io::Result<LinuxDrmSurface> {
+        LinuxDrmSurface::open_with(self)
     }
 }
 
@@ -94,7 +136,17 @@ struct DrmBuffer {
 unsafe impl Send for DrmBuffer {}
 
 impl LinuxDrmSurface {
-    pub fn open(cfg: LinuxDrmConfig<'_>) -> io::Result<Self> {
+    /// Open `/dev/dri/card0` using the first connected output and preferred mode.
+    pub fn open() -> io::Result<Self> {
+        Self::builder().open()
+    }
+
+    /// Create a chainable builder for DRM card, connector, mode, buffer count, and calibration.
+    pub fn builder<'a>() -> LinuxDrmSurfaceBuilder<'a> {
+        LinuxDrmSurfaceBuilder::default()
+    }
+
+    fn open_with(cfg: LinuxDrmSurfaceBuilder<'_>) -> io::Result<Self> {
         let file = OpenOptions::new()
             .read(true)
             .write(true)
@@ -149,7 +201,7 @@ impl LinuxDrmSurface {
         let crtc_handle = pick_crtc(&card, &res, connector_info)?;
 
         let (mode_w, mode_h) = mode.size();
-        let inset = cfg.overscan_inset_percent.min(25) as u32;
+        let inset = cfg.display.overscan_inset_percent.min(25) as u32;
         let width = u16::try_from(mode_w as u32 * (100 - 2 * inset) / 100).unwrap_or(mode_w);
         let height = u16::try_from(mode_h as u32 * (100 - 2 * inset) / 100).unwrap_or(mode_h);
 
@@ -193,7 +245,7 @@ impl LinuxDrmSurface {
 
         // Paravirtual drivers report bogus mm sizes; fall back to 1.0×.
         let mm_lying = matches!(driver_name.as_ref(), "virtio_gpu" | "vmwgfx" | "qxl");
-        let scale_mode = match cfg.scale {
+        let scale_mode = match cfg.display.scale {
             ScaleMode::AutoDpi { .. } if mm_lying => ScaleMode::Fixed(Fixed::ONE),
             other => other,
         };
