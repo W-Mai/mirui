@@ -6,8 +6,8 @@
 pub mod lod;
 mod prepared;
 pub use prepared::{
-    GeneratedError, GeneratedLevel, GeneratedStack, IndexedLevel, PreparedSpriteStack, SparseLevel,
-    StackSample,
+    GeneratedError, GeneratedLevel, GeneratedStack, IndexedLevel, OrthoShell, PreparedSpriteStack,
+    SparseLevel, StackSample,
 };
 
 use alloc::vec;

@@ -13,7 +13,7 @@ mirui_test_support::install_tracking_allocator!();
 use mirui_test_support::alloc_track as allocations;
 
 pub mod format;
-pub use format::{PreparedSpriteStack, SparseLevel, StackSample};
+pub use format::{OrthoShell, PreparedSpriteStack, SparseLevel, StackSample};
 
 #[cfg(feature = "widget")]
 mod asset;

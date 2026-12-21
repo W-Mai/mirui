@@ -448,3 +448,254 @@ fn sample_bounds_never_reject_a_sample_inside_the_region() {
         }
     }
 }
+
+#[test]
+fn stack_footprint_caches_stay_within_mcu_stack_budget() {
+    assert!(core::mem::size_of::<[Footprint<16>; 8]>() < 700);
+    assert!(core::mem::size_of::<[Footprint<64>; 2]>() < 600);
+    assert!(core::mem::size_of::<Footprint<64>>() <= 280);
+    assert_eq!(
+        VoxelScratch::perspective_only(128).err(),
+        Some(RenderError::InsufficientWorkspace {
+            required_bytes: VoxelScratch::perspective_bytes(),
+            capacity_bytes: 128,
+        })
+    );
+}
+
+#[test]
+fn cached_and_scratch_sprite_views_match_uncached_reference_bit_for_bit() {
+    use super::super::{Frame, Workspace};
+
+    let mut samples = alloc::vec::Vec::new();
+    let mut offsets = alloc::vec![0usize];
+    for z in 0..4u8 {
+        for y in 0..6u8 {
+            for x in 0..6u8 {
+                if (x + y + z) % 3 != 0 {
+                    samples.push(StackSample {
+                        x,
+                        y,
+                        color: (x + y * 6 + z) % 4,
+                    });
+                }
+            }
+        }
+        offsets.push(samples.len());
+    }
+    let palette = [
+        [220, 60, 40, 255],
+        [40, 200, 90, 255],
+        [50, 120, 230, 255],
+        [240, 210, 60, 255],
+    ];
+    let level = SparseLevel::new(1, &offsets, &samples).unwrap();
+    let levels = [level];
+    let model =
+        PreparedSpriteStack::new([6, 6, 4], [768, 768, 256], 256, &palette, &levels).unwrap();
+    let mut scratch = VoxelScratch::perspective_only(VoxelScratch::perspective_bytes()).unwrap();
+
+    for (scale, perspective, slope) in [
+        (Fixed::from_int(2), Fixed64::ZERO, Fixed::ZERO),
+        (
+            Fixed::from_ratio(3, 2),
+            Fixed64::from_ratio(1, 64),
+            Fixed::from_ratio(1, 3),
+        ),
+        (
+            Fixed::from_int(4),
+            Fixed64::from_ratio(1, 80),
+            Fixed::from_ratio(1, 2),
+        ),
+    ] {
+        let p = Projection {
+            scale,
+            center: [Fixed::from_int(48), Fixed::from_int(48)],
+            perspective,
+            slope,
+        };
+        let a = Fixed::from_ratio(3, 5);
+        let b = Fixed::from_ratio(4, 5);
+        let transform = StackTransform {
+            origin: [Fixed::from_int(2), Fixed::from_int(8), Fixed::from_int(-3)],
+            axes: [
+                [a, -b, Fixed::ZERO],
+                [b, a, Fixed::ZERO],
+                [Fixed::ZERO, Fixed::ZERO, Fixed::from_ratio(5, 4)],
+            ],
+            scale: Fixed::ONE,
+            layer_spacing: Fixed::ONE,
+            depth_radius: Fixed::from_int(6),
+        };
+        let mut sprite =
+            ProjectedStack::<4>::new(&model, transform, &p, Fixed::from_int(6), |_, _| {
+                Some(Fixed::ZERO)
+            })
+            .unwrap();
+        sprite.prepare_regions(&p);
+        let view = sprite.view();
+
+        let render = |mode: u8, scratch: &mut VoxelScratch| {
+            let mut frame = Frame::new(96, 96).unwrap();
+            let mut work = Workspace::new(96, 16).unwrap();
+            let mut depth_out = alloc::vec![Fixed::MAX; 96 * 96];
+            work.render_rows(&mut frame, |tile| {
+                tile.clear_depth();
+                tile.color.bytes.fill(0);
+                let shade = |s: &StackSample| u32::from_le_bytes(palette[usize::from(s.color)]);
+                match mode {
+                    0 => {
+                        let clip = tile.color.clip;
+                        view.visit_uncached(clip, &p, |x, y, sample, depth| {
+                            let at = tile.color.index(x, y);
+                            if tile.depth[at] >= depth {
+                                tile.depth[at] = depth;
+                                tile.put(at, shade(sample));
+                            }
+                        });
+                    }
+                    1 => view.draw(tile, &p, shade),
+                    _ => view.draw_with_scratch(tile, &p, scratch, shade),
+                }
+                let [l, t, r, b] = tile.color.clip;
+                for y in t..b {
+                    for x in l..r {
+                        depth_out[y as usize * 96 + x as usize] =
+                            tile.depth[tile.color.index(x, y)];
+                    }
+                }
+                Ok(())
+            })
+            .unwrap();
+            let color = frame.texture.read_pixels().unwrap().bytes().to_vec();
+            (color, depth_out)
+        };
+
+        let reference = render(0, &mut scratch);
+        let cached = render(1, &mut scratch);
+        let with_scratch = render(2, &mut scratch);
+        assert_eq!(
+            cached, reference,
+            "cached path diverged for scale={scale:?} persp={perspective:?}"
+        );
+        assert_eq!(
+            with_scratch, reference,
+            "scratch path diverged for scale={scale:?} persp={perspective:?}"
+        );
+    }
+}
+
+#[test]
+fn steep_faces_culls_before_unpacking_and_allocates_zero_in_steady_state() {
+    use super::super::{Frame, SolidStack, Workspace};
+
+    let (w, h, layers) = (8u16, 8u16, 6u16);
+    let mut samples = alloc::vec::Vec::new();
+    let mut offsets = alloc::vec![0usize];
+    for z in 0..layers {
+        for y in 0..h {
+            for x in 0..w {
+                samples.push(StackSample {
+                    x: x as u8,
+                    y: y as u8,
+                    color: ((x + y + z) % 3) as u8,
+                });
+            }
+        }
+        offsets.push(samples.len());
+    }
+    let palette = [[240, 80, 60, 255], [70, 210, 120, 255], [70, 130, 240, 255]];
+    let level = SparseLevel::new(1, &offsets, &samples).unwrap();
+    let levels = [level];
+    let model = PreparedSpriteStack::new([w, h, layers], [1024, 1024, 768], 256, &palette, &levels)
+        .unwrap();
+    let solid = SolidStack::new(&model, 4096).unwrap();
+
+    // Realistic perspective `1/260` where un-reparameterized Fixed64 loses precision,
+    // plus non-zero slope and steep downward placement on screen (~y = 192 in 128x256).
+    let projection = Projection {
+        scale: Fixed::from_int(3),
+        center: [Fixed::from_int(64), Fixed::from_int(24)],
+        perspective: Fixed64::from_ratio(1, 260),
+        slope: Fixed::from_ratio(1, 8),
+    };
+    let a = Fixed::from_ratio(3, 5);
+    let b = Fixed::from_ratio(4, 5);
+    let transform = StackTransform {
+        origin: [
+            Fixed::from_int(4),
+            Fixed::from_int(12),
+            Fixed::from_int(-60),
+        ],
+        axes: [
+            [a, -b, Fixed::ZERO],
+            [b, a, Fixed::ZERO],
+            [Fixed::ZERO, Fixed::ZERO, Fixed::ONE],
+        ],
+        scale: Fixed::ONE,
+        layer_spacing: Fixed::ONE,
+        depth_radius: Fixed::from_int(8),
+    };
+    assert!(should_use_steep(&transform, &projection));
+
+    let required = VoxelScratch::required_bytes([16, 16, 16]).unwrap();
+    let mut scratch = VoxelScratch::new([16, 16, 16], required).unwrap();
+    let mut steep_frame = Frame::new(128, 256).unwrap();
+    let mut solid_frame = Frame::new(128, 256).unwrap();
+    let mut work = Workspace::new(128, 16).unwrap();
+
+    // 256 / 16 = 16 bands; the small sprite occupies only a small subset of bands.
+    let allocs = crate::allocations::tracked_allocations(|| {
+        work.render_rows(&mut steep_frame, |tile| {
+            tile.clear_depth();
+            tile.color.bytes.fill(0);
+            let handled =
+                draw_steep_faces(&model, transform, &projection, tile, &mut scratch, |slot| {
+                    u32::from_le_bytes(palette[usize::from(slot)])
+                });
+            assert!(handled);
+            Ok(())
+        })
+        .unwrap();
+    });
+    assert_eq!(allocs, 0);
+    // Early 8-corner AABB + clip rejection must skip unpacking on non-intersecting bands!
+    assert!(
+        scratch.steep_unpacks > 0 && scratch.steep_unpacks <= 6,
+        "expected early clip culling to skip off-sprite bands, got {} unpacks out of 16 bands",
+        scratch.steep_unpacks
+    );
+
+    // Compare silhouette coverage against SolidStack across the entire frame.
+    work.render_rows(&mut solid_frame, |tile| {
+        tile.clear_depth();
+        tile.color.bytes.fill(0);
+        solid.draw(tile, &projection, &transform, |rgba, _| {
+            u32::from_le_bytes(rgba)
+        });
+        Ok(())
+    })
+    .unwrap();
+    let steep_px = steep_frame.texture.read_pixels().unwrap();
+    let solid_px = solid_frame.texture.read_pixels().unwrap();
+    let mut steep_covered = 0usize;
+    let mut solid_covered = 0usize;
+    let mut overlap = 0usize;
+    for (a, b) in steep_px
+        .bytes()
+        .chunks_exact(4)
+        .zip(solid_px.bytes().chunks_exact(4))
+    {
+        let ca = a[3] != 0;
+        let cb = b[3] != 0;
+        steep_covered += usize::from(ca);
+        solid_covered += usize::from(cb);
+        overlap += usize::from(ca && cb);
+    }
+    assert!(steep_covered > 100 && solid_covered > 100);
+    // Steep homography and SolidStack share > 90% silhouette overlap (only 1px boundary tie differences).
+    assert!(
+        overlap * 100 >= solid_covered.min(steep_covered) * 90,
+        "steep ({steep_covered}) vs solid ({solid_covered}) overlap too low: {overlap}"
+    );
+}

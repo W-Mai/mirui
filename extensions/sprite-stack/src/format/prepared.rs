@@ -360,6 +360,235 @@ impl GeneratedStack {
     }
 }
 
+/// Opt-in orthographic surface shell built by culling interior voxels enclosed
+/// by a complete 3×3×3 (26-neighbor) solid block in base level 0.
+///
+/// # Limitations
+/// - Valid **only** for orthographic projections at cell scale `<= 7/8` px/cell
+///   with unit layer spacing (`spacing_q8 == 256`). Perspective projections or
+///   magnified views can expose interior seams through culled cells.
+/// - **Never** pass a shelled level to [`crate::SolidStack::new`]: removed
+///   interior cells appear as empty air and cause `SolidStack` to emit ~2×
+///   hidden internal faces.
+/// - Never replaces [`PreparedSpriteStack`] level 0 by default; callers opt in
+///   explicitly when orthographic cell scale qualifies.
+#[derive(Debug)]
+pub struct OrthoShell {
+    offsets: Vec<usize>,
+    samples: Vec<StackSample>,
+    bounds: Vec<LayerBounds>,
+    storage_bytes: usize,
+}
+
+impl OrthoShell {
+    /// Builds an opt-in 3×3×3 surface shell from `stack`'s full-resolution level 0
+    /// within `budget_bytes` (covering both temporary occupancy bitsets and the
+    /// retained shell storage).
+    ///
+    /// Rejects stacks whose layer spacing is not unit (`256`) or whose base level
+    /// has `step != 1`.
+    pub fn from_prepared(
+        stack: &PreparedSpriteStack<'_>,
+        budget_bytes: usize,
+    ) -> Result<Self, GeneratedError> {
+        if stack.spacing_q8() != 256 {
+            return Err(GeneratedError::Invalid);
+        }
+        let Some(&base) = stack.levels().first() else {
+            return Err(GeneratedError::Invalid);
+        };
+        Self::from_level(stack.extent(), base, budget_bytes)
+    }
+
+    /// Builds an opt-in 3×3×3 surface shell from a unit-step [`SparseLevel`]
+    /// whose coordinates lie inside `extent = [width, height, layers]` (`1..=256`).
+    pub fn from_level(
+        extent: [u16; 3],
+        source: SparseLevel<'_>,
+        budget_bytes: usize,
+    ) -> Result<Self, GeneratedError> {
+        use GeneratedError::{Allocation, Budget, Invalid};
+
+        let [width, height, layers] = extent.map(usize::from);
+        if width == 0
+            || height == 0
+            || layers == 0
+            || width > 256
+            || height > 256
+            || source.step() != 1
+            || source.layer_count() != layers
+        {
+            return Err(Invalid);
+        }
+
+        // One empty halo cell on all 6 sides keeps outer faces, roof, and feet intact.
+        let row_words = width.div_ceil(64);
+        let row_stride = height + 2;
+        let layer_stride = row_stride.checked_mul(row_words).ok_or(Budget)?;
+        let total_words = (layers + 2).checked_mul(layer_stride).ok_or(Budget)?;
+        let scratch_bytes = total_words.checked_mul(size_of::<u64>()).ok_or(Budget)?;
+        if scratch_bytes > budget_bytes {
+            return Err(Budget);
+        }
+
+        let mut rows = Vec::new();
+        rows.try_reserve_exact(total_words)
+            .map_err(|_| Allocation)?;
+        rows.resize(total_words, 0u64);
+
+        let mut total_samples = 0usize;
+        for z in 0..layers {
+            let layer = source.layer(z).ok_or(Invalid)?;
+            total_samples = total_samples.checked_add(layer.len()).ok_or(Budget)?;
+            for s in layer {
+                let x = usize::from(s.x);
+                let y = usize::from(s.y);
+                if x >= width || y >= height {
+                    return Err(Invalid);
+                }
+                let word_idx = (z + 1) * layer_stride + (y + 1) * row_words + (x >> 6);
+                rows[word_idx] |= 1u64 << (x & 63);
+            }
+        }
+
+        // Intersect horizontal (x - 1, x, x + 1) neighbors per row with cross-word carry.
+        for z in 0..layers {
+            for y in 0..height {
+                let base = (z + 1) * layer_stride + (y + 1) * row_words;
+                let mut prev = [0u64; 4];
+                prev[..row_words].copy_from_slice(&rows[base..base + row_words]);
+                for w in 0..row_words {
+                    let word = prev[w];
+                    let left = (word << 1) | if w > 0 { prev[w - 1] >> 63 } else { 0 };
+                    let right = (word >> 1)
+                        | if w + 1 < row_words {
+                            prev[w + 1] << 63
+                        } else {
+                            0
+                        };
+                    rows[base + w] = word & left & right;
+                }
+            }
+        }
+
+        // Count retained surface samples first so exact-capacity output fits tightly in budget.
+        let mut retained_count = 0usize;
+        for z in 0..layers {
+            let mut cached_key = usize::MAX;
+            let mut interior = 0u64;
+            for &s in source.layer(z).ok_or(Invalid)? {
+                let x = usize::from(s.x);
+                let y = usize::from(s.y);
+                let w = x >> 6;
+                let key = (y << 2) | w;
+                if cached_key != key {
+                    cached_key = key;
+                    interior = interior_word(&rows, z, y, w, row_words, layer_stride);
+                }
+                if interior & (1u64 << (x & 63)) == 0 {
+                    retained_count += 1;
+                }
+            }
+        }
+        debug_assert!(retained_count <= total_samples);
+
+        let offsets_bytes = (layers + 1).checked_mul(size_of::<usize>()).ok_or(Budget)?;
+        let samples_bytes = retained_count
+            .checked_mul(size_of::<StackSample>())
+            .ok_or(Budget)?;
+        let bounds_bytes = layers.checked_mul(size_of::<LayerBounds>()).ok_or(Budget)?;
+        let final_bytes = offsets_bytes
+            .checked_add(samples_bytes)
+            .and_then(|v| v.checked_add(bounds_bytes))
+            .ok_or(Budget)?;
+        if final_bytes > budget_bytes {
+            return Err(Budget);
+        }
+
+        let mut offsets = Vec::new();
+        offsets
+            .try_reserve_exact(layers + 1)
+            .map_err(|_| Allocation)?;
+        let mut samples = Vec::new();
+        samples
+            .try_reserve_exact(retained_count)
+            .map_err(|_| Allocation)?;
+        offsets.push(0);
+
+        for z in 0..layers {
+            let mut cached_key = usize::MAX;
+            let mut interior = 0u64;
+            for &s in source.layer(z).ok_or(Invalid)? {
+                let x = usize::from(s.x);
+                let y = usize::from(s.y);
+                let w = x >> 6;
+                let key = (y << 2) | w;
+                if cached_key != key {
+                    cached_key = key;
+                    interior = interior_word(&rows, z, y, w, row_words, layer_stride);
+                }
+                if interior & (1u64 << (x & 63)) == 0 {
+                    samples.push(s);
+                }
+            }
+            offsets.push(samples.len());
+        }
+
+        let unindexed = SparseLevel::new(1, &offsets, &samples).ok_or(Invalid)?;
+        let mut bounds = Vec::new();
+        bounds.try_reserve_exact(layers).map_err(|_| Allocation)?;
+        bounds.extend((0..layers).map(|layer| unindexed.measure_bounds(layer)));
+
+        let storage_bytes = offsets.capacity() * size_of::<usize>()
+            + samples.capacity() * size_of::<StackSample>()
+            + bounds.capacity() * size_of::<LayerBounds>();
+        if storage_bytes > budget_bytes {
+            return Err(Budget);
+        }
+
+        Ok(Self {
+            offsets,
+            samples,
+            bounds,
+            storage_bytes,
+        })
+    }
+
+    /// Borrow the pre-indexed sparse level for orthographic rendering at cell scale `<= 7/8`.
+    pub fn level(&self) -> SparseLevel<'_> {
+        SparseLevel {
+            step: 1,
+            offsets: &self.offsets,
+            samples: &self.samples,
+            bounds: Some(&self.bounds),
+        }
+    }
+
+    /// Number of retained surface voxels in this shell.
+    pub fn sample_count(&self) -> usize {
+        self.samples.len()
+    }
+
+    /// Heap bytes retained by this shell (offsets, samples, and spatial layer bounds).
+    pub fn storage_bytes(&self) -> usize {
+        self.storage_bytes
+    }
+}
+
+#[inline]
+fn interior_word(
+    rows: &[u64],
+    z: usize,
+    y: usize,
+    word: usize,
+    row_words: usize,
+    layer_stride: usize,
+) -> u64 {
+    let strip = |base: usize| rows[base - row_words] & rows[base] & rows[base + row_words];
+    let center = (z + 1) * layer_stride + (y + 1) * row_words + word;
+    strip(center - layer_stride) & strip(center) & strip(center + layer_stride)
+}
+
 #[cfg(test)]
 #[path = "../../tests/unit/format/prepared.rs"]
 mod tests;
