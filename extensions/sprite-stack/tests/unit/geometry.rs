@@ -221,6 +221,7 @@ fn anisotropic_scale_renders_solid_prepared_and_sampled_without_holes_and_hidden
         center: [Fixed::ZERO; 3],
         yaw: Fixed::from_int(25),
         pitch: Fixed::from_int(35),
+        roll: Fixed::ZERO,
         scale: Fixed::from_int(4),
         focal_distance: Some(Fixed::from_int(60)),
         range: Fixed::from_int(64),

@@ -78,7 +78,7 @@ impl FrameSize {
         self.scale
     }
 
-    pub(super) fn placed(self, viewport: Rect) -> Rect {
+    pub(in crate::viewport) fn placed(self, viewport: Rect) -> Rect {
         let Some(scale) = self.scale else {
             return viewport;
         };

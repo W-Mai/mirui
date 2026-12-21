@@ -564,6 +564,7 @@ impl LayerGrid {
     ) -> bool {
         let t = slice.object;
         if t.camera.projection.perspective != Fixed64::ZERO
+            || t.camera.roll != (Fixed::ZERO, Fixed::ONE)
             || t.pitch != (Fixed::ZERO, Fixed::ONE)
             || t.roll != (Fixed::ZERO, Fixed::ONE)
             || (!t.yaw.0.is_zero() && !t.yaw.1.is_zero())
@@ -827,6 +828,7 @@ fn draw_field(tile: &mut SceneCanvas<'_, '_>, t: &ObjectProjection<'_>, field: &
     let unit_scale = t.scale == [Fixed::ONE; 3];
     if !field.has_finite_local_bounds()
         && t.camera.pitch == (Fixed::ZERO, Fixed::ONE)
+        && t.camera.roll == (Fixed::ZERO, Fixed::ONE)
         && upright
         && unit_scale
     {

@@ -7,14 +7,14 @@ use crate::{
     },
 };
 mod objects;
-mod projection;
+pub(crate) mod projection;
 use mirui::types::{Fixed, Fixed64};
 use mirui::{
     ecs::{Entity, World},
     render::RenderError,
 };
 use objects::{ObjectSource, ObjectWork, Projected};
-pub use projection::ViewProjection;
+pub use projection::{ProjectedPoint, ViewProjection};
 
 const BAND: usize = 16;
 
@@ -128,7 +128,7 @@ impl DefaultRenderer {
             position: camera.center,
             yaw: radians(camera.yaw),
             pitch: radians(camera.pitch),
-            roll: Fixed::ZERO,
+            roll: radians(camera.roll),
         })
     }
 

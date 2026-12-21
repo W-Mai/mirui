@@ -23,13 +23,13 @@ mod output;
 pub(crate) mod resolution;
 use output::Output;
 pub use resolution::{FrameSize, Resolution};
-mod draw;
+pub(crate) mod draw;
 mod overlay;
 pub use content::{
     ContentFrame, FrameContent, TerrainMember, TerrainTarget, ViewportContent, ViewportOutput,
     WorldCamera,
 };
-pub use draw::ViewProjection;
+pub use draw::{ProjectedPoint, ViewProjection};
 pub use overlay::ViewportOverlay;
 
 /// Camera around a world point or a moving object. Positive pitch looks down.
@@ -39,6 +39,8 @@ pub struct Camera {
     pub center: [Fixed; 3],
     pub yaw: Fixed,
     pub pitch: Fixed,
+    /// Camera roll about its forward axis, in degrees.
+    pub roll: Fixed,
     pub scale: Fixed,
     /// Distance from the eye to the center plane in world units. None uses orthographic projection.
     pub focal_distance: Option<Fixed>,
@@ -52,6 +54,7 @@ impl Default for Camera {
             center: [Fixed::ZERO; 3],
             yaw: Fixed::ZERO,
             pitch: Fixed::from_int(35),
+            roll: Fixed::ZERO,
             scale: Fixed::ONE,
             focal_distance: None,
             range: Fixed::from_int(64),

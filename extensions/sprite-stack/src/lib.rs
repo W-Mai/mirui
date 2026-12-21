@@ -58,9 +58,9 @@ pub use visual::{LayerEntrance, SampledStyle, SampledVisual, StackVisual, StackV
 mod viewport;
 #[cfg(feature = "widget")]
 pub use viewport::{
-    Camera, ContentFrame, FrameContent, FrameSize, Resolution, SpriteStackPlugin, StackViewport,
-    TerrainMember, TerrainTarget, ViewProjection, ViewportCamera, ViewportContent, ViewportOutput,
-    ViewportOverlay, ViewportResolution, ViewportStage, WorldCamera,
+    Camera, ContentFrame, FrameContent, FrameSize, ProjectedPoint, Resolution, SpriteStackPlugin,
+    StackViewport, TerrainMember, TerrainTarget, ViewProjection, ViewportCamera, ViewportContent,
+    ViewportOutput, ViewportOverlay, ViewportResolution, ViewportStage, WorldCamera,
 };
 
 /// Native API description and VM thunks of this crate for dynamic modules.
@@ -76,6 +76,7 @@ mod native_api {
             crate::geometry::Pose,
             crate::geometry::Geometry,
             crate::viewport::Camera,
+            crate::viewport::draw::projection::ProjectedPoint,
             crate::viewport::resolution::FrameSize,
             crate::viewport::resolution::Resolution,
             crate::viewport::StackViewport,

@@ -213,3 +213,65 @@ fn band_culling_preserves_rasterized_cells_at_fractional_and_edge_on_views() {
     }
     assert!(culled > 0);
 }
+
+#[test]
+fn rolled_camera_field_rays_match_projected_quads() {
+    let field = HeightField::from_planes(
+        TerrainGrid::repeating([1, 1], Fixed::ONE).unwrap(),
+        &[0][..],
+        &[77][..],
+    )
+    .unwrap();
+    let size = [32, 24];
+    let color = u32::from_le_bytes([77, 77, 77, 255]);
+    let view = ViewProjection::from_camera(
+        Camera {
+            yaw: Fixed::from_int(15),
+            pitch: Fixed::from_int(30),
+            roll: Fixed::from_int(25),
+            scale: Fixed::from_int(2),
+            focal_distance: Some(Fixed::from_int(80)),
+            range: Fixed::from_int(1200),
+            ..Camera::default()
+        },
+        size,
+    )
+    .unwrap();
+    let object = ObjectProjection::new(&view, Pose::default());
+    let mut reference = Frame::new(size[0], size[1]).unwrap();
+    let mut actual = Frame::new(size[0], size[1]).unwrap();
+    let mut work = Workspace::new(size[0], size[1]).unwrap();
+    let mut expected_depth = alloc::vec::Vec::new();
+    work.with_canvas(&mut reference, |tile| {
+        tile.clear_depth();
+        top(
+            &object,
+            tile,
+            [(-32).into(), 0.into(), (-32).into()],
+            64.into(),
+            64.into(),
+            color,
+        );
+        expected_depth.extend_from_slice(tile.depth);
+    });
+    work.with_canvas(&mut actual, |tile| {
+        tile.clear_depth();
+        draw_field(tile, &object, &field);
+        let mut matched = 0usize;
+        for (i, &expected) in expected_depth.iter().enumerate() {
+            if expected != Fixed::MAX {
+                assert_eq!(tile.get(i), color, "rolled field pixel mismatch at {i}");
+                assert!(
+                    (tile.depth[i] - expected).abs() <= Fixed::ONE,
+                    "rolled field depth mismatch at {i}: got {:?}, expected {expected:?}",
+                    tile.depth[i]
+                );
+                matched += 1;
+            }
+        }
+        assert!(
+            matched > 64,
+            "expected rolled field to cover > 64 pixels, got {matched}"
+        );
+    });
+}

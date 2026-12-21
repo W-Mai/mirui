@@ -151,6 +151,7 @@ impl CameraFrame {
             center: self.center,
             yaw: self.yaw,
             pitch: self.pitch,
+            roll: Fixed::ZERO,
             scale: base_scale * self.scale,
             range: Fixed::from_int(self.extent * 10 / 9),
             focal_distance: if compact {

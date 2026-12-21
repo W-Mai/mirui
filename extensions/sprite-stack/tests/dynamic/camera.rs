@@ -18,6 +18,7 @@ pub fn camera(center: [Fixed; 3]) -> Camera {
         center,
         yaw: Fixed::ZERO,
         pitch: Fixed::from_int(55),
+        roll: Fixed::ZERO,
         scale: Fixed::ONE,
         focal_distance: None,
         range: Fixed::from_int(460),
