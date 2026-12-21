@@ -21,7 +21,7 @@ use super::backbuffer_invalidation::BackbufferInvalidation;
 use super::web_input::KeyboardSource;
 use super::{
     BackbufferPersistence, DisplayInfo, HostCapabilities, InputDeviceKind, InputEvent, PointerKind,
-    Surface,
+    SafeAreaInsets, Surface,
 };
 use crate::render::ProjectiveFallback;
 use crate::render::factory::{DefaultRenderer, ProjectiveFallbackSurface};
@@ -129,6 +129,9 @@ impl WebCanvasSurfaceBuilder {
             self.capture_navigation_keys,
         );
 
+        let safe_area = SafeAreaProbe::new(&self.canvas, logical_size.get());
+        safe_area.refresh(&self.canvas, (css_w, css_h, scale), logical_size.get());
+
         Ok(WebCanvasSurface {
             size_host: None,
             pending_size: None,
@@ -136,11 +139,119 @@ impl WebCanvasSurfaceBuilder {
             canvas: self.canvas,
             ctx,
             backbuffer: BackbufferInvalidation::new((css_w, css_h, scale)),
+            safe_area,
             event_queue,
             logical_size,
             _listeners: listeners,
             text_input,
         })
+    }
+}
+
+/// Cached CSS `env(safe-area-inset-*)` reader backed by a single hidden probe element.
+///
+/// Refreshed only when canvas geometry or DPR changes so `safe_area_insets()` performs
+/// zero DOM queries or layout reflows during steady-state frames.
+struct SafeAreaProbe {
+    element: Option<web_sys::HtmlElement>,
+    cached: Cell<SafeAreaInsets>,
+    last_geometry: Cell<(u16, u16, Fixed)>,
+}
+
+impl SafeAreaProbe {
+    fn new(canvas: &HtmlCanvasElement, _logical_size: Option<(u16, u16)>) -> Self {
+        let element = canvas
+            .owner_document()
+            .and_then(|doc| {
+                let body = doc.body()?;
+                let el = doc.create_element("div").ok()?;
+                let _ = el.set_attribute(
+                    "style",
+                    "position:fixed;top:0;left:0;width:0;height:0;visibility:hidden;pointer-events:none;padding-top:env(safe-area-inset-top,0px);padding-right:env(safe-area-inset-right,0px);padding-bottom:env(safe-area-inset-bottom,0px);padding-left:env(safe-area-inset-left,0px);",
+                );
+                body.append_child(&el).ok()?;
+                el.dyn_into::<web_sys::HtmlElement>().ok()
+            });
+        Self {
+            element,
+            cached: Cell::new(SafeAreaInsets::default()),
+            last_geometry: Cell::new((0, 0, Fixed::ZERO)),
+        }
+    }
+
+    fn refresh(
+        &self,
+        canvas: &HtmlCanvasElement,
+        geometry: (u16, u16, Fixed),
+        logical_size: Option<(u16, u16)>,
+    ) {
+        self.last_geometry.set(geometry);
+        let Some(el) = self.element.as_ref() else {
+            return;
+        };
+        let Some(window) = web_sys::window() else {
+            return;
+        };
+        let Ok(Some(style)) = window.get_computed_style(el) else {
+            return;
+        };
+        let parse_px = |prop: &str| -> f32 {
+            style
+                .get_property_value(prop)
+                .ok()
+                .and_then(|raw| {
+                    raw.trim()
+                        .strip_suffix("px")
+                        .and_then(|n| n.parse::<f32>().ok())
+                })
+                .filter(|v| v.is_finite() && *v > 0.0)
+                .unwrap_or(0.0)
+        };
+        let (mut top, mut right, mut bottom, mut left) = (
+            parse_px("padding-top"),
+            parse_px("padding-right"),
+            parse_px("padding-bottom"),
+            parse_px("padding-left"),
+        );
+        if let Some((lw, lh)) = logical_size {
+            let rect = canvas.get_bounding_client_rect();
+            let cw = rect.width() as f32;
+            let ch = rect.height() as f32;
+            if cw > 0.0 && ch > 0.0 {
+                let sx = f32::from(lw) / cw;
+                let sy = f32::from(lh) / ch;
+                top *= sy;
+                bottom *= sy;
+                left *= sx;
+                right *= sx;
+            }
+        }
+        self.cached.set(SafeAreaInsets {
+            top: Fixed::from_f32(top),
+            right: Fixed::from_f32(right),
+            bottom: Fixed::from_f32(bottom),
+            left: Fixed::from_f32(left),
+        });
+    }
+
+    fn sync_if_changed(
+        &self,
+        canvas: &HtmlCanvasElement,
+        geometry: (u16, u16, Fixed),
+        reset: bool,
+        logical_size: Option<(u16, u16)>,
+    ) {
+        if reset || self.last_geometry.get() != geometry {
+            self.refresh(canvas, geometry, logical_size);
+        }
+    }
+}
+
+impl Drop for SafeAreaProbe {
+    fn drop(&mut self) {
+        if let Some(el) = self.element.take() {
+            el.remove();
+        }
     }
 }
 
@@ -153,6 +264,7 @@ pub struct WebCanvasSurface {
     canvas: HtmlCanvasElement,
     ctx: CanvasRenderingContext2d,
     backbuffer: BackbufferInvalidation,
+    safe_area: SafeAreaProbe,
     event_queue: EventQueue,
     logical_size: LogicalSize,
     _listeners: Vec<Listener>,
@@ -299,12 +411,22 @@ impl Surface for WebCanvasSurface {
         // without a dedicated `resize` listener.
         let (css_w, css_h, scale, reset) = sync_canvas_size(&self.canvas, self.logical_size.get());
         self.backbuffer.observe((css_w, css_h, scale), reset);
+        self.safe_area.sync_if_changed(
+            &self.canvas,
+            (css_w, css_h, scale),
+            reset,
+            self.logical_size.get(),
+        );
         DisplayInfo {
             width: css_w,
             height: css_h,
             scale,
             format: ColorFormat::RGBA8888,
         }
+    }
+
+    fn safe_area_insets(&self) -> SafeAreaInsets {
+        self.safe_area.cached.get()
     }
 
     fn host_capabilities(&self) -> HostCapabilities {

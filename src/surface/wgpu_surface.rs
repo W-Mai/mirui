@@ -190,6 +190,8 @@ pub struct WgpuState {
     /// Multisampled color attachment. Mobile targets omit it when their
     /// render pipelines use a single sample.
     pub msaa: Option<wgpu::Texture>,
+    #[cfg(any(target_os = "android", target_os = "ios"))]
+    pub(crate) safe_area: SafeAreaInsets,
 }
 
 impl Deref for WgpuState {
@@ -586,6 +588,10 @@ impl WgpuRuntime {
                     state.surface.configure(&state.device, &state.config);
                     state.msaa =
                         create_msaa(&state.device, &state.config, self.config.sample_count());
+                    #[cfg(any(target_os = "android", target_os = "ios"))]
+                    {
+                        state.safe_area = mobile_window_safe_area(&state.window);
+                    }
                 }
                 self.reconfigure_before_acquire = false;
                 false
@@ -601,6 +607,10 @@ impl WgpuRuntime {
                     state.surface.configure(&state.device, &state.config);
                     state.msaa =
                         create_msaa(&state.device, &state.config, self.config.sample_count());
+                    #[cfg(any(target_os = "android", target_os = "ios"))]
+                    {
+                        state.safe_area = mobile_window_safe_area(&state.window);
+                    }
                 }
                 self.reconfigure_before_acquire = false;
                 false
@@ -904,12 +914,16 @@ fn configure_wgpu_state(
     };
     surface.configure(&context.device, &config);
     let msaa = create_msaa(&context.device, &config, samples);
+    #[cfg(any(target_os = "android", target_os = "ios"))]
+    let safe_area = mobile_window_safe_area(&window);
     Ok(WgpuState {
         context,
         window,
         surface,
         config,
         msaa,
+        #[cfg(any(target_os = "android", target_os = "ios"))]
+        safe_area,
     })
 }
 
@@ -1789,9 +1803,7 @@ impl Surface for MobileWgpuSurface {
         self.runtime
             .state
             .as_ref()
-            .map_or_else(SafeAreaInsets::default, |state| {
-                mobile_window_safe_area(&state.window)
-            })
+            .map_or_else(SafeAreaInsets::default, |state| state.safe_area)
     }
 
     fn host_capabilities(&self) -> super::HostCapabilities {

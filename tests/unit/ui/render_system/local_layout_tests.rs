@@ -332,7 +332,7 @@ fn structural_viewport_pending_and_flex_changes_force_complete_solves() {
                 app.world.get_mut::<Style>(leaf).unwrap().layout.position = Position::Absolute;
             }
             5 => {
-                app.world.insert(leaf, RespectSafeArea);
+                app.world.insert(leaf, RespectSafeArea::default());
                 app.world
                     .insert_resource(crate::surface::SafeAreaInsets::default());
                 app.compose(leaf, |cx| {
@@ -451,7 +451,7 @@ fn content_box_changes_keep_follower_publication() {
                     top: 6,
                     bg_color: Color::rgb(30, 40, 100)
                 ) [
-                    RespectSafeArea,
+                    RespectSafeArea::default(),
                 ]
                 View (id: "follower", border_width: 1, border_color: Color::rgb(0, 180, 20)) [
                     FollowBounds::new(id("source")).with_content(true),
@@ -499,7 +499,7 @@ fn effective_safe_area_inputs_match_complete_layout() {
     app.compose(root, |cx| {
         ui! {
             View (id: "leaf", width: 40, height: 30, position: Position::Absolute) [
-                RespectSafeArea,
+                RespectSafeArea::default(),
             ]
         }
     });

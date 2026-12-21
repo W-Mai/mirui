@@ -64,7 +64,17 @@ macro_rules! enchant_table {
 enchant_table! {
     IgnoreHitTest => (false, false, &[]),
     HitTarget => (false, false, &[]),
-    RespectSafeArea => (false, false, &[]),
+    RespectSafeArea => (
+        false,
+        false,
+        &[
+            arg("mode", Enum),
+            arg("top", Bool),
+            arg("right", Bool),
+            arg("bottom", Bool),
+            arg("left", Bool),
+        ]
+    ),
     Focusable => (false, false, &[]),
     PointerFocus => (false, false, &[arg("mode", Enum)]),
     UserState => (false, false, &[arg("state", Enum)]),

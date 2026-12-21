@@ -1165,7 +1165,8 @@ impl<B: Surface, F: RendererFactory<B>> App<B, F> {
             })
             .id();
         self.world.insert(entity, crate::ui::IgnoreHitTest);
-        self.world.insert(entity, crate::ui::RespectSafeArea);
+        self.world
+            .insert(entity, crate::ui::RespectSafeArea::default());
         RootBuilder { app: self, entity }
     }
 
@@ -1263,6 +1264,12 @@ impl<B: Surface, F: RendererFactory<B>> RootBuilder<'_, B, F> {
         self.app
             .world
             .remove::<crate::ui::RespectSafeArea>(self.entity);
+        self
+    }
+
+    /// Customize how the root applies surface safe-area insets (mode and enabled edges).
+    pub fn safe_area(self, policy: crate::ui::RespectSafeArea) -> Self {
+        self.app.world.insert(self.entity, policy);
         self
     }
 

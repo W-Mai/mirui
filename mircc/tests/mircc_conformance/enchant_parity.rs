@@ -41,7 +41,7 @@ fixture! {
                 View (id: "markers", frame: (20, 20)) [
                     IgnoreHitTest,
                     HitTarget,
-                    RespectSafeArea,
+                    RespectSafeArea::additive().top_only(),
                     Focusable,
                     PointerFocus::Preserve,
                     UserState::Errored,
@@ -234,6 +234,10 @@ fn built_in_enchants_mount_with_native_component_and_pixel_parity() {
                 .unwrap()
                 .transition
                 .is_some()
+        );
+        assert_eq!(
+            *world.get::<RespectSafeArea>(find("markers")).unwrap(),
+            RespectSafeArea::additive().top_only()
         );
         assert_eq!(world.get::<NodeOpacity>(card).unwrap().0, 190);
         let label = world.get::<Text>(find("label")).unwrap();

@@ -146,6 +146,39 @@ pub struct SafeAreaInsets {
     pub left: Fixed,
 }
 
+/// Reactive safe-area insets published by [`App`][crate::app::App].
+///
+/// Updates automatically whenever [`Surface::safe_area_insets`] changes so
+/// `#[compose]` views can subscribe via `res!(SafeAreaSignal).get()`.
+#[mirui::native(opaque, resource)]
+#[derive(Clone)]
+pub struct SafeAreaSignal(crate::core::reactive::Signal<SafeAreaInsets>);
+
+#[mirui::native]
+impl SafeAreaSignal {
+    pub(crate) fn new(initial: SafeAreaInsets) -> Self {
+        Self(crate::core::reactive::Signal::new(initial))
+    }
+
+    /// Read the current safe-area insets and subscribe the active reactive owner.
+    pub fn get(&self) -> SafeAreaInsets {
+        self.0.get()
+    }
+
+    /// Read the current safe-area insets without creating a reactive dependency.
+    pub fn get_untracked(&self) -> SafeAreaInsets {
+        self.0.get_untracked()
+    }
+
+    pub(crate) fn publish(&self, next: SafeAreaInsets) -> bool {
+        if self.0.get_untracked() == next {
+            return false;
+        }
+        self.0.set(next);
+        true
+    }
+}
+
 /// Most recent input modality observed by the host or application.
 #[mirui::native]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]

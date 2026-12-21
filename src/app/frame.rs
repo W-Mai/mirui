@@ -68,6 +68,9 @@ impl<B: Surface, F: RendererFactory<B>> App<B, F> {
                 .world
                 .resource_mut::<crate::surface::SafeAreaInsets>()
                 .expect("App always owns SafeAreaInsets") = safe_area;
+            if let Some(signal) = self.world.resource::<crate::surface::SafeAreaSignal>() {
+                signal.publish(safe_area);
+            }
         }
         if let Some(info) = self.world.resource_mut::<crate::surface::DisplayInfo>() {
             *info = self.backend.display_info();

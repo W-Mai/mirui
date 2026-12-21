@@ -975,7 +975,7 @@ fn safe_area_is_minimum_root_padding() {
     let root = widget(&mut world, 64);
     let child = widget(&mut world, 10);
     world.insert(root, Children(vec![child]));
-    world.insert(root, super::super::RespectSafeArea);
+    world.insert(root, super::super::RespectSafeArea::default());
     world.insert_resource(crate::surface::SafeAreaInsets {
         top: Fixed::from_int(7),
         right: Fixed::from_int(3),
@@ -1002,7 +1002,7 @@ fn authored_padding_larger_than_safe_area_is_preserved() {
     let root = widget(&mut world, 64);
     let child = widget(&mut world, 10);
     world.insert(root, Children(vec![child]));
-    world.insert(root, super::super::RespectSafeArea);
+    world.insert(root, super::super::RespectSafeArea::default());
     world.get_mut::<Style>(root).unwrap().layout.padding = crate::ui::layout::Padding::all(13);
     world.insert_resource(crate::surface::SafeAreaInsets {
         top: Fixed::from_int(7),
@@ -1017,6 +1017,133 @@ fn authored_padding_larger_than_safe_area_is_preserved() {
         world.get::<super::super::ComputedRect>(child).unwrap().0,
         Rect::new(13, 13, 10, 10)
     );
+}
+
+#[test]
+fn safe_area_additive_mode_and_per_edge_masks_update_incrementally() {
+    let mut world = World::new();
+    let root = widget(&mut world, 80);
+    let child = widget(&mut world, 10);
+    world.insert(root, Children(vec![child]));
+    world.get_mut::<Style>(root).unwrap().layout.padding = crate::ui::layout::Padding::all(4);
+    world.insert_resource(crate::surface::SafeAreaInsets {
+        top: Fixed::from_int(7),
+        right: Fixed::from_int(3),
+        bottom: Fixed::from_int(5),
+        left: Fixed::from_int(11),
+    });
+
+    // Additive mode on all four edges: child placed at (4+11, 4+7) = (15, 11).
+    world.insert(root, super::super::RespectSafeArea::additive());
+    try_update_layout(&mut world, root, &Viewport::new(80, 80, Fixed::ONE)).unwrap();
+    assert_eq!(
+        world.get::<super::super::ComputedRect>(child).unwrap().0,
+        Rect::new(15, 11, 10, 10)
+    );
+
+    // Mutate RespectSafeArea in-place to top_only(): left drops back to authored 4, top stays 4+7=11.
+    *world
+        .get_mut::<super::super::RespectSafeArea>(root)
+        .unwrap() = super::super::RespectSafeArea::additive().top_only();
+    try_update_layout(&mut world, root, &Viewport::new(80, 80, Fixed::ONE)).unwrap();
+    assert_eq!(
+        world.get::<super::super::ComputedRect>(child).unwrap().0,
+        Rect::new(4, 11, 10, 10)
+    );
+
+    // Mutate to horizontal() Minimum mode: left = max(4, 11) = 11, top = authored 4.
+    *world
+        .get_mut::<super::super::RespectSafeArea>(root)
+        .unwrap() = super::super::RespectSafeArea::minimum().horizontal();
+    try_update_layout(&mut world, root, &Viewport::new(80, 80, Fixed::ONE)).unwrap();
+    assert_eq!(
+        world.get::<super::super::ComputedRect>(child).unwrap().0,
+        Rect::new(11, 4, 10, 10)
+    );
+}
+
+#[test]
+fn safe_area_signal_and_root_builder_safe_area_propagate_surface_inset_changes() {
+    use crate::app::App;
+    use crate::render::RenderError;
+    use crate::render::factory::{DefaultRenderer, SwRendererFactory};
+    use crate::render::texture::{ColorFormat, Texture};
+    use crate::surface::{
+        DisplayInfo, FramebufferAccess, InputEvent, SafeAreaInsets, SafeAreaSignal, Surface,
+    };
+    use crate::types::PhysicalRect;
+    use alloc::rc::Rc;
+    use core::cell::Cell;
+
+    struct DynamicInsetSurface {
+        buf: alloc::vec::Vec<u8>,
+        insets: Rc<Cell<SafeAreaInsets>>,
+    }
+    impl DefaultRenderer for DynamicInsetSurface {
+        type Factory = SwRendererFactory;
+        fn default_renderer(&self) -> Self::Factory {
+            SwRendererFactory::platform_default()
+        }
+    }
+    impl Surface for DynamicInsetSurface {
+        fn display_info(&self) -> DisplayInfo {
+            DisplayInfo {
+                width: 64,
+                height: 64,
+                scale: Fixed::ONE,
+                format: ColorFormat::RGBA8888,
+            }
+        }
+        fn safe_area_insets(&self) -> SafeAreaInsets {
+            self.insets.get()
+        }
+        fn flush(&mut self, _: PhysicalRect) -> Result<(), RenderError> {
+            Ok(())
+        }
+        fn poll_event(&mut self) -> Option<InputEvent> {
+            None
+        }
+    }
+    impl FramebufferAccess for DynamicInsetSurface {
+        fn framebuffer(&mut self) -> Texture<'_> {
+            Texture::new(&mut self.buf, 64, 64, ColorFormat::RGBA8888).unwrap()
+        }
+    }
+
+    let insets = Rc::new(Cell::new(SafeAreaInsets {
+        top: Fixed::from_int(6),
+        right: Fixed::ZERO,
+        bottom: Fixed::ZERO,
+        left: Fixed::from_int(4),
+    }));
+    let surface = DynamicInsetSurface {
+        buf: alloc::vec![0u8; 64 * 64 * 4],
+        insets: insets.clone(),
+    };
+    let mut app = App::builder(surface).manual_clock().build();
+    let root = app
+        .spawn_root()
+        .safe_area(super::super::RespectSafeArea::additive().top_only())
+        .id();
+    assert_eq!(
+        *app.world
+            .get::<super::super::RespectSafeArea>(root)
+            .unwrap(),
+        super::super::RespectSafeArea::additive().top_only()
+    );
+    let signal = app.world.resource::<SafeAreaSignal>().unwrap().clone();
+    assert_eq!(signal.get_untracked().top, Fixed::from_int(6));
+
+    let next = SafeAreaInsets {
+        top: Fixed::from_int(14),
+        right: Fixed::from_int(2),
+        bottom: Fixed::from_int(8),
+        left: Fixed::from_int(10),
+    };
+    insets.set(next);
+    app.step();
+    assert_eq!(signal.get_untracked(), next);
+    assert_eq!(*app.world.resource::<SafeAreaInsets>().unwrap(), next);
 }
 
 #[test]

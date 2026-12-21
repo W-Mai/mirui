@@ -463,22 +463,34 @@ fn refresh_layout_children(
 
 fn layout_style(world: &World, entity: Entity, mut layout: LayoutStyle) -> LayoutStyle {
     ui::widgets::follow_bounds::layout_style(world, entity, &mut layout);
-    if world.get::<ui::RespectSafeArea>(entity).is_none() {
+    let Some(policy) = world.get::<ui::RespectSafeArea>(entity).copied() else {
         return layout;
-    }
+    };
     let Some(insets) = world.resource::<crate::surface::SafeAreaInsets>().copied() else {
         return layout;
     };
-    layout.padding.top = safe_area_padding(layout.padding.top, insets.top);
-    layout.padding.right = safe_area_padding(layout.padding.right, insets.right);
-    layout.padding.bottom = safe_area_padding(layout.padding.bottom, insets.bottom);
-    layout.padding.left = safe_area_padding(layout.padding.left, insets.left);
+    if policy.top {
+        layout.padding.top = safe_area_padding(layout.padding.top, insets.top, policy.mode);
+    }
+    if policy.right {
+        layout.padding.right = safe_area_padding(layout.padding.right, insets.right, policy.mode);
+    }
+    if policy.bottom {
+        layout.padding.bottom =
+            safe_area_padding(layout.padding.bottom, insets.bottom, policy.mode);
+    }
+    if policy.left {
+        layout.padding.left = safe_area_padding(layout.padding.left, insets.left, policy.mode);
+    }
     layout
 }
 
-fn safe_area_padding(authored: Dimension, inset: Fixed) -> Dimension {
+fn safe_area_padding(authored: Dimension, inset: Fixed, mode: ui::SafeAreaMode) -> Dimension {
     match authored {
-        Dimension::Px(value) => Dimension::Px(value.max(inset)),
+        Dimension::Px(value) => match mode {
+            ui::SafeAreaMode::Minimum => Dimension::Px(value.max(inset)),
+            ui::SafeAreaMode::Additive => Dimension::Px(value + inset),
+        },
         Dimension::Auto | Dimension::Content => Dimension::Px(inset),
         Dimension::Percent(_) => authored,
     }
@@ -1126,7 +1138,7 @@ fn build_initial_layout_snapshot(
         valid: false,
         bindings_pending: false,
         scroll_config_revision: [0; 2],
-        maintenance_revisions: [0; 6],
+        maintenance_revisions: [0; 7],
         font_inputs: FontInputs::default(),
         text_inputs: None,
         layout_tree,
@@ -1796,7 +1808,7 @@ pub(crate) struct LayoutSnapshot {
     pub(super) valid: bool,
     pub(super) bindings_pending: bool,
     scroll_config_revision: [u64; 2],
-    pub(super) maintenance_revisions: [u64; 6],
+    pub(super) maintenance_revisions: [u64; 7],
     font_inputs: FontInputs,
     text_inputs: Option<TextInputRevisions>,
     pub(crate) layout_tree: LayoutNode,
@@ -1865,9 +1877,10 @@ impl LayoutSnapshot {
         world.watch_component_revision::<ui::branch::CachedBranchVisibility>();
         world.watch_component_revision::<Widget>();
         world.watch_component_revision::<Style>();
+        world.watch_component_revision::<ui::RespectSafeArea>();
     }
 
-    fn maintenance_revisions(world: &World) -> [u64; 6] {
+    fn maintenance_revisions(world: &World) -> [u64; 7] {
         [
             world.component_revision::<Children>(),
             world.component_revision::<Parent>(),
@@ -1875,6 +1888,7 @@ impl LayoutSnapshot {
             world.component_revision::<ui::branch::CachedBranchVisibility>(),
             world.component_membership_revision::<Widget>(),
             world.component_membership_revision::<Style>(),
+            world.component_revision::<ui::RespectSafeArea>(),
         ]
     }
 

@@ -100,11 +100,89 @@ pub(crate) mod defaults;
 
 impl crate::ecs::Component for Widget {}
 
-/// Applies the surface safe area as minimum layout padding for this entity.
+/// How [`RespectSafeArea`] combines surface safe-area insets with authored layout padding.
+#[mirui::native]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum SafeAreaMode {
+    /// Use `max(authored_padding, inset)` on each enabled edge (default).
+    #[default]
+    Minimum,
+    /// Add `authored_padding + inset` on each enabled edge.
+    Additive,
+}
+
+/// Applies the surface safe area to layout padding on selected edges.
 #[crate::component]
 #[mirui::native(component)]
-#[derive(Clone, Copy, Debug, Default)]
-pub struct RespectSafeArea;
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct RespectSafeArea {
+    pub mode: SafeAreaMode,
+    pub top: bool,
+    pub right: bool,
+    pub bottom: bool,
+    pub left: bool,
+}
+
+#[mirui::native]
+impl Default for RespectSafeArea {
+    fn default() -> Self {
+        Self::minimum()
+    }
+}
+
+#[mirui::native]
+impl RespectSafeArea {
+    /// Minimum-mode safe area on all four edges (`max(padding, inset)`).
+    pub const fn minimum() -> Self {
+        Self {
+            mode: SafeAreaMode::Minimum,
+            top: true,
+            right: true,
+            bottom: true,
+            left: true,
+        }
+    }
+
+    /// Additive-mode safe area on all four edges (`padding + inset`).
+    pub const fn additive() -> Self {
+        Self {
+            mode: SafeAreaMode::Additive,
+            top: true,
+            right: true,
+            bottom: true,
+            left: true,
+        }
+    }
+
+    /// Select which edges apply safe-area insets.
+    pub const fn edges(mut self, top: bool, right: bool, bottom: bool, left: bool) -> Self {
+        self.top = top;
+        self.right = right;
+        self.bottom = bottom;
+        self.left = left;
+        self
+    }
+
+    /// Apply safe-area insets only to the top edge (status bar / notch).
+    pub const fn top_only(self) -> Self {
+        self.edges(true, false, false, false)
+    }
+
+    /// Apply safe-area insets only to the bottom edge (home indicator).
+    pub const fn bottom_only(self) -> Self {
+        self.edges(false, false, true, false)
+    }
+
+    /// Apply safe-area insets only to left and right edges (landscape cutouts).
+    pub const fn horizontal(self) -> Self {
+        self.edges(false, true, false, true)
+    }
+
+    /// Apply safe-area insets only to top and bottom edges.
+    pub const fn vertical(self) -> Self {
+        self.edges(true, false, true, false)
+    }
+}
 
 #[doc(hidden)]
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]

@@ -564,9 +564,7 @@ impl Surface for SoftwareUploadSurface {
         self.runtime
             .state
             .as_ref()
-            .map_or_else(SafeAreaInsets::default, |state| {
-                super::wgpu_surface::mobile_window_safe_area(&state.window)
-            })
+            .map_or_else(SafeAreaInsets::default, |state| state.safe_area)
     }
 
     fn host_capabilities(&self) -> super::HostCapabilities {

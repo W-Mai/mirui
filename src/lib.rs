@@ -390,7 +390,9 @@ pub mod prelude {
         all(feature = "nuttx", target_os = "nuttx"),
     ))]
     pub use crate::surface::{DisplayDeviceBuilder, DisplayDeviceOptions};
-    pub use crate::surface::{HostCapabilities, InputDeviceKind, SafeAreaInsets, Surface};
+    pub use crate::surface::{
+        HostCapabilities, InputDeviceKind, SafeAreaInsets, SafeAreaSignal, Surface,
+    };
     #[cfg(feature = "std")]
     pub use crate::surface::{
         Msaa, MsaaSurfaceBuilder, VsyncSurfaceBuilder, WindowMode, WindowOptions,
@@ -414,7 +416,7 @@ pub mod prelude {
     };
     pub use crate::ui::{
         ClassList, FontSize, HitTarget, InteractionFeedback, NodeOpacity, Prop, RespectSafeArea,
-        Style, StylePreset, StyleSheet, StyleSheetPlugin, Widget,
+        SafeAreaMode, Style, StylePreset, StyleSheet, StyleSheetPlugin, Widget,
     };
     pub use crate::ui::{WidgetMut, property};
 
