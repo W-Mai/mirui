@@ -602,3 +602,175 @@ fn solve_fixed_box_leaf_matches_compute_layout_across_containers_and_rejects_mov
         .is_none()
     );
 }
+
+#[test]
+fn wrapped_row_measures_multiline_height_for_px_percent_auto_and_resize() {
+    // 1. Static Px width: 320px fits 3 items (100+10+100+10+100 = 320), 5 items -> 2 rows = 90px.
+    let mut root = LayoutNode::new(LayoutStyle {
+        direction: FlexDirection::Column,
+        width: Dimension::px(400),
+        height: Dimension::px(400),
+        ..Default::default()
+    });
+    let mut px_wrap = LayoutNode::new(LayoutStyle {
+        direction: FlexDirection::Row,
+        wrap: FlexWrap::Wrap,
+        width: Dimension::px(320),
+        height: Dimension::Auto,
+        column_gap: Dimension::px(10),
+        row_gap: Dimension::px(10),
+        ..Default::default()
+    });
+    for _ in 0..5 {
+        px_wrap.add_child(LayoutNode::new(LayoutStyle {
+            width: Dimension::px(100),
+            height: Dimension::px(40),
+            ..Default::default()
+        }));
+    }
+    let footer = LayoutNode::new(LayoutStyle {
+        width: Dimension::px(200),
+        height: Dimension::px(24),
+        ..Default::default()
+    });
+    root.add_child(px_wrap);
+    root.add_child(footer);
+
+    let allocs = crate::test_support::tracked_allocations(|| {
+        compute_layout(&mut root, 0.into(), 0.into(), 400.into(), 400.into());
+    });
+    assert_eq!(allocs, 0);
+    assert_eq!(root.children[0].rect, Rect::new(0, 0, 320, 90));
+    assert_eq!(root.children[1].rect, Rect::new(0, 90, 200, 24));
+
+    // 2. Percent (Dimension::FULL) width inside nested Auto Column + resize across viewports.
+    let mut page = LayoutNode::new(LayoutStyle {
+        direction: FlexDirection::Column,
+        width: Dimension::FULL,
+        height: Dimension::FULL,
+        ..Default::default()
+    });
+    let mut panel = LayoutNode::new(LayoutStyle {
+        direction: FlexDirection::Column,
+        width: Dimension::FULL,
+        height: Dimension::Auto,
+        padding: Padding::all(10),
+        row_gap: Dimension::px(8),
+        ..Default::default()
+    });
+    let mut grid = LayoutNode::new(LayoutStyle {
+        direction: FlexDirection::Row,
+        wrap: FlexWrap::Wrap,
+        width: Dimension::FULL,
+        height: Dimension::Auto,
+        column_gap: Dimension::px(10),
+        row_gap: Dimension::px(10),
+        ..Default::default()
+    });
+    for _ in 0..5 {
+        grid.add_child(LayoutNode::new(LayoutStyle {
+            width: Dimension::px(100),
+            height: Dimension::px(40),
+            ..Default::default()
+        }));
+    }
+    panel.add_child(grid);
+    panel.add_child(LayoutNode::new(LayoutStyle {
+        width: Dimension::px(80),
+        height: Dimension::px(20),
+        ..Default::default()
+    }));
+    page.add_child(panel);
+    page.add_child(LayoutNode::new(LayoutStyle {
+        width: Dimension::px(100),
+        height: Dimension::px(30),
+        ..Default::default()
+    }));
+
+    // At 340px wide: panel inner width = 320 -> 2 rows (90px); panel = 10 + 90 + 8 + 20 + 10 = 138px.
+    compute_layout(&mut page, 0.into(), 0.into(), 340.into(), 500.into());
+    assert_eq!(page.children[0].children[0].rect.h, Fixed::from_int(90));
+    assert_eq!(page.children[0].rect.h, Fixed::from_int(138));
+    assert_eq!(page.children[1].rect.y, Fixed::from_int(138));
+
+    // Narrow to 230px: panel inner width = 210 -> 2 per row = 3 rows (40*3 + 10*2 = 140px).
+    compute_layout(&mut page, 0.into(), 0.into(), 230.into(), 500.into());
+    assert_eq!(page.children[0].children[0].rect.h, Fixed::from_int(140));
+    assert_eq!(page.children[0].rect.h, Fixed::from_int(188));
+    assert_eq!(page.children[1].rect.y, Fixed::from_int(188));
+
+    // Widen to 600px: panel inner width = 580 -> all 5 fit on 1 row (40px), no stale hint leak!
+    compute_layout(&mut page, 0.into(), 0.into(), 600.into(), 500.into());
+    assert_eq!(page.children[0].children[0].rect.h, Fixed::from_int(40));
+    assert_eq!(page.children[0].rect.h, Fixed::from_int(88));
+    assert_eq!(page.children[1].rect.y, Fixed::from_int(88));
+}
+
+#[test]
+fn wrapped_auto_row_in_centered_column_and_wrapped_column_measure_cross_size() {
+    // Auto-width wrapped Row inside Column(align: Center) compresses to 210px and wraps to 3 rows.
+    let mut col = LayoutNode::new(LayoutStyle {
+        direction: FlexDirection::Column,
+        align: AlignItems::Center,
+        width: Dimension::px(210),
+        height: Dimension::px(300),
+        ..Default::default()
+    });
+    let mut chips = LayoutNode::new(LayoutStyle {
+        direction: FlexDirection::Row,
+        wrap: FlexWrap::Wrap,
+        column_gap: Dimension::px(10),
+        row_gap: Dimension::px(6),
+        ..Default::default()
+    });
+    for _ in 0..5 {
+        chips.add_child(LayoutNode::new(LayoutStyle {
+            width: Dimension::px(100),
+            height: Dimension::px(20),
+            ..Default::default()
+        }));
+    }
+    col.add_child(chips);
+    col.add_child(LayoutNode::new(LayoutStyle {
+        width: Dimension::px(50),
+        height: Dimension::px(15),
+        ..Default::default()
+    }));
+    compute_layout(&mut col, 0.into(), 0.into(), 210.into(), 300.into());
+    assert_eq!(col.children[0].rect, Rect::new(0, 0, 210, 72));
+    assert_eq!(col.children[1].rect.y, Fixed::from_int(72));
+
+    // Symmetric Column + Wrap inside Row: height 100px fits 2 items (40+10+40 = 90), 5 items -> 3 cols.
+    let mut outer_row = LayoutNode::new(LayoutStyle {
+        direction: FlexDirection::Row,
+        width: Dimension::px(400),
+        height: Dimension::px(100),
+        ..Default::default()
+    });
+    let mut wrap_col = LayoutNode::new(LayoutStyle {
+        direction: FlexDirection::Column,
+        wrap: FlexWrap::Wrap,
+        height: Dimension::FULL,
+        width: Dimension::Auto,
+        row_gap: Dimension::px(10),
+        column_gap: Dimension::px(8),
+        ..Default::default()
+    });
+    for _ in 0..5 {
+        wrap_col.add_child(LayoutNode::new(LayoutStyle {
+            width: Dimension::px(30),
+            height: Dimension::px(40),
+            ..Default::default()
+        }));
+    }
+    outer_row.add_child(wrap_col);
+    outer_row.add_child(LayoutNode::new(LayoutStyle {
+        width: Dimension::px(20),
+        height: Dimension::px(20),
+        ..Default::default()
+    }));
+    compute_layout(&mut outer_row, 0.into(), 0.into(), 400.into(), 100.into());
+    // 3 columns of 30px + 2 gaps of 8px = 106px.
+    assert_eq!(outer_row.children[0].rect, Rect::new(0, 0, 106, 100));
+    assert_eq!(outer_row.children[1].rect.x, Fixed::from_int(106));
+}

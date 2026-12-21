@@ -208,6 +208,7 @@ impl LayoutFlags {
     const HAS_INTRINSIC_HEIGHT: u16 = 1 << 6;
     const HAS_CONTENT_WIDTH: u16 = 1 << 7;
     const HAS_CONTENT_HEIGHT: u16 = 1 << 8;
+    pub(crate) const HAS_WRAP_MAIN: u16 = 1 << 9;
 
     #[inline]
     pub(crate) const fn contains(self, bit: u16) -> bool {
@@ -234,6 +235,7 @@ pub struct LayoutNode {
     content_width: Fixed,
     content_height: Fixed,
     pub(crate) min_content_width: Fixed,
+    pub(crate) wrap_main_size: Fixed,
     pub(crate) flags: LayoutFlags,
 }
 
@@ -249,6 +251,7 @@ impl LayoutNode {
             content_width: Fixed::ZERO,
             content_height: Fixed::ZERO,
             min_content_width: Fixed::ZERO,
+            wrap_main_size: Fixed::ZERO,
             flags: LayoutFlags::default(),
         }
     }

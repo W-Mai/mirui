@@ -178,15 +178,24 @@ pub(crate) fn solve_fixed_box_leaf(
 }
 
 pub fn compute_layout(node: &mut LayoutNode, x: Fixed, y: Fixed, avail_w: Fixed, avail_h: Fixed) {
-    measure_node(node);
-    compute_node(node, x, y, avail_w, avail_h, true);
+    const MAX_WRAP_PASSES: usize = 4;
+    for pass in 0..MAX_WRAP_PASSES {
+        measure_node(node, pass == 0);
+        if !compute_node(node, x, y, avail_w, avail_h, true) {
+            break;
+        }
+    }
 }
 
-fn measure_node(node: &mut LayoutNode) {
+fn measure_node(node: &mut LayoutNode, reset_wrap_hints: bool) {
     node.clear_content_measure();
     node.min_content_width = Fixed::ZERO;
     node.flags.set(LayoutFlags::FLEX_WIDTH, false);
     node.flags.set(LayoutFlags::FLEX_HEIGHT, false);
+    if reset_wrap_hints {
+        node.flags.set(LayoutFlags::HAS_WRAP_MAIN, false);
+        node.wrap_main_size = Fixed::ZERO;
+    }
 
     if node.children.is_empty() {
         let mut compressible = false;
@@ -212,10 +221,11 @@ fn measure_node(node: &mut LayoutNode) {
     }
 
     for child in &mut node.children {
-        measure_node(child);
+        measure_node(child, reset_wrap_hints);
     }
 
     let dir = node.style.direction;
+    let is_wrap = node.style.wrap == FlexWrap::Wrap;
     let scrolls_x = node.flags.contains(LayoutFlags::SCROLLS_X);
     let mut flow_count = 0usize;
     let mut inner_w = Fixed::ZERO;
@@ -271,7 +281,11 @@ fn measure_node(node: &mut LayoutNode) {
         match dir {
             FlexDirection::Row => {
                 inner_w += child_w;
-                min_inner_w += child_min_w;
+                if is_wrap {
+                    min_inner_w = min_inner_w.max(child_min_w);
+                } else {
+                    min_inner_w += child_min_w;
+                }
                 inner_h = inner_h.max(child_h);
             }
             FlexDirection::Column => {
@@ -299,7 +313,9 @@ fn measure_node(node: &mut LayoutNode) {
                 if let Dimension::Px(gap) = node.style.column_gap {
                     let gap_w = gap.max(Fixed::ZERO) * gaps;
                     inner_w += gap_w;
-                    min_inner_w += gap_w;
+                    if !is_wrap {
+                        min_inner_w += gap_w;
+                    }
                 }
             }
             FlexDirection::Column => {
@@ -313,6 +329,24 @@ fn measure_node(node: &mut LayoutNode) {
 
     let pad_x = static_px(node.style.padding.left) + static_px(node.style.padding.right);
     let pad_y = static_px(node.style.padding.top) + static_px(node.style.padding.bottom);
+
+    if is_wrap && matches!(dir, FlexDirection::Row | FlexDirection::Column) {
+        let is_row = dir == FlexDirection::Row;
+        let known_main = if node.flags.contains(LayoutFlags::HAS_WRAP_MAIN) {
+            Some(node.wrap_main_size)
+        } else {
+            static_wrap_main_bound(node, is_row, if is_row { pad_x } else { pad_y })
+        };
+        if let Some(main_size) = known_main {
+            let wrapped_cross = measure_wrapped_cross(node, is_row, main_size);
+            if is_row {
+                inner_h = wrapped_cross;
+            } else {
+                inner_w = wrapped_cross;
+            }
+        }
+    }
+
     let total_w = inner_w + pad_x;
     let total_h = inner_h + pad_y;
 
@@ -352,6 +386,126 @@ fn measure_node(node: &mut LayoutNode) {
     }
     node.flags
         .set(LayoutFlags::COMPRESSIBLE_WIDTH, compressible);
+}
+
+fn static_wrap_main_bound(node: &LayoutNode, is_row: bool, pad_main: Fixed) -> Option<Fixed> {
+    let (pad_start, pad_end, main_dim, min_dim, max_dim) = if is_row {
+        (
+            node.style.padding.left,
+            node.style.padding.right,
+            node.style.width,
+            node.style.min_width,
+            node.style.max_width,
+        )
+    } else {
+        (
+            node.style.padding.top,
+            node.style.padding.bottom,
+            node.style.height,
+            node.style.min_height,
+            node.style.max_height,
+        )
+    };
+    if matches!(pad_start, Dimension::Percent(_)) || matches!(pad_end, Dimension::Percent(_)) {
+        return None;
+    }
+    let outer = match (main_dim, max_dim) {
+        (Dimension::Px(v), _) => {
+            let min_v = static_min_bound(min_dim, None);
+            let max_v = match max_dim {
+                Dimension::Px(m) => m.max(min_v),
+                _ => Fixed::MAX,
+            };
+            v.min(max_v).max(min_v)
+        }
+        (_, Dimension::Px(m)) => m.max(static_min_bound(min_dim, None)),
+        _ => return None,
+    };
+    Some((outer - pad_main).max(Fixed::ZERO))
+}
+
+/// Single-pass zero-alloc line packing for a `FlexWrap::Wrap` container at a
+/// known inner main-axis size, returning its wrapped cross-axis inner extent.
+fn measure_wrapped_cross(node: &LayoutNode, is_row: bool, main_size: Fixed) -> Fixed {
+    let main_gap = if is_row {
+        node.style.column_gap.resolve(main_size)
+    } else {
+        node.style.row_gap.resolve(main_size)
+    }
+    .unwrap_or(Fixed::ZERO)
+    .max(Fixed::ZERO);
+    let cross_gap = static_px(if is_row {
+        node.style.row_gap
+    } else {
+        node.style.column_gap
+    });
+
+    let mut total_cross = Fixed::ZERO;
+    let mut line_count = 0usize;
+    let mut used_main = Fixed::ZERO;
+    let mut line_cross = Fixed::ZERO;
+    let mut item_count = 0usize;
+
+    for child in &node.children {
+        if child.style.position == Position::Absolute {
+            continue;
+        }
+        let basis = wrap_basis_main(child, is_row, main_size);
+        let candidate = if item_count == 0 {
+            basis
+        } else {
+            used_main + main_gap + basis
+        };
+        if item_count > 0 && candidate > main_size {
+            total_cross += line_cross;
+            line_count += 1;
+            used_main = basis;
+            line_cross = child_measured_cross_for_wrap(child, is_row);
+            item_count = 1;
+        } else {
+            used_main = candidate;
+            line_cross = line_cross.max(child_measured_cross_for_wrap(child, is_row));
+            item_count += 1;
+        }
+    }
+    if item_count > 0 {
+        total_cross += line_cross;
+        line_count += 1;
+    }
+    if line_count > 1 {
+        total_cross += cross_gap * ((line_count as i32) - 1);
+    }
+    total_cross
+}
+
+fn child_measured_cross_for_wrap(child: &LayoutNode, is_row: bool) -> Fixed {
+    if is_row {
+        let child_flex_y =
+            child.style.height == Dimension::Auto && child.flags.contains(LayoutFlags::FLEX_HEIGHT);
+        if child_flex_y {
+            static_min_bound(child.style.min_height, child.measured_height())
+        } else {
+            static_child_extent(
+                child.style.height,
+                child.style.min_height,
+                child.style.max_height,
+                child.measured_height(),
+            )
+        }
+    } else {
+        let child_flex_x =
+            child.style.width == Dimension::Auto && child.flags.contains(LayoutFlags::FLEX_WIDTH);
+        if child_flex_x {
+            static_min_bound(child.style.min_width, child.measured_width())
+        } else {
+            static_child_extent(
+                child.style.width,
+                child.style.min_width,
+                child.style.max_width,
+                child.measured_width(),
+            )
+        }
+    }
 }
 
 fn static_px(dim: Dimension) -> Fixed {
@@ -396,7 +550,7 @@ fn compute_node(
     avail_w: Fixed,
     avail_h: Fixed,
     resolve_self: bool,
-) {
+) -> bool {
     let natural_w = if resolve_self {
         resolve_dimension(node.style.width, avail_w, node.intrinsic_width()).unwrap_or(avail_w)
     } else {
@@ -425,20 +579,21 @@ fn compute_node(
     node.rect = Rect { x, y, w, h };
 
     if node.children.is_empty() {
-        return;
+        return false;
     }
 
     let inner = node.content_rect();
+    let mut wrap_changed = false;
 
     for child in &mut node.children {
         if child.style.position == Position::Absolute {
-            layout_absolute(child, x, y, w, h);
+            wrap_changed |= layout_absolute(child, x, y, w, h);
         }
     }
 
     if node.style.direction == FlexDirection::Stack {
-        layout_stack(node, inner);
-        return;
+        wrap_changed |= layout_stack(node, inner);
+        return wrap_changed;
     }
 
     let is_row = node.style.direction == FlexDirection::Row;
@@ -460,12 +615,56 @@ fn compute_node(
     .unwrap_or(Fixed::ZERO)
     .max(Fixed::ZERO);
 
+    let should_wrap = node.style.wrap == FlexWrap::Wrap;
+    if should_wrap && !resolve_self {
+        let cross_depends_on_content = if is_row {
+            matches!(node.style.height, Dimension::Auto | Dimension::Content)
+                || node.style.min_height == Dimension::Content
+                || node.style.max_height == Dimension::Content
+        } else {
+            matches!(node.style.width, Dimension::Auto | Dimension::Content)
+                || node.style.min_width == Dimension::Content
+                || node.style.max_width == Dimension::Content
+        };
+        if cross_depends_on_content {
+            let pad_cross = if is_row {
+                static_px(node.style.padding.top) + static_px(node.style.padding.bottom)
+            } else {
+                static_px(node.style.padding.left) + static_px(node.style.padding.right)
+            };
+            let prev_hint = if node.flags.contains(LayoutFlags::HAS_WRAP_MAIN) {
+                Some(node.wrap_main_size)
+            } else {
+                let pad_main = if is_row {
+                    static_px(node.style.padding.left) + static_px(node.style.padding.right)
+                } else {
+                    static_px(node.style.padding.top) + static_px(node.style.padding.bottom)
+                };
+                static_wrap_main_bound(node, is_row, pad_main)
+            };
+            if prev_hint != Some(main_size) {
+                let expected_cross = measure_wrapped_cross(node, is_row, main_size) + pad_cross;
+                let measured_cross = if is_row {
+                    node.content_height()
+                } else {
+                    node.content_width()
+                }
+                .unwrap_or(Fixed::ZERO);
+                if expected_cross != measured_cross {
+                    node.wrap_main_size = main_size;
+                    node.flags.set(LayoutFlags::HAS_WRAP_MAIN, true);
+                    wrap_changed = true;
+                }
+            }
+        }
+    }
+
     let axis = FlexAxis {
         is_row,
         main_size,
         cross_size,
         main_gap,
-        should_wrap: node.style.wrap == FlexWrap::Wrap,
+        should_wrap,
         scrolls_x: node.flags.contains(LayoutFlags::SCROLLS_X),
     };
     let mut line_cursor = 0usize;
@@ -475,7 +674,7 @@ fn compute_node(
         line_cursor = line.end;
     }
     if line_count == 0 {
-        return;
+        return wrap_changed;
     }
 
     line_cursor = 0;
@@ -486,7 +685,7 @@ fn compute_node(
         } else {
             cross_size
         };
-        layout_line(
+        wrap_changed |= layout_line(
             &mut node.children[line.start..line.end],
             LineLayout {
                 inner_x: inner.x,
@@ -503,6 +702,7 @@ fn compute_node(
         cross_offset += line_cross + cross_gap;
         line_cursor = line.end;
     }
+    wrap_changed
 }
 
 #[derive(Clone, Copy)]
@@ -571,7 +771,13 @@ fn next_line(children: &[LayoutNode], cursor: usize, axis: FlexAxis) -> Option<L
     })
 }
 
-pub(super) fn layout_absolute(child: &mut LayoutNode, x: Fixed, y: Fixed, w: Fixed, h: Fixed) {
+pub(super) fn layout_absolute(
+    child: &mut LayoutNode,
+    x: Fixed,
+    y: Fixed,
+    w: Fixed,
+    h: Fixed,
+) -> bool {
     let abs_x = x + child.style.left.resolve(w).unwrap_or(Fixed::ZERO);
     let abs_y = y + child.style.top.resolve(h).unwrap_or(Fixed::ZERO);
     let abs_w = constrain_size(
@@ -588,7 +794,7 @@ pub(super) fn layout_absolute(child: &mut LayoutNode, x: Fixed, y: Fixed, w: Fix
         h,
         child.intrinsic_height(),
     );
-    compute_node(child, abs_x, abs_y, abs_w, abs_h, false);
+    compute_node(child, abs_x, abs_y, abs_w, abs_h, false)
 }
 
 #[inline]
@@ -601,10 +807,11 @@ fn clamp_compressible_width(child: &LayoutNode, natural_w: Fixed, avail_w: Fixed
     }
 }
 
-fn layout_stack(node: &mut LayoutNode, inner: Rect) {
+fn layout_stack(node: &mut LayoutNode, inner: Rect) -> bool {
     let justify = node.style.justify;
     let align = node.style.align;
     let scrolls_x = node.flags.contains(LayoutFlags::SCROLLS_X);
+    let mut wrap_changed = false;
     for child in &mut node.children {
         if child.style.position == Position::Absolute {
             continue;
@@ -666,7 +873,7 @@ fn layout_stack(node: &mut LayoutNode, inner: Rect) {
             AlignItems::FlexEnd => inner.h - child_h,
             AlignItems::FlexStart | AlignItems::Stretch => Fixed::ZERO,
         };
-        compute_node(
+        wrap_changed |= compute_node(
             child,
             inner.x + offset_x,
             inner.y + offset_y,
@@ -675,9 +882,10 @@ fn layout_stack(node: &mut LayoutNode, inner: Rect) {
             false,
         );
     }
+    wrap_changed
 }
 
-fn layout_line(children: &mut [LayoutNode], layout: LineLayout) {
+fn layout_line(children: &mut [LayoutNode], layout: LineLayout) -> bool {
     let axis = layout.axis;
     let mut fixed_total = Fixed::ZERO;
     let mut grow_total = Fixed::ZERO;
@@ -726,6 +934,7 @@ fn layout_line(children: &mut [LayoutNode], layout: LineLayout) {
     let (mut offset, distributed_gap) =
         justify_spacing(layout.justify, free_space, layout.item_count);
     shrink = shrink_plan.cursor();
+    let mut wrap_changed = false;
     for child in children {
         if child.style.position == Position::Absolute {
             continue;
@@ -751,9 +960,10 @@ fn layout_line(children: &mut [LayoutNode], layout: LineLayout) {
                 main,
             )
         };
-        compute_node(child, x, y, w, h, false);
+        wrap_changed |= compute_node(child, x, y, w, h, false);
         offset += main + axis.main_gap + distributed_gap;
     }
+    wrap_changed
 }
 
 fn justify_spacing(
