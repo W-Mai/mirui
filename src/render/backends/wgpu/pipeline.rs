@@ -111,6 +111,8 @@ pub struct BlitQuadVertex {
     pub params: [f32; 4],
     /// One for premultiplied source channels, zero for straight channels.
     pub premultiplied: f32,
+    /// Normalized source UV sub-rect `(u0, v0, u_span, v_span)`.
+    pub uv_rect: [f32; 4],
 }
 
 /// `local_uvw = (lx/w, ly/w, 1/w)` where `(lx, ly)` are widget-local
@@ -364,6 +366,11 @@ fn build_pipeline(
                 offset: core::mem::offset_of!(BlitQuadVertex, premultiplied) as u64,
                 shader_location: 3,
             },
+            wgpu::VertexAttribute {
+                format: wgpu::VertexFormat::Float32x4,
+                offset: core::mem::offset_of!(BlitQuadVertex, uv_rect) as u64,
+                shader_location: 4,
+            },
         ],
     };
     let quad_sdf_vertex_layout = wgpu::VertexBufferLayout {
@@ -556,8 +563,8 @@ const _: () = {
     assert!(core::mem::size_of::<GlyphUniform>() == 80);
     assert!(core::mem::size_of::<GlyphInstance>() == 40);
     // Must match `VertexIn` in shader/blit_quad.wgsl
-    // (vec2 + vec3 + vec4 + float = 40).
-    assert!(core::mem::size_of::<BlitQuadVertex>() == 40);
+    // (vec2 + vec3 + vec4 + float + vec4 = 56).
+    assert!(core::mem::size_of::<BlitQuadVertex>() == 56);
     assert!(core::mem::size_of::<QuadSdfVertex>() == 20);
     // Must match `QuadSdf` in shader/quad_sdf.wgsl and stay 48 bytes
     // so the fill bind group's binding-1 binding-size covers it.

@@ -14,6 +14,7 @@ pub fn quad_bbox(q: &[Point; 4]) -> Rect {
 pub fn blit_quad(
     dst: &mut TexturePixelsMut<'_>,
     src: &TexturePixels<'_>,
+    src_rect: Rect,
     q: &[Point; 4],
     phys_clip: Rect,
     local_size: Point,
@@ -39,8 +40,18 @@ pub fn blit_quad(
         .max(Fixed::ZERO)
         .min(local_size.x / 2)
         .min(local_size.y / 2);
-    let src_rect = Rect::new(0, 0, src.width(), src.height());
-    let Some(forward) = Transform3D::from_quad(src_rect, q) else {
+    let (raw_sx0, raw_sy0, raw_sx1, raw_sy1) = src_rect.pixel_bounds();
+    let sx0 = raw_sx0.max(0);
+    let sy0 = raw_sy0.max(0);
+    let sx1 = raw_sx1.min(src.width() as i32);
+    let sy1 = raw_sy1.min(src.height() as i32);
+    let sw = sx1 - sx0;
+    let sh = sy1 - sy0;
+    if sw <= 0 || sh <= 0 {
+        return;
+    }
+    let unit_src = Rect::new(0, 0, sw, sh);
+    let Some(forward) = Transform3D::from_quad(unit_src, q) else {
         return;
     };
     let Some(inverse) = forward.inverse() else {
@@ -59,8 +70,6 @@ pub fn blit_quad(
         return;
     };
     let (px_x0, px_y0, px_x1, px_y1) = area.pixel_bounds();
-    let sw = src.width() as i32;
-    let sh = src.height() as i32;
     let local_scale_x = Fixed64::from_fixed(local_size.x) / Fixed64::from_int(i64::from(sw));
     let local_scale_y = Fixed64::from_fixed(local_size.y) / Fixed64::from_int(i64::from(sh));
     let half = Fixed64::from_ratio(1, 2);
@@ -122,7 +131,7 @@ pub fn blit_quad(
                         };
                         let coverage = edge_cov * corner_cov;
                         if coverage != Fixed::ZERO {
-                            let c = src.get_pixel(sx, sy);
+                            let c = src.get_pixel(sx0 + sx, sy0 + sy);
                             if c.a != 0 {
                                 #[cfg(feature = "perf")]
                                 unsafe {

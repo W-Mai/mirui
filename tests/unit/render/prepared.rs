@@ -9,6 +9,7 @@ use crate::types::{Point, Transform};
 fn command<'a>(texture: &'a Texture<'a>, pos: Point, size: Point) -> DrawCommand<'a> {
     DrawCommand::Blit {
         texture,
+        src_rect: None,
         pos,
         size,
         transform: Transform::IDENTITY,

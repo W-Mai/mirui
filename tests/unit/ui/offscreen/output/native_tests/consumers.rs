@@ -39,6 +39,7 @@ fn preview(preview: component!(), outputs: res!(Outputs<WidgetTexture>), paint: 
         transform: paint.transform(),
         quad: paint.quad(),
         texture: source.texture(),
+        src_rect: None,
         opa: 255,
         radius: Fixed::ZERO,
         composite: crate::render::command::CompositeMode::SourceOver,

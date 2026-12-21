@@ -85,6 +85,7 @@ fn nested_preparation_pins_once_and_only_begins_ready_submissions() {
     );
     let cmd = DrawCommand::Blit {
         texture: &texture,
+        src_rect: None,
         pos: Point::ZERO,
         size: Point::new(4, 4),
         transform: Transform::IDENTITY,
@@ -190,6 +191,7 @@ fn nested_routes_keep_each_prepared_request_independent() {
     );
     let command = DrawCommand::Blit {
         texture: &texture,
+        src_rect: None,
         pos: Point::ZERO,
         size: Point::new(8, 8),
         transform: Transform::IDENTITY,
@@ -300,6 +302,7 @@ fn third_party_upload_preparation_is_available_through_nested_routes() {
     let texture = Texture::from_static(&BYTES, 8, 8, ColorFormat::RGBA8888).unwrap();
     let command = DrawCommand::Blit {
         texture: &texture,
+        src_rect: None,
         pos: Point::ZERO,
         size: Point::new(8, 8),
         transform: Transform::IDENTITY,

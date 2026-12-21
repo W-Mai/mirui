@@ -30,6 +30,7 @@ pub(super) fn backdrop_snapshot(
         transform: paint.transform(),
         quad: paint.quad(),
         texture: image.texture(),
+        src_rect: None,
         opa: 255,
         radius: Fixed::ZERO,
         composite: CompositeMode::SourceOver,

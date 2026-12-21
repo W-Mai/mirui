@@ -40,6 +40,7 @@ impl SwRenderer<'_> {
         crate::trace_span!("sw.blit");
         let DrawCommand::Blit {
             texture,
+            src_rect,
             pos,
             size,
             transform,
@@ -51,6 +52,8 @@ impl SwRenderer<'_> {
         else {
             return Err(RenderError::InvalidGeometry);
         };
+        let resolved_src =
+            src_rect.unwrap_or_else(|| Rect::new(0, 0, texture.width, texture.height));
         let region = draw.texture_region().ok_or(RenderError::InvalidTexture)?;
         if region.region().is_empty() {
             return Ok(());
@@ -66,10 +69,10 @@ impl SwRenderer<'_> {
             )
         {
             let source = Rect::new(
-                -(region.region().x() as i32),
-                -(region.region().y() as i32),
-                texture.width,
-                texture.height,
+                resolved_src.x - crate::types::Fixed::from_int(region.region().x() as i32),
+                resolved_src.y - crate::types::Fixed::from_int(region.region().y() as i32),
+                resolved_src.w,
+                resolved_src.h,
             );
             self.blit_pixels_inner(
                 pixels,
@@ -102,6 +105,7 @@ impl SwRenderer<'_> {
                 self.dispatch_blit_quad_pixels(
                     &quad,
                     pixels,
+                    resolved_src,
                     size,
                     &request.clip,
                     radius,
@@ -112,6 +116,7 @@ impl SwRenderer<'_> {
                 self.dispatch_blit_quad_pixels(
                     &quad,
                     pixels,
+                    resolved_src,
                     size,
                     &request.clip,
                     radius,
@@ -126,7 +131,7 @@ impl SwRenderer<'_> {
                     super::transformed::blit_transformed(
                         &mut target,
                         pixels,
-                        &Rect::new(0, 0, texture.width, texture.height),
+                        &resolved_src,
                         area,
                         clip,
                         &physical,

@@ -1287,6 +1287,7 @@ fn routed_draws_use_resident_regions_after_native_device_loss() {
     assert!(texture.backend_target().unwrap().is_none());
     let command = DrawCommand::Blit {
         texture: &texture,
+        src_rect: None,
         pos: Point::ZERO,
         size: Point::new(4, 4),
         transform: Transform::IDENTITY,
@@ -1732,6 +1733,7 @@ fn native_sources_use_the_existing_software_blit_and_error_path() {
                 transform: Transform::IDENTITY,
                 quad: None,
                 texture,
+                src_rect: None,
                 opa: 255,
                 radius: Fixed::ZERO,
                 composite: CompositeMode::SourceOver,
@@ -1782,6 +1784,7 @@ fn software_submission_uses_pinned_native_region_without_source_access() {
     let mut software = SwRenderer::new(Texture::owned(4, 4, ColorFormat::RGBA8888).unwrap());
     let command = DrawCommand::Blit {
         texture: &source,
+        src_rect: None,
         pos: Point::ZERO,
         size: Point::new(4, 4),
         transform: Transform::IDENTITY,

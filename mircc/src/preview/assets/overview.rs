@@ -85,6 +85,7 @@ fn overview_thumb_view(comp: component!(), paint: paint!(), theme: res!(Theme)) 
                 transform: paint.transform(),
                 quad: paint.quad(),
                 texture: tex,
+                src_rect: None,
                 opa: 255,
                 radius: Fixed::ZERO,
                 composite: CompositeMode::SourceOver,

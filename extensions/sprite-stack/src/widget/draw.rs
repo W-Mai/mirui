@@ -129,6 +129,7 @@ pub(super) fn paint(sprite: &SpriteStack, paint: &mut PaintCtx<'_>) -> Result<()
                 transform: transform.compose(&layer_transform),
                 quad: None,
                 texture: &texture,
+                src_rect: None,
                 radius: Fixed::ZERO,
                 opa: 255,
                 composite: CompositeMode::SourceOver,

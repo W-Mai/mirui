@@ -387,9 +387,9 @@ pub mod prelude {
     };
     pub use crate::input::event::sim::{SimAction, SimAnchor, SimTimeline};
     pub use crate::preview::{PreviewApp, PreviewSpec};
-    pub use crate::render::SwRasterizer;
     pub use crate::render::font::{Font, FontManager, FontToken};
     pub use crate::render::path::{Path, PathId};
+    pub use crate::render::{ImageMode, NineSlice, SwRasterizer};
     pub use crate::surface::framebuf::FramebufSurface;
     #[cfg(any(
         all(any(feature = "linux-fb", feature = "linux-drm"), target_os = "linux"),
@@ -458,7 +458,7 @@ pub mod prelude {
     /// Custom widget / view authorship — emitting `DrawCommand`s.
     pub mod draw {
         pub use crate::render::path::Path;
-        pub use crate::render::{CompositeMode, DrawCommand, FillRule};
+        pub use crate::render::{CompositeMode, DrawCommand, FillRule, ImageMode, NineSlice};
         pub use crate::ui::view::{PaintCtx, ViewInvalidation};
     }
 }

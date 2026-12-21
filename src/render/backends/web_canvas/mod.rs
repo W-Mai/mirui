@@ -651,15 +651,17 @@ impl<S: AsRef<[u8]> + AsMut<[u8]>> WebCanvasRenderer<'_, S> {
             DrawCommand::Blit {
                 quad: Some(quad),
                 texture,
+                src_rect,
                 radius,
                 composite,
                 ..
             } => {
+                let resolved =
+                    src_rect.unwrap_or_else(|| Rect::new(0, 0, texture.width, texture.height));
                 *radius > Fixed::ZERO
                     || *composite != CompositeMode::SourceOver
                     || !quad_is_parallelogram(quad)
-                    || quad_to_affine(quad, &Rect::new(0, 0, texture.width, texture.height))
-                        .is_none()
+                    || quad_to_affine(quad, &Rect::new(0, 0, resolved.w, resolved.h)).is_none()
             }
             DrawCommand::Blit {
                 quad: None,
@@ -1089,6 +1091,7 @@ impl<S: AsRef<[u8]> + AsMut<[u8]>> WebCanvasRenderer<'_, S> {
     fn blit_quad_inner(
         &mut self,
         src: &Texture,
+        src_rect: &Rect,
         q: &[Point; 4],
         clip: &Rect,
         opa: u8,
@@ -1113,9 +1116,13 @@ impl<S: AsRef<[u8]> + AsMut<[u8]>> WebCanvasRenderer<'_, S> {
         let ctx = self.ctx();
         let prev_alpha = ctx.global_alpha();
         ctx.set_global_alpha(opa as f64 / 255.0);
-        let src_w = src.width as f64;
-        let src_h = src.height as f64;
-        if let Some(m) = quad_to_affine(q, &Rect::new(0, 0, src.width, src.height)) {
+        let sx = src_rect.x.to_f32() as f64;
+        let sy = src_rect.y.to_f32() as f64;
+        let src_w = src_rect.w.to_f32() as f64;
+        let src_h = src_rect.h.to_f32() as f64;
+        let full_w = src.width as f64;
+        let full_h = src.height as f64;
+        if let Some(m) = quad_to_affine(q, &Rect::new(0, 0, src_rect.w, src_rect.h)) {
             let dpr = self.dpr();
             ctx.set_transform(
                 m.0 * dpr,
@@ -1127,7 +1134,9 @@ impl<S: AsRef<[u8]> + AsMut<[u8]>> WebCanvasRenderer<'_, S> {
             )
             .expect("setTransform");
             let failed = ctx
-                .draw_image_with_offscreen_canvas_and_dw_and_dh(canvas_ref, 0.0, 0.0, src_w, src_h)
+                .draw_image_with_offscreen_canvas_and_sw_and_sh_and_dx_and_dy_and_dw_and_dh(
+                    canvas_ref, sx, sy, src_w, src_h, 0.0, 0.0, src_w, src_h,
+                )
                 .is_err();
             ctx.set_global_alpha(prev_alpha);
             self.pop_rect_clip();
@@ -1160,18 +1169,18 @@ impl<S: AsRef<[u8]> + AsMut<[u8]>> WebCanvasRenderer<'_, S> {
                 let v0 = j as f64 / MESH_N as f64;
                 let u1 = (i + 1) as f64 / MESH_N as f64;
                 let v1 = (j + 1) as f64 / MESH_N as f64;
-                let s00 = (u0 * src_w, v0 * src_h);
-                let s10 = (u1 * src_w, v0 * src_h);
-                let s11 = (u1 * src_w, v1 * src_h);
-                let s01 = (u0 * src_w, v1 * src_h);
+                let s00 = (sx + u0 * src_w, sy + v0 * src_h);
+                let s10 = (sx + u1 * src_w, sy + v0 * src_h);
+                let s11 = (sx + u1 * src_w, sy + v1 * src_h);
+                let s01 = (sx + u0 * src_w, sy + v1 * src_h);
                 let d00 = interp(u0, v0);
                 let d10 = interp(u1, v0);
                 let d11 = interp(u1, v1);
                 let d01 = interp(u0, v1);
                 if !draw_textured_triangle(
-                    ctx, canvas_ref, src_w, src_h, s00, s10, s11, d00, d10, d11,
+                    ctx, canvas_ref, full_w, full_h, s00, s10, s11, d00, d10, d11,
                 ) || !draw_textured_triangle(
-                    ctx, canvas_ref, src_w, src_h, s00, s11, s01, d00, d11, d01,
+                    ctx, canvas_ref, full_w, full_h, s00, s11, s01, d00, d11, d01,
                 ) {
                     failed = true;
                     break 'mesh;
@@ -1735,21 +1744,26 @@ impl<S: AsRef<[u8]> + AsMut<[u8]>> WebCanvasRenderer<'_, S> {
             DrawCommand::Blit {
                 quad: Some(q),
                 texture,
+                src_rect,
                 opa,
                 ..
             } => {
-                self.blit_quad_inner(texture, q, clip, *opa, source);
+                let resolved =
+                    src_rect.unwrap_or_else(|| Rect::new(0, 0, texture.width, texture.height));
+                self.blit_quad_inner(texture, &resolved, q, clip, *opa, source);
             }
             DrawCommand::Blit {
                 pos,
                 size,
                 texture,
+                src_rect,
                 opa,
                 radius,
                 composite,
                 ..
             } => {
-                let src_rect = Rect::new(0, 0, texture.width, texture.height);
+                let src_rect =
+                    src_rect.unwrap_or_else(|| Rect::new(0, 0, texture.width, texture.height));
                 self.blit_inner(
                     texture, &src_rect, *pos, *size, clip, *opa, *radius, *composite, source,
                 );

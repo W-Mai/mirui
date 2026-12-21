@@ -582,6 +582,7 @@ fn closed_sources_support_regional_preparation_and_pinned_upload_after_cache_rep
     drop(region);
     let command = crate::render::DrawCommand::Blit {
         texture: &texture,
+        src_rect: None,
         pos: crate::types::Point::ZERO,
         size: crate::types::Point::new(16, 16),
         transform: crate::types::Transform::IDENTITY,
@@ -612,6 +613,7 @@ fn closed_sources_support_regional_preparation_and_pinned_upload_after_cache_rep
     let mut software = SwRenderer::new(Texture::owned(1, 1, ColorFormat::RGBA8888).unwrap());
     let translated = crate::render::DrawCommand::Blit {
         texture: &texture,
+        src_rect: None,
         pos: crate::types::Point::new(-3, -3),
         size: crate::types::Point::new(16, 16),
         transform: crate::types::Transform::IDENTITY,

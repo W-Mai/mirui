@@ -198,6 +198,7 @@ fn sw_renderer_respects_color_alpha_and_transformed_blit_opa() {
                 transform: Transform::IDENTITY,
                 quad: None,
                 texture: &src,
+                src_rect: None,
                 opa: 128,
                 radius: Fixed::ZERO,
                 composite: CompositeMode::SourceOver,

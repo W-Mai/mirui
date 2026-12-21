@@ -301,12 +301,15 @@ impl<S: AsRef<[u8]> + AsMut<[u8]>> ProjectiveFallback<S> {
             DrawCommand::Blit {
                 quad: Some(quad),
                 texture,
+                src_rect,
                 ..
             } => {
                 if !projective.is_identity() {
                     return Err(ProjectiveDrawError::Unsupported);
                 }
-                let source = Rect::new(0, 0, texture.width, texture.height);
+                let src =
+                    src_rect.unwrap_or_else(|| Rect::new(0, 0, texture.width, texture.height));
+                let source = Rect::new(0, 0, src.w, src.h);
                 let projection = Transform3D::from_quad(source, quad)
                     .ok_or(ProjectiveDrawError::InvalidProjection)?;
                 if projection.inverse().is_none() || projection.apply_rect(source).is_none() {
@@ -582,6 +585,7 @@ impl<S: AsRef<[u8]> + AsMut<[u8]>> ProjectiveFallback<S> {
             transform,
             quad: Some(quad),
             texture,
+            src_rect,
             opa,
             radius,
             composite,
@@ -599,6 +603,7 @@ impl<S: AsRef<[u8]> + AsMut<[u8]>> ProjectiveFallback<S> {
                     transform: *transform,
                     quad: Some(local_quad),
                     texture,
+                    src_rect: *src_rect,
                     opa: *opa,
                     radius: *radius,
                     composite: *composite,

@@ -32,7 +32,7 @@ pub use backends::web_canvas;
 #[cfg(feature = "wgpu")]
 pub use backends::wgpu;
 pub use canvas::Canvas;
-pub use command::{CompositeMode, DrawCommand};
+pub use command::{CompositeMode, DrawCommand, ImageMode, NineSlice};
 pub use engine::RenderEngine;
 pub use factory::{DefaultRenderer, ProjectiveFallbackSurface, RendererFactory, SwRendererFactory};
 pub use glyph_run::PosedGlyphs;

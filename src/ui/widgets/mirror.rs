@@ -116,6 +116,7 @@ fn flip_into(src: &Texture, rect: Rect, fade: u8, paint: &mut PaintCtx<'_>) {
             transform: paint.transform(),
             quad: None,
             texture,
+            src_rect: None,
             opa: 255,
             radius: Fixed::ZERO,
             composite: CompositeMode::SourceOver,

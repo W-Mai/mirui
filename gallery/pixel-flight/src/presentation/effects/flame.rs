@@ -210,6 +210,7 @@ impl Flames {
                     transform: paint.transform(),
                     quad: None,
                     texture: &view,
+                    src_rect: None,
                     opa: 255,
                     radius: Fixed::ZERO,
                     composite,

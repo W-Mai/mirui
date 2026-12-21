@@ -1442,10 +1442,13 @@ impl<S: AsRef<[u8]> + AsMut<[u8]>> SdlGpuRenderer<'_, S> {
             DrawCommand::Blit {
                 quad: Some(q),
                 texture,
+                src_rect,
                 opa,
                 ..
             } => {
-                self.blit_quad_inner(texture, q, clip, *opa, source);
+                let resolved =
+                    src_rect.unwrap_or_else(|| Rect::new(0, 0, texture.width, texture.height));
+                self.blit_quad_inner(texture, &resolved, q, clip, *opa, source);
                 return;
             }
             DrawCommand::FillPath {
@@ -1580,6 +1583,7 @@ impl<S: AsRef<[u8]> + AsMut<[u8]>> SdlGpuRenderer<'_, S> {
                 pos,
                 size,
                 texture,
+                src_rect,
                 opa,
                 radius,
                 composite,
@@ -1590,7 +1594,8 @@ impl<S: AsRef<[u8]> + AsMut<[u8]>> SdlGpuRenderer<'_, S> {
                         "sdl_gpu backend: Blit.radius mask not implemented; use SwRenderer",
                     );
                 }
-                let src_rect = Rect::new(0, 0, texture.width, texture.height);
+                let src_rect =
+                    src_rect.unwrap_or_else(|| Rect::new(0, 0, texture.width, texture.height));
                 let pos = offset_point(pos, tx, ty);
                 self.blit_inner(
                     texture, &src_rect, pos, *size, clip, *opa, *composite, source,

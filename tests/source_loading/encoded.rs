@@ -396,6 +396,7 @@ fn strict_image(image: component!(), paint: paint!()) {
         transform: paint.transform(),
         quad: paint.quad(),
         texture: &image.texture,
+        src_rect: None,
         opa: 255,
         radius: mirui::types::Fixed::ZERO,
         composite: Default::default(),

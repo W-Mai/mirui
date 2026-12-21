@@ -38,6 +38,7 @@ fn capture_rejects_empty_image_geometry_before_resolving_it() {
         transform: Transform::IDENTITY,
         quad: None,
         texture: &texture,
+        src_rect: None,
         opa: 255,
         radius: Fixed::ZERO,
         composite: crate::render::command::CompositeMode::SourceOver,

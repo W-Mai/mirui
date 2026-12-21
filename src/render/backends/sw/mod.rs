@@ -372,6 +372,7 @@ impl<'a> SwRenderer<'a> {
                 pos,
                 size,
                 texture,
+                src_rect,
                 opa,
                 radius,
                 composite,
@@ -390,7 +391,8 @@ impl<'a> SwRenderer<'a> {
                 let Some(pixels) = self.source_pixels(texture) else {
                     return;
                 };
-                let src_rect = Rect::new(0, 0, pixels.width(), pixels.height());
+                let src_rect =
+                    src_rect.unwrap_or_else(|| Rect::new(0, 0, pixels.width(), pixels.height()));
                 let dst = Rect {
                     x: pos.x,
                     y: pos.y,
@@ -840,6 +842,7 @@ impl SwRenderer<'_> {
         &mut self,
         q: &[Point; 4],
         texture: &Texture,
+        src_rect: Option<Rect>,
         size: Point,
         clip: &Rect,
         radius: Fixed,
@@ -849,7 +852,8 @@ impl SwRenderer<'_> {
         let Some(pixels) = self.source_pixels(texture) else {
             return;
         };
-        self.dispatch_blit_quad_pixels(q, &pixels, size, clip, radius, opa, composite);
+        let resolved = src_rect.unwrap_or_else(|| Rect::new(0, 0, pixels.width(), pixels.height()));
+        self.dispatch_blit_quad_pixels(q, &pixels, resolved, size, clip, radius, opa, composite);
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -857,6 +861,7 @@ impl SwRenderer<'_> {
         &mut self,
         q: &[Point; 4],
         pixels: &TexturePixels<'_>,
+        src_rect: Rect,
         size: Point,
         clip: &Rect,
         radius: Fixed,
@@ -880,6 +885,7 @@ impl SwRenderer<'_> {
         blit_quad(
             &mut target,
             pixels,
+            src_rect,
             &phys_q,
             phys_clip,
             Point {
@@ -995,6 +1001,7 @@ impl SwRenderer<'_> {
         pos: &Point,
         size: Point,
         texture: &Texture,
+        src_rect: Option<Rect>,
         tx: Fixed,
         ty: Fixed,
         clip: &Rect,
@@ -1004,7 +1011,7 @@ impl SwRenderer<'_> {
     ) {
         #[cfg(feature = "perf")]
         let t0 = self.perf.as_ref().map(|p| (p.clock)());
-        let src_rect = Rect::new(0, 0, texture.width, texture.height);
+        let src_rect = src_rect.unwrap_or_else(|| Rect::new(0, 0, texture.width, texture.height));
         let pos = offset_point(pos, tx, ty);
         self.blit(texture, &src_rect, pos, size, clip, opa, radius, composite);
         #[cfg(feature = "perf")]
@@ -1237,6 +1244,7 @@ impl SwRenderer<'_> {
         if let DrawCommand::Blit {
             quad: Some(q),
             texture,
+            src_rect,
             size,
             radius,
             opa,
@@ -1246,7 +1254,9 @@ impl SwRenderer<'_> {
         {
             #[cfg(feature = "perf")]
             crate::trace_span!("sw.blit_quad");
-            self.dispatch_blit_quad(q, texture, *size, clip, *radius, *opa, *composite);
+            self.dispatch_blit_quad(
+                q, texture, *src_rect, *size, clip, *radius, *opa, *composite,
+            );
             return;
         }
         if let DrawCommand::Border {
@@ -1334,13 +1344,16 @@ impl SwRenderer<'_> {
                 pos,
                 size,
                 texture,
+                src_rect,
                 opa,
                 radius,
                 composite,
                 ..
             } => {
                 crate::trace_span!("sw.blit");
-                self.dispatch_blit(pos, *size, texture, tx, ty, clip, *opa, *radius, *composite);
+                self.dispatch_blit(
+                    pos, *size, texture, *src_rect, tx, ty, clip, *opa, *radius, *composite,
+                );
             }
             DrawCommand::GlyphRun {
                 pos,
@@ -1546,6 +1559,7 @@ impl SwRenderer<'_> {
                 pos,
                 size,
                 texture,
+                src_rect,
                 opa,
                 radius,
                 composite,
@@ -1559,7 +1573,9 @@ impl SwRenderer<'_> {
                         h: size.y,
                     })
                     .ok_or(ProjectiveDrawError::InvalidProjection)?;
-                self.dispatch_blit_quad(&quad, texture, *size, clip, *radius, *opa, *composite);
+                self.dispatch_blit_quad(
+                    &quad, texture, *src_rect, *size, clip, *radius, *opa, *composite,
+                );
             }
             DrawCommand::GlyphRun {
                 pos,

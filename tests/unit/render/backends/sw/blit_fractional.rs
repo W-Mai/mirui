@@ -189,6 +189,7 @@ fn fractional_edges_match_quad_blits_with_opacity_masks_and_compositing() {
                     super::super::quad::blit_quad(
                         &mut reference.pixels_mut().unwrap(),
                         &source.read_pixels().unwrap(),
+                        Rect::new(0, 0, source.width, source.height),
                         &quad,
                         Rect::new(0, 0, 8, 8),
                         Point::new(4, 4),

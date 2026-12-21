@@ -289,6 +289,7 @@ fn render_drop_effect(
             transform: paint.transform(),
             quad: None,
             texture: work,
+            src_rect: None,
             opa: 255,
             radius: Fixed::ZERO,
             composite,

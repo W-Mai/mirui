@@ -200,6 +200,7 @@ impl Output {
             transform: paint.transform(),
             quad: None,
             texture: &frame.texture,
+            src_rect: None,
             opa: 255,
             radius: Fixed::ZERO,
             composite: CompositeMode::SourceOver,

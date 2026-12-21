@@ -1134,6 +1134,7 @@ fn draw_prepared_output(
             transform: *outer_tf,
             quad,
             texture: texture.texture(),
+            src_rect: None,
             opa: opacity,
             radius: Fixed::ZERO,
             composite: CompositeMode::SourceOver,

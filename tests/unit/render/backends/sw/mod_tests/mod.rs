@@ -29,6 +29,7 @@ fn run_composite_blit(
         transform: Transform::IDENTITY,
         quad: None,
         texture: &src_tex,
+        src_rect: None,
         opa,
         radius: Fixed::ZERO,
         composite,

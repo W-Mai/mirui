@@ -1,6 +1,6 @@
 use core::task::{Context, Poll, Waker};
 
-use crate::render::command::DrawCommand;
+use crate::render::command::{CompositeMode, DrawCommand, NineSlice};
 use crate::render::path::Path;
 use crate::render::raster::FillRule;
 use crate::render::renderer::{
@@ -8,7 +8,7 @@ use crate::render::renderer::{
 };
 use crate::render::scratch::PlaneLayout;
 use crate::render::texture::{Texture, TexturePixels};
-use crate::types::{Point, Rect, Transform};
+use crate::types::{Fixed, Point, Rect, Transform};
 use crate::ui::outputs::workspace::PaintWorkspace;
 use crate::ui::theme::WidgetState;
 use crate::ui::{Style, Typography};
@@ -266,6 +266,238 @@ impl<'frame> PaintCtx<'frame> {
     pub fn draw_clipped(&mut self, command: &DrawCommand<'_>, clip: Rect) {
         if self.poll_draw_clipped(command, clip).is_pending() {
             self.fail(RenderError::ResourcePending);
+        }
+    }
+
+    /// Blit a texel sub-rectangle (`src_rect`) of `texture` into logical `dst`.
+    ///
+    /// Uses this view's current transform, `SourceOver` compositing, and `opa`.
+    /// Performs zero heap allocations.
+    pub fn blit_subrect(&mut self, texture: &Texture<'_>, src_rect: Rect, dst: Rect, opa: u8) {
+        if opa == 0 || dst.w <= Fixed::ZERO || dst.h <= Fixed::ZERO {
+            return;
+        }
+        self.draw(&DrawCommand::Blit {
+            pos: Point::new(dst.x, dst.y),
+            size: Point::new(dst.w, dst.h),
+            transform: self.transform,
+            quad: None,
+            texture,
+            src_rect: Some(src_rect),
+            opa,
+            radius: Fixed::ZERO,
+            composite: CompositeMode::SourceOver,
+        });
+    }
+
+    /// Tile `texture` (or `src_rect` when `Some`) repeatedly across logical `dst`
+    /// with each tile sized to `tile_size`, clipping cleanly at `dst` edges.
+    ///
+    /// Tile iteration is culled to the visible clip intersection for axis-aligned
+    /// transforms and performs zero heap allocations across all render backends.
+    pub fn blit_tiled(
+        &mut self,
+        texture: &Texture<'_>,
+        src_rect: Option<Rect>,
+        dst: Rect,
+        tile_size: Point,
+        opa: u8,
+    ) {
+        self.blit_tiled_with(
+            texture,
+            src_rect,
+            dst,
+            tile_size,
+            self.transform,
+            opa,
+            CompositeMode::SourceOver,
+        );
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn blit_tiled_with(
+        &mut self,
+        texture: &Texture<'_>,
+        src_rect: Option<Rect>,
+        dst: Rect,
+        tile_size: Point,
+        transform: Transform,
+        opa: u8,
+        composite: CompositeMode,
+    ) {
+        if self.error.is_some()
+            || opa == 0
+            || dst.w <= Fixed::ZERO
+            || dst.h <= Fixed::ZERO
+            || tile_size.x <= Fixed::ZERO
+            || tile_size.y <= Fixed::ZERO
+        {
+            return;
+        }
+        let tile_w = tile_size.x;
+        let tile_h = tile_size.y;
+        let (tx, ty, aligned) = match transform.classify() {
+            crate::types::TransformClass::Identity => (Fixed::ZERO, Fixed::ZERO, true),
+            crate::types::TransformClass::Translate => (transform.tx, transform.ty, true),
+            _ => (Fixed::ZERO, Fixed::ZERO, false),
+        };
+        let clip_rect = if aligned {
+            let world_dst = Rect::new(dst.x + tx, dst.y + ty, dst.w, dst.h);
+            let Some(visible) = world_dst.intersect(self.clip) else {
+                return;
+            };
+            visible
+        } else {
+            *self.clip
+        };
+        let (col0, col1, row0, row1) = if aligned {
+            let vis_x0 = (clip_rect.x - tx - dst.x).max(Fixed::ZERO);
+            let vis_y0 = (clip_rect.y - ty - dst.y).max(Fixed::ZERO);
+            let vis_x1 = (clip_rect.x + clip_rect.w - tx - dst.x).min(dst.w);
+            let vis_y1 = (clip_rect.y + clip_rect.h - ty - dst.y).min(dst.h);
+            if vis_x1 <= vis_x0 || vis_y1 <= vis_y0 {
+                return;
+            }
+            let c0 = (i64::from(vis_x0.to_bits()) / i64::from(tile_w.to_bits())) as i32;
+            let c1 = ((i64::from(vis_x1.to_bits()) + i64::from(tile_w.to_bits()) - 1)
+                / i64::from(tile_w.to_bits())) as i32;
+            let r0 = (i64::from(vis_y0.to_bits()) / i64::from(tile_h.to_bits())) as i32;
+            let r1 = ((i64::from(vis_y1.to_bits()) + i64::from(tile_h.to_bits()) - 1)
+                / i64::from(tile_h.to_bits())) as i32;
+            (c0.max(0), c1, r0.max(0), r1)
+        } else {
+            let c1 = ((i64::from(dst.w.to_bits()) + i64::from(tile_w.to_bits()) - 1)
+                / i64::from(tile_w.to_bits())) as i32;
+            let r1 = ((i64::from(dst.h.to_bits()) + i64::from(tile_h.to_bits()) - 1)
+                / i64::from(tile_h.to_bits())) as i32;
+            (0, c1, 0, r1)
+        };
+        for row in row0..row1 {
+            let y = dst.y + Fixed::from_bits(tile_h.to_bits().saturating_mul(row));
+            for col in col0..col1 {
+                let x = dst.x + Fixed::from_bits(tile_w.to_bits().saturating_mul(col));
+                self.draw_clipped(
+                    &DrawCommand::Blit {
+                        pos: Point::new(x, y),
+                        size: tile_size,
+                        transform,
+                        quad: None,
+                        texture,
+                        src_rect,
+                        opa,
+                        radius: Fixed::ZERO,
+                        composite,
+                    },
+                    clip_rect,
+                );
+                if self.error.is_some() {
+                    return;
+                }
+            }
+        }
+    }
+
+    /// Draw a 9-slice panel from `texture` (or atlas `src_rect` when `Some`) into
+    /// logical `dst`, keeping the corner borders unstretched while stretching the
+    /// edges and center. Performs zero heap allocations across all render backends.
+    pub fn blit_nine_slice(
+        &mut self,
+        texture: &Texture<'_>,
+        src_rect: Option<Rect>,
+        dst: Rect,
+        insets: NineSlice,
+        opa: u8,
+    ) {
+        self.blit_nine_slice_with(
+            texture,
+            src_rect,
+            dst,
+            insets,
+            self.transform,
+            opa,
+            CompositeMode::SourceOver,
+        );
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn blit_nine_slice_with(
+        &mut self,
+        texture: &Texture<'_>,
+        src_rect: Option<Rect>,
+        dst: Rect,
+        insets: NineSlice,
+        transform: Transform,
+        opa: u8,
+        composite: CompositeMode,
+    ) {
+        if self.error.is_some() || opa == 0 || dst.w <= Fixed::ZERO || dst.h <= Fixed::ZERO {
+            return;
+        }
+        let src = src_rect.unwrap_or_else(|| Rect::new(0, 0, texture.width, texture.height));
+        let (sx0, sy0, sx1, sy1) = src.pixel_bounds();
+        let sw = (sx1 - sx0).max(0);
+        let sh = (sy1 - sy0).max(0);
+        if sw == 0 || sh == 0 {
+            return;
+        }
+
+        let sl = i32::from(insets.left).min(sw);
+        let sr = i32::from(insets.right).min(sw - sl);
+        let st = i32::from(insets.top).min(sh);
+        let sb = i32::from(insets.bottom).min(sh - st);
+
+        let raw_dl = Fixed::from_int(sl);
+        let raw_dr = Fixed::from_int(sr);
+        let (dl, dr) = if raw_dl + raw_dr > dst.w && raw_dl + raw_dr > Fixed::ZERO {
+            let scale = dst.w / (raw_dl + raw_dr);
+            let left = raw_dl * scale;
+            (left, dst.w - left)
+        } else {
+            (raw_dl, raw_dr)
+        };
+
+        let raw_dt = Fixed::from_int(st);
+        let raw_db = Fixed::from_int(sb);
+        let (dt, db) = if raw_dt + raw_db > dst.h && raw_dt + raw_db > Fixed::ZERO {
+            let scale = dst.h / (raw_dt + raw_db);
+            let top = raw_dt * scale;
+            (top, dst.h - top)
+        } else {
+            (raw_dt, raw_db)
+        };
+
+        let sx = [sx0, sx0 + sl, sx1 - sr, sx1];
+        let sy = [sy0, sy0 + st, sy1 - sb, sy1];
+        let dx = [dst.x, dst.x + dl, dst.x + dst.w - dr, dst.x + dst.w];
+        let dy = [dst.y, dst.y + dt, dst.y + dst.h - db, dst.y + dst.h];
+
+        for row in 0..3 {
+            let sh_slice = sy[row + 1] - sy[row];
+            let dh_slice = dy[row + 1] - dy[row];
+            if sh_slice <= 0 || dh_slice <= Fixed::ZERO {
+                continue;
+            }
+            for col in 0..3 {
+                let sw_slice = sx[col + 1] - sx[col];
+                let dw_slice = dx[col + 1] - dx[col];
+                if sw_slice <= 0 || dw_slice <= Fixed::ZERO {
+                    continue;
+                }
+                self.draw(&DrawCommand::Blit {
+                    pos: Point::new(dx[col], dy[row]),
+                    size: Point::new(dw_slice, dh_slice),
+                    transform,
+                    quad: None,
+                    texture,
+                    src_rect: Some(Rect::new(sx[col], sy[row], sw_slice, sh_slice)),
+                    opa,
+                    radius: Fixed::ZERO,
+                    composite,
+                });
+                if self.error.is_some() {
+                    return;
+                }
+            }
         }
     }
 

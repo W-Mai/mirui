@@ -263,6 +263,7 @@ fn run_micro_blit() {
                     transform: Transform::default(),
                     quad: None,
                     texture: &IMG_THUMBS_UP,
+                    src_rect: None,
                     opa: 255,
                     radius: Fixed::ZERO,
                     composite: CompositeMode::SourceOver,

@@ -149,9 +149,39 @@ impl<'data> PreparedDraw<'data> {
     }
 }
 
+fn resolve_src_bounds(
+    texture: &crate::render::texture::Texture<'_>,
+    src_rect: Option<Rect>,
+) -> Result<(u32, u32, u16, u16), RenderError> {
+    match src_rect {
+        None => Ok((0, 0, texture.width, texture.height)),
+        Some(rect) => {
+            let (sx0, sy0, sx1, sy1) = rect.pixel_bounds();
+            if rect.w <= Fixed::ZERO
+                || rect.h <= Fixed::ZERO
+                || sx0 < 0
+                || sy0 < 0
+                || sx1 <= sx0
+                || sy1 <= sy0
+                || sx1 > i32::from(texture.width)
+                || sy1 > i32::from(texture.height)
+            {
+                return Err(RenderError::InvalidGeometry);
+            }
+            Ok((
+                sx0 as u32,
+                sy0 as u32,
+                (sx1 - sx0) as u16,
+                (sy1 - sy0) as u16,
+            ))
+        }
+    }
+}
+
 fn upload_region(request: &DrawRequest<'_, '_>, scale: Fixed) -> Result<Region, RenderError> {
     let DrawCommand::Blit {
         texture,
+        src_rect,
         pos,
         size,
         transform,
@@ -162,6 +192,7 @@ fn upload_region(request: &DrawRequest<'_, '_>, scale: Fixed) -> Result<Region, 
     else {
         return Err(RenderError::InvalidGeometry);
     };
+    let (src_x, src_y, src_w, src_h) = resolve_src_bounds(texture, src_rect)?;
     let full = Region::new(0, 0, u32::from(texture.width), u32::from(texture.height))
         .map_err(|_| RenderError::InvalidTexture)?;
     if opa == 0 {
@@ -179,9 +210,10 @@ fn upload_region(request: &DrawRequest<'_, '_>, scale: Fixed) -> Result<Region, 
     let pos = transform.apply_point(pos);
     let area = Rect::new(pos.x * scale, pos.y * scale, size.x * scale, size.y * scale);
     // Fractional device placement differs among rasterizers. Retain the complete
-    // source for that case rather than reuse software edge-sampling arithmetic.
+    // source sub-rect for that case rather than reuse software edge-sampling arithmetic.
     if !area.is_aligned() {
-        return Ok(full);
+        return Region::new(src_x, src_y, u32::from(src_w), u32::from(src_h))
+            .map_err(|_| RenderError::InvalidTexture);
     }
     let clip = Rect::new(
         request.clip.x * scale,
@@ -204,14 +236,16 @@ fn upload_region(request: &DrawRequest<'_, '_>, scale: Fixed) -> Result<Region, 
             ((i64::from(end - origin.to_int()) * count + size - 1) / size + 1).clamp(0, count);
         (first as u32, last as u32)
     };
-    let (left, right) = range(x0, x1, area.x, area.w, texture.width);
-    let (top, bottom) = range(y0, y1, area.y, area.h, texture.height);
-    Region::new(left, top, right - left, bottom - top).map_err(|_| RenderError::InvalidGeometry)
+    let (left, right) = range(x0, x1, area.x, area.w, src_w);
+    let (top, bottom) = range(y0, y1, area.y, area.h, src_h);
+    Region::new(src_x + left, src_y + top, right - left, bottom - top)
+        .map_err(|_| RenderError::InvalidGeometry)
 }
 
 fn source_region(request: &DrawRequest<'_, '_>, scale: Fixed) -> Result<Region, RenderError> {
     let DrawCommand::Blit {
         texture,
+        src_rect,
         pos,
         size,
         transform,
@@ -222,6 +256,7 @@ fn source_region(request: &DrawRequest<'_, '_>, scale: Fixed) -> Result<Region, 
     else {
         return Err(RenderError::InvalidGeometry);
     };
+    let (src_x, src_y, src_w, src_h) = resolve_src_bounds(texture, src_rect)?;
     let full = Region::new(0, 0, u32::from(texture.width), u32::from(texture.height))
         .map_err(|_| RenderError::InvalidTexture)?;
     if opa == 0 {
@@ -264,9 +299,10 @@ fn source_region(request: &DrawRequest<'_, '_>, scale: Fixed) -> Result<Region, 
             (sample(first), sample(end - 1) + 1)
         }
     };
-    let (left, right) = range(x0, x1, area.x, area.w, texture.width);
-    let (top, bottom) = range(y0, y1, area.y, area.h, texture.height);
-    Region::new(left, top, right - left, bottom - top).map_err(|_| RenderError::InvalidGeometry)
+    let (left, right) = range(x0, x1, area.x, area.w, src_w);
+    let (top, bottom) = range(y0, y1, area.y, area.h, src_h);
+    Region::new(src_x + left, src_y + top, right - left, bottom - top)
+        .map_err(|_| RenderError::InvalidGeometry)
 }
 
 #[cfg(test)]

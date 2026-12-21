@@ -74,6 +74,64 @@ impl CompositeMode {
     }
 }
 
+/// Inset borders (in source texels) that remain unstretched when drawing a
+/// 9-slice sprite or UI frame.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub struct NineSlice {
+    pub left: u16,
+    pub top: u16,
+    pub right: u16,
+    pub bottom: u16,
+}
+
+impl NineSlice {
+    /// Construct a 9-slice inset specification in source texels.
+    #[inline]
+    pub const fn new(left: u16, top: u16, right: u16, bottom: u16) -> Self {
+        Self {
+            left,
+            top,
+            right,
+            bottom,
+        }
+    }
+
+    /// Construct equal insets on all four sides.
+    #[inline]
+    pub const fn uniform(inset: u16) -> Self {
+        Self {
+            left: inset,
+            top: inset,
+            right: inset,
+            bottom: inset,
+        }
+    }
+
+    /// Construct symmetric horizontal (`left`/`right`) and vertical (`top`/`bottom`) insets.
+    #[inline]
+    pub const fn symmetric(horizontal: u16, vertical: u16) -> Self {
+        Self {
+            left: horizontal,
+            top: vertical,
+            right: horizontal,
+            bottom: vertical,
+        }
+    }
+}
+
+/// How a raster texture fills its destination rectangle.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum ImageMode {
+    /// Stretch the source region directly to the destination bounds.
+    #[default]
+    Stretch,
+    /// Repeat the source region across the destination bounds, clipped cleanly
+    /// at the destination edges.
+    Repeat,
+    /// Preserve source corner borders while stretching edges and center.
+    NineSlice(NineSlice),
+}
+
 /// Draw operation submitted to a renderer through a checked draw request.
 ///
 /// All coordinate fields (`area`, `pos`, path points, `radius`, `width`) are
@@ -135,16 +193,17 @@ pub enum DrawCommand<'a> {
         width: Fixed,
         opa: Opa,
     },
-    /// Blit `texture` at `pos`, scaling (nearest) to `size` logical pixels.
-    /// `radius > 0` clips to a rounded rectangle via SDF coverage. `composite`
-    /// selects the blend formula — see [`CompositeMode`] for per-mode backend
-    /// support.
+    /// Blit `texture` (or `src_rect` texel sub-region when `Some`) at `pos`,
+    /// scaling (nearest) to `size` logical pixels. `radius > 0` clips to a
+    /// rounded rectangle via SDF coverage. `composite` selects the blend
+    /// formula — see [`CompositeMode`] for per-mode backend support.
     Blit {
         pos: Point,
         size: Point,
         transform: Transform,
         quad: Option<[Point; 4]>,
         texture: &'a Texture<'a>,
+        src_rect: Option<Rect>,
         opa: Opa,
         radius: Fixed,
         composite: CompositeMode,
@@ -216,6 +275,9 @@ crate::types::wire_mirror!(
     }
 );
 
+#[cfg(test)]
+#[path = "../../tests/unit/render/blit_slice_tests.rs"]
+mod blit_slice_tests;
 #[cfg(test)]
 #[path = "../../tests/unit/render/command/composite_mode_tests.rs"]
 mod composite_mode_tests;

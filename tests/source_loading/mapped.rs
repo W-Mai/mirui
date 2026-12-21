@@ -390,6 +390,7 @@ pub(super) fn compare_region_routes(texture: &Texture<'_>, direct: &Texture<'_>,
             );
             let command = DrawCommand::Blit {
                 texture,
+                src_rect: None,
                 pos: Point::ZERO,
                 size: Point::new(32, 32),
                 transform: Transform::IDENTITY,
@@ -463,6 +464,7 @@ fn mapped_nested_routes(bytes: Rc<Vec<u8>>) {
             );
             let command = DrawCommand::Blit {
                 texture,
+                src_rect: None,
                 pos: Point::ZERO,
                 size: Point::new(1, 2),
                 transform: Transform::IDENTITY,

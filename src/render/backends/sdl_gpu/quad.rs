@@ -93,6 +93,7 @@ impl<S: AsRef<[u8]> + AsMut<[u8]>> SdlGpuRenderer<'_, S> {
     pub(super) fn blit_quad_inner(
         &mut self,
         src: &Texture,
+        src_rect: &Rect,
         q: &[Point; 4],
         clip: &Rect,
         opa: u8,
@@ -112,6 +113,13 @@ impl<S: AsRef<[u8]> + AsMut<[u8]>> SdlGpuRenderer<'_, S> {
             return;
         };
 
+        let tw = src.width as f32;
+        let th = src.height as f32;
+        let u0 = src_rect.x.to_f32() / tw;
+        let v0 = src_rect.y.to_f32() / th;
+        let u1 = (src_rect.x + src_rect.w).to_f32() / tw;
+        let v1 = (src_rect.y + src_rect.h).to_f32() / th;
+
         // SDL_RenderGeometry modulates the texture sample by per-vertex
         // color, so packing opa into vertex.a applies group opacity over
         // the full warp without a separate set_alpha_mod call.
@@ -128,7 +136,7 @@ impl<S: AsRef<[u8]> + AsMut<[u8]>> SdlGpuRenderer<'_, S> {
                     y: phys_q[0].y.to_f32(),
                 },
                 color: tint,
-                tex_coord: SDL_FPoint { x: 0.0, y: 0.0 },
+                tex_coord: SDL_FPoint { x: u0, y: v0 },
             },
             SDL_Vertex {
                 position: SDL_FPoint {
@@ -136,7 +144,7 @@ impl<S: AsRef<[u8]> + AsMut<[u8]>> SdlGpuRenderer<'_, S> {
                     y: phys_q[1].y.to_f32(),
                 },
                 color: tint,
-                tex_coord: SDL_FPoint { x: 1.0, y: 0.0 },
+                tex_coord: SDL_FPoint { x: u1, y: v0 },
             },
             SDL_Vertex {
                 position: SDL_FPoint {
@@ -144,7 +152,7 @@ impl<S: AsRef<[u8]> + AsMut<[u8]>> SdlGpuRenderer<'_, S> {
                     y: phys_q[2].y.to_f32(),
                 },
                 color: tint,
-                tex_coord: SDL_FPoint { x: 1.0, y: 1.0 },
+                tex_coord: SDL_FPoint { x: u1, y: v1 },
             },
             SDL_Vertex {
                 position: SDL_FPoint {
@@ -152,7 +160,7 @@ impl<S: AsRef<[u8]> + AsMut<[u8]>> SdlGpuRenderer<'_, S> {
                     y: phys_q[3].y.to_f32(),
                 },
                 color: tint,
-                tex_coord: SDL_FPoint { x: 0.0, y: 1.0 },
+                tex_coord: SDL_FPoint { x: u0, y: v1 },
             },
         ];
         let indices: [i32; 6] = [0, 1, 2, 0, 2, 3];

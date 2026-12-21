@@ -129,6 +129,7 @@ pub fn record_command(
             transform,
             quad,
             texture,
+            src_rect: _,
             opa,
             radius,
             composite,

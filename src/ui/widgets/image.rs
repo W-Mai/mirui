@@ -5,7 +5,7 @@ use core::fmt;
 use crate::core::cache::Handle;
 use crate::core::resource::{ResourceHandle, ResourceManager};
 use crate::ecs::{Entity, World};
-use crate::render::command::{CompositeMode, DrawCommand};
+use crate::render::command::{CompositeMode, DrawCommand, ImageMode, NineSlice};
 use crate::render::path::Path;
 use crate::render::texture::Texture;
 use crate::types::{Color, Fixed, Point, Rect, Transform};
@@ -114,6 +114,9 @@ pub struct Image {
     pub color: ThemedColor,
     pub viewbox: Fixed,
     pub scale: Fixed,
+    src_rect: Option<Rect>,
+    mode: ImageMode,
+    tile_size: Option<Point>,
     resource: RefCell<Option<ResourceHandle<Texture<'static>>>>,
 }
 
@@ -126,6 +129,9 @@ impl Clone for Image {
             color: self.color,
             viewbox: self.viewbox,
             scale: self.scale,
+            src_rect: self.src_rect,
+            mode: self.mode,
+            tile_size: self.tile_size,
             resource: RefCell::new(None),
         }
     }
@@ -141,6 +147,9 @@ impl Default for Image {
             color: ThemedColor::Token(ColorToken::OnSurface),
             viewbox: Fixed::from_int(24),
             scale: Fixed::ONE,
+            src_rect: None,
+            mode: ImageMode::Stretch,
+            tile_size: None,
             resource: RefCell::new(None),
         }
     }
@@ -177,6 +186,62 @@ impl Image {
 
     pub fn with_scale(mut self, scale: impl Into<Fixed>) -> Self {
         self.scale = scale.into();
+        self
+    }
+
+    /// Crop raster rendering to a texel sub-rectangle (e.g. a sprite atlas cell).
+    #[native(skip)]
+    pub fn with_src_rect(mut self, rect: Rect) -> Self {
+        self.src_rect = Some(rect);
+        self
+    }
+
+    /// Return the configured texel source sub-rectangle, if any.
+    #[native(skip)]
+    #[inline]
+    pub const fn src_rect(&self) -> Option<Rect> {
+        self.src_rect
+    }
+
+    /// Set how a raster texture fills its bounds (`Stretch`, `Repeat`, or `NineSlice`).
+    #[native(skip)]
+    pub fn with_mode(mut self, mode: ImageMode) -> Self {
+        self.mode = mode;
+        self
+    }
+
+    /// Return the active raster fill mode.
+    #[native(skip)]
+    #[inline]
+    pub const fn mode(&self) -> ImageMode {
+        self.mode
+    }
+
+    /// Repeat the source texture (or `src_rect`) across the widget bounds.
+    #[native(skip)]
+    pub fn with_repeat(mut self) -> Self {
+        self.mode = ImageMode::Repeat;
+        self
+    }
+
+    /// Override logical tile dimensions when [`ImageMode::Repeat`] is active.
+    #[native(skip)]
+    pub fn with_tile_size(mut self, size: Point) -> Self {
+        self.tile_size = Some(size);
+        self
+    }
+
+    /// Return the configured logical tile size override, if any.
+    #[native(skip)]
+    #[inline]
+    pub const fn tile_size(&self) -> Option<Point> {
+        self.tile_size
+    }
+
+    /// Render the texture (or `src_rect`) as a 9-slice panel with unstretched borders.
+    #[native(skip)]
+    pub fn with_nine_slice(mut self, insets: NineSlice) -> Self {
+        self.mode = ImageMode::NineSlice(insets);
         self
     }
 
@@ -344,6 +409,31 @@ impl<P, B, S> ImageBuilder<P, B, S> {
         self.image.scale = scale.into();
         self
     }
+
+    pub fn src_rect(mut self, rect: Rect) -> Self {
+        self.image.src_rect = Some(rect);
+        self
+    }
+
+    pub fn mode(mut self, mode: ImageMode) -> Self {
+        self.image.mode = mode;
+        self
+    }
+
+    pub fn repeat(mut self) -> Self {
+        self.image.mode = ImageMode::Repeat;
+        self
+    }
+
+    pub fn tile_size(mut self, size: Point) -> Self {
+        self.image.tile_size = Some(size);
+        self
+    }
+
+    pub fn nine_slice(mut self, insets: NineSlice) -> Self {
+        self.image.mode = ImageMode::NineSlice(insets);
+        self
+    }
 }
 
 crate::ui::recipe::widget_builder_bindings!(ImageBuilder, Image, data(image));
@@ -392,32 +482,68 @@ fn image_render(
         });
         let Some(rc) = rc else { return };
         crate::core::perf::perf_detail_span!("image.blit", {
-            let command = DrawCommand::Blit {
-                pos: Point {
-                    x: rect.x,
-                    y: rect.y,
-                },
-                size: Point {
-                    x: rect.w,
-                    y: rect.h,
-                },
-                transform: paint.transform(),
-                quad: paint.quad(),
-                texture: &rc,
-                opa: 255,
-                radius: img.radius,
-                composite: img.composite,
-            };
-            if paint.poll_draw(&command).is_pending()
-                && matches!(img.src, ImageSource::Texture(_))
-                && let Some(manager) = manager.as_ref()
-            {
-                let fallback = manager.fallback_value();
-                let mut command = command;
-                if let DrawCommand::Blit { texture, .. } = &mut command {
-                    *texture = &fallback;
+            match img.mode {
+                ImageMode::Stretch => {
+                    let command = DrawCommand::Blit {
+                        pos: Point {
+                            x: rect.x,
+                            y: rect.y,
+                        },
+                        size: Point {
+                            x: rect.w,
+                            y: rect.h,
+                        },
+                        transform: paint.transform(),
+                        quad: paint.quad(),
+                        texture: &rc,
+                        src_rect: img.src_rect,
+                        opa: 255,
+                        radius: img.radius,
+                        composite: img.composite,
+                    };
+                    if paint.poll_draw(&command).is_pending()
+                        && matches!(img.src, ImageSource::Texture(_))
+                        && let Some(manager) = manager.as_ref()
+                    {
+                        let fallback = manager.fallback_value();
+                        let mut command = command;
+                        if let DrawCommand::Blit {
+                            texture, src_rect, ..
+                        } = &mut command
+                        {
+                            *texture = &fallback;
+                            *src_rect = None;
+                        }
+                        paint.draw(&command);
+                    }
                 }
-                paint.draw(&command);
+                ImageMode::Repeat => {
+                    let default_tile = img.src_rect.map_or_else(
+                        || Point::new(rc.width, rc.height),
+                        |sr| Point::new(sr.w, sr.h),
+                    );
+                    let tile_size = img.tile_size.unwrap_or(default_tile);
+                    paint.blit_tiled_with(
+                        &rc,
+                        img.src_rect,
+                        rect,
+                        tile_size,
+                        paint.transform(),
+                        255,
+                        img.composite,
+                    );
+                }
+                ImageMode::NineSlice(insets) => {
+                    paint.blit_nine_slice_with(
+                        &rc,
+                        img.src_rect,
+                        rect,
+                        insets,
+                        paint.transform(),
+                        255,
+                        img.composite,
+                    );
+                }
             }
         });
         crate::core::perf::perf_detail_span!("image.rc_drop", { drop(rc) });

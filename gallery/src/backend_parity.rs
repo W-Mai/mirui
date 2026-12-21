@@ -55,6 +55,7 @@ fn texture_parity_render(paint: paint!()) {
             transform: paint.transform(),
             quad: None,
             texture,
+            src_rect: None,
             opa: 255,
             radius: Fixed::ZERO,
             composite: CompositeMode::SourceOver,

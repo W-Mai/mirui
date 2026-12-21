@@ -104,6 +104,7 @@ impl Wake for WakeCount {
 fn blit<'a>(texture: &'a Texture<'_>) -> DrawCommand<'a> {
     DrawCommand::Blit {
         texture,
+        src_rect: None,
         pos: Point::ZERO,
         size: Point::new(4, 4),
         transform: Transform::IDENTITY,

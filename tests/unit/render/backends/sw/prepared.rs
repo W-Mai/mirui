@@ -20,6 +20,7 @@ fn raw_and_prepared_blits_record_one_primitive_span() {
             transform: Transform::IDENTITY,
             quad: None,
             texture: &texture,
+            src_rect: None,
             opa: 255,
             radius: Fixed::ZERO,
             composite: CompositeMode::SourceOver,
@@ -206,6 +207,7 @@ fn prepared_regions_match_full_sources_without_allocating() {
                 ] {
                     let command = DrawCommand::Blit {
                         texture: &source,
+                        src_rect: None,
                         pos,
                         size,
                         transform: Transform::IDENTITY,

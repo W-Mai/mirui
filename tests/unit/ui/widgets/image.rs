@@ -437,6 +437,7 @@ impl Renderer for Trace {
                 transform,
                 quad,
                 texture,
+                src_rect: _,
                 radius,
                 composite,
                 opa,

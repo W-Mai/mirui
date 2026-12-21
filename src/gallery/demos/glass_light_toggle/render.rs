@@ -156,6 +156,7 @@ impl Painter<'_, '_> {
             },
             quad: (!aligned).then(|| self.transform.apply_rect(rect)),
             texture,
+            src_rect: None,
             opa: opacity,
             radius: Fixed::ZERO,
             composite: crate::render::command::CompositeMode::SourceOver,

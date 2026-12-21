@@ -91,6 +91,7 @@ fn temporal_mix_render(
             transform: paint.transform(),
             quad: paint.quad(),
             texture,
+            src_rect: None,
             opa: 255,
             radius: Fixed::ZERO,
             composite: CompositeMode::SourceOver,

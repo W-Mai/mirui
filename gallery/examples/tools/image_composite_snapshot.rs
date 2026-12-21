@@ -146,6 +146,7 @@ fn draw_fixture(
             transform: Transform::IDENTITY,
             quad: projected.then_some(quad),
             texture: &texture,
+            src_rect: None,
             opa: 216,
             radius: Fixed::from_int(18),
             composite,

@@ -114,10 +114,30 @@ impl<'cmd, 'data> DrawRequest<'cmd, 'data> {
     }
 
     pub(crate) fn validate_texture(&self) -> Result<(), RenderError> {
-        if let DrawCommand::Blit { size, texture, .. } = self.command {
+        if let DrawCommand::Blit {
+            size,
+            texture,
+            src_rect,
+            ..
+        } = self.command
+        {
             texture.storage_layout()?;
             if size.x <= Fixed::ZERO || size.y <= Fixed::ZERO {
                 return Err(RenderError::InvalidGeometry);
+            }
+            if let Some(src) = src_rect {
+                let (sx0, sy0, sx1, sy1) = src.pixel_bounds();
+                if src.w <= Fixed::ZERO
+                    || src.h <= Fixed::ZERO
+                    || sx0 < 0
+                    || sy0 < 0
+                    || sx1 <= sx0
+                    || sy1 <= sy0
+                    || sx1 > i32::from(texture.width)
+                    || sy1 > i32::from(texture.height)
+                {
+                    return Err(RenderError::InvalidGeometry);
+                }
             }
         }
         Ok(())

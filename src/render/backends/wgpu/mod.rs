@@ -804,6 +804,7 @@ impl<B: WgpuTarget> WgpuRenderer<'_, B> {
                 pos,
                 size,
                 texture,
+                src_rect,
                 opa,
                 radius,
                 composite,
@@ -812,8 +813,11 @@ impl<B: WgpuTarget> WgpuRenderer<'_, B> {
                 let quad = transform
                     .apply_rect(Rect::new(pos.x, pos.y, size.x, size.y))
                     .ok_or(ProjectiveDrawError::InvalidProjection)?;
+                let resolved =
+                    src_rect.unwrap_or_else(|| Rect::new(0, 0, texture.width, texture.height));
                 self.blit_quad_inner(
                     texture,
+                    &resolved,
                     &quad,
                     BlitMask {
                         size: *size,
@@ -2048,6 +2052,7 @@ impl<B: WgpuTarget> WgpuRenderer<'_, B> {
     fn blit_quad_inner(
         &mut self,
         src: &Texture,
+        src_rect: &Rect,
         q: &[Point; 4],
         mask: BlitMask,
         clip: &Rect,
@@ -2066,8 +2071,8 @@ impl<B: WgpuTarget> WgpuRenderer<'_, B> {
             return;
         }
 
-        let src_rect = Rect::new(0, 0, src.width, src.height);
-        let Some(forward) = crate::types::Transform3D::from_quad(src_rect, q) else {
+        let unit_src = Rect::new(0, 0, src_rect.w, src_rect.h);
+        let Some(forward) = crate::types::Transform3D::from_quad(unit_src, q) else {
             return;
         };
 
@@ -2077,8 +2082,16 @@ impl<B: WgpuTarget> WgpuRenderer<'_, B> {
         let m22 = forward.m22.to_f32();
         // `from_quad` takes a pixel-space src rect, so unit corners need
         // source-size scaling before plugging into the bottom row.
-        let sw = src.width as f32;
-        let sh = src.height as f32;
+        let sw = src_rect.w.to_f32();
+        let sh = src_rect.h.to_f32();
+        let tw = src.width as f32;
+        let th = src.height as f32;
+        let uv_rect = [
+            src_rect.x.to_f32() / tw,
+            src_rect.y.to_f32() / th,
+            sw / tw,
+            sh / th,
+        ];
 
         let params = [
             opa as f32 / 255.0,
@@ -2106,6 +2119,7 @@ impl<B: WgpuTarget> WgpuRenderer<'_, B> {
                 uvw: [u * inv_w, v * inv_w, inv_w],
                 params,
                 premultiplied: 0.0,
+                uv_rect,
             };
         }
         let indices: [u16; 6] = [0, 1, 2, 0, 2, 3];
@@ -2746,14 +2760,18 @@ impl<B: WgpuTarget> WgpuRenderer<'_, B> {
             DrawCommand::Blit {
                 quad: Some(q),
                 texture,
+                src_rect,
                 opa,
                 radius,
                 composite,
                 size,
                 ..
             } => {
+                let resolved =
+                    src_rect.unwrap_or_else(|| Rect::new(0, 0, texture.width, texture.height));
                 self.blit_quad_inner(
                     texture,
+                    &resolved,
                     q,
                     BlitMask {
                         size: *size,
@@ -2880,12 +2898,14 @@ impl<B: WgpuTarget> WgpuRenderer<'_, B> {
                 pos,
                 size,
                 texture,
+                src_rect,
                 opa,
                 radius,
                 composite,
                 ..
             } => {
-                let src_rect = Rect::new(0, 0, texture.width, texture.height);
+                let src_rect =
+                    src_rect.unwrap_or_else(|| Rect::new(0, 0, texture.width, texture.height));
                 let pos = offset_point(pos, tx, ty);
                 self.blit_inner(
                     texture, &src_rect, pos, *size, clip, *opa, *radius, *composite, source,
