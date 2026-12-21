@@ -92,6 +92,8 @@ fn archives_initialize_controls_and_restore_without_resetting_session_state() {
     settings.toggle_preview();
     app.persistence().restore(&settings).unwrap();
     flush_signal_dirty(&mut app.world);
-    assert_controls(&app, 14, true);
     assert!(!settings.preview_open());
+    settings.toggle_preview();
+    flush_signal_dirty(&mut app.world);
+    assert_controls(&app, 14, true);
 }

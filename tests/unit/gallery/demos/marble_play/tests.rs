@@ -706,6 +706,10 @@ fn bound_controls_follow_page_selection_and_scene_reset() {
     world
         .resource::<MarbleModelHandle>()
         .unwrap()
+        .set_inspector(true);
+    world
+        .resource::<MarbleModelHandle>()
+        .unwrap()
         .adjust_pitch(1);
     crate::core::reactive::flush_signal_dirty(world);
     let selected_pitch = world
@@ -717,6 +721,10 @@ fn bound_controls_follow_page_selection_and_scene_reset() {
         world.get::<Text>(pitch).unwrap().resolve(world.resource()),
         "D5"
     );
+    world
+        .resource::<MarbleModelHandle>()
+        .unwrap()
+        .set_inspector(false);
 
     world
         .resource::<MarbleModelHandle>()

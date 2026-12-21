@@ -3,9 +3,15 @@ mod seat;
 mod session;
 mod source;
 #[cfg(test)]
+#[path = "../../../../tests/unit/surface/host_clipboard/wayland/source_tests/mod.rs"]
+mod source_tests;
+#[cfg(test)]
 #[path = "../../../../tests/unit/surface/host_clipboard/wayland/tests.rs"]
 mod tests;
 mod transfer;
+#[cfg(test)]
+#[path = "../../../../tests/unit/surface/host_clipboard/wayland/transfer_tests.rs"]
+mod transfer_tests;
 
 use std::{sync::Arc, time::Instant};
 use wayland_client::{Connection, backend::ObjectId};

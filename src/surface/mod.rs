@@ -60,7 +60,13 @@ pub mod softbuffer;
     all(feature = "web-canvas", target_arch = "wasm32")
 ))]
 mod text_input_range;
-#[cfg(all(test, target_os = "macos"))]
+#[cfg(all(
+    test,
+    any(
+        target_os = "macos",
+        all(target_os = "linux", not(any(feature = "sdl", feature = "wgpu")))
+    )
+))]
 #[path = "host_clipboard/wayland/mod.rs"]
 mod wayland_clipboard_contracts;
 #[cfg(all(feature = "web-canvas", target_arch = "wasm32"))]
@@ -73,9 +79,30 @@ mod web_input;
 pub mod wgpu_surface;
 #[cfg(all(feature = "wgpu", any(target_os = "android", target_os = "ios")))]
 pub mod wgpu_upload;
+#[cfg(all(test, not(target_os = "windows")))]
+#[path = "host_clipboard/windows/bitmap.rs"]
+mod windows_clipboard_bitmap;
+#[cfg(all(test, not(target_os = "windows")))]
+#[path = "host_clipboard/windows/files.rs"]
+mod windows_clipboard_files;
+#[cfg(all(test, not(target_os = "windows")))]
+#[path = "host_clipboard/windows/framing.rs"]
+mod windows_clipboard_framing;
+#[cfg(all(test, not(target_os = "windows")))]
+#[path = "host_clipboard/windows/html.rs"]
+mod windows_clipboard_html;
+#[cfg(all(test, not(target_os = "windows")))]
+#[path = "host_clipboard/windows/unicode.rs"]
+mod windows_clipboard_unicode;
 #[cfg(any(feature = "wgpu", feature = "softbuffer"))]
 pub(crate) mod winit_input;
-#[cfg(all(test, target_os = "macos"))]
+#[cfg(all(
+    test,
+    any(
+        target_os = "macos",
+        all(target_os = "linux", not(any(feature = "sdl", feature = "wgpu")))
+    )
+))]
 #[path = "host_clipboard/x11/mod.rs"]
 mod x11_clipboard_contracts;
 

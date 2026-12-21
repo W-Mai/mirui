@@ -4,7 +4,7 @@ use x11rb::protocol::{Event, xproto::*};
 mod server {
     include!(concat!(
         env!("CARGO_MANIFEST_DIR"),
-        "/tests/x11_clipboard/server.rs"
+        "/tests/unit/surface/host_clipboard/x11/source_tests/server.rs"
     ));
 }
 

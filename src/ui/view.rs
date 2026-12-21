@@ -696,5 +696,5 @@ mod pending_tests;
 #[path = "../../tests/unit/ui/view/query_tests.rs"]
 mod query_tests;
 #[cfg(test)]
-#[path = "../../tests/unit/ui/view/tests.rs"]
+#[path = "../../tests/unit/ui/view/tests/mod.rs"]
 mod tests;

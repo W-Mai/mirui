@@ -1,23 +1,16 @@
-#![cfg(any(target_os = "linux", target_os = "macos"))]
-
-pub use mirui::ui;
-
-#[path = "../src/surface/host_clipboard/wayland/transfer.rs"]
-mod transfer;
-
 use std::{
     os::fd::OwnedFd,
     sync::Arc,
     time::{Duration, Instant},
 };
 
+use super::transfer::{self, Budget, Incoming, Outgoing};
+use crate::ui::clipboard::{ClipboardData, ClipboardError, ClipboardFormat, ClipboardItem};
 use rustix::{
     fs::{OFlags, fcntl_getfl, fcntl_setfl},
     io::{Errno, read, write},
     pipe::pipe,
 };
-use transfer::{Budget, Incoming, Outgoing};
-use ui::clipboard::{ClipboardData, ClipboardError, ClipboardFormat, ClipboardItem};
 
 fn snapshot(bytes: Vec<u8>) -> Arc<ClipboardData> {
     let mut data = ClipboardData::with_capacity(1, bytes.len()).unwrap();

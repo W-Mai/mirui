@@ -269,6 +269,7 @@ fn scene() {
 pub(super) fn fixture() -> (TestApp, Entity, Entity, Entity) {
     let mut app = App::builder(FramebufSurface::headless(128, 96))
         .config(AppConfig::default().offscreen_pool_budget(128 * 96 * 12))
+        .without_clock()
         .build();
     let root = app.spawn_root().bg_color(Color::rgb(0, 0, 0)).id();
     app.compose(root, scene());

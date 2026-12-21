@@ -1,36 +1,13 @@
-#![cfg(any(target_os = "linux", target_os = "macos"))]
+use super::{read, seat, session, source, transfer};
+use crate::ui;
 
-extern crate alloc;
-
-pub mod ui {
-    pub mod clipboard {
-        pub use mirui::ui::clipboard::ClipboardError;
-        mod data {
-            include!("../src/ui/clipboard/data.rs");
-        }
-        pub(crate) use data::validate_mime;
-        pub use data::{ClipboardData, ClipboardFormat, ClipboardItem};
-    }
-}
-
-#[path = "../src/surface/host_clipboard/wayland/read.rs"]
-mod read;
-#[path = "wayland_clipboard/read.rs"]
+#[path = "read.rs"]
 mod read_contracts;
-#[path = "../src/surface/host_clipboard/wayland/seat.rs"]
-mod seat;
-#[path = "wayland_clipboard/seat.rs"]
+#[path = "seat.rs"]
 mod seat_contracts;
-#[path = "wayland_clipboard/server.rs"]
 mod server;
-#[path = "../src/surface/host_clipboard/wayland/session.rs"]
-mod session;
-#[path = "wayland_clipboard/session.rs"]
+#[path = "session.rs"]
 mod session_contracts;
-#[path = "../src/surface/host_clipboard/wayland/source.rs"]
-mod source;
-#[path = "../src/surface/host_clipboard/wayland/transfer.rs"]
-mod transfer;
 
 use std::{
     os::fd::AsFd,

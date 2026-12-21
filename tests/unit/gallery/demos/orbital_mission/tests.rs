@@ -207,8 +207,6 @@ fn every_label_follows_the_page_language() {
     assert_text(&world, "orbit_tab_map", "航图");
     assert_text(&world, "orbit_tab_plan", "计划");
     assert_text(&world, "orbit_mission", "01 抬升轨道");
-    assert_text(&world, "orbit_goal", "目标 1/1 · 外圈 113~130");
-    assert_text(&world, "orbit_fuel", "燃料 48.0");
     assert_text(&world, "orbit_footer_burn", "点火");
     assert_text(&world, "orbit_modal_title", "任务 01 · 抬升轨道");
     assert_text(&world, "orbit_modal_right", "开始");
@@ -217,6 +215,10 @@ fn every_label_follows_the_page_language() {
         "orbit_modal_body",
         "顺着飞行方向点火，轨道另一侧会升高。飞进橙色带时采样。",
     );
+    model.set_modal(OrbitModal::None);
+    flush(&mut world);
+    assert_text(&world, "orbit_goal", "目标 1/1 · 外圈 113~130");
+    assert_text(&world, "orbit_fuel", "燃料 48.0");
 }
 
 #[test]
@@ -238,7 +240,6 @@ fn an_open_dialog_covers_the_pages_with_its_shade() {
     flush(&mut world);
     assert_text(&world, "orbit_modal_title", "Mission 07 · Blackout");
     assert_text(&world, "orbit_modal_left", "Hint");
-    assert_text(&world, "orbit_contact", "Contact lost in 4.0 s");
     model.modal_secondary();
     flush(&mut world);
     assert_text(&world, "orbit_modal_left", "Hide hint");
@@ -247,6 +248,9 @@ fn an_open_dialog_covers_the_pages_with_its_shade() {
         "orbit_brief_foot",
         "Hint: Plan a node first: delay 10 s, Δv 3.4. Then burn Δv 3.8.",
     );
+    model.set_modal(OrbitModal::None);
+    flush(&mut world);
+    assert_text(&world, "orbit_contact", "Contact lost in 4.0 s");
 }
 
 #[test]
@@ -269,8 +273,10 @@ fn a_won_flight_shows_its_star_and_offers_the_next_mission() {
     model.modal_primary();
     flush(&mut world);
     assert_text(&world, "orbit_modal_title", "Mission 02 · Far beacon");
-    assert_text(&world, "orbit_goal", "Goal 1/1 · Beacon · max 24");
     assert!(!world.has::<Hidden>(world.find_by_id("orbit_modal").unwrap()));
+    model.set_modal(OrbitModal::None);
+    flush(&mut world);
+    assert_text(&world, "orbit_goal", "Goal 1/1 · Beacon · max 24");
 }
 
 #[test]

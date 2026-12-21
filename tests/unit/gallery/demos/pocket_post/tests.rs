@@ -277,8 +277,10 @@ fn finishing_a_shift_offers_the_next_one() {
     assert_text(&world, "post_summary_correct", "Right 2");
     assert_text(&world, "post_summary_missed", "Astray 4");
     assert_text(&world, "post_summary_next", "Next: Morning →");
-    assert_text(&world, "post_status", "Shift done · missed 4");
     assert_bounded_text_valid(&world);
+    model.close_modal();
+    flush(&mut world);
+    assert_text(&world, "post_status", "Shift done · missed 4");
 
     model.next_shift();
     flush(&mut world);
@@ -287,8 +289,7 @@ fn finishing_a_shift_offers_the_next_one() {
     assert_text(&world, "post_status", "▶ to start · tap S1 S2 to switch");
 
     model.load_shift(5);
-    model.open_shifts();
-    model.close_modal();
+    finish_the_shift(&model);
     flush(&mut world);
     assert_text(&world, "post_summary_next", "☰ Shifts");
 }

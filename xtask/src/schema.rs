@@ -43,3 +43,7 @@ fn apply(root: &Path, sync: bool) -> super::Result {
         Err(findings.join("\n").into())
     }
 }
+
+#[cfg(test)]
+#[path = "../tests/unit/schema/parity.rs"]
+mod parity_tests;

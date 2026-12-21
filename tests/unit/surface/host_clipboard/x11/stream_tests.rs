@@ -1,5 +1,3 @@
-#![cfg(any(target_os = "linux", target_os = "macos"))]
-
 use std::{
     io::{self, IoSlice, Read, Write},
     os::unix::net::UnixStream,
@@ -12,10 +10,7 @@ use x11rb::{
     rust_connection::{DefaultStream, PollMode, RustConnection, Stream},
 };
 
-#[path = "../src/surface/host_clipboard/x11/stream.rs"]
-mod stream;
-
-use stream::{BoundedStream, Cancel};
+use super::stream::{BoundedStream, Cancel};
 
 fn pair() -> (BoundedStream, Cancel, UnixStream) {
     let (socket, peer) = UnixStream::pair().unwrap();

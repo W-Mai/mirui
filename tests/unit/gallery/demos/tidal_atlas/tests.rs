@@ -365,12 +365,17 @@ fn a_whole_voyage_reads_and_fits_from_first_tile_to_the_totals() {
             scores[3]
         ),
     );
-    assert_text(&app.world, "tide_message", "Voyage complete.");
     assert_text(
         &app.world,
         "tide_modal_best",
         &alloc::format!("BEST {total} · ★ New best"),
     );
+    let end_modal = model.modal();
+    model.set_modal(crate::gallery::play::tidal::TideModal::None);
+    flush(&mut app.world);
+    assert_text(&app.world, "tide_message", "Voyage complete.");
+    model.set_modal(end_modal);
+    flush(&mut app.world);
 
     tap_id(&mut app.world, "tide_new_voyage");
     flush(&mut app.world);
@@ -388,10 +393,12 @@ fn a_whole_voyage_reads_and_fits_from_first_tile_to_the_totals() {
 
 #[test]
 fn a_whole_voyage_fits_in_chinese_too() {
-    let (app, _) = sail(Locale::ZhCn);
+    let (mut app, model) = sail(Locale::ZhCn);
     assert_text(&app.world, "tide_modal_title", "远航完成");
-    assert_text(&app.world, "tide_message", "四岛航行完成。");
     assert_text(&app.world, "tide_new_voyage", "↻ 新的航行");
+    model.set_modal(crate::gallery::play::tidal::TideModal::None);
+    flush(&mut app.world);
+    assert_text(&app.world, "tide_message", "四岛航行完成。");
 }
 
 #[cfg(feature = "persistence")]

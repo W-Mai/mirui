@@ -1,42 +1,18 @@
-#![cfg(any(target_os = "linux", target_os = "macos"))]
+use super::{protocol, read, session, source};
+use crate::ui;
 
-extern crate alloc;
-
-pub mod ui {
-    pub mod clipboard {
-        pub use mirui::ui::clipboard::ClipboardError;
-        mod data {
-            include!("../src/ui/clipboard/data.rs");
-        }
-        pub(crate) use data::validate_mime;
-        pub use data::{ClipboardData, ClipboardFormat, ClipboardItem};
-    }
-}
-
-#[path = "../src/surface/host_clipboard/x11/source.rs"]
-mod source;
-
-#[path = "../src/surface/host_clipboard/x11/protocol.rs"]
-mod protocol;
-#[path = "../src/surface/host_clipboard/x11/read.rs"]
-mod read;
-
-#[path = "../src/surface/host_clipboard/x11/session.rs"]
-mod session;
-
-#[path = "x11_clipboard/session.rs"]
+#[path = "session.rs"]
 mod session_contracts;
 
-#[path = "x11_clipboard/tracking.rs"]
+#[path = "tracking.rs"]
 mod tracking_contracts;
 
-#[path = "x11_clipboard/read.rs"]
+#[path = "read.rs"]
 mod read_contracts;
 
-#[path = "x11_clipboard/wire.rs"]
 mod wire;
 
-#[path = "x11_clipboard/native.rs"]
+#[path = "native.rs"]
 mod native_contracts;
 
 fn connection() -> (
@@ -304,5 +280,3 @@ fn ownership_changes_keep_transfers_bounded_and_release_peer_observation() {
         .unwrap();
     assert_eq!(Arc::strong_count(&data), 2);
 }
-#[path = "../src/surface/host_clipboard/x11/transfer.rs"]
-mod transfer;

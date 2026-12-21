@@ -19,7 +19,7 @@ use wayland_server::{
 mod server {
     include!(concat!(
         env!("CARGO_MANIFEST_DIR"),
-        "/tests/wayland_clipboard/server.rs"
+        "/tests/unit/surface/host_clipboard/wayland/source_tests/server.rs"
     ));
 }
 

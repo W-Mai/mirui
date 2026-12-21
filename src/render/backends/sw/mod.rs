@@ -2152,5 +2152,5 @@ impl Renderer for SwRenderer<'_> {
 }
 
 #[cfg(test)]
-#[path = "../../../../tests/unit/render/backends/sw/mod.rs"]
+#[path = "../../../../tests/unit/render/backends/sw/mod_tests/mod.rs"]
 mod tests;

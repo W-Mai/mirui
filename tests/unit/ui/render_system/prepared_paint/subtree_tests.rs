@@ -62,7 +62,12 @@ fn subtree_bounds_prune_untouched_non_clipping_containers_and_invalidate_on_grow
     use alloc::rc::Rc;
     use core::cell::Cell;
 
-    let mut app = App::headless(160, 120);
+    let mut app = App::builder(crate::surface::framebuf::FramebufSurface::headless(
+        160, 120,
+    ))
+    .without_default_systems()
+    .without_clock()
+    .build();
     app.with_widget(
         paint_subtree_probe::view().with_invalidation(crate::ui::ViewInvalidation::Visual),
     );

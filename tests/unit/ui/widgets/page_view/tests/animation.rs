@@ -494,6 +494,7 @@ fn color_panel(selection: model!(SelectionModel), transition: PageTransition) ->
 fn colors(budget: usize, transition: PageTransition) -> (TestApp, Entity, SelectionModelHandle) {
     let mut app = App::builder(FramebufSurface::headless(100, 80))
         .config(AppConfig::default().offscreen_pool_budget(budget))
+        .without_clock()
         .build();
     app.with_widget(view::<Route>());
     let root = app.spawn_root().bg_color(Color::rgb(0, 0, 0)).id();

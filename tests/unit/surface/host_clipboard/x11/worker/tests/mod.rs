@@ -11,7 +11,7 @@ mod native;
 mod wire {
     include!(concat!(
         env!("CARGO_MANIFEST_DIR"),
-        "/tests/x11_clipboard/wire.rs"
+        "/tests/unit/surface/host_clipboard/x11/source_tests/wire.rs"
     ));
 }
 

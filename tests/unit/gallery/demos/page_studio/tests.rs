@@ -18,6 +18,7 @@ fn fixture() -> (TestApp, Path, Controls) {
     let mut app = super::app_builder(crate::surface::framebuf::FramebufSurface::headless(
         960, 680,
     ))
+    .without_clock()
     .build();
     app.add_system(sim_input_system::system());
     app.add_resource(DeltaTimeMs(16));

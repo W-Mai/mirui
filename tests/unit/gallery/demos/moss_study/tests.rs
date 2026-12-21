@@ -339,6 +339,8 @@ fn every_word_follows_the_page_language() {
     world.resource::<I18n>().unwrap().set_locale(Locale::EnUs);
     crate::core::reactive::flush_signal_dirty(&mut world);
     assert_text(&world, "moss_modal_title", "Clear the garden?");
+    model.close_modal();
+    crate::core::reactive::flush_signal_dirty(&mut world);
     assert_text(&world, "moss_rate", "4/s");
 }
 
