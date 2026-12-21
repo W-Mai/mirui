@@ -45,15 +45,7 @@ fn presentation_native_preserves_device_scale_and_full_rect() {
 #[test]
 fn presentation_integer_clamps_dpr_and_steps_down_for_pixel_budget() {
     // 2x Retina 1280x720 logical capped at max_scale=1 -> 1280x720 physical.
-    let one_x = resolve_presentation(
-        [2560, 1440],
-        Fixed::from_int(2),
-        ScalePolicy::Integer {
-            max_scale: 1,
-            max_pixels: None,
-        },
-        4,
-    );
+    let one_x = resolve_presentation([2560, 1440], Fixed::from_int(2), ScalePolicy::integer(1), 4);
     assert_eq!((one_x.logical_width, one_x.logical_height), (1280, 720));
     assert_eq!((one_x.physical_width, one_x.physical_height), (1280, 720));
     assert_eq!(one_x.scale, Fixed::ONE);
@@ -64,10 +56,7 @@ fn presentation_integer_clamps_dpr_and_steps_down_for_pixel_budget() {
     let frac = resolve_presentation(
         [1500, 900],
         Fixed::from_ratio(3, 2),
-        ScalePolicy::Integer {
-            max_scale: 2,
-            max_pixels: None,
-        },
+        ScalePolicy::integer(2),
         4,
     );
     assert_eq!((frac.logical_width, frac.logical_height), (1000, 600));
@@ -78,10 +67,7 @@ fn presentation_integer_clamps_dpr_and_steps_down_for_pixel_budget() {
     let stepped = resolve_presentation(
         [1920, 1080],
         Fixed::from_int(2),
-        ScalePolicy::Integer {
-            max_scale: 2,
-            max_pixels: Some(1_000_000),
-        },
+        ScalePolicy::integer_capped(2, 1_000_000),
         4,
     );
     assert_eq!((stepped.logical_width, stepped.logical_height), (960, 540));
@@ -95,10 +81,7 @@ fn presentation_integer_clamps_dpr_and_steps_down_for_pixel_budget() {
     let shrunk = resolve_presentation(
         [3840, 2160],
         Fixed::from_int(2),
-        ScalePolicy::Integer {
-            max_scale: 2,
-            max_pixels: Some(1_000_000),
-        },
+        ScalePolicy::integer_capped(2, 1_000_000),
         4,
     );
     assert_eq!(shrunk.scale, Fixed::ONE);
@@ -111,13 +94,13 @@ fn presentation_integer_clamps_dpr_and_steps_down_for_pixel_budget() {
 }
 
 #[test]
-fn presentation_budget_one_to_one_matches_mobile_phone_aspect_ratios() {
+fn presentation_byte_budget_matches_mobile_phone_aspect_ratios() {
     // 1.19 MiB (311,296 px) on 20:9 (1080x2400) and 21:9 (1080x2520) phones.
     let budget = 1_216 * 1024;
     let p20 = resolve_presentation(
         [1080, 2400],
         Fixed::from_int(3),
-        ScalePolicy::BudgetOneToOne { max_bytes: budget },
+        ScalePolicy::byte_budget(budget),
         4,
     );
     assert_eq!((p20.logical_width, p20.logical_height), (374, 831));
@@ -128,7 +111,7 @@ fn presentation_budget_one_to_one_matches_mobile_phone_aspect_ratios() {
     let p21 = resolve_presentation(
         [1080, 2520],
         Fixed::from_int(3),
-        ScalePolicy::BudgetOneToOne { max_bytes: budget },
+        ScalePolicy::ByteBudget { max_bytes: budget },
         4,
     );
     assert_eq!((p21.logical_width, p21.logical_height), (365, 852));
@@ -139,7 +122,7 @@ fn presentation_budget_one_to_one_matches_mobile_phone_aspect_ratios() {
     let small = resolve_presentation(
         [320, 240],
         Fixed::ONE,
-        ScalePolicy::BudgetOneToOne { max_bytes: budget },
+        ScalePolicy::ByteBudget { max_bytes: budget },
         4,
     );
     assert_eq!((small.physical_width, small.physical_height), (320, 240));
@@ -152,10 +135,7 @@ fn presentation_virtual_fit_modes_and_pointer_safe_area_mapping() {
     let contain = resolve_presentation(
         [1000, 600],
         Fixed::from_int(2),
-        ScalePolicy::Virtual {
-            size: [480, 270],
-            fit: VirtualFit::Contain,
-        },
+        ScalePolicy::virtual_contain(480, 270),
         4,
     );
     assert_eq!((contain.logical_width, contain.logical_height), (480, 270));
@@ -195,10 +175,7 @@ fn presentation_virtual_fit_modes_and_pointer_safe_area_mapping() {
     let cover = resolve_presentation(
         [1000, 600],
         Fixed::ONE,
-        ScalePolicy::Virtual {
-            size: [480, 270],
-            fit: VirtualFit::Cover,
-        },
+        ScalePolicy::virtual_cover(480, 270),
         4,
     );
     assert_eq!(cover.present_rect, [-33, 0, 1067, 600]);
@@ -213,10 +190,7 @@ fn presentation_virtual_fit_modes_and_pointer_safe_area_mapping() {
     let stretch = resolve_presentation(
         [1000, 600],
         Fixed::ONE,
-        ScalePolicy::Virtual {
-            size: [480, 270],
-            fit: VirtualFit::Stretch,
-        },
+        ScalePolicy::virtual_stretch(480, 270),
         4,
     );
     assert_eq!(stretch.present_rect, [0, 0, 1000, 600]);
@@ -232,17 +206,9 @@ fn presentation_resolver_and_mappers_allocate_zero_bytes() {
     let allocs = crate::test_support::tracked_allocations(|| {
         for policy in [
             ScalePolicy::Native,
-            ScalePolicy::Integer {
-                max_scale: 2,
-                max_pixels: Some(1_000_000),
-            },
-            ScalePolicy::BudgetOneToOne {
-                max_bytes: 1_216 * 1024,
-            },
-            ScalePolicy::Virtual {
-                size: [480, 270],
-                fit: VirtualFit::Contain,
-            },
+            ScalePolicy::integer_capped(2, 1_000_000),
+            ScalePolicy::byte_budget(1_216 * 1024),
+            ScalePolicy::virtual_contain(480, 270),
         ] {
             let r = resolve_presentation([1920, 1080], Fixed::from_int(2), policy, 4);
             let _ = r.map_physical_point(Fixed::from_int(960), Fixed::from_int(540));

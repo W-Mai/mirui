@@ -267,7 +267,9 @@ impl Drop for TransitionOverrideGuard {
 fn try_with_reactive<R>(f: impl FnOnce(&mut Reactive) -> R) -> Option<R> {
     #[cfg(feature = "std")]
     {
-        RT.try_with(|rt| f(&mut rt.borrow_mut())).ok()
+        RT.try_with(|rt| rt.try_borrow_mut().ok().map(|mut r| f(&mut r)))
+            .ok()
+            .flatten()
     }
     #[cfg(not(feature = "std"))]
     {
@@ -1362,6 +1364,41 @@ impl<T: 'static> Signal<T> {
             inner.value = value;
         }
         self.notify();
+    }
+
+    /// Read the signal value without subscribing or panicking if already borrowed.
+    #[cfg(feature = "std")]
+    #[native(skip)]
+    pub(crate) fn try_get_untracked(&self) -> Option<T>
+    where
+        T: Copy,
+    {
+        self.inner.try_borrow().ok().map(|inner| inner.value)
+    }
+
+    /// Update the signal and notify subscribers without panicking if the signal
+    /// or reactive runtime is currently borrowed or torn down (safe from `Drop`).
+    #[cfg(feature = "std")]
+    #[native(skip)]
+    pub(crate) fn try_set(&self, value: T) -> bool {
+        let Ok(mut inner) = self.inner.try_borrow_mut() else {
+            return false;
+        };
+        inner.value = value;
+        drop(inner);
+        let Ok(inner) = self.inner.try_borrow() else {
+            return false;
+        };
+        let id = inner.id;
+        let source = inner.graph_source;
+        if !try_with_reactive(|r| r.source_slots.is_live(id.0)).unwrap_or(false) {
+            return true;
+        }
+        publish_graph_source(source);
+        for &sub in &inner.subscribers {
+            propagate(sub);
+        }
+        true
     }
 
     #[native(skip)]

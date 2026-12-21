@@ -798,12 +798,12 @@ fn native_policy_chooses_the_highest_q24_8_scale_inside_the_budget() {
 }
 
 #[test]
-fn software_presentation_supports_budget_one_to_one_and_virtual_modes() {
+fn software_presentation_supports_byte_budget_and_virtual_modes() {
     let budget = 1_216 * 1024;
     let (one_to_one, required) = resolve_software_presentation(
         [1080, 2400],
         Fixed::from_int(3),
-        crate::surface::ScalePolicy::BudgetOneToOne { max_bytes: budget },
+        crate::surface::ScalePolicy::byte_budget(budget),
         32 * 1024 * 1024,
     )
     .unwrap();
@@ -821,10 +821,7 @@ fn software_presentation_supports_budget_one_to_one_and_virtual_modes() {
     let (virt, virt_bytes) = resolve_software_presentation(
         [1000, 600],
         Fixed::from_int(2),
-        crate::surface::ScalePolicy::Virtual {
-            size: [480, 270],
-            fit: crate::surface::VirtualFit::Contain,
-        },
+        crate::surface::ScalePolicy::virtual_contain(480, 270),
         32 * 1024 * 1024,
     )
     .unwrap();
@@ -836,10 +833,7 @@ fn software_presentation_supports_budget_one_to_one_and_virtual_modes() {
         resolve_software_presentation(
             [1000, 600],
             Fixed::from_int(2),
-            crate::surface::ScalePolicy::Virtual {
-                size: [480, 270],
-                fit: crate::surface::VirtualFit::Contain,
-            },
+            crate::surface::ScalePolicy::virtual_contain(480, 270),
             1024,
         ),
         Err(MobileSurfaceError::FramebufferBudget {
@@ -851,7 +845,7 @@ fn software_presentation_supports_budget_one_to_one_and_virtual_modes() {
 
 #[test]
 fn resume_and_filter_or_rect_changes_rebuild_software_presenter() {
-    use crate::surface::{PresentFilter, ScalePolicy, VirtualFit, resolve_presentation};
+    use crate::surface::{PresentFilter, ScalePolicy, resolve_presentation};
 
     let base = resolve_presentation([1080, 2400], Fixed::from_int(3), ScalePolicy::Native, 4);
     assert!(software_presenter_needs_rebuild(
@@ -872,19 +866,13 @@ fn resume_and_filter_or_rect_changes_rebuild_software_presenter() {
     let wide = resolve_presentation(
         [1200, 600],
         Fixed::ONE,
-        ScalePolicy::Virtual {
-            size: [480, 270],
-            fit: VirtualFit::Contain,
-        },
+        ScalePolicy::virtual_contain(480, 270),
         4,
     );
     let tall = resolve_presentation(
         [1000, 600],
         Fixed::ONE,
-        ScalePolicy::Virtual {
-            size: [480, 270],
-            fit: VirtualFit::Contain,
-        },
+        ScalePolicy::virtual_contain(480, 270),
         4,
     );
     assert_eq!(
@@ -900,16 +888,13 @@ fn resume_and_filter_or_rect_changes_rebuild_software_presenter() {
 
 #[test]
 fn wgpu_runtime_maps_pointer_touch_and_wheel_through_presentation_rect() {
-    use crate::surface::{ScalePolicy, VirtualFit, resolve_presentation};
+    use crate::surface::{ScalePolicy, resolve_presentation};
 
     let mut runtime = WgpuRuntime::new(WgpuDeviceOptions::default());
     let resolved = resolve_presentation(
         [1000, 600],
         Fixed::from_int(2),
-        ScalePolicy::Virtual {
-            size: [480, 270],
-            fit: VirtualFit::Contain,
-        },
+        ScalePolicy::virtual_contain(480, 270),
         4,
     );
     runtime.set_presentation(Some(resolved));

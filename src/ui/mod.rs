@@ -156,6 +156,12 @@ impl RespectSafeArea {
         }
     }
 
+    /// Override how safe-area insets combine with authored layout padding.
+    pub const fn with_mode(mut self, mode: SafeAreaMode) -> Self {
+        self.mode = mode;
+        self
+    }
+
     /// Select which edges apply safe-area insets.
     pub const fn edges(mut self, top: bool, right: bool, bottom: bool, left: bool) -> Self {
         self.top = top;
@@ -170,9 +176,19 @@ impl RespectSafeArea {
         self.edges(true, false, false, false)
     }
 
+    /// Apply safe-area insets only to the right edge.
+    pub const fn right_only(self) -> Self {
+        self.edges(false, true, false, false)
+    }
+
     /// Apply safe-area insets only to the bottom edge (home indicator).
     pub const fn bottom_only(self) -> Self {
         self.edges(false, false, true, false)
+    }
+
+    /// Apply safe-area insets only to the left edge.
+    pub const fn left_only(self) -> Self {
+        self.edges(false, false, false, true)
     }
 
     /// Apply safe-area insets only to left and right edges (landscape cutouts).

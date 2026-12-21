@@ -546,3 +546,55 @@ fn pointer_button_maps_mouse_and_non_mouse_buttons() {
         assert_eq!(pointer_button(kind, 2), Some(PointerButton::Primary));
     }
 }
+
+#[test]
+fn presented_wheel_delta_scales_through_present_rect_for_virtual_policies() {
+    use crate::surface::{ScalePolicy, resolve_presentation};
+
+    // 480x270 inside 1000x600 physical (500x300 CSS at 2x DPR) -> present_rect = [0, 18, 1000, 563].
+    let contain = resolve_presentation(
+        [1000, 600],
+        Fixed::from_int(2),
+        ScalePolicy::virtual_contain(480, 270),
+        4,
+    );
+    let (dx, dy) = wheel_delta_presented(50.0, -28.15, 0, (500.0, 300.0), contain).unwrap();
+    // 50 CSS px = 100 physical px out of 1000 -> 48 logical X.
+    assert_eq!(dx, Fixed::from_int(48));
+    // 28.15 CSS px = 56.3 physical px out of 563 -> ~27 logical Y (scaled through present_rect, not 300!).
+    assert!((dy - Fixed::from_int(27)).abs() <= Fixed::from_ratio(1, 2));
+
+    // Line & page modes map to logical units cleanly.
+    assert_eq!(
+        wheel_delta_presented(1.0, -2.0, 1, (500.0, 300.0), contain),
+        Some((Fixed::from_int(20), Fixed::from_int(40)))
+    );
+    assert_eq!(
+        wheel_delta_presented(0.5, 1.0, 2, (500.0, 300.0), contain),
+        Some((Fixed::from_int(240), Fixed::from_int(-270)))
+    );
+
+    // Non-finite inputs are rejected cleanly in both wheel helpers.
+    for bad in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+        assert_eq!(wheel_delta(bad, 1.0, 0, (400.0, 300.0), None), None);
+        assert_eq!(wheel_delta(1.0, bad, 0, (400.0, 300.0), None), None);
+        assert_eq!(wheel_delta(1.0, 1.0, 0, (bad, 300.0), None), None);
+        assert_eq!(wheel_delta(1.0, 1.0, 0, (400.0, bad), None), None);
+        assert_eq!(
+            wheel_delta_presented(bad, 1.0, 0, (500.0, 300.0), contain),
+            None
+        );
+        assert_eq!(
+            wheel_delta_presented(1.0, bad, 0, (500.0, 300.0), contain),
+            None
+        );
+        assert_eq!(
+            wheel_delta_presented(1.0, 1.0, 0, (bad, 300.0), contain),
+            None
+        );
+        assert_eq!(
+            wheel_delta_presented(1.0, 1.0, 0, (500.0, bad), contain),
+            None
+        );
+    }
+}

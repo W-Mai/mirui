@@ -88,8 +88,11 @@ fn from_buffer_performs_zero_heap_allocations() {
 
 #[test]
 fn host_capabilities_tracks_headless_flag_and_live_input_modality_without_allocating() {
+    use crate::core::reactive::Effect;
     use crate::input::event::input::PhysicalKey;
-    use crate::surface::{HostCapabilities, InputDeviceKind, PointerButton};
+    use crate::surface::{HostCapabilities, InputDeviceKind, InputDeviceSignal, PointerButton};
+    use alloc::rc::Rc;
+    use core::cell::Cell;
 
     // App::headless injects headless = true, while a live framebuffer surface defaults to false.
     let mut headless_app = App::headless(32, 32);
@@ -98,32 +101,38 @@ fn host_capabilities_tracks_headless_flag_and_live_input_modality_without_alloca
     assert!(!caps.touch_capable);
     assert_eq!(caps.last_input, InputDeviceKind::Unknown);
 
+    let signal = headless_app
+        .world
+        .resource::<InputDeviceSignal>()
+        .unwrap()
+        .clone();
+    assert_eq!(signal.get_untracked(), InputDeviceKind::Unknown);
+    let observed = Rc::new(Cell::new(InputDeviceKind::Unknown));
+    let observed_eff = observed.clone();
+    let signal_eff = signal.clone();
+    let _effect = Effect::new(move || {
+        observed_eff.set(signal_eff.get());
+    });
+
     let live_surface = FramebufSurface::new(32, 32, |_, _| {});
     let live_app = App::builder(live_surface).manual_clock().build();
     let live_caps = *live_app.world.resource::<HostCapabilities>().unwrap();
     assert!(!live_caps.headless);
 
-    // Warm up headless app before measuring zero-alloc modality transitions.
+    // Warm up headless app and reactive flush buffers before measuring zero-alloc modality transitions.
     headless_app.spawn_root().id();
     let _ = headless_app.render();
+    headless_app.send_input(InputEvent::Key {
+        physical: Some(PhysicalKey::KeyA),
+        code: 0,
+        pressed: true,
+        modifiers: None,
+        repeat: Some(false),
+    });
+    crate::core::reactive::flush_signal_dirty(&mut headless_app.world);
+    assert_eq!(observed.get(), InputDeviceKind::Keyboard);
 
     let allocs = crate::test_support::tracked_allocations(|| {
-        headless_app.send_input(InputEvent::Key {
-            physical: Some(PhysicalKey::KeyW),
-            code: 0,
-            pressed: true,
-            modifiers: None,
-            repeat: Some(false),
-        });
-        assert_eq!(
-            headless_app
-                .world
-                .resource::<HostCapabilities>()
-                .unwrap()
-                .last_input,
-            InputDeviceKind::Keyboard
-        );
-
         headless_app.send_input(InputEvent::PointerDown {
             kind: PointerKind::Mouse,
             id: 0,
@@ -131,6 +140,7 @@ fn host_capabilities_tracks_headless_flag_and_live_input_modality_without_alloca
             x: Fixed::from_int(8),
             y: Fixed::from_int(8),
         });
+        crate::core::reactive::flush_signal_dirty(&mut headless_app.world);
         assert_eq!(
             headless_app
                 .world
@@ -139,6 +149,26 @@ fn host_capabilities_tracks_headless_flag_and_live_input_modality_without_alloca
                 .last_input,
             InputDeviceKind::Mouse
         );
+        assert_eq!(signal.get_untracked(), InputDeviceKind::Mouse);
+        assert_eq!(observed.get(), InputDeviceKind::Mouse);
+
+        headless_app.send_input(InputEvent::Key {
+            physical: Some(PhysicalKey::KeyW),
+            code: 0,
+            pressed: true,
+            modifiers: None,
+            repeat: Some(false),
+        });
+        crate::core::reactive::flush_signal_dirty(&mut headless_app.world);
+        assert_eq!(
+            headless_app
+                .world
+                .resource::<HostCapabilities>()
+                .unwrap()
+                .last_input,
+            InputDeviceKind::Keyboard
+        );
+        assert_eq!(observed.get(), InputDeviceKind::Keyboard);
 
         headless_app.send_input(InputEvent::PointerDown {
             kind: PointerKind::Touch,
@@ -147,12 +177,42 @@ fn host_capabilities_tracks_headless_flag_and_live_input_modality_without_alloca
             x: Fixed::from_int(12),
             y: Fixed::from_int(12),
         });
+        crate::core::reactive::flush_signal_dirty(&mut headless_app.world);
         let after_touch = *headless_app.world.resource::<HostCapabilities>().unwrap();
         assert_eq!(after_touch.last_input, InputDeviceKind::Touch);
         assert!(after_touch.touch_capable);
+        assert_eq!(signal.get_untracked(), InputDeviceKind::Touch);
+        assert_eq!(observed.get(), InputDeviceKind::Touch);
+
+        headless_app.send_input(InputEvent::Wheel {
+            dx: Fixed::ZERO,
+            dy: Fixed::from_int(4),
+            x: Fixed::from_int(8),
+            y: Fixed::from_int(8),
+        });
+        crate::core::reactive::flush_signal_dirty(&mut headless_app.world);
+        assert_eq!(signal.get_untracked(), InputDeviceKind::Mouse);
+        assert_eq!(observed.get(), InputDeviceKind::Mouse);
+
+        headless_app.send_input(InputEvent::PointerEnter {
+            kind: PointerKind::Pen,
+            id: 2,
+        });
+        crate::core::reactive::flush_signal_dirty(&mut headless_app.world);
+        assert_eq!(signal.get_untracked(), InputDeviceKind::Pen);
+        assert_eq!(observed.get(), InputDeviceKind::Pen);
+
+        headless_app.send_input(InputEvent::Magnify {
+            delta: Fixed::from_ratio(1, 4),
+            x: Fixed::from_int(8),
+            y: Fixed::from_int(8),
+        });
+        crate::core::reactive::flush_signal_dirty(&mut headless_app.world);
+        assert_eq!(signal.get_untracked(), InputDeviceKind::Mouse);
+        assert_eq!(observed.get(), InputDeviceKind::Mouse);
     });
     assert_eq!(
         allocs, 0,
-        "HostCapabilities modality update must not allocate"
+        "HostCapabilities and InputDeviceSignal modality updates must not allocate"
     );
 }

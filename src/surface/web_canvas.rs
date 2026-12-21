@@ -37,6 +37,15 @@ use text_input::{DomFocus, NativeTextInput};
 type EventQueue = Rc<RefCell<VecDeque<InputEvent>>>;
 type LogicalSize = Rc<Cell<Option<(u16, u16)>>>;
 type SharedPresentation = Rc<Cell<PresentationState>>;
+type InFlightWindowMode = Rc<Cell<Option<super::WindowModeRequest>>>;
+type WindowModeOutcome = Rc<
+    Cell<
+        Option<(
+            super::WindowModeRequest,
+            Result<super::WindowMode, super::WindowModeError>,
+        )>,
+    >,
+>;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) struct PresentationState {
@@ -144,6 +153,8 @@ impl WebCanvasSurfaceBuilder {
             resolved,
         }));
         let event_queue: EventQueue = Rc::new(RefCell::new(VecDeque::new()));
+        let in_flight_window_mode: InFlightWindowMode = Rc::new(Cell::new(None));
+        let window_mode_outcome: WindowModeOutcome = Rc::new(Cell::new(None));
         let text_input =
             NativeTextInput::new(&self.canvas, &event_queue, &logical_size, &presentation);
         let listeners = attach_listeners(
@@ -152,6 +163,8 @@ impl WebCanvasSurfaceBuilder {
             &logical_size,
             &presentation,
             &text_input.focus,
+            &in_flight_window_mode,
+            &window_mode_outcome,
             self.prevent_context_menu,
             self.capture_navigation_keys,
         );
@@ -162,11 +175,13 @@ impl WebCanvasSurfaceBuilder {
             resolved.scale,
         );
         let safe_area = SafeAreaProbe::new(&self.canvas);
-        safe_area.refresh(&self.canvas, geometry, resolved);
+        safe_area.refresh(&self.canvas, resolved);
 
         Ok(WebCanvasSurface {
             size_host: None,
             window_mode_host: None,
+            in_flight_window_mode,
+            window_mode_outcome,
             pending_size: None,
             size_sequence: 0,
             canvas: self.canvas,
@@ -189,7 +204,7 @@ impl WebCanvasSurfaceBuilder {
 struct SafeAreaProbe {
     element: Option<web_sys::HtmlElement>,
     cached: Cell<SafeAreaInsets>,
-    last_geometry: Cell<(u16, u16, Fixed)>,
+    last_resolved: Cell<Option<ResolvedPresentation>>,
 }
 
 impl SafeAreaProbe {
@@ -209,17 +224,12 @@ impl SafeAreaProbe {
         Self {
             element,
             cached: Cell::new(SafeAreaInsets::default()),
-            last_geometry: Cell::new((0, 0, Fixed::ZERO)),
+            last_resolved: Cell::new(None),
         }
     }
 
-    fn refresh(
-        &self,
-        canvas: &HtmlCanvasElement,
-        geometry: (u16, u16, Fixed),
-        resolved: ResolvedPresentation,
-    ) {
-        self.last_geometry.set(geometry);
+    fn refresh(&self, canvas: &HtmlCanvasElement, resolved: ResolvedPresentation) {
+        self.last_resolved.set(Some(resolved));
         let Some(el) = self.element.as_ref() else {
             return;
         };
@@ -250,23 +260,23 @@ impl SafeAreaProbe {
         let rect = canvas.get_bounding_client_rect();
         let cw = Fixed::from_f32(rect.width() as f32);
         let ch = Fixed::from_f32(rect.height() as f32);
-        let mapped = if cw.is_positive() && ch.is_positive() {
-            resolved.map_host_safe_area(raw, (cw, ch))
+        let host_size = if cw.is_positive() && ch.is_positive() {
+            (cw, ch)
         } else {
-            raw
+            let (lw, lh) = canvas_layout_size(canvas);
+            (Fixed::from(lw), Fixed::from(lh))
         };
-        self.cached.set(mapped);
+        self.cached.set(resolved.map_host_safe_area(raw, host_size));
     }
 
     fn sync_if_changed(
         &self,
         canvas: &HtmlCanvasElement,
-        geometry: (u16, u16, Fixed),
         reset: bool,
         resolved: ResolvedPresentation,
     ) {
-        if reset || self.last_geometry.get() != geometry {
-            self.refresh(canvas, geometry, resolved);
+        if reset || self.last_resolved.get() != Some(resolved) {
+            self.refresh(canvas, resolved);
         }
     }
 }
@@ -284,6 +294,8 @@ impl Drop for SafeAreaProbe {
 pub struct WebCanvasSurface {
     size_host: Option<super::SurfaceSizeHost>,
     window_mode_host: Option<super::WindowModeHost>,
+    in_flight_window_mode: InFlightWindowMode,
+    window_mode_outcome: WindowModeOutcome,
     pending_size: Option<(super::SurfaceSizeRequest, u64)>,
     size_sequence: u64,
     canvas: HtmlCanvasElement,
@@ -422,11 +434,12 @@ impl WebCanvasSurface {
         }
     }
 
-    fn observed_window_mode() -> super::WindowMode {
+    fn observed_window_mode(canvas: &HtmlCanvasElement) -> super::WindowMode {
+        let canvas_el: &web_sys::Element = canvas.as_ref();
         let is_fs = web_sys::window()
             .and_then(|w| w.document())
             .and_then(|d| d.fullscreen_element())
-            .is_some();
+            .is_some_and(|el| &el == canvas_el);
         if is_fs {
             super::WindowMode::FullscreenDesktop
         } else {
@@ -434,38 +447,107 @@ impl WebCanvasSurface {
         }
     }
 
-    fn observe_window_mode(&self) {
-        if let Some(host) = &self.window_mode_host {
-            host.observe_mode(Self::observed_window_mode());
-        }
-    }
-
-    fn service_window_mode_in_gesture(&self) {
+    fn service_window_mode(&self, allow_enter_fullscreen: bool) {
         let Some(host) = &self.window_mode_host else {
             return;
         };
-        let Some(request) = host.take_request() else {
-            host.observe_mode(Self::observed_window_mode());
+        if let Some((request, result)) = self.window_mode_outcome.take() {
+            if self.in_flight_window_mode.get() == Some(request) {
+                self.in_flight_window_mode.set(None);
+            }
+            host.complete(request, result);
+        }
+        let observed = Self::observed_window_mode(&self.canvas);
+        if let Some(req) = self.in_flight_window_mode.get()
+            && req.mode() == observed
+        {
+            self.in_flight_window_mode.set(None);
+            host.complete(req, Ok(observed));
+        }
+        host.observe_mode(observed);
+
+        let request = if allow_enter_fullscreen {
+            host.take_request()
+        } else {
+            host.take_request_if(|mode| mode == super::WindowMode::Windowed)
+        };
+        let Some(request) = request else {
             return;
         };
-        let result = match request.mode() {
-            super::WindowMode::FullscreenDesktop => self
-                .canvas
-                .request_fullscreen()
-                .map(|()| super::WindowMode::FullscreenDesktop)
-                .map_err(|_| super::WindowModeError::Backend),
-            super::WindowMode::Windowed => {
-                if let Some(doc) = web_sys::window().and_then(|w| w.document()) {
-                    if doc.fullscreen_element().is_some() {
-                        doc.exit_fullscreen();
+        match request.mode() {
+            super::WindowMode::FullscreenDesktop => {
+                if observed == super::WindowMode::FullscreenDesktop {
+                    self.in_flight_window_mode.set(None);
+                    host.complete(request, Ok(super::WindowMode::FullscreenDesktop));
+                    return;
+                }
+                match invoke_fullscreen_method(self.canvas.as_ref(), "requestFullscreen") {
+                    Ok(promise) => self.track_window_mode_promise(host, request, promise),
+                    Err(error) => {
+                        self.in_flight_window_mode.set(None);
+                        host.complete(request, Err(error));
                     }
-                    Ok(super::WindowMode::Windowed)
-                } else {
-                    Err(super::WindowModeError::Unavailable)
                 }
             }
+            super::WindowMode::Windowed => {
+                let Some(doc) = web_sys::window().and_then(|w| w.document()) else {
+                    self.in_flight_window_mode.set(None);
+                    host.complete(request, Err(super::WindowModeError::Unavailable));
+                    return;
+                };
+                if observed == super::WindowMode::Windowed {
+                    self.in_flight_window_mode.set(None);
+                    host.complete(request, Ok(super::WindowMode::Windowed));
+                    return;
+                }
+                match invoke_fullscreen_method(doc.as_ref(), "exitFullscreen") {
+                    Ok(promise) => self.track_window_mode_promise(host, request, promise),
+                    Err(error) => {
+                        self.in_flight_window_mode.set(None);
+                        host.complete(request, Err(error));
+                    }
+                }
+            }
+        }
+    }
+
+    fn track_window_mode_promise(
+        &self,
+        host: &super::WindowModeHost,
+        request: super::WindowModeRequest,
+        promise: Option<js_sys::Promise>,
+    ) {
+        self.in_flight_window_mode.set(Some(request));
+        let Some(promise) = promise else {
+            return;
         };
-        host.complete(request, result);
+        let in_flight = self.in_flight_window_mode.clone();
+        let outcome = self.window_mode_outcome.clone();
+        let canvas = self.canvas.clone();
+        let control = host.control();
+        wasm_bindgen_futures::spawn_local(async move {
+            let awaited = wasm_bindgen_futures::JsFuture::from(promise).await;
+            if in_flight.get() == Some(request) {
+                let result = match awaited {
+                    Ok(_) => Ok(Self::observed_window_mode(&canvas)),
+                    Err(_) => Err(super::WindowModeError::Backend),
+                };
+                in_flight.set(None);
+                outcome.set(Some((request, result)));
+            } else if in_flight.get().is_none()
+                && awaited.is_ok()
+                && request.mode() == super::WindowMode::FullscreenDesktop
+                && Self::observed_window_mode(&canvas) == super::WindowMode::FullscreenDesktop
+            {
+                let state = control.state_untracked();
+                let desired = state.requested.unwrap_or(state.actual);
+                if desired == super::WindowMode::Windowed
+                    && let Some(doc) = web_sys::window().and_then(|w| w.document())
+                {
+                    let _ = invoke_fullscreen_method(doc.as_ref(), "exitFullscreen");
+                }
+            }
+        });
     }
 }
 
@@ -505,7 +587,7 @@ impl Surface for WebCanvasSurface {
     }
 
     fn window_mode_control(&mut self) -> Option<super::WindowModeControl> {
-        let initial = Self::observed_window_mode();
+        let initial = Self::observed_window_mode(&self.canvas);
         Some(
             self.window_mode_host
                 .get_or_insert_with(|| super::WindowModeHost::new(initial))
@@ -514,7 +596,7 @@ impl Surface for WebCanvasSurface {
     }
 
     fn service_user_gesture(&mut self) {
-        self.service_window_mode_in_gesture();
+        self.service_window_mode(true);
     }
     fn display_info(&self) -> DisplayInfo {
         // Re-sync each query so window resizes / OS zoom are picked up
@@ -540,7 +622,7 @@ impl Surface for WebCanvasSurface {
         );
         self.backbuffer.observe(geometry, reset);
         self.safe_area
-            .sync_if_changed(&self.canvas, geometry, reset, resolved);
+            .sync_if_changed(&self.canvas, reset, resolved);
         DisplayInfo {
             width: resolved.logical_width,
             height: resolved.logical_height,
@@ -580,8 +662,13 @@ impl Surface for WebCanvasSurface {
 
     fn poll_event(&mut self) -> Option<InputEvent> {
         self.service_size_request();
-        self.observe_window_mode();
+        self.service_window_mode(false);
         self.event_queue.borrow_mut().pop_front()
+    }
+
+    fn frame_end(&mut self) -> Result<(), crate::render::RenderError> {
+        self.service_window_mode(false);
+        Ok(())
     }
 
     fn set_text_input(&mut self, state: Option<crate::ui::text_input::TextInputState>) {
@@ -649,7 +736,7 @@ fn apply_canvas_presentation_css(canvas: &HtmlCanvasElement, options: Presentati
             };
             let _ = style.set_property("object-fit", value);
         }
-        ScalePolicy::Native | ScalePolicy::Integer { .. } | ScalePolicy::BudgetOneToOne { .. } => {
+        ScalePolicy::Native | ScalePolicy::Integer { .. } | ScalePolicy::ByteBudget { .. } => {
             let _ = style.remove_property("object-fit");
         }
     }
@@ -709,12 +796,15 @@ fn sync_canvas_size(
     (resolved, reset)
 }
 
+#[allow(clippy::too_many_arguments)]
 fn attach_listeners(
     canvas: &HtmlCanvasElement,
     queue: &EventQueue,
     logical_size: &LogicalSize,
     presentation: &SharedPresentation,
     focus: &Rc<DomFocus>,
+    in_flight_window_mode: &InFlightWindowMode,
+    window_mode_outcome: &WindowModeOutcome,
     prevent_context_menu: bool,
     capture_navigation_keys: bool,
 ) -> Vec<Listener> {
@@ -868,6 +958,17 @@ fn attach_listeners(
                 .push_back(InputEvent::HostVisibility {
                     visible: !observed_document.hidden(),
                 });
+        }),
+    ));
+    let fs_in_flight = in_flight_window_mode.clone();
+    let fs_outcome = window_mode_outcome.clone();
+    listeners.push(register_listener(
+        document.clone().into(),
+        "fullscreenerror",
+        Closure::<dyn FnMut(JsValue)>::new(move |_| {
+            if let Some(request) = fs_in_flight.take() {
+                fs_outcome.set(Some((request, Err(super::WindowModeError::Backend))));
+            }
         }),
     ));
     let pagehide_queue = queue.clone();
@@ -1063,21 +1164,27 @@ fn wheel_listener(
             logical_size.get(),
             state,
         );
-        let size = if matches!(state.options.scale_policy, ScalePolicy::Native) {
-            logical_size
-                .get()
-                .unwrap_or_else(|| canvas_layout_size(&canvas_for_rect))
-        } else {
-            (state.resolved.logical_width, state.resolved.logical_height)
-        };
         let mode = evt.delta_mode();
-        let Some((dx, dy)) = super::web_input::wheel_delta(
-            evt.delta_x(),
-            evt.delta_y(),
-            mode,
-            (rect.width(), rect.height()),
-            Some(size),
-        ) else {
+        let Some((dx, dy)) = (if matches!(state.options.scale_policy, ScalePolicy::Native) {
+            let size = logical_size
+                .get()
+                .unwrap_or_else(|| canvas_layout_size(&canvas_for_rect));
+            super::web_input::wheel_delta(
+                evt.delta_x(),
+                evt.delta_y(),
+                mode,
+                (rect.width(), rect.height()),
+                Some(size),
+            )
+        } else {
+            super::web_input::wheel_delta_presented(
+                evt.delta_x(),
+                evt.delta_y(),
+                mode,
+                (rect.width(), rect.height()),
+                state.resolved,
+            )
+        }) else {
             return;
         };
         if evt.ctrl_key() || evt.meta_key() {
@@ -1091,6 +1198,24 @@ fn wheel_listener(
         }
     });
     register_listener(canvas.clone().into(), "wheel", closure)
+}
+
+fn invoke_fullscreen_method(
+    target: &JsValue,
+    method: &str,
+) -> Result<Option<js_sys::Promise>, super::WindowModeError> {
+    let function = js_sys::Reflect::get(target, &JsValue::from_str(method))
+        .map_err(|_| super::WindowModeError::Backend)?
+        .dyn_into::<js_sys::Function>()
+        .map_err(|_| super::WindowModeError::Unavailable)?;
+    let result = function
+        .call0(target)
+        .map_err(|_| super::WindowModeError::Backend)?;
+    if result.is_undefined() || result.is_null() {
+        Ok(None)
+    } else {
+        Ok(result.dyn_into::<js_sys::Promise>().ok())
+    }
 }
 
 fn map_event_coordinates(

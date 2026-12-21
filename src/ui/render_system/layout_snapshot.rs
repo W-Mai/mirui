@@ -466,7 +466,10 @@ fn layout_style(world: &World, entity: Entity, mut layout: LayoutStyle) -> Layou
     let Some(policy) = world.get::<ui::RespectSafeArea>(entity).copied() else {
         return layout;
     };
-    let Some(insets) = world.resource::<crate::surface::SafeAreaInsets>().copied() else {
+    let Some(insets) = world
+        .resource::<crate::surface::SafeAreaSignal>()
+        .map(crate::surface::SafeAreaSignal::get_untracked)
+    else {
         return layout;
     };
     if policy.top {

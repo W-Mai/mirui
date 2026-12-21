@@ -6,7 +6,11 @@ use crate::ecs::World;
 /// disables that threshold.
 ///
 /// **Inserts**
-/// - hooks: `on_timing` (every `operations_per_check` completed operations, reads
+/// - resource: `FrameStats` (via `enable_timing_reports`)
+/// - system:   none
+/// - view:     none
+/// - entity:   none
+/// - hooks:    `build`, `on_timing` (every `operations_per_check` completed operations, reads
 ///   `FrameStats` and may invoke the sink)
 pub struct BudgetReportPlugin {
     operations_per_check: u32,

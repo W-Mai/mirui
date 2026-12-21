@@ -460,12 +460,15 @@ fn geometry_content_box_matches_flex_children_and_safe_area() {
     app.world
         .insert(root, crate::ui::RespectSafeArea::default());
     app.render().unwrap();
-    app.world.insert_resource(crate::surface::SafeAreaInsets {
-        top: 6.into(),
-        right: 7.into(),
-        bottom: 8.into(),
-        left: 9.into(),
-    });
+    app.world
+        .resource::<crate::surface::SafeAreaSignal>()
+        .unwrap()
+        .publish(crate::surface::SafeAreaInsets {
+            top: 6.into(),
+            right: 7.into(),
+            bottom: 8.into(),
+            left: 9.into(),
+        });
     crate::ui::render_system::try_update_layout(
         &mut app.world,
         root,

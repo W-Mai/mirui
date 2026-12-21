@@ -116,6 +116,7 @@ pub struct HostTick {
 pub struct SoftbufferSurface {
     window: Arc<Window>,
     window_mode_host: Option<super::WindowModeHost>,
+    window_mode_tracker: super::WinitWindowModeTracker,
     presenter: PlatformPresenter,
     buf: Vec<u8>,
     phys_w: u16,
@@ -144,6 +145,7 @@ impl SoftbufferSurface {
         let mut this = Self {
             window,
             window_mode_host: None,
+            window_mode_tracker: super::WinitWindowModeTracker::default(),
             presenter,
             buf,
             phys_w,
@@ -220,6 +222,10 @@ impl SoftbufferSurface {
     fn handle_window_event(&mut self, event: WindowEvent) -> bool {
         match event {
             WindowEvent::Resized(new_size) => {
+                if let Some(host) = &self.window_mode_host {
+                    self.window_mode_tracker
+                        .observe(host, super::winit_window_mode(&self.window));
+                }
                 if new_size.width > 0 && new_size.height > 0 {
                     let scale = self.window.scale_factor();
                     self.resize_backing(new_size.width, new_size.height, scale);
@@ -255,27 +261,13 @@ impl SoftbufferSurface {
     }
 
     fn current_window_mode(&self) -> WindowMode {
-        if self.window.fullscreen().is_some() {
-            WindowMode::FullscreenDesktop
-        } else {
-            WindowMode::Windowed
-        }
+        super::winit_window_mode(&self.window)
     }
 
     fn service_window_mode_request(&mut self) {
-        let Some(host) = &self.window_mode_host else {
-            return;
-        };
-        let Some(request) = host.take_request() else {
-            host.observe_mode(self.current_window_mode());
-            return;
-        };
-        let target = match request.mode() {
-            WindowMode::Windowed => None,
-            WindowMode::FullscreenDesktop => Some(winit::window::Fullscreen::Borderless(None)),
-        };
-        self.window.set_fullscreen(target);
-        host.complete(request, Ok(self.current_window_mode()));
+        if let Some(host) = self.window_mode_host.as_mut() {
+            super::service_winit_window_mode(&self.window, host, &mut self.window_mode_tracker);
+        }
     }
 }
 

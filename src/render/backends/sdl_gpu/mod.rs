@@ -53,8 +53,8 @@ use crate::types::{
 
 use crate::core::cache::CacheInspect;
 use crate::surface::{
-    DisplayInfo, InputEvent, Msaa, MsaaSurfaceBuilder, Surface, VsyncSurfaceBuilder, WindowMode,
-    WindowOptions, WindowSurfaceBuilder,
+    DisplayInfo, InputEvent, Msaa, MsaaSurfaceBuilder, Surface, VsyncSurfaceBuilder,
+    WakeLockSurfaceBuilder, WindowMode, WindowOptions, WindowSurfaceBuilder,
 };
 
 fn paint_color(paint: &Paint) -> Color {
@@ -124,6 +124,7 @@ pub struct SdlGpuSurfaceBuilder {
     driver: SdlGpuDriver,
     msaa: Option<Msaa>,
     vsync: bool,
+    keep_screen_on: bool,
     geometry_cache_budget: Option<usize>,
     texture_cache_budget: Option<usize>,
 }
@@ -135,6 +136,7 @@ impl Default for SdlGpuSurfaceBuilder {
             driver: SdlGpuDriver::OpenGl,
             msaa: None,
             vsync: true,
+            keep_screen_on: false,
             geometry_cache_budget: None,
             texture_cache_budget: None,
         }
@@ -144,6 +146,13 @@ impl Default for SdlGpuSurfaceBuilder {
 impl WindowSurfaceBuilder for SdlGpuSurfaceBuilder {
     fn window_options_mut(&mut self) -> &mut WindowOptions {
         &mut self.window
+    }
+}
+
+impl WakeLockSurfaceBuilder for SdlGpuSurfaceBuilder {
+    fn keep_screen_on(mut self, enabled: bool) -> Self {
+        self.keep_screen_on = enabled;
+        self
     }
 }
 
@@ -196,7 +205,7 @@ impl SdlGpuSurfaceBuilder {
         sdl2::hint::set("SDL_RENDER_SCALE_QUALITY", "0");
         let sdl = crate::surface::sdl_events::init().map_err(|e| backend_error("SDL init", e))?;
         let video = sdl.video().map_err(|e| backend_error("SDL video", e))?;
-        if self.window.keep_screen_on {
+        if self.keep_screen_on {
             video.disable_screen_saver();
         }
         let driver = self.driver.select(self::config::driver_names())?;
@@ -309,6 +318,7 @@ impl SdlGpuSurfaceBuilder {
             clipboard: Default::default(),
             viewport,
             size_host: None,
+            window_mode_host: None,
             needs_redraw: true,
             last_mouse_x: 0,
             last_mouse_y: 0,
@@ -322,6 +332,7 @@ impl SdlGpuSurfaceBuilder {
 
 pub struct SdlGpuSurface {
     size_host: Option<crate::surface::SurfaceSizeHost>,
+    window_mode_host: Option<crate::surface::WindowModeHost>,
     #[cfg(target_os = "macos")]
     menu: Option<crate::surface::native_menu::SdlMenu>,
     #[cfg(target_os = "linux")]
@@ -383,6 +394,7 @@ impl SdlGpuSurface {
             .canvas()
             .map_err(|_| config::backend_error("SDL access", "renderer is already borrowed"))?;
         let logical = canvas.window().size();
+        let mode = crate::surface::sdl_window_mode(canvas.window());
         let physical = canvas
             .output_size()
             .map_err(|e| config::backend_error("SDL output size", e))?;
@@ -399,6 +411,9 @@ impl SdlGpuSurface {
         if let Some(host) = &self.size_host {
             let size = self.viewport.logical_size();
             host.observe_size(size.0, size.1);
+        }
+        if let Some(host) = &self.window_mode_host {
+            host.observe_mode(mode);
         }
         Ok(())
     }
@@ -433,6 +448,43 @@ impl SdlGpuSurface {
             Ok(self.viewport.logical_size())
         });
         self.size_host.as_ref().unwrap().complete(request, result);
+    }
+
+    fn service_window_mode_request(&mut self) {
+        let Some(request) = self
+            .window_mode_host
+            .as_ref()
+            .and_then(crate::surface::WindowModeHost::take_request)
+        else {
+            if let Some(host) = &self.window_mode_host
+                && let Ok(canvas) = self.device.canvas()
+            {
+                host.observe_mode(crate::surface::sdl_window_mode(canvas.window()));
+            }
+            return;
+        };
+        let (result, observed_on_err) = match self
+            .device
+            .canvas()
+            .map_err(|_| crate::surface::WindowModeError::Backend)
+            .and_then(|mut canvas| {
+                crate::surface::apply_sdl_window_mode(canvas.window_mut(), request.mode())
+            }) {
+            Ok(actual) => match self.refresh_viewport() {
+                Ok(()) => {
+                    self.needs_redraw = true;
+                    (Ok(actual), None)
+                }
+                Err(_) => (Err(crate::surface::WindowModeError::Backend), Some(actual)),
+            },
+            Err(error) => (Err(error), None),
+        };
+        if let Some(host) = &self.window_mode_host {
+            host.complete(request, result);
+            if let Some(actual) = observed_on_err {
+                host.observe_mode(actual);
+            }
+        }
     }
 
     fn handle_multi_gesture(
@@ -563,9 +615,24 @@ impl Surface for SdlGpuSurface {
                 .control(),
         )
     }
-    #[cfg(feature = "sync")]
+
+    fn window_mode_control(&mut self) -> Option<crate::surface::WindowModeControl> {
+        let mode = {
+            let canvas = self.device.canvas().ok()?;
+            crate::surface::sdl_window_mode(canvas.window())
+        };
+        Some(
+            self.window_mode_host
+                .get_or_insert_with(|| crate::surface::WindowModeHost::new(mode))
+                .control(),
+        )
+    }
+
     fn frame_end(&mut self) -> Result<(), RenderError> {
-        self.device.collect_targets()
+        self.service_window_mode_request();
+        #[cfg(feature = "sync")]
+        self.device.collect_targets()?;
+        Ok(())
     }
     fn display_info(&self) -> DisplayInfo {
         let (lw, lh) = self.viewport.logical_size();
@@ -728,6 +795,7 @@ impl Surface for SdlGpuSurface {
     }
 
     fn poll_event(&mut self) -> Option<InputEvent> {
+        self.service_window_mode_request();
         self.service_size_request();
         if let Some(e) = self.pending.pop_front() {
             return Some(e);

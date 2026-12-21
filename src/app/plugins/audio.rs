@@ -8,9 +8,11 @@ use crate::surface::InputEvent;
 /// Routes a fixed-capacity [`AudioBus`] into one platform audio sink.
 ///
 /// **Inserts**
-/// - resource: `AudioHandle`
-/// - resource: `AudioStateSignal`
-/// - hooks:    `on_event` / `pre_render` / `on_suspend` / `on_resume` / `on_quit`
+/// - resource: `AudioHandle`, `AudioStateSignal`
+/// - system:   none
+/// - view:     none
+/// - entity:   none
+/// - hooks:    `build`, `on_event`, `on_host_interaction`, `pre_render`, `on_suspend`, `on_resume`, `on_quit`
 pub struct AudioPlugin<S: AudioSink, const N: usize = 32> {
     sink: S,
     bank: &'static AudioBank,

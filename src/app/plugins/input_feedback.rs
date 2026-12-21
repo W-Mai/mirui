@@ -26,7 +26,7 @@ use crate::ui::view::ViewRegistry;
 /// - system: `cursor_feedback_system`, `rotary_feedback_system` (both at `SystemSlot::Normal`)
 /// - view: `input_feedback_cursor` (priority 90), `input_feedback_rotary` (priority 91)
 /// - entity: `OverlayCursor` (lazy on first `PointerCursor`), `OverlayRotary` (eager via `pre_render`)
-/// - hooks: `on_event` (Rotary / Wheel / `KEY_ROTARY_PRESS` → `InputFeedbackInput`),
+/// - hooks: `build`, `on_event` (Rotary / Wheel / `KEY_ROTARY_PRESS` → `InputFeedbackInput`),
 ///   `pre_render` (lazy spawn rotary entity and keep overlays attached above active layers)
 pub struct InputFeedbackPlugin;
 

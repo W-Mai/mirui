@@ -51,6 +51,10 @@ impl SdlGamepadBackend {
             }
         }
 
+        if self.controllers.iter().all(Option::is_some) {
+            return;
+        }
+
         let Ok(num) = subsystem.num_joysticks() else {
             return;
         };
@@ -58,10 +62,14 @@ impl SdlGamepadBackend {
             if !subsystem.is_game_controller(joy_idx) {
                 continue;
             }
-            let Ok(controller) = subsystem.open(joy_idx) else {
-                continue;
+            // SAFETY: `joy_idx` is in `0..num` from SDL's live joystick list.
+            let raw_id = unsafe {
+                sdl2::sys::SDL_JoystickGetDeviceInstanceID(joy_idx as ::core::ffi::c_int)
             };
-            let instance_id = controller.instance_id();
+            if raw_id < 0 {
+                continue;
+            }
+            let instance_id = raw_id as u32;
             if self
                 .controllers
                 .iter()
@@ -69,9 +77,13 @@ impl SdlGamepadBackend {
             {
                 continue;
             }
-            if let Some(empty) = self.controllers.iter_mut().find(|slot| slot.is_none()) {
-                *empty = Some((instance_id, controller));
-            }
+            let Some(empty) = self.controllers.iter_mut().find(|slot| slot.is_none()) else {
+                break;
+            };
+            let Ok(controller) = subsystem.open(joy_idx) else {
+                continue;
+            };
+            *empty = Some((controller.instance_id(), controller));
         }
     }
 }

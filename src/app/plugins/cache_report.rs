@@ -7,7 +7,11 @@ use crate::ecs::World;
 /// hit, miss, max_size) without poking the backend directly.
 ///
 /// **Inserts**
-/// - hooks: `post_render`
+/// - resource: none
+/// - system:   none
+/// - view:     none
+/// - entity:   none
+/// - hooks:    `post_render`
 pub struct CacheReportPlugin {
     frames_per_report: u32,
     frame_count: u32,

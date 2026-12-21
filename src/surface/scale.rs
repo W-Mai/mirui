@@ -40,10 +40,63 @@ pub enum ScalePolicy {
     /// Keep a 1:1 logical-to-physical ratio (`scale == Fixed::ONE`) whose
     /// backing framebuffer fits within `max_bytes` while matching the host
     /// aspect ratio.
-    BudgetOneToOne { max_bytes: usize },
-    /// Render at a fixed 1:1 virtual resolution `size = [width, height]` fitted
+    ByteBudget { max_bytes: usize },
+    /// Render at a fixed 1:1 virtual resolution `size = (width, height)` fitted
     /// into the host drawable according to `fit`.
-    Virtual { size: [u16; 2], fit: VirtualFit },
+    Virtual { size: (u16, u16), fit: VirtualFit },
+}
+
+impl ScalePolicy {
+    /// Snap logical-to-physical scale to a bounded integer (`1..=max_scale`)
+    /// without an explicit pixel cap.
+    pub const fn integer(max_scale: u8) -> Self {
+        Self::Integer {
+            max_scale,
+            max_pixels: None,
+        }
+    }
+
+    /// Snap logical-to-physical scale to a bounded integer (`1..=max_scale`)
+    /// while stepping down to stay within `max_pixels`.
+    pub const fn integer_capped(max_scale: u8, max_pixels: u32) -> Self {
+        Self::Integer {
+            max_scale,
+            max_pixels: Some(max_pixels),
+        }
+    }
+
+    /// Keep a 1:1 logical-to-physical framebuffer matching host aspect ratio
+    /// within `max_bytes`.
+    pub const fn byte_budget(max_bytes: usize) -> Self {
+        Self::ByteBudget { max_bytes }
+    }
+
+    /// Render at a fixed virtual resolution `(width, height)` fitted inside the
+    /// host drawable with aspect-preserving letterboxing/pillarboxing.
+    pub const fn virtual_contain(width: u16, height: u16) -> Self {
+        Self::Virtual {
+            size: (width, height),
+            fit: VirtualFit::Contain,
+        }
+    }
+
+    /// Render at a fixed virtual resolution `(width, height)` scaled uniformly
+    /// to fill the host drawable (cropping overhanging edges).
+    pub const fn virtual_cover(width: u16, height: u16) -> Self {
+        Self::Virtual {
+            size: (width, height),
+            fit: VirtualFit::Cover,
+        }
+    }
+
+    /// Render at a fixed virtual resolution `(width, height)` stretched to fill
+    /// the host drawable independently along X and Y.
+    pub const fn virtual_stretch(width: u16, height: u16) -> Self {
+        Self::Virtual {
+            size: (width, height),
+            fit: VirtualFit::Stretch,
+        }
+    }
 }
 
 /// Resolved logical viewport, backing physical framebuffer size, and host
@@ -441,7 +494,7 @@ pub fn resolve_presentation(
                 host_physical: [host_w, host_h],
             }
         }
-        ScalePolicy::BudgetOneToOne { max_bytes } => {
+        ScalePolicy::ByteBudget { max_bytes } => {
             let bpp = bytes_per_pixel.max(1);
             let max_pixels = (max_bytes / bpp).max(1) as u64;
             let (w, h) = budget_aspect_size(host_w, host_h, max_pixels);
@@ -456,8 +509,8 @@ pub fn resolve_presentation(
             }
         }
         ScalePolicy::Virtual { size, fit } => {
-            let vw = size[0].max(1);
-            let vh = size[1].max(1);
+            let vw = size.0.max(1);
+            let vh = size.1.max(1);
             let present_rect = match fit {
                 VirtualFit::Stretch => full_rect,
                 VirtualFit::Contain => {

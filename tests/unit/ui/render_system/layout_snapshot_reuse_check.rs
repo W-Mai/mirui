@@ -976,12 +976,14 @@ fn safe_area_is_minimum_root_padding() {
     let child = widget(&mut world, 10);
     world.insert(root, Children(vec![child]));
     world.insert(root, super::super::RespectSafeArea::default());
-    world.insert_resource(crate::surface::SafeAreaInsets {
-        top: Fixed::from_int(7),
-        right: Fixed::from_int(3),
-        bottom: Fixed::from_int(5),
-        left: Fixed::from_int(11),
-    });
+    world.insert_resource(crate::surface::SafeAreaSignal::new(
+        crate::surface::SafeAreaInsets {
+            top: Fixed::from_int(7),
+            right: Fixed::from_int(3),
+            bottom: Fixed::from_int(5),
+            left: Fixed::from_int(11),
+        },
+    ));
 
     try_update_layout(&mut world, root, &Viewport::new(64, 64, Fixed::ONE)).unwrap();
 
@@ -1004,12 +1006,14 @@ fn authored_padding_larger_than_safe_area_is_preserved() {
     world.insert(root, Children(vec![child]));
     world.insert(root, super::super::RespectSafeArea::default());
     world.get_mut::<Style>(root).unwrap().layout.padding = crate::ui::layout::Padding::all(13);
-    world.insert_resource(crate::surface::SafeAreaInsets {
-        top: Fixed::from_int(7),
-        right: Fixed::from_int(3),
-        bottom: Fixed::from_int(5),
-        left: Fixed::from_int(11),
-    });
+    world.insert_resource(crate::surface::SafeAreaSignal::new(
+        crate::surface::SafeAreaInsets {
+            top: Fixed::from_int(7),
+            right: Fixed::from_int(3),
+            bottom: Fixed::from_int(5),
+            left: Fixed::from_int(11),
+        },
+    ));
 
     try_update_layout(&mut world, root, &Viewport::new(64, 64, Fixed::ONE)).unwrap();
 
@@ -1026,12 +1030,14 @@ fn safe_area_additive_mode_and_per_edge_masks_update_incrementally() {
     let child = widget(&mut world, 10);
     world.insert(root, Children(vec![child]));
     world.get_mut::<Style>(root).unwrap().layout.padding = crate::ui::layout::Padding::all(4);
-    world.insert_resource(crate::surface::SafeAreaInsets {
-        top: Fixed::from_int(7),
-        right: Fixed::from_int(3),
-        bottom: Fixed::from_int(5),
-        left: Fixed::from_int(11),
-    });
+    world.insert_resource(crate::surface::SafeAreaSignal::new(
+        crate::surface::SafeAreaInsets {
+            top: Fixed::from_int(7),
+            right: Fixed::from_int(3),
+            bottom: Fixed::from_int(5),
+            left: Fixed::from_int(11),
+        },
+    ));
 
     // Additive mode on all four edges: child placed at (4+11, 4+7) = (15, 11).
     world.insert(root, super::super::RespectSafeArea::additive());
@@ -1059,6 +1065,51 @@ fn safe_area_additive_mode_and_per_edge_masks_update_incrementally() {
     assert_eq!(
         world.get::<super::super::ComputedRect>(child).unwrap().0,
         Rect::new(11, 4, 10, 10)
+    );
+
+    // left_only / right_only / with_mode ergonomics.
+    let left_add = super::super::RespectSafeArea::default()
+        .left_only()
+        .with_mode(super::super::SafeAreaMode::Additive);
+    assert_eq!(
+        left_add,
+        super::super::RespectSafeArea {
+            mode: super::super::SafeAreaMode::Additive,
+            top: false,
+            right: false,
+            bottom: false,
+            left: true,
+        }
+    );
+    *world
+        .get_mut::<super::super::RespectSafeArea>(root)
+        .unwrap() = left_add;
+    try_update_layout(&mut world, root, &Viewport::new(80, 80, Fixed::ONE)).unwrap();
+    assert_eq!(
+        world.get::<super::super::ComputedRect>(child).unwrap().0,
+        Rect::new(15, 4, 10, 10)
+    );
+
+    let right_min = super::super::RespectSafeArea::additive()
+        .right_only()
+        .with_mode(super::super::SafeAreaMode::Minimum);
+    assert_eq!(
+        right_min,
+        super::super::RespectSafeArea {
+            mode: super::super::SafeAreaMode::Minimum,
+            top: false,
+            right: true,
+            bottom: false,
+            left: false,
+        }
+    );
+    *world
+        .get_mut::<super::super::RespectSafeArea>(root)
+        .unwrap() = right_min;
+    try_update_layout(&mut world, root, &Viewport::new(80, 80, Fixed::ONE)).unwrap();
+    assert_eq!(
+        world.get::<super::super::ComputedRect>(child).unwrap().0,
+        Rect::new(4, 4, 10, 10)
     );
 }
 
@@ -1143,7 +1194,6 @@ fn safe_area_signal_and_root_builder_safe_area_propagate_surface_inset_changes()
     insets.set(next);
     app.step();
     assert_eq!(signal.get_untracked(), next);
-    assert_eq!(*app.world.resource::<SafeAreaInsets>().unwrap(), next);
 }
 
 #[test]

@@ -847,6 +847,22 @@ impl<B: Surface, F: RendererFactory<B>> App<B, F> {
             .unwrap_or_default()
     }
 
+    /// Update the runtime frame-rate limit read by frame pacing.
+    ///
+    /// Updates the existing [`FrameRateLimit`][crate::app::plugins::FrameRateLimit]
+    /// resource in place when present, or inserts it otherwise. On `std`
+    /// targets, installs default thread-sleep pacing automatically if
+    /// [`FrameRateCapPlugin`][crate::app::plugins::FrameRateCapPlugin] was not
+    /// added explicitly; on `no_std` targets, install
+    /// `FrameRateCapPlugin::with_sleep_fn(...)` to supply a platform delay.
+    pub fn set_frame_rate_limit(
+        &mut self,
+        limit: crate::app::plugins::FrameRateLimit,
+    ) -> &mut Self {
+        plugins::frame_rate::set_limit(&mut self.world, limit);
+        self
+    }
+
     fn install_view_systems(&mut self) {
         if let Some(registry) = self.world.resource_mut::<ViewRegistry>()
             && registry.install_pending(&mut self.systems)

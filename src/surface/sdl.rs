@@ -16,7 +16,7 @@ use sdl2::video::{Window, WindowContext};
 use super::{
     DisplayInfo, FramebufferAccess, InputEvent, PresentFilter, PresentationOptions,
     PresentationSurfaceBuilder, ResolvedPresentation, ScalePolicy, Surface, VsyncSurfaceBuilder,
-    WindowMode, WindowOptions, WindowSurfaceBuilder, resolve_presentation,
+    WakeLockSurfaceBuilder, WindowMode, WindowOptions, WindowSurfaceBuilder, resolve_presentation,
 };
 use crate::render::texture::{ColorFormat, Texture};
 use crate::types::Fixed;
@@ -46,6 +46,7 @@ pub struct SdlSurfaceBuilder {
     window: WindowOptions,
     presentation: PresentationOptions,
     vsync: bool,
+    keep_screen_on: bool,
 }
 
 impl Default for SdlSurfaceBuilder {
@@ -54,6 +55,7 @@ impl Default for SdlSurfaceBuilder {
             window: WindowOptions::default(),
             presentation: PresentationOptions::default(),
             vsync: true,
+            keep_screen_on: false,
         }
     }
 }
@@ -61,6 +63,13 @@ impl Default for SdlSurfaceBuilder {
 impl WindowSurfaceBuilder for SdlSurfaceBuilder {
     fn window_options_mut(&mut self) -> &mut WindowOptions {
         &mut self.window
+    }
+}
+
+impl WakeLockSurfaceBuilder for SdlSurfaceBuilder {
+    fn keep_screen_on(mut self, enabled: bool) -> Self {
+        self.keep_screen_on = enabled;
+        self
     }
 }
 
@@ -88,7 +97,7 @@ impl SdlSurfaceBuilder {
         let video = sdl
             .video()
             .map_err(|e| SdlSurfaceError::Backend(alloc::format!("SDL2 video init failed: {e}")))?;
-        if self.window.keep_screen_on {
+        if self.keep_screen_on {
             video.disable_screen_saver();
         }
         let mut window_builder = video.window(
@@ -416,6 +425,9 @@ impl SdlSurface {
         if let Some(host) = &self.size_host {
             host.observe_size(resolved.logical_width, resolved.logical_height);
         }
+        if let Some(host) = &self.window_mode_host {
+            host.observe_mode(self.current_window_mode());
+        }
         Ok(())
     }
 
@@ -443,10 +455,7 @@ impl SdlSurface {
     }
 
     fn current_window_mode(&self) -> WindowMode {
-        match self.canvas.window().fullscreen_state() {
-            sdl2::video::FullscreenType::Off => WindowMode::Windowed,
-            _ => WindowMode::FullscreenDesktop,
-        }
+        super::sdl_window_mode(self.canvas.window())
     }
 
     fn service_window_mode_request(&mut self) {
@@ -460,22 +469,19 @@ impl SdlSurface {
             }
             return;
         };
-        let target = match request.mode() {
-            WindowMode::Windowed => sdl2::video::FullscreenType::Off,
-            WindowMode::FullscreenDesktop => sdl2::video::FullscreenType::Desktop,
-        };
-        let result = self
-            .canvas
-            .window_mut()
-            .set_fullscreen(target)
-            .map_err(|_| super::WindowModeError::Backend)
-            .and_then(|()| {
-                self.refresh_size()
-                    .map_err(|_| super::WindowModeError::Backend)?;
-                Ok(self.current_window_mode())
-            });
+        let (result, observed_on_err) =
+            match super::apply_sdl_window_mode(self.canvas.window_mut(), request.mode()) {
+                Ok(actual) => match self.refresh_size() {
+                    Ok(()) => (Ok(actual), None),
+                    Err(_) => (Err(super::WindowModeError::Backend), Some(actual)),
+                },
+                Err(error) => (Err(error), None),
+            };
         if let Some(host) = &self.window_mode_host {
             host.complete(request, result);
+            if let Some(actual) = observed_on_err {
+                host.observe_mode(actual);
+            }
         }
     }
 

@@ -371,6 +371,10 @@ impl Rule {
 ///
 /// **Inserts**
 /// - resource: `StyleSheet`
+/// - system:   none
+/// - view:     none
+/// - entity:   none
+/// - hooks:    `build`
 #[derive(Default)]
 pub struct StyleSheetPlugin(StyleSheet);
 

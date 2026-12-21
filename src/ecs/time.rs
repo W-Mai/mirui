@@ -170,21 +170,41 @@ impl FixedTimestep {
         Self::new(ms * 1_000_000)
     }
 
-    /// Clamp individual frame deltas to `max_frame_ns` before accumulating.
-    pub const fn max_frame_ns(mut self, max_frame_ns: u64) -> Self {
-        self.max_frame_ns = max_frame_ns;
+    /// Clamp individual frame deltas to `max_frame_ns` nanoseconds (`>= 1`) before accumulating.
+    pub const fn with_max_frame_ns(mut self, max_frame_ns: u64) -> Self {
+        self.max_frame_ns = if max_frame_ns == 0 { 1 } else { max_frame_ns };
         self
     }
 
-    /// Limit how many simulation substeps a single `advance*` call may return.
-    pub const fn max_substeps(mut self, max_substeps: u32) -> Self {
-        self.max_substeps = max_substeps;
+    /// Clamp individual frame deltas to `max_frame_ms` milliseconds (`>= 1`) before accumulating.
+    pub const fn with_max_frame_ms(self, max_frame_ms: u32) -> Self {
+        let ms = if max_frame_ms == 0 {
+            1
+        } else {
+            max_frame_ms as u64
+        };
+        self.with_max_frame_ns(ms.saturating_mul(1_000_000))
+    }
+
+    /// Limit how many simulation substeps a single `advance*` call may return (clamped to `>= 1`).
+    pub const fn with_max_substeps(mut self, max_substeps: u32) -> Self {
+        self.max_substeps = if max_substeps == 0 { 1 } else { max_substeps };
         self
     }
 
     /// Fixed simulation step duration in nanoseconds.
     pub const fn step_ns(&self) -> u64 {
         self.step_ns
+    }
+
+    /// Per-frame delta clamp in nanoseconds.
+    pub const fn max_frame_ns(&self) -> u64 {
+        self.max_frame_ns
+    }
+
+    /// Maximum simulation substeps returned by a single `advance*` call (`>= 1`).
+    pub const fn max_substeps(&self) -> u32 {
+        self.max_substeps
     }
 
     /// Unconsumed sub-step remainder currently stored in the accumulator, in nanoseconds.
@@ -222,8 +242,9 @@ impl FixedTimestep {
     pub fn advance(&mut self, delta_ns: u64) -> u32 {
         let clamped = delta_ns.min(self.max_frame_ns);
         self.accumulator_ns = self.accumulator_ns.saturating_add(clamped);
+        let max_substeps = self.max_substeps.max(1);
         let mut steps = 0u32;
-        while steps < self.max_substeps && self.accumulator_ns >= self.step_ns {
+        while steps < max_substeps && self.accumulator_ns >= self.step_ns {
             self.accumulator_ns -= self.step_ns;
             steps += 1;
         }
@@ -247,7 +268,7 @@ impl FixedTimestep {
     }
 
     /// Advance using the current reading of a [`MonoClock`].
-    pub fn advance_clock(&mut self, clock: &MonoClock) -> u32 {
+    pub fn advance_from_clock(&mut self, clock: &MonoClock) -> u32 {
         self.advance_to(clock.now_ns())
     }
 }

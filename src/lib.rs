@@ -347,6 +347,7 @@ pub mod prelude {
         SMOOTH, SNAPPY, Transition, with_transition, without_animation,
     };
     pub use crate::app::plugin::Plugin;
+    pub use crate::app::plugins::FrameRateLimit;
     pub use crate::app::{
         App, AppBuilder, AppConfig, AppConfigError, AppLayer, DefaultRenderer, EventCapacity,
         EventCapacityError, PluginContext, ProjectiveFallbackSurface, RendererFactory, RootBuilder,
@@ -387,6 +388,8 @@ pub mod prelude {
         ScrollChanged, ScrollEndReason, ScrollEnded, ScrollSelectors, ScrollStarted,
     };
     pub use crate::input::event::sim::{SimAction, SimAnchor, SimTimeline};
+    #[cfg(feature = "gamepad")]
+    pub use crate::input::gamepad::{GamepadButton, GamepadState, Gamepads, Stick};
     pub use crate::preview::{PreviewApp, PreviewSpec};
     pub use crate::render::font::{Font, FontManager, FontToken};
     pub use crate::render::path::{Path, PathId};
@@ -398,12 +401,14 @@ pub mod prelude {
     ))]
     pub use crate::surface::{DisplayDeviceBuilder, DisplayDeviceOptions};
     pub use crate::surface::{
-        HostCapabilities, InputDeviceKind, SafeAreaInsets, SafeAreaSignal, Surface,
+        HostCapabilities, InputDeviceKind, InputDeviceSignal, PresentFilter, PresentationOptions,
+        PresentationSurfaceBuilder, SafeAreaInsets, SafeAreaSignal, ScalePolicy, Surface,
+        VirtualFit,
     };
     #[cfg(feature = "std")]
     pub use crate::surface::{
-        Msaa, MsaaSurfaceBuilder, VsyncSurfaceBuilder, WindowMode, WindowOptions,
-        WindowSurfaceBuilder,
+        Msaa, MsaaSurfaceBuilder, VsyncSurfaceBuilder, WakeLockSurfaceBuilder, WindowMode,
+        WindowModeControl, WindowOptions, WindowSurfaceBuilder,
     };
     pub use crate::text::{
         PathCaretHit, PathDirection, PathSelectionRibbon, PathTextGeometryError, TextGeometry,
@@ -451,6 +456,8 @@ pub mod prelude {
     /// Plugin authorship — writing a custom `Plugin` impl.
     pub mod plugin {
         pub use crate::app::plugin::{Plugin, PluginContext};
+        #[cfg(feature = "gamepad")]
+        pub use crate::app::plugins::GamepadPlugin;
         pub use crate::app::plugins::{
             AutoSuspendPlugin, FpsSummaryPlugin, FrameRateCapPlugin, InputFeedbackPlugin,
         };

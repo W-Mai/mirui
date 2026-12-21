@@ -10,7 +10,7 @@ use mirui::input::event::lifecycle::{
     SafeAreaChanged, Started, Suspended, ViewportChanged,
 };
 use mirui::input::event::press::{PressCancelReason, PressCancelled};
-use mirui::surface::{DisplayInfo, FramebufferAccess, SafeAreaInsets, Surface};
+use mirui::surface::{DisplayInfo, FramebufferAccess, SafeAreaInsets, SafeAreaSignal, Surface};
 use mirui::types::{Fixed, Viewport};
 
 fn queued_surface(events: impl IntoIterator<Item = InputEvent>) -> QueuedSurface {
@@ -323,10 +323,10 @@ fn viewport_changed(
 #[mirui::event]
 fn safe_area_changed(
     event: event!(SafeAreaChanged),
-    insets: res!(SafeAreaInsets),
+    insets: res!(SafeAreaSignal),
     trace: res!(mut Trace),
 ) {
-    assert_eq!(*insets, event.new);
+    assert_eq!(insets.get_untracked(), event.new);
     trace.push(Step::SafeArea(*event));
 }
 

@@ -392,9 +392,10 @@ impl<B: Surface, F: ResolveRenderer<B>> AppBuilder<B, F> {
         let info = backend.display_info();
         world.insert_resource(info);
         let safe_area = backend.safe_area_insets();
-        world.insert_resource(safe_area);
         world.insert_resource(crate::surface::SafeAreaSignal::new(safe_area));
-        world.insert_resource(backend.host_capabilities());
+        let host_caps = backend.host_capabilities();
+        world.insert_resource(host_caps);
+        world.insert_resource(crate::surface::InputDeviceSignal::new(host_caps.last_input));
         world.insert_resource(ViewRegistry::base());
         world.insert_resource(ThemeCatalog::default());
         world.insert_resource(theme.unwrap_or_default());

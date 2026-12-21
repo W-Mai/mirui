@@ -1,9 +1,13 @@
 use crate::app::plugin::{Plugin, PluginContext};
 use crate::ecs::World;
+#[cfg(all(feature = "sdl-gamepad", not(target_arch = "wasm32")))]
+use crate::input::gamepad::SdlGamepadBackend;
+#[cfg(all(feature = "web-gamepad", target_arch = "wasm32"))]
+use crate::input::gamepad::WebGamepadBackend;
 use crate::input::gamepad::{
     DEFAULT_DEADZONE, GamepadBackend, GamepadSnapshot, Gamepads, MAX_GAMEPADS, NullGamepadBackend,
 };
-use crate::surface::{HostCapabilities, InputDeviceKind};
+use crate::surface::InputDeviceKind;
 use crate::types::Fixed;
 
 /// Polls a [`GamepadBackend`] once per tick into the zero-allocation
@@ -15,14 +19,34 @@ use crate::types::Fixed;
 /// - view:     none
 /// - entity:   none
 /// - hooks:    `build` / `on_tick` / `on_suspend`
-pub struct GamepadPlugin<B: GamepadBackend = NullGamepadBackend> {
+pub struct GamepadPlugin<B: GamepadBackend> {
     backend: B,
     deadzone: Fixed,
 }
 
-impl Default for GamepadPlugin<NullGamepadBackend> {
-    fn default() -> Self {
+impl GamepadPlugin<NullGamepadBackend> {
+    /// Creates a headless gamepad plugin backed by [`NullGamepadBackend`] for
+    /// tests or applications injecting [`GamepadSnapshot`]s manually.
+    pub const fn headless() -> Self {
         Self::new(NullGamepadBackend)
+    }
+}
+
+#[cfg(all(feature = "sdl-gamepad", not(target_arch = "wasm32")))]
+impl GamepadPlugin<SdlGamepadBackend> {
+    /// Creates a gamepad plugin using the compiled platform backend
+    /// ([`SdlGamepadBackend`]).
+    pub const fn platform() -> Self {
+        Self::new(SdlGamepadBackend::new())
+    }
+}
+
+#[cfg(all(feature = "web-gamepad", target_arch = "wasm32"))]
+impl GamepadPlugin<WebGamepadBackend> {
+    /// Creates a gamepad plugin using the compiled platform backend
+    /// ([`WebGamepadBackend`]).
+    pub const fn platform() -> Self {
+        Self::new(WebGamepadBackend::new())
     }
 }
 
@@ -35,8 +59,8 @@ impl<B: GamepadBackend> GamepadPlugin<B> {
     }
 
     /// Overrides the radial analog stick deadzone (default [`DEFAULT_DEADZONE`]).
-    pub const fn deadzone(mut self, deadzone: Fixed) -> Self {
-        self.deadzone = deadzone;
+    pub fn with_deadzone(mut self, deadzone: impl Into<Fixed>) -> Self {
+        self.deadzone = deadzone.into();
         self
     }
 }
@@ -54,8 +78,8 @@ impl<B: GamepadBackend + 'static> Plugin for GamepadPlugin<B> {
         let any_active = world
             .resource_mut::<Gamepads>()
             .is_some_and(|pads| pads.update_all(&snapshots));
-        if any_active && let Some(caps) = world.resource_mut::<HostCapabilities>() {
-            caps.last_input = InputDeviceKind::Gamepad;
+        if any_active {
+            crate::surface::record_input_device(world, InputDeviceKind::Gamepad);
         }
     }
 

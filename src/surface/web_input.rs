@@ -213,7 +213,13 @@ pub(super) fn wheel_delta(
     logical_size: Option<(u16, u16)>,
 ) -> Option<(Fixed, Fixed)> {
     let (width, height) = css_size;
-    if width <= 0.0 || height <= 0.0 {
+    if !width.is_finite()
+        || !height.is_finite()
+        || width <= 0.0
+        || height <= 0.0
+        || !dx.is_finite()
+        || !dy.is_finite()
+    {
         return None;
     }
     let (logical_width, logical_height) = logical_size
@@ -232,6 +238,47 @@ pub(super) fn wheel_delta(
         Fixed::from_f32((dx * unit_x) as f32),
         Fixed::from_f32((-dy * unit_y) as f32),
     ))
+}
+
+pub(super) fn wheel_delta_presented(
+    dx: f64,
+    dy: f64,
+    mode: u32,
+    css_size: (f64, f64),
+    resolved: super::ResolvedPresentation,
+) -> Option<(Fixed, Fixed)> {
+    let (width, height) = css_size;
+    if !width.is_finite()
+        || !height.is_finite()
+        || width <= 0.0
+        || height <= 0.0
+        || !dx.is_finite()
+        || !dy.is_finite()
+    {
+        return None;
+    }
+    match mode {
+        0 => Some(resolved.map_host_delta(
+            Fixed::from_f32(dx as f32),
+            Fixed::from_f32(-dy as f32),
+            (
+                Fixed::from_f32(width as f32),
+                Fixed::from_f32(height as f32),
+            ),
+        )),
+        1 => {
+            let step = f64::from(WHEEL_LINE_PIXELS.to_f32());
+            Some((
+                Fixed::from_f32((dx * step) as f32),
+                Fixed::from_f32((-dy * step) as f32),
+            ))
+        }
+        2 => Some((
+            Fixed::from_f32((dx * f64::from(resolved.logical_width)) as f32),
+            Fixed::from_f32((-dy * f64::from(resolved.logical_height)) as f32),
+        )),
+        _ => None,
+    }
 }
 
 #[cfg(test)]

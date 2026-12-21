@@ -1,8 +1,8 @@
 //! Optional runtime window-mode requests (windowed / borderless fullscreen)
 //! with reactive state feedback.
 
+use ::core::cell::Cell;
 use alloc::rc::Rc;
-use core::cell::Cell;
 
 use super::WindowMode;
 use crate::core::model::{BindType, BindingOwner, SharedValue};
@@ -169,14 +169,32 @@ impl WindowModeHost {
         self.0.pending.take()
     }
 
+    /// Take the latest pending request only when `predicate` accepts its target
+    /// mode, leaving non-matching requests queued for a later boundary (such as
+    /// a browser user-gesture callback).
+    pub fn take_request_if(
+        &self,
+        predicate: impl FnOnce(WindowMode) -> bool,
+    ) -> Option<WindowModeRequest> {
+        let request = self.0.pending.get()?;
+        if predicate(request.mode) {
+            self.0.pending.set(None);
+            Some(request)
+        } else {
+            None
+        }
+    }
+
     /// Publish an externally observed mode change (e.g. pressing Esc in browser
     /// fullscreen or clicking the OS window green button).
     pub fn observe_mode(&self, mode: WindowMode) {
         let mut state = self.0.state.get_untracked();
         state.actual = mode;
-        if state.requested == Some(mode) {
+        // Preserve any queued request that has not yet been taken and submitted
+        // to the host (e.g. cancelling an in-flight fullscreen transition back
+        // to Windowed while actual is still Windowed).
+        if self.0.pending.get().is_none() && state.requested == Some(mode) {
             state.requested = None;
-            self.0.pending.set(None);
         }
         self.0.publish(state);
     }
@@ -211,7 +229,175 @@ impl Drop for WindowModeHost {
     fn drop(&mut self) {
         self.0.alive.set(false);
         self.0.pending.set(None);
+        if Rc::strong_count(&self.0) <= 1 {
+            return;
+        }
+        let Some(state) = self.0.state.try_get_untracked() else {
+            return;
+        };
+        let mut next = state;
+        next.available = false;
+        next.requested = None;
+        next.error = Some(WindowModeError::Unavailable);
+        if state != next {
+            let _ = self.0.state.try_set(next);
+        }
     }
+}
+
+/// Bounded timeout for asynchronous desktop window-mode transitions (such as
+/// macOS Spaces or Wayland compositor fullscreen animations) before reporting
+/// an OS-ignored/rejected request as [`WindowModeError::Backend`].
+#[cfg(any(
+    test,
+    feature = "softbuffer",
+    all(feature = "wgpu", not(any(target_os = "android", target_os = "ios")))
+))]
+pub(crate) const ASYNC_WINDOW_MODE_TIMEOUT: ::core::time::Duration =
+    ::core::time::Duration::from_secs(2);
+
+/// Tracks an in-flight asynchronous desktop window-mode request so OS-ignored
+/// or rejected transitions time out cleanly instead of wedging forever.
+#[cfg(any(
+    test,
+    feature = "softbuffer",
+    all(feature = "wgpu", not(any(target_os = "android", target_os = "ios")))
+))]
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) struct WinitWindowModeTracker {
+    in_flight: Option<(WindowModeRequest, web_time::Instant)>,
+}
+
+#[cfg(any(
+    test,
+    feature = "softbuffer",
+    all(feature = "wgpu", not(any(target_os = "android", target_os = "ios")))
+))]
+impl WinitWindowModeTracker {
+    pub(crate) fn observe(&mut self, host: &WindowModeHost, observed: WindowMode) {
+        if let Some((request, _)) = self.in_flight
+            && request.mode() == observed
+        {
+            self.in_flight = None;
+            host.complete(request, Ok(observed));
+        }
+        host.observe_mode(observed);
+    }
+
+    #[cfg(all(feature = "wgpu", not(any(target_os = "android", target_os = "ios"))))]
+    pub(crate) fn fail_in_flight(&mut self, host: &WindowModeHost, error: WindowModeError) {
+        if let Some((request, _)) = self.in_flight.take() {
+            host.complete(request, Err(error));
+        }
+    }
+}
+
+/// Service a pending window-mode request through an asynchronous host actuator
+/// without immediately reading back or claiming completion; settlement occurs
+/// when `observe` later sees the target mode or once `timeout` elapses without
+/// the host transitioning.
+#[cfg(any(
+    test,
+    feature = "softbuffer",
+    all(feature = "wgpu", not(any(target_os = "android", target_os = "ios")))
+))]
+pub(crate) fn service_async_window_mode(
+    tracker: &mut WinitWindowModeTracker,
+    host: &mut WindowModeHost,
+    observed: WindowMode,
+    now: web_time::Instant,
+    timeout: ::core::time::Duration,
+    apply: impl FnOnce(WindowMode) -> Result<(), WindowModeError>,
+) {
+    if let Some(request) = host.take_request() {
+        match apply(request.mode()) {
+            Ok(()) => {
+                tracker.in_flight = Some((request, now));
+            }
+            Err(error) => {
+                tracker.in_flight = None;
+                host.complete(request, Err(error));
+            }
+        }
+        return;
+    }
+    if let Some((request, started)) = tracker.in_flight {
+        if observed == request.mode() {
+            tracker.in_flight = None;
+            host.complete(request, Ok(observed));
+            host.observe_mode(observed);
+            return;
+        }
+        if now.saturating_duration_since(started) >= timeout {
+            tracker.in_flight = None;
+            host.observe_mode(observed);
+            host.complete(request, Err(WindowModeError::Backend));
+            return;
+        }
+    }
+    host.observe_mode(observed);
+}
+
+#[cfg(any(
+    feature = "softbuffer",
+    all(feature = "wgpu", not(any(target_os = "android", target_os = "ios")))
+))]
+pub(crate) fn winit_window_mode(window: &winit::window::Window) -> WindowMode {
+    if window.fullscreen().is_some() {
+        WindowMode::FullscreenDesktop
+    } else {
+        WindowMode::Windowed
+    }
+}
+
+#[cfg(any(
+    feature = "softbuffer",
+    all(feature = "wgpu", not(any(target_os = "android", target_os = "ios")))
+))]
+pub(crate) fn service_winit_window_mode(
+    window: &winit::window::Window,
+    host: &mut WindowModeHost,
+    tracker: &mut WinitWindowModeTracker,
+) {
+    let observed = winit_window_mode(window);
+    service_async_window_mode(
+        tracker,
+        host,
+        observed,
+        web_time::Instant::now(),
+        ASYNC_WINDOW_MODE_TIMEOUT,
+        |mode| {
+            let target = match mode {
+                WindowMode::Windowed => None,
+                WindowMode::FullscreenDesktop => Some(winit::window::Fullscreen::Borderless(None)),
+            };
+            window.set_fullscreen(target);
+            Ok(())
+        },
+    );
+}
+
+#[cfg(any(feature = "sdl", feature = "sdl-gpu"))]
+pub(crate) fn sdl_window_mode(window: &sdl2::video::Window) -> WindowMode {
+    match window.fullscreen_state() {
+        sdl2::video::FullscreenType::Off => WindowMode::Windowed,
+        _ => WindowMode::FullscreenDesktop,
+    }
+}
+
+#[cfg(any(feature = "sdl", feature = "sdl-gpu"))]
+pub(crate) fn apply_sdl_window_mode(
+    window: &mut sdl2::video::Window,
+    mode: WindowMode,
+) -> Result<WindowMode, WindowModeError> {
+    let target = match mode {
+        WindowMode::Windowed => sdl2::video::FullscreenType::Off,
+        WindowMode::FullscreenDesktop => sdl2::video::FullscreenType::Desktop,
+    };
+    window
+        .set_fullscreen(target)
+        .map_err(|_| WindowModeError::Backend)?;
+    Ok(sdl_window_mode(window))
 }
 
 #[cfg(test)]

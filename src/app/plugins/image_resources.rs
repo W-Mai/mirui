@@ -69,8 +69,10 @@ type LoaderEntry = Box<dyn FnOnce(&ResourceManager<Texture<'static>>) + 'static>
 ///
 /// **Inserts**
 /// - resource: `ResourceManager<Texture<'static>>`
-/// - system: owner-thread loader polling when loaders or sources are configured
-/// - hooks: `on_start` binds named byte providers
+/// - system:   owner-thread loader polling when loaders or sources are configured
+/// - view:     none
+/// - entity:   none
+/// - hooks:    `build`, `on_start` (binds named byte providers)
 pub struct ImageResourcesPlugin {
     // Only the corresponding builder methods reference the decoders and
     // polling system. Static textures need none of these code paths.

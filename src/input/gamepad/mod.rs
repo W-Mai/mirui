@@ -179,6 +179,24 @@ impl GamepadState {
         self.just_released & button.bit() != 0
     }
 
+    /// Return `true` if any button on this gamepad is currently held down.
+    #[inline]
+    pub const fn is_any_button_down(&self) -> bool {
+        self.held != 0
+    }
+
+    /// Return `true` if any button in `buttons` is currently held down.
+    #[inline]
+    pub fn any_down(&self, buttons: &[GamepadButton]) -> bool {
+        buttons.iter().any(|&button| self.is_down(button))
+    }
+
+    /// Return `true` if any button in `buttons` transitioned down on this tick.
+    #[inline]
+    pub fn any_just_pressed(&self, buttons: &[GamepadButton]) -> bool {
+        buttons.iter().any(|&button| self.just_pressed(button))
+    }
+
     /// Returns `true` when any button, trigger, or stick exceeds deadzone.
     #[inline]
     pub const fn any_input(&self) -> bool {
@@ -291,8 +309,10 @@ impl Gamepads {
         self.deadzone
     }
 
-    pub fn set_deadzone(&mut self, deadzone: Fixed) {
-        self.deadzone = deadzone.clamp(Fixed::ZERO, Fixed::from_ratio(250, 256));
+    pub fn set_deadzone(&mut self, deadzone: impl Into<Fixed>) {
+        self.deadzone = deadzone
+            .into()
+            .clamp(Fixed::ZERO, Fixed::from_ratio(250, 256));
     }
 
     pub fn slot(&self, index: usize) -> Option<&GamepadState> {
@@ -301,6 +321,14 @@ impl Gamepads {
 
     pub fn connected_count(&self) -> usize {
         self.slots.iter().filter(|pad| pad.connected).count()
+    }
+
+    /// Iterates over all currently connected gamepads as `(slot_index, state)`.
+    pub fn connected(&self) -> impl Iterator<Item = (usize, &GamepadState)> {
+        self.slots
+            .iter()
+            .enumerate()
+            .filter(|(_, pad)| pad.connected)
     }
 
     /// Returns the most recently active connected gamepad, or the first connected slot.
@@ -313,16 +341,45 @@ impl Gamepads {
         self.slots.iter().find(|pad| pad.connected)
     }
 
-    pub fn any_down(&self, button: GamepadButton) -> bool {
+    /// Return `true` if `button` is currently held down on any connected gamepad.
+    pub fn is_down(&self, button: GamepadButton) -> bool {
         self.slots
             .iter()
             .any(|pad| pad.connected && pad.is_down(button))
     }
 
-    pub fn any_just_pressed(&self, button: GamepadButton) -> bool {
+    /// Return `true` if `button` transitioned down on this tick on any connected gamepad.
+    pub fn just_pressed(&self, button: GamepadButton) -> bool {
         self.slots
             .iter()
             .any(|pad| pad.connected && pad.just_pressed(button))
+    }
+
+    /// Return `true` if `button` transitioned up on this tick on any gamepad
+    /// (including a controller that disconnected on this tick).
+    pub fn just_released(&self, button: GamepadButton) -> bool {
+        self.slots.iter().any(|pad| pad.just_released(button))
+    }
+
+    /// Return `true` if any button on any connected gamepad is currently held down.
+    pub fn is_any_button_down(&self) -> bool {
+        self.slots
+            .iter()
+            .any(|pad| pad.connected && pad.is_any_button_down())
+    }
+
+    /// Return `true` if any button in `buttons` is currently held down on any connected gamepad.
+    pub fn any_down(&self, buttons: &[GamepadButton]) -> bool {
+        self.slots
+            .iter()
+            .any(|pad| pad.connected && pad.any_down(buttons))
+    }
+
+    /// Return `true` if any button in `buttons` transitioned down on this tick on any connected gamepad.
+    pub fn any_just_pressed(&self, buttons: &[GamepadButton]) -> bool {
+        self.slots
+            .iter()
+            .any(|pad| pad.connected && pad.any_just_pressed(buttons))
     }
 
     pub fn update_slot(&mut self, index: usize, snapshot: GamepadSnapshot) {

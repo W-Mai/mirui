@@ -45,11 +45,11 @@ pub struct PerfReport<'a> {
 /// optionally writes Chrome-trace JSON to a file.
 ///
 /// **Inserts**
-/// - resources: `SystemPerfSnapshot`, `PerfResetFlag`
-/// - system: none
-/// - view: none
-/// - entity: none
-/// - hooks: `on_timing` (drains `crate::core::perf` events; emits report at window boundary)
+/// - resource: `SystemPerfSnapshot`, `PerfResetFlag`, `FrameStats` (via `enable_timing_reports`)
+/// - system:   none
+/// - view:     none
+/// - entity:   none
+/// - hooks:    `build`, `on_timing` (drains `crate::core::perf` events; emits report at window boundary)
 pub struct PerfReportPlugin {
     operations_per_report: u32,
     operation_count: u32,

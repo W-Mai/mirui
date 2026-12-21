@@ -106,11 +106,20 @@ impl<B: Surface, F: RendererFactory<B>> App<B, F> {
                         crate::ui::clipboard::complete(&mut self.world, &response);
                         self.flush_event_notifications();
                         self.apply_suspend_request();
+                        if self.take_exit_request() {
+                            self.finish_quit();
+                            return true;
+                        }
                     }
                     Some(event) => {
                         self.notify_raw_input(&event);
                         self.apply_suspend_request();
                         self.flush_event_notifications();
+                        self.apply_suspend_request();
+                        if self.take_exit_request() {
+                            self.finish_quit();
+                            return true;
+                        }
                         if !self.suspended {
                             break;
                         }
@@ -120,6 +129,11 @@ impl<B: Surface, F: RendererFactory<B>> App<B, F> {
             }
             self.apply_suspend_request();
             self.flush_event_notifications();
+            self.apply_suspend_request();
+            if self.take_exit_request() {
+                self.finish_quit();
+                return true;
+            }
             if self.suspended {
                 return false;
             }
@@ -156,6 +170,7 @@ impl<B: Surface, F: RendererFactory<B>> App<B, F> {
             }
             if had_events || has_gestures {
                 self.flush_event_notifications();
+                self.apply_suspend_request();
                 self.sync_platform_input();
                 if self.take_exit_request() {
                     self.finish_quit();
@@ -446,6 +461,16 @@ impl<B: Surface, F: RendererFactory<B>> App<B, F> {
             self.dispatch_gestures();
         }
         self.flush_event_notifications();
+        self.apply_suspend_request();
+        if self.take_exit_request() {
+            self.finish_quit();
+            self.record_phase(FramePhase::Input, frame_start, self.timing_clock_ns());
+            return true;
+        }
+        if self.suspended {
+            self.record_phase(FramePhase::Input, frame_start, self.timing_clock_ns());
+            return false;
+        }
 
         let input_end = self.timing_clock_ns();
 
@@ -465,6 +490,7 @@ impl<B: Surface, F: RendererFactory<B>> App<B, F> {
         }
         self.snapshot_system_perf();
         self.flush_event_notifications();
+        self.apply_suspend_request();
         if let Some(keyboard) = self
             .world
             .resource_mut::<crate::input::event::KeyboardState>()

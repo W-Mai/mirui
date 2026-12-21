@@ -1063,6 +1063,7 @@ impl WgpuSurfaceBuilder {
         let mut this = WgpuSurface {
             size_host: None,
             window_mode_host: None,
+            window_mode_tracker: super::WinitWindowModeTracker::default(),
             pending_size: None,
             observed_size_revision: 0,
             event_loop,
@@ -1105,6 +1106,7 @@ impl WgpuSurfaceBuilder {
 pub struct WgpuSurface {
     size_host: Option<super::SurfaceSizeHost>,
     window_mode_host: Option<super::WindowModeHost>,
+    window_mode_tracker: super::WinitWindowModeTracker,
     pending_size: Option<(super::SurfaceSizeRequest, u64, WindowId)>,
     observed_size_revision: u64,
     event_loop: EventLoop<HostEvent>,
@@ -1131,35 +1133,18 @@ impl WgpuSurface {
     }
 
     fn service_window_mode_request(&mut self) {
-        let Some(host) = &self.window_mode_host else {
+        let Some(host) = self.window_mode_host.as_mut() else {
             return;
         };
         let Some(state) = self.handler.runtime.state.as_ref() else {
+            self.window_mode_tracker
+                .fail_in_flight(host, super::WindowModeError::Unavailable);
             if let Some(request) = host.take_request() {
                 host.complete(request, Err(super::WindowModeError::Unavailable));
             }
             return;
         };
-        let observed = if state.window.fullscreen().is_some() {
-            WindowMode::FullscreenDesktop
-        } else {
-            WindowMode::Windowed
-        };
-        let Some(request) = host.take_request() else {
-            host.observe_mode(observed);
-            return;
-        };
-        let target = match request.mode() {
-            WindowMode::Windowed => None,
-            WindowMode::FullscreenDesktop => Some(winit::window::Fullscreen::Borderless(None)),
-        };
-        state.window.set_fullscreen(target);
-        let actual = if state.window.fullscreen().is_some() {
-            WindowMode::FullscreenDesktop
-        } else {
-            WindowMode::Windowed
-        };
-        host.complete(request, Ok(actual));
+        super::service_winit_window_mode(&state.window, host, &mut self.window_mode_tracker);
     }
 
     /// Open a window of the given logical size and stand up the wgpu
@@ -1178,6 +1163,13 @@ impl WgpuSurface {
         let result = self
             .event_loop
             .pump_app_events(Some(Duration::ZERO), &mut self.handler);
+        if let (Some(state), Some(host)) = (
+            self.handler.runtime.state.as_ref(),
+            self.window_mode_host.as_ref(),
+        ) {
+            self.window_mode_tracker
+                .observe(host, super::winit_window_mode(&state.window));
+        }
         self.observe_size_feedback();
         result
     }
@@ -1346,11 +1338,7 @@ impl Surface for WgpuSurface {
 
     fn window_mode_control(&mut self) -> Option<super::WindowModeControl> {
         let state = self.state()?;
-        let initial = if state.window.fullscreen().is_some() {
-            WindowMode::FullscreenDesktop
-        } else {
-            WindowMode::Windowed
-        };
+        let initial = super::winit_window_mode(&state.window);
         Some(
             self.window_mode_host
                 .get_or_insert_with(|| super::WindowModeHost::new(initial))
@@ -1541,6 +1529,18 @@ impl From<WgpuSurfaceError> for MobileSurfaceError {
 }
 
 #[cfg(any(target_os = "android", target_os = "ios", test))]
+fn checked_rgba_bytes(width: u16, height: u16, budget: usize) -> Result<usize, MobileSurfaceError> {
+    let required = usize::from(width)
+        .checked_mul(usize::from(height))
+        .and_then(|pixels| pixels.checked_mul(4))
+        .ok_or(MobileSurfaceError::BufferSizeOverflow)?;
+    if required > budget {
+        return Err(MobileSurfaceError::FramebufferBudget { required, budget });
+    }
+    Ok(required)
+}
+
+#[cfg(any(target_os = "android", target_os = "ios", test))]
 pub(crate) fn software_buffer_layout(
     logical_width: Fixed,
     logical_height: Fixed,
@@ -1558,13 +1558,7 @@ pub(crate) fn software_buffer_layout(
         .round()
         .to_int()
         .clamp(1, i32::from(u16::MAX)) as u16;
-    let required = usize::from(width)
-        .checked_mul(usize::from(height))
-        .and_then(|pixels| pixels.checked_mul(4))
-        .ok_or(MobileSurfaceError::BufferSizeOverflow)?;
-    if required > budget {
-        return Err(MobileSurfaceError::FramebufferBudget { required, budget });
-    }
+    let required = checked_rgba_bytes(width, height, budget)?;
     Ok((width, height, required))
 }
 
@@ -1611,7 +1605,7 @@ pub(crate) fn resolve_software_presentation(
                 ));
             }
             let mut low = 64_i32;
-            let mut high = (native_scale.to_f32() * 256.0).floor() as i32;
+            let mut high = native_scale.to_bits();
             let mut best = None;
             while low <= high {
                 let middle = low + (high - low) / 2;
@@ -1674,16 +1668,11 @@ pub(crate) fn resolve_software_presentation(
                 },
                 4,
             );
-            let required = usize::from(resolved.physical_width)
-                .checked_mul(usize::from(resolved.physical_height))
-                .and_then(|pixels| pixels.checked_mul(4))
-                .ok_or(MobileSurfaceError::BufferSizeOverflow)?;
-            if required > budget {
-                return Err(MobileSurfaceError::FramebufferBudget { required, budget });
-            }
+            let required =
+                checked_rgba_bytes(resolved.physical_width, resolved.physical_height, budget)?;
             Ok((resolved, required))
         }
-        super::ScalePolicy::BudgetOneToOne { max_bytes } => {
+        super::ScalePolicy::ByteBudget { max_bytes } => {
             let effective_budget = max_bytes.min(budget);
             if effective_budget < 4 {
                 return Err(MobileSurfaceError::FramebufferBudget {
@@ -1694,18 +1683,13 @@ pub(crate) fn resolve_software_presentation(
             let resolved = super::resolve_presentation(
                 [host_w, host_h],
                 native_scale,
-                super::ScalePolicy::BudgetOneToOne {
+                super::ScalePolicy::ByteBudget {
                     max_bytes: effective_budget,
                 },
                 4,
             );
-            let required = usize::from(resolved.physical_width)
-                .checked_mul(usize::from(resolved.physical_height))
-                .and_then(|pixels| pixels.checked_mul(4))
-                .ok_or(MobileSurfaceError::BufferSizeOverflow)?;
-            if required > budget {
-                return Err(MobileSurfaceError::FramebufferBudget { required, budget });
-            }
+            let required =
+                checked_rgba_bytes(resolved.physical_width, resolved.physical_height, budget)?;
             Ok((resolved, required))
         }
         super::ScalePolicy::Virtual { size, fit } => {
@@ -1715,13 +1699,8 @@ pub(crate) fn resolve_software_presentation(
                 super::ScalePolicy::Virtual { size, fit },
                 4,
             );
-            let required = usize::from(resolved.physical_width)
-                .checked_mul(usize::from(resolved.physical_height))
-                .and_then(|pixels| pixels.checked_mul(4))
-                .ok_or(MobileSurfaceError::BufferSizeOverflow)?;
-            if required > budget {
-                return Err(MobileSurfaceError::FramebufferBudget { required, budget });
-            }
+            let required =
+                checked_rgba_bytes(resolved.physical_width, resolved.physical_height, budget)?;
             Ok((resolved, required))
         }
     }

@@ -1,7 +1,8 @@
 //! Composable capability traits and shared option blocks for surface builders.
 //!
 //! Shared properties across a family of surfaces live on small capability traits
-//! ([`WindowSurfaceBuilder`], [`VsyncSurfaceBuilder`], [`MsaaSurfaceBuilder`],
+//! ([`WindowSurfaceBuilder`], [`WakeLockSurfaceBuilder`],
+//! [`VsyncSurfaceBuilder`], [`MsaaSurfaceBuilder`],
 //! [`PresentationSurfaceBuilder`], [`DisplayDeviceBuilder`]) so unsupported
 //! options fail to compile immediately instead of being silently ignored at
 //! runtime. Backend-specific knobs stay as inherent methods on each concrete
@@ -120,9 +121,6 @@ mod desktop {
         pub min_size: Option<(u16, u16)>,
         pub max_size: Option<(u16, u16)>,
         pub mode: WindowMode,
-        /// Request that the host prevent display sleep / screen saver while active.
-        /// Honored natively by SDL2 / SDL GPU backends; other backends store the preference.
-        pub keep_screen_on: bool,
     }
 
     impl Default for WindowOptions {
@@ -135,7 +133,6 @@ mod desktop {
                 min_size: None,
                 max_size: None,
                 mode: WindowMode::Windowed,
-                keep_screen_on: false,
             }
         }
     }
@@ -184,11 +181,6 @@ mod desktop {
             self
         }
 
-        fn keep_screen_on(mut self, enabled: bool) -> Self {
-            self.window_options_mut().keep_screen_on = enabled;
-            self
-        }
-
         fn window(mut self, options: WindowOptions) -> Self {
             *self.window_options_mut() = options;
             self
@@ -199,6 +191,12 @@ mod desktop {
         fn window_options_mut(&mut self) -> &mut WindowOptions {
             self
         }
+    }
+
+    /// Display wake-lock / screen-saver inhibition for surfaces that support
+    /// preventing display sleep natively (`Sdl`, `SdlGpu`).
+    pub trait WakeLockSurfaceBuilder: Sized {
+        fn keep_screen_on(self, enabled: bool) -> Self;
     }
 
     /// Vertical-sync control for surfaces backed by an explicit swapchain or
@@ -215,7 +213,8 @@ mod desktop {
 
 #[cfg(feature = "std")]
 pub use desktop::{
-    Msaa, MsaaSurfaceBuilder, VsyncSurfaceBuilder, WindowMode, WindowOptions, WindowSurfaceBuilder,
+    Msaa, MsaaSurfaceBuilder, VsyncSurfaceBuilder, WakeLockSurfaceBuilder, WindowMode,
+    WindowOptions, WindowSurfaceBuilder,
 };
 
 #[cfg(any(

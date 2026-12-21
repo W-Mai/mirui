@@ -17,7 +17,10 @@ type Registration = Box<dyn FnOnce(&mut AssetSources) -> Result<(), AssetError>>
 ///
 /// **Inserts**
 /// - resource: byte-source registry when providers are configured
-/// - system: retires submitted reads on the owning thread, including without a UI root
+/// - system:   retires submitted reads on the owning thread, including without a UI root
+/// - view:     none
+/// - entity:   none
+/// - hooks:    `build`
 pub struct ResourcePlugin {
     config: AssetCacheConfig,
     providers: Vec<Registration>,

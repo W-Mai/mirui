@@ -44,15 +44,15 @@ impl GamepadBackend for WebGamepadBackend {
         let Ok(list) = window.navigator().get_gamepads() else {
             return;
         };
-        let mut slot_index = 0;
         for i in 0..list.length() {
-            if slot_index >= MAX_GAMEPADS {
-                break;
-            }
             let Ok(pad) = list.get(i).dyn_into::<web_sys::Gamepad>() else {
                 continue;
             };
             if !pad.connected() {
+                continue;
+            }
+            let slot_index = pad.index() as usize;
+            if slot_index >= MAX_GAMEPADS {
                 continue;
             }
             let axes = pad.axes();
@@ -92,7 +92,6 @@ impl GamepadBackend for WebGamepadBackend {
             snap.set_button(GamepadButton::LeftTrigger, lt_down);
             snap.set_button(GamepadButton::RightTrigger, rt_down);
             out[slot_index] = snap;
-            slot_index += 1;
         }
     }
 }

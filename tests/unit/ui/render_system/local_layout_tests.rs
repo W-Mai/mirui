@@ -334,7 +334,9 @@ fn structural_viewport_pending_and_flex_changes_force_complete_solves() {
             5 => {
                 app.world.insert(leaf, RespectSafeArea::default());
                 app.world
-                    .insert_resource(crate::surface::SafeAreaInsets::default());
+                    .insert_resource(crate::surface::SafeAreaSignal::new(
+                        crate::surface::SafeAreaInsets::default(),
+                    ));
                 app.compose(leaf, |cx| {
                     ui! {
                         View (width: 2, height: 2)
@@ -506,10 +508,13 @@ fn effective_safe_area_inputs_match_complete_layout() {
     app.render().unwrap();
     let leaf = app.world.find_by_id("leaf").unwrap();
     counts();
-    app.world.insert_resource(crate::surface::SafeAreaInsets {
-        left: 7.into(),
-        ..Default::default()
-    });
+    app.world
+        .resource::<crate::surface::SafeAreaSignal>()
+        .unwrap()
+        .publish(crate::surface::SafeAreaInsets {
+            left: 7.into(),
+            ..Default::default()
+        });
     let viewport = Viewport::new(120, 90, Fixed::ONE);
     try_update_layout(&mut app.world, root, &viewport).unwrap();
     assert!(counts().0 > 0);

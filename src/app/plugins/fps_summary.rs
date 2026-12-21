@@ -19,7 +19,11 @@ const PHASES: [FramePhase; 6] = [
 /// Reports closed operation wall time and cadence. Phase sums and operation rates are not display FPS or CPU time.
 ///
 /// **Inserts**
-/// - hooks: `on_timing`
+/// - resource: `FrameStats` (via `enable_timing_reports`)
+/// - system:   none
+/// - view:     none
+/// - entity:   none
+/// - hooks:    `build`, `on_timing`
 pub struct FpsSummaryPlugin {
     samples_per_summary: u32,
     samples: u32,

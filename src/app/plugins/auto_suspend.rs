@@ -11,6 +11,9 @@ use crate::input::event::input::InputEvent;
 
 /// **Inserts**
 /// - resource: `SuspendRequest` (only on lifecycle events; otherwise none)
+/// - system:   none
+/// - view:     none
+/// - entity:   none
 /// - hooks:    `on_event` (swallows `AppSuspend` / `AppResume`)
 #[derive(Default)]
 pub struct AutoSuspendPlugin;

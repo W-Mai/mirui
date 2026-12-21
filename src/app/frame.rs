@@ -58,20 +58,12 @@ impl<B: Surface, F: RendererFactory<B>> App<B, F> {
                 .0 = viewport;
         }
         let safe_area = self.backend.safe_area_insets();
-        let old_safe_area = *self
+        let safe_area_signal = self
             .world
-            .resource::<crate::surface::SafeAreaInsets>()
-            .expect("App always owns SafeAreaInsets");
-        let safe_area_changed = old_safe_area != safe_area;
-        if safe_area_changed {
-            *self
-                .world
-                .resource_mut::<crate::surface::SafeAreaInsets>()
-                .expect("App always owns SafeAreaInsets") = safe_area;
-            if let Some(signal) = self.world.resource::<crate::surface::SafeAreaSignal>() {
-                signal.publish(safe_area);
-            }
-        }
+            .resource::<crate::surface::SafeAreaSignal>()
+            .expect("App always owns SafeAreaSignal");
+        let old_safe_area = safe_area_signal.get_untracked();
+        let safe_area_changed = safe_area_signal.publish(safe_area);
         if let Some(info) = self.world.resource_mut::<crate::surface::DisplayInfo>() {
             *info = self.backend.display_info();
         }

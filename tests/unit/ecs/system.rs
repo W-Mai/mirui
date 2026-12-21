@@ -314,33 +314,104 @@ fn system_slot_into_i32_returns_priority() {
     assert_eq!(p, 150);
 }
 
-/// Architecture invariant: every plugin in src/plugins/*.rs must
-/// have a `**Inserts**` section in a docstring that survives into
-/// the source file (i.e. the docstring directly above the struct).
-/// This is the v0.17.1 plugin documentation contract; if a plugin
-/// adds resources / systems / views silently, this test reminds the
-/// author to document them.
+/// Architecture invariant: every built-in plugin must have a 5-row
+/// `**Inserts**` section (`resource`, `system`, `view`, `entity`, `hooks`)
+/// in the docstring directly above the struct so callers can see every World
+/// mutation without reading the source.
 #[test]
 fn plugins_declare_inserts_section() {
     let plugins = [
+        ("audio", include_str!("../../../src/app/plugins/audio.rs")),
         (
-            "perf_report",
-            include_str!("../../../src/app/plugins/perf_report.rs"),
+            "auto_suspend",
+            include_str!("../../../src/app/plugins/auto_suspend.rs"),
+        ),
+        ("budget", include_str!("../../../src/app/plugins/budget.rs")),
+        (
+            "cache_report",
+            include_str!("../../../src/app/plugins/cache_report.rs"),
         ),
         (
             "fps_summary",
             include_str!("../../../src/app/plugins/fps_summary.rs"),
         ),
         (
+            "frame_rate",
+            include_str!("../../../src/app/plugins/frame_rate.rs"),
+        ),
+        (
+            "gamepad",
+            include_str!("../../../src/app/plugins/gamepad.rs"),
+        ),
+        (
+            "image_resources",
+            include_str!("../../../src/app/plugins/image_resources.rs"),
+        ),
+        (
             "input_feedback",
             include_str!("../../../src/app/plugins/input_feedback.rs"),
         ),
+        (
+            "perf_report",
+            include_str!("../../../src/app/plugins/perf_report.rs"),
+        ),
+        (
+            "persistence",
+            include_str!("../../../src/core/persistence/mod.rs"),
+        ),
+        (
+            "resources",
+            include_str!("../../../src/app/plugins/resources.rs"),
+        ),
+        (
+            "style_sheet",
+            include_str!("../../../src/ui/style/classes.rs"),
+        ),
     ];
+
+    #[cfg(feature = "std")]
+    {
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/app/plugins");
+        for entry in std::fs::read_dir(&dir).expect("read src/app/plugins") {
+            let path = entry.expect("plugin entry").path();
+            if path.extension().and_then(|ext| ext.to_str()) != Some("rs") {
+                continue;
+            }
+            let stem = path
+                .file_stem()
+                .and_then(|s| s.to_str())
+                .expect("utf8 plugin file name");
+            if stem == "mod" {
+                continue;
+            }
+            assert!(
+                plugins.iter().any(|(name, _)| *name == stem),
+                "built-in plugin file src/app/plugins/{stem}.rs is not listed in plugins_declare_inserts_section"
+            );
+        }
+    }
+
     for (name, src) in plugins {
-        assert!(
-            src.contains("**Inserts**"),
-            "plugin {name} missing **Inserts** doc section",
-        );
+        let Some((_, after)) = src.split_once("**Inserts**") else {
+            panic!("plugin {name} missing **Inserts** doc section");
+        };
+        let block: alloc::vec::Vec<&str> = after
+            .lines()
+            .skip(1)
+            .take_while(|line| line.trim_start().starts_with("///"))
+            .collect();
+        for row in [
+            "- resource:",
+            "- system:",
+            "- view:",
+            "- entity:",
+            "- hooks:",
+        ] {
+            assert!(
+                block.iter().any(|line| line.contains(row)),
+                "plugin {name} **Inserts** section missing mandatory `{row}` row"
+            );
+        }
     }
 }
 

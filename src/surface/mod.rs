@@ -113,7 +113,8 @@ pub mod builder;
 pub use builder::{DisplayDeviceBuilder, DisplayDeviceOptions};
 #[cfg(feature = "std")]
 pub use builder::{
-    Msaa, MsaaSurfaceBuilder, VsyncSurfaceBuilder, WindowMode, WindowOptions, WindowSurfaceBuilder,
+    Msaa, MsaaSurfaceBuilder, VsyncSurfaceBuilder, WakeLockSurfaceBuilder, WindowMode,
+    WindowOptions, WindowSurfaceBuilder,
 };
 pub use builder::{PresentationOptions, PresentationSurfaceBuilder};
 pub use scale::{
@@ -130,6 +131,15 @@ mod window_mode;
 pub use window_mode::{
     WindowModeControl, WindowModeError, WindowModeHost, WindowModeRequest, WindowModeState,
 };
+#[cfg(any(
+    feature = "softbuffer",
+    all(feature = "wgpu", not(any(target_os = "android", target_os = "ios")))
+))]
+pub(crate) use window_mode::{
+    WinitWindowModeTracker, service_winit_window_mode, winit_window_mode,
+};
+#[cfg(any(feature = "sdl", feature = "sdl-gpu"))]
+pub(crate) use window_mode::{apply_sdl_window_mode, sdl_window_mode};
 
 /// Display information reported by a backend. `width` / `height` are in
 /// **logical pixels** — the units user code writes `Dimension::px(…)` in.
@@ -165,6 +175,12 @@ pub struct SafeAreaInsets {
 #[mirui::native(opaque, resource)]
 #[derive(Clone)]
 pub struct SafeAreaSignal(crate::core::reactive::Signal<SafeAreaInsets>);
+
+impl Default for SafeAreaSignal {
+    fn default() -> Self {
+        Self::new(SafeAreaInsets::default())
+    }
+}
 
 #[mirui::native]
 impl SafeAreaSignal {
@@ -208,7 +224,8 @@ pub enum InputDeviceKind {
 ///
 /// Surfaces report their static host traits (`headless`, `touch_capable`, `coarse_pointer`),
 /// and input delivery updates `last_input` (and sets `touch_capable` when touch arrives)
-/// without allocating.
+/// without allocating. For reactive UI prompts that update when input switches between
+/// keyboard, mouse, touch, and gamepad, read [`InputDeviceSignal`].
 #[mirui::native(resource)]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct HostCapabilities {
@@ -216,6 +233,59 @@ pub struct HostCapabilities {
     pub touch_capable: bool,
     pub coarse_pointer: bool,
     pub last_input: InputDeviceKind,
+}
+
+/// Reactive last-used input modality published by [`App`][crate::app::App].
+///
+/// Updates automatically with zero steady-state allocations whenever input
+/// switches between mouse, touch, pen, keyboard, and gamepad so `#[compose]`
+/// views can subscribe via `res!(InputDeviceSignal).get()`.
+#[mirui::native(opaque, resource)]
+#[derive(Clone)]
+pub struct InputDeviceSignal(crate::core::reactive::Signal<InputDeviceKind>);
+
+impl Default for InputDeviceSignal {
+    fn default() -> Self {
+        Self::new(InputDeviceKind::Unknown)
+    }
+}
+
+#[mirui::native]
+impl InputDeviceSignal {
+    pub(crate) fn new(initial: InputDeviceKind) -> Self {
+        Self(crate::core::reactive::Signal::new(initial))
+    }
+
+    /// Read the most recent input device kind and subscribe the active reactive owner.
+    pub fn get(&self) -> InputDeviceKind {
+        self.0.get()
+    }
+
+    /// Read the most recent input device kind without creating a reactive dependency.
+    pub fn get_untracked(&self) -> InputDeviceKind {
+        self.0.get_untracked()
+    }
+
+    pub(crate) fn publish(&self, next: InputDeviceKind) -> bool {
+        if self.0.get_untracked() == next {
+            return false;
+        }
+        self.0.set(next);
+        true
+    }
+}
+
+/// Update [`HostCapabilities`] and publish to [`InputDeviceSignal`] without allocating.
+pub(crate) fn record_input_device(world: &mut crate::ecs::World, modality: InputDeviceKind) {
+    if let Some(caps) = world.resource_mut::<HostCapabilities>() {
+        caps.last_input = modality;
+        if modality == InputDeviceKind::Touch {
+            caps.touch_capable = true;
+        }
+    }
+    if let Some(signal) = world.resource::<InputDeviceSignal>() {
+        signal.publish(modality);
+    }
 }
 
 impl DisplayInfo {
