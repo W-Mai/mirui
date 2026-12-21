@@ -271,33 +271,18 @@ fn a_reload_crosses_the_new_constants() {
 
 #[test]
 fn byte_strings_and_large_include_bytes_run_and_cross_native() {
-    struct TempDir(std::path::PathBuf);
-    impl Drop for TempDir {
-        fn drop(&mut self) {
-            let _ = std::fs::remove_dir_all(&self.0);
-        }
-    }
-    let dir = TempDir(std::env::temp_dir().join(format!(
-        "mircc-bytes-test-{}-{}",
-        std::process::id(),
-        std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap()
-            .as_nanos()
-    )));
-    std::fs::create_dir_all(&dir.0).unwrap();
+    let dir = mirui_test_support::temp::TempDir::new("mircc-bytes-test");
 
     let big64k: Vec<u8> = (0..(64 * 1024))
         .map(|i| ((i * 7 + 3) & 0xff) as u8)
         .collect();
     let rt16k: Vec<u8> = (0..(16 * 1024)).map(|i| (i & 0xff) as u8).collect();
     let expected_rt16k_sum: u32 = rt16k.iter().map(|&b| u32::from(b)).sum();
-    std::fs::write(dir.0.join("big64k.bin"), &big64k).unwrap();
-    std::fs::write(dir.0.join("rt16k.bin"), &rt16k).unwrap();
+    dir.write("big64k.bin", &big64k);
+    dir.write("rt16k.bin", &rt16k);
 
-    let src_path = dir.0.join("mod.rs");
-    std::fs::write(
-        &src_path,
+    let src_path = dir.write(
+        "mod.rs",
         r#"
         use ext_slices::{borrowed_bytes_len, static_bytes_sum};
 
@@ -325,8 +310,7 @@ fn byte_strings_and_large_include_bytes_run_and_cross_native() {
                 + inline_arr[idx % 4] as u32
         }
         "#,
-    )
-    .unwrap();
+    );
 
     let start = std::time::Instant::now();
     let apis = frontend::catalog_apis(&[ExtSlices::description()]);

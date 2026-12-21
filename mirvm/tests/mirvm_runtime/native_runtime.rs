@@ -21,29 +21,7 @@ use mirvm::num::{CmpOp, NumKind};
 use mirvm::runtime::{FnId, ModuleId, VmLimits, VmRuntime};
 use mirvm::val::{Val, ValTag};
 
-fn mirui_spawn_fn(b: &mut ModuleBuilder, m_dep: u16, widget_name: &str) -> u16 {
-    let desc = mirui::api::Mirui::description();
-    let callable_id = desc
-        .callables()
-        .find_map(|(id, c)| match c {
-            CallableRef::WidgetSpawn(w) if w.name == widget_name => Some(id),
-            _ => None,
-        })
-        .unwrap_or_else(|| panic!("missing WidgetSpawn for {widget_name}"));
-    let imp = b.add_native_import(m_dep, callable_id, 1, 1);
-    b.add_function(
-        widget_name,
-        FunctionFlags::NONE,
-        1,
-        1,
-        2,
-        vec![
-            Inst::new(Op::LoadLocal, 0, 0),
-            Inst::new(Op::NativeCall, 0, imp),
-            Inst::op(Op::ReturnVal),
-        ],
-    )
-}
+use crate::support::mirui_spawn_fn;
 
 fn mirui_apply_text_import(b: &mut ModuleBuilder, m_dep: u16) -> u16 {
     let desc = mirui::api::Mirui::description();

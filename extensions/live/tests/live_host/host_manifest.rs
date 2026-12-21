@@ -3,7 +3,7 @@ use mirui_live::{
     manifest::{CallSet, DeviceManifest},
     wire::{
         Ack, Caps, CapsManifest, Hello, LinkError, LiveLink, PROTOCOL_VERSION, QueryCaps,
-        StatusCode, Welcome, WireMessage, crc32, decode_message, encode_message,
+        StatusCode, Welcome, WireMessage, crc32, decode_message,
     },
 };
 use std::{collections::VecDeque, time::Duration};
@@ -85,10 +85,8 @@ struct Link {
 
 impl Link {
     fn emit<'a>(&mut self, seq: u16, msg: impl WireMessage<'a>) {
-        let mut bytes = vec![0; 64];
-        let len = encode_message(seq, &msg, &mut bytes).unwrap();
-        bytes.truncate(len);
-        self.frames.push_back(bytes);
+        self.frames
+            .push_back(crate::support::encode_frame(seq, msg, 64));
     }
 }
 

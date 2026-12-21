@@ -1,5 +1,8 @@
 mirui_test_support::install_tracking_allocator!();
 
+#[path = "../support/mod.rs"]
+pub(crate) mod support;
+
 mod model_in_place;
 mod model_init;
 mod model_list;

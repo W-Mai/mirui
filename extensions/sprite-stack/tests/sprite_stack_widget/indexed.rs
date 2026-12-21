@@ -1,7 +1,7 @@
+use crate::support::headless_stack_app;
 use mirui::core::cache::Handle;
 use mirui::prelude::*;
-use mirui::surface::framebuf::FramebufSurface;
-use mirui_sprite_stack::{SpriteStack, SpriteStackAsset, format::StackDescriptor, view};
+use mirui_sprite_stack::{SpriteStack, SpriteStackAsset, format::StackDescriptor};
 use mirx::document::EncodeOptions;
 use mirx::image::{ColorDescription, RawImageAsset, SampleLayout, SurfaceDescriptor};
 use mirx::{Document, Reader};
@@ -68,10 +68,7 @@ fn indexed_aircraft_matches_direct_color_for_projected_and_edge_on_layers() {
     let asset = Signal::new(indexed.clone());
     let yaw = Signal::new(Fixed::ZERO);
     let pitch = Signal::new(Fixed::ZERO);
-    let mut app = App::builder(FramebufSurface::headless(64, 64))
-        .config(AppConfig::default().offscreen_pool_budget(96 * 1024))
-        .build();
-    app.with_widget(view());
+    let mut app = headless_stack_app(64, 64, 96 * 1024);
     let root = app.spawn_root().id();
     app.compose(root, scene(asset.clone(), yaw.clone(), pitch.clone()));
     for (heading, elevation) in [(0, 90), (37, 36), (90, 0), (0, -90), (48, -35)] {

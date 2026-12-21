@@ -8,6 +8,7 @@ mod gallery_demo_render_snapshot;
 mod gallery_demos;
 #[cfg(feature = "gallery")]
 mod gallery_play_allocation_tests;
+#[cfg(feature = "gallery")]
 mod gallery_semantic_widgets;
 mod image_source_bindings;
 mod localized_read;

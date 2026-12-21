@@ -999,9 +999,6 @@ mod tests {
     use mirx::image::{ColorFormat, FlatImageAsset};
     use mirx::{Document, PrimaryHints};
     use std::borrow::Cow;
-    use std::sync::atomic::{AtomicU32, Ordering};
-
-    static TEMP_FILE_COUNTER: AtomicU32 = AtomicU32::new(0);
 
     fn encode_chunks(chunks: &[(u16, u16, &[u8])]) -> Vec<u8> {
         const HEADER_LEN: usize = 44;
@@ -1468,18 +1465,13 @@ mod tests {
 
     #[test]
     fn file_replacement_uses_a_flushed_sibling_and_preserves_permissions() {
-        let sequence = TEMP_FILE_COUNTER.fetch_add(1, Ordering::Relaxed);
-        let path = std::env::temp_dir().join(format!(
-            "mirx-atomic-replace-{}-{sequence}.bin",
-            std::process::id()
-        ));
-        fs::write(&path, b"before").unwrap();
+        let dir = mirui_test_support::temp::TempDir::new("mirx-atomic-replace");
+        let path = dir.write("target.bin", b"before");
         let permissions = fs::metadata(&path).unwrap().permissions();
 
         replace_file_atomically(&path, b"after").unwrap();
 
         assert_eq!(fs::read(&path).unwrap(), b"after");
         assert_eq!(fs::metadata(&path).unwrap().permissions(), permissions);
-        fs::remove_file(path).unwrap();
     }
 }

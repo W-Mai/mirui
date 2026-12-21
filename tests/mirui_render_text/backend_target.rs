@@ -1,7 +1,9 @@
-use std::any::Any;
-#[path = "../support/source_cells.rs"]
-pub mod source_cells;
+#[cfg(not(feature = "sync"))]
+pub use mirui_test_support::sync_cells::local as source_cells;
+#[cfg(feature = "sync")]
+pub use mirui_test_support::sync_cells::sync as source_cells;
 use source_cells::{Cell, Rc};
+use std::any::Any;
 
 use mirui::render::texture::Region;
 use mirui::render::texture::{ColorFormat, Texture, TexturePixelsMut};

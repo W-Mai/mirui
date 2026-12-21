@@ -1387,7 +1387,7 @@ mod tests {
     /// paths resolve.
     #[test]
     fn gallery_demos_are_crates_of_their_own() {
-        let base = std::env::temp_dir().join(format!("dyn-corpus-gallery-{}", std::process::id()));
+        let base = mirui_test_support::temp::TempDir::new("dyn-corpus-gallery");
         let (dir, work) = (base.join("gallery"), base.join("work"));
         std::fs::create_dir_all(dir.join("demos/a")).expect("dirs");
         std::fs::create_dir_all(dir.join("play")).expect("dirs");
@@ -1443,7 +1443,6 @@ mod tests {
                 files.chain(new.other).chain(new.host).count()
             })
             .collect();
-        let _ = std::fs::remove_dir_all(&base);
         assert_eq!(
             shape,
             [
@@ -1467,9 +1466,11 @@ mod tests {
     /// not load is a root of its own; `use super::..` resolves.
     #[test]
     fn files_split_into_crates_by_module_graph() {
-        let dir = std::env::temp_dir().join(format!("dyn-corpus-test-{}", std::process::id()));
+        let dir = mirui_test_support::temp::TempDir::new("dyn-corpus-test");
         std::fs::create_dir_all(dir.join("src/sim")).expect("dirs");
-        let write = |path: &str, text: &str| std::fs::write(dir.join(path), text).expect("write");
+        let write = |path: &str, text: &str| {
+            dir.write(path, text);
+        };
         write(
             "src/lib.rs",
             "pub mod sim;\n#[cfg(test)]\nmod web;\nfn host<T>(t: T) -> T {\n    t\n}\n",
@@ -1481,7 +1482,7 @@ mod tests {
             "use super::N;\npub fn n() -> i32 {\n    N\n}\n",
         );
         write("src/panel.rs", "pub fn f() -> i32 {\n    1\n}\n");
-        let group = Group::recursive("t", Some(dir.clone()), "");
+        let group = Group::recursive("t", Some(dir.path().to_path_buf()), "");
         let apis = frontend::catalog_apis(&[]);
         let crates = group.crates(&apis);
         let shape: Vec<(String, usize)> = crates
@@ -1492,7 +1493,6 @@ mod tests {
             })
             .collect();
         let new = check_crate(&apis, &[], &crates[0]);
-        let _ = std::fs::remove_dir_all(&dir);
         assert_eq!(
             shape,
             [("lib.rs".to_string(), 2), ("panel.rs".to_string(), 1)]

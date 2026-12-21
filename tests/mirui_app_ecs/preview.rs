@@ -149,11 +149,10 @@ fn preview_resize_advance_ms_locale_and_snapshot_diff() {
     app.step();
 
     // PNG export helper writes a valid PNG header
-    let out_path = std::env::temp_dir().join("mirui_preview_test_badge.png");
+    let dir = mirui_test_support::temp::TempDir::new("mirui-preview-badge");
+    let out_path = dir.join("badge.png");
     mirui::preview::save_png(&out_path, &before).expect("save png");
-    let bytes = std::fs::read(&out_path).expect("read png");
-    assert_eq!(&bytes[..8], &[137, 80, 78, 71, 13, 10, 26, 10]);
-    let _ = std::fs::remove_file(&out_path);
+    mirui_test_support::png::assert_valid_png_file(&out_path);
 }
 
 #[cfg(all(feature = "preview-registry", not(target_arch = "wasm32")))]

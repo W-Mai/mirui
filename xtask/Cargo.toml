@@ -14,3 +14,6 @@ serde_json = "1"
 proc-macro2 = "1"
 syn = { version = "2", features = ["full", "visit"] }
 mirui-schema = { path = "../mirui-schema" }
+
+[dev-dependencies]
+mirui-test-support = { path = "../test-support" }

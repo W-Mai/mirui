@@ -34,22 +34,11 @@ fn render_scalar_field(
 ) -> Option<alloc::vec::Vec<u8>> {
     const WIDTH: u32 = 32;
     const HEIGHT: u32 = 16;
-    let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
-    let adapter = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
-        power_preference: wgpu::PowerPreference::LowPower,
-        compatible_surface: None,
-        force_fallback_adapter: false,
-    }))
-    .ok()?;
-    let (device, queue) = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
-        label: Some("mirui-glyph-parity-device"),
-        required_features: wgpu::Features::empty(),
-        required_limits: wgpu::Limits::downlevel_defaults().using_resolution(adapter.limits()),
-        memory_hints: wgpu::MemoryHints::MemoryUsage,
-        trace: wgpu::Trace::Off,
-        ..Default::default()
-    }))
-    .ok()?;
+    let ctx = crate::test_support::WgpuTestContext::try_low_power(
+        "mirui-glyph-parity-device",
+        "glyph parity checks",
+    )?;
+    let (device, queue) = (ctx.device, ctx.queue);
     let atlas = device.create_texture_with_data(
         &queue,
         &wgpu::TextureDescriptor {
@@ -217,24 +206,13 @@ fn alpha_at(bytes: &[u8], x: usize, y: usize) -> u8 {
 fn projected_quad_and_reused_uniforms_stay_bounded() {
     let _gpu = GPU.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
     const SIZE: u32 = 64;
-    let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
-    let Ok(adapter) = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
-        power_preference: wgpu::PowerPreference::LowPower,
-        compatible_surface: None,
-        force_fallback_adapter: false,
-    })) else {
+    let Some(ctx) = crate::test_support::WgpuTestContext::try_low_power(
+        "mirui-quad-parity-device",
+        "quad parity checks",
+    ) else {
         return;
     };
-    let Ok((device, queue)) = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
-        label: Some("mirui-quad-parity-device"),
-        required_features: wgpu::Features::empty(),
-        required_limits: wgpu::Limits::downlevel_defaults().using_resolution(adapter.limits()),
-        memory_hints: wgpu::MemoryHints::MemoryUsage,
-        trace: wgpu::Trace::Off,
-        ..Default::default()
-    })) else {
-        return;
-    };
+    let (device, queue) = (ctx.device, ctx.queue);
     let target = device.create_texture(&wgpu::TextureDescriptor {
         label: Some("mirui-quad-parity-target"),
         size: wgpu::Extent3d {

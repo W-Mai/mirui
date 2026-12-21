@@ -4,12 +4,10 @@ use wgpu::util::DeviceExt;
 
 #[test]
 fn clear_replaces_scissored_pixels_with_and_without_multisampling() {
-    let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
-    let Ok(adapter) = pollster::block_on(instance.request_adapter(&Default::default())) else {
-        std::eprintln!("SKIP clear checks: no GPU adapter");
+    let Some(ctx) = crate::test_support::WgpuTestContext::try_default("clear checks") else {
         return;
     };
-    let (device, queue) = pollster::block_on(adapter.request_device(&Default::default())).unwrap();
+    let (device, queue) = (ctx.device, ctx.queue);
     let mut cache = PipelineCache::new(&device);
     let viewport = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
         label: None,

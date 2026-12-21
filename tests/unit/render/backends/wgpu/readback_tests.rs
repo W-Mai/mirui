@@ -4,13 +4,10 @@ use wgpu::util::DeviceExt;
 #[test]
 fn readback_reuses_mapping_storage_and_preserves_destination_layout() {
     let _serial = crate::core::perf::tests::SERIAL.lock().unwrap();
-    let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
-    let Ok(adapter) = pollster::block_on(instance.request_adapter(&Default::default())) else {
-        std::eprintln!("SKIP readback checks: no GPU adapter");
+    let Some(ctx) = crate::test_support::WgpuTestContext::try_default("readback checks") else {
         return;
     };
-    let (device, queue) =
-        pollster::block_on(adapter.request_device(&Default::default())).expect("readback device");
+    let (device, queue) = (ctx.device, ctx.queue);
     for (width, height, bytes) in [(1, 1, 256), (63, 2, 512), (64, 2, 512), (65, 2, 1024)] {
         assert_eq!(Readback::required_bytes(&device, width, height), Ok(bytes));
     }

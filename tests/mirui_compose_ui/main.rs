@@ -1,5 +1,8 @@
 mirui_test_support::install_tracking_allocator!();
 
+#[path = "../support/mod.rs"]
+pub(crate) mod support;
+
 mod builder_construction;
 mod compose_factory;
 mod compose_integration;

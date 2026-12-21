@@ -427,9 +427,8 @@ fn std_file_read_at_roundtrip() {
     .unwrap()
     .into_owned();
 
-    let path =
-        std::env::temp_dir().join(format!("mirx_stream_read_at_{}.mirx", std::process::id()));
-    std::fs::write(&path, &flat_bytes).unwrap();
+    let dir = mirui_test_support::temp::TempDir::new("mirx_stream_read_at");
+    let path = dir.write("fixture.mirx", &flat_bytes);
     let file = std::fs::File::open(&path).unwrap();
     let mut reader = StreamReader::open(file, &ReadOptions::new()).unwrap();
     let image = reader
@@ -449,5 +448,4 @@ fn std_file_read_at_roundtrip() {
         .unwrap();
     assert_eq!(decoded.plane(0).unwrap().row(0).unwrap(), Some(&[3, 4][..]));
     assert_eq!(decoded.plane(0).unwrap().row(1).unwrap(), Some(&[7, 8][..]));
-    let _ = std::fs::remove_file(&path);
 }

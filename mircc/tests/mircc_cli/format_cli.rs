@@ -4,8 +4,7 @@ use std::process::{Command, Stdio};
 
 #[test]
 fn check_is_read_only_and_format_matches_the_library() {
-    let root = std::env::temp_dir().join(format!("mircc-fmt-{}", std::process::id()));
-    fs::create_dir_all(&root).unwrap();
+    let root = mirui_test_support::temp::TempDir::new("mircc-fmt");
     let files = ["lib.rs", "controls.rs"];
     let sources = [
         r#"fn panel() {ui!{View(width:@width {width/2}) // half width
@@ -13,11 +12,11 @@ fn check_is_read_only_and_format_matches_the_library() {
         r#"fn page() {ui!{View() on Tap {let page = ui!{Icon(icons::PLAY)};}}}"#,
     ];
     for (file, src) in files.into_iter().zip(sources) {
-        fs::write(root.join(file), src).unwrap();
+        root.write(file, src);
     }
     let run = |args: &[&str]| {
         Command::new(env!("CARGO_BIN_EXE_mircc"))
-            .current_dir(&root)
+            .current_dir(root.path())
             .arg("fmt")
             .args(args)
             .output()
@@ -37,9 +36,7 @@ fn check_is_read_only_and_format_matches_the_library() {
         let actual = fs::read_to_string(root.join(file)).unwrap();
         assert_ne!(actual, src);
         assert_eq!(actual, mircc::format_ui_macros(src));
-        fs::remove_file(root.join(file)).unwrap();
     }
-    fs::remove_dir(root).unwrap();
 }
 
 #[test]
@@ -90,27 +87,24 @@ fn fmt_supports_stdin_and_directory_traversal() {
         mircc::format_ui_macros(raw)
     );
 
-    let dir = std::env::temp_dir().join(format!("mircc-fmt-dir-{}", std::process::id()));
-    let _ = fs::remove_dir_all(&dir);
-    fs::create_dir_all(dir.join("sub")).unwrap();
-    fs::write(dir.join("sub/card.rs"), raw).unwrap();
+    let dir = mirui_test_support::temp::TempDir::new("mircc-fmt-dir");
+    dir.write("sub/card.rs", raw);
     let check_before = Command::new(env!("CARGO_BIN_EXE_mircc"))
         .args(["fmt", "--check"])
-        .arg(&dir)
+        .arg(dir.path())
         .output()
         .unwrap();
     assert!(!check_before.status.success());
     let fmt_ok = Command::new(env!("CARGO_BIN_EXE_mircc"))
         .arg("fmt")
-        .arg(&dir)
+        .arg(dir.path())
         .output()
         .unwrap();
     assert!(fmt_ok.status.success());
     let check_after = Command::new(env!("CARGO_BIN_EXE_mircc"))
         .args(["fmt", "--check"])
-        .arg(&dir)
+        .arg(dir.path())
         .output()
         .unwrap();
     assert!(check_after.status.success());
-    let _ = fs::remove_dir_all(&dir);
 }

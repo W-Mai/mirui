@@ -1,17 +1,15 @@
+use crate::support::{TestApp, encode_into};
 use mirui_test_support::alloc_track as tracking_allocator;
 
 use mirui::api::{Mirui, Mirx, NativeApi};
-use mirui::app::{App, HeadlessFlush, SwRendererFactory};
-use mirui::surface::framebuf::FramebufSurface;
+use mirui::app::{App, SwRendererFactory};
 use mirui_live::device::LiveHost;
 use mirui_live::wire::{
     Ack, Caps, CapsManifest, Hello, LayoutSnapshot, LinkError, LiveLink, MANIFEST_VERSION,
     PROTOCOL_VERSION, QueryCaps, QueryLayout, StatusCode, Welcome, WireMessage, crc32,
-    decode_message, encode_message,
+    decode_message,
 };
 use mirvm::{VmRuntime, native_profile};
-
-type TestApp = App<FramebufSurface<HeadlessFlush>>;
 
 #[derive(Default)]
 struct Link {
@@ -76,9 +74,7 @@ fn request<'host, 'm>(
 ) -> &'host [u8] {
     let link = host.link_mut();
     link.response.clear();
-    link.request.resize(300, 0);
-    let n = encode_message(seq, &msg, &mut link.request).unwrap();
-    link.request.truncate(n);
+    encode_into(seq, msg, &mut link.request, 300);
     let allocations = tracking_allocator::tracked_allocations(|| {
         let report = host.poll(app, 0);
         assert_eq!(report.frames_handled, 1);
@@ -154,9 +150,7 @@ fn fetch_layout(host: &mut LiveHost<Link>, app: &mut TestApp) {
     let link = host.link_mut();
     link.pages.clear();
     link.response.clear();
-    link.request.resize(300, 0);
-    let n = encode_message(51, &QueryLayout, &mut link.request).unwrap();
-    link.request.truncate(n);
+    encode_into(51, QueryLayout, &mut link.request, 300);
     assert_eq!(host.poll(app, 0).frames_handled, 1);
 }
 

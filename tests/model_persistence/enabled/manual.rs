@@ -1,26 +1,6 @@
 use super::*;
-use mirui::{
-    app::App,
-    core::{
-        persistence::PersistencePlugin,
-        storage::{MemoryStorage, Storage, StorageError, WriteOutcome},
-    },
-};
-use std::{cell::RefCell, rc::Rc};
-
-#[derive(Clone, Default)]
-pub(super) struct SharedStore(Rc<RefCell<MemoryStorage>>);
-impl Storage for SharedStore {
-    fn read(&self, key: &str) -> Result<Option<Vec<u8>>, StorageError> {
-        self.0.borrow().read(key)
-    }
-    fn write(&mut self, key: &str, value: &[u8]) -> Result<WriteOutcome, StorageError> {
-        self.0.borrow_mut().write(key, value)
-    }
-    fn remove(&mut self, key: &str) -> Result<(), StorageError> {
-        self.0.borrow_mut().remove(key)
-    }
-}
+pub(super) use crate::support::SharedStore;
+use mirui::{app::App, core::persistence::PersistencePlugin};
 
 pub(super) fn value(volume: u8) -> Settings {
     Settings {

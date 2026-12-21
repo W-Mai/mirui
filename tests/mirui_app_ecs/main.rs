@@ -1,5 +1,7 @@
 mirui_test_support::install_tracking_allocator!();
 
+#[path = "../support/mod.rs"]
+pub(crate) mod support;
 pub(crate) use mirui_test_support::alloc_track as tracking_allocator;
 
 mod app_builder;

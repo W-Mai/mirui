@@ -1,5 +1,8 @@
 mirui_test_support::install_tracking_allocator!();
 
+#[path = "../support/mod.rs"]
+pub(crate) mod support;
+
 #[cfg(feature = "std")]
 mod cow_slices;
 #[cfg(feature = "std")]

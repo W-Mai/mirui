@@ -2,12 +2,10 @@
 //! the records the native build of the same declaration does.
 
 use crate::support;
-use std::cell::RefCell;
-use std::rc::Rc;
 
 use mirui::app::App;
 use mirui::core::persistence::PersistencePlugin;
-use mirui::core::storage::{MemoryStorage, Storage, StorageError, WriteOutcome};
+use mirui::core::storage::Storage;
 use mirvm::runtime::{MirvmAppExt, ModuleId, VmRuntime};
 use mirvm::val::Val;
 use support::Headless;
@@ -85,20 +83,7 @@ crate::dual_module!(prefs {
     }
 });
 
-#[derive(Clone, Default)]
-struct SharedStore(Rc<RefCell<MemoryStorage>>);
-
-impl Storage for SharedStore {
-    fn read(&self, key: &str) -> Result<Option<Vec<u8>>, StorageError> {
-        self.0.borrow().read(key)
-    }
-    fn write(&mut self, key: &str, value: &[u8]) -> Result<WriteOutcome, StorageError> {
-        self.0.borrow_mut().write(key, value)
-    }
-    fn remove(&mut self, key: &str) -> Result<(), StorageError> {
-        self.0.borrow_mut().remove(key)
-    }
-}
+use crate::support::SharedStore;
 
 fn app(store: &SharedStore) -> Headless {
     let mut app: Headless = App::headless(16, 16);

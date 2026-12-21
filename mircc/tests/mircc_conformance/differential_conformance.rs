@@ -433,11 +433,7 @@ fn diff_security_tamper_fuel_and_dual_app_isolation() {
     assert_ne!(px_1, px_2, "independent Apps must not share VM model state");
 }
 
-fn pack_mirx(mrvm: Vec<u8>) -> Vec<u8> {
-    mirvm::ModulePackage::new(mrvm)
-        .encode_mirx()
-        .expect("package mirx")
-}
+use crate::support::pack_mirx;
 
 fn load_mirx_mod(bytes: Rc<[u8]>) -> mirvm::Module {
     mirvm::Module::from_mirx(bytes).expect("valid mirx module")

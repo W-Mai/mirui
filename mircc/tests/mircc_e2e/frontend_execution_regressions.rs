@@ -4,7 +4,6 @@
 
 use crate::support;
 use std::collections::BTreeMap;
-use std::path::PathBuf;
 use std::rc::Rc;
 
 use mircc::{CompileError, Compiler};
@@ -17,28 +16,17 @@ use mirui::ui::{Children, ComputedRect, IdMap, despawn_subtree};
 use mirvm::format::{Inst, Op};
 use mirvm::runtime::{FnId, MirvmAppExt, VmLimits, VmRuntime};
 use mirvm::val::Val;
-use mirvm::{Module, ModulePackage, VmError};
+use mirvm::{Module, VmError};
 use support::Headless;
 
-struct TempDir(PathBuf);
-
-impl Drop for TempDir {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
-    }
-}
+use mirui_test_support::temp::TempDir;
 
 fn load_mrvm(bytes: Vec<u8>) -> Rc<Module> {
     Rc::new(Module::from_mrvm(bytes).expect("decode MRVM"))
 }
 
 fn load_mirx(bytes: Vec<u8>) -> Module {
-    let packaged: Rc<[u8]> = Rc::from(
-        ModulePackage::new(bytes)
-            .encode_mirx()
-            .expect("package module"),
-    );
-    Module::from_mirx(packaged).expect("valid module")
+    crate::support::load_mrvm_mod(bytes)
 }
 
 // =========================================================================
@@ -981,21 +969,10 @@ fn p1_5_inline_mod_resolves_logical_subdir_virtual_and_fs() {
     );
 
     // 2. FsLoader (`compile_file`): `outer/inner.rs` MUST be loaded (NOT sibling `inner.rs`).
-    let dir = TempDir(std::env::temp_dir().join(format!(
-        "mircc_inline_mod_dir_{}_{}",
-        std::process::id(),
-        std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .expect("time")
-            .as_nanos()
-    )));
-    std::fs::create_dir_all(dir.0.join("outer")).expect("mkdir outer");
-    let lib_path = dir.0.join("lib.rs");
-    let outer_inner = dir.0.join("outer/inner.rs");
-    let decoy_inner = dir.0.join("inner.rs");
-    std::fs::write(&lib_path, root).expect("write lib.rs");
-    std::fs::write(&outer_inner, "pub fn val() -> i32 { 77 }").expect("write outer/inner.rs");
-    std::fs::write(&decoy_inner, "pub fn val() -> i32 { -99 }").expect("write decoy inner.rs");
+    let dir = TempDir::new("mircc_inline_mod_dir");
+    let lib_path = dir.write("lib.rs", root);
+    let outer_inner = dir.write("outer/inner.rs", "pub fn val() -> i32 { 77 }");
+    let _decoy_inner = dir.write("inner.rs", "pub fn val() -> i32 { -99 }");
 
     let fs_out = Compiler::new()
         .compile_file(&lib_path)

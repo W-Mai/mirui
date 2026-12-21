@@ -1,43 +1,14 @@
+use crate::support::{headless_stack_app, rgba_2x2_stack_asset as asset};
 use mirui::core::cache::Handle;
 use mirui::prelude::*;
-use mirui::surface::framebuf::FramebufSurface;
 use mirui::ui::OffscreenRender;
-use mirui_sprite_stack::{SpriteStack, SpriteStackAsset, format::StackDescriptor, view};
-use mirx::Document;
-use mirx::document::EncodeOptions;
-use mirx::image::{
-    AtlasMap, ColorDescription, RawImageAsset, Region, SampleLayout, SurfaceDescriptor,
-};
+use mirui_sprite_stack::{SpriteStack, SpriteStackAsset};
 
 use mirui_test_support::alloc_track as allocations;
 
 const RED: [u8; 4] = [255, 0, 0, 255];
 const BLUE: [u8; 4] = [0, 0, 255, 255];
 const CLEAR: [u8; 4] = [0; 4];
-
-fn asset(colors: [[u8; 4]; 8]) -> Handle<SpriteStackAsset> {
-    let surface =
-        SurfaceDescriptor::new(4, 2, SampleLayout::RGBA8888, ColorDescription::SRGB).unwrap();
-    let planes = [colors.as_flattened()];
-    let atlas = RawImageAsset::new(surface, &planes);
-    let mut file = Document::new();
-    let image = file.push_image(&atlas).unwrap();
-    file.set_primary(image).unwrap();
-    let regions = [
-        Region::new(2, 0, 2, 2).unwrap(),
-        Region::new(0, 0, 2, 2).unwrap(),
-    ];
-    let stack = StackDescriptor::new(
-        (2, 2),
-        [256, 256],
-        256,
-        AtlasMap::new(4, 2, &regions).unwrap(),
-    )
-    .unwrap();
-    file.push_extension(stack.extension()).unwrap();
-    let bytes = file.encode(&EncodeOptions::new()).unwrap();
-    Handle::new(SpriteStackAsset::from_mirx(bytes).unwrap())
-}
 
 #[mirui::compose]
 fn pair(
@@ -74,10 +45,7 @@ fn two_sprites_share_input_and_repaint_independent_poses() {
     let pitch = Signal::new(Fixed::from_int(90));
     let scale = Signal::new(Fixed::from_int(2));
     let spacing = Signal::new(Fixed::ONE);
-    let mut app = App::builder(FramebufSurface::headless(32, 16))
-        .config(AppConfig::default().offscreen_pool_budget(16 * 1024))
-        .build();
-    app.with_widget(view());
+    let mut app = headless_stack_app(32, 16, 16 * 1024);
     let root = app.spawn_root().id();
     app.compose(
         root,
@@ -160,7 +128,7 @@ fn hidden_sprite_resumes_its_display_property_at_the_latest_angle() {
     use std::{cell::Cell, rc::Rc};
 
     let mut app = App::headless(16, 16);
-    app.with_widget(view());
+    app.with_widget(mirui_sprite_stack::view());
     let root = app.spawn_root().id();
     let shown = Signal::new(true);
     let angle = Signal::new(Fixed::from_int(10));

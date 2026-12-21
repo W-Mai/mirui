@@ -9,7 +9,6 @@ use std::borrow::Cow;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::rc::Rc;
-use std::sync::atomic::{AtomicU64, Ordering};
 
 use mircc::pack::{PackError, PackOptions, pack_manifest};
 use mirui::app::App;
@@ -35,41 +34,25 @@ use mirx::image::{
 use mirx::scene::Scene;
 use mirx::{ChunkFlags, Document};
 
-static TEST_SEQ: AtomicU64 = AtomicU64::new(0);
+use mirui_test_support::temp::TempDir;
 
 struct TempWorkspace {
-    root: PathBuf,
+    dir: TempDir,
 }
 
 impl TempWorkspace {
     fn new(tag: &str) -> Self {
-        let seq = TEST_SEQ.fetch_add(1, Ordering::Relaxed);
-        let root = std::env::temp_dir().join(format!(
-            "mircc-pack-test-{tag}-{}-{seq}",
-            std::process::id()
-        ));
-        let _ = std::fs::remove_dir_all(&root);
-        std::fs::create_dir_all(&root).unwrap();
-        Self { root }
+        Self {
+            dir: TempDir::new(&format!("mircc-pack-test-{tag}")),
+        }
     }
 
     fn path(&self, rel: &str) -> PathBuf {
-        self.root.join(rel)
+        self.dir.join(rel)
     }
 
     fn write(&self, rel: &str, bytes: &[u8]) -> PathBuf {
-        let p = self.path(rel);
-        if let Some(parent) = p.parent() {
-            std::fs::create_dir_all(parent).unwrap();
-        }
-        std::fs::write(&p, bytes).unwrap();
-        p
-    }
-}
-
-impl Drop for TempWorkspace {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.root);
+        self.dir.write(rel, bytes)
     }
 }
 
@@ -462,7 +445,7 @@ size = 12
 
     // Run a second time via project directory (`mircc <dir>`) -> byte-for-byte deterministic output.
     let status2 = Command::new(mircc_bin())
-        .arg(&ws.root)
+        .arg(ws.dir.path())
         .env("PATH", "")
         .output()
         .expect("run mircc on project dir");

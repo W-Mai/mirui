@@ -1,5 +1,4 @@
-use std::collections::VecDeque;
-
+use crate::support::QueuedSurface;
 use mirui::app::plugin::{Plugin, PluginContext};
 use mirui::app::plugins::AutoSuspendPlugin;
 use mirui::app::{App, AppConfig};
@@ -11,79 +10,11 @@ use mirui::input::event::lifecycle::{
     SafeAreaChanged, Started, Suspended, ViewportChanged,
 };
 use mirui::input::event::press::{PressCancelReason, PressCancelled, PressSelectors};
-use mirui::render::texture::Texture;
-use mirui::surface::framebuf::FramebufSurface;
 use mirui::surface::{DisplayInfo, FramebufferAccess, SafeAreaInsets, Surface};
-use mirui::types::{Fixed, PhysicalRect, Viewport};
+use mirui::types::{Fixed, Viewport};
 
-struct QueuedSurface {
-    framebuffer: FramebufSurface<fn(&[u8], PhysicalRect)>,
-    events: VecDeque<InputEvent>,
-    viewport: Viewport,
-    safe_area: SafeAreaInsets,
-    pending_geometry: Option<(Viewport, SafeAreaInsets)>,
-}
-
-impl QueuedSurface {
-    fn new(events: impl IntoIterator<Item = InputEvent>) -> Self {
-        Self {
-            framebuffer: FramebufSurface::new(8, 8, |_, _| {}),
-            events: events.into_iter().collect(),
-            viewport: Viewport::new(8, 8, Fixed::ONE),
-            safe_area: SafeAreaInsets::default(),
-            pending_geometry: None,
-        }
-    }
-}
-
-impl Surface for QueuedSurface {
-    fn display_info(&self) -> DisplayInfo {
-        let (width, height) = self.viewport.logical_size();
-        DisplayInfo {
-            width,
-            height,
-            scale: self.viewport.scale(),
-            ..self.framebuffer.display_info()
-        }
-    }
-
-    fn physical_size(&self) -> (u32, u32) {
-        let (width, height) = self.viewport.physical_size();
-        (u32::from(width), u32::from(height))
-    }
-
-    fn viewport(&self) -> Viewport {
-        self.viewport
-    }
-
-    fn safe_area_insets(&self) -> SafeAreaInsets {
-        self.safe_area
-    }
-
-    fn flush(&mut self, area: PhysicalRect) -> Result<(), mirui::render::RenderError> {
-        self.framebuffer.flush(area)
-    }
-
-    fn poll_event(&mut self) -> Option<InputEvent> {
-        if let Some((viewport, safe_area)) = self.pending_geometry.take() {
-            self.viewport = viewport;
-            self.safe_area = safe_area;
-        }
-        self.events.pop_front()
-    }
-}
-
-impl mirui::render::DefaultRenderer for QueuedSurface {
-    type Factory = mirui::render::SwRendererFactory;
-    fn default_renderer(&self) -> Self::Factory {
-        mirui::render::SwRendererFactory::platform_default()
-    }
-}
-
-impl FramebufferAccess for QueuedSurface {
-    fn framebuffer(&mut self) -> Texture<'_> {
-        self.framebuffer.framebuffer()
-    }
+fn queued_surface(events: impl IntoIterator<Item = InputEvent>) -> QueuedSurface {
+    QueuedSurface::new(8, 8, events)
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -401,7 +332,7 @@ fn safe_area_changed(
 
 #[test]
 fn surface_geometry_publishes_before_input_without_business_capacity_or_duplicate_notices() {
-    let mut app = App::builder(QueuedSurface::new([]))
+    let mut app = App::builder(queued_surface([]))
         .config(AppConfig::default().event_capacity(mirui::input::event::EventCapacity::new()))
         .build();
     app.add_plugin(TraceHooks);
@@ -480,7 +411,7 @@ fn host_visibility(event: event!(HostVisibilityChanged), trace: res!(mut Trace))
 
 #[test]
 fn host_state_is_ordered_deduplicated_and_independent_of_suspension() {
-    let mut app = App::builder(QueuedSurface::new([]))
+    let mut app = App::builder(queued_surface([]))
         .config(AppConfig::default().event_capacity(mirui::input::event::EventCapacity::new()))
         .build();
     app.add_plugin(TraceHooks);
@@ -767,7 +698,7 @@ impl Plugin for TraceHooks {
 }
 
 fn app(events: impl IntoIterator<Item = InputEvent>) -> App<QueuedSurface> {
-    let mut app = App::new(QueuedSurface::new(events));
+    let mut app = App::new(queued_surface(events));
     app.add_plugin(TraceHooks);
     app
 }

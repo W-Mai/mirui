@@ -6,8 +6,10 @@ mod decoded;
 
 use mirui_test_support::alloc_track as tracking_allocator;
 
-#[path = "../support/source_cells.rs"]
-mod source_cells;
+#[cfg(not(feature = "sync"))]
+use mirui_test_support::sync_cells::local as source_cells;
+#[cfg(feature = "sync")]
+use mirui_test_support::sync_cells::sync as source_cells;
 
 use mirui::app::App;
 use mirui::app::plugins::{ImageResourcesPlugin, ResourcePlugin};

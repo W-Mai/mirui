@@ -31,40 +31,7 @@ fn dummy_spawn_fn(b: &mut ModuleBuilder) -> u16 {
     )
 }
 
-fn mirui_spawn_fn(b: &mut ModuleBuilder, widget_name: &str) -> u16 {
-    let desc = mirui::api::Mirui::description();
-    let dep = b.add_native_dependency(desc.namespace, desc.version, desc.fingerprint);
-    let callable_id = desc
-        .callables()
-        .find_map(|(id, c)| match c {
-            CallableRef::WidgetSpawn(w) if w.name == widget_name => Some(id),
-            _ => None,
-        })
-        .unwrap_or_else(|| panic!("missing WidgetSpawn for {widget_name}"));
-    let imp = b.add_native_import(dep, callable_id, 1, 1);
-    b.add_function(
-        widget_name,
-        FunctionFlags::NONE,
-        1,
-        1,
-        2,
-        vec![
-            Inst::new(Op::LoadLocal, 0, 0),
-            Inst::new(Op::NativeCall, 0, imp),
-            Inst::op(Op::ReturnVal),
-        ],
-    )
-}
-
-fn pack_mirx(mrvm: Vec<u8>) -> Vec<u8> {
-    ModulePackage::new(mrvm)
-        .encode_mirx()
-        .expect("package mirx")
-}
-
-fn load_mrvm_mod(mrvm: Vec<u8>) -> Module {
-    Module::from_mirx(pack_mirx(mrvm)).expect("valid mirx module")
-}
+use crate::support::{load_mrvm_mod, mirui_spawn_fn_auto_dep as mirui_spawn_fn, pack_mirx};
 
 fn patch_crc(bytes: &mut [u8]) {
     let payload_len = bytes.len() - 4;

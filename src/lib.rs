@@ -93,6 +93,7 @@
 extern crate alloc;
 
 #[cfg(test)]
+#[path = "../tests/unit/support.rs"]
 mod test_support;
 // Lets `trace_span!` / `trace_fn` expand to `mirui::core::perf::enter(...)`
 // uniformly — the crate has to be able to refer to itself by name

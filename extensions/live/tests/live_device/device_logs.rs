@@ -1,18 +1,15 @@
+use crate::support::{TestApp, encode_hello, encode_into};
 use mirui_test_support::alloc_track as tracking_allocator;
 
-use mirui::app::{App, HeadlessFlush};
+use mirui::app::App;
 use mirui::core::log::{Level, Sink};
-use mirui::surface::framebuf::FramebufSurface;
 use mirui_live::device::LiveHost;
-use mirui_live::wire::{
-    Hello, LinkError, LiveLink, Log, PROTOCOL_VERSION, WireMessage, decode_message, encode_message,
-};
+use mirui_live::wire::{LinkError, LiveLink, Log, PROTOCOL_VERSION, WireMessage, decode_message};
 use std::sync::{
     Arc, Mutex,
     atomic::{AtomicUsize, Ordering},
 };
 
-type TestApp = App<FramebufSurface<HeadlessFlush>>;
 static TEST: Mutex<()> = Mutex::new(());
 
 #[derive(Default)]
@@ -69,18 +66,7 @@ fn setup() -> (LiveHost<Link>, TestApp) {
 
 fn hello(live: &mut LiveHost<Link>, app: &mut TestApp, seq: u16, version: u8, max_frame: u16) {
     let link = live.link_mut();
-    link.request.resize(300, 0);
-    let n = encode_message(
-        seq,
-        &Hello {
-            proto_version: version,
-            max_frame,
-            window_size: 1,
-        },
-        &mut link.request,
-    )
-    .unwrap();
-    link.request.truncate(n);
+    encode_hello(seq, version, max_frame, &mut link.request, 300);
     assert_eq!(live.poll(app, 0).frames_handled, 1);
 }
 
@@ -284,10 +270,9 @@ fn active_upload_defers_logs_until_the_control_transaction_is_finished() {
     hello(&mut live, &mut app, 1, PROTOCOL_VERSION, 300);
     mirui::info!(target: "upload", "wait");
     let link = live.link_mut();
-    link.request.resize(300, 0);
-    let n = encode_message(
+    encode_into(
         2,
-        &ModuleBegin {
+        ModuleBegin {
             transfer: mirui_live::wire::TransferId {
                 session: 1,
                 number: 1,
@@ -297,26 +282,23 @@ fn active_upload_defers_logs_until_the_control_transaction_is_finished() {
             token: "test",
         },
         &mut link.request,
-    )
-    .unwrap();
-    link.request.truncate(n);
+        300,
+    );
     assert!(live.tick(&mut app, 1_000_000).transfer_active);
     assert!(live.poll(&mut app, 2).transfer_active);
     assert_eq!(live.link().writes, 0);
     let link = live.link_mut();
-    link.request.resize(300, 0);
-    let n = encode_message(
+    encode_into(
         3,
-        &ModuleAbort {
+        ModuleAbort {
             transfer: mirui_live::wire::TransferId {
                 session: 1,
                 number: 1,
             },
         },
         &mut link.request,
-    )
-    .unwrap();
-    link.request.truncate(n);
+        300,
+    );
     assert!(!live.poll(&mut app, 3).transfer_active);
     let (_, result) = decode_message::<Log>(&live.link().frame).unwrap();
     assert_eq!(result.msg, "[upload] wait");

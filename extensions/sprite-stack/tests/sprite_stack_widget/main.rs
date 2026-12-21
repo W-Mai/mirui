@@ -1,5 +1,8 @@
 mirui_test_support::install_tracking_allocator!();
 
+#[path = "../support/mod.rs"]
+pub(crate) mod support;
+
 mod indexed;
 mod stage_content;
 #[cfg(not(target_os = "none"))]

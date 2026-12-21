@@ -3,13 +3,11 @@
 //! `ModelSet<K>`.
 
 use crate::support;
-use std::cell::RefCell;
-use std::rc::Rc;
 
 use mircc::Compiler;
 use mirui::app::App;
 use mirui::core::persistence::PersistencePlugin;
-use mirui::core::storage::{MemoryStorage, Storage, StorageError, WriteOutcome};
+use mirui::core::storage::Storage;
 use mirui::ecs::Entity;
 use mirui::ui::{Children, IdMap};
 use mirvm::model::ModelSlotId;
@@ -930,20 +928,7 @@ crate::dual_module!(persist_mod {
     }
 });
 
-#[derive(Clone, Default)]
-struct SharedStore(Rc<RefCell<MemoryStorage>>);
-
-impl Storage for SharedStore {
-    fn read(&self, key: &str) -> Result<Option<Vec<u8>>, StorageError> {
-        self.0.borrow().read(key)
-    }
-    fn write(&mut self, key: &str, value: &[u8]) -> Result<WriteOutcome, StorageError> {
-        self.0.borrow_mut().write(key, value)
-    }
-    fn remove(&mut self, key: &str) -> Result<(), StorageError> {
-        self.0.borrow_mut().remove(key)
-    }
-}
+use crate::support::SharedStore;
 
 fn persisted_app(store: &SharedStore) -> Headless {
     let mut app: Headless = App::headless(16, 16);

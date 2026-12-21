@@ -203,22 +203,11 @@ fn source_preparation_error_survives_later_draw_submission_and_flush() {
 fn render_radial_path() -> Option<alloc::vec::Vec<u8>> {
     const SIZE: u32 = 64;
     let _gpu = GPU.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
-    let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
-    let adapter = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
-        power_preference: wgpu::PowerPreference::LowPower,
-        compatible_surface: None,
-        force_fallback_adapter: false,
-    }))
-    .ok()?;
-    let (device, queue) = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
-        label: Some("mirui-path-gradient-device"),
-        required_features: wgpu::Features::empty(),
-        required_limits: wgpu::Limits::downlevel_defaults().using_resolution(adapter.limits()),
-        memory_hints: wgpu::MemoryHints::MemoryUsage,
-        trace: wgpu::Trace::Off,
-        ..Default::default()
-    }))
-    .ok()?;
+    let ctx = crate::test_support::WgpuTestContext::try_low_power(
+        "mirui-path-gradient-device",
+        "path gradient checks",
+    )?;
+    let (device, queue) = (ctx.device, ctx.queue);
     let target = device.create_texture(&wgpu::TextureDescriptor {
         label: Some("mirui-path-gradient-target"),
         size: wgpu::Extent3d {
@@ -377,13 +366,10 @@ fn radial_path_gradient_varies_across_fragments() {
 #[test]
 fn frame_target_metadata_follows_owned_attachments() {
     let _gpu = GPU.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
-    let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
-    let Ok(adapter) = pollster::block_on(instance.request_adapter(&Default::default())) else {
-        std::eprintln!("SKIP attachment checks: no GPU adapter");
+    let Some(ctx) = crate::test_support::WgpuTestContext::try_default("attachment checks") else {
         return;
     };
-    let (device, _) =
-        pollster::block_on(adapter.request_device(&Default::default())).expect("attachment device");
+    let device = ctx.device;
     for (format, samples, width, height) in [
         (wgpu::TextureFormat::Rgba8Unorm, 1, 20, 12),
         (wgpu::TextureFormat::Bgra8Unorm, 4, 8, 6),

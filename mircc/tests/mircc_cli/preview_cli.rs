@@ -1,29 +1,17 @@
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::process::Command;
 
 use mircc::preview::{PreviewColorFormat, PreviewConfig, PreviewSession, PreviewTheme};
+
+use mirui_test_support::png::assert_valid_png_file as assert_valid_png;
+use mirui_test_support::temp::TempDir;
 
 fn mircc_bin() -> PathBuf {
     PathBuf::from(env!("CARGO_BIN_EXE_mircc"))
 }
 
-fn temp_dir(name: &str) -> PathBuf {
-    let dir =
-        std::env::temp_dir().join(format!("mircc-preview-test-{name}-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).expect("create temp test dir");
-    dir
-}
-
-fn assert_valid_png(path: &Path) -> Vec<u8> {
-    let bytes = std::fs::read(path).expect("read PNG file");
-    assert!(bytes.len() > 64, "PNG too small: {} bytes", bytes.len());
-    assert_eq!(
-        &bytes[..8],
-        &[137, 80, 78, 71, 13, 10, 26, 10],
-        "missing PNG signature"
-    );
-    bytes
+fn temp_dir(name: &str) -> TempDir {
+    TempDir::new(&format!("mircc-preview-test-{name}"))
 }
 
 const SAMPLE_PREVIEW_RS: &str = r#"
@@ -115,8 +103,6 @@ fn preview_list_and_headless_snapshots_cover_variants_and_rgb565() {
     );
     let bytes_565 = assert_valid_png(&png_565);
     assert_ne!(bytes_dark, bytes_565, "different variants must differ");
-
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 #[test]
@@ -133,10 +119,11 @@ entry = "panel.rs"
     )
     .unwrap();
 
-    let out_png = temp_dir("manifest-out").join("snap.png");
+    let out_dir = temp_dir("manifest-out");
+    let out_png = out_dir.join("snap.png");
     let status = Command::new(mircc_bin())
         .args(["preview"])
-        .arg(&dir)
+        .arg(dir.path())
         .args(["--snapshot"])
         .arg(&out_png)
         .output()
@@ -153,7 +140,6 @@ entry = "panel.rs"
     assert!(!dir.join("demo_panel.bind.rs").exists());
     assert!(!dir.join("demo_panel.mrvm").exists());
 
-    let _ = std::fs::remove_dir_all(&dir);
     if let Some(p) = out_png.parent() {
         let _ = std::fs::remove_dir_all(p);
     }
@@ -405,7 +391,7 @@ fn preview_pure_mirx_assets_font_image_vector_and_frames() {
     // Also render Asset mode through the full Studio Host Chrome (Dark frosted dock + Light hover hint).
     let asset_dump_dir = std::env::var_os("MIRCC_STUDIO_DUMP_DIR")
         .map(PathBuf::from)
-        .unwrap_or_else(|| dir.clone());
+        .unwrap_or_else(|| dir.path().to_path_buf());
     let _ = std::fs::create_dir_all(&asset_dump_dir);
     let asset_chrome_png = asset_dump_dir.join("18-studio-asset-frosted-dock-760x480.png");
     let mut asset_session =
@@ -446,8 +432,6 @@ fn preview_pure_mirx_assets_font_image_vector_and_frames() {
     )
     .expect("render light asset studio chrome with hover hint");
     assert_valid_png(&asset_light_hover_png);
-
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 #[test]
@@ -530,8 +514,6 @@ pub fn panel() -> Entity {
         !strict.status.success(),
         "strict mode should fail when extension is unimplemented"
     );
-
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 #[test]
@@ -560,8 +542,6 @@ fn transactional_reload_preserves_previous_frame_on_compile_error() {
     std::fs::write(&src, SAMPLE_PREVIEW_RS).unwrap();
     session.reload().expect("reload after fix");
     assert!(session.last_error().is_none());
-
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 #[test]
@@ -573,7 +553,7 @@ fn studio_chrome_renders_locked_hud_narrow_window_and_diagnostic_drawer() {
             std::fs::create_dir_all(dir).expect("create dump dir");
             dir.clone()
         }
-        None => temp.clone(),
+        None => temp.path().to_path_buf(),
     };
 
     let src = temp.join("counter.rs");
@@ -864,8 +844,6 @@ fn studio_chrome_renders_locked_hud_narrow_window_and_diagnostic_drawer() {
         .expect("render chassis snapshot");
         assert_valid_png(&png);
     }
-
-    let _ = std::fs::remove_dir_all(&temp);
 }
 
 const RICH_STUDIO_MODELS_V1: &str = r#"
@@ -1184,8 +1162,6 @@ fn hot_reload_and_entry_switch_preserve_live_models_strings_and_collections() {
     assert!(
         matches!(&after[0].children[3], InspectedChild::Set { entries, .. } if entries.len() == 1)
     );
-
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 #[test]
@@ -1199,7 +1175,7 @@ fn studio_model_inspector_renders_and_interactively_edits_all_types() {
             std::fs::create_dir_all(dir).expect("create dump dir");
             dir.clone()
         }
-        None => temp.clone(),
+        None => temp.path().to_path_buf(),
     };
 
     let src = temp.join("cockpit.rs");
@@ -1444,6 +1420,4 @@ fn studio_model_inspector_renders_and_interactively_edits_all_types() {
     )
     .expect("render hover child section card (light)");
     assert_valid_png(&hover_light_png);
-
-    let _ = std::fs::remove_dir_all(&temp);
 }

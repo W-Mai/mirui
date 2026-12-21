@@ -13,26 +13,13 @@ fn check_blit_alpha(premultiplied: bool, opacity: f32) {
     const SIZE: u32 = 32;
     let source_encoding = if premultiplied { 1.0 } else { 0.0 };
     let expected_alpha = (128.0 * opacity) as i16;
-    let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
-    let Ok(adapter) = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
-        power_preference: wgpu::PowerPreference::LowPower,
-        compatible_surface: None,
-        force_fallback_adapter: false,
-    })) else {
-        std::eprintln!("SKIP blit alpha checks: no GPU adapter");
+    let Some(ctx) = crate::test_support::WgpuTestContext::try_low_power(
+        "mirui-rounded-blit-test-device",
+        "blit alpha checks",
+    ) else {
         return;
     };
-    let Ok((device, queue)) = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
-        label: Some("mirui-rounded-blit-test-device"),
-        required_features: wgpu::Features::empty(),
-        required_limits: wgpu::Limits::downlevel_defaults().using_resolution(adapter.limits()),
-        memory_hints: wgpu::MemoryHints::MemoryUsage,
-        trace: wgpu::Trace::Off,
-        ..Default::default()
-    })) else {
-        std::eprintln!("SKIP blit alpha checks: device request failed");
-        return;
-    };
+    let (device, queue) = (ctx.device, ctx.queue);
     let source = device.create_texture_with_data(
         &queue,
         &wgpu::TextureDescriptor {

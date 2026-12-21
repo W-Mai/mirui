@@ -7,14 +7,8 @@ use mirui::ui::IdMap;
 use mirui::ui::widgets::Text;
 use mirvm::runtime::{MirvmAppExt, VmRuntime};
 use mirvm::val::Val;
-use mirvm::{Module, ModulePackage};
 
-fn load_mrvm(mrvm: Vec<u8>) -> Module {
-    let mirx = ModulePackage::new(mrvm)
-        .encode_mirx()
-        .expect("package mirx");
-    Module::from_mirx(mirx).expect("verify mirx")
-}
+use crate::support::load_mrvm_mod as load_mrvm;
 
 fn text_of(world: &mirui::ecs::World, id: &str) -> Option<String> {
     let e = world.resource::<IdMap>()?.get(id)?;
@@ -486,11 +480,9 @@ fn mircc_cli_flags_version_no_bind_and_inspect_capabilities() {
     assert!(ver_str.contains("mircc"), "stdout: {ver_str}");
 
     // 2. Missing value after `--mrvm` fails cleanly (non-zero exit)
-    let tmp = std::env::temp_dir().join(format!("mircc_cli_test_{}", std::process::id()));
-    std::fs::create_dir_all(&tmp).unwrap();
-    let src_path = tmp.join("sample.rs");
-    std::fs::write(
-        &src_path,
+    let tmp = mirui_test_support::temp::TempDir::new("mircc_cli_test");
+    let src_path = tmp.write(
+        "sample.rs",
         r#"
             #[model(export)]
             pub struct M { #[observe] pub v: i32 }
@@ -501,8 +493,7 @@ fn mircc_cli_flags_version_no_bind_and_inspect_capabilities() {
                 }
             }
         "#,
-    )
-    .unwrap();
+    );
 
     let missing_val = Command::new(bin)
         .args([src_path.to_str().unwrap(), "--mrvm"])
@@ -563,6 +554,4 @@ fn mircc_cli_flags_version_no_bind_and_inspect_capabilities() {
         insp_out.contains("UI_TREE") && insp_out.contains("MODELS"),
         "expected readable capabilities in inspect output, got:\n{insp_out}"
     );
-
-    let _ = std::fs::remove_dir_all(&tmp);
 }

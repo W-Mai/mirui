@@ -2,7 +2,6 @@
 //! subset gating, `macro_rules!` expansion, and `impl Trait` / function lifetimes.
 
 use std::collections::BTreeMap;
-use std::path::PathBuf;
 use std::rc::Rc;
 
 use mircc::{CompileError, Compiler};
@@ -229,13 +228,7 @@ fn impl_trait_args_returns_and_fn_lifetimes_parity() {
     assert_eq!(call_fn(&mut app.world, mid, "probe", &[]), Val::i32(46));
 }
 
-struct TempDir(PathBuf);
-
-impl Drop for TempDir {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
-    }
-}
+use mirui_test_support::temp::TempDir;
 
 #[test]
 fn multifile_compile_sources_and_compile_file_source_files_and_denylist() {
@@ -295,21 +288,10 @@ fn multifile_compile_sources_and_compile_file_source_files_and_denylist() {
     );
 
     // 2. compile_file populates disk source_files and preserves root_name default & override.
-    let dir = TempDir(std::env::temp_dir().join(format!(
-        "mircc_single_parse_{}_{}",
-        std::process::id(),
-        std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .expect("time")
-            .as_nanos()
-    )));
-    std::fs::create_dir_all(dir.0.join("nested")).expect("mkdir");
-    let entry_path = dir.0.join("entry.rs");
-    let math_path = dir.0.join("math.rs");
-    let nested_path = dir.0.join("nested/mod.rs");
-    std::fs::write(&entry_path, root_src).expect("write entry");
-    std::fs::write(&math_path, &subs["math.rs"]).expect("write math");
-    std::fs::write(&nested_path, &subs["nested/mod.rs"]).expect("write nested");
+    let dir = TempDir::new("mircc_single_parse");
+    let entry_path = dir.write("entry.rs", root_src);
+    let math_path = dir.write("math.rs", &subs["math.rs"]);
+    let nested_path = dir.write("nested/mod.rs", &subs["nested/mod.rs"]);
 
     let file_out = Compiler::new()
         .compile_file(&entry_path)

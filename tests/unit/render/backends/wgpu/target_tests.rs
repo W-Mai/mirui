@@ -6,13 +6,8 @@ use crate::types::{Color, Fixed};
 mod source;
 
 fn context() -> Option<Arc<WgpuDeviceContext>> {
-    let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
-    let Ok(adapter) = pollster::block_on(instance.request_adapter(&Default::default())) else {
-        std::eprintln!("SKIP native target checks: no GPU adapter");
-        return None;
-    };
-    let (device, queue) = pollster::block_on(adapter.request_device(&Default::default())).unwrap();
-    Some(WgpuDeviceContext::new(instance, adapter, device, queue))
+    crate::test_support::WgpuTestContext::try_default("native target checks")
+        .map(crate::test_support::WgpuTestContext::into_device_context)
 }
 
 #[cfg(feature = "sync")]

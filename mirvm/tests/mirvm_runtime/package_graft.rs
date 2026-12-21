@@ -474,11 +474,8 @@ fn watched_file_fallback_loads_fallback_then_reloads_from_disk() {
         .encode_mirx()
         .unwrap();
 
-    let tmp_path = std::env::temp_dir().join(format!(
-        "mirvm-watched-file-test-{}.mirx",
-        std::process::id()
-    ));
-    let _ = std::fs::remove_file(&tmp_path);
+    let dir = mirui_test_support::temp::TempDir::new("mirvm-watched-file-test");
+    let tmp_path = dir.join("watched.mirx");
 
     let mut app = App::headless(120, 80);
     app.add_plugin(ModuleResourcesPlugin::new().with_watched_file_fallback(
@@ -509,7 +506,6 @@ fn watched_file_fallback_loads_fallback_then_reloads_from_disk() {
             .as_i32(),
         Ok(22)
     );
-    let _ = std::fs::remove_file(&tmp_path);
 }
 
 fn animation_mrvm() -> Vec<u8> {

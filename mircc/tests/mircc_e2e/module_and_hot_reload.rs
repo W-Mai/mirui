@@ -116,8 +116,7 @@ fn unified_module_and_export_macros_compile_and_expose_metadata() {
 
 #[test]
 fn desktop_hot_reloader_recompiles_and_reloads_preserving_state() {
-    let tmp_dir = std::env::temp_dir().join(format!("mirui_hot_reload_{}", std::process::id()));
-    std::fs::create_dir_all(&tmp_dir).expect("create tmp dir");
+    let tmp_dir = mirui_test_support::temp::TempDir::new("mirui_hot_reload");
     let src_path = tmp_dir.join("panel.rs");
 
     let v1 = r#"
@@ -228,8 +227,6 @@ fn desktop_hot_reloader_recompiles_and_reloads_preserving_state() {
             .as_deref(),
         Some("v2-hot:09")
     );
-
-    let _ = std::fs::remove_dir_all(&tmp_dir);
 }
 
 #[test]
@@ -314,15 +311,7 @@ fn hot_reload_refreshes_exported_compose_registry_entries() {
     );
 }
 
-fn pack_mirx(mrvm: Vec<u8>) -> Vec<u8> {
-    mirvm::ModulePackage::new(mrvm)
-        .encode_mirx()
-        .expect("package mirx")
-}
-
-fn load_mrvm_mod(mrvm: Vec<u8>) -> mirvm::Module {
-    mirvm::Module::from_mirx(pack_mirx(mrvm)).expect("valid mirx module")
-}
+use crate::support::{load_mrvm_mod, pack_mirx};
 
 // --- Phase 5: Unified MirxModule Resource Architecture, Namespaces & In-Place Reload ---
 

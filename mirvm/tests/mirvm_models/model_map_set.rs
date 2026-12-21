@@ -1608,20 +1608,7 @@ fn reactive_notifications_and_paint_read_only_rejection() {
 // 3. Byte-for-byte persistence parity (VM <-> native)
 // ---------------------------------------------------------------------------
 
-#[derive(Clone, Default)]
-struct SharedStore(Rc<RefCell<MemoryStorage>>);
-
-impl Storage for SharedStore {
-    fn read(&self, key: &str) -> Result<Option<Vec<u8>>, StorageError> {
-        self.0.borrow().read(key)
-    }
-    fn write(&mut self, key: &str, value: &[u8]) -> Result<WriteOutcome, StorageError> {
-        self.0.borrow_mut().write(key, value)
-    }
-    fn remove(&mut self, key: &str) -> Result<(), StorageError> {
-        self.0.borrow_mut().remove(key)
-    }
-}
+use crate::support::SharedStore;
 
 #[model(persistence)]
 #[derive(Default)]

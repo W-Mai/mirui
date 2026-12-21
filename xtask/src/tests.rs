@@ -1,6 +1,7 @@
 use std::path::{Path, PathBuf};
 use std::process::Command;
-use std::time::{SystemTime, UNIX_EPOCH};
+
+use mirui_test_support::temp::TempDir;
 
 use super::{
     RELEASE_WORKFLOW_TIMEOUT, RELEASE_WORKFLOWS, RemoteTagState, TAG_RELEASE_WORKFLOWS,
@@ -11,36 +12,22 @@ use super::{
     workflow_run_list_args, workflow_run_list_args_for_ref, workspace_manifests_from_metadata,
 };
 
-struct TempRepo(PathBuf);
+struct TempRepo(TempDir);
 
 impl TempRepo {
     fn new(label: &str) -> Self {
-        let nonce = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .unwrap()
-            .as_nanos();
-        let path = std::env::temp_dir().join(format!(
-            "mirui-xtask-{label}-{}-{nonce}",
-            std::process::id()
-        ));
-        std::fs::create_dir_all(&path).unwrap();
+        let dir = TempDir::new(&format!("mirui-xtask-{label}"));
         let status = Command::new("git")
             .args(["init", "--quiet"])
-            .current_dir(&path)
+            .current_dir(dir.path())
             .status()
             .unwrap();
         assert!(status.success());
-        Self(path)
+        Self(dir)
     }
 
     fn path(&self) -> &Path {
-        &self.0
-    }
-}
-
-impl Drop for TempRepo {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
+        self.0.path()
     }
 }
 

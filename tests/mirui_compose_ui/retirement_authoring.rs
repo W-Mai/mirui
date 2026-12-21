@@ -1,42 +1,10 @@
+use crate::support::QueuedSurface;
 use mirui::input::event::input::PointerKind;
 use mirui::prelude::*;
-use mirui::render::texture::Texture;
-use mirui::surface::framebuf::FramebufSurface;
-use mirui::surface::{DisplayInfo, FramebufferAccess, InputEvent};
-use std::collections::VecDeque;
+use mirui::surface::InputEvent;
 
 #[path = "../retirement_authoring/navigation.rs"]
 mod navigation;
-
-struct QueuedSurface {
-    pixels: FramebufSurface<fn(&[u8], PhysicalRect)>,
-    events: VecDeque<InputEvent>,
-}
-
-impl Surface for QueuedSurface {
-    fn display_info(&self) -> DisplayInfo {
-        self.pixels.display_info()
-    }
-    fn flush(&mut self, area: PhysicalRect) -> Result<(), mirui::render::RenderError> {
-        self.pixels.flush(area)
-    }
-    fn poll_event(&mut self) -> Option<InputEvent> {
-        self.events.pop_front()
-    }
-}
-
-impl mirui::render::DefaultRenderer for QueuedSurface {
-    type Factory = mirui::render::SwRendererFactory;
-    fn default_renderer(&self) -> Self::Factory {
-        mirui::render::SwRendererFactory::platform_default()
-    }
-}
-
-impl FramebufferAccess for QueuedSurface {
-    fn framebuffer(&mut self) -> Texture<'_> {
-        self.pixels.framebuffer()
-    }
-}
 
 #[model]
 #[derive(Default)]
@@ -146,10 +114,7 @@ fn subtree_deletion_preserves_shared_models_and_registered_view_systems() {
 
 #[test]
 fn deleting_a_parent_in_an_event_retires_descendants_before_the_next_input() {
-    let mut app = App::new(QueuedSurface {
-        pixels: FramebufSurface::new(32, 32, |_, _| {}),
-        events: VecDeque::new(),
-    });
+    let mut app = App::new(QueuedSurface::new(32, 32, []));
     let state = app.add_model(State::default()).finish();
     app.with_widget(part_view::view().with_systems([observe_parts::system(state.clone())]));
     let root = app.spawn_root().id();

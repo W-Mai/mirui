@@ -2176,15 +2176,7 @@ fn timer_attribute_drives_model_and_ui_and_cleans_up_on_unload() {
     assert!(!app.world.is_alive(heartbeat_entity));
 }
 
-fn pack_mirx(mrvm: Vec<u8>) -> Vec<u8> {
-    ModulePackage::new(mrvm)
-        .encode_mirx()
-        .expect("package mirx")
-}
-
-fn load_mrvm_mod(mrvm: Vec<u8>) -> mirvm::Module {
-    load_mirx_mod(Rc::from(pack_mirx(mrvm)))
-}
+use crate::support::{load_mrvm_mod, pack_mirx};
 
 fn load_mirx_mod(bytes: Rc<[u8]>) -> mirvm::Module {
     mirvm::Module::from_mirx(bytes).expect("valid mirx module")

@@ -2,8 +2,10 @@
 
 use std::cell::Cell;
 
-#[path = "../support/source_cells.rs"]
-pub mod source_cells;
+#[cfg(not(feature = "sync"))]
+pub use mirui_test_support::sync_cells::local as source_cells;
+#[cfg(feature = "sync")]
+pub use mirui_test_support::sync_cells::sync as source_cells;
 
 use mirui::render::canvas::{Canvas, Paint};
 use mirui::render::command::CompositeMode;
