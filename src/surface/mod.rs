@@ -35,11 +35,6 @@ pub mod nuttx;
     all(feature = "web-canvas", target_arch = "wasm32")
 ))]
 mod pointer_slots;
-#[cfg(any(
-    test,
-    all(any(feature = "linux-fb", feature = "linux-drm"), target_os = "linux"),
-    all(feature = "nuttx", target_os = "nuttx"),
-))]
 pub(crate) mod scale;
 #[cfg(feature = "sdl")]
 pub mod sdl;
@@ -119,6 +114,10 @@ pub use builder::{DisplayDeviceBuilder, DisplayDeviceOptions};
 #[cfg(feature = "std")]
 pub use builder::{
     Msaa, MsaaSurfaceBuilder, VsyncSurfaceBuilder, WindowMode, WindowOptions, WindowSurfaceBuilder,
+};
+pub use builder::{PresentationOptions, PresentationSurfaceBuilder};
+pub use scale::{
+    PresentFilter, ResolvedPresentation, ScalePolicy, VirtualFit, resolve_presentation,
 };
 
 mod size_control;

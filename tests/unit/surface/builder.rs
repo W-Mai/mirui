@@ -39,6 +39,37 @@ fn display_device_options_chains_via_display_device_builder_trait() {
 }
 
 #[test]
+fn presentation_options_chains_via_presentation_surface_builder_trait() {
+    use crate::surface::{PresentFilter, ScalePolicy, VirtualFit};
+
+    fn configure<B: PresentationSurfaceBuilder>(b: B) -> B {
+        b.scale_policy(ScalePolicy::Virtual {
+            size: [480, 270],
+            fit: VirtualFit::Contain,
+        })
+        .present_filter(PresentFilter::Nearest)
+    }
+
+    let opts = configure(PresentationOptions::new());
+    assert_eq!(
+        opts.scale_policy,
+        ScalePolicy::Virtual {
+            size: [480, 270],
+            fit: VirtualFit::Contain,
+        }
+    );
+    assert_eq!(opts.present_filter, PresentFilter::Nearest);
+    assert_eq!(
+        PresentationOptions::default().scale_policy,
+        ScalePolicy::Native
+    );
+    assert_eq!(
+        PresentationOptions::default().present_filter,
+        PresentFilter::Linear
+    );
+}
+
+#[test]
 fn desktop_builders_expose_exact_capability_matrix() {
     trait Fallback {
         const HAS: bool = false;
@@ -60,10 +91,17 @@ fn desktop_builders_expose_exact_capability_matrix() {
     impl<T: MsaaSurfaceBuilder> HasMsaa<T> {
         const HAS: bool = true;
     }
+    struct HasPresentation<T>(core::marker::PhantomData<T>);
+    #[allow(dead_code)]
+    impl<T: PresentationSurfaceBuilder> HasPresentation<T> {
+        const HAS: bool = true;
+    }
 
     assert!(HasWindow::<WindowOptions>::HAS);
     assert!(!HasVsync::<WindowOptions>::HAS);
     assert!(!HasMsaa::<WindowOptions>::HAS);
+    assert!(!HasPresentation::<WindowOptions>::HAS);
+    assert!(HasPresentation::<PresentationOptions>::HAS);
 
     #[cfg(feature = "softbuffer")]
     {
@@ -71,6 +109,7 @@ fn desktop_builders_expose_exact_capability_matrix() {
         assert!(HasWindow::<SoftbufferHost>::HAS);
         assert!(!HasVsync::<SoftbufferHost>::HAS);
         assert!(!HasMsaa::<SoftbufferHost>::HAS);
+        assert!(!HasPresentation::<SoftbufferHost>::HAS);
     }
 
     #[cfg(feature = "sdl")]
@@ -79,6 +118,7 @@ fn desktop_builders_expose_exact_capability_matrix() {
         assert!(HasWindow::<SdlSurfaceBuilder>::HAS);
         assert!(HasVsync::<SdlSurfaceBuilder>::HAS);
         assert!(!HasMsaa::<SdlSurfaceBuilder>::HAS);
+        assert!(HasPresentation::<SdlSurfaceBuilder>::HAS);
     }
 
     #[cfg(all(feature = "wgpu", not(any(target_os = "android", target_os = "ios"))))]
@@ -87,6 +127,7 @@ fn desktop_builders_expose_exact_capability_matrix() {
         assert!(HasWindow::<WgpuSurfaceBuilder>::HAS);
         assert!(HasVsync::<WgpuSurfaceBuilder>::HAS);
         assert!(HasMsaa::<WgpuSurfaceBuilder>::HAS);
+        assert!(!HasPresentation::<WgpuSurfaceBuilder>::HAS);
     }
 
     #[cfg(feature = "sdl-gpu")]
@@ -95,5 +136,6 @@ fn desktop_builders_expose_exact_capability_matrix() {
         assert!(HasWindow::<SdlGpuSurfaceBuilder>::HAS);
         assert!(HasVsync::<SdlGpuSurfaceBuilder>::HAS);
         assert!(HasMsaa::<SdlGpuSurfaceBuilder>::HAS);
+        assert!(!HasPresentation::<SdlGpuSurfaceBuilder>::HAS);
     }
 }

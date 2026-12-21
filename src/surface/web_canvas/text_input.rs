@@ -1,4 +1,9 @@
-use super::{EventQueue, Listener, LogicalSize, keyboard_listener, register_listener};
+use super::{
+    EventQueue, Listener, LogicalSize, PresentationState, SharedPresentation, keyboard_listener,
+    register_listener,
+};
+use crate::surface::ScalePolicy;
+use crate::types::Fixed;
 use alloc::{format, rc::Rc, vec::Vec};
 use core::cell::{Cell, RefCell};
 use wasm_bindgen::{JsCast, JsValue, closure::Closure};
@@ -37,11 +42,17 @@ pub(super) struct NativeTextInput {
     pub focus: Rc<DomFocus>,
     queue: EventQueue,
     logical_size: LogicalSize,
+    presentation: SharedPresentation,
     active: Option<(TextInputState, Transport)>,
 }
 
 impl NativeTextInput {
-    pub fn new(canvas: &HtmlCanvasElement, queue: &EventQueue, logical_size: &LogicalSize) -> Self {
+    pub fn new(
+        canvas: &HtmlCanvasElement,
+        queue: &EventQueue,
+        logical_size: &LogicalSize,
+        presentation: &SharedPresentation,
+    ) -> Self {
         Self {
             focus: Rc::new(DomFocus {
                 canvas: canvas.clone(),
@@ -50,6 +61,7 @@ impl NativeTextInput {
             }),
             queue: queue.clone(),
             logical_size: logical_size.clone(),
+            presentation: presentation.clone(),
             active: None,
         }
     }
@@ -67,7 +79,12 @@ impl NativeTextInput {
             if let Some(state) = next {
                 let transport = Transport::new(&document, state.session, &self.queue);
                 *self.focus.input.borrow_mut() = Some(transport.input.clone());
-                transport.position(canvas, self.logical_size.get(), state);
+                transport.position(
+                    canvas,
+                    self.logical_size.get(),
+                    self.presentation.get(),
+                    state,
+                );
                 if owned_focus {
                     transport.focus();
                 }
@@ -81,7 +98,12 @@ impl NativeTextInput {
         }
         if let (Some(next), Some((state, transport))) = (next, self.active.as_mut()) {
             *state = next;
-            transport.position(canvas, self.logical_size.get(), next);
+            transport.position(
+                canvas,
+                self.logical_size.get(),
+                self.presentation.get(),
+                next,
+            );
             if document.has_focus().unwrap_or(false)
                 && document.active_element().as_ref() == Some(canvas.unchecked_ref::<Element>())
             {
@@ -263,28 +285,48 @@ impl Transport {
         &self,
         canvas: &HtmlCanvasElement,
         logical: Option<(u16, u16)>,
+        presentation: PresentationState,
         state: TextInputState,
     ) {
         let rect = canvas.get_bounding_client_rect();
-        let (width, height) = logical.map_or(
-            (
-                f64::from(canvas.client_width().max(1)),
-                f64::from(canvas.client_height().max(1)),
-            ),
-            |(w, h)| (f64::from(w.max(1)), f64::from(h.max(1))),
-        );
-        let (x, y, h) = state.caret.map_or((0.0, 0.0, 16.0), |caret| {
-            (
-                f64::from(caret.x.to_f32()),
-                f64::from(caret.y.to_f32()),
-                f64::from(caret.h.to_f32()),
-            )
-        });
-        let geometry = [
-            rect.left() + x * rect.width() / width,
-            rect.top() + y * rect.height() / height,
-            (h * rect.height() / height).max(1.0),
-        ];
+        let geometry = if matches!(presentation.options.scale_policy, ScalePolicy::Native) {
+            let (width, height) = logical.map_or(
+                (
+                    f64::from(canvas.client_width().max(1)),
+                    f64::from(canvas.client_height().max(1)),
+                ),
+                |(w, h)| (f64::from(w.max(1)), f64::from(h.max(1))),
+            );
+            let (x, y, h) = state.caret.map_or((0.0, 0.0, 16.0), |caret| {
+                (
+                    f64::from(caret.x.to_f32()),
+                    f64::from(caret.y.to_f32()),
+                    f64::from(caret.h.to_f32()),
+                )
+            });
+            [
+                rect.left() + x * rect.width() / width,
+                rect.top() + y * rect.height() / height,
+                (h * rect.height() / height).max(1.0),
+            ]
+        } else {
+            let host = (
+                Fixed::from_f32(rect.width() as f32),
+                Fixed::from_f32(rect.height() as f32),
+            );
+            let (lx, ly, lh) = state
+                .caret
+                .map_or((Fixed::ZERO, Fixed::ZERO, Fixed::from_int(16)), |caret| {
+                    (caret.x, caret.y, caret.h)
+                });
+            let (hx0, hy0) = presentation.resolved.unmap_to_host_point(lx, ly, host);
+            let (_, hy1) = presentation.resolved.unmap_to_host_point(lx, ly + lh, host);
+            [
+                rect.left() + f64::from(hx0.to_f32()),
+                rect.top() + f64::from(hy0.to_f32()),
+                f64::from((hy1 - hy0).to_f32()).max(1.0),
+            ]
+        };
         if self.geometry.replace(Some(geometry)) == Some(geometry) {
             return;
         }

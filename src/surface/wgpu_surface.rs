@@ -306,6 +306,8 @@ pub(crate) struct WgpuRuntime {
     reconfigure_before_acquire: bool,
     frame_texture: Option<wgpu::SurfaceTexture>,
     needs_redraw: bool,
+    #[cfg(any(target_os = "android", target_os = "ios", test))]
+    presentation: Option<super::ResolvedPresentation>,
 }
 
 impl WgpuRuntime {
@@ -379,7 +381,30 @@ impl WgpuRuntime {
             reconfigure_before_acquire: false,
             frame_texture: None,
             needs_redraw: true,
+            #[cfg(any(target_os = "android", target_os = "ios", test))]
+            presentation: None,
         }
+    }
+
+    #[cfg(any(target_os = "android", target_os = "ios", test))]
+    pub(crate) fn set_presentation(&mut self, presentation: Option<super::ResolvedPresentation>) {
+        self.presentation = presentation;
+    }
+
+    #[cfg(any(target_os = "android", target_os = "ios"))]
+    pub(crate) fn mapped_safe_area(&self) -> SafeAreaInsets {
+        let Some(state) = self.state.as_ref() else {
+            return SafeAreaInsets::default();
+        };
+        let Some(presentation) = self.presentation else {
+            return state.safe_area;
+        };
+        let scale =
+            Fixed::from_f32(state.window.scale_factor() as f32).max(Fixed::from_ratio(1, 4));
+        let size = mobile_window_drawable_size(&state.window);
+        let host_lw = Fixed::from_int(i32::try_from(size.width).unwrap_or(i32::MAX)) / scale;
+        let host_lh = Fixed::from_int(i32::try_from(size.height).unwrap_or(i32::MAX)) / scale;
+        presentation.map_host_safe_area(state.safe_area, (host_lw, host_lh))
     }
 
     pub(crate) fn resume(&mut self, window: Arc<Window>) -> Result<(), WgpuSurfaceError> {
@@ -537,6 +562,11 @@ impl WgpuRuntime {
     /// winit hands every coordinate as `PhysicalPosition` (device
     /// pixels). mirui hit-tests in logical points.
     fn to_logical(&self, x: f64, y: f64) -> (Fixed, Fixed) {
+        #[cfg(any(target_os = "android", target_os = "ios", test))]
+        if let Some(presentation) = self.presentation {
+            return presentation
+                .map_physical_point(Fixed::from_f32(x as f32), Fixed::from_f32(y as f32));
+        }
         let scale = self
             .state
             .as_ref()
@@ -659,12 +689,33 @@ impl WgpuRuntime {
                 false
             }
             WindowEvent::MouseWheel { delta, .. } => {
-                let scale = self
-                    .state
-                    .as_ref()
-                    .map(|s| s.window.scale_factor())
-                    .unwrap_or(1.0);
-                let (dx, dy) = wheel_delta(delta, scale);
+                let (dx, dy) = {
+                    #[cfg(any(target_os = "android", target_os = "ios", test))]
+                    if let (Some(presentation), winit::event::MouseScrollDelta::PixelDelta(pos)) =
+                        (self.presentation, delta)
+                    {
+                        presentation.map_physical_delta(
+                            Fixed::from_f32(-pos.x as f32),
+                            Fixed::from_f32(pos.y as f32),
+                        )
+                    } else {
+                        let scale = self
+                            .state
+                            .as_ref()
+                            .map(|s| s.window.scale_factor())
+                            .unwrap_or(1.0);
+                        wheel_delta(delta, scale)
+                    }
+                    #[cfg(not(any(target_os = "android", target_os = "ios", test)))]
+                    {
+                        let scale = self
+                            .state
+                            .as_ref()
+                            .map(|s| s.window.scale_factor())
+                            .unwrap_or(1.0);
+                        wheel_delta(delta, scale)
+                    }
+                };
                 let (x, y) = self.last_cursor;
                 if self.modifiers.is_some_and(|m| m.control || m.meta) {
                     self.event_queue.push_back(InputEvent::Magnify {
@@ -1439,16 +1490,6 @@ impl From<WgpuSurfaceError> for MobileSurfaceError {
     }
 }
 
-/// Resolution policy for the software framebuffer uploaded to a mobile WGPU surface.
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
-pub enum SoftwareRenderScale {
-    /// Use native device density, reduced only when required by the framebuffer budget.
-    #[default]
-    Device,
-    /// Require an explicit logical-to-physical scale.
-    Fixed(Fixed),
-}
-
 #[cfg(any(target_os = "android", target_os = "ios", test))]
 pub(crate) fn software_buffer_layout(
     logical_width: Fixed,
@@ -1478,28 +1519,47 @@ pub(crate) fn software_buffer_layout(
 }
 
 #[cfg(any(target_os = "android", target_os = "ios", test))]
-pub(crate) fn resolve_software_buffer_layout(
-    logical_width: Fixed,
-    logical_height: Fixed,
+pub(crate) fn resolve_software_presentation(
+    host_physical: [u32; 2],
     native_scale: Fixed,
-    render_scale: SoftwareRenderScale,
+    policy: super::ScalePolicy,
     budget: usize,
-) -> Result<(Fixed, u16, u16, usize), MobileSurfaceError> {
-    match render_scale {
-        SoftwareRenderScale::Fixed(scale) => {
-            software_buffer_layout(logical_width, logical_height, scale, budget)
-                .map(|(width, height, required)| (scale, width, height, required))
-        }
-        SoftwareRenderScale::Device => {
-            if !native_scale.is_positive() {
-                return Err(MobileSurfaceError::InvalidRenderScale);
-            }
+) -> Result<(super::ResolvedPresentation, usize), MobileSurfaceError> {
+    if !native_scale.is_positive() {
+        return Err(MobileSurfaceError::InvalidRenderScale);
+    }
+    let host_w = host_physical[0].max(1);
+    let host_h = host_physical[1].max(1);
+    let full_rect = [
+        0,
+        0,
+        i32::try_from(host_w).unwrap_or(i32::MAX),
+        i32::try_from(host_h).unwrap_or(i32::MAX),
+    ];
+
+    match policy {
+        super::ScalePolicy::Native => {
+            let logical_width =
+                Fixed::from_int(i32::try_from(host_w).unwrap_or(i32::MAX)) / native_scale;
+            let logical_height =
+                Fixed::from_int(i32::try_from(host_h).unwrap_or(i32::MAX)) / native_scale;
             if let Ok((width, height, required)) =
                 software_buffer_layout(logical_width, logical_height, native_scale, budget)
             {
-                return Ok((native_scale, width, height, required));
+                let (lw, lh) = logical_from_physical(width, height, native_scale);
+                return Ok((
+                    super::ResolvedPresentation {
+                        logical_width: lw.max(1),
+                        logical_height: lh.max(1),
+                        physical_width: width,
+                        physical_height: height,
+                        scale: native_scale,
+                        present_rect: full_rect,
+                        host_physical: [host_w, host_h],
+                    },
+                    required,
+                ));
             }
-
             let mut low = 64_i32;
             let mut high = (native_scale.to_f32() * 256.0).floor() as i32;
             let mut best = None;
@@ -1517,7 +1577,7 @@ pub(crate) fn resolve_software_buffer_layout(
                     Err(error) => return Err(error),
                 }
             }
-            best.ok_or_else(|| {
+            let (scale, width, height, required) = best.ok_or_else(|| {
                 software_buffer_layout(
                     logical_width,
                     logical_height,
@@ -1525,20 +1585,112 @@ pub(crate) fn resolve_software_buffer_layout(
                     budget,
                 )
                 .expect_err("minimum software scale must exceed the framebuffer budget")
-            })
+            })?;
+            let (lw, lh) = logical_from_physical(width, height, scale);
+            Ok((
+                super::ResolvedPresentation {
+                    logical_width: lw.max(1),
+                    logical_height: lh.max(1),
+                    physical_width: width,
+                    physical_height: height,
+                    scale,
+                    present_rect: full_rect,
+                    host_physical: [host_w, host_h],
+                },
+                required,
+            ))
+        }
+        super::ScalePolicy::Integer {
+            max_scale,
+            max_pixels,
+        } => {
+            let budget_pixels = u32::try_from(budget / 4).unwrap_or(u32::MAX);
+            if budget_pixels == 0 {
+                return Err(MobileSurfaceError::FramebufferBudget {
+                    required: 4,
+                    budget,
+                });
+            }
+            let capped_pixels = Some(match max_pixels {
+                Some(limit) => limit.min(budget_pixels),
+                None => budget_pixels,
+            });
+            let resolved = super::resolve_presentation(
+                [host_w, host_h],
+                native_scale,
+                super::ScalePolicy::Integer {
+                    max_scale,
+                    max_pixels: capped_pixels,
+                },
+                4,
+            );
+            let required = usize::from(resolved.physical_width)
+                .checked_mul(usize::from(resolved.physical_height))
+                .and_then(|pixels| pixels.checked_mul(4))
+                .ok_or(MobileSurfaceError::BufferSizeOverflow)?;
+            if required > budget {
+                return Err(MobileSurfaceError::FramebufferBudget { required, budget });
+            }
+            Ok((resolved, required))
+        }
+        super::ScalePolicy::BudgetOneToOne { max_bytes } => {
+            let effective_budget = max_bytes.min(budget);
+            if effective_budget < 4 {
+                return Err(MobileSurfaceError::FramebufferBudget {
+                    required: 4,
+                    budget: effective_budget,
+                });
+            }
+            let resolved = super::resolve_presentation(
+                [host_w, host_h],
+                native_scale,
+                super::ScalePolicy::BudgetOneToOne {
+                    max_bytes: effective_budget,
+                },
+                4,
+            );
+            let required = usize::from(resolved.physical_width)
+                .checked_mul(usize::from(resolved.physical_height))
+                .and_then(|pixels| pixels.checked_mul(4))
+                .ok_or(MobileSurfaceError::BufferSizeOverflow)?;
+            if required > budget {
+                return Err(MobileSurfaceError::FramebufferBudget { required, budget });
+            }
+            Ok((resolved, required))
+        }
+        super::ScalePolicy::Virtual { size, fit } => {
+            let resolved = super::resolve_presentation(
+                [host_w, host_h],
+                native_scale,
+                super::ScalePolicy::Virtual { size, fit },
+                4,
+            );
+            let required = usize::from(resolved.physical_width)
+                .checked_mul(usize::from(resolved.physical_height))
+                .and_then(|pixels| pixels.checked_mul(4))
+                .ok_or(MobileSurfaceError::BufferSizeOverflow)?;
+            if required > budget {
+                return Err(MobileSurfaceError::FramebufferBudget { required, budget });
+            }
+            Ok((resolved, required))
         }
     }
 }
 
 #[cfg(any(target_os = "android", target_os = "ios", test))]
 pub(crate) fn software_presenter_needs_rebuild(
-    current_width: u16,
-    current_height: u16,
-    next_width: u16,
-    next_height: u16,
+    current: Option<(super::ResolvedPresentation, super::PresentFilter)>,
+    next: (super::ResolvedPresentation, super::PresentFilter),
     has_presenter: bool,
 ) -> bool {
-    !has_presenter || current_width != next_width || current_height != next_height
+    !has_presenter
+        || current.is_none_or(|(prev, prev_filter)| {
+            prev.physical_width != next.0.physical_width
+                || prev.physical_height != next.0.physical_height
+                || prev.present_rect != next.0.present_rect
+                || prev.host_physical != next.0.host_physical
+                || prev_filter != next.1
+        })
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]

@@ -21,7 +21,8 @@ use super::backbuffer_invalidation::BackbufferInvalidation;
 use super::web_input::KeyboardSource;
 use super::{
     BackbufferPersistence, DisplayInfo, HostCapabilities, InputDeviceKind, InputEvent, PointerKind,
-    SafeAreaInsets, Surface,
+    PresentFilter, PresentationOptions, PresentationSurfaceBuilder, ResolvedPresentation,
+    SafeAreaInsets, ScalePolicy, Surface, VirtualFit, resolve_presentation,
 };
 use crate::render::ProjectiveFallback;
 use crate::render::factory::{DefaultRenderer, ProjectiveFallbackSurface};
@@ -35,6 +36,13 @@ use text_input::{DomFocus, NativeTextInput};
 
 type EventQueue = Rc<RefCell<VecDeque<InputEvent>>>;
 type LogicalSize = Rc<Cell<Option<(u16, u16)>>>;
+type SharedPresentation = Rc<Cell<PresentationState>>;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct PresentationState {
+    pub options: PresentationOptions,
+    pub resolved: ResolvedPresentation,
+}
 
 /// Owned by the surface so `Drop` runs `removeEventListener`.
 struct Listener {
@@ -79,8 +87,15 @@ impl core::error::Error for WebCanvasError {}
 pub struct WebCanvasSurfaceBuilder {
     canvas: HtmlCanvasElement,
     logical_size: Option<(u16, u16)>,
+    presentation: PresentationOptions,
     prevent_context_menu: bool,
     capture_navigation_keys: bool,
+}
+
+impl PresentationSurfaceBuilder for WebCanvasSurfaceBuilder {
+    fn presentation_options_mut(&mut self) -> &mut PresentationOptions {
+        &mut self.presentation
+    }
 }
 
 impl WebCanvasSurfaceBuilder {
@@ -108,7 +123,12 @@ impl WebCanvasSurfaceBuilder {
     /// Initialize the 2D canvas context and attach DOM input listeners.
     pub fn build(self) -> Result<WebCanvasSurface, WebCanvasError> {
         let logical_size = Rc::new(Cell::new(self.logical_size));
-        let (css_w, css_h, scale, _) = sync_canvas_size(&self.canvas, logical_size.get());
+        apply_canvas_presentation_css(&self.canvas, self.presentation);
+        let (resolved, _) = sync_canvas_size(
+            &self.canvas,
+            logical_size.get(),
+            self.presentation.scale_policy,
+        );
         let raw_ctx = self
             .canvas
             .get_context("2d")
@@ -117,20 +137,32 @@ impl WebCanvasSurfaceBuilder {
         let ctx = raw_ctx
             .dyn_into::<CanvasRenderingContext2d>()
             .map_err(|_| WebCanvasError::InvalidContext)?;
+        ctx.set_image_smoothing_enabled(self.presentation.present_filter == PresentFilter::Linear);
 
+        let presentation = Rc::new(Cell::new(PresentationState {
+            options: self.presentation,
+            resolved,
+        }));
         let event_queue: EventQueue = Rc::new(RefCell::new(VecDeque::new()));
-        let text_input = NativeTextInput::new(&self.canvas, &event_queue, &logical_size);
+        let text_input =
+            NativeTextInput::new(&self.canvas, &event_queue, &logical_size, &presentation);
         let listeners = attach_listeners(
             &self.canvas,
             &event_queue,
             &logical_size,
+            &presentation,
             &text_input.focus,
             self.prevent_context_menu,
             self.capture_navigation_keys,
         );
 
-        let safe_area = SafeAreaProbe::new(&self.canvas, logical_size.get());
-        safe_area.refresh(&self.canvas, (css_w, css_h, scale), logical_size.get());
+        let geometry = (
+            resolved.logical_width,
+            resolved.logical_height,
+            resolved.scale,
+        );
+        let safe_area = SafeAreaProbe::new(&self.canvas);
+        safe_area.refresh(&self.canvas, geometry, resolved);
 
         Ok(WebCanvasSurface {
             size_host: None,
@@ -138,10 +170,11 @@ impl WebCanvasSurfaceBuilder {
             size_sequence: 0,
             canvas: self.canvas,
             ctx,
-            backbuffer: BackbufferInvalidation::new((css_w, css_h, scale)),
+            backbuffer: BackbufferInvalidation::new(geometry),
             safe_area,
             event_queue,
             logical_size,
+            presentation,
             _listeners: listeners,
             text_input,
         })
@@ -159,7 +192,7 @@ struct SafeAreaProbe {
 }
 
 impl SafeAreaProbe {
-    fn new(canvas: &HtmlCanvasElement, _logical_size: Option<(u16, u16)>) -> Self {
+    fn new(canvas: &HtmlCanvasElement) -> Self {
         let element = canvas
             .owner_document()
             .and_then(|doc| {
@@ -183,7 +216,7 @@ impl SafeAreaProbe {
         &self,
         canvas: &HtmlCanvasElement,
         geometry: (u16, u16, Fixed),
-        logical_size: Option<(u16, u16)>,
+        resolved: ResolvedPresentation,
     ) {
         self.last_geometry.set(geometry);
         let Some(el) = self.element.as_ref() else {
@@ -207,31 +240,21 @@ impl SafeAreaProbe {
                 .filter(|v| v.is_finite() && *v > 0.0)
                 .unwrap_or(0.0)
         };
-        let (mut top, mut right, mut bottom, mut left) = (
-            parse_px("padding-top"),
-            parse_px("padding-right"),
-            parse_px("padding-bottom"),
-            parse_px("padding-left"),
-        );
-        if let Some((lw, lh)) = logical_size {
-            let rect = canvas.get_bounding_client_rect();
-            let cw = rect.width() as f32;
-            let ch = rect.height() as f32;
-            if cw > 0.0 && ch > 0.0 {
-                let sx = f32::from(lw) / cw;
-                let sy = f32::from(lh) / ch;
-                top *= sy;
-                bottom *= sy;
-                left *= sx;
-                right *= sx;
-            }
-        }
-        self.cached.set(SafeAreaInsets {
-            top: Fixed::from_f32(top),
-            right: Fixed::from_f32(right),
-            bottom: Fixed::from_f32(bottom),
-            left: Fixed::from_f32(left),
-        });
+        let raw = SafeAreaInsets {
+            top: Fixed::from_f32(parse_px("padding-top")),
+            right: Fixed::from_f32(parse_px("padding-right")),
+            bottom: Fixed::from_f32(parse_px("padding-bottom")),
+            left: Fixed::from_f32(parse_px("padding-left")),
+        };
+        let rect = canvas.get_bounding_client_rect();
+        let cw = Fixed::from_f32(rect.width() as f32);
+        let ch = Fixed::from_f32(rect.height() as f32);
+        let mapped = if cw.is_positive() && ch.is_positive() {
+            resolved.map_host_safe_area(raw, (cw, ch))
+        } else {
+            raw
+        };
+        self.cached.set(mapped);
     }
 
     fn sync_if_changed(
@@ -239,10 +262,10 @@ impl SafeAreaProbe {
         canvas: &HtmlCanvasElement,
         geometry: (u16, u16, Fixed),
         reset: bool,
-        logical_size: Option<(u16, u16)>,
+        resolved: ResolvedPresentation,
     ) {
         if reset || self.last_geometry.get() != geometry {
-            self.refresh(canvas, geometry, logical_size);
+            self.refresh(canvas, geometry, resolved);
         }
     }
 }
@@ -267,6 +290,7 @@ pub struct WebCanvasSurface {
     safe_area: SafeAreaProbe,
     event_queue: EventQueue,
     logical_size: LogicalSize,
+    presentation: SharedPresentation,
     _listeners: Vec<Listener>,
     text_input: NativeTextInput,
 }
@@ -283,6 +307,7 @@ impl WebCanvasSurface {
         WebCanvasSurfaceBuilder {
             canvas,
             logical_size: None,
+            presentation: PresentationOptions::default(),
             prevent_context_menu: false,
             capture_navigation_keys: false,
         }
@@ -299,6 +324,30 @@ impl WebCanvasSurface {
 
     pub fn set_logical_size(&self, size: Option<(u16, u16)>) {
         self.logical_size.set(size);
+    }
+
+    /// Update the presentation scaling policy at runtime.
+    pub fn set_scale_policy(&self, policy: ScalePolicy) {
+        let mut state = self.presentation.get();
+        if state.options.scale_policy == policy {
+            return;
+        }
+        state.options.scale_policy = policy;
+        self.presentation.set(state);
+        apply_canvas_presentation_css(&self.canvas, state.options);
+    }
+
+    /// Update the resampling filter used by CSS compositing and 2D context blits.
+    pub fn set_present_filter(&self, filter: PresentFilter) {
+        let mut state = self.presentation.get();
+        if state.options.present_filter == filter {
+            return;
+        }
+        state.options.present_filter = filter;
+        self.presentation.set(state);
+        apply_canvas_presentation_css(&self.canvas, state.options);
+        self.ctx
+            .set_image_smoothing_enabled(filter == PresentFilter::Linear);
     }
 
     /// Retire a document host's size controls before replacing its application.
@@ -409,18 +458,32 @@ impl Surface for WebCanvasSurface {
     fn display_info(&self) -> DisplayInfo {
         // Re-sync each query so window resizes / OS zoom are picked up
         // without a dedicated `resize` listener.
-        let (css_w, css_h, scale, reset) = sync_canvas_size(&self.canvas, self.logical_size.get());
-        self.backbuffer.observe((css_w, css_h, scale), reset);
-        self.safe_area.sync_if_changed(
+        let mut state = self.presentation.get();
+        let (resolved, reset) = sync_canvas_size(
             &self.canvas,
-            (css_w, css_h, scale),
-            reset,
             self.logical_size.get(),
+            state.options.scale_policy,
         );
+        if state.resolved != resolved {
+            state.resolved = resolved;
+            self.presentation.set(state);
+        }
+        if reset {
+            self.ctx
+                .set_image_smoothing_enabled(state.options.present_filter == PresentFilter::Linear);
+        }
+        let geometry = (
+            resolved.logical_width,
+            resolved.logical_height,
+            resolved.scale,
+        );
+        self.backbuffer.observe(geometry, reset);
+        self.safe_area
+            .sync_if_changed(&self.canvas, geometry, reset, resolved);
         DisplayInfo {
-            width: css_w,
-            height: css_h,
-            scale,
+            width: resolved.logical_width,
+            height: resolved.logical_height,
+            scale: resolved.scale,
             format: ColorFormat::RGBA8888,
         }
     }
@@ -505,42 +568,90 @@ fn canvas_layout_size(canvas: &HtmlCanvasElement) -> (u16, u16) {
     )
 }
 
+fn apply_canvas_presentation_css(canvas: &HtmlCanvasElement, options: PresentationOptions) {
+    let style = canvas.style();
+    match options.present_filter {
+        PresentFilter::Nearest => {
+            let _ = style.set_property("image-rendering", "pixelated");
+        }
+        PresentFilter::Linear => {
+            let _ = style.remove_property("image-rendering");
+        }
+    }
+    match options.scale_policy {
+        ScalePolicy::Virtual { fit, .. } => {
+            let value = match fit {
+                VirtualFit::Contain => "contain",
+                VirtualFit::Cover => "cover",
+                VirtualFit::Stretch => "fill",
+            };
+            let _ = style.set_property("object-fit", value);
+        }
+        ScalePolicy::Native | ScalePolicy::Integer { .. } | ScalePolicy::BudgetOneToOne { .. } => {
+            let _ = style.remove_property("object-fit");
+        }
+    }
+}
+
 /// `set_width` / `set_height` blank the backing store on every
 /// assignment, so the `if !=` guards skip same-size frames.
-/// Fractional DPR is preserved to match the rendered extent.
+/// Fractional DPR is preserved under [`ScalePolicy::Native`].
 fn sync_canvas_size(
     canvas: &HtmlCanvasElement,
     logical_size: Option<(u16, u16)>,
-) -> (u16, u16, Fixed, bool) {
+    policy: ScalePolicy,
+) -> (ResolvedPresentation, bool) {
     let window = web_sys::window().expect("no global `window`");
     let dpr = window.device_pixel_ratio().max(1.0);
+    let device_scale = Fixed::from_f32(dpr as f32).max(Fixed::ONE);
     let (display_width, display_height) = canvas_layout_size(canvas);
-    let metrics = crate::surface::canvas_metrics(
-        display_width,
-        display_height,
-        Fixed::from_f32(dpr as f32),
-        logical_size,
-    );
-    let reset =
-        canvas.width() != metrics.physical_width || canvas.height() != metrics.physical_height;
-    if canvas.width() != metrics.physical_width {
-        canvas.set_width(metrics.physical_width);
+    let resolved = if matches!(policy, ScalePolicy::Native) {
+        let metrics = crate::surface::canvas_metrics(
+            display_width,
+            display_height,
+            device_scale,
+            logical_size,
+        );
+        ResolvedPresentation {
+            logical_width: metrics.logical_width,
+            logical_height: metrics.logical_height,
+            physical_width: crate::surface::saturating_u16_from_u32(metrics.physical_width).max(1),
+            physical_height: crate::surface::saturating_u16_from_u32(metrics.physical_height)
+                .max(1),
+            scale: metrics.scale,
+            present_rect: [
+                0,
+                0,
+                i32::try_from(metrics.physical_width.max(1)).unwrap_or(i32::MAX),
+                i32::try_from(metrics.physical_height.max(1)).unwrap_or(i32::MAX),
+            ],
+            host_physical: [
+                metrics.physical_width.max(1),
+                metrics.physical_height.max(1),
+            ],
+        }
+    } else {
+        let host_pw = (f64::from(display_width) * dpr).round().max(1.0) as u32;
+        let host_ph = (f64::from(display_height) * dpr).round().max(1.0) as u32;
+        resolve_presentation([host_pw, host_ph], device_scale, policy, 4)
+    };
+    let phys_w = u32::from(resolved.physical_width);
+    let phys_h = u32::from(resolved.physical_height);
+    let reset = canvas.width() != phys_w || canvas.height() != phys_h;
+    if canvas.width() != phys_w {
+        canvas.set_width(phys_w);
     }
-    if canvas.height() != metrics.physical_height {
-        canvas.set_height(metrics.physical_height);
+    if canvas.height() != phys_h {
+        canvas.set_height(phys_h);
     }
-    (
-        metrics.logical_width,
-        metrics.logical_height,
-        metrics.scale,
-        reset,
-    )
+    (resolved, reset)
 }
 
 fn attach_listeners(
     canvas: &HtmlCanvasElement,
     queue: &EventQueue,
     logical_size: &LogicalSize,
+    presentation: &SharedPresentation,
     focus: &Rc<DomFocus>,
     prevent_context_menu: bool,
     capture_navigation_keys: bool,
@@ -563,10 +674,11 @@ fn attach_listeners(
         focus,
         &mut listeners,
     );
+    let viewport = (logical_size, presentation);
     listeners.push(pointer_listener(
         canvas,
         queue,
-        logical_size,
+        viewport,
         &pointers,
         focus,
         "pointerdown",
@@ -575,7 +687,7 @@ fn attach_listeners(
     listeners.push(pointer_listener(
         canvas,
         queue,
-        logical_size,
+        viewport,
         &pointers,
         focus,
         "pointermove",
@@ -584,7 +696,7 @@ fn attach_listeners(
     listeners.push(pointer_listener(
         canvas,
         queue,
-        logical_size,
+        viewport,
         &pointers,
         focus,
         "pointerup",
@@ -593,7 +705,7 @@ fn attach_listeners(
     listeners.push(pointer_listener(
         canvas,
         queue,
-        logical_size,
+        viewport,
         &pointers,
         focus,
         "pointercancel",
@@ -602,7 +714,7 @@ fn attach_listeners(
     listeners.push(pointer_listener(
         canvas,
         queue,
-        logical_size,
+        viewport,
         &pointers,
         focus,
         "lostpointercapture",
@@ -611,7 +723,7 @@ fn attach_listeners(
     listeners.push(pointer_listener(
         canvas,
         queue,
-        logical_size,
+        viewport,
         &pointers,
         focus,
         "pointerenter",
@@ -620,13 +732,13 @@ fn attach_listeners(
     listeners.push(pointer_listener(
         canvas,
         queue,
-        logical_size,
+        viewport,
         &pointers,
         focus,
         "pointerleave",
         PointerPhase::Leave,
     ));
-    listeners.push(wheel_listener(canvas, queue, logical_size));
+    listeners.push(wheel_listener(canvas, queue, logical_size, presentation));
     listeners.push(keyboard_listener(
         canvas.clone().into(),
         queue,
@@ -731,7 +843,7 @@ fn enqueue_host_focus(
 fn pointer_listener(
     canvas: &HtmlCanvasElement,
     queue: &EventQueue,
-    logical_size: &LogicalSize,
+    (logical_size, presentation): (&LogicalSize, &SharedPresentation),
     pointers: &Rc<RefCell<super::web_input::WebPointers>>,
     focus: &Rc<DomFocus>,
     name: &str,
@@ -745,6 +857,7 @@ fn pointer_listener(
     let canvas_for_capture = canvas.clone();
     let canvas_for_rect = canvas.clone();
     let logical_size = logical_size.clone();
+    let presentation = presentation.clone();
     let focus = focus.clone();
     let closure = Closure::<dyn FnMut(JsValue)>::new(move |raw: JsValue| {
         let evt: PointerEvent = raw.unchecked_into();
@@ -778,14 +891,17 @@ fn pointer_listener(
         // `offset_x/y` is relative to the canvas backing-store box, which
         // diverges from the CSS box once the canvas is resized (or pointer
         // capture is held); `client_x/y - rect` is the reliable CSS-space
-        // coordinate. Fixed logical canvases then map that CSS position back
-        // into the demo's retained viewport.
+        // coordinate.
         let rect = canvas_for_rect.get_bounding_client_rect();
-        let size = logical_size
-            .get()
-            .unwrap_or_else(|| canvas_layout_size(&canvas_for_rect));
-        let (x, y) =
-            map_event_coordinates(&rect, evt.client_x() as f64, evt.client_y() as f64, size);
+        let state = presentation.get();
+        let (x, y) = map_event_coordinates(
+            &rect,
+            evt.client_x() as f64,
+            evt.client_y() as f64,
+            &canvas_for_rect,
+            logical_size.get(),
+            state,
+        );
         let mut queue = q.borrow_mut();
         queue.push_back(match phase {
             PointerPhase::Down => InputEvent::PointerDown {
@@ -866,19 +982,32 @@ fn wheel_listener(
     canvas: &HtmlCanvasElement,
     queue: &EventQueue,
     logical_size: &LogicalSize,
+    presentation: &SharedPresentation,
 ) -> Listener {
     let q = queue.clone();
     let canvas_for_rect = canvas.clone();
     let logical_size = logical_size.clone();
+    let presentation = presentation.clone();
     let closure = Closure::<dyn FnMut(JsValue)>::new(move |raw: JsValue| {
         let evt: WheelEvent = raw.unchecked_into();
         evt.prevent_default();
         let rect = canvas_for_rect.get_bounding_client_rect();
-        let size = logical_size
-            .get()
-            .unwrap_or_else(|| canvas_layout_size(&canvas_for_rect));
-        let (x, y) =
-            map_event_coordinates(&rect, evt.client_x() as f64, evt.client_y() as f64, size);
+        let state = presentation.get();
+        let (x, y) = map_event_coordinates(
+            &rect,
+            evt.client_x() as f64,
+            evt.client_y() as f64,
+            &canvas_for_rect,
+            logical_size.get(),
+            state,
+        );
+        let size = if matches!(state.options.scale_policy, ScalePolicy::Native) {
+            logical_size
+                .get()
+                .unwrap_or_else(|| canvas_layout_size(&canvas_for_rect))
+        } else {
+            (state.resolved.logical_width, state.resolved.logical_height)
+        };
         let mode = evt.delta_mode();
         let Some((dx, dy)) = super::web_input::wheel_delta(
             evt.delta_x(),
@@ -906,20 +1035,26 @@ fn map_event_coordinates(
     rect: &web_sys::DomRect,
     client_x: f64,
     client_y: f64,
-    (logical_width, logical_height): (u16, u16),
+    canvas: &HtmlCanvasElement,
+    logical_size: Option<(u16, u16)>,
+    state: PresentationState,
 ) -> (Fixed, Fixed) {
-    (
-        crate::surface::canvas_axis_coordinate(
-            Fixed::from_f32((client_x - rect.left()) as f32),
-            Fixed::from_f32(rect.width() as f32),
-            logical_width,
-        ),
-        crate::surface::canvas_axis_coordinate(
-            Fixed::from_f32((client_y - rect.top()) as f32),
-            Fixed::from_f32(rect.height() as f32),
-            logical_height,
-        ),
-    )
+    let rel_x = Fixed::from_f32((client_x - rect.left()) as f32);
+    let rel_y = Fixed::from_f32((client_y - rect.top()) as f32);
+    let rect_w = Fixed::from_f32(rect.width() as f32);
+    let rect_h = Fixed::from_f32(rect.height() as f32);
+    if matches!(state.options.scale_policy, ScalePolicy::Native) {
+        let (logical_width, logical_height) =
+            logical_size.unwrap_or_else(|| canvas_layout_size(canvas));
+        (
+            crate::surface::canvas_axis_coordinate(rel_x, rect_w, logical_width),
+            crate::surface::canvas_axis_coordinate(rel_y, rect_h, logical_height),
+        )
+    } else {
+        state
+            .resolved
+            .map_host_point(rel_x, rel_y, (rect_w, rect_h))
+    }
 }
 
 fn keyboard_listener(

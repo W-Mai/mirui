@@ -14,8 +14,9 @@ use sdl2::render::{Canvas, Texture as SdlTexture, TextureCreator};
 use sdl2::video::{Window, WindowContext};
 
 use super::{
-    DisplayInfo, FramebufferAccess, InputEvent, Surface, VsyncSurfaceBuilder, WindowMode,
-    WindowOptions, WindowSurfaceBuilder, logical_from_physical,
+    DisplayInfo, FramebufferAccess, InputEvent, PresentFilter, PresentationOptions,
+    PresentationSurfaceBuilder, ResolvedPresentation, ScalePolicy, Surface, VsyncSurfaceBuilder,
+    WindowMode, WindowOptions, WindowSurfaceBuilder, resolve_presentation,
 };
 use crate::render::texture::{ColorFormat, Texture};
 use crate::types::Fixed;
@@ -43,6 +44,7 @@ impl std::error::Error for SdlSurfaceError {}
 #[must_use]
 pub struct SdlSurfaceBuilder {
     window: WindowOptions,
+    presentation: PresentationOptions,
     vsync: bool,
 }
 
@@ -50,6 +52,7 @@ impl Default for SdlSurfaceBuilder {
     fn default() -> Self {
         Self {
             window: WindowOptions::default(),
+            presentation: PresentationOptions::default(),
             vsync: true,
         }
     }
@@ -58,6 +61,12 @@ impl Default for SdlSurfaceBuilder {
 impl WindowSurfaceBuilder for SdlSurfaceBuilder {
     fn window_options_mut(&mut self) -> &mut WindowOptions {
         &mut self.window
+    }
+}
+
+impl PresentationSurfaceBuilder for SdlSurfaceBuilder {
+    fn presentation_options_mut(&mut self) -> &mut PresentationOptions {
+        &mut self.presentation
     }
 }
 
@@ -145,16 +154,21 @@ impl SdlSurfaceBuilder {
         let (draw_w, draw_h) = canvas.output_size().map_err(|e| {
             SdlSurfaceError::Backend(alloc::format!("SDL2 output size failed: {e}"))
         })?;
-        let phys_w = u16::try_from(draw_w)
-            .ok()
-            .filter(|&v| v > 0)
-            .ok_or(SdlSurfaceError::InvalidSize)?;
-        let phys_h = u16::try_from(draw_h)
-            .ok()
-            .filter(|&v| v > 0)
-            .ok_or(SdlSurfaceError::InvalidSize)?;
-        let scale_int = u16::try_from(draw_w / win_w.max(1)).unwrap_or(1).max(1);
-        let scale = Fixed::from(scale_int);
+        if draw_w == 0 || draw_h == 0 {
+            return Err(SdlSurfaceError::InvalidSize);
+        }
+        let device_scale = Fixed::from_ratio(
+            i32::try_from(draw_w).unwrap_or(i32::MAX),
+            i32::try_from(win_w.max(1)).unwrap_or(1),
+        );
+        let resolved = resolve_presentation(
+            [draw_w, draw_h],
+            device_scale,
+            self.presentation.scale_policy,
+            4,
+        );
+        let phys_w = resolved.physical_width;
+        let phys_h = resolved.physical_height;
 
         let byte_len = usize::from(phys_w)
             .checked_mul(usize::from(phys_h))
@@ -162,12 +176,11 @@ impl SdlSurfaceBuilder {
             .ok_or(SdlSurfaceError::InvalidSize)?;
         let buf = vec![0u8; byte_len];
 
-        sdl2::hint::set("SDL_RENDER_SCALE_QUALITY", "0");
         let texture_creator = Box::into_raw(Box::new(canvas.texture_creator()));
         // SAFETY: `texture_creator` stays pinned at this heap address for the
         // lifetime of `SdlSurface` and is reclaimed in `Drop` only after `tex`
         // is dropped (or immediately below if texture creation fails).
-        let tex = match unsafe { &*texture_creator }.create_texture_streaming(
+        let mut tex = match unsafe { &*texture_creator }.create_texture_streaming(
             PixelFormatEnum::RGBA32,
             u32::from(phys_w),
             u32::from(phys_h),
@@ -180,6 +193,7 @@ impl SdlSurfaceBuilder {
                 )));
             }
         };
+        apply_texture_scale_mode(&mut tex, self.presentation.present_filter);
 
         #[cfg(target_os = "linux")]
         let clipboard = {
@@ -210,9 +224,11 @@ impl SdlSurfaceBuilder {
             buf,
             width: phys_w,
             height: phys_h,
-            scale,
-            last_mouse_x: 0,
-            last_mouse_y: 0,
+            scale: resolved.scale,
+            presentation: self.presentation,
+            resolved,
+            last_mouse_x: Fixed::ZERO,
+            last_mouse_y: Fixed::ZERO,
             multi: MultiGestureState::default(),
             pending: VecDeque::new(),
         })
@@ -271,10 +287,13 @@ pub struct SdlSurface {
     width: u16,
     height: u16,
     scale: Fixed,
+    presentation: PresentationOptions,
+    resolved: ResolvedPresentation,
     /// SDL `MouseWheel` doesn't carry cursor coordinates — cache them
-    /// from `MouseMotion` so the forwarded `Wheel` has an anchor.
-    last_mouse_x: i32,
-    last_mouse_y: i32,
+    /// in resolved logical coordinates from `MouseMotion` so the forwarded
+    /// `Wheel` has an accurate anchor.
+    last_mouse_x: Fixed,
+    last_mouse_y: Fixed,
     multi: MultiGestureState,
     /// Each SDL event can expand into multiple mirui events
     /// (MultiGesture → 2 PointerDowns / 2 PointerMoves; timeout → 2
@@ -310,34 +329,73 @@ impl SdlSurface {
         self.scale
     }
 
+    /// Update the presentation scaling policy at runtime, reallocating the
+    /// backing framebuffer and streaming texture if dimensions change.
+    pub fn set_scale_policy(&mut self, policy: ScalePolicy) -> Result<(), super::SurfaceSizeError> {
+        if self.presentation.scale_policy == policy {
+            return Ok(());
+        }
+        self.presentation.scale_policy = policy;
+        self.refresh_size()
+    }
+
+    /// Update the resampling filter used when presenting the streaming texture.
+    pub fn set_present_filter(&mut self, filter: PresentFilter) {
+        if self.presentation.present_filter == filter {
+            return;
+        }
+        self.presentation.present_filter = filter;
+        apply_texture_scale_mode(&mut self.tex, filter);
+        self.pending_present = true;
+    }
+
+    fn map_window_point(&self, x: i32, y: i32) -> (Fixed, Fixed) {
+        let (win_w, win_h) = self.canvas.window().size();
+        self.resolved.map_host_point(
+            Fixed::from_int(x),
+            Fixed::from_int(y),
+            (
+                Fixed::from_int(i32::try_from(win_w.max(1)).unwrap_or(i32::MAX)),
+                Fixed::from_int(i32::try_from(win_h.max(1)).unwrap_or(i32::MAX)),
+            ),
+        )
+    }
+
     fn refresh_size(&mut self) -> Result<(), super::SurfaceSizeError> {
-        let (width, height) = self
+        let (draw_w, draw_h) = self
             .canvas
             .output_size()
             .map_err(|_| super::SurfaceSizeError::Backend)?;
-        let width = u16::try_from(width).map_err(|_| super::SurfaceSizeError::Restricted)?;
-        let height = u16::try_from(height).map_err(|_| super::SurfaceSizeError::Restricted)?;
-        if width == 0 || height == 0 {
+        if draw_w == 0 || draw_h == 0 {
             return Ok(());
         }
         let logical = self.canvas.window().size();
         if logical.0 == 0 || logical.1 == 0 {
             return Ok(());
         }
-        let scale = Fixed::from_ratio(
-            i32::from(width),
+        let device_scale = Fixed::from_ratio(
+            i32::try_from(draw_w).map_err(|_| super::SurfaceSizeError::Restricted)?,
             i32::try_from(logical.0).map_err(|_| super::SurfaceSizeError::Restricted)?,
         );
+        let resolved = resolve_presentation(
+            [draw_w, draw_h],
+            device_scale,
+            self.presentation.scale_policy,
+            4,
+        );
+        let width = resolved.physical_width;
+        let height = resolved.physical_height;
         if (self.width, self.height) != (width, height) {
             let len = usize::from(width) * usize::from(height) * 4;
             // SAFETY: `texture_creator` lives until `Drop`, after `tex` is dropped.
-            let texture = unsafe { &*self.texture_creator }
+            let mut texture = unsafe { &*self.texture_creator }
                 .create_texture_streaming(
                     PixelFormatEnum::RGBA32,
                     u32::from(width),
                     u32::from(height),
                 )
                 .map_err(|_| super::SurfaceSizeError::Backend)?;
+            apply_texture_scale_mode(&mut texture, self.presentation.present_filter);
             if len > self.buf.len() {
                 self.buf
                     .try_reserve_exact(len - self.buf.len())
@@ -348,11 +406,13 @@ impl SdlSurface {
             self.width = width;
             self.height = height;
             self.needs_redraw = true;
+        } else if self.resolved != resolved {
+            self.pending_present = true;
         }
-        self.scale = scale;
+        self.scale = resolved.scale;
+        self.resolved = resolved;
         if let Some(host) = &self.size_host {
-            let size = logical_from_physical(width, height, scale);
-            host.observe_size(size.0, size.1);
+            host.observe_size(resolved.logical_width, resolved.logical_height);
         }
         Ok(())
     }
@@ -509,11 +569,10 @@ impl Surface for SdlSurface {
         )
     }
     fn display_info(&self) -> DisplayInfo {
-        let (lw, lh) = logical_from_physical(self.width, self.height, self.scale);
         DisplayInfo {
-            width: lw,
-            height: lh,
-            scale: self.scale,
+            width: self.resolved.logical_width,
+            height: self.resolved.logical_height,
+            scale: self.resolved.scale,
             format: ColorFormat::RGBA8888,
         }
     }
@@ -525,13 +584,15 @@ impl Surface for SdlSurface {
     fn begin_flush(&mut self) -> Result<(), crate::render::RenderError> {
         if self.texture_lost {
             // SAFETY: `texture_creator` lives until `Drop`, after `tex` is dropped.
-            *self.tex = unsafe { &*self.texture_creator }
+            let mut texture = unsafe { &*self.texture_creator }
                 .create_texture_streaming(
                     PixelFormatEnum::RGBA32,
                     u32::from(self.width),
                     u32::from(self.height),
                 )
                 .map_err(|_| crate::render::RenderError::BackendFailure)?;
+            apply_texture_scale_mode(&mut texture, self.presentation.present_filter);
+            *self.tex = texture;
             self.texture_lost = false;
         }
         self.pending_present = false;
@@ -575,8 +636,17 @@ impl Surface for SdlSurface {
         if !self.pending_present {
             return Ok(());
         }
+        let dst = if self.resolved.covers_host() {
+            None
+        } else {
+            self.canvas
+                .set_draw_color(sdl2::pixels::Color::RGB(0, 0, 0));
+            self.canvas.clear();
+            let [rx, ry, rw, rh] = self.resolved.present_rect;
+            Some(SdlRect::new(rx, ry, rw.max(1) as u32, rh.max(1) as u32))
+        };
         self.canvas
-            .copy(&self.tex, None, None)
+            .copy(&self.tex, None, dst)
             .map_err(|_| crate::render::RenderError::BackendFailure)?;
         let submission = crate::core::perf::submission("sdl.present");
         self.canvas.present();
@@ -708,12 +778,15 @@ impl Surface for SdlSurface {
                     mouse_btn, x, y, ..
                 } => {
                     if let Some(button) = super::sdl_events::mouse_button(mouse_btn) {
+                        let (x, y) = self.map_window_point(x, y);
+                        self.last_mouse_x = x;
+                        self.last_mouse_y = y;
                         self.pending.push_back(InputEvent::PointerDown {
                             kind: crate::input::event::input::PointerKind::Mouse,
                             id: 0,
                             button,
-                            x: x.into(),
-                            y: y.into(),
+                            x,
+                            y,
                         });
                     }
                 }
@@ -721,23 +794,27 @@ impl Surface for SdlSurface {
                     mouse_btn, x, y, ..
                 } => {
                     if let Some(button) = super::sdl_events::mouse_button(mouse_btn) {
+                        let (x, y) = self.map_window_point(x, y);
+                        self.last_mouse_x = x;
+                        self.last_mouse_y = y;
                         self.pending.push_back(InputEvent::PointerUp {
                             kind: crate::input::event::input::PointerKind::Mouse,
                             id: 0,
                             button,
-                            x: x.into(),
-                            y: y.into(),
+                            x,
+                            y,
                         });
                     }
                 }
                 Event::MouseMotion { x, y, .. } => {
+                    let (x, y) = self.map_window_point(x, y);
                     self.last_mouse_x = x;
                     self.last_mouse_y = y;
                     self.pending.push_back(InputEvent::PointerMove {
                         kind: crate::input::event::input::PointerKind::Mouse,
                         id: 0,
-                        x: x.into(),
-                        y: y.into(),
+                        x,
+                        y,
                     });
                 }
                 Event::MouseWheel {
@@ -759,11 +836,18 @@ impl Surface for SdlSurface {
                     y,
                     ..
                 } => {
-                    let win_w = self.width as f32 / self.scale.to_f32();
-                    let win_h = self.height as f32 / self.scale.to_f32();
-                    let cx = x * win_w;
-                    let cy = y * win_h;
-                    self.handle_multi_gesture(cx, cy, d_theta, d_dist, win_w, win_h);
+                    let (win_w, win_h) = self.canvas.window().size();
+                    let (cx, cy) = self.resolved.map_host_point(
+                        Fixed::from_f32(x * win_w.max(1) as f32),
+                        Fixed::from_f32(y * win_h.max(1) as f32),
+                        (
+                            Fixed::from_int(i32::try_from(win_w.max(1)).unwrap_or(i32::MAX)),
+                            Fixed::from_int(i32::try_from(win_h.max(1)).unwrap_or(i32::MAX)),
+                        ),
+                    );
+                    let lw = f32::from(self.resolved.logical_width.max(1));
+                    let lh = f32::from(self.resolved.logical_height.max(1));
+                    self.handle_multi_gesture(cx.to_f32(), cy.to_f32(), d_theta, d_dist, lw, lh);
                 }
                 Event::TextInput { text, .. } => {
                     if let Some(input) = self.text_input.commit(text) {
@@ -825,5 +909,16 @@ impl FramebufferAccess for SdlSurface {
             ColorFormat::RGBA8888,
         )
         .expect("valid pixel storage")
+    }
+}
+
+fn apply_texture_scale_mode(tex: &mut SdlTexture<'_>, filter: PresentFilter) {
+    let mode = match filter {
+        PresentFilter::Nearest => sdl2::sys::SDL_ScaleMode::SDL_ScaleModeNearest,
+        PresentFilter::Linear => sdl2::sys::SDL_ScaleMode::SDL_ScaleModeLinear,
+    };
+    // SAFETY: `tex.raw()` is a live SDL_Texture owned by `tex`.
+    unsafe {
+        sdl2::sys::SDL_SetTextureScaleMode(tex.raw(), mode);
     }
 }

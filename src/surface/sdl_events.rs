@@ -131,16 +131,16 @@ pub(crate) fn mouse_button(
 pub(crate) fn wheel_input(
     dx: f32,
     dy: f32,
-    x: i32,
-    y: i32,
+    x: impl Into<crate::types::Fixed>,
+    y: impl Into<crate::types::Fixed>,
 ) -> crate::input::event::input::InputEvent {
     use crate::types::Fixed;
     let step = crate::input::event::input::WHEEL_LINE_PIXELS.to_f32();
     crate::input::event::input::InputEvent::Wheel {
         dx: Fixed::from_f32(dx * step),
         dy: Fixed::from_f32(dy * step),
-        x: Fixed::from(x),
-        y: Fixed::from(y),
+        x: x.into(),
+        y: y.into(),
     }
 }
 

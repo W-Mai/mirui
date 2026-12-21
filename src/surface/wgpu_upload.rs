@@ -6,14 +6,14 @@ use alloc::vec::Vec;
 use winit::event::WindowEvent;
 use winit::window::Window;
 
-pub use super::wgpu_surface::SoftwareRenderScale;
 use super::wgpu_surface::{
     MobileEventFlow, MobileSurface, MobileSurfaceError, PowerPreference, PresentMode,
     WgpuDeviceOptions, WgpuRuntime, WgpuState, WgpuSurfaceError,
 };
 use super::{
-    BackbufferPersistence, DisplayInfo, FramebufferAccess, InputEvent, Msaa, SafeAreaInsets,
-    Surface, VsyncSurfaceBuilder,
+    BackbufferPersistence, DisplayInfo, FramebufferAccess, InputEvent, Msaa, PresentFilter,
+    PresentationOptions, PresentationSurfaceBuilder, ResolvedPresentation, SafeAreaInsets,
+    ScalePolicy, Surface, VsyncSurfaceBuilder,
 };
 use crate::render::factory::{DefaultRenderer, RendererFactory, SwRendererFactory};
 use crate::render::texture::{ColorFormat, Texture};
@@ -25,15 +25,27 @@ struct VertexOut {
     @location(0) uv: vec2<f32>,
 }
 
+struct PresentRect {
+    ndc: vec4<f32>,
+}
+
+@group(0) @binding(0) var present_texture: texture_2d<f32>;
+@group(0) @binding(1) var present_sampler: sampler;
+@group(0) @binding(2) var<uniform> present_rect: PresentRect;
+
 @vertex
 fn vs_main(@builtin(vertex_index) index: u32) -> VertexOut {
+    let x0 = present_rect.ndc.x;
+    let y0 = present_rect.ndc.y;
+    let x1 = present_rect.ndc.z;
+    let y1 = present_rect.ndc.w;
     let positions = array<vec2<f32>, 6>(
-        vec2<f32>(-1.0,  1.0),
-        vec2<f32>(-1.0, -1.0),
-        vec2<f32>( 1.0, -1.0),
-        vec2<f32>(-1.0,  1.0),
-        vec2<f32>( 1.0, -1.0),
-        vec2<f32>( 1.0,  1.0),
+        vec2<f32>(x0, y1),
+        vec2<f32>(x0, y0),
+        vec2<f32>(x1, y0),
+        vec2<f32>(x0, y1),
+        vec2<f32>(x1, y0),
+        vec2<f32>(x1, y1),
     );
     let uvs = array<vec2<f32>, 6>(
         vec2<f32>(0.0, 0.0),
@@ -49,9 +61,6 @@ fn vs_main(@builtin(vertex_index) index: u32) -> VertexOut {
     return out;
 }
 
-@group(0) @binding(0) var present_texture: texture_2d<f32>;
-@group(0) @binding(1) var present_sampler: sampler;
-
 @fragment
 fn fs_main(in: VertexOut) -> @location(0) vec4<f32> {
     return textureSample(present_texture, present_sampler, in.uv);
@@ -61,7 +70,7 @@ fn fs_main(in: VertexOut) -> @location(0) vec4<f32> {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) struct SoftwareUploadOptions {
     pub gpu: WgpuDeviceOptions,
-    pub render_scale: SoftwareRenderScale,
+    pub presentation: PresentationOptions,
     pub framebuffer_budget_bytes: usize,
 }
 
@@ -72,7 +81,7 @@ impl Default for SoftwareUploadOptions {
                 msaa: Msaa::Off,
                 ..Default::default()
             },
-            render_scale: SoftwareRenderScale::Device,
+            presentation: PresentationOptions::default(),
             framebuffer_budget_bytes: 32 * 1024 * 1024,
         }
     }
@@ -96,6 +105,12 @@ impl VsyncSurfaceBuilder for SoftwareUploadSurfaceBuilder {
     }
 }
 
+impl PresentationSurfaceBuilder for SoftwareUploadSurfaceBuilder {
+    fn presentation_options_mut(&mut self) -> &mut PresentationOptions {
+        &mut self.options.presentation
+    }
+}
+
 impl SoftwareUploadSurfaceBuilder {
     pub fn present_mode(mut self, mode: PresentMode) -> Self {
         self.options.gpu.present_mode = Some(mode);
@@ -109,11 +124,6 @@ impl SoftwareUploadSurfaceBuilder {
 
     pub fn maximum_frame_latency(mut self, frames: u32) -> Self {
         self.options.gpu.maximum_frame_latency = frames;
-        self
-    }
-
-    pub fn render_scale(mut self, scale: SoftwareRenderScale) -> Self {
-        self.options.render_scale = scale;
         self
     }
 
@@ -134,7 +144,9 @@ struct Presenter {
 }
 
 impl Presenter {
-    fn new(state: &WgpuState, width: u16, height: u16, exact_size: bool) -> Self {
+    fn new(state: &WgpuState, resolved: ResolvedPresentation, filter: PresentFilter) -> Self {
+        let width = resolved.physical_width;
+        let height = resolved.physical_height;
         let texture = state.device.create_texture(&wgpu::TextureDescriptor {
             label: Some("mirui-mobile-sw-framebuffer"),
             size: wgpu::Extent3d {
@@ -150,20 +162,27 @@ impl Presenter {
             view_formats: &[],
         });
         let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
+        let wgpu_filter = if resolved.is_exact_size() || filter == PresentFilter::Nearest {
+            wgpu::FilterMode::Nearest
+        } else {
+            wgpu::FilterMode::Linear
+        };
         let sampler = state.device.create_sampler(&wgpu::SamplerDescriptor {
             label: Some("mirui-mobile-sw-sampler"),
-            mag_filter: if exact_size {
-                wgpu::FilterMode::Nearest
-            } else {
-                wgpu::FilterMode::Linear
-            },
-            min_filter: if exact_size {
-                wgpu::FilterMode::Nearest
-            } else {
-                wgpu::FilterMode::Linear
-            },
+            mag_filter: wgpu_filter,
+            min_filter: wgpu_filter,
             ..Default::default()
         });
+        let ndc = resolved.ndc_quad();
+        let rect_buffer = state.device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("mirui-mobile-sw-present-rect"),
+            size: core::mem::size_of::<[f32; 4]>() as u64,
+            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        state
+            .queue
+            .write_buffer(&rect_buffer, 0, bytemuck::cast_slice(&ndc));
         let bind_group_layout =
             state
                 .device
@@ -186,6 +205,16 @@ impl Presenter {
                             ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
                             count: None,
                         },
+                        wgpu::BindGroupLayoutEntry {
+                            binding: 2,
+                            visibility: wgpu::ShaderStages::VERTEX,
+                            ty: wgpu::BindingType::Buffer {
+                                ty: wgpu::BufferBindingType::Uniform,
+                                has_dynamic_offset: false,
+                                min_binding_size: core::num::NonZeroU64::new(16),
+                            },
+                            count: None,
+                        },
                     ],
                 });
         let bind_group = state.device.create_bind_group(&wgpu::BindGroupDescriptor {
@@ -199,6 +228,10 @@ impl Presenter {
                 wgpu::BindGroupEntry {
                     binding: 1,
                     resource: wgpu::BindingResource::Sampler(&sampler),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 2,
+                    resource: rect_buffer.as_entire_binding(),
                 },
             ],
         });
@@ -255,9 +288,8 @@ pub struct SoftwareUploadSurface {
     runtime: WgpuRuntime,
     config: SoftwareUploadOptions,
     buffer: Vec<u8>,
-    width: u16,
-    height: u16,
-    render_scale: Fixed,
+    resolved: Option<ResolvedPresentation>,
+    presented_filter: PresentFilter,
     presenter: Option<Presenter>,
     pending_present: bool,
     needs_redraw: bool,
@@ -275,6 +307,28 @@ impl SoftwareUploadSurface {
         Self::builder(window).build()
     }
 
+    pub fn set_scale_policy(&mut self, policy: ScalePolicy) -> Result<(), MobileSurfaceError> {
+        if self.config.presentation.scale_policy == policy {
+            return Ok(());
+        }
+        self.config.presentation.scale_policy = policy;
+        if self.runtime.state.is_some() {
+            self.resize_storage()?;
+        }
+        Ok(())
+    }
+
+    pub fn set_present_filter(&mut self, filter: PresentFilter) -> Result<(), MobileSurfaceError> {
+        if self.config.presentation.present_filter == filter {
+            return Ok(());
+        }
+        self.config.presentation.present_filter = filter;
+        if self.runtime.state.is_some() {
+            self.resize_storage()?;
+        }
+        Ok(())
+    }
+
     pub(crate) fn from_options(
         window: Arc<Window>,
         config: SoftwareUploadOptions,
@@ -288,9 +342,8 @@ impl SoftwareUploadSurface {
             runtime,
             config,
             buffer: Vec::new(),
-            width: 0,
-            height: 0,
-            render_scale: Fixed::ONE,
+            resolved: None,
+            presented_filter: config.presentation.present_filter,
             presenter: None,
             pending_present: false,
             needs_redraw: true,
@@ -307,26 +360,23 @@ impl SoftwareUploadSurface {
             .expect("software upload surface is not resumed");
         let window_size = super::wgpu_surface::mobile_window_drawable_size(&state.window);
         let device_scale = Fixed::from_f32(state.window.scale_factor() as f32);
-        let logical_width =
-            Fixed::from_int(i32::try_from(window_size.width).unwrap_or(i32::MAX)) / device_scale;
-        let logical_height =
-            Fixed::from_int(i32::try_from(window_size.height).unwrap_or(i32::MAX)) / device_scale;
-        let (render_scale, width, height, required) =
-            super::wgpu_surface::resolve_software_buffer_layout(
-                logical_width,
-                logical_height,
-                device_scale,
-                self.config.render_scale,
-                self.config.framebuffer_budget_bytes,
-            )?;
-        let dimensions_changed = self.width != width || self.height != height;
+        let (resolved, required) = super::wgpu_surface::resolve_software_presentation(
+            [window_size.width, window_size.height],
+            device_scale,
+            self.config.presentation.scale_policy,
+            self.config.framebuffer_budget_bytes,
+        )?;
+        let width = resolved.physical_width;
+        let height = resolved.physical_height;
+        let dimensions_changed = self
+            .resolved
+            .is_none_or(|prev| prev.physical_width != width || prev.physical_height != height);
+        let next_filter = self.config.presentation.present_filter;
         let needs_rebuild = super::wgpu_surface::software_presenter_needs_rebuild(
-            self.width,
-            self.height,
-            width,
-            height,
+            self.resolved.map(|prev| (prev, self.presented_filter)),
+            (resolved, next_filter),
             self.presenter.is_some(),
-        ) || self.render_scale != render_scale;
+        );
         if needs_rebuild {
             let next_buffer = if dimensions_changed {
                 let mut buffer = Vec::new();
@@ -338,26 +388,31 @@ impl SoftwareUploadSurface {
             } else {
                 None
             };
-            let exact_size =
-                u32::from(width) == window_size.width && u32::from(height) == window_size.height;
-            let presenter = Presenter::new(state, width, height, exact_size);
+            let presenter = Presenter::new(state, resolved, next_filter);
             if let Some(buffer) = next_buffer {
                 self.buffer = buffer;
             }
-            self.width = width;
-            self.height = height;
-            self.render_scale = render_scale;
             self.presenter = Some(presenter);
-            self.pending_present = false;
-            self.needs_redraw = true;
+            self.presented_filter = next_filter;
+            self.pending_present = !dimensions_changed;
+            if dimensions_changed {
+                self.needs_redraw = true;
+            }
         }
+        self.resolved = Some(resolved);
+        self.runtime.set_presentation(Some(resolved));
         Ok(())
     }
 
     fn upload(&mut self, area: PhysicalRect) -> Result<(), crate::render::RenderError> {
-        let Some(region) =
-            super::wgpu_surface::software_upload_region(self.width, self.height, area)
-        else {
+        let Some(resolved) = self.resolved else {
+            return Err(crate::render::RenderError::SurfaceUnavailable);
+        };
+        let Some(region) = super::wgpu_surface::software_upload_region(
+            resolved.physical_width,
+            resolved.physical_height,
+            area,
+        ) else {
             return Ok(());
         };
         let Some(state) = self.runtime.state.as_ref() else {
@@ -424,7 +479,7 @@ impl SoftwareUploadSurface {
                     resolve_target: None,
                     depth_slice: None,
                     ops: wgpu::Operations {
-                        load: wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT),
+                        load: wgpu::LoadOp::Clear(wgpu::Color::BLACK),
                         store: wgpu::StoreOp::Store,
                     },
                 })],
@@ -546,25 +601,29 @@ impl Surface for SoftwareUploadSurface {
     }
 
     fn display_info(&self) -> DisplayInfo {
-        let (width, height) =
-            super::logical_from_physical(self.width, self.height, self.render_scale);
+        let resolved = self
+            .resolved
+            .expect("software upload surface is not initialized");
         DisplayInfo {
-            width,
-            height,
-            scale: self.render_scale,
+            width: resolved.logical_width,
+            height: resolved.logical_height,
+            scale: resolved.scale,
             format: ColorFormat::RGBA8888,
         }
     }
 
     fn physical_size(&self) -> (u32, u32) {
-        (u32::from(self.width), u32::from(self.height))
+        let resolved = self
+            .resolved
+            .expect("software upload surface is not initialized");
+        (
+            u32::from(resolved.physical_width),
+            u32::from(resolved.physical_height),
+        )
     }
 
     fn safe_area_insets(&self) -> SafeAreaInsets {
-        self.runtime
-            .state
-            .as_ref()
-            .map_or_else(SafeAreaInsets::default, |state| state.safe_area)
+        self.runtime.mapped_safe_area()
     }
 
     fn host_capabilities(&self) -> super::HostCapabilities {
@@ -612,10 +671,13 @@ impl Surface for SoftwareUploadSurface {
 
 impl FramebufferAccess for SoftwareUploadSurface {
     fn framebuffer(&mut self) -> Texture<'_> {
+        let resolved = self
+            .resolved
+            .expect("software upload surface is not initialized");
         Texture::new(
             &mut self.buffer,
-            self.width,
-            self.height,
+            resolved.physical_width,
+            resolved.physical_height,
             ColorFormat::RGBA8888,
         )
         .expect("valid pixel storage")

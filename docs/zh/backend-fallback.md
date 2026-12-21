@@ -118,7 +118,7 @@ let fallback = ProjectiveFallback::borrowed_with(&mut bytes, requirements)?;
 
 `FrameRateCapPlugin` 在平台维护后限制逻辑 tick 频率（含空闲 tick 与失败绘制），依赖 `MonoClock`（未装插件或时钟时无隐式帧率上限）。移动端宿主将其截止时间用于事件循环等待，并独立于窗口重绘请求运行系统，平台重绘不会让系统多跑一轮；Web 端沿用浏览器动画帧调度。
 
-SDL 与 WGPU 的设备、呈现、多重采样与上传缓存配置见[环境搭建与多端工程](quickstart.md#desktop-sdl)。软件上传宿主通过 `SoftwareUploadSurfaceBuilder::render_scale` 配置光栅分辨率，通过 `framebuffer_budget_bytes` 限制 CPU 像素存储，两者独立于 GPU 呈现延迟与上传缓存。
+SDL 与 WGPU 的设备、呈现、多重采样与上传缓存配置见[环境搭建与多端工程](quickstart.md#desktop-sdl)。软件上传宿主通过 `PresentationSurfaceBuilder`（`.scale_policy(...)` 与 `.present_filter(...)`）配置光栅分辨率与呈现过滤，通过 `.framebuffer_budget(...)` 限制 CPU 像素存储，两者独立于 GPU 呈现延迟与上传缓存。
 
 Linux DRM 通过 `LinuxDrmSurfaceBuilder::mode` 选择连接器模式，通过 `buffers` 分配扫描输出缓冲（默认 2 块；单缓冲直写扫描帧易撕裂，更多缓冲占用额外像素内存且不提升面板刷新率）。Gallery 支持通过 `MIRUI_DRM_MODE=640x480` 与 `MIRUI_DRM_BUFFERS=2` 调整。帧缓冲与嵌入式表面保持各自传输与同步行为，逻辑 tick 上限不会改变显示总线时钟。
 

@@ -761,45 +761,184 @@ fn software_buffer_layout_rejects_non_positive_scale() {
 }
 
 #[test]
-fn device_scale_uses_native_pixels_when_the_budget_allows() {
+fn native_policy_uses_native_pixels_when_the_budget_allows() {
+    let (resolved, required) = resolve_software_presentation(
+        [1080, 2400],
+        Fixed::from_int(3),
+        crate::surface::ScalePolicy::Native,
+        32 * 1024 * 1024,
+    )
+    .unwrap();
+    assert_eq!(resolved.scale, Fixed::from_int(3));
     assert_eq!(
-        resolve_software_buffer_layout(
-            Fixed::from_int(360),
-            Fixed::from_int(800),
-            Fixed::from_int(3),
-            SoftwareRenderScale::Device,
-            32 * 1024 * 1024,
-        ),
-        Ok((Fixed::from_int(3), 1080, 2400, 1080 * 2400 * 4))
+        (resolved.logical_width, resolved.logical_height),
+        (360, 800)
+    );
+    assert_eq!(
+        (resolved.physical_width, resolved.physical_height, required),
+        (1080, 2400, 1080 * 2400 * 4)
     );
 }
 
 #[test]
-fn device_scale_chooses_the_highest_q24_8_scale_inside_the_budget() {
+fn native_policy_chooses_the_highest_q24_8_scale_inside_the_budget() {
     let budget = 360 * 800 * 4;
-    let (scale, width, height, required) = resolve_software_buffer_layout(
-        Fixed::from_int(360),
-        Fixed::from_int(800),
+    let (resolved, required) = resolve_software_presentation(
+        [1080, 2400],
         Fixed::from_int(3),
-        SoftwareRenderScale::Device,
+        crate::surface::ScalePolicy::Native,
         budget,
     )
     .unwrap();
-    assert_eq!(scale, Fixed::ONE);
-    assert_eq!((width, height, required), (360, 800, budget));
+    assert_eq!(resolved.scale, Fixed::ONE);
+    assert_eq!(
+        (resolved.physical_width, resolved.physical_height, required),
+        (360, 800, budget)
+    );
 }
 
 #[test]
-fn resume_rebuilds_a_dropped_presenter_at_the_same_size() {
+fn software_presentation_supports_budget_one_to_one_and_virtual_modes() {
+    let budget = 1_216 * 1024;
+    let (one_to_one, required) = resolve_software_presentation(
+        [1080, 2400],
+        Fixed::from_int(3),
+        crate::surface::ScalePolicy::BudgetOneToOne { max_bytes: budget },
+        32 * 1024 * 1024,
+    )
+    .unwrap();
+    assert_eq!(one_to_one.scale, Fixed::ONE);
+    assert_eq!(
+        (one_to_one.logical_width, one_to_one.logical_height),
+        (374, 831)
+    );
+    assert_eq!(
+        (one_to_one.physical_width, one_to_one.physical_height),
+        (374, 831)
+    );
+    assert!(required <= budget);
+
+    let (virt, virt_bytes) = resolve_software_presentation(
+        [1000, 600],
+        Fixed::from_int(2),
+        crate::surface::ScalePolicy::Virtual {
+            size: [480, 270],
+            fit: crate::surface::VirtualFit::Contain,
+        },
+        32 * 1024 * 1024,
+    )
+    .unwrap();
+    assert_eq!((virt.logical_width, virt.logical_height), (480, 270));
+    assert_eq!(virt.present_rect, [0, 18, 1000, 563]);
+    assert_eq!(virt_bytes, 480 * 270 * 4);
+
+    assert_eq!(
+        resolve_software_presentation(
+            [1000, 600],
+            Fixed::from_int(2),
+            crate::surface::ScalePolicy::Virtual {
+                size: [480, 270],
+                fit: crate::surface::VirtualFit::Contain,
+            },
+            1024,
+        ),
+        Err(MobileSurfaceError::FramebufferBudget {
+            required: 480 * 270 * 4,
+            budget: 1024,
+        })
+    );
+}
+
+#[test]
+fn resume_and_filter_or_rect_changes_rebuild_software_presenter() {
+    use crate::surface::{PresentFilter, ScalePolicy, VirtualFit, resolve_presentation};
+
+    let base = resolve_presentation([1080, 2400], Fixed::from_int(3), ScalePolicy::Native, 4);
     assert!(software_presenter_needs_rebuild(
-        1080, 2400, 1080, 2400, false
+        Some((base, PresentFilter::Linear)),
+        (base, PresentFilter::Linear),
+        false,
     ));
     assert!(!software_presenter_needs_rebuild(
-        1080, 2400, 1080, 2400, true
+        Some((base, PresentFilter::Linear)),
+        (base, PresentFilter::Linear),
+        true,
     ));
     assert!(software_presenter_needs_rebuild(
-        1080, 2400, 1200, 2400, true
+        Some((base, PresentFilter::Linear)),
+        (base, PresentFilter::Nearest),
+        true,
     ));
+    let wide = resolve_presentation(
+        [1200, 600],
+        Fixed::ONE,
+        ScalePolicy::Virtual {
+            size: [480, 270],
+            fit: VirtualFit::Contain,
+        },
+        4,
+    );
+    let tall = resolve_presentation(
+        [1000, 600],
+        Fixed::ONE,
+        ScalePolicy::Virtual {
+            size: [480, 270],
+            fit: VirtualFit::Contain,
+        },
+        4,
+    );
+    assert_eq!(
+        (wide.physical_width, wide.physical_height),
+        (tall.physical_width, tall.physical_height)
+    );
+    assert!(software_presenter_needs_rebuild(
+        Some((wide, PresentFilter::Nearest)),
+        (tall, PresentFilter::Nearest),
+        true,
+    ));
+}
+
+#[test]
+fn wgpu_runtime_maps_pointer_touch_and_wheel_through_presentation_rect() {
+    use crate::surface::{ScalePolicy, VirtualFit, resolve_presentation};
+
+    let mut runtime = WgpuRuntime::new(WgpuDeviceOptions::default());
+    let resolved = resolve_presentation(
+        [1000, 600],
+        Fixed::from_int(2),
+        ScalePolicy::Virtual {
+            size: [480, 270],
+            fit: VirtualFit::Contain,
+        },
+        4,
+    );
+    runtime.set_presentation(Some(resolved));
+    let device_id = winit::event::DeviceId::dummy();
+    runtime.window_event(WindowEvent::CursorMoved {
+        device_id,
+        position: winit::dpi::PhysicalPosition::new(500.0, 299.5),
+    });
+    runtime.window_event(WindowEvent::MouseWheel {
+        device_id,
+        delta: MouseScrollDelta::PixelDelta(winit::dpi::PhysicalPosition::new(-100.0, 56.3)),
+        phase: TouchPhase::Moved,
+    });
+    match runtime.poll_event() {
+        Some(InputEvent::PointerMove { x, y, .. }) => {
+            assert_eq!(x, Fixed::from_int(240));
+            assert!((y - Fixed::from_int(135)).abs() <= Fixed::from_ratio(1, 2));
+        }
+        other => panic!("expected PointerMove, got {other:?}"),
+    }
+    match runtime.poll_event() {
+        Some(InputEvent::Wheel { dx, dy, x, y }) => {
+            assert_eq!(dx, Fixed::from_int(48));
+            assert!((dy - Fixed::from_int(27)).abs() <= Fixed::from_ratio(1, 2));
+            assert_eq!(x, Fixed::from_int(240));
+            assert!((y - Fixed::from_int(135)).abs() <= Fixed::from_ratio(1, 2));
+        }
+        other => panic!("expected Wheel, got {other:?}"),
+    }
 }
 
 #[test]
