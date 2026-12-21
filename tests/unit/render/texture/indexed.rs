@@ -135,4 +135,49 @@ fn owned_indexed_decode_checks_storage_before_copy_and_keeps_the_table() {
     let pixels = owned.read_pixels().unwrap();
     assert_eq!(pixels.bytes(), samples);
     assert_eq!(pixels.get_pixel(1, 0), Color::rgba(1, 2, 4, 129));
+
+    // Zero-copy palette override on owned indexed texture.
+    let alt_colors = [10, 20, 30, 255, 200, 150, 100, 128];
+    let recolored = owned.with_palette(&alt_colors).unwrap();
+    let recolored_pixels = recolored.read_pixels().unwrap();
+    assert_eq!(recolored_pixels.bytes().as_ptr(), pixels.bytes().as_ptr());
+    assert_eq!(
+        recolored_pixels.get_pixel(1, 0),
+        Color::rgba(10, 20, 30, 255)
+    );
+    assert_eq!(
+        recolored_pixels.get_pixel(0, 0),
+        Color::rgba(200, 150, 100, 128)
+    );
+    // Wrong palette size or direct texture is rejected.
+    assert!(owned.with_palette(&[0u8; 4]).is_err());
+    let direct = Texture::owned(2, 2, ColorFormat::RGBA8888).unwrap();
+    assert!(direct.with_palette(&alt_colors).is_err());
+}
+
+#[test]
+fn with_palette_preserves_cropped_bit_offset_and_zero_copy_ptr() {
+    let pal_a: alloc::vec::Vec<u8> = (0..16u8).flat_map(|i| [i * 10, 20, 30, 255]).collect();
+    let pal_b: alloc::vec::Vec<u8> = (0..16u8)
+        .flat_map(|i| [255 - i * 10, 80, 120, 200])
+        .collect();
+    // 5x2 I4 image: row 0 = [1, 2, 3, 4, 5], row 1 = [6, 7, 8, 9, 10]
+    let samples = [0x12u8, 0x34, 0x50, 0x67, 0x89, 0xa0];
+    let base = Texture::from_indexed(&samples, 5, 2, IndexedFormat::I4, &pal_a).unwrap();
+    let sub_region = base
+        .pixels_in(Region::new(1, 0, 3, 2).unwrap())
+        .unwrap()
+        .unwrap();
+    let sub_pixels = sub_region.pixels().unwrap();
+    let cropped = sub_pixels.as_texture();
+    let recolored = cropped.with_palette(&pal_b).unwrap();
+    let px = recolored.read_pixels().unwrap();
+    assert_eq!(px.bit_offset(), 4);
+    assert_eq!(px.bytes().as_ptr(), sub_pixels.bytes().as_ptr());
+    // Pixel (0, 0) of cropped region is original (1, 0) -> index 2.
+    assert_eq!(px.get_index(0, 0), Some(2));
+    assert_eq!(px.get_pixel(0, 0), Color::rgba(235, 80, 120, 200));
+    // Pixel (2, 1) of cropped region is original (3, 1) -> index 9.
+    assert_eq!(px.get_index(2, 1), Some(9));
+    assert_eq!(px.get_pixel(2, 1), Color::rgba(165, 80, 120, 200));
 }

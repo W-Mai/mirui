@@ -402,3 +402,189 @@ fn rounded_source_over_blit_matches_composite_dda_across_circles_scales_and_zero
         }
     }
 }
+
+#[test]
+fn indexed_i4_and_i8_integer_blits_match_generic_reference_without_allocating() {
+    use crate::render::texture::{IndexedFormat, Region};
+
+    // Build I4 (16-color) and I8 (256-color) palettes mixing alpha=0, translucent, and opaque entries.
+    let i4_palette: alloc::vec::Vec<u8> = (0..16u8)
+        .flat_map(|i| {
+            let a = match i % 4 {
+                0 => 0,
+                1 => 96,
+                2 => 180,
+                _ => 255,
+            };
+            [
+                i.wrapping_mul(17),
+                240 - i.wrapping_mul(13),
+                40 + i.wrapping_mul(11),
+                a,
+            ]
+        })
+        .collect();
+    let i8_palette: alloc::vec::Vec<u8> = (0..=255u8)
+        .flat_map(|i| {
+            let a = match i % 5 {
+                0 => 0,
+                1 => 64,
+                2 => 160,
+                _ => 255,
+            };
+            [i, i.wrapping_mul(3), 255 - i, a]
+        })
+        .collect();
+
+    // 7x5 I4 samples with padded stride=5 (min stride=4).
+    let mut i4_samples = [0u8; 5 * 5];
+    for y in 0..5usize {
+        for x in 0..7usize {
+            let idx = ((x * 5 + y * 3 + 1) % 16) as u8;
+            let byte = &mut i4_samples[y * 5 + (x >> 1)];
+            if (x & 1) == 0 {
+                *byte |= idx << 4;
+            } else {
+                *byte |= idx;
+            }
+        }
+    }
+    // 7x5 I8 samples with padded stride=9.
+    let mut i8_samples = [0u8; 5 * 9];
+    for y in 0..5usize {
+        for x in 0..7usize {
+            i8_samples[y * 9 + x] = (x * 31 + y * 53 + 7) as u8;
+        }
+    }
+
+    let i4_tex = Texture::from_indexed(&i4_samples, 7, 5, IndexedFormat::I4, &i4_palette)
+        .unwrap()
+        .with_stride(5)
+        .unwrap();
+    // Also test a cropped I4 view starting at odd x=1 so bit_offset == 4 is exercised!
+    let i4_crop_region = i4_tex
+        .pixels_in(Region::new(1, 0, 5, 5).unwrap())
+        .unwrap()
+        .unwrap();
+    let i4_crop_pixels = i4_crop_region.pixels().unwrap();
+    let i8_tex = Texture::from_indexed(&i8_samples, 7, 5, IndexedFormat::I8, &i8_palette)
+        .unwrap()
+        .with_stride(9)
+        .unwrap();
+
+    let sources = [
+        (
+            "I4-full-even",
+            i4_tex.read_pixels().unwrap(),
+            0i32,
+            5u16,
+            4u16,
+        ),
+        (
+            "I4-full-odd",
+            i4_tex.read_pixels().unwrap(),
+            1i32,
+            5u16,
+            4u16,
+        ),
+        ("I4-bit4-crop", i4_crop_pixels, 0i32, 5u16, 4u16),
+        ("I8-full", i8_tex.read_pixels().unwrap(), 1i32, 5u16, 4u16),
+    ];
+
+    for (label, ref src_pixels, sx0, sw, sh) in sources {
+        for scale in [1i32, 2] {
+            for format in [
+                ColorFormat::RGBA8888,
+                ColorFormat::BGRA8888,
+                ColorFormat::RGB565,
+                ColorFormat::RGB565Swapped,
+            ] {
+                for alpha_mode in [AlphaMode::Opaque, AlphaMode::Blend] {
+                    let mut ref_bytes = [0u8; 16 * 16 * 4];
+                    {
+                        let mut init = Texture::new(&mut ref_bytes, 16, 16, format).unwrap();
+                        let mut p = init.pixels_mut().unwrap();
+                        for y in 0..16 {
+                            for x in 0..16 {
+                                p.set_pixel(
+                                    x,
+                                    y,
+                                    &Color::rgba(
+                                        (20 + x * 9) as u8,
+                                        (50 + y * 11) as u8,
+                                        (120 + (x ^ y) * 5) as u8,
+                                        if (x + y) % 3 == 0 {
+                                            0
+                                        } else if (x + y) % 3 == 1 {
+                                            120
+                                        } else {
+                                            255
+                                        },
+                                    ),
+                                );
+                            }
+                        }
+                    }
+                    let mut actual_bytes = ref_bytes;
+                    let mut reference = Texture::new(&mut ref_bytes, 16, 16, format).unwrap();
+                    reference.alpha_mode = alpha_mode;
+                    let mut actual = Texture::new(&mut actual_bytes, 16, 16, format).unwrap();
+                    actual.alpha_mode = alpha_mode;
+
+                    let (dx0, dy0) = (2, 2);
+                    let (cx0, cy0, cx1, cy1) =
+                        (2, 2, 2 + i32::from(sw) * scale, 2 + i32::from(sh) * scale);
+
+                    blit_generic_slow(
+                        &mut reference.pixels_mut().unwrap(),
+                        src_pixels,
+                        sx0,
+                        1,
+                        sw,
+                        sh,
+                        dx0,
+                        dy0,
+                        i32::from(sw) * scale,
+                        i32::from(sh) * scale,
+                        cx0,
+                        cy0,
+                        cx1,
+                        cy1,
+                        255,
+                    );
+
+                    let allocs = tracked_allocations(|| {
+                        let blit = if scale == 1 {
+                            blit_1to1_fast
+                        } else {
+                            blit_2to2_fast
+                        };
+                        blit(
+                            &mut actual.pixels_mut().unwrap(),
+                            src_pixels,
+                            sx0,
+                            1,
+                            sw,
+                            sh,
+                            dx0,
+                            dy0,
+                            cx0,
+                            cy0,
+                            cx1,
+                            cy1,
+                        );
+                    });
+                    assert_eq!(
+                        allocs, 0,
+                        "{label} scale={scale} format={format:?} allocated"
+                    );
+                    assert_eq!(
+                        actual.read_pixels().unwrap().bytes(),
+                        reference.read_pixels().unwrap().bytes(),
+                        "pixel mismatch for {label} scale={scale} format={format:?} mode={alpha_mode:?}"
+                    );
+                }
+            }
+        }
+    }
+}

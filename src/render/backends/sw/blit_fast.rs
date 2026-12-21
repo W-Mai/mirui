@@ -2,7 +2,7 @@
 use crate::render::texture::AlphaMode;
 #[cfg(test)]
 use crate::render::texture::Texture;
-use crate::render::texture::{ColorFormat, TexturePixels, TexturePixelsMut};
+use crate::render::texture::{ColorFormat, IndexedFormat, TexturePixels, TexturePixelsMut};
 use crate::types::Color;
 
 #[allow(clippy::too_many_arguments)]
@@ -97,6 +97,86 @@ pub fn blit_1to1_fast(
         }
         (Some(ColorFormat::RGBA8888), ColorFormat::RGB565) => {
             blit_1to1_argb_to_565(dst, src, src_x0, src_y0, vx0, vy0, run_w, run_h)
+        }
+        (None, dst_fmt) => {
+            if let (Some(idx_fmt), Some(palette)) = (src.indexed_format(), src.indexed_palette()) {
+                match (idx_fmt, dst_fmt) {
+                    (IndexedFormat::I4, ColorFormat::RGBA8888 | ColorFormat::BGRA8888) => {
+                        blit_1to1_indexed::<16, true, 4>(
+                            dst,
+                            src,
+                            palette.as_bytes(),
+                            src_x0,
+                            src_y0,
+                            vx0,
+                            vy0,
+                            run_w,
+                            run_h,
+                        );
+                        return;
+                    }
+                    (IndexedFormat::I4, ColorFormat::RGB565 | ColorFormat::RGB565Swapped) => {
+                        blit_1to1_indexed::<16, true, 2>(
+                            dst,
+                            src,
+                            palette.as_bytes(),
+                            src_x0,
+                            src_y0,
+                            vx0,
+                            vy0,
+                            run_w,
+                            run_h,
+                        );
+                        return;
+                    }
+                    (IndexedFormat::I8, ColorFormat::RGBA8888 | ColorFormat::BGRA8888) => {
+                        blit_1to1_indexed::<256, false, 4>(
+                            dst,
+                            src,
+                            palette.as_bytes(),
+                            src_x0,
+                            src_y0,
+                            vx0,
+                            vy0,
+                            run_w,
+                            run_h,
+                        );
+                        return;
+                    }
+                    (IndexedFormat::I8, ColorFormat::RGB565 | ColorFormat::RGB565Swapped) => {
+                        blit_1to1_indexed::<256, false, 2>(
+                            dst,
+                            src,
+                            palette.as_bytes(),
+                            src_x0,
+                            src_y0,
+                            vx0,
+                            vy0,
+                            run_w,
+                            run_h,
+                        );
+                        return;
+                    }
+                    _ => {}
+                }
+            }
+            blit_generic_slow(
+                dst,
+                src,
+                src_x0,
+                src_y0,
+                run_w as u16,
+                run_h as u16,
+                vx0,
+                vy0,
+                run_w as i32,
+                run_h as i32,
+                clip_x0,
+                clip_y0,
+                clip_x1,
+                clip_y1,
+                255,
+            )
         }
         _ => blit_generic_slow(
             dst,
@@ -355,6 +435,87 @@ pub fn blit_2to2_fast(
         }
         (Some(ColorFormat::RGBA8888), ColorFormat::RGB565) => {
             blit_2to2_argb_to_565(dst, src, src_x0, src_y0, vx0, vy0, block_w, block_h)
+        }
+        (None, dst_fmt) => {
+            if let (Some(idx_fmt), Some(palette)) = (src.indexed_format(), src.indexed_palette()) {
+                match (idx_fmt, dst_fmt) {
+                    (IndexedFormat::I4, ColorFormat::RGBA8888 | ColorFormat::BGRA8888) => {
+                        blit_2to2_indexed::<16, true, 4>(
+                            dst,
+                            src,
+                            palette.as_bytes(),
+                            src_x0,
+                            src_y0,
+                            vx0,
+                            vy0,
+                            block_w,
+                            block_h,
+                        );
+                        return;
+                    }
+                    (IndexedFormat::I4, ColorFormat::RGB565 | ColorFormat::RGB565Swapped) => {
+                        blit_2to2_indexed::<16, true, 2>(
+                            dst,
+                            src,
+                            palette.as_bytes(),
+                            src_x0,
+                            src_y0,
+                            vx0,
+                            vy0,
+                            block_w,
+                            block_h,
+                        );
+                        return;
+                    }
+                    (IndexedFormat::I8, ColorFormat::RGBA8888 | ColorFormat::BGRA8888) => {
+                        blit_2to2_indexed::<256, false, 4>(
+                            dst,
+                            src,
+                            palette.as_bytes(),
+                            src_x0,
+                            src_y0,
+                            vx0,
+                            vy0,
+                            block_w,
+                            block_h,
+                        );
+                        return;
+                    }
+                    (IndexedFormat::I8, ColorFormat::RGB565 | ColorFormat::RGB565Swapped) => {
+                        blit_2to2_indexed::<256, false, 2>(
+                            dst,
+                            src,
+                            palette.as_bytes(),
+                            src_x0,
+                            src_y0,
+                            vx0,
+                            vy0,
+                            block_w,
+                            block_h,
+                        );
+                        return;
+                    }
+                    _ => {}
+                }
+            }
+            blit_dda(
+                dst,
+                src,
+                sx0,
+                sy0,
+                sw,
+                sh,
+                dx0,
+                dy0,
+                (sw as i32) * 2,
+                (sh as i32) * 2,
+                clip_x0,
+                clip_y0,
+                clip_x1,
+                clip_y1,
+                255,
+                None,
+            )
         }
         _ => blit_dda(
             dst,
@@ -958,6 +1119,221 @@ pub fn blit_composite_dda(
                 continue;
             }
             dst.composite_pixel_int(ix, iy, &src_color, effective_a, mode);
+        }
+    }
+}
+
+struct IndexedLut<'a, const N: usize> {
+    packed: [u32; N],
+    alphas: [u8; N],
+    palette_rgba: &'a [u8],
+    dst_format: ColorFormat,
+    alpha_mode: crate::render::texture::AlphaMode,
+}
+
+impl<'a, const N: usize> IndexedLut<'a, N> {
+    #[inline]
+    fn bake(
+        palette_rgba: &'a [u8],
+        dst_format: ColorFormat,
+        alpha_mode: crate::render::texture::AlphaMode,
+    ) -> Self {
+        let mut packed = [0u32; N];
+        let mut alphas = [0u8; N];
+        for ((dst_px, dst_a), rgba) in packed
+            .iter_mut()
+            .zip(alphas.iter_mut())
+            .zip(palette_rgba.chunks_exact(4))
+        {
+            let a = rgba[3];
+            *dst_a = a;
+            if a == 255 {
+                *dst_px = dst_format.pack(&Color::rgba(rgba[0], rgba[1], rgba[2], 255));
+            }
+        }
+        Self {
+            packed,
+            alphas,
+            palette_rgba,
+            dst_format,
+            alpha_mode,
+        }
+    }
+
+    #[inline(always)]
+    fn emit_1px<const BPP: usize>(&self, idx: usize, dst_buf: &mut [u8], dst_off: usize) {
+        let a = self.alphas[idx];
+        if a == 0 {
+            return;
+        }
+        if a == 255 {
+            write_packed_pixel::<BPP>(dst_buf, dst_off, self.packed[idx]);
+        } else {
+            let p = idx * 4;
+            let color = Color::rgba(
+                self.palette_rgba[p],
+                self.palette_rgba[p + 1],
+                self.palette_rgba[p + 2],
+                a,
+            );
+            self.dst_format
+                .blend_pixel(dst_buf, dst_off, &color, a, self.alpha_mode);
+        }
+    }
+
+    #[inline(always)]
+    fn emit_2x2<const BPP: usize>(&self, idx: usize, dst_buf: &mut [u8], d00: usize, d10: usize) {
+        let a = self.alphas[idx];
+        if a == 0 {
+            return;
+        }
+        if a == 255 {
+            let px = self.packed[idx];
+            write_packed_pixel::<BPP>(dst_buf, d00, px);
+            write_packed_pixel::<BPP>(dst_buf, d00 + BPP, px);
+            write_packed_pixel::<BPP>(dst_buf, d10, px);
+            write_packed_pixel::<BPP>(dst_buf, d10 + BPP, px);
+        } else {
+            let p = idx * 4;
+            let color = Color::rgba(
+                self.palette_rgba[p],
+                self.palette_rgba[p + 1],
+                self.palette_rgba[p + 2],
+                a,
+            );
+            self.dst_format
+                .blend_pixel(dst_buf, d00, &color, a, self.alpha_mode);
+            self.dst_format
+                .blend_pixel(dst_buf, d00 + BPP, &color, a, self.alpha_mode);
+            self.dst_format
+                .blend_pixel(dst_buf, d10, &color, a, self.alpha_mode);
+            self.dst_format
+                .blend_pixel(dst_buf, d10 + BPP, &color, a, self.alpha_mode);
+        }
+    }
+}
+
+#[inline(always)]
+fn write_packed_pixel<const BPP: usize>(dst_buf: &mut [u8], offset: usize, packed: u32) {
+    let bytes = packed.to_le_bytes();
+    dst_buf[offset..offset + BPP].copy_from_slice(&bytes[..BPP]);
+}
+
+#[allow(clippy::too_many_arguments)]
+fn blit_1to1_indexed<const N: usize, const IS_I4: bool, const BPP: usize>(
+    dst: &mut TexturePixelsMut<'_>,
+    src: &TexturePixels<'_>,
+    palette_rgba: &[u8],
+    sx0: i32,
+    sy0: i32,
+    dx0: i32,
+    dy0: i32,
+    run_w: usize,
+    run_h: usize,
+) {
+    let lut = IndexedLut::<N>::bake(palette_rgba, dst.format(), dst.alpha_mode());
+    let src_stride = src.stride();
+    let dst_stride = dst.stride();
+    let src_buf = src.bytes();
+    let dst_buf = dst.bytes_mut();
+    let start_nib = usize::from(src.bit_offset() >> 2) + sx0 as usize;
+
+    for row in 0..run_h {
+        let src_row_base = (sy0 as usize + row) * src_stride;
+        let mut dst_off = (dy0 as usize + row) * dst_stride + dx0 as usize * BPP;
+        if IS_I4 {
+            let mut rem = run_w;
+            let mut byte_idx = src_row_base + (start_nib >> 1);
+            if (start_nib & 1) != 0 && rem > 0 {
+                lut.emit_1px::<BPP>(usize::from(src_buf[byte_idx] & 0x0f), dst_buf, dst_off);
+                dst_off += BPP;
+                byte_idx += 1;
+                rem -= 1;
+            }
+            let pairs = rem >> 1;
+            for &byte in &src_buf[byte_idx..byte_idx + pairs] {
+                lut.emit_1px::<BPP>(usize::from(byte >> 4), dst_buf, dst_off);
+                lut.emit_1px::<BPP>(usize::from(byte & 0x0f), dst_buf, dst_off + BPP);
+                dst_off += BPP * 2;
+            }
+            if (rem & 1) != 0 {
+                lut.emit_1px::<BPP>(
+                    usize::from(src_buf[byte_idx + pairs] >> 4),
+                    dst_buf,
+                    dst_off,
+                );
+            }
+        } else {
+            let src_start = src_row_base + sx0 as usize;
+            for &idx in &src_buf[src_start..src_start + run_w] {
+                lut.emit_1px::<BPP>(usize::from(idx), dst_buf, dst_off);
+                dst_off += BPP;
+            }
+        }
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn blit_2to2_indexed<const N: usize, const IS_I4: bool, const BPP: usize>(
+    dst: &mut TexturePixelsMut<'_>,
+    src: &TexturePixels<'_>,
+    palette_rgba: &[u8],
+    sx0: i32,
+    sy0: i32,
+    dx0: i32,
+    dy0: i32,
+    block_w: usize,
+    block_h: usize,
+) {
+    let lut = IndexedLut::<N>::bake(palette_rgba, dst.format(), dst.alpha_mode());
+    let src_stride = src.stride();
+    let dst_stride = dst.stride();
+    let src_buf = src.bytes();
+    let dst_buf = dst.bytes_mut();
+    let start_nib = usize::from(src.bit_offset() >> 2) + sx0 as usize;
+    let step_x = BPP * 2;
+
+    for block_row in 0..block_h {
+        let src_row_base = (sy0 as usize + block_row) * src_stride;
+        let mut d00 = (dy0 as usize + block_row * 2) * dst_stride + dx0 as usize * BPP;
+        let mut d10 = d00 + dst_stride;
+        if IS_I4 {
+            let mut rem = block_w;
+            let mut byte_idx = src_row_base + (start_nib >> 1);
+            if (start_nib & 1) != 0 && rem > 0 {
+                lut.emit_2x2::<BPP>(usize::from(src_buf[byte_idx] & 0x0f), dst_buf, d00, d10);
+                d00 += step_x;
+                d10 += step_x;
+                byte_idx += 1;
+                rem -= 1;
+            }
+            let pairs = rem >> 1;
+            for &byte in &src_buf[byte_idx..byte_idx + pairs] {
+                lut.emit_2x2::<BPP>(usize::from(byte >> 4), dst_buf, d00, d10);
+                lut.emit_2x2::<BPP>(
+                    usize::from(byte & 0x0f),
+                    dst_buf,
+                    d00 + step_x,
+                    d10 + step_x,
+                );
+                d00 += step_x * 2;
+                d10 += step_x * 2;
+            }
+            if (rem & 1) != 0 {
+                lut.emit_2x2::<BPP>(
+                    usize::from(src_buf[byte_idx + pairs] >> 4),
+                    dst_buf,
+                    d00,
+                    d10,
+                );
+            }
+        } else {
+            let src_start = src_row_base + sx0 as usize;
+            for &idx in &src_buf[src_start..src_start + block_w] {
+                lut.emit_2x2::<BPP>(usize::from(idx), dst_buf, d00, d10);
+                d00 += step_x;
+                d10 += step_x;
+            }
         }
     }
 }

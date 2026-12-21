@@ -53,6 +53,24 @@ impl MappedTexture {
         IndexedPalette::from_rgba_bytes(self.source.mapped().ok()??.get(palette)?)
     }
 
+    pub(super) fn indexed_plane(&self) -> Option<(&[u8], super::indexed::IndexPlane<'_>)> {
+        let indexed = self.indexed.as_ref()?;
+        let mapping = self.source.mapped().ok()??;
+        let bytes = mapping.get(self.range.clone())?;
+        let palette = IndexedPalette::from_rgba_bytes(mapping.get(indexed.palette.clone())?)?;
+        Some((
+            bytes,
+            super::indexed::IndexPlane {
+                layout: super::indexed::IndexLayout {
+                    format: indexed.format,
+                    stride: indexed.stride,
+                    bit: 0,
+                },
+                palette,
+            },
+        ))
+    }
+
     pub(super) fn texture_pixels(
         &self,
         logical: PlaneLayout,
