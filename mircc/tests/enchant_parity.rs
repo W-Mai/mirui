@@ -135,11 +135,9 @@ fixture! {
 type TestApp = App<mirui::surface::framebuf::FramebufSurface<fn(&[u8], PhysicalRect)>>;
 
 fn app() -> TestApp {
-    let mut app = App::builder(FramebufSurface::headless(100, 100))
-        .with_config(AppConfig::default().with_offscreen_pool_budget(120_000))
-        .build();
-    app.with_default_systems();
-    app
+    App::builder(FramebufSurface::headless(100, 100))
+        .config(AppConfig::default().offscreen_pool_budget(120_000))
+        .build()
 }
 
 fn has<C: Component>(aot: &World, vm: &World, name: &str) {

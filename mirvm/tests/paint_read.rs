@@ -203,7 +203,6 @@ fn without_a_runtime_the_host_does_nothing() {
 fn each_frame_lends_the_runtime_and_takes_it_back() {
     let mut app = App::headless(16, 16);
     load(&mut app.world);
-    app.with_default_systems();
     app.spawn_root().id();
     for _ in 0..3 {
         app.render().unwrap();

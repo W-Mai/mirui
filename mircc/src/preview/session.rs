@@ -1636,10 +1636,9 @@ fn build_guest(
 
     let surface = new_guest_surface(width, height, format.color_format(), flushed);
     let mut app = App::builder(surface)
-        .with_fonts(fonts)
-        .with_config(AppConfig::default().with_offscreen_pool_budget(4 * 1024 * 1024))
+        .fonts(fonts)
+        .config(AppConfig::default().offscreen_pool_budget(4 * 1024 * 1024))
         .build();
-    app.with_default_systems();
     app.add_resource(MonoClock::manual(0));
 
     #[cfg(feature = "audio")]
@@ -1781,10 +1780,9 @@ fn build_matrix_runner(
     let flushed = Rc::new(Cell::new(PhysicalRect::EMPTY));
     let surface = new_guest_surface(width, height, format.color_format(), flushed);
     let mut app = App::builder(surface)
-        .with_fonts(fonts)
-        .with_config(AppConfig::default().with_offscreen_pool_budget(2 * 1024 * 1024))
+        .fonts(fonts)
+        .config(AppConfig::default().offscreen_pool_budget(2 * 1024 * 1024))
         .build();
-    app.with_default_systems();
     app.add_resource(MonoClock::manual(0));
     match theme {
         PreviewTheme::Light => {

@@ -25,7 +25,7 @@ fn spawn(world: &mut World, parent: Option<Entity>, style: Style) -> Entity {
 
 fn make_world() -> World {
     crate::app::App::builder(FramebufSurface::headless(64, 64))
-        .with_config(crate::app::AppConfig::default().with_offscreen_pool_budget(64 * 1024))
+        .config(crate::app::AppConfig::default().offscreen_pool_budget(64 * 1024))
         .build()
         .world
 }
@@ -1490,7 +1490,7 @@ fn offscreen_render_with_in_bounds_transform_still_renders() {
     const FB_H: u16 = 64;
 
     let app = crate::app::App::builder(FramebufSurface::headless(FB_W, FB_H))
-        .with_config(crate::app::AppConfig::default().with_offscreen_pool_budget(64 * 1024))
+        .config(crate::app::AppConfig::default().offscreen_pool_budget(64 * 1024))
         .build();
     let mut world = app.world;
 
@@ -1561,7 +1561,7 @@ fn offscreen_render_with_transform_translating_partially_off_screen_still_render
     const FB_H: u16 = 64;
 
     let app = crate::app::App::builder(FramebufSurface::headless(FB_W, FB_H))
-        .with_config(crate::app::AppConfig::default().with_offscreen_pool_budget(64 * 1024))
+        .config(crate::app::AppConfig::default().offscreen_pool_budget(64 * 1024))
         .build();
     let mut world = app.world;
 
@@ -1634,7 +1634,7 @@ fn offscreen_render_with_transform_translating_partially_off_screen_still_render
 fn offscreen_render_falls_through_to_inline_when_buffer_oversized() {
     fn build(with_offscreen: bool, budget: usize) -> (World, Entity) {
         let app = crate::app::App::builder(FramebufSurface::headless(64, 64))
-            .with_config(crate::app::AppConfig::default().with_offscreen_pool_budget(budget))
+            .config(crate::app::AppConfig::default().offscreen_pool_budget(budget))
             .build();
         let mut world = app.world;
         let panel = spawn(
@@ -1737,9 +1737,8 @@ fn snapshot_widget_does_not_pollute_source_components() {
     use crate::ui::{OffscreenRender, Widget};
 
     let mut app = App::builder(FramebufSurface::headless(64, 64))
-        .with_config(crate::app::AppConfig::default().with_offscreen_pool_budget(64 * 1024))
+        .config(crate::app::AppConfig::default().offscreen_pool_budget(64 * 1024))
         .build();
-    app.with_default_systems();
 
     let panel = app.world.spawn_empty();
     app.world.insert(panel, Widget::default());
@@ -2427,7 +2426,7 @@ fn mirror_of_paints_into_its_own_rect() {
     }
 
     let mut app = App::builder(FramebufSurface::headless(32, 32))
-        .with_config(crate::app::AppConfig::default().with_offscreen_pool_budget(64 * 1024))
+        .config(crate::app::AppConfig::default().offscreen_pool_budget(64 * 1024))
         .build();
     let root = app.spawn_root().id();
     app.compose(root, mirrored_panel());

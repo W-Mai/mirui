@@ -456,7 +456,6 @@ fn main() {
     for (theme, id) in [("light", iris::LIGHT_ID), ("dark", iris::DARK_ID)] {
         for (name, width, height) in SCREENS {
             let mut app = App::headless(width, height);
-            app.with_default_systems();
             let root = app.spawn_root().id();
             iris::setup(&mut app, root, IrisRun::Capture);
             app.set_theme(id).expect("theme");

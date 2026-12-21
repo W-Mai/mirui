@@ -362,7 +362,7 @@ fn frame_submission_failure_never_presents_or_accepts_full_dirty_or_snapshot_fra
     let output = trace.clone();
     let flush: Flush = Box::new(move |_, _| output.borrow_mut().push("present"));
     let mut app = App::builder(FramebufSurface::new(24, 18, flush))
-        .with_factory(SubmissionFactory {
+        .renderer(SubmissionFactory {
             trace: trace.clone(),
             fail: fail.clone(),
         })

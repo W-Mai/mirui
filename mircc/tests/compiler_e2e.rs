@@ -2112,7 +2112,6 @@ fn timer_attribute_drives_model_and_ui_and_cleans_up_on_unload() {
 
     let out = Compiler::new().compile_str(src).expect("compile #[timer]");
     let mut app = App::headless(240, 120);
-    app.with_default_systems();
     app.add_resource(mirui::ecs::MonoClock::manual(0));
     let root = app.spawn_root().id();
     let mod_id = app

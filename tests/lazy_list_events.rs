@@ -219,8 +219,8 @@ fn rejected_commands(_event: event!(CreateCell), commands: commands!()) -> Entit
 #[test]
 fn failed_command_submission_discards_the_new_cell() {
     let mut app = App::builder(FramebufSurface::headless(200, 200))
-        .with_config(
-            AppConfig::default().with_event_capacity(
+        .config(
+            AppConfig::default().event_capacity(
                 EventCapacity::new()
                     .commands(CommandCapacity::new().insert::<mirui::ui::widgets::TextEditing>(4)),
             ),

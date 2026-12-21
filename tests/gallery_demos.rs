@@ -9,7 +9,6 @@ fn all_demos_build_widgets_smoke() {
     macro_rules! smoke_composition {
         ($demo:path) => {{
             let mut app = App::headless(480, 320);
-            app.with_default_systems();
             let root = app.spawn_root().id();
             app.compose(root, $demo());
             assert_demo_built(&app.world, root);
@@ -36,7 +35,6 @@ fn all_demos_build_widgets_smoke() {
 fn pinch_rotate_demo_smoke() {
     let (width, height) = mirui::gallery::demos::pinch_rotate::DEFAULT_VIEW;
     let mut app = App::headless(width, height);
-    app.with_default_systems();
     let root = app.spawn_root().id();
     mirui::gallery::demos::pinch_rotate::setup_app(&mut app, root);
     assert_demo_built(&app.world, root);
@@ -60,7 +58,6 @@ fn assert_demo_built(world: &World, parent: mirui::ecs::Entity) {
 #[test]
 fn custom_view_demo_smoke() {
     let mut app = App::headless(480, 320);
-    app.with_default_systems();
     app.with_widget(mirui::gallery::demos::custom_view::diamond_view());
     let root = app.spawn_root().id();
     app.compose(root, mirui::gallery::demos::custom_view::build_widgets());
@@ -71,7 +68,6 @@ fn custom_view_demo_smoke() {
 fn widgets_demo_smoke() {
     let (w, h) = mirui::gallery::demos::widgets::DEFAULT_VIEW;
     let mut app = App::headless(w, h);
-    app.with_default_systems();
     let root = app.spawn_root().id();
     app.compose(root, mirui::gallery::demos::widgets::build_widgets());
     assert_demo_built(&app.world, root);
@@ -81,7 +77,6 @@ fn widgets_demo_smoke() {
 fn flip_card_demo_smoke() {
     let (w, h) = mirui::gallery::demos::flip_card::DEFAULT_VIEW;
     let mut app = App::headless(w, h);
-    app.with_default_systems();
     let root = app.spawn_root().id();
     app.compose(root, mirui::gallery::demos::flip_card::build_widgets());
     assert_demo_built(&app.world, root);
@@ -91,7 +86,6 @@ fn flip_card_demo_smoke() {
 fn cover_flow_demo_smoke() {
     let (w, h) = mirui::gallery::demos::cover_flow::DEFAULT_VIEW;
     let mut app = App::headless(w, h);
-    app.with_default_systems();
     let root = app.spawn_root().id();
     app.compose(root, mirui::gallery::demos::cover_flow::build_widgets(w, h));
     assert_demo_built(&app.world, root);
@@ -101,7 +95,6 @@ fn cover_flow_demo_smoke() {
 fn effect_panels_demo_smoke() {
     let (w, h) = mirui::gallery::demos::effect_panels::DEFAULT_VIEW;
     let mut app = App::headless(w, h);
-    app.with_default_systems();
     let root = app.spawn_root().id();
     app.compose(root, mirui::gallery::demos::effect_panels::build_widgets());
     assert_demo_built(&app.world, root);
@@ -111,7 +104,6 @@ fn effect_panels_demo_smoke() {
 fn effect_glass_demo_smoke() {
     let (w, h) = mirui::gallery::demos::effect_glass::DEFAULT_VIEW;
     let mut app = App::headless(w, h);
-    app.with_default_systems();
     let root = app.spawn_root().id();
     app.compose(root, mirui::gallery::demos::effect_glass::build_widgets());
     assert_demo_built(&app.world, root);
@@ -121,7 +113,6 @@ fn effect_glass_demo_smoke() {
 fn three_body_demo_smoke() {
     use mirui::gallery::demos::three_body::{Orbit, build_widgets, field_view};
     let mut app = App::headless(128, 128);
-    app.with_default_systems();
     app.with_widget(field_view());
     let orbit = app.add_model(Orbit::default()).finish();
     let root = app.spawn_root().id();
@@ -134,7 +125,6 @@ fn particles_demo_smoke() {
     use mirui::gallery::demos::particles::{Swarm, build_widgets, field_view};
     let (w, h) = mirui::gallery::demos::particles::DEFAULT_VIEW;
     let mut app = App::headless(w, h);
-    app.with_default_systems();
     app.with_widget(field_view());
     let swarm = app.add_model(Swarm::default()).finish();
     let root = app.spawn_root().id();
@@ -146,7 +136,6 @@ fn particles_demo_smoke() {
 fn subpixel_demo_smoke() {
     let (w, h) = mirui::gallery::demos::subpixel::DEFAULT_VIEW;
     let mut app = App::headless(w, h);
-    app.with_default_systems();
     let root = app.spawn_root().id();
     app.compose(root, mirui::gallery::demos::subpixel::build_widgets());
     assert_demo_built(&app.world, root);
@@ -155,7 +144,6 @@ fn subpixel_demo_smoke() {
 #[test]
 fn shapes_demo_smoke() {
     let mut app = App::headless(480, 480);
-    app.with_default_systems();
     app.with_widget(mirui::gallery::demos::shapes::shapes_view());
     let root = app.spawn_root().id();
     app.compose(root, mirui::gallery::demos::shapes::build_widgets());
@@ -165,7 +153,6 @@ fn shapes_demo_smoke() {
 #[test]
 fn butterfly_demo_smoke() {
     let mut app = App::headless(480, 480);
-    app.with_default_systems();
     app.with_widget(mirui::gallery::demos::butterfly::butterfly_view());
     let root = app.spawn_root().id();
     app.compose(root, mirui::gallery::demos::butterfly::build_widgets());

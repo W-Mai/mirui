@@ -22,7 +22,6 @@ fn stable_sample(state: ScopeModel, channel: u8, unit_x: Fixed) -> Fixed {
 
 fn assert_layout(width: u16, height: u16) {
     let mut app = App::headless(width, height);
-    app.with_default_systems();
     let root = app.spawn_root().id();
     setup_app(&mut app, root);
     app.set_root(root);
@@ -230,7 +229,6 @@ fn scope_canvas_observation_rebinds_to_the_current_model_without_allocating() {
 #[test]
 fn bound_tick_updates_uart_and_only_publishes_real_visual_changes() {
     let mut app = App::headless(VIEWPORT.0, VIEWPORT.1);
-    app.with_default_systems();
     let root = app.spawn_root().id();
     setup_app(&mut app, root);
     app.set_root(root);

@@ -59,7 +59,6 @@ fn capture<B: Surface, F: RendererFactory<B>>(
     compact: bool,
 ) {
     use mirui::input::event::input::PhysicalKey;
-    app.with_default_systems();
     let root = app.spawn_root().id();
     let model = if compact {
         pixel_flight::setup_compact_app(&mut app, root)
@@ -198,7 +197,7 @@ fn main() {
                 .expect("WGPU surface");
         capture(
             App::builder(backend)
-                .with_factory(mirui::render::wgpu::WgpuRendererFactory::new())
+                .renderer(mirui::render::wgpu::WgpuRendererFactory::new())
                 .build(),
             &output,
             size,
@@ -212,7 +211,7 @@ fn main() {
                 .expect("SDL GPU surface");
         capture(
             App::builder(backend)
-                .with_factory(mirui::render::sdl_gpu::SdlGpuRendererFactory::new())
+                .renderer(mirui::render::sdl_gpu::SdlGpuRendererFactory::new())
                 .build(),
             &output,
             size,

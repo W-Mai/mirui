@@ -11,9 +11,6 @@ where
     B: Surface,
     F: RendererFactory<B>,
 {
-    use crate::app::plugins::StdInstantClockPlugin;
-
-    app.add_plugin(StdInstantClockPlugin);
     app.add_system(GlassX::system());
     app.add_system(GaussRadius::system());
     app.compose(parent, build_widgets());

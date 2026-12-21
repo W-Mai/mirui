@@ -13,8 +13,7 @@ fn main() {
     let backend =
         WgpuSurface::new("mirui wgpu smoke", 480, 320).expect("WGPU surface initialization");
     let factory = WgpuRendererFactory::new();
-    let mut app = App::builder(backend).with_factory(factory).build();
-    app.with_default_systems();
+    let mut app = App::builder(backend).renderer(factory).build();
     app.add_plugin(mirui::app::plugins::ImageResourcesPlugin::default());
 
     let root = app

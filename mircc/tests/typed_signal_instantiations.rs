@@ -93,12 +93,10 @@ fn each_instantiation_reads_and_writes_its_own_type_like_native() {
 
     for k in [1, 5] {
         let mut native: Headless = App::headless(160, 120);
-        native.with_default_systems();
         let native_root = native.spawn_root().id();
         native.compose(native_root, module::panel(k));
 
         let mut vm: Headless = App::headless(160, 120);
-        vm.with_default_systems();
         let vm_root = vm.spawn_root().id();
         let id = vm.load_module(&module).unwrap().id();
         VmRuntime::mount(&mut vm.world, vm_root, id, "panel", &[Val::i32(k)]).unwrap();

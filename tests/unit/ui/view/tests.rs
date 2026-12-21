@@ -3330,7 +3330,6 @@ fn rejected_scroll_insertions_leave_input_and_scheduler_untouched() {
         ScrollDragState, ScrollMotion, ScrollOffset, scroll_inertia_system,
     };
     let mut app = crate::app::App::headless(64, 40);
-    app.with_default_systems();
     let node = app.spawn_root().id();
     let initial = app.systems.iter().count();
     let mut queue =

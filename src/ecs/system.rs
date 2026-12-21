@@ -1145,8 +1145,6 @@ mod tests {
                 "input_feedback",
                 include_str!("../app/plugins/input_feedback.rs"),
             ),
-            #[cfg(feature = "std")]
-            ("std_clock", include_str!("../app/plugins/std_clock.rs")),
         ];
         for (name, src) in plugins {
             assert!(

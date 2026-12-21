@@ -3,14 +3,12 @@ use super::*;
 #[test]
 fn into_backend_reuse_keeps_systems_bounded() {
     let mut app = App::headless(64, 64);
-    app.with_default_systems();
     let baseline = app.systems.iter().count();
     assert!(baseline > 0);
 
     for _ in 0..5 {
         let backend = app.into_backend();
         app = App::new(backend);
-        app.with_default_systems();
         assert_eq!(
             app.systems.iter().count(),
             baseline,
@@ -84,7 +82,7 @@ fn path_limits_preserve_retired_identities_on_slot_reuse() {
 
     for capacity in [0, 1, 3] {
         let mut app = App::builder(crate::surface::framebuf::FramebufSurface::headless(32, 32))
-            .with_config(AppConfig::default().with_path_capacity(capacity))
+            .config(AppConfig::default().path_capacity(capacity))
             .build();
         let retired: Vec<_> = (0..capacity)
             .map(|_| app.paths().insert(Path::new()).unwrap())

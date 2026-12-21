@@ -18,7 +18,6 @@ fn run_compact_animation(world: &mut World) {
 #[test]
 fn animation_uses_the_current_text_path() {
     let mut app = App::headless(VIEWPORT.0, VIEWPORT.1);
-    app.with_default_systems();
     let root = app.spawn_root().id();
     install(&mut app, root);
     let text = app.world.find_by_id("compact_curve_text_primary").unwrap();
@@ -56,7 +55,6 @@ fn attached_motion_is_independent_and_does_not_animate_plain_paths() {
     use crate::ui::widgets::Text;
 
     let mut app = App::headless(VIEWPORT.0, VIEWPORT.1);
-    app.with_default_systems();
     let root = app.spawn_root().id();
     let path = app.paths().insert_static(WAVE.commands()).unwrap();
     let (first, plain) = app.compose(root, |tree| {
@@ -112,7 +110,6 @@ fn wave_has_fixed_topology_and_alternating_extrema() {
 #[test]
 fn embedded_layout_uses_bitmap_text_and_constant_path_window() {
     let mut app = App::headless(VIEWPORT.0, VIEWPORT.1);
-    app.with_default_systems();
     let root = app.spawn_root().id();
     install(&mut app, root);
     app.set_root(root);
@@ -171,7 +168,6 @@ fn embedded_layout_uses_bitmap_text_and_constant_path_window() {
 #[test]
 fn compact_shell_resolves_the_active_theme() {
     let mut app = App::headless(VIEWPORT.0, VIEWPORT.1);
-    app.with_default_systems();
     let root = app.spawn_root().id();
     install(&mut app, root);
     app.set_root(root);

@@ -1,5 +1,4 @@
 #[cfg(feature = "std")]
-use crate::app::plugins::StdInstantClockPlugin;
 use crate::gallery::sample_style::{CENTERED_LABEL, CENTERED_SAMPLE};
 use crate::prelude::*;
 
@@ -11,10 +10,6 @@ struct Stats {
 }
 
 /// Slider 0..100 with `on ValueChanged / DragStarted / DragEnded` callbacks.
-///
-/// # Required plugins
-/// - [`StdInstantClockPlugin`] — gesture timing
-///
 #[compose]
 pub fn build_widgets() {
     let stats = Signal::new(Stats::default());
@@ -100,7 +95,6 @@ where
     B: Surface,
     F: RendererFactory<B>,
 {
-    app.add_plugin(StdInstantClockPlugin);
     crate::gallery::showcase_theme::install_sample(app);
     app.compose(parent, build_widgets());
 }

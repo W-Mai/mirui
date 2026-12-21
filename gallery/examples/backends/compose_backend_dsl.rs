@@ -9,7 +9,7 @@ use mirui::prelude::*;
 use std::cell::RefCell;
 use std::rc::Rc;
 
-use mirui::app::plugins::{FpsSummaryPlugin, StdInstantClockPlugin};
+use mirui::app::plugins::FpsSummaryPlugin;
 use mirui::app::{App, RendererFactory};
 use mirui::render::engine::RenderEngine;
 use mirui::render::renderer::{RenderError, Renderer};
@@ -105,7 +105,7 @@ fn main() {
     let calls = Rc::new(RefCell::new(0u32));
     let factory = HybridFactory::new(Rc::clone(&calls));
 
-    let mut app = App::builder(backend).with_factory(factory).build();
+    let mut app = App::builder(backend).renderer(factory).build();
     app.add_system(drift_system::system());
 
     let root = app
@@ -124,8 +124,7 @@ fn main() {
     // StdInstantClockPlugin feeds the post_render hook real ns via
     // std::Instant; FpsSummaryPlugin consumes those ns and prints avg
     // render cost every 60 frames.
-    app.add_plugin(StdInstantClockPlugin)
-        .add_plugin(FpsSummaryPlugin::default())
+    app.add_plugin(FpsSummaryPlugin::default())
         .add_plugin(mirui::app::plugins::ImageResourcesPlugin::default());
 
     app.run();

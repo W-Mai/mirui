@@ -59,7 +59,6 @@ fn main() {
     let height = 560u16;
     let backend = FramebufSurface::with_format(width, height, ColorFormat::RGBA8888, |_, _| {});
     let mut app = App::new(backend);
-    app.with_default_systems();
 
     let font = Font::from_mirx("MiSans UI", 16, FONT_BYTES).expect("parse production UI font");
 

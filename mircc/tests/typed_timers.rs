@@ -78,7 +78,6 @@ fn typed_timers_fire_on_the_native_schedule() {
     let module = compile_with(&Compiler::new(), module::SOURCE).unwrap();
 
     let mut native: Headless = App::headless(80, 40);
-    native.with_default_systems();
     native.add_resource(MonoClock::manual(0));
     let native_root = native.spawn_root().id();
     let beat = native.add_model(module::Beat::new()).finish();
@@ -87,7 +86,6 @@ fn typed_timers_fire_on_the_native_schedule() {
     native.add_timer(module::slow::timer(beat.clone()));
 
     let mut vm: Headless = App::headless(80, 40);
-    vm.with_default_systems();
     vm.add_resource(MonoClock::manual(0));
     let vm_root = vm.spawn_root().id();
     let id = vm.load_module(&module).unwrap().id();

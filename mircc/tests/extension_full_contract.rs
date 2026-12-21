@@ -636,7 +636,6 @@ fn full_nine_capability_extension_matches_native_tree_state_and_pixels() {
 
     // Native side
     let mut native: Headless = App::headless(240, 180);
-    native.with_default_systems();
     native.world.insert_resource(ext_full::Telemetry::default());
     let native_root = native.spawn_root().id();
     let native_local = native.add_model(full_app::LocalState::new()).finish();
@@ -649,7 +648,6 @@ fn full_nine_capability_extension_matches_native_tree_state_and_pixels() {
 
     // VM side
     let mut vm: Headless = App::headless(240, 180);
-    vm.with_default_systems();
     vm.world.insert_resource(ext_full::Telemetry::default());
     register_ext_full(&mut vm);
     let vm_root = vm.spawn_root().id();

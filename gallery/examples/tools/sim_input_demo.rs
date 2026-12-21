@@ -1,5 +1,5 @@
 use mirui::anim::ease;
-use mirui::app::plugins::{FpsSummaryPlugin, StdInstantClockPlugin};
+use mirui::app::plugins::FpsSummaryPlugin;
 use mirui::input::event::gesture::DragMove;
 use mirui::input::event::sim::{SimAction, SimTimeline, sim_timeline_system};
 use mirui::prelude::*;
@@ -83,8 +83,8 @@ fn input_targets() -> (Entity, Entity) {
 fn main() {
     let backend = SdlSurface::new("mirui - simulated input demo", 320, 240);
     let mut app = App::builder(backend)
-        .with_config(
-            AppConfig::default().with_event_capacity(
+        .config(
+            AppConfig::default().event_capacity(
                 EventCapacity::new().commands(
                     CommandCapacity::new()
                         .set::<mirui::ui::property::prop::BackgroundColor>(1)
@@ -94,7 +94,6 @@ fn main() {
             ),
         )
         .build();
-    app.with_default_systems();
 
     app.add_system(sim_timeline_system::system());
 
@@ -128,7 +127,6 @@ fn main() {
         .looping(true),
     );
 
-    app.add_plugin(StdInstantClockPlugin)
-        .add_plugin(FpsSummaryPlugin::default());
+    app.add_plugin(FpsSummaryPlugin::default());
     app.run();
 }

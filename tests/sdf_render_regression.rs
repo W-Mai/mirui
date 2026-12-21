@@ -26,7 +26,6 @@ fn render_text(text: &str, font_token: FontToken, size: Option<u16>) -> Vec<u8> 
     let height = size.map_or(48, |value| value.saturating_mul(2).max(48));
     let backend = FramebufSurface::with_format(width, height, ColorFormat::RGBA8888, |_, _| {});
     let mut app = App::new(backend);
-    app.with_default_systems();
 
     if let Some(size) = size {
         let font = Font::from_mirx("MiSans-Regular", size, UI_FONT_BYTES).expect("parse font");

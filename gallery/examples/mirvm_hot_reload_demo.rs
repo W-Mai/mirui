@@ -546,9 +546,7 @@ fn main() {
     }
 
     gallery::run("mirui — mirvm Studio", VIEWPORT.0, VIEWPORT.1, |setup| {
-        setup
-            .app
-            .add_plugin(mirui::app::plugins::StdInstantClockPlugin);
+        setup.app;
         setup_demo(setup.app, true).0
     });
 }
@@ -561,7 +559,6 @@ fn prepare_snapshot<B: Surface, F: RendererFactory<B>>(
 ) {
     use mirvm::Val;
 
-    app.with_default_systems();
     app.world.insert_resource(MonoClock::manual(0));
     let (_root, source, native) = setup_demo(app, false);
     if light_theme {
@@ -685,7 +682,6 @@ fn both_panes_enter_and_exit_with_either_module() {
 
     for track in [false, true] {
         let mut app = App::headless(VIEWPORT.0, VIEWPORT.1);
-        app.with_default_systems();
         app.world.insert_resource(MonoClock::manual(0));
         let (_, source, native) = setup_demo(&mut app, false);
         app.step();

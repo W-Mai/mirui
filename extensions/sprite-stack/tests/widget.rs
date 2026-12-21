@@ -78,7 +78,7 @@ fn two_sprites_share_input_and_repaint_independent_poses() {
     let scale = Signal::new(Fixed::from_int(2));
     let spacing = Signal::new(Fixed::ONE);
     let mut app = App::builder(FramebufSurface::headless(32, 16))
-        .with_config(AppConfig::default().with_offscreen_pool_budget(16 * 1024))
+        .config(AppConfig::default().offscreen_pool_budget(16 * 1024))
         .build();
     app.with_widget(view());
     let root = app.spawn_root().id();

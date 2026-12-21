@@ -1,6 +1,5 @@
 use super::composition::build_widgets;
 use super::state::PinchModel;
-use crate::app::plugins::StdInstantClockPlugin;
 use crate::input::event::sim::sim_timeline_system;
 use crate::prelude::*;
 
@@ -15,5 +14,4 @@ where
     app.compose(parent, build_widgets(model));
 
     app.add_system(sim_timeline_system::system());
-    app.add_plugin(StdInstantClockPlugin);
 }

@@ -252,7 +252,7 @@ mod tests {
     fn app() -> App<FramebufSurface<impl FnMut(&[u8], PhysicalRect)>, SwRendererFactory> {
         let surface = FramebufSurface::new(16, 16, |_bytes, _area| {});
         App::builder(surface)
-            .with_factory(SwRendererFactory::projective())
+            .renderer(SwRendererFactory::projective())
             .build()
     }
 

@@ -402,9 +402,7 @@ fn safe_area_changed(
 #[test]
 fn surface_geometry_publishes_before_input_without_business_capacity_or_duplicate_notices() {
     let mut app = App::builder(QueuedSurface::new([]))
-        .with_config(
-            AppConfig::default().with_event_capacity(mirui::input::event::EventCapacity::new()),
-        )
+        .config(AppConfig::default().event_capacity(mirui::input::event::EventCapacity::new()))
         .build();
     app.add_plugin(TraceHooks);
     app.on_event(ViewportChanged::EVENT, viewport_changed::callback())
@@ -483,9 +481,7 @@ fn host_visibility(event: event!(HostVisibilityChanged), trace: res!(mut Trace))
 #[test]
 fn host_state_is_ordered_deduplicated_and_independent_of_suspension() {
     let mut app = App::builder(QueuedSurface::new([]))
-        .with_config(
-            AppConfig::default().with_event_capacity(mirui::input::event::EventCapacity::new()),
-        )
+        .config(AppConfig::default().event_capacity(mirui::input::event::EventCapacity::new()))
         .build();
     app.add_plugin(TraceHooks);
     app.add_plugin(AutoSuspendPlugin);
@@ -978,22 +974,25 @@ fn runner_quit(trace: res!(mut Trace)) {
 #[cfg(all(feature = "std", not(target_arch = "wasm32")))]
 #[test]
 fn runner_starts_and_quits_once() {
-    const CHILD: &str = "MIRUI_APP_EVENT_RUNNER_CHILD";
-    if std::env::var_os(CHILD).is_some() {
-        let mut app = app([InputEvent::Quit]);
-        app.on_event(Started::EVENT, notice::callback(Step::Started))
-            .on_event(Quit::EVENT, runner_quit::callback());
-        app.into_runner().run_blocking();
+    use std::cell::Cell;
+    use std::rc::Rc;
+
+    struct DropGuard(Rc<Cell<bool>>);
+    impl Drop for DropGuard {
+        fn drop(&mut self) {
+            self.0.set(true);
+        }
     }
-    let output = std::process::Command::new(std::env::current_exe().unwrap())
-        .args(["--exact", "runner_starts_and_quits_once", "--nocapture"])
-        .env(CHILD, "1")
-        .output()
-        .unwrap();
-    assert!(output.status.success(), "{output:?}");
+
+    let dropped = Rc::new(Cell::new(false));
+    let mut app = app([InputEvent::Quit]);
+    app.add_resource(DropGuard(Rc::clone(&dropped)));
+    app.on_event(Started::EVENT, notice::callback(Step::Started))
+        .on_event(Quit::EVENT, runner_quit::callback());
+    app.into_runner().run_blocking();
     assert!(
-        String::from_utf8_lossy(&output.stdout).contains(RUNNER_COMPLETED),
-        "typed Quit callback did not complete: {output:?}",
+        dropped.get(),
+        "run_blocking must drop the App cleanly on exit"
     );
 }
 

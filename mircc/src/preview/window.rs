@@ -150,7 +150,6 @@ fn install_preview_host<B: Surface, F: RendererFactory<B>>(
 ) -> (PreviewHudHandle, ModelInspectorHudHandle) {
     let initial_theme = shared.borrow().session.theme();
     let _ = app.set_theme(studio_theme_for(initial_theme));
-    app.with_default_systems();
     app.with_widget(stage_dot_grid_view::view());
     app.with_widget(stage_bezel_view::view());
     app.with_widget(guest_viewport_view::view());
@@ -260,8 +259,8 @@ pub fn run_window(config: PreviewConfig) -> Result<(), String> {
             move |surface: SoftbufferSurface, waker| {
                 let fonts = build_preview_font_manager(&[]).expect("embedded Geist preview font");
                 let mut app = App::builder(surface)
-                    .with_fonts(fonts)
-                    .with_config(AppConfig::default())
+                    .fonts(fonts)
+                    .config(AppConfig::default())
                     .build();
                 let (hud, models) = install_preview_host(&mut app, &build_state);
 
@@ -467,8 +466,8 @@ mod tests {
 
         let fonts = build_preview_font_manager(&[]).expect("fonts");
         let mut app = App::builder(FramebufSurface::headless(win_w, win_h))
-            .with_fonts(fonts)
-            .with_config(AppConfig::default())
+            .fonts(fonts)
+            .config(AppConfig::default())
             .build();
         let (_hud, _models) = install_preview_host(&mut app, &shared);
         app.step();
@@ -739,8 +738,8 @@ mod tests {
         });
         let fonts = build_preview_font_manager(&[]).expect("fonts");
         let mut app = App::builder(surface)
-            .with_fonts(fonts)
-            .with_config(AppConfig::default())
+            .fonts(fonts)
+            .config(AppConfig::default())
             .build();
         let (mut hud, mut models) = install_preview_host(&mut app, &shared);
         shared.borrow_mut().sync_models_if_needed(&mut models, true);
@@ -891,8 +890,8 @@ mod tests {
         });
         let fonts = build_preview_font_manager(&[]).expect("fonts");
         let mut app = App::builder(surface)
-            .with_fonts(fonts)
-            .with_config(AppConfig::default())
+            .fonts(fonts)
+            .config(AppConfig::default())
             .build();
         let (_hud, _models) = install_preview_host(&mut app, &shared);
         app.step();
@@ -994,8 +993,8 @@ mod tests {
         )));
         let fonts = build_preview_font_manager(&[]).expect("fonts");
         let mut app = App::builder(FramebufSurface::headless(win_w, win_h))
-            .with_fonts(fonts)
-            .with_config(AppConfig::default())
+            .fonts(fonts)
+            .config(AppConfig::default())
             .build();
         let (hud, models) = install_preview_host(&mut app, &shared);
         app.step();
@@ -1566,8 +1565,8 @@ mod tests {
 
         let fonts = build_preview_font_manager(&[]).expect("fonts");
         let mut app = App::builder(FramebufSurface::headless(win_w, win_h))
-            .with_fonts(fonts)
-            .with_config(AppConfig::default())
+            .fonts(fonts)
+            .config(AppConfig::default())
             .build();
         let (_hud, _models) = install_preview_host(&mut app, &shared);
         app.step();

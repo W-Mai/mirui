@@ -2,7 +2,6 @@ use super::HOUSING_ART;
 use super::controls::build_widgets;
 use super::render::{ScopeWaveScratch, scope_grid_render, scope_view};
 use super::state::ScopeModel;
-use crate::app::plugins::StdInstantClockPlugin;
 use crate::ecs::DeltaTimeMs;
 use crate::gallery::demos::instruments::register_fonts;
 use crate::prelude::*;
@@ -27,18 +26,17 @@ where
     app.compose(parent, register_fonts());
     app.add_resource(ScopeWaveScratch::default());
     let model = app.add_model(ScopeModel::default()).finish();
-    app.add_plugin(StdInstantClockPlugin)
-        .add_plugin(
-            crate::app::plugins::ImageResourcesPlugin::empty()
-                .with_mirx_with(
-                    "signal_scope_housing",
-                    HOUSING_ART,
-                    housing_texture_options(),
-                )
-                .expect("bundled signal scope housing art"),
-        )
-        .with_widget(scope_grid_render::view())
-        .with_widget(scope_view())
-        .add_system(scope_animation_system::system(model.clone()));
+    app.add_plugin(
+        crate::app::plugins::ImageResourcesPlugin::empty()
+            .with_mirx_with(
+                "signal_scope_housing",
+                HOUSING_ART,
+                housing_texture_options(),
+            )
+            .expect("bundled signal scope housing art"),
+    )
+    .with_widget(scope_grid_render::view())
+    .with_widget(scope_view())
+    .add_system(scope_animation_system::system(model.clone()));
     app.compose(parent, build_widgets(model));
 }

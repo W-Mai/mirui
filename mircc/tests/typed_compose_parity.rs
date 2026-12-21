@@ -561,13 +561,11 @@ fn bound_values_follow_the_model_like_native() {
     assert!(has_function(&module, "tracking#bind"));
     let dx = 3;
     let mut native: Headless = App::headless(80, 40);
-    native.with_default_systems();
     let native_root = native.spawn_root().id();
     let meter = native.add_model(module::Meter::new()).finish();
     native.compose(native_root, module::tracking(meter.clone(), dx));
 
     let mut vm: Headless = App::headless(80, 40);
-    vm.with_default_systems();
     let vm_root = vm.spawn_root().id();
     let id = vm.load_module(&module).unwrap().id();
     VmRuntime::mount(&mut vm.world, vm_root, id, "tracking", &[Val::i32(dx)]).unwrap();
@@ -604,13 +602,11 @@ fn branches_follow_the_model_like_native() {
     assert!(has_function(&module, "choosing#select"));
     for wide in [true, false] {
         let mut native: Headless = App::headless(80, 40);
-        native.with_default_systems();
         let native_root = native.spawn_root().id();
         let meter = native.add_model(module::Meter::new()).finish();
         native.compose(native_root, module::choosing(meter.clone(), wide));
 
         let mut vm: Headless = App::headless(80, 40);
-        vm.with_default_systems();
         let vm_root = vm.spawn_root().id();
         let id = vm.load_module(&module).unwrap().id();
         VmRuntime::mount(&mut vm.world, vm_root, id, "choosing", &[Val::bool(wide)]).unwrap();
@@ -659,13 +655,11 @@ fn matches_follow_the_model_like_native() {
     assert!(has_function(&module, "matching#select"));
     for (k, wide) in [(0, true), (0, false), (2, false), (5, true), (11, false)] {
         let mut native: Headless = App::headless(80, 40);
-        native.with_default_systems();
         let native_root = native.spawn_root().id();
         let meter = native.add_model(module::Meter::new()).finish();
         native.compose(native_root, module::matching(meter.clone(), k, wide));
 
         let mut vm: Headless = App::headless(80, 40);
-        vm.with_default_systems();
         let vm_root = vm.spawn_root().id();
         let id = vm.load_module(&module).unwrap().id();
         let args = [Val::i32(k), Val::bool(wide)];
@@ -706,12 +700,10 @@ fn bound_patterns_build_like_native() {
     assert!(has_function(&module, "binding#select"));
     for (k, wide) in [(2, true), (2, false), (4, true), (4, false), (7, true)] {
         let mut native: Headless = App::headless(80, 40);
-        native.with_default_systems();
         let native_root = native.spawn_root().id();
         native.compose(native_root, module::binding(k, wide));
 
         let mut vm: Headless = App::headless(80, 40);
-        vm.with_default_systems();
         let vm_root = vm.spawn_root().id();
         let id = vm.load_module(&module).unwrap().id();
         let args = [Val::i32(k), Val::bool(wide)];
@@ -740,13 +732,11 @@ fn prop_parameters_read_like_native() {
     assert!(has_function(&module, "propped#select"));
     for (size, on) in [(0, true), (3, false)] {
         let mut native: Headless = App::headless(80, 40);
-        native.with_default_systems();
         let native_root = native.spawn_root().id();
         let meter = native.add_model(module::Meter::new()).finish();
         native.compose(native_root, module::propped(meter.clone(), size, on));
 
         let mut vm: Headless = App::headless(80, 40);
-        vm.with_default_systems();
         let vm_root = vm.spawn_root().id();
         let id = vm.load_module(&module).unwrap().id();
         let args = [Val::i32(size), Val::bool(on)];
@@ -791,7 +781,6 @@ fn inline_handlers_keep_match_bindings_like_native() {
     assert!(has_function(&module, "pressing_rebound#select"));
     let by = 2;
     let mut native: Headless = App::headless(80, 40);
-    native.with_default_systems();
     native.add_resource(mirui::ecs::MonoClock::manual(0));
     let native_root = native.spawn_root().id();
     let meter = native.add_model(module::Meter::new()).finish();
@@ -799,7 +788,6 @@ fn inline_handlers_keep_match_bindings_like_native() {
     native.step();
 
     let mut vm: Headless = App::headless(80, 40);
-    vm.with_default_systems();
     vm.add_resource(mirui::ecs::MonoClock::manual(0));
     let vm_root = vm.spawn_root().id();
     let id = vm.load_module(&module).unwrap().id();
@@ -874,7 +862,6 @@ fn taps_record_like_native<F, R>(
     assert!(has_function(&module, &format!("{name}#capture")), "{name}");
     let values = [1, 2, 3, 4, 5];
     let mut native: Headless = App::headless(80, 40);
-    native.with_default_systems();
     native.add_resource(mirui::ecs::MonoClock::manual(0));
     let native_root = native.spawn_root().id();
     let meter = native.add_model(module::Meter::new()).finish();
@@ -883,7 +870,6 @@ fn taps_record_like_native<F, R>(
     native.step();
 
     let mut vm: Headless = App::headless(80, 40);
-    vm.with_default_systems();
     vm.add_resource(mirui::ecs::MonoClock::manual(0));
     let vm_root = vm.spawn_root().id();
     let id = vm.load_module(&module).unwrap().id();
@@ -980,7 +966,6 @@ fn presses_match_native<F, R>(
     assert!(has_function(&module, &format!("{name}#on")));
     let by = 2;
     let mut native: Headless = App::headless(80, 40);
-    native.with_default_systems();
     let native_root = native.spawn_root().id();
     let meter = native.add_model(module::Meter::new()).finish();
     native.compose(native_root, compose(meter.clone(), by));
@@ -988,7 +973,6 @@ fn presses_match_native<F, R>(
     native.step();
 
     let mut vm: Headless = App::headless(80, 40);
-    vm.with_default_systems();
     let vm_root = vm.spawn_root().id();
     let id = vm.load_module(&module).unwrap().id();
     VmRuntime::mount(&mut vm.world, vm_root, id, name, &[Val::i32(by)]).unwrap();
@@ -1081,7 +1065,6 @@ fn module_event_handlers_run_like_native() {
     assert!(has_function(&module, "pinging#on"));
     let by = 2;
     let mut native: Headless = App::headless(80, 40);
-    native.with_default_systems();
     native.add_resource(mirui::ecs::MonoClock::manual(0));
     let native_root = native.spawn_root().id();
     let meter = native.add_model(module::Meter::new()).finish();
@@ -1089,7 +1072,6 @@ fn module_event_handlers_run_like_native() {
     native.step();
 
     let mut vm: Headless = App::headless(80, 40);
-    vm.with_default_systems();
     vm.add_resource(mirui::ecs::MonoClock::manual(0));
     let vm_root = vm.spawn_root().id();
     let id = vm.load_module(&module).unwrap().id();
@@ -1133,7 +1115,6 @@ fn gestures_match_native<F, R>(
     assert!(has_function(&module, &format!("{name}#on")));
     for by in [2, 5] {
         let mut native: Headless = App::headless(80, 40);
-        native.with_default_systems();
         native.add_resource(mirui::ecs::MonoClock::manual(0));
         let native_root = native.spawn_root().id();
         let meter = native.add_model(module::Meter::new()).finish();
@@ -1141,7 +1122,6 @@ fn gestures_match_native<F, R>(
         native.step();
 
         let mut vm: Headless = App::headless(80, 40);
-        vm.with_default_systems();
         vm.add_resource(mirui::ecs::MonoClock::manual(0));
         let vm_root = vm.spawn_root().id();
         let id = vm.load_module(&module).unwrap().id();
@@ -1208,7 +1188,6 @@ fn a_tap_that_switches_a_match_arm_reaches_the_new_arm_like_native() {
     let module = compile_with(&typed(), module::SOURCE).unwrap();
     let by = 1;
     let mut native: Headless = App::headless(80, 40);
-    native.with_default_systems();
     native.add_resource(mirui::ecs::MonoClock::manual(0));
     let native_root = native.spawn_root().id();
     let meter = native.add_model(module::Meter::new()).finish();
@@ -1216,7 +1195,6 @@ fn a_tap_that_switches_a_match_arm_reaches_the_new_arm_like_native() {
     native.step();
 
     let mut vm: Headless = App::headless(80, 40);
-    vm.with_default_systems();
     vm.add_resource(mirui::ecs::MonoClock::manual(0));
     let vm_root = vm.spawn_root().id();
     let id = vm.load_module(&module).unwrap().id();

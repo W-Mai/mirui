@@ -575,7 +575,6 @@ mod tests {
             let flush: fn(&[u8], crate::types::PhysicalRect) = |_, _| {};
             let backend = FramebufSurface::with_format(60, 30, ColorFormat::RGBA8888, flush);
             let mut app = App::new(backend);
-            app.with_default_systems();
             let root = app.spawn_root().id();
             app.compose(root, fixture());
             app.set_root(root);

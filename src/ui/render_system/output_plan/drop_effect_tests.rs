@@ -92,7 +92,7 @@ fn effect_scene(origin_x: i32, origin_y: i32) {
 
 fn test_app(origin: (i32, i32), budget: usize) -> TestApp {
     let mut app = App::builder(FramebufSurface::headless(24, 24))
-        .with_config(AppConfig::default().with_offscreen_pool_budget(budget))
+        .config(AppConfig::default().offscreen_pool_budget(budget))
         .build();
     let root = app.spawn_root().bg_color(BLACK).id();
     app.compose(root, effect_scene(origin.0, origin.1));

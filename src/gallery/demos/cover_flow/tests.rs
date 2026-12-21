@@ -33,7 +33,6 @@ fn layout_system_tracks_live_viewport() {
     use crate::ui::render_system::try_update_layout;
 
     let mut app = crate::app::App::headless(640, 360);
-    app.with_default_systems();
     let root = app.spawn_root().id();
     app.compose(root, build_widgets(640, 360));
     app.set_root(root);

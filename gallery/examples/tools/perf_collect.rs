@@ -14,7 +14,7 @@ mod glass;
 mod gpu;
 
 use mirui::anim::ease;
-use mirui::app::plugins::{PerfReportPlugin, StdInstantClockPlugin};
+use mirui::app::plugins::PerfReportPlugin;
 use mirui::input::event::scroll::{ScrollAxis, ScrollConfig, ScrollOffset};
 use mirui::input::event::sim::{SimAction, SimTimeline, sim_timeline_system};
 use mirui::prelude::*;
@@ -92,9 +92,7 @@ fn main() {
     let backend = SlowSurface::new(SdlSurface::new("perf collect", 320, 320), 50);
 
     let mut app = App::new(backend);
-    app.with_default_systems();
 
-    app.add_plugin(StdInstantClockPlugin);
     app.add_plugin(PerfReportPlugin::new(60).with_perfetto_writer("/tmp/mirui-perf.ndjson"));
 
     app.add_system(sim_timeline_system::system());

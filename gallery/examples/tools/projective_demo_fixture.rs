@@ -28,7 +28,7 @@ where
     B: Surface,
     F: RendererFactory<B>,
 {
-    app.with_default_systems().add_resource(DeltaTimeMs(16));
+    app.add_resource(DeltaTimeMs(16));
     let root = app.spawn_root().id();
     match demo {
         Demo::FlipCard => flip_card::setup_app(app, root),

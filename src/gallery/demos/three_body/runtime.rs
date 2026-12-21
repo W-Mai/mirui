@@ -1,7 +1,6 @@
 use super::composition::build_widgets;
 use super::render::field_view;
 use super::state::Orbit;
-use crate::app::plugins::StdInstantClockPlugin;
 use crate::prelude::*;
 
 /// One step of the simulation every 16 ms.
@@ -16,7 +15,6 @@ where
     F: RendererFactory<B>,
 {
     crate::gallery::showcase_theme::install_sample(app);
-    app.add_plugin(StdInstantClockPlugin);
     app.with_widget(field_view());
     let orbit = app.add_model(Orbit::default()).finish();
     app.add_timer(step::timer(orbit.clone()));

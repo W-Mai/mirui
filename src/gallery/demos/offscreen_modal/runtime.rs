@@ -5,7 +5,6 @@ use super::composition::build_widgets;
 #[cfg(feature = "std")]
 use super::state::ModeToggle;
 #[cfg(feature = "std")]
-use crate::app::plugins::StdInstantClockPlugin;
 #[cfg(feature = "std")]
 use crate::ecs::Entity;
 #[cfg(feature = "std")]
@@ -27,6 +26,5 @@ where
     app.add_system(modal_slide_system::system());
     app.add_system(mode_toggle_system::system());
     app.add_system(fps_readout_system::system());
-    app.add_plugin(StdInstantClockPlugin);
     app.compose(parent, build_widgets());
 }

@@ -114,12 +114,10 @@ fn hit_test_and_wants_pointer_and_keyboard_report_active_ui_capture() {
 #[test]
 fn manual_mono_clock_drives_independent_app_instances_without_globals() {
     let mut app_a = App::headless(32, 32);
-    app_a.with_default_systems();
     app_a.add_resource(MonoClock::manual(1_000_000_000));
     app_a.spawn_root().id();
 
     let mut app_b = App::headless(32, 32);
-    app_b.with_default_systems();
     app_b.add_resource(MonoClock::manual(5_000_000_000));
     app_b.spawn_root().id();
 

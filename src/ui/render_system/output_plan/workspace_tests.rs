@@ -20,7 +20,7 @@ const SHARED_BUDGET: usize = 2 * SMALL_BYTES + LARGE_BYTES + LARGE_BYTES;
 
 fn test_app(width: u16, height: u16, budget: usize) -> TestApp {
     App::builder(FramebufSurface::headless(width, height))
-        .with_config(AppConfig::default().with_offscreen_pool_budget(budget))
+        .config(AppConfig::default().offscreen_pool_budget(budget))
         .build()
 }
 

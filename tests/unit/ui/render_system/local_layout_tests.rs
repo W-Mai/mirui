@@ -206,7 +206,6 @@ fn programmatic_scroll_motion_and_its_idle_state_skip_layout_and_text_preparatio
 #[test]
 fn local_scope_preserves_geometry_hits_scroll_events_and_dirty_pixels() {
     let mut app = App::headless(120, 90);
-    app.with_default_systems();
     let root = app.spawn_root().id();
     let calls = Rc::new(Cell::new(0));
     let observed = calls.clone();

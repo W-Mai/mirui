@@ -178,8 +178,7 @@ fn a_typed_color_moves_by_a_native_transition() {
     ));
     let module = mirvm::Module::from_mirx(bytes).expect("verify");
     let mut app = App::headless(64, 64);
-    app.with_default_systems()
-        .add_resource(MonoClock::manual(0));
+    app.add_resource(MonoClock::manual(0));
     app.world
         .insert_resource(VmRuntime::new().with_native_api::<ext::AnimTest>().unwrap());
     let root = app.spawn_root().id();
@@ -231,8 +230,7 @@ fn reading_another_kind_than_bound_records_nothing() {
     ));
     let module = mirvm::Module::from_mirx(bytes).expect("verify");
     let mut app = App::headless(64, 64);
-    app.with_default_systems()
-        .add_resource(MonoClock::manual(0));
+    app.add_resource(MonoClock::manual(0));
     app.world
         .insert_resource(VmRuntime::new().with_native_api::<ext::AnimTest>().unwrap());
     let root = app.spawn_root().id();

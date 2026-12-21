@@ -11,8 +11,6 @@ pub mod perf_report;
 #[cfg(feature = "persistence")]
 mod persistence;
 pub mod resources;
-#[cfg(feature = "std")]
-pub mod std_clock;
 mod style_sheet;
 
 #[cfg(feature = "audio")]
@@ -28,5 +26,3 @@ pub use perf_report::{
     PerfReport, PerfReportPlugin, PerfettoLineSink, SystemPerfSnapshot, SystemStat,
 };
 pub use resources::ResourcePlugin;
-#[cfg(feature = "std")]
-pub use std_clock::StdInstantClockPlugin;

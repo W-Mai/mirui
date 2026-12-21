@@ -17,7 +17,6 @@ use crate::ui::{Children, Hidden, HitTarget};
 
 fn fixture() -> World {
     let mut app = App::headless(480, 320);
-    app.with_default_systems();
     let root = app.spawn_root().id();
     setup_app(&mut app, root);
     ViewRegistry::reconcile_observations(&mut app.world);
@@ -301,7 +300,6 @@ fn a_refused_tap_says_why_until_it_runs_out() {
 #[test]
 fn keys_drive_the_dial_the_flight_and_the_dialog() {
     let mut app = App::headless(480, 320);
-    app.with_default_systems();
     let root = app.spawn_root().id();
     setup_app(&mut app, root);
     let model = model_handle(&app.world);

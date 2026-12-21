@@ -998,9 +998,8 @@ mod tests {
             compute_snapshot(&mut st, Rect::new(0, 0, 800, 520), false)
         };
         let mut app = App::builder(FramebufSurface::headless(800, 520))
-            .with_config(AppConfig::default())
+            .config(AppConfig::default())
             .build();
-        app.with_default_systems();
         app.with_widget(asset_backdrop_view::view());
         let model = app
             .add_model(AssetCanvasModel::from_snapshot(initial_snap))

@@ -1,6 +1,5 @@
 use super::composition::build_widgets;
 use super::motion::IconScale;
-use crate::app::plugins::StdInstantClockPlugin;
 use crate::prelude::*;
 
 #[cfg(feature = "std")]
@@ -11,6 +10,5 @@ where
 {
     crate::gallery::showcase_theme::install_sample(app);
     app.add_system(IconScale::system());
-    app.add_plugin(StdInstantClockPlugin);
     app.compose(parent, build_widgets());
 }

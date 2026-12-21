@@ -88,7 +88,7 @@ fn public_text_measure_preserves_fractional_logical_pixels_across_scales() {
     let font = Font::from_mirx("Nearby", 12, MENU).unwrap();
     for scale in [Fixed::ONE, Fixed::from_ratio(3, 2), Fixed::from_int(2)] {
         let mut app = App::builder(FramebufSurface::with_scale(128, 128, scale, |_, _| {}))
-            .with_fonts(FontManager::new(
+            .fonts(FontManager::new(
                 mirui::core::cache::MaxSize::Unbound,
                 font.clone(),
             ))
@@ -156,9 +156,8 @@ fn cached_reactive_paragraphs_repaint_without_geometry_subscribers() {
         let mut app = App::builder(mirui::surface::framebuf::FramebufSurface::headless(
             128, 160,
         ))
-        .with_fonts(FontManager::new(mirui::core::cache::MaxSize::Unbound, font))
+        .fonts(FontManager::new(mirui::core::cache::MaxSize::Unbound, font))
         .build();
-        app.with_default_systems();
         let root = app.spawn_root().bg_color(Color::rgb(0, 0, 0)).id();
         let document = app.add_model(Document { text: "A\nB" }).finish();
         app.compose(root, label(document.clone(), size));
@@ -231,7 +230,6 @@ fn changing_enlarged_text_repaints_ink_outside_its_auto_height() {
         (Fixed::from_ratio(3, 2), 192, 120),
     ] {
         let mut app = App::new(FramebufSurface::with_scale(width, height, scale, |_, _| {}));
-        app.with_default_systems();
         let root = app
             .spawn_root()
             .bg_color(Color::rgb(0, 0, 0))
@@ -287,7 +285,7 @@ fn offscreen_text_keeps_auto_overhang_and_clips_fixed_height() {
     use mirui::ui::OffscreenRender;
     for fixed in [false, true] {
         let mut app = App::builder(FramebufSurface::headless(96, 64))
-            .with_config(AppConfig::default().with_offscreen_pool_budget(64 * 1024))
+            .config(AppConfig::default().offscreen_pool_budget(64 * 1024))
             .build();
         let root = app
             .spawn_root()

@@ -97,7 +97,6 @@ where
     F: RendererFactory<B>,
 {
     #[cfg(feature = "std")]
-    app.add_plugin(crate::app::plugins::StdInstantClockPlugin);
     let model = app.add_model(GlassModel::default()).finish();
     app.with_widget(glass_render::view());
     app.compose(parent, build_widgets(model));

@@ -54,10 +54,8 @@ where
     app.with_widget(life_render::view());
     #[cfg(feature = "std")]
     {
-        use crate::app::plugins::StdInstantClockPlugin;
         use crate::prelude::plugin::FpsSummaryPlugin;
-        app.add_plugin(StdInstantClockPlugin)
-            .add_plugin(FpsSummaryPlugin::default());
+        app.add_plugin(FpsSummaryPlugin::default());
     }
     app.add_system(life_step_system::system());
     app.add_timer(life_tick::timer());

@@ -44,10 +44,7 @@ mod tests {
                 Fixed::from_int(i32::from(scale_int)),
                 (|_, _| {}) as fn(&[u8], crate::types::PhysicalRect),
             );
-            let mut app = App::builder(surface)
-                .with_config(AppConfig::default())
-                .build();
-            app.with_default_systems();
+            let mut app = App::builder(surface).config(AppConfig::default()).build();
             let held = Signal::new(false);
             let held_ui = held.clone();
             let root = app.spawn_root().bg_color(Color::rgb(12, 14, 18)).id();

@@ -87,7 +87,7 @@ fn failure_probe(probe: component!(), paint: paint!()) {
 
 fn app(width: u16, height: u16, outputs: bool) -> TestApp {
     let mut app = App::builder(FramebufSurface::headless(width, height))
-        .with_config(AppConfig::default().with_offscreen_pool_budget(if outputs { 256 } else { 0 }))
+        .config(AppConfig::default().offscreen_pool_budget(if outputs { 256 } else { 0 }))
         .build();
     app.with_widget(request_probe::view())
         .with_widget(failure_probe::view());

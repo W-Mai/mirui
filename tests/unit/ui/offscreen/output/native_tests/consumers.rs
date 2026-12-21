@@ -76,7 +76,7 @@ fn panel() -> (Entity, Entity, Entity, Entity) {
 fn consumer_native_priority_preserves_every_mandatory_source_and_single_execution() {
     for (budget, native_consumer) in [(native_bytes() + 128, true), (native_bytes(), false)] {
         let mut app = App::builder(FramebufSurface::headless(16, 16))
-            .with_config(AppConfig::default().with_offscreen_pool_budget(budget))
+            .config(AppConfig::default().offscreen_pool_budget(budget))
             .build();
         app.with_widget(producer::view())
             .with_widget(preview::view());
@@ -135,7 +135,7 @@ fn differently_sized_dependency() -> (Entity, Entity) {
 #[test]
 fn native_support_is_queried_for_each_real_layout_without_a_capability_probe() {
     let mut app = App::builder(FramebufSurface::headless(16, 16))
-        .with_config(AppConfig::default().with_offscreen_pool_budget(4096))
+        .config(AppConfig::default().offscreen_pool_budget(4096))
         .build();
     app.with_widget(producer::view())
         .with_widget(preview::view());
@@ -165,7 +165,7 @@ fn native_support_is_queried_for_each_real_layout_without_a_capability_probe() {
 fn actual_native_allocation_cannot_consume_the_protected_dependency_capacity() {
     let budget = native_bytes() + 128;
     let mut app = App::builder(FramebufSurface::headless(16, 16))
-        .with_config(AppConfig::default().with_offscreen_pool_budget(budget))
+        .config(AppConfig::default().offscreen_pool_budget(budget))
         .build();
     app.with_widget(producer::view())
         .with_widget(preview::view());
@@ -197,7 +197,7 @@ fn actual_native_allocation_cannot_consume_the_protected_dependency_capacity() {
 #[test]
 fn native_metadata_allocation_failure_keeps_the_existing_admission_path() {
     let mut app = App::builder(FramebufSurface::headless(16, 16))
-        .with_config(AppConfig::default().with_offscreen_pool_budget(4096))
+        .config(AppConfig::default().offscreen_pool_budget(4096))
         .build();
     app.with_widget(producer::view())
         .with_widget(preview::view());
@@ -246,7 +246,7 @@ type SharedApp = crate::app::App<
 
 fn shared_app(budget: usize) -> SharedApp {
     let mut app = App::builder(FramebufSurface::headless(32, 32))
-        .with_config(AppConfig::default().with_offscreen_pool_budget(budget))
+        .config(AppConfig::default().offscreen_pool_budget(budget))
         .build();
     app.with_widget(producer::view())
         .with_widget(preview::view());
@@ -329,7 +329,7 @@ fn cpu_preference_keeps_a_reusable_native_source_when_replacement_has_no_spare_c
 #[test]
 fn dependency_consumers_sample_native_outputs_and_cpu_effects_read_each_revision_once() {
     let mut app = App::builder(FramebufSurface::headless(16, 16))
-        .with_config(AppConfig::default().with_offscreen_pool_budget(4096))
+        .config(AppConfig::default().offscreen_pool_budget(4096))
         .build();
     app.with_widget(producer::view())
         .with_widget(preview::view());

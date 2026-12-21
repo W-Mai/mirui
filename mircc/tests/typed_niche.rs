@@ -136,14 +136,12 @@ fn instances_build_the_native_tree() {
     let module = typed_module();
     for k in [1, 6] {
         let mut native: Headless = App::headless(320, 480);
-        native.with_default_systems();
         native.install(module::setup);
         let native_root = native.spawn_root().id();
         let shelf = native.add_model(module::Shelf::new()).finish();
         native.compose(native_root, module::panel(shelf.clone(), k));
 
         let mut vm: Headless = App::headless(320, 480);
-        vm.with_default_systems();
         let vm_root = vm.spawn_root().id();
         let id = vm.load_module(&module).unwrap().id();
         vm.install_module(id).unwrap();

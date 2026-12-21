@@ -327,7 +327,6 @@ fn all_fourteen_model_list_operations_match_native() {
     let module = compile(ops_mod::SOURCE).unwrap_or_else(|e| panic!("compile failed: {e}"));
 
     let mut native: Headless = App::headless(240, 240);
-    native.with_default_systems();
     let native_root = native.spawn_root().id();
     let shelf = native.add_model(ops_mod::Shelf::new()).finish();
     shelf.run_all_ops();
@@ -337,7 +336,6 @@ fn all_fourteen_model_list_operations_match_native() {
     native.step();
 
     let mut vm: Headless = App::headless(240, 240);
-    vm.with_default_systems();
     let vm_root = vm.spawn_root().id();
     let id = vm.load_module(&module).unwrap().id();
     let slot = vm.module_model_slot(id, "Shelf").unwrap();
@@ -518,13 +516,11 @@ fn reactive_list_walk_matches_native_and_preserves_sibling_entities() {
     );
 
     let mut native: Headless = App::headless(320, 480);
-    native.with_default_systems();
     let native_root = native.spawn_root().id();
     let board = native.add_model(walk_mod::Board::new()).finish();
     native.compose(native_root, walk_mod::board_view(board.clone()));
 
     let mut vm: Headless = App::headless(320, 480);
-    vm.with_default_systems();
     let vm_root = vm.spawn_root().id();
     let id = vm.load_module(&module).unwrap().id();
     let slot = vm.module_model_slot(id, "Board").unwrap();

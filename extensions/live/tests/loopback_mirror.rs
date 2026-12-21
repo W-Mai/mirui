@@ -209,7 +209,6 @@ fn full_bidirectional_session_over_tcp_socket() {
         );
 
         let mut app = App::headless(128, 128);
-        app.with_default_systems();
         app.add_resource(MonoClock::manual(0));
 
         let mut limits = LiveLimits::desktop();
@@ -469,7 +468,6 @@ fn a_new_hello_discards_only_the_incomplete_upload() {
 fn transfer_watchdog_aborts_stalled_upload_and_recovers() {
     let (host_pipe, dev_pipe) = memory_pipe_pair();
     let mut app = App::headless(128, 128);
-    app.with_default_systems();
     app.add_resource(MonoClock::manual(0));
 
     let mut limits = LiveLimits::mcu_256k();
@@ -549,7 +547,6 @@ fn stale_frames_and_replayed_receipts_never_replace_the_live_generation() {
     };
     let (host_pipe, dev_pipe) = memory_pipe_pair();
     let mut app = App::headless(128, 128);
-    app.with_default_systems();
     app.add_resource(MonoClock::manual(0));
     let mut device = LiveHost::new(Link::new(dev_pipe))
         .with_module_storage(mirui::core::storage::MemoryStorage::new(), 0);
@@ -740,7 +737,6 @@ fn warmed_model_polls_and_deltas_do_not_allocate_snapshots() {
     let mut host = HostClient::new(Link::new(host_pipe));
     let mut device = LiveHost::new(Link::new(dev_pipe));
     let mut app = App::headless(128, 128);
-    app.with_default_systems();
     app.add_resource(MonoClock::manual(0));
     device.attach(&mut app);
     app.spawn_root().id();
@@ -822,7 +818,6 @@ fn check_native_rejection(profile: mirvm::NativeProfile, partial: bool) {
     let mut host = HostClient::new(Link::new(host_pipe));
     let mut device = LiveHost::new(Link::new(dev_pipe));
     let mut app = App::headless(128, 128);
-    app.with_default_systems();
     app.add_resource(MonoClock::manual(0));
     let runtime = device.attach_with_profile(&mut app, profile);
     runtime.set_vm_limits(VmLimits::mcu_standard());
@@ -936,7 +931,6 @@ fn a_dedicated_preview_releases_project_caches_only_after_validation() {
         .with_module_storage(mirui::core::storage::MemoryStorage::new(), 0);
     let mut host = HostClient::new(Link::new(host_pipe)).with_poll_sleep(Duration::ZERO);
     let mut app = App::headless(128, 128);
-    app.with_default_systems();
     app.add_resource(MonoClock::manual(0));
     device.attach(&mut app);
     app.spawn_root().id();
@@ -954,7 +948,6 @@ fn a_dedicated_preview_releases_project_caches_only_after_validation() {
     let mut preview = LivePreview::new(app, |host: &mut LiveHost<Link>, backend| {
         builds.set(builds.get() + 1);
         let mut app = App::new(backend);
-        app.with_default_systems();
         app.add_resource(MonoClock::manual(0));
         host.attach(&mut app);
         app
@@ -1044,7 +1037,6 @@ fn a_dedicated_preview_can_reclaim_its_world_and_recover_an_interrupted_edit() {
     let mut device = LiveHost::new(Link::new(dev_pipe)).with_free_heap_fn(move || probe.get());
     let mut host = HostClient::new(Link::new(host_pipe)).with_poll_sleep(Duration::ZERO);
     let mut app = App::headless(128, 128);
-    app.with_default_systems();
     app.add_resource(MonoClock::manual(0));
     app.add_resource(PreviewHeap(free.clone()));
     device.attach(&mut app);
@@ -1085,7 +1077,6 @@ fn a_dedicated_preview_can_reclaim_its_world_and_recover_an_interrupted_edit() {
         rebuilds += 1;
         let mut app = App::new(backend);
         app.add_resource(PreviewHeap(free.clone()));
-        app.with_default_systems();
         app.add_resource(MonoClock::manual(0));
         host.attach(&mut app);
         app
@@ -1196,7 +1187,6 @@ fn commit_and_selection_require_the_requested_preview_to_present() {
     use mirui_live::wire::{SelectPreview, StatusCode, WireMessage};
     let (host_pipe, dev_pipe) = memory_pipe_pair();
     let mut app = App::headless(128, 128);
-    app.with_default_systems();
     app.add_resource(MonoClock::manual(0));
     let mut device = LiveHost::new(Link::new(dev_pipe))
         .with_module_storage(mirui::core::storage::MemoryStorage::new(), 0);
@@ -1386,7 +1376,6 @@ fn repeated_edits_keep_only_one_mounted_entry_and_distinguish_same_function_prev
     use mirui_live::wire::{SelectPreview, StatusCode, WireMessage};
     let (host_pipe, dev_pipe) = memory_pipe_pair();
     let mut app = App::headless(128, 128);
-    app.with_default_systems();
     app.add_resource(MonoClock::manual(0));
     let mut device = LiveHost::new(Link::new(dev_pipe))
         .with_module_storage(mirui::core::storage::MemoryStorage::new(), 0);
@@ -1491,7 +1480,6 @@ pub fn preview_main(state: model!(RichState)) -> Entity {
     let mut host = HostClient::new(Link::new(host_pipe)).with_poll_sleep(Duration::ZERO);
     let mut device = LiveHost::new(Link::new(dev_pipe));
     let mut app = App::headless(128, 128);
-    app.with_default_systems();
     app.add_resource(MonoClock::manual(0));
     device.attach(&mut app);
     app.spawn_root().id();

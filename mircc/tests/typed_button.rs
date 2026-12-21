@@ -127,14 +127,12 @@ fn buttons_build_and_follow_like_native() {
     let module = typed_module();
     for k in [0, 7] {
         let mut native: Headless = App::headless(80, 40);
-        native.with_default_systems();
         native.world.insert_resource(sheet());
         let native_root = native.spawn_root().id();
         let meter = native.add_model(module::Meter::new()).finish();
         native.compose(native_root, module::buttons(meter.clone(), k));
 
         let mut vm: Headless = App::headless(80, 40);
-        vm.with_default_systems();
         vm.world.insert_resource(sheet());
         let vm_root = vm.spawn_root().id();
         let id = vm.load_module(&module).unwrap().id();

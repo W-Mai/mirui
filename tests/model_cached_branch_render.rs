@@ -263,7 +263,7 @@ fn first_nested_bounded_text_branch_switch_reuses_full_frame_storage() {
         },
     };
     let mut app = App::builder(FramebufSurface::headless(128, 96))
-        .with_config(AppConfig::default().with_text_layout_capacity(capacity))
+        .config(AppConfig::default().text_layout_capacity(capacity))
         .build();
     let root = app.spawn_root().id();
     let mode = app.add_model(Mode { selected: 0 }).finish();
@@ -422,7 +422,7 @@ fn cached_branch_routes_taps_and_reveals_hidden_state_without_rebuilding() {
         },
     };
     let mut app = App::builder(FramebufSurface::headless(128, 96))
-        .with_config(AppConfig::default().with_text_layout_capacity(capacity))
+        .config(AppConfig::default().text_layout_capacity(capacity))
         .build();
     let root = app.spawn_root().id();
     let state = app

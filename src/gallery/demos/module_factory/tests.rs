@@ -202,7 +202,6 @@ fn settle<B: Surface, F: RendererFactory<B>>(app: &mut App<B, F>, modal_open: bo
 fn every_page_order_and_dialog_reads_cleanly_in_both_languages() {
     for locale in [Locale::EnUs, Locale::ZhCn] {
         let mut app = App::headless(480, 320);
-        app.with_default_systems();
         app.world.resource::<I18n>().unwrap().set_locale(locale);
         let root = app.spawn_root().id();
         setup_app(&mut app, root);
@@ -283,7 +282,6 @@ fn tap_at<B: Surface, F: RendererFactory<B>>(app: &mut App<B, F>, root: Entity, 
 #[test]
 fn order_tiles_browse_and_the_start_button_loads() {
     let mut app = App::headless(480, 320);
-    app.with_default_systems();
     let root = app.spawn_root().id();
     setup_app(&mut app, root);
     app.render().unwrap();
@@ -306,7 +304,6 @@ fn order_tiles_browse_and_the_start_button_loads() {
 #[test]
 fn a_finished_order_shows_its_stars_and_the_next_one_is_one_tap() {
     let mut app = App::headless(480, 320);
-    app.with_default_systems();
     let root = app.spawn_root().id();
     setup_app(&mut app, root);
     app.render().unwrap();

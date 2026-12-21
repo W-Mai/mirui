@@ -52,10 +52,10 @@ fn capacity() -> TextLayoutCapacity {
 #[test]
 fn bounded_text_match_switches_without_layout_allocations_and_reports_overflow() {
     let config = AppConfig::default()
-        .with_text_layout_limits(TextLayoutLimits::HOST.with_cache_bytes(64 * 1024))
-        .with_text_layout_capacity(capacity());
+        .text_layout_limits(TextLayoutLimits::HOST.with_cache_bytes(64 * 1024))
+        .text_layout_capacity(capacity());
     let mut app = App::builder(FramebufSurface::headless(64, 64))
-        .with_config(config)
+        .config(config)
         .build();
     let root = app.spawn_root().id();
     let mode = app.add_model(Mode { selected: 0 }).finish();
@@ -186,11 +186,11 @@ fn bounded_text_match_switches_without_layout_allocations_and_reports_overflow()
 #[test]
 fn failed_bounded_reservation_preserves_existing_app_cache() {
     let config = AppConfig::default()
-        .with_text_layout_capacity(capacity())
-        .with_text_layout_limits(TextLayoutLimits::HOST.with_cache_bytes(9 * 1024));
+        .text_layout_capacity(capacity())
+        .text_layout_limits(TextLayoutLimits::HOST.with_cache_bytes(9 * 1024));
     let build = |config| {
         App::builder(FramebufSurface::headless(64, 64))
-            .with_config(config)
+            .config(config)
             .try_build()
     };
     let mut app = build(config).unwrap();
@@ -203,7 +203,7 @@ fn failed_bounded_reservation_preserves_existing_app_cache() {
         ..capacity()
     };
     assert!(matches!(
-        build(config.with_text_layout_capacity(oversized)),
+        build(config.text_layout_capacity(oversized)),
         Err(AppConfigError::Text(TextLayoutError::CacheBudget { .. }))
     ));
     let root = app.spawn_root().id();

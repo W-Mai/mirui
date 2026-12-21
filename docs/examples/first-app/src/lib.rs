@@ -1,4 +1,3 @@
-use mirui::app::plugins::StdInstantClockPlugin;
 use mirui::core::cache::MaxSize;
 use mirui::core::persistence::PersistencePlugin;
 use mirui::core::storage::StorageHandle;
@@ -61,8 +60,6 @@ pub fn install<B: Surface, F: RendererFactory<B>>(
     storage: Option<StorageHandle>,
 ) -> Option<TasksHandle> {
     app.with_theme(palette::book(app.theme().id().as_str() == "dark"));
-    app.with_default_systems();
-    app.add_plugin(StdInstantClockPlugin);
     //~focus-start:ch1
     //~add-start:ch1
     let root = app.spawn_root().id();
@@ -138,8 +135,6 @@ pub fn install_named_recipe<B: Surface, F: RendererFactory<B>>(
     storage: Option<StorageHandle>,
 ) {
     app.with_theme(palette::book(app.theme().id().as_str() == "dark"));
-    app.with_default_systems();
-    app.add_plugin(StdInstantClockPlugin);
     recipes::install_recipe(app, recipe, reduced, storage);
 }
 

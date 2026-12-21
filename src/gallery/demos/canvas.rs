@@ -1,7 +1,6 @@
 extern crate alloc;
 
 #[cfg(feature = "std")]
-use crate::app::plugins::StdInstantClockPlugin;
 #[cfg(feature = "std")]
 use crate::prelude::plugin::FpsSummaryPlugin;
 use crate::prelude::*;
@@ -185,8 +184,7 @@ where
     B: Surface,
     F: RendererFactory<B>,
 {
-    app.add_plugin(StdInstantClockPlugin)
-        .add_plugin(FpsSummaryPlugin::default());
+    app.add_plugin(FpsSummaryPlugin::default());
     crate::gallery::showcase_theme::install_sample(app);
     let state = app.add_model(CanvasDemoState::new()).finish();
     app.add_system(paint_canvas::system(state.clone()));
@@ -202,7 +200,6 @@ mod tests {
     #[test]
     fn canvas_demo_renders_and_updates_each_frame() {
         let mut app = App::headless(480, 320);
-        app.with_default_systems();
         let root = app.spawn_root().id();
         setup_app(&mut app, root);
         app.step();

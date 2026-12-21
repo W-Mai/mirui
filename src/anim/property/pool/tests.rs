@@ -500,7 +500,7 @@ fn steady_state_and_retargets_reuse_all_track_storage() {
 #[test]
 fn app_registers_one_property_system_and_completes_tracks_when_motion_is_reduced() {
     let mut app = crate::app::App::headless(10, 10);
-    app.with_default_systems().with_default_systems();
+    app.enable_default_systems().enable_default_systems();
     let entity = app.world.spawn_empty();
     app.world.insert(entity, Style::default());
     let transition = Transition::tween(100, &ease::LINEAR);

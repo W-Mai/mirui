@@ -28,7 +28,6 @@ fn generated_masks_and_paths_keep_static_storage_and_pixel_identity() {
 fn view_callbacks_resolve_their_own_model_without_global_widget_ids() {
     use crate::input::event::input::{InputEvent, PointerKind};
     let mut app = App::headless(760, 520);
-    app.with_default_systems();
     // A custom palette keeps the shared app theme out of this routing check;
     // on the built-in themes one flip would move both switches.
     crate::gallery::showcase_theme::install(&mut app);
@@ -165,7 +164,6 @@ fn responsive_geometry_preserves_the_hit_area_and_knob_identity() {
 #[test]
 fn host_theme_sets_the_side_at_rest_and_later_changes_flip_it() {
     let mut app = App::headless(640, 480);
-    app.with_default_systems();
     app.add_resource(crate::ecs::MonoClock::new(|| {
         static TIME: core::sync::atomic::AtomicU64 = core::sync::atomic::AtomicU64::new(0);
         TIME.fetch_add(16_000_000, core::sync::atomic::Ordering::Relaxed)
@@ -205,7 +203,6 @@ type Glass = <GlassModel as crate::core::model::Model>::Handle;
 
 fn glass_app(custom: bool) -> (HeadlessApp, Glass) {
     let mut app = App::headless(640, 480);
-    app.with_default_systems();
     app.add_resource(crate::ecs::MonoClock::new(|| {
         static TIME: core::sync::atomic::AtomicU64 = core::sync::atomic::AtomicU64::new(0);
         TIME.fetch_add(16_000_000, core::sync::atomic::Ordering::Relaxed)
@@ -292,7 +289,6 @@ fn typed_pointer_delivery_animates_both_sides_and_dirty_paint_matches_full_paint
     use crate::surface::FramebufferAccess;
 
     let mut app = App::headless(640, 480);
-    app.with_default_systems();
     app.add_resource(crate::ecs::MonoClock::new(|| {
         static TIME: core::sync::atomic::AtomicU64 = core::sync::atomic::AtomicU64::new(0);
         TIME.fetch_add(16_000_000, core::sync::atomic::Ordering::Relaxed)

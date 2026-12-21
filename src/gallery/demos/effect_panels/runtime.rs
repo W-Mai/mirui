@@ -11,10 +11,8 @@ where
     B: Surface,
     F: RendererFactory<B>,
 {
-    use crate::app::plugins::StdInstantClockPlugin;
     app.add_plugin(crate::gallery::play::font::PlayFontPlugin);
-    app.add_plugin(StdInstantClockPlugin)
-        .add_system(animate_color_flash::system())
+    app.add_system(animate_color_flash::system())
         .add_system(BlurPan::system())
         .add_system(ShadowOffset::system())
         .add_system(GlowPulse::system());

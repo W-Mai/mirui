@@ -1,7 +1,7 @@
 //! SDL GPU rendering with static panels, an image, and a draggable label.
 //! The label uses Model-bound position properties and typed drag callbacks.
 
-use mirui::app::plugins::{CacheReportPlugin, FpsSummaryPlugin, StdInstantClockPlugin};
+use mirui::app::plugins::{CacheReportPlugin, FpsSummaryPlugin};
 use mirui::prelude::*;
 use mirui::surface::sdl_gpu::{SdlGpuRendererFactory, SdlGpuSurface};
 use mirui::ui::property::prop;
@@ -53,10 +53,9 @@ fn sized(width: i32, height: i32) -> Style {
 fn main() {
     let backend = SdlGpuSurface::new("mirui SDL GPU — drag me", 640, 480).expect("SDL GPU surface");
     let mut app = App::builder(backend)
-        .with_factory(SdlGpuRendererFactory::new())
+        .renderer(SdlGpuRendererFactory::new())
         .build();
-    app.add_plugin(StdInstantClockPlugin)
-        .add_plugin(FpsSummaryPlugin::default())
+    app.add_plugin(FpsSummaryPlugin::default())
         .add_plugin(mirui::app::plugins::ImageResourcesPlugin::default())
         .add_plugin(CacheReportPlugin::new(120));
     let root = app

@@ -67,7 +67,6 @@ fn placed_ground_uses_the_flight_camera_depth_and_live_materials() {
     use mirui_sprite_stack::{HeightField, TerrainCell, TerrainGrid};
     const COLORS: [Color; 2] = [Color::rgb(255, 0, 255), Color::rgb(0, 255, 0)];
     let mut app = App::headless(128, 128);
-    app.with_default_systems();
     let root = app.spawn_root().id();
     let game = crate::setup_compact_app(&mut app, root);
     let grid = TerrainGrid::finite([1, 1], Fixed::from_int(24)).unwrap();
@@ -184,7 +183,6 @@ fn the_flight_view_draws_placed_atlases_and_both_sparse_coverage_modes() {
         SpriteStackAsset::from_mirx(include_bytes!("../../../assets/jet.mirx")).unwrap(),
     );
     let mut app = App::headless(128, 128);
-    app.with_default_systems();
     let root = app.spawn_root().id();
     let game = crate::setup_compact_app(&mut app, root);
     use mirui::core::model::ModelHandle;

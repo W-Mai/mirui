@@ -110,10 +110,9 @@ where
     B: crate::surface::Surface,
     F: crate::app::RendererFactory<B>,
 {
-    use crate::app::plugins::{ImageResourcesPlugin, StdInstantClockPlugin};
+    use crate::app::plugins::ImageResourcesPlugin;
     crate::gallery::showcase_theme::install_sample(app);
-    app.add_plugin(StdInstantClockPlugin)
-        .add_plugin(ImageResourcesPlugin::default());
+    app.add_plugin(ImageResourcesPlugin::default());
     app.compose(parent, build_widgets());
 }
 
@@ -130,7 +129,6 @@ mod tests {
     #[test]
     fn every_composite_mode_has_one_image_sample() {
         let mut app = App::headless(720, 360);
-        app.with_default_systems();
         let root = app.spawn_root().id();
         app.compose(root, build_widgets());
 
@@ -141,7 +139,6 @@ mod tests {
     fn samples_wrap_without_leaving_supported_viewports() {
         for (width, height) in [(320, 568), (480, 320), (1024, 640)] {
             let mut app = App::headless(width, height);
-            app.with_default_systems();
             let root = app.spawn_root().id();
             app.compose(root, build_widgets());
             app.set_root(root);
@@ -173,7 +170,6 @@ mod tests {
     fn samples_reflow_between_landscape_and_portrait() {
         fn sample_rows(width: u16, height: u16) -> usize {
             let mut app = App::headless(width, height);
-            app.with_default_systems();
             let root = app.spawn_root().id();
             app.compose(root, build_widgets());
             app.set_root(root);

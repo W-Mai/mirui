@@ -126,7 +126,6 @@ mod tests {
     #[test]
     fn hosts_run_around_each_painted_frame() {
         let mut app = App::headless(16, 16);
-        app.with_default_systems();
         app.spawn_root().id();
         app.world.insert_resource(Log::default());
         PaintPhaseHosts::install::<Probe>(&mut app.world);

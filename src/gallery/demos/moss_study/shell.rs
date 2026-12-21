@@ -8,7 +8,6 @@ use super::render::{SEED_CARD_LEFT, SEED_CARD_TOP, modal_frame, modal_render, su
 use super::state::{MossModalSurface, MossSurface};
 use super::style::{ACTIVE, BACKGROUND, BOARD, CONTROL, MUTED, TEXT};
 #[cfg(feature = "std")]
-use crate::app::plugins::StdInstantClockPlugin;
 use crate::core::i18n::{Locale, locale};
 use crate::gallery::play::font::GameFontPlugin;
 use crate::gallery::play::moss::{MossModal, MossModel, MossTool};
@@ -582,7 +581,6 @@ where
     F: RendererFactory<B>,
 {
     #[cfg(feature = "std")]
-    app.add_plugin(StdInstantClockPlugin);
     app.add_plugin(GameFontPlugin);
     #[cfg(feature = "persistence")]
     install_persistence(app);

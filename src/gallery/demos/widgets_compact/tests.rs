@@ -13,7 +13,6 @@ use crate::ui::{ComputedRect, Theme};
 #[test]
 fn compact_widgets_fit_and_render_at_native_size() {
     let mut app = App::headless(VIEWPORT.0, VIEWPORT.1);
-    app.with_default_systems();
     let root = app.spawn_root().id();
     install(&mut app, root);
     app.set_root(root);
@@ -50,7 +49,6 @@ fn compact_widgets_fit_and_render_at_native_size() {
 #[test]
 fn compact_progress_tracks_slider_events_without_polling() {
     let mut app = App::headless(VIEWPORT.0, VIEWPORT.1);
-    app.with_default_systems();
     let root = app.spawn_root().id();
     install(&mut app, root);
     app.set_root(root);
@@ -84,7 +82,6 @@ fn compact_progress_tracks_slider_events_without_polling() {
 
 fn compact_layout(width: u16, height: u16) -> (crate::types::Rect, crate::types::Rect) {
     let mut app = App::headless(width, height);
-    app.with_default_systems();
     let root = app.spawn_root().id();
     install(&mut app, root);
     app.set_root(root);
@@ -115,7 +112,6 @@ fn compact_widgets_reflow_between_portrait_and_landscape() {
 #[test]
 fn compact_widgets_reflow_after_live_viewport_changes() {
     let mut app = App::headless(128, 128);
-    app.with_default_systems();
     let root = app.spawn_root().id();
     install(&mut app, root);
     app.set_root(root);
@@ -148,7 +144,6 @@ fn compact_widgets_reflow_after_live_viewport_changes() {
 #[test]
 fn compact_tabs_keep_distinct_pages_and_a_bounded_virtual_pool() {
     let mut app = App::headless(VIEWPORT.0, VIEWPORT.1);
-    app.with_default_systems();
     let root = app.spawn_root().id();
     install(&mut app, root);
     app.set_root(root);
@@ -202,7 +197,6 @@ fn compact_tabs_keep_distinct_pages_and_a_bounded_virtual_pool() {
 #[test]
 fn automation_requires_its_registered_targets() {
     let mut app = App::headless(VIEWPORT.0, VIEWPORT.1);
-    app.with_default_systems();
     let root = app.spawn_root().id();
     assert!(app.compose(root, automation()).is_none());
 
@@ -220,7 +214,7 @@ fn automation_requires_its_registered_targets() {
 #[test]
 fn compact_theme_buttons_replace_the_active_theme() {
     let mut app = App::headless(VIEWPORT.0, VIEWPORT.1);
-    app.with_default_systems().with_theme(Theme::dark());
+    app.with_theme(Theme::dark());
     let root = app.spawn_root().id();
     install(&mut app, root);
     app.set_root(root);

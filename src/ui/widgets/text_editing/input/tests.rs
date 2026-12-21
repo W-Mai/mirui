@@ -254,7 +254,7 @@ fn checked_edit_separates_committed_content_from_failed_notification_delivery() 
     use crate::input::event::{EventCapacity, runtime};
     use crate::prelude::*;
     let mut app = App::builder(FramebufSurface::headless(32, 32))
-        .with_config(AppConfig::default().with_event_capacity(EventCapacity::new()))
+        .config(AppConfig::default().event_capacity(EventCapacity::new()))
         .build();
     app.world.insert_resource(Notices::default());
     let root = app.spawn_root().id();
@@ -288,7 +288,7 @@ fn clipboard_edit_does_not_retry_when_only_notifications_exhaust_their_budget() 
     use crate::input::event::EventCapacity;
     use crate::prelude::*;
     let mut app = App::builder(FramebufSurface::headless(32, 32))
-        .with_config(AppConfig::default().with_event_capacity(EventCapacity::new()))
+        .config(AppConfig::default().event_capacity(EventCapacity::new()))
         .build();
     app.add_resource(Notices::default());
     let root = app.spawn_root().id();

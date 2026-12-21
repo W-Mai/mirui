@@ -136,13 +136,11 @@ fn components(world: &World) -> Vec<String> {
 fn apps() -> (Headless, Entity, Headless, Entity, mirvm::ModelSlotId) {
     let module = typed_module();
     let mut native: Headless = App::headless(100, 80);
-    native.with_default_systems();
     let native_root = native.spawn_root().id();
     let seen = native.add_model(module::Seen::new()).finish();
     native.compose(native_root, module::panel(seen));
 
     let mut vm: Headless = App::headless(100, 80);
-    vm.with_default_systems();
     let vm_root = vm.spawn_root().id();
     let id = vm.load_module(&module).unwrap().id();
     let slot = vm.module_model_slot(id, "Seen").unwrap();

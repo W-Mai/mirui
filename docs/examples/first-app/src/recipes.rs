@@ -139,7 +139,7 @@ impl Recipe {
             Self::EffectsGlass => 1024 * 1024,
             _ => 0,
         };
-        mirui::app::AppConfig::default().with_offscreen_pool_budget(bytes)
+        mirui::app::AppConfig::default().offscreen_pool_budget(bytes)
     }
 
     pub fn needs_storage(self) -> bool {

@@ -249,12 +249,15 @@ impl<B: DefaultRenderer> App<B, B::Factory> {
 pub type HeadlessFlush = fn(&[u8], PhysicalRect);
 
 impl App<crate::surface::framebuf::FramebufSurface<HeadlessFlush>, SwRendererFactory> {
-    /// In-memory `App` for tests and snapshots. No-op flush, no
-    /// event source.
+    /// In-memory `App` for tests and snapshots. Installs standard default systems
+    /// without a wall clock (fixed 16 ms steps per `tick`, or explicit timestamps
+    /// once `advance_ms` / `advance_clock_ns` is called).
     pub fn headless(width: u16, height: u16) -> Self {
-        Self::new(crate::surface::framebuf::FramebufSurface::headless(
+        Self::builder(crate::surface::framebuf::FramebufSurface::headless(
             width, height,
         ))
+        .without_clock()
+        .build()
     }
 
     /// Resize the headless framebuffer and synchronize viewport geometry.
@@ -375,7 +378,7 @@ impl<B: Surface, F: RendererFactory<B>> App<B, F> {
     }
 
     /// Replace the running app's font manager and invalidate Text and TextInput layouts.
-    /// Use [`AppBuilder::with_fonts`] for the initial manager. Editing an installed
+    /// Use [`AppBuilder::fonts`] for the initial manager. Editing an installed
     /// manager directly does not automatically schedule layout or drawing.
     pub fn set_fonts(&mut self, fonts: crate::render::font::FontManager) {
         self.world.insert_resource(fonts);
@@ -391,7 +394,7 @@ impl<B: Surface, F: RendererFactory<B>> App<B, F> {
     /// Failure leaves the existing cache and pending tree requirements intact.
     /// After a failed tree reservation, increase the byte limit here and call
     /// [`Self::prepare_text_layout`] again. Set startup limits with
-    /// [`AppConfig::with_text_layout_limits`].
+    /// [`AppConfig::text_layout_limits`].
     pub fn set_text_layout_limits(
         &mut self,
         limits: crate::text::TextLayoutLimits,
@@ -784,9 +787,10 @@ impl<B: Surface, F: RendererFactory<B>> App<B, F> {
         }
     }
 
-    /// Enable the default systems once per app. Scroll inertia joins the
-    /// schedule when both the defaults and a scrolling view are installed.
-    pub fn with_default_systems(&mut self) -> &mut Self {
+    /// Enable the default systems once per app (animations, timers, delta-time,
+    /// i18n, hover, press, and scroll inertia). Installed automatically unless
+    /// [`AppBuilder::without_default_systems`] was called.
+    pub fn enable_default_systems(&mut self) -> &mut Self {
         if self.defaults.enabled {
             return self;
         }
@@ -822,18 +826,27 @@ impl<B: Surface, F: RendererFactory<B>> App<B, F> {
     /// Register a plugin. Runs `plugin.build(ctx)` immediately, then stores
     /// the instance so later lifecycle hooks (pre/post_render, on_event,
     /// on_quit) can be dispatched to it.
-    pub fn add_plugin<P: Plugin + 'static>(&mut self, mut plugin: P) -> &mut Self {
+    pub fn add_plugin<P: Plugin + 'static>(&mut self, plugin: P) -> &mut Self {
+        self.install_boxed_plugin(Box::new(plugin));
+        self
+    }
+
+    /// Borrow a backend-independent [`PluginContext`] for manual plugin setup or testing.
+    pub fn plugin_context(&mut self) -> PluginContext<'_> {
         let viewport = self.backend.viewport();
-        let mut ctx = PluginContext::new(
+        PluginContext::new(
             &mut self.world,
             &mut self.systems,
             &mut self.defaults,
             &mut self.timing,
             viewport,
-        );
+        )
+    }
+
+    pub(super) fn install_boxed_plugin(&mut self, mut plugin: Box<dyn Plugin>) {
+        let mut ctx = self.plugin_context();
         plugin.build(&mut ctx);
-        self.plugins.push(Box::new(plugin));
-        self
+        self.plugins.push(plugin);
     }
 
     /// Return the shared audio controls when an audio output plugin is installed.

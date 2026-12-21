@@ -18,7 +18,6 @@ use crate::ui::{ComputedRect, Parent};
 
 fn fixture_at(width: u16, height: u16) -> World {
     let mut app = App::headless(width, height);
-    app.with_default_systems();
     let root = app.spawn_root().id();
     setup_app(&mut app, root);
     ViewRegistry::reconcile_observations(&mut app.world);
@@ -134,7 +133,6 @@ fn large_phone_scroll_repaints_the_destination_content() {
     use crate::ui::dirty::Dirty;
 
     let mut app = App::headless(422, 600);
-    app.with_default_systems();
     let root = app.spawn_root().id();
     setup_app(&mut app, root);
     app.set_root(root);

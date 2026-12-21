@@ -138,7 +138,7 @@ fn source_app_with_config(
     config: mirui::app::AppConfig,
 ) -> Headless {
     let mut app = App::builder(FramebufSurface::headless(32, 32))
-        .with_config(config)
+        .config(config)
         .build();
     app.add_plugin(
         ImageResourcesPlugin::empty()

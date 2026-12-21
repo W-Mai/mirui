@@ -247,7 +247,7 @@ pub fn render_mirx_asset_preview_rgba(bytes: &[u8]) -> Result<(u16, u16, Vec<u8>
         let w: u16 = 160;
         let h: u16 = 120;
         let mut app = App::builder(FramebufSurface::headless(w, h))
-            .with_config(AppConfig::default().with_offscreen_pool_budget(2 * 1024 * 1024))
+            .config(AppConfig::default().offscreen_pool_budget(2 * 1024 * 1024))
             .build();
         app.add_plugin(SpriteStackPlugin);
         let handle = mirui::core::cache::Handle::new(asset);
@@ -951,15 +951,14 @@ impl<B: Surface, F: RendererFactory<B>> PlaygroundHost<B, F> {
         fonts.add_static(FontToken::Mono, base_font);
         fonts.add_static(FontToken::FALLBACK, fallback_font);
         let mut app = App::builder(surface)
-            .with_factory(factory)
-            .with_config(AppConfig::default().with_offscreen_pool_budget(4 * 1024 * 1024))
-            .with_fonts(fonts)
+            .renderer(factory)
+            .config(AppConfig::default().offscreen_pool_budget(4 * 1024 * 1024))
+            .fonts(fonts)
             .try_build()
             .map_err(|e| format!("playground settings {e:?}"))?;
         app.register_theme(palette::studio(true));
         app.register_theme(palette::studio(false));
         app.with_theme(palette::studio(dark));
-        app.with_default_systems();
         app.add_resource(MonoClock::manual(0));
         app.add_plugin(SpriteStackPlugin);
 
@@ -2357,7 +2356,7 @@ pub fn render_preview_variant_rgba(
     };
 
     let mut builder = App::builder(FramebufSurface::headless(w, h))
-        .with_config(AppConfig::default().with_offscreen_pool_budget(2 * 1024 * 1024));
+        .config(AppConfig::default().offscreen_pool_budget(2 * 1024 * 1024));
     let limits = &mirx::reader::PayloadLimits::HOST;
     if let Ok(base_font) = Font::from_mirx_with("Geist Studio", 12, UI_FONT_MIRX, limits) {
         let fonts = FontManager::new(MaxSize::Unbound, base_font.clone());
@@ -2366,11 +2365,10 @@ pub fn render_preview_variant_rgba(
         if let Ok(fb) = Font::from_mirx_with("MiSans Studio", 12, FALLBACK_CJK_MIRX, limits) {
             fonts.add_static(FontToken::FALLBACK, fb);
         }
-        builder = builder.with_fonts(fonts);
+        builder = builder.fonts(fonts);
     }
     let mut app = builder.build();
     app.with_theme(theme);
-    app.with_default_systems();
     app.add_resource(MonoClock::manual(0));
     app.add_plugin(SpriteStackPlugin);
     app.add_plugin(AudioPlugin::new(SilentAudioSink::default(), &TONE_BANK));
@@ -2512,7 +2510,6 @@ mod tests {
         let compiled = Compiler::new().compile_str(source).unwrap();
         let module = Module::from_mrvm(compiled.mrvm_bytes).unwrap();
         let mut app = App::headless(40, 20);
-        app.with_default_systems();
         app.add_resource(MonoClock::manual(0));
         let root = app.spawn_root().id();
         let handle = app.load_module(&module).unwrap();

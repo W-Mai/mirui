@@ -418,6 +418,8 @@ fn pacing_covers_idle_failed_and_successful_ticks_without_stopping_systems() {
 #[test]
 fn host_updates_and_platform_redraws_do_not_advance_each_other() {
     let (mut app, _) = fixture();
+    // Explicitly test pacing with no clock installed before attaching the mock clock.
+    app.world.remove_resource::<crate::ecs::MonoClock>();
     NOW.set(0);
     app.world.insert_resource(TickCount::default());
     app.add_system(count_ticks::system());

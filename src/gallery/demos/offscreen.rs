@@ -18,5 +18,5 @@ pub const DEMO_SIZE: crate::gallery::DemoSize = crate::gallery::DemoSize::at_mos
 
 pub fn app_builder<B: crate::surface::Surface>(surface: B) -> crate::app::AppBuilder<B> {
     crate::app::App::builder(surface)
-        .with_config(crate::app::AppConfig::default().with_offscreen_pool_budget(512 * 1024))
+        .config(crate::app::AppConfig::default().offscreen_pool_budget(512 * 1024))
 }

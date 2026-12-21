@@ -8,7 +8,7 @@ fn custom_renderer_starts_with_an_empty_multi_tap_tracker() {
     let flush: HeadlessFlush = |_buf, _area| {};
     let surface = crate::surface::framebuf::FramebufSurface::new(8, 8, flush);
     let app = App::builder(surface)
-        .with_factory(SwRendererFactory::projective())
+        .renderer(SwRendererFactory::projective())
         .build();
 
     assert!(

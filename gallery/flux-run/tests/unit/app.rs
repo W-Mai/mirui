@@ -15,7 +15,6 @@ fn hash(frame: &Texture<'_>) -> u32 {
 #[test]
 fn headless_game_uses_the_same_scene_for_title_play_and_restart() {
     let mut app = App::headless(128, 128);
-    app.with_default_systems();
     let root = app.spawn_root().id();
     let model = setup_compact_app(&mut app, root);
     assert!(!app.tick());
@@ -43,7 +42,6 @@ fn compact_autoplay_fills_the_display_and_rotates_the_camera() {
     use mirui_sprite_stack::StackViewport;
 
     let mut app = App::headless(128, 128);
-    app.with_default_systems();
     let root = app.spawn_root().id();
     let model = setup_compact_app(&mut app, root);
     model.set_autoplay(true);
@@ -78,7 +76,6 @@ fn keyboard_and_touch_steer_relative_to_the_viewport() {
         (PhysicalKey::ArrowRight, Control::Right, [1, -1]),
     ] {
         let mut app = App::headless(128, 128);
-        app.with_default_systems();
         let root = app.spawn_root().id();
         let model = setup_compact_app(&mut app, root);
         model.update(|state| {
@@ -106,7 +103,6 @@ fn near_color(a: Color, b: Color, tol: u8) -> bool {
 fn hud_draws_lettering_and_lit_ocean_harbor_in_both_host_themes() {
     for (width, height) in [(128, 128), (320, 300), (800, 600)] {
         let mut app = App::headless(width, height);
-        app.with_default_systems();
         let root = app.spawn_root().id();
         let model = install(&mut app, root, width == 128);
         model.start(Mode::Manual);
@@ -149,7 +145,6 @@ fn hud_draws_lettering_and_lit_ocean_harbor_in_both_host_themes() {
 fn session_panels_leave_the_viewport_and_zoom_in_place() {
     for (width, height) in [(128, 128), (320, 300), (800, 600)] {
         let mut app = App::headless(width, height);
-        app.with_default_systems();
         let root = app.spawn_root().id();
         let model = install(&mut app, root, width == 128);
         let mut initial = None;
@@ -183,7 +178,6 @@ fn session_panels_leave_the_viewport_and_zoom_in_place() {
 #[test]
 fn camera_changes_retarget_smoothly_and_keep_up_in_screen_space() {
     let mut app = App::headless(320, 300);
-    app.with_default_systems();
     let root = app.spawn_root().id();
     let model = setup_app(&mut app, root);
     model.update(|state| {

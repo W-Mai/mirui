@@ -35,14 +35,12 @@ fn native_and_vm_build_the_same_slot_tree() {
     let module = Module::from_mrvm(compiled.mrvm_bytes).unwrap();
 
     let mut aot = App::headless(320, 480);
-    aot.with_default_systems();
     aot.install(native::setup);
     let aot_root = aot.spawn_root().id();
     let shelf = aot.add_model(native::Shelf::new()).finish();
     aot.compose(aot_root, native::panel(shelf));
 
     let mut vm = App::headless(320, 480);
-    vm.with_default_systems();
     let vm_root = vm.spawn_root().id();
     let id = vm.load_module(&module).unwrap().id();
     vm.install_module(id).unwrap();

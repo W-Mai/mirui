@@ -16,7 +16,6 @@ const SONG: &str = "---\ntitle: Practice\nkey: C\nbpm: 96.5\ntime: 4/4\nstrum: p
 fn lyric_follow_uses_its_actual_viewport_and_reveals_the_next_reading_window() {
     use crate::prelude::*;
     let mut app = test_app(128, 128);
-    app.with_default_systems();
     app.add_resource(MonoClock::new(|| 0));
     let root = app.spawn_root().id();
     let session = install(&mut app, root);
@@ -185,7 +184,6 @@ fn the_sounding_chord_begins_on_the_fixed_needle() {
     use crate::prelude::*;
     use crate::surface::FramebufferAccess;
     let mut app = test_app(128, 128);
-    app.with_default_systems();
     app.add_resource(MonoClock::new(|| 0));
     let root = app.spawn_root().id();
     let session = install(&mut app, root);
@@ -277,7 +275,6 @@ fn a_chord_starts_over_the_first_letter_or_character_of_its_lyric() {
     // would start 6px to the left.
     for lyrics in ["[Come] [Go] | [All] night", "[跟]着[节]拍 | [回]到起点"] {
         let mut app = test_app(128, 128);
-        app.with_default_systems();
         app.add_resource(MonoClock::new(|| 0));
         let root = app.spawn_root().id();
         let session = install(&mut app, root);
@@ -379,7 +376,6 @@ fn incremental_musical_scroll_matches_full_redraw_at_onsets_and_overflow() {
     use crate::prelude::*;
     use crate::surface::FramebufferAccess;
     let mut app = test_app(128, 128);
-    app.with_default_systems();
     app.add_resource(MonoClock::new(|| 0));
     let root = app.spawn_root().id();
     let session = install(&mut app, root);
@@ -782,7 +778,6 @@ fn shared_composition_renders_small_and_large_without_text_overflow() {
     use crate::prelude::*;
     for (width, height) in [(128, 128), (360, 480), (480, 320)] {
         let mut app = test_app(width, height);
-        app.with_default_systems();
         app.add_resource(MonoClock::new(|| 0));
         let root = app.spawn_root().id();
         let session = install(&mut app, root);
@@ -924,7 +919,6 @@ fn bundled_charset_is_complete_and_missing_glyphs_preserve_the_active_score() {
 fn all_rhythm_presentations_use_the_shared_timeline_on_the_small_display() {
     use crate::prelude::*;
     let mut app = test_app(128, 128);
-    app.with_default_systems();
     app.add_resource(MonoClock::new(|| 0));
     let root = app.spawn_root().id();
     let session = install(&mut app, root);
@@ -1005,7 +999,6 @@ fn connection_feedback_survives_score_replacement_and_uses_binary_pixels() {
     use crate::prelude::*;
     use crate::surface::FramebufferAccess;
     let mut app = test_app(128, 128);
-    app.with_default_systems();
     app.add_resource(MonoClock::new(|| 0));
     let root = app.spawn_root().id();
     let session = install(&mut app, root);
@@ -1035,7 +1028,6 @@ fn resizing_reuses_entities_and_matches_direct_creation_at_every_size() {
     use crate::prelude::*;
     use crate::surface::{FramebufferAccess, framebuf::FramebufSurface};
     let mut app = test_app(320, 240);
-    app.with_default_systems();
     app.add_resource(MonoClock::new(|| 0));
     let root = app.spawn_root().id();
     let session = install(&mut app, root);
@@ -1063,7 +1055,6 @@ fn resizing_reuses_entities_and_matches_direct_creation_at_every_size() {
         let actual = actual.read_pixels().unwrap();
 
         let mut direct = test_app(width, height);
-        direct.with_default_systems();
         direct.add_resource(MonoClock::new(|| 0));
         let root = direct.spawn_root().id();
         let session = install(&mut direct, root);

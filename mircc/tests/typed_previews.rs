@@ -94,7 +94,6 @@ fn compiles_stacked_previews_sharing_one_function_and_mounts_in_vm() {
         .expect("encode mirx");
     let mut app = App::headless(240, 160);
     app.add_resource(MonoClock::manual(0));
-    app.with_default_systems();
     let module = Module::from_mirx(mirx_bytes).expect("parse mirx module");
     let handle = app.load_module(&module).expect("load module");
 

@@ -8,7 +8,6 @@ use super::style::{
     RACK_PITCH, RACK_Y, TEXT, cell_origin, eighths,
 };
 #[cfg(feature = "std")]
-use crate::app::plugins::StdInstantClockPlugin;
 use crate::core::i18n::{Locale, Phrase, locale};
 use crate::gallery::play::font::GameFontPlugin;
 use crate::gallery::play::tidal::{
@@ -1100,7 +1099,6 @@ where
     F: RendererFactory<B>,
 {
     #[cfg(feature = "std")]
-    app.add_plugin(StdInstantClockPlugin);
     app.add_plugin(GameFontPlugin);
     app.with_widget(surface_render::view())
         .with_widget(modal_render::view());

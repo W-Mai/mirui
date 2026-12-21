@@ -3,7 +3,6 @@ use super::composition::build_widgets;
 use super::state::{ThemeCycle, cycle, dark_with_accent};
 use crate::anim::ease;
 #[cfg(feature = "std")]
-use crate::app::plugins::StdInstantClockPlugin;
 use crate::input::event::sim::{SimAction, SimTimeline};
 #[cfg(feature = "std")]
 use crate::prelude::plugin::{FpsSummaryPlugin, InputFeedbackPlugin};
@@ -40,7 +39,6 @@ where
 {
     app.add_plugin(InputFeedbackPlugin::default());
     app.add_plugin(crate::gallery::play::font::PlayFontPlugin);
-    app.add_plugin(StdInstantClockPlugin);
     app.add_plugin(FpsSummaryPlugin::default());
     app.add_plugin(crate::app::plugins::ImageResourcesPlugin::default());
     let autoplay = std::env::var("MIRUI_SIM_OFF").ok().as_deref() != Some("1");

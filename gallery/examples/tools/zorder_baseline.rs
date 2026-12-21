@@ -37,7 +37,7 @@ fn overlapping_squares() -> (Entity, Entity) {
 fn main() {
     let backend = SdlSurface::new("zorder_baseline", 240, 240);
     let mut app = App::new(backend);
-    app.with_default_systems().with_theme(Theme::dark());
+    app.with_theme(Theme::dark());
 
     let root = app
         .spawn_root()

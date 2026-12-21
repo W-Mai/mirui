@@ -254,7 +254,6 @@ fn compose_corners_match_native() {
     );
 
     let mut native: Headless = App::headless(240, 260);
-    native.with_default_systems();
     install_themes(&mut native);
     native.install(module::setup);
     let native_root = native.spawn_root().id();
@@ -262,7 +261,6 @@ fn compose_corners_match_native() {
     native.compose(native_root, module::panel(state.clone()));
 
     let mut vm: Headless = App::headless(240, 260);
-    vm.with_default_systems();
     install_themes(&mut vm);
     let vm_root = vm.spawn_root().id();
     let id = vm.load_module(&module).unwrap().id();

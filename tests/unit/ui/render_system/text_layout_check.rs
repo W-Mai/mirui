@@ -996,7 +996,7 @@ fn input_layout_failure_is_reported_before_paint() {
     }
     let mut app =
         crate::app::App::builder(crate::surface::framebuf::FramebufSurface::headless(96, 48))
-            .with_config(crate::app::AppConfig::default().with_text_layout_limits(
+            .config(crate::app::AppConfig::default().text_layout_limits(
                 crate::text::TextLayoutLimits {
                     text_bytes: 2,
                     ..crate::text::TextLayoutLimits::default()

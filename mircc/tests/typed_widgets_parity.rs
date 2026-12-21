@@ -222,7 +222,6 @@ fn tabbar_canvas_image_mirror_and_lazy_list_match_native_state_and_pixels() {
     let module = typed_module();
 
     let mut native: Headless = App::headless(120, 100);
-    native.with_default_systems();
     native.add_resource(image_manager());
     let native_root = native.spawn_root().id();
     let demo = native.add_model(module::Demo::new()).finish();
@@ -230,7 +229,6 @@ fn tabbar_canvas_image_mirror_and_lazy_list_match_native_state_and_pixels() {
     native.add_system(module::paint_canvas::system());
 
     let mut vm: Headless = App::headless(120, 100);
-    vm.with_default_systems();
     vm.add_resource(image_manager());
     let vm_root = vm.spawn_root().id();
     let handle = vm.load_module(&module).unwrap();
@@ -380,13 +378,11 @@ fn builtin_icons_and_icon_widget_match_native_pixels() {
     );
 
     let mut native: Headless = App::headless(120, 32);
-    native.with_default_systems();
     let native_root = native.spawn_root().id();
     let state = native.add_model(icon_module::IconDemo::new()).finish();
     native.compose(native_root, icon_module::icons_panel(state.clone()));
 
     let mut vm: Headless = App::headless(120, 32);
-    vm.with_default_systems();
     let vm_root = vm.spawn_root().id();
     let handle = vm.load_module(&module).unwrap();
     let mod_id = handle.id();

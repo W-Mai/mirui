@@ -163,11 +163,10 @@ pub(super) fn run() -> Result<(), String> {
             let font = Font::from_mirx("MIRUI Play", 12, font_bytes)
                 .map_err(|error| format!("font: {error}"))?;
             App::builder(backend)
-                .with_fonts(FontManager::new(mirui::core::cache::MaxSize::Unbound, font))
+                .fonts(FontManager::new(mirui::core::cache::MaxSize::Unbound, font))
         }
     };
-    let mut app = builder.with_factory(SdlGpuRendererFactory::new()).build();
-    app.with_default_systems();
+    let mut app = builder.renderer(SdlGpuRendererFactory::new()).build();
     app.add_resource(MonoClock::new(|| 0));
     let root = app.spawn_root().ignore_safe_area().id();
     let mut counter = None;

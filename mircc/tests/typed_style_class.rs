@@ -152,14 +152,12 @@ fn runs_like_native<F, R>(
     let module = typed_module();
     for k in [0, 9] {
         let mut native: Headless = App::headless(80, 40);
-        native.with_default_systems();
         native.world.insert_resource(sheet());
         let native_root = native.spawn_root().id();
         let meter = native.add_model(module::Meter::new()).finish();
         native.compose(native_root, compose(meter.clone(), k));
 
         let mut vm: Headless = App::headless(80, 40);
-        vm.with_default_systems();
         vm.world.insert_resource(sheet());
         let vm_root = vm.spawn_root().id();
         let id = vm.load_module(&module).unwrap().id();
@@ -246,14 +244,12 @@ fn compare_allocations<F, R>(
 {
     let module = typed_module();
     let mut native: Headless = App::headless(80, 40);
-    native.with_default_systems();
     native.world.insert_resource(sheet());
     let native_root = native.spawn_root().id();
     let meter = native.add_model(module::Meter::new()).finish();
     native.compose(native_root, compose(meter.clone(), 3));
 
     let mut vm: Headless = App::headless(80, 40);
-    vm.with_default_systems();
     vm.world.insert_resource(sheet());
     let vm_root = vm.spawn_root().id();
     let id = vm.load_module(&module).unwrap().id();
@@ -284,7 +280,6 @@ fn compare_allocations<F, R>(
 #[test]
 fn reloading_rebuilds_the_selected_style_constant() {
     let mut vm: Headless = App::headless(80, 40);
-    vm.with_default_systems();
     let root = vm.spawn_root().id();
     let id = vm.load_module(&typed_module()).unwrap().id();
     VmRuntime::mount(&mut vm.world, root, id, "alternating", &[Val::i32(3)]).unwrap();

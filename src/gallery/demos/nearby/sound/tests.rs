@@ -24,7 +24,6 @@ type TestApp = App<crate::surface::framebuf::FramebufSurface<fn(&[u8], PhysicalR
 
 fn fixture() -> (TestApp, model::DisplayStateHandle, RecordingSink) {
     let mut app = App::headless(640, 480);
-    app.with_default_systems();
     let sink = RecordingSink(Rc::new(RefCell::new(Vec::with_capacity(128))));
     app.add_plugin(AudioPlugin::new(sink.clone(), audio_bank()));
     let root = app.spawn_root().id();

@@ -84,7 +84,6 @@ fn build_widgets_smoke() {
 fn stage_and_arena_fit_phone_and_desktop_viewports() {
     for (width, height) in [(320, 568), (480, 320), (1024, 640)] {
         let mut app = App::headless(width, height);
-        app.with_default_systems();
         let root = app.spawn_root().id();
         setup_app(&mut app, root);
         app.set_root(root);
@@ -109,7 +108,6 @@ fn stage_and_arena_fit_phone_and_desktop_viewports() {
 #[test]
 fn bars_follow_theme_and_live_arena_bounds() {
     let mut app = App::headless(320, 568);
-    app.with_default_systems();
     let root = app.spawn_root().id();
     setup_app(&mut app, root);
     app.set_root(root);
@@ -146,7 +144,6 @@ fn bars_follow_theme_and_live_arena_bounds() {
 #[test]
 fn snapped_bar_stays_clean_until_its_pixel_position_changes() {
     let mut app = App::headless(320, 568);
-    app.with_default_systems();
     let root = app.spawn_root().id();
     setup_app(&mut app, root);
     app.set_root(root);

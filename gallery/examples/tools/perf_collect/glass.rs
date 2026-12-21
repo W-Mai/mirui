@@ -51,14 +51,13 @@ pub(super) fn run() {
             let factory = SdlGpuRendererFactory::new().with_projective_fallback(
                 mirui::render::ProjectiveFallback::new(vec![0; 2 * 1024 * 1024]),
             );
-            collect(App::builder(surface).with_factory(factory).build(), frames);
+            collect(App::builder(surface).renderer(factory).build(), frames);
         }
         _ => panic!("use --glass-sw, --glass-sdl or --glass-sdl-gpu [frames]"),
     }
 }
 
 fn collect<B: Surface, F: RendererFactory<B>>(mut app: App<B, F>, frames: usize) {
-    app.with_default_systems();
     let root = app.spawn_root().ignore_safe_area().id();
     mirui::gallery::demos::glass_light_toggle::setup_app(&mut app, root);
     app.add_resource(MonoClock::new(clock));

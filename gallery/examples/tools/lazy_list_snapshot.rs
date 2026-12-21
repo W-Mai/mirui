@@ -89,7 +89,6 @@ fn main() {
 
     let backend = FramebufSurface::with_format(W, H, ColorFormat::RGBA8888, |_, _| {});
     let mut app = App::new(backend);
-    app.with_default_systems();
 
     let root = app
         .spawn_root()

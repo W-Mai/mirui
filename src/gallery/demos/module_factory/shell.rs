@@ -13,7 +13,6 @@ use super::text::{
     SPEC_NAMES, StarRow, StatusText, TITLE, ToolLabel, modal_button_label, modal_subtitle,
 };
 #[cfg(feature = "std")]
-use crate::app::plugins::StdInstantClockPlugin;
 use crate::gallery::play::factory::{
     FactoryModal, FactoryModel, FactoryPage, FactoryTool, GRID_WIDTH, ModuleKind,
 };
@@ -999,7 +998,6 @@ where
     F: RendererFactory<B>,
 {
     #[cfg(feature = "std")]
-    app.add_plugin(StdInstantClockPlugin);
     app.add_plugin(GameFontPlugin);
     #[cfg(feature = "persistence")]
     install_persistence(app);

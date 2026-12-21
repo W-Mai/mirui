@@ -112,6 +112,11 @@ impl SwRendererFactory {
         }
     }
 
+    /// Active software rasterizer configuration.
+    pub const fn rasterizer(&self) -> SwRasterizer {
+        self.rasterizer
+    }
+
     /// Platform default software factory: [`Self::projective`] with `std`,
     /// [`Self::affine`] on `no_std`.
     pub fn platform_default() -> Self {

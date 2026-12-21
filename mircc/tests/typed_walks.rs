@@ -102,13 +102,11 @@ fn typed_module() -> Module {
 fn walks_build_and_follow_their_rows_like_native() {
     let module = typed_module();
     let mut native: Headless = App::headless(320, 480);
-    native.with_default_systems();
     let native_root = native.spawn_root().id();
     let rows = native.add_model(module::Rows::new()).finish();
     native.compose(native_root, module::panel(rows.clone()));
 
     let mut vm: Headless = App::headless(320, 480);
-    vm.with_default_systems();
     let vm_root = vm.spawn_root().id();
     let id = vm.load_module(&module).unwrap().id();
     let slot = vm.module_model_slot(id, "Rows").unwrap();

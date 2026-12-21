@@ -73,7 +73,6 @@ fn main() {
     let height = physical_extent(logical_height, scale);
     let backend = FramebufSurface::with_format(width, height, ColorFormat::RGBA8888, |_, _| {});
     let mut app = App::new(backend);
-    app.with_default_systems();
 
     let root = app
         .spawn_root()

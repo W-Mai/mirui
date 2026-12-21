@@ -6,7 +6,6 @@ use super::style::{
     body_style,
 };
 #[cfg(feature = "std")]
-use crate::app::plugins::StdInstantClockPlugin;
 use crate::core::i18n::{Locale, Phrase, locale};
 use crate::gallery::play::font::GameFontPlugin;
 use crate::gallery::play::orbit::{
@@ -1606,7 +1605,6 @@ where
     F: RendererFactory<B>,
 {
     #[cfg(feature = "std")]
-    app.add_plugin(StdInstantClockPlugin);
     app.add_plugin(GameFontPlugin);
     #[cfg(feature = "persistence")]
     match crate::gallery::play::storage::gallery_storage("mirui_orbital_mission.bin") {

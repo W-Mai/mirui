@@ -12,7 +12,6 @@ pub use composition::build_widgets;
 pub fn setup_app<B: Surface, F: RendererFactory<B>>(app: &mut App<B, F>, parent: Entity) {
     app.add_plugin(crate::gallery::play::font::PlayFontPlugin);
     #[cfg(feature = "std")]
-    app.add_plugin(crate::app::plugins::StdInstantClockPlugin);
     app.with_widget(editors::search_view::view())
         .with_widget(editors::command_view::view())
         .with_widget(editors::shared_view::view());

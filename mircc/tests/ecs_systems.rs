@@ -383,7 +383,6 @@ fn stages_extension_enchants_and_rechecks_animated_retirement_ownership() {
         .unwrap();
     let module = Module::from_mrvm(result.mrvm_bytes).unwrap();
     let mut app = App::headless(32, 20);
-    app.with_default_systems();
     app.world.insert_resource(MonoClock::manual(0));
     app.world.insert_resource(
         VmRuntime::new()

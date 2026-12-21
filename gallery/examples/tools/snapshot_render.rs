@@ -52,7 +52,6 @@ pub fn capture(
     let flush: fn(&[u8], PhysicalRect) = |_, _| {};
     let backend = FramebufSurface::with_format(width, height, ColorFormat::RGBA8888, flush);
     let mut app = make(backend).build();
-    app.with_default_systems();
 
     let root = setup(&mut app);
     app.set_root(root);

@@ -43,7 +43,7 @@ fn retained_text_branch_switch_reuses_prepared_handle_storage() {
         },
     };
     let mut app = App::builder(FramebufSurface::headless(128, 128))
-        .with_config(AppConfig::default().with_text_layout_capacity(capacity))
+        .config(AppConfig::default().text_layout_capacity(capacity))
         .build();
     let root = app.spawn_root().id();
     let mode = app.add_model(Mode { deep: false }).finish();

@@ -106,13 +106,11 @@ fn typed_module() -> Module {
 fn compose_calls_follow_their_arguments_like_native() {
     let module = typed_module();
     let mut native: Headless = App::headless(320, 480);
-    native.with_default_systems();
     let native_root = native.spawn_root().id();
     let gauge = native.add_model(module::Gauge::new()).finish();
     native.compose(native_root, module::panel(gauge.clone()));
 
     let mut vm: Headless = App::headless(320, 480);
-    vm.with_default_systems();
     let vm_root = vm.spawn_root().id();
     let id = vm.load_module(&module).unwrap().id();
     let slot = vm.module_model_slot(id, "Gauge").unwrap();

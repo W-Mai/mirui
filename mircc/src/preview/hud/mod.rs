@@ -139,12 +139,11 @@ pub fn render_studio_chrome_snapshot_with_options(
 
     let fonts = super::session::build_preview_font_manager(&[])?;
     let mut app = App::builder(FramebufSurface::headless(win_w, win_h))
-        .with_fonts(fonts)
-        .with_config(AppConfig::default())
+        .fonts(fonts)
+        .config(AppConfig::default())
         .build();
     let host_theme = studio_theme_for(shared.borrow().session.theme());
     let _ = app.set_theme(host_theme);
-    app.with_default_systems();
     app.with_widget(stage_dot_grid_view::view());
     app.with_widget(stage_bezel_view::view());
     app.with_widget(guest_viewport_view::view());

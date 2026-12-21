@@ -45,8 +45,8 @@ fn progress_bar_binds_value_changed() {
     let module =
         Module::from_mrvm(Compiler::new().compile_str(SOURCE).unwrap().mrvm_bytes).unwrap();
     let mut app = App::builder(FramebufSurface::headless(100, 8))
-        .with_config(
-            AppConfig::default().with_event_capacity(
+        .config(
+            AppConfig::default().event_capacity(
                 EventCapacity::new()
                     .commands(mirui::ecs::CommandCapacity::new().emit::<ValueChanged>(1))
                     .notifications::<ValueChanged>(1)
@@ -54,7 +54,6 @@ fn progress_bar_binds_value_changed() {
             ),
         )
         .build();
-    app.with_default_systems();
     let root = app.spawn_root().id();
     let id = app.load_module(&module).unwrap().id();
     let slot = app.module_model_slot(id, "Seen").unwrap();

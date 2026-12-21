@@ -12,7 +12,6 @@
 //! Compile with `--features perf` so trace_span emits events;
 //! otherwise it's a no-op and the breakdown stays empty.
 
-use mirui::app::plugins::StdInstantClockPlugin;
 use mirui::core::perf::{self, PerfEvent};
 use mirui::core::resource::ResourceManager;
 use mirui::ecs::Entity;
@@ -155,7 +154,6 @@ fn build_tiles<B: Surface + FramebufferAccess>(
 fn run_scene_image_heavy(count: u32, label: &str) {
     let backend = FramebufSurface::new(W, H, |_, _| {});
     let mut app = App::new(backend);
-    app.add_plugin(StdInstantClockPlugin);
     app.add_plugin(mirui::app::plugins::ImageResourcesPlugin::default());
 
     let root = build_tiles(&mut app, count, true);
@@ -179,7 +177,6 @@ fn run_scene_image_heavy(count: u32, label: &str) {
 fn run_scene_no_image(count: u32, label: &str) {
     let backend = FramebufSurface::new(W, H, |_, _| {});
     let mut app = App::new(backend);
-    app.add_plugin(StdInstantClockPlugin);
     let root = build_tiles(&mut app, count, false);
     let info = app.backend.display_info();
     let viewport = Viewport::new(info.width, info.height, Fixed::ONE);
@@ -201,7 +198,6 @@ fn run_scene_no_image(count: u32, label: &str) {
 fn run_micro_resolve() {
     let backend = FramebufSurface::new(W, H, |_, _| {});
     let mut app = App::new(backend);
-    app.add_plugin(StdInstantClockPlugin);
     app.add_plugin(mirui::app::plugins::ImageResourcesPlugin::default());
     let mgr = app
         .world
@@ -223,7 +219,6 @@ fn run_micro_resolve() {
 fn run_micro_world_resource() {
     let backend = FramebufSurface::new(W, H, |_, _| {});
     let mut app = App::new(backend);
-    app.add_plugin(StdInstantClockPlugin);
     app.add_plugin(mirui::app::plugins::ImageResourcesPlugin::default());
 
     let n_per_frame = 1000u32;

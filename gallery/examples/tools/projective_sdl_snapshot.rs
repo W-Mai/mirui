@@ -26,7 +26,7 @@ fn main() {
         SdlGpuSurface::new("mirui projective parity", WIDTH, HEIGHT).expect("SDL GPU surface");
     let factory = SdlGpuRendererFactory::new()
         .with_projective_fallback(ProjectiveFallback::new(vec![0; 2 * 1024 * 1024]));
-    let mut app = App::builder(backend).with_factory(factory).build();
+    let mut app = App::builder(backend).renderer(factory).build();
     build(&mut app, demo, frames);
 
     let texture = app

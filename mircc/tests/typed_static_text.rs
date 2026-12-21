@@ -103,13 +103,11 @@ fn non_literal_static_primary_text_matches_native() {
 
     for (n, initial_locale) in [(1, Locale::EnUs), (5, Locale::ZhCn)] {
         let mut native: Headless = App::headless(120, 120);
-        native.with_default_systems();
         native.add_resource(I18n::new(initial_locale).with_translations(TABLE));
         let native_root = native.spawn_root().id();
         native.compose(native_root, module::panel(n));
 
         let mut vm: Headless = App::headless(120, 120);
-        vm.with_default_systems();
         vm.add_resource(I18n::new(initial_locale).with_translations(TABLE));
         let vm_root = vm.spawn_root().id();
         let id = vm.load_module(&module).unwrap().id();

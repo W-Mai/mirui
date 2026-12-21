@@ -172,11 +172,10 @@ type TestApp = App<FramebufSurface<fn(&[u8], PhysicalRect)>>;
 
 fn app() -> TestApp {
     let mut app = App::builder(FramebufSurface::headless(128, 192))
-        .with_config(AppConfig::default().with_offscreen_pool_budget(100_000))
+        .config(AppConfig::default().offscreen_pool_budget(100_000))
         .build();
     app.with_widget(mirui::ui::widgets::page_view::view::<u32>())
-        .with_widget(mirui::ui::widgets::page_view::view::<mirui::api::DynValue<0>>())
-        .with_default_systems();
+        .with_widget(mirui::ui::widgets::page_view::view::<mirui::api::DynValue<0>>());
     app.world.insert_resource(MonoClock::manual(0));
     app
 }

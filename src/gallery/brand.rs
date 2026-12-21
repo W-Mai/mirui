@@ -187,7 +187,6 @@ mod tests {
         let flush: fn(&[u8], PhysicalRect) = |_, _| {};
         let backend = FramebufSurface::with_format(width, height, ColorFormat::RGBA8888, flush);
         let mut app = App::new(backend);
-        app.with_default_systems();
         install(&mut app);
         crate::gallery::showcase_theme::install(&mut app);
         if !dark {

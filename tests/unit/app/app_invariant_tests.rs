@@ -87,7 +87,7 @@ fn frame_cache_registry_includes_factory_owned_caches() {
     };
     factory.cache.entry(1).or_insert_with(|| 7);
     let mut app = App::builder(App::headless(8, 8).backend)
-        .with_factory(factory)
+        .renderer(factory)
         .build();
     app.publish_cache_stats();
     let registry = app.world.resource::<CacheRegistry>().unwrap();
@@ -810,7 +810,7 @@ fn optional_text_raster_scratch_failure_does_not_abort_frames() {
     let surface =
         crate::surface::framebuf::FramebufSurface::new(32, 32, (|_, _| {}) as HeadlessFlush);
     let mut app = App::builder(surface)
-        .with_factory(FailingScratchFactory {
+        .renderer(FailingScratchFactory {
             software: SwRendererFactory::projective(),
             fail: true,
             requested_runs: 0,
@@ -1044,10 +1044,10 @@ fn text_requirement_overflow_and_failed_preparation_are_atomic() {
 fn text_absolute_capacity_and_requirements_cannot_be_mixed() {
     let capacity = text_capacity(4, 24);
     let mut app = App::builder(crate::surface::framebuf::FramebufSurface::headless(64, 32))
-        .with_config(
+        .config(
             AppConfig::default()
-                .with_text_layout_capacity(capacity)
-                .with_text_layout_capacity(capacity),
+                .text_layout_capacity(capacity)
+                .text_layout_capacity(capacity),
         )
         .build();
     assert_eq!(app.text_layout_reservation, TextLayoutReservation::Absolute);
@@ -1113,10 +1113,10 @@ fn layout_limit_replacement_resets_path_frames_only_after_success() {
     for bounded in [false, true] {
         let mut config = AppConfig::default();
         if bounded {
-            config = config.with_text_layout_capacity(text_capacity(2, 8));
+            config = config.text_layout_capacity(text_capacity(2, 8));
         }
         let mut app = App::builder(crate::surface::framebuf::FramebufSurface::headless(64, 32))
-            .with_config(config)
+            .config(config)
             .build();
         let mut baseline = crate::render::path::Path::new();
         baseline
@@ -1370,7 +1370,7 @@ fn zero_text_requirement_is_bounded_and_rejects_later_text() {
 #[test]
 fn text_limit_failure_keeps_the_last_frame_and_recovers_in_full_and_dirty_render() {
     let mut app = App::builder(crate::surface::framebuf::FramebufSurface::headless(48, 24))
-        .with_config(crate::app::AppConfig::default().with_text_layout_limits(
+        .config(crate::app::AppConfig::default().text_layout_limits(
             crate::text::TextLayoutLimits {
                 text_bytes: 2,
                 ..crate::text::TextLayoutLimits::HOST
@@ -1502,7 +1502,7 @@ fn text_limit_failure_keeps_the_last_frame_and_recovers_in_full_and_dirty_render
 #[test]
 fn dirty_queries_distinguish_idle_damage_and_layout_failure() {
     let mut app = App::builder(crate::surface::framebuf::FramebufSurface::headless(48, 24))
-        .with_config(crate::app::AppConfig::default().with_text_layout_limits(
+        .config(crate::app::AppConfig::default().text_layout_limits(
             crate::text::TextLayoutLimits {
                 text_bytes: 2,
                 ..crate::text::TextLayoutLimits::HOST

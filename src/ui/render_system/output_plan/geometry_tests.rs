@@ -24,7 +24,7 @@ fn app() -> (TestApp, Entity) {
 
 fn app_with_budget(budget: usize) -> (TestApp, Entity) {
     let mut app = App::builder(FramebufSurface::headless(SIZE as u16, SIZE as u16))
-        .with_config(AppConfig::default().with_offscreen_pool_budget(budget))
+        .config(AppConfig::default().offscreen_pool_budget(budget))
         .build();
     let root = app.spawn_root().bg_color(BLACK).id();
     (app, root)

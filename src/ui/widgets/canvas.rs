@@ -445,7 +445,6 @@ mod tests {
     #[test]
     fn canvas_draws_primitives_clips_to_bounds_and_reuses_capacity() {
         let mut app = App::headless(80, 60);
-        app.with_default_systems();
         let root = app.spawn_root().bg_color(Color::rgb(10, 10, 10)).id();
         app.compose(root, |cx| {
             ui! {
@@ -500,7 +499,6 @@ mod tests {
     #[test]
     fn canvas_respects_widget_transform() {
         let mut app = App::headless(80, 60);
-        app.with_default_systems();
         let root = app.spawn_root().bg_color(Color::rgb(0, 0, 0)).id();
         app.compose(root, |cx| {
             ui! {

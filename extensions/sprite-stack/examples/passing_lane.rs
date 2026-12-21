@@ -1,4 +1,4 @@
-use mirui::app::plugins::{FrameRateCapPlugin, StdInstantClockPlugin};
+use mirui::app::plugins::FrameRateCapPlugin;
 use mirui::core::time::clock_now_ns;
 use mirui::core::{cache::Handle, model::ModelHandle};
 use mirui::prelude::*;
@@ -224,9 +224,7 @@ fn course(race: model!(Race)) -> Entity {
 }
 
 fn setup<B: Surface, F: RendererFactory<B>>(app: &mut App<B, F>) -> RaceHandle {
-    app.with_default_systems()
-        .add_plugin(StdInstantClockPlugin)
-        .add_plugin(SpriteStackPlugin);
+    app.add_plugin(SpriteStackPlugin);
     let surface = app.add_model(road_surface()).finish();
     let race = app.add_model(Race::new(surface)).finish();
     let reader = mirx::Reader::open(include_bytes!("car.mirx")).expect("embedded model");

@@ -5,7 +5,6 @@ use super::render::{LEGEND_X, modal_render, surface_render};
 use super::state::{EchoModalSurface, EchoSurface};
 use super::style::{ACCENT, BACKGROUND, ECHO_COLORS, HEADER, LINE, MUTED, PANEL, RUST, TEXT};
 #[cfg(feature = "std")]
-use crate::app::plugins::StdInstantClockPlugin;
 use crate::core::i18n::{Locale, Phrase, locale};
 use crate::gallery::play::echo::{Direction, EchoMessage, EchoModal, EchoModel};
 use crate::gallery::play::font::GameFontPlugin;
@@ -791,7 +790,6 @@ where
 {
     app.add_plugin(GameFontPlugin);
     #[cfg(feature = "std")]
-    app.add_plugin(StdInstantClockPlugin);
     #[cfg(feature = "persistence")]
     install_persistence(app);
     let model = app.add_model(EchoModel::default()).finish();

@@ -32,7 +32,6 @@ fn a_policy_on_a_regular_widget_keeps_paint_hit_testing_and_input_in_sync() {
         ColorFormat::RGBA8888,
         |_, _| {},
     ));
-    app.with_default_systems();
     let root = app.spawn_root().bg_color(Color::rgb(0, 0, 0)).id();
     let node = app.compose(root, |cx| ui! {
         Column (width: 32, height: 20) [ScrollConfig::default()] {

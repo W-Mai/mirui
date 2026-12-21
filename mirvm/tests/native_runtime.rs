@@ -1631,9 +1631,7 @@ fn navigation_stack_with_described_path_matches_native_push_pop_clear() {
 
     // --- Native reference app ---
     let mut native = App::headless(120, 60);
-    native
-        .with_widget(mirui::ui::widgets::navigation::view::<u32>())
-        .with_default_systems();
+    native.with_widget(mirui::ui::widgets::navigation::view::<u32>());
     let nroot = native.spawn_root().id();
     let npath = native
         .add_model(NavigationPath::<u32>::with_capacity(3))
@@ -1917,8 +1915,7 @@ fn navigation_stack_with_described_path_matches_native_push_pop_clear() {
     b.add_export(ExportKind::Compose, "mount", mount_fn, 0);
 
     let mut vm = App::headless(120, 60);
-    vm.with_widget(mirui::ui::widgets::navigation::view::<DynValue<0>>())
-        .with_default_systems();
+    vm.with_widget(mirui::ui::widgets::navigation::view::<DynValue<0>>());
     vm.world.insert_resource(VmRuntime::new());
     let vroot = vm.spawn_root().id();
     let mod_id = VmRuntime::load_mrvm(&mut vm.world, Rc::from(b.encode())).expect("load");

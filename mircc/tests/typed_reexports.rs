@@ -62,12 +62,10 @@ fn reexported_items_resolve_and_run_like_native() {
     );
     for k in [1, 5] {
         let mut native: Headless = App::headless(160, 60);
-        native.with_default_systems();
         let native_root = native.spawn_root().id();
         native.compose(native_root, module::panel(k));
 
         let mut vm: Headless = App::headless(160, 60);
-        vm.with_default_systems();
         let vm_root = vm.spawn_root().id();
         let id = vm.load_module(&module).unwrap().id();
         VmRuntime::mount(&mut vm.world, vm_root, id, "panel", &[Val::i32(k)]).unwrap();

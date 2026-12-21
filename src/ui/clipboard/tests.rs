@@ -346,7 +346,7 @@ fn cloned_builders_keep_their_reserved_storage() {
 #[test]
 fn platform_writes_do_not_require_notification_storage_or_a_flush_budget() {
     let mut app = App::builder(FramebufSurface::headless(32, 32))
-        .with_config(AppConfig::default().with_event_capacity(
+        .config(AppConfig::default().event_capacity(
             crate::app::EventCapacity::new().commands(CommandCapacity::new().clipboard(1)),
         ))
         .build();

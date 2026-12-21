@@ -127,11 +127,9 @@ fn allocations(f: impl FnOnce()) -> usize {
 fn drained_queues_match_native_and_allocate_nothing() {
     let module = typed_module();
     let mut native: Headless = App::headless(80, 40);
-    native.with_default_systems();
     let sim = native.add_model(module::Sim::new()).finish();
 
     let mut vm: Headless = App::headless(80, 40);
-    vm.with_default_systems();
     let id = vm.load_module(&module).unwrap().id();
     let slot = vm.module_model_slot(id, "Sim").unwrap();
     let vm_field =

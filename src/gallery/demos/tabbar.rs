@@ -1,7 +1,6 @@
 extern crate alloc;
 
 #[cfg(feature = "std")]
-use crate::app::plugins::StdInstantClockPlugin;
 #[cfg(feature = "std")]
 use crate::prelude::plugin::FpsSummaryPlugin;
 use crate::prelude::*;
@@ -136,8 +135,7 @@ where
     B: Surface,
     F: RendererFactory<B>,
 {
-    app.add_plugin(StdInstantClockPlugin)
-        .add_plugin(FpsSummaryPlugin::default());
+    app.add_plugin(FpsSummaryPlugin::default());
     crate::gallery::showcase_theme::install_sample(app);
     app.compose(parent, build_widgets());
 }

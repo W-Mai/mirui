@@ -67,6 +67,7 @@ impl<B: Surface, F: RendererFactory<B>> App<B, F> {
     }
 
     /// Run input, systems, and demand-driven drawing until quit. Transient backends redraw the full frame whenever drawing is needed.
+    #[cfg(not(target_arch = "wasm32"))]
     pub fn run(&mut self) {
         self.ensure_started();
         if let Err(error) = self.render() {
@@ -571,9 +572,9 @@ pub struct Runner<B: Surface, F: RendererFactory<B> = SwRendererFactory> {
 }
 
 impl<B: Surface, F: RendererFactory<B>> Runner<B, F> {
-    /// `App::run` with `-> !`.
+    /// Drive the owned [`App`] until quit, then drop it cleanly and return.
     #[cfg(not(target_arch = "wasm32"))]
-    pub fn run_blocking(mut self) -> ! {
+    pub fn run_blocking(mut self) {
         self.app.ensure_started();
         if let Err(error) = self.app.render() {
             crate::warn!(target: "mirui::app", "frame render failed: {:?}", error);
@@ -582,15 +583,6 @@ impl<B: Surface, F: RendererFactory<B>> Runner<B, F> {
             if self.app.tick() {
                 break;
             }
-        }
-        #[cfg(feature = "std")]
-        {
-            std::process::exit(0)
-        }
-        // no_std MCUs never return from main; spin.
-        #[cfg(not(feature = "std"))]
-        loop {
-            core::hint::spin_loop()
         }
     }
 

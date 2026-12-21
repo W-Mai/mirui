@@ -947,7 +947,6 @@ fn detail_keys_remain_inside_the_modal_and_restore_the_original_game_action() {
     use crate::input::event::input::{Key, PhysicalKey};
     use launcher::Overlay;
     let mut app = App::headless(640, 480);
-    app.with_default_systems();
     let root = app.spawn_root().id();
     let state = app.add_model(model::DisplayState::default()).finish();
     app.on_event(Key::EVENT, input::keyboard::callback(state.clone()));
@@ -1121,7 +1120,6 @@ fn menu_actor_targets_only_its_active_layout_independently_of_the_background() {
 fn level_menu_keys_adjust_values_without_entering_an_edit_mode_or_escaping() {
     use crate::input::event::input::{Key, PhysicalKey};
     let mut app = App::headless(640, 480);
-    app.with_default_systems();
     let root = app.spawn_root().id();
     let state = app.add_model(model::DisplayState::default()).finish();
     app.on_event(Key::EVENT, input::keyboard::callback(state.clone()));
@@ -1298,7 +1296,6 @@ fn fixture_at(width: u16, height: u16) -> (TestApp, model::DisplayStateHandle) {
 }
 
 fn fixture_from(mut app: TestApp) -> (TestApp, model::DisplayStateHandle) {
-    app.with_default_systems();
     let root = app.spawn_root().id();
     let state = setup_app(&mut app, root);
     state.launcher().close();
@@ -1564,7 +1561,6 @@ fn initial_launcher_binds_focus_and_character_before_the_first_tick() {
         640, 480,
     ))
     .build();
-    app.with_default_systems();
     let root = app.spawn_root().id();
     let state = setup_app(&mut app, root);
     app.prepare_text_layout().unwrap();
@@ -1596,7 +1592,6 @@ fn first_tick_keeps_entity_bindings_before_layout_geometry_exists() {
         640, 480,
     ))
     .build();
-    app.with_default_systems();
     let root = app.spawn_root().id();
     setup_app(&mut app, root);
     app.tick();
@@ -2256,7 +2251,7 @@ fn modal_panels_remain_drawable_without_offscreen_capacity() {
     let surface = crate::surface::framebuf::FramebufSurface::headless(640, 480);
     let (mut app, state) = fixture_from(
         super::app_builder(surface)
-            .with_config(crate::app::AppConfig::default().with_offscreen_pool_budget(0))
+            .config(crate::app::AppConfig::default().offscreen_pool_budget(0))
             .build(),
     );
     state.launcher().resume();
@@ -3317,7 +3312,6 @@ fn all_pages_render_through_one_registered_model() {
         640, 480,
     ))
     .build();
-    app.with_default_systems();
     let root = app.spawn_root().id();
     let state = setup_app(&mut app, root);
     state.launcher().close();

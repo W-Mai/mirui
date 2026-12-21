@@ -19,7 +19,7 @@ fn main() {
     let backend =
         WgpuSurface::new("mirui text parity", WIDTH, HEIGHT).expect("WGPU surface initialization");
     let mut app = App::builder(backend)
-        .with_factory(WgpuRendererFactory::new())
+        .renderer(WgpuRendererFactory::new())
         .build();
     build(&mut app);
     let mut texture = None;

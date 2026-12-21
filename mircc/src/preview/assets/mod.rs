@@ -674,10 +674,9 @@ pub(super) fn new_guest_app(
 ) -> GuestApp {
     let surface = new_guest_surface(width, height, format, flushed);
     let mut app = App::builder(surface)
-        .with_fonts(fonts)
-        .with_config(AppConfig::default().with_offscreen_pool_budget(2 * 1024 * 1024))
+        .fonts(fonts)
+        .config(AppConfig::default().offscreen_pool_budget(2 * 1024 * 1024))
         .build();
-    app.with_default_systems();
     app.add_resource(MonoClock::manual(0));
     let _ = app.set_theme(super::hud::studio_theme_for(theme));
     app

@@ -443,9 +443,8 @@ mod tests {
 
         let (w, h) = (160u16, 120u16);
         let mut app = App::builder(FramebufSurface::headless(w, h))
-            .with_config(AppConfig::default())
+            .config(AppConfig::default())
             .build();
-        app.with_default_systems();
 
         let child_x = Signal::new(10i32);
         let child_x_ui = child_x.clone();
@@ -536,10 +535,7 @@ mod tests {
             Fixed::from_int(2),
             (|_, _| {}) as fn(&[u8], crate::types::PhysicalRect),
         );
-        let mut app = App::builder(surface)
-            .with_config(AppConfig::default())
-            .build();
-        app.with_default_systems();
+        let mut app = App::builder(surface).config(AppConfig::default()).build();
 
         let child_x = Signal::new(10i32);
         let child_x_ui = child_x.clone();

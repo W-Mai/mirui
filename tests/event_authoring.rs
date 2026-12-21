@@ -382,7 +382,7 @@ fn event_capacity() -> mirui::app::EventCapacity {
 
 fn fresh_app() -> (TestApp, Entity) {
     let mut app = App::builder(FramebufSurface::headless(32, 32))
-        .with_config(AppConfig::default().with_event_capacity(event_capacity()))
+        .config(AppConfig::default().event_capacity(event_capacity()))
         .build();
     let root = app.spawn_root().id();
     (app, root)
@@ -428,7 +428,7 @@ fn callback_values_accept_functions_and_preserve_descriptor_requirements() {
     let mut first = App::headless(32, 32);
     let foreign = first.add_model(EventCounter { value: 0 }).finish();
     let mut app = App::builder(FramebufSurface::headless(32, 32))
-        .with_config(AppConfig::default().with_event_capacity(event_capacity()))
+        .config(AppConfig::default().event_capacity(event_capacity()))
         .build();
     app.add_resource(CaptureWrites::default());
     let local = app.add_model(EventCounter { value: 0 }).finish();
@@ -485,7 +485,7 @@ fn callback_values_accept_functions_and_preserve_descriptor_requirements() {
     assert_eq!(default_model.value(), 1);
 
     let mut no_budget = App::builder(FramebufSurface::headless(32, 32))
-        .with_config(AppConfig::default().with_event_capacity(mirui::app::EventCapacity::new()))
+        .config(AppConfig::default().event_capacity(mirui::app::EventCapacity::new()))
         .build();
     let model = no_budget.add_model(EventCounter { value: 0 }).finish();
     let root = no_budget.spawn_root().id();
@@ -603,7 +603,7 @@ fn foreign_registered_model_binding_is_skipped_without_blocking_local_bindings()
     let mut first = App::headless(32, 32);
     let foreign = first.add_model(EventCounter { value: 0 }).finish();
     let mut second = App::builder(FramebufSurface::headless(32, 32))
-        .with_config(AppConfig::default().with_event_capacity(event_capacity()))
+        .config(AppConfig::default().event_capacity(event_capacity()))
         .build();
     let local = second.add_model(EventCounter { value: 0 }).finish();
     let target = second.spawn_root().id();
@@ -676,7 +676,7 @@ fn ordinary_captures_preserve_value_semantics_and_model_access_guards() {
 #[test]
 fn warmed_model_event_and_commands_do_not_allocate() {
     let mut app = App::builder(FramebufSurface::headless(32, 32))
-        .with_config(AppConfig::default().with_event_capacity(event_capacity()))
+        .config(AppConfig::default().event_capacity(event_capacity()))
         .build();
     let root = app.spawn_root().id();
     let counter = app.add_model(EventCounter { value: 0 }).finish();
@@ -855,8 +855,8 @@ mod third_party_notifications {
             flushes_on_flush.set(flushes_on_flush.get() + 1);
         });
         let mut app = App::builder(backend)
-            .with_config(
-                AppConfig::default().with_event_capacity(
+            .config(
+                AppConfig::default().event_capacity(
                     EventCapacity::new()
                         .notifications::<PadHit>(1)
                         .flush_limit(1),

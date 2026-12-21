@@ -49,7 +49,7 @@ fn named_tap_matches_native_and_discards_commands_on_trap() {
     // The typed pipeline holds the handler's body under its own name.
     assert!(module.view().unwrap().find_function("tapped").is_some());
     let mut aot = App::builder(FramebufSurface::headless(32, 20))
-        .with_config(AppConfig::default().with_event_capacity(
+        .config(AppConfig::default().event_capacity(
             EventCapacity::new().commands(CommandCapacity::new().remove::<native::Mark>(1)),
         ))
         .build();
@@ -94,13 +94,12 @@ fn installers_register_private_system_and_timer_with_native_timing() {
     let module = compile(include_str!("fixtures/install_and_event.rs"));
     assert_eq!(module.meta().installs, ["setup"]);
     let mut aot = App::headless(32, 20);
-    aot.with_default_systems()
-        .add_resource(MonoClock::manual(0));
+    aot.add_resource(MonoClock::manual(0));
     let counter = aot.add_model(native::Counter::new()).finish();
     aot.install(native::setup(counter.clone(), 4));
 
     let mut vm = App::headless(32, 20);
-    vm.with_default_systems().add_resource(MonoClock::manual(0));
+    vm.add_resource(MonoClock::manual(0));
     let id = vm.load_module(&module).unwrap().id();
     assert!(vm.module_system((id, "add_frame")).is_err());
     assert!(vm.module_timer((id, "add_period")).is_err());
@@ -169,7 +168,6 @@ fn trapping_installer_leaves_no_system_or_timer_behind() {
     "#;
     let module = compile(source);
     let mut app = App::headless(32, 20);
-    app.with_default_systems();
     let id = app.load_module(&module).unwrap().id();
     let slot = app.module_model_slot(id, "Counter").unwrap();
     assert!(app.install_module(id).is_err());
@@ -254,8 +252,7 @@ fn module_future_wakes_concurrent_waiters_and_reports_loader_failure() {
         loader_wakers: loader_wakers.clone(),
     };
     let mut app = App::headless(32, 20);
-    app.with_default_systems()
-        .add_resource(MonoClock::manual(0));
+    app.add_resource(MonoClock::manual(0));
     app.add_plugin(ModuleResourcesPlugin::new().with_loader(|manager| manager.add_loader(loader)));
     let root = app.spawn_root().id();
 
@@ -405,7 +402,7 @@ fn named_value_and_hover_callbacks_receive_notification_payloads() {
         .notifications::<HoverChanged>(1)
         .flush_limit(16);
     let mut aot = App::builder(FramebufSurface::headless(32, 20))
-        .with_config(AppConfig::default().with_event_capacity(capacity))
+        .config(AppConfig::default().event_capacity(capacity))
         .build();
     let root = aot.spawn_root().id();
     let counter = aot.add_model(native::Counter::new()).finish();
@@ -415,7 +412,7 @@ fn named_value_and_hover_callbacks_receive_notification_payloads() {
     assert!(!aot.world.has::<native::Mark>(entity(&aot.world)));
 
     let mut vm = App::builder(FramebufSurface::headless(32, 20))
-        .with_config(AppConfig::default().with_event_capacity(capacity))
+        .config(AppConfig::default().event_capacity(capacity))
         .build();
     let root = vm.spawn_root().id();
     let id = vm.load_module(&module).unwrap().id();
@@ -459,8 +456,7 @@ const RELOAD_INSTALL: &str = r#"
 #[test]
 fn installer_reapplies_styles_and_adds_only_new_captures_after_reload() {
     let mut app = App::headless(32, 20);
-    app.with_default_systems()
-        .add_resource(MonoClock::manual(0));
+    app.add_resource(MonoClock::manual(0));
     let root = app.spawn_root().id();
     let hud = app.load_module(&compile(RELOAD_INSTALL)).unwrap();
     let slot = app.module_model_slot(&hud, "Count").unwrap();
@@ -541,8 +537,7 @@ fn timer_hot_reload_updates_schedule_for_installed_and_manual_timers() {
 
     // 1. Installer-registered timer updates immediately from `every = 500` -> `every = 25` -> `repeat = (2, 20)`.
     let mut app = App::headless(32, 20);
-    app.with_default_systems()
-        .add_resource(MonoClock::manual(0));
+    app.add_resource(MonoClock::manual(0));
     let hud = app.load_module(&compile(&source("every = 500"))).unwrap();
     let slot = app.module_model_slot(&hud, "Count").unwrap();
     app.install_module(&hud).unwrap();
@@ -579,9 +574,7 @@ fn timer_hot_reload_updates_schedule_for_installed_and_manual_timers() {
 
     // 2. Manually extracted `hud.timer("tick")` also reschedules after hot reload.
     let mut manual = App::headless(32, 20);
-    manual
-        .with_default_systems()
-        .add_resource(MonoClock::manual(0));
+    manual.add_resource(MonoClock::manual(0));
     let hud = manual.load_module(&compile(&source("every = 50"))).unwrap();
     let slot = manual.module_model_slot(&hud, "Count").unwrap();
     let timer = hud.timer("tick").unwrap();
@@ -667,8 +660,7 @@ fn installer_reconciles_edited_removed_reordered_systems_timers_and_classes() {
     };
 
     let mut app = App::headless(32, 20);
-    app.with_default_systems()
-        .add_resource(MonoClock::manual(0));
+    app.add_resource(MonoClock::manual(0));
     let root = app.spawn_root().id();
     let hud = app
         .load_module(&build(
@@ -751,8 +743,7 @@ fn manual_timer_reloaded_before_first_fire_updates_immediately() {
         ))
     };
     let mut app = App::headless(20, 20);
-    app.with_default_systems()
-        .add_resource(MonoClock::manual(0));
+    app.add_resource(MonoClock::manual(0));
     let hud = app.load_module(&make(5000)).unwrap();
     let slot = app.module_model_slot(&hud, "Count").unwrap();
     let timer = hud.timer("slow").unwrap();
@@ -793,8 +784,7 @@ fn reload_retires_managed_callbacks_but_reports_missing_manual_bindings() {
     );
     let replacement = compile("#[system(export)] fn next_frame() {}");
     let mut app = App::headless(32, 20);
-    app.with_default_systems()
-        .add_resource(MonoClock::manual(0));
+    app.add_resource(MonoClock::manual(0));
     let module = app.load_module(&source).unwrap();
     VmRuntime::install_scheduler_exports(&mut app, module.id()).unwrap();
     // Same symbol, separate owner. Only the manual binding needs a diagnostic.

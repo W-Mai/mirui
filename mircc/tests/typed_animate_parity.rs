@@ -65,7 +65,6 @@ fn typed_animations_advance_render_and_retire_like_native() {
     let module = compile();
     for install in [false, true] {
         let mut aot = App::headless(48, 16);
-        aot.with_default_systems();
         aot.add_resource(MonoClock::manual(0));
         let root = aot.spawn_root().id();
         aot.compose(root, native::panel());
@@ -77,7 +76,6 @@ fn typed_animations_advance_render_and_retire_like_native() {
         }
 
         let mut vm = App::headless(48, 16);
-        vm.with_default_systems();
         vm.add_resource(MonoClock::manual(0));
         let root = vm.spawn_root().id();
         let id = vm.load_module(&module).unwrap().id();
@@ -243,14 +241,12 @@ fn an_animation_used_from_another_module_is_typed() {
     );
 
     let mut aot = App::headless(48, 16);
-    aot.with_default_systems();
     aot.add_resource(MonoClock::manual(0));
     let root = aot.spawn_root().id();
     aot.compose(root, modules::view::panel());
     aot.install(modules::setup);
 
     let mut vm = App::headless(48, 16);
-    vm.with_default_systems();
     vm.add_resource(MonoClock::manual(0));
     let vm_root = vm.spawn_root().id();
     let id = vm.load_module(&module).unwrap().id();

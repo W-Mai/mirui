@@ -71,7 +71,6 @@ pub fn setup_app<B: Surface, F: RendererFactory<B>>(
     app.with_widget(pixel::actor_sprite::view());
     app.with_widget(snapshot::backdrop_snapshot::view());
     #[cfg(feature = "std")]
-    app.add_plugin(crate::app::plugins::StdInstantClockPlugin);
     let state = app.add_model(model::DisplayState::default()).finish();
     let configuration = state.launcher().configuration_control();
     state
@@ -218,6 +217,6 @@ pub fn app_builder<B: crate::surface::Surface>(surface: B) -> crate::app::AppBui
         .expect("bundled Nearby title font"),
     );
     crate::app::App::builder(surface)
-        .with_config(crate::app::AppConfig::default().with_offscreen_pool_budget(8 * 1024 * 1024))
-        .with_fonts(fonts)
+        .config(crate::app::AppConfig::default().offscreen_pool_budget(8 * 1024 * 1024))
+        .fonts(fonts)
 }

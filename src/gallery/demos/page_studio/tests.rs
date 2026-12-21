@@ -19,7 +19,6 @@ fn fixture() -> (TestApp, Path, Controls) {
         960, 680,
     ))
     .build();
-    app.with_default_systems();
     app.add_system(sim_input_system::system());
     app.add_resource(DeltaTimeMs(16));
     app.add_plugin(crate::gallery::play::font::PlayFontPlugin);
@@ -38,7 +37,6 @@ fn gallery_setup_registers_the_showcase_palettes() {
         960, 680,
     ))
     .build();
-    app.with_default_systems();
     let root = app.spawn_root().id();
     setup_app(&mut app, root);
     for theme in [

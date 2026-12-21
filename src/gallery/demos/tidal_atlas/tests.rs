@@ -302,7 +302,6 @@ fn assert_texts_fit(world: &World) {
 /// text fits, and returns the world with the totals on show.
 fn sail(locale: Locale) -> (HeadlessApp, TideModelHandle) {
     let mut app = App::headless(VIEWPORT.0, VIEWPORT.1);
-    app.with_default_systems();
     let root = app.spawn_root().id();
     setup_app(&mut app, root);
     app.set_root(root);

@@ -1244,7 +1244,7 @@ mod tests {
         use crate::ui::{Children, Parent};
 
         let mut app = App::builder(FramebufSurface::headless(200, 200))
-            .with_config(AppConfig::default())
+            .config(AppConfig::default())
             .build();
         let root = app.spawn_root().id();
 
@@ -1357,7 +1357,7 @@ mod tests {
         let green = Color::rgb(0, 255, 0);
 
         let mut app = App::builder(FramebufSurface::headless(64, 64))
-            .with_config(AppConfig::default().with_offscreen_pool_budget(64 * 1024))
+            .config(AppConfig::default().offscreen_pool_budget(64 * 1024))
             .build();
         app.with_widget(render_dynamic_fill::view());
         app.world.insert_resource(DynamicFillColor(red));

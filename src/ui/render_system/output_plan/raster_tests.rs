@@ -94,7 +94,7 @@ type TestApp =
 
 fn fixture() -> (TestApp, [Entity; 2]) {
     let mut app = App::builder(FramebufSurface::headless(32, 16))
-        .with_config(AppConfig::default().with_offscreen_pool_budget(4096))
+        .config(AppConfig::default().offscreen_pool_budget(4096))
         .build();
     app.with_widget(raster_sample::view());
     let root = app.spawn_root().bg_color(Color::rgb(0, 0, 0)).id();

@@ -42,7 +42,6 @@
 //!     |_bytes: &[u8], _area: PhysicalRect| { /* push to the display */ },
 //! );
 //! let mut app = App::new(backend);
-//! app.with_default_systems();
 //!
 //! let root = app.spawn_root().id();
 //! app.compose(root, build_ui());
@@ -411,10 +410,6 @@ pub mod prelude {
     }
 
     /// Plugin authorship — writing a custom `Plugin` impl.
-    ///
-    /// The `std`-only built-in clock plugin is reachable on its own
-    /// path: `use mirui::app::plugins::StdInstantClockPlugin;`. It
-    /// stays out of this prelude so the prelude itself is unconditional.
     pub mod plugin {
         pub use crate::app::plugin::Plugin;
         pub use crate::app::plugins::{FpsSummaryPlugin, InputFeedbackPlugin};

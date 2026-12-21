@@ -11,7 +11,6 @@ use super::render::{
 use super::state::{PixelModalSurface, PixelPreview, PixelSurface};
 use super::style::{ACTIVE, BACKGROUND, BOARD, CONTROL, MUTED, PALETTE, TEMPLATE_NAMES, TEXT};
 #[cfg(feature = "std")]
-use crate::app::plugins::StdInstantClockPlugin;
 use crate::core::i18n::{Locale, locale};
 use crate::gallery::play::font::GameFontPlugin;
 use crate::gallery::play::pixel::{PixelClipboardStatus, PixelModal, PixelModel, PixelTool};
@@ -803,7 +802,6 @@ where
         .with_widget(preview_render::view())
         .with_widget(modal_render::view());
     #[cfg(feature = "std")]
-    app.add_plugin(StdInstantClockPlugin);
     #[cfg(feature = "persistence")]
     install_persistence(app);
     let model = app.add_model(PixelModel::default()).finish();

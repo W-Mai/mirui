@@ -1,7 +1,6 @@
 //! Typed widget builders with reactive properties and events, composed through App without the UI DSL.
 
 #[cfg(feature = "std")]
-use crate::app::plugins::StdInstantClockPlugin;
 use crate::app::{App, RendererFactory};
 use crate::ecs::Entity;
 use crate::input::event::contract::Event;
@@ -91,8 +90,7 @@ where
 {
     #[cfg(feature = "std")]
     {
-        app.add_plugin(StdInstantClockPlugin)
-            .add_plugin(FpsSummaryPlugin::default());
+        app.add_plugin(FpsSummaryPlugin::default());
         crate::gallery::showcase_theme::install_sample(app);
     }
 
@@ -244,7 +242,6 @@ mod tests {
         type TestApp = App<FramebufSurface<fn(&[u8], PhysicalRect)>>;
 
         let mut app = App::headless(420, 360);
-        app.with_default_systems();
         app.add_system(sim_input_system::system());
         let root = app.spawn_root().id();
         setup_app(&mut app, root);

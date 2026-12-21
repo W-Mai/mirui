@@ -38,7 +38,6 @@ mod tests {
 
         let backend = FramebufSurface::with_format(width, height, ColorFormat::RGBA8888, |_, _| {});
         let mut app: App<_, _> = App::new(backend);
-        app.with_default_systems();
 
         let root = app
             .spawn_root()
@@ -119,7 +118,6 @@ mod tests {
 
         let backend = FramebufSurface::with_format(width, height, ColorFormat::RGBA8888, |_, _| {});
         let mut app: App<_, _> = App::new(backend);
-        app.with_default_systems();
 
         let root = app
             .spawn_root()
@@ -183,7 +181,6 @@ mod tests {
 
         let backend = FramebufSurface::with_format(width, height, ColorFormat::RGBA8888, |_, _| {});
         let mut app: App<_, _> = App::new(backend);
-        app.with_default_systems();
 
         let root = app
             .spawn_root()

@@ -406,8 +406,7 @@ mod backend {
         builder: mirui::app::AppBuilder<ActiveSurface>,
         factory: ActiveFactory,
     ) -> App<ActiveSurface, ActiveFactory> {
-        let mut app = builder.with_factory(factory).build();
-        app.with_default_systems();
+        let mut app = builder.renderer(factory).build();
         app
     }
 }
@@ -442,9 +441,7 @@ mod backend {
     ) -> App<ActiveSurface> {
         let flush: fn(&[u8], PhysicalRect) = |_, _| {};
         let backend = FramebufSurface::with_format(width, height, ColorFormat::RGBA8888, flush);
-        let mut app = make(backend).build();
-        app.with_default_systems();
-        app
+        make(backend).build()
     }
 }
 
@@ -470,9 +467,7 @@ mod backend {
     ) -> App<ActiveSurface, ActiveFactory> {
         let backend = WgpuSurface::new(title, w, h).expect("WGPU surface initialization");
         let factory = WgpuRendererFactory::new().with_target_edit_budget(DEMO_TARGET_EDIT_BYTES);
-        let mut app = make(backend).with_factory(factory).build();
-        app.with_default_systems();
-        app
+        make(backend).renderer(factory).build()
     }
 }
 
@@ -501,9 +496,7 @@ mod backend {
         let backend = SdlGpuSurface::new(title, w, h).expect("SDL GPU surface");
         let factory = SdlGpuRendererFactory::new()
             .with_projective_fallback(ProjectiveFallback::new(vec![0; DEMO_PROJECTIVE_RGBA_BYTES]));
-        let mut app = make(backend).with_factory(factory).build();
-        app.with_default_systems();
-        app
+        make(backend).renderer(factory).build()
     }
 }
 
@@ -528,9 +521,7 @@ mod backend {
         make: super::AppSetup,
     ) -> App<ActiveSurface, ActiveFactory> {
         let backend = SdlSurface::new(title, w, h);
-        let mut app = make(backend).build();
-        app.with_default_systems();
-        app
+        make(backend).build()
     }
 }
 
@@ -569,11 +560,9 @@ mod backend {
             ..linux::LinuxConfig::default()
         })
         .expect("open /dev/fb0");
-        let mut app = make(backend)
-            .with_factory(SwRendererFactory::projective())
-            .build();
-        app.with_default_systems();
-        app
+        make(backend)
+            .renderer(SwRendererFactory::projective())
+            .build()
     }
 }
 
@@ -630,11 +619,9 @@ mod backend {
             ..linux::LinuxDrmConfig::default()
         })
         .expect("open DRM card");
-        let mut app = make(backend)
-            .with_factory(SwRendererFactory::projective())
-            .build();
-        app.with_default_systems();
-        app
+        make(backend)
+            .renderer(SwRendererFactory::projective())
+            .build()
     }
 }
 
@@ -669,7 +656,6 @@ where
     // `MIRUI_FPS_CAP=<n>`. 0 disables the cap for benchmarks.
     #[cfg(not(all(feature = "web-canvas", target_arch = "wasm32")))]
     {
-        app.add_plugin(mirui::app::plugins::StdInstantClockPlugin);
         let cap = std::env::var("MIRUI_FPS_CAP")
             .ok()
             .and_then(|s| s.parse::<u32>().ok())
@@ -814,7 +800,6 @@ mod appearance_tests {
             assert!(app.themes().get(id).is_some());
             app.set_theme(id).unwrap();
         }
-        app.with_default_systems();
         let iris = app.spawn_root().id();
         mirui::gallery::demos::iris::setup_app(&mut app, iris);
         for dark in [false, true] {

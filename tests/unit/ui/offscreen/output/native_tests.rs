@@ -789,7 +789,7 @@ fn output_production_reserves_binding_and_paint_workspaces_together() {
 
     for budget in [native_bytes() + 95, native_bytes() + 96] {
         let mut app = App::builder(FramebufSurface::headless(4, 4))
-            .with_config(crate::app::AppConfig::default().with_offscreen_pool_budget(budget))
+            .config(crate::app::AppConfig::default().offscreen_pool_budget(budget))
             .build();
         app.world.insert_resource(Calls(Cell::new(0)));
         app.with_widget(View::new("Workspace", 90, paint).with_measurement(measure));
@@ -1023,9 +1023,9 @@ fn retained_native_pixels_do_not_require_binding_workspace_for_software_producti
 
     for paint_bytes in [0, 64] {
         let mut app = App::builder(FramebufSurface::headless(4, 4))
-            .with_config(
+            .config(
                 crate::app::AppConfig::default()
-                    .with_offscreen_pool_budget(native_bytes() + 64 + paint_bytes),
+                    .offscreen_pool_budget(native_bytes() + 64 + paint_bytes),
             )
             .build();
         app.world.insert_resource(Scene {
@@ -1157,7 +1157,7 @@ fn automatic_native_failure_runs_the_view_once_and_does_not_publish_or_retry_in_
         });
     }
     let mut app = App::builder(FramebufSurface::headless(4, 4))
-        .with_config(crate::app::AppConfig::default().with_offscreen_pool_budget(native_bytes()))
+        .config(crate::app::AppConfig::default().offscreen_pool_budget(native_bytes()))
         .build();
     app.world.insert_resource(Calls(Cell::new(0)));
     app.with_widget(View::new("FailingNative", 90, paint));

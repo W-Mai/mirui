@@ -147,7 +147,7 @@ fn retired_overflow_is_erased_by_dirty_render() {
     use crate::ui::widgets::{DropShadow, MirrorOf};
 
     let mut app = App::builder(FramebufSurface::headless(64, 64))
-        .with_config(AppConfig::default().with_offscreen_pool_budget(16 * 1024))
+        .config(AppConfig::default().offscreen_pool_budget(16 * 1024))
         .build();
     let root = app.spawn_root().id();
     let target = app.compose(root, |cx| {

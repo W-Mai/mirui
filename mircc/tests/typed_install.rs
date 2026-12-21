@@ -99,13 +99,11 @@ fn typed_installers_register_like_native() {
     let module = compile_with(&Compiler::new(), module::SOURCE).unwrap();
     for level in [1, 5] {
         let mut native: Headless = App::headless(20, 20);
-        native.with_default_systems();
         native.add_resource(MonoClock::manual(0));
         let count = native.add_model(module::Count::new()).finish();
         native.install(module::setup(count.clone(), level));
 
         let mut vm: Headless = App::headless(20, 20);
-        vm.with_default_systems();
         vm.add_resource(MonoClock::manual(0));
         let id = vm.load_module(&module).unwrap().id();
         vm.install_module((id, level)).unwrap();
@@ -134,13 +132,11 @@ fn typed_installers_install_run_time_style_sheets_like_native() {
     let module = compile_with(&Compiler::new(), module::SOURCE).unwrap();
     for red in [0, 200] {
         let mut native: Headless = App::headless(40, 20);
-        native.with_default_systems();
         let root = native.spawn_root().id();
         native.compose(root, module::panel());
         native.install(module::paint(red));
 
         let mut vm: Headless = App::headless(40, 20);
-        vm.with_default_systems();
         let root = vm.spawn_root().id();
         let id = vm.load_module(&module).unwrap().id();
         VmRuntime::mount(&mut vm.world, root, id, "panel", &[]).unwrap();

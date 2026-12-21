@@ -462,7 +462,7 @@ fn pending_offscreen_production_keeps_history_and_does_not_publish_partial_pixel
         control.clone(),
         16 * 1024,
         true,
-        mirui::app::AppConfig::default().with_offscreen_pool_budget(64 * 1024),
+        mirui::app::AppConfig::default().offscreen_pool_budget(64 * 1024),
     );
     let texture = resolve(&app, "offscreen");
     app.with_widget(strict_image::view());

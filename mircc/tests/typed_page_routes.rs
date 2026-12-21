@@ -87,17 +87,14 @@ fn wide_routes_reach_their_pages() {
     );
     for k in [0, 4] {
         let mut native: Headless = App::headless(100, 80);
-        native
-            .with_widget(mirui::ui::widgets::page_view::view::<module::Spot>())
-            .with_default_systems();
+        native.with_widget(mirui::ui::widgets::page_view::view::<module::Spot>());
         native.world.insert_resource(MonoClock::manual(0));
         let native_root = native.spawn_root().id();
         let trip = native.add_model(module::Trip::new()).finish();
         native.compose(native_root, module::trip(trip.clone(), k));
 
         let mut vm: Headless = App::headless(100, 80);
-        vm.with_widget(mirui::ui::widgets::page_view::view::<DynValue<0>>())
-            .with_default_systems();
+        vm.with_widget(mirui::ui::widgets::page_view::view::<DynValue<0>>());
         vm.world.insert_resource(MonoClock::manual(0));
         let vm_root = vm.spawn_root().id();
         let id = vm.load_module(&module).unwrap().id();

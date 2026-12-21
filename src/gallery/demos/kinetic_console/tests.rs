@@ -14,7 +14,6 @@ use crate::ui::view::ViewRegistry;
 
 fn fixture() -> World {
     let mut app = App::headless(VIEWPORT.0, VIEWPORT.1);
-    app.with_default_systems();
     let root = app.spawn_root().id();
     install(&mut app, root, false);
     app.set_root(root);
@@ -114,7 +113,6 @@ fn model_and_motion_dirty_bound_views_without_node_sync() {
 #[test]
 fn composition_exposes_every_timeline_target_by_id() {
     let mut app = App::headless(VIEWPORT.0, VIEWPORT.1);
-    app.with_default_systems();
     let root = app.spawn_root().id();
     assert!(app.compose(root, build_sim_timeline()).is_none());
     install(&mut app, root, false);
@@ -150,7 +148,6 @@ fn composition_exposes_every_timeline_target_by_id() {
 #[test]
 fn autoplay_installs_the_composed_timeline() {
     let mut app = App::headless(VIEWPORT.0, VIEWPORT.1);
-    app.with_default_systems();
     let root = app.spawn_root().id();
     install(&mut app, root, true);
 
@@ -166,7 +163,6 @@ fn autoplay_installs_the_composed_timeline() {
 #[test]
 fn compact_console_resolves_the_active_theme() {
     let mut app = App::headless(VIEWPORT.0, VIEWPORT.1);
-    app.with_default_systems();
     let root = app.spawn_root().id();
     install(&mut app, root, false);
     app.set_root(root);

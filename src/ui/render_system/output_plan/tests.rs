@@ -72,7 +72,7 @@ fn damage_scan_reuses_only_tracked_inputs_and_resets_at_plan_boundaries() {
 
 fn app(width: u16, height: u16) -> TestApp {
     App::builder(FramebufSurface::headless(width, height))
-        .with_config(AppConfig::default().with_offscreen_pool_budget(8 * 1024))
+        .config(AppConfig::default().offscreen_pool_budget(8 * 1024))
         .build()
 }
 

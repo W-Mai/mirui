@@ -18,7 +18,7 @@ extern crate alloc;
 
 use mirui::app::App;
 use mirui::app::plugin::Plugin;
-use mirui::app::plugins::{AutoSuspendPlugin, StdInstantClockPlugin};
+use mirui::app::plugins::AutoSuspendPlugin;
 use mirui::core::reactive::Signal;
 use mirui::ecs::World;
 use mirui::input::event::input::{InputEvent, KEY_ESCAPE, KEY_RETURN};
@@ -108,8 +108,6 @@ fn build_ui(counters: LifecycleCounters) {
 fn main() {
     let backend = SdlSurface::new("mirui - lifecycle suspend", 480, 240);
     let mut app = App::new(backend);
-    app.with_default_systems();
-    app.add_plugin(StdInstantClockPlugin);
     app.add_plugin(AutoSuspendPlugin);
 
     let counters = LifecycleCounters::new();

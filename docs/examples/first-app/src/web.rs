@@ -59,8 +59,8 @@ impl Tutorial {
         //~add-start:ch7
         let surface = WebCanvasSurface::new(canvas);
         let mut app = App::builder(surface)
-            .with_fonts(crate::fonts())
-            .with_factory(WebCanvasRendererFactory::new())
+            .fonts(crate::fonts())
+            .renderer(WebCanvasRendererFactory::new())
             .build();
         app.set_theme(if dark { "dark" } else { "light" })
             .map_err(|error| JsError::new(&format!("{error:?}")))?;
@@ -91,9 +91,9 @@ impl Tutorial {
         let factory = WebCanvasRendererFactory::new()
             .with_projective_fallback(ProjectiveFallback::new(vec![0; PROJECTIVE_FALLBACK_BYTES]));
         let mut app = App::builder(surface)
-            .with_fonts(crate::fonts())
-            .with_factory(factory)
-            .with_config(recipe.app_config())
+            .fonts(crate::fonts())
+            .renderer(factory)
+            .config(recipe.app_config())
             .build();
         app.set_theme(if dark { "dark" } else { "light" })
             .map_err(|error| JsError::new(&format!("{error:?}")))?;

@@ -3,9 +3,8 @@ use crate::ecs::MonoClock;
 
 /// Caps logical ticks, including idle and failed drawing attempts. Blocking hosts sleep after surface maintenance; mobile hosts use the same deadline to schedule updates without blocking window events. Web animation frames already pace ticks externally.
 ///
-/// Time comes from the `MonoClock` resource, so a clock plugin must
-/// be installed first (e.g. `StdInstantClockPlugin` or an
-/// MCU-specific one); without it the cap is a no-op.
+/// Time comes from the `MonoClock` resource, installed automatically on `std`
+/// or via `AppBuilder::clock(...)` on `no_std`; without it the cap is a no-op.
 ///
 /// **Inserts**
 /// - resource: private tick pacing state

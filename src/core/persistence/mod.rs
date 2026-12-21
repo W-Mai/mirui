@@ -383,8 +383,8 @@ impl<S: Storage + 'static> PersistencePlugin<S> {
             crate::warn!(
                 target: "mirui::persistence",
                 "PersistencePlugin: autosave set but no MonoClock resource installed; \
-                 periodic flushes will not fire. Add a clock plugin (e.g. StdInstantClockPlugin) \
-                 before this one. on_suspend / on_quit flushes still work."
+                 periodic flushes will not fire. Configure AppBuilder::clock(...) \
+                 on no_std targets. on_suspend / on_quit flushes still work."
             );
         }
         for register in self.pending.drain(..) {

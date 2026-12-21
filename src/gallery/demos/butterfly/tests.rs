@@ -42,7 +42,6 @@ fn the_three_motions_wind_up_the_pose() {
     let _guard = crate::core::time::mock::install();
     crate::core::time::mock::set_ms(0);
     let mut app = App::headless(128, 128);
-    app.with_default_systems();
     app.add_resource(MonoClock::from_time_source());
     app.add_system(Flap::system())
         .add_system(DriftX::system())

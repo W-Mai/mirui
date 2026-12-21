@@ -201,7 +201,7 @@ fn main() {
     });
 
     let mut app = mirui::gallery::demos::effect_panels::app_builder(backend).build();
-    app.with_default_systems().with_theme(Theme::dark());
+    app.with_theme(Theme::dark());
     app.add_system(animate_x::system());
     app.add_system(animate_color_flash::system());
 

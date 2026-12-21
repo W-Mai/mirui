@@ -1,5 +1,4 @@
 #[cfg(feature = "std")]
-use crate::app::plugins::StdInstantClockPlugin;
 use crate::gallery::sample_widgets::{NUMBERED_ROW_HEIGHT, create_numbered_row};
 use crate::input::event::scroll::{ScrollAxis, ScrollConfig, ScrollOffset};
 use crate::prelude::*;
@@ -69,7 +68,6 @@ where
     B: Surface,
     F: RendererFactory<B>,
 {
-    app.add_plugin(StdInstantClockPlugin);
     crate::gallery::showcase_theme::install_sample(app);
     app.compose(parent, build_widgets());
 }

@@ -9,7 +9,6 @@ mod stars;
 mod style;
 
 #[cfg(feature = "std")]
-use crate::app::plugins::StdInstantClockPlugin;
 use crate::gallery::play::font::GameFontPlugin;
 use crate::gallery::play::lumen::LumenModel;
 use crate::prelude::*;
@@ -27,7 +26,6 @@ where
     F: RendererFactory<B>,
 {
     #[cfg(feature = "std")]
-    app.add_plugin(StdInstantClockPlugin);
     app.add_plugin(GameFontPlugin);
     #[cfg(feature = "persistence")]
     persistence::install_persistence(app);

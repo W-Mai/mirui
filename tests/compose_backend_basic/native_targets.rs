@@ -513,8 +513,8 @@ fn automatic_output_production_preserves_both_concrete_engine_routes() {
         screen: [0; 4],
     };
     let mut app = mirui::app::App::builder(surface)
-        .with_factory(NativeFactory::default())
-        .with_config(AppConfig::default().with_offscreen_pool_budget(1024))
+        .renderer(NativeFactory::default())
+        .config(AppConfig::default().offscreen_pool_budget(1024))
         .build();
     app.with_widget(output_paint::view());
     let root = app.spawn_root().id();

@@ -2,12 +2,15 @@
 
 use super::*;
 use crate::anim::MotionPolicy;
+use crate::ecs::MonoClock;
+use crate::render::ProjectiveFallback;
 use crate::render::font::FontManager;
 use crate::render::path::{PathStore, PathStoreError};
+use crate::surface::FramebufferAccess;
 use crate::text::{TextLayoutCapacity, TextLayoutError, TextLayoutLimits, layout::TextLayoutCache};
 
 /// Initial resource limits and policies. Apply overrides to a single
-/// configuration, then pass it to [`AppBuilder::with_config`].
+/// configuration, then pass it to [`AppBuilder::config`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[must_use]
 pub struct AppConfig {
@@ -30,9 +33,13 @@ impl Default for AppConfig {
 }
 
 impl AppConfig {
+    /// Default desktop offscreen output pool ceiling (64 MiB). Storage grows on
+    /// demand and allocates zero pixels when no offscreen widget is active.
+    pub const DESKTOP_OFFSCREEN_POOL_BYTES: usize = 64 * 1024 * 1024;
+
     /// The default without `std`. Allow 32 live paths and up to 32 KiB of
-    /// cached text layouts. Storage grows on demand. Neither preset reserves
-    /// text buffers or enables offscreen targets.
+    /// cached text layouts. Storage grows on demand. Does not reserve text
+    /// buffers or enable offscreen targets.
     pub const fn mcu_standard() -> Self {
         Self {
             event_capacity: None,
@@ -44,19 +51,20 @@ impl AppConfig {
         }
     }
 
-    /// The default with `std`. Allow 4,096 live paths and up to 128 MiB of
-    /// cached text layouts. Storage grows on demand.
+    /// The default with `std`. Allow 4,096 live paths, up to 128 MiB of cached
+    /// text layouts, and up to 64 MiB of on-demand offscreen outputs.
     pub const fn desktop() -> Self {
         Self {
             path_capacity: PathStore::HOST_CAPACITY,
             text_layout_limits: TextLayoutLimits::HOST,
+            offscreen_pool_bytes: Self::DESKTOP_OFFSCREEN_POOL_BYTES,
             ..Self::mcu_standard()
         }
     }
 
     /// Set paragraph limits and the total text cache budget. The cache grows on
     /// demand unless an absolute reservation or tree requirements are supplied.
-    pub const fn with_text_layout_limits(mut self, limits: TextLayoutLimits) -> Self {
+    pub const fn text_layout_limits(mut self, limits: TextLayoutLimits) -> Self {
         self.text_layout_limits = limits;
         self
     }
@@ -64,35 +72,35 @@ impl AppConfig {
     /// Reserve a fixed text cache and shaping workspace at build time. The
     /// final limits must cover the reservation, in either setter order.
     /// For independent subtrees, use [`App::require_text_layout_capacity`] instead.
-    pub const fn with_text_layout_capacity(mut self, capacity: TextLayoutCapacity) -> Self {
+    pub const fn text_layout_capacity(mut self, capacity: TextLayoutCapacity) -> Self {
         self.text_layout_capacity = Some(capacity);
         self
     }
 
     /// Set the combined byte limit for widget textures, retained history, writable
     /// slots and shared effect workspaces. Pixel storage grows on demand.
-    /// With the default of zero, explicit offscreen rendering falls back to inline paint.
-    pub const fn with_offscreen_pool_budget(mut self, bytes: usize) -> Self {
+    /// With zero, explicit offscreen rendering falls back to inline paint.
+    pub const fn offscreen_pool_budget(mut self, bytes: usize) -> Self {
         self.offscreen_pool_bytes = bytes;
         self
     }
 
     /// Reserve the declared notification buffers during construction.
     /// By default the bounded UI preset prepares them on first use.
-    pub const fn with_event_capacity(mut self, capacity: EventCapacity) -> Self {
+    pub const fn event_capacity(mut self, capacity: EventCapacity) -> Self {
         self.event_capacity = Some(capacity);
         self
     }
 
     /// Maximum number of simultaneously live paths. Slots grow on demand.
     /// Set this to zero to prevent dynamic registration of paths.
-    pub const fn with_path_capacity(mut self, capacity: usize) -> Self {
+    pub const fn path_capacity(mut self, capacity: usize) -> Self {
         self.path_capacity = capacity;
         self
     }
 
     /// Initial motion policy. [`App::set_motion_policy`] also updates live animations.
-    pub const fn with_motion_policy(mut self, policy: MotionPolicy) -> Self {
+    pub const fn motion_policy(mut self, policy: MotionPolicy) -> Self {
         self.motion_policy = policy;
         self
     }
@@ -159,26 +167,43 @@ impl<B: Surface, F: RendererFactory<B>> ResolveRenderer<B> for ExplicitRenderer<
     }
 }
 
+#[derive(Clone, Copy)]
+enum ClockSelection {
+    Auto,
+    None,
+    Manual,
+    Custom(fn() -> u64),
+}
+
 /// Assemble an application before constructing its world and resources.
-/// An unconfigured builder selects the surface's default renderer on build.
+///
+/// An unconfigured builder selects the surface's [`DefaultRenderer`], installs
+/// default UI systems (animations, timers, hover, press, scroll inertia, i18n),
+/// and wires a monotonic clock automatically when a platform time source is
+/// available.
 #[must_use = "call build or try_build to construct the app"]
 pub struct AppBuilder<B: Surface, F = UseDefaultRenderer> {
     backend: B,
     factory: F,
     config: AppConfig,
     fonts: Option<FontManager>,
+    theme: Option<Theme>,
+    clock: ClockSelection,
+    default_systems: bool,
+    plugins: Vec<Box<dyn Plugin>>,
 }
 
 impl<B: Surface> App<B> {
-    /// Choose initial settings, fonts, or a renderer for this surface.
+    /// Choose initial settings, fonts, theme, clock, plugins, or a renderer for this surface.
     ///
     /// ```
     /// use mirui::prelude::*;
     /// use mirui::surface::framebuf::FramebufSurface;
     ///
     /// let app = App::builder(FramebufSurface::headless(128, 64))
-    ///     .with_config(AppConfig::default().with_path_capacity(8))
-    ///     .try_build().unwrap();
+    ///     .config(AppConfig::default().path_capacity(8))
+    ///     .try_build()
+    ///     .unwrap();
     /// ```
     pub fn builder(backend: B) -> AppBuilder<B> {
         AppBuilder {
@@ -186,26 +211,31 @@ impl<B: Surface> App<B> {
             factory: UseDefaultRenderer,
             config: AppConfig::default(),
             fonts: None,
+            theme: None,
+            clock: ClockSelection::Auto,
+            default_systems: true,
+            plugins: Vec::new(),
         }
     }
 }
 
 impl<B: Surface, F> AppBuilder<B, F> {
-    /// Select a renderer for the supplied surface.
-    pub fn with_factory<G: RendererFactory<B>>(
-        self,
-        factory: G,
-    ) -> AppBuilder<B, ExplicitRenderer<G>> {
+    /// Select a custom [`RendererFactory`] for the supplied surface.
+    pub fn renderer<G: RendererFactory<B>>(self, factory: G) -> AppBuilder<B, ExplicitRenderer<G>> {
         AppBuilder {
             backend: self.backend,
             factory: ExplicitRenderer(factory),
             config: self.config,
             fonts: self.fonts,
+            theme: self.theme,
+            clock: self.clock,
+            default_systems: self.default_systems,
+            plugins: self.plugins,
         }
     }
 
-    /// Supply the entire initial configuration.
-    pub fn with_config(mut self, config: AppConfig) -> Self {
+    /// Supply the entire initial resource configuration.
+    pub fn config(mut self, config: AppConfig) -> Self {
         self.config = config;
         self
     }
@@ -213,9 +243,79 @@ impl<B: Surface, F> AppBuilder<B, F> {
     /// Supply a font manager including its own fallback and cache budget.
     /// Omitting this uses the embedded bitmap font. To change the manager
     /// on a running app, use [`App::set_fonts`].
-    pub fn with_fonts(mut self, fonts: FontManager) -> Self {
+    pub fn fonts(mut self, fonts: FontManager) -> Self {
         self.fonts = Some(fonts);
         self
+    }
+
+    /// Select the initial [`Theme`]. Defaults to [`Theme::dark`].
+    pub fn theme(mut self, theme: Theme) -> Self {
+        self.theme = Some(theme);
+        self
+    }
+
+    /// Bind a custom monotonic nanosecond clock.
+    ///
+    /// On `no_std` this registers the function with [`crate::core::time::set_clock`]
+    /// and installs [`MonoClock`] in one step so subsystems and ECS share the same
+    /// time source.
+    pub fn clock(mut self, now_ns: fn() -> u64) -> Self {
+        self.clock = ClockSelection::Custom(now_ns);
+        self
+    }
+
+    /// Install a deterministic manual clock starting at 0 ns, driven explicitly
+    /// by [`App::advance_ms`] or [`App::advance_clock_ns`].
+    pub fn manual_clock(mut self) -> Self {
+        self.clock = ClockSelection::Manual;
+        self
+    }
+
+    /// Omit installing a [`MonoClock`] resource automatically (used by [`App::headless`]
+    /// so `app.tick()` steps at a fixed 16 ms until `advance_ms` lazily starts a manual clock).
+    pub fn without_clock(mut self) -> Self {
+        self.clock = ClockSelection::None;
+        self
+    }
+
+    /// Register a [`Plugin`] to be built when the app is constructed.
+    pub fn plugin(mut self, plugin: impl Plugin + 'static) -> Self {
+        self.plugins.push(Box::new(plugin));
+        self
+    }
+
+    /// Skip installing the standard UI systems (animations, timers, hover, press,
+    /// scroll inertia, i18n). Intended for bare ECS tests and minimal firmware.
+    pub fn without_default_systems(mut self) -> Self {
+        self.default_systems = false;
+        self
+    }
+}
+
+impl<B: FramebufferAccess> AppBuilder<B> {
+    /// Enable 3D perspective software rasterization (~27 KiB extra Flash on RV32IMC).
+    ///
+    /// When omitted on `no_std`, the 3D projection table is never referenced and is
+    /// dead-code eliminated.
+    pub fn projective(self) -> AppBuilder<B, ExplicitRenderer<SwRendererFactory>> {
+        self.renderer(SwRendererFactory::projective())
+    }
+
+    /// Restrict software rasterization to 2D affine transforms (omitting 3D projection).
+    pub fn affine(self) -> AppBuilder<B, ExplicitRenderer<SwRendererFactory>> {
+        self.renderer(SwRendererFactory::affine())
+    }
+}
+
+impl<B: ProjectiveFallbackSurface> AppBuilder<B> {
+    /// Enable 3D perspective rendering through a software fallback workspace on surfaces
+    /// that require one (such as SDL-GPU and Web Canvas).
+    pub fn projective_fallback<S: AsRef<[u8]> + AsMut<[u8]>>(
+        self,
+        fallback: ProjectiveFallback<S>,
+    ) -> AppBuilder<B, ExplicitRenderer<B::FallbackFactory<S>>> {
+        let factory = self.backend.projective_fallback_renderer(fallback);
+        self.renderer(factory)
     }
 }
 
@@ -231,9 +331,17 @@ impl<B: Surface, F: ResolveRenderer<B>> AppBuilder<B, F> {
     /// Panics if [`Self::try_build`] rejects the configuration.
     #[cfg_attr(target_os = "none", inline(always))]
     pub fn build(self) -> App<B, F::Factory> {
-        // Keep nested command and payload error formatters out of small firmware.
-        self.try_build()
-            .unwrap_or_else(|_| panic!("invalid app configuration, use try_build for details"))
+        #[cfg(feature = "std")]
+        {
+            self.try_build()
+                .unwrap_or_else(|error| panic!("invalid app configuration: {error}"))
+        }
+        #[cfg(not(feature = "std"))]
+        {
+            // Keep nested command and payload error formatters out of small firmware.
+            self.try_build()
+                .unwrap_or_else(|_| panic!("invalid app configuration, use try_build for details"))
+        }
     }
 
     /// Validate resource declarations and construct the app with its final settings.
@@ -244,6 +352,10 @@ impl<B: Surface, F: ResolveRenderer<B>> AppBuilder<B, F> {
             factory,
             config,
             fonts,
+            theme,
+            clock,
+            default_systems,
+            plugins,
         } = self;
         let factory = factory.resolve(&backend);
         let events = config
@@ -279,7 +391,7 @@ impl<B: Surface, F: ResolveRenderer<B>> AppBuilder<B, F> {
         world.insert_resource(backend.safe_area_insets());
         world.insert_resource(ViewRegistry::base());
         world.insert_resource(ThemeCatalog::default());
-        world.insert_resource(Theme::default());
+        world.insert_resource(theme.unwrap_or_default());
         world.insert_resource(fonts.unwrap_or_else(crate::render::font::default_font_manager));
         world.insert_resource(Outputs::<TextGeometry>::with_text_layouts(layouts));
         world.insert_resource(paths);
@@ -293,13 +405,28 @@ impl<B: Surface, F: ResolveRenderer<B>> AppBuilder<B, F> {
         world.insert_resource(crate::ui::render_system::LastDirtyRegions(
             DirtyRegions::with_rect_capacity(render_system::DIRTY_PLAN_RECT_CAPACITY),
         ));
+        match clock {
+            ClockSelection::Auto => {
+                if crate::core::time::is_clock_installed() {
+                    world.insert_resource(MonoClock::from_time_source());
+                }
+            }
+            ClockSelection::None => {}
+            ClockSelection::Manual => {
+                world.insert_resource(MonoClock::manual(0));
+            }
+            ClockSelection::Custom(now_ns) => {
+                crate::core::time::set_clock(now_ns);
+                world.insert_resource(MonoClock::new(now_ns));
+            }
+        }
         if let Some(limits) = events {
             crate::input::event::runtime::initialize_configured(&mut world, limits)
                 .map_err(AppConfigError::Event)?;
         } else {
             crate::input::event::runtime::initialize(&mut world);
         }
-        Ok(App {
+        let mut app = App {
             world,
             defaults: DefaultSystems::default(),
             sim_timeline_registered: false,
@@ -327,6 +454,13 @@ impl<B: Surface, F: ResolveRenderer<B>> AppBuilder<B, F> {
             text_layout_preparation_error: None,
             text_raster_scratch_extent: None,
             text_raster_scratch_preparation_error: None,
-        })
+        };
+        if default_systems {
+            app.enable_default_systems();
+        }
+        for plugin in plugins {
+            app.install_boxed_plugin(plugin);
+        }
+        Ok(app)
     }
 }

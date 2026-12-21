@@ -47,7 +47,6 @@ fn build_app_for(demo: &gallery::DemoEntry, backend: gallery::ActiveSurface) -> 
         gallery::demo_builder(demo.slug, backend),
         gallery::configured_factory(),
     );
-    app.add_plugin(gallery::mirui::app::plugins::StdInstantClockPlugin);
     let audio_bank = match demo.slug {
         "marble_play" => Some(gallery::mirui::gallery::demos::marble_play::audio_bank()),
         "nearby" => Some(gallery::mirui::gallery::demos::nearby::audio_bank()),

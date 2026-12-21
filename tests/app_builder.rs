@@ -22,8 +22,8 @@ fn custom<B: Surface, F: RendererFactory<B>>(
     config: AppConfig,
 ) -> App<B, F> {
     App::builder(surface)
-        .with_config(config)
-        .with_factory(factory)
+        .config(config)
+        .renderer(factory)
         .build()
 }
 
@@ -46,27 +46,32 @@ fn presets_set_limits_without_reserving_their_maxima() {
     assert_eq!(
         DEVICE,
         AppConfig::default()
-            .with_text_layout_limits(TextLayoutLimits::EMBEDDED)
-            .with_path_capacity(PathStore::EMBEDDED_CAPACITY)
+            .text_layout_limits(TextLayoutLimits::EMBEDDED)
+            .path_capacity(PathStore::EMBEDDED_CAPACITY)
+            .offscreen_pool_budget(0)
     );
     assert_eq!(
         DESKTOP,
         DEVICE
-            .with_text_layout_limits(TextLayoutLimits::HOST)
-            .with_path_capacity(PathStore::HOST_CAPACITY)
+            .text_layout_limits(TextLayoutLimits::HOST)
+            .path_capacity(PathStore::HOST_CAPACITY)
+            .offscreen_pool_budget(AppConfig::DESKTOP_OFFSCREEN_POOL_BYTES)
     );
+    assert_eq!(AppConfig::DESKTOP_OFFSCREEN_POOL_BYTES, 64 * 1024 * 1024);
 
     let startup = |config| {
         let surface = FramebufSurface::headless(16, 16);
-        tracking_allocator::tracked_requests(|| {
-            drop(App::builder(surface).with_config(config).build())
-        })
+        tracking_allocator::tracked_requests(|| drop(App::builder(surface).config(config).build()))
     };
     drop(App::headless(1, 1));
-    assert_eq!(startup(DEVICE), startup(DESKTOP));
+    // Desktop preset enables the 64 MiB offscreen ledger (1 small metadata allocation, 0 pixels).
+    let dev = startup(DEVICE);
+    let desk = startup(DESKTOP);
+    assert_eq!(desk.0, dev.0 + 1);
+    assert!(desk.1 - dev.1 <= size_of::<[usize; 8]>());
 
     let mut app = App::builder(FramebufSurface::headless(16, 16))
-        .with_config(DEVICE)
+        .config(DEVICE)
         .build();
     for _ in 0..32 {
         app.paths().insert(Path::new()).unwrap();
@@ -81,16 +86,16 @@ fn presets_set_limits_without_reserving_their_maxima() {
 fn config_and_factory_are_independent() {
     let _guard = SERIAL.lock().unwrap_or_else(|error| error.into_inner());
     let config = AppConfig::default()
-        .with_motion_policy(MotionPolicy::Reduced)
-        .with_path_capacity(1);
+        .motion_policy(MotionPolicy::Reduced)
+        .path_capacity(1);
     let mut first = custom(
         FramebufSurface::headless(16, 8),
         SwRendererFactory::affine(),
         config,
     );
     let mut second = App::builder(FramebufSurface::headless(16, 8))
-        .with_factory(SwRendererFactory::affine())
-        .with_config(config)
+        .renderer(SwRendererFactory::affine())
+        .config(config)
         .try_build()
         .unwrap();
     for app in [&mut first, &mut second] {
@@ -112,7 +117,7 @@ fn unconfigured_builder_leaves_out_software_scratch_and_rasterizer() {
     let _guard = SERIAL.lock().unwrap_or_else(|error| error.into_inner());
     let surface = || FramebufSurface::headless(12, 10);
     let pending = App::builder(surface());
-    let selected = App::builder(surface()).with_factory(SwRendererFactory::affine());
+    let selected = App::builder(surface()).renderer(SwRendererFactory::affine());
     assert!(size_of_val(&pending) < size_of_val(&selected));
     let mut app = pending.try_build().unwrap();
     assert_eq!(app.viewport(), selected.build().viewport());
@@ -128,7 +133,7 @@ fn invalid_capacity_returns_before_allocating_app_resources() {
     assert_eq!(
         tracked_allocations(|| {
             let result = App::builder(surface)
-                .with_config(AppConfig::default().with_path_capacity(usize::MAX))
+                .config(AppConfig::default().path_capacity(usize::MAX))
                 .try_build();
             assert!(matches!(
                 result,
@@ -153,17 +158,13 @@ fn building_defers_setup_and_constructs_only_the_selected_fonts() {
     let supplied = fonts();
     assert_eq!(
         tracked_allocations(|| {
-            deferred = Some(
-                App::builder(a)
-                    .with_fonts(supplied)
-                    .with_config(AppConfig::default()),
-            );
+            deferred = Some(App::builder(a).fonts(supplied).config(AppConfig::default()));
         }),
         0
     );
     let supplied = tracked_allocations(|| drop(deferred.unwrap().build()));
     let defaults = tracked_allocations(|| drop(App::new(b)));
-    let configured = tracked_allocations(|| drop(App::builder(c).with_fonts(fonts()).build()));
+    let configured = tracked_allocations(|| drop(App::builder(c).fonts(fonts()).build()));
     assert_eq!(defaults, configured);
     assert!(supplied < defaults);
 }
@@ -186,7 +187,7 @@ fn explicit_event_capacity_is_validated_before_allocating_resources() {
         assert_eq!(
             tracked_allocations(|| {
                 let result = App::builder(surface)
-                    .with_config(AppConfig::default().with_event_capacity(capacity))
+                    .config(AppConfig::default().event_capacity(capacity))
                     .try_build();
                 assert_eq!(result.err(), Some(AppConfigError::Event(expected)));
             }),
@@ -195,7 +196,7 @@ fn explicit_event_capacity_is_validated_before_allocating_resources() {
     }
     let surface = FramebufSurface::headless(1, 1);
     App::builder(surface)
-        .with_config(AppConfig::default().with_event_capacity(events.flush_limit(1)))
+        .config(AppConfig::default().event_capacity(events.flush_limit(1)))
         .try_build()
         .unwrap();
 }
@@ -206,13 +207,11 @@ fn offscreen_budget_does_not_reserve_pixel_storage_at_startup() {
     drop(App::headless(1, 1));
     let build = |config| {
         let surface = FramebufSurface::headless(16, 16);
-        tracking_allocator::tracked_requests(|| {
-            drop(App::builder(surface).with_config(config).build())
-        })
+        tracking_allocator::tracked_requests(|| drop(App::builder(surface).config(config).build()))
     };
-    let disabled = build(AppConfig::default());
-    let small = build(AppConfig::default().with_offscreen_pool_budget(1));
-    let large = build(AppConfig::default().with_offscreen_pool_budget(8 * 1024 * 1024));
+    let disabled = build(AppConfig::default().offscreen_pool_budget(0));
+    let small = build(AppConfig::default().offscreen_pool_budget(1));
+    let large = build(AppConfig::default().offscreen_pool_budget(64 * 1024 * 1024));
     // A nonzero budget creates one shared ledger. Neither size allocates pixels.
     assert_eq!(small, large);
     assert_eq!(large.0, disabled.0 + 1);
@@ -230,15 +229,15 @@ fn text_limits_and_absolute_reservations_are_order_independent() {
     let low = TextLayoutLimits::HOST.with_cache_bytes(0);
     for config in [
         AppConfig::default()
-            .with_text_layout_limits(low)
-            .with_text_layout_capacity(one),
+            .text_layout_limits(low)
+            .text_layout_capacity(one),
         AppConfig::default()
-            .with_text_layout_capacity(one)
-            .with_text_layout_limits(low),
+            .text_layout_capacity(one)
+            .text_layout_limits(low),
     ] {
         let build = |config| {
             App::builder(FramebufSurface::headless(16, 16))
-                .with_config(config)
+                .config(config)
                 .try_build()
         };
         assert!(matches!(
@@ -248,10 +247,94 @@ fn text_limits_and_absolute_reservations_are_order_independent() {
                 ..
             }))
         ));
-        let mut app = build(config.with_text_layout_limits(TextLayoutLimits::HOST)).unwrap();
+        let mut app = build(config.text_layout_limits(TextLayoutLimits::HOST)).unwrap();
         assert_eq!(
             app.require_text_layout_capacity(one).err(),
             Some(TextLayoutError::ConfigurationConflict)
         );
     }
+}
+
+#[test]
+fn builder_installs_default_systems_clock_theme_and_order_independent_plugins() {
+    use mirui::anim::PropertyAnimationPool;
+    use mirui::app::plugin::{Plugin, PluginContext};
+    use mirui::ecs::MonoClock;
+    use mirui::ui::Theme;
+    use std::cell::Cell;
+    use std::rc::Rc;
+
+    let _guard = SERIAL.lock().unwrap_or_else(|error| error.into_inner());
+    struct Built(Rc<Cell<bool>>);
+    impl Plugin for Built {
+        fn build(&mut self, _: &mut PluginContext<'_>) {
+            self.0.set(true);
+        }
+    }
+
+    let built = Rc::new(Cell::new(false));
+    // Plugin registered BEFORE `.affine()` must still compile and execute on build.
+    let app = App::builder(FramebufSurface::headless(16, 16))
+        .theme(Theme::light())
+        .plugin(Built(Rc::clone(&built)))
+        .affine()
+        .build();
+    assert!(built.get());
+    assert!(
+        !app.factory.rasterizer().supports_projective(),
+        "explicit .affine() selects 2D software rasterizer"
+    );
+    assert!(
+        app.world.resource::<PropertyAnimationPool>().is_some(),
+        "default systems are installed automatically"
+    );
+    assert!(
+        app.world.resource::<MonoClock>().is_some(),
+        "std auto-installs MonoClock"
+    );
+    assert_eq!(
+        app.world.resource::<Theme>().unwrap().name(),
+        Theme::light().name()
+    );
+
+    // Explicit `.projective()` selects 3D software rasterizer without naming SwRendererFactory.
+    let proj = App::builder(FramebufSurface::headless(16, 16))
+        .projective()
+        .without_default_systems()
+        .build();
+    assert!(proj.factory.rasterizer().supports_projective());
+    assert!(
+        proj.world.resource::<PropertyAnimationPool>().is_none(),
+        "without_default_systems skips standard systems"
+    );
+
+    // Custom clock and headless manual clock both work deterministically.
+    fn custom_ns() -> u64 {
+        42_000_000
+    }
+    let custom = App::builder(FramebufSurface::headless(16, 16))
+        .clock(custom_ns)
+        .build();
+    assert_eq!(
+        custom.world.resource::<MonoClock>().unwrap().now_ns(),
+        42_000_000
+    );
+
+    let mut manual = App::builder(FramebufSurface::headless(16, 16))
+        .manual_clock()
+        .build();
+    assert_eq!(manual.world.resource::<MonoClock>().unwrap().now_ns(), 0);
+    manual.advance_ms(25);
+    assert_eq!(
+        manual.world.resource::<MonoClock>().unwrap().now_ns(),
+        25_000_000
+    );
+
+    let mut headless = App::headless(16, 16);
+    assert!(headless.world.resource::<MonoClock>().is_none());
+    headless.advance_ms(25);
+    assert_eq!(
+        headless.world.resource::<MonoClock>().unwrap().now_ns(),
+        25_000_000
+    );
 }

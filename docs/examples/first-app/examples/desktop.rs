@@ -20,7 +20,7 @@ fn main() {
         None
     };
     let mut app = App::builder(SdlSurface::new("Task list", 420, 440))
-        .with_fonts(mirui_first_app::fonts())
+        .fonts(mirui_first_app::fonts())
         .build();
     install(&mut app, chapter, false, storage);
     app.run();

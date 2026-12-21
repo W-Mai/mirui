@@ -39,13 +39,11 @@ fn chained_and_mutable_style_sheets_render_like_native_with(module: &Module) {
         ("set_rules", native::set_rules),
     ] {
         let mut aot = App::headless(64, 24);
-        aot.with_default_systems();
         let root = aot.spawn_root().id();
         aot.compose(root, native::panel());
         aot.install(install);
 
         let mut vm = App::headless(64, 24);
-        vm.with_default_systems();
         let root = vm.spawn_root().id();
         let id = vm.load_module(module).unwrap().id();
         VmRuntime::mount(&mut vm.world, root, id, "panel", &[]).unwrap();
@@ -92,7 +90,6 @@ fn trapping_installer_discards_new_rules_and_replacements() {
 
 fn trapping_installer_discards_new_rules_and_replacements_with(module: &Module) {
     let mut vm = App::headless(64, 24);
-    vm.with_default_systems();
     let id = vm.load_module(module).unwrap().id();
 
     assert!(vm.world.resource::<StyleSheet>().is_none());

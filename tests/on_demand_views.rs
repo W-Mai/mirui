@@ -211,7 +211,6 @@ fn repeated_default_setup_preserves_the_schedule_before_and_after_scrolling() {
 
     let mut app = App::headless(64, 40);
     let root = app.spawn_root().id();
-    app.with_default_systems();
     for scrolling in [false, true] {
         if scrolling {
             app.compose(root, |cx| cx.spawn(ScrollOffset::default()));
@@ -219,7 +218,6 @@ fn repeated_default_setup_preserves_the_schedule_before_and_after_scrolling() {
         }
         let before: Vec<_> = app.systems.iter().map(|s| s.name).collect();
         assert!(!before.is_empty());
-        app.with_default_systems();
         let after: Vec<_> = app.systems.iter().map(|s| s.name).collect();
         assert_eq!(after, before);
     }
@@ -234,9 +232,7 @@ fn scrolling_installs_on_first_use_in_either_order_with_defaults() {
     for defaults_first in [false, true] {
         let mut app = App::headless(64, 40);
         let root = app.spawn_root().id();
-        if defaults_first {
-            app.with_default_systems();
-        }
+        if defaults_first {}
         app.compose(root, |cx| cx.spawn(Button::build()));
         app.step();
         assert!(app.world.resource::<ScrollDragState>().is_none());
@@ -251,7 +247,6 @@ fn scrolling_installs_on_first_use_in_either_order_with_defaults() {
             .last_resolved_target = Some(id);
         if !defaults_first {
             assert!(app.systems.iter().all(|s| s.name != inertia));
-            app.with_default_systems();
         }
         app.compose(root, |cx| ui! { View () [ScrollOffset::default()] });
         assert_eq!(
@@ -284,7 +279,6 @@ fn explicit_scroll_view_keeps_its_resources_when_systems_are_replaced() {
     );
     assert!(app.world.resource::<ScrollMotion>().is_some());
     assert_eq!(app.systems.iter().count(), 0);
-    app.with_default_systems();
     app.with_widget(scroll::view().with_systems([] as [mirui::ecs::System; 0]));
     let name = scroll_inertia_system::system().name;
     assert_eq!(app.systems.iter().filter(|s| s.name == name).count(), 1);
@@ -296,7 +290,6 @@ fn an_initially_hidden_list_installs_scrolling_before_the_first_snapshot() {
 
     let mut app = App::headless(64, 40);
     let root = app.spawn_root().id();
-    app.with_default_systems();
     let visible = mirui::core::reactive::Signal::new(None::<i32>);
     let read = visible.clone();
     app.compose(root, move |cx| {

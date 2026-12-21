@@ -1,4 +1,4 @@
-use mirui::app::plugins::{FrameRateCapPlugin, StdInstantClockPlugin};
+use mirui::app::plugins::FrameRateCapPlugin;
 use mirui::core::cache::Handle;
 use mirui::prelude::*;
 use mirui::surface::sdl::SdlSurface;
@@ -38,11 +38,9 @@ fn preview(car: Handle<SpriteStackAsset>, table: model!(Turntable)) -> Entity {
 fn main() {
     let car = SpriteStackAsset::from_mirx(include_bytes!("car.mirx")).expect("embedded car atlas");
     let mut app = App::builder(SdlSurface::new("SpriteStack", 240, 180))
-        .with_config(AppConfig::default().with_offscreen_pool_budget(1024 * 1024))
+        .config(AppConfig::default().offscreen_pool_budget(1024 * 1024))
         .build();
-    app.with_default_systems()
-        .with_widget(view())
-        .add_plugin(StdInstantClockPlugin)
+    app.with_widget(view())
         .add_plugin(FrameRateCapPlugin::new(60));
     let table = app.add_model(Turntable { heading: 0 }).finish();
     app.add_timer(rotate::timer(table.clone()));

@@ -30,7 +30,6 @@ fn entity(world: &mirui::ecs::World, name: &str) -> Entity {
 fn identical_source_runs_in_native_and_dynamic_schedulers() {
     let module = compile(include_str!("fixtures/scheduled_parity.rs"));
     let mut aot = App::headless(40, 28);
-    aot.with_default_systems();
     aot.add_resource(MonoClock::manual(0));
     let root = aot.spawn_root().id();
     let clock = aot.add_model(native::Clock::new()).finish();
@@ -40,7 +39,6 @@ fn identical_source_runs_in_native_and_dynamic_schedulers() {
     aot.add_timer(native::pulse::timer(clock.clone()));
 
     let mut vm = App::headless(40, 28);
-    vm.with_default_systems();
     vm.add_resource(MonoClock::manual(0));
     let root = vm.spawn_root().id();
     let id = vm.load_module(&module).unwrap().id();
@@ -144,7 +142,6 @@ const LIFECYCLE: &str = r#"
 fn definitions_require_installation_and_extraction_validates_arguments() {
     let module = compile(LIFECYCLE);
     let mut app = App::headless(20, 20);
-    app.with_default_systems();
     app.add_resource(MonoClock::manual(0));
     let root = app.spawn_root().id();
     let id = app.load_module(&module).unwrap().id();
@@ -397,29 +394,21 @@ fn warmed_active_system_and_timer_and_idle_system_allocate_nothing() {
 
 #[test]
 fn warmed_managed_module_polling_allocates_nothing() {
-    use mirui::app::{RendererFactory, plugin::Plugin};
-    use mirui::surface::Surface;
+    use mirui::app::plugin::Plugin;
     use mirvm::ModuleResourcesPlugin;
-
-    fn tick<B: Surface, F: RendererFactory<B>>(
-        plugin: &mut ModuleResourcesPlugin,
-        app: &mut App<B, F>,
-    ) {
-        Plugin::<B, F>::on_tick(plugin, &mut app.world);
-    }
 
     let module = compile("#[system(export)] fn frame() {}");
     let mut app = App::headless(20, 20);
     let mut plugin = ModuleResourcesPlugin::new()
         .with_static("hud", module)
         .on_sync(|_| {});
-    plugin.build(&mut app);
+    plugin.build(&mut app.plugin_context());
     let hud = app.module("hud").unwrap();
     app.add_system(hud.system("frame").unwrap());
-    tick(&mut plugin, &mut app);
+    plugin.on_tick(&mut app.world);
     let allocated = tracking_allocator::tracked_allocations(|| {
         for _ in 0..20 {
-            tick(&mut plugin, &mut app);
+            plugin.on_tick(&mut app.world);
         }
     });
     assert_eq!(allocated, 0);
@@ -471,8 +460,7 @@ fn module_handle_binds_live_exports_mounts_and_widgets() {
     "#
     );
     let mut app = App::headless(20, 20);
-    app.with_default_systems()
-        .add_resource(MonoClock::manual(0));
+    app.add_resource(MonoClock::manual(0));
     let root = app.spawn_root().id();
     let hud = app.load_module(&compile(&source)).unwrap();
     let slot = app.module_model_slot(&hud, "Count").unwrap();

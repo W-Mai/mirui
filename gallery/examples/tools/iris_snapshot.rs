@@ -49,7 +49,6 @@ fn main() {
             let surface =
                 FramebufSurface::with_format(width, height, ColorFormat::RGBA8888, |_, _| {});
             let mut app = App::new(surface);
-            app.with_default_systems();
             let root = app.spawn_root().id();
             iris::setup(&mut app, root, IrisRun::Capture);
             app.set_root(root);

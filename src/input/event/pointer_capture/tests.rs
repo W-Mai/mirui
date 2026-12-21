@@ -32,7 +32,6 @@ fn on_node<E>(
 fn headless_app(w: u16, h: u16) -> App<FramebufSurface<fn(&[u8], crate::types::PhysicalRect)>> {
     let mut app = App::headless(w, h);
     app.with_widget(scroll::view());
-    app.with_default_systems();
     app
 }
 

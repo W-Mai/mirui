@@ -25,7 +25,6 @@ fn native_and_vm_advance_render_and_retire_together() {
     let module = compile();
     for install in [false, true] {
         let mut aot = App::headless(48, 16);
-        aot.with_default_systems();
         aot.add_resource(MonoClock::manual(0));
         let root = aot.spawn_root().id();
         aot.compose(root, native::panel());
@@ -36,7 +35,6 @@ fn native_and_vm_advance_render_and_retire_together() {
         }
 
         let mut vm = App::headless(48, 16);
-        vm.with_default_systems();
         vm.add_resource(MonoClock::manual(0));
         let root = vm.spawn_root().id();
         let id = vm.load_module(&module).unwrap().id();

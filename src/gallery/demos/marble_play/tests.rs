@@ -200,9 +200,9 @@ fn declared_text_layout_capacity_covers_page_switches() {
     let mut app = App::builder(crate::surface::framebuf::FramebufSurface::headless(
         VIEWPORT.0, VIEWPORT.1,
     ))
-    .with_config(
+    .config(
         crate::app::AppConfig::default()
-            .with_text_layout_limits(crate::text::TextLayoutLimits::EMBEDDED),
+            .text_layout_limits(crate::text::TextLayoutLimits::EMBEDDED),
     )
     .build();
     #[cfg(feature = "audio")]
@@ -1149,9 +1149,9 @@ fn toasts_replace_the_status_line_and_fit_the_embedded_layout() {
     let mut app = App::builder(crate::surface::framebuf::FramebufSurface::headless(
         VIEWPORT.0, VIEWPORT.1,
     ))
-    .with_config(
+    .config(
         crate::app::AppConfig::default()
-            .with_text_layout_limits(crate::text::TextLayoutLimits::EMBEDDED),
+            .text_layout_limits(crate::text::TextLayoutLimits::EMBEDDED),
     )
     .build();
     let root = app.spawn_root().id();

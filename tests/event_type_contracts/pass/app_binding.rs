@@ -19,7 +19,7 @@ fn main() {
     const CAPACITY: EventCapacity =
         EventCapacity::new().commands(CommandCapacity::new().insert_resource::<u32>(1));
     let mut app = App::builder(FramebufSurface::headless(16, 16))
-        .with_config(AppConfig::default().with_event_capacity(CAPACITY))
+        .config(AppConfig::default().event_capacity(CAPACITY))
         .build();
     app.on_event(Started::EVENT, lifecycle::callback())
         .on_event(Suspended::EVENT, lifecycle::callback())

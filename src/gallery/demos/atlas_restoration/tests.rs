@@ -15,7 +15,6 @@ use crate::ui::{Children, ComputedRect, Hidden, HitTarget, InteractionFeedback};
 
 fn fixture() -> World {
     let mut app = App::headless(480, 320);
-    app.with_default_systems();
     let root = app.spawn_root().id();
     setup_app(&mut app, root);
     ViewRegistry::reconcile_observations(&mut app.world);
@@ -353,7 +352,6 @@ fn unhandled_key(input: event!(Key), seen: res!(mut UnhandledKey)) -> bool {
 #[test]
 fn registered_keyboard_uses_both_model_instances_and_leaves_unknown_positions_unhandled() {
     let mut app = App::headless(480, 320);
-    app.with_default_systems();
     let root = app.spawn_root().id();
     setup_app(&mut app, root);
     let (model, expedition) = handles(&app.world);
@@ -511,7 +509,6 @@ fn hints_name_the_cell_and_a_clean_solve_earns_three_stars() {
     use crate::gallery::play::picture::PictureTool;
 
     let mut app = App::headless(480, 320);
-    app.with_default_systems();
     let root = app.spawn_root().id();
     setup_app(&mut app, root);
     app.set_root(root);
@@ -555,7 +552,6 @@ fn every_picture_size_fits_its_clues_and_readouts() {
     use crate::gallery::play::picture::PictureTool;
 
     let mut app = App::headless(480, 320);
-    app.with_default_systems();
     let root = app.spawn_root().id();
     setup_app(&mut app, root);
     app.set_root(root);
@@ -593,7 +589,6 @@ fn every_picture_size_fits_its_clues_and_readouts() {
 #[test]
 fn chinese_mode_relabels_the_tools_and_panels() {
     let mut app = App::headless(480, 320);
-    app.with_default_systems();
     let root = app.spawn_root().id();
     setup_app(&mut app, root);
     app.set_root(root);
@@ -634,7 +629,6 @@ fn chinese_mode_relabels_the_tools_and_panels() {
 #[test]
 fn matched_lines_dim_and_a_check_frames_the_wrong_cells() {
     let mut app = App::headless(480, 320);
-    app.with_default_systems();
     let root = app.spawn_root().id();
     setup_app(&mut app, root);
     app.set_root(root);

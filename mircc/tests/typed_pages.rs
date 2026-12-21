@@ -114,21 +114,18 @@ fn pages_build_and_switch_like_native() {
     let module = typed_module();
     for k in [0, 4] {
         let mut native: Headless = App::builder(FramebufSurface::headless(100, 80))
-            .with_config(AppConfig::default().with_offscreen_pool_budget(100_000))
+            .config(AppConfig::default().offscreen_pool_budget(100_000))
             .build();
-        native
-            .with_widget(mirui::ui::widgets::page_view::view::<u32>())
-            .with_default_systems();
+        native.with_widget(mirui::ui::widgets::page_view::view::<u32>());
         native.world.insert_resource(MonoClock::manual(0));
         let native_root = native.spawn_root().id();
         let pager = native.add_model(module::Pager::new()).finish();
         native.compose(native_root, module::pages(pager.clone(), k));
 
         let mut vm: Headless = App::builder(FramebufSurface::headless(100, 80))
-            .with_config(AppConfig::default().with_offscreen_pool_budget(100_000))
+            .config(AppConfig::default().offscreen_pool_budget(100_000))
             .build();
-        vm.with_widget(mirui::ui::widgets::page_view::view::<Route>())
-            .with_default_systems();
+        vm.with_widget(mirui::ui::widgets::page_view::view::<Route>());
         vm.world.insert_resource(MonoClock::manual(0));
         let vm_root = vm.spawn_root().id();
         let id = vm.load_module(&module).unwrap().id();
@@ -375,16 +372,14 @@ fn page_event_handlers_capture_routes_like_native() {
     let mut native: Headless = App::headless(80, 40);
     native
         .with_widget(mirui::ui::widgets::page_view::view::<u32>())
-        .with_widget(mirui::ui::widgets::page_view::view::<page_events_mod::Spot>())
-        .with_default_systems();
+        .with_widget(mirui::ui::widgets::page_view::view::<page_events_mod::Spot>());
     let native_root = native.spawn_root().id();
     let log = native.add_model(page_events_mod::Log::new()).finish();
     native.compose(native_root, page_events_mod::page_events(log.clone(), k));
 
     let mut vm: Headless = App::headless(80, 40);
     vm.with_widget(mirui::ui::widgets::page_view::view::<Route>())
-        .with_widget(mirui::ui::widgets::page_view::view::<SpotRoute>())
-        .with_default_systems();
+        .with_widget(mirui::ui::widgets::page_view::view::<SpotRoute>());
     let vm_root = vm.spawn_root().id();
     let id = vm.load_module(&module).unwrap().id();
     VmRuntime::mount(&mut vm.world, vm_root, id, "page_events", &[Val::i32(k)]).unwrap();
