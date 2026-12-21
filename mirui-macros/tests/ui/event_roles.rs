@@ -24,7 +24,7 @@ mod foreign {
 
 fn main() {
     let mut app = App::builder(FramebufSurface::headless(32, 32))
-        .with_config(AppConfig::default().with_event_capacity(
+        .config(AppConfig::default().event_capacity(
             EventCapacity::new().commands(CommandCapacity::new().insert::<Marker>(1)),
         ))
         .build();

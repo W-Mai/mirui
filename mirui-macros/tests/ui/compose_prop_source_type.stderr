@@ -10,10 +10,10 @@ error[E0277]: the trait bound `u32: From<std::string::String>` is not satisfied
    |           required by a bound introduced by this call
    |
    = help: `u32` implements trait `From<T>`:
+             From<ByteAlignment>
              From<Ipv4Addr>
              From<bool>
              From<char>
-             From<mirx::alignment::ByteAlignment>
              From<std::ascii::Char>
              From<u16>
              From<u8>

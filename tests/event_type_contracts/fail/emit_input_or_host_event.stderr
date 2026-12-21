@@ -47,9 +47,9 @@ error[E0277]: the trait bound `AppSource: mirui::input::event::contract::EntityE
    |
    = help: the following other types implement trait `mirui::input::event::contract::EntityEventSource`:
              EntitySource
-             InputSource
              ScrollSource
              WidgetSource<W>
+             mirui::input::event::contract::InputSource
              mirui::input::event::contract::LayoutSource
 note: required by a bound in `mirui::input::event::emission::<impl DeferredCommands<'_>>::emit`
   --> src/input/event/emission.rs

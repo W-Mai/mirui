@@ -23,7 +23,7 @@ help: the following other types implement trait `mirui::input::event::contract::
   --> src/input/event/contract.rs
    |
    | impl AppEventSource for InputSource {}
-   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `InputSource`
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `mirui::input::event::contract::InputSource`
    | impl AppEventSource for AppSource {}
    | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `AppSource`
    = note: required for `mirui::__macro_support::AppContext` to implement `mirui::__macro_support::CallbackContext<mirui::prelude::Tap>`
@@ -41,9 +41,9 @@ error[E0277]: the trait bound `AppSource: mirui::input::event::contract::EntityS
    |
    = help: the following other types implement trait `mirui::input::event::contract::EntitySourceFor<W>`:
              EntitySource
-             InputSource
              ScrollSource
              WidgetSource<W>
+             mirui::input::event::contract::InputSource
              mirui::input::event::contract::LayoutSource
    = note: required for `mirui::__macro_support::EntityContext<Pad>` to implement `mirui::__macro_support::CallbackContext<mirui::prelude::Rotary>`
 

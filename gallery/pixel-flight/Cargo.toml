@@ -19,6 +19,7 @@ mirx = { path = "../../mirx" }
 
 [dev-dependencies]
 mirui = { path = "../..", default-features = false, features = ["std", "gallery"] }
+mirui-test-support = { path = "../../test-support" }
 
 [[example]]
 name = "minimap"

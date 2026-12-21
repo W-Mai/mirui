@@ -1,5 +1,3 @@
-#![cfg(feature = "log-bridge")]
-
 use std::sync::Mutex;
 
 struct CaptureLogger {

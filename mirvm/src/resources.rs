@@ -1279,7 +1279,7 @@ impl ModuleResourcesPlugin {
 
 impl Plugin for ModuleResourcesPlugin {
     fn build(&mut self, app: &mut mirui::app::PluginContext<'_>) {
-        VmRuntime::ensure_installed_with(&mut app.world, self.profile);
+        VmRuntime::ensure_installed_with(app.world, self.profile);
         let limits = self.limits.unwrap_or_else(|| {
             app.world
                 .resource::<VmRuntime>()
@@ -1346,7 +1346,7 @@ impl Plugin for ModuleResourcesPlugin {
         // Eagerly instantiate pre-seeded static modules so first-frame `ui!` composition
         // sees them immediately before the first `app.step()`.
         for token in &seeded_tokens {
-            let _ = sync_token_now(&mut app.world, token);
+            let _ = sync_token_now(app.world, token);
         }
     }
 

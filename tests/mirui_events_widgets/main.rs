@@ -1,0 +1,23 @@
+mirui_test_support::install_tracking_allocator!();
+
+mod clipboard_authoring;
+mod constrained_input;
+mod event_authoring;
+mod event_callback_authoring;
+mod event_tests;
+mod lazy_list_events;
+mod multi_tap_allocations;
+mod on_handler_return;
+mod on_handlers;
+mod scroll_bounds_query;
+mod scroll_config;
+mod scroll_notifications;
+mod scroll_position_binding;
+mod sim_demo_widgets;
+mod slider_business_events;
+mod tabbar_selection_events;
+mod toggle_business_events;
+mod typed_widget;
+mod typed_widget_visual;
+mod widget_defaults;
+mod widget_tests;

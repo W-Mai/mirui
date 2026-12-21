@@ -167,10 +167,33 @@ pub(super) fn skip_local(reason: &str) -> Result {
     optional_prerequisite(reason, std::env::var_os("GITHUB_ACTIONS").is_some())
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+struct FeaturedTest {
+    package: String,
+    name: String,
+    required_features: Vec<String>,
+}
+
 #[derive(Debug, Default, PartialEq)]
 struct TestTargets {
     runtime: BTreeSet<String>,
+    featured_runtime: BTreeSet<FeaturedTest>,
     contracts: BTreeSet<String>,
+}
+
+fn default_enabled_features(package: &Value) -> BTreeSet<String> {
+    let mut enabled = BTreeSet::from(["std".to_owned()]);
+    if let Some(defaults) = package
+        .pointer("/features/default")
+        .and_then(Value::as_array)
+    {
+        for feature in defaults {
+            if let Some(name) = feature.as_str() {
+                enabled.insert(name.to_owned());
+            }
+        }
+    }
+    enabled
 }
 
 fn partition(metadata: &Value) -> Result<TestTargets> {
@@ -180,7 +203,12 @@ fn partition(metadata: &Value) -> Result<TestTargets> {
         .as_array()
         .ok_or("missing metadata packages")?
     {
-        let targets: BTreeSet<_> = package["targets"]
+        let package_name = package["name"]
+            .as_str()
+            .ok_or("missing package name")?
+            .to_owned();
+        let default_features = default_enabled_features(package);
+        let target_entries: Vec<(String, Vec<String>)> = package["targets"]
             .as_array()
             .ok_or("missing package targets")?
             .iter()
@@ -189,7 +217,24 @@ fn partition(metadata: &Value) -> Result<TestTargets> {
                     .as_array()
                     .is_some_and(|kinds| kinds.iter().any(|kind| kind == "test"))
             })
-            .filter_map(|target| target["name"].as_str().map(str::to_owned))
+            .filter_map(|target| {
+                let name = target["name"].as_str()?.to_owned();
+                let required_features = target
+                    .get("required-features")
+                    .and_then(Value::as_array)
+                    .map(|items| {
+                        items
+                            .iter()
+                            .filter_map(|item| item.as_str().map(str::to_owned))
+                            .collect()
+                    })
+                    .unwrap_or_default();
+                Some((name, required_features))
+            })
+            .collect();
+        let targets: BTreeSet<_> = target_entries
+            .iter()
+            .map(|(name, _)| name.clone())
             .collect();
         let contracts: BTreeSet<_> = match package.pointer("/metadata/ci/contract-tests") {
             None => BTreeSet::new(),
@@ -207,14 +252,23 @@ fn partition(metadata: &Value) -> Result<TestTargets> {
         if let Some(name) = contracts.difference(&targets).next() {
             return Err(format!("unknown contract test {name} in {}", package["name"]).into());
         }
-        for name in targets {
+        for (name, required_features) in target_entries {
             if !all.insert(name.clone()) {
                 return Err(format!("ambiguous workspace integration test name: {name}").into());
             }
             if contracts.contains(&name) {
                 result.contracts.insert(name);
-            } else {
+            } else if required_features
+                .iter()
+                .all(|feature| default_features.contains(feature))
+            {
                 result.runtime.insert(name);
+            } else {
+                result.featured_runtime.insert(FeaturedTest {
+                    package: package_name.clone(),
+                    name,
+                    required_features,
+                });
             }
         }
     }
@@ -257,6 +311,18 @@ fn test_suite(linux: bool, contracts: bool) -> Result {
         super::cargo(&args)?;
     }
     if !contracts {
+        for target in &targets.featured_runtime {
+            let feature_list = target.required_features.join(",");
+            super::cargo(&[
+                "test",
+                "-p",
+                &target.package,
+                "--features",
+                &feature_list,
+                "--test",
+                &target.name,
+            ])?;
+        }
         let mut args = base.to_vec();
         args.push("--doc");
         super::cargo(&args)?;
@@ -313,6 +379,36 @@ mod tests {
     }
 
     #[test]
+    fn required_features_partition_separates_non_default_targets() {
+        let metadata = json!({
+            "packages": [{
+                "name": "fixture",
+                "features": {"default": ["widget"], "widget": [], "host": []},
+                "targets": [
+                    {"name": "plain", "kind": ["test"]},
+                    {"name": "default_feat", "kind": ["test"], "required-features": ["widget"]},
+                    {"name": "std_feat", "kind": ["test"], "required-features": ["std"]},
+                    {"name": "opt_feat", "kind": ["test"], "required-features": ["host"]},
+                ]
+            }]
+        });
+        let tests = partition(&metadata).unwrap();
+        assert_eq!(
+            tests.runtime,
+            ["default_feat".into(), "plain".into(), "std_feat".into()].into()
+        );
+        assert_eq!(
+            tests.featured_runtime,
+            [FeaturedTest {
+                package: "fixture".into(),
+                name: "opt_feat".into(),
+                required_features: vec!["host".into()],
+            }]
+            .into()
+        );
+    }
+
+    #[test]
     fn repository_test_metadata_covers_every_integration_target() {
         let output = Command::new("cargo")
             .args(["metadata", "--no-deps", "--format-version", "1"])
@@ -335,7 +431,10 @@ mod tests {
                     .any(|kind| kind == "test")
             })
             .count();
-        assert_eq!(tests.runtime.len() + tests.contracts.len(), count);
+        assert_eq!(
+            tests.runtime.len() + tests.featured_runtime.len() + tests.contracts.len(),
+            count
+        );
         assert!(!tests.contracts.is_empty());
     }
 

@@ -30,5 +30,11 @@ libm = "0.2"
 
 [dev-dependencies]
 mirui-schema = { path = "../mirui-schema", features = ["alloc"] }
+mirui-test-support = { path = "../test-support", features = ["mirx-fixtures"] }
 # Feature-gated API namespaces are linked in the native binding tests.
 mirui = { path = "..", default-features = false, features = ["audio", "persistence"] }
+
+[[test]]
+name = "mirvm_models"
+path = "tests/mirvm_models/main.rs"
+required-features = ["std"]

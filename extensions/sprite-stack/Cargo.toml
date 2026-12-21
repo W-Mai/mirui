@@ -17,8 +17,14 @@ mirui = { version = "0.63.0", path = "../..", default-features = false, optional
 
 [dev-dependencies]
 mirui = { version = "0.63.0", path = "../..", default-features = false, features = ["std"] }
+mirui-test-support = { path = "../../test-support" }
 mirvm = { version = "0.63.0", path = "../../mirvm", features = ["std"] }
 mircc = { version = "0.63.0", path = "../../mircc", default-features = false }
+
+[[test]]
+name = "sprite_stack_widget"
+path = "tests/sprite_stack_widget/main.rs"
+required-features = ["widget"]
 
 [[example]]
 name = "turntable"

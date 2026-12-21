@@ -11,8 +11,9 @@ use mirui_sprite_stack::{FrameSize, Resolution};
 extern crate std;
 
 #[cfg(test)]
-#[path = "../../../tests/support/tracking_allocator.rs"]
-mod test_support;
+mirui_test_support::install_tracking_allocator!();
+#[cfg(test)]
+use mirui_test_support::alloc_track as test_support;
 
 mod app;
 #[path = "presentation/hud/cockpit.rs"]

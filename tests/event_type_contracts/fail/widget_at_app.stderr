@@ -34,7 +34,7 @@ help: the following other types implement trait `mirui::input::event::contract::
   --> src/input/event/contract.rs
    |
    | impl AppEventSource for InputSource {}
-   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `InputSource`
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `mirui::input::event::contract::InputSource`
    | impl AppEventSource for AppSource {}
    | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `AppSource`
 note: required by a bound in `app`

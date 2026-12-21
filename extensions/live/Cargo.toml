@@ -31,5 +31,11 @@ libc = { version = "0.2", optional = true }
 
 [dev-dependencies]
 mirui = { version = "0.63.0", path = "../..", default-features = false, features = ["std"] }
+mirui-test-support = { path = "../../test-support" }
 mirvm = { version = "0.63.0", path = "../../mirvm", features = ["std", "builtins"] }
 mircc = { version = "0.63.0", path = "../../mircc", default-features = false }
+
+[[test]]
+name = "live_host"
+path = "tests/live_host/main.rs"
+required-features = ["host"]

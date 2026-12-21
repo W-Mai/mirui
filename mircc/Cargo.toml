@@ -47,6 +47,7 @@ mirui = { version = "0.63.0", path = "..", features = ["std", "softbuffer"] }
 mirx = { version = "0.63.0", path = "../mirx" }
 mirvm = { version = "0.63.0", path = "../mirvm", features = ["std", "persistence"] }
 mirui = { version = "0.63.0", path = "..", features = ["std", "persistence"] }
+mirui-test-support = { path = "../test-support", features = ["mirx-fixtures"] }
 
 [[bin]]
 name = "mircc"

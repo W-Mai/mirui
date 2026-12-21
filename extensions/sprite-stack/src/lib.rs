@@ -8,8 +8,9 @@ extern crate alloc;
 #[cfg(test)]
 extern crate std;
 #[cfg(all(test, feature = "widget"))]
-#[path = "../tests/support/allocations.rs"]
-mod allocations;
+mirui_test_support::install_tracking_allocator!();
+#[cfg(all(test, feature = "widget"))]
+use mirui_test_support::alloc_track as allocations;
 
 pub mod format;
 pub use format::{PreparedSpriteStack, SparseLevel, StackSample};

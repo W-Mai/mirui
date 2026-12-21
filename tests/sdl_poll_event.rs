@@ -1,7 +1,5 @@
 //! Headless SDL event queue regression tests.
 
-#![cfg(feature = "sdl")]
-
 use mirui::surface::sdl::SdlSurface;
 use mirui::surface::{InputEvent, PointerKind, Surface};
 use sdl2::event::{Event, WindowEvent};

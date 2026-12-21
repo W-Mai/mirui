@@ -12,7 +12,7 @@ publish = true
 proc-macro = true
 
 [package.metadata.ci]
-contract-tests = ["animate_contracts", "component_contracts", "compose_contracts", "event_contracts", "model_cross_crate", "system_contracts", "timer_contracts", "trybuild", "view_contracts"]
+contract-tests = ["mirui_macros_contracts", "model_cross_crate"]
 
 [dependencies]
 mirui-schema = { version = "0.63.0", path = "../mirui-schema" }

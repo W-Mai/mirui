@@ -1,0 +1,14 @@
+[package]
+name = "mirui-test-support"
+version = "0.63.0"
+edition = "2024"
+authors = ["Benign X <1341398182@qq.com>"]
+license = "MIT"
+publish = false
+
+[features]
+default = []
+mirx-fixtures = ["dep:mirx"]
+
+[dependencies]
+mirx = { path = "../mirx", optional = true }

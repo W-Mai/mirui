@@ -14,10 +14,10 @@ categories = ["gui", "embedded"]
 rust-version = "1.85"
 
 [workspace]
-members = [".", "xtask", "mirui-schema", "miril", "mirui-macros", "mirx", "mirvm", "mircc", "gallery", "gallery/web", "gallery/pixel-flight", "gallery/flux-run", "gallery/continuum", "extensions/sprite-stack", "extensions/live", "docs/examples/first-app", "docs/examples/mirvm-playground"]
+members = [".", "test-support", "xtask", "mirui-schema", "miril", "mirui-macros", "mirx", "mirvm", "mircc", "gallery", "gallery/web", "gallery/pixel-flight", "gallery/flux-run", "gallery/continuum", "extensions/sprite-stack", "extensions/live", "docs/examples/first-app", "docs/examples/mirvm-playground"]
 
 [package.metadata.ci]
-contract-tests = ["compose_backend_fail", "compose_resource_contracts", "event_type_contracts", "prelude_contracts", "query_borrow_contracts", "ui_diagnostics_fail", "view_query_contracts"]
+contract-tests = ["mirui_contracts"]
 
 [dependencies]
 mirui-schema = { version = "0.63.0", path = "mirui-schema", features = ["alloc"] }
@@ -259,6 +259,7 @@ wasm-bindgen-futures = { version = "0.4.72", optional = true }
 
 [dev-dependencies]
 crc32fast = "1"
+mirui-test-support = { path = "test-support", features = ["mirx-fixtures"] }
 trybuild = "1"
 
 [target.'cfg(target_os = "ios")'.dev-dependencies]
@@ -274,6 +275,16 @@ wayland-server = "0.31"
 [[test]]
 name = "native_clipboard"
 harness = false
+
+[[test]]
+name = "sdl_poll_event"
+path = "tests/sdl_poll_event.rs"
+required-features = ["sdl"]
+
+[[test]]
+name = "log_bridge"
+path = "tests/log_bridge.rs"
+required-features = ["log-bridge"]
 
 # Rasterize the scene within the desktop frame budget during interactive development.
 [profile.dev.package.mirui-sprite-stack]
