@@ -9,6 +9,10 @@ pub fn fill_rect_transformed(
     color: &Color,
     opa: u8,
 ) {
+    let effective_opa = ((u16::from(color.a) * u16::from(opa) + 127) / 255) as u8;
+    if effective_opa == 0 {
+        return;
+    }
     let Some(inv) = tf.inverse() else { return };
     let bbox = tf.apply_rect_bbox(phys_rect);
     let Some(draw_area) = bbox.intersect(&phys_clip) else {
@@ -32,10 +36,10 @@ pub fn fill_rect_transformed(
             if sample.x < rx0 || sample.x >= rx1 || sample.y < ry0 || sample.y >= ry1 {
                 continue;
             }
-            if opa == 255 {
+            if effective_opa == 255 {
                 dst.set_pixel(px, py, color);
             } else {
-                dst.blend_pixel_int(px, py, color, opa);
+                dst.blend_pixel_int(px, py, color, effective_opa);
             }
         }
     }
@@ -52,7 +56,11 @@ pub fn blit_transformed(
     phys_dst_rect: Rect,
     phys_clip: Rect,
     tf: &Transform,
+    opa: u8,
 ) {
+    if opa == 0 {
+        return;
+    }
     let Some(inv) = tf.inverse() else { return };
     let bbox = tf.apply_rect_bbox(phys_dst_rect);
     let Some(draw_area) = bbox.intersect(&phys_clip) else {
@@ -96,10 +104,18 @@ pub fn blit_transformed(
             if c.a == 0 {
                 continue;
             }
-            if c.a == 255 {
+            let alpha = if opa == 255 {
+                c.a
+            } else {
+                ((u16::from(c.a) * u16::from(opa) + 127) / 255) as u8
+            };
+            if alpha == 0 {
+                continue;
+            }
+            if alpha == 255 {
                 dst.set_pixel(px, py, &c);
             } else {
-                dst.blend_pixel_int(px, py, &c, c.a);
+                dst.blend_pixel_int(px, py, &c, alpha);
             }
         }
     }

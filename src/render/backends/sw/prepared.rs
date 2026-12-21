@@ -130,6 +130,7 @@ impl SwRenderer<'_> {
                         area,
                         clip,
                         &physical,
+                        opa,
                     );
                 }
             }

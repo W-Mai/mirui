@@ -34,24 +34,27 @@ use crate::types::{Fixed, Point};
 pub(super) struct PreparedEdge {
     /// One endpoint of the edge; the edge direction is `rot90_cw(normal)`.
     pub base: Point,
-    /// Inward (left-hand) normal `rot90_ccw(edge)`. Length = edge length.
-    pub nx: Fixed,
-    pub ny: Fixed,
-    /// `1 / |normal|` as Fixed64, used by the std (SDF) path to turn
-    /// raw signed distance into pixel units.
+    /// Inward (left-hand) normal `rot90_ccw(edge)` stored in Q.8 raw units
+    /// (`i64` avoids 32-bit overflow when vertices sit far outside the viewport).
+    pub nx_bits: i64,
+    pub ny_bits: i64,
+    /// Per-pixel x increment in Q.16 raw units (`nx_bits << 8`).
+    pub step_x_q16: i64,
+    /// Edge length in Q.16 units (`|normal| * 65536`), `0` for degenerate
+    /// zero-length edges. Replaces `inv_len` so huge edges (> 65536 px) never
+    /// underflow to zero.
     #[cfg(all(feature = "quad-aa", feature = "std"))]
-    pub inv_len: Fixed64,
-    /// Half the edge length, used to skip normalization outside the AA band.
+    pub len_q16: i64,
+    /// Half the edge length in Q.16 units, used to skip normalization outside
+    /// the ±0.5 px AA band.
     #[cfg(all(feature = "quad-aa", feature = "std"))]
-    pub half_len: Fixed64,
-    /// Quarter-normal increments used by the no_std 2×2 supersample
-    /// path. A sample offset of ±0.25 along x or y shifts raw by
-    /// ±(nx / 4) and ±(ny / 4); caching both keeps the inner loop to
-    /// a single integer add + sign bit read per sample per edge.
+    pub half_len_q16: i64,
+    /// Quarter-normal increments in Q.16 raw units (`nx_bits << 6`, `ny_bits << 6`)
+    /// used by the no_std 2×2 supersample path.
     #[cfg(all(feature = "quad-aa", not(feature = "std")))]
-    pub qx: Fixed,
+    pub qx_q16: i64,
     #[cfg(all(feature = "quad-aa", not(feature = "std")))]
-    pub qy: Fixed,
+    pub qy_q16: i64,
 }
 
 /// Prepare the quad's edges into inside-on-the-left orientation. Input
@@ -63,44 +66,35 @@ pub(super) fn prepare_quad_edges(q: &[Point; 4], cw: bool) -> [PreparedEdge; 4] 
         } else {
             (q[(i + 1) & 3], q[i])
         };
-        let edge_dx = b.x - a.x;
-        let edge_dy = b.y - a.y;
-        let nx = -edge_dy;
-        let ny = edge_dx;
+        let edge_dx = i64::from(b.x.to_bits()) - i64::from(a.x.to_bits());
+        let edge_dy = i64::from(b.y.to_bits()) - i64::from(a.y.to_bits());
+        let nx_bits = -edge_dy;
+        let ny_bits = edge_dx;
+        let step_x_q16 = nx_bits << 8;
         #[cfg(all(feature = "quad-aa", feature = "std"))]
-        let (inv_len, half_len) = {
-            // |n|² = |edge|² since rot90 preserves length. Fixed64
-            // because the square of a screen-scale edge can overflow
-            // Fixed (Q24.8). Only paid once per quad, so no hot-path cost.
-            let len_sq = Fixed64::from_fixed(edge_dx) * Fixed64::from_fixed(edge_dx)
-                + Fixed64::from_fixed(edge_dy) * Fixed64::from_fixed(edge_dy);
-            let len = len_sq.sqrt();
-            let inv_len = if len > Fixed64::ZERO {
-                Fixed64::ONE / len
-            } else {
-                Fixed64::ZERO
-            };
-            (inv_len, len / 2)
+        let (len_q16, half_len_q16) = {
+            // |n|² in Q.16 units; shift left 16 to Q.32 so `isqrt()` yields exact Q.16 length.
+            let nx_abs = i128::from(nx_bits).unsigned_abs();
+            let ny_abs = i128::from(ny_bits).unsigned_abs();
+            let len_sq_q16 = nx_abs * nx_abs + ny_abs * ny_abs;
+            let len = (len_sq_q16 << 16).isqrt() as i64;
+            (len, len >> 1)
         };
         #[cfg(all(feature = "quad-aa", not(feature = "std")))]
-        let (qx, qy) = {
-            // Sample offset ±0.25 pixel along either axis shifts raw by
-            // ±(n / 4). Precompute once per quad — the hot path reads
-            // these instead of scaling nx / ny each sample.
-            (nx / 4, ny / 4)
-        };
+        let (qx_q16, qy_q16) = (nx_bits << 6, ny_bits << 6);
         PreparedEdge {
             base: a,
-            nx,
-            ny,
+            nx_bits,
+            ny_bits,
+            step_x_q16,
             #[cfg(all(feature = "quad-aa", feature = "std"))]
-            inv_len,
+            len_q16,
             #[cfg(all(feature = "quad-aa", feature = "std"))]
-            half_len,
+            half_len_q16,
             #[cfg(all(feature = "quad-aa", not(feature = "std")))]
-            qx,
+            qx_q16,
             #[cfg(all(feature = "quad-aa", not(feature = "std")))]
-            qy,
+            qy_q16,
         }
     })
 }
@@ -117,21 +111,24 @@ pub(super) struct PreparedCorner {
     pub radius: Fixed,
 }
 
-/// Per-row state for incremental SDF: `raw` at the first pixel of the
-/// row. Stepping right by one pixel is a single `raw += nx` add. One
-/// instance per edge, built once per row.
+/// Per-row state for incremental edge evaluation: raw signed distance in Q.16
+/// units (`dx_q8 * nx_q8 + dy_q8 * ny_q8`) at the first pixel of the row.
+/// Stepping right by one pixel is a single `raw += step_x_q16` add.
 pub(super) struct EdgeRowState {
-    pub raw: [Fixed; 4],
+    pub raw: [i64; 4],
 }
 
 impl EdgeRowState {
     pub(super) fn new(edges: &[PreparedEdge; 4], cx_start: Fixed, cy: Fixed) -> Self {
-        let mut raw = [Fixed::ZERO; 4];
+        let mut raw = [0i64; 4];
+        let cx_bits = i128::from(cx_start.to_bits());
+        let cy_bits = i128::from(cy.to_bits());
         for i in 0..4 {
             let e = &edges[i];
-            let dx = cx_start - e.base.x;
-            let dy = cy - e.base.y;
-            raw[i] = dx * e.nx + dy * e.ny;
+            let dx = cx_bits - i128::from(e.base.x.to_bits());
+            let dy = cy_bits - i128::from(e.base.y.to_bits());
+            let dot = dx * i128::from(e.nx_bits) + dy * i128::from(e.ny_bits);
+            raw[i] = dot.clamp(i128::from(i64::MIN), i128::from(i64::MAX)) as i64;
         }
         Self { raw }
     }
@@ -139,7 +136,7 @@ impl EdgeRowState {
     #[inline]
     pub(super) fn step(&mut self, edges: &[PreparedEdge; 4]) {
         for (raw, e) in self.raw.iter_mut().zip(edges.iter()) {
-            *raw += e.nx;
+            *raw = raw.saturating_add(e.step_x_q16);
         }
     }
 }
@@ -162,16 +159,19 @@ pub(super) use quad_pixel_coverage_row_supersample as quad_pixel_coverage_row;
 #[cfg(not(feature = "quad-aa"))]
 #[inline]
 pub(super) fn quad_pixel_coverage_row_binary(
-    _edges: &[PreparedEdge; 4],
+    edges: &[PreparedEdge; 4],
     corners: Option<&[PreparedCorner; 4]>,
     cx: Fixed,
     cy: Fixed,
     row: &EdgeRowState,
 ) -> Fixed {
-    // Any edge with a negative raw signed distance at the pixel center
-    // excludes this pixel.
-    for raw in row.raw.iter() {
-        if raw.is_negative() {
+    // Any non-degenerate edge with a negative raw signed distance at the pixel
+    // center excludes this pixel.
+    for (e, &raw) in edges.iter().zip(row.raw.iter()) {
+        if e.nx_bits == 0 && e.ny_bits == 0 {
+            continue;
+        }
+        if raw < 0 {
             return Fixed::ZERO;
         }
     }
@@ -251,12 +251,15 @@ pub(super) fn quad_pixel_coverage_row_supersample(
 /// four edges.
 #[cfg(all(feature = "quad-aa", not(feature = "std")))]
 #[inline(always)]
-fn sample_inside(edges: &[PreparedEdge; 4], row: &EdgeRowState, sx: i32, sy: i32) -> bool {
-    for (e, raw_center) in edges.iter().zip(row.raw.iter()) {
-        let qx = e.qx * sx;
-        let qy = e.qy * sy;
-        let raw = *raw_center + qx + qy;
-        if raw.is_negative() {
+fn sample_inside(edges: &[PreparedEdge; 4], row: &EdgeRowState, sx: i64, sy: i64) -> bool {
+    for (e, &raw_center) in edges.iter().zip(row.raw.iter()) {
+        if e.nx_bits == 0 && e.ny_bits == 0 {
+            continue;
+        }
+        let raw = raw_center
+            .saturating_add(e.qx_q16 * sx)
+            .saturating_add(e.qy_q16 * sy);
+        if raw < 0 {
             return false;
         }
     }
@@ -308,16 +311,19 @@ pub(super) fn quad_pixel_coverage_row_sdf(
     row: &EdgeRowState,
 ) -> Fixed {
     let mut min_sdf = Fixed::MAX;
-    for (e, raw_fixed) in edges.iter().zip(row.raw.iter()) {
-        let raw = Fixed64::from_fixed(*raw_fixed);
-        if raw >= e.half_len || raw <= -e.half_len {
+    for (e, &raw) in edges.iter().zip(row.raw.iter()) {
+        if e.len_q16 == 0 {
+            continue;
+        }
+        if raw >= e.half_len_q16 || raw <= -e.half_len_q16 {
             // Safely inside or outside the ±0.5 band.
-            if raw.is_negative() {
+            if raw < 0 {
                 return Fixed::ZERO;
             }
             continue;
         }
-        let d = (raw * e.inv_len).to_fixed();
+        let d_bits = ((i128::from(raw) << 8) / i128::from(e.len_q16)) as i32;
+        let d = Fixed::from_bits(d_bits);
         if d < min_sdf {
             min_sdf = d;
         }
@@ -330,8 +336,9 @@ pub(super) fn quad_pixel_coverage_row_sdf(
             let proj_a = dx * c.ua.x + dy * c.ua.y;
             let proj_b = dx * c.ub.x + dy * c.ub.y;
             if proj_a < Fixed::ZERO && proj_b < Fixed::ZERO {
-                let dist_sq = Fixed64::from_fixed(dx) * Fixed64::from_fixed(dx)
-                    + Fixed64::from_fixed(dy) * Fixed64::from_fixed(dy);
+                let dx_b = i64::from(dx.to_bits());
+                let dy_b = i64::from(dy.to_bits());
+                let dist_sq = Fixed64::from_bits(dx_b * dx_b + dy_b * dy_b);
                 let dist = dist_sq.sqrt().to_fixed();
                 let corner_sdf = c.radius - dist;
                 if corner_sdf < min_sdf {
@@ -351,16 +358,26 @@ pub(super) fn quad_pixel_coverage_row_sdf(
     }
 }
 
-/// Positive shoelace = clockwise in screen (y-down) coordinates.
+/// Twice the signed area of `q` in Q.16 raw units (`i128` never overflows across
+/// the full Q24.8 coordinate range). Positive = clockwise in screen (y-down)
+/// coordinates; `0` = degenerate zero-area quad.
 #[inline]
-pub(super) fn shoelace_is_cw(q: &[Point; 4]) -> bool {
-    let mut sum = Fixed::ZERO;
+pub(super) fn shoelace_signed_area2(q: &[Point; 4]) -> i128 {
+    let mut sum = 0i128;
     for i in 0..4 {
         let a = q[i];
         let b = q[(i + 1) & 3];
-        sum += a.x * b.y - b.x * a.y;
+        sum += i128::from(a.x.to_bits()) * i128::from(b.y.to_bits())
+            - i128::from(b.x.to_bits()) * i128::from(a.y.to_bits());
     }
-    sum > Fixed::ZERO
+    sum
+}
+
+/// Positive shoelace = clockwise in screen (y-down) coordinates.
+#[cfg(test)]
+#[inline]
+pub(super) fn shoelace_is_cw(q: &[Point; 4]) -> bool {
+    shoelace_signed_area2(q) > 0
 }
 
 #[cfg(test)]

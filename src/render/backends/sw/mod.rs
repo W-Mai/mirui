@@ -372,6 +372,7 @@ impl<'a> SwRenderer<'a> {
                 pos,
                 size,
                 texture,
+                opa,
                 radius,
                 composite,
                 ..
@@ -399,7 +400,15 @@ impl<'a> SwRenderer<'a> {
                 let Some(mut target) = write_pixels(&mut self.target, &mut self.failure) else {
                     return;
                 };
-                blit_transformed(&mut target, &pixels, &src_rect, dst, phys_clip, &phys_tf);
+                blit_transformed(
+                    &mut target,
+                    &pixels,
+                    &src_rect,
+                    dst,
+                    phys_clip,
+                    &phys_tf,
+                    *opa,
+                );
             }
             DrawCommand::FillPath {
                 path,

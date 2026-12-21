@@ -26,10 +26,14 @@ pub fn blit_quad(
         return;
     }
     use super::quad_aa::{
-        EdgeRowState, prepare_quad_edges, quad_pixel_coverage_row, shoelace_is_cw,
+        EdgeRowState, prepare_quad_edges, quad_pixel_coverage_row, shoelace_signed_area2,
     };
     use crate::types::Transform3D;
-    let cw = shoelace_is_cw(q);
+    let area2 = shoelace_signed_area2(q);
+    if area2 == 0 {
+        return;
+    }
+    let cw = area2 > 0;
     let edges = prepare_quad_edges(q, cw);
     let radius = radius
         .max(Fixed::ZERO)
@@ -164,6 +168,10 @@ pub fn fill_rect_quad(
     opa: u8,
     clip_mask: Option<&[u8]>,
 ) {
+    let effective_opa = ((u16::from(color.a) * u16::from(opa) + 127) / 255) as u8;
+    if effective_opa == 0 {
+        return;
+    }
     let bbox = quad_bbox(q);
     let Some(area) = bbox.intersect(&phys_clip) else {
         return;
@@ -175,14 +183,28 @@ pub fn fill_rect_quad(
     let (px_x0, px_y0, px_x1, px_y1) = area.pixel_bounds();
 
     if radius == Fixed::ZERO {
-        fill_rect_quad_no_corner(dst, px_x0, px_y0, px_x1, px_y1, q, color, opa, clip_mask);
+        fill_rect_quad_no_corner(
+            dst,
+            px_x0,
+            px_y0,
+            px_x1,
+            px_y1,
+            q,
+            color,
+            effective_opa,
+            clip_mask,
+        );
         return;
     }
 
     use super::quad_aa::{
-        EdgeRowState, prepare_quad_edges, quad_pixel_coverage_row, shoelace_is_cw,
+        EdgeRowState, prepare_quad_edges, quad_pixel_coverage_row, shoelace_signed_area2,
     };
-    let cw = shoelace_is_cw(q);
+    let area2 = shoelace_signed_area2(q);
+    if area2 == 0 {
+        return;
+    }
+    let cw = area2 > 0;
     let edges = prepare_quad_edges(q, cw);
     let corners = prepare_corners(q, radius, local_w, local_h);
     let one = Fixed::ONE;
@@ -210,9 +232,9 @@ pub fn fill_rect_quad(
                 continue;
             }
             let base_opa = if cov == Fixed::ONE {
-                opa
+                effective_opa
             } else {
-                let c = (cov * Fixed::from_int(opa as i32)).to_int() as u8;
+                let c = (cov * Fixed::from_int(effective_opa as i32)).to_int() as u8;
                 if c == 0 {
                     continue;
                 }
@@ -246,7 +268,8 @@ pub fn stroke_rect_quad(
     opa: u8,
     clip_mask: Option<&[u8]>,
 ) {
-    if width <= Fixed::ZERO {
+    let effective_opa = ((u16::from(color.a) * u16::from(opa) + 127) / 255) as u8;
+    if width <= Fixed::ZERO || effective_opa == 0 {
         return;
     }
     let bbox = quad_bbox(q);
@@ -260,9 +283,13 @@ pub fn stroke_rect_quad(
     let (px_x0, px_y0, px_x1, px_y1) = area.pixel_bounds();
 
     use super::quad_aa::{
-        EdgeRowState, prepare_quad_edges, quad_pixel_coverage_row, shoelace_is_cw,
+        EdgeRowState, prepare_quad_edges, quad_pixel_coverage_row, shoelace_signed_area2,
     };
-    let cw_outer = shoelace_is_cw(q);
+    let area2 = shoelace_signed_area2(q);
+    if area2 == 0 {
+        return;
+    }
+    let cw_outer = area2 > 0;
     let outer_edges = prepare_quad_edges(q, cw_outer);
     let inner_radius = (radius - width).max(Fixed::ZERO);
     let shapes = build_corner_shapes(q);
@@ -344,9 +371,9 @@ pub fn stroke_rect_quad(
                 continue;
             }
             let base_opa = if stroke_cov == Fixed::ONE {
-                opa
+                effective_opa
             } else {
-                let c = (stroke_cov * Fixed::from_int(opa as i32)).to_int() as u8;
+                let c = (stroke_cov * Fixed::from_int(effective_opa as i32)).to_int() as u8;
                 if c == 0 {
                     continue;
                 }
@@ -367,14 +394,16 @@ pub fn stroke_rect_quad(
 
 fn inner_quad_is_degenerate(inner: &[Point; 4]) -> bool {
     // Detect width >= half-extent: opposite inner vertices cross over,
-    // collapsing both diagonals.
-    let d1x = inner[2].x - inner[0].x;
-    let d1y = inner[2].y - inner[0].y;
-    let d2x = inner[3].x - inner[1].x;
-    let d2y = inner[3].y - inner[1].y;
-    let d1_sq = d1x * d1x + d1y * d1y;
-    let d2_sq = d2x * d2x + d2y * d2y;
-    d1_sq < Fixed::ONE || d2_sq < Fixed::ONE
+    // collapsing both diagonals. Compute in i128 Q.16 raw units so large quads
+    // (diagonal >= 2896 px) never wrap negative.
+    let d1x = i64::from(inner[2].x.to_bits()) - i64::from(inner[0].x.to_bits());
+    let d1y = i64::from(inner[2].y.to_bits()) - i64::from(inner[0].y.to_bits());
+    let d2x = i64::from(inner[3].x.to_bits()) - i64::from(inner[1].x.to_bits());
+    let d2y = i64::from(inner[3].y.to_bits()) - i64::from(inner[1].y.to_bits());
+    let d1_sq = i128::from(d1x) * i128::from(d1x) + i128::from(d1y) * i128::from(d1y);
+    let d2_sq = i128::from(d2x) * i128::from(d2x) + i128::from(d2y) * i128::from(d2y);
+    const ONE_SQ_Q16: i128 = 65_536;
+    d1_sq < ONE_SQ_Q16 || d2_sq < ONE_SQ_Q16
 }
 
 /// Shape of the quad's four corners: vertex, two inward unit vectors, and
@@ -417,18 +446,16 @@ fn build_corner_shapes(q: &[Point; 4]) -> [CornerShape; 4] {
 }
 
 fn unit_vec_and_len(dx: Fixed, dy: Fixed) -> (Point, Fixed) {
-    let dx64 = Fixed64::from_fixed(dx);
-    let dy64 = Fixed64::from_fixed(dy);
-    let len64 = (dx64 * dx64 + dy64 * dy64).sqrt();
-    let len = len64.to_fixed();
-    if len64 > Fixed64::ZERO {
-        (
-            Point {
-                x: (dx64 / len64).to_fixed(),
-                y: (dy64 / len64).to_fixed(),
-            },
-            len,
-        )
+    let dx_b = i128::from(dx.to_bits());
+    let dy_b = i128::from(dy.to_bits());
+    let len_sq_q16 =
+        dx_b.unsigned_abs() * dx_b.unsigned_abs() + dy_b.unsigned_abs() * dy_b.unsigned_abs();
+    let len_q16 = (len_sq_q16 << 16).isqrt() as i128;
+    if len_q16 > 0 {
+        let ux = Fixed::from_bits(((dx_b << 16) / len_q16) as i32);
+        let uy = Fixed::from_bits(((dy_b << 16) / len_q16) as i32);
+        let len = Fixed::from_bits((len_q16 >> 8).min(i128::from(i32::MAX)) as i32);
+        (Point { x: ux, y: uy }, len)
     } else {
         (Point::ZERO, Fixed::ZERO)
     }
@@ -501,9 +528,13 @@ fn fill_rect_quad_no_corner(
     clip_mask: Option<&[u8]>,
 ) {
     use super::quad_aa::{
-        EdgeRowState, prepare_quad_edges, quad_pixel_coverage_row, shoelace_is_cw,
+        EdgeRowState, prepare_quad_edges, quad_pixel_coverage_row, shoelace_signed_area2,
     };
-    let cw = shoelace_is_cw(q);
+    let area2 = shoelace_signed_area2(q);
+    if area2 == 0 {
+        return;
+    }
+    let cw = area2 > 0;
     let edges = prepare_quad_edges(q, cw);
     let one = Fixed::ONE;
     for py in px_y0..px_y1 {
@@ -583,13 +614,13 @@ fn quad_row_span(q: &[Point; 4], py: Fixed) -> Option<(Fixed, Fixed)> {
         if py < y0 || py >= y1 {
             continue;
         }
-        // Linear interp: x = a.x + (py - a.y) / (b.y - a.y) * (b.x - a.x).
-        // Fixed64 intermediates avoid Q24.8 mul overflow on large widgets.
-        let dx = Fixed64::from_fixed(b.x - a.x);
-        let t_num = Fixed64::from_fixed(py - a.y);
-        let t_den = Fixed64::from_fixed(dy);
-        let x = Fixed64::from_fixed(a.x) + t_num * dx / t_den;
-        let x = x.to_fixed();
+        // Linear interp: x = a.x + (py - a.y) * (b.x - a.x) / (b.y - a.y).
+        // i128 intermediates avoid both Q24.8 and Fixed64 i64 overflow on large quads.
+        let dx = i128::from(b.x.to_bits()) - i128::from(a.x.to_bits());
+        let t_num = i128::from(py.to_bits()) - i128::from(a.y.to_bits());
+        let t_den = i128::from(b.y.to_bits()) - i128::from(a.y.to_bits());
+        let x_bits = i128::from(a.x.to_bits()) + (t_num * dx) / t_den;
+        let x = Fixed::from_bits(x_bits.clamp(i128::from(i32::MIN), i128::from(i32::MAX)) as i32);
         if x < x_l {
             x_l = x;
         }

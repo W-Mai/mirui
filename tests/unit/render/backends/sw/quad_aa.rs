@@ -57,3 +57,158 @@ fn straight_quad_ccw_still_inside() {
 fn shoelace_cw_positive() {
     assert!(shoelace_is_cw(&square_cw()));
 }
+
+#[test]
+fn huge_perspective_quad_does_not_overflow_shoelace_or_edges() {
+    // Vertices spanning 12_000 px × 12_000 px (area 144M >> Fixed::MAX = 8.38M)
+    // and extreme 100_000 px edge (used to underflow inv_len to 0).
+    let q = [
+        pt(-4000.0, -4000.0),
+        pt(8000.0, -4000.0),
+        pt(8000.0, 8000.0),
+        pt(-4000.0, 8000.0),
+    ];
+    assert!(shoelace_signed_area2(&q) > 0);
+    assert!(shoelace_is_cw(&q));
+    let edges = prepare_quad_edges(&q, true);
+    assert_eq!(cov_at(&edges, 640, 360), Fixed::ONE);
+
+    let huge_edge = [
+        pt(-50_000.0, 0.0),
+        pt(50_000.0, 0.0),
+        pt(50_000.0, 50_000.0),
+        pt(-50_000.0, 50_000.0),
+    ];
+    assert!(shoelace_is_cw(&huge_edge));
+    let huge_edges = prepare_quad_edges(&huge_edge, true);
+    assert_eq!(cov_at(&huge_edges, 10, 10), Fixed::ONE);
+}
+
+#[test]
+fn degenerate_zero_length_edge_keeps_full_interior_and_zero_area_detected() {
+    // Triangle encoded as 4-vertex quad with duplicated last vertex.
+    let tri = [pt(0.0, 0.0), pt(20.0, 0.0), pt(10.0, 20.0), pt(10.0, 20.0)];
+    let area2 = shoelace_signed_area2(&tri);
+    assert!(area2 > 0);
+    let edges = prepare_quad_edges(&tri, true);
+    assert_eq!(cov_at(&edges, 10, 5), Fixed::ONE);
+    assert_eq!(cov_at(&edges, 1, 15), Fixed::ZERO);
+
+    // Zero-area collapsed quad.
+    let collapsed = [pt(0.0, 0.0), pt(20.0, 0.0), pt(20.0, 0.0), pt(0.0, 0.0)];
+    assert_eq!(shoelace_signed_area2(&collapsed), 0);
+}
+
+#[test]
+fn sw_renderer_respects_color_alpha_and_transformed_blit_opa() {
+    use crate::render::backends::sw::SwRenderer;
+    use crate::render::canvas::Canvas;
+    use crate::render::command::{CompositeMode, DrawCommand};
+    use crate::render::texture::{ColorFormat, Texture};
+    use crate::types::{Color, PhysicalRect, Rect, Transform, Viewport};
+
+    let black = Color::rgb(0, 0, 0);
+    let clip = Rect::new(0, 0, 32, 32);
+    let clear_rect = PhysicalRect::new(0, 0, 32, 32).unwrap();
+
+    // 1. Rounded border with translucent color.a and opa=255: corners must match straight edges.
+    let mut target_buf = alloc::vec![0u8; 32 * 32 * 4];
+    {
+        let target = Texture::new(&mut target_buf, 32, 32, ColorFormat::RGBA8888).unwrap();
+        let mut r = SwRenderer::new(target);
+        r.viewport = Viewport::new(32, 32, Fixed::ONE);
+        r.clear(&clear_rect, &black);
+        r.draw(
+            &DrawCommand::Border {
+                area: Rect::new(2, 2, 28, 28),
+                width: Fixed::from_int(3),
+                color: Color::rgba(200, 0, 0, 128),
+                radius: Fixed::from_int(6),
+                opa: 255,
+                transform: Transform::IDENTITY,
+                quad: None,
+            },
+            &clip,
+        );
+    }
+    let read_px = |buf: &[u8], x: usize, y: usize| -> Color {
+        let i = (y * 32 + x) * 4;
+        Color::rgba(buf[i], buf[i + 1], buf[i + 2], buf[i + 3])
+    };
+    let straight_r = read_px(&target_buf, 16, 3).r;
+    // Corner pixels along the rounded arc must never exceed straight-edge brightness.
+    for y in 2..10 {
+        for x in 2..10 {
+            let px = read_px(&target_buf, x, y);
+            assert!(
+                px.r <= straight_r + 1,
+                "rounded border corner ({x},{y}) over-bright: {} > {straight_r}",
+                px.r
+            );
+        }
+    }
+    assert!(
+        straight_r > 80 && straight_r < 120,
+        "straight_r={straight_r}"
+    );
+
+    // 2. Quad fill (both cornerless and rounded) respects color.a.
+    let quad_pts = [pt(4.0, 4.0), pt(28.0, 4.0), pt(28.0, 28.0), pt(4.0, 28.0)];
+    {
+        let target = Texture::new(&mut target_buf, 32, 32, ColorFormat::RGBA8888).unwrap();
+        let mut r = SwRenderer::new(target);
+        r.viewport = Viewport::new(32, 32, Fixed::ONE);
+        r.clear(&clear_rect, &black);
+        r.draw(
+            &DrawCommand::Fill {
+                area: Rect::new(4, 4, 24, 24),
+                color: Color::rgba(200, 0, 0, 128),
+                radius: Fixed::ZERO,
+                opa: 255,
+                transform: Transform::IDENTITY,
+                quad: Some(quad_pts),
+            },
+            &clip,
+        );
+    }
+    let q_r = read_px(&target_buf, 16, 16).r;
+    assert!(q_r > 80 && q_r < 120, "quad fill ignored color.a: r={q_r}");
+
+    // 3. Transformed blit respects DrawCommand::Blit.opa.
+    let mut src_buf = alloc::vec![0u8; 16 * 16 * 4];
+    for px in src_buf.chunks_exact_mut(4) {
+        px.copy_from_slice(&[200, 0, 0, 255]);
+    }
+    let src = Texture::new(&mut src_buf, 16, 16, ColorFormat::RGBA8888).unwrap();
+    {
+        let target = Texture::new(&mut target_buf, 32, 32, ColorFormat::RGBA8888).unwrap();
+        let mut r = SwRenderer::new(target);
+        r.viewport = Viewport::new(32, 32, Fixed::ONE);
+        r.clear(&clear_rect, &black);
+        let tf = Transform::translate(Fixed::from_int(16), Fixed::from_int(16))
+            .compose(&Transform::rotate_deg(Fixed::from_int(45)))
+            .compose(&Transform::translate(
+                Fixed::from_int(-8),
+                Fixed::from_int(-8),
+            ));
+        r.draw_transformed(
+            &DrawCommand::Blit {
+                pos: Point::ZERO,
+                size: Point::new(Fixed::from_int(16), Fixed::from_int(16)),
+                transform: Transform::IDENTITY,
+                quad: None,
+                texture: &src,
+                opa: 128,
+                radius: Fixed::ZERO,
+                composite: CompositeMode::SourceOver,
+            },
+            &clip,
+            &tf,
+        );
+    }
+    let b_r = read_px(&target_buf, 16, 16).r;
+    assert!(
+        b_r > 80 && b_r < 120,
+        "transformed blit ignored opa: r={b_r}"
+    );
+}
