@@ -855,3 +855,95 @@ fn staged_unconstrained_measure_promotes_bit_exact_and_reclaims_unpromotable() {
     assert!(cache.unique_measurement(1).is_some());
     assert!(cache.unique_measurement(2).is_none());
 }
+
+#[test]
+fn tail_retirement_truncates_outputs_in_place_and_preserves_direct_staged_promotion() {
+    struct Source;
+    impl GlyphSource for Source {
+        fn id(&self) -> FontId {
+            FontId::new(1)
+        }
+        fn metrics(&self) -> Result<textflow::shaping::FontMetrics, FontAccessError> {
+            Ok(textflow::shaping::FontMetrics {
+                units_per_em: 8,
+                ascender: 7 * 256,
+                descender: -256,
+                line_gap: 0,
+            })
+        }
+        fn glyph_for(&self, ch: char) -> Result<Option<GlyphId>, FontAccessError> {
+            Ok(Some(GlyphId::new(ch as u16)))
+        }
+        fn glyph_advance(&self, _: GlyphId) -> Result<FlowPoint, FontAccessError> {
+            Ok(FlowPoint { x: 8 * 256, y: 0 })
+        }
+        fn notdef_glyph(&self) -> Result<Option<GlyphId>, FontAccessError> {
+            Ok(Some(GlyphId::new(0)))
+        }
+    }
+
+    let request = |text, width| TextLayoutRequest {
+        text,
+        max_width: width,
+        width: (width != i32::MAX).then_some(width),
+        line_widths: None,
+        max_lines: usize::MAX,
+        line_height: 8 * 256,
+        baseline: 7 * 256,
+        direction: BaseDirection::LeftToRight,
+        wrap: WrapMode::Word,
+        alignment: Alignment::Start,
+        overflow: Overflow::Clip,
+        spacing: TextSpacing::default(),
+        features: &[],
+    };
+
+    let source = Source;
+    let face = textflow::shaping::SimpleTypeface::new(&source);
+    let typefaces: [&dyn Typeface; 1] = [&face];
+    let mut cache = TextLayoutCache::default();
+    cache.begin_frame();
+
+    let static_handle = cache
+        .layout_cached(1, 1, request("static", 64 * 256), &typefaces)
+        .unwrap();
+    let static_glyphs_len = cache.glyphs.len();
+    let (m1, slot1) = cache
+        .measure_cached_with_slot(2, 1, request("12", i32::MAX), &typefaces)
+        .unwrap();
+    assert!(slot1.is_some());
+    let h1 = cache
+        .promote_staged_or_layout_cached(slot1, 2, 1, request("12", 64 * 256), &typefaces)
+        .unwrap();
+    assert_eq!(cache.entry_measure(h1), Some(m1));
+    assert_eq!(cache.glyphs.len(), static_glyphs_len + 2);
+
+    // Retiring only the tail owner truncates directly back to `static_glyphs_len`
+    // without renumbering the surviving entry's order or moving its slices.
+    let order_before = cache.entries[static_handle.slot as usize]
+        .as_ref()
+        .unwrap()
+        .order;
+    cache.retire_owners(|owner| owner == 2);
+    assert_eq!(cache.glyphs.len(), static_glyphs_len);
+    assert_eq!(
+        cache.entries[static_handle.slot as usize]
+            .as_ref()
+            .unwrap()
+            .order,
+        order_before
+    );
+    assert_eq!(cache.get(static_handle).unwrap().glyphs().len(), 6);
+
+    // Re-populating and retiring the leading entry exercises the gap-compaction path.
+    let (_, slot2) = cache
+        .measure_cached_with_slot(2, 1, request("34", i32::MAX), &typefaces)
+        .unwrap();
+    let h2 = cache
+        .promote_staged_or_layout_cached(slot2, 2, 1, request("34", 64 * 256), &typefaces)
+        .unwrap();
+    cache.retire_owners(|owner| owner == 1);
+    assert!(cache.get(static_handle).is_none());
+    assert_eq!(cache.glyphs.len(), 2);
+    assert_eq!(cache.get(h2).unwrap().glyphs().len(), 2);
+}

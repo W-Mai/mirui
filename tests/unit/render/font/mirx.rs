@@ -443,3 +443,40 @@ fn font_from_mirx_transparently_decodes_encoded_glyphs_and_reports_errors() {
     assert!(!msg.is_empty());
     assert!(core::error::Error::source(&err).is_some());
 }
+
+#[test]
+fn single_representation_mirx_font_reuses_selected_strike_across_sizes() {
+    let provider = atlas_face();
+    assert_eq!(provider.view().representations().len(), 1);
+    let glyph_id = provider.map_char('A').unwrap();
+    let ordinal = provider
+        .view()
+        .raster_ordinal(mirx::font::GlyphId::new(glyph_id.value()))
+        .unwrap();
+    assert_eq!(
+        provider.view().raster_metrics_by_ordinal(0, ordinal),
+        provider
+            .view()
+            .raster_metrics(0, mirx::font::GlyphId::new(glyph_id.value()))
+    );
+    assert_eq!(
+        provider.view().raster_metrics_by_ordinal(0, usize::MAX),
+        None
+    );
+
+    let first = provider.raster(glyph_id, 12, 12).unwrap();
+    assert_eq!(provider.selected.get().map(|(ppem, _)| ppem), Some(12));
+
+    // Querying another output ppem keeps the cached single representation without re-selecting.
+    let second = provider.raster(glyph_id, 48, 48).unwrap();
+    assert_eq!(provider.selected.get().map(|(ppem, _)| ppem), Some(12));
+    assert_eq!(first.region, second.region);
+    assert_eq!(
+        second.offset_x,
+        first.offset_x * crate::types::Fixed::from_int(4)
+    );
+    assert_eq!(
+        second.offset_y,
+        first.offset_y * crate::types::Fixed::from_int(4)
+    );
+}

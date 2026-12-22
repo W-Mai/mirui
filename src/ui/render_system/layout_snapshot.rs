@@ -1,8 +1,8 @@
 use super::text_layout::{
-    TextInputReuse, TextLayoutFailure, apply_input_intrinsic, apply_static_glyph_intrinsic,
-    apply_text_intrinsic, layout_text_node, layout_text_tree, prepare_text_geometry,
-    publish_text_geometry, resolve_text_layout, reuse_text_inputs, reuse_text_intrinsic,
-    text_layout_owner, visible_text_owner,
+    InPlaceTextUpdate, TextInputReuse, TextLayoutFailure, apply_input_intrinsic,
+    apply_static_glyph_intrinsic, apply_text_intrinsic, layout_text_node, layout_text_tree,
+    prepare_text_geometry, publish_text_geometry, reuse_text_inputs, reuse_text_intrinsic,
+    text_layout_owner, update_in_place_text_layout, visible_text_owner,
 };
 use super::{output_plan, prepared_paint::PreparedPaint};
 use crate::ecs::{Entity, World};
@@ -937,34 +937,21 @@ pub(super) fn try_update_local_leaf_geometry(
                 continue;
             };
             let rect = snapshot.node_rects[candidate.pos];
-            if candidate.depends_w {
-                let mut probe = LayoutNode::new(LayoutStyle::default());
-                apply_text_intrinsic(world, candidate.entity, &mut probe)?;
-                if probe.intrinsic_width() != Some(candidate.old_padded.0)
-                    || (candidate.depends_h
-                        && probe.intrinsic_height() != Some(candidate.old_padded.1))
-                {
-                    return Ok(false);
-                }
-                let Some(laid_out) = resolve_text_layout(world, candidate.entity, rect.w)? else {
-                    return Ok(false);
-                };
-                if laid_out.measure.width != candidate.old_measure.width
-                    || (candidate.depends_h
-                        && laid_out.measure.height != candidate.old_measure.height)
-                {
-                    return Ok(false);
-                }
-                handles[i] = Some(laid_out.handle);
-            } else {
-                let Some(laid_out) = resolve_text_layout(world, candidate.entity, rect.w)? else {
-                    return Ok(false);
-                };
-                if candidate.depends_h && laid_out.measure.height != candidate.old_measure.height {
-                    return Ok(false);
-                }
-                handles[i] = Some(laid_out.handle);
-            }
+            let Some(handle) = update_in_place_text_layout(
+                world,
+                candidate.entity,
+                InPlaceTextUpdate {
+                    rect_width: rect.w,
+                    depends_w: candidate.depends_w,
+                    depends_h: candidate.depends_h,
+                    old_measure: candidate.old_measure,
+                    old_padded: candidate.old_padded,
+                },
+            )?
+            else {
+                return Ok(false);
+            };
+            handles[i] = Some(handle);
         }
     }
 

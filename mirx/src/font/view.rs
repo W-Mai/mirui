@@ -364,6 +364,14 @@ impl<'a> FontView<'a> {
     pub fn raster_metrics(self, representation: usize, glyph_id: GlyphId) -> Option<RasterMetrics> {
         self.metadata.raster_metrics(representation, glyph_id)
     }
+    pub fn raster_metrics_by_ordinal(
+        self,
+        representation: usize,
+        ordinal: usize,
+    ) -> Option<RasterMetrics> {
+        self.metadata
+            .raster_metrics_by_ordinal(representation, ordinal)
+    }
     pub const fn surface_count(self) -> usize {
         self.surfaces.len() / GLYPH_SURFACE_RECORD_LEN
     }

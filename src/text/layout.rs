@@ -664,10 +664,21 @@ impl TextLayoutCache {
         request: TextLayoutRequest<'_>,
         typefaces: &[&dyn Typeface],
     ) -> Result<TextMeasure, TextLayoutError> {
+        self.measure_cached_with_slot(owner, font_fingerprint, request, typefaces)
+            .map(|(measure, _)| measure)
+    }
+
+    pub(crate) fn measure_cached_with_slot(
+        &mut self,
+        owner: u64,
+        font_fingerprint: u64,
+        request: TextLayoutRequest<'_>,
+        typefaces: &[&dyn Typeface],
+    ) -> Result<(TextMeasure, Option<usize>), TextLayoutError> {
         let key = LayoutKey::new(owner, font_fingerprint, request);
         if let Some(entry) = self.measurements.iter_mut().find(|entry| entry.key == key) {
             entry.last_used = self.frame;
-            return Ok(entry.measure);
+            return Ok((entry.measure, None));
         }
         let starts = self.output_starts();
         let output = match self.run(request, typefaces) {
@@ -691,10 +702,11 @@ impl TextLayoutCache {
             measure,
             last_used: self.frame,
         });
-        if !self.try_stage_unconstrained(key, request, starts, measure) {
+        let staged_slot = self.try_stage_unconstrained(key, request, starts, measure);
+        if staged_slot.is_none() {
             self.truncate_outputs(starts);
         }
-        Ok(measure)
+        Ok((measure, staged_slot))
     }
 
     fn try_stage_unconstrained(
@@ -703,7 +715,7 @@ impl TextLayoutCache {
         request: TextLayoutRequest<'_>,
         starts: OutputStarts,
         measure: TextMeasure,
-    ) -> bool {
+    ) -> Option<usize> {
         if self.frame == 0
             || request.width.is_some()
             || request.max_width != i32::MAX
@@ -712,20 +724,20 @@ impl TextLayoutCache {
             || request.spacing.word != 0
             || self.lines.len().saturating_sub(starts.lines) > 1
         {
-            return false;
+            return None;
         }
         if !self.glyphs[starts.glyphs..]
             .iter()
             .all(|glyph| glyph.advance.x >= 0)
         {
-            return false;
+            return None;
         }
         if self
             .entries
             .iter()
             .any(|entry| entry.as_ref().is_some_and(|e| e.key == Some(key)))
         {
-            return false;
+            return None;
         }
         let vacant =
             self.entries.iter().enumerate().position(|(slot, entry)| {
@@ -739,7 +751,7 @@ impl TextLayoutCache {
                 || self.reserve_entries(required).is_err()
                 || self.reserve_slot_generations(required).is_err()
             {
-                return false;
+                return None;
             }
         }
         let slot = vacant.unwrap_or(self.entries.len());
@@ -762,7 +774,7 @@ impl TextLayoutCache {
         } else {
             self.entries[slot] = Some(entry);
         }
-        true
+        Some(slot)
     }
 
     fn discard_staged_slot(&mut self, slot: usize) {
@@ -842,6 +854,62 @@ impl TextLayoutCache {
         typefaces: &[&dyn Typeface],
     ) -> Result<TextLayoutHandle, TextLayoutError> {
         self.layout_new(None, request, typefaces)
+    }
+
+    pub(crate) fn promote_staged_or_layout_cached(
+        &mut self,
+        staged_slot: Option<usize>,
+        owner: u64,
+        font_fingerprint: u64,
+        request: TextLayoutRequest<'_>,
+        typefaces: &[&dyn Typeface],
+    ) -> Result<TextLayoutHandle, TextLayoutError> {
+        if let Some(slot) = staged_slot
+            && let Some(target_width) = request.width
+            && request.line_widths.is_none()
+            && request.spacing.letter == 0
+            && request.spacing.word == 0
+            && self
+                .entries
+                .get(slot)
+                .and_then(Option::as_ref)
+                .is_some_and(|entry| entry.width.is_staged())
+        {
+            let key = LayoutKey::new(owner, font_fingerprint, request);
+            if let Some((existing_slot, entry)) =
+                self.entries.iter_mut().enumerate().find_map(|(s, entry)| {
+                    entry
+                        .as_mut()
+                        .filter(|entry| entry.key == Some(key))
+                        .map(|entry| (s, entry))
+                })
+            {
+                if entry.width.is_staged() {
+                    entry.width = LayoutWidth::Unconstrained;
+                }
+                entry.last_used = self.frame;
+                return Ok(TextLayoutHandle {
+                    slot: existing_slot as u32,
+                    generation: self.slot_generations[existing_slot],
+                });
+            }
+            let promotable = self.entries[slot]
+                .as_ref()
+                .is_some_and(|entry| self.can_promote_staged(entry, request, target_width));
+            if promotable {
+                let entry = self.entries[slot].as_mut().unwrap();
+                entry.key = Some(key);
+                entry.width = LayoutWidth::from_option(request.width);
+                entry.last_used = self.frame;
+                return Ok(TextLayoutHandle {
+                    slot: slot as u32,
+                    generation: self.slot_generations[slot],
+                });
+            }
+            self.discard_staged_slot(slot);
+            return self.layout_new(Some(key), request, typefaces);
+        }
+        self.layout_cached(owner, font_fingerprint, request, typefaces)
     }
 
     pub(crate) fn layout_cached(
@@ -1346,6 +1414,7 @@ impl TextLayoutCache {
     }
 
     fn retain_cached(&mut self, mut keep_owner: impl FnMut(u64, u32) -> bool) {
+        let mut removed_entry = false;
         for (slot, entry) in self.entries.iter_mut().enumerate() {
             let keep = entry
                 .as_ref()
@@ -1354,14 +1423,38 @@ impl TextLayoutCache {
                 .is_some_and(|(owner, last_used)| keep_owner(owner, last_used));
             if !keep && entry.take().is_some() {
                 self.slot_generations[slot] = self.slot_generations[slot].saturating_add(1);
+                removed_entry = true;
             }
         }
         self.measurements
             .retain(|entry| keep_owner(entry.key.owner, entry.last_used));
-        self.compact_outputs();
+        if removed_entry {
+            self.compact_outputs();
+        }
     }
 
     fn compact_outputs(&mut self) {
+        if self.next_order < u64::MAX / 2 {
+            let (mut live_l, mut live_r, mut live_g, mut live_c) = (0usize, 0usize, 0usize, 0usize);
+            let (mut max_l, mut max_r, mut max_g, mut max_c) = (0usize, 0usize, 0usize, 0usize);
+            for entry in self.entries.iter().flatten() {
+                live_l += entry.lines.len();
+                live_r += entry.runs.len();
+                live_g += entry.glyphs.len();
+                live_c += entry.carets.len();
+                max_l = max_l.max(entry.lines.end);
+                max_r = max_r.max(entry.runs.end);
+                max_g = max_g.max(entry.glyphs.end);
+                max_c = max_c.max(entry.carets.end);
+            }
+            if live_l == max_l && live_r == max_r && live_g == max_g && live_c == max_c {
+                self.lines.truncate(max_l);
+                self.runs.truncate(max_r);
+                self.glyphs.truncate(max_g);
+                self.carets.truncate(max_c);
+                return;
+            }
+        }
         let mut lines = 0;
         let mut runs = 0;
         let mut glyphs = 0;
@@ -1393,10 +1486,18 @@ impl TextLayoutCache {
             let run_count = old_runs.len();
             let glyph_count = old_glyphs.len();
             let caret_count = old_carets.len();
-            self.lines.copy_within(old_lines, lines);
-            self.runs.copy_within(old_runs, runs);
-            self.glyphs.copy_within(old_glyphs, glyphs);
-            self.carets.copy_within(old_carets, carets);
+            if old_lines.start != lines {
+                self.lines.copy_within(old_lines, lines);
+            }
+            if old_runs.start != runs {
+                self.runs.copy_within(old_runs, runs);
+            }
+            if old_glyphs.start != glyphs {
+                self.glyphs.copy_within(old_glyphs, glyphs);
+            }
+            if old_carets.start != carets {
+                self.carets.copy_within(old_carets, carets);
+            }
             let entry = self.entries[slot].as_mut().unwrap();
             entry.lines = lines..lines + line_count;
             entry.runs = runs..runs + run_count;

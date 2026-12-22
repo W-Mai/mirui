@@ -348,7 +348,7 @@ impl MirxFontProvider {
 
     fn selected(&self, size: u16) -> Option<RasterStrike<'static>> {
         if let Some((cached_size, selected)) = self.selected.get()
-            && cached_size == size
+            && (cached_size == size || self.face.representations().len() == 1)
         {
             return Some(selected);
         }
@@ -640,7 +640,7 @@ impl OwnedMirxFontProvider {
         output_ppem: u16,
     ) -> Option<mirx::font::FontRepresentationView<'a>> {
         if let Some((cached_ppem, rep_index)) = self.selected.get()
-            && cached_ppem == output_ppem
+            && (cached_ppem == output_ppem || face.representations().len() == 1)
         {
             return face.representation(rep_index);
         }
@@ -858,7 +858,7 @@ impl<'a> RasterStrike<'a> {
     ) -> Option<RasterGlyph<'a>> {
         let glyph = mirx::font::GlyphId::new(glyph.value());
         let ordinal = face.raster_ordinal(glyph)?;
-        let metric = face.raster_metrics(self.index, glyph)?;
+        let metric = face.raster_metrics_by_ordinal(self.index, ordinal)?;
         let (surface, region) = match self.samples {
             StrikeSamples::Shared { map, surface } => (surface, map.get(ordinal)?),
             StrikeSamples::Cells { raw, id } => {

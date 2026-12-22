@@ -217,12 +217,22 @@ impl<'a> FontMetadata<'a> {
         self.advances?.get(self.raster_ordinal(glyph_id)?)
     }
 
+    pub fn raster_metrics_by_ordinal(
+        self,
+        representation: usize,
+        ordinal: usize,
+    ) -> Option<RasterMetrics> {
+        let count = usize::from(self.face.raster_count());
+        if ordinal >= count {
+            return None;
+        }
+        let index = representation.checked_mul(count)?.checked_add(ordinal)?;
+        self.raster_metrics.get(index)
+    }
+
     pub fn raster_metrics(self, representation: usize, glyph_id: GlyphId) -> Option<RasterMetrics> {
         let ordinal = self.raster_ordinal(glyph_id)?;
-        let index = representation
-            .checked_mul(usize::from(self.face.raster_count()))?
-            .checked_add(ordinal)?;
-        self.raster_metrics.get(index)
+        self.raster_metrics_by_ordinal(representation, ordinal)
     }
 
     fn require_raster(self, glyph_id: GlyphId) -> Result<(), FontMetadataError> {

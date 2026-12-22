@@ -101,29 +101,167 @@ pub(super) struct LaidOutText {
 }
 
 type LabelLayoutResult = Result<Option<LaidOutText>, TextLayoutFailure>;
+type InPlaceTextResult = Result<Option<crate::text::TextLayoutHandle>, TextLayoutFailure>;
 
-pub(super) fn resolve_text_layout(
+pub(super) struct InPlaceTextUpdate {
+    pub(super) rect_width: Fixed,
+    pub(super) depends_w: bool,
+    pub(super) depends_h: bool,
+    pub(super) old_measure: crate::text::TextMeasure,
+    pub(super) old_padded: (Fixed, Fixed),
+}
+
+/// Measure and resolve a non-path, non-localized `Text` leaf in place using one
+/// font-stack resolution and one typeface borrow. Returns `Ok(None)` when the
+/// measured dimensions no longer match the previous layout.
+pub(super) fn update_in_place_text_layout(
     world: &World,
     entity: Entity,
-    width: Fixed,
-) -> LabelLayoutResult {
+    update: InPlaceTextUpdate,
+) -> InPlaceTextResult {
     let Some(text) = world.get::<Text>(entity) else {
         return Ok(None);
     };
-    (text.layout.resolve)(text, world, entity, width, TextInputReuse::Disabled)
+    (text.layout.update_in_place)(text, world, entity, update)
 }
 
-// Constructing Text links both label layout passes. Nodes without a label
+// Constructing Text links all label layout passes. Nodes without a label
 // still run the independent input layout pass.
 pub(in crate::ui) struct TextLayoutOps {
     measure: fn(&Text, &World, Entity, &mut LayoutNode) -> Result<(), TextLayoutFailure>,
     resolve: fn(&Text, &World, Entity, Fixed, TextInputReuse) -> LabelLayoutResult,
+    update_in_place: fn(&Text, &World, Entity, InPlaceTextUpdate) -> InPlaceTextResult,
 }
 
 pub(in crate::ui) static TEXT_LAYOUT: TextLayoutOps = TextLayoutOps {
     measure: measure_text,
     resolve: layout_text,
+    update_in_place: update_in_place_text,
 };
+
+fn update_in_place_text(
+    text: &Text,
+    world: &World,
+    entity: Entity,
+    update: InPlaceTextUpdate,
+) -> InPlaceTextResult {
+    let Some(style) = world.get::<Style>(entity) else {
+        return Ok(None);
+    };
+    let Some(resource) = world.resource::<Outputs<TextGeometry>>() else {
+        return Ok(None);
+    };
+    let stage = if update.depends_w {
+        TextLayoutStage::Measure
+    } else {
+        TextLayoutStage::Layout
+    };
+    let typography = ui::Typography::inherited(world, entity, style);
+    let Some(fonts) = ({
+        let storage = resource.storage();
+        storage.resolve_font_stack(
+            world.resource::<crate::render::font::FontManager>(),
+            typography.font_stack,
+            typography.font_size,
+            storage.layouts.limits().fallback_faces,
+        )
+    })
+    .map_err(|error| TextLayoutFailure::font_stack(entity, stage, error.required, error.limit))?
+    else {
+        return Ok(None);
+    };
+    let content = text.resolve(world.resource());
+    let metrics = fonts.metrics();
+    let language = text
+        .paragraph()
+        .language
+        .as_ref()
+        .map(crate::ui::widgets::LanguageTag::as_str);
+    let font_fingerprint = fonts.layout_fingerprint(language, text.paragraph().shaping);
+    let owner = text_layout_owner(entity);
+    let content_width = crate::ui::widgets::text::linear_text_content_rect(
+        style,
+        Rect {
+            x: Fixed::ZERO,
+            y: Fixed::ZERO,
+            w: update.rect_width,
+            h: Fixed::ZERO,
+        },
+    )
+    .w;
+
+    fonts.with_typefaces(language, text.paragraph().shaping, |typefaces| {
+        let mut storage = resource.storage_mut();
+        if update.depends_w {
+            #[cfg(test)]
+            super::local_layout_tests::record_text_preparation(true);
+            let unconstrained = text.paragraph().layout_request(&content, metrics, None);
+            let (measured, staged_slot) = storage
+                .layouts
+                .measure_cached_with_slot(owner, font_fingerprint, unconstrained, typefaces)
+                .map_err(|error| {
+                    TextLayoutFailure::text(entity, TextLayoutStage::Measure, error)
+                })?;
+            let padded = crate::ui::widgets::text::padded_text_intrinsic_size(style, measured);
+            if padded.0 != update.old_padded.0
+                || (update.depends_h && padded.1 != update.old_padded.1)
+            {
+                return Ok(None);
+            }
+            #[cfg(test)]
+            super::local_layout_tests::record_text_preparation(false);
+            let constrained =
+                text.paragraph()
+                    .layout_request(&content, metrics, Some(content_width));
+            let handle = storage
+                .layouts
+                .promote_staged_or_layout_cached(
+                    staged_slot,
+                    owner,
+                    font_fingerprint,
+                    constrained,
+                    typefaces,
+                )
+                .map_err(|error| TextLayoutFailure::text(entity, TextLayoutStage::Layout, error))?;
+            let laid_out = storage
+                .layouts
+                .entry_measure(handle)
+                .ok_or(TextLayoutFailure {
+                    entity,
+                    stage: TextLayoutStage::Layout,
+                    kind: TextLayoutFailureKind::MissingLayout,
+                })?;
+            if laid_out.width != update.old_measure.width
+                || (update.depends_h && laid_out.height != update.old_measure.height)
+            {
+                return Ok(None);
+            }
+            Ok(Some(handle))
+        } else {
+            #[cfg(test)]
+            super::local_layout_tests::record_text_preparation(false);
+            let constrained =
+                text.paragraph()
+                    .layout_request(&content, metrics, Some(content_width));
+            let handle = storage
+                .layouts
+                .layout_cached(owner, font_fingerprint, constrained, typefaces)
+                .map_err(|error| TextLayoutFailure::text(entity, TextLayoutStage::Layout, error))?;
+            let laid_out = storage
+                .layouts
+                .entry_measure(handle)
+                .ok_or(TextLayoutFailure {
+                    entity,
+                    stage: TextLayoutStage::Layout,
+                    kind: TextLayoutFailureKind::MissingLayout,
+                })?;
+            if update.depends_h && laid_out.height != update.old_measure.height {
+                return Ok(None);
+            }
+            Ok(Some(handle))
+        }
+    })
+}
 
 fn layout_text(
     text: &Text,

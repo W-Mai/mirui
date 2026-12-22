@@ -883,9 +883,26 @@ pub(crate) mod storage {
 
 #[inline]
 pub(crate) fn checked_scale_q24_8(value: i32, numerator: u16, denominator: u16) -> Option<i32> {
-    let scaled = i64::from(value)
-        .checked_mul(i64::from(numerator))?
-        .checked_div(i64::from(denominator))?;
+    if denominator == 0 {
+        return None;
+    }
+    if value == 0 || numerator == 0 {
+        return Some(0);
+    }
+    if numerator == denominator {
+        return Some(value);
+    }
+    let prod = i64::from(value) * i64::from(numerator);
+    let scaled = if denominator.is_power_of_two() {
+        let shift = denominator.trailing_zeros();
+        if prod >= 0 {
+            prod >> shift
+        } else {
+            (prod + ((1i64 << shift) - 1)) >> shift
+        }
+    } else {
+        prod / i64::from(denominator)
+    };
     i32::try_from(scaled).ok()
 }
 

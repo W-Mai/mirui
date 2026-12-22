@@ -442,21 +442,56 @@ impl Font {
         let size = size.max(1);
         let output = output_ppem(size, scale);
         let ascender = self.metrics(size).ascender;
+        let base_x = pos.x.floor();
+        let base_y = pos.y.floor() + (ascender * scale).floor();
+        let unit_scale = scale == Fixed::ONE;
+        let mut cached_texel: Option<(u16, Fixed)> = None;
         glyphs.iter().filter_map(move |glyph| {
             let raster = self.raster_for_output(glyph.glyph_id(), size, output)?;
             let region = raster
                 .region
                 .filter(|r| r.width() != 0 && r.height() != 0)?;
-            let pen = raster_glyph_origin(pos, first, glyph, ascender, scale)?;
-            let texel = Fixed::from_int(i32::from(size))
-                / Fixed::from_int(i32::from(raster.representation.design_ppem().max(1)))
-                * scale;
-            let offset_x = raster.offset_x * scale;
-            let offset_y = raster.offset_y * scale;
-            let origin = if texel == Fixed::ONE {
-                Point::new(pen.x.floor() + offset_x.floor(), pen.y - offset_y.floor())
+            let dx = glyph
+                .origin
+                .x
+                .checked_sub(first.x)?
+                .checked_add(glyph.offset.x)?;
+            let dy = glyph
+                .origin
+                .y
+                .checked_sub(first.y)?
+                .checked_add(glyph.offset.y)?;
+            let (pen_x, pen_y) = if unit_scale {
+                (
+                    base_x + crate::types::fixed::from_textflow(dx),
+                    base_y + crate::types::fixed::from_textflow(dy).floor(),
+                )
             } else {
-                Point::new(pen.x + offset_x, pen.y - offset_y)
+                (
+                    base_x + crate::types::fixed::from_textflow(dx) * scale,
+                    base_y + (crate::types::fixed::from_textflow(dy) * scale).floor(),
+                )
+            };
+            let design_ppem = raster.representation.design_ppem().max(1);
+            let texel = match cached_texel {
+                Some((cached_design, texel)) if cached_design == design_ppem => texel,
+                _ => {
+                    let texel = Fixed::from_int(i32::from(size))
+                        / Fixed::from_int(i32::from(design_ppem))
+                        * scale;
+                    cached_texel = Some((design_ppem, texel));
+                    texel
+                }
+            };
+            let (offset_x, offset_y) = if unit_scale {
+                (raster.offset_x, raster.offset_y)
+            } else {
+                (raster.offset_x * scale, raster.offset_y * scale)
+            };
+            let origin = if texel == Fixed::ONE {
+                Point::new(pen_x.floor() + offset_x.floor(), pen_y - offset_y.floor())
+            } else {
+                Point::new(pen_x + offset_x, pen_y - offset_y)
             };
             Some(PositionedRaster {
                 samples: raster.surface.samples(),
@@ -472,6 +507,7 @@ impl Font {
 
 /// The baseline snaps to the pixel grid. Keep subpixel x until the selected
 /// strike determines whether the run can blit at its native size.
+#[cfg(any(feature = "sdl-gpu", test))]
 pub(super) fn raster_glyph_origin(
     physical_pos: Point,
     first: textflow::shaping::FlowPoint,

@@ -636,3 +636,45 @@ fn fixed_abs_min_wraps_in_release() {
         Fixed64::from_bits(i64::MIN)
     );
 }
+
+#[test]
+fn checked_scale_q24_8_matches_i64_division_including_signed_and_power_of_two() {
+    let values = [
+        i32::MIN,
+        i32::MIN + 1,
+        -1_000_003,
+        -257,
+        -256,
+        -9,
+        -8,
+        -7,
+        -1,
+        0,
+        1,
+        7,
+        8,
+        9,
+        256,
+        257,
+        1_000_003,
+        i32::MAX - 1,
+        i32::MAX,
+    ];
+    let nums = [0u16, 1, 7, 8, 13, 30, 72, 256, 1024, u16::MAX];
+    let dens = [0u16, 1, 2, 4, 8, 16, 256, 1000, 1024, 2048, u16::MAX];
+    for value in values {
+        for num in nums {
+            for den in dens {
+                let expected = i64::from(value)
+                    .checked_mul(i64::from(num))
+                    .and_then(|prod| prod.checked_div(i64::from(den)))
+                    .and_then(|q| i32::try_from(q).ok());
+                assert_eq!(
+                    checked_scale_q24_8(value, num, den),
+                    expected,
+                    "value={value} num={num} den={den}"
+                );
+            }
+        }
+    }
+}
