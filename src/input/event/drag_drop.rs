@@ -8,6 +8,8 @@
 //! [`DragLeave`], and [`Dropped`] notifications with zero steady-state heap
 //! allocations.
 
+use core::cell::Cell;
+
 use crate::core::reactive::Signal;
 use crate::ecs::{Entity, World};
 use crate::types::Fixed;
@@ -303,11 +305,37 @@ impl Default for DragDropSignal {
 }
 
 #[derive(Clone, Copy)]
-enum DropEventKind {
+pub(super) enum DropEventKind {
     Enter,
     Over,
     Leave,
     Dropped,
+}
+
+type EmitDrop = fn(&mut World, Entity, ActiveDrag, DropEventKind);
+
+#[derive(Default)]
+pub(super) struct DropEmitter {
+    // Keep drag-and-drop notification emitters reachable only from listener installation.
+    emit: Cell<Option<EmitDrop>>,
+}
+
+impl DropEmitter {
+    pub(super) fn enable(&self) {
+        self.emit.set(Some(emit_drop_event_active));
+    }
+
+    pub(super) fn emit(
+        &self,
+        world: &mut World,
+        target: Entity,
+        active: ActiveDrag,
+        kind: DropEventKind,
+    ) {
+        if let Some(emit) = self.emit.get() {
+            emit(world, target, active, kind);
+        }
+    }
 }
 
 fn find_draggable(world: &World, start: Entity) -> Option<(Entity, Draggable)> {
@@ -351,6 +379,15 @@ fn session_matches_target(world: &World, source: Entity, target: Entity) -> bool
 }
 
 fn emit_drop_event(world: &mut World, target: Entity, active: ActiveDrag, kind: DropEventKind) {
+    super::runtime::emit_drop_event(world, target, active, kind);
+}
+
+fn emit_drop_event_active(
+    world: &mut World,
+    target: Entity,
+    active: ActiveDrag,
+    kind: DropEventKind,
+) {
     if !world.is_alive(target) {
         return;
     }
@@ -494,6 +531,22 @@ pub(crate) fn observe_cancel(world: &mut World, gesture_target: Entity) {
     cancel_session(world, active);
 }
 
+fn active_drag_for_target(world: &mut World, target: Entity) -> Option<ActiveDrag> {
+    let active = active_drag(world)?;
+    if !source_is_active(world, active.source) {
+        cancel_session(world, active);
+        return None;
+    }
+    if !session_matches_target(world, active.source, target) {
+        return None;
+    }
+    if target != active.source && !target_is_active(world, target) {
+        cancel_session(world, active);
+        return None;
+    }
+    Some(active)
+}
+
 /// Observe one recognized [`GestureEvent`] and emit drag-and-drop notifications
 /// to matching visible [`DropTarget`] entities.
 pub(crate) fn observe_gesture(world: &mut World, event: &GestureEvent) {
@@ -526,20 +579,9 @@ pub(crate) fn observe_gesture(world: &mut World, event: &GestureEvent) {
             }
         }
         GestureEvent::DragMove { x, y, target, .. } => {
-            let Some(mut active) = active_drag(world) else {
+            let Some(mut active) = active_drag_for_target(world, target) else {
                 return;
             };
-            if !source_is_active(world, active.source) {
-                cancel_session(world, active);
-                return;
-            }
-            if !session_matches_target(world, active.source, target) {
-                return;
-            }
-            if target != active.source && !target_is_active(world, target) {
-                cancel_session(world, active);
-                return;
-            }
             let next_target =
                 hit_test::hit_test_drop_target(world, x, y, active.group, active.source);
             active.update_hover(world, x, y, next_target, true);
@@ -548,20 +590,9 @@ pub(crate) fn observe_gesture(world: &mut World, event: &GestureEvent) {
             }
         }
         GestureEvent::DragEnd { x, y, target, .. } => {
-            let Some(mut active) = active_drag(world) else {
+            let Some(mut active) = active_drag_for_target(world, target) else {
                 return;
             };
-            if !source_is_active(world, active.source) {
-                cancel_session(world, active);
-                return;
-            }
-            if !session_matches_target(world, active.source, target) {
-                return;
-            }
-            if target != active.source && !target_is_active(world, target) {
-                cancel_session(world, active);
-                return;
-            }
             let final_target =
                 hit_test::hit_test_drop_target(world, x, y, active.group, active.source);
             active.update_hover(world, x, y, final_target, false);

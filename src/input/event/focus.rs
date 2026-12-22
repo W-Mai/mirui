@@ -53,16 +53,19 @@ impl FocusIdentity {
     }
 }
 
+type FocusNotify = fn(&mut World, Entity, FocusChanged);
+
 #[derive(Default)]
 pub(super) struct FocusObserver {
-    active: Cell<bool>,
+    // Keep FocusChanged emission reachable only from listener installation.
+    notify: Cell<Option<FocusNotify>>,
     published: Cell<Option<FocusIdentity>>,
     active_trap: Cell<Option<Entity>>,
 }
 
 impl FocusObserver {
     pub(super) fn enable(&self, world: &World) {
-        if !self.active.replace(true) {
+        if self.notify.replace(Some(Self::notify)).is_none() {
             self.published.set(
                 world
                     .resource::<FocusState>()
@@ -140,11 +143,11 @@ impl FocusObserver {
         }
         self.published
             .set(current.map(|entity| FocusIdentity::capture(world, entity)));
-        if !self.active.get() {
+        let Some(notify) = self.notify.get() else {
             return;
-        }
+        };
         if let Some(old) = old.filter(|old| old.live(world)) {
-            Self::notify(
+            notify(
                 world,
                 old.entity(),
                 FocusChanged {
@@ -154,7 +157,7 @@ impl FocusObserver {
             );
         }
         if let Some(entity) = current {
-            Self::notify(
+            notify(
                 world,
                 entity,
                 FocusChanged {

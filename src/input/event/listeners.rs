@@ -11,6 +11,7 @@ use core::ptr::NonNull;
 use crate::ecs::commands::{CommandCapacity, CommandError};
 use crate::ecs::world::WorldId;
 use crate::ecs::{Entity, World};
+use crate::types::Fixed;
 use crate::ui::retained::InputLease;
 
 use super::BubbleControl;
@@ -24,7 +25,7 @@ use super::contract::{
 use super::focus::{FocusState, Focusable, PointerFocus};
 use super::gesture::GestureEvent;
 use super::gesture::event::GesturePayload;
-use super::input::{InputEvent, InputPayload, SpatialInputPayload};
+use super::input::{InputEvent, InputPayload};
 use super::notification::{NotificationFlushError, NotificationQueue};
 use crate::ui::view::ViewRegistry;
 use crate::ui::{Parent, UserState};
@@ -145,6 +146,15 @@ pub(crate) trait ErasedListener {
         target: ListenerTarget,
     ) -> Result<BubbleControl, CommandError>;
 }
+
+pub(super) type SpatialInvoker<'a> = dyn Fn(
+        &mut World,
+        &dyn ErasedListener,
+        ListenerTarget,
+        Fixed,
+        Fixed,
+    ) -> Result<BubbleControl, CommandError>
+    + 'a;
 
 pub(crate) struct InstalledListener<E: Event, C: CallbackContext<E>> {
     pub(crate) callback: PreparedEvent<E, C>,
@@ -357,20 +367,49 @@ impl EventListeners {
             .map_err(|_| ListenerError::Busy)
     }
 
-    pub(crate) fn has_app_listener<E: Event>(&self, world: &World) -> Result<bool, ListenerError> {
+    #[inline(never)]
+    pub(crate) fn has_app_listener_kind(
+        &self,
+        world: &World,
+        kind: TypeId,
+    ) -> Result<bool, ListenerError> {
         self.check_owner(world)?;
         self.prune_retired_entities(world)?;
         let entries = self.entries.try_borrow().map_err(|_| ListenerError::Busy)?;
         Ok(entries
             .listeners
             .iter()
-            .any(|entry| entry.target == ListenerTarget::App && entry.kind == TypeId::of::<E>()))
+            .any(|entry| entry.target == ListenerTarget::App && entry.kind == kind))
     }
 
-    pub(crate) fn has_entity_listener<E: Event>(
+    pub(crate) fn has_app_listener<E: Event>(&self, world: &World) -> Result<bool, ListenerError> {
+        self.has_app_listener_kind(world, TypeId::of::<E>())
+    }
+
+    #[inline(never)]
+    pub(crate) fn has_entity_listener_kind(
         &self,
         world: &World,
         entity: Entity,
+        kind: TypeId,
+    ) -> Result<bool, ListenerError> {
+        self.check_owner(world)?;
+        if !world.is_alive(entity) {
+            return Ok(false);
+        }
+        let entries = self.entries.try_borrow().map_err(|_| ListenerError::Busy)?;
+        Ok(entries
+            .listeners
+            .iter()
+            .any(|entry| entry.target == ListenerTarget::Entity(entity) && entry.kind == kind))
+    }
+
+    #[inline(never)]
+    pub(crate) fn has_entity_any_listener(
+        &self,
+        world: &World,
+        entity: Entity,
+        matches_kind: fn(TypeId) -> bool,
     ) -> Result<bool, ListenerError> {
         self.check_owner(world)?;
         if !world.is_alive(entity) {
@@ -378,8 +417,16 @@ impl EventListeners {
         }
         let entries = self.entries.try_borrow().map_err(|_| ListenerError::Busy)?;
         Ok(entries.listeners.iter().any(|entry| {
-            entry.target == ListenerTarget::Entity(entity) && entry.kind == TypeId::of::<E>()
+            entry.target == ListenerTarget::Entity(entity) && matches_kind(entry.kind)
         }))
+    }
+
+    pub(crate) fn has_entity_listener<E: Event>(
+        &self,
+        world: &World,
+        entity: Entity,
+    ) -> Result<bool, ListenerError> {
+        self.has_entity_listener_kind(world, entity, TypeId::of::<E>())
     }
 
     pub(crate) fn contains(&self, id: ListenerId) -> bool {
@@ -390,16 +437,17 @@ impl EventListeners {
             .any(|entry| entry.id == id)
     }
 
-    pub(crate) fn snapshot_listener<'pool, 'event, E: Event>(
+    #[inline(never)]
+    fn snapshot_listener_borrowed<'pool, 'event>(
         &'pool self,
         world: &World,
-        event: &'event E,
+        event: BorrowedEvent<'event>,
         id: ListenerId,
     ) -> Result<ListenerSnapshot<'pool, 'event>, ListenerError> {
-        let mut snapshot = self.empty_snapshot(world, BorrowedEvent::new(event))?;
+        let mut snapshot = self.empty_snapshot(world, event)?;
         let entries = self.entries.try_borrow().map_err(|_| ListenerError::Busy)?;
         if let Some(entry) = entries.listeners.iter().find(|entry| entry.id == id)
-            && entry.kind == TypeId::of::<E>()
+            && entry.kind == snapshot.event.kind
             && entry.callback.matches(&snapshot.event, None)
         {
             snapshot.push(DispatchStep::Listener {
@@ -409,6 +457,15 @@ impl EventListeners {
             })?;
         }
         Ok(snapshot)
+    }
+
+    pub(crate) fn snapshot_listener<'pool, 'event, E: Event>(
+        &'pool self,
+        world: &World,
+        event: &'event E,
+        id: ListenerId,
+    ) -> Result<ListenerSnapshot<'pool, 'event>, ListenerError> {
+        self.snapshot_listener_borrowed(world, BorrowedEvent::new(event), id)
     }
 
     pub(crate) fn has_raw_pointer_listener(&self, slot: usize) -> bool {
@@ -510,10 +567,12 @@ impl EventListeners {
         Ok(())
     }
 
-    fn insert<E: Event>(
+    #[inline(never)]
+    fn insert_erased(
         &self,
+        kind: TypeId,
         target: ListenerTarget,
-        listener: impl ErasedListener + 'static,
+        callback: Rc<dyn ErasedListener>,
     ) -> ListenerId {
         let mut entries = self.entries.borrow_mut();
         let serial = entries.next + 1;
@@ -522,7 +581,6 @@ impl EventListeners {
             owner: self.owner,
             serial,
         };
-        let kind = TypeId::of::<E>();
         if let Some(slot) = super::input::raw_pointer_slot(kind) {
             entries.raw_pointer_counts[slot] += 1;
         }
@@ -530,10 +588,18 @@ impl EventListeners {
             id,
             kind,
             target,
-            callback: Rc::new(listener),
+            callback,
         });
         self.bump_revision();
         id
+    }
+
+    fn insert<E: Event>(
+        &self,
+        target: ListenerTarget,
+        listener: impl ErasedListener + 'static,
+    ) -> ListenerId {
+        self.insert_erased(TypeId::of::<E>(), target, Rc::new(listener))
     }
 
     pub fn install_entity<E, C>(
@@ -638,6 +704,20 @@ impl EventListeners {
         Ok(snapshot)
     }
 
+    #[inline(never)]
+    fn snapshot_gesture_borrowed<'pool, 'event>(
+        &'pool self,
+        world: &World,
+        event: BorrowedEvent<'event>,
+        origin: Entity,
+    ) -> Result<ListenerSnapshot<'pool, 'event>, ListenerError> {
+        let mut snapshot = self.empty_snapshot(world, event)?;
+        let branch = InputBranch::scan(world, origin)?;
+        snapshot.input = InputLease::capture(world, origin);
+        self.select_gesture(world, origin, &branch, &mut snapshot)?;
+        Ok(snapshot)
+    }
+
     pub fn snapshot_gesture<'pool, 'event, E>(
         &'pool self,
         world: &World,
@@ -646,27 +726,19 @@ impl EventListeners {
     where
         E: GesturePayload + Copy + Into<GestureEvent>,
     {
-        let gesture = (*event).into();
-        let origin = gesture.target();
-        let mut snapshot = self.empty_snapshot(world, BorrowedEvent::new(event))?;
-        let branch = InputBranch::scan(world, origin)?;
-        snapshot.input = InputLease::capture(world, origin);
-        self.select_gesture(world, origin, &branch, &mut snapshot)?;
-        Ok(snapshot)
+        let origin = (*event).into().target();
+        self.snapshot_gesture_borrowed(world, BorrowedEvent::new(event), origin)
     }
 
-    pub(super) fn snapshot_gesture_in_branch<'pool, 'event, E>(
+    #[inline(never)]
+    pub(super) fn snapshot_gesture_in_branch_borrowed<'pool, 'event>(
         &'pool self,
         world: &World,
-        event: &'event E,
+        event: BorrowedEvent<'event>,
+        origin: Entity,
         branch: &InputBranch,
-    ) -> Result<ListenerSnapshot<'pool, 'event>, ListenerError>
-    where
-        E: GesturePayload + Copy + Into<GestureEvent>,
-    {
-        let gesture = (*event).into();
-        let origin = gesture.target();
-        let mut snapshot = self.empty_snapshot(world, BorrowedEvent::new(event))?;
+    ) -> Result<ListenerSnapshot<'pool, 'event>, ListenerError> {
+        let mut snapshot = self.empty_snapshot(world, event)?;
         snapshot.input = InputLease::capture(world, origin);
         self.select_gesture(world, origin, branch, &mut snapshot)?;
         Ok(snapshot)
@@ -712,16 +784,14 @@ impl EventListeners {
         self.snapshot_keyboard_from(world, event, focused)
     }
 
-    pub(crate) fn snapshot_keyboard_from<'pool, 'event, E>(
+    #[inline(never)]
+    pub(super) fn snapshot_keyboard_from_borrowed<'pool, 'event>(
         &'pool self,
         world: &World,
-        event: &'event E,
+        event: BorrowedEvent<'event>,
         origin: Option<Entity>,
-    ) -> Result<ListenerSnapshot<'pool, 'event>, ListenerError>
-    where
-        E: InputPayload + Event<Source = InputSource>,
-    {
-        let mut snapshot = self.empty_snapshot(world, BorrowedEvent::new(event))?;
+    ) -> Result<ListenerSnapshot<'pool, 'event>, ListenerError> {
+        let mut snapshot = self.empty_snapshot(world, event)?;
         snapshot.input = origin.and_then(|entity| InputLease::capture(world, entity));
         if let Some(mut current) = origin
             && InputBranch::scan(world, current)?.allowed()
@@ -739,33 +809,41 @@ impl EventListeners {
         Ok(snapshot)
     }
 
-    pub(crate) fn snapshot_input_notice<'pool, 'event, E>(
+    pub(crate) fn snapshot_keyboard_from<'pool, 'event, E>(
         &'pool self,
         world: &World,
         event: &'event E,
-        origin: Entity,
+        origin: Option<Entity>,
     ) -> Result<ListenerSnapshot<'pool, 'event>, ListenerError>
     where
-        E: Event<Route = super::contract::InputNotification>,
+        E: InputPayload + Event<Source = InputSource>,
     {
-        let mut snapshot = self.empty_snapshot(world, BorrowedEvent::new(event))?;
+        self.snapshot_keyboard_from_borrowed(world, BorrowedEvent::new(event), origin)
+    }
+
+    #[inline(never)]
+    pub(super) fn snapshot_input_notice_borrowed<'pool, 'event>(
+        &'pool self,
+        world: &World,
+        event: BorrowedEvent<'event>,
+        origin: Entity,
+    ) -> Result<ListenerSnapshot<'pool, 'event>, ListenerError> {
+        let mut snapshot = self.empty_snapshot(world, event)?;
         snapshot.input = InputLease::capture(world, origin);
         snapshot.select_view_inputs(world, origin, None, false)?;
         snapshot.select_listeners(&self.entries, ListenerTarget::Entity(origin), None)?;
         Ok(snapshot)
     }
 
-    pub(crate) fn snapshot_spatial_from<'pool, 'event, E>(
+    #[inline(never)]
+    pub(super) fn snapshot_spatial_from_borrowed<'pool, 'event>(
         &'pool self,
         world: &World,
-        event: &'event E,
+        event: BorrowedEvent<'event>,
         origin: Option<Entity>,
         include_app: bool,
-    ) -> Result<ListenerSnapshot<'pool, 'event>, ListenerError>
-    where
-        E: SpatialInputPayload,
-    {
-        let mut snapshot = self.empty_snapshot(world, BorrowedEvent::new(event))?;
+    ) -> Result<ListenerSnapshot<'pool, 'event>, ListenerError> {
+        let mut snapshot = self.empty_snapshot(world, event)?;
         snapshot.input = origin.and_then(|entity| InputLease::capture(world, entity));
         if let Some(mut current) = origin
             && crate::ui::retained::enabled(world, current)
@@ -817,6 +895,26 @@ impl EventListeners {
         )
     }
 
+    #[inline(never)]
+    fn dispatch_scroll_at_borrowed(
+        &self,
+        world: &mut World,
+        root: Entity,
+        borrowed: BorrowedEvent<'_>,
+        input: &InputEvent,
+        viewport: (u16, u16),
+        now_ms: u32,
+    ) -> Result<BubbleControl, ListenerError> {
+        let mut snapshot = self.empty_snapshot(world, borrowed)?;
+        let _owner_scope = crate::core::reactive::OwnerGuard::enter(world);
+        if super::scroll::system::dispatch(world, root, input, viewport.0, viewport.1, None, now_ms)
+        {
+            return Ok(BubbleControl::Prevent);
+        }
+        snapshot.select_listeners(&self.entries, ListenerTarget::App, None)?;
+        snapshot.run(world)
+    }
+
     pub(crate) fn dispatch_scroll_at<E>(
         &self,
         world: &mut World,
@@ -830,21 +928,15 @@ impl EventListeners {
         E: InputPayload + Copy + Into<InputEvent>,
         E::Source: AppEventSource,
     {
-        let mut snapshot = self.empty_snapshot(world, BorrowedEvent::new(event))?;
-        let _owner_scope = crate::core::reactive::OwnerGuard::enter(world);
-        if super::scroll::system::dispatch(
+        let input = (*event).into();
+        self.dispatch_scroll_at_borrowed(
             world,
             root,
-            &(*event).into(),
-            width,
-            height,
-            None,
+            BorrowedEvent::new(event),
+            &input,
+            (width, height),
             now_ms,
-        ) {
-            return Ok(BubbleControl::Prevent);
-        }
-        snapshot.select_listeners(&self.entries, ListenerTarget::App, None)?;
-        snapshot.run(world)
+        )
     }
 
     pub fn flush_notifications(
@@ -1009,16 +1101,18 @@ impl ListenerSnapshot<'_, '_> {
         Ok(BubbleControl::Allow)
     }
 
-    pub(crate) fn run_spatial<E: SpatialInputPayload>(
+    #[inline(never)]
+    pub(super) fn run_spatial_with(
         self,
         world: &mut World,
-        base: E,
+        surface_point: (Fixed, Fixed),
+        invoke: &SpatialInvoker<'_>,
     ) -> Result<Option<ListenerTarget>, ListenerError> {
         if self.owner != world.id() {
             return Err(ListenerError::ForeignOwner);
         }
         let _owner_scope = crate::core::reactive::OwnerGuard::enter(world);
-        let (sx, sy) = base.surface_point();
+        let (sx, sy) = surface_point;
         for step in &self.scratch.steps {
             if self.input.is_some_and(|lease| !lease.valid(world)) {
                 break;
@@ -1037,15 +1131,13 @@ impl ListenerSnapshot<'_, '_> {
                             continue;
                         }
                     }
-                    let payload = match *target {
+                    let (lx, ly) = match *target {
                         ListenerTarget::Entity(entity) => {
-                            let (lx, ly) = super::hit_test::local_point(world, entity, sx, sy);
-                            base.with_local(lx, ly)
+                            super::hit_test::local_point(world, entity, sx, sy)
                         }
-                        ListenerTarget::App => base.with_local(sx, sy),
+                        ListenerTarget::App => (sx, sy),
                     };
-                    let borrowed = BorrowedEvent::new(&payload);
-                    (*target, callback.invoke(world, &borrowed, *target)?)
+                    (*target, invoke(world, callback.as_ref(), *target, lx, ly)?)
                 }
             };
             if result == BubbleControl::Prevent {

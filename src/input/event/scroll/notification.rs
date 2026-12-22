@@ -1,6 +1,7 @@
 //! Notifications of committed scroll displacement and motion completion.
 
 use alloc::vec::Vec;
+use core::any::TypeId;
 use core::cell::{Cell, RefCell};
 
 use crate::ecs::{Entity, World};
@@ -86,16 +87,18 @@ fn active(world: &World, entity: Entity) -> bool {
             .is_some_and(|motion| motion.target_entity == Some(entity))
 }
 
+fn is_scroll_kind(kind: TypeId) -> bool {
+    kind == TypeId::of::<ScrollStarted>()
+        || kind == TypeId::of::<ScrollChanged>()
+        || kind == TypeId::of::<ScrollEnded>()
+}
+
 fn listened(
     world: &World,
     listeners: &EventListeners,
     entity: Entity,
 ) -> Result<bool, ListenerError> {
-    Ok(
-        listeners.has_entity_listener::<ScrollStarted>(world, entity)?
-            || listeners.has_entity_listener::<ScrollChanged>(world, entity)?
-            || listeners.has_entity_listener::<ScrollEnded>(world, entity)?,
-    )
+    listeners.has_entity_any_listener(world, entity, is_scroll_kind)
 }
 
 fn baseline(world: &World, entity: Entity) -> Option<Baseline> {

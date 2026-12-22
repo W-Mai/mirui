@@ -160,6 +160,89 @@ pub(crate) struct ResolvedRequest<E: Event> {
     retained: Option<InputLease>,
 }
 
+#[inline(never)]
+fn validate_meta(
+    world: &World,
+    owner: WorldId,
+    target: Entity,
+    origin: &Origin,
+    source_kind: Option<TypeId>,
+    source_generation: Option<u64>,
+    retained: Option<InputLease>,
+) -> Result<(), RequestError> {
+    if owner != world.id()
+        || retained.is_some_and(|lease| !lease.valid(world))
+        || source_kind.and_then(|kind| world.component_generation(target, kind))
+            != source_generation
+        || matches!(origin, Origin::View(guard) if !guard.valid(world, target))
+    {
+        return Err(RequestError::Unavailable);
+    }
+    Ok(())
+}
+
+#[inline(never)]
+fn resolve_preflight(
+    world: &World,
+    target: Entity,
+    source_present: fn(&World, Entity) -> bool,
+    source_kind: Option<TypeId>,
+) -> Result<(Option<u64>, Option<InputLease>), RequestError> {
+    if !super::listeners::InputBranch::scan(world, target)
+        .map_err(|_| RequestError::Unavailable)?
+        .allowed()
+        || !source_present(world, target)
+        || !crate::ui::retained::enabled(world, target)
+    {
+        return Err(RequestError::Unavailable);
+    }
+    let source_generation = match source_kind {
+        Some(kind) => Some(
+            world
+                .component_generation(target, kind)
+                .ok_or(RequestError::Unavailable)?,
+        ),
+        None => None,
+    };
+    Ok((source_generation, InputLease::capture(world, target)))
+}
+
+#[inline(never)]
+fn find_view_request_hook(
+    world: &World,
+    target: Entity,
+    kind: TypeId,
+) -> Result<(Rc<dyn Any>, ViewInputGuard), RequestError> {
+    let mut selected: Option<(Rc<dyn Any>, ViewInputGuard)> = None;
+    if let Some(registry) = world.resource::<ViewRegistry>() {
+        for view in registry.iter() {
+            let Some(inputs) = view.inputs() else {
+                continue;
+            };
+            let Some(guard) =
+                crate::ui::lifecycle::view_input_guard(world, target, view.registration_id())
+            else {
+                continue;
+            };
+            let state = inputs.try_borrow().map_err(|_| RequestError::Busy)?;
+            let InputState::Ready(inputs) = &*state else {
+                continue;
+            };
+            for hook in &inputs.requests {
+                if hook.kind != kind {
+                    continue;
+                }
+                if selected.is_some() {
+                    return Err(RequestError::Ambiguous);
+                }
+                selected = Some((Rc::clone(&hook.callback), guard));
+                break;
+            }
+        }
+    }
+    selected.ok_or(RequestError::Unsupported)
+}
+
 impl<E, D> ResolvedRequest<E>
 where
     D: 'static,
@@ -174,15 +257,15 @@ where
     }
 
     pub(crate) fn validate(&self, world: &World) -> Result<(), RequestError> {
-        if self.owner != world.id()
-            || self.retained.is_some_and(|lease| !lease.valid(world))
-            || E::Source::component_kind()
-                .and_then(|kind| world.component_generation(self.target, kind))
-                != self.source_generation
-            || matches!(&self.origin, Origin::View(guard) if !guard.valid(world, self.target))
-        {
-            return Err(RequestError::Unavailable);
-        }
+        validate_meta(
+            world,
+            self.owner,
+            self.target,
+            &self.origin,
+            E::Source::component_kind(),
+            self.source_generation,
+            self.retained,
+        )?;
         let current = resolve::<E, D>(world, self.target)?;
         if !Rc::ptr_eq(&self.provider.0, &current.provider.0) {
             return Err(RequestError::Unavailable);
@@ -200,67 +283,35 @@ where
     E: Event<Route = EntityRequest<D>>,
     E::Source: EntityEventSource,
 {
-    if !super::listeners::InputBranch::scan(world, target)
-        .map_err(|_| RequestError::Unavailable)?
-        .allowed()
-        || !E::Source::present(world, target)
-        || !crate::ui::retained::enabled(world, target)
-    {
-        return Err(RequestError::Unavailable);
+    let (source_generation, retained) = resolve_preflight(
+        world,
+        target,
+        E::Source::present,
+        E::Source::component_kind(),
+    )?;
+    if let Some(provider) = world.get::<Provider<E>>(target).cloned() {
+        return Ok(ResolvedRequest {
+            owner: world.id(),
+            target,
+            provider,
+            origin: Origin::Explicit,
+            source_generation,
+            retained,
+        });
     }
-    let source_generation = match E::Source::component_kind() {
-        Some(kind) => Some(
-            world
-                .component_generation(target, kind)
-                .ok_or(RequestError::Unavailable)?,
-        ),
-        None => None,
-    };
-    let capture = |provider, origin| ResolvedRequest {
+    let (callback, guard) = find_view_request_hook(world, target, TypeId::of::<E>())?;
+    let provider = callback
+        .downcast_ref::<Provider<E>>()
+        .expect("request hook preserves payload identity")
+        .clone();
+    Ok(ResolvedRequest {
         owner: world.id(),
         target,
         provider,
-        origin,
+        origin: Origin::View(guard),
         source_generation,
-        retained: InputLease::capture(world, target),
-    };
-    if let Some(provider) = world.get::<Provider<E>>(target).cloned() {
-        return Ok(capture(provider, Origin::Explicit));
-    }
-    let mut selected = None;
-    if let Some(registry) = world.resource::<ViewRegistry>() {
-        for view in registry.iter() {
-            let Some(inputs) = view.inputs() else {
-                continue;
-            };
-            let Some(guard) =
-                crate::ui::lifecycle::view_input_guard(world, target, view.registration_id())
-            else {
-                continue;
-            };
-            let state = inputs.try_borrow().map_err(|_| RequestError::Busy)?;
-            let InputState::Ready(inputs) = &*state else {
-                continue;
-            };
-            for hook in &inputs.requests {
-                if hook.kind != TypeId::of::<E>() {
-                    continue;
-                }
-                if selected.is_some() {
-                    return Err(RequestError::Ambiguous);
-                }
-                let provider = hook
-                    .callback
-                    .downcast_ref::<Provider<E>>()
-                    .expect("request hook preserves payload identity")
-                    .clone();
-                selected = Some((provider, guard));
-                break;
-            }
-        }
-    }
-    let (provider, guard) = selected.ok_or(RequestError::Unsupported)?;
-    Ok(capture(provider, Origin::View(guard)))
+        retained,
+    })
 }
 
 #[cfg(test)]

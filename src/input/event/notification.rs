@@ -122,62 +122,80 @@ impl NotificationBuffer {
         Ok(())
     }
 
+    #[inline(never)]
+    fn check_push(
+        &self,
+        target: NotificationTarget,
+        layout: PayloadLayout,
+        capacity: NotificationCapacity,
+    ) -> Result<usize, NotificationError> {
+        if self.records.len() >= capacity.records {
+            return Err(NotificationError::RecordCapacity {
+                available: capacity.records,
+            });
+        }
+        let (required, alignment) = self.payload.required_layout(layout)?;
+        if alignment > capacity.payload_alignment {
+            return Err(NotificationError::PayloadAlignment {
+                required: alignment,
+                available: capacity.payload_alignment,
+            });
+        }
+        if required > capacity.payload_bytes {
+            return Err(NotificationError::PayloadCapacity {
+                required,
+                available: capacity.payload_bytes,
+            });
+        }
+        if target.entity().is_some() {
+            let (used, _) = layout.required(self.entity_payload_used)?;
+            Ok(used.max(self.entity_payload_used))
+        } else {
+            Ok(self.entity_payload_used)
+        }
+    }
+
+    #[inline(never)]
+    fn commit_record(
+        &mut self,
+        kind: TypeId,
+        target: NotificationTarget,
+        offset: usize,
+        drop_payload: unsafe fn(*mut u8),
+        entity_payload_used: usize,
+    ) {
+        self.records.push(NotificationRecord {
+            kind,
+            target,
+            offset,
+            drop_payload,
+        });
+        self.entity_records += usize::from(target.entity().is_some());
+        self.entity_payload_used = entity_payload_used;
+    }
+
     fn push<E: Event>(
         &mut self,
         target: NotificationTarget,
         value: E,
         capacity: NotificationCapacity,
     ) -> Result<(), (NotificationError, E)> {
-        if self.records.len() >= capacity.records {
-            return Err((
-                NotificationError::RecordCapacity {
-                    available: capacity.records,
-                },
-                value,
-            ));
-        }
-        let (required, alignment) = match self.payload.required::<E>() {
-            Ok(required) => required,
-            Err(error) => return Err((error.into(), value)),
-        };
-        if alignment > capacity.payload_alignment {
-            return Err((
-                NotificationError::PayloadAlignment {
-                    required: alignment,
-                    available: capacity.payload_alignment,
-                },
-                value,
-            ));
-        }
-        if required > capacity.payload_bytes {
-            return Err((
-                NotificationError::PayloadCapacity {
-                    required,
-                    available: capacity.payload_bytes,
-                },
-                value,
-            ));
-        }
-        let entity_payload_used = if target.entity().is_some() {
-            match PayloadLayout::of::<E>().required(self.entity_payload_used) {
-                Ok((used, _)) => used.max(self.entity_payload_used),
-                Err(error) => return Err((error.into(), value)),
-            }
-        } else {
-            self.entity_payload_used
+        let entity_payload_used = match self.check_push(target, PayloadLayout::of::<E>(), capacity)
+        {
+            Ok(used) => used,
+            Err(error) => return Err((error, value)),
         };
         let offset = match self.payload.try_store(value) {
             Ok(offset) => offset,
             Err((error, value)) => return Err((error.into(), value)),
         };
-        self.records.push(NotificationRecord {
-            kind: TypeId::of::<E>(),
+        self.commit_record(
+            TypeId::of::<E>(),
             target,
             offset,
-            drop_payload: drop_stored::<E>,
-        });
-        self.entity_records += usize::from(target.entity().is_some());
-        self.entity_payload_used = entity_payload_used;
+            drop_stored::<E>,
+            entity_payload_used,
+        );
         Ok(())
     }
 
@@ -337,6 +355,33 @@ impl NotificationQueue {
         self.push(NotificationTarget::App, value)
     }
 
+    #[inline(never)]
+    fn check_business(
+        state: &QueueState,
+        layout: PayloadLayout,
+        capacity: NotificationCapacity,
+    ) -> Result<(), NotificationError> {
+        if state.write.entity_records >= capacity.records {
+            return Err(NotificationError::RecordCapacity {
+                available: capacity.records,
+            });
+        }
+        let (required, alignment) = layout.required(state.write.entity_payload_used)?;
+        if alignment > capacity.payload_alignment {
+            return Err(NotificationError::PayloadAlignment {
+                required: alignment,
+                available: capacity.payload_alignment,
+            });
+        }
+        if required > capacity.payload_bytes {
+            return Err(NotificationError::PayloadCapacity {
+                required,
+                available: capacity.payload_bytes,
+            });
+        }
+        Ok(())
+    }
+
     pub(crate) fn push_business<E: Event<Route = EntityNotification>>(
         &self,
         entity: Entity,
@@ -348,36 +393,8 @@ impl NotificationQueue {
             return Err((NotificationError::Busy, value));
         }
         let mut state = self.state.borrow_mut();
-        if state.write.entity_records >= capacity.records {
-            return Err((
-                NotificationError::RecordCapacity {
-                    available: capacity.records,
-                },
-                value,
-            ));
-        }
-        let (required, alignment) =
-            match PayloadLayout::of::<E>().required(state.write.entity_payload_used) {
-                Ok(layout) => layout,
-                Err(error) => return Err((error.into(), value)),
-            };
-        if alignment > capacity.payload_alignment {
-            return Err((
-                NotificationError::PayloadAlignment {
-                    required: alignment,
-                    available: capacity.payload_alignment,
-                },
-                value,
-            ));
-        }
-        if required > capacity.payload_bytes {
-            return Err((
-                NotificationError::PayloadCapacity {
-                    required,
-                    available: capacity.payload_bytes,
-                },
-                value,
-            ));
+        if let Err(error) = Self::check_business(&state, PayloadLayout::of::<E>(), capacity) {
+            return Err((error, value));
         }
         let capacity = state.capacity;
         let target = lease.map_or(

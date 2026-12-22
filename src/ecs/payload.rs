@@ -150,7 +150,14 @@ impl Default for PayloadArena {
 
 impl PayloadArena {
     pub(crate) fn required<T>(&self) -> Result<(usize, usize), PayloadError> {
-        PayloadLayout::of::<T>().required(self.len)
+        self.required_layout(PayloadLayout::of::<T>())
+    }
+
+    pub(crate) fn required_layout(
+        &self,
+        layout: PayloadLayout,
+    ) -> Result<(usize, usize), PayloadError> {
+        layout.required(self.len)
     }
 
     pub(crate) fn capacity(&self) -> usize {
@@ -195,9 +202,30 @@ impl PayloadArena {
         Ok(())
     }
 
+    #[inline(never)]
+    fn check_slot(&self, layout: PayloadLayout) -> Result<(usize, usize), PayloadError> {
+        let (end, alignment) = layout.required(self.len)?;
+        if layout.size == 0 {
+            return Ok((0, 0));
+        }
+        if alignment > self.alignment {
+            return Err(PayloadError::Alignment {
+                required: alignment,
+                available: self.alignment,
+            });
+        }
+        if end > self.capacity {
+            return Err(PayloadError::Capacity {
+                required: end,
+                available: self.capacity,
+            });
+        }
+        Ok((end - layout.size, end))
+    }
+
     pub(crate) fn try_store<T: 'static>(&mut self, value: T) -> Result<usize, (PayloadError, T)> {
-        let (end, alignment) = match self.required::<T>() {
-            Ok(required) => required,
+        let (offset, end) = match self.check_slot(PayloadLayout::of::<T>()) {
+            Ok(slot) => slot,
             Err(error) => return Err((error, value)),
         };
         if size_of::<T>() == 0 {
@@ -205,25 +233,6 @@ impl PayloadArena {
             unsafe { NonNull::<T>::dangling().as_ptr().write(value) };
             return Ok(0);
         }
-        if alignment > self.alignment {
-            return Err((
-                PayloadError::Alignment {
-                    required: alignment,
-                    available: self.alignment,
-                },
-                value,
-            ));
-        }
-        if end > self.capacity {
-            return Err((
-                PayloadError::Capacity {
-                    required: end,
-                    available: self.capacity,
-                },
-                value,
-            ));
-        }
-        let offset = end - size_of::<T>();
         // SAFETY: capacity and base/offset alignment were checked without
         // relocating the buffer. This slot has no previous live value.
         unsafe { self.data.as_ptr().add(offset).cast::<T>().write(value) };

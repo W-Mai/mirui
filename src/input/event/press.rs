@@ -1,7 +1,8 @@
 //! Notifications for captured single-pointer presses.
 
 use alloc::vec::Vec;
-use core::cell::RefCell;
+use core::any::TypeId;
+use core::cell::{Cell, RefCell};
 
 use crate::ecs::{Entity, World};
 use crate::types::Fixed;
@@ -90,13 +91,41 @@ struct Observation {
     active: Option<ActivePress>,
 }
 
+type PressInputFn = fn(
+    &PressObserver,
+    &mut World,
+    &EventListeners,
+    &InputEvent,
+    bool,
+    Option<SinglePress>,
+    bool,
+) -> Result<(), ListenerError>;
+
+struct PressOps {
+    active_pointer: fn(&PressObserver) -> Option<(super::input::PointerKind, u8)>,
+    observe: fn(&PressObserver, &mut World),
+    cancel: fn(&PressObserver, &mut World, PressCancelReason),
+    input: PressInputFn,
+}
+
+static PRESS_OPS: PressOps = PressOps {
+    active_pointer: PressObserver::active_pointer_active,
+    observe: PressObserver::observe_active,
+    cancel: PressObserver::cancel_active,
+    input: PressObserver::input_active,
+};
+
 #[derive(Default)]
-pub(super) struct PressObserver(RefCell<Observation>);
+pub(super) struct PressObserver {
+    state: RefCell<Observation>,
+    // Keep press tracking and notification emitters reachable only from listener installation.
+    ops: Cell<Option<&'static PressOps>>,
+}
 
 pub(crate) fn has_active_press(world: &World) -> bool {
     world
         .resource::<PressObserver>()
-        .is_some_and(|observer| observer.0.borrow().active.is_some())
+        .is_some_and(|observer| observer.state.borrow().active.is_some())
 }
 
 fn eligible(world: &World, entity: Entity) -> bool {
@@ -105,14 +134,18 @@ fn eligible(world: &World, entity: Entity) -> bool {
         && InputBranch::scan(world, entity).is_ok_and(|branch| branch.allowed())
 }
 
+fn is_press_kind(kind: TypeId) -> bool {
+    kind == TypeId::of::<Pressed>()
+        || kind == TypeId::of::<Released>()
+        || kind == TypeId::of::<PressCancelled>()
+}
+
 fn listened(
     world: &World,
     listeners: &EventListeners,
     node: Entity,
 ) -> Result<bool, ListenerError> {
-    Ok(listeners.has_entity_listener::<Pressed>(world, node)?
-        || listeners.has_entity_listener::<Released>(world, node)?
-        || listeners.has_entity_listener::<PressCancelled>(world, node)?)
+    listeners.has_entity_any_listener(world, node, is_press_kind)
 }
 
 impl PressObserver {
@@ -122,7 +155,10 @@ impl PressObserver {
         listeners: &EventListeners,
         entity: Entity,
     ) -> Result<(), ListenerError> {
-        let mut state = self.0.try_borrow_mut().map_err(|_| ListenerError::Busy)?;
+        let mut state = self
+            .state
+            .try_borrow_mut()
+            .map_err(|_| ListenerError::Busy)?;
         let mut index = 0;
         while index < state.registered.len() {
             let node = state.registered[index];
@@ -146,7 +182,8 @@ impl PressObserver {
     }
 
     pub(super) fn insert(&self, entity: Entity) {
-        let mut state = self.0.borrow_mut();
+        self.ops.set(Some(&PRESS_OPS));
+        let mut state = self.state.borrow_mut();
         if !state.registered.contains(&entity) {
             state.registered.push(entity);
         }
@@ -161,7 +198,7 @@ impl PressObserver {
         if !eligible(world, press.target) {
             return Ok(());
         }
-        let mut state = self.0.borrow_mut();
+        let mut state = self.state.borrow_mut();
         state.receivers.clear();
         if state.registered.is_empty() {
             return Ok(());
@@ -208,9 +245,9 @@ impl PressObserver {
         world: &mut World,
         event: E,
     ) {
-        let count = self.0.borrow().receivers.len();
+        let count = self.state.borrow().receivers.len();
         for index in 0..count {
-            let receiver = self.0.borrow().receivers[index];
+            let receiver = self.state.borrow().receivers[index];
             if receiver.lease.is_some_and(|lease| !lease.valid(world))
                 || !world.is_alive(receiver.entity)
             {
@@ -223,7 +260,13 @@ impl PressObserver {
     }
 
     pub(super) fn cancel(&self, world: &mut World, reason: PressCancelReason) {
-        let active = self.0.borrow_mut().active.take();
+        if let Some(ops) = self.ops.get() {
+            (ops.cancel)(self, world, reason);
+        }
+    }
+
+    fn cancel_active(&self, world: &mut World, reason: PressCancelReason) {
+        let active = self.state.borrow_mut().active.take();
         if let Some(active) = active {
             self.publish(
                 world,
@@ -238,16 +281,29 @@ impl PressObserver {
     }
 
     pub(super) fn active_pointer(&self) -> Option<(super::input::PointerKind, u8)> {
-        self.0.borrow().active.map(|active| active.press.pointer)
+        self.ops.get().and_then(|ops| (ops.active_pointer)(self))
+    }
+
+    fn active_pointer_active(&self) -> Option<(super::input::PointerKind, u8)> {
+        self.state
+            .borrow()
+            .active
+            .map(|active| active.press.pointer)
     }
 
     pub(super) fn observe(&self, world: &mut World) {
-        let active = self.0.borrow().active;
+        if let Some(ops) = self.ops.get() {
+            (ops.observe)(self, world);
+        }
+    }
+
+    fn observe_active(&self, world: &mut World) {
+        let active = self.state.borrow().active;
         if active.is_some_and(|active| {
             active.lease.is_some_and(|lease| !lease.valid(world))
                 || !eligible(world, active.press.target)
         }) {
-            self.cancel(world, PressCancelReason::Unavailable);
+            self.cancel_active(world, PressCancelReason::Unavailable);
         }
     }
 
@@ -260,8 +316,31 @@ impl PressObserver {
         after: Option<SinglePress>,
         scroll_claimed: bool,
     ) -> Result<(), ListenerError> {
+        match self.ops.get() {
+            Some(ops) => (ops.input)(
+                self,
+                world,
+                listeners,
+                input,
+                can_start,
+                after,
+                scroll_claimed,
+            ),
+            None => Ok(()),
+        }
+    }
+
+    fn input_active(
+        &self,
+        world: &mut World,
+        listeners: &EventListeners,
+        input: &InputEvent,
+        can_start: bool,
+        after: Option<SinglePress>,
+        scroll_claimed: bool,
+    ) -> Result<(), ListenerError> {
         {
-            let mut state = self.0.borrow_mut();
+            let mut state = self.state.borrow_mut();
             if let Some(active) = &mut state.active
                 && input.pointer_identity() == Some(active.press.pointer)
                 && let InputEvent::PointerMove { x, y, .. }
@@ -277,7 +356,7 @@ impl PressObserver {
                 active.press.y = *y;
             }
         }
-        self.observe(world);
+        self.observe_active(world);
         if can_start
             && matches!(
                 input,
@@ -290,13 +369,13 @@ impl PressObserver {
         {
             return self.begin(world, listeners, press);
         }
-        let active = self.0.borrow().active;
+        let active = self.state.borrow().active;
         let Some(active) = active else { return Ok(()) };
         if after.is_some() {
             return Ok(());
         }
         if scroll_claimed {
-            self.cancel(world, PressCancelReason::Scroll);
+            self.cancel_active(world, PressCancelReason::Scroll);
         } else if matches!(
             input,
             InputEvent::PointerUp {
@@ -305,7 +384,7 @@ impl PressObserver {
             }
         ) && input.pointer_identity() == Some(active.press.pointer)
         {
-            self.0.borrow_mut().active = None;
+            self.state.borrow_mut().active = None;
             self.publish(
                 world,
                 Released {
@@ -320,7 +399,7 @@ impl PressObserver {
             } else {
                 PressCancelReason::Gesture
             };
-            self.cancel(world, reason);
+            self.cancel_active(world, reason);
         }
         Ok(())
     }

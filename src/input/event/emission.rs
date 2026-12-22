@@ -1,7 +1,7 @@
 //! Deferred widget notifications submitted after parameter borrows end.
 
 use alloc::rc::Rc;
-use core::any::type_name;
+use core::any::{TypeId, type_name};
 use core::cell::Cell;
 
 use crate::ecs::commands::{CommandCommitError, CommandError, DeferredCommands};
@@ -116,18 +116,25 @@ impl PendingNotifications {
     }
 }
 
-pub(crate) fn prepare_app_payload<E: Event>(world: &World) -> Result<(), NotificationError> {
+#[inline(never)]
+fn prepare_app_payload_layout(
+    world: &World,
+    layout: crate::ecs::payload::PayloadLayout,
+) -> Result<(), NotificationError> {
     let pending = world
         .resource::<Rc<PendingNotifications>>()
         .ok_or(NotificationError::InvalidLayout)?;
     let (bytes, alignment) = pending.app_payload.get();
-    let (required, required_alignment) =
-        crate::ecs::payload::PayloadLayout::of::<E>().required(0)?;
+    let (required, required_alignment) = layout.required(0)?;
     pending.prepare_with_payload(
         pending.business.get(),
         true,
         (bytes.max(required), alignment.max(required_alignment)),
     )
+}
+
+pub(crate) fn prepare_app_payload<E: Event>(world: &World) -> Result<(), NotificationError> {
+    prepare_app_payload_layout(world, crate::ecs::payload::PayloadLayout::of::<E>())
 }
 
 /// Prepare notification storage without exposing the runtime service.
@@ -173,10 +180,8 @@ pub(crate) fn has_business_storage(world: &World) -> bool {
         .is_some_and(|pending| pending.business.get().is_some())
 }
 
-pub(crate) fn enqueue_app_notice<E: AppNotice>(
-    world: &mut World,
-    payload: E,
-) -> Result<(), CommandError> {
+#[inline(never)]
+fn prepare_app_notice(world: &World) -> Result<&PendingNotifications, CommandError> {
     let pending = world
         .resource::<Rc<PendingNotifications>>()
         .ok_or(CommandError::Commit(CommandCommitError::MissingService {
@@ -192,7 +197,14 @@ pub(crate) fn enqueue_app_notice<E: AppNotice>(
             available: 0,
         }));
     }
-    pending
+    Ok(pending)
+}
+
+pub(crate) fn enqueue_app_notice<E: AppNotice>(
+    world: &mut World,
+    payload: E,
+) -> Result<(), CommandError> {
+    prepare_app_notice(world)?
         .queue
         .push_app_notice(payload)
         .map_err(|(error, _payload)| storage_error(error))
@@ -255,40 +267,43 @@ impl crate::ecs::CommandCapacity {
     }
 }
 
-pub(crate) fn submit_if_listened<E>(
-    world: &mut World,
+#[inline(never)]
+fn submit_check_listener(
+    world: &World,
     entity: Entity,
-    payload: E,
-) -> Result<(), CommandError>
-where
-    E: Event<Route = EntityNotification>,
-    E::Source: EntityEventSource,
-{
-    if !super::runtime::has_entity_listener::<E>(world, entity).map_err(|error| match error {
+    kind: TypeId,
+) -> Result<bool, CommandError> {
+    super::runtime::has_entity_listener_kind(world, entity, kind).map_err(|error| match error {
         ListenerError::ForeignOwner => CommandError::Commit(CommandCommitError::ForeignOwner {
             service: "event listeners",
         }),
         _ => CommandError::Commit(CommandCommitError::Busy),
-    })? {
-        return Ok(());
-    }
-    submit(world, entity, payload)
+    })
 }
 
-pub(crate) fn submit<E>(world: &mut World, entity: Entity, payload: E) -> Result<(), CommandError>
-where
-    E: Event<Route = EntityNotification>,
-    E::Source: EntityEventSource,
-{
+#[inline(never)]
+fn prepare_submit<'a>(
+    world: &'a World,
+    entity: Entity,
+    source_present: fn(&World, Entity) -> bool,
+    source_name: &'static str,
+) -> Result<
+    (
+        &'a PendingNotifications,
+        NotificationCapacity,
+        Option<crate::ui::retained::InputLease>,
+    ),
+    CommandError,
+> {
     if !world.is_alive(entity) {
         return Err(CommandError::Commit(CommandCommitError::MissingTarget {
             entity,
         }));
     }
-    if !E::Source::present(world, entity) {
+    if !source_present(world, entity) {
         return Err(CommandError::Commit(CommandCommitError::MissingSource {
             entity,
-            source: type_name::<E::Source>(),
+            source: source_name,
         }));
     }
     let pending = world
@@ -308,17 +323,40 @@ where
             .ok_or(CommandError::Commit(CommandCommitError::MissingService {
                 service: type_name::<PendingNotifications>(),
             }))?;
+    let lease = crate::ui::retained::InputLease::capture(world, entity);
+    Ok((pending, capacity, lease))
+}
+
+pub(crate) fn submit_if_listened<E>(
+    world: &mut World,
+    entity: Entity,
+    payload: E,
+) -> Result<(), CommandError>
+where
+    E: Event<Route = EntityNotification>,
+    E::Source: EntityEventSource,
+{
+    if !submit_check_listener(world, entity, TypeId::of::<E>())? {
+        return Ok(());
+    }
+    submit(world, entity, payload)
+}
+
+pub(crate) fn submit<E>(world: &mut World, entity: Entity, payload: E) -> Result<(), CommandError>
+where
+    E: Event<Route = EntityNotification>,
+    E::Source: EntityEventSource,
+{
+    let (pending, capacity, lease) =
+        prepare_submit(world, entity, E::Source::present, type_name::<E::Source>())?;
     pending
         .queue
-        .push_business(
-            entity,
-            crate::ui::retained::InputLease::capture(world, entity),
-            payload,
-            capacity,
-        )
+        .push_business(entity, lease, payload, capacity)
         .map_err(|(error, _payload)| storage_error(error))
 }
 
+#[cold]
+#[inline(never)]
 fn storage_error(error: NotificationError) -> CommandError {
     CommandError::Commit(match error {
         NotificationError::RecordCapacity { available } => {

@@ -75,6 +75,23 @@ impl Default for PointerCursor {
 }
 
 impl PointerCursor {
+    fn is_inside(x: Fixed, y: Fixed, width: u16, height: u16) -> bool {
+        x >= Fixed::ZERO
+            && y >= Fixed::ZERO
+            && x < Fixed::from_int(width as i32)
+            && y < Fixed::from_int(height as i32)
+    }
+
+    fn set_pointer(&mut self, kind: PointerKind, id: u8, x: Fixed, y: Fixed, same: bool) {
+        if !same {
+            self.hover_capable = false;
+        }
+        self.kind = kind;
+        self.id = id;
+        self.x = x;
+        self.y = y;
+    }
+
     fn update_position(
         &mut self,
         kind: PointerKind,
@@ -85,24 +102,11 @@ impl PointerCursor {
         height: u16,
     ) {
         let same = (self.kind, self.id) == (kind, id);
-        if self.down && !same {
-            return;
-        }
         if self.down {
             return;
         }
-        let inside = x >= Fixed::ZERO
-            && y >= Fixed::ZERO
-            && x < Fixed::from_int(width as i32)
-            && y < Fixed::from_int(height as i32);
-        if !same {
-            self.hover_capable = false;
-        }
-        self.kind = kind;
-        self.id = id;
-        self.x = x;
-        self.y = y;
-        self.present = inside;
+        self.set_pointer(kind, id, x, y, same);
+        self.present = Self::is_inside(x, y, width, height);
         self.hover_capable |= kind == PointerKind::Mouse;
     }
 
@@ -114,12 +118,6 @@ impl PointerCursor {
         if self.down && !same {
             return;
         }
-        let inside = |x: Fixed, y: Fixed| {
-            x >= Fixed::ZERO
-                && y >= Fixed::ZERO
-                && x < Fixed::from_int(width as i32)
-                && y < Fixed::from_int(height as i32)
-        };
         match event {
             InputEvent::PointerEnter { .. } => {
                 self.kind = kind;
@@ -129,42 +127,20 @@ impl PointerCursor {
             }
             InputEvent::PointerLeave { .. } if same => self.present = false,
             InputEvent::PointerMove { x, y, .. } => {
-                if !same {
-                    self.hover_capable = false;
-                }
-                self.kind = kind;
-                self.id = id;
-                self.x = *x;
-                self.y = *y;
-                self.present = inside(*x, *y);
+                self.set_pointer(kind, id, *x, *y, same);
+                self.present = Self::is_inside(*x, *y, width, height);
                 self.hover_capable |=
                     kind == PointerKind::Mouse || (kind == PointerKind::Pen && !self.down);
             }
             InputEvent::PointerDown { button, x, y, .. } => {
-                if *button == PointerButton::Primary {
-                    if !same {
-                        self.hover_capable = false;
-                    }
-                    self.kind = kind;
-                    self.id = id;
-                    self.x = *x;
-                    self.y = *y;
-                    self.present = inside(*x, *y);
+                if *button == PointerButton::Primary || !self.down {
+                    self.set_pointer(kind, id, *x, *y, same);
+                    self.present = Self::is_inside(*x, *y, width, height);
                     self.hover_capable |= kind == PointerKind::Mouse;
-                    if !self.down {
+                    if *button == PointerButton::Primary && !self.down {
                         self.down = true;
                         self.event_seq = self.event_seq.wrapping_add(1);
                     }
-                } else if !self.down {
-                    if !same {
-                        self.hover_capable = false;
-                    }
-                    self.kind = kind;
-                    self.id = id;
-                    self.x = *x;
-                    self.y = *y;
-                    self.present = inside(*x, *y);
-                    self.hover_capable |= kind == PointerKind::Mouse;
                 }
             }
             InputEvent::PointerUp { button, x, y, .. } => {
@@ -172,20 +148,15 @@ impl PointerCursor {
                     if same && self.down {
                         self.x = *x;
                         self.y = *y;
-                        self.present &= inside(*x, *y) && self.hover_capable;
+                        self.present &=
+                            Self::is_inside(*x, *y, width, height) && self.hover_capable;
                         self.down = false;
                         self.event_seq = self.event_seq.wrapping_add(1);
                     }
                 } else if !self.down {
-                    if !same {
-                        self.hover_capable = false;
-                    }
-                    self.kind = kind;
-                    self.id = id;
-                    self.x = *x;
-                    self.y = *y;
+                    self.set_pointer(kind, id, *x, *y, same);
                     self.hover_capable |= kind == PointerKind::Mouse;
-                    self.present = inside(*x, *y) && self.hover_capable;
+                    self.present = Self::is_inside(*x, *y, width, height) && self.hover_capable;
                 }
             }
             InputEvent::PointerCancel { x, y, .. } if same => {
@@ -266,18 +237,12 @@ fn entity_has_view_gesture_hook(
 
 fn entity_has_single_gesture_listener(world: &World, entity: Entity) -> bool {
     world.has::<drag_drop::Draggable>(entity)
-        || runtime::has_entity_listener::<gesture::Tap>(world, entity).unwrap_or(false)
-        || runtime::has_entity_listener::<gesture::DragStart>(world, entity).unwrap_or(false)
-        || runtime::has_entity_listener::<gesture::DragMove>(world, entity).unwrap_or(false)
-        || runtime::has_entity_listener::<gesture::DragEnd>(world, entity).unwrap_or(false)
-        || runtime::has_entity_listener::<gesture::DragCancel>(world, entity).unwrap_or(false)
-        || runtime::has_entity_listener::<gesture::LongPress>(world, entity).unwrap_or(false)
+        || runtime::has_entity_any_listener(world, entity, is_single_gesture_kind).unwrap_or(false)
         || entity_has_view_gesture_hook(world, entity, is_single_gesture_kind)
 }
 
 fn entity_has_multi_gesture_listener(world: &World, entity: Entity) -> bool {
-    runtime::has_entity_listener::<gesture::Pinch>(world, entity).unwrap_or(false)
-        || runtime::has_entity_listener::<gesture::Rotate>(world, entity).unwrap_or(false)
+    runtime::has_entity_any_listener(world, entity, is_multi_gesture_kind).unwrap_or(false)
         || entity_has_view_gesture_hook(world, entity, is_multi_gesture_kind)
 }
 
@@ -543,6 +508,296 @@ pub fn dispatch_input(
     dispatch_prepared_input(world, root, event, now_ms, lw, lh);
 }
 
+#[inline(never)]
+#[allow(clippy::too_many_arguments)]
+fn handle_pointer_down(
+    world: &mut World,
+    root: Option<Entity>,
+    event: &InputEvent,
+    kind: PointerKind,
+    id: u8,
+    button: PointerButton,
+    x: Fixed,
+    y: Fixed,
+    now_ms: u32,
+    lw: u16,
+    lh: u16,
+) {
+    if let Some((slot_index, slot)) = take_valid_capture(world, kind, id) {
+        update_pointer_cursor(world, |cursor| {
+            cursor.update_position(kind, id, x, y, lw, lh);
+        });
+        if let Some(capture) = world.resource_mut::<RawPointerCapture>() {
+            capture.add_button(slot_index, button);
+        }
+        if runtime::has_raw_pointer_listener::<PointerDown>(world) {
+            let payload = PointerDown {
+                kind,
+                id,
+                button,
+                x,
+                y,
+                local_x: x,
+                local_y: y,
+            };
+            if let Err(error) = runtime::dispatch_spatial(world, Some(slot.target), payload) {
+                crate::warn!("pointer down dispatch failed: {:?}", error);
+            }
+        }
+        return;
+    }
+
+    let pointer_down_target = root.and_then(|root| hit_test(world, root, x, y, lw, lh));
+    if pointer_down_target.is_some_and(|target| {
+        entity_or_ancestor_disabled(world, target) || !crate::ui::retained::enabled(world, target)
+    }) {
+        update_pointer_cursor(world, |cursor| cursor.update(event, lw, lh));
+        runtime::observe_pointer(world, event, lw, lh);
+        return;
+    }
+
+    update_pointer_cursor(world, |cursor| {
+        cursor.update_position(kind, id, x, y, lw, lh);
+    });
+    if runtime::has_raw_pointer_listener::<PointerDown>(world) {
+        let payload = PointerDown {
+            kind,
+            id,
+            button,
+            x,
+            y,
+            local_x: x,
+            local_y: y,
+        };
+        match runtime::dispatch_spatial(world, pointer_down_target, payload) {
+            Ok(Some(listeners::ListenerTarget::Entity(consumer))) => {
+                record_raw_pointer_capture(
+                    world,
+                    PointerCaptureSlot {
+                        kind,
+                        id,
+                        buttons: button.bit(),
+                        target: consumer,
+                        lease: crate::ui::retained::InputLease::capture(world, consumer),
+                    },
+                );
+                return;
+            }
+            Ok(Some(listeners::ListenerTarget::App)) => return,
+            Ok(None) => {}
+            Err(error) => {
+                crate::warn!("pointer down dispatch failed: {:?}", error);
+                return;
+            }
+        }
+    }
+
+    update_pointer_cursor(world, |cursor| cursor.update(event, lw, lh));
+    runtime::observe_pointer(world, event, lw, lh);
+    if let Some(root) = root {
+        feed_recognizers(world, root, event, now_ms, lw, lh, pointer_down_target);
+    }
+}
+
+#[inline(never)]
+#[allow(clippy::too_many_arguments)]
+fn handle_pointer_move(
+    world: &mut World,
+    root: Option<Entity>,
+    event: &InputEvent,
+    kind: PointerKind,
+    id: u8,
+    x: Fixed,
+    y: Fixed,
+    now_ms: u32,
+    lw: u16,
+    lh: u16,
+) {
+    update_pointer_cursor(world, |cursor| cursor.update(event, lw, lh));
+    runtime::observe_pointer(world, event, lw, lh);
+    if let Some((_, slot)) = take_valid_capture(world, kind, id) {
+        let owns_primary = slot.buttons & PointerButton::Primary.bit() != 0;
+        if runtime::has_raw_pointer_listener::<PointerMove>(world) {
+            let payload = PointerMove {
+                kind,
+                id,
+                x,
+                y,
+                local_x: x,
+                local_y: y,
+            };
+            if let Err(error) = runtime::dispatch_spatial(world, Some(slot.target), payload) {
+                crate::warn!("pointer move dispatch failed: {:?}", error);
+            }
+        }
+        if owns_primary || !has_active_primary_recognizers(world, (kind, id)) {
+            return;
+        }
+    } else if runtime::has_raw_pointer_listener::<PointerMove>(world) {
+        let target = root.and_then(|root| hit_test(world, root, x, y, lw, lh));
+        let payload = PointerMove {
+            kind,
+            id,
+            x,
+            y,
+            local_x: x,
+            local_y: y,
+        };
+        if let Err(error) = runtime::dispatch_spatial(world, target, payload) {
+            crate::warn!("pointer move dispatch failed: {:?}", error);
+        }
+    }
+    if let Some(root) = root {
+        feed_recognizers(world, root, event, now_ms, lw, lh, None);
+    }
+}
+
+#[inline(never)]
+#[allow(clippy::too_many_arguments)]
+fn handle_pointer_up(
+    world: &mut World,
+    root: Option<Entity>,
+    event: &InputEvent,
+    kind: PointerKind,
+    id: u8,
+    button: PointerButton,
+    x: Fixed,
+    y: Fixed,
+    now_ms: u32,
+    lw: u16,
+    lh: u16,
+) {
+    let captured = world
+        .resource::<RawPointerCapture>()
+        .and_then(|capture| capture.find_button(kind, id, button));
+    if let Some((slot_index, slot)) = captured {
+        let valid = RawPointerCapture::valid_target(world, slot);
+        if let Some(capture) = world.resource_mut::<RawPointerCapture>() {
+            capture.release_button(slot_index, button, valid);
+        }
+        update_pointer_cursor(world, |cursor| {
+            cursor.update_position(kind, id, x, y, lw, lh);
+        });
+        if valid && runtime::has_raw_pointer_listener::<PointerUp>(world) {
+            let payload = PointerUp {
+                kind,
+                id,
+                button,
+                x,
+                y,
+                local_x: x,
+                local_y: y,
+            };
+            if let Err(error) = runtime::dispatch_spatial(world, Some(slot.target), payload) {
+                crate::warn!("pointer up dispatch failed: {:?}", error);
+            }
+        }
+        return;
+    }
+
+    let mut prevented = false;
+    if runtime::has_raw_pointer_listener::<PointerUp>(world) {
+        let target = root.and_then(|root| hit_test(world, root, x, y, lw, lh));
+        let payload = PointerUp {
+            kind,
+            id,
+            button,
+            x,
+            y,
+            local_x: x,
+            local_y: y,
+        };
+        match runtime::dispatch_spatial(world, target, payload) {
+            Ok(Some(_)) => prevented = true,
+            Ok(None) => {}
+            Err(error) => {
+                crate::warn!("pointer up dispatch failed: {:?}", error);
+            }
+        }
+    }
+
+    update_pointer_cursor(world, |cursor| cursor.update(event, lw, lh));
+    runtime::observe_pointer(world, event, lw, lh);
+    let Some(root) = root else {
+        return;
+    };
+    if prevented && button == PointerButton::Primary {
+        if world
+            .resource::<ScrollDragState>()
+            .is_some_and(|state| state.active && state.pointer == (kind, id))
+        {
+            scroll::system::cancel(world);
+        }
+        let cancel = InputEvent::PointerCancel { kind, id, x, y };
+        let active_press = runtime::active_press_pointer(world);
+        let can_start = active_press.is_none()
+            && world
+                .resource::<GestureSystem>()
+                .is_some_and(|system| !system.recognizer.has_active_pointer((kind, id)));
+        if let Some(gs) = world.resource_mut::<GestureSystem>() {
+            gs.recognizer.update(&cancel, now_ms, None, &mut gs.events);
+        }
+        let after = active_press.and_then(|pointer| {
+            world
+                .resource::<GestureSystem>()
+                .and_then(|system| system.recognizer.single_press_for(pointer))
+        });
+        runtime::observe_press_input(world, &cancel, can_start, after, false);
+    } else {
+        feed_recognizers(world, root, event, now_ms, lw, lh, None);
+    }
+}
+
+#[cold]
+#[inline(never)]
+#[allow(clippy::too_many_arguments)]
+fn handle_pointer_cancel(
+    world: &mut World,
+    root: Option<Entity>,
+    event: &InputEvent,
+    kind: PointerKind,
+    id: u8,
+    x: Fixed,
+    y: Fixed,
+    now_ms: u32,
+    lw: u16,
+    lh: u16,
+) {
+    let captured = world
+        .resource_mut::<RawPointerCapture>()
+        .and_then(|capture| capture.take_pointer(kind, id));
+    if runtime::has_raw_pointer_listener::<PointerCancel>(world) {
+        let target = match captured {
+            Some(slot) if RawPointerCapture::valid_target(world, slot) => Some(slot.target),
+            Some(_) => None,
+            None => root.and_then(|root| hit_test(world, root, x, y, lw, lh)),
+        };
+        let payload = PointerCancel {
+            kind,
+            id,
+            x,
+            y,
+            local_x: x,
+            local_y: y,
+        };
+        if let Err(error) = runtime::dispatch_spatial(world, target, payload) {
+            crate::warn!("pointer cancel dispatch failed: {:?}", error);
+        }
+    }
+    update_pointer_cursor(world, |cursor| cursor.update(event, lw, lh));
+    runtime::observe_pointer(world, event, lw, lh);
+    if let Some(slot) = captured {
+        let owns_primary = slot.buttons & PointerButton::Primary.bit() != 0;
+        if owns_primary || !has_active_primary_recognizers(world, (kind, id)) {
+            return;
+        }
+    }
+    if let Some(root) = root {
+        feed_recognizers(world, root, event, now_ms, lw, lh, None);
+    }
+}
+
+#[inline(never)]
 fn dispatch_prepared_input(
     world: &mut World,
     root: Option<Entity>,
@@ -596,139 +851,16 @@ fn dispatch_prepared_input(
         }
     }
     record_host_input_modality(world, event);
-    match crate::ui::delivery::dispatch_input(world, root, event, now_ms, lw, lh) {
-        Ok(true) => return,
-        Ok(false) => {}
-        Err(error) => {
-            crate::warn!("input event dispatch failed: {:?}", error);
-            return;
-        }
-    }
-
-    match event {
+    match *event {
         InputEvent::PointerDown {
             kind,
             id,
             button,
             x,
             y,
-        } => {
-            if let Some((slot_index, slot)) = take_valid_capture(world, *kind, *id) {
-                update_pointer_cursor(world, |cursor| {
-                    cursor.update_position(*kind, *id, *x, *y, lw, lh);
-                });
-                if let Some(capture) = world.resource_mut::<RawPointerCapture>() {
-                    capture.add_button(slot_index, *button);
-                }
-                if runtime::has_raw_pointer_listener::<PointerDown>(world) {
-                    let payload = PointerDown {
-                        kind: *kind,
-                        id: *id,
-                        button: *button,
-                        x: *x,
-                        y: *y,
-                        local_x: *x,
-                        local_y: *y,
-                    };
-                    if let Err(error) = runtime::dispatch_spatial(world, Some(slot.target), payload)
-                    {
-                        crate::warn!("pointer down dispatch failed: {:?}", error);
-                    }
-                }
-                return;
-            }
-
-            let pointer_down_target = root.and_then(|root| hit_test(world, root, *x, *y, lw, lh));
-            if pointer_down_target.is_some_and(|target| {
-                entity_or_ancestor_disabled(world, target)
-                    || !crate::ui::retained::enabled(world, target)
-            }) {
-                update_pointer_cursor(world, |cursor| cursor.update(event, lw, lh));
-                runtime::observe_pointer(world, event, lw, lh);
-                return;
-            }
-
-            update_pointer_cursor(world, |cursor| {
-                cursor.update_position(*kind, *id, *x, *y, lw, lh);
-            });
-            if runtime::has_raw_pointer_listener::<PointerDown>(world) {
-                let payload = PointerDown {
-                    kind: *kind,
-                    id: *id,
-                    button: *button,
-                    x: *x,
-                    y: *y,
-                    local_x: *x,
-                    local_y: *y,
-                };
-                match runtime::dispatch_spatial(world, pointer_down_target, payload) {
-                    Ok(Some(listeners::ListenerTarget::Entity(consumer))) => {
-                        record_raw_pointer_capture(
-                            world,
-                            PointerCaptureSlot {
-                                kind: *kind,
-                                id: *id,
-                                buttons: button.bit(),
-                                target: consumer,
-                                lease: crate::ui::retained::InputLease::capture(world, consumer),
-                            },
-                        );
-                        return;
-                    }
-                    Ok(Some(listeners::ListenerTarget::App)) => return,
-                    Ok(None) => {}
-                    Err(error) => {
-                        crate::warn!("pointer down dispatch failed: {:?}", error);
-                        return;
-                    }
-                }
-            }
-
-            update_pointer_cursor(world, |cursor| cursor.update(event, lw, lh));
-            runtime::observe_pointer(world, event, lw, lh);
-            if let Some(root) = root {
-                feed_recognizers(world, root, event, now_ms, lw, lh, pointer_down_target);
-            }
-        }
+        } => handle_pointer_down(world, root, event, kind, id, button, x, y, now_ms, lw, lh),
         InputEvent::PointerMove { kind, id, x, y } => {
-            update_pointer_cursor(world, |cursor| cursor.update(event, lw, lh));
-            runtime::observe_pointer(world, event, lw, lh);
-            if let Some((_, slot)) = take_valid_capture(world, *kind, *id) {
-                let owns_primary = slot.buttons & PointerButton::Primary.bit() != 0;
-                if runtime::has_raw_pointer_listener::<PointerMove>(world) {
-                    let payload = PointerMove {
-                        kind: *kind,
-                        id: *id,
-                        x: *x,
-                        y: *y,
-                        local_x: *x,
-                        local_y: *y,
-                    };
-                    if let Err(error) = runtime::dispatch_spatial(world, Some(slot.target), payload)
-                    {
-                        crate::warn!("pointer move dispatch failed: {:?}", error);
-                    }
-                }
-                if owns_primary || !has_active_primary_recognizers(world, (*kind, *id)) {
-                    return;
-                }
-            } else if runtime::has_raw_pointer_listener::<PointerMove>(world) {
-                let target = root.and_then(|root| hit_test(world, root, *x, *y, lw, lh));
-                let payload = PointerMove {
-                    kind: *kind,
-                    id: *id,
-                    x: *x,
-                    y: *y,
-                    local_x: *x,
-                    local_y: *y,
-                };
-                if let Err(error) = runtime::dispatch_spatial(world, target, payload) {
-                    crate::warn!("pointer move dispatch failed: {:?}", error);
-                }
-            }
-            if let Some(root) = root {
-                feed_recognizers(world, root, event, now_ms, lw, lh, None);
-            }
+            handle_pointer_move(world, root, event, kind, id, x, y, now_ms, lw, lh)
         }
         InputEvent::PointerUp {
             kind,
@@ -736,120 +868,20 @@ fn dispatch_prepared_input(
             button,
             x,
             y,
-        } => {
-            let captured = world
-                .resource::<RawPointerCapture>()
-                .and_then(|capture| capture.find_button(*kind, *id, *button));
-            if let Some((slot_index, slot)) = captured {
-                let valid = RawPointerCapture::valid_target(world, slot);
-                if let Some(capture) = world.resource_mut::<RawPointerCapture>() {
-                    capture.release_button(slot_index, *button, valid);
-                }
-                update_pointer_cursor(world, |cursor| {
-                    cursor.update_position(*kind, *id, *x, *y, lw, lh);
-                });
-                if valid && runtime::has_raw_pointer_listener::<PointerUp>(world) {
-                    let payload = PointerUp {
-                        kind: *kind,
-                        id: *id,
-                        button: *button,
-                        x: *x,
-                        y: *y,
-                        local_x: *x,
-                        local_y: *y,
-                    };
-                    if let Err(error) = runtime::dispatch_spatial(world, Some(slot.target), payload)
-                    {
-                        crate::warn!("pointer up dispatch failed: {:?}", error);
-                    }
-                }
-                return;
-            }
-
-            let mut prevented = false;
-            if runtime::has_raw_pointer_listener::<PointerUp>(world) {
-                let target = root.and_then(|root| hit_test(world, root, *x, *y, lw, lh));
-                let payload = PointerUp {
-                    kind: *kind,
-                    id: *id,
-                    button: *button,
-                    x: *x,
-                    y: *y,
-                    local_x: *x,
-                    local_y: *y,
-                };
-                match runtime::dispatch_spatial(world, target, payload) {
-                    Ok(Some(_)) => prevented = true,
-                    Ok(None) => {}
-                    Err(error) => {
-                        crate::warn!("pointer up dispatch failed: {:?}", error);
-                    }
-                }
-            }
-
-            update_pointer_cursor(world, |cursor| cursor.update(event, lw, lh));
-            runtime::observe_pointer(world, event, lw, lh);
-            let Some(root) = root else {
-                return;
-            };
-            if prevented && *button == PointerButton::Primary {
-                if world
-                    .resource::<ScrollDragState>()
-                    .is_some_and(|state| state.active && state.pointer == (*kind, *id))
-                {
-                    scroll::system::cancel(world);
-                }
-                let cancel = InputEvent::PointerCancel {
-                    kind: *kind,
-                    id: *id,
-                    x: *x,
-                    y: *y,
-                };
-                let active_press = runtime::active_press_pointer(world);
-                let can_start = active_press.is_none()
-                    && world
-                        .resource::<GestureSystem>()
-                        .is_some_and(|system| !system.recognizer.has_active_pointer((*kind, *id)));
-                if let Some(gs) = world.resource_mut::<GestureSystem>() {
-                    gs.recognizer.update(&cancel, now_ms, None, &mut gs.events);
-                }
-                let after = active_press.and_then(|pointer| {
-                    world
-                        .resource::<GestureSystem>()
-                        .and_then(|system| system.recognizer.single_press_for(pointer))
-                });
-                runtime::observe_press_input(world, &cancel, can_start, after, false);
-            } else {
-                feed_recognizers(world, root, event, now_ms, lw, lh, None);
-            }
-        }
+        } => handle_pointer_up(world, root, event, kind, id, button, x, y, now_ms, lw, lh),
         InputEvent::PointerCancel { kind, id, x, y } => {
-            let captured = world
-                .resource_mut::<RawPointerCapture>()
-                .and_then(|capture| capture.take_pointer(*kind, *id));
-            if runtime::has_raw_pointer_listener::<PointerCancel>(world) {
-                let target = match captured {
-                    Some(slot) if RawPointerCapture::valid_target(world, slot) => Some(slot.target),
-                    Some(_) => None,
-                    None => root.and_then(|root| hit_test(world, root, *x, *y, lw, lh)),
-                };
-                let payload = PointerCancel {
-                    kind: *kind,
-                    id: *id,
-                    x: *x,
-                    y: *y,
-                    local_x: *x,
-                    local_y: *y,
-                };
-                if let Err(error) = runtime::dispatch_spatial(world, target, payload) {
-                    crate::warn!("pointer cancel dispatch failed: {:?}", error);
-                }
-            }
+            handle_pointer_cancel(world, root, event, kind, id, x, y, now_ms, lw, lh)
+        }
+        InputEvent::PointerEnter { .. } | InputEvent::PointerLeave { .. } => {
             update_pointer_cursor(world, |cursor| cursor.update(event, lw, lh));
             runtime::observe_pointer(world, event, lw, lh);
-            if let Some(slot) = captured {
-                let owns_primary = slot.buttons & PointerButton::Primary.bit() != 0;
-                if owns_primary || !has_active_primary_recognizers(world, (*kind, *id)) {
+        }
+        _ => {
+            match crate::ui::delivery::dispatch_input(world, root, event, now_ms, lw, lh) {
+                Ok(true) => return,
+                Ok(false) => {}
+                Err(error) => {
+                    crate::warn!("input event dispatch failed: {:?}", error);
                     return;
                 }
             }
@@ -857,18 +889,11 @@ fn dispatch_prepared_input(
                 feed_recognizers(world, root, event, now_ms, lw, lh, None);
             }
         }
-        InputEvent::PointerEnter { .. } | InputEvent::PointerLeave { .. } => {
-            update_pointer_cursor(world, |cursor| cursor.update(event, lw, lh));
-            runtime::observe_pointer(world, event, lw, lh);
-        }
-        _ => {
-            if let Some(root) = root {
-                feed_recognizers(world, root, event, now_ms, lw, lh, None);
-            }
-        }
     }
 }
 
+#[cold]
+#[inline(never)]
 pub(crate) fn cancel_active_input(
     world: &mut World,
     now_ms: u32,
@@ -897,6 +922,8 @@ pub(crate) fn cancel_active_input(
     crate::ui::state::clear_active_interaction_states(world);
 }
 
+#[cold]
+#[inline(never)]
 pub(crate) fn retire_subtree_interaction(world: &mut World, root: Entity) {
     use crate::ui::branch::is_in_subtree;
     crate::ui::retained::retire(world, root);

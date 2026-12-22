@@ -2,7 +2,7 @@
 
 use alloc::vec::Vec;
 use core::any::TypeId;
-use core::cell::RefCell;
+use core::cell::{Cell, RefCell};
 
 use crate::ecs::{Entity, World};
 use crate::types::Fixed;
@@ -136,8 +136,24 @@ impl Observations {
     }
 }
 
+struct HoverOps {
+    input: fn(&HoverObservers, &InputEvent, u16, u16),
+    cancel: fn(&HoverObservers),
+    observe: fn(&HoverObservers, &mut World, &EventListeners) -> Result<(), ListenerError>,
+}
+
+static HOVER_OPS: HoverOps = HoverOps {
+    input: HoverObservers::input_active,
+    cancel: HoverObservers::cancel_active,
+    observe: HoverObservers::observe_active,
+};
+
 #[derive(Default)]
-pub(super) struct HoverObservers(RefCell<Observations>);
+pub(super) struct HoverObservers {
+    state: RefCell<Observations>,
+    // Keep hover tracking and HoverChanged emission reachable only from listener installation.
+    ops: Cell<Option<&'static HoverOps>>,
+}
 
 impl HoverObservers {
     pub(super) fn reserve(
@@ -146,7 +162,10 @@ impl HoverObservers {
         listeners: &EventListeners,
         entity: Entity,
     ) -> Result<(), ListenerError> {
-        let mut state = self.0.try_borrow_mut().map_err(|_| ListenerError::Busy)?;
+        let mut state = self
+            .state
+            .try_borrow_mut()
+            .map_err(|_| ListenerError::Busy)?;
         state.prune(world, listeners)?;
         if !state.entries.iter().any(|entry| entry.entity == entity) {
             state
@@ -162,7 +181,8 @@ impl HoverObservers {
     }
 
     pub(super) fn insert(&self, world: &World, entity: Entity) {
-        let mut state = self.0.borrow_mut();
+        self.ops.set(Some(&HOVER_OPS));
+        let mut state = self.state.borrow_mut();
         if state.entries.iter().any(|entry| entry.entity == entity) {
             return;
         }
@@ -175,7 +195,13 @@ impl HoverObservers {
     }
 
     pub(super) fn input(&self, input: &InputEvent, width: u16, height: u16) {
-        let mut state = self.0.borrow_mut();
+        if let Some(ops) = self.ops.get() {
+            (ops.input)(self, input, width, height);
+        }
+    }
+
+    fn input_active(&self, input: &InputEvent, width: u16, height: u16) {
+        let mut state = self.state.borrow_mut();
         if state.entries.is_empty() {
             return;
         }
@@ -229,7 +255,13 @@ impl HoverObservers {
     }
 
     pub(super) fn cancel(&self) {
-        for pointer in &mut self.0.borrow_mut().pointers {
+        if let Some(ops) = self.ops.get() {
+            (ops.cancel)(self);
+        }
+    }
+
+    fn cancel_active(&self) {
+        for pointer in &mut self.state.borrow_mut().pointers {
             pointer.cursor.present = false;
             pointer.cursor.down = false;
             pointer.occupied = false;
@@ -241,10 +273,25 @@ impl HoverObservers {
         world: &mut World,
         listeners: &EventListeners,
     ) -> Result<(), ListenerError> {
-        let mut state = self.0.try_borrow_mut().map_err(|_| ListenerError::Busy)?;
+        match self.ops.get() {
+            Some(ops) => (ops.observe)(self, world, listeners),
+            None => Ok(()),
+        }
+    }
+
+    fn observe_active(
+        &self,
+        world: &mut World,
+        listeners: &EventListeners,
+    ) -> Result<(), ListenerError> {
+        let mut state = self
+            .state
+            .try_borrow_mut()
+            .map_err(|_| ListenerError::Busy)?;
         state.prune(world, listeners)?;
         if state.entries.is_empty() {
             state.pointers.clear();
+            self.ops.set(None);
             return Ok(());
         }
         let (layout, visual) = hit_test::geometry_changes(world);
@@ -309,7 +356,7 @@ impl HoverObservers {
         let count = state.entries.len();
         drop(state);
         for index in 0..count {
-            let mut state = self.0.borrow_mut();
+            let mut state = self.state.borrow_mut();
             if state.entries[index].pending.is_some() {
                 continue;
             }
@@ -334,13 +381,13 @@ impl HoverObservers {
                 },
             );
         }
-        crate::core::sort::heapsort_by(&mut self.0.borrow_mut().entries, |a, b| {
+        crate::core::sort::heapsort_by(&mut self.state.borrow_mut().entries, |a, b| {
             let ka = a.pending.map_or(usize::MAX, |next| next.depth);
             let kb = b.pending.map_or(usize::MAX, |next| next.depth);
             ka.cmp(&kb)
         });
         for index in 0..count {
-            let mut state = self.0.borrow_mut();
+            let mut state = self.state.borrow_mut();
             let entry = &mut state.entries[index];
             let Some(next) = entry.pending.take() else {
                 continue;

@@ -7,6 +7,7 @@ use core::mem::{align_of, size_of};
 
 use crate::ecs::world::WorldId;
 use crate::ecs::{CommandError, Entity, World};
+use crate::types::Fixed;
 use crate::ui::view::ViewRegistry;
 
 use super::binding::EntityInstallRoute;
@@ -15,6 +16,9 @@ use super::capacity::{EventCapacity, EventCapacityError, EventLimits};
 use super::contract::{
     AppEventSource, AppNotification, AppRoute, EntityBubble, EntityEventSource, EntityNotification,
     Event, EventKey, EventRoute,
+};
+use super::drag_drop::{
+    ActiveDrag, DragEnter, DragLeave, DragOver, DropEmitter, DropEventKind, Dropped,
 };
 use super::emission::{
     enqueue_app_notice, flush_notifications_with, has_business_storage,
@@ -26,8 +30,8 @@ use super::input::{InputEvent, Key, Magnify, Rotary, SpatialInputPayload, Wheel}
 use super::layout::{SizeChanged, SizeObservers};
 use super::lifecycle::AppNotice;
 use super::listeners::{
-    EventListeners, InputBranch, ListenerCapacity, ListenerDecision, ListenerError,
-    ListenerSelector, ListenerTarget,
+    BorrowedEvent, EventListeners, InputBranch, ListenerCapacity, ListenerDecision, ListenerError,
+    ListenerSelector, ListenerTarget, SpatialInvoker,
 };
 use super::notification::{NotificationError, NotificationFlushError};
 use super::press::{PressCancelReason, PressCancelled, PressObserver, Pressed, Released};
@@ -51,6 +55,7 @@ struct EventRuntime {
     hover: HoverObservers,
     press: PressObserver,
     scroll: ScrollObservers,
+    drop_events: DropEmitter,
     view_raw_pointer_mask: Cell<u8>,
     prepared_state: Cell<Option<PreparedRuntimeState>>,
 }
@@ -163,25 +168,30 @@ impl EventRuntime {
         }
     }
 
-    fn prepare_notifications<E: Event>(
+    #[inline(never)]
+    #[allow(clippy::too_many_arguments)]
+    fn prepare_notifications_layout(
         &self,
         world: &mut World,
+        is_business: bool,
+        size: usize,
+        align: usize,
+        event_name: &'static str,
         uses_commands: bool,
         app_slot: bool,
     ) -> Result<(), RuntimeInstallError> {
         let limits = self.limits;
-        let is_business = TypeId::of::<E::Route>() == TypeId::of::<EntityNotification>();
         if is_business && let Some(capacity) = limits.notifications {
             let error = if capacity.records == 0 {
                 Some(NotificationError::RecordCapacity { available: 0 })
-            } else if size_of::<E>() > 0 && align_of::<E>() > capacity.payload_alignment {
+            } else if size > 0 && align > capacity.payload_alignment {
                 Some(NotificationError::PayloadAlignment {
-                    required: align_of::<E>(),
+                    required: align,
                     available: capacity.payload_alignment,
                 })
-            } else if size_of::<E>() > capacity.payload_bytes {
+            } else if size > capacity.payload_bytes {
                 Some(NotificationError::PayloadCapacity {
-                    required: size_of::<E>(),
+                    required: size,
                     available: capacity.payload_bytes,
                 })
             } else {
@@ -189,7 +199,7 @@ impl EventRuntime {
             };
             if let Some(error) = error {
                 return Err(RuntimeInstallError::NotificationPayload {
-                    event: type_name::<E>(),
+                    event: event_name,
                     error,
                 });
             }
@@ -202,6 +212,23 @@ impl EventRuntime {
         prepare_runtime_notifications(world, business, app_slot)
             .map_err(EventCapacityError::Storage)
             .map_err(RuntimeInstallError::Capacity)
+    }
+
+    fn prepare_notifications<E: Event>(
+        &self,
+        world: &mut World,
+        uses_commands: bool,
+        app_slot: bool,
+    ) -> Result<(), RuntimeInstallError> {
+        self.prepare_notifications_layout(
+            world,
+            TypeId::of::<E::Route>() == TypeId::of::<EntityNotification>(),
+            size_of::<E>(),
+            align_of::<E>(),
+            type_name::<E>(),
+            uses_commands,
+            app_slot,
+        )
     }
 }
 
@@ -271,6 +298,7 @@ fn install_limits(world: &mut World, limits: EventLimits) {
         hover: HoverObservers::default(),
         press: PressObserver::default(),
         scroll: ScrollObservers::default(),
+        drop_events: DropEmitter::default(),
         view_raw_pointer_mask: Cell::new(0),
         prepared_state: Cell::new(None),
         limits,
@@ -295,6 +323,17 @@ fn observe_interaction(world: &mut World) {
 pub(crate) fn cancel_scroll(world: &World, entity: Entity) {
     if let Some(runtime) = runtime(world) {
         runtime.scroll.cancel(entity);
+    }
+}
+
+pub(super) fn emit_drop_event(
+    world: &mut World,
+    target: Entity,
+    active: ActiveDrag,
+    kind: DropEventKind,
+) {
+    if let Some(runtime) = runtime(world) {
+        runtime.drop_events.emit(world, target, active, kind);
     }
 }
 
@@ -455,6 +494,21 @@ pub(crate) fn delivery_limits(world: &World) -> EventLimits {
     runtime(world).expect("initialized event runtime").limits
 }
 
+#[inline(never)]
+fn input_notice_borrowed(
+    world: &mut World,
+    origin: Entity,
+    event: BorrowedEvent<'_>,
+) -> Result<(), ListenerError> {
+    let runtime = runtime(world).expect("initialized event runtime");
+    runtime.prepare(world, 0)?;
+    runtime
+        .listeners
+        .snapshot_input_notice_borrowed(world, event, origin)?
+        .run(world)?;
+    Ok(())
+}
+
 pub(crate) fn input_notice<E>(
     world: &mut World,
     origin: Entity,
@@ -463,13 +517,7 @@ pub(crate) fn input_notice<E>(
 where
     E: Event<Route = super::contract::InputNotification>,
 {
-    let runtime = runtime(world).expect("initialized event runtime");
-    runtime.prepare(world, 0)?;
-    runtime
-        .listeners
-        .snapshot_input_notice(world, event, origin)?
-        .run(world)?;
-    Ok(())
+    input_notice_borrowed(world, origin, BorrowedEvent::new(event))
 }
 
 pub(crate) fn keyboard_from<E>(
@@ -483,6 +531,20 @@ where
     keyboard(world, Some(origin), event)
 }
 
+#[inline(never)]
+fn keyboard_borrowed(
+    world: &mut World,
+    origin: Option<Entity>,
+    event: BorrowedEvent<'_>,
+) -> Result<super::BubbleControl, ListenerError> {
+    let runtime = runtime(world).expect("initialized event runtime");
+    runtime.prepare(world, 0)?;
+    runtime
+        .listeners
+        .snapshot_keyboard_from_borrowed(world, event, origin)?
+        .run(world)
+}
+
 pub(crate) fn keyboard<E>(
     world: &mut World,
     origin: Option<Entity>,
@@ -491,12 +553,7 @@ pub(crate) fn keyboard<E>(
 where
     E: super::input::InputPayload + Event<Source = super::contract::InputSource>,
 {
-    let runtime = runtime(world).expect("initialized event runtime");
-    runtime.prepare(world, 0)?;
-    runtime
-        .listeners
-        .snapshot_keyboard_from(world, event, origin)?
-        .run(world)
+    keyboard_borrowed(world, origin, BorrowedEvent::new(event))
 }
 
 pub(crate) fn initialize_configured(
@@ -659,6 +716,13 @@ where
         runtime.sizes.insert(listener, entity);
         world.insert(entity, crate::ui::dirty::Dirty);
     }
+    if TypeId::of::<E>() == TypeId::of::<DragEnter>()
+        || TypeId::of::<E>() == TypeId::of::<DragOver>()
+        || TypeId::of::<E>() == TypeId::of::<DragLeave>()
+        || TypeId::of::<E>() == TypeId::of::<Dropped>()
+    {
+        runtime.drop_events.enable();
+    }
     if TypeId::of::<E::Route>() == TypeId::of::<EntityBubble>() || E::__HIT_TARGET {
         world.insert(entity, crate::ui::HitTarget);
     }
@@ -736,14 +800,54 @@ pub(crate) fn capture_sizes(
     }))
 }
 
+#[inline(never)]
+pub(crate) fn has_entity_listener_kind(
+    world: &World,
+    entity: Entity,
+    kind: TypeId,
+) -> Result<bool, ListenerError> {
+    match runtime(world) {
+        Some(runtime) => runtime
+            .listeners
+            .has_entity_listener_kind(world, entity, kind),
+        None => Ok(false),
+    }
+}
+
+#[inline(never)]
+pub(crate) fn has_entity_any_listener(
+    world: &World,
+    entity: Entity,
+    matches_kind: fn(TypeId) -> bool,
+) -> Result<bool, ListenerError> {
+    match runtime(world) {
+        Some(runtime) => runtime
+            .listeners
+            .has_entity_any_listener(world, entity, matches_kind),
+        None => Ok(false),
+    }
+}
+
+#[cfg(test)]
 pub(crate) fn has_entity_listener<E: Event>(
     world: &World,
     entity: Entity,
 ) -> Result<bool, ListenerError> {
-    match runtime(world) {
-        Some(runtime) => runtime.listeners.has_entity_listener::<E>(world, entity),
-        None => Ok(false),
-    }
+    has_entity_listener_kind(world, entity, TypeId::of::<E>())
+}
+
+#[inline(never)]
+fn dispatch_gesture_borrowed(
+    world: &mut World,
+    runtime: &EventRuntime,
+    origin: Entity,
+    branch: &InputBranch,
+    event: BorrowedEvent<'_>,
+) -> Result<super::BubbleControl, ListenerError> {
+    runtime
+        .listeners
+        .snapshot_gesture_in_branch_borrowed(world, event, origin, branch)?
+        .run(world)
 }
 
 /// Dispatch a recognizer gesture through the shared prepared event runtime.
@@ -762,12 +866,19 @@ pub(crate) fn dispatch_gesture(
     initialize(world);
     let runtime = runtime(world).expect("App event runtime is initialized");
     runtime.prepare(world, 0)?;
+    let origin = event.target();
     macro_rules! project {
         ($($kind:ident),+ $(,)?) => {
             match event {
                 $(super::gesture::GestureEvent::$kind { .. } => {
                     let payload = $kind::project(event).expect("gesture variant matches payload");
-                    runtime.listeners.snapshot_gesture_in_branch(world, &payload, &branch)?.run(world)
+                    dispatch_gesture_borrowed(
+                        world,
+                        &runtime,
+                        origin,
+                        &branch,
+                        BorrowedEvent::new(&payload),
+                    )
                 }),+
             }
         };
@@ -788,21 +899,64 @@ pub(crate) fn has_raw_pointer_listener<E: Event>(world: &World) -> bool {
         || runtime.listeners.has_raw_pointer_listener(slot)
 }
 
-pub(crate) fn dispatch_spatial<E: SpatialInputPayload>(
+#[inline(never)]
+fn dispatch_spatial_in_runtime(
     world: &mut World,
+    listeners: &EventListeners,
+    event: BorrowedEvent<'_>,
     origin: Option<Entity>,
-    base: E,
+    include_app: bool,
+    surface_point: (Fixed, Fixed),
+    invoke: &SpatialInvoker<'_>,
+) -> Result<Option<ListenerTarget>, ListenerError> {
+    listeners
+        .snapshot_spatial_from_borrowed(world, event, origin, include_app)?
+        .run_spatial_with(world, surface_point, invoke)
+}
+
+#[inline(never)]
+fn dispatch_spatial_with(
+    world: &mut World,
+    event: BorrowedEvent<'_>,
+    origin: Option<Entity>,
+    include_app: bool,
+    surface_point: (Fixed, Fixed),
+    invoke: &SpatialInvoker<'_>,
 ) -> Result<Option<ListenerTarget>, ListenerError> {
     let Some(runtime) = runtime(world) else {
         return Ok(None);
     };
     runtime.check_owner(world)?;
-    runtime
-        .listeners
-        .snapshot_spatial_from(world, &base, origin, true)?
-        .run_spatial(world, base)
+    dispatch_spatial_in_runtime(
+        world,
+        &runtime.listeners,
+        event,
+        origin,
+        include_app,
+        surface_point,
+        invoke,
+    )
 }
 
+pub(crate) fn dispatch_spatial<E: SpatialInputPayload>(
+    world: &mut World,
+    origin: Option<Entity>,
+    base: E,
+) -> Result<Option<ListenerTarget>, ListenerError> {
+    dispatch_spatial_with(
+        world,
+        BorrowedEvent::new(&base),
+        origin,
+        true,
+        base.surface_point(),
+        &|world, callback, target, lx, ly| {
+            let payload = base.with_local(lx, ly);
+            callback.invoke(world, &BorrowedEvent::new(&payload), target)
+        },
+    )
+}
+
+#[inline(never)]
 pub(crate) fn dispatch_input(
     world: &mut World,
     root: Option<Entity>,
@@ -854,11 +1008,19 @@ pub(crate) fn dispatch_input(
             };
             if let Some(root) = root {
                 let hit = super::hit_test::hit_test(world, root, *x, *y, width, height);
-                if runtime
-                    .listeners
-                    .snapshot_spatial_from(world, &input, hit, false)?
-                    .run_spatial(world, input)?
-                    .is_some()
+                if dispatch_spatial_in_runtime(
+                    world,
+                    &runtime.listeners,
+                    BorrowedEvent::new(&input),
+                    hit,
+                    false,
+                    input.surface_point(),
+                    &|world, callback, target, lx, ly| {
+                        let payload = input.with_local(lx, ly);
+                        callback.invoke(world, &BorrowedEvent::new(&payload), target)
+                    },
+                )?
+                .is_some()
                 {
                     return Ok(true);
                 }
@@ -882,10 +1044,18 @@ pub(crate) fn dispatch_input(
             };
             let hit =
                 root.and_then(|root| super::hit_test::hit_test(world, root, *x, *y, width, height));
-            runtime
-                .listeners
-                .snapshot_spatial_from(world, &input, hit, true)?
-                .run_spatial(world, input)?;
+            dispatch_spatial_in_runtime(
+                world,
+                &runtime.listeners,
+                BorrowedEvent::new(&input),
+                hit,
+                true,
+                input.surface_point(),
+                &|world, callback, target, lx, ly| {
+                    let payload = input.with_local(lx, ly);
+                    callback.invoke(world, &BorrowedEvent::new(&payload), target)
+                },
+            )?;
         }
         InputEvent::Rotary { id, delta } => {
             let input = Rotary {

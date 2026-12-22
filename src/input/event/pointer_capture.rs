@@ -107,9 +107,9 @@ impl RawPointerCapture {
         if retired_mask != 0
             && let Some(capture) = world.resource_mut::<Self>()
         {
-            for index in 0..RAW_POINTER_CAPTURE_SLOTS {
+            for (index, slot) in capture.slots.iter_mut().enumerate() {
                 if retired_mask & (1 << index) != 0 {
-                    capture.slots[index] = None;
+                    *slot = None;
                 }
             }
         }

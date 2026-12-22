@@ -45,6 +45,7 @@ pub fn flush(world: &mut World) -> Result<usize, runtime::RuntimeRunError> {
     result
 }
 
+#[inline(never)]
 pub(crate) fn dispatch_input(
     world: &mut World,
     root: Option<crate::ecs::Entity>,

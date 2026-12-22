@@ -258,8 +258,7 @@ impl Capture {
         &self.stats
     }
     pub fn sort_stage_stats(&mut self) {
-        self.stats
-            .sort_unstable_by_key(|s| core::cmp::Reverse(s.total_ns));
+        crate::core::sort::heapsort_by(&mut self.stats, |a, b| b.total_ns.cmp(&a.total_ns));
     }
     pub fn clear_stage_stats(&mut self) {
         self.stats.clear();
