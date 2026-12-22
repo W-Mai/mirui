@@ -257,7 +257,7 @@ fn textured_quad_has_zero_diagonal_seam_early_z_skips_sampler_and_interpolates_q
 #[test]
 fn near_plane_clip_handles_extreme_coordinates_without_i64_overflow() {
     // Values near Fixed::MAX / Fixed::MIN produce products up to ~2^63 that overflow i64
-    // when interpolated without i128 intermediates.
+    // without ordered u64 difference interpolation.
     let near = Projection::NEAR_DENOMINATOR;
     let prev = [
         Fixed::from_int(6_000_000),
@@ -300,4 +300,406 @@ fn near_plane_clip_handles_extreme_coordinates_without_i64_overflow() {
     assert_eq!(uv_f, uv_r);
     assert!((uv_f[0] - Fixed64::from_int(512)).abs() <= Fixed64::ONE);
     assert!((uv_f[1] - Fixed64::from_int(512)).abs() <= Fixed64::ONE);
+}
+
+#[test]
+fn near_plane_clip_fixed_min_max_is_exact_and_symmetric() {
+    for near in [
+        Fixed::ZERO,
+        Projection::NEAR_DENOMINATOR,
+        Fixed::MIN,
+        Fixed::MAX,
+        Fixed::from_int(-12345),
+        Fixed::from_int(12345),
+    ] {
+        let va = ClipVertex {
+            pos: [Fixed::MIN, Fixed::MAX, Fixed::MIN],
+            denom: Fixed::MIN,
+            attr: [Fixed64::from_bits(i64::MIN), Fixed64::from_bits(i64::MAX)],
+        };
+        let vb = ClipVertex {
+            pos: [Fixed::MAX, Fixed::MIN, Fixed::MAX],
+            denom: Fixed::MAX,
+            attr: [Fixed64::from_bits(i64::MAX), Fixed64::from_bits(i64::MIN)],
+        };
+        let (pos_f, uv_f) = clip_near_vertex(va, vb, near, interp_uv);
+        let (pos_r, uv_r) = clip_near_vertex(vb, va, near, interp_uv);
+        assert_eq!(pos_f, pos_r, "position asymmetry at near={near:?}");
+        assert_eq!(uv_f, uv_r, "UV asymmetry at near={near:?}");
+        if near == Fixed::MIN {
+            assert_eq!(pos_f, va.pos);
+            assert_eq!(uv_f, va.attr);
+        } else if near == Fixed::MAX {
+            assert_eq!(pos_f, vb.pos);
+            assert_eq!(uv_f, vb.attr);
+        } else if near == Fixed::ZERO {
+            for coord in pos_f {
+                assert!(coord.abs() <= Fixed::ONE, "expected ~0, got {coord:?}");
+            }
+        }
+    }
+}
+
+#[test]
+fn ortho_sloped_depth_and_textured_quad_match_exact_plane_with_zero_allocs() {
+    use crate::allocations;
+
+    let projection = Projection {
+        perspective: Fixed64::ZERO,
+        slope: Fixed::ZERO,
+        scale: Fixed::from_int(2),
+        center: [Fixed::from_int(32), Fixed::from_int(32)],
+    };
+    let mut frame = Frame::new(64, 64).unwrap();
+    let mut workspace = Workspace::new(64, 64).unwrap();
+
+    // Sloped non-axis-aligned planar quad in camera space:
+    // depth(right, up) = 20 + 0.5 * right + 0.25 * up
+    // u(right, up)     = 32 + 1.5 * right - 0.5 * up
+    // v(right, up)     = 40 + 0.25 * right + 2.0 * up
+    // Screen mapping (scale = 2, center = (32, 32)):
+    //   x = 32 + 2 * right  =>  right = (x - 32) / 2
+    //   y = 32 - 2 * up     =>  up    = (32 - y) / 2
+    let make_corner = |right: i32, up: i32| {
+        let r = Fixed::from_int(right);
+        let u = Fixed::from_int(up);
+        let depth = Fixed::from_int(20) + Fixed::from_ratio(right, 2) + Fixed::from_ratio(up, 4);
+        let tex_u = Fixed64::from_int(32) + Fixed64::from_ratio(3 * i64::from(right), 2)
+            - Fixed64::from_ratio(i64::from(up), 2);
+        let tex_v = Fixed64::from_int(40)
+            + Fixed64::from_ratio(i64::from(right), 4)
+            + Fixed64::from_int(2 * i64::from(up));
+        (CameraPoint::new(r, u, depth), [tex_u, tex_v])
+    };
+    let pts = [
+        make_corner(-12, -10),
+        make_corner(14, -8),
+        make_corner(10, 12),
+        make_corner(-14, 10),
+    ];
+    let raw_corners = pts.map(|(p, _)| p.to_internal());
+    let cam_corners = pts.map(|(p, _)| p);
+    let uvs = pts.map(|(_, uv)| uv);
+
+    let allocs = allocations::tracked_allocations(|| {
+        // 1. Solid sloped orthographic quad: verify every covered pixel's depth within 1 Q24.8 unit.
+        workspace.with_canvas(&mut frame, |tile| {
+            tile.clear_depth();
+            draw_quad(tile, &projection, raw_corners, 0xffff_ffff);
+            let mut covered = 0usize;
+            for y in 0..64 {
+                for x in 0..64 {
+                    let Some(depth) = tile.sample_depth(x, y) else {
+                        continue;
+                    };
+                    if depth == Fixed::MAX {
+                        continue;
+                    }
+                    covered += 1;
+                    let right = (f64::from(x) + 0.5 - 32.0) / 2.0;
+                    let up = (32.0 - (f64::from(y) + 0.5)) / 2.0;
+                    let expected_z = (20.0 + 0.5 * right + 0.25 * up) * 256.0;
+                    let diff = (f64::from(depth.to_bits()) - expected_z).abs();
+                    assert!(
+                        diff <= 1.0,
+                        "ortho depth error at ({x},{y}): got {} vs expected {expected_z:.2}",
+                        depth.to_bits()
+                    );
+                }
+            }
+            assert!(
+                covered > 1500,
+                "expected >1500 covered pixels, got {covered}"
+            );
+        });
+
+        // 2. Textured sloped orthographic quad: verify zero-allocation draw path.
+        workspace.with_canvas(&mut frame, |tile| {
+            tile.clear_depth();
+            let quad = TexturedQuad::new(cam_corners, uvs).with_write_depth(true);
+            let mut sampled = 0usize;
+            tile.draw_textured_quad(&projection, quad, |_u, _v, _depth| {
+                sampled += 1;
+                0xffff_ffff
+            });
+            assert!(
+                sampled > 1500,
+                "expected >1500 sampled pixels, got {sampled}"
+            );
+        });
+    });
+    assert_eq!(
+        allocs, 0,
+        "orthographic quad rasterization must not allocate"
+    );
+
+    // 3. Per-pixel (x, y) verification for ortho textured quad: encode pixel coordinates by
+    // verifying exact planar invariants `z`, `u`, `v` at every pixel using a depth-encoded lookup.
+    workspace.with_canvas(&mut frame, |tile| {
+        tile.clear_depth();
+        let quad = TexturedQuad::new(cam_corners, uvs).with_write_depth(true);
+        let mut samples = alloc::vec::Vec::new();
+        tile.draw_textured_quad(&projection, quad, |u, v, depth| {
+            let idx = samples.len() as u32;
+            samples.push((u, v, depth));
+            0xff00_0000 | (idx & 0x00ff_ffff)
+        });
+        let mut checked = 0usize;
+        for y in 0..64 {
+            for x in 0..64 {
+                let Some(depth_buf) = tile.sample_depth(x, y) else {
+                    continue;
+                };
+                if depth_buf == Fixed::MAX {
+                    continue;
+                }
+                let px = tile.get(tile.color.index(x, y));
+                let idx = (px & 0x00ff_ffff) as usize;
+                let (u, v, depth) = samples[idx];
+                assert_eq!(depth, depth_buf);
+                let right = (f64::from(x) + 0.5 - 32.0) / 2.0;
+                let up = (32.0 - (f64::from(y) + 0.5)) / 2.0;
+                let expected_z = (20.0 + 0.5 * right + 0.25 * up) * 256.0;
+                let expected_u = (32.0 + 1.5 * right - 0.5 * up) * 65536.0;
+                let expected_v = (40.0 + 0.25 * right + 2.0 * up) * 65536.0;
+                assert!(
+                    (f64::from(depth.to_bits()) - expected_z).abs() <= 1.0,
+                    "ortho textured depth error at ({x},{y})"
+                );
+                assert!(
+                    ((u.to_bits() as f64) - expected_u).abs() <= 1.0,
+                    "ortho textured u error at ({x},{y}): got {} vs {expected_u:.2}",
+                    u.to_bits()
+                );
+                assert!(
+                    ((v.to_bits() as f64) - expected_v).abs() <= 1.0,
+                    "ortho textured v error at ({x},{y}): got {} vs {expected_v:.2}",
+                    v.to_bits()
+                );
+                checked += 1;
+            }
+        }
+        assert_eq!(checked, samples.len());
+        assert!(checked > 1500);
+    });
+}
+
+#[test]
+fn extreme_perspective_1000_to_1_ratio_preserves_depth_and_uv_accuracy() {
+    let projection = Projection {
+        perspective: Fixed64::ONE,
+        slope: Fixed::ZERO,
+        scale: Fixed::from_int(100),
+        center: [Fixed::from_int(32), Fixed::from_int(32)],
+    };
+    let mut frame = Frame::new(64, 64).unwrap();
+    let mut workspace = Workspace::new(64, 64).unwrap();
+
+    // Near edge at depth = 0 (denom = 1), far edge at depth = 999 (denom = 1000): 1000:1 ratio!
+    let corners = [
+        CameraPoint::new(
+            Fixed::from_ratio(-1, 4),
+            Fixed::from_ratio(-1, 4),
+            Fixed::ZERO,
+        ),
+        CameraPoint::new(
+            Fixed::from_ratio(1, 4),
+            Fixed::from_ratio(-1, 4),
+            Fixed::ZERO,
+        ),
+        CameraPoint::new(
+            Fixed::from_int(250),
+            Fixed::from_int(250),
+            Fixed::from_int(999),
+        ),
+        CameraPoint::new(
+            Fixed::from_int(-250),
+            Fixed::from_int(250),
+            Fixed::from_int(999),
+        ),
+    ];
+    let uvs = [
+        [Fixed64::ZERO, Fixed64::ZERO],
+        [Fixed64::from_int(64), Fixed64::ZERO],
+        [Fixed64::from_int(64), Fixed64::from_int(64)],
+        [Fixed64::ZERO, Fixed64::from_int(64)],
+    ];
+    let quad = TexturedQuad::new(corners, uvs).with_write_depth(true);
+
+    // Project corners identically to `draw_textured_quad` so we can evaluate exact f64 reference
+    // perspective interpolation on both triangles `(0,1,2)` and `(0,2,3)`.
+    let projected: [[f64; 4]; 4] = corners.map(|c| {
+        let [right, depth, up] = c.to_internal();
+        let d = Fixed::ONE + projection.apply_perspective(depth);
+        let [sx, sy] = projection.screen_point(right, up, projection.scale / d);
+        [
+            f64::from(sx.to_bits()) / 256.0,
+            f64::from(sy.to_bits()) / 256.0,
+            f64::from(depth.to_bits()) / 256.0,
+            f64::from(d.to_bits()) / 256.0,
+        ]
+    });
+    let uv_f64: [[f64; 2]; 4] = uvs.map(|[u, v]| {
+        [
+            (u.to_bits() as f64) / 65536.0,
+            (v.to_bits() as f64) / 65536.0,
+        ]
+    });
+
+    workspace.with_canvas(&mut frame, |tile| {
+        tile.clear_depth();
+        let mut samples = alloc::vec::Vec::new();
+        tile.draw_textured_quad(&projection, quad, |u, v, depth| {
+            let idx = samples.len() as u32;
+            samples.push((u, v, depth));
+            0xff00_0000 | (idx & 0x00ff_ffff)
+        });
+
+        let eval_tri = |idx: [usize; 3], px: f64, py: f64| -> Option<(f64, f64, f64)> {
+            let [p0, p1, p2] = idx.map(|i| projected[i]);
+            let cross = |a: [f64; 4], b: [f64; 4], x: f64, y: f64| {
+                (b[0] - a[0]) * (y - a[1]) - (b[1] - a[1]) * (x - a[0])
+            };
+            let area = cross(p0, p1, p2[0], p2[1]);
+            let sign = if area < 0.0 { -1.0 } else { 1.0 };
+            let b0 = cross(p1, p2, px, py) * sign;
+            let b1 = cross(p2, p0, px, py) * sign;
+            let b2 = cross(p0, p1, px, py) * sign;
+            if b0 < -1e-6 || b1 < -1e-6 || b2 < -1e-6 {
+                return None;
+            }
+            let w0 = b0.max(0.0) / p0[3];
+            let w1 = b1.max(0.0) / p1[3];
+            let w2 = b2.max(0.0) / p2[3];
+            let w_sum = w0 + w1 + w2;
+            let z = (w0 * p0[2] + w1 * p1[2] + w2 * p2[2]) / w_sum;
+            let u =
+                (w0 * uv_f64[idx[0]][0] + w1 * uv_f64[idx[1]][0] + w2 * uv_f64[idx[2]][0]) / w_sum;
+            let v =
+                (w0 * uv_f64[idx[0]][1] + w1 * uv_f64[idx[1]][1] + w2 * uv_f64[idx[2]][1]) / w_sum;
+            Some((z, u, v))
+        };
+
+        let mut checked = 0usize;
+        for y in 0..64 {
+            for x in 0..64 {
+                let Some(depth_buf) = tile.sample_depth(x, y) else {
+                    continue;
+                };
+                if depth_buf == Fixed::MAX {
+                    continue;
+                }
+                let px = tile.get(tile.color.index(x, y));
+                let idx = (px & 0x00ff_ffff) as usize;
+                let (u, v, depth) = samples[idx];
+                let fx = f64::from(x) + 0.5;
+                let fy = f64::from(y) + 0.5;
+                let (ref_z, ref_u, ref_v) = eval_tri([0, 1, 2], fx, fy)
+                    .or_else(|| eval_tri([0, 2, 3], fx, fy))
+                    .expect("covered pixel must lie in one of the two triangles");
+                let got_z = f64::from(depth.to_bits()) / 256.0;
+                let got_u = (u.to_bits() as f64) / 65536.0;
+                let got_v = (v.to_bits() as f64) / 65536.0;
+                assert!(
+                    (got_z - ref_z).abs() < 0.05,
+                    "1000:1 depth error at ({x},{y}): got {got_z:.4} vs ref {ref_z:.4}"
+                );
+                assert!(
+                    (got_u - ref_u).abs() < 0.01,
+                    "1000:1 u error at ({x},{y}): got {got_u:.4} vs ref {ref_u:.4}"
+                );
+                assert!(
+                    (got_v - ref_v).abs() < 0.01,
+                    "1000:1 v error at ({x},{y}): got {got_v:.4} vs ref {ref_v:.4}"
+                );
+                checked += 1;
+            }
+        }
+        assert!(
+            checked > 1500,
+            "expected >1500 checked pixels, got {checked}"
+        );
+    });
+}
+
+#[test]
+fn extreme_large_q48_16_uvs_never_overflow_in_perspective_or_ortho() {
+    let mut frame = Frame::new(32, 32).unwrap();
+    let mut workspace = Workspace::new(32, 32).unwrap();
+
+    let corners = [
+        CameraPoint::new(Fixed::from_int(-8), Fixed::from_int(-8), Fixed::from_int(2)),
+        CameraPoint::new(Fixed::from_int(8), Fixed::from_int(-8), Fixed::from_int(10)),
+        CameraPoint::new(Fixed::from_int(8), Fixed::from_int(8), Fixed::from_int(10)),
+        CameraPoint::new(Fixed::from_int(-8), Fixed::from_int(8), Fixed::from_int(2)),
+    ];
+
+    // Case 1: UVs well past `2^32` raw Q48.16 (`1_000_000` px => ~6.55e10 > 2^35),
+    // Case 2: near-full-span `i64::MIN / 2 ..= i64::MAX / 2` where `du = i64::MAX`,
+    // Case 3: full-span `i64::MIN ..= i64::MAX` where `u1.checked_sub(u0)` is `None`.
+    let uv_sets = [
+        (Fixed64::from_int(-1_000_000), Fixed64::from_int(1_000_000)),
+        (
+            Fixed64::from_bits(i64::MIN / 2),
+            Fixed64::from_bits(i64::MAX / 2),
+        ),
+        (Fixed64::from_bits(i64::MIN), Fixed64::from_bits(i64::MAX)),
+    ];
+
+    let projections = [
+        Projection {
+            perspective: Fixed64::ZERO,
+            slope: Fixed::ZERO,
+            scale: Fixed::ONE,
+            center: [Fixed::from_int(16), Fixed::from_int(16)],
+        },
+        Projection {
+            perspective: Fixed64::from_ratio(1, 20),
+            slope: Fixed::ZERO,
+            scale: Fixed::ONE,
+            center: [Fixed::from_int(16), Fixed::from_int(16)],
+        },
+    ];
+
+    for (uv_min, uv_max) in uv_sets {
+        let uvs = [
+            [uv_min, uv_min],
+            [uv_max, uv_min],
+            [uv_max, uv_max],
+            [uv_min, uv_max],
+        ];
+        let quad = TexturedQuad::new(corners, uvs).with_write_depth(true);
+        for projection in projections {
+            workspace.with_canvas(&mut frame, |tile| {
+                tile.clear_depth();
+                let mut count = 0usize;
+                let mut saw_neg_u = false;
+                let mut saw_pos_u = false;
+                let mut saw_neg_v = false;
+                let mut saw_pos_v = false;
+                tile.draw_textured_quad(&projection, quad, |u, v, depth| {
+                    assert!(
+                        u >= uv_min && u <= uv_max,
+                        "u out of range: {u:?} not in [{uv_min:?}, {uv_max:?}]"
+                    );
+                    assert!(
+                        v >= uv_min && v <= uv_max,
+                        "v out of range: {v:?} not in [{uv_min:?}, {uv_max:?}]"
+                    );
+                    assert!(
+                        depth >= Fixed::from_int(2) && depth <= Fixed::from_int(10),
+                        "depth out of range: {depth:?}"
+                    );
+                    saw_neg_u |= u < Fixed64::ZERO;
+                    saw_pos_u |= u > Fixed64::ZERO;
+                    saw_neg_v |= v < Fixed64::ZERO;
+                    saw_pos_v |= v > Fixed64::ZERO;
+                    count += 1;
+                    0xffff_ffff
+                });
+                assert!(count > 100, "expected >100 pixels, got {count}");
+                assert!(saw_neg_u && saw_pos_u && saw_neg_v && saw_pos_v);
+            });
+        }
+    }
 }
