@@ -22,7 +22,7 @@ function navigation(zh: boolean) {
   return [
     { text: zh ? '教程' : 'Tutorial', link: `${prefix}/learn/`, activeMatch: '^/(?:en|zh)/learn/(?!recipes)' },
     { text: zh ? '常用写法' : 'Patterns', link: `${prefix}/learn/recipes`, activeMatch: '^/(?:en|zh)/learn/recipes' },
-    { text: zh ? '指南' : 'Guides', link: `${prefix}/#guides`, activeMatch: '^/(?:en|zh)/(?!.*learn/)(?:quickstart|state-management|composition|model-collections|events|widgets|widget-events|effects-3d|vector-drawing|navigation|scrolling|theming-i18n|typography|text-editing|clipboard|resources|mirx-media|dynamic-modules|sprite-stack|audio|shared-textures|persistence|porting|surface-sizing|backend-targets|backend-fallback|timing-diagnostics|testing|test-architecture|logging-features|ci)\\b' },
+    { text: zh ? '指南' : 'Guides', link: `${prefix}/#guides`, activeMatch: '^/(?:en|zh)/(?!.*learn/)(?:quickstart|state-management|composition|model-collections|events|widgets|widget-events|effects-3d|vector-drawing|navigation|scrolling|theming-i18n|typography|text-editing|clipboard|resources|mirx-media|dynamic-modules|sprite-stack|audio|shared-textures|persistence|porting|surface-sizing|backend-targets|backend-fallback|timing-diagnostics|tuning|testing|test-architecture|logging-features|ci)(?:/|\\b)' },
     { text: 'Playground', link: '/playground/', activeMatch: '^/playground/' },
     { text: 'Gallery', link: 'https://mirui.rs/' },
     { text: 'API', link: api },
@@ -83,6 +83,26 @@ const sidebar = [
       { text: 'Backend targets', link: '/en/backend-targets' },
       { text: 'Backend fallback', link: '/en/backend-fallback' },
       { text: 'Timing diagnostics', link: '/en/timing-diagnostics' },
+      {
+        text: 'Performance tuning',
+        link: '/en/tuning/',
+        collapsed: true,
+        items: [
+          { text: 'UI, layout & rendering', link: '/en/tuning/ui-and-rendering' },
+          { text: 'Build, memory & bus', link: '/en/tuning/build-and-memory' },
+          {
+            text: 'ESP32 family',
+            link: '/en/tuning/esp32/',
+            collapsed: true,
+            items: [
+              { text: 'ESP32-S3', link: '/en/tuning/esp32/esp32-s3' },
+              { text: 'ESP32-C3', link: '/en/tuning/esp32/esp32-c3' },
+            ],
+          },
+          { text: 'ARM Cortex-M family', link: '/en/tuning/cortex-m' },
+          { text: 'Embedded Linux & RTOS', link: '/en/tuning/linux-rtos' },
+        ],
+      },
       { text: 'Headless testing & simulation', link: '/en/testing' },
       { text: 'Automated test architecture', link: '/en/test-architecture' },
       { text: 'Logging & feature flags', link: '/en/logging-features' },
@@ -183,6 +203,26 @@ export default defineConfig({
               { text: '各平台后端实现', link: '/zh/backend-targets' },
               { text: '混合后端与软件回退', link: '/zh/backend-fallback' },
               { text: '帧耗时剖析与追踪', link: '/zh/timing-diagnostics' },
+              {
+                text: '性能调优',
+                link: '/zh/tuning/',
+                collapsed: true,
+                items: [
+                  { text: 'UI、布局与渲染优化', link: '/zh/tuning/ui-and-rendering' },
+                  { text: '编译、内存与总线优化', link: '/zh/tuning/build-and-memory' },
+                  {
+                    text: 'ESP32 系列',
+                    link: '/zh/tuning/esp32/',
+                    collapsed: true,
+                    items: [
+                      { text: 'ESP32-S3', link: '/zh/tuning/esp32/esp32-s3' },
+                      { text: 'ESP32-C3', link: '/zh/tuning/esp32/esp32-c3' },
+                    ],
+                  },
+                  { text: 'ARM Cortex-M 系列', link: '/zh/tuning/cortex-m' },
+                  { text: '嵌入式 Linux 与 RTOS', link: '/zh/tuning/linux-rtos' },
+                ],
+              },
               { text: '无头测试与输入仿真', link: '/zh/testing' },
               { text: '自动化测试架构与规范', link: '/zh/test-architecture' },
               { text: '日志系统与 Feature 裁剪', link: '/zh/logging-features' },

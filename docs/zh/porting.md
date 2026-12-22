@@ -914,3 +914,5 @@ impl AudioSink for I2sAudioSink {
 ```
 
 `rwtext_hook.x` 会被包含在 `.rwtext` 内、`_rwtext_len` 之前，`esp-hal` 会自动计入 IRAM 边界。启用后请务必检查链接产物的 `.rwtext` 体量与栈预留，并在真实负载下实测峰值栈用量——尤其在指令与数据共享片上 SRAM 的芯片上。Cortex-M 或其他 HAL 可按对应链接脚本将选定 `.text.*` 放入 `.itcm` / `.ramfunc` 等可执行 RAM 段。
+
+更完整的通用领域优化（布局、绘制、编译与总线）与分芯片配置（ESP32-S3/C3、ARM Cortex-M 与 Linux/NuttX）见[性能调优](tuning/index.md)。

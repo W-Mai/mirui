@@ -915,3 +915,5 @@ With `esp-hal`, enable its `.rwtext` linker hook (`ESP_HAL_CONFIG_USE_RWTEXT_LD_
 ```
 
 Because `rwtext_hook.x` is included inside `.rwtext` before `_rwtext_len`, `esp-hal` accounts for the extra IRAM usage automatically. Always check the linked `.rwtext` / stack reservation and measure peak stack use under load—especially on MCUs where instruction RAM shares SRAM with heap and stack. For Cortex-M or other HALs, place the selected `.text.*` input sections in that target's executable RAM section (such as `.itcm` or `.ramfunc`).
+
+For general optimization guides (UI/layout, build/memory/bus) and chip-specific recipes (ESP32-S3/C3, ARM Cortex-M, and Linux/NuttX), see [Performance Tuning](tuning/index.md).

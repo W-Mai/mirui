@@ -80,6 +80,19 @@ test('every top-level reference guide has symmetric docs/en and docs/zh counterp
   const zhLearn = listGuides(resolve(docsRoot, 'zh', 'learn'));
   expect(zhLearn).toEqual(enLearn);
 
+  const listRecursive = (dir, prefix = '') => {
+    const out = [];
+    for (const entry of readdirSync(dir, { withFileTypes: true })) {
+      const rel = prefix ? `${prefix}/${entry.name}` : entry.name;
+      if (entry.isDirectory()) out.push(...listRecursive(resolve(dir, entry.name), rel));
+      else if (entry.name.endsWith('.md')) out.push(rel);
+    }
+    return out.sort();
+  };
+  const enTuning = listRecursive(resolve(docsRoot, 'en', 'tuning'));
+  const zhTuning = listRecursive(resolve(docsRoot, 'zh', 'tuning'));
+  expect(zhTuning).toEqual(enTuning);
+
   const countFences = (file) => (readFileSync(file, 'utf8').match(/^```/gm) ?? []).length;
   for (const guide of enGuides) {
     const enFences = countFences(resolve(docsRoot, 'en', `${guide}.md`));
@@ -87,6 +100,13 @@ test('every top-level reference guide has symmetric docs/en and docs/zh counterp
     expect(enFences % 2).toBe(0);
     expect(zhFences % 2).toBe(0);
     expect({ guide, blocks: zhFences / 2 }).toEqual({ guide, blocks: enFences / 2 });
+  }
+  for (const rel of enTuning) {
+    const enFences = countFences(resolve(docsRoot, 'en', 'tuning', rel));
+    const zhFences = countFences(resolve(docsRoot, 'zh', 'tuning', rel));
+    expect(enFences % 2).toBe(0);
+    expect(zhFences % 2).toBe(0);
+    expect({ tuning: rel, blocks: zhFences / 2 }).toEqual({ tuning: rel, blocks: enFences / 2 });
   }
 });
 
@@ -121,5 +141,17 @@ test('all reference guides have 1:1 EN/ZH anchor parity and llms.txt entries whe
       expect(chapterTarget(built, `en/${guide}.html`, 'zh', `#${id}`)).toBe(`/docs/${built.version}/zh/${guide}.html#${id}`);
       expect(chapterTarget(built, `zh/${guide}.html`, 'en', `#${id}`)).toBe(`/docs/${built.version}/en/${guide}.html#${id}`);
     }
+  }
+  const tuningKeys = Object.keys(built.pages)
+    .filter((key) => key === 'en/tuning' || key.startsWith('en/tuning/'))
+    .sort();
+  expect(tuningKeys.length).toBeGreaterThanOrEqual(8);
+  for (const enKey of tuningKeys) {
+    const zhKey = `zh/${enKey.slice(3)}`;
+    const enIds = built.pages[enKey];
+    const zhIds = built.pages[zhKey];
+    expect(Array.isArray(enIds)).toBe(true);
+    expect(Array.isArray(zhIds)).toBe(true);
+    expect(zhIds).toEqual(enIds);
   }
 });

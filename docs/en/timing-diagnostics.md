@@ -196,3 +196,5 @@ app.add_plugin(
 );
 app.add_plugin(InputFeedbackPlugin::new());
 ```
+
+Once you have identified the dominant frame phase, see [Performance Tuning](tuning/index.md#measure-first) for general optimization guides and chip-specific recipes.

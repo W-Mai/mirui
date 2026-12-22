@@ -100,6 +100,7 @@ const catalog = computed(() => [
       { en: 'Backend targets', zh: '各平台后端实现', href: '/backend-targets.html', code: 'Renderer' },
       { en: 'Backend fallback', zh: '混合后端与软件回退', href: '/backend-fallback.html', code: 'compose_backend!' },
       { en: 'Timing diagnostics', zh: '帧耗时剖析与追踪', href: '/timing-diagnostics.html', code: 'perf' },
+      { en: 'Performance tuning', zh: '性能调优', href: '/tuning/', code: 'IRAM · Cache' },
       { en: 'Headless testing & simulation', zh: '无头测试与输入仿真', href: '/testing.html', code: 'SimTimeline' },
       { en: 'Automated test architecture', zh: '自动化测试架构与规范', href: '/test-architecture.html', code: 'tests/unit' },
       { en: 'Logging & feature flags', zh: '日志系统与 Feature 裁剪', href: '/logging-features.html', code: 'log-max-level' },

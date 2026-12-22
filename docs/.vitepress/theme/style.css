@@ -595,9 +595,13 @@
   text-transform: uppercase;
 }
 
+.VPSidebarItem.level-1 > .item {
+  align-items: center;
+}
+
 .VPSidebarItem.level-1 > .item > .link {
   position: relative;
-  padding: 5px 10px 5px 16px !important;
+  padding: 5px 8px 5px 16px !important;
   border-radius: 0 !important;
   transition: color 160ms ease, transform 160ms ease !important;
 }
@@ -607,6 +611,115 @@
 }
 
 .VPSidebarItem.level-1.is-active > .item > .link > .text {
+  color: var(--site-ink) !important;
+  font-weight: 600 !important;
+}
+
+.VPSidebarItem.level-1 > .item > .caret,
+.VPSidebarItem.level-2 > .item > .caret {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  align-self: center;
+  width: 26px !important;
+  height: 26px !important;
+  margin-right: 4px !important;
+  border-radius: 6px;
+  color: var(--site-faint) !important;
+  transition: color 150ms ease, background-color 150ms ease !important;
+}
+
+.VPSidebarItem.level-2 > .item > .caret {
+  width: 24px !important;
+  height: 24px !important;
+}
+
+.VPSidebarItem.level-1 > .item > .caret:hover,
+.VPSidebarItem.level-2 > .item > .caret:hover {
+  color: var(--site-ink) !important;
+  background: var(--site-hover);
+}
+
+.VPSidebarItem.level-1 > .item > .caret .caret-icon,
+.VPSidebarItem.level-2 > .item > .caret .caret-icon {
+  font-size: 14px !important;
+  width: 14px;
+  height: 14px;
+  line-height: 1;
+  display: block;
+}
+
+.VPSidebarItem.level-2 > .item > .caret .caret-icon {
+  font-size: 13px !important;
+  width: 13px;
+  height: 13px;
+}
+
+.VPSidebarItem.level-1 > .items {
+  margin: 2px 0 8px 16px !important;
+  padding-left: 14px !important;
+  border-left: 1px solid color-mix(in srgb, var(--site-rule) 80%, transparent) !important;
+}
+
+.VPSidebarItem.level-2 > .item {
+  align-items: center;
+}
+
+.VPSidebarItem.level-2 > .item > .link {
+  position: relative;
+  padding: 4px 10px 4px 10px !important;
+  border-radius: 0 !important;
+  transition: color 160ms ease, transform 160ms ease !important;
+}
+
+.VPSidebarItem.level-2 > .item > .link > .text {
+  font-size: 13px !important;
+  line-height: 21px !important;
+  padding: 2px 0 !important;
+}
+
+.VPSidebarItem.level-2.is-active > .item > .link {
+  transform: translateX(4px);
+}
+
+.VPSidebarItem.level-2.is-active > .item > .link > .text {
+  color: var(--site-ink) !important;
+  font-weight: 600 !important;
+}
+
+.VPSidebarItem.level-2 > .items {
+  margin: 2px 0 6px 12px !important;
+  padding-left: 12px !important;
+  border-left: 1px solid color-mix(in srgb, var(--site-rule) 58%, transparent) !important;
+}
+
+.VPSidebarItem.level-3 > .item {
+  align-items: center;
+}
+
+.VPSidebarItem.level-3 > .item > .link {
+  position: relative;
+  padding: 3px 10px 3px 10px !important;
+  border-radius: 0 !important;
+  transition: color 160ms ease, transform 160ms ease !important;
+}
+
+.VPSidebarItem.level-3 > .item > .link > .text {
+  font-size: 12.5px !important;
+  line-height: 20px !important;
+  padding: 2px 0 !important;
+  color: var(--site-muted);
+}
+
+.VPSidebarItem.level-3 > .item > .link:hover > .text {
+  color: var(--site-ink) !important;
+}
+
+.VPSidebarItem.level-3.is-active > .item > .link {
+  transform: translateX(4px);
+}
+
+.VPSidebarItem.level-3.is-active > .item > .link > .text {
   color: var(--site-ink) !important;
   font-weight: 600 !important;
 }
@@ -642,7 +755,7 @@
 /* A tiny red iris specular dot inside the glass rod — never a vertical bar */
 .reading-iris {
   position: absolute;
-  left: 16px;
+  left: var(--iris-left, 16px);
   top: 50%;
   width: 4px;
   height: 4px;
@@ -650,6 +763,7 @@
   border-radius: 50%;
   background: var(--logo-see);
   box-shadow: 0 0 8px var(--logo-see);
+  transition: left var(--manual-motion);
 }
 
 #VPSidebarNav .indicator {

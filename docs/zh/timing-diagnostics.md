@@ -165,3 +165,5 @@ app.add_plugin(
 );
 app.add_plugin(InputFeedbackPlugin::new());
 ```
+
+定位出主导耗时的帧阶段后，请对照[性能调优](tuning/index.md#measure-first)查看通用领域优化与分芯片实操指南。
