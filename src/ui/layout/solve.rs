@@ -58,7 +58,7 @@ fn solve_leaf(node: &mut LayoutNode, target: Entity) -> bool {
             if !eligible(child) {
                 return false;
             }
-            flex::layout_absolute(child, rect.x, rect.y, rect.w, rect.h);
+            flex::layout_absolute_leaf(child, rect.x, rect.y, rect.w, rect.h);
             return true;
         }
         if solve_leaf(child, target) {
@@ -71,3 +71,7 @@ fn solve_leaf(node: &mut LayoutNode, target: Entity) -> bool {
 #[cfg(test)]
 #[path = "../../../tests/unit/ui/layout/solve/tests.rs"]
 mod tests;
+
+#[cfg(kani)]
+#[path = "../../../proofs/kani/ui/layout/solve.rs"]
+mod kani_proofs;

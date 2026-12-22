@@ -1,4 +1,5 @@
 pub mod flex;
+pub(crate) mod math;
 pub mod node;
 pub(crate) mod paths;
 pub(crate) mod solve;

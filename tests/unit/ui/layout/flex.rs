@@ -846,3 +846,255 @@ fn wrapped_root_with_content_cross_size_computes_multiline_intrinsic_extent() {
     assert_eq!(wrap_col_root.rect, Rect::new(0, 0, 106, 100));
     assert_eq!(wrap_col_root.children[4].rect, Rect::new(76, 0, 30, 40));
 }
+
+#[test]
+fn flex_grow_water_filling_handles_opposing_min_max_without_overflow_or_waste() {
+    // Case 1 (overflow regression): C0 [90, 100] and C1 [0, 40] in 100px with equal grow.
+    // Freezing min and max violations simultaneously previously yielded 90 + 40 = 130 > 100.
+    // CSS Flexbox §9.7 freezes the positive-violation (min) item first -> 90 and 10.
+    let mut overflow_row = LayoutNode::new(LayoutStyle {
+        direction: FlexDirection::Row,
+        width: Dimension::px(100),
+        height: Dimension::px(20),
+        ..Default::default()
+    });
+    overflow_row.add_child(LayoutNode::new(LayoutStyle {
+        grow: Fixed::ONE,
+        min_width: Dimension::px(90),
+        max_width: Dimension::px(100),
+        height: Dimension::px(20),
+        ..Default::default()
+    }));
+    overflow_row.add_child(LayoutNode::new(LayoutStyle {
+        grow: Fixed::ONE,
+        min_width: Dimension::px(0),
+        max_width: Dimension::px(40),
+        height: Dimension::px(20),
+        ..Default::default()
+    }));
+    let allocs = crate::test_support::tracked_allocations(|| {
+        compute_layout(&mut overflow_row, 0.into(), 0.into(), 100.into(), 20.into());
+    });
+    assert_eq!(allocs, 0);
+    assert_eq!(overflow_row.children[0].rect, Rect::new(0, 0, 90, 20));
+    assert_eq!(overflow_row.children[1].rect, Rect::new(90, 0, 10, 20));
+
+    // Case 2 (wasted-space regression): C0 [60, 80] and C1 [0, 10] in 100px with equal grow.
+    // Freezing min and max simultaneously previously stopped at 60 + 10 = 70 instead of 80 + 10 = 90.
+    let mut waste_row = LayoutNode::new(LayoutStyle {
+        direction: FlexDirection::Row,
+        width: Dimension::px(100),
+        height: Dimension::px(20),
+        ..Default::default()
+    });
+    waste_row.add_child(LayoutNode::new(LayoutStyle {
+        grow: Fixed::ONE,
+        min_width: Dimension::px(60),
+        max_width: Dimension::px(80),
+        height: Dimension::px(20),
+        ..Default::default()
+    }));
+    waste_row.add_child(LayoutNode::new(LayoutStyle {
+        grow: Fixed::ONE,
+        min_width: Dimension::px(0),
+        max_width: Dimension::px(10),
+        height: Dimension::px(20),
+        ..Default::default()
+    }));
+    compute_layout(&mut waste_row, 0.into(), 0.into(), 100.into(), 20.into());
+    assert_eq!(waste_row.children[0].rect, Rect::new(0, 0, 80, 20));
+    assert_eq!(waste_row.children[1].rect, Rect::new(80, 0, 10, 20));
+
+    // Case 3 (3-child mixed): C0 [60, 60], C1 [0, 10], C2 [0, 100] in 100px -> 60, 10, 30.
+    let mut mixed_row = LayoutNode::new(LayoutStyle {
+        direction: FlexDirection::Row,
+        width: Dimension::px(100),
+        height: Dimension::px(20),
+        ..Default::default()
+    });
+    mixed_row.add_child(LayoutNode::new(LayoutStyle {
+        grow: Fixed::ONE,
+        min_width: Dimension::px(60),
+        max_width: Dimension::px(60),
+        height: Dimension::px(20),
+        ..Default::default()
+    }));
+    mixed_row.add_child(LayoutNode::new(LayoutStyle {
+        grow: Fixed::ONE,
+        min_width: Dimension::px(0),
+        max_width: Dimension::px(10),
+        height: Dimension::px(20),
+        ..Default::default()
+    }));
+    mixed_row.add_child(LayoutNode::new(LayoutStyle {
+        grow: Fixed::ONE,
+        min_width: Dimension::px(0),
+        max_width: Dimension::px(100),
+        height: Dimension::px(20),
+        ..Default::default()
+    }));
+    compute_layout(&mut mixed_row, 0.into(), 0.into(), 100.into(), 20.into());
+    assert_eq!(mixed_row.children[0].rect, Rect::new(0, 0, 60, 20));
+    assert_eq!(mixed_row.children[1].rect, Rect::new(60, 0, 10, 20));
+    assert_eq!(mixed_row.children[2].rect, Rect::new(70, 0, 30, 20));
+}
+
+#[test]
+fn flex_grow_ignores_absolute_children_and_scales_past_64_items() {
+    // 1. Absolute child with grow > 0 and bounds must not perturb flow siblings in Row or Column.
+    for direction in [FlexDirection::Row, FlexDirection::Column] {
+        let mut container = LayoutNode::new(LayoutStyle {
+            direction,
+            width: Dimension::px(100),
+            height: Dimension::px(100),
+            ..Default::default()
+        });
+        let make_flow = |min_px: i32, max_px: i32| {
+            let mut s = LayoutStyle {
+                grow: Fixed::ONE,
+                ..Default::default()
+            };
+            if direction == FlexDirection::Row {
+                s.min_width = Dimension::px(min_px);
+                s.max_width = Dimension::px(max_px);
+                s.height = Dimension::px(20);
+            } else {
+                s.min_height = Dimension::px(min_px);
+                s.max_height = Dimension::px(max_px);
+                s.width = Dimension::px(20);
+            }
+            LayoutNode::new(s)
+        };
+        let abs = LayoutNode::new(LayoutStyle {
+            position: Position::Absolute,
+            grow: Fixed::from_int(3),
+            min_width: Dimension::px(80),
+            max_width: Dimension::px(90),
+            min_height: Dimension::px(80),
+            max_height: Dimension::px(90),
+            left: Dimension::px(5),
+            top: Dimension::px(5),
+            ..Default::default()
+        });
+        container.add_child(make_flow(60, 80));
+        container.add_child(abs);
+        container.add_child(make_flow(0, 25));
+
+        compute_layout(&mut container, 0.into(), 0.into(), 100.into(), 100.into());
+        if direction == FlexDirection::Row {
+            assert_eq!(container.children[0].rect, Rect::new(0, 0, 75, 20));
+            assert_eq!(container.children[2].rect, Rect::new(75, 0, 25, 20));
+        } else {
+            assert_eq!(container.children[0].rect, Rect::new(0, 0, 20, 75));
+            assert_eq!(container.children[2].rect, Rect::new(0, 75, 20, 25));
+        }
+    }
+
+    // 2. Fallback path (> 64 children): 66 children in 2000px:
+    //    - 1 child with min=120, max=120
+    //    - 1 child with min=0, max=16
+    //    - 64 children with min=0, max=100 -> share remaining 2000 - 120 - 16 = 1864px => 29.125px each.
+    let mut large = LayoutNode::new(LayoutStyle {
+        direction: FlexDirection::Row,
+        width: Dimension::px(2000),
+        height: Dimension::px(10),
+        ..Default::default()
+    });
+    large.add_child(LayoutNode::new(LayoutStyle {
+        grow: Fixed::ONE,
+        min_width: Dimension::px(120),
+        max_width: Dimension::px(120),
+        height: Dimension::px(10),
+        ..Default::default()
+    }));
+    large.add_child(LayoutNode::new(LayoutStyle {
+        grow: Fixed::ONE,
+        min_width: Dimension::px(0),
+        max_width: Dimension::px(16),
+        height: Dimension::px(10),
+        ..Default::default()
+    }));
+    for _ in 0..64 {
+        large.add_child(LayoutNode::new(LayoutStyle {
+            grow: Fixed::ONE,
+            min_width: Dimension::px(0),
+            max_width: Dimension::px(100),
+            height: Dimension::px(10),
+            ..Default::default()
+        }));
+    }
+    let allocs = crate::test_support::tracked_allocations(|| {
+        compute_layout(&mut large, 0.into(), 0.into(), 2000.into(), 10.into());
+    });
+    assert_eq!(allocs, 0);
+    assert_eq!(large.children[0].rect.w, Fixed::from_int(120));
+    assert_eq!(large.children[1].rect.w, Fixed::from_int(16));
+    let expected = Fixed::from_f32(29.125);
+    for child in &large.children[2..] {
+        assert_eq!(child.rect.w, expected);
+    }
+}
+
+#[test]
+fn flex_shrink_exact_rational_partition_avoids_fraction_truncation_overflow() {
+    // Regression caught by Kani:
+    // C0: width=20, min=0, shrink=2 (weight=40, reducible=20)
+    // C1: width=32, min=31, shrink=2 (weight=64, reducible=1)
+    // Main container width=50 -> overflow=2.
+    // Truncated Q24.8 fraction `2 / 104 = 4/256` failed to freeze C1 (64 * 4/256 = 1.0 == red1),
+    // dropping 0.234375px of overflow on the floor. Exact rational partitioning freezes C1 at 31
+    // and shrinks C0 to 19 -> exact 50px total with zero overflow.
+    let mut row = LayoutNode::new(LayoutStyle {
+        direction: FlexDirection::Row,
+        width: Dimension::px(50),
+        height: Dimension::px(20),
+        ..Default::default()
+    });
+    row.add_child(LayoutNode::new(LayoutStyle {
+        width: Dimension::px(20),
+        min_width: Dimension::px(0),
+        height: Dimension::px(20),
+        shrink: Fixed::from_int(2),
+        ..Default::default()
+    }));
+    row.add_child(LayoutNode::new(LayoutStyle {
+        width: Dimension::px(32),
+        min_width: Dimension::px(31),
+        height: Dimension::px(20),
+        shrink: Fixed::from_int(2),
+        ..Default::default()
+    }));
+    let allocs = crate::test_support::tracked_allocations(|| {
+        compute_layout(&mut row, 0.into(), 0.into(), 50.into(), 20.into());
+    });
+    assert_eq!(allocs, 0);
+    assert_eq!(row.children[0].rect, Rect::new(0, 0, 19, 20));
+    assert_eq!(row.children[1].rect, Rect::new(19, 0, 31, 20));
+
+    // Also test saturation case (`max_reducible == overflow`) where truncated Q24.8 fraction
+    // previously left C0 at 30.015625 instead of min=30:
+    // C0: width=31, min=30, shrink=2; C1: width=32, min=31, shrink=2; container=61 (overflow=2).
+    let mut sat = LayoutNode::new(LayoutStyle {
+        direction: FlexDirection::Row,
+        width: Dimension::px(61),
+        height: Dimension::px(20),
+        ..Default::default()
+    });
+    sat.add_child(LayoutNode::new(LayoutStyle {
+        width: Dimension::px(31),
+        min_width: Dimension::px(30),
+        height: Dimension::px(20),
+        shrink: Fixed::from_int(2),
+        ..Default::default()
+    }));
+    sat.add_child(LayoutNode::new(LayoutStyle {
+        width: Dimension::px(32),
+        min_width: Dimension::px(31),
+        height: Dimension::px(20),
+        shrink: Fixed::from_int(2),
+        ..Default::default()
+    }));
+    compute_layout(&mut sat, 0.into(), 0.into(), 61.into(), 20.into());
+    assert_eq!(sat.children[0].rect, Rect::new(0, 0, 30, 20));
+    assert_eq!(sat.children[1].rect, Rect::new(30, 0, 31, 20));
+}

@@ -1,5 +1,6 @@
-use crate::types::{Dimension, Fixed, Fixed64, Rect};
+use crate::types::{Dimension, Fixed, Rect};
 
+use super::math::{self, AlignMode, JustifyMode};
 use super::node::{
     AlignItems, FlexDirection, FlexWrap, JustifyContent, LayoutFlags, LayoutNode, LayoutStyle,
     Position,
@@ -757,15 +758,14 @@ struct LineLayout {
 }
 
 fn next_line(children: &[LayoutNode], cursor: usize, axis: FlexAxis) -> Option<Line> {
-    let start = (cursor..children.len())
-        .find(|index| children[*index].style.position != Position::Absolute)?;
+    let mut start = None;
     let mut used_main = Fixed::ZERO;
     let mut natural_cross = Fixed::ZERO;
     let mut item_count = 0usize;
-    let mut end = start;
+    let mut end = 0usize;
 
-    for (index, child) in children.iter().enumerate().skip(start) {
-        if child.style.position == Position::Absolute {
+    for (index, child) in children.iter().enumerate() {
+        if index < cursor || child.style.position == Position::Absolute {
             continue;
         }
         let basis = wrap_basis_main(child, axis.is_row, axis.main_size);
@@ -777,6 +777,9 @@ fn next_line(children: &[LayoutNode], cursor: usize, axis: FlexAxis) -> Option<L
         if axis.should_wrap && item_count > 0 && candidate > axis.main_size {
             break;
         }
+        if start.is_none() {
+            start = Some(index);
+        }
         used_main = candidate;
         natural_cross = natural_cross.max(natural_cross_size(child, axis));
         item_count += 1;
@@ -784,7 +787,7 @@ fn next_line(children: &[LayoutNode], cursor: usize, axis: FlexAxis) -> Option<L
     }
 
     Some(Line {
-        start,
+        start: start?,
         end,
         item_count,
         natural_cross,
@@ -798,6 +801,42 @@ pub(super) fn layout_absolute(
     w: Fixed,
     h: Fixed,
 ) -> bool {
+    let (abs_x, abs_y, abs_w, abs_h) = resolve_absolute_box(child, x, y, w, h);
+    compute_node(child, abs_x, abs_y, abs_w, abs_h, false)
+}
+
+pub(super) fn layout_absolute_leaf(child: &mut LayoutNode, x: Fixed, y: Fixed, w: Fixed, h: Fixed) {
+    debug_assert!(child.children.is_empty());
+    let (abs_x, abs_y, abs_w, abs_h) = resolve_absolute_box(child, x, y, w, h);
+    let final_w = constrain_size(
+        abs_w,
+        child.style.min_width,
+        child.style.max_width,
+        abs_w,
+        child.intrinsic_width(),
+    );
+    let final_h = constrain_size(
+        abs_h,
+        child.style.min_height,
+        child.style.max_height,
+        abs_h,
+        child.intrinsic_height(),
+    );
+    child.rect = Rect {
+        x: abs_x,
+        y: abs_y,
+        w: final_w,
+        h: final_h,
+    };
+}
+
+fn resolve_absolute_box(
+    child: &LayoutNode,
+    x: Fixed,
+    y: Fixed,
+    w: Fixed,
+    h: Fixed,
+) -> (Fixed, Fixed, Fixed, Fixed) {
     let abs_x = x + child.style.left.resolve(w).unwrap_or(Fixed::ZERO);
     let abs_y = y + child.style.top.resolve(h).unwrap_or(Fixed::ZERO);
     let abs_w = constrain_size(
@@ -814,7 +853,7 @@ pub(super) fn layout_absolute(
         h,
         child.intrinsic_height(),
     );
-    compute_node(child, abs_x, abs_y, abs_w, abs_h, false)
+    (abs_x, abs_y, abs_w, abs_h)
 }
 
 #[inline]
@@ -831,8 +870,18 @@ fn layout_stack(node: &mut LayoutNode, inner: Rect) -> bool {
     let justify = node.style.justify;
     let align = node.style.align;
     let scrolls_x = node.flags.contains(LayoutFlags::SCROLLS_X);
+    layout_stack_children(&mut node.children, inner, justify, align, scrolls_x)
+}
+
+fn layout_stack_children(
+    children: &mut [LayoutNode],
+    inner: Rect,
+    justify: JustifyContent,
+    align: AlignItems,
+    scrolls_x: bool,
+) -> bool {
     let mut wrap_changed = false;
-    for child in &mut node.children {
+    for child in children {
         if child.style.position == Position::Absolute {
             continue;
         }
@@ -960,11 +1009,7 @@ fn layout_line(children: &mut [LayoutNode], layout: LineLayout) -> bool {
             continue;
         }
         let (main, cross) = child_size(child, layout, flex_unit, &mut shrink);
-        let item_cross_offset = match layout.align {
-            AlignItems::FlexStart | AlignItems::Stretch => Fixed::ZERO,
-            AlignItems::FlexEnd => layout.line_cross - cross,
-            AlignItems::Center => (layout.line_cross - cross) / 2,
-        };
+        let item_cross_offset = align_offset(layout.align, layout.line_cross, cross);
         let (x, y, w, h) = if axis.is_row {
             (
                 layout.inner_x + offset,
@@ -986,28 +1031,36 @@ fn layout_line(children: &mut [LayoutNode], layout: LineLayout) -> bool {
     wrap_changed
 }
 
+fn align_offset(align: AlignItems, line_cross: Fixed, item_cross: Fixed) -> Fixed {
+    let mode = match align {
+        AlignItems::FlexStart => AlignMode::FlexStart,
+        AlignItems::FlexEnd => AlignMode::FlexEnd,
+        AlignItems::Center => AlignMode::Center,
+        AlignItems::Stretch => AlignMode::Stretch,
+    };
+    Fixed::from_bits(math::align_offset_bits(
+        mode,
+        line_cross.to_bits(),
+        item_cross.to_bits(),
+    ))
+}
+
 fn justify_spacing(
     justify: JustifyContent,
     free_space: Fixed,
     item_count: usize,
 ) -> (Fixed, Fixed) {
-    match justify {
-        JustifyContent::FlexStart => (Fixed::ZERO, Fixed::ZERO),
-        JustifyContent::FlexEnd => (free_space, Fixed::ZERO),
-        JustifyContent::Center => (free_space / 2, Fixed::ZERO),
-        JustifyContent::SpaceBetween if item_count > 1 => {
-            (Fixed::ZERO, free_space / (item_count as i32 - 1))
-        }
-        JustifyContent::SpaceAround if item_count > 0 => {
-            let gap = free_space / item_count as i32;
-            (gap / 2, gap)
-        }
-        JustifyContent::SpaceEvenly => {
-            let gap = free_space / (item_count as i32 + 1);
-            (gap, gap)
-        }
-        JustifyContent::SpaceBetween | JustifyContent::SpaceAround => (Fixed::ZERO, Fixed::ZERO),
-    }
+    let mode = match justify {
+        JustifyContent::FlexStart => JustifyMode::FlexStart,
+        JustifyContent::FlexEnd => JustifyMode::FlexEnd,
+        JustifyContent::Center => JustifyMode::Center,
+        JustifyContent::SpaceBetween => JustifyMode::SpaceBetween,
+        JustifyContent::SpaceAround => JustifyMode::SpaceAround,
+        JustifyContent::SpaceEvenly => JustifyMode::SpaceEvenly,
+    };
+    let (offset_bits, gap_bits) =
+        math::justify_spacing_bits(mode, free_space.max(Fixed::ZERO).to_bits(), item_count);
+    (Fixed::from_bits(offset_bits), Fixed::from_bits(gap_bits))
 }
 
 fn child_size(
@@ -1121,9 +1174,9 @@ fn base_main_size(child: &LayoutNode, is_row: bool, main_size: Fixed, flex_unit:
 
 #[derive(Clone, Copy, Default)]
 struct ShrinkPlan {
-    fraction: Fixed,
     active_weight: Fixed,
     active_reduction: Fixed,
+    all_frozen: bool,
 }
 
 impl ShrinkPlan {
@@ -1160,12 +1213,27 @@ fn shrink_params(child: &LayoutNode, axis: FlexAxis) -> (Fixed, Fixed) {
 impl ShrinkCursor {
     fn apply(&mut self, child: &LayoutNode, axis: FlexAxis, base: Fixed) -> Fixed {
         let (factor, min) = shrink_params(child, axis);
-        if factor <= Fixed::ZERO || base <= min || self.plan.fraction <= Fixed::ZERO {
+        if factor <= Fixed::ZERO || base <= min {
+            return base;
+        }
+        let weight = base * factor;
+        if weight <= Fixed::ZERO {
+            return base;
+        }
+        if self.plan.all_frozen {
+            return min;
+        }
+        if self.plan.active_weight <= Fixed::ZERO || self.plan.active_reduction <= Fixed::ZERO {
             return base;
         }
 
-        let weight = base * factor;
-        if base - weight * self.plan.fraction < min {
+        let reducible = base - min;
+        if math::shrink_hits_floor(
+            self.plan.active_reduction.to_bits(),
+            self.plan.active_weight.to_bits(),
+            reducible.to_bits(),
+            weight.to_bits(),
+        ) {
             return min;
         }
 
@@ -1173,10 +1241,13 @@ impl ShrinkCursor {
             if self.remaining_weight <= Fixed::ZERO || weight >= self.remaining_weight {
                 self.remaining_reduction
             } else {
-                let numerator = Fixed64::from(self.remaining_reduction) * Fixed64::from(weight);
-                Fixed::from(numerator / Fixed64::from(self.remaining_weight))
+                Fixed::from_bits(math::proportional_bits(
+                    self.remaining_reduction.to_bits(),
+                    weight.to_bits(),
+                    self.remaining_weight.to_bits(),
+                ))
             }
-            .min(base - min);
+            .min(reducible);
         self.remaining_weight -= weight;
         self.remaining_reduction -= reduction;
         constrain_main(
@@ -1192,10 +1263,11 @@ fn partition_shrink(
     children: &[LayoutNode],
     axis: FlexAxis,
     flex_unit: Fixed,
-    fraction: Fixed,
+    active_reduction: Fixed,
+    active_weight: Fixed,
 ) -> (Fixed, Fixed) {
     let mut frozen_reduction = Fixed::ZERO;
-    let mut active_weight = Fixed::ZERO;
+    let mut next_weight = Fixed::ZERO;
     for child in children {
         if child.style.position == Position::Absolute {
             continue;
@@ -1209,13 +1281,22 @@ fn partition_shrink(
             continue;
         }
         let weight = base * factor;
-        if base - weight * fraction < min {
-            frozen_reduction += base - min;
+        if weight <= Fixed::ZERO {
+            continue;
+        }
+        let reducible = base - min;
+        if math::shrink_hits_floor(
+            active_reduction.to_bits(),
+            active_weight.to_bits(),
+            reducible.to_bits(),
+            weight.to_bits(),
+        ) {
+            frozen_reduction += reducible;
         } else {
-            active_weight += weight;
+            next_weight += weight;
         }
     }
-    (frozen_reduction, active_weight)
+    (frozen_reduction, next_weight)
 }
 
 fn resolve_shrink_plan(
@@ -1228,38 +1309,65 @@ fn resolve_shrink_plan(
         return ShrinkPlan::default();
     }
 
-    let (_, initial_weight) = partition_shrink(children, axis, flex_unit, Fixed::ZERO);
-    if initial_weight <= Fixed::ZERO {
+    let mut active_weight = Fixed::ZERO;
+    let mut total_reducible = Fixed::ZERO;
+    for child in children {
+        if child.style.position == Position::Absolute {
+            continue;
+        }
+        let (factor, min) = shrink_params(child, axis);
+        if factor <= Fixed::ZERO {
+            continue;
+        }
+        let base = base_main_size(child, axis.is_row, axis.main_size, flex_unit);
+        if base <= min {
+            continue;
+        }
+        let weight = base * factor;
+        if weight <= Fixed::ZERO {
+            continue;
+        }
+        active_weight += weight;
+        total_reducible += base - min;
+    }
+    if active_weight <= Fixed::ZERO {
         return ShrinkPlan::default();
     }
-
-    let mut fraction = overflow / initial_weight;
-    for _ in 0..children.len() {
-        let (frozen_reduction, active_weight) =
-            partition_shrink(children, axis, flex_unit, fraction);
-        if active_weight <= Fixed::ZERO {
-            return ShrinkPlan {
-                fraction,
-                active_weight,
-                active_reduction: (overflow - frozen_reduction).max(Fixed::ZERO),
-            };
-        }
-        let next = (overflow - frozen_reduction).max(Fixed::ZERO) / active_weight;
-        if next == fraction {
-            return ShrinkPlan {
-                fraction,
-                active_weight,
-                active_reduction: (overflow - frozen_reduction).max(Fixed::ZERO),
-            };
-        }
-        fraction = next;
+    if total_reducible <= overflow {
+        return ShrinkPlan {
+            active_weight: Fixed::ZERO,
+            active_reduction: Fixed::ZERO,
+            all_frozen: true,
+        };
     }
 
-    let (frozen_reduction, active_weight) = partition_shrink(children, axis, flex_unit, fraction);
+    let mut active_reduction = overflow;
+    for _ in 0..children.len() {
+        let (frozen_reduction, next_weight) =
+            partition_shrink(children, axis, flex_unit, active_reduction, active_weight);
+        let next_reduction = (overflow - frozen_reduction).max(Fixed::ZERO);
+        if next_weight == active_weight && next_reduction == active_reduction {
+            return ShrinkPlan {
+                active_weight,
+                active_reduction,
+                all_frozen: false,
+            };
+        }
+        if next_weight <= Fixed::ZERO || next_reduction <= Fixed::ZERO {
+            return ShrinkPlan {
+                active_weight: Fixed::ZERO,
+                active_reduction: Fixed::ZERO,
+                all_frozen: next_weight <= Fixed::ZERO,
+            };
+        }
+        active_weight = next_weight;
+        active_reduction = next_reduction;
+    }
+
     ShrinkPlan {
-        fraction,
         active_weight,
-        active_reduction: (overflow - frozen_reduction).max(Fixed::ZERO),
+        active_reduction,
+        all_frozen: false,
     }
 }
 
@@ -1273,11 +1381,40 @@ fn resolve_flex_unit(
     if grow_total <= Fixed::ZERO {
         return Fixed::ZERO;
     }
-    let mut unit = available / grow_total;
+    if children.len() <= u64::BITS as usize {
+        return resolve_flex_unit_bitmask(children, is_row, main_size, available, grow_total);
+    }
+    resolve_flex_unit_large(children, is_row, main_size, available, grow_total)
+}
+
+/// Exact CSS Flexbox §9.7 flexible-length resolution using a stack `u64` freeze mask
+/// (zero heap allocation, one division per pass, at most `children.len()` passes).
+fn resolve_flex_unit_bitmask(
+    children: &[LayoutNode],
+    is_row: bool,
+    main_size: Fixed,
+    available: Fixed,
+    grow_total: Fixed,
+) -> Fixed {
+    let mut frozen = 0u64;
+    let mut frozen_total = Fixed::ZERO;
+    let mut active_grow = grow_total;
+    let mut unit = Fixed::ZERO;
+
     for _ in 0..children.len() {
-        let mut bounded_total = Fixed::ZERO;
-        let mut active_grow = Fixed::ZERO;
-        for child in children {
+        if active_grow <= Fixed::ZERO {
+            break;
+        }
+        unit = (available - frozen_total).max(Fixed::ZERO) / active_grow;
+        let mut min_violated = 0u64;
+        let mut max_violated = 0u64;
+        let mut violation = 0i64;
+
+        for (index, child) in children.iter().enumerate() {
+            let bit = 1u64 << index;
+            if (frozen & bit) != 0 || child.style.position == Position::Absolute {
+                continue;
+            }
             let grow = effective_grow(child, is_row);
             if grow <= Fixed::ZERO {
                 continue;
@@ -1285,23 +1422,157 @@ fn resolve_flex_unit(
             let proposed = unit * grow;
             let (min, max) = main_bounds(child, is_row, main_size);
             if proposed < min {
-                bounded_total += min;
-            } else if max.is_some_and(|max| proposed > max) {
-                bounded_total += max.unwrap_or(Fixed::ZERO);
+                min_violated |= bit;
+                violation += i64::from(min.to_bits()) - i64::from(proposed.to_bits());
+            } else if let Some(max) = max
+                && proposed > max
+            {
+                max_violated |= bit;
+                violation += i64::from(max.to_bits()) - i64::from(proposed.to_bits());
+            }
+        }
+
+        let to_freeze = math::select_freeze_mask(violation, min_violated, max_violated);
+        if to_freeze == 0 {
+            break;
+        }
+        frozen |= to_freeze;
+        for (index, child) in children.iter().enumerate() {
+            if (to_freeze & (1u64 << index)) == 0 {
+                continue;
+            }
+            let grow = effective_grow(child, is_row);
+            active_grow -= grow;
+            let (min, max) = main_bounds(child, is_row, main_size);
+            frozen_total += if violation > 0 {
+                min
             } else {
+                max.unwrap_or(Fixed::ZERO)
+            };
+        }
+    }
+    unit
+}
+
+/// Zero-allocation fallback for flex lines with more than 64 children.
+fn resolve_flex_unit_large(
+    children: &[LayoutNode],
+    is_row: bool,
+    main_size: Fixed,
+    available: Fixed,
+    grow_total: Fixed,
+) -> Fixed {
+    let mut unit = available / grow_total;
+    let mut lo = Fixed::ZERO;
+    let mut hi: Option<Fixed> = None;
+
+    for _ in 0..children.len().saturating_mul(2).saturating_add(4) {
+        let mut total = Fixed::ZERO;
+        let mut bounded_total = Fixed::ZERO;
+        let mut active_grow = Fixed::ZERO;
+
+        for child in children {
+            if child.style.position == Position::Absolute {
+                continue;
+            }
+            let grow = effective_grow(child, is_row);
+            if grow <= Fixed::ZERO {
+                continue;
+            }
+            let proposed = unit * grow;
+            let (min, max) = main_bounds(child, is_row, main_size);
+            if proposed < min {
+                total += min;
+                bounded_total += min;
+            } else if let Some(max) = max
+                && proposed > max
+            {
+                total += max;
+                bounded_total += max;
+            } else {
+                total += proposed;
                 active_grow += grow;
             }
         }
-        if active_grow <= Fixed::ZERO {
-            break;
+
+        if total == available {
+            return unit;
         }
-        let next = (available - bounded_total).max(Fixed::ZERO) / active_grow;
-        if next == unit {
-            break;
+        if total < available {
+            lo = lo.max(unit);
+        } else {
+            hi = Some(hi.map_or(unit, |cur| cur.min(unit)));
+        }
+
+        let mut next = if active_grow > Fixed::ZERO {
+            (available - bounded_total).max(Fixed::ZERO) / active_grow
+        } else if total < available {
+            let mut next_up: Option<Fixed> = None;
+            for child in children {
+                if child.style.position == Position::Absolute {
+                    continue;
+                }
+                let grow = effective_grow(child, is_row);
+                if grow <= Fixed::ZERO {
+                    continue;
+                }
+                let (min, _) = main_bounds(child, is_row, main_size);
+                if unit * grow < min {
+                    let bp = min / grow;
+                    let step = if bp > unit {
+                        bp
+                    } else {
+                        Fixed::from_bits(unit.to_bits().saturating_add(1))
+                    };
+                    next_up = Some(next_up.map_or(step, |cur| cur.min(step)));
+                }
+            }
+            let Some(bp) = next_up else {
+                return unit;
+            };
+            bp
+        } else {
+            let mut next_down: Option<Fixed> = None;
+            for child in children {
+                if child.style.position == Position::Absolute {
+                    continue;
+                }
+                let grow = effective_grow(child, is_row);
+                if grow <= Fixed::ZERO {
+                    continue;
+                }
+                let (_, max) = main_bounds(child, is_row, main_size);
+                if let Some(max) = max
+                    && unit * grow > max
+                {
+                    let bp = max / grow;
+                    let step = if bp < unit {
+                        bp
+                    } else {
+                        Fixed::from_bits(unit.to_bits().saturating_sub(1)).max(Fixed::ZERO)
+                    };
+                    next_down = Some(next_down.map_or(step, |cur| cur.max(step)));
+                }
+            }
+            let Some(bp) = next_down else {
+                return unit;
+            };
+            bp
+        };
+
+        if let Some(upper) = hi {
+            if upper.to_bits() <= lo.to_bits() + 1 {
+                return lo;
+            }
+            if next <= lo || next >= upper {
+                next = Fixed::from_bits(lo.to_bits() + (upper.to_bits() - lo.to_bits()) / 2);
+            }
+        } else if next == unit {
+            return unit;
         }
         unit = next;
     }
-    unit
+    if hi.is_some() { lo } else { unit }
 }
 
 fn effective_grow(child: &LayoutNode, is_row: bool) -> Fixed {
@@ -1378,8 +1649,9 @@ fn constrain_size(
     parent: Fixed,
     intrinsic: Option<Fixed>,
 ) -> Fixed {
-    let (min, max) = constraint_bounds(min, max, parent, intrinsic);
-    size.min(max.unwrap_or(Fixed::MAX)).max(min)
+    let min_bits = resolve_constraint(min, parent, intrinsic).map(Fixed::to_bits);
+    let max_bits = resolve_constraint(max, parent, intrinsic).map(Fixed::to_bits);
+    Fixed::from_bits(math::constrain_bits(size.to_bits(), min_bits, max_bits))
 }
 
 fn constraint_bounds(
@@ -1388,11 +1660,10 @@ fn constraint_bounds(
     parent: Fixed,
     intrinsic: Option<Fixed>,
 ) -> (Fixed, Option<Fixed>) {
-    let min = resolve_constraint(min, parent, intrinsic)
-        .unwrap_or(Fixed::ZERO)
-        .max(Fixed::ZERO);
-    let max = resolve_constraint(max, parent, intrinsic).map(|max| max.max(min));
-    (min, max)
+    let min_bits = resolve_constraint(min, parent, intrinsic).map(Fixed::to_bits);
+    let max_bits = resolve_constraint(max, parent, intrinsic).map(Fixed::to_bits);
+    let (min_v, max_v) = math::constrain_bounds_bits(min_bits, max_bits);
+    (Fixed::from_bits(min_v), max_v.map(Fixed::from_bits))
 }
 
 fn resolve_constraint(
@@ -1422,3 +1693,7 @@ fn resolve_dimension(
 #[cfg(test)]
 #[path = "../../../tests/unit/ui/layout/flex.rs"]
 mod tests;
+
+#[cfg(kani)]
+#[path = "../../../proofs/kani/ui/layout/flex.rs"]
+mod kani_proofs;

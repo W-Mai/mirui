@@ -101,13 +101,16 @@ fn print_usage() {
     println!("usage: cargo xtask verify [all|verus|miri|kani]");
     println!();
     println!("Runs formal verification suites pinned in {VERSIONS_FILE}:");
-    println!("  verus  Unbounded SMT proofs for mirx geometry & RLE codec");
-    println!("  miri   Dynamic UB checks for mirx and mirui unsafe ECS/core tests");
+    println!("  verus  Unbounded SMT proofs for mirx & mirui pure math kernels");
+    println!("  miri   Dynamic UB checks for mirx and mirui unsafe ECS/layout/core tests");
     println!("  kani   Bounded model checking harnesses for mirx and mirui kernels");
 }
 
 fn cmd_verus(root: &Path, versions: &ToolVersions) -> Result {
-    println!("  → Verus ({}) — mirx proofs", versions.verus_version);
+    println!(
+        "  → Verus ({}) — mirx & mirui proofs",
+        versions.verus_version
+    );
     let verus_bin = find_verus_binary().ok_or_else(|| {
         format!(
             "verus binary not found. Set VERUS_BIN, add `verus` to PATH, or unpack {} into ~/.local/share/verus/ (requires rustup toolchain `{}`)",
@@ -135,18 +138,16 @@ fn cmd_verus(root: &Path, versions: &ToolVersions) -> Result {
         );
     }
 
-    let status = Command::new(&verus_bin)
-        .args([
-            "--crate-type=lib",
-            "--edition=2024",
-            "mirx/proofs/verus/lib.rs",
-            "--time",
-        ])
-        .current_dir(root)
-        .status()
-        .map_err(|e| format!("failed to invoke verus: {e}"))?;
-    if !status.success() {
-        return Err("verus verification failed".into());
+    for (label, root_file) in [
+        ("verus (mirx)", "mirx/proofs/verus/lib.rs"),
+        ("verus (mirui)", "proofs/verus/lib.rs"),
+    ] {
+        run_checked(
+            Command::new(&verus_bin)
+                .args(["--crate-type=lib", "--edition=2024", root_file, "--time"])
+                .current_dir(root),
+            label,
+        )?;
     }
     Ok(())
 }
@@ -237,6 +238,7 @@ fn cmd_miri(root: &Path, versions: &ToolVersions) -> Result {
                 "ecs::query::system::tests",
                 "ecs::world::",
                 "types::physical_rect::tests",
+                "ui::layout::",
             ])
             .env("PATH", &path_env)
             .current_dir(root),

@@ -197,3 +197,7 @@ impl<'a> SelectedPaths<'a> {
 #[cfg(test)]
 #[path = "../../../tests/unit/ui/layout/paths/tests.rs"]
 mod tests;
+
+#[cfg(kani)]
+#[path = "../../../proofs/kani/ui/layout/paths.rs"]
+mod kani_proofs;
