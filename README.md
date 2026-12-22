@@ -355,7 +355,6 @@ Register with `app.add_system(AnimateOpacity::system())` and `app.add_timer(adva
 | Plugin | Inserts |
 | --- | --- |
 | `AutoSuspendPlugin` | Bridges `AppSuspend` / `AppResume` into `SuspendRequest` |
-| `FrameRateCapPlugin` | `FramePacing` target-FPS sleep pacing |
 | `PerfReportPlugin` | `SystemPerfSnapshot`, `PerfResetFlag`, `on_timing` hook |
 | `FpsSummaryPlugin` | `on_timing` hook (operation wall time, phase time, callback cadence) |
 | `BudgetReportPlugin` | Rolling average / p99 budget checks with `BudgetViolation` callbacks |

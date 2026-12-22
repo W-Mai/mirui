@@ -323,7 +323,7 @@ let surface = WgpuSurface::builder()
 
 移动端自定义配置时使用 `MobileHost::new(title, move |window| MobileWgpuSurface::builder(window).msaa(Msaa::Off).build(), build_app)`（既有 `wgpu_mobile_host(title, build_app)` 使用默认值）。软件上传宿主通过 `SoftwareUploadSurface::builder(window)` 暴露同一套呈现与电源配置（因上传图像已完成光栅化而固定单重采样），并实现 `PresentationSurfaceBuilder`（`.scale_policy(...)`、`.present_filter(...)`）与 `.framebuffer_budget(...)`。
 
-呈现节拍与逻辑更新相互独立：需要限制主循环帧率（包含空闲与失败帧）时，挂载 `FrameRateCapPlugin` 即可（`std` 下自动安装单调时钟，`no_std` 下通过 `AppBuilder::clock(...)` 注册时钟）；否则原生宿主默认不限速。支持垂直同步的桌面窗口表面统一实现 `VsyncSurfaceBuilder::vsync(bool)`，Web 端沿用浏览器动画帧；呈现模式和帧率上限都不会降低渲染分辨率。GPU 表面构造器或渲染器工厂上的 `.texture_cache_budget(bytes)` 仅限制驻留的图像上传缓存（不含窗口目标与字形缓存）。抓帧与回读可能同步阻塞 GPU 管线，应排除在常规帧耗时统计之外。
+呈现节拍与逻辑更新相互独立：需要限制主循环帧率（包含空闲与失败帧）时，通过 `AppBuilder::max_fps(60)` 或运行时 `App::set_max_fps(...)` / `FpsLimit` 资源即可生效（`std` 下自动安装单调时钟与线程休眠节拍，`no_std` 下通过 `AppBuilder::clock(...)` 与 `AppBuilder::sleep(...)` 提供平台时钟和阻塞延时）；未设上限时原生宿主默认不限速。支持垂直同步的桌面窗口表面统一实现 `VsyncSurfaceBuilder::vsync(bool)`，Web 端沿用浏览器动画帧；呈现模式和帧率上限都不会降低渲染分辨率。GPU 表面构造器或渲染器工厂上的 `.texture_cache_budget(bytes)` 仅限制驻留的图像上传缓存（不含窗口目标与字形缓存）。抓帧与回读可能同步阻塞 GPU 管线，应排除在常规帧耗时统计之外。
 
 ## Android 与 iOS 移动端工程 {#android-and-ios}
 

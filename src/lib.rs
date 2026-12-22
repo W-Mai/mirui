@@ -347,11 +347,10 @@ pub mod prelude {
         SMOOTH, SNAPPY, Transition, with_transition, without_animation,
     };
     pub use crate::app::plugin::Plugin;
-    pub use crate::app::plugins::FrameRateLimit;
     pub use crate::app::{
         App, AppBuilder, AppConfig, AppConfigError, AppLayer, DefaultRenderer, EventCapacity,
-        EventCapacityError, PluginContext, ProjectiveFallbackSurface, RendererFactory, RootBuilder,
-        Runner, Setup, StepOutcome,
+        EventCapacityError, FpsLimit, PluginContext, ProjectiveFallbackSurface, RendererFactory,
+        RootBuilder, Runner, Setup, StepOutcome,
     };
     #[cfg(feature = "audio")]
     pub use crate::audio::{AudioHandle, AudioOutputState, AudioState, AudioStateSignal, MixBus};
@@ -471,9 +470,7 @@ pub mod prelude {
         pub use crate::app::plugins::AudioPlugin;
         #[cfg(feature = "gamepad")]
         pub use crate::app::plugins::GamepadPlugin;
-        pub use crate::app::plugins::{
-            AutoSuspendPlugin, FpsSummaryPlugin, FrameRateCapPlugin, InputFeedbackPlugin,
-        };
+        pub use crate::app::plugins::{AutoSuspendPlugin, FpsSummaryPlugin, InputFeedbackPlugin};
         pub use crate::core::perf;
         #[cfg(feature = "persistence")]
         pub use crate::core::persistence::PersistencePlugin;

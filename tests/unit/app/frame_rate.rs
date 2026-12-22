@@ -1,47 +1,84 @@
 use super::*;
+use crate::app::plugin::{Plugin, PluginContext};
 use core::cell::Cell;
+
 std::thread_local! {
     #[cfg_attr(target_os = "android", expect(clippy::missing_const_for_thread_local, reason = "Rust 1.97 Android TLS expansion flags an explicit const initializer"))]
     static SLEPT: Cell<u64> = const { Cell::new(0) };
 }
 
 #[test]
-fn blocking_and_host_scheduling_share_deadlines_and_reanchor_after_stalls() {
-    let mut pacing = FramePacing {
-        period_ns: 10,
-        next_tick_ns: None,
-        sleep_ns: |ns| SLEPT.set(SLEPT.get() + ns),
-    };
-    assert_eq!(pacing.remaining(100), 0);
-    pacing.complete(100, true);
-    assert_eq!(SLEPT.get(), 0);
-    assert_eq!(pacing.remaining(104), 6);
-    pacing.complete(104, true);
-    assert_eq!(SLEPT.get(), 6);
-    assert_eq!(pacing.remaining(112), 8);
-    pacing.complete(500, false);
-    assert_eq!(pacing.remaining(500), 10);
-    assert_eq!(SLEPT.get(), 6);
-    pacing.complete(510, false);
-    assert_eq!(pacing.remaining(511), 9);
+fn fps_limit_conversions_and_intervals() {
+    assert_eq!(FpsLimit::default(), FpsLimit::unlimited());
+    assert_eq!(FpsLimit::capped(0), FpsLimit::unlimited());
+    assert_eq!(FpsLimit::capped(0).fps(), None);
+    assert_eq!(FpsLimit::capped(0).frame_interval_ns(), None);
+
+    assert_eq!(FpsLimit::from(0u32), FpsLimit::unlimited());
+    assert_eq!(FpsLimit::from(60u32), FpsLimit::capped(60));
+    assert_eq!(FpsLimit::from(None), FpsLimit::unlimited());
+    assert_eq!(FpsLimit::from(Some(0)), FpsLimit::unlimited());
+    assert_eq!(FpsLimit::from(Some(60)), FpsLimit::capped(60));
+    let nz = core::num::NonZeroU32::new(90).unwrap();
+    assert_eq!(FpsLimit::from(nz), FpsLimit::capped(90));
+    assert_eq!(FpsLimit::capped(60).frame_interval_ns(), Some(16_666_666));
+
+    let mut cap = FpsLimit::unlimited();
+    cap.set(60);
+    assert_eq!(cap.fps(), Some(60));
+    cap.set(Some(30));
+    assert_eq!(cap.fps(), Some(30));
+    cap.set(None);
+    assert_eq!(cap.fps(), None);
+    cap.set(120);
+    assert_eq!(cap.fps(), Some(120));
+    cap.set(0);
+    assert_eq!(cap.fps(), None);
+    cap.set(nz);
+    assert_eq!(cap.fps(), Some(90));
+    cap.set(FpsLimit::unlimited());
+    assert_eq!(cap.fps(), None);
 }
 
 #[test]
-fn dynamic_frame_rate_limit_updates_deadlines_and_web_frame_skipping() {
-    use crate::app::App;
-
-    let mut app = App::headless(16, 16);
-    app.world.insert_resource(MonoClock::manual(0));
-    app.add_plugin(FrameRateCapPlugin::with_sleep_fn(30, |ns| {
-        SLEPT.set(SLEPT.get() + ns);
-    }));
+fn blocking_and_host_scheduling_share_deadlines_and_reanchor_after_stalls() {
+    let mut pacing = FramePacing::new(|ns| SLEPT.set(SLEPT.get() + ns));
     SLEPT.set(0);
+    assert_eq!(pacing.remaining_for(100, 10), 0);
+    pacing.complete_for(100, Some(10), true);
+    assert_eq!(SLEPT.get(), 0);
+    assert_eq!(pacing.remaining_for(104, 10), 6);
+    pacing.complete_for(104, Some(10), true);
+    assert_eq!(SLEPT.get(), 6);
+    assert_eq!(pacing.remaining_for(112, 10), 8);
+    pacing.complete_for(500, Some(10), false);
+    assert_eq!(pacing.remaining_for(500, 10), 10);
+    assert_eq!(SLEPT.get(), 6);
+    pacing.complete_for(510, Some(10), false);
+    assert_eq!(pacing.remaining_for(511, 10), 9);
+}
+
+#[test]
+fn dynamic_fps_limit_updates_deadlines_and_web_frame_skipping() {
+    use crate::app::App;
+    use crate::surface::framebuf::FramebufSurface;
+
+    SLEPT.set(0);
+    let mut app = App::builder(FramebufSurface::headless(16, 16))
+        .manual_clock()
+        .max_fps(30)
+        .sleep(|ns| {
+            SLEPT.set(SLEPT.get() + ns);
+        })
+        .build();
 
     // 30 FPS ≈ 33.33 ms period.
+    assert_eq!(app.max_fps(), Some(30));
     assert_eq!(
-        app.world.resource::<FrameRateLimit>().copied(),
-        Some(FrameRateLimit::capped(30))
+        app.world.resource::<FpsLimit>().copied(),
+        Some(FpsLimit::capped(30))
     );
+    assert_eq!(remaining(&app.world), Some(0));
     assert!(!should_skip_frame(&mut app.world));
     complete(&mut app.world, false);
     // At t = 16 ms (60Hz RAF next callback), 30 FPS cap must skip this frame.
@@ -52,53 +89,89 @@ fn dynamic_frame_rate_limit_updates_deadlines_and_web_frame_skipping() {
     assert!(!should_skip_frame(&mut app.world));
     complete(&mut app.world, false);
 
-    // Dynamically switching to 120 FPS (~8.33 ms) rebases the pending 33 ms deadline immediately.
-    app.set_frame_rate_limit(FrameRateLimit::capped(120));
-    assert_eq!(
-        app.world.resource::<FrameRateLimit>().unwrap().fps(),
-        Some(120)
-    );
+    // Dynamically switching to 120 FPS (~8.33 ms) rebases from the last anchor immediately:
+    // advancing past 8.33 ms must reach 0 remaining (no sliding-horizon stall) and must not skip.
+    app.set_max_fps(120);
+    assert_eq!(app.max_fps(), Some(120));
+    assert_eq!(app.world.resource::<FpsLimit>().unwrap().fps(), Some(120));
     assert!(remaining(&app.world).unwrap() <= 8_400_000);
+    app.advance_clock_ns(8_400_000);
+    assert_eq!(remaining(&app.world), Some(0));
+    assert!(!should_skip_frame(&mut app.world));
+    let slept_before_120 = SLEPT.get();
+    complete(&mut app.world, true);
+    assert_eq!(SLEPT.get(), slept_before_120);
 
-    // Switching to unlimited disables skipping and sleeping immediately.
-    app.set_frame_rate_limit(FrameRateLimit::unlimited());
-    assert_eq!(app.world.resource::<FrameRateLimit>().unwrap().fps(), None);
+    // Increasing FPS after elapsed time (10 -> 120 FPS after 16 ms) via direct FpsLimit
+    // mutation must neither skip RAF nor sleep in blocking complete().
+    app.world.resource_mut::<FpsLimit>().unwrap().set(10);
+    app.advance_clock_ns(16_000_000);
+    app.world.resource_mut::<FpsLimit>().unwrap().set(120);
+    assert_eq!(remaining(&app.world), Some(0));
+    assert!(!should_skip_frame(&mut app.world));
+    let slept_before_raise = SLEPT.get();
+    complete(&mut app.world, true);
+    assert_eq!(SLEPT.get(), slept_before_raise);
+
+    // Switching capped -> unlimited -> capped without an intervening tick resets the anchor cleanly.
+    app.set_max_fps(10);
+    complete(&mut app.world, false);
+    app.advance_clock_ns(2_000_000);
+    app.set_max_fps(None);
+    assert_eq!(remaining(&app.world), None);
+    app.set_max_fps(5);
+    assert_eq!(remaining(&app.world), Some(0));
+
+    // Switching to unlimited disables skipping and sleeping immediately,
+    // and remaining() returns None so host loops fall back to native refresh pacing.
+    app.set_max_fps(None);
+    assert_eq!(app.max_fps(), None);
+    assert_eq!(app.world.resource::<FpsLimit>().unwrap().fps(), None);
     assert_eq!(
         app.world
-            .resource::<FrameRateLimit>()
+            .resource::<FpsLimit>()
             .unwrap()
             .frame_interval_ns(),
         None
     );
     assert!(!should_skip_frame(&mut app.world));
-    assert_eq!(remaining(&app.world), Some(0));
+    assert_eq!(remaining(&app.world), None);
     let before = SLEPT.get();
     complete(&mut app.world, true);
     assert_eq!(SLEPT.get(), before);
 }
 
 #[test]
-fn zero_fps_constructors_yield_unlimited_without_panicking_and_pace_with_zero_allocs() {
+fn zero_and_none_builder_limits_yield_unlimited_and_pace_with_zero_allocs() {
     use crate::app::App;
+    use crate::surface::framebuf::FramebufSurface;
 
-    assert_eq!(FrameRateLimit::capped(0), FrameRateLimit::unlimited());
-    assert_eq!(FrameRateLimit::capped(0).fps(), None);
-    assert_eq!(FrameRateLimit::capped(0).frame_interval_ns(), None);
+    let app_none = App::builder(FramebufSurface::headless(16, 16))
+        .manual_clock()
+        .max_fps(None)
+        .sleep(|_| {})
+        .build();
+    assert_eq!(app_none.max_fps(), None);
+    assert_eq!(remaining(&app_none.world), None);
 
-    let mut app = App::headless(16, 16);
-    app.world.insert_resource(MonoClock::manual(0));
-    app.add_plugin(FrameRateCapPlugin::with_sleep_fn(0, |_| {}));
+    let mut app = App::builder(FramebufSurface::headless(16, 16))
+        .manual_clock()
+        .max_fps(0)
+        .sleep(|_| {})
+        .build();
+    assert_eq!(app.max_fps(), None);
     assert_eq!(
-        app.world.resource::<FrameRateLimit>().copied(),
-        Some(FrameRateLimit::unlimited())
+        app.world.resource::<FpsLimit>().copied(),
+        Some(FpsLimit::unlimited())
     );
-    assert_eq!(remaining(&app.world), Some(0));
+    assert_eq!(remaining(&app.world), None);
 
     let allocs = crate::test_support::tracked_allocations(|| {
-        app.set_frame_rate_limit(FrameRateLimit::capped(60));
+        app.set_max_fps(60);
+        assert_eq!(app.max_fps(), Some(60));
         assert_eq!(
             app.world
-                .resource::<FrameRateLimit>()
+                .resource::<FpsLimit>()
                 .unwrap()
                 .frame_interval_ns(),
             Some(16_666_666)
@@ -110,13 +183,76 @@ fn zero_fps_constructors_yield_unlimited_without_panicking_and_pace_with_zero_al
         app.advance_clock_ns(10_000_000);
         assert!(!should_skip_frame(&mut app.world));
         complete(&mut app.world, false);
-        app.set_frame_rate_limit(FrameRateLimit::unlimited());
+        app.set_max_fps(None);
+        assert_eq!(remaining(&app.world), None);
         complete(&mut app.world, false);
     });
     assert_eq!(
         allocs, 0,
-        "FrameRateLimit pacing and updates must allocate 0 bytes"
+        "FpsLimit pacing and updates must allocate 0 bytes"
     );
+}
+
+#[cfg(feature = "std")]
+#[derive(Default)]
+struct CapSchedule {
+    step: u32,
+}
+
+#[cfg(feature = "std")]
+#[crate::system]
+fn mutate_fps_limit_from_system(schedule: res!(mut CapSchedule), cap: res!(mut FpsLimit)) {
+    schedule.step += 1;
+    match schedule.step {
+        1 => cap.set(30),
+        2 => cap.set(None),
+        3 => cap.set(0),
+        4 => cap.set(FpsLimit::capped(60)),
+        _ => cap.set(FpsLimit::unlimited()),
+    }
+}
+
+#[cfg(feature = "std")]
+#[test]
+fn system_can_mutate_fps_limit_resource_without_upfront_configuration() {
+    use crate::app::App;
+    use crate::surface::framebuf::FramebufSurface;
+
+    let mut app = App::builder(FramebufSurface::headless(16, 16))
+        .manual_clock()
+        .build();
+    app.add_resource(CapSchedule::default());
+    app.add_system(mutate_fps_limit_from_system::system());
+    app.spawn_root().id();
+
+    // Default std app has FramePacing installed, yet remaining() is None while unlimited.
+    assert_eq!(app.max_fps(), None);
+    assert_eq!(remaining(&app.world), None);
+
+    // Tick 1: system sets cap to 30 FPS.
+    app.try_step().unwrap();
+    assert_eq!(app.max_fps(), Some(30));
+    assert!(remaining(&app.world).unwrap() > 30_000_000);
+
+    // Tick 2: system clears cap with None -> remaining() immediately returns None.
+    app.try_step().unwrap();
+    assert_eq!(app.max_fps(), None);
+    assert_eq!(remaining(&app.world), None);
+
+    // Tick 3: system clears cap with 0 -> still unlimited.
+    app.try_step().unwrap();
+    assert_eq!(app.max_fps(), None);
+    assert_eq!(remaining(&app.world), None);
+
+    // Tick 4: system sets cap to 60 FPS -> remaining() reports active ~16.6 ms deadline.
+    app.try_step().unwrap();
+    assert_eq!(app.max_fps(), Some(60));
+    assert!(remaining(&app.world).unwrap() > 15_000_000);
+
+    // Tick 5: system resets with FpsLimit::unlimited().
+    app.try_step().unwrap();
+    assert_eq!(app.max_fps(), None);
+    assert_eq!(remaining(&app.world), None);
 }
 
 #[derive(Default)]
@@ -215,17 +351,21 @@ fn app_request_exit_terminates_next_step() {
 
 #[cfg(feature = "std")]
 #[test]
-fn set_frame_rate_limit_installs_default_pacing_without_plugin_on_std() {
+fn set_max_fps_uses_default_pacing_with_zero_allocs_on_std() {
     use crate::app::App;
 
     let mut app = App::headless(16, 16);
     app.world.insert_resource(MonoClock::manual(0));
 
-    // Works out of the box without adding FrameRateCapPlugin.
-    app.set_frame_rate_limit(FrameRateLimit::capped(30));
+    // Unlimited by default even though FramePacing is installed on std.
+    assert_eq!(app.max_fps(), None);
+    assert_eq!(remaining(&app.world), None);
+
+    app.set_max_fps(30);
+    assert_eq!(app.max_fps(), Some(30));
     assert_eq!(
-        app.world.resource::<FrameRateLimit>().copied(),
-        Some(FrameRateLimit::capped(30))
+        app.world.resource::<FpsLimit>().copied(),
+        Some(FpsLimit::capped(30))
     );
     assert!(!should_skip_frame(&mut app.world));
     complete(&mut app.world, false);
@@ -235,9 +375,10 @@ fn set_frame_rate_limit_installs_default_pacing_without_plugin_on_std() {
 
     // Subsequent updates and pacing ticks allocate 0 bytes.
     let allocs = crate::test_support::tracked_allocations(|| {
-        app.set_frame_rate_limit(FrameRateLimit::capped(60));
+        app.set_max_fps(60);
         complete(&mut app.world, false);
-        app.set_frame_rate_limit(FrameRateLimit::unlimited());
+        app.set_max_fps(None);
+        assert_eq!(remaining(&app.world), None);
         complete(&mut app.world, false);
     });
     assert_eq!(allocs, 0);

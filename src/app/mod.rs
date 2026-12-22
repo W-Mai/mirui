@@ -1,6 +1,8 @@
 mod config;
 pub use config::{AppBuilder, AppConfig, AppConfigError};
 mod frame;
+pub(crate) mod frame_rate;
+pub use frame_rate::FpsLimit;
 pub mod lifecycle;
 #[cfg(all(feature = "wgpu", any(target_os = "android", target_os = "ios")))]
 pub(crate) mod mobile_host;
@@ -847,20 +849,20 @@ impl<B: Surface, F: RendererFactory<B>> App<B, F> {
             .unwrap_or_default()
     }
 
-    /// Update the runtime frame-rate limit read by frame pacing.
+    /// Update the runtime frame-rate cap read by frame pacing.
     ///
-    /// Updates the existing [`FrameRateLimit`][crate::app::plugins::FrameRateLimit]
-    /// resource in place when present, or inserts it otherwise. On `std`
-    /// targets, installs default thread-sleep pacing automatically if
-    /// [`FrameRateCapPlugin`][crate::app::plugins::FrameRateCapPlugin] was not
-    /// added explicitly; on `no_std` targets, install
-    /// `FrameRateCapPlugin::with_sleep_fn(...)` to supply a platform delay.
-    pub fn set_frame_rate_limit(
-        &mut self,
-        limit: crate::app::plugins::FrameRateLimit,
-    ) -> &mut Self {
-        plugins::frame_rate::set_limit(&mut self.world, limit);
+    /// Accepts a non-zero FPS (`60`), `0` or `None` for unlimited, or an
+    /// explicit [`FpsLimit`]. Updates the [`FpsLimit`] resource in place with
+    /// zero heap allocations. On `no_std` targets, configure a delay function
+    /// through [`AppBuilder::sleep`] for blocking pacing.
+    pub fn set_max_fps(&mut self, limit: impl Into<FpsLimit>) -> &mut Self {
+        frame_rate::set_limit(&mut self.world, limit.into());
         self
+    }
+
+    /// Current frame-rate cap in frames per second, or `None` when unlimited.
+    pub fn max_fps(&self) -> Option<u32> {
+        self.world.resource::<FpsLimit>().and_then(FpsLimit::fps)
     }
 
     fn install_view_systems(&mut self) {

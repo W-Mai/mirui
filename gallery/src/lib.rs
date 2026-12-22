@@ -665,9 +665,7 @@ where
             .ok()
             .and_then(|s| s.parse::<u32>().ok())
             .unwrap_or(120);
-        if cap > 0 {
-            app.add_plugin(mirui::app::plugins::FrameRateCapPlugin::new(cap));
-        }
+        app.set_max_fps(cap);
     }
 
     let root = {

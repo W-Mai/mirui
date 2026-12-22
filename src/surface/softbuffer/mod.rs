@@ -382,8 +382,8 @@ fn scale_from_f64(scale: f64) -> Fixed {
 /// leaking any `winit` types in its public API. Implements [`WindowSurfaceBuilder`]
 /// for shared window options and exposes [`SoftbufferHost::redraw_strategy`] for
 /// dirty-region batching. Active animations automatically pace to the live monitor
-/// refresh rate; install [`crate::app::plugins::FrameRateCapPlugin`] to impose an
-/// explicit frame-rate cap.
+/// refresh rate; configure [`crate::app::AppBuilder::max_fps`] or
+/// [`crate::app::App::set_max_fps`] to impose an explicit frame-rate cap.
 #[derive(Clone, Debug)]
 #[must_use]
 pub struct SoftbufferHost {

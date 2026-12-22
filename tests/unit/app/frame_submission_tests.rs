@@ -94,20 +94,27 @@ fn marker() {
     };
 }
 
-fn fixture() -> (App<CheckedSurface>, Entity) {
-    let mut app = App::new(CheckedSurface {
+fn fixture_with(
+    configure: impl FnOnce(AppBuilder<CheckedSurface>) -> AppBuilder<CheckedSurface>,
+) -> (App<CheckedSurface>, Entity) {
+    let mut app = configure(App::builder(CheckedSurface {
         pixels: FramebufSurface::new(40, 30, |_, _| {}),
         fail: None,
         trace: Vec::new(),
         invalid: true,
         transient: false,
-    });
+    }))
+    .build();
     let root = app.spawn_root().id();
     app.compose(root, marker());
     let node = app.world.find_by_id("marker").unwrap();
     app.render().unwrap();
     app.backend.trace.clear();
     (app, node)
+}
+
+fn fixture() -> (App<CheckedSurface>, Entity) {
+    fixture_with(|builder| builder)
 }
 
 #[derive(Default)]
@@ -261,11 +268,12 @@ fn operation_wall_includes_business_hooks_but_excludes_reporting_and_pacing() {
         }
     }
     NOW.set(0);
-    let (mut app, _) = fixture();
+    let (mut app, _) = fixture_with(|builder| {
+        builder.max_fps(60).sleep(|ns| {
+            NOW.set(NOW.get() + ns);
+        })
+    });
     app.add_plugin(AdvanceClock);
-    app.add_plugin(plugins::FrameRateCapPlugin::with_sleep_fn(60, |millis| {
-        NOW.set(NOW.get() + millis * 1_000_000);
-    }));
     for _ in 0..2 {
         app.backend.invalid = true;
         app.tick();
@@ -389,17 +397,18 @@ fn count_ticks(count: res!(mut TickCount)) {
 
 #[test]
 fn pacing_covers_idle_failed_and_successful_ticks_without_stopping_systems() {
-    let (mut app, node) = fixture();
+    let (mut app, node) = fixture_with(|builder| {
+        builder.max_fps(100).sleep(|ns| {
+            NOW.set(NOW.get() + ns);
+            SLEEPS.set(SLEEPS.get() + 1);
+        })
+    });
     NOW.set(0);
     SLEEPS.set(0);
     app.world
         .insert_resource(crate::ecs::MonoClock::new(|| NOW.get()));
     app.world.insert_resource(TickCount::default());
     app.add_system(count_ticks::system());
-    app.add_plugin(plugins::FrameRateCapPlugin::with_sleep_fn(100, |ns| {
-        NOW.set(NOW.get() + ns);
-        SLEEPS.set(SLEEPS.get() + 1);
-    }));
     app.tick();
     assert_eq!(SLEEPS.get(), 0);
     app.tick();
@@ -417,16 +426,16 @@ fn pacing_covers_idle_failed_and_successful_ticks_without_stopping_systems() {
 
 #[test]
 fn host_updates_and_platform_redraws_do_not_advance_each_other() {
-    let (mut app, _) = fixture();
-    // Explicitly test pacing with no clock installed before attaching the mock clock.
-    app.world.remove_resource::<crate::ecs::MonoClock>();
+    let (mut app, _) = fixture_with(|builder| {
+        builder
+            .without_clock()
+            .sleep(|_| panic!("host must not sleep"))
+    });
     NOW.set(0);
     app.world.insert_resource(TickCount::default());
     app.add_system(count_ticks::system());
     assert_eq!(app.tick_wait_ns(), None);
-    app.add_plugin(plugins::FrameRateCapPlugin::with_sleep_fn(100, |_| {
-        panic!("host must not sleep")
-    }));
+    app.set_max_fps(100);
     assert_eq!(app.tick_wait_ns(), None);
     app.world
         .insert_resource(crate::ecs::MonoClock::new(|| NOW.get()));

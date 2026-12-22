@@ -356,7 +356,6 @@ fn advance(counter: model!(Counter)) {
 | --- | --- |
 | `StdInstantClockPlugin` | `MonoClock` 单调时钟资源（`std`） |
 | `AutoSuspendPlugin` | 将 `AppSuspend` / `AppResume` 桥接为 `SuspendRequest` |
-| `FrameRateCapPlugin` | 注入 `FramePacing`，按目标帧率休眠节拍 |
 | `PerfReportPlugin` | `SystemPerfSnapshot`、`PerfResetFlag` 与 `on_timing` 钩子 |
 | `FpsSummaryPlugin` | `on_timing` 帧耗时统计（阶段耗时、壁钟时间、回调节奏） |
 | `BudgetReportPlugin` | 周期核对平均 / p99 耗时并在超限时触发 `BudgetViolation` 回调 |

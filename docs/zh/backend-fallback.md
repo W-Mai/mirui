@@ -116,7 +116,7 @@ let fallback = ProjectiveFallback::borrowed_with(&mut bytes, requirements)?;
 
 保留 SDL 目标遵循原生目标 Alpha 与回退规则：非 `SourceOver` 合成需要已配置的 `SdlGpuRendererFactory::projective_fallback`（或 `AppBuilder::projective_fallback`）工作区，容量不足返回错误且不接受该帧。在输入事件之前探测到的窗口尺寸变化会在绘制前返回 `SurfaceUnavailable`、更新视口，并在重试时要求完整重构。
 
-`FrameRateCapPlugin` 在平台维护后限制逻辑 tick 频率（含空闲 tick 与失败绘制），依赖 `MonoClock`（未装插件或时钟时无隐式帧率上限）。移动端宿主将其截止时间用于事件循环等待，并独立于窗口重绘请求运行系统，平台重绘不会让系统多跑一轮；Web 端沿用浏览器动画帧调度。
+通过 `AppBuilder::max_fps(...)`、`App::set_max_fps(...)` 或 `FpsLimit` 资源设置的帧率上限会在平台维护后限制逻辑 tick 频率（含空闲 tick 与失败绘制），依赖 `MonoClock`（`std` 下自动启用休眠节拍，`no_std` 下通过 `AppBuilder::sleep(...)` 提供延时；未设上限或未安装时钟时无隐式帧率上限）。移动端宿主将其截止时间用于事件循环等待，并独立于窗口重绘请求运行系统，平台重绘不会让系统多跑一轮；Web 端沿用浏览器动画帧调度并在超频回调时跳过多余帧。
 
 SDL 与 WGPU 的设备、呈现、多重采样与上传缓存配置见[环境搭建与多端工程](quickstart.md#desktop-sdl)。软件上传宿主通过 `PresentationSurfaceBuilder`（`.scale_policy(...)` 与 `.present_filter(...)`）配置光栅分辨率与呈现过滤，通过 `.framebuffer_budget(...)` 限制 CPU 像素存储，两者独立于 GPU 呈现延迟与上传缓存。
 

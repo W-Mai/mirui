@@ -370,16 +370,18 @@ fn app_setters_chain_and_preludes_cover_authoring_and_backends() {
                 .fonts(FontManager::new(MaxSize::Unbound, Font::default()))
                 .plugin(NoopPlugin)
                 .plugin(mirui::prelude::plugin::AutoSuspendPlugin)
-                .plugin(mirui::prelude::plugin::FrameRateCapPlugin::with_sleep_fn(
-                    60,
-                    |_| {},
-                ))
+                .max_fps(60)
+                .sleep(|_| {})
                 .affine()
                 .build();
+            let _: FpsLimit = FpsLimit::capped(60);
+            assert_eq!(app.max_fps(), Some(60));
             let root = app.spawn_root().id();
             app.set_fonts(FontManager::new(MaxSize::Unbound, Font::default()))
                 .set_motion_policy(MotionPolicy::Reduced)
+                .set_max_fps(None)
                 .set_root(root);
+            assert_eq!(app.max_fps(), None);
             assert_eq!(app.motion_policy(), MotionPolicy::Reduced);
             assert_eq!(app.root(), Some(root));
             assert!(!SwRasterizer::AFFINE.supports_projective());

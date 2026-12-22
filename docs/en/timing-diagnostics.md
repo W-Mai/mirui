@@ -162,21 +162,21 @@ Linux, Android, macOS and iOS use `CLOCK_THREAD_CPUTIME_ID`; Windows adds the cu
 
 Observer records are delivered by a later drain. Exporting only observer records does not generate another observer report. Stopping and draining exports the known tail, but the last sink call itself has no later observation; metadata states that this tail is uncovered. Recorder append, clock reads and probe branches inside business operations remain included in instrumented measurements and require matched enabled/disabled runs to quantify.
 
-## Lifecycle, frame pacing, and feedback plugins {#lifecycle-budget-plugins}
+## Frame pacing and operational plugins {#lifecycle-budget-plugins}
+
+Frame-rate capping is built into core `App`: set an initial cap with `AppBuilder::max_fps(60)` (supplying `.sleep(my_sleep_ns)` on `no_std`), or adjust it at runtime via `app.set_max_fps(...)` or the `FpsLimit` resource (`cap.set(30)` / `cap.set(None)`) so `App::tick` sleeps the remaining frame budget after platform maintenance (including idle and failed ticks).
 
 Beyond timing capture, `mirui::app::plugins` provides opt-in operational plugins that share the same zero-overhead hook lifecycle:
 
 | Plugin | Purpose | Configuration |
 | --- | --- | --- |
 | **`AutoSuspendPlugin`** | Bridges backend `InputEvent::AppSuspend` / `AppResume` into `SuspendRequest` so `App::tick` pauses and resumes rendering cleanly on mobile and handheld hosts. | `app.add_plugin(AutoSuspendPlugin)` |
-| **`FrameRateCapPlugin`** | Installs `FramePacing` so `App::tick` sleeps the remaining frame budget after platform maintenance (including idle and failed ticks). | `FrameRateCapPlugin::new(60)` on `std`, or `FrameRateCapPlugin::with_sleep_fn(60, my_sleep_ns)` on `no_std` |
 | **`BudgetReportPlugin`** | Checks rolling average and p99 frame times every `N` operations and delivers a `BudgetViolation` callback when limits are exceeded. | `BudgetReportPlugin::new(60).with_avg_budget(8_000_000).with_p99_budget(16_000_000).with_sink(on_violation)` |
 | **`InputFeedbackPlugin`** | Adds opt-in pointer cursor (`OverlayCursor`) and rotary encoder (`OverlayRotary`) visual feedback overlays driven by `PointerCursor` and rotary events. | `app.add_plugin(InputFeedbackPlugin::new())` |
 
 ```rust,ignore
 use mirui::app::plugins::{
-    AutoSuspendPlugin, BudgetReportPlugin, BudgetViolation, FrameRateCapPlugin,
-    InputFeedbackPlugin,
+    AutoSuspendPlugin, BudgetReportPlugin, BudgetViolation, InputFeedbackPlugin,
 };
 
 fn on_budget_overrun(v: BudgetViolation) {
@@ -186,8 +186,8 @@ fn on_budget_overrun(v: BudgetViolation) {
     );
 }
 
+app.set_max_fps(60);
 app.add_plugin(AutoSuspendPlugin);
-app.add_plugin(FrameRateCapPlugin::new(60));
 app.add_plugin(
     BudgetReportPlugin::new(120)
         .with_avg_budget(8_000_000)

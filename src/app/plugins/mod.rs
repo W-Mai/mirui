@@ -4,7 +4,6 @@ pub mod auto_suspend;
 pub mod budget;
 pub mod cache_report;
 pub mod fps_summary;
-pub mod frame_rate;
 #[cfg(feature = "gamepad")]
 pub mod gamepad;
 pub mod image_resources;
@@ -23,7 +22,6 @@ pub use auto_suspend::AutoSuspendPlugin;
 pub use budget::{BudgetReportPlugin, BudgetViolation};
 pub use cache_report::{CacheReport, CacheReportPlugin};
 pub use fps_summary::{FpsSummary, FpsSummaryPlugin};
-pub use frame_rate::{FrameRateCapPlugin, FrameRateLimit};
 #[cfg(feature = "gamepad")]
 pub use gamepad::GamepadPlugin;
 pub use image_resources::ImageResourcesPlugin;

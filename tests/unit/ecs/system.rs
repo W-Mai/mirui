@@ -336,10 +336,6 @@ fn plugins_declare_inserts_section() {
             include_str!("../../../src/app/plugins/fps_summary.rs"),
         ),
         (
-            "frame_rate",
-            include_str!("../../../src/app/plugins/frame_rate.rs"),
-        ),
-        (
             "gamepad",
             include_str!("../../../src/app/plugins/gamepad.rs"),
         ),

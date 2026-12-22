@@ -189,6 +189,8 @@ pub struct AppBuilder<B: Surface, F = UseDefaultRenderer> {
     fonts: Option<FontManager>,
     theme: Option<Theme>,
     clock: ClockSelection,
+    fps_limit: FpsLimit,
+    sleep_ns: Option<fn(u64)>,
     default_systems: bool,
     plugins: Vec<Box<dyn Plugin>>,
 }
@@ -213,6 +215,8 @@ impl<B: Surface> App<B> {
             fonts: None,
             theme: None,
             clock: ClockSelection::Auto,
+            fps_limit: FpsLimit::unlimited(),
+            sleep_ns: None,
             default_systems: true,
             plugins: Vec::new(),
         }
@@ -229,6 +233,8 @@ impl<B: Surface, F> AppBuilder<B, F> {
             fonts: self.fonts,
             theme: self.theme,
             clock: self.clock,
+            fps_limit: self.fps_limit,
+            sleep_ns: self.sleep_ns,
             default_systems: self.default_systems,
             plugins: self.plugins,
         }
@@ -275,6 +281,26 @@ impl<B: Surface, F> AppBuilder<B, F> {
     /// so `app.tick()` steps at a fixed 16 ms until `advance_ms` lazily starts a manual clock).
     pub fn without_clock(mut self) -> Self {
         self.clock = ClockSelection::None;
+        self
+    }
+
+    /// Set the initial frame-rate cap.
+    ///
+    /// Accepts a non-zero FPS (`60`), `0` or `None` for unlimited, or an
+    /// explicit [`FpsLimit`]. Defaults to [`FpsLimit::unlimited`]. Update at
+    /// runtime through [`App::set_max_fps`] or the [`FpsLimit`] resource.
+    pub fn max_fps(mut self, limit: impl Into<FpsLimit>) -> Self {
+        self.fps_limit = limit.into();
+        self
+    }
+
+    /// Bind a custom blocking sleep function (in nanoseconds) for frame pacing.
+    ///
+    /// On `std` targets, `AppBuilder` installs thread-sleep pacing automatically;
+    /// on `no_std` targets (or deterministic tests), pass a platform delay
+    /// (`embassy::time::Timer`, `Ets::delay_us`, FreeRTOS `vTaskDelay`).
+    pub fn sleep(mut self, sleep_ns: fn(u64)) -> Self {
+        self.sleep_ns = Some(sleep_ns);
         self
     }
 
@@ -354,6 +380,8 @@ impl<B: Surface, F: ResolveRenderer<B>> AppBuilder<B, F> {
             fonts,
             theme,
             clock,
+            fps_limit,
+            sleep_ns,
             default_systems,
             plugins,
         } = self;
@@ -427,6 +455,7 @@ impl<B: Surface, F: ResolveRenderer<B>> AppBuilder<B, F> {
                 world.insert_resource(MonoClock::new(now_ns));
             }
         }
+        frame_rate::install(&mut world, fps_limit, sleep_ns);
         if let Some(limits) = events {
             crate::input::event::runtime::initialize_configured(&mut world, limits)
                 .map_err(AppConfigError::Event)?;

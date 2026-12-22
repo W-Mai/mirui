@@ -1,6 +1,6 @@
 #[cfg(all(target_arch = "wasm32", feature = "web-canvas"))]
 use super::web_runner;
-use super::{App, plugins};
+use super::{App, frame_rate};
 use crate::ecs::{FrameOperation, FramePhase, TimingOutcome};
 use crate::input::event::gesture::GestureSystem;
 use crate::render::RenderError;
@@ -263,7 +263,7 @@ impl<B: Surface, F: RendererFactory<B>> App<B, F> {
             result
         });
         if !matches!(outcome, Ok(StepOutcome::Quit)) {
-            plugins::frame_rate::complete(&mut self.world, pace);
+            frame_rate::complete(&mut self.world, pace);
         }
         outcome
     }
@@ -430,7 +430,7 @@ impl<B: Surface, F: RendererFactory<B>> App<B, F> {
             false
         });
         if !quit {
-            plugins::frame_rate::complete(&mut self.world, false);
+            frame_rate::complete(&mut self.world, false);
         }
         quit
     }
@@ -566,7 +566,7 @@ impl<B: Surface, F: RendererFactory<B>> App<B, F> {
         all(feature = "wgpu", any(target_os = "android", target_os = "ios"))
     ))]
     pub(crate) fn tick_wait_ns(&self) -> Option<u64> {
-        plugins::frame_rate::remaining(&self.world)
+        frame_rate::remaining(&self.world)
     }
 
     fn snapshot_system_perf(&mut self) {
@@ -678,7 +678,7 @@ impl<B: Surface, F: RendererFactory<B>> Runner<B, F> {
                     input.take();
                     return;
                 }
-                if !plugins::frame_rate::should_skip_frame(&mut app.world) && app.tick() {
+                if !frame_rate::should_skip_frame(&mut app.world) && app.tick() {
                     input.take();
                     return;
                 }

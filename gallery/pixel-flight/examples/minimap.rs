@@ -1,4 +1,3 @@
-use mirui::app::plugins::FrameRateCapPlugin;
 use mirui::prelude::*;
 use mirui::surface::sdl::SdlSurface;
 use mirui::ui::IgnoreHitTest;
@@ -29,8 +28,9 @@ fn minimap(game: model!(FlightModel)) -> Entity {
 
 fn main() {
     let mut app =
-        App::new(SdlSurface::new("Pixel Flight · Minimap", 720, 480).expect("SDL surface"));
-    app.add_plugin(FrameRateCapPlugin::new(60));
+        App::builder(SdlSurface::new("Pixel Flight · Minimap", 720, 480).expect("SDL surface"))
+            .max_fps(60)
+            .build();
     let root = app.spawn_root().id();
     let game = mirui_pixel_flight::setup_app(&mut app, root);
     app.compose(root, minimap(game));

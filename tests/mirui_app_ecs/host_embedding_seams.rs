@@ -2,7 +2,6 @@ use std::time::{Duration, Instant};
 
 use mirui::app::App;
 use mirui::app::lifecycle::SuspendRequest;
-use mirui::app::plugins::FrameRateCapPlugin;
 use mirui::ecs::{DeltaTimeMs, MonoClock};
 use mirui::input::event::dispatch_input;
 use mirui::input::event::focus::FocusState;
@@ -180,7 +179,7 @@ fn hidden_transparent_root_clears_to_transparent_not_surface() {
 fn app_step_is_non_blocking_when_suspended_or_frame_capped() {
     let mut app = App::headless(16, 16);
     app.add_resource(MonoClock::from_time_source());
-    app.add_plugin(FrameRateCapPlugin::new(10));
+    app.set_max_fps(10);
     app.spawn_root().id();
     app.step();
 

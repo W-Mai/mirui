@@ -131,21 +131,21 @@ Linux、Android、macOS 与 iOS 使用 `CLOCK_THREAD_CPUTIME_ID`，Windows 汇�
 
 观察者记录由后续排空交付；仅导出观察者记录本身不会再次触发新一轮观察者报告。停止并最终排空会导出已知尾部，但最后一次 sink 调用本身无法被后续观察覆盖（元数据会显式标注该未覆盖尾部）。业务操作内部的记录追加、时钟读取与探针分支仍包含在插桩测量结果中，需要通过开关对照运行来量化。
 
-## 生命周期、帧率节流与交互反馈插件 {#lifecycle-budget-plugins}
+## 帧率节流与运维插件 {#lifecycle-budget-plugins}
+
+帧率上限内置于核心 `App`：构造期调用 `AppBuilder::max_fps(60)`（`no_std` 额外通过 `.sleep(my_sleep_ns)` 传入平台延时），运行时可通过 `app.set_max_fps(...)` 或在系统/事件中修改 `FpsLimit` 资源（如 `cap.set(30)` / `cap.set(None)`）动态调整，令 `App::tick` 在平台维护之后休眠剩余帧预算（含空闲与失败 tick）。
 
 除耗时统计外，`mirui::app::plugins` 还提供一组默认关闭、按需挂载的运行时控制插件：
 
 | 插件 | 职责 | 接入方式 |
 | --- | --- | --- |
 | **`AutoSuspendPlugin`** | 将后端的 `InputEvent::AppSuspend` / `AppResume` 转为 `SuspendRequest`，让 `App::tick` 在移动端或掌机切入后台时自动暂停/恢复渲染。 | `app.add_plugin(AutoSuspendPlugin)` |
-| **`FrameRateCapPlugin`** | 挂载 `FramePacing`，让 `App::tick` 在平台维护之后休眠剩余帧预算（包含空闲与失败 tick），将主循环稳定在目标帧率上限。 | `std` 环境使用 `FrameRateCapPlugin::new(60)`；`no_std` 环境使用 `FrameRateCapPlugin::with_sleep_fn(60, my_sleep_ns)` |
 | **`BudgetReportPlugin`** | 每 `N` 次操作核对一次平均耗时与 p99 耗时，超出预算阈值时触发 `BudgetViolation` 回调告警。 | `BudgetReportPlugin::new(60).with_avg_budget(8_000_000).with_p99_budget(16_000_000).with_sink(on_violation)` |
 | **`InputFeedbackPlugin`** | 按需开启软件指针光标（`OverlayCursor`）与旋转编码器焦点指示（`OverlayRotary`）视觉反馈叠层。 | `app.add_plugin(InputFeedbackPlugin::new())` |
 
 ```rust,ignore
 use mirui::app::plugins::{
-    AutoSuspendPlugin, BudgetReportPlugin, BudgetViolation, FrameRateCapPlugin,
-    InputFeedbackPlugin,
+    AutoSuspendPlugin, BudgetReportPlugin, BudgetViolation, InputFeedbackPlugin,
 };
 
 fn on_budget_overrun(v: BudgetViolation) {
@@ -155,8 +155,8 @@ fn on_budget_overrun(v: BudgetViolation) {
     );
 }
 
+app.set_max_fps(60);
 app.add_plugin(AutoSuspendPlugin);
-app.add_plugin(FrameRateCapPlugin::new(60));
 app.add_plugin(
     BudgetReportPlugin::new(120)
         .with_avg_budget(8_000_000)

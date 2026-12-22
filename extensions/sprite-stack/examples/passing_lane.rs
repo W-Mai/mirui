@@ -1,4 +1,3 @@
-use mirui::app::plugins::FrameRateCapPlugin;
 use mirui::core::time::clock_now_ns;
 use mirui::core::{cache::Handle, model::ModelHandle};
 use mirui::prelude::*;
@@ -238,9 +237,10 @@ fn setup<B: Surface, F: RendererFactory<B>>(app: &mut App<B, F>) -> RaceHandle {
 }
 
 fn main() {
-    let mut app = App::new(SdlSurface::new("Passing Lane", 360, 200).expect("SDL surface"));
+    let mut app = App::builder(SdlSurface::new("Passing Lane", 360, 200).expect("SDL surface"))
+        .max_fps(120)
+        .build();
     setup(&mut app);
-    app.add_plugin(FrameRateCapPlugin::new(120));
     app.run();
 }
 
