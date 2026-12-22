@@ -108,6 +108,41 @@ fn r2_rejects_inline_cfg_test_mod_and_standalone_tests_in_src() {
 }
 
 #[test]
+fn r2_rejects_inline_proof_mods_in_src_but_allows_externalized_path_hooks() {
+    let dir = clean_workspace();
+    dir.write(
+        "src/inline_kani.rs",
+        "#[cfg(kani)]\nmod kani_proofs {\n    #[kani::proof]\n    fn bad() {}\n}\n",
+    );
+    dir.write(
+        "src/inline_verus.rs",
+        "#[cfg(verus_keep_ghost)]\nmod verus_proofs {\n    fn bad() {}\n}\n",
+    );
+    dir.write(
+        "src/standalone_kani.rs",
+        "#[kani::proof]\nfn stray_proof() {}\n",
+    );
+    dir.write(
+        "src/external_proofs.rs",
+        "#[cfg(kani)]\n#[path = \"../proofs/kani/ok.rs\"]\nmod kani_proofs;\n\n#[cfg(verus_keep_ghost)]\n#[path = \"../proofs/verus/ok.rs\"]\nmod verus_proofs;\n",
+    );
+    let errs = check_workspace(dir.path()).unwrap_err();
+    assert!(
+        errs.iter()
+            .any(|e| e.contains("[R2]") && e.contains("src/inline_kani.rs"))
+    );
+    assert!(
+        errs.iter()
+            .any(|e| e.contains("[R2]") && e.contains("src/inline_verus.rs"))
+    );
+    assert!(
+        errs.iter()
+            .any(|e| e.contains("[R2]") && e.contains("src/standalone_kani.rs"))
+    );
+    assert!(!errs.iter().any(|e| e.contains("src/external_proofs.rs")));
+}
+
+#[test]
 fn r3_rejects_loose_integration_test_binaries() {
     let dir = clean_workspace();
     dir.write("member/tests/stray_feature.rs", "#[test]\nfn stray() {}\n");

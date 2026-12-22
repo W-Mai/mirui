@@ -37,3 +37,6 @@ wide = { version = "0.7.33", default-features = false }
 crc32fast = "1"
 mirui-test-support = { path = "../test-support" }
 trybuild = "1"
+
+[lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(kani)', 'cfg(verus_keep_ghost)', 'cfg(verus_keep_ghost_body)', 'cfg(verus_verify_core)'] }

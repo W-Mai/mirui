@@ -1,3 +1,6 @@
+#[cfg(verus_keep_ghost)]
+use vstd::prelude::*;
+
 use super::{
     CodingId,
     buffer::{BufferError, Cursor, Emitter},
@@ -8,10 +11,19 @@ use crate::media::CodingRecord;
 #[path = "../../tests/unit/coding/rle/tests.rs"]
 mod tests;
 
+#[cfg(kani)]
+#[path = "../../proofs/kani/coding/rle.rs"]
+mod kani_proofs;
+
+#[cfg(verus_keep_ghost)]
+#[path = "../../proofs/verus/coding/rle.rs"]
+mod verus_proofs;
+
 /// Lossless literal/run coding of fixed-width byte elements.
 ///
 /// Element size defaults to one byte; widths of 2, 3, or 4 bytes may be selected.
 /// no sample layout, row boundary, color conversion, or history is implied.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct Rle {
     element: u8,
@@ -22,10 +34,28 @@ impl Default for Rle {
     }
 }
 
+#[cfg_attr(verus_keep_ghost, verus_verify)]
 impl Rle {
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        ret =>
+            ensures
+                verus_proofs::spec_element(ret) == 1,
+    ))]
     pub const fn new() -> Self {
         Self { element: 1 }
     }
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        ret =>
+            ensures
+                match ret {
+                    Ok(codec) => {
+                        1 <= verus_proofs::spec_element(codec)
+                            && verus_proofs::spec_element(codec) <= 4
+                            && verus_proofs::spec_element(codec) == bytes
+                    },
+                    Err(_) => bytes < 1 || bytes > 4,
+                },
+    ))]
     pub fn with_element_size(mut self, bytes: u8) -> Result<Self, RleError> {
         if !(1..=4).contains(&bytes) {
             return Err(RleError::InvalidElementSize(bytes));
@@ -36,6 +66,7 @@ impl Rle {
     pub const fn element_size(self) -> u8 {
         self.element
     }
+    #[cfg_attr(verus_keep_ghost, verifier::external)]
     pub const fn record(self) -> CodingRecord<'static> {
         let params: &[u8] = match self.element {
             1 => &[],
@@ -45,6 +76,7 @@ impl Rle {
         };
         CodingRecord::new(CodingId::RLE, 1, params)
     }
+    #[cfg_attr(verus_keep_ghost, verifier::external)]
     pub fn from_record(record: CodingRecord<'_>) -> Result<Self, RleError> {
         if record.id() != CodingId::RLE {
             return Err(RleError::UnexpectedCoding(record.id()));
@@ -60,6 +92,20 @@ impl Rle {
     }
 
     /// Conservative bound: input bytes plus one control per input element.
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        ret =>
+            requires
+                1 <= verus_proofs::spec_element(self) && verus_proofs::spec_element(self) <= 4,
+            ensures
+                match ret {
+                    Ok(bound) => {
+                        let elem = verus_proofs::spec_element(self) as usize;
+                        bytes % elem == 0
+                            && bound as int == bytes as int + (bytes / elem) as int
+                    },
+                    Err(_) => true,
+                },
+    ))]
     pub fn encoded_bound(self, bytes: usize) -> Result<usize, RleError> {
         bytes
             .checked_add(self.element_count(bytes)?)
@@ -67,6 +113,7 @@ impl Rle {
     }
 
     /// Exact size of the smaller canonical threshold-two/threshold-three stream.
+    #[cfg_attr(verus_keep_ghost, verifier::external)]
     pub fn encoded_len(self, input: &[u8]) -> Result<usize, RleError> {
         Ok(self.encoding(input)?.bytes)
     }
@@ -75,6 +122,7 @@ impl Rle {
     ///
     /// No temporary encoding is allocated. Errors leave output unchanged;
     /// success writes only the encoded prefix. Equal sizes select threshold two.
+    #[cfg_attr(verus_keep_ghost, verifier::external)]
     pub fn encode_into(self, input: &[u8], output: &mut [u8]) -> Result<usize, RleError> {
         let encoding = self.encoding(input)?;
         if output.len() < encoding.bytes {
@@ -96,11 +144,36 @@ impl Rle {
     }
 
     /// Validates exact input consumption and decoded byte count before writes.
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        ret =>
+            requires
+                1 <= verus_proofs::spec_element(self) && verus_proofs::spec_element(self) <= 4,
+            ensures
+                match ret {
+                    Ok(plan) => {
+                        verus_proofs::spec_plan_decoded_len(plan) == decoded_len
+                            && decoded_len % (verus_proofs::spec_element(self) as usize) == 0
+                            && verus_proofs::spec_plan_codec(plan) == self
+                            && verus_proofs::spec_plan_input(plan) == input
+                    },
+                    Err(_) => true,
+                },
+    ))]
     pub fn plan(self, input: &[u8], decoded_len: usize) -> Result<RleDecodePlan<'_>, RleError> {
         self.element_count(decoded_len)?;
         let mut cursor = Cursor::new(input);
         let mut remaining = decoded_len;
         while remaining > 0 {
+            #[cfg(verus_keep_ghost)]
+            vstd::prelude::invariant([
+                1 <= self.element && self.element <= 4,
+                decoded_len % (self.element as usize) == 0,
+                cursor.bytes.len() == input.len(),
+                cursor.position <= input.len(),
+                remaining <= decoded_len,
+            ]);
+            #[cfg(verus_keep_ghost)]
+            vstd::prelude::decreases(remaining);
             let (bytes, repeat) = self.read(&mut cursor)?;
             let count = bytes.len() * repeat;
             remaining = remaining
@@ -119,6 +192,19 @@ impl Rle {
         })
     }
 
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        ret =>
+            requires
+                1 <= self.element && self.element <= 4,
+            ensures
+                match ret {
+                    Ok(n) => {
+                        bytes % (self.element as usize) == 0
+                            && n == bytes / (self.element as usize)
+                    },
+                    Err(_) => bytes % (self.element as usize) != 0,
+                },
+    ))]
     fn element_count(self, bytes: usize) -> Result<usize, RleError> {
         let size = usize::from(self.element);
         if bytes % size != 0 {
@@ -129,6 +215,7 @@ impl Rle {
         }
         Ok(bytes / size)
     }
+    #[cfg_attr(verus_keep_ghost, verifier::external)]
     fn encoding(self, input: &[u8]) -> Result<Encoding, RleError> {
         self.element_count(input.len())?;
         let mut two = Emitter::count();
@@ -147,6 +234,7 @@ impl Rle {
             }
         })
     }
+    #[cfg_attr(verus_keep_ghost, verifier::external)]
     fn run(self, input: &[u8], index: usize, count: usize) -> usize {
         let size = usize::from(self.element);
         let value = &input[index * size..(index + 1) * size];
@@ -159,6 +247,7 @@ impl Rle {
         }
         len
     }
+    #[cfg_attr(verus_keep_ghost, verifier::external)]
     fn emit(
         self,
         input: &[u8],
@@ -189,8 +278,34 @@ impl Rle {
         }
         Ok(())
     }
+    #[cfg_attr(verus_keep_ghost, verifier::nonlinear)]
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        ret =>
+            requires
+                1 <= self.element && self.element <= 4,
+                old(cursor).position <= old(cursor).bytes.len(),
+            ensures
+                final(cursor).bytes == old(cursor).bytes,
+                final(cursor).position <= final(cursor).bytes.len(),
+                match ret {
+                    Ok((bytes, repeat)) => {
+                        final(cursor).position > old(cursor).position
+                            && 1 <= repeat
+                            && repeat <= 128
+                            && 1 <= bytes.len()
+                            && bytes.len() <= 512
+                            && (bytes.len() as int) * (repeat as int) >= 1
+                            && (bytes.len() as int) * (repeat as int) <= 512
+                    },
+                    Err(_) => true,
+                },
+    ))]
     fn read<'a>(self, cursor: &mut Cursor<'a>) -> Result<(&'a [u8], usize), RleError> {
         let op = cursor.byte()?;
+        #[cfg(verus_keep_ghost)]
+        proof! {
+            verus_proofs::lemma_rle_op_low7_bound(op);
+        }
         let count = usize::from(op & 127) + 1;
         let size = usize::from(self.element);
         if op & 128 == 0 {
@@ -207,6 +322,7 @@ struct Encoding {
 }
 
 /// Immutable validated RLE stream with an exact caller-output requirement.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct RleDecodePlan<'a> {
     codec: Rle,
@@ -258,6 +374,7 @@ impl<'a> RleDecodePlan<'a> {
 }
 
 /// Invalid RLE profile, element geometry, bitstream, or caller buffer.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 #[non_exhaustive]
 pub enum RleError {
@@ -272,7 +389,9 @@ pub enum RleError {
     OutputOverflow { remaining: usize, count: usize },
     TrailingData { offset: usize },
 }
+#[cfg_attr(verus_keep_ghost, verus_verify)]
 impl From<BufferError> for RleError {
+    #[cfg_attr(verus_keep_ghost, verifier::external_body)]
     fn from(error: BufferError) -> Self {
         match error {
             BufferError::SizeOverflow => Self::SizeOverflow,

@@ -154,7 +154,7 @@ fn merged_interval(
 
 fn cheapest_pair(count: usize, get: impl Fn(usize) -> Rect) -> (usize, usize) {
     let mut best = (0, 1);
-    let mut cost = u128::MAX;
+    let mut cost = u64::MAX;
     for left in 0..count {
         for right in left + 1..count {
             let a = get(left);
@@ -181,15 +181,21 @@ fn forms_rectangle(a: Rect, b: Rect) -> bool {
         || (a.y == b.y && a.h == b.h && a.x <= bx && b.x <= ax)
 }
 
-fn merge_cost(a: Rect, b: Rect) -> u128 {
+fn merge_cost(a: Rect, b: Rect) -> u64 {
     area(a.union(&b)) + a.intersect(&b).map_or(0, area) - area(a) - area(b)
 }
 
-fn area(rect: Rect) -> u128 {
+fn area(rect: Rect) -> u64 {
+    // `Fixed::to_int()` is bounded to 24 signed bits (span <= 2^24),
+    // so pixel area is at most 2^48 and fits cleanly in u64 without __multi3.
     let (x0, y0, x1, y1) = rect.pixel_bounds();
-    (i64::from(x1) - i64::from(x0)).max(0) as u128 * (i64::from(y1) - i64::from(y0)).max(0) as u128
+    (i64::from(x1) - i64::from(x0)).max(0) as u64 * (i64::from(y1) - i64::from(y0)).max(0) as u64
 }
 
 #[cfg(test)]
 #[path = "../../../tests/unit/ui/dirty/regions.rs"]
 mod tests;
+
+#[cfg(kani)]
+#[path = "../../../proofs/kani/ui/dirty/regions.rs"]
+mod kani_proofs;

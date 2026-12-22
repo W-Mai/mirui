@@ -153,10 +153,7 @@ fn translated_outlines_keep_four_disjoint_bands() {
         let mut output = Vec::with_capacity(8);
         normalize(&mut input, &mut output);
         assert_eq!(output.len(), 4);
-        assert_eq!(
-            output.iter().copied().map(area).sum::<u128>(),
-            expected_area
-        );
+        assert_eq!(output.iter().copied().map(area).sum::<u64>(), expected_area);
         disjoint(&output);
     }
 }

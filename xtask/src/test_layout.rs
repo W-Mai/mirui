@@ -192,7 +192,8 @@ fn check_crate(
             };
 
             // R2 & R6: parse with syn only when relevant tokens are present (zero false negatives)
-            let maybe_test = text.contains("test");
+            let maybe_test =
+                text.contains("test") || text.contains("kani") || text.contains("verus_keep_ghost");
             let maybe_alloc =
                 rel_from_root != "test-support/src/alloc_track.rs" && text.contains("GlobalAlloc");
             if (maybe_test || maybe_alloc)
@@ -421,6 +422,12 @@ impl<'ast> Visit<'ast> for SrcInlineTestVisitor<'_> {
                 node.sig.ident, self.file
             ));
         }
+        if has_kani_proof_attr(&node.attrs) {
+            self.violations.push(format!(
+                "[R2] standalone `#[kani::proof]` fn `{}` inside src/: {} (move to proofs/kani/)",
+                node.sig.ident, self.file
+            ));
+        }
         syn::visit::visit_item_fn(self, node);
     }
 
@@ -431,6 +438,20 @@ impl<'ast> Visit<'ast> for SrcInlineTestVisitor<'_> {
                 node.ident, self.file
             ));
             // Do not double-report every #[test] inside this already-flagged inline mod.
+            return;
+        }
+        if node.content.is_some() && is_cfg_only(&node.attrs, "kani") {
+            self.violations.push(format!(
+                "[R2] inline `#[cfg(kani)] mod {} {{ ... }}` inside src/: {} (extract to proofs/kani/)",
+                node.ident, self.file
+            ));
+            return;
+        }
+        if node.content.is_some() && is_cfg_only(&node.attrs, "verus_keep_ghost") {
+            self.violations.push(format!(
+                "[R2] inline `#[cfg(verus_keep_ghost)] mod {} {{ ... }}` inside src/: {} (extract to proofs/verus/)",
+                node.ident, self.file
+            ));
             return;
         }
         syn::visit::visit_item_mod(self, node);
@@ -491,7 +512,23 @@ fn has_test_attr(attrs: &[syn::Attribute]) -> bool {
     })
 }
 
+fn has_kani_proof_attr(attrs: &[syn::Attribute]) -> bool {
+    attrs.iter().any(|attr| {
+        let segs: Vec<_> = attr
+            .path()
+            .segments
+            .iter()
+            .map(|s| s.ident.to_string())
+            .collect();
+        segs.len() == 2 && segs[0] == "kani" && segs[1] == "proof"
+    })
+}
+
 fn is_cfg_test_only(attrs: &[syn::Attribute]) -> bool {
+    is_cfg_only(attrs, "test")
+}
+
+fn is_cfg_only(attrs: &[syn::Attribute], flag: &str) -> bool {
     attrs.iter().any(|attr| {
         if !attr.path().is_ident("cfg") {
             return false;
@@ -499,18 +536,18 @@ fn is_cfg_test_only(attrs: &[syn::Attribute]) -> bool {
         let Ok(meta) = attr.parse_args::<syn::Meta>() else {
             return false;
         };
-        meta_requires_test(&meta)
+        meta_requires_flag(&meta, flag)
     })
 }
 
-fn meta_requires_test(meta: &syn::Meta) -> bool {
+fn meta_requires_flag(meta: &syn::Meta, flag: &str) -> bool {
     match meta {
-        syn::Meta::Path(path) => path.is_ident("test"),
+        syn::Meta::Path(path) => path.is_ident(flag),
         syn::Meta::List(list) if list.path.is_ident("all") => list
             .parse_args_with(
                 syn::punctuated::Punctuated::<syn::Meta, syn::Token![,]>::parse_terminated,
             )
-            .is_ok_and(|items| items.iter().any(meta_requires_test)),
+            .is_ok_and(|items| items.iter().any(|item| meta_requires_flag(item, flag))),
         _ => false,
     }
 }

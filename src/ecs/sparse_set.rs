@@ -317,3 +317,7 @@ impl<T> SparseSet<T> {
 #[cfg(test)]
 #[path = "../../tests/unit/ecs/sparse_set.rs"]
 mod tests;
+
+#[cfg(kani)]
+#[path = "../../proofs/kani/ecs/sparse_set.rs"]
+mod kani_proofs;

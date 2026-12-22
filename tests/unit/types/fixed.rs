@@ -60,6 +60,17 @@ fn from_int_roundtrip() {
 }
 
 #[test]
+fn ceil_and_round_do_not_overflow_at_checked_upper_bounds() {
+    let max_ceil = Fixed::from_bits(i32::MAX - (SCALE - 1));
+    assert_eq!(max_ceil.ceil(), max_ceil);
+    let below_max_ceil = Fixed::from_bits(i32::MAX - SCALE);
+    assert_eq!(below_max_ceil.ceil(), max_ceil);
+
+    let max_round = Fixed::from_bits(i32::MAX - (SCALE >> 1));
+    assert_eq!(max_round.round(), max_ceil);
+}
+
+#[test]
 fn from_f32_roundtrip() {
     let f = Fixed::from_f32(1.5);
     assert_eq!(f.0, 384); // 1.5 * 256

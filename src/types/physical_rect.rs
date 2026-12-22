@@ -102,3 +102,7 @@ impl PhysicalRect {
 #[cfg(test)]
 #[path = "../../tests/unit/types/physical_rect.rs"]
 mod tests;
+
+#[cfg(kani)]
+#[path = "../../proofs/kani/types/physical_rect.rs"]
+mod kani_proofs;

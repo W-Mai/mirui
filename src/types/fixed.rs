@@ -134,7 +134,7 @@ impl Fixed {
     #[inline(always)]
     #[native(check = "self.0 <= i32::MAX - (SCALE - 1)", trap = Overflow)]
     pub const fn ceil(self) -> Self {
-        Self((self.0 + SCALE - 1) & !(SCALE - 1))
+        Self((self.0 + (SCALE - 1)) & !(SCALE - 1))
     }
 
     /// Round down (floor), returning Fixed
@@ -1031,3 +1031,7 @@ impl fmt::Display for Fixed {
 #[cfg(test)]
 #[path = "../../tests/unit/types/fixed.rs"]
 mod tests;
+
+#[cfg(kani)]
+#[path = "../../proofs/kani/types/fixed.rs"]
+mod kani_proofs;

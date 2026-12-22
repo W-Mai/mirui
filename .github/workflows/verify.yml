@@ -1,0 +1,130 @@
+name: Formal Verification
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'mirx/src/**'
+      - 'mirx/proofs/**'
+      - 'mirx/Cargo.toml'
+      - 'src/types/fixed.rs'
+      - 'src/types/physical_rect.rs'
+      - 'src/ui/dirty/**'
+      - 'src/ecs/sparse_set.rs'
+      - 'src/ecs/commands.rs'
+      - 'src/ecs/payload.rs'
+      - 'src/ecs/query/**'
+      - 'src/ecs/world/**'
+      - 'proofs/**'
+      - 'xtask/src/verify.rs'
+      - '.github/verify-versions.env'
+      - '.github/workflows/verify.yml'
+  pull_request:
+    branches: [main]
+    paths:
+      - 'mirx/src/**'
+      - 'mirx/proofs/**'
+      - 'mirx/Cargo.toml'
+      - 'src/types/fixed.rs'
+      - 'src/types/physical_rect.rs'
+      - 'src/ui/dirty/**'
+      - 'src/ecs/sparse_set.rs'
+      - 'src/ecs/commands.rs'
+      - 'src/ecs/payload.rs'
+      - 'src/ecs/query/**'
+      - 'src/ecs/world/**'
+      - 'proofs/**'
+      - 'xtask/src/verify.rs'
+      - '.github/verify-versions.env'
+      - '.github/workflows/verify.yml'
+  schedule:
+    - cron: '0 4 * * 1'
+  workflow_dispatch:
+    inputs:
+      target:
+        description: 'Verification tool to run (all, verus, miri, kani)'
+        required: false
+        default: 'all'
+        type: choice
+        options:
+          - all
+          - verus
+          - miri
+          - kani
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  verus:
+    name: Verus (unbounded SMT proofs)
+    if: github.event_name != 'workflow_dispatch' || inputs.target == 'all' || inputs.target == 'verus'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Load pinned verification versions
+        run: cat .github/verify-versions.env >> "$GITHUB_ENV"
+      - uses: dtolnay/rust-toolchain@1.97.0
+      - name: Install Verus required rustc toolchain
+        run: rustup toolchain install "$VERUS_TOOLCHAIN" --profile minimal --no-self-update
+      - name: Download Verus release bundle
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir -p "$HOME/.local/share/verus"
+          gh release download "$VERUS_RELEASE" \
+            --repo verus-lang/verus \
+            --pattern "verus-${VERUS_VERSION}-x86-linux.zip" \
+            --dir "$HOME/.local/share/verus" \
+            --clobber
+          unzip -oq "$HOME/.local/share/verus/verus-${VERUS_VERSION}-x86-linux.zip" -d "$HOME/.local/share/verus"
+          chmod +x "$HOME/.local/share/verus/verus-x86-linux/verus" "$HOME/.local/share/verus/verus-x86-linux/rust_verify" "$HOME/.local/share/verus/verus-x86-linux/z3"
+          echo "VERUS_BIN=$HOME/.local/share/verus/verus-x86-linux/verus" >> "$GITHUB_ENV"
+      - name: Run Verus proofs
+        run: cargo xtask verify verus
+
+  miri:
+    name: Miri (dynamic UB checks)
+    if: github.event_name != 'workflow_dispatch' || inputs.target == 'all' || inputs.target == 'miri'
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - name: Load pinned verification versions
+        run: cat .github/verify-versions.env >> "$GITHUB_ENV"
+      - uses: dtolnay/rust-toolchain@1.97.0
+      - name: Install nightly Miri toolchain
+        run: rustup toolchain install "$MIRI_TOOLCHAIN" --component miri --component rust-src --no-self-update
+      - name: Run Miri checks
+        run: cargo xtask verify miri
+
+  kani:
+    name: Kani (bounded model checking)
+    if: github.event_name != 'workflow_dispatch' || inputs.target == 'all' || inputs.target == 'kani'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: Load pinned verification versions
+        run: cat .github/verify-versions.env >> "$GITHUB_ENV"
+      - uses: dtolnay/rust-toolchain@1.97.0
+      - name: Cache Kani installation
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.kani
+            ~/.cargo/bin/cargo-kani
+            ~/.cargo/bin/kani
+          key: kani-${{ runner.os }}-${{ env.KANI_VERSION }}
+      - name: Install and set up Kani
+        run: |
+          if ! command -v cargo-kani >/dev/null 2>&1 || ! cargo-kani --version | grep -q "$KANI_VERSION"; then
+            cargo install --locked kani-verifier --version "$KANI_VERSION"
+          fi
+          cargo kani setup
+      - name: Run Kani proofs
+        run: cargo xtask verify kani
