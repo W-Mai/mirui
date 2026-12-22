@@ -14,12 +14,30 @@ struct GlyphTarget<'a> {
     mask: Option<&'a [u8]>,
     width: usize,
     color: &'a Color,
+    packed_565: [u8; 2],
+    opaque_565: bool,
+    swapped_565: bool,
 }
 
 impl GlyphTarget<'_> {
-    #[inline]
     fn blend(&mut self, x: i32, y: i32, mut alpha: u8) {
         if alpha == 0 {
+            return;
+        }
+        if self.opaque_565 {
+            let off = y as usize * self.pixels.stride() + x as usize * 2;
+            let buf = self.pixels.bytes_mut();
+            if alpha == 255 {
+                buf[off] = self.packed_565[0];
+                buf[off + 1] = self.packed_565[1];
+            } else {
+                crate::render::texture::pixels::blend_565_pixel(
+                    &mut buf[off..off + 2],
+                    self.color,
+                    alpha,
+                    self.swapped_565,
+                );
+            }
             return;
         }
         if let Some(mask) = self.mask {
@@ -30,27 +48,53 @@ impl GlyphTarget<'_> {
         }
     }
 
-    #[inline]
+    fn fill_row_span(&mut self, xs: core::ops::Range<i32>, y: i32, alpha: u8) {
+        if alpha == 0 || xs.is_empty() {
+            return;
+        }
+        if self.opaque_565 {
+            let stride = self.pixels.stride();
+            let start = y as usize * stride + xs.start as usize * 2;
+            let end = y as usize * stride + xs.end as usize * 2;
+            let slice = &mut self.pixels.bytes_mut()[start..end];
+            if alpha == 255 {
+                crate::render::texture::pixels::fill_565_opaque_span(slice, self.packed_565);
+            } else {
+                crate::render::texture::pixels::blend_565_span(
+                    slice,
+                    self.color,
+                    alpha,
+                    self.swapped_565,
+                );
+            }
+            return;
+        }
+        if self.mask.is_none() {
+            let format = self.pixels.format();
+            let alpha_mode = self.pixels.alpha_mode();
+            let bpp = format.bytes_per_pixel();
+            let stride = self.pixels.stride();
+            let start = y as usize * stride + xs.start as usize * bpp;
+            let end = y as usize * stride + xs.end as usize * bpp;
+            format.blend_solid_span(
+                &mut self.pixels.bytes_mut()[start..end],
+                self.color,
+                alpha,
+                alpha_mode,
+            );
+            return;
+        }
+        for px in xs {
+            self.blend(px, y, alpha);
+        }
+    }
+
     fn fill_rect(&mut self, xs: core::ops::Range<i32>, ys: core::ops::Range<i32>, alpha: u8) {
         if alpha == 0 || xs.is_empty() || ys.is_empty() {
             return;
         }
-        if self.mask.is_none() {
-            super::rect_fill::fill_axis_aligned(
-                &mut self.pixels,
-                xs.start,
-                ys.start,
-                xs.end,
-                ys.end,
-                self.color,
-                alpha,
-            );
-            return;
-        }
         for py in ys {
-            for px in xs.clone() {
-                self.blend(px, py, alpha);
-            }
+            self.fill_row_span(xs.clone(), py, alpha);
         }
     }
 }
@@ -155,11 +199,28 @@ impl TransformedGlyph<'_> {
 
 impl SwRenderer<'_> {
     fn glyph_target<'a>(&'a mut self, color: &'a Color) -> Option<GlyphTarget<'a>> {
+        let width = usize::from(self.target.width);
+        let pixels = super::write_pixels(&mut self.target, &mut self.failure)?;
+        let mask = self.scratch.clip_stack.last().map(|m| m.alpha.as_slice());
+        let format = pixels.format();
+        let swapped_565 = format == crate::render::texture::ColorFormat::RGB565Swapped;
+        let is_565 = swapped_565 || format == crate::render::texture::ColorFormat::RGB565;
+        let opaque_565 = mask.is_none()
+            && is_565
+            && pixels.alpha_mode() == crate::render::texture::AlphaMode::Opaque;
+        let packed_565 = if is_565 {
+            crate::render::texture::pixels::pack_565(color, swapped_565)
+        } else {
+            [0, 0]
+        };
         Some(GlyphTarget {
-            width: usize::from(self.target.width),
-            pixels: super::write_pixels(&mut self.target, &mut self.failure)?,
-            mask: self.scratch.clip_stack.last().map(|m| m.alpha.as_slice()),
+            width,
+            pixels,
+            mask,
             color,
+            packed_565,
+            opaque_565,
+            swapped_565,
         })
     }
 

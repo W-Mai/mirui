@@ -87,7 +87,7 @@ mod identity;
 mod indexed;
 mod native;
 mod pixel_cache;
-mod pixels;
+pub(crate) mod pixels;
 mod region;
 mod source;
 #[cfg(test)]

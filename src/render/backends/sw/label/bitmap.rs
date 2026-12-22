@@ -247,12 +247,65 @@ impl Grid {
         }
     }
 
+    fn draw_binary_small(
+        &self,
+        field: &ScalarField<'_>,
+        target: &mut GlyphTarget<'_>,
+        opacity: u8,
+    ) {
+        let size = self.size;
+        let half = size / 2;
+        let mut tile = self.x.cells.start;
+        while tile < self.x.cells.end {
+            let end = (tile + 22).min(self.x.cells.end);
+            let row = |y| field.binary_window(tile - 1, y);
+            let first = self.y.cells.start;
+            let (mut upper, mut lower) = (row(first), row(first + 1));
+            for sy in self.y.cells.clone() {
+                let (top, ys) = self.y.span(sy, size);
+                for sx in tile..end {
+                    let shift = sx - tile;
+                    let bits = (((upper << shift) >> 27) & 12) | (((lower << shift) >> 29) & 3);
+                    if bits == 0 {
+                        continue;
+                    }
+                    let (left, xs) = self.x.span(sx, size);
+                    if bits == 15 {
+                        target.fill_rect(xs, ys.clone(), opacity);
+                        continue;
+                    }
+                    for py in ys.clone() {
+                        let v = (py << 8) + 128 - top;
+                        let fy = (v + 128 - (size - half)).clamp(0, 256);
+                        if (fy == 0 && (bits & 12) == 0) || (fy == 256 && (bits & 3) == 0) {
+                            continue;
+                        }
+                        for px in xs.clone() {
+                            let u = (px << 8) + 128 - left;
+                            let fx = (u + 128 - (size - half)).clamp(0, 256);
+                            let alpha = small_coverage(bits, fx, fy);
+                            if alpha > 0 {
+                                target.blend(px, py, scale_opacity(opacity, alpha as u8));
+                            }
+                        }
+                    }
+                }
+                (upper, lower) = (lower, row(sy + 2));
+            }
+            tile = end;
+        }
+    }
+
     fn draw_binary(&self, field: &ScalarField<'_>, target: &mut GlyphTarget<'_>, opacity: u8) {
         // Each 25-bit window covers 22 cells and three neighboring samples.
         // Roll four such rows through the glyph without unpacking its atlas.
         let size = self.size;
+        if size < 384 {
+            self.draw_binary_small(field, target, opacity);
+            return;
+        }
         let half = size / 2;
-        let small = size < 384;
+        let half_scaled_recip = (half * self.reciprocal + 32768) >> 16;
         let mut tile = self.x.cells.start;
         while tile < self.x.cells.end {
             let end = (tile + 22).min(self.x.cells.end);
@@ -275,61 +328,185 @@ impl Grid {
                         target.fill_rect(xs, ys.clone(), opacity);
                         continue;
                     }
-                    let edge = if small {
-                        Edge::Square
-                    } else {
-                        Edge::classify(bits, above << shift, a, b, below << shift)
-                    };
-                    let sample = |bit| if bits & bit != 0 { 255 } else { 0 };
-                    let (tl, tr, bl, br) = (sample(8), sample(4), sample(2), sample(1));
-                    for py in ys.clone() {
-                        let v = (py << 8) + 128 - top;
-                        let fy = (v + 128 - (size - half)).clamp(0, 256);
-                        let l = (tl << 8) + (bl - tl) * fy;
-                        let r = (tr << 8) + (br - tr) * fy;
-                        if matches!(edge, Edge::Square) {
-                            if l == 0 && r == 0 {
-                                continue;
-                            }
-                            if !small && l == r {
-                                let row_alpha = scale_opacity(opacity, ((l + 128) >> 8) as u8);
-                                target.fill_rect(xs.clone(), py..py + 1, row_alpha);
-                                continue;
-                            }
-                        }
-                        for px in xs.clone() {
-                            let u = (px << 8) + 128 - left;
-                            let alpha = match edge {
-                                Edge::Square => {
-                                    let fx = (u + 128 - (size - half)).clamp(0, 256);
-                                    if small {
-                                        small_coverage(bits, fx, fy)
-                                    } else {
-                                        (l * 256 + (r - l) * fx + 32768) >> 16
+                    let edge = Edge::classify(bits, above << shift, a, b, below << shift);
+                    match edge {
+                        Edge::Square => {
+                            let c_x = left + (size - half) - 256;
+                            let q = c_x >> 8;
+                            let rem = c_x & 255;
+                            let left_end = (q + 1).clamp(xs.start, xs.end);
+                            let right_start = if rem == 0 {
+                                left_end
+                            } else {
+                                (q + 2).clamp(xs.start, xs.end)
+                            };
+                            if bits == 10 || bits == 5 {
+                                // Pure vertical edge: coverage is independent of `py`.
+                                let solid_xs = if bits == 10 {
+                                    xs.start..left_end
+                                } else {
+                                    right_start..xs.end
+                                };
+                                target.fill_rect(solid_xs, ys.clone(), opacity);
+                                if rem != 0 {
+                                    let mid_px = q + 1;
+                                    if mid_px >= xs.start && mid_px < xs.end {
+                                        let mid_fx = 256 - rem;
+                                        let alpha = if bits == 10 {
+                                            ((255 * 256 * 256 - 255 * 256 * mid_fx + 32768) >> 16)
+                                                as u8
+                                        } else {
+                                            ((255 * 256 * mid_fx + 32768) >> 16) as u8
+                                        };
+                                        target.fill_rect(
+                                            mid_px..mid_px + 1,
+                                            ys.clone(),
+                                            scale_opacity(opacity, alpha),
+                                        );
                                     }
                                 }
-                                Edge::Diagonal { descending } => {
-                                    let d = if descending { u - v } else { u + v - size };
-                                    edge_coverage(half - d.abs(), u, v, size)
+                            } else {
+                                let sample = |bit| if bits & bit != 0 { 255 } else { 0 };
+                                let (tl, tr, bl, br) = (sample(8), sample(4), sample(2), sample(1));
+                                for py in ys.clone() {
+                                    let v = (py << 8) + 128 - top;
+                                    let fy = (v + 128 - (size - half)).clamp(0, 256);
+                                    let l = (tl << 8) + (bl - tl) * fy;
+                                    let r = (tr << 8) + (br - tr) * fy;
+                                    if l == 0 && r == 0 {
+                                        continue;
+                                    }
+                                    if l == r {
+                                        let row_alpha =
+                                            scale_opacity(opacity, ((l + 128) >> 8) as u8);
+                                        target.fill_row_span(xs.clone(), py, row_alpha);
+                                        continue;
+                                    }
+                                    if l > 0 && xs.start < left_end {
+                                        let la = scale_opacity(opacity, ((l + 128) >> 8) as u8);
+                                        target.fill_row_span(xs.start..left_end, py, la);
+                                    }
+                                    if rem != 0 {
+                                        let mid_px = q + 1;
+                                        if mid_px >= xs.start && mid_px < xs.end {
+                                            let fx = 256 - rem;
+                                            let a = ((l * 256 + (r - l) * fx + 32768) >> 16) as u8;
+                                            if a > 0 {
+                                                target.blend(mid_px, py, scale_opacity(opacity, a));
+                                            }
+                                        }
+                                    }
+                                    if r > 0 && right_start < xs.end {
+                                        let ra = scale_opacity(opacity, ((r + 128) >> 8) as u8);
+                                        target.fill_row_span(right_start..xs.end, py, ra);
+                                    }
                                 }
-                                Edge::Corner {
-                                    right,
-                                    bottom,
-                                    hollow,
-                                } => {
+                            }
+                        }
+                        Edge::Corner {
+                            right,
+                            bottom,
+                            hollow,
+                        } => {
+                            for py in ys.clone() {
+                                let v = (py << 8) + 128 - top;
+                                let y = if bottom { size - v } else { v };
+                                let y_factor = y.min(half) * 5;
+                                let bend_max = (half_scaled_recip * y_factor) >> 10;
+                                let x_solid_max = half - y - 256;
+                                let x_empty_min = half - y + bend_max + 256;
+                                let (mid_start, mid_end) = if !right {
+                                    let solid_end = (((x_solid_max + left - 128) >> 8) + 1)
+                                        .clamp(xs.start, xs.end);
+                                    let empty_start = ((x_empty_min + left - 128 + 255) >> 8)
+                                        .clamp(solid_end, xs.end);
+                                    if !hollow {
+                                        if xs.start < solid_end {
+                                            target.fill_row_span(xs.start..solid_end, py, opacity);
+                                        }
+                                    } else if empty_start < xs.end {
+                                        target.fill_row_span(empty_start..xs.end, py, opacity);
+                                    }
+                                    (solid_end, empty_start)
+                                } else {
+                                    let empty_end = (((size + left - 128 - x_empty_min) >> 8) + 1)
+                                        .clamp(xs.start, xs.end);
+                                    let solid_start = ((size + left - 128 - x_solid_max + 255)
+                                        >> 8)
+                                        .clamp(empty_end, xs.end);
+                                    if hollow {
+                                        if xs.start < empty_end {
+                                            target.fill_row_span(xs.start..empty_end, py, opacity);
+                                        }
+                                    } else if solid_start < xs.end {
+                                        target.fill_row_span(solid_start..xs.end, py, opacity);
+                                    }
+                                    (empty_end, solid_start)
+                                };
+                                for px in mid_start..mid_end {
+                                    let u = (px << 8) + 128 - left;
                                     let x = if right { size - u } else { u };
-                                    let y = if bottom { size - v } else { v };
                                     // A bilinear correction bends the diagonal toward the
                                     // original square while keeping its endpoints fixed.
                                     let bend = (((x.min(half) * self.reciprocal + 32768) >> 16)
-                                        * y.min(half)
-                                        * 5)
+                                        * y_factor)
                                         >> 10;
-                                    let a = edge_coverage(half - x - y + bend, u, v, size);
-                                    if hollow { 255 - a } else { a }
+                                    let dist = half - x - y + bend;
+                                    let a = if dist >= 256 {
+                                        255
+                                    } else if dist <= -256 {
+                                        0
+                                    } else {
+                                        edge_coverage(dist, u, v, size)
+                                    };
+                                    let cov = if hollow { 255 - a } else { a };
+                                    if cov > 0 {
+                                        target.blend(px, py, scale_opacity(opacity, cov as u8));
+                                    }
                                 }
-                            };
-                            target.blend(px, py, scale_opacity(opacity, alpha as u8));
+                            }
+                        }
+                        Edge::Diagonal { descending } => {
+                            for py in ys.clone() {
+                                let v = (py << 8) + 128 - top;
+                                let c_d = if descending {
+                                    128 - left - v
+                                } else {
+                                    128 - left + v - size
+                                };
+                                let aa0_start =
+                                    (((-(half + 256) - c_d) >> 8) + 1).clamp(xs.start, xs.end);
+                                let aa1_end =
+                                    (((half + 256) - c_d + 255) >> 8).clamp(aa0_start, xs.end);
+                                let (solid_start, solid_end) = if half >= 256 {
+                                    let ss = ((-(half - 256) - c_d + 255) >> 8)
+                                        .clamp(aa0_start, aa1_end);
+                                    let se = ((((half - 256) - c_d) >> 8) + 1).clamp(ss, aa1_end);
+                                    (ss, se)
+                                } else {
+                                    (aa1_end, aa1_end)
+                                };
+                                for range in [aa0_start..solid_start, solid_end..aa1_end] {
+                                    for px in range {
+                                        let u = (px << 8) + 128 - left;
+                                        let d = if descending { u - v } else { u + v - size };
+                                        let dist = half - d.abs();
+                                        let cov = if dist >= 256 {
+                                            255
+                                        } else if dist <= -256 {
+                                            0
+                                        } else {
+                                            edge_coverage(dist, u, v, size)
+                                        };
+                                        if cov > 0 {
+                                            target.blend(px, py, scale_opacity(opacity, cov as u8));
+                                        }
+                                    }
+                                }
+                                if solid_start < solid_end {
+                                    target.fill_row_span(solid_start..solid_end, py, opacity);
+                                }
+                            }
                         }
                     }
                 }

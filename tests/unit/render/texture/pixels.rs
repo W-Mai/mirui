@@ -117,3 +117,31 @@ fn every_rgb565_encoding_roundtrips_in_both_byte_orders() {
         assert_eq!(bytes, big);
     }
 }
+
+#[test]
+fn shared_565_helpers_match_scalar_blending_in_both_byte_orders() {
+    let color = Color::rgba(213, 142, 77, 99);
+    for (format, swapped) in [
+        (ColorFormat::RGB565, false),
+        (ColorFormat::RGB565Swapped, true),
+    ] {
+        let packed = pack_565(&color, swapped);
+        let mut expected_px = [0u8; 2];
+        format.write_pixel(&mut expected_px, 0, &color);
+        assert_eq!(packed, expected_px);
+
+        for alpha in [1u8, 63, 128, 173, 254] {
+            for seed in [0x0000u16, 0x1234, 0x7BEF, 0xF81F, 0xFFFF] {
+                let mut fast = if swapped {
+                    seed.to_be_bytes()
+                } else {
+                    seed.to_le_bytes()
+                };
+                let mut scalar = fast;
+                blend_565_pixel(&mut fast, &color, alpha, swapped);
+                format.blend_pixel(&mut scalar, 0, &color, alpha, AlphaMode::Opaque);
+                assert_eq!(fast, scalar, "{format:?} alpha={alpha} seed={seed:#x}");
+            }
+        }
+    }
+}

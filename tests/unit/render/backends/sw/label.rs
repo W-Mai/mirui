@@ -886,3 +886,86 @@ fn enlarged_gray_atlas_uses_the_same_contrast_for_partial_redraws() {
         }
     }
 }
+
+#[test]
+fn binary_glyph_fast_paths_match_scalar_across_formats_edges_and_opacities() {
+    use crate::render::texture::{ColorFormat, Texture};
+
+    // Exercises Square (horiz/vert/corner-unturned), Corner (solid & hollow),
+    // and Diagonal (ascending & descending) cells in one compact 1-bit bitmap.
+    let bitmap: [u8; 8] = [
+        0b1110_0100,
+        0b1010_1010,
+        0b1111_0100,
+        0b0101_1010,
+        0b1010_1110,
+        0b1100_0010,
+        0b0011_1100,
+        0b1001_0010,
+    ];
+    let field =
+        ScalarField::new(&bitmap, 1, mirx::image::Region::new(0, 0, 8, 8).unwrap(), 1).unwrap();
+    let w = 48u16;
+    let h = 48u16;
+    let clip = (0, 0, i32::from(w), i32::from(h));
+    let bg = Color::rgb(25, 31, 43);
+    // Deliberately use `color.a < 255` to verify `RGBA8888` solid spans match
+    // scalar `blend_pixel_int` (writing alpha = 255) instead of leaking `color.a`.
+    let fg = Color::rgba(220, 145, 73, 173);
+
+    for format in [
+        ColorFormat::RGB565,
+        ColorFormat::RGB565Swapped,
+        ColorFormat::RGBA8888,
+    ] {
+        let bpp = format.bytes_per_pixel();
+        for texel_bits in [288, 320, 384, 512, 768, 1280] {
+            let texel = Fixed::from_bits(texel_bits);
+            for (ox, oy) in [(0, 0), (64, 128), (128, 64), (192, 192)] {
+                let origin = Point {
+                    x: Fixed::from_bits((2 << 8) + ox),
+                    y: Fixed::from_bits((2 << 8) + oy),
+                };
+                for opacity in [173u8, 255] {
+                    let mut fast_buf = alloc::vec![0u8; usize::from(w) * usize::from(h) * bpp];
+                    let mut ref_buf = alloc::vec![0u8; usize::from(w) * usize::from(h) * bpp];
+                    let fill_bg = |buf: &mut [u8]| {
+                        let mut tex = Texture::new(buf, w, h, format).unwrap();
+                        let mut pixels = tex.pixels_mut().unwrap();
+                        for y in 0..i32::from(h) {
+                            for x in 0..i32::from(w) {
+                                pixels.set_pixel(x, y, &bg);
+                            }
+                        }
+                    };
+                    fill_bg(&mut fast_buf);
+                    fill_bg(&mut ref_buf);
+
+                    {
+                        let target = Texture::new(&mut fast_buf, w, h, format).unwrap();
+                        let mut renderer = SwRenderer::new(target);
+                        let allocs = crate::test_support::tracked_allocations(|| {
+                            renderer.magnify_bitmap(&field, origin, texel, clip, &fg, opacity);
+                        });
+                        assert_eq!(allocs, 0);
+                    }
+                    {
+                        // Pushing an all-255 clip mask routes every pixel through the
+                        // scalar `blend_pixel_int` fallback path for exact comparison.
+                        let target = Texture::new(&mut ref_buf, w, h, format).unwrap();
+                        let mut renderer = SwRenderer::new(target);
+                        renderer.scratch.clip_stack.push(super::super::ClipMask {
+                            alpha: alloc::vec![255u8; usize::from(w) * usize::from(h)],
+                        });
+                        renderer.magnify_bitmap(&field, origin, texel, clip, &fg, opacity);
+                    }
+
+                    assert_eq!(
+                        fast_buf, ref_buf,
+                        "mismatch format={format:?} texel_bits={texel_bits} origin=({ox},{oy}) opa={opacity}"
+                    );
+                }
+            }
+        }
+    }
+}

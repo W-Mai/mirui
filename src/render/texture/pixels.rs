@@ -201,24 +201,70 @@ fn copy_opaque_to_565<const SWAPPED: bool>(source: &[u8], destination: &mut [u8]
     }
 }
 
+#[inline]
+pub(crate) fn pack_565(color: &Color, swapped: bool) -> [u8; 2] {
+    let px = ((color.r as u16 >> 3) << 11) | ((color.g as u16 >> 2) << 5) | (color.b as u16 >> 3);
+    if swapped {
+        px.to_be_bytes()
+    } else {
+        px.to_le_bytes()
+    }
+}
+
+#[inline]
+pub(crate) fn fill_565_opaque_span(bytes: &mut [u8], pair: [u8; 2]) {
+    let quad = [pair[0], pair[1], pair[0], pair[1]];
+    let mut chunks = bytes.chunks_exact_mut(4);
+    for chunk in &mut chunks {
+        chunk.copy_from_slice(&quad);
+    }
+    let rem = chunks.into_remainder();
+    if rem.len() >= 2 {
+        rem[..2].copy_from_slice(&pair);
+    }
+}
+
+pub(crate) fn blend_565_pixel(pixel: &mut [u8], color: &Color, alpha: u8, swapped: bool) {
+    let a = u32::from(alpha);
+    let inv = 255 - a;
+    let raw = if swapped {
+        u16::from_be_bytes([pixel[0], pixel[1]])
+    } else {
+        u16::from_le_bytes([pixel[0], pixel[1]])
+    };
+    let r5 = u32::from(raw >> 11);
+    let g6 = u32::from((raw >> 5) & 0x3F);
+    let b5 = u32::from(raw & 0x1F);
+    let dst_r = (r5 << 3) | (r5 >> 2);
+    let dst_g = (g6 << 2) | (g6 >> 4);
+    let dst_b = (b5 << 3) | (b5 >> 2);
+    let rb_sum = (u32::from(color.r) | (u32::from(color.b) << 16)) * a
+        + (dst_r | (dst_b << 16)) * inv
+        + 0x007F_007F;
+    let rb = (rb_sum + ((rb_sum >> 8) & 0x00FF_00FF)) >> 8;
+    let g_sum = u32::from(color.g) * a + dst_g * inv + 127;
+    let g = (g_sum + (g_sum >> 8)) >> 8;
+    let out = (((rb & 0xF8) << 8) | ((g & 0xFC) << 3) | ((rb >> 19) & 0x1F)) as u16;
+    let packed = if swapped {
+        out.to_be_bytes()
+    } else {
+        out.to_le_bytes()
+    };
+    pixel[0] = packed[0];
+    pixel[1] = packed[1];
+}
+
+pub(crate) fn blend_565_span(bytes: &mut [u8], color: &Color, alpha: u8, swapped: bool) {
+    if swapped {
+        blend_constant_565::<true>(bytes, color, alpha);
+    } else {
+        blend_constant_565::<false>(bytes, color, alpha);
+    }
+}
+
 fn blend_constant_565<const SWAPPED: bool>(bytes: &mut [u8], color: &Color, alpha: u8) {
     if alpha == 255 {
-        let px =
-            ((color.r as u16 >> 3) << 11) | ((color.g as u16 >> 2) << 5) | (color.b as u16 >> 3);
-        let pair = if SWAPPED {
-            px.to_be_bytes()
-        } else {
-            px.to_le_bytes()
-        };
-        let quad = [pair[0], pair[1], pair[0], pair[1]];
-        let mut chunks = bytes.chunks_exact_mut(4);
-        for chunk in &mut chunks {
-            chunk.copy_from_slice(&quad);
-        }
-        let rem = chunks.into_remainder();
-        if rem.len() >= 2 {
-            rem[..2].copy_from_slice(&pair);
-        }
+        fill_565_opaque_span(bytes, pack_565(color, SWAPPED));
         return;
     }
     let a = u32::from(alpha);

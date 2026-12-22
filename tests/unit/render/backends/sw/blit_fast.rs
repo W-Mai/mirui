@@ -588,3 +588,99 @@ fn indexed_i4_and_i8_integer_blits_match_generic_reference_without_allocating() 
         }
     }
 }
+
+#[test]
+fn same_format_565_integer_blits_match_generic_in_both_byte_orders() {
+    for format in [ColorFormat::RGB565, ColorFormat::RGB565Swapped] {
+        let mut src_bytes = [0u8; 8 * 6 * 2];
+        {
+            let mut src_tex = Texture::new(&mut src_bytes, 8, 6, format).unwrap();
+            let mut p = src_tex.pixels_mut().unwrap();
+            for y in 0..6 {
+                for x in 0..8 {
+                    p.set_pixel(
+                        x,
+                        y,
+                        &Color::rgb((x * 31) as u8, (y * 41) as u8, ((x ^ y) * 29) as u8),
+                    );
+                }
+            }
+        }
+        let src_tex = Texture::new(&mut src_bytes, 8, 6, format).unwrap();
+        let src_pixels = src_tex.read_pixels().unwrap();
+
+        for scale in [1i32, 2] {
+            let mut ref_bytes = [0x5Au8; 20 * 16 * 2];
+            let mut actual_bytes = ref_bytes;
+            let mut reference = Texture::new(&mut ref_bytes, 20, 16, format).unwrap();
+            let mut actual = Texture::new(&mut actual_bytes, 20, 16, format).unwrap();
+
+            let (sx0, sy0, sw, sh) = (1, 1, 6u16, 4u16);
+            let (dx0, dy0) = (3, 2);
+            let (cx0, cy0, cx1, cy1) = (
+                4,
+                3,
+                3 + i32::from(sw) * scale - 1,
+                2 + i32::from(sh) * scale - 1,
+            );
+
+            blit_generic_slow(
+                &mut reference.pixels_mut().unwrap(),
+                &src_pixels,
+                sx0,
+                sy0,
+                sw,
+                sh,
+                dx0,
+                dy0,
+                i32::from(sw) * scale,
+                i32::from(sh) * scale,
+                cx0,
+                cy0,
+                cx1,
+                cy1,
+                255,
+            );
+
+            let allocs = tracked_allocations(|| {
+                if scale == 1 {
+                    blit_1to1_fast(
+                        &mut actual.pixels_mut().unwrap(),
+                        &src_pixels,
+                        sx0,
+                        sy0,
+                        sw,
+                        sh,
+                        dx0,
+                        dy0,
+                        cx0,
+                        cy0,
+                        cx1,
+                        cy1,
+                    );
+                } else {
+                    blit_2to2_fast(
+                        &mut actual.pixels_mut().unwrap(),
+                        &src_pixels,
+                        sx0,
+                        sy0,
+                        sw,
+                        sh,
+                        dx0,
+                        dy0,
+                        cx0,
+                        cy0,
+                        cx1,
+                        cy1,
+                    );
+                }
+            });
+            assert_eq!(allocs, 0);
+            assert_eq!(
+                actual.read_pixels().unwrap().bytes(),
+                reference.read_pixels().unwrap().bytes(),
+                "mismatch for {format:?} scale={scale}"
+            );
+        }
+    }
+}

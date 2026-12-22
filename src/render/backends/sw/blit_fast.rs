@@ -92,8 +92,9 @@ pub fn blit_1to1_fast(
         (Some(ColorFormat::RGBA8888), ColorFormat::RGB565Swapped) => {
             blit_1to1_argb_to_565sw(dst, src, src_x0, src_y0, vx0, vy0, run_w, run_h)
         }
-        (Some(ColorFormat::RGB565Swapped), ColorFormat::RGB565Swapped) => {
-            blit_1to1_565sw_to_565sw(dst, src, src_x0, src_y0, vx0, vy0, run_w, run_h)
+        (Some(ColorFormat::RGB565), ColorFormat::RGB565)
+        | (Some(ColorFormat::RGB565Swapped), ColorFormat::RGB565Swapped) => {
+            blit_1to1_565_same(dst, src, src_x0, src_y0, vx0, vy0, run_w, run_h)
         }
         (Some(ColorFormat::RGBA8888), ColorFormat::RGB565) => {
             blit_1to1_argb_to_565(dst, src, src_x0, src_y0, vx0, vy0, run_w, run_h)
@@ -236,7 +237,7 @@ fn blit_1to1_argb_to_565sw(
 }
 
 #[allow(clippy::too_many_arguments)]
-fn blit_1to1_565sw_to_565sw(
+fn blit_1to1_565_same(
     dst: &mut TexturePixelsMut<'_>,
     src: &TexturePixels<'_>,
     sx0: i32,
@@ -372,8 +373,9 @@ pub fn blit_2to2_fast(
         (Some(ColorFormat::RGBA8888), ColorFormat::RGB565Swapped) => {
             blit_2to2_argb_to_565sw(dst, src, src_x0, src_y0, vx0, vy0, block_w, block_h)
         }
-        (Some(ColorFormat::RGB565Swapped), ColorFormat::RGB565Swapped) => {
-            blit_2to2_565sw_to_565sw(dst, src, src_x0, src_y0, vx0, vy0, block_w, block_h)
+        (Some(ColorFormat::RGB565), ColorFormat::RGB565)
+        | (Some(ColorFormat::RGB565Swapped), ColorFormat::RGB565Swapped) => {
+            blit_2to2_565_same(dst, src, src_x0, src_y0, vx0, vy0, block_w, block_h)
         }
         (Some(ColorFormat::RGBA8888), ColorFormat::RGB565) => {
             blit_2to2_argb_to_565(dst, src, src_x0, src_y0, vx0, vy0, block_w, block_h)
@@ -547,7 +549,7 @@ fn blit_2to2_argb_to_565sw(
 }
 
 #[allow(clippy::too_many_arguments)]
-fn blit_2to2_565sw_to_565sw(
+fn blit_2to2_565_same(
     dst: &mut TexturePixelsMut<'_>,
     src: &TexturePixels<'_>,
     sx0: i32,
