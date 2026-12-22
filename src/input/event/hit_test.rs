@@ -346,14 +346,17 @@ pub(crate) fn sync_unchanged_layout_revision(
     root: Entity,
     logical_w: u16,
     logical_h: u16,
-    geom_rev: u64,
+    expected_geom_rev: u64,
+    final_geom_rev: u64,
 ) {
     let layout_rev = world.component_revision::<crate::ui::dirty::Dirty>();
     if let Some(geometry) = world.resource_mut::<HitTestGeometry>()
         && geometry.matches(root, logical_w, logical_h)
-        && geometry.geometry_group_revision == geom_rev
+        && (geometry.geometry_group_revision == expected_geom_rev
+            || geometry.geometry_group_revision == final_geom_rev)
     {
         geometry.layout_revision = layout_rev;
+        geometry.geometry_group_revision = final_geom_rev;
     }
 }
 

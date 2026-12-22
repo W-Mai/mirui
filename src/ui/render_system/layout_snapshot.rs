@@ -722,6 +722,9 @@ pub(super) fn try_update_local_leaf_geometry(
     use crate::text::{TextLayoutHandle, TextMeasure};
     use crate::ui::widgets::Text;
 
+    let Some(prev_geom_rev) = snapshot.seeded_geometry_revision else {
+        return Ok(false);
+    };
     let geom_rev = world.revision_group(RevisionGroup::Geometry);
     let non_style_rev = world.revision_group(RevisionGroup::NonStyleGeometry);
     if snapshot.bindings_pending
@@ -733,7 +736,6 @@ pub(super) fn try_update_local_leaf_geometry(
         || snapshot.seeded_has_transforms_or_clips
         || super::scroll::needs_tracking(world)
         || snapshot.node_rects.len() != snapshot.entities.len()
-        || snapshot.seeded_geometry_revision.is_none()
         || snapshot.seeded_non_style_geometry_revision != Some(non_style_rev)
         || snapshot.seeded_output_scale != output_scale
         || snapshot.seeded_paint_revision != paint_rev
@@ -869,6 +871,8 @@ pub(super) fn try_update_local_leaf_geometry(
             if world.has::<ui::HitTarget>(entity)
                 || world.has::<ScrollOffset>(entity)
                 || world.has::<ScrollConfig>(entity)
+                || world.has::<crate::input::event::drag_drop::Draggable>(entity)
+                || world.has::<crate::input::event::drag_drop::DropTarget>(entity)
                 || world.has::<ui::widgets::FollowBounds>(entity)
                 || world.has::<ui::widgets::transform::WidgetTransform>(entity)
                 || world.has::<ui::widgets::transform_3d::WidgetTransform3D>(entity)
@@ -1017,6 +1021,7 @@ pub(super) fn try_update_local_leaf_geometry(
         root,
         snapshot.logical_w,
         snapshot.logical_h,
+        prev_geom_rev,
         final_geom_rev,
     );
     Ok(true)

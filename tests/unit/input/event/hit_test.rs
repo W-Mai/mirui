@@ -421,3 +421,129 @@ fn visual_dirty_refreshes_transformed_geometry() {
         Some(target)
     );
 }
+
+#[test]
+fn fixed_box_non_interactive_leaf_resize_preserves_hit_test_geometry() {
+    use crate::app::App;
+    use crate::types::{Color, Dimension};
+    use crate::ui::layout::FlexDirection;
+
+    let mut app = App::builder(crate::surface::framebuf::FramebufSurface::headless(
+        160, 120,
+    ))
+    .without_default_systems()
+    .without_clock()
+    .build();
+
+    let root = app.world.spawn((
+        Widget::default(),
+        Style {
+            layout: LayoutStyle {
+                direction: FlexDirection::Column,
+                width: Dimension::Px(Fixed::from_int(160)),
+                height: Dimension::Px(Fixed::from_int(120)),
+                ..LayoutStyle::default()
+            },
+            bg_color: Some(Color::rgb(10, 12, 16).into()),
+            ..Style::default()
+        },
+    ));
+    let button = app.world.spawn((
+        Widget::default(),
+        Style {
+            layout: LayoutStyle {
+                width: Dimension::Px(Fixed::from_int(60)),
+                height: Dimension::Px(Fixed::from_int(30)),
+                ..LayoutStyle::default()
+            },
+            bg_color: Some(Color::rgb(40, 80, 140).into()),
+            ..Style::default()
+        },
+        HitTarget,
+        Parent(root),
+    ));
+    let track = app.world.spawn((
+        Widget::default(),
+        Style {
+            layout: LayoutStyle {
+                width: Dimension::Px(Fixed::from_int(120)),
+                height: Dimension::Px(Fixed::from_int(16)),
+                ..LayoutStyle::default()
+            },
+            bg_color: Some(Color::rgb(30, 30, 36).into()),
+            ..Style::default()
+        },
+        Parent(root),
+    ));
+    let fill = app.world.spawn((
+        Widget::default(),
+        Style {
+            layout: LayoutStyle {
+                width: Dimension::Px(Fixed::from_int(24)),
+                height: Dimension::Px(Fixed::from_int(16)),
+                ..LayoutStyle::default()
+            },
+            bg_color: Some(Color::rgb(80, 200, 120).into()),
+            ..Style::default()
+        },
+        Parent(track),
+    ));
+    app.world.insert(track, Children(alloc::vec![fill]));
+    app.world.insert(root, Children(alloc::vec![button, track]));
+    app.set_root(root);
+
+    app.try_step().unwrap();
+    let (geom_rev_before, rev_before) = {
+        let geometry = app.world.resource_mut::<HitTestGeometry>().unwrap();
+        // Clear `prepared_root` as a white-box sentinel: `rebuild_hit_test_geometry`
+        // resets it to `Some(root)`, whereas the O(1) early return leaves it `None`.
+        geometry.prepared_root = None;
+        (geometry.geometry_group_revision, geometry.revision)
+    };
+
+    // Resizing a non-interactive fixed-box leaf advances HitTestGeometry's
+    // revision guard in place without rebuilding the retained hit buffer.
+    if let Some(style) = app.world.get_mut::<Style>(fill) {
+        style.layout.width = Dimension::Px(Fixed::from_int(88));
+    }
+    app.world.invalidate(fill);
+    app.try_step().unwrap();
+
+    let geometry = app.world.resource::<HitTestGeometry>().unwrap();
+    assert_eq!(geometry.prepared_root, None);
+    assert_eq!(geometry.revision, rev_before);
+    assert_ne!(geometry.geometry_group_revision, geom_rev_before);
+    assert_eq!(
+        hit_test(
+            &app.world,
+            root,
+            Fixed::from_int(10),
+            Fixed::from_int(10),
+            160,
+            120
+        ),
+        Some(button)
+    );
+
+    // Resizing the interactive HitTarget itself must still rebuild hit geometry.
+    if let Some(style) = app.world.get_mut::<Style>(button) {
+        style.layout.width = Dimension::Px(Fixed::from_int(110));
+    }
+    app.world.invalidate(button);
+    app.try_step().unwrap();
+
+    let geometry = app.world.resource::<HitTestGeometry>().unwrap();
+    assert_eq!(geometry.prepared_root, Some(root));
+    assert_ne!(geometry.revision, rev_before);
+    assert_eq!(
+        hit_test(
+            &app.world,
+            root,
+            Fixed::from_int(90),
+            Fixed::from_int(10),
+            160,
+            120
+        ),
+        Some(button)
+    );
+}

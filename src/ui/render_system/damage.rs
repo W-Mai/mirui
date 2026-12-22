@@ -1060,6 +1060,40 @@ pub(super) fn needs_geometry_preparation(world: &World) -> bool {
         || offscreen
 }
 
+fn expand_subtree_bounds_to_root(
+    world: &World,
+    snapshot: &LayoutSnapshot,
+    entity: Entity,
+    pos: usize,
+    grown: Rect,
+) {
+    let mut cur_entity = entity;
+    let mut cur_pos = pos;
+    loop {
+        let Some(existing) = snapshot.prepared_paint.subtree_bounds(cur_pos) else {
+            snapshot.prepared_paint.invalidate_subtree_bounds();
+            return;
+        };
+        let next = if existing.w <= Fixed::ZERO || existing.h <= Fixed::ZERO {
+            grown
+        } else if rect_contains_rect(existing, grown) {
+            return;
+        } else {
+            union_rect_opt(Some(existing), Some(grown)).unwrap_or(grown)
+        };
+        snapshot.prepared_paint.set_subtree_bounds(cur_pos, next);
+        let Some(parent) = world.get::<Parent>(cur_entity).map(|p| p.0) else {
+            return;
+        };
+        let Some(parent_pos) = snapshot.position_of(parent) else {
+            snapshot.prepared_paint.invalidate_subtree_bounds();
+            return;
+        };
+        cur_entity = parent;
+        cur_pos = parent_pos;
+    }
+}
+
 fn try_collect_paint_only_damage(
     world: &mut World,
     snapshot: &mut LayoutSnapshot,
@@ -1101,7 +1135,7 @@ fn try_collect_paint_only_damage(
                     && let Some(cached_subtree) = snapshot.prepared_paint.subtree_bounds(pos)
                     && !rect_contains_rect(cached_subtree, curr.outer)
                 {
-                    snapshot.prepared_paint.invalidate_subtree_bounds();
+                    expand_subtree_bounds_to_root(world, snapshot, entity, pos, curr.outer);
                 }
                 snapshot.visual_dirty_updates.push((entity, curr));
             }
