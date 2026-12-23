@@ -73,7 +73,7 @@ impl<'paint, 'frame> DemoPainter<'paint, 'frame> {
         self.draw(&DrawCommand::FillPath {
             path: &UNIT_CIRCLE,
             transform: self.transform.compose(&local),
-            paint: &Paint::Color(color.into()),
+            paint: &Paint::Color(color),
             opa: 255,
             fill_rule: crate::render::raster::FillRule::EvenOdd,
         });

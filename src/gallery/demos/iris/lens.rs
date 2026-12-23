@@ -53,10 +53,7 @@ static GLINT: Path = path!(
 );
 
 fn stop(offset: Fixed, color: Color) -> GradientStop {
-    GradientStop {
-        offset: offset.into(),
-        color: color.into(),
-    }
+    GradientStop { offset, color }
 }
 
 fn linear(start: (i32, i32), end: (i32, i32), stops: [(i32, Color); 3]) -> Paint {
@@ -64,9 +61,8 @@ fn linear(start: (i32, i32), end: (i32, i32), stops: [(i32, Color); 3]) -> Paint
         start: Point::new(
             Fixed::from_ratio(start.0, 100),
             Fixed::from_ratio(start.1, 100),
-        )
-        .into(),
-        end: Point::new(Fixed::from_ratio(end.0, 100), Fixed::from_ratio(end.1, 100)).into(),
+        ),
+        end: Point::new(Fixed::from_ratio(end.0, 100), Fixed::from_ratio(end.1, 100)),
         stops: Cow::Owned(
             stops
                 .into_iter()
@@ -75,7 +71,7 @@ fn linear(start: (i32, i32), end: (i32, i32), stops: [(i32, Color); 3]) -> Paint
         ),
         spread: SpreadMode::Pad,
         units: GradientUnits::ObjectBoundingBox,
-        transform: Transform::IDENTITY.into(),
+        transform: Transform::IDENTITY,
     })
 }
 
@@ -84,15 +80,13 @@ fn radial(center: (i32, i32), radius: i32, focal: (i32, i32), stops: &[(i32, Col
         center: Point::new(
             Fixed::from_ratio(center.0, 100),
             Fixed::from_ratio(center.1, 100),
-        )
-        .into(),
-        radius: Fixed::from_ratio(radius, 100).into(),
+        ),
+        radius: Fixed::from_ratio(radius, 100),
         focal: Point::new(
             Fixed::from_ratio(focal.0, 100),
             Fixed::from_ratio(focal.1, 100),
-        )
-        .into(),
-        focal_radius: Fixed::ZERO.into(),
+        ),
+        focal_radius: Fixed::ZERO,
         stops: Cow::Owned(
             stops
                 .iter()
@@ -101,7 +95,7 @@ fn radial(center: (i32, i32), radius: i32, focal: (i32, i32), stops: &[(i32, Col
         ),
         spread: SpreadMode::Pad,
         units: GradientUnits::ObjectBoundingBox,
-        transform: Transform::IDENTITY.into(),
+        transform: Transform::IDENTITY,
     })
 }
 
@@ -387,11 +381,11 @@ impl IrisLens {
 
         lens.fill(&CIRCLE, Transform::IDENTITY, &finish.barrel, 255);
         if radius >= 40 {
-            let knurl = Paint::Color(finish.knurl.into());
+            let knurl = Paint::Color(finish.knurl);
             lens.fill(&self.knurl, Transform::IDENTITY, &knurl, finish.knurl_opa);
         }
         lens.ring(995, finish.rim, Fixed::ONE, finish.rim_opa);
-        let ring = Paint::Color(finish.ring.into());
+        let ring = Paint::Color(finish.ring);
         lens.fill(&SCALE_RING, Transform::IDENTITY, &ring, 255);
         lens.ring(870, finish.ring_edge, Fixed::ONE, 255);
 
@@ -407,8 +401,8 @@ impl IrisLens {
                 .max(Fixed::from_ratio(-256, 100)),
         );
         let blade = &finish.blade;
-        let edge = Paint::Color(Color::rgb(201, 214, 230).into());
-        let glass = Paint::Color(Color::rgb(5, 5, 6).into());
+        let edge = Paint::Color(Color::rgb(201, 214, 230));
+        let glass = Paint::Color(Color::rgb(5, 5, 6));
         let unit_transform = lens.unit;
         let pupil = &self.pupil;
         let sheen = &self.sheen;
@@ -457,7 +451,7 @@ impl IrisLens {
             fine,
             120,
         );
-        let see = Paint::Color(theme.resolve(SEE).into());
+        let see = Paint::Color(theme.resolve(SEE));
         lens.fill(&INDEX, Transform::IDENTITY, &see, 255);
         let glint = Transform::translate(
             Fixed::from_ratio(1024, 100) + glance.x * 3 / 10,

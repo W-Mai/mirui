@@ -57,7 +57,7 @@ pub(super) fn caret_overlay_render(
         let probe_hit =
             probe.and_then(|probe| geometry.hit_test(probe, Fixed::from_int(16)).ok().flatten());
         if let Ok(path) = paths.get(text_path.path()) {
-            let path_paint = Paint::Color(secondary.into());
+            let path_paint = Paint::Color(secondary);
             paint.draw(&DrawCommand::StrokePath {
                 path,
                 transform: paint

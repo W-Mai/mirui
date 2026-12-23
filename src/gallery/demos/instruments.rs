@@ -105,7 +105,7 @@ impl<'paint, 'frame> InstrumentPainter<'paint, 'frame> {
         opacity: u8,
         dash: &[Fixed],
     ) {
-        let paint = Paint::Color(color.into());
+        let paint = Paint::Color(color);
         self.draw(&DrawCommand::StrokePath {
             path,
             transform: self.transform.compose(&transform),
@@ -126,7 +126,7 @@ impl<'paint, 'frame> InstrumentPainter<'paint, 'frame> {
         color: Color,
         opacity: u8,
     ) {
-        let paint = Paint::Color(color.into());
+        let paint = Paint::Color(color);
         self.draw(&DrawCommand::FillPath {
             path,
             transform: self.transform.compose(&transform),

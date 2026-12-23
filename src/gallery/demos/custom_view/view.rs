@@ -46,7 +46,7 @@ pub fn diamond_render(component: component!(), paint: paint!()) {
             rect.w / Fixed::from_int(100),
             rect.h / Fixed::from_int(100),
         ));
-    let stroke_paint = Paint::Color(component.color.into());
+    let stroke_paint = Paint::Color(component.color);
     let dash: [Fixed; 0] = [];
     paint.draw(&DrawCommand::StrokePath {
         path: &DIAMOND_PATH,

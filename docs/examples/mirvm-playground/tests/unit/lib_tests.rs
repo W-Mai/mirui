@@ -257,7 +257,7 @@ fn ecs_lab_runs_and_rebinds_across_preview_reloads() {
 #[test]
 fn motion_lab_plays_frames_and_animates_alert_presence() {
     use mirui::anim::{TransformState, is_exiting};
-    use mirui::ui::OffscreenRender;
+    use mirui::ui::NodeOpacity;
 
     let mut host = headless_host(380, 280, true).unwrap();
     host.app.add_resource(MonoClock::manual(0));
@@ -317,9 +317,8 @@ fn motion_lab_plays_frames_and_animates_alert_presence() {
     let opacity = |host: &PlaygroundHost<_, _>| {
         host.app
             .world
-            .get::<OffscreenRender>(alert)
-            .unwrap()
-            .opacity
+            .get::<NodeOpacity>(alert)
+            .map_or(255, |o| o.0)
     };
     assert_eq!(opacity(&host), 0);
     tick(&mut host, 48);

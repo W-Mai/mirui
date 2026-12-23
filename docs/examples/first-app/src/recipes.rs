@@ -1127,7 +1127,7 @@ fn paint_glyph(glyph: component!(), paint: paint!()) {
             rect.h / Fixed::from_int(100),
         ));
     let color = ACCENTS[(glyph.accent.rem_euclid(3)) as usize];
-    let stroke_paint = Paint::Color(color.into());
+    let stroke_paint = Paint::Color(color);
     let dash: [Fixed; 0] = [];
     paint.draw(&DrawCommand::StrokePath {
         path: &APERTURE_BLADE,

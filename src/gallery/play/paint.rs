@@ -101,7 +101,7 @@ impl<'paint, 'frame> PlayPainter<'paint, 'frame> {
         self.paint.draw(&DrawCommand::FillPath {
             path,
             transform: self.transform,
-            paint: &Paint::Color(Color { a: 255, ..color }.into()),
+            paint: &Paint::Color(Color { a: 255, ..color }),
             opa: color.a,
             fill_rule: FillRule::NonZero,
         });
@@ -112,7 +112,7 @@ impl<'paint, 'frame> PlayPainter<'paint, 'frame> {
         self.paint.draw(&DrawCommand::StrokePath {
             path,
             transform: self.transform,
-            paint: &Paint::Color(Color { a: 255, ..color }.into()),
+            paint: &Paint::Color(Color { a: 255, ..color }),
             width,
             opa: color.a,
             line_cap: LineCap::Round,

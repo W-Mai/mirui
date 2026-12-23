@@ -80,7 +80,7 @@ fn curve_paths_render(
         let Ok(path) = store.get(id) else {
             continue;
         };
-        let stroke_paint = Paint::Color(lane_colors[index].into());
+        let stroke_paint = Paint::Color(lane_colors[index]);
         paint.draw(&DrawCommand::StrokePath {
             path,
             transform,

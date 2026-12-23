@@ -922,7 +922,7 @@ pub(super) fn try_update_local_leaf_geometry(
         return Ok(false);
     }
 
-    // Phase 1b: validate all text candidates before committing any tree mutations.
+    // Validate all text candidates before committing any tree mutations.
     let mut handles = [None; MAX_LOCAL_LEAF_DIRTY];
     if has_text_candidates {
         if let Some(cache) = world.resource::<Outputs<TextGeometry>>() {
@@ -955,7 +955,7 @@ pub(super) fn try_update_local_leaf_geometry(
         }
     }
 
-    // Phase 2: atomic commit (cannot fail).
+    // Commit all validated leaf updates atomically (cannot fail).
     for i in 0..count {
         match candidates[i].unwrap() {
             LocalLeafCandidate::Text(candidate) => {

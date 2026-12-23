@@ -294,7 +294,9 @@ fn cmd_host_clippy() -> Result {
             .is_some_and(|o| {
                 String::from_utf8_lossy(&o.stdout).contains("x86_64-unknown-linux-gnu")
             });
-        if installed {
+        let has_linux_sysroot = std::env::var_os("PKG_CONFIG_SYSROOT_DIR").is_some()
+            || std::env::var_os("PKG_CONFIG_SYSROOT_DIR_x86_64_unknown_linux_gnu").is_some();
+        if installed && has_linux_sysroot {
             cargo(&[
                 "clippy",
                 "--workspace",
@@ -305,6 +307,22 @@ fn cmd_host_clippy() -> Result {
                 "-D",
                 "warnings",
             ])?;
+        } else if installed {
+            cargo(&[
+                "clippy",
+                "--lib",
+                "--no-default-features",
+                "--features",
+                "default,std,linux-fb,linux-drm",
+                "--target",
+                "x86_64-unknown-linux-gnu",
+                "--",
+                "-D",
+                "warnings",
+            ])?;
+            println!(
+                "  ⏭ full cross-host linux --all-features clippy skipped (set PKG_CONFIG_SYSROOT_DIR for alsa-sys)"
+            );
         } else {
             println!(
                 "  ⏭ x86_64-unknown-linux-gnu target not installed, cross-host linux clippy skipped"

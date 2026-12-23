@@ -66,7 +66,7 @@ fn clip_path_render(theme: res!(Theme), paint: paint!()) {
         }
     });
 
-    let outline = Paint::Color(theme.resolve(ColorToken::OnSurface).into());
+    let outline = Paint::Color(theme.resolve(ColorToken::OnSurface));
     paint.draw(&DrawCommand::StrokePath {
         path: &CLIP_CIRCLE,
         transform: circle_transform,

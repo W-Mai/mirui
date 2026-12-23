@@ -145,7 +145,7 @@ fn disc_at(paint: &mut PaintCtx<'_>, t: Transform, c: Point, r: i32, color: Colo
     paint.draw(&DrawCommand::FillPath {
         path: &CIRCLE,
         transform: placed,
-        paint: &Paint::Color(color.into()),
+        paint: &Paint::Color(color),
         opa,
         fill_rule: FillRule::NonZero,
     });
@@ -190,7 +190,7 @@ fn shape(paint: &mut PaintCtx<'_>, path: &Path, t: Transform, color: Color) {
     paint.draw(&DrawCommand::FillPath {
         path,
         transform: t,
-        paint: &Paint::Color(color.into()),
+        paint: &Paint::Color(color),
         opa: 255,
         fill_rule: FillRule::NonZero,
     });

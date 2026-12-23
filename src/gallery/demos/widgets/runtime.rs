@@ -37,7 +37,7 @@ where
     B: Surface,
     F: RendererFactory<B>,
 {
-    app.add_plugin(InputFeedbackPlugin::default());
+    app.add_plugin(InputFeedbackPlugin);
     app.add_plugin(crate::gallery::play::font::PlayFontPlugin);
     app.add_plugin(FpsSummaryPlugin::default());
     app.add_plugin(crate::app::plugins::ImageResourcesPlugin::default());

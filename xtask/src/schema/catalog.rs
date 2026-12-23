@@ -11,6 +11,8 @@ pub(super) const INTERNAL_OR_NON_ENCHANT_COMPONENTS: &[(&str, &str)] = &[
     ("ColorFlash", "Gallery color flash animation."),
     ("ComputedRect", "Resolved layout geometry."),
     ("Diamond", "Gallery diamond demo widget."),
+    ("Draggable", "Native drag-and-drop source component."),
+    ("DropTarget", "Native drag-and-drop destination component."),
     (
         "EntityPresence",
         "Runtime presence transition configuration.",
@@ -18,8 +20,16 @@ pub(super) const INTERNAL_OR_NON_ENCHANT_COMPONENTS: &[(&str, &str)] = &[
     ("EntityTransitions", "Runtime property transition state."),
     ("FillRules", "Gallery fill-rule demo widget."),
     ("FlipCard", "Gallery book-flip page state."),
+    (
+        "FocusScope",
+        "Native focus navigation and modal trap scope.",
+    ),
     ("FpsReadout", "Gallery performance readout."),
     ("Gradient", "Gallery gradient demo widget."),
+    (
+        "InitialFocus",
+        "Native preferred initial focus target marker.",
+    ),
     (
         "InteractionState",
         "Derived input state managed by the framework.",
@@ -62,6 +72,10 @@ pub(super) const INTERNAL_OR_NON_VM_EVENTS: &[(&str, &str)] = &[
     ("CopySelection", "Host clipboard copy request."),
     ("CutSelection", "Host clipboard cut request."),
     ("DragCancelled", "ProgressBar-specific drag notification."),
+    ("DragEnter", "Native drag-and-drop enter notification."),
+    ("DragLeave", "Native drag-and-drop leave notification."),
+    ("DragOver", "Native drag-and-drop hover notification."),
+    ("Dropped", "Native drag-and-drop completion notification."),
     ("HostFocusChanged", "Host window focus notification."),
     (
         "HostInteraction",

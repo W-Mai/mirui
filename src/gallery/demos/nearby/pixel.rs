@@ -759,7 +759,7 @@ impl<F: FnMut(DrawCommand<'_>)> Painter<'_, F> {
                 Fixed::from_int(y / self.unit),
             )
             .compose(&Transform::scale(scale, scale)),
-            paint: &Paint::Color(color.into()),
+            paint: &Paint::Color(color),
             opa: 255,
             fill_rule: FillRule::NonZero,
         });

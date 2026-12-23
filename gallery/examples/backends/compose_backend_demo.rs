@@ -121,7 +121,7 @@ fn main() {
             Fixed::from_int(120),
             Fixed::from_int(16),
         );
-        let path_paint = Paint::Color(Color::rgb(88, 166, 255).into());
+        let path_paint = Paint::Color(Color::rgb(88, 166, 255));
         hybrid.fill_path(
             &path,
             &clip,

@@ -47,10 +47,10 @@ fn stroke(
 
 #[crate::view(component = StrokeStyles, name = "StrokeStyles", priority = 60)]
 fn stroke_styles_render(row: component!(), theme: res!(Theme), paint_ctx: paint!()) {
-    let caps = Paint::Color(theme.resolve(ColorToken::Primary).into());
-    let joins = Paint::Color(theme.resolve(ColorToken::Error).into());
-    let dashes = Paint::Color(theme.resolve(ColorToken::Success).into());
-    let widths = Paint::Color(theme.resolve(ColorToken::Tertiary).into());
+    let caps = Paint::Color(theme.resolve(ColorToken::Primary));
+    let joins = Paint::Color(theme.resolve(ColorToken::Error));
+    let dashes = Paint::Color(theme.resolve(ColorToken::Success));
+    let widths = Paint::Color(theme.resolve(ColorToken::Tertiary));
     let empty: [Fixed; 0] = [];
     let canvas = crate::gallery::fit_logical_canvas(
         paint_ctx.rect(),

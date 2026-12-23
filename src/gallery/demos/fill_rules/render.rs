@@ -22,8 +22,8 @@ pub(super) const LOGICAL_HEIGHT: i32 = 240;
 
 #[crate::view(component = FillRules, name = "FillRules", priority = 60)]
 fn fill_rules_render(theme: res!(Theme), paint: paint!()) {
-    let fill = Paint::Color(theme.resolve(ColorToken::Secondary).into());
-    let stroke = Paint::Color(theme.resolve(ColorToken::OnSurface).into());
+    let fill = Paint::Color(theme.resolve(ColorToken::Secondary));
+    let stroke = Paint::Color(theme.resolve(ColorToken::OnSurface));
     let canvas = crate::gallery::fit_logical_canvas(
         paint.rect(),
         paint.transform(),

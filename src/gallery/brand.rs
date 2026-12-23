@@ -90,7 +90,7 @@ fn fill(paint: &mut PaintCtx<'_>, path: &Path, transform: Transform, color: Colo
     paint.draw(&DrawCommand::FillPath {
         path,
         transform,
-        paint: &Paint::Color(color.into()),
+        paint: &Paint::Color(color),
         opa: 255,
         fill_rule: FillRule::NonZero,
     });

@@ -48,7 +48,7 @@ jobs:
         if: matrix.native
         run: |
           sudo apt-get update
-          sudo apt-get install --yes --no-install-recommends libsdl2-dev libevdev-dev
+          sudo apt-get install --yes --no-install-recommends libsdl2-dev libevdev-dev libasound2-dev
       - run: cargo install xrune-fmt
         if: matrix.tool == 'format'
       - run: curl --proto '=https' --tlsv1.2 -LsSf https://github.com/W-Mai/Cha/releases/download/v1.20.0/cha-cli-installer.sh | sh
