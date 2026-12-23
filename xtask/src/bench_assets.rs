@@ -823,6 +823,24 @@ pub fn generate_assets(root: &Path) -> Result {
     let bezel_9slice = build_bezel_9slice_rgba8888()?;
     let emblem_i4 = build_emblem_i4()?;
 
+    // Pre-compile dual-source mirvm parity modules into compact verified `.mrvm` bytecode
+    // so `#![no_std]` MCU targets (ESP32-C3 / ESP32-S3) run VM parity with zero compiler overhead.
+    let vm_vector_src =
+        fs::read_to_string(root.join("benchmarks/mirui-bench/src/vm_modules/vector_paths_mod.rs"))?;
+    let vm_orbit_src = fs::read_to_string(
+        root.join("benchmarks/mirui-bench/src/vm_modules/orbit_cockpit_mod.rs"),
+    )?;
+    let vm_vector_bytes = mircc::Compiler::new()
+        .with_module_name("bench_vector_parity")
+        .compile_str(&vm_vector_src)
+        .map_err(|e| format!("compile vector_paths_mod.rs: {e:?}"))?
+        .mrvm_bytes;
+    let vm_orbit_bytes = mircc::Compiler::new()
+        .with_module_name("bench_orbit_parity")
+        .compile_str(&vm_orbit_src)
+        .map_err(|e| format!("compile orbit_cockpit_mod.rs: {e:?}"))?
+        .mrvm_bytes;
+
     let outputs: &[(&str, &[u8])] = &[
         ("ui_cov4_16.mirx", &ui_cov4),
         ("display_sdf_32.mirx", &display_sdf),
@@ -831,6 +849,8 @@ pub fn generate_assets(root: &Path) -> Result {
         ("badge_orb_rgba8888.mirx", &badge_orb),
         ("bezel_9slice_rgba8888.mirx", &bezel_9slice),
         ("emblem_i4.mirx", &emblem_i4),
+        ("vector_paths_mod.mrvm", &vm_vector_bytes),
+        ("orbit_cockpit_mod.mrvm", &vm_orbit_bytes),
     ];
 
     let mut default_bytes = 0usize;
@@ -838,7 +858,7 @@ pub fn generate_assets(root: &Path) -> Result {
     for &(name, data) in outputs {
         fs::write(out_dir.join(name), data)?;
         total_bytes += data.len();
-        if name != "cjk_cov4_16.mirx" {
+        if name != "cjk_cov4_16.mirx" && !name.ends_with(".mrvm") {
             default_bytes += data.len();
         }
         println!("  wrote {OUT_DIR_REL}/{name}: {} bytes", data.len());

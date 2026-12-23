@@ -19,11 +19,10 @@
 
 #![allow(clippy::too_many_lines)]
 
-use std::alloc::{GlobalAlloc, Layout, System};
 use std::cell::RefCell;
 use std::hint::black_box;
 use std::rc::Rc;
-use std::sync::atomic::{AtomicBool, AtomicIsize, AtomicUsize, Ordering};
+use std::sync::{Mutex, OnceLock};
 use std::time::Instant;
 
 use mircc::Compiler;
@@ -39,56 +38,7 @@ use mirvm::runtime::{MirvmAppExt, VmLimits, VmRuntime};
 use mirvm::val::Val;
 use mirvm::{Module, ModuleResourcesPlugin};
 
-// ---------------------------------------------------------------------------
-// Global counting allocator (tracks allocations, bytes, and net live balance)
-// ---------------------------------------------------------------------------
-
-struct CountingAlloc;
-
-static TRACKING: AtomicBool = AtomicBool::new(false);
-static ALLOC_COUNT: AtomicUsize = AtomicUsize::new(0);
-static ALLOC_BYTES: AtomicUsize = AtomicUsize::new(0);
-static LIVE_ALLOCS: AtomicIsize = AtomicIsize::new(0);
-static LIVE_BYTES: AtomicIsize = AtomicIsize::new(0);
-
-unsafe impl GlobalAlloc for CountingAlloc {
-    unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
-        let ptr = unsafe { System.alloc(layout) };
-        if !ptr.is_null() {
-            LIVE_ALLOCS.fetch_add(1, Ordering::Relaxed);
-            LIVE_BYTES.fetch_add(layout.size() as isize, Ordering::Relaxed);
-            if TRACKING.load(Ordering::Relaxed) {
-                ALLOC_COUNT.fetch_add(1, Ordering::Relaxed);
-                ALLOC_BYTES.fetch_add(layout.size(), Ordering::Relaxed);
-            }
-        }
-        ptr
-    }
-
-    unsafe fn dealloc(&self, ptr: *mut u8, layout: Layout) {
-        LIVE_ALLOCS.fetch_sub(1, Ordering::Relaxed);
-        LIVE_BYTES.fetch_sub(layout.size() as isize, Ordering::Relaxed);
-        unsafe { System.dealloc(ptr, layout) }
-    }
-
-    unsafe fn realloc(&self, ptr: *mut u8, layout: Layout, new_size: usize) -> *mut u8 {
-        let out = unsafe { System.realloc(ptr, layout, new_size) };
-        if !out.is_null() {
-            let delta = new_size as isize - layout.size() as isize;
-            LIVE_BYTES.fetch_add(delta, Ordering::Relaxed);
-            if TRACKING.load(Ordering::Relaxed) {
-                ALLOC_COUNT.fetch_add(1, Ordering::Relaxed);
-                if new_size > layout.size() {
-                    ALLOC_BYTES.fetch_add(new_size - layout.size(), Ordering::Relaxed);
-                }
-            }
-        }
-        out
-    }
-}
-
-#[global_allocator]
-static GLOBAL_ALLOC: CountingAlloc = CountingAlloc;
+mirui_test_support::install_tracking_allocator!();
 
 #[derive(Clone, Copy, Debug)]
 struct AllocSnapshot {
@@ -99,20 +49,52 @@ struct AllocSnapshot {
 }
 
 fn measure_allocs<R>(f: impl FnOnce() -> R) -> (R, AllocSnapshot) {
-    let start_live_allocs = LIVE_ALLOCS.load(Ordering::SeqCst);
-    let start_live_bytes = LIVE_BYTES.load(Ordering::SeqCst);
-    ALLOC_COUNT.store(0, Ordering::SeqCst);
-    ALLOC_BYTES.store(0, Ordering::SeqCst);
-    TRACKING.store(true, Ordering::SeqCst);
-    let result = f();
-    TRACKING.store(false, Ordering::SeqCst);
+    let (result, stats) = mirui_test_support::alloc_track::tracked_stats(f);
     let snap = AllocSnapshot {
-        allocs: ALLOC_COUNT.load(Ordering::SeqCst),
-        bytes: ALLOC_BYTES.load(Ordering::SeqCst),
-        live_allocs: LIVE_ALLOCS.load(Ordering::SeqCst) - start_live_allocs,
-        live_bytes: LIVE_BYTES.load(Ordering::SeqCst) - start_live_bytes,
+        allocs: stats.count,
+        bytes: stats.allocated,
+        live_allocs: stats.net_live_allocations(),
+        live_bytes: stats.net_live_bytes(),
     };
     (result, snap)
+}
+
+#[derive(serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+struct VmRowRecord {
+    name: String,
+    avg_ns: f64,
+    p50_ns: u64,
+    p95_ns: u64,
+    p99_ns: u64,
+    ops_per_sec: f64,
+    notes: String,
+}
+
+#[derive(serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+struct VmSectionRecord {
+    id: String,
+    title: String,
+    rows: Vec<VmRowRecord>,
+}
+
+#[derive(serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+struct VmBenchExport {
+    schema_version: u32,
+    kind: &'static str,
+    profile_id: &'static str,
+    mirui_version: &'static str,
+    build_profile: &'static str,
+    host_os: &'static str,
+    host_arch: &'static str,
+    sections: Vec<VmSectionRecord>,
+}
+
+fn report_sink() -> &'static Mutex<Vec<VmSectionRecord>> {
+    static SINK: OnceLock<Mutex<Vec<VmSectionRecord>>> = OnceLock::new();
+    SINK.get_or_init(|| Mutex::new(Vec::new()))
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -181,6 +163,19 @@ fn print_row(name: &str, s: Stats, extra: &str) {
         s.ops_per_sec,
         extra,
     );
+    if let Ok(mut sections) = report_sink().lock()
+        && let Some(section) = sections.last_mut()
+    {
+        section.rows.push(VmRowRecord {
+            name: name.to_string(),
+            avg_ns: (s.avg_ns * 100.0).round() / 100.0,
+            p50_ns: s.p50_ns,
+            p95_ns: s.p95_ns,
+            p99_ns: s.p99_ns,
+            ops_per_sec: (s.ops_per_sec * 100.0).round() / 100.0,
+            notes: extra.to_string(),
+        });
+    }
 }
 
 fn print_header(title: &str) {
@@ -193,6 +188,14 @@ fn print_header(title: &str) {
         "benchmark", "avg", "p50", "p95", "p99", "throughput"
     );
     println!("  {}", "-".repeat(108));
+    if let Ok(mut sections) = report_sink().lock() {
+        let idx = sections.len() + 1;
+        sections.push(VmSectionRecord {
+            id: format!("dim_{idx}"),
+            title: title.to_string(),
+            rows: Vec::new(),
+        });
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -673,11 +676,9 @@ pub fn grid64() -> Entity {
     ui! {
         Row (padding: 4, gap: 2, bg_color: ColorToken::Surface) {
             walk 0..64 with i {
-                Tile (
+                View (width: 16, height: 16) [Tile {
                     color: Color::rgb(((i * 7) % 255) as u8, 140, 220),
-                    width: 16,
-                    height: 16
-                )
+                }]
             }
         }
     }
@@ -1649,6 +1650,18 @@ fn bench_9_adversarial_traps() {
 }
 
 fn main() {
+    let mut json_out: Option<String> = None;
+    let mut args = std::env::args().skip(1);
+    while let Some(arg) = args.next() {
+        if arg == "--json" {
+            json_out = Some(args.next().expect("--json requires an output path"));
+        } else if let Some(path) = arg.strip_prefix("--json=") {
+            json_out = Some(path.to_string());
+        } else {
+            panic!("unknown argument `{arg}` (expected `--json <path>`)");
+        }
+    }
+
     println!("mirui dynamic-language multi-aspect benchmark & stress suite");
     println!(
         "profile: {}",
@@ -1667,5 +1680,50 @@ fn main() {
     bench_7_native_compose_and_put_ref();
     bench_8_hot_reload_churn();
     bench_9_adversarial_traps();
+
+    if let Some(path) = json_out {
+        let sections = report_sink().lock().expect("lock report sink");
+        let export = VmBenchExport {
+            schema_version: 1,
+            kind: "mirvm-host",
+            profile_id: "mirvm-host",
+            mirui_version: env!("CARGO_PKG_VERSION"),
+            build_profile: if cfg!(debug_assertions) {
+                "debug"
+            } else {
+                "release"
+            },
+            host_os: std::env::consts::OS,
+            host_arch: std::env::consts::ARCH,
+            sections: sections
+                .iter()
+                .map(|s| VmSectionRecord {
+                    id: s.id.clone(),
+                    title: s.title.clone(),
+                    rows: s
+                        .rows
+                        .iter()
+                        .map(|r| VmRowRecord {
+                            name: r.name.clone(),
+                            avg_ns: r.avg_ns,
+                            p50_ns: r.p50_ns,
+                            p95_ns: r.p95_ns,
+                            p99_ns: r.p99_ns,
+                            ops_per_sec: r.ops_per_sec,
+                            notes: r.notes.clone(),
+                        })
+                        .collect(),
+                })
+                .collect(),
+        };
+        if let Some(parent) = std::path::Path::new(&path).parent()
+            && !parent.as_os_str().is_empty()
+        {
+            std::fs::create_dir_all(parent).expect("create json output directory");
+        }
+        let body = serde_json::to_string_pretty(&export).expect("serialize vm bench json");
+        std::fs::write(&path, format!("{body}\n")).expect("write vm bench json");
+        println!("\nWrote JSON report to {path}");
+    }
     println!("\nALL 9 BENCHMARK & STRESS SUITES COMPLETED SUCCESSFULLY.");
 }
