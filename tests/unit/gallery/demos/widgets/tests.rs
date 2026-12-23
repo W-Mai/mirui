@@ -42,9 +42,7 @@ fn timeline_ignores_other_lists_and_controls() {
             .is_running()
     );
 
-    let _guard = crate::core::time::mock::install();
-    crate::core::time::mock::set_ms(0);
-    app.add_resource(MonoClock::from_time_source());
+    app.add_resource(MonoClock::manual(0));
     crate::ui::render_system::try_update_layout(
         &mut app.world,
         root,
@@ -54,7 +52,7 @@ fn timeline_ignores_other_lists_and_controls() {
     let mut scheduler = SystemScheduler::new();
     scheduler.add(crate::input::event::sim::sim_timeline_system::system());
     for now in (0..=1_000).step_by(50) {
-        crate::core::time::mock::set_ms(now);
+        app.world.resource_mut::<MonoClock>().unwrap().set_ms(now);
         scheduler.run_all(&mut app.world).unwrap();
     }
     let tabs = app.world.find_by_id("widgets_tabs").unwrap();
@@ -63,10 +61,8 @@ fn timeline_ignores_other_lists_and_controls() {
 
 #[test]
 fn installed_workbench_cycles_themes_without_autoplay() {
-    let _guard = crate::core::time::mock::install();
-    crate::core::time::mock::set_ms(0);
     let mut app = App::headless(DEFAULT_VIEW.0, DEFAULT_VIEW.1);
-    app.add_resource(MonoClock::from_time_source());
+    app.add_resource(MonoClock::manual(0));
     let root = app.spawn_root().id();
     super::install(&mut app, root, false);
 
@@ -77,7 +73,7 @@ fn installed_workbench_cycles_themes_without_autoplay() {
         (6_000, custom_theme()),
         (9_000, dark_with_accent()),
     ] {
-        crate::core::time::mock::set_ms(now);
+        app.world.resource_mut::<MonoClock>().unwrap().set_ms(now);
         app.systems.run_all(&mut app.world).unwrap();
         assert_eq!(
             app.world.resource::<Theme>().unwrap().resolve(ACCENT),

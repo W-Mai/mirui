@@ -2,38 +2,32 @@ use super::*;
 
 #[test]
 fn elapsed_us_uses_single_source_clock() {
-    let _mock = mirui::core::time::mock::install();
-    mirui::core::time::mock::set_ns(5_000_000);
     let start = clock_now_ns();
-    mirui::core::time::mock::advance_ms(3);
-    assert_eq!(elapsed_us_since(start), 3_000);
+    assert!(elapsed_us_since(start) < 1_000_000);
+    assert_eq!(elapsed_us_since(u64::MAX), 0);
 }
 
 #[test]
-fn file_watcher_throttles_and_detects_change_via_mock_clock() {
-    let _mock = mirui::core::time::mock::install();
-    mirui::core::time::mock::set_ns(1_000_000);
-
-    let path = std::env::temp_dir().join(format!("mirvm-watcher-test-{}.mirx", std::process::id()));
+fn file_watcher_throttles_and_detects_change() {
+    let dir = mirui_test_support::temp::TempDir::new("mirvm-watcher-test");
+    let path = dir.path().join("hud.mirx");
     std::fs::write(&path, b"v1").expect("write initial watch fixture");
 
     let mut list = file_watcher::WatchList::new();
     list.push(String::from("hud"), path.clone());
-    let mut watcher = file_watcher::FileWatcher::new();
+    let mut watcher = file_watcher::FileWatcher::new_at(1_000_000);
     let mut seen = Vec::new();
     list.drain_into(&mut watcher, |tok| seen.push(String::from(tok)));
     assert_eq!(seen, alloc::vec![String::from("hud")]);
 
     // Mutate file before 120 ms interval elapses -> throttled, no change reported yet.
     std::fs::write(&path, b"v2-longer").expect("update watch fixture");
-    mirui::core::time::mock::advance_ms(60);
-    assert!(watcher.poll_changed().is_empty());
+    assert!(watcher.poll_changed_at(61_000_000).is_empty());
 
     // Advance past 120 ms interval -> reports changed token once, then settles.
-    mirui::core::time::mock::advance_ms(60);
-    assert_eq!(watcher.poll_changed(), alloc::vec![String::from("hud")]);
-    mirui::core::time::mock::advance_ms(200);
-    assert!(watcher.poll_changed().is_empty());
-
-    let _ = std::fs::remove_file(&path);
+    assert_eq!(
+        watcher.poll_changed_at(121_000_000),
+        alloc::vec![String::from("hud")]
+    );
+    assert!(watcher.poll_changed_at(321_000_000).is_empty());
 }

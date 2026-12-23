@@ -39,10 +39,8 @@ fn wing_geometry_stays_in_static_storage() {
 
 #[test]
 fn the_three_motions_wind_up_the_pose() {
-    let _guard = crate::core::time::mock::install();
-    crate::core::time::mock::set_ms(0);
     let mut app = App::headless(128, 128);
-    app.add_resource(MonoClock::from_time_source());
+    app.add_resource(MonoClock::manual(0));
     app.add_system(Flap::system())
         .add_system(DriftX::system())
         .add_system(DriftY::system());
@@ -50,7 +48,7 @@ fn the_three_motions_wind_up_the_pose() {
     app.compose(parent, build_widgets());
     app.systems.run_all(&mut app.world).unwrap();
 
-    crate::core::time::mock::set_ms(90);
+    app.world.resource_mut::<MonoClock>().unwrap().set_ms(90);
     app.systems.run_all(&mut app.world).unwrap();
     let query = app.world.query::<Butterfly>();
     let (_, pose) = query.iter().next().unwrap();

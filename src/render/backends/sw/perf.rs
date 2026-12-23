@@ -56,11 +56,6 @@ pub mod quad_perf {
     pub static mut BLIT_PIXELS_SCANNED: u64 = 0;
     pub static mut BLIT_PIXELS_DRAWN: u64 = 0;
 
-    /// User supplies a clock reading monotonic ticks. Demo points it at
-    /// e.g. ESP systimer (cycles) or std Instant (ns) — caller decides
-    /// units and interprets the output accordingly.
-    pub static mut CLOCK: fn() -> u64 = || 0;
-
     pub struct Snapshot {
         pub fill_ticks: u64,
         pub fill_count: u32,
@@ -104,7 +99,7 @@ pub mod quad_perf {
 
     #[inline]
     pub fn now() -> u64 {
-        unsafe { CLOCK() }
+        crate::core::time::clock_now_ns()
     }
 
     #[inline]

@@ -1,7 +1,6 @@
 //! Frozen `#[timer(...)]` authoring syntax and runtime behavior.
 
 use mirui::app::App;
-use mirui::core::time::mock;
 use mirui::core::timer::{Timer, TimerMode};
 use mirui::ecs::{Component, Entity, MonoClock};
 use mirui_macros::{model, timer};
@@ -91,17 +90,18 @@ type HeadlessApp =
 
 fn fresh() -> HeadlessApp {
     let mut app = App::headless(32, 32);
-    app.world.insert_resource(MonoClock::from_time_source());
+    app.world.insert_resource(MonoClock::manual(0));
     app.add_system(mirui::core::timer::timer_system::system());
     app
 }
 
 fn tick(app: &mut impl TimerTestApp, now_ms: u32) {
-    mock::set_ms(now_ms as u64);
+    app.set_ms(u64::from(now_ms));
     app.run_systems();
 }
 
 trait TimerTestApp {
+    fn set_ms(&mut self, now_ms: u64);
     fn run_systems(&mut self);
 }
 
@@ -110,6 +110,13 @@ where
     B: mirui::surface::Surface,
     F: mirui::app::RendererFactory<B>,
 {
+    fn set_ms(&mut self, now_ms: u64) {
+        self.world
+            .resource_mut::<MonoClock>()
+            .unwrap()
+            .set_ms(now_ms);
+    }
+
     fn run_systems(&mut self) {
         self.systems.run_all(&mut self.world).unwrap();
     }
@@ -117,7 +124,6 @@ where
 
 #[test]
 fn after_schedule_fires_once_and_applies_commands() {
-    let _guard = mock::install();
     let mut app = fresh();
     let entity = app.add_timer(after_once::timer());
     assert_eq!(
@@ -135,7 +141,6 @@ fn after_schedule_fires_once_and_applies_commands() {
 #[test]
 fn retired_bindings_skip_timer_bodies_without_replaying_or_retargeting() {
     use mirui::core::model::ModelList;
-    let _guard = mock::install();
     for retired_index in 0..2 {
         let mut app = fresh();
         let list = app
@@ -185,7 +190,6 @@ fn clear_list(list: model!(mirui::core::model::ModelList<Counter>)) {
 #[test]
 fn timer_advances_after_a_lease_skip_and_resumes_on_the_next_due_time() {
     use mirui::core::model::ModelList;
-    let _guard = mock::install();
     let mut app = fresh();
     let list = app
         .add_model(ModelList::from([Counter {
@@ -207,7 +211,6 @@ fn timer_advances_after_a_lease_skip_and_resumes_on_the_next_due_time() {
 
 #[test]
 fn every_schedule_captures_the_selected_model_instance_and_timer_entity() {
-    let _guard = mock::install();
     let mut app = fresh();
     let selected = app
         .add_model(Counter {
@@ -239,7 +242,6 @@ fn every_schedule_captures_the_selected_model_instance_and_timer_entity() {
 
 #[test]
 fn warmed_bound_timer_and_commands_do_not_allocate() {
-    let _guard = mock::install();
     let mut app = fresh();
     let counter = app
         .add_model(Counter {
@@ -260,7 +262,6 @@ fn warmed_bound_timer_and_commands_do_not_allocate() {
 
 #[test]
 fn repeat_schedule_fires_the_declared_count() {
-    let _guard = mock::install();
     let mut app = fresh();
     let counter = app
         .add_model(Counter {
@@ -287,7 +288,6 @@ fn repeat_schedule_fires_the_declared_count() {
 fn bound_timer_submission_failure_reaches_scheduler_and_consumes_the_invocation() {
     use mirui::ecs::{CommandCommitError, CommandError, SystemRunError};
 
-    let _guard = mock::install();
     let mut app = fresh();
     let counter = app
         .add_model(Counter {
@@ -297,7 +297,7 @@ fn bound_timer_submission_failure_reaches_scheduler_and_consumes_the_invocation(
         .finish();
     let entity = app.add_timer(submit_pulse::timer(counter.clone()));
     tick(&mut app, 0);
-    mock::set_ms(10);
+    app.set_ms(10);
     let failure = app.systems.run_all(&mut app.world).unwrap_err();
     assert!(matches!(
         failure,
@@ -315,7 +315,7 @@ fn bound_timer_submission_failure_reaches_scheduler_and_consumes_the_invocation(
     );
     assert_eq!(tracked_allocations(|| tick(&mut app, 10)), 0);
     assert_eq!(counter.fires(), 1);
-    mock::set_ms(20);
+    app.set_ms(20);
     assert_eq!(
         tracked_allocations(|| {
             assert_eq!(app.systems.run_all(&mut app.world), Err(failure));
@@ -331,7 +331,6 @@ fn bound_timer_submission_failure_reaches_scheduler_and_consumes_the_invocation(
 
 #[test]
 fn until_schedule_stops_before_the_next_deadline_crossing() {
-    let _guard = mock::install();
     let mut app = fresh();
     let counter = app
         .add_model(Counter {
@@ -356,7 +355,6 @@ fn until_schedule_stops_before_the_next_deadline_crossing() {
 
 #[test]
 fn every_captured_model_must_belong_to_the_installing_app() {
-    let _guard = mock::install();
     let mut owning_app = fresh();
     let mut other_app = fresh();
     let counter = owning_app
@@ -376,7 +374,6 @@ fn every_captured_model_must_belong_to_the_installing_app() {
 
 #[test]
 fn all_captured_models_must_share_one_app() {
-    let _guard = mock::install();
     let mut first_app = fresh();
     let mut second_app = fresh();
     let first = first_app

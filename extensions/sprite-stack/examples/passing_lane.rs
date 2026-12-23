@@ -16,8 +16,11 @@ const MOWN_VERGE: Color = Color::rgb(74, 119, 85);
 const ROAD_PERIOD: Fixed = Fixed::from_int(128);
 const TRAFFIC_SPACING: Fixed = Fixed::from_int(384);
 
-fn now_ms() -> u64 {
-    clock_now_ns() / 1_000_000
+fn clock_ms(clock: Option<&MonoClock>) -> u64 {
+    clock.map_or_else(
+        || clock_now_ns() / 1_000_000,
+        |clock| clock.now_ns() / 1_000_000,
+    )
 }
 
 fn road_surface() -> HeightField {
@@ -49,7 +52,7 @@ struct Race {
     passes: u32,
     #[observe]
     paused: bool,
-    last_ms: u64,
+    last_ms: Option<u64>,
 }
 
 impl Race {
@@ -66,7 +69,7 @@ impl Race {
             leader: lane_pose(48, 56),
             passes: 0,
             paused: false,
-            last_ms: now_ms(),
+            last_ms: None,
         }
     }
 
@@ -84,10 +87,24 @@ impl Race {
 
 #[model]
 impl Race {
+    fn tick(&mut self, now: u64) {
+        if self.paused {
+            return;
+        }
+        let Some(prev) = self.last_ms else {
+            self.last_ms = Some(now);
+            return;
+        };
+        if now > prev {
+            self.advance(now);
+        }
+    }
+
     fn advance(&mut self, now: u64) {
         // Bound the first step after a stalled or suspended window.
-        let elapsed = now.saturating_sub(self.last_ms).min(250) as i32;
-        self.last_ms = now;
+        let prev = self.last_ms.unwrap_or(0);
+        let elapsed = now.saturating_sub(prev).min(250) as i32;
+        self.last_ms = Some(now);
         let (mut driver, mut leader) = (self.driver, self.leader);
         let was_ahead = leader.position[2] > driver.position[2];
         driver.position[2] += Fixed::from_ratio(elapsed, 16);
@@ -108,9 +125,9 @@ impl Race {
         self.leader = self.place_on_road(leader);
     }
 
-    fn toggle_pause(&mut self) {
+    fn toggle_pause(&mut self, now_ms: u64) {
         self.paused = !self.paused;
-        self.last_ms = now_ms();
+        self.last_ms = Some(now_ms);
     }
 
     fn toggle_lift(&mut self) {
@@ -167,11 +184,14 @@ fn populate(race: model!(Race), asset: res!(mut CourseAsset), commands: commands
 }
 
 // The App paces frames. Advance once per tick when the simulation clock has moved.
-#[timer(every = 1)]
-fn drive(race: model!(Race)) {
-    if !race.paused() {
-        race.advance(now_ms());
-    }
+#[system]
+fn drive(race: model!(Race), clock: res!(optional MonoClock)) {
+    race.tick(clock_ms(clock.as_deref()));
+}
+
+#[event]
+fn toggle_pause_action(race: model!(Race), clock: res!(optional MonoClock)) {
+    race.toggle_pause(clock_ms(clock.as_deref()));
 }
 
 #[compose]
@@ -214,7 +234,7 @@ fn course(race: model!(Race)) -> Entity {
                 )
             }
             Row (height: 44, gap: 12, padding: Padding::all(8), align: AlignItems::Center) {
-                Button (text: ${ if race.paused() { "Resume" } else { "Pause" } }) on Tap { race.toggle_pause(); }
+                Button (text: ${ if race.paused() { "Resume" } else { "Pause" } }) on Tap(toggle_pause_action::callback(race.clone()))
                 Button ("Toggle lift") on Tap { race.toggle_lift(); }
                 Text (text: ${ format!("Passes: {}", race.passes()) })
             }
@@ -230,7 +250,7 @@ fn setup<B: Surface, F: RendererFactory<B>>(app: &mut App<B, F>) -> RaceHandle {
     let car = Handle::new(reader.sprite_stack().expect("car layers"));
     app.add_resource(CourseAsset(Some(car)));
     app.add_system(populate::system(race.clone()));
-    app.add_timer(drive::timer(race.clone()));
+    app.add_system(drive::system(race.clone()));
     let root = app.spawn_root().id();
     app.compose(root, course(race.clone()));
     race
@@ -247,7 +267,6 @@ fn main() {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use mirui::core::time::mock;
     use mirui::input::event::sim::{SimCommand, SimulatedInput, sim_input_system};
     use mirui::surface::framebuf::FramebufSurface;
     use mirui::surface::{FramebufferAccess, InputEvent, PointerKind};
@@ -331,15 +350,14 @@ mod tests {
 
     #[test]
     fn both_views_show_traffic_and_passes_without_input() {
-        let _clock = mock::install();
-        mock::set_ms(0);
         let mut app = App::headless(240, 160);
+        app.add_resource(MonoClock::manual(0));
         let race = setup(&mut app);
         app.add_system(sim_input_system::system());
         assert!(!app.tick());
         let before = app.snapshot().unwrap().unwrap();
         for time in [8, 17, 25] {
-            mock::set_ms(time);
+            app.world.resource_mut::<MonoClock>().unwrap().set_ms(time);
             assert!(!app.tick());
             assert_eq!(
                 car_positions(&race)[0],
@@ -347,7 +365,7 @@ mod tests {
             );
         }
         for time in (80..=640).step_by(80) {
-            mock::set_ms(time);
+            app.world.resource_mut::<MonoClock>().unwrap().set_ms(time);
             assert!(!app.tick());
         }
         assert_eq!(
@@ -363,7 +381,7 @@ mod tests {
         }
         assert_eq!(race.passes(), 0);
         for time in (720..=1360).step_by(80) {
-            mock::set_ms(time);
+            app.world.resource_mut::<MonoClock>().unwrap().set_ms(time);
             assert!(!app.tick());
         }
         assert_eq!(race.passes(), 1);
@@ -373,7 +391,10 @@ mod tests {
         );
         click_button(&mut app, "Pause");
         let parked = car_positions(&race);
-        mock::advance_ms(10_000);
+        app.world
+            .resource_mut::<MonoClock>()
+            .unwrap()
+            .advance_ms(10_000);
         assert!(!app.tick());
         assert_eq!(car_positions(&race), parked);
         click_button(&mut app, "Toggle lift");
@@ -382,7 +403,10 @@ mod tests {
             Fixed::from_int(8)
         );
         click_button(&mut app, "Resume");
-        mock::advance_ms(32);
+        app.world
+            .resource_mut::<MonoClock>()
+            .unwrap()
+            .advance_ms(32);
         assert!(!app.tick());
         assert_eq!(
             car_positions(&race),
@@ -392,9 +416,8 @@ mod tests {
 
     #[test]
     fn lifting_the_road_updates_contact_and_both_views_on_the_same_frame() {
-        let _clock = mock::install();
-        mock::set_ms(0);
         let mut app = App::headless(360, 200);
+        app.add_resource(MonoClock::manual(0));
         let race = setup(&mut app);
         assert!(!app.tick());
         let contact = || {
@@ -431,9 +454,8 @@ mod tests {
 
     #[test]
     fn traffic_falls_behind_before_reentering_ahead_on_the_repeating_road() {
-        let _clock = mock::install();
-        mock::set_ms(0);
         let mut app = App::headless(360, 200);
+        app.add_resource(MonoClock::manual(0));
         let race = setup(&mut app);
         let mut last_gap = Fixed::from_int(40);
         let mut reentries = 0;

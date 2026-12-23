@@ -10,13 +10,19 @@ enum ClockSource {
     Manual(u64),
 }
 
-/// Monotonic clock resource for an [`App`][crate::app::App].
+/// Monotonic simulation clock resource for an [`App`][crate::app::App].
 ///
-/// Animation, gesture recognition, simulated input, timers, and render timing
-/// all read from this resource. A clock can either poll a stateless function
-/// pointer (`MonoClock::new` / `MonoClock::from_time_source`) or store an
-/// independent per-instance manual timestamp (`MonoClock::manual`) driven by
-/// an embedding host.
+/// Animation deltas, gesture recognition, simulated input, timers, scroll
+/// inertia, cursor blink, and persistence throttling all read from this
+/// resource. A clock can either poll a stateless function pointer
+/// (`MonoClock::new` / `MonoClock::from_time_source`) or store an independent
+/// per-instance manual timestamp (`MonoClock::manual`) driven by a test,
+/// benchmark, or embedding host.
+///
+/// Wall-clock profiling (`FrameTimings`, `SystemScheduler` timings,
+/// `core::perf`, and `core::log`) bypasses `MonoClock::manual` and reads
+/// [`crate::core::time`] directly so deterministic simulation time never
+/// zeroes out real performance measurements.
 #[mirui::native(opaque, resource)]
 #[derive(Clone, Copy, Debug)]
 pub struct MonoClock {
@@ -69,6 +75,12 @@ impl MonoClock {
     /// Set the timestamp of a manual clock (switches the clock to manual mode).
     pub fn set_ns(&mut self, now_ns: u64) {
         self.source = ClockSource::Manual(now_ns);
+    }
+
+    /// Set the timestamp of a manual clock in milliseconds (switches the clock to manual mode).
+    #[native(skip)]
+    pub fn set_ms(&mut self, now_ms: u64) {
+        self.set_ns(now_ms.saturating_mul(1_000_000));
     }
 
     /// Advance a manual clock by `delta_ns`, returning the new timestamp.

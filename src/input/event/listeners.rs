@@ -885,14 +885,11 @@ impl EventListeners {
         E: InputPayload + Copy + Into<InputEvent>,
         E::Source: AppEventSource,
     {
-        self.dispatch_scroll_at(
-            world,
-            root,
-            event,
-            width,
-            height,
-            (crate::core::time::clock_now_ns() / 1_000_000) as u32,
-        )
+        let now_ms = world.resource::<crate::ecs::MonoClock>().map_or_else(
+            || (crate::core::time::clock_now_ns() / 1_000_000) as u32,
+            crate::ecs::MonoClock::now_ms,
+        );
+        self.dispatch_scroll_at(world, root, event, width, height, now_ms)
     }
 
     #[inline(never)]

@@ -139,7 +139,7 @@ required-features = ["log-bridge"]
   - `sync_cells`：兼容 `sync` feature 的 `Rc`/`Cell`/`RefCell` 抽象垫片。
   - 可选 feature `mirx-fixtures`：提供统一的 MIRX 容器/图像/矢量/字体/动图测试夹具（仅由 `mirx` 上层 crate 按需启用，`mirx` 自身不启用，严格无依赖环）。
 - **各 crate 专属 `support/`**：
-  - `mirui`：`tests/unit/support.rs`（`RecordingRenderer`、`StubRenderer`、`QueuedSurface`、`SwCanvasFixture`、`WgpuTestContext`）与 `tests/support/`（`SharedStore` 等黑盒夹具）；时间推进优先使用 `App::advance_ms` / `MonoClock::manual` / `mirui::core::time::mock`，不再手搓零散 `AtomicU64` 时钟。
+  - `mirui`：`tests/unit/support.rs`（`RecordingRenderer`、`StubRenderer`、`QueuedSurface`、`SwCanvasFixture`、`WgpuTestContext`）与 `tests/support/`（`SharedStore` 等黑盒夹具）；时间推进优先使用 `App::advance_ms` / `MonoClock::manual`，不再手搓零散 `AtomicU64` 时钟。
   - `mircc`：`mircc/tests/support/`（`Dual`、`dual_module!`、`typed_module!`、`pack_mirx`、`load_mrvm_mod`、`MirccCli`）。
   - `mirvm`：`mirvm/tests/support/`（`VmHarness`、`mirui_spawn_fn`、模型方法 thunk 构造器）。
   - `extensions/live` 与 `extensions/sprite-stack`：各自的 `tests/support/` 复用 `MockLiveLink` 与 `SpriteStackFixture`。

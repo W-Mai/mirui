@@ -95,7 +95,7 @@ impl<B: Surface, F: RendererFactory<B>> App<B, F> {
         }
         self.world
             .resource::<crate::ecs::MonoClock>()
-            .map(|clock| clock.now_ns())
+            .and_then(|clock| (!clock.is_manual()).then(|| clock.now_ns()))
             .or_else(crate::core::time::try_clock_now_ns)
     }
 
@@ -133,7 +133,9 @@ impl<B: Surface, F: RendererFactory<B>> App<B, F> {
         }
         self.timing.phases = FrameTimings::new(
             kind,
-            self.world.resource::<crate::ecs::MonoClock>().is_some()
+            self.world
+                .resource::<crate::ecs::MonoClock>()
+                .is_some_and(|clock| !clock.is_manual())
                 || crate::core::time::is_clock_installed(),
         );
         self.timing.outcome = TimingOutcome::Idle;

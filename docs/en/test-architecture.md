@@ -139,7 +139,7 @@ Shared test utilities follow a strict acyclic dependency graph so nothing leaks 
   - `sync_cells`: `Rc`/`Cell`/`RefCell` shims compatible with the `sync` feature.
   - Optional `mirx-fixtures` feature: shared MIRX container, image, vector, font, and animation fixtures (enabled only by crates above `mirx`, never by `mirx` itself, keeping the DAG cycle-free).
 - **Crate-local `support/` modules**:
-  - `mirui`: `tests/unit/support.rs` (`RecordingRenderer`, `StubRenderer`, `QueuedSurface`, `SwCanvasFixture`, `WgpuTestContext`) and `tests/support/` (`SharedStore`, black-box helpers). Prefer `App::advance_ms`, `MonoClock::manual`, or `mirui::core::time::mock` over ad-hoc `static AtomicU64` clocks.
+  - `mirui`: `tests/unit/support.rs` (`RecordingRenderer`, `StubRenderer`, `QueuedSurface`, `SwCanvasFixture`, `WgpuTestContext`) and `tests/support/` (`SharedStore`, black-box helpers). Prefer `App::advance_ms` or `MonoClock::manual` over ad-hoc `static AtomicU64` clocks.
   - `mircc`: `mircc/tests/support/` (`Dual`, `dual_module!`, `typed_module!`, `pack_mirx`, `load_mrvm_mod`, `MirccCli`).
   - `mirvm`: `mirvm/tests/support/` (`VmHarness`, `mirui_spawn_fn`, model thunk builders).
   - `extensions/live` and `extensions/sprite-stack`: crate-local `tests/support/` (`MockLiveLink`, `SpriteStackFixture`).

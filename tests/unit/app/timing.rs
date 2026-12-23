@@ -190,3 +190,46 @@ fn nested_draws_count_actual_acceptances_even_before_later_failure() {
         &[(2, TimingOutcome::Failed), (0, TimingOutcome::Idle)]
     );
 }
+
+#[test]
+fn manual_clock_keeps_wall_timing_from_core_time() {
+    let _serial = crate::core::perf::tests::SERIAL.lock().unwrap();
+    let mut app = App::builder(crate::surface::framebuf::FramebufSurface::headless(16, 16))
+        .manual_clock()
+        .build();
+    app.spawn_root().id();
+    let captured = Rc::new(RefCell::new(Vec::new()));
+    struct WallCapture(Rc<RefCell<Vec<(Option<u64>, Option<u64>)>>>);
+    impl Plugin for WallCapture {
+        fn build(&mut self, app: &mut crate::app::PluginContext<'_>) {
+            app.request_timings(true);
+        }
+        fn on_timing(&mut self, _: &mut World, sample: &TimingSample<'_>) {
+            self.0
+                .borrow_mut()
+                .push((sample.wall_ns, sample.phases.phase_wall_ns()));
+        }
+    }
+    app.add_plugin(WallCapture(captured.clone()));
+    app.render().unwrap();
+    // Simulation clock stayed frozen at 0 ns while wall-clock timing still measured real ns.
+    assert_eq!(
+        app.world
+            .resource::<crate::ecs::MonoClock>()
+            .unwrap()
+            .now_ns(),
+        0
+    );
+    let samples = captured.borrow();
+    assert_eq!(samples.len(), 1);
+    let (wall_ns, phase_wall_ns) = samples[0];
+    assert!(wall_ns.is_some());
+    assert!(phase_wall_ns.is_some());
+    assert!(
+        app.world
+            .resource::<FrameTimings>()
+            .unwrap()
+            .phase_wall_ns()
+            .is_some()
+    );
+}

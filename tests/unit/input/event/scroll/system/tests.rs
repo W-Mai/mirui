@@ -339,9 +339,8 @@ fn target_handoff_and_cancellation_leave_no_abandoned_stretch() {
 
 #[test]
 fn pointer_release_cannot_end_another_targets_wheel_stream() {
-    let _clock = crate::core::time::mock::install();
-    crate::core::time::mock::set_ms(0);
     let (mut world, root) = fallback_scroll_world();
+    world.insert_resource(crate::ecs::MonoClock::manual(0));
     world.get_mut::<ScrollConfig>(root).unwrap().elastic = true;
     let pointer_target = world.spawn(ScrollOffset {
         x: Fixed::ZERO,
@@ -422,7 +421,10 @@ fn pointer_release_cannot_end_another_targets_wheel_stream() {
     assert_eq!(motion.target_entity, Some(root));
     assert!(motion.has_stream());
     assert!(motion.x.is_none() && motion.y.is_none());
-    crate::core::time::mock::set_ms(32);
+    world
+        .resource_mut::<crate::ecs::MonoClock>()
+        .unwrap()
+        .set_ms(32);
     scroll_inertia_system(&mut world).unwrap();
     assert_eq!(world.get::<ScrollOffset>(root).unwrap().y, stretched);
     assert_eq!(world.get::<ScrollOffset>(pointer_target).unwrap().y, 80);
@@ -622,11 +624,10 @@ fn rubber_band_preserves_in_bounds_distance_and_event_batching() {
 
 #[test]
 fn continuous_wheel_input_owns_position_until_the_stream_ends_without_allocating() {
-    let _clock = crate::core::time::mock::install();
     for interval in [8, 16, 32] {
         for start in [0, 24] {
-            crate::core::time::mock::set_ms(0);
             let (mut world, root) = fallback_scroll_world();
+            world.insert_resource(crate::ecs::MonoClock::manual(0));
             world.get_mut::<ScrollConfig>(root).unwrap().elastic = true;
             world.get_mut::<ScrollOffset>(root).unwrap().y = Fixed::from_int(start);
             world.insert_resource(crate::ecs::DeltaTimeMs(interval as u16));
@@ -639,7 +640,10 @@ fn continuous_wheel_input_owns_position_until_the_stream_ends_without_allocating
             assert_eq!(
                 crate::test_support::tracked_allocations(|| {
                     for frame in 0..16 {
-                        crate::core::time::mock::set_ms(frame * interval);
+                        world
+                            .resource_mut::<crate::ecs::MonoClock>()
+                            .unwrap()
+                            .set_ms(frame * interval);
                         let before = world.get::<ScrollOffset>(root).unwrap().y;
                         scroll_system(&mut world, root, &event, 100, 100);
                         let after = world.get::<ScrollOffset>(root).unwrap().y;
@@ -649,7 +653,10 @@ fn continuous_wheel_input_owns_position_until_the_stream_ends_without_allocating
                     }
                     assert!(world.get::<ScrollOffset>(root).unwrap().y < Fixed::ZERO);
                     for frame in 16..400 {
-                        crate::core::time::mock::set_ms(frame * interval);
+                        world
+                            .resource_mut::<crate::ecs::MonoClock>()
+                            .unwrap()
+                            .set_ms(frame * interval);
                         scroll_inertia_system(&mut world).unwrap();
                         assert!(world.get::<ScrollOffset>(root).unwrap().y <= Fixed::ZERO);
                     }
@@ -664,7 +671,10 @@ fn continuous_wheel_input_owns_position_until_the_stream_ends_without_allocating
                     .target_entity
                     .is_none()
             );
-            crate::core::time::mock::set_ms(50000);
+            world
+                .resource_mut::<crate::ecs::MonoClock>()
+                .unwrap()
+                .set_ms(50000);
             scroll_system(&mut world, root, &event, 100, 100);
             assert!(world.get::<ScrollOffset>(root).unwrap().y < Fixed::ZERO);
             world.get_mut::<ScrollConfig>(root).unwrap().elastic = false;

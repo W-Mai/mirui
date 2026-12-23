@@ -1,9 +1,16 @@
 use super::*;
-use crate::core::time::mock;
 use crate::ecs::MonoClock;
 use crate::input::event::contract::Event;
 use crate::input::event::gesture::GestureSystem;
 use crate::types::Point;
+
+fn set_ms(world: &mut World, ms: u64) {
+    world.resource_mut::<MonoClock>().unwrap().set_ms(ms);
+}
+
+fn advance_ms(world: &mut World, ms: u32) {
+    world.resource_mut::<MonoClock>().unwrap().advance_ms(ms);
+}
 
 fn setup_world() -> World {
     let mut world = World::default();
@@ -19,10 +26,7 @@ fn setup_world() -> World {
     });
     let root = world.spawn_empty();
     world.insert_resource(SimRootFallback(Some(root)));
-    // Caller must hold mock::install()'s guard for the test's
-    // duration so parallel tests don't share the same mock clock.
-    mock::set_ns(0);
-    world.insert_resource(MonoClock::from_time_source());
+    world.insert_resource(MonoClock::manual(0));
     world
 }
 
@@ -57,8 +61,8 @@ fn program_text(
 #[test]
 fn looping_owned_text_keeps_its_buffer_without_per_cycle_cloning() {
     use crate::input::event::input::TextCommitted;
-    let _guard = mock::install();
     let mut app = crate::app::App::headless(32, 32);
+    app.add_resource(MonoClock::manual(0));
     let text = "界".repeat(100);
     app.add_resource(TextProgramTrace {
         pointer: text.as_ptr() as usize,
@@ -117,9 +121,9 @@ fn program_input(
 
 #[test]
 fn scheduled_batch_survives_removing_or_replacing_its_program() {
-    let _guard = mock::install();
     for replace in [false, true] {
         let mut app = crate::app::App::headless(32, 32);
+        app.add_resource(MonoClock::manual(0));
         app.add_resource(ProgramTrace {
             replace,
             ..Default::default()
@@ -146,9 +150,8 @@ fn scheduled_batch_survives_removing_or_replacing_its_program() {
 
 #[test]
 fn looping_program_reuses_storage_and_preserves_due_order() {
-    let _guard = mock::install();
     let mut app = crate::app::App::headless(32, 32);
-    app.add_resource(MonoClock::from_time_source());
+    app.add_resource(MonoClock::manual(0));
     app.add_resource(ProgramTrace::default());
     app.on_event(super::super::input::Key::EVENT, program_input::callback());
     app.add_resource(
@@ -158,15 +161,14 @@ fn looping_program_reuses_storage_and_preserves_due_order() {
         ])
         .looping(true),
     );
-    mock::set_ns(0);
     sim_input_system(&mut app.world).unwrap();
-    mock::advance_ms(5);
+    advance_ms(&mut app.world, 5);
     sim_input_system(&mut app.world).unwrap();
     app.world.resource_mut::<ProgramTrace>().unwrap().len = 0;
     let allocations = crate::test_support::tracked_allocations(|| {
         sim_input_system(&mut app.world).unwrap();
         sim_input_system(&mut app.world).unwrap();
-        mock::advance_ms(5);
+        advance_ms(&mut app.world, 5);
         sim_input_system(&mut app.world).unwrap();
     });
     assert_eq!(allocations, 0);
@@ -176,10 +178,8 @@ fn looping_program_reuses_storage_and_preserves_due_order() {
 
 #[test]
 fn completing_action_does_not_advance_a_timeline_installed_by_its_callback() {
-    let _guard = mock::install();
-    mock::set_ns(0);
     let mut app = crate::app::App::headless(32, 32);
-    app.add_resource(MonoClock::from_time_source());
+    app.add_resource(MonoClock::manual(0));
     let root = app.spawn_root().id();
     app.compose(root, |cx| {
         crate::ui! {
@@ -192,7 +192,7 @@ fn completing_action_does_not_advance_a_timeline_installed_by_its_callback() {
         y: 4.into()
     })]));
     sim_timeline_system(&mut app.world).unwrap();
-    mock::advance_ms(50);
+    advance_ms(&mut app.world, 50);
     sim_timeline_system(&mut app.world).unwrap();
     let timeline = app.world.resource::<SimTimeline>().unwrap();
     assert_eq!(timeline.total_ms, 1000);
@@ -288,9 +288,8 @@ fn assert_sim_tap_contract(world: &World, target: Entity, index: usize, time_ms:
 
 #[test]
 fn scheduled_taps_update_focus_clock_and_count_before_callback() {
-    let _guard = mock::install();
     let (mut world, target) = setup_sim_tap_contract_world();
-    mock::set_ms(1000);
+    set_ms(&mut world, 1000);
     world.insert_resource(SimulatedInput::new(alloc::vec![
         SimCommand::at(
             0,
@@ -335,21 +334,20 @@ fn scheduled_taps_update_focus_clock_and_count_before_callback() {
     ]));
 
     sim_input_system(&mut world).unwrap();
-    mock::advance_ms(50);
+    advance_ms(&mut world, 50);
     sim_input_system(&mut world).unwrap();
     assert_sim_tap_contract(&world, target, 0, 1050);
-    mock::advance_ms(50);
+    advance_ms(&mut world, 50);
     sim_input_system(&mut world).unwrap();
-    mock::advance_ms(50);
+    advance_ms(&mut world, 50);
     sim_input_system(&mut world).unwrap();
     assert_sim_tap_contract(&world, target, 1, 1150);
 }
 
 #[test]
 fn timeline_taps_update_focus_clock_and_count_before_callback() {
-    let _guard = mock::install();
     let (mut world, target) = setup_sim_tap_contract_world();
-    mock::set_ms(1000);
+    set_ms(&mut world, 1000);
     let point = Point {
         x: Fixed::from_int(64),
         y: Fixed::from_int(64),
@@ -367,19 +365,18 @@ fn timeline_taps_update_focus_clock_and_count_before_callback() {
             .pointer,
         (crate::surface::PointerKind::Mouse, 0),
     );
-    mock::advance_ms(50);
+    advance_ms(&mut world, 50);
     sim_timeline_system(&mut world).unwrap();
     assert_sim_tap_contract(&world, target, 0, 1050);
-    mock::advance_ms(50);
+    advance_ms(&mut world, 50);
     sim_timeline_system(&mut world).unwrap();
-    mock::advance_ms(50);
+    advance_ms(&mut world, 50);
     sim_timeline_system(&mut world).unwrap();
     assert_sim_tap_contract(&world, target, 1, 1150);
 }
 
 #[test]
 fn scheduled_input_updates_pointer_state_without_a_root() {
-    let _guard = mock::install();
     let mut world = setup_world();
     world.remove_resource::<SimRootFallback>();
     world.insert_resource(SimulatedInput::new(alloc::vec![
@@ -411,7 +408,7 @@ fn scheduled_input_updates_pointer_state_without_a_root() {
         (cursor.x, cursor.y),
         (Fixed::from_int(4), Fixed::from_int(5))
     );
-    mock::advance_ms(50);
+    advance_ms(&mut world, 50);
     sim_input_system(&mut world).unwrap();
     let cursor = world.resource::<super::super::PointerCursor>().unwrap();
     assert!(!cursor.down);
@@ -444,7 +441,6 @@ fn record_simulated_key(
 #[test]
 fn scheduled_input_and_timeline_use_the_same_app_keyboard_route_without_a_root() {
     use crate::input::event::callback::AppContext;
-    let _guard = mock::install();
     for (index, run) in [sim_input_system, sim_timeline_system]
         .into_iter()
         .enumerate()
@@ -485,7 +481,7 @@ fn scheduled_input_and_timeline_use_the_same_app_keyboard_route_without_a_root()
             world.insert_resource(SimTimeline::new(alloc::vec![SimAction::RotaryClick]));
         }
         run(&mut world).unwrap();
-        mock::advance_ms(50);
+        advance_ms(&mut world, 50);
         run(&mut world).unwrap();
         let trace = world.resource::<SimKeyTrace>().unwrap();
         assert_eq!(trace.len, 2);
@@ -517,7 +513,6 @@ fn record_sim_batch_tap(
 fn scheduled_input_and_timeline_share_retained_gesture_batch_storage() {
     use crate::input::event::gesture::GestureEvent;
 
-    let _guard = mock::install();
     let mut world = setup_world();
     let root = world.resource::<SimRootFallback>().unwrap().0.unwrap();
     world.insert_resource(SimBatchTrace::default());
@@ -563,7 +558,6 @@ fn scheduled_input_and_timeline_share_retained_gesture_batch_storage() {
 
 #[test]
 fn move_to_emits_pointer_move_without_pressing() {
-    let _g = mock::install();
     let mut world = setup_world();
     world.insert_resource(SimTimeline::new(alloc::vec![SimAction::move_to(
         Point {
@@ -587,7 +581,7 @@ fn move_to_emits_pointer_move_without_pressing() {
     assert!(!cursor.down, "MoveTo must keep cursor.down false");
 
     for _ in 0..7 {
-        mock::advance_ms(16);
+        advance_ms(&mut world, 16);
         sim_timeline_system(&mut world).unwrap();
     }
     let mid = world
@@ -602,7 +596,7 @@ fn move_to_emits_pointer_move_without_pressing() {
     assert!(!mid.down);
 
     for _ in 0..20 {
-        mock::advance_ms(16);
+        advance_ms(&mut world, 16);
         sim_timeline_system(&mut world).unwrap();
     }
     let end = world
@@ -620,7 +614,6 @@ fn move_to_emits_pointer_move_without_pressing() {
 
 #[test]
 fn rotate_advances_after_step_ms_per_tick() {
-    let _g = mock::install();
     let mut world = setup_world();
     // 5 ticks × 20 ms each = 100 ms total.
     world.insert_resource(SimTimeline::new(alloc::vec![SimAction::rotate(5, 20)]));
@@ -629,7 +622,7 @@ fn rotate_advances_after_step_ms_per_tick() {
     assert_eq!(world.resource::<SimTimeline>().unwrap().cursor, 0);
 
     for _ in 0..3 {
-        mock::advance_ms(16);
+        advance_ms(&mut world, 16);
         sim_timeline_system(&mut world).unwrap();
     }
     assert_eq!(
@@ -640,7 +633,7 @@ fn rotate_advances_after_step_ms_per_tick() {
     assert_eq!(world.resource::<SimTimeline>().unwrap().cursor, 0);
 
     for _ in 0..6 {
-        mock::advance_ms(16);
+        advance_ms(&mut world, 16);
         sim_timeline_system(&mut world).unwrap();
     }
     assert_eq!(
@@ -656,7 +649,6 @@ fn rotate_smooth_with_linear_ease_matches_rotate() {
     // Linear ease is the identity timing curve, so rotate_smooth
     // with linear must emit detents at the same relative tempo as
     // the legacy rotate(...).
-    let _g = mock::install();
     let mut world = setup_world();
     world.insert_resource(SimTimeline::new(alloc::vec![SimAction::rotate_smooth(
         4,
@@ -666,7 +658,7 @@ fn rotate_smooth_with_linear_ease_matches_rotate() {
 
     sim_timeline_system(&mut world).unwrap();
     for _ in 0..2 {
-        mock::advance_ms(20);
+        advance_ms(&mut world, 20);
         sim_timeline_system(&mut world).unwrap();
     }
     assert_eq!(
@@ -683,7 +675,6 @@ fn rotate_smooth_back_loaded_curve_stalls_then_finishes() {
     // Pin the contract by checking that no detents have fired
     // halfway through total_ms when ease_in_out_cubic is used,
     // while linear would have fired half by then.
-    let _g = mock::install();
     let mut world = setup_world();
     world.insert_resource(SimTimeline::new(alloc::vec![SimAction::rotate_smooth(
         4,
@@ -694,7 +685,7 @@ fn rotate_smooth_back_loaded_curve_stalls_then_finishes() {
     sim_timeline_system(&mut world).unwrap();
     // 25% elapsed: ease_in_out_cubic(0.25) ≈ 0.0625 → 0 detents.
     for _ in 0..1 {
-        mock::advance_ms(25);
+        advance_ms(&mut world, 25);
         sim_timeline_system(&mut world).unwrap();
     }
     let mid_emitted = world.resource::<SimTimeline>().unwrap().rotate_emitted;
@@ -706,7 +697,7 @@ fn rotate_smooth_back_loaded_curve_stalls_then_finishes() {
     // Run past total_ms; all 4 detents must have fired and the
     // cursor must advance.
     for _ in 0..8 {
-        mock::advance_ms(20);
+        advance_ms(&mut world, 20);
         sim_timeline_system(&mut world).unwrap();
     }
     assert_eq!(
@@ -718,7 +709,6 @@ fn rotate_smooth_back_loaded_curve_stalls_then_finishes() {
 
 #[test]
 fn rotate_smooth_non_divisible_total_rounds_up_step_ms() {
-    let _g = mock::install();
     let mut world = setup_world();
     world.insert_resource(SimTimeline::new(alloc::vec![SimAction::rotate_smooth(
         3,
@@ -728,7 +718,7 @@ fn rotate_smooth_non_divisible_total_rounds_up_step_ms() {
 
     sim_timeline_system(&mut world).unwrap();
     for _ in 0..9 {
-        mock::advance_ms(16);
+        advance_ms(&mut world, 16);
         sim_timeline_system(&mut world).unwrap();
     }
     assert_eq!(
@@ -740,7 +730,6 @@ fn rotate_smooth_non_divisible_total_rounds_up_step_ms() {
 
 #[test]
 fn rotary_click_emits_key_pair() {
-    let _g = mock::install();
     let mut world = setup_world();
     world.insert_resource(SimTimeline::new(alloc::vec![SimAction::rotary_click()]));
 
@@ -753,7 +742,7 @@ fn rotary_click_emits_key_pair() {
 
     // Hold past the 50 ms release threshold.
     for _ in 0..5 {
-        mock::advance_ms(16);
+        advance_ms(&mut world, 16);
         sim_timeline_system(&mut world).unwrap();
     }
     assert_eq!(
@@ -765,7 +754,6 @@ fn rotary_click_emits_key_pair() {
 
 #[test]
 fn move_to_does_not_bump_event_seq() {
-    let _g = mock::install();
     let mut world = setup_world();
     world.insert_resource(SimTimeline::new(alloc::vec![SimAction::move_to(
         Point {
@@ -787,7 +775,7 @@ fn move_to_does_not_bump_event_seq() {
         .unwrap_or(0);
 
     for _ in 0..10 {
-        mock::advance_ms(16);
+        advance_ms(&mut world, 16);
         sim_timeline_system(&mut world).unwrap();
     }
     let final_seq = world
@@ -802,7 +790,6 @@ fn move_to_does_not_bump_event_seq() {
 
 #[test]
 fn wait_holds_cursor_for_full_duration() {
-    let _g = mock::install();
     let mut world = setup_world();
     world.insert_resource(SimTimeline::new(alloc::vec![SimAction::Wait(800)]));
 
@@ -810,7 +797,7 @@ fn wait_holds_cursor_for_full_duration() {
     assert_eq!(world.resource::<SimTimeline>().unwrap().cursor, 0);
 
     for _ in 0..25 {
-        mock::advance_ms(16);
+        advance_ms(&mut world, 16);
         sim_timeline_system(&mut world).unwrap();
     }
     assert_eq!(
@@ -820,7 +807,7 @@ fn wait_holds_cursor_for_full_duration() {
     );
 
     for _ in 0..30 {
-        mock::advance_ms(16);
+        advance_ms(&mut world, 16);
         sim_timeline_system(&mut world).unwrap();
     }
     assert_eq!(
@@ -847,7 +834,7 @@ fn trace_cursors(world: &mut World, step_ms: u64, max_steps: u32) -> alloc::vec:
             trace.push((cur, elapsed));
             last = cur;
         }
-        mock::advance_ms(step_ms);
+        advance_ms(world, step_ms as u32);
         elapsed += step_ms;
     }
     trace
@@ -861,17 +848,16 @@ fn wait_survives_u32_ms_wrap() {
     // the correct relative duration. Tests that the wrap doesn't
     // collapse a 800-ms Wait into an instant-fire (or stretch it
     // across the full u32 range).
-    let _g = mock::install();
     let mut world = setup_world();
     // Position the clock 200 ms before u32::MAX-ms wraps. A 800-ms
     // Wait will cross the boundary mid-way.
-    mock::set_ms((u32::MAX as u64) - 200);
+    set_ms(&mut world, (u32::MAX as u64) - 200);
     world.insert_resource(SimTimeline::new(alloc::vec![SimAction::Wait(800)]));
 
     // Halfway through the Wait — cursor must still be 0.
     sim_timeline_system(&mut world).unwrap();
     for _ in 0..25 {
-        mock::advance_ms(16);
+        advance_ms(&mut world, 16);
         sim_timeline_system(&mut world).unwrap();
     }
     assert_eq!(
@@ -882,7 +868,7 @@ fn wait_survives_u32_ms_wrap() {
 
     // Past full 800 ms — should advance.
     for _ in 0..30 {
-        mock::advance_ms(16);
+        advance_ms(&mut world, 16);
         sim_timeline_system(&mut world).unwrap();
     }
     assert_eq!(
@@ -897,7 +883,6 @@ fn cycle_stability_two_cycles_match() {
     // Wait 100, Tap (100), Wait 800, Tap (100), Wait 100. Total
     // 1200 ms per cycle. Looping. Verify cycle 2's per-cursor
     // timings match cycle 1's (no drift in re-run).
-    let _g = mock::install();
     let mut world = setup_world();
     world.insert_resource(
         SimTimeline::new(alloc::vec![
@@ -989,7 +974,6 @@ fn install_root(world: &mut World) -> Entity {
 fn tap_on_resolves_to_entity_centre() {
     use crate::types::{Dimension, Viewport};
     use crate::ui::layout::{LayoutStyle, Position};
-    let _g = mock::install();
     let mut world = setup_world();
     let root = install_root(&mut world);
     let target = spawn_widget(
@@ -1015,7 +999,7 @@ fn tap_on_resolves_to_entity_centre() {
     ]));
     for _ in 0..10 {
         sim_timeline_system(&mut world).unwrap();
-        mock::advance_ms(16);
+        advance_ms(&mut world, 16);
     }
 
     let tl = world.resource::<SimTimeline>().unwrap();
@@ -1024,7 +1008,6 @@ fn tap_on_resolves_to_entity_centre() {
 
 #[test]
 fn tap_on_waits_indefinitely_for_computed_rect() {
-    let _g = mock::install();
     let mut world = setup_world();
     let target = world.spawn_empty();
 
@@ -1033,7 +1016,7 @@ fn tap_on_waits_indefinitely_for_computed_rect() {
     ]));
     for _ in 0..50 {
         sim_timeline_system(&mut world).unwrap();
-        mock::advance_ms(16);
+        advance_ms(&mut world, 16);
     }
     assert_eq!(
         world.resource::<SimTimeline>().unwrap().cursor,
@@ -1046,7 +1029,6 @@ fn tap_on_waits_indefinitely_for_computed_rect() {
 fn drag_on_anchors_endpoints_to_entity() {
     use crate::types::{Dimension, Viewport};
     use crate::ui::layout::{LayoutStyle, Position};
-    let _g = mock::install();
     let mut world = setup_world();
     let root = install_root(&mut world);
     let target = spawn_widget(
@@ -1079,7 +1061,7 @@ fn drag_on_anchors_endpoints_to_entity() {
 
     for _ in 0..15 {
         sim_timeline_system(&mut world).unwrap();
-        mock::advance_ms(16);
+        advance_ms(&mut world, 16);
     }
     assert!(
         world.resource::<SimTimeline>().unwrap().cursor >= 1,
@@ -1174,10 +1156,8 @@ fn build_widget_world() -> (World, Entity, Entity, Entity) {
 /// entity, not the TabContent wrapper that hosts it.
 #[test]
 fn hit_test_finds_switch_when_sw_tab_visible() {
-    let _g = mock::install();
-    mock::set_ms(0);
     let (mut world, root, _slider, switch) = build_widget_world();
-    world.insert_resource(MonoClock::from_time_source());
+    world.insert_resource(MonoClock::manual(0));
 
     let bar = world.query::<TabBar>().collect();
     let bar = bar.first().copied().expect("TabBar entity");
@@ -1355,10 +1335,8 @@ fn hit_test_clips_scrolled_child_to_container_rect() {
 /// the Switch's centre must run switch_handler and toggle on.
 #[test]
 fn switch_tap_via_dispatch_input_toggles_on() {
-    let _g = mock::install();
-    mock::set_ms(0);
     let (mut world, root, _slider, switch) = build_widget_world();
-    world.insert_resource(MonoClock::from_time_source());
+    world.insert_resource(MonoClock::manual(0));
 
     let bar = world
         .query::<TabBar>()
@@ -1396,7 +1374,7 @@ fn switch_tap_via_dispatch_input_toggles_on() {
         128,
     );
 
-    mock::advance_ms(50);
+    advance_ms(&mut world, 50);
     let now_ms = world.resource::<MonoClock>().unwrap().now_ms();
     dispatch_input(
         &mut world,
@@ -1435,10 +1413,8 @@ fn switch_tap_via_dispatch_input_toggles_on() {
 /// systems blocking subsequent toggles.
 #[test]
 fn switch_n_tap_toggles_n_times() {
-    let _g = mock::install();
-    mock::set_ms(0);
     let (mut world, root, _slider, switch) = build_widget_world();
-    world.insert_resource(MonoClock::from_time_source());
+    world.insert_resource(MonoClock::manual(0));
 
     let bar = world
         .query::<TabBar>()
@@ -1478,7 +1454,7 @@ fn switch_n_tap_toggles_n_times() {
             128,
             128,
         );
-        mock::advance_ms(50);
+        advance_ms(&mut world, 50);
         let now_ms = world.resource::<MonoClock>().unwrap().now_ms();
         dispatch_input(
             &mut world,
@@ -1505,7 +1481,7 @@ fn switch_n_tap_toggles_n_times() {
         )
         .unwrap();
         // Gap between taps so the recognizer fully resets.
-        mock::advance_ms(150);
+        advance_ms(&mut world, 150);
 
         let on = world.get::<Switch>(switch).map(|s| s.on).unwrap_or(false);
         if on != prev_on {
@@ -1599,10 +1575,8 @@ fn slider_handler_clamps_ratio_at_boundaries() {
 /// so it matches the device runtime path 1:1.
 #[test]
 fn cycle_2_switch_toggle_still_works() {
-    let _g = mock::install();
-    mock::set_ms(0);
     let (mut world, _root, _slider, switch) = build_widget_world();
-    world.insert_resource(MonoClock::from_time_source());
+    world.insert_resource(MonoClock::manual(0));
 
     world.insert_resource(
         SimTimeline::new(alloc::vec![
@@ -1672,7 +1646,7 @@ fn cycle_2_switch_toggle_still_works() {
             }
             last_on = on;
         }
-        mock::advance_ms(step);
+        advance_ms(&mut world, step as u32);
     }
 
     assert!(
@@ -1744,7 +1718,6 @@ fn install_pinch_probe(world: &mut World, target: Entity) {
 fn pinch_two_rounds_handler_scale_is_continuous() {
     use crate::types::{Dimension, Viewport};
     use crate::ui::layout::{LayoutStyle, Position};
-    let _g = mock::install();
     let mut world = setup_world();
     let root = install_root(&mut world);
     let target = spawn_widget(
@@ -1798,7 +1771,7 @@ fn pinch_two_rounds_handler_scale_is_continuous() {
     );
     for _ in 0..40 {
         sim_timeline_system(&mut world).unwrap();
-        mock::advance_ms(16);
+        advance_ms(&mut world, 16);
     }
 
     let probe = world.resource::<PinchProbe>().expect("probe present");
@@ -1846,7 +1819,6 @@ fn pinch_two_rounds_handler_scale_is_continuous() {
 fn pinch_demo_timeline_emits_expand_and_shrink_deltas() {
     use crate::types::{Dimension, Viewport};
     use crate::ui::layout::{LayoutStyle, Position};
-    let _g = mock::install();
     let mut world = setup_world();
     let root = install_root(&mut world);
     let target = spawn_widget(
@@ -1894,7 +1866,7 @@ fn pinch_demo_timeline_emits_expand_and_shrink_deltas() {
 
     for _ in 0..260 {
         sim_timeline_system(&mut world).unwrap();
-        mock::advance_ms(16);
+        advance_ms(&mut world, 16);
     }
 
     let probe = world.resource::<PinchProbe>().expect("probe present");
@@ -1920,7 +1892,6 @@ fn pinch_demo_timeline_emits_expand_and_shrink_deltas() {
 fn anchored_pinch_clamps_span_to_target_rect() {
     use crate::types::{Dimension, Viewport};
     use crate::ui::layout::{LayoutStyle, Position};
-    let _g = mock::install();
     let mut world = setup_world();
     let root = install_root(&mut world);
     let target = spawn_widget(
@@ -1955,7 +1926,7 @@ fn anchored_pinch_clamps_span_to_target_rect() {
 
     for _ in 0..40 {
         sim_timeline_system(&mut world).unwrap();
-        mock::advance_ms(16);
+        advance_ms(&mut world, 16);
     }
 
     let probe = world.resource::<PinchProbe>().expect("probe present");
@@ -1970,7 +1941,6 @@ fn anchored_pinch_clamps_span_to_target_rect() {
 fn anchored_pinch_recenters_outside_local_center() {
     use crate::types::{Dimension, Viewport};
     use crate::ui::layout::{LayoutStyle, Position};
-    let _g = mock::install();
     let mut world = setup_world();
     let root = install_root(&mut world);
     let target = spawn_widget(
@@ -2005,7 +1975,7 @@ fn anchored_pinch_recenters_outside_local_center() {
 
     for _ in 0..40 {
         sim_timeline_system(&mut world).unwrap();
-        mock::advance_ms(16);
+        advance_ms(&mut world, 16);
     }
 
     let probe = world.resource::<PinchProbe>().expect("probe present");
@@ -2020,7 +1990,6 @@ fn anchored_pinch_recenters_outside_local_center() {
 fn anchored_rotate_gesture_clamps_radius_to_target_rect() {
     use crate::types::{Dimension, Viewport};
     use crate::ui::layout::{LayoutStyle, Position};
-    let _g = mock::install();
     let mut world = setup_world();
     let root = install_root(&mut world);
     let target = spawn_widget(
@@ -2056,7 +2025,7 @@ fn anchored_rotate_gesture_clamps_radius_to_target_rect() {
 
     for _ in 0..40 {
         sim_timeline_system(&mut world).unwrap();
-        mock::advance_ms(16);
+        advance_ms(&mut world, 16);
     }
 
     let probe = world.resource::<PinchProbe>().expect("probe present");
@@ -2071,7 +2040,6 @@ fn anchored_rotate_gesture_clamps_radius_to_target_rect() {
 fn pinch_rotate_demo_loop_expands_shrinks_and_rotates() {
     use crate::types::{Dimension, Viewport};
     use crate::ui::layout::{LayoutStyle, Position};
-    let _g = mock::install();
     let mut world = setup_world();
     let root = install_root(&mut world);
     let target = spawn_widget(
@@ -2142,7 +2110,7 @@ fn pinch_rotate_demo_loop_expands_shrinks_and_rotates() {
 
     for _ in 0..1100 {
         sim_timeline_system(&mut world).unwrap();
-        mock::advance_ms(16);
+        advance_ms(&mut world, 16);
     }
 
     let probe = world.resource::<PinchProbe>().expect("probe present");

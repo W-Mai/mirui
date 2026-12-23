@@ -740,7 +740,13 @@ impl SystemScheduler {
     ///
     /// The first command failure stops this batch. Completed updates remain; unexecuted systems are not counted or timed as calls.
     pub fn run_all(&mut self, world: &mut World) -> Result<(), SystemRunError> {
-        let has_clock = world.resource::<super::MonoClock>().is_some();
+        fn profiling_clock_ns(world: &World) -> Option<u64> {
+            world
+                .resource::<super::MonoClock>()
+                .and_then(|clock| (!clock.is_manual()).then(|| clock.now_ns()))
+                .or_else(crate::core::time::try_clock_now_ns)
+        }
+
         for index in 0..self.systems.len() {
             let prepared = &mut self.systems[index];
             prepared.system.assert_owner(world);
@@ -748,26 +754,20 @@ impl SystemScheduler {
                 prepared.system.last_us = 0;
                 continue;
             }
-            let start_ns = if has_clock {
-                world
-                    .resource::<super::MonoClock>()
-                    .map(super::MonoClock::now_ns)
-            } else {
-                None
-            };
+            let start_ns = profiling_clock_ns(world);
             let result = prepared.invoke(world);
             world.callback_completed();
+            let system = &mut prepared.system;
+            system.call_count = system.call_count.saturating_add(1);
             if let Some(start_ns) = start_ns
-                && let Some(end_ns) = world
-                    .resource::<super::MonoClock>()
-                    .map(super::MonoClock::now_ns)
+                && let Some(end_ns) = profiling_clock_ns(world)
             {
                 let elapsed_ns = end_ns.saturating_sub(start_ns);
                 let elapsed_us = (elapsed_ns / 1_000) as u32;
-                let system = &mut prepared.system;
                 system.last_us = elapsed_us;
                 system.total_us = system.total_us.saturating_add(elapsed_us as u64);
-                system.call_count = system.call_count.saturating_add(1);
+            } else {
+                system.last_us = 0;
             }
             if let Err(cause) = result {
                 let error = SystemRunError {

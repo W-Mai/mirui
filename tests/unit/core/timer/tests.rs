@@ -1,10 +1,22 @@
 use super::generated::{TimerSchedule, static_timer};
 use super::*;
-use crate::core::time::mock;
 use crate::test_support::tracked_allocations;
 use core::sync::atomic::{AtomicU32, Ordering};
 
 static FIRE_COUNT: AtomicU32 = AtomicU32::new(0);
+#[cfg(feature = "std")]
+static COUNTER_SERIAL: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+fn lock_counter() -> impl Drop {
+    #[cfg(feature = "std")]
+    {
+        COUNTER_SERIAL.lock().unwrap_or_else(|p| p.into_inner())
+    }
+    #[cfg(not(feature = "std"))]
+    {
+        ()
+    }
+}
 
 fn count_cb(_entity: Entity, _commands: DeferredCommands<'_>) {
     FIRE_COUNT.fetch_add(1, Ordering::SeqCst);
@@ -71,8 +83,12 @@ fn reset_count() {
 
 fn fresh_world() -> World {
     let mut world = World::new();
-    world.insert_resource(MonoClock::from_time_source());
+    world.insert_resource(MonoClock::manual(0));
     world
+}
+
+fn set_ms(world: &mut World, now_ms: u64) {
+    world.resource_mut::<MonoClock>().unwrap().set_ms(now_ms);
 }
 
 fn add(world: &mut World, schedule: TimerSchedule, callback: StaticTimerCallback) -> Entity {
@@ -80,13 +96,13 @@ fn add(world: &mut World, schedule: TimerSchedule, callback: StaticTimerCallback
 }
 
 fn tick(world: &mut World, now_ms: u32) {
-    mock::set_ms(now_ms as u64);
+    set_ms(world, u64::from(now_ms));
     timer_system(world).unwrap();
 }
 
 #[test]
 fn scheduler_stops_after_the_last_timer_and_resumes_on_installation() {
-    let _guard = mock::install();
+    let _guard = lock_counter();
     reset_count();
     let mut world = fresh_world();
     let mut scheduler = crate::ecs::SystemScheduler::new();
@@ -97,11 +113,11 @@ fn scheduler_stops_after_the_last_timer_and_resumes_on_installation() {
 
     for cycle in 0..2 {
         let now = cycle * 100;
-        mock::set_ms(now);
+        set_ms(&mut world, now);
         let entity = add(&mut world, TimerSchedule::after(10), count_cb);
         scheduler.run_all(&mut world).unwrap();
         assert_eq!(FIRE_COUNT.load(Ordering::SeqCst), cycle as u32);
-        mock::set_ms(now + 10);
+        set_ms(&mut world, now + 10);
         scheduler.run_all(&mut world).unwrap();
         assert_eq!(FIRE_COUNT.load(Ordering::SeqCst), cycle as u32 + 1);
         assert!(!world.has::<Timer>(entity));
@@ -118,7 +134,7 @@ fn scheduler_stops_after_the_last_timer_and_resumes_on_installation() {
 
 #[test]
 fn pause_freezes_then_resume_restores_remaining_period() {
-    let _guard = mock::install();
+    let _guard = lock_counter();
     reset_count();
     let mut world = fresh_world();
     let entity = add(&mut world, TimerSchedule::every(100), count_cb);
@@ -139,7 +155,6 @@ fn pause_freezes_then_resume_restores_remaining_period() {
 
 #[test]
 fn pause_and_resume_are_idempotent() {
-    let _guard = mock::install();
     let mut world = fresh_world();
     let entity = add(&mut world, TimerSchedule::every(100), count_cb);
     tick(&mut world, 0);
@@ -156,7 +171,7 @@ fn pause_and_resume_are_idempotent() {
 
 #[test]
 fn wrap_boundary_does_not_lose_a_fire() {
-    let _guard = mock::install();
+    let _guard = lock_counter();
     reset_count();
     let mut world = fresh_world();
     let pre_wrap = u32::MAX - 50;
@@ -172,7 +187,7 @@ fn wrap_boundary_does_not_lose_a_fire() {
 
 #[test]
 fn schedules_fire_with_reset_drift_and_remove_at_their_bounds() {
-    let _guard = mock::install();
+    let _guard = lock_counter();
     reset_count();
     let mut world = fresh_world();
 
@@ -213,7 +228,7 @@ fn schedules_fire_with_reset_drift_and_remove_at_their_bounds() {
 
 #[test]
 fn callback_commands_apply_before_lifecycle_update() {
-    let _guard = mock::install();
+    let _guard = lock_counter();
     reset_count();
     let mut world = fresh_world();
     let entity = add(&mut world, TimerSchedule::every(10), cancel_cb);
@@ -234,7 +249,6 @@ fn callback_commands_apply_before_lifecycle_update() {
 
 #[test]
 fn callback_commands_apply_in_source_order() {
-    let _guard = mock::install();
     let mut world = fresh_world();
     let entity = add(&mut world, TimerSchedule::after(10), ordered_cb);
 
@@ -246,7 +260,7 @@ fn callback_commands_apply_in_source_order() {
 
 #[test]
 fn submission_failures_advance_each_schedule_without_repeating_the_same_call() {
-    let _guard = mock::install();
+    let _guard = lock_counter();
     for (schedule, remaining, ends_at_second_call) in [
         (TimerSchedule::after(10), None, true),
         (TimerSchedule::every(10), Some(TimerMode::Every), false),
@@ -266,7 +280,7 @@ fn submission_failures_advance_each_schedule_without_repeating_the_same_call() {
         let mut world = fresh_world();
         let entity = add(&mut world, schedule, submit_cb);
         tick(&mut world, 0);
-        mock::set_ms(10);
+        set_ms(&mut world, 10);
         submission_failed(timer_system(&mut world));
         assert_eq!(world.get::<Fired>(entity), Some(&Fired(1)));
         assert_eq!(world.get::<Timer>(entity).map(Timer::mode), remaining);
@@ -276,7 +290,7 @@ fn submission_failures_advance_each_schedule_without_repeating_the_same_call() {
         assert!(world.resource::<TimerRuntime>().is_some());
         assert_eq!(tracked_allocations(|| tick(&mut world, 10)), 0);
         assert_eq!(FIRE_COUNT.load(Ordering::SeqCst), 1);
-        mock::set_ms(20);
+        set_ms(&mut world, 20);
         let allocations = tracked_allocations(|| {
             if remaining.is_some() {
                 submission_failed(timer_system(&mut world));
@@ -295,13 +309,13 @@ fn submission_failures_advance_each_schedule_without_repeating_the_same_call() {
 
 #[test]
 fn submission_error_survives_timer_removal_and_stops_remaining_timers() {
-    let _guard = mock::install();
+    let _guard = lock_counter();
     reset_count();
     let mut world = fresh_world();
     let first = add(&mut world, TimerSchedule::every(10), remove_then_submit_cb);
     let second = add(&mut world, TimerSchedule::after(10), mark_cb);
     tick(&mut world, 0);
-    mock::set_ms(10);
+    set_ms(&mut world, 10);
     submission_failed(timer_system(&mut world));
     assert!(world.get::<Timer>(first).is_none());
     assert_eq!(world.get::<Fired>(first), Some(&Fired(1)));
@@ -313,7 +327,7 @@ fn submission_error_survives_timer_removal_and_stops_remaining_timers() {
 
 #[test]
 fn callback_panic_discards_commands_and_restores_runtime() {
-    let _guard = mock::install();
+    let _guard = lock_counter();
     reset_count();
     let mut world = fresh_world();
     let panicking = add(&mut world, TimerSchedule::every(10), panic_cb);
@@ -334,7 +348,6 @@ fn callback_panic_discards_commands_and_restores_runtime() {
 
 #[test]
 fn bound_timer_cannot_move_between_worlds_after_installation() {
-    let _guard = mock::install();
     let first = fresh_world();
     let timer = Timer::new(
         TimerSchedule::every(10),
@@ -356,7 +369,7 @@ fn bound_timer_cannot_move_between_worlds_after_installation() {
 
 #[test]
 fn warmed_tick_reuses_entity_and_command_buffers() {
-    let _guard = mock::install();
+    let _guard = lock_counter();
     reset_count();
     let mut world = fresh_world();
     let entity = add(&mut world, TimerSchedule::every(1), mark_cb);

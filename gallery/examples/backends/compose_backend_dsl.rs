@@ -3,7 +3,7 @@
 //! - the scene (banner + 8 drifting Images) is declared with `ui!`
 //! - `HybridFactory` routes blits through a logging engine on one target
 //! - `drift_system` moves each Image along a sine path
-//! - `StdInstantClockPlugin` + `FpsSummaryPlugin` print render timing
+//! - `FpsSummaryPlugin` prints render timing
 
 use mirui::prelude::*;
 use std::cell::RefCell;
@@ -121,8 +121,7 @@ fn main() {
         .id();
     app.compose(root, drifting_scene());
 
-    // StdInstantClockPlugin feeds the post_render hook real ns via
-    // std::Instant; FpsSummaryPlugin consumes those ns and prints avg
+    // FpsSummaryPlugin consumes frame timing samples and prints avg
     // render cost every 60 frames.
     app.add_plugin(FpsSummaryPlugin::default())
         .add_plugin(mirui::app::plugins::ImageResourcesPlugin::default());

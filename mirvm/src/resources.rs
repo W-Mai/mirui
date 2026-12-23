@@ -809,10 +809,14 @@ mod file_watcher {
 
         impl FileWatcher {
             pub(crate) fn new() -> Self {
+                Self::new_at(clock_now_ns())
+            }
+
+            pub(crate) fn new_at(now_ns: u64) -> Self {
                 Self {
                     files: Vec::new(),
                     poll_interval_ns: DEFAULT_POLL_INTERVAL_NS,
-                    last_poll_ns: clock_now_ns(),
+                    last_poll_ns: now_ns,
                 }
             }
 
@@ -827,10 +831,13 @@ mod file_watcher {
             }
 
             pub(crate) fn poll_changed(&mut self) -> Vec<String> {
+                self.poll_changed_at(clock_now_ns())
+            }
+
+            pub(crate) fn poll_changed_at(&mut self, now_ns: u64) -> Vec<String> {
                 if self.files.is_empty() {
                     return Vec::new();
                 }
-                let now_ns = clock_now_ns();
                 if now_ns.saturating_sub(self.last_poll_ns) < self.poll_interval_ns {
                     return Vec::new();
                 }
