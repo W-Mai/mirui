@@ -70,8 +70,8 @@ fn bump_targets_only_workspace_members() {
 }
 
 #[test]
-fn release_workflow_timeout_is_twenty_minutes() {
-    assert_eq!(RELEASE_WORKFLOW_TIMEOUT.as_secs(), 20 * 60);
+fn release_workflow_timeout_is_thirty_five_minutes() {
+    assert_eq!(RELEASE_WORKFLOW_TIMEOUT.as_secs(), 35 * 60);
 }
 
 #[test]
@@ -390,6 +390,10 @@ fn crates_io_retry_classifier_matches_transient_errors() {
     ));
     assert!(is_retryable_crates_io_error("connection reset by peer"));
     assert!(is_retryable_crates_io_error("operation timed out"));
+    assert!(is_retryable_crates_io_error(
+        "[28] Timeout was reached (Operation too slow. Less than 10 bytes/sec transferred the last 30 seconds)"
+    ));
+    assert!(is_retryable_crates_io_error("unexpected end of file"));
     assert!(!is_retryable_crates_io_error(
         "error: crate version `0.59.0` is already uploaded"
     ));

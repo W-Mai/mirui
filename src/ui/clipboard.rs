@@ -14,7 +14,7 @@ pub(crate) mod data;
 #[cfg(any(test, all(feature = "web-canvas", target_arch = "wasm32")))]
 mod deferred;
 #[cfg(any(
-    all(test, target_os = "macos"),
+    all(test, any(target_os = "macos", target_os = "linux")),
     all(
         any(target_os = "windows", target_os = "linux"),
         any(feature = "sdl", feature = "wgpu")
@@ -250,7 +250,7 @@ pub struct ClipboardResponse {
 }
 impl ClipboardResponse {
     #[cfg(any(
-        all(test, target_os = "macos"),
+        all(test, any(target_os = "macos", target_os = "linux")),
         all(target_os = "linux", any(feature = "sdl", feature = "wgpu"))
     ))]
     pub(crate) fn reject(mut self, error: ClipboardError) -> Self {

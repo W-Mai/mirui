@@ -12,6 +12,22 @@ readme = "README.md"
 keywords = ["ui", "gui", "ecs", "embedded", "no-std"]
 categories = ["gui", "embedded"]
 rust-version = "1.85"
+exclude = [
+    ".cargo/**",
+    ".cha/**",
+    ".github/**",
+    "ci/**",
+    "docs/**",
+    "!docs/en/navigation.md",
+    "!docs/en/text-editing.md",
+    "platform/**",
+    "proofs/**",
+    "scripts/**",
+    "tests/**",
+    "README.zh-CN.md",
+    "dist-workspace.toml",
+    "rust-toolchain.toml",
+]
 
 [workspace]
 members = [".", "test-support", "xtask", "mirui-schema", "miril", "mirui-macros", "mirx", "mirvm", "mircc", "gallery", "gallery/web", "gallery/pixel-flight", "gallery/flux-run", "gallery/continuum", "extensions/sprite-stack", "extensions/live", "docs/examples/first-app", "docs/examples/mirvm-playground"]

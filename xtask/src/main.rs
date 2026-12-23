@@ -1003,7 +1003,11 @@ fn is_retryable_crates_io_error(stderr: &str) -> bool {
         || stderr.contains("503 Service Unavailable")
         || stderr.contains("504 Gateway Timeout")
         || stderr.contains("connection reset")
+        || stderr.contains("connection closed")
+        || stderr.contains("unexpected end of file")
         || stderr.contains("timed out")
+        || stderr.contains("Timeout was reached")
+        || stderr.contains("Operation too slow")
 }
 
 fn normalize_path(path: &std::path::Path) -> std::path::PathBuf {
@@ -1372,7 +1376,7 @@ fn verify_release_head(expected: &str, current: &str) -> std::result::Result<(),
     }
 }
 
-const RELEASE_WORKFLOW_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(20 * 60);
+const RELEASE_WORKFLOW_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(35 * 60);
 const RELEASE_WORKFLOW_POLL_INTERVAL: std::time::Duration = std::time::Duration::from_secs(15);
 
 #[derive(Clone, Copy)]
@@ -1468,7 +1472,8 @@ fn wait_for_workflows(
                 .map(|(_, workflow)| workflow.label)
                 .collect::<Vec<_>>()
                 .join(", ");
-            return Err(format!("release workflow timeout (20 min): {pending}").into());
+            let mins = RELEASE_WORKFLOW_TIMEOUT.as_secs() / 60;
+            return Err(format!("release workflow timeout ({mins} min): {pending}").into());
         }
         std::thread::sleep(RELEASE_WORKFLOW_POLL_INTERVAL);
     }
