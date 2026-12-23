@@ -1,6 +1,6 @@
 [package]
 name = "mirui-macros"
-version = "0.63.0"
+version = "0.64.0"
 edition = "2024"
 authors = ["Benign X <1341398182@qq.com>"]
 license = "MIT"
@@ -15,8 +15,8 @@ proc-macro = true
 contract-tests = ["mirui_macros_contracts", "model_cross_crate"]
 
 [dependencies]
-mirui-schema = { version = "0.63.0", path = "../mirui-schema" }
-miril = { version = "0.63.0", path = "../miril" }
+mirui-schema = { version = "0.64.0", path = "../mirui-schema" }
+miril = { version = "0.64.0", path = "../miril" }
 xrune = "1.11"
 syn = { version = "2", features = ["full", "visit", "visit-mut"] }
 quote = "1"

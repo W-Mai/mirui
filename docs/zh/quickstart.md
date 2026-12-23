@@ -98,7 +98,7 @@ version = "0.1.0"
 edition = "2024"
 
 [dependencies]
-mirui = { version = "0.63", features = ["sdl"] }
+mirui = { version = "0.64", features = ["sdl"] }
 ```
 
 编写 `src/main.rs`：
@@ -268,7 +268,7 @@ default = []
 std = ["mirui/std"]
 
 [dependencies]
-mirui = { version = "0.63", default-features = false, features = ["quad-aa"] }
+mirui = { version = "0.64", default-features = false, features = ["quad-aa"] }
 ```
 
 共享 UI 库 `app/src/lib.rs`：

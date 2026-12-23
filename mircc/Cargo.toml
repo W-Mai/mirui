@@ -1,6 +1,6 @@
 [package]
 name = "mircc"
-version = "0.63.0"
+version = "0.64.0"
 edition = "2024"
 authors = ["Benign X <1341398182@qq.com>"]
 license = "MIT"
@@ -22,11 +22,11 @@ cli = ["pack", "preview", "dep:clap", "dep:clap_complete"]
 
 [dependencies]
 xrune-fmt = "1.11.1"
-mirui-schema = { version = "0.63.0", path = "../mirui-schema", features = ["alloc"] }
-miril = { version = "0.63.0", path = "../miril" }
-mirvm = { version = "0.63.0", path = "../mirvm", features = ["std"] }
-mirui = { version = "0.63.0", path = "..", features = ["std"] }
-mirx = { version = "0.63.0", path = "../mirx", optional = true }
+mirui-schema = { version = "0.64.0", path = "../mirui-schema", features = ["alloc"] }
+miril = { version = "0.64.0", path = "../miril" }
+mirvm = { version = "0.64.0", path = "../mirvm", features = ["std"] }
+mirui = { version = "0.64.0", path = "..", features = ["std"] }
+mirx = { version = "0.64.0", path = "../mirx", optional = true }
 same-file = { version = "1", optional = true }
 proc-macro2 = { version = "1", features = ["span-locations"] }
 quote = "1"
@@ -41,12 +41,12 @@ clap_complete = { version = "4.5", optional = true }
 # Static musl / container builds still compile the full preview engine, all .mirx
 # asset viewers, and headless --snapshot PNG export with zero C library deps.
 [target.'cfg(all(not(target_env = "musl"), any(target_os = "macos", target_os = "windows", target_os = "linux")))'.dependencies]
-mirui = { version = "0.63.0", path = "..", features = ["std", "softbuffer"] }
+mirui = { version = "0.64.0", path = "..", features = ["std", "softbuffer"] }
 
 [dev-dependencies]
-mirx = { version = "0.63.0", path = "../mirx" }
-mirvm = { version = "0.63.0", path = "../mirvm", features = ["std", "persistence"] }
-mirui = { version = "0.63.0", path = "..", features = ["std", "persistence"] }
+mirx = { version = "0.64.0", path = "../mirx" }
+mirvm = { version = "0.64.0", path = "../mirvm", features = ["std", "persistence"] }
+mirui = { version = "0.64.0", path = "..", features = ["std", "persistence"] }
 mirui-test-support = { path = "../test-support", features = ["mirx-fixtures"] }
 
 [[bin]]

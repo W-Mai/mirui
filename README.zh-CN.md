@@ -43,7 +43,7 @@
 
 ```toml
 [dependencies]
-mirui = { version = "0.63", features = ["sdl"] }
+mirui = { version = "0.64", features = ["sdl"] }
 ```
 
 ```rust

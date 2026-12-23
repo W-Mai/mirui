@@ -1,6 +1,6 @@
 [package]
 name = "mirui-sprite-stack"
-version = "0.63.0"
+version = "0.64.0"
 edition = "2024"
 license = "MIT"
 repository = "https://github.com/W-Mai/mirui"
@@ -13,14 +13,14 @@ widget = ["dep:mirui"]
 parallel = ["widget", "mirui/std"]
 
 [dependencies]
-mirx = { version = "0.63.0", path = "../../mirx" }
-mirui = { version = "0.63.0", path = "../..", default-features = false, optional = true }
+mirx = { version = "0.64.0", path = "../../mirx" }
+mirui = { version = "0.64.0", path = "../..", default-features = false, optional = true }
 
 [dev-dependencies]
-mirui = { version = "0.63.0", path = "../..", default-features = false, features = ["std"] }
+mirui = { version = "0.64.0", path = "../..", default-features = false, features = ["std"] }
 mirui-test-support = { path = "../../test-support" }
-mirvm = { version = "0.63.0", path = "../../mirvm", features = ["std"] }
-mircc = { version = "0.63.0", path = "../../mircc", default-features = false }
+mirvm = { version = "0.64.0", path = "../../mirvm", features = ["std"] }
+mircc = { version = "0.64.0", path = "../../mircc", default-features = false }
 
 [[test]]
 name = "sprite_stack_widget"

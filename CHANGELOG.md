@@ -5,6 +5,56 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.64.0] - 2026-12-23
+
+### Added
+
+- **Multi-layer overlays, safe areas & application lifecycle (`mirui::app`, `mirui::ui`, `mirui::surface`, `mirui::ecs`)**:
+  - Added same-display multi-layer overlay management (`AppLayer::{Bottom, Main, Top, System}`, `AppLayers`, `App::{root, detach_root, detach_layer, despawn_root, despawn_layer}`) with reused stage storage for steady-state layer toggles.
+  - Added `FpsLimit` (`From<u32>`, `From<Option<u32>>`, `From<NonZeroU32>`), `AppBuilder::{max_fps, sleep}`, `App::{set_max_fps, max_fps}`, `DeferredCommands::{exit_app, request_exit, suspend, resume}`, and `ecs::FixedTimestep` zero-allocation fixed-step accumulator with sub-millisecond precision and spike clamping.
+  - Added `RespectSafeArea` modes and edge masks, `SafeAreaSignal`, `HostCapabilities`, `WindowModeControl`, `ScalePolicy`, `PresentFilter`, `PresentationSurfaceBuilder`, and `WakeLockSurfaceBuilder` (`keep_screen_on`), alongside `FramebufSurface` zero-heap borrowed buffers, input forwarding, and fallible flush.
+- **Spatial focus navigation, drag-and-drop & multi-pointer/gamepad input (`mirui::input`, `mirui::ui`)**:
+  - Added spatial 2D directional focus navigation, `FocusScope` modal traps, declarative `InitialFocus` for `ui!` modals, and high-level `App` focus methods.
+  - Added the `Draggable` / `DropTarget` drag-and-drop protocol with `DragEnter`, `DragOver`, `DragLeave`, `Dropped`, auto-imported `DropSelectors` in `ui!`, and split-signal `DragDropSignal`.
+  - Added concurrent multi-pointer gesture routing with targeted multi-touch pairing, zero-allocation `KeyboardState` and `InputDeviceSignal` resources, zero-allocation `GamepadPlugin` (SDL2 and Web Gamepad backends), and outer captures in responsive layout bindings.
+- **Image slicing, tiling, node opacity & indexed textures (`mirui::render`, `mirui::ui`)**:
+  - Added `BlitOptions`, `Blit` `src_rect` cropping, `ImageMode::Repeat` tiling, CSS-order `NineSlice`, and `PaintCtx::{blit, blit_with}` across `SwRenderer`, `wgpu`, `sdl_gpu`, and `web_canvas`.
+  - Decoupled `NodeOpacity` from `OffscreenRender` with alpha propagation through `PaintCtx`.
+  - Added zero-copy `Texture::repaletted` (`Decoded` and indexed palettes) with stack-LUT I4/I8 fast software blits, plus unified `Frames` / `LiveFrames` MIRX loaders.
+- **Audio mixing & storage/persistence (`mirui::audio`, `mirui::core::storage`, `mirui::core::persistence`)**:
+  - Added `MixBus` routing, reactive `bus_gains` on `AudioState` / `AudioStateSignal`, live gain control, voice priority stealing, sidechain ducking, unified `AudioCommand::{Play, Tone}`, and native `CpalAudioSink` behind the `cpal-audio` feature.
+  - Added `PersistenceHandle` (compile-time scoped via `HandleSaveTarget`), single-allocation `SharedStorage`, OS data-directory helpers, `FileStorageOptions` / `FileStorageOpen`, and corrupt-store quarantine.
+- **Sprite-stack 3D rendering (`mirui-sprite-stack`)**:
+  - Added 3D `Camera` roll, unit-explicit `Camera` (`*_deg`) / `FrameCamera` (`*_rad`), `CameraPoint`, `WorldRay` viewport ray/plane picking, and public `ViewProjection` projection/unprojection APIs.
+  - Added anisotropic `Pose` scale, rigid `Pose::compose`, `StackVisual` visibility/tint (`StageCommands::set_visible`), depth-tested blending (`BlendMode::Add`), `DepthSegment`, `TexturedQuad`, and a translucent pass.
+  - Added stack-safe footprint caching, a steep-face rasterizer, opt-in `OrthoShell` (`OrthoShellLevel`), and explicit `Sync` `ParallelWorkspaces` for multi-threaded desktop band rendering.
+- **MIRX streaming, custom codecs & Studio tooling (`mirx`, `mircc`, `mirvm`, `xtask`, `docs/`)**:
+  - Added `mirx` `ReadAt` `StreamReader`, `Texture::plan_mirx_region`, configurable `SourceMirxLoader` options, custom `CodingId` bands, and stateful `UnitCodec` hooks.
+  - Added `mircc` extension inspectors, ext-pack container validation, bundled `ui_geist.mirx` font for standalone crates.io installs, upgraded preview device frames with 540 ms chassis morphing, and Studio HUD refinements.
+  - Added `mirui-test-support`, the `cargo xtask ci test-layout` CI/release gate, bilingual automated test architecture and performance tuning guides with a 3-level collapsible docs sidebar, and a zero-overhead formal verification suite (`cargo xtask verify [verus|miri|kani]`) covering `Fixed`, Flexbox layout, the 6-layer dirty-region pipeline, the 6-layer software renderer, and all 6 `mirx` layers.
+
+### Changed
+
+- **Breaking** — Unified `AppBuilder` and `AppConfig` with automatic default system/clock installation, replaced `FrameRateCapPlugin` with `FpsLimit` + `AppBuilder::{max_fps, sleep}` + `App::{set_max_fps, max_fps}`, introduced `DefaultRenderer`, non-generic `Plugin`, and cache visitors, returned `&mut App` from runtime setters, and replaced direct `App.root` field access with `App::root()` and layer lifecycle methods (`AppLayer` / `AppLayers` moved to `mirui::ui::layers`, `RenderViewport` moved to `mirui::surface`).
+- **Breaking** — Decoupled `mirui` `Paint`, `LineCap`, `LineJoin`, and indexed `Texture` from `mirx` types, converged `mirx` container reader DCE, extension traits, view naming, and symmetric `Document` API, unified `from_mirx` entry points, and removed mismatched `ColorFormat` native manifest aliases.
+- **Breaking** — Introduced surface capability traits and unified platform surface builders (`ScalePolicy::ByteBudget`, tuple `Virtual` constructors, `WakeLockSurfaceBuilder`, `GamepadPlugin::{headless, platform}`).
+- **Breaking** — Moved `NodeOpacity` off `OffscreenRender`, standardized `NineSlice` to CSS top/right/bottom/left order, folded `tile_size` into `ImageMode::Repeat`, made `MixBus::new` fallible, and unified `AudioCommand::{Play, Tone}`.
+- **Breaking** — Tightened `mirui-sprite-stack` APIs with unit-explicit camera fields, typed `CameraPoint` / `OrthoShellLevel` / `DepthSegment` / `TexturedQuad`, and `pub(crate)` `Tint`.
+- **Rendering, layout, text, memory & MCU performance (`mirui`, `mirx`, `mircc`, `mirui-sprite-stack`)**:
+  - Added O(dirty) fixed-box leaf layout, monotonic ancestor `subtree_bounds` expansion, deferred display bindings under `Hidden` subtrees with wake-on-unhide, collapsed redundant frame flushes, and preserved hit geometry across size-preserving local leaf updates.
+  - Added an analytic arc scanline rasterizer (32-bit half-plane bounds, sector bounding boxes, multiply-only radial AA), span blending in `fill_aa_band`, RGB565 / RGB565Swapped binary glyph span fast paths, 1:1 and 2:2 RGB565 same-format fast blits, and pure 32-bit arithmetic across `blit_fast` and `mirui-sprite-stack` quad rasterizers (eliminating `i128` / `i64` software-division overhead on RV32IMC).
+  - Combined in-place text updates (`TextLayoutOps::update_in_place`), added O(E) gap-free tail truncation in `TextLayoutCache::compact_outputs`, cached resolved font stacks by revision, added single-face typeface and MIRX glyph-ordinal fast paths, eliminated soft-float Q24.8 conversions, added font-only MIRX open, gated `complex-scripts`, and shrank resident widget, layout, change-queue, and text cache memory.
+  - Deduplicated event monomorphizations, gated unused observers, relocated all inline unit tests into per-crate `tests/unit/` directories, switched `[profile.dist]` to size-optimized fat LTO (`opt-level = "s"` with hot crates at `opt-level = 3`), and upgraded `hashbrown`, `sdl2`, `drm`, `signal-hook`, `x11rb`, and `pollster`.
+
+### Fixed
+
+- Fixed Flexbox grow/shrink distribution defects, multi-line cross-size measurement for `FlexWrap::Wrap` containers, `FlexWrap::Wrap` root `Dimension::Content`, and `Fixed::ceil` upper-bound overflow.
+- Fixed software renderer edge/overflow defects discovered under formal verification (`rounded_rect_coverage` Q24.8 squaring overflow for `r >= 2048` and negative radii, quad fixed-point overflow, preserved color alpha on quad and transformed paths, `overwrite_rect` target bounds clamping, degenerate-size / out-of-bounds clip guards across blit paths, and `partial::{dirty_rect, extract_region}` empty/short-buffer guards).
+- Fixed 12 untrusted-wire, overflow, DoS, iterator, and 32-bit portability defects across `mirx` layers (empty-region loops, nested `GroupBegin` skip-target validation, `GlyphPose` `i32::MIN` tangent overflow, font table `usize` overflow and zero-alignment guard, `FrameMap` / `FrameTiming` / `FrameSelector` / `FrameDelta` edge cases, and 32-bit chunk/coding table bounds), forwarded caller `PayloadLimits` on `Reader::open_with`, and removed a reachable `unreachable!` panic in `MirxFramesError`.
+- Fixed suspend/quit flush ordering, Web visibility/fullscreen/audio/wheel edge cases, Android Back, `PointerCancel`, `MonoClock` drift, Linux/NuttX `scale != 1` logical dimensions and additive `linux-fb` + `linux-drm` feature builds, `SlowSurface` forwarding, `RootBuilder` `#[must_use]`, and `Runner` drop lifecycle.
+- Fixed `mirui-sprite-stack` near-plane clipping, overflow-guarded depth interpolation, saturating sprite bounds, `OrthoShell` peak memory budgets, `VoxelScratch` zero-axis validation, and MCU stack usage on unstyled draws.
+- Fixed `FocusScope` trapping across blocked/hidden/detached controls, drag cancellation leaks, multi-pointer scroll-claimed cleanup, WebAudio ducking/voice reaping, `PersistenceHandle` borrow safety across restore callbacks, and `mircc` preview resize/morph overdraw and 4× watch strap tuck.
+
 ## [0.63.0] - 2026-12-20
 
 ### Added
