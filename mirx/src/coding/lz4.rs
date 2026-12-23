@@ -35,10 +35,7 @@ impl Lz4 {
     /// Conservative block bound with checked arithmetic and u32 input limits.
     pub fn encoded_bound(self, bytes: usize) -> Result<usize, Lz4Error> {
         self.validate_len(bytes)?;
-        bytes
-            .checked_add(bytes / 255)
-            .and_then(|n| n.checked_add(16))
-            .ok_or(Lz4Error::SizeOverflow)
+        super::math::lz4_encoded_bound(bytes).ok_or(Lz4Error::SizeOverflow)
     }
 
     fn validate_len(self, bytes: usize) -> Result<(), Lz4Error> {
@@ -222,3 +219,7 @@ impl From<BufferError> for Lz4Error {
         }
     }
 }
+
+#[cfg(kani)]
+#[path = "../../proofs/kani/coding/lz4.rs"]
+mod kani_proofs;

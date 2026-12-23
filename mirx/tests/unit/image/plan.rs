@@ -157,3 +157,12 @@ fn buffer_validation_checks_length_and_real_address() {
         .buffer_requirements();
     assert_eq!(empty.validate(&[]), Ok(()));
 }
+
+#[test]
+fn clear_region_skips_empty_tall_regions_immediately() {
+    let surface =
+        SurfaceDescriptor::new(0, u32::MAX, SampleLayout::A8, ColorDescription::NONE).unwrap();
+    let plan = surface.memory_plan(SurfaceRequirements::new()).unwrap();
+    let region = surface.region(0, 0, 0, u32::MAX).unwrap();
+    plan.clear_region(&mut [], region);
+}

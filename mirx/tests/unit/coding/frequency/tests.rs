@@ -266,3 +266,15 @@ fn lifting_and_signed_mapping_are_exact_at_numeric_edges() {
         assert_eq!(unzigzag(zigzag(value)), value);
     }
 }
+
+#[test]
+fn empty_zero_by_u32_max_planes_finish_immediately() {
+    let codec = Frequency::reversible();
+    for (width, height) in [(0, u32::MAX), (u32::MAX, 0)] {
+        let geometry = FrequencyGeometry::for_plane(SampleLayout::L8, 0, width, height).unwrap();
+        assert_eq!(codec.encoded_len(geometry, &[]), Ok(0));
+        assert_eq!(codec.encode_into(geometry, &[], &mut []), Ok(0));
+        let plan = codec.plan(&[], geometry).unwrap();
+        assert_eq!(plan.decode_into(&mut []), Ok(0));
+    }
+}

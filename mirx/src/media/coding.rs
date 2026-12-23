@@ -68,10 +68,10 @@ impl<'a> CodingTable<'a> {
         if count == 0 {
             return Err(CodingTableError::EmptyTable);
         }
-        let end = usize::try_from(count)
-            .ok()
-            .and_then(|count| count.checked_mul(CODING_RECORD_LEN))
-            .and_then(|size| size.checked_add(CODING_TABLE_HEADER_LEN))
+        let end = count
+            .checked_mul(CODING_RECORD_LEN as u32)
+            .and_then(|size| size.checked_add(CODING_TABLE_HEADER_LEN as u32))
+            .and_then(|end| usize::try_from(end).ok())
             .ok_or(CodingTableError::SizeOverflow)?;
         let records = bytes
             .get(CODING_TABLE_HEADER_LEN..end)
@@ -204,3 +204,7 @@ pub enum CodingTableError {
 #[cfg(test)]
 #[path = "../../tests/unit/media/coding.rs"]
 mod tests;
+
+#[cfg(kani)]
+#[path = "../../proofs/kani/media/coding.rs"]
+mod kani_proofs;

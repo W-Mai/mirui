@@ -585,6 +585,46 @@ fn validates_utf8_tags_groups_and_skip_offsets() {
         Scene::preflight(&bad_skip, &PayloadLimits::HOST),
         Err(VectorReadError::Codec(CodecError::BadSkipOffset))
     );
+
+    // Skip offset pointing inside GroupBegin's own header (at bits byte 0x02 == SLOT_OPACITY).
+    let mut header_skip = vec![TAG_GROUP_BEGIN, SLOT_OPACITY as u8];
+    header_skip.extend_from_slice(&2u32.to_le_bytes());
+    header_skip.push(255); // opacity payload
+    header_skip.push(TAG_GROUP_END);
+    header_skip.push(TAG_EOF);
+    let header_skip = payload_from_body(&header_skip);
+    assert_eq!(
+        Scene::preflight(&header_skip, &PayloadLimits::HOST),
+        Err(VectorReadError::Codec(CodecError::BadSkipOffset))
+    );
+    assert_eq!(
+        Scene::decode(&header_skip),
+        Err(VectorReadError::Codec(CodecError::BadSkipOffset))
+    );
+
+    // Nested groups whose skip targets are swapped (inner points to outer's TAG_GROUP_END).
+    // Outer GroupBegin: [0]=TAG_GROUP_BEGIN, [1]=0, [2..6]=target(14)
+    // Inner GroupBegin: [6]=TAG_GROUP_BEGIN, [7]=0, [8..12]=target(14)  <-- wrong! should be 13
+    // Inner GroupEnd:   [12]=TAG_GROUP_END
+    // Outer GroupEnd:   [13]=TAG_GROUP_END
+    // EOF:              [14]=TAG_EOF
+    let mut swapped_nested = vec![TAG_GROUP_BEGIN, 0];
+    swapped_nested.extend_from_slice(&14u32.to_le_bytes());
+    swapped_nested.push(TAG_GROUP_BEGIN);
+    swapped_nested.push(0);
+    swapped_nested.extend_from_slice(&14u32.to_le_bytes());
+    swapped_nested.push(TAG_GROUP_END);
+    swapped_nested.push(TAG_GROUP_END);
+    swapped_nested.push(TAG_EOF);
+    let swapped_nested = payload_from_body(&swapped_nested);
+    assert_eq!(
+        Scene::preflight(&swapped_nested, &PayloadLimits::HOST),
+        Err(VectorReadError::Codec(CodecError::BadSkipOffset))
+    );
+    assert_eq!(
+        Scene::decode(&swapped_nested),
+        Err(VectorReadError::Codec(CodecError::BadSkipOffset))
+    );
 }
 
 #[test]

@@ -36,7 +36,7 @@ impl<'a> Advances<'a> {
 
     pub fn get(self, ordinal: usize) -> Option<Fixed> {
         let offset = ordinal.checked_mul(ADVANCE_RECORD_LEN)?;
-        let bytes = self.bytes.get(offset..offset + ADVANCE_RECORD_LEN)?;
+        let bytes = crate::wire::slice(self.bytes, offset, ADVANCE_RECORD_LEN)?;
         Some(Fixed::from_le_bytes(bytes.try_into().ok()?))
     }
 }
@@ -101,7 +101,7 @@ impl<'a> RasterMetricsTable<'a> {
 
     pub fn get(self, ordinal: usize) -> Option<RasterMetrics> {
         let offset = ordinal.checked_mul(RASTER_METRICS_RECORD_LEN)?;
-        let bytes = self.bytes.get(offset..offset + RASTER_METRICS_RECORD_LEN)?;
+        let bytes = crate::wire::slice(self.bytes, offset, RASTER_METRICS_RECORD_LEN)?;
         Some(RasterMetrics {
             offset_x: Fixed::from_le_bytes(bytes[..4].try_into().ok()?),
             offset_y: Fixed::from_le_bytes(bytes[4..].try_into().ok()?),
@@ -119,3 +119,7 @@ pub enum PlacementError {
 #[cfg(test)]
 #[path = "../../tests/unit/font/placement.rs"]
 mod tests;
+
+#[cfg(kani)]
+#[path = "../../proofs/kani/font/placement.rs"]
+mod kani_proofs;

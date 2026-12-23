@@ -80,3 +80,12 @@ fn sparse_glyph_ids_reject_partial_duplicate_and_descending_records() {
         ));
     }
 }
+
+#[test]
+fn cmap_get_rejects_overflowing_indices_without_panicking() {
+    let mut bytes = [0; CMAP_INDEX_RECORD_LEN];
+    bytes[..4].copy_from_slice(&('A' as u32).to_le_bytes());
+    let cmap = CmapIndex::open(&bytes).unwrap();
+    assert_eq!(cmap.get(usize::MAX / CMAP_INDEX_RECORD_LEN), None);
+    assert_eq!(cmap.get(usize::MAX), None);
+}

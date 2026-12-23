@@ -115,3 +115,22 @@ fn policy_rejections_are_independent_and_visible() {
             .is_ok()
     );
 }
+
+#[test]
+fn ties_prefer_lossless_over_lossy_independent_of_candidate_order() {
+    let lossless =
+        FrameCandidate::keyframe(CodingId::FREQUENCY_REVERSIBLE, 100).with_decode_cost(10, 64);
+    let lossy = lossless.lossy();
+    let policy = FramePolicy::new(4).allow_lossy();
+
+    let first = FrameSelector::new(policy)
+        .select(&[lossy, lossless])
+        .unwrap()
+        .candidate();
+    let second = FrameSelector::new(policy)
+        .select(&[lossless, lossy])
+        .unwrap()
+        .candidate();
+    assert_eq!(first, lossless);
+    assert_eq!(second, lossless);
+}

@@ -60,6 +60,9 @@ impl<'a> FrameMap<'a> {
         let mut previous = 0;
         for frame in 0..frame_count {
             let end = read_end(bytes, frame, width).ok_or(FrameMapError::SizeOverflow)?;
+            if frame == 0 && end == 0 {
+                return Err(FrameMapError::FirstFrameEmpty);
+            }
             if end < previous {
                 return Err(FrameMapError::GroupsOutOfOrder {
                     frame,
@@ -68,9 +71,6 @@ impl<'a> FrameMap<'a> {
                 });
             }
             previous = end;
-        }
-        if previous == 0 {
-            return Err(FrameMapError::FirstFrameEmpty);
         }
         if width == MapWidth::U32 && previous <= u32::from(u16::MAX) {
             return Err(FrameMapError::NonCanonicalWide {
@@ -133,6 +133,9 @@ impl<'a> FrameMapAsset<'a> {
         u32::try_from(ends.len()).map_err(|_| FrameMapError::SizeOverflow)?;
         let mut previous = 0;
         for (frame, &end) in ends.iter().enumerate() {
+            if frame == 0 && end == 0 {
+                return Err(FrameMapError::FirstFrameEmpty);
+            }
             if end < previous {
                 return Err(FrameMapError::GroupsOutOfOrder {
                     frame: frame as u32,
@@ -141,9 +144,6 @@ impl<'a> FrameMapAsset<'a> {
                 });
             }
             previous = end;
-        }
-        if previous == 0 {
-            return Err(FrameMapError::FirstFrameEmpty);
         }
         let width = if previous <= u32::from(u16::MAX) {
             MapWidth::U16
@@ -258,6 +258,9 @@ impl Iterator for FrameMapIter<'_> {
     type Item = Range<u32>;
 
     fn next(&mut self) -> Option<Self::Item> {
+        if self.front >= self.back {
+            return None;
+        }
         let frame = self.front;
         let range = self.map.get(frame)?;
         self.front += 1;
@@ -265,7 +268,10 @@ impl Iterator for FrameMapIter<'_> {
     }
 
     fn nth(&mut self, n: usize) -> Option<Self::Item> {
-        let skip = u32::try_from(n).ok()?;
+        let Ok(skip) = u32::try_from(n) else {
+            self.front = self.back;
+            return None;
+        };
         self.front = self.front.saturating_add(skip).min(self.back);
         self.next()
     }
@@ -286,7 +292,10 @@ impl DoubleEndedIterator for FrameMapIter<'_> {
     }
 
     fn nth_back(&mut self, n: usize) -> Option<Self::Item> {
-        let skip = u32::try_from(n).ok()?;
+        let Ok(skip) = u32::try_from(n) else {
+            self.back = self.front;
+            return None;
+        };
         self.back = self.back.saturating_sub(skip).max(self.front);
         self.next_back()
     }
@@ -334,3 +343,7 @@ pub enum FrameMapError {
 #[cfg(test)]
 #[path = "../../../tests/unit/payload/frames/frame_map.rs"]
 mod tests;
+
+#[cfg(kani)]
+#[path = "../../../proofs/kani/frames/frame_map.rs"]
+mod kani_proofs;

@@ -97,7 +97,7 @@ impl<'a> CmapIndex<'a> {
 
     pub fn get(self, index: usize) -> Option<CmapEntry> {
         let offset = index.checked_mul(CMAP_INDEX_RECORD_LEN)?;
-        let record = self.bytes.get(offset..offset + CMAP_INDEX_RECORD_LEN)?;
+        let record = crate::wire::slice(self.bytes, offset, CMAP_INDEX_RECORD_LEN)?;
         Some(CmapEntry {
             scalar: char::from_u32(read_u32_le(record, 0)?).expect("validated cmap scalar"),
             glyph_id: GlyphId::new(read_u16_le(record, 4)?),
@@ -275,3 +275,7 @@ pub enum GlyphIdsError {
 #[cfg(test)]
 #[path = "../../tests/unit/font/identity.rs"]
 mod tests;
+
+#[cfg(kani)]
+#[path = "../../proofs/kani/font/identity.rs"]
+mod kani_proofs;

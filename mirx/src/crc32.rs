@@ -55,3 +55,7 @@ impl Crc32 {
 #[cfg(test)]
 #[path = "../tests/unit/crc32.rs"]
 mod tests;
+
+#[cfg(kani)]
+#[path = "../proofs/kani/crc32.rs"]
+mod kani_proofs;

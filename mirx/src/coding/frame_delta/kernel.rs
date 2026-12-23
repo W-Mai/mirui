@@ -17,22 +17,24 @@ pub struct ScalarFrameDelta;
 
 impl FrameDeltaKernel for ScalarFrameDelta {
     fn add_literals(&mut self, output: &mut [u8], residuals: &[u8]) {
-        debug_assert_eq!(output.len(), residuals.len());
         for (output, residual) in output.iter_mut().zip(residuals) {
-            *output = output.wrapping_add(*residual);
+            *output = super::super::math::frame_delta_apply(*output, *residual);
         }
     }
 
     fn add_repeat(&mut self, output: &mut [u8], residual: u8) {
         for output in output {
-            *output = output.wrapping_add(residual);
+            *output = super::super::math::frame_delta_apply(*output, residual);
         }
     }
 
     fn add_pattern(&mut self, output: &mut [u8], residuals: &[u8]) {
-        debug_assert!(!residuals.is_empty());
+        if residuals.is_empty() {
+            return;
+        }
         for (offset, output) in output.iter_mut().enumerate() {
-            *output = output.wrapping_add(residuals[offset % residuals.len()]);
+            *output =
+                super::super::math::frame_delta_apply(*output, residuals[offset % residuals.len()]);
         }
     }
 }
@@ -81,7 +83,9 @@ impl PortableFrameDelta {
 ))]
 impl FrameDeltaKernel for PortableFrameDelta {
     fn add_literals(&mut self, output: &mut [u8], residuals: &[u8]) {
-        debug_assert_eq!(output.len(), residuals.len());
+        let len = output.len().min(residuals.len());
+        let output = &mut output[..len];
+        let residuals = &residuals[..len];
         let done = Self::add_vectors(output, |index| {
             residuals[index * Self::LANES..][..Self::LANES]
                 .try_into()
@@ -96,7 +100,9 @@ impl FrameDeltaKernel for PortableFrameDelta {
     }
 
     fn add_pattern(&mut self, output: &mut [u8], residuals: &[u8]) {
-        debug_assert!(!residuals.is_empty());
+        if residuals.is_empty() {
+            return;
+        }
         if Self::LANES % residuals.len() != 0 {
             ScalarFrameDelta.add_pattern(output, residuals);
             return;

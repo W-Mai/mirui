@@ -65,6 +65,7 @@ pub(crate) use encoded::StoragePlan as EncodedStoragePlan;
 pub(crate) use encoded::{CodingRecords, EncodedSections, GroupRecords, GroupSource};
 mod grid;
 mod layout;
+mod math;
 mod memory;
 mod plan;
 mod raw_layout;

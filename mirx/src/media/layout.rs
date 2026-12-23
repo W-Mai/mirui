@@ -90,7 +90,7 @@ impl MediaLayout {
     }
     pub fn checksum_trailer(self) -> Option<Range<usize>> {
         (!self.header.flags.has_indexed_integrity())
-            .then_some(self.covered_len as usize..self.covered_len as usize + MEDIA_CRC_LEN)
+            .then(|| self.covered_len as usize..self.covered_len as usize + MEDIA_CRC_LEN)
     }
     pub fn sections(self) -> SectionScan {
         SectionScan {
@@ -177,3 +177,7 @@ impl SectionScan {
         Ok(Some(descriptor))
     }
 }
+
+#[cfg(kani)]
+#[path = "../../proofs/kani/media/layout.rs"]
+mod kani_proofs;

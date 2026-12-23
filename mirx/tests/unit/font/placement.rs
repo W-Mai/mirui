@@ -30,3 +30,14 @@ fn placement_tables_reject_partial_records() {
         Err(PlacementError::PartialRasterMetrics { byte_len: 7 })
     );
 }
+
+#[test]
+fn placement_get_rejects_overflowing_ordinals_without_panicking() {
+    let advances = Advances::open(&[0; 8]).unwrap();
+    assert_eq!(advances.get(usize::MAX / ADVANCE_RECORD_LEN), None);
+    assert_eq!(advances.get(usize::MAX), None);
+
+    let metrics = RasterMetricsTable::open(&[0; 16]).unwrap();
+    assert_eq!(metrics.get(usize::MAX / RASTER_METRICS_RECORD_LEN), None);
+    assert_eq!(metrics.get(usize::MAX), None);
+}

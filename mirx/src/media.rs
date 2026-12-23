@@ -11,6 +11,7 @@ mod data_scan;
 pub(crate) mod index;
 pub(crate) mod integrity;
 mod layout;
+pub(crate) mod math;
 pub use data_scan::WholeDataScan;
 pub use layout::{MediaLayout, SectionScan};
 mod metadata_scan;

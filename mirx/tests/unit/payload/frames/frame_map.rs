@@ -88,3 +88,42 @@ fn iterator_skips_in_constant_time_from_both_ends() {
     assert_eq!(iter.nth_back(1), Some(3..7));
     assert_eq!(iter.len(), 0);
 }
+
+#[test]
+fn empty_first_frame_is_rejected_even_when_later_frames_have_groups() {
+    assert_eq!(
+        FrameMapAsset::new(&[0, 1]),
+        Err(FrameMapError::FirstFrameEmpty)
+    );
+    assert_eq!(
+        FrameMap::open(&[0, 0, 1, 0], 2),
+        Err(FrameMapError::FirstFrameEmpty)
+    );
+}
+
+#[test]
+fn iterator_front_and_back_meet_cleanly_and_large_skips_exhaust() {
+    let ends = [1, 2, 3];
+    let asset = FrameMapAsset::new(&ends).unwrap();
+    let mut bytes = [0; 6];
+    asset.encode_into(&mut bytes);
+    let map = FrameMap::open(&bytes, 3).unwrap();
+
+    let mut iter = map.iter();
+    assert_eq!(iter.next_back(), Some(2..3));
+    assert_eq!(iter.next(), Some(0..1));
+    assert_eq!(iter.next(), Some(1..2));
+    assert_eq!(iter.next(), None);
+    assert_eq!(iter.next_back(), None);
+    assert_eq!(iter.len(), 0);
+
+    let mut skip_front = map.iter();
+    assert_eq!(skip_front.nth(usize::MAX), None);
+    assert_eq!(skip_front.len(), 0);
+    assert_eq!(skip_front.next(), None);
+
+    let mut skip_back = map.iter();
+    assert_eq!(skip_back.nth_back(usize::MAX), None);
+    assert_eq!(skip_back.len(), 0);
+    assert_eq!(skip_back.next_back(), None);
+}

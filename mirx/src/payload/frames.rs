@@ -7,6 +7,8 @@ mod encode;
 mod frame_map;
 #[path = "frames/keyframes.rs"]
 mod keyframes;
+#[path = "frames/math.rs"]
+mod math;
 #[path = "frames/playback.rs"]
 mod playback;
 #[path = "frames/sectioned.rs"]

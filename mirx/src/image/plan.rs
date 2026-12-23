@@ -249,6 +249,9 @@ impl SurfaceMemoryPlan {
     }
 
     pub(crate) fn clear_region(self, output: &mut [u8], region: Region) {
+        if region.is_empty() {
+            return;
+        }
         for plane in 0..self.surface.plane_count() {
             self.clear_plane_region(
                 output,
@@ -261,6 +264,9 @@ impl SurfaceMemoryPlan {
     }
 
     pub(crate) fn clear_plane_region(self, output: &mut [u8], plane: u8, region: Region) {
+        if region.is_empty() {
+            return;
+        }
         let geometry = self.surface.plane(plane).expect("validated plane index");
         let memory = self.plane(plane).expect("validated plane storage");
         debug_assert!(region.right() <= geometry.width());
@@ -406,11 +412,12 @@ impl SurfaceRequirements {
 }
 
 fn round_up(value: u32, multiple: u32) -> Option<u32> {
-    if multiple == 0 {
-        return None;
-    }
-    value.div_ceil(multiple).checked_mul(multiple)
+    super::math::round_up_u32(value, multiple)
 }
+
+#[cfg(kani)]
+#[path = "../../proofs/kani/image/plan.rs"]
+mod kani_proofs;
 
 #[cfg(test)]
 #[path = "../../tests/unit/image/plan.rs"]

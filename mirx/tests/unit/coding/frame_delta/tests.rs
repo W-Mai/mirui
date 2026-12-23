@@ -267,3 +267,30 @@ fn all_failures_precede_output_writes() {
     ));
     assert_eq!(output, [0xa5; 4]);
 }
+
+#[test]
+fn kernels_handle_empty_patterns_and_mismatched_literals_without_panicking() {
+    let mut scalar = [1u8; 80];
+    ScalarFrameDelta.add_pattern(&mut scalar, &[]);
+    assert_eq!(scalar, [1u8; 80]);
+
+    let mut short_out = [1u8; 80];
+    ScalarFrameDelta.add_literals(&mut short_out, &[2u8; 10]);
+    assert_eq!(&short_out[..10], &[3u8; 10]);
+    assert_eq!(&short_out[10..], &[1u8; 70]);
+
+    #[cfg(any(
+        target_arch = "x86_64",
+        target_arch = "aarch64",
+        target_arch = "wasm32"
+    ))]
+    {
+        let mut portable = [1u8; 80];
+        PortableFrameDelta.add_pattern(&mut portable, &[]);
+        assert_eq!(portable, [1u8; 80]);
+
+        let mut portable_lit = [1u8; 80];
+        PortableFrameDelta.add_literals(&mut portable_lit, &[2u8; 10]);
+        assert_eq!(portable_lit, short_out);
+    }
+}

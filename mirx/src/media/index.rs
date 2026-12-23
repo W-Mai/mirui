@@ -70,19 +70,9 @@ impl<'a> UnitIndex<'a> {
         unit_bytes: u32,
         alignment: ByteAlignment,
     ) -> Result<Self, UnitIndexError> {
-        let step = if count > 1 {
-            Self::aligned(unit_bytes, alignment)?
-        } else {
-            unit_bytes
-        };
-        let byte_len = if count == 0 {
-            0
-        } else {
-            (count - 1)
-                .checked_mul(step)
-                .and_then(|n| n.checked_add(unit_bytes))
-                .ok_or(UnitIndexError::SizeOverflow)?
-        };
+        let (step, byte_len) =
+            super::math::unit_index_fixed_layout(count, unit_bytes, alignment.get())
+                .ok_or(UnitIndexError::SizeOverflow)?;
         let count = usize::try_from(count).map_err(|_| UnitIndexError::SizeOverflow)?;
         Ok(Self {
             storage: Storage::Fixed {
@@ -295,10 +285,7 @@ impl<'a> UnitIndex<'a> {
     }
 
     pub(crate) fn aligned(offset: u32, alignment: ByteAlignment) -> Result<u32, UnitIndexError> {
-        let alignment = alignment.get();
-        offset
-            .checked_add(offset.wrapping_neg() & (alignment - 1))
-            .ok_or(UnitIndexError::SizeOverflow)
+        super::math::align_up_u32(offset, alignment.get()).ok_or(UnitIndexError::SizeOverflow)
     }
 }
 
@@ -541,3 +528,7 @@ pub enum UnitIndexError {
 #[cfg(test)]
 #[path = "../../tests/unit/media/index/tests.rs"]
 mod tests;
+
+#[cfg(kani)]
+#[path = "../../proofs/kani/media/index.rs"]
+mod kani_proofs;

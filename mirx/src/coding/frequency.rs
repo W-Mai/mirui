@@ -194,8 +194,7 @@ impl Frequency {
                 actual: samples.len(),
             });
         }
-        let blocks_x = geometry.width.div_ceil(BLOCK as u32);
-        let blocks_y = geometry.height.div_ceil(BLOCK as u32);
+        let (blocks_x, blocks_y) = block_grid(geometry.width, geometry.height);
         for block_y in 0..blocks_y {
             for block_x in 0..blocks_x {
                 for component in 0..geometry.components {
@@ -218,8 +217,7 @@ impl Frequency {
         cursor: &mut Cursor<'_>,
         mut output: Option<&mut [u8]>,
     ) -> Result<(), FrequencyError> {
-        let blocks_x = geometry.width.div_ceil(BLOCK as u32);
-        let blocks_y = geometry.height.div_ceil(BLOCK as u32);
+        let (blocks_x, blocks_y) = block_grid(geometry.width, geometry.height);
         for block_y in 0..blocks_y {
             for block_x in 0..blocks_x {
                 let mut components = [[0i64; COEFFICIENTS]; MAX_COMPONENTS];
@@ -283,23 +281,8 @@ impl Frequency {
         if index == 0 || geometry.lossless_components & (1 << component) != 0 {
             return 1;
         }
-        let x = index % BLOCK;
-        let y = index / BLOCK;
-        let extent = x.max(y);
-        let band_weight = if extent <= 1 {
-            1u16
-        } else if extent <= 3 {
-            2
-        } else {
-            4
-        };
-        let component_weight = if geometry.is_chroma_component(component) {
-            2u16
-        } else {
-            1
-        };
-        let loss = u16::from(101 - quality);
-        1 + (loss * band_weight * component_weight).div_ceil(32)
+        let is_chroma = geometry.is_chroma_component(component);
+        super::math::quantize_step(quality, index, is_chroma)
     }
 }
 
@@ -427,24 +410,13 @@ impl FrequencyGeometry {
             ColorTransform::None => i64::from(samples[pixel + usize::from(component)]) - 128,
             ColorTransform::Rgb | ColorTransform::Bgr => {
                 let (r, g, b) = match self.color {
-                    ColorTransform::Rgb => (
-                        i64::from(samples[pixel]),
-                        i64::from(samples[pixel + 1]),
-                        i64::from(samples[pixel + 2]),
-                    ),
-                    ColorTransform::Bgr => (
-                        i64::from(samples[pixel + 2]),
-                        i64::from(samples[pixel + 1]),
-                        i64::from(samples[pixel]),
-                    ),
+                    ColorTransform::Rgb => (samples[pixel], samples[pixel + 1], samples[pixel + 2]),
+                    ColorTransform::Bgr => (samples[pixel + 2], samples[pixel + 1], samples[pixel]),
                     ColorTransform::None => unreachable!(),
                 };
-                let co = r - b;
-                let temporary = b + (co >> 1);
-                let cg = g - temporary;
-                let y = temporary + (cg >> 1);
+                let (y_centered, co, cg) = super::math::ycocg_r_forward(r, g, b);
                 match component {
-                    0 => y - 128,
+                    0 => y_centered,
                     1 => co,
                     2 => cg,
                     _ => i64::from(samples[pixel + usize::from(component)]) - 128,
@@ -502,13 +474,11 @@ impl FrequencyGeometry {
                 }
             }
             ColorTransform::Rgb | ColorTransform::Bgr => {
-                let y = components[0][index] + 128;
-                let co = components[1][index];
-                let cg = components[2][index];
-                let temporary = y - (cg >> 1);
-                let g = cg + temporary;
-                let b = temporary - (co >> 1);
-                let r = b + co;
+                let (r, g, b) = super::math::ycocg_r_inverse(
+                    components[0][index],
+                    components[1][index],
+                    components[2][index],
+                );
                 let exact = reversible;
                 let r = reconstructed_byte(r, exact)?;
                 let g = reconstructed_byte(g, exact)?;
@@ -666,12 +636,20 @@ fn read_varint(cursor: &mut Cursor<'_>) -> Result<u32, FrequencyError> {
     Err(FrequencyError::VarintOverflow)
 }
 
+const fn block_grid(width: u32, height: u32) -> (u32, u32) {
+    if width == 0 || height == 0 {
+        (0, 0)
+    } else {
+        (width.div_ceil(BLOCK as u32), height.div_ceil(BLOCK as u32))
+    }
+}
+
 const fn zigzag(value: i32) -> u32 {
-    ((value as u32) << 1) ^ ((value >> 31) as u32)
+    super::math::zigzag(value)
 }
 
 const fn unzigzag(value: u32) -> i32 {
-    ((value >> 1) as i32) ^ -((value & 1) as i32)
+    super::math::unzigzag(value)
 }
 
 fn forward_2d(values: &mut [i64; COEFFICIENTS]) {
@@ -714,10 +692,9 @@ fn forward_1d(values: &mut [i64; BLOCK]) {
     while active > 1 {
         let half = active / 2;
         for index in 0..half {
-            let a = values[index * 2];
-            let b = values[index * 2 + 1];
-            let high = a - b;
-            temporary[index] = b + (high >> 1);
+            let (low, high) =
+                super::math::lift_pair_forward(values[index * 2], values[index * 2 + 1]);
+            temporary[index] = low;
             temporary[half + index] = high;
         }
         values[..active].copy_from_slice(&temporary[..active]);
@@ -731,10 +708,8 @@ fn inverse_1d(values: &mut [i64; BLOCK]) {
     while active <= BLOCK {
         let half = active / 2;
         for index in 0..half {
-            let low = values[index];
-            let high = values[half + index];
-            let b = low - (high >> 1);
-            temporary[index * 2] = high + b;
+            let (a, b) = super::math::lift_pair_inverse(values[index], values[half + index]);
+            temporary[index * 2] = a;
             temporary[index * 2 + 1] = b;
         }
         values[..active].copy_from_slice(&temporary[..active]);
@@ -799,3 +774,7 @@ impl From<BufferError> for FrequencyError {
         }
     }
 }
+
+#[cfg(kani)]
+#[path = "../../proofs/kani/coding/frequency.rs"]
+mod kani_proofs;

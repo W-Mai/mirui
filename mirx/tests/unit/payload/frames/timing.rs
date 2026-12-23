@@ -95,3 +95,15 @@ fn malformed_tables_are_rejected() {
         })
     );
 }
+
+#[test]
+fn sparse_table_opens_for_u32_max_frame_count() {
+    let mut sparse = [0; 12];
+    sparse[0] = 1;
+    write_u32_le(&mut sparse, 4, u32::MAX - 1);
+    write_u32_le(&mut sparse, 8, 80);
+    let timing = FrameTiming::open(&sparse, u32::MAX, 40).unwrap();
+    assert_eq!(timing.encoding(), FrameTimingEncoding::Sparse);
+    assert_eq!(timing.duration(0), Some(40));
+    assert_eq!(timing.duration(u32::MAX - 1), Some(80));
+}

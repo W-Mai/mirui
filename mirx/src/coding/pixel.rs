@@ -285,11 +285,7 @@ impl State {
         }
     }
     fn slot(value: [u8; 4]) -> usize {
-        (usize::from(value[0]) * 3
-            + usize::from(value[1]) * 5
-            + usize::from(value[2]) * 7
-            + usize::from(value[3]) * 11)
-            & 63
+        super::math::pixel_cache_slot(value)
     }
     fn remember(&mut self, value: [u8; 4]) {
         self.previous = value;
@@ -343,3 +339,7 @@ impl From<BufferError> for PixelError {
         }
     }
 }
+
+#[cfg(kani)]
+#[path = "../../proofs/kani/coding/pixel.rs"]
+mod kani_proofs;

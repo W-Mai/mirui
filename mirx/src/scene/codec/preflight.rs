@@ -557,6 +557,7 @@ struct Scanner<'a> {
     cursor: Cursor<'a>,
     budget: Budget,
     depth: u32,
+    group_targets: [usize; super::GROUP_TARGET_STACK],
 }
 
 impl<'a> Scanner<'a> {
@@ -565,12 +566,12 @@ impl<'a> Scanner<'a> {
             cursor: Cursor::new(body),
             budget: Budget::new(limits),
             depth: 0,
+            group_targets: [0; super::GROUP_TARGET_STACK],
         }
     }
 
     fn scan(mut self, payload_len: usize) -> Result<Budget, VectorReadError> {
         loop {
-            let tag_pos = self.cursor.pos;
             let tag = self.cursor.u8()?;
             match tag {
                 TAG_EOF => {
@@ -590,7 +591,7 @@ impl<'a> Scanner<'a> {
                 }
                 TAG_GROUP_BEGIN => {
                     self.begin_decoded_op()?;
-                    self.scan_group_begin(tag_pos)?;
+                    self.scan_group_begin()?;
                 }
                 TAG_GROUP_END => {
                     if self.depth == 0 {
@@ -598,6 +599,11 @@ impl<'a> Scanner<'a> {
                     }
                     self.begin_decoded_op()?;
                     self.depth -= 1;
+                    if (self.depth as usize) < self.group_targets.len()
+                        && self.cursor.pos != self.group_targets[self.depth as usize]
+                    {
+                        return Err(CodecError::BadSkipOffset.into());
+                    }
                 }
                 TAG_FILL_PATH | TAG_STROKE_PATH | TAG_PUSH_CLIP | TAG_POP_CLIP | TAG_FILL_RECT
                 | TAG_BORDER | TAG_GLYPH_RUN | TAG_POSED_GLYPH_RUN | TAG_LINE | TAG_ARC
@@ -621,16 +627,10 @@ impl<'a> Scanner<'a> {
         self.budget.add_decoded_op()
     }
 
-    fn scan_group_begin(&mut self, tag_pos: usize) -> Result<(), VectorReadError> {
+    fn scan_group_begin(&mut self) -> Result<(), VectorReadError> {
         let bits = self.cursor.varuint()?;
         let target =
             usize::try_from(self.cursor.u32()?).map_err(|_| VectorReadError::SizeOverflow)?;
-        if target <= tag_pos
-            || target > self.cursor.buf.len()
-            || self.cursor.byte_at(target - 1) != Some(TAG_GROUP_END)
-        {
-            return Err(CodecError::BadSkipOffset.into());
-        }
         if bits & SLOT_TRANSFORM != 0 {
             self.skip_transform()?;
         }
@@ -648,6 +648,21 @@ impl<'a> Scanner<'a> {
         }
         if bits & SLOT_FILTER != 0 {
             self.scan_resource_ref()?;
+        }
+        if target <= self.cursor.pos
+            || target > self.cursor.buf.len()
+            || self.cursor.byte_at(target - 1) != Some(TAG_GROUP_END)
+        {
+            return Err(CodecError::BadSkipOffset.into());
+        }
+        if self.depth > 0
+            && (self.depth as usize) <= self.group_targets.len()
+            && target >= self.group_targets[self.depth as usize - 1]
+        {
+            return Err(CodecError::BadSkipOffset.into());
+        }
+        if (self.depth as usize) < self.group_targets.len() {
+            self.group_targets[self.depth as usize] = target;
         }
         self.depth = self
             .depth
@@ -900,3 +915,7 @@ impl<'a> Scanner<'a> {
 #[cfg(test)]
 #[path = "../../../tests/unit/scene/codec/preflight.rs"]
 mod tests;
+
+#[cfg(kani)]
+#[path = "../../../proofs/kani/scene/preflight.rs"]
+mod kani_proofs;

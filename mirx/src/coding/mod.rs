@@ -70,6 +70,7 @@ mod buffer;
 mod frame_delta;
 mod frequency;
 mod lz4;
+pub(crate) mod math;
 mod pixel;
 mod plugin;
 mod rle;

@@ -1,7 +1,11 @@
+#[cfg(verus_keep_ghost)]
+use vstd::prelude::*;
+
 type RepresentationIdentity = (u8, u16, u16, u16, u16, u16);
 type SelectionRank = (u16, u8, u16, u32, RepresentationIdentity);
 
 /// Raster semantics carried by one representation of a font face.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
 #[non_exhaustive]
 pub enum FontRepresentationKind {
@@ -14,6 +18,7 @@ pub enum FontRepresentationKind {
 }
 
 /// Failure while constructing or validating a font representation.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 #[non_exhaustive]
 pub enum FontRepresentationError {
@@ -44,6 +49,7 @@ pub enum FontRepresentationError {
 /// `decoded_bytes` participates only in deterministic selection between
 /// overlapping representations. It describes the decoded glyph surface group,
 /// not the size of this metadata record.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
 pub struct FontRepresentation {
     kind: FontRepresentationKind,
@@ -53,6 +59,7 @@ pub struct FontRepresentation {
     decoded_bytes: u32,
 }
 
+#[cfg_attr(verus_keep_ghost, verus_verify)]
 impl FontRepresentation {
     /// Creates a fixed-size grayscale coverage representation.
     pub const fn coverage(
@@ -126,6 +133,11 @@ impl FontRepresentation {
     }
 
     /// Validates the kind-specific size and sample invariants.
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        ret =>
+            ensures
+                ret.is_ok() <==> verus_proofs::spec_valid_representation(self),
+    ))]
     pub const fn validate(self) -> Result<(), FontRepresentationError> {
         match self.kind {
             FontRepresentationKind::Coverage { bits } => {
@@ -198,10 +210,20 @@ impl FontRepresentation {
         self.decoded_bytes
     }
 
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        ret =>
+            ensures
+                ret == (ppem >= verus_proofs::spec_min_ppem(self) && ppem <= verus_proofs::spec_max_ppem(self)),
+    ))]
     pub const fn supports(self, ppem: u16) -> bool {
         ppem >= self.min_ppem && ppem <= self.max_ppem
     }
 
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        ret =>
+            ensures
+                ret == verus_proofs::spec_selection_identity(self),
+    ))]
     const fn selection_identity(self) -> RepresentationIdentity {
         let (class, detail, spread) = match self.kind {
             FontRepresentationKind::Coverage { bits } => (0, bits as u16, 0),
@@ -218,20 +240,47 @@ impl FontRepresentation {
         )
     }
 
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        ret =>
+            ensures
+                ret as int == if self.design_ppem >= ppem {
+                    (self.design_ppem as int) - (ppem as int)
+                } else {
+                    (ppem as int) - (self.design_ppem as int)
+                },
+    ))]
+    #[allow(clippy::manual_abs_diff)]
     fn distance_to_design(self, ppem: u16) -> u16 {
-        self.design_ppem.abs_diff(ppem)
+        if self.design_ppem >= ppem {
+            self.design_ppem - ppem
+        } else {
+            ppem - self.design_ppem
+        }
     }
 
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        ret =>
+            requires
+                self.min_ppem <= self.max_ppem,
+            ensures
+                (ret == 0) <==> (ppem >= self.min_ppem && ppem <= self.max_ppem),
+                ppem < self.min_ppem ==> ret as int == (self.min_ppem as int) - (ppem as int),
+                ppem > self.max_ppem ==> ret as int == (ppem as int) - (self.max_ppem as int),
+    ))]
+    #[allow(clippy::implicit_saturating_sub)]
     fn distance_to_range(self, ppem: u16) -> u16 {
         if ppem < self.min_ppem {
             self.min_ppem - ppem
+        } else if ppem > self.max_ppem {
+            ppem - self.max_ppem
         } else {
-            ppem.saturating_sub(self.max_ppem)
+            0
         }
     }
 }
 
 /// Representation kinds considered by a size request.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 #[non_exhaustive]
 pub enum FontRepresentationPreference {
@@ -243,6 +292,7 @@ pub enum FontRepresentationPreference {
 }
 
 /// Behavior when no representation covers the requested size.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 #[non_exhaustive]
 pub enum FontRepresentationFallback {
@@ -252,6 +302,7 @@ pub enum FontRepresentationFallback {
 }
 
 /// Selection policy for one requested font size.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct FontRepresentationRequest {
     ppem: u16,
@@ -431,6 +482,7 @@ impl FontRepresentationRequest {
     }
 }
 
+#[cfg_attr(verus_keep_ghost, verus_verify)]
 impl FontRepresentationRequest {
     fn accepts(self, representation: FontRepresentation, allow_outside_range: bool) -> bool {
         match (self.preference, representation.kind) {
@@ -456,24 +508,27 @@ impl FontRepresentationRequest {
         }
     }
 
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        ret =>
+            requires
+                representation.min_ppem <= representation.max_ppem,
+            ensures
+                ret == verus_proofs::spec_rank(self, representation, outside_range),
+    ))]
     fn rank(self, representation: FontRepresentation, outside_range: bool) -> SelectionRank {
+        let is_auto_sdf = !outside_range
+            && matches!(self.preference, FontRepresentationPreference::Auto)
+            && matches!(
+                representation.kind,
+                FontRepresentationKind::SignedDistance { .. }
+            );
         (
             if outside_range {
                 representation.distance_to_range(self.ppem)
             } else {
                 0
             },
-            if !outside_range
-                && self.preference == FontRepresentationPreference::Auto
-                && matches!(
-                    representation.kind,
-                    FontRepresentationKind::SignedDistance { .. }
-                )
-            {
-                1
-            } else {
-                0
-            },
+            if is_auto_sdf { 1 } else { 0 },
             representation.distance_to_design(self.ppem),
             representation.decoded_bytes,
             representation.selection_identity(),
@@ -484,3 +539,11 @@ impl FontRepresentationRequest {
 #[cfg(test)]
 #[path = "../../tests/unit/font/representation.rs"]
 mod tests;
+
+#[cfg(verus_keep_ghost)]
+#[path = "../../proofs/verus/font/representation.rs"]
+mod verus_proofs;
+
+#[cfg(kani)]
+#[path = "../../proofs/kani/font/representation.rs"]
+mod kani_proofs;

@@ -57,9 +57,9 @@ impl<'a> FrameTiming<'a> {
             value => return Err(FrameTimingError::UnknownEncoding(value)),
         };
         let body = &bytes[FRAME_TIMING_HEADER_LEN..];
-        let dense_len = dense_body_len(frame_count)?;
         let override_count = match encoding {
             FrameTimingEncoding::Dense => {
+                let dense_len = dense_body_len(frame_count)?;
                 if body.len() != dense_len {
                     return Err(FrameTimingError::InvalidDenseLength {
                         expected: dense_len,
@@ -310,11 +310,9 @@ fn preferred_encoding(
     frame_count: u32,
     override_count: usize,
 ) -> Result<FrameTimingEncoding, FrameTimingError> {
-    let dense = dense_body_len(frame_count)?;
-    let sparse = override_count
-        .checked_mul(SPARSE_ENTRY_LEN)
+    let is_sparse = super::math::preferred_timing_is_sparse(frame_count, override_count)
         .ok_or(FrameTimingError::SizeOverflow)?;
-    Ok(if sparse < dense {
+    Ok(if is_sparse {
         FrameTimingEncoding::Sparse
     } else {
         FrameTimingEncoding::Dense
@@ -382,3 +380,7 @@ pub enum FrameTimingError {
 #[cfg(test)]
 #[path = "../../../tests/unit/payload/frames/timing.rs"]
 mod tests;
+
+#[cfg(kani)]
+#[path = "../../../proofs/kani/frames/timing.rs"]
+mod kani_proofs;

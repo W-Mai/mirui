@@ -83,8 +83,7 @@ impl GlyphPose {
     pub(crate) const fn has_unit_tangent(self) -> bool {
         let x = i32::from_le_bytes(self.tangent.x.to_le_bytes());
         let y = i32::from_le_bytes(self.tangent.y.to_le_bytes());
-        let magnitude = x as i64 * x as i64 + y as i64 * y as i64;
-        magnitude >= 254_i64 * 254_i64 && magnitude <= 258_i64 * 258_i64
+        super::math::is_unit_tangent_q24_8(x, y)
     }
 }
 
@@ -243,3 +242,7 @@ impl Scene {
 #[cfg(test)]
 #[path = "../../tests/unit/scene/op.rs"]
 mod tests;
+
+#[cfg(kani)]
+#[path = "../../proofs/kani/scene/op.rs"]
+mod kani_proofs;

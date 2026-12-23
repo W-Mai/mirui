@@ -23,6 +23,11 @@ impl<'a> Cursor<'a> {
     pub(super) fn new(bytes: &'a [u8]) -> Self {
         Self { bytes, position: 0 }
     }
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        ret =>
+            ensures
+                ret == (self.position == self.bytes.len()),
+    ))]
     pub(super) fn is_empty(&self) -> bool {
         self.position == self.bytes.len()
     }
@@ -73,17 +78,37 @@ impl<'a> Cursor<'a> {
     }
 }
 
+#[cfg_attr(verus_keep_ghost, verus_verify)]
 pub(super) struct Emitter<'a> {
     pub(super) output: Option<&'a mut [u8]>,
     pub(super) position: usize,
 }
+#[cfg_attr(verus_keep_ghost, verus_verify)]
 impl Emitter<'_> {
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        ret =>
+            ensures
+                ret.output.is_none() && ret.position == 0,
+    ))]
     pub(super) fn count() -> Self {
         Self {
             output: None,
             position: 0,
         }
     }
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        ret =>
+            requires
+                match old(self).output {
+                    Some(out) => old(self).position as int + bytes.len() as int <= out.len() as int,
+                    None => true,
+                },
+            ensures
+                match ret {
+                    Ok(()) => final(self).position == old(self).position + bytes.len(),
+                    Err(_) => final(self).position == old(self).position,
+                },
+    ))]
     pub(super) fn put(&mut self, bytes: &[u8]) -> Result<(), BufferError> {
         let end = self
             .position

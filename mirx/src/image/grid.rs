@@ -53,26 +53,35 @@ impl Region {
 
     /// Tests positive-area intersection; touching edges and empty regions do not overlap.
     pub const fn intersects(self, other: Self) -> bool {
-        !self.is_empty()
-            && !other.is_empty()
-            && self.x() < other.right()
-            && other.x() < self.right()
-            && self.y() < other.bottom()
-            && other.y() < self.bottom()
+        super::math::region_intersects(
+            self.x,
+            self.y,
+            self.width,
+            self.height,
+            other.x,
+            other.y,
+            other.width,
+            other.height,
+        )
     }
 
     /// Returns the positive-area intersection in the same coordinate space.
     pub fn intersection(self, other: Self) -> Option<Self> {
-        if !self.intersects(other) {
-            return None;
-        }
-        let x = self.x.max(other.x);
-        let y = self.y.max(other.y);
+        let (x, y, width, height) = super::math::region_intersection(
+            self.x,
+            self.y,
+            self.width,
+            self.height,
+            other.x,
+            other.y,
+            other.width,
+            other.height,
+        )?;
         Some(Self {
             x,
             y,
-            width: self.right().min(other.right()) - x,
-            height: self.bottom().min(other.bottom()) - y,
+            width,
+            height,
         })
     }
 
@@ -223,14 +232,20 @@ impl TileGrid {
         if index >= self.count {
             return None;
         }
-        let index = index as u32;
-        let x = index % self.columns * self.tile_width;
-        let y = index / self.columns * self.tile_height;
+        let (x, y, width, height) = super::math::tile_grid_cell(
+            self.width,
+            self.height,
+            self.tile_width,
+            self.tile_height,
+            self.columns,
+            self.rows,
+            index as u32,
+        );
         Some(Region {
             x,
             y,
-            width: self.tile_width.min(self.width - x),
-            height: self.tile_height.min(self.height - y),
+            width,
+            height,
         })
     }
 
@@ -337,3 +352,7 @@ pub enum TileGridError {
 #[cfg(test)]
 #[path = "../../tests/unit/image/grid.rs"]
 mod tests;
+
+#[cfg(kani)]
+#[path = "../../proofs/kani/image/grid.rs"]
+mod kani_proofs;

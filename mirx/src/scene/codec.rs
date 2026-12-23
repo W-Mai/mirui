@@ -111,6 +111,7 @@ fn line_join_from_u8(v: u8) -> Result<LineJoin, CodecError> {
 
 const VERSION: u8 = 1;
 const DEFAULT_SCALE: u8 = 8;
+const GROUP_TARGET_STACK: usize = 64;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum CodecError {
@@ -199,6 +200,9 @@ impl<'a> Reader<'a> {
         let mut shift = 0;
         loop {
             let byte = self.u8()?;
+            if shift == 28 && (byte & 0xF0) != 0 {
+                return Err(CodecError::UnexpectedEof);
+            }
             value |= ((byte & 0x7F) as u32) << shift;
             if byte & 0x80 == 0 {
                 return Ok(value);
@@ -1271,8 +1275,8 @@ fn decode_body_with<A: DecodeAllocator>(
         allocator.reserve(&mut ops, count)?;
     }
     let mut depth = 0usize;
+    let mut group_targets = [0usize; GROUP_TARGET_STACK];
     loop {
-        let tag_pos = r.pos;
         let tag = r.u8()?;
         match tag {
             TAG_EOF => {
@@ -1284,9 +1288,6 @@ fn decode_body_with<A: DecodeAllocator>(
             TAG_GROUP_BEGIN => {
                 let bits = r.varuint()?;
                 let target = r.u32()? as usize;
-                if target <= tag_pos || target > body.len() || body[target - 1] != TAG_GROUP_END {
-                    return Err(CodecError::BadSkipOffset.into());
-                }
                 let transform = if bits & SLOT_TRANSFORM != 0 {
                     Some(r.transform()?)
                 } else {
@@ -1317,6 +1318,15 @@ fn decode_body_with<A: DecodeAllocator>(
                 } else {
                     None
                 };
+                if target <= r.pos || target > body.len() || body[target - 1] != TAG_GROUP_END {
+                    return Err(CodecError::BadSkipOffset.into());
+                }
+                if depth > 0 && depth <= group_targets.len() && target >= group_targets[depth - 1] {
+                    return Err(CodecError::BadSkipOffset.into());
+                }
+                if depth < group_targets.len() {
+                    group_targets[depth] = target;
+                }
                 let disjoint_hint = bits & SLOT_DISJOINT_HINT != 0;
                 depth += 1;
                 ops.push(SceneOp::GroupBegin {
@@ -1334,6 +1344,9 @@ fn decode_body_with<A: DecodeAllocator>(
                     return Err(CodecError::UnbalancedGroup.into());
                 }
                 depth -= 1;
+                if depth < group_targets.len() && r.pos != group_targets[depth] {
+                    return Err(CodecError::BadSkipOffset.into());
+                }
                 ops.push(SceneOp::GroupEnd);
             }
             0x40..=0x7F => {

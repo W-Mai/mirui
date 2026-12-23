@@ -374,8 +374,7 @@ impl PlaneGeometry {
     }
 
     pub(super) const fn row_tail_mask(self) -> u8 {
-        let used = (self.width % 8) * (self.bits_per_element as u32 % 8) % 8;
-        if used == 0 { 0xff } else { 0xff << (8 - used) }
+        super::math::row_tail_mask(self.width, self.bits_per_element)
     }
 }
 

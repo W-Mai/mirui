@@ -16,9 +16,9 @@ fn check_roundtrip_fixed<const N: usize>(elem: u8) {
     let mut decoded = [0u8; N];
     let decoded_written = plan.decode_into(&mut decoded).unwrap();
     assert_eq!(decoded_written, N);
-    for i in 0..N {
-        assert_eq!(decoded[i], input[i]);
-    }
+    let idx: usize = kani::any();
+    kani::assume(idx < N);
+    assert_eq!(decoded[idx], input[idx]);
 }
 
 fn check_untrusted_plan_and_decode<const MAX_RAW: usize, const MAX_OUT: usize>(elem: u8) {
@@ -56,13 +56,13 @@ fn check_untrusted_plan_and_decode<const MAX_RAW: usize, const MAX_OUT: usize>(e
 }
 
 #[kani::proof]
-#[kani::unwind(4)]
+#[kani::unwind(3)]
 fn proof_rle_roundtrip_elem1() {
     check_roundtrip_fixed::<2>(1);
 }
 
 #[kani::proof]
-#[kani::unwind(5)]
+#[kani::unwind(3)]
 fn proof_rle_roundtrip_elem2() {
     check_roundtrip_fixed::<4>(2);
 }

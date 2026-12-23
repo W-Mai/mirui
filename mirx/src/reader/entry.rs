@@ -30,6 +30,75 @@ fn decode_record(record: &[u8]) -> Option<EntryRecord> {
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum TableMetaError {
+    TooManyChunks,
+    BeforeHeader,
+    OutOfBounds,
+    SizeOverflow,
+}
+
+impl TableMetaError {
+    #[cold]
+    #[inline(never)]
+    fn into_read_error(self, header: ChunkFileHeader, max_chunks: u16) -> ReadError {
+        match self {
+            Self::TooManyChunks => ReadError::TooManyChunks {
+                count: header.chunk_count,
+                limit: max_chunks,
+            },
+            Self::BeforeHeader => ReadError::ChunkTableBeforeHeader {
+                offset: header.chunk_table_offset,
+            },
+            Self::OutOfBounds => ReadError::ChunkTableOutOfBounds {
+                offset: header.chunk_table_offset,
+                count: header.chunk_count,
+                file_size: header.file_size,
+            },
+            Self::SizeOverflow => ReadError::SizeOverflow,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum RecordCheckError {
+    SizeOverflow,
+    Truncated { needed: usize, available: usize },
+    ReservedNonZero { offset: usize },
+    InvalidChunkType,
+    OutOfBounds { offset: u32, size: u32 },
+    OverlapsHeader { offset: u32, size: u32 },
+    OverlapsTable { offset: u32, size: u32 },
+}
+
+impl RecordCheckError {
+    #[cold]
+    #[inline(never)]
+    fn into_read_error(self, index: usize) -> ReadError {
+        match self {
+            Self::SizeOverflow => ReadError::SizeOverflow,
+            Self::Truncated { needed, available } => ReadError::Truncated { needed, available },
+            Self::ReservedNonZero { offset } => ReadError::ReservedNonZero { offset },
+            Self::InvalidChunkType => ReadError::InvalidChunkType,
+            Self::OutOfBounds { offset, size } => ReadError::ChunkPayloadOutOfBounds {
+                index: index as u16,
+                offset,
+                size,
+            },
+            Self::OverlapsHeader { offset, size } => ReadError::ChunkPayloadOverlapsHeader {
+                index: index as u16,
+                offset,
+                size,
+            },
+            Self::OverlapsTable { offset, size } => ReadError::ChunkPayloadOverlapsTable {
+                index: index as u16,
+                offset,
+                size,
+            },
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) struct ChunkTableMeta {
     offset: usize,
     count: usize,
@@ -50,102 +119,120 @@ impl ChunkTableMeta {
         Ok(())
     }
 
-    pub(super) fn from_header(header: ChunkFileHeader, max_chunks: u16) -> Result<Self, ReadError> {
-        if header.chunk_count > max_chunks {
-            return Err(ReadError::TooManyChunks {
-                count: header.chunk_count,
-                limit: max_chunks,
-            });
+    #[inline(always)]
+    fn from_header_parts(
+        chunk_count: u16,
+        chunk_table_offset: u32,
+        file_size: u32,
+        max_chunks: u16,
+    ) -> Result<Self, TableMetaError> {
+        if chunk_count > max_chunks {
+            return Err(TableMetaError::TooManyChunks);
         }
-        if header.chunk_table_offset < CHUNK_FILE_HEADER_LEN as u32 {
-            return Err(ReadError::ChunkTableBeforeHeader {
-                offset: header.chunk_table_offset,
-            });
+        if chunk_table_offset < CHUNK_FILE_HEADER_LEN as u32 {
+            return Err(TableMetaError::BeforeHeader);
+        }
+        let table_end =
+            u64::from(chunk_table_offset) + u64::from(chunk_count) * CHUNK_TABLE_ENTRY_LEN as u64;
+        if u64::from(file_size) < table_end {
+            return Err(TableMetaError::OutOfBounds);
         }
         let offset =
-            usize::try_from(header.chunk_table_offset).map_err(|_| ReadError::SizeOverflow)?;
-        let count = usize::from(header.chunk_count);
-        let table_len = count
-            .checked_mul(CHUNK_TABLE_ENTRY_LEN)
-            .ok_or(ReadError::SizeOverflow)?;
-        let table_end = offset
-            .checked_add(table_len)
-            .ok_or(ReadError::SizeOverflow)?;
-        if usize::try_from(header.file_size).map_err(|_| ReadError::SizeOverflow)? < table_end {
-            return Err(ReadError::ChunkTableOutOfBounds {
-                offset: header.chunk_table_offset,
-                count: header.chunk_count,
-                file_size: header.file_size,
-            });
-        }
-
+            usize::try_from(chunk_table_offset).map_err(|_| TableMetaError::SizeOverflow)?;
+        let count = usize::from(chunk_count);
+        let _ = usize::try_from(table_end).map_err(|_| TableMetaError::SizeOverflow)?;
         Ok(Self { offset, count })
     }
 
-    pub(super) fn record_offset(self, index: usize) -> Result<usize, ReadError> {
-        if index >= self.count {
-            return Err(ReadError::SizeOverflow);
-        }
-        self.offset
-            .checked_add(
-                index
-                    .checked_mul(CHUNK_TABLE_ENTRY_LEN)
-                    .ok_or(ReadError::SizeOverflow)?,
-            )
-            .ok_or(ReadError::SizeOverflow)
+    #[inline]
+    pub(super) fn from_header(header: ChunkFileHeader, max_chunks: u16) -> Result<Self, ReadError> {
+        Self::from_header_parts(
+            header.chunk_count,
+            header.chunk_table_offset,
+            header.file_size,
+            max_chunks,
+        )
+        .map_err(|error| error.into_read_error(header, max_chunks))
     }
 
-    // `record` is one read window; payload bounds belong to the logical file.
-    pub(super) fn validate_record(
+    #[inline(always)]
+    fn record_offset_opt(self, index: usize) -> Option<usize> {
+        if index >= self.count {
+            return None;
+        }
+        self.offset
+            .checked_add(index.checked_mul(CHUNK_TABLE_ENTRY_LEN)?)
+    }
+
+    pub(super) fn record_offset(self, index: usize) -> Result<usize, ReadError> {
+        self.record_offset_opt(index).ok_or(ReadError::SizeOverflow)
+    }
+
+    #[inline(always)]
+    fn check_record(
         self,
         record: &[u8],
         index: usize,
         file_size: u32,
-    ) -> Result<EntryRecord, ReadError> {
-        let record_offset = self.record_offset(index)?;
+    ) -> Result<EntryRecord, RecordCheckError> {
+        let record_offset = self
+            .record_offset_opt(index)
+            .ok_or(RecordCheckError::SizeOverflow)?;
         if record.len() < CHUNK_TABLE_ENTRY_LEN {
-            return Err(ReadError::Truncated {
+            return Err(RecordCheckError::Truncated {
                 needed: record_offset.saturating_add(CHUNK_TABLE_ENTRY_LEN),
                 available: record_offset.saturating_add(record.len()),
             });
         }
         if let Some(relative) = record[12..16].iter().position(|&byte| byte != 0) {
-            return Err(ReadError::ReservedNonZero {
+            return Err(RecordCheckError::ReservedNonZero {
                 offset: record_offset + 12 + relative,
             });
         }
-        let decoded = decode_record(record).ok_or(ReadError::InvalidChunkType)?;
-        let out_of_bounds = ReadError::ChunkPayloadOutOfBounds {
-            index: index as u16,
-            offset: decoded.payload_offset,
-            size: decoded.payload_size,
-        };
+        let decoded = decode_record(record).ok_or(RecordCheckError::InvalidChunkType)?;
         let payload_end = decoded
             .payload_offset
             .checked_add(decoded.payload_size)
-            .ok_or_else(|| out_of_bounds.clone())?;
+            .ok_or(RecordCheckError::OutOfBounds {
+                offset: decoded.payload_offset,
+                size: decoded.payload_size,
+            })?;
         if payload_end > file_size {
-            return Err(out_of_bounds);
+            return Err(RecordCheckError::OutOfBounds {
+                offset: decoded.payload_offset,
+                size: decoded.payload_size,
+            });
         }
         let payload_start =
-            usize::try_from(decoded.payload_offset).map_err(|_| ReadError::SizeOverflow)?;
-        let payload_end = usize::try_from(payload_end).map_err(|_| ReadError::SizeOverflow)?;
+            usize::try_from(decoded.payload_offset).map_err(|_| RecordCheckError::SizeOverflow)?;
+        let payload_end =
+            usize::try_from(payload_end).map_err(|_| RecordCheckError::SizeOverflow)?;
         if overlaps_or_points_into(payload_start, payload_end, 0, CHUNK_FILE_HEADER_LEN) {
-            return Err(ReadError::ChunkPayloadOverlapsHeader {
-                index: index as u16,
+            return Err(RecordCheckError::OverlapsHeader {
                 offset: decoded.payload_offset,
                 size: decoded.payload_size,
             });
         }
         let table_end = self.offset + self.count * CHUNK_TABLE_ENTRY_LEN;
         if overlaps_or_points_into(payload_start, payload_end, self.offset, table_end) {
-            return Err(ReadError::ChunkPayloadOverlapsTable {
-                index: index as u16,
+            return Err(RecordCheckError::OverlapsTable {
                 offset: decoded.payload_offset,
                 size: decoded.payload_size,
             });
         }
         Ok(decoded)
+    }
+
+    // `record` is one read window; payload bounds belong to the logical file.
+    #[inline]
+    pub(super) fn validate_record(
+        self,
+        record: &[u8],
+        index: usize,
+        file_size: u32,
+    ) -> Result<EntryRecord, ReadError> {
+        self.check_record(record, index, file_size)
+            .map_err(|error| error.into_read_error(index))
     }
 }
 
@@ -483,3 +570,7 @@ impl FusedIterator for EntryIter<'_> {}
 #[cfg(test)]
 #[path = "../../tests/unit/reader/entry/tests.rs"]
 mod tests;
+
+#[cfg(kani)]
+#[path = "../../proofs/kani/reader/entry.rs"]
+mod kani_proofs;

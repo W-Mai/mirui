@@ -463,6 +463,9 @@ impl<'a> FontView<'a> {
         cursor: u32,
         container_alignment: u32,
     ) -> Result<u32, FontError> {
+        if container_alignment == 0 {
+            return Err(FontError::SizeOverflow);
+        }
         let mut alignment = container_alignment;
         let mut anchor = None;
         for index in 0..self.surface_count() {

@@ -357,3 +357,7 @@ pub enum IntegrityError {
 #[cfg(test)]
 #[path = "../../tests/unit/media/integrity/tests.rs"]
 mod tests;
+
+#[cfg(kani)]
+#[path = "../../proofs/kani/media/integrity.rs"]
+mod kani_proofs;

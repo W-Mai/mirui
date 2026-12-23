@@ -287,3 +287,7 @@ pub enum KeyframeIndexError {
 #[cfg(test)]
 #[path = "../../../tests/unit/payload/frames/keyframes.rs"]
 mod tests;
+
+#[cfg(kani)]
+#[path = "../../../proofs/kani/frames/keyframes.rs"]
+mod kani_proofs;

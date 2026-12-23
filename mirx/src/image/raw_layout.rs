@@ -46,6 +46,11 @@ impl<'a> RawImageLayout<'a> {
                 });
             }
         }
+        if let Some(data_offset) = data_file_offset {
+            data_offset
+                .checked_add(data_len)
+                .ok_or(RawImageViewError::SizeOverflow)?;
+        }
         let layout = Self { surface, records };
         let mut previous_end = 0;
         for index in 0..surface.plane_count() {
@@ -161,3 +166,7 @@ fn canonical_plane_memory(
     }
     Err(PlaneMemoryError::SizeOverflow)
 }
+
+#[cfg(kani)]
+#[path = "../../proofs/kani/image/raw_layout.rs"]
+mod kani_proofs;

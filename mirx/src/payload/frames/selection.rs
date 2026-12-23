@@ -1,6 +1,10 @@
+#[cfg(verus_keep_ghost)]
+use vstd::prelude::*;
+
 use crate::coding::CodingId;
 
 /// Storage relationship of one encoded frame candidate.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum FrameStorage {
     /// No groups or DATA; the retained canvas is displayed unchanged.
@@ -13,11 +17,22 @@ pub enum FrameStorage {
     Delta,
 }
 
+#[cfg_attr(verus_keep_ghost, verus_verify)]
 impl FrameStorage {
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        ret =>
+            ensures
+                ret == matches!(self, FrameStorage::Keyframe),
+    ))]
     pub const fn is_independent(self) -> bool {
         matches!(self, Self::Keyframe)
     }
 
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        ret =>
+            ensures
+                ret == verus_proofs::spec_storage_preference(self),
+    ))]
     const fn preference(self) -> u8 {
         match self {
             Self::Keyframe => 0,
@@ -34,6 +49,7 @@ impl FrameStorage {
 /// including group records, indexes, alignment padding, DATA, and any setup
 /// metadata not already active in the sequence. Comparing only codec bodies is
 /// not sufficient.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct FrameCandidate {
     storage: FrameStorage,
@@ -44,6 +60,7 @@ pub struct FrameCandidate {
     lossless: bool,
 }
 
+#[cfg_attr(verus_keep_ghost, verus_verify)]
 impl FrameCandidate {
     pub const fn omitted() -> Self {
         Self {
@@ -114,23 +131,62 @@ impl FrameCandidate {
         self.lossless
     }
 
-    fn selection_key(self) -> (u64, bool, u64, u64, u8, u16) {
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        ret =>
+            ensures
+                ret == verus_proofs::spec_selection_key(self),
+    ))]
+    fn selection_key(self) -> (u64, bool, bool, u64, u64, u8, u16) {
+        let coding = match self.coding {
+            Some(id) => id.raw(),
+            None => u16::MAX,
+        };
         (
             self.stored_bytes,
             !self.storage.is_independent(),
+            !self.lossless,
             self.decode_work,
             self.workspace_bytes,
             self.storage.preference(),
-            self.coding.map_or(u16::MAX, CodingId::raw),
+            coding,
         )
     }
 
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        ret =>
+            ensures
+                ret == verus_proofs::spec_key_lt(
+                    verus_proofs::spec_selection_key(self),
+                    verus_proofs::spec_selection_key(current),
+                ),
+    ))]
     fn is_better_than(self, current: Self) -> bool {
-        self.selection_key() < current.selection_key()
+        let a = self.selection_key();
+        let b = current.selection_key();
+        if a.0 != b.0 {
+            return a.0 < b.0;
+        }
+        if a.1 != b.1 {
+            return !a.1 && b.1;
+        }
+        if a.2 != b.2 {
+            return !a.2 && b.2;
+        }
+        if a.3 != b.3 {
+            return a.3 < b.3;
+        }
+        if a.4 != b.4 {
+            return a.4 < b.4;
+        }
+        if a.5 != b.5 {
+            return a.5 < b.5;
+        }
+        a.6 < b.6
     }
 }
 
 /// Resource and recovery constraints applied before comparing candidates.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct FramePolicy {
     max_delta_frames: u16,
@@ -181,6 +237,7 @@ impl FramePolicy {
 }
 
 /// Stateful, allocation-free frame candidate selector.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct FrameSelector {
     policy: FramePolicy,
@@ -188,7 +245,15 @@ pub struct FrameSelector {
     delta_frames: u16,
 }
 
+#[cfg_attr(verus_keep_ghost, verus_verify)]
 impl FrameSelector {
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        ret =>
+            ensures
+                verus_proofs::spec_sel_policy(ret) == policy
+                    && verus_proofs::spec_sel_frame(ret) == 0
+                    && verus_proofs::spec_sel_delta(ret) == 0,
+    ))]
     pub const fn new(policy: FramePolicy) -> Self {
         Self {
             policy,
@@ -210,6 +275,11 @@ impl FrameSelector {
     }
 
     /// Explains whether a candidate can be selected for the current frame.
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        ret =>
+            ensures
+                ret.is_ok() <==> verus_proofs::spec_admissible(*self, candidate),
+    ))]
     pub const fn admission(&self, candidate: FrameCandidate) -> Result<(), CandidateRejection> {
         if self.frame == 0 && !candidate.storage.is_independent() {
             return Err(CandidateRejection::FirstFrameNeedsKeyframe);
@@ -247,22 +317,80 @@ impl FrameSelector {
     /// Selects one admissible candidate and advances sequence state atomically.
     ///
     /// Complete stored bytes win first. Ties prefer independent recovery, then
-    /// lower decode work, lower workspace, and a stable storage/profile order.
-    /// Failure leaves the selector unchanged.
+    /// lossless fidelity, lower decode work, lower workspace, and a stable
+    /// storage/profile order. Failure leaves the selector unchanged.
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        ret =>
+            requires
+                verus_proofs::spec_sel_delta(*old(self))
+                    <= verus_proofs::spec_policy_max_delta(verus_proofs::spec_sel_policy(*old(self))),
+            ensures
+                verus_proofs::spec_sel_policy(*final(self))
+                    == verus_proofs::spec_sel_policy(*old(self)),
+                verus_proofs::spec_sel_delta(*final(self))
+                    <= verus_proofs::spec_policy_max_delta(verus_proofs::spec_sel_policy(*final(self))),
+                match ret {
+                    Ok(choice) => {
+                        verus_proofs::spec_sel_frame(*final(self))
+                            == verus_proofs::spec_sel_frame(*old(self)) + 1
+                            && verus_proofs::spec_choice_frame(choice)
+                                == verus_proofs::spec_sel_frame(*old(self))
+                            && verus_proofs::spec_choice_delta(choice)
+                                == verus_proofs::spec_sel_delta(*final(self))
+                            && verus_proofs::spec_choice_delta(choice)
+                                <= verus_proofs::spec_policy_max_delta(verus_proofs::spec_sel_policy(*old(self)))
+                            && verus_proofs::spec_admissible(*old(self), verus_proofs::spec_choice_candidate(choice))
+                            && (verus_proofs::spec_sel_frame(*old(self)) == 0
+                                ==> matches!(
+                                    verus_proofs::spec_cand_storage(verus_proofs::spec_choice_candidate(choice)),
+                                    FrameStorage::Keyframe
+                                ))
+                            && forall|i: int| 0 <= i < candidates.len()
+                                && verus_proofs::spec_admissible(*old(self), #[trigger] candidates[i])
+                                ==> !verus_proofs::spec_key_lt(
+                                    verus_proofs::spec_selection_key(candidates[i]),
+                                    verus_proofs::spec_selection_key(verus_proofs::spec_choice_candidate(choice)),
+                                )
+                    },
+                    Err(_) => *final(self) == *old(self),
+                },
+    ))]
     pub fn select(
         &mut self,
         candidates: &[FrameCandidate],
     ) -> Result<FrameChoice, FrameSelectionError> {
-        let mut selected = None;
-        for &candidate in candidates {
-            if self.admission(candidate).is_err() {
-                continue;
+        let mut selected: Option<FrameCandidate> = None;
+        let mut index: usize = 0;
+        while index < candidates.len() {
+            #[cfg(verus_keep_ghost)]
+            vstd::prelude::invariant([
+                index <= candidates.len(),
+                verus_proofs::spec_best_in_prefix(*self, candidates, selected, index),
+            ]);
+            #[cfg(verus_keep_ghost)]
+            vstd::prelude::decreases(candidates.len() - index);
+            let candidate = candidates[index];
+            if self.admission(candidate).is_ok() {
+                match selected {
+                    None => {
+                        selected = Some(candidate);
+                    }
+                    Some(current) => {
+                        if candidate.is_better_than(current) {
+                            #[cfg(verus_keep_ghost)]
+                            proof! {
+                                verus_proofs::lemma_key_lt_transitive_all();
+                            }
+                            selected = Some(candidate);
+                        }
+                    }
+                }
             }
-            if selected.is_none_or(|current| candidate.is_better_than(current)) {
-                selected = Some(candidate);
-            }
+            index += 1;
         }
-        let candidate = selected.ok_or(FrameSelectionError::NoCandidate { frame: self.frame })?;
+        let Some(candidate) = selected else {
+            return Err(FrameSelectionError::NoCandidate { frame: self.frame });
+        };
         let delta_frames = if candidate.storage.is_independent() {
             0
         } else {
@@ -273,16 +401,17 @@ impl FrameSelector {
             candidate,
             delta_frames,
         };
-        self.frame = self
-            .frame
-            .checked_add(1)
-            .ok_or(FrameSelectionError::FrameOverflow)?;
+        let Some(next_frame) = self.frame.checked_add(1) else {
+            return Err(FrameSelectionError::FrameOverflow);
+        };
+        self.frame = next_frame;
         self.delta_frames = delta_frames;
         Ok(choice)
     }
 }
 
 /// Selected frame representation and the resulting recovery distance.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct FrameChoice {
     frame: u32,
@@ -305,6 +434,7 @@ impl FrameChoice {
 }
 
 /// Reason one candidate is inadmissible for the current frame.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 #[non_exhaustive]
 pub enum CandidateRejection {
@@ -317,6 +447,7 @@ pub enum CandidateRejection {
 }
 
 /// Failure to select or advance one frame.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 #[non_exhaustive]
 pub enum FrameSelectionError {
@@ -327,3 +458,11 @@ pub enum FrameSelectionError {
 #[cfg(test)]
 #[path = "../../../tests/unit/payload/frames/selection.rs"]
 mod tests;
+
+#[cfg(verus_keep_ghost)]
+#[path = "../../../proofs/verus/frames/selection.rs"]
+mod verus_proofs;
+
+#[cfg(kani)]
+#[path = "../../../proofs/kani/frames/selection.rs"]
+mod kani_proofs;

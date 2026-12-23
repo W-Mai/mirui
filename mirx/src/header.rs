@@ -1,3 +1,6 @@
+#[cfg(verus_keep_ghost)]
+use vstd::prelude::*;
+
 #[cfg(test)]
 use crate::error::ParseError;
 
@@ -9,11 +12,13 @@ pub const VERSION_MAJOR: u8 = 1;
 /// Current MIRX minor version.
 pub const VERSION_MINOR: u8 = 0;
 
+#[cfg_attr(verus_keep_ghost, verus_verify)]
 pub const FILE_HEADER_LEN: usize = 8;
 pub const FLAT_HEADER_LEN: usize = 28;
 pub const CHUNK_FILE_HEADER_LEN: usize = 44;
 pub const CHUNK_TABLE_ENTRY_LEN: usize = 16;
 
+#[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[repr(u8)]
 pub enum Layout {
@@ -21,7 +26,17 @@ pub enum Layout {
     Chunk = 0x01,
 }
 
+#[cfg_attr(verus_keep_ghost, verus_verify)]
 impl Layout {
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        ret =>
+            ensures
+                match ret {
+                    Some(Layout::Flat) => b == 0x00,
+                    Some(Layout::Chunk) => b == 0x01,
+                    None => b != 0x00 && b != 0x01,
+                },
+    ))]
     pub const fn from_u8(b: u8) -> Option<Self> {
         Some(match b {
             0x00 => Self::Flat,
@@ -30,11 +45,23 @@ impl Layout {
         })
     }
 
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        ret =>
+            ensures
+                match self {
+                    Layout::Flat => ret == 0x00,
+                    Layout::Chunk => ret == 0x01,
+                },
+    ))]
     pub const fn to_u8(self) -> u8 {
-        self as u8
+        match self {
+            Self::Flat => 0x00,
+            Self::Chunk => 0x01,
+        }
     }
 }
 
+#[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct FileHeader {
     pub version_major: u8,
@@ -43,6 +70,7 @@ pub struct FileHeader {
     pub flags: u8,
 }
 
+#[cfg_attr(verus_keep_ghost, verus_verify)]
 impl FileHeader {
     #[cfg(test)]
     pub fn parse(buf: &[u8]) -> Result<Self, ParseError> {
@@ -73,8 +101,19 @@ impl FileHeader {
         })
     }
 
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        ensures
+            final(out)[0] == b'M' && final(out)[1] == b'I' && final(out)[2] == b'R' && final(out)[3] == b'X',
+            final(out)[4] == self.version_major,
+            final(out)[5] == self.version_minor,
+            final(out)[6] == verus_proofs::spec_layout_u8(self.layout),
+            final(out)[7] == self.flags,
+    ))]
     pub fn write_into(&self, out: &mut [u8; FILE_HEADER_LEN]) {
-        out[0..4].copy_from_slice(&MAGIC);
+        out[0] = b'M';
+        out[1] = b'I';
+        out[2] = b'R';
+        out[3] = b'X';
         out[4] = self.version_major;
         out[5] = self.version_minor;
         out[6] = self.layout.to_u8();
@@ -137,3 +176,7 @@ pub mod chunk_type {
 #[cfg(test)]
 #[path = "../tests/unit/header.rs"]
 mod tests;
+
+#[cfg(verus_keep_ghost)]
+#[path = "../proofs/verus/header.rs"]
+mod verus_proofs;

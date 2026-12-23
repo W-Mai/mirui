@@ -54,13 +54,7 @@ impl FrameDelta {
 
     /// Worst case: one literal control byte per 64 residual bytes.
     pub fn encoded_bound(self, byte_len: usize) -> Result<usize, FrameDeltaError> {
-        let controls = byte_len
-            .checked_add(MAX_LITERAL - 1)
-            .ok_or(FrameDeltaError::SizeOverflow)?
-            / MAX_LITERAL;
-        byte_len
-            .checked_add(controls)
-            .ok_or(FrameDeltaError::SizeOverflow)
+        super::math::frame_delta_encoded_bound(byte_len).ok_or(FrameDeltaError::SizeOverflow)
     }
 
     pub fn encoded_len(self, reference: &[u8], current: &[u8]) -> Result<usize, FrameDeltaError> {
@@ -175,7 +169,7 @@ impl FrameDelta {
     }
 
     fn residual(reference: &[u8], current: &[u8], index: usize) -> u8 {
-        current[index].wrapping_sub(reference[index])
+        super::math::frame_delta_residual(reference[index], current[index])
     }
 
     fn run_until(self, reference: &[u8], current: &[u8], start: usize, end: usize) -> (u8, usize) {
@@ -243,7 +237,7 @@ impl FrameDelta {
         }
         emitter.put(&[LITERAL | (index - start - 1) as u8])?;
         for (&reference, &current) in reference[start..index].iter().zip(&current[start..index]) {
-            emitter.put(&[current.wrapping_sub(reference)])?;
+            emitter.put(&[super::math::frame_delta_residual(reference, current)])?;
         }
         Ok(index)
     }
@@ -506,3 +500,7 @@ impl From<BufferError> for FrameDeltaError {
 #[cfg(test)]
 #[path = "../../tests/unit/coding/frame_delta/tests.rs"]
 mod tests;
+
+#[cfg(kani)]
+#[path = "../../proofs/kani/coding/frame_delta.rs"]
+mod kani_proofs;

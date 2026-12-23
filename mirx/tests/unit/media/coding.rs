@@ -7,7 +7,8 @@ const PACKET: [u8; 32] = [
 
 #[test]
 fn independent_packet_preserves_ordinal_identity_and_parameter_boundaries() {
-    let table = CodingTable::open(&PACKET).unwrap();
+    let packet = PACKET;
+    let table = CodingTable::open(&packet).unwrap();
     assert_eq!(table.len(), 3);
     assert!(!table.is_empty());
     let records = [
@@ -21,7 +22,7 @@ fn independent_packet_preserves_ordinal_identity_and_parameter_boundaries() {
     assert_eq!(table.get(3), None);
     assert_eq!(
         table.get(0).unwrap().params().as_ptr(),
-        PACKET[28..].as_ptr()
+        packet[28..].as_ptr()
     );
     let mut out = [0xa5; 35];
     assert_eq!(CodingTable::encode_into(&records, &mut out), Ok(32));

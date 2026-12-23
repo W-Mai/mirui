@@ -1,5 +1,6 @@
 mod codec;
 mod header;
+mod math;
 mod op;
 mod paint;
 mod view;
