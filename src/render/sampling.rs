@@ -1,7 +1,7 @@
 use crate::types::{Fixed, fixed::storage};
 
 pub(crate) fn dda_step(samples: u16, extent: i32) -> u32 {
-    (u32::from(samples) << 16) / extent as u32
+    crate::render::math::dda_step_u32(samples, extent)
 }
 
 /// Exact pixel-center sampling for fractional axis-aligned blits.
@@ -53,13 +53,15 @@ impl SampleAxis {
 
     pub(crate) fn next(&mut self, samples: i32) -> i32 {
         let sample = self.index.clamp(0, i64::from(samples - 1)) as i32;
-        self.index += self.step;
-        // Remainders are below the positive Q24.8 extent; their sum fits u32.
-        self.remainder += self.step_remainder;
-        if self.remainder >= self.extent {
-            self.remainder -= self.extent;
-            self.index += 1;
-        }
+        let (next_index, next_rem) = crate::render::math::sample_axis_step_next(
+            self.index,
+            self.remainder,
+            self.step,
+            self.step_remainder,
+            self.extent,
+        );
+        self.index = next_index;
+        self.remainder = next_rem;
         sample
     }
 
@@ -74,15 +76,15 @@ impl SampleAxis {
             return (self.next(samples), 1);
         }
         let sample = self.index as i32;
-        let count = (self.extent - self.remainder)
-            .div_ceil(self.step_remainder)
-            .min(limit);
-        // At most one carry occurs; the sum is below twice a positive Q24.8 extent.
-        self.remainder += count * self.step_remainder;
-        if self.remainder >= self.extent {
-            self.remainder -= self.extent;
-            self.index += 1;
-        }
+        let (next_index, next_rem, count) = crate::render::math::sample_axis_run_advance(
+            self.index,
+            self.remainder,
+            self.step_remainder,
+            self.extent,
+            limit,
+        );
+        self.index = next_index;
+        self.remainder = next_rem;
         (sample, count)
     }
 }
@@ -109,3 +111,7 @@ fn scaled_position(first: i64, samples: i32, extent: i64) -> (i64, i64) {
 #[cfg(test)]
 #[path = "../../tests/unit/render/sampling.rs"]
 mod tests;
+
+#[cfg(kani)]
+#[path = "../../proofs/kani/render/sampling.rs"]
+mod kani_proofs;

@@ -383,3 +383,7 @@ pub(super) fn shoelace_is_cw(q: &[Point; 4]) -> bool {
 #[cfg(test)]
 #[path = "../../../../tests/unit/render/backends/sw/quad_aa.rs"]
 mod tests;
+
+#[cfg(kani)]
+#[path = "../../../../proofs/kani/render/backends/sw/quad_aa.rs"]
+mod kani_proofs;

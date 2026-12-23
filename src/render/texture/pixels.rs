@@ -3,16 +3,15 @@ use crate::types::Color;
 
 #[inline(always)]
 fn blend_opaque(source: &Color, destination: &Color, alpha: u8) -> Color {
-    let alpha = u32::from(alpha);
-    let inverse = 255 - alpha;
-    let source_rb = u32::from(source.r) | (u32::from(source.b) << 16);
-    let destination_rb = u32::from(destination.r) | (u32::from(destination.b) << 16);
-    // Each 16-bit lane remains <= 65406 through the original rounding formula.
-    let rb_sum = source_rb * alpha + destination_rb * inverse + 0x007F_007F;
-    let rb = (rb_sum + ((rb_sum >> 8) & 0x00FF_00FF)) >> 8;
-    let g_sum = u32::from(source.g) * alpha + u32::from(destination.g) * inverse + 127;
-    let g = ((g_sum + (g_sum >> 8)) >> 8) as u8;
-    Color::rgb(rb as u8, g, (rb >> 16) as u8)
+    let (r, b) = crate::render::math::blend_opaque_rb_swar(
+        source.r,
+        source.b,
+        destination.r,
+        destination.b,
+        alpha,
+    );
+    let g = crate::render::math::blend_channel_fast(source.g, destination.g, alpha);
+    Color::rgb(r, g, b)
 }
 
 #[inline(always)]
@@ -24,10 +23,7 @@ pub(super) fn pixel_offset(
     x: i32,
     y: i32,
 ) -> Option<usize> {
-    if x < 0 || y < 0 || x >= i32::from(width) || y >= i32::from(height) {
-        return None;
-    }
-    Some(y as usize * stride + x as usize * format.bytes_per_pixel())
+    crate::render::math::pixel_byte_offset(width, height, stride, format.bytes_per_pixel(), x, y)
 }
 
 impl ColorFormat {
@@ -128,14 +124,8 @@ impl ColorFormat {
                 } else {
                     u16::from_be_bytes(pair)
                 };
-                let r = (pixel >> 11) as u8;
-                let g = ((pixel >> 5) & 0x3f) as u8;
-                let b = (pixel & 0x1f) as u8;
-                Color::rgb(
-                    (r << 3) | (r >> 2),
-                    (g << 2) | (g >> 4),
-                    (b << 3) | (b >> 2),
-                )
+                let (r, g, b) = crate::render::math::rgb565_unpack(pixel);
+                Color::rgb(r, g, b)
             }
         }
     }
@@ -144,9 +134,7 @@ impl ColorFormat {
     pub(super) fn write_pixel(self, bytes: &mut [u8], offset: usize, color: &Color) {
         match self {
             Self::RGB565 | Self::RGB565Swapped => {
-                let px = ((color.r as u16 >> 3) << 11)
-                    | ((color.g as u16 >> 2) << 5)
-                    | (color.b as u16 >> 3);
+                let px = crate::render::math::rgb565_pack(color.r, color.g, color.b);
                 let packed = if self == Self::RGB565 {
                     px.to_le_bytes()
                 } else {
@@ -203,7 +191,7 @@ fn copy_opaque_to_565<const SWAPPED: bool>(source: &[u8], destination: &mut [u8]
 
 #[inline]
 pub(crate) fn pack_565(color: &Color, swapped: bool) -> [u8; 2] {
-    let px = ((color.r as u16 >> 3) << 11) | ((color.g as u16 >> 2) << 5) | (color.b as u16 >> 3);
+    let px = crate::render::math::rgb565_pack(color.r, color.g, color.b);
     if swapped {
         px.to_be_bytes()
     } else {
@@ -225,26 +213,15 @@ pub(crate) fn fill_565_opaque_span(bytes: &mut [u8], pair: [u8; 2]) {
 }
 
 pub(crate) fn blend_565_pixel(pixel: &mut [u8], color: &Color, alpha: u8, swapped: bool) {
-    let a = u32::from(alpha);
-    let inv = 255 - a;
     let raw = if swapped {
         u16::from_be_bytes([pixel[0], pixel[1]])
     } else {
         u16::from_le_bytes([pixel[0], pixel[1]])
     };
-    let r5 = u32::from(raw >> 11);
-    let g6 = u32::from((raw >> 5) & 0x3F);
-    let b5 = u32::from(raw & 0x1F);
-    let dst_r = (r5 << 3) | (r5 >> 2);
-    let dst_g = (g6 << 2) | (g6 >> 4);
-    let dst_b = (b5 << 3) | (b5 >> 2);
-    let rb_sum = (u32::from(color.r) | (u32::from(color.b) << 16)) * a
-        + (dst_r | (dst_b << 16)) * inv
-        + 0x007F_007F;
-    let rb = (rb_sum + ((rb_sum >> 8) & 0x00FF_00FF)) >> 8;
-    let g_sum = u32::from(color.g) * a + dst_g * inv + 127;
-    let g = (g_sum + (g_sum >> 8)) >> 8;
-    let out = (((rb & 0xF8) << 8) | ((g & 0xFC) << 3) | ((rb >> 19) & 0x1F)) as u16;
+    let (dst_r, dst_g, dst_b) = crate::render::math::rgb565_unpack(raw);
+    let (r, b) = crate::render::math::blend_opaque_rb_swar(color.r, color.b, dst_r, dst_b, alpha);
+    let g = crate::render::math::blend_channel_fast(color.g, dst_g, alpha);
+    let out = crate::render::math::rgb565_pack(r, g, b);
     let packed = if swapped {
         out.to_be_bytes()
     } else {
@@ -278,15 +255,10 @@ fn blend_constant_565<const SWAPPED: bool>(bytes: &mut [u8], color: &Color, alph
         } else {
             u16::from_le_bytes(pair)
         };
-        let r5 = u32::from(raw >> 11);
-        let g6 = u32::from((raw >> 5) & 0x3F);
-        let b5 = u32::from(raw & 0x1F);
-        let dst_r = (r5 << 3) | (r5 >> 2);
-        let dst_g = (g6 << 2) | (g6 >> 4);
-        let dst_b = (b5 << 3) | (b5 >> 2);
-        let rb_sum = src_rb + (dst_r | (dst_b << 16)) * inv;
+        let (dst_r, dst_g, dst_b) = crate::render::math::rgb565_unpack(raw);
+        let rb_sum = src_rb + (u32::from(dst_r) | (u32::from(dst_b) << 16)) * inv;
         let rb = (rb_sum + ((rb_sum >> 8) & 0x00FF_00FF)) >> 8;
-        let g_sum = src_g + dst_g * inv;
+        let g_sum = src_g + u32::from(dst_g) * inv;
         let g = (g_sum + (g_sum >> 8)) >> 8;
         let out = (((rb & 0xF8) << 8) | ((g & 0xFC) << 3) | ((rb >> 19) & 0x1F)) as u16;
         let packed = if SWAPPED {
@@ -325,3 +297,7 @@ fn blend_constant_bytes<const BPP: usize>(bytes: &mut [u8], color: [u8; 3], alph
 #[cfg(test)]
 #[path = "../../../tests/unit/render/texture/pixels.rs"]
 mod tests;
+
+#[cfg(kani)]
+#[path = "../../../proofs/kani/render/texture/pixels.rs"]
+mod kani_proofs;

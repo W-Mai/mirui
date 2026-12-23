@@ -1050,3 +1050,7 @@ pub trait Renderer: super::target::__private::TargetScopeDispatch {
 #[cfg(test)]
 #[path = "../../tests/unit/render/renderer.rs"]
 mod tests;
+
+#[cfg(kani)]
+#[path = "../../proofs/kani/render/renderer.rs"]
+mod kani_proofs;

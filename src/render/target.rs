@@ -107,12 +107,11 @@ impl TargetAlpha {
         if self == to {
             return pixel;
         }
-        let alpha = u32::from(pixel[3]);
+        let alpha = pixel[3];
         for channel in &mut pixel[..3] {
             *channel = match to {
-                Self::Premultiplied => ((u32::from(*channel) * alpha + 127) / 255) as u8,
-                Self::Straight if alpha == 0 => 0,
-                Self::Straight => ((u32::from(*channel) * 255 + alpha / 2) / alpha).min(255) as u8,
+                Self::Premultiplied => crate::render::math::premul_channel(*channel, alpha),
+                Self::Straight => crate::render::math::unpremul_channel(*channel, alpha),
             };
         }
         pixel

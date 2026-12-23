@@ -7,6 +7,7 @@ pub mod factory;
 pub mod font;
 pub mod frames;
 pub mod glyph_run;
+pub(crate) mod math;
 pub mod membrane;
 pub mod mirx;
 pub mod mirx_convert;

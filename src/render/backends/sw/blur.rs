@@ -208,6 +208,7 @@ fn iir_pass(
     alpha_q: i32,
     one_minus_q: i32,
 ) {
+    let _ = alpha_q;
     if count < 2 {
         return;
     }
@@ -217,9 +218,8 @@ fn iir_pass(
     let mut acc = (buf[offset] as i32) << 8;
     let mut idx = offset + step;
     for _ in 1..count {
-        let v = (buf[idx] as i32) << 8;
-        acc = (alpha_q * acc + one_minus_q * v + 128) >> 8;
-        buf[idx] = ((acc + 128) >> 8).clamp(0, 255) as u8;
+        acc = crate::render::math::iir_step_q8(acc, buf[idx], one_minus_q);
+        buf[idx] = crate::render::math::iir_round_u8(acc);
         idx += step;
     }
     let last = offset + (count - 1) * step;
@@ -227,9 +227,8 @@ fn iir_pass(
     let mut idx = last;
     for _ in 1..count {
         idx -= step;
-        let v = (buf[idx] as i32) << 8;
-        acc = (alpha_q * acc + one_minus_q * v + 128) >> 8;
-        buf[idx] = ((acc + 128) >> 8).clamp(0, 255) as u8;
+        acc = crate::render::math::iir_step_q8(acc, buf[idx], one_minus_q);
+        buf[idx] = crate::render::math::iir_round_u8(acc);
     }
 }
 
@@ -262,14 +261,14 @@ fn iir_blur_rgba8888(
             let mut a2 = (row[2] as i32) << 8;
             let mut a3 = (row[3] as i32) << 8;
             for px in row[4..].chunks_exact_mut(4) {
-                a0 += (one_minus_q * (((px[0] as i32) << 8) - a0) + 128) >> 8;
-                a1 += (one_minus_q * (((px[1] as i32) << 8) - a1) + 128) >> 8;
-                a2 += (one_minus_q * (((px[2] as i32) << 8) - a2) + 128) >> 8;
-                a3 += (one_minus_q * (((px[3] as i32) << 8) - a3) + 128) >> 8;
-                px[0] = ((a0 + 128) >> 8) as u8;
-                px[1] = ((a1 + 128) >> 8) as u8;
-                px[2] = ((a2 + 128) >> 8) as u8;
-                px[3] = ((a3 + 128) >> 8) as u8;
+                a0 = crate::render::math::iir_step_q8(a0, px[0], one_minus_q);
+                a1 = crate::render::math::iir_step_q8(a1, px[1], one_minus_q);
+                a2 = crate::render::math::iir_step_q8(a2, px[2], one_minus_q);
+                a3 = crate::render::math::iir_step_q8(a3, px[3], one_minus_q);
+                px[0] = crate::render::math::iir_round_u8(a0);
+                px[1] = crate::render::math::iir_round_u8(a1);
+                px[2] = crate::render::math::iir_round_u8(a2);
+                px[3] = crate::render::math::iir_round_u8(a3);
             }
 
             a0 = (row[last] as i32) << 8;
@@ -277,14 +276,14 @@ fn iir_blur_rgba8888(
             a2 = (row[last + 2] as i32) << 8;
             a3 = (row[last + 3] as i32) << 8;
             for px in row[..last].chunks_exact_mut(4).rev() {
-                a0 += (one_minus_q * (((px[0] as i32) << 8) - a0) + 128) >> 8;
-                a1 += (one_minus_q * (((px[1] as i32) << 8) - a1) + 128) >> 8;
-                a2 += (one_minus_q * (((px[2] as i32) << 8) - a2) + 128) >> 8;
-                a3 += (one_minus_q * (((px[3] as i32) << 8) - a3) + 128) >> 8;
-                px[0] = ((a0 + 128) >> 8) as u8;
-                px[1] = ((a1 + 128) >> 8) as u8;
-                px[2] = ((a2 + 128) >> 8) as u8;
-                px[3] = ((a3 + 128) >> 8) as u8;
+                a0 = crate::render::math::iir_step_q8(a0, px[0], one_minus_q);
+                a1 = crate::render::math::iir_step_q8(a1, px[1], one_minus_q);
+                a2 = crate::render::math::iir_step_q8(a2, px[2], one_minus_q);
+                a3 = crate::render::math::iir_step_q8(a3, px[3], one_minus_q);
+                px[0] = crate::render::math::iir_round_u8(a0);
+                px[1] = crate::render::math::iir_round_u8(a1);
+                px[2] = crate::render::math::iir_round_u8(a2);
+                px[3] = crate::render::math::iir_round_u8(a3);
             }
         }
     }
@@ -312,10 +311,9 @@ fn iir_blur_rgba8888(
                     .try_into()
                     .expect("full strip width");
                 for i in 0..STRIP_BYTES {
-                    let v = (row[i] as i32) << 8;
-                    let next = acc[i] + ((one_minus_q * (v - acc[i]) + 128) >> 8);
+                    let next = crate::render::math::iir_step_q8(acc[i], row[i], one_minus_q);
                     acc[i] = next;
-                    row[i] = ((next + 128) >> 8) as u8;
+                    row[i] = crate::render::math::iir_round_u8(next);
                 }
             }
             let bot_off = (y0 + rh - 1) * stride + col_base;
@@ -331,10 +329,9 @@ fn iir_blur_rgba8888(
                     .try_into()
                     .expect("full strip width");
                 for i in 0..STRIP_BYTES {
-                    let v = (row[i] as i32) << 8;
-                    let next = acc[i] + ((one_minus_q * (v - acc[i]) + 128) >> 8);
+                    let next = crate::render::math::iir_step_q8(acc[i], row[i], one_minus_q);
                     acc[i] = next;
-                    row[i] = ((next + 128) >> 8) as u8;
+                    row[i] = crate::render::math::iir_round_u8(next);
                 }
             }
             sx += STRIP_PX;
@@ -352,9 +349,8 @@ fn iir_blur_rgba8888(
             for y in 1..rh {
                 let off = (y0 + y) * stride + col_base;
                 for (a, b) in acc[..w_bytes].iter_mut().zip(&mut buf[off..off + w_bytes]) {
-                    let v = (*b as i32) << 8;
-                    *a += (one_minus_q * (v - *a) + 128) >> 8;
-                    *b = ((*a + 128) >> 8) as u8;
+                    *a = crate::render::math::iir_step_q8(*a, *b, one_minus_q);
+                    *b = crate::render::math::iir_round_u8(*a);
                 }
             }
             let bot_off = (y0 + rh - 1) * stride + col_base;
@@ -367,9 +363,8 @@ fn iir_blur_rgba8888(
             for y in (0..rh - 1).rev() {
                 let off = (y0 + y) * stride + col_base;
                 for (a, b) in acc[..w_bytes].iter_mut().zip(&mut buf[off..off + w_bytes]) {
-                    let v = (*b as i32) << 8;
-                    *a += (one_minus_q * (v - *a) + 128) >> 8;
-                    *b = ((*a + 128) >> 8) as u8;
+                    *a = crate::render::math::iir_step_q8(*a, *b, one_minus_q);
+                    *b = crate::render::math::iir_round_u8(*a);
                 }
             }
         }
@@ -405,22 +400,17 @@ fn iir_blur_rgb565(
                 (buf[i], buf[i + 1])
             };
             let pixel = ((hi as u16) << 8) | (lo as u16);
-            let r5 = ((pixel >> 11) & 0x1F) as u8;
-            let g6 = ((pixel >> 5) & 0x3F) as u8;
-            let b5 = (pixel & 0x1F) as u8;
-            tmp.push((r5 << 3) | (r5 >> 2));
-            tmp.push((g6 << 2) | (g6 >> 4));
-            tmp.push((b5 << 3) | (b5 >> 2));
+            let (r, g, b) = crate::render::math::rgb565_unpack(pixel);
+            tmp.push(r);
+            tmp.push(g);
+            tmp.push(b);
         }
     }
     iir_blur_packed_rgb(&mut tmp, rw, rh, rw * 3, 3, alpha_q, one_minus_q);
     for y in 0..rh {
         for x in 0..rw {
             let ti = (y * rw + x) * 3;
-            let r = tmp[ti] >> 3;
-            let g = tmp[ti + 1] >> 2;
-            let b = tmp[ti + 2] >> 3;
-            let pixel = ((r as u16) << 11) | ((g as u16) << 5) | (b as u16);
+            let pixel = crate::render::math::rgb565_pack(tmp[ti], tmp[ti + 1], tmp[ti + 2]);
             let i = (y0 + y) * stride + (x0 + x) * 2;
             if swapped {
                 buf[i] = (pixel >> 8) as u8;
@@ -461,3 +451,7 @@ fn iir_blur_packed_rgb(
 #[cfg(test)]
 #[path = "../../../../tests/unit/render/backends/sw/blur.rs"]
 mod tests;
+
+#[cfg(kani)]
+#[path = "../../../../proofs/kani/render/backends/sw/blur.rs"]
+mod kani_proofs;

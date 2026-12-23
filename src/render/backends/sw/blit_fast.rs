@@ -23,6 +23,9 @@ pub fn blit_generic_slow(
     clip_y1: i32,
     opa: u8,
 ) {
+    if dw <= 0 || dh <= 0 || opa == 0 {
+        return;
+    }
     for drow in 0..dh {
         let iy = dy0 + drow;
         if iy < clip_y0 || iy >= clip_y1 {
@@ -70,20 +73,77 @@ pub fn blit_1to1_fast(
     clip_x1: i32,
     clip_y1: i32,
 ) {
-    // Restrict to the visible dst subrect (dst ∩ clip). Everything
-    // inside is guaranteed to land within the dst texture since the
-    // entry in blit() already intersected with screen + dst bounds.
-    let vx0 = dx0.max(clip_x0);
-    let vy0 = dy0.max(clip_y0);
-    let vx1 = (dx0 + sw as i32).min(clip_x1);
-    let vy1 = (dy0 + sh as i32).min(clip_y1);
+    // Restrict to the visible dst subrect (dst ∩ clip ∩ target) in pure i32:
+    // because `dst.width() <= u16::MAX < i32::MAX` and `sw >= 0`, saturating
+    // addition preserves the exact clamped upper bound without 64-bit math.
+    let vx0 = dx0.max(clip_x0).max(0);
+    let vy0 = dy0.max(clip_y0).max(0);
+    let vx1 = dx0
+        .saturating_add(i32::from(sw))
+        .min(clip_x1)
+        .min(i32::from(dst.width()));
+    let vy1 = dy0
+        .saturating_add(i32::from(sh))
+        .min(clip_y1)
+        .min(i32::from(dst.height()));
     if vx1 <= vx0 || vy1 <= vy0 {
         return;
     }
-    let src_x0 = sx0 + (vx0 - dx0);
-    let src_y0 = sy0 + (vy0 - dy0);
+    // `vx0 >= dx0` and `vx0 < vx1 <= dx0 + sw`, so `vx0 - dx0` is in `0..sw`.
+    let dx_off = vx0.wrapping_sub(dx0);
+    let dy_off = vy0.wrapping_sub(dy0);
     let run_w = (vx1 - vx0) as usize;
     let run_h = (vy1 - vy0) as usize;
+    let src_x0 = sx0.checked_add(dx_off);
+    let src_y0 = sy0.checked_add(dy_off);
+    let (Some(src_x0), Some(src_y0)) = (src_x0, src_y0) else {
+        blit_generic_slow(
+            dst,
+            src,
+            sx0,
+            sy0,
+            sw,
+            sh,
+            dx0,
+            dy0,
+            i32::from(sw),
+            i32::from(sh),
+            vx0,
+            vy0,
+            vx1,
+            vy1,
+            255,
+        );
+        return;
+    };
+    if src_x0 < 0
+        || src_y0 < 0
+        || src_x0
+            .checked_add(run_w as i32)
+            .is_none_or(|end| end > i32::from(src.width()))
+        || src_y0
+            .checked_add(run_h as i32)
+            .is_none_or(|end| end > i32::from(src.height()))
+    {
+        blit_generic_slow(
+            dst,
+            src,
+            sx0,
+            sy0,
+            sw,
+            sh,
+            dx0,
+            dy0,
+            i32::from(sw),
+            i32::from(sh),
+            vx0,
+            vy0,
+            vx1,
+            vy1,
+            255,
+        );
+        return;
+    }
 
     match (src.direct_format(), dst.format()) {
         (Some(ColorFormat::RGBA8888), ColorFormat::RGBA8888) => {
@@ -323,48 +383,51 @@ pub fn blit_2to2_fast(
     clip_x1: i32,
     clip_y1: i32,
 ) {
-    // Clip to dst rect ∩ clip. 2× constraint requires the visible
-    // rect to start at even offsets from (dx0, dy0) for fast path;
+    // Clip to dst rect ∩ clip ∩ target in pure i32. 2× constraint requires
+    // the visible rect to start at even offsets from (dx0, dy0) for fast path;
     // anything else falls back to DDA which handles it correctly.
-    let vx0 = dx0.max(clip_x0);
-    let vy0 = dy0.max(clip_y0);
-    let vx1 = (dx0 + (sw as i32) * 2).min(clip_x1);
-    let vy1 = (dy0 + (sh as i32) * 2).min(clip_y1);
+    let dw = i32::from(sw) * 2;
+    let dh = i32::from(sh) * 2;
+    let vx0 = dx0.max(clip_x0).max(0);
+    let vy0 = dy0.max(clip_y0).max(0);
+    let vx1 = dx0
+        .saturating_add(dw)
+        .min(clip_x1)
+        .min(i32::from(dst.width()));
+    let vy1 = dy0
+        .saturating_add(dh)
+        .min(clip_y1)
+        .min(i32::from(dst.height()));
     if vx1 <= vx0 || vy1 <= vy0 {
         return;
     }
-    // A dst pixel at (vx0, vy0) corresponds to src pixel
-    // (sx0 + (vx0 - dx0) / 2, sy0 + (vy0 - dy0) / 2). If the visible
-    // rect doesn't land on even boundaries the block structure
-    // breaks; the DDA path is correct so we fall through there.
-    let dx_off = vx0 - dx0;
-    let dy_off = vy0 - dy0;
-    if dx_off & 1 != 0 || dy_off & 1 != 0 || (vx1 - vx0) & 1 != 0 || (vy1 - vy0) & 1 != 0 {
+    // `vx0 >= dx0` and `vx0 < vx1 <= dx0 + 2*sw`, so `dx_off` is in `0..2*sw`.
+    let dx_off = vx0.wrapping_sub(dx0);
+    let dy_off = vy0.wrapping_sub(dy0);
+    let vis_w = vx1 - vx0;
+    let vis_h = vy1 - vy0;
+    let block_w = (vis_w >> 1) as usize;
+    let block_h = (vis_h >> 1) as usize;
+    let src_x0 = sx0.checked_add(dx_off >> 1);
+    let src_y0 = sy0.checked_add(dy_off >> 1);
+    let Some((src_x0, src_y0)) = src_x0.zip(src_y0).filter(|&(x, y)| {
+        (dx_off & 1) == 0
+            && (dy_off & 1) == 0
+            && (vis_w & 1) == 0
+            && (vis_h & 1) == 0
+            && x >= 0
+            && y >= 0
+            && x.checked_add(block_w as i32)
+                .is_some_and(|end| end <= i32::from(src.width()))
+            && y.checked_add(block_h as i32)
+                .is_some_and(|end| end <= i32::from(src.height()))
+    }) else {
         blit_dda(
-            dst,
-            src,
-            sx0,
-            sy0,
-            sw,
-            sh,
-            dx0,
-            dy0,
-            (sw as i32) * 2,
-            (sh as i32) * 2,
-            clip_x0,
-            clip_y0,
-            clip_x1,
-            clip_y1,
-            255,
+            dst, src, sx0, sy0, sw, sh, dx0, dy0, dw, dh, clip_x0, clip_y0, clip_x1, clip_y1, 255,
             None,
         );
         return;
-    }
-
-    let src_x0 = sx0 + dx_off / 2;
-    let src_y0 = sy0 + dy_off / 2;
-    let block_w = (vx1 - vx0) as usize / 2;
-    let block_h = (vy1 - vy0) as usize / 2;
+    };
 
     match (src.direct_format(), dst.format()) {
         (Some(ColorFormat::RGBA8888), ColorFormat::RGBA8888) => {
@@ -685,15 +748,22 @@ pub fn blit_dda(
     }
     let x0 = dx0.max(clip_x0).max(0);
     let y0 = dy0.max(clip_y0).max(0);
-    let x1 = (dx0 + dw).min(clip_x1).min(i32::from(dst.width()));
-    let y1 = (dy0 + dh).min(clip_y1).min(i32::from(dst.height()));
+    let x1 = dx0
+        .saturating_add(dw)
+        .min(clip_x1)
+        .min(i32::from(dst.width()));
+    let y1 = dy0
+        .saturating_add(dh)
+        .min(clip_y1)
+        .min(i32::from(dst.height()));
     if x0 >= x1 || y0 >= y1 {
         return;
     }
     let sx_step = crate::render::sampling::dda_step(sw, dw);
     let sy_step = crate::render::sampling::dda_step(sh, dh);
-    let first_sx_acc = ((x0 - dx0) as u32).wrapping_mul(sx_step);
-    let mut sy_acc = ((y0 - dy0) as u32).wrapping_mul(sy_step);
+    // `x0 >= dx0` and `x0 < x1 <= dx0 + dw`, so `x0 - dx0` is in `0..dw`.
+    let first_sx_acc = (x0.wrapping_sub(dx0) as u32).wrapping_mul(sx_step);
+    let mut sy_acc = (y0.wrapping_sub(dy0) as u32).wrapping_mul(sy_step);
 
     // Unmasked general DDA (indexed I1/I2/I4/I8, RGB565, cross-format):
     // batch identical horizontal source samples into packed/blended spans and
@@ -763,6 +833,9 @@ pub fn blit_dda(
 
     let target_w = dst.width() as usize;
     let mask = clip_mask.expect("checked clip_mask.is_none() above");
+    if mask.len() < target_w * usize::from(dst.height()) {
+        return;
+    }
     for iy in y0..y1 {
         let sy = sy0 + (sy_acc >> 16) as i32;
         sy_acc = sy_acc.wrapping_add(sy_step);
@@ -837,15 +910,21 @@ pub fn blit_rounded_source_over(
 
     let vx0 = dx0.max(clip_x0).max(0);
     let vy0 = dy0.max(clip_y0).max(0);
-    let vx1 = (dx0 + dw).min(clip_x1).min(i32::from(dst.width()));
-    let vy1 = (dy0 + dh).min(clip_y1).min(i32::from(dst.height()));
+    let vx1 = dx0
+        .saturating_add(dw)
+        .min(clip_x1)
+        .min(i32::from(dst.width()));
+    let vy1 = dy0
+        .saturating_add(dh)
+        .min(clip_y1)
+        .min(i32::from(dst.height()));
     if vx0 >= vx1 || vy0 >= vy1 {
         return;
     }
 
     let r_px = r.ceil().to_int();
-    let mid_y0 = (dy0 + r_px).clamp(vy0, vy1);
-    let mid_y1 = (dy0 + dh - r_px).clamp(mid_y0, vy1);
+    let mid_y0 = dy0.saturating_add(r_px).clamp(vy0, vy1);
+    let mid_y1 = dy0.saturating_add(dh - r_px).clamp(mid_y0, vy1);
     if mid_y1 > mid_y0 {
         super::blit_dispatch::blit_unrounded_aligned(
             dst, src, sx0, sy0, sw, sh, dx0, dy0, dw, dh, vx0, mid_y0, vx1, mid_y1, opa, None,
@@ -887,12 +966,12 @@ pub fn blit_rounded_source_over(
                     None,
                 );
             }
-            let drow = iy - dy0;
+            let drow = iy.wrapping_sub(dy0);
             let sy = sy0 + ((drow as u32).wrapping_mul(sy_step) >> 16) as i32;
             let rel_y = Fixed::from_int(drow);
             for edge in [cx0..solid_x0, solid_x1..cx1] {
                 for ix in edge {
-                    let dcol = ix - dx0;
+                    let dcol = ix.wrapping_sub(dx0);
                     let sx = sx0 + ((dcol as u32).wrapping_mul(sx_step) >> 16) as i32;
                     let src_color = src.get_pixel(sx, sy);
                     let base_a = ((u16::from(src_color.a) * u16::from(opa)) / 255) as u8;
@@ -941,7 +1020,10 @@ pub fn blit_composite_dda(
 ) {
     use crate::types::Fixed;
 
-    let has_radius = phys_radius != Fixed::ZERO;
+    if dw <= 0 || dh <= 0 || opa == 0 {
+        return;
+    }
+    let has_radius = phys_radius > Fixed::ZERO;
     if matches!(mode, crate::render::command::CompositeMode::SourceOver) && !has_radius {
         blit_dda(
             dst, src, sx0, sy0, sw, sh, dx0, dy0, dw, dh, clip_x0, clip_y0, clip_x1, clip_y1, opa,
@@ -950,31 +1032,44 @@ pub fn blit_composite_dda(
         return;
     }
 
+    let x0 = dx0.max(clip_x0).max(0);
+    let y0 = dy0.max(clip_y0).max(0);
+    let x1 = dx0
+        .saturating_add(dw)
+        .min(clip_x1)
+        .min(i32::from(dst.width()));
+    let y1 = dy0
+        .saturating_add(dh)
+        .min(clip_y1)
+        .min(i32::from(dst.height()));
+    if x0 >= x1 || y0 >= y1 {
+        return;
+    }
+    let target_w = dst.width() as usize;
+    if let Some(mask) = clip_mask
+        && mask.len() < target_w * usize::from(dst.height())
+    {
+        return;
+    }
+
     let sx_step = crate::render::sampling::dda_step(sw, dw);
     let sy_step = crate::render::sampling::dda_step(sh, dh);
+    // `x0 >= dx0` and `x0 < x1 <= dx0 + dw`, so `x0 - dx0` is in `0..dw`.
+    let first_sx_acc = (x0.wrapping_sub(dx0) as u32).wrapping_mul(sx_step);
+    let mut sy_acc = (y0.wrapping_sub(dy0) as u32).wrapping_mul(sy_step);
     let dst_w_logical = Fixed::from_int(dw);
     let dst_h_logical = Fixed::from_int(dh);
     let r = phys_radius.min(dst_w_logical / 2).min(dst_h_logical / 2);
-    let target_w = dst.width() as usize;
 
-    let mut sy_acc: u32 = 0;
-    for drow in 0..dh {
-        let iy = dy0 + drow;
-        if iy < clip_y0 || iy >= clip_y1 {
-            sy_acc = sy_acc.wrapping_add(sy_step);
-            continue;
-        }
+    for iy in y0..y1 {
+        let drow = iy.wrapping_sub(dy0);
         let sy = sy0 + (sy_acc >> 16) as i32;
         sy_acc = sy_acc.wrapping_add(sy_step);
         let row_mask_off = iy as usize * target_w;
 
-        let mut sx_acc: u32 = 0;
-        for dcol in 0..dw {
-            let ix = dx0 + dcol;
-            if ix < clip_x0 || ix >= clip_x1 {
-                sx_acc = sx_acc.wrapping_add(sx_step);
-                continue;
-            }
+        let mut sx_acc = first_sx_acc;
+        for ix in x0..x1 {
+            let dcol = ix.wrapping_sub(dx0);
             let sx = sx0 + (sx_acc >> 16) as i32;
             sx_acc = sx_acc.wrapping_add(sx_step);
 
@@ -1255,3 +1350,7 @@ fn blit_indexed_scaled<const N: usize, const IS_I4: bool, const SCALE: usize, co
 #[cfg(test)]
 #[path = "../../../../tests/unit/render/backends/sw/blit_fast.rs"]
 mod tests;
+
+#[cfg(kani)]
+#[path = "../../../../proofs/kani/render/backends/sw/blit_fast.rs"]
+mod kani_proofs;

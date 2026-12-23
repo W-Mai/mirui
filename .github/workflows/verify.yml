@@ -10,6 +10,7 @@ on:
       - 'src/types/fixed.rs'
       - 'src/types/physical_rect.rs'
       - 'src/types/viewport.rs'
+      - 'src/render/**'
       - 'src/ui/dirty.rs'
       - 'src/ui/dirty/**'
       - 'src/ui/layout/**'
@@ -31,6 +32,7 @@ on:
       - 'src/types/fixed.rs'
       - 'src/types/physical_rect.rs'
       - 'src/types/viewport.rs'
+      - 'src/render/**'
       - 'src/ui/dirty.rs'
       - 'src/ui/dirty/**'
       - 'src/ui/layout/**'
@@ -97,7 +99,7 @@ jobs:
     name: Miri (dynamic UB checks)
     if: github.event_name != 'workflow_dispatch' || inputs.target == 'all' || inputs.target == 'miri'
     runs-on: ubuntu-latest
-    timeout-minutes: 25
+    timeout-minutes: 35
     steps:
       - uses: actions/checkout@v4
       - name: Load pinned verification versions

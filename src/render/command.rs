@@ -57,16 +57,11 @@ impl CompositeMode {
     /// round-to-nearest approximation, exact within ±1 over u8.
     #[inline]
     pub fn blend_channel(self, src: u8, dst: u8) -> u8 {
-        let s = src as u32;
-        let d = dst as u32;
         match self {
             Self::SourceOver => src,
-            Self::Add => (s + d).min(255) as u8,
-            Self::Screen => {
-                let inv = (255 - s) * (255 - d);
-                (255 - ((inv + 127) / 255)) as u8
-            }
-            Self::Multiply => ((s * d + 127) / 255) as u8,
+            Self::Add => crate::render::math::composite_add(src, dst),
+            Self::Screen => crate::render::math::composite_screen(src, dst),
+            Self::Multiply => crate::render::math::composite_multiply(src, dst),
             Self::Darken => src.min(dst),
             Self::Lighten => src.max(dst),
             Self::Difference => src.abs_diff(dst),

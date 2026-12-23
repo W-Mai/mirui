@@ -872,3 +872,43 @@ fn fractional_y_aa_band_matches_pixel_reference_across_formats_and_alpha_modes()
         }
     }
 }
+
+#[test]
+fn large_radius_rounded_rect_coverage_does_not_overflow_q24_8() {
+    // Regression test: Q24.8 `Fixed * Fixed` overflows when `r >= 2048` because
+    // `2048² + 2048² = 8_388_608 > Fixed::MAX`. Using `dist_sq_q16_u64` keeps
+    // outer corner pixels at `0` and interior pixels at `1` without panicking
+    // or wrapping negative.
+    let w = Fixed::from_int(6000);
+    let h = Fixed::from_int(6000);
+    let r = Fixed::from_int(3000);
+    assert_eq!(
+        rounded_rect_coverage(Fixed::ZERO, Fixed::ZERO, w, h, r),
+        Fixed::ZERO
+    );
+    assert_eq!(
+        rounded_rect_coverage(Fixed::from_int(5999), Fixed::from_int(5999), w, h, r),
+        Fixed::ZERO
+    );
+    assert_eq!(
+        rounded_rect_coverage(Fixed::from_int(2999), Fixed::from_int(2999), w, h, r),
+        Fixed::ONE
+    );
+    assert_eq!(
+        rounded_rect_coverage(Fixed::ZERO, Fixed::ZERO, w, h, Fixed::from_int(-5)),
+        Fixed::ONE
+    );
+}
+
+#[test]
+fn overwrite_rect_clips_out_of_bounds_coordinates_safely() {
+    let mut buf = [0x22u8; 4 * 4 * 4];
+    let mut tex = Texture::new(&mut buf, 4, 4, ColorFormat::RGBA8888).unwrap();
+    let red = Color::rgba(255, 0, 0, 255);
+    overwrite_rect(&mut tex.pixels_mut().unwrap(), -10, -5, 2, 3, &red);
+    let px = tex.read_pixels().unwrap();
+    assert_eq!(px.get_pixel(0, 0), red);
+    assert_eq!(px.get_pixel(1, 2), red);
+    assert_eq!(px.get_pixel(2, 0), Color::rgba(0x22, 0x22, 0x22, 0x22));
+    assert_eq!(px.get_pixel(0, 3), Color::rgba(0x22, 0x22, 0x22, 0x22));
+}

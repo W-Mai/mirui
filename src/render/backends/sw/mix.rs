@@ -48,8 +48,6 @@ fn mix_bytewise(
     bpp: usize,
     mix: u8,
 ) {
-    let m = mix as i32;
-    let inv = 255 - m;
     for y in 0..h {
         let ao = y * a_stride;
         let bo = y * b_stride;
@@ -57,9 +55,7 @@ fn mix_bytewise(
             let ai = ao + x * bpp;
             let bi = bo + x * bpp;
             for c in 0..bpp {
-                let av = a[ai + c] as i32;
-                let bv = b[bi + c] as i32;
-                a[ai + c] = ((inv * av + m * bv) / 255) as u8;
+                a[ai + c] = crate::render::math::mix_channel_u8(a[ai + c], b[bi + c], mix);
             }
         }
     }
@@ -76,8 +72,6 @@ fn mix_565(
     mix: u8,
     swapped: bool,
 ) {
-    let m = mix as i32;
-    let inv = 255 - m;
     for y in 0..h {
         let ao = y * a_stride;
         let bo = y * b_stride;
@@ -91,16 +85,16 @@ fn mix_565(
             };
             let pa = ((a_hi as u16) << 8) | (a_lo as u16);
             let pb = ((b_hi as u16) << 8) | (b_lo as u16);
-            let ar = (((pa >> 11) & 0x1F) << 3) as i32;
-            let ag = (((pa >> 5) & 0x3F) << 2) as i32;
-            let ab = ((pa & 0x1F) << 3) as i32;
-            let br = (((pb >> 11) & 0x1F) << 3) as i32;
-            let bg = (((pb >> 5) & 0x3F) << 2) as i32;
-            let bb = ((pb & 0x1F) << 3) as i32;
-            let r = (((inv * ar + m * br) / 255) as u16) >> 3;
-            let g = (((inv * ag + m * bg) / 255) as u16) >> 2;
-            let b_ = (((inv * ab + m * bb) / 255) as u16) >> 3;
-            let out = (r << 11) | (g << 5) | b_;
+            let ar = (((pa >> 11) & 0x1F) << 3) as u8;
+            let ag = (((pa >> 5) & 0x3F) << 2) as u8;
+            let ab = ((pa & 0x1F) << 3) as u8;
+            let br = (((pb >> 11) & 0x1F) << 3) as u8;
+            let bg = (((pb >> 5) & 0x3F) << 2) as u8;
+            let bb = ((pb & 0x1F) << 3) as u8;
+            let r = crate::render::math::mix_channel_u8(ar, br, mix);
+            let g = crate::render::math::mix_channel_u8(ag, bg, mix);
+            let b_ = crate::render::math::mix_channel_u8(ab, bb, mix);
+            let out = crate::render::math::rgb565_pack(r, g, b_);
             if swapped {
                 a[ai] = (out >> 8) as u8;
                 a[ai + 1] = out as u8;
@@ -115,3 +109,7 @@ fn mix_565(
 #[cfg(test)]
 #[path = "../../../../tests/unit/render/backends/sw/mix.rs"]
 mod tests;
+
+#[cfg(kani)]
+#[path = "../../../../proofs/kani/render/backends/sw/mix.rs"]
+mod kani_proofs;

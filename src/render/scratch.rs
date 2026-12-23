@@ -48,7 +48,7 @@ impl PlaneRequirements {
     }
 
     pub fn validate_address(self, bytes: &[u8]) -> Result<(), PlaneError> {
-        if !bytes.is_empty() && (bytes.as_ptr() as usize) % self.address_alignment != 0 {
+        if !bytes.is_empty() && (bytes.as_ptr() as usize) & (self.address_alignment - 1) != 0 {
             return Err(PlaneError::MisalignedAddress {
                 alignment: self.address_alignment,
             });
@@ -106,7 +106,7 @@ impl PlaneLayout {
                 actual: stride_bytes,
             });
         }
-        if stride_bytes % requirements.stride_alignment != 0 {
+        if stride_bytes & (requirements.stride_alignment - 1) != 0 {
             return Err(PlaneError::MisalignedStride {
                 alignment: requirements.stride_alignment,
             });
@@ -151,11 +151,17 @@ impl PlaneLayout {
     /// Bytes through the last pixel, excluding trailing padding in the final row.
     /// Render workspaces require [`Self::required_bytes`] instead.
     pub const fn minimum_bytes(self) -> usize {
-        self.required_bytes - self.stride_bytes + Self::row_bytes(self.width, self.format)
+        crate::render::math::plane_minimum_bytes(
+            self.width,
+            self.height,
+            self.stride_bytes,
+            self.format.bytes_per_pixel(),
+            self.required_bytes,
+        )
     }
 
     const fn row_bytes(width: u16, format: ColorFormat) -> usize {
-        width as usize * format.bytes_per_pixel()
+        crate::render::math::plane_row_bytes(width, format.bytes_per_pixel())
     }
 
     /// Validate an actual buffer before exposing it as a render plane.
@@ -200,3 +206,7 @@ impl AlignedPlane<'_> {
 #[cfg(test)]
 #[path = "../../tests/unit/render/scratch.rs"]
 mod tests;
+
+#[cfg(kani)]
+#[path = "../../proofs/kani/render/scratch.rs"]
+mod kani_proofs;

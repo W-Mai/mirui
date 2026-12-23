@@ -684,3 +684,61 @@ fn same_format_565_integer_blits_match_generic_in_both_byte_orders() {
         }
     }
 }
+
+#[test]
+fn fast_and_composite_blits_clamp_out_of_bounds_and_degenerate_inputs() {
+    use crate::render::command::CompositeMode;
+    use crate::types::Fixed;
+
+    let mut src_bytes = [0xAAu8; 2 * 2 * 4];
+    let src_tex = Texture::new(&mut src_bytes, 2, 2, ColorFormat::RGBA8888).unwrap();
+    let src_px = src_tex.read_pixels().unwrap();
+
+    let mut dst_bytes = [0x11u8; 4 * 4 * 4];
+    let mut dst_tex = Texture::new(&mut dst_bytes, 4, 4, ColorFormat::RGBA8888).unwrap();
+    let mut dst_px = dst_tex.pixels_mut().unwrap();
+
+    // Negative / OOB clips & source offsets must never panic.
+    blit_1to1_fast(&mut dst_px, &src_px, -1, -1, 4, 4, -2, -2, -5, -5, 10, 10);
+    blit_2to2_fast(&mut dst_px, &src_px, -1, -1, 4, 4, -2, -2, -5, -5, 10, 10);
+    blit_composite_dda(
+        &mut dst_px,
+        &src_px,
+        0,
+        0,
+        2,
+        2,
+        -2,
+        -2,
+        0,
+        4,
+        -5,
+        -5,
+        10,
+        10,
+        255,
+        CompositeMode::Add,
+        Fixed::from_int(2),
+        None,
+    );
+    blit_composite_dda(
+        &mut dst_px,
+        &src_px,
+        0,
+        0,
+        2,
+        2,
+        -2,
+        -2,
+        4,
+        4,
+        -5,
+        -5,
+        10,
+        10,
+        200,
+        CompositeMode::Add,
+        Fixed::from_int(-3),
+        None,
+    );
+}

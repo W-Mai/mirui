@@ -102,7 +102,7 @@ fn print_usage() {
     println!();
     println!("Runs formal verification suites pinned in {VERSIONS_FILE}:");
     println!("  verus  Unbounded SMT proofs for mirx & mirui pure math kernels");
-    println!("  miri   Dynamic UB checks for mirx and mirui unsafe ECS/layout/core tests");
+    println!("  miri   Dynamic UB checks for mirx and mirui ECS/layout/render/core tests");
     println!("  kani   Bounded model checking harnesses for mirx and mirui kernels");
 }
 
@@ -239,8 +239,27 @@ fn cmd_miri(root: &Path, versions: &ToolVersions) -> Result {
                 "ecs::world::",
                 "types::physical_rect::tests",
                 "types::viewport::tests",
+                "render::scratch::tests",
+                "render::renderer::physical_clip_tests",
+                "render::command::composite_mode_tests",
+                "render::target::tests::alpha_conversion_handles_transparent_opaque_and_saturated_channels",
+                "render::texture::pixels::tests::shared_565_helpers_match_scalar_blending_in_both_byte_orders",
+                "render::backends::sw::mix::tests",
+                "render::backends::sw::blur::tests",
+                "render::backends::sw::quad_aa::tests",
+                "render::backends::sw::blit_fast::tests::fast_and_composite_blits_clamp_out_of_bounds_and_degenerate_inputs",
+                "render::backends::sw::rect_fill::corner_check::large_radius_rounded_rect_coverage_does_not_overflow_q24_8",
+                "render::backends::sw::rect_fill::corner_check::overwrite_rect_clips_out_of_bounds_coordinates_safely",
                 "ui::dirty::",
                 "ui::layout::",
+                "--skip",
+                "render::backends::sw::blur::tests::gaussian_alpha_three_pass_decays_to_zero_at_two_radii_without_hard_edge",
+                "--skip",
+                "render::backends::sw::blur::tests::iir_blur_rgba8888_matches_scalar_reference_bit_for_bit_without_allocating",
+                "--skip",
+                "render::backends::sw::quad_aa::tests::sw_renderer_respects_color_alpha_and_transformed_blit_opa",
+                "--skip",
+                "render::backends::sw::quad_aa::tests::sw_quad_fill_and_transformed_blit_allocate_zero_bytes",
                 "--skip",
                 "ui::dirty::baseline_tests::tests::fuzz_",
                 "--skip",

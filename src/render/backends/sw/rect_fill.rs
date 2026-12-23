@@ -598,7 +598,8 @@ fn fill_aa_general(
     }
 }
 
-/// Replaces an already clipped pixel rectangle, including source alpha.
+/// Replaces a pixel rectangle, including source alpha. Coordinates outside the
+/// destination plane are clipped before writing.
 pub(super) fn overwrite_rect(
     target: &mut TexturePixelsMut<'_>,
     x0: i32,
@@ -607,6 +608,10 @@ pub(super) fn overwrite_rect(
     y1: i32,
     color: &Color,
 ) {
+    let x0 = x0.max(0).min(i32::from(target.width()));
+    let x1 = x1.max(0).min(i32::from(target.width()));
+    let y0 = y0.max(0).min(i32::from(target.height()));
+    let y1 = y1.max(0).min(i32::from(target.height()));
     if x1 <= x0 || y1 <= y0 {
         return;
     }
@@ -947,7 +952,7 @@ pub(super) fn rounded_rect_pixel_coverage(
         }
     }
 
-    let r_bits = i64::from(r.to_bits());
+    let r_bits = u64::from(r.to_bits().unsigned_abs());
     let r_sq_bits = r_bits * r_bits;
     let step = Fixed::ONE / 4;
     let half_step = step / 2;
@@ -962,11 +967,9 @@ pub(super) fn rounded_rect_pixel_coverage(
             continue;
         }
         let dy_sq = if y < r {
-            let d = i64::from((y - r).to_bits());
-            Some(d * d)
+            Some(crate::render::math::sq_q16_u64((y - r).to_bits()))
         } else if y > ry_hi {
-            let d = i64::from((y - ry_hi).to_bits());
-            Some(d * d)
+            Some(crate::render::math::sq_q16_u64((y - ry_hi).to_bits()))
         } else {
             None
         };
@@ -976,15 +979,15 @@ pub(super) fn rounded_rect_pixel_coverage(
                 continue;
             }
             if let Some(dy2) = dy_sq {
-                let dx = if x < r {
-                    Some(i64::from((x - r).to_bits()))
+                let dx_b = if x < r {
+                    Some((x - r).to_bits())
                 } else if x > rx_hi {
-                    Some(i64::from((x - rx_hi).to_bits()))
+                    Some((x - rx_hi).to_bits())
                 } else {
                     None
                 };
-                if let Some(dx) = dx
-                    && dx * dx + dy2 > r_sq_bits
+                if let Some(dx_b) = dx_b
+                    && crate::render::math::sq_q16_u64(dx_b) + dy2 > r_sq_bits
                 {
                     continue;
                 }
@@ -996,7 +999,7 @@ pub(super) fn rounded_rect_pixel_coverage(
 }
 
 pub(super) fn rounded_rect_coverage(px: Fixed, py: Fixed, w: Fixed, h: Fixed, r: Fixed) -> Fixed {
-    if r == Fixed::ZERO {
+    if r <= Fixed::ZERO {
         return Fixed::ONE;
     }
 
@@ -1015,21 +1018,59 @@ pub(super) fn rounded_rect_coverage(px: Fixed, py: Fixed, w: Fixed, h: Fixed, r:
     // 4×4 supersample on the AA boundary; single-sample looks flat-topped
     // because all the curvature collapses into one pixel row. Inside r-1
     // and outside r+1 short-circuit so only the ~2-px ring pays the 16
-    // samples.
-    let dx_pc = px - cx + Fixed::ONE / 2;
-    let dy_pc = py - cy + Fixed::ONE / 2;
-    let dist_sq = dx_pc * dx_pc + dy_pc * dy_pc;
-    let r_sq = r * r;
-    let r_inner = r - Fixed::ONE;
-    if r_inner > Fixed::ZERO {
-        let r_inner_sq = r_inner * r_inner;
-        if dist_sq <= r_inner_sq {
+    // samples. Standard UI radii (`r <= 178.9 px`, up to 357×357 circles)
+    // run in pure 32-bit `u32` (single-cycle `mull`, hoisted `dy²`); giant
+    // radii fall back to `u64` Q48.16 so `r >= 2048` never overflows.
+    let dx_pc_bits = (px - cx).to_bits().saturating_add(128);
+    let dy_pc_bits = (py - cy).to_bits().saturating_add(128);
+    let r_bits_u32 = r.to_bits() as u32;
+    if r_bits_u32 <= crate::render::math::DIST_SQ_U32_MAX_RADIUS_BITS
+        && dx_pc_bits.unsigned_abs() <= crate::render::math::DIST_SQ_U32_MAX_ABS as u32
+        && dy_pc_bits.unsigned_abs() <= crate::render::math::DIST_SQ_U32_MAX_ABS as u32
+    {
+        let dist_sq = crate::render::math::dist_sq_q16_u32(dx_pc_bits, dy_pc_bits);
+        let r_sq = r_bits_u32 * r_bits_u32;
+        if r_bits_u32 > 256 {
+            let r_inner = r_bits_u32 - 256;
+            if dist_sq <= r_inner * r_inner {
+                return Fixed::ONE;
+            }
+        }
+        let r_outer = r_bits_u32 + 256;
+        if dist_sq >= r_outer * r_outer {
+            return Fixed::ZERO;
+        }
+        let mut hits: i32 = 0;
+        let base_x = (px - cx).to_bits() + 32;
+        let mut dy_bits = (py - cy).to_bits() + 32;
+        for _ in 0..4 {
+            let dy_sq = crate::render::math::sq_q16_u32(dy_bits);
+            let mut dx_bits = base_x;
+            for _ in 0..4 {
+                if crate::render::math::sq_q16_u32(dx_bits) + dy_sq <= r_sq {
+                    hits += 1;
+                }
+                dx_bits += 64;
+            }
+            dy_bits += 64;
+        }
+        return Fixed::from_bits(hits << 4);
+    }
+
+    let dist_sq = crate::render::math::dist_sq_q16_u64(
+        (px - cx + Fixed::HALF).to_bits(),
+        (py - cy + Fixed::HALF).to_bits(),
+    );
+    let r_bits = u64::from(r_bits_u32);
+    let r_sq = r_bits * r_bits;
+    if r_bits > 256 {
+        let r_inner = r_bits - 256;
+        if dist_sq <= r_inner * r_inner {
             return Fixed::ONE;
         }
     }
-    let r_outer = r + Fixed::ONE;
-    let r_outer_sq = r_outer * r_outer;
-    if dist_sq >= r_outer_sq {
+    let r_outer = r_bits + 256;
+    if dist_sq >= r_outer * r_outer {
         return Fixed::ZERO;
     }
     let mut hits: i32 = 0;
@@ -1038,15 +1079,17 @@ pub(super) fn rounded_rect_coverage(px: Fixed, py: Fixed, w: Fixed, h: Fixed, r:
     let base_x = px - cx + half_step;
     let base_y = py - cy + half_step;
     for sy in 0..4 {
-        let dy = base_y + step * Fixed::from_int(sy);
+        let dy_sq =
+            crate::render::math::sq_q16_u64((base_y + step * Fixed::from_int(sy)).to_bits());
         for sx in 0..4 {
-            let dx = base_x + step * Fixed::from_int(sx);
-            if dx * dx + dy * dy <= r_sq {
+            let dx_sq =
+                crate::render::math::sq_q16_u64((base_x + step * Fixed::from_int(sx)).to_bits());
+            if dx_sq + dy_sq <= r_sq {
                 hits += 1;
             }
         }
     }
-    Fixed::from_int(hits) / 16
+    Fixed::from_bits(hits << 4)
 }
 
 #[cfg(all(test, feature = "std"))]
@@ -1056,3 +1099,7 @@ mod corner_check;
 #[cfg(all(test, feature = "std"))]
 #[path = "../../../../tests/unit/render/backends/sw/rect_fill/clip_mask_check.rs"]
 mod clip_mask_check;
+
+#[cfg(kani)]
+#[path = "../../../../proofs/kani/render/backends/sw/rect_fill.rs"]
+mod kani_proofs;

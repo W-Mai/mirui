@@ -142,6 +142,11 @@ impl<'a> TexturePixels<'a> {
         }
     }
 
+    #[cfg(kani)]
+    pub(crate) fn direct_for_kani(bytes: &'a [u8], layout: PlaneLayout) -> Self {
+        Self::new(bytes, layout)
+    }
+
     pub(super) fn shared(owner: Handle<super::AlignedBytes>, layout: PlaneLayout) -> Self {
         let range = 0..owner.as_slice().len();
         Self {
@@ -319,6 +324,15 @@ impl<'a> TexturePixelsMut<'a> {
             layout,
             alpha_mode,
         }
+    }
+
+    #[cfg(kani)]
+    pub(crate) fn direct_for_kani(
+        bytes: &'a mut [u8],
+        layout: PlaneLayout,
+        alpha_mode: AlphaMode,
+    ) -> Self {
+        Self::new(bytes, layout, alpha_mode)
     }
 
     pub fn bytes(&self) -> &[u8] {

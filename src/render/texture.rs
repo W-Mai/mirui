@@ -207,16 +207,9 @@ impl ColorFormat {
                     | ((color.a as u32) << 24)
             }
             Self::RGB888 => (color.r as u32) | ((color.g as u32) << 8) | ((color.b as u32) << 16),
-            Self::RGB565 => {
-                let px = ((color.r as u16 >> 3) << 11)
-                    | ((color.g as u16 >> 2) << 5)
-                    | (color.b as u16 >> 3);
-                px as u32
-            }
+            Self::RGB565 => crate::render::math::rgb565_pack(color.r, color.g, color.b) as u32,
             Self::RGB565Swapped => {
-                let px = ((color.r as u16 >> 3) << 11)
-                    | ((color.g as u16 >> 2) << 5)
-                    | (color.b as u16 >> 3);
+                let px = crate::render::math::rgb565_pack(color.r, color.g, color.b);
                 ((px >> 8) as u32) | (((px & 0xFF) as u32) << 8)
             }
         }
@@ -288,21 +281,30 @@ pub fn blend_straight_source_over(source: &Color, destination: &Color, alpha: u8
     if alpha == 255 {
         return Color { a: 255, ..*source };
     }
-    let source_alpha = u32::from(alpha);
-    let inverse = 255 - source_alpha;
-    let destination_alpha = u32::from(destination.a);
-    let denominator = source_alpha * 255 + destination_alpha * inverse;
-    let channel = |source: u8, destination: u8| {
-        ((u32::from(source) * source_alpha * 255
-            + u32::from(destination) * destination_alpha * inverse
-            + denominator / 2)
-            / denominator) as u8
-    };
+    let denominator = crate::render::math::straight_over_denominator(alpha, destination.a);
     Color {
-        r: channel(source.r, destination.r),
-        g: channel(source.g, destination.g),
-        b: channel(source.b, destination.b),
-        a: ((denominator + 127) / 255) as u8,
+        r: crate::render::math::straight_over_channel(
+            source.r,
+            destination.r,
+            alpha,
+            destination.a,
+            denominator,
+        ),
+        g: crate::render::math::straight_over_channel(
+            source.g,
+            destination.g,
+            alpha,
+            destination.a,
+            denominator,
+        ),
+        b: crate::render::math::straight_over_channel(
+            source.b,
+            destination.b,
+            alpha,
+            destination.a,
+            denominator,
+        ),
+        a: crate::render::math::straight_over_alpha(denominator),
     }
 }
 

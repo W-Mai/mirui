@@ -5,6 +5,11 @@
 //! dependencies while verifying the exact production source files in place.
 #![allow(unused)]
 
+pub mod render {
+    #[path = "../../../src/render/math.rs"]
+    pub(crate) mod math;
+}
+
 pub mod types {
     #[path = "../../../src/types/physical_rect.rs"]
     pub mod physical_rect;
