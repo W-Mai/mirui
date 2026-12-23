@@ -1,0 +1,24 @@
+[package]
+name = "mirui-bench"
+version = "0.64.0"
+edition = "2024"
+publish = false
+description = "Cross-platform standard benchmark suite for mirui (no_std + alloc)"
+
+[features]
+default = []
+std = ["mirui/std", "mirx/std", "mirvm?/std"]
+mirvm = ["dep:mirvm"]
+tier-effects = []
+tier-projective = []
+cjk-font = []
+
+[dependencies]
+libm = "0.2"
+mirui = { path = "../..", default-features = false }
+mirui-macros = { path = "../../mirui-macros" }
+mirx = { path = "../../mirx", default-features = false }
+mirvm = { path = "../../mirvm", default-features = false, optional = true }
+
+[dev-dependencies]
+mirui-test-support = { path = "../../test-support" }

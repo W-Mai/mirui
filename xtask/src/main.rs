@@ -1,5 +1,7 @@
 use std::process::Command;
 
+mod bench;
+mod bench_assets;
 mod ci;
 mod dyn_corpus;
 mod gen_mirx;
@@ -43,6 +45,7 @@ fn run() -> Result {
         "mirx" => mirx::run(&args[1..]),
         "dyn-corpus" => dyn_corpus::run(&args[1..]),
         "verify" => verify::run(&args[1..]),
+        "bench" => bench::run(&args[1..]),
         _ => {
             eprintln!(
                 "usage: cargo xtask <ci [<check>...|--list]|schema <sync|check>|verify [all|verus|miri|kani]|cha|build|test|lint|size|wasm-check|wasm-build|web-serve|bump <major|minor|patch>|publish [--dry-run]|release|templates-bump|size-gate <binary>|gen-mirx <subcmd> ...|mirx <subcmd> ...|dyn-corpus [--templates <dir>] [--examples <dir>] [--potato <dir>] [--failures] [--errors]>"

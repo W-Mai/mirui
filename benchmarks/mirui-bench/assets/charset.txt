@@ -1,0 +1,12 @@
+# Single-source character sets embedded into benchmarks/mirui-bench/assets/*.mirx.
+# Lines prefixed with `[ui]`, `[sdf]`, or `[cjk]` declare the exact glyphs packed
+# into ui_cov4_16.mirx, display_sdf_32.mirx, and cjk_cov4_16.mirx respectively.
+
+[ui]
+ !"#$%&'()*+,-./0123456789:;<=>?@ABCDEFGHIJKLMNOPQRSTUVWXYZ[\]^_`abcdefghijklmnopqrstuvwxyz{|}~·°×µ→•—
+
+[sdf]
+ 0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZmspx.:%+-/°
+
+[cjk]
+中文字体排版折行测速轨道遥测控制状态功率热源电盘圆形图框标尺平滑动画影乐列表播放暂停响量亮度开关设置模式频道频段信号延迟帧率存储绘制布局滚动预览弹窗确认取消全部收藏优选实时高级低能双心硬件加速软件光影离屏投影三维视角基准分引擎节点事件响应正示图形数据波形曲线，。：

@@ -14,6 +14,9 @@ fn tracking_allocator_counts_bytes_freed_and_recovers_on_panic() {
         drop(buf);
     });
     assert!(stats.count >= 1);
+    assert!(stats.dealloc_count >= 1);
+    assert_eq!(stats.net_live_allocations(), 0);
+    assert_eq!(stats.net_live_bytes(), 0);
     assert!(stats.allocated >= 64);
     assert!(stats.freed >= 64);
 

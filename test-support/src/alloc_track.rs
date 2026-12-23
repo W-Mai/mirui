@@ -12,10 +12,29 @@ use std::cell::Cell;
 pub struct AllocationStats {
     /// Number of `alloc`, `alloc_zeroed`, and `realloc` calls.
     pub count: usize,
+    /// Number of `dealloc` calls.
+    pub dealloc_count: usize,
     /// Total requested bytes across `alloc`, `alloc_zeroed`, and `realloc`.
     pub allocated: usize,
     /// Total bytes released across `dealloc` and the prior size of `realloc`.
     pub freed: usize,
+}
+
+impl AllocationStats {
+    /// Net allocation count (`count - dealloc_count`).
+    ///
+    /// Note that `realloc` increments `count` without incrementing `dealloc_count`;
+    /// use [`Self::net_live_bytes`] when reallocations may occur inside the tracked region.
+    #[inline]
+    pub const fn net_live_allocations(&self) -> isize {
+        self.count as isize - self.dealloc_count as isize
+    }
+
+    /// Net retained bytes (`allocated - freed`) inside the tracked closure.
+    #[inline]
+    pub const fn net_live_bytes(&self) -> isize {
+        self.allocated as isize - self.freed as isize
+    }
 }
 
 /// Workspace-wide `GlobalAlloc` delegating to [`System`] with TLS accounting.
@@ -28,6 +47,7 @@ std::thread_local! {
     static STATS: Cell<AllocationStats> = const {
         Cell::new(AllocationStats {
             count: 0,
+            dealloc_count: 0,
             allocated: 0,
             freed: 0,
         })
@@ -64,13 +84,16 @@ fn allocation_allowed(size: usize) -> bool {
         .unwrap_or(true)
 }
 
-fn record(allocated: usize, freed: usize, is_alloc: bool) {
+fn record(allocated: usize, freed: usize, is_alloc: bool, is_dealloc: bool) {
     let _ = TRACK.try_with(|tracking| {
         if tracking.get() {
             let _ = STATS.try_with(|slot| {
                 let mut stats = slot.get();
                 if is_alloc {
                     stats.count += 1;
+                }
+                if is_dealloc {
+                    stats.dealloc_count += 1;
                 }
                 stats.allocated += allocated;
                 stats.freed += freed;
@@ -85,7 +108,7 @@ unsafe impl GlobalAlloc for TrackingAllocator {
         if !allocation_allowed(layout.size()) {
             return core::ptr::null_mut();
         }
-        record(layout.size(), 0, true);
+        record(layout.size(), 0, true, false);
         // SAFETY: `layout` is forwarded unchanged to the system allocator.
         unsafe { System.alloc(layout) }
     }
@@ -94,13 +117,13 @@ unsafe impl GlobalAlloc for TrackingAllocator {
         if !allocation_allowed(layout.size()) {
             return core::ptr::null_mut();
         }
-        record(layout.size(), 0, true);
+        record(layout.size(), 0, true, false);
         // SAFETY: `layout` is forwarded unchanged to the system allocator.
         unsafe { System.alloc_zeroed(layout) }
     }
 
     unsafe fn dealloc(&self, ptr: *mut u8, layout: Layout) {
-        record(0, layout.size(), false);
+        record(0, layout.size(), false, true);
         // SAFETY: `ptr` and `layout` came from this allocator's system delegate.
         unsafe { System.dealloc(ptr, layout) }
     }
@@ -109,7 +132,7 @@ unsafe impl GlobalAlloc for TrackingAllocator {
         if !allocation_allowed(new_size) {
             return core::ptr::null_mut();
         }
-        record(new_size, layout.size(), true);
+        record(new_size, layout.size(), true, false);
         // SAFETY: `ptr` and `layout` came from this allocator's system delegate.
         unsafe { System.realloc(ptr, layout, new_size) }
     }
