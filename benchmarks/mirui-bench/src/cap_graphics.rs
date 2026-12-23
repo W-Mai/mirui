@@ -11,6 +11,7 @@ use mirui::render::raster::FillRule;
 use mirui::render::scene::{LineCap, LineJoin, Paint};
 use mirui::render::texture::IndexedPalette;
 use mirui::types::{Color, Dimension, Fixed, Transform};
+use mirui::ui::dirty::Dirty;
 use mirui::ui::layout::Padding;
 use mirui::ui::widgets::{Canvas, ParagraphStyle, WidgetTransform};
 use mirui_macros::{component, system, ui, view};
@@ -71,13 +72,14 @@ fn animate_rect_grid_system(
         canvas.clear();
         let cols = i32::from(cfg.cols);
         let rows = i32::from(cfg.rows);
-        let cell_w = if cols <= 4 { 26 } else { 42 };
+        let cell_w = if cols <= 4 { 24 } else { 40 };
         let cell_h = if rows <= 3 { 24 } else { 32 };
         let gap = if cols <= 4 { 4 } else { 6 };
+        let pad_x = 4;
 
         // Row 0: opaque axis-aligned fills (fast path)
         for c in 0..cols {
-            let x = c * (cell_w + gap);
+            let x = pad_x + c * (cell_w + gap);
             let pulse = ((f * 5 + c * 23) & 63) as u8;
             let color = Color::rgb(
                 36u8.saturating_add(pulse / 2),
@@ -89,7 +91,7 @@ fn animate_rect_grid_system(
         // Row 1: layered translucent alpha blend tiles (opa = 160)
         let y1 = cell_h + gap;
         for c in 0..cols {
-            let x = c * (cell_w + gap);
+            let x = pad_x + c * (cell_w + gap);
             let shift = ((f * 2 + c * 7) % 10) - 5;
             canvas.fill_rect(x, y1, cell_w, cell_h, palette::PANEL_ELEVATED);
             canvas.fill_rect(
@@ -111,7 +113,7 @@ fn animate_rect_grid_system(
         for r in 2..rows {
             let y = r * (cell_h + gap);
             for c in 0..cols {
-                let x = c * (cell_w + gap);
+                let x = pad_x + c * (cell_w + gap);
                 let accent = if (c + r) % 3 == 0 {
                     palette::ACCENT_BLUE
                 } else if (c + r) % 3 == 1 {
@@ -146,7 +148,7 @@ pub fn run_rect_fill_blend(config: RunConfig, capture_snapshot: bool) -> VisualR
         ui! {
             Column (grow: 1.0, padding: Padding::px(pad), gap: 6, bg_color: palette::BG_DEEP) {
                 Row (width: Dimension::FULL, height: hdr_h, justify: JustifyContent::SpaceBetween, align: AlignItems::Center) {
-                    Text ("RECT · ALPHA · BORDER", font_size: if cols <= 4 { 10 } else { 13 }, text_color: ColorToken::OnSurface, paragraph: ParagraphStyle::label_start())
+                    Text (if cols <= 4 { "RECT · FILL" } else { "RECT · ALPHA · BORDER" }, font_size: if cols <= 4 { 9 } else { 13 }, text_color: ColorToken::OnSurface, paragraph: ParagraphStyle::label_start())
                     Text ("FILL", font_size: if cols <= 4 { 9 } else { 11 }, text_color: ColorToken::Primary, paragraph: ParagraphStyle::label_end())
                 }
                 Canvas (grow: 1.0, width: Dimension::FULL) [RectGridCanvas { cols, rows }]
@@ -293,7 +295,7 @@ pub fn run_lines_polylines(config: RunConfig, capture_snapshot: bool) -> VisualR
         ui! {
             Column (grow: 1.0, padding: Padding::px(pad), gap: 6, bg_color: palette::BG_DEEP) {
                 Row (width: Dimension::FULL, height: hdr_h, justify: JustifyContent::SpaceBetween, align: AlignItems::Center) {
-                    Text ("LINES · POLYLINES", font_size: if rays <= 24 { 10 } else { 13 }, text_color: ColorToken::OnSurface, paragraph: ParagraphStyle::label_start())
+                    Text (if rays <= 24 { "LINES · WAVE" } else { "LINES · POLYLINES" }, font_size: if rays <= 24 { 9 } else { 13 }, text_color: ColorToken::OnSurface, paragraph: ParagraphStyle::label_start())
                     Text ("AA", font_size: if rays <= 24 { 9 } else { 11 }, text_color: ColorToken::Secondary, paragraph: ParagraphStyle::label_end())
                 }
                 Canvas (grow: 1.0, width: Dimension::FULL, bg_color: palette::PANEL, border_radius: 8) [
@@ -404,7 +406,7 @@ pub fn run_arcs_circles(config: RunConfig, capture_snapshot: bool) -> VisualRunO
         ui! {
             Column (grow: 1.0, padding: Padding::px(pad), gap: 6, bg_color: palette::BG_DEEP) {
                 Row (width: Dimension::FULL, height: hdr_h, justify: JustifyContent::SpaceBetween, align: AlignItems::Center) {
-                    Text ("ARCS · RINGS", font_size: if rings <= 6 { 10 } else { 13 }, text_color: ColorToken::OnSurface, paragraph: ParagraphStyle::label_start())
+                    Text (if rings <= 6 { "ARCS" } else { "ARCS · RINGS" }, font_size: if rings <= 6 { 9 } else { 13 }, text_color: ColorToken::OnSurface, paragraph: ParagraphStyle::label_start())
                     Text ("ANALYTIC", font_size: if rings <= 6 { 9 } else { 11 }, text_color: ColorToken::Primary, paragraph: ParagraphStyle::label_end())
                 }
                 Canvas (grow: 1.0, width: Dimension::FULL, bg_color: palette::PANEL, border_radius: 8) [
@@ -444,7 +446,7 @@ pub(crate) struct VectorGlyphMatrix {
     pub(crate) phase: u32,
 }
 
-#[view(component = VectorGlyphMatrix, name = "VectorGlyphMatrix", priority = 20)]
+#[view(component = VectorGlyphMatrix, name = "VectorGlyphMatrix", priority = 60)]
 fn render_vector_matrix(state: component!(), paint: paint!()) {
     let rect = paint.rect();
     let cols = i32::from(state.cols).max(1);
@@ -537,7 +539,7 @@ pub fn run_vector_paths(config: RunConfig, capture_snapshot: bool) -> VisualRunO
         ui! {
             Column (grow: 1.0, padding: Padding::px(pad), gap: 6, bg_color: palette::BG_DEEP) {
                 Row (width: Dimension::FULL, height: hdr_h, justify: JustifyContent::SpaceBetween, align: AlignItems::Center) {
-                    Text ("VECTOR PATHS · AET", font_size: if cols <= 4 { 10 } else { 13 }, text_color: ColorToken::OnSurface, paragraph: ParagraphStyle::label_start())
+                    Text (if cols <= 4 { "PATHS · AET" } else { "VECTOR PATHS · AET" }, font_size: if cols <= 4 { 9 } else { 13 }, text_color: ColorToken::OnSurface, paragraph: ParagraphStyle::label_start())
                     Text ("BEZIER", font_size: if cols <= 4 { 9 } else { 11 }, text_color: ColorToken::Tertiary, paragraph: ParagraphStyle::label_end())
                 }
                 View (grow: 1.0, width: Dimension::FULL, bg_color: palette::PANEL, border_radius: 8) [
@@ -574,14 +576,16 @@ struct BlitSlide(u8);
 #[system]
 fn slide_sprites_system(
     driver: res!(FrameDriver),
-    sprites: query!(mut WidgetTransform, BlitSlide),
+    sprites: query!(Entity, mut WidgetTransform, BlitSlide),
+    commands: commands!(),
 ) {
     let f = driver.frame as i32;
-    for (mut xf, tag) in sprites {
+    for (entity, mut xf, tag) in sprites {
         let dir = if tag.0 % 2 == 0 { 1 } else { -1 };
         let dx = Fixed::from_int((((f * 2 + i32::from(tag.0) * 5) % 16) - 8) * dir);
         let dy = Fixed::from_int((((f + i32::from(tag.0) * 3) % 8) - 4) * dir);
         xf.0 = Transform::translate(dx, dy);
+        commands.insert(entity, Dirty);
     }
 }
 
@@ -597,7 +601,7 @@ static ALT_I4_PALETTE: [u8; 64] = [
     250, 250, 255,
 ];
 
-#[view(component = RepalettedEmblem, name = "RepalettedEmblem", priority = 20)]
+#[view(component = RepalettedEmblem, name = "RepalettedEmblem", priority = 60)]
 fn render_repaletted_emblem(state: component!(), paint: paint!()) {
     let palette = IndexedPalette::from_rgba_bytes(&ALT_I4_PALETTE).expect("palette");
     let repaletted = state.source.repaletted(palette).expect("repalette i4");
@@ -633,8 +637,8 @@ pub fn run_image_blit(config: RunConfig, capture_snapshot: bool) -> VisualRunOut
     let hdr_h = if compact { 14 } else { 22 };
     let repeat_count = match config.profile {
         BenchProfile::Compact => 1usize,
-        BenchProfile::Embedded => 3usize,
-        BenchProfile::Rich => 6usize,
+        BenchProfile::Embedded => 2usize,
+        BenchProfile::Rich => 5usize,
     };
 
     // @bench-snippet:start cap_image_blit
@@ -651,7 +655,7 @@ pub fn run_image_blit(config: RunConfig, capture_snapshot: bool) -> VisualRunOut
         ui! {
             Column (grow: 1.0, padding: Padding::px(pad), gap: if compact { 4 } else { 8 }, bg_color: palette::BG_DEEP) {
                 Row (width: Dimension::FULL, height: hdr_h, justify: JustifyContent::SpaceBetween, align: AlignItems::Center) {
-                    Text ("BLIT · 9SLICE · I4", font_size: if compact { 9 } else { 13 }, text_color: ColorToken::OnSurface, paragraph: ParagraphStyle::label_start())
+                    Text (if compact { "BLIT · I4" } else { "BLIT · 9SLICE · I4" }, font_size: if compact { 9 } else { 13 }, text_color: ColorToken::OnSurface, paragraph: ParagraphStyle::label_start())
                     Text ("1:1", font_size: if compact { 9 } else { 11 }, text_color: ColorToken::Success, paragraph: ParagraphStyle::label_end())
                 }
                 // Row 1: Opaque RGB565 fast-blit radar tiles + RGBA8888 alpha orbs
@@ -728,19 +732,18 @@ struct SpinSprite {
 #[system]
 fn spin_sprites_system(
     driver: res!(FrameDriver),
-    sprites: query!(mut WidgetTransform, SpinSprite),
+    sprites: query!(Entity, mut WidgetTransform, SpinSprite),
+    commands: commands!(),
 ) {
     let f = driver.frame as i32;
-    for (mut xf, sp) in sprites {
+    for (entity, mut xf, sp) in sprites {
         let deg = Fixed::from_int((f * 9 + i32::from(sp.index) * 47) % 360);
         // Smooth non-integer scale oscillation in 0.65x .. 1.45x using fixed-point sine.
         let s_wave = Fixed::sin_deg(Fixed::from_int((f * 6 + i32::from(sp.index) * 60) % 360));
         let scale = Fixed::from_ratio(105, 100) + s_wave * Fixed::from_ratio(40, 100);
-        let half = Fixed::from_int(sp.size / 2);
-        xf.0 = Transform::translate(half, half)
-            .compose(&Transform::rotate_deg(deg))
-            .compose(&Transform::scale(scale, scale))
-            .compose(&Transform::translate(-half, -half));
+        let _ = sp.size;
+        xf.0 = Transform::rotate_deg(deg).compose(&Transform::scale(scale, scale));
+        commands.insert(entity, Dirty);
     }
 }
 
@@ -763,7 +766,7 @@ pub fn run_image_rotate_scale(config: RunConfig, capture_snapshot: bool) -> Visu
         ui! {
             Column (grow: 1.0, padding: Padding::px(pad), gap: 6, bg_color: palette::BG_DEEP) {
                 Row (width: Dimension::FULL, height: hdr_h, justify: JustifyContent::SpaceBetween, align: AlignItems::Center) {
-                    Text ("2D ROTATE · SCALE", font_size: if cols <= 2 { 9 } else { 13 }, text_color: ColorToken::OnSurface, paragraph: ParagraphStyle::label_start())
+                    Text (if cols <= 2 { "2D XFORM" } else { "2D ROTATE · SCALE" }, font_size: if cols <= 2 { 9 } else { 13 }, text_color: ColorToken::OnSurface, paragraph: ParagraphStyle::label_start())
                     Text ("0.65-1.45x", font_size: if cols <= 2 { 8 } else { 11 }, text_color: ColorToken::Primary, paragraph: ParagraphStyle::label_end())
                 }
                 Column (grow: 1.0, width: Dimension::FULL, justify: JustifyContent::SpaceAround, align: AlignItems::Center, bg_color: palette::PANEL, border_radius: 8) {
@@ -821,19 +824,20 @@ struct Card3D {
 
 #[cfg(feature = "tier-projective")]
 #[system]
-fn flip_3d_cards_system(driver: res!(FrameDriver), cards: query!(mut WidgetTransform3D, Card3D)) {
+fn flip_3d_cards_system(
+    driver: res!(FrameDriver),
+    cards: query!(Entity, mut WidgetTransform3D, Card3D),
+    commands: commands!(),
+) {
     let f = driver.frame as i32;
-    for (mut xf, card) in cards {
+    for (entity, mut xf, card) in cards {
         let deg_y = Fixed::from_int(((f * 5 + i32::from(card.index) * 35) % 90) - 45);
         let deg_x = Fixed::from_int(((f * 3 + i32::from(card.index) * 20) % 40) - 20);
-        let hx = Fixed::from_int(card.width / 2);
-        let hy = Fixed::from_int(card.height / 2);
+        let _ = (card.width, card.height);
         let perspective = Fixed::from_int(420);
-        let rot = Transform3D::rotate_y_perspective(deg_y, perspective)
+        xf.0 = Transform3D::rotate_y_perspective(deg_y, perspective)
             .compose(&Transform3D::rotate_x_perspective(deg_x, perspective));
-        xf.0 = Transform3D::translate(hx, hy)
-            .compose(&rot)
-            .compose(&Transform3D::translate(-hx, -hy));
+        commands.insert(entity, Dirty);
     }
 }
 
@@ -877,8 +881,8 @@ pub fn run_transform_3d(config: RunConfig, capture_snapshot: bool) -> VisualRunO
         ui! {
             Column (grow: 1.0, padding: Padding::px(pad), gap: 10, bg_color: palette::BG_DEEP) {
                 Row (width: Dimension::FULL, height: 22, justify: JustifyContent::SpaceBetween, align: AlignItems::Center) {
-                    Text ("3D PERSPECTIVE · QUAD", font_size: if count <= 2 { 9 } else { 13 }, text_color: ColorToken::OnSurface, paragraph: ParagraphStyle::label_start())
-                    Text ("PROJECTIVE", font_size: if count <= 2 { 8 } else { 11 }, text_color: ColorToken::Tertiary, paragraph: ParagraphStyle::label_end())
+                    Text (if count <= 2 { "3D QUAD" } else { "3D PERSPECTIVE · QUAD" }, font_size: if count <= 2 { 9 } else { 13 }, text_color: ColorToken::OnSurface, paragraph: ParagraphStyle::label_start())
+                    Text (if count <= 2 { "3D" } else { "PROJECTIVE" }, font_size: if count <= 2 { 8 } else { 11 }, text_color: ColorToken::Tertiary, paragraph: ParagraphStyle::label_end())
                 }
                 Row (grow: 1.0, width: Dimension::FULL, justify: JustifyContent::SpaceAround, align: AlignItems::Center) {
                     walk 0..count with i {

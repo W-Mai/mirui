@@ -1,0 +1,398 @@
+{
+  "schemaVersion": 1,
+  "kind": "mirvm-host",
+  "profileId": "mirvm-host",
+  "miruiVersion": "0.64.0",
+  "buildProfile": "release",
+  "hostOs": "macos",
+  "hostArch": "aarch64",
+  "sections": [
+    {
+      "id": "dim_1",
+      "title": "1. Compile Pipeline (Single-Parse miril+mircc) & Verifier Throughput",
+      "rows": [
+        {
+          "name": "compile: small_hud",
+          "avgNs": 1558249.95,
+          "p50Ns": 1545875,
+          "p95Ns": 1919333,
+          "p99Ns": 1948459,
+          "opsPerSec": 641.73,
+          "notes": "src=854B -> mrvm=2216B (10 fns, 3 bps)"
+        },
+        {
+          "name": "  verify: small_hud",
+          "avgNs": 27141.09,
+          "p50Ns": 26708,
+          "p95Ns": 29500,
+          "p99Ns": 29667,
+          "opsPerSec": 36820.55,
+          "notes": "77.8 MB/s"
+        },
+        {
+          "name": "compile: collections (List+Map+Set)",
+          "avgNs": 1267772.2,
+          "p50Ns": 1268417,
+          "p95Ns": 1276666,
+          "p99Ns": 1278417,
+          "opsPerSec": 788.77,
+          "notes": "src=2430B -> mrvm=2820B (8 fns, 0 bps)"
+        },
+        {
+          "name": "  verify: collections (List+Map+Set)",
+          "avgNs": 35080.42,
+          "p50Ns": 34500,
+          "p95Ns": 38250,
+          "p99Ns": 45959,
+          "opsPerSec": 28491.38,
+          "notes": "76.6 MB/s"
+        },
+        {
+          "name": "compile: playground ecs_lab",
+          "avgNs": 8369312.5,
+          "p50Ns": 8392416,
+          "p95Ns": 8500042,
+          "p99Ns": 8500042,
+          "opsPerSec": 119.48,
+          "notes": "src=5901B -> mrvm=7262B (35 fns, 2 bps)"
+        },
+        {
+          "name": "  verify: playground ecs_lab",
+          "avgNs": 75496.26,
+          "p50Ns": 73708,
+          "p95Ns": 85125,
+          "p99Ns": 94458,
+          "opsPerSec": 13242.8,
+          "notes": "91.7 MB/s"
+        },
+        {
+          "name": "compile: playground orbit_console",
+          "avgNs": 7089721.0,
+          "p50Ns": 7102000,
+          "p95Ns": 7205959,
+          "p99Ns": 7205959,
+          "opsPerSec": 141.05,
+          "notes": "src=5035B -> mrvm=6226B (33 fns, 2 bps)"
+        },
+        {
+          "name": "  verify: playground orbit_console",
+          "avgNs": 66751.42,
+          "p50Ns": 68208,
+          "p95Ns": 69625,
+          "p99Ns": 72750,
+          "opsPerSec": 14976.97,
+          "notes": "88.9 MB/s"
+        }
+      ]
+    },
+    {
+      "id": "dim_2",
+      "title": "2. Pure Compute, Zero-Alloc Iterators & Deep Call Stack (Native vs VM)",
+      "rows": [
+        {
+          "name": "prime_sieve(400) [native]",
+          "avgNs": 763.29,
+          "p50Ns": 750,
+          "p95Ns": 792,
+          "p99Ns": 834,
+          "opsPerSec": 1279283.6,
+          "notes": "baseline"
+        },
+        {
+          "name": "prime_sieve(400) [vm]",
+          "avgNs": 45454.25,
+          "p50Ns": 45375,
+          "p95Ns": 45917,
+          "p99Ns": 46292,
+          "opsPerSec": 21991.92,
+          "notes": "59.6x vs native | 0 allocs (0B)"
+        },
+        {
+          "name": "fixed_physics(200) [native]",
+          "avgNs": 599.6,
+          "p50Ns": 584,
+          "p95Ns": 625,
+          "p99Ns": 667,
+          "opsPerSec": 1618886.58,
+          "notes": "baseline"
+        },
+        {
+          "name": "fixed_physics(200) [vm]",
+          "avgNs": 28311.67,
+          "p50Ns": 28250,
+          "p95Ns": 28750,
+          "p99Ns": 29083,
+          "opsPerSec": 35296.92,
+          "notes": "47.2x vs native | 0 allocs (0B)"
+        },
+        {
+          "name": "iter_pipeline(256) [native]",
+          "avgNs": 203.83,
+          "p50Ns": 208,
+          "p95Ns": 209,
+          "p99Ns": 292,
+          "opsPerSec": 4484727.26,
+          "notes": "baseline"
+        },
+        {
+          "name": "iter_pipeline(256) [vm]",
+          "avgNs": 21694.51,
+          "p50Ns": 21000,
+          "p95Ns": 22000,
+          "p99Ns": 43750,
+          "opsPerSec": 46054.83,
+          "notes": "106.4x vs native | 0 allocs (0B)"
+        },
+        {
+          "name": "deep_call(depth=32) [native]",
+          "avgNs": 18.11,
+          "p50Ns": 0,
+          "p95Ns": 42,
+          "p99Ns": 42,
+          "opsPerSec": 26002121.77,
+          "notes": "baseline"
+        },
+        {
+          "name": "deep_call(depth=32) [vm]",
+          "avgNs": 1695.57,
+          "p50Ns": 1708,
+          "p95Ns": 1792,
+          "p99Ns": 1834,
+          "opsPerSec": 583693.13,
+          "notes": "93.6x vs native | 0 allocs (0B)"
+        }
+      ]
+    },
+    {
+      "id": "dim_3",
+      "title": "3. Reactive Model Mutation + UI Frame Step & SW Render (Native vs VM)",
+      "rows": [
+        {
+          "name": "hud model+step+render [native]",
+          "avgNs": 24621.9,
+          "p50Ns": 22666,
+          "p95Ns": 43167,
+          "p99Ns": 44792,
+          "opsPerSec": 40586.47,
+          "notes": "0 allocs (0B)/frame"
+        },
+        {
+          "name": "hud model+step+render [vm]",
+          "avgNs": 27613.55,
+          "p50Ns": 25584,
+          "p95Ns": 46625,
+          "p99Ns": 48292,
+          "opsPerSec": 36188.04,
+          "notes": "1.12x vs native | 0 allocs (0B)/frame"
+        }
+      ]
+    },
+    {
+      "id": "dim_4",
+      "title": "4. Collections Scale (ModelList / ModelMap / ModelSet), Persistence & Churn",
+      "rows": [
+        {
+          "name": "fill List+Map+Set (N=100)",
+          "avgNs": 309829.2,
+          "p50Ns": 309417,
+          "p95Ns": 314042,
+          "p99Ns": 314042,
+          "opsPerSec": 3227.45,
+          "notes": "3xN inserts"
+        },
+        {
+          "name": "lookup List+Map+Set (N=100)",
+          "avgNs": 92377.83,
+          "p50Ns": 92459,
+          "p95Ns": 93083,
+          "p99Ns": 93292,
+          "opsPerSec": 10823.0,
+          "notes": "3xN lookups"
+        },
+        {
+          "name": "mutate ModelMap items (N=100)",
+          "avgNs": 62758.2,
+          "p50Ns": 62750,
+          "p95Ns": 63542,
+          "p99Ns": 63667,
+          "opsPerSec": 15927.8,
+          "notes": "N handle bumps"
+        },
+        {
+          "name": "persist save archive (N=100)",
+          "avgNs": 66402.73,
+          "p50Ns": 66500,
+          "p95Ns": 67167,
+          "p99Ns": 67542,
+          "opsPerSec": 15053.94,
+          "notes": "archive=5748B"
+        },
+        {
+          "name": "fill List+Map+Set (N=500)",
+          "avgNs": 1586704.1,
+          "p50Ns": 1591500,
+          "p95Ns": 1606750,
+          "p99Ns": 1606750,
+          "opsPerSec": 630.22,
+          "notes": "3xN inserts"
+        },
+        {
+          "name": "lookup List+Map+Set (N=500)",
+          "avgNs": 472837.43,
+          "p50Ns": 472542,
+          "p95Ns": 479666,
+          "p99Ns": 480750,
+          "opsPerSec": 2114.75,
+          "notes": "3xN lookups"
+        },
+        {
+          "name": "mutate ModelMap items (N=500)",
+          "avgNs": 318416.6,
+          "p50Ns": 318458,
+          "p95Ns": 320833,
+          "p99Ns": 321000,
+          "opsPerSec": 3140.29,
+          "notes": "N handle bumps"
+        },
+        {
+          "name": "persist save archive (N=500)",
+          "avgNs": 308724.93,
+          "p50Ns": 308291,
+          "p95Ns": 310917,
+          "p99Ns": 311041,
+          "opsPerSec": 3238.9,
+          "notes": "archive=28148B"
+        }
+      ]
+    },
+    {
+      "id": "dim_5",
+      "title": "5. Type-Erased Generic Signal<T> & Cow<'static, [T]> Hot Path",
+      "rows": [
+        {
+          "name": "Cow::Borrowed([i32; 64]) sum",
+          "avgNs": 2992.4,
+          "p50Ns": 3000,
+          "p95Ns": 3083,
+          "p99Ns": 3125,
+          "opsPerSec": 331959.35,
+          "notes": "0 allocs (0B) live=+0"
+        },
+        {
+          "name": "Cow::Owned(Vec 64) build+sum",
+          "avgNs": 11734.16,
+          "p50Ns": 11708,
+          "p95Ns": 12042,
+          "p99Ns": 12166,
+          "opsPerSec": 85102.15,
+          "notes": "0 allocs (0B) live=+0"
+        },
+        {
+          "name": "Signal<Gauge> 200x (set+get)",
+          "avgNs": 62414.16,
+          "p50Ns": 62250,
+          "p95Ns": 63417,
+          "p99Ns": 64042,
+          "opsPerSec": 16017.09,
+          "notes": "2 allocs (184B) net_live=+0 (+0B)"
+        }
+      ]
+    },
+    {
+      "id": "dim_6",
+      "title": "6. ECS 200-Entity Query + commands.set::<prop::P> & 64-Widget Local #[view]",
+      "rows": [
+        {
+          "name": "200 entities query+commands.set [vm]",
+          "avgNs": 278733.35,
+          "p50Ns": 277791,
+          "p95Ns": 284708,
+          "p99Ns": 301083,
+          "opsPerSec": 3587.44,
+          "notes": "0 allocs (0B)/step"
+        },
+        {
+          "name": "64x local #[view] FillPath [native]",
+          "avgNs": 85733.13,
+          "p50Ns": 85917,
+          "p95Ns": 87875,
+          "p99Ns": 98250,
+          "opsPerSec": 11661.13,
+          "notes": "0 allocs (0B)/frame"
+        },
+        {
+          "name": "64x local #[view] FillPath [vm]",
+          "avgNs": 108398.14,
+          "p50Ns": 108333,
+          "p95Ns": 109209,
+          "p99Ns": 110000,
+          "opsPerSec": 9223.64,
+          "notes": "1.26x vs native | 0 allocs (0B)/frame"
+        }
+      ]
+    },
+    {
+      "id": "dim_7",
+      "title": "7. Described Native #[compose(export)] prop!(T) & NativeAbi::put_ref",
+      "rows": [
+        {
+          "name": "native compose prop!(i32) + put_ref",
+          "avgNs": 41004.06,
+          "p50Ns": 40875,
+          "p95Ns": 41834,
+          "p99Ns": 44209,
+          "opsPerSec": 24375.2,
+          "notes": "0 allocs (0B)/step net_live=+0"
+        }
+      ]
+    },
+    {
+      "id": "dim_8",
+      "title": "8. Atomic Hot-Reload Churn Stress (200 Consecutive v1 <-> v2 Reloads)",
+      "rows": [
+        {
+          "name": "atomic hot-reload + step (180x)",
+          "avgNs": 55886.57,
+          "p50Ns": 55875,
+          "p95Ns": 56666,
+          "p99Ns": 57500,
+          "opsPerSec": 17886.13,
+          "notes": "net_live=+1804 (+108B) [+10.02 allocs, +0.6B / reload]"
+        }
+      ]
+    },
+    {
+      "id": "dim_9",
+      "title": "9. Adversarial Trap Stress (Fuel Exhaustion, OOB Slice, Heap Budget)",
+      "rows": [
+        {
+          "name": "trap: OutOfFuel (10k fuel, 500x)",
+          "avgNs": 9123.35,
+          "p50Ns": 9083,
+          "p95Ns": 9583,
+          "p99Ns": 9709,
+          "opsPerSec": 109389.23,
+          "notes": "net_live=+0 (+0B)"
+        },
+        {
+          "name": "trap: OutOfBounds (500x)",
+          "avgNs": 293.08,
+          "p50Ns": 292,
+          "p95Ns": 334,
+          "p99Ns": 375,
+          "opsPerSec": 3215434.08,
+          "notes": "net_live=+0 (+0B)"
+        },
+        {
+          "name": "trap: HeapBudget (4KB cap, 500x)",
+          "avgNs": 61840.84,
+          "p50Ns": 61667,
+          "p95Ns": 62708,
+          "p99Ns": 64375,
+          "opsPerSec": 16165.71,
+          "notes": "net_live=+0 (+0B)"
+        }
+      ]
+    }
+  ]
+}

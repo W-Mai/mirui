@@ -91,26 +91,36 @@ pub fn panel(state: model!(OrbitParityState)) -> Entity {
                     )
                 }
             }
-            Row (
+            Column (
                 grow: 1.0,
-                padding: 6,
+                padding: 8,
+                gap: 6,
                 justify: JustifyContent::SpaceBetween,
-                align: AlignItems::Center,
                 bg_color: Color::rgb(24, 27, 34),
                 border_radius: 6
             ) {
-                Text (
-                    capacity: 20,
-                    font_size: 12,
-                    text_color: Color::rgb(63, 185, 80),
-                    ${ format_args!("PWR {}%", state.power_pct()) }
-                )
-                Text (
-                    capacity: 16,
-                    font_size: 12,
-                    text_color: Color::rgb(144, 150, 164),
-                    ${ format_args!("F#{:04}", state.frame()) }
-                )
+                Row (justify: JustifyContent::SpaceBetween, align: AlignItems::Center) {
+                    Text ("POWER BUS", font_size: 10, text_color: Color::rgb(144, 150, 164))
+                    Text (
+                        capacity: 16,
+                        font_size: 12,
+                        text_color: Color::rgb(63, 185, 80),
+                        ${ format_args!("{}%", state.power_pct()) }
+                    )
+                }
+                Row (justify: JustifyContent::SpaceBetween, align: AlignItems::Center) {
+                    Text ("RUNTIME", font_size: 10, text_color: Color::rgb(144, 150, 164))
+                    Text ("MIRVM PARITY", font_size: 10, text_color: Color::rgb(111, 130, 255))
+                }
+                Row (justify: JustifyContent::SpaceBetween, align: AlignItems::Center) {
+                    Text ("FRAME", font_size: 10, text_color: Color::rgb(144, 150, 164))
+                    Text (
+                        capacity: 16,
+                        font_size: 12,
+                        text_color: Color::rgb(236, 238, 242),
+                        ${ format_args!("#{:04}", state.frame()) }
+                    )
+                }
             }
         }
     }

@@ -14,9 +14,10 @@ use mirui::render::font::FontStack;
 use mirui::render::raster::FillRule;
 use mirui::render::scene::Paint;
 use mirui::types::{Color, Dimension, Fixed, Point, Transform};
+use mirui::ui::dirty::Dirty;
 use mirui::ui::layout::Padding;
 use mirui::ui::widgets::lazy_list::CreateCell;
-use mirui::ui::widgets::{Canvas, LazyList, ParagraphStyle, TabContent, WidgetTransform};
+use mirui::ui::widgets::{Canvas, LazyList, ParagraphStyle, TabContent};
 use mirui_macros::{component, compose, event, model, system, ui, view};
 
 use crate::assets::{BenchTextures, FONT_DISPLAY_SDF, ui_font_stack};
@@ -202,7 +203,7 @@ pub fn run_orbit_cockpit(config: RunConfig, capture_snapshot: bool) -> VisualRun
             Column (grow: 1.0, padding: Padding::px(pad), gap: if compact { 4 } else { 8 }, bg_color: palette::BG_DEEP) {
                 // Header bar with live status pill
                 Row (width: Dimension::FULL, height: if compact { 16 } else { 26 }, justify: JustifyContent::SpaceBetween, align: AlignItems::Center) {
-                    Text ("ORBIT CONSOLE", font_size: if compact { 10 } else { 14 }, text_color: ColorToken::OnSurface, paragraph: ParagraphStyle::label_start())
+                    Text (if compact { "ORBIT" } else { "ORBIT CONSOLE" }, font_size: if compact { 10 } else { 14 }, text_color: ColorToken::OnSurface, paragraph: ParagraphStyle::label_start())
                     Row (
                         padding: Padding::hv_px(if compact { 5 } else { 8 }, 2),
                         gap: 4,
@@ -219,7 +220,7 @@ pub fn run_orbit_cockpit(config: RunConfig, capture_snapshot: bool) -> VisualRun
                             bg_color: ${ if m_dot.status_ok() { palette::ACCENT_MINT } else { palette::ACCENT_AMBER } }
                         )
                         Text (
-                            text: ${ if m_stat.status_ok() { "NOMINAL" } else { "TRIM" } },
+                            text: ${ if compact { if m_stat.status_ok() { "OK" } else { "TR" } } else if m_stat.status_ok() { "NOMINAL" } else { "TRIM" } },
                             font_size: if compact { 8 } else { 10 },
                             text_color: ColorToken::OnSurface,
                             paragraph: ParagraphStyle::label()
@@ -229,12 +230,12 @@ pub fn run_orbit_cockpit(config: RunConfig, capture_snapshot: bool) -> VisualRun
                 // Metric card grid (2x2 on Compact, 2x3 on Embedded/Rich)
                 Row (width: Dimension::FULL, gap: if compact { 4 } else { 8 }) {
                     Column (grow: 1.0, padding: Padding::px(if compact { 4 } else { 8 }), gap: 2, bg_color: palette::PANEL, border_radius: 8, border_width: 1, border_color: palette::BORDER) {
-                        Text ("ALTITUDE", font_size: if compact { 8 } else { 10 }, text_color: ColorToken::OnSurfaceVariant, paragraph: ParagraphStyle::label_start())
-                        Text (text: ${ format!("{}km", m_alt.altitude_km()) }, font_size: if compact { 12 } else { 18 }, font_stack: sdf_stack.clone(), text_color: ColorToken::Primary, paragraph: ParagraphStyle::label_start())
+                        Text (if compact { "ALT KM" } else { "ALTITUDE" }, font_size: if compact { 8 } else { 10 }, text_color: ColorToken::OnSurfaceVariant, paragraph: ParagraphStyle::label_start())
+                        Text (text: ${ if compact { format!("{}", m_alt.altitude_km()) } else { format!("{} KM", m_alt.altitude_km()) } }, font_size: if compact { 12 } else { 18 }, font_stack: sdf_stack.clone(), text_color: ColorToken::Primary, paragraph: ParagraphStyle::label_start())
                     }
                     Column (grow: 1.0, padding: Padding::px(if compact { 4 } else { 8 }), gap: 2, bg_color: palette::PANEL, border_radius: 8, border_width: 1, border_color: palette::BORDER) {
-                        Text ("VELOCITY", font_size: if compact { 8 } else { 10 }, text_color: ColorToken::OnSurfaceVariant, paragraph: ParagraphStyle::label_start())
-                        Text (text: ${ format!("{}m/s", m_vel.velocity_ms()) }, font_size: if compact { 12 } else { 18 }, font_stack: sdf_stack.clone(), text_color: ColorToken::Secondary, paragraph: ParagraphStyle::label_start())
+                        Text (if compact { "VEL M/S" } else { "VELOCITY" }, font_size: if compact { 8 } else { 10 }, text_color: ColorToken::OnSurfaceVariant, paragraph: ParagraphStyle::label_start())
+                        Text (text: ${ if compact { format!("{}", m_vel.velocity_ms()) } else { format!("{} M/S", m_vel.velocity_ms()) } }, font_size: if compact { 12 } else { 18 }, font_stack: sdf_stack.clone(), text_color: ColorToken::Secondary, paragraph: ParagraphStyle::label_start())
                     }
                     walk 0..(if compact { 0usize } else { 1usize }) with _p {
                         orbit_power_card (m_extra.clone(), sdf_stack.clone())
@@ -381,13 +382,25 @@ fn draw_dial_bezel_system(canvases: query!(mut Canvas, DialBezel)) {
 #[derive(Clone, Copy)]
 struct DialNeedleView {
     scale: Fixed,
+    sweep_deg: Fixed,
 }
 
-#[view(component = DialNeedleView, name = "DialNeedleView", priority = 25)]
+#[view(component = DialNeedleView, name = "DialNeedleView", priority = 60)]
 fn render_dial_needle(state: component!(), paint: paint!()) {
     let rect = paint.rect();
-    let local =
-        Transform::translate(rect.x, rect.y).compose(&Transform::scale(state.scale, state.scale));
+    let cx = rect.x + rect.w / 2;
+    let cy = rect.y + rect.h / 2;
+    // Arc starts at 150° (bottom-left) and sweeps clockwise by `sweep_deg`.
+    // PATH_DIAL_NEEDLE points straight up (-90° = 270°) with pivot at (12, 46), so rotating
+    // by `240° + sweep_deg` aligns the coral pointer directly with the live arc tip.
+    let rot_deg = Fixed::from_int(240) + state.sweep_deg;
+    let local = Transform::translate(cx, cy)
+        .compose(&Transform::rotate_deg(rot_deg))
+        .compose(&Transform::scale(state.scale, state.scale))
+        .compose(&Transform::translate(
+            Fixed::from_int(-12),
+            Fixed::from_int(-46),
+        ));
     let xform = paint.transform().compose(&local);
     let fill = Paint::Color(palette::ACCENT_CORAL);
     paint.draw(&DrawCommand::FillPath {
@@ -406,20 +419,16 @@ struct DialAngleRes(Fixed);
 fn sync_dial_system(
     angle: res!(DialAngleRes),
     bezels: query!(mut DialBezel),
-    needles: query!(mut WidgetTransform, DialNeedleView),
+    needles: query!(Entity, mut DialNeedleView),
+    commands: commands!(),
 ) {
     let deg = angle.0;
     for mut b in bezels {
         b.sweep_deg = deg;
     }
-    for (mut xf, needle) in needles {
-        // Needle local pivot is at (12 * scale, 46 * scale), pointing straight up at 0 deg.
-        let px = Fixed::from_int(12) * needle.scale;
-        let py = Fixed::from_int(46) * needle.scale;
-        let rot_deg = Fixed::from_int(-120) + deg;
-        xf.0 = Transform::translate(px, py)
-            .compose(&Transform::rotate_deg(rot_deg))
-            .compose(&Transform::translate(-px, -py));
+    for (entity, mut needle) in needles {
+        needle.sweep_deg = deg;
+        commands.insert(entity, Dirty);
     }
 }
 
@@ -446,13 +455,7 @@ pub fn run_chrono_dial(config: RunConfig, capture_snapshot: bool) -> VisualRunOu
     let dial_size = (w.min(h) - if compact { 8 } else { 28 }).max(96) as u16;
     let dial_x = (w - i32::from(dial_size)) / 2;
     let dial_y = (h - i32::from(dial_size)) / 2;
-    let needle_scale = Fixed::from_ratio(i32::from(dial_size), 140);
-    let needle_w = (Fixed::from_int(24) * needle_scale).to_int().max(12);
-    let needle_h = (Fixed::from_int(60) * needle_scale).to_int().max(30);
-    let pivot_x = (Fixed::from_int(12) * needle_scale).to_int();
-    let pivot_y = (Fixed::from_int(46) * needle_scale).to_int();
-    let needle_left = dial_x + i32::from(dial_size) / 2 - pivot_x;
-    let needle_top = dial_y + i32::from(dial_size) / 2 - pivot_y;
+    let needle_scale = Fixed::from_ratio(i32::from(dial_size), 130);
 
     let sdf_stack = FontStack::new(FONT_DISPLAY_SDF);
 
@@ -478,9 +481,8 @@ pub fn run_chrono_dial(config: RunConfig, capture_snapshot: bool) -> VisualRunOu
                 Canvas (left: dial_x, top: dial_y, width: i32::from(dial_size), height: i32::from(dial_size)) [
                     DialBezel { size: dial_size, sweep_deg: Fixed::from_int(120) }
                 ]
-                View (left: needle_left, top: needle_top, width: needle_w, height: needle_h) [
-                    WidgetTransform(Transform::IDENTITY),
-                    DialNeedleView { scale: needle_scale },
+                View (left: dial_x, top: dial_y, width: i32::from(dial_size), height: i32::from(dial_size)) [
+                    DialNeedleView { scale: needle_scale, sweep_deg: Fixed::from_int(120) },
                 ]
                 // Large scaled SDF center readout + translucent metric capsule
                 Column (
@@ -813,7 +815,8 @@ struct StageCard3D {
 fn animate_glass_3d_stage_system(
     tick: res!(OrbitTick),
     canvases: query!(mut Canvas, AuroraCanvas),
-    cards: query!(mut WidgetTransform3D, StageCard3D),
+    cards: query!(Entity, mut WidgetTransform3D, StageCard3D),
+    commands: commands!(),
 ) {
     let f = tick.0 as i32;
     for (mut canvas, cfg) in canvases {
@@ -833,7 +836,7 @@ fn animate_glass_3d_stage_system(
             canvas.fill_circle(cx, cy, Fixed::from_int((w.min(h) / 3).max(28)), color);
         }
     }
-    for (mut xf, card) in cards {
+    for (entity, mut xf, card) in cards {
         let base_deg = match card.index {
             0 => -28,
             1 => 0,
@@ -842,15 +845,12 @@ fn animate_glass_3d_stage_system(
         let wobble = (Fixed::sin_deg(Fixed::from_int((f * 6 + i32::from(card.index) * 50) % 360))
             * Fixed::from_int(14))
         .to_int();
-        let hx = Fixed::from_int(card.width / 2);
-        let hy = Fixed::from_int(card.height / 2);
-        let rot = Transform3D::rotate_y_perspective(
+        let _ = (card.width, card.height);
+        xf.0 = Transform3D::rotate_y_perspective(
             Fixed::from_int(base_deg + wobble),
             Fixed::from_int(460),
         );
-        xf.0 = Transform3D::translate(hx, hy)
-            .compose(&rot)
-            .compose(&Transform3D::translate(-hx, -hy));
+        commands.insert(entity, Dirty);
     }
 }
 

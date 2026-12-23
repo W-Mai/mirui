@@ -1,0 +1,1661 @@
+{
+  "benchmarks": [
+    {
+      "category": "core_ecs",
+      "id": "core_ecs_iter_mutate",
+      "pillar": "core_ecs",
+      "refUs": 500,
+      "snapshotFrame": 0,
+      "snippet": "let mut world = World::new();\nworld.insert_resource(TickCounter(0));\nfor i in 0..ITER_ENTITIES {\n    let e = world.spawn(Pos {\n        x: (i as i32) * 3,\n        y: (i as i32) * 5,\n    });\n    world.insert(\n        e,\n        Vel {\n            dx: (i as i32 & 7) - 3,\n            dy: ((i as i32 >> 1) & 7) - 3,\n        },\n    );\n    if i % 4 == 0 {\n        world.insert(e, ActiveFlag);\n    }\n}\n\nlet mut scheduler = SystemScheduler::new();\nscheduler.add(step_ecs_movers::system());\nscheduler.add(reduce_ecs_active::system());",
+      "sourceFile": "benchmarks/mirui-bench/src/core_ecs.rs",
+      "strongPerception": false,
+      "summaryEn": "200 entities multi-component query iteration, in-place mutation, and conditional deferred commands.",
+      "summaryZh": "固定 200 实体多组件查询遍历、原地变更与条件延迟命令提交，剥离渲染纯测 ECS 引擎。",
+      "throughputUnit": "M Entities/s",
+      "tierGate": "base",
+      "tiers": {
+        "compact": {
+          "dirtyAvgPx": 0.0,
+          "dirtyMaxPx": 0,
+          "dirtyRatio": 0.0,
+          "dirtyRects": []
+        },
+        "embedded": {
+          "dirtyAvgPx": 0.0,
+          "dirtyMaxPx": 0,
+          "dirtyRatio": 0.0,
+          "dirtyRects": []
+        },
+        "rich": {
+          "dirtyAvgPx": 0.0,
+          "dirtyMaxPx": 0,
+          "dirtyRatio": 0.0,
+          "dirtyRects": []
+        }
+      },
+      "titleEn": "ECS Multi-Component Query & Mutate",
+      "titleZh": "ECS 多组件查询与批量变更",
+      "visual": false
+    },
+    {
+      "category": "core_ecs",
+      "id": "core_ecs_spawn_despawn",
+      "pillar": "core_ecs",
+      "refUs": 1000,
+      "snapshotFrame": 0,
+      "snippet": "let mut world = World::new();\nlet root = world.spawn(Pos { x: 0, y: 0 });\nworld.insert(root, Children(Vec::with_capacity(CHURN_ENTITIES)));\nlet mut scratch: Vec<Entity> = Vec::with_capacity(CHURN_ENTITIES);\n\nlet run_cycle = |seed: u32| {\n    scratch.clear();\n    for i in 0..CHURN_ENTITIES {\n        let e = world.spawn(Pos {\n            x: (seed as i32).wrapping_add(i as i32),\n            y: i as i32,\n        });\n        world.insert(e, Vel { dx: 1, dy: -1 });\n        world.insert(e, Parent(root));\n        scratch.push(e);\n    }\n    if let Some(children) = world.get_mut::<Children>(root) {\n        children.0.extend_from_slice(&scratch);\n    }\n    for &e in &scratch {\n        world.despawn(e);\n    }\n    if let Some(children) = world.get_mut::<Children>(root) {\n        children.0.clear();\n    }\n    black_box(scratch.len());\n};",
+      "sourceFile": "benchmarks/mirui-bench/src/core_ecs.rs",
+      "strongPerception": false,
+      "summaryEn": "64-entity spawn, Parent/Children tree attachment, bulk despawn, and generation slot reuse with zero leak.",
+      "summaryZh": "每轮 64 实体批量创建、父子层级挂载、销毁与 generation 槽位回收，校验零泄漏。",
+      "throughputUnit": "k Entities/s",
+      "tierGate": "base",
+      "tiers": {
+        "compact": {
+          "dirtyAvgPx": 0.0,
+          "dirtyMaxPx": 0,
+          "dirtyRatio": 0.0,
+          "dirtyRects": []
+        },
+        "embedded": {
+          "dirtyAvgPx": 0.0,
+          "dirtyMaxPx": 0,
+          "dirtyRatio": 0.0,
+          "dirtyRects": []
+        },
+        "rich": {
+          "dirtyAvgPx": 0.0,
+          "dirtyMaxPx": 0,
+          "dirtyRatio": 0.0,
+          "dirtyRects": []
+        }
+      },
+      "titleEn": "ECS Entity Lifecycle & Hierarchy Churn",
+      "titleZh": "ECS 实体生命周期与层级周转",
+      "visual": false
+    },
+    {
+      "category": "core_ecs",
+      "id": "core_reactive_graph",
+      "pillar": "core_ecs",
+      "refUs": 400,
+      "snapshotFrame": 0,
+      "snippet": "// 4 roots + 16 layer-1 + 24 layer-2 + 16 layer-3 + 4 converging sinks = 64 reactive nodes.\nlet roots: Vec<Signal<i32>> = (0..4).map(|i| Signal::new(i + 1)).collect();\n\nlet layer1: Vec<Computed<i32>> = (0..16)\n    .map(|i| {\n        let a = roots[i % 4].clone();\n        let b = roots[(i + 1) % 4].clone();\n        Computed::new(move || a.get().wrapping_mul(3).wrapping_add(b.get()))\n    })\n    .collect();\n\nlet layer2: Vec<Computed<i32>> = (0..24)\n    .map(|i| {\n        let a = layer1[i % 16].clone();\n        let b = layer1[(i * 3 + 5) % 16].clone();\n        Computed::new(move || a.get().wrapping_add(b.get() >> 1))\n    })\n    .collect();\n\nlet layer3: Vec<Computed<i32>> = (0..16)\n    .map(|i| {\n        let a = layer2[i % 24].clone();\n        let b = layer2[(i + 8) % 24].clone();\n        Computed::new(move || a.get().wrapping_sub(b.get() & 0xFF))\n    })\n    .collect();\n\nlet sinks: Vec<Computed<i32>> = (0..4)\n    .map(|i| {\n        let a = layer3[i * 4].clone();\n        let b = layer3[i * 4 + 1].clone();\n        let c = layer3[i * 4 + 2].clone();\n        let d = layer3[i * 4 + 3].clone();\n        Computed::new(move || {\n            a.get()\n                .wrapping_add(b.get())\n                .wrapping_add(c.get())\n                .wrapping_add(d.get())\n        })\n    })\n    .collect();\n\nlet observed = Rc::new(Cell::new(0i32));\nlet observed_ref = observed.clone();\nlet sink0 = sinks[0].clone();\nlet sink1 = sinks[1].clone();\nlet sink2 = sinks[2].clone();\nlet sink3 = sinks[3].clone();\nlet _effect = Effect::new(move || {\n    let total = sink0\n        .get()\n        .wrapping_add(sink1.get())\n        .wrapping_add(sink2.get())\n        .wrapping_add(sink3.get());\n    observed_ref.set(total);\n});",
+      "sourceFile": "benchmarks/mirui-bench/src/core_ecs.rs",
+      "strongPerception": false,
+      "summaryEn": "4-layer 64-node Signal -> Computed -> converging Computed glitch-free topological flush.",
+      "summaryZh": "4 层 64 节点钻石 DAG 拓扑扇出与汇聚传播，验证无毛刺刷新与零热分配。",
+      "throughputUnit": "k Nodes/s",
+      "tierGate": "base",
+      "tiers": {
+        "compact": {
+          "dirtyAvgPx": 0.0,
+          "dirtyMaxPx": 0,
+          "dirtyRatio": 0.0,
+          "dirtyRects": []
+        },
+        "embedded": {
+          "dirtyAvgPx": 0.0,
+          "dirtyMaxPx": 0,
+          "dirtyRatio": 0.0,
+          "dirtyRects": []
+        },
+        "rich": {
+          "dirtyAvgPx": 0.0,
+          "dirtyMaxPx": 0,
+          "dirtyRatio": 0.0,
+          "dirtyRects": []
+        }
+      },
+      "titleEn": "Reactive Diamond DAG Propagation",
+      "titleZh": "响应式钻石图扇出传播",
+      "visual": false
+    },
+    {
+      "category": "core_ecs",
+      "id": "core_event_and_anim",
+      "pillar": "core_ecs",
+      "refUs": 600,
+      "snapshotFrame": 0,
+      "snippet": "let mut app = App::headless(16, 16);\napp.add_resource(MonoClock::manual(0));\nlet counters = app\n    .add_model(EventAnimCounters {\n        timers: 0,\n        events: 0,\n        target: None,\n    })\n    .finish();\nlet root = app.spawn_root().id();\nlet listener_model = counters.clone();\napp.compose(root, move |cx| {\n    ui! {\n        View (width: 0, height: 0) {\n            walk 0..8usize with _i {\n                View (width: 0, height: 0) [PulseTarget] on PulseEvent::EVENT(on_pulse_event::callback(listener_model.clone()))\n            }\n        }\n    }\n});\nif let Some((target, _)) = app.world.query::<PulseTarget>().iter().next() {\n    counters.set_target(target);\n}\nfor _ in 0..8 {\n    app.add_timer(bench_pulse_timer::timer(counters.clone()));\n}\n// Settle initial empty frame so steady-state ticks stay 0px dirty (no layout/render work).\nlet _ = app.try_step();\nlet _ = app.try_step();\n\nlet mut springs: Vec<Spring> = (0..SPRING_COUNT)\n    .map(|i| {\n        Spring::preset(\n            Fixed::ZERO,\n            Fixed::from_int(100 + (i as i32) * 3),\n            SpringConfig {\n                duration_ms: 360,\n                bounce: Fixed::from_ratio(2, 10),\n            },\n        )\n    })\n    .collect();",
+      "sourceFile": "benchmarks/mirui-bench/src/core_ecs.rs",
+      "strongPerception": false,
+      "summaryEn": "64 concurrent springs, periodic timers, and entity event bubbling without layout or rendering.",
+      "summaryZh": "零渲染纯测 64 路并发弹簧步进、定时器触发与事件冒泡派发吞吐上限。",
+      "throughputUnit": "k Ops/s",
+      "tierGate": "base",
+      "tiers": {
+        "compact": {
+          "dirtyAvgPx": 0.0,
+          "dirtyMaxPx": 0,
+          "dirtyRatio": 0.0,
+          "dirtyRects": []
+        },
+        "embedded": {
+          "dirtyAvgPx": 0.0,
+          "dirtyMaxPx": 0,
+          "dirtyRatio": 0.0,
+          "dirtyRects": []
+        },
+        "rich": {
+          "dirtyAvgPx": 0.0,
+          "dirtyMaxPx": 0,
+          "dirtyRatio": 0.0,
+          "dirtyRects": []
+        }
+      },
+      "titleEn": "Spring Physics, Timers & Event Dispatch",
+      "titleZh": "64 路弹簧、定时器与事件管线",
+      "visual": false
+    },
+    {
+      "category": "graphics",
+      "id": "cap_rect_fill_blend",
+      "pillar": "graphics",
+      "refUs": 12000,
+      "snapshotFrame": 12,
+      "snippet": "app.add_resource(FrameDriver { frame: 0 });\napp.add_system(animate_rect_grid_system::system());\nlet root = app.spawn_root().bg_color(palette::BG_DEEP).id();\napp.compose(root, move |cx| {\n    ui! {\n        Column (grow: 1.0, padding: Padding::px(pad), gap: 6, bg_color: palette::BG_DEEP) {\n            Row (width: Dimension::FULL, height: hdr_h, justify: JustifyContent::SpaceBetween, align: AlignItems::Center) {\n                Text (if cols <= 4 { \"RECT · FILL\" } else { \"RECT · ALPHA · BORDER\" }, font_size: if cols <= 4 { 9 } else { 13 }, text_color: ColorToken::OnSurface, paragraph: ParagraphStyle::label_start())\n                Text (\"FILL\", font_size: if cols <= 4 { 9 } else { 11 }, text_color: ColorToken::Primary, paragraph: ParagraphStyle::label_end())\n            }\n            Canvas (grow: 1.0, width: Dimension::FULL) [RectGridCanvas { cols, rows }]\n        }\n    }\n});",
+      "sourceFile": "benchmarks/mirui-bench/src/cap_graphics.rs",
+      "strongPerception": false,
+      "summaryEn": "Layered opaque fills, constant-alpha translucent tiles, and rounded stroke cards in a calibrated grid.",
+      "summaryZh": "轴对齐不透明填充、叠层半透明混合与圆角边框卡同帧对比，测算像素填充吞吐。",
+      "throughputUnit": "MPix/s",
+      "tierGate": "base",
+      "tiers": {
+        "compact": {
+          "dirtyAvgPx": 10904.0,
+          "dirtyMaxPx": 10904,
+          "dirtyRatio": 0.6655,
+          "dirtyRects": [
+            [
+              6,
+              28,
+              116,
+              94
+            ]
+          ],
+          "goldenFbHash": "95437f8e3ad32514",
+          "png": "/benchmarks/compact/cap_rect_fill_blend.png"
+        },
+        "embedded": {
+          "dirtyAvgPx": 103488.0,
+          "dirtyMaxPx": 103488,
+          "dirtyRatio": 0.7985,
+          "dirtyRects": [
+            [
+              12,
+              40,
+              336,
+              308
+            ]
+          ],
+          "goldenFbHash": "b5e7567089cdbcaf",
+          "png": "/benchmarks/embedded/cap_rect_fill_blend.png"
+        },
+        "rich": {
+          "dirtyAvgPx": 319488.0,
+          "dirtyMaxPx": 319488,
+          "dirtyRatio": 0.832,
+          "dirtyRects": [
+            [
+              16,
+              48,
+              768,
+              416
+            ]
+          ],
+          "goldenFbHash": "b2a0cb91b90c2cbb",
+          "png": "/benchmarks/rich/cap_rect_fill_blend.png"
+        }
+      },
+      "titleEn": "Rect Fill, Alpha Blend & Rounded Border",
+      "titleZh": "矩形填充、半透明混合与圆角描边",
+      "visual": true
+    },
+    {
+      "category": "graphics",
+      "id": "cap_lines_polylines",
+      "pillar": "graphics",
+      "refUs": 14000,
+      "snapshotFrame": 12,
+      "snippet": "app.add_resource(FrameDriver { frame: 0 });\napp.add_system(animate_lines_system::system());\nlet root = app.spawn_root().bg_color(palette::BG_DEEP).id();\napp.compose(root, move |cx| {\n    ui! {\n        Column (grow: 1.0, padding: Padding::px(pad), gap: 6, bg_color: palette::BG_DEEP) {\n            Row (width: Dimension::FULL, height: hdr_h, justify: JustifyContent::SpaceBetween, align: AlignItems::Center) {\n                Text (if rays <= 24 { \"LINES · WAVE\" } else { \"LINES · POLYLINES\" }, font_size: if rays <= 24 { 9 } else { 13 }, text_color: ColorToken::OnSurface, paragraph: ParagraphStyle::label_start())\n                Text (\"AA\", font_size: if rays <= 24 { 9 } else { 11 }, text_color: ColorToken::Secondary, paragraph: ParagraphStyle::label_end())\n            }\n            Canvas (grow: 1.0, width: Dimension::FULL, bg_color: palette::PANEL, border_radius: 8) [\n                LinesCanvas { rays, segments, width: cw, height: ch }\n            ]\n        }\n    }\n});",
+      "sourceFile": "benchmarks/mirui-bench/src/cap_graphics.rs",
+      "strongPerception": false,
+      "summaryEn": "Radial multi-angle starburst vectors plus dual 64-segment animated oscilloscope polylines.",
+      "summaryZh": "多角度放射星芒与双轨 64 段动态示波器折线，压测抗锯齿直线光栅速度。",
+      "throughputUnit": "kLines/s",
+      "tierGate": "base",
+      "tiers": {
+        "compact": {
+          "dirtyAvgPx": 10904.0,
+          "dirtyMaxPx": 10904,
+          "dirtyRatio": 0.6655,
+          "dirtyRects": [
+            [
+              6,
+              28,
+              116,
+              94
+            ]
+          ],
+          "goldenFbHash": "486a51d89638dd7d",
+          "png": "/benchmarks/compact/cap_lines_polylines.png"
+        },
+        "embedded": {
+          "dirtyAvgPx": 103488.0,
+          "dirtyMaxPx": 103488,
+          "dirtyRatio": 0.7985,
+          "dirtyRects": [
+            [
+              12,
+              40,
+              336,
+              308
+            ]
+          ],
+          "goldenFbHash": "25432212a84dab5e",
+          "png": "/benchmarks/embedded/cap_lines_polylines.png"
+        },
+        "rich": {
+          "dirtyAvgPx": 332128.0,
+          "dirtyMaxPx": 332128,
+          "dirtyRatio": 0.8649,
+          "dirtyRects": [
+            [
+              12,
+              40,
+              776,
+              428
+            ]
+          ],
+          "goldenFbHash": "e65b394482f4f9c4",
+          "png": "/benchmarks/rich/cap_lines_polylines.png"
+        }
+      },
+      "titleEn": "Anti-Aliased Lines & Dynamic Polylines",
+      "titleZh": "抗锯齿直线星芒与动态折线",
+      "visual": true
+    },
+    {
+      "category": "graphics",
+      "id": "cap_arcs_circles",
+      "pillar": "graphics",
+      "refUs": 16667,
+      "snapshotFrame": 14,
+      "snippet": "app.add_resource(FrameDriver { frame: 0 });\napp.add_system(animate_arcs_system::system());\nlet root = app.spawn_root().bg_color(palette::BG_DEEP).id();\napp.compose(root, move |cx| {\n    ui! {\n        Column (grow: 1.0, padding: Padding::px(pad), gap: 6, bg_color: palette::BG_DEEP) {\n            Row (width: Dimension::FULL, height: hdr_h, justify: JustifyContent::SpaceBetween, align: AlignItems::Center) {\n                Text (if rings <= 6 { \"ARCS\" } else { \"ARCS · RINGS\" }, font_size: if rings <= 6 { 9 } else { 13 }, text_color: ColorToken::OnSurface, paragraph: ParagraphStyle::label_start())\n                Text (\"ANALYTIC\", font_size: if rings <= 6 { 9 } else { 11 }, text_color: ColorToken::Primary, paragraph: ParagraphStyle::label_end())\n            }\n            Canvas (grow: 1.0, width: Dimension::FULL, bg_color: palette::PANEL, border_radius: 8) [\n                ArcsCanvas { rings, width: cw, height: ch }\n            ]\n        }\n    }\n});",
+      "sourceFile": "benchmarks/mirui-bench/src/cap_graphics.rs",
+      "strongPerception": false,
+      "summaryEn": "Concentric variable-stroke analytic arcs and circles sweeping smoothly across angular spans.",
+      "summaryZh": "多线宽同心解析圆弧与圆环连续扫角绘制，压测无分支弧段抗锯齿光栅器。",
+      "throughputUnit": "kArcs/s",
+      "tierGate": "base",
+      "tiers": {
+        "compact": {
+          "dirtyAvgPx": 10904.0,
+          "dirtyMaxPx": 10904,
+          "dirtyRatio": 0.6655,
+          "dirtyRects": [
+            [
+              6,
+              28,
+              116,
+              94
+            ]
+          ],
+          "goldenFbHash": "e53f5e1fc2934bee",
+          "png": "/benchmarks/compact/cap_arcs_circles.png"
+        },
+        "embedded": {
+          "dirtyAvgPx": 103488.0,
+          "dirtyMaxPx": 103488,
+          "dirtyRatio": 0.7985,
+          "dirtyRects": [
+            [
+              12,
+              40,
+              336,
+              308
+            ]
+          ],
+          "goldenFbHash": "d3fbd249a9990007",
+          "png": "/benchmarks/embedded/cap_arcs_circles.png"
+        },
+        "rich": {
+          "dirtyAvgPx": 332128.0,
+          "dirtyMaxPx": 332128,
+          "dirtyRatio": 0.8649,
+          "dirtyRects": [
+            [
+              12,
+              40,
+              776,
+              428
+            ]
+          ],
+          "goldenFbHash": "e1cdfa7080a9afa2",
+          "png": "/benchmarks/rich/cap_arcs_circles.png"
+        }
+      },
+      "titleEn": "Analytic Arcs & Concentric Rings",
+      "titleZh": "解析圆弧与同心刻度环",
+      "visual": true
+    },
+    {
+      "category": "graphics",
+      "id": "cap_vector_paths",
+      "pillar": "graphics",
+      "refUs": 16667,
+      "snapshotFrame": 12,
+      "snippet": "app.with_widget(render_vector_matrix::view());\napp.add_resource(FrameDriver { frame: 0 });\napp.add_system(step_vector_matrix_system::system());\nlet root = app.spawn_root().bg_color(palette::BG_DEEP).id();\napp.compose(root, move |cx| {\n    ui! {\n        Column (grow: 1.0, padding: Padding::px(pad), gap: 6, bg_color: palette::BG_DEEP) {\n            Row (width: Dimension::FULL, height: hdr_h, justify: JustifyContent::SpaceBetween, align: AlignItems::Center) {\n                Text (if cols <= 4 { \"PATHS · AET\" } else { \"VECTOR PATHS · AET\" }, font_size: if cols <= 4 { 9 } else { 13 }, text_color: ColorToken::OnSurface, paragraph: ParagraphStyle::label_start())\n                Text (\"BEZIER\", font_size: if cols <= 4 { 9 } else { 11 }, text_color: ColorToken::Tertiary, paragraph: ParagraphStyle::label_end())\n            }\n            View (grow: 1.0, width: Dimension::FULL, bg_color: palette::PANEL, border_radius: 8) [\n                VectorGlyphMatrix { cols, rows, phase: 0 }\n            ]\n        }\n    }\n});",
+      "sourceFile": "benchmarks/mirui-bench/src/cap_graphics.rs",
+      "strongPerception": false,
+      "summaryEn": "Static compile-time Bezier paths and geometric emblems animated through affine transforms.",
+      "summaryZh": "编译期常量贝塞尔路径与矢量图标阵列动态重绘，直击 AET 边表与扫描线累加器。",
+      "throughputUnit": "kPaths/s",
+      "tierGate": "base",
+      "tiers": {
+        "compact": {
+          "dirtyAvgPx": 10904.0,
+          "dirtyMaxPx": 10904,
+          "dirtyRatio": 0.6655,
+          "dirtyRects": [
+            [
+              6,
+              28,
+              116,
+              94
+            ]
+          ],
+          "goldenFbHash": "6c83212aec81a4d0",
+          "png": "/benchmarks/compact/cap_vector_paths.png"
+        },
+        "embedded": {
+          "dirtyAvgPx": 103488.0,
+          "dirtyMaxPx": 103488,
+          "dirtyRatio": 0.7985,
+          "dirtyRects": [
+            [
+              12,
+              40,
+              336,
+              308
+            ]
+          ],
+          "goldenFbHash": "0a2f4ec55a3e020b",
+          "png": "/benchmarks/embedded/cap_vector_paths.png"
+        },
+        "rich": {
+          "dirtyAvgPx": 319488.0,
+          "dirtyMaxPx": 319488,
+          "dirtyRatio": 0.832,
+          "dirtyRects": [
+            [
+              16,
+              48,
+              768,
+              416
+            ]
+          ],
+          "goldenFbHash": "75f71a599eb44665",
+          "png": "/benchmarks/rich/cap_vector_paths.png"
+        }
+      },
+      "titleEn": "Vector Path Rasterization (AET)",
+      "titleZh": "矢量路径光栅化（AET）",
+      "visual": true
+    },
+    {
+      "category": "graphics",
+      "id": "cap_image_blit",
+      "pillar": "graphics",
+      "refUs": 10000,
+      "snapshotFrame": 10,
+      "snippet": "app.with_widget(render_repaletted_emblem::view());\napp.add_resource(FrameDriver { frame: 0 });\napp.add_system(slide_sprites_system::system());\nlet root = app.spawn_root().bg_color(palette::BG_DEEP).id();\nlet radar = tex.radar_rgb565.clone();\nlet orb = tex.orb_rgba8888.clone();\nlet bezel = tex.bezel_9slice.clone();\nlet emblem = tex.emblem_i4.clone();\nlet repalette_src = tex.emblem_i4.clone();\napp.compose(root, move |cx| {\n    ui! {\n        Column (grow: 1.0, padding: Padding::px(pad), gap: if compact { 4 } else { 8 }, bg_color: palette::BG_DEEP) {\n            Row (width: Dimension::FULL, height: hdr_h, justify: JustifyContent::SpaceBetween, align: AlignItems::Center) {\n                Text (if compact { \"BLIT · I4\" } else { \"BLIT · 9SLICE · I4\" }, font_size: if compact { 9 } else { 13 }, text_color: ColorToken::OnSurface, paragraph: ParagraphStyle::label_start())\n                Text (\"1:1\", font_size: if compact { 9 } else { 11 }, text_color: ColorToken::Success, paragraph: ParagraphStyle::label_end())\n            }\n            // Row 1: Opaque RGB565 fast-blit radar tiles + RGBA8888 alpha orbs\n            Row (width: Dimension::FULL, height: if compact { 48 } else { 76 }, gap: if compact { 4 } else { 10 }, align: AlignItems::Center, justify: JustifyContent::SpaceAround) {\n                walk 0..repeat_count with i {\n                    Image (src: radar.clone(), width: if compact { 42 } else { 64 }, height: if compact { 42 } else { 64 }) [\n                        WidgetTransform(Transform::IDENTITY),\n                        BlitSlide(i as u8),\n                    ]\n                    Image (src: orb.clone(), width: if compact { 36 } else { 48 }, height: if compact { 36 } else { 48 }) [\n                        WidgetTransform(Transform::IDENTITY),\n                        BlitSlide((i + 1) as u8),\n                    ]\n                }\n            }\n            // Row 2: NineSlice chamfered bezel + I4 original & zero-copy repaletted emblems\n            Row (width: Dimension::FULL, grow: 1.0, gap: if compact { 4 } else { 10 }, align: AlignItems::Center) {\n                Image (\n                    src: bezel.clone(),\n                    grow: 1.0,\n                    height: if compact { 36 } else { 64 },\n                    mode: ImageMode::NineSlice(NineSlice::px(7))\n                ) [WidgetTransform(Transform::IDENTITY), BlitSlide(2)]\n                Image (src: emblem.clone(), width: 32, height: 32) [\n                    WidgetTransform(Transform::IDENTITY),\n                    BlitSlide(3),\n                ]\n                View (width: 32, height: 32) [\n                    RepalettedEmblem { source: repalette_src.clone() },\n                    WidgetTransform(Transform::IDENTITY),\n                    BlitSlide(4),\n                ]\n            }\n            // Row 3 (Embedded/Rich): ImageMode::Repeat tiled strip\n            walk 0..(if compact { 0usize } else { 1usize }) with _row {\n                Image (\n                    src: emblem.clone(),\n                    width: Dimension::FULL,\n                    height: 64,\n                    mode: ImageMode::repeat()\n                ) [WidgetTransform(Transform::IDENTITY), BlitSlide(5)]\n            }\n        }\n    }\n});",
+      "sourceFile": "benchmarks/mirui-bench/src/cap_graphics.rs",
+      "strongPerception": false,
+      "summaryEn": "Opaque RGB565 fast blit, RGBA8888 alpha sprites, NineSlice bezel, tiled Repeat, and repaletted I4 emblem.",
+      "summaryZh": "覆盖 RGB565 快路径、RGBA8888 透明混合、NineSlice 九宫格、平铺与 I4 索引重映射。",
+      "throughputUnit": "MPix/s",
+      "tierGate": "base",
+      "tiers": {
+        "compact": {
+          "dirtyAvgPx": 10130.8,
+          "dirtyMaxPx": 11648,
+          "dirtyRatio": 0.6183,
+          "dirtyRects": [
+            [
+              4,
+              21,
+              116,
+              98
+            ]
+          ],
+          "goldenFbHash": "d3817f6341cbd222",
+          "png": "/benchmarks/compact/cap_image_blit.png"
+        },
+        "embedded": {
+          "dirtyAvgPx": 70216.3,
+          "dirtyMaxPx": 80978,
+          "dirtyRatio": 0.5418,
+          "dirtyRects": [
+            [
+              14,
+              44,
+              156,
+              71
+            ],
+            [
+              198,
+              49,
+              142,
+              65
+            ],
+            [
+              11,
+              170,
+              338,
+              176
+            ]
+          ],
+          "goldenFbHash": "85bf5dd48c51daff",
+          "png": "/benchmarks/embedded/cap_image_blit.png"
+        },
+        "rich": {
+          "dirtyAvgPx": 157254.0,
+          "dirtyMaxPx": 160159,
+          "dirtyRatio": 0.4095,
+          "dirtyRects": [
+            [
+              12,
+              44,
+              767,
+              71
+            ],
+            [
+              16,
+              225,
+              772,
+              71
+            ],
+            [
+              7,
+              407,
+              778,
+              65
+            ]
+          ],
+          "goldenFbHash": "ec3d2e357e1b466e",
+          "png": "/benchmarks/rich/cap_image_blit.png"
+        }
+      },
+      "titleEn": "1:1 Image Blit, NineSlice, Repeat & I4",
+      "titleZh": "1:1 贴图、九宫格、平铺与索引色板",
+      "visual": true
+    },
+    {
+      "category": "graphics",
+      "id": "cap_image_rotate_scale",
+      "pillar": "graphics",
+      "refUs": 16667,
+      "snapshotFrame": 14,
+      "snippet": "app.add_resource(FrameDriver { frame: 0 });\napp.add_system(spin_sprites_system::system());\nlet root = app.spawn_root().bg_color(palette::BG_DEEP).id();\napp.compose(root, move |cx| {\n    ui! {\n        Column (grow: 1.0, padding: Padding::px(pad), gap: 6, bg_color: palette::BG_DEEP) {\n            Row (width: Dimension::FULL, height: hdr_h, justify: JustifyContent::SpaceBetween, align: AlignItems::Center) {\n                Text (if cols <= 2 { \"2D XFORM\" } else { \"2D ROTATE · SCALE\" }, font_size: if cols <= 2 { 9 } else { 13 }, text_color: ColorToken::OnSurface, paragraph: ParagraphStyle::label_start())\n                Text (\"0.65-1.45x\", font_size: if cols <= 2 { 8 } else { 11 }, text_color: ColorToken::Primary, paragraph: ParagraphStyle::label_end())\n            }\n            Column (grow: 1.0, width: Dimension::FULL, justify: JustifyContent::SpaceAround, align: AlignItems::Center, bg_color: palette::PANEL, border_radius: 8) {\n                walk 0..rows with r {\n                    Row (width: Dimension::FULL, justify: JustifyContent::SpaceAround, align: AlignItems::Center) {\n                        walk 0..cols with c {\n                            Image (\n                                src: if (r * cols + c).is_multiple_of(2) {\n                                    tex.radar_rgb565.clone()\n                                } else {\n                                    tex.orb_rgba8888.clone()\n                                },\n                                width: sprite_sz,\n                                height: sprite_sz\n                            ) [\n                                WidgetTransform(Transform::IDENTITY),\n                                SpinSprite { index: (r * cols + c) as u8, size: sprite_sz },\n                            ]\n                        }\n                    }\n                }\n            }\n        }\n    }\n});",
+      "sourceFile": "benchmarks/mirui-bench/src/cap_graphics.rs",
+      "strongPerception": false,
+      "summaryEn": "MIRX textures continuously rotating 360 deg and scaling 0.65x-1.45x via fixed-point WidgetTransform.",
+      "summaryZh": "多张 MIRX 纹理持续 360° 旋转与 0.65×–1.45× 非整数缩放，压测定点仿射采样器。",
+      "throughputUnit": "MPix/s",
+      "tierGate": "base",
+      "tiers": {
+        "compact": {
+          "dirtyAvgPx": 11694.9,
+          "dirtyMaxPx": 14000,
+          "dirtyRatio": 0.7138,
+          "dirtyRects": [
+            [
+              5,
+              20,
+              116,
+              96
+            ]
+          ],
+          "goldenFbHash": "648ae5c0527ce327",
+          "png": "/benchmarks/compact/cap_image_rotate_scale.png"
+        },
+        "embedded": {
+          "dirtyAvgPx": 80540.5,
+          "dirtyMaxPx": 101757,
+          "dirtyRatio": 0.6215,
+          "dirtyRects": [
+            [
+              21,
+              46,
+              203,
+              298
+            ],
+            [
+              270,
+              69,
+              44,
+              45
+            ],
+            [
+              237,
+              139,
+              110,
+              183
+            ]
+          ],
+          "goldenFbHash": "4b04c9eaccb4861e",
+          "png": "/benchmarks/embedded/cap_image_rotate_scale.png"
+        },
+        "rich": {
+          "dirtyAvgPx": 257003.0,
+          "dirtyMaxPx": 297344,
+          "dirtyRatio": 0.6693,
+          "dirtyRects": [
+            [
+              541,
+              56,
+              240,
+              390
+            ],
+            [
+              19,
+              62,
+              122,
+              394
+            ],
+            [
+              163,
+              72,
+              90,
+              226
+            ],
+            [
+              308,
+              85,
+              188,
+              64
+            ],
+            [
+              306,
+              226,
+              188,
+              60
+            ],
+            [
+              170,
+              357,
+              320,
+              75
+            ]
+          ],
+          "goldenFbHash": "34275b71654014e6",
+          "png": "/benchmarks/rich/cap_image_rotate_scale.png"
+        }
+      },
+      "titleEn": "2D Image Rotation & Non-Integer Scale",
+      "titleZh": "图像 2D 任意角度旋转与缩放",
+      "visual": true
+    },
+    {
+      "category": "extended",
+      "id": "cap_transform_3d",
+      "pillar": "extended",
+      "refUs": 16667,
+      "snapshotFrame": 16,
+      "snippet": "app.add_resource(FrameDriver { frame: 0 });\napp.add_system(flip_3d_cards_system::system());\nlet root = app.spawn_root().bg_color(palette::BG_DEEP).id();\napp.compose(root, move |cx| {\n    ui! {\n        Column (grow: 1.0, padding: Padding::px(pad), gap: 10, bg_color: palette::BG_DEEP) {\n            Row (width: Dimension::FULL, height: 22, justify: JustifyContent::SpaceBetween, align: AlignItems::Center) {\n                Text (if count <= 2 { \"3D QUAD\" } else { \"3D PERSPECTIVE · QUAD\" }, font_size: if count <= 2 { 9 } else { 13 }, text_color: ColorToken::OnSurface, paragraph: ParagraphStyle::label_start())\n                Text (if count <= 2 { \"3D\" } else { \"PROJECTIVE\" }, font_size: if count <= 2 { 8 } else { 11 }, text_color: ColorToken::Tertiary, paragraph: ParagraphStyle::label_end())\n            }\n            Row (grow: 1.0, width: Dimension::FULL, justify: JustifyContent::SpaceAround, align: AlignItems::Center) {\n                walk 0..count with i {\n                    Column (\n                        width: card_w,\n                        height: card_h,\n                        padding: 8,\n                        gap: 8,\n                        align: AlignItems::Center,\n                        justify: JustifyContent::Center,\n                        bg_color: palette::PANEL_ELEVATED,\n                        border_radius: 10,\n                        border_width: 1,\n                        border_color: palette::ACCENT_BLUE\n                    ) [\n                        WidgetTransform3D(Transform3D::IDENTITY),\n                        Card3D { index: i as u8, width: card_w, height: card_h },\n                    ] {\n                        Image (src: tex.radar_rgb565.clone(), width: (card_w - 20).max(24), height: (card_w - 20).max(24))\n                        walk 0..(if count > 2 { 1usize } else { 0usize }) with _lbl {\n                            Text (\"NODE 3D\", font_size: 11, text_color: ColorToken::OnSurface, paragraph: ParagraphStyle::label())\n                        }\n                    }\n                }\n            }\n        }\n    }\n});",
+      "sourceFile": "benchmarks/mirui-bench/src/cap_graphics.rs",
+      "strongPerception": false,
+      "summaryEn": "Textured cards rotating around X/Y axes with perspective projection via WidgetTransform3D.",
+      "summaryZh": "多张贴图面板经 WidgetTransform3D 持续透视翻转，衡量透视光栅与抗锯齿吞吐。",
+      "throughputUnit": "MPix/s",
+      "tierGate": "tier-projective",
+      "tiers": {
+        "compact": {
+          "dirtyAvgPx": 7080.2,
+          "dirtyMaxPx": 7208,
+          "dirtyRatio": 0.4321,
+          "dirtyRects": [
+            [
+              13,
+              46,
+              105,
+              68
+            ]
+          ],
+          "goldenFbHash": "0e14b316d4d3281a",
+          "png": "/benchmarks/compact/cap_transform_3d.png"
+        },
+        "embedded": {
+          "dirtyAvgPx": 50215.6,
+          "dirtyMaxPx": 52323,
+          "dirtyRatio": 0.3875,
+          "dirtyRects": [
+            [
+              28,
+              113,
+              299,
+              163
+            ]
+          ],
+          "goldenFbHash": "bfe447e415e3c4fd",
+          "png": "/benchmarks/embedded/cap_transform_3d.png"
+        },
+        "rich": {
+          "dirtyAvgPx": 200742.8,
+          "dirtyMaxPx": 210102,
+          "dirtyRatio": 0.5228,
+          "dirtyRects": [
+            [
+              40,
+              114,
+              727,
+              275
+            ]
+          ],
+          "goldenFbHash": "dcddf4775a88583d",
+          "png": "/benchmarks/rich/cap_transform_3d.png"
+        }
+      },
+      "titleEn": "3D Perspective Cards (Projective)",
+      "titleZh": "3D 透视翻转面板（Projective）",
+      "visual": true
+    },
+    {
+      "category": "text_layout",
+      "id": "cap_text_layout",
+      "pillar": "text_layout",
+      "refUs": 8000,
+      "snapshotFrame": 12,
+      "snippet": "let state = app.add_model(ReflowState { box_width: max_w }).finish();\nlet root = app.spawn_root().bg_color(palette::BG_DEEP).id();\nlet model = state.clone();\napp.compose(root, move |cx| {\n    ui! {\n        Column (grow: 1.0, padding: Padding::px(if compact { 6 } else { 14 }), gap: if compact { 4 } else { 10 }, bg_color: palette::BG_DEEP) {\n            Row (width: Dimension::FULL, height: if compact { 14 } else { 22 }, justify: JustifyContent::SpaceBetween, align: AlignItems::Center) {\n                Text (if compact { \"REFLOW\" } else { \"TEXTFLOW · REFLOW\" }, font_size: if compact { 9 } else { 13 }, text_color: ColorToken::OnSurface, paragraph: ParagraphStyle::label_start())\n                Text (\"WRAP\", font_size: if compact { 8 } else { 11 }, text_color: ColorToken::Secondary, paragraph: ParagraphStyle::label_end())\n            }\n            Column (\n                width: ${ Dimension::px(model.box_width()) },\n                grow: 1.0,\n                padding: Padding::px(if compact { 6 } else { 12 }),\n                gap: if compact { 4 } else { 10 },\n                bg_color: palette::PANEL,\n                border_radius: 8,\n                border_width: 1,\n                border_color: palette::BORDER\n            ) {\n                Text (\n                    PROSE_A,\n                    width: Dimension::FULL,\n                    font_size: if compact { 11 } else { 15 },\n                    font_stack: stack.clone(),\n                    text_color: ColorToken::OnSurface,\n                    paragraph: wrap_style.clone()\n                )\n                walk 0..(if compact { 0usize } else { 1usize }) with _b {\n                    Text (\n                        PROSE_B,\n                        width: Dimension::FULL,\n                        font_size: 14,\n                        font_stack: stack.clone(),\n                        text_color: ColorToken::OnSurfaceVariant,\n                        paragraph: wrap_style.clone()\n                    )\n                }\n            }\n        }\n    }\n});",
+      "sourceFile": "benchmarks/mirui-bench/src/cap_text_layout.rs",
+      "strongPerception": false,
+      "summaryEn": "Mixed prose continuously reflowed across oscillating container widths with word wrap and ellipsis.",
+      "summaryZh": "连续变化容器宽度触发 textflow 自动折行与省略截断，分离冷排与缓存热命中耗时。",
+      "throughputUnit": "kChars/s",
+      "tierGate": "base",
+      "tiers": {
+        "compact": {
+          "dirtyAvgPx": 9292.9,
+          "dirtyMaxPx": 11368,
+          "dirtyRatio": 0.5672,
+          "dirtyRects": [
+            [
+              6,
+              24,
+              95,
+              98
+            ]
+          ],
+          "goldenFbHash": "d78efdc57d8c3617",
+          "png": "/benchmarks/compact/cap_text_layout.png"
+        },
+        "embedded": {
+          "dirtyAvgPx": 79650.0,
+          "dirtyMaxPx": 99600,
+          "dirtyRatio": 0.6146,
+          "dirtyRects": [
+            [
+              14,
+              46,
+              318,
+              300
+            ]
+          ],
+          "goldenFbHash": "7fa8c3e30d8f3c6f",
+          "png": "/benchmarks/embedded/cap_text_layout.png"
+        },
+        "rich": {
+          "dirtyAvgPx": 275808.8,
+          "dirtyMaxPx": 322980,
+          "dirtyRatio": 0.7183,
+          "dirtyRects": [
+            [
+              14,
+              46,
+              587,
+              420
+            ]
+          ],
+          "goldenFbHash": "99b37106dca59b30",
+          "png": "/benchmarks/rich/cap_text_layout.png"
+        }
+      },
+      "titleEn": "Text Reflow, Word Wrap & Ellipsis",
+      "titleZh": "文本折行排版与缓存冷热",
+      "visual": true
+    },
+    {
+      "category": "text_layout",
+      "id": "cap_glyph_render",
+      "pillar": "text_layout",
+      "refUs": 12000,
+      "snapshotFrame": 12,
+      "snippet": "let state = app.add_model(GlyphMatrixState { frame: 0 }).finish();\nlet root = app.spawn_root().bg_color(palette::BG_DEEP).id();\nlet model = state.clone();\napp.compose(root, move |cx| {\n    let m_pct = model.clone();\n    let m_ms = model.clone();\n    ui! {\n        Column (grow: 1.0, padding: Padding::px(if compact { 4 } else { 12 }), gap: if compact { 4 } else { 8 }, bg_color: palette::BG_DEEP) {\n            // Top SDF scaled display banner (exercises 32px SDF scaled to 20px & 44px)\n            Row (\n                width: Dimension::FULL,\n                height: if compact { 34 } else { 62 },\n                padding: Padding::px(if compact { 4 } else { 10 }),\n                justify: JustifyContent::SpaceBetween,\n                align: AlignItems::Center,\n                bg_color: palette::PANEL,\n                border_radius: 8,\n                border_width: 1,\n                border_color: palette::BORDER\n            ) {\n                Text (\n                    text: ${ format!(\"{:03}.{}%\", 60 + (m_pct.frame() % 39), m_pct.frame() % 10) },\n                    font_size: if compact { 22 } else { 44 },\n                    font_stack: sdf_stack.clone(),\n                    text_color: ColorToken::Primary,\n                    paragraph: ParagraphStyle::label_start()\n                )\n                Text (\n                    text: ${ format!(\"{:02}ms\", 10 + (m_ms.frame() % 9)) },\n                    font_size: if compact { 14 } else { 20 },\n                    font_stack: sdf_stack.clone(),\n                    text_color: ColorToken::Secondary,\n                    paragraph: ParagraphStyle::label_end()\n                )\n            }\n            // Dense 16px 4-bit coverage glyph rows\n            Column (\n                grow: 1.0,\n                width: Dimension::FULL,\n                padding: Padding::px(if compact { 4 } else { 10 }),\n                gap: if compact { 2 } else { 6 },\n                bg_color: palette::PANEL,\n                border_radius: 8\n            ) {\n                walk 0..rows with r {\n                    glyph_row_item (model.clone(), r, compact, ui_stack.clone())\n                }\n            }\n        }\n    }\n});",
+      "sourceFile": "benchmarks/mirui-bench/src/cap_text_layout.rs",
+      "strongPerception": false,
+      "summaryEn": "Dense fixed grid updating 16px 4-bit coverage text alongside 20px/44px scaled 32px SDF digits.",
+      "summaryZh": "固定网格逐帧刷新 16px 4-bit Coverage 文本与 20/44px 缩放 SDF 数字，纯测字形绘制。",
+      "throughputUnit": "kGlyphs/s",
+      "tierGate": "base",
+      "tiers": {
+        "compact": {
+          "dirtyAvgPx": 9831.4,
+          "dirtyMaxPx": 9877,
+          "dirtyRatio": 0.6001,
+          "dirtyRects": [
+            [
+              5,
+              6,
+              118,
+              83
+            ]
+          ],
+          "goldenFbHash": "bf258d359d5951ea",
+          "png": "/benchmarks/compact/cap_glyph_render.png"
+        },
+        "embedded": {
+          "dirtyAvgPx": 82202.4,
+          "dirtyMaxPx": 82404,
+          "dirtyRatio": 0.6343,
+          "dirtyRects": [
+            [
+              16,
+              13,
+              326,
+              252
+            ]
+          ],
+          "goldenFbHash": "ec5c6364668e56b6",
+          "png": "/benchmarks/embedded/cap_glyph_render.png"
+        },
+        "rich": {
+          "dirtyAvgPx": 232161.1,
+          "dirtyMaxPx": 232401,
+          "dirtyRatio": 0.6046,
+          "dirtyRects": [
+            [
+              16,
+              13,
+              766,
+              303
+            ]
+          ],
+          "goldenFbHash": "27c0393bbc6002d4",
+          "png": "/benchmarks/rich/cap_glyph_render.png"
+        }
+      },
+      "titleEn": "Glyph Rasterization (4-bit Coverage & SDF)",
+      "titleZh": "字形渲染（4-bit 位图与 SDF 缩放）",
+      "visual": true
+    },
+    {
+      "category": "text_layout",
+      "id": "cap_flex_relayout",
+      "pillar": "text_layout",
+      "refUs": 6000,
+      "snapshotFrame": 10,
+      "snippet": "app.add_resource(StepTick(0));\napp.add_system(pulse_flex_weights_system::system());\nlet root = app.spawn_root().bg_color(palette::BG_DEEP).id();\napp.compose(root, move |cx| {\n    ui! {\n        Column (grow: 1.0, padding: Padding::px(if compact { 4 } else { 10 }), gap: if compact { 3 } else { 6 }, bg_color: palette::BG_DEEP) {\n            Row (width: Dimension::FULL, height: if compact { 12 } else { 20 }, justify: JustifyContent::SpaceBetween, align: AlignItems::Center) {\n                Text (if compact { \"FLEXBOX\" } else { \"FLEXBOX · 5-LEVEL TREE\" }, font_size: if compact { 8 } else { 12 }, text_color: ColorToken::OnSurface, paragraph: ParagraphStyle::label_start())\n                Text (\"LAYOUT\", font_size: if compact { 8 } else { 11 }, text_color: ColorToken::Primary, paragraph: ParagraphStyle::label_end())\n            }\n            Column (grow: 1.0, width: Dimension::FULL, gap: if compact { 3 } else { 6 }) {\n                walk 0..sections with s {\n                    Column (\n                        grow: 1.0,\n                        width: Dimension::FULL,\n                        padding: Padding::px(if compact { 2 } else { 5 }),\n                        gap: if compact { 2 } else { 4 },\n                        bg_color: palette::PANEL,\n                        border_radius: 6\n                    ) [FlexWeight { stride: 3, modulo: 8, slot: s as i32 }] {\n                        walk 0..rows_per_sec with r {\n                            Row (grow: 1.0, width: Dimension::FULL, gap: if compact { 2 } else { 4 }) {\n                                walk 0..2usize with c {\n                                    Row (\n                                        grow: 1.0,\n                                        height: Dimension::FULL,\n                                        padding: 2,\n                                        gap: 2,\n                                        bg_color: palette::PANEL_ELEVATED,\n                                        border_radius: 4\n                                    ) [FlexWeight { stride: 5, modulo: 10, slot: (s + c) as i32 }] {\n                                        View (\n                                            grow: 1.0,\n                                            height: Dimension::FULL,\n                                            bg_color: if (s + r + c).is_multiple_of(3) {\n                                                palette::ACCENT_BLUE\n                                            } else if (s + r + c) % 3 == 1 {\n                                                palette::ACCENT_CYAN\n                                            } else {\n                                                palette::ACCENT_MINT\n                                            },\n                                            border_radius: 2\n                                        )\n                                        View (grow: 2.0, height: Dimension::FULL, bg_color: palette::BORDER, border_radius: 2)\n                                    }\n                                }\n                            }\n                        }\n                    }\n                }\n            }\n        }\n    }\n});",
+      "sourceFile": "benchmarks/mirui-bench/src/cap_text_layout.rs",
+      "strongPerception": false,
+      "summaryEn": "Deep nested Flexbox tree with oscillating outer weights forcing full-tree layout recomputation.",
+      "summaryZh": "深层 5 级嵌套 Flexbox 树持续扰动弹性权重，量化单节点布局微秒开销。",
+      "throughputUnit": "kNodes/s",
+      "tierGate": "base",
+      "tiers": {
+        "compact": {
+          "dirtyAvgPx": 12600.0,
+          "dirtyMaxPx": 12600,
+          "dirtyRatio": 0.769,
+          "dirtyRects": [
+            [
+              4,
+              19,
+              120,
+              105
+            ]
+          ],
+          "goldenFbHash": "1304a312e09360a5",
+          "png": "/benchmarks/compact/cap_flex_relayout.png"
+        },
+        "embedded": {
+          "dirtyAvgPx": 106760.0,
+          "dirtyMaxPx": 106760,
+          "dirtyRatio": 0.8238,
+          "dirtyRects": [
+            [
+              10,
+              36,
+              340,
+              314
+            ]
+          ],
+          "goldenFbHash": "0af9854feaf6dfc2",
+          "png": "/benchmarks/embedded/cap_flex_relayout.png"
+        },
+        "rich": {
+          "dirtyAvgPx": 338520.0,
+          "dirtyMaxPx": 338520,
+          "dirtyRatio": 0.8816,
+          "dirtyRects": [
+            [
+              10,
+              36,
+              780,
+              434
+            ]
+          ],
+          "goldenFbHash": "1e5fc6f3555d1749",
+          "png": "/benchmarks/rich/cap_flex_relayout.png"
+        }
+      },
+      "titleEn": "Deep 5-Level Flexbox Relayout",
+      "titleZh": "5 层深层 Flexbox 全树重排",
+      "visual": true
+    },
+    {
+      "category": "text_layout",
+      "id": "cap_dirty_and_hit_floor",
+      "pillar": "text_layout",
+      "refUs": 2000,
+      "snapshotFrame": 10,
+      "snippet": "let leaf = app.add_model(SingleLeafState { badge_value: 0 }).finish();\nlet root = app.spawn_root().bg_color(palette::BG_DEEP).id();\nlet model = leaf.clone();\napp.compose(root, move |cx| {\n    ui! {\n        Column (grow: 1.0, padding: Padding::px(if compact { 4 } else { 10 }), gap: if compact { 3 } else { 6 }, bg_color: palette::BG_DEEP) {\n            Row (width: Dimension::FULL, height: if compact { 16 } else { 24 }, justify: JustifyContent::SpaceBetween, align: AlignItems::Center) {\n                Text (if compact { \"DIRTY · HIT\" } else { \"DIRTY PRUNE · HIT FLOOR\" }, font_size: if compact { 8 } else { 12 }, text_color: ColorToken::OnSurface, paragraph: ParagraphStyle::label_start())\n                // Only this single leaf badge updates on single-leaf frames!\n                View (\n                    width: if compact { 34 } else { 54 },\n                    height: if compact { 14 } else { 20 },\n                    bg_color: palette::ACCENT_BLUE,\n                    border_radius: 4,\n                    align: AlignItems::Center,\n                    justify: JustifyContent::Center\n                ) {\n                    Text (\n                        text: ${ format!(\"{:03}\", model.badge_value() % 1000) },\n                        font_size: if compact { 9 } else { 12 },\n                        text_color: ColorToken::OnPrimary,\n                        paragraph: ParagraphStyle::label()\n                    )\n                }\n            }\n            // 8 rows × 8 static instrumented cells = 64+ static siblings to test pruning & hit-test.\n            Column (grow: 1.0, width: Dimension::FULL, gap: if compact { 2 } else { 4 }) {\n                walk 0..8usize with r {\n                    Row (grow: 1.0, width: Dimension::FULL, gap: if compact { 2 } else { 4 }) {\n                        walk 0..8usize with c {\n                            View (\n                                grow: 1.0,\n                                height: Dimension::FULL,\n                                bg_color: if (r + c).is_multiple_of(2) { palette::PANEL } else { palette::PANEL_ELEVATED },\n                                border_radius: 3\n                            ) [mirui::ui::HitTarget]\n                        }\n                    }\n                }\n            }\n        }\n    }\n});",
+      "sourceFile": "benchmarks/mirui-bench/src/cap_text_layout.rs",
+      "strongPerception": false,
+      "summaryEn": "80-node tree measuring 0px idle floor, single-leaf dirty update, and full-tree pointer hit-testing.",
+      "summaryZh": "80 节点树同测 0px 空转、单叶局部脏区剪枝与无视觉变化指针命中遍历开销。",
+      "throughputUnit": "FPS",
+      "tierGate": "base",
+      "tiers": {
+        "compact": {
+          "dirtyAvgPx": 143.0,
+          "dirtyMaxPx": 299,
+          "dirtyRatio": 0.0087,
+          "dirtyRects": [
+            [
+              97,
+              6,
+              20,
+              13
+            ]
+          ],
+          "goldenFbHash": "6dfc954182e79253",
+          "png": "/benchmarks/compact/cap_dirty_and_hit_floor.png"
+        },
+        "embedded": {
+          "dirtyAvgPx": 241.8,
+          "dirtyMaxPx": 493,
+          "dirtyRatio": 0.0019,
+          "dirtyRects": [
+            [
+              311,
+              14,
+              26,
+              17
+            ]
+          ],
+          "goldenFbHash": "6050eb0ae5f6dfae",
+          "png": "/benchmarks/embedded/cap_dirty_and_hit_floor.png"
+        },
+        "rich": {
+          "dirtyAvgPx": 242.6,
+          "dirtyMaxPx": 493,
+          "dirtyRatio": 0.0006,
+          "dirtyRects": [
+            [
+              751,
+              14,
+              26,
+              17
+            ]
+          ],
+          "goldenFbHash": "c3937ec7ab75bd35",
+          "png": "/benchmarks/rich/cap_dirty_and_hit_floor.png"
+        }
+      },
+      "titleEn": "Dirty Pruning, Idle & Hit-Test Floor",
+      "titleZh": "脏区剪枝、空转与命中底噪",
+      "visual": true
+    },
+    {
+      "category": "text_layout",
+      "id": "cap_scroll_lazylist",
+      "pillar": "text_layout",
+      "refUs": 14000,
+      "snapshotFrame": 14,
+      "snippet": "let root = app.spawn_root().bg_color(palette::BG_DEEP).id();\napp.compose(root, move |cx| {\n    ui! {\n        Column (grow: 1.0, padding: Padding::px(if compact { 4 } else { 10 }), gap: 6, bg_color: palette::BG_DEEP) {\n            Row (width: Dimension::FULL, height: if compact { 14 } else { 22 }, justify: JustifyContent::SpaceBetween, align: AlignItems::Center) {\n                Text (if compact { \"LAZYLIST\" } else { \"LAZYLIST · 200 ITEMS\" }, font_size: if compact { 9 } else { 13 }, text_color: ColorToken::OnSurface, paragraph: ParagraphStyle::label_start())\n                Text (\"SHIFT\", font_size: if compact { 8 } else { 11 }, text_color: ColorToken::Secondary, paragraph: ParagraphStyle::label_end())\n            }\n            LazyList (\n                id: \"bench_lazylist\",\n                grow: 1.0,\n                width: Dimension::FULL,\n                items: 200u32,\n                item_extent: Fixed::from_int(row_h),\n                clip_children: true\n            ) [\n                ScrollOffset { x: Fixed::ZERO, y: Fixed::ZERO },\n                ScrollConfig {\n                    direction: ScrollAxis::Vertical,\n                    elastic: false,\n                    ..Default::default()\n                },\n            ] on LazyList::CreateCell(build_scroll_row::callback(compact))\n        }\n    }\n});\n\n// Looping SimTimeline: smooth steady drag (RegionShift) followed by fast fling (recycling).\nlet cx = Fixed::from_int(w / 2);\nlet y_bot = Fixed::from_int((h * 78) / 100);\nlet y_top = Fixed::from_int((h * 26) / 100);\napp.add_resource(\n    SimTimeline::new(vec![\n        SimAction::drag(\n            Point { x: cx, y: y_bot },\n            Point { x: cx, y: y_top },\n            420,\n            mirui::anim::ease::linear,\n        ),\n        SimAction::wait(60),\n        SimAction::drag(\n            Point { x: cx, y: y_bot },\n            Point { x: cx, y: y_top },\n            140,\n            mirui::anim::ease::ease_out_cubic,\n        ),\n        SimAction::wait(180),\n    ])\n    .looping(true),\n);",
+      "sourceFile": "benchmarks/mirui-bench/src/cap_text_layout.rs",
+      "strongPerception": false,
+      "summaryEn": "200-item LazyList driven through smooth RegionShift drags and fast inertial fling recycling.",
+      "summaryZh": "200 项 LazyList 经 SimTimeline 低速平滑滚动与高速甩动，验证区域搬移与单元池复用。",
+      "throughputUnit": "FPS",
+      "tierGate": "base",
+      "tiers": {
+        "compact": {
+          "dirtyAvgPx": 12000.0,
+          "dirtyMaxPx": 12000,
+          "dirtyRatio": 0.7324,
+          "dirtyRects": [
+            [
+              4,
+              24,
+              120,
+              100
+            ]
+          ],
+          "goldenFbHash": "9ff027c323ea1d15",
+          "png": "/benchmarks/compact/cap_scroll_lazylist.png"
+        },
+        "embedded": {
+          "dirtyAvgPx": 106080.0,
+          "dirtyMaxPx": 106080,
+          "dirtyRatio": 0.8185,
+          "dirtyRects": [
+            [
+              10,
+              38,
+              340,
+              312
+            ]
+          ],
+          "goldenFbHash": "a7967de44b0c669e",
+          "png": "/benchmarks/embedded/cap_scroll_lazylist.png"
+        },
+        "rich": {
+          "dirtyAvgPx": 336960.0,
+          "dirtyMaxPx": 336960,
+          "dirtyRatio": 0.8775,
+          "dirtyRects": [
+            [
+              10,
+              38,
+              780,
+              432
+            ]
+          ],
+          "goldenFbHash": "6fe0646c37708a07",
+          "png": "/benchmarks/rich/cap_scroll_lazylist.png"
+        }
+      },
+      "titleEn": "LazyList Scroll, RegionShift & Recycling",
+      "titleZh": "LazyList 滚动、搬移与单元复用",
+      "visual": true
+    },
+    {
+      "category": "extended",
+      "id": "cap_offscreen_effects",
+      "pillar": "extended",
+      "refUs": 25000,
+      "snapshotFrame": 12,
+      "snippet": "app.add_resource(StepTick(0));\napp.add_system(animate_backdrop_system::system());\nlet root = app.spawn_root().bg_color(palette::BG_DEEP).id();\napp.compose(root, move |cx| {\n    ui! {\n        View (grow: 1.0, width: Dimension::FULL, height: Dimension::FULL) {\n            Canvas (left: 0, top: 0, width: Dimension::FULL, height: Dimension::FULL) [\n                BackdropCanvas { width: w, height: h }\n            ]\n            View (\n                id: \"bench_fx_glass\",\n                left: card_x,\n                top: card_y,\n                width: card_w,\n                height: card_h,\n                padding: 14,\n                bg_color: Color::rgba(26, 29, 36, 155),\n                border_radius: 14,\n                border_width: 1,\n                border_color: Color::rgba(255, 255, 255, 48)\n            ) [\n                OffscreenRender::new(),\n                BackgroundBlur::new(10),\n            ] {\n                Column (grow: 1.0, justify: JustifyContent::SpaceBetween) {\n                    Text (\"OFFSCREEN · BLUR · SHADOW\", font_size: if w < 200 { 9 } else { 13 }, text_color: ColorToken::OnSurface, paragraph: ParagraphStyle::label_start())\n                    Text (\"FROSTED SURFACE · 10px IIR\", font_size: if w < 200 { 8 } else { 11 }, text_color: ColorToken::OnSurfaceVariant, paragraph: ParagraphStyle::label_start())\n                }\n            }\n            View (left: card_x, top: card_y, width: card_w, height: card_h) [\n                DropShadow::new(id(\"bench_fx_glass\"))\n                    .with_blur_radius(10)\n                    .with_offset(0, 6)\n                    .with_opacity(170)\n            ]\n        }\n    }\n});",
+      "sourceFile": "benchmarks/mirui-bench/src/cap_text_layout.rs",
+      "strongPerception": false,
+      "summaryEn": "BackgroundBlur, DropShadow, and explicit OffscreenRender layered over animated backdrop tiles.",
+      "summaryZh": "动态背景上叠加 BackgroundBlur、DropShadow 与显式 OffscreenRender，压测离屏池复用。",
+      "throughputUnit": "MPix/s",
+      "tierGate": "tier-effects",
+      "tiers": {
+        "compact": {
+          "dirtyAvgPx": 16384.0,
+          "dirtyMaxPx": 16384,
+          "dirtyRatio": 1.0,
+          "dirtyRects": [
+            [
+              0,
+              0,
+              128,
+              128
+            ]
+          ],
+          "goldenFbHash": "241e94a7cf491761",
+          "png": "/benchmarks/compact/cap_offscreen_effects.png"
+        },
+        "embedded": {
+          "dirtyAvgPx": 129600.0,
+          "dirtyMaxPx": 129600,
+          "dirtyRatio": 1.0,
+          "dirtyRects": [
+            [
+              0,
+              0,
+              360,
+              360
+            ]
+          ],
+          "goldenFbHash": "0d3ed34ec52da7b0",
+          "png": "/benchmarks/embedded/cap_offscreen_effects.png"
+        },
+        "rich": {
+          "dirtyAvgPx": 384000.0,
+          "dirtyMaxPx": 384000,
+          "dirtyRatio": 1.0,
+          "dirtyRects": [
+            [
+              0,
+              0,
+              800,
+              480
+            ]
+          ],
+          "goldenFbHash": "d7588e902c8a6182",
+          "png": "/benchmarks/rich/cap_offscreen_effects.png"
+        }
+      },
+      "titleEn": "Offscreen Blur, DropShadow & Layer Pool",
+      "titleZh": "离屏模糊、投影与离屏层合成",
+      "visual": true
+    },
+    {
+      "category": "diagnostics",
+      "id": "diag_memory_wall",
+      "pillar": "diagnostic",
+      "refUs": 0,
+      "snapshotFrame": 0,
+      "snippet": "let mut sram_dst = vec![0x1234u16; CACHE_IN_PIXELS];\nlet sram_src: Vec<u16> = (0..CACHE_IN_PIXELS)\n    .map(|i| {\n        pack_rgb565_be(\n            (i & 31) as u32,\n            ((i >> 2) & 63) as u32,\n            ((i >> 5) & 31) as u32,\n        )\n    })\n    .collect();\nlet sram_cov: Vec<u8> = (0..(CACHE_IN_PIXELS / 2))\n    .map(|i| (((i * 7) & 0x0F) as u8) << 4 | (((i * 13 + 3) & 0x0F) as u8))\n    .collect();\nlet fg = pack_rgb565_be(14, 32, 31);\n\nlet rounds_small = match profile {\n    BenchProfile::Rich => 40,\n    BenchProfile::Compact | BenchProfile::Embedded => 12,\n};\n\nlet t0_all = clock_now_ns();\nlet sram_fill = measure_mpix_s(CACHE_IN_PIXELS, rounds_small, || {\n    scalar_fill_solid(&mut sram_dst, fg);\n    black_box(&sram_dst);\n});\nlet sram_copy = measure_mpix_s(CACHE_IN_PIXELS, rounds_small, || {\n    scalar_copy_blit(&mut sram_dst, &sram_src);\n    black_box(&sram_dst);\n});\nlet sram_blend = measure_mpix_s(CACHE_IN_PIXELS, rounds_small, || {\n    scalar_blend_const_alpha(&mut sram_dst, &sram_src, 160);\n    black_box(&sram_dst);\n});\nlet sram_cov4 = measure_mpix_s(CACHE_IN_PIXELS, rounds_small, || {\n    scalar_blend_coverage_4bit(&mut sram_dst, &sram_cov, fg);\n    black_box(&sram_dst);\n});",
+      "sourceFile": "benchmarks/mirui-bench/src/diag_memory.rs",
+      "strongPerception": false,
+      "summaryEn": "fill_solid, copy_blit, blend_const_alpha, and blend_coverage_4bit across 16 KiB vs 136 KiB buffers.",
+      "summaryZh": "16 KiB 缓存内与 136 KiB 击穿缓存四算子吞吐对照，附板级 SIMD 校验钩子。",
+      "throughputUnit": "MPix/s",
+      "tierGate": "base",
+      "tiers": {
+        "compact": {
+          "dirtyAvgPx": 0.0,
+          "dirtyMaxPx": 0,
+          "dirtyRatio": 0.0,
+          "dirtyRects": []
+        },
+        "embedded": {
+          "dirtyAvgPx": 0.0,
+          "dirtyMaxPx": 0,
+          "dirtyRatio": 0.0,
+          "dirtyRects": []
+        },
+        "rich": {
+          "dirtyAvgPx": 0.0,
+          "dirtyMaxPx": 0,
+          "dirtyRatio": 0.0,
+          "dirtyRects": []
+        }
+      },
+      "titleEn": "Pixel Memory Wall (SRAM vs External RAM)",
+      "titleZh": "存储墙像素微基准（片上 vs 片外）",
+      "visual": false
+    },
+    {
+      "category": "composite",
+      "id": "scene_orbit_cockpit",
+      "pillar": "real_world_ui",
+      "refUs": 16667,
+      "snapshotFrame": 18,
+      "snippet": "let telemetry = app\n    .add_model(OrbitTelemetry {\n        frame: 0,\n        altitude_km: 408,\n        velocity_ms: 7660,\n        bus_temp_c: 28,\n        link_dbm: -64,\n        power_pct: 92,\n        status_ok: true,\n    })\n    .finish();\napp.add_resource(OrbitTick(0));\napp.add_system(update_orbit_wave_system::system());\n\nlet root = app.spawn_root().bg_color(palette::BG_DEEP).id();\nlet m = telemetry.clone();\nlet sdf_stack = FontStack::new(FONT_DISPLAY_SDF);\napp.compose(root, move |cx| {\n    let m_dot = m.clone();\n    let m_stat = m.clone();\n    let m_alt = m.clone();\n    let m_vel = m.clone();\n    let m_extra = m.clone();\n    ui! {\n        Column (grow: 1.0, padding: Padding::px(pad), gap: if compact { 4 } else { 8 }, bg_color: palette::BG_DEEP) {\n            // Header bar with live status pill\n            Row (width: Dimension::FULL, height: if compact { 16 } else { 26 }, justify: JustifyContent::SpaceBetween, align: AlignItems::Center) {\n                Text (if compact { \"ORBIT\" } else { \"ORBIT CONSOLE\" }, font_size: if compact { 10 } else { 14 }, text_color: ColorToken::OnSurface, paragraph: ParagraphStyle::label_start())\n                Row (\n                    padding: Padding::hv_px(if compact { 5 } else { 8 }, 2),\n                    gap: 4,\n                    align: AlignItems::Center,\n                    bg_color: palette::PANEL,\n                    border_radius: 10,\n                    border_width: 1,\n                    border_color: palette::BORDER\n                ) {\n                    View (\n                        width: 6,\n                        height: 6,\n                        border_radius: 3,\n                        bg_color: ${ if m_dot.status_ok() { palette::ACCENT_MINT } else { palette::ACCENT_AMBER } }\n                    )\n                    Text (\n                        text: ${ if compact { if m_stat.status_ok() { \"OK\" } else { \"TR\" } } else if m_stat.status_ok() { \"NOMINAL\" } else { \"TRIM\" } },\n                        font_size: if compact { 8 } else { 10 },\n                        text_color: ColorToken::OnSurface,\n                        paragraph: ParagraphStyle::label()\n                    )\n                }\n            }\n            // Metric card grid (2x2 on Compact, 2x3 on Embedded/Rich)\n            Row (width: Dimension::FULL, gap: if compact { 4 } else { 8 }) {\n                Column (grow: 1.0, padding: Padding::px(if compact { 4 } else { 8 }), gap: 2, bg_color: palette::PANEL, border_radius: 8, border_width: 1, border_color: palette::BORDER) {\n                    Text (if compact { \"ALT KM\" } else { \"ALTITUDE\" }, font_size: if compact { 8 } else { 10 }, text_color: ColorToken::OnSurfaceVariant, paragraph: ParagraphStyle::label_start())\n                    Text (text: ${ if compact { format!(\"{}\", m_alt.altitude_km()) } else { format!(\"{} KM\", m_alt.altitude_km()) } }, font_size: if compact { 12 } else { 18 }, font_stack: sdf_stack.clone(), text_color: ColorToken::Primary, paragraph: ParagraphStyle::label_start())\n                }\n                Column (grow: 1.0, padding: Padding::px(if compact { 4 } else { 8 }), gap: 2, bg_color: palette::PANEL, border_radius: 8, border_width: 1, border_color: palette::BORDER) {\n                    Text (if compact { \"VEL M/S\" } else { \"VELOCITY\" }, font_size: if compact { 8 } else { 10 }, text_color: ColorToken::OnSurfaceVariant, paragraph: ParagraphStyle::label_start())\n                    Text (text: ${ if compact { format!(\"{}\", m_vel.velocity_ms()) } else { format!(\"{} M/S\", m_vel.velocity_ms()) } }, font_size: if compact { 12 } else { 18 }, font_stack: sdf_stack.clone(), text_color: ColorToken::Secondary, paragraph: ParagraphStyle::label_start())\n                }\n                walk 0..(if compact { 0usize } else { 1usize }) with _p {\n                    orbit_power_card (m_extra.clone(), sdf_stack.clone())\n                }\n            }\n            walk 0..(if compact { 0usize } else { 1usize }) with _r2 {\n                orbit_secondary_row (m_extra.clone())\n            }\n            // Dual-channel waveform telemetry panel\n            Column (grow: 1.0, width: Dimension::FULL, padding: Padding::px(if compact { 4 } else { 8 }), gap: 4, bg_color: palette::PANEL, border_radius: 8, border_width: 1, border_color: palette::BORDER) {\n                walk 0..(if compact { 0usize } else { 1usize }) with _wh {\n                    Row (width: Dimension::FULL, justify: JustifyContent::SpaceBetween) {\n                        Text (\"ATTITUDE · GYRO X/Y\", font_size: 10, text_color: ColorToken::OnSurfaceVariant, paragraph: ParagraphStyle::label_start())\n                        Text (\"60 Hz\", font_size: 10, text_color: ColorToken::Primary, paragraph: ParagraphStyle::label_end())\n                    }\n                }\n                Canvas (grow: 1.0, width: Dimension::FULL) [OrbitWaveCanvas { width: wave_w, height: wave_h }]\n            }\n        }\n    }\n});",
+      "sourceFile": "benchmarks/mirui-bench/src/scenes.rs",
+      "strongPerception": true,
+      "summaryEn": "Orbit-Console dark instrument UI: 2x3 metric cards, dual-channel waveform Canvas, multi-rate dirty regions.",
+      "summaryZh": "石墨暗色精密仪器面板：多频指标卡、双通道波形 Canvas 与状态胶囊协同压测脏区合并与扇出。",
+      "throughputUnit": "FPS",
+      "tierGate": "base",
+      "tiers": {
+        "compact": {
+          "dirtyAvgPx": 8458.2,
+          "dirtyMaxPx": 8736,
+          "dirtyRatio": 0.5162,
+          "dirtyRects": [
+            [
+              7,
+              41,
+              112,
+              78
+            ]
+          ],
+          "goldenFbHash": "715bcd9e77cc7d35",
+          "png": "/benchmarks/compact/scene_orbit_cockpit.png"
+        },
+        "embedded": {
+          "dirtyAvgPx": 71062.9,
+          "dirtyMaxPx": 74257,
+          "dirtyRatio": 0.5483,
+          "dirtyRects": [
+            [
+              17,
+              68,
+              203,
+              25
+            ],
+            [
+              17,
+              131,
+              323,
+              209
+            ]
+          ],
+          "goldenFbHash": "c95d66e03502c484",
+          "png": "/benchmarks/embedded/scene_orbit_cockpit.png"
+        },
+        "rich": {
+          "dirtyAvgPx": 295834.0,
+          "dirtyMaxPx": 299096,
+          "dirtyRatio": 0.7704,
+          "dirtyRects": [
+            [
+              17,
+              68,
+              763,
+              392
+            ]
+          ],
+          "goldenFbHash": "3e61da6ea7f07753",
+          "png": "/benchmarks/rich/scene_orbit_cockpit.png"
+        }
+      },
+      "titleEn": "Orbit Telemetry Cockpit",
+      "titleZh": "轨道遥测中控台",
+      "visual": true
+    },
+    {
+      "category": "composite",
+      "id": "scene_chrono_dial",
+      "pillar": "real_world_ui",
+      "refUs": 16667,
+      "snapshotFrame": 18,
+      "snippet": "let dial_model = app\n    .add_model(DialState {\n        angle_deg: Fixed::from_int(120),\n        rpm_pct: 50,\n    })\n    .finish();\napp.with_widget(render_dial_needle::view());\napp.add_resource(DialAngleRes(Fixed::from_int(120)));\napp.add_system(sync_dial_system::system());\napp.add_system(draw_dial_bezel_system::system());\n\nlet root = app.spawn_root().bg_color(palette::BG_DEEP).id();\nlet m = dial_model.clone();\napp.compose(root, move |cx| {\n    let m_rpm = m.clone();\n    let m_ang = m.clone();\n    ui! {\n        View (grow: 1.0, width: Dimension::FULL, height: Dimension::FULL, bg_color: palette::BG_DEEP) {\n            Canvas (left: dial_x, top: dial_y, width: i32::from(dial_size), height: i32::from(dial_size)) [\n                DialBezel { size: dial_size, sweep_deg: Fixed::from_int(120) }\n            ]\n            View (left: dial_x, top: dial_y, width: i32::from(dial_size), height: i32::from(dial_size)) [\n                DialNeedleView { scale: needle_scale, sweep_deg: Fixed::from_int(120) },\n            ]\n            // Large scaled SDF center readout + translucent metric capsule\n            Column (\n                left: dial_x + i32::from(dial_size) / 4,\n                top: dial_y + (i32::from(dial_size) * 58) / 100,\n                width: i32::from(dial_size) / 2,\n                padding: Padding::hv_px(6, if compact { 2 } else { 6 }),\n                gap: 2,\n                align: AlignItems::Center,\n                bg_color: Color::rgba(17, 19, 23, 185),\n                border_radius: 10,\n                border_width: 1,\n                border_color: palette::BORDER\n            ) {\n                Text (\n                    text: ${ format!(\"{:02}%\", m_rpm.rpm_pct()) },\n                    font_size: if compact { 18 } else { 44 },\n                    font_stack: sdf_stack.clone(),\n                    text_color: ColorToken::OnSurface,\n                    paragraph: ParagraphStyle::label()\n                )\n                walk 0..(if compact { 0usize } else { 1usize }) with _th {\n                    dial_thrust_label (m_ang.clone())\n                }\n            }\n        }\n    }\n});",
+      "sourceFile": "benchmarks/mirui-bench/src/scenes.rs",
+      "strongPerception": true,
+      "summaryEn": "60-tick bezel, sweeping anti-aliased Arc, affine rotated vector needle, spring motion, and large SDF readout.",
+      "summaryZh": "60 刻度表圈、粗抗锯齿圆弧、仿射旋转矢量指针、弹簧物理与大号 SDF 读数综合压测。",
+      "throughputUnit": "FPS",
+      "tierGate": "base",
+      "tiers": {
+        "compact": {
+          "dirtyAvgPx": 14400.0,
+          "dirtyMaxPx": 14400,
+          "dirtyRatio": 0.8789,
+          "dirtyRects": [
+            [
+              4,
+              4,
+              120,
+              120
+            ]
+          ],
+          "goldenFbHash": "3282f2a99ea48f29",
+          "png": "/benchmarks/compact/scene_chrono_dial.png"
+        },
+        "embedded": {
+          "dirtyAvgPx": 110224.0,
+          "dirtyMaxPx": 110224,
+          "dirtyRatio": 0.8505,
+          "dirtyRects": [
+            [
+              14,
+              14,
+              332,
+              332
+            ]
+          ],
+          "goldenFbHash": "bb90211b4f2650af",
+          "png": "/benchmarks/embedded/scene_chrono_dial.png"
+        },
+        "rich": {
+          "dirtyAvgPx": 204304.0,
+          "dirtyMaxPx": 204304,
+          "dirtyRatio": 0.532,
+          "dirtyRects": [
+            [
+              174,
+              14,
+              452,
+              452
+            ]
+          ],
+          "goldenFbHash": "5485bf433e433dc4",
+          "png": "/benchmarks/rich/scene_chrono_dial.png"
+        }
+      },
+      "titleEn": "Chrono Vector Dial",
+      "titleZh": "精密圆形矢量仪表盘",
+      "visual": true
+    },
+    {
+      "category": "composite",
+      "id": "scene_media_console",
+      "pillar": "real_world_ui",
+      "refUs": 16667,
+      "snapshotFrame": 22,
+      "snippet": "let state = app\n    .add_model(MediaConsoleState {\n        modal_open: false,\n        playing: true,\n    })\n    .finish();\nlet root = app.spawn_root().bg_color(palette::BG_DEEP).id();\nlet m = state.clone();\napp.compose(root, move |cx| {\n    let m_btn = m.clone();\n    let m_tap = m.clone();\n    let m_modal = m.clone();\n    ui! {\n        View (grow: 1.0, width: Dimension::FULL, height: Dimension::FULL, bg_color: palette::BG_DEEP) {\n            Column (left: 0, top: 0, width: Dimension::FULL, height: Dimension::FULL, padding: Padding::px(if compact { 4 } else { 10 }), gap: if compact { 4 } else { 8 }) {\n                // Main tabbed deck\n                View (grow: 1.0, width: Dimension::FULL, bg_color: palette::PANEL, border_radius: 8, clip_children: true) {\n                    // Page 0: LazyList cover feed\n                    LazyList (\n                        id: \"media_list\",\n                        left: 0,\n                        top: 0,\n                        width: Dimension::FULL,\n                        height: Dimension::FULL,\n                        items: 48u32,\n                        item_extent: Fixed::from_int(if compact { 28 } else { 52 }),\n                        clip_children: true\n                    ) [\n                        TabContent { tab_bar: id(\"media_tabs\"), index: 0 },\n                        ScrollOffset { x: Fixed::ZERO, y: Fixed::ZERO },\n                        ScrollConfig { direction: ScrollAxis::Vertical, elastic: false, ..Default::default() },\n                    ] on LazyList::CreateCell(build_media_cell::callback(compact))\n                    // Page 1: Interactive EQ controls\n                    Column (left: 0, top: 0, width: Dimension::FULL, height: Dimension::FULL, padding: Padding::px(if compact { 6 } else { 14 }), gap: if compact { 6 } else { 12 }) [\n                        TabContent { tab_bar: id(\"media_tabs\"), index: 1 },\n                    ] {\n                        Text (\"AUDIO · EQ CONTROLS\", font_size: if compact { 9 } else { 13 }, text_color: ColorToken::OnSurface, paragraph: ParagraphStyle::label_start())\n                        Slider (min: 0, max: 100, value: 64, width: Dimension::FULL, height: if compact { 16 } else { 24 })\n                        Row (width: Dimension::FULL, justify: JustifyContent::SpaceBetween, align: AlignItems::Center) {\n                            Text (\"SPATIAL\", font_size: if compact { 9 } else { 12 }, text_color: ColorToken::OnSurfaceVariant, paragraph: ParagraphStyle::label_start())\n                            Switch (on: true, width: if compact { 36 } else { 48 }, height: if compact { 18 } else { 24 })\n                        }\n                        Button (text: ${ if m_btn.playing() { \"PAUSE\" } else { \"PLAY\" } }, width: Dimension::FULL, height: if compact { 22 } else { 34 }) on Tap { m_tap.toggle_play(); }\n                    }\n                    // Page 2: Signal & Bus Status\n                    Column (left: 0, top: 0, width: Dimension::FULL, height: Dimension::FULL, padding: Padding::px(if compact { 6 } else { 14 }), gap: 6) [\n                        TabContent { tab_bar: id(\"media_tabs\"), index: 2 },\n                    ] {\n                        Text (\"STREAM STATUS\", font_size: if compact { 9 } else { 13 }, text_color: ColorToken::OnSurface, paragraph: ParagraphStyle::label_start())\n                        Text (\"CODEC: PCM-48 · 0 DROPS\", font_size: if compact { 8 } else { 12 }, text_color: ColorToken::Success, paragraph: ParagraphStyle::label_start())\n                        Text (\"BUFFER: 32 KiB RING\", font_size: if compact { 8 } else { 12 }, text_color: ColorToken::OnSurfaceVariant, paragraph: ParagraphStyle::label_start())\n                    }\n                }\n                // Bottom 3-tab selector bar\n                TabBar (id: \"media_tabs\", width: Dimension::FULL, height: if compact { 22 } else { 36 }, count: 3, indicator_height: Fixed::from_int(3), font_size: if compact { 9 } else { 12 }) {\n                    Text (\"LIST\", grow: 1.0, height: Dimension::FULL, text_color: ColorToken::OnSurface, paragraph: ParagraphStyle::label())\n                    Text (\"EQ\", grow: 1.0, height: Dimension::FULL, text_color: ColorToken::OnSurface, paragraph: ParagraphStyle::label())\n                    Text (\"INFO\", grow: 1.0, height: Dimension::FULL, text_color: ColorToken::OnSurface, paragraph: ParagraphStyle::label())\n                }\n            }\n            // Translucent fullscreen modal scrim (toggled periodically to measure worst-case tail latency)\n            if ${ m_modal.modal_open() } {\n                View (\n                    left: 0,\n                    top: 0,\n                    width: Dimension::FULL,\n                    height: Dimension::FULL,\n                    bg_color: Color::rgba(8, 10, 14, 175),\n                    align: AlignItems::Center,\n                    justify: JustifyContent::Center\n                ) {\n                    Column (\n                        width: (w * 74) / 100,\n                        padding: Padding::px(if compact { 8 } else { 16 }),\n                        gap: if compact { 4 } else { 10 },\n                        bg_color: palette::PANEL_ELEVATED,\n                        border_radius: 12,\n                        border_width: 1,\n                        border_color: palette::ACCENT_BLUE\n                    ) {\n                        Text (\"OUTPUT PRESET\", font_size: if compact { 10 } else { 14 }, text_color: ColorToken::OnSurface, paragraph: ParagraphStyle::label_start())\n                        Text (\"STUDIO FLAT · 24-BIT\", font_size: if compact { 8 } else { 12 }, text_color: ColorToken::Secondary, paragraph: ParagraphStyle::label_start())\n                    }\n                }\n            }\n        }\n    }\n});\n\n// Deterministic input timeline: scroll list -> tap EQ tab -> tap INFO tab -> tap LIST tab.\nlet tab_y = Fixed::from_int(h - if compact { 12 } else { 22 });\napp.add_resource(\n    SimTimeline::new(vec![\n        SimAction::drag(\n            Point {\n                x: Fixed::from_int(w / 2),\n                y: Fixed::from_int((h * 65) / 100),\n            },\n            Point {\n                x: Fixed::from_int(w / 2),\n                y: Fixed::from_int((h * 25) / 100),\n            },\n            180,\n            mirui::anim::ease::linear,\n        ),\n        SimAction::tap(Point {\n            x: Fixed::from_int(w / 2),\n            y: tab_y,\n        }),\n        SimAction::wait(160),\n        SimAction::tap(Point {\n            x: Fixed::from_int((w * 5) / 6),\n            y: tab_y,\n        }),\n        SimAction::wait(120),\n        SimAction::tap(Point {\n            x: Fixed::from_int(w / 6),\n            y: tab_y,\n        }),\n        SimAction::wait(120),\n    ])\n    .looping(true),\n);",
+      "sourceFile": "benchmarks/mirui-bench/src/scenes.rs",
+      "strongPerception": true,
+      "summaryEn": "Multi-tab console with LazyList covers, interactive Slider/Switch controls, and translucent modal overlay.",
+      "summaryZh": "LazyList 封面列表、TabBar 跨页切换、控件交互与全屏半透明弹窗压测 P95/P99 尾延迟。",
+      "throughputUnit": "FPS",
+      "tierGate": "base",
+      "tiers": {
+        "compact": {
+          "dirtyAvgPx": 11535.2,
+          "dirtyMaxPx": 16384,
+          "dirtyRatio": 0.7041,
+          "dirtyRects": [
+            [
+              4,
+              4,
+              120,
+              94
+            ]
+          ],
+          "goldenFbHash": "a53fb3dce3045cd4",
+          "png": "/benchmarks/compact/scene_media_console.png"
+        },
+        "embedded": {
+          "dirtyAvgPx": 102088.0,
+          "dirtyMaxPx": 129600,
+          "dirtyRatio": 0.7877,
+          "dirtyRects": [
+            [
+              10,
+              10,
+              340,
+              296
+            ]
+          ],
+          "goldenFbHash": "56d9b19888b6c5b3",
+          "png": "/benchmarks/embedded/scene_media_console.png"
+        },
+        "rich": {
+          "dirtyAvgPx": 328200.0,
+          "dirtyMaxPx": 384000,
+          "dirtyRatio": 0.8547,
+          "dirtyRects": [
+            [
+              10,
+              10,
+              780,
+              416
+            ]
+          ],
+          "goldenFbHash": "1584d042f8d50c16",
+          "png": "/benchmarks/rich/scene_media_console.png"
+        }
+      },
+      "titleEn": "Media Console & Modal Tail Latency",
+      "titleZh": "多页影音中控与弹窗尾延迟",
+      "visual": true
+    },
+    {
+      "category": "extended",
+      "id": "scene_glass_3d_stage",
+      "pillar": "extended",
+      "refUs": 25000,
+      "snapshotFrame": 18,
+      "snippet": "app.add_resource(OrbitTick(0));\napp.add_system(animate_glass_3d_stage_system::system());\nlet root = app.spawn_root().bg_color(palette::BG_DEEP).id();\napp.compose(root, move |cx| {\n    ui! {\n        View (grow: 1.0, width: Dimension::FULL, height: Dimension::FULL) {\n            Canvas (left: 0, top: 0, width: Dimension::FULL, height: Dimension::FULL) [\n                AuroraCanvas { width: w, height: h }\n            ]\n            // Frosted glass top notification card\n            View (\n                id: \"stage_glass_banner\",\n                left: 16,\n                top: 14,\n                width: i32::from(w) - 32,\n                height: if h < 200 { 32 } else { 58 },\n                padding: Padding::hv_px(12, 8),\n                bg_color: Color::rgba(22, 25, 32, 155),\n                border_radius: 12,\n                border_width: 1,\n                border_color: Color::rgba(255, 255, 255, 45)\n            ) [\n                OffscreenRender::new(),\n                BackgroundBlur::new(8),\n            ] {\n                Row (grow: 1.0, justify: JustifyContent::SpaceBetween, align: AlignItems::Center) {\n                    Text (\"AURORA GLASS · 3D STAGE\", font_size: if w < 200 { 9 } else { 14 }, text_color: ColorToken::OnSurface, paragraph: ParagraphStyle::label_start())\n                    Text (\"BLUR + 3D\", font_size: if w < 200 { 8 } else { 11 }, text_color: ColorToken::Secondary, paragraph: ParagraphStyle::label_end())\n                }\n            }\n            View (left: 16, top: 14, width: i32::from(w) - 32, height: if h < 200 { 32 } else { 58 }) [\n                DropShadow::new(id(\"stage_glass_banner\"))\n                    .with_blur_radius(8)\n                    .with_offset(0, 5)\n                    .with_opacity(160)\n            ]\n            // 3D perspective cover row\n            Row (\n                left: 0,\n                top: if h < 200 { 54 } else { 92 },\n                width: Dimension::FULL,\n                height: card_h + 24,\n                justify: JustifyContent::SpaceAround,\n                align: AlignItems::Center\n            ) {\n                walk 0..3u8 with i {\n                    Column (\n                        width: card_w,\n                        height: card_h,\n                        padding: 8,\n                        gap: 6,\n                        align: AlignItems::Center,\n                        justify: JustifyContent::Center,\n                        bg_color: palette::PANEL_ELEVATED,\n                        border_radius: 10,\n                        border_width: 1,\n                        border_color: palette::ACCENT_BLUE\n                    ) [\n                        WidgetTransform3D(Transform3D::IDENTITY),\n                        StageCard3D { index: i, width: card_w, height: card_h },\n                    ] {\n                        Image (\n                            src: if i == 1 { tex.orb_rgba8888.clone() } else { tex.radar_rgb565.clone() },\n                            width: (card_w - 20).max(24),\n                            height: (card_w - 20).max(24)\n                        )\n                        walk 0..(if w >= 240 { 1usize } else { 0usize }) with _l {\n                            Text (\n                                text: format!(\"STAGE {}\", i + 1),\n                                font_size: 11,\n                                text_color: ColorToken::OnSurface,\n                                paragraph: ParagraphStyle::label()\n                            )\n                        }\n                    }\n                }\n            }\n        }\n    }\n});",
+      "sourceFile": "benchmarks/mirui-bench/src/scenes.rs",
+      "strongPerception": true,
+      "summaryEn": "Flowing geometric aurora backdrop under BackgroundBlur glass card and perspective-tilted 3D gallery cards.",
+      "summaryZh": "流动极光背景、毛玻璃投影通知卡与 3D 透视翻转画廊卡综合压测离屏池与透视光栅。",
+      "throughputUnit": "FPS",
+      "tierGate": "tier-effects+tier-projective",
+      "tiers": {
+        "compact": {
+          "dirtyAvgPx": 16384.0,
+          "dirtyMaxPx": 16384,
+          "dirtyRatio": 1.0,
+          "dirtyRects": [
+            [
+              0,
+              0,
+              128,
+              128
+            ]
+          ],
+          "goldenFbHash": "377c41065fcb2e5c",
+          "png": "/benchmarks/compact/scene_glass_3d_stage.png"
+        },
+        "embedded": {
+          "dirtyAvgPx": 129600.0,
+          "dirtyMaxPx": 129600,
+          "dirtyRatio": 1.0,
+          "dirtyRects": [
+            [
+              0,
+              0,
+              360,
+              360
+            ]
+          ],
+          "goldenFbHash": "70d3181fb90a4197",
+          "png": "/benchmarks/embedded/scene_glass_3d_stage.png"
+        },
+        "rich": {
+          "dirtyAvgPx": 384000.0,
+          "dirtyMaxPx": 384000,
+          "dirtyRatio": 1.0,
+          "dirtyRects": [
+            [
+              0,
+              0,
+              800,
+              480
+            ]
+          ],
+          "goldenFbHash": "3c22efeb6a5201fb",
+          "png": "/benchmarks/rich/scene_glass_3d_stage.png"
+        }
+      },
+      "titleEn": "Aurora Glass & 3D Cover Stage",
+      "titleZh": "极光毛玻璃与 3D 封面展台",
+      "visual": true
+    },
+    {
+      "category": "vm_parity",
+      "id": "vm_parity_vector_paths",
+      "pillar": "diagnostic",
+      "refUs": 0,
+      "snapshotFrame": 12,
+      "snippet": "// 1. Native path\nlet (mut nat_app, nat_collector) = build_bench_app(config.profile);\nnat_app.with_widget(native_vector_paths::parity_tile_render::view());\nlet nat_state = nat_app\n    .add_model(native_vector_paths::VectorParityState::new())\n    .finish();\nnat_app.add_system(native_vector_paths::sync_tiles::system(nat_state.clone()));\nlet nat_root = nat_app.spawn_root().id();\nnat_app.compose(nat_root, native_vector_paths::panel(nat_state.clone()));\n\nlet nat_drive = nat_state.clone();\nlet nat_out = run_visual_passes(\n    &mut nat_app,\n    spec,\n    config,\n    &nat_collector,\n    capture_snapshot,\n    move |_app, frame| {\n        nat_drive.advance(frame as i32);\n    },\n    |timing, _| {\n        (\n            ThroughputMetric::new(\"native_us\", \"µs\", timing.avg_us()),\n            vec![],\n        )\n    },\n);\ndrop(nat_app);\n\n// 2. Dynamic `mirvm` bytecode path (identical source pre-compiled to `.mrvm`)\nlet (mut vm_app, vm_collector) = build_bench_app(config.profile);\nlet module = Module::from_mrvm(VECTOR_PATHS_MRVM).expect(\"verified vector parity MRVM\");\nlet handle = vm_app\n    .load_module(&module)\n    .expect(\"load vector parity module\");\nlet mod_id = handle.id();\nlet slot = vm_app\n    .module_model_slot(mod_id, \"VectorParityState\")\n    .expect(\"vector parity model slot\");\nlet vm_sys = vm_app\n    .module_system((mod_id, \"sync_tiles\", slot))\n    .expect(\"vector parity sync_tiles system\");\nvm_app.add_system(vm_sys);\nlet vm_root = vm_app.spawn_root().id();\nvm_app.compose(vm_root, handle.mount(\"panel\"));\n\nlet mut vm_out = run_visual_passes(\n    &mut vm_app,\n    spec,\n    config,\n    &vm_collector,\n    false,\n    move |app, frame| {\n        VmRuntime::call_named(\n            &mut app.world,\n            mod_id,\n            \"VectorParityState::advance\",\n            &[Val::i32(frame as i32)],\n        )\n        .expect(\"vm advance\");\n    },\n    |vm_timing, _| {\n        let ratio = vm_timing.avg_ns / nat_out.report.timing.avg_ns.max(1.0);\n        (\n            ThroughputMetric::new(\"vm_vs_native\", \"ratio\", ratio),\n            vec![\n                ThroughputMetric::new(\"native_avg_us\", \"µs\", nat_out.report.timing.avg_us()),\n                ThroughputMetric::new(\"vm_avg_us\", \"µs\", vm_timing.avg_us()),\n                ThroughputMetric::new(\"bytecode_bytes\", \"B\", VECTOR_PATHS_MRVM.len() as f64),\n            ],\n        )\n    },\n);",
+      "sourceFile": "benchmarks/mirui-bench/src/vm_parity.rs",
+      "strongPerception": false,
+      "summaryEn": "Same source executed as native Rust and verified .mirx bytecode with bit-identical FNV-64 framebuffer verification.",
+      "summaryZh": "同源码 Native 与预校验 .mirx 字节码同屏实测，强制断言 FNV-64 帧缓冲比特一致。",
+      "throughputUnit": "ratio",
+      "tierGate": "mirvm",
+      "tiers": {
+        "compact": {
+          "dirtyAvgPx": 13804.0,
+          "dirtyMaxPx": 13804,
+          "dirtyRatio": 0.8425,
+          "dirtyRects": [
+            [
+              3,
+              6,
+              119,
+              116
+            ]
+          ],
+          "goldenFbHash": "0086f46e9413904c",
+          "png": "/benchmarks/compact/vm_parity_vector_paths.png"
+        },
+        "embedded": {
+          "dirtyAvgPx": 21730.0,
+          "dirtyMaxPx": 21756,
+          "dirtyRatio": 0.1677,
+          "dirtyRects": [
+            [
+              3,
+              6,
+              132,
+              16
+            ],
+            [
+              40,
+              57,
+              22,
+              266
+            ],
+            [
+              126,
+              57,
+              22,
+              266
+            ],
+            [
+              212,
+              57,
+              22,
+              266
+            ],
+            [
+              298,
+              57,
+              22,
+              23
+            ],
+            [
+              298,
+              138,
+              22,
+              23
+            ],
+            [
+              298,
+              219,
+              22,
+              23
+            ],
+            [
+              298,
+              300,
+              22,
+              23
+            ]
+          ],
+          "goldenFbHash": "dc61ceb584e36eb7",
+          "png": "/benchmarks/embedded/vm_parity_vector_paths.png"
+        },
+        "rich": {
+          "dirtyAvgPx": 27671.0,
+          "dirtyMaxPx": 27680,
+          "dirtyRatio": 0.0721,
+          "dirtyRects": [
+            [
+              3,
+              6,
+              135,
+              16
+            ],
+            [
+              95,
+              72,
+              22,
+              356
+            ],
+            [
+              291,
+              72,
+              22,
+              356
+            ],
+            [
+              487,
+              72,
+              22,
+              356
+            ],
+            [
+              683,
+              72,
+              22,
+              23
+            ],
+            [
+              683,
+              183,
+              22,
+              23
+            ],
+            [
+              683,
+              294,
+              22,
+              23
+            ],
+            [
+              683,
+              405,
+              22,
+              23
+            ]
+          ],
+          "goldenFbHash": "f53fe629efd73366",
+          "png": "/benchmarks/rich/vm_parity_vector_paths.png"
+        }
+      },
+      "titleEn": "Native vs mirvm: Vector Paths",
+      "titleZh": "Native vs mirvm：矢量路径对照",
+      "visual": true
+    },
+    {
+      "category": "vm_parity",
+      "id": "vm_parity_orbit_cockpit",
+      "pillar": "diagnostic",
+      "refUs": 0,
+      "snapshotFrame": 18,
+      "snippet": "// 1. Native path\nlet (mut nat_app, nat_collector) = build_bench_app(config.profile);\nlet nat_state = nat_app\n    .add_model(native_orbit_cockpit::OrbitParityState::new())\n    .finish();\nlet nat_root = nat_app.spawn_root().id();\nnat_app.compose(nat_root, native_orbit_cockpit::panel(nat_state.clone()));\n\nlet nat_drive = nat_state.clone();\nlet nat_out = run_visual_passes(\n    &mut nat_app,\n    spec,\n    config,\n    &nat_collector,\n    capture_snapshot,\n    move |_app, frame| {\n        nat_drive.advance(frame as i32);\n    },\n    |timing, _| {\n        (\n            ThroughputMetric::new(\"native_us\", \"µs\", timing.avg_us()),\n            vec![],\n        )\n    },\n);\ndrop(nat_app);\n\n// 2. Dynamic `mirvm` bytecode path (identical source pre-compiled to `.mrvm`)\nlet (mut vm_app, vm_collector) = build_bench_app(config.profile);\nlet module = Module::from_mrvm(ORBIT_COCKPIT_MRVM).expect(\"verified orbit parity MRVM\");\nlet handle = vm_app\n    .load_module(&module)\n    .expect(\"load orbit parity module\");\nlet mod_id = handle.id();\nlet vm_root = vm_app.spawn_root().id();\nvm_app.compose(vm_root, handle.mount(\"panel\"));\n\nlet mut vm_out = run_visual_passes(\n    &mut vm_app,\n    spec,\n    config,\n    &vm_collector,\n    false,\n    move |app, frame| {\n        VmRuntime::call_named(\n            &mut app.world,\n            mod_id,\n            \"OrbitParityState::advance\",\n            &[Val::i32(frame as i32)],\n        )\n        .expect(\"vm advance\");\n    },\n    |vm_timing, _| {\n        let ratio = vm_timing.avg_ns / nat_out.report.timing.avg_ns.max(1.0);\n        (\n            ThroughputMetric::new(\"vm_vs_native\", \"ratio\", ratio),\n            vec![\n                ThroughputMetric::new(\"native_avg_us\", \"µs\", nat_out.report.timing.avg_us()),\n                ThroughputMetric::new(\"vm_avg_us\", \"µs\", vm_timing.avg_us()),\n                ThroughputMetric::new(\"bytecode_bytes\", \"B\", ORBIT_COCKPIT_MRVM.len() as f64),\n            ],\n        )\n    },\n);",
+      "sourceFile": "benchmarks/mirui-bench/src/vm_parity.rs",
+      "strongPerception": false,
+      "summaryEn": "Full reactive Orbit Cockpit telemetry console compared Native vs mirvm with 0 steady-state alloc verification.",
+      "summaryZh": "响应式轨道遥测中控台 Native vs mirvm 同屏对比，验证稳态零堆分配与 FNV-64 比特一致。",
+      "throughputUnit": "ratio",
+      "tierGate": "mirvm",
+      "tiers": {
+        "compact": {
+          "dirtyAvgPx": 4899.9,
+          "dirtyMaxPx": 14640,
+          "dirtyRatio": 0.2991,
+          "dirtyRects": [
+            [
+              4,
+              6,
+              120,
+              122
+            ]
+          ],
+          "goldenFbHash": "3998acb1fe7d712e",
+          "png": "/benchmarks/compact/vm_parity_orbit_cockpit.png"
+        },
+        "embedded": {
+          "dirtyAvgPx": 3230.5,
+          "dirtyMaxPx": 4366,
+          "dirtyRatio": 0.0249,
+          "dirtyRects": [
+            [
+              305,
+              7,
+              51,
+              14
+            ],
+            [
+              9,
+              48,
+              52,
+              20
+            ],
+            [
+              186,
+              48,
+              65,
+              20
+            ],
+            [
+              318,
+              86,
+              31,
+              17
+            ],
+            [
+              306,
+              330,
+              44,
+              17
+            ]
+          ],
+          "goldenFbHash": "627bc79a5c9ea245",
+          "png": "/benchmarks/embedded/vm_parity_orbit_cockpit.png"
+        },
+        "rich": {
+          "dirtyAvgPx": 3233.6,
+          "dirtyMaxPx": 4366,
+          "dirtyRatio": 0.0084,
+          "dirtyRects": [
+            [
+              9,
+              48,
+              53,
+              20
+            ],
+            [
+              406,
+              48,
+              65,
+              20
+            ],
+            [
+              746,
+              450,
+              44,
+              17
+            ]
+          ],
+          "goldenFbHash": "33a70ee618999e19",
+          "png": "/benchmarks/rich/vm_parity_orbit_cockpit.png"
+        }
+      },
+      "titleEn": "Native vs mirvm: Orbit Cockpit",
+      "titleZh": "Native vs mirvm：轨道中控对照",
+      "visual": true
+    }
+  ],
+  "miruiVersion": "0.64.0",
+  "pillars": [
+    {
+      "id": "core_ecs",
+      "labelEn": "Core & ECS",
+      "labelZh": "核心与 ECS",
+      "weight": 0.15
+    },
+    {
+      "id": "graphics",
+      "labelEn": "Graphics",
+      "labelZh": "图形光栅",
+      "weight": 0.35
+    },
+    {
+      "id": "text_layout",
+      "labelEn": "Text & Layout",
+      "labelZh": "排版与布局",
+      "weight": 0.2
+    },
+    {
+      "id": "real_world_ui",
+      "labelEn": "Real-World UI",
+      "labelZh": "综合体验",
+      "weight": 0.3
+    }
+  ],
+  "schemaVersion": 1,
+  "scoreVersion": 1,
+  "tiers": {
+    "compact": {
+      "format": "RGB565Swapped",
+      "height": 128,
+      "id": "compact",
+      "label": "Compact (128×128)",
+      "measureFrames": 40,
+      "phaseFrames": 16,
+      "pixels": 16384,
+      "warmupFrames": 6,
+      "width": 128
+    },
+    "embedded": {
+      "format": "RGB565Swapped",
+      "height": 360,
+      "id": "embedded",
+      "label": "Embedded (360×360)",
+      "measureFrames": 40,
+      "phaseFrames": 16,
+      "pixels": 129600,
+      "warmupFrames": 6,
+      "width": 360
+    },
+    "rich": {
+      "format": "RGBA8888",
+      "height": 480,
+      "id": "rich",
+      "label": "Rich (800×480)",
+      "measureFrames": 48,
+      "phaseFrames": 20,
+      "pixels": 384000,
+      "warmupFrames": 8,
+      "width": 800
+    }
+  }
+}

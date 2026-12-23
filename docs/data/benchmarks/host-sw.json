@@ -1,0 +1,4855 @@
+{
+  "chip": "aarch64-macos",
+  "hardware": {
+    "arch": "aarch64",
+    "buildProfile": "release",
+    "os": "macos",
+    "renderer": "SwRenderer (CPU reference)"
+  },
+  "kind": "device-profile",
+  "layers": [
+    {
+      "buildFlags": "release",
+      "id": "host_compact",
+      "isPrimary": false,
+      "labelEn": "Host SW · Compact (128×128)",
+      "labelZh": "宿主机软件渲染 · Compact (128×128)",
+      "results": [
+        {
+          "category": "core_ecs",
+          "dirty": {
+            "avgPx": 0.0,
+            "maxPx": 0,
+            "ratio": 0.0,
+            "rects": []
+          },
+          "fbHash": "0000000000000000",
+          "id": "core_ecs_iter_mutate",
+          "phasesUs": {
+            "flush": 0.0,
+            "input": 0.0,
+            "layout": 0.0,
+            "render": 0.0,
+            "seedPrev": 0.0,
+            "systems": 0.0
+          },
+          "submetrics": [
+            {
+              "label": "ns_per_entity",
+              "unit": "ns/entity",
+              "value": 23.349
+            }
+          ],
+          "throughput": {
+            "label": "entities_per_sec",
+            "unit": "M Entities/s",
+            "value": 42.829
+          },
+          "tier": "compact",
+          "timing": {
+            "avgUs": 4.67,
+            "fps": 214143.51,
+            "jitterUs": 0.784,
+            "maxUs": 14.812,
+            "minUs": 4.156,
+            "p50Us": 4.229,
+            "p95Us": 5.062,
+            "p99Us": 14.812,
+            "samples": 32,
+            "spikeRatio": 0.1058,
+            "within30FpsPct": 100.0,
+            "within60FpsPct": 100.0,
+            "withinRefPct": 100.0
+          }
+        },
+        {
+          "category": "core_ecs",
+          "dirty": {
+            "avgPx": 0.0,
+            "maxPx": 0,
+            "ratio": 0.0,
+            "rects": []
+          },
+          "fbHash": "0000000000000000",
+          "id": "core_ecs_spawn_despawn",
+          "phasesUs": {
+            "flush": 0.0,
+            "input": 0.0,
+            "layout": 0.0,
+            "render": 0.0,
+            "seedPrev": 0.0,
+            "systems": 0.0
+          },
+          "submetrics": [
+            {
+              "label": "ns_per_entity",
+              "unit": "ns/entity",
+              "value": 232.691
+            }
+          ],
+          "throughput": {
+            "label": "entities_per_sec",
+            "unit": "k Entities/s",
+            "value": 4297.537
+          },
+          "tier": "compact",
+          "timing": {
+            "avgUs": 14.892,
+            "fps": 67149.02,
+            "jitterUs": 0.324,
+            "maxUs": 16.531,
+            "minUs": 14.511,
+            "p50Us": 14.625,
+            "p95Us": 15.781,
+            "p99Us": 16.531,
+            "samples": 32,
+            "spikeRatio": 0.0191,
+            "within30FpsPct": 100.0,
+            "within60FpsPct": 100.0,
+            "withinRefPct": 100.0
+          }
+        },
+        {
+          "category": "core_ecs",
+          "dirty": {
+            "avgPx": 0.0,
+            "maxPx": 0,
+            "ratio": 0.0,
+            "rects": []
+          },
+          "fbHash": "0000000000000000",
+          "id": "core_reactive_graph",
+          "phasesUs": {
+            "flush": 0.0,
+            "input": 0.0,
+            "layout": 0.0,
+            "render": 0.0,
+            "seedPrev": 0.0,
+            "systems": 0.0
+          },
+          "submetrics": [
+            {
+              "label": "ns_per_node",
+              "unit": "ns/node",
+              "value": 292.455
+            }
+          ],
+          "throughput": {
+            "label": "nodes_per_sec",
+            "unit": "k Nodes/s",
+            "value": 3419.329
+          },
+          "tier": "compact",
+          "timing": {
+            "avgUs": 18.717,
+            "fps": 53427.01,
+            "jitterUs": 0.685,
+            "maxUs": 21.823,
+            "minUs": 18.229,
+            "p50Us": 18.312,
+            "p95Us": 20.646,
+            "p99Us": 21.823,
+            "samples": 32,
+            "spikeRatio": 0.0351,
+            "within30FpsPct": 100.0,
+            "within60FpsPct": 100.0,
+            "withinRefPct": 100.0
+          }
+        },
+        {
+          "category": "core_ecs",
+          "dirty": {
+            "avgPx": 0.0,
+            "maxPx": 0,
+            "ratio": 0.0,
+            "rects": []
+          },
+          "fbHash": "0000000000000000",
+          "id": "core_event_and_anim",
+          "phasesUs": {
+            "flush": 0.0,
+            "input": 0.0,
+            "layout": 0.0,
+            "render": 0.0,
+            "seedPrev": 0.0,
+            "systems": 0.0
+          },
+          "submetrics": [
+            {
+              "label": "us_per_step",
+              "unit": "µs/step",
+              "value": 18.432
+            }
+          ],
+          "throughput": {
+            "label": "ops_per_sec",
+            "unit": "k Ops/s",
+            "value": 4340.361
+          },
+          "tier": "compact",
+          "timing": {
+            "avgUs": 18.432,
+            "fps": 54254.51,
+            "jitterUs": 1.816,
+            "maxUs": 35.281,
+            "minUs": 16.854,
+            "p50Us": 17.01,
+            "p95Us": 20.562,
+            "p99Us": 35.281,
+            "samples": 32,
+            "spikeRatio": 0.1827,
+            "within30FpsPct": 100.0,
+            "within60FpsPct": 100.0,
+            "withinRefPct": 100.0
+          }
+        },
+        {
+          "category": "graphics",
+          "dirty": {
+            "avgPx": 10904.0,
+            "maxPx": 10904,
+            "ratio": 0.6655,
+            "rects": [
+              [
+                6,
+                28,
+                116,
+                94
+              ]
+            ]
+          },
+          "fbHash": "95437f8e3ad32514",
+          "id": "cap_rect_fill_blend",
+          "phasesUs": {
+            "flush": 0.099,
+            "input": 0.503,
+            "layout": 1.26,
+            "render": 23.201,
+            "seedPrev": 0.289,
+            "systems": 1.307
+          },
+          "submetrics": [
+            {
+              "label": "dirty_px",
+              "unit": "px",
+              "value": 10904.0
+            }
+          ],
+          "throughput": {
+            "label": "fill_throughput",
+            "unit": "MPix/s",
+            "value": 209.29
+          },
+          "tier": "compact",
+          "timing": {
+            "avgUs": 52.1,
+            "fps": 19193.86,
+            "jitterUs": 3.977,
+            "maxUs": 91.292,
+            "minUs": 25.25,
+            "p50Us": 55.042,
+            "p95Us": 59.75,
+            "p99Us": 91.292,
+            "samples": 40,
+            "spikeRatio": 0.3625,
+            "within30FpsPct": 100.0,
+            "within60FpsPct": 100.0,
+            "withinRefPct": 100.0
+          }
+        },
+        {
+          "category": "graphics",
+          "dirty": {
+            "avgPx": 10904.0,
+            "maxPx": 10904,
+            "ratio": 0.6655,
+            "rects": [
+              [
+                6,
+                28,
+                116,
+                94
+              ]
+            ]
+          },
+          "fbHash": "486a51d89638dd7d",
+          "id": "cap_lines_polylines",
+          "phasesUs": {
+            "flush": 0.107,
+            "input": 0.479,
+            "layout": 1.138,
+            "render": 117.854,
+            "seedPrev": 0.271,
+            "systems": 3.216
+          },
+          "submetrics": [
+            {
+              "label": "dirty_px",
+              "unit": "px",
+              "value": 10904.0
+            }
+          ],
+          "throughput": {
+            "label": "lines_per_sec",
+            "unit": "kLines/s",
+            "value": 1204.576
+          },
+          "tier": "compact",
+          "timing": {
+            "avgUs": 127.016,
+            "fps": 7873.05,
+            "jitterUs": 3.577,
+            "maxUs": 147.75,
+            "minUs": 115.708,
+            "p50Us": 125.583,
+            "p95Us": 138.875,
+            "p99Us": 147.75,
+            "samples": 40,
+            "spikeRatio": 0.1765,
+            "within30FpsPct": 100.0,
+            "within60FpsPct": 100.0,
+            "withinRefPct": 100.0
+          }
+        },
+        {
+          "category": "graphics",
+          "dirty": {
+            "avgPx": 10904.0,
+            "maxPx": 10904,
+            "ratio": 0.6655,
+            "rects": [
+              [
+                6,
+                28,
+                116,
+                94
+              ]
+            ]
+          },
+          "fbHash": "e53f5e1fc2934bee",
+          "id": "cap_arcs_circles",
+          "phasesUs": {
+            "flush": 0.094,
+            "input": 0.487,
+            "layout": 1.151,
+            "render": 122.013,
+            "seedPrev": 0.281,
+            "systems": 1.211
+          },
+          "submetrics": [
+            {
+              "label": "ns_per_dirty_px",
+              "unit": "ns/px",
+              "value": 11.792
+            }
+          ],
+          "throughput": {
+            "label": "arcs_per_sec",
+            "unit": "kArcs/s",
+            "value": 93.326
+          },
+          "tier": "compact",
+          "timing": {
+            "avgUs": 128.581,
+            "fps": 7777.19,
+            "jitterUs": 2.581,
+            "maxUs": 142.708,
+            "minUs": 123.917,
+            "p50Us": 128.125,
+            "p95Us": 134.125,
+            "p99Us": 142.708,
+            "samples": 40,
+            "spikeRatio": 0.1138,
+            "within30FpsPct": 100.0,
+            "within60FpsPct": 100.0,
+            "withinRefPct": 100.0
+          }
+        },
+        {
+          "category": "graphics",
+          "dirty": {
+            "avgPx": 10904.0,
+            "maxPx": 10904,
+            "ratio": 0.6655,
+            "rects": [
+              [
+                6,
+                28,
+                116,
+                94
+              ]
+            ]
+          },
+          "fbHash": "6c83212aec81a4d0",
+          "id": "cap_vector_paths",
+          "phasesUs": {
+            "flush": 0.091,
+            "input": 0.458,
+            "layout": 1.159,
+            "render": 151.544,
+            "seedPrev": 0.276,
+            "systems": 1.075
+          },
+          "submetrics": [
+            {
+              "label": "dirty_px",
+              "unit": "px",
+              "value": 10904.0
+            }
+          ],
+          "throughput": {
+            "label": "paths_per_sec",
+            "unit": "kPaths/s",
+            "value": 152.081
+          },
+          "tier": "compact",
+          "timing": {
+            "avgUs": 157.81,
+            "fps": 6336.72,
+            "jitterUs": 1.64,
+            "maxUs": 165.542,
+            "minUs": 153.791,
+            "p50Us": 157.167,
+            "p95Us": 162.125,
+            "p99Us": 165.542,
+            "samples": 40,
+            "spikeRatio": 0.0533,
+            "within30FpsPct": 100.0,
+            "within60FpsPct": 100.0,
+            "withinRefPct": 100.0
+          }
+        },
+        {
+          "category": "graphics",
+          "dirty": {
+            "avgPx": 10130.8,
+            "maxPx": 11648,
+            "ratio": 0.6183,
+            "rects": [
+              [
+                4,
+                21,
+                116,
+                98
+              ]
+            ]
+          },
+          "fbHash": "d3817f6341cbd222",
+          "id": "cap_image_blit",
+          "phasesUs": {
+            "flush": 0.096,
+            "input": 0.495,
+            "layout": 9.328,
+            "render": 59.26,
+            "seedPrev": 1.476,
+            "systems": 1.651
+          },
+          "submetrics": [
+            {
+              "label": "dirty_px",
+              "unit": "px",
+              "value": 10130.75
+            }
+          ],
+          "throughput": {
+            "label": "blit_throughput",
+            "unit": "MPix/s",
+            "value": 126.885
+          },
+          "tier": "compact",
+          "timing": {
+            "avgUs": 79.842,
+            "fps": 12524.78,
+            "jitterUs": 3.269,
+            "maxUs": 111.291,
+            "minUs": 73.375,
+            "p50Us": 78.167,
+            "p95Us": 86.542,
+            "p99Us": 111.291,
+            "samples": 40,
+            "spikeRatio": 0.3312,
+            "within30FpsPct": 100.0,
+            "within60FpsPct": 100.0,
+            "withinRefPct": 100.0
+          }
+        },
+        {
+          "category": "graphics",
+          "dirty": {
+            "avgPx": 11694.9,
+            "maxPx": 14000,
+            "ratio": 0.7138,
+            "rects": [
+              [
+                5,
+                20,
+                116,
+                96
+              ]
+            ]
+          },
+          "fbHash": "648ae5c0527ce327",
+          "id": "cap_image_rotate_scale",
+          "phasesUs": {
+            "flush": 0.088,
+            "input": 0.474,
+            "layout": 7.849,
+            "render": 140.839,
+            "seedPrev": 1.706,
+            "systems": 1.596
+          },
+          "submetrics": [
+            {
+              "label": "dirty_px",
+              "unit": "px",
+              "value": 11694.85
+            }
+          ],
+          "throughput": {
+            "label": "xform_throughput",
+            "unit": "MPix/s",
+            "value": 95.16
+          },
+          "tier": "compact",
+          "timing": {
+            "avgUs": 122.897,
+            "fps": 8136.91,
+            "jitterUs": 2.99,
+            "maxUs": 166.584,
+            "minUs": 94.5,
+            "p50Us": 114.958,
+            "p95Us": 163.542,
+            "p99Us": 166.584,
+            "samples": 40,
+            "spikeRatio": 0.4491,
+            "within30FpsPct": 100.0,
+            "within60FpsPct": 100.0,
+            "withinRefPct": 100.0
+          }
+        },
+        {
+          "category": "extended",
+          "dirty": {
+            "avgPx": 7080.2,
+            "maxPx": 7208,
+            "ratio": 0.4321,
+            "rects": [
+              [
+                13,
+                46,
+                105,
+                68
+              ]
+            ]
+          },
+          "fbHash": "0e14b316d4d3281a",
+          "id": "cap_transform_3d",
+          "phasesUs": {
+            "flush": 0.094,
+            "input": 0.474,
+            "layout": 6.617,
+            "render": 223.456,
+            "seedPrev": 1.823,
+            "systems": 1.49
+          },
+          "submetrics": [
+            {
+              "label": "dirty_px",
+              "unit": "px",
+              "value": 7080.225
+            }
+          ],
+          "throughput": {
+            "label": "proj_throughput",
+            "unit": "MPix/s",
+            "value": 29.743
+          },
+          "tier": "compact",
+          "timing": {
+            "avgUs": 238.049,
+            "fps": 4200.82,
+            "jitterUs": 3.654,
+            "maxUs": 253.292,
+            "minUs": 224.875,
+            "p50Us": 235.583,
+            "p95Us": 250.709,
+            "p99Us": 253.292,
+            "samples": 40,
+            "spikeRatio": 0.0752,
+            "within30FpsPct": 100.0,
+            "within60FpsPct": 100.0,
+            "withinRefPct": 100.0
+          }
+        },
+        {
+          "category": "text_layout",
+          "dirty": {
+            "avgPx": 9292.9,
+            "maxPx": 11368,
+            "ratio": 0.5672,
+            "rects": [
+              [
+                6,
+                24,
+                95,
+                98
+              ]
+            ]
+          },
+          "fbHash": "d78efdc57d8c3617",
+          "id": "cap_text_layout",
+          "phasesUs": {
+            "flush": 0.094,
+            "input": 1.268,
+            "layout": 67.943,
+            "render": 81.693,
+            "seedPrev": 1.318,
+            "systems": 0.982
+          },
+          "submetrics": [
+            {
+              "label": "dirty_px",
+              "unit": "px",
+              "value": 9292.85
+            }
+          ],
+          "throughput": {
+            "label": "chars_per_sec",
+            "unit": "kChars/s",
+            "value": 1707.999
+          },
+          "tier": "compact",
+          "timing": {
+            "avgUs": 152.225,
+            "fps": 6569.23,
+            "jitterUs": 7.55,
+            "maxUs": 178.541,
+            "minUs": 126.0,
+            "p50Us": 149.875,
+            "p95Us": 175.625,
+            "p99Us": 178.541,
+            "samples": 40,
+            "spikeRatio": 0.1913,
+            "within30FpsPct": 100.0,
+            "within60FpsPct": 100.0,
+            "withinRefPct": 100.0
+          }
+        },
+        {
+          "category": "text_layout",
+          "dirty": {
+            "avgPx": 9831.4,
+            "maxPx": 9877,
+            "ratio": 0.6001,
+            "rects": [
+              [
+                5,
+                6,
+                118,
+                83
+              ]
+            ]
+          },
+          "fbHash": "bf258d359d5951ea",
+          "id": "cap_glyph_render",
+          "phasesUs": {
+            "flush": 0.133,
+            "input": 3.044,
+            "layout": 38.047,
+            "render": 143.073,
+            "seedPrev": 1.794,
+            "systems": 1.021
+          },
+          "submetrics": [
+            {
+              "label": "us_per_glyph",
+              "unit": "µs/glyph",
+              "value": 2.98
+            }
+          ],
+          "throughput": {
+            "label": "glyphs_per_sec",
+            "unit": "kGlyphs/s",
+            "value": 335.617
+          },
+          "tier": "compact",
+          "timing": {
+            "avgUs": 190.694,
+            "fps": 5244.01,
+            "jitterUs": 3.357,
+            "maxUs": 214.416,
+            "minUs": 184.667,
+            "p50Us": 189.541,
+            "p95Us": 195.0,
+            "p99Us": 214.416,
+            "samples": 40,
+            "spikeRatio": 0.1312,
+            "within30FpsPct": 100.0,
+            "within60FpsPct": 100.0,
+            "withinRefPct": 100.0
+          }
+        },
+        {
+          "category": "text_layout",
+          "dirty": {
+            "avgPx": 12600.0,
+            "maxPx": 12600,
+            "ratio": 0.769,
+            "rects": [
+              [
+                4,
+                19,
+                120,
+                105
+              ]
+            ]
+          },
+          "fbHash": "1304a312e09360a5",
+          "id": "cap_flex_relayout",
+          "phasesUs": {
+            "flush": 0.075,
+            "input": 0.495,
+            "layout": 35.823,
+            "render": 90.615,
+            "seedPrev": 6.995,
+            "systems": 1.477
+          },
+          "submetrics": [
+            {
+              "label": "us_per_node",
+              "unit": "µs/node",
+              "value": 2.906
+            }
+          ],
+          "throughput": {
+            "label": "nodes_per_sec",
+            "unit": "kNodes/s",
+            "value": 344.086
+          },
+          "tier": "compact",
+          "timing": {
+            "avgUs": 136.594,
+            "fps": 7320.98,
+            "jitterUs": 2.871,
+            "maxUs": 154.041,
+            "minUs": 132.125,
+            "p50Us": 135.25,
+            "p95Us": 142.917,
+            "p99Us": 154.041,
+            "samples": 40,
+            "spikeRatio": 0.1389,
+            "within30FpsPct": 100.0,
+            "within60FpsPct": 100.0,
+            "withinRefPct": 100.0
+          }
+        },
+        {
+          "category": "text_layout",
+          "dirty": {
+            "avgPx": 143.0,
+            "maxPx": 299,
+            "ratio": 0.0087,
+            "rects": [
+              [
+                97,
+                6,
+                20,
+                13
+              ]
+            ]
+          },
+          "fbHash": "6dfc954182e79253",
+          "id": "cap_dirty_and_hit_floor",
+          "phasesUs": {
+            "flush": 0.049,
+            "input": 0.875,
+            "layout": 23.607,
+            "render": 9.906,
+            "seedPrev": 3.911,
+            "systems": 1.0
+          },
+          "submetrics": [
+            {
+              "label": "idle_us",
+              "unit": "µs",
+              "value": 2.597
+            },
+            {
+              "label": "hittest_us",
+              "unit": "µs",
+              "value": 4.097
+            },
+            {
+              "label": "dirty_px",
+              "unit": "px",
+              "value": 143.0
+            }
+          ],
+          "throughput": {
+            "label": "fps",
+            "unit": "FPS",
+            "value": 23920.469
+          },
+          "tier": "compact",
+          "timing": {
+            "avgUs": 41.805,
+            "fps": 23920.47,
+            "jitterUs": 78.293,
+            "maxUs": 87.541,
+            "minUs": 2.542,
+            "p50Us": 77.667,
+            "p95Us": 87.167,
+            "p99Us": 87.541,
+            "samples": 40,
+            "spikeRatio": 0.0987,
+            "within30FpsPct": 100.0,
+            "within60FpsPct": 100.0,
+            "withinRefPct": 100.0
+          }
+        },
+        {
+          "category": "text_layout",
+          "dirty": {
+            "avgPx": 12000.0,
+            "maxPx": 12000,
+            "ratio": 0.7324,
+            "rects": [
+              [
+                4,
+                24,
+                120,
+                100
+              ]
+            ]
+          },
+          "fbHash": "9ff027c323ea1d15",
+          "id": "cap_scroll_lazylist",
+          "phasesUs": {
+            "flush": 0.102,
+            "input": 0.648,
+            "layout": 26.0,
+            "render": 143.443,
+            "seedPrev": 5.68,
+            "systems": 2.474
+          },
+          "submetrics": [
+            {
+              "label": "dirty_px",
+              "unit": "px",
+              "value": 12000.0
+            }
+          ],
+          "throughput": {
+            "label": "fps",
+            "unit": "FPS",
+            "value": 5600.704
+          },
+          "tier": "compact",
+          "timing": {
+            "avgUs": 178.549,
+            "fps": 5600.7,
+            "jitterUs": 1.488,
+            "maxUs": 185.209,
+            "minUs": 176.75,
+            "p50Us": 178.0,
+            "p95Us": 182.625,
+            "p99Us": 185.209,
+            "samples": 40,
+            "spikeRatio": 0.0405,
+            "within30FpsPct": 100.0,
+            "within60FpsPct": 100.0,
+            "withinRefPct": 100.0
+          }
+        },
+        {
+          "category": "extended",
+          "dirty": {
+            "avgPx": 16384.0,
+            "maxPx": 16384,
+            "ratio": 1.0,
+            "rects": [
+              [
+                0,
+                0,
+                128,
+                128
+              ]
+            ]
+          },
+          "fbHash": "241e94a7cf491761",
+          "id": "cap_offscreen_effects",
+          "phasesUs": {
+            "flush": 0.255,
+            "input": 0.56,
+            "layout": 4.609,
+            "render": 416.0,
+            "seedPrev": 2.831,
+            "systems": 1.542
+          },
+          "submetrics": [
+            {
+              "label": "dirty_px",
+              "unit": "px",
+              "value": 16384.0
+            }
+          ],
+          "throughput": {
+            "label": "effects_throughput",
+            "unit": "MPix/s",
+            "value": 38.886
+          },
+          "tier": "compact",
+          "timing": {
+            "avgUs": 421.329,
+            "fps": 2373.44,
+            "jitterUs": 10.095,
+            "maxUs": 454.125,
+            "minUs": 381.916,
+            "p50Us": 421.584,
+            "p95Us": 443.25,
+            "p99Us": 454.125,
+            "samples": 40,
+            "spikeRatio": 0.0772,
+            "within30FpsPct": 100.0,
+            "within60FpsPct": 100.0,
+            "withinRefPct": 100.0
+          }
+        },
+        {
+          "category": "diagnostics",
+          "dirty": {
+            "avgPx": 0.0,
+            "maxPx": 0,
+            "ratio": 0.0,
+            "rects": []
+          },
+          "fbHash": "0000000000000000",
+          "id": "diag_memory_wall",
+          "phasesUs": {
+            "flush": 0.0,
+            "input": 0.0,
+            "layout": 0.0,
+            "render": 0.0,
+            "seedPrev": 0.0,
+            "systems": 0.0
+          },
+          "submetrics": [
+            {
+              "label": "sram_fill_solid",
+              "unit": "MPix/s",
+              "value": 4161.016
+            },
+            {
+              "label": "sram_copy_blit",
+              "unit": "MPix/s",
+              "value": 29861.482
+            },
+            {
+              "label": "sram_blend_alpha",
+              "unit": "MPix/s",
+              "value": 712.348
+            },
+            {
+              "label": "sram_blend_cov4",
+              "unit": "MPix/s",
+              "value": 780.965
+            }
+          ],
+          "throughput": {
+            "label": "sram_fill_solid",
+            "unit": "MPix/s",
+            "value": 4161.016
+          },
+          "tier": "compact",
+          "timing": {
+            "avgUs": 340.167,
+            "fps": 2939.73,
+            "jitterUs": 0.0,
+            "maxUs": 340.167,
+            "minUs": 340.167,
+            "p50Us": 340.167,
+            "p95Us": 340.167,
+            "p99Us": 340.167,
+            "samples": 1,
+            "spikeRatio": 0.0,
+            "within30FpsPct": 100.0,
+            "within60FpsPct": 100.0,
+            "withinRefPct": 100.0
+          }
+        },
+        {
+          "category": "composite",
+          "dirty": {
+            "avgPx": 8458.2,
+            "maxPx": 8736,
+            "ratio": 0.5162,
+            "rects": [
+              [
+                7,
+                41,
+                112,
+                78
+              ]
+            ]
+          },
+          "fbHash": "715bcd9e77cc7d35",
+          "id": "scene_orbit_cockpit",
+          "phasesUs": {
+            "flush": 0.102,
+            "input": 1.844,
+            "layout": 20.44,
+            "render": 83.26,
+            "seedPrev": 2.232,
+            "systems": 1.799
+          },
+          "submetrics": [
+            {
+              "label": "dirty_px",
+              "unit": "px",
+              "value": 8458.2
+            }
+          ],
+          "throughput": {
+            "label": "fps",
+            "unit": "FPS",
+            "value": 9469.137
+          },
+          "tier": "compact",
+          "timing": {
+            "avgUs": 105.606,
+            "fps": 9469.14,
+            "jitterUs": 5.643,
+            "maxUs": 117.708,
+            "minUs": 44.834,
+            "p50Us": 110.416,
+            "p95Us": 114.0,
+            "p99Us": 117.708,
+            "samples": 40,
+            "spikeRatio": 0.066,
+            "within30FpsPct": 100.0,
+            "within60FpsPct": 100.0,
+            "withinRefPct": 100.0
+          }
+        },
+        {
+          "category": "composite",
+          "dirty": {
+            "avgPx": 14400.0,
+            "maxPx": 14400,
+            "ratio": 0.8789,
+            "rects": [
+              [
+                4,
+                4,
+                120,
+                120
+              ]
+            ]
+          },
+          "fbHash": "3282f2a99ea48f29",
+          "id": "scene_chrono_dial",
+          "phasesUs": {
+            "flush": 0.094,
+            "input": 1.208,
+            "layout": 10.617,
+            "render": 99.878,
+            "seedPrev": 1.146,
+            "systems": 1.951
+          },
+          "submetrics": [
+            {
+              "label": "dirty_px",
+              "unit": "px",
+              "value": 14400.0
+            }
+          ],
+          "throughput": {
+            "label": "fps",
+            "unit": "FPS",
+            "value": 8753.053
+          },
+          "tier": "compact",
+          "timing": {
+            "avgUs": 114.246,
+            "fps": 8753.05,
+            "jitterUs": 3.886,
+            "maxUs": 126.916,
+            "minUs": 97.5,
+            "p50Us": 115.958,
+            "p95Us": 120.25,
+            "p99Us": 126.916,
+            "samples": 40,
+            "spikeRatio": 0.0945,
+            "within30FpsPct": 100.0,
+            "within60FpsPct": 100.0,
+            "withinRefPct": 100.0
+          }
+        },
+        {
+          "category": "composite",
+          "dirty": {
+            "avgPx": 11535.2,
+            "maxPx": 16384,
+            "ratio": 0.7041,
+            "rects": [
+              [
+                4,
+                4,
+                120,
+                94
+              ]
+            ]
+          },
+          "fbHash": "a53fb3dce3045cd4",
+          "id": "scene_media_console",
+          "phasesUs": {
+            "flush": 0.11,
+            "input": 0.987,
+            "layout": 33.146,
+            "render": 163.101,
+            "seedPrev": 5.628,
+            "systems": 3.034
+          },
+          "submetrics": [
+            {
+              "label": "p99_us",
+              "unit": "µs",
+              "value": 357.5
+            },
+            {
+              "label": "dirty_px",
+              "unit": "px",
+              "value": 11535.2
+            }
+          ],
+          "throughput": {
+            "label": "fps",
+            "unit": "FPS",
+            "value": 5400.207
+          },
+          "tier": "compact",
+          "timing": {
+            "avgUs": 185.178,
+            "fps": 5400.21,
+            "jitterUs": 10.543,
+            "maxUs": 357.5,
+            "minUs": 166.584,
+            "p50Us": 168.209,
+            "p95Us": 257.458,
+            "p99Us": 357.5,
+            "samples": 40,
+            "spikeRatio": 1.1253,
+            "within30FpsPct": 100.0,
+            "within60FpsPct": 100.0,
+            "withinRefPct": 100.0
+          }
+        },
+        {
+          "category": "extended",
+          "dirty": {
+            "avgPx": 16384.0,
+            "maxPx": 16384,
+            "ratio": 1.0,
+            "rects": [
+              [
+                0,
+                0,
+                128,
+                128
+              ]
+            ]
+          },
+          "fbHash": "377c41065fcb2e5c",
+          "id": "scene_glass_3d_stage",
+          "phasesUs": {
+            "flush": 0.266,
+            "input": 0.547,
+            "layout": 12.628,
+            "render": 575.614,
+            "seedPrev": 4.716,
+            "systems": 1.865
+          },
+          "submetrics": [
+            {
+              "label": "dirty_px",
+              "unit": "px",
+              "value": 16384.0
+            }
+          ],
+          "throughput": {
+            "label": "fps",
+            "unit": "FPS",
+            "value": 1640.274
+          },
+          "tier": "compact",
+          "timing": {
+            "avgUs": 609.654,
+            "fps": 1640.27,
+            "jitterUs": 12.505,
+            "maxUs": 648.75,
+            "minUs": 560.75,
+            "p50Us": 614.75,
+            "p95Us": 634.625,
+            "p99Us": 648.75,
+            "samples": 40,
+            "spikeRatio": 0.0553,
+            "within30FpsPct": 100.0,
+            "within60FpsPct": 100.0,
+            "withinRefPct": 100.0
+          }
+        },
+        {
+          "category": "vm_parity",
+          "dirty": {
+            "avgPx": 13804.0,
+            "maxPx": 13804,
+            "ratio": 0.8425,
+            "rects": [
+              [
+                3,
+                6,
+                119,
+                116
+              ]
+            ]
+          },
+          "fbHash": "0086f46e9413904c",
+          "id": "vm_parity_vector_paths",
+          "phasesUs": {
+            "flush": 0.138,
+            "input": 2.927,
+            "layout": 37.435,
+            "render": 136.438,
+            "seedPrev": 3.531,
+            "systems": 5.945
+          },
+          "submetrics": [
+            {
+              "label": "native_avg_us",
+              "unit": "µs",
+              "value": 149.12
+            },
+            {
+              "label": "vm_avg_us",
+              "unit": "µs",
+              "value": 194.112
+            },
+            {
+              "label": "bytecode_bytes",
+              "unit": "B",
+              "value": 4166.0
+            }
+          ],
+          "throughput": {
+            "label": "vm_vs_native",
+            "unit": "ratio",
+            "value": 1.302
+          },
+          "tier": "compact",
+          "timing": {
+            "avgUs": 194.112,
+            "fps": 5151.68,
+            "jitterUs": 5.25,
+            "maxUs": 229.666,
+            "minUs": 186.666,
+            "p50Us": 192.125,
+            "p95Us": 201.5,
+            "p99Us": 229.666,
+            "samples": 40,
+            "spikeRatio": 0.1954,
+            "within30FpsPct": 100.0,
+            "within60FpsPct": 100.0,
+            "withinRefPct": 100.0
+          }
+        },
+        {
+          "category": "vm_parity",
+          "dirty": {
+            "avgPx": 4899.9,
+            "maxPx": 14640,
+            "ratio": 0.2991,
+            "rects": [
+              [
+                4,
+                6,
+                120,
+                122
+              ]
+            ]
+          },
+          "fbHash": "3998acb1fe7d712e",
+          "id": "vm_parity_orbit_cockpit",
+          "phasesUs": {
+            "flush": 0.12,
+            "input": 6.044,
+            "layout": 39.117,
+            "render": 63.883,
+            "seedPrev": 3.018,
+            "systems": 1.065
+          },
+          "submetrics": [
+            {
+              "label": "native_avg_us",
+              "unit": "µs",
+              "value": 113.926
+            },
+            {
+              "label": "vm_avg_us",
+              "unit": "µs",
+              "value": 117.686
+            },
+            {
+              "label": "bytecode_bytes",
+              "unit": "B",
+              "value": 6431.0
+            }
+          ],
+          "throughput": {
+            "label": "vm_vs_native",
+            "unit": "ratio",
+            "value": 1.033
+          },
+          "tier": "compact",
+          "timing": {
+            "avgUs": 117.686,
+            "fps": 8497.15,
+            "jitterUs": 25.202,
+            "maxUs": 251.0,
+            "minUs": 102.208,
+            "p50Us": 106.291,
+            "p95Us": 235.917,
+            "p99Us": 251.0,
+            "samples": 40,
+            "spikeRatio": 1.3614,
+            "within30FpsPct": 100.0,
+            "within60FpsPct": 100.0,
+            "withinRefPct": 100.0
+          }
+        }
+      ],
+      "scorecard": {
+        "items": [
+          {
+            "effectiveUs": 4.77,
+            "id": "core_ecs_iter_mutate",
+            "pillar": "core_ecs",
+            "refUs": 500,
+            "score": 104742.59452092393,
+            "stability": 0.9988253813515305
+          },
+          {
+            "effectiveUs": 15.11,
+            "id": "core_ecs_spawn_despawn",
+            "pillar": "core_ecs",
+            "refUs": 1000,
+            "score": 66130.58776196401,
+            "stability": 0.9995142360812646
+          },
+          {
+            "effectiveUs": 19.2,
+            "id": "core_reactive_graph",
+            "pillar": "core_ecs",
+            "refUs": 400,
+            "score": 20812.76205419637,
+            "stability": 0.998973554672574
+          },
+          {
+            "effectiveUs": 18.96,
+            "id": "core_event_and_anim",
+            "pillar": "core_ecs",
+            "refUs": 600,
+            "score": 31552.112632076245,
+            "stability": 0.99728340001835
+          },
+          {
+            "effectiveUs": 54.01,
+            "id": "cap_rect_fill_blend",
+            "pillar": "graphics",
+            "refUs": 12000,
+            "score": 218410.74364058746,
+            "stability": 0.9830758575739359
+          },
+          {
+            "effectiveUs": 129.98,
+            "id": "cap_lines_polylines",
+            "pillar": "graphics",
+            "refUs": 14000,
+            "score": 107250.03390560554,
+            "stability": 0.9957457031840027
+          },
+          {
+            "effectiveUs": 129.97,
+            "id": "cap_arcs_circles",
+            "pillar": "graphics",
+            "refUs": 16667,
+            "score": 127853.91472793285,
+            "stability": 0.9969874443778273
+          },
+          {
+            "effectiveUs": 158.89,
+            "id": "cap_vector_paths",
+            "pillar": "graphics",
+            "refUs": 16667,
+            "score": 104733.36435498174,
+            "stability": 0.9984372319948163
+          },
+          {
+            "effectiveUs": 81.52,
+            "id": "cap_image_blit",
+            "pillar": "graphics",
+            "refUs": 10000,
+            "score": 121096.69529232352,
+            "stability": 0.9871439310144337
+          },
+          {
+            "effectiveUs": 133.06,
+            "id": "cap_image_rotate_scale",
+            "pillar": "graphics",
+            "refUs": 16667,
+            "score": 122347.65691364714,
+            "stability": 0.9767423723843696
+          },
+          {
+            "effectiveUs": 241.21,
+            "id": "cap_transform_3d",
+            "pillar": "extended",
+            "refUs": 16667,
+            "score": 68935.93692586408,
+            "stability": 0.9976788318014865
+          },
+          {
+            "effectiveUs": 158.07,
+            "id": "cap_text_layout",
+            "pillar": "text_layout",
+            "refUs": 8000,
+            "score": 50229.34037630516,
+            "stability": 0.9925003724980548
+          },
+          {
+            "effectiveUs": 191.77,
+            "id": "cap_glyph_render",
+            "pillar": "text_layout",
+            "refUs": 12000,
+            "score": 62408.99563468209,
+            "stability": 0.9973503581134002
+          },
+          {
+            "effectiveUs": 138.17,
+            "id": "cap_flex_relayout",
+            "pillar": "text_layout",
+            "refUs": 6000,
+            "score": 43285.44844076976,
+            "stability": 0.9968260028235418
+          },
+          {
+            "effectiveUs": 53.15,
+            "id": "cap_dirty_and_hit_floor",
+            "pillar": "text_layout",
+            "refUs": 2000,
+            "score": 33677.471658706694,
+            "stability": 0.8949030350188982
+          },
+          {
+            "effectiveUs": 179.57,
+            "id": "cap_scroll_lazylist",
+            "pillar": "text_layout",
+            "refUs": 14000,
+            "score": 77867.25323615075,
+            "stability": 0.9987476377935083
+          },
+          {
+            "effectiveUs": 426.81,
+            "id": "cap_offscreen_effects",
+            "pillar": "extended",
+            "refUs": 25000,
+            "score": 58364.541305529325,
+            "stability": 0.9964210440482796
+          },
+          {
+            "effectiveUs": 112.95,
+            "id": "scene_orbit_cockpit",
+            "pillar": "real_world_ui",
+            "refUs": 16667,
+            "score": 144968.2911740427,
+            "stability": 0.9824269815078691
+          },
+          {
+            "effectiveUs": 119.44,
+            "id": "scene_chrono_dial",
+            "pillar": "real_world_ui",
+            "refUs": 16667,
+            "score": 137928.34248493655,
+            "stability": 0.9884067334878421
+          },
+          {
+            "effectiveUs": 232.84,
+            "id": "scene_media_console",
+            "pillar": "real_world_ui",
+            "refUs": 16667,
+            "score": 57690.95317395406,
+            "stability": 0.8059561498670723
+          },
+          {
+            "effectiveUs": 627.51,
+            "id": "scene_glass_3d_stage",
+            "pillar": "extended",
+            "refUs": 25000,
+            "score": 39558.20676969223,
+            "stability": 0.9929307690226598
+          }
+        ],
+        "pillars": [
+          {
+            "id": "core_ecs",
+            "itemCount": 4,
+            "labelEn": "Core & ECS",
+            "labelZh": "核心与 ECS",
+            "score": 46182,
+            "stability": 100,
+            "weight": 0.15
+          },
+          {
+            "id": "graphics",
+            "itemCount": 6,
+            "labelEn": "Graphics",
+            "labelZh": "图形光栅",
+            "score": 129181,
+            "stability": 99,
+            "weight": 0.35
+          },
+          {
+            "id": "text_layout",
+            "itemCount": 5,
+            "labelEn": "Text & Layout",
+            "labelZh": "排版与布局",
+            "score": 51315,
+            "stability": 98,
+            "weight": 0.2
+          },
+          {
+            "id": "real_world_ui",
+            "itemCount": 3,
+            "labelEn": "Real-World UI",
+            "labelZh": "综合体验",
+            "score": 104876,
+            "stability": 93,
+            "weight": 0.3
+          }
+        ],
+        "stability": 97,
+        "tier": "compact",
+        "totalScore": 86466,
+        "version": 1
+      },
+      "tier": "compact"
+    },
+    {
+      "buildFlags": "release",
+      "id": "host_embedded",
+      "isPrimary": false,
+      "labelEn": "Host SW · Embedded (360×360)",
+      "labelZh": "宿主机软件渲染 · Embedded (360×360)",
+      "results": [
+        {
+          "category": "core_ecs",
+          "dirty": {
+            "avgPx": 0.0,
+            "maxPx": 0,
+            "ratio": 0.0,
+            "rects": []
+          },
+          "fbHash": "0000000000000000",
+          "id": "core_ecs_iter_mutate",
+          "phasesUs": {
+            "flush": 0.0,
+            "input": 0.0,
+            "layout": 0.0,
+            "render": 0.0,
+            "seedPrev": 0.0,
+            "systems": 0.0
+          },
+          "submetrics": [
+            {
+              "label": "ns_per_entity",
+              "unit": "ns/entity",
+              "value": 10.636
+            }
+          ],
+          "throughput": {
+            "label": "entities_per_sec",
+            "unit": "M Entities/s",
+            "value": 94.016
+          },
+          "tier": "embedded",
+          "timing": {
+            "avgUs": 2.127,
+            "fps": 470081.0,
+            "jitterUs": 0.038,
+            "maxUs": 2.224,
+            "minUs": 2.047,
+            "p50Us": 2.125,
+            "p95Us": 2.198,
+            "p99Us": 2.224,
+            "samples": 32,
+            "spikeRatio": 0.001,
+            "within30FpsPct": 100.0,
+            "within60FpsPct": 100.0,
+            "withinRefPct": 100.0
+          }
+        },
+        {
+          "category": "core_ecs",
+          "dirty": {
+            "avgPx": 0.0,
+            "maxPx": 0,
+            "ratio": 0.0,
+            "rects": []
+          },
+          "fbHash": "0000000000000000",
+          "id": "core_ecs_spawn_despawn",
+          "phasesUs": {
+            "flush": 0.0,
+            "input": 0.0,
+            "layout": 0.0,
+            "render": 0.0,
+            "seedPrev": 0.0,
+            "systems": 0.0
+          },
+          "submetrics": [
+            {
+              "label": "ns_per_entity",
+              "unit": "ns/entity",
+              "value": 107.819
+            }
+          ],
+          "throughput": {
+            "label": "entities_per_sec",
+            "unit": "k Entities/s",
+            "value": 9274.816
+          },
+          "tier": "embedded",
+          "timing": {
+            "avgUs": 6.9,
+            "fps": 144919.0,
+            "jitterUs": 0.058,
+            "maxUs": 7.094,
+            "minUs": 6.844,
+            "p50Us": 6.875,
+            "p95Us": 7.052,
+            "p99Us": 7.094,
+            "samples": 32,
+            "spikeRatio": 0.0022,
+            "within30FpsPct": 100.0,
+            "within60FpsPct": 100.0,
+            "withinRefPct": 100.0
+          }
+        },
+        {
+          "category": "core_ecs",
+          "dirty": {
+            "avgPx": 0.0,
+            "maxPx": 0,
+            "ratio": 0.0,
+            "rects": []
+          },
+          "fbHash": "0000000000000000",
+          "id": "core_reactive_graph",
+          "phasesUs": {
+            "flush": 0.0,
+            "input": 0.0,
+            "layout": 0.0,
+            "render": 0.0,
+            "seedPrev": 0.0,
+            "systems": 0.0
+          },
+          "submetrics": [
+            {
+              "label": "ns_per_node",
+              "unit": "ns/node",
+              "value": 140.259
+            }
+          ],
+          "throughput": {
+            "label": "nodes_per_sec",
+            "unit": "k Nodes/s",
+            "value": 7129.678
+          },
+          "tier": "embedded",
+          "timing": {
+            "avgUs": 8.977,
+            "fps": 111401.22,
+            "jitterUs": 0.111,
+            "maxUs": 9.438,
+            "minUs": 8.844,
+            "p50Us": 8.896,
+            "p95Us": 9.219,
+            "p99Us": 9.438,
+            "samples": 32,
+            "spikeRatio": 0.0054,
+            "within30FpsPct": 100.0,
+            "within60FpsPct": 100.0,
+            "withinRefPct": 100.0
+          }
+        },
+        {
+          "category": "core_ecs",
+          "dirty": {
+            "avgPx": 0.0,
+            "maxPx": 0,
+            "ratio": 0.0,
+            "rects": []
+          },
+          "fbHash": "0000000000000000",
+          "id": "core_event_and_anim",
+          "phasesUs": {
+            "flush": 0.0,
+            "input": 0.0,
+            "layout": 0.0,
+            "render": 0.0,
+            "seedPrev": 0.0,
+            "systems": 0.0
+          },
+          "submetrics": [
+            {
+              "label": "us_per_step",
+              "unit": "µs/step",
+              "value": 7.281
+            }
+          ],
+          "throughput": {
+            "label": "ops_per_sec",
+            "unit": "k Ops/s",
+            "value": 10987.136
+          },
+          "tier": "embedded",
+          "timing": {
+            "avgUs": 7.281,
+            "fps": 137339.2,
+            "jitterUs": 0.099,
+            "maxUs": 7.604,
+            "minUs": 7.146,
+            "p50Us": 7.229,
+            "p95Us": 7.542,
+            "p99Us": 7.604,
+            "samples": 32,
+            "spikeRatio": 0.0038,
+            "within30FpsPct": 100.0,
+            "within60FpsPct": 100.0,
+            "withinRefPct": 100.0
+          }
+        },
+        {
+          "category": "graphics",
+          "dirty": {
+            "avgPx": 103488.0,
+            "maxPx": 103488,
+            "ratio": 0.7985,
+            "rects": [
+              [
+                12,
+                40,
+                336,
+                308
+              ]
+            ]
+          },
+          "fbHash": "b5e7567089cdbcaf",
+          "id": "cap_rect_fill_blend",
+          "phasesUs": {
+            "flush": 0.094,
+            "input": 0.458,
+            "layout": 1.18,
+            "render": 326.495,
+            "seedPrev": 0.279,
+            "systems": 1.536
+          },
+          "submetrics": [
+            {
+              "label": "dirty_px",
+              "unit": "px",
+              "value": 103488.0
+            }
+          ],
+          "throughput": {
+            "label": "fill_throughput",
+            "unit": "MPix/s",
+            "value": 308.863
+          },
+          "tier": "embedded",
+          "timing": {
+            "avgUs": 335.061,
+            "fps": 2984.53,
+            "jitterUs": 4.664,
+            "maxUs": 371.292,
+            "minUs": 328.125,
+            "p50Us": 333.5,
+            "p95Us": 344.292,
+            "p99Us": 371.292,
+            "samples": 40,
+            "spikeRatio": 0.1133,
+            "within30FpsPct": 100.0,
+            "within60FpsPct": 100.0,
+            "withinRefPct": 100.0
+          }
+        },
+        {
+          "category": "graphics",
+          "dirty": {
+            "avgPx": 103488.0,
+            "maxPx": 103488,
+            "ratio": 0.7985,
+            "rects": [
+              [
+                12,
+                40,
+                336,
+                308
+              ]
+            ]
+          },
+          "fbHash": "25432212a84dab5e",
+          "id": "cap_lines_polylines",
+          "phasesUs": {
+            "flush": 0.117,
+            "input": 0.508,
+            "layout": 1.318,
+            "render": 383.815,
+            "seedPrev": 0.412,
+            "systems": 3.573
+          },
+          "submetrics": [
+            {
+              "label": "dirty_px",
+              "unit": "px",
+              "value": 103488.0
+            }
+          ],
+          "throughput": {
+            "label": "lines_per_sec",
+            "unit": "kLines/s",
+            "value": 432.204
+          },
+          "tier": "embedded",
+          "timing": {
+            "avgUs": 391.019,
+            "fps": 2557.42,
+            "jitterUs": 10.918,
+            "maxUs": 451.334,
+            "minUs": 373.583,
+            "p50Us": 391.0,
+            "p95Us": 404.042,
+            "p99Us": 451.334,
+            "samples": 40,
+            "spikeRatio": 0.1543,
+            "within30FpsPct": 100.0,
+            "within60FpsPct": 100.0,
+            "withinRefPct": 100.0
+          }
+        },
+        {
+          "category": "graphics",
+          "dirty": {
+            "avgPx": 103488.0,
+            "maxPx": 103488,
+            "ratio": 0.7985,
+            "rects": [
+              [
+                12,
+                40,
+                336,
+                308
+              ]
+            ]
+          },
+          "fbHash": "d3fbd249a9990007",
+          "id": "cap_arcs_circles",
+          "phasesUs": {
+            "flush": 0.123,
+            "input": 0.508,
+            "layout": 1.339,
+            "render": 583.38,
+            "seedPrev": 0.367,
+            "systems": 1.362
+          },
+          "submetrics": [
+            {
+              "label": "ns_per_dirty_px",
+              "unit": "ns/px",
+              "value": 5.829
+            }
+          ],
+          "throughput": {
+            "label": "arcs_per_sec",
+            "unit": "kArcs/s",
+            "value": 33.156
+          },
+          "tier": "embedded",
+          "timing": {
+            "avgUs": 603.206,
+            "fps": 1657.81,
+            "jitterUs": 10.671,
+            "maxUs": 647.917,
+            "minUs": 574.0,
+            "p50Us": 603.333,
+            "p95Us": 632.042,
+            "p99Us": 647.917,
+            "samples": 40,
+            "spikeRatio": 0.0739,
+            "within30FpsPct": 100.0,
+            "within60FpsPct": 100.0,
+            "withinRefPct": 100.0
+          }
+        },
+        {
+          "category": "graphics",
+          "dirty": {
+            "avgPx": 103488.0,
+            "maxPx": 103488,
+            "ratio": 0.7985,
+            "rects": [
+              [
+                12,
+                40,
+                336,
+                308
+              ]
+            ]
+          },
+          "fbHash": "0a2f4ec55a3e020b",
+          "id": "cap_vector_paths",
+          "phasesUs": {
+            "flush": 0.096,
+            "input": 0.458,
+            "layout": 1.193,
+            "render": 559.253,
+            "seedPrev": 0.31,
+            "systems": 1.052
+          },
+          "submetrics": [
+            {
+              "label": "dirty_px",
+              "unit": "px",
+              "value": 103488.0
+            }
+          ],
+          "throughput": {
+            "label": "paths_per_sec",
+            "unit": "kPaths/s",
+            "value": 105.623
+          },
+          "tier": "embedded",
+          "timing": {
+            "avgUs": 568.059,
+            "fps": 1760.38,
+            "jitterUs": 8.331,
+            "maxUs": 626.375,
+            "minUs": 543.875,
+            "p50Us": 568.791,
+            "p95Us": 586.667,
+            "p99Us": 626.375,
+            "samples": 40,
+            "spikeRatio": 0.1012,
+            "within30FpsPct": 100.0,
+            "within60FpsPct": 100.0,
+            "withinRefPct": 100.0
+          }
+        },
+        {
+          "category": "graphics",
+          "dirty": {
+            "avgPx": 70216.2,
+            "maxPx": 80978,
+            "ratio": 0.5418,
+            "rects": [
+              [
+                14,
+                44,
+                156,
+                71
+              ],
+              [
+                198,
+                49,
+                142,
+                65
+              ],
+              [
+                11,
+                170,
+                338,
+                176
+              ]
+            ]
+          },
+          "fbHash": "85bf5dd48c51daff",
+          "id": "cap_image_blit",
+          "phasesUs": {
+            "flush": 0.107,
+            "input": 0.49,
+            "layout": 11.971,
+            "render": 122.987,
+            "seedPrev": 1.747,
+            "systems": 1.815
+          },
+          "submetrics": [
+            {
+              "label": "dirty_px",
+              "unit": "px",
+              "value": 70216.25
+            }
+          ],
+          "throughput": {
+            "label": "blit_throughput",
+            "unit": "MPix/s",
+            "value": 507.141
+          },
+          "tier": "embedded",
+          "timing": {
+            "avgUs": 138.455,
+            "fps": 7222.55,
+            "jitterUs": 4.0,
+            "maxUs": 170.083,
+            "minUs": 132.5,
+            "p50Us": 136.916,
+            "p95Us": 145.875,
+            "p99Us": 170.083,
+            "samples": 40,
+            "spikeRatio": 0.2422,
+            "within30FpsPct": 100.0,
+            "within60FpsPct": 100.0,
+            "withinRefPct": 100.0
+          }
+        },
+        {
+          "category": "graphics",
+          "dirty": {
+            "avgPx": 80540.4,
+            "maxPx": 101757,
+            "ratio": 0.6215,
+            "rects": [
+              [
+                21,
+                46,
+                203,
+                298
+              ],
+              [
+                270,
+                69,
+                44,
+                45
+              ],
+              [
+                237,
+                139,
+                110,
+                183
+              ]
+            ]
+          },
+          "fbHash": "4b04c9eaccb4861e",
+          "id": "cap_image_rotate_scale",
+          "phasesUs": {
+            "flush": 0.091,
+            "input": 0.503,
+            "layout": 13.82,
+            "render": 612.992,
+            "seedPrev": 2.552,
+            "systems": 2.026
+          },
+          "submetrics": [
+            {
+              "label": "dirty_px",
+              "unit": "px",
+              "value": 80540.45
+            }
+          ],
+          "throughput": {
+            "label": "xform_throughput",
+            "unit": "MPix/s",
+            "value": 137.095
+          },
+          "tier": "embedded",
+          "timing": {
+            "avgUs": 587.48,
+            "fps": 1702.19,
+            "jitterUs": 9.829,
+            "maxUs": 688.416,
+            "minUs": 501.042,
+            "p50Us": 572.875,
+            "p95Us": 680.75,
+            "p99Us": 688.416,
+            "samples": 40,
+            "spikeRatio": 0.2017,
+            "within30FpsPct": 100.0,
+            "within60FpsPct": 100.0,
+            "withinRefPct": 100.0
+          }
+        },
+        {
+          "category": "extended",
+          "dirty": {
+            "avgPx": 50215.6,
+            "maxPx": 52323,
+            "ratio": 0.3875,
+            "rects": [
+              [
+                28,
+                113,
+                299,
+                163
+              ]
+            ]
+          },
+          "fbHash": "bfe447e415e3c4fd",
+          "id": "cap_transform_3d",
+          "phasesUs": {
+            "flush": 0.115,
+            "input": 0.542,
+            "layout": 10.242,
+            "render": 1484.891,
+            "seedPrev": 2.99,
+            "systems": 1.857
+          },
+          "submetrics": [
+            {
+              "label": "dirty_px",
+              "unit": "px",
+              "value": 50215.625
+            }
+          ],
+          "throughput": {
+            "label": "proj_throughput",
+            "unit": "MPix/s",
+            "value": 32.404
+          },
+          "tier": "embedded",
+          "timing": {
+            "avgUs": 1549.688,
+            "fps": 645.29,
+            "jitterUs": 19.407,
+            "maxUs": 1608.333,
+            "minUs": 1498.167,
+            "p50Us": 1559.167,
+            "p95Us": 1592.041,
+            "p99Us": 1608.333,
+            "samples": 40,
+            "spikeRatio": 0.0315,
+            "within30FpsPct": 100.0,
+            "within60FpsPct": 100.0,
+            "withinRefPct": 100.0
+          }
+        },
+        {
+          "category": "text_layout",
+          "dirty": {
+            "avgPx": 79650.0,
+            "maxPx": 99600,
+            "ratio": 0.6146,
+            "rects": [
+              [
+                14,
+                46,
+                318,
+                300
+              ]
+            ]
+          },
+          "fbHash": "7fa8c3e30d8f3c6f",
+          "id": "cap_text_layout",
+          "phasesUs": {
+            "flush": 0.107,
+            "input": 1.495,
+            "layout": 118.568,
+            "render": 814.026,
+            "seedPrev": 1.575,
+            "systems": 1.05
+          },
+          "submetrics": [
+            {
+              "label": "dirty_px",
+              "unit": "px",
+              "value": 79650.0
+            }
+          ],
+          "throughput": {
+            "label": "chars_per_sec",
+            "unit": "kChars/s",
+            "value": 284.492
+          },
+          "tier": "embedded",
+          "timing": {
+            "avgUs": 913.909,
+            "fps": 1094.2,
+            "jitterUs": 22.674,
+            "maxUs": 994.708,
+            "minUs": 775.917,
+            "p50Us": 927.292,
+            "p95Us": 984.416,
+            "p99Us": 994.708,
+            "samples": 40,
+            "spikeRatio": 0.0727,
+            "within30FpsPct": 100.0,
+            "within60FpsPct": 100.0,
+            "withinRefPct": 100.0
+          }
+        },
+        {
+          "category": "text_layout",
+          "dirty": {
+            "avgPx": 82202.4,
+            "maxPx": 82404,
+            "ratio": 0.6343,
+            "rects": [
+              [
+                16,
+                13,
+                326,
+                252
+              ]
+            ]
+          },
+          "fbHash": "ec5c6364668e56b6",
+          "id": "cap_glyph_render",
+          "phasesUs": {
+            "flush": 0.091,
+            "input": 4.992,
+            "layout": 121.865,
+            "render": 965.703,
+            "seedPrev": 2.101,
+            "systems": 1.036
+          },
+          "submetrics": [
+            {
+              "label": "us_per_glyph",
+              "unit": "µs/glyph",
+              "value": 4.497
+            }
+          ],
+          "throughput": {
+            "label": "glyphs_per_sec",
+            "unit": "kGlyphs/s",
+            "value": 222.38
+          },
+          "tier": "embedded",
+          "timing": {
+            "avgUs": 1079.236,
+            "fps": 926.58,
+            "jitterUs": 7.854,
+            "maxUs": 1126.542,
+            "minUs": 1053.208,
+            "p50Us": 1073.417,
+            "p95Us": 1112.875,
+            "p99Us": 1126.542,
+            "samples": 40,
+            "spikeRatio": 0.0495,
+            "within30FpsPct": 100.0,
+            "within60FpsPct": 100.0,
+            "withinRefPct": 100.0
+          }
+        },
+        {
+          "category": "text_layout",
+          "dirty": {
+            "avgPx": 106760.0,
+            "maxPx": 106760,
+            "ratio": 0.8238,
+            "rects": [
+              [
+                10,
+                36,
+                340,
+                314
+              ]
+            ]
+          },
+          "fbHash": "0af9854feaf6dfc2",
+          "id": "cap_flex_relayout",
+          "phasesUs": {
+            "flush": 0.083,
+            "input": 0.523,
+            "layout": 62.078,
+            "render": 257.242,
+            "seedPrev": 12.555,
+            "systems": 1.961
+          },
+          "submetrics": [
+            {
+              "label": "us_per_node",
+              "unit": "µs/node",
+              "value": 3.716
+            }
+          ],
+          "throughput": {
+            "label": "nodes_per_sec",
+            "unit": "kNodes/s",
+            "value": 269.102
+          },
+          "tier": "embedded",
+          "timing": {
+            "avgUs": 334.446,
+            "fps": 2990.02,
+            "jitterUs": 1.596,
+            "maxUs": 339.417,
+            "minUs": 330.208,
+            "p50Us": 334.541,
+            "p95Us": 336.708,
+            "p99Us": 339.417,
+            "samples": 40,
+            "spikeRatio": 0.0146,
+            "within30FpsPct": 100.0,
+            "within60FpsPct": 100.0,
+            "withinRefPct": 100.0
+          }
+        },
+        {
+          "category": "text_layout",
+          "dirty": {
+            "avgPx": 241.8,
+            "maxPx": 493,
+            "ratio": 0.0019,
+            "rects": [
+              [
+                311,
+                14,
+                26,
+                17
+              ]
+            ]
+          },
+          "fbHash": "6050eb0ae5f6dfae",
+          "id": "cap_dirty_and_hit_floor",
+          "phasesUs": {
+            "flush": 0.044,
+            "input": 0.872,
+            "layout": 24.086,
+            "render": 11.802,
+            "seedPrev": 3.797,
+            "systems": 0.964
+          },
+          "submetrics": [
+            {
+              "label": "idle_us",
+              "unit": "µs",
+              "value": 2.267
+            },
+            {
+              "label": "hittest_us",
+              "unit": "µs",
+              "value": 4.146
+            },
+            {
+              "label": "dirty_px",
+              "unit": "px",
+              "value": 241.825
+            }
+          ],
+          "throughput": {
+            "label": "fps",
+            "unit": "FPS",
+            "value": 23312.89
+          },
+          "tier": "embedded",
+          "timing": {
+            "avgUs": 42.895,
+            "fps": 23312.89,
+            "jitterUs": 80.154,
+            "maxUs": 87.167,
+            "minUs": 2.583,
+            "p50Us": 81.542,
+            "p95Us": 84.0,
+            "p99Us": 87.167,
+            "samples": 40,
+            "spikeRatio": 0.0563,
+            "within30FpsPct": 100.0,
+            "within60FpsPct": 100.0,
+            "withinRefPct": 100.0
+          }
+        },
+        {
+          "category": "text_layout",
+          "dirty": {
+            "avgPx": 106080.0,
+            "maxPx": 106080,
+            "ratio": 0.8185,
+            "rects": [
+              [
+                10,
+                38,
+                340,
+                312
+              ]
+            ]
+          },
+          "fbHash": "a7967de44b0c669e",
+          "id": "cap_scroll_lazylist",
+          "phasesUs": {
+            "flush": 0.081,
+            "input": 0.651,
+            "layout": 58.872,
+            "render": 820.674,
+            "seedPrev": 12.378,
+            "systems": 2.877
+          },
+          "submetrics": [
+            {
+              "label": "dirty_px",
+              "unit": "px",
+              "value": 106080.0
+            }
+          ],
+          "throughput": {
+            "label": "fps",
+            "unit": "FPS",
+            "value": 1112.926
+          },
+          "tier": "embedded",
+          "timing": {
+            "avgUs": 898.532,
+            "fps": 1112.93,
+            "jitterUs": 1.829,
+            "maxUs": 905.083,
+            "minUs": 896.125,
+            "p50Us": 897.834,
+            "p95Us": 902.083,
+            "p99Us": 905.083,
+            "samples": 40,
+            "spikeRatio": 0.0081,
+            "within30FpsPct": 100.0,
+            "within60FpsPct": 100.0,
+            "withinRefPct": 100.0
+          }
+        },
+        {
+          "category": "extended",
+          "dirty": {
+            "avgPx": 129600.0,
+            "maxPx": 129600,
+            "ratio": 1.0,
+            "rects": [
+              [
+                0,
+                0,
+                360,
+                360
+              ]
+            ]
+          },
+          "fbHash": "0d3ed34ec52da7b0",
+          "id": "cap_offscreen_effects",
+          "phasesUs": {
+            "flush": 0.328,
+            "input": 0.573,
+            "layout": 4.76,
+            "render": 2378.242,
+            "seedPrev": 2.987,
+            "systems": 1.581
+          },
+          "submetrics": [
+            {
+              "label": "dirty_px",
+              "unit": "px",
+              "value": 129600.0
+            }
+          ],
+          "throughput": {
+            "label": "effects_throughput",
+            "unit": "MPix/s",
+            "value": 54.905
+          },
+          "tier": "embedded",
+          "timing": {
+            "avgUs": 2360.458,
+            "fps": 423.65,
+            "jitterUs": 42.946,
+            "maxUs": 2414.958,
+            "minUs": 2111.292,
+            "p50Us": 2381.5,
+            "p95Us": 2402.0,
+            "p99Us": 2414.958,
+            "samples": 40,
+            "spikeRatio": 0.014,
+            "within30FpsPct": 100.0,
+            "within60FpsPct": 100.0,
+            "withinRefPct": 100.0
+          }
+        },
+        {
+          "category": "diagnostics",
+          "dirty": {
+            "avgPx": 0.0,
+            "maxPx": 0,
+            "ratio": 0.0,
+            "rects": []
+          },
+          "fbHash": "0000000000000000",
+          "id": "diag_memory_wall",
+          "phasesUs": {
+            "flush": 0.0,
+            "input": 0.0,
+            "layout": 0.0,
+            "render": 0.0,
+            "seedPrev": 0.0,
+            "systems": 0.0
+          },
+          "submetrics": [
+            {
+              "label": "sram_fill_solid",
+              "unit": "MPix/s",
+              "value": 4161.016
+            },
+            {
+              "label": "sram_copy_blit",
+              "unit": "MPix/s",
+              "value": 54887.772
+            },
+            {
+              "label": "sram_blend_alpha",
+              "unit": "MPix/s",
+              "value": 710.844
+            },
+            {
+              "label": "sram_blend_cov4",
+              "unit": "MPix/s",
+              "value": 780.965
+            },
+            {
+              "label": "ext_fill_solid",
+              "unit": "MPix/s",
+              "value": 4250.562
+            },
+            {
+              "label": "ext_copy_blit",
+              "unit": "MPix/s",
+              "value": 52224.0
+            },
+            {
+              "label": "ext_blend_alpha",
+              "unit": "MPix/s",
+              "value": 712.753
+            },
+            {
+              "label": "ext_blend_cov4",
+              "unit": "MPix/s",
+              "value": 802.482
+            }
+          ],
+          "throughput": {
+            "label": "sram_fill_solid",
+            "unit": "MPix/s",
+            "value": 4161.016
+          },
+          "tier": "embedded",
+          "timing": {
+            "avgUs": 2045.042,
+            "fps": 488.99,
+            "jitterUs": 0.0,
+            "maxUs": 2045.042,
+            "minUs": 2045.042,
+            "p50Us": 2045.042,
+            "p95Us": 2045.042,
+            "p99Us": 2045.042,
+            "samples": 1,
+            "spikeRatio": 0.0,
+            "within30FpsPct": 100.0,
+            "within60FpsPct": 100.0,
+            "withinRefPct": 100.0
+          }
+        },
+        {
+          "category": "composite",
+          "dirty": {
+            "avgPx": 71062.9,
+            "maxPx": 74257,
+            "ratio": 0.5483,
+            "rects": [
+              [
+                17,
+                68,
+                203,
+                25
+              ],
+              [
+                17,
+                131,
+                323,
+                209
+              ]
+            ]
+          },
+          "fbHash": "c95d66e03502c484",
+          "id": "scene_orbit_cockpit",
+          "phasesUs": {
+            "flush": 0.117,
+            "input": 2.495,
+            "layout": 37.885,
+            "render": 262.498,
+            "seedPrev": 3.815,
+            "systems": 2.227
+          },
+          "submetrics": [
+            {
+              "label": "dirty_px",
+              "unit": "px",
+              "value": 71062.85
+            }
+          ],
+          "throughput": {
+            "label": "fps",
+            "unit": "FPS",
+            "value": 3319.927
+          },
+          "tier": "embedded",
+          "timing": {
+            "avgUs": 301.211,
+            "fps": 3319.93,
+            "jitterUs": 13.525,
+            "maxUs": 334.042,
+            "minUs": 254.209,
+            "p50Us": 307.333,
+            "p95Us": 321.917,
+            "p99Us": 334.042,
+            "samples": 40,
+            "spikeRatio": 0.0869,
+            "within30FpsPct": 100.0,
+            "within60FpsPct": 100.0,
+            "withinRefPct": 100.0
+          }
+        },
+        {
+          "category": "composite",
+          "dirty": {
+            "avgPx": 110224.0,
+            "maxPx": 110224,
+            "ratio": 0.8505,
+            "rects": [
+              [
+                14,
+                14,
+                332,
+                332
+              ]
+            ]
+          },
+          "fbHash": "bb90211b4f2650af",
+          "id": "scene_chrono_dial",
+          "phasesUs": {
+            "flush": 0.099,
+            "input": 1.781,
+            "layout": 19.209,
+            "render": 333.685,
+            "seedPrev": 1.247,
+            "systems": 2.414
+          },
+          "submetrics": [
+            {
+              "label": "dirty_px",
+              "unit": "px",
+              "value": 110224.0
+            }
+          ],
+          "throughput": {
+            "label": "fps",
+            "unit": "FPS",
+            "value": 2782.754
+          },
+          "tier": "embedded",
+          "timing": {
+            "avgUs": 359.356,
+            "fps": 2782.75,
+            "jitterUs": 4.619,
+            "maxUs": 377.208,
+            "minUs": 326.458,
+            "p50Us": 362.125,
+            "p95Us": 375.833,
+            "p99Us": 377.208,
+            "samples": 40,
+            "spikeRatio": 0.0417,
+            "within30FpsPct": 100.0,
+            "within60FpsPct": 100.0,
+            "withinRefPct": 100.0
+          }
+        },
+        {
+          "category": "composite",
+          "dirty": {
+            "avgPx": 102088.0,
+            "maxPx": 129600,
+            "ratio": 0.7877,
+            "rects": [
+              [
+                10,
+                10,
+                340,
+                296
+              ]
+            ]
+          },
+          "fbHash": "56d9b19888b6c5b3",
+          "id": "scene_media_console",
+          "phasesUs": {
+            "flush": 0.088,
+            "input": 1.102,
+            "layout": 46.487,
+            "render": 708.794,
+            "seedPrev": 7.557,
+            "systems": 3.302
+          },
+          "submetrics": [
+            {
+              "label": "p99_us",
+              "unit": "µs",
+              "value": 1078.833
+            },
+            {
+              "label": "dirty_px",
+              "unit": "px",
+              "value": 102088.0
+            }
+          ],
+          "throughput": {
+            "label": "fps",
+            "unit": "FPS",
+            "value": 1421.195
+          },
+          "tier": "embedded",
+          "timing": {
+            "avgUs": 703.633,
+            "fps": 1421.19,
+            "jitterUs": 25.939,
+            "maxUs": 1078.833,
+            "minUs": 652.208,
+            "p50Us": 656.208,
+            "p95Us": 926.167,
+            "p99Us": 1078.833,
+            "samples": 40,
+            "spikeRatio": 0.644,
+            "within30FpsPct": 100.0,
+            "within60FpsPct": 100.0,
+            "withinRefPct": 100.0
+          }
+        },
+        {
+          "category": "extended",
+          "dirty": {
+            "avgPx": 129600.0,
+            "maxPx": 129600,
+            "ratio": 1.0,
+            "rects": [
+              [
+                0,
+                0,
+                360,
+                360
+              ]
+            ]
+          },
+          "fbHash": "70d3181fb90a4197",
+          "id": "scene_glass_3d_stage",
+          "phasesUs": {
+            "flush": 0.255,
+            "input": 0.602,
+            "layout": 14.831,
+            "render": 3255.552,
+            "seedPrev": 5.38,
+            "systems": 2.164
+          },
+          "submetrics": [
+            {
+              "label": "dirty_px",
+              "unit": "px",
+              "value": 129600.0
+            }
+          ],
+          "throughput": {
+            "label": "fps",
+            "unit": "FPS",
+            "value": 292.052
+          },
+          "tier": "embedded",
+          "timing": {
+            "avgUs": 3424.05,
+            "fps": 292.05,
+            "jitterUs": 76.586,
+            "maxUs": 3573.292,
+            "minUs": 3038.25,
+            "p50Us": 3473.917,
+            "p95Us": 3567.416,
+            "p99Us": 3573.292,
+            "samples": 40,
+            "spikeRatio": 0.0286,
+            "within30FpsPct": 100.0,
+            "within60FpsPct": 100.0,
+            "withinRefPct": 100.0
+          }
+        },
+        {
+          "category": "vm_parity",
+          "dirty": {
+            "avgPx": 21730.0,
+            "maxPx": 21756,
+            "ratio": 0.1677,
+            "rects": [
+              [
+                3,
+                6,
+                132,
+                16
+              ],
+              [
+                40,
+                57,
+                22,
+                266
+              ],
+              [
+                126,
+                57,
+                22,
+                266
+              ],
+              [
+                212,
+                57,
+                22,
+                266
+              ],
+              [
+                298,
+                57,
+                22,
+                23
+              ],
+              [
+                298,
+                138,
+                22,
+                23
+              ],
+              [
+                298,
+                219,
+                22,
+                23
+              ],
+              [
+                298,
+                300,
+                22,
+                23
+              ]
+            ]
+          },
+          "fbHash": "dc61ceb584e36eb7",
+          "id": "vm_parity_vector_paths",
+          "phasesUs": {
+            "flush": 0.167,
+            "input": 2.927,
+            "layout": 39.305,
+            "render": 156.669,
+            "seedPrev": 3.477,
+            "systems": 5.765
+          },
+          "submetrics": [
+            {
+              "label": "native_avg_us",
+              "unit": "µs",
+              "value": 164.341
+            },
+            {
+              "label": "vm_avg_us",
+              "unit": "µs",
+              "value": 205.77
+            },
+            {
+              "label": "bytecode_bytes",
+              "unit": "B",
+              "value": 4166.0
+            }
+          ],
+          "throughput": {
+            "label": "vm_vs_native",
+            "unit": "ratio",
+            "value": 1.252
+          },
+          "tier": "embedded",
+          "timing": {
+            "avgUs": 205.77,
+            "fps": 4859.8,
+            "jitterUs": 4.139,
+            "maxUs": 240.541,
+            "minUs": 195.916,
+            "p50Us": 206.916,
+            "p95Us": 214.625,
+            "p99Us": 240.541,
+            "samples": 40,
+            "spikeRatio": 0.1625,
+            "within30FpsPct": 100.0,
+            "within60FpsPct": 100.0,
+            "withinRefPct": 100.0
+          }
+        },
+        {
+          "category": "vm_parity",
+          "dirty": {
+            "avgPx": 3230.4,
+            "maxPx": 4366,
+            "ratio": 0.0249,
+            "rects": [
+              [
+                305,
+                7,
+                51,
+                14
+              ],
+              [
+                9,
+                48,
+                52,
+                20
+              ],
+              [
+                186,
+                48,
+                65,
+                20
+              ],
+              [
+                318,
+                86,
+                31,
+                17
+              ],
+              [
+                306,
+                330,
+                44,
+                17
+              ]
+            ]
+          },
+          "fbHash": "627bc79a5c9ea245",
+          "id": "vm_parity_orbit_cockpit",
+          "phasesUs": {
+            "flush": 0.102,
+            "input": 5.896,
+            "layout": 31.354,
+            "render": 81.818,
+            "seedPrev": 2.781,
+            "systems": 1.039
+          },
+          "submetrics": [
+            {
+              "label": "native_avg_us",
+              "unit": "µs",
+              "value": 114.317
+            },
+            {
+              "label": "vm_avg_us",
+              "unit": "µs",
+              "value": 121.116
+            },
+            {
+              "label": "bytecode_bytes",
+              "unit": "B",
+              "value": 6431.0
+            }
+          ],
+          "throughput": {
+            "label": "vm_vs_native",
+            "unit": "ratio",
+            "value": 1.059
+          },
+          "tier": "embedded",
+          "timing": {
+            "avgUs": 121.116,
+            "fps": 8256.58,
+            "jitterUs": 12.917,
+            "maxUs": 174.0,
+            "minUs": 110.375,
+            "p50Us": 117.916,
+            "p95Us": 162.916,
+            "p99Us": 174.0,
+            "samples": 40,
+            "spikeRatio": 0.4756,
+            "within30FpsPct": 100.0,
+            "within60FpsPct": 100.0,
+            "withinRefPct": 100.0
+          }
+        }
+      ],
+      "scorecard": {
+        "items": [
+          {
+            "effectiveUs": 2.14,
+            "id": "core_ecs_iter_mutate",
+            "pillar": "core_ecs",
+            "refUs": 500,
+            "score": 233114.1166217076,
+            "stability": 0.9999430032488148
+          },
+          {
+            "effectiveUs": 6.94,
+            "id": "core_ecs_spawn_despawn",
+            "pillar": "core_ecs",
+            "refUs": 1000,
+            "score": 144121.2175797552,
+            "stability": 0.9999130075683416
+          },
+          {
+            "effectiveUs": 9.04,
+            "id": "core_reactive_graph",
+            "pillar": "core_ecs",
+            "refUs": 400,
+            "score": 44252.65959469477,
+            "stability": 0.999833527717635
+          },
+          {
+            "effectiveUs": 7.35,
+            "id": "core_event_and_anim",
+            "pillar": "core_ecs",
+            "refUs": 600,
+            "score": 81662.19679828285,
+            "stability": 0.9998515220489756
+          },
+          {
+            "effectiveUs": 337.37,
+            "id": "cap_rect_fill_blend",
+            "pillar": "graphics",
+            "refUs": 12000,
+            "score": 35494.928569052856,
+            "stability": 0.9979066402233875
+          },
+          {
+            "effectiveUs": 394.27,
+            "id": "cap_lines_polylines",
+            "pillar": "graphics",
+            "refUs": 14000,
+            "score": 35360.12820827011,
+            "stability": 0.9958289792345462
+          },
+          {
+            "effectiveUs": 610.42,
+            "id": "cap_arcs_circles",
+            "pillar": "graphics",
+            "refUs": 16667,
+            "score": 27232.127716835355,
+            "stability": 0.9973540073361765
+          },
+          {
+            "effectiveUs": 572.71,
+            "id": "cap_vector_paths",
+            "pillar": "graphics",
+            "refUs": 16667,
+            "score": 29038.140355666324,
+            "stability": 0.9978077879182826
+          },
+          {
+            "effectiveUs": 140.31,
+            "id": "cap_image_blit",
+            "pillar": "graphics",
+            "refUs": 10000,
+            "score": 70959.79412343238,
+            "stability": 0.9956368713458797
+          },
+          {
+            "effectiveUs": 610.8,
+            "id": "cap_image_rotate_scale",
+            "pillar": "graphics",
+            "refUs": 16667,
+            "score": 27217.229850732085,
+            "stability": 0.9974330083249854
+          },
+          {
+            "effectiveUs": 1560.28,
+            "id": "cap_transform_3d",
+            "pillar": "extended",
+            "refUs": 16667,
+            "score": 10662.175875091827,
+            "stability": 0.9981364247452297
+          },
+          {
+            "effectiveUs": 931.54,
+            "id": "cap_text_layout",
+            "pillar": "text_layout",
+            "refUs": 8000,
+            "score": 8556.585202156859,
+            "stability": 0.9963456267162614
+          },
+          {
+            "effectiveUs": 1087.65,
+            "id": "cap_glyph_render",
+            "pillar": "text_layout",
+            "refUs": 12000,
+            "score": 11020.908380432744,
+            "stability": 0.998903680093088
+          },
+          {
+            "effectiveUs": 335.01,
+            "id": "cap_flex_relayout",
+            "pillar": "text_layout",
+            "refUs": 6000,
+            "score": 17897.02570281561,
+            "stability": 0.9992849043731353
+          },
+          {
+            "effectiveUs": 53.17,
+            "id": "cap_dirty_and_hit_floor",
+            "pillar": "text_layout",
+            "refUs": 2000,
+            "score": 33577.28204790756,
+            "stability": 0.8926730290449023
+          },
+          {
+            "effectiveUs": 899.42,
+            "id": "cap_scroll_lazylist",
+            "pillar": "text_layout",
+            "refUs": 14000,
+            "score": 15560.836132980496,
+            "stability": 0.999694524608306
+          },
+          {
+            "effectiveUs": 2370.84,
+            "id": "cap_offscreen_effects",
+            "pillar": "extended",
+            "refUs": 25000,
+            "score": 10516.323845291723,
+            "stability": 0.9973023213001957
+          },
+          {
+            "effectiveUs": 317.05,
+            "id": "scene_orbit_cockpit",
+            "pillar": "real_world_ui",
+            "refUs": 16667,
+            "score": 51771.57473982676,
+            "stability": 0.9848309696563314
+          },
+          {
+            "effectiveUs": 369.25,
+            "id": "scene_chrono_dial",
+            "pillar": "real_world_ui",
+            "refUs": 16667,
+            "score": 44936.34058848354,
+            "stability": 0.995555499349607
+          },
+          {
+            "effectiveUs": 821.72,
+            "id": "scene_media_console",
+            "pillar": "real_world_ui",
+            "refUs": 16667,
+            "score": 18234.656978361116,
+            "stability": 0.8990097255966149
+          },
+          {
+            "effectiveUs": 3521.84,
+            "id": "scene_glass_3d_stage",
+            "pillar": "extended",
+            "refUs": 25000,
+            "score": 7044.204881161064,
+            "stability": 0.9923429797526631
+          }
+        ],
+        "pillars": [
+          {
+            "id": "core_ecs",
+            "itemCount": 4,
+            "labelEn": "Core & ECS",
+            "labelZh": "核心与 ECS",
+            "score": 104970,
+            "stability": 100,
+            "weight": 0.15
+          },
+          {
+            "id": "graphics",
+            "itemCount": 6,
+            "labelEn": "Graphics",
+            "labelZh": "图形光栅",
+            "score": 35245,
+            "stability": 100,
+            "weight": 0.35
+          },
+          {
+            "id": "text_layout",
+            "itemCount": 5,
+            "labelEn": "Text & Layout",
+            "labelZh": "排版与布局",
+            "score": 15455,
+            "stability": 98,
+            "weight": 0.2
+          },
+          {
+            "id": "real_world_ui",
+            "itemCount": 3,
+            "labelEn": "Real-World UI",
+            "labelZh": "综合体验",
+            "score": 34876,
+            "stability": 96,
+            "weight": 0.3
+          }
+        ],
+        "stability": 98,
+        "tier": "embedded",
+        "totalScore": 35093,
+        "version": 1
+      },
+      "tier": "embedded"
+    },
+    {
+      "buildFlags": "release",
+      "id": "host_rich",
+      "isPrimary": true,
+      "labelEn": "Host SW · Rich (800×480)",
+      "labelZh": "宿主机软件渲染 · Rich (800×480)",
+      "results": [
+        {
+          "category": "core_ecs",
+          "dirty": {
+            "avgPx": 0.0,
+            "maxPx": 0,
+            "ratio": 0.0,
+            "rects": []
+          },
+          "fbHash": "0000000000000000",
+          "id": "core_ecs_iter_mutate",
+          "phasesUs": {
+            "flush": 0.0,
+            "input": 0.0,
+            "layout": 0.0,
+            "render": 0.0,
+            "seedPrev": 0.0,
+            "systems": 0.0
+          },
+          "submetrics": [
+            {
+              "label": "ns_per_entity",
+              "unit": "ns/entity",
+              "value": 10.726
+            }
+          ],
+          "throughput": {
+            "label": "entities_per_sec",
+            "unit": "M Entities/s",
+            "value": 93.23
+          },
+          "tier": "rich",
+          "timing": {
+            "avgUs": 2.145,
+            "fps": 466152.08,
+            "jitterUs": 0.021,
+            "maxUs": 2.26,
+            "minUs": 2.109,
+            "p50Us": 2.129,
+            "p95Us": 2.198,
+            "p99Us": 2.26,
+            "samples": 32,
+            "spikeRatio": 0.0013,
+            "within30FpsPct": 100.0,
+            "within60FpsPct": 100.0,
+            "withinRefPct": 100.0
+          }
+        },
+        {
+          "category": "core_ecs",
+          "dirty": {
+            "avgPx": 0.0,
+            "maxPx": 0,
+            "ratio": 0.0,
+            "rects": []
+          },
+          "fbHash": "0000000000000000",
+          "id": "core_ecs_spawn_despawn",
+          "phasesUs": {
+            "flush": 0.0,
+            "input": 0.0,
+            "layout": 0.0,
+            "render": 0.0,
+            "seedPrev": 0.0,
+            "systems": 0.0
+          },
+          "submetrics": [
+            {
+              "label": "ns_per_entity",
+              "unit": "ns/entity",
+              "value": 99.697
+            }
+          ],
+          "throughput": {
+            "label": "entities_per_sec",
+            "unit": "k Entities/s",
+            "value": 10030.376
+          },
+          "tier": "rich",
+          "timing": {
+            "avgUs": 6.381,
+            "fps": 156724.63,
+            "jitterUs": 0.074,
+            "maxUs": 7.117,
+            "minUs": 6.292,
+            "p50Us": 6.3,
+            "p95Us": 6.592,
+            "p99Us": 7.117,
+            "samples": 32,
+            "spikeRatio": 0.0082,
+            "within30FpsPct": 100.0,
+            "within60FpsPct": 100.0,
+            "withinRefPct": 100.0
+          }
+        },
+        {
+          "category": "core_ecs",
+          "dirty": {
+            "avgPx": 0.0,
+            "maxPx": 0,
+            "ratio": 0.0,
+            "rects": []
+          },
+          "fbHash": "0000000000000000",
+          "id": "core_reactive_graph",
+          "phasesUs": {
+            "flush": 0.0,
+            "input": 0.0,
+            "layout": 0.0,
+            "render": 0.0,
+            "seedPrev": 0.0,
+            "systems": 0.0
+          },
+          "submetrics": [
+            {
+              "label": "ns_per_node",
+              "unit": "ns/node",
+              "value": 133.382
+            }
+          ],
+          "throughput": {
+            "label": "nodes_per_sec",
+            "unit": "k Nodes/s",
+            "value": 7497.255
+          },
+          "tier": "rich",
+          "timing": {
+            "avgUs": 8.536,
+            "fps": 117144.6,
+            "jitterUs": 0.123,
+            "maxUs": 9.331,
+            "minUs": 8.333,
+            "p50Us": 8.497,
+            "p95Us": 8.832,
+            "p99Us": 9.331,
+            "samples": 32,
+            "spikeRatio": 0.0083,
+            "within30FpsPct": 100.0,
+            "within60FpsPct": 100.0,
+            "withinRefPct": 100.0
+          }
+        },
+        {
+          "category": "core_ecs",
+          "dirty": {
+            "avgPx": 0.0,
+            "maxPx": 0,
+            "ratio": 0.0,
+            "rects": []
+          },
+          "fbHash": "0000000000000000",
+          "id": "core_event_and_anim",
+          "phasesUs": {
+            "flush": 0.0,
+            "input": 0.0,
+            "layout": 0.0,
+            "render": 0.0,
+            "seedPrev": 0.0,
+            "systems": 0.0
+          },
+          "submetrics": [
+            {
+              "label": "us_per_step",
+              "unit": "µs/step",
+              "value": 6.983
+            }
+          ],
+          "throughput": {
+            "label": "ops_per_sec",
+            "unit": "k Ops/s",
+            "value": 11456.939
+          },
+          "tier": "rich",
+          "timing": {
+            "avgUs": 6.983,
+            "fps": 143211.74,
+            "jitterUs": 0.132,
+            "maxUs": 8.099,
+            "minUs": 6.772,
+            "p50Us": 6.922,
+            "p95Us": 7.214,
+            "p99Us": 8.099,
+            "samples": 32,
+            "spikeRatio": 0.0118,
+            "within30FpsPct": 100.0,
+            "within60FpsPct": 100.0,
+            "withinRefPct": 100.0
+          }
+        },
+        {
+          "category": "graphics",
+          "dirty": {
+            "avgPx": 319488.0,
+            "maxPx": 319488,
+            "ratio": 0.832,
+            "rects": [
+              [
+                16,
+                48,
+                768,
+                416
+              ]
+            ]
+          },
+          "fbHash": "b2a0cb91b90c2cbb",
+          "id": "cap_rect_fill_blend",
+          "phasesUs": {
+            "flush": 0.083,
+            "input": 0.469,
+            "layout": 1.227,
+            "render": 1001.488,
+            "seedPrev": 0.308,
+            "systems": 2.104
+          },
+          "submetrics": [
+            {
+              "label": "dirty_px",
+              "unit": "px",
+              "value": 319488.0
+            }
+          ],
+          "throughput": {
+            "label": "fill_throughput",
+            "unit": "MPix/s",
+            "value": 316.814
+          },
+          "tier": "rich",
+          "timing": {
+            "avgUs": 1008.44,
+            "fps": 991.63,
+            "jitterUs": 15.04,
+            "maxUs": 1057.75,
+            "minUs": 971.75,
+            "p50Us": 1008.125,
+            "p95Us": 1047.125,
+            "p99Us": 1057.75,
+            "samples": 48,
+            "spikeRatio": 0.0492,
+            "within30FpsPct": 100.0,
+            "within60FpsPct": 100.0,
+            "withinRefPct": 100.0
+          }
+        },
+        {
+          "category": "graphics",
+          "dirty": {
+            "avgPx": 332128.0,
+            "maxPx": 332128,
+            "ratio": 0.8649,
+            "rects": [
+              [
+                12,
+                40,
+                776,
+                428
+              ]
+            ]
+          },
+          "fbHash": "e65b394482f4f9c4",
+          "id": "cap_lines_polylines",
+          "phasesUs": {
+            "flush": 0.077,
+            "input": 0.45,
+            "layout": 1.204,
+            "render": 681.312,
+            "seedPrev": 0.285,
+            "systems": 3.55
+          },
+          "submetrics": [
+            {
+              "label": "dirty_px",
+              "unit": "px",
+              "value": 332128.0
+            }
+          ],
+          "throughput": {
+            "label": "lines_per_sec",
+            "unit": "kLines/s",
+            "value": 267.313
+          },
+          "tier": "rich",
+          "timing": {
+            "avgUs": 692.073,
+            "fps": 1444.93,
+            "jitterUs": 13.044,
+            "maxUs": 755.708,
+            "minUs": 651.75,
+            "p50Us": 690.042,
+            "p95Us": 722.709,
+            "p99Us": 755.708,
+            "samples": 48,
+            "spikeRatio": 0.0952,
+            "within30FpsPct": 100.0,
+            "within60FpsPct": 100.0,
+            "withinRefPct": 100.0
+          }
+        },
+        {
+          "category": "graphics",
+          "dirty": {
+            "avgPx": 332128.0,
+            "maxPx": 332128,
+            "ratio": 0.8649,
+            "rects": [
+              [
+                12,
+                40,
+                776,
+                428
+              ]
+            ]
+          },
+          "fbHash": "e1cdfa7080a9afa2",
+          "id": "cap_arcs_circles",
+          "phasesUs": {
+            "flush": 0.083,
+            "input": 0.473,
+            "layout": 1.24,
+            "render": 1123.111,
+            "seedPrev": 0.296,
+            "systems": 1.3
+          },
+          "submetrics": [
+            {
+              "label": "ns_per_dirty_px",
+              "unit": "ns/px",
+              "value": 3.443
+            }
+          ],
+          "throughput": {
+            "label": "arcs_per_sec",
+            "unit": "kArcs/s",
+            "value": 24.485
+          },
+          "tier": "rich",
+          "timing": {
+            "avgUs": 1143.576,
+            "fps": 874.45,
+            "jitterUs": 21.684,
+            "maxUs": 1200.625,
+            "minUs": 1088.875,
+            "p50Us": 1151.041,
+            "p95Us": 1184.0,
+            "p99Us": 1200.625,
+            "samples": 48,
+            "spikeRatio": 0.0431,
+            "within30FpsPct": 100.0,
+            "within60FpsPct": 100.0,
+            "withinRefPct": 100.0
+          }
+        },
+        {
+          "category": "graphics",
+          "dirty": {
+            "avgPx": 319488.0,
+            "maxPx": 319488,
+            "ratio": 0.832,
+            "rects": [
+              [
+                16,
+                48,
+                768,
+                416
+              ]
+            ]
+          },
+          "fbHash": "75f71a599eb44665",
+          "id": "cap_vector_paths",
+          "phasesUs": {
+            "flush": 0.1,
+            "input": 0.504,
+            "layout": 1.373,
+            "render": 1428.171,
+            "seedPrev": 0.375,
+            "systems": 1.179
+          },
+          "submetrics": [
+            {
+              "label": "dirty_px",
+              "unit": "px",
+              "value": 319488.0
+            }
+          ],
+          "throughput": {
+            "label": "paths_per_sec",
+            "unit": "kPaths/s",
+            "value": 82.018
+          },
+          "tier": "rich",
+          "timing": {
+            "avgUs": 1463.094,
+            "fps": 683.48,
+            "jitterUs": 21.196,
+            "maxUs": 1551.458,
+            "minUs": 1399.333,
+            "p50Us": 1468.5,
+            "p95Us": 1524.292,
+            "p99Us": 1551.458,
+            "samples": 48,
+            "spikeRatio": 0.0565,
+            "within30FpsPct": 100.0,
+            "within60FpsPct": 100.0,
+            "withinRefPct": 100.0
+          }
+        },
+        {
+          "category": "graphics",
+          "dirty": {
+            "avgPx": 157254.0,
+            "maxPx": 160159,
+            "ratio": 0.4095,
+            "rects": [
+              [
+                12,
+                44,
+                767,
+                71
+              ],
+              [
+                16,
+                225,
+                772,
+                71
+              ],
+              [
+                7,
+                407,
+                778,
+                65
+              ]
+            ]
+          },
+          "fbHash": "ec3d2e357e1b466e",
+          "id": "cap_image_blit",
+          "phasesUs": {
+            "flush": 0.096,
+            "input": 0.519,
+            "layout": 18.848,
+            "render": 673.308,
+            "seedPrev": 2.369,
+            "systems": 2.267
+          },
+          "submetrics": [
+            {
+              "label": "dirty_px",
+              "unit": "px",
+              "value": 157254.0
+            }
+          ],
+          "throughput": {
+            "label": "blit_throughput",
+            "unit": "MPix/s",
+            "value": 222.768
+          },
+          "tier": "rich",
+          "timing": {
+            "avgUs": 705.908,
+            "fps": 1416.61,
+            "jitterUs": 11.088,
+            "maxUs": 740.417,
+            "minUs": 668.375,
+            "p50Us": 708.625,
+            "p95Us": 737.75,
+            "p99Us": 740.417,
+            "samples": 48,
+            "spikeRatio": 0.0449,
+            "within30FpsPct": 100.0,
+            "within60FpsPct": 100.0,
+            "withinRefPct": 100.0
+          }
+        },
+        {
+          "category": "graphics",
+          "dirty": {
+            "avgPx": 257003.0,
+            "maxPx": 297344,
+            "ratio": 0.6693,
+            "rects": [
+              [
+                541,
+                56,
+                240,
+                390
+              ],
+              [
+                19,
+                62,
+                122,
+                394
+              ],
+              [
+                163,
+                72,
+                90,
+                226
+              ],
+              [
+                308,
+                85,
+                188,
+                64
+              ],
+              [
+                306,
+                226,
+                188,
+                60
+              ],
+              [
+                170,
+                357,
+                320,
+                75
+              ]
+            ]
+          },
+          "fbHash": "34275b71654014e6",
+          "id": "cap_image_rotate_scale",
+          "phasesUs": {
+            "flush": 0.088,
+            "input": 0.494,
+            "layout": 22.823,
+            "render": 1489.333,
+            "seedPrev": 3.815,
+            "systems": 2.702
+          },
+          "submetrics": [
+            {
+              "label": "dirty_px",
+              "unit": "px",
+              "value": 257002.958
+            }
+          ],
+          "throughput": {
+            "label": "xform_throughput",
+            "unit": "MPix/s",
+            "value": 168.726
+          },
+          "tier": "rich",
+          "timing": {
+            "avgUs": 1523.195,
+            "fps": 656.51,
+            "jitterUs": 29.804,
+            "maxUs": 1580.167,
+            "minUs": 1436.875,
+            "p50Us": 1529.292,
+            "p95Us": 1573.125,
+            "p99Us": 1580.167,
+            "samples": 48,
+            "spikeRatio": 0.0333,
+            "within30FpsPct": 100.0,
+            "within60FpsPct": 100.0,
+            "withinRefPct": 100.0
+          }
+        },
+        {
+          "category": "extended",
+          "dirty": {
+            "avgPx": 200742.8,
+            "maxPx": 210102,
+            "ratio": 0.5228,
+            "rects": [
+              [
+                40,
+                114,
+                727,
+                275
+              ]
+            ]
+          },
+          "fbHash": "dcddf4775a88583d",
+          "id": "cap_transform_3d",
+          "phasesUs": {
+            "flush": 0.102,
+            "input": 0.558,
+            "layout": 12.492,
+            "render": 5370.371,
+            "seedPrev": 3.598,
+            "systems": 1.939
+          },
+          "submetrics": [
+            {
+              "label": "dirty_px",
+              "unit": "px",
+              "value": 200742.792
+            }
+          ],
+          "throughput": {
+            "label": "proj_throughput",
+            "unit": "MPix/s",
+            "value": 37.494
+          },
+          "tier": "rich",
+          "timing": {
+            "avgUs": 5353.984,
+            "fps": 186.78,
+            "jitterUs": 119.455,
+            "maxUs": 5797.334,
+            "minUs": 4898.5,
+            "p50Us": 5310.208,
+            "p95Us": 5747.417,
+            "p99Us": 5797.334,
+            "samples": 48,
+            "spikeRatio": 0.0917,
+            "within30FpsPct": 100.0,
+            "within60FpsPct": 100.0,
+            "withinRefPct": 100.0
+          }
+        },
+        {
+          "category": "text_layout",
+          "dirty": {
+            "avgPx": 275808.8,
+            "maxPx": 322980,
+            "ratio": 0.7183,
+            "rects": [
+              [
+                14,
+                46,
+                587,
+                420
+              ]
+            ]
+          },
+          "fbHash": "99b37106dca59b30",
+          "id": "cap_text_layout",
+          "phasesUs": {
+            "flush": 0.083,
+            "input": 1.413,
+            "layout": 94.025,
+            "render": 872.006,
+            "seedPrev": 1.479,
+            "systems": 0.985
+          },
+          "submetrics": [
+            {
+              "label": "dirty_px",
+              "unit": "px",
+              "value": 275808.75
+            }
+          ],
+          "throughput": {
+            "label": "chars_per_sec",
+            "unit": "kChars/s",
+            "value": 264.263
+          },
+          "tier": "rich",
+          "timing": {
+            "avgUs": 983.87,
+            "fps": 1016.39,
+            "jitterUs": 16.997,
+            "maxUs": 1026.542,
+            "minUs": 919.333,
+            "p50Us": 985.792,
+            "p95Us": 1022.958,
+            "p99Us": 1026.542,
+            "samples": 48,
+            "spikeRatio": 0.0413,
+            "within30FpsPct": 100.0,
+            "within60FpsPct": 100.0,
+            "withinRefPct": 100.0
+          }
+        },
+        {
+          "category": "text_layout",
+          "dirty": {
+            "avgPx": 232161.1,
+            "maxPx": 232401,
+            "ratio": 0.6046,
+            "rects": [
+              [
+                16,
+                13,
+                766,
+                303
+              ]
+            ]
+          },
+          "fbHash": "27c0393bbc6002d4",
+          "id": "cap_glyph_render",
+          "phasesUs": {
+            "flush": 0.081,
+            "input": 5.777,
+            "layout": 145.929,
+            "render": 1274.744,
+            "seedPrev": 2.325,
+            "systems": 1.044
+          },
+          "submetrics": [
+            {
+              "label": "us_per_glyph",
+              "unit": "µs/glyph",
+              "value": 4.733
+            }
+          ],
+          "throughput": {
+            "label": "glyphs_per_sec",
+            "unit": "kGlyphs/s",
+            "value": 211.295
+          },
+          "tier": "rich",
+          "timing": {
+            "avgUs": 1438.744,
+            "fps": 695.05,
+            "jitterUs": 22.54,
+            "maxUs": 1518.458,
+            "minUs": 1356.5,
+            "p50Us": 1438.708,
+            "p95Us": 1500.709,
+            "p99Us": 1518.458,
+            "samples": 48,
+            "spikeRatio": 0.0554,
+            "within30FpsPct": 100.0,
+            "within60FpsPct": 100.0,
+            "withinRefPct": 100.0
+          }
+        },
+        {
+          "category": "text_layout",
+          "dirty": {
+            "avgPx": 338520.0,
+            "maxPx": 338520,
+            "ratio": 0.8816,
+            "rects": [
+              [
+                10,
+                36,
+                780,
+                434
+              ]
+            ]
+          },
+          "fbHash": "1e5fc6f3555d1749",
+          "id": "cap_flex_relayout",
+          "phasesUs": {
+            "flush": 0.102,
+            "input": 0.494,
+            "layout": 59.956,
+            "render": 440.769,
+            "seedPrev": 11.898,
+            "systems": 1.86
+          },
+          "submetrics": [
+            {
+              "label": "us_per_node",
+              "unit": "µs/node",
+              "value": 5.754
+            }
+          ],
+          "throughput": {
+            "label": "nodes_per_sec",
+            "unit": "kNodes/s",
+            "value": 173.793
+          },
+          "tier": "rich",
+          "timing": {
+            "avgUs": 517.858,
+            "fps": 1931.03,
+            "jitterUs": 14.365,
+            "maxUs": 566.25,
+            "minUs": 484.333,
+            "p50Us": 517.75,
+            "p95Us": 553.084,
+            "p99Us": 566.25,
+            "samples": 48,
+            "spikeRatio": 0.0937,
+            "within30FpsPct": 100.0,
+            "within60FpsPct": 100.0,
+            "withinRefPct": 100.0
+          }
+        },
+        {
+          "category": "text_layout",
+          "dirty": {
+            "avgPx": 242.6,
+            "maxPx": 493,
+            "ratio": 0.0006,
+            "rects": [
+              [
+                751,
+                14,
+                26,
+                17
+              ]
+            ]
+          },
+          "fbHash": "c3937ec7ab75bd35",
+          "id": "cap_dirty_and_hit_floor",
+          "phasesUs": {
+            "flush": 0.052,
+            "input": 0.773,
+            "layout": 22.354,
+            "render": 11.525,
+            "seedPrev": 3.637,
+            "systems": 0.908
+          },
+          "submetrics": [
+            {
+              "label": "idle_us",
+              "unit": "µs",
+              "value": 2.455
+            },
+            {
+              "label": "hittest_us",
+              "unit": "µs",
+              "value": 3.986
+            },
+            {
+              "label": "dirty_px",
+              "unit": "px",
+              "value": 242.604
+            }
+          ],
+          "throughput": {
+            "label": "fps",
+            "unit": "FPS",
+            "value": 25196.335
+          },
+          "tier": "rich",
+          "timing": {
+            "avgUs": 39.688,
+            "fps": 25196.33,
+            "jitterUs": 74.388,
+            "maxUs": 78.583,
+            "minUs": 2.416,
+            "p50Us": 76.041,
+            "p95Us": 77.25,
+            "p99Us": 78.583,
+            "samples": 48,
+            "spikeRatio": 0.0254,
+            "within30FpsPct": 100.0,
+            "within60FpsPct": 100.0,
+            "withinRefPct": 100.0
+          }
+        },
+        {
+          "category": "text_layout",
+          "dirty": {
+            "avgPx": 336960.0,
+            "maxPx": 336960,
+            "ratio": 0.8775,
+            "rects": [
+              [
+                10,
+                38,
+                780,
+                432
+              ]
+            ]
+          },
+          "fbHash": "6fe0646c37708a07",
+          "id": "cap_scroll_lazylist",
+          "phasesUs": {
+            "flush": 0.09,
+            "input": 0.654,
+            "layout": 67.529,
+            "render": 1263.36,
+            "seedPrev": 14.175,
+            "systems": 3.183
+          },
+          "submetrics": [
+            {
+              "label": "dirty_px",
+              "unit": "px",
+              "value": 336960.0
+            }
+          ],
+          "throughput": {
+            "label": "fps",
+            "unit": "FPS",
+            "value": 740.934
+          },
+          "tier": "rich",
+          "timing": {
+            "avgUs": 1349.648,
+            "fps": 740.93,
+            "jitterUs": 23.357,
+            "maxUs": 1397.333,
+            "minUs": 1270.375,
+            "p50Us": 1350.917,
+            "p95Us": 1394.167,
+            "p99Us": 1397.333,
+            "samples": 48,
+            "spikeRatio": 0.0344,
+            "within30FpsPct": 100.0,
+            "within60FpsPct": 100.0,
+            "withinRefPct": 100.0
+          }
+        },
+        {
+          "category": "extended",
+          "dirty": {
+            "avgPx": 384000.0,
+            "maxPx": 384000,
+            "ratio": 1.0,
+            "rects": [
+              [
+                0,
+                0,
+                800,
+                480
+              ]
+            ]
+          },
+          "fbHash": "d7588e902c8a6182",
+          "id": "cap_offscreen_effects",
+          "phasesUs": {
+            "flush": 0.235,
+            "input": 0.5,
+            "layout": 4.315,
+            "render": 6019.571,
+            "seedPrev": 2.89,
+            "systems": 1.31
+          },
+          "submetrics": [
+            {
+              "label": "dirty_px",
+              "unit": "px",
+              "value": 384000.0
+            }
+          ],
+          "throughput": {
+            "label": "effects_throughput",
+            "unit": "MPix/s",
+            "value": 63.157
+          },
+          "tier": "rich",
+          "timing": {
+            "avgUs": 6080.124,
+            "fps": 164.47,
+            "jitterUs": 113.64,
+            "maxUs": 6393.833,
+            "minUs": 5656.375,
+            "p50Us": 6096.25,
+            "p95Us": 6300.208,
+            "p99Us": 6393.833,
+            "samples": 48,
+            "spikeRatio": 0.0488,
+            "within30FpsPct": 100.0,
+            "within60FpsPct": 100.0,
+            "withinRefPct": 100.0
+          }
+        },
+        {
+          "category": "diagnostics",
+          "dirty": {
+            "avgPx": 0.0,
+            "maxPx": 0,
+            "ratio": 0.0,
+            "rects": []
+          },
+          "fbHash": "0000000000000000",
+          "id": "diag_memory_wall",
+          "phasesUs": {
+            "flush": 0.0,
+            "input": 0.0,
+            "layout": 0.0,
+            "render": 0.0,
+            "seedPrev": 0.0,
+            "systems": 0.0
+          },
+          "submetrics": [
+            {
+              "label": "sram_fill_solid",
+              "unit": "MPix/s",
+              "value": 4081.104
+            },
+            {
+              "label": "sram_copy_blit",
+              "unit": "MPix/s",
+              "value": 57822.481
+            },
+            {
+              "label": "sram_blend_alpha",
+              "unit": "MPix/s",
+              "value": 697.006
+            },
+            {
+              "label": "sram_blend_cov4",
+              "unit": "MPix/s",
+              "value": 773.971
+            },
+            {
+              "label": "ext_fill_solid",
+              "unit": "MPix/s",
+              "value": 4167.501
+            },
+            {
+              "label": "ext_copy_blit",
+              "unit": "MPix/s",
+              "value": 48793.226
+            },
+            {
+              "label": "ext_blend_alpha",
+              "unit": "MPix/s",
+              "value": 711.489
+            },
+            {
+              "label": "ext_blend_cov4",
+              "unit": "MPix/s",
+              "value": 816.033
+            }
+          ],
+          "throughput": {
+            "label": "sram_fill_solid",
+            "unit": "MPix/s",
+            "value": 4081.104
+          },
+          "tier": "rich",
+          "timing": {
+            "avgUs": 3948.833,
+            "fps": 253.24,
+            "jitterUs": 0.0,
+            "maxUs": 3948.833,
+            "minUs": 3948.833,
+            "p50Us": 3948.833,
+            "p95Us": 3948.833,
+            "p99Us": 3948.833,
+            "samples": 1,
+            "spikeRatio": 0.0,
+            "within30FpsPct": 100.0,
+            "within60FpsPct": 100.0,
+            "withinRefPct": 100.0
+          }
+        },
+        {
+          "category": "composite",
+          "dirty": {
+            "avgPx": 295834.0,
+            "maxPx": 299096,
+            "ratio": 0.7704,
+            "rects": [
+              [
+                17,
+                68,
+                763,
+                392
+              ]
+            ]
+          },
+          "fbHash": "3e61da6ea7f07753",
+          "id": "scene_orbit_cockpit",
+          "phasesUs": {
+            "flush": 0.086,
+            "input": 2.629,
+            "layout": 35.99,
+            "render": 467.267,
+            "seedPrev": 3.783,
+            "systems": 2.244
+          },
+          "submetrics": [
+            {
+              "label": "dirty_px",
+              "unit": "px",
+              "value": 295834.0
+            }
+          ],
+          "throughput": {
+            "label": "fps",
+            "unit": "FPS",
+            "value": 1924.137
+          },
+          "tier": "rich",
+          "timing": {
+            "avgUs": 519.713,
+            "fps": 1924.14,
+            "jitterUs": 16.888,
+            "maxUs": 569.709,
+            "minUs": 344.875,
+            "p50Us": 530.958,
+            "p95Us": 548.875,
+            "p99Us": 569.709,
+            "samples": 48,
+            "spikeRatio": 0.073,
+            "within30FpsPct": 100.0,
+            "within60FpsPct": 100.0,
+            "withinRefPct": 100.0
+          }
+        },
+        {
+          "category": "composite",
+          "dirty": {
+            "avgPx": 204304.0,
+            "maxPx": 204304,
+            "ratio": 0.532,
+            "rects": [
+              [
+                174,
+                14,
+                452,
+                452
+              ]
+            ]
+          },
+          "fbHash": "5485bf433e433dc4",
+          "id": "scene_chrono_dial",
+          "phasesUs": {
+            "flush": 0.1,
+            "input": 1.796,
+            "layout": 17.5,
+            "render": 456.017,
+            "seedPrev": 1.139,
+            "systems": 2.398
+          },
+          "submetrics": [
+            {
+              "label": "dirty_px",
+              "unit": "px",
+              "value": 204304.0
+            }
+          ],
+          "throughput": {
+            "label": "fps",
+            "unit": "FPS",
+            "value": 2136.943
+          },
+          "tier": "rich",
+          "timing": {
+            "avgUs": 467.958,
+            "fps": 2136.94,
+            "jitterUs": 10.496,
+            "maxUs": 514.959,
+            "minUs": 408.875,
+            "p50Us": 473.667,
+            "p95Us": 505.0,
+            "p99Us": 514.959,
+            "samples": 48,
+            "spikeRatio": 0.0872,
+            "within30FpsPct": 100.0,
+            "within60FpsPct": 100.0,
+            "withinRefPct": 100.0
+          }
+        },
+        {
+          "category": "composite",
+          "dirty": {
+            "avgPx": 328200.0,
+            "maxPx": 384000,
+            "ratio": 0.8547,
+            "rects": [
+              [
+                10,
+                10,
+                780,
+                416
+              ]
+            ]
+          },
+          "fbHash": "1584d042f8d50c16",
+          "id": "scene_media_console",
+          "phasesUs": {
+            "flush": 0.119,
+            "input": 0.967,
+            "layout": 49.56,
+            "render": 944.896,
+            "seedPrev": 8.898,
+            "systems": 3.898
+          },
+          "submetrics": [
+            {
+              "label": "p99_us",
+              "unit": "µs",
+              "value": 1719.792
+            },
+            {
+              "label": "dirty_px",
+              "unit": "px",
+              "value": 328200.0
+            }
+          ],
+          "throughput": {
+            "label": "fps",
+            "unit": "FPS",
+            "value": 923.819
+          },
+          "tier": "rich",
+          "timing": {
+            "avgUs": 1082.464,
+            "fps": 923.82,
+            "jitterUs": 62.739,
+            "maxUs": 1719.792,
+            "minUs": 899.834,
+            "p50Us": 963.584,
+            "p95Us": 1532.917,
+            "p99Us": 1719.792,
+            "samples": 48,
+            "spikeRatio": 0.7848,
+            "within30FpsPct": 100.0,
+            "within60FpsPct": 100.0,
+            "withinRefPct": 100.0
+          }
+        },
+        {
+          "category": "extended",
+          "dirty": {
+            "avgPx": 384000.0,
+            "maxPx": 384000,
+            "ratio": 1.0,
+            "rects": [
+              [
+                0,
+                0,
+                800,
+                480
+              ]
+            ]
+          },
+          "fbHash": "3c22efeb6a5201fb",
+          "id": "scene_glass_3d_stage",
+          "phasesUs": {
+            "flush": 1.55,
+            "input": 1.462,
+            "layout": 21.579,
+            "render": 9903.846,
+            "seedPrev": 10.119,
+            "systems": 5.177
+          },
+          "submetrics": [
+            {
+              "label": "dirty_px",
+              "unit": "px",
+              "value": 384000.0
+            }
+          ],
+          "throughput": {
+            "label": "fps",
+            "unit": "FPS",
+            "value": 104.774
+          },
+          "tier": "rich",
+          "timing": {
+            "avgUs": 9544.355,
+            "fps": 104.77,
+            "jitterUs": 349.843,
+            "maxUs": 10205.875,
+            "minUs": 7486.875,
+            "p50Us": 9634.625,
+            "p95Us": 10063.0,
+            "p99Us": 10205.875,
+            "samples": 48,
+            "spikeRatio": 0.0593,
+            "within30FpsPct": 100.0,
+            "within60FpsPct": 100.0,
+            "withinRefPct": 100.0
+          }
+        },
+        {
+          "category": "vm_parity",
+          "dirty": {
+            "avgPx": 27671.0,
+            "maxPx": 27680,
+            "ratio": 0.0721,
+            "rects": [
+              [
+                3,
+                6,
+                135,
+                16
+              ],
+              [
+                95,
+                72,
+                22,
+                356
+              ],
+              [
+                291,
+                72,
+                22,
+                356
+              ],
+              [
+                487,
+                72,
+                22,
+                356
+              ],
+              [
+                683,
+                72,
+                22,
+                23
+              ],
+              [
+                683,
+                183,
+                22,
+                23
+              ],
+              [
+                683,
+                294,
+                22,
+                23
+              ],
+              [
+                683,
+                405,
+                22,
+                23
+              ]
+            ]
+          },
+          "fbHash": "f53fe629efd73366",
+          "id": "vm_parity_vector_paths",
+          "phasesUs": {
+            "flush": 0.154,
+            "input": 2.744,
+            "layout": 38.608,
+            "render": 162.417,
+            "seedPrev": 3.417,
+            "systems": 5.698
+          },
+          "submetrics": [
+            {
+              "label": "native_avg_us",
+              "unit": "µs",
+              "value": 174.086
+            },
+            {
+              "label": "vm_avg_us",
+              "unit": "µs",
+              "value": 216.744
+            },
+            {
+              "label": "bytecode_bytes",
+              "unit": "B",
+              "value": 4166.0
+            }
+          ],
+          "throughput": {
+            "label": "vm_vs_native",
+            "unit": "ratio",
+            "value": 1.245
+          },
+          "tier": "rich",
+          "timing": {
+            "avgUs": 216.744,
+            "fps": 4613.74,
+            "jitterUs": 2.02,
+            "maxUs": 245.25,
+            "minUs": 213.417,
+            "p50Us": 215.5,
+            "p95Us": 223.625,
+            "p99Us": 245.25,
+            "samples": 48,
+            "spikeRatio": 0.1381,
+            "within30FpsPct": 100.0,
+            "within60FpsPct": 100.0,
+            "withinRefPct": 100.0
+          }
+        },
+        {
+          "category": "vm_parity",
+          "dirty": {
+            "avgPx": 3233.6,
+            "maxPx": 4366,
+            "ratio": 0.0084,
+            "rects": [
+              [
+                9,
+                48,
+                53,
+                20
+              ],
+              [
+                406,
+                48,
+                65,
+                20
+              ],
+              [
+                746,
+                450,
+                44,
+                17
+              ]
+            ]
+          },
+          "fbHash": "33a70ee618999e19",
+          "id": "vm_parity_orbit_cockpit",
+          "phasesUs": {
+            "flush": 0.115,
+            "input": 5.9,
+            "layout": 31.098,
+            "render": 85.904,
+            "seedPrev": 2.733,
+            "systems": 1.04
+          },
+          "submetrics": [
+            {
+              "label": "native_avg_us",
+              "unit": "µs",
+              "value": 127.313
+            },
+            {
+              "label": "vm_avg_us",
+              "unit": "µs",
+              "value": 128.968
+            },
+            {
+              "label": "bytecode_bytes",
+              "unit": "B",
+              "value": 6431.0
+            }
+          ],
+          "throughput": {
+            "label": "vm_vs_native",
+            "unit": "ratio",
+            "value": 1.013
+          },
+          "tier": "rich",
+          "timing": {
+            "avgUs": 128.968,
+            "fps": 7753.87,
+            "jitterUs": 13.331,
+            "maxUs": 178.833,
+            "minUs": 120.292,
+            "p50Us": 123.458,
+            "p95Us": 173.833,
+            "p99Us": 178.833,
+            "samples": 48,
+            "spikeRatio": 0.4485,
+            "within30FpsPct": 100.0,
+            "within60FpsPct": 100.0,
+            "withinRefPct": 100.0
+          }
+        }
+      ],
+      "scorecard": {
+        "items": [
+          {
+            "effectiveUs": 2.16,
+            "id": "core_ecs_iter_mutate",
+            "pillar": "core_ecs",
+            "refUs": 500,
+            "score": 231661.87906688725,
+            "stability": 0.9999685009922188
+          },
+          {
+            "effectiveUs": 6.43,
+            "id": "core_ecs_spawn_despawn",
+            "pillar": "core_ecs",
+            "refUs": 1000,
+            "score": 155413.09692164484,
+            "stability": 0.9998890123196326
+          },
+          {
+            "effectiveUs": 8.61,
+            "id": "core_reactive_graph",
+            "pillar": "core_ecs",
+            "refUs": 400,
+            "score": 46449.037585782615,
+            "stability": 0.9998155340339707
+          },
+          {
+            "effectiveUs": 7.04,
+            "id": "core_event_and_anim",
+            "pillar": "core_ecs",
+            "refUs": 600,
+            "score": 85201.32422224103,
+            "stability": 0.9998020391962392
+          },
+          {
+            "effectiveUs": 1018.11,
+            "id": "cap_rect_fill_blend",
+            "pillar": "graphics",
+            "refUs": 12000,
+            "score": 11760.213971693285,
+            "stability": 0.9977671789156763
+          },
+          {
+            "effectiveUs": 699.73,
+            "id": "cap_lines_polylines",
+            "pillar": "graphics",
+            "refUs": 14000,
+            "score": 19951.08916964241,
+            "stability": 0.9971725376323016
+          },
+          {
+            "effectiveUs": 1153.68,
+            "id": "cap_arcs_circles",
+            "pillar": "graphics",
+            "refUs": 16667,
+            "score": 14406.080074626343,
+            "stability": 0.9971821727158499
+          },
+          {
+            "effectiveUs": 1478.39,
+            "id": "cap_vector_paths",
+            "pillar": "graphics",
+            "refUs": 16667,
+            "score": 11249.36817998254,
+            "stability": 0.9978396109913613
+          },
+          {
+            "effectiveUs": 713.87,
+            "id": "cap_image_blit",
+            "pillar": "graphics",
+            "refUs": 10000,
+            "score": 13975.380833784522,
+            "stability": 0.9976584152742507
+          },
+          {
+            "effectiveUs": 1535.68,
+            "id": "cap_image_rotate_scale",
+            "pillar": "graphics",
+            "refUs": 16667,
+            "score": 10821.555404956602,
+            "stability": 0.9970852073195682
+          },
+          {
+            "effectiveUs": 5452.34,
+            "id": "cap_transform_3d",
+            "pillar": "extended",
+            "refUs": 16667,
+            "score": 3046.5713382724907,
+            "stability": 0.996637044777233
+          },
+          {
+            "effectiveUs": 993.64,
+            "id": "cap_text_layout",
+            "pillar": "text_layout",
+            "refUs": 8000,
+            "score": 8030.420417636559,
+            "stability": 0.9974203755776533
+          },
+          {
+            "effectiveUs": 1454.24,
+            "id": "cap_glyph_render",
+            "pillar": "text_layout",
+            "refUs": 12000,
+            "score": 8232.413437995796,
+            "stability": 0.9976554845089312
+          },
+          {
+            "effectiveUs": 526.66,
+            "id": "cap_flex_relayout",
+            "pillar": "text_layout",
+            "refUs": 6000,
+            "score": 11345.235809561927,
+            "stability": 0.9958554908375045
+          },
+          {
+            "effectiveUs": 49.08,
+            "id": "cap_dirty_and_hit_floor",
+            "pillar": "text_layout",
+            "refUs": 2000,
+            "score": 36660.40085077252,
+            "stability": 0.8996187415773195
+          },
+          {
+            "effectiveUs": 1360.78,
+            "id": "cap_scroll_lazylist",
+            "pillar": "text_layout",
+            "refUs": 14000,
+            "score": 10261.620953670012,
+            "stability": 0.9974132480491381
+          },
+          {
+            "effectiveUs": 6135.15,
+            "id": "cap_offscreen_effects",
+            "pillar": "extended",
+            "refUs": 25000,
+            "score": 4063.521120756335,
+            "stability": 0.9972116514561049
+          },
+          {
+            "effectiveUs": 544.08,
+            "id": "scene_orbit_cockpit",
+            "pillar": "real_world_ui",
+            "refUs": 16667,
+            "score": 30295.912823925086,
+            "stability": 0.9889902337405341
+          },
+          {
+            "effectiveUs": 491.33,
+            "id": "scene_chrono_dial",
+            "pillar": "real_world_ui",
+            "refUs": 16667,
+            "score": 33661.46874770593,
+            "stability": 0.9923040277738788
+          },
+          {
+            "effectiveUs": 1285.63,
+            "id": "scene_media_console",
+            "pillar": "real_world_ui",
+            "refUs": 16667,
+            "score": 11209.897271121432,
+            "stability": 0.8646864933181811
+          },
+          {
+            "effectiveUs": 9877.39,
+            "id": "scene_glass_3d_stage",
+            "pillar": "extended",
+            "refUs": 25000,
+            "score": 2499.2707669346814,
+            "stability": 0.9874506332974415
+          }
+        ],
+        "pillars": [
+          {
+            "id": "core_ecs",
+            "itemCount": 4,
+            "labelEn": "Core & ECS",
+            "labelZh": "核心与 ECS",
+            "score": 109255,
+            "stability": 100,
+            "weight": 0.15
+          },
+          {
+            "id": "graphics",
+            "itemCount": 6,
+            "labelEn": "Graphics",
+            "labelZh": "图形光栅",
+            "score": 13385,
+            "stability": 100,
+            "weight": 0.35
+          },
+          {
+            "id": "text_layout",
+            "itemCount": 5,
+            "labelEn": "Text & Layout",
+            "labelZh": "排版与布局",
+            "score": 12305,
+            "stability": 98,
+            "weight": 0.2
+          },
+          {
+            "id": "real_world_ui",
+            "itemCount": 3,
+            "labelEn": "Real-World UI",
+            "labelZh": "综合体验",
+            "score": 22527,
+            "stability": 95,
+            "weight": 0.3
+          }
+        ],
+        "stability": 98,
+        "tier": "rich",
+        "totalScore": 21082,
+        "version": 1
+      },
+      "tier": "rich"
+    }
+  ],
+  "miruiVersion": "0.64.0",
+  "primaryTier": "rich",
+  "profileId": "host-sw",
+  "schemaVersion": 1,
+  "titleEn": "Host Software Reference",
+  "titleZh": "宿主机软件渲染参考基线"
+}

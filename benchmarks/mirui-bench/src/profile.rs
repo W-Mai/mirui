@@ -2,6 +2,7 @@
 
 use mirui::app::AppConfig;
 use mirui::render::texture::ColorFormat;
+use mirui::text::TextLayoutLimits;
 
 /// Three canonical viewport tiers covering resource-constrained MCUs through desktop displays.
 ///
@@ -86,7 +87,10 @@ impl BenchProfile {
     #[inline]
     pub fn app_config(self) -> AppConfig {
         match self {
-            Self::Compact | Self::Embedded => AppConfig::mcu_standard(),
+            Self::Compact => AppConfig::mcu_standard()
+                .text_layout_limits(TextLayoutLimits::EMBEDDED.with_cache_bytes(48 * 1024)),
+            Self::Embedded => AppConfig::mcu_standard()
+                .text_layout_limits(TextLayoutLimits::EMBEDDED.with_cache_bytes(128 * 1024)),
             Self::Rich => AppConfig::desktop(),
         }
     }

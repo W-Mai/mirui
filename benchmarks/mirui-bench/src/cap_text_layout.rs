@@ -85,7 +85,7 @@ pub fn run_text_layout(config: RunConfig, capture_snapshot: bool) -> VisualRunOu
         ui! {
             Column (grow: 1.0, padding: Padding::px(if compact { 6 } else { 14 }), gap: if compact { 4 } else { 10 }, bg_color: palette::BG_DEEP) {
                 Row (width: Dimension::FULL, height: if compact { 14 } else { 22 }, justify: JustifyContent::SpaceBetween, align: AlignItems::Center) {
-                    Text ("TEXTFLOW · REFLOW", font_size: if compact { 9 } else { 13 }, text_color: ColorToken::OnSurface, paragraph: ParagraphStyle::label_start())
+                    Text (if compact { "REFLOW" } else { "TEXTFLOW · REFLOW" }, font_size: if compact { 9 } else { 13 }, text_color: ColorToken::OnSurface, paragraph: ParagraphStyle::label_start())
                     Text ("WRAP", font_size: if compact { 8 } else { 11 }, text_color: ColorToken::Secondary, paragraph: ParagraphStyle::label_end())
                 }
                 Column (
@@ -337,7 +337,7 @@ pub fn run_flex_relayout(config: RunConfig, capture_snapshot: bool) -> VisualRun
         ui! {
             Column (grow: 1.0, padding: Padding::px(if compact { 4 } else { 10 }), gap: if compact { 3 } else { 6 }, bg_color: palette::BG_DEEP) {
                 Row (width: Dimension::FULL, height: if compact { 12 } else { 20 }, justify: JustifyContent::SpaceBetween, align: AlignItems::Center) {
-                    Text ("FLEXBOX · 5-LEVEL TREE", font_size: if compact { 8 } else { 12 }, text_color: ColorToken::OnSurface, paragraph: ParagraphStyle::label_start())
+                    Text (if compact { "FLEXBOX" } else { "FLEXBOX · 5-LEVEL TREE" }, font_size: if compact { 8 } else { 12 }, text_color: ColorToken::OnSurface, paragraph: ParagraphStyle::label_start())
                     Text ("LAYOUT", font_size: if compact { 8 } else { 11 }, text_color: ColorToken::Primary, paragraph: ParagraphStyle::label_end())
                 }
                 Column (grow: 1.0, width: Dimension::FULL, gap: if compact { 3 } else { 6 }) {
@@ -437,7 +437,7 @@ pub fn run_dirty_and_hit_floor(config: RunConfig, capture_snapshot: bool) -> Vis
         ui! {
             Column (grow: 1.0, padding: Padding::px(if compact { 4 } else { 10 }), gap: if compact { 3 } else { 6 }, bg_color: palette::BG_DEEP) {
                 Row (width: Dimension::FULL, height: if compact { 16 } else { 24 }, justify: JustifyContent::SpaceBetween, align: AlignItems::Center) {
-                    Text ("DIRTY PRUNE · HIT FLOOR", font_size: if compact { 8 } else { 12 }, text_color: ColorToken::OnSurface, paragraph: ParagraphStyle::label_start())
+                    Text (if compact { "DIRTY · HIT" } else { "DIRTY PRUNE · HIT FLOOR" }, font_size: if compact { 8 } else { 12 }, text_color: ColorToken::OnSurface, paragraph: ParagraphStyle::label_start())
                     // Only this single leaf badge updates on single-leaf frames!
                     View (
                         width: if compact { 34 } else { 54 },
@@ -641,7 +641,7 @@ pub fn run_scroll_lazylist(config: RunConfig, capture_snapshot: bool) -> VisualR
         ui! {
             Column (grow: 1.0, padding: Padding::px(if compact { 4 } else { 10 }), gap: 6, bg_color: palette::BG_DEEP) {
                 Row (width: Dimension::FULL, height: if compact { 14 } else { 22 }, justify: JustifyContent::SpaceBetween, align: AlignItems::Center) {
-                    Text ("LAZYLIST · 200 ITEMS", font_size: if compact { 9 } else { 13 }, text_color: ColorToken::OnSurface, paragraph: ParagraphStyle::label_start())
+                    Text (if compact { "LAZYLIST" } else { "LAZYLIST · 200 ITEMS" }, font_size: if compact { 9 } else { 13 }, text_color: ColorToken::OnSurface, paragraph: ParagraphStyle::label_start())
                     Text ("SHIFT", font_size: if compact { 8 } else { 11 }, text_color: ColorToken::Secondary, paragraph: ParagraphStyle::label_end())
                 }
                 LazyList (

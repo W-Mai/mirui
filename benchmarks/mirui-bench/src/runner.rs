@@ -232,7 +232,12 @@ where
     for _ in 0..config.warmup_frames {
         on_frame(app, frame_cursor);
         app.advance_clock_ns(step_ns);
-        let _ = app.try_step();
+        app.try_step().unwrap_or_else(|e| {
+            panic!(
+                "benchmark `{}` warmup frame {} failed: {e:?}",
+                spec.id, frame_cursor
+            )
+        });
         frame_cursor = frame_cursor.saturating_add(1);
     }
 
@@ -253,7 +258,12 @@ where
         on_frame(app, frame_cursor);
         app.advance_clock_ns(step_ns);
         let t0 = clock_now_ns();
-        let _ = app.try_step();
+        app.try_step().unwrap_or_else(|e| {
+            panic!(
+                "benchmark `{}` measure frame {} failed: {e:?}",
+                spec.id, frame_cursor
+            )
+        });
         let t1 = clock_now_ns();
         samples_ns.push(t1.saturating_sub(t0) as f64);
 

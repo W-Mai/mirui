@@ -3,7 +3,7 @@
 # into ui_cov4_16.mirx, display_sdf_32.mirx, and cjk_cov4_16.mirx respectively.
 
 [ui]
- !"#$%&'()*+,-./0123456789:;<=>?@ABCDEFGHIJKLMNOPQRSTUVWXYZ[\]^_`abcdefghijklmnopqrstuvwxyz{|}~·°×µ→•—
+ !"#$%&'()*+,-./0123456789:;<=>?@ABCDEFGHIJKLMNOPQRSTUVWXYZ[\]^_`abcdefghijklmnopqrstuvwxyz{|}~·°×µ→•—…
 
 [sdf]
  0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZmspx.:%+-/°
