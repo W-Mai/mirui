@@ -2,6 +2,7 @@ use std::collections::BTreeMap;
 use std::fs;
 use std::io::BufWriter;
 use std::path::{Path, PathBuf};
+use std::process::Command;
 
 use mirui_bench::{
     ALL_BENCHMARKS, BenchCategory, BenchProfile, BenchReport, DirtySummary, PhaseBreakdown,
@@ -161,8 +162,49 @@ fn save_compressed_png(path: &Path, width: u16, height: u16, rgba8888: &[u8]) ->
     Ok(())
 }
 
+/// Collect authoritative `no_std + quad-aa` golden FNV-64 framebuffer hashes by running
+/// `mirui-bench`'s host `nostd_golden` helper (which builds `mirui` with `no_std` 2×2 quad AA).
+fn collect_nostd_golden_hashes(root: &Path) -> Result<BTreeMap<(String, String), String>> {
+    println!("==> Collecting host no_std + quad-aa golden hashes ...");
+    let cargo = std::env::var("CARGO").unwrap_or_else(|_| "cargo".to_string());
+    let output = Command::new(cargo)
+        .current_dir(root)
+        .args([
+            "run",
+            "--release",
+            "-p",
+            "mirui-bench",
+            "--no-default-features",
+            "--features",
+            "quad-aa,mirvm",
+            "--example",
+            "nostd_golden",
+        ])
+        .output()?;
+    if !output.status.success() {
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        return Err(format!("nostd_golden failed: {stderr}").into());
+    }
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let mut map = BTreeMap::new();
+    for line in stdout.lines() {
+        let parts: Vec<&str> = line.trim().split('\t').collect();
+        if parts.len() == 3 {
+            map.insert(
+                (parts[1].to_string(), parts[0].to_string()),
+                parts[2].to_string(),
+            );
+        }
+    }
+    if map.is_empty() {
+        return Err("nostd_golden produced no hashes".into());
+    }
+    Ok(map)
+}
+
 fn export_assets(root: &Path) -> Result {
     let snippets = extract_snippets(root)?;
+    let nostd_golden = collect_nostd_golden_hashes(root)?;
     let public_root = root.join("docs/public/benchmarks");
     let data_root = root.join("docs/data/benchmarks");
     fs::create_dir_all(&public_root)?;
@@ -218,6 +260,11 @@ fn export_assets(root: &Path) -> Result {
                     "goldenFbHash".into(),
                     Value::String(format!("{:016x}", report.fb_hash)),
                 );
+                if let Some(ns_hash) =
+                    nostd_golden.get(&(report.id.to_string(), tier_slug.to_string()))
+                {
+                    tier_obj.insert("goldenFbHashNoStd".into(), Value::String(ns_hash.clone()));
+                }
             }
             if let Some(rel_png) = png_paths.get(report.id) {
                 tier_obj.insert("png".into(), Value::String(rel_png.clone()));
@@ -333,6 +380,7 @@ fn export_assets(root: &Path) -> Result {
             "labelEn": format!("Host SW · {}", p.label()),
             "labelZh": format!("宿主机软件渲染 · {}", p.label()),
             "tier": slug,
+            "quadAaMode": "std-sdf",
             "isPrimary": p == BenchProfile::Rich,
             "buildFlags": if cfg!(debug_assertions) { "dev" } else { "release" },
             "scorecard": scorecard_to_json(&card),
@@ -489,7 +537,23 @@ fn json_to_report(val: &Value, expected_tier: BenchProfile) -> Result<BenchRepor
     })
 }
 
-fn load_golden_hashes(root: &Path) -> Result<BTreeMap<(String, String), String>> {
+struct GoldenHashes {
+    std_sdf: BTreeMap<(String, String), String>,
+    nostd_2x2: BTreeMap<(String, String), String>,
+}
+
+impl GoldenHashes {
+    fn expected(&self, id: &str, tier: &str, nostd: bool) -> Option<&String> {
+        let key = (id.to_string(), tier.to_string());
+        if nostd {
+            self.nostd_2x2.get(&key).or_else(|| self.std_sdf.get(&key))
+        } else {
+            self.std_sdf.get(&key)
+        }
+    }
+}
+
+fn load_golden_hashes(root: &Path) -> Result<GoldenHashes> {
     let scenes_path = root.join("docs/data/benchmarks/scenes.json");
     let raw = fs::read_to_string(&scenes_path).map_err(|e| {
         format!(
@@ -498,7 +562,8 @@ fn load_golden_hashes(root: &Path) -> Result<BTreeMap<(String, String), String>>
         )
     })?;
     let doc: Value = serde_json::from_str(&raw)?;
-    let mut map = BTreeMap::new();
+    let mut std_sdf = BTreeMap::new();
+    let mut nostd_2x2 = BTreeMap::new();
     let benches = doc
         .get("benchmarks")
         .and_then(Value::as_array)
@@ -511,12 +576,15 @@ fn load_golden_hashes(root: &Path) -> Result<BTreeMap<(String, String), String>>
         if let Some(tiers) = b.get("tiers").and_then(Value::as_object) {
             for (tier_name, tval) in tiers {
                 if let Some(hash) = tval.get("goldenFbHash").and_then(Value::as_str) {
-                    map.insert((id.to_string(), tier_name.clone()), hash.to_string());
+                    std_sdf.insert((id.to_string(), tier_name.clone()), hash.to_string());
+                }
+                if let Some(hash) = tval.get("goldenFbHashNoStd").and_then(Value::as_str) {
+                    nostd_2x2.insert((id.to_string(), tier_name.clone()), hash.to_string());
                 }
             }
         }
     }
-    Ok(map)
+    Ok(GoldenHashes { std_sdf, nostd_2x2 })
 }
 
 fn import_profile(root: &Path, args: &[String]) -> Result {
@@ -534,6 +602,7 @@ fn import_profile(root: &Path, args: &[String]) -> Result {
     let mut notes_en = String::new();
     let mut notes_zh = String::new();
     let mut is_primary = false;
+    let mut is_nostd = false;
     let mut in_path = String::new();
     let mut out_path = String::new();
 
@@ -561,6 +630,7 @@ fn import_profile(root: &Path, args: &[String]) -> Result {
             "--notes-en" => notes_en = next(&mut i)?,
             "--notes-zh" => notes_zh = next(&mut i)?,
             "--is-primary" => is_primary = true,
+            "--nostd" => is_nostd = true,
             "--in" => in_path = next(&mut i)?,
             "--out" => out_path = next(&mut i)?,
             other => return Err(format!("unknown import option `{other}`").into()),
@@ -630,7 +700,7 @@ fn import_profile(root: &Path, args: &[String]) -> Result {
         let spec = find_spec(report.id).expect("verified spec");
         if spec.visual {
             let expected = golden
-                .get(&(report.id.to_string(), tier.as_str().to_string()))
+                .expected(report.id, tier.as_str(), is_nostd)
                 .ok_or_else(|| {
                     format!(
                         "missing goldenFbHash in scenes.json for ({}, {})",
@@ -641,9 +711,10 @@ fn import_profile(root: &Path, args: &[String]) -> Result {
             let actual = format!("{:016x}", report.fb_hash);
             if &actual != expected {
                 return Err(format!(
-                    "fbHash MISMATCH for `{}` on tier `{}`: device={} != golden={}",
+                    "fbHash MISMATCH for `{}` on tier `{}` ({}): device={} != golden={}",
                     report.id,
                     tier.as_str(),
+                    if is_nostd { "nostd-2x2" } else { "std-sdf" },
                     actual,
                     expected
                 )
@@ -669,6 +740,7 @@ fn import_profile(root: &Path, args: &[String]) -> Result {
         "labelEn": if label_en.is_empty() { layer_id.clone() } else { label_en },
         "labelZh": if label_zh.is_empty() { layer_id.clone() } else { label_zh },
         "tier": tier.as_str(),
+        "quadAaMode": if is_nostd { "nostd-2x2" } else { "std-sdf" },
         "isPrimary": is_primary,
         "buildFlags": build_flags,
         "notesEn": notes_en,
@@ -852,16 +924,18 @@ fn verify_all(root: &Path) -> Result {
                 .get("results")
                 .and_then(Value::as_array)
                 .ok_or_else(|| format!("{fname}:{layer_id}: missing results"))?;
+            let is_nostd = layer.get("quadAaMode").and_then(Value::as_str) == Some("nostd-2x2");
             let mut reports = Vec::with_capacity(results.len());
             for item in results {
                 let r = json_to_report(item, tier)?;
                 if r.category != BenchCategory::CoreEcs && r.category != BenchCategory::Diagnostics
                 {
-                    let expected = golden
-                        .get(&(r.id.to_string(), tier.as_str().to_string()))
-                        .ok_or_else(|| {
-                            format!("{fname}:{layer_id}: missing golden for {}", r.id)
-                        })?;
+                    let expected =
+                        golden
+                            .expected(r.id, tier.as_str(), is_nostd)
+                            .ok_or_else(|| {
+                                format!("{fname}:{layer_id}: missing golden for {}", r.id)
+                            })?;
                     let actual = format!("{:016x}", r.fb_hash);
                     if &actual != expected {
                         return Err(format!(

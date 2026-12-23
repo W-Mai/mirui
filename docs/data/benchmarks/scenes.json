@@ -175,6 +175,7 @@
             ]
           ],
           "goldenFbHash": "95437f8e3ad32514",
+          "goldenFbHashNoStd": "95437f8e3ad32514",
           "png": "/benchmarks/compact/cap_rect_fill_blend.png"
         },
         "embedded": {
@@ -190,6 +191,7 @@
             ]
           ],
           "goldenFbHash": "b5e7567089cdbcaf",
+          "goldenFbHashNoStd": "b5e7567089cdbcaf",
           "png": "/benchmarks/embedded/cap_rect_fill_blend.png"
         },
         "rich": {
@@ -239,6 +241,7 @@
             ]
           ],
           "goldenFbHash": "486a51d89638dd7d",
+          "goldenFbHashNoStd": "486a51d89638dd7d",
           "png": "/benchmarks/compact/cap_lines_polylines.png"
         },
         "embedded": {
@@ -254,6 +257,7 @@
             ]
           ],
           "goldenFbHash": "25432212a84dab5e",
+          "goldenFbHashNoStd": "25432212a84dab5e",
           "png": "/benchmarks/embedded/cap_lines_polylines.png"
         },
         "rich": {
@@ -303,6 +307,7 @@
             ]
           ],
           "goldenFbHash": "e53f5e1fc2934bee",
+          "goldenFbHashNoStd": "e53f5e1fc2934bee",
           "png": "/benchmarks/compact/cap_arcs_circles.png"
         },
         "embedded": {
@@ -318,6 +323,7 @@
             ]
           ],
           "goldenFbHash": "d3fbd249a9990007",
+          "goldenFbHashNoStd": "d3fbd249a9990007",
           "png": "/benchmarks/embedded/cap_arcs_circles.png"
         },
         "rich": {
@@ -367,6 +373,7 @@
             ]
           ],
           "goldenFbHash": "6c83212aec81a4d0",
+          "goldenFbHashNoStd": "6c83212aec81a4d0",
           "png": "/benchmarks/compact/cap_vector_paths.png"
         },
         "embedded": {
@@ -382,6 +389,7 @@
             ]
           ],
           "goldenFbHash": "0a2f4ec55a3e020b",
+          "goldenFbHashNoStd": "0a2f4ec55a3e020b",
           "png": "/benchmarks/embedded/cap_vector_paths.png"
         },
         "rich": {
@@ -431,6 +439,7 @@
             ]
           ],
           "goldenFbHash": "d3817f6341cbd222",
+          "goldenFbHashNoStd": "d3817f6341cbd222",
           "png": "/benchmarks/compact/cap_image_blit.png"
         },
         "embedded": {
@@ -458,6 +467,7 @@
             ]
           ],
           "goldenFbHash": "85bf5dd48c51daff",
+          "goldenFbHashNoStd": "85bf5dd48c51daff",
           "png": "/benchmarks/embedded/cap_image_blit.png"
         },
         "rich": {
@@ -519,6 +529,7 @@
             ]
           ],
           "goldenFbHash": "648ae5c0527ce327",
+          "goldenFbHashNoStd": "8ea94cce69da84eb",
           "png": "/benchmarks/compact/cap_image_rotate_scale.png"
         },
         "embedded": {
@@ -546,6 +557,7 @@
             ]
           ],
           "goldenFbHash": "4b04c9eaccb4861e",
+          "goldenFbHashNoStd": "b29f16605eaafcee",
           "png": "/benchmarks/embedded/cap_image_rotate_scale.png"
         },
         "rich": {
@@ -689,6 +701,7 @@
             ]
           ],
           "goldenFbHash": "d78efdc57d8c3617",
+          "goldenFbHashNoStd": "d78efdc57d8c3617",
           "png": "/benchmarks/compact/cap_text_layout.png"
         },
         "embedded": {
@@ -704,6 +717,7 @@
             ]
           ],
           "goldenFbHash": "7fa8c3e30d8f3c6f",
+          "goldenFbHashNoStd": "7fa8c3e30d8f3c6f",
           "png": "/benchmarks/embedded/cap_text_layout.png"
         },
         "rich": {
@@ -753,6 +767,7 @@
             ]
           ],
           "goldenFbHash": "bf258d359d5951ea",
+          "goldenFbHashNoStd": "bf258d359d5951ea",
           "png": "/benchmarks/compact/cap_glyph_render.png"
         },
         "embedded": {
@@ -768,6 +783,7 @@
             ]
           ],
           "goldenFbHash": "ec5c6364668e56b6",
+          "goldenFbHashNoStd": "ec5c6364668e56b6",
           "png": "/benchmarks/embedded/cap_glyph_render.png"
         },
         "rich": {
@@ -817,6 +833,7 @@
             ]
           ],
           "goldenFbHash": "1304a312e09360a5",
+          "goldenFbHashNoStd": "1304a312e09360a5",
           "png": "/benchmarks/compact/cap_flex_relayout.png"
         },
         "embedded": {
@@ -832,6 +849,7 @@
             ]
           ],
           "goldenFbHash": "0af9854feaf6dfc2",
+          "goldenFbHashNoStd": "0af9854feaf6dfc2",
           "png": "/benchmarks/embedded/cap_flex_relayout.png"
         },
         "rich": {
@@ -881,6 +899,7 @@
             ]
           ],
           "goldenFbHash": "6dfc954182e79253",
+          "goldenFbHashNoStd": "6dfc954182e79253",
           "png": "/benchmarks/compact/cap_dirty_and_hit_floor.png"
         },
         "embedded": {
@@ -896,6 +915,7 @@
             ]
           ],
           "goldenFbHash": "6050eb0ae5f6dfae",
+          "goldenFbHashNoStd": "6050eb0ae5f6dfae",
           "png": "/benchmarks/embedded/cap_dirty_and_hit_floor.png"
         },
         "rich": {
@@ -945,6 +965,7 @@
             ]
           ],
           "goldenFbHash": "9ff027c323ea1d15",
+          "goldenFbHashNoStd": "9ff027c323ea1d15",
           "png": "/benchmarks/compact/cap_scroll_lazylist.png"
         },
         "embedded": {
@@ -960,6 +981,7 @@
             ]
           ],
           "goldenFbHash": "a7967de44b0c669e",
+          "goldenFbHashNoStd": "a7967de44b0c669e",
           "png": "/benchmarks/embedded/cap_scroll_lazylist.png"
         },
         "rich": {
@@ -1110,6 +1132,7 @@
             ]
           ],
           "goldenFbHash": "715bcd9e77cc7d35",
+          "goldenFbHashNoStd": "715bcd9e77cc7d35",
           "png": "/benchmarks/compact/scene_orbit_cockpit.png"
         },
         "embedded": {
@@ -1131,6 +1154,7 @@
             ]
           ],
           "goldenFbHash": "c95d66e03502c484",
+          "goldenFbHashNoStd": "c95d66e03502c484",
           "png": "/benchmarks/embedded/scene_orbit_cockpit.png"
         },
         "rich": {
@@ -1180,6 +1204,7 @@
             ]
           ],
           "goldenFbHash": "3282f2a99ea48f29",
+          "goldenFbHashNoStd": "3282f2a99ea48f29",
           "png": "/benchmarks/compact/scene_chrono_dial.png"
         },
         "embedded": {
@@ -1195,6 +1220,7 @@
             ]
           ],
           "goldenFbHash": "bb90211b4f2650af",
+          "goldenFbHashNoStd": "bb90211b4f2650af",
           "png": "/benchmarks/embedded/scene_chrono_dial.png"
         },
         "rich": {
@@ -1244,6 +1270,7 @@
             ]
           ],
           "goldenFbHash": "a53fb3dce3045cd4",
+          "goldenFbHashNoStd": "a53fb3dce3045cd4",
           "png": "/benchmarks/compact/scene_media_console.png"
         },
         "embedded": {
@@ -1259,6 +1286,7 @@
             ]
           ],
           "goldenFbHash": "56d9b19888b6c5b3",
+          "goldenFbHashNoStd": "56d9b19888b6c5b3",
           "png": "/benchmarks/embedded/scene_media_console.png"
         },
         "rich": {
@@ -1372,6 +1400,7 @@
             ]
           ],
           "goldenFbHash": "0086f46e9413904c",
+          "goldenFbHashNoStd": "0086f46e9413904c",
           "png": "/benchmarks/compact/vm_parity_vector_paths.png"
         },
         "embedded": {
@@ -1429,6 +1458,7 @@
             ]
           ],
           "goldenFbHash": "dc61ceb584e36eb7",
+          "goldenFbHashNoStd": "dc61ceb584e36eb7",
           "png": "/benchmarks/embedded/vm_parity_vector_paths.png"
         },
         "rich": {
@@ -1520,6 +1550,7 @@
             ]
           ],
           "goldenFbHash": "3998acb1fe7d712e",
+          "goldenFbHashNoStd": "3998acb1fe7d712e",
           "png": "/benchmarks/compact/vm_parity_orbit_cockpit.png"
         },
         "embedded": {
@@ -1559,6 +1590,7 @@
             ]
           ],
           "goldenFbHash": "627bc79a5c9ea245",
+          "goldenFbHashNoStd": "627bc79a5c9ea245",
           "png": "/benchmarks/embedded/vm_parity_orbit_cockpit.png"
         },
         "rich": {

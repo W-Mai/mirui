@@ -8,6 +8,7 @@ description = "Cross-platform standard benchmark suite for mirui (no_std + alloc
 [features]
 default = []
 std = ["mirui/std", "mirx/std", "mirvm?/std"]
+quad-aa = ["mirui/quad-aa"]
 mirvm = ["dep:mirvm"]
 tier-effects = []
 tier-projective = []
@@ -21,4 +22,5 @@ mirx = { path = "../../mirx", default-features = false }
 mirvm = { path = "../../mirvm", default-features = false, optional = true }
 
 [dev-dependencies]
+critical-section = { version = "1.2", features = ["std"] }
 mirui-test-support = { path = "../../test-support" }

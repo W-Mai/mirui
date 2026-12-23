@@ -40,11 +40,14 @@ pub(crate) fn build_bench_app(profile: BenchProfile) -> (App<BenchSurface>, Phas
     let builder = App::builder(surface)
         .config(profile.app_config())
         .manual_clock();
+    #[cfg(feature = "tier-projective")]
     let mut app = if profile.use_projective() {
         builder.projective().build()
     } else {
         builder.affine().build()
     };
+    #[cfg(not(feature = "tier-projective"))]
+    let mut app = builder.affine().build();
     install_theme(&mut app);
     app.add_plugin(BenchFontPlugin);
     app.add_plugin(BenchTimingPlugin::new(collector.clone()));
