@@ -727,6 +727,12 @@ Run the full native desktop hot-reload workbench (with live `.rs` editing, file 
 cargo run -p gallery --example mirvm_hot_reload_demo --release --features wgpu
 ```
 
+### Performance & Stress Benchmarks (9 Dimensions) {#vm-benchmarks}
+
+`mircc/examples/vm_perf_bench.rs` exercises the compiler pipeline, single-pass bytecode verifier, zero-alloc iterators, collections, reactive UI mount/update loops, stateful hot-reload, and trap recovery across 9 dimensions while verifying zero steady-state allocations via `mirui-test-support`. For on-device same-source Native vs `mirvm` frame timing on real microcontrollers, open the **Memory Wall & VM** tab in the [ESP32-S3](/en/tuning/esp32/esp32-s3#profile-esp32-s3) and [ESP32-C3](/en/tuning/esp32/esp32-c3#profile-esp32-c3) benchmarks:
+
+<TuningBenchmark profile="mirvm-host" />
+
 ## Related guides {#related}
 
 - [MIRX media assets](/en/mirx-media) — container layout, codecs, and `DecodeRequest` memory contracts.

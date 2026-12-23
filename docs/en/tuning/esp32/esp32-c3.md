@@ -35,7 +35,11 @@ cargo build --lib --no-default-features --features quad-aa --target riscv32imc-u
 
 ---
 
-## Reference Projects & Board Notes {#profile-esp32-c3}
+## Silicon Benchmarks & Reference Projects {#profile-esp32-c3}
+
+All 21 `Compact (128×128)` benchmarks below were captured directly on **ESP32-C3 rev v0.4** (160 MHz RV32IMC, 4 MiB QIO 80 MHz Flash, on-chip 32 KiB `RGB565Swapped` framebuffer). Placing hot pixel, rasterizer, glyph decode, and Flexbox paths into on-chip SRAM `.rwtext` lifts `mirui Score v1` from **367** to **412** (`+12.3%`, Stability `97/100`), pushes `scene_orbit_cockpit` from `24.1 FPS` to **`31.7 FPS`** (`+31.5%`) and `scene_chrono_dial` from `28.0 FPS` to **`32.4 FPS`** (`100%` of frames within the 30 FPS budget), and runs `vm_parity_orbit_cockpit` at `25.6 FPS` (`1.15×` vs native). Click any row to inspect the golden framebuffer snapshot, dirty-rect overlay, 6-phase timing breakdown, and Rust benchmark snippet:
+
+<TuningBenchmark profile="esp32-c3" />
 
 - **[`esp32c3-animation`](https://github.com/W-Mai/mirui-examples/tree/main/examples/esp32c3-animation)** (ESP32-C3 Super Mini + ST7735S `128×128` 26 MHz SPI): an on-chip 32 KiB framebuffer with partial dirty refreshes reaches up to **160 FPS**.
 - **[`esp32c3-chord-prompter`](https://github.com/W-Mai/mirui-examples/tree/main/examples/esp32c3-chord-prompter)** (same board running concurrent BLE GATT via `esp-radio` + `trouble-host`): keep `.rwtext` minimal and prioritize stack and heap headroom alongside radio buffers.

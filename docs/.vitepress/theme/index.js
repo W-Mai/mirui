@@ -12,6 +12,7 @@ import ArchFlow from './ArchFlow.vue';
 import FeatureConfigurator from './FeatureConfigurator.vue';
 import ThemeTokenStudio from './ThemeTokenStudio.vue';
 import MirvmPlayground from './MirvmPlayground.vue';
+import TuningBenchmark from './TuningBenchmark.vue';
 import { installReadingMotion } from './reading-motion';
 import lightMark from '../../assets/logo-light.svg?url';
 import darkMark from '../../assets/logo-dark.svg?url';
@@ -34,6 +35,7 @@ export default {
     app.component('FeatureConfigurator', FeatureConfigurator);
     app.component('ThemeTokenStudio', ThemeTokenStudio);
     app.component('MirvmPlayground', MirvmPlayground);
+    app.component('TuningBenchmark', TuningBenchmark);
   },
   Layout() {
     return h(DefaultTheme.Layout, null, {

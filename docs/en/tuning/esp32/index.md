@@ -24,6 +24,14 @@ This section collects firmware-side tuning guides for Espressif ESP32 chips runn
 
 ---
 
+## Cross-Chip Silicon Benchmarks {#esp32-benchmarks}
+
+The comparison below is captured directly over UART from the shared `mirui-bench` suite running on ESP32-S3 (240 MHz Xtensa LX7 + 8 MiB Quad PSRAM) and ESP32-C3 (160 MHz RV32IMC + internal SRAM). Open each chip page to step through optimization layers, inspect 6-phase stacks, toggle dirty-rect overlays on golden snapshots, and read the exact Rust benchmark snippets.
+
+<TuningBenchmark compare="esp32-s3,esp32-c3" />
+
+---
+
 ## Chip & Board Pages {#esp32-chips}
 
 - **[ESP32-S3](esp32-s3.md)**: four-layer PSRAM display board recipe, 64 KiB/64 B D-Cache, lean vs full IRAM presets, dual-core flush split, and PIE SIMD bus-wall boundaries.

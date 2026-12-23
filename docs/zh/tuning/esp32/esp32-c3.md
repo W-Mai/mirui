@@ -35,7 +35,11 @@ cargo build --lib --no-default-features --features quad-aa --target riscv32imc-u
 
 ---
 
-## 参考工程与板卡经验 {#profile-esp32-c3}
+## 实机基准与参考工程 {#profile-esp32-c3}
+
+以下数据在 **ESP32-C3 rev v0.4**（160 MHz RV32IMC，4 MiB QIO 80 MHz Flash，片上 `128×128` `RGB565Swapped` 32 KiB 帧缓冲）上运行 `mirui-bench` 全部 21 项标准基准实测采集：启用 `rwtext_hook.x` 将热点光栅、字形解码与 Flexbox 函数放入片上 SRAM `.rwtext` 后，`mirui Score v1` 从 **367** 提升至 **412**（`+12.3%`，稳定性 `97/100`），`scene_orbit_cockpit` 从 `24.1 FPS` 升至 **`31.7 FPS`**（`+31.5%`），`scene_chrono_dial` 从 `28.0 FPS` 升至 **`32.4 FPS`**（`100%` 帧落入 30 FPS 预算），`vm_parity_orbit_cockpit` 达 `25.6 FPS`（`mirvm` 相对原生仅 `1.15×`）。点击任意基准行可查看真实渲染截图、脏区叠加框、6 阶段耗时与基准源码：
+
+<TuningBenchmark profile="esp32-c3" />
 
 - **[`esp32c3-animation`](https://github.com/W-Mai/mirui-examples/tree/main/examples/esp32c3-animation)**（ESP32-C3 Super Mini + ST7735S `128×128` 26 MHz SPI）：片上 32 KiB 帧缓冲配合局部脏区刷新可达 **160 FPS** 级响应。
 - **[`esp32c3-chord-prompter`](https://github.com/W-Mai/mirui-examples/tree/main/examples/esp32c3-chord-prompter)**（同板并发 BLE GATT `esp-radio` + `trouble-host`）：BLE 射频会占用大量片上 SRAM，优先保证栈与堆余量，并将 `.rwtext` 严格控制在最小集合内。

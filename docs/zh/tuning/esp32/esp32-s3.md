@@ -131,5 +131,8 @@ ESP_HAL_CONFIG_DATA_CACHE_LINE_SIZE = "64B"
 
 ## 实机基准与开发板档案 {#profile-esp32-s3}
 
-- **参考硬件**：ESP32-S3 rev v0.1（240 MHz）、8 MiB Flash（QIO 80 MHz）、8 MiB Quad PSRAM、`360×360` `ColorFormat::RGB565Swapped` 全屏帧缓冲；四层配置叠加后，典型动画与仪表盘场景相对默认 `40 MHz PSRAM + 32 KiB DC` 配置整体可获 **1.5×–1.7×** 实机提速。
+以下数据在 **ESP32-S3 rev v0.1**（240 MHz Xtensa LX7、8 MiB QIO 80 MHz Flash、8 MiB Quad PSRAM）上运行 `mirui-bench` 全部 21 项标准基准逐层采集：在 `Embedded (360×360)` 外置 PSRAM 帧缓冲下，叠加五级调优后 `mirui Score v1` 从 **137** 升至 **176**（`+28.5%`，稳定性 `99/100`），`scene_orbit_cockpit` 从 `11.0 FPS` 升至 **`16.2 FPS`**（`+47%`），PSRAM 顺序填充吞吐由 `3.90` 翻倍至 `8.42 MPix/s`；同板切至 `Compact (128×128)` 片上 SRAM 同口径时 `mirui Score v1` 达 **535**（`scene_orbit_cockpit` **`45.5 FPS`**、`scene_chrono_dial` **`40.6 FPS`**、`scene_media_console` **`30.7 FPS`**）。点击层级胶囊可切换配置并对照基线加速比，展开任意条目可查看真实帧缓冲截图、脏区叠加框、6 阶段耗时与对应源码：
+
+<TuningBenchmark profile="esp32-s3" />
+
 - **开发板条目**：具体商业开发板（如 Waveshare / M5Stack / 正点原子等）若存在专属 Octal PSRAM 时序、QSPI 引脚或屏驱刷新率差异，可在本节下方以 `### <开发板型号>` 追加记录。

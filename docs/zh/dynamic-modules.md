@@ -689,6 +689,12 @@ assert_eq!(vm.vm_limits().ram_bytes(), 20 * 1024);
 cargo run -p gallery --example mirvm_hot_reload_demo --release --features wgpu
 ```
 
+### 性能与压力基准（9 维实测） {#vm-benchmarks}
+
+`mircc/examples/vm_perf_bench.rs` 对编译器、单遍字节码校验器、零分配迭代器、动态列表/映射、响应式 UI 挂载、状态保留热重载与 Trap 恢复进行 9 维连续压测，并通过 `mirui-test-support` 精确核对稳态零堆分配不变量（实机 MCU 上的 Native vs `mirvm` 同源帧耗时对照见 [ESP32-S3](/zh/tuning/esp32/esp32-s3#profile-esp32-s3) 与 [ESP32-C3](/zh/tuning/esp32/esp32-c3#profile-esp32-c3) 基准中的 **存储墙与 VM** 标签页）：
+
+<TuningBenchmark profile="mirvm-host" />
+
 ## 相关指南 {#related}
 
 - [MIRX 媒体资产与编解码](/zh/mirx-media) — 容器结构、编解码方式与 `DecodeRequest` 内存契约。

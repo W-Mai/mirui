@@ -129,7 +129,10 @@ Inspect `.rwtext` and stack headroom after linking with `xtensa-esp32s3-elf-size
 
 ---
 
-## Hardware Profiles & Board Notes {#profile-esp32-s3}
+## Hardware Profiles & Silicon Benchmarks {#profile-esp32-s3}
 
-- **Reference setup**: ESP32-S3 rev v0.1 (240 MHz), 8 MiB Flash (QIO 80 MHz), 8 MiB Quad PSRAM, `360×360` `ColorFormat::RGB565Swapped` full framebuffer. Stacking the four firmware layers typically yields **1.5×–1.7×** faster frame times on animated and dashboard workloads compared to stock `40 MHz PSRAM + 32 KiB DC` defaults.
+All 21 `mirui-bench` workloads below were captured directly on **ESP32-S3 rev v0.1** (240 MHz Xtensa LX7, 8 MiB QIO 80 MHz Flash, 8 MiB Quad PSRAM). Across the `Embedded (360×360)` PSRAM optimization ladder, `mirui Score v1` rises from **137** to **176** (`+28.5%`, Stability `99/100`), `scene_orbit_cockpit` climbs from `11.0 FPS` to **`16.2 FPS`** (`+47%`), and PSRAM sequential fill throughput more than doubles from `3.90` to `8.42 MPix/s`. On the `Compact (128×128)` internal-SRAM tier for apples-to-apples comparison against ESP32-C3, ESP32-S3 reaches **`mirui Score v1 = 535`** (`scene_orbit_cockpit` **`45.5 FPS`**, `scene_chrono_dial` **`40.6 FPS`**, `scene_media_console` **`30.7 FPS`**). Switch layers below to inspect baseline speedups, or expand any row for golden snapshots, dirty-rect overlays, 6-phase timing breakdowns, and Rust source snippets:
+
+<TuningBenchmark profile="esp32-s3" />
+
 - **Board-specific notes**: add `### <Board Model>` subsections below when a commercial kit (such as Waveshare, M5Stack, or ALIENTEK boards) requires specific Octal PSRAM timing, QSPI pinout, or panel refresh tweaks.
