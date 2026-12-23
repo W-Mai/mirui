@@ -138,6 +138,11 @@ fn capacity_degradation_is_bounded_and_never_loses_pixels() {
     }
 }
 
+fn area(rect: Rect) -> u64 {
+    let (x0, y0, x1, y1) = rect.pixel_bounds();
+    super::math::rect_area_i32(x0, y0, x1, y1)
+}
+
 #[test]
 fn translated_outlines_keep_four_disjoint_bands() {
     for (dx, dy, expected_area) in [(1, 0, 880), (0, 1, 980)] {

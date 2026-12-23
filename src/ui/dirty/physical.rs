@@ -1,4 +1,4 @@
-use super::PhysicalDamage;
+use super::{PhysicalDamage, math};
 use crate::types::PhysicalRect;
 use crate::ui::render_system::DIRTY_PLAN_RECT_CAPACITY;
 
@@ -24,18 +24,29 @@ impl PhysicalDamage {
             *dst = area(*rect);
         }
         while self.len > 1 {
-            let all = self.as_slice().iter().copied().reduce(union).unwrap();
+            let all = self
+                .as_slice()
+                .iter()
+                .copied()
+                .reduce(PhysicalRect::union)
+                .unwrap();
             let mut best = self.merge_candidate(all, &original);
-            for left in 0..self.len {
-                for right in left + 1..self.len {
-                    let bounds = union(self.rects[left], self.rects[right]);
-                    if let Some(candidate) = self.merge_candidate(bounds, &original)
-                        && best.as_ref().is_none_or(|best| {
-                            u64::from(candidate.extra_area) * ((best.count - 1) as u64)
-                                < u64::from(best.extra_area) * ((candidate.count - 1) as u64)
-                        })
-                    {
-                        best = Some(candidate);
+            if self.len > 2 {
+                for left in 0..self.len {
+                    for right in left + 1..self.len {
+                        let bounds = self.rects[left].union(self.rects[right]);
+                        if let Some(candidate) = self.merge_candidate(bounds, &original)
+                            && best.as_ref().is_none_or(|best| {
+                                math::better_merge_ratio(
+                                    candidate.extra_area,
+                                    candidate.count,
+                                    best.extra_area,
+                                    best.count,
+                                )
+                            })
+                        {
+                            best = Some(candidate);
+                        }
                     }
                 }
             }
@@ -99,30 +110,19 @@ impl PhysicalDamage {
             candidate.original_area += original[index];
             candidate.extra_area -= area(rect);
         }
-        (candidate.count > 1
-            && u64::from(area(bounds)) * 2 <= u64::from(candidate.original_area) * 3)
+        (candidate.count > 1 && math::within_redraw_budget(area(bounds), candidate.original_area))
             .then_some(candidate)
     }
 }
 
 fn area(rect: PhysicalRect) -> u32 {
-    // Disjoint target-clipped rectangles fit one u16-by-u16 pixel plane.
-    // Area sums fit u32; budget and score products are widened at comparison.
-    u32::from(rect.width()) * u32::from(rect.height())
-}
-
-fn union(a: PhysicalRect, b: PhysicalRect) -> PhysicalRect {
-    let left = a.x().min(b.x());
-    let top = a.y().min(b.y());
-    PhysicalRect::new(
-        left,
-        top,
-        a.right().max(b.right()) - left,
-        a.bottom().max(b.bottom()) - top,
-    )
-    .expect("union of target-clipped rectangles")
+    math::physical_area(rect.width(), rect.height())
 }
 
 #[cfg(test)]
 #[path = "../../../tests/unit/ui/dirty/physical.rs"]
 mod tests;
+
+#[cfg(kani)]
+#[path = "../../../proofs/kani/ui/dirty/physical.rs"]
+mod kani_proofs;

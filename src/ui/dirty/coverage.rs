@@ -115,3 +115,7 @@ impl PaintCoverage {
 #[cfg(test)]
 #[path = "../../../tests/unit/ui/dirty/coverage.rs"]
 mod tests;
+
+#[cfg(kani)]
+#[path = "../../../proofs/kani/ui/dirty/coverage.rs"]
+mod kani_proofs;

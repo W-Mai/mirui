@@ -192,3 +192,7 @@ impl Viewport {
 #[cfg(test)]
 #[path = "../../tests/unit/types/viewport.rs"]
 mod tests;
+
+#[cfg(kani)]
+#[path = "../../proofs/kani/types/viewport.rs"]
+mod kani_proofs;

@@ -9,8 +9,10 @@ use crate::types::{Fixed, Rect};
 use alloc::vec::Vec;
 
 mod coverage;
+mod math;
 mod physical;
 mod regions;
+pub(crate) use math::VisualDirty;
 pub(crate) use regions::RegionSet;
 #[cfg(test)]
 #[path = "../../tests/unit/ui/dirty/baseline_tests.rs"]
@@ -27,86 +29,29 @@ pub struct Dirty;
 
 impl crate::ecs::Component for Dirty {}
 
-/// Pending paint work, independent of layout preparation.
-#[derive(Clone, Copy, Default, PartialEq, Eq)]
-pub(crate) enum VisualDirty {
-    #[default]
-    New,
-    Prepared,
-    Transform,
-    NewTransform,
-    PreparedTransform,
-}
-
 impl crate::ecs::Component for VisualDirty {}
 
 impl VisualDirty {
-    pub(crate) fn transforms_subtree(self) -> bool {
-        matches!(
-            self,
-            Self::Transform | Self::NewTransform | Self::PreparedTransform
-        )
-    }
-
-    fn with_content(self) -> Self {
-        if self.transforms_subtree() {
-            Self::NewTransform
-        } else {
-            Self::New
-        }
-    }
-
-    fn with_transform(self) -> Self {
-        if matches!(self, Self::New | Self::NewTransform) {
-            Self::NewTransform
-        } else {
-            Self::Transform
-        }
-    }
-
-    // A capture excludes its own transform; its containing capture includes it.
-    pub(crate) fn content_pending(self) -> Self {
-        match self {
-            Self::New | Self::NewTransform => Self::New,
-            _ => Self::Prepared,
-        }
-    }
-
-    pub(crate) fn parent_pending(self) -> Self {
-        match self {
-            Self::New | Self::NewTransform | Self::Transform => Self::New,
-            _ => Self::Prepared,
-        }
-    }
-
     pub(crate) fn prepare(world: &mut World, entity: Entity) -> Option<Self> {
         let layout = world.remove::<Dirty>(entity).is_some();
-        if let Some(previous) = world.get_mut::<Self>(entity) {
-            let state = if layout {
-                previous.with_content()
+        let previous = world.get::<Self>(entity).copied();
+        let (reported, stored) = Self::prepare_transition(previous, layout);
+        if let Some(next) = stored {
+            if let Some(slot) = world.get_mut::<Self>(entity) {
+                *slot = next;
             } else {
-                *previous
-            };
-            *previous = if state.transforms_subtree() {
-                Self::PreparedTransform
-            } else {
-                Self::Prepared
-            };
-            return Some(state);
+                world.insert(entity, next);
+            }
         }
-        if layout {
-            world.insert(entity, Self::Prepared);
-            Some(Self::New)
-        } else {
-            None
-        }
+        reported
     }
 
     pub(crate) fn acknowledge(world: &mut World, entity: Entity) {
-        if matches!(
-            world.get::<Self>(entity),
-            Some(Self::Prepared | Self::PreparedTransform)
-        ) {
+        if world
+            .get::<Self>(entity)
+            .copied()
+            .is_some_and(Self::should_clear_on_acknowledge)
+        {
             world.remove::<Self>(entity);
         }
     }
@@ -629,18 +574,34 @@ impl DirtyRegions {
             }
             return result;
         }
+        if self.rects.is_empty() {
+            return result;
+        }
+        if self.rects.len() == 1 {
+            if let Some(area) = viewport.physical_rect(self.rects[0]) {
+                result.rects[0] = area;
+                result.len = 1;
+            }
+            return result;
+        }
+        if strategy == crate::surface::RedrawStrategy::BoundingBox {
+            if let Some(union) = self
+                .rects
+                .iter()
+                .filter_map(|rect| viewport.physical_rect(*rect))
+                .reduce(PhysicalRect::union)
+            {
+                result.rects[0] = union;
+                result.len = 1;
+            }
+            return result;
+        }
         self.scratch.clear();
         for rect in &self.rects {
             if let Some(area) = viewport.physical_rect(*rect) {
                 self.scratch
                     .push(Rect::new(area.x(), area.y(), area.width(), area.height()));
             }
-        }
-        if strategy == crate::surface::RedrawStrategy::BoundingBox
-            && let Some(union) = self.scratch.iter().copied().reduce(|a, b| a.union(&b))
-        {
-            self.scratch.clear();
-            self.scratch.push(union);
         }
         let mut normalized = [Rect::ZERO; super::render_system::DIRTY_PLAN_RECT_CAPACITY];
         result.len = regions::normalize_into(&mut self.scratch, &mut normalized);
@@ -685,3 +646,7 @@ impl DirtyRegions {
 #[cfg(test)]
 #[path = "../../tests/unit/ui/dirty/tests.rs"]
 mod tests;
+
+#[cfg(kani)]
+#[path = "../../proofs/kani/ui/dirty.rs"]
+mod kani_proofs;

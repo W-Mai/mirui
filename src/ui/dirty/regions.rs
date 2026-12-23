@@ -1,5 +1,6 @@
 use alloc::vec::Vec;
 
+use super::math;
 use crate::types::{Fixed, Rect};
 
 pub(crate) struct RegionSet<const N: usize> {
@@ -69,42 +70,53 @@ pub(super) fn normalize(input: &mut Vec<Rect>, output: &mut Vec<Rect>) {
 
 pub(super) fn normalize_into(input: &mut Vec<Rect>, output: &mut [Rect]) -> usize {
     assert!(!output.is_empty() || input.is_empty());
-    input.retain(|rect| rect.w > Fixed::ZERO && rect.h > Fixed::ZERO);
-    for rect in input.iter_mut() {
-        let (x0, y0, x1, y1) = rect.pixel_bounds();
-        *rect = Rect::new(x0, y0, x1 - x0, y1 - y0);
-    }
-    loop {
-        for index in 1..input.len() {
-            let key = |rect: Rect| (rect.x, rect.y, rect.w, rect.h);
-            let mut cursor = index;
-            while cursor > 0 && key(input[cursor]) < key(input[cursor - 1]) {
-                input.swap(cursor, cursor - 1);
-                cursor -= 1;
-            }
+    let mut active = 0;
+    for index in 0..input.len() {
+        let rect = input[index];
+        if rect.w > Fixed::ZERO && rect.h > Fixed::ZERO {
+            let (x0, y0, x1, y1) = rect.pixel_bounds();
+            input[active] = Rect::new(x0, y0, x1 - x0, y1 - y0);
+            active += 1;
         }
-        if let Some(len) = scan_bands(input, output) {
+    }
+    // Each retry removes at least one active rectangle, so at most `input.len() - 1`
+    // passes can run before `active <= 1`.
+    for _ in 1..input.len() {
+        if active <= 1 {
+            break;
+        }
+        crate::core::sort::insertion_sort_by(&mut input[..active], |a, b| {
+            (a.x, a.y, a.w, a.h).cmp(&(b.x, b.y, b.w, b.h))
+        });
+        if let Some(len) = scan_bands(&input[..active], output) {
             input.clear();
             return len;
         }
-        // Each retry removes an input rectangle, so bounded output always terminates.
-        let (left, right) = cheapest_pair(input.len(), |index| input[index]);
-        let other = input.swap_remove(right);
+        let (left, right) = cheapest_pair(active, |index| input[index]);
+        let other = input[right];
+        active -= 1;
+        if right < active {
+            input[right] = input[active];
+        }
         input[left] = input[left].union(&other);
     }
+    if active == 1 {
+        output[0] = input[0];
+    }
+    input.clear();
+    active
 }
 
 fn scan_bands(input: &[Rect], output: &mut [Rect]) -> Option<usize> {
     let mut len = 0;
-    let Some(mut top) = input.iter().map(|rect| rect.y).min() else {
+    let Some(first) = input.first() else {
         return Some(0);
     };
-    while let Some(bottom) = input
-        .iter()
-        .flat_map(|rect| [rect.y, rect.y + rect.h])
-        .filter(|&edge| edge > top)
-        .min()
-    {
+    let mut top = first.y;
+    for rect in &input[1..] {
+        top = top.min(rect.y);
+    }
+    while let Some(bottom) = next_band_bottom(input, top) {
         let mut cursor = None;
         while let Some((left, right)) = merged_interval(input, top, bottom, cursor) {
             let rect = Rect {
@@ -113,21 +125,42 @@ fn scan_bands(input: &[Rect], output: &mut [Rect]) -> Option<usize> {
                 w: right - left,
                 h: bottom - top,
             };
-            if let Some(previous) = output[..len].iter_mut().find(|previous| {
-                previous.x == rect.x && previous.w == rect.w && previous.y + previous.h == top
-            }) {
-                previous.h += rect.h;
-            } else if len < output.len() {
-                output[len] = rect;
-                len += 1;
-            } else {
-                return None;
+            let mut merged = false;
+            for previous in &mut output[..len] {
+                if previous.x == rect.x && previous.w == rect.w && previous.y + previous.h == top {
+                    previous.h += rect.h;
+                    merged = true;
+                    break;
+                }
+            }
+            if !merged {
+                if len < output.len() {
+                    output[len] = rect;
+                    len += 1;
+                } else {
+                    return None;
+                }
             }
             cursor = Some(right);
         }
         top = bottom;
     }
     Some(len)
+}
+
+fn next_band_bottom(input: &[Rect], top: Fixed) -> Option<Fixed> {
+    let mut bottom: Option<Fixed> = None;
+    for rect in input {
+        let y0 = rect.y;
+        if y0 > top && bottom.is_none_or(|cur| y0 < cur) {
+            bottom = Some(y0);
+        }
+        let y1 = rect.y + rect.h;
+        if y1 > top && bottom.is_none_or(|cur| y1 < cur) {
+            bottom = Some(y1);
+        }
+    }
+    bottom
 }
 
 fn merged_interval(
@@ -153,6 +186,9 @@ fn merged_interval(
 }
 
 fn cheapest_pair(count: usize, get: impl Fn(usize) -> Rect) -> (usize, usize) {
+    if count <= 2 {
+        return (0, 1);
+    }
     let mut best = (0, 1);
     let mut cost = u64::MAX;
     for left in 0..count {
@@ -171,25 +207,11 @@ fn cheapest_pair(count: usize, get: impl Fn(usize) -> Rect) -> (usize, usize) {
 
 // RegionSet entries are nonempty and pixel-aligned.
 fn forms_rectangle(a: Rect, b: Rect) -> bool {
-    let ax = a.x + a.w;
-    let ay = a.y + a.h;
-    let bx = b.x + b.w;
-    let by = b.y + b.h;
-    (a.x <= b.x && ax >= bx && a.y <= b.y && ay >= by)
-        || (b.x <= a.x && bx >= ax && b.y <= a.y && by >= ay)
-        || (a.x == b.x && a.w == b.w && a.y <= by && b.y <= ay)
-        || (a.y == b.y && a.h == b.h && a.x <= bx && b.x <= ax)
+    math::rect_forms_rectangle_i32(a.pixel_bounds(), b.pixel_bounds())
 }
 
 fn merge_cost(a: Rect, b: Rect) -> u64 {
-    area(a.union(&b)) + a.intersect(&b).map_or(0, area) - area(a) - area(b)
-}
-
-fn area(rect: Rect) -> u64 {
-    // `Fixed::to_int()` is bounded to 24 signed bits (span <= 2^24),
-    // so pixel area is at most 2^48 and fits cleanly in u64 without __multi3.
-    let (x0, y0, x1, y1) = rect.pixel_bounds();
-    (i64::from(x1) - i64::from(x0)).max(0) as u64 * (i64::from(y1) - i64::from(y0)).max(0) as u64
+    math::rect_merge_cost_i32(a.pixel_bounds(), b.pixel_bounds())
 }
 
 #[cfg(test)]

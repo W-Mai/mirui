@@ -5,7 +5,17 @@
 //! dependencies while verifying the exact production source files in place.
 #![allow(unused)]
 
+pub mod types {
+    #[path = "../../../src/types/physical_rect.rs"]
+    pub mod physical_rect;
+}
+
 pub mod ui {
+    pub mod dirty {
+        #[path = "../../../../src/ui/dirty/math.rs"]
+        pub(crate) mod math;
+    }
+
     pub mod layout {
         #[path = "../../../../src/ui/layout/math.rs"]
         pub(crate) mod math;
