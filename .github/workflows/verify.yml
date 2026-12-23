@@ -75,7 +75,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Load pinned verification versions
-        run: cat .github/verify-versions.env >> "$GITHUB_ENV"
+        run: grep -Ev '^[[:space:]]*(#|$)' .github/verify-versions.env >> "$GITHUB_ENV"
       - uses: dtolnay/rust-toolchain@1.97.0
       - name: Install Verus required rustc toolchain
         run: rustup toolchain install "$VERUS_TOOLCHAIN" --profile minimal --no-self-update
@@ -103,7 +103,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Load pinned verification versions
-        run: cat .github/verify-versions.env >> "$GITHUB_ENV"
+        run: grep -Ev '^[[:space:]]*(#|$)' .github/verify-versions.env >> "$GITHUB_ENV"
       - uses: dtolnay/rust-toolchain@1.97.0
       - name: Install nightly Miri toolchain
         run: rustup toolchain install "$MIRI_TOOLCHAIN" --component miri --component rust-src --no-self-update
@@ -118,7 +118,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Load pinned verification versions
-        run: cat .github/verify-versions.env >> "$GITHUB_ENV"
+        run: grep -Ev '^[[:space:]]*(#|$)' .github/verify-versions.env >> "$GITHUB_ENV"
       - uses: dtolnay/rust-toolchain@1.97.0
       - name: Cache Kani installation
         uses: actions/cache@v4

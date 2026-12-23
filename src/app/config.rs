@@ -407,54 +407,23 @@ impl<B: Surface, F: ResolveRenderer<B>> AppBuilder<B, F> {
         install_default_log_sink_once();
         let mut world = World::new();
         world.insert_resource(config.motion_policy);
-        world.insert_resource(alloc::rc::Rc::new(crate::core::reactive::PaintWake::new()));
-        crate::input::event::hit_test::prepare_geometry_tracking(&mut world);
-        world.insert_resource(PointerCursor::default());
-        world.insert_resource(crate::input::event::KeyboardState::default());
-        world.insert_resource(crate::input::event::RawPointerCapture::default());
-        world.insert_resource(GestureSystem::default());
-        world.insert_resource(MultiTapTracker::new());
-        world.insert_resource(FocusState::default());
-        world.insert_resource(crate::input::event::drag_drop::DragDropState::default());
-        world.insert_resource(crate::input::event::drag_drop::DragDropSignal::default());
-        let info = backend.display_info();
-        world.insert_resource(info);
-        let safe_area = backend.safe_area_insets();
-        world.insert_resource(crate::surface::SafeAreaSignal::new(safe_area));
-        let host_caps = backend.host_capabilities();
-        world.insert_resource(host_caps);
-        world.insert_resource(crate::surface::InputDeviceSignal::new(host_caps.last_input));
-        world.insert_resource(ViewRegistry::base());
-        world.insert_resource(ThemeCatalog::default());
-        world.insert_resource(theme.unwrap_or_default());
-        world.insert_resource(fonts.unwrap_or_else(crate::render::font::default_font_manager));
-        world.insert_resource(Outputs::<TextGeometry>::with_text_layouts(layouts));
-        world.insert_resource(paths);
-        world.insert_resource(crate::core::i18n::I18n::default());
-        world.insert_resource(Outputs::<WidgetTexture>::with_budget(
+        init_world_input_resources(&mut world);
+        init_world_surface_resources(
+            &mut world,
+            backend.display_info(),
+            backend.safe_area_insets(),
+            backend.host_capabilities(),
+            backend.viewport(),
+        );
+        init_world_ui_resources(
+            &mut world,
+            theme,
+            fonts,
+            layouts,
+            paths,
             config.offscreen_pool_bytes,
-        ));
-        world.insert_resource(crate::ui::IdMap::new());
-        world.insert_resource(crate::ui::dirty::ExactDirtyRegions::default());
-        world.insert_resource(RenderViewport(backend.viewport()));
-        world.insert_resource(crate::ui::render_system::LastDirtyRegions(
-            DirtyRegions::with_rect_capacity(render_system::DIRTY_PLAN_RECT_CAPACITY),
-        ));
-        match clock {
-            ClockSelection::Auto => {
-                if crate::core::time::is_clock_installed() {
-                    world.insert_resource(MonoClock::from_time_source());
-                }
-            }
-            ClockSelection::None => {}
-            ClockSelection::Manual => {
-                world.insert_resource(MonoClock::manual(0));
-            }
-            ClockSelection::Custom(now_ns) => {
-                crate::core::time::set_clock(now_ns);
-                world.insert_resource(MonoClock::new(now_ns));
-            }
-        }
+        );
+        init_world_clock(&mut world, clock);
         frame_rate::install(&mut world, fps_limit, sleep_ns);
         if let Some(limits) = events {
             crate::input::event::runtime::initialize_configured(&mut world, limits)
@@ -503,5 +472,77 @@ impl<B: Surface, F: ResolveRenderer<B>> AppBuilder<B, F> {
             app.install_boxed_plugin(plugin);
         }
         Ok(app)
+    }
+}
+
+#[inline(never)]
+fn init_world_input_resources(world: &mut World) {
+    world.insert_resource(alloc::rc::Rc::new(crate::core::reactive::PaintWake::new()));
+    crate::input::event::hit_test::prepare_geometry_tracking(world);
+    world.insert_resource(PointerCursor::default());
+    world.insert_resource(crate::input::event::KeyboardState::default());
+    world.insert_resource(crate::input::event::RawPointerCapture::default());
+    world.insert_resource(GestureSystem::default());
+    world.insert_resource(MultiTapTracker::new());
+    world.insert_resource(FocusState::default());
+    world.insert_resource(crate::input::event::drag_drop::DragDropState::default());
+    world.insert_resource(crate::input::event::drag_drop::DragDropSignal::default());
+}
+
+#[inline(never)]
+fn init_world_surface_resources(
+    world: &mut World,
+    info: crate::surface::DisplayInfo,
+    safe_area: crate::surface::SafeAreaInsets,
+    host_caps: crate::surface::HostCapabilities,
+    viewport: crate::types::Viewport,
+) {
+    world.insert_resource(info);
+    world.insert_resource(crate::surface::SafeAreaSignal::new(safe_area));
+    world.insert_resource(host_caps);
+    world.insert_resource(crate::surface::InputDeviceSignal::new(host_caps.last_input));
+    world.insert_resource(RenderViewport(viewport));
+}
+
+#[inline(never)]
+fn init_world_ui_resources(
+    world: &mut World,
+    theme: Option<Theme>,
+    fonts: Option<FontManager>,
+    layouts: TextLayoutCache,
+    paths: PathStore,
+    offscreen_pool_bytes: usize,
+) {
+    world.insert_resource(ViewRegistry::base());
+    world.insert_resource(ThemeCatalog::default());
+    world.insert_resource(theme.unwrap_or_default());
+    world.insert_resource(fonts.unwrap_or_else(crate::render::font::default_font_manager));
+    world.insert_resource(Outputs::<TextGeometry>::with_text_layouts(layouts));
+    world.insert_resource(paths);
+    world.insert_resource(crate::core::i18n::I18n::default());
+    world.insert_resource(Outputs::<WidgetTexture>::with_budget(offscreen_pool_bytes));
+    world.insert_resource(crate::ui::IdMap::new());
+    world.insert_resource(crate::ui::dirty::ExactDirtyRegions::default());
+    world.insert_resource(crate::ui::render_system::LastDirtyRegions(
+        DirtyRegions::with_rect_capacity(render_system::DIRTY_PLAN_RECT_CAPACITY),
+    ));
+}
+
+#[inline(never)]
+fn init_world_clock(world: &mut World, clock: ClockSelection) {
+    match clock {
+        ClockSelection::Auto => {
+            if crate::core::time::is_clock_installed() {
+                world.insert_resource(MonoClock::from_time_source());
+            }
+        }
+        ClockSelection::None => {}
+        ClockSelection::Manual => {
+            world.insert_resource(MonoClock::manual(0));
+        }
+        ClockSelection::Custom(now_ns) => {
+            crate::core::time::set_clock(now_ns);
+            world.insert_resource(MonoClock::new(now_ns));
+        }
     }
 }

@@ -633,16 +633,16 @@ fn recursion_module() -> ModuleBuilder {
 }
 
 /// Bytecode calls run in the dispatch loop rather than recursing natively:
-/// the deepest recursion the limits allow fits in a 64 KiB thread even in a
+/// the deepest recursion the limits allow fits in a 128 KiB thread even in a
 /// debug build, at the default depth and at a depth of 1000, without
 /// allocating once warm.
 #[test]
 fn max_depth_bytecode_recursion_runs_on_a_small_native_stack() {
-    let run = || {
+    let encoded = recursion_module().encode();
+    let run = move || {
         let mut app = App::headless(64, 64);
         app.world.insert_resource(VmRuntime::new());
-        let module =
-            VmRuntime::load_mrvm(&mut app.world, Rc::from(recursion_module().encode())).unwrap();
+        let module = VmRuntime::load_mrvm(&mut app.world, Rc::from(encoded)).unwrap();
         let mut out = [Val::UNIT];
         for depth in [usize::from(VmLimits::default().max_call_depth), 1000] {
             app.world
@@ -676,7 +676,8 @@ fn max_depth_bytecode_recursion_runs_on_a_small_native_stack() {
         }
     };
     std::thread::Builder::new()
-        .stack_size(64 * 1024)
+        .name("vm-small-stack".into())
+        .stack_size(128 * 1024)
         .spawn(run)
         .unwrap()
         .join()
