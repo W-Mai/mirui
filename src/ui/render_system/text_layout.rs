@@ -101,23 +101,32 @@ pub(super) struct LaidOutText {
 }
 
 type LabelLayoutResult = Result<Option<LaidOutText>, TextLayoutFailure>;
-type InPlaceTextResult = Result<Option<crate::text::TextLayoutHandle>, TextLayoutFailure>;
+type InPlaceTextResult = Result<Option<InPlaceTextOutcome>, TextLayoutFailure>;
 
-pub(super) struct InPlaceTextUpdate {
-    pub(super) rect_width: Fixed,
+pub(super) struct InPlaceTextUpdate<'a> {
+    pub(super) old_rect: Rect,
     pub(super) depends_w: bool,
     pub(super) depends_h: bool,
     pub(super) old_measure: crate::text::TextMeasure,
     pub(super) old_padded: (Fixed, Fixed),
+    pub(super) resize_parent: Option<(&'a LayoutNode, usize)>,
+}
+
+#[derive(Clone, Copy)]
+pub(super) struct InPlaceTextOutcome {
+    pub(super) handle: crate::text::TextLayoutHandle,
+    pub(super) new_rect: Rect,
+    pub(super) new_padded: (Fixed, Fixed),
 }
 
 /// Measure and resolve a non-path, non-localized `Text` leaf in place using one
 /// font-stack resolution and one typeface borrow. Returns `Ok(None)` when the
-/// measured dimensions no longer match the previous layout.
+/// measured dimensions no longer fit the previous layout or eligible fixed-box
+/// parent container.
 pub(super) fn update_in_place_text_layout(
     world: &World,
     entity: Entity,
-    update: InPlaceTextUpdate,
+    update: InPlaceTextUpdate<'_>,
 ) -> InPlaceTextResult {
     let Some(text) = world.get::<Text>(entity) else {
         return Ok(None);
@@ -130,7 +139,7 @@ pub(super) fn update_in_place_text_layout(
 pub(in crate::ui) struct TextLayoutOps {
     measure: fn(&Text, &World, Entity, &mut LayoutNode) -> Result<(), TextLayoutFailure>,
     resolve: fn(&Text, &World, Entity, Fixed, TextInputReuse) -> LabelLayoutResult,
-    update_in_place: fn(&Text, &World, Entity, InPlaceTextUpdate) -> InPlaceTextResult,
+    update_in_place: fn(&Text, &World, Entity, InPlaceTextUpdate<'_>) -> InPlaceTextResult,
 }
 
 pub(in crate::ui) static TEXT_LAYOUT: TextLayoutOps = TextLayoutOps {
@@ -143,7 +152,7 @@ fn update_in_place_text(
     text: &Text,
     world: &World,
     entity: Entity,
-    update: InPlaceTextUpdate,
+    update: InPlaceTextUpdate<'_>,
 ) -> InPlaceTextResult {
     let Some(style) = world.get::<Style>(entity) else {
         return Ok(None);
@@ -179,16 +188,6 @@ fn update_in_place_text(
         .map(crate::ui::widgets::LanguageTag::as_str);
     let font_fingerprint = fonts.layout_fingerprint(language, text.paragraph().shaping);
     let owner = text_layout_owner(entity);
-    let content_width = crate::ui::widgets::text::linear_text_content_rect(
-        style,
-        Rect {
-            x: Fixed::ZERO,
-            y: Fixed::ZERO,
-            w: update.rect_width,
-            h: Fixed::ZERO,
-        },
-    )
-    .w;
 
     fonts.with_typefaces(language, text.paragraph().shaping, |typefaces| {
         let mut storage = resource.storage_mut();
@@ -202,12 +201,37 @@ fn update_in_place_text(
                 .map_err(|error| {
                     TextLayoutFailure::text(entity, TextLayoutStage::Measure, error)
                 })?;
-            let padded = crate::ui::widgets::text::padded_text_intrinsic_size(style, measured);
-            if padded.0 != update.old_padded.0
-                || (update.depends_h && padded.1 != update.old_padded.1)
+            let new_padded = crate::ui::widgets::text::padded_text_intrinsic_size(style, measured);
+            let needs_resize = new_padded.0 != update.old_padded.0
+                || (update.depends_h && new_padded.1 != update.old_padded.1);
+            let new_rect = if !needs_resize {
+                update.old_rect
+            } else if let Some((parent_node, child_index)) = update.resize_parent
+                && let Some(rect) = crate::ui::layout::flex::solve_fixed_box_intrinsic_leaf(
+                    parent_node,
+                    child_index,
+                    new_padded.0,
+                    new_padded.1,
+                    true,
+                )
             {
+                rect
+            } else {
+                if let Some(slot) = staged_slot {
+                    storage.layouts.discard_staged_slot(slot);
+                }
                 return Ok(None);
-            }
+            };
+            let content_width = crate::ui::widgets::text::linear_text_content_rect(
+                style,
+                Rect {
+                    x: Fixed::ZERO,
+                    y: Fixed::ZERO,
+                    w: new_rect.w,
+                    h: Fixed::ZERO,
+                },
+            )
+            .w;
             #[cfg(test)]
             super::local_layout_tests::record_text_preparation(false);
             let constrained =
@@ -231,13 +255,31 @@ fn update_in_place_text(
                     stage: TextLayoutStage::Layout,
                     kind: TextLayoutFailureKind::MissingLayout,
                 })?;
-            if laid_out.width != update.old_measure.width
+            if needs_resize {
+                if laid_out != measured {
+                    return Ok(None);
+                }
+            } else if laid_out.width != update.old_measure.width
                 || (update.depends_h && laid_out.height != update.old_measure.height)
             {
                 return Ok(None);
             }
-            Ok(Some(handle))
+            Ok(Some(InPlaceTextOutcome {
+                handle,
+                new_rect,
+                new_padded,
+            }))
         } else {
+            let content_width = crate::ui::widgets::text::linear_text_content_rect(
+                style,
+                Rect {
+                    x: Fixed::ZERO,
+                    y: Fixed::ZERO,
+                    w: update.old_rect.w,
+                    h: Fixed::ZERO,
+                },
+            )
+            .w;
             #[cfg(test)]
             super::local_layout_tests::record_text_preparation(false);
             let constrained =
@@ -255,10 +297,38 @@ fn update_in_place_text(
                     stage: TextLayoutStage::Layout,
                     kind: TextLayoutFailureKind::MissingLayout,
                 })?;
-            if update.depends_h && laid_out.height != update.old_measure.height {
-                return Ok(None);
+            if !update.depends_h {
+                return Ok(Some(InPlaceTextOutcome {
+                    handle,
+                    new_rect: update.old_rect,
+                    new_padded: update.old_padded,
+                }));
             }
-            Ok(Some(handle))
+            let new_padded = crate::ui::widgets::text::padded_text_intrinsic_size(style, laid_out);
+            let new_rect = if new_padded.1 == update.old_padded.1 {
+                if laid_out.height != update.old_measure.height {
+                    return Ok(None);
+                }
+                update.old_rect
+            } else if let Some((parent_node, child_index)) = update.resize_parent
+                && let Some(rect) = crate::ui::layout::flex::solve_fixed_box_intrinsic_leaf(
+                    parent_node,
+                    child_index,
+                    new_padded.0,
+                    new_padded.1,
+                    false,
+                )
+                && rect.w == update.old_rect.w
+            {
+                rect
+            } else {
+                return Ok(None);
+            };
+            Ok(Some(InPlaceTextOutcome {
+                handle,
+                new_rect,
+                new_padded,
+            }))
         }
     })
 }

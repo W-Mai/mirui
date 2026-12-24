@@ -777,7 +777,7 @@ impl TextLayoutCache {
         Some(slot)
     }
 
-    fn discard_staged_slot(&mut self, slot: usize) {
+    pub(crate) fn discard_staged_slot(&mut self, slot: usize) {
         let Some(entry) = self.entries[slot].take() else {
             return;
         };

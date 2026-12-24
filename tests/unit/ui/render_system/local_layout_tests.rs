@@ -951,3 +951,153 @@ fn clean_wrapped_text_does_not_trigger_redundant_second_layout_pass() {
         Rect::new(0, 0, 40, 8)
     );
 }
+
+#[test]
+fn resizing_text_inside_fixed_box_badge_stays_local_and_matches_full_render() {
+    let mut app = App::headless(120, 60);
+    let root = app.spawn_root().id();
+    app.compose(root, |cx| {
+        ui! {
+            Column (grow: 1.0, padding: Padding::px(4), gap: 4) {
+                View (
+                    id: "badge",
+                    width: 64,
+                    height: 20,
+                    bg_color: Color::rgb(30, 90, 200),
+                    justify: JustifyContent::Center,
+                    align: AlignItems::Center
+                ) {
+                    Text (
+                        "000",
+                        id: "counter",
+                        font_size: 8,
+                        text_color: Color::rgb(255, 255, 255),
+                        paragraph: crate::ui::widgets::ParagraphStyle::label()
+                    )
+                }
+                View (
+                    id: "wrap_box",
+                    width: 48,
+                    height: 36,
+                    bg_color: Color::rgb(40, 40, 60),
+                    align: AlignItems::Center
+                ) {
+                    Text (
+                        "one",
+                        id: "wrap_label",
+                        width: 40,
+                        font_size: 8,
+                        text_color: Color::rgb(240, 240, 240)
+                    )
+                }
+                walk 0..16usize with _i {
+                    View (width: 8, height: 2)
+                }
+            }
+        };
+    });
+    app.render().unwrap();
+    let counter = app.world.find_by_id("counter").unwrap();
+    let wrap_label = app.world.find_by_id("wrap_label").unwrap();
+
+    // 1. Auto-width centered badge grows and shrinks across multiple frames with 0 full-tree solves
+    //    and zero stale pixels on shrink.
+    for sample in ["1", "8888", "7", "12345", "00"] {
+        counts();
+        app.world
+            .get_mut::<Text>(counter)
+            .unwrap()
+            .set_content(sample);
+        app.render_dirty().unwrap();
+        assert_eq!(
+            counts(),
+            (0, 0),
+            "fixed-box badge text resize `{sample}` must stay on local PaintOnly path"
+        );
+        let rect = app.world.get::<ComputedRect>(counter).unwrap().0;
+        let pixels = app
+            .backend
+            .framebuffer()
+            .read_pixels()
+            .unwrap()
+            .bytes()
+            .to_vec();
+        app.world
+            .resource_mut::<LayoutSnapshot>()
+            .unwrap()
+            .invalidate();
+        app.render().unwrap();
+        assert_eq!(
+            app.world.get::<ComputedRect>(counter).unwrap().0,
+            rect,
+            "local rect diverged from full layout on `{sample}`"
+        );
+        assert_eq!(
+            app.backend.framebuffer().read_pixels().unwrap().bytes(),
+            pixels,
+            "local dirty paint diverged (stale pixels?) on `{sample}`"
+        );
+    }
+
+    // 2. Fixed-width auto-height wrapped text grows from 1 line to 2 lines and shrinks back locally.
+    for sample in ["one two three four", "ok"] {
+        counts();
+        app.world
+            .get_mut::<Text>(wrap_label)
+            .unwrap()
+            .set_content(sample);
+        app.render_dirty().unwrap();
+        assert_eq!(
+            counts(),
+            (0, 0),
+            "fixed-width auto-height text resize `{sample}` must stay local"
+        );
+        let rect = app.world.get::<ComputedRect>(wrap_label).unwrap().0;
+        let pixels = app
+            .backend
+            .framebuffer()
+            .read_pixels()
+            .unwrap()
+            .bytes()
+            .to_vec();
+        app.world
+            .resource_mut::<LayoutSnapshot>()
+            .unwrap()
+            .invalidate();
+        app.render().unwrap();
+        assert_eq!(app.world.get::<ComputedRect>(wrap_label).unwrap().0, rect);
+        assert_eq!(
+            app.backend.framebuffer().read_pixels().unwrap().bytes(),
+            pixels
+        );
+    }
+
+    // 3. Overflowing the fixed badge (`intrinsic_w > inner.w`) cleanly falls back to full layout
+    //    without leaking staged slots or corrupting subsequent frames.
+    counts();
+    app.world
+        .get_mut::<Text>(counter)
+        .unwrap()
+        .set_content("overflow_beyond_64px_container");
+    app.render_dirty().unwrap();
+    assert!(
+        counts().1 > 0,
+        "overflowing fixed-box badge must fall back to full layout"
+    );
+    let pixels = app
+        .backend
+        .framebuffer()
+        .read_pixels()
+        .unwrap()
+        .bytes()
+        .to_vec();
+    app.world
+        .resource_mut::<LayoutSnapshot>()
+        .unwrap()
+        .invalidate();
+    app.render().unwrap();
+    assert_eq!(
+        app.backend.framebuffer().read_pixels().unwrap().bytes(),
+        pixels
+    );
+}

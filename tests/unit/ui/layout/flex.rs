@@ -604,6 +604,159 @@ fn solve_fixed_box_leaf_matches_compute_layout_across_containers_and_rejects_mov
 }
 
 #[test]
+fn solve_fixed_box_intrinsic_leaf_matches_compute_layout_and_enforces_guards() {
+    let justifies = [
+        JustifyContent::FlexStart,
+        JustifyContent::FlexEnd,
+        JustifyContent::Center,
+        JustifyContent::SpaceBetween,
+        JustifyContent::SpaceAround,
+        JustifyContent::SpaceEvenly,
+    ];
+    let aligns = [
+        AlignItems::FlexStart,
+        AlignItems::FlexEnd,
+        AlignItems::Center,
+        AlignItems::Stretch,
+    ];
+    let directions = [
+        FlexDirection::Row,
+        FlexDirection::Column,
+        FlexDirection::Stack,
+    ];
+
+    // 1. Sole intrinsic text-like leaf inside fixed-box Row / Column / Stack across all alignments.
+    for direction in directions {
+        for justify in justifies {
+            for align in aligns {
+                let parent_style = LayoutStyle {
+                    direction,
+                    justify,
+                    align,
+                    padding: Padding::hv_px(4, 3),
+                    width: Dimension::px(120),
+                    height: Dimension::px(30),
+                    ..Default::default()
+                };
+                for (child_style, depends_w, clamp_auto) in [
+                    (
+                        LayoutStyle {
+                            width: Dimension::Auto,
+                            height: Dimension::Auto,
+                            ..Default::default()
+                        },
+                        true,
+                        true,
+                    ),
+                    (
+                        LayoutStyle {
+                            width: Dimension::px(80),
+                            height: Dimension::Auto,
+                            ..Default::default()
+                        },
+                        false,
+                        false,
+                    ),
+                ] {
+                    let mut tree = LayoutNode::new(parent_style);
+                    let mut leaf = LayoutNode::new(child_style);
+                    leaf.set_intrinsic_size(Fixed::from_int(32), Fixed::from_int(12));
+                    if clamp_auto {
+                        leaf.flags.set(LayoutFlags::CLAMP_AUTO_WIDTH, true);
+                    }
+                    tree.add_child(leaf);
+                    compute_layout(&mut tree, 5.into(), 7.into(), 200.into(), 100.into());
+
+                    for (new_w, new_h) in [
+                        (Fixed::from_int(18), Fixed::from_int(12)),
+                        (Fixed::from_int(72), Fixed::from_int(12)),
+                        (Fixed::from_int(40), Fixed::from_int(36)), // exceeds parent inner.h -> tests negative cross offset!
+                    ] {
+                        let local =
+                            solve_fixed_box_intrinsic_leaf(&tree, 0, new_w, new_h, depends_w)
+                                .expect("in-bounds intrinsic leaf must solve locally");
+                        let mut full = LayoutNode::new(parent_style);
+                        let mut full_leaf = LayoutNode::new(child_style);
+                        let expected_w = if depends_w {
+                            new_w
+                        } else {
+                            tree.children[0].intrinsic_width().unwrap()
+                        };
+                        full_leaf.set_intrinsic_size(expected_w, new_h);
+                        if clamp_auto {
+                            full_leaf.flags.set(LayoutFlags::CLAMP_AUTO_WIDTH, true);
+                        }
+                        full.add_child(full_leaf);
+                        compute_layout(&mut full, 5.into(), 7.into(), 200.into(), 100.into());
+                        assert_eq!(
+                            local, full.children[0].rect,
+                            "dir={direction:?} justify={justify:?} align={align:?} depends_w={depends_w} size=({new_w:?},{new_h:?})"
+                        );
+                    }
+                }
+            }
+        }
+    }
+
+    // 2. Guards: overflow width (`depends_w`), `max_width` clamp below intrinsic, multi-flow sibling, non-leaf child.
+    let mut box_node = LayoutNode::new(LayoutStyle {
+        direction: FlexDirection::Row,
+        justify: JustifyContent::Center,
+        align: AlignItems::Center,
+        width: Dimension::px(50),
+        height: Dimension::px(20),
+        ..Default::default()
+    });
+    let mut leaf = LayoutNode::new(LayoutStyle {
+        width: Dimension::Auto,
+        height: Dimension::Auto,
+        max_width: Dimension::px(30),
+        ..Default::default()
+    });
+    leaf.set_intrinsic_size(Fixed::from_int(20), Fixed::from_int(10));
+    box_node.add_child(leaf);
+    compute_layout(&mut box_node, 0.into(), 0.into(), 50.into(), 20.into());
+    // Exceeds inner.w (50) -> None
+    assert!(
+        solve_fixed_box_intrinsic_leaf(
+            &box_node,
+            0,
+            Fixed::from_int(52),
+            Fixed::from_int(10),
+            true
+        )
+        .is_none()
+    );
+    // Exceeds max_width (30) -> final_w < intrinsic_w -> None
+    assert!(
+        solve_fixed_box_intrinsic_leaf(
+            &box_node,
+            0,
+            Fixed::from_int(36),
+            Fixed::from_int(10),
+            true
+        )
+        .is_none()
+    );
+    // Multi-flow-child parent -> None
+    box_node.add_child(LayoutNode::new(LayoutStyle {
+        width: Dimension::px(10),
+        height: Dimension::px(10),
+        ..Default::default()
+    }));
+    assert!(
+        solve_fixed_box_intrinsic_leaf(
+            &box_node,
+            0,
+            Fixed::from_int(24),
+            Fixed::from_int(10),
+            true
+        )
+        .is_none()
+    );
+}
+
+#[test]
 fn wrapped_row_measures_multiline_height_for_px_percent_auto_and_resize() {
     // 1. Static Px width: 320px fits 3 items (100+10+100+10+100 = 320), 5 items -> 2 rows = 90px.
     let mut root = LayoutNode::new(LayoutStyle {

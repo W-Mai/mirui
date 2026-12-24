@@ -604,6 +604,7 @@ struct InPlaceTextCandidate {
     depends_h: bool,
     old_measure: crate::text::TextMeasure,
     old_padded: (Fixed, Fixed),
+    resize_path: Option<(u8, [Entity; MAX_LOCAL_LEAF_DEPTH])>,
 }
 
 #[derive(Clone, Copy)]
@@ -626,6 +627,55 @@ impl LocalLeafCandidate {
             Self::FixedBox(c) => c.entity,
         }
     }
+}
+
+/// Trace `entity` strictly via `Parent` components at every hop up to `root`.
+/// Required whenever a leaf's bounding rect may resize under `PaintOnly` so
+/// `expand_subtree_bounds_to_root` can walk every ancestor via `Parent`.
+fn collect_strict_ancestor_path(
+    world: &World,
+    root: Entity,
+    entity: Entity,
+) -> Option<(u8, [Entity; MAX_LOCAL_LEAF_DEPTH])> {
+    let mut rev = [Entity {
+        id: 0,
+        generation: 0,
+    }; MAX_LOCAL_LEAF_DEPTH];
+    let mut len = 0usize;
+    let mut cur = entity;
+    while cur != root {
+        if len == MAX_LOCAL_LEAF_DEPTH {
+            return None;
+        }
+        rev[len] = cur;
+        len += 1;
+        cur = world.get::<Parent>(cur)?.0;
+    }
+    if len == 0 {
+        return None;
+    }
+    let mut path = [Entity {
+        id: 0,
+        generation: 0,
+    }; MAX_LOCAL_LEAF_DEPTH];
+    for i in 0..len {
+        path[i] = rev[len - 1 - i];
+    }
+    Some((len as u8, path))
+}
+
+fn has_local_resize_disqualifier(world: &World, entity: Entity) -> bool {
+    world.has::<ui::HitTarget>(entity)
+        || world.has::<ScrollOffset>(entity)
+        || world.has::<ScrollConfig>(entity)
+        || world.has::<crate::input::event::drag_drop::Draggable>(entity)
+        || world.has::<crate::input::event::drag_drop::DropTarget>(entity)
+        || world.has::<ui::widgets::FollowBounds>(entity)
+        || world.has::<ui::widgets::transform::WidgetTransform>(entity)
+        || world.has::<ui::widgets::transform_3d::WidgetTransform3D>(entity)
+        || world.has::<ui::OffscreenRender>(entity)
+        || world.has::<ui::dirty::PaintInflate>(entity)
+        || world.has::<ui::widgets::BackgroundBlur>(entity)
 }
 
 /// Trace `entity` up to `root` via `Parent` links into a fixed stack buffer
@@ -853,6 +903,28 @@ pub(super) fn try_update_local_leaf_geometry(
                     );
                     (old_unconstrained, old_padded)
                 };
+                let resize_path = if (depends_w || depends_h)
+                    && !has_local_resize_disqualifier(world, entity)
+                {
+                    collect_strict_ancestor_path(world, root, entity).and_then(|(depth, path)| {
+                        let parent_entity = world.get::<Parent>(entity)?.0;
+                        if world.has::<ScrollOffset>(parent_entity)
+                            || world.has::<ScrollConfig>(parent_entity)
+                        {
+                            return None;
+                        }
+                        let (parent_node, child_index) = locate_parent_and_child(
+                            &snapshot.layout_tree,
+                            &path[..depth as usize],
+                        )?;
+                        if parent_node.children[child_index].style != style.layout {
+                            return None;
+                        }
+                        Some((depth, path))
+                    })
+                } else {
+                    None
+                };
                 candidates[count] = Some(LocalLeafCandidate::Text(InPlaceTextCandidate {
                     entity,
                     pos,
@@ -861,6 +933,7 @@ pub(super) fn try_update_local_leaf_geometry(
                     depends_h,
                     old_measure,
                     old_padded,
+                    resize_path,
                 }));
                 has_text_candidates = true;
                 count += 1;
@@ -868,18 +941,7 @@ pub(super) fn try_update_local_leaf_geometry(
             }
 
             // Fixed-box non-text leaf candidate.
-            if world.has::<ui::HitTarget>(entity)
-                || world.has::<ScrollOffset>(entity)
-                || world.has::<ScrollConfig>(entity)
-                || world.has::<crate::input::event::drag_drop::Draggable>(entity)
-                || world.has::<crate::input::event::drag_drop::DropTarget>(entity)
-                || world.has::<ui::widgets::FollowBounds>(entity)
-                || world.has::<ui::widgets::transform::WidgetTransform>(entity)
-                || world.has::<ui::widgets::transform_3d::WidgetTransform3D>(entity)
-                || world.has::<ui::OffscreenRender>(entity)
-                || world.has::<ui::dirty::PaintInflate>(entity)
-                || world.has::<ui::widgets::BackgroundBlur>(entity)
-            {
+            if has_local_resize_disqualifier(world, entity) {
                 return Ok(false);
             }
             let Some((depth, path)) = collect_ancestor_path(world, root, entity) else {
@@ -923,7 +985,7 @@ pub(super) fn try_update_local_leaf_geometry(
     }
 
     // Validate all text candidates before committing any tree mutations.
-    let mut handles = [None; MAX_LOCAL_LEAF_DIRTY];
+    let mut outcomes = [None; MAX_LOCAL_LEAF_DIRTY];
     if has_text_candidates {
         if let Some(cache) = world.resource::<Outputs<TextGeometry>>() {
             cache.storage_mut().layouts.retire_owners(|owner| {
@@ -936,30 +998,72 @@ pub(super) fn try_update_local_leaf_geometry(
             let Some(LocalLeafCandidate::Text(candidate)) = candidates[i] else {
                 continue;
             };
-            let rect = snapshot.node_rects[candidate.pos];
-            let Some(handle) = update_in_place_text_layout(
+            let old_rect = snapshot.node_rects[candidate.pos];
+            let resize_parent = candidate.resize_path.and_then(|(depth, ref path)| {
+                locate_parent_and_child(&snapshot.layout_tree, &path[..depth as usize])
+            });
+            let Some(outcome) = update_in_place_text_layout(
                 world,
                 candidate.entity,
                 InPlaceTextUpdate {
-                    rect_width: rect.w,
+                    old_rect,
                     depends_w: candidate.depends_w,
                     depends_h: candidate.depends_h,
                     old_measure: candidate.old_measure,
                     old_padded: candidate.old_padded,
+                    resize_parent,
                 },
             )?
             else {
                 return Ok(false);
             };
-            handles[i] = Some(handle);
+            outcomes[i] = Some(outcome);
         }
     }
 
     // Commit all validated leaf updates atomically (cannot fail).
+    let mut has_resized_text_candidates = false;
     for i in 0..count {
         match candidates[i].unwrap() {
             LocalLeafCandidate::Text(candidate) => {
-                world.insert(candidate.entity, handles[i].unwrap());
+                let outcome = outcomes[i].unwrap();
+                world.insert(candidate.entity, outcome.handle);
+                let old_rect = snapshot.node_rects[candidate.pos];
+                let padded_changed = (candidate.depends_w || candidate.depends_h)
+                    && outcome.new_padded != candidate.old_padded;
+                let rect_changed = outcome.new_rect != old_rect;
+                if padded_changed || rect_changed {
+                    let path_opt = candidate
+                        .resize_path
+                        .or_else(|| collect_ancestor_path(world, root, candidate.entity));
+                    if let Some((depth, path)) = path_opt
+                        && let Some(node) =
+                            locate_leaf_mut(&mut snapshot.layout_tree, &path[..depth as usize])
+                    {
+                        if padded_changed {
+                            if candidate.depends_w {
+                                node.set_intrinsic_width(Some(outcome.new_padded.0));
+                            }
+                            node.set_intrinsic_height_opt(Some(outcome.new_padded.1));
+                            ui::layout::flex::sync_leaf_compressible_width(node);
+                        }
+                        if rect_changed {
+                            node.rect = outcome.new_rect;
+                        }
+                    }
+                }
+                if rect_changed {
+                    snapshot.node_rects[candidate.pos] = outcome.new_rect;
+                    if let Some(computed) = world.get_mut::<ui::ComputedRect>(candidate.entity) {
+                        if computed.0 != outcome.new_rect {
+                            computed.0 = outcome.new_rect;
+                        }
+                    } else {
+                        world.insert(candidate.entity, ui::ComputedRect(outcome.new_rect));
+                    }
+                    snapshot.prepared_paint.clear_coverage_at(candidate.pos);
+                    has_resized_text_candidates = true;
+                }
             }
             LocalLeafCandidate::FixedBox(candidate) => {
                 let next_style = world
@@ -998,7 +1102,7 @@ pub(super) fn try_update_local_leaf_geometry(
         snapshot.text_inputs = TextInputRevisions::capture(world);
     }
     let final_geom_rev = world.revision_group(RevisionGroup::Geometry);
-    if has_fixed_box_candidates || style_geometry_changed {
+    if has_fixed_box_candidates || has_resized_text_candidates || style_geometry_changed {
         snapshot.seeded_geometry_revision = Some(final_geom_rev);
         snapshot.seeded_non_style_geometry_revision =
             Some(world.revision_group(RevisionGroup::NonStyleGeometry));
