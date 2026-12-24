@@ -1,5 +1,6 @@
 {
   "chip": "esp32-c3",
+  "family": "esp32",
   "hardware": {
     "cpu": "RISC-V RV32IMC 160 MHz (no A atomics)",
     "flash": "4 MiB QIO 80 MHz",

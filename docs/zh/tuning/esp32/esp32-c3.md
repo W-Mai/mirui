@@ -37,7 +37,7 @@ cargo build --lib --no-default-features --features quad-aa --target riscv32imc-u
 
 ## 实机基准与参考工程 {#profile-esp32-c3}
 
-以下数据在 **ESP32-C3 rev v0.4**（160 MHz RV32IMC，4 MiB QIO 80 MHz Flash，片上 `128×128` `RGB565Swapped` 32 KiB 帧缓冲）上运行 `mirui-bench` 全部 21 项标准基准实测采集：启用 `rwtext_hook.x` 将热点光栅、字形解码与 Flexbox 函数放入片上 SRAM `.rwtext` 后，`mirui Score v1` 从 **367** 提升至 **412**（`+12.3%`，稳定性 `97/100`），`scene_orbit_cockpit` 从 `24.1 FPS` 升至 **`31.7 FPS`**（`+31.5%`），`scene_chrono_dial` 从 `28.0 FPS` 升至 **`32.4 FPS`**（`100%` 帧落入 30 FPS 预算），`vm_parity_orbit_cockpit` 达 `25.6 FPS`（`mirvm` 相对原生仅 `1.15×`）。点击任意基准行可查看真实渲染截图、脏区叠加框、6 阶段耗时与基准源码：
+以下数据在 **ESP32-C3 rev v0.4**（160 MHz RV32IMC，4 MiB QIO 80 MHz Flash，片上 `128×128` `RGB565Swapped` 32 KiB 帧缓冲）上运行 `mirui-bench` 全部 21 项标准基准实测采集：启用 `rwtext_hook.x` 将热点光栅、字形解码与 Flexbox 函数放入片上 SRAM `.rwtext` 后，`mirui Score v1` 从 **C-367** 提升至 **C-412**（`+12.3%`，稳定性 `97/100`），`scene_orbit_cockpit` 从 `24.1 FPS` 升至 **`31.7 FPS`**（`+31.5%`），`scene_chrono_dial` 从 `28.0 FPS` 升至 **`32.4 FPS`**（`100%` 帧落入 30 FPS 预算），`vm_parity_orbit_cockpit` 达 `25.6 FPS`（`mirvm` 相对原生仅 `1.15×`）。ESP32-C3 无片外 PSRAM、片上总 SRAM 为 400 KiB（应用可用约 354 KiB），无法容纳 `Embedded (360×360)` 整帧缓冲（仅帧缓冲即占 259 KiB，叠加 ECS/文本/VM 堆与栈约 457 KiB），故本页仅记录 `Compact (128×128)` 档位（更大屏需走条带分块刷屏）。点击任意基准行可查看真实渲染截图、脏区叠加框、6 阶段耗时与基准源码：
 
 <TuningBenchmark profile="esp32-c3" />
 

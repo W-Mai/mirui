@@ -29,7 +29,7 @@ This section sits after [Porting a display and input backend](../porting.md) (ge
 
 `mirui-bench` (`#![no_std] + alloc`) provides 24 deterministic workloads spanning **Core & ECS runtime, 2D/vector/text/scroll rasterization primitives, memory-wall microbenchmarks, composite UI scenes, and same-source Native vs `mirvm` parity**. Each tier reports a tier-scoped geometric-mean **`mirui Score v1`** (`Core & ECS 15%`, `Graphics 35%`, `Text & Layout 20%`, `Real-World UI 30%`—incorporating frame-to-frame MAD jitter and P99 tail-latency weighting) alongside a standalone `0–100` Stability Index. Every visual workload is FNV-64 bit-exact verified against the host reference framebuffer.
 
-<TuningBenchmark compare="esp32-s3,esp32-c3" />
+<TuningBenchmark overview />
 
 ---
 

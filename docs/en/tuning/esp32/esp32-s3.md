@@ -98,7 +98,7 @@ Moving hot rendering, glyph, and layout code out of Flash XIP eliminates both I-
 *(.literal.*5mirui2ui13render_system15layout_snapshot30try_update_local_leaf_geometry* .text.*5mirui2ui13render_system15layout_snapshot30try_update_local_leaf_geometry*)
 ```
 
-**Full-hot preset (~+190 KiB IRAM, when Wi-Fi is off or internal RAM is plentiful)**:
+**Full-hot preset (~+180 KiB IRAM, when Wi-Fi is off or internal RAM is plentiful; avoids pulling cold VM/Builder symbols and retains 50+ KiB stack headroom)**:
 
 ```txt
 *(.literal.*5mirui6render7texture6pixels* .text.*5mirui6render7texture6pixels*)
@@ -106,17 +106,28 @@ Moving hot rendering, glyph, and layout code out of Flash XIP eliminates both I-
 *(.literal.*5mirui6render8backends2sw9rect_fill* .text.*5mirui6render8backends2sw9rect_fill*)
 *(.literal.*5mirui6render8backends2sw11rect_stroke* .text.*5mirui6render8backends2sw11rect_stroke*)
 *(.literal.*5mirui6render8backends2sw3arc* .text.*5mirui6render8backends2sw3arc*)
-*(.literal.*5mirui6render8backends2sw6circle* .text.*5mirui6render8backends2sw6circle*)
+*(.literal.*5mirui6render8backends2sw4path* .text.*5mirui6render8backends2sw4path*)
+*(.literal.*5mirui6render8backends2sw7quad_aa* .text.*5mirui6render8backends2sw7quad_aa*)
 *(.literal.*5mirui6render8backends2sw9blit_fast* .text.*5mirui6render8backends2sw9blit_fast*)
-*(.literal.*5mirui6render6raster*aet* .text.*5mirui6render6raster*aet*)
-*(.literal.*5mirui6render4font4mirx* .text.*5mirui6render4font4mirx*)
-*(.literal.*5mirui4text6layout* .text.*5mirui4text6layout*)
+*(.literal.*5mirui6render8backends2sw13blit_dispatch* .text.*5mirui6render8backends2sw13blit_dispatch*)
+*(.literal.*5mirui6render8backends2sw15blit_fractional* .text.*5mirui6render8backends2sw15blit_fractional*)
+*(.literal.*5mirui6render8backends2swNt*SwRenderer4draw* .text.*5mirui6render8backends2swNt*SwRenderer4draw*)
+*(.literal.*5mirui6render8backends2swNt*SwRenderer*submit* .text.*5mirui6render8backends2swNt*SwRenderer*submit*)
+*(.literal.*5mirui6render8backends2swNt*SwRenderer18dispatch_glyph_run* .text.*5mirui6render8backends2swNt*SwRenderer18dispatch_glyph_run*)
+*(.literal.*5mirui6render8backends2swNt*SwRenderer16draw_transformed* .text.*5mirui6render8backends2swNt*SwRenderer16draw_transformed*)
+*(.literal.*5mirui6render8backends2swNt*SwRenderer13dispatch_line* .text.*5mirui6render8backends2swNt*SwRenderer13dispatch_line*)
+*(.literal.*5mirui6render6raster* .text.*5mirui6render6raster*)
+*(.literal.*5mirui6render4font4mirx*RasterStrike* .text.*5mirui6render4font4mirx*RasterStrike*)
+*(.literal.*5mirui4text6layout*try_layout* .text.*5mirui4text6layout*try_layout*)
 *(.literal.*8textflow6layout* .text.*8textflow6layout*)
 *(.literal.*5mirui2ui6layout4flex* .text.*5mirui2ui6layout4flex*)
 *(.literal.*5mirui2ui13render_system5paint* .text.*5mirui2ui13render_system5paint*)
-*(.literal.*5mirui2ui13render_system6damage* .text.*5mirui2ui13render_system6damage*)
-*(.literal.*5mirui2ui13render_system15layout_snapshot* .text.*5mirui2ui13render_system15layout_snapshot*)
-*(.literal.*5mirui2ui7widgets4text* .text.*5mirui2ui7widgets4text*)
+*(.literal.*5mirui2ui13render_system15layout_snapshot*try_update_local_leaf_geometry* .text.*5mirui2ui13render_system15layout_snapshot*try_update_local_leaf_geometry*)
+*(.literal.*5mirui2ui7widgets4text11text_render6render* .text.*5mirui2ui7widgets4text11text_render6render*)
+*(.literal.*5mirui2ui7widgets4text16text_measurement* .text.*5mirui2ui7widgets4text16text_measurement*)
+*(.literal.*5mirui2ui7widgets4text16draw_text_layout* .text.*5mirui2ui7widgets4text16draw_text_layout*)
+*(.literal.*5mirui2ui7widgets5image12image_render6render* .text.*5mirui2ui7widgets5image12image_render6render*)
+*(.literal.*5mirui2ui7widgets9lazy_list9reconcile* .text.*5mirui2ui7widgets9lazy_list9reconcile*)
 ```
 
 Inspect `.rwtext` and stack headroom after linking with `xtensa-esp32s3-elf-size -A <elf>`.
@@ -124,14 +135,19 @@ Inspect `.rwtext` and stack headroom after linking with `xtensa-esp32s3-elf-size
 ### 4. Dual-Core Offload, PIE SIMD Boundaries, and `-Os` vs `-O3` {#esp32-s3-dual-core-pie}
 
 - **Dual-core split**: dedicate Core 0 to `App::try_step()` and run QSPI LCD DMA flushes, touch I2C polling, and telemetry sampling on Core 1; avoid concurrent PSRAM framebuffer writes from both cores on the shared MSPI0 bus.
-- **PIE 128-bit SIMD boundary**: against a full `360×360` PSRAM framebuffer, opaque `fill` and `copy` already hit the MSPI0 memory wall (`~1.0×`), whereas alpha `blend` (`~2×`) and on-chip SRAM targets (`~4.6×` for `fill`, `~7.7×` for `blend`) gain substantially.
-- **Prefer `opt-level = "s"` over `3`**: switching to `opt-level = 3` expands the image by ~50% (`1.09 MiB → 1.64 MiB`), adding Flash I-Cache pressure that regresses text, dashboard, and touch frames on real hardware despite minor gains on pure vector loops.
+- **PIE 128-bit SIMD boundary**: routing `ee.vst.128.ip` / `ee.vld.128.ip` via `compose_backend!` reaches **`1,536 MPix/s`** (`57.7×` scalar) on on-chip SRAM solid fills, whereas against a full `360×360` Quad PSRAM framebuffer sequential fills already saturate the MSPI0 bus (`8.42 MPix/s`, `~1.0×`), leaving full-frame throughput bounded by rounded/text/vector rasterization and bus bandwidth.
+- **Combine `opt-level = "s"` with `lto = true` (Fat LTO)**: on `esp-hal 1.3.0+`, enabling Fat LTO accelerates cross-crate hot loops such as ECS iteration by **`2.4×`** (`491.9 µs → 201.9 µs`), while keeping `opt-level = "s"` avoids the ~50% Flash bloat and I-Cache pressure introduced by `opt-level = 3`.
 
 ---
 
 ## Hardware Profiles & Silicon Benchmarks {#profile-esp32-s3}
 
-All 21 `mirui-bench` workloads below were captured directly on **ESP32-S3 rev v0.1** (240 MHz Xtensa LX7, 8 MiB QIO 80 MHz Flash, 8 MiB Quad PSRAM). Across the `Embedded (360×360)` PSRAM optimization ladder, `mirui Score v1` rises from **137** to **176** (`+28.5%`, Stability `99/100`), `scene_orbit_cockpit` climbs from `11.0 FPS` to **`16.2 FPS`** (`+47%`), and PSRAM sequential fill throughput more than doubles from `3.90` to `8.42 MPix/s`. On the `Compact (128×128)` internal-SRAM tier for apples-to-apples comparison against ESP32-C3, ESP32-S3 reaches **`mirui Score v1 = 535`** (`scene_orbit_cockpit` **`45.5 FPS`**, `scene_chrono_dial` **`40.6 FPS`**, `scene_media_console` **`30.7 FPS`**). Switch layers below to inspect baseline speedups, or expand any row for golden snapshots, dirty-rect overlays, 6-phase timing breakdowns, and Rust source snippets:
+All 21 `mirui-bench` workloads below were captured directly on **ESP32-S3 rev v0.1** (240 MHz Xtensa LX7, 8 MiB QIO 80 MHz Flash, 8 MiB Quad PSRAM, `lto = true`):
+
+- **`Embedded (360×360)` external PSRAM framebuffer (6-step ladder)**: `mirui Score v1` rises from **E-143** to **E-184** (`+28.7%`, Frame Stability `98/100`), `scene_orbit_cockpit` climbs from `11.12 FPS` to **`16.27 FPS`** (`+46.3%`), `vm_parity_orbit_cockpit` reaches **`43.35 FPS`** (`1.12×` native), and sequential PSRAM fill more than doubles from `3.90` to **`8.42 MPix/s`**.
+- **`Compact (128×128)` on-chip SRAM framebuffer (4-step ladder)**: `mirui Score v1` climbs from **C-551** to **C-621** (`+12.7%`, Frame Stability `97/100`), reaching **`56.58 FPS`** on `scene_orbit_cockpit`, **`46.97 FPS`** on `scene_chrono_dial`, **`35.94 FPS`** on `scene_media_console`, and **`45.62 FPS`** on `vm_parity_orbit_cockpit`.
+
+Switch between screen tiers and optimization steps below to inspect layer deltas, or expand any row for golden snapshots, dirty-rect overlays, 6-phase timing breakdowns, and Rust source snippets:
 
 <TuningBenchmark profile="esp32-s3" />
 

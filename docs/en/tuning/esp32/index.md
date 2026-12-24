@@ -24,11 +24,11 @@ This section collects firmware-side tuning guides for Espressif ESP32 chips runn
 
 ---
 
-## Cross-Chip Silicon Benchmarks {#esp32-benchmarks}
+## Silicon Performance Overview {#esp32-benchmarks}
 
-The comparison below is captured directly over UART from the shared `mirui-bench` suite running on ESP32-S3 (240 MHz Xtensa LX7 + 8 MiB Quad PSRAM) and ESP32-C3 (160 MHz RV32IMC + internal SRAM). Open each chip page to step through optimization layers, inspect 6-phase stacks, toggle dirty-rect overlays on golden snapshots, and read the exact Rust benchmark snippets.
+The leaderboard below automatically aggregates the **optimal tuned state** of every ESP32 device profile found in `docs/data/benchmarks/`, ranked cleanly within each viewport tier. Open any chip page to inspect its step-by-step optimization ladder, 6-phase stacks, golden snapshots, dirty-rect overlays, and Rust benchmark snippets. Dropping a new chip profile JSON automatically updates this table.
 
-<TuningBenchmark compare="esp32-s3,esp32-c3" />
+<TuningBenchmark overview family="esp32" />
 
 ---
 

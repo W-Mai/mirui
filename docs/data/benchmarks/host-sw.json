@@ -1,5 +1,6 @@
 {
   "chip": "aarch64-macos",
+  "family": "host",
   "hardware": {
     "arch": "aarch64",
     "buildProfile": "release",

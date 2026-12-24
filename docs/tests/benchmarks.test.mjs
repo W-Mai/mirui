@@ -1,33 +1,49 @@
 import { describe, expect, test } from 'bun:test';
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import {
   CATEGORY_TABS,
-  PROFILES,
-  SCENES_CATALOG,
+  buildMemoryWallMatrix,
   buildMirvmSections,
   buildRowsForLayer,
-  buildSameTierCompare,
+  buildSectionedRows,
+  buildTierLeaderboard,
+  createBenchmarkRegistry,
   expectedGoldenHash,
+  formatTierScore,
   getBaselineLayer,
+  getBestLayerForTier,
   getDefaultLayer,
   getProfile,
+  getSubmetricLabel,
+  groupLayersByTier,
+  resolveOverviewProfiles,
 } from '../.vitepress/theme/tuning-benchmark.mjs';
 
 const DOCS_DIR = resolve(import.meta.dir, '..');
+const DATA_DIR = resolve(DOCS_DIR, 'data/benchmarks');
 const PUBLIC_DIR = resolve(DOCS_DIR, 'public');
 
-describe('benchmark data integrity', () => {
+// Dynamically discover every JSON file in `docs/data/benchmarks/` just like Vite `import.meta.glob`.
+const rawDocs = readdirSync(DATA_DIR)
+  .filter((name) => name.endsWith('.json'))
+  .sort()
+  .map((name) => JSON.parse(readFileSync(resolve(DATA_DIR, name), 'utf8')));
+
+const REGISTRY = createBenchmarkRegistry(rawDocs);
+
+describe('dynamic benchmark registry & data integrity', () => {
   test('scenes.json catalog has 24 benchmarks, non-empty snippets, and all 57 golden PNGs on disk', () => {
-    expect(SCENES_CATALOG.schemaVersion).toBe(1);
-    expect(SCENES_CATALOG.scoreVersion).toBe(1);
-    expect(SCENES_CATALOG.benchmarks.length).toBe(24);
-    expect(SCENES_CATALOG.pillars.length).toBe(4);
-    const weightSum = SCENES_CATALOG.pillars.reduce((acc, p) => acc + p.weight, 0);
+    const catalog = REGISTRY.catalog;
+    expect(catalog.schemaVersion).toBe(1);
+    expect(catalog.scoreVersion).toBe(1);
+    expect(catalog.benchmarks.length).toBe(24);
+    expect(catalog.pillars.length).toBe(4);
+    const weightSum = catalog.pillars.reduce((acc, p) => acc + p.weight, 0);
     expect(Math.abs(weightSum - 1.0)).toBeLessThan(1e-6);
 
     let pngCount = 0;
-    for (const bench of SCENES_CATALOG.benchmarks) {
+    for (const bench of catalog.benchmarks) {
       expect(typeof bench.id).toBe('string');
       expect(bench.titleEn.length).toBeGreaterThan(0);
       expect(bench.titleZh.length).toBeGreaterThan(0);
@@ -48,12 +64,12 @@ describe('benchmark data integrity', () => {
     expect(pngCount).toBe(57);
   });
 
-  test('every device profile passes 100% golden fbHash verification and valid ScoreCard bounds', () => {
-    const specById = new Map(SCENES_CATALOG.benchmarks.map((b) => [b.id, b]));
-    for (const profileId of ['host-sw', 'esp32-c3', 'esp32-s3']) {
-      const profile = getProfile(profileId);
-      expect(profile).not.toBeNull();
+  test('every discovered device profile passes 100% golden fbHash verification and valid ScoreCard bounds', () => {
+    expect(REGISTRY.deviceProfiles.length).toBeGreaterThanOrEqual(3);
+    for (const profile of REGISTRY.deviceProfiles) {
       expect(profile.kind).toBe('device-profile');
+      expect(typeof profile.family).toBe('string');
+      expect(profile.family.length).toBeGreaterThan(0);
       expect(profile.layers.length).toBeGreaterThan(0);
 
       for (const layer of profile.layers) {
@@ -66,7 +82,7 @@ describe('benchmark data integrity', () => {
         expect(layer.results.length).toBeGreaterThanOrEqual(21);
 
         for (const res of layer.results) {
-          const spec = specById.get(res.id);
+          const spec = REGISTRY.specById.get(res.id);
           expect(spec).toBeDefined();
           expect(res.tier).toBe(layer.tier);
           expect(Number.isFinite(res.timing.avgUs)).toBe(true);
@@ -80,8 +96,13 @@ describe('benchmark data integrity', () => {
     }
   });
 
+  test('individual chip profiles stay self-contained without cross-chip coupling text', () => {
+    const s3Raw = readFileSync(resolve(DATA_DIR, 'esp32-s3.json'), 'utf8');
+    expect(s3Raw).not.toMatch(/esp32-?c3/i);
+  });
+
   test('mirvm-host profile exposes all 9 benchmark dimensions', () => {
-    const vmProfile = getProfile('mirvm-host');
+    const vmProfile = getProfile(REGISTRY, 'mirvm-host');
     expect(vmProfile).not.toBeNull();
     const sections = buildMirvmSections(vmProfile);
     expect(sections.length).toBe(9);
@@ -95,9 +116,76 @@ describe('benchmark data integrity', () => {
   });
 });
 
-describe('tier-honest comparison & view helpers', () => {
+describe('dynamic N-device overview & optimal-only selection', () => {
+  test('overview picks ONLY each device optimal layer, auto-discovers families, and scales to N devices', () => {
+    const espBoard = buildTierLeaderboard(REGISTRY, { family: 'esp32' });
+    expect(espBoard.activeTier).toBe('compact');
+    expect(espBoard.activeEntries.length).toBe(2);
+    expect(espBoard.activeEntries[0].chip).toBe('esp32-s3');
+    expect(espBoard.activeEntries[1].chip).toBe('esp32-c3');
+    expect(espBoard.activeEntries[0].score).toBeGreaterThan(espBoard.activeEntries[1].score);
+    // Verify optimal layer picked (not baseline!) for ESP32-C3: iram_hot (412) > default_flash (367).
+    expect(espBoard.activeEntries[1].layer.id).toBe('iram_hot');
+
+    // Dropping synthetic 3rd & 4th devices into the registry automatically populates leaderboards with zero code edits!
+    const s3Clone = structuredClone(getProfile(REGISTRY, 'esp32-s3'));
+    const syntheticP4 = {
+      ...s3Clone,
+      profileId: 'esp32-p4',
+      chip: 'esp32-p4',
+      family: 'esp32',
+      titleEn: 'ESP32-P4',
+      titleZh: 'ESP32-P4',
+      layers: s3Clone.layers.map((l) => ({
+        ...l,
+        scorecard: { ...l.scorecard, totalScore: l.scorecard.totalScore + 400 },
+      })),
+    };
+    const syntheticH7 = {
+      ...s3Clone,
+      profileId: 'stm32h743',
+      chip: 'stm32h743',
+      family: 'cortex-m',
+      titleEn: 'STM32H743',
+      titleZh: 'STM32H743',
+      layers: s3Clone.layers.map((l) => ({
+        ...l,
+        scorecard: { ...l.scorecard, totalScore: l.scorecard.totalScore + 150 },
+      })),
+    };
+    const extendedReg = createBenchmarkRegistry([...rawDocs, syntheticP4, syntheticH7]);
+    const allMcuBoard = buildTierLeaderboard(extendedReg, {});
+    expect(allMcuBoard.totalDiscoveredDevices).toBe(4);
+    expect(allMcuBoard.activeEntries.map((e) => e.profileId)).toEqual([
+      'esp32-p4',
+      'stm32h743',
+      'esp32-s3',
+      'esp32-c3',
+    ]);
+    // Family filter isolates ESP32 cleanly (3 chips: P4, S3, C3) without STM32H7.
+    const espOnly = resolveOverviewProfiles(extendedReg, { family: 'esp32' });
+    expect(espOnly.map((p) => p.profileId).sort()).toEqual(['esp32-c3', 'esp32-p4', 'esp32-s3']);
+    // Enabling host reference includes host-sw cleanly.
+    const withHost = resolveOverviewProfiles(extendedReg, { includeHost: true });
+    expect(withHost.some((p) => p.profileId === 'host-sw')).toBe(true);
+  });
+
+  test('groupLayersByTier separates viewport tiers from optimization steps cleanly', () => {
+    const s3 = getProfile(REGISTRY, 'esp32-s3');
+    const s3Groups = groupLayersByTier(REGISTRY, s3);
+    expect(s3Groups.length).toBe(2);
+    expect(s3Groups[0].tier).toBe('embedded');
+    expect(s3Groups[0].layers.length).toBe(6);
+    expect(s3Groups[0].layers[0].isBaseline).toBe(true);
+    expect(getBestLayerForTier(s3, 'embedded').id).toBe('full_iram_pie');
+    expect(s3Groups[1].tier).toBe('compact');
+    expect(s3Groups[1].layers.length).toBe(4);
+    expect(s3Groups[1].layers[0].isBaseline).toBe(true);
+    expect(getBestLayerForTier(s3, 'compact').id).toBe('compact_full_pie');
+  });
+
   test('getBaselineLayer never compares across different viewport tiers', () => {
-    const s3 = getProfile('esp32-s3');
+    const s3 = getProfile(REGISTRY, 'esp32-s3');
     for (const layer of s3.layers) {
       const base = getBaselineLayer(s3, layer);
       if (base) {
@@ -107,27 +195,38 @@ describe('tier-honest comparison & view helpers', () => {
     }
   });
 
-  test('buildSameTierCompare keeps native scorecards separate and compares only matching tiers', () => {
-    const cmp = buildSameTierCompare(['esp32-s3', 'esp32-c3']);
-    expect(cmp.nativeCards.length).toBe(2);
-    expect(cmp.nativeCards[0].layer.tier).toBe('embedded');
-    expect(cmp.nativeCards[1].layer.tier).toBe('compact');
-    expect(cmp.commonTier).toBe('compact');
-    expect(cmp.commonLayers.length).toBe(2);
-    for (const cl of cmp.commonLayers) {
-      expect(cl.layer.tier).toBe('compact');
-    }
-    expect(cmp.compareRows.length).toBe(21);
-    expect(getProfile('esp32-s3').layers.length).toBe(6);
-    expect(getProfile('esp32-c3').layers.length).toBe(2);
+  test('buildSectionedRows and buildMemoryWallMatrix expose all 21 items and translated labels', () => {
+    const s3 = getProfile(REGISTRY, 'esp32-s3');
+    const s3Primary = getDefaultLayer(s3);
+    const sectioned = buildSectionedRows(REGISTRY, s3, s3Primary, 'all');
+    expect(sectioned.totalCount).toBe(21);
+    expect(sectioned.sections.length).toBe(4);
+
+    const memRow = buildRowsForLayer(REGISTRY, s3, s3Primary, 'all').find(
+      (r) => r.id === 'diag_memory_wall',
+    );
+    expect(memRow?.memoryWall?.hasExt).toBe(true);
+    expect(memRow?.memoryWall?.hasSimd).toBe(true);
+    expect(memRow?.memoryWall?.rows.length).toBe(4);
+
+    const c3 = getProfile(REGISTRY, 'esp32-c3');
+    const c3Primary = getDefaultLayer(c3);
+    const c3Mem = buildMemoryWallMatrix(
+      c3Primary.results.find((r) => r.id === 'diag_memory_wall').submetrics,
+    );
+    expect(c3Mem.hasExt).toBe(false);
+    expect(c3Mem.hasSimd).toBe(false);
+    expect(formatTierScore(535, 'compact')).toBe('C-535');
+    expect(formatTierScore(176, 'embedded')).toBe('E-176');
+    expect(getSubmetricLabel('sram_fill_solid', true)).toBe('SRAM 纯色填充');
   });
 
   test('buildRowsForLayer covers every result across CATEGORY_TABS without duplicates', () => {
-    const c3 = getProfile('esp32-c3');
+    const c3 = getProfile(REGISTRY, 'esp32-c3');
     const layer = getDefaultLayer(c3);
     const seen = new Set();
     for (const tab of CATEGORY_TABS) {
-      for (const row of buildRowsForLayer(c3, layer, tab.id)) {
+      for (const row of buildRowsForLayer(REGISTRY, c3, layer, tab.id)) {
         expect(seen.has(row.id)).toBe(false);
         seen.add(row.id);
         expect(row.hashVerified).toBe(true);
@@ -146,7 +245,7 @@ describe('bilingual TuningBenchmark embedding symmetry', () => {
     'dynamic-modules.md',
   ];
 
-  test('EN and ZH pages embed matching <TuningBenchmark /> tags', () => {
+  test('EN and ZH pages embed matching <TuningBenchmark /> tags without hardcoded 2-device pairs', () => {
     const tagRe = /<TuningBenchmark\b[^>]*\/>/g;
     for (const rel of pairedPages) {
       const zhText = readFileSync(resolve(DOCS_DIR, 'zh', rel), 'utf8');
@@ -155,10 +254,9 @@ describe('bilingual TuningBenchmark embedding symmetry', () => {
       const enTags = enText.match(tagRe) || [];
       expect(zhTags.length).toBeGreaterThan(0);
       expect(enTags).toEqual(zhTags);
+      for (const tag of zhTags) {
+        expect(tag).not.toContain('compare=');
+      }
     }
-  });
-
-  test('every referenced profile in PROFILES is valid', () => {
-    expect(Object.keys(PROFILES).sort()).toEqual(['esp32-c3', 'esp32-s3', 'host-sw', 'mirvm-host']);
   });
 });

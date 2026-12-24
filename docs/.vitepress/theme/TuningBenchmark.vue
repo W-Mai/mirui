@@ -1,79 +1,112 @@
 <script setup>
 import { computed, ref, watch } from 'vue';
 import { useData, withBase } from 'vitepress';
+import { BENCHMARK_REGISTRY } from './benchmark-registry.mjs';
 import {
   CATEGORY_TABS,
   PHASE_KEYS,
   PILLAR_COLORS,
-  SCENES_CATALOG,
   buildMirvmSections,
-  buildRowsForLayer,
-  buildSameTierCompare,
+  buildSectionedRows,
+  buildTierLeaderboard,
   formatFps,
   formatNs,
   formatOpsPerSec,
   formatSpeedup,
   formatThroughput,
+  formatTierScore,
   formatUs,
   getBaselineLayer,
   getDefaultLayer,
+  getHwKeyLabel,
   getProfile,
+  getSubmetricLabel,
   getTierMeta,
+  groupLayersByTier,
 } from './tuning-benchmark.mjs';
 
 const props = defineProps({
-  profile: { type: String, default: '' },
+  overview: { type: Boolean, default: false },
+  family: { type: String, default: '' },
   compare: { type: String, default: '' },
+  profile: { type: String, default: '' },
   defaultLayer: { type: String, default: '' },
-  defaultTab: { type: String, default: 'composite' },
+  defaultTab: { type: String, default: 'all' },
 });
 
 const { lang } = useData();
 const isZh = computed(() => !String(lang.value || '').toLowerCase().startsWith('en'));
+const t = (zh, en) => (isZh.value ? zh : en);
 
-const isCompareMode = computed(() => Boolean(props.compare && props.compare.trim()));
-const activeProfile = computed(() => (props.profile ? getProfile(props.profile) : null));
+const catalog = BENCHMARK_REGISTRY.catalog;
+const isOverviewMode = computed(() => props.overview || Boolean(props.compare && props.compare.trim()));
+const activeProfile = computed(() => (props.profile ? getProfile(BENCHMARK_REGISTRY, props.profile) : null));
 const isMirvmMode = computed(() => activeProfile.value?.kind === 'mirvm-host');
 
-// Device profile state
-const selectedLayerId = ref(props.defaultLayer || '');
+// ---------------------------------------------------------------------------
+// Single-Device Profile State (Tier & Optimization Steps cleanly separated)
+// ---------------------------------------------------------------------------
+const tierGroups = computed(() => groupLayersByTier(BENCHMARK_REGISTRY, activeProfile.value));
+const selectedTierId = ref('');
+const selectedLayerId = ref('');
+
 watch(
   () => [props.profile, props.defaultLayer],
   () => {
     const def = getDefaultLayer(activeProfile.value, props.defaultLayer);
-    selectedLayerId.value = def ? def.id : '';
+    selectedTierId.value = def?.tier || tierGroups.value[0]?.tier || '';
+    selectedLayerId.value = def?.id || '';
   },
   { immediate: true },
 );
 
+const activeTierGroup = computed(
+  () => tierGroups.value.find((g) => g.tier === selectedTierId.value) || tierGroups.value[0] || null,
+);
+
+const selectTier = (tierId) => {
+  selectedTierId.value = tierId;
+  const grp = tierGroups.value.find((g) => g.tier === tierId);
+  if (grp?.defaultLayer) {
+    selectedLayerId.value = grp.defaultLayer.id;
+  }
+};
+
 const activeLayer = computed(() => {
   if (!activeProfile.value || activeProfile.value.kind !== 'device-profile') return null;
-  return getDefaultLayer(activeProfile.value, selectedLayerId.value);
+  const grp = activeTierGroup.value;
+  if (!grp) return getDefaultLayer(activeProfile.value, selectedLayerId.value);
+  return grp.layers.find((l) => l.id === selectedLayerId.value) || grp.defaultLayer || grp.layers[0];
 });
 
 const baselineLayer = computed(() => getBaselineLayer(activeProfile.value, activeLayer.value));
-const activeTierMeta = computed(() => (activeLayer.value ? getTierMeta(activeLayer.value.tier) : null));
+const activeTierMeta = computed(() =>
+  activeLayer.value ? getTierMeta(BENCHMARK_REGISTRY, activeLayer.value.tier) : null,
+);
 
-const activeTab = ref(props.defaultTab || 'composite');
-const metricMode = ref('latency'); // 'latency' | 'fps' | 'throughput'
+const activeTab = ref(props.defaultTab || 'all');
+const displayMode = ref('fps'); // 'fps' | 'latency'
 const percentileMode = ref('avg'); // 'avg' | 'p95' | 'p99'
-const detailMode = ref('phases'); // 'phases' | 'baseline'
 const expandedIds = ref(new Set());
 const showDirtyOverlay = ref(true);
 const copiedId = ref('');
 
-const rows = computed(() => {
-  if (!activeProfile.value || !activeLayer.value) return [];
-  return buildRowsForLayer(activeProfile.value, activeLayer.value, activeTab.value);
+const sectioned = computed(() =>
+  buildSectionedRows(BENCHMARK_REGISTRY, activeProfile.value, activeLayer.value, activeTab.value),
+);
+
+const baselinePillarById = computed(() => {
+  const map = new Map();
+  for (const p of baselineLayer.value?.scorecard?.pillars || []) {
+    map.set(p.id, p);
+  }
+  return map;
 });
 
-const layerScoreDeltaPct = (layer) => {
-  const base = getBaselineLayer(activeProfile.value, layer);
-  if (!base) return null;
-  const a = Number(base.scorecard?.totalScore || 0);
-  const b = Number(layer.scorecard?.totalScore || 0);
-  if (a <= 0 || b <= 0) return null;
-  return ((b - a) / a) * 100;
+const pillarDeltaPct = (pillar) => {
+  const base = baselinePillarById.value.get(pillar.id);
+  if (!base || !base.score) return null;
+  return ((pillar.score - base.score) / base.score) * 100;
 };
 
 const toggleExpand = (id) => {
@@ -96,28 +129,32 @@ const copySnippet = async (row) => {
   }
 };
 
-const rowTimingValue = (row) => {
-  const t = row.result?.timing;
-  if (!t) return '—';
-  if (percentileMode.value === 'p95') return formatUs(t.p95Us);
-  if (percentileMode.value === 'p99') return formatUs(t.p99Us);
-  return formatUs(t.avgUs);
+const rowLatencyText = (row) => {
+  const tm = row.result?.timing;
+  if (!tm) return '—';
+  if (percentileMode.value === 'p95') return formatUs(tm.p95Us);
+  if (percentileMode.value === 'p99') return formatUs(tm.p99Us);
+  return formatUs(tm.avgUs);
 };
 
 const rowPrimaryMetric = (row) => {
-  if (metricMode.value === 'fps') return formatFps(row.result?.timing?.fps);
-  if (metricMode.value === 'throughput') return formatThroughput(row.result?.throughput);
-  return rowTimingValue(row);
+  if (displayMode.value === 'latency') return rowLatencyText(row);
+  if (row.category === 'vm_parity' || row.category === 'diagnostics' || row.category === 'core_ecs') {
+    return formatThroughput(row.result?.throughput);
+  }
+  return formatFps(row.result?.timing?.fps);
 };
 
 const rowSecondaryMetric = (row) => {
-  if (metricMode.value === 'latency') {
-    if (row.category === 'vm_parity' || row.category === 'diagnostics') {
+  const tm = row.result?.timing;
+  if (!tm) return '';
+  if (displayMode.value === 'latency') {
+    if (row.category === 'vm_parity' || row.category === 'diagnostics' || row.category === 'core_ecs') {
       return formatThroughput(row.result?.throughput);
     }
-    return formatFps(row.result?.timing?.fps);
+    return formatFps(tm.fps);
   }
-  return rowTimingValue(row);
+  return `${formatUs(tm.avgUs)} · P99 ${formatUs(tm.p99Us)}`;
 };
 
 const formatSubmetricVal = (sm) => {
@@ -130,139 +167,277 @@ const formatSubmetricVal = (sm) => {
   return `${v.toFixed(2)} ${sm.unit}`;
 };
 
-// Compare mode state
-const compareIds = computed(() =>
-  String(props.compare || '')
+const formatMpix = (val) => {
+  if (val === null || val === undefined || !Number.isFinite(Number(val))) return '—';
+  const n = Number(val);
+  return n >= 100 ? `${n.toFixed(1)} MPix/s` : `${n.toFixed(2)} MPix/s`;
+};
+
+// ---------------------------------------------------------------------------
+// Dynamic N-Device Overview Leaderboard State (Optimal-Only)
+// ---------------------------------------------------------------------------
+const explicitIds = computed(() => {
+  const list = String(props.compare || '')
     .split(',')
     .map((s) => s.trim())
-    .filter(Boolean),
-);
-const compareData = computed(() => buildSameTierCompare(compareIds.value));
-const compareTab = ref('composite');
-const filteredCompareRows = computed(() => {
-  const tab = CATEGORY_TABS.find((t) => t.id === compareTab.value);
-  const allowed = tab ? new Set(tab.categories) : null;
-  return (compareData.value.compareRows || []).filter(
-    (r) => !allowed || allowed.has(r.category),
-  );
+    .filter(Boolean);
+  return list.length ? list : null;
 });
 
-// mirvm-host mode state
+const overviewTier = ref('');
+const overviewTab = ref('all');
+const overviewDisplay = ref('fps'); // 'fps' | 'latency'
+const includeHostRef = ref(false);
+
+const board = computed(() =>
+  buildTierLeaderboard(BENCHMARK_REGISTRY, {
+    family: props.family,
+    includeHost: includeHostRef.value,
+    explicitIds: explicitIds.value,
+    selectedTier: overviewTier.value,
+  }),
+);
+
+watch(
+  () => [props.family, props.compare],
+  () => {
+    overviewTier.value = '';
+  },
+  { immediate: true },
+);
+
+const overviewSectioned = computed(() => {
+  const allRows = board.value.rows || [];
+  const sections = CATEGORY_TABS.map((tab) => {
+    const allowed = new Set(tab.categories);
+    const items = allRows.filter((r) => allowed.has(r.category));
+    return { ...tab, count: items.length, items };
+  }).filter((sec) => sec.count > 0);
+  const visible =
+    overviewTab.value === 'all' ? sections : sections.filter((s) => s.id === overviewTab.value);
+  return { totalCount: allRows.length, sections, visible };
+});
+
+const DEVICE_COLORS = ['#3b82f6', '#10b981', '#f59e0b', '#8b5cf6', '#ec4899', '#06b6d4', '#f97316', '#84cc16'];
+const deviceColor = (idx) => DEVICE_COLORS[idx % DEVICE_COLORS.length];
+
+// ---------------------------------------------------------------------------
+// mirvm-host 9-Dimension Suite State
+// ---------------------------------------------------------------------------
 const mirvmSections = computed(() => buildMirvmSections(activeProfile.value));
 const activeMirvmSection = ref('all');
 const visibleMirvmSections = computed(() => {
   if (activeMirvmSection.value === 'all') return mirvmSections.value;
   return mirvmSections.value.filter((s) => s.id === activeMirvmSection.value);
 });
-
-const tierBadgeText = (tierId) => {
-  const meta = getTierMeta(tierId);
-  if (!meta) return tierId;
-  return `${meta.label}`;
-};
-
-const labelText = (zh, en) => (isZh.value ? zh : en);
 </script>
 
 <template>
   <!-- =================================================================== -->
-  <!-- MODE 1: Tier-Honest Multi-Chip Compare                              -->
+  <!-- MODE 1: Dynamic N-Device Optimal-State Leaderboard                  -->
   <!-- =================================================================== -->
-  <div v-if="isCompareMode" class="mirui-tool-card mirui-bench-root">
+  <div v-if="isOverviewMode" class="mirui-tool-card mirui-bench-root">
     <div class="mirui-bench-head">
       <div>
         <div class="mirui-bench-eyebrow">
-          mirui Bench · Score v{{ SCENES_CATALOG.scoreVersion }} · v{{ SCENES_CATALOG.miruiVersion }}
+          mirui Bench · Score v{{ catalog.scoreVersion }} · v{{ catalog.miruiVersion }} ·
+          {{ t(`已收录 ${board.totalDiscoveredDevices} 台设备`, `${board.totalDiscoveredDevices} devices loaded`) }}
         </div>
         <h3 class="mirui-bench-title">
-          {{ labelText('跨芯片实机基准总览（分档评分 + 同口径对比）', 'Cross-Chip Silicon Benchmark Overview (Tier-Scoped & Same-Tier Compare)') }}
+          {{
+            family
+              ? t(`${family.toUpperCase()} 平台最优性能总览`, `${family.toUpperCase()} Optimal Performance Overview`)
+              : t('跨设备最优性能总览（自动汇总数据目录）', 'Cross-Device Optimal Performance Overview')
+          }}
         </h3>
       </div>
-      <span class="mirui-bench-pill mirui-bench-pill-verified">
-        ✓ {{ labelText('全项 FNV-64 帧缓冲比特一致', '100% FNV-64 Bit-Exact Verified') }}
-      </span>
-    </div>
-
-    <!-- Native-Tier Scorecards (never mixed on a single bar) -->
-    <div class="mirui-bench-native-grid">
-      <div
-        v-for="card in compareData.nativeCards"
-        :key="card.profileId"
-        class="mirui-bench-native-card"
-      >
-        <div class="mirui-bench-native-top">
-          <div>
-            <div class="mirui-bench-native-chip">{{ isZh ? card.titleZh : card.titleEn }}</div>
-            <div class="mirui-bench-native-layer">
-              {{ isZh ? card.layer?.labelZh : card.layer?.labelEn }}
-            </div>
-          </div>
-          <span class="mirui-bench-tier-badge">
-            {{ tierBadgeText(card.layer?.tier) }}
-          </span>
-        </div>
-
-        <div class="mirui-bench-score-row">
-          <div class="mirui-bench-score-big">
-            <span class="mirui-bench-score-num">{{ card.layer?.scorecard?.totalScore ?? '—' }}</span>
-            <span class="mirui-bench-score-unit">{{ labelText('档位总分', 'Tier Score') }}</span>
-          </div>
-          <div class="mirui-bench-stab-box">
-            <span class="mirui-bench-stab-label">{{ labelText('稳定性', 'Stability') }}</span>
-            <span class="mirui-bench-stab-val">{{ card.layer?.scorecard?.stability ?? '—' }}<small>/100</small></span>
-          </div>
-        </div>
-
-        <div class="mirui-bench-pillars-mini">
-          <div
-            v-for="p in card.layer?.scorecard?.pillars || []"
-            :key="p.id"
-            class="mirui-bench-pillar-mini"
-          >
-            <div class="mirui-bench-pillar-mini-head">
-              <span>{{ isZh ? p.labelZh : p.labelEn }}</span>
-              <strong>{{ p.score }}</strong>
-            </div>
-            <div class="mirui-bench-bar-track">
-              <div
-                class="mirui-bench-bar-fill"
-                :style="{
-                  width: `${Math.min(100, Math.max(4, (p.score / 1000) * 100))}%`,
-                  background: PILLAR_COLORS[p.id] || '#3b82f6',
-                }"
-              />
-            </div>
-          </div>
-        </div>
+      <div class="mirui-bench-head-badges">
+        <button
+          v-if="board.hasHostProfile"
+          type="button"
+          class="mirui-bench-host-toggle"
+          :class="{ active: includeHostRef }"
+          @click="includeHostRef = !includeHostRef"
+        >
+          {{ includeHostRef ? t('隐藏宿主机参考', 'Hide Host SW') : t('+ 宿主机软件参考', '+ Host SW Ref') }}
+        </button>
+        <span class="mirui-bench-scale-pill">
+          {{ t('1,000 = 稳跑 60 FPS 参考线', '1,000 = 60 FPS reference') }}
+        </span>
+        <span class="mirui-bench-pill-verified" :title="t('实机帧缓冲与宿主机参考逐像素 64 位 FNV-1a 哈希一致', '64-bit FNV-1a framebuffer hash matches host reference bit-for-bit')">
+          ✓ {{ t('全项逐像素校验一致', '100% Bit-Exact Pixels') }}
+        </span>
       </div>
     </div>
 
-    <div class="mirui-bench-honesty-note">
+    <!-- Step 1: Viewport Tier Switcher (Dynamically discovered from loaded JSON profiles) -->
+    <div class="mirui-bench-tier-switcher">
+      <button
+        v-for="ts in board.tierStats"
+        :key="ts.tier"
+        type="button"
+        class="mirui-bench-tier-tab"
+        :class="{ active: board.activeTier === ts.tier }"
+        @click="overviewTier = ts.tier"
+      >
+        <div class="mirui-bench-tier-tab-top">
+          <strong>{{ ts.meta?.label || ts.tier }}</strong>
+          <span class="mirui-bench-mini-tag" :class="ts.isCommon ? 'ok' : 'info'">
+            {{ t(`${ts.supportedCount} / ${ts.totalDevices} 设备`, `${ts.supportedCount}/${ts.totalDevices} devices`) }}
+          </span>
+        </div>
+        <span class="mirui-bench-tier-tab-sub">
+          {{ isZh ? ts.desc?.shortZh : ts.desc?.shortEn }}
+        </span>
+      </button>
+    </div>
+
+    <!-- Generic data-driven notice if some devices do not publish this tier -->
+    <div v-if="board.missingEntries.length" class="mirui-bench-honesty-note">
       {{
-        labelText(
-          '注：不同档位分辨率像素量相差 7.9×（360×360 vs 128×128），各芯片主档位总分独立计分；下方横向对比表严格锁定同一分辨率与同一套输入脚本。',
-          'Note: Embedded (360×360) renders 7.9× more pixels than Compact (128×128), so native tier scores are scoped independently. The table below compares identical workloads on the same viewport tier.'
+        t(
+          `${board.missingEntries.map(e => e.chip.toUpperCase()).join('、')} 未收录 ${board.activeTierMeta?.label} 档位数据，切换上方其他档位可查看对应设备成绩。`,
+          `${board.missingEntries.map(e => e.chip.toUpperCase()).join(', ')} has no ${board.activeTierMeta?.label} profile; switch tiers above to view its results.`
         )
       }}
     </div>
 
-    <!-- Same-Tier Apples-to-Apples Table -->
-    <div v-if="compareData.commonTier && compareData.compareRows.length" class="mirui-bench-same-tier">
-      <div class="mirui-bench-toolbar">
-        <div class="mirui-bench-same-label">
-          <strong>{{ labelText('同口径横向实测：', 'Apples-to-Apples Same-Tier:') }}</strong>
-          <span class="mirui-bench-tier-badge">{{ tierBadgeText(compareData.commonTier) }}</span>
+    <!-- Optimal-State Total Score Leaderboard (Ranked Descending, Scales 1..N Devices) -->
+    <div class="mirui-bench-card-panel">
+      <div class="mirui-bench-panel-head">
+        <span>
+          {{ t(`最优调优总分排行 · ${board.activeTierMeta?.label}`, `Optimal Tuned Score · ${board.activeTierMeta?.label}`) }}
+        </span>
+        <span class="mirui-bench-panel-hint">
+          {{ t('每台设备仅展示该档位最优调优状态；调优过程阶梯见各芯片子页', 'Best tuned layer per device; step-by-step ladders live on each chip page') }}
+        </span>
+      </div>
+      <div class="mirui-bench-score-bars">
+        <div
+          v-for="(entry, idx) in board.activeEntries"
+          :key="entry.profileId"
+          class="mirui-bench-score-bar-row"
+        >
+          <div class="mirui-bench-score-bar-meta">
+            <div class="mirui-bench-score-bar-name">
+              <span class="mirui-bench-rank-num">#{{ entry.rank }}</span>
+              <i class="mirui-bench-chip-dot" :style="{ background: deviceColor(idx) }" />
+              <strong>{{ isZh ? entry.titleZh : entry.titleEn }}</strong>
+            </div>
+            <div class="mirui-bench-score-bar-vals">
+              <strong class="mirui-bench-score-code">{{ formatTierScore(entry.score, board.activeTier) }}</strong>
+              <span class="mirui-bench-mini-tag ok">
+                {{ t('稳定度', 'Stability') }} {{ entry.stability }}/100
+              </span>
+            </div>
+          </div>
+          <div class="mirui-bench-hbar-track">
+            <div
+              class="mirui-bench-hbar-fill"
+              :style="{ width: `${entry.scoreBarPct}%`, background: deviceColor(idx) }"
+            />
+          </div>
         </div>
+      </div>
+    </div>
+
+    <!-- Dual Visual Charts: 4 Pillars + Real-World Composite UI FPS -->
+    <div class="mirui-bench-charts-grid">
+      <div class="mirui-bench-card-panel">
+        <div class="mirui-bench-panel-head">
+          <span>{{ t('四大能力维度得分', '4 Core Pillar Scores') }}</span>
+          <span class="mirui-bench-panel-hint">1,000 = 60 FPS</span>
+        </div>
+        <div class="mirui-bench-grouped-bars">
+          <div v-for="p in board.pillars" :key="p.id" class="mirui-bench-group-item">
+            <div class="mirui-bench-group-label">
+              <span>{{ isZh ? p.labelZh : p.labelEn }}</span>
+              <small>{{ Math.round(p.weight * 100) }}%</small>
+            </div>
+            <div class="mirui-bench-group-tracks">
+              <div
+                v-for="(bar, idx) in p.bars"
+                :key="bar.profileId"
+                class="mirui-bench-subbar-row"
+              >
+                <span class="mirui-bench-subbar-chip">{{ bar.chip.toUpperCase() }}</span>
+                <div class="mirui-bench-subbar-track">
+                  <div
+                    class="mirui-bench-subbar-fill"
+                    :style="{ width: `${bar.pct}%`, background: deviceColor(idx) }"
+                  />
+                </div>
+                <strong class="mirui-bench-subbar-val">{{ bar.score }}</strong>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div class="mirui-bench-card-panel">
+        <div class="mirui-bench-panel-head">
+          <span>{{ t('综合应用实测帧率（FPS）', 'Composite UI Frame Rate (FPS)') }}</span>
+          <span class="mirui-bench-panel-hint">{{ t('虚线：30 / 60 FPS 流畅线', 'Dashed: 30 / 60 FPS') }}</span>
+        </div>
+        <div class="mirui-bench-grouped-bars">
+          <div v-for="cb in board.compositeBars" :key="cb.id" class="mirui-bench-group-item">
+            <div class="mirui-bench-group-label">
+              <span>{{ isZh ? cb.spec?.titleZh : cb.spec?.titleEn }}</span>
+            </div>
+            <div class="mirui-bench-group-tracks">
+              <div
+                v-for="(bar, idx) in cb.bars"
+                :key="bar.profileId"
+                class="mirui-bench-subbar-row"
+              >
+                <span class="mirui-bench-subbar-chip">{{ bar.chip.toUpperCase() }}</span>
+                <div class="mirui-bench-subbar-track with-guides">
+                  <span class="mirui-bench-guide-line" :style="{ left: `${cb.line30Pct}%` }" title="30 FPS" />
+                  <span class="mirui-bench-guide-line" :style="{ left: `${cb.line60Pct}%` }" title="60 FPS" />
+                  <div
+                    class="mirui-bench-subbar-fill"
+                    :style="{ width: `${bar.pct}%`, background: deviceColor(idx) }"
+                  />
+                </div>
+                <strong class="mirui-bench-subbar-val">{{ bar.fps >= 1000 ? `${(bar.fps / 1000).toFixed(1)}k` : bar.fps.toFixed(1) }}</strong>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Complete N-Device Aligned Benchmark Matrix -->
+    <div v-if="overviewSectioned.totalCount" class="mirui-bench-same-tier">
+      <div class="mirui-bench-toolbar">
         <div class="mirui-bench-tabs">
           <button
-            v-for="tab in CATEGORY_TABS"
-            :key="tab.id"
             type="button"
             class="mirui-bench-tab"
-            :class="{ active: compareTab === tab.id }"
-            @click="compareTab = tab.id"
+            :class="{ active: overviewTab === 'all' }"
+            @click="overviewTab = 'all'"
           >
-            {{ isZh ? tab.labelZh : tab.labelEn }}
+            {{ t('全部', 'All') }} <span class="mirui-bench-count">{{ overviewSectioned.totalCount }}</span>
+          </button>
+          <button
+            v-for="sec in overviewSectioned.sections"
+            :key="sec.id"
+            type="button"
+            class="mirui-bench-tab"
+            :class="{ active: overviewTab === sec.id }"
+            @click="overviewTab = sec.id"
+          >
+            {{ isZh ? sec.labelZh : sec.labelEn }}
+            <span class="mirui-bench-count">{{ sec.count }}</span>
+          </button>
+        </div>
+
+        <div class="mirui-bench-seg">
+          <button type="button" :class="{ active: overviewDisplay === 'fps' }" @click="overviewDisplay = 'fps'">
+            {{ t('帧率 / 吞吐', 'FPS / Rate') }}
+          </button>
+          <button type="button" :class="{ active: overviewDisplay === 'latency' }" @click="overviewDisplay = 'latency'">
+            {{ t('耗时 (Avg / P99)', 'Latency') }}
           </button>
         </div>
       </div>
@@ -271,37 +446,62 @@ const labelText = (zh, en) => (isZh.value ? zh : en);
         <table class="mirui-bench-table">
           <thead>
             <tr>
-              <th>{{ labelText('基准项', 'Benchmark') }}</th>
-              <th v-for="cl in compareData.commonLayers" :key="cl.profileId" class="num">
-                {{ cl.chip.toUpperCase() }}
-                <small class="mirui-bench-th-sub">{{ isZh ? cl.layer?.labelZh : cl.layer?.labelEn }}</small>
+              <th>{{ t('标准基准项', 'Standard Benchmark') }}</th>
+              <th v-for="(entry, idx) in board.activeEntries" :key="entry.profileId" class="num">
+                <i class="mirui-bench-chip-dot" :style="{ background: deviceColor(idx) }" />
+                {{ entry.chip.toUpperCase() }}
+                <small class="mirui-bench-th-sub">{{ formatTierScore(entry.score, board.activeTier) }}</small>
               </th>
-              <th class="num">{{ labelText('相对倍率', 'Ratio') }}</th>
             </tr>
           </thead>
           <tbody>
-            <tr v-for="row in filteredCompareRows" :key="row.id">
-              <td>
-                <div class="mirui-bench-cell-title">{{ isZh ? row.spec?.titleZh : row.spec?.titleEn }}</div>
-                <code class="mirui-bench-cell-id">{{ row.id }}</code>
-              </td>
-              <td v-for="entry in row.entries" :key="entry.profileId" class="num">
-                <div class="mirui-bench-cell-val">{{ formatUs(entry.result?.timing?.avgUs) }}</div>
-                <div class="mirui-bench-cell-sub">
-                  {{
-                    row.category === 'vm_parity' || row.category === 'diagnostics'
-                      ? formatThroughput(entry.result?.throughput)
-                      : formatFps(entry.result?.timing?.fps)
-                  }}
-                </div>
-              </td>
-              <td class="num">
-                <span v-if="row.ratio" class="mirui-bench-ratio-badge" :class="{ fast: row.ratio >= 1.05 }">
-                  {{ row.ratio.toFixed(2) }}×
-                </span>
-                <span v-else>—</span>
-              </td>
-            </tr>
+            <template v-for="sec in overviewSectioned.visible" :key="sec.id">
+              <tr class="mirui-bench-sec-row">
+                <td :colspan="board.activeEntries.length + 1">
+                  <strong>{{ isZh ? sec.labelZh : sec.labelEn }}</strong>
+                  <span class="mirui-bench-sec-desc"> · {{ isZh ? sec.descZh : sec.descEn }}</span>
+                </td>
+              </tr>
+              <tr v-for="row in sec.items" :key="row.id">
+                <td>
+                  <div class="mirui-bench-cell-title">{{ isZh ? row.spec?.titleZh : row.spec?.titleEn }}</div>
+                  <div class="mirui-bench-cell-sub">{{ isZh ? row.spec?.summaryZh : row.spec?.summaryEn }}</div>
+                </td>
+                <td
+                  v-for="cell in row.cells"
+                  :key="cell.profileId"
+                  class="num"
+                  :class="{ 'is-fastest': cell.isFastest }"
+                >
+                  <template v-if="cell.result">
+                    <template v-if="overviewDisplay === 'fps'">
+                      <div class="mirui-bench-cell-val">
+                        {{
+                          row.category === 'vm_parity' || row.category === 'diagnostics' || row.category === 'core_ecs'
+                            ? formatThroughput(cell.result.throughput)
+                            : formatFps(cell.result.timing?.fps)
+                        }}
+                      </div>
+                      <div class="mirui-bench-cell-sub">
+                        {{ formatUs(cell.result.timing?.avgUs) }} · P99 {{ formatUs(cell.result.timing?.p99Us) }}
+                      </div>
+                    </template>
+                    <template v-else>
+                      <div class="mirui-bench-cell-val">{{ formatUs(cell.result.timing?.avgUs) }}</div>
+                      <div class="mirui-bench-cell-sub">
+                        P99 {{ formatUs(cell.result.timing?.p99Us) }} ·
+                        {{
+                          row.category === 'vm_parity' || row.category === 'diagnostics' || row.category === 'core_ecs'
+                            ? formatThroughput(cell.result.throughput)
+                            : formatFps(cell.result.timing?.fps)
+                        }}
+                      </div>
+                    </template>
+                  </template>
+                  <template v-else>—</template>
+                </td>
+              </tr>
+            </template>
           </tbody>
         </table>
       </div>
@@ -318,11 +518,11 @@ const labelText = (zh, en) => (isZh.value ? zh : en);
           mirvm · {{ activeProfile.hostArch }} {{ activeProfile.hostOs }} · {{ activeProfile.buildProfile }} · v{{ activeProfile.miruiVersion }}
         </div>
         <h3 class="mirui-bench-title">
-          {{ labelText('mirvm 9 维性能与压力基准（宿主机实测）', 'mirvm 9-Dimension Performance & Stress Benchmarks (Host)') }}
+          {{ t('mirvm 9 维性能与压力基准（宿主机实测）', 'mirvm 9-Dimension Performance & Stress Benchmarks (Host)') }}
         </h3>
       </div>
-      <span class="mirui-bench-pill mirui-bench-pill-verified">
-        ✓ {{ labelText('mirui-test-support 堆分配精确计数', 'Exact Alloc Tracking') }}
+      <span class="mirui-bench-pill-verified">
+        ✓ {{ t('mirui-test-support 堆分配精确计数', 'Exact Alloc Tracking') }}
       </span>
     </div>
 
@@ -333,7 +533,7 @@ const labelText = (zh, en) => (isZh.value ? zh : en);
         :class="{ active: activeMirvmSection === 'all' }"
         @click="activeMirvmSection = 'all'"
       >
-        {{ labelText('全部 9 维', 'All 9 Dimensions') }}
+        {{ t('全部 9 维', 'All 9 Dimensions') }}
       </button>
       <button
         v-for="sec in mirvmSections"
@@ -353,13 +553,13 @@ const labelText = (zh, en) => (isZh.value ? zh : en);
         <table class="mirui-bench-table">
           <thead>
             <tr>
-              <th>{{ labelText('测试项', 'Case') }}</th>
+              <th>{{ t('测试项', 'Case') }}</th>
               <th class="num">Avg</th>
               <th class="num">P50</th>
               <th class="num">P95</th>
               <th class="num">P99</th>
-              <th class="num">{{ labelText('吞吐', 'Ops/s') }}</th>
-              <th>{{ labelText('备注与不变量', 'Notes & Invariants') }}</th>
+              <th class="num">{{ t('吞吐', 'Ops/s') }}</th>
+              <th>{{ t('备注与不变量', 'Notes & Invariants') }}</th>
             </tr>
           </thead>
           <tbody>
@@ -385,61 +585,121 @@ const labelText = (zh, en) => (isZh.value ? zh : en);
   </div>
 
   <!-- =================================================================== -->
-  <!-- MODE 3: Single Device Profile (Interactive Optimization Layers)     -->
+  <!-- MODE 3: Single Device Profile (Self-Contained, Tier + Tuning Ladder)-->
   <!-- =================================================================== -->
-  <div v-else-if="activeProfile && activeLayer" class="mirui-tool-card mirui-bench-root">
-    <!-- Hero Scorecard -->
+  <div v-else-if="activeProfile && activeLayer && activeTierGroup" class="mirui-tool-card mirui-bench-root">
     <div class="mirui-bench-hero">
       <div class="mirui-bench-hero-left">
         <div class="mirui-bench-eyebrow">
-          mirui Bench · Score v{{ SCENES_CATALOG.scoreVersion }} · v{{ activeProfile.miruiVersion }}
+          mirui Bench · Score v{{ catalog.scoreVersion }} · v{{ activeProfile.miruiVersion }}
         </div>
         <h3 class="mirui-bench-title">
           {{ isZh ? activeProfile.titleZh : activeProfile.titleEn }}
         </h3>
         <div class="mirui-bench-hw-chips">
           <span v-for="(val, key) in activeProfile.hardware || {}" :key="key" class="mirui-bench-hw-chip">
-            <strong>{{ key }}:</strong> {{ val }}
+            <strong>{{ getHwKeyLabel(key, isZh) }}:</strong> {{ val }}
           </span>
         </div>
       </div>
 
       <div class="mirui-bench-hero-score">
-        <span class="mirui-bench-tier-badge">{{ tierBadgeText(activeLayer.tier) }}</span>
-        <div class="mirui-bench-score-num">{{ activeLayer.scorecard?.totalScore ?? '—' }}</div>
-        <div class="mirui-bench-hero-sub">
-          <span>mirui Score v1</span>
-          <span class="mirui-bench-stab-pill">
-            {{ labelText('稳定性', 'Stability') }} {{ activeLayer.scorecard?.stability ?? '—' }}/100
-          </span>
+        <span class="mirui-bench-tier-badge">{{ activeTierMeta?.label || activeLayer.tier }}</span>
+        <div class="mirui-bench-score-num">
+          {{ formatTierScore(activeLayer.scorecard?.totalScore, activeLayer.tier) }}
         </div>
+        <div class="mirui-bench-hero-ruler">
+          {{ t('1,000 = 稳跑 60 FPS 参考线', '1,000 = 60 FPS reference') }}
+        </div>
+        <span class="mirui-bench-stab-pill">
+          {{ t('帧率稳定度', 'Frame Stability') }} {{ activeLayer.scorecard?.stability ?? '—' }}/100
+        </span>
       </div>
     </div>
 
-    <!-- Optimization Layer Selector Pills -->
-    <div class="mirui-bench-layer-pills">
+    <!-- Step 1: Separated Screen Resolution Tier Selector (only when this device records >1 tier) -->
+    <div v-if="tierGroups.length > 1" class="mirui-bench-tier-switcher">
       <button
-        v-for="layer in activeProfile.layers"
-        :key="layer.id"
+        v-for="grp in tierGroups"
+        :key="grp.tier"
         type="button"
-        class="mirui-bench-layer-pill"
-        :class="{ active: activeLayer.id === layer.id }"
-        @click="selectedLayerId = layer.id"
+        class="mirui-bench-tier-tab"
+        :class="{ active: activeTierGroup.tier === grp.tier }"
+        @click="selectTier(grp.tier)"
       >
-        <span class="mirui-bench-layer-label">{{ isZh ? layer.labelZh : layer.labelEn }}</span>
-        <span class="mirui-bench-layer-score">{{ layer.scorecard?.totalScore }}</span>
-        <span
-          v-if="layerScoreDeltaPct(layer) !== null"
-          class="mirui-bench-layer-delta"
-          :class="{ pos: layerScoreDeltaPct(layer) > 0.5 }"
-        >
-          {{ layerScoreDeltaPct(layer) >= 0 ? '+' : '' }}{{ layerScoreDeltaPct(layer).toFixed(0) }}%
+        <div class="mirui-bench-tier-tab-top">
+          <strong>{{ grp.meta?.label || grp.tier }}</strong>
+          <span class="mirui-bench-mini-tag info">
+            {{
+              grp.layers.length > 1
+                ? t(`${grp.layers.length} 级调优阶梯`, `${grp.layers.length} tuning steps`)
+                : formatTierScore(grp.defaultLayer?.scorecard?.totalScore, grp.tier)
+            }}
+          </span>
+        </div>
+        <span class="mirui-bench-tier-tab-sub">
+          {{ isZh ? grp.desc?.shortZh : grp.desc?.shortEn }}
         </span>
       </button>
     </div>
 
-    <!-- Active Layer Build Context & Notes -->
-    <div v-if="activeLayer.notesZh || activeLayer.buildFlags" class="mirui-bench-layer-meta">
+    <!-- Step 2: Interactive Optimization Step Ladder Chart (within active tier ONLY) -->
+    <div v-if="activeTierGroup.layers.length > 1" class="mirui-bench-card-panel">
+      <div class="mirui-bench-panel-head">
+        <span>
+          {{ t(`调优进阶阶梯 · 点击任意一层查看明细（${activeTierMeta?.label}）`, `Optimization Ladder · Click Any Layer (${activeTierMeta?.label})`) }}
+        </span>
+        <span class="mirui-bench-panel-hint">
+          {{ t(`对比基线：${activeTierGroup.baseline?.labelZh}`, `Baseline: ${activeTierGroup.baseline?.labelEn}`) }}
+        </span>
+      </div>
+
+      <div class="mirui-bench-ladder">
+        <button
+          v-for="layer in activeTierGroup.layers"
+          :key="layer.id"
+          type="button"
+          class="mirui-bench-ladder-row"
+          :class="{ active: activeLayer.id === layer.id }"
+          @click="selectedLayerId = layer.id"
+        >
+          <span class="mirui-bench-step-num">{{ layer.stepIndex }}</span>
+          <span class="mirui-bench-ladder-name">
+            {{ isZh ? layer.labelZh : layer.labelEn }}
+          </span>
+          <div class="mirui-bench-ladder-track">
+            <div class="mirui-bench-ladder-fill" :style="{ width: `${layer.barPct}%` }" />
+          </div>
+          <span class="mirui-bench-ladder-score">
+            {{ formatTierScore(layer.scorecard?.totalScore, layer.tier) }}
+          </span>
+          <span class="mirui-bench-ladder-delta" :class="{ pos: layer.deltaPct !== null && layer.deltaPct > 0.5 }">
+            {{
+              layer.isBaseline
+                ? t('基线', 'Base')
+                : `${layer.deltaPct >= 0 ? '+' : ''}${layer.deltaPct.toFixed(0)}%`
+            }}
+          </span>
+        </button>
+      </div>
+    </div>
+
+    <!-- Active Layer Context & Explicit Baseline Callout -->
+    <div class="mirui-bench-layer-meta">
+      <div class="mirui-bench-layer-meta-top">
+        <strong>{{ isZh ? activeLayer.labelZh : activeLayer.labelEn }}</strong>
+        <span v-if="baselineLayer" class="mirui-bench-mini-tag ok">
+          {{
+            t(
+              `下表加速比均相对：${baselineLayer.labelZh}`,
+              `Speedups vs baseline: ${baselineLayer.labelEn}`
+            )
+          }}
+        </span>
+        <span v-else class="mirui-bench-mini-tag info">
+          {{ t('当前档位基线配置', 'Baseline configuration for this tier') }}
+        </span>
+      </div>
       <div v-if="activeLayer.notesZh || activeLayer.notesEn" class="mirui-bench-layer-note">
         {{ isZh ? activeLayer.notesZh : activeLayer.notesEn }}
       </div>
@@ -448,7 +708,7 @@ const labelText = (zh, en) => (isZh.value ? zh : en);
       </div>
     </div>
 
-    <!-- 4 Pillar Score Bars -->
+    <!-- 4 Core Pillar Cards -->
     <div class="mirui-bench-pillars">
       <div
         v-for="p in activeLayer.scorecard?.pillars || []"
@@ -457,11 +717,14 @@ const labelText = (zh, en) => (isZh.value ? zh : en);
       >
         <div class="mirui-bench-pillar-top">
           <span class="mirui-bench-pillar-name">{{ isZh ? p.labelZh : p.labelEn }}</span>
-          <span class="mirui-bench-pillar-wt">{{ Math.round(p.weight * 100) }}%</span>
+          <span class="mirui-bench-pillar-wt">{{ t('权重', 'Wt') }} {{ Math.round(p.weight * 100) }}%</span>
         </div>
         <div class="mirui-bench-pillar-nums">
           <strong>{{ p.score }}</strong>
-          <span>S:{{ p.stability }}</span>
+          <span v-if="pillarDeltaPct(p) !== null && Math.abs(pillarDeltaPct(p)) >= 0.5" class="mirui-bench-pillar-delta">
+            {{ pillarDeltaPct(p) >= 0 ? '+' : '' }}{{ pillarDeltaPct(p).toFixed(0) }}%
+          </span>
+          <span v-else>{{ t('稳定度', 'Stab') }} {{ p.stability }}</span>
         </div>
         <div class="mirui-bench-bar-track">
           <div
@@ -475,238 +738,278 @@ const labelText = (zh, en) => (isZh.value ? zh : en);
       </div>
     </div>
 
-    <!-- Controls Toolbar -->
+    <!-- Streamlined Controls Bar -->
     <div class="mirui-bench-toolbar">
       <div class="mirui-bench-tabs">
         <button
-          v-for="tab in CATEGORY_TABS"
-          :key="tab.id"
           type="button"
           class="mirui-bench-tab"
-          :class="{ active: activeTab === tab.id }"
-          @click="activeTab = tab.id"
+          :class="{ active: activeTab === 'all' }"
+          @click="activeTab = 'all'"
         >
-          {{ isZh ? tab.labelZh : tab.labelEn }}
+          {{ t('全部', 'All') }} <span class="mirui-bench-count">{{ sectioned.totalCount }}</span>
+        </button>
+        <button
+          v-for="sec in sectioned.sections"
+          :key="sec.id"
+          type="button"
+          class="mirui-bench-tab"
+          :class="{ active: activeTab === sec.id }"
+          @click="activeTab = sec.id"
+        >
+          {{ isZh ? sec.labelZh : sec.labelEn }}
+          <span class="mirui-bench-count">{{ sec.count }}</span>
         </button>
       </div>
 
       <div class="mirui-bench-toggles">
         <div class="mirui-bench-seg">
-          <button type="button" :class="{ active: metricMode === 'latency' }" @click="metricMode = 'latency'">
-            {{ labelText('耗时', 'Time') }}
+          <button type="button" :class="{ active: displayMode === 'fps' }" @click="displayMode = 'fps'">
+            {{ t('帧率 / 吞吐', 'FPS / Rate') }}
           </button>
-          <button type="button" :class="{ active: metricMode === 'fps' }" @click="metricMode = 'fps'">
-            FPS
-          </button>
-          <button type="button" :class="{ active: metricMode === 'throughput' }" @click="metricMode = 'throughput'">
-            {{ labelText('吞吐', 'Rate') }}
+          <button type="button" :class="{ active: displayMode === 'latency' }" @click="displayMode = 'latency'">
+            {{ t('单帧耗时', 'Frame Time') }}
           </button>
         </div>
 
-        <div v-if="metricMode === 'latency'" class="mirui-bench-seg">
+        <div v-if="displayMode === 'latency'" class="mirui-bench-seg">
           <button type="button" :class="{ active: percentileMode === 'avg' }" @click="percentileMode = 'avg'">Avg</button>
           <button type="button" :class="{ active: percentileMode === 'p95' }" @click="percentileMode = 'p95'">P95</button>
           <button type="button" :class="{ active: percentileMode === 'p99' }" @click="percentileMode = 'p99'">P99</button>
         </div>
-
-        <div class="mirui-bench-seg">
-          <button type="button" :class="{ active: detailMode === 'phases' }" @click="detailMode = 'phases'">
-            {{ labelText('6阶段栈', '6-Phase') }}
-          </button>
-          <button
-            v-if="baselineLayer"
-            type="button"
-            :class="{ active: detailMode === 'baseline' }"
-            @click="detailMode = 'baseline'"
-          >
-            {{ labelText('基线对比', 'vs Base') }}
-          </button>
-        </div>
       </div>
     </div>
 
-    <!-- Phase Color Legend (shown when 6-phase mode active on visual tabs) -->
-    <div v-if="detailMode === 'phases' && activeTab !== 'core_ecs'" class="mirui-bench-phase-legend">
+    <!-- 6-Phase Color Legend -->
+    <div class="mirui-bench-phase-legend">
+      <span class="mirui-bench-legend-title">{{ t('彩条 = 6 阶段耗时占比：', 'Bar = 6-phase split:') }}</span>
       <span v-for="ph in PHASE_KEYS" :key="ph.key" class="mirui-bench-legend-item">
         <i :style="{ background: ph.color }" />
         {{ isZh ? ph.labelZh : ph.labelEn }}
       </span>
+      <span class="mirui-bench-legend-tip">{{ t('点击任意行展开截图、脏区框、完整分位数与源码', 'Click any row for snapshot, dirty rects, percentiles & code') }}</span>
     </div>
 
-    <!-- Benchmark Rows -->
-    <div class="mirui-bench-rows">
-      <div
-        v-for="row in rows"
-        :key="row.id"
-        class="mirui-bench-row"
-        :class="{ open: expandedIds.has(row.id) }"
-      >
-        <button type="button" class="mirui-bench-row-head" @click="toggleExpand(row.id)">
-          <div class="mirui-bench-row-info">
-            <div class="mirui-bench-row-title-line">
-              <span class="mirui-bench-row-title">{{ isZh ? row.spec?.titleZh : row.spec?.titleEn }}</span>
-              <code class="mirui-bench-row-id">{{ row.id }}</code>
-              <span v-if="row.spec?.visual && row.hashVerified" class="mirui-bench-hash-ok" :title="`FNV-64: ${row.result.fbHash}`">
-                ✓ FNV-64
-              </span>
-            </div>
-            <div class="mirui-bench-row-summary">{{ isZh ? row.spec?.summaryZh : row.spec?.summaryEn }}</div>
-          </div>
+    <!-- Sectioned Benchmark Rows -->
+    <div class="mirui-bench-sections">
+      <div v-for="sec in sectioned.visibleSections" :key="sec.id" class="mirui-bench-section-block">
+        <div class="mirui-bench-section-head">
+          <strong>{{ isZh ? sec.labelZh : sec.labelEn }}</strong>
+          <span>{{ isZh ? sec.descZh : sec.descEn }}</span>
+        </div>
 
-          <div class="mirui-bench-row-viz">
-            <!-- 6-phase stacked bar -->
-            <template v-if="detailMode === 'phases' && row.phaseSegments.length">
-              <div class="mirui-bench-phase-bar" :title="row.phaseSegments.map(s => `${isZh ? s.labelZh : s.labelEn}: ${formatUs(s.us)}`).join(' · ')">
+        <div class="mirui-bench-rows">
+          <div
+            v-for="row in sec.items"
+            :key="row.id"
+            class="mirui-bench-row"
+            :class="{ open: expandedIds.has(row.id) }"
+          >
+            <button type="button" class="mirui-bench-row-head" @click="toggleExpand(row.id)">
+              <div class="mirui-bench-row-info">
+                <div class="mirui-bench-row-title-line">
+                  <span class="mirui-bench-row-title">{{ isZh ? row.spec?.titleZh : row.spec?.titleEn }}</span>
+                  <span
+                    v-if="row.spec?.visual && row.hashVerified"
+                    class="mirui-bench-hash-ok"
+                    :title="`64-bit FNV-1a: ${row.result.fbHash}`"
+                  >
+                    ✓ {{ t('像素一致', 'Bit-Exact') }}
+                  </span>
+                </div>
+                <div class="mirui-bench-row-summary">{{ isZh ? row.spec?.summaryZh : row.spec?.summaryEn }}</div>
+              </div>
+
+              <div class="mirui-bench-row-viz">
                 <div
-                  v-for="seg in row.phaseSegments"
-                  :key="seg.key"
-                  class="mirui-bench-phase-seg"
-                  :style="{ width: `${seg.pct}%`, background: seg.color }"
-                />
-              </div>
-              <div class="mirui-bench-viz-caption">
-                <span v-if="row.result.dirty?.avgPx > 0">
-                  {{ labelText('脏区', 'Dirty') }} {{ (row.result.dirty.ratio * 100).toFixed(0) }}%
-                </span>
-                <span v-if="row.speedup" class="mirui-bench-speedup-inline">
-                  {{ formatSpeedup(row.speedup) }}
-                </span>
-              </div>
-            </template>
-
-            <!-- Baseline comparison badge -->
-            <template v-else-if="row.speedup">
-              <div class="mirui-bench-baseline-cmp">
-                <span class="mirui-bench-base-old">{{ formatUs(row.baselineAvgUs) }}</span>
-                <span class="mirui-bench-base-arrow">→</span>
-                <span class="mirui-bench-ratio-badge" :class="{ fast: row.speedup >= 1.03 }">
-                  {{ formatSpeedup(row.speedup) }}
-                </span>
-              </div>
-            </template>
-
-            <!-- Non-visual or baseline layer caption -->
-            <template v-else>
-              <div class="mirui-bench-viz-caption">
-                <span>P99 {{ formatUs(row.result?.timing?.p99Us) }}</span>
-                <span v-if="row.scoreItem">{{ labelText('单项分', 'Pts') }} {{ row.scoreItem.score }}</span>
-              </div>
-            </template>
-          </div>
-
-          <div class="mirui-bench-row-metrics">
-            <div class="mirui-bench-row-primary">{{ rowPrimaryMetric(row) }}</div>
-            <div class="mirui-bench-row-secondary">{{ rowSecondaryMetric(row) }}</div>
-          </div>
-
-          <span class="mirui-bench-chevron" aria-hidden="true">▾</span>
-        </button>
-
-        <!-- Expandable Inspector Drawer -->
-        <div v-if="expandedIds.has(row.id)" class="mirui-bench-drawer">
-          <div class="mirui-bench-drawer-grid" :class="{ 'no-visual': !row.png }">
-            <!-- Visual Framebuffer Snapshot + SVG Dirty Rect Overlay -->
-            <div v-if="row.png && activeTierMeta" class="mirui-bench-preview-col">
-              <div class="mirui-bench-preview-head">
-                <span class="mirui-bench-preview-cap">
-                  {{ activeTierMeta.width }}×{{ activeTierMeta.height }} {{ activeTierMeta.format }}
-                </span>
-                <button
-                  v-if="row.dirtyRects.length"
-                  type="button"
-                  class="mirui-bench-overlay-toggle"
-                  :class="{ active: showDirtyOverlay }"
-                  @click="showDirtyOverlay = !showDirtyOverlay"
+                  v-if="row.phaseSegments.length"
+                  class="mirui-bench-phase-bar"
+                  :title="row.phaseSegments.map(s => `${isZh ? s.labelZh : s.labelEn}: ${formatUs(s.us)} (${s.pct.toFixed(0)}%)`).join(' · ')"
                 >
-                  {{ showDirtyOverlay ? labelText('隐藏脏区框', 'Hide Dirty') : labelText('显示脏区框', 'Show Dirty') }}
-                </button>
-              </div>
-              <div class="mirui-bench-preview-stage">
-                <img
-                  :src="withBase(row.png)"
-                  :alt="isZh ? row.spec?.titleZh : row.spec?.titleEn"
-                  class="mirui-bench-preview-img"
-                  loading="lazy"
-                />
-                <svg
-                  v-if="showDirtyOverlay && row.dirtyRects.length"
-                  class="mirui-bench-dirty-svg"
-                  :viewBox="`0 0 ${activeTierMeta.width} ${activeTierMeta.height}`"
-                  preserveAspectRatio="none"
-                >
-                  <rect
-                    v-for="(r, idx) in row.dirtyRects"
-                    :key="idx"
-                    :x="r[0]"
-                    :y="r[1]"
-                    :width="r[2]"
-                    :height="r[3]"
-                    fill="rgba(255, 107, 107, 0.14)"
-                    stroke="#ff6b6b"
-                    stroke-width="1.5"
-                    stroke-dasharray="3 2"
-                    vector-effect="non-scaling-stroke"
+                  <div
+                    v-for="seg in row.phaseSegments"
+                    :key="seg.key"
+                    class="mirui-bench-phase-seg"
+                    :style="{ width: `${seg.pct}%`, background: seg.color }"
                   />
-                </svg>
-              </div>
-              <div class="mirui-bench-hash-strip">
-                <code>FNV-64 {{ row.result.fbHash }}</code>
-                <span v-if="activeLayer.quadAaMode" class="mirui-bench-mini-tag info">{{ activeLayer.quadAaMode }}</span>
-              </div>
-            </div>
-
-            <!-- Detailed Telemetry & Submetrics -->
-            <div class="mirui-bench-stats-col">
-              <div class="mirui-bench-kv-grid">
-                <div class="mirui-bench-kv">
-                  <span>Avg / P50</span>
-                  <strong>{{ formatUs(row.result.timing.avgUs) }} / {{ formatUs(row.result.timing.p50Us) }}</strong>
                 </div>
-                <div class="mirui-bench-kv">
-                  <span>P95 / P99</span>
-                  <strong>{{ formatUs(row.result.timing.p95Us) }} / {{ formatUs(row.result.timing.p99Us) }}</strong>
-                </div>
-                <div class="mirui-bench-kv">
-                  <span>{{ labelText('帧间抖动 (MAD)', 'Jitter (MAD)') }}</span>
-                  <strong>{{ formatUs(row.result.timing.jitterUs) }}</strong>
-                </div>
-                <div class="mirui-bench-kv">
-                  <span>{{ labelText('尖峰率 / 达标率', 'Spike / ≤30fps') }}</span>
-                  <strong>{{ (row.result.timing.spikeRatio * 100).toFixed(1) }}% / {{ row.result.timing.within30FpsPct.toFixed(0) }}%</strong>
+                <div class="mirui-bench-viz-caption">
+                  <span v-if="row.speedup" class="mirui-bench-speedup-inline">
+                    {{ formatUs(row.baselineAvgUs) }} → {{ formatSpeedup(row.speedup) }}
+                  </span>
+                  <span v-else-if="row.result.dirty?.avgPx > 0">
+                    {{ t('脏区占比', 'Dirty') }} {{ (row.result.dirty.ratio * 100).toFixed(0) }}%
+                  </span>
+                  <span v-else>
+                    {{ row.scoreItem ? `${t('单项分', 'Pts')} ${row.scoreItem.score}` : t('诊断/对照项', 'Diagnostic') }}
+                  </span>
                 </div>
               </div>
 
-              <!-- 6-phase numeric breakdown -->
-              <div v-if="row.phaseSegments.length" class="mirui-bench-phase-nums">
-                <div v-for="seg in row.phaseSegments" :key="seg.key" class="mirui-bench-phase-chip">
-                  <i :style="{ background: seg.color }" />
-                  <span>{{ isZh ? seg.labelZh : seg.labelEn }}</span>
-                  <strong>{{ formatUs(seg.us) }}</strong>
-                </div>
+              <div class="mirui-bench-row-metrics">
+                <div class="mirui-bench-row-primary">{{ rowPrimaryMetric(row) }}</div>
+                <div class="mirui-bench-row-secondary">{{ rowSecondaryMetric(row) }}</div>
               </div>
 
-              <!-- Submetrics (Memory Wall SRAM vs PSRAM vs PIE SIMD, VM vs Native, Idle/HitTest) -->
-              <div v-if="row.result.submetrics?.length" class="mirui-bench-submetrics">
-                <div class="mirui-bench-submetrics-title">{{ labelText('细项实测指标', 'Detailed Submetrics') }}</div>
-                <div class="mirui-bench-submetric-grid">
-                  <div v-for="(sm, idx) in row.result.submetrics" :key="idx" class="mirui-bench-submetric-item">
-                    <code>{{ sm.label }}</code>
-                    <strong>{{ formatSubmetricVal(sm) }}</strong>
+              <span class="mirui-bench-chevron" aria-hidden="true">▾</span>
+            </button>
+
+            <!-- Complete Expandable Inspector Drawer -->
+            <div v-if="expandedIds.has(row.id)" class="mirui-bench-drawer">
+              <div class="mirui-bench-drawer-grid" :class="{ 'no-visual': !row.png }">
+                <div v-if="row.png && activeTierMeta" class="mirui-bench-preview-col">
+                  <div class="mirui-bench-preview-head">
+                    <span class="mirui-bench-preview-cap">
+                      {{ activeTierMeta.width }}×{{ activeTierMeta.height }} {{ activeTierMeta.format }}
+                    </span>
+                    <button
+                      v-if="row.dirtyRects.length"
+                      type="button"
+                      class="mirui-bench-overlay-toggle"
+                      :class="{ active: showDirtyOverlay }"
+                      @click="showDirtyOverlay = !showDirtyOverlay"
+                    >
+                      {{ showDirtyOverlay ? t('隐藏脏区框', 'Hide Dirty') : t('显示脏区框', 'Show Dirty') }}
+                    </button>
+                  </div>
+                  <div class="mirui-bench-preview-stage">
+                    <img
+                      :src="withBase(row.png)"
+                      :alt="isZh ? row.spec?.titleZh : row.spec?.titleEn"
+                      class="mirui-bench-preview-img"
+                      loading="lazy"
+                    />
+                    <svg
+                      v-if="showDirtyOverlay && row.dirtyRects.length"
+                      class="mirui-bench-dirty-svg"
+                      :viewBox="`0 0 ${activeTierMeta.width} ${activeTierMeta.height}`"
+                      preserveAspectRatio="none"
+                    >
+                      <rect
+                        v-for="(r, idx) in row.dirtyRects"
+                        :key="idx"
+                        :x="r[0]"
+                        :y="r[1]"
+                        :width="r[2]"
+                        :height="r[3]"
+                        fill="rgba(255, 107, 107, 0.14)"
+                        stroke="#ff6b6b"
+                        stroke-width="1.5"
+                        stroke-dasharray="3 2"
+                        vector-effect="non-scaling-stroke"
+                      />
+                    </svg>
+                  </div>
+                  <div class="mirui-bench-hash-strip">
+                    <code>{{ row.id }} · FNV-64 {{ row.result.fbHash }}</code>
+                    <span v-if="activeLayer.quadAaMode" class="mirui-bench-mini-tag info">{{ activeLayer.quadAaMode }}</span>
+                  </div>
+                </div>
+
+                <div class="mirui-bench-stats-col">
+                  <div class="mirui-bench-kv-grid">
+                    <div class="mirui-bench-kv">
+                      <span>{{ t('平均 / 中位耗时 (Avg / P50)', 'Avg / P50 Frame Time') }}</span>
+                      <strong>{{ formatUs(row.result.timing.avgUs) }} / {{ formatUs(row.result.timing.p50Us) }}</strong>
+                    </div>
+                    <div class="mirui-bench-kv">
+                      <span>{{ t('尾延迟 (P95 / P99)', 'Tail Latency (P95 / P99)') }}</span>
+                      <strong>{{ formatUs(row.result.timing.p95Us) }} / {{ formatUs(row.result.timing.p99Us) }}</strong>
+                    </div>
+                    <div class="mirui-bench-kv">
+                      <span>{{ t('帧间抖动 (MAD) / 尖峰率', 'Jitter (MAD) / Spike') }}</span>
+                      <strong>{{ formatUs(row.result.timing.jitterUs) }} / {{ (row.result.timing.spikeRatio * 100).toFixed(1) }}%</strong>
+                    </div>
+                    <div class="mirui-bench-kv">
+                      <span>{{ t('流畅帧达标率 (≤30 / ≤60 FPS)', 'Budget Hit (≤30 / ≤60 FPS)') }}</span>
+                      <strong>{{ row.result.timing.within30FpsPct.toFixed(0) }}% / {{ row.result.timing.within60FpsPct.toFixed(0) }}%</strong>
+                    </div>
+                  </div>
+
+                  <div v-if="row.phaseSegments.length" class="mirui-bench-phase-nums">
+                    <div v-for="seg in row.phaseSegments" :key="seg.key" class="mirui-bench-phase-chip">
+                      <i :style="{ background: seg.color }" />
+                      <span>{{ isZh ? seg.labelZh : seg.labelEn }}</span>
+                      <strong>{{ formatUs(seg.us) }}</strong>
+                      <small>{{ seg.pct.toFixed(0) }}%</small>
+                    </div>
+                  </div>
+
+                  <!-- Structured Memory Wall Matrix for `diag_memory_wall` -->
+                  <div v-if="row.memoryWall" class="mirui-bench-submetrics">
+                    <div class="mirui-bench-submetrics-title">
+                      {{ t('存储墙像素算子吞吐矩阵（片上 vs 外置内存 / SIMD）', 'Memory-Wall Pixel Operator Matrix (On-Chip vs External RAM / SIMD)') }}
+                    </div>
+                    <div v-if="!row.memoryWall.hasExt" class="mirui-bench-mem-note">
+                      {{ t('当前配置仅测量片上 SRAM 缓冲（无外置内存对比项）。', 'This configuration measures on-chip SRAM buffers only.') }}
+                    </div>
+                    <div class="mirui-bench-table-wrap">
+                      <table class="mirui-bench-table">
+                        <thead>
+                          <tr>
+                            <th>{{ t('像素算子', 'Operator') }}</th>
+                            <th class="num">{{ t('片上 SRAM', 'SRAM') }}</th>
+                            <th v-if="row.memoryWall.hasSimd" class="num">{{ t('SRAM · SIMD', 'SRAM · SIMD') }}</th>
+                            <th v-if="row.memoryWall.hasExt" class="num">{{ t('外置内存', 'External RAM') }}</th>
+                            <th v-if="row.memoryWall.hasExt && row.memoryWall.hasSimd" class="num">{{ t('外置 · SIMD', 'Ext · SIMD') }}</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          <tr v-for="m in row.memoryWall.rows" :key="m.id">
+                            <td><strong>{{ isZh ? m.labelZh : m.labelEn }}</strong></td>
+                            <td class="num">{{ formatMpix(m.sram) }}</td>
+                            <td v-if="row.memoryWall.hasSimd" class="num">
+                              <template v-if="m.sramSimd !== null">
+                                <strong>{{ formatMpix(m.sramSimd) }}</strong>
+                                <span v-if="m.sramSimdGain" class="mirui-bench-mini-tag ok">
+                                  {{ m.sramSimdGain.toFixed(1) }}×
+                                </span>
+                              </template>
+                              <template v-else>—</template>
+                            </td>
+                            <td v-if="row.memoryWall.hasExt" class="num">
+                              {{ formatMpix(m.ext) }}
+                              <span v-if="m.wallRatio && m.wallRatio >= 1.5" class="mirui-bench-cell-sub">
+                                ({{ m.wallRatio.toFixed(1) }}× {{ t('墙', 'wall') }})
+                              </span>
+                            </td>
+                            <td v-if="row.memoryWall.hasExt && row.memoryWall.hasSimd" class="num">
+                              <template v-if="m.extSimd !== null">
+                                {{ formatMpix(m.extSimd) }}
+                                <span v-if="m.extSimdGain" class="mirui-bench-mini-tag info">
+                                  {{ m.extSimdGain.toFixed(2) }}×
+                                </span>
+                              </template>
+                              <template v-else>—</template>
+                            </td>
+                          </tr>
+                        </tbody>
+                      </table>
+                    </div>
+                  </div>
+
+                  <div v-else-if="row.result.submetrics?.length" class="mirui-bench-submetrics">
+                    <div class="mirui-bench-submetrics-title">{{ t('细项实测指标', 'Detailed Submetrics') }}</div>
+                    <div class="mirui-bench-submetric-grid">
+                      <div v-for="(sm, idx) in row.result.submetrics" :key="idx" class="mirui-bench-submetric-item">
+                        <span>{{ getSubmetricLabel(sm.label, isZh) }}</span>
+                        <strong>{{ formatSubmetricVal(sm) }}</strong>
+                      </div>
+                    </div>
                   </div>
                 </div>
               </div>
-            </div>
-          </div>
 
-          <!-- Source Snippet -->
-          <div v-if="row.snippet" class="mirui-bench-code-box">
-            <div class="mirui-bench-code-head">
-              <code>{{ row.sourceFile }}</code>
-              <button type="button" class="mirui-bench-copy-btn" @click="copySnippet(row)">
-                {{ copiedId === row.id ? labelText('已复制', 'Copied') : labelText('复制片段', 'Copy Snippet') }}
-              </button>
+              <div v-if="row.snippet" class="mirui-bench-code-box">
+                <div class="mirui-bench-code-head">
+                  <code>{{ row.sourceFile }} · {{ row.id }}</code>
+                  <button type="button" class="mirui-bench-copy-btn" @click="copySnippet(row)">
+                    {{ copiedId === row.id ? t('已复制', 'Copied') : t('复制片段', 'Copy Snippet') }}
+                  </button>
+                </div>
+                <pre class="mirui-bench-code"><code>{{ row.snippet }}</code></pre>
+              </div>
             </div>
-            <pre class="mirui-bench-code"><code>{{ row.snippet }}</code></pre>
           </div>
         </div>
       </div>

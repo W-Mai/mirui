@@ -24,11 +24,11 @@
 
 ---
 
-## 实机跨芯片对照 {#esp32-benchmarks}
+## 实机性能总览 {#esp32-benchmarks}
 
-下方对比来自同一套 `mirui-bench` 固件在 ESP32-S3（240 MHz Xtensa LX7 + 8 MiB Quad PSRAM）与 ESP32-C3（160 MHz RV32IMC + 片上 SRAM）实板采集的串口结果；展开各芯片子页可逐层切换优化配置、查看 6 阶段耗时栈、金标准截图、脏区叠加框与对应 Rust 基准源码。
+下方总览自动汇总 `docs/data/benchmarks/` 中全部 ESP32 系列设备档案的**最优调优状态**，按统一分辨率档位排名对比；进入各芯片子页可查看逐层调优收益阶梯、6 阶段耗时栈、实渲染截图、脏区叠加框与对应 Rust 源码。新增芯片数据文件后将自动出现在此总表中。
 
-<TuningBenchmark compare="esp32-s3,esp32-c3" />
+<TuningBenchmark overview family="esp32" />
 
 ---
 
