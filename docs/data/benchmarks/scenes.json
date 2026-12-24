@@ -175,8 +175,8 @@
             ]
           ],
           "goldenFbHash": "95437f8e3ad32514",
-          "goldenFbHashCrisp": "4d4cbf79f2b80bb9",
-          "goldenFbHashCrispNoQuadAa": "4d4cbf79f2b80bb9",
+          "goldenFbHashCrisp": "2ba18569c9df3cdd",
+          "goldenFbHashCrispNoQuadAa": "2ba18569c9df3cdd",
           "goldenFbHashNoStd": "95437f8e3ad32514",
           "png": "/benchmarks/compact/cap_rect_fill_blend.png",
           "pngCrisp": "/benchmarks/crisp/compact/cap_rect_fill_blend.png"
@@ -194,8 +194,8 @@
             ]
           ],
           "goldenFbHash": "b5e7567089cdbcaf",
-          "goldenFbHashCrisp": "4d159312d8fffc2f",
-          "goldenFbHashCrispNoQuadAa": "4d159312d8fffc2f",
+          "goldenFbHashCrisp": "f4c57f04da0cd0b1",
+          "goldenFbHashCrispNoQuadAa": "f4c57f04da0cd0b1",
           "goldenFbHashNoStd": "b5e7567089cdbcaf",
           "png": "/benchmarks/embedded/cap_rect_fill_blend.png",
           "pngCrisp": "/benchmarks/crisp/embedded/cap_rect_fill_blend.png"
@@ -249,8 +249,8 @@
             ]
           ],
           "goldenFbHash": "486a51d89638dd7d",
-          "goldenFbHashCrisp": "453b4bb21a3a76fa",
-          "goldenFbHashCrispNoQuadAa": "453b4bb21a3a76fa",
+          "goldenFbHashCrisp": "a3da5ecf019f534a",
+          "goldenFbHashCrispNoQuadAa": "a3da5ecf019f534a",
           "goldenFbHashNoStd": "486a51d89638dd7d",
           "png": "/benchmarks/compact/cap_lines_polylines.png",
           "pngCrisp": "/benchmarks/crisp/compact/cap_lines_polylines.png"
@@ -268,8 +268,8 @@
             ]
           ],
           "goldenFbHash": "25432212a84dab5e",
-          "goldenFbHashCrisp": "310ba1a838973fee",
-          "goldenFbHashCrispNoQuadAa": "310ba1a838973fee",
+          "goldenFbHashCrisp": "aa27abeb0a18d221",
+          "goldenFbHashCrispNoQuadAa": "aa27abeb0a18d221",
           "goldenFbHashNoStd": "25432212a84dab5e",
           "png": "/benchmarks/embedded/cap_lines_polylines.png",
           "pngCrisp": "/benchmarks/crisp/embedded/cap_lines_polylines.png"
@@ -323,8 +323,8 @@
             ]
           ],
           "goldenFbHash": "e53f5e1fc2934bee",
-          "goldenFbHashCrisp": "584e11335c303e63",
-          "goldenFbHashCrispNoQuadAa": "584e11335c303e63",
+          "goldenFbHashCrisp": "1c46ff0b88cef0c9",
+          "goldenFbHashCrispNoQuadAa": "1c46ff0b88cef0c9",
           "goldenFbHashNoStd": "e53f5e1fc2934bee",
           "png": "/benchmarks/compact/cap_arcs_circles.png",
           "pngCrisp": "/benchmarks/crisp/compact/cap_arcs_circles.png"
@@ -342,8 +342,8 @@
             ]
           ],
           "goldenFbHash": "d3fbd249a9990007",
-          "goldenFbHashCrisp": "874cfab4f326a602",
-          "goldenFbHashCrispNoQuadAa": "874cfab4f326a602",
+          "goldenFbHashCrisp": "0e323bf39ad73eb7",
+          "goldenFbHashCrispNoQuadAa": "0e323bf39ad73eb7",
           "goldenFbHashNoStd": "d3fbd249a9990007",
           "png": "/benchmarks/embedded/cap_arcs_circles.png",
           "pngCrisp": "/benchmarks/crisp/embedded/cap_arcs_circles.png"
@@ -361,7 +361,7 @@
             ]
           ],
           "goldenFbHash": "e1cdfa7080a9afa2",
-          "goldenFbHashCrisp": "9337e6d55ede3966",
+          "goldenFbHashCrisp": "e5100112dc8eeb6b",
           "png": "/benchmarks/rich/cap_arcs_circles.png",
           "pngCrisp": "/benchmarks/crisp/rich/cap_arcs_circles.png"
         }
@@ -397,8 +397,8 @@
             ]
           ],
           "goldenFbHash": "6c83212aec81a4d0",
-          "goldenFbHashCrisp": "96b3632f58f9a02c",
-          "goldenFbHashCrispNoQuadAa": "96b3632f58f9a02c",
+          "goldenFbHashCrisp": "016e08a00885a7ee",
+          "goldenFbHashCrispNoQuadAa": "016e08a00885a7ee",
           "goldenFbHashNoStd": "6c83212aec81a4d0",
           "png": "/benchmarks/compact/cap_vector_paths.png",
           "pngCrisp": "/benchmarks/crisp/compact/cap_vector_paths.png"
@@ -416,8 +416,8 @@
             ]
           ],
           "goldenFbHash": "0a2f4ec55a3e020b",
-          "goldenFbHashCrisp": "1527f9bd4ee758dd",
-          "goldenFbHashCrispNoQuadAa": "1527f9bd4ee758dd",
+          "goldenFbHashCrisp": "151f6ee79e6aebcc",
+          "goldenFbHashCrispNoQuadAa": "151f6ee79e6aebcc",
           "goldenFbHashNoStd": "0a2f4ec55a3e020b",
           "png": "/benchmarks/embedded/cap_vector_paths.png",
           "pngCrisp": "/benchmarks/crisp/embedded/cap_vector_paths.png"
@@ -471,8 +471,8 @@
             ]
           ],
           "goldenFbHash": "d3817f6341cbd222",
-          "goldenFbHashCrisp": "0e1cb737c02c5fec",
-          "goldenFbHashCrispNoQuadAa": "0e1cb737c02c5fec",
+          "goldenFbHashCrisp": "921fd4b97c0d9936",
+          "goldenFbHashCrispNoQuadAa": "921fd4b97c0d9936",
           "goldenFbHashNoStd": "d3817f6341cbd222",
           "png": "/benchmarks/compact/cap_image_blit.png",
           "pngCrisp": "/benchmarks/crisp/compact/cap_image_blit.png"
@@ -502,8 +502,8 @@
             ]
           ],
           "goldenFbHash": "85bf5dd48c51daff",
-          "goldenFbHashCrisp": "a3e5c1c407393002",
-          "goldenFbHashCrispNoQuadAa": "a3e5c1c407393002",
+          "goldenFbHashCrisp": "a8fa645ecb6d02f4",
+          "goldenFbHashCrispNoQuadAa": "a8fa645ecb6d02f4",
           "goldenFbHashNoStd": "85bf5dd48c51daff",
           "png": "/benchmarks/embedded/cap_image_blit.png",
           "pngCrisp": "/benchmarks/crisp/embedded/cap_image_blit.png"
@@ -569,8 +569,8 @@
             ]
           ],
           "goldenFbHash": "648ae5c0527ce327",
-          "goldenFbHashCrisp": "8700980367575068",
-          "goldenFbHashCrispNoQuadAa": "097182e17848cacc",
+          "goldenFbHashCrisp": "9ac4820ab2d7de39",
+          "goldenFbHashCrispNoQuadAa": "1eab11833b30786d",
           "goldenFbHashNoStd": "8ea94cce69da84eb",
           "png": "/benchmarks/compact/cap_image_rotate_scale.png",
           "pngCrisp": "/benchmarks/crisp/compact/cap_image_rotate_scale.png"
@@ -600,8 +600,8 @@
             ]
           ],
           "goldenFbHash": "4b04c9eaccb4861e",
-          "goldenFbHashCrisp": "04da0e0967ffb4b7",
-          "goldenFbHashCrispNoQuadAa": "1ef784511594ef2b",
+          "goldenFbHashCrisp": "e12cfaf2bc050057",
+          "goldenFbHashCrispNoQuadAa": "5ef0e469973017b7",
           "goldenFbHashNoStd": "b29f16605eaafcee",
           "png": "/benchmarks/embedded/cap_image_rotate_scale.png",
           "pngCrisp": "/benchmarks/crisp/embedded/cap_image_rotate_scale.png"
@@ -685,7 +685,7 @@
             ]
           ],
           "goldenFbHash": "0e14b316d4d3281a",
-          "goldenFbHashCrisp": "80818fa031681e3d",
+          "goldenFbHashCrisp": "7a99dd71b986164a",
           "png": "/benchmarks/compact/cap_transform_3d.png",
           "pngCrisp": "/benchmarks/crisp/compact/cap_transform_3d.png"
         },
@@ -702,7 +702,7 @@
             ]
           ],
           "goldenFbHash": "bfe447e415e3c4fd",
-          "goldenFbHashCrisp": "d5918e9ee9b73b1f",
+          "goldenFbHashCrisp": "598476336e84252b",
           "png": "/benchmarks/embedded/cap_transform_3d.png",
           "pngCrisp": "/benchmarks/crisp/embedded/cap_transform_3d.png"
         },
@@ -755,8 +755,8 @@
             ]
           ],
           "goldenFbHash": "d78efdc57d8c3617",
-          "goldenFbHashCrisp": "714bd1713f5b0e61",
-          "goldenFbHashCrispNoQuadAa": "714bd1713f5b0e61",
+          "goldenFbHashCrisp": "bf493efb455728f9",
+          "goldenFbHashCrispNoQuadAa": "bf493efb455728f9",
           "goldenFbHashNoStd": "d78efdc57d8c3617",
           "png": "/benchmarks/compact/cap_text_layout.png",
           "pngCrisp": "/benchmarks/crisp/compact/cap_text_layout.png"
@@ -774,8 +774,8 @@
             ]
           ],
           "goldenFbHash": "7fa8c3e30d8f3c6f",
-          "goldenFbHashCrisp": "b4121ae787461e9a",
-          "goldenFbHashCrispNoQuadAa": "b4121ae787461e9a",
+          "goldenFbHashCrisp": "a1bebb1f1f9ffe6d",
+          "goldenFbHashCrispNoQuadAa": "a1bebb1f1f9ffe6d",
           "goldenFbHashNoStd": "7fa8c3e30d8f3c6f",
           "png": "/benchmarks/embedded/cap_text_layout.png",
           "pngCrisp": "/benchmarks/crisp/embedded/cap_text_layout.png"
@@ -829,8 +829,8 @@
             ]
           ],
           "goldenFbHash": "bf258d359d5951ea",
-          "goldenFbHashCrisp": "15f1b610ec21c913",
-          "goldenFbHashCrispNoQuadAa": "15f1b610ec21c913",
+          "goldenFbHashCrisp": "2176bc6e59047860",
+          "goldenFbHashCrispNoQuadAa": "2176bc6e59047860",
           "goldenFbHashNoStd": "bf258d359d5951ea",
           "png": "/benchmarks/compact/cap_glyph_render.png",
           "pngCrisp": "/benchmarks/crisp/compact/cap_glyph_render.png"
@@ -848,8 +848,8 @@
             ]
           ],
           "goldenFbHash": "ec5c6364668e56b6",
-          "goldenFbHashCrisp": "8060cda82ee5b044",
-          "goldenFbHashCrispNoQuadAa": "8060cda82ee5b044",
+          "goldenFbHashCrisp": "387d8494e114c7f5",
+          "goldenFbHashCrispNoQuadAa": "387d8494e114c7f5",
           "goldenFbHashNoStd": "ec5c6364668e56b6",
           "png": "/benchmarks/embedded/cap_glyph_render.png",
           "pngCrisp": "/benchmarks/crisp/embedded/cap_glyph_render.png"
@@ -903,8 +903,8 @@
             ]
           ],
           "goldenFbHash": "1304a312e09360a5",
-          "goldenFbHashCrisp": "8c681ca5645d46cc",
-          "goldenFbHashCrispNoQuadAa": "8c681ca5645d46cc",
+          "goldenFbHashCrisp": "a6461e3df00e9302",
+          "goldenFbHashCrispNoQuadAa": "a6461e3df00e9302",
           "goldenFbHashNoStd": "1304a312e09360a5",
           "png": "/benchmarks/compact/cap_flex_relayout.png",
           "pngCrisp": "/benchmarks/crisp/compact/cap_flex_relayout.png"
@@ -922,8 +922,8 @@
             ]
           ],
           "goldenFbHash": "0af9854feaf6dfc2",
-          "goldenFbHashCrisp": "f151092e95a30a03",
-          "goldenFbHashCrispNoQuadAa": "f151092e95a30a03",
+          "goldenFbHashCrisp": "601843f4dd88ae17",
+          "goldenFbHashCrispNoQuadAa": "601843f4dd88ae17",
           "goldenFbHashNoStd": "0af9854feaf6dfc2",
           "png": "/benchmarks/embedded/cap_flex_relayout.png",
           "pngCrisp": "/benchmarks/crisp/embedded/cap_flex_relayout.png"
@@ -977,8 +977,8 @@
             ]
           ],
           "goldenFbHash": "6dfc954182e79253",
-          "goldenFbHashCrisp": "22d1688e84a33e80",
-          "goldenFbHashCrispNoQuadAa": "22d1688e84a33e80",
+          "goldenFbHashCrisp": "334298e258e2cd66",
+          "goldenFbHashCrispNoQuadAa": "334298e258e2cd66",
           "goldenFbHashNoStd": "6dfc954182e79253",
           "png": "/benchmarks/compact/cap_dirty_and_hit_floor.png",
           "pngCrisp": "/benchmarks/crisp/compact/cap_dirty_and_hit_floor.png"
@@ -996,8 +996,8 @@
             ]
           ],
           "goldenFbHash": "6050eb0ae5f6dfae",
-          "goldenFbHashCrisp": "23597b974a982076",
-          "goldenFbHashCrispNoQuadAa": "23597b974a982076",
+          "goldenFbHashCrisp": "94a54f6f5772a65a",
+          "goldenFbHashCrispNoQuadAa": "94a54f6f5772a65a",
           "goldenFbHashNoStd": "6050eb0ae5f6dfae",
           "png": "/benchmarks/embedded/cap_dirty_and_hit_floor.png",
           "pngCrisp": "/benchmarks/crisp/embedded/cap_dirty_and_hit_floor.png"
@@ -1051,8 +1051,8 @@
             ]
           ],
           "goldenFbHash": "9ff027c323ea1d15",
-          "goldenFbHashCrisp": "8f8c1342e21892d4",
-          "goldenFbHashCrispNoQuadAa": "8f8c1342e21892d4",
+          "goldenFbHashCrisp": "ecb6ef0746451633",
+          "goldenFbHashCrispNoQuadAa": "ecb6ef0746451633",
           "goldenFbHashNoStd": "9ff027c323ea1d15",
           "png": "/benchmarks/compact/cap_scroll_lazylist.png",
           "pngCrisp": "/benchmarks/crisp/compact/cap_scroll_lazylist.png"
@@ -1070,8 +1070,8 @@
             ]
           ],
           "goldenFbHash": "a7967de44b0c669e",
-          "goldenFbHashCrisp": "be2eaa7b2c2f382c",
-          "goldenFbHashCrispNoQuadAa": "be2eaa7b2c2f382c",
+          "goldenFbHashCrisp": "908b2dc655d91b47",
+          "goldenFbHashCrispNoQuadAa": "908b2dc655d91b47",
           "goldenFbHashNoStd": "a7967de44b0c669e",
           "png": "/benchmarks/embedded/cap_scroll_lazylist.png",
           "pngCrisp": "/benchmarks/crisp/embedded/cap_scroll_lazylist.png"
@@ -1125,7 +1125,7 @@
             ]
           ],
           "goldenFbHash": "241e94a7cf491761",
-          "goldenFbHashCrisp": "8940861757201f5d",
+          "goldenFbHashCrisp": "8a8e6f5950db1e15",
           "png": "/benchmarks/compact/cap_offscreen_effects.png",
           "pngCrisp": "/benchmarks/crisp/compact/cap_offscreen_effects.png"
         },
@@ -1142,7 +1142,7 @@
             ]
           ],
           "goldenFbHash": "0d3ed34ec52da7b0",
-          "goldenFbHashCrisp": "c5aa7083ead81baf",
+          "goldenFbHashCrisp": "0453322c56fe8830",
           "png": "/benchmarks/embedded/cap_offscreen_effects.png",
           "pngCrisp": "/benchmarks/crisp/embedded/cap_offscreen_effects.png"
         },
@@ -1232,8 +1232,8 @@
             ]
           ],
           "goldenFbHash": "715bcd9e77cc7d35",
-          "goldenFbHashCrisp": "7e94dfb8f271eca2",
-          "goldenFbHashCrispNoQuadAa": "7e94dfb8f271eca2",
+          "goldenFbHashCrisp": "d6bbc89e64ef5464",
+          "goldenFbHashCrispNoQuadAa": "d6bbc89e64ef5464",
           "goldenFbHashNoStd": "715bcd9e77cc7d35",
           "png": "/benchmarks/compact/scene_orbit_cockpit.png",
           "pngCrisp": "/benchmarks/crisp/compact/scene_orbit_cockpit.png"
@@ -1257,8 +1257,8 @@
             ]
           ],
           "goldenFbHash": "c95d66e03502c484",
-          "goldenFbHashCrisp": "9562edd84f5fcd59",
-          "goldenFbHashCrispNoQuadAa": "9562edd84f5fcd59",
+          "goldenFbHashCrisp": "1fbba047cd42dfce",
+          "goldenFbHashCrispNoQuadAa": "1fbba047cd42dfce",
           "goldenFbHashNoStd": "c95d66e03502c484",
           "png": "/benchmarks/embedded/scene_orbit_cockpit.png",
           "pngCrisp": "/benchmarks/crisp/embedded/scene_orbit_cockpit.png"
@@ -1312,8 +1312,8 @@
             ]
           ],
           "goldenFbHash": "3282f2a99ea48f29",
-          "goldenFbHashCrisp": "b9c5026740d6b7fb",
-          "goldenFbHashCrispNoQuadAa": "b9c5026740d6b7fb",
+          "goldenFbHashCrisp": "298c97fa8138fb82",
+          "goldenFbHashCrispNoQuadAa": "298c97fa8138fb82",
           "goldenFbHashNoStd": "3282f2a99ea48f29",
           "png": "/benchmarks/compact/scene_chrono_dial.png",
           "pngCrisp": "/benchmarks/crisp/compact/scene_chrono_dial.png"
@@ -1331,8 +1331,8 @@
             ]
           ],
           "goldenFbHash": "bb90211b4f2650af",
-          "goldenFbHashCrisp": "21da79021a0cf9f4",
-          "goldenFbHashCrispNoQuadAa": "21da79021a0cf9f4",
+          "goldenFbHashCrisp": "40eb973de80a59cb",
+          "goldenFbHashCrispNoQuadAa": "40eb973de80a59cb",
           "goldenFbHashNoStd": "bb90211b4f2650af",
           "png": "/benchmarks/embedded/scene_chrono_dial.png",
           "pngCrisp": "/benchmarks/crisp/embedded/scene_chrono_dial.png"
@@ -1350,7 +1350,7 @@
             ]
           ],
           "goldenFbHash": "5485bf433e433dc4",
-          "goldenFbHashCrisp": "657ac260001feb5d",
+          "goldenFbHashCrisp": "27137b36003d28ed",
           "png": "/benchmarks/rich/scene_chrono_dial.png",
           "pngCrisp": "/benchmarks/crisp/rich/scene_chrono_dial.png"
         }
@@ -1386,8 +1386,8 @@
             ]
           ],
           "goldenFbHash": "a53fb3dce3045cd4",
-          "goldenFbHashCrisp": "ce68e483e74082fc",
-          "goldenFbHashCrispNoQuadAa": "ce68e483e74082fc",
+          "goldenFbHashCrisp": "7dac4f265b646562",
+          "goldenFbHashCrispNoQuadAa": "7dac4f265b646562",
           "goldenFbHashNoStd": "a53fb3dce3045cd4",
           "png": "/benchmarks/compact/scene_media_console.png",
           "pngCrisp": "/benchmarks/crisp/compact/scene_media_console.png"
@@ -1405,8 +1405,8 @@
             ]
           ],
           "goldenFbHash": "56d9b19888b6c5b3",
-          "goldenFbHashCrisp": "c74923a1ab37f150",
-          "goldenFbHashCrispNoQuadAa": "c74923a1ab37f150",
+          "goldenFbHashCrisp": "23c6de8cd4c51d29",
+          "goldenFbHashCrispNoQuadAa": "23c6de8cd4c51d29",
           "goldenFbHashNoStd": "56d9b19888b6c5b3",
           "png": "/benchmarks/embedded/scene_media_console.png",
           "pngCrisp": "/benchmarks/crisp/embedded/scene_media_console.png"
@@ -1460,7 +1460,7 @@
             ]
           ],
           "goldenFbHash": "377c41065fcb2e5c",
-          "goldenFbHashCrisp": "584bd6f7fa56d218",
+          "goldenFbHashCrisp": "e4b39c25e3bee607",
           "png": "/benchmarks/compact/scene_glass_3d_stage.png",
           "pngCrisp": "/benchmarks/crisp/compact/scene_glass_3d_stage.png"
         },
@@ -1477,7 +1477,7 @@
             ]
           ],
           "goldenFbHash": "70d3181fb90a4197",
-          "goldenFbHashCrisp": "2ed2e6b2a81714d7",
+          "goldenFbHashCrisp": "25e01b392342a04e",
           "png": "/benchmarks/embedded/scene_glass_3d_stage.png",
           "pngCrisp": "/benchmarks/crisp/embedded/scene_glass_3d_stage.png"
         },
@@ -1530,8 +1530,8 @@
             ]
           ],
           "goldenFbHash": "0086f46e9413904c",
-          "goldenFbHashCrisp": "3247000eb6ad543c",
-          "goldenFbHashCrispNoQuadAa": "3247000eb6ad543c",
+          "goldenFbHashCrisp": "cbca1fffccda69f4",
+          "goldenFbHashCrispNoQuadAa": "cbca1fffccda69f4",
           "goldenFbHashNoStd": "0086f46e9413904c",
           "png": "/benchmarks/compact/vm_parity_vector_paths.png",
           "pngCrisp": "/benchmarks/crisp/compact/vm_parity_vector_paths.png"
@@ -1591,8 +1591,8 @@
             ]
           ],
           "goldenFbHash": "dc61ceb584e36eb7",
-          "goldenFbHashCrisp": "54d339e57676cdbe",
-          "goldenFbHashCrispNoQuadAa": "54d339e57676cdbe",
+          "goldenFbHashCrisp": "8c546699066aba26",
+          "goldenFbHashCrispNoQuadAa": "8c546699066aba26",
           "goldenFbHashNoStd": "dc61ceb584e36eb7",
           "png": "/benchmarks/embedded/vm_parity_vector_paths.png",
           "pngCrisp": "/benchmarks/crisp/embedded/vm_parity_vector_paths.png"
@@ -1688,8 +1688,8 @@
             ]
           ],
           "goldenFbHash": "3998acb1fe7d712e",
-          "goldenFbHashCrisp": "2bf33ee52f39b8e6",
-          "goldenFbHashCrispNoQuadAa": "2bf33ee52f39b8e6",
+          "goldenFbHashCrisp": "f3a95a0d228cc6b6",
+          "goldenFbHashCrispNoQuadAa": "f3a95a0d228cc6b6",
           "goldenFbHashNoStd": "3998acb1fe7d712e",
           "png": "/benchmarks/compact/vm_parity_orbit_cockpit.png",
           "pngCrisp": "/benchmarks/crisp/compact/vm_parity_orbit_cockpit.png"
@@ -1731,8 +1731,8 @@
             ]
           ],
           "goldenFbHash": "627bc79a5c9ea245",
-          "goldenFbHashCrisp": "2430f3c33cb35587",
-          "goldenFbHashCrispNoQuadAa": "2430f3c33cb35587",
+          "goldenFbHashCrisp": "e058c152ad734550",
+          "goldenFbHashCrispNoQuadAa": "e058c152ad734550",
           "goldenFbHashNoStd": "627bc79a5c9ea245",
           "png": "/benchmarks/embedded/vm_parity_orbit_cockpit.png",
           "pngCrisp": "/benchmarks/crisp/embedded/vm_parity_orbit_cockpit.png"

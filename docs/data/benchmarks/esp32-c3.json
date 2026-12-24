@@ -1553,23 +1553,23 @@
       "labelZh": "热点入片上 IRAM（rwtext_hook.x）",
       "memoryFootprint": {
         "compositePeakExternalHeapBytes": 0,
-        "compositePeakInternalHeapBytes": 141681,
-        "fastCodeRamBytes": 68160,
+        "compositePeakInternalHeapBytes": 141105,
+        "fastCodeRamBytes": 66932,
         "fastCodeRamLabel": "IRAM",
-        "flashBytes": 3907934,
+        "flashBytes": 3897232,
         "flashLimitBytes": 4194304,
         "framebufferBytes": 32768,
         "framebufferLocation": "SRAM",
         "internalRamLimitBytes": 409600,
         "maxSteadyAllocsPerFrame": 10.0,
         "peakExternalHeapBytes": 0,
-        "peakInternalHeapBytes": 142529,
-        "stackHeadroomBytes": 34928,
-        "staticDataRamBytes": 20812,
+        "peakInternalHeapBytes": 142233,
+        "stackHeadroomBytes": 39048,
+        "staticDataRamBytes": 17916,
         "staticDataRamLabel": "SRAM"
       },
-      "notesEn": "Places hot pixel kernels, SwRenderer rasterizer, glyph decode, and Flexbox layout into on-chip SRAM .rwtext (~66 KiB IRAM) via esp-hal rwtext_hook.x.",
-      "notesZh": "通过 esp-hal 内置 rwtext_hook.x 将热点像素算子、光栅化、字形解码与 Flexbox 放入片上 SRAM .rwtext（约 66 KiB IRAM）。",
+      "notesEn": "Places hot pixel kernels, SwRenderer rasterizer, glyph decode, CMAP/shaping, and Flexbox layout into on-chip SRAM .rwtext (~65 KiB IRAM) via esp-hal rwtext_hook.x.",
+      "notesZh": "通过 esp-hal 内置 rwtext_hook.x 将热点像素算子、光栅化、字形解码、CMAP/塑形与 Flexbox 放入片上 SRAM .rwtext（约 65 KiB IRAM）。",
       "quadAaMode": "nostd-2x2",
       "qualityMode": "standard",
       "results": [
@@ -1602,26 +1602,26 @@
             {
               "label": "ns_per_entity",
               "unit": "ns/entity",
-              "value": 1461.934
+              "value": 1405.84
             }
           ],
           "throughput": {
             "label": "entities_per_sec",
             "unit": "M Entities/s",
-            "value": 0.684
+            "value": 0.711
           },
           "tier": "compact",
           "timing": {
-            "avgUs": 292.387,
-            "fps": 3420.13,
-            "jitterUs": 0.831,
-            "maxUs": 293.625,
-            "minUs": 291.875,
-            "p50Us": 292.0,
-            "p95Us": 293.625,
-            "p99Us": 293.625,
+            "avgUs": 281.168,
+            "fps": 3556.59,
+            "jitterUs": 0.827,
+            "maxUs": 282.375,
+            "minUs": 280.75,
+            "p50Us": 280.75,
+            "p95Us": 282.375,
+            "p99Us": 282.375,
             "samples": 32,
-            "spikeRatio": 0.0056,
+            "spikeRatio": 0.0058,
             "within30FpsPct": 100.0,
             "within60FpsPct": 100.0,
             "withinRefPct": 100.0
@@ -1656,26 +1656,26 @@
             {
               "label": "ns_per_entity",
               "unit": "ns/entity",
-              "value": 10666.26
+              "value": 10711.06
             }
           ],
           "throughput": {
             "label": "entities_per_sec",
             "unit": "k Entities/s",
-            "value": 93.754
+            "value": 93.361
           },
           "tier": "compact",
           "timing": {
-            "avgUs": 682.641,
-            "fps": 1464.9,
-            "jitterUs": 0.202,
-            "maxUs": 685.0,
-            "minUs": 682.5,
-            "p50Us": 682.5,
-            "p95Us": 682.75,
-            "p99Us": 685.0,
+            "avgUs": 685.508,
+            "fps": 1458.77,
+            "jitterUs": 0.218,
+            "maxUs": 689.0,
+            "minUs": 685.25,
+            "p50Us": 685.5,
+            "p95Us": 685.5,
+            "p99Us": 689.0,
             "samples": 32,
-            "spikeRatio": 0.0037,
+            "spikeRatio": 0.0051,
             "within30FpsPct": 100.0,
             "within60FpsPct": 100.0,
             "withinRefPct": 100.0
@@ -1710,26 +1710,26 @@
             {
               "label": "ns_per_node",
               "unit": "ns/node",
-              "value": 17512.573
+              "value": 17270.386
             }
           ],
           "throughput": {
             "label": "nodes_per_sec",
             "unit": "k Nodes/s",
-            "value": 57.102
+            "value": 57.903
           },
           "tier": "compact",
           "timing": {
-            "avgUs": 1120.805,
-            "fps": 892.22,
-            "jitterUs": 0.056,
-            "maxUs": 1122.5,
-            "minUs": 1120.75,
-            "p50Us": 1120.75,
-            "p95Us": 1120.75,
-            "p99Us": 1122.5,
+            "avgUs": 1105.305,
+            "fps": 904.73,
+            "jitterUs": 0.105,
+            "maxUs": 1107.5,
+            "minUs": 1105.0,
+            "p50Us": 1105.25,
+            "p95Us": 1105.25,
+            "p99Us": 1107.5,
             "samples": 32,
-            "spikeRatio": 0.0016,
+            "spikeRatio": 0.002,
             "within30FpsPct": 100.0,
             "within60FpsPct": 100.0,
             "withinRefPct": 0.0
@@ -1747,8 +1747,8 @@
           "id": "core_event_and_anim",
           "memory": {
             "peakExternalBytes": 0,
-            "peakInternalBytes": 35449,
-            "peakTotalBytes": 35449,
+            "peakInternalBytes": 35457,
+            "peakTotalBytes": 35457,
             "steadyAllocBytesPerFrame": 0.0,
             "steadyAllocsPerFrame": 0.0
           },
@@ -1764,26 +1764,26 @@
             {
               "label": "us_per_step",
               "unit": "µs/step",
-              "value": 3663.688
+              "value": 3376.266
             }
           ],
           "throughput": {
             "label": "ops_per_sec",
             "unit": "k Ops/s",
-            "value": 21.836
+            "value": 23.695
           },
           "tier": "compact",
           "timing": {
-            "avgUs": 3663.688,
-            "fps": 272.95,
-            "jitterUs": 0.976,
-            "maxUs": 3668.5,
-            "minUs": 3662.5,
-            "p50Us": 3663.5,
-            "p95Us": 3665.5,
-            "p99Us": 3668.5,
+            "avgUs": 3376.266,
+            "fps": 296.19,
+            "jitterUs": 1.331,
+            "maxUs": 3379.5,
+            "minUs": 3374.5,
+            "p50Us": 3376.0,
+            "p95Us": 3378.25,
+            "p99Us": 3379.5,
             "samples": 32,
-            "spikeRatio": 0.0014,
+            "spikeRatio": 0.001,
             "within30FpsPct": 100.0,
             "within60FpsPct": 100.0,
             "withinRefPct": 0.0
@@ -1808,18 +1808,18 @@
           "id": "cap_rect_fill_blend",
           "memory": {
             "peakExternalBytes": 0,
-            "peakInternalBytes": 64810,
-            "peakTotalBytes": 64810,
+            "peakInternalBytes": 64514,
+            "peakTotalBytes": 64514,
             "steadyAllocBytesPerFrame": 0.0,
             "steadyAllocsPerFrame": 0.0
           },
           "phasesUs": {
-            "flush": 95.75,
-            "input": 314.0,
-            "layout": 842.875,
-            "render": 5038.688,
-            "seedPrev": 236.75,
-            "systems": 750.75
+            "flush": 93.25,
+            "input": 341.062,
+            "layout": 823.188,
+            "render": 4933.312,
+            "seedPrev": 232.375,
+            "systems": 714.188
           },
           "submetrics": [
             {
@@ -1831,20 +1831,20 @@
           "throughput": {
             "label": "fill_throughput",
             "unit": "MPix/s",
-            "value": 1.329
+            "value": 1.36
           },
           "tier": "compact",
           "timing": {
-            "avgUs": 8204.725,
-            "fps": 121.88,
-            "jitterUs": 3.077,
-            "maxUs": 8231.0,
-            "minUs": 8201.0,
-            "p50Us": 8204.0,
-            "p95Us": 8206.0,
-            "p99Us": 8231.0,
+            "avgUs": 8015.15,
+            "fps": 124.76,
+            "jitterUs": 1.59,
+            "maxUs": 8042.0,
+            "minUs": 8014.0,
+            "p50Us": 8014.0,
+            "p95Us": 8015.0,
+            "p99Us": 8042.0,
             "samples": 40,
-            "spikeRatio": 0.0033,
+            "spikeRatio": 0.0035,
             "within30FpsPct": 100.0,
             "within60FpsPct": 100.0,
             "withinRefPct": 100.0
@@ -1869,18 +1869,18 @@
           "id": "cap_lines_polylines",
           "memory": {
             "peakExternalBytes": 0,
-            "peakInternalBytes": 74562,
-            "peakTotalBytes": 74562,
+            "peakInternalBytes": 74238,
+            "peakTotalBytes": 74238,
             "steadyAllocBytesPerFrame": 0.0,
             "steadyAllocsPerFrame": 0.0
           },
           "phasesUs": {
-            "flush": 95.938,
-            "input": 314.438,
-            "layout": 844.5,
-            "render": 25921.062,
-            "seedPrev": 238.062,
-            "systems": 1185.25
+            "flush": 93.438,
+            "input": 341.75,
+            "layout": 826.25,
+            "render": 29537.625,
+            "seedPrev": 233.312,
+            "systems": 1142.688
           },
           "submetrics": [
             {
@@ -1892,20 +1892,20 @@
           "throughput": {
             "label": "lines_per_sec",
             "unit": "kLines/s",
-            "value": 5.193
+            "value": 4.642
           },
           "tier": "compact",
           "timing": {
-            "avgUs": 29464.475,
-            "fps": 33.94,
-            "jitterUs": 176.462,
-            "maxUs": 29650.0,
-            "minUs": 28947.0,
-            "p50Us": 29510.0,
-            "p95Us": 29625.0,
-            "p99Us": 29650.0,
+            "avgUs": 32960.25,
+            "fps": 30.34,
+            "jitterUs": 208.282,
+            "maxUs": 33254.0,
+            "minUs": 32424.0,
+            "p50Us": 33019.0,
+            "p95Us": 33232.0,
+            "p99Us": 33254.0,
             "samples": 40,
-            "spikeRatio": 0.0047,
+            "spikeRatio": 0.0071,
             "within30FpsPct": 100.0,
             "within60FpsPct": 0.0,
             "withinRefPct": 0.0
@@ -1930,43 +1930,43 @@
           "id": "cap_arcs_circles",
           "memory": {
             "peakExternalBytes": 0,
-            "peakInternalBytes": 63854,
-            "peakTotalBytes": 63854,
+            "peakInternalBytes": 63642,
+            "peakTotalBytes": 63642,
             "steadyAllocBytesPerFrame": 0.0,
             "steadyAllocsPerFrame": 0.0
           },
           "phasesUs": {
-            "flush": 95.25,
-            "input": 313.25,
-            "layout": 843.812,
-            "render": 25891.75,
-            "seedPrev": 237.812,
-            "systems": 730.938
+            "flush": 92.312,
+            "input": 340.375,
+            "layout": 827.062,
+            "render": 25982.438,
+            "seedPrev": 234.312,
+            "systems": 670.5
           },
           "submetrics": [
             {
               "label": "ns_per_dirty_px",
               "unit": "ns/px",
-              "value": 2715.004
+              "value": 2702.043
             }
           ],
           "throughput": {
             "label": "arcs_per_sec",
             "unit": "kArcs/s",
-            "value": 0.405
+            "value": 0.407
           },
           "tier": "compact",
           "timing": {
-            "avgUs": 29604.4,
-            "fps": 33.78,
-            "jitterUs": 133.462,
-            "maxUs": 30169.0,
-            "minUs": 28909.0,
-            "p50Us": 29741.0,
-            "p95Us": 30063.0,
-            "p99Us": 30169.0,
+            "avgUs": 29463.075,
+            "fps": 33.94,
+            "jitterUs": 121.718,
+            "maxUs": 30043.0,
+            "minUs": 28802.0,
+            "p50Us": 29607.0,
+            "p95Us": 29818.0,
+            "p99Us": 30043.0,
             "samples": 40,
-            "spikeRatio": 0.0144,
+            "spikeRatio": 0.0147,
             "within30FpsPct": 100.0,
             "within60FpsPct": 0.0,
             "withinRefPct": 0.0
@@ -1991,18 +1991,18 @@
           "id": "cap_vector_paths",
           "memory": {
             "peakExternalBytes": 0,
-            "peakInternalBytes": 74742,
-            "peakTotalBytes": 74742,
+            "peakInternalBytes": 74446,
+            "peakTotalBytes": 74446,
             "steadyAllocBytesPerFrame": 0.0,
             "steadyAllocsPerFrame": 0.0
           },
           "phasesUs": {
-            "flush": 95.188,
-            "input": 316.438,
-            "layout": 852.688,
-            "render": 31822.062,
-            "seedPrev": 238.125,
-            "systems": 640.0
+            "flush": 92.188,
+            "input": 340.562,
+            "layout": 832.812,
+            "render": 32450.812,
+            "seedPrev": 234.688,
+            "systems": 588.125
           },
           "submetrics": [
             {
@@ -2014,20 +2014,20 @@
           "throughput": {
             "label": "paths_per_sec",
             "unit": "kPaths/s",
-            "value": 0.688
+            "value": 0.678
           },
           "tier": "compact",
           "timing": {
-            "avgUs": 34866.85,
-            "fps": 28.68,
-            "jitterUs": 143.077,
-            "maxUs": 35161.0,
-            "minUs": 34627.0,
-            "p50Us": 34884.0,
-            "p95Us": 35061.0,
-            "p99Us": 35161.0,
+            "avgUs": 35409.275,
+            "fps": 28.24,
+            "jitterUs": 142.718,
+            "maxUs": 35694.0,
+            "minUs": 35185.0,
+            "p50Us": 35425.0,
+            "p95Us": 35601.0,
+            "p99Us": 35694.0,
             "samples": 40,
-            "spikeRatio": 0.0079,
+            "spikeRatio": 0.0076,
             "within30FpsPct": 0.0,
             "within60FpsPct": 0.0,
             "withinRefPct": 0.0
@@ -2052,18 +2052,18 @@
           "id": "cap_image_blit",
           "memory": {
             "peakExternalBytes": 0,
-            "peakInternalBytes": 73526,
-            "peakTotalBytes": 73526,
+            "peakInternalBytes": 73286,
+            "peakTotalBytes": 73286,
             "steadyAllocBytesPerFrame": 0.0,
             "steadyAllocsPerFrame": 0.0
           },
           "phasesUs": {
-            "flush": 99.0,
-            "input": 310.625,
-            "layout": 3686.5,
-            "render": 13908.938,
-            "seedPrev": 654.0,
-            "systems": 867.875
+            "flush": 93.125,
+            "input": 340.5,
+            "layout": 3867.375,
+            "render": 13760.062,
+            "seedPrev": 638.188,
+            "systems": 825.5
           },
           "submetrics": [
             {
@@ -2079,16 +2079,16 @@
           },
           "tier": "compact",
           "timing": {
-            "avgUs": 20321.575,
-            "fps": 49.21,
-            "jitterUs": 299.487,
-            "maxUs": 20675.0,
-            "minUs": 19867.0,
-            "p50Us": 20422.0,
-            "p95Us": 20674.0,
-            "p99Us": 20675.0,
+            "avgUs": 20295.675,
+            "fps": 49.27,
+            "jitterUs": 317.154,
+            "maxUs": 20677.0,
+            "minUs": 19796.0,
+            "p50Us": 20420.0,
+            "p95Us": 20677.0,
+            "p99Us": 20677.0,
             "samples": 40,
-            "spikeRatio": 0.0124,
+            "spikeRatio": 0.0126,
             "within30FpsPct": 100.0,
             "within60FpsPct": 0.0,
             "withinRefPct": 0.0
@@ -2113,18 +2113,18 @@
           "id": "cap_image_rotate_scale",
           "memory": {
             "peakExternalBytes": 0,
-            "peakInternalBytes": 71426,
-            "peakTotalBytes": 71426,
+            "peakInternalBytes": 71158,
+            "peakTotalBytes": 71158,
             "steadyAllocBytesPerFrame": 0.0,
             "steadyAllocsPerFrame": 0.0
           },
           "phasesUs": {
-            "flush": 95.25,
-            "input": 318.812,
-            "layout": 3154.125,
-            "render": 78698.25,
-            "seedPrev": 768.438,
-            "systems": 900.625
+            "flush": 92.25,
+            "input": 341.438,
+            "layout": 3305.312,
+            "render": 29916.062,
+            "seedPrev": 787.938,
+            "systems": 863.75
           },
           "submetrics": [
             {
@@ -2136,21 +2136,21 @@
           "throughput": {
             "label": "xform_throughput",
             "unit": "MPix/s",
-            "value": 0.175
+            "value": 0.358
           },
           "tier": "compact",
           "timing": {
-            "avgUs": 66737.2,
-            "fps": 14.98,
-            "jitterUs": 2972.205,
-            "maxUs": 88481.0,
-            "minUs": 46274.0,
-            "p50Us": 62647.0,
-            "p95Us": 88350.0,
-            "p99Us": 88481.0,
+            "avgUs": 32654.025,
+            "fps": 30.62,
+            "jitterUs": 770.846,
+            "maxUs": 40880.0,
+            "minUs": 28540.0,
+            "p50Us": 31112.0,
+            "p95Us": 38694.0,
+            "p99Us": 40880.0,
             "samples": 40,
-            "spikeRatio": 0.4124,
-            "within30FpsPct": 0.0,
+            "spikeRatio": 0.314,
+            "within30FpsPct": 65.0,
             "within60FpsPct": 0.0,
             "withinRefPct": 0.0
           }
@@ -2174,18 +2174,18 @@
           "id": "cap_text_layout",
           "memory": {
             "peakExternalBytes": 0,
-            "peakInternalBytes": 81938,
-            "peakTotalBytes": 81938,
+            "peakInternalBytes": 78170,
+            "peakTotalBytes": 78170,
             "steadyAllocBytesPerFrame": 257.6,
             "steadyAllocsPerFrame": 0.05
           },
           "phasesUs": {
-            "flush": 95.125,
-            "input": 1047.938,
-            "layout": 18330.938,
-            "render": 16323.25,
-            "seedPrev": 617.125,
-            "systems": 514.438
+            "flush": 92.188,
+            "input": 1027.562,
+            "layout": 6664.875,
+            "render": 16246.5,
+            "seedPrev": 606.625,
+            "systems": 494.938
           },
           "submetrics": [
             {
@@ -2197,21 +2197,21 @@
           "throughput": {
             "label": "chars_per_sec",
             "unit": "kChars/s",
-            "value": 6.946
+            "value": 10.145
           },
           "tier": "compact",
           "timing": {
-            "avgUs": 37431.4,
-            "fps": 26.72,
-            "jitterUs": 1262.154,
-            "maxUs": 41742.0,
-            "minUs": 32916.0,
-            "p50Us": 36685.0,
-            "p95Us": 41742.0,
-            "p99Us": 41742.0,
+            "avgUs": 25627.8,
+            "fps": 39.02,
+            "jitterUs": 1170.436,
+            "maxUs": 29628.0,
+            "minUs": 21446.0,
+            "p50Us": 24944.0,
+            "p95Us": 29628.0,
+            "p99Us": 29628.0,
             "samples": 40,
-            "spikeRatio": 0.1378,
-            "within30FpsPct": 7.5,
+            "spikeRatio": 0.1878,
+            "within30FpsPct": 100.0,
             "within60FpsPct": 0.0,
             "withinRefPct": 0.0
           }
@@ -2235,43 +2235,43 @@
           "id": "cap_glyph_render",
           "memory": {
             "peakExternalBytes": 0,
-            "peakInternalBytes": 76484,
-            "peakTotalBytes": 76484,
+            "peakInternalBytes": 76076,
+            "peakTotalBytes": 76076,
             "steadyAllocBytesPerFrame": 122.0,
             "steadyAllocsPerFrame": 10.0
           },
           "phasesUs": {
-            "flush": 95.938,
-            "input": 1818.125,
-            "layout": 16326.75,
-            "render": 29541.688,
-            "seedPrev": 669.812,
-            "systems": 504.875
+            "flush": 92.062,
+            "input": 1885.812,
+            "layout": 10867.125,
+            "render": 29645.688,
+            "seedPrev": 658.0,
+            "systems": 471.25
           },
           "submetrics": [
             {
               "label": "us_per_glyph",
               "unit": "µs/glyph",
-              "value": 783.216
+              "value": 699.501
             }
           ],
           "throughput": {
             "label": "glyphs_per_sec",
             "unit": "kGlyphs/s",
-            "value": 1.277
+            "value": 1.43
           },
           "tier": "compact",
           "timing": {
-            "avgUs": 50125.825,
-            "fps": 19.95,
-            "jitterUs": 232.872,
-            "maxUs": 50482.0,
-            "minUs": 49480.0,
-            "p50Us": 50176.0,
-            "p95Us": 50376.0,
-            "p99Us": 50482.0,
+            "avgUs": 44768.075,
+            "fps": 22.34,
+            "jitterUs": 231.513,
+            "maxUs": 45100.0,
+            "minUs": 44162.0,
+            "p50Us": 44819.0,
+            "p95Us": 45065.0,
+            "p99Us": 45100.0,
             "samples": 40,
-            "spikeRatio": 0.0061,
+            "spikeRatio": 0.0063,
             "within30FpsPct": 0.0,
             "within60FpsPct": 0.0,
             "withinRefPct": 0.0
@@ -2296,43 +2296,43 @@
           "id": "cap_flex_relayout",
           "memory": {
             "peakExternalBytes": 0,
-            "peakInternalBytes": 107201,
-            "peakTotalBytes": 107201,
+            "peakInternalBytes": 107017,
+            "peakTotalBytes": 107017,
             "steadyAllocBytesPerFrame": 0.0,
             "steadyAllocsPerFrame": 0.0
           },
           "phasesUs": {
-            "flush": 97.375,
-            "input": 312.562,
-            "layout": 8817.375,
-            "render": 20658.688,
-            "seedPrev": 1676.562,
-            "systems": 753.125
+            "flush": 94.188,
+            "input": 344.688,
+            "layout": 10618.188,
+            "render": 22116.375,
+            "seedPrev": 1658.688,
+            "systems": 708.812
           },
           "submetrics": [
             {
               "label": "us_per_node",
               "unit": "µs/node",
-              "value": 712.61
+              "value": 784.461
             }
           ],
           "throughput": {
             "label": "nodes_per_sec",
             "unit": "kNodes/s",
-            "value": 1.403
+            "value": 1.275
           },
           "tier": "compact",
           "timing": {
-            "avgUs": 33492.675,
-            "fps": 29.86,
-            "jitterUs": 120.282,
-            "maxUs": 33580.0,
-            "minUs": 33365.0,
-            "p50Us": 33550.0,
-            "p95Us": 33579.0,
-            "p99Us": 33580.0,
+            "avgUs": 36869.675,
+            "fps": 27.12,
+            "jitterUs": 82.846,
+            "maxUs": 36962.0,
+            "minUs": 36769.0,
+            "p50Us": 36910.0,
+            "p95Us": 36939.0,
+            "p99Us": 36962.0,
             "samples": 40,
-            "spikeRatio": 0.0009,
+            "spikeRatio": 0.0014,
             "within30FpsPct": 0.0,
             "within60FpsPct": 0.0,
             "withinRefPct": 0.0
@@ -2357,29 +2357,29 @@
           "id": "cap_dirty_and_hit_floor",
           "memory": {
             "peakExternalBytes": 0,
-            "peakInternalBytes": 142529,
-            "peakTotalBytes": 142529,
+            "peakInternalBytes": 142233,
+            "peakTotalBytes": 142233,
             "steadyAllocBytesPerFrame": 5.5,
             "steadyAllocsPerFrame": 1.0
           },
           "phasesUs": {
-            "flush": 47.562,
-            "input": 653.562,
-            "layout": 5650.688,
-            "render": 2605.5,
-            "seedPrev": 1003.688,
-            "systems": 539.188
+            "flush": 46.312,
+            "input": 672.188,
+            "layout": 1535.75,
+            "render": 1460.625,
+            "seedPrev": 117.5,
+            "systems": 515.75
           },
           "submetrics": [
             {
               "label": "idle_us",
               "unit": "µs",
-              "value": 1667.083
+              "value": 1647.083
             },
             {
               "label": "hittest_us",
               "unit": "µs",
-              "value": 2671.333
+              "value": 2672.833
             },
             {
               "label": "dirty_px",
@@ -2390,22 +2390,22 @@
           "throughput": {
             "label": "fps",
             "unit": "FPS",
-            "value": 88.946
+            "value": 196.239
           },
           "tier": "compact",
           "timing": {
-            "avgUs": 11242.825,
-            "fps": 88.95,
-            "jitterUs": 19171.462,
-            "maxUs": 20883.0,
-            "minUs": 1655.0,
-            "p50Us": 20746.0,
-            "p95Us": 20872.0,
-            "p99Us": 20883.0,
+            "avgUs": 5095.825,
+            "fps": 196.24,
+            "jitterUs": 6873.821,
+            "maxUs": 8589.0,
+            "minUs": 1658.0,
+            "p50Us": 8448.0,
+            "p95Us": 8577.0,
+            "p99Us": 8589.0,
             "samples": 40,
-            "spikeRatio": 0.0066,
+            "spikeRatio": 0.0167,
             "within30FpsPct": 100.0,
-            "within60FpsPct": 50.0,
+            "within60FpsPct": 100.0,
             "withinRefPct": 50.0
           }
         },
@@ -2428,18 +2428,18 @@
           "id": "cap_scroll_lazylist",
           "memory": {
             "peakExternalBytes": 0,
-            "peakInternalBytes": 108096,
-            "peakTotalBytes": 108096,
+            "peakInternalBytes": 107548,
+            "peakTotalBytes": 107548,
             "steadyAllocBytesPerFrame": 0.0,
             "steadyAllocsPerFrame": 0.0
           },
           "phasesUs": {
-            "flush": 95.0,
-            "input": 460.125,
-            "layout": 7219.688,
-            "render": 30862.625,
-            "seedPrev": 1689.438,
-            "systems": 1373.312
+            "flush": 94.438,
+            "input": 437.812,
+            "layout": 7347.188,
+            "render": 31045.312,
+            "seedPrev": 1568.688,
+            "systems": 1344.312
           },
           "submetrics": [
             {
@@ -2451,20 +2451,20 @@
           "throughput": {
             "label": "fps",
             "unit": "FPS",
-            "value": 23.283
+            "value": 23.202
           },
           "tier": "compact",
           "timing": {
-            "avgUs": 42949.325,
-            "fps": 23.28,
-            "jitterUs": 1.923,
-            "maxUs": 42987.0,
-            "minUs": 42947.0,
-            "p50Us": 42948.0,
-            "p95Us": 42948.0,
-            "p99Us": 42987.0,
+            "avgUs": 43100.425,
+            "fps": 23.2,
+            "jitterUs": 2.179,
+            "maxUs": 43144.0,
+            "minUs": 43098.0,
+            "p50Us": 43099.0,
+            "p95Us": 43099.0,
+            "p99Us": 43144.0,
             "samples": 40,
-            "spikeRatio": 0.0009,
+            "spikeRatio": 0.001,
             "within30FpsPct": 0.0,
             "within60FpsPct": 0.0,
             "withinRefPct": 0.0
@@ -2499,7 +2499,7 @@
             {
               "label": "sram_fill_solid",
               "unit": "MPix/s",
-              "value": 19.976
+              "value": 22.84
             },
             {
               "label": "sram_copy_blit",
@@ -2514,24 +2514,24 @@
             {
               "label": "sram_blend_cov4",
               "unit": "MPix/s",
-              "value": 2.415
+              "value": 2.433
             }
           ],
           "throughput": {
             "label": "sram_fill_solid",
             "unit": "MPix/s",
-            "value": 19.976
+            "value": 22.84
           },
           "tier": "compact",
           "timing": {
-            "avgUs": 95147.0,
-            "fps": 10.51,
+            "avgUs": 93966.0,
+            "fps": 10.64,
             "jitterUs": 0.0,
-            "maxUs": 95147.0,
-            "minUs": 95147.0,
-            "p50Us": 95147.0,
-            "p95Us": 95147.0,
-            "p99Us": 95147.0,
+            "maxUs": 93966.0,
+            "minUs": 93966.0,
+            "p50Us": 93966.0,
+            "p95Us": 93966.0,
+            "p99Us": 93966.0,
             "samples": 1,
             "spikeRatio": 0.0,
             "within30FpsPct": 0.0,
@@ -2558,18 +2558,18 @@
           "id": "scene_orbit_cockpit",
           "memory": {
             "peakExternalBytes": 0,
-            "peakInternalBytes": 80290,
-            "peakTotalBytes": 80290,
+            "peakInternalBytes": 80106,
+            "peakTotalBytes": 80106,
             "steadyAllocBytesPerFrame": 18.8,
             "steadyAllocsPerFrame": 3.25
           },
           "phasesUs": {
-            "flush": 97.625,
-            "input": 1256.875,
-            "layout": 8698.25,
-            "render": 20509.688,
-            "seedPrev": 805.438,
-            "systems": 814.375
+            "flush": 92.062,
+            "input": 1283.938,
+            "layout": 7256.25,
+            "render": 22197.0,
+            "seedPrev": 795.625,
+            "systems": 775.062
           },
           "submetrics": [
             {
@@ -2581,21 +2581,21 @@
           "throughput": {
             "label": "fps",
             "unit": "FPS",
-            "value": 31.976
+            "value": 31.544
           },
           "tier": "compact",
           "timing": {
-            "avgUs": 31273.275,
-            "fps": 31.98,
-            "jitterUs": 1644.923,
-            "maxUs": 33479.0,
-            "minUs": 13337.0,
-            "p50Us": 33158.0,
-            "p95Us": 33426.0,
-            "p99Us": 33479.0,
+            "avgUs": 31701.25,
+            "fps": 31.54,
+            "jitterUs": 1427.744,
+            "maxUs": 33683.0,
+            "minUs": 15489.0,
+            "p50Us": 33343.0,
+            "p95Us": 33590.0,
+            "p99Us": 33683.0,
             "samples": 40,
-            "spikeRatio": 0.0097,
-            "within30FpsPct": 75.0,
+            "spikeRatio": 0.0102,
+            "within30FpsPct": 47.5,
             "within60FpsPct": 7.5,
             "withinRefPct": 7.5
           }
@@ -2619,18 +2619,18 @@
           "id": "scene_chrono_dial",
           "memory": {
             "peakExternalBytes": 0,
-            "peakInternalBytes": 68893,
-            "peakTotalBytes": 68893,
+            "peakInternalBytes": 68821,
+            "peakTotalBytes": 68821,
             "steadyAllocBytesPerFrame": 8.2,
             "steadyAllocsPerFrame": 1.5
           },
           "phasesUs": {
-            "flush": 96.5,
-            "input": 993.375,
-            "layout": 5534.188,
-            "render": 21861.062,
-            "seedPrev": 552.312,
-            "systems": 1021.312
+            "flush": 92.5,
+            "input": 986.25,
+            "layout": 4859.562,
+            "render": 22234.5,
+            "seedPrev": 547.125,
+            "systems": 1026.062
           },
           "submetrics": [
             {
@@ -2642,20 +2642,20 @@
           "throughput": {
             "label": "fps",
             "unit": "FPS",
-            "value": 32.883
+            "value": 33.178
           },
           "tier": "compact",
           "timing": {
-            "avgUs": 30411.175,
-            "fps": 32.88,
-            "jitterUs": 1123.256,
-            "maxUs": 32797.0,
-            "minUs": 24673.0,
-            "p50Us": 31706.0,
-            "p95Us": 32747.0,
-            "p99Us": 32797.0,
+            "avgUs": 30140.2,
+            "fps": 33.18,
+            "jitterUs": 1001.487,
+            "maxUs": 32382.0,
+            "minUs": 25098.0,
+            "p50Us": 31314.0,
+            "p95Us": 32238.0,
+            "p99Us": 32382.0,
             "samples": 40,
-            "spikeRatio": 0.0344,
+            "spikeRatio": 0.0341,
             "within30FpsPct": 100.0,
             "within60FpsPct": 0.0,
             "withinRefPct": 0.0
@@ -2680,24 +2680,24 @@
           "id": "scene_media_console",
           "memory": {
             "peakExternalBytes": 0,
-            "peakInternalBytes": 141681,
-            "peakTotalBytes": 141681,
+            "peakInternalBytes": 141105,
+            "peakTotalBytes": 141105,
             "steadyAllocBytesPerFrame": 542.9,
             "steadyAllocsPerFrame": 0.325
           },
           "phasesUs": {
-            "flush": 95.188,
-            "input": 614.75,
-            "layout": 8855.938,
-            "render": 38019.5,
-            "seedPrev": 1682.625,
-            "systems": 1577.062
+            "flush": 93.375,
+            "input": 569.062,
+            "layout": 8922.5,
+            "render": 38344.688,
+            "seedPrev": 1634.938,
+            "systems": 1545.312
           },
           "submetrics": [
             {
               "label": "p99_us",
               "unit": "µs",
-              "value": 84387.0
+              "value": 79957.0
             },
             {
               "label": "dirty_px",
@@ -2708,20 +2708,20 @@
           "throughput": {
             "label": "fps",
             "unit": "FPS",
-            "value": 21.288
+            "value": 21.083
           },
           "tier": "compact",
           "timing": {
-            "avgUs": 46975.8,
-            "fps": 21.29,
-            "jitterUs": 2105.462,
-            "maxUs": 84387.0,
-            "minUs": 43359.0,
-            "p50Us": 43431.0,
-            "p95Us": 61279.0,
-            "p99Us": 84387.0,
+            "avgUs": 47432.325,
+            "fps": 21.08,
+            "jitterUs": 1848.103,
+            "maxUs": 79957.0,
+            "minUs": 43949.0,
+            "p50Us": 44009.0,
+            "p95Us": 61829.0,
+            "p99Us": 79957.0,
             "samples": 40,
-            "spikeRatio": 0.943,
+            "spikeRatio": 0.8168,
             "within30FpsPct": 0.0,
             "within60FpsPct": 0.0,
             "withinRefPct": 0.0
@@ -2746,29 +2746,29 @@
           "id": "vm_parity_vector_paths",
           "memory": {
             "peakExternalBytes": 0,
-            "peakInternalBytes": 111803,
-            "peakTotalBytes": 111803,
+            "peakInternalBytes": 111255,
+            "peakTotalBytes": 111255,
             "steadyAllocBytesPerFrame": 0.0,
             "steadyAllocsPerFrame": 0.0
           },
           "phasesUs": {
-            "flush": 95.375,
-            "input": 2387.062,
-            "layout": 12045.375,
-            "render": 57371.125,
-            "seedPrev": 1015.0,
-            "systems": 4595.5
+            "flush": 92.062,
+            "input": 2433.562,
+            "layout": 10354.688,
+            "render": 58511.812,
+            "seedPrev": 998.875,
+            "systems": 5014.0
           },
           "submetrics": [
             {
               "label": "native_avg_us",
               "unit": "µs",
-              "value": 38957.925
+              "value": 37636.975
             },
             {
               "label": "vm_avg_us",
               "unit": "µs",
-              "value": 78599.7
+              "value": 78479.775
             },
             {
               "label": "bytecode_bytes",
@@ -2779,18 +2779,18 @@
           "throughput": {
             "label": "vm_vs_native",
             "unit": "ratio",
-            "value": 2.018
+            "value": 2.085
           },
           "tier": "compact",
           "timing": {
-            "avgUs": 78599.7,
-            "fps": 12.72,
-            "jitterUs": 64.026,
-            "maxUs": 78712.0,
-            "minUs": 78327.0,
-            "p50Us": 78639.0,
-            "p95Us": 78704.0,
-            "p99Us": 78712.0,
+            "avgUs": 78479.775,
+            "fps": 12.74,
+            "jitterUs": 66.564,
+            "maxUs": 78589.0,
+            "minUs": 78210.0,
+            "p50Us": 78520.0,
+            "p95Us": 78579.0,
+            "p99Us": 78589.0,
             "samples": 40,
             "spikeRatio": 0.0009,
             "within30FpsPct": 0.0,
@@ -2817,29 +2817,29 @@
           "id": "vm_parity_orbit_cockpit",
           "memory": {
             "peakExternalBytes": 0,
-            "peakInternalBytes": 126941,
-            "peakTotalBytes": 126941,
+            "peakInternalBytes": 126617,
+            "peakTotalBytes": 126617,
             "steadyAllocBytesPerFrame": 916.7,
             "steadyAllocsPerFrame": 0.5
           },
           "phasesUs": {
-            "flush": 98.875,
-            "input": 6298.438,
-            "layout": 14646.75,
-            "render": 15195.812,
-            "seedPrev": 925.875,
-            "systems": 515.812
+            "flush": 96.875,
+            "input": 6473.125,
+            "layout": 11933.0,
+            "render": 15116.75,
+            "seedPrev": 931.188,
+            "systems": 476.25
           },
           "submetrics": [
             {
               "label": "native_avg_us",
               "unit": "µs",
-              "value": 33999.925
+              "value": 31302.625
             },
             {
               "label": "vm_avg_us",
               "unit": "µs",
-              "value": 38978.15
+              "value": 36408.3
             },
             {
               "label": "bytecode_bytes",
@@ -2850,21 +2850,21 @@
           "throughput": {
             "label": "vm_vs_native",
             "unit": "ratio",
-            "value": 1.146
+            "value": 1.163
           },
           "tier": "compact",
           "timing": {
-            "avgUs": 38978.15,
-            "fps": 25.66,
-            "jitterUs": 7384.538,
-            "maxUs": 73259.0,
-            "minUs": 34346.0,
-            "p50Us": 35870.0,
-            "p95Us": 72218.0,
-            "p99Us": 73259.0,
+            "avgUs": 36408.3,
+            "fps": 27.47,
+            "jitterUs": 6991.154,
+            "maxUs": 70219.0,
+            "minUs": 32370.0,
+            "p50Us": 33279.0,
+            "p95Us": 68243.0,
+            "p99Us": 70219.0,
             "samples": 40,
-            "spikeRatio": 1.0423,
-            "within30FpsPct": 0.0,
+            "spikeRatio": 1.11,
+            "within30FpsPct": 55.0,
             "within60FpsPct": 0.0,
             "withinRefPct": 0.0
           }
@@ -2873,148 +2873,148 @@
       "scorecard": {
         "items": [
           {
-            "effectiveUs": 292.7,
+            "effectiveUs": 281.47,
             "id": "core_ecs_iter_mutate",
             "pillar": "core_ecs",
             "refUs": 500,
-            "score": 1707.5251986104613,
-            "stability": 0.9995732985901736
+            "score": 1775.6052701319911,
+            "stability": 0.999558342965468
           },
           {
-            "effectiveUs": 682.67,
+            "effectiveUs": 685.51,
             "id": "core_ecs_spawn_despawn",
             "pillar": "core_ecs",
             "refUs": 1000,
-            "score": 1464.7753229573611,
-            "stability": 0.9999556063664866
+            "score": 1458.7068528479822,
+            "stability": 0.9999522998684088
           },
           {
-            "effectiveUs": 1120.79,
+            "effectiveUs": 1105.29,
             "id": "core_reactive_graph",
             "pillar": "core_ecs",
             "refUs": 400,
-            "score": 356.8880485371865,
-            "stability": 0.9999925050751348
+            "score": 361.8904067261618,
+            "stability": 0.9999857500334196
           },
           {
-            "effectiveUs": 3664.14,
+            "effectiveUs": 3376.76,
             "id": "core_event_and_anim",
             "pillar": "core_ecs",
             "refUs": 600,
-            "score": 163.74261358583675,
-            "stability": 0.9999600398117025
+            "score": 177.67450571830494,
+            "stability": 0.9999408654639248
           },
           {
-            "effectiveUs": 8205.04,
+            "effectiveUs": 8015.11,
             "id": "cap_rect_fill_blend",
             "pillar": "graphics",
             "refUs": 12000,
-            "score": 1462.43277840857,
-            "stability": 0.999943744023031
+            "score": 1497.127193859934,
+            "stability": 0.99997024046639
           },
           {
-            "effectiveUs": 29504.61,
+            "effectiveUs": 33028.19,
             "id": "cap_lines_polylines",
             "pillar": "graphics",
             "refUs": 14000,
-            "score": 474.0769522556305,
-            "stability": 0.999103843464459
+            "score": 423.4796668705399,
+            "stability": 0.9990547028455522
           },
           {
-            "effectiveUs": 29719.05,
+            "effectiveUs": 29551.81,
             "id": "cap_arcs_circles",
             "pillar": "graphics",
             "refUs": 16667,
-            "score": 560.4414890189513,
-            "stability": 0.9993273315070896
+            "score": 563.6450165457461,
+            "stability": 0.999383711690042
           },
           {
-            "effectiveUs": 34915.39,
+            "effectiveUs": 35457.21,
             "id": "cap_vector_paths",
             "pillar": "graphics",
             "refUs": 16667,
-            "score": 477.06050319283986,
-            "stability": 0.9993851520923376
+            "score": 469.77570432834995,
+            "stability": 0.9993960544554702
           },
           {
-            "effectiveUs": 20409.68,
+            "effectiveUs": 20391.01,
             "id": "cap_image_blit",
             "pillar": "graphics",
             "refUs": 10000,
-            "score": 488.88813008725424,
-            "stability": 0.9978050901989391
+            "score": 489.2724136030076,
+            "stability": 0.9976756843731512
           },
           {
-            "effectiveUs": 72140.4,
+            "effectiveUs": 34164.02,
             "id": "cap_image_rotate_scale",
             "pillar": "graphics",
             "refUs": 16667,
-            "score": 225.76255639800215,
-            "stability": 0.9771765238839883
+            "score": 482.96652502415617,
+            "stability": 0.989984845295951
           },
           {
-            "effectiveUs": 38509.05,
+            "effectiveUs": 26627.85,
             "id": "cap_text_layout",
             "pillar": "text_layout",
             "refUs": 8000,
-            "score": 206.67676195373537,
-            "stability": 0.9948657199893114
+            "score": 298.3375107217468,
+            "stability": 0.9930108106090084
           },
           {
-            "effectiveUs": 50188.37,
+            "effectiveUs": 44842.31,
             "id": "cap_glyph_render",
             "pillar": "text_layout",
             "refUs": 12000,
-            "score": 238.932886730683,
-            "stability": 0.9993043188117916
+            "score": 267.39724789249425,
+            "stability": 0.999225773366866
           },
           {
-            "effectiveUs": 33514.26,
+            "effectiveUs": 36887.01,
             "id": "cap_flex_relayout",
             "pillar": "text_layout",
             "refUs": 6000,
-            "score": 178.9320654679492,
-            "stability": 0.9994625155724378
+            "score": 162.60415802105828,
+            "stability": 0.999663432199794
           },
           {
-            "effectiveUs": 13650.12,
+            "effectiveUs": 5966.12,
             "id": "cap_dirty_and_hit_floor",
             "pillar": "text_layout",
             "refUs": 2000,
-            "score": 128.68159497602318,
-            "stability": 0.87825952618106
+            "score": 298.7625329470642,
+            "stability": 0.8912263748064863
           },
           {
-            "effectiveUs": 42948.99,
+            "effectiveUs": 43100.07,
             "id": "cap_scroll_lazylist",
             "pillar": "text_layout",
             "refUs": 14000,
-            "score": 325.96586673163097,
-            "stability": 0.9999932837835824
+            "score": 324.82300457973713,
+            "stability": 0.999992416354874
           },
           {
-            "effectiveUs": 33302.6,
+            "effectiveUs": 33485.1,
             "id": "scene_orbit_cockpit",
             "pillar": "real_world_ui",
             "refUs": 16667,
-            "score": 491.9300430003312,
-            "stability": 0.9829333083352032
+            "score": 490.39425074869496,
+            "stability": 0.9852343268581704
           },
           {
-            "effectiveUs": 32236.5,
+            "effectiveUs": 31804.8,
             "id": "scene_chrono_dial",
             "pillar": "real_world_ui",
             "refUs": 16667,
-            "score": 510.6903081907652,
-            "stability": 0.9877523321528532
+            "score": 518.2393650758091,
+            "stability": 0.9889301828981276
           },
           {
-            "effectiveUs": 56976.6,
+            "effectiveUs": 56544.6,
             "id": "scene_media_console",
             "pillar": "real_world_ui",
             "refUs": 16667,
-            "score": 245.7732463756996,
-            "stability": 0.8401826333143148
+            "score": 254.89366249372816,
+            "stability": 0.8647543162082476
           }
         ],
         "pillars": [
@@ -3023,7 +3023,7 @@
             "itemCount": 4,
             "labelEn": "Core & ECS",
             "labelZh": "核心与 ECS",
-            "score": 618,
+            "score": 639,
             "stability": 100,
             "weight": 0.15
           },
@@ -3032,7 +3032,7 @@
             "itemCount": 6,
             "labelEn": "Graphics",
             "labelZh": "图形光栅",
-            "score": 523,
+            "score": 584,
             "stability": 100,
             "weight": 0.35
           },
@@ -3041,8 +3041,8 @@
             "itemCount": 5,
             "labelEn": "Text & Layout",
             "labelZh": "排版与布局",
-            "score": 206,
-            "stability": 97,
+            "score": 263,
+            "stability": 98,
             "weight": 0.2
           },
           {
@@ -3050,14 +3050,14 @@
             "itemCount": 3,
             "labelEn": "Real-World UI",
             "labelZh": "综合体验",
-            "score": 395,
-            "stability": 94,
+            "score": 402,
+            "stability": 95,
             "weight": 0.3
           }
         ],
-        "stability": 97,
+        "stability": 98,
         "tier": "compact",
-        "totalScore": 409,
+        "totalScore": 451,
         "version": 1
       },
       "tier": "compact"
@@ -3079,23 +3079,23 @@
       "labelZh": "精锐实战（1:1 A4 点阵 + SwQuality::CRISP）",
       "memoryFootprint": {
         "compositePeakExternalHeapBytes": 0,
-        "compositePeakInternalHeapBytes": 141681,
-        "fastCodeRamBytes": 68160,
+        "compositePeakInternalHeapBytes": 141105,
+        "fastCodeRamBytes": 66932,
         "fastCodeRamLabel": "IRAM",
-        "flashBytes": 3907692,
+        "flashBytes": 3897232,
         "flashLimitBytes": 4194304,
         "framebufferBytes": 32768,
         "framebufferLocation": "SRAM",
         "internalRamLimitBytes": 409600,
         "maxSteadyAllocsPerFrame": 10.0,
         "peakExternalHeapBytes": 0,
-        "peakInternalHeapBytes": 142529,
-        "stackHeadroomBytes": 34928,
-        "staticDataRamBytes": 20812,
+        "peakInternalHeapBytes": 142233,
+        "stackHeadroomBytes": 39048,
+        "staticDataRamBytes": 17916,
         "staticDataRamLabel": "SRAM"
       },
-      "notesEn": "Minimal-visual-loss embedded preset on top of hot-path IRAM placement: exact 1:1 multi-strike A4 bitmap fonts, pixel snapping, 1× centered path scanlines, quad-aa off, keeping smooth circular arcs.",
-      "notesZh": "在热路径 IRAM 驻留之上启用嵌入式精锐实战档：精确 1:1 多字号 A4 点阵、整数像素对齐、1× 中心矢量扫描线并关闭 quad-aa，保留平滑圆弧抗锯齿。",
+      "notesEn": "Minimal-visual-loss embedded preset on top of hot-path IRAM placement: exact 1:1 multi-strike A4 bitmap fonts, pixel snapping, 1× centered path scanlines, Kani-verified 5-bit SWAR blend, analytic circle borders, quad-aa off, keeping smooth circular arcs.",
+      "notesZh": "在热路径 IRAM 驻留之上启用嵌入式精锐实战档：精确 1:1 多字号 A4 点阵、整数像素对齐、1× 中心矢量扫描线、Kani 证明的 5-bit SWAR 混合、解析圆框并关闭 quad-aa，保留平滑圆弧抗锯齿。",
       "quadAaMode": "none",
       "qualityMode": "crisp",
       "results": [
@@ -3128,26 +3128,26 @@
             {
               "label": "ns_per_entity",
               "unit": "ns/entity",
-              "value": 1455.508
+              "value": 1424.062
             }
           ],
           "throughput": {
             "label": "entities_per_sec",
             "unit": "M Entities/s",
-            "value": 0.687
+            "value": 0.702
           },
           "tier": "compact",
           "timing": {
-            "avgUs": 291.102,
-            "fps": 3435.23,
-            "jitterUs": 0.867,
-            "maxUs": 292.375,
-            "minUs": 290.625,
-            "p50Us": 290.75,
-            "p95Us": 292.375,
-            "p99Us": 292.375,
+            "avgUs": 284.812,
+            "fps": 3511.08,
+            "jitterUs": 0.851,
+            "maxUs": 286.125,
+            "minUs": 284.375,
+            "p50Us": 284.375,
+            "p95Us": 286.0,
+            "p99Us": 286.125,
             "samples": 32,
-            "spikeRatio": 0.0056,
+            "spikeRatio": 0.0062,
             "within30FpsPct": 100.0,
             "within60FpsPct": 100.0,
             "withinRefPct": 100.0
@@ -3182,24 +3182,24 @@
             {
               "label": "ns_per_entity",
               "unit": "ns/entity",
-              "value": 10641.235
+              "value": 10710.815
             }
           ],
           "throughput": {
             "label": "entities_per_sec",
             "unit": "k Entities/s",
-            "value": 93.974
+            "value": 93.364
           },
           "tier": "compact",
           "timing": {
-            "avgUs": 681.039,
-            "fps": 1468.34,
-            "jitterUs": 0.105,
-            "maxUs": 683.75,
-            "minUs": 680.75,
-            "p50Us": 681.0,
-            "p95Us": 681.0,
-            "p99Us": 683.75,
+            "avgUs": 685.492,
+            "fps": 1458.81,
+            "jitterUs": 0.202,
+            "maxUs": 688.25,
+            "minUs": 685.25,
+            "p50Us": 685.5,
+            "p95Us": 685.5,
+            "p99Us": 688.25,
             "samples": 32,
             "spikeRatio": 0.004,
             "within30FpsPct": 100.0,
@@ -3236,26 +3236,26 @@
             {
               "label": "ns_per_node",
               "unit": "ns/node",
-              "value": 17265.137
+              "value": 17528.931
             }
           ],
           "throughput": {
             "label": "nodes_per_sec",
             "unit": "k Nodes/s",
-            "value": 57.92
+            "value": 57.049
           },
           "tier": "compact",
           "timing": {
-            "avgUs": 1104.969,
-            "fps": 905.0,
-            "jitterUs": 0.258,
-            "maxUs": 1107.5,
-            "minUs": 1104.75,
-            "p50Us": 1105.0,
-            "p95Us": 1105.0,
-            "p99Us": 1107.5,
+            "avgUs": 1121.852,
+            "fps": 891.38,
+            "jitterUs": 0.129,
+            "maxUs": 1123.75,
+            "minUs": 1121.75,
+            "p50Us": 1121.75,
+            "p95Us": 1122.0,
+            "p99Us": 1123.75,
             "samples": 32,
-            "spikeRatio": 0.0023,
+            "spikeRatio": 0.0018,
             "within30FpsPct": 100.0,
             "within60FpsPct": 100.0,
             "withinRefPct": 0.0
@@ -3273,8 +3273,8 @@
           "id": "core_event_and_anim",
           "memory": {
             "peakExternalBytes": 0,
-            "peakInternalBytes": 35449,
-            "peakTotalBytes": 35449,
+            "peakInternalBytes": 35457,
+            "peakTotalBytes": 35457,
             "steadyAllocBytesPerFrame": 0.0,
             "steadyAllocsPerFrame": 0.0
           },
@@ -3290,26 +3290,26 @@
             {
               "label": "us_per_step",
               "unit": "µs/step",
-              "value": 3856.352
+              "value": 3168.609
             }
           ],
           "throughput": {
             "label": "ops_per_sec",
             "unit": "k Ops/s",
-            "value": 20.745
+            "value": 25.248
           },
           "tier": "compact",
           "timing": {
-            "avgUs": 3856.352,
-            "fps": 259.31,
-            "jitterUs": 1.129,
-            "maxUs": 3861.75,
-            "minUs": 3854.75,
-            "p50Us": 3856.25,
-            "p95Us": 3857.5,
-            "p99Us": 3861.75,
+            "avgUs": 3168.609,
+            "fps": 315.6,
+            "jitterUs": 0.927,
+            "maxUs": 3174.0,
+            "minUs": 3167.25,
+            "p50Us": 3168.5,
+            "p95Us": 3170.5,
+            "p99Us": 3174.0,
             "samples": 32,
-            "spikeRatio": 0.0014,
+            "spikeRatio": 0.0017,
             "within30FpsPct": 100.0,
             "within60FpsPct": 100.0,
             "withinRefPct": 0.0
@@ -3330,22 +3330,22 @@
               ]
             ]
           },
-          "fbHash": "4d4cbf79f2b80bb9",
+          "fbHash": "2ba18569c9df3cdd",
           "id": "cap_rect_fill_blend",
           "memory": {
             "peakExternalBytes": 0,
-            "peakInternalBytes": 64810,
-            "peakTotalBytes": 64810,
+            "peakInternalBytes": 64514,
+            "peakTotalBytes": 64514,
             "steadyAllocBytesPerFrame": 0.0,
             "steadyAllocsPerFrame": 0.0
           },
           "phasesUs": {
-            "flush": 95.875,
-            "input": 330.125,
-            "layout": 817.312,
-            "render": 5020.188,
-            "seedPrev": 240.25,
-            "systems": 743.062
+            "flush": 92.625,
+            "input": 323.125,
+            "layout": 805.625,
+            "render": 4369.125,
+            "seedPrev": 227.938,
+            "systems": 715.875
           },
           "submetrics": [
             {
@@ -3357,20 +3357,20 @@
           "throughput": {
             "label": "fill_throughput",
             "unit": "MPix/s",
-            "value": 1.335
+            "value": 1.467
           },
           "tier": "compact",
           "timing": {
-            "avgUs": 8166.875,
-            "fps": 122.45,
-            "jitterUs": 2.077,
-            "maxUs": 8203.0,
-            "minUs": 8164.0,
-            "p50Us": 8166.0,
-            "p95Us": 8167.0,
-            "p99Us": 8203.0,
+            "avgUs": 7434.2,
+            "fps": 134.51,
+            "jitterUs": 2.231,
+            "maxUs": 7481.0,
+            "minUs": 7432.0,
+            "p50Us": 7433.0,
+            "p95Us": 7434.0,
+            "p99Us": 7481.0,
             "samples": 40,
-            "spikeRatio": 0.0045,
+            "spikeRatio": 0.0065,
             "within30FpsPct": 100.0,
             "within60FpsPct": 100.0,
             "withinRefPct": 100.0
@@ -3391,22 +3391,22 @@
               ]
             ]
           },
-          "fbHash": "453b4bb21a3a76fa",
+          "fbHash": "a3da5ecf019f534a",
           "id": "cap_lines_polylines",
           "memory": {
             "peakExternalBytes": 0,
-            "peakInternalBytes": 74562,
-            "peakTotalBytes": 74562,
+            "peakInternalBytes": 74238,
+            "peakTotalBytes": 74238,
             "steadyAllocBytesPerFrame": 0.0,
             "steadyAllocsPerFrame": 0.0
           },
           "phasesUs": {
-            "flush": 95.312,
-            "input": 334.25,
-            "layout": 834.25,
-            "render": 19971.75,
-            "seedPrev": 241.125,
-            "systems": 1178.125
+            "flush": 89.25,
+            "input": 331.125,
+            "layout": 817.312,
+            "render": 17081.938,
+            "seedPrev": 228.75,
+            "systems": 1145.688
           },
           "submetrics": [
             {
@@ -3418,20 +3418,20 @@
           "throughput": {
             "label": "lines_per_sec",
             "unit": "kLines/s",
-            "value": 6.485
+            "value": 7.427
           },
           "tier": "compact",
           "timing": {
-            "avgUs": 23592.675,
-            "fps": 42.39,
-            "jitterUs": 76.974,
-            "maxUs": 23737.0,
-            "minUs": 23417.0,
-            "p50Us": 23585.0,
-            "p95Us": 23715.0,
-            "p99Us": 23737.0,
+            "avgUs": 20600.55,
+            "fps": 48.54,
+            "jitterUs": 108.974,
+            "maxUs": 20876.0,
+            "minUs": 20430.0,
+            "p50Us": 20592.0,
+            "p95Us": 20781.0,
+            "p99Us": 20876.0,
             "samples": 40,
-            "spikeRatio": 0.0064,
+            "spikeRatio": 0.0138,
             "within30FpsPct": 100.0,
             "within60FpsPct": 0.0,
             "withinRefPct": 0.0
@@ -3452,47 +3452,47 @@
               ]
             ]
           },
-          "fbHash": "584e11335c303e63",
+          "fbHash": "1c46ff0b88cef0c9",
           "id": "cap_arcs_circles",
           "memory": {
             "peakExternalBytes": 0,
-            "peakInternalBytes": 63854,
-            "peakTotalBytes": 63854,
+            "peakInternalBytes": 63642,
+            "peakTotalBytes": 63642,
             "steadyAllocBytesPerFrame": 0.0,
             "steadyAllocsPerFrame": 0.0
           },
           "phasesUs": {
-            "flush": 95.188,
-            "input": 330.25,
-            "layout": 833.0,
-            "render": 25934.938,
-            "seedPrev": 241.312,
-            "systems": 723.375
+            "flush": 89.0,
+            "input": 321.312,
+            "layout": 814.5,
+            "render": 15640.0,
+            "seedPrev": 226.125,
+            "systems": 690.0
           },
           "submetrics": [
             {
               "label": "ns_per_dirty_px",
               "unit": "ns/px",
-              "value": 2716.817
+              "value": 1753.13
             }
           ],
           "throughput": {
             "label": "arcs_per_sec",
             "unit": "kArcs/s",
-            "value": 0.405
+            "value": 0.628
           },
           "tier": "compact",
           "timing": {
-            "avgUs": 29624.175,
-            "fps": 33.76,
-            "jitterUs": 136.897,
-            "maxUs": 30226.0,
-            "minUs": 28941.0,
-            "p50Us": 29751.0,
-            "p95Us": 30058.0,
-            "p99Us": 30226.0,
+            "avgUs": 19116.125,
+            "fps": 52.31,
+            "jitterUs": 119.872,
+            "maxUs": 19714.0,
+            "minUs": 18519.0,
+            "p50Us": 19267.0,
+            "p95Us": 19481.0,
+            "p99Us": 19714.0,
             "samples": 40,
-            "spikeRatio": 0.016,
+            "spikeRatio": 0.0232,
             "within30FpsPct": 100.0,
             "within60FpsPct": 0.0,
             "withinRefPct": 0.0
@@ -3513,22 +3513,22 @@
               ]
             ]
           },
-          "fbHash": "96b3632f58f9a02c",
+          "fbHash": "016e08a00885a7ee",
           "id": "cap_vector_paths",
           "memory": {
             "peakExternalBytes": 0,
-            "peakInternalBytes": 72694,
-            "peakTotalBytes": 72694,
+            "peakInternalBytes": 72398,
+            "peakTotalBytes": 72398,
             "steadyAllocBytesPerFrame": 0.0,
             "steadyAllocsPerFrame": 0.0
           },
           "phasesUs": {
-            "flush": 93.625,
-            "input": 332.312,
-            "layout": 829.188,
-            "render": 21820.25,
-            "seedPrev": 241.0,
-            "systems": 631.562
+            "flush": 90.0,
+            "input": 323.188,
+            "layout": 820.75,
+            "render": 21534.375,
+            "seedPrev": 226.375,
+            "systems": 595.375
           },
           "submetrics": [
             {
@@ -3540,20 +3540,20 @@
           "throughput": {
             "label": "paths_per_sec",
             "unit": "kPaths/s",
-            "value": 0.964
+            "value": 0.979
           },
           "tier": "compact",
           "timing": {
-            "avgUs": 24897.9,
-            "fps": 40.16,
-            "jitterUs": 142.949,
-            "maxUs": 25238.0,
-            "minUs": 24567.0,
-            "p50Us": 24887.0,
-            "p95Us": 25175.0,
-            "p99Us": 25238.0,
+            "avgUs": 24506.75,
+            "fps": 40.81,
+            "jitterUs": 143.333,
+            "maxUs": 24846.0,
+            "minUs": 24176.0,
+            "p50Us": 24496.0,
+            "p95Us": 24784.0,
+            "p99Us": 24846.0,
             "samples": 40,
-            "spikeRatio": 0.0141,
+            "spikeRatio": 0.0143,
             "within30FpsPct": 100.0,
             "within60FpsPct": 0.0,
             "withinRefPct": 0.0
@@ -3574,22 +3574,22 @@
               ]
             ]
           },
-          "fbHash": "0e1cb737c02c5fec",
+          "fbHash": "921fd4b97c0d9936",
           "id": "cap_image_blit",
           "memory": {
             "peakExternalBytes": 0,
-            "peakInternalBytes": 73526,
-            "peakTotalBytes": 73526,
+            "peakInternalBytes": 73286,
+            "peakTotalBytes": 73286,
             "steadyAllocBytesPerFrame": 0.0,
             "steadyAllocsPerFrame": 0.0
           },
           "phasesUs": {
-            "flush": 95.688,
-            "input": 327.062,
-            "layout": 3869.5,
-            "render": 12258.812,
-            "seedPrev": 641.5,
-            "systems": 869.0
+            "flush": 92.812,
+            "input": 315.438,
+            "layout": 3853.875,
+            "render": 12324.062,
+            "seedPrev": 640.438,
+            "systems": 847.875
           },
           "submetrics": [
             {
@@ -3605,16 +3605,16 @@
           },
           "tier": "compact",
           "timing": {
-            "avgUs": 18833.0,
+            "avgUs": 18830.9,
             "fps": 53.1,
-            "jitterUs": 302.282,
-            "maxUs": 19190.0,
-            "minUs": 18371.0,
-            "p50Us": 18939.0,
-            "p95Us": 19189.0,
-            "p99Us": 19190.0,
+            "jitterUs": 299.128,
+            "maxUs": 19178.0,
+            "minUs": 18390.0,
+            "p50Us": 18920.0,
+            "p95Us": 19178.0,
+            "p99Us": 19178.0,
             "samples": 40,
-            "spikeRatio": 0.0133,
+            "spikeRatio": 0.0136,
             "within30FpsPct": 100.0,
             "within60FpsPct": 0.0,
             "withinRefPct": 0.0
@@ -3635,22 +3635,22 @@
               ]
             ]
           },
-          "fbHash": "097182e17848cacc",
+          "fbHash": "1eab11833b30786d",
           "id": "cap_image_rotate_scale",
           "memory": {
             "peakExternalBytes": 0,
-            "peakInternalBytes": 71426,
-            "peakTotalBytes": 71426,
+            "peakInternalBytes": 71158,
+            "peakTotalBytes": 71158,
             "steadyAllocBytesPerFrame": 0.0,
             "steadyAllocsPerFrame": 0.0
           },
           "phasesUs": {
-            "flush": 93.375,
-            "input": 327.562,
-            "layout": 3215.375,
-            "render": 44893.25,
-            "seedPrev": 763.188,
-            "systems": 885.562
+            "flush": 89.0,
+            "input": 317.75,
+            "layout": 3294.375,
+            "render": 21694.75,
+            "seedPrev": 771.312,
+            "systems": 870.062
           },
           "submetrics": [
             {
@@ -3662,21 +3662,21 @@
           "throughput": {
             "label": "xform_throughput",
             "unit": "MPix/s",
-            "value": 0.278
+            "value": 0.457
           },
           "tier": "compact",
           "timing": {
-            "avgUs": 42105.425,
-            "fps": 23.75,
-            "jitterUs": 876.051,
-            "maxUs": 53857.0,
-            "minUs": 33585.0,
-            "p50Us": 40309.0,
-            "p95Us": 53316.0,
-            "p99Us": 53857.0,
+            "avgUs": 25616.2,
+            "fps": 39.04,
+            "jitterUs": 1024.744,
+            "maxUs": 34455.0,
+            "minUs": 22119.0,
+            "p50Us": 24404.0,
+            "p95Us": 29593.0,
+            "p99Us": 34455.0,
             "samples": 40,
-            "spikeRatio": 0.3361,
-            "within30FpsPct": 0.0,
+            "spikeRatio": 0.4119,
+            "within30FpsPct": 97.5,
             "within60FpsPct": 0.0,
             "withinRefPct": 0.0
           }
@@ -3696,22 +3696,22 @@
               ]
             ]
           },
-          "fbHash": "714bd1713f5b0e61",
+          "fbHash": "bf493efb455728f9",
           "id": "cap_text_layout",
           "memory": {
             "peakExternalBytes": 0,
-            "peakInternalBytes": 81938,
-            "peakTotalBytes": 81938,
+            "peakInternalBytes": 78170,
+            "peakTotalBytes": 78170,
             "steadyAllocBytesPerFrame": 257.6,
             "steadyAllocsPerFrame": 0.05
           },
           "phasesUs": {
-            "flush": 94.625,
-            "input": 1041.875,
-            "layout": 18377.062,
-            "render": 5584.188,
-            "seedPrev": 607.375,
-            "systems": 511.75
+            "flush": 89.0,
+            "input": 1031.812,
+            "layout": 6646.438,
+            "render": 5043.625,
+            "seedPrev": 602.25,
+            "systems": 506.0
           },
           "submetrics": [
             {
@@ -3723,22 +3723,22 @@
           "throughput": {
             "label": "chars_per_sec",
             "unit": "kChars/s",
-            "value": 9.611
+            "value": 17.598
           },
           "tier": "compact",
           "timing": {
-            "avgUs": 27053.15,
-            "fps": 36.96,
-            "jitterUs": 289.026,
-            "maxUs": 28040.0,
-            "minUs": 26012.0,
-            "p50Us": 26890.0,
-            "p95Us": 28040.0,
-            "p99Us": 28040.0,
+            "avgUs": 14774.675,
+            "fps": 67.68,
+            "jitterUs": 175.949,
+            "maxUs": 15369.0,
+            "minUs": 14140.0,
+            "p50Us": 14705.0,
+            "p95Us": 15368.0,
+            "p99Us": 15369.0,
             "samples": 40,
-            "spikeRatio": 0.0428,
+            "spikeRatio": 0.0452,
             "within30FpsPct": 100.0,
-            "within60FpsPct": 0.0,
+            "within60FpsPct": 100.0,
             "withinRefPct": 0.0
           }
         },
@@ -3757,48 +3757,48 @@
               ]
             ]
           },
-          "fbHash": "15f1b610ec21c913",
+          "fbHash": "2176bc6e59047860",
           "id": "cap_glyph_render",
           "memory": {
             "peakExternalBytes": 0,
-            "peakInternalBytes": 76484,
-            "peakTotalBytes": 76484,
+            "peakInternalBytes": 76076,
+            "peakTotalBytes": 76076,
             "steadyAllocBytesPerFrame": 122.0,
             "steadyAllocsPerFrame": 10.0
           },
           "phasesUs": {
-            "flush": 96.25,
-            "input": 1843.188,
-            "layout": 16464.188,
-            "render": 15683.438,
-            "seedPrev": 658.438,
-            "systems": 498.188
+            "flush": 89.0,
+            "input": 2074.312,
+            "layout": 10664.188,
+            "render": 14908.938,
+            "seedPrev": 653.562,
+            "systems": 492.312
           },
           "submetrics": [
             {
               "label": "us_per_glyph",
               "unit": "µs/glyph",
-              "value": 566.283
+              "value": 466.461
             }
           ],
           "throughput": {
             "label": "glyphs_per_sec",
             "unit": "kGlyphs/s",
-            "value": 1.766
+            "value": 2.144
           },
           "tier": "compact",
           "timing": {
-            "avgUs": 36242.1,
-            "fps": 27.59,
-            "jitterUs": 219.051,
-            "maxUs": 36605.0,
-            "minUs": 35590.0,
-            "p50Us": 36303.0,
-            "p95Us": 36467.0,
-            "p99Us": 36605.0,
+            "avgUs": 29853.525,
+            "fps": 33.5,
+            "jitterUs": 206.641,
+            "maxUs": 30174.0,
+            "minUs": 29283.0,
+            "p50Us": 29906.0,
+            "p95Us": 30090.0,
+            "p99Us": 30174.0,
             "samples": 40,
-            "spikeRatio": 0.0083,
-            "within30FpsPct": 0.0,
+            "spikeRatio": 0.009,
+            "within30FpsPct": 100.0,
             "within60FpsPct": 0.0,
             "withinRefPct": 0.0
           }
@@ -3818,47 +3818,47 @@
               ]
             ]
           },
-          "fbHash": "8c681ca5645d46cc",
+          "fbHash": "a6461e3df00e9302",
           "id": "cap_flex_relayout",
           "memory": {
             "peakExternalBytes": 0,
-            "peakInternalBytes": 107201,
-            "peakTotalBytes": 107201,
+            "peakInternalBytes": 107017,
+            "peakTotalBytes": 107017,
             "steadyAllocBytesPerFrame": 0.0,
             "steadyAllocsPerFrame": 0.0
           },
           "phasesUs": {
-            "flush": 95.438,
-            "input": 329.5,
-            "layout": 9861.312,
-            "render": 10989.312,
-            "seedPrev": 1676.438,
-            "systems": 737.75
+            "flush": 89.0,
+            "input": 310.312,
+            "layout": 10353.75,
+            "render": 9257.312,
+            "seedPrev": 1660.062,
+            "systems": 734.625
           },
           "submetrics": [
             {
               "label": "us_per_node",
               "unit": "µs/node",
-              "value": 527.612
+              "value": 497.396
             }
           ],
           "throughput": {
             "label": "nodes_per_sec",
             "unit": "kNodes/s",
-            "value": 1.895
+            "value": 2.01
           },
           "tier": "compact",
           "timing": {
-            "avgUs": 24797.775,
-            "fps": 40.33,
-            "jitterUs": 135.231,
-            "maxUs": 24908.0,
-            "minUs": 24657.0,
-            "p50Us": 24859.0,
-            "p95Us": 24880.0,
-            "p99Us": 24908.0,
+            "avgUs": 23377.625,
+            "fps": 42.78,
+            "jitterUs": 13.897,
+            "maxUs": 23431.0,
+            "minUs": 23350.0,
+            "p50Us": 23376.0,
+            "p95Us": 23395.0,
+            "p99Us": 23431.0,
             "samples": 40,
-            "spikeRatio": 0.002,
+            "spikeRatio": 0.0024,
             "within30FpsPct": 100.0,
             "within60FpsPct": 0.0,
             "withinRefPct": 0.0
@@ -3879,33 +3879,33 @@
               ]
             ]
           },
-          "fbHash": "22d1688e84a33e80",
+          "fbHash": "334298e258e2cd66",
           "id": "cap_dirty_and_hit_floor",
           "memory": {
             "peakExternalBytes": 0,
-            "peakInternalBytes": 142529,
-            "peakTotalBytes": 142529,
+            "peakInternalBytes": 142233,
+            "peakTotalBytes": 142233,
             "steadyAllocBytesPerFrame": 5.5,
             "steadyAllocsPerFrame": 1.0
           },
           "phasesUs": {
-            "flush": 47.25,
-            "input": 676.375,
-            "layout": 5689.812,
-            "render": 2131.312,
-            "seedPrev": 1012.062,
-            "systems": 533.688
+            "flush": 44.5,
+            "input": 652.375,
+            "layout": 1519.75,
+            "render": 955.062,
+            "seedPrev": 113.25,
+            "systems": 513.875
           },
           "submetrics": [
             {
               "label": "idle_us",
               "unit": "µs",
-              "value": 1687.667
+              "value": 1618.75
             },
             {
               "label": "hittest_us",
               "unit": "µs",
-              "value": 2641.667
+              "value": 2550.167
             },
             {
               "label": "dirty_px",
@@ -3916,22 +3916,22 @@
           "throughput": {
             "label": "fps",
             "unit": "FPS",
-            "value": 92.236
+            "value": 220.188
           },
           "tier": "compact",
           "timing": {
-            "avgUs": 10841.75,
-            "fps": 92.24,
-            "jitterUs": 18343.487,
-            "maxUs": 20030.0,
-            "minUs": 1669.0,
-            "p50Us": 19993.0,
-            "p95Us": 20026.0,
-            "p99Us": 20030.0,
+            "avgUs": 4541.575,
+            "fps": 220.19,
+            "jitterUs": 5964.974,
+            "maxUs": 7545.0,
+            "minUs": 1558.0,
+            "p50Us": 7505.0,
+            "p95Us": 7535.0,
+            "p99Us": 7545.0,
             "samples": 40,
-            "spikeRatio": 0.0019,
+            "spikeRatio": 0.0053,
             "within30FpsPct": 100.0,
-            "within60FpsPct": 50.0,
+            "within60FpsPct": 100.0,
             "withinRefPct": 50.0
           }
         },
@@ -3950,22 +3950,22 @@
               ]
             ]
           },
-          "fbHash": "8f8c1342e21892d4",
+          "fbHash": "ecb6ef0746451633",
           "id": "cap_scroll_lazylist",
           "memory": {
             "peakExternalBytes": 0,
-            "peakInternalBytes": 108096,
-            "peakTotalBytes": 108096,
+            "peakInternalBytes": 107548,
+            "peakTotalBytes": 107548,
             "steadyAllocBytesPerFrame": 0.0,
             "steadyAllocsPerFrame": 0.0
           },
           "phasesUs": {
-            "flush": 93.312,
-            "input": 462.562,
-            "layout": 7530.438,
-            "render": 11717.25,
-            "seedPrev": 1671.188,
-            "systems": 1395.375
+            "flush": 91.0,
+            "input": 459.625,
+            "layout": 7491.688,
+            "render": 10999.75,
+            "seedPrev": 1609.375,
+            "systems": 1367.0
           },
           "submetrics": [
             {
@@ -3977,20 +3977,20 @@
           "throughput": {
             "label": "fps",
             "unit": "FPS",
-            "value": 41.289
+            "value": 42.928
           },
           "tier": "compact",
           "timing": {
-            "avgUs": 24219.725,
-            "fps": 41.29,
-            "jitterUs": 2.308,
-            "maxUs": 24266.0,
-            "minUs": 24218.0,
-            "p50Us": 24218.0,
-            "p95Us": 24218.0,
-            "p99Us": 24266.0,
+            "avgUs": 23295.05,
+            "fps": 42.93,
+            "jitterUs": 1.333,
+            "maxUs": 23326.0,
+            "minUs": 23294.0,
+            "p50Us": 23294.0,
+            "p95Us": 23294.0,
+            "p99Us": 23326.0,
             "samples": 40,
-            "spikeRatio": 0.002,
+            "spikeRatio": 0.0014,
             "within30FpsPct": 100.0,
             "within60FpsPct": 0.0,
             "withinRefPct": 0.0
@@ -4025,7 +4025,7 @@
             {
               "label": "sram_fill_solid",
               "unit": "MPix/s",
-              "value": 19.989
+              "value": 22.83
             },
             {
               "label": "sram_copy_blit",
@@ -4035,29 +4035,29 @@
             {
               "label": "sram_blend_alpha",
               "unit": "MPix/s",
-              "value": 2.807
+              "value": 2.857
             },
             {
               "label": "sram_blend_cov4",
               "unit": "MPix/s",
-              "value": 2.415
+              "value": 2.413
             }
           ],
           "throughput": {
             "label": "sram_fill_solid",
             "unit": "MPix/s",
-            "value": 19.989
+            "value": 22.83
           },
           "tier": "compact",
           "timing": {
-            "avgUs": 95150.0,
-            "fps": 10.51,
+            "avgUs": 93653.0,
+            "fps": 10.68,
             "jitterUs": 0.0,
-            "maxUs": 95150.0,
-            "minUs": 95150.0,
-            "p50Us": 95150.0,
-            "p95Us": 95150.0,
-            "p99Us": 95150.0,
+            "maxUs": 93653.0,
+            "minUs": 93653.0,
+            "p50Us": 93653.0,
+            "p95Us": 93653.0,
+            "p99Us": 93653.0,
             "samples": 1,
             "spikeRatio": 0.0,
             "within30FpsPct": 0.0,
@@ -4080,22 +4080,22 @@
               ]
             ]
           },
-          "fbHash": "7e94dfb8f271eca2",
+          "fbHash": "d6bbc89e64ef5464",
           "id": "scene_orbit_cockpit",
           "memory": {
             "peakExternalBytes": 0,
-            "peakInternalBytes": 80290,
-            "peakTotalBytes": 80290,
+            "peakInternalBytes": 80106,
+            "peakTotalBytes": 80106,
             "steadyAllocBytesPerFrame": 18.8,
             "steadyAllocsPerFrame": 3.25
           },
           "phasesUs": {
-            "flush": 95.438,
-            "input": 1262.312,
-            "layout": 8809.312,
-            "render": 17126.562,
-            "seedPrev": 798.0,
-            "systems": 808.125
+            "flush": 92.812,
+            "input": 1294.0,
+            "layout": 7351.5,
+            "render": 16464.312,
+            "seedPrev": 791.938,
+            "systems": 793.875
           },
           "submetrics": [
             {
@@ -4107,20 +4107,20 @@
           "throughput": {
             "label": "fps",
             "unit": "FPS",
-            "value": 35.647
+            "value": 38.215
           },
           "tier": "compact",
           "timing": {
-            "avgUs": 28053.175,
-            "fps": 35.65,
-            "jitterUs": 1578.795,
-            "maxUs": 30137.0,
-            "minUs": 11434.0,
-            "p50Us": 29868.0,
-            "p95Us": 30109.0,
-            "p99Us": 30137.0,
+            "avgUs": 26167.95,
+            "fps": 38.21,
+            "jitterUs": 1357.615,
+            "maxUs": 28038.0,
+            "minUs": 10902.0,
+            "p50Us": 27735.0,
+            "p95Us": 27996.0,
+            "p99Us": 28038.0,
             "samples": 40,
-            "spikeRatio": 0.009,
+            "spikeRatio": 0.0109,
             "within30FpsPct": 100.0,
             "within60FpsPct": 7.5,
             "withinRefPct": 7.5
@@ -4141,22 +4141,22 @@
               ]
             ]
           },
-          "fbHash": "b9c5026740d6b7fb",
+          "fbHash": "298c97fa8138fb82",
           "id": "scene_chrono_dial",
           "memory": {
             "peakExternalBytes": 0,
-            "peakInternalBytes": 68893,
-            "peakTotalBytes": 68893,
+            "peakInternalBytes": 68821,
+            "peakTotalBytes": 68821,
             "steadyAllocBytesPerFrame": 8.2,
             "steadyAllocsPerFrame": 1.5
           },
           "phasesUs": {
-            "flush": 95.812,
-            "input": 998.75,
-            "layout": 5665.312,
-            "render": 20868.188,
-            "seedPrev": 549.875,
-            "systems": 1035.812
+            "flush": 89.125,
+            "input": 1001.125,
+            "layout": 4875.438,
+            "render": 16786.5,
+            "seedPrev": 541.875,
+            "systems": 1020.0
           },
           "submetrics": [
             {
@@ -4168,20 +4168,20 @@
           "throughput": {
             "label": "fps",
             "unit": "FPS",
-            "value": 33.801
+            "value": 40.396
           },
           "tier": "compact",
           "timing": {
-            "avgUs": 29584.6,
-            "fps": 33.8,
-            "jitterUs": 1166.564,
-            "maxUs": 32159.0,
-            "minUs": 23886.0,
-            "p50Us": 30573.0,
-            "p95Us": 32076.0,
-            "p99Us": 32159.0,
+            "avgUs": 24755.075,
+            "fps": 40.4,
+            "jitterUs": 999.0,
+            "maxUs": 26966.0,
+            "minUs": 19881.0,
+            "p50Us": 25662.0,
+            "p95Us": 26896.0,
+            "p99Us": 26966.0,
             "samples": 40,
-            "spikeRatio": 0.0519,
+            "spikeRatio": 0.0508,
             "within30FpsPct": 100.0,
             "within60FpsPct": 0.0,
             "withinRefPct": 0.0
@@ -4202,28 +4202,28 @@
               ]
             ]
           },
-          "fbHash": "ce68e483e74082fc",
+          "fbHash": "7dac4f265b646562",
           "id": "scene_media_console",
           "memory": {
             "peakExternalBytes": 0,
-            "peakInternalBytes": 141681,
-            "peakTotalBytes": 141681,
+            "peakInternalBytes": 141105,
+            "peakTotalBytes": 141105,
             "steadyAllocBytesPerFrame": 542.9,
             "steadyAllocsPerFrame": 0.325
           },
           "phasesUs": {
-            "flush": 94.375,
-            "input": 614.0,
-            "layout": 9369.188,
-            "render": 20722.562,
-            "seedPrev": 1722.938,
-            "systems": 1571.0
+            "flush": 91.75,
+            "input": 607.625,
+            "layout": 9159.312,
+            "render": 19715.25,
+            "seedPrev": 1624.062,
+            "systems": 1540.438
           },
           "submetrics": [
             {
               "label": "p99_us",
               "unit": "µs",
-              "value": 62391.0
+              "value": 53690.0
             },
             {
               "label": "dirty_px",
@@ -4234,20 +4234,20 @@
           "throughput": {
             "label": "fps",
             "unit": "FPS",
-            "value": 31.119
+            "value": 31.901
           },
           "tier": "compact",
           "timing": {
-            "avgUs": 32134.4,
-            "fps": 31.12,
-            "jitterUs": 1711.385,
-            "maxUs": 62391.0,
-            "minUs": 29822.0,
-            "p50Us": 29828.0,
-            "p95Us": 39643.0,
-            "p99Us": 62391.0,
+            "avgUs": 31346.85,
+            "fps": 31.9,
+            "jitterUs": 1348.205,
+            "maxUs": 53690.0,
+            "minUs": 29466.0,
+            "p50Us": 29471.0,
+            "p95Us": 37584.0,
+            "p99Us": 53690.0,
             "samples": 40,
-            "spikeRatio": 1.0917,
+            "spikeRatio": 0.8218,
             "within30FpsPct": 82.5,
             "within60FpsPct": 0.0,
             "withinRefPct": 0.0
@@ -4268,33 +4268,33 @@
               ]
             ]
           },
-          "fbHash": "3247000eb6ad543c",
+          "fbHash": "cbca1fffccda69f4",
           "id": "vm_parity_vector_paths",
           "memory": {
             "peakExternalBytes": 0,
-            "peakInternalBytes": 111803,
-            "peakTotalBytes": 111803,
+            "peakInternalBytes": 111255,
+            "peakTotalBytes": 111255,
             "steadyAllocBytesPerFrame": 0.0,
             "steadyAllocsPerFrame": 0.0
           },
           "phasesUs": {
-            "flush": 93.5,
-            "input": 2373.0,
-            "layout": 12469.688,
-            "render": 45118.375,
-            "seedPrev": 1014.0,
-            "systems": 4258.812
+            "flush": 89.0,
+            "input": 2400.75,
+            "layout": 10578.062,
+            "render": 43595.188,
+            "seedPrev": 1001.188,
+            "systems": 5148.0
           },
           "submetrics": [
             {
               "label": "native_avg_us",
               "unit": "µs",
-              "value": 27242.425
+              "value": 25021.325
             },
             {
               "label": "vm_avg_us",
               "unit": "µs",
-              "value": 66449.875
+              "value": 63918.925
             },
             {
               "label": "bytecode_bytes",
@@ -4305,20 +4305,20 @@
           "throughput": {
             "label": "vm_vs_native",
             "unit": "ratio",
-            "value": 2.439
+            "value": 2.555
           },
           "tier": "compact",
           "timing": {
-            "avgUs": 66449.875,
-            "fps": 15.05,
-            "jitterUs": 11.256,
-            "maxUs": 66479.0,
-            "minUs": 66400.0,
-            "p50Us": 66452.0,
-            "p95Us": 66468.0,
-            "p99Us": 66479.0,
+            "avgUs": 63918.925,
+            "fps": 15.64,
+            "jitterUs": 9.103,
+            "maxUs": 63938.0,
+            "minUs": 63880.0,
+            "p50Us": 63922.0,
+            "p95Us": 63936.0,
+            "p99Us": 63938.0,
             "samples": 40,
-            "spikeRatio": 0.0004,
+            "spikeRatio": 0.0003,
             "within30FpsPct": 0.0,
             "within60FpsPct": 0.0,
             "withinRefPct": 0.0
@@ -4339,33 +4339,33 @@
               ]
             ]
           },
-          "fbHash": "2bf33ee52f39b8e6",
+          "fbHash": "f3a95a0d228cc6b6",
           "id": "vm_parity_orbit_cockpit",
           "memory": {
             "peakExternalBytes": 0,
-            "peakInternalBytes": 126941,
-            "peakTotalBytes": 126941,
+            "peakInternalBytes": 126617,
+            "peakTotalBytes": 126617,
             "steadyAllocBytesPerFrame": 916.7,
             "steadyAllocsPerFrame": 0.5
           },
           "phasesUs": {
-            "flush": 94.562,
-            "input": 6304.062,
-            "layout": 15483.5,
-            "render": 7549.438,
-            "seedPrev": 917.688,
-            "systems": 512.312
+            "flush": 92.25,
+            "input": 6339.625,
+            "layout": 12894.312,
+            "render": 7233.812,
+            "seedPrev": 924.75,
+            "systems": 500.125
           },
           "submetrics": [
             {
               "label": "native_avg_us",
               "unit": "µs",
-              "value": 26953.025
+              "value": 24125.8
             },
             {
               "label": "vm_avg_us",
               "unit": "µs",
-              "value": 31979.025
+              "value": 29132.55
             },
             {
               "label": "bytecode_bytes",
@@ -4376,21 +4376,21 @@
           "throughput": {
             "label": "vm_vs_native",
             "unit": "ratio",
-            "value": 1.186
+            "value": 1.208
           },
           "tier": "compact",
           "timing": {
-            "avgUs": 31979.025,
-            "fps": 31.27,
-            "jitterUs": 5898.667,
-            "maxUs": 57724.0,
-            "minUs": 27975.0,
-            "p50Us": 29519.0,
-            "p95Us": 56894.0,
-            "p99Us": 57724.0,
+            "avgUs": 29132.55,
+            "fps": 34.33,
+            "jitterUs": 5277.026,
+            "maxUs": 52756.0,
+            "minUs": 25782.0,
+            "p50Us": 26746.0,
+            "p95Us": 52111.0,
+            "p99Us": 52756.0,
             "samples": 40,
-            "spikeRatio": 0.9555,
-            "within30FpsPct": 82.5,
+            "spikeRatio": 0.9725,
+            "within30FpsPct": 92.5,
             "within60FpsPct": 0.0,
             "withinRefPct": 0.0
           }
@@ -4399,148 +4399,148 @@
       "scorecard": {
         "items": [
           {
-            "effectiveUs": 291.42,
+            "effectiveUs": 285.11,
             "id": "core_ecs_iter_mutate",
             "pillar": "core_ecs",
             "refUs": 500,
-            "score": 1714.9681748140238,
-            "stability": 0.9995529084926932
+            "score": 1752.9283927921965,
+            "stability": 0.9995513222811808
           },
           {
-            "effectiveUs": 681.03,
+            "effectiveUs": 685.49,
             "id": "core_ecs_spawn_despawn",
             "pillar": "core_ecs",
             "refUs": 1000,
-            "score": 1468.3317534181926,
-            "stability": 0.9999768727815765
+            "score": 1458.7374953548235,
+            "stability": 0.9999558006407594
           },
           {
-            "effectiveUs": 1104.98,
+            "effectiveUs": 1121.89,
             "id": "core_reactive_graph",
             "pillar": "core_ecs",
             "refUs": 400,
-            "score": 361.98588924232365,
-            "stability": 0.999964978602107
+            "score": 356.535361507137,
+            "stability": 0.9999827504647011
           },
           {
-            "effectiveUs": 3856.64,
+            "effectiveUs": 3169.08,
             "id": "core_event_and_anim",
             "pillar": "core_ecs",
             "refUs": 600,
-            "score": 155.5690464480509,
-            "stability": 0.9999560862072742
+            "score": 189.32098235837765,
+            "stability": 0.9999561168066776
           },
           {
-            "effectiveUs": 8166.91,
+            "effectiveUs": 7434.15,
             "id": "cap_rect_fill_blend",
             "pillar": "graphics",
             "refUs": 12000,
-            "score": 1469.2885928913092,
-            "stability": 0.9999618493614782
+            "score": 1614.0997636506158,
+            "stability": 0.9999549798286023
           },
           {
-            "effectiveUs": 23623.26,
+            "effectiveUs": 20645.66,
             "id": "cap_lines_polylines",
             "pillar": "graphics",
             "refUs": 14000,
-            "score": 592.3463500540392,
-            "stability": 0.9995106868627693
+            "score": 677.5706761163016,
+            "stability": 0.9992068213567123
           },
           {
-            "effectiveUs": 29732.63,
+            "effectiveUs": 19207.34,
             "id": "cap_arcs_circles",
             "pillar": "graphics",
             "refUs": 16667,
-            "score": 560.1759225942404,
-            "stability": 0.9993102622921397
+            "score": 866.9319585242717,
+            "stability": 0.9990676267616506
           },
           {
-            "effectiveUs": 24967.18,
+            "effectiveUs": 24576.06,
             "id": "cap_vector_paths",
             "pillar": "graphics",
             "refUs": 16667,
-            "score": 666.9818378858713,
-            "stability": 0.9991391533160243
+            "score": 677.5855298582092,
+            "stability": 0.99912307739191
           },
           {
-            "effectiveUs": 18922.0,
+            "effectiveUs": 18917.68,
             "id": "cap_image_blit",
             "pillar": "graphics",
             "refUs": 10000,
-            "score": 527.2231238232702,
-            "stability": 0.9976115948983916
+            "score": 527.3555490368896,
+            "stability": 0.9976340886126439
           },
           {
-            "effectiveUs": 44908.07,
+            "effectiveUs": 26610.4,
             "id": "cap_image_rotate_scale",
             "pillar": "graphics",
             "refUs": 16667,
-            "score": 366.7822692948213,
-            "stability": 0.9882692365616397
+            "score": 612.5584683094868,
+            "stability": 0.9780059917863303
           },
           {
-            "effectiveUs": 27299.86,
+            "effectiveUs": 14923.01,
             "id": "cap_text_layout",
             "pillar": "text_layout",
             "refUs": 8000,
-            "score": 292.57006747904853,
-            "stability": 0.9983903267242183
+            "score": 535.1245781345175,
+            "stability": 0.9982084280037521
           },
           {
-            "effectiveUs": 36298.32,
+            "effectiveUs": 29912.64,
             "id": "cap_glyph_render",
             "pillar": "text_layout",
             "refUs": 12000,
-            "score": 330.2948190039776,
-            "stability": 0.9990957238352127
+            "score": 400.75279025926574,
+            "stability": 0.9989646205703239
           },
           {
-            "effectiveUs": 24818.33,
+            "effectiveUs": 23381.97,
             "id": "cap_flex_relayout",
             "pillar": "text_layout",
             "refUs": 6000,
-            "score": 241.55967628658266,
-            "stability": 0.9991846771205296
+            "score": 256.58510893958163,
+            "stability": 0.9999108331567738
           },
           {
-            "effectiveUs": 13137.81,
+            "effectiveUs": 5289.93,
             "id": "cap_dirty_and_hit_floor",
             "pillar": "text_layout",
             "refUs": 2000,
-            "score": 133.8160074500701,
-            "stability": 0.879024807688812
+            "score": 337.80378050491,
+            "stability": 0.8934793874305321
           },
           {
-            "effectiveUs": 24219.29,
+            "effectiveUs": 23294.79,
             "id": "cap_scroll_lazylist",
             "pillar": "text_layout",
             "refUs": 14000,
-            "score": 578.043274722978,
-            "stability": 0.9999857050519824
+            "score": 600.987659941302,
+            "stability": 0.9999914163182066
           },
           {
-            "effectiveUs": 29994.1,
+            "effectiveUs": 27873.9,
             "id": "scene_orbit_cockpit",
             "pillar": "real_world_ui",
             "refUs": 16667,
-            "score": 545.5823070278097,
-            "stability": 0.9818353798057734
+            "score": 587.8712721890715,
+            "stability": 0.9831562401074556
           },
           {
-            "effectiveUs": 31341.1,
+            "effectiveUs": 26293.0,
             "id": "scene_chrono_dial",
             "pillar": "real_world_ui",
             "refUs": 16667,
-            "score": 524.785293450544,
-            "stability": 0.9868211652104666
+            "score": 625.3741029361265,
+            "stability": 0.9865579461510514
           },
           {
-            "effectiveUs": 39285.1,
+            "effectiveUs": 36748.7,
             "id": "scene_media_console",
             "pillar": "real_world_ui",
             "refUs": 16667,
-            "score": 344.78291254214054,
-            "stability": 0.8126736183781872
+            "score": 391.3330124918487,
+            "stability": 0.8628415117393172
           }
         ],
         "pillars": [
@@ -4549,7 +4549,7 @@
             "itemCount": 4,
             "labelEn": "Core & ECS",
             "labelZh": "核心与 ECS",
-            "score": 614,
+            "score": 645,
             "stability": 100,
             "weight": 0.15
           },
@@ -4558,7 +4558,7 @@
             "itemCount": 6,
             "labelEn": "Graphics",
             "labelZh": "图形光栅",
-            "score": 631,
+            "score": 769,
             "stability": 100,
             "weight": 0.35
           },
@@ -4567,7 +4567,7 @@
             "itemCount": 5,
             "labelEn": "Text & Layout",
             "labelZh": "排版与布局",
-            "score": 283,
+            "score": 407,
             "stability": 98,
             "weight": 0.2
           },
@@ -4576,14 +4576,14 @@
             "itemCount": 3,
             "labelEn": "Real-World UI",
             "labelZh": "综合体验",
-            "score": 462,
-            "stability": 93,
+            "score": 524,
+            "stability": 94,
             "weight": 0.3
           }
         ],
-        "stability": 97,
+        "stability": 98,
         "tier": "compact",
-        "totalScore": 487,
+        "totalScore": 588,
         "version": 1
       },
       "tier": "compact"

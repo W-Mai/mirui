@@ -125,12 +125,14 @@ let renderer_factory = SwRendererFactory::new().with_quality(SwQuality::CRISP);
    - Scaling a single `16 px` bitmap strike down to `9–14 px` triggers per-pixel bilinear filtering, which is both slower and softer.
    - Baking exact `8..=16 px` 4-bit anti-aliased (`A4`) strikes into a `MIRX` font hits `SwRenderer`'s exact 1:1 `RGB565`/`RGB565Swapped` fast loop—speeding up text and scrollable lists by **`2.17×` to `2.24×`** on ESP32-S3 (`+16.3%` total score by itself) while rendering crisper glyphs.
    - **Avoid dropping to auto-thresholded 1-bit (`A1`) strikes**: `A1` adds only `+1.9%` over 1:1 `A4` while visibly breaking thin stems at `8–11 px`.
-2. **Use `SwQuality::CRISP` (`snap_pixels = true`, `path_aa = false`, `arc_aa = true`)**:
+2. **Use `SwQuality::CRISP` (`snap_pixels = true`, `path_aa = false`, `arc_aa = true`, `fast_blend_565 = true`, `analytic_circle_border = true`)**:
    - `snap_pixels = true` snaps axis-aligned fills and blits to physical integer pixels, skipping fractional resampling (`+3.3%` overall, sharper icons).
    - `path_aa = false` switches polygon AET filling from 4× sub-scanlines to zero-buffer 1× centered solid spans, accelerating lines and vector paths by **`+43%` to `+59%`**.
+   - `fast_blend_565 = true` switches opaque `RGB565`/`RGB565Swapped` blending to 5-bit SWAR (formally verified to stay within `<= 1 LSB` of exact 565-domain blending) and enables hardware SIMD solid-blend accelerators on the exact same bit-for-bit curve.
+   - `analytic_circle_border = true` routes axis-aligned full-circle strokes through the analytic radial ring rasterizer instead of 4×4 supersampling.
    - **Keep `arc_aa = true`**: disabling arc AA adds only `+1.1%` overall while noticeably breaking thin `1–2 px` dial rings.
 3. **Disable `quad-aa` (`default-features = false`) when rotated sprite borders do not need edge AA**:
    - Accelerates rotated 2D sprites by **`1.94×`** on ESP32-S3 (`3.4 → 6.6 FPS`) with zero visual effect on cards, text, icons, or arcs.
 
 > [!TIP]
-> Toggle **Standard / Embedded Crisp** in the benchmark explorer to inspect full real-hardware results for every chip (ESP32-S3 `E-184 → E-244` `+32.6%` / `C-619 → C-778` `+25.7%`, ESP32-C3 `C-409 → C-487` `+19.1%`), and switch to **CPU / Mem** or expand any row to inspect target-FPS CPU load, peak heap usage, and **Std / Crisp** real framebuffer screenshots.
+> Toggle **Standard / Embedded Crisp** in the benchmark explorer to inspect full real-hardware results for every chip (ESP32-S3 `E-208 → E-287` `+38.0%` / `C-698 → C-929` `+33.1%`, ESP32-C3 `C-451 → C-588` `+30.4%`), and switch to **CPU / Mem** or expand any row to inspect target-FPS CPU load, peak heap usage, and **Std / Crisp** real framebuffer screenshots.
