@@ -23,8 +23,8 @@ pub enum BenchMode {
     ShowcaseReel,
 }
 
-/// Configuration controlling frame counts for a benchmark run.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+/// Configuration controlling frame counts and optional hardware pixel acceleration.
+#[derive(Clone, Copy)]
 pub struct RunConfig {
     pub profile: BenchProfile,
     pub mode: BenchMode,
@@ -33,6 +33,22 @@ pub struct RunConfig {
     pub phase_frames: u32,
     /// Optional simulation step delta in milliseconds (default: `16 ms` = 60 Hz).
     pub step_ms: u32,
+    /// Optional board-level pixel accelerator routed via `compose_backend!` into `SwRenderer`.
+    pub accelerator: Option<&'static dyn PixelKernelAccelerator>,
+}
+
+impl core::fmt::Debug for RunConfig {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.debug_struct("RunConfig")
+            .field("profile", &self.profile)
+            .field("mode", &self.mode)
+            .field("warmup_frames", &self.warmup_frames)
+            .field("measure_frames", &self.measure_frames)
+            .field("phase_frames", &self.phase_frames)
+            .field("step_ms", &self.step_ms)
+            .field("accelerator", &self.accelerator.map(|a| a.name()))
+            .finish()
+    }
 }
 
 impl RunConfig {
@@ -44,6 +60,7 @@ impl RunConfig {
             measure_frames: profile.default_measure_frames(),
             phase_frames: profile.default_phase_frames(),
             step_ms: 16,
+            accelerator: None,
         }
     }
 
@@ -56,6 +73,14 @@ impl RunConfig {
         self.warmup_frames = warmup;
         self.measure_frames = measure;
         self.phase_frames = phase;
+        self
+    }
+
+    pub const fn with_accelerator(
+        mut self,
+        accelerator: Option<&'static dyn PixelKernelAccelerator>,
+    ) -> Self {
+        self.accelerator = accelerator;
         self
     }
 }

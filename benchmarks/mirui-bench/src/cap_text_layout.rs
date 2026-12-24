@@ -52,7 +52,7 @@ impl ReflowState {
 /// `cap_text_layout`: continuous `textflow` word-wrap & ellipsis reflow under oscillating width.
 pub fn run_text_layout(config: RunConfig, capture_snapshot: bool) -> VisualRunOutput {
     let spec = find_spec("cap_text_layout").expect("spec");
-    let (mut app, collector) = build_bench_app(config.profile);
+    let (mut app, collector) = build_bench_app(config);
     let compact = config.profile == BenchProfile::Compact;
     let max_w = i32::from(config.profile.width()) - if compact { 12 } else { 28 };
     let min_w = (max_w * 58) / 100;
@@ -211,7 +211,7 @@ fn glyph_row_item(
 /// `cap_glyph_render`: dense fixed-cell 16px 4-bit coverage text + scaled 20px/44px SDF digits.
 pub fn run_glyph_render(config: RunConfig, capture_snapshot: bool) -> VisualRunOutput {
     let spec = find_spec("cap_glyph_render").expect("spec");
-    let (mut app, collector) = build_bench_app(config.profile);
+    let (mut app, collector) = build_bench_app(config);
     let compact = config.profile == BenchProfile::Compact;
     let rows = match config.profile {
         BenchProfile::Compact => 3usize,
@@ -321,7 +321,7 @@ fn pulse_flex_weights_system(tick: res!(StepTick), nodes: query!(mut Style, Flex
 /// forcing full-tree Flexbox recomputation every frame.
 pub fn run_flex_relayout(config: RunConfig, capture_snapshot: bool) -> VisualRunOutput {
     let spec = find_spec("cap_flex_relayout").expect("spec");
-    let (mut app, collector) = build_bench_app(config.profile);
+    let (mut app, collector) = build_bench_app(config);
     let compact = config.profile == BenchProfile::Compact;
     // 5 levels deep: root -> main -> sections (3/4) -> rows (2/3) -> cards (2) -> inner bars (2)
     let sections = if compact { 3usize } else { 4usize };
@@ -424,7 +424,7 @@ impl SingleLeafState {
 /// pruning, and non-visual `PointerMove` hit-test traversal.
 pub fn run_dirty_and_hit_floor(config: RunConfig, capture_snapshot: bool) -> VisualRunOutput {
     let spec = find_spec("cap_dirty_and_hit_floor").expect("spec");
-    let (mut app, collector) = build_bench_app(config.profile);
+    let (mut app, collector) = build_bench_app(config);
     let compact = config.profile == BenchProfile::Compact;
     let w = i32::from(config.profile.width());
     let h = i32::from(config.profile.height());
@@ -629,7 +629,7 @@ fn build_scroll_row(event: event!(CreateCell), compact: bool) -> Entity {
 /// (`RegionShift` fast path) and fast inertial fling (`CreateCell` recycling).
 pub fn run_scroll_lazylist(config: RunConfig, capture_snapshot: bool) -> VisualRunOutput {
     let spec = find_spec("cap_scroll_lazylist").expect("spec");
-    let (mut app, collector) = build_bench_app(config.profile);
+    let (mut app, collector) = build_bench_app(config);
     let compact = config.profile == BenchProfile::Compact;
     let w = i32::from(config.profile.width());
     let h = i32::from(config.profile.height());
@@ -741,7 +741,7 @@ fn animate_backdrop_system(tick: res!(StepTick), canvases: query!(mut Canvas, Ba
 #[cfg(feature = "tier-effects")]
 pub fn run_offscreen_effects(config: RunConfig, capture_snapshot: bool) -> VisualRunOutput {
     let spec = find_spec("cap_offscreen_effects").expect("spec");
-    let (mut app, collector) = build_bench_app(config.profile);
+    let (mut app, collector) = build_bench_app(config);
     let w = config.profile.width();
     let h = config.profile.height();
     let card_w = (i32::from(w) * 62) / 100;

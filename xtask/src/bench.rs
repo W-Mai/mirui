@@ -392,6 +392,7 @@ fn export_assets(root: &Path) -> Result {
         "schemaVersion": SCHEMA_VERSION,
         "kind": "device-profile",
         "profileId": "host-sw",
+        "family": "host",
         "titleEn": "Host Software Reference",
         "titleZh": "宿主机软件渲染参考基线",
         "chip": format!("{}-{}", std::env::consts::ARCH, std::env::consts::OS),
@@ -589,6 +590,7 @@ fn load_golden_hashes(root: &Path) -> Result<GoldenHashes> {
 
 fn import_profile(root: &Path, args: &[String]) -> Result {
     let mut profile_id = String::new();
+    let mut family = String::new();
     let mut title_en = String::new();
     let mut title_zh = String::new();
     let mut chip = String::new();
@@ -617,6 +619,7 @@ fn import_profile(root: &Path, args: &[String]) -> Result {
         };
         match flag {
             "--profile" => profile_id = next(&mut i)?,
+            "--family" => family = next(&mut i)?,
             "--title-en" => title_en = next(&mut i)?,
             "--title-zh" => title_zh = next(&mut i)?,
             "--chip" => chip = next(&mut i)?,
@@ -762,6 +765,11 @@ fn import_profile(root: &Path, args: &[String]) -> Result {
             "schemaVersion": SCHEMA_VERSION,
             "kind": "device-profile",
             "profileId": profile_id,
+            "family": if family.is_empty() {
+                profile_id.split('-').next().unwrap_or("other").to_string()
+            } else {
+                family.clone()
+            },
             "titleEn": if title_en.is_empty() { profile_id.clone() } else { title_en.clone() },
             "titleZh": if title_zh.is_empty() { profile_id.clone() } else { title_zh.clone() },
             "chip": if chip.is_empty() { profile_id.clone() } else { chip.clone() },
@@ -772,6 +780,9 @@ fn import_profile(root: &Path, args: &[String]) -> Result {
         })
     };
 
+    if !family.is_empty() {
+        doc["family"] = Value::String(family);
+    }
     if !title_en.is_empty() {
         doc["titleEn"] = Value::String(title_en);
     }

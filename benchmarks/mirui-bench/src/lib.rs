@@ -40,7 +40,7 @@ pub use runner::{
     SnapshotCapture, VisualRunOutput,
 };
 pub use score::{ItemScore, PillarScore, SCORE_VERSION, ScoreCard};
-pub use surface::{BenchSurface, FrameFlushRecord, NoopBenchFlush};
+pub use surface::{BenchRendererFactory, BenchSurface, FrameFlushRecord, NoopBenchFlush};
 pub use theme::{BENCH_DARK_ID, install_theme, orbit_dark_theme};
 
 /// Output of executing a single benchmark by ID (report + optional golden RGBA8888 snapshot).
@@ -60,11 +60,14 @@ pub struct SuiteRunOutput {
 /// Execute a single benchmark by canonical ID, returning `None` if gated off by compile features.
 pub fn run_benchmark(
     id: &str,
-    config: RunConfig,
+    mut config: RunConfig,
     capture_snapshot: bool,
     external_mem_wall: Option<(&mut [u16], &[u16])>,
-    accelerator: Option<&dyn PixelKernelAccelerator>,
+    accelerator: Option<&'static dyn PixelKernelAccelerator>,
 ) -> Option<SingleBenchOutput> {
+    if accelerator.is_some() {
+        config.accelerator = accelerator;
+    }
     let wrap_non_visual = |report: BenchReport| {
         Some(SingleBenchOutput {
             report,
@@ -152,7 +155,7 @@ pub fn run_suite(
     config: RunConfig,
     capture_snapshots: bool,
     mut external_mem_wall: Option<(&mut [u16], &[u16])>,
-    accelerator: Option<&dyn PixelKernelAccelerator>,
+    accelerator: Option<&'static dyn PixelKernelAccelerator>,
     mut on_report: impl FnMut(&BenchReport),
 ) -> SuiteRunOutput {
     let mut reports = Vec::with_capacity(ALL_BENCHMARKS.len());

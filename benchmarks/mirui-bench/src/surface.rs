@@ -6,18 +6,22 @@
 
 use alloc::vec::Vec;
 
-use mirui::render::RenderError;
-use mirui::render::factory::{DefaultRenderer, SwRendererFactory};
+use mirui::render::command::{CompositeMode, DrawCommand};
+use mirui::render::factory::{DefaultRenderer, RendererFactory, SwRendererFactory};
+use mirui::render::renderer::{DrawRequest, RenderRoute, Renderer};
 use mirui::render::texture::{ColorFormat, Texture};
+use mirui::render::{PreparedDraw, RenderEngine, RenderError, SwRenderer};
 use mirui::surface::framebuf::{FlushHandler, FramebufSurface, NoInput};
 use mirui::surface::{
     BackbufferPersistence, DisplayInfo, FramebufferAccess, HostCapabilities, InputEvent,
     RedrawStrategy, Surface,
 };
-use mirui::types::PhysicalRect;
+use mirui::types::{Fixed, PhysicalRect, Rect, Viewport};
+use mirui_macros::compose_backend;
 
 use crate::metrics::Fnv64;
 use crate::profile::BenchProfile;
+use crate::runner::PixelKernelAccelerator;
 
 /// Maximum per-frame flushed dirty rectangles retained for SVG overlay export.
 pub const MAX_RECORDED_DIRTY_RECTS: usize = 32;
@@ -280,6 +284,301 @@ impl<F: FlushHandler, S: AsRef<[u8]> + AsMut<[u8]>> Surface for BenchSurface<F, 
 impl<F: FlushHandler, S: AsRef<[u8]> + AsMut<[u8]>> FramebufferAccess for BenchSurface<F, S> {
     fn framebuffer(&mut self) -> Texture<'_> {
         self.inner.framebuffer()
+    }
+}
+
+/// Optional hardware pixel accelerator engine plugged into `SwRenderer` via `compose_backend!`.
+///
+/// Accelerates 100% bit-exact opaque axis-aligned `Fill` (`radius == 0, opa == 255`) and 1:1
+/// opaque `RGB565Swapped` `Blit` commands through a board-supplied [`PixelKernelAccelerator`]
+/// (e.g., ESP32-S3 PIE 128-bit SIMD or STM32 DMA2D), falling back to `SwRenderer` for all
+/// rounded, translucent, transformed, or clip-masked draws.
+pub struct BenchPixelEngine {
+    accel: Option<&'static dyn PixelKernelAccelerator>,
+}
+
+impl BenchPixelEngine {
+    pub const fn new(accel: Option<&'static dyn PixelKernelAccelerator>) -> Self {
+        Self { accel }
+    }
+}
+
+#[inline]
+fn is_translation_only(tf: &mirui::types::Transform) -> bool {
+    tf.m00 == Fixed::ONE && tf.m11 == Fixed::ONE && tf.m01 == Fixed::ZERO && tf.m10 == Fixed::ZERO
+}
+
+#[inline]
+fn effective_physical_clip(target: &SwRenderer<'_>, clip: Rect) -> Rect {
+    let base = target.viewport.rect_to_physical(clip);
+    match target.physical_clip() {
+        Some(pc) => {
+            let bound = Rect::new(
+                i32::from(pc.x()),
+                i32::from(pc.y()),
+                i32::from(pc.width()),
+                i32::from(pc.height()),
+            );
+            base.intersect(&bound)
+                .unwrap_or_else(|| Rect::new(0, 0, 0, 0))
+        }
+        None => base,
+    }
+}
+
+impl<'a> RenderEngine<SwRenderer<'a>> for BenchPixelEngine {
+    fn route(
+        &self,
+        target: &SwRenderer<'a>,
+        request: &DrawRequest<'_, '_>,
+    ) -> Result<RenderRoute, RenderError> {
+        target.route(request)
+    }
+
+    fn begin(&mut self, _target: &mut SwRenderer<'a>) -> Result<(), RenderError> {
+        Ok(())
+    }
+
+    fn submit(
+        &mut self,
+        target: &mut SwRenderer<'a>,
+        draw: &PreparedDraw<'_>,
+    ) -> Result<(), RenderError> {
+        let Some(accel) = self.accel else {
+            return target.submit(draw);
+        };
+        if target.has_clip_mask() || target.target.format() != ColorFormat::RGB565Swapped {
+            return target.submit(draw);
+        }
+
+        let req = draw.request();
+        match req.command {
+            DrawCommand::Fill {
+                area,
+                transform,
+                quad: None,
+                color,
+                radius,
+                opa,
+            } if is_translation_only(transform) && *radius == Fixed::ZERO => {
+                let effective_opa = ((u16::from(color.a) * u16::from(*opa)) / 255) as u8;
+                if effective_opa == 0 {
+                    return Ok(());
+                }
+                if effective_opa != 255 {
+                    return target.submit(draw);
+                }
+                let shifted_area = Rect {
+                    x: area.x + transform.tx,
+                    y: area.y + transform.ty,
+                    w: area.w,
+                    h: area.h,
+                };
+                let phys_area = target.viewport.rect_to_physical(shifted_area);
+                if !phys_area.is_aligned() {
+                    return target.submit(draw);
+                }
+                let phys_clip = effective_physical_clip(target, req.clip);
+                let screen = Rect::new(0, 0, target.target.width(), target.target.height());
+                let Some(clipped) = phys_area
+                    .intersect(&phys_clip)
+                    .and_then(|r| r.intersect(&screen))
+                else {
+                    return Ok(());
+                };
+                let (x0, y0, x1, y1) = clipped.pixel_bounds();
+                if x1 <= x0 || y1 <= y0 {
+                    return Ok(());
+                }
+                let packed = ColorFormat::RGB565Swapped.pack(color).to_le_bytes();
+                let pair = [packed[0], packed[1]];
+                let pixel = u16::from_ne_bytes(pair);
+                let Ok(mut pixels) = target.target.pixels_mut() else {
+                    return target.submit(draw);
+                };
+                let stride = pixels.stride();
+                let buf = pixels.bytes_mut();
+                let x0_b = (x0 as usize) * 2;
+                let x1_b = (x1 as usize) * 2;
+                for y in y0..y1 {
+                    let row_base = (y as usize) * stride;
+                    let row = &mut buf[row_base + x0_b..row_base + x1_b];
+                    // SAFETY: RGB565Swapped pixel buffers are 2-byte aligned; unaligned
+                    // edge slices fall back cleanly to byte-pair writes.
+                    let (head, mid, tail) = unsafe { row.align_to_mut::<u16>() };
+                    if head.is_empty() && tail.is_empty() {
+                        accel.fill_solid_rgb565(mid, pixel);
+                    } else {
+                        for chunk in row.chunks_exact_mut(2) {
+                            chunk.copy_from_slice(&pair);
+                        }
+                    }
+                }
+                Ok(())
+            }
+            DrawCommand::Blit {
+                texture,
+                src_rect,
+                pos,
+                size,
+                transform,
+                quad: None,
+                opa: 255,
+                radius,
+                composite: CompositeMode::SourceOver,
+            } if is_translation_only(transform)
+                && *radius == Fixed::ZERO
+                && texture.format() == ColorFormat::RGB565Swapped =>
+            {
+                let shifted_pos = mirui::types::Point {
+                    x: pos.x + transform.tx,
+                    y: pos.y + transform.ty,
+                };
+                let phys_dst = target.viewport.point_to_physical(shifted_pos);
+                let phys_size = target.viewport.point_to_physical(*size);
+                if phys_dst.x != Fixed::from_int(phys_dst.x.to_int())
+                    || phys_dst.y != Fixed::from_int(phys_dst.y.to_int())
+                    || phys_size.x != Fixed::from_int(phys_size.x.to_int())
+                    || phys_size.y != Fixed::from_int(phys_size.y.to_int())
+                {
+                    return target.submit(draw);
+                }
+                let (sx0, sy0, sx1, sy1) = match src_rect {
+                    Some(r) => {
+                        if !r.is_aligned() {
+                            return target.submit(draw);
+                        }
+                        r.pixel_bounds()
+                    }
+                    None => (
+                        0,
+                        0,
+                        i32::from(texture.width()),
+                        i32::from(texture.height()),
+                    ),
+                };
+                let sw = sx1 - sx0;
+                let sh = sy1 - sy0;
+                let dw = phys_size.x.to_int();
+                let dh = phys_size.y.to_int();
+                if sw <= 0 || sh <= 0 || dw != sw || dh != sh {
+                    return target.submit(draw);
+                }
+                let dx0 = phys_dst.x.to_int();
+                let dy0 = phys_dst.y.to_int();
+                let phys_clip = effective_physical_clip(target, req.clip);
+                let (cx0, cy0, cx1, cy1) = phys_clip.pixel_bounds();
+                let clip_x0 = cx0.max(0);
+                let clip_y0 = cy0.max(0);
+                let clip_x1 = cx1.min(i32::from(target.target.width()));
+                let clip_y1 = cy1.min(i32::from(target.target.height()));
+                let draw_x0 = dx0.max(clip_x0);
+                let draw_y0 = dy0.max(clip_y0);
+                let draw_x1 = (dx0 + dw).min(clip_x1);
+                let draw_y1 = (dy0 + dh).min(clip_y1);
+                if draw_x1 <= draw_x0 || draw_y1 <= draw_y0 {
+                    return Ok(());
+                }
+                let src_start_x = sx0 + (draw_x0 - dx0);
+                let src_start_y = sy0 + (draw_y0 - dy0);
+                let copy_w = (draw_x1 - draw_x0) as usize;
+                let copy_h = (draw_y1 - draw_y0) as usize;
+                if src_start_x < 0
+                    || src_start_y < 0
+                    || (src_start_x as usize + copy_w) > usize::from(texture.width())
+                    || (src_start_y as usize + copy_h) > usize::from(texture.height())
+                {
+                    return target.submit(draw);
+                }
+                let Ok(src_pixels) = texture.read_pixels() else {
+                    return target.submit(draw);
+                };
+                let Ok(mut dst_pixels) = target.target.pixels_mut() else {
+                    return target.submit(draw);
+                };
+                let src_stride = src_pixels.stride();
+                let dst_stride = dst_pixels.stride();
+                let src_buf = src_pixels.bytes();
+                let dst_buf = dst_pixels.bytes_mut();
+                let dst_b0 = (draw_x0 as usize) * 2;
+                let dst_b1 = dst_b0 + copy_w * 2;
+                let src_b0 = (src_start_x as usize) * 2;
+                let src_b1 = src_b0 + copy_w * 2;
+                for row_idx in 0..copy_h {
+                    let s_base = (src_start_y as usize + row_idx) * src_stride;
+                    let d_base = (draw_y0 as usize + row_idx) * dst_stride;
+                    let srow = &src_buf[s_base + src_b0..s_base + src_b1];
+                    let drow = &mut dst_buf[d_base + dst_b0..d_base + dst_b1];
+                    // SAFETY: Both slices are RGB565Swapped byte buffers; unaligned fallback
+                    // uses `copy_from_slice` when pointer alignment is odd.
+                    let (sh, sm, st) = unsafe { srow.align_to::<u16>() };
+                    let (dh, dm, dt) = unsafe { drow.align_to_mut::<u16>() };
+                    if sh.is_empty() && st.is_empty() && dh.is_empty() && dt.is_empty() {
+                        accel.copy_blit_rgb565(dm, sm);
+                    } else {
+                        drow.copy_from_slice(srow);
+                    }
+                }
+                Ok(())
+            }
+            _ => target.submit(draw),
+        }
+    }
+
+    fn end(&mut self, _target: &mut SwRenderer<'a>) {}
+}
+
+// Hybrid benchmark renderer composing `SwRenderer` with an optional board pixel accelerator.
+compose_backend! {
+    pub struct BenchHybridRenderer {
+        sw: SwRenderer,
+        accel: BenchPixelEngine,
+    }
+    route {
+        default => sw,
+        fill_rect => accel,
+        blit => accel,
+    }
+}
+
+/// Renderer factory for `mirui-bench` supporting both pure `SwRenderer` and `compose_backend!`
+/// board-accelerated `RGB565Swapped` fill/blit paths.
+pub struct BenchRendererFactory {
+    sw: SwRendererFactory,
+    accel: Option<&'static dyn PixelKernelAccelerator>,
+}
+
+impl BenchRendererFactory {
+    pub fn affine(accel: Option<&'static dyn PixelKernelAccelerator>) -> Self {
+        Self {
+            sw: SwRendererFactory::affine(),
+            accel,
+        }
+    }
+
+    #[cfg(feature = "tier-projective")]
+    pub fn projective(accel: Option<&'static dyn PixelKernelAccelerator>) -> Self {
+        Self {
+            sw: SwRendererFactory::projective(),
+            accel,
+        }
+    }
+}
+
+impl<B: FramebufferAccess> RendererFactory<B> for BenchRendererFactory {
+    type Renderer<'a>
+        = BenchHybridRenderer<SwRenderer<'a>, BenchPixelEngine>
+    where
+        Self: 'a,
+        B: 'a;
+
+    fn make<'a>(&'a mut self, backend: &'a mut B, transform: &Viewport) -> Self::Renderer<'a> {
+        let sw = self.sw.make(backend, transform);
+        BenchHybridRenderer::new(sw, BenchPixelEngine::new(self.accel))
+    }
+
+    fn supports_projective(&self) -> Option<bool> {
+        <SwRendererFactory as RendererFactory<B>>::supports_projective(&self.sw)
     }
 }
 

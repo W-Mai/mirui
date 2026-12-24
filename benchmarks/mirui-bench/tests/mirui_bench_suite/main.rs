@@ -1,7 +1,8 @@
 //! End-to-end verification of the entire `mirui-bench` suite across Compact and Embedded tiers,
 //! including bit-identical Native vs `mirvm` framebuffer parity.
 
-use mirui_bench::{BenchProfile, RunConfig, run_suite};
+use core::sync::atomic::{AtomicUsize, Ordering};
+use mirui_bench::{BenchProfile, PixelKernelAccelerator, RunConfig, run_benchmark, run_suite};
 
 mirui_test_support::install_tracking_allocator!();
 
@@ -46,4 +47,97 @@ fn full_suite_runs_cleanly_on_embedded_tier() {
             report.id
         );
     }
+}
+
+struct CountingRgb565Accelerator;
+
+static FILL_CALLS: AtomicUsize = AtomicUsize::new(0);
+static BLIT_CALLS: AtomicUsize = AtomicUsize::new(0);
+
+impl PixelKernelAccelerator for CountingRgb565Accelerator {
+    fn name(&self) -> &'static str {
+        "CountingRgb565"
+    }
+
+    fn fill_solid_rgb565(&self, dst: &mut [u16], pixel: u16) {
+        FILL_CALLS.fetch_add(1, Ordering::Relaxed);
+        dst.fill(pixel);
+    }
+
+    fn copy_blit_rgb565(&self, dst: &mut [u16], src: &[u16]) {
+        BLIT_CALLS.fetch_add(1, Ordering::Relaxed);
+        dst.copy_from_slice(src);
+    }
+
+    fn blend_const_alpha_rgb565(&self, _dst: &mut [u16], _src: &[u16], _alpha: u8) {}
+
+    fn blend_coverage_4bit_rgb565(&self, _dst: &mut [u16], _cov: &[u8], _fg_pixel: u16) {}
+}
+
+#[test]
+fn compose_backend_pixel_accelerator_is_bit_exact_and_active() {
+    static ACCEL: CountingRgb565Accelerator = CountingRgb565Accelerator;
+    FILL_CALLS.store(0, Ordering::Relaxed);
+    BLIT_CALLS.store(0, Ordering::Relaxed);
+
+    for profile in [BenchProfile::Compact, BenchProfile::Embedded] {
+        let cfg = RunConfig::for_profile(profile).with_frames(2, 4, 2);
+        for id in [
+            "cap_rect_fill_blend",
+            "cap_image_blit",
+            "scene_orbit_cockpit",
+            "scene_media_console",
+        ] {
+            let base = run_benchmark(id, cfg, false, None, None).expect("base");
+            let accel = run_benchmark(id, cfg, false, None, Some(&ACCEL)).expect("accel");
+            assert_eq!(
+                base.report.fb_hash, accel.report.fb_hash,
+                "accelerated compose_backend! diverged on `{id}` ({profile:?})"
+            );
+        }
+    }
+    // Directly exercise a 1:1 integer-aligned opaque RGB565Swapped Blit through `compose_backend!`
+    // and assert bit-exact framebuffer output against pure `SwRenderer`.
+    {
+        use mirui::prelude::*;
+        use mirui::render::texture::ColorFormat;
+        use mirui_bench::BenchTextures;
+        use mirui_bench::surface::{BenchRendererFactory, BenchSurface};
+
+        let tex = BenchTextures::load().radar_rgb565;
+        let run_blit_hash = |accel: Option<&'static dyn PixelKernelAccelerator>| -> u64 {
+            let surface = BenchSurface::for_profile(BenchProfile::Compact);
+            let mut app = App::builder(surface)
+                .renderer(BenchRendererFactory::affine(accel))
+                .build();
+            let root = app.spawn_root().bg_color(Color::rgb(12, 16, 24)).id();
+            let src = tex.clone();
+            app.compose(root, move |cx| {
+                ui! {
+                    View (width: 128, height: 128, padding: Padding::px(16)) {
+                        Image (src: src.clone(), width: 64, height: 64)
+                    }
+                }
+            });
+            app.tick();
+            assert_eq!(app.backend.format(), ColorFormat::RGB565Swapped);
+            app.backend.hash_framebuffer()
+        };
+
+        let base_hash = run_blit_hash(None);
+        let accel_hash = run_blit_hash(Some(&ACCEL));
+        assert_eq!(
+            base_hash, accel_hash,
+            "1:1 RGB565Swapped blit hash diverged"
+        );
+    }
+
+    assert!(
+        FILL_CALLS.load(Ordering::Relaxed) > 0,
+        "expected compose_backend! to route Fill into PixelKernelAccelerator"
+    );
+    assert!(
+        BLIT_CALLS.load(Ordering::Relaxed) > 0,
+        "expected compose_backend! to route Blit into PixelKernelAccelerator"
+    );
 }

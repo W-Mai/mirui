@@ -22,7 +22,7 @@ use crate::profile::{BenchProfile, find_spec};
 use crate::runner::{
     BenchTimingPlugin, PhaseCollector, RunConfig, VisualRunOutput, run_visual_passes,
 };
-use crate::surface::BenchSurface;
+use crate::surface::{BenchRendererFactory, BenchSurface};
 use crate::theme::{
     PATH_HEX_BADGE, PATH_ORBIT_RIBBON, PATH_STAR, PATH_WAVE_CREST, install_theme, palette,
 };
@@ -33,21 +33,26 @@ use mirui::types::Transform3D;
 use mirui::ui::widgets::WidgetTransform3D;
 
 /// Shared helper to construct a benchmark `App` with manual clock, Orbit theme, compact fonts,
-/// and the zero-overhead Pass-2 timing plugin.
-pub(crate) fn build_bench_app(profile: BenchProfile) -> (App<BenchSurface>, PhaseCollector) {
+/// optional `compose_backend!` pixel accelerator, and the zero-overhead Pass-2 timing plugin.
+pub(crate) fn build_bench_app(
+    config: RunConfig,
+) -> (App<BenchSurface, BenchRendererFactory>, PhaseCollector) {
+    let profile = config.profile;
     let surface = BenchSurface::for_profile(profile);
     let collector = PhaseCollector::new();
-    let builder = App::builder(surface)
-        .config(profile.app_config())
-        .manual_clock();
     #[cfg(feature = "tier-projective")]
-    let mut app = if profile.use_projective() {
-        builder.projective().build()
+    let factory = if profile.use_projective() {
+        BenchRendererFactory::projective(config.accelerator)
     } else {
-        builder.affine().build()
+        BenchRendererFactory::affine(config.accelerator)
     };
     #[cfg(not(feature = "tier-projective"))]
-    let mut app = builder.affine().build();
+    let factory = BenchRendererFactory::affine(config.accelerator);
+    let mut app = App::builder(surface)
+        .config(profile.app_config())
+        .manual_clock()
+        .renderer(factory)
+        .build();
     install_theme(&mut app);
     app.add_plugin(BenchFontPlugin);
     app.add_plugin(BenchTimingPlugin::new(collector.clone()));
@@ -136,7 +141,7 @@ fn animate_rect_grid_system(
 /// `cap_rect_fill_blend`: calibrated opaque fill, translucent blend, and rounded border grid.
 pub fn run_rect_fill_blend(config: RunConfig, capture_snapshot: bool) -> VisualRunOutput {
     let spec = find_spec("cap_rect_fill_blend").expect("spec");
-    let (mut app, collector) = build_bench_app(config.profile);
+    let (mut app, collector) = build_bench_app(config);
     let (cols, rows, pad, hdr_h) = match config.profile {
         BenchProfile::Compact => (4u16, 3u16, 6i32, 16i32),
         BenchProfile::Embedded => (7u16, 8u16, 12i32, 22i32),
@@ -266,7 +271,7 @@ fn animate_lines_system(driver: res!(FrameDriver), canvases: query!(mut Canvas, 
 /// `cap_lines_polylines`: radial starburst vectors + dual 64-segment dynamic oscilloscope polylines.
 pub fn run_lines_polylines(config: RunConfig, capture_snapshot: bool) -> VisualRunOutput {
     let spec = find_spec("cap_lines_polylines").expect("spec");
-    let (mut app, collector) = build_bench_app(config.profile);
+    let (mut app, collector) = build_bench_app(config);
     let pad = if config.profile == BenchProfile::Compact {
         6
     } else {
@@ -379,7 +384,7 @@ fn animate_arcs_system(driver: res!(FrameDriver), canvases: query!(mut Canvas, A
 /// `cap_arcs_circles`: concentric multi-stroke analytic arcs & track rings sweeping smoothly.
 pub fn run_arcs_circles(config: RunConfig, capture_snapshot: bool) -> VisualRunOutput {
     let spec = find_spec("cap_arcs_circles").expect("spec");
-    let (mut app, collector) = build_bench_app(config.profile);
+    let (mut app, collector) = build_bench_app(config);
     let pad = if config.profile == BenchProfile::Compact {
         6
     } else {
@@ -525,7 +530,7 @@ fn step_vector_matrix_system(driver: res!(FrameDriver), items: query!(mut Vector
 /// `cap_vector_paths`: compile-time `path!` Bezier & polygon AET rasterization array.
 pub fn run_vector_paths(config: RunConfig, capture_snapshot: bool) -> VisualRunOutput {
     let spec = find_spec("cap_vector_paths").expect("spec");
-    let (mut app, collector) = build_bench_app(config.profile);
+    let (mut app, collector) = build_bench_app(config);
     let (cols, rows, pad, hdr_h) = match config.profile {
         BenchProfile::Compact => (4u16, 3u16, 6i32, 16i32),
         BenchProfile::Embedded => (6u16, 5u16, 12i32, 22i32),
@@ -632,7 +637,7 @@ fn render_repaletted_emblem(state: component!(), paint: paint!()) {
 /// and zero-copy `I4` indexed `Texture::repaletted` emblem.
 pub fn run_image_blit(config: RunConfig, capture_snapshot: bool) -> VisualRunOutput {
     let spec = find_spec("cap_image_blit").expect("spec");
-    let (mut app, collector) = build_bench_app(config.profile);
+    let (mut app, collector) = build_bench_app(config);
     let tex = BenchTextures::load();
 
     let compact = config.profile == BenchProfile::Compact;
@@ -753,7 +758,7 @@ fn spin_sprites_system(
 /// `cap_image_rotate_scale`: continuous 360 deg 2D rotation + non-integer scaling (`0.65x..1.45x`).
 pub fn run_image_rotate_scale(config: RunConfig, capture_snapshot: bool) -> VisualRunOutput {
     let spec = find_spec("cap_image_rotate_scale").expect("spec");
-    let (mut app, collector) = build_bench_app(config.profile);
+    let (mut app, collector) = build_bench_app(config);
     let tex = BenchTextures::load();
     let (cols, rows, sprite_sz, pad, hdr_h) = match config.profile {
         BenchProfile::Compact => (2usize, 2usize, 36i32, 6i32, 14i32),

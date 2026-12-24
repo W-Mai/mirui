@@ -165,7 +165,7 @@ fn orbit_secondary_row(m: model!(OrbitTelemetry)) -> Entity {
 /// fan-out, Flexbox cards, rounded borders, coverage text, and waveform Canvas dirty merging.
 pub fn run_orbit_cockpit(config: RunConfig, capture_snapshot: bool) -> VisualRunOutput {
     let spec = find_spec("scene_orbit_cockpit").expect("spec");
-    let (mut app, collector) = build_bench_app(config.profile);
+    let (mut app, collector) = build_bench_app(config);
     let compact = config.profile == BenchProfile::Compact;
     let pad = if compact { 5 } else { 12 };
     let wave_w = config.profile.width().saturating_sub((pad * 2 + 12) as u16);
@@ -448,7 +448,7 @@ fn dial_thrust_label(m: model!(DialState)) -> Entity {
 /// affine rotated vector needle, large SDF digital readout, and translucent info pill.
 pub fn run_chrono_dial(config: RunConfig, capture_snapshot: bool) -> VisualRunOutput {
     let spec = find_spec("scene_chrono_dial").expect("spec");
-    let (mut app, collector) = build_bench_app(config.profile);
+    let (mut app, collector) = build_bench_app(config);
     let compact = config.profile == BenchProfile::Compact;
     let w = i32::from(config.profile.width());
     let h = i32::from(config.profile.height());
@@ -636,7 +636,7 @@ fn build_media_cell(event: event!(CreateCell), compact: bool) -> Entity {
 /// `Button`), tab transitions, and fullscreen translucent modal overlay measuring `P95/P99`.
 pub fn run_media_console(config: RunConfig, capture_snapshot: bool) -> VisualRunOutput {
     let spec = find_spec("scene_media_console").expect("spec");
-    let (mut app, collector) = build_bench_app(config.profile);
+    let (mut app, collector) = build_bench_app(config);
     let compact = config.profile == BenchProfile::Compact;
     let w = i32::from(config.profile.width());
     let h = i32::from(config.profile.height());

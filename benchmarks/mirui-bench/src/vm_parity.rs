@@ -35,7 +35,7 @@ pub fn run_vm_parity_vector_paths(config: RunConfig, capture_snapshot: bool) -> 
 
     // @bench-snippet:start vm_parity_vector_paths
     // 1. Native path
-    let (mut nat_app, nat_collector) = build_bench_app(config.profile);
+    let (mut nat_app, nat_collector) = build_bench_app(config);
     nat_app.with_widget(native_vector_paths::parity_tile_render::view());
     let nat_state = nat_app
         .add_model(native_vector_paths::VectorParityState::new())
@@ -64,7 +64,7 @@ pub fn run_vm_parity_vector_paths(config: RunConfig, capture_snapshot: bool) -> 
     drop(nat_app);
 
     // 2. Dynamic `mirvm` bytecode path (identical source pre-compiled to `.mrvm`)
-    let (mut vm_app, vm_collector) = build_bench_app(config.profile);
+    let (mut vm_app, vm_collector) = build_bench_app(config);
     let module = Module::from_mrvm(VECTOR_PATHS_MRVM).expect("verified vector parity MRVM");
     let handle = vm_app
         .load_module(&module)
@@ -125,7 +125,7 @@ pub fn run_vm_parity_orbit_cockpit(config: RunConfig, capture_snapshot: bool) ->
 
     // @bench-snippet:start vm_parity_orbit_cockpit
     // 1. Native path
-    let (mut nat_app, nat_collector) = build_bench_app(config.profile);
+    let (mut nat_app, nat_collector) = build_bench_app(config);
     let nat_state = nat_app
         .add_model(native_orbit_cockpit::OrbitParityState::new())
         .finish();
@@ -152,7 +152,7 @@ pub fn run_vm_parity_orbit_cockpit(config: RunConfig, capture_snapshot: bool) ->
     drop(nat_app);
 
     // 2. Dynamic `mirvm` bytecode path (identical source pre-compiled to `.mrvm`)
-    let (mut vm_app, vm_collector) = build_bench_app(config.profile);
+    let (mut vm_app, vm_collector) = build_bench_app(config);
     let module = Module::from_mrvm(ORBIT_COCKPIT_MRVM).expect("verified orbit parity MRVM");
     let handle = vm_app
         .load_module(&module)

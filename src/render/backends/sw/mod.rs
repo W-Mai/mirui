@@ -301,6 +301,18 @@ impl<'a> SwRenderer<'a> {
         self
     }
 
+    /// Returns `true` when at least one path clip mask is active on the software renderer.
+    #[inline]
+    pub fn has_clip_mask(&self) -> bool {
+        !self.scratch.clip_stack.is_empty()
+    }
+
+    /// Returns the active physical draw clip bound, if any.
+    #[inline]
+    pub fn physical_clip(&self) -> Option<crate::types::PhysicalRect> {
+        self.physical_clip
+    }
+
     fn source_pixels<'s>(&mut self, source: &'s Texture<'_>) -> Option<TexturePixels<'s>> {
         if self.failure.is_some() {
             return None;
