@@ -133,4 +133,4 @@ let renderer_factory = SwRendererFactory::new().with_quality(SwQuality::CRISP);
    - Accelerates rotated 2D sprites by **`1.94×`** on ESP32-S3 (`3.4 → 6.6 FPS`) with zero visual effect on cards, text, icons, or arcs.
 
 > [!TIP]
-> Toggle **Standard / Embedded Crisp** in the benchmark explorer to inspect full real-hardware results for every chip (ESP32-S3 `E-184 → E-244` `+32.6%` / `C-621 → C-782` `+26.0%`, ESP32-C3 `C-412 → C-497` `+20.6%`), and expand any row to toggle between **Std** and **Crisp** real framebuffer screenshots.
+> Toggle **Standard / Embedded Crisp** in the benchmark explorer to inspect full real-hardware results for every chip (ESP32-S3 `E-184 → E-244` `+32.6%` / `C-619 → C-778` `+25.7%`, ESP32-C3 `C-409 → C-487` `+19.1%`), and switch to **CPU / Mem** or expand any row to inspect target-FPS CPU load, peak heap usage, and **Std / Crisp** real framebuffer screenshots.

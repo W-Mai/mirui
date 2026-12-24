@@ -27,7 +27,7 @@
 
 ## 跨平台标准基准与实机评分 {#benchmark-overview}
 
-`mirui-bench`（`#![no_std] + alloc`）提供覆盖 **ECS 核心引擎、2D/矢量/文本/滚动光栅原语、存储墙微基准、综合应用界面与 Native vs `mirvm` 同源对照** 的 24 项标准基准，并采用分档几何加权 **`mirui Score v1`**（`核心与 ECS 15%` + `图形光栅 35%` + `排版与布局 20%` + `综合体验 30%`，同时计入帧间 MAD 抖动与 P99 尾延迟惩罚，另附独立 `0–100` 稳定性指数）。右上角可在**标准画质**与[**精锐实战**](ui-and-rendering.md#embedded-crisp)（1:1 多字号 `A4` 点阵 + `SwQuality::CRISP`）之间一键切换；所有视觉项均经 FNV-64 帧缓冲哈希与宿主机参考逐比特核对。
+`mirui-bench`（`#![no_std] + alloc`）提供覆盖 **ECS 核心引擎、2D/矢量/文本/滚动光栅原语、存储墙微基准、综合应用界面与 Native vs `mirvm` 同源对照** 的 24 项标准基准，并采用分档几何加权 **`mirui Score v1`**（`核心与 ECS 15%` + `图形光栅 35%` + `排版与布局 20%` + `综合体验 30%`，同时计入帧间 MAD 抖动与 P99 尾延迟惩罚，另附独立 `0–100` 稳定性指数）。右上角可在**标准画质**与[**精锐实战**](ui-and-rendering.md#embedded-crisp)（1:1 多字号 `A4` 点阵 + `SwQuality::CRISP`）之间一键切换；表格支持切到 **CPU / 内存** 视图查看目标帧率 CPU 占用（`@30 / @60 FPS`）、片上 `IRAM`/`SRAM` 与外置 `PSRAM` 实测峰值及稳态堆分配次数；所有视觉项均经 FNV-64 帧缓冲哈希与宿主机参考逐比特核对。
 
 <TuningBenchmark overview />
 

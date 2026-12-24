@@ -8,8 +8,12 @@ import {
   buildRowsForLayer,
   buildSectionedRows,
   buildTierLeaderboard,
+  computeCpuLoad,
   createBenchmarkRegistry,
   expectedGoldenHash,
+  formatAllocRate,
+  formatBytes,
+  formatCpuPct,
   formatTierScore,
   getBaselineLayer,
   getBestLayerForTier,
@@ -19,6 +23,7 @@ import {
   getSubmetricLabel,
   groupLayersByTier,
   resolveOverviewProfiles,
+  summarizeLayerResources,
 } from '../.vitepress/theme/tuning-benchmark.mjs';
 
 const DOCS_DIR = resolve(import.meta.dir, '..');
@@ -264,6 +269,40 @@ describe('dynamic N-device overview & optimal-only selection', () => {
       }
     }
     expect(seen.size).toBe(layer.results.length);
+  });
+
+  test('memory footprint & target-FPS CPU load helpers report real silicon & host stats', () => {
+    expect(formatBytes(512)).toBe('512 B');
+    expect(formatBytes(32768)).toBe('32.0 KiB');
+    expect(formatBytes(1536 * 1024)).toBe('1.50 MiB');
+    expect(formatAllocRate(0)).toBe('0/f');
+    expect(formatAllocRate(3.25)).toBe('3.25/f');
+
+    const load = computeCpuLoad(16666.67);
+    expect(Math.round(load.pct30)).toBe(50);
+    expect(Math.round(load.pct60)).toBe(100);
+    expect(load.tone30).toBe('ok');
+    expect(load.tone60).toBe('warn');
+    expect(formatCpuPct(load.pct30)).toBe('50%');
+
+    for (const profileId of ['esp32-s3', 'esp32-c3', 'host-sw']) {
+      const p = getProfile(REGISTRY, profileId);
+      const best = getDefaultLayer(p);
+      const res = summarizeLayerResources(best);
+      expect(res.hasMemoryData).toBe(true);
+      expect(res.peakInternalHeapBytes).toBeGreaterThan(0);
+      expect(res.measuredMemCount).toBeGreaterThanOrEqual(20);
+      expect(res.zeroAllocCount).toBeGreaterThan(10);
+      expect(res.cpu30Pct).toBeGreaterThan(0);
+    }
+
+    const s3 = getProfile(REGISTRY, 'esp32-s3');
+    const s3Emb = getBestLayerForTier(s3, 'embedded', 'standard');
+    const s3Res = summarizeLayerResources(s3Emb);
+    expect(s3Res.fastCodeRamLabel).toBe('IRAM');
+    expect(s3Res.fastCodeRamBytes).toBeGreaterThan(100 * 1024);
+    expect(s3Res.peakExternalHeapBytes).toBeGreaterThan(200 * 1024);
+    expect(s3Res.flashBytes).toBeGreaterThan(1024 * 1024);
   });
 });
 

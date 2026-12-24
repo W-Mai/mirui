@@ -240,6 +240,125 @@ export function formatTierScore(score, tierId) {
   return prefix ? `${prefix}-${Math.round(Number(score))}` : `${Math.round(Number(score))}`;
 }
 
+export function formatBytes(bytes) {
+  const n = Number(bytes);
+  if (!Number.isFinite(n) || n < 0) return '—';
+  if (n >= 1024 * 1024) return `${(n / (1024 * 1024)).toFixed(2)} MiB`;
+  if (n >= 100 * 1024) return `${(n / 1024).toFixed(0)} KiB`;
+  if (n >= 1024) return `${(n / 1024).toFixed(1)} KiB`;
+  return `${Math.round(n)} B`;
+}
+
+export function computeCpuLoad(avgUs) {
+  const us = Number(avgUs);
+  if (!Number.isFinite(us) || us <= 0) {
+    return { pct30: null, pct60: null, tone30: 'neutral', tone60: 'neutral' };
+  }
+  const pct30 = (us / 33333.3333) * 100;
+  const pct60 = (us / 16666.6667) * 100;
+  const tone = (p) => (p <= 70 ? 'ok' : p <= 100.5 ? 'warn' : 'over');
+  return { pct30, pct60, tone30: tone(pct30), tone60: tone(pct60) };
+}
+
+export function formatCpuPct(pct) {
+  const n = Number(pct);
+  if (!Number.isFinite(n) || n < 0) return '—';
+  if (n < 0.5) return '<1%';
+  if (n >= 100) return `${Math.round(n)}%`;
+  return `${n.toFixed(0)}%`;
+}
+
+export function formatAllocRate(allocs) {
+  const n = Number(allocs);
+  if (!Number.isFinite(n) || n < 0) return '—';
+  if (n < 0.005) return '0/f';
+  if (n < 10) return `${n.toFixed(2)}/f`;
+  return `${n.toFixed(1)}/f`;
+}
+
+/**
+ * Summarizes a layer's static ELF memory footprint, runtime heap peaks, zero-alloc compliance,
+ * and composite UI target-FPS CPU budget load (`@30 FPS` / `@60 FPS`).
+ */
+export function summarizeLayerResources(layer, baselineLayer = null) {
+  const fp = layer?.memoryFootprint || null;
+  const baseFp = baselineLayer?.memoryFootprint || null;
+  const results = Array.isArray(layer?.results) ? layer.results : [];
+
+  const composite = results.filter(
+    (r) =>
+      r.id === 'scene_orbit_cockpit' ||
+      r.id === 'scene_chrono_dial' ||
+      r.id === 'scene_media_console',
+  );
+  const avgCompositeUs =
+    composite.length > 0
+      ? composite.reduce((acc, r) => acc + Number(r.timing?.avgUs || 0), 0) / composite.length
+      : null;
+  const compositeCpu = computeCpuLoad(avgCompositeUs);
+
+  let measuredMemCount = 0;
+  let zeroAllocCount = 0;
+  let maxPeakInternal = Number(fp?.peakInternalHeapBytes || 0);
+  let maxPeakExternal = Number(fp?.peakExternalHeapBytes || 0);
+  for (const r of results) {
+    if (r.memory) {
+      measuredMemCount += 1;
+      if (Number(r.memory.steadyAllocsPerFrame || 0) < 0.005) {
+        zeroAllocCount += 1;
+      }
+      maxPeakInternal = Math.max(maxPeakInternal, Number(r.memory.peakInternalBytes || 0));
+      maxPeakExternal = Math.max(maxPeakExternal, Number(r.memory.peakExternalBytes || 0));
+    }
+  }
+
+  const fastCodeRamBytes = fp?.fastCodeRamBytes ?? null;
+  const baseFastCode = baseFp?.fastCodeRamBytes ?? null;
+  const deltaFastCodeRamBytes =
+    fastCodeRamBytes !== null && baseFastCode !== null ? fastCodeRamBytes - baseFastCode : null;
+
+  const flashBytes = fp?.flashBytes ?? null;
+  const baseFlash = baseFp?.flashBytes ?? null;
+  const deltaFlashBytes =
+    flashBytes !== null && baseFlash !== null ? flashBytes - baseFlash : null;
+
+  const staticDataRamBytes = fp?.staticDataRamBytes ?? null;
+  const onChipUsedBytes =
+    fastCodeRamBytes !== null || staticDataRamBytes !== null || maxPeakInternal > 0
+      ? Number(fastCodeRamBytes || 0) + Number(staticDataRamBytes || 0) + maxPeakInternal
+      : null;
+
+  return {
+    hasMemoryData: Boolean(fp || measuredMemCount > 0),
+    flashBytes,
+    flashLimitBytes: fp?.flashLimitBytes ?? null,
+    deltaFlashBytes,
+    fastCodeRamBytes,
+    fastCodeRamLabel: fp?.fastCodeRamLabel || 'IRAM',
+    deltaFastCodeRamBytes,
+    staticDataRamBytes,
+    staticDataRamLabel: fp?.staticDataRamLabel || 'SRAM',
+    stackHeadroomBytes: fp?.stackHeadroomBytes ?? null,
+    internalRamLimitBytes: fp?.internalRamLimitBytes ?? null,
+    externalRamLimitBytes: fp?.externalRamLimitBytes ?? null,
+    externalRamLabel: fp?.externalRamLabel || 'PSRAM',
+    framebufferBytes: fp?.framebufferBytes ?? null,
+    framebufferLocation: fp?.framebufferLocation || null,
+    peakInternalHeapBytes: maxPeakInternal > 0 ? maxPeakInternal : null,
+    peakExternalHeapBytes: maxPeakExternal > 0 ? maxPeakExternal : null,
+    compositePeakInternalHeapBytes: fp?.compositePeakInternalHeapBytes ?? null,
+    compositePeakExternalHeapBytes: fp?.compositePeakExternalHeapBytes ?? null,
+    onChipUsedBytes,
+    measuredMemCount,
+    zeroAllocCount,
+    cpu30Pct: compositeCpu.pct30,
+    cpu60Pct: compositeCpu.pct60,
+    cpu30Tone: compositeCpu.tone30,
+    cpu60Tone: compositeCpu.tone60,
+    cpuMhz: layer?.deviceMeta?.cpuMhz ?? null,
+  };
+}
+
 export function getLayerQualityMode(layer) {
   return layer?.qualityMode === 'crisp' ? 'crisp' : 'standard';
 }
@@ -486,6 +605,13 @@ export function buildRowsForLayer(registry, profile, layer, tabId = 'all') {
       const pngStandard = tierInfo.png || null;
       const pngCrisp = tierInfo.pngCrisp || null;
 
+      const cpuLoad = computeCpuLoad(avgUs);
+      const cpuMhz = Number(layer?.deviceMeta?.cpuMhz || 0);
+      const dirtyPx = Number(res.dirty?.avgPx || 0);
+      const renderUs = Number(res.phasesUs?.render || 0);
+      const cyclesPerPx =
+        cpuMhz > 0 && dirtyPx > 0 && renderUs > 0 ? (renderUs * cpuMhz) / dirtyPx : null;
+
       return {
         id: res.id,
         category: res.category,
@@ -497,6 +623,9 @@ export function buildRowsForLayer(registry, profile, layer, tabId = 'all') {
         baselineAvgUs: baseAvgUs,
         baselineFps: baseRes?.timing?.fps ?? null,
         speedup,
+        cpuLoad,
+        cyclesPerPx,
+        memory: res.memory || null,
         png: qualityMode === 'crisp' && pngCrisp ? pngCrisp : pngStandard,
         pngStandard,
         pngCrisp,
@@ -597,6 +726,7 @@ export function buildTierLeaderboard(
       standardScore: standardScore || null,
       crispScore: crispScore || null,
       crispDeltaPct,
+      resources: summarizeLayerResources(bestLayer),
       byId: new Map((bestLayer?.results || []).map((r) => [r.id, r])),
     };
   });
@@ -681,6 +811,10 @@ export function buildTierLeaderboard(
         chip: e.chip,
         result: res,
         avgUs: res ? Number(res.timing?.avgUs || 0) : null,
+        cpuLoad: res ? computeCpuLoad(res.timing?.avgUs) : null,
+        memory: res?.memory || null,
+        extLabel: e.resources?.externalRamLabel || 'PSRAM',
+        intLabel: e.resources?.staticDataRamLabel || 'SRAM',
       };
     });
     const validTimes = rawCells.map((c) => c.avgUs).filter((v) => v !== null && v > 0);

@@ -9,6 +9,9 @@ import {
   buildMirvmSections,
   buildSectionedRows,
   buildTierLeaderboard,
+  formatAllocRate,
+  formatBytes,
+  formatCpuPct,
   formatFps,
   formatNs,
   formatOpsPerSec,
@@ -25,6 +28,7 @@ import {
   getSubmetricLabel,
   getTierMeta,
   groupLayersByTier,
+  summarizeLayerResources,
 } from './tuning-benchmark.mjs';
 
 const props = defineProps({
@@ -85,9 +89,12 @@ const baselineLayer = computed(() => getBaselineLayer(activeProfile.value, activ
 const activeTierMeta = computed(() =>
   activeLayer.value ? getTierMeta(BENCHMARK_REGISTRY, activeLayer.value.tier) : null,
 );
+const activeResources = computed(() =>
+  summarizeLayerResources(activeLayer.value, baselineLayer.value),
+);
 
 const activeTab = ref(props.defaultTab || 'all');
-const displayMode = ref('fps'); // 'fps' | 'latency'
+const displayMode = ref('fps'); // 'fps' | 'latency' | 'resource'
 const percentileMode = ref('avg'); // 'avg' | 'p95' | 'p99'
 const expandedIds = ref(new Set());
 const showDirtyOverlay = ref(true);
@@ -139,8 +146,27 @@ const rowLatencyText = (row) => {
   return formatUs(tm.avgUs);
 };
 
+const isFrameBudgetItem = (category) =>
+  category !== 'core_ecs' && category !== 'diagnostics';
+
+const formatRowMemoryCompact = (mem, intLabel = 'SRAM', extLabel = 'PSRAM') => {
+  if (!mem) return '—';
+  const parts = [];
+  if (mem.peakInternalBytes > 0) parts.push(`${intLabel} ${formatBytes(mem.peakInternalBytes)}`);
+  if (mem.peakExternalBytes > 0) parts.push(`${extLabel} ${formatBytes(mem.peakExternalBytes)}`);
+  if (!parts.length) parts.push(formatBytes(mem.peakTotalBytes));
+  return parts.join(' · ');
+};
+
 const rowPrimaryMetric = (row) => {
   if (displayMode.value === 'latency') return rowLatencyText(row);
+  if (displayMode.value === 'resource') {
+    if (isFrameBudgetItem(row.category) && row.cpuLoad?.pct30 !== null) {
+      return `30Hz ${formatCpuPct(row.cpuLoad.pct30)}`;
+    }
+    if (row.memory) return formatBytes(row.memory.peakTotalBytes);
+    return formatUs(row.result?.timing?.avgUs);
+  }
   if (row.category === 'vm_parity' || row.category === 'diagnostics' || row.category === 'core_ecs') {
     return formatThroughput(row.result?.throughput);
   }
@@ -155,6 +181,19 @@ const rowSecondaryMetric = (row) => {
       return formatThroughput(row.result?.throughput);
     }
     return formatFps(tm.fps);
+  }
+  if (displayMode.value === 'resource') {
+    if (row.memory) {
+      const memTxt = formatRowMemoryCompact(
+        row.memory,
+        activeResources.value.staticDataRamLabel,
+        activeResources.value.externalRamLabel,
+      );
+      return `${memTxt} · ${formatAllocRate(row.memory.steadyAllocsPerFrame)}`;
+    }
+    return isFrameBudgetItem(row.category) && row.cpuLoad?.pct60 !== null
+      ? `60Hz ${formatCpuPct(row.cpuLoad.pct60)}`
+      : formatUs(tm.avgUs);
   }
   return formatUs(tm.avgUs);
 };
@@ -403,6 +442,30 @@ const visibleMirvmSections = computed(() => {
               :style="{ width: `${entry.scoreBarPct}%`, background: deviceColor(idx) }"
             />
           </div>
+          <div
+            v-if="entry.resources?.hasMemoryData || entry.resources?.cpu30Pct !== null"
+            class="mirui-bench-entry-res-strip"
+          >
+            <span
+              v-if="entry.resources.cpu30Pct !== null"
+              class="mirui-bench-res-pill"
+              :class="`tone-${entry.resources.cpu30Tone}`"
+            >
+              {{ t('综合 CPU @30Hz', 'UI CPU @30Hz') }} {{ formatCpuPct(entry.resources.cpu30Pct) }}
+            </span>
+            <span v-if="entry.resources.fastCodeRamBytes" class="mirui-bench-res-pill">
+              {{ entry.resources.fastCodeRamLabel }} {{ formatBytes(entry.resources.fastCodeRamBytes) }}
+            </span>
+            <span v-if="entry.resources.peakInternalHeapBytes" class="mirui-bench-res-pill">
+              {{ entry.resources.staticDataRamLabel }} {{ t('峰值', 'peak') }} {{ formatBytes(entry.resources.peakInternalHeapBytes) }}
+            </span>
+            <span v-if="entry.resources.peakExternalHeapBytes" class="mirui-bench-res-pill">
+              {{ entry.resources.externalRamLabel }} {{ formatBytes(entry.resources.peakExternalHeapBytes) }}
+            </span>
+            <span v-if="entry.resources.flashBytes" class="mirui-bench-res-pill">
+              Flash {{ formatBytes(entry.resources.flashBytes) }}
+            </span>
+          </div>
         </div>
       </div>
     </div>
@@ -512,6 +575,9 @@ const visibleMirvmSections = computed(() => {
           <button type="button" :class="{ active: overviewDisplay === 'latency' }" @click="overviewDisplay = 'latency'">
             {{ t('耗时 (Avg / P99)', 'Latency') }}
           </button>
+          <button type="button" :class="{ active: overviewDisplay === 'resource' }" @click="overviewDisplay = 'resource'">
+            {{ t('CPU / 内存', 'CPU / Mem') }}
+          </button>
         </div>
       </div>
 
@@ -599,10 +665,32 @@ const visibleMirvmSections = computed(() => {
                           {{ formatUs(cell.result.timing?.avgUs) }}
                         </div>
                       </template>
-                      <template v-else>
+                      <template v-else-if="overviewDisplay === 'latency'">
                         <div class="mirui-bench-cell-val">{{ formatUs(cell.result.timing?.avgUs) }}</div>
                         <div class="mirui-bench-cell-sub">
                           P99 {{ formatUs(cell.result.timing?.p99Us) }}
+                        </div>
+                      </template>
+                      <template v-else>
+                        <div
+                          class="mirui-bench-cell-val"
+                          :class="isFrameBudgetItem(row.category) && cell.cpuLoad ? `tone-${cell.cpuLoad.tone30}` : ''"
+                        >
+                          <template v-if="isFrameBudgetItem(row.category) && cell.cpuLoad?.pct30 !== null">
+                            30Hz {{ formatCpuPct(cell.cpuLoad.pct30) }}
+                            <span class="mirui-bench-cpu-sep">/</span>
+                            60Hz {{ formatCpuPct(cell.cpuLoad.pct60) }}
+                          </template>
+                          <template v-else-if="cell.memory">
+                            {{ formatBytes(cell.memory.peakTotalBytes) }}
+                          </template>
+                          <template v-else>{{ formatUs(cell.result.timing?.avgUs) }}</template>
+                        </div>
+                        <div class="mirui-bench-cell-sub">
+                          <template v-if="cell.memory">
+                            {{ formatRowMemoryCompact(cell.memory, cell.intLabel, cell.extLabel) }} · {{ formatAllocRate(cell.memory.steadyAllocsPerFrame) }}
+                          </template>
+                          <template v-else>{{ formatUs(cell.result.timing?.avgUs) }}</template>
                         </div>
                       </template>
                     </template>
@@ -679,6 +767,12 @@ const visibleMirvmSections = computed(() => {
                             <span>{{ cell.chip.toUpperCase() }}</span>
                             <strong v-if="cell.result">
                               Avg {{ formatUs(cell.result.timing?.avgUs) }} · P99 {{ formatUs(cell.result.timing?.p99Us) }}
+                              <template v-if="isFrameBudgetItem(row.category) && cell.cpuLoad?.pct30 !== null">
+                                · CPU@30Hz {{ formatCpuPct(cell.cpuLoad.pct30) }}
+                              </template>
+                              <template v-if="cell.memory">
+                                · {{ formatRowMemoryCompact(cell.memory, cell.intLabel, cell.extLabel) }} ({{ formatAllocRate(cell.memory.steadyAllocsPerFrame) }})
+                              </template>
                             </strong>
                             <strong v-else>—</strong>
                           </div>
@@ -900,6 +994,115 @@ const visibleMirvmSections = computed(() => {
       </div>
     </div>
 
+    <!-- Resource & Memory Footprint Strip (Chip-Agnostic: Flash / IRAM·ITCM / SRAM·DTCM / PSRAM / Target-FPS CPU) -->
+    <div
+      v-if="activeResources.hasMemoryData || activeResources.cpu30Pct !== null"
+      class="mirui-bench-resource-grid"
+    >
+      <div v-if="activeResources.cpu30Pct !== null" class="mirui-bench-res-card">
+        <div class="mirui-bench-res-head">
+          <span>{{ t('综合应用 CPU 占用', 'Composite UI CPU Load') }}</span>
+          <small>{{ t('目标帧率预算', 'Frame budget') }}</small>
+        </div>
+        <div class="mirui-bench-res-main">
+          <strong :class="`tone-${activeResources.cpu30Tone}`">
+            @30Hz {{ formatCpuPct(activeResources.cpu30Pct) }}
+          </strong>
+          <span class="mirui-bench-res-sub" :class="`tone-${activeResources.cpu60Tone}`">
+            @60Hz {{ formatCpuPct(activeResources.cpu60Pct) }}
+          </span>
+        </div>
+        <div class="mirui-bench-res-foot">
+          {{
+            activeResources.cpu30Pct <= 100
+              ? t(`30 FPS 余量 ${formatCpuPct(Math.max(0, 100 - activeResources.cpu30Pct))}`, `${formatCpuPct(Math.max(0, 100 - activeResources.cpu30Pct))} headroom @30Hz`)
+              : t('超过单核 30 FPS 预算', 'Exceeds 30 FPS single-core budget')
+          }}
+        </div>
+      </div>
+
+      <div v-if="activeResources.fastCodeRamBytes || activeResources.flashBytes" class="mirui-bench-res-card">
+        <div class="mirui-bench-res-head">
+          <span>{{ activeResources.fastCodeRamLabel }} · Flash</span>
+          <small v-if="activeResources.deltaFastCodeRamBytes !== null && activeResources.deltaFastCodeRamBytes !== 0">
+            {{ activeResources.deltaFastCodeRamBytes > 0 ? '+' : '' }}{{ formatBytes(Math.abs(activeResources.deltaFastCodeRamBytes)) }}
+          </small>
+        </div>
+        <div class="mirui-bench-res-main">
+          <strong v-if="activeResources.fastCodeRamBytes">
+            {{ activeResources.fastCodeRamLabel }} {{ formatBytes(activeResources.fastCodeRamBytes) }}
+          </strong>
+          <span v-if="activeResources.flashBytes" class="mirui-bench-res-sub">
+            Flash {{ formatBytes(activeResources.flashBytes) }}
+          </span>
+        </div>
+        <div class="mirui-bench-res-foot">
+          <template v-if="activeResources.flashBytes && activeResources.flashLimitBytes">
+            {{ t('整包基准镜像占 Flash', 'Full bench suite') }} {{ ((activeResources.flashBytes / activeResources.flashLimitBytes) * 100).toFixed(0) }}%
+          </template>
+          <template v-else>{{ t('静态 ELF 段实测', 'Exact ELF section sum') }}</template>
+        </div>
+      </div>
+
+      <div v-if="activeResources.peakInternalHeapBytes || activeResources.staticDataRamBytes !== null" class="mirui-bench-res-card">
+        <div class="mirui-bench-res-head">
+          <span>{{ activeResources.staticDataRamLabel }} {{ t('片上占用', 'On-Chip RAM') }}</span>
+          <small v-if="activeResources.internalRamLimitBytes">
+            / {{ formatBytes(activeResources.internalRamLimitBytes) }}
+          </small>
+        </div>
+        <div class="mirui-bench-res-main">
+          <strong v-if="activeResources.peakInternalHeapBytes">
+            {{ t('堆峰值', 'Heap') }} {{ formatBytes(activeResources.peakInternalHeapBytes) }}
+          </strong>
+          <strong v-else>
+            {{ t('静态', 'Static') }} {{ formatBytes(activeResources.staticDataRamBytes) }}
+          </strong>
+        </div>
+        <div class="mirui-bench-res-foot">
+          <template v-if="activeResources.staticDataRamBytes !== null && activeResources.peakInternalHeapBytes">
+            {{ t('静态', 'Static') }} {{ formatBytes(activeResources.staticDataRamBytes) }}
+            <template v-if="activeResources.stackHeadroomBytes">
+              · {{ t('栈余量', 'Stack') }} {{ formatBytes(activeResources.stackHeadroomBytes) }}
+            </template>
+          </template>
+          <template v-else-if="activeResources.framebufferBytes && activeResources.framebufferLocation">
+            FB {{ formatBytes(activeResources.framebufferBytes) }} @ {{ activeResources.framebufferLocation }}
+          </template>
+        </div>
+      </div>
+
+      <div v-if="activeResources.peakExternalHeapBytes || activeResources.measuredMemCount > 0" class="mirui-bench-res-card">
+        <div class="mirui-bench-res-head">
+          <span>
+            {{
+              activeResources.peakExternalHeapBytes
+                ? `${activeResources.externalRamLabel} · ${t('稳态分配', 'Steady Alloc')}`
+                : t('帧缓冲 · 稳态分配', 'FB · Steady Alloc')
+            }}
+          </span>
+          <small v-if="activeResources.measuredMemCount > 0">
+            {{ activeResources.zeroAllocCount }}/{{ activeResources.measuredMemCount }} 0-alloc
+          </small>
+        </div>
+        <div class="mirui-bench-res-main">
+          <strong v-if="activeResources.peakExternalHeapBytes">
+            {{ activeResources.externalRamLabel }} {{ formatBytes(activeResources.peakExternalHeapBytes) }}
+          </strong>
+          <strong v-else-if="activeResources.framebufferBytes">
+            FB {{ formatBytes(activeResources.framebufferBytes) }}
+          </strong>
+          <span v-else class="mirui-bench-res-sub">—</span>
+        </div>
+        <div class="mirui-bench-res-foot">
+          <template v-if="activeResources.framebufferBytes && activeResources.framebufferLocation">
+            FB {{ formatBytes(activeResources.framebufferBytes) }} @ {{ activeResources.framebufferLocation }}
+          </template>
+          <template v-else>{{ t('Pass 1 稳态每帧分配计数', 'Pass 1 steady alloc probe') }}</template>
+        </div>
+      </div>
+    </div>
+
     <!-- 4 Core Pillar Cards -->
     <div class="mirui-bench-pillars">
       <div
@@ -961,6 +1164,9 @@ const visibleMirvmSections = computed(() => {
           </button>
           <button type="button" :class="{ active: displayMode === 'latency' }" @click="displayMode = 'latency'">
             {{ t('单帧耗时', 'Frame Time') }}
+          </button>
+          <button type="button" :class="{ active: displayMode === 'resource' }" @click="displayMode = 'resource'">
+            {{ t('CPU / 内存', 'CPU / Mem') }}
           </button>
         </div>
 
@@ -1157,6 +1363,22 @@ const visibleMirvmSections = computed(() => {
                     <div class="mirui-bench-kv">
                       <span>{{ t('流畅帧达标率 (≤30 / ≤60 FPS)', 'Budget Hit (≤30 / ≤60 FPS)') }}</span>
                       <strong>{{ row.result.timing.within30FpsPct.toFixed(0) }}% / {{ row.result.timing.within60FpsPct.toFixed(0) }}%</strong>
+                    </div>
+                    <div v-if="isFrameBudgetItem(row.category) && row.cpuLoad?.pct30 !== null" class="mirui-bench-kv">
+                      <span>{{ t('目标帧率 CPU 占用 (@30 / @60 FPS)', 'Target-FPS CPU Load (@30 / @60Hz)') }}</span>
+                      <strong>
+                        <span :class="`tone-${row.cpuLoad.tone30}`">{{ formatCpuPct(row.cpuLoad.pct30) }}</span>
+                        /
+                        <span :class="`tone-${row.cpuLoad.tone60}`">{{ formatCpuPct(row.cpuLoad.pct60) }}</span>
+                        <small v-if="row.cyclesPerPx" class="mirui-bench-kv-sub"> · {{ Math.round(row.cyclesPerPx) }} cyc/px</small>
+                      </strong>
+                    </div>
+                    <div v-if="row.memory" class="mirui-bench-kv">
+                      <span>{{ t('运行期堆峰值 · 稳态分配', 'Peak Heap · Steady Alloc') }}</span>
+                      <strong>
+                        {{ formatRowMemoryCompact(row.memory, activeResources.staticDataRamLabel, activeResources.externalRamLabel) }}
+                        <small class="mirui-bench-kv-sub"> · {{ formatAllocRate(row.memory.steadyAllocsPerFrame) }}</small>
+                      </strong>
                     </div>
                   </div>
 
