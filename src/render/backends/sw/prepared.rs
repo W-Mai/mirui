@@ -126,8 +126,9 @@ impl SwRenderer<'_> {
                 self.route(&request)?;
                 let physical = self.viewport.as_transform().compose(&transform);
                 let clip = self.physical_draw_clip(request.clip);
+                let fast_blend_565 = self.rasterizer.quality().fast_blend_565;
                 if let Some(mut target) = write_pixels(&mut self.target, &mut self.failure) {
-                    super::transformed::blit_transformed(
+                    super::transformed::blit_transformed_with_quality(
                         &mut target,
                         pixels,
                         &resolved_src,
@@ -135,6 +136,7 @@ impl SwRenderer<'_> {
                         clip,
                         &physical,
                         opa,
+                        fast_blend_565,
                     );
                 }
             }

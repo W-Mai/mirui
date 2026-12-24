@@ -139,6 +139,84 @@ impl EdgeRowState {
             *raw = raw.saturating_add(e.step_x_q16);
         }
     }
+
+    /// Advances all four edge accumulators by `n` pixels in `O(1)`, matching `n`
+    /// consecutive [`Self::step`] calls bit-for-bit.
+    #[inline]
+    pub(super) fn advance(&mut self, edges: &[PreparedEdge; 4], n: i32) {
+        if n == 0 {
+            return;
+        }
+        let steps = i128::from(n);
+        for (raw, e) in self.raw.iter_mut().zip(edges.iter()) {
+            let next = i128::from(*raw) + steps * i128::from(e.step_x_q16);
+            *raw = next.clamp(i128::from(i64::MIN), i128::from(i64::MAX)) as i64;
+        }
+    }
+
+    /// Returns the maximal contiguous integer pixel span `[int_x0, int_x1) ⊆ [x_l_px, x_r_px)`
+    /// where `quad_pixel_coverage_row(edges, None, ..., row) == Fixed::ONE` at every pixel.
+    #[inline]
+    pub(super) fn interior_span(
+        &self,
+        edges: &[PreparedEdge; 4],
+        x_l_px: i32,
+        x_r_px: i32,
+    ) -> (i32, i32) {
+        let len = x_r_px - x_l_px;
+        if len <= 0 {
+            return (x_l_px, x_l_px);
+        }
+        let mut lo = 0i128;
+        let mut hi = i128::from(len);
+        for (e, &raw_i64) in edges.iter().zip(self.raw.iter()) {
+            #[cfg(all(feature = "quad-aa", feature = "std"))]
+            if e.len_q16 == 0 {
+                continue;
+            }
+            #[cfg(not(all(feature = "quad-aa", feature = "std")))]
+            if e.nx_bits == 0 && e.ny_bits == 0 {
+                continue;
+            }
+            if raw_i64 == i64::MAX || raw_i64 == i64::MIN {
+                return (x_l_px, x_l_px);
+            }
+            #[cfg(not(feature = "quad-aa"))]
+            let thresh = 0i128;
+            #[cfg(all(feature = "quad-aa", not(feature = "std")))]
+            let thresh = i128::from(e.qx_q16).abs() + i128::from(e.qy_q16).abs();
+            #[cfg(all(feature = "quad-aa", feature = "std"))]
+            let thresh = i128::from(e.half_len_q16);
+
+            let r0 = i128::from(raw_i64);
+            let step = i128::from(e.step_x_q16);
+            if step == 0 {
+                if r0 < thresh {
+                    return (x_l_px, x_l_px);
+                }
+            } else if step > 0 {
+                if r0 < thresh {
+                    let k_min = (thresh - r0 + step - 1) / step;
+                    if k_min > lo {
+                        lo = k_min;
+                    }
+                }
+            } else {
+                if r0 < thresh {
+                    return (x_l_px, x_l_px);
+                }
+                let neg_step = -step;
+                let k_max = (r0 - thresh) / neg_step + 1;
+                if k_max < hi {
+                    hi = k_max;
+                }
+            }
+            if lo >= hi {
+                return (x_l_px, x_l_px);
+            }
+        }
+        (x_l_px + lo as i32, x_l_px + hi as i32)
+    }
 }
 
 #[cfg(not(feature = "quad-aa"))]

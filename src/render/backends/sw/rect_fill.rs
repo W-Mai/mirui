@@ -44,6 +44,7 @@ impl SwRenderer<'_> {
         let opa_norm =
             Fixed::from_int(effective_opa as i32).map_range((0, 255), (Fixed::ZERO, Fixed::ONE));
 
+        let fast_blend_565 = self.rasterizer.quality().fast_blend_565;
         let clip_mask = self.scratch.clip_stack.last().map(|m| m.alpha.as_slice());
         if clip_mask.is_some() {
             self.fill_rect_masked(
@@ -56,6 +57,7 @@ impl SwRenderer<'_> {
                 color,
                 effective_opa,
                 opa_norm,
+                fast_blend_565,
             );
             return;
         }
@@ -66,7 +68,7 @@ impl SwRenderer<'_> {
         if area.is_aligned() && r == Fixed::ZERO {
             #[cfg(feature = "perf")]
             crate::trace_span!("sw.fill_aligned");
-            fill_axis_aligned(
+            fill_axis_aligned_with_quality(
                 &mut target,
                 px_x0,
                 px_y0,
@@ -74,6 +76,7 @@ impl SwRenderer<'_> {
                 px_y1,
                 color,
                 effective_opa,
+                fast_blend_565,
             );
             return;
         }
@@ -108,6 +111,7 @@ impl SwRenderer<'_> {
                     color,
                     effective_opa,
                     opa_norm,
+                    fast_blend_565,
                 );
                 return;
             }
@@ -122,6 +126,7 @@ impl SwRenderer<'_> {
                 color,
                 effective_opa,
                 opa_norm,
+                fast_blend_565,
             );
             return;
         }
@@ -141,6 +146,7 @@ impl SwRenderer<'_> {
                 color,
                 effective_opa,
                 opa_norm,
+                fast_blend_565,
             )
         {
             return;
@@ -154,6 +160,7 @@ impl SwRenderer<'_> {
             color,
             effective_opa,
             opa_norm,
+            fast_blend_565,
         );
     }
 
@@ -171,6 +178,7 @@ impl SwRenderer<'_> {
         color: &Color,
         _effective_opa: u8,
         opa_norm: Fixed,
+        fast_blend_565: bool,
     ) {
         let Some(clip_mask) = self.scratch.clip_stack.last().map(|m| m.alpha.as_slice()) else {
             return;
@@ -235,7 +243,14 @@ impl SwRenderer<'_> {
                 }
                 let final_alpha = ((base_alpha as u16 * clip_alpha as u16 + 127) / 255) as u8;
                 if final_alpha > 0 {
-                    target.blend_pixel_int(px, py, color, final_alpha);
+                    blend_pixel_with_quality(
+                        &mut target,
+                        px,
+                        py,
+                        color,
+                        final_alpha,
+                        fast_blend_565,
+                    );
                 }
             }
         }
@@ -256,6 +271,7 @@ fn fill_aa_band(
     color: &Color,
     effective_opa: u8,
     opa_norm: Fixed,
+    fast_blend_565: bool,
 ) {
     let area_y_end = area.y + area.h;
     for py in y0..y1 {
@@ -279,10 +295,20 @@ fn fill_aa_band(
         if final_opa == 0 {
             continue;
         }
-        fill_axis_aligned(target, x0, py, x1, py + 1, color, final_opa);
+        fill_axis_aligned_with_quality(
+            target,
+            x0,
+            py,
+            x1,
+            py + 1,
+            color,
+            final_opa,
+            fast_blend_565,
+        );
     }
 }
 
+#[cfg(test)]
 pub(super) fn fill_axis_aligned(
     target: &mut TexturePixelsMut<'_>,
     px_x0: i32,
@@ -291,6 +317,20 @@ pub(super) fn fill_axis_aligned(
     px_y1: i32,
     color: &Color,
     opa: u8,
+) {
+    fill_axis_aligned_with_quality(target, px_x0, px_y0, px_x1, px_y1, color, opa, false);
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(super) fn fill_axis_aligned_with_quality(
+    target: &mut TexturePixelsMut<'_>,
+    px_x0: i32,
+    px_y0: i32,
+    px_x1: i32,
+    px_y1: i32,
+    color: &Color,
+    opa: u8,
+    fast_blend_565: bool,
 ) {
     // Caller may pass an empty sub-rect when clip only overlaps one of
     // the rounded fast path's bands; the negative width otherwise
@@ -320,16 +360,61 @@ pub(super) fn fill_axis_aligned(
         }
         let row_start = x0 * bpp;
         let row_end = x1 * bpp;
+        let use_fast_565 = fast_blend_565
+            && alpha_mode == crate::render::texture::AlphaMode::Opaque
+            && matches!(format, ColorFormat::RGB565 | ColorFormat::RGB565Swapped);
+        let swapped = format == ColorFormat::RGB565Swapped;
         let buf = target.bytes_mut();
-        for py in y0..y1 {
-            let base = py * stride;
-            format.blend_solid_span(
-                &mut buf[base + row_start..base + row_end],
-                color,
-                opa,
-                alpha_mode,
-            );
+        if use_fast_565 {
+            for py in y0..y1 {
+                let base = py * stride;
+                crate::render::texture::pixels::blend_565_span_fast(
+                    &mut buf[base + row_start..base + row_end],
+                    color,
+                    opa,
+                    swapped,
+                );
+            }
+        } else {
+            for py in y0..y1 {
+                let base = py * stride;
+                format.blend_solid_span(
+                    &mut buf[base + row_start..base + row_end],
+                    color,
+                    opa,
+                    alpha_mode,
+                );
+            }
         }
+    }
+}
+
+#[inline(always)]
+fn blend_pixel_with_quality(
+    target: &mut TexturePixelsMut<'_>,
+    px: i32,
+    py: i32,
+    color: &Color,
+    alpha: u8,
+    fast_blend_565: bool,
+) {
+    if fast_blend_565
+        && target.alpha_mode() == crate::render::texture::AlphaMode::Opaque
+        && matches!(
+            target.format(),
+            ColorFormat::RGB565 | ColorFormat::RGB565Swapped
+        )
+    {
+        let swapped = target.format() == ColorFormat::RGB565Swapped;
+        let off = py as usize * target.stride() + px as usize * 2;
+        crate::render::texture::pixels::blend_565_pixel_fast(
+            &mut target.bytes_mut()[off..off + 2],
+            color,
+            alpha,
+            swapped,
+        );
+    } else {
+        target.blend_pixel_int(px, py, color, alpha);
     }
 }
 
@@ -346,9 +431,10 @@ fn fill_aligned_rounded_large(
     color: &Color,
     effective_opa: u8,
     opa_norm: Fixed,
+    fast_blend_565: bool,
 ) {
     if mid_y1 > mid_y0 {
-        fill_axis_aligned(
+        fill_axis_aligned_with_quality(
             target,
             area_x0.max(px_x0),
             mid_y0,
@@ -356,6 +442,7 @@ fn fill_aligned_rounded_large(
             mid_y1,
             color,
             effective_opa,
+            fast_blend_565,
         );
     }
     let corner_bands = [(px_y0, mid_y0), (mid_y1, px_y1)];
@@ -370,7 +457,16 @@ fn fill_aligned_rounded_large(
             let solid_x0 = sx0.clamp(cx0, cx1);
             let solid_x1 = sx1.clamp(solid_x0, cx1);
             if solid_x1 > solid_x0 {
-                fill_axis_aligned(target, solid_x0, py, solid_x1, py + 1, color, effective_opa);
+                fill_axis_aligned_with_quality(
+                    target,
+                    solid_x0,
+                    py,
+                    solid_x1,
+                    py + 1,
+                    color,
+                    effective_opa,
+                    fast_blend_565,
+                );
             }
             let rel_y = Fixed::from_int(py) - area.y;
             for edge in [cx0..solid_x0, solid_x1..cx1] {
@@ -388,7 +484,7 @@ fn fill_aligned_rounded_large(
                         (cov * opa_norm).map01(255).to_int() as u8
                     };
                     if final_opa > 0 {
-                        target.blend_pixel_int(px, py, color, final_opa);
+                        blend_pixel_with_quality(target, px, py, color, final_opa, fast_blend_565);
                     }
                 }
             }
@@ -406,6 +502,7 @@ fn fill_y_fractional(
     color: &Color,
     effective_opa: u8,
     opa_norm: Fixed,
+    fast_blend_565: bool,
 ) -> bool {
     let area_x_end_int = (area.x + area.w).to_int();
     let area_x_int = area.x.to_int();
@@ -423,7 +520,7 @@ fn fill_y_fractional(
     }
     #[cfg(feature = "perf")]
     crate::trace_span!("sw.fill_aa_split_mid");
-    fill_axis_aligned(
+    fill_axis_aligned_with_quality(
         target,
         clip_x0,
         clip_mid_y0,
@@ -431,6 +528,7 @@ fn fill_y_fractional(
         clip_mid_y1,
         color,
         effective_opa,
+        fast_blend_565,
     );
     let aa_top_y0 = px_y0;
     let aa_top_y1 = mid_y0_aligned.min(px_y1);
@@ -449,6 +547,7 @@ fn fill_y_fractional(
             color,
             effective_opa,
             opa_norm,
+            fast_blend_565,
         );
     }
     if aa_bot_y1 > aa_bot_y0 {
@@ -464,6 +563,7 @@ fn fill_y_fractional(
             color,
             effective_opa,
             opa_norm,
+            fast_blend_565,
         );
     }
     true
@@ -480,6 +580,7 @@ fn fill_aa_general(
     color: &Color,
     effective_opa: u8,
     opa_norm: Fixed,
+    fast_blend_565: bool,
 ) {
     #[cfg(feature = "perf")]
     crate::trace_span!("sw.fill_aa_loop");
@@ -514,19 +615,51 @@ fn fill_aa_general(
     let has_top_strip = ix0 < ix1 && fy0 < top_y1;
     let has_bot_strip = has_mid_band && ix0 < ix1 && iy1 < fy1;
     if has_mid_band {
-        fill_axis_aligned(target, fx0, iy0, fx1, iy1, color, effective_opa);
+        fill_axis_aligned_with_quality(
+            target,
+            fx0,
+            iy0,
+            fx1,
+            iy1,
+            color,
+            effective_opa,
+            fast_blend_565,
+        );
     }
     if has_top_strip {
-        fill_axis_aligned(target, ix0, fy0, ix1, top_y1, color, effective_opa);
+        fill_axis_aligned_with_quality(
+            target,
+            ix0,
+            fy0,
+            ix1,
+            top_y1,
+            color,
+            effective_opa,
+            fast_blend_565,
+        );
     }
     if has_bot_strip {
-        fill_axis_aligned(target, ix0, iy1, ix1, fy1, color, effective_opa);
+        fill_axis_aligned_with_quality(
+            target,
+            ix0,
+            iy1,
+            ix1,
+            fy1,
+            color,
+            effective_opa,
+            fast_blend_565,
+        );
     }
 
     let format = target.format();
     let stride = target.stride();
     let pixel_bytes = format.bytes_per_pixel();
     let alpha_mode = target.alpha_mode();
+    let use_fast_565 = fast_blend_565
+        && alpha_mode == crate::render::texture::AlphaMode::Opaque
+        && matches!(format, ColorFormat::RGB565 | ColorFormat::RGB565Swapped);
+    let swapped = format == ColorFormat::RGB565Swapped;
+    let src_le_565 = crate::render::math::rgb565_pack(color.r, color.g, color.b);
     let pixels = target.bytes_mut();
     for py in px_y0..px_y1 {
         let row_start = py as usize * stride;
@@ -593,13 +726,17 @@ fn fill_aa_general(
                     (cov * opa_norm).map01(255).to_int() as u8
                 };
                 if final_opa > 0 {
-                    format.blend_pixel(
-                        pixels,
-                        row_start + px as usize * pixel_bytes,
-                        color,
-                        final_opa,
-                        alpha_mode,
-                    );
+                    let off = row_start + px as usize * pixel_bytes;
+                    if use_fast_565 {
+                        crate::render::texture::pixels::blend_565_pixel_fast_packed(
+                            &mut pixels[off..off + 2],
+                            src_le_565,
+                            final_opa,
+                            swapped,
+                        );
+                    } else {
+                        format.blend_pixel(pixels, off, color, final_opa, alpha_mode);
+                    }
                 }
             }
         }
@@ -717,6 +854,7 @@ fn fill_aligned_rounded_small(
     color: &Color,
     effective_opa: u8,
     opa_norm: Fixed,
+    fast_blend_565: bool,
 ) {
     let (px_x0, px_y0, px_x1, px_y1) = clip;
     let (mid_y0, mid_y1) = mid_y;
@@ -728,7 +866,7 @@ fn fill_aligned_rounded_small(
     let inner_x1 = (area_x1 - r_px).min(px_x1);
 
     if mid_y1 > mid_y0 {
-        fill_axis_aligned(
+        fill_axis_aligned_with_quality(
             target,
             area_x0.max(px_x0),
             mid_y0,
@@ -736,10 +874,11 @@ fn fill_aligned_rounded_small(
             mid_y1,
             color,
             effective_opa,
+            fast_blend_565,
         );
         if inner_x1 > inner_x0 {
             if mid_y0 > px_y0 {
-                fill_axis_aligned(
+                fill_axis_aligned_with_quality(
                     target,
                     inner_x0,
                     area_y0.max(px_y0),
@@ -747,10 +886,11 @@ fn fill_aligned_rounded_small(
                     mid_y0,
                     color,
                     effective_opa,
+                    fast_blend_565,
                 );
             }
             if px_y1 > mid_y1 {
-                fill_axis_aligned(
+                fill_axis_aligned_with_quality(
                     target,
                     inner_x0,
                     mid_y1,
@@ -758,12 +898,13 @@ fn fill_aligned_rounded_small(
                     area_y1.min(px_y1),
                     color,
                     effective_opa,
+                    fast_blend_565,
                 );
             }
         }
     } else if inner_x1 > inner_x0 {
         // Horizontal capsule (`h == 2r`): single bulk fill for the entire center.
-        fill_axis_aligned(
+        fill_axis_aligned_with_quality(
             target,
             inner_x0,
             area_y0.max(px_y0),
@@ -771,6 +912,7 @@ fn fill_aligned_rounded_small(
             area_y1.min(px_y1),
             color,
             effective_opa,
+            fast_blend_565,
         );
     }
 
@@ -806,18 +948,46 @@ fn fill_aligned_rounded_small(
             }
             if top_in {
                 if left_in {
-                    target.blend_pixel_int(x_left, y_top, color, final_opa);
+                    blend_pixel_with_quality(
+                        target,
+                        x_left,
+                        y_top,
+                        color,
+                        final_opa,
+                        fast_blend_565,
+                    );
                 }
                 if right_in {
-                    target.blend_pixel_int(x_right, y_top, color, final_opa);
+                    blend_pixel_with_quality(
+                        target,
+                        x_right,
+                        y_top,
+                        color,
+                        final_opa,
+                        fast_blend_565,
+                    );
                 }
             }
             if bot_in {
                 if left_in {
-                    target.blend_pixel_int(x_left, y_bot, color, final_opa);
+                    blend_pixel_with_quality(
+                        target,
+                        x_left,
+                        y_bot,
+                        color,
+                        final_opa,
+                        fast_blend_565,
+                    );
                 }
                 if right_in {
-                    target.blend_pixel_int(x_right, y_bot, color, final_opa);
+                    blend_pixel_with_quality(
+                        target,
+                        x_right,
+                        y_bot,
+                        color,
+                        final_opa,
+                        fast_blend_565,
+                    );
                 }
             }
         }

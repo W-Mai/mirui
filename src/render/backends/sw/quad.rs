@@ -10,6 +10,7 @@ pub fn quad_bbox(q: &[Point; 4]) -> Rect {
     Rect::bounding_quad(q)
 }
 
+#[cfg(test)]
 #[allow(clippy::too_many_arguments)]
 pub fn blit_quad(
     dst: &mut TexturePixelsMut<'_>,
@@ -23,12 +24,29 @@ pub fn blit_quad(
     composite: CompositeMode,
     clip_mask: Option<&[u8]>,
 ) {
+    blit_quad_with_quality(
+        dst, src, src_rect, q, phys_clip, local_size, radius, opa, composite, clip_mask, false,
+    );
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(super) fn blit_quad_with_quality(
+    dst: &mut TexturePixelsMut<'_>,
+    src: &TexturePixels<'_>,
+    src_rect: Rect,
+    q: &[Point; 4],
+    phys_clip: Rect,
+    local_size: Point,
+    radius: Fixed,
+    opa: u8,
+    composite: CompositeMode,
+    clip_mask: Option<&[u8]>,
+    fast_blend_565: bool,
+) {
     if opa == 0 || local_size.x <= Fixed::ZERO || local_size.y <= Fixed::ZERO {
         return;
     }
-    use super::quad_aa::{
-        EdgeRowState, prepare_quad_edges, quad_pixel_coverage_row, shoelace_signed_area2,
-    };
+    use super::quad_aa::{EdgeRowState, prepare_quad_edges, shoelace_signed_area2};
     use crate::types::Transform3D;
     let area2 = shoelace_signed_area2(q);
     if area2 == 0 {
@@ -73,6 +91,24 @@ pub fn blit_quad(
     let local_scale_x = Fixed64::from_fixed(local_size.x) / Fixed64::from_int(i64::from(sw));
     let local_scale_y = Fixed64::from_fixed(local_size.y) / Fixed64::from_int(i64::from(sh));
     let half = Fixed64::from_ratio(1, 2);
+
+    let is_affine = inverse.m20 == Fixed64::ZERO && inverse.m21 == Fixed64::ZERO;
+    let affine_mode = if !is_affine {
+        BlitAffine::Projective
+    } else if inverse.m22 == Fixed64::ONE {
+        BlitAffine::UnitW
+    } else if inverse.m22.is_positive() {
+        BlitAffine::HoistedInvW(Fixed64::ONE / inverse.m22)
+    } else {
+        BlitAffine::Degenerate
+    };
+    let can_fast_interior = matches!(affine_mode, BlitAffine::UnitW | BlitAffine::HoistedInvW(_))
+        && radius == Fixed::ZERO
+        && clip_mask.is_none()
+        && composite == CompositeMode::SourceOver
+        && fractional_axis_rect.is_none()
+        && dst.alpha_mode() == crate::render::texture::AlphaMode::Opaque;
+
     for py in px_y0..px_y1 {
         let py_f = Fixed::from_int(py) + Fixed::HALF;
         let span = fractional_axis_rect
@@ -86,83 +122,432 @@ pub fn blit_quad(
         if x_r_px <= x_l_px {
             continue;
         }
-        let x0_f = Fixed64::from_fixed(Fixed::from_int(x_l_px)) + half;
-        let y0_f = Fixed64::from_fixed(py_f);
-        let mut big_x = inverse.m00 * x0_f + inverse.m01 * y0_f + inverse.m02;
-        let mut big_y = inverse.m10 * x0_f + inverse.m11 * y0_f + inverse.m12;
-        let mut w = inverse.m20 * x0_f + inverse.m21 * y0_f + inverse.m22;
         #[cfg(feature = "perf")]
         unsafe {
             quad_perf::BLIT_PIXELS_SCANNED += (x_r_px - x_l_px) as u64;
         }
+        if matches!(affine_mode, BlitAffine::Degenerate) {
+            continue;
+        }
+        let x0_f = Fixed64::from_fixed(Fixed::from_int(x_l_px)) + half;
+        let y0_f = Fixed64::from_fixed(py_f);
+        let mut big_x = inverse.m00 * x0_f + inverse.m01 * y0_f + inverse.m02;
+        let mut big_y = inverse.m10 * x0_f + inverse.m11 * y0_f + inverse.m12;
+        let mut w = if is_affine {
+            inverse.m22
+        } else {
+            inverse.m20 * x0_f + inverse.m21 * y0_f + inverse.m22
+        };
         let mut cx = Fixed::from_int(x_l_px) + Fixed::HALF;
-        let one = Fixed::ONE;
         let mut row = EdgeRowState::new(&edges, cx, py_f);
-        for px in x_l_px..x_r_px {
-            let edge_cx = cx;
-            cx += one;
-            if w.is_positive() {
-                let edge_cov = if let Some(rect) = fractional_axis_rect {
-                    super::rect_fill::rect_pixel_coverage(rect, px, py)
-                } else {
-                    quad_pixel_coverage_row(&edges, None, edge_cx, py_f, &row)
-                };
-                if edge_cov != Fixed::ZERO {
-                    let inv_w = Fixed64::ONE / w;
-                    let source_x = big_x * inv_w;
-                    let source_y = big_y * inv_w;
-                    let mut sx = source_x.to_fixed().to_int();
-                    let mut sy = source_y.to_fixed().to_int();
-                    if fractional_axis_rect.is_some() {
-                        sx = sx.clamp(0, sw - 1);
-                        sy = sy.clamp(0, sh - 1);
+
+        if can_fast_interior {
+            let (int_x0, int_x1) = row.interior_span(&edges, x_l_px, x_r_px);
+            if int_x1 > int_x0 {
+                blit_quad_edge_pixels(
+                    dst,
+                    src,
+                    &edges,
+                    &mut row,
+                    &mut cx,
+                    py,
+                    py_f,
+                    x_l_px..int_x0,
+                    sx0,
+                    sy0,
+                    sw,
+                    sh,
+                    local_size,
+                    local_scale_x,
+                    local_scale_y,
+                    radius,
+                    opa,
+                    composite,
+                    clip_mask,
+                    fractional_axis_rect,
+                    &inverse,
+                    affine_mode,
+                    &mut big_x,
+                    &mut big_y,
+                    &mut w,
+                );
+                blit_quad_interior_span(
+                    dst,
+                    src,
+                    sx0,
+                    sy0,
+                    sw,
+                    sh,
+                    py,
+                    int_x0,
+                    int_x1,
+                    &mut big_x,
+                    &mut big_y,
+                    inverse.m00,
+                    inverse.m10,
+                    affine_mode,
+                    opa,
+                    fast_blend_565,
+                );
+                let inner_len = int_x1 - int_x0;
+                row.advance(&edges, inner_len);
+                cx += Fixed::from_int(inner_len);
+                blit_quad_edge_pixels(
+                    dst,
+                    src,
+                    &edges,
+                    &mut row,
+                    &mut cx,
+                    py,
+                    py_f,
+                    int_x1..x_r_px,
+                    sx0,
+                    sy0,
+                    sw,
+                    sh,
+                    local_size,
+                    local_scale_x,
+                    local_scale_y,
+                    radius,
+                    opa,
+                    composite,
+                    clip_mask,
+                    fractional_axis_rect,
+                    &inverse,
+                    affine_mode,
+                    &mut big_x,
+                    &mut big_y,
+                    &mut w,
+                );
+                continue;
+            }
+        }
+
+        blit_quad_edge_pixels(
+            dst,
+            src,
+            &edges,
+            &mut row,
+            &mut cx,
+            py,
+            py_f,
+            x_l_px..x_r_px,
+            sx0,
+            sy0,
+            sw,
+            sh,
+            local_size,
+            local_scale_x,
+            local_scale_y,
+            radius,
+            opa,
+            composite,
+            clip_mask,
+            fractional_axis_rect,
+            &inverse,
+            affine_mode,
+            &mut big_x,
+            &mut big_y,
+            &mut w,
+        );
+    }
+}
+
+#[derive(Clone, Copy)]
+enum BlitAffine {
+    UnitW,
+    HoistedInvW(Fixed64),
+    Projective,
+    Degenerate,
+}
+
+#[allow(clippy::too_many_arguments)]
+#[inline]
+fn blit_quad_edge_pixels(
+    dst: &mut TexturePixelsMut<'_>,
+    src: &TexturePixels<'_>,
+    edges: &[super::quad_aa::PreparedEdge; 4],
+    row: &mut super::quad_aa::EdgeRowState,
+    cx: &mut Fixed,
+    py: i32,
+    py_f: Fixed,
+    px_range: core::ops::Range<i32>,
+    sx0: i32,
+    sy0: i32,
+    sw: i32,
+    sh: i32,
+    local_size: Point,
+    local_scale_x: Fixed64,
+    local_scale_y: Fixed64,
+    radius: Fixed,
+    opa: u8,
+    composite: CompositeMode,
+    clip_mask: Option<&[u8]>,
+    fractional_axis_rect: Option<Rect>,
+    inverse: &crate::types::Transform3D,
+    affine_mode: BlitAffine,
+    big_x: &mut Fixed64,
+    big_y: &mut Fixed64,
+    w: &mut Fixed64,
+) {
+    let one = Fixed::ONE;
+    for px in px_range {
+        let edge_cx = *cx;
+        *cx += one;
+        if w.is_positive() {
+            let edge_cov = if let Some(rect) = fractional_axis_rect {
+                super::rect_fill::rect_pixel_coverage(rect, px, py)
+            } else {
+                super::quad_aa::quad_pixel_coverage_row(edges, None, edge_cx, py_f, row)
+            };
+            if edge_cov != Fixed::ZERO {
+                let (source_x, source_y) = match affine_mode {
+                    BlitAffine::UnitW => (*big_x, *big_y),
+                    BlitAffine::HoistedInvW(inv_w) => (*big_x * inv_w, *big_y * inv_w),
+                    BlitAffine::Projective => {
+                        let inv_w = Fixed64::ONE / *w;
+                        (*big_x * inv_w, *big_y * inv_w)
                     }
-                    if sx >= 0 && sx < sw && sy >= 0 && sy < sh {
-                        let corner_cov = if radius > Fixed::ZERO {
-                            super::rect_fill::rounded_rect_coverage(
-                                (source_x * local_scale_x).to_fixed() - Fixed::HALF,
-                                (source_y * local_scale_y).to_fixed() - Fixed::HALF,
-                                local_size.x,
-                                local_size.y,
-                                radius,
-                            )
-                        } else {
-                            Fixed::ONE
-                        };
-                        let coverage = edge_cov * corner_cov;
-                        if coverage != Fixed::ZERO {
-                            let c = src.get_pixel(sx0 + sx, sy0 + sy);
-                            if c.a != 0 {
-                                #[cfg(feature = "perf")]
-                                unsafe {
-                                    quad_perf::BLIT_PIXELS_DRAWN += 1;
-                                }
-                                let alpha = if opa == 255 {
-                                    c.a
-                                } else {
-                                    ((u16::from(c.a) * u16::from(opa) + 127) / 255) as u8
-                                };
-                                let src_alpha = if coverage == Fixed::ONE {
-                                    alpha
-                                } else {
-                                    (Fixed::from_int(i32::from(alpha)) * coverage).to_int() as u8
-                                };
-                                let src_alpha =
-                                    masked_opacity(src_alpha, clip_mask, dst.width(), px, py);
-                                if src_alpha > 0 {
-                                    dst.composite_pixel_int(px, py, &c, src_alpha, composite);
-                                }
+                    BlitAffine::Degenerate => unreachable!(),
+                };
+                let mut sx = source_x.to_fixed().to_int();
+                let mut sy = source_y.to_fixed().to_int();
+                if fractional_axis_rect.is_some() {
+                    sx = sx.clamp(0, sw - 1);
+                    sy = sy.clamp(0, sh - 1);
+                }
+                if sx >= 0 && sx < sw && sy >= 0 && sy < sh {
+                    let corner_cov = if radius > Fixed::ZERO {
+                        super::rect_fill::rounded_rect_coverage(
+                            (source_x * local_scale_x).to_fixed() - Fixed::HALF,
+                            (source_y * local_scale_y).to_fixed() - Fixed::HALF,
+                            local_size.x,
+                            local_size.y,
+                            radius,
+                        )
+                    } else {
+                        Fixed::ONE
+                    };
+                    let coverage = edge_cov * corner_cov;
+                    if coverage != Fixed::ZERO {
+                        let c = src.get_pixel(sx0 + sx, sy0 + sy);
+                        if c.a != 0 {
+                            #[cfg(feature = "perf")]
+                            unsafe {
+                                quad_perf::BLIT_PIXELS_DRAWN += 1;
+                            }
+                            let alpha = if opa == 255 {
+                                c.a
+                            } else {
+                                ((u16::from(c.a) * u16::from(opa) + 127) / 255) as u8
+                            };
+                            let src_alpha = if coverage == Fixed::ONE {
+                                alpha
+                            } else {
+                                (Fixed::from_int(i32::from(alpha)) * coverage).to_int() as u8
+                            };
+                            let src_alpha =
+                                masked_opacity(src_alpha, clip_mask, dst.width(), px, py);
+                            if src_alpha > 0 {
+                                dst.composite_pixel_int(px, py, &c, src_alpha, composite);
                             }
                         }
                     }
                 }
             }
-            row.step(&edges);
-            big_x += inverse.m00;
-            big_y += inverse.m10;
-            w += inverse.m20;
+        }
+        row.step(edges);
+        *big_x += inverse.m00;
+        *big_y += inverse.m10;
+        if matches!(affine_mode, BlitAffine::Projective) {
+            *w += inverse.m20;
         }
     }
+}
+
+#[inline(always)]
+fn sample_affine_coords(
+    big_x: Fixed64,
+    big_y: Fixed64,
+    affine_mode: BlitAffine,
+    sw: i32,
+    sh: i32,
+) -> Option<(i32, i32)> {
+    match affine_mode {
+        BlitAffine::UnitW => {
+            let sx = big_x.to_bits() >> 16;
+            let sy = big_y.to_bits() >> 16;
+            if sx >= 0 && sx < i64::from(sw) && sy >= 0 && sy < i64::from(sh) {
+                Some((sx as i32, sy as i32))
+            } else {
+                None
+            }
+        }
+        BlitAffine::HoistedInvW(inv_w) => {
+            let sx = (big_x * inv_w).to_fixed().to_int();
+            let sy = (big_y * inv_w).to_fixed().to_int();
+            if sx >= 0 && sx < sw && sy >= 0 && sy < sh {
+                Some((sx, sy))
+            } else {
+                None
+            }
+        }
+        BlitAffine::Projective | BlitAffine::Degenerate => unreachable!(),
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+#[inline]
+fn blit_quad_interior_span(
+    dst: &mut TexturePixelsMut<'_>,
+    src: &TexturePixels<'_>,
+    sx0: i32,
+    sy0: i32,
+    sw: i32,
+    sh: i32,
+    py: i32,
+    int_x0: i32,
+    int_x1: i32,
+    big_x: &mut Fixed64,
+    big_y: &mut Fixed64,
+    step_x: Fixed64,
+    step_y: Fixed64,
+    affine_mode: BlitAffine,
+    opa: u8,
+    fast_blend_565: bool,
+) {
+    use crate::render::texture::ColorFormat;
+    use crate::render::texture::pixels::{
+        blend_565_pixel, blend_565_pixel_fast, blend_565_pixel_fast_packed, pack_565,
+    };
+
+    let dst_fmt = dst.format();
+    let src_fmt = src.direct_format();
+    let count = (int_x1 - int_x0) as usize;
+    let mut bx = *big_x;
+    let mut by = *big_y;
+
+    match (src_fmt, dst_fmt) {
+        (Some(ColorFormat::RGB565Swapped), ColorFormat::RGB565Swapped)
+        | (Some(ColorFormat::RGB565), ColorFormat::RGB565)
+            if opa == 255 =>
+        {
+            let src_stride = src.stride();
+            let src_bytes = src.bytes();
+            let dst_off = py as usize * dst.stride() + int_x0 as usize * 2;
+            let dst_row = &mut dst.bytes_mut()[dst_off..dst_off + count * 2];
+            for dst_px in dst_row.chunks_exact_mut(2) {
+                if let Some((sx, sy)) = sample_affine_coords(bx, by, affine_mode, sw, sh) {
+                    #[cfg(feature = "perf")]
+                    unsafe {
+                        quad_perf::BLIT_PIXELS_DRAWN += 1;
+                    }
+                    let so = (sy0 + sy) as usize * src_stride + (sx0 + sx) as usize * 2;
+                    dst_px[0] = src_bytes[so];
+                    dst_px[1] = src_bytes[so + 1];
+                }
+                bx += step_x;
+                by += step_y;
+            }
+        }
+        (Some(ColorFormat::RGB565Swapped), ColorFormat::RGB565Swapped)
+        | (Some(ColorFormat::RGB565), ColorFormat::RGB565) => {
+            let swapped = dst_fmt == ColorFormat::RGB565Swapped;
+            let src_stride = src.stride();
+            let src_bytes = src.bytes();
+            let dst_off = py as usize * dst.stride() + int_x0 as usize * 2;
+            let dst_row = &mut dst.bytes_mut()[dst_off..dst_off + count * 2];
+            for dst_px in dst_row.chunks_exact_mut(2) {
+                if let Some((sx, sy)) = sample_affine_coords(bx, by, affine_mode, sw, sh) {
+                    #[cfg(feature = "perf")]
+                    unsafe {
+                        quad_perf::BLIT_PIXELS_DRAWN += 1;
+                    }
+                    let so = (sy0 + sy) as usize * src_stride + (sx0 + sx) as usize * 2;
+                    let raw = if swapped {
+                        u16::from_be_bytes([src_bytes[so], src_bytes[so + 1]])
+                    } else {
+                        u16::from_le_bytes([src_bytes[so], src_bytes[so + 1]])
+                    };
+                    if fast_blend_565 {
+                        blend_565_pixel_fast_packed(dst_px, raw, opa, swapped);
+                    } else {
+                        let (r, g, b) = crate::render::math::rgb565_unpack(raw);
+                        blend_565_pixel(dst_px, &Color::rgb(r, g, b), opa, swapped);
+                    }
+                }
+                bx += step_x;
+                by += step_y;
+            }
+        }
+        (Some(ColorFormat::RGBA8888), ColorFormat::RGB565 | ColorFormat::RGB565Swapped) => {
+            let swapped = dst_fmt == ColorFormat::RGB565Swapped;
+            let src_stride = src.stride();
+            let src_bytes = src.bytes();
+            let dst_off = py as usize * dst.stride() + int_x0 as usize * 2;
+            let dst_row = &mut dst.bytes_mut()[dst_off..dst_off + count * 2];
+            for dst_px in dst_row.chunks_exact_mut(2) {
+                if let Some((sx, sy)) = sample_affine_coords(bx, by, affine_mode, sw, sh) {
+                    let so = (sy0 + sy) as usize * src_stride + (sx0 + sx) as usize * 4;
+                    let a = src_bytes[so + 3];
+                    if a != 0 {
+                        #[cfg(feature = "perf")]
+                        unsafe {
+                            quad_perf::BLIT_PIXELS_DRAWN += 1;
+                        }
+                        let eff_a = if opa == 255 {
+                            a
+                        } else {
+                            ((u16::from(a) * u16::from(opa) + 127) / 255) as u8
+                        };
+                        if eff_a == 255 {
+                            let packed = pack_565(
+                                &Color::rgb(src_bytes[so], src_bytes[so + 1], src_bytes[so + 2]),
+                                swapped,
+                            );
+                            dst_px[0] = packed[0];
+                            dst_px[1] = packed[1];
+                        } else if eff_a > 0 {
+                            let c = Color::rgb(src_bytes[so], src_bytes[so + 1], src_bytes[so + 2]);
+                            if fast_blend_565 {
+                                blend_565_pixel_fast(dst_px, &c, eff_a, swapped);
+                            } else {
+                                blend_565_pixel(dst_px, &c, eff_a, swapped);
+                            }
+                        }
+                    }
+                }
+                bx += step_x;
+                by += step_y;
+            }
+        }
+        _ => {
+            for px in int_x0..int_x1 {
+                if let Some((sx, sy)) = sample_affine_coords(bx, by, affine_mode, sw, sh) {
+                    let c = src.get_pixel(sx0 + sx, sy0 + sy);
+                    if c.a != 0 {
+                        #[cfg(feature = "perf")]
+                        unsafe {
+                            quad_perf::BLIT_PIXELS_DRAWN += 1;
+                        }
+                        let eff_a = if opa == 255 {
+                            c.a
+                        } else {
+                            ((u16::from(c.a) * u16::from(opa) + 127) / 255) as u8
+                        };
+                        if eff_a > 0 {
+                            dst.composite_pixel_int(px, py, &c, eff_a, CompositeMode::SourceOver);
+                        }
+                    }
+                }
+                bx += step_x;
+                by += step_y;
+            }
+        }
+    }
+
+    *big_x = bx;
+    *big_y = by;
 }
 
 #[allow(clippy::too_many_arguments)]

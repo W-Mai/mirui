@@ -15,8 +15,10 @@ struct GlyphTarget<'a> {
     width: usize,
     color: &'a Color,
     packed_565: [u8; 2],
+    src_le_565: u16,
     opaque_565: bool,
     swapped_565: bool,
+    fast_565: bool,
 }
 
 impl GlyphTarget<'_> {
@@ -30,6 +32,13 @@ impl GlyphTarget<'_> {
             if alpha == 255 {
                 buf[off] = self.packed_565[0];
                 buf[off + 1] = self.packed_565[1];
+            } else if self.fast_565 {
+                crate::render::texture::pixels::blend_565_pixel_fast_packed(
+                    &mut buf[off..off + 2],
+                    self.src_le_565,
+                    alpha,
+                    self.swapped_565,
+                );
             } else {
                 crate::render::texture::pixels::blend_565_pixel(
                     &mut buf[off..off + 2],
@@ -59,6 +68,13 @@ impl GlyphTarget<'_> {
             let slice = &mut self.pixels.bytes_mut()[start..end];
             if alpha == 255 {
                 crate::render::texture::pixels::fill_565_opaque_span(slice, self.packed_565);
+            } else if self.fast_565 {
+                crate::render::texture::pixels::blend_565_span_fast(
+                    slice,
+                    self.color,
+                    alpha,
+                    self.swapped_565,
+                );
             } else {
                 crate::render::texture::pixels::blend_565_span(
                     slice,
@@ -208,10 +224,17 @@ impl SwRenderer<'_> {
         let opaque_565 = mask.is_none()
             && is_565
             && pixels.alpha_mode() == crate::render::texture::AlphaMode::Opaque;
-        let packed_565 = if is_565 {
-            crate::render::texture::pixels::pack_565(color, swapped_565)
+        let fast_565 = self.rasterizer.quality().fast_blend_565;
+        let (packed_565, src_le_565) = if is_565 {
+            let src_le = crate::render::math::rgb565_pack(color.r, color.g, color.b);
+            let packed = if swapped_565 {
+                src_le.to_be_bytes()
+            } else {
+                src_le.to_le_bytes()
+            };
+            (packed, src_le)
         } else {
-            [0, 0]
+            ([0, 0], 0)
         };
         Some(GlyphTarget {
             width,
@@ -219,8 +242,10 @@ impl SwRenderer<'_> {
             mask,
             color,
             packed_565,
+            src_le_565,
             opaque_565,
             swapped_565,
+            fast_565,
         })
     }
 
@@ -1041,6 +1066,7 @@ impl SwRenderer<'_> {
             return;
         }
         let target_w = self.target.width as usize;
+        let fast_565 = self.rasterizer.quality().fast_blend_565;
         let clip_mask = self.scratch.clip_stack.last().map(|m| m.alpha.as_slice());
         let Some(mut target) = super::write_pixels(&mut self.target, &mut self.failure) else {
             return;
@@ -1056,7 +1082,12 @@ impl SwRenderer<'_> {
                 )
             {
                 let swapped = format == crate::render::texture::ColorFormat::RGB565Swapped;
-                let packed = format.pack(color).to_le_bytes();
+                let src_le = crate::render::math::rgb565_pack(color.r, color.g, color.b);
+                let packed = if swapped {
+                    src_le.to_be_bytes()
+                } else {
+                    src_le.to_le_bytes()
+                };
                 let (p0, p1) = (packed[0], packed[1]);
                 let dst_stride = target.stride();
                 let dst_buf = target.bytes_mut();
@@ -1079,6 +1110,13 @@ impl SwRenderer<'_> {
                             if base_opa == 255 {
                                 dst_buf[off] = p0;
                                 dst_buf[off + 1] = p1;
+                            } else if fast_565 {
+                                crate::render::texture::pixels::blend_565_pixel_fast_packed(
+                                    &mut dst_buf[off..off + 2],
+                                    src_le,
+                                    base_opa,
+                                    swapped,
+                                );
                             } else {
                                 crate::render::texture::pixels::blend_565_pixel(
                                     &mut dst_buf[off..off + 2],
@@ -1112,6 +1150,13 @@ impl SwRenderer<'_> {
                             if nibble == 15 && base_opa == 255 {
                                 dst_buf[off] = p0;
                                 dst_buf[off + 1] = p1;
+                            } else if fast_565 && base_opa == 255 {
+                                crate::render::texture::pixels::blend_565_pixel_fast_a5(
+                                    &mut dst_buf[off..off + 2],
+                                    src_le,
+                                    crate::render::texture::pixels::COV4_A5[nibble as usize],
+                                    swapped,
+                                );
                             } else {
                                 let cov = nibble * 17;
                                 let alpha = if base_opa == 255 {
@@ -1120,12 +1165,21 @@ impl SwRenderer<'_> {
                                     ((u16::from(cov) * u16::from(base_opa) + 127) / 255) as u8
                                 };
                                 if alpha != 0 {
-                                    crate::render::texture::pixels::blend_565_pixel(
-                                        &mut dst_buf[off..off + 2],
-                                        color,
-                                        alpha,
-                                        swapped,
-                                    );
+                                    if fast_565 {
+                                        crate::render::texture::pixels::blend_565_pixel_fast_packed(
+                                            &mut dst_buf[off..off + 2],
+                                            src_le,
+                                            alpha,
+                                            swapped,
+                                        );
+                                    } else {
+                                        crate::render::texture::pixels::blend_565_pixel(
+                                            &mut dst_buf[off..off + 2],
+                                            color,
+                                            alpha,
+                                            swapped,
+                                        );
+                                    }
                                 }
                             }
                         }

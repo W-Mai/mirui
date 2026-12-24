@@ -1,7 +1,10 @@
 use super::SwRenderer;
+#[cfg(test)]
 use super::rect_fill::fill_axis_aligned;
+use super::rect_fill::fill_axis_aligned_with_quality;
 use crate::render::canvas::Paint;
-use crate::render::texture::TexturePixelsMut;
+use crate::render::texture::pixels::{blend_565_pixel, blend_565_pixel_fast_packed, pack_565};
+use crate::render::texture::{AlphaMode, ColorFormat, TexturePixelsMut};
 use crate::types::{Color, Fixed, Point, Rect, Transform};
 
 #[derive(Clone, Copy)]
@@ -38,6 +41,198 @@ struct ArcGeometry {
     max_dy_raw: i32,
     sector: SectorMode,
     aa: bool,
+    fast_blend_565: bool,
+}
+
+impl ArcGeometry {
+    #[allow(clippy::too_many_arguments)]
+    fn from_radii(
+        cx_raw: i64,
+        cy_raw: i64,
+        r_out_raw: i32,
+        r_in_raw: i32,
+        min_dx_raw: i32,
+        max_dx_raw: i32,
+        min_dy_raw: i32,
+        max_dy_raw: i32,
+        sector: SectorMode,
+        aa: bool,
+        fast_blend_565: bool,
+    ) -> Self {
+        let aa_half = if aa { 128 } else { 0 };
+        let r_out_aa = r_out_raw + aa_half;
+        let r_out_solid = (r_out_raw - aa_half).max(0);
+        let r_in_aa = if r_in_raw > 0 { r_in_raw + aa_half } else { 0 };
+        let r_in_solid = if r_in_raw > 0 {
+            (r_in_raw - aa_half).max(0)
+        } else {
+            0
+        };
+        // For radii >= 16 px (4096 in Q24.8), `((r_aa^2 - d^2) * inv_2r) >> 32` computes
+        // radial AA coverage in 1 multiply with < 2/256 error and exact 0 / 256 endpoints.
+        let inv_2r_out = if r_out_raw >= 4096 {
+            ((1u64 << 32) / (2 * r_out_raw as u64)) as u32
+        } else {
+            0
+        };
+        let inv_2r_in = if r_in_raw >= 4096 {
+            ((1u64 << 32) / (2 * r_in_raw as u64)) as u32
+        } else {
+            0
+        };
+        Self {
+            cx_raw,
+            cy_raw,
+            r_out_raw,
+            r_in_raw,
+            r_out_aa_sq: (r_out_aa as u64) * (r_out_aa as u64),
+            r_out_solid_sq: (r_out_solid as u64) * (r_out_solid as u64),
+            r_in_aa_sq: (r_in_aa as u64) * (r_in_aa as u64),
+            r_in_solid_sq: (r_in_solid as u64) * (r_in_solid as u64),
+            inv_2r_out,
+            inv_2r_in,
+            min_dx_raw,
+            max_dx_raw,
+            min_dy_raw,
+            max_dy_raw,
+            sector,
+            aa,
+            fast_blend_565,
+        }
+    }
+}
+
+/// Pure-integer monotonic span tracker for the mid-band (`dy^2 <= r^2 / 2`) of a circle.
+/// Stores unclipped maximal `[a_raw, b_raw)` bounds so scanlines advance in O(1) without `isqrt`.
+#[derive(Clone, Copy, Default)]
+struct MonotonicSpanCursor {
+    prev_py: i32,
+    prev_dy2: u64,
+    a_raw: i32,
+    b_raw: i32,
+    valid: bool,
+}
+
+impl MonotonicSpanCursor {
+    #[inline(always)]
+    fn step_within(
+        &mut self,
+        py: i32,
+        dy2: u64,
+        cx_raw: i64,
+        r_sq: u64,
+        fallback_dx: impl FnOnce() -> i64,
+    ) -> (i32, i32) {
+        let (a, mut b) = if self.valid
+            && py == self.prev_py + 1
+            && self.a_raw < self.b_raw
+            && dy2 <= (r_sq >> 1)
+            && self.prev_dy2 <= (r_sq >> 1)
+        {
+            let mut a = self.a_raw;
+            let mut b = self.b_raw;
+            if dy2 <= self.prev_dy2 {
+                while within_radius_sq(a - 1, cx_raw, dy2, r_sq) {
+                    a -= 1;
+                }
+                while within_radius_sq(b, cx_raw, dy2, r_sq) {
+                    b += 1;
+                }
+            } else {
+                while a < b && !within_radius_sq(a, cx_raw, dy2, r_sq) {
+                    a += 1;
+                }
+                while b > a && !within_radius_sq(b - 1, cx_raw, dy2, r_sq) {
+                    b -= 1;
+                }
+            }
+            (a, b)
+        } else {
+            let dx = fallback_dx();
+            let mut a = ceil_div_256(cx_raw - dx - 128) as i32;
+            let mut b = (((cx_raw + dx - 128) >> 8) + 1) as i32;
+            while a < b && !within_radius_sq(a, cx_raw, dy2, r_sq) {
+                a += 1;
+            }
+            while b > a && !within_radius_sq(b - 1, cx_raw, dy2, r_sq) {
+                b -= 1;
+            }
+            (a, b)
+        };
+        if a > b {
+            b = a;
+        }
+        self.prev_py = py;
+        self.prev_dy2 = dy2;
+        self.a_raw = a;
+        self.b_raw = b;
+        self.valid = a < b;
+        (a, b)
+    }
+
+    #[inline(always)]
+    fn step_strict_inside(
+        &mut self,
+        py: i32,
+        dy2: u64,
+        cx_raw: i64,
+        r_sq: u64,
+        fallback_dx: impl FnOnce() -> i64,
+    ) -> (i32, i32) {
+        let (a, mut b) = if self.valid
+            && py == self.prev_py + 1
+            && self.a_raw < self.b_raw
+            && dy2 <= (r_sq >> 1)
+            && self.prev_dy2 <= (r_sq >> 1)
+        {
+            let mut a = self.a_raw;
+            let mut b = self.b_raw;
+            if dy2 <= self.prev_dy2 {
+                while !outside_radius_sq(a - 1, cx_raw, dy2, r_sq) {
+                    a -= 1;
+                }
+                while !outside_radius_sq(b, cx_raw, dy2, r_sq) {
+                    b += 1;
+                }
+            } else {
+                while a < b && outside_radius_sq(a, cx_raw, dy2, r_sq) {
+                    a += 1;
+                }
+                while b > a && outside_radius_sq(b - 1, cx_raw, dy2, r_sq) {
+                    b -= 1;
+                }
+            }
+            (a, b)
+        } else {
+            let dx = fallback_dx();
+            let mut a = ((cx_raw - dx - 128) >> 8) as i32;
+            let mut b = (ceil_div_256(cx_raw + dx - 128) + 1) as i32;
+            while a < b && outside_radius_sq(a, cx_raw, dy2, r_sq) {
+                a += 1;
+            }
+            while b > a && outside_radius_sq(b - 1, cx_raw, dy2, r_sq) {
+                b -= 1;
+            }
+            if a < b {
+                while !outside_radius_sq(a - 1, cx_raw, dy2, r_sq) {
+                    a -= 1;
+                }
+                while !outside_radius_sq(b, cx_raw, dy2, r_sq) {
+                    b += 1;
+                }
+            }
+            (a, b)
+        };
+        if a > b {
+            b = a;
+        }
+        self.prev_py = py;
+        self.prev_dy2 = dy2;
+        self.a_raw = a;
+        self.b_raw = b;
+        self.valid = a < b;
+        (a, b)
+    }
 }
 
 impl SwRenderer<'_> {
@@ -106,6 +301,7 @@ impl SwRenderer<'_> {
                 phys_tf,
                 width,
                 self.rasterizer.quality().arc_aa,
+                self.rasterizer.quality().fast_blend_565,
             )
         {
             self.rasterize_analytic_arc(&geom, phys_clip, color, effective_opa);
@@ -158,6 +354,40 @@ impl SwRenderer<'_> {
         self.scratch.primitive_path = path;
     }
 
+    /// Rasterize an axis-aligned full-circle ring directly from physical outer/inner
+    /// radii `(r_out, r_in)` (`0 < r_in < r_out`, `r_out.to_bits() <= (1 << 20)`).
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn draw_analytic_circle_ring(
+        &mut self,
+        center_phys: Point,
+        r_out: Fixed,
+        r_in: Fixed,
+        phys_clip: Rect,
+        color: &Color,
+        effective_opa: u8,
+    ) {
+        let quality = self.rasterizer.quality();
+        let aa = quality.arc_aa;
+        let r_out_raw = r_out.to_bits();
+        let r_in_raw = r_in.to_bits();
+        let aa_half = if aa { 128 } else { 0 };
+        let r_out_aa = r_out_raw + aa_half;
+        let geom = ArcGeometry::from_radii(
+            center_phys.x.to_bits() as i64,
+            center_phys.y.to_bits() as i64,
+            r_out_raw,
+            r_in_raw,
+            -r_out_aa,
+            r_out_aa,
+            -r_out_aa,
+            r_out_aa,
+            SectorMode::FullCircle,
+            aa,
+            quality.fast_blend_565,
+        );
+        self.rasterize_analytic_arc(&geom, phys_clip, color, effective_opa);
+    }
+
     fn rasterize_analytic_arc(
         &mut self,
         geom: &ArcGeometry,
@@ -201,15 +431,22 @@ impl SwRenderer<'_> {
         let solid_q16: i32 = if geom.aa { 32_768 } else { 0 };
         let nonzero_q16: i32 = if geom.aa { -32_512 } else { 0 };
 
+        let mut ox_cur = MonotonicSpanCursor::default();
+        let mut sox_cur = MonotonicSpanCursor::default();
+        let mut six_cur = MonotonicSpanCursor::default();
+        let mut hx_cur = MonotonicSpanCursor::default();
+
         for py in y_min..y_max {
             let dy_raw = ((((py as i64) << 8) + 128) - geom.cy_raw) as i32;
             let dy2 = (dy_raw as i64 * dy_raw as i64) as u64;
             if dy2 >= r_out_aa_sq {
                 continue;
             }
-            let dx_out_aa = fast_isqrt(r_out_aa_sq - dy2) as i64;
-            let mut ox0 = (((geom.cx_raw - dx_out_aa - 128) >> 8) - 1).max(bound_x0 as i64) as i32;
-            let mut ox1 = (((geom.cx_raw + dx_out_aa - 128) >> 8) + 2).min(bound_x1 as i64) as i32;
+            let (ox_a, ox_b) = ox_cur.step_within(py, dy2, geom.cx_raw, r_out_aa_sq, || {
+                fast_isqrt(r_out_aa_sq - dy2) as i64
+            });
+            let mut ox0 = ox_a.clamp(bound_x0, bound_x1);
+            let mut ox1 = ox_b.clamp(ox0, bound_x1);
             if ox0 >= ox1 {
                 continue;
             }
@@ -236,18 +473,19 @@ impl SwRenderer<'_> {
             };
 
             // Guaranteed-solid outer x-range `[sox0, sox1)` where `dist <= r_out - 0.5`.
-            let (sox0, sox1) = if r_out_solid_sq > 0 && dy2 <= r_out_solid_sq {
-                let dx_solid = fast_isqrt(r_out_solid_sq - dy2) as i64;
-                let mut a =
-                    ceil_div_256(geom.cx_raw - dx_solid - 128).clamp(ox0 as i64, ox1 as i64) as i32;
-                let mut b =
-                    (((geom.cx_raw + dx_solid - 128) >> 8) + 1).clamp(a as i64, ox1 as i64) as i32;
-                while a < b && !within_radius_sq(a, geom.cx_raw, dy2, r_out_solid_sq) {
-                    a += 1;
+            let (sox0, sox1) = if !geom.aa {
+                if r_out_solid_sq > 0 {
+                    (ox0, ox1)
+                } else {
+                    (ox0, ox0)
                 }
-                while b > a && !within_radius_sq(b - 1, geom.cx_raw, dy2, r_out_solid_sq) {
-                    b -= 1;
-                }
+            } else if r_out_solid_sq > 0 && dy2 <= r_out_solid_sq {
+                let (a_raw, b_raw) =
+                    sox_cur.step_within(py, dy2, geom.cx_raw, r_out_solid_sq, || {
+                        fast_isqrt(r_out_solid_sq - dy2) as i64
+                    });
+                let a = a_raw.clamp(ox0, ox1);
+                let b = b_raw.clamp(a, ox1);
                 (a, b)
             } else {
                 (ox0, ox0)
@@ -268,31 +506,65 @@ impl SwRenderer<'_> {
                     color,
                     effective_opa,
                 );
+            } else if !geom.aa {
+                // With `!geom.aa`, `r_in_aa_sq == r_in_solid_sq > 0` and `dy2 < r_in_solid_sq`;
+                // AA spans are skipped so the inner hole boundary `[hx0, hx1)` suffices directly.
+                let (hx_a, hx_b) = hx_cur.step_within(py, dy2, geom.cx_raw, r_in_solid_sq, || {
+                    fast_isqrt(r_in_solid_sq - dy2) as i64
+                });
+                let hx0 = hx_a.clamp(ox0, ox1);
+                let hx1 = hx_b.clamp(hx0, ox1);
+                if hx0 > ox0 {
+                    let left_solid_0 = sox0.clamp(ox0, hx0);
+                    let left_solid_1 = sox1.clamp(left_solid_0, hx0);
+                    rasterize_radial_band(
+                        &mut target,
+                        geom,
+                        py,
+                        dy_raw,
+                        dy2,
+                        ox0,
+                        hx0,
+                        left_solid_0,
+                        left_solid_1,
+                        sec_solid,
+                        color,
+                        effective_opa,
+                    );
+                }
+                if hx1 < ox1 {
+                    let right_solid_0 = sox0.clamp(hx1, ox1);
+                    let right_solid_1 = sox1.clamp(right_solid_0, ox1);
+                    rasterize_radial_band(
+                        &mut target,
+                        geom,
+                        py,
+                        dy_raw,
+                        dy2,
+                        hx1,
+                        ox1,
+                        right_solid_0,
+                        right_solid_1,
+                        sec_solid,
+                        color,
+                        effective_opa,
+                    );
+                }
             } else {
-                let dx_in_aa = fast_isqrt(r_in_aa_sq - dy2) as i64;
-                let mut six0 =
-                    ((geom.cx_raw - dx_in_aa - 128) >> 8).clamp(ox0 as i64, ox1 as i64) as i32;
-                let mut six1 = (ceil_div_256(geom.cx_raw + dx_in_aa - 128) + 1)
-                    .clamp(six0 as i64, ox1 as i64) as i32;
-                while six0 > ox0 && !outside_radius_sq(six0 - 1, geom.cx_raw, dy2, r_in_aa_sq) {
-                    six0 -= 1;
-                }
-                while six1 < ox1 && !outside_radius_sq(six1, geom.cx_raw, dy2, r_in_aa_sq) {
-                    six1 += 1;
-                }
+                let (six_a, six_b) =
+                    six_cur.step_strict_inside(py, dy2, geom.cx_raw, r_in_aa_sq, || {
+                        fast_isqrt(r_in_aa_sq - dy2) as i64
+                    });
+                let six0 = six_a.clamp(ox0, ox1);
+                let six1 = six_b.clamp(six0, ox1);
 
                 if r_in_solid_sq > 0 && dy2 < r_in_solid_sq {
-                    let dx_hole = fast_isqrt(r_in_solid_sq - dy2) as i64;
-                    let mut hx0 = ceil_div_256(geom.cx_raw - dx_hole - 128)
-                        .clamp(ox0 as i64, ox1 as i64) as i32;
-                    let mut hx1 = (((geom.cx_raw + dx_hole - 128) >> 8) + 1)
-                        .clamp(hx0 as i64, ox1 as i64) as i32;
-                    while hx0 < hx1 && !within_radius_sq(hx0, geom.cx_raw, dy2, r_in_solid_sq) {
-                        hx0 += 1;
-                    }
-                    while hx1 > hx0 && !within_radius_sq(hx1 - 1, geom.cx_raw, dy2, r_in_solid_sq) {
-                        hx1 -= 1;
-                    }
+                    let (hx_a, hx_b) =
+                        hx_cur.step_within(py, dy2, geom.cx_raw, r_in_solid_sq, || {
+                            fast_isqrt(r_in_solid_sq - dy2) as i64
+                        });
+                    let hx0 = hx_a.clamp(ox0, ox1);
+                    let hx1 = hx_b.clamp(hx0, ox1);
 
                     if hx0 > ox0 {
                         let left_solid_0 = sox0.clamp(ox0, hx0);
@@ -391,6 +663,7 @@ impl SwRenderer<'_> {
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn prepare_arc_geometry(
     center: Point,
     radius: Fixed,
@@ -399,6 +672,7 @@ fn prepare_arc_geometry(
     phys_tf: &Transform,
     width: Fixed,
     aa: bool,
+    fast_blend_565: bool,
 ) -> Option<ArcGeometry> {
     let scale = phys_tf.m00;
     let r_mid = radius * scale;
@@ -419,13 +693,6 @@ fn prepare_arc_geometry(
 
     let aa_half = if aa { 128 } else { 0 };
     let r_out_aa = r_out_raw + aa_half;
-    let r_out_solid = (r_out_raw - aa_half).max(0);
-    let r_in_aa = if r_in_raw > 0 { r_in_raw + aa_half } else { 0 };
-    let r_in_solid = if r_in_raw > 0 {
-        (r_in_raw - aa_half).max(0)
-    } else {
-        0
-    };
 
     let sweep = end_angle - start_angle;
     let (sector, min_dx_raw, max_dx_raw, min_dy_raw, max_dy_raw) =
@@ -506,37 +773,19 @@ fn prepare_arc_geometry(
             }
         };
 
-    // For radii >= 16 px (4096 in Q24.8), `((r_aa^2 - d^2) * inv_2r) >> 32` computes
-    // radial AA coverage in 1 multiply with < 2/256 error and exact 0 / 256 endpoints.
-    let inv_2r_out = if r_out_raw >= 4096 {
-        ((1u64 << 32) / (2 * r_out_raw as u64)) as u32
-    } else {
-        0
-    };
-    let inv_2r_in = if r_in_raw >= 4096 {
-        ((1u64 << 32) / (2 * r_in_raw as u64)) as u32
-    } else {
-        0
-    };
-
-    Some(ArcGeometry {
-        cx_raw: cx.to_bits() as i64,
-        cy_raw: cy.to_bits() as i64,
+    Some(ArcGeometry::from_radii(
+        cx.to_bits() as i64,
+        cy.to_bits() as i64,
         r_out_raw,
         r_in_raw,
-        r_out_aa_sq: (r_out_aa as u64) * (r_out_aa as u64),
-        r_out_solid_sq: (r_out_solid as u64) * (r_out_solid as u64),
-        r_in_aa_sq: (r_in_aa as u64) * (r_in_aa as u64),
-        r_in_solid_sq: (r_in_solid as u64) * (r_in_solid as u64),
-        inv_2r_out,
-        inv_2r_in,
         min_dx_raw,
         max_dx_raw,
         min_dy_raw,
         max_dy_raw,
         sector,
         aa,
-    })
+        fast_blend_565,
+    ))
 }
 
 #[inline(never)]
@@ -644,7 +893,16 @@ fn rasterize_radial_band(
         let sx0 = solid_r0.max(ss0).clamp(x0, x1);
         let sx1 = solid_r1.min(ss1).clamp(sx0, x1);
         if sx1 > sx0 {
-            fill_axis_aligned(target, sx0, py, sx1, py + 1, color, effective_opa);
+            fill_axis_aligned_with_quality(
+                target,
+                sx0,
+                py,
+                sx1,
+                py + 1,
+                color,
+                effective_opa,
+                geom.fast_blend_565,
+            );
             if geom.aa {
                 if sx0 > x0 {
                     rasterize_aa_span(target, geom, py, dy_raw, dy2, x0, sx0, color, effective_opa);
@@ -674,7 +932,6 @@ fn rasterize_radial_band(
     );
 }
 
-#[cold]
 #[inline(never)]
 #[allow(clippy::too_many_arguments)]
 fn rasterize_reflex_band(
@@ -729,7 +986,16 @@ fn rasterize_reflex_band(
                 effective_opa,
             );
         }
-        fill_axis_aligned(target, s0.0, py, s0.1, py + 1, color, effective_opa);
+        fill_axis_aligned_with_quality(
+            target,
+            s0.0,
+            py,
+            s0.1,
+            py + 1,
+            color,
+            effective_opa,
+            geom.fast_blend_565,
+        );
         if s1.1 > s1.0 {
             if geom.aa && s1.0 > s0.1 {
                 rasterize_aa_span(
@@ -744,7 +1010,16 @@ fn rasterize_reflex_band(
                     effective_opa,
                 );
             }
-            fill_axis_aligned(target, s1.0, py, s1.1, py + 1, color, effective_opa);
+            fill_axis_aligned_with_quality(
+                target,
+                s1.0,
+                py,
+                s1.1,
+                py + 1,
+                color,
+                effective_opa,
+                geom.fast_blend_565,
+            );
             if geom.aa && x1 > s1.1 {
                 rasterize_aa_span(
                     target,
@@ -758,7 +1033,7 @@ fn rasterize_reflex_band(
                     effective_opa,
                 );
             }
-        } else if x1 > s0.1 {
+        } else if geom.aa && x1 > s0.1 {
             rasterize_aa_span(
                 target,
                 geom,
@@ -771,7 +1046,7 @@ fn rasterize_reflex_band(
                 effective_opa,
             );
         }
-    } else {
+    } else if geom.aa {
         rasterize_aa_span(target, geom, py, dy_raw, dy2, x0, x1, color, effective_opa);
     }
 }
@@ -826,6 +1101,95 @@ fn rasterize_aa_span(
             2u8,
         ),
     };
+
+    let format = target.format();
+    let use_565_direct = target.alpha_mode() == AlphaMode::Opaque
+        && matches!(format, ColorFormat::RGB565 | ColorFormat::RGB565Swapped)
+        && py >= 0
+        && py < i32::from(target.height())
+        && x0 >= 0
+        && x1 <= i32::from(target.width());
+    if use_565_direct {
+        let swapped = format == ColorFormat::RGB565Swapped;
+        let packed_565 = pack_565(color, swapped);
+        let src_le_565 = crate::render::math::rgb565_pack(color.r, color.g, color.b);
+        let fast_blend_565 = geom.fast_blend_565;
+        let stride = target.stride();
+        let pixels = target.bytes_mut();
+        let mut off = py as usize * stride + x0 as usize * 2;
+        for _px in x0..x1 {
+            let d2 = (dx_raw as i64 * dx_raw as i64) as u64 + dy2;
+            if d2 < geom.r_out_aa_sq && (!has_inner || d2 > geom.r_in_solid_sq) {
+                let cov_out = radial_cov(
+                    d2,
+                    geom.r_out_raw,
+                    geom.r_out_solid_sq,
+                    geom.r_out_aa_sq,
+                    geom.inv_2r_out,
+                );
+                let cov_in = if has_inner {
+                    radial_cov(
+                        d2,
+                        geom.r_in_raw,
+                        geom.r_in_solid_sq,
+                        geom.r_in_aa_sq,
+                        geom.inv_2r_in,
+                    )
+                } else {
+                    0
+                };
+                let cov_radial = (cov_out - cov_in).max(0);
+                if cov_radial > 0 {
+                    let cov_angle = match sector_kind {
+                        0 => 256,
+                        1 => {
+                            let c0 = ((s0 + 32_768) >> 8).clamp(0, 256);
+                            let c1 = ((s1 + 32_768) >> 8).clamp(0, 256);
+                            c0.min(c1)
+                        }
+                        _ => {
+                            let c0 = ((s0 + 32_768) >> 8).clamp(0, 256);
+                            let c1 = ((s1 + 32_768) >> 8).clamp(0, 256);
+                            c0.max(c1)
+                        }
+                    };
+                    if cov_angle > 0 {
+                        let cov = (cov_radial * cov_angle + 128) >> 8;
+                        let final_opa = if cov >= 256 {
+                            effective_opa
+                        } else {
+                            ((cov * effective_opa as i32 + 128) >> 8) as u8
+                        };
+                        if final_opa == 255 {
+                            pixels[off] = packed_565[0];
+                            pixels[off + 1] = packed_565[1];
+                        } else if final_opa > 0 {
+                            if fast_blend_565 {
+                                blend_565_pixel_fast_packed(
+                                    &mut pixels[off..off + 2],
+                                    src_le_565,
+                                    final_opa,
+                                    swapped,
+                                );
+                            } else {
+                                blend_565_pixel(
+                                    &mut pixels[off..off + 2],
+                                    color,
+                                    final_opa,
+                                    swapped,
+                                );
+                            }
+                        }
+                    }
+                }
+            }
+            dx_raw += 256;
+            s0 += step0;
+            s1 += step1;
+            off += 2;
+        }
+        return;
+    }
 
     for px in x0..x1 {
         let d2 = (dx_raw as i64 * dx_raw as i64) as u64 + dy2;

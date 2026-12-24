@@ -30,8 +30,12 @@ mod quad_aa;
 mod rect_fill;
 mod rect_stroke;
 mod transformed;
-use quad::{blit_quad, fill_rect_quad, stroke_rect_quad};
-use transformed::{blit_transformed, fill_rect_transformed, offset_point, offset_rect};
+#[cfg(test)]
+use quad::blit_quad;
+use quad::{fill_rect_quad, stroke_rect_quad};
+#[cfg(test)]
+use transformed::fill_rect_transformed;
+use transformed::{offset_point, offset_rect};
 
 pub use crate::render::texture::AlphaMode;
 
@@ -42,6 +46,7 @@ pub use crate::render::texture::AlphaMode;
 /// Embedded targets can opt into [`Self::CRISP`] (pixel-snapped sprites/fills and 1×
 /// centered path scanlines while keeping smooth circular arcs) or [`Self::FAST`]
 /// (1× hard-edged path and arc spans) without changing UI widget code.
+#[non_exhaustive]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct SwQuality {
     /// Snap axis-aligned blits, fills, and borders to integer physical pixels instead of
@@ -53,6 +58,12 @@ pub struct SwQuality {
     /// Analytic edge anti-aliasing for circular arcs and rings.
     /// When `false`, arcs rasterize crisp hard-edged spans without border coverage blending.
     pub arc_aa: bool,
+    /// Use Kani-verified 5-bit SWAR RGB565 blending (`<= 1 LSB` in RGB565 domain) on opaque
+    /// `RGB565` / `RGB565Swapped` targets instead of 8-bit unpacked channel blending.
+    pub fast_blend_565: bool,
+    /// Route circular `Border` draws (`w == h == 2*r`, unmasked) through the analytic ring
+    /// rasterizer instead of 4×4 corner supersampling.
+    pub analytic_circle_border: bool,
 }
 
 impl SwQuality {
@@ -61,23 +72,30 @@ impl SwQuality {
         snap_pixels: false,
         path_aa: true,
         arc_aa: true,
+        fast_blend_565: false,
+        analytic_circle_border: false,
     };
 
     /// Embedded Crisp preset (empirically validated minimal-visual-loss fast mode):
-    /// snaps fractional blits/fills to exact physical pixels and uses 1× centered path
-    /// scanlines while preserving smooth circular arc anti-aliasing and smooth rounded cards.
+    /// snaps fractional blits/fills to exact physical pixels, uses 1× centered path
+    /// scanlines, 5-bit SWAR RGB565 blending, and analytic circular borders while
+    /// preserving smooth circular arc anti-aliasing and smooth rounded cards.
     pub const CRISP: Self = Self {
         snap_pixels: true,
         path_aa: false,
         arc_aa: true,
+        fast_blend_565: true,
+        analytic_circle_border: true,
     };
 
     /// Maximum-throughput embedded preset: integer pixel snapping + 1× hard-edged paths +
-    /// hard-edged circular arcs.
+    /// hard-edged circular arcs + 5-bit SWAR RGB565 blending + analytic circular borders.
     pub const FAST: Self = Self {
         snap_pixels: true,
         path_aa: false,
         arc_aa: false,
+        fast_blend_565: true,
+        analytic_circle_border: true,
     };
 
     pub const fn with_snap_pixels(mut self, snap_pixels: bool) -> Self {
@@ -92,6 +110,16 @@ impl SwQuality {
 
     pub const fn with_arc_aa(mut self, arc_aa: bool) -> Self {
         self.arc_aa = arc_aa;
+        self
+    }
+
+    pub const fn with_fast_blend_565(mut self, fast_blend_565: bool) -> Self {
+        self.fast_blend_565 = fast_blend_565;
+        self
+    }
+
+    pub const fn with_analytic_circle_border(mut self, analytic_circle_border: bool) -> Self {
+        self.analytic_circle_border = analytic_circle_border;
         self
     }
 }
@@ -468,10 +496,19 @@ impl<'a> SwRenderer<'a> {
                     );
                     return;
                 }
+                let fast_blend_565 = self.rasterizer.quality().fast_blend_565;
                 let Some(mut target) = write_pixels(&mut self.target, &mut self.failure) else {
                     return;
                 };
-                fill_rect_transformed(&mut target, *area, phys_clip, &phys_tf, color, *opa);
+                transformed::fill_rect_transformed_with_quality(
+                    &mut target,
+                    *area,
+                    phys_clip,
+                    &phys_tf,
+                    color,
+                    *opa,
+                    fast_blend_565,
+                );
             }
             DrawCommand::Blit {
                 pos,
@@ -503,10 +540,11 @@ impl<'a> SwRenderer<'a> {
                     w: size.x,
                     h: size.y,
                 };
+                let fast_blend_565 = self.rasterizer.quality().fast_blend_565;
                 let Some(mut target) = write_pixels(&mut self.target, &mut self.failure) else {
                     return;
                 };
-                blit_transformed(
+                transformed::blit_transformed_with_quality(
                     &mut target,
                     &pixels,
                     &src_rect,
@@ -514,6 +552,7 @@ impl<'a> SwRenderer<'a> {
                     phys_clip,
                     &phys_tf,
                     *opa,
+                    fast_blend_565,
                 );
             }
             DrawCommand::FillPath {
@@ -983,10 +1022,11 @@ impl SwRenderer<'_> {
         ];
         let scale = self.viewport.scale();
         let clip_mask = self.scratch.clip_stack.last().map(|m| m.alpha.as_slice());
+        let fast_blend_565 = self.rasterizer.quality().fast_blend_565;
         let Some(mut target) = write_pixels(&mut self.target, &mut self.failure) else {
             return;
         };
-        blit_quad(
+        quad::blit_quad_with_quality(
             &mut target,
             pixels,
             src_rect,
@@ -1000,6 +1040,7 @@ impl SwRenderer<'_> {
             opa,
             composite,
             clip_mask,
+            fast_blend_565,
         );
         #[cfg(feature = "perf")]
         quad_perf::add_blit(quad_perf::now().wrapping_sub(t0));

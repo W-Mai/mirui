@@ -3,8 +3,8 @@
 
 use core::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use mirui_bench::{
-    BenchProfile, MemoryProfiler, MemorySnapshot, PixelKernelAccelerator, RunConfig, run_benchmark,
-    run_suite,
+    BenchProfile, MemoryProfiler, MemorySnapshot, PixelKernelAccelerator, RunConfig, SwQuality,
+    run_benchmark, run_suite,
 };
 
 mirui_test_support::install_tracking_allocator!();
@@ -56,6 +56,7 @@ struct CountingRgb565Accelerator;
 
 static FILL_CALLS: AtomicUsize = AtomicUsize::new(0);
 static BLIT_CALLS: AtomicUsize = AtomicUsize::new(0);
+static BLEND_SOLID_CALLS: AtomicUsize = AtomicUsize::new(0);
 
 impl PixelKernelAccelerator for CountingRgb565Accelerator {
     fn name(&self) -> &'static str {
@@ -75,6 +76,32 @@ impl PixelKernelAccelerator for CountingRgb565Accelerator {
     fn blend_const_alpha_rgb565(&self, _dst: &mut [u16], _src: &[u16], _alpha: u8) {}
 
     fn blend_coverage_4bit_rgb565(&self, _dst: &mut [u16], _cov: &[u8], _fg_pixel: u16) {}
+
+    fn blend_solid_rgb565(&self, dst: &mut [u16], fg_pixel: u16, alpha: u8) -> bool {
+        BLEND_SOLID_CALLS.fetch_add(1, Ordering::Relaxed);
+        if alpha == 0 {
+            return true;
+        }
+        let a5 = (u32::from(alpha) + 4) >> 3;
+        if a5 == 0 {
+            return true;
+        }
+        if a5 >= 32 {
+            dst.fill(fg_pixel);
+            return true;
+        }
+        let inv = 32 - a5;
+        let s = u32::from(u16::from_be(fg_pixel));
+        let sp = (s | (s << 16)) & 0x07E0_F81F;
+        let sp_a5_r = sp * a5 + 0x0200_8010;
+        for px in dst.iter_mut() {
+            let d = u32::from(u16::from_be(*px));
+            let dp = (d | (d << 16)) & 0x07E0_F81F;
+            let out = ((sp_a5_r + dp * inv) >> 5) & 0x07E0_F81F;
+            *px = ((out | (out >> 16)) as u16).to_be();
+        }
+        true
+    }
 }
 
 #[test]
@@ -125,6 +152,7 @@ fn compose_backend_pixel_accelerator_is_bit_exact_and_active() {
     static ACCEL: CountingRgb565Accelerator = CountingRgb565Accelerator;
     FILL_CALLS.store(0, Ordering::Relaxed);
     BLIT_CALLS.store(0, Ordering::Relaxed);
+    BLEND_SOLID_CALLS.store(0, Ordering::Relaxed);
 
     for profile in [BenchProfile::Compact, BenchProfile::Embedded] {
         let cfg = RunConfig::for_profile(profile).with_frames(2, 4, 2);
@@ -141,7 +169,36 @@ fn compose_backend_pixel_accelerator_is_bit_exact_and_active() {
                 "accelerated compose_backend! diverged on `{id}` ({profile:?})"
             );
         }
+        // STANDARD must NEVER route translucent fills to 5-bit SWAR blend_solid_rgb565.
+        assert_eq!(
+            BLEND_SOLID_CALLS.load(Ordering::Relaxed),
+            0,
+            "STANDARD quality must not call blend_solid_rgb565"
+        );
     }
+
+    // CRISP: accelerated translucent fills must match pure SwRenderer(CRISP) 0-LSB bit-for-bit!
+    for profile in [BenchProfile::Compact, BenchProfile::Embedded] {
+        let cfg = RunConfig::for_profile(profile)
+            .with_frames(2, 4, 2)
+            .with_quality(SwQuality::CRISP);
+        for id in [
+            "cap_rect_fill_blend",
+            "scene_orbit_cockpit",
+            "scene_media_console",
+        ] {
+            let base = run_benchmark(id, cfg, false, None, None).expect("crisp base");
+            let accel = run_benchmark(id, cfg, false, None, Some(&ACCEL)).expect("crisp accel");
+            assert_eq!(
+                base.report.fb_hash, accel.report.fb_hash,
+                "CRISP compose_backend! diverged on `{id}` ({profile:?})"
+            );
+        }
+    }
+    assert!(
+        BLEND_SOLID_CALLS.load(Ordering::Relaxed) > 0,
+        "expected CRISP compose_backend! to route translucent Fill into blend_solid_rgb565"
+    );
     // Directly exercise a 1:1 integer-aligned opaque RGB565Swapped Blit through `compose_backend!`
     // and assert bit-exact framebuffer output against pure `SwRenderer`.
     {

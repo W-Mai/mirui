@@ -347,11 +347,15 @@ impl<'a> RenderEngine<SwRenderer<'a>> for BenchPixelEngine {
         let Some(accel) = self.accel else {
             return target.submit(draw);
         };
-        if target.has_clip_mask() || target.target.format() != ColorFormat::RGB565Swapped {
+        let req = draw.request();
+        if !req.projective.is_identity()
+            || target.has_clip_mask()
+            || target.target.format() != ColorFormat::RGB565Swapped
+            || target.target.alpha_mode != mirui::render::texture::AlphaMode::Opaque
+        {
             return target.submit(draw);
         }
 
-        let req = draw.request();
         match req.command {
             DrawCommand::Fill {
                 area,
@@ -365,7 +369,8 @@ impl<'a> RenderEngine<SwRenderer<'a>> for BenchPixelEngine {
                 if effective_opa == 0 {
                     return Ok(());
                 }
-                if effective_opa != 255 {
+                let is_translucent = effective_opa != 255;
+                if is_translucent && !target.quality().fast_blend_565 {
                     return target.submit(draw);
                 }
                 let shifted_area = Rect {
@@ -408,6 +413,29 @@ impl<'a> RenderEngine<SwRenderer<'a>> for BenchPixelEngine {
                 let buf = pixels.bytes_mut();
                 let x0_b = (x0 as usize) * 2;
                 let x1_b = (x1 as usize) * 2;
+                if is_translucent {
+                    // Upfront 2-byte alignment check before touching any row so
+                    // fallback to `target.submit(draw)` never double-blends.
+                    if ((buf.as_ptr() as usize) & 1) != 0 || (stride & 1) != 0 {
+                        return target.submit(draw);
+                    }
+                    let first_base = (y0 as usize) * stride;
+                    let first_row = &mut buf[first_base + x0_b..first_base + x1_b];
+                    let (head, mid, tail) = unsafe { first_row.align_to_mut::<u16>() };
+                    if !head.is_empty()
+                        || !tail.is_empty()
+                        || !accel.blend_solid_rgb565(mid, pixel, effective_opa)
+                    {
+                        return target.submit(draw);
+                    }
+                    for y in (y0 + 1)..y1 {
+                        let row_base = (y as usize) * stride;
+                        let row = &mut buf[row_base + x0_b..row_base + x1_b];
+                        let (_, mid, _) = unsafe { row.align_to_mut::<u16>() };
+                        let _ = accel.blend_solid_rgb565(mid, pixel, effective_opa);
+                    }
+                    return Ok(());
+                }
                 for y in y0..y1 {
                     let row_base = (y as usize) * stride;
                     let row = &mut buf[row_base + x0_b..row_base + x1_b];

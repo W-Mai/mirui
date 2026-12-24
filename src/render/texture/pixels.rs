@@ -212,6 +212,101 @@ pub(crate) fn fill_565_opaque_span(bytes: &mut [u8], pair: [u8; 2]) {
     }
 }
 
+/// Rounding bias (`+16` per packed channel in `0x07E0_F81F` layout) for 5-bit SWAR RGB565 blending.
+pub(crate) const ROUND_565: u32 = 0x0200_8010;
+
+/// Exact 5-bit alpha weights `(n * 17 + 4) >> 3` for 4-bit glyph coverage nibbles `0..=15`.
+pub(crate) const COV4_A5: [u32; 16] = [0, 2, 4, 6, 9, 11, 13, 15, 17, 19, 21, 23, 26, 28, 30, 32];
+
+/// 5-bit SWAR RGB565 blend on native-order `u16` pixels with pre-quantized `a5` (`0..=32`).
+#[inline(always)]
+pub(crate) fn blend_565_u16_fast_a5(dst_le: u16, src_le: u16, a5: u32) -> u16 {
+    let inv = 32 - a5;
+    let d = u32::from(dst_le);
+    let s = u32::from(src_le);
+    let dp = (d | (d << 16)) & 0x07E0_F81F;
+    let sp = (s | (s << 16)) & 0x07E0_F81F;
+    let out = ((sp * a5 + dp * inv + ROUND_565) >> 5) & 0x07E0_F81F;
+    (out | (out >> 16)) as u16
+}
+
+#[inline(always)]
+pub(crate) fn blend_565_pixel_fast_a5(pixel: &mut [u8], src_le: u16, a5: u32, swapped: bool) {
+    if a5 == 0 {
+        return;
+    }
+    let out = if a5 >= 32 {
+        src_le
+    } else {
+        let raw = if swapped {
+            u16::from_be_bytes([pixel[0], pixel[1]])
+        } else {
+            u16::from_le_bytes([pixel[0], pixel[1]])
+        };
+        blend_565_u16_fast_a5(raw, src_le, a5)
+    };
+    let packed = if swapped {
+        out.to_be_bytes()
+    } else {
+        out.to_le_bytes()
+    };
+    pixel[0] = packed[0];
+    pixel[1] = packed[1];
+}
+
+#[inline(always)]
+pub(crate) fn blend_565_pixel_fast_packed(pixel: &mut [u8], src_le: u16, alpha: u8, swapped: bool) {
+    let a5 = (u32::from(alpha) + 4) >> 3;
+    blend_565_pixel_fast_a5(pixel, src_le, a5, swapped);
+}
+
+#[inline(always)]
+pub(crate) fn blend_565_pixel_fast(pixel: &mut [u8], color: &Color, alpha: u8, swapped: bool) {
+    let src_le = crate::render::math::rgb565_pack(color.r, color.g, color.b);
+    blend_565_pixel_fast_packed(pixel, src_le, alpha, swapped);
+}
+
+pub(crate) fn blend_565_span_fast(bytes: &mut [u8], color: &Color, alpha: u8, swapped: bool) {
+    if alpha == 0 {
+        return;
+    }
+    if alpha == 255 {
+        fill_565_opaque_span(bytes, pack_565(color, swapped));
+        return;
+    }
+    let a5 = (u32::from(alpha) + 4) >> 3;
+    if a5 == 0 {
+        return;
+    }
+    if a5 >= 32 {
+        fill_565_opaque_span(bytes, pack_565(color, swapped));
+        return;
+    }
+    let inv = 32 - a5;
+    let s = u32::from(crate::render::math::rgb565_pack(color.r, color.g, color.b));
+    let sp = (s | (s << 16)) & 0x07E0_F81F;
+    let sp_a5_r = sp * a5 + ROUND_565;
+    if swapped {
+        for pixel in bytes.chunks_exact_mut(2) {
+            let d = u32::from(u16::from_be_bytes([pixel[0], pixel[1]]));
+            let dp = (d | (d << 16)) & 0x07E0_F81F;
+            let out = ((sp_a5_r + dp * inv) >> 5) & 0x07E0_F81F;
+            let packed = ((out | (out >> 16)) as u16).to_be_bytes();
+            pixel[0] = packed[0];
+            pixel[1] = packed[1];
+        }
+    } else {
+        for pixel in bytes.chunks_exact_mut(2) {
+            let d = u32::from(u16::from_le_bytes([pixel[0], pixel[1]]));
+            let dp = (d | (d << 16)) & 0x07E0_F81F;
+            let out = ((sp_a5_r + dp * inv) >> 5) & 0x07E0_F81F;
+            let packed = ((out | (out >> 16)) as u16).to_le_bytes();
+            pixel[0] = packed[0];
+            pixel[1] = packed[1];
+        }
+    }
+}
+
 pub(crate) fn blend_565_pixel(pixel: &mut [u8], color: &Color, alpha: u8, swapped: bool) {
     let raw = if swapped {
         u16::from_be_bytes([pixel[0], pixel[1]])

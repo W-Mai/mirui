@@ -139,6 +139,15 @@ pub trait PixelKernelAccelerator {
 
     /// Blend 4-bit coverage nibbles (`cov` has 2 pixels per byte, high nibble first) over `dst`.
     fn blend_coverage_4bit_rgb565(&self, dst: &mut [u16], cov: &[u8], fg_pixel: u16);
+
+    /// Blend constant solid `fg_pixel` (`RGB565Swapped` memory byte order) at `alpha` (`1..=254`)
+    /// over `dst`.
+    ///
+    /// Returns `true` when handled; output MUST match `SwRenderer(SwQuality::CRISP)` 5-bit SWAR
+    /// bit-for-bit (`0 LSB`). Returning `false` MUST leave `dst` completely unmodified.
+    fn blend_solid_rgb565(&self, _dst: &mut [u16], _fg_pixel: u16, _alpha: u8) -> bool {
+        false
+    }
 }
 
 #[derive(Clone, Copy, Debug, Default)]

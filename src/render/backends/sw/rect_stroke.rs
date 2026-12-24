@@ -1,9 +1,11 @@
 use super::SwRenderer;
 use super::rect_fill::{
-    fill_axis_aligned, pixel_axis_coverage, rect_pixel_coverage, rounded_rect_coverage,
-    rounded_row_spans,
+    fill_axis_aligned_with_quality, pixel_axis_coverage, rect_pixel_coverage,
+    rounded_rect_coverage, rounded_row_spans,
 };
-use crate::types::{Color, Fixed, Rect};
+use crate::render::texture::pixels::{blend_565_pixel, blend_565_pixel_fast_packed, pack_565};
+use crate::render::texture::{AlphaMode, ColorFormat};
+use crate::types::{Color, Fixed, Point, Rect};
 
 impl SwRenderer<'_> {
     pub(super) fn stroke_rect_inner(
@@ -15,8 +17,9 @@ impl SwRenderer<'_> {
         radius: Fixed,
         opa: u8,
     ) {
+        let quality = self.rasterizer.quality();
         let mut phys_area = self.viewport.rect_to_physical(*area);
-        if self.rasterizer.quality().snap_pixels {
+        if quality.snap_pixels {
             phys_area = Rect::new(
                 phys_area.x.round(),
                 phys_area.y.round(),
@@ -43,6 +46,33 @@ impl SwRenderer<'_> {
 
         let r = radius.min(area.w / 2).min(area.h / 2);
         let bw = width;
+        if quality.analytic_circle_border
+            && self.scratch.clip_stack.is_empty()
+            && r > Fixed::ZERO
+            && r * 2 == area.w
+            && r * 2 == area.h
+            && r.to_bits() <= (1 << 20)
+            && bw > Fixed::ZERO
+            && bw < r
+        {
+            let effective_opa = ((u16::from(color.a) * u16::from(opa)) / 255) as u8;
+            if effective_opa == 0 {
+                return;
+            }
+            self.draw_analytic_circle_ring(
+                Point {
+                    x: area.x + r,
+                    y: area.y + r,
+                },
+                r,
+                r - bw,
+                *clip,
+                color,
+                effective_opa,
+            );
+            return;
+        }
+        let fast_blend_565 = quality.fast_blend_565;
         let (px_x0, px_y0, px_x1, px_y1) = draw_area.pixel_bounds();
         let opa_norm = Fixed::from_int(opa as i32).map_range((0, 255), (Fixed::ZERO, Fixed::ONE));
 
@@ -64,7 +94,7 @@ impl SwRenderer<'_> {
             let x1 = (area.x + bw + inner_w).ceil().to_int().clamp(px_x0, px_x1);
             let y1 = (area.y + bw + inner_h).ceil().to_int().clamp(px_y0, px_y1);
             if x0 >= x1 || y0 >= y1 {
-                fill_axis_aligned(
+                fill_axis_aligned_with_quality(
                     &mut target,
                     px_x0,
                     px_y0,
@@ -72,6 +102,7 @@ impl SwRenderer<'_> {
                     px_y1,
                     color,
                     effective_opa,
+                    fast_blend_565,
                 );
             } else {
                 for (left, top, right, bottom) in [
@@ -80,7 +111,16 @@ impl SwRenderer<'_> {
                     (px_x0, y0, x0, y1),
                     (x1, y0, px_x1, y1),
                 ] {
-                    fill_axis_aligned(&mut target, left, top, right, bottom, color, effective_opa);
+                    fill_axis_aligned_with_quality(
+                        &mut target,
+                        left,
+                        top,
+                        right,
+                        bottom,
+                        color,
+                        effective_opa,
+                        fast_blend_565,
+                    );
                 }
             }
             return;
@@ -88,7 +128,7 @@ impl SwRenderer<'_> {
         // Axis-aligned rounded border with integer width: handle arbitrary
         // radii including full circular rings (`w == 2r`, `h == 2r`) and
         // capsules by skipping outside-outer and inside-inner spans per row,
-        // bulk-filling straight and solid ring spans via `fill_axis_aligned`,
+        // bulk-filling straight and solid ring spans via `fill_axis_aligned_with_quality`,
         // and running SDF only on the ~4px outer/inner AA bands.
         if r > Fixed::ZERO && clip_mask.is_none() && area.is_aligned() && bw.is_integer() {
             let ax0 = area.x.to_int();
@@ -110,7 +150,7 @@ impl SwRenderer<'_> {
             let mid_y1 = (ay1 - c_px).clamp(mid_y0, px_y1);
             if mid_y1 > mid_y0 {
                 if !has_inner {
-                    fill_axis_aligned(
+                    fill_axis_aligned_with_quality(
                         &mut target,
                         ax0.max(px_x0),
                         mid_y0,
@@ -118,10 +158,11 @@ impl SwRenderer<'_> {
                         mid_y1,
                         color,
                         effective_opa,
+                        fast_blend_565,
                     );
                 } else {
                     for (left, right) in [(ax0, ax0 + bw_px), (ax1 - bw_px, ax1)] {
-                        fill_axis_aligned(
+                        fill_axis_aligned_with_quality(
                             &mut target,
                             left.max(px_x0),
                             mid_y0,
@@ -129,10 +170,18 @@ impl SwRenderer<'_> {
                             mid_y1,
                             color,
                             effective_opa,
+                            fast_blend_565,
                         );
                     }
                 }
             }
+
+            let format = target.format();
+            let use_565_direct = target.alpha_mode() == AlphaMode::Opaque
+                && matches!(format, ColorFormat::RGB565 | ColorFormat::RGB565Swapped);
+            let swapped = format == ColorFormat::RGB565Swapped;
+            let packed_565 = pack_565(color, swapped);
+            let src_le_565 = crate::render::math::rgb565_pack(color.r, color.g, color.b);
 
             let eval_span = |target: &mut crate::render::texture::TexturePixelsMut<'_>,
                              py: i32,
@@ -141,6 +190,53 @@ impl SwRenderer<'_> {
                 let rel_y = Fixed::from_int(py) - area.y;
                 let inner_rel_y = rel_y - bw;
                 let row_hits_inner = has_inner && py >= inner_y0 && py < inner_y1;
+                if use_565_direct {
+                    let stride = target.stride();
+                    let pixels = target.bytes_mut();
+                    let row_base = py as usize * stride;
+                    for px in x_start..x_end {
+                        let rel_x = Fixed::from_int(px) - area.x;
+                        let outer_cov = rounded_rect_coverage(rel_x, rel_y, area.w, area.h, r);
+                        if outer_cov == Fixed::ZERO {
+                            continue;
+                        }
+                        let inner_cov = if row_hits_inner {
+                            rect_pixel_coverage(inner, px, py)
+                                * rounded_rect_coverage(
+                                    rel_x - bw,
+                                    inner_rel_y,
+                                    inner_w,
+                                    inner_h,
+                                    inner_r,
+                                )
+                        } else {
+                            Fixed::ZERO
+                        };
+                        let border_cov = (outer_cov - inner_cov).max(Fixed::ZERO);
+                        let final_opa = (border_cov * opa_norm).map01(255).to_int() as u8;
+                        if final_opa == 0 {
+                            continue;
+                        }
+                        let a = ((u16::from(color.a) * u16::from(final_opa)) / 255) as u8;
+                        let off = row_base + px as usize * 2;
+                        if a == 255 {
+                            pixels[off] = packed_565[0];
+                            pixels[off + 1] = packed_565[1];
+                        } else if a > 0 {
+                            if fast_blend_565 {
+                                blend_565_pixel_fast_packed(
+                                    &mut pixels[off..off + 2],
+                                    src_le_565,
+                                    a,
+                                    swapped,
+                                );
+                            } else {
+                                blend_565_pixel(&mut pixels[off..off + 2], color, a, swapped);
+                            }
+                        }
+                    }
+                    return;
+                }
                 for px in x_start..x_end {
                     let rel_x = Fixed::from_int(px) - area.x;
                     let outer_cov = rounded_rect_coverage(rel_x, rel_y, area.w, area.h, r);
@@ -186,7 +282,7 @@ impl SwRenderer<'_> {
                     let row_has_inner = has_inner && py >= inner_y0 && py < inner_y1;
                     if !row_has_inner {
                         if os1 > os0 {
-                            fill_axis_aligned(
+                            fill_axis_aligned_with_quality(
                                 &mut target,
                                 os0,
                                 py,
@@ -194,6 +290,7 @@ impl SwRenderer<'_> {
                                 py + 1,
                                 color,
                                 effective_opa,
+                                fast_blend_565,
                             );
                         }
                         eval_span(&mut target, py, cx0, os0);
@@ -207,7 +304,7 @@ impl SwRenderer<'_> {
                     let ix1 = ix1_raw.clamp(ix0, cx1);
                     if ix0 >= ix1 {
                         if os1 > os0 {
-                            fill_axis_aligned(
+                            fill_axis_aligned_with_quality(
                                 &mut target,
                                 os0,
                                 py,
@@ -215,6 +312,7 @@ impl SwRenderer<'_> {
                                 py + 1,
                                 color,
                                 effective_opa,
+                                fast_blend_565,
                             );
                         }
                         eval_span(&mut target, py, cx0, os0);
@@ -235,7 +333,16 @@ impl SwRenderer<'_> {
                     let lse = ix0.min(os1).min(is0);
                     if lss < lse {
                         eval_span(&mut target, py, cx0, lss);
-                        fill_axis_aligned(&mut target, lss, py, lse, py + 1, color, effective_opa);
+                        fill_axis_aligned_with_quality(
+                            &mut target,
+                            lss,
+                            py,
+                            lse,
+                            py + 1,
+                            color,
+                            effective_opa,
+                            fast_blend_565,
+                        );
                         eval_span(&mut target, py, lse, is0);
                     } else {
                         eval_span(&mut target, py, cx0, is0);
@@ -246,7 +353,16 @@ impl SwRenderer<'_> {
                     let rse = os1.max(rss).min(cx1);
                     if rss < rse {
                         eval_span(&mut target, py, is1, rss);
-                        fill_axis_aligned(&mut target, rss, py, rse, py + 1, color, effective_opa);
+                        fill_axis_aligned_with_quality(
+                            &mut target,
+                            rss,
+                            py,
+                            rse,
+                            py + 1,
+                            color,
+                            effective_opa,
+                            fast_blend_565,
+                        );
                         eval_span(&mut target, py, rse, cx1);
                     } else {
                         eval_span(&mut target, py, is1, cx1);
@@ -255,6 +371,13 @@ impl SwRenderer<'_> {
             }
             return;
         }
+        let format = target.format();
+        let use_565_direct = target.alpha_mode() == AlphaMode::Opaque
+            && matches!(format, ColorFormat::RGB565 | ColorFormat::RGB565Swapped);
+        let swapped = format == ColorFormat::RGB565Swapped;
+        let packed_565 = pack_565(color, swapped);
+        let src_le_565 = crate::render::math::rgb565_pack(color.r, color.g, color.b);
+        let stride = target.stride();
         let inner = Rect::new(area.x + bw, area.y + bw, inner_w, inner_h);
         let has_inner = inner_w > Fixed::ZERO && inner_h > Fixed::ZERO;
         let inner_x0 = inner.x.ceil().to_int().clamp(px_x0, px_x1);
@@ -327,12 +450,33 @@ impl SwRenderer<'_> {
                         None => base_opa,
                     };
                     if final_opa > 0 {
-                        target.blend_pixel(
-                            Fixed::from_int(px),
-                            Fixed::from_int(py),
-                            color,
-                            final_opa,
-                        );
+                        if use_565_direct {
+                            let a = ((u16::from(color.a) * u16::from(final_opa)) / 255) as u8;
+                            if a > 0 {
+                                let off = py as usize * stride + px as usize * 2;
+                                let pixels = target.bytes_mut();
+                                if a == 255 {
+                                    pixels[off] = packed_565[0];
+                                    pixels[off + 1] = packed_565[1];
+                                } else if fast_blend_565 {
+                                    blend_565_pixel_fast_packed(
+                                        &mut pixels[off..off + 2],
+                                        src_le_565,
+                                        a,
+                                        swapped,
+                                    );
+                                } else {
+                                    blend_565_pixel(&mut pixels[off..off + 2], color, a, swapped);
+                                }
+                            }
+                        } else {
+                            target.blend_pixel(
+                                Fixed::from_int(px),
+                                Fixed::from_int(py),
+                                color,
+                                final_opa,
+                            );
+                        }
                     }
                 }
             }

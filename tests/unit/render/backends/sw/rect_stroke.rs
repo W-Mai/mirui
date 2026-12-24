@@ -265,3 +265,85 @@ fn aligned_rounded_borders_match_ring_formula_across_formats_clips_and_zero_allo
         }
     }
 }
+
+#[test]
+fn analytic_circle_border_is_orthogonal_and_honors_all_guards() {
+    use crate::render::SwQuality;
+    let color = Color::rgba(40, 210, 160, 220);
+    let clip = Rect::new(0, 0, 64, 64);
+
+    // 1. Orthogonality: `STANDARD.with_snap_pixels(true)` does NOT enable analytic_circle_border
+    //    or fast_blend_565; only explicit flags change them.
+    let q_snap = SwQuality::STANDARD.with_snap_pixels(true);
+    assert!(!q_snap.fast_blend_565);
+    assert!(!q_snap.analytic_circle_border);
+    assert!(SwQuality::CRISP.fast_blend_565);
+    assert!(SwQuality::CRISP.analytic_circle_border);
+
+    // 2. Circle stroke with `analytic_circle_border = true` matches exact `draw_analytic_circle_ring`.
+    let area = Rect::new(8, 8, 48, 48);
+    let bw = Fixed::from_int(4);
+    let mut actual_buf = alloc::vec![0x12u8; 64 * 64 * 2];
+    let mut expected_buf = actual_buf.clone();
+    let mut actual =
+        SwRenderer::new(Texture::new(&mut actual_buf, 64, 64, ColorFormat::RGB565Swapped).unwrap());
+    actual.rasterizer.quality = SwQuality::STANDARD.with_analytic_circle_border(true);
+    actual.stroke_rect_inner(&area, &clip, bw, &color, Fixed::from_int(24), 200);
+
+    let mut expected = SwRenderer::new(
+        Texture::new(&mut expected_buf, 64, 64, ColorFormat::RGB565Swapped).unwrap(),
+    );
+    expected.rasterizer.quality = SwQuality::STANDARD.with_analytic_circle_border(true);
+    let eff_opa = ((u16::from(color.a) * 200u16) / 255) as u8;
+    expected.draw_analytic_circle_ring(
+        Point::new(32, 32),
+        Fixed::from_int(24),
+        Fixed::from_int(20),
+        clip,
+        &color,
+        eff_opa,
+    );
+    assert_eq!(
+        actual.target.read_pixels().unwrap().bytes(),
+        expected.target.read_pixels().unwrap().bytes()
+    );
+
+    // 3. Guard rejections: odd Q24.8 diameter, `bw >= r`, and non-square pill must fall back to ring formula.
+    for (bad_area, bad_r, bad_bw) in [
+        (
+            Rect::new(
+                Fixed::from_int(8),
+                Fixed::from_int(8),
+                Fixed::from_bits(48 * 256 + 1),
+                Fixed::from_bits(48 * 256 + 1),
+            ),
+            Fixed::from_int(30),
+            Fixed::from_int(4),
+        ),
+        (
+            Rect::new(8, 8, 48, 48),
+            Fixed::from_int(24),
+            Fixed::from_int(24),
+        ),
+        (
+            Rect::new(8, 8, 48, 32),
+            Fixed::from_int(16),
+            Fixed::from_int(4),
+        ),
+    ] {
+        let mut a_buf = alloc::vec![0x22u8; 64 * 64 * 2];
+        let mut b_buf = a_buf.clone();
+        let mut r_analytic =
+            SwRenderer::new(Texture::new(&mut a_buf, 64, 64, ColorFormat::RGB565Swapped).unwrap());
+        r_analytic.rasterizer.quality = SwQuality::STANDARD.with_analytic_circle_border(true);
+        r_analytic.stroke_rect_inner(&bad_area, &clip, bad_bw, &color, bad_r, 200);
+
+        let mut r_std =
+            SwRenderer::new(Texture::new(&mut b_buf, 64, 64, ColorFormat::RGB565Swapped).unwrap());
+        r_std.stroke_rect_inner(&bad_area, &clip, bad_bw, &color, bad_r, 200);
+        assert_eq!(
+            r_analytic.target.read_pixels().unwrap().bytes(),
+            r_std.target.read_pixels().unwrap().bytes()
+        );
+    }
+}

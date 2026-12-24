@@ -1,5 +1,6 @@
 use super::{
-    AlphaMode, ColorFormat, blend_565_pixel, blend_straight_source_over, pack_565, pixel_offset,
+    AlphaMode, COV4_A5, ColorFormat, blend_565_pixel, blend_565_pixel_fast, blend_565_span_fast,
+    blend_565_u16_fast_a5, blend_straight_source_over, pack_565, pixel_offset,
 };
 use crate::render::command::CompositeMode;
 use crate::render::scratch::{PlaneLayout, PlaneRequirements};
@@ -309,4 +310,148 @@ fn proof_texture_copy_region_from_bounds_and_padding_safe() {
         3 => verify_copy_region_pair::<1, 1>(),
         _ => verify_copy_region_pair::<2, 2>(),
     }
+}
+
+#[inline]
+fn assert_within_one_of_floor_div(actual: u32, num: u32, den: u32) {
+    // Equivalent to `actual.abs_diff(num / den) <= 1` without a SAT divider circuit:
+    // `q = floor(num / den)` satisfies `den * q <= num < den * (q + 1)`, so
+    // `q - 1 <= actual <= q + 1` iff `(actual == 0 || den * (actual - 1) <= num) && num < den * (actual + 2)`.
+    if actual > 0 {
+        assert!(den * (actual - 1) <= num);
+    }
+    assert!(num < den * (actual + 2));
+}
+
+#[kani::proof]
+fn proof_blend_565_fast_invariants_and_exact_bounds() {
+    let dst_le: u16 = kani::any();
+    let src_le: u16 = kani::any();
+    let alpha: u8 = kani::any();
+    let a5 = (u32::from(alpha) + 4) >> 3;
+
+    // Endpoints and identity.
+    assert_eq!(blend_565_u16_fast_a5(dst_le, src_le, 0), dst_le);
+    assert_eq!(blend_565_u16_fast_a5(dst_le, src_le, 32), src_le);
+    assert_eq!(blend_565_u16_fast_a5(dst_le, dst_le, a5), dst_le);
+
+    let out = blend_565_u16_fast_a5(dst_le, src_le, a5);
+    let (dr, dg, db) = (
+        u32::from((dst_le >> 11) & 0x1F),
+        u32::from((dst_le >> 5) & 0x3F),
+        u32::from(dst_le & 0x1F),
+    );
+    let (sr, sg, sb) = (
+        u32::from((src_le >> 11) & 0x1F),
+        u32::from((src_le >> 5) & 0x3F),
+        u32::from(src_le & 0x1F),
+    );
+    let (or, og, ob) = (
+        u32::from((out >> 11) & 0x1F),
+        u32::from((out >> 5) & 0x3F),
+        u32::from(out & 0x1F),
+    );
+
+    // 1. Exact 565-domain rounded reference: <= 1 LSB across all 3 channels.
+    let a = u32::from(alpha);
+    let inv = 255 - a;
+    assert_within_one_of_floor_div(or, sr * a + dr * inv + 127, 255);
+    assert_within_one_of_floor_div(og, sg * a + dg * inv + 127, 255);
+    assert_within_one_of_floor_div(ob, sb * a + db * inv + 127, 255);
+
+    // 2. Monotonicity between two alpha steps.
+    let a5_hi: u32 = kani::any();
+    kani::assume(a5_hi >= a5 && a5_hi <= 32);
+    let out_hi = blend_565_u16_fast_a5(dst_le, src_le, a5_hi);
+    let (or_hi, og_hi, ob_hi) = (
+        u32::from((out_hi >> 11) & 0x1F),
+        u32::from((out_hi >> 5) & 0x3F),
+        u32::from(out_hi & 0x1F),
+    );
+    if sr >= dr {
+        assert!(or <= or_hi && or_hi <= sr);
+    } else {
+        assert!(sr <= or_hi && or_hi <= or);
+    }
+    if sg >= dg {
+        assert!(og <= og_hi && og_hi <= sg);
+    } else {
+        assert!(sg <= og_hi && og_hi <= og);
+    }
+    if sb >= db {
+        assert!(ob <= ob_hi && ob_hi <= sb);
+    } else {
+        assert!(sb <= ob_hi && ob_hi <= ob);
+    }
+}
+
+#[kani::proof]
+fn proof_blend_565_fast_matches_8bit_error_bounds() {
+    let dst_le: u16 = kani::any();
+    let src_le: u16 = kani::any();
+    let alpha: u8 = kani::any();
+    let a5 = (u32::from(alpha) + 4) >> 3;
+
+    let out = blend_565_u16_fast_a5(dst_le, src_le, a5);
+    let (or, og, ob) = (
+        u32::from((out >> 11) & 0x1F),
+        u32::from((out >> 5) & 0x3F),
+        u32::from(out & 0x1F),
+    );
+
+    // 8-bit truncating blend_565_pixel bound: R,B <= 1 LSB, G <= 2 LSB.
+    let (sr8, sg8, sb8) = crate::render::math::rgb565_unpack(src_le);
+    let mut ref_px = dst_le.to_le_bytes();
+    blend_565_pixel(&mut ref_px, &Color::rgb(sr8, sg8, sb8), alpha, false);
+    let ref_le = u16::from_le_bytes(ref_px);
+    let (rr, rg, rb) = (
+        u32::from((ref_le >> 11) & 0x1F),
+        u32::from((ref_le >> 5) & 0x3F),
+        u32::from(ref_le & 0x1F),
+    );
+    assert!(or.abs_diff(rr) <= 1);
+    assert!(og.abs_diff(rg) <= 2);
+    assert!(ob.abs_diff(rb) <= 1);
+}
+
+#[kani::proof]
+#[kani::unwind(5)]
+fn proof_blend_565_span_fast_and_cov4_table_exact() {
+    let swapped: bool = kani::any();
+    let color = any_color();
+    let alpha: u8 = kani::any();
+    let mut span_buf: [u8; 4] = kani::any();
+    let mut pixel_buf = span_buf;
+
+    blend_565_span_fast(&mut span_buf, &color, alpha, swapped);
+    blend_565_pixel_fast(&mut pixel_buf[0..2], &color, alpha, swapped);
+    blend_565_pixel_fast(&mut pixel_buf[2..4], &color, alpha, swapped);
+    assert_eq!(span_buf[0], pixel_buf[0]);
+    assert_eq!(span_buf[1], pixel_buf[1]);
+    assert_eq!(span_buf[2], pixel_buf[2]);
+    assert_eq!(span_buf[3], pixel_buf[3]);
+
+    let n: usize = kani::any();
+    kani::assume(n < 16);
+    assert_eq!(COV4_A5[n], ((n as u32) * 17 + 4) >> 3);
+    let dst_le: u16 = kani::any();
+    let src_le: u16 = kani::any();
+    let out = blend_565_u16_fast_a5(dst_le, src_le, COV4_A5[n]);
+    let n32 = n as u32;
+    let inv15 = 15 - n32;
+    assert_within_one_of_floor_div(
+        u32::from((out >> 11) & 0x1F),
+        u32::from((src_le >> 11) & 0x1F) * n32 + u32::from((dst_le >> 11) & 0x1F) * inv15 + 7,
+        15,
+    );
+    assert_within_one_of_floor_div(
+        u32::from((out >> 5) & 0x3F),
+        u32::from((src_le >> 5) & 0x3F) * n32 + u32::from((dst_le >> 5) & 0x3F) * inv15 + 7,
+        15,
+    );
+    assert_within_one_of_floor_div(
+        u32::from(out & 0x1F),
+        u32::from(src_le & 0x1F) * n32 + u32::from(dst_le & 0x1F) * inv15 + 7,
+        15,
+    );
 }

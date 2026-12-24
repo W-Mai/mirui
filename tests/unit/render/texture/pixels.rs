@@ -145,3 +145,63 @@ fn shared_565_helpers_match_scalar_blending_in_both_byte_orders() {
         }
     }
 }
+
+#[test]
+fn fast_565_swar_matches_invariants_bounds_and_span_parity() {
+    for (n, &entry) in COV4_A5.iter().enumerate() {
+        assert_eq!(entry, ((n as u32) * 17 + 4) >> 3);
+    }
+
+    for swapped in [false, true] {
+        for color in [
+            Color::rgb(0, 0, 0),
+            Color::rgb(255, 255, 255),
+            Color::rgb(213, 142, 77),
+            Color::rgb(17, 250, 231),
+        ] {
+            for alpha in [0u8, 1, 3, 4, 17, 64, 127, 128, 192, 251, 252, 254, 255] {
+                let mut span_buf = [0u8; 34];
+                for (i, b) in span_buf.iter_mut().enumerate() {
+                    *b = (i as u8).wrapping_mul(53).wrapping_add(11);
+                }
+                let mut per_px = span_buf;
+                blend_565_span_fast(&mut span_buf, &color, alpha, swapped);
+                for chunk in per_px.chunks_exact_mut(2) {
+                    blend_565_pixel_fast(chunk, &color, alpha, swapped);
+                }
+                assert_eq!(span_buf, per_px, "swapped={swapped} alpha={alpha}");
+
+                // Verify identity and 8-bit error bounds against exact RGB565 blend.
+                let src_le = crate::render::math::rgb565_pack(color.r, color.g, color.b);
+                let a5 = (u32::from(alpha) + 4) >> 3;
+                assert_eq!(blend_565_u16_fast_a5(src_le, src_le, a5), src_le);
+                assert_eq!(blend_565_u16_fast_a5(0x5A5A, src_le, 0), 0x5A5A);
+                assert_eq!(blend_565_u16_fast_a5(0x5A5A, src_le, 32), src_le);
+
+                for dst_le in [0x0000u16, 0x001F, 0x07E0, 0xF800, 0x7BEF, 0xFFFF] {
+                    let mut fast_px = if swapped {
+                        dst_le.to_be_bytes()
+                    } else {
+                        dst_le.to_le_bytes()
+                    };
+                    let mut exact_px = fast_px;
+                    blend_565_pixel_fast(&mut fast_px, &color, alpha, swapped);
+                    blend_565_pixel(&mut exact_px, &color, alpha, swapped);
+                    let f = if swapped {
+                        u16::from_be_bytes(fast_px)
+                    } else {
+                        u16::from_le_bytes(fast_px)
+                    };
+                    let e = if swapped {
+                        u16::from_be_bytes(exact_px)
+                    } else {
+                        u16::from_le_bytes(exact_px)
+                    };
+                    assert!(((f >> 11) & 0x1F).abs_diff((e >> 11) & 0x1F) <= 1);
+                    assert!(((f >> 5) & 0x3F).abs_diff((e >> 5) & 0x3F) <= 2);
+                    assert!((f & 0x1F).abs_diff(e & 0x1F) <= 1);
+                }
+            }
+        }
+    }
+}

@@ -174,6 +174,7 @@ fn span_accelerated_arc_is_bit_exact_with_analytic_reference_across_boundary_cas
         (ColorFormat::RGBA8888, AlphaMode::Opaque),
         (ColorFormat::RGBA8888, AlphaMode::Blend),
         (ColorFormat::RGB565, AlphaMode::Opaque),
+        (ColorFormat::RGB565Swapped, AlphaMode::Opaque),
     ] {
         for &(name, center, r, start, end, width, opa) in cases {
             let mut tex = Texture::owned(64, 64, format).unwrap();
@@ -208,6 +209,7 @@ fn span_accelerated_arc_is_bit_exact_with_analytic_reference_across_boundary_cas
                 &Transform::IDENTITY,
                 Fixed::from_f32(width),
                 true,
+                false,
             )
             .expect("case must use analytic geometry");
             let effective_opa = ((color.a as u16 * opa as u16) / 255) as u8;
@@ -320,5 +322,89 @@ fn clip_mask_and_non_uniform_scale_and_overwide_arc_fall_back_cleanly() {
             .bytes()
             .iter()
             .any(|&b| b != 0)
+    );
+}
+
+#[test]
+fn non_aa_reflex_and_large_circles_match_exact_geometry_without_aa_bleed() {
+    use crate::render::SwQuality;
+    let color = Color::rgb(240, 120, 40);
+    let clip = Rect::new(0, 0, 128, 128);
+
+    // 1. Reflex arc with `arc_aa = false` must NOT write any AA fringe pixels (fixes missing `geom.aa &&`).
+    let bg = Color::rgb(16, 24, 36);
+    let mut tex = Texture::owned(128, 128, ColorFormat::RGB565Swapped).unwrap();
+    {
+        let mut px = tex.pixels_mut().unwrap();
+        fill_axis_aligned(&mut px, 0, 0, 128, 128, &bg, 255);
+    }
+    let mut sw = SwRenderer::new(tex);
+    sw.rasterizer.quality = SwQuality::STANDARD.with_arc_aa(false);
+    sw.draw_arc(
+        Point::new(64, 64),
+        Fixed::from_int(40),
+        Fixed::from_int(20),
+        Fixed::from_int(290),
+        &clip,
+        Fixed::from_int(6),
+        &color,
+        255,
+    );
+    let bg_px = pack_565(&bg, true);
+    let fg_px = pack_565(&color, true);
+    let bytes = sw.target.read_pixels().unwrap();
+    let mut fg_count = 0usize;
+    for chunk in bytes.bytes().chunks_exact(2) {
+        assert!(
+            chunk == bg_px || chunk == fg_px,
+            "non-AA reflex arc wrote partial AA pixel {chunk:?}"
+        );
+        if chunk == fg_px {
+            fg_count += 1;
+        }
+    }
+    assert!(fg_count > 100);
+
+    // 2. Large circle ring (mid-band monotonic cursor) matches exact per-pixel reference bit-for-bit.
+    let mut big_tex = Texture::owned(128, 128, ColorFormat::RGB565Swapped).unwrap();
+    {
+        let mut px = big_tex.pixels_mut().unwrap();
+        fill_axis_aligned(&mut px, 0, 0, 128, 128, &bg, 255);
+    }
+    let mut big_sw = SwRenderer::new(big_tex);
+    big_sw.draw_arc(
+        Point::new(64, 64),
+        Fixed::from_int(48),
+        Fixed::ZERO,
+        Fixed::from_int(360),
+        &Rect::new(10, 8, 108, 112),
+        Fixed::from_int(8),
+        &color,
+        200,
+    );
+    let geom = prepare_arc_geometry(
+        Point::new(64, 64),
+        Fixed::from_int(48),
+        Fixed::ZERO,
+        Fixed::from_int(360),
+        &Transform::IDENTITY,
+        Fixed::from_int(8),
+        true,
+        false,
+    )
+    .unwrap();
+    let expected = render_reference_analytic(
+        128,
+        128,
+        ColorFormat::RGB565Swapped,
+        AlphaMode::Opaque,
+        &geom,
+        Rect::new(10, 8, 108, 112),
+        &color,
+        200,
+    );
+    assert_eq!(
+        big_sw.target.read_pixels().unwrap().bytes(),
+        expected.as_slice()
     );
 }
