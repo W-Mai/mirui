@@ -106,6 +106,43 @@ export const SUBMETRIC_META = Object.freeze({
   simd_ext_blend: { zh: 'SIMD · 外置内存混合', en: 'SIMD · External RAM Blend' },
 });
 
+export const BENCH_SHORT_META = Object.freeze({
+  scene_orbit_cockpit: { zh: '仪表卡片 · 波形脏区', en: 'Cards · Waveform Dirty' },
+  scene_chrono_dial: { zh: '60 刻度 · SDF 指针', en: '60 Ticks · SDF Dial' },
+  scene_media_console: { zh: '列表 · 弹窗尾延迟', en: 'List · Modal P99' },
+  scene_glass_3d_stage: { zh: '毛玻璃 · 3D 展台', en: 'Glass · 3D Stage' },
+  cap_rect_fill_blend: { zh: '纯色 · 混合 · 圆角', en: 'Fill · Alpha · Border' },
+  cap_lines_polylines: { zh: '抗锯齿直线 · 折线', en: 'AA Lines · Polyline' },
+  cap_arcs_circles: { zh: '解析圆弧 · 刻度环', en: 'Analytic Arcs · Rings' },
+  cap_vector_paths: { zh: '贝塞尔 · AET 扫线', en: 'Bezier · AET Raster' },
+  cap_image_blit: { zh: '1:1 · 九宫格 · I4', en: '1:1 · 9-Slice · I4' },
+  cap_image_rotate_scale: { zh: '2D 旋转 · 缩放采样', en: '2D Rotate · Scale' },
+  cap_transform_3d: { zh: '3D 透视投影', en: '3D Projective' },
+  cap_text_layout: { zh: '动态折行 · 缓存', en: 'Reflow · Cache' },
+  cap_glyph_render: { zh: '4-bit 位图 · SDF', en: '4-bit · SDF Glyphs' },
+  cap_flex_relayout: { zh: '5 层 Flexbox 重排', en: '5-Level Flexbox' },
+  cap_dirty_and_hit_floor: { zh: '局部脏区 · 命中', en: 'Dirty Prune · Hit' },
+  cap_scroll_lazylist: { zh: '列表滚动 · 复用', en: 'Scroll · Pool Reuse' },
+  cap_offscreen_effects: { zh: '离屏模糊 · 投影', en: 'Blur · Drop Shadow' },
+  core_ecs_iter_mutate: { zh: '多组件迭代变更', en: 'Query Iterate', icon: 'grid' },
+  core_ecs_spawn_despawn: { zh: '实体创建销毁周转', en: 'Spawn / Despawn', icon: 'nodes' },
+  core_reactive_graph: { zh: '响应式依赖图传播', en: 'Diamond DAG', icon: 'dag' },
+  core_event_and_anim: { zh: '64 路弹簧 · 事件', en: 'Springs · Events', icon: 'pulse' },
+  diag_memory_wall: { zh: '片上 / 外置 / SIMD', en: 'SRAM · Ext · SIMD', icon: 'memory' },
+  vm_parity_vector_paths: { zh: '矢量路径字节码对照', en: 'Vector VM Parity' },
+  vm_parity_orbit_cockpit: { zh: '座舱中控字节码对照', en: 'Cockpit VM Parity' },
+});
+
+export function getBenchmarkTag(id, isZh) {
+  const meta = BENCH_SHORT_META[id];
+  if (!meta) return '';
+  return isZh ? meta.zh : meta.en;
+}
+
+export function getBenchmarkIcon(id) {
+  return BENCH_SHORT_META[id]?.icon || 'grid';
+}
+
 export const HW_KEY_LABELS = Object.freeze({
   cpu: { zh: '处理器', en: 'CPU' },
   ram: { zh: '内存', en: 'RAM' },
@@ -203,14 +240,21 @@ export function formatTierScore(score, tierId) {
   return prefix ? `${prefix}-${Math.round(Number(score))}` : `${Math.round(Number(score))}`;
 }
 
+export function getLayerQualityMode(layer) {
+  return layer?.qualityMode === 'crisp' ? 'crisp' : 'standard';
+}
+
 /**
- * Picks a device profile's single OPTIMAL (highest-score) layer for a given viewport tier.
- * Used exclusively by overview leaderboards so readers immediately see each device's best
- * tuned performance without unoptimized baseline noise.
+ * Picks a device profile's single OPTIMAL (highest-score) layer for a given viewport tier
+ * and rendering quality mode (`standard` | `crisp`).
+ * Standard mode strictly excludes Crisp layers so `mirui Score v1` comparisons remain apples-to-apples.
  */
-export function getBestLayerForTier(profile, tierId) {
+export function getBestLayerForTier(profile, tierId, qualityMode = 'standard') {
   if (!profile || !Array.isArray(profile.layers)) return null;
-  const matching = profile.layers.filter((l) => l.tier === tierId);
+  const targetMode = qualityMode === 'crisp' ? 'crisp' : 'standard';
+  const matching = profile.layers.filter(
+    (l) => l.tier === tierId && getLayerQualityMode(l) === targetMode,
+  );
   if (matching.length === 0) return null;
   return matching.reduce((best, cur) => {
     const bestScore = Number(best.scorecard?.totalScore || 0);
@@ -262,9 +306,17 @@ export function groupLayersByTier(registry, profile) {
   });
 
   return orderedTiers.map((tier) => {
-    const layers = byTier.get(tier);
-    const baseline = layers[0] || null;
-    const defaultLayer = getBestLayerForTier(profile, tier) || layers[layers.length - 1];
+    const rawLayers = byTier.get(tier);
+    // Keep Standard tuning steps first in recorded order, then Crisp preset(s).
+    const layers = [
+      ...rawLayers.filter((l) => getLayerQualityMode(l) !== 'crisp'),
+      ...rawLayers.filter((l) => getLayerQualityMode(l) === 'crisp'),
+    ];
+    const baseline = layers.find((l) => getLayerQualityMode(l) === 'standard') || layers[0] || null;
+    const defaultLayer =
+      getBestLayerForTier(profile, tier, 'standard') ||
+      getBestLayerForTier(profile, tier, 'crisp') ||
+      layers[layers.length - 1];
     const maxScore = Math.max(1, ...layers.map((l) => Number(l.scorecard?.totalScore || 0)));
     return {
       tier,
@@ -277,14 +329,16 @@ export function groupLayersByTier(registry, profile) {
       layers: layers.map((layer, index) => {
         const baseScore = Number(baseline?.scorecard?.totalScore || 0);
         const curScore = Number(layer.scorecard?.totalScore || 0);
+        const isBaseline = baseline ? layer.id === baseline.id : index === 0;
         const deltaPct =
-          index > 0 && baseScore > 0 && curScore > 0
+          !isBaseline && baseScore > 0 && curScore > 0
             ? ((curScore - baseScore) / baseScore) * 100
             : null;
         return {
           ...layer,
           stepIndex: index + 1,
-          isBaseline: index === 0,
+          isBaseline,
+          isCrisp: getLayerQualityMode(layer) === 'crisp',
           deltaPct,
           barPct: Math.min(100, Math.max(12, (curScore / maxScore) * 100)),
         };
@@ -307,14 +361,28 @@ export function getDefaultLayer(profile, preferredLayerId = '') {
 
 export function getBaselineLayer(profile, activeLayer) {
   if (!profile || !activeLayer || !Array.isArray(profile.layers)) return null;
-  const firstSameTier = profile.layers.find((l) => l.tier === activeLayer.tier);
+  const firstSameTier =
+    profile.layers.find(
+      (l) => l.tier === activeLayer.tier && getLayerQualityMode(l) === 'standard',
+    ) || profile.layers.find((l) => l.tier === activeLayer.tier);
   if (!firstSameTier || firstSameTier.id === activeLayer.id) return null;
   return firstSameTier;
 }
 
-export function expectedGoldenHash(spec, tierId, quadAaMode = 'std-sdf') {
+export function expectedGoldenHash(
+  spec,
+  tierId,
+  quadAaMode = 'std-sdf',
+  qualityMode = 'standard',
+) {
   const tierInfo = spec?.tiers?.[tierId];
   if (!tierInfo) return null;
+  if (qualityMode === 'crisp') {
+    if (quadAaMode === 'none' && tierInfo.goldenFbHashCrispNoQuadAa) {
+      return tierInfo.goldenFbHashCrispNoQuadAa;
+    }
+    return tierInfo.goldenFbHashCrisp || tierInfo.goldenFbHash || null;
+  }
   if (quadAaMode === 'nostd-2x2' && tierInfo.goldenFbHashNoStd) {
     return tierInfo.goldenFbHashNoStd;
   }
@@ -408,24 +476,30 @@ export function buildRowsForLayer(registry, profile, layer, tabId = 'all') {
       const avgUs = Number(res.timing?.avgUs || 0);
       const speedup =
         baseAvgUs !== null && baseAvgUs > 0 && avgUs > 0 ? baseAvgUs / avgUs : null;
+      const qualityMode = getLayerQualityMode(layer);
       const expectedHash = spec?.visual
-        ? expectedGoldenHash(spec, layer.tier, layer.quadAaMode)
+        ? expectedGoldenHash(spec, layer.tier, layer.quadAaMode, qualityMode)
         : null;
       const hashVerified = !spec?.visual || (expectedHash !== null && res.fbHash === expectedHash);
       const scoreItem = scoreItemById.get(res.id) || null;
       const memoryWall = res.id === 'diag_memory_wall' ? buildMemoryWallMatrix(res.submetrics) : null;
+      const pngStandard = tierInfo.png || null;
+      const pngCrisp = tierInfo.pngCrisp || null;
 
       return {
         id: res.id,
         category: res.category,
         tier: layer.tier,
+        qualityMode,
         spec,
         result: res,
         scoreItem,
         baselineAvgUs: baseAvgUs,
         baselineFps: baseRes?.timing?.fps ?? null,
         speedup,
-        png: tierInfo.png || null,
+        png: qualityMode === 'crisp' && pngCrisp ? pngCrisp : pngStandard,
+        pngStandard,
+        pngCrisp,
         dirtyRects: res.dirty?.rects?.length ? res.dirty.rects : tierInfo.dirtyRects || [],
         expectedHash,
         hashVerified,
@@ -460,16 +534,28 @@ export function buildSectionedRows(registry, profile, layer, tabId = 'all') {
  */
 export function buildTierLeaderboard(
   registry,
-  { family = '', includeHost = false, explicitIds = null, selectedTier = '' } = {},
+  {
+    family = '',
+    includeHost = false,
+    explicitIds = null,
+    selectedTier = '',
+    qualityMode = 'standard',
+  } = {},
 ) {
   const profiles = resolveOverviewProfiles(registry, { family, includeHost, explicitIds });
   const hasHostProfile =
     !family &&
     !(Array.isArray(explicitIds) && explicitIds.length > 0) &&
     (registry?.deviceProfiles || []).some((p) => p.family === 'host');
+  const hasCrispMode = profiles.some((p) =>
+    (p.layers || []).some((l) => getLayerQualityMode(l) === 'crisp'),
+  );
+  const activeQualityMode = qualityMode === 'crisp' && hasCrispMode ? 'crisp' : 'standard';
 
   const tierStats = TIER_ORDER.map((tier) => {
-    const supported = profiles.filter((p) => Boolean(getBestLayerForTier(p, tier)));
+    const supported = profiles.filter((p) =>
+      Boolean(getBestLayerForTier(p, tier, activeQualityMode)),
+    );
     return {
       tier,
       meta: getTierMeta(registry, tier),
@@ -488,7 +574,15 @@ export function buildTierLeaderboard(
     : defaultTier;
 
   const entries = profiles.map((profile) => {
-    const bestLayer = getBestLayerForTier(profile, activeTier);
+    const standardLayer = getBestLayerForTier(profile, activeTier, 'standard');
+    const crispLayer = getBestLayerForTier(profile, activeTier, 'crisp');
+    const bestLayer = activeQualityMode === 'crisp' ? crispLayer : standardLayer;
+    const standardScore = Number(standardLayer?.scorecard?.totalScore || 0);
+    const crispScore = Number(crispLayer?.scorecard?.totalScore || 0);
+    const crispDeltaPct =
+      standardScore > 0 && crispScore > 0
+        ? ((crispScore - standardScore) / standardScore) * 100
+        : null;
     return {
       profileId: profile.profileId,
       family: profile.family,
@@ -500,6 +594,9 @@ export function buildTierLeaderboard(
       layer: bestLayer,
       score: Number(bestLayer?.scorecard?.totalScore || 0),
       stability: Number(bestLayer?.scorecard?.stability || 0),
+      standardScore: standardScore || null,
+      crispScore: crispScore || null,
+      crispDeltaPct,
       byId: new Map((bestLayer?.results || []).map((r) => [r.id, r])),
     };
   });
@@ -550,9 +647,13 @@ export function buildTierLeaderboard(
         };
       });
       const maxFps = Math.max(60, ...bars.map((b) => b.fps));
+      const tierInfo = spec?.tiers?.[activeTier] || {};
+      const pngStandard = tierInfo.png || null;
+      const pngCrisp = tierInfo.pngCrisp || null;
       return {
         id,
         spec,
+        png: activeQualityMode === 'crisp' && pngCrisp ? pngCrisp : pngStandard,
         maxFps,
         line30Pct: (30 / maxFps) * 100,
         line60Pct: (60 / maxFps) * 100,
@@ -594,10 +695,19 @@ export function buildTierLeaderboard(
       vsFastest:
         fastestUs !== null && c.avgUs !== null && c.avgUs > 0 ? c.avgUs / fastestUs : null,
     }));
+    const tierInfo = spec?.tiers?.[activeTier] || {};
+    const pngStandard = tierInfo.png || null;
+    const pngCrisp = tierInfo.pngCrisp || null;
     return {
       id,
       category: spec?.category || cells.find((c) => c.result)?.result?.category || '',
       spec,
+      png: activeQualityMode === 'crisp' && pngCrisp ? pngCrisp : pngStandard,
+      pngStandard,
+      pngCrisp,
+      dirtyRects: tierInfo.dirtyRects || [],
+      snippet: spec?.snippet || '',
+      sourceFile: spec?.sourceFile || '',
       cells,
     };
   });
@@ -605,6 +715,8 @@ export function buildTierLeaderboard(
   return {
     totalDiscoveredDevices: profiles.length,
     hasHostProfile,
+    hasCrispMode,
+    activeQualityMode,
     tierStats,
     activeTier,
     activeTierMeta: getTierMeta(registry, activeTier),

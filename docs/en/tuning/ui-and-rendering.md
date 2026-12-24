@@ -106,3 +106,31 @@ Never run a per-pixel byte-swap or R/B channel-swap loop inside `Surface::flush(
 
 > [!NOTE]
 > Avoid attaching unnecessary runtime transforms (`WidgetTransform`) or full-page `OffscreenRender` to root containers on large UI trees; doing so disqualifies leaf updates from the `PaintOnly` coverage path and widens per-frame `seed_prev` walks.
+
+---
+
+## 6. Embedded Crisp Profile: 1:1 Multi-Strike `A4` Fonts + `SwQuality::CRISP` {#embedded-crisp}
+
+The default Standard profile (`SwQuality::STANDARD` + single-strike font scaling + `quad-aa`) preserves full sub-pixel anti-aliasing across every primitive. On small- and mid-size embedded panels (`128×128` to `360×360`), combining three minimal-visual-loss switches unlocks an additional **+21% to +33%** total score—while making small UI text visibly *sharper*:
+
+```rust
+use mirui::render::{SwQuality, SwRendererFactory};
+
+// Enable SwQuality::CRISP: integer pixel snapping + 1× centered path scanlines,
+// while preserving smooth analytic circular arc anti-aliasing.
+let renderer_factory = SwRendererFactory::new().with_quality(SwQuality::CRISP);
+```
+
+1. **Bake exact 1:1 multi-strike `A4` bitmap fonts for your UI sizes (largest win *and* sharper text)**:
+   - Scaling a single `16 px` bitmap strike down to `9–14 px` triggers per-pixel bilinear filtering, which is both slower and softer.
+   - Baking exact `8..=16 px` 4-bit anti-aliased (`A4`) strikes into a `MIRX` font hits `SwRenderer`'s exact 1:1 `RGB565`/`RGB565Swapped` fast loop—speeding up text and scrollable lists by **`2.17×` to `2.24×`** on ESP32-S3 (`+16.3%` total score by itself) while rendering crisper glyphs.
+   - **Avoid dropping to auto-thresholded 1-bit (`A1`) strikes**: `A1` adds only `+1.9%` over 1:1 `A4` while visibly breaking thin stems at `8–11 px`.
+2. **Use `SwQuality::CRISP` (`snap_pixels = true`, `path_aa = false`, `arc_aa = true`)**:
+   - `snap_pixels = true` snaps axis-aligned fills and blits to physical integer pixels, skipping fractional resampling (`+3.3%` overall, sharper icons).
+   - `path_aa = false` switches polygon AET filling from 4× sub-scanlines to zero-buffer 1× centered solid spans, accelerating lines and vector paths by **`+43%` to `+59%`**.
+   - **Keep `arc_aa = true`**: disabling arc AA adds only `+1.1%` overall while noticeably breaking thin `1–2 px` dial rings.
+3. **Disable `quad-aa` (`default-features = false`) when rotated sprite borders do not need edge AA**:
+   - Accelerates rotated 2D sprites by **`1.94×`** on ESP32-S3 (`3.4 → 6.6 FPS`) with zero visual effect on cards, text, icons, or arcs.
+
+> [!TIP]
+> Toggle **Standard / Embedded Crisp** in the benchmark explorer to inspect full real-hardware results for every chip (ESP32-S3 `E-184 → E-244` `+32.6%` / `C-621 → C-782` `+26.0%`, ESP32-C3 `C-412 → C-497` `+20.6%`), and expand any row to toggle between **Std** and **Crisp** real framebuffer screenshots.

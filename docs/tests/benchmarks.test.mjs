@@ -14,6 +14,7 @@ import {
   getBaselineLayer,
   getBestLayerForTier,
   getDefaultLayer,
+  getLayerQualityMode,
   getProfile,
   getSubmetricLabel,
   groupLayersByTier,
@@ -33,7 +34,7 @@ const rawDocs = readdirSync(DATA_DIR)
 const REGISTRY = createBenchmarkRegistry(rawDocs);
 
 describe('dynamic benchmark registry & data integrity', () => {
-  test('scenes.json catalog has 24 benchmarks, non-empty snippets, and all 57 golden PNGs on disk', () => {
+  test('scenes.json catalog has 24 benchmarks, non-empty snippets, and all 114 Standard + Crisp golden PNGs on disk', () => {
     const catalog = REGISTRY.catalog;
     expect(catalog.schemaVersion).toBe(1);
     expect(catalog.scoreVersion).toBe(1);
@@ -54,14 +55,18 @@ describe('dynamic benchmark registry & data integrity', () => {
           const info = bench.tiers[tier];
           expect(info).toBeDefined();
           expect(info.goldenFbHash).toMatch(/^[0-9a-f]{16}$/);
+          expect(info.goldenFbHashCrisp).toMatch(/^[0-9a-f]{16}$/);
           expect(info.png).toBe(`/benchmarks/${tier}/${bench.id}.png`);
-          const absPng = resolve(PUBLIC_DIR, info.png.replace(/^\//, ''));
-          expect(existsSync(absPng)).toBe(true);
-          pngCount += 1;
+          expect(info.pngCrisp).toBe(`/benchmarks/crisp/${tier}/${bench.id}.png`);
+          for (const rel of [info.png, info.pngCrisp]) {
+            const absPng = resolve(PUBLIC_DIR, rel.replace(/^\//, ''));
+            expect(existsSync(absPng)).toBe(true);
+            pngCount += 1;
+          }
         }
       }
     }
-    expect(pngCount).toBe(57);
+    expect(pngCount).toBe(114);
   });
 
   test('every discovered device profile passes 100% golden fbHash verification and valid ScoreCard bounds', () => {
@@ -88,7 +93,12 @@ describe('dynamic benchmark registry & data integrity', () => {
           expect(Number.isFinite(res.timing.avgUs)).toBe(true);
           expect(res.timing.avgUs).toBeGreaterThan(0);
           if (spec.visual) {
-            const expected = expectedGoldenHash(spec, layer.tier, layer.quadAaMode);
+            const expected = expectedGoldenHash(
+              spec,
+              layer.tier,
+              layer.quadAaMode,
+              getLayerQualityMode(layer),
+            );
             expect(res.fbHash).toBe(expected);
           }
         }
@@ -124,8 +134,25 @@ describe('dynamic N-device overview & optimal-only selection', () => {
     expect(espBoard.activeEntries[0].chip).toBe('esp32-s3');
     expect(espBoard.activeEntries[1].chip).toBe('esp32-c3');
     expect(espBoard.activeEntries[0].score).toBeGreaterThan(espBoard.activeEntries[1].score);
-    // Verify optimal layer picked (not baseline!) for ESP32-C3: iram_hot (412) > default_flash (367).
+    // Verify optimal STANDARD layer picked (never Crisp, never baseline!) for ESP32-S3 & ESP32-C3.
+    expect(espBoard.activeQualityMode).toBe('standard');
+    expect(espBoard.hasCrispMode).toBe(true);
+    expect(espBoard.activeEntries[0].layer.id).toBe('compact_full_pie');
     expect(espBoard.activeEntries[1].layer.id).toBe('iram_hot');
+    expect(espBoard.activeEntries[0].crispScore).toBeGreaterThan(espBoard.activeEntries[0].score);
+    expect(espBoard.activeEntries[1].crispScore).toBeGreaterThan(espBoard.activeEntries[1].score);
+
+    // Switching qualityMode to 'crisp' selects each device's Embedded Crisp preset cleanly.
+    const crispBoard = buildTierLeaderboard(REGISTRY, { family: 'esp32', qualityMode: 'crisp' });
+    expect(crispBoard.activeQualityMode).toBe('crisp');
+    expect(crispBoard.activeEntries.length).toBe(2);
+    expect(crispBoard.activeEntries[0].layer.id).toBe('crisp_compact');
+    expect(crispBoard.activeEntries[1].layer.id).toBe('crisp_compact');
+    expect(crispBoard.activeEntries[0].score).toBeGreaterThan(espBoard.activeEntries[0].score);
+    expect(crispBoard.activeEntries[1].score).toBeGreaterThan(espBoard.activeEntries[1].score);
+    expect(crispBoard.rows.find((r) => r.id === 'scene_orbit_cockpit')?.png).toContain(
+      '/benchmarks/crisp/compact/',
+    );
 
     // Dropping synthetic 3rd & 4th devices into the registry automatically populates leaderboards with zero code edits!
     const s3Clone = structuredClone(getProfile(REGISTRY, 'esp32-s3'));
@@ -175,13 +202,17 @@ describe('dynamic N-device overview & optimal-only selection', () => {
     const s3Groups = groupLayersByTier(REGISTRY, s3);
     expect(s3Groups.length).toBe(2);
     expect(s3Groups[0].tier).toBe('embedded');
-    expect(s3Groups[0].layers.length).toBe(6);
+    expect(s3Groups[0].layers.length).toBe(7);
     expect(s3Groups[0].layers[0].isBaseline).toBe(true);
-    expect(getBestLayerForTier(s3, 'embedded').id).toBe('full_iram_pie');
+    expect(s3Groups[0].layers[6].isCrisp).toBe(true);
+    expect(getBestLayerForTier(s3, 'embedded', 'standard').id).toBe('full_iram_pie');
+    expect(getBestLayerForTier(s3, 'embedded', 'crisp').id).toBe('crisp_embedded');
     expect(s3Groups[1].tier).toBe('compact');
-    expect(s3Groups[1].layers.length).toBe(4);
+    expect(s3Groups[1].layers.length).toBe(5);
     expect(s3Groups[1].layers[0].isBaseline).toBe(true);
-    expect(getBestLayerForTier(s3, 'compact').id).toBe('compact_full_pie');
+    expect(s3Groups[1].layers[4].isCrisp).toBe(true);
+    expect(getBestLayerForTier(s3, 'compact', 'standard').id).toBe('compact_full_pie');
+    expect(getBestLayerForTier(s3, 'compact', 'crisp').id).toBe('crisp_compact');
   });
 
   test('getBaselineLayer never compares across different viewport tiers', () => {

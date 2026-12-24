@@ -175,8 +175,11 @@
             ]
           ],
           "goldenFbHash": "95437f8e3ad32514",
+          "goldenFbHashCrisp": "4d4cbf79f2b80bb9",
+          "goldenFbHashCrispNoQuadAa": "4d4cbf79f2b80bb9",
           "goldenFbHashNoStd": "95437f8e3ad32514",
-          "png": "/benchmarks/compact/cap_rect_fill_blend.png"
+          "png": "/benchmarks/compact/cap_rect_fill_blend.png",
+          "pngCrisp": "/benchmarks/crisp/compact/cap_rect_fill_blend.png"
         },
         "embedded": {
           "dirtyAvgPx": 103488.0,
@@ -191,8 +194,11 @@
             ]
           ],
           "goldenFbHash": "b5e7567089cdbcaf",
+          "goldenFbHashCrisp": "4d159312d8fffc2f",
+          "goldenFbHashCrispNoQuadAa": "4d159312d8fffc2f",
           "goldenFbHashNoStd": "b5e7567089cdbcaf",
-          "png": "/benchmarks/embedded/cap_rect_fill_blend.png"
+          "png": "/benchmarks/embedded/cap_rect_fill_blend.png",
+          "pngCrisp": "/benchmarks/crisp/embedded/cap_rect_fill_blend.png"
         },
         "rich": {
           "dirtyAvgPx": 319488.0,
@@ -207,7 +213,9 @@
             ]
           ],
           "goldenFbHash": "b2a0cb91b90c2cbb",
-          "png": "/benchmarks/rich/cap_rect_fill_blend.png"
+          "goldenFbHashCrisp": "0b7d56f2d3c9a10e",
+          "png": "/benchmarks/rich/cap_rect_fill_blend.png",
+          "pngCrisp": "/benchmarks/crisp/rich/cap_rect_fill_blend.png"
         }
       },
       "titleEn": "Rect Fill, Alpha Blend & Rounded Border",
@@ -241,8 +249,11 @@
             ]
           ],
           "goldenFbHash": "486a51d89638dd7d",
+          "goldenFbHashCrisp": "453b4bb21a3a76fa",
+          "goldenFbHashCrispNoQuadAa": "453b4bb21a3a76fa",
           "goldenFbHashNoStd": "486a51d89638dd7d",
-          "png": "/benchmarks/compact/cap_lines_polylines.png"
+          "png": "/benchmarks/compact/cap_lines_polylines.png",
+          "pngCrisp": "/benchmarks/crisp/compact/cap_lines_polylines.png"
         },
         "embedded": {
           "dirtyAvgPx": 103488.0,
@@ -257,8 +268,11 @@
             ]
           ],
           "goldenFbHash": "25432212a84dab5e",
+          "goldenFbHashCrisp": "310ba1a838973fee",
+          "goldenFbHashCrispNoQuadAa": "310ba1a838973fee",
           "goldenFbHashNoStd": "25432212a84dab5e",
-          "png": "/benchmarks/embedded/cap_lines_polylines.png"
+          "png": "/benchmarks/embedded/cap_lines_polylines.png",
+          "pngCrisp": "/benchmarks/crisp/embedded/cap_lines_polylines.png"
         },
         "rich": {
           "dirtyAvgPx": 332128.0,
@@ -273,7 +287,9 @@
             ]
           ],
           "goldenFbHash": "e65b394482f4f9c4",
-          "png": "/benchmarks/rich/cap_lines_polylines.png"
+          "goldenFbHashCrisp": "c0b9e17e9ecb34f8",
+          "png": "/benchmarks/rich/cap_lines_polylines.png",
+          "pngCrisp": "/benchmarks/crisp/rich/cap_lines_polylines.png"
         }
       },
       "titleEn": "Anti-Aliased Lines & Dynamic Polylines",
@@ -307,8 +323,11 @@
             ]
           ],
           "goldenFbHash": "e53f5e1fc2934bee",
+          "goldenFbHashCrisp": "584e11335c303e63",
+          "goldenFbHashCrispNoQuadAa": "584e11335c303e63",
           "goldenFbHashNoStd": "e53f5e1fc2934bee",
-          "png": "/benchmarks/compact/cap_arcs_circles.png"
+          "png": "/benchmarks/compact/cap_arcs_circles.png",
+          "pngCrisp": "/benchmarks/crisp/compact/cap_arcs_circles.png"
         },
         "embedded": {
           "dirtyAvgPx": 103488.0,
@@ -323,8 +342,11 @@
             ]
           ],
           "goldenFbHash": "d3fbd249a9990007",
+          "goldenFbHashCrisp": "874cfab4f326a602",
+          "goldenFbHashCrispNoQuadAa": "874cfab4f326a602",
           "goldenFbHashNoStd": "d3fbd249a9990007",
-          "png": "/benchmarks/embedded/cap_arcs_circles.png"
+          "png": "/benchmarks/embedded/cap_arcs_circles.png",
+          "pngCrisp": "/benchmarks/crisp/embedded/cap_arcs_circles.png"
         },
         "rich": {
           "dirtyAvgPx": 332128.0,
@@ -339,7 +361,9 @@
             ]
           ],
           "goldenFbHash": "e1cdfa7080a9afa2",
-          "png": "/benchmarks/rich/cap_arcs_circles.png"
+          "goldenFbHashCrisp": "9337e6d55ede3966",
+          "png": "/benchmarks/rich/cap_arcs_circles.png",
+          "pngCrisp": "/benchmarks/crisp/rich/cap_arcs_circles.png"
         }
       },
       "titleEn": "Analytic Arcs & Concentric Rings",
@@ -373,8 +397,11 @@
             ]
           ],
           "goldenFbHash": "6c83212aec81a4d0",
+          "goldenFbHashCrisp": "96b3632f58f9a02c",
+          "goldenFbHashCrispNoQuadAa": "96b3632f58f9a02c",
           "goldenFbHashNoStd": "6c83212aec81a4d0",
-          "png": "/benchmarks/compact/cap_vector_paths.png"
+          "png": "/benchmarks/compact/cap_vector_paths.png",
+          "pngCrisp": "/benchmarks/crisp/compact/cap_vector_paths.png"
         },
         "embedded": {
           "dirtyAvgPx": 103488.0,
@@ -389,8 +416,11 @@
             ]
           ],
           "goldenFbHash": "0a2f4ec55a3e020b",
+          "goldenFbHashCrisp": "1527f9bd4ee758dd",
+          "goldenFbHashCrispNoQuadAa": "1527f9bd4ee758dd",
           "goldenFbHashNoStd": "0a2f4ec55a3e020b",
-          "png": "/benchmarks/embedded/cap_vector_paths.png"
+          "png": "/benchmarks/embedded/cap_vector_paths.png",
+          "pngCrisp": "/benchmarks/crisp/embedded/cap_vector_paths.png"
         },
         "rich": {
           "dirtyAvgPx": 319488.0,
@@ -405,7 +435,9 @@
             ]
           ],
           "goldenFbHash": "75f71a599eb44665",
-          "png": "/benchmarks/rich/cap_vector_paths.png"
+          "goldenFbHashCrisp": "8f45c8c4f4ae1bac",
+          "png": "/benchmarks/rich/cap_vector_paths.png",
+          "pngCrisp": "/benchmarks/crisp/rich/cap_vector_paths.png"
         }
       },
       "titleEn": "Vector Path Rasterization (AET)",
@@ -439,8 +471,11 @@
             ]
           ],
           "goldenFbHash": "d3817f6341cbd222",
+          "goldenFbHashCrisp": "0e1cb737c02c5fec",
+          "goldenFbHashCrispNoQuadAa": "0e1cb737c02c5fec",
           "goldenFbHashNoStd": "d3817f6341cbd222",
-          "png": "/benchmarks/compact/cap_image_blit.png"
+          "png": "/benchmarks/compact/cap_image_blit.png",
+          "pngCrisp": "/benchmarks/crisp/compact/cap_image_blit.png"
         },
         "embedded": {
           "dirtyAvgPx": 70216.3,
@@ -467,8 +502,11 @@
             ]
           ],
           "goldenFbHash": "85bf5dd48c51daff",
+          "goldenFbHashCrisp": "a3e5c1c407393002",
+          "goldenFbHashCrispNoQuadAa": "a3e5c1c407393002",
           "goldenFbHashNoStd": "85bf5dd48c51daff",
-          "png": "/benchmarks/embedded/cap_image_blit.png"
+          "png": "/benchmarks/embedded/cap_image_blit.png",
+          "pngCrisp": "/benchmarks/crisp/embedded/cap_image_blit.png"
         },
         "rich": {
           "dirtyAvgPx": 157254.0,
@@ -495,7 +533,9 @@
             ]
           ],
           "goldenFbHash": "ec3d2e357e1b466e",
-          "png": "/benchmarks/rich/cap_image_blit.png"
+          "goldenFbHashCrisp": "36664e2ab332da63",
+          "png": "/benchmarks/rich/cap_image_blit.png",
+          "pngCrisp": "/benchmarks/crisp/rich/cap_image_blit.png"
         }
       },
       "titleEn": "1:1 Image Blit, NineSlice, Repeat & I4",
@@ -529,8 +569,11 @@
             ]
           ],
           "goldenFbHash": "648ae5c0527ce327",
+          "goldenFbHashCrisp": "8700980367575068",
+          "goldenFbHashCrispNoQuadAa": "097182e17848cacc",
           "goldenFbHashNoStd": "8ea94cce69da84eb",
-          "png": "/benchmarks/compact/cap_image_rotate_scale.png"
+          "png": "/benchmarks/compact/cap_image_rotate_scale.png",
+          "pngCrisp": "/benchmarks/crisp/compact/cap_image_rotate_scale.png"
         },
         "embedded": {
           "dirtyAvgPx": 80540.5,
@@ -557,8 +600,11 @@
             ]
           ],
           "goldenFbHash": "4b04c9eaccb4861e",
+          "goldenFbHashCrisp": "04da0e0967ffb4b7",
+          "goldenFbHashCrispNoQuadAa": "1ef784511594ef2b",
           "goldenFbHashNoStd": "b29f16605eaafcee",
-          "png": "/benchmarks/embedded/cap_image_rotate_scale.png"
+          "png": "/benchmarks/embedded/cap_image_rotate_scale.png",
+          "pngCrisp": "/benchmarks/crisp/embedded/cap_image_rotate_scale.png"
         },
         "rich": {
           "dirtyAvgPx": 257003.0,
@@ -603,7 +649,9 @@
             ]
           ],
           "goldenFbHash": "34275b71654014e6",
-          "png": "/benchmarks/rich/cap_image_rotate_scale.png"
+          "goldenFbHashCrisp": "7c01dc05ee3c750a",
+          "png": "/benchmarks/rich/cap_image_rotate_scale.png",
+          "pngCrisp": "/benchmarks/crisp/rich/cap_image_rotate_scale.png"
         }
       },
       "titleEn": "2D Image Rotation & Non-Integer Scale",
@@ -637,7 +685,9 @@
             ]
           ],
           "goldenFbHash": "0e14b316d4d3281a",
-          "png": "/benchmarks/compact/cap_transform_3d.png"
+          "goldenFbHashCrisp": "80818fa031681e3d",
+          "png": "/benchmarks/compact/cap_transform_3d.png",
+          "pngCrisp": "/benchmarks/crisp/compact/cap_transform_3d.png"
         },
         "embedded": {
           "dirtyAvgPx": 50215.6,
@@ -652,7 +702,9 @@
             ]
           ],
           "goldenFbHash": "bfe447e415e3c4fd",
-          "png": "/benchmarks/embedded/cap_transform_3d.png"
+          "goldenFbHashCrisp": "d5918e9ee9b73b1f",
+          "png": "/benchmarks/embedded/cap_transform_3d.png",
+          "pngCrisp": "/benchmarks/crisp/embedded/cap_transform_3d.png"
         },
         "rich": {
           "dirtyAvgPx": 200742.8,
@@ -667,7 +719,9 @@
             ]
           ],
           "goldenFbHash": "dcddf4775a88583d",
-          "png": "/benchmarks/rich/cap_transform_3d.png"
+          "goldenFbHashCrisp": "8eedf7b0102f5e57",
+          "png": "/benchmarks/rich/cap_transform_3d.png",
+          "pngCrisp": "/benchmarks/crisp/rich/cap_transform_3d.png"
         }
       },
       "titleEn": "3D Perspective Cards (Projective)",
@@ -701,8 +755,11 @@
             ]
           ],
           "goldenFbHash": "d78efdc57d8c3617",
+          "goldenFbHashCrisp": "714bd1713f5b0e61",
+          "goldenFbHashCrispNoQuadAa": "714bd1713f5b0e61",
           "goldenFbHashNoStd": "d78efdc57d8c3617",
-          "png": "/benchmarks/compact/cap_text_layout.png"
+          "png": "/benchmarks/compact/cap_text_layout.png",
+          "pngCrisp": "/benchmarks/crisp/compact/cap_text_layout.png"
         },
         "embedded": {
           "dirtyAvgPx": 79650.0,
@@ -717,8 +774,11 @@
             ]
           ],
           "goldenFbHash": "7fa8c3e30d8f3c6f",
+          "goldenFbHashCrisp": "b4121ae787461e9a",
+          "goldenFbHashCrispNoQuadAa": "b4121ae787461e9a",
           "goldenFbHashNoStd": "7fa8c3e30d8f3c6f",
-          "png": "/benchmarks/embedded/cap_text_layout.png"
+          "png": "/benchmarks/embedded/cap_text_layout.png",
+          "pngCrisp": "/benchmarks/crisp/embedded/cap_text_layout.png"
         },
         "rich": {
           "dirtyAvgPx": 275808.8,
@@ -733,7 +793,9 @@
             ]
           ],
           "goldenFbHash": "99b37106dca59b30",
-          "png": "/benchmarks/rich/cap_text_layout.png"
+          "goldenFbHashCrisp": "bf3348f729c6e004",
+          "png": "/benchmarks/rich/cap_text_layout.png",
+          "pngCrisp": "/benchmarks/crisp/rich/cap_text_layout.png"
         }
       },
       "titleEn": "Text Reflow, Word Wrap & Ellipsis",
@@ -767,8 +829,11 @@
             ]
           ],
           "goldenFbHash": "bf258d359d5951ea",
+          "goldenFbHashCrisp": "15f1b610ec21c913",
+          "goldenFbHashCrispNoQuadAa": "15f1b610ec21c913",
           "goldenFbHashNoStd": "bf258d359d5951ea",
-          "png": "/benchmarks/compact/cap_glyph_render.png"
+          "png": "/benchmarks/compact/cap_glyph_render.png",
+          "pngCrisp": "/benchmarks/crisp/compact/cap_glyph_render.png"
         },
         "embedded": {
           "dirtyAvgPx": 82202.4,
@@ -783,8 +848,11 @@
             ]
           ],
           "goldenFbHash": "ec5c6364668e56b6",
+          "goldenFbHashCrisp": "8060cda82ee5b044",
+          "goldenFbHashCrispNoQuadAa": "8060cda82ee5b044",
           "goldenFbHashNoStd": "ec5c6364668e56b6",
-          "png": "/benchmarks/embedded/cap_glyph_render.png"
+          "png": "/benchmarks/embedded/cap_glyph_render.png",
+          "pngCrisp": "/benchmarks/crisp/embedded/cap_glyph_render.png"
         },
         "rich": {
           "dirtyAvgPx": 232161.1,
@@ -799,7 +867,9 @@
             ]
           ],
           "goldenFbHash": "27c0393bbc6002d4",
-          "png": "/benchmarks/rich/cap_glyph_render.png"
+          "goldenFbHashCrisp": "3eb20fef79b75adc",
+          "png": "/benchmarks/rich/cap_glyph_render.png",
+          "pngCrisp": "/benchmarks/crisp/rich/cap_glyph_render.png"
         }
       },
       "titleEn": "Glyph Rasterization (4-bit Coverage & SDF)",
@@ -833,8 +903,11 @@
             ]
           ],
           "goldenFbHash": "1304a312e09360a5",
+          "goldenFbHashCrisp": "8c681ca5645d46cc",
+          "goldenFbHashCrispNoQuadAa": "8c681ca5645d46cc",
           "goldenFbHashNoStd": "1304a312e09360a5",
-          "png": "/benchmarks/compact/cap_flex_relayout.png"
+          "png": "/benchmarks/compact/cap_flex_relayout.png",
+          "pngCrisp": "/benchmarks/crisp/compact/cap_flex_relayout.png"
         },
         "embedded": {
           "dirtyAvgPx": 106760.0,
@@ -849,8 +922,11 @@
             ]
           ],
           "goldenFbHash": "0af9854feaf6dfc2",
+          "goldenFbHashCrisp": "f151092e95a30a03",
+          "goldenFbHashCrispNoQuadAa": "f151092e95a30a03",
           "goldenFbHashNoStd": "0af9854feaf6dfc2",
-          "png": "/benchmarks/embedded/cap_flex_relayout.png"
+          "png": "/benchmarks/embedded/cap_flex_relayout.png",
+          "pngCrisp": "/benchmarks/crisp/embedded/cap_flex_relayout.png"
         },
         "rich": {
           "dirtyAvgPx": 338520.0,
@@ -865,7 +941,9 @@
             ]
           ],
           "goldenFbHash": "1e5fc6f3555d1749",
-          "png": "/benchmarks/rich/cap_flex_relayout.png"
+          "goldenFbHashCrisp": "6fb81765d3ca85bd",
+          "png": "/benchmarks/rich/cap_flex_relayout.png",
+          "pngCrisp": "/benchmarks/crisp/rich/cap_flex_relayout.png"
         }
       },
       "titleEn": "Deep 5-Level Flexbox Relayout",
@@ -899,8 +977,11 @@
             ]
           ],
           "goldenFbHash": "6dfc954182e79253",
+          "goldenFbHashCrisp": "22d1688e84a33e80",
+          "goldenFbHashCrispNoQuadAa": "22d1688e84a33e80",
           "goldenFbHashNoStd": "6dfc954182e79253",
-          "png": "/benchmarks/compact/cap_dirty_and_hit_floor.png"
+          "png": "/benchmarks/compact/cap_dirty_and_hit_floor.png",
+          "pngCrisp": "/benchmarks/crisp/compact/cap_dirty_and_hit_floor.png"
         },
         "embedded": {
           "dirtyAvgPx": 241.8,
@@ -915,8 +996,11 @@
             ]
           ],
           "goldenFbHash": "6050eb0ae5f6dfae",
+          "goldenFbHashCrisp": "23597b974a982076",
+          "goldenFbHashCrispNoQuadAa": "23597b974a982076",
           "goldenFbHashNoStd": "6050eb0ae5f6dfae",
-          "png": "/benchmarks/embedded/cap_dirty_and_hit_floor.png"
+          "png": "/benchmarks/embedded/cap_dirty_and_hit_floor.png",
+          "pngCrisp": "/benchmarks/crisp/embedded/cap_dirty_and_hit_floor.png"
         },
         "rich": {
           "dirtyAvgPx": 242.6,
@@ -931,7 +1015,9 @@
             ]
           ],
           "goldenFbHash": "c3937ec7ab75bd35",
-          "png": "/benchmarks/rich/cap_dirty_and_hit_floor.png"
+          "goldenFbHashCrisp": "088ad9e637f8f410",
+          "png": "/benchmarks/rich/cap_dirty_and_hit_floor.png",
+          "pngCrisp": "/benchmarks/crisp/rich/cap_dirty_and_hit_floor.png"
         }
       },
       "titleEn": "Dirty Pruning, Idle & Hit-Test Floor",
@@ -965,8 +1051,11 @@
             ]
           ],
           "goldenFbHash": "9ff027c323ea1d15",
+          "goldenFbHashCrisp": "8f8c1342e21892d4",
+          "goldenFbHashCrispNoQuadAa": "8f8c1342e21892d4",
           "goldenFbHashNoStd": "9ff027c323ea1d15",
-          "png": "/benchmarks/compact/cap_scroll_lazylist.png"
+          "png": "/benchmarks/compact/cap_scroll_lazylist.png",
+          "pngCrisp": "/benchmarks/crisp/compact/cap_scroll_lazylist.png"
         },
         "embedded": {
           "dirtyAvgPx": 106080.0,
@@ -981,8 +1070,11 @@
             ]
           ],
           "goldenFbHash": "a7967de44b0c669e",
+          "goldenFbHashCrisp": "be2eaa7b2c2f382c",
+          "goldenFbHashCrispNoQuadAa": "be2eaa7b2c2f382c",
           "goldenFbHashNoStd": "a7967de44b0c669e",
-          "png": "/benchmarks/embedded/cap_scroll_lazylist.png"
+          "png": "/benchmarks/embedded/cap_scroll_lazylist.png",
+          "pngCrisp": "/benchmarks/crisp/embedded/cap_scroll_lazylist.png"
         },
         "rich": {
           "dirtyAvgPx": 336960.0,
@@ -997,7 +1089,9 @@
             ]
           ],
           "goldenFbHash": "6fe0646c37708a07",
-          "png": "/benchmarks/rich/cap_scroll_lazylist.png"
+          "goldenFbHashCrisp": "4436ae5771df3117",
+          "png": "/benchmarks/rich/cap_scroll_lazylist.png",
+          "pngCrisp": "/benchmarks/crisp/rich/cap_scroll_lazylist.png"
         }
       },
       "titleEn": "LazyList Scroll, RegionShift & Recycling",
@@ -1031,7 +1125,9 @@
             ]
           ],
           "goldenFbHash": "241e94a7cf491761",
-          "png": "/benchmarks/compact/cap_offscreen_effects.png"
+          "goldenFbHashCrisp": "8940861757201f5d",
+          "png": "/benchmarks/compact/cap_offscreen_effects.png",
+          "pngCrisp": "/benchmarks/crisp/compact/cap_offscreen_effects.png"
         },
         "embedded": {
           "dirtyAvgPx": 129600.0,
@@ -1046,7 +1142,9 @@
             ]
           ],
           "goldenFbHash": "0d3ed34ec52da7b0",
-          "png": "/benchmarks/embedded/cap_offscreen_effects.png"
+          "goldenFbHashCrisp": "c5aa7083ead81baf",
+          "png": "/benchmarks/embedded/cap_offscreen_effects.png",
+          "pngCrisp": "/benchmarks/crisp/embedded/cap_offscreen_effects.png"
         },
         "rich": {
           "dirtyAvgPx": 384000.0,
@@ -1061,7 +1159,9 @@
             ]
           ],
           "goldenFbHash": "d7588e902c8a6182",
-          "png": "/benchmarks/rich/cap_offscreen_effects.png"
+          "goldenFbHashCrisp": "d19a85681b80468a",
+          "png": "/benchmarks/rich/cap_offscreen_effects.png",
+          "pngCrisp": "/benchmarks/crisp/rich/cap_offscreen_effects.png"
         }
       },
       "titleEn": "Offscreen Blur, DropShadow & Layer Pool",
@@ -1132,8 +1232,11 @@
             ]
           ],
           "goldenFbHash": "715bcd9e77cc7d35",
+          "goldenFbHashCrisp": "7e94dfb8f271eca2",
+          "goldenFbHashCrispNoQuadAa": "7e94dfb8f271eca2",
           "goldenFbHashNoStd": "715bcd9e77cc7d35",
-          "png": "/benchmarks/compact/scene_orbit_cockpit.png"
+          "png": "/benchmarks/compact/scene_orbit_cockpit.png",
+          "pngCrisp": "/benchmarks/crisp/compact/scene_orbit_cockpit.png"
         },
         "embedded": {
           "dirtyAvgPx": 71062.9,
@@ -1154,8 +1257,11 @@
             ]
           ],
           "goldenFbHash": "c95d66e03502c484",
+          "goldenFbHashCrisp": "9562edd84f5fcd59",
+          "goldenFbHashCrispNoQuadAa": "9562edd84f5fcd59",
           "goldenFbHashNoStd": "c95d66e03502c484",
-          "png": "/benchmarks/embedded/scene_orbit_cockpit.png"
+          "png": "/benchmarks/embedded/scene_orbit_cockpit.png",
+          "pngCrisp": "/benchmarks/crisp/embedded/scene_orbit_cockpit.png"
         },
         "rich": {
           "dirtyAvgPx": 295834.0,
@@ -1170,7 +1276,9 @@
             ]
           ],
           "goldenFbHash": "3e61da6ea7f07753",
-          "png": "/benchmarks/rich/scene_orbit_cockpit.png"
+          "goldenFbHashCrisp": "db0f4f6e6490709e",
+          "png": "/benchmarks/rich/scene_orbit_cockpit.png",
+          "pngCrisp": "/benchmarks/crisp/rich/scene_orbit_cockpit.png"
         }
       },
       "titleEn": "Orbit Telemetry Cockpit",
@@ -1204,8 +1312,11 @@
             ]
           ],
           "goldenFbHash": "3282f2a99ea48f29",
+          "goldenFbHashCrisp": "b9c5026740d6b7fb",
+          "goldenFbHashCrispNoQuadAa": "b9c5026740d6b7fb",
           "goldenFbHashNoStd": "3282f2a99ea48f29",
-          "png": "/benchmarks/compact/scene_chrono_dial.png"
+          "png": "/benchmarks/compact/scene_chrono_dial.png",
+          "pngCrisp": "/benchmarks/crisp/compact/scene_chrono_dial.png"
         },
         "embedded": {
           "dirtyAvgPx": 110224.0,
@@ -1220,8 +1331,11 @@
             ]
           ],
           "goldenFbHash": "bb90211b4f2650af",
+          "goldenFbHashCrisp": "21da79021a0cf9f4",
+          "goldenFbHashCrispNoQuadAa": "21da79021a0cf9f4",
           "goldenFbHashNoStd": "bb90211b4f2650af",
-          "png": "/benchmarks/embedded/scene_chrono_dial.png"
+          "png": "/benchmarks/embedded/scene_chrono_dial.png",
+          "pngCrisp": "/benchmarks/crisp/embedded/scene_chrono_dial.png"
         },
         "rich": {
           "dirtyAvgPx": 204304.0,
@@ -1236,7 +1350,9 @@
             ]
           ],
           "goldenFbHash": "5485bf433e433dc4",
-          "png": "/benchmarks/rich/scene_chrono_dial.png"
+          "goldenFbHashCrisp": "657ac260001feb5d",
+          "png": "/benchmarks/rich/scene_chrono_dial.png",
+          "pngCrisp": "/benchmarks/crisp/rich/scene_chrono_dial.png"
         }
       },
       "titleEn": "Chrono Vector Dial",
@@ -1270,8 +1386,11 @@
             ]
           ],
           "goldenFbHash": "a53fb3dce3045cd4",
+          "goldenFbHashCrisp": "ce68e483e74082fc",
+          "goldenFbHashCrispNoQuadAa": "ce68e483e74082fc",
           "goldenFbHashNoStd": "a53fb3dce3045cd4",
-          "png": "/benchmarks/compact/scene_media_console.png"
+          "png": "/benchmarks/compact/scene_media_console.png",
+          "pngCrisp": "/benchmarks/crisp/compact/scene_media_console.png"
         },
         "embedded": {
           "dirtyAvgPx": 102088.0,
@@ -1286,8 +1405,11 @@
             ]
           ],
           "goldenFbHash": "56d9b19888b6c5b3",
+          "goldenFbHashCrisp": "c74923a1ab37f150",
+          "goldenFbHashCrispNoQuadAa": "c74923a1ab37f150",
           "goldenFbHashNoStd": "56d9b19888b6c5b3",
-          "png": "/benchmarks/embedded/scene_media_console.png"
+          "png": "/benchmarks/embedded/scene_media_console.png",
+          "pngCrisp": "/benchmarks/crisp/embedded/scene_media_console.png"
         },
         "rich": {
           "dirtyAvgPx": 328200.0,
@@ -1302,7 +1424,9 @@
             ]
           ],
           "goldenFbHash": "1584d042f8d50c16",
-          "png": "/benchmarks/rich/scene_media_console.png"
+          "goldenFbHashCrisp": "0d2e85c1a33dfc1e",
+          "png": "/benchmarks/rich/scene_media_console.png",
+          "pngCrisp": "/benchmarks/crisp/rich/scene_media_console.png"
         }
       },
       "titleEn": "Media Console & Modal Tail Latency",
@@ -1336,7 +1460,9 @@
             ]
           ],
           "goldenFbHash": "377c41065fcb2e5c",
-          "png": "/benchmarks/compact/scene_glass_3d_stage.png"
+          "goldenFbHashCrisp": "584bd6f7fa56d218",
+          "png": "/benchmarks/compact/scene_glass_3d_stage.png",
+          "pngCrisp": "/benchmarks/crisp/compact/scene_glass_3d_stage.png"
         },
         "embedded": {
           "dirtyAvgPx": 129600.0,
@@ -1351,7 +1477,9 @@
             ]
           ],
           "goldenFbHash": "70d3181fb90a4197",
-          "png": "/benchmarks/embedded/scene_glass_3d_stage.png"
+          "goldenFbHashCrisp": "2ed2e6b2a81714d7",
+          "png": "/benchmarks/embedded/scene_glass_3d_stage.png",
+          "pngCrisp": "/benchmarks/crisp/embedded/scene_glass_3d_stage.png"
         },
         "rich": {
           "dirtyAvgPx": 384000.0,
@@ -1366,7 +1494,9 @@
             ]
           ],
           "goldenFbHash": "3c22efeb6a5201fb",
-          "png": "/benchmarks/rich/scene_glass_3d_stage.png"
+          "goldenFbHashCrisp": "8dbe54a1156cc657",
+          "png": "/benchmarks/rich/scene_glass_3d_stage.png",
+          "pngCrisp": "/benchmarks/crisp/rich/scene_glass_3d_stage.png"
         }
       },
       "titleEn": "Aurora Glass & 3D Cover Stage",
@@ -1379,7 +1509,7 @@
       "pillar": "diagnostic",
       "refUs": 0,
       "snapshotFrame": 12,
-      "snippet": "// 1. Native path\nlet (mut nat_app, nat_collector) = build_bench_app(config.profile);\nnat_app.with_widget(native_vector_paths::parity_tile_render::view());\nlet nat_state = nat_app\n    .add_model(native_vector_paths::VectorParityState::new())\n    .finish();\nnat_app.add_system(native_vector_paths::sync_tiles::system(nat_state.clone()));\nlet nat_root = nat_app.spawn_root().id();\nnat_app.compose(nat_root, native_vector_paths::panel(nat_state.clone()));\n\nlet nat_drive = nat_state.clone();\nlet nat_out = run_visual_passes(\n    &mut nat_app,\n    spec,\n    config,\n    &nat_collector,\n    capture_snapshot,\n    move |_app, frame| {\n        nat_drive.advance(frame as i32);\n    },\n    |timing, _| {\n        (\n            ThroughputMetric::new(\"native_us\", \"µs\", timing.avg_us()),\n            vec![],\n        )\n    },\n);\ndrop(nat_app);\n\n// 2. Dynamic `mirvm` bytecode path (identical source pre-compiled to `.mrvm`)\nlet (mut vm_app, vm_collector) = build_bench_app(config.profile);\nlet module = Module::from_mrvm(VECTOR_PATHS_MRVM).expect(\"verified vector parity MRVM\");\nlet handle = vm_app\n    .load_module(&module)\n    .expect(\"load vector parity module\");\nlet mod_id = handle.id();\nlet slot = vm_app\n    .module_model_slot(mod_id, \"VectorParityState\")\n    .expect(\"vector parity model slot\");\nlet vm_sys = vm_app\n    .module_system((mod_id, \"sync_tiles\", slot))\n    .expect(\"vector parity sync_tiles system\");\nvm_app.add_system(vm_sys);\nlet vm_root = vm_app.spawn_root().id();\nvm_app.compose(vm_root, handle.mount(\"panel\"));\n\nlet mut vm_out = run_visual_passes(\n    &mut vm_app,\n    spec,\n    config,\n    &vm_collector,\n    false,\n    move |app, frame| {\n        VmRuntime::call_named(\n            &mut app.world,\n            mod_id,\n            \"VectorParityState::advance\",\n            &[Val::i32(frame as i32)],\n        )\n        .expect(\"vm advance\");\n    },\n    |vm_timing, _| {\n        let ratio = vm_timing.avg_ns / nat_out.report.timing.avg_ns.max(1.0);\n        (\n            ThroughputMetric::new(\"vm_vs_native\", \"ratio\", ratio),\n            vec![\n                ThroughputMetric::new(\"native_avg_us\", \"µs\", nat_out.report.timing.avg_us()),\n                ThroughputMetric::new(\"vm_avg_us\", \"µs\", vm_timing.avg_us()),\n                ThroughputMetric::new(\"bytecode_bytes\", \"B\", VECTOR_PATHS_MRVM.len() as f64),\n            ],\n        )\n    },\n);",
+      "snippet": "// 1. Native path\nlet (mut nat_app, nat_collector) = build_bench_app(config);\nnat_app.with_widget(native_vector_paths::parity_tile_render::view());\nlet nat_state = nat_app\n    .add_model(native_vector_paths::VectorParityState::new())\n    .finish();\nnat_app.add_system(native_vector_paths::sync_tiles::system(nat_state.clone()));\nlet nat_root = nat_app.spawn_root().id();\nnat_app.compose(nat_root, native_vector_paths::panel(nat_state.clone()));\n\nlet nat_drive = nat_state.clone();\nlet nat_out = run_visual_passes(\n    &mut nat_app,\n    spec,\n    config,\n    &nat_collector,\n    capture_snapshot,\n    move |_app, frame| {\n        nat_drive.advance(frame as i32);\n    },\n    |timing, _| {\n        (\n            ThroughputMetric::new(\"native_us\", \"µs\", timing.avg_us()),\n            vec![],\n        )\n    },\n);\ndrop(nat_app);\n\n// 2. Dynamic `mirvm` bytecode path (identical source pre-compiled to `.mrvm`)\nlet (mut vm_app, vm_collector) = build_bench_app(config);\nlet module = Module::from_mrvm(VECTOR_PATHS_MRVM).expect(\"verified vector parity MRVM\");\nlet handle = vm_app\n    .load_module(&module)\n    .expect(\"load vector parity module\");\nlet mod_id = handle.id();\nlet slot = vm_app\n    .module_model_slot(mod_id, \"VectorParityState\")\n    .expect(\"vector parity model slot\");\nlet vm_sys = vm_app\n    .module_system((mod_id, \"sync_tiles\", slot))\n    .expect(\"vector parity sync_tiles system\");\nvm_app.add_system(vm_sys);\nlet vm_root = vm_app.spawn_root().id();\nvm_app.compose(vm_root, handle.mount(\"panel\"));\n\nlet mut vm_out = run_visual_passes(\n    &mut vm_app,\n    spec,\n    config,\n    &vm_collector,\n    false,\n    move |app, frame| {\n        VmRuntime::call_named(\n            &mut app.world,\n            mod_id,\n            \"VectorParityState::advance\",\n            &[Val::i32(frame as i32)],\n        )\n        .expect(\"vm advance\");\n    },\n    |vm_timing, _| {\n        let ratio = vm_timing.avg_ns / nat_out.report.timing.avg_ns.max(1.0);\n        (\n            ThroughputMetric::new(\"vm_vs_native\", \"ratio\", ratio),\n            vec![\n                ThroughputMetric::new(\"native_avg_us\", \"µs\", nat_out.report.timing.avg_us()),\n                ThroughputMetric::new(\"vm_avg_us\", \"µs\", vm_timing.avg_us()),\n                ThroughputMetric::new(\"bytecode_bytes\", \"B\", VECTOR_PATHS_MRVM.len() as f64),\n            ],\n        )\n    },\n);",
       "sourceFile": "benchmarks/mirui-bench/src/vm_parity.rs",
       "strongPerception": false,
       "summaryEn": "Same source executed as native Rust and verified .mirx bytecode with bit-identical FNV-64 framebuffer verification.",
@@ -1400,8 +1530,11 @@
             ]
           ],
           "goldenFbHash": "0086f46e9413904c",
+          "goldenFbHashCrisp": "3247000eb6ad543c",
+          "goldenFbHashCrispNoQuadAa": "3247000eb6ad543c",
           "goldenFbHashNoStd": "0086f46e9413904c",
-          "png": "/benchmarks/compact/vm_parity_vector_paths.png"
+          "png": "/benchmarks/compact/vm_parity_vector_paths.png",
+          "pngCrisp": "/benchmarks/crisp/compact/vm_parity_vector_paths.png"
         },
         "embedded": {
           "dirtyAvgPx": 21730.0,
@@ -1458,8 +1591,11 @@
             ]
           ],
           "goldenFbHash": "dc61ceb584e36eb7",
+          "goldenFbHashCrisp": "54d339e57676cdbe",
+          "goldenFbHashCrispNoQuadAa": "54d339e57676cdbe",
           "goldenFbHashNoStd": "dc61ceb584e36eb7",
-          "png": "/benchmarks/embedded/vm_parity_vector_paths.png"
+          "png": "/benchmarks/embedded/vm_parity_vector_paths.png",
+          "pngCrisp": "/benchmarks/crisp/embedded/vm_parity_vector_paths.png"
         },
         "rich": {
           "dirtyAvgPx": 27671.0,
@@ -1516,7 +1652,9 @@
             ]
           ],
           "goldenFbHash": "f53fe629efd73366",
-          "png": "/benchmarks/rich/vm_parity_vector_paths.png"
+          "goldenFbHashCrisp": "4f45b302ef0abcf4",
+          "png": "/benchmarks/rich/vm_parity_vector_paths.png",
+          "pngCrisp": "/benchmarks/crisp/rich/vm_parity_vector_paths.png"
         }
       },
       "titleEn": "Native vs mirvm: Vector Paths",
@@ -1529,7 +1667,7 @@
       "pillar": "diagnostic",
       "refUs": 0,
       "snapshotFrame": 18,
-      "snippet": "// 1. Native path\nlet (mut nat_app, nat_collector) = build_bench_app(config.profile);\nlet nat_state = nat_app\n    .add_model(native_orbit_cockpit::OrbitParityState::new())\n    .finish();\nlet nat_root = nat_app.spawn_root().id();\nnat_app.compose(nat_root, native_orbit_cockpit::panel(nat_state.clone()));\n\nlet nat_drive = nat_state.clone();\nlet nat_out = run_visual_passes(\n    &mut nat_app,\n    spec,\n    config,\n    &nat_collector,\n    capture_snapshot,\n    move |_app, frame| {\n        nat_drive.advance(frame as i32);\n    },\n    |timing, _| {\n        (\n            ThroughputMetric::new(\"native_us\", \"µs\", timing.avg_us()),\n            vec![],\n        )\n    },\n);\ndrop(nat_app);\n\n// 2. Dynamic `mirvm` bytecode path (identical source pre-compiled to `.mrvm`)\nlet (mut vm_app, vm_collector) = build_bench_app(config.profile);\nlet module = Module::from_mrvm(ORBIT_COCKPIT_MRVM).expect(\"verified orbit parity MRVM\");\nlet handle = vm_app\n    .load_module(&module)\n    .expect(\"load orbit parity module\");\nlet mod_id = handle.id();\nlet vm_root = vm_app.spawn_root().id();\nvm_app.compose(vm_root, handle.mount(\"panel\"));\n\nlet mut vm_out = run_visual_passes(\n    &mut vm_app,\n    spec,\n    config,\n    &vm_collector,\n    false,\n    move |app, frame| {\n        VmRuntime::call_named(\n            &mut app.world,\n            mod_id,\n            \"OrbitParityState::advance\",\n            &[Val::i32(frame as i32)],\n        )\n        .expect(\"vm advance\");\n    },\n    |vm_timing, _| {\n        let ratio = vm_timing.avg_ns / nat_out.report.timing.avg_ns.max(1.0);\n        (\n            ThroughputMetric::new(\"vm_vs_native\", \"ratio\", ratio),\n            vec![\n                ThroughputMetric::new(\"native_avg_us\", \"µs\", nat_out.report.timing.avg_us()),\n                ThroughputMetric::new(\"vm_avg_us\", \"µs\", vm_timing.avg_us()),\n                ThroughputMetric::new(\"bytecode_bytes\", \"B\", ORBIT_COCKPIT_MRVM.len() as f64),\n            ],\n        )\n    },\n);",
+      "snippet": "// 1. Native path\nlet (mut nat_app, nat_collector) = build_bench_app(config);\nlet nat_state = nat_app\n    .add_model(native_orbit_cockpit::OrbitParityState::new())\n    .finish();\nlet nat_root = nat_app.spawn_root().id();\nnat_app.compose(nat_root, native_orbit_cockpit::panel(nat_state.clone()));\n\nlet nat_drive = nat_state.clone();\nlet nat_out = run_visual_passes(\n    &mut nat_app,\n    spec,\n    config,\n    &nat_collector,\n    capture_snapshot,\n    move |_app, frame| {\n        nat_drive.advance(frame as i32);\n    },\n    |timing, _| {\n        (\n            ThroughputMetric::new(\"native_us\", \"µs\", timing.avg_us()),\n            vec![],\n        )\n    },\n);\ndrop(nat_app);\n\n// 2. Dynamic `mirvm` bytecode path (identical source pre-compiled to `.mrvm`)\nlet (mut vm_app, vm_collector) = build_bench_app(config);\nlet module = Module::from_mrvm(ORBIT_COCKPIT_MRVM).expect(\"verified orbit parity MRVM\");\nlet handle = vm_app\n    .load_module(&module)\n    .expect(\"load orbit parity module\");\nlet mod_id = handle.id();\nlet vm_root = vm_app.spawn_root().id();\nvm_app.compose(vm_root, handle.mount(\"panel\"));\n\nlet mut vm_out = run_visual_passes(\n    &mut vm_app,\n    spec,\n    config,\n    &vm_collector,\n    false,\n    move |app, frame| {\n        VmRuntime::call_named(\n            &mut app.world,\n            mod_id,\n            \"OrbitParityState::advance\",\n            &[Val::i32(frame as i32)],\n        )\n        .expect(\"vm advance\");\n    },\n    |vm_timing, _| {\n        let ratio = vm_timing.avg_ns / nat_out.report.timing.avg_ns.max(1.0);\n        (\n            ThroughputMetric::new(\"vm_vs_native\", \"ratio\", ratio),\n            vec![\n                ThroughputMetric::new(\"native_avg_us\", \"µs\", nat_out.report.timing.avg_us()),\n                ThroughputMetric::new(\"vm_avg_us\", \"µs\", vm_timing.avg_us()),\n                ThroughputMetric::new(\"bytecode_bytes\", \"B\", ORBIT_COCKPIT_MRVM.len() as f64),\n            ],\n        )\n    },\n);",
       "sourceFile": "benchmarks/mirui-bench/src/vm_parity.rs",
       "strongPerception": false,
       "summaryEn": "Full reactive Orbit Cockpit telemetry console compared Native vs mirvm with 0 steady-state alloc verification.",
@@ -1550,8 +1688,11 @@
             ]
           ],
           "goldenFbHash": "3998acb1fe7d712e",
+          "goldenFbHashCrisp": "2bf33ee52f39b8e6",
+          "goldenFbHashCrispNoQuadAa": "2bf33ee52f39b8e6",
           "goldenFbHashNoStd": "3998acb1fe7d712e",
-          "png": "/benchmarks/compact/vm_parity_orbit_cockpit.png"
+          "png": "/benchmarks/compact/vm_parity_orbit_cockpit.png",
+          "pngCrisp": "/benchmarks/crisp/compact/vm_parity_orbit_cockpit.png"
         },
         "embedded": {
           "dirtyAvgPx": 3230.5,
@@ -1590,8 +1731,11 @@
             ]
           ],
           "goldenFbHash": "627bc79a5c9ea245",
+          "goldenFbHashCrisp": "2430f3c33cb35587",
+          "goldenFbHashCrispNoQuadAa": "2430f3c33cb35587",
           "goldenFbHashNoStd": "627bc79a5c9ea245",
-          "png": "/benchmarks/embedded/vm_parity_orbit_cockpit.png"
+          "png": "/benchmarks/embedded/vm_parity_orbit_cockpit.png",
+          "pngCrisp": "/benchmarks/crisp/embedded/vm_parity_orbit_cockpit.png"
         },
         "rich": {
           "dirtyAvgPx": 3233.6,
@@ -1618,7 +1762,9 @@
             ]
           ],
           "goldenFbHash": "33a70ee618999e19",
-          "png": "/benchmarks/rich/vm_parity_orbit_cockpit.png"
+          "goldenFbHashCrisp": "0182dfbb885451cd",
+          "png": "/benchmarks/rich/vm_parity_orbit_cockpit.png",
+          "pngCrisp": "/benchmarks/crisp/rich/vm_parity_orbit_cockpit.png"
         }
       },
       "titleEn": "Native vs mirvm: Orbit Cockpit",
