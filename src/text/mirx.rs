@@ -109,6 +109,14 @@ impl Typeface for MirxTypeface<'_, '_> {
         }
     }
 
+    fn has_kerning(&self) -> bool {
+        if self.supports_complex_shaping() {
+            true
+        } else {
+            self.source.has_kerning()
+        }
+    }
+
     fn shape_into(
         &self,
         request: &ShapeRequest<'_>,
@@ -129,11 +137,40 @@ impl Typeface for MirxTypeface<'_, '_> {
         }?;
         #[cfg(not(feature = "complex-scripts"))]
         let count = SimpleTypeface::new(self.source).shape_into(request, output)?;
+        let upem = self.source.face.face().units_per_em();
+        if upem == 0 {
+            return if count == 0 {
+                Ok(0)
+            } else {
+                Err(FontAccessError::Malformed.into())
+            };
+        }
+        if self.ppem == upem {
+            return Ok(count);
+        }
+        let mut last_raw_x: Option<(i32, i32)> = None;
         for glyph in &mut output[..count] {
-            glyph.advance.x = self.scale(glyph.advance.x)?;
-            glyph.advance.y = self.scale(glyph.advance.y)?;
-            glyph.offset.x = self.scale(glyph.offset.x)?;
-            glyph.offset.y = self.scale(glyph.offset.y)?;
+            let raw_x = glyph.advance.x;
+            glyph.advance.x = if raw_x == 0 {
+                0
+            } else if let Some((cached_raw, cached_scaled)) = last_raw_x
+                && cached_raw == raw_x
+            {
+                cached_scaled
+            } else {
+                let scaled = self.scale(raw_x)?;
+                last_raw_x = Some((raw_x, scaled));
+                scaled
+            };
+            if glyph.advance.y != 0 {
+                glyph.advance.y = self.scale(glyph.advance.y)?;
+            }
+            if glyph.offset.x != 0 {
+                glyph.offset.x = self.scale(glyph.offset.x)?;
+            }
+            if glyph.offset.y != 0 {
+                glyph.offset.y = self.scale(glyph.offset.y)?;
+            }
         }
         Ok(count)
     }
@@ -175,6 +212,12 @@ impl GlyphSource for MirxGlyphSource<'_> {
 
     fn notdef_glyph(&self) -> Result<Option<GlyphId>, FontAccessError> {
         Ok(Some(GlyphId::new(self.face.face().default_glyph().get())))
+    }
+
+    fn has_kerning(&self) -> bool {
+        self.face
+            .shaping_data()
+            .is_some_and(|shaping| shaping.table(*b"kern").is_some())
     }
 
     fn kerning(&self, left: GlyphId, right: GlyphId) -> Result<i32, FontAccessError> {

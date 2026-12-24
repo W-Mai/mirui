@@ -74,6 +74,10 @@ impl FontProvider for PixelGrid {
         self.inner.supports_complex_shaping()
     }
 
+    fn has_kerning(&self) -> bool {
+        self.inner.has_kerning()
+    }
+
     fn covers(&self, cluster: &str) -> bool {
         self.inner.covers(cluster)
     }

@@ -279,3 +279,57 @@ fn shapes_devanagari_matra_and_conjuncts_from_mirx() {
             .all(|index| glyphs[index].unsafe_to_break())
     );
 }
+
+#[test]
+fn typeface_scaling_fast_paths_match_exact_scale_and_report_kerning() {
+    let src = source();
+    let upem = src.metrics().unwrap().units_per_em;
+    assert!(upem > 0);
+
+    // ppem == upem 1:1 passthrough matches raw glyph advances exactly.
+    let unit = src.typeface(upem);
+    let text = "AAAABBB";
+    let req = ShapeRequest::new(text, 0..text.len(), Direction::LeftToRight, Script::Latin);
+    let mut unit_glyphs = [textflow::shaping::ShapedGlyph::default(); 8];
+    let unit_count = unit.shape_into(&req, &mut unit_glyphs).unwrap();
+    assert_eq!(unit_count, text.len());
+
+    // Non-unit ppem (repeated advances exercise 1-entry cache) matches exact scaling.
+    let scaled = src.typeface(18);
+    let mut scaled_glyphs = [textflow::shaping::ShapedGlyph::default(); 8];
+    let scaled_count = scaled.shape_into(&req, &mut scaled_glyphs).unwrap();
+    assert_eq!(scaled_count, unit_count);
+    for (raw, sc) in unit_glyphs[..unit_count]
+        .iter()
+        .zip(&scaled_glyphs[..scaled_count])
+    {
+        assert_eq!(
+            sc.advance.x,
+            crate::types::fixed::checked_scale_q24_8(raw.advance.x, 18, upem).unwrap()
+        );
+        assert_eq!(
+            sc.advance.y,
+            crate::types::fixed::checked_scale_q24_8(raw.advance.y, 18, upem).unwrap()
+        );
+        assert_eq!(
+            sc.offset.x,
+            crate::types::fixed::checked_scale_q24_8(raw.offset.x, 18, upem).unwrap()
+        );
+        assert_eq!(
+            sc.offset.y,
+            crate::types::fixed::checked_scale_q24_8(raw.offset.y, 18, upem).unwrap()
+        );
+    }
+
+    // has_kerning reflects kern table presence when complex shaping is inactive.
+    let expected_kern = src
+        .view()
+        .shaping_data()
+        .is_some_and(|s| s.table(*b"kern").is_some());
+    assert_eq!(src.has_kerning(), expected_kern);
+    if !scaled.supports_complex_shaping() {
+        assert_eq!(scaled.has_kerning(), expected_kern);
+    } else {
+        assert!(scaled.has_kerning());
+    }
+}

@@ -593,8 +593,21 @@ pub trait FontProvider: 'static {
         None
     }
 
+    /// Returns `true` when shaping may depend on `ShapeRequest::line_edges`,
+    /// OpenType substitutions/positioning, or complex script rules.
+    ///
+    /// Returning `false` promises that `shape_into` output is independent of
+    /// `ShapeRequest::line_edges`, allowing `textflow` to reuse Pass 1 runs.
     fn supports_complex_shaping(&self) -> bool {
         self.shaping_data().is_some()
+    }
+
+    /// Returns `false` when `pair_kerning` (and non-complex `shape_into`) is
+    /// guaranteed to produce zero cross-glyph kerning adjustments.
+    ///
+    /// Only consulted when `supports_complex_shaping()` returns `false`.
+    fn has_kerning(&self) -> bool {
+        true
     }
 
     /// Heap bytes owned by this provider for cache accounting. Flash-backed
@@ -670,6 +683,10 @@ impl<P: FontProvider + ?Sized> textflow::shaping::GlyphSource for ProviderGlyphS
 
     fn notdef_glyph(&self) -> Result<Option<GlyphId>, textflow::shaping::FontAccessError> {
         Ok(self.provider.notdef_glyph())
+    }
+
+    fn has_kerning(&self) -> bool {
+        self.provider.has_kerning()
     }
 
     fn kerning(
@@ -978,6 +995,10 @@ impl textflow::shaping::GlyphSource for FontGlyphSource<'_> {
             y: 0,
         })
     }
+
+    fn has_kerning(&self) -> bool {
+        false
+    }
 }
 
 pub struct FontTypeface<'a> {
@@ -1034,6 +1055,14 @@ impl textflow::shaping::Typeface for FontTypeface<'_> {
     fn supports_complex_shaping(&self) -> bool {
         self.shaping != crate::ui::widgets::ShapingPolicy::Simple
             && self.font.supports_complex_shaping()
+    }
+
+    fn has_kerning(&self) -> bool {
+        match self.shaping {
+            crate::ui::widgets::ShapingPolicy::Simple => false,
+            _ if self.supports_complex_shaping() => true,
+            _ => self.font.provider.has_kerning(),
+        }
     }
 
     fn shape_into(

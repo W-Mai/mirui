@@ -480,3 +480,66 @@ fn single_representation_mirx_font_reuses_selected_strike_across_sizes() {
         first.offset_y * crate::types::Fixed::from_int(4)
     );
 }
+
+#[test]
+fn mirx_providers_report_complex_shaping_kerning_and_fast_owned_cmap() {
+    use textflow::shaping::Typeface;
+
+    // 1. Face without shaping section: never complex, never has kerning.
+    let plain = atlas_face();
+    assert!(!plain.supports_complex_shaping());
+    assert!(!plain.has_kerning());
+
+    // 2. Face WITH shaping section (misans_ui): respects cfg!(feature = "complex-scripts").
+    let ui_bytes = include_bytes!("../../../../src/gallery/demos/assets/misans_ui.mirx");
+    let static_ui = MirxFontProvider::from_mirx(ui_bytes, &PayloadLimits::HOST).unwrap();
+    let owned_ui =
+        OwnedMirxFontProvider::from_mirx(ui_bytes.to_vec(), &PayloadLimits::HOST).unwrap();
+    assert_eq!(
+        static_ui.supports_complex_shaping(),
+        cfg!(feature = "complex-scripts")
+    );
+    assert_eq!(
+        owned_ui.supports_complex_shaping(),
+        cfg!(feature = "complex-scripts")
+    );
+    assert_eq!(static_ui.has_kerning(), owned_ui.has_kerning());
+
+    // 3. OwnedMirxFontProvider::map_char via FontViewIndex::cmap matches full view lookup.
+    for ch in [' ', 'A', 'z', '0', '\u{10FFFF}'] {
+        assert_eq!(
+            owned_ui.map_char(ch),
+            owned_ui
+                .view()
+                .map_char(ch)
+                .map(|g| super::GlyphId::new(g.get()))
+        );
+    }
+    // FontViewIndex::cmap rejects truncated or header-tampered payload slices.
+    assert!(owned_ui.index.cmap(&[]).is_none());
+    let mut tampered = owned_ui.bytes.as_slice().to_vec();
+    tampered[0] ^= 0xff;
+    assert!(owned_ui.index.cmap(&tampered).is_none());
+
+    // 4. FontTypeface respects ShapingPolicy and PixelGrid propagates has_kerning.
+    let plain_font = Font {
+        family: Cow::Borrowed("plain"),
+        size: 16,
+        provider: Rc::new(plain),
+    };
+    let grid_font = plain_font.clone().with_pixel_grid(8);
+    assert!(!grid_font.provider.has_kerning());
+
+    let auto_tf = super::super::FontTypeface::new(&plain_font, 16);
+    assert!(!auto_tf.supports_complex_shaping());
+    assert!(!auto_tf.has_kerning());
+
+    let simple_tf = super::super::FontTypeface::new(&plain_font, 16)
+        .with_shaping(crate::ui::widgets::ShapingPolicy::Simple);
+    assert!(!simple_tf.supports_complex_shaping());
+    assert!(!simple_tf.has_kerning());
+
+    let req_tf = super::super::FontTypeface::new(&plain_font, 16)
+        .with_shaping(crate::ui::widgets::ShapingPolicy::Required);
+    assert!(!req_tf.covers("A").unwrap());
+}

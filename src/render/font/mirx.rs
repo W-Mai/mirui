@@ -177,6 +177,7 @@ pub struct MirxFontProvider {
     face: FontView<'static>,
     decoded: &'static [Option<SurfaceView<'static>>],
     selected: Cell<Option<(u16, RasterStrike<'static>)>>,
+    has_kern: bool,
 }
 
 #[mirui::native]
@@ -333,11 +334,15 @@ impl MirxFontProvider {
         id: FontFaceId,
         decoded: &'static [Option<SurfaceView<'static>>],
     ) -> Self {
+        let has_kern = face
+            .shaping_data()
+            .is_some_and(|shaping| shaping.table(*b"kern").is_some());
         Self {
             id,
             face,
             decoded,
             selected: Cell::new(None),
+            has_kern,
         }
     }
 
@@ -403,6 +408,14 @@ impl FontProvider for MirxFontProvider {
 
     fn shaping_data(&self) -> Option<&[u8]> {
         self.face.shaping_data().map(|data| data.as_bytes())
+    }
+
+    fn supports_complex_shaping(&self) -> bool {
+        cfg!(feature = "complex-scripts") && self.face.shaping_data().is_some()
+    }
+
+    fn has_kerning(&self) -> bool {
+        self.has_kern
     }
 
     fn shape_into(
@@ -577,6 +590,7 @@ pub struct OwnedMirxFontProvider {
     index: mirx::font::FontViewIndex,
     decoded: Vec<Option<DecodedFontSurface>>,
     selected: Cell<Option<(u16, usize)>>,
+    has_kern: bool,
 }
 
 #[mirui::native]
@@ -587,13 +601,16 @@ impl OwnedMirxFontProvider {
         limits: &PayloadLimits,
     ) -> Result<Self, MirxFontError> {
         let bytes: SharedBytes = bytes.into();
-        let (payload, index, decoded) = {
+        let (payload, index, decoded, has_kern) = {
             let (chunk, face) = open_font_chunk(&bytes, limits)?;
             let decoded = decode_encoded_surfaces(face, limits)?;
+            let has_kern = face
+                .shaping_data()
+                .is_some_and(|shaping| shaping.table(*b"kern").is_some());
             let payload = bytes
                 .slice(chunk.payload_range())
                 .ok_or(MirxFontError::MissingFace)?;
-            (payload, face.index(), decoded)
+            (payload, face.index(), decoded, has_kern)
         };
         let id = face_id(&bytes);
         Ok(Self {
@@ -602,6 +619,7 @@ impl OwnedMirxFontProvider {
             index,
             decoded,
             selected: Cell::new(None),
+            has_kern,
         })
     }
 
@@ -611,11 +629,14 @@ impl OwnedMirxFontProvider {
         limits: &PayloadLimits,
     ) -> Result<Self, MirxFontError> {
         let bytes: SharedBytes = payload.into();
-        let (index, decoded) = {
+        let (index, decoded, has_kern) = {
             let face = FontView::open(&bytes, limits).map_err(MirxFontError::InvalidFace)?;
             face.preflight(limits).map_err(MirxFontError::InvalidFace)?;
             let decoded = decode_encoded_surfaces(face, limits)?;
-            (face.index(), decoded)
+            let has_kern = face
+                .shaping_data()
+                .is_some_and(|shaping| shaping.table(*b"kern").is_some());
+            (face.index(), decoded, has_kern)
         };
         let id = face_id(&bytes);
         Ok(Self {
@@ -624,6 +645,7 @@ impl OwnedMirxFontProvider {
             index,
             decoded,
             selected: Cell::new(None),
+            has_kern,
         })
     }
 
@@ -661,7 +683,10 @@ impl FontProvider for OwnedMirxFontProvider {
     }
 
     fn map_char(&self, ch: char) -> Option<GlyphId> {
-        face_map_char(self.view(), ch)
+        self.index
+            .cmap(&self.bytes)?
+            .lookup(ch)
+            .map(|glyph| GlyphId::new(glyph.get()))
     }
 
     fn glyph_advance(&self, glyph: GlyphId, ppem: u16) -> Option<crate::types::Fixed> {
@@ -697,6 +722,14 @@ impl FontProvider for OwnedMirxFontProvider {
 
     fn shaping_data(&self) -> Option<&[u8]> {
         self.view().shaping_data().map(|data| data.as_bytes())
+    }
+
+    fn supports_complex_shaping(&self) -> bool {
+        cfg!(feature = "complex-scripts") && self.index.has_shaping()
+    }
+
+    fn has_kerning(&self) -> bool {
+        self.has_kern
     }
 
     fn shape_into(
