@@ -104,16 +104,53 @@ impl<'a> CmapIndex<'a> {
         })
     }
 
+    #[inline]
+    fn scalar_raw_at(self, index: usize) -> u32 {
+        let offset = index * CMAP_INDEX_RECORD_LEN;
+        u32::from_le_bytes([
+            self.bytes[offset],
+            self.bytes[offset + 1],
+            self.bytes[offset + 2],
+            self.bytes[offset + 3],
+        ])
+    }
+
+    #[inline]
+    fn glyph_id_at(self, index: usize) -> GlyphId {
+        let offset = index * CMAP_INDEX_RECORD_LEN + 4;
+        GlyphId::new(u16::from_le_bytes([
+            self.bytes[offset],
+            self.bytes[offset + 1],
+        ]))
+    }
+
     pub fn lookup(self, scalar: char) -> Option<GlyphId> {
-        let mut start = 0;
-        let mut end = self.len();
+        let count = self.len();
+        if count == 0 {
+            return None;
+        }
+        let target = scalar as u32;
+        let first = self.scalar_raw_at(0);
+        if target <= first {
+            return (target == first).then(|| self.glyph_id_at(0));
+        }
+        if count == 1 {
+            return None;
+        }
+        let last_index = count - 1;
+        let last = self.scalar_raw_at(last_index);
+        if target >= last {
+            return (target == last).then(|| self.glyph_id_at(last_index));
+        }
+        let mut start = 1;
+        let mut end = last_index;
         while start < end {
             let middle = start + (end - start) / 2;
-            let entry = self.get(middle).expect("validated cmap index");
-            match entry.scalar.cmp(&scalar) {
+            let current = self.scalar_raw_at(middle);
+            match current.cmp(&target) {
                 core::cmp::Ordering::Less => start = middle + 1,
                 core::cmp::Ordering::Greater => end = middle,
-                core::cmp::Ordering::Equal => return Some(entry.glyph_id),
+                core::cmp::Ordering::Equal => return Some(self.glyph_id_at(middle)),
             }
         }
         None

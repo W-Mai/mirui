@@ -89,3 +89,36 @@ fn cmap_get_rejects_overflowing_indices_without_panicking() {
     assert_eq!(cmap.get(usize::MAX / CMAP_INDEX_RECORD_LEN), None);
     assert_eq!(cmap.get(usize::MAX), None);
 }
+
+#[test]
+fn cmap_lookup_handles_empty_singleton_edges_and_interior_entries() {
+    let empty = CmapIndex::open(&[]).unwrap();
+    assert_eq!(empty.lookup('A'), None);
+
+    let single_bytes = CmapEntry::new('M', GlyphId::new(5)).encode_record();
+    let single = CmapIndex::open(&single_bytes).unwrap();
+    assert_eq!(single.lookup('A'), None);
+    assert_eq!(single.lookup('M'), Some(GlyphId::new(5)));
+    assert_eq!(single.lookup('Z'), None);
+
+    let entries = [
+        (' ', 1_u16),
+        ('A', 2),
+        ('C', 3),
+        ('G', 4),
+        ('Z', 5),
+        ('中', 6),
+        ('文', 7),
+    ];
+    let mut bytes = [0u8; 7 * CMAP_INDEX_RECORD_LEN];
+    for (slot, (ch, gid)) in bytes.chunks_exact_mut(CMAP_INDEX_RECORD_LEN).zip(entries) {
+        slot.copy_from_slice(&CmapEntry::new(ch, GlyphId::new(gid)).encode_record());
+    }
+    let cmap = CmapIndex::open(&bytes).unwrap();
+    for (ch, gid) in entries {
+        assert_eq!(cmap.lookup(ch), Some(GlyphId::new(gid)));
+    }
+    for miss in ['\0', '!', 'B', 'D', 'a', '\u{4DFF}', '国', '\u{10FFFF}'] {
+        assert_eq!(cmap.lookup(miss), None, "unexpected hit for {miss:?}");
+    }
+}

@@ -67,6 +67,24 @@ impl FontViewIndex {
         base.get(range.0..range.1)
     }
 
+    /// Returns `true` when the indexed font carries an OpenType shaping section.
+    pub const fn has_shaping(&self) -> bool {
+        self.shaping.is_some()
+    }
+
+    /// Reopens only the validated [`super::CmapIndex`] slice in `O(1)` without
+    /// reconstructing the full [`FontView`].
+    pub fn cmap<'a>(&self, payload: &'a [u8]) -> Option<super::CmapIndex<'a>> {
+        if payload.len() != self.payload_len
+            || payload.get(..crate::media::MEDIA_HEADER_LEN) != Some(&self.header_bytes[..])
+        {
+            return None;
+        }
+        Some(super::CmapIndex::from_validated_bytes(Self::slice(
+            payload, self.cmap,
+        )?))
+    }
+
     /// Reconstructs the validated [`FontView`] over the exact same payload slice in `O(1)`.
     pub fn reopen<'a>(&self, payload: &'a [u8]) -> Option<FontView<'a>> {
         if payload.len() != self.payload_len
