@@ -3,13 +3,18 @@ import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import {
   CATEGORY_TABS,
+  buildLadderSparkline,
+  buildLatencyWhisker,
   buildMemoryWallMatrix,
   buildMirvmSections,
+  buildOnChipMemoryMap,
+  buildRadarGeometry,
   buildRowsForLayer,
   buildSectionedRows,
   buildTierLeaderboard,
   computeCpuLoad,
   createBenchmarkRegistry,
+  describeFrameBudget,
   expectedGoldenHash,
   formatAllocRate,
   formatBytes,
@@ -303,6 +308,77 @@ describe('dynamic N-device overview & optimal-only selection', () => {
     expect(s3Res.fastCodeRamBytes).toBeGreaterThan(100 * 1024);
     expect(s3Res.peakExternalHeapBytes).toBeGreaterThan(200 * 1024);
     expect(s3Res.flashBytes).toBeGreaterThan(1024 * 1024);
+  });
+
+  test('describeFrameBudget avoids >100% single-core CPU strings and builds accurate SVG chart geometry', () => {
+    // 60 FPS regime (8.33 ms = 50% of 60 FPS budget)
+    const fast = describeFrameBudget(8333.33, true);
+    expect(fast.status).toBe('ok60');
+    expect(fast.tone).toBe('ok');
+    expect(fast.headline).toContain('60 FPS');
+    expect(fast.headline).not.toContain('@30Hz');
+
+    // 30 FPS regime (20 ms = 60% of 30 FPS budget, exceeds 60 FPS)
+    const mid = describeFrameBudget(20000, true);
+    expect(mid.status).toBe('ok30');
+    expect(mid.tone).toBe('ok');
+    expect(mid.headline).toContain('30 FPS');
+    expect(mid.headline).toContain('60%');
+
+    // Saturated regime (93 ms = ~10.8 FPS) — must NEVER show "279%" or "558%"
+    const sat = describeFrameBudget(93000, true);
+    expect(sat.status).toBe('saturated');
+    expect(sat.tone).toBe('over');
+    expect(sat.gaugePct).toBe(100);
+    expect(sat.headline).toContain('满载');
+    expect(sat.headline).toContain('10.8 FPS');
+    expect(sat.headline).not.toMatch(/\d{3}%/);
+    expect(sat.compact).not.toMatch(/\d{3}%/);
+
+    // On-chip SRAM segmented memory map sums cleanly to ~100%
+    const s3 = getProfile(REGISTRY, 'esp32-s3');
+    const s3Emb = getBestLayerForTier(s3, 'embedded', 'standard');
+    const s3Res = summarizeLayerResources(s3Emb);
+    const map = buildOnChipMemoryMap(s3Res, true);
+    expect(map.sramMap).not.toBeNull();
+    const totalPct = map.sramMap.segments.reduce((acc, seg) => acc + seg.pct, 0);
+    expect(totalPct).toBeGreaterThan(99.5);
+    expect(totalPct).toBeLessThanOrEqual(100.1);
+    expect(map.flashPct).toBeGreaterThan(30);
+    expect(map.flashPct).toBeLessThan(80);
+
+    // 4-axis capability radar geometry
+    const radar = buildRadarGeometry(
+      [{ id: 's3', label: 'S3', color: '#3452ff', values: { a: 180, b: 220, c: 160, d: 210 } }],
+      [
+        { id: 'a', label: 'A', shortLabel: 'A' },
+        { id: 'b', label: 'B', shortLabel: 'B' },
+        { id: 'c', label: 'C', shortLabel: 'C' },
+        { id: 'd', label: 'D', shortLabel: 'D' },
+      ],
+    );
+    expect(radar.niceMax).toBe(250);
+    expect(radar.gridPolygons.length).toBe(4);
+    expect(radar.polygons[0].vertices.length).toBe(4);
+
+    // Latency whisker geometry
+    const whisker = buildLatencyWhisker({
+      minUs: 12000,
+      p50Us: 15000,
+      avgUs: 16200,
+      p95Us: 21000,
+      p99Us: 24000,
+      maxUs: 28000,
+    });
+    expect(whisker.minPct).toBeLessThan(whisker.p50Pct);
+    expect(whisker.p50Pct).toBeLessThan(whisker.p99Pct);
+    expect(whisker.budget60Pct).toBeGreaterThan(50);
+
+    // Optimization ladder sparkline
+    const s3Groups = groupLayersByTier(REGISTRY, s3);
+    const spark = buildLadderSparkline(s3Groups[0].layers);
+    expect(spark.nodes.length).toBe(7);
+    expect(spark.crispBridge).not.toBeNull();
   });
 });
 

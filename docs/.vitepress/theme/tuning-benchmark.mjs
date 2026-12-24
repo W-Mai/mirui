@@ -268,6 +268,400 @@ export function formatCpuPct(pct) {
   return `${n.toFixed(0)}%`;
 }
 
+/**
+ * Translates raw single-frame time (`avgUs`) into honest, human-readable 30 / 60 FPS
+ * frame-budget telemetry. Never prints misleading >100% single-core CPU figures like "279%".
+ */
+export function describeFrameBudget(avgUs, isZh = true) {
+  const us = Number(avgUs);
+  if (!Number.isFinite(us) || us <= 0) {
+    return {
+      status: 'none',
+      fps: null,
+      pct30: null,
+      pct60: null,
+      ratio30: null,
+      gaugePct: 0,
+      gaugeValue: '—',
+      gaugeUnit: '',
+      tone: 'neutral',
+      badge: '—',
+      headline: '—',
+      secondary: '',
+      compact: '—',
+      detail: '—',
+    };
+  }
+  const fps = 1_000_000 / us;
+  const pct30 = (us / 33333.3333) * 100;
+  const pct60 = (us / 16666.6667) * 100;
+  const ratio30 = us / 33333.3333;
+  const fpsShort =
+    fps >= 1000 ? `${(fps / 1000).toFixed(1)}k` : fps >= 100 ? fps.toFixed(0) : fps.toFixed(1);
+
+  if (pct60 <= 100.5) {
+    const tone = pct60 <= 70 ? 'ok' : 'warn';
+    const free60 = Math.max(0, 100 - pct60);
+    return {
+      status: 'ok60',
+      fps,
+      pct30,
+      pct60,
+      ratio30,
+      gaugePct: Math.min(100, Math.max(2, pct60)),
+      gaugeValue: formatCpuPct(pct60),
+      gaugeUnit: '60 FPS',
+      tone,
+      badge: isZh ? '60 FPS 达标' : '60 FPS Ready',
+      headline: isZh
+        ? `60 FPS 占 ${formatCpuPct(pct60)} · 余量 ${formatCpuPct(free60)}`
+        : `${formatCpuPct(pct60)} @ 60 FPS · ${formatCpuPct(free60)} free`,
+      secondary: isZh
+        ? `30 FPS 仅占 ${formatCpuPct(pct30)} · 单帧 ${formatUs(us)}`
+        : `${formatCpuPct(pct30)} @ 30 FPS · ${formatUs(us)}/f`,
+      compact: `60 FPS · ${formatCpuPct(pct60)}`,
+      detail: isZh
+        ? `60 FPS 占 ${formatCpuPct(pct60)} · 30 FPS 占 ${formatCpuPct(pct30)}`
+        : `${formatCpuPct(pct60)} @ 60 FPS · ${formatCpuPct(pct30)} @ 30 FPS`,
+    };
+  }
+
+  if (pct30 <= 100.5) {
+    const tone = pct30 <= 70 ? 'ok' : 'warn';
+    const free30 = Math.max(0, 100 - pct30);
+    return {
+      status: 'ok30',
+      fps,
+      pct30,
+      pct60,
+      ratio30,
+      gaugePct: Math.min(100, Math.max(4, pct30)),
+      gaugeValue: formatCpuPct(pct30),
+      gaugeUnit: '30 FPS',
+      tone,
+      badge: isZh ? '30 FPS 达标' : '30 FPS Ready',
+      headline: isZh
+        ? `30 FPS 占 ${formatCpuPct(pct30)} · 余量 ${formatCpuPct(free30)}`
+        : `${formatCpuPct(pct30)} @ 30 FPS · ${formatCpuPct(free30)} free`,
+      secondary: isZh
+        ? `实测 ${fpsShort} FPS · 单帧 ${formatUs(us)}（60 FPS 满载）`
+        : `${fpsShort} FPS · ${formatUs(us)}/f (60 FPS full)`,
+      compact: `30 FPS · ${formatCpuPct(pct30)}`,
+      detail: isZh
+        ? `30 FPS 占 ${formatCpuPct(pct30)} · 余量 ${formatCpuPct(free30)}`
+        : `${formatCpuPct(pct30)} @ 30 FPS · ${formatCpuPct(free30)} free`,
+    };
+  }
+
+  return {
+    status: 'saturated',
+    fps,
+    pct30,
+    pct60,
+    ratio30,
+    gaugePct: 100,
+    gaugeValue: fpsShort,
+    gaugeUnit: 'FPS',
+    tone: 'over',
+    badge: isZh ? '单核满载' : 'Core Full',
+    headline: isZh ? `满载 · 实测 ${fpsShort} FPS` : `Full · ${fpsShort} FPS`,
+    secondary: isZh
+      ? `单帧 ${formatUs(us)} · 需 ${ratio30.toFixed(1)}× 30 FPS 预算`
+      : `${formatUs(us)}/f · ${ratio30.toFixed(1)}× 30 FPS budget`,
+    compact: isZh ? `满载 · ${fpsShort} FPS` : `Full · ${fpsShort} FPS`,
+    detail: isZh
+      ? `单核满载 · 实测 ${fpsShort} FPS（单帧 ${formatUs(us)}）`
+      : `Core full · ${fpsShort} FPS (${formatUs(us)}/f)`,
+  };
+}
+
+/**
+ * Builds proportional segments for an on-chip hardware SRAM/TCM linker + runtime memory map,
+ * plus normalized Flash, external RAM, and zero-alloc telemetry percentages.
+ */
+export function buildOnChipMemoryMap(res, isZh = true) {
+  if (!res) return null;
+  const limit = Number(res.internalRamLimitBytes || 0);
+  let sramMap = null;
+  if (limit > 0) {
+    const fastCode = Math.max(0, Number(res.fastCodeRamBytes || 0));
+    const staticData = Math.max(0, Number(res.staticDataRamBytes || 0));
+    const heapPeak = Math.max(0, Number(res.peakInternalHeapBytes || 0));
+    const stack = Math.max(0, Number(res.stackHeadroomBytes || 0));
+    const usedKnown = fastCode + staticData + heapPeak + stack;
+    const scaleTotal = Math.max(limit, usedKnown);
+    const systemReserve = Math.max(0, scaleTotal - usedKnown);
+
+    const rawSegs = [
+      {
+        id: 'fastCode',
+        label: res.fastCodeRamLabel || 'IRAM',
+        bytes: fastCode,
+        color: '#8b5cf6',
+        striped: false,
+      },
+      {
+        id: 'staticData',
+        label: isZh ? '静态段' : 'Static',
+        bytes: staticData,
+        color: '#64748b',
+        striped: false,
+      },
+      {
+        id: 'heap',
+        label: isZh ? '片上堆峰值' : 'Heap Peak',
+        bytes: heapPeak,
+        color: '#3452ff',
+        striped: false,
+      },
+      {
+        id: 'stack',
+        label: isZh ? '栈余量' : 'Stack',
+        bytes: stack,
+        color: '#10b981',
+        striped: false,
+      },
+      {
+        id: 'system',
+        label: isZh ? 'Cache / 预留' : 'Cache / Sys',
+        bytes: systemReserve,
+        color: 'var(--bench-hatch)',
+        striped: true,
+      },
+    ].filter((s) => s.bytes > 0);
+
+    sramMap = {
+      limitBytes: limit,
+      activeUsedBytes: fastCode + staticData + heapPeak,
+      activeUsedPct: Math.min(100, ((fastCode + staticData + heapPeak) / limit) * 100),
+      segments: rawSegs.map((s) => ({
+        ...s,
+        pct: (s.bytes / scaleTotal) * 100,
+      })),
+    };
+  }
+
+  const flashPct =
+    res.flashBytes && res.flashLimitBytes
+      ? Math.min(100, (res.flashBytes / res.flashLimitBytes) * 100)
+      : null;
+  const extRamPct =
+    res.peakExternalHeapBytes && res.externalRamLimitBytes
+      ? Math.min(100, (res.peakExternalHeapBytes / res.externalRamLimitBytes) * 100)
+      : null;
+  const zeroAllocPct =
+    res.measuredMemCount > 0 ? (res.zeroAllocCount / res.measuredMemCount) * 100 : null;
+
+  return {
+    sramMap,
+    flashPct,
+    extRamPct,
+    zeroAllocPct,
+  };
+}
+
+function niceRadarCeiling(rawMax) {
+  const v = Number(rawMax);
+  if (!Number.isFinite(v) || v <= 0) return 1000;
+  const presets = [100, 150, 200, 250, 300, 400, 500, 600, 800, 1000];
+  for (const p of presets) {
+    if (v <= p * 0.92) return p;
+  }
+  const exp = 10 ** Math.floor(Math.log10(v));
+  const scaled = (v * 1.12) / exp;
+  const step = scaled <= 1.5 ? 1.5 : scaled <= 2 ? 2 : scaled <= 3 ? 3 : scaled <= 5 ? 5 : 10;
+  return Math.round(step * exp);
+}
+
+/**
+ * Generates deterministic SVG polygon & axis coordinates for a 4-axis capability radar chart.
+ */
+export function buildRadarGeometry(
+  seriesList,
+  axes,
+  { cx = 130, cy = 96, radius = 62, rings = 4 } = {},
+) {
+  const orderedAxes = Array.isArray(axes) && axes.length >= 3 ? axes : [];
+  if (orderedAxes.length === 0) {
+    return {
+      niceMax: 1000,
+      scaleMode: 'linear',
+      cx,
+      cy,
+      radius,
+      gridPolygons: [],
+      axisLines: [],
+      polygons: [],
+    };
+  }
+  let rawMax = 0;
+  let rawMinPos = Infinity;
+  for (const s of seriesList || []) {
+    for (const ax of orderedAxes) {
+      const v = Number(s.values?.[ax.id] || 0);
+      if (v > 0) {
+        rawMax = Math.max(rawMax, v);
+        rawMinPos = Math.min(rawMinPos, v);
+      }
+    }
+  }
+  const niceMax = niceRadarCeiling(rawMax);
+  // Use perceptual square-root radial scaling when one fixed-scale pillar (e.g. Core ECS)
+  // exceeds pixel-bound pillars by >3.5x so all 4 axes remain clearly legible.
+  const useSqrt = Number.isFinite(rawMinPos) && rawMinPos > 0 && rawMax / rawMinPos > 3.5;
+  const scaleMode = useSqrt ? 'sqrt' : 'linear';
+  const toFrac = (val) => {
+    const lin = Math.min(1, Math.max(0, val / niceMax));
+    return useSqrt ? Math.sqrt(lin) : lin;
+  };
+  const n = orderedAxes.length;
+  const angleFor = (idx) => -Math.PI / 2 + (idx * 2 * Math.PI) / n;
+
+  const gridPolygons = [];
+  for (let r = 1; r <= rings; r += 1) {
+    const frac = r / rings;
+    const pts = orderedAxes.map((_, idx) => {
+      const a = angleFor(idx);
+      return `${(cx + Math.cos(a) * radius * frac).toFixed(1)},${(cy + Math.sin(a) * radius * frac).toFixed(1)}`;
+    });
+    gridPolygons.push({
+      level: r,
+      frac,
+      value: Math.round(niceMax * (useSqrt ? frac * frac : frac)),
+      points: pts.join(' '),
+    });
+  }
+
+  const labelPad = 14;
+  const axisLines = orderedAxes.map((ax, idx) => {
+    const a = angleFor(idx);
+    const cos = Math.cos(a);
+    const sin = Math.sin(a);
+    const x2 = cx + cos * radius;
+    const y2 = cy + sin * radius;
+    const labelX = cx + cos * (radius + labelPad);
+    const labelY = cy + sin * (radius + labelPad);
+    const anchor = Math.abs(cos) < 0.2 ? 'middle' : cos > 0 ? 'start' : 'end';
+    const baseline = Math.abs(sin) < 0.2 ? 'central' : sin < 0 ? 'auto' : 'hanging';
+    return {
+      ...ax,
+      x2: Number(x2.toFixed(1)),
+      y2: Number(y2.toFixed(1)),
+      labelX: Number(labelX.toFixed(1)),
+      labelY: Number(labelY.toFixed(1)),
+      anchor,
+      baseline,
+    };
+  });
+
+  const polygons = (seriesList || []).map((s) => {
+    const vertices = orderedAxes.map((ax, idx) => {
+      const val = Math.max(0, Number(s.values?.[ax.id] || 0));
+      const frac = toFrac(val);
+      const a = angleFor(idx);
+      const x = cx + Math.cos(a) * radius * frac;
+      const y = cy + Math.sin(a) * radius * frac;
+      return {
+        id: ax.id,
+        value: val,
+        x: Number(x.toFixed(1)),
+        y: Number(y.toFixed(1)),
+      };
+    });
+    return {
+      id: s.id,
+      label: s.label,
+      color: s.color,
+      dashed: Boolean(s.dashed),
+      points: vertices.map((v) => `${v.x},${v.y}`).join(' '),
+      vertices,
+    };
+  });
+
+  return { niceMax, scaleMode, cx, cy, radius, gridPolygons, axisLines, polygons };
+}
+
+/**
+ * Normalized [0..100%] latency whisker geometry (Min -> P50 -> Avg -> P95 -> P99 -> Max)
+ * plus 30/60 FPS reference budget markers when within scale.
+ */
+export function buildLatencyWhisker(timing) {
+  if (!timing || !Number.isFinite(Number(timing.avgUs)) || Number(timing.avgUs) <= 0) {
+    return null;
+  }
+  const minUs = Math.max(0, Number(timing.minUs ?? timing.p50Us ?? timing.avgUs));
+  const p50Us = Math.max(minUs, Number(timing.p50Us ?? timing.avgUs));
+  const avgUs = Math.max(0, Number(timing.avgUs));
+  const p95Us = Math.max(p50Us, Number(timing.p95Us ?? avgUs));
+  const p99Us = Math.max(p95Us, Number(timing.p99Us ?? p95Us));
+  const maxUs = Math.max(p99Us, Number(timing.maxUs ?? p99Us));
+  const scaleMax = Math.max(maxUs, 1) * 1.04;
+  const pct = (v) => Math.min(100, Math.max(0, (v / scaleMax) * 100));
+
+  const b30 = (33333.3333 / scaleMax) * 100;
+  const b60 = (16666.6667 / scaleMax) * 100;
+  return {
+    scaleMaxUs: scaleMax,
+    minPct: pct(minUs),
+    p50Pct: pct(p50Us),
+    avgPct: pct(avgUs),
+    p95Pct: pct(p95Us),
+    p99Pct: pct(p99Us),
+    maxPct: pct(maxUs),
+    budget30Pct: b30 >= 5 && b30 <= 98 ? b30 : null,
+    budget60Pct: b60 >= 5 && b60 <= 98 ? b60 : null,
+    tailRatio: p50Us > 0 ? p99Us / p50Us : 1,
+  };
+}
+
+/**
+ * Generates SVG sparkline coordinates across a tier's optimization ladder steps.
+ */
+export function buildLadderSparkline(layers, { width = 320, height = 52, padX = 14, padY = 9 } = {}) {
+  if (!Array.isArray(layers) || layers.length < 2) return null;
+  const scores = layers.map((l) => Number(l.scorecard?.totalScore || 0));
+  const minS = Math.min(...scores);
+  const maxS = Math.max(...scores);
+  const span = Math.max(1, maxS - minS);
+  const lo = Math.max(0, minS - span * 0.18);
+  const hi = maxS + span * 0.14;
+  const innerW = width - padX * 2;
+  const innerH = height - padY * 2;
+
+  const nodes = layers.map((layer, idx) => {
+    const score = Number(layer.scorecard?.totalScore || 0);
+    const x = padX + (idx / (layers.length - 1)) * innerW;
+    const y = padY + (1 - (score - lo) / Math.max(1, hi - lo)) * innerH;
+    return {
+      id: layer.id,
+      x: Number(x.toFixed(1)),
+      y: Number(y.toFixed(1)),
+      score,
+      isCrisp: Boolean(layer.isCrisp),
+      isBaseline: Boolean(layer.isBaseline),
+    };
+  });
+
+  const stdNodes = nodes.filter((n) => !n.isCrisp);
+  const crispNodes = nodes.filter((n) => n.isCrisp);
+  const stdPoints = stdNodes.map((n) => `${n.x},${n.y}`).join(' ');
+  const stdArea =
+    stdNodes.length >= 2
+      ? `${stdNodes[0].x},${height - 2} ${stdPoints} ${stdNodes[stdNodes.length - 1].x},${height - 2}`
+      : '';
+  const crispBridge =
+    stdNodes.length > 0 && crispNodes.length > 0
+      ? {
+          x1: stdNodes[stdNodes.length - 1].x,
+          y1: stdNodes[stdNodes.length - 1].y,
+          x2: crispNodes[0].x,
+          y2: crispNodes[0].y,
+        }
+      : null;
+
+  return { width, height, nodes, stdPoints, stdArea, crispBridge };
+}
+
 export function formatAllocRate(allocs) {
   const n = Number(allocs);
   if (!Number.isFinite(n) || n < 0) return '—';
@@ -351,6 +745,7 @@ export function summarizeLayerResources(layer, baselineLayer = null) {
     onChipUsedBytes,
     measuredMemCount,
     zeroAllocCount,
+    avgCompositeUs,
     cpu30Pct: compositeCpu.pct30,
     cpu60Pct: compositeCpu.pct60,
     cpu30Tone: compositeCpu.tone30,
@@ -625,6 +1020,7 @@ export function buildRowsForLayer(registry, profile, layer, tabId = 'all') {
         speedup,
         cpuLoad,
         cyclesPerPx,
+        whisker: buildLatencyWhisker(res.timing),
         memory: res.memory || null,
         png: qualityMode === 'crisp' && pngCrisp ? pngCrisp : pngStandard,
         pngStandard,
@@ -737,7 +1133,10 @@ export function buildTierLeaderboard(
     .sort((a, b) => b.score - a.score || a.profileId.localeCompare(b.profileId));
 
   const missingEntries = entries.filter((e) => !e.supported);
-  const maxScore = Math.max(1000, ...activeEntries.map((e) => e.score));
+  const maxScore = Math.max(
+    1000,
+    ...activeEntries.map((e) => Math.max(e.score, Number(e.crispScore || 0))),
+  );
   const leaderScore = Math.max(1, activeEntries[0]?.score || 1);
 
   const pillars = (registry?.catalog?.pillars || []).map((p) => {
@@ -812,6 +1211,7 @@ export function buildTierLeaderboard(
         result: res,
         avgUs: res ? Number(res.timing?.avgUs || 0) : null,
         cpuLoad: res ? computeCpuLoad(res.timing?.avgUs) : null,
+        whisker: res ? buildLatencyWhisker(res.timing) : null,
         memory: res?.memory || null,
         extLabel: e.resources?.externalRamLabel || 'PSRAM',
         intLabel: e.resources?.staticDataRamLabel || 'SRAM',
@@ -859,6 +1259,10 @@ export function buildTierLeaderboard(
       ...e,
       rank: rank + 1,
       scoreBarPct: Math.min(100, Math.max(5, (e.score / maxScore) * 100)),
+      crispBarPct:
+        e.crispScore && e.crispScore > e.score
+          ? Math.min(100, Math.max(6, (e.crispScore / maxScore) * 100))
+          : null,
       pctOfLeader: leaderScore > 0 ? (e.score / leaderScore) * 100 : 100,
     })),
     missingEntries,

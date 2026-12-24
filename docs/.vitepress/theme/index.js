@@ -18,6 +18,7 @@ import lightMark from '../../assets/logo-light.svg?url';
 import darkMark from '../../assets/logo-dark.svg?url';
 import '../../../gallery/web/site-chrome.css';
 import './style.css';
+import './tuning-benchmark.css';
 import '../../../gallery/web/device-frame.css';
 import './workspace.css';
 import './navigation.css';
