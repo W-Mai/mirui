@@ -705,21 +705,167 @@
   transition: width 0.24s ease;
 }
 
-/* Iconified Telemetry Strip */
+/* Iconified Telemetry Strip & Zero-Middot Structured Tokens */
 .mb-tel-strip {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 4px 10px;
+  gap: 6px 12px;
   font: 520 11px/1.3 var(--font-mono);
   color: var(--site-muted);
 }
 
-.mb-tel-item {
+.mb-budget-pill,
+.mb-budget-inline {
   display: inline-flex;
   align-items: center;
-  gap: 4px;
+  gap: 5px;
   white-space: nowrap;
+}
+
+.mb-budget-inline.right {
+  display: flex;
+  justify-content: flex-end;
+}
+
+.mb-fps-tag {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 5px;
+  border-radius: 4px;
+  font: 640 9.5px/1.25 var(--font-mono);
+  letter-spacing: 0.01em;
+  background: var(--site-panel-2);
+  border: 1px solid var(--site-rule-strong);
+  color: var(--site-muted);
+}
+
+.mb-fps-tag.ok {
+  background: color-mix(in srgb, var(--mb-ok) 12%, transparent);
+  border-color: color-mix(in srgb, var(--mb-ok) 30%, transparent);
+  color: var(--mb-ok);
+}
+
+.mb-fps-tag.warn {
+  background: color-mix(in srgb, var(--mb-warn) 14%, transparent);
+  border-color: color-mix(in srgb, var(--mb-warn) 34%, transparent);
+  color: var(--mb-warn);
+}
+
+.mb-fps-tag.over {
+  background: color-mix(in srgb, var(--mb-over) 12%, transparent);
+  border-color: color-mix(in srgb, var(--mb-over) 32%, transparent);
+  color: var(--mb-over);
+}
+
+.mb-mem-toks {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 3px 9px;
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+}
+
+.mb-mem-toks.right {
+  display: flex;
+  justify-content: flex-end;
+}
+
+.mb-tok {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 3.5px;
+  white-space: nowrap;
+}
+
+.mb-tok small {
+  font: 500 10px/1 var(--font-ui);
+  color: var(--site-faint);
+}
+
+.mb-tok b {
+  font: 640 11px/1.1 var(--font-mono);
+  color: var(--site-ink-2);
+}
+
+.mb-tok.tone-ok b {
+  color: var(--mb-ok);
+}
+
+.mb-swatch-legend {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  font: 500 11px/1.2 var(--font-ui);
+  color: var(--site-muted);
+}
+
+.mb-swatch-legend > span {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.mb-swatch {
+  display: inline-block;
+  width: 14px;
+  height: 7px;
+  border-radius: 999px;
+}
+
+.mb-swatch.solid {
+  background: var(--site-blue);
+}
+
+.mb-swatch.hatch {
+  background: repeating-linear-gradient(
+    -45deg,
+    color-mix(in srgb, var(--mb-crisp) 26%, transparent),
+    color-mix(in srgb, var(--mb-crisp) 26%, transparent) 2px,
+    color-mix(in srgb, var(--mb-crisp) 55%, transparent) 2px,
+    color-mix(in srgb, var(--mb-crisp) 55%, transparent) 4px
+  );
+  border: 1px solid color-mix(in srgb, var(--mb-crisp) 60%, transparent);
+}
+
+.mb-tag-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin-top: 3px;
+}
+
+.mb-micro-tag {
+  display: inline-flex;
+  align-items: center;
+  padding: 0.5px 5px;
+  border-radius: 4px;
+  background: var(--site-hover);
+  font: 500 10.5px/1.35 var(--font-ui);
+  color: var(--site-muted);
+  white-space: nowrap;
+}
+
+.mb-th-hint {
+  margin-left: 8px;
+  font: 450 10.5px/1 var(--font-ui);
+  color: var(--site-faint);
+}
+
+.mb-kv-val-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.mb-code-meta {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
 }
 
 /* ── 4-Axis SVG Capability Radar ────────────────────────────────────────── */
@@ -1218,14 +1364,34 @@
   gap: 6px;
 }
 
-.mb-cpu-headline {
-  font: 700 14.5px/1.25 var(--font-mono);
-  font-variant-numeric: tabular-nums;
+.mb-cpu-kpis {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  margin-top: 2px;
 }
 
-.mb-cpu-sub {
-  font: 480 11.5px/1.3 var(--font-mono);
+.mb-cpu-kpi {
+  display: grid;
+  gap: 2px;
+  padding-right: 10px;
+}
+
+.mb-cpu-kpi + .mb-cpu-kpi {
+  padding-left: 10px;
+  border-left: 1px solid var(--site-rule);
+}
+
+.mb-cpu-kpi strong {
+  font: 720 13.5px/1.15 var(--font-mono);
+  color: var(--site-ink);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.mb-cpu-kpi span {
+  font: 500 10.5px/1.2 var(--font-ui);
   color: var(--site-muted);
+  white-space: nowrap;
 }
 
 /* Segmented On-Chip SRAM Hardware Map */
@@ -1412,6 +1578,9 @@
 }
 
 .mb-radar-hint {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
   font: 500 10px/1.2 var(--font-ui);
   color: var(--site-muted);
 }

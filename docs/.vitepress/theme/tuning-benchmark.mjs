@@ -107,36 +107,41 @@ export const SUBMETRIC_META = Object.freeze({
 });
 
 export const BENCH_SHORT_META = Object.freeze({
-  scene_orbit_cockpit: { zh: '仪表卡片 · 波形脏区', en: 'Cards · Waveform Dirty' },
-  scene_chrono_dial: { zh: '60 刻度 · SDF 指针', en: '60 Ticks · SDF Dial' },
-  scene_media_console: { zh: '列表 · 弹窗尾延迟', en: 'List · Modal P99' },
-  scene_glass_3d_stage: { zh: '毛玻璃 · 3D 展台', en: 'Glass · 3D Stage' },
-  cap_rect_fill_blend: { zh: '纯色 · 混合 · 圆角', en: 'Fill · Alpha · Border' },
-  cap_lines_polylines: { zh: '抗锯齿直线 · 折线', en: 'AA Lines · Polyline' },
-  cap_arcs_circles: { zh: '解析圆弧 · 刻度环', en: 'Analytic Arcs · Rings' },
-  cap_vector_paths: { zh: '贝塞尔 · AET 扫线', en: 'Bezier · AET Raster' },
-  cap_image_blit: { zh: '1:1 · 九宫格 · I4', en: '1:1 · 9-Slice · I4' },
-  cap_image_rotate_scale: { zh: '2D 旋转 · 缩放采样', en: '2D Rotate · Scale' },
-  cap_transform_3d: { zh: '3D 透视投影', en: '3D Projective' },
-  cap_text_layout: { zh: '动态折行 · 缓存', en: 'Reflow · Cache' },
-  cap_glyph_render: { zh: '4-bit 位图 · SDF', en: '4-bit · SDF Glyphs' },
-  cap_flex_relayout: { zh: '5 层 Flexbox 重排', en: '5-Level Flexbox' },
-  cap_dirty_and_hit_floor: { zh: '局部脏区 · 命中', en: 'Dirty Prune · Hit' },
-  cap_scroll_lazylist: { zh: '列表滚动 · 复用', en: 'Scroll · Pool Reuse' },
-  cap_offscreen_effects: { zh: '离屏模糊 · 投影', en: 'Blur · Drop Shadow' },
-  core_ecs_iter_mutate: { zh: '多组件迭代变更', en: 'Query Iterate', icon: 'grid' },
-  core_ecs_spawn_despawn: { zh: '实体创建销毁周转', en: 'Spawn / Despawn', icon: 'nodes' },
-  core_reactive_graph: { zh: '响应式依赖图传播', en: 'Diamond DAG', icon: 'dag' },
-  core_event_and_anim: { zh: '64 路弹簧 · 事件', en: 'Springs · Events', icon: 'pulse' },
-  diag_memory_wall: { zh: '片上 / 外置 / SIMD', en: 'SRAM · Ext · SIMD', icon: 'memory' },
-  vm_parity_vector_paths: { zh: '矢量路径字节码对照', en: 'Vector VM Parity' },
-  vm_parity_orbit_cockpit: { zh: '座舱中控字节码对照', en: 'Cockpit VM Parity' },
+  scene_orbit_cockpit: { zh: ['仪表卡片', '波形脏区'], en: ['Cards', 'Waveform Dirty'] },
+  scene_chrono_dial: { zh: ['60 刻度', 'SDF 指针'], en: ['60 Ticks', 'SDF Dial'] },
+  scene_media_console: { zh: ['虚拟列表', '弹窗尾延迟'], en: ['List', 'Modal P99'] },
+  scene_glass_3d_stage: { zh: ['毛玻璃', '3D 展台'], en: ['Glass', '3D Stage'] },
+  cap_rect_fill_blend: { zh: ['纯色', '混合', '圆角'], en: ['Fill', 'Alpha', 'Border'] },
+  cap_lines_polylines: { zh: ['抗锯齿直线', '折线'], en: ['AA Lines', 'Polyline'] },
+  cap_arcs_circles: { zh: ['解析圆弧', '刻度环'], en: ['Analytic Arcs', 'Rings'] },
+  cap_vector_paths: { zh: ['贝塞尔', 'AET 扫线'], en: ['Bezier', 'AET Raster'] },
+  cap_image_blit: { zh: ['1:1', '九宫格', 'I4 色板'], en: ['1:1', '9-Slice', 'I4'] },
+  cap_image_rotate_scale: { zh: ['2D 旋转', '缩放采样'], en: ['2D Rotate', 'Scale'] },
+  cap_transform_3d: { zh: ['3D 透视投影'], en: ['3D Projective'] },
+  cap_text_layout: { zh: ['动态折行', '缓存'], en: ['Reflow', 'Cache'] },
+  cap_glyph_render: { zh: ['4-bit 位图', 'SDF 字形'], en: ['4-bit', 'SDF Glyphs'] },
+  cap_flex_relayout: { zh: ['5 层 Flexbox 重排'], en: ['5-Level Flexbox'] },
+  cap_dirty_and_hit_floor: { zh: ['局部脏区', '命中检测'], en: ['Dirty Prune', 'Hit-Test'] },
+  cap_scroll_lazylist: { zh: ['列表滚动', '池复用'], en: ['Scroll', 'Pool Reuse'] },
+  cap_offscreen_effects: { zh: ['离屏模糊', '投影'], en: ['Blur', 'Drop Shadow'] },
+  core_ecs_iter_mutate: { zh: ['多组件迭代变更'], en: ['Query Iterate'], icon: 'grid' },
+  core_ecs_spawn_despawn: { zh: ['实体创建销毁'], en: ['Spawn / Despawn'], icon: 'nodes' },
+  core_reactive_graph: { zh: ['依赖图传播'], en: ['Diamond DAG'], icon: 'dag' },
+  core_event_and_anim: { zh: ['64 路弹簧', '事件'], en: ['Springs', 'Events'], icon: 'pulse' },
+  diag_memory_wall: { zh: ['片上 SRAM', '外置内存', 'SIMD'], en: ['SRAM', 'Ext RAM', 'SIMD'], icon: 'memory' },
+  vm_parity_vector_paths: { zh: ['矢量路径字节码对照'], en: ['Vector VM Parity'] },
+  vm_parity_orbit_cockpit: { zh: ['座舱中控字节码对照'], en: ['Cockpit VM Parity'] },
 });
 
-export function getBenchmarkTag(id, isZh) {
+export function getBenchmarkTags(id, isZh) {
   const meta = BENCH_SHORT_META[id];
-  if (!meta) return '';
-  return isZh ? meta.zh : meta.en;
+  if (!meta) return [];
+  const val = isZh ? meta.zh : meta.en;
+  return Array.isArray(val) ? val : val ? [val] : [];
+}
+
+export function getBenchmarkTag(id, isZh) {
+  return getBenchmarkTags(id, isZh).join(' / ');
 }
 
 export function getBenchmarkIcon(id) {
@@ -286,6 +291,9 @@ export function describeFrameBudget(avgUs, isZh = true) {
       gaugeUnit: '',
       tone: 'neutral',
       badge: '—',
+      targetLabel: '—',
+      primaryValue: '—',
+      metrics: [],
       headline: '—',
       secondary: '',
       compact: '—',
@@ -298,10 +306,13 @@ export function describeFrameBudget(avgUs, isZh = true) {
   const ratio30 = us / 33333.3333;
   const fpsShort =
     fps >= 1000 ? `${(fps / 1000).toFixed(1)}k` : fps >= 100 ? fps.toFixed(0) : fps.toFixed(1);
+  const frameTime = formatUs(us);
 
   if (pct60 <= 100.5) {
     const tone = pct60 <= 70 ? 'ok' : 'warn';
-    const free60 = Math.max(0, 100 - pct60);
+    const load60 = formatCpuPct(pct60);
+    const load30 = formatCpuPct(pct30);
+    const free60 = formatCpuPct(Math.max(0, 100 - pct60));
     return {
       status: 'ok60',
       fps,
@@ -309,26 +320,28 @@ export function describeFrameBudget(avgUs, isZh = true) {
       pct60,
       ratio30,
       gaugePct: Math.min(100, Math.max(2, pct60)),
-      gaugeValue: formatCpuPct(pct60),
+      gaugeValue: load60,
       gaugeUnit: '60 FPS',
       tone,
       badge: isZh ? '60 FPS 达标' : '60 FPS Ready',
-      headline: isZh
-        ? `60 FPS 占 ${formatCpuPct(pct60)} · 余量 ${formatCpuPct(free60)}`
-        : `${formatCpuPct(pct60)} @ 60 FPS · ${formatCpuPct(free60)} free`,
-      secondary: isZh
-        ? `30 FPS 仅占 ${formatCpuPct(pct30)} · 单帧 ${formatUs(us)}`
-        : `${formatCpuPct(pct30)} @ 30 FPS · ${formatUs(us)}/f`,
-      compact: `60 FPS · ${formatCpuPct(pct60)}`,
-      detail: isZh
-        ? `60 FPS 占 ${formatCpuPct(pct60)} · 30 FPS 占 ${formatCpuPct(pct30)}`
-        : `${formatCpuPct(pct60)} @ 60 FPS · ${formatCpuPct(pct30)} @ 30 FPS`,
+      targetLabel: '60 FPS',
+      primaryValue: load60,
+      metrics: [
+        { label: isZh ? '60 FPS 占用' : '60 FPS Load', value: load60, tone },
+        { label: isZh ? '空闲余量' : 'Headroom', value: free60, tone: 'ok' },
+        { label: isZh ? '单帧耗时' : 'Frame Time', value: frameTime, tone: 'neutral' },
+      ],
+      headline: isZh ? `60 FPS 占用 ${load60}` : `${load60} at 60 FPS`,
+      secondary: isZh ? `30 FPS 占用 ${load30}，单帧 ${frameTime}` : `${load30} at 30 FPS (${frameTime}/f)`,
+      compact: `60 FPS ${load60}`,
+      detail: isZh ? `60 FPS 占用 ${load60}（30 FPS ${load30}）` : `${load60} @ 60 FPS (${load30} @ 30 FPS)`,
     };
   }
 
   if (pct30 <= 100.5) {
     const tone = pct30 <= 70 ? 'ok' : 'warn';
-    const free30 = Math.max(0, 100 - pct30);
+    const load30 = formatCpuPct(pct30);
+    const free30 = formatCpuPct(Math.max(0, 100 - pct30));
     return {
       status: 'ok30',
       fps,
@@ -336,20 +349,21 @@ export function describeFrameBudget(avgUs, isZh = true) {
       pct60,
       ratio30,
       gaugePct: Math.min(100, Math.max(4, pct30)),
-      gaugeValue: formatCpuPct(pct30),
+      gaugeValue: load30,
       gaugeUnit: '30 FPS',
       tone,
       badge: isZh ? '30 FPS 达标' : '30 FPS Ready',
-      headline: isZh
-        ? `30 FPS 占 ${formatCpuPct(pct30)} · 余量 ${formatCpuPct(free30)}`
-        : `${formatCpuPct(pct30)} @ 30 FPS · ${formatCpuPct(free30)} free`,
-      secondary: isZh
-        ? `实测 ${fpsShort} FPS · 单帧 ${formatUs(us)}（60 FPS 满载）`
-        : `${fpsShort} FPS · ${formatUs(us)}/f (60 FPS full)`,
-      compact: `30 FPS · ${formatCpuPct(pct30)}`,
-      detail: isZh
-        ? `30 FPS 占 ${formatCpuPct(pct30)} · 余量 ${formatCpuPct(free30)}`
-        : `${formatCpuPct(pct30)} @ 30 FPS · ${formatCpuPct(free30)} free`,
+      targetLabel: '30 FPS',
+      primaryValue: load30,
+      metrics: [
+        { label: isZh ? '30 FPS 占用' : '30 FPS Load', value: load30, tone },
+        { label: isZh ? '空闲余量' : 'Headroom', value: free30, tone: 'ok' },
+        { label: isZh ? '单帧耗时' : 'Frame Time', value: frameTime, tone: 'neutral' },
+      ],
+      headline: isZh ? `30 FPS 占用 ${load30}` : `${load30} at 30 FPS`,
+      secondary: isZh ? `实测 ${fpsShort} FPS，单帧 ${frameTime}` : `${fpsShort} FPS (${frameTime}/f)`,
+      compact: `30 FPS ${load30}`,
+      detail: isZh ? `30 FPS 占用 ${load30}（余量 ${free30}）` : `${load30} @ 30 FPS (${free30} free)`,
     };
   }
 
@@ -364,14 +378,17 @@ export function describeFrameBudget(avgUs, isZh = true) {
     gaugeUnit: 'FPS',
     tone: 'over',
     badge: isZh ? '单核满载' : 'Core Full',
-    headline: isZh ? `满载 · 实测 ${fpsShort} FPS` : `Full · ${fpsShort} FPS`,
-    secondary: isZh
-      ? `单帧 ${formatUs(us)} · 需 ${ratio30.toFixed(1)}× 30 FPS 预算`
-      : `${formatUs(us)}/f · ${ratio30.toFixed(1)}× 30 FPS budget`,
-    compact: isZh ? `满载 · ${fpsShort} FPS` : `Full · ${fpsShort} FPS`,
-    detail: isZh
-      ? `单核满载 · 实测 ${fpsShort} FPS（单帧 ${formatUs(us)}）`
-      : `Core full · ${fpsShort} FPS (${formatUs(us)}/f)`,
+    targetLabel: isZh ? '满载' : 'Full',
+    primaryValue: `${fpsShort} FPS`,
+    metrics: [
+      { label: isZh ? '实测帧率' : 'Measured', value: `${fpsShort} FPS`, tone: 'over' },
+      { label: isZh ? '单帧耗时' : 'Frame Time', value: frameTime, tone: 'neutral' },
+      { label: isZh ? '超 30 FPS 预算' : 'vs 30 FPS', value: `${ratio30.toFixed(1)}×`, tone: 'warn' },
+    ],
+    headline: isZh ? `单核满载 ${fpsShort} FPS` : `Core Full ${fpsShort} FPS`,
+    secondary: isZh ? `单帧 ${frameTime}，需 ${ratio30.toFixed(1)}× 30 FPS 预算` : `${frameTime}/f (${ratio30.toFixed(1)}× 30 FPS budget)`,
+    compact: isZh ? `满载 ${fpsShort} FPS` : `Full ${fpsShort} FPS`,
+    detail: isZh ? `单核满载 ${fpsShort} FPS（单帧 ${frameTime}）` : `Core full ${fpsShort} FPS (${frameTime}/f)`,
   };
 }
 

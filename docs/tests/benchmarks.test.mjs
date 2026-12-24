@@ -325,13 +325,16 @@ describe('dynamic N-device overview & optimal-only selection', () => {
     expect(mid.headline).toContain('30 FPS');
     expect(mid.headline).toContain('60%');
 
-    // Saturated regime (93 ms = ~10.8 FPS) — must NEVER show "279%" or "558%"
+    // Saturated regime (93 ms = ~10.8 FPS) — must NEVER show "279%" or "558%" or middot glue
     const sat = describeFrameBudget(93000, true);
     expect(sat.status).toBe('saturated');
     expect(sat.tone).toBe('over');
     expect(sat.gaugePct).toBe(100);
-    expect(sat.headline).toContain('满载');
-    expect(sat.headline).toContain('10.8 FPS');
+    expect(sat.targetLabel).toBe('满载');
+    expect(sat.primaryValue).toBe('10.8 FPS');
+    expect(sat.metrics.length).toBe(3);
+    expect(sat.headline).not.toContain('·');
+    expect(sat.compact).not.toContain('·');
     expect(sat.headline).not.toMatch(/\d{3}%/);
     expect(sat.compact).not.toMatch(/\d{3}%/);
 

@@ -24,7 +24,7 @@ import {
   formatUs,
   getBaselineLayer,
   getBenchmarkIcon,
-  getBenchmarkTag,
+  getBenchmarkTags,
   getDefaultLayer,
   getHwKeyLabel,
   getProfile,
@@ -81,13 +81,13 @@ const deviceColor = (idx) => DEVICE_COLORS[idx % DEVICE_COLORS.length];
 const isFrameBudgetItem = (category) =>
   category !== 'core_ecs' && category !== 'diagnostics';
 
-const formatRowMemoryCompact = (mem, intLabel = 'SRAM', extLabel = 'PSRAM') => {
-  if (!mem) return '—';
-  const parts = [];
-  if (mem.peakInternalBytes > 0) parts.push(`${intLabel} ${formatBytes(mem.peakInternalBytes)}`);
-  if (mem.peakExternalBytes > 0) parts.push(`${extLabel} ${formatBytes(mem.peakExternalBytes)}`);
-  if (!parts.length) parts.push(formatBytes(mem.peakTotalBytes));
-  return parts.join(' · ');
+const getMemoryTokens = (mem, intLabel = 'SRAM', extLabel = 'PSRAM') => {
+  if (!mem) return [];
+  const toks = [];
+  if (mem.peakInternalBytes > 0) toks.push({ k: intLabel, v: formatBytesShort(mem.peakInternalBytes) });
+  if (mem.peakExternalBytes > 0) toks.push({ k: extLabel, v: formatBytesShort(mem.peakExternalBytes) });
+  if (!toks.length && mem.peakTotalBytes > 0) toks.push({ k: 'RAM', v: formatBytesShort(mem.peakTotalBytes) });
+  return toks;
 };
 
 const formatBytesShort = (bytes) => {
@@ -322,17 +322,6 @@ const rowSecondaryMetric = (row) => {
     }
     return formatFps(tm.fps);
   }
-  if (displayMode.value === 'resource') {
-    if (row.memory) {
-      const memTxt = formatRowMemoryCompact(
-        row.memory,
-        activeResources.value.staticDataRamLabel,
-        activeResources.value.externalRamLabel,
-      );
-      return `${memTxt} · ${formatAllocRate(row.memory.steadyAllocsPerFrame)}`;
-    }
-    return formatUs(tm.avgUs);
-  }
   return formatUs(tm.avgUs);
 };
 
@@ -563,16 +552,20 @@ const visibleMirvmSections = computed(() => {
               </svg>
               {{
                 board.activeQualityMode === 'crisp'
-                  ? t(`精锐实战排行 · ${shortTierTitle(board.activeTierMeta?.label, board.activeTier)}`, `Embedded Crisp · ${shortTierTitle(board.activeTierMeta?.label, board.activeTier)}`)
-                  : t(`最优总分排行 · ${shortTierTitle(board.activeTierMeta?.label, board.activeTier)}`, `Top Score · ${shortTierTitle(board.activeTierMeta?.label, board.activeTier)}`)
+                  ? t('精锐实战排行', 'Embedded Crisp')
+                  : t('最优总分排行', 'Top Score')
               }}
+              <span class="mb-badge info">{{ shortTierTitle(board.activeTierMeta?.label, board.activeTier) }}</span>
             </span>
-            <span class="mb-pane-sub">
-              {{
-                board.activeQualityMode === 'crisp'
-                  ? t('1:1 A4 点阵 · 圆弧 AA', '1:1 A4 · AA Arcs')
-                  : t('实心=标准 · 斜纹=精锐余量', 'Solid=Std · Hatch=Crisp')
-              }}
+            <span class="mb-swatch-legend">
+              <template v-if="board.activeQualityMode === 'crisp'">
+                <span class="mb-badge crisp">1:1 A4</span>
+                <span class="mb-badge">{{ t('圆弧 AA', 'AA Arcs') }}</span>
+              </template>
+              <template v-else>
+                <span><i class="mb-swatch solid" />{{ t('标准最优', 'Std Best') }}</span>
+                <span><i class="mb-swatch hatch" />{{ t('精锐余量', 'Crisp') }}</span>
+              </template>
             </span>
           </div>
 
@@ -647,21 +640,26 @@ const visibleMirvmSections = computed(() => {
                 />
               </div>
 
-              <!-- Compact Honest CPU Budget & Headline Telemetry -->
+              <!-- Compact Structured CPU Budget & Zero-Alloc Telemetry -->
               <div class="mb-tel-strip">
-                <span
-                  v-if="entryBudget(entry).status !== 'none'"
-                  class="mb-tel-item"
-                  :class="`tone-${entryBudget(entry).tone}`"
-                  :title="entryBudget(entry).secondary"
-                >
-                  <svg class="mb-ico-xs" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true">
-                    <rect x="4" y="4" width="8" height="8" rx="1.4" />
-                    <path d="M6.5 1.8V4M9.5 1.8V4M6.5 12V14.2M9.5 12V14.2M1.8 6.5H4M1.8 9.5H4M12 6.5H14.2M12 9.5H14.2" stroke-linecap="round" />
-                  </svg>
-                  {{ entryBudget(entry).headline }}
-                </span>
-                <span v-if="entry.resources?.measuredMemCount > 0" class="mb-tel-item tone-ok">
+                <template v-if="entryBudget(entry).status !== 'none'">
+                  <span class="mb-budget-pill" :title="entryBudget(entry).secondary">
+                    <svg class="mb-ico-xs" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true">
+                      <rect x="4" y="4" width="8" height="8" rx="1.4" />
+                      <path d="M6.5 1.8V4M9.5 1.8V4M6.5 12V14.2M9.5 12V14.2M1.8 6.5H4M1.8 9.5H4M12 6.5H14.2M12 9.5H14.2" stroke-linecap="round" />
+                    </svg>
+                    <span class="mb-fps-tag" :class="entryBudget(entry).tone">{{ entryBudget(entry).targetLabel }}</span>
+                    <strong :class="`tone-${entryBudget(entry).tone}`">{{ entryBudget(entry).primaryValue }}</strong>
+                  </span>
+                  <span
+                    v-if="entryBudget(entry).metrics[1]"
+                    class="mb-tok"
+                  >
+                    <small>{{ entryBudget(entry).metrics[1].label }}</small>
+                    <b :class="entryBudget(entry).metrics[1].tone === 'ok' ? 'tone-ok' : ''">{{ entryBudget(entry).metrics[1].value }}</b>
+                  </span>
+                </template>
+                <span v-if="entry.resources?.measuredMemCount > 0" class="mb-badge ok">
                   {{ entry.resources.zeroAllocCount }}/{{ entry.resources.measuredMemCount }} 0-alloc
                 </span>
               </div>
@@ -820,19 +818,23 @@ const visibleMirvmSections = computed(() => {
                   <i class="mb-dot-sm" :style="{ background: deviceColor(idx) }" />
                   <strong>{{ entry.chip.toUpperCase() }}</strong>
                 </span>
-                <span class="mb-ov-mem-nums">
-                  <template v-if="entry.resources?.fastCodeRamBytes">
-                    {{ entry.resources.fastCodeRamLabel }} {{ formatBytesShort(entry.resources.fastCodeRamBytes) }} ·
-                  </template>
-                  <template v-if="entry.resources?.peakInternalHeapBytes">
-                    {{ entry.resources.staticDataRamLabel }} {{ formatBytesShort(entry.resources.peakInternalHeapBytes) }}
-                  </template>
-                  <template v-if="entry.resources?.peakExternalHeapBytes">
-                    · {{ entry.resources.externalRamLabel }} {{ formatBytesShort(entry.resources.peakExternalHeapBytes) }}
-                  </template>
-                  <template v-if="entry.resources?.flashBytes">
-                    · Flash {{ formatBytesShort(entry.resources.flashBytes) }}
-                  </template>
+                <span class="mb-mem-toks">
+                  <span v-if="entry.resources?.fastCodeRamBytes" class="mb-tok">
+                    <small>{{ entry.resources.fastCodeRamLabel }}</small>
+                    <b>{{ formatBytesShort(entry.resources.fastCodeRamBytes) }}</b>
+                  </span>
+                  <span v-if="entry.resources?.peakInternalHeapBytes" class="mb-tok">
+                    <small>{{ entry.resources.staticDataRamLabel }}</small>
+                    <b>{{ formatBytesShort(entry.resources.peakInternalHeapBytes) }}</b>
+                  </span>
+                  <span v-if="entry.resources?.peakExternalHeapBytes" class="mb-tok">
+                    <small>{{ entry.resources.externalRamLabel }}</small>
+                    <b>{{ formatBytesShort(entry.resources.peakExternalHeapBytes) }}</b>
+                  </span>
+                  <span v-if="entry.resources?.flashBytes" class="mb-tok">
+                    <small>Flash</small>
+                    <b>{{ formatBytesShort(entry.resources.flashBytes) }}</b>
+                  </span>
                 </span>
               </div>
               <div v-if="entryMemoryMap(entry)?.sramMap" class="mb-sram-bar sm">
@@ -881,10 +883,10 @@ const visibleMirvmSections = computed(() => {
             {{ t('帧率 / 吞吐', 'FPS / Rate') }}
           </button>
           <button type="button" :class="{ active: overviewDisplay === 'latency' }" @click="overviewDisplay = 'latency'">
-            {{ t('耗时 · 尾延迟', 'Latency') }}
+            {{ t('耗时分布', 'Latency') }}
           </button>
           <button type="button" :class="{ active: overviewDisplay === 'resource' }" @click="overviewDisplay = 'resource'">
-            {{ t('CPU · 内存', 'CPU · Mem') }}
+            {{ t('资源占用', 'Resources') }}
           </button>
         </div>
       </div>
@@ -893,7 +895,10 @@ const visibleMirvmSections = computed(() => {
         <table class="mb-table">
           <thead>
             <tr>
-              <th>{{ t('标准基准项 · 点击展开详情', 'Standard Benchmark · Click to inspect') }}</th>
+              <th>
+                {{ t('标准基准项', 'Standard Benchmark') }}
+                <span class="mb-th-hint">{{ t('点击行展开', 'Click row to inspect') }}</span>
+              </th>
               <th v-for="(entry, idx) in board.activeEntries" :key="entry.profileId" class="num">
                 <i class="mb-dot-sm" :style="{ background: deviceColor(idx) }" />
                 {{ entry.chip.toUpperCase() }}
@@ -950,7 +955,9 @@ const visibleMirvmSections = computed(() => {
                       </div>
                       <div class="mb-item-text">
                         <div class="mb-cell-title">{{ isZh ? row.spec?.titleZh : row.spec?.titleEn }}</div>
-                        <div class="mb-cell-tag">{{ getBenchmarkTag(row.id, isZh) }}</div>
+                        <div class="mb-tag-row">
+                          <span v-for="(tag, tIdx) in getBenchmarkTags(row.id, isZh)" :key="tIdx" class="mb-micro-tag">{{ tag }}</span>
+                        </div>
                       </div>
                     </div>
                   </td>
@@ -989,23 +996,27 @@ const visibleMirvmSections = computed(() => {
                       </template>
 
                       <template v-else>
-                        <div
-                          class="mb-cell-val"
-                          :class="isFrameBudgetItem(row.category) ? `tone-${cellBudget(cell).tone}` : ''"
-                        >
+                        <div class="mb-cell-val mb-budget-inline right">
                           <template v-if="isFrameBudgetItem(row.category)">
-                            {{ cellBudget(cell).compact }}
+                            <span class="mb-fps-tag" :class="cellBudget(cell).tone">{{ cellBudget(cell).targetLabel }}</span>
+                            <strong :class="`tone-${cellBudget(cell).tone}`">{{ cellBudget(cell).primaryValue }}</strong>
                           </template>
                           <template v-else-if="cell.memory">
                             {{ formatBytes(cell.memory.peakTotalBytes) }}
                           </template>
                           <template v-else>{{ formatUs(cell.result.timing?.avgUs) }}</template>
                         </div>
-                        <div class="mb-cell-sub">
+                        <div class="mb-cell-sub mb-mem-toks right">
                           <template v-if="cell.memory">
-                            {{ formatRowMemoryCompact(cell.memory, cell.intLabel, cell.extLabel) }} ·
-                            <span :class="{ 'tone-ok': cell.memory.steadyAllocsPerFrame < 0.005 }">
-                              {{ formatAllocRate(cell.memory.steadyAllocsPerFrame) }}
+                            <span
+                              v-for="tk in getMemoryTokens(cell.memory, cell.intLabel, cell.extLabel)"
+                              :key="tk.k"
+                              class="mb-tok"
+                            >
+                              <small>{{ tk.k }}</small><b>{{ tk.v }}</b>
+                            </span>
+                            <span class="mb-tok" :class="{ 'tone-ok': cell.memory.steadyAllocsPerFrame < 0.005 }">
+                              <b>{{ formatAllocRate(cell.memory.steadyAllocsPerFrame) }}</b>
                             </span>
                           </template>
                           <template v-else>{{ formatUs(cell.result.timing?.avgUs) }}</template>
@@ -1083,15 +1094,25 @@ const visibleMirvmSections = computed(() => {
                           <div v-for="(cell, cIdx) in row.cells" :key="cell.profileId" class="mb-ov-chip">
                             <div class="mb-ov-chip-head">
                               <span><i class="mb-dot-sm" :style="{ background: deviceColor(cIdx) }" />{{ cell.chip.toUpperCase() }}</span>
-                              <span v-if="cell.result && isFrameBudgetItem(row.category)" :class="`tone-${cellBudget(cell).tone}`">
-                                {{ cellBudget(cell).compact }}
+                              <span v-if="cell.result && isFrameBudgetItem(row.category)" class="mb-budget-inline">
+                                <span class="mb-fps-tag" :class="cellBudget(cell).tone">{{ cellBudget(cell).targetLabel }}</span>
+                                <strong :class="`tone-${cellBudget(cell).tone}`">{{ cellBudget(cell).primaryValue }}</strong>
                               </span>
                             </div>
-                            <div v-if="cell.result" class="mb-ov-chip-nums">
-                              Avg {{ formatUs(cell.result.timing?.avgUs) }} · P99 {{ formatUs(cell.result.timing?.p99Us) }}
+                            <div v-if="cell.result" class="mb-mem-toks">
+                              <span class="mb-tok"><small>Avg</small><b>{{ formatUs(cell.result.timing?.avgUs) }}</b></span>
+                              <span class="mb-tok"><small>P99</small><b>{{ formatUs(cell.result.timing?.p99Us) }}</b></span>
                               <template v-if="cell.memory">
-                                · {{ formatRowMemoryCompact(cell.memory, cell.intLabel, cell.extLabel) }}
-                                ({{ formatAllocRate(cell.memory.steadyAllocsPerFrame) }})
+                                <span
+                                  v-for="tk in getMemoryTokens(cell.memory, cell.intLabel, cell.extLabel)"
+                                  :key="tk.k"
+                                  class="mb-tok"
+                                >
+                                  <small>{{ tk.k }}</small><b>{{ tk.v }}</b>
+                                </span>
+                                <span class="mb-tok" :class="{ 'tone-ok': cell.memory.steadyAllocsPerFrame < 0.005 }">
+                                  <b>{{ formatAllocRate(cell.memory.steadyAllocsPerFrame) }}</b>
+                                </span>
                               </template>
                             </div>
                             <div v-else class="mb-ov-chip-nums">—</div>
@@ -1121,7 +1142,8 @@ const visibleMirvmSections = computed(() => {
             <h3 class="mb-title">
               {{ t('mirvm 9 维性能与压力基准', 'mirvm 9-Dimension Performance & Stress Suite') }}
             </h3>
-            <span class="mb-meta-pill">{{ activeProfile.hostArch }} · {{ activeProfile.hostOs }}</span>
+            <span class="mb-meta-pill">{{ activeProfile.hostArch }}</span>
+            <span class="mb-meta-pill">{{ activeProfile.hostOs }}</span>
             <span class="mb-meta-pill">v{{ activeProfile.miruiVersion }}</span>
           </div>
         </div>
@@ -1432,10 +1454,16 @@ const visibleMirvmSections = computed(() => {
               </span>
               <span class="mb-badge" :class="activeCpuBudget.tone">{{ activeCpuBudget.badge }}</span>
             </div>
-            <div class="mb-cpu-headline" :class="`tone-${activeCpuBudget.tone}`">
-              {{ activeCpuBudget.headline }}
+            <div class="mb-cpu-kpis">
+              <div
+                v-for="(m, mIdx) in activeCpuBudget.metrics"
+                :key="mIdx"
+                class="mb-cpu-kpi"
+              >
+                <strong :class="m.tone && m.tone !== 'neutral' ? `tone-${m.tone}` : ''">{{ m.value }}</strong>
+                <span>{{ m.label }}</span>
+              </div>
             </div>
-            <div class="mb-cpu-sub">{{ activeCpuBudget.secondary }}</div>
           </div>
         </div>
 
@@ -1606,8 +1634,8 @@ const visibleMirvmSections = computed(() => {
               </text>
             </svg>
             <div v-if="baselineLayer || deviceRadar.scaleMode === 'sqrt'" class="mb-radar-hint">
-              <span v-if="baselineLayer"><i class="mb-dash-line" />{{ t('虚线=基线', 'Dashed=Base') }}</span>
-              <span v-if="deviceRadar.scaleMode === 'sqrt'" class="mb-radar-sqrt">{{ t('· √ 刻度', '· √ scale') }}</span>
+              <span v-if="baselineLayer"><i class="mb-dash-line" />{{ t('基线', 'Base') }}</span>
+              <span v-if="deviceRadar.scaleMode === 'sqrt'" class="mb-badge">{{ t('√ 刻度', '√ scale') }}</span>
             </div>
           </div>
 
@@ -1681,10 +1709,10 @@ const visibleMirvmSections = computed(() => {
             {{ t('帧率 / 吞吐', 'FPS / Rate') }}
           </button>
           <button type="button" :class="{ active: displayMode === 'latency' }" @click="displayMode = 'latency'">
-            {{ t('耗时 · 尾延迟', 'Latency') }}
+            {{ t('耗时分布', 'Latency') }}
           </button>
           <button type="button" :class="{ active: displayMode === 'resource' }" @click="displayMode = 'resource'">
-            {{ t('CPU · 内存', 'CPU · Mem') }}
+            {{ t('资源占用', 'Resources') }}
           </button>
         </div>
 
@@ -1756,7 +1784,9 @@ const visibleMirvmSections = computed(() => {
               </div>
               <div class="mb-item-text">
                 <div class="mb-row-title">{{ isZh ? row.spec?.titleZh : row.spec?.titleEn }}</div>
-                <div class="mb-cell-tag">{{ getBenchmarkTag(row.id, isZh) }}</div>
+                <div class="mb-tag-row">
+                  <span v-for="(tag, tIdx) in getBenchmarkTags(row.id, isZh)" :key="tIdx" class="mb-micro-tag">{{ tag }}</span>
+                </div>
               </div>
             </div>
 
@@ -1827,8 +1857,37 @@ const visibleMirvmSections = computed(() => {
 
             <!-- Right Metric Readout -->
             <div class="mb-row-metrics">
-              <div class="mb-row-primary" :class="rowPrimaryTone(row)">{{ rowPrimaryMetric(row) }}</div>
-              <div class="mb-row-secondary">{{ rowSecondaryMetric(row) }}</div>
+              <template v-if="displayMode === 'resource'">
+                <div class="mb-row-primary mb-budget-inline right">
+                  <template v-if="isFrameBudgetItem(row.category)">
+                    <span class="mb-fps-tag" :class="rowBudget(row).tone">{{ rowBudget(row).targetLabel }}</span>
+                    <strong :class="`tone-${rowBudget(row).tone}`">{{ rowBudget(row).primaryValue }}</strong>
+                  </template>
+                  <template v-else-if="row.memory">
+                    {{ formatBytes(row.memory.peakTotalBytes) }}
+                  </template>
+                  <template v-else>{{ formatUs(row.result?.timing?.avgUs) }}</template>
+                </div>
+                <div class="mb-row-secondary mb-mem-toks right">
+                  <template v-if="row.memory">
+                    <span
+                      v-for="tk in getMemoryTokens(row.memory, activeResources.staticDataRamLabel, activeResources.externalRamLabel)"
+                      :key="tk.k"
+                      class="mb-tok"
+                    >
+                      <small>{{ tk.k }}</small><b>{{ tk.v }}</b>
+                    </span>
+                    <span class="mb-tok" :class="{ 'tone-ok': row.memory.steadyAllocsPerFrame < 0.005 }">
+                      <b>{{ formatAllocRate(row.memory.steadyAllocsPerFrame) }}</b>
+                    </span>
+                  </template>
+                  <template v-else>{{ formatUs(row.result?.timing?.avgUs) }}</template>
+                </div>
+              </template>
+              <template v-else>
+                <div class="mb-row-primary" :class="rowPrimaryTone(row)">{{ rowPrimaryMetric(row) }}</div>
+                <div class="mb-row-secondary">{{ rowSecondaryMetric(row) }}</div>
+              </template>
             </div>
 
             <svg class="mb-chevron" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true">
@@ -1907,10 +1966,13 @@ const visibleMirvmSections = computed(() => {
                 <!-- Visual Latency Distribution Whisker Diagram -->
                 <div v-if="row.whisker" class="mb-whisker-panel">
                   <div class="mb-whisker-head">
-                    <span>{{ t('帧耗时分布（Min → P50 → Avg → P99 → Max）', 'Latency Distribution (Min → P50 → Avg → P99 → Max)') }}</span>
-                    <code>
-                      Min {{ formatUs(row.result.timing.minUs) }} · P50 {{ formatUs(row.result.timing.p50Us) }} · P99 {{ formatUs(row.result.timing.p99Us) }}
-                    </code>
+                    <span>{{ t('帧耗时分布', 'Latency Distribution') }}</span>
+                    <span class="mb-mem-toks">
+                      <span class="mb-tok"><small>Min</small><b>{{ formatUs(row.result.timing.minUs) }}</b></span>
+                      <span class="mb-tok"><small>P50</small><b>{{ formatUs(row.result.timing.p50Us) }}</b></span>
+                      <span class="mb-tok"><small>Avg</small><b>{{ formatUs(row.result.timing.avgUs) }}</b></span>
+                      <span class="mb-tok"><small>P99</small><b>{{ formatUs(row.result.timing.p99Us) }}</b></span>
+                    </span>
                   </div>
                   <div class="mb-whisker-track lg">
                     <span
@@ -1946,20 +2008,31 @@ const visibleMirvmSections = computed(() => {
                     <strong>{{ row.result.timing.within30FpsPct.toFixed(0) }}% / {{ row.result.timing.within60FpsPct.toFixed(0) }}%</strong>
                   </div>
                   <div v-if="isFrameBudgetItem(row.category)" class="mb-kv">
-                    <span>{{ t('单核帧预算 · 每像素周期', 'CPU Budget · Cycles/px') }}</span>
-                    <strong>
-                      <span :class="`tone-${rowBudget(row).tone}`">{{ rowBudget(row).detail }}</span>
-                      <small v-if="row.cyclesPerPx" class="mb-kv-sub"> · {{ Math.round(row.cyclesPerPx) }} cyc/px</small>
-                    </strong>
+                    <span>{{ t('单核帧预算', 'Single-Core Budget') }}</span>
+                    <div class="mb-kv-val-row">
+                      <span class="mb-budget-inline">
+                        <span class="mb-fps-tag" :class="rowBudget(row).tone">{{ rowBudget(row).targetLabel }}</span>
+                        <strong :class="`tone-${rowBudget(row).tone}`">{{ rowBudget(row).primaryValue }}</strong>
+                      </span>
+                      <span v-if="row.cyclesPerPx" class="mb-badge">{{ Math.round(row.cyclesPerPx) }} cyc/px</span>
+                    </div>
                   </div>
                   <div v-if="row.memory" class="mb-kv">
-                    <span>{{ t('堆峰值 · 稳态每帧分配', 'Peak Heap · Steady Alloc') }}</span>
-                    <strong>
-                      {{ formatRowMemoryCompact(row.memory, activeResources.staticDataRamLabel, activeResources.externalRamLabel) }}
-                      <small :class="row.memory.steadyAllocsPerFrame < 0.005 ? 'tone-ok' : 'mb-kv-sub'">
-                        · {{ formatAllocRate(row.memory.steadyAllocsPerFrame) }}
-                      </small>
-                    </strong>
+                    <span>{{ t('运行期堆峰值 / 稳态分配', 'Peak Heap / Steady Alloc') }}</span>
+                    <div class="mb-kv-val-row">
+                      <span class="mb-mem-toks">
+                        <span
+                          v-for="tk in getMemoryTokens(row.memory, activeResources.staticDataRamLabel, activeResources.externalRamLabel)"
+                          :key="tk.k"
+                          class="mb-tok"
+                        >
+                          <small>{{ tk.k }}</small><b>{{ tk.v }}</b>
+                        </span>
+                      </span>
+                      <span class="mb-badge" :class="row.memory.steadyAllocsPerFrame < 0.005 ? 'ok' : ''">
+                        {{ formatAllocRate(row.memory.steadyAllocsPerFrame) }}
+                      </span>
+                    </div>
                   </div>
                 </div>
 
@@ -1976,7 +2049,7 @@ const visibleMirvmSections = computed(() => {
                 <!-- Visual Memory Wall Throughput Matrix -->
                 <div v-if="row.memoryWall" class="mb-submetrics">
                   <div class="mb-submetrics-title">
-                    {{ t('存储墙算子吞吐（MPix/s · 片上 SRAM vs 外置内存 / SIMD）', 'Memory-Wall Throughput (MPix/s · SRAM vs External RAM / SIMD)') }}
+                    {{ t('存储墙算子吞吐（MPix/s，片上 SRAM vs 外置内存 / SIMD）', 'Memory-Wall Throughput (MPix/s, SRAM vs External RAM / SIMD)') }}
                   </div>
                   <div class="mb-mw-list">
                     <div v-for="m in row.memoryWall.rows" :key="m.id" class="mb-mw-row">
@@ -1995,7 +2068,7 @@ const visibleMirvmSections = computed(() => {
                           <strong>{{ formatMpix(m.sram) }}</strong>
                         </div>
                         <div v-if="m.sramSimd !== null" class="mb-mw-bar-row">
-                          <span>SRAM·SIMD</span>
+                          <span>SRAM SIMD</span>
                           <div class="mb-mw-track">
                             <div class="mb-mw-fill simd" :style="{ width: `${Math.max(4, (m.sramSimd / memoryWallMax(row.memoryWall)) * 100)}%` }" />
                           </div>
@@ -2012,7 +2085,7 @@ const visibleMirvmSections = computed(() => {
                           <strong>{{ formatMpix(m.ext) }}</strong>
                         </div>
                         <div v-if="m.extSimd !== null" class="mb-mw-bar-row">
-                          <span>{{ activeResources.externalRamLabel }}·SIMD</span>
+                          <span>{{ activeResources.externalRamLabel }} SIMD</span>
                           <div class="mb-mw-track">
                             <div class="mb-mw-fill ext-simd" :style="{ width: `${Math.max(4, (m.extSimd / memoryWallMax(row.memoryWall)) * 100)}%` }" />
                           </div>
@@ -2042,7 +2115,10 @@ const visibleMirvmSections = computed(() => {
             <!-- Copyable Rust Benchmark Snippet -->
             <div v-if="row.snippet" class="mb-code-box">
               <div class="mb-code-head">
-                <code>{{ row.sourceFile }} · {{ row.id }}</code>
+                <span class="mb-code-meta">
+                  <code>{{ row.sourceFile }}</code>
+                  <span class="mb-badge">{{ row.id }}</span>
+                </span>
                 <button type="button" class="mb-micro-btn" @click="copySnippet(row)">
                   {{ copiedId === row.id ? t('已复制', 'Copied') : t('复制代码', 'Copy') }}
                 </button>
