@@ -1,8 +1,11 @@
 //! End-to-end verification of the entire `mirui-bench` suite across Compact and Embedded tiers,
 //! including bit-identical Native vs `mirvm` framebuffer parity.
 
-use core::sync::atomic::{AtomicUsize, Ordering};
-use mirui_bench::{BenchProfile, PixelKernelAccelerator, RunConfig, run_benchmark, run_suite};
+use core::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
+use mirui_bench::{
+    BenchProfile, MemoryProfiler, MemorySnapshot, PixelKernelAccelerator, RunConfig, run_benchmark,
+    run_suite,
+};
 
 mirui_test_support::install_tracking_allocator!();
 
@@ -72,6 +75,49 @@ impl PixelKernelAccelerator for CountingRgb565Accelerator {
     fn blend_const_alpha_rgb565(&self, _dst: &mut [u16], _src: &[u16], _alpha: u8) {}
 
     fn blend_coverage_4bit_rgb565(&self, _dst: &mut [u16], _cov: &[u8], _fg_pixel: u16) {}
+}
+
+#[test]
+fn memory_profiler_hook_reports_peak_heap_and_steady_allocs() {
+    struct MockMemoryProfiler;
+    static RESET_CALLS: AtomicU64 = AtomicU64::new(0);
+    static SNAP_CALLS: AtomicU64 = AtomicU64::new(0);
+    static PAUSE_CALLS: AtomicU64 = AtomicU64::new(0);
+
+    impl MemoryProfiler for MockMemoryProfiler {
+        fn reset_window(&self) {
+            RESET_CALLS.fetch_add(1, Ordering::Relaxed);
+        }
+
+        fn snapshot(&self) -> MemorySnapshot {
+            let n = SNAP_CALLS.fetch_add(1, Ordering::Relaxed);
+            MemorySnapshot {
+                internal_live_bytes: 1_024,
+                internal_peak_bytes: 1_024 + 65_536,
+                external_live_bytes: 0,
+                external_peak_bytes: 0,
+                alloc_count: n * 2,
+                alloc_bytes: n * 128,
+            }
+        }
+
+        fn pause(&self) {
+            PAUSE_CALLS.fetch_add(1, Ordering::Relaxed);
+        }
+    }
+
+    static PROFILER: MockMemoryProfiler = MockMemoryProfiler;
+    let cfg = RunConfig::for_profile(BenchProfile::Compact)
+        .with_frames(1, 4, 1)
+        .with_memory_profiler(Some(&PROFILER));
+    let out = run_benchmark("cap_rect_fill_blend", cfg, true, None, None).expect("bench");
+    let mem = out.report.memory.expect("memory summary populated");
+    assert_eq!(mem.peak_internal_bytes, 65_536);
+    assert_eq!(mem.peak_external_bytes, 0);
+    assert_eq!(mem.peak_total_bytes, 65_536);
+    assert!(RESET_CALLS.load(Ordering::Relaxed) >= 1);
+    assert!(PAUSE_CALLS.load(Ordering::Relaxed) >= 1);
+    assert!(out.report.to_json_string().contains("\"memory\":{"));
 }
 
 #[test]

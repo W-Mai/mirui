@@ -17,7 +17,7 @@ use mirui::prelude::*;
 use mirui::ui::{Children, Parent};
 use mirui_macros::{event, model, system, timer, ui};
 
-use crate::metrics::{BenchReport, ThroughputMetric};
+use crate::metrics::{BenchReport, MemoryProfiler, ThroughputMetric};
 use crate::profile::{BenchProfile, find_spec};
 use crate::runner::run_micro_batches;
 
@@ -77,7 +77,10 @@ fn reduce_ecs_active(tick: res!(mut TickCounter), active: query!(Pos, ActiveFlag
 
 /// `core_ecs_iter_mutate`: 200 entities multi-component query iteration, in-place mutation,
 /// and conditional deferred command insert/remove.
-pub fn run_ecs_iter_mutate(profile: BenchProfile) -> BenchReport {
+pub fn run_ecs_iter_mutate(
+    profile: BenchProfile,
+    memory_profiler: Option<&'static dyn MemoryProfiler>,
+) -> BenchReport {
     let spec = find_spec("core_ecs_iter_mutate").expect("spec");
 
     // @bench-snippet:start core_ecs_iter_mutate
@@ -113,6 +116,7 @@ pub fn run_ecs_iter_mutate(profile: BenchProfile) -> BenchReport {
     run_micro_batches(
         spec,
         profile,
+        memory_profiler,
         4,
         32,
         inner,
@@ -137,7 +141,10 @@ pub fn run_ecs_iter_mutate(profile: BenchProfile) -> BenchReport {
 
 /// `core_ecs_spawn_despawn`: 64-entity bulk spawn, Parent/Children tree attach, and bulk despawn
 /// verifying generation slot recycling with zero net entity leakage.
-pub fn run_ecs_spawn_despawn(profile: BenchProfile) -> BenchReport {
+pub fn run_ecs_spawn_despawn(
+    profile: BenchProfile,
+    memory_profiler: Option<&'static dyn MemoryProfiler>,
+) -> BenchReport {
     let spec = find_spec("core_ecs_spawn_despawn").expect("spec");
 
     // @bench-snippet:start core_ecs_spawn_despawn
@@ -175,19 +182,28 @@ pub fn run_ecs_spawn_despawn(profile: BenchProfile) -> BenchReport {
         BenchProfile::Compact | BenchProfile::Embedded => 4,
     };
 
-    let report = run_micro_batches(spec, profile, 4, 32, inner, run_cycle, |timing| {
-        let eff_s = (timing.avg_ns.max(1.0)) * 1e-9;
-        let k_entities_s = (CHURN_ENTITIES as f64 / eff_s) / 1e3;
-        let ns_per_entity = timing.avg_ns / (CHURN_ENTITIES as f64);
-        (
-            ThroughputMetric::new("entities_per_sec", "k Entities/s", k_entities_s),
-            alloc::vec![ThroughputMetric::new(
-                "ns_per_entity",
-                "ns/entity",
-                ns_per_entity
-            )],
-        )
-    });
+    let report = run_micro_batches(
+        spec,
+        profile,
+        memory_profiler,
+        4,
+        32,
+        inner,
+        run_cycle,
+        |timing| {
+            let eff_s = (timing.avg_ns.max(1.0)) * 1e-9;
+            let k_entities_s = (CHURN_ENTITIES as f64 / eff_s) / 1e3;
+            let ns_per_entity = timing.avg_ns / (CHURN_ENTITIES as f64);
+            (
+                ThroughputMetric::new("entities_per_sec", "k Entities/s", k_entities_s),
+                alloc::vec![ThroughputMetric::new(
+                    "ns_per_entity",
+                    "ns/entity",
+                    ns_per_entity
+                )],
+            )
+        },
+    );
     // Only the root entity may survive every spawn/despawn cycle.
     debug_assert_eq!(world.query::<Pos>().iter().count(), 1);
     report
@@ -195,7 +211,10 @@ pub fn run_ecs_spawn_despawn(profile: BenchProfile) -> BenchReport {
 
 /// `core_reactive_graph`: 4-layer 64-node diamond DAG (`Signal` -> `Computed` -> converging
 /// `Computed` -> `Effect` observer), verifying glitch-free propagation.
-pub fn run_reactive_graph(profile: BenchProfile) -> BenchReport {
+pub fn run_reactive_graph(
+    profile: BenchProfile,
+    memory_profiler: Option<&'static dyn MemoryProfiler>,
+) -> BenchReport {
     let spec = find_spec("core_reactive_graph").expect("spec");
 
     // @bench-snippet:start core_reactive_graph
@@ -265,6 +284,7 @@ pub fn run_reactive_graph(profile: BenchProfile) -> BenchReport {
     run_micro_batches(
         spec,
         profile,
+        memory_profiler,
         4,
         32,
         inner,
@@ -344,7 +364,10 @@ fn on_pulse_event(ev: event!(PulseEvent), counters: model!(EventAnimCounters)) {
 
 /// `core_event_and_anim`: 64 concurrent springs + 8 periodic `#[timer]` callbacks + entity
 /// event notifications without triggering layout or rasterization.
-pub fn run_event_and_anim(profile: BenchProfile) -> BenchReport {
+pub fn run_event_and_anim(
+    profile: BenchProfile,
+    memory_profiler: Option<&'static dyn MemoryProfiler>,
+) -> BenchReport {
     let spec = find_spec("core_event_and_anim").expect("spec");
 
     // @bench-snippet:start core_event_and_anim
@@ -400,6 +423,7 @@ pub fn run_event_and_anim(profile: BenchProfile) -> BenchReport {
     run_micro_batches(
         spec,
         profile,
+        memory_profiler,
         4,
         32,
         inner,

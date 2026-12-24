@@ -12,9 +12,12 @@ use mirui::render::SwQuality;
 use mirui::surface::framebuf::FlushHandler;
 
 use crate::assets::BenchFontMode;
-use crate::metrics::{BenchReport, DirtySummary, PhaseBreakdown, ThroughputMetric, TimingSummary};
+use crate::metrics::{
+    BenchReport, DirtySummary, MemoryProfiler, MemorySummary, PhaseBreakdown, ThroughputMetric,
+    TimingSummary,
+};
 use crate::profile::{BenchProfile, BenchSpec};
-use crate::surface::BenchSurface;
+use crate::surface::{BenchSurface, MAX_RECORDED_DIRTY_RECTS};
 
 /// Execution mode for running the benchmark suite.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -37,6 +40,8 @@ pub struct RunConfig {
     pub step_ms: u32,
     /// Optional board-level pixel accelerator routed via `compose_backend!` into `SwRenderer`.
     pub accelerator: Option<&'static dyn PixelKernelAccelerator>,
+    /// Optional runtime allocator probe reporting peak SRAM/PSRAM heap and steady `allocs/frame`.
+    pub memory_profiler: Option<&'static dyn MemoryProfiler>,
     /// Per-primitive software rasterization quality configuration (default: `SwQuality::STANDARD`).
     pub quality: SwQuality,
     /// UI font strike mode (default: `BenchFontMode::ScaledA4` for golden reference parity).
@@ -53,6 +58,7 @@ impl core::fmt::Debug for RunConfig {
             .field("phase_frames", &self.phase_frames)
             .field("step_ms", &self.step_ms)
             .field("accelerator", &self.accelerator.map(|a| a.name()))
+            .field("memory_profiler", &self.memory_profiler.is_some())
             .field("quality", &self.quality)
             .field("font_mode", &self.font_mode)
             .finish()
@@ -69,6 +75,7 @@ impl RunConfig {
             phase_frames: profile.default_phase_frames(),
             step_ms: 16,
             accelerator: None,
+            memory_profiler: None,
             quality: SwQuality::STANDARD,
             font_mode: BenchFontMode::ScaledA4,
         }
@@ -91,6 +98,14 @@ impl RunConfig {
         accelerator: Option<&'static dyn PixelKernelAccelerator>,
     ) -> Self {
         self.accelerator = accelerator;
+        self
+    }
+
+    pub const fn with_memory_profiler(
+        mut self,
+        memory_profiler: Option<&'static dyn MemoryProfiler>,
+    ) -> Self {
+        self.memory_profiler = memory_profiler;
         self
     }
 
@@ -291,13 +306,15 @@ where
     let measure_n = config.measure_frames.max(1) as usize;
     let mut samples_ns = Vec::with_capacity(measure_n);
     let mut max_dirty_px = 0u64;
-    let mut sample_rects: Vec<[u16; 4]> = Vec::new();
+    let mut sample_rects: Vec<[u16; 4]> = Vec::with_capacity(MAX_RECORDED_DIRTY_RECTS);
     let mut snapshot: Option<SnapshotCapture> = None;
     let mut fb_hash: u64 = 0;
 
     let target_snap = spec
         .snapshot_frame
         .min(config.measure_frames.saturating_sub(1));
+
+    let steady_start = config.memory_profiler.map(|p| p.snapshot());
 
     for i in 0..config.measure_frames {
         on_frame(app, frame_cursor);
@@ -323,6 +340,9 @@ where
                 sample_rects.push([r.x(), r.y(), r.width(), r.height()]);
             }
             if capture_snapshot {
+                if let Some(p) = config.memory_profiler {
+                    p.pause();
+                }
                 snapshot = Some(SnapshotCapture {
                     width: config.profile.width(),
                     height: config.profile.height(),
@@ -330,10 +350,33 @@ where
                     fb_hash,
                     dirty_rects: sample_rects.clone(),
                 });
+                if let Some(p) = config.memory_profiler {
+                    p.resume();
+                }
             }
         }
         frame_cursor = frame_cursor.saturating_add(1);
     }
+
+    let memory = match (config.memory_profiler, steady_start) {
+        (Some(p), Some(start)) => {
+            let end = p.snapshot();
+            let frames = measure_n as f64;
+            Some(MemorySummary {
+                peak_internal_bytes: end.internal_peak_bytes,
+                peak_external_bytes: end.external_peak_bytes,
+                peak_total_bytes: end
+                    .internal_peak_bytes
+                    .saturating_add(end.external_peak_bytes),
+                steady_allocs_per_frame: (end.alloc_count.saturating_sub(start.alloc_count) as f64)
+                    / frames,
+                steady_alloc_bytes_per_frame: (end.alloc_bytes.saturating_sub(start.alloc_bytes)
+                    as f64)
+                    / frames,
+            })
+        }
+        _ => None,
+    };
 
     let avg_dirty_px = (app.backend.total_dirty_pixels() as f64) / (measure_n as f64);
     let dirty_ratio = avg_dirty_px / f64::from(config.profile.pixel_count().max(1));
@@ -369,8 +412,7 @@ where
         throughput,
         submetrics,
         fb_hash,
-        steady_allocs_per_frame: None,
-        peak_heap_bytes: None,
+        memory,
     };
 
     VisualRunOutput { report, snapshot }
@@ -378,9 +420,11 @@ where
 
 /// Measure a pure CPU / non-rendering microbenchmark in chronological batches so fast desktop
 /// CPUs avoid timer quantization while keeping total wall time tiny on MCUs.
+#[allow(clippy::too_many_arguments)]
 pub fn run_micro_batches(
     spec: &'static BenchSpec,
     profile: BenchProfile,
+    memory_profiler: Option<&'static dyn MemoryProfiler>,
     warmup_batches: u32,
     measure_batches: u32,
     inner_iters: u32,
@@ -398,6 +442,7 @@ pub fn run_micro_batches(
 
     let n = measure_batches.max(1) as usize;
     let mut samples_ns = Vec::with_capacity(n);
+    let steady_start = memory_profiler.map(|p| p.snapshot());
     for _ in 0..measure_batches {
         let t0 = clock_now_ns();
         for _ in 0..inner {
@@ -408,6 +453,26 @@ pub fn run_micro_batches(
         let per_iter_ns = (t1.saturating_sub(t0) as f64) / f64::from(inner);
         samples_ns.push(per_iter_ns);
     }
+
+    let memory = match (memory_profiler, steady_start) {
+        (Some(p), Some(start)) => {
+            let end = p.snapshot();
+            let iters = (n as f64) * f64::from(inner);
+            Some(MemorySummary {
+                peak_internal_bytes: end.internal_peak_bytes,
+                peak_external_bytes: end.external_peak_bytes,
+                peak_total_bytes: end
+                    .internal_peak_bytes
+                    .saturating_add(end.external_peak_bytes),
+                steady_allocs_per_frame: (end.alloc_count.saturating_sub(start.alloc_count) as f64)
+                    / iters,
+                steady_alloc_bytes_per_frame: (end.alloc_bytes.saturating_sub(start.alloc_bytes)
+                    as f64)
+                    / iters,
+            })
+        }
+        _ => None,
+    };
 
     let timing = TimingSummary::from_chronological_ns(&samples_ns, spec.ref_us);
     let (throughput, submetrics) = compute_throughput(&timing);
@@ -422,7 +487,6 @@ pub fn run_micro_batches(
         throughput,
         submetrics,
         fb_hash: 0,
-        steady_allocs_per_frame: None,
-        peak_heap_bytes: None,
+        memory,
     }
 }

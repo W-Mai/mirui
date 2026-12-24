@@ -10,6 +10,50 @@ mod schema;
 mod test_layout;
 mod verify;
 
+mirui_test_support::install_tracking_allocator!();
+
+/// Host [`mirui_bench::MemoryProfiler`] backed by `mirui-test-support`'s single shared
+/// `TrackingAllocator` (zero duplicate `impl GlobalAlloc`).
+pub struct HostMemoryProfiler;
+
+pub static HOST_ALLOC: HostMemoryProfiler = HostMemoryProfiler;
+
+impl HostMemoryProfiler {
+    pub fn set_enabled(&self, enabled: bool) {
+        mirui_test_support::alloc_track::set_tracking_enabled(enabled);
+        if enabled {
+            mirui_test_support::alloc_track::reset_tracking_window();
+        }
+    }
+}
+
+impl mirui_bench::MemoryProfiler for HostMemoryProfiler {
+    fn reset_window(&self) {
+        mirui_test_support::alloc_track::reset_tracking_window();
+    }
+
+    fn snapshot(&self) -> mirui_bench::MemorySnapshot {
+        let s = mirui_test_support::alloc_track::current_tracking_stats();
+        let live = s.allocated.saturating_sub(s.freed) as u64;
+        mirui_bench::MemorySnapshot {
+            internal_live_bytes: live,
+            internal_peak_bytes: s.peak_live_bytes as u64,
+            external_live_bytes: 0,
+            external_peak_bytes: 0,
+            alloc_count: s.count as u64,
+            alloc_bytes: s.allocated as u64,
+        }
+    }
+
+    fn pause(&self) {
+        mirui_test_support::alloc_track::set_tracking_enabled(false);
+    }
+
+    fn resume(&self) {
+        mirui_test_support::alloc_track::set_tracking_enabled(true);
+    }
+}
+
 type Result<T = ()> = std::result::Result<T, Box<dyn std::error::Error>>;
 
 const AUXILIARY_VERSIONED_MANIFESTS: &[&str] = &[".cha/plugin-src/Cargo.toml"];

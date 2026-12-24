@@ -305,7 +305,6 @@ pub fn run_memory_wall(
         throughput: ThroughputMetric::new("sram_fill_solid", "MPix/s", sram_fill),
         submetrics,
         fb_hash: 0,
-        steady_allocs_per_frame: None,
-        peak_heap_bytes: None,
+        memory: None,
     }
 }

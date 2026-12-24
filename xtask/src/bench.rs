@@ -6,8 +6,8 @@ use std::process::Command;
 
 use mirui_bench::{
     ALL_BENCHMARKS, BenchCategory, BenchFontMode, BenchProfile, BenchReport, DirtySummary,
-    PhaseBreakdown, RunConfig, SCORE_VERSION, ScoreCard, ScorePillar, SwQuality, ThroughputMetric,
-    TimingSummary, find_spec, run_benchmark, run_suite,
+    MemorySummary, PhaseBreakdown, RunConfig, SCORE_VERSION, ScoreCard, ScorePillar, SwQuality,
+    ThroughputMetric, TimingSummary, find_spec, run_benchmark, run_suite,
 };
 use serde_json::{Map, Value, json};
 
@@ -21,10 +21,12 @@ pub fn run(args: &[String]) -> Result {
         Some("gen-assets") => bench_assets::generate_assets(&root),
         Some("export-assets") => export_assets(&root),
         Some("import") => import_profile(&root, &args[1..]),
+        Some("patch-footprint") => patch_footprint(&root, &args[1..]),
         Some("verify") => verify_all(&root),
         Some("quality-ab") => export_quality_ab(&root),
         _ => Err(
-            "usage: cargo xtask bench <gen-assets|export-assets|import|verify|quality-ab>".into(),
+            "usage: cargo xtask bench <gen-assets|export-assets|import|patch-footprint|verify|quality-ab>"
+                .into(),
         ),
     }
 }
@@ -219,6 +221,227 @@ fn collect_nostd_golden_hashes(
     Ok(map)
 }
 
+#[derive(Clone, Copy, Debug, Default)]
+struct ElfFootprint {
+    flash_bytes: u64,
+    fast_code_ram_bytes: u64,
+    static_data_ram_bytes: u64,
+    stack_headroom_bytes: u64,
+}
+
+/// Zero-dependency pure-Rust ELF32 little-endian section reader (supports Xtensa, RISC-V,
+/// and ARM Cortex-M firmware binaries without needing external `size` / `objdump` tools).
+fn parse_elf32_footprint(path: &Path, heap_arena_bytes: u64) -> Result<ElfFootprint> {
+    let bytes =
+        fs::read(path).map_err(|e| format!("failed to read ELF `{}`: {e}", path.display()))?;
+    if bytes.len() < 52 || &bytes[0..4] != b"\x7fELF" || bytes[4] != 1 || bytes[5] != 1 {
+        return Err(format!("`{}` is not a little-endian ELF32 image", path.display()).into());
+    }
+    let read_u16 = |off: usize| -> u16 { u16::from_le_bytes([bytes[off], bytes[off + 1]]) };
+    let read_u32 = |off: usize| -> u32 {
+        u32::from_le_bytes([bytes[off], bytes[off + 1], bytes[off + 2], bytes[off + 3]])
+    };
+
+    let e_shoff = read_u32(32) as usize;
+    let e_shentsize = read_u16(46) as usize;
+    let e_shnum = read_u16(48) as usize;
+    let e_shstrndx = read_u16(50) as usize;
+    if e_shoff == 0 || e_shentsize < 40 || e_shstrndx >= e_shnum {
+        return Err(format!("invalid ELF section header table in `{}`", path.display()).into());
+    }
+    let shstr_hdr = e_shoff + e_shstrndx * e_shentsize;
+    if shstr_hdr + 24 > bytes.len() {
+        return Err("truncated ELF .shstrtab header".into());
+    }
+    let shstr_off = read_u32(shstr_hdr + 16) as usize;
+    let shstr_len = read_u32(shstr_hdr + 20) as usize;
+    if shstr_off + shstr_len > bytes.len() {
+        return Err("truncated ELF .shstrtab payload".into());
+    }
+    let shstr = &bytes[shstr_off..shstr_off + shstr_len];
+
+    let mut fp = ElfFootprint::default();
+    for idx in 0..e_shnum {
+        let off = e_shoff + idx * e_shentsize;
+        if off + 24 > bytes.len() {
+            break;
+        }
+        let sh_name = read_u32(off) as usize;
+        let sh_type = read_u32(off + 4);
+        let sh_flags = read_u32(off + 8);
+        let sh_size = u64::from(read_u32(off + 20));
+        // Only SHF_ALLOC (0x2) sections with non-zero size occupy Flash or RAM.
+        if (sh_flags & 0x2) == 0 || sh_size == 0 || sh_name >= shstr.len() {
+            continue;
+        }
+        let end = shstr[sh_name..]
+            .iter()
+            .position(|&b| b == 0)
+            .map(|p| sh_name + p)
+            .unwrap_or(shstr.len());
+        let name = String::from_utf8_lossy(&shstr[sh_name..end]);
+
+        // Skip esp-hal linker alignment mirror spacers (`*_dummy`).
+        if name.ends_with("_dummy") {
+            continue;
+        }
+        if name == ".stack" || name.starts_with(".stack.") {
+            fp.stack_headroom_bytes = fp.stack_headroom_bytes.saturating_add(sh_size);
+            continue;
+        }
+        if name.starts_with(".rwtext")
+            || name.starts_with(".iram")
+            || name.starts_with(".itcm")
+            || name.starts_with(".ramfunc")
+            || name == ".vectors"
+            || name == ".trap"
+            || name.starts_with(".trap.")
+        {
+            fp.fast_code_ram_bytes = fp.fast_code_ram_bytes.saturating_add(sh_size);
+            continue;
+        }
+        if name.starts_with(".flash.")
+            || name.starts_with(".rodata")
+            || name == ".text"
+            || name.starts_with(".text.")
+            || name == ".isr_vector"
+        {
+            // SHT_PROGBITS (1) occupies Flash image storage.
+            if sh_type == 1 {
+                fp.flash_bytes = fp.flash_bytes.saturating_add(sh_size);
+            }
+            continue;
+        }
+        if name.starts_with(".data")
+            || name.starts_with(".bss")
+            || name.starts_with(".dram")
+            || name.starts_with(".dtcm")
+            || name.starts_with(".sdata")
+            || name.starts_with(".sbss")
+            || name.starts_with(".noinit")
+            || name.starts_with(".uninit")
+        {
+            fp.static_data_ram_bytes = fp.static_data_ram_bytes.saturating_add(sh_size);
+        }
+    }
+
+    // Subtract reserved static heap arenas (e.g. `esp_alloc::heap_allocator!`) from static data
+    // so `staticDataRamBytes + peakInternalHeapBytes` never double-counts the heap pool.
+    fp.static_data_ram_bytes = fp.static_data_ram_bytes.saturating_sub(heap_arena_bytes);
+    Ok(fp)
+}
+
+#[derive(Default)]
+struct FootprintOpts {
+    elf_path: Option<String>,
+    heap_arena_bytes: u64,
+    flash_limit_bytes: Option<u64>,
+    internal_ram_limit_bytes: Option<u64>,
+    external_ram_limit_bytes: Option<u64>,
+    fast_code_ram_label: Option<String>,
+    static_data_ram_label: Option<String>,
+    external_ram_label: Option<String>,
+    fb_location: Option<String>,
+}
+
+fn summarize_runtime_memory(reports: &[BenchReport]) -> Option<(u64, u64, u64, u64, f64)> {
+    let mut any = false;
+    let mut peak_internal = 0u64;
+    let mut peak_external = 0u64;
+    let mut comp_internal = 0u64;
+    let mut comp_external = 0u64;
+    let mut max_steady_allocs = 0.0f64;
+    for r in reports {
+        if let Some(m) = r.memory {
+            any = true;
+            peak_internal = peak_internal.max(m.peak_internal_bytes);
+            peak_external = peak_external.max(m.peak_external_bytes);
+            if r.category == BenchCategory::Composite {
+                comp_internal = comp_internal.max(m.peak_internal_bytes);
+                comp_external = comp_external.max(m.peak_external_bytes);
+            }
+            if r.category != BenchCategory::Diagnostics {
+                max_steady_allocs = max_steady_allocs.max(m.steady_allocs_per_frame);
+            }
+        }
+    }
+    any.then_some((
+        peak_internal,
+        peak_external,
+        comp_internal,
+        comp_external,
+        (max_steady_allocs * 1000.0).round() / 1000.0,
+    ))
+}
+
+fn build_footprint_json(
+    tier: BenchProfile,
+    reports: &[BenchReport],
+    opts: &FootprintOpts,
+) -> Result<Option<Value>> {
+    let elf = match opts.elf_path.as_deref() {
+        Some(p) if !p.is_empty() => {
+            Some(parse_elf32_footprint(Path::new(p), opts.heap_arena_bytes)?)
+        }
+        _ => None,
+    };
+    let runtime = summarize_runtime_memory(reports);
+    if elf.is_none() && runtime.is_none() {
+        return Ok(None);
+    }
+
+    let fb_bytes = u64::from(tier.width())
+        * u64::from(tier.height())
+        * (tier.format().bytes_per_pixel() as u64);
+    let mut obj = Map::new();
+    obj.insert("framebufferBytes".into(), json!(fb_bytes));
+    if let Some(ref loc) = opts.fb_location {
+        obj.insert("framebufferLocation".into(), json!(loc));
+    }
+    if let Some(e) = elf {
+        if e.flash_bytes > 0 {
+            obj.insert("flashBytes".into(), json!(e.flash_bytes));
+        }
+        if let Some(lim) = opts.flash_limit_bytes {
+            obj.insert("flashLimitBytes".into(), json!(lim));
+        }
+        if e.fast_code_ram_bytes > 0 {
+            obj.insert("fastCodeRamBytes".into(), json!(e.fast_code_ram_bytes));
+            obj.insert(
+                "fastCodeRamLabel".into(),
+                json!(opts.fast_code_ram_label.as_deref().unwrap_or("IRAM")),
+            );
+        }
+        obj.insert("staticDataRamBytes".into(), json!(e.static_data_ram_bytes));
+        obj.insert(
+            "staticDataRamLabel".into(),
+            json!(opts.static_data_ram_label.as_deref().unwrap_or("SRAM")),
+        );
+        if e.stack_headroom_bytes > 0 {
+            obj.insert("stackHeadroomBytes".into(), json!(e.stack_headroom_bytes));
+        }
+    } else if let Some(ref lbl) = opts.static_data_ram_label {
+        obj.insert("staticDataRamLabel".into(), json!(lbl));
+    }
+    if let Some(lim) = opts.internal_ram_limit_bytes {
+        obj.insert("internalRamLimitBytes".into(), json!(lim));
+    }
+    if let Some(lim) = opts.external_ram_limit_bytes {
+        obj.insert("externalRamLimitBytes".into(), json!(lim));
+    }
+    if let Some(ref lbl) = opts.external_ram_label {
+        obj.insert("externalRamLabel".into(), json!(lbl));
+    }
+    if let Some((peak_in, peak_ext, comp_in, comp_ext, max_allocs)) = runtime {
+        obj.insert("peakInternalHeapBytes".into(), json!(peak_in));
+        obj.insert("peakExternalHeapBytes".into(), json!(peak_ext));
+        obj.insert("compositePeakInternalHeapBytes".into(), json!(comp_in));
+        obj.insert("compositePeakExternalHeapBytes".into(), json!(comp_ext));
+        obj.insert("maxSteadyAllocsPerFrame".into(), json!(max_allocs));
+    }
+    Ok(Some(Value::Object(obj)))
+}
+
 fn export_assets(root: &Path) -> Result {
     let snippets = extract_snippets(root)?;
     let nostd_golden = collect_nostd_golden_hashes(root, false, true)?;
@@ -230,6 +453,7 @@ fn export_assets(root: &Path) -> Result {
     fs::create_dir_all(&crisp_public_root)?;
     fs::create_dir_all(&data_root)?;
 
+    crate::HOST_ALLOC.set_enabled(true);
     let mut per_tier_reports: BTreeMap<&'static str, Vec<BenchReport>> = BTreeMap::new();
     let mut per_tier_crisp_reports: BTreeMap<&'static str, Vec<BenchReport>> = BTreeMap::new();
     // bench_id -> tier -> metadata JSON
@@ -247,19 +471,29 @@ fn export_assets(root: &Path) -> Result {
             profile.label()
         );
         let out = run_suite(
-            RunConfig::for_profile(profile),
+            RunConfig::for_profile(profile).with_memory_profiler(Some(&crate::HOST_ALLOC)),
             true,
             None,
             None,
             |report| {
+                let mem_str = report
+                    .memory
+                    .map(|m| {
+                        format!(
+                            "heap={:6.1}KiB alloc={:.2}/f",
+                            (m.peak_total_bytes as f64) / 1024.0,
+                            m.steady_allocs_per_frame
+                        )
+                    })
+                    .unwrap_or_default();
                 println!(
-                    "  [{:<8}] {:<26} avg={:8.1}µs  p99={:8.1}µs  {:>8.1} {:<12} hash={:016x}",
+                    "  [{:<8}] {:<26} avg={:8.1}µs  {:>8.1} {:<12} {} hash={:016x}",
                     tier_slug,
                     report.id,
                     report.timing.avg_us(),
-                    report.timing.p99_us(),
                     report.throughput.value,
                     report.throughput.unit,
+                    mem_str,
                     report.fb_hash
                 );
             },
@@ -284,15 +518,27 @@ fn export_assets(root: &Path) -> Result {
         );
         let crisp_cfg = RunConfig::for_profile(profile)
             .with_quality(SwQuality::CRISP)
-            .with_font_mode(BenchFontMode::MultiStrikeA4);
+            .with_font_mode(BenchFontMode::MultiStrikeA4)
+            .with_memory_profiler(Some(&crate::HOST_ALLOC));
         let crisp_out = run_suite(crisp_cfg, true, None, None, |report| {
+            let mem_str = report
+                .memory
+                .map(|m| {
+                    format!(
+                        "heap={:6.1}KiB alloc={:.2}/f",
+                        (m.peak_total_bytes as f64) / 1024.0,
+                        m.steady_allocs_per_frame
+                    )
+                })
+                .unwrap_or_default();
             println!(
-                "  [{:<8}:crisp] {:<26} avg={:8.1}µs  {:>8.1} {:<12} hash={:016x}",
+                "  [{:<8}:crisp] {:<26} avg={:8.1}µs  {:>8.1} {:<12} {} hash={:016x}",
                 tier_slug,
                 report.id,
                 report.timing.avg_us(),
                 report.throughput.value,
                 report.throughput.unit,
+                mem_str,
                 report.fb_hash
             );
         });
@@ -459,6 +705,12 @@ fn export_assets(root: &Path) -> Result {
             }
             // Compute scorecard from the serialized JSON values so `bench verify` matches bit-for-bit.
             let card = ScoreCard::compute(p, &roundtrip_reports);
+            let fp_opts = FootprintOpts {
+                static_data_ram_label: Some("Host RAM".to_string()),
+                fb_location: Some("RAM".to_string()),
+                ..Default::default()
+            };
+            let memory_footprint = build_footprint_json(p, &roundtrip_reports, &fp_opts)?;
             host_layers.push(json!({
                 "id": if is_crisp { format!("host_{slug}_crisp") } else { format!("host_{slug}") },
                 "labelEn": if is_crisp {
@@ -482,11 +734,13 @@ fn export_assets(root: &Path) -> Result {
                 } else {
                     "release"
                 },
+                "memoryFootprint": memory_footprint,
                 "scorecard": scorecard_to_json(&card),
                 "results": items,
             }));
         }
     }
+    crate::HOST_ALLOC.set_enabled(false);
 
     let host_doc = json!({
         "schemaVersion": SCHEMA_VERSION,
@@ -622,6 +876,34 @@ fn json_to_report(val: &Value, expected_tier: BenchProfile) -> Result<BenchRepor
     let tp_val = num(tp, "value")?;
     let throughput = ThroughputMetric::new(spec.id, spec.throughput_unit, tp_val);
 
+    let memory = val.get("memory").and_then(Value::as_object).map(|m| {
+        let peak_internal_bytes = m
+            .get("peakInternalBytes")
+            .and_then(Value::as_u64)
+            .unwrap_or(0);
+        let peak_external_bytes = m
+            .get("peakExternalBytes")
+            .and_then(Value::as_u64)
+            .unwrap_or(0);
+        let peak_total_bytes = m
+            .get("peakTotalBytes")
+            .and_then(Value::as_u64)
+            .unwrap_or_else(|| peak_internal_bytes.saturating_add(peak_external_bytes));
+        MemorySummary {
+            peak_internal_bytes,
+            peak_external_bytes,
+            peak_total_bytes,
+            steady_allocs_per_frame: m
+                .get("steadyAllocsPerFrame")
+                .and_then(Value::as_f64)
+                .unwrap_or(0.0),
+            steady_alloc_bytes_per_frame: m
+                .get("steadyAllocBytesPerFrame")
+                .and_then(Value::as_f64)
+                .unwrap_or(0.0),
+        }
+    });
+
     let category = spec.category;
     Ok(BenchReport {
         id: spec.id,
@@ -633,8 +915,7 @@ fn json_to_report(val: &Value, expected_tier: BenchProfile) -> Result<BenchRepor
         throughput,
         submetrics: Vec::new(),
         fb_hash,
-        steady_allocs_per_frame: val.get("steadyAllocsPerFrame").and_then(Value::as_f64),
-        peak_heap_bytes: val.get("peakHeapBytes").and_then(Value::as_u64),
+        memory,
     })
 }
 
@@ -740,6 +1021,7 @@ fn import_profile(root: &Path, args: &[String]) -> Result {
     let mut is_crisp = false;
     let mut no_quad_aa = false;
     let mut preset_filter: Option<String> = None;
+    let mut fp_opts = FootprintOpts::default();
     let mut in_path = String::new();
     let mut out_path = String::new();
 
@@ -772,6 +1054,19 @@ fn import_profile(root: &Path, args: &[String]) -> Result {
             "--crisp" => is_crisp = true,
             "--no-quad-aa" => no_quad_aa = true,
             "--preset" => preset_filter = Some(next(&mut i)?),
+            "--elf" => fp_opts.elf_path = Some(next(&mut i)?),
+            "--heap-arena-bytes" => fp_opts.heap_arena_bytes = next(&mut i)?.parse()?,
+            "--flash-limit" => fp_opts.flash_limit_bytes = Some(next(&mut i)?.parse()?),
+            "--internal-ram-limit" => {
+                fp_opts.internal_ram_limit_bytes = Some(next(&mut i)?.parse()?);
+            }
+            "--external-ram-limit" => {
+                fp_opts.external_ram_limit_bytes = Some(next(&mut i)?.parse()?);
+            }
+            "--fast-ram-label" => fp_opts.fast_code_ram_label = Some(next(&mut i)?),
+            "--data-ram-label" => fp_opts.static_data_ram_label = Some(next(&mut i)?),
+            "--ext-ram-label" => fp_opts.external_ram_label = Some(next(&mut i)?),
+            "--fb-location" => fp_opts.fb_location = Some(next(&mut i)?),
             "--in" => in_path = next(&mut i)?,
             "--out" => out_path = next(&mut i)?,
             other => return Err(format!("unknown import option `{other}`").into()),
@@ -906,7 +1201,8 @@ fn import_profile(root: &Path, args: &[String]) -> Result {
         card.stability
     );
 
-    let new_layer = json!({
+    let memory_footprint = build_footprint_json(tier, &reports, &fp_opts)?;
+    let mut new_layer = json!({
         "id": layer_id,
         "labelEn": if label_en.is_empty() { layer_id.clone() } else { label_en },
         "labelZh": if label_zh.is_empty() { layer_id.clone() } else { label_zh },
@@ -921,6 +1217,9 @@ fn import_profile(root: &Path, args: &[String]) -> Result {
         "scorecard": scorecard_to_json(&card),
         "results": parsed_values,
     });
+    if let Some(fp) = memory_footprint {
+        new_layer["memoryFootprint"] = fp;
+    }
 
     // Upsert into existing profile file if present.
     let mut doc: Value = if out_file.exists() {
@@ -990,6 +1289,85 @@ fn import_profile(root: &Path, args: &[String]) -> Result {
         format!("{}\n", serde_json::to_string_pretty(&doc)?),
     )?;
     println!("Wrote {}", out_file.display());
+    Ok(())
+}
+
+/// Attach or refresh static ELF + runtime memory footprint metadata on an existing profile layer
+/// without re-importing timing results (useful for updating ELF section budgets across ladder steps).
+fn patch_footprint(root: &Path, args: &[String]) -> Result {
+    let mut profile_id = String::new();
+    let mut layer_id = String::new();
+    let mut fp_opts = FootprintOpts::default();
+
+    let mut i = 0;
+    while i < args.len() {
+        let flag = args[i].as_str();
+        let next = |idx: &mut usize| -> Result<String> {
+            *idx += 1;
+            args.get(*idx)
+                .cloned()
+                .ok_or_else(|| format!("missing value for `{flag}`").into())
+        };
+        match flag {
+            "--profile" => profile_id = next(&mut i)?,
+            "--layer" => layer_id = next(&mut i)?,
+            "--elf" => fp_opts.elf_path = Some(next(&mut i)?),
+            "--heap-arena-bytes" => fp_opts.heap_arena_bytes = next(&mut i)?.parse()?,
+            "--flash-limit" => fp_opts.flash_limit_bytes = Some(next(&mut i)?.parse()?),
+            "--internal-ram-limit" => {
+                fp_opts.internal_ram_limit_bytes = Some(next(&mut i)?.parse()?);
+            }
+            "--external-ram-limit" => {
+                fp_opts.external_ram_limit_bytes = Some(next(&mut i)?.parse()?);
+            }
+            "--fast-ram-label" => fp_opts.fast_code_ram_label = Some(next(&mut i)?),
+            "--data-ram-label" => fp_opts.static_data_ram_label = Some(next(&mut i)?),
+            "--ext-ram-label" => fp_opts.external_ram_label = Some(next(&mut i)?),
+            "--fb-location" => fp_opts.fb_location = Some(next(&mut i)?),
+            other => return Err(format!("unknown patch-footprint option `{other}`").into()),
+        }
+        i += 1;
+    }
+
+    if profile_id.is_empty() || layer_id.is_empty() {
+        return Err(
+            "usage: cargo xtask bench patch-footprint --profile <id> --layer <id> --elf <path> [...]"
+                .into(),
+        );
+    }
+
+    let path = root.join(format!("docs/data/benchmarks/{profile_id}.json"));
+    let mut doc: Value = serde_json::from_str(&fs::read_to_string(&path)?)?;
+    let layers = doc
+        .get_mut("layers")
+        .and_then(Value::as_array_mut)
+        .ok_or("profile missing layers")?;
+    let layer = layers
+        .iter_mut()
+        .find(|l| l.get("id").and_then(Value::as_str) == Some(layer_id.as_str()))
+        .ok_or_else(|| format!("layer `{layer_id}` not found in `{profile_id}`"))?;
+    let tier = parse_profile_tier(
+        layer
+            .get("tier")
+            .and_then(Value::as_str)
+            .ok_or("layer missing tier")?,
+    )?;
+    let results_arr = layer
+        .get("results")
+        .and_then(Value::as_array)
+        .ok_or("layer missing results")?;
+    let mut reports = Vec::with_capacity(results_arr.len());
+    for item in results_arr {
+        reports.push(json_to_report(item, tier)?);
+    }
+    let fp = build_footprint_json(tier, &reports, &fp_opts)?
+        .ok_or("patch-footprint produced no footprint data (pass --elf)")?;
+    layer["memoryFootprint"] = fp.clone();
+    fs::write(&path, format!("{}\n", serde_json::to_string_pretty(&doc)?))?;
+    println!(
+        "Patched memoryFootprint on {}:{} -> {}",
+        profile_id, layer_id, fp
+    );
     Ok(())
 }
 

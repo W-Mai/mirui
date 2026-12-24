@@ -244,6 +244,53 @@ pub struct DirtySummary {
     pub sample_rects: Vec<[u16; 4]>,
 }
 
+/// Snapshot of dynamic heap usage & allocation counters collected via an optional
+/// board- or host-supplied [`MemoryProfiler`] (typically wrapping `#[global_allocator]`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct MemorySnapshot {
+    /// Current live bytes in fast on-chip / primary RAM heap (SRAM / DTCM / Host RAM).
+    pub internal_live_bytes: u64,
+    /// Peak live bytes in fast on-chip / primary RAM heap since last [`MemoryProfiler::reset_window`].
+    pub internal_peak_bytes: u64,
+    /// Current live bytes in external RAM heap (PSRAM / SDRAM), `0` when absent.
+    pub external_live_bytes: u64,
+    /// Peak live bytes in external RAM heap since last [`MemoryProfiler::reset_window`].
+    pub external_peak_bytes: u64,
+    /// Cumulative `alloc` + `realloc` call count since last [`MemoryProfiler::reset_window`].
+    pub alloc_count: u64,
+    /// Cumulative allocated bytes since last [`MemoryProfiler::reset_window`].
+    pub alloc_bytes: u64,
+}
+
+/// Optional runtime allocator probe injected into [`crate::RunConfig`] so every benchmark
+/// reports exact peak internal/external heap bytes and steady-state `allocs/frame` without
+/// `mirui-bench` taking ownership of `#[global_allocator]`.
+pub trait MemoryProfiler: Sync {
+    /// Reset peak watermarks to current live bytes and zero allocation counters.
+    fn reset_window(&self);
+    /// Capture current live bytes, window peaks, and allocation counts.
+    fn snapshot(&self) -> MemorySnapshot;
+    /// Temporarily pause tracking (used while allocating host PNG export buffers).
+    fn pause(&self) {}
+    /// Resume tracking after [`Self::pause`].
+    fn resume(&self) {}
+}
+
+/// Per-benchmark runtime heap usage and steady-state allocation profile.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct MemorySummary {
+    /// Peak fast on-chip / primary RAM heap delta used by this benchmark (bytes).
+    pub peak_internal_bytes: u64,
+    /// Peak external RAM (PSRAM / SDRAM) heap delta used by this benchmark (bytes).
+    pub peak_external_bytes: u64,
+    /// Total peak heap delta (`peak_internal_bytes + peak_external_bytes`).
+    pub peak_total_bytes: u64,
+    /// Mean heap allocations (`alloc` + `realloc`) per frame/step during Pass 1 steady state.
+    pub steady_allocs_per_frame: f64,
+    /// Mean allocated bytes per frame/step during Pass 1 steady state.
+    pub steady_alloc_bytes_per_frame: f64,
+}
+
 /// Complete measurement output for one benchmark run.
 #[derive(Clone, Debug)]
 pub struct BenchReport {
@@ -256,8 +303,7 @@ pub struct BenchReport {
     pub throughput: ThroughputMetric,
     pub submetrics: Vec<ThroughputMetric>,
     pub fb_hash: u64,
-    pub steady_allocs_per_frame: Option<f64>,
-    pub peak_heap_bytes: Option<u64>,
+    pub memory: Option<MemorySummary>,
 }
 
 impl BenchReport {
@@ -329,11 +375,16 @@ impl BenchReport {
             )?;
         }
         out.write_str("]")?;
-        if let Some(allocs) = self.steady_allocs_per_frame {
-            write!(out, ",\"steadyAllocsPerFrame\":{allocs:.3}")?;
-        }
-        if let Some(peak) = self.peak_heap_bytes {
-            write!(out, ",\"peakHeapBytes\":{peak}")?;
+        if let Some(mem) = self.memory {
+            write!(
+                out,
+                ",\"memory\":{{\"peakInternalBytes\":{},\"peakExternalBytes\":{},\"peakTotalBytes\":{},\"steadyAllocsPerFrame\":{:.3},\"steadyAllocBytesPerFrame\":{:.1}}}",
+                mem.peak_internal_bytes,
+                mem.peak_external_bytes,
+                mem.peak_total_bytes,
+                mem.steady_allocs_per_frame,
+                mem.steady_alloc_bytes_per_frame,
+            )?;
         }
         out.write_char('}')
     }

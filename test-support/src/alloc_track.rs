@@ -18,6 +18,8 @@ pub struct AllocationStats {
     pub allocated: usize,
     /// Total bytes released across `dealloc` and the prior size of `realloc`.
     pub freed: usize,
+    /// Peak positive live bytes (`allocated.saturating_sub(freed)`) observed in the window.
+    pub peak_live_bytes: usize,
 }
 
 impl AllocationStats {
@@ -50,6 +52,7 @@ std::thread_local! {
             dealloc_count: 0,
             allocated: 0,
             freed: 0,
+            peak_live_bytes: 0,
         })
     };
     #[cfg_attr(target_os = "android", expect(clippy::missing_const_for_thread_local, reason = "Rust 1.97 Android TLS expansion flags an explicit const initializer"))]
@@ -97,6 +100,10 @@ fn record(allocated: usize, freed: usize, is_alloc: bool, is_dealloc: bool) {
                 }
                 stats.allocated += allocated;
                 stats.freed += freed;
+                let live = stats.allocated.saturating_sub(stats.freed);
+                if live > stats.peak_live_bytes {
+                    stats.peak_live_bytes = live;
+                }
                 slot.set(stats);
             });
         }
@@ -154,6 +161,21 @@ impl Drop for StopTracking {
     fn drop(&mut self) {
         let _ = TRACK.try_with(|tracking| tracking.set(self.0));
     }
+}
+
+/// Enable or disable thread-local allocation tracking without scoping to a single closure.
+pub fn set_tracking_enabled(enabled: bool) {
+    let _ = TRACK.try_with(|tracking| tracking.set(enabled));
+}
+
+/// Reset current thread's tracking counters and peak live-byte watermark to zero.
+pub fn reset_tracking_window() {
+    let _ = STATS.try_with(|slot| slot.set(AllocationStats::default()));
+}
+
+/// Read the current thread's [`AllocationStats`] snapshot.
+pub fn current_tracking_stats() -> AllocationStats {
+    STATS.try_with(Cell::get).unwrap_or_default()
 }
 
 /// Execute `run` and return both its result and full [`AllocationStats`].

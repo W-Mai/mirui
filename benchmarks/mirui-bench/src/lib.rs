@@ -32,7 +32,8 @@ pub use assets::{
     BenchFontMode, BenchFontPlugin, BenchTextures, FONT_CJK, FONT_DISPLAY_SDF, ui_font_stack,
 };
 pub use metrics::{
-    BenchReport, DirtySummary, Fnv64, PhaseBreakdown, ThroughputMetric, TimingSummary,
+    BenchReport, DirtySummary, Fnv64, MemoryProfiler, MemorySnapshot, MemorySummary,
+    PhaseBreakdown, ThroughputMetric, TimingSummary,
 };
 pub use mirui::render::SwQuality;
 pub use profile::{
@@ -71,6 +72,10 @@ pub fn run_benchmark(
     if accelerator.is_some() {
         config.accelerator = accelerator;
     }
+    let mem_base = config.memory_profiler.map(|p| {
+        p.reset_window();
+        p.snapshot()
+    });
     let wrap_non_visual = |report: BenchReport| {
         Some(SingleBenchOutput {
             report,
@@ -84,13 +89,23 @@ pub fn run_benchmark(
         })
     };
 
-    match id {
-        "core_ecs_iter_mutate" => wrap_non_visual(core_ecs::run_ecs_iter_mutate(config.profile)),
-        "core_ecs_spawn_despawn" => {
-            wrap_non_visual(core_ecs::run_ecs_spawn_despawn(config.profile))
-        }
-        "core_reactive_graph" => wrap_non_visual(core_ecs::run_reactive_graph(config.profile)),
-        "core_event_and_anim" => wrap_non_visual(core_ecs::run_event_and_anim(config.profile)),
+    let mut out = match id {
+        "core_ecs_iter_mutate" => wrap_non_visual(core_ecs::run_ecs_iter_mutate(
+            config.profile,
+            config.memory_profiler,
+        )),
+        "core_ecs_spawn_despawn" => wrap_non_visual(core_ecs::run_ecs_spawn_despawn(
+            config.profile,
+            config.memory_profiler,
+        )),
+        "core_reactive_graph" => wrap_non_visual(core_ecs::run_reactive_graph(
+            config.profile,
+            config.memory_profiler,
+        )),
+        "core_event_and_anim" => wrap_non_visual(core_ecs::run_event_and_anim(
+            config.profile,
+            config.memory_profiler,
+        )),
         "cap_rect_fill_blend" => {
             wrap_visual(cap_graphics::run_rect_fill_blend(config, capture_snapshot))
         }
@@ -149,7 +164,29 @@ pub fn run_benchmark(
             capture_snapshot,
         )),
         _ => None,
+    };
+
+    if let (Some(out_ref), Some(prof), Some(base)) =
+        (out.as_mut(), config.memory_profiler, mem_base)
+    {
+        let end = prof.snapshot();
+        let peak_internal = end
+            .internal_peak_bytes
+            .saturating_sub(base.internal_live_bytes);
+        let peak_external = end
+            .external_peak_bytes
+            .saturating_sub(base.external_live_bytes);
+        let prev = out_ref.report.memory.unwrap_or_default();
+        out_ref.report.memory = Some(MemorySummary {
+            peak_internal_bytes: peak_internal,
+            peak_external_bytes: peak_external,
+            peak_total_bytes: peak_internal.saturating_add(peak_external),
+            steady_allocs_per_frame: prev.steady_allocs_per_frame,
+            steady_alloc_bytes_per_frame: prev.steady_alloc_bytes_per_frame,
+        });
     }
+
+    out
 }
 
 /// Execute all enabled benchmarks strictly sequentially (construct -> warmup -> Pass 1 ->

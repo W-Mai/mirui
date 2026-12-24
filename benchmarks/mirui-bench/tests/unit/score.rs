@@ -15,8 +15,7 @@ fn make_constant_report(id: &'static str, profile: BenchProfile, us: f64) -> Ben
         throughput: ThroughputMetric::new("fps", "FPS", 60.0),
         submetrics: alloc::vec::Vec::new(),
         fb_hash: 0,
-        steady_allocs_per_frame: None,
-        peak_heap_bytes: None,
+        memory: None,
     }
 }
 
