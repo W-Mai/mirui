@@ -439,6 +439,7 @@ impl SwRenderer<'_> {
         let segs = &scratch.flatten_buf;
         let target_w = self.target.width as usize;
         let clip_mask = scratch.clip_stack.last().map(|m| m.alpha.as_slice());
+        let path_aa = self.rasterizer.quality().path_aa;
         let Some(mut target) = super::write_pixels(&mut self.target, &mut self.failure) else {
             return;
         };
@@ -457,6 +458,39 @@ impl SwRenderer<'_> {
                 .is_none_or(GradientPaint::has_constant_rows)
         {
             let is_gradient = gradient.is_some();
+            if !path_aa {
+                let base_alpha = combined_alpha.map01(255).to_int() as u8;
+                raster::scanline_fill_spans_aet_hard(
+                    segs,
+                    px_x0,
+                    px_y0,
+                    px_x1,
+                    px_y1,
+                    fill_rule,
+                    crossings,
+                    edges,
+                    |sx0, sx1, py| {
+                        let color = gradient
+                            .as_mut()
+                            .map(|paint| paint.sample(sx0, py))
+                            .unwrap_or(solid_color);
+                        let alpha = if is_gradient {
+                            ((u16::from(base_alpha) * u16::from(color.a) + 127) / 255) as u8
+                        } else {
+                            base_alpha
+                        };
+                        let begin = py as usize * target_stride + sx0 as usize * pixel_size;
+                        let end = py as usize * target_stride + sx1 as usize * pixel_size;
+                        format.blend_solid_span(
+                            &mut target_bytes[begin..end],
+                            &color,
+                            alpha,
+                            alpha_mode,
+                        );
+                    },
+                );
+                return;
+            }
             raster::scanline_fill_rows_aet(
                 segs,
                 px_x0,
@@ -702,6 +736,7 @@ impl SwRenderer<'_> {
         let segs = &scratch.flatten_buf;
         let target_w = self.target.width as usize;
         let clip_mask = scratch.clip_stack.last().map(|m| m.alpha.as_slice());
+        let path_aa = self.rasterizer.quality().path_aa;
         let Some(mut target) = super::write_pixels(&mut self.target, &mut self.failure) else {
             return;
         };
@@ -720,6 +755,39 @@ impl SwRenderer<'_> {
                 .is_none_or(GradientPaint::has_constant_rows)
         {
             let is_gradient = gradient.is_some();
+            if !path_aa {
+                let base_alpha = combined_alpha.map01(255).to_int() as u8;
+                raster::scanline_fill_spans_aet_hard(
+                    segs,
+                    px_x0,
+                    px_y0,
+                    px_x1,
+                    py_y1,
+                    FillRule::EvenOdd,
+                    crossings,
+                    edges,
+                    |sx0, sx1, py| {
+                        let color = gradient
+                            .as_mut()
+                            .map(|paint| paint.sample(sx0, py))
+                            .unwrap_or(solid_color);
+                        let alpha = if is_gradient {
+                            ((u16::from(base_alpha) * u16::from(color.a) + 127) / 255) as u8
+                        } else {
+                            base_alpha
+                        };
+                        let begin = py as usize * target_stride + sx0 as usize * pixel_size;
+                        let end = py as usize * target_stride + sx1 as usize * pixel_size;
+                        format.blend_solid_span(
+                            &mut target_bytes[begin..end],
+                            &color,
+                            alpha,
+                            alpha_mode,
+                        );
+                    },
+                );
+                return;
+            }
             raster::scanline_fill_rows_aet(
                 segs,
                 px_x0,

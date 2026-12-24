@@ -12,6 +12,10 @@ pub const CHARSET_MANIFEST: &str = include_str!("../assets/charset.txt");
 
 /// 16px 4-bit coverage UI font (full ASCII + telemetry punctuation `·°×µ→•—`).
 pub const UI_COV4_16_MIRX: &[u8] = include_bytes!("../assets/ui_cov4_16.mirx");
+/// Multi-strike (`8..=16px`) 4-bit coverage UI font enabling 1:1 zero-resample crisp rendering.
+pub const UI_MULTI_A4_MIRX: &[u8] = include_bytes!("../assets/ui_multi_a4.mirx");
+/// Multi-strike (`8..=16px`) 1-bit pixel bitmap UI font enabling zero-readback sharp rendering.
+pub const UI_MULTI_A1_MIRX: &[u8] = include_bytes!("../assets/ui_multi_a1.mirx");
 /// 32px 8-bit signed-distance display font (`0-9A-Zmspx.:%+-/°`) for crisp scaled numerals.
 pub const DISPLAY_SDF_32_MIRX: &[u8] = include_bytes!("../assets/display_sdf_32.mirx");
 /// 16px 4-bit coverage CJK subset font (enabled with `feature = "cjk-font"`).
@@ -33,6 +37,18 @@ pub const FONT_DISPLAY_SDF: FontToken = FontToken::custom("bench_display_sdf");
 /// Custom font token for the optional 16px CJK coverage fallback typeface.
 pub const FONT_CJK: FontToken = FontToken::custom("bench_cjk");
 
+/// UI font strike mode used by [`BenchFontPlugin`].
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum BenchFontMode {
+    /// Single 16px `A4` strike (golden standard reference; exercises scaled glyph resampling).
+    #[default]
+    ScaledA4,
+    /// Multi-strike (`8..=16px`) 4-bit `A4` coverage strikes (exact 1:1 pixel-crisp AA glyphs).
+    MultiStrikeA4,
+    /// Multi-strike (`8..=16px`) 1-bit `A1` pixel bitmap strikes (zero-readback sharp glyphs).
+    MultiStrikeA1,
+}
+
 /// Registers the compact benchmark MIRX fonts into `FontManager`.
 ///
 /// **Inserts**
@@ -42,11 +58,24 @@ pub const FONT_CJK: FontToken = FontToken::custom("bench_cjk");
 /// - entity:   none
 /// - hooks:    `build`
 #[derive(Clone, Copy, Debug, Default)]
-pub struct BenchFontPlugin;
+pub struct BenchFontPlugin {
+    pub mode: BenchFontMode,
+}
+
+impl BenchFontPlugin {
+    pub const fn with_mode(mode: BenchFontMode) -> Self {
+        Self { mode }
+    }
+}
 
 impl Plugin for BenchFontPlugin {
     fn build(&mut self, app: &mut PluginContext<'_>) {
-        let ui = Font::from_mirx_with("Bench UI", 16, UI_COV4_16_MIRX, &PayloadLimits::EMBEDDED)
+        let ui_bytes: &'static [u8] = match self.mode {
+            BenchFontMode::ScaledA4 => UI_COV4_16_MIRX,
+            BenchFontMode::MultiStrikeA4 => UI_MULTI_A4_MIRX,
+            BenchFontMode::MultiStrikeA1 => UI_MULTI_A1_MIRX,
+        };
+        let ui = Font::from_mirx_with("Bench UI", 16, ui_bytes, &PayloadLimits::EMBEDDED)
             .expect("bundled Bench UI font must decode");
         let sdf = Font::from_mirx_with(
             "Bench Display SDF",

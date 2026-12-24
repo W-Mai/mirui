@@ -2,7 +2,7 @@ use super::backends::sw::SwScratch;
 use super::canvas::Canvas;
 use super::projective_fallback::ProjectiveFallback;
 use super::renderer::{RenderError, Renderer};
-use super::{SwRasterizer, SwRenderer};
+use super::{SwQuality, SwRasterizer, SwRenderer};
 use crate::surface::{FramebufferAccess, Surface};
 use crate::types::Viewport;
 
@@ -112,9 +112,20 @@ impl SwRendererFactory {
         }
     }
 
+    /// Configure per-primitive software rasterization quality switches.
+    pub fn with_quality(mut self, quality: SwQuality) -> Self {
+        self.rasterizer = self.rasterizer.with_quality(quality);
+        self
+    }
+
     /// Active software rasterizer configuration.
     pub const fn rasterizer(&self) -> SwRasterizer {
         self.rasterizer
+    }
+
+    /// Active per-primitive software quality settings.
+    pub const fn quality(&self) -> SwQuality {
+        self.rasterizer.quality()
     }
 
     /// Platform default software factory: [`Self::projective`] with `std`,

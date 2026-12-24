@@ -42,19 +42,19 @@ pub(crate) fn build_bench_app(
     let collector = PhaseCollector::new();
     #[cfg(feature = "tier-projective")]
     let factory = if profile.use_projective() {
-        BenchRendererFactory::projective(config.accelerator)
+        BenchRendererFactory::projective(config.accelerator).with_quality(config.quality)
     } else {
-        BenchRendererFactory::affine(config.accelerator)
+        BenchRendererFactory::affine(config.accelerator).with_quality(config.quality)
     };
     #[cfg(not(feature = "tier-projective"))]
-    let factory = BenchRendererFactory::affine(config.accelerator);
+    let factory = BenchRendererFactory::affine(config.accelerator).with_quality(config.quality);
     let mut app = App::builder(surface)
         .config(profile.app_config())
         .manual_clock()
         .renderer(factory)
         .build();
     install_theme(&mut app);
-    app.add_plugin(BenchFontPlugin);
+    app.add_plugin(BenchFontPlugin::with_mode(config.font_mode));
     app.add_plugin(BenchTimingPlugin::new(collector.clone()));
     (app, collector)
 }
@@ -867,11 +867,11 @@ pub fn run_transform_3d(config: RunConfig, capture_snapshot: bool) -> VisualRunO
     let collector = PhaseCollector::new();
     let mut app = App::builder(surface)
         .config(config.profile.app_config())
-        .projective()
+        .renderer(BenchRendererFactory::projective(config.accelerator).with_quality(config.quality))
         .manual_clock()
         .build();
     install_theme(&mut app);
-    app.add_plugin(BenchFontPlugin);
+    app.add_plugin(BenchFontPlugin::with_mode(config.font_mode));
     app.add_plugin(BenchTimingPlugin::new(collector.clone()));
 
     let tex = BenchTextures::load();

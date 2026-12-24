@@ -89,8 +89,15 @@ impl SwRenderer<'_> {
         radius: Fixed,
         composite: CompositeMode,
     ) {
-        let phys_dst = self.viewport.point_to_physical(dst);
-        let phys_dst_size = self.viewport.point_to_physical(dst_size);
+        let mut phys_dst = self.viewport.point_to_physical(dst);
+        let mut phys_dst_size = self.viewport.point_to_physical(dst_size);
+        if self.rasterizer.quality().snap_pixels {
+            phys_dst = Point::new(phys_dst.x.round(), phys_dst.y.round());
+            phys_dst_size = Point::new(
+                phys_dst_size.x.round().max(Fixed::ONE),
+                phys_dst_size.y.round().max(Fixed::ONE),
+            );
+        }
         let phys_clip = self.physical_draw_clip(*clip);
         let phys_radius = radius * self.viewport.scale();
         let (sx0, sy0, sx1, sy1) = src_rect.pixel_bounds();

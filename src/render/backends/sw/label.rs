@@ -1046,6 +1046,94 @@ impl SwRenderer<'_> {
             return;
         };
         if exact_1to1 {
+            let format = target.format();
+            if clip_mask.is_none()
+                && target.alpha_mode() == crate::render::texture::AlphaMode::Opaque
+                && matches!(
+                    format,
+                    crate::render::texture::ColorFormat::RGB565
+                        | crate::render::texture::ColorFormat::RGB565Swapped
+                )
+            {
+                let swapped = format == crate::render::texture::ColorFormat::RGB565Swapped;
+                let packed = format.pack(color).to_le_bytes();
+                let (p0, p1) = (packed[0], packed[1]);
+                let dst_stride = target.stride();
+                let dst_buf = target.bytes_mut();
+                let src_stride = stride as usize;
+                let reg_x = region.x();
+                let reg_y = region.y();
+
+                if bpp == 1 {
+                    for row in row_start..row_end {
+                        let py = (y0 + row as i32) as usize;
+                        let dst_row_base = py * dst_stride;
+                        let src_row_base = (reg_y + row) as usize * src_stride;
+                        for col in col_start..col_end {
+                            let sx = reg_x + col;
+                            let byte = coverage[src_row_base + (sx >> 3) as usize];
+                            if (byte >> (7 - (sx & 7))) & 1 == 0 {
+                                continue;
+                            }
+                            let off = dst_row_base + (x0 + col as i32) as usize * 2;
+                            if base_opa == 255 {
+                                dst_buf[off] = p0;
+                                dst_buf[off + 1] = p1;
+                            } else {
+                                crate::render::texture::pixels::blend_565_pixel(
+                                    &mut dst_buf[off..off + 2],
+                                    color,
+                                    base_opa,
+                                    swapped,
+                                );
+                            }
+                        }
+                    }
+                    return;
+                }
+
+                if bpp == 4 {
+                    for row in row_start..row_end {
+                        let py = (y0 + row as i32) as usize;
+                        let dst_row_base = py * dst_stride;
+                        let src_row_base = (reg_y + row) as usize * src_stride;
+                        for col in col_start..col_end {
+                            let sx = reg_x + col;
+                            let byte = coverage[src_row_base + (sx >> 1) as usize];
+                            let nibble = if (sx & 1) == 0 {
+                                byte >> 4
+                            } else {
+                                byte & 0x0F
+                            };
+                            if nibble == 0 {
+                                continue;
+                            }
+                            let off = dst_row_base + (x0 + col as i32) as usize * 2;
+                            if nibble == 15 && base_opa == 255 {
+                                dst_buf[off] = p0;
+                                dst_buf[off + 1] = p1;
+                            } else {
+                                let cov = nibble * 17;
+                                let alpha = if base_opa == 255 {
+                                    cov
+                                } else {
+                                    ((u16::from(cov) * u16::from(base_opa) + 127) / 255) as u8
+                                };
+                                if alpha != 0 {
+                                    crate::render::texture::pixels::blend_565_pixel(
+                                        &mut dst_buf[off..off + 2],
+                                        color,
+                                        alpha,
+                                        swapped,
+                                    );
+                                }
+                            }
+                        }
+                    }
+                    return;
+                }
+            }
+
             for row in row_start..row_end {
                 let py = y0 + row as i32;
                 let mask_row = py as usize * target_w;

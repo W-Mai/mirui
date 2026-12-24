@@ -15,7 +15,15 @@ impl SwRenderer<'_> {
         radius: Fixed,
         opa: u8,
     ) {
-        let phys_area = self.viewport.rect_to_physical(*area);
+        let mut phys_area = self.viewport.rect_to_physical(*area);
+        if self.rasterizer.quality().snap_pixels {
+            phys_area = Rect::new(
+                phys_area.x.round(),
+                phys_area.y.round(),
+                phys_area.w.round(),
+                phys_area.h.round(),
+            );
+        }
         let phys_clip = self.physical_draw_clip(*clip);
         let width = width * self.viewport.scale();
         if width <= Fixed::ZERO || opa == 0 {

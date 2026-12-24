@@ -8,8 +8,10 @@ use mirui::app::plugin::{Plugin, PluginContext};
 use mirui::app::{App, RendererFactory};
 use mirui::core::time::clock_now_ns;
 use mirui::ecs::{TimingSample, World};
+use mirui::render::SwQuality;
 use mirui::surface::framebuf::FlushHandler;
 
+use crate::assets::BenchFontMode;
 use crate::metrics::{BenchReport, DirtySummary, PhaseBreakdown, ThroughputMetric, TimingSummary};
 use crate::profile::{BenchProfile, BenchSpec};
 use crate::surface::BenchSurface;
@@ -35,6 +37,10 @@ pub struct RunConfig {
     pub step_ms: u32,
     /// Optional board-level pixel accelerator routed via `compose_backend!` into `SwRenderer`.
     pub accelerator: Option<&'static dyn PixelKernelAccelerator>,
+    /// Per-primitive software rasterization quality configuration (default: `SwQuality::STANDARD`).
+    pub quality: SwQuality,
+    /// UI font strike mode (default: `BenchFontMode::ScaledA4` for golden reference parity).
+    pub font_mode: BenchFontMode,
 }
 
 impl core::fmt::Debug for RunConfig {
@@ -47,6 +53,8 @@ impl core::fmt::Debug for RunConfig {
             .field("phase_frames", &self.phase_frames)
             .field("step_ms", &self.step_ms)
             .field("accelerator", &self.accelerator.map(|a| a.name()))
+            .field("quality", &self.quality)
+            .field("font_mode", &self.font_mode)
             .finish()
     }
 }
@@ -61,6 +69,8 @@ impl RunConfig {
             phase_frames: profile.default_phase_frames(),
             step_ms: 16,
             accelerator: None,
+            quality: SwQuality::STANDARD,
+            font_mode: BenchFontMode::ScaledA4,
         }
     }
 
@@ -81,6 +91,16 @@ impl RunConfig {
         accelerator: Option<&'static dyn PixelKernelAccelerator>,
     ) -> Self {
         self.accelerator = accelerator;
+        self
+    }
+
+    pub const fn with_quality(mut self, quality: SwQuality) -> Self {
+        self.quality = quality;
+        self
+    }
+
+    pub const fn with_font_mode(mut self, font_mode: BenchFontMode) -> Self {
+        self.font_mode = font_mode;
         self
     }
 }

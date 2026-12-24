@@ -5,9 +5,9 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use mirui_bench::{
-    ALL_BENCHMARKS, BenchCategory, BenchProfile, BenchReport, DirtySummary, PhaseBreakdown,
-    RunConfig, SCORE_VERSION, ScoreCard, ScorePillar, ThroughputMetric, TimingSummary, find_spec,
-    run_suite,
+    ALL_BENCHMARKS, BenchCategory, BenchFontMode, BenchProfile, BenchReport, DirtySummary,
+    PhaseBreakdown, RunConfig, SCORE_VERSION, ScoreCard, ScorePillar, SwQuality, ThroughputMetric,
+    TimingSummary, find_spec, run_benchmark, run_suite,
 };
 use serde_json::{Map, Value, json};
 
@@ -22,7 +22,10 @@ pub fn run(args: &[String]) -> Result {
         Some("export-assets") => export_assets(&root),
         Some("import") => import_profile(&root, &args[1..]),
         Some("verify") => verify_all(&root),
-        _ => Err("usage: cargo xtask bench <gen-assets|export-assets|import|verify>".into()),
+        Some("quality-ab") => export_quality_ab(&root),
+        _ => Err(
+            "usage: cargo xtask bench <gen-assets|export-assets|import|verify|quality-ab>".into(),
+        ),
     }
 }
 
@@ -162,28 +165,42 @@ fn save_compressed_png(path: &Path, width: u16, height: u16, rgba8888: &[u8]) ->
     Ok(())
 }
 
-/// Collect authoritative `no_std + quad-aa` golden FNV-64 framebuffer hashes by running
-/// `mirui-bench`'s host `nostd_golden` helper (which builds `mirui` with `no_std` 2×2 quad AA).
-fn collect_nostd_golden_hashes(root: &Path) -> Result<BTreeMap<(String, String), String>> {
-    println!("==> Collecting host no_std + quad-aa golden hashes ...");
+/// Collect authoritative `no_std` golden FNV-64 framebuffer hashes by running
+/// `mirui-bench`'s host `nostd_golden` helper (`quad-aa` 2×2 for Standard, or
+/// `--crisp` without `quad-aa` for Embedded Crisp).
+fn collect_nostd_golden_hashes(
+    root: &Path,
+    crisp: bool,
+    quad_aa: bool,
+) -> Result<BTreeMap<(String, String), String>> {
+    let label = match (crisp, quad_aa) {
+        (false, true) => "no_std + quad-aa (Standard)",
+        (true, false) => "no_std + Crisp (quad-aa OFF)",
+        (true, true) => "no_std + Crisp (quad-aa ON)",
+        (false, false) => "no_std + Standard (quad-aa OFF)",
+    };
+    println!("==> Collecting host {label} golden hashes ...");
     let cargo = std::env::var("CARGO").unwrap_or_else(|_| "cargo".to_string());
-    let output = Command::new(cargo)
-        .current_dir(root)
-        .args([
-            "run",
-            "--release",
-            "-p",
-            "mirui-bench",
-            "--no-default-features",
-            "--features",
-            "quad-aa,mirvm",
-            "--example",
-            "nostd_golden",
-        ])
-        .output()?;
+    let features = if quad_aa { "quad-aa,mirvm" } else { "mirvm" };
+    let mut cmd = Command::new(cargo);
+    cmd.current_dir(root).args([
+        "run",
+        "--release",
+        "-p",
+        "mirui-bench",
+        "--no-default-features",
+        "--features",
+        features,
+        "--example",
+        "nostd_golden",
+    ]);
+    if crisp {
+        cmd.args(["--", "--crisp"]);
+    }
+    let output = cmd.output()?;
     if !output.status.success() {
         let stderr = String::from_utf8_lossy(&output.stderr);
-        return Err(format!("nostd_golden failed: {stderr}").into());
+        return Err(format!("nostd_golden ({label}) failed: {stderr}").into());
     }
     let stdout = String::from_utf8_lossy(&output.stdout);
     let mut map = BTreeMap::new();
@@ -197,29 +214,38 @@ fn collect_nostd_golden_hashes(root: &Path) -> Result<BTreeMap<(String, String),
         }
     }
     if map.is_empty() {
-        return Err("nostd_golden produced no hashes".into());
+        return Err(format!("nostd_golden ({label}) produced no hashes").into());
     }
     Ok(map)
 }
 
 fn export_assets(root: &Path) -> Result {
     let snippets = extract_snippets(root)?;
-    let nostd_golden = collect_nostd_golden_hashes(root)?;
+    let nostd_golden = collect_nostd_golden_hashes(root, false, true)?;
+    let nostd_crisp_no_quad_aa = collect_nostd_golden_hashes(root, true, false)?;
     let public_root = root.join("docs/public/benchmarks");
+    let crisp_public_root = public_root.join("crisp");
     let data_root = root.join("docs/data/benchmarks");
     fs::create_dir_all(&public_root)?;
+    fs::create_dir_all(&crisp_public_root)?;
     fs::create_dir_all(&data_root)?;
 
     let mut per_tier_reports: BTreeMap<&'static str, Vec<BenchReport>> = BTreeMap::new();
+    let mut per_tier_crisp_reports: BTreeMap<&'static str, Vec<BenchReport>> = BTreeMap::new();
     // bench_id -> tier -> metadata JSON
     let mut golden_by_bench: BTreeMap<String, Map<String, Value>> = BTreeMap::new();
 
     for profile in BenchProfile::ALL {
         let tier_slug = profile.as_str();
         let tier_dir = public_root.join(tier_slug);
+        let crisp_tier_dir = crisp_public_root.join(tier_slug);
         fs::create_dir_all(&tier_dir)?;
+        fs::create_dir_all(&crisp_tier_dir)?;
 
-        println!("==> Running mirui-bench suite on {} ...", profile.label());
+        println!(
+            "==> Running mirui-bench Standard suite on {} ...",
+            profile.label()
+        );
         let out = run_suite(
             RunConfig::for_profile(profile),
             true,
@@ -239,7 +265,7 @@ fn export_assets(root: &Path) -> Result {
             },
         );
         println!(
-            "  => {} mirui Score v1 = {} (Stability {}/100)",
+            "  => {} Standard mirui Score v1 = {} (Stability {}/100)",
             profile.label(),
             out.scorecard.total_score,
             out.scorecard.stability
@@ -251,6 +277,43 @@ fn export_assets(root: &Path) -> Result {
             save_compressed_png(&png_file, snap.width, snap.height, &snap.rgba8888)?;
             png_paths.insert(*id, format!("/benchmarks/{tier_slug}/{id}.png"));
         }
+
+        println!(
+            "==> Running mirui-bench Embedded Crisp suite on {} ...",
+            profile.label()
+        );
+        let crisp_cfg = RunConfig::for_profile(profile)
+            .with_quality(SwQuality::CRISP)
+            .with_font_mode(BenchFontMode::MultiStrikeA4);
+        let crisp_out = run_suite(crisp_cfg, true, None, None, |report| {
+            println!(
+                "  [{:<8}:crisp] {:<26} avg={:8.1}µs  {:>8.1} {:<12} hash={:016x}",
+                tier_slug,
+                report.id,
+                report.timing.avg_us(),
+                report.throughput.value,
+                report.throughput.unit,
+                report.fb_hash
+            );
+        });
+        println!(
+            "  => {} Crisp mirui Score v1 = {} (Stability {}/100)",
+            profile.label(),
+            crisp_out.scorecard.total_score,
+            crisp_out.scorecard.stability
+        );
+
+        let mut crisp_png_paths: BTreeMap<&'static str, String> = BTreeMap::new();
+        for (id, snap) in &crisp_out.snapshots {
+            let png_file = crisp_tier_dir.join(format!("{id}.png"));
+            save_compressed_png(&png_file, snap.width, snap.height, &snap.rgba8888)?;
+            crisp_png_paths.insert(*id, format!("/benchmarks/crisp/{tier_slug}/{id}.png"));
+        }
+        let crisp_hashes: BTreeMap<&'static str, u64> = crisp_out
+            .reports
+            .iter()
+            .map(|r| (r.id, r.fb_hash))
+            .collect();
 
         for report in &out.reports {
             let entry = golden_by_bench.entry(report.id.to_string()).or_default();
@@ -265,9 +328,28 @@ fn export_assets(root: &Path) -> Result {
                 {
                     tier_obj.insert("goldenFbHashNoStd".into(), Value::String(ns_hash.clone()));
                 }
+                if let Some(&crisp_hash) = crisp_hashes.get(report.id)
+                    && crisp_hash != 0
+                {
+                    tier_obj.insert(
+                        "goldenFbHashCrisp".into(),
+                        Value::String(format!("{crisp_hash:016x}")),
+                    );
+                }
+                if let Some(crisp_ns_hash) =
+                    nostd_crisp_no_quad_aa.get(&(report.id.to_string(), tier_slug.to_string()))
+                {
+                    tier_obj.insert(
+                        "goldenFbHashCrispNoQuadAa".into(),
+                        Value::String(crisp_ns_hash.clone()),
+                    );
+                }
             }
             if let Some(rel_png) = png_paths.get(report.id) {
                 tier_obj.insert("png".into(), Value::String(rel_png.clone()));
+            }
+            if let Some(rel_crisp_png) = crisp_png_paths.get(report.id) {
+                tier_obj.insert("pngCrisp".into(), Value::String(rel_crisp_png.clone()));
             }
             tier_obj.insert(
                 "dirtyAvgPx".into(),
@@ -283,6 +365,7 @@ fn export_assets(root: &Path) -> Result {
         }
 
         per_tier_reports.insert(tier_slug, out.reports);
+        per_tier_crisp_reports.insert(tier_slug, crisp_out.reports);
     }
 
     // Build scenes.json catalog
@@ -361,31 +444,48 @@ fn export_assets(root: &Path) -> Result {
     )?;
     println!("Wrote {}", scenes_path.display());
 
-    // Export host software reference profile across all 3 tiers (`host-sw.json`).
+    // Export host software reference profile across all 3 tiers (`host-sw.json`), both Standard and Crisp.
     let mut host_layers = Vec::new();
     for p in BenchProfile::ALL {
         let slug = p.as_str();
-        let reports = per_tier_reports.get(slug).expect("tier reports");
-        let mut items = Vec::with_capacity(reports.len());
-        let mut roundtrip_reports = Vec::with_capacity(reports.len());
-        for r in reports {
-            let val = report_to_json(r)?;
-            roundtrip_reports.push(json_to_report(&val, p)?);
-            items.push(val);
+        for (is_crisp, src_map) in [(false, &per_tier_reports), (true, &per_tier_crisp_reports)] {
+            let reports = src_map.get(slug).expect("tier reports");
+            let mut items = Vec::with_capacity(reports.len());
+            let mut roundtrip_reports = Vec::with_capacity(reports.len());
+            for r in reports {
+                let val = report_to_json(r)?;
+                roundtrip_reports.push(json_to_report(&val, p)?);
+                items.push(val);
+            }
+            // Compute scorecard from the serialized JSON values so `bench verify` matches bit-for-bit.
+            let card = ScoreCard::compute(p, &roundtrip_reports);
+            host_layers.push(json!({
+                "id": if is_crisp { format!("host_{slug}_crisp") } else { format!("host_{slug}") },
+                "labelEn": if is_crisp {
+                    format!("Host SW · {} (Embedded Crisp)", p.label())
+                } else {
+                    format!("Host SW · {}", p.label())
+                },
+                "labelZh": if is_crisp {
+                    format!("宿主机软件渲染 · {}（精锐实战）", p.label())
+                } else {
+                    format!("宿主机软件渲染 · {}", p.label())
+                },
+                "tier": slug,
+                "qualityMode": if is_crisp { "crisp" } else { "standard" },
+                "quadAaMode": "std-sdf",
+                "isPrimary": !is_crisp && p == BenchProfile::Rich,
+                "buildFlags": if is_crisp {
+                    "release, SwQuality::CRISP, MultiStrikeA4"
+                } else if cfg!(debug_assertions) {
+                    "dev"
+                } else {
+                    "release"
+                },
+                "scorecard": scorecard_to_json(&card),
+                "results": items,
+            }));
         }
-        // Compute scorecard from the serialized JSON values so `bench verify` matches bit-for-bit.
-        let card = ScoreCard::compute(p, &roundtrip_reports);
-        host_layers.push(json!({
-            "id": format!("host_{slug}"),
-            "labelEn": format!("Host SW · {}", p.label()),
-            "labelZh": format!("宿主机软件渲染 · {}", p.label()),
-            "tier": slug,
-            "quadAaMode": "std-sdf",
-            "isPrimary": p == BenchProfile::Rich,
-            "buildFlags": if cfg!(debug_assertions) { "dev" } else { "release" },
-            "scorecard": scorecard_to_json(&card),
-            "results": items,
-        }));
     }
 
     let host_doc = json!({
@@ -541,12 +641,28 @@ fn json_to_report(val: &Value, expected_tier: BenchProfile) -> Result<BenchRepor
 struct GoldenHashes {
     std_sdf: BTreeMap<(String, String), String>,
     nostd_2x2: BTreeMap<(String, String), String>,
+    crisp_std: BTreeMap<(String, String), String>,
+    crisp_no_quad_aa: BTreeMap<(String, String), String>,
 }
 
 impl GoldenHashes {
-    fn expected(&self, id: &str, tier: &str, nostd: bool) -> Option<&String> {
+    fn expected(
+        &self,
+        id: &str,
+        tier: &str,
+        quad_aa_mode: &str,
+        quality_mode: &str,
+    ) -> Option<&String> {
         let key = (id.to_string(), tier.to_string());
-        if nostd {
+        if quality_mode == "crisp" {
+            if quad_aa_mode == "none" {
+                self.crisp_no_quad_aa
+                    .get(&key)
+                    .or_else(|| self.crisp_std.get(&key))
+            } else {
+                self.crisp_std.get(&key)
+            }
+        } else if quad_aa_mode == "nostd-2x2" {
             self.nostd_2x2.get(&key).or_else(|| self.std_sdf.get(&key))
         } else {
             self.std_sdf.get(&key)
@@ -565,6 +681,8 @@ fn load_golden_hashes(root: &Path) -> Result<GoldenHashes> {
     let doc: Value = serde_json::from_str(&raw)?;
     let mut std_sdf = BTreeMap::new();
     let mut nostd_2x2 = BTreeMap::new();
+    let mut crisp_std = BTreeMap::new();
+    let mut crisp_no_quad_aa = BTreeMap::new();
     let benches = doc
         .get("benchmarks")
         .and_then(Value::as_array)
@@ -582,10 +700,24 @@ fn load_golden_hashes(root: &Path) -> Result<GoldenHashes> {
                 if let Some(hash) = tval.get("goldenFbHashNoStd").and_then(Value::as_str) {
                     nostd_2x2.insert((id.to_string(), tier_name.clone()), hash.to_string());
                 }
+                if let Some(hash) = tval.get("goldenFbHashCrisp").and_then(Value::as_str) {
+                    crisp_std.insert((id.to_string(), tier_name.clone()), hash.to_string());
+                }
+                if let Some(hash) = tval
+                    .get("goldenFbHashCrispNoQuadAa")
+                    .and_then(Value::as_str)
+                {
+                    crisp_no_quad_aa.insert((id.to_string(), tier_name.clone()), hash.to_string());
+                }
             }
         }
     }
-    Ok(GoldenHashes { std_sdf, nostd_2x2 })
+    Ok(GoldenHashes {
+        std_sdf,
+        nostd_2x2,
+        crisp_std,
+        crisp_no_quad_aa,
+    })
 }
 
 fn import_profile(root: &Path, args: &[String]) -> Result {
@@ -605,6 +737,9 @@ fn import_profile(root: &Path, args: &[String]) -> Result {
     let mut notes_zh = String::new();
     let mut is_primary = false;
     let mut is_nostd = false;
+    let mut is_crisp = false;
+    let mut no_quad_aa = false;
+    let mut preset_filter: Option<String> = None;
     let mut in_path = String::new();
     let mut out_path = String::new();
 
@@ -634,6 +769,9 @@ fn import_profile(root: &Path, args: &[String]) -> Result {
             "--notes-zh" => notes_zh = next(&mut i)?,
             "--is-primary" => is_primary = true,
             "--nostd" => is_nostd = true,
+            "--crisp" => is_crisp = true,
+            "--no-quad-aa" => no_quad_aa = true,
+            "--preset" => preset_filter = Some(next(&mut i)?),
             "--in" => in_path = next(&mut i)?,
             "--out" => out_path = next(&mut i)?,
             other => return Err(format!("unknown import option `{other}`").into()),
@@ -643,12 +781,20 @@ fn import_profile(root: &Path, args: &[String]) -> Result {
 
     if profile_id.is_empty() || layer_id.is_empty() || tier_str.is_empty() || in_path.is_empty() {
         return Err(
-            "usage: cargo xtask bench import --profile <id> --layer <id> --tier <compact|embedded|rich> --in <uart.log> [--out <path>]"
+            "usage: cargo xtask bench import --profile <id> --layer <id> --tier <compact|embedded|rich> --in <uart.log> [--crisp] [--no-quad-aa] [--preset <name>] [--out <path>]"
                 .into(),
         );
     }
 
     let tier = parse_profile_tier(&tier_str)?;
+    let quality_mode = if is_crisp { "crisp" } else { "standard" };
+    let quad_aa_mode = if no_quad_aa {
+        "none"
+    } else if is_nostd {
+        "nostd-2x2"
+    } else {
+        "std-sdf"
+    };
     let out_file = if out_path.is_empty() {
         root.join(format!("docs/data/benchmarks/{profile_id}.json"))
     } else {
@@ -660,6 +806,7 @@ fn import_profile(root: &Path, args: &[String]) -> Result {
     // Parse framed JSON lines between @@BENCH_BEGIN@@ and @@BENCH_END@@ (or plain JSON lines if no markers).
     let has_markers = raw_log.contains("@@BENCH_BEGIN@@");
     let mut inside = !has_markers;
+    let mut active_preset: Option<String> = None;
     let mut parsed_values: Vec<Value> = Vec::new();
     let mut device_meta: Option<Value> = None;
 
@@ -681,6 +828,17 @@ fn import_profile(root: &Path, args: &[String]) -> Result {
             device_meta = Some(serde_json::from_str(trimmed)?);
             continue;
         }
+        if let Some(rest) = line.strip_prefix("@@AB_PRESET:")
+            && let Some(tag) = rest.strip_suffix("@@")
+        {
+            active_preset = Some(tag.trim().to_string());
+            continue;
+        }
+        if let Some(ref want) = preset_filter
+            && active_preset.as_deref() != Some(want.as_str())
+        {
+            continue;
+        }
         if let Some(json_str) = line.strip_prefix("@@BENCH_ITEM@@") {
             let v: Value = serde_json::from_str(json_str.trim())?;
             parsed_values.push(v);
@@ -693,7 +851,12 @@ fn import_profile(root: &Path, args: &[String]) -> Result {
     }
 
     if parsed_values.is_empty() {
-        return Err(format!("no benchmark JSON records found in `{in_path}`").into());
+        return Err(match preset_filter {
+            Some(ref p) => {
+                format!("no benchmark JSON records found for preset `{p}` in `{in_path}`").into()
+            }
+            None => format!("no benchmark JSON records found in `{in_path}`").into(),
+        });
     }
 
     // Validate every item & strictly verify fbHash against golden host reference!
@@ -703,21 +866,24 @@ fn import_profile(root: &Path, args: &[String]) -> Result {
         let spec = find_spec(report.id).expect("verified spec");
         if spec.visual {
             let expected = golden
-                .expected(report.id, tier.as_str(), is_nostd)
+                .expected(report.id, tier.as_str(), quad_aa_mode, quality_mode)
                 .ok_or_else(|| {
                     format!(
-                        "missing goldenFbHash in scenes.json for ({}, {})",
+                        "missing goldenFbHash in scenes.json for ({}, {}, {}, {})",
                         report.id,
-                        tier.as_str()
+                        tier.as_str(),
+                        quality_mode,
+                        quad_aa_mode
                     )
                 })?;
             let actual = format!("{:016x}", report.fb_hash);
             if &actual != expected {
                 return Err(format!(
-                    "fbHash MISMATCH for `{}` on tier `{}` ({}): device={} != golden={}",
+                    "fbHash MISMATCH for `{}` on tier `{}` ({}/{}): device={} != golden={}",
                     report.id,
                     tier.as_str(),
-                    if is_nostd { "nostd-2x2" } else { "std-sdf" },
+                    quality_mode,
+                    quad_aa_mode,
                     actual,
                     expected
                 )
@@ -729,8 +895,10 @@ fn import_profile(root: &Path, args: &[String]) -> Result {
 
     let card = ScoreCard::compute(tier, &reports);
     println!(
-        "✅ Verified {} benchmarks (100% golden fbHash match) for {}:{} [{}] -> mirui Score v1 = {} (Stability {}/100)",
+        "✅ Verified {} benchmarks (100% golden fbHash match, {}/{}) for {}:{} [{}] -> mirui Score v1 = {} (Stability {}/100)",
         reports.len(),
+        quality_mode,
+        quad_aa_mode,
         profile_id,
         layer_id,
         tier.as_str(),
@@ -743,7 +911,8 @@ fn import_profile(root: &Path, args: &[String]) -> Result {
         "labelEn": if label_en.is_empty() { layer_id.clone() } else { label_en },
         "labelZh": if label_zh.is_empty() { layer_id.clone() } else { label_zh },
         "tier": tier.as_str(),
-        "quadAaMode": if is_nostd { "nostd-2x2" } else { "std-sdf" },
+        "qualityMode": quality_mode,
+        "quadAaMode": quad_aa_mode,
         "isPrimary": is_primary,
         "buildFlags": build_flags,
         "notesEn": notes_en,
@@ -865,21 +1034,25 @@ fn verify_all(root: &Path) -> Result {
                 let t = tiers.get(p.as_str()).ok_or_else(|| {
                     format!("visual benchmark `{id}` missing tier `{}`", p.as_str())
                 })?;
-                let png_rel = t
-                    .get("png")
-                    .and_then(Value::as_str)
-                    .ok_or_else(|| format!("missing png for `{id}` tier `{}`", p.as_str()))?;
-                let png_abs = public_root.join(png_rel.trim_start_matches('/'));
-                let bytes = fs::read(&png_abs).map_err(|e| {
-                    format!(
-                        "missing PNG `{}` referenced by scenes.json: {e}",
-                        png_abs.display()
-                    )
-                })?;
-                if bytes.len() < 64 || &bytes[..8] != b"\x89PNG\r\n\x1a\n" {
-                    return Err(format!("invalid PNG signature in `{}`", png_abs.display()).into());
+                for key in ["png", "pngCrisp"] {
+                    let png_rel = t
+                        .get(key)
+                        .and_then(Value::as_str)
+                        .ok_or_else(|| format!("missing {key} for `{id}` tier `{}`", p.as_str()))?;
+                    let png_abs = public_root.join(png_rel.trim_start_matches('/'));
+                    let bytes = fs::read(&png_abs).map_err(|e| {
+                        format!(
+                            "missing PNG `{}` referenced by scenes.json: {e}",
+                            png_abs.display()
+                        )
+                    })?;
+                    if bytes.len() < 64 || &bytes[..8] != b"\x89PNG\r\n\x1a\n" {
+                        return Err(
+                            format!("invalid PNG signature in `{}`", png_abs.display()).into()
+                        );
+                    }
+                    png_count += 1;
                 }
-                png_count += 1;
             }
         }
     }
@@ -935,23 +1108,32 @@ fn verify_all(root: &Path) -> Result {
                 .get("results")
                 .and_then(Value::as_array)
                 .ok_or_else(|| format!("{fname}:{layer_id}: missing results"))?;
-            let is_nostd = layer.get("quadAaMode").and_then(Value::as_str) == Some("nostd-2x2");
+            let quad_aa_mode = layer
+                .get("quadAaMode")
+                .and_then(Value::as_str)
+                .unwrap_or("std-sdf");
+            let quality_mode = layer
+                .get("qualityMode")
+                .and_then(Value::as_str)
+                .unwrap_or("standard");
             let mut reports = Vec::with_capacity(results.len());
             for item in results {
                 let r = json_to_report(item, tier)?;
                 if r.category != BenchCategory::CoreEcs && r.category != BenchCategory::Diagnostics
                 {
-                    let expected =
-                        golden
-                            .expected(r.id, tier.as_str(), is_nostd)
-                            .ok_or_else(|| {
-                                format!("{fname}:{layer_id}: missing golden for {}", r.id)
-                            })?;
+                    let expected = golden
+                        .expected(r.id, tier.as_str(), quad_aa_mode, quality_mode)
+                        .ok_or_else(|| {
+                            format!(
+                                "{fname}:{layer_id}: missing golden for {} ({}/{})",
+                                r.id, quality_mode, quad_aa_mode
+                            )
+                        })?;
                     let actual = format!("{:016x}", r.fb_hash);
                     if &actual != expected {
                         return Err(format!(
-                            "{fname}:{layer_id}: fbHash mismatch on `{}` ({} != {})",
-                            r.id, actual, expected
+                            "{fname}:{layer_id}: fbHash mismatch on `{}` ({}/{}: {} != {})",
+                            r.id, quality_mode, quad_aa_mode, actual, expected
                         )
                         .into());
                     }
@@ -989,6 +1171,113 @@ fn verify_all(root: &Path) -> Result {
         png_count,
         verified_profiles,
         verified_layers
+    );
+    Ok(())
+}
+
+/// Export side-by-side visual comparison PNGs to `.local/screenshots/quality-ab/` across
+/// quality & font-strike presets (Standard vs Multi-Strike A4 vs Multi-Strike A1 vs No Path AA vs Hard-Edge Fast).
+fn export_quality_ab(root: &Path) -> Result {
+    let out_dir = root.join(".local/screenshots/quality-ab");
+    fs::create_dir_all(&out_dir)?;
+
+    let presets: &[(&str, SwQuality, BenchFontMode)] = &[
+        ("0_standard", SwQuality::STANDARD, BenchFontMode::ScaledA4),
+        (
+            "1_multi_a4_snap",
+            SwQuality::STANDARD.with_snap_pixels(true),
+            BenchFontMode::MultiStrikeA4,
+        ),
+        (
+            "2_multi_a1_snap",
+            SwQuality::STANDARD.with_snap_pixels(true),
+            BenchFontMode::MultiStrikeA1,
+        ),
+        (
+            "3_crisp_a4_no_path_aa",
+            SwQuality::CRISP,
+            BenchFontMode::MultiStrikeA4,
+        ),
+        (
+            "4_a1_fast_all_off",
+            SwQuality::FAST,
+            BenchFontMode::MultiStrikeA1,
+        ),
+    ];
+
+    let scenes: &[&str] = &[
+        "scene_orbit_cockpit",
+        "scene_chrono_dial",
+        "scene_media_console",
+        "cap_glyph_render",
+        "cap_text_layout",
+        "cap_vector_paths",
+        "cap_arcs_circles",
+        "cap_image_blit",
+        "cap_image_rotate_scale",
+    ];
+
+    for (tier_name, profile, zoom) in [
+        ("embedded", BenchProfile::Embedded, 1usize),
+        ("compact", BenchProfile::Compact, 2usize),
+    ] {
+        let w = usize::from(profile.width());
+        let h = usize::from(profile.height());
+        let cell_w = w * zoom;
+        let cell_h = h * zoom;
+        let gap = 8usize;
+        let cols = presets.len();
+        let sheet_w = cols * cell_w + (cols - 1) * gap;
+        let sheet_h = cell_h;
+
+        for &scene_id in scenes {
+            let mut sheet = vec![0u8; sheet_w * sheet_h * 4];
+            // Fill dark separator background.
+            for px in sheet.chunks_exact_mut(4) {
+                px.copy_from_slice(&[34, 40, 52, 255]);
+            }
+
+            for (col_idx, &(preset_name, quality, font_mode)) in presets.iter().enumerate() {
+                let cfg = RunConfig::for_profile(profile)
+                    .with_frames(1, 2, 1)
+                    .with_quality(quality)
+                    .with_font_mode(font_mode);
+                let out = run_benchmark(scene_id, cfg, true, None, None)
+                    .ok_or_else(|| format!("missing benchmark {scene_id}"))?;
+                let snap = out
+                    .snapshot
+                    .ok_or_else(|| format!("no snapshot for {scene_id}"))?;
+                let x_off = col_idx * (cell_w + gap);
+                for y in 0..h {
+                    for x in 0..w {
+                        let s_idx = (y * w + x) * 4;
+                        let px = &snap.rgba8888[s_idx..s_idx + 4];
+                        for zy in 0..zoom {
+                            for zx in 0..zoom {
+                                let d_idx =
+                                    ((y * zoom + zy) * sheet_w + (x_off + x * zoom + zx)) * 4;
+                                sheet[d_idx..d_idx + 4].copy_from_slice(px);
+                            }
+                        }
+                    }
+                }
+                // Also save individual PNG for exact 1:1 inspection.
+                let single_path = out_dir.join(format!("{tier_name}_{scene_id}_{preset_name}.png"));
+                save_compressed_png(&single_path, snap.width, snap.height, &snap.rgba8888)?;
+            }
+
+            let strip_path = out_dir.join(format!("strip_{tier_name}_{scene_id}.png"));
+            save_compressed_png(&strip_path, sheet_w as u16, sheet_h as u16, &sheet)?;
+            println!("  wrote {}", strip_path.display());
+        }
+    }
+
+    println!(
+        "✅ Exported side-by-side visual comparison strips to {}",
+        out_dir.display()
+    );
+    println!(
+        "   Columns (left -> right): 0_standard | 1_multi_a4_snap | 2_multi_a1_snap | 3_a4_snap_no_path_aa | 4_a1_fast_all_off"
     );
     Ok(())
 }

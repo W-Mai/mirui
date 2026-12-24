@@ -749,6 +749,159 @@ pub(crate) fn scanline_fill_rows_aet(
     }
 }
 
+/// Hard-edged 1-sample-per-row active-edge-table rasterizer (`path_aa = false`).
+///
+/// Samples each pixel row once at its vertical center (`py + 0.5`) and emits exact
+/// covered integer spans `[x0..x1)` without allocating or clearing a per-pixel coverage
+/// accumulator — roughly 3–4× less edge stepping and zero semi-transparent edge readback.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn scanline_fill_spans_aet_hard(
+    segs: &[LineSeg],
+    px_x0: i32,
+    py_y0: i32,
+    px_x1: i32,
+    py_y1: i32,
+    rule: FillRule,
+    crossings: &mut Vec<(Fixed, i8)>,
+    edge_scratch: &mut ScanlineScratch,
+    mut emit_span: impl FnMut(i32, i32, i32),
+) {
+    if segs.is_empty() || px_x0 >= px_x1 || py_y0 >= py_y1 {
+        return;
+    }
+
+    let edges = &mut edge_scratch.edges;
+    let active = &mut edge_scratch.active;
+    edges.clear();
+    active.clear();
+
+    for s in segs {
+        if s.p1.y == s.p2.y {
+            continue;
+        }
+        let (x0, y0, x1, y1, winding) = if s.p1.y < s.p2.y {
+            (
+                s.p1.x.to_bits(),
+                s.p1.y.to_bits(),
+                s.p2.x.to_bits(),
+                s.p2.y.to_bits(),
+                1i8,
+            )
+        } else {
+            (
+                s.p2.x.to_bits(),
+                s.p2.y.to_bits(),
+                s.p1.x.to_bits(),
+                s.p1.y.to_bits(),
+                -1i8,
+            )
+        };
+        let first_row = (y0 + 127).div_euclid(256).max(py_y0);
+        let last_row = (y1 + 127).div_euclid(256).min(py_y1);
+        if first_row >= last_row {
+            continue;
+        }
+        let dx = i64::from(x1) - i64::from(x0);
+        let dy = i64::from(y1) - i64::from(y0);
+        let (x_cur, dx_sub) = if dx == 0 {
+            (i64::from(x0) << 24, 0)
+        } else {
+            let y_first = (i64::from(first_row) << 8) + 128;
+            let y_delta = y_first - i64::from(y0);
+            let q_step = dx / dy;
+            let r_step = dx - q_step * dy;
+            let dx_sub = if r_step.abs() < (1i64 << 30) {
+                (q_step << 32) + ((r_step << 32) / dy)
+            } else {
+                ((i128::from(dx) << 32) / i128::from(dy)) as i64
+            };
+            let prod = dx * y_delta;
+            let q = prod / dy;
+            let r = prod - q * dy;
+            let x_cur = ((i64::from(x0) + q) << 24) + ((r << 24) / dy);
+            (x_cur, dx_sub)
+        };
+        edges.push(ScanlineEdge {
+            first_sub: first_row,
+            last_sub: last_row,
+            x_cur,
+            dx_sub,
+            winding,
+        });
+    }
+
+    if edges.len() > 1 {
+        let mut gap = 1usize;
+        while gap < edges.len() / 3 {
+            gap = gap * 3 + 1;
+        }
+        while gap >= 1 {
+            for i in gap..edges.len() {
+                let item = edges[i];
+                let mut j = i;
+                while j >= gap && item.first_sub < edges[j - gap].first_sub {
+                    edges[j] = edges[j - gap];
+                    j -= gap;
+                }
+                edges[j] = item;
+            }
+            gap /= 3;
+        }
+    }
+
+    let total_edges = edges.len();
+    let mut next_edge = 0usize;
+    for py in py_y0..py_y1 {
+        while next_edge < total_edges && edges[next_edge].first_sub == py {
+            active.push(edges[next_edge]);
+            next_edge += 1;
+        }
+        if active.is_empty() {
+            continue;
+        }
+        crossings.clear();
+        let mut i = 0;
+        while i < active.len() {
+            let e = &mut active[i];
+            let x_bits = ((e.x_cur + (1 << 23)) >> 24) as i32;
+            crossings.push((Fixed::from_bits(x_bits), e.winding));
+            e.x_cur += e.dx_sub;
+            if py + 1 >= e.last_sub {
+                active.swap_remove(i);
+            } else {
+                i += 1;
+            }
+        }
+        sort_crossings(crossings);
+
+        let mut winding: i32 = 0;
+        let mut inside = false;
+        let mut span_x0 = Fixed::ZERO;
+        for &(cx, w) in crossings.iter() {
+            let next_inside = match rule {
+                FillRule::EvenOdd => {
+                    winding += 1;
+                    (winding & 1) != 0
+                }
+                FillRule::NonZero => {
+                    winding += i32::from(w);
+                    winding != 0
+                }
+            };
+            if !inside && next_inside {
+                span_x0 = cx;
+            } else if inside && !next_inside {
+                let sx0 = (span_x0.to_bits() + 127).div_euclid(256).max(px_x0);
+                let sx1 = (cx.to_bits() + 127).div_euclid(256).min(px_x1);
+                if sx0 < sx1 {
+                    emit_span(sx0, sx1, py);
+                }
+            }
+            inside = next_inside;
+        }
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn scanline_fill_aet(
     segs: &[LineSeg],

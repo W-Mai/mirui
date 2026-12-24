@@ -37,6 +37,7 @@ struct ArcGeometry {
     min_dy_raw: i32,
     max_dy_raw: i32,
     sector: SectorMode,
+    aa: bool,
 }
 
 impl SwRenderer<'_> {
@@ -97,8 +98,15 @@ impl SwRenderer<'_> {
             && phys_tf.m10 == Fixed::ZERO
             && phys_tf.m00 == phys_tf.m11
             && phys_tf.m00 > Fixed::ZERO
-            && let Some(geom) =
-                prepare_arc_geometry(center, radius, start_angle, end_angle, phys_tf, width)
+            && let Some(geom) = prepare_arc_geometry(
+                center,
+                radius,
+                start_angle,
+                end_angle,
+                phys_tf,
+                width,
+                self.rasterizer.quality().arc_aa,
+            )
         {
             self.rasterize_analytic_arc(&geom, phys_clip, color, effective_opa);
             return;
@@ -190,8 +198,8 @@ impl SwRenderer<'_> {
         let r_in_aa_sq = geom.r_in_aa_sq;
         let r_in_solid_sq = geom.r_in_solid_sq;
 
-        const SOLID_Q16: i32 = 32_768;
-        const NONZERO_Q16: i32 = -32_512;
+        let solid_q16: i32 = if geom.aa { 32_768 } else { 0 };
+        let nonzero_q16: i32 = if geom.aa { -32_512 } else { 0 };
 
         for py in y_min..y_max {
             let dy_raw = ((((py as i64) << 8) + 128) - geom.cy_raw) as i32;
@@ -211,17 +219,17 @@ impl SwRenderer<'_> {
                 SectorMode::FullCircle => Some((ox0, ox1)),
                 SectorMode::Convex { nx0, ny0, nx1, ny1 } => {
                     let nz0 =
-                        halfplane_x_range(nx0, ny0, dy_raw, geom.cx_raw, NONZERO_Q16, ox0, ox1);
+                        halfplane_x_range(nx0, ny0, dy_raw, geom.cx_raw, nonzero_q16, ox0, ox1);
                     let nz1 =
-                        halfplane_x_range(nx1, ny1, dy_raw, geom.cx_raw, NONZERO_Q16, ox0, ox1);
+                        halfplane_x_range(nx1, ny1, dy_raw, geom.cx_raw, nonzero_q16, ox0, ox1);
                     let (ax0, ax1) = intersect_range(nz0, nz1);
                     if ax0 >= ax1 {
                         continue;
                     }
                     ox0 = ax0;
                     ox1 = ax1;
-                    let s0 = halfplane_x_range(nx0, ny0, dy_raw, geom.cx_raw, SOLID_Q16, ox0, ox1);
-                    let s1 = halfplane_x_range(nx1, ny1, dy_raw, geom.cx_raw, SOLID_Q16, ox0, ox1);
+                    let s0 = halfplane_x_range(nx0, ny0, dy_raw, geom.cx_raw, solid_q16, ox0, ox1);
+                    let s1 = halfplane_x_range(nx1, ny1, dy_raw, geom.cx_raw, solid_q16, ox0, ox1);
                     Some(intersect_range(s0, s1))
                 }
                 SectorMode::Reflex { .. } => None,
@@ -390,6 +398,7 @@ fn prepare_arc_geometry(
     end_angle: Fixed,
     phys_tf: &Transform,
     width: Fixed,
+    aa: bool,
 ) -> Option<ArcGeometry> {
     let scale = phys_tf.m00;
     let r_mid = radius * scale;
@@ -408,11 +417,12 @@ fn prepare_arc_geometry(
     let cx = scale * center.x + phys_tf.tx;
     let cy = scale * center.y + phys_tf.ty;
 
-    let r_out_aa = r_out_raw + 128;
-    let r_out_solid = (r_out_raw - 128).max(0);
-    let r_in_aa = if r_in_raw > 0 { r_in_raw + 128 } else { 0 };
+    let aa_half = if aa { 128 } else { 0 };
+    let r_out_aa = r_out_raw + aa_half;
+    let r_out_solid = (r_out_raw - aa_half).max(0);
+    let r_in_aa = if r_in_raw > 0 { r_in_raw + aa_half } else { 0 };
     let r_in_solid = if r_in_raw > 0 {
-        (r_in_raw - 128).max(0)
+        (r_in_raw - aa_half).max(0)
     } else {
         0
     };
@@ -525,6 +535,7 @@ fn prepare_arc_geometry(
         min_dy_raw,
         max_dy_raw,
         sector,
+        aa,
     })
 }
 
@@ -634,13 +645,15 @@ fn rasterize_radial_band(
         let sx1 = solid_r1.min(ss1).clamp(sx0, x1);
         if sx1 > sx0 {
             fill_axis_aligned(target, sx0, py, sx1, py + 1, color, effective_opa);
-            if sx0 > x0 {
-                rasterize_aa_span(target, geom, py, dy_raw, dy2, x0, sx0, color, effective_opa);
+            if geom.aa {
+                if sx0 > x0 {
+                    rasterize_aa_span(target, geom, py, dy_raw, dy2, x0, sx0, color, effective_opa);
+                }
+                if x1 > sx1 {
+                    rasterize_aa_span(target, geom, py, dy_raw, dy2, sx1, x1, color, effective_opa);
+                }
             }
-            if x1 > sx1 {
-                rasterize_aa_span(target, geom, py, dy_raw, dy2, sx1, x1, color, effective_opa);
-            }
-        } else {
+        } else if geom.aa {
             rasterize_aa_span(target, geom, py, dy_raw, dy2, x0, x1, color, effective_opa);
         }
         return;
@@ -677,18 +690,20 @@ fn rasterize_reflex_band(
     color: &Color,
     effective_opa: u8,
 ) {
-    const SOLID_Q16: i32 = 32_768;
+    let solid_q16: i32 = if geom.aa { 32_768 } else { 0 };
     let SectorMode::Reflex { nx0, ny0, nx1, ny1 } = geom.sector else {
         return;
     };
     let sr0 = solid_r0.clamp(x0, x1);
     let sr1 = solid_r1.clamp(sr0, x1);
     if sr1 <= sr0 {
-        rasterize_aa_span(target, geom, py, dy_raw, dy2, x0, x1, color, effective_opa);
+        if geom.aa {
+            rasterize_aa_span(target, geom, py, dy_raw, dy2, x0, x1, color, effective_opa);
+        }
         return;
     }
-    let h0 = halfplane_x_range(nx0, ny0, dy_raw, geom.cx_raw, SOLID_Q16, sr0, sr1);
-    let h1 = halfplane_x_range(nx1, ny1, dy_raw, geom.cx_raw, SOLID_Q16, sr0, sr1);
+    let h0 = halfplane_x_range(nx0, ny0, dy_raw, geom.cx_raw, solid_q16, sr0, sr1);
+    let h1 = halfplane_x_range(nx1, ny1, dy_raw, geom.cx_raw, solid_q16, sr0, sr1);
     let (mut s0, mut s1) = if h0.0 <= h1.0 { (h0, h1) } else { (h1, h0) };
     if s0.1 <= s0.0 {
         s0 = s1;
@@ -701,7 +716,7 @@ fn rasterize_reflex_band(
     }
 
     if s0.1 > s0.0 {
-        if s0.0 > x0 {
+        if geom.aa && s0.0 > x0 {
             rasterize_aa_span(
                 target,
                 geom,
@@ -716,7 +731,7 @@ fn rasterize_reflex_band(
         }
         fill_axis_aligned(target, s0.0, py, s0.1, py + 1, color, effective_opa);
         if s1.1 > s1.0 {
-            if s1.0 > s0.1 {
+            if geom.aa && s1.0 > s0.1 {
                 rasterize_aa_span(
                     target,
                     geom,
@@ -730,7 +745,7 @@ fn rasterize_reflex_band(
                 );
             }
             fill_axis_aligned(target, s1.0, py, s1.1, py + 1, color, effective_opa);
-            if x1 > s1.1 {
+            if geom.aa && x1 > s1.1 {
                 rasterize_aa_span(
                     target,
                     geom,

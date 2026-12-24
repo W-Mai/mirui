@@ -207,6 +207,7 @@ fn span_accelerated_arc_is_bit_exact_with_analytic_reference_across_boundary_cas
                 Fixed::from_f32(end),
                 &Transform::IDENTITY,
                 Fixed::from_f32(width),
+                true,
             )
             .expect("case must use analytic geometry");
             let effective_opa = ((color.a as u16 * opa as u16) / 255) as u8;

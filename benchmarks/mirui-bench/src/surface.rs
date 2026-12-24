@@ -10,7 +10,7 @@ use mirui::render::command::{CompositeMode, DrawCommand};
 use mirui::render::factory::{DefaultRenderer, RendererFactory, SwRendererFactory};
 use mirui::render::renderer::{DrawRequest, RenderRoute, Renderer};
 use mirui::render::texture::{ColorFormat, Texture};
-use mirui::render::{PreparedDraw, RenderEngine, RenderError, SwRenderer};
+use mirui::render::{PreparedDraw, RenderEngine, RenderError, SwQuality, SwRenderer};
 use mirui::surface::framebuf::{FlushHandler, FramebufSurface, NoInput};
 use mirui::surface::{
     BackbufferPersistence, DisplayInfo, FramebufferAccess, HostCapabilities, InputEvent,
@@ -374,7 +374,15 @@ impl<'a> RenderEngine<SwRenderer<'a>> for BenchPixelEngine {
                     w: area.w,
                     h: area.h,
                 };
-                let phys_area = target.viewport.rect_to_physical(shifted_area);
+                let mut phys_area = target.viewport.rect_to_physical(shifted_area);
+                if target.quality().snap_pixels {
+                    phys_area = Rect::new(
+                        phys_area.x.round(),
+                        phys_area.y.round(),
+                        phys_area.w.round(),
+                        phys_area.h.round(),
+                    );
+                }
                 if !phys_area.is_aligned() {
                     return target.submit(draw);
                 }
@@ -434,8 +442,15 @@ impl<'a> RenderEngine<SwRenderer<'a>> for BenchPixelEngine {
                     x: pos.x + transform.tx,
                     y: pos.y + transform.ty,
                 };
-                let phys_dst = target.viewport.point_to_physical(shifted_pos);
-                let phys_size = target.viewport.point_to_physical(*size);
+                let mut phys_dst = target.viewport.point_to_physical(shifted_pos);
+                let mut phys_size = target.viewport.point_to_physical(*size);
+                if target.quality().snap_pixels {
+                    phys_dst = mirui::types::Point::new(phys_dst.x.round(), phys_dst.y.round());
+                    phys_size = mirui::types::Point::new(
+                        phys_size.x.round().max(Fixed::ONE),
+                        phys_size.y.round().max(Fixed::ONE),
+                    );
+                }
                 if phys_dst.x != Fixed::from_int(phys_dst.x.to_int())
                     || phys_dst.y != Fixed::from_int(phys_dst.y.to_int())
                     || phys_size.x != Fixed::from_int(phys_size.x.to_int())
@@ -562,6 +577,11 @@ impl BenchRendererFactory {
             sw: SwRendererFactory::projective(),
             accel,
         }
+    }
+
+    pub fn with_quality(mut self, quality: SwQuality) -> Self {
+        self.sw = self.sw.with_quality(quality);
+        self
     }
 }
 

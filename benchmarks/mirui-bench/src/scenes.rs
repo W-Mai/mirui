@@ -873,11 +873,14 @@ pub fn run_glass_3d_stage(config: RunConfig, capture_snapshot: bool) -> VisualRu
     let collector = crate::runner::PhaseCollector::new();
     let mut app = mirui::app::App::builder(surface)
         .config(config.profile.app_config())
-        .projective()
+        .renderer(
+            crate::surface::BenchRendererFactory::projective(config.accelerator)
+                .with_quality(config.quality),
+        )
         .manual_clock()
         .build();
     crate::theme::install_theme(&mut app);
-    app.add_plugin(crate::assets::BenchFontPlugin);
+    app.add_plugin(crate::assets::BenchFontPlugin::with_mode(config.font_mode));
     app.add_plugin(crate::runner::BenchTimingPlugin::new(collector.clone()));
 
     let tex = BenchTextures::load();

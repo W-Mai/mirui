@@ -459,6 +459,238 @@ fn build_cov4_font(
         .map_err(|e| format!("encode font: {e:?}").into())
 }
 
+fn pack_a1_atlas(
+    glyphs: &[(u32, u32, Vec<u8>)],
+    max_atlas_w: u32,
+    threshold: u8,
+) -> (u32, u32, Vec<Region>, Vec<u8>) {
+    let atlas_w = max_atlas_w.max(32).next_multiple_of(8);
+    let mut cursor_x: u32 = 0;
+    let mut cursor_y: u32 = 0;
+    let mut row_h: u32 = 0;
+    let mut placements: Vec<(u32, u32, u32, u32)> = Vec::with_capacity(glyphs.len());
+
+    for &(gw, gh, _) in glyphs {
+        if gw == 0 || gh == 0 {
+            placements.push((0, 0, 0, 0));
+            continue;
+        }
+        if cursor_x + gw > atlas_w {
+            cursor_x = 0;
+            cursor_y = cursor_y.saturating_add(row_h);
+            row_h = 0;
+        }
+        placements.push((cursor_x, cursor_y, gw, gh));
+        cursor_x = cursor_x.saturating_add(gw);
+        row_h = row_h.max(gh);
+    }
+    let atlas_h = cursor_y.saturating_add(row_h).max(1);
+    let stride = (atlas_w as usize).div_ceil(8);
+    let mut bytes = vec![0u8; stride * (atlas_h as usize)];
+    let mut regions = Vec::with_capacity(glyphs.len());
+
+    for (index, &(gw, gh, ref alpha)) in glyphs.iter().enumerate() {
+        let (px, py, rw, rh) = placements[index];
+        if rw == 0 || rh == 0 {
+            regions.push(Region::new(0, 0, 0, 0).expect("empty a1 region"));
+            continue;
+        }
+        regions.push(Region::new(px, py, rw, rh).expect("valid a1 glyph region"));
+        for y in 0..(gh as usize) {
+            for x in 0..(gw as usize) {
+                if alpha[y * (gw as usize) + x] >= threshold {
+                    let ax = (px as usize) + x;
+                    let ay = (py as usize) + y;
+                    bytes[ay * stride + (ax >> 3)] |= 1u8 << (7 - (ax & 7));
+                }
+            }
+        }
+    }
+
+    (atlas_w, atlas_h, regions, bytes)
+}
+
+fn build_multi_strike_font(
+    sources: &[&MirxFontProvider],
+    chars: &[char],
+    sizes: &[u16],
+    bits: u8,
+    atlas_w_hint: u32,
+) -> Result<Vec<u8>> {
+    let base_ppem = *sizes.last().ok_or("multi-strike sizes must not be empty")?;
+    let base_metrics = sources[0].metrics(base_ppem);
+    let mut cmap = Vec::with_capacity(chars.len());
+    let mut advances = Vec::with_capacity(chars.len());
+    let mut resolved: Vec<(&MirxFontProvider, mirui::render::font::GlyphId)> =
+        Vec::with_capacity(chars.len());
+    let mut missing = Vec::new();
+
+    for (index, &ch) in chars.iter().enumerate() {
+        let mut found = None;
+        for &src in sources {
+            if let Some(gid) = src.map_char(ch) {
+                found = Some((src, gid));
+                break;
+            }
+        }
+        let Some((src, gid)) = found else {
+            missing.push(ch);
+            continue;
+        };
+        let adv = src
+            .glyph_advance(gid, base_ppem)
+            .unwrap_or(mirui::types::Fixed::from_int(i32::from(base_ppem / 2)));
+        cmap.push(CmapEntry::new(ch, GlyphId::new(index as u16)));
+        advances.push(to_mirx_fixed(adv));
+        resolved.push((src, gid));
+    }
+
+    if !missing.is_empty() {
+        return Err(format!(
+            "missing {} glyphs from source fonts: {:?}",
+            missing.len(),
+            missing
+        )
+        .into());
+    }
+
+    struct StrikeOwned {
+        ppem: u16,
+        atlas_w: u32,
+        atlas_h: u32,
+        regions: Vec<Region>,
+        bytes: Vec<u8>,
+    }
+
+    let mut all_metrics = Vec::with_capacity(sizes.len() * chars.len());
+    let mut strikes_owned: Vec<StrikeOwned> = Vec::with_capacity(sizes.len());
+
+    for &target_ppem in sizes {
+        let mut bitmaps: Vec<(u32, u32, Vec<u8>)> = Vec::with_capacity(chars.len());
+        for &(src, gid) in &resolved {
+            if let Some(raster) = src.raster(gid, target_ppem, target_ppem)
+                && let Some(region) = raster.region
+                && region.width() > 0
+                && region.height() > 0
+            {
+                let rx = region.x() as usize;
+                let ry = region.y() as usize;
+                let rw = region.width() as usize;
+                let rh = region.height() as usize;
+                let stride = raster.surface.stride() as usize;
+                let samples = raster.surface.samples();
+                let kind = raster.representation.kind();
+                let design = raster.representation.design_ppem();
+
+                let (alpha, out_w, out_h) = match kind {
+                    FontRepresentationKind::SignedDistance { bits: 8, spread } => {
+                        rasterize_sdf_to_coverage(
+                            SdfRegion {
+                                samples,
+                                stride,
+                                rx,
+                                ry,
+                                src_w: rw,
+                                src_h: rh,
+                                design_ppem: design,
+                                spread,
+                            },
+                            target_ppem,
+                        )
+                    }
+                    _ => {
+                        let mut raw_a8 = vec![0u8; rw * rh];
+                        for y in 0..rh {
+                            for x in 0..rw {
+                                raw_a8[y * rw + x] =
+                                    sample_a8_from_glyph(samples, stride, rx, ry, x, y, kind);
+                            }
+                        }
+                        resample_coverage(&raw_a8, rw, rh, design, target_ppem)
+                    }
+                };
+                all_metrics.push(RasterMetrics::new(
+                    to_mirx_fixed(raster.offset_x),
+                    to_mirx_fixed(raster.offset_y),
+                ));
+                bitmaps.push((out_w, out_h, alpha));
+            } else {
+                all_metrics.push(RasterMetrics::new(MirxFixed::ZERO, MirxFixed::ZERO));
+                bitmaps.push((0, 0, Vec::new()));
+            }
+        }
+        let (atlas_w, atlas_h, regions, bytes) = if bits == 1 {
+            // Crisp 1-bit threshold tuned so thin 8-12px stems remain solid without dropout.
+            pack_a1_atlas(&bitmaps, atlas_w_hint, 112)
+        } else {
+            pack_a4_atlas(&bitmaps, atlas_w_hint)
+        };
+        strikes_owned.push(StrikeOwned {
+            ppem: target_ppem,
+            atlas_w,
+            atlas_h,
+            regions,
+            bytes,
+        });
+    }
+
+    let layout = if bits == 1 {
+        SampleLayout::A1
+    } else {
+        SampleLayout::A4
+    };
+    let mut maps = Vec::with_capacity(strikes_owned.len());
+    let mut surfaces = Vec::with_capacity(strikes_owned.len());
+    let mut representations = Vec::with_capacity(strikes_owned.len());
+    for (idx, strike) in strikes_owned.iter().enumerate() {
+        let atlas = AtlasMap::new(strike.atlas_w, strike.atlas_h, &strike.regions)
+            .map_err(|e| format!("multi atlas {}: {e:?}", strike.ppem))?;
+        let raw = RawGlyphs::builder(GlyphMap::atlas(atlas), layout)
+            .build(&strike.bytes)
+            .map_err(|e| format!("multi raw {}: {e:?}", strike.ppem))?;
+        maps.push(atlas);
+        surfaces.push(GlyphSurfaceAsset::raw(raw));
+        representations.push(
+            RepresentationAsset::new(
+                FontRepresentation::coverage(bits, strike.ppem, strike.bytes.len() as u32)
+                    .map_err(|e| format!("multi rep {}: {e:?}", strike.ppem))?,
+                idx as u16,
+            )
+            .with_atlas_map(idx as u32),
+        );
+    }
+
+    let fallback_idx = chars.iter().position(|&c| c == '?').unwrap_or(0) as u16;
+    let line_gap = (base_metrics.line_height - (base_metrics.ascender - base_metrics.descender))
+        .max(mirui::types::Fixed::ZERO);
+    let face = FontFace::new(
+        base_ppem,
+        GlyphId::new(fallback_idx),
+        chars.len() as u16,
+        to_mirx_fixed(base_metrics.ascender),
+        to_mirx_fixed(base_metrics.descender),
+        to_mirx_fixed(line_gap),
+    )
+    .map_err(|e| format!("multi face: {e:?}"))?;
+
+    let font = Font::from_asset(
+        FontAsset::new(face, &cmap, FontAdvanceSource::Advances(&advances))
+            .with_rasters(&representations, &all_metrics, &surfaces)
+            .with_atlas_maps(&maps),
+        &PayloadLimits::EMBEDDED,
+    )
+    .map_err(|e| format!("multi font asset: {e:?}"))?;
+
+    let mut doc = Document::new();
+    let id = doc
+        .push_font(&font)
+        .map_err(|e| format!("push multi font: {e:?}"))?;
+    doc.set_primary(id)
+        .map_err(|e| format!("set_primary multi font: {e:?}"))?;
+    doc.encode(&EncodeOptions::new())
+        .map_err(|e| format!("encode multi font: {e:?}").into())
+}
+
 fn build_sdf_font(sources: &[&MirxFontProvider], chars: &[char]) -> Result<Vec<u8>> {
     let base_view = sources[0].view();
     let base_rep = base_view
@@ -815,6 +1047,20 @@ pub fn generate_assets(root: &Path) -> Result {
     let typo_cjk = open_provider(&root.join("src/gallery/demos/assets/typography_cjk.mirx"))?;
 
     let ui_cov4 = build_cov4_font(&[&geist, &misans_ui, &play_ui], &charsets.ui, 16, 256)?;
+    let ui_multi_a4 = build_multi_strike_font(
+        &[&geist, &misans_ui, &play_ui],
+        &charsets.ui,
+        &[8, 9, 10, 11, 12, 13, 14, 15, 16],
+        4,
+        256,
+    )?;
+    let ui_multi_a1 = build_multi_strike_font(
+        &[&geist, &misans_ui, &play_ui],
+        &charsets.ui,
+        &[8, 9, 10, 11, 12, 13, 14, 15, 16],
+        1,
+        256,
+    )?;
     let display_sdf = build_sdf_font(&[&misans_sdf, &misans_ui, &play_ui], &charsets.sdf)?;
     let cjk_cov4 = build_cov4_font(&[&play_ui, &typo_cjk, &misans_ui], &charsets.cjk, 16, 256)?;
 
@@ -843,6 +1089,8 @@ pub fn generate_assets(root: &Path) -> Result {
 
     let outputs: &[(&str, &[u8])] = &[
         ("ui_cov4_16.mirx", &ui_cov4),
+        ("ui_multi_a4.mirx", &ui_multi_a4),
+        ("ui_multi_a1.mirx", &ui_multi_a1),
         ("display_sdf_32.mirx", &display_sdf),
         ("cjk_cov4_16.mirx", &cjk_cov4),
         ("tile_radar_rgb565.mirx", &tile_radar),

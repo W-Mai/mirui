@@ -28,10 +28,13 @@ pub mod vm_parity;
 
 use alloc::vec::Vec;
 
-pub use assets::{BenchFontPlugin, BenchTextures, FONT_CJK, FONT_DISPLAY_SDF, ui_font_stack};
+pub use assets::{
+    BenchFontMode, BenchFontPlugin, BenchTextures, FONT_CJK, FONT_DISPLAY_SDF, ui_font_stack,
+};
 pub use metrics::{
     BenchReport, DirtySummary, Fnv64, PhaseBreakdown, ThroughputMetric, TimingSummary,
 };
+pub use mirui::render::SwQuality;
 pub use profile::{
     ALL_BENCHMARKS, BenchCategory, BenchProfile, BenchSpec, BenchTierGate, ScorePillar, find_spec,
 };

@@ -35,12 +35,82 @@ use transformed::{blit_transformed, fill_rect_transformed, offset_point, offset_
 
 pub use crate::render::texture::AlphaMode;
 
+/// Per-primitive software rasterization quality controls for [`SwRasterizer`] and
+/// [`SwRendererFactory`].
+///
+/// Defaults to [`Self::STANDARD`] (full anti-aliasing and sub-pixel sampling).
+/// Embedded targets can opt into [`Self::CRISP`] (pixel-snapped sprites/fills and 1×
+/// centered path scanlines while keeping smooth circular arcs) or [`Self::FAST`]
+/// (1× hard-edged path and arc spans) without changing UI widget code.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct SwQuality {
+    /// Snap axis-aligned blits, fills, and borders to integer physical pixels instead of
+    /// falling back to fractional sub-pixel resampling.
+    pub snap_pixels: bool,
+    /// Multi-subscanline (4×) anti-aliasing for vector paths and diagonal/polygonal strokes.
+    /// When `false`, AET rasterizes 1 centered scanline per pixel row (crisp 1-bit edge).
+    pub path_aa: bool,
+    /// Analytic edge anti-aliasing for circular arcs and rings.
+    /// When `false`, arcs rasterize crisp hard-edged spans without border coverage blending.
+    pub arc_aa: bool,
+}
+
+impl SwQuality {
+    /// Full anti-aliasing and sub-pixel precision (default golden reference quality).
+    pub const STANDARD: Self = Self {
+        snap_pixels: false,
+        path_aa: true,
+        arc_aa: true,
+    };
+
+    /// Embedded Crisp preset (empirically validated minimal-visual-loss fast mode):
+    /// snaps fractional blits/fills to exact physical pixels and uses 1× centered path
+    /// scanlines while preserving smooth circular arc anti-aliasing and smooth rounded cards.
+    pub const CRISP: Self = Self {
+        snap_pixels: true,
+        path_aa: false,
+        arc_aa: true,
+    };
+
+    /// Maximum-throughput embedded preset: integer pixel snapping + 1× hard-edged paths +
+    /// hard-edged circular arcs.
+    pub const FAST: Self = Self {
+        snap_pixels: true,
+        path_aa: false,
+        arc_aa: false,
+    };
+
+    pub const fn with_snap_pixels(mut self, snap_pixels: bool) -> Self {
+        self.snap_pixels = snap_pixels;
+        self
+    }
+
+    pub const fn with_path_aa(mut self, path_aa: bool) -> Self {
+        self.path_aa = path_aa;
+        self
+    }
+
+    pub const fn with_arc_aa(mut self, arc_aa: bool) -> Self {
+        self.arc_aa = arc_aa;
+        self
+    }
+}
+
+impl Default for SwQuality {
+    fn default() -> Self {
+        Self::STANDARD
+    }
+}
+
 /// Software drawing operations inherited by nested targets and fallback regions.
 ///
-/// Each selection is one pointer and borrows its dispatch table. Affine-only
-/// applications can omit the projection code even when drawing through a trait object.
+/// Each selection borrows its dispatch table. Affine-only applications can omit
+/// the projection code even when drawing through a trait object.
 #[derive(Clone, Copy)]
-pub struct SwRasterizer(Option<&'static Projection>);
+pub struct SwRasterizer {
+    projection: Option<&'static Projection>,
+    quality: SwQuality,
+}
 
 struct Projection {
     validate: fn(
@@ -55,16 +125,22 @@ struct Projection {
 impl SwRasterizer {
     /// All software drawing operations, including 3D perspective transforms
     /// (~27 KiB extra Flash on RV32IMC).
-    pub const PROJECTIVE: Self = Self(Some(&Projection {
-        validate: |renderer, cmd, clip, transform| {
-            renderer.validate_projection(cmd, clip, transform)
-        },
-        draw: |renderer, cmd, clip, transform| renderer.paint_projection(cmd, clip, transform),
-    }));
+    pub const PROJECTIVE: Self = Self {
+        projection: Some(&Projection {
+            validate: |renderer, cmd, clip, transform| {
+                renderer.validate_projection(cmd, clip, transform)
+            },
+            draw: |renderer, cmd, clip, transform| renderer.paint_projection(cmd, clip, transform),
+        }),
+        quality: SwQuality::STANDARD,
+    };
 
     /// Retain affine 2D transforms and explicit quads. Non-identity projective
     /// requests return invalid geometry or unsupported projective geometry.
-    pub const AFFINE: Self = Self(None);
+    pub const AFFINE: Self = Self {
+        projection: None,
+        quality: SwQuality::STANDARD,
+    };
 
     /// Platform default rasterizer: [`Self::PROJECTIVE`] when `std` is enabled,
     /// [`Self::AFFINE`] on `no_std` targets to keep 3D projection DCE-able.
@@ -79,9 +155,20 @@ impl SwRasterizer {
         }
     }
 
+    /// Return a copy of this rasterizer configured with `quality`.
+    pub const fn with_quality(mut self, quality: SwQuality) -> Self {
+        self.quality = quality;
+        self
+    }
+
+    /// Active per-primitive software quality settings.
+    pub const fn quality(self) -> SwQuality {
+        self.quality
+    }
+
     /// Whether the software path includes projective drawing.
     pub const fn supports_projective(self) -> bool {
-        self.0.is_some()
+        self.projection.is_some()
     }
 
     /// Create a renderer with its own reusable scratch storage.
@@ -311,6 +398,12 @@ impl<'a> SwRenderer<'a> {
     #[inline]
     pub fn physical_clip(&self) -> Option<crate::types::PhysicalRect> {
         self.physical_clip
+    }
+
+    /// Returns the active per-primitive software rasterization quality configuration.
+    #[inline]
+    pub const fn quality(&self) -> SwQuality {
+        self.rasterizer.quality
     }
 
     fn source_pixels<'s>(&mut self, source: &'s Texture<'_>) -> Option<TexturePixels<'s>> {
@@ -1511,7 +1604,10 @@ impl SwRenderer<'_> {
         clip: &Rect,
         projective: &Transform3D,
     ) -> Result<(), ProjectiveDrawError> {
-        let projection = self.rasterizer.0.ok_or(ProjectiveDrawError::Unsupported)?;
+        let projection = self
+            .rasterizer
+            .projection
+            .ok_or(ProjectiveDrawError::Unsupported)?;
         (projection.validate)(self, cmd, clip, projective)
     }
 
@@ -1521,7 +1617,10 @@ impl SwRenderer<'_> {
         clip: &Rect,
         projective: &Transform3D,
     ) -> Result<(), RenderError> {
-        let projection = self.rasterizer.0.ok_or(ProjectiveDrawError::Unsupported)?;
+        let projection = self
+            .rasterizer
+            .projection
+            .ok_or(ProjectiveDrawError::Unsupported)?;
         (projection.draw)(self, cmd, clip, projective)
     }
 
