@@ -78,6 +78,7 @@ fn only_observed_local_measurements_are_reused_within_a_paint_batch() {
         for expected in [1, 2] {
             super::super::reset_paint_preparation(&app.world);
             let requests = super::super::prepare_paint_requests(&app.world).unwrap();
+            let mut paint_scratch = super::super::PaintWalkScratch::new();
             for x in [0, 8, 16] {
                 super::super::render_region_cached(
                     &app.world,
@@ -88,6 +89,7 @@ fn only_observed_local_measurements_are_reused_within_a_paint_batch() {
                     &mut renderer,
                     &requests,
                     None,
+                    &mut paint_scratch,
                 )
                 .unwrap();
             }
@@ -167,6 +169,7 @@ fn prepared_leaf_culling_preserves_overflow_and_partial_pixels_after_mutation() 
                 .visibility
                 .set(PaintVisibility::Unknown);
             let requests = super::super::prepare_paint_requests(&app.world).unwrap();
+            let mut paint_scratch = super::super::PaintWalkScratch::new();
             super::super::render_region_cached(
                 &app.world,
                 snapshot,
@@ -174,6 +177,7 @@ fn prepared_leaf_culling_preserves_overflow_and_partial_pixels_after_mutation() 
                 &mut cached,
                 &requests,
                 None,
+                &mut paint_scratch,
             )
             .unwrap();
             if excluded {

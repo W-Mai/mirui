@@ -214,6 +214,7 @@ pub struct App<B: Surface, F = SwRendererFactory> {
     #[cfg(feature = "perf")]
     pub perf: Option<crate::render::PerfCtx>,
     dirty_plan: DirtyRegions,
+    paint_scratch: render_system::PaintWalkScratch,
     prev_frame_dirty: crate::ui::dirty::RegionSet<{ render_system::DIRTY_PLAN_RECT_CAPACITY }>,
     prev_frame_full: bool,
     timing: timing::OperationTiming,
@@ -1044,6 +1045,7 @@ impl<B: Surface, F: RendererFactory<B>> App<B, F> {
             >();
         }
         self.factory.trim_memory();
+        self.paint_scratch.trim_memory();
         for plugin in &mut self.plugins {
             plugin.on_memory_warning(&mut self.world);
         }

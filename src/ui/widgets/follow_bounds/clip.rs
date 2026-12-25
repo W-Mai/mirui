@@ -31,8 +31,15 @@ fn placement(rect: Rect, affine: Transform, projective: Transform3D) -> Transfor
     transform.compose(&Transform3D::translate(rect.x, rect.y))
 }
 
+pub(crate) enum ClipOutcome {
+    Skip,
+    Enter { clip: Rect, pushed_clip: bool },
+}
+
+#[cold]
+#[inline(never)]
 #[allow(clippy::too_many_arguments)]
-pub(crate) fn draw(
+pub(crate) fn enter(
     world: &World,
     entity: Entity,
     rect: Rect,
@@ -40,18 +47,20 @@ pub(crate) fn draw(
     projective: Transform3D,
     renderer: &mut dyn Renderer,
     clip: Rect,
-    body: impl FnOnce(&mut dyn Renderer, Rect) -> Result<(), RenderError>,
-) -> Result<(), RenderError> {
+) -> Result<ClipOutcome, RenderError> {
     let Some(source_clip) = super::clip(world, entity) else {
-        return body(renderer, clip);
+        return Ok(ClipOutcome::Enter {
+            clip,
+            pushed_clip: false,
+        });
     };
     if source_clip.w <= Fixed::ZERO || source_clip.h <= Fixed::ZERO {
-        return Ok(());
+        return Ok(ClipOutcome::Skip);
     }
     let Some((global_rect, global_affine, global_projective)) =
         crate::ui::geometry::widget_render_geometry(world, entity)
     else {
-        return Ok(());
+        return Ok(ClipOutcome::Skip);
     };
     let global = placement(global_rect, global_affine, global_projective);
     let local = placement(rect, affine, projective);
@@ -59,22 +68,25 @@ pub(crate) fn draw(
         Transform3D::IDENTITY
     } else {
         let Some(inverse) = global.inverse() else {
-            return Ok(());
+            return Ok(ClipOutcome::Skip);
         };
         local.compose(&inverse)
     };
     let Some(corners) = screen_to_target.apply_rect(source_clip) else {
-        return Ok(());
+        return Ok(ClipOutcome::Skip);
     };
     let Some(clip) = clip.intersect(&Rect::bounding_quad(&corners)) else {
-        return Ok(());
+        return Ok(ClipOutcome::Skip);
     };
     let axis_aligned = screen_to_target.m20 == Fixed64::ZERO
         && screen_to_target.m21 == Fixed64::ZERO
         && ((screen_to_target.m01 == Fixed64::ZERO && screen_to_target.m10 == Fixed64::ZERO)
             || (screen_to_target.m00 == Fixed64::ZERO && screen_to_target.m11 == Fixed64::ZERO));
     if axis_aligned {
-        return body(renderer, clip);
+        return Ok(ClipOutcome::Enter {
+            clip,
+            pushed_clip: false,
+        });
     }
 
     let transform = screen_to_target
@@ -91,7 +103,39 @@ pub(crate) fn draw(
         )
         .with_projective(transform),
     )?;
+    Ok(ClipOutcome::Enter {
+        clip,
+        pushed_clip: true,
+    })
+}
+
+#[cold]
+#[inline(never)]
+pub(crate) fn exit(renderer: &mut dyn Renderer, clip: Rect) -> Result<(), RenderError> {
+    renderer.draw_request(&DrawRequest::new(&DrawCommand::PopClip, clip))
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn draw(
+    world: &World,
+    entity: Entity,
+    rect: Rect,
+    affine: Transform,
+    projective: Transform3D,
+    renderer: &mut dyn Renderer,
+    clip: Rect,
+    body: impl FnOnce(&mut dyn Renderer, Rect) -> Result<(), RenderError>,
+) -> Result<(), RenderError> {
+    let ClipOutcome::Enter { clip, pushed_clip } =
+        enter(world, entity, rect, affine, projective, renderer, clip)?
+    else {
+        return Ok(());
+    };
     let result = body(renderer, clip);
-    let pop = renderer.draw_request(&DrawRequest::new(&DrawCommand::PopClip, clip));
-    result.and(pop)
+    if pushed_clip {
+        let pop = exit(renderer, clip);
+        result.and(pop)
+    } else {
+        result
+    }
 }

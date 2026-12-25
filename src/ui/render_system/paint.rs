@@ -6,12 +6,14 @@ use super::{output_plan, prepared_paint, prepared_paint::PreparedPaint};
 use crate::core::reactive::PaintRequestScope;
 use crate::ecs::{Entity, World};
 use crate::render::command::{CompositeMode, DrawCommand};
+use crate::render::font::{FontStack, FontToken};
 use crate::render::renderer::{DrawRequest, FallbackRegion, RenderError, RenderRoute, Renderer};
 use crate::render::texture::Texture;
 use crate::render::{BackendTarget, PlaneLayout, TargetPlan};
 use crate::types::{Fixed, Point, Rect, Transform, Transform3D, Viewport};
 use crate::ui::geometry::transformed_clip_bounds;
 use crate::ui::layout::{LayoutNode, compute_layout};
+use crate::ui::theme::{ColorToken, ThemedColor};
 use crate::ui::view::{FrameRequest, PaintCtx, ViewRegistry};
 use crate::ui::{self, Outputs, Style, WidgetTexture};
 use alloc::{boxed::Box, vec::Vec};
@@ -278,6 +280,303 @@ const fn combine_opacity(parent: u8, local: u8) -> u8 {
     }
 }
 
+const INLINE_WALK_DEPTH: usize = 16;
+const NODE_CACHE_DEPTH: usize = 64;
+
+const FRAME_PASS_EXITING: u8 = 1 << 0;
+const FRAME_PUSHED_CLIP: u8 = 1 << 1;
+const FRAME_PUSHED_TF: u8 = 1 << 2;
+const FRAME_PUSHED_TF3D: u8 = 1 << 3;
+const FRAME_PUSHED_TYPO: u8 = 1 << 4;
+const FRAME_HAS_EXITS: u8 = 1 << 5;
+
+static DEFAULT_FONT_STACK: FontStack = FontStack::new(FontToken::Default);
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct StaticTypography {
+    font_stack_owner: Option<Entity>,
+    font_size: Option<u16>,
+    text_color: ThemedColor,
+}
+
+impl StaticTypography {
+    fn from_inherited(world: &World, entity: Entity, style: &Style) -> Self {
+        let mut font_stack_owner = style.font_stack.as_ref().map(|_| entity);
+        let mut font_size = style.font_size;
+        let mut text_color = style.text_color;
+        if font_stack_owner.is_none() || font_size == ui::FontSize::Inherit || text_color.is_none()
+        {
+            let parents = world.storage::<ui::Parent>();
+            let styles = world.storage::<Style>();
+            let mut cur = entity;
+            while let Some(parent) = parents.and_then(|p| p.get(cur)).map(|p| p.0) {
+                cur = parent;
+                if let Some(ancestor_style) = styles.and_then(|s| s.get(cur)) {
+                    if font_stack_owner.is_none() && ancestor_style.font_stack.is_some() {
+                        font_stack_owner = Some(cur);
+                    }
+                    if font_size == ui::FontSize::Inherit {
+                        font_size = ancestor_style.font_size;
+                    }
+                    text_color = text_color.or(ancestor_style.text_color);
+                    if font_stack_owner.is_some()
+                        && font_size != ui::FontSize::Inherit
+                        && text_color.is_some()
+                    {
+                        break;
+                    }
+                }
+            }
+        }
+        Self {
+            font_stack_owner,
+            font_size: match font_size {
+                ui::FontSize::Pixels(size) => Some(if size == 0 { 1 } else { size }),
+                ui::FontSize::Inherit | ui::FontSize::Native => None,
+            },
+            text_color: text_color.unwrap_or(ThemedColor::Token(ColorToken::OnSurface)),
+        }
+    }
+
+    fn with_parent(entity: Entity, style: &Style, parent: Option<Self>) -> Self {
+        Self {
+            font_stack_owner: if style.font_stack.is_some() {
+                Some(entity)
+            } else {
+                parent.and_then(|p| p.font_stack_owner)
+            },
+            font_size: match style.font_size {
+                ui::FontSize::Inherit => parent.and_then(|p| p.font_size),
+                ui::FontSize::Native => None,
+                ui::FontSize::Pixels(size) => Some(if size == 0 { 1 } else { size }),
+            },
+            text_color: style.text_color.unwrap_or_else(|| {
+                parent.map_or(ThemedColor::Token(ColorToken::OnSurface), |p| p.text_color)
+            }),
+        }
+    }
+
+    #[inline]
+    fn resolve<'a>(self, world: &'a World) -> ui::Typography<'a> {
+        let font_stack = self
+            .font_stack_owner
+            .and_then(|owner| world.get::<Style>(owner))
+            .and_then(|style| style.font_stack.as_ref())
+            .unwrap_or(&DEFAULT_FONT_STACK);
+        ui::Typography {
+            font_stack,
+            font_size: self.font_size,
+            text_color: self.text_color,
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
+struct PaintFrameState {
+    child_clip: Rect,
+    scroll_x: Fixed,
+    scroll_y: Fixed,
+    child_cursor: u32,
+    deferred_pos: u32,
+    deferred_idx: usize,
+    opacity: u8,
+    flags: u8,
+}
+
+impl PaintFrameState {
+    const EMPTY: Self = Self {
+        child_clip: Rect::ZERO,
+        scroll_x: Fixed::ZERO,
+        scroll_y: Fixed::ZERO,
+        child_cursor: 0,
+        deferred_pos: u32::MAX,
+        deferred_idx: 0,
+        opacity: 255,
+        flags: 0,
+    };
+}
+
+struct InlineStack<T: Copy, const N: usize> {
+    inline: [T; N],
+    len: usize,
+    overflow: Vec<T>,
+}
+
+impl<T: Copy, const N: usize> InlineStack<T, N> {
+    const fn new(empty: T) -> Self {
+        Self {
+            inline: [empty; N],
+            len: 0,
+            overflow: Vec::new(),
+        }
+    }
+
+    #[inline]
+    fn clear(&mut self) {
+        self.len = 0;
+        self.overflow.clear();
+    }
+
+    fn trim_memory(&mut self) {
+        self.len = 0;
+        self.overflow = Vec::new();
+    }
+
+    #[inline]
+    fn push(&mut self, value: T) {
+        if self.len < N {
+            self.inline[self.len] = value;
+            self.len += 1;
+        } else {
+            self.overflow.push(value);
+        }
+    }
+
+    #[inline]
+    fn pop(&mut self) -> Option<T> {
+        if let Some(value) = self.overflow.pop() {
+            Some(value)
+        } else if self.len > 0 {
+            self.len -= 1;
+            Some(self.inline[self.len])
+        } else {
+            None
+        }
+    }
+}
+
+/// Reusable `'static` overflow scratch buffers for iterative tree painting.
+///
+/// Stored on [`crate::app::App`] so normal trees (depth <= 16) allocate zero
+/// heap memory while arbitrarily deep trees reuse retained overflow capacity
+/// across frames and release it on memory warnings.
+pub(crate) struct PaintWalkScratch {
+    frames: Vec<PaintFrameState>,
+    transforms: InlineStack<Transform, 2>,
+    transforms_3d: Vec<Transform3D>,
+    typography: InlineStack<Option<StaticTypography>, 4>,
+    follow_clips: InlineStack<Rect, 1>,
+}
+
+impl PaintWalkScratch {
+    pub(crate) const fn new() -> Self {
+        Self {
+            frames: Vec::new(),
+            transforms: InlineStack::new(Transform::IDENTITY),
+            transforms_3d: Vec::new(),
+            typography: InlineStack::new(None),
+            follow_clips: InlineStack::new(Rect::ZERO),
+        }
+    }
+
+    #[inline]
+    pub(crate) fn clear(&mut self) {
+        self.frames.clear();
+        self.transforms.clear();
+        self.transforms_3d.clear();
+        self.typography.clear();
+        self.follow_clips.clear();
+    }
+
+    pub(crate) fn trim_memory(&mut self) {
+        self.frames = Vec::new();
+        self.transforms.trim_memory();
+        self.transforms_3d = Vec::new();
+        self.typography.trim_memory();
+        self.follow_clips.trim_memory();
+    }
+}
+
+impl Default for PaintWalkScratch {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+#[inline]
+fn is_cached_exit(world: &World, child: &LayoutNode) -> bool {
+    use crate::anim::{ExitCompletion, is_exiting_for};
+    child
+        .entity
+        .is_some_and(|entity| is_exiting_for(world, entity, ExitCompletion::HideBranch))
+}
+
+#[inline]
+fn get_frame<'a>(
+    inline_frames: &'a [PaintFrameState; INLINE_WALK_DEPTH],
+    overflow_frames: &'a [PaintFrameState],
+    level: usize,
+) -> &'a PaintFrameState {
+    if level < INLINE_WALK_DEPTH {
+        &inline_frames[level]
+    } else {
+        &overflow_frames[level - INLINE_WALK_DEPTH]
+    }
+}
+
+#[inline]
+fn get_frame_mut<'a>(
+    inline_frames: &'a mut [PaintFrameState; INLINE_WALK_DEPTH],
+    overflow_frames: &'a mut [PaintFrameState],
+    level: usize,
+) -> &'a mut PaintFrameState {
+    if level < INLINE_WALK_DEPTH {
+        &mut inline_frames[level]
+    } else {
+        &mut overflow_frames[level - INLINE_WALK_DEPTH]
+    }
+}
+
+#[inline]
+fn resolve_node<'tree>(
+    nodes: &[Option<&'tree LayoutNode>; NODE_CACHE_DEPTH],
+    inline_frames: &[PaintFrameState; INLINE_WALK_DEPTH],
+    overflow_frames: &[PaintFrameState],
+    level: usize,
+) -> &'tree LayoutNode {
+    if level < NODE_CACHE_DEPTH {
+        nodes[level].expect("active walk node cached")
+    } else {
+        resolve_deep_node(nodes, inline_frames, overflow_frames, level)
+    }
+}
+
+#[cold]
+#[inline(never)]
+fn resolve_deep_node<'tree>(
+    nodes: &[Option<&'tree LayoutNode>; NODE_CACHE_DEPTH],
+    inline_frames: &[PaintFrameState; INLINE_WALK_DEPTH],
+    overflow_frames: &[PaintFrameState],
+    level: usize,
+) -> &'tree LayoutNode {
+    let mut cur = nodes[NODE_CACHE_DEPTH - 1].expect("base deep walk node cached");
+    for k in (NODE_CACHE_DEPTH - 1)..level {
+        let frame = get_frame(inline_frames, overflow_frames, k);
+        cur = &cur.children[(frame.child_cursor - 1) as usize];
+    }
+    cur
+}
+
+struct WalkContext<'a> {
+    world: &'a World,
+    env: FramePaintEnv<'a>,
+    entities: &'a [Entity],
+    output_plan: Option<&'a output_plan::TexturePlan>,
+    requests: &'a PaintRequestScope,
+    preparation: Option<&'a PreparedPaint>,
+}
+
+enum NodeStep {
+    Done,
+    Descend {
+        child_clip: Rect,
+        scroll_x: Fixed,
+        scroll_y: Fixed,
+        opacity: u8,
+        child_typo: Option<StaticTypography>,
+    },
+}
+
 #[allow(clippy::too_many_arguments)]
 fn draw_tree_offset(
     node: &LayoutNode,
@@ -294,6 +593,7 @@ fn draw_tree_offset(
     output_plan: Option<&output_plan::TexturePlan>,
     requests: &PaintRequestScope,
     preparation: Option<&PreparedPaint>,
+    scratch: &mut PaintWalkScratch,
 ) -> Result<(), RenderError> {
     if let Some(&entity) = entities.get(*idx)
         && ui::branch::is_hidden_in_tree(world, entity)
@@ -304,7 +604,7 @@ fn draw_tree_offset(
     let parent_typography = entities.get(*idx).and_then(|entity| {
         let parent = world.get::<ui::Parent>(*entity)?.0;
         let style = world.get::<Style>(parent)?;
-        Some(ui::Typography::inherited(world, parent, style))
+        Some(StaticTypography::from_inherited(world, parent, style))
     });
     draw_visible_tree_offset(
         node,
@@ -321,15 +621,16 @@ fn draw_tree_offset(
         output_plan,
         requests,
         preparation,
-        parent_typography.as_ref(),
+        parent_typography,
         255,
+        scratch,
     )
 }
 
+#[inline(never)]
 #[allow(clippy::too_many_arguments)]
-#[cfg_attr(feature = "perf", mirui::trace_fn("draw.entity"))]
-fn draw_visible_tree_offset(
-    node: &LayoutNode,
+fn draw_visible_tree_offset<'tree>(
+    root_node: &'tree LayoutNode,
     world: &World,
     env: FramePaintEnv<'_>,
     entities: &[Entity],
@@ -343,147 +644,335 @@ fn draw_visible_tree_offset(
     output_plan: Option<&output_plan::TexturePlan>,
     requests: &PaintRequestScope,
     preparation: Option<&PreparedPaint>,
-    parent_typography: Option<&ui::Typography<'_>>,
+    parent_typography: Option<StaticTypography>,
     parent_opacity: u8,
+    scratch: &mut PaintWalkScratch,
 ) -> Result<(), RenderError> {
-    let Some(&entity) = entities.get(*idx) else {
-        return Ok(());
-    };
-    if output_plan.is_none()
-        && let Some(prepared) = preparation
-    {
-        if let Some(bounds) = prepared.subtree_bounds(*idx) {
-            if bounds.w <= Fixed::ZERO || bounds.h <= Fixed::ZERO || !rects_intersect(&bounds, clip)
-            {
-                skip_subtree(node, idx, preparation, output_plan);
-                return Ok(());
-            }
-        } else if node.children.is_empty()
-            && let Some(coverage) = prepared.get(*idx)
-            && !rects_intersect(&coverage.outer, clip)
-        {
-            *idx += 1;
-            return Ok(());
-        }
-    }
-    let visibility = prepared_paint::visibility(world, entity, *idx, preparation);
-    if visibility == prepared_paint::PaintVisibility::Hidden {
-        skip_subtree(node, idx, preparation, output_plan);
-        return Ok(());
-    }
-    if visibility == prepared_paint::PaintVisibility::Unclipped {
-        return draw_tree_content(
-            node,
-            world,
-            env,
-            entities,
-            idx,
-            renderer,
-            clip,
-            offset_x,
-            offset_y,
-            parent_transform,
-            parent_transform_3d,
-            output_plan,
-            requests,
-            preparation,
-            parent_typography,
-            parent_opacity,
-        );
-    }
-    let rect = Rect {
-        x: node.rect.x - offset_x,
-        y: node.rect.y - offset_y,
-        ..node.rect
-    };
-    let (affine, projective) = prepared_paint::transforms(
-        parent_transform,
-        parent_transform_3d,
+    scratch.clear();
+    let walk = WalkContext {
         world,
-        entity,
-        rect,
-        *idx,
+        env,
+        entities,
+        output_plan,
+        requests,
         preparation,
-    );
-    let before = *idx;
-    let result = ui::widgets::follow_bounds::clip::draw(
-        world,
-        entity,
-        rect,
-        affine,
-        projective,
-        renderer,
-        *clip,
-        |renderer, clip| {
-            draw_tree_content(
-                node,
+    };
+
+    let mut inline_frames = [PaintFrameState::EMPTY; INLINE_WALK_DEPTH];
+    let mut nodes: [Option<&'tree LayoutNode>; NODE_CACHE_DEPTH] = [None; NODE_CACHE_DEPTH];
+    let mut depth: usize = 0;
+
+    let mut cur_tf = *parent_transform;
+    let mut cur_tf_3d = *parent_transform_3d;
+    let mut cur_typo = parent_typography;
+    let mut current: Option<&'tree LayoutNode> = Some(root_node);
+    let mut error: Option<RenderError> = None;
+
+    loop {
+        if let Some(cur_node) = current.take() {
+            let (p_clip, p_off_x, p_off_y, p_opacity) = if depth == 0 {
+                (*clip, offset_x, offset_y, parent_opacity)
+            } else {
+                let parent = get_frame(&inline_frames, &scratch.frames, depth - 1);
+                (
+                    parent.child_clip,
+                    parent.scroll_x,
+                    parent.scroll_y,
+                    parent.opacity,
+                )
+            };
+
+            let Some(&entity) = entities.get(*idx) else {
+                continue;
+            };
+            if output_plan.is_none()
+                && let Some(prepared) = preparation
+            {
+                if let Some(bounds) = prepared.subtree_bounds(*idx) {
+                    if bounds.w <= Fixed::ZERO
+                        || bounds.h <= Fixed::ZERO
+                        || !rects_intersect(&bounds, &p_clip)
+                    {
+                        skip_subtree(cur_node, idx, preparation, output_plan);
+                        continue;
+                    }
+                } else if cur_node.children.is_empty()
+                    && let Some(coverage) = prepared.get(*idx)
+                    && !rects_intersect(&coverage.outer, &p_clip)
+                {
+                    *idx += 1;
+                    continue;
+                }
+            }
+
+            let visibility = prepared_paint::visibility(world, entity, *idx, preparation);
+            if visibility == prepared_paint::PaintVisibility::Hidden {
+                skip_subtree(cur_node, idx, preparation, output_plan);
+                continue;
+            }
+
+            let shifted_rect = Rect {
+                x: cur_node.rect.x - p_off_x,
+                y: cur_node.rect.y - p_off_y,
+                w: cur_node.rect.w,
+                h: cur_node.rect.h,
+            };
+            let (tf, tf_3d) = prepared_paint::transforms(
+                &cur_tf,
+                &cur_tf_3d,
                 world,
-                env,
-                entities,
+                entity,
+                shifted_rect,
+                *idx,
+                preparation,
+            );
+
+            let (node_clip, pushed_clip) =
+                if visibility == prepared_paint::PaintVisibility::Unclipped {
+                    (p_clip, false)
+                } else {
+                    match ui::widgets::follow_bounds::clip::enter(
+                        world,
+                        entity,
+                        shifted_rect,
+                        tf,
+                        tf_3d,
+                        renderer,
+                        p_clip,
+                    ) {
+                        Ok(ui::widgets::follow_bounds::clip::ClipOutcome::Skip) => {
+                            skip_subtree(cur_node, idx, preparation, output_plan);
+                            continue;
+                        }
+                        Ok(ui::widgets::follow_bounds::clip::ClipOutcome::Enter {
+                            clip,
+                            pushed_clip,
+                        }) => (clip, pushed_clip),
+                        Err(err) => {
+                            skip_subtree(cur_node, idx, preparation, output_plan);
+                            error = Some(err);
+                            break;
+                        }
+                    }
+                };
+
+            let step = enter_node_content(
+                cur_node,
+                entity,
+                shifted_rect,
+                &tf,
+                &tf_3d,
+                &node_clip,
+                p_off_x,
+                p_off_y,
+                p_opacity,
+                cur_typo,
+                &walk,
                 idx,
                 renderer,
-                &clip,
-                offset_x,
-                offset_y,
-                parent_transform,
-                parent_transform_3d,
-                output_plan,
-                requests,
-                preparation,
-                parent_typography,
-                parent_opacity,
-            )
-        },
-    );
-    if *idx == before {
-        skip_subtree(node, idx, preparation, output_plan);
+            );
+
+            match step {
+                Err(err) => {
+                    if pushed_clip {
+                        let _ = ui::widgets::follow_bounds::clip::exit(renderer, node_clip);
+                    }
+                    error = Some(err);
+                    break;
+                }
+                Ok(NodeStep::Done) => {
+                    if pushed_clip
+                        && let Err(err) =
+                            ui::widgets::follow_bounds::clip::exit(renderer, node_clip)
+                    {
+                        error = Some(err);
+                        break;
+                    }
+                    continue;
+                }
+                Ok(NodeStep::Descend {
+                    child_clip,
+                    scroll_x,
+                    scroll_y,
+                    opacity,
+                    child_typo,
+                }) => {
+                    let mut flags = 0u8;
+                    if pushed_clip {
+                        flags |= FRAME_PUSHED_CLIP;
+                        scratch.follow_clips.push(node_clip);
+                    }
+                    if tf != cur_tf {
+                        flags |= FRAME_PUSHED_TF;
+                        scratch.transforms.push(cur_tf);
+                        cur_tf = tf;
+                    }
+                    if tf_3d != cur_tf_3d {
+                        flags |= FRAME_PUSHED_TF3D;
+                        scratch.transforms_3d.push(cur_tf_3d);
+                        cur_tf_3d = tf_3d;
+                    }
+                    if child_typo != cur_typo {
+                        flags |= FRAME_PUSHED_TYPO;
+                        scratch.typography.push(cur_typo);
+                        cur_typo = child_typo;
+                    }
+                    if env.has_exits && cur_node.children.len() > 1 {
+                        flags |= FRAME_HAS_EXITS;
+                    }
+                    let frame = PaintFrameState {
+                        child_clip,
+                        scroll_x,
+                        scroll_y,
+                        child_cursor: 0,
+                        deferred_pos: u32::MAX,
+                        deferred_idx: 0,
+                        opacity,
+                        flags,
+                    };
+                    if depth < INLINE_WALK_DEPTH {
+                        inline_frames[depth] = frame;
+                    } else {
+                        scratch.frames.push(frame);
+                    }
+                    if depth < NODE_CACHE_DEPTH {
+                        nodes[depth] = Some(cur_node);
+                    }
+                    depth += 1;
+                }
+            }
+        }
+
+        if depth == 0 {
+            break;
+        }
+        let level = depth - 1;
+        let parent_node = resolve_node(&nodes, &inline_frames, &scratch.frames, level);
+        let frame = get_frame_mut(&mut inline_frames, &mut scratch.frames, level);
+
+        let has_exits = frame.flags & FRAME_HAS_EXITS != 0;
+        let pass_exiting = frame.flags & FRAME_PASS_EXITING != 0;
+        let child_count = parent_node.children.len();
+
+        let mut next_child = None;
+        while (frame.child_cursor as usize) < child_count {
+            let pos = frame.child_cursor as usize;
+            frame.child_cursor += 1;
+            let child = &parent_node.children[pos];
+            if !pass_exiting {
+                if has_exits && is_cached_exit(world, child) {
+                    if frame.deferred_pos == u32::MAX {
+                        frame.deferred_pos = pos as u32;
+                        frame.deferred_idx = *idx;
+                    }
+                    skip_subtree(child, idx, preparation, output_plan);
+                    continue;
+                }
+                next_child = Some(child);
+                break;
+            } else {
+                if is_cached_exit(world, child) {
+                    next_child = Some(child);
+                    break;
+                }
+                skip_subtree(child, idx, preparation, output_plan);
+            }
+        }
+
+        if let Some(child) = next_child {
+            current = Some(child);
+            continue;
+        }
+
+        if !pass_exiting && frame.deferred_pos != u32::MAX {
+            frame.flags |= FRAME_PASS_EXITING;
+            frame.child_cursor = frame.deferred_pos;
+            *idx = frame.deferred_idx;
+            continue;
+        }
+
+        let flags = frame.flags;
+        depth -= 1;
+        if level >= INLINE_WALK_DEPTH {
+            scratch.frames.pop();
+        }
+        if level < NODE_CACHE_DEPTH {
+            nodes[level] = None;
+        }
+        if flags & FRAME_PUSHED_TYPO != 0 {
+            cur_typo = scratch.typography.pop().expect("balanced typography stack");
+        }
+        if flags & FRAME_PUSHED_TF3D != 0 {
+            cur_tf_3d = scratch
+                .transforms_3d
+                .pop()
+                .expect("balanced 3d transform stack");
+        }
+        if flags & FRAME_PUSHED_TF != 0 {
+            cur_tf = scratch.transforms.pop().expect("balanced transform stack");
+        }
+        if flags & FRAME_PUSHED_CLIP != 0 {
+            let clip_rect = scratch.follow_clips.pop().expect("balanced clip stack");
+            if let Err(err) = ui::widgets::follow_bounds::clip::exit(renderer, clip_rect) {
+                error = Some(err);
+                break;
+            }
+        }
     }
-    result
+
+    if let Some(err) = error {
+        while depth > 0 {
+            depth -= 1;
+            let flags = if depth < INLINE_WALK_DEPTH {
+                inline_frames[depth].flags
+            } else {
+                scratch.frames.pop().expect("active overflow frame").flags
+            };
+            if flags & FRAME_PUSHED_TYPO != 0 {
+                let _ = scratch.typography.pop();
+            }
+            if flags & FRAME_PUSHED_TF3D != 0 {
+                let _ = scratch.transforms_3d.pop();
+            }
+            if flags & FRAME_PUSHED_TF != 0 {
+                let _ = scratch.transforms.pop();
+            }
+            if flags & FRAME_PUSHED_CLIP != 0 {
+                let clip_rect = scratch.follow_clips.pop().expect("balanced clip stack");
+                let _ = ui::widgets::follow_bounds::clip::exit(renderer, clip_rect);
+            }
+        }
+        scratch.clear();
+        return Err(err);
+    }
+
+    scratch.clear();
+    Ok(())
 }
 
+#[inline(never)]
 #[allow(clippy::too_many_arguments)]
-fn draw_tree_content(
+#[cfg_attr(feature = "perf", mirui::trace_fn("draw.entity"))]
+fn enter_node_content(
     node: &LayoutNode,
-    world: &World,
-    env: FramePaintEnv<'_>,
-    entities: &[Entity],
-    idx: &mut usize,
-    renderer: &mut dyn Renderer,
+    entity: Entity,
+    shifted_rect: Rect,
+    tf: &Transform,
+    tf_3d: &Transform3D,
     clip: &Rect,
     offset_x: Fixed,
     offset_y: Fixed,
-    parent_transform: &Transform,
-    parent_transform_3d: &Transform3D,
-    output_plan: Option<&output_plan::TexturePlan>,
-    requests: &PaintRequestScope,
-    preparation: Option<&PreparedPaint>,
-    parent_typography: Option<&ui::Typography<'_>>,
     parent_opacity: u8,
-) -> Result<(), RenderError> {
-    let shifted_rect = Rect {
-        x: node.rect.x - offset_x,
-        y: node.rect.y - offset_y,
-        w: node.rect.w,
-        h: node.rect.h,
-    };
+    parent_typography: Option<StaticTypography>,
+    walk: &WalkContext<'_>,
+    idx: &mut usize,
+    renderer: &mut dyn Renderer,
+) -> Result<NodeStep, RenderError> {
+    let world = walk.world;
+    let entities = walk.entities;
+    let output_plan = walk.output_plan;
+    let preparation = walk.preparation;
 
-    let entity = if *idx < entities.len() {
-        entities[*idx]
-    } else {
-        Entity {
-            id: u32::MAX,
-            generation: 0,
-        }
-    };
-    let (tf, tf_3d) = prepared_paint::transforms(
-        parent_transform,
-        parent_transform_3d,
-        world,
-        entity,
-        shifted_rect,
-        *idx,
-        preparation,
-    );
     let quad = if tf_3d.is_identity()
         && !matches!(
             tf.classify(),
@@ -498,8 +987,8 @@ fn draw_tree_content(
         world,
         entity,
         shifted_rect,
-        &tf,
-        &tf_3d,
+        tf,
+        tf_3d,
         renderer.output_scale(),
         *idx,
         output_plan,
@@ -515,7 +1004,7 @@ fn draw_tree_content(
     let clips_children = !node.children.is_empty()
         && (scroll.is_some() || style.is_some_and(|style| style.clip_children));
     let child_clip = if clips_children {
-        transformed_clip_bounds(shifted_rect, tf, tf_3d)
+        transformed_clip_bounds(shifted_rect, *tf, *tf_3d)
             .map(|bounds| intersect_with_self(clip, &bounds))
             .unwrap_or(Rect::ZERO)
     } else {
@@ -525,12 +1014,12 @@ fn draw_tree_content(
         && (node.children.is_empty() || child_clip.w <= Fixed::ZERO || child_clip.h <= Fixed::ZERO)
     {
         skip_subtree(node, idx, preparation, output_plan);
-        return Ok(());
+        return Ok(NodeStep::Done);
     }
 
     if output_plan.is_some_and(|plan| plan.blocked(entity)) {
         skip_subtree(node, idx, preparation, output_plan);
-        return Ok(());
+        return Ok(NodeStep::Done);
     }
 
     let offscreen = prepared_paint::offscreen(world, entity, *idx, preparation);
@@ -543,7 +1032,7 @@ fn draw_tree_content(
     let effective_opacity = combine_opacity(parent_opacity, local_opacity);
     if effective_opacity == 0 {
         skip_subtree(node, idx, preparation, output_plan);
-        return Ok(());
+        return Ok(NodeStep::Done);
     }
     if output_plan.is_some_and(|plan| plan.ready(entity))
         && offscreen.is_some()
@@ -556,13 +1045,13 @@ fn draw_tree_content(
             &shifted_rect,
             effective_opacity,
             entity,
-            &tf,
-            &tf_3d,
+            tf,
+            tf_3d,
             preparation,
             output_plan,
         )?
     {
-        return Ok(());
+        return Ok(NodeStep::Done);
     }
 
     if visible && *idx < entities.len() {
@@ -587,46 +1076,47 @@ fn draw_tree_content(
                 let view_clip = if world.get::<crate::ui::widgets::Text>(entity).is_some()
                     && world.get::<crate::text::TextPath>(entity).is_none()
                 {
-                    compute_text_view_clip(node, style, shifted_rect, tf, tf_3d, clip)
+                    compute_text_view_clip(node, style, shifted_rect, *tf, *tf_3d, clip)
                 } else {
                     *clip
                 };
+                let resolved_typography = parent_typography.map(|t| t.resolve(world));
                 if !tf_3d.is_identity() {
                     render_views_3d(
                         world,
-                        env,
+                        walk.env,
                         entity,
                         renderer,
                         style,
                         &shifted_rect,
                         &view_clip,
-                        tf,
-                        &tf_3d,
+                        *tf,
+                        tf_3d,
                         quad,
                         state,
                         output_plan,
                         Point::new(offset_x, offset_y),
-                        parent_typography,
+                        resolved_typography.as_ref(),
                         effective_opacity,
-                        requests,
+                        walk.requests,
                         preparation,
                         *idx,
                     )?;
                 } else {
                     let mut ctx =
-                        PaintCtx::new(renderer, style, &shifted_rect, &view_clip, tf, quad, state);
+                        PaintCtx::new(renderer, style, &shifted_rect, &view_clip, *tf, quad, state);
                     if let Some(plan) = output_plan {
                         ctx.set_workspace(&plan.workspace);
                     }
                     ctx.set_layout_offset(Point::new(offset_x, offset_y));
-                    ctx.set_parent_typography(parent_typography);
+                    ctx.set_parent_typography(resolved_typography.as_ref());
                     ctx.set_opacity(effective_opacity);
                     render_views(
                         world,
-                        env.registry,
+                        walk.env.registry,
                         entity,
                         &mut ctx,
-                        requests,
+                        walk.requests,
                         preparation,
                         *idx,
                     )?;
@@ -637,45 +1127,23 @@ fn draw_tree_content(
     *idx += 1;
 
     if node.children.is_empty() {
-        return Ok(());
+        return Ok(NodeStep::Done);
     }
     let own_typography = style
         .filter(|style| ui::Typography::declared_style(style))
-        .map(|style| ui::Typography::with_parent(style, parent_typography));
-    let child_typography = own_typography.as_ref().or(parent_typography);
-
-    let (sx, sy) = scroll.map_or((offset_x, offset_y), |scroll| {
+        .map(|style| StaticTypography::with_parent(entity, style, parent_typography));
+    let child_typo = own_typography.or(parent_typography);
+    let (scroll_x, scroll_y) = scroll.map_or((offset_x, offset_y), |scroll| {
         (offset_x + scroll.x, offset_y + scroll.y)
     });
 
-    draw_children(
-        node,
-        world,
-        env,
-        idx,
-        preparation,
-        output_plan,
-        |child, idx| {
-            draw_visible_tree_offset(
-                child,
-                world,
-                env,
-                entities,
-                idx,
-                renderer,
-                &child_clip,
-                sx,
-                sy,
-                &tf,
-                &tf_3d,
-                output_plan,
-                requests,
-                preparation,
-                child_typography,
-                effective_opacity,
-            )
-        },
-    )
+    Ok(NodeStep::Descend {
+        child_clip,
+        scroll_x,
+        scroll_y,
+        opacity: effective_opacity,
+        child_typo,
+    })
 }
 
 #[cold]
@@ -1055,6 +1523,7 @@ pub(super) fn draw_output_subtree(
             };
 
             let env = FramePaintEnv::capture(world);
+            let mut scratch = PaintWalkScratch::new();
             draw_children(node, world, env, idx, None, output_plan, |child, idx| {
                 draw_tree_offset(
                     child,
@@ -1071,6 +1540,7 @@ pub(super) fn draw_output_subtree(
                     output_plan,
                     requests,
                     None,
+                    &mut scratch,
                 )
             })
         },
@@ -1221,6 +1691,7 @@ fn render_full_with(
 
     let mut idx = 0;
     let env = FramePaintEnv::capture(world);
+    let mut scratch = PaintWalkScratch::new();
     draw_tree_offset(
         layout_tree,
         world,
@@ -1236,6 +1707,7 @@ fn render_full_with(
         prepared.as_ref().map(|prepared| &prepared.plan),
         &requests,
         None,
+        &mut scratch,
     )?;
     output_plan::acknowledge(world, entities);
     requests.commit();
@@ -1434,6 +1906,7 @@ fn opaque_cover_rects(
     (rects, len)
 }
 
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn render_regions_cached(
     world: &World,
     snapshot: &LayoutSnapshot,
@@ -1442,6 +1915,7 @@ pub(crate) fn render_regions_cached(
     renderer: &mut (impl Renderer + crate::render::Canvas),
     requests: &PaintRequestScope,
     clear_color: crate::types::Color,
+    paint_scratch: &mut PaintWalkScratch,
 ) -> Result<(), RenderError> {
     let _outputs_batch = world
         .resource::<Outputs<WidgetTexture>>()
@@ -1451,6 +1925,7 @@ pub(crate) fn render_regions_cached(
     let env = FramePaintEnv::capture(world);
     let (opaque_rects, opaque_len) = opaque_cover_rects(world, snapshot, env);
     let mut prepared = None;
+    let offscreen_capable = renderer.offscreen_format().is_some();
     for &area in regions {
         let cover = viewport.logical_cover(area);
         let Some(rect) = cover.intersect(&bounds) else {
@@ -1469,7 +1944,7 @@ pub(crate) fn render_regions_cached(
         if !root_covers {
             renderer.clear(&area, &clear_color);
         }
-        if prepared.is_none() {
+        if offscreen_capable && prepared.is_none() {
             prepared = Some(output_plan::prepare(
                 world,
                 &snapshot.layout_tree,
@@ -1491,6 +1966,7 @@ pub(crate) fn render_regions_cached(
                 .as_ref()
                 .and_then(Option::as_ref)
                 .map(|prepared| &prepared.plan),
+            paint_scratch,
         )?;
     }
     Ok(())
@@ -1512,13 +1988,22 @@ pub fn render_region(
     renderer: &mut dyn Renderer,
 ) -> Result<(), RenderError> {
     let requests = prepare_paint_requests(world)?;
+    let mut paint_scratch = PaintWalkScratch::new();
     render_region_in_batch(
-        world, root, transform, dirty_rect, renderer, &requests, None,
+        world,
+        root,
+        transform,
+        dirty_rect,
+        renderer,
+        &requests,
+        None,
+        &mut paint_scratch,
     )?;
     requests.commit();
     Ok(())
 }
 
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn render_region_in_batch(
     world: &World,
     root: Entity,
@@ -1527,6 +2012,7 @@ pub(crate) fn render_region_in_batch(
     renderer: &mut dyn Renderer,
     requests: &PaintRequestScope,
     physical_clip: Option<crate::types::PhysicalRect>,
+    paint_scratch: &mut PaintWalkScratch,
 ) -> Result<(), RenderError> {
     reset_paint_preparation(world);
     ui::offscreen::reconcile_texture_outputs(world);
@@ -1547,6 +2033,7 @@ pub(crate) fn render_region_in_batch(
             requests,
             physical_clip,
             None,
+            paint_scratch,
         );
     }
     output_plan::invalidate_structure(world);
@@ -1573,6 +2060,7 @@ pub(crate) fn render_region_in_batch(
         requests,
         physical_clip,
         None,
+        paint_scratch,
     )
 }
 
@@ -1597,6 +2085,7 @@ pub(crate) fn render_region_cached(
     renderer: &mut dyn Renderer,
     requests: &PaintRequestScope,
     physical_clip: Option<crate::types::PhysicalRect>,
+    paint_scratch: &mut PaintWalkScratch,
 ) -> Result<(), RenderError> {
     let _outputs_batch = world
         .resource::<Outputs<WidgetTexture>>()
@@ -1610,6 +2099,7 @@ pub(crate) fn render_region_cached(
         requests,
         physical_clip,
         Some(&snapshot.prepared_paint),
+        paint_scratch,
     )
 }
 
@@ -1623,6 +2113,7 @@ fn render_region_with(
     requests: &PaintRequestScope,
     physical_clip: Option<crate::types::PhysicalRect>,
     preparation: Option<&PreparedPaint>,
+    paint_scratch: &mut PaintWalkScratch,
 ) -> Result<(), RenderError> {
     let prepared = output_plan::prepare(world, layout_tree, entities, renderer)?;
     let env = FramePaintEnv::capture(world);
@@ -1637,6 +2128,7 @@ fn render_region_with(
         physical_clip,
         preparation,
         prepared.as_ref().map(|prepared| &prepared.plan),
+        paint_scratch,
     )
 }
 
@@ -1652,6 +2144,7 @@ fn draw_prepared_region(
     physical_clip: Option<crate::types::PhysicalRect>,
     preparation: Option<&PreparedPaint>,
     output_plan: Option<&output_plan::TexturePlan>,
+    paint_scratch: &mut PaintWalkScratch,
 ) -> Result<(), RenderError> {
     {
         #[cfg(feature = "perf")]
@@ -1673,6 +2166,7 @@ fn draw_prepared_region(
             output_plan,
             requests,
             preparation,
+            paint_scratch,
         )?;
     }
     Ok(())

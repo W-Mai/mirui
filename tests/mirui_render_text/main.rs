@@ -2,6 +2,7 @@ mirui_test_support::install_tracking_allocator!();
 
 mod backend_target;
 mod backend_target_scope;
+mod band_rendering;
 mod bounded_text_binding;
 mod compose_backend_basic;
 mod coverage_font_fixture;

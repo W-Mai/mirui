@@ -331,6 +331,7 @@ impl<B: Surface, F: RendererFactory<B>> App<B, F> {
                 root_hidden,
                 true,
                 clear_color,
+                &mut self.paint_scratch,
             );
             self.factory.present_frame(
                 active_flush,
@@ -492,6 +493,7 @@ impl<B: Surface, F: RendererFactory<B>> App<B, F> {
                 root_hidden,
                 true,
                 clear_color,
+                &mut self.paint_scratch,
             );
             self.factory.snapshot_frame(
                 active_flush,
@@ -830,6 +832,7 @@ impl<B: Surface, F: RendererFactory<B>> App<B, F> {
                     root_hidden,
                     false,
                     clear_color,
+                    &mut self.paint_scratch,
                 );
                 self.factory.present_frame(
                     active_flush,

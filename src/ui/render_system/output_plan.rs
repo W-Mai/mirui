@@ -892,6 +892,9 @@ pub(super) fn prepare<'a>(
     entities: &[Entity],
     renderer: &mut dyn Renderer,
 ) -> Result<Option<PreparedTextures<'a>>, RenderError> {
+    if renderer.offscreen_format().is_none() {
+        return Ok(None);
+    }
     let Some(outputs) = world.resource::<Outputs<WidgetTexture>>() else {
         return Ok(None);
     };
@@ -917,9 +920,6 @@ fn prepare_active<'a>(
     entities: &[Entity],
     renderer: &mut dyn Renderer,
 ) -> Result<Option<PreparedTextures<'a>>, RenderError> {
-    if renderer.offscreen_format().is_none() {
-        return Ok(None);
-    }
     let plan = outputs
         .take_texture_plan()
         .ok_or(RenderError::BackendFailure)?;

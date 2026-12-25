@@ -953,7 +953,9 @@ fn multi_layer_cached_render_skips_redundant_clear_when_main_covers_opaquely() {
     use crate::render::renderer::{DrawRequest, RenderError, RenderRoute, Renderer};
     use crate::render::texture::Texture;
     use crate::types::{PhysicalRect, Point, Rect, Viewport};
-    use crate::ui::render_system::{LayoutSnapshot, prepare_paint_requests, render_regions_cached};
+    use crate::ui::render_system::{
+        LayoutSnapshot, PaintWalkScratch, prepare_paint_requests, render_regions_cached,
+    };
 
     struct ClearCountingRenderer {
         clears: usize,
@@ -1049,6 +1051,7 @@ fn multi_layer_cached_render_skips_redundant_clear_when_main_covers_opaquely() {
     let snapshot = app.world.resource::<LayoutSnapshot>().expect("snapshot");
     let requests = prepare_paint_requests(&app.world).unwrap();
     let mut spy = ClearCountingRenderer { clears: 0 };
+    let mut paint_scratch = PaintWalkScratch::new();
     render_regions_cached(
         &app.world,
         snapshot,
@@ -1057,6 +1060,7 @@ fn multi_layer_cached_render_skips_redundant_clear_when_main_covers_opaquely() {
         &mut spy,
         &requests,
         Color::rgba(0, 0, 0, 0),
+        &mut paint_scratch,
     )
     .unwrap();
     assert_eq!(
@@ -1079,6 +1083,7 @@ fn multi_layer_cached_render_skips_redundant_clear_when_main_covers_opaquely() {
         &mut spy2,
         &requests,
         app.theme().resolve(crate::ui::theme::ColorToken::Surface),
+        &mut paint_scratch,
     )
     .unwrap();
     assert_eq!(

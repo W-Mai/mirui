@@ -1201,7 +1201,10 @@ fn sort_crossings(xs: &mut Vec<(Fixed, i8)>) {
 }
 
 const INSERTION_LIMIT: usize = 16;
-const STACK_RUN: usize = 256;
+#[cfg(feature = "std")]
+const STACK_RUN: usize = 128;
+#[cfg(not(feature = "std"))]
+const STACK_RUN: usize = 64;
 
 // The common case fits in insertion sort, with no row-sized stack frame.
 #[inline(never)]

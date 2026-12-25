@@ -527,6 +527,7 @@ impl<B: Surface, F: ResolveRenderer<B>> AppBuilder<B, F> {
             #[cfg(feature = "perf")]
             perf: None,
             dirty_plan: DirtyRegions::with_rect_capacity(render_system::DIRTY_PLAN_RECT_CAPACITY),
+            paint_scratch: render_system::PaintWalkScratch::new(),
             prev_frame_dirty: crate::ui::dirty::RegionSet::new(),
             prev_frame_full: true,
             timing: timing::OperationTiming::default(),

@@ -544,7 +544,17 @@ fn render_region_cached_matches_fresh_output() {
         .expect("snapshot present after dirty walk");
     let mut cached_out = Recorder(std::vec::Vec::new());
     let requests = prepare_paint_requests(&world).unwrap();
-    render_region_cached(&world, snap, &dirty_rect, &mut cached_out, &requests, None).unwrap();
+    let mut paint_scratch = PaintWalkScratch::new();
+    render_region_cached(
+        &world,
+        snap,
+        &dirty_rect,
+        &mut cached_out,
+        &requests,
+        None,
+        &mut paint_scratch,
+    )
+    .unwrap();
     requests.commit();
 
     let mut fresh_out = Recorder(std::vec::Vec::new());

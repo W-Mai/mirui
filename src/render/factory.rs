@@ -158,10 +158,12 @@ pub struct FramePaintContext<'a> {
     root_hidden: bool,
     always_clear: bool,
     clear_color: Color,
+    paint_scratch: &'a mut render_system::PaintWalkScratch,
     _outputs_batch: Option<OutputBatch<'a, WidgetTexture>>,
 }
 
 impl<'a> FramePaintContext<'a> {
+    #[allow(clippy::too_many_arguments)]
     pub(crate) fn prepare(
         world: &'a World,
         root: Entity,
@@ -170,6 +172,7 @@ impl<'a> FramePaintContext<'a> {
         root_hidden: bool,
         always_clear: bool,
         clear_color: Color,
+        paint_scratch: &'a mut render_system::PaintWalkScratch,
     ) -> Self {
         let outputs_batch = world
             .resource::<Outputs<WidgetTexture>>()
@@ -182,6 +185,7 @@ impl<'a> FramePaintContext<'a> {
             root_hidden,
             always_clear,
             clear_color,
+            paint_scratch,
             _outputs_batch: outputs_batch,
         }
     }
@@ -214,6 +218,7 @@ impl<'a> FramePaintContext<'a> {
                         renderer,
                         self.requests,
                         Some(area),
+                        self.paint_scratch,
                     )?;
                 }
                 Ok(())
@@ -226,6 +231,7 @@ impl<'a> FramePaintContext<'a> {
                     renderer,
                     self.requests,
                     self.clear_color,
+                    self.paint_scratch,
                 )
             }
         } else {
@@ -237,6 +243,7 @@ impl<'a> FramePaintContext<'a> {
                 renderer,
                 self.requests,
                 self.clear_color,
+                self.paint_scratch,
             )
         }
     }
@@ -244,6 +251,7 @@ impl<'a> FramePaintContext<'a> {
 
 #[cold]
 #[inline(never)]
+#[allow(clippy::too_many_arguments)]
 fn render_regions_fallback(
     world: &World,
     root: Entity,
@@ -252,6 +260,7 @@ fn render_regions_fallback(
     renderer: &mut (impl Renderer + Canvas),
     requests: &PaintRequestScope,
     clear_color: Color,
+    paint_scratch: &mut render_system::PaintWalkScratch,
 ) -> Result<(), RenderError> {
     let (width, height) = transform.logical_size();
     let bounds = Rect::new(0, 0, width, height);
@@ -268,6 +277,7 @@ fn render_regions_fallback(
             renderer,
             requests,
             Some(area),
+            paint_scratch,
         )?;
     }
     Ok(())

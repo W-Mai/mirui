@@ -60,8 +60,8 @@ use layout_snapshot::{
 pub(crate) use paint::ScopedRenderer;
 use paint::prepare_offscreen;
 pub(crate) use paint::{
-    acknowledge_rendered_outputs, count_nodes, prepare_paint_requests, render_region_cached,
-    render_region_in_batch, render_regions_cached,
+    PaintWalkScratch, acknowledge_rendered_outputs, count_nodes, prepare_paint_requests,
+    render_region_cached, render_region_in_batch, render_regions_cached,
 };
 #[cfg(test)]
 use paint::{draw_output_subtree, rects_intersect};

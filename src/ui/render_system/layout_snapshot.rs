@@ -599,12 +599,11 @@ const MAX_LOCAL_LEAF_DEPTH: usize = 16;
 struct InPlaceTextCandidate {
     entity: Entity,
     pos: usize,
-    owner: u64,
     depends_w: bool,
     depends_h: bool,
+    can_resize: bool,
     old_measure: crate::text::TextMeasure,
     old_padded: (Fixed, Fixed),
-    resize_path: Option<(u8, [Entity; MAX_LOCAL_LEAF_DEPTH])>,
 }
 
 #[derive(Clone, Copy)]
@@ -637,7 +636,7 @@ fn collect_strict_ancestor_path(
     root: Entity,
     entity: Entity,
 ) -> Option<(u8, [Entity; MAX_LOCAL_LEAF_DEPTH])> {
-    let mut rev = [Entity {
+    let mut path = [Entity {
         id: 0,
         generation: 0,
     }; MAX_LOCAL_LEAF_DEPTH];
@@ -647,20 +646,14 @@ fn collect_strict_ancestor_path(
         if len == MAX_LOCAL_LEAF_DEPTH {
             return None;
         }
-        rev[len] = cur;
+        path[len] = cur;
         len += 1;
         cur = world.get::<Parent>(cur)?.0;
     }
     if len == 0 {
         return None;
     }
-    let mut path = [Entity {
-        id: 0,
-        generation: 0,
-    }; MAX_LOCAL_LEAF_DEPTH];
-    for i in 0..len {
-        path[i] = rev[len - 1 - i];
-    }
+    path[..len].reverse();
     Some((len as u8, path))
 }
 
@@ -685,7 +678,7 @@ fn collect_ancestor_path(
     root: Entity,
     entity: Entity,
 ) -> Option<(u8, [Entity; MAX_LOCAL_LEAF_DEPTH])> {
-    let mut rev = [Entity {
+    let mut path = [Entity {
         id: 0,
         generation: 0,
     }; MAX_LOCAL_LEAF_DEPTH];
@@ -695,7 +688,7 @@ fn collect_ancestor_path(
         if len == MAX_LOCAL_LEAF_DEPTH {
             return None;
         }
-        rev[len] = cur;
+        path[len] = cur;
         len += 1;
         cur = match world.get::<Parent>(cur) {
             Some(parent) => parent.0,
@@ -711,14 +704,40 @@ fn collect_ancestor_path(
     if len == 0 {
         return None;
     }
-    let mut path = [Entity {
-        id: 0,
-        generation: 0,
-    }; MAX_LOCAL_LEAF_DEPTH];
-    for i in 0..len {
-        path[i] = rev[len - 1 - i];
-    }
+    path[..len].reverse();
     Some((len as u8, path))
+}
+
+#[inline(never)]
+fn locate_parent_and_child_in<'a>(
+    world: &World,
+    root: Entity,
+    tree: &'a LayoutNode,
+    entity: Entity,
+    strict: bool,
+) -> Option<(&'a LayoutNode, usize)> {
+    let (depth, path) = if strict {
+        collect_strict_ancestor_path(world, root, entity)?
+    } else {
+        collect_ancestor_path(world, root, entity)?
+    };
+    locate_parent_and_child(tree, &path[..depth as usize])
+}
+
+#[inline(never)]
+fn locate_leaf_mut_in<'a>(
+    world: &World,
+    root: Entity,
+    tree: &'a mut LayoutNode,
+    entity: Entity,
+    strict: bool,
+) -> Option<&'a mut LayoutNode> {
+    let (depth, path) = if strict {
+        collect_strict_ancestor_path(world, root, entity)?
+    } else {
+        collect_ancestor_path(world, root, entity)?
+    };
+    locate_leaf_mut(tree, &path[..depth as usize])
 }
 
 fn locate_parent_and_child<'a>(
@@ -807,8 +826,7 @@ pub(super) fn try_update_local_leaf_geometry(
     let text_style_metrics_changed = snapshot.text_inputs.map(|t| t.style_metrics)
         != current_text_inputs.map(|t| t.style_metrics);
 
-    let mut candidates = [None; MAX_LOCAL_LEAF_DIRTY];
-    let mut count = 0usize;
+    snapshot.local_leaf_candidates.clear();
     let mut has_text_candidates = false;
     let mut has_fixed_box_candidates = false;
     {
@@ -825,7 +843,7 @@ pub(super) fn try_update_local_leaf_geometry(
             let Some(pos) = snapshot.position_of(entity) else {
                 continue;
             };
-            if count == MAX_LOCAL_LEAF_DIRTY || entity == root {
+            if snapshot.local_leaf_candidates.len() == MAX_LOCAL_LEAF_DIRTY || entity == root {
                 return Ok(false);
             }
             let Some(style) = world.get::<Style>(entity) else {
@@ -850,12 +868,13 @@ pub(super) fn try_update_local_leaf_geometry(
                     return Ok(false);
                 }
                 if style_geometry_changed {
-                    let Some((depth, path)) = collect_ancestor_path(world, root, entity) else {
-                        return Ok(false);
-                    };
-                    let Some((parent_node, child_index)) =
-                        locate_parent_and_child(&snapshot.layout_tree, &path[..depth as usize])
-                    else {
+                    let Some((parent_node, child_index)) = locate_parent_and_child_in(
+                        world,
+                        root,
+                        &snapshot.layout_tree,
+                        entity,
+                        false,
+                    ) else {
                         return Ok(false);
                     };
                     if parent_node.children[child_index].style != style.layout {
@@ -871,7 +890,6 @@ pub(super) fn try_update_local_leaf_geometry(
                 let depends_h = matches!(style.layout.height, Dimension::Auto | Dimension::Content)
                     || style.layout.min_height == Dimension::Content
                     || style.layout.max_height == Dimension::Content;
-                let owner = text_layout_owner(entity);
                 let (old_measure, old_padded) = if !depends_w && !depends_h {
                     (TextMeasure::default(), (Fixed::ZERO, Fixed::ZERO))
                 } else if !depends_w {
@@ -891,6 +909,7 @@ pub(super) fn try_update_local_leaf_geometry(
                     let Some(old_layout_measure) = storage.layouts.entry_measure(old_handle) else {
                         return Ok(false);
                     };
+                    let owner = text_layout_owner(entity);
                     let Some(old_unconstrained) = storage.layouts.unique_measurement(owner) else {
                         return Ok(false);
                     };
@@ -903,40 +922,42 @@ pub(super) fn try_update_local_leaf_geometry(
                     );
                     (old_unconstrained, old_padded)
                 };
-                let resize_path = if (depends_w || depends_h)
+                let can_resize = (depends_w || depends_h)
                     && !has_local_resize_disqualifier(world, entity)
-                {
-                    collect_strict_ancestor_path(world, root, entity).and_then(|(depth, path)| {
-                        let parent_entity = world.get::<Parent>(entity)?.0;
-                        if world.has::<ScrollOffset>(parent_entity)
-                            || world.has::<ScrollConfig>(parent_entity)
-                        {
-                            return None;
-                        }
-                        let (parent_node, child_index) = locate_parent_and_child(
-                            &snapshot.layout_tree,
-                            &path[..depth as usize],
-                        )?;
-                        if parent_node.children[child_index].style != style.layout {
-                            return None;
-                        }
-                        Some((depth, path))
-                    })
-                } else {
-                    None
-                };
-                candidates[count] = Some(LocalLeafCandidate::Text(InPlaceTextCandidate {
-                    entity,
-                    pos,
-                    owner,
-                    depends_w,
-                    depends_h,
-                    old_measure,
-                    old_padded,
-                    resize_path,
-                }));
+                    && world.get::<Parent>(entity).is_some_and(|parent| {
+                        let parent_entity = parent.0;
+                        !world.has::<ScrollOffset>(parent_entity)
+                            && !world.has::<ScrollConfig>(parent_entity)
+                            && locate_parent_and_child_in(
+                                world,
+                                root,
+                                &snapshot.layout_tree,
+                                entity,
+                                true,
+                            )
+                            .is_some_and(
+                                |(parent_node, child_index)| {
+                                    parent_node.children[child_index].style == style.layout
+                                },
+                            )
+                    });
+                if snapshot.local_leaf_candidates.capacity() < MAX_LOCAL_LEAF_DIRTY {
+                    snapshot
+                        .local_leaf_candidates
+                        .reserve_exact(MAX_LOCAL_LEAF_DIRTY - snapshot.local_leaf_candidates.len());
+                }
+                snapshot
+                    .local_leaf_candidates
+                    .push(LocalLeafCandidate::Text(InPlaceTextCandidate {
+                        entity,
+                        pos,
+                        depends_w,
+                        depends_h,
+                        can_resize,
+                        old_measure,
+                        old_padded,
+                    }));
                 has_text_candidates = true;
-                count += 1;
                 continue;
             }
 
@@ -944,9 +965,6 @@ pub(super) fn try_update_local_leaf_geometry(
             if has_local_resize_disqualifier(world, entity) {
                 return Ok(false);
             }
-            let Some((depth, path)) = collect_ancestor_path(world, root, entity) else {
-                return Ok(false);
-            };
             let Some(parent_entity) = world.get::<Parent>(entity).map(|p| p.0) else {
                 return Ok(false);
             };
@@ -955,7 +973,7 @@ pub(super) fn try_update_local_leaf_geometry(
                 return Ok(false);
             }
             let Some((parent_node, child_index)) =
-                locate_parent_and_child(&snapshot.layout_tree, &path[..depth as usize])
+                locate_parent_and_child_in(world, root, &snapshot.layout_tree, entity, false)
             else {
                 return Ok(false);
             };
@@ -971,37 +989,58 @@ pub(super) fn try_update_local_leaf_geometry(
                 };
                 rect
             };
-            candidates[count] = Some(LocalLeafCandidate::FixedBox(FixedBoxLeafCandidate {
-                entity,
-                pos,
-                new_rect,
-            }));
+            if snapshot.local_leaf_candidates.capacity() < MAX_LOCAL_LEAF_DIRTY {
+                snapshot
+                    .local_leaf_candidates
+                    .reserve_exact(MAX_LOCAL_LEAF_DIRTY - snapshot.local_leaf_candidates.len());
+            }
+            snapshot
+                .local_leaf_candidates
+                .push(LocalLeafCandidate::FixedBox(FixedBoxLeafCandidate {
+                    entity,
+                    pos,
+                    new_rect,
+                }));
             has_fixed_box_candidates = true;
-            count += 1;
         }
     }
+    let count = snapshot.local_leaf_candidates.len();
     if count == 0 {
         return Ok(false);
     }
 
     // Validate all text candidates before committing any tree mutations.
-    let mut outcomes = [None; MAX_LOCAL_LEAF_DIRTY];
+    snapshot.local_leaf_outcomes.clear();
     if has_text_candidates {
+        if snapshot.local_leaf_outcomes.capacity() < MAX_LOCAL_LEAF_DIRTY {
+            snapshot
+                .local_leaf_outcomes
+                .reserve_exact(MAX_LOCAL_LEAF_DIRTY);
+        }
         if let Some(cache) = world.resource::<Outputs<TextGeometry>>() {
+            let candidates = snapshot.local_leaf_candidates.as_slice();
             cache.storage_mut().layouts.retire_owners(|owner| {
-                candidates[..count].iter().any(|candidate| {
-                    matches!(candidate, Some(LocalLeafCandidate::Text(c)) if c.owner == owner)
+                candidates.iter().any(|candidate| {
+                    matches!(candidate, LocalLeafCandidate::Text(c) if text_layout_owner(c.entity) == owner)
                 })
             });
         }
         for i in 0..count {
-            let Some(LocalLeafCandidate::Text(candidate)) = candidates[i] else {
+            let LocalLeafCandidate::Text(candidate) = snapshot.local_leaf_candidates[i] else {
                 continue;
             };
             let old_rect = snapshot.node_rects[candidate.pos];
-            let resize_parent = candidate.resize_path.and_then(|(depth, ref path)| {
-                locate_parent_and_child(&snapshot.layout_tree, &path[..depth as usize])
-            });
+            let resize_parent = if candidate.can_resize {
+                locate_parent_and_child_in(
+                    world,
+                    root,
+                    &snapshot.layout_tree,
+                    candidate.entity,
+                    true,
+                )
+            } else {
+                None
+            };
             let Some(outcome) = update_in_place_text_layout(
                 world,
                 candidate.entity,
@@ -1017,29 +1056,31 @@ pub(super) fn try_update_local_leaf_geometry(
             else {
                 return Ok(false);
             };
-            outcomes[i] = Some(outcome);
+            snapshot.local_leaf_outcomes.push(outcome);
         }
     }
 
     // Commit all validated leaf updates atomically (cannot fail).
     let mut has_resized_text_candidates = false;
+    let mut outcome_idx = 0usize;
     for i in 0..count {
-        match candidates[i].unwrap() {
+        match snapshot.local_leaf_candidates[i] {
             LocalLeafCandidate::Text(candidate) => {
-                let outcome = outcomes[i].unwrap();
+                let outcome = snapshot.local_leaf_outcomes[outcome_idx];
+                outcome_idx += 1;
                 world.insert(candidate.entity, outcome.handle);
                 let old_rect = snapshot.node_rects[candidate.pos];
                 let padded_changed = (candidate.depends_w || candidate.depends_h)
                     && outcome.new_padded != candidate.old_padded;
                 let rect_changed = outcome.new_rect != old_rect;
                 if padded_changed || rect_changed {
-                    let path_opt = candidate
-                        .resize_path
-                        .or_else(|| collect_ancestor_path(world, root, candidate.entity));
-                    if let Some((depth, path)) = path_opt
-                        && let Some(node) =
-                            locate_leaf_mut(&mut snapshot.layout_tree, &path[..depth as usize])
-                    {
+                    if let Some(node) = locate_leaf_mut_in(
+                        world,
+                        root,
+                        &mut snapshot.layout_tree,
+                        candidate.entity,
+                        candidate.can_resize,
+                    ) {
                         if padded_changed {
                             if candidate.depends_w {
                                 node.set_intrinsic_width(Some(outcome.new_padded.0));
@@ -1070,10 +1111,13 @@ pub(super) fn try_update_local_leaf_geometry(
                     .get::<Style>(candidate.entity)
                     .expect("validated fixed-box leaf style")
                     .layout;
-                if let Some((depth, path)) = collect_ancestor_path(world, root, candidate.entity)
-                    && let Some(node) =
-                        locate_leaf_mut(&mut snapshot.layout_tree, &path[..depth as usize])
-                {
+                if let Some(node) = locate_leaf_mut_in(
+                    world,
+                    root,
+                    &mut snapshot.layout_tree,
+                    candidate.entity,
+                    false,
+                ) {
                     node.style = next_style;
                     node.rect = candidate.new_rect;
                 }
@@ -1093,7 +1137,7 @@ pub(super) fn try_update_local_leaf_geometry(
     // writes before clearing `Dirty`, so `has_pending_component_changes()` stays false
     // and `PaintOnly` damage collection runs directly on the updated leaves.
     ui::view::ViewRegistry::invalidate_queries(world);
-    for candidate in candidates[..count].iter().flatten() {
+    for &candidate in &snapshot.local_leaf_candidates {
         let entity = candidate.entity();
         world.remove::<ui::dirty::Dirty>(entity);
         world.invalidate_visual(entity);
@@ -1266,6 +1310,8 @@ fn build_initial_layout_snapshot(
         paint_only_dirty_revision: 0,
         painted_damage: Vec::with_capacity(node_count),
         prepared_paint: PreparedPaint::with_capacity(node_count),
+        local_leaf_candidates: Vec::with_capacity(MAX_LOCAL_LEAF_DIRTY),
+        local_leaf_outcomes: Vec::with_capacity(MAX_LOCAL_LEAF_DIRTY),
         paths: ui::layout::paths::LayoutPaths::default(),
         layout_participants: Default::default(),
     })))
@@ -1938,12 +1984,16 @@ pub(crate) struct LayoutSnapshot {
     pub(crate) layout_participants: ui::prepared_layout::LayoutParticipants,
     pub(super) painted_damage: Vec<Entity>,
     pub(super) prepared_paint: PreparedPaint,
+    local_leaf_candidates: Vec<LocalLeafCandidate>,
+    local_leaf_outcomes: Vec<super::text_layout::InPlaceTextOutcome>,
 }
 
 impl LayoutSnapshot {
     pub(crate) fn trim_memory(&mut self) {
         self.reachable = Vec::new();
         self.visual_dirty_updates = Vec::new();
+        self.local_leaf_candidates = Vec::new();
+        self.local_leaf_outcomes = Vec::new();
         self.paint_only_frame = false;
         self.paths.release();
         self.layout_participants.release();
