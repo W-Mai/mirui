@@ -1,0 +1,24 @@
+error[E0599]: the method `persistence` exists for struct `FramebufSurfaceBuilder<mirui::surface::framebuf::TransportFlush, NoInput, mirui::surface::framebuf::DmaSlots<std::vec::Vec<u8>, DummyTransport, 2>>`, but its trait bounds were not satisfied
+  --> tests/surface_transport_contracts/ping_pong_persistence.rs:42:6
+   |
+34 |       let _ = FramebufSurface::ping_pong(
+   |  _____________-
+35 | |         vec![0u8; 16 * 16 * 2],
+36 | |         vec![0u8; 16 * 16 * 2],
+37 | |         16,
+...  |
+42 | |     .persistence(BackbufferPersistence::Persistent);
+   | |     -^^^^^^^^^^^ method cannot be called due to unsatisfied trait bounds
+   | |_____|
+   |
+   |
+  ::: src/surface/framebuf.rs
+   |
+   |   pub struct TransportFlush;
+   |   ------------------------- doesn't satisfy `_: FlushHandler`, `_: FnMut<(&[u8], PhysicalRect)>` or `_: FnOnce<(&[u8], PhysicalRect)>`
+   |
+   = note: the following trait bounds were not satisfied:
+           `mirui::surface::framebuf::TransportFlush: FnMut<(&[u8], PhysicalRect)>`
+           which is required by `mirui::surface::framebuf::TransportFlush: FlushHandler`
+           `mirui::surface::framebuf::TransportFlush: FnOnce<(&[u8], PhysicalRect)>`
+           which is required by `mirui::surface::framebuf::TransportFlush: FlushHandler`

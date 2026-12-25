@@ -216,3 +216,376 @@ fn host_capabilities_tracks_headless_flag_and_live_input_modality_without_alloca
         "HostCapabilities and InputDeviceSignal modality updates must not allocate"
     );
 }
+
+#[test]
+fn from_buffer_and_dma_reject_zero_dimensions() {
+    let mut buf = [0u8; 16];
+    assert_eq!(
+        FramebufSurface::from_buffer(&mut buf[..], 0, 8, ColorFormat::RGB565, |_, _| {})
+            .build()
+            .err(),
+        Some(FramebufError::ZeroDimensions)
+    );
+    assert_eq!(
+        FramebufSurface::from_buffer(&mut buf[..], 8, 0, ColorFormat::RGB565, |_, _| {})
+            .build()
+            .err(),
+        Some(FramebufError::ZeroDimensions)
+    );
+
+    struct DummyTransport;
+    impl crate::surface::transport::PixelTransport<alloc::vec::Vec<u8>> for DummyTransport {
+        type Transfer = alloc::vec::Vec<u8>;
+        fn buffer_slice(buf: &alloc::vec::Vec<u8>) -> &[u8] {
+            buf
+        }
+        fn buffer_slice_mut(buf: &mut alloc::vec::Vec<u8>) -> &mut [u8] {
+            buf
+        }
+        fn start(
+            &mut self,
+            buf: alloc::vec::Vec<u8>,
+            _: crate::surface::transport::TransferFrame<'_>,
+        ) -> Result<Self::Transfer, (alloc::vec::Vec<u8>, RenderError)> {
+            Ok(buf)
+        }
+        fn wait(
+            &mut self,
+            tx: Self::Transfer,
+        ) -> Result<alloc::vec::Vec<u8>, (alloc::vec::Vec<u8>, RenderError)> {
+            Ok(tx)
+        }
+    }
+
+    assert_eq!(
+        FramebufSurface::with_transport(
+            alloc::vec![0u8; 16],
+            0,
+            4,
+            ColorFormat::RGB565,
+            DummyTransport
+        )
+        .build()
+        .err(),
+        Some(FramebufError::ZeroDimensions)
+    );
+    assert_eq!(
+        FramebufSurface::ping_pong(
+            alloc::vec![0u8; 16],
+            alloc::vec![0u8; 8],
+            4,
+            4,
+            ColorFormat::RGB565,
+            DummyTransport
+        )
+        .build()
+        .err(),
+        Some(FramebufError::BufferTooSmall {
+            required: 32,
+            actual: 8,
+        })
+    );
+}
+
+#[test]
+fn dma_framebuf_surface_slots_overflow_fold_idle_poll_and_double_buffered_age2() {
+    use crate::surface::transport::{PixelTransport, TransferFrame};
+    use crate::ui::Style;
+    use crate::ui::layout::{LayoutStyle, Position};
+    use alloc::vec;
+    use alloc::vec::Vec;
+
+    struct FrameDma {
+        frames: Vec<(Vec<PhysicalRect>, Vec<u8>)>,
+        done: bool,
+        waits: usize,
+        fail_next_wait: Option<RenderError>,
+    }
+
+    impl FrameDma {
+        fn new() -> Self {
+            Self {
+                frames: Vec::new(),
+                done: false,
+                waits: 0,
+                fail_next_wait: None,
+            }
+        }
+    }
+
+    struct Tx {
+        buf: Vec<u8>,
+        fail_wait: Option<RenderError>,
+    }
+
+    impl PixelTransport<Vec<u8>> for FrameDma {
+        type Transfer = Tx;
+
+        fn buffer_slice(buf: &Vec<u8>) -> &[u8] {
+            buf
+        }
+
+        fn buffer_slice_mut(buf: &mut Vec<u8>) -> &mut [u8] {
+            buf
+        }
+
+        fn start(
+            &mut self,
+            buf: Vec<u8>,
+            frame: TransferFrame<'_>,
+        ) -> Result<Self::Transfer, (Vec<u8>, RenderError)> {
+            self.frames.push((frame.regions.to_vec(), buf.clone()));
+            Ok(Tx {
+                buf,
+                fail_wait: self.fail_next_wait.take(),
+            })
+        }
+
+        fn wait(&mut self, tx: Self::Transfer) -> Result<Vec<u8>, (Vec<u8>, RenderError)> {
+            self.waits += 1;
+            if let Some(err) = tx.fail_wait {
+                return Err((tx.buf, err));
+            }
+            Ok(tx.buf)
+        }
+
+        fn is_done(&self, _: &Self::Transfer) -> bool {
+            self.done
+        }
+    }
+
+    // 1. N=1 DMA unit state machine: clipping, 16-rect overflow fold, empty submit, frame_end poll_done, wait_idle.
+    let mut s1 = FramebufSurface::with_transport(
+        vec![0u8; 32 * 32 * 4],
+        32,
+        32,
+        ColorFormat::RGBA8888,
+        FrameDma::new(),
+    )
+    .persistence(BackbufferPersistence::Persistent)
+    .build()
+    .unwrap();
+    assert_eq!(s1.persistence(), BackbufferPersistence::Persistent);
+    assert_eq!(s1.buffer_count(), 1);
+    assert!(!s1.needs_redraw());
+
+    // Empty submit (no flush() or out-of-bounds flush) releases CheckedOut cleanly.
+    s1.begin_flush().unwrap();
+    assert_eq!(s1.begin_flush(), Err(RenderError::InvalidScope));
+    s1.flush(PhysicalRect::new(40, 40, 4, 4).unwrap()).unwrap();
+    s1.end_flush().unwrap();
+    assert!(s1.transport().frames.is_empty());
+
+    // Overflow >16 regions folds into 1 bounding rect.
+    s1.begin_flush().unwrap();
+    for i in 0..17u16 {
+        s1.flush(PhysicalRect::new(i, 0, 1, 1).unwrap()).unwrap();
+    }
+    s1.end_flush().unwrap();
+    assert_eq!(s1.transport().frames.len(), 1);
+    assert_eq!(
+        s1.transport().frames[0].0,
+        vec![PhysicalRect::new(0, 0, 17, 1).unwrap()]
+    );
+    // all_buffers returns empty while transfer is active.
+    assert!(s1.all_buffers().is_empty());
+    // frame_end polls is_done (false -> stays active; true -> drains).
+    s1.frame_end().unwrap();
+    assert_eq!(s1.transport().waits, 0);
+    s1.buf.ring.transport_mut().done = true;
+    s1.frame_end().unwrap();
+    assert_eq!(s1.transport().waits, 1);
+    assert_eq!(s1.all_buffers().len(), 1);
+
+    // frame_end error latches deferred_error + needs_redraw, wait_idle drains & reports it.
+    s1.buf.ring.transport_mut().fail_next_wait = Some(RenderError::SurfaceUnavailable);
+    s1.begin_flush().unwrap();
+    s1.flush(PhysicalRect::from_size(4, 4)).unwrap();
+    s1.end_flush().unwrap();
+    assert_eq!(s1.frame_end(), Err(RenderError::SurfaceUnavailable));
+    assert!(s1.needs_redraw());
+    assert_eq!(s1.wait_idle(), Err(RenderError::SurfaceUnavailable));
+    assert_eq!(s1.wait_idle(), Ok(()));
+
+    // try_framebuffer vs framebuffer error latching distinction.
+    s1.buf.ring.transport_mut().done = false;
+    s1.buf.ring.transport_mut().fail_next_wait = Some(RenderError::BackendFailure);
+    s1.begin_flush().unwrap();
+    s1.flush(PhysicalRect::from_size(4, 4)).unwrap();
+    s1.end_flush().unwrap();
+    assert_eq!(
+        s1.try_framebuffer().err(),
+        Some(RenderError::BackendFailure)
+    );
+    assert!(s1.needs_redraw());
+    // Deferred error was NOT latched by try_framebuffer, so next begin_flush succeeds.
+    s1.begin_flush().unwrap();
+    s1.abort_flush();
+
+    s1.buf.ring.transport_mut().fail_next_wait = Some(RenderError::BackendFailure);
+    s1.begin_flush().unwrap();
+    s1.flush(PhysicalRect::from_size(4, 4)).unwrap();
+    s1.end_flush().unwrap();
+    let _tex = s1.framebuffer();
+    assert!(s1.needs_redraw());
+    // Infallible framebuffer() latched deferred_error for the next begin_flush().
+    assert_eq!(s1.begin_flush(), Err(RenderError::BackendFailure));
+
+    // 2. N=2 ping_pong DoubleBuffered Age-2 end-to-end 0-LSB match against Persistent reference.
+    let w = 48u16;
+    let h = 32u16;
+    let pp_surface = FramebufSurface::ping_pong(
+        vec![0u8; usize::from(w) * usize::from(h) * 4],
+        vec![0u8; usize::from(w) * usize::from(h) * 4],
+        w,
+        h,
+        ColorFormat::RGBA8888,
+        FrameDma::new(),
+    )
+    .build()
+    .unwrap();
+    assert_eq!(
+        pp_surface.persistence(),
+        BackbufferPersistence::DoubleBuffered
+    );
+
+    let mut pp_app = App::builder(pp_surface).manual_clock().build();
+    let mut ref_app = App::headless(w, h);
+
+    fn spawn_scene<B: Surface, F: crate::render::RendererFactory<B>>(
+        app: &mut App<B, F>,
+    ) -> (crate::ecs::Entity, crate::ecs::Entity) {
+        let root = app.spawn_root().bg_color(Color::rgb(10, 12, 16)).id();
+        let box_entity = app.compose(root, |ui| {
+            ui.spawn(Style {
+                bg_color: Some(Color::rgb(220, 40, 40).into()),
+                layout: LayoutStyle {
+                    position: Position::Absolute,
+                    left: crate::types::Dimension::px(2),
+                    top: crate::types::Dimension::px(2),
+                    width: crate::types::Dimension::px(8),
+                    height: crate::types::Dimension::px(8),
+                    ..Default::default()
+                },
+                ..Default::default()
+            })
+        });
+        (root, box_entity)
+    }
+    let (_, pp_box) = spawn_scene(&mut pp_app);
+    let (_, ref_box) = spawn_scene(&mut ref_app);
+
+    // Frame 0: initial full draw into slot 0.
+    pp_app.render_dirty().unwrap();
+    ref_app.render_dirty().unwrap();
+    assert_eq!(pp_app.backend.transport().frames.len(), 1);
+    assert_eq!(
+        pp_app
+            .backend
+            .transport()
+            .frames
+            .last()
+            .unwrap()
+            .1
+            .as_slice(),
+        ref_app.backend.pixels()
+    );
+
+    // Idle frame: does not submit or flip slots.
+    pp_app.render_dirty().unwrap();
+    assert_eq!(pp_app.backend.transport().frames.len(), 1);
+
+    // Frame 1: move box -> catchup_full fills slot 1, does NOT loop full forever.
+    crate::ui::set_position(&mut pp_app.world, pp_box, 14, 2);
+    crate::ui::set_position(&mut ref_app.world, ref_box, 14, 2);
+    pp_app.render_dirty().unwrap();
+    ref_app.render_dirty().unwrap();
+    assert_eq!(pp_app.backend.transport().frames.len(), 2);
+    assert_eq!(
+        pp_app.backend.transport().frames[1].0,
+        vec![PhysicalRect::from_size(w, h)]
+    );
+    assert_eq!(
+        pp_app
+            .backend
+            .transport()
+            .frames
+            .last()
+            .unwrap()
+            .1
+            .as_slice(),
+        ref_app.backend.pixels()
+    );
+
+    // Frame 2: move box again -> incremental Age-2 union (NOT full screen!), 0-LSB identical!
+    crate::ui::set_position(&mut pp_app.world, pp_box, 26, 2);
+    crate::ui::set_position(&mut ref_app.world, ref_box, 26, 2);
+    let queried = pp_app.dirty_regions().unwrap().rects.clone();
+    assert!(
+        queried != vec![crate::types::Rect::new(0, 0, w, h)],
+        "Frame 2 must be incremental, not stuck in full-redraw loop"
+    );
+    pp_app.render_dirty().unwrap();
+    ref_app.render_dirty().unwrap();
+    assert_eq!(pp_app.backend.transport().frames.len(), 3);
+    assert_ne!(
+        pp_app.backend.transport().frames[2].0,
+        vec![PhysicalRect::from_size(w, h)],
+        "Frame 2 DMA transfer must send incremental regions, not full screen"
+    );
+    assert_eq!(
+        pp_app
+            .backend
+            .transport()
+            .frames
+            .last()
+            .unwrap()
+            .1
+            .as_slice(),
+        ref_app.backend.pixels()
+    );
+
+    // Frame 3: move box again -> still incremental and 0-LSB identical!
+    crate::ui::set_position(&mut pp_app.world, pp_box, 36, 12);
+    crate::ui::set_position(&mut ref_app.world, ref_box, 36, 12);
+    pp_app.render_dirty().unwrap();
+    ref_app.render_dirty().unwrap();
+    assert_eq!(
+        pp_app
+            .backend
+            .transport()
+            .frames
+            .last()
+            .unwrap()
+            .1
+            .as_slice(),
+        ref_app.backend.pixels()
+    );
+
+    // App::snapshot works on ping_pong and resets prev_frame_full for the next dirty frame.
+    let snap = pp_app.snapshot().unwrap().unwrap();
+    assert_eq!(
+        snap.read_pixels().unwrap().bytes(),
+        ref_app.backend.pixels()
+    );
+    crate::ui::set_position(&mut pp_app.world, pp_box, 4, 16);
+    crate::ui::set_position(&mut ref_app.world, ref_box, 4, 16);
+    pp_app.render_dirty().unwrap();
+    ref_app.render_dirty().unwrap();
+    assert_eq!(
+        pp_app.backend.transport().frames.last().unwrap().0,
+        vec![PhysicalRect::from_size(w, h)]
+    );
+    assert_eq!(
+        pp_app
+            .backend
+            .transport()
+            .frames
+            .last()
+            .unwrap()
+            .1
+            .as_slice(),
+        ref_app.backend.pixels()
+    );
+    pp_app.backend.wait_idle().unwrap();
+}

@@ -13,7 +13,10 @@ use crate::render::PlaneRequirements;
 use crate::render::PosedGlyphs;
 use crate::render::canvas::{Canvas, Paint};
 use crate::render::command::{CompositeMode, DrawCommand};
-use crate::render::factory::RendererFactory;
+use crate::render::factory::{
+    ActiveFlush, FramePaintContext, FullFrameFactory, PresentError, PresentTimings,
+    RendererFactory, present_full_frame, snapshot_full_frame,
+};
 use crate::render::font::Font;
 use crate::render::font::scalar::ScalarSurfaceKey;
 use crate::render::path::Path;
@@ -398,7 +401,7 @@ impl Default for WgpuRendererFactory {
     }
 }
 
-impl<B: WgpuTarget> RendererFactory<B> for WgpuRendererFactory {
+impl<B: WgpuTarget> FullFrameFactory<B> for WgpuRendererFactory {
     type Renderer<'a>
         = WgpuRenderer<'a, B>
     where
@@ -458,6 +461,33 @@ impl<B: WgpuTarget> RendererFactory<B> for WgpuRendererFactory {
             failure: None,
             physical_clip: None,
         }
+    }
+}
+
+impl<B: WgpuTarget> RendererFactory<B> for WgpuRendererFactory {
+    fn present_frame(
+        &mut self,
+        flush: ActiveFlush<'_, B>,
+        viewport: &Viewport,
+        plan: &crate::ui::dirty::DirtyRegions,
+        physical: &[PhysicalRect],
+        clock_ns: Option<fn() -> u64>,
+        paint: &mut FramePaintContext<'_>,
+    ) -> Result<PresentTimings, PresentError> {
+        present_full_frame(self, flush, viewport, plan, physical, clock_ns, paint)
+    }
+
+    fn snapshot_frame<R>(
+        &mut self,
+        flush: ActiveFlush<'_, B>,
+        viewport: &Viewport,
+        plan: &crate::ui::dirty::DirtyRegions,
+        area: PhysicalRect,
+        clock_ns: Option<fn() -> u64>,
+        paint: &mut FramePaintContext<'_>,
+        readback: impl FnOnce(&mut dyn Renderer, &Viewport) -> Result<R, RenderError>,
+    ) -> Result<(PresentTimings, Result<R, RenderError>), PresentError> {
+        snapshot_full_frame(self, flush, viewport, plan, area, clock_ns, paint, readback)
     }
 
     fn trim_memory(&mut self) {

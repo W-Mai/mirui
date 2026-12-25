@@ -4,9 +4,10 @@ use super::*;
 use crate::anim::MotionPolicy;
 use crate::ecs::MonoClock;
 use crate::render::ProjectiveFallback;
+use crate::render::factory::SoftwareFactory;
 use crate::render::font::FontManager;
 use crate::render::path::{PathStore, PathStoreError};
-use crate::surface::FramebufferAccess;
+use crate::render::{SwQuality, SwRasterizer};
 use crate::text::{TextLayoutCapacity, TextLayoutError, TextLayoutLimits, layout::TextLayoutCache};
 
 /// Initial resource limits and policies. Apply overrides to a single
@@ -23,6 +24,7 @@ pub struct AppConfig {
 }
 
 impl Default for AppConfig {
+    #[cfg_attr(target_os = "none", inline(always))]
     fn default() -> Self {
         if cfg!(feature = "std") {
             Self::desktop()
@@ -40,6 +42,7 @@ impl AppConfig {
     /// The default without `std`. Allow 32 live paths and up to 32 KiB of
     /// cached text layouts. Storage grows on demand. Does not reserve text
     /// buffers or enable offscreen targets.
+    #[cfg_attr(target_os = "none", inline(always))]
     pub const fn mcu_standard() -> Self {
         Self {
             event_capacity: None,
@@ -53,6 +56,7 @@ impl AppConfig {
 
     /// The default with `std`. Allow 4,096 live paths, up to 128 MiB of cached
     /// text layouts, and up to 64 MiB of on-demand offscreen outputs.
+    #[cfg_attr(target_os = "none", inline(always))]
     pub const fn desktop() -> Self {
         Self {
             path_capacity: PathStore::HOST_CAPACITY,
@@ -64,6 +68,7 @@ impl AppConfig {
 
     /// Set paragraph limits and the total text cache budget. The cache grows on
     /// demand unless an absolute reservation or tree requirements are supplied.
+    #[cfg_attr(target_os = "none", inline(always))]
     pub const fn text_layout_limits(mut self, limits: TextLayoutLimits) -> Self {
         self.text_layout_limits = limits;
         self
@@ -72,6 +77,7 @@ impl AppConfig {
     /// Reserve a fixed text cache and shaping workspace at build time. The
     /// final limits must cover the reservation, in either setter order.
     /// For independent subtrees, use [`App::require_text_layout_capacity`] instead.
+    #[cfg_attr(target_os = "none", inline(always))]
     pub const fn text_layout_capacity(mut self, capacity: TextLayoutCapacity) -> Self {
         self.text_layout_capacity = Some(capacity);
         self
@@ -80,6 +86,7 @@ impl AppConfig {
     /// Set the combined byte limit for widget textures, retained history, writable
     /// slots and shared effect workspaces. Pixel storage grows on demand.
     /// With zero, explicit offscreen rendering falls back to inline paint.
+    #[cfg_attr(target_os = "none", inline(always))]
     pub const fn offscreen_pool_budget(mut self, bytes: usize) -> Self {
         self.offscreen_pool_bytes = bytes;
         self
@@ -87,6 +94,7 @@ impl AppConfig {
 
     /// Reserve the declared notification buffers during construction.
     /// By default the bounded UI preset prepares them on first use.
+    #[cfg_attr(target_os = "none", inline(always))]
     pub const fn event_capacity(mut self, capacity: EventCapacity) -> Self {
         self.event_capacity = Some(capacity);
         self
@@ -94,12 +102,14 @@ impl AppConfig {
 
     /// Maximum number of simultaneously live paths. Slots grow on demand.
     /// Set this to zero to prevent dynamic registration of paths.
+    #[cfg_attr(target_os = "none", inline(always))]
     pub const fn path_capacity(mut self, capacity: usize) -> Self {
         self.path_capacity = capacity;
         self
     }
 
     /// Initial motion policy. [`App::set_motion_policy`] also updates live animations.
+    #[cfg_attr(target_os = "none", inline(always))]
     pub const fn motion_policy(mut self, policy: MotionPolicy) -> Self {
         self.motion_policy = policy;
         self
@@ -207,6 +217,7 @@ impl<B: Surface> App<B> {
     ///     .try_build()
     ///     .unwrap();
     /// ```
+    #[cfg_attr(target_os = "none", inline(always))]
     pub fn builder(backend: B) -> AppBuilder<B> {
         AppBuilder {
             backend,
@@ -225,6 +236,7 @@ impl<B: Surface> App<B> {
 
 impl<B: Surface, F> AppBuilder<B, F> {
     /// Select a custom [`RendererFactory`] for the supplied surface.
+    #[cfg_attr(target_os = "none", inline(always))]
     pub fn renderer<G: RendererFactory<B>>(self, factory: G) -> AppBuilder<B, ExplicitRenderer<G>> {
         AppBuilder {
             backend: self.backend,
@@ -241,6 +253,7 @@ impl<B: Surface, F> AppBuilder<B, F> {
     }
 
     /// Supply the entire initial resource configuration.
+    #[cfg_attr(target_os = "none", inline(always))]
     pub fn config(mut self, config: AppConfig) -> Self {
         self.config = config;
         self
@@ -249,12 +262,14 @@ impl<B: Surface, F> AppBuilder<B, F> {
     /// Supply a font manager including its own fallback and cache budget.
     /// Omitting this uses the embedded bitmap font. To change the manager
     /// on a running app, use [`App::set_fonts`].
+    #[cfg_attr(target_os = "none", inline(always))]
     pub fn fonts(mut self, fonts: FontManager) -> Self {
         self.fonts = Some(fonts);
         self
     }
 
     /// Select the initial [`Theme`]. Defaults to [`Theme::dark`].
+    #[cfg_attr(target_os = "none", inline(always))]
     pub fn theme(mut self, theme: Theme) -> Self {
         self.theme = Some(theme);
         self
@@ -265,6 +280,7 @@ impl<B: Surface, F> AppBuilder<B, F> {
     /// On `no_std` this registers the function with [`crate::core::time::set_clock`]
     /// and installs [`MonoClock`] in one step so subsystems and ECS share the same
     /// time source.
+    #[cfg_attr(target_os = "none", inline(always))]
     pub fn clock(mut self, now_ns: fn() -> u64) -> Self {
         self.clock = ClockSelection::Custom(now_ns);
         self
@@ -272,6 +288,7 @@ impl<B: Surface, F> AppBuilder<B, F> {
 
     /// Install a deterministic manual clock starting at 0 ns, driven explicitly
     /// by [`App::advance_ms`] or [`App::advance_clock_ns`].
+    #[cfg_attr(target_os = "none", inline(always))]
     pub fn manual_clock(mut self) -> Self {
         self.clock = ClockSelection::Manual;
         self
@@ -279,6 +296,7 @@ impl<B: Surface, F> AppBuilder<B, F> {
 
     /// Omit installing a [`MonoClock`] resource automatically (used by [`App::headless`]
     /// so `app.tick()` steps at a fixed 16 ms until `advance_ms` lazily starts a manual clock).
+    #[cfg_attr(target_os = "none", inline(always))]
     pub fn without_clock(mut self) -> Self {
         self.clock = ClockSelection::None;
         self
@@ -289,6 +307,7 @@ impl<B: Surface, F> AppBuilder<B, F> {
     /// Accepts a non-zero FPS (`60`), `0` or `None` for unlimited, or an
     /// explicit [`FpsLimit`]. Defaults to [`FpsLimit::unlimited`]. Update at
     /// runtime through [`App::set_max_fps`] or the [`FpsLimit`] resource.
+    #[cfg_attr(target_os = "none", inline(always))]
     pub fn max_fps(mut self, limit: impl Into<FpsLimit>) -> Self {
         self.fps_limit = limit.into();
         self
@@ -299,12 +318,14 @@ impl<B: Surface, F> AppBuilder<B, F> {
     /// On `std` targets, `AppBuilder` installs thread-sleep pacing automatically;
     /// on `no_std` targets (or deterministic tests), pass a platform delay
     /// (`embassy::time::Timer`, `Ets::delay_us`, FreeRTOS `vTaskDelay`).
+    #[cfg_attr(target_os = "none", inline(always))]
     pub fn sleep(mut self, sleep_ns: fn(u64)) -> Self {
         self.sleep_ns = Some(sleep_ns);
         self
     }
 
     /// Register a [`Plugin`] to be built when the app is constructed.
+    #[cfg_attr(target_os = "none", inline(always))]
     pub fn plugin(mut self, plugin: impl Plugin + 'static) -> Self {
         self.plugins.push(Box::new(plugin));
         self
@@ -312,30 +333,91 @@ impl<B: Surface, F> AppBuilder<B, F> {
 
     /// Skip installing the standard UI systems (animations, timers, hover, press,
     /// scroll inertia, i18n). Intended for bare ECS tests and minimal firmware.
+    #[cfg_attr(target_os = "none", inline(always))]
     pub fn without_default_systems(mut self) -> Self {
         self.default_systems = false;
         self
     }
 }
 
-impl<B: FramebufferAccess> AppBuilder<B> {
+impl<B> AppBuilder<B, UseDefaultRenderer>
+where
+    B: DefaultRenderer,
+    B::Factory: SoftwareFactory,
+{
     /// Enable 3D perspective software rasterization (~27 KiB extra Flash on RV32IMC).
     ///
     /// When omitted on `no_std`, the 3D projection table is never referenced and is
     /// dead-code eliminated.
-    pub fn projective(self) -> AppBuilder<B, ExplicitRenderer<SwRendererFactory>> {
-        self.renderer(SwRendererFactory::projective())
+    #[cfg_attr(target_os = "none", inline(always))]
+    pub fn projective(self) -> AppBuilder<B, ExplicitRenderer<B::Factory>> {
+        self.renderer(B::Factory::projective())
     }
 
     /// Restrict software rasterization to 2D affine transforms (omitting 3D projection).
-    pub fn affine(self) -> AppBuilder<B, ExplicitRenderer<SwRendererFactory>> {
-        self.renderer(SwRendererFactory::affine())
+    #[cfg_attr(target_os = "none", inline(always))]
+    pub fn affine(self) -> AppBuilder<B, ExplicitRenderer<B::Factory>> {
+        self.renderer(B::Factory::affine())
+    }
+
+    /// Configure per-primitive software rasterization quality while keeping
+    /// the surface's default software rasterizer mode.
+    #[cfg_attr(target_os = "none", inline(always))]
+    pub fn sw_quality(self, quality: SwQuality) -> AppBuilder<B, ExplicitRenderer<B::Factory>> {
+        let factory = self.backend.default_renderer().with_quality(quality);
+        self.renderer(factory)
+    }
+
+    /// Select an explicit [`SwRasterizer`] preset without referencing the
+    /// surface's default rasterizer table.
+    #[cfg_attr(target_os = "none", inline(always))]
+    pub fn rasterizer(
+        self,
+        rasterizer: SwRasterizer,
+    ) -> AppBuilder<B, ExplicitRenderer<B::Factory>> {
+        self.renderer(B::Factory::from_rasterizer(rasterizer))
+    }
+}
+
+impl<B: Surface, F: SoftwareFactory + RendererFactory<B>> AppBuilder<B, ExplicitRenderer<F>> {
+    /// Switch an already-selected software factory to 3D perspective projection
+    /// while preserving previously configured [`SwQuality`] settings.
+    #[cfg_attr(target_os = "none", inline(always))]
+    pub fn projective(mut self) -> Self {
+        let quality = self.factory.0.quality();
+        self.factory.0 = F::projective().with_quality(quality);
+        self
+    }
+
+    /// Switch an already-selected software factory to 2D affine rasterization
+    /// while preserving previously configured [`SwQuality`] settings.
+    #[cfg_attr(target_os = "none", inline(always))]
+    pub fn affine(mut self) -> Self {
+        let quality = self.factory.0.quality();
+        self.factory.0 = F::affine().with_quality(quality);
+        self
+    }
+
+    /// Configure per-primitive software rasterization quality on the active
+    /// software factory.
+    #[cfg_attr(target_os = "none", inline(always))]
+    pub fn sw_quality(mut self, quality: SwQuality) -> Self {
+        self.factory.0 = self.factory.0.with_quality(quality);
+        self
+    }
+
+    /// Replace the active software factory's [`SwRasterizer`] preset directly.
+    #[cfg_attr(target_os = "none", inline(always))]
+    pub fn rasterizer(mut self, rasterizer: SwRasterizer) -> Self {
+        self.factory.0 = F::from_rasterizer(rasterizer);
+        self
     }
 }
 
 impl<B: ProjectiveFallbackSurface> AppBuilder<B> {
     /// Enable 3D perspective rendering through a software fallback workspace on surfaces
     /// that require one (such as SDL-GPU and Web Canvas).
+    #[cfg_attr(target_os = "none", inline(always))]
     pub fn projective_fallback<S: AsRef<[u8]> + AsMut<[u8]>>(
         self,
         fallback: ProjectiveFallback<S>,
@@ -415,6 +497,7 @@ impl<B: Surface, F: ResolveRenderer<B>> AppBuilder<B, F> {
             backend.host_capabilities(),
             backend.viewport(),
         );
+        let fonts = fonts.unwrap_or_else(crate::render::font::default_font_manager);
         init_world_ui_resources(
             &mut world,
             theme,
@@ -444,6 +527,8 @@ impl<B: Surface, F: ResolveRenderer<B>> AppBuilder<B, F> {
             #[cfg(feature = "perf")]
             perf: None,
             dirty_plan: DirtyRegions::with_rect_capacity(render_system::DIRTY_PLAN_RECT_CAPACITY),
+            prev_frame_dirty: crate::ui::dirty::RegionSet::new(),
+            prev_frame_full: true,
             timing: timing::OperationTiming::default(),
             needs_full_redraw: true,
             resource_wait_revision: None,
@@ -508,7 +593,7 @@ fn init_world_surface_resources(
 fn init_world_ui_resources(
     world: &mut World,
     theme: Option<Theme>,
-    fonts: Option<FontManager>,
+    fonts: FontManager,
     layouts: TextLayoutCache,
     paths: PathStore,
     offscreen_pool_bytes: usize,
@@ -516,7 +601,7 @@ fn init_world_ui_resources(
     world.insert_resource(ViewRegistry::base());
     world.insert_resource(ThemeCatalog::default());
     world.insert_resource(theme.unwrap_or_default());
-    world.insert_resource(fonts.unwrap_or_else(crate::render::font::default_font_manager));
+    world.insert_resource(fonts);
     world.insert_resource(Outputs::<TextGeometry>::with_text_layouts(layouts));
     world.insert_resource(paths);
     world.insert_resource(crate::core::i18n::I18n::default());

@@ -31,7 +31,6 @@ use crate::input::event::PointerCursor;
 use crate::input::event::focus::FocusState;
 use crate::input::event::gesture::GestureSystem;
 use crate::input::event::multi_tap::MultiTapTracker;
-use crate::render::canvas::Canvas;
 #[cfg(test)]
 use crate::render::renderer::Renderer;
 #[cfg(test)]
@@ -50,7 +49,8 @@ use crate::ui::{Theme, ThemeCatalog, ThemeError, ThemeSource};
 
 pub use crate::input::event::{EventCapacity, EventCapacityError};
 pub use crate::render::factory::{
-    DefaultRenderer, ProjectiveFallbackSurface, RendererFactory, SwRendererFactory,
+    DefaultRenderer, ProjectiveFallbackSurface, RendererFactory, SwBandRendererFactory,
+    SwRendererFactory,
 };
 pub use plugin::PluginContext;
 
@@ -169,7 +169,7 @@ enum TextLayoutReservation {
     Absolute,
 }
 
-fn hidden_root_clear_color(world: &World, root: Entity) -> crate::types::Color {
+pub(super) fn hidden_root_clear_color(world: &World, root: Entity) -> crate::types::Color {
     let theme = world
         .resource::<Theme>()
         .expect("App always owns an active Theme");
@@ -187,18 +187,7 @@ fn hidden_root_clear_color(world: &World, root: Entity) -> crate::types::Color {
     }
 }
 
-fn clear_hidden_root(
-    world: &World,
-    root: Entity,
-    transform: &crate::types::Viewport,
-    renderer: &mut impl Canvas,
-) {
-    let (pw, ph) = transform.physical_size();
-    let clear = hidden_root_clear_color(world, root);
-    renderer.clear(&PhysicalRect::from_size(pw, ph), &clear);
-}
-
-fn multi_layer_clear_color(world: &World, layers: &AppLayers) -> crate::types::Color {
+pub(super) fn multi_layer_clear_color(world: &World, layers: &AppLayers) -> crate::types::Color {
     if layers.active_count() < 2 {
         return crate::types::Color::rgba(0, 0, 0, 0);
     }
@@ -225,6 +214,8 @@ pub struct App<B: Surface, F = SwRendererFactory> {
     #[cfg(feature = "perf")]
     pub perf: Option<crate::render::PerfCtx>,
     dirty_plan: DirtyRegions,
+    prev_frame_dirty: crate::ui::dirty::RegionSet<{ render_system::DIRTY_PLAN_RECT_CAPACITY }>,
+    prev_frame_full: bool,
     timing: timing::OperationTiming,
     needs_full_redraw: bool,
     resource_wait_revision: Option<(u64, u64, u64)>,
@@ -244,6 +235,7 @@ pub struct App<B: Surface, F = SwRendererFactory> {
 }
 
 impl<B: DefaultRenderer> App<B, B::Factory> {
+    #[cfg_attr(target_os = "none", inline(always))]
     pub fn new(backend: B) -> Self {
         App::builder(backend).build()
     }
@@ -633,12 +625,18 @@ impl<B: Surface, F: RendererFactory<B>> App<B, F> {
         }
     }
 
+    pub(super) fn invalidate_all_buffers(&mut self) {
+        self.needs_full_redraw = true;
+        self.prev_frame_dirty.clear();
+        self.prev_frame_full = true;
+    }
+
     pub(super) fn prune_dead_layers(&mut self) {
         if self.layers.has_dead(&self.world) {
             self.layers.sync_stage(&mut self.world);
             self.sync_layer_resources();
             crate::input::event::hit_test::invalidate_hit_test_geometry(&mut self.world);
-            self.needs_full_redraw = true;
+            self.invalidate_all_buffers();
         }
     }
 
@@ -1049,7 +1047,7 @@ impl<B: Surface, F: RendererFactory<B>> App<B, F> {
         for plugin in &mut self.plugins {
             plugin.on_memory_warning(&mut self.world);
         }
-        self.needs_full_redraw = true;
+        self.invalidate_all_buffers();
         if let Some(root) = self.render_root() {
             self.world.invalidate(root);
         }
@@ -1362,7 +1360,7 @@ impl<B: Surface, F: RendererFactory<B>> App<B, F> {
         }
         crate::input::event::runtime::observe_focus(&mut self.world);
         crate::input::event::hit_test::invalidate_hit_test_geometry(&mut self.world);
-        self.needs_full_redraw = true;
+        self.invalidate_all_buffers();
         self.world.reserve_dirty_traversal_stack();
         self
     }
@@ -1375,7 +1373,7 @@ impl<B: Surface, F: RendererFactory<B>> App<B, F> {
             self.layers.sync_stage(&mut self.world);
             self.sync_layer_resources();
             crate::input::event::hit_test::invalidate_hit_test_geometry(&mut self.world);
-            self.needs_full_redraw = true;
+            self.invalidate_all_buffers();
         }
         let live = removed.filter(|&entity| self.world.is_alive(entity));
         if let Some(root) = live {

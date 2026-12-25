@@ -1,5 +1,6 @@
 #[cfg(any(test, all(feature = "web-canvas", target_arch = "wasm32")))]
 pub(crate) mod backbuffer_invalidation;
+pub mod band;
 #[cfg(any(test, all(feature = "linux-drm", target_os = "linux")))]
 mod buffer_rotation;
 pub mod framebuf;
@@ -55,6 +56,7 @@ pub mod softbuffer;
     all(feature = "web-canvas", target_arch = "wasm32")
 ))]
 mod text_input_range;
+pub mod transport;
 #[cfg(all(
     test,
     any(
@@ -303,13 +305,20 @@ pub use crate::input::event::input::{
 
 /// Does the backbuffer survive `flush()`?
 ///
-/// CPU raster, Web Canvas, and SDL GPU surfaces with retained targets are [`Persistent`]; direct swap-chain surfaces are [`Transient`]. Transient surfaces redraw the entire frame when there is damage, but can remain idle otherwise. Content loss is reported separately by [`Surface::needs_redraw`].
+/// CPU raster, Web Canvas, and SDL GPU surfaces with retained targets are [`Persistent`];
+/// alternating two-buffer DMA or scanout surfaces are [`DoubleBuffered`] (buffer age 2,
+/// repainting the union of the previous and current frame's damage); direct swap-chain
+/// surfaces are [`Transient`]. Transient surfaces redraw the entire frame when there is
+/// damage, but can remain idle otherwise. Content loss is reported separately by
+/// [`Surface::needs_redraw`].
 ///
 /// [`Persistent`]: Self::Persistent
+/// [`DoubleBuffered`]: Self::DoubleBuffered
 /// [`Transient`]: Self::Transient
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum BackbufferPersistence {
     Persistent,
+    DoubleBuffered,
     Transient,
 }
 
@@ -554,6 +563,79 @@ pub(crate) fn canvas_axis_coordinate(
     .to_fixed()
 }
 
+/// Shared compact display metadata reused by framebuffer and band surfaces.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct SurfaceMeta {
+    pub(crate) scale: Fixed,
+    pub(crate) width: u16,
+    pub(crate) height: u16,
+    pub(crate) format: crate::render::texture::ColorFormat,
+    pub(crate) redraw_strategy: RedrawStrategy,
+    pub(crate) headless: bool,
+    pub(crate) persistence: BackbufferPersistence,
+}
+
+const _: () = assert!(core::mem::size_of::<SurfaceMeta>() == 12);
+
+impl SurfaceMeta {
+    #[inline]
+    pub(crate) const fn new(
+        width: u16,
+        height: u16,
+        format: crate::render::texture::ColorFormat,
+        persistence: BackbufferPersistence,
+    ) -> Self {
+        Self {
+            scale: Fixed::ONE,
+            width,
+            height,
+            format,
+            redraw_strategy: RedrawStrategy::Adaptive,
+            headless: false,
+            persistence,
+        }
+    }
+
+    #[inline]
+    pub(crate) fn normalized(mut self) -> Self {
+        if self.scale <= Fixed::ZERO {
+            self.scale = Fixed::ONE;
+        }
+        self
+    }
+
+    #[inline]
+    pub(crate) fn display_info(&self) -> DisplayInfo {
+        let (lw, lh) = logical_from_physical(self.width, self.height, self.scale);
+        DisplayInfo {
+            width: lw,
+            height: lh,
+            scale: self.scale,
+            format: self.format,
+        }
+    }
+
+    #[inline]
+    pub(crate) const fn physical_size(&self) -> (u32, u32) {
+        (self.width as u32, self.height as u32)
+    }
+
+    #[inline]
+    pub(crate) const fn host_capabilities(&self) -> HostCapabilities {
+        HostCapabilities {
+            headless: self.headless,
+            touch_capable: false,
+            coarse_pointer: false,
+            last_input: InputDeviceKind::Unknown,
+        }
+    }
+
+    #[inline]
+    pub(crate) fn frame_bytes(&self) -> usize {
+        usize::from(self.width) * usize::from(self.height) * self.format.bytes_per_pixel()
+    }
+}
+
 /// A [`Surface`] that exposes a CPU-accessible framebuffer as a [`Texture`].
 ///
 /// `SwRendererFactory` blanket-implements `RendererFactory` for any
@@ -563,10 +645,86 @@ pub(crate) fn canvas_axis_coordinate(
 pub trait FramebufferAccess: Surface {
     fn framebuffer(&mut self) -> Texture<'_>;
 
+    /// Fallible variant of [`Self::framebuffer`] used by framework render paths
+    /// so surfaces backed by asynchronous transfers can propagate hardware or
+    /// buffer errors instead of panicking.
+    fn try_framebuffer(&mut self) -> Result<Texture<'_>, crate::render::RenderError> {
+        Ok(self.framebuffer())
+    }
+
     /// The completed drawing buffer comes first, followed by writable mirror targets. Called after `end_flush`; a surface must not expose a pending or scanned buffer as a mirror destination.
     fn all_buffers(&mut self) -> alloc::vec::Vec<Texture<'_>> {
         alloc::vec![self.framebuffer()]
     }
+}
+
+/// Writable pixel strip acquired from a [`BandAccess`] surface for one band.
+#[non_exhaustive]
+pub struct BandBuffer<'a> {
+    pub slot: usize,
+    pub area: PhysicalRect,
+    pub format: crate::render::texture::ColorFormat,
+    pub pixels: &'a mut [u8],
+}
+
+impl<'a> BandBuffer<'a> {
+    /// Construct a [`BandBuffer`] describing a tightly packed physical strip.
+    #[inline]
+    pub fn new(
+        slot: usize,
+        area: PhysicalRect,
+        format: crate::render::texture::ColorFormat,
+        pixels: &'a mut [u8],
+    ) -> Self {
+        Self {
+            slot,
+            area,
+            format,
+            pixels,
+        }
+    }
+
+    /// Consume this handle and return the tightly packed mutable pixel slice.
+    #[inline]
+    pub fn into_pixels_mut(self) -> &'a mut [u8] {
+        self.pixels
+    }
+
+    /// Wrap this strip's tightly packed pixel storage as a [`Texture`].
+    #[inline]
+    pub fn into_texture(self) -> Result<Texture<'a>, crate::render::RenderError> {
+        Texture::new(
+            self.pixels,
+            self.area.width(),
+            self.area.height(),
+            self.format,
+        )
+    }
+}
+
+/// A [`Surface`] that renders into a bounded reusable pixel strip instead of
+/// retaining a full-screen CPU framebuffer.
+///
+/// For each dirty region, the renderer partitions the physical area into
+/// disjoint strips of at most [`Self::band_capacity_pixels`] pixels, acquires
+/// a writable strip with [`Self::acquire_band`], renders into it, and submits
+/// it for display transfer with [`Self::submit_band`].
+pub trait BandAccess: Surface {
+    /// Maximum number of pixels that fit in a single acquired strip buffer (`>= 1`).
+    fn band_capacity_pixels(&self) -> usize;
+
+    /// Acquire a tightly packed writable strip buffer covering `area`.
+    fn acquire_band(
+        &mut self,
+        area: PhysicalRect,
+    ) -> Result<BandBuffer<'_>, crate::render::RenderError>;
+
+    /// Submit the previously acquired strip buffer `slot` covering `area`.
+    fn submit_band(
+        &mut self,
+        slot: usize,
+        area: PhysicalRect,
+    ) -> Result<(), crate::render::RenderError>;
 }
 
 #[cfg(test)]

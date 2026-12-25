@@ -1,0 +1,24 @@
+error[E0599]: the method `try_flush` exists for struct `FramebufSurfaceBuilder<mirui::surface::framebuf::TransportFlush, NoInput, mirui::surface::framebuf::DmaSlots<std::vec::Vec<u8>, DummyTransport, 1>>`, but its trait bounds were not satisfied
+  --> tests/surface_transport_contracts/dma_try_flush.rs:40:6
+   |
+33 |       let _ = FramebufSurface::with_transport(
+   |  _____________-
+34 | |         vec![0u8; 16 * 16 * 2],
+35 | |         16,
+36 | |         16,
+...  |
+40 | |     .try_flush(|_, _| Ok(()));
+   | |     -^^^^^^^^^ method cannot be called due to unsatisfied trait bounds
+   | |_____|
+   |
+   |
+  ::: src/surface/framebuf.rs
+   |
+   |   pub struct TransportFlush;
+   |   ------------------------- doesn't satisfy `_: FlushHandler`, `_: FnMut<(&[u8], PhysicalRect)>` or `_: FnOnce<(&[u8], PhysicalRect)>`
+   |
+   = note: the following trait bounds were not satisfied:
+           `mirui::surface::framebuf::TransportFlush: FnMut<(&[u8], PhysicalRect)>`
+           which is required by `mirui::surface::framebuf::TransportFlush: FlushHandler`
+           `mirui::surface::framebuf::TransportFlush: FnOnce<(&[u8], PhysicalRect)>`
+           which is required by `mirui::surface::framebuf::TransportFlush: FlushHandler`

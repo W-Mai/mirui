@@ -403,7 +403,8 @@ pub mod prelude {
     pub use crate::preview::{PreviewApp, PreviewSpec};
     pub use crate::render::font::{Font, FontManager, FontToken};
     pub use crate::render::path::{Path, PathId};
-    pub use crate::render::{ImageMode, NineSlice, SwRasterizer};
+    pub use crate::render::{ImageMode, NineSlice, SwQuality, SwRasterizer};
+    pub use crate::surface::band::BandSurface;
     pub use crate::surface::framebuf::FramebufSurface;
     #[cfg(any(
         all(any(feature = "linux-fb", feature = "linux-drm"), target_os = "linux"),
@@ -451,15 +452,20 @@ pub mod prelude {
     pub mod backend {
         pub use crate::app::RendererFactory;
         pub use crate::core::cache::CacheInspect;
-        pub use crate::render::factory::{DefaultRenderer, ProjectiveFallbackSurface};
+        pub use crate::render::factory::{
+            ActiveFlush, DefaultRenderer, PresentError, PresentTimings, ProjectiveFallbackSurface,
+            SwBandRendererFactory,
+        };
         pub use crate::render::texture::{
             ColorFormat, IndexedFormat, IndexedPalette, Texture, TexturePixels, TexturePixelsMut,
         };
-        pub use crate::render::{RenderError, SwRasterizer, SwRendererFactory};
+        pub use crate::render::{RenderError, SwQuality, SwRasterizer, SwRendererFactory};
+        pub use crate::surface::band::BandSurface;
         pub use crate::surface::framebuf::{FramebufError, FramebufSurface};
+        pub use crate::surface::transport::{PixelTransport, TransferFrame};
         pub use crate::surface::{
-            BackbufferPersistence, DisplayInfo, FramebufferAccess, InputEvent, RedrawStrategy,
-            Surface,
+            BackbufferPersistence, BandAccess, BandBuffer, DisplayInfo, FramebufferAccess,
+            InputEvent, RedrawStrategy, Surface,
         };
     }
 

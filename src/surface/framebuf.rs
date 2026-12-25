@@ -1,27 +1,31 @@
 use alloc::vec::Vec;
 use core::fmt;
 
+use super::transport::{PixelTransport, TransferFrame, TransportRing};
 use super::{
-    DisplayInfo, FramebufferAccess, HostCapabilities, InputEvent, RedrawStrategy, Surface,
-    logical_from_physical,
+    BackbufferPersistence, DisplayInfo, FramebufferAccess, HostCapabilities, InputEvent,
+    RedrawStrategy, Surface, SurfaceMeta,
 };
 use crate::render::RenderError;
 use crate::render::factory::{DefaultRenderer, SwRendererFactory};
 use crate::render::texture::{ColorFormat, Texture};
 use crate::types::{Fixed, PhysicalRect};
 
-/// Error returned when validating an externally provided framebuffer slice.
+/// Error returned when validating an externally provided pixel buffer.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum FramebufError {
+    /// One or both physical display dimensions are zero.
+    ZeroDimensions,
     /// The required byte length overflowed `usize`.
     SizeOverflow,
-    /// The caller-provided buffer is smaller than `width * height * bytes_per_pixel`.
+    /// The caller-provided buffer is smaller than the minimum required byte length.
     BufferTooSmall { required: usize, actual: usize },
 }
 
 impl fmt::Display for FramebufError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match *self {
+            Self::ZeroDimensions => f.write_str("framebuffer dimensions must be non-zero"),
             Self::SizeOverflow => f.write_str("framebuffer byte size overflow"),
             Self::BufferTooSmall { required, actual } => {
                 write!(
@@ -39,7 +43,8 @@ impl core::error::Error for FramebufError {}
 #[derive(Clone, Copy, Debug, Default)]
 pub struct NoInput;
 
-/// Event source polled by [`FramebufSurface::poll_event`].
+/// Event source polled by [`FramebufSurface::poll_event`] and
+/// [`super::band::BandSurface::poll_event`].
 pub trait InputSource {
     fn poll(&mut self) -> Option<InputEvent>;
 }
@@ -58,7 +63,8 @@ impl<F: FnMut() -> Option<InputEvent>> InputSource for F {
     }
 }
 
-/// Flush callback invoked by [`FramebufSurface::flush`].
+/// Synchronous flush callback invoked by [`FramebufSurface::flush`] and
+/// [`super::band::BandSurface::single`].
 ///
 /// Any infallible `FnMut(&[u8], PhysicalRect)` implements this trait directly.
 /// Wrap fallible callbacks with [`FallibleFlush`] or use
@@ -93,33 +99,53 @@ fn required_bytes(width: u16, height: u16, format: ColorFormat) -> Result<usize,
         .ok_or(FramebufError::SizeOverflow)
 }
 
-fn normalize_scale(scale: Fixed) -> Fixed {
-    if scale <= Fixed::ZERO {
-        Fixed::ONE
-    } else {
-        scale
-    }
-}
-
 /// Marker indicating [`FramebufSurfaceBuilder`] will allocate an owned `Vec<u8>` buffer.
 #[doc(hidden)]
 pub struct OwnedStorage;
+
+/// Zero-sized flush marker for surfaces backed by a [`PixelTransport`].
+#[doc(hidden)]
+pub struct TransportFlush;
+
+/// Internal DMA ring storage backing an asynchronous [`FramebufSurface`].
+#[doc(hidden)]
+pub struct DmaSlots<B, T: PixelTransport<B>, const N: usize> {
+    ring: TransportRing<B, T, N>,
+    drawing_slot: usize,
+    submitted_current: bool,
+    pending_regions: [PhysicalRect; 16],
+    pending_len: usize,
+    needs_redraw: bool,
+    deferred_error: Option<RenderError>,
+}
+
+impl<B, T: PixelTransport<B>, const N: usize> DmaSlots<B, T, N> {
+    fn new(bufs: [B; N], transport: T) -> Self {
+        Self {
+            ring: TransportRing::new(bufs, transport),
+            drawing_slot: 0,
+            submitted_current: false,
+            pending_regions: [PhysicalRect::EMPTY; 16],
+            pending_len: 0,
+            needs_redraw: false,
+            deferred_error: None,
+        }
+    }
+}
 
 /// Chainable builder for [`FramebufSurface`].
 ///
 /// - Created via [`FramebufSurface::builder`] for a heap-owned `Vec<u8>` buffer
 ///   (infallible `.build()`).
-/// - Created via [`FramebufSurface::from_buffer`] for a caller-owned static/DMA
-///   buffer (zero heap allocations, fallible `.build() -> Result<_, FramebufError>`).
+/// - Created via [`FramebufSurface::from_buffer`] for caller-owned storage
+///   (zero heap allocations, fallible `.build() -> Result<_, FramebufError>`).
+/// - Created via [`FramebufSurface::with_transport`] or
+///   [`FramebufSurface::ping_pong`] for zero-copy ownership-transferring DMA or
+///   scanout transports.
 #[must_use = "call build() to construct the FramebufSurface"]
 pub struct FramebufSurfaceBuilder<F, I = NoInput, S = OwnedStorage> {
     storage: S,
-    width: u16,
-    height: u16,
-    scale: Fixed,
-    format: ColorFormat,
-    redraw_strategy: RedrawStrategy,
-    headless: bool,
+    meta: SurfaceMeta,
     flush: F,
     input: I,
 }
@@ -128,7 +154,7 @@ impl<F, I, S> FramebufSurfaceBuilder<F, I, S> {
     /// Set the physical pixel format (defaults to [`ColorFormat::RGBA8888`] on
     /// [`FramebufSurface::builder`]).
     pub fn format(mut self, format: ColorFormat) -> Self {
-        self.format = format;
+        self.meta.format = format;
         self
     }
 
@@ -136,19 +162,19 @@ impl<F, I, S> FramebufSurfaceBuilder<F, I, S> {
     /// framebuffer dimensions; logical dimensions reported by `display_info()`
     /// become `(physical / scale)`.
     pub fn scale(mut self, scale: Fixed) -> Self {
-        self.scale = scale;
+        self.meta.scale = scale;
         self
     }
 
     /// Select how dirty regions are grouped before painting.
     pub fn redraw_strategy(mut self, strategy: RedrawStrategy) -> Self {
-        self.redraw_strategy = strategy;
+        self.meta.redraw_strategy = strategy;
         self
     }
 
     /// Mark whether this surface runs without a live user-facing display (`HostCapabilities.headless`).
     pub const fn headless(mut self, headless: bool) -> Self {
-        self.headless = headless;
+        self.meta.headless = headless;
         self
     }
 
@@ -156,17 +182,14 @@ impl<F, I, S> FramebufSurfaceBuilder<F, I, S> {
     pub fn input<J: InputSource>(self, input: J) -> FramebufSurfaceBuilder<F, J, S> {
         FramebufSurfaceBuilder {
             storage: self.storage,
-            width: self.width,
-            height: self.height,
-            scale: self.scale,
-            format: self.format,
-            redraw_strategy: self.redraw_strategy,
-            headless: self.headless,
+            meta: self.meta,
             flush: self.flush,
             input,
         }
     }
+}
 
+impl<F: FlushHandler, I, S> FramebufSurfaceBuilder<F, I, S> {
     /// Replace the flush callback with a fallible handler returning
     /// `Result<(), RenderError>`.
     pub fn try_flush<G>(self, flush: G) -> FramebufSurfaceBuilder<FallibleFlush<G>, I, S>
@@ -175,32 +198,48 @@ impl<F, I, S> FramebufSurfaceBuilder<F, I, S> {
     {
         FramebufSurfaceBuilder {
             storage: self.storage,
-            width: self.width,
-            height: self.height,
-            scale: self.scale,
-            format: self.format,
-            redraw_strategy: self.redraw_strategy,
-            headless: self.headless,
+            meta: self.meta,
             flush: FallibleFlush(flush),
             input: self.input,
         }
+    }
+
+    /// Override the backbuffer persistence policy reported to [`crate::app::App`].
+    pub fn persistence(mut self, persistence: BackbufferPersistence) -> Self {
+        self.meta.persistence = persistence;
+        self
+    }
+}
+
+impl<I, B, T: PixelTransport<B>> FramebufSurfaceBuilder<TransportFlush, I, DmaSlots<B, T, 1>> {
+    /// Override the backbuffer persistence policy for a single-slot transport
+    /// surface (for example [`BackbufferPersistence::DoubleBuffered`] when the
+    /// transport holds a separate front scanout buffer).
+    pub fn persistence(mut self, persistence: BackbufferPersistence) -> Self {
+        self.meta.persistence = persistence;
+        self
+    }
+}
+
+impl<I, B, T: PixelTransport<B>> FramebufSurfaceBuilder<TransportFlush, I, DmaSlots<B, T, 2>> {
+    /// Mark this two-slot transport surface as [`BackbufferPersistence::Transient`]
+    /// (for example a VSync-paced triple-buffered scanout pipeline where the
+    /// transport retains a third front buffer).
+    pub fn transient(mut self) -> Self {
+        self.meta.persistence = BackbufferPersistence::Transient;
+        self
     }
 }
 
 impl<F: FlushHandler, I: InputSource> FramebufSurfaceBuilder<F, I, OwnedStorage> {
     /// Allocate the owned `Vec<u8>` backing buffer and construct the surface.
     pub fn build(self) -> FramebufSurface<F, I, Vec<u8>> {
-        let len = required_bytes(self.width, self.height, self.format)
+        let len = required_bytes(self.meta.width, self.meta.height, self.meta.format)
             .expect("framebuffer dimensions exceed addressable memory");
         let buf = alloc::vec![0u8; len];
         FramebufSurface {
             buf,
-            width: self.width,
-            height: self.height,
-            scale: normalize_scale(self.scale),
-            format: self.format,
-            redraw_strategy: self.redraw_strategy,
-            headless: self.headless,
+            meta: self.meta.normalized(),
             flush_cb: self.flush,
             input: self.input,
         }
@@ -213,19 +252,42 @@ impl<F: FlushHandler, I: InputSource, S: AsRef<[u8]> + AsMut<[u8]>>
     /// Validate that the borrowed/external buffer is large enough and construct
     /// the surface without heap allocation.
     pub fn build(self) -> Result<FramebufSurface<F, I, S>, FramebufError> {
-        let required = required_bytes(self.width, self.height, self.format)?;
+        if self.meta.width == 0 || self.meta.height == 0 {
+            return Err(FramebufError::ZeroDimensions);
+        }
+        let required = required_bytes(self.meta.width, self.meta.height, self.meta.format)?;
         let actual = self.storage.as_ref().len();
         if actual < required {
             return Err(FramebufError::BufferTooSmall { required, actual });
         }
         Ok(FramebufSurface {
             buf: self.storage,
-            width: self.width,
-            height: self.height,
-            scale: normalize_scale(self.scale),
-            format: self.format,
-            redraw_strategy: self.redraw_strategy,
-            headless: self.headless,
+            meta: self.meta.normalized(),
+            flush_cb: self.flush,
+            input: self.input,
+        })
+    }
+}
+
+impl<I: InputSource, B, T: PixelTransport<B>, const N: usize>
+    FramebufSurfaceBuilder<TransportFlush, I, DmaSlots<B, T, N>>
+{
+    /// Validate dimensions and transport buffer capacity, then construct the
+    /// asynchronous DMA/scanout framebuffer surface with zero heap allocations.
+    pub fn build(
+        self,
+    ) -> Result<FramebufSurface<TransportFlush, I, DmaSlots<B, T, N>>, FramebufError> {
+        if self.meta.width == 0 || self.meta.height == 0 {
+            return Err(FramebufError::ZeroDimensions);
+        }
+        let required = required_bytes(self.meta.width, self.meta.height, self.meta.format)?;
+        let actual = self.storage.ring.capacity_bytes();
+        if actual < required {
+            return Err(FramebufError::BufferTooSmall { required, actual });
+        }
+        Ok(FramebufSurface {
+            buf: self.storage,
+            meta: self.meta.normalized(),
             flush_cb: self.flush,
             input: self.input,
         })
@@ -233,19 +295,16 @@ impl<F: FlushHandler, I: InputSource, S: AsRef<[u8]> + AsMut<[u8]>>
 }
 
 /// CPU-accessible framebuffer surface with pluggable storage (`Vec<u8>` by
-/// default, or any `&mut [u8]` / `[u8; N]` / `Box<[u8]>` via
-/// [`FramebufSurface::from_buffer`]), flush callback, and optional input source.
+/// default, caller-owned `&mut [u8]` / `[u8; N]` / `Box<[u8]>` via
+/// [`FramebufSurface::from_buffer`], or zero-copy [`PixelTransport`] DMA slots
+/// via [`FramebufSurface::with_transport`] / [`FramebufSurface::ping_pong`]),
+/// flush callback or transport, and optional input source.
 ///
 /// `width` / `height` are the **physical** framebuffer dimensions; HiDPI is
 /// opt-in via [`FramebufSurfaceBuilder::scale`].
 pub struct FramebufSurface<F, I = NoInput, S = Vec<u8>> {
     buf: S,
-    width: u16,
-    height: u16,
-    scale: Fixed,
-    format: ColorFormat,
-    redraw_strategy: RedrawStrategy,
-    headless: bool,
+    meta: SurfaceMeta,
     flush_cb: F,
     input: I,
 }
@@ -269,19 +328,19 @@ impl<F: FnMut(&[u8], PhysicalRect)> FramebufSurface<F> {
     pub fn builder(physical_w: u16, physical_h: u16, flush_cb: F) -> FramebufSurfaceBuilder<F> {
         FramebufSurfaceBuilder {
             storage: OwnedStorage,
-            width: physical_w,
-            height: physical_h,
-            scale: Fixed::ONE,
-            format: ColorFormat::RGBA8888,
-            redraw_strategy: RedrawStrategy::Adaptive,
-            headless: false,
+            meta: SurfaceMeta::new(
+                physical_w,
+                physical_h,
+                ColorFormat::RGBA8888,
+                BackbufferPersistence::Persistent,
+            ),
             flush: flush_cb,
             input: NoInput,
         }
     }
 
     /// Start configuring a zero-heap framebuffer backed by caller-owned storage
-    /// (such as a static DMA slice `&'a mut [u8]` or inline `[u8; N]`).
+    /// (such as a static slice `&'a mut [u8]` or inline `[u8; N]`).
     pub fn from_buffer<S: AsRef<[u8]> + AsMut<[u8]>>(
         storage: S,
         physical_w: u16,
@@ -291,13 +350,71 @@ impl<F: FnMut(&[u8], PhysicalRect)> FramebufSurface<F> {
     ) -> FramebufSurfaceBuilder<F, NoInput, S> {
         FramebufSurfaceBuilder {
             storage,
-            width: physical_w,
-            height: physical_h,
-            scale: Fixed::ONE,
-            format,
-            redraw_strategy: RedrawStrategy::Adaptive,
-            headless: false,
+            meta: SurfaceMeta::new(
+                physical_w,
+                physical_h,
+                format,
+                BackbufferPersistence::Persistent,
+            ),
             flush: flush_cb,
+            input: NoInput,
+        }
+    }
+}
+
+impl<B, T: PixelTransport<B>> FramebufSurface<TransportFlush, NoInput, DmaSlots<B, T, 1>> {
+    /// Start configuring a single-buffer zero-copy DMA or scanout framebuffer
+    /// surface backed by a [`PixelTransport`].
+    ///
+    /// Defaults to [`BackbufferPersistence::Persistent`]; call
+    /// `.persistence(BackbufferPersistence::DoubleBuffered)` when `transport`
+    /// owns a second front scanout buffer.
+    pub fn with_transport(
+        buf: B,
+        physical_w: u16,
+        physical_h: u16,
+        format: ColorFormat,
+        transport: T,
+    ) -> FramebufSurfaceBuilder<TransportFlush, NoInput, DmaSlots<B, T, 1>> {
+        FramebufSurfaceBuilder {
+            storage: DmaSlots::new([buf], transport),
+            meta: SurfaceMeta::new(
+                physical_w,
+                physical_h,
+                format,
+                BackbufferPersistence::Persistent,
+            ),
+            flush: TransportFlush,
+            input: NoInput,
+        }
+    }
+}
+
+impl<B, T: PixelTransport<B>> FramebufSurface<TransportFlush, NoInput, DmaSlots<B, T, 2>> {
+    /// Start configuring a double-buffered ping-pong zero-copy DMA or scanout
+    /// framebuffer surface backed by a [`PixelTransport`].
+    ///
+    /// Defaults to [`BackbufferPersistence::DoubleBuffered`] (buffer age 2),
+    /// overlapping CPU rendering of frame `N + 1` with hardware transfer of
+    /// frame `N` without copying between slots. Call `.transient()` if the
+    /// transport owns a third front buffer for VSync-paced triple buffering.
+    pub fn ping_pong(
+        buf_a: B,
+        buf_b: B,
+        physical_w: u16,
+        physical_h: u16,
+        format: ColorFormat,
+        transport: T,
+    ) -> FramebufSurfaceBuilder<TransportFlush, NoInput, DmaSlots<B, T, 2>> {
+        FramebufSurfaceBuilder {
+            storage: DmaSlots::new([buf_a, buf_b], transport),
+            meta: SurfaceMeta::new(
+                physical_w,
+                physical_h,
+                format,
+                BackbufferPersistence::DoubleBuffered,
+            ),
+            flush: TransportFlush,
             input: NoInput,
         }
     }
@@ -306,24 +423,49 @@ impl<F: FnMut(&[u8], PhysicalRect)> FramebufSurface<F> {
 impl<F, I> FramebufSurface<F, I, Vec<u8>> {
     /// Resize the owned physical backing framebuffer. No-op when dimensions match.
     pub fn resize(&mut self, physical_w: u16, physical_h: u16) {
-        if self.width == physical_w && self.height == physical_h {
+        if self.meta.width == physical_w && self.meta.height == physical_h {
             return;
         }
-        let len = required_bytes(physical_w, physical_h, self.format)
+        let len = required_bytes(physical_w, physical_h, self.meta.format)
             .expect("framebuffer dimensions exceed addressable memory");
         self.buf.clear();
         self.buf.resize(len, 0);
-        self.width = physical_w;
-        self.height = physical_h;
+        self.meta.width = physical_w;
+        self.meta.height = physical_h;
     }
 }
 
 impl<F, I, S: AsRef<[u8]>> FramebufSurface<F, I, S> {
     /// Borrow the active physical pixel bytes (`width * height * bytes_per_pixel`).
     pub fn pixels(&self) -> &[u8] {
-        let len =
-            usize::from(self.width) * usize::from(self.height) * self.format.bytes_per_pixel();
+        let len = self.meta.frame_bytes();
         &self.buf.as_ref()[..len]
+    }
+}
+
+impl<I, B, T: PixelTransport<B>, const N: usize>
+    FramebufSurface<TransportFlush, I, DmaSlots<B, T, N>>
+{
+    /// Wait for any in-flight hardware transfer to finish and return the first
+    /// pending transport error, if any.
+    ///
+    /// Always drains active hardware transfers before returning so the bus and
+    /// chip-select are guaranteed idle when this call finishes.
+    pub fn wait_idle(&mut self) -> Result<(), RenderError> {
+        let drain = self.buf.ring.drain_active();
+        if drain.is_err() {
+            self.buf.needs_redraw = true;
+        }
+        match self.buf.deferred_error.take() {
+            Some(err) => Err(err),
+            None => drain,
+        }
+    }
+
+    /// Borrow the underlying [`PixelTransport`].
+    #[inline]
+    pub const fn transport(&self) -> &T {
+        self.buf.ring.transport()
     }
 }
 
@@ -337,26 +479,29 @@ impl<F: FlushHandler, I: InputSource, S: AsRef<[u8]> + AsMut<[u8]>> DefaultRende
     }
 }
 
+impl<I: InputSource, B, T: PixelTransport<B>, const N: usize> DefaultRenderer
+    for FramebufSurface<TransportFlush, I, DmaSlots<B, T, N>>
+{
+    type Factory = SwRendererFactory;
+
+    fn default_renderer(&self) -> Self::Factory {
+        SwRendererFactory::platform_default()
+    }
+}
+
 impl<F: FlushHandler, I: InputSource, S: AsRef<[u8]> + AsMut<[u8]>> Surface
     for FramebufSurface<F, I, S>
 {
     fn display_info(&self) -> DisplayInfo {
-        let (lw, lh) = logical_from_physical(self.width, self.height, self.scale);
-        DisplayInfo {
-            width: lw,
-            height: lh,
-            scale: self.scale,
-            format: self.format,
-        }
+        self.meta.display_info()
     }
 
     fn physical_size(&self) -> (u32, u32) {
-        (self.width as u32, self.height as u32)
+        self.meta.physical_size()
     }
 
     fn flush(&mut self, area: PhysicalRect) -> Result<(), RenderError> {
-        let len =
-            usize::from(self.width) * usize::from(self.height) * self.format.bytes_per_pixel();
+        let len = self.meta.frame_bytes();
         self.flush_cb.flush(&self.buf.as_ref()[..len], area)
     }
 
@@ -364,15 +509,16 @@ impl<F: FlushHandler, I: InputSource, S: AsRef<[u8]> + AsMut<[u8]>> Surface
         self.input.poll()
     }
 
+    fn persistence(&self) -> BackbufferPersistence {
+        self.meta.persistence
+    }
+
     fn redraw_strategy(&self) -> RedrawStrategy {
-        self.redraw_strategy
+        self.meta.redraw_strategy
     }
 
     fn host_capabilities(&self) -> HostCapabilities {
-        HostCapabilities {
-            headless: self.headless,
-            ..HostCapabilities::default()
-        }
+        self.meta.host_capabilities()
     }
 }
 
@@ -380,15 +526,181 @@ impl<F: FlushHandler, I: InputSource, S: AsRef<[u8]> + AsMut<[u8]>> FramebufferA
     for FramebufSurface<F, I, S>
 {
     fn framebuffer(&mut self) -> Texture<'_> {
-        let len =
-            usize::from(self.width) * usize::from(self.height) * self.format.bytes_per_pixel();
+        let len = self.meta.frame_bytes();
         Texture::new(
             &mut self.buf.as_mut()[..len],
-            self.width,
-            self.height,
-            self.format,
+            self.meta.width,
+            self.meta.height,
+            self.meta.format,
         )
         .expect("valid pixel storage")
+    }
+}
+
+impl<I: InputSource, B, T: PixelTransport<B>, const N: usize> Surface
+    for FramebufSurface<TransportFlush, I, DmaSlots<B, T, N>>
+{
+    fn display_info(&self) -> DisplayInfo {
+        self.meta.display_info()
+    }
+
+    fn physical_size(&self) -> (u32, u32) {
+        self.meta.physical_size()
+    }
+
+    fn begin_flush(&mut self) -> Result<(), RenderError> {
+        if let Some(err) = self.buf.deferred_error.take() {
+            return Err(err);
+        }
+        if self.buf.ring.has_checked_out() {
+            return Err(RenderError::InvalidScope);
+        }
+        let next_slot = if self.buf.submitted_current {
+            (self.buf.drawing_slot + 1) % N
+        } else {
+            self.buf.drawing_slot
+        };
+        let frame_bytes = self.meta.frame_bytes();
+        if let Err(err) = self.buf.ring.begin_slot(next_slot, frame_bytes) {
+            self.buf.needs_redraw = true;
+            return Err(err);
+        }
+        self.buf.drawing_slot = next_slot;
+        self.buf.submitted_current = false;
+        self.buf.pending_len = 0;
+        Ok(())
+    }
+
+    fn flush(&mut self, area: PhysicalRect) -> Result<(), RenderError> {
+        if !self.buf.ring.is_slot_checked_out(self.buf.drawing_slot) {
+            return Err(RenderError::InvalidScope);
+        }
+        let screen = PhysicalRect::from_size(self.meta.width, self.meta.height);
+        let Some(clipped) = area.intersection(screen) else {
+            return Ok(());
+        };
+        if self.buf.pending_len < self.buf.pending_regions.len() {
+            self.buf.pending_regions[self.buf.pending_len] = clipped;
+            self.buf.pending_len += 1;
+        } else {
+            let mut merged = clipped;
+            for &rect in &self.buf.pending_regions[..self.buf.pending_len] {
+                merged = merged.union(rect);
+            }
+            self.buf.pending_regions[0] = merged;
+            self.buf.pending_len = 1;
+        }
+        Ok(())
+    }
+
+    fn end_flush(&mut self) -> Result<(), RenderError> {
+        if !self.buf.ring.is_slot_checked_out(self.buf.drawing_slot) {
+            return Err(RenderError::InvalidScope);
+        }
+        if self.buf.pending_len == 0 {
+            self.buf.ring.release_checked_out(self.buf.drawing_slot);
+            return Ok(());
+        }
+        let buffer_rect = PhysicalRect::from_size(self.meta.width, self.meta.height);
+        let stride_bytes = usize::from(self.meta.width) * self.meta.format.bytes_per_pixel();
+        let frame = TransferFrame::new(
+            self.meta.format,
+            buffer_rect,
+            stride_bytes,
+            &self.buf.pending_regions[..self.buf.pending_len],
+        );
+        let res = self.buf.ring.submit(self.buf.drawing_slot, None, frame);
+        self.buf.pending_len = 0;
+        match res {
+            Ok(()) => {
+                self.buf.submitted_current = true;
+                self.buf.needs_redraw = false;
+                Ok(())
+            }
+            Err(err) => {
+                self.buf.needs_redraw = true;
+                Err(err)
+            }
+        }
+    }
+
+    fn abort_flush(&mut self) {
+        self.buf.pending_len = 0;
+        self.buf.ring.release_checked_out(self.buf.drawing_slot);
+    }
+
+    fn frame_end(&mut self) -> Result<(), RenderError> {
+        match self.buf.ring.poll_done() {
+            Ok(_) => Ok(()),
+            Err(err) => {
+                self.buf.needs_redraw = true;
+                self.buf.deferred_error.get_or_insert(err);
+                Err(err)
+            }
+        }
+    }
+
+    fn poll_event(&mut self) -> Option<InputEvent> {
+        self.input.poll()
+    }
+
+    fn persistence(&self) -> BackbufferPersistence {
+        self.meta.persistence
+    }
+
+    fn redraw_strategy(&self) -> RedrawStrategy {
+        self.meta.redraw_strategy
+    }
+
+    fn needs_redraw(&self) -> bool {
+        self.buf.needs_redraw
+    }
+
+    fn buffer_count(&self) -> usize {
+        1
+    }
+
+    fn host_capabilities(&self) -> HostCapabilities {
+        self.meta.host_capabilities()
+    }
+}
+
+impl<I: InputSource, B, T: PixelTransport<B>, const N: usize> FramebufferAccess
+    for FramebufSurface<TransportFlush, I, DmaSlots<B, T, N>>
+{
+    fn framebuffer(&mut self) -> Texture<'_> {
+        let len = self.meta.frame_bytes();
+        let (bytes, drain_err) = self
+            .buf
+            .ring
+            .slot_slice_mut(self.buf.drawing_slot, len)
+            .expect("DMA framebuffer slot unavailable");
+        if let Some(err) = drain_err {
+            self.buf.needs_redraw = true;
+            self.buf.deferred_error.get_or_insert(err);
+        }
+        Texture::new(bytes, self.meta.width, self.meta.height, self.meta.format)
+            .expect("valid pixel storage")
+    }
+
+    fn try_framebuffer(&mut self) -> Result<Texture<'_>, RenderError> {
+        let len = self.meta.frame_bytes();
+        let (bytes, drain_err) = self.buf.ring.slot_slice_mut(self.buf.drawing_slot, len)?;
+        if let Some(err) = drain_err {
+            self.buf.needs_redraw = true;
+            return Err(err);
+        }
+        Texture::new(bytes, self.meta.width, self.meta.height, self.meta.format)
+    }
+
+    fn all_buffers(&mut self) -> Vec<Texture<'_>> {
+        if self.buf.ring.has_active_transfer() {
+            return Vec::new();
+        }
+        match self.try_framebuffer() {
+            Ok(tex) => alloc::vec![tex],
+            Err(_) => Vec::new(),
+        }
     }
 }
 

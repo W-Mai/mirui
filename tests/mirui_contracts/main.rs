@@ -40,6 +40,9 @@ fn mirui_compile_contracts() {
     cases.compile_fail("tests/query_borrow_contracts/*.rs");
     cases.compile_fail("tests/view_query_contracts/*.rs");
 
+    // Surface DMA transport typestate contracts
+    cases.compile_fail("tests/surface_transport_contracts/*.rs");
+
     // ui! macro diagnostic snapshots
     cases.compile_fail("tests/ui_diagnostics_fail/*.rs");
 }

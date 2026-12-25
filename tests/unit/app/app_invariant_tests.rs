@@ -64,7 +64,7 @@ fn frame_cache_registry_includes_factory_owned_caches() {
         software: SwRendererFactory,
         cache: LruCache<u32, u32>,
     }
-    impl<B: FramebufferAccess> RendererFactory<B> for CachedFactory {
+    impl<B: FramebufferAccess> crate::render::FullFrameFactory<B> for CachedFactory {
         type Renderer<'a>
             = crate::render::SwRenderer<'a>
         where
@@ -72,6 +72,46 @@ fn frame_cache_registry_includes_factory_owned_caches() {
 
         fn make<'a>(&'a mut self, backend: &'a mut B, viewport: &Viewport) -> Self::Renderer<'a> {
             self.software.make(backend, viewport)
+        }
+    }
+    impl<B: FramebufferAccess> RendererFactory<B> for CachedFactory {
+        fn supports_scroll_blit(&self) -> bool {
+            true
+        }
+
+        fn present_frame(
+            &mut self,
+            flush: crate::render::ActiveFlush<'_, B>,
+            viewport: &Viewport,
+            plan: &crate::ui::dirty::DirtyRegions,
+            physical: &[PhysicalRect],
+            clock_ns: Option<fn() -> u64>,
+            paint: &mut crate::render::FramePaintContext<'_>,
+        ) -> Result<crate::render::PresentTimings, crate::render::PresentError> {
+            crate::render::present_full_frame(
+                self, flush, viewport, plan, physical, clock_ns, paint,
+            )
+        }
+
+        fn snapshot_frame<R>(
+            &mut self,
+            flush: crate::render::ActiveFlush<'_, B>,
+            viewport: &Viewport,
+            plan: &crate::ui::dirty::DirtyRegions,
+            area: PhysicalRect,
+            clock_ns: Option<fn() -> u64>,
+            paint: &mut crate::render::FramePaintContext<'_>,
+            readback: impl FnOnce(&mut dyn Renderer, &Viewport) -> Result<R, crate::render::RenderError>,
+        ) -> Result<
+            (
+                crate::render::PresentTimings,
+                Result<R, crate::render::RenderError>,
+            ),
+            crate::render::PresentError,
+        > {
+            crate::render::snapshot_full_frame(
+                self, flush, viewport, plan, area, clock_ns, paint, readback,
+            )
         }
 
         fn visit_caches(&self, visit: &mut dyn FnMut(&'static str, &dyn CacheInspect)) {
@@ -772,7 +812,7 @@ struct FailingScratchFactory {
     requested_runs: usize,
 }
 
-impl<B: FramebufferAccess> RendererFactory<B> for FailingScratchFactory {
+impl<B: FramebufferAccess> crate::render::FullFrameFactory<B> for FailingScratchFactory {
     type Renderer<'a>
         = crate::render::backends::sw::SwRenderer<'a>
     where
@@ -785,6 +825,48 @@ impl<B: FramebufferAccess> RendererFactory<B> for FailingScratchFactory {
         viewport: &crate::types::Viewport,
     ) -> Self::Renderer<'a> {
         self.software.make(backend, viewport)
+    }
+}
+
+impl<B: FramebufferAccess> RendererFactory<B> for FailingScratchFactory {
+    fn supports_scroll_blit(&self) -> bool {
+        true
+    }
+
+    fn present_frame(
+        &mut self,
+        flush: crate::render::ActiveFlush<'_, B>,
+        viewport: &crate::types::Viewport,
+        plan: &crate::ui::dirty::DirtyRegions,
+        physical: &[PhysicalRect],
+        clock_ns: Option<fn() -> u64>,
+        paint: &mut crate::render::FramePaintContext<'_>,
+    ) -> Result<crate::render::PresentTimings, crate::render::PresentError> {
+        crate::render::present_full_frame(self, flush, viewport, plan, physical, clock_ns, paint)
+    }
+
+    fn snapshot_frame<R>(
+        &mut self,
+        flush: crate::render::ActiveFlush<'_, B>,
+        viewport: &crate::types::Viewport,
+        plan: &crate::ui::dirty::DirtyRegions,
+        area: PhysicalRect,
+        clock_ns: Option<fn() -> u64>,
+        paint: &mut crate::render::FramePaintContext<'_>,
+        readback: impl FnOnce(
+            &mut dyn Renderer,
+            &crate::types::Viewport,
+        ) -> Result<R, crate::render::RenderError>,
+    ) -> Result<
+        (
+            crate::render::PresentTimings,
+            Result<R, crate::render::RenderError>,
+        ),
+        crate::render::PresentError,
+    > {
+        crate::render::snapshot_full_frame(
+            self, flush, viewport, plan, area, clock_ns, paint, readback,
+        )
     }
 
     fn prepare_text_raster_scratch(

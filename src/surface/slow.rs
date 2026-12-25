@@ -3,8 +3,8 @@
 //! host. `std` only — bare metal has no `thread::sleep`.
 
 use super::{
-    BackbufferPersistence, DisplayInfo, FramebufferAccess, HostCapabilities, InputEvent,
-    SafeAreaInsets, Surface,
+    BackbufferPersistence, BandAccess, BandBuffer, DisplayInfo, FramebufferAccess,
+    HostCapabilities, InputEvent, SafeAreaInsets, Surface,
 };
 use crate::render::texture::Texture;
 use crate::types::{PhysicalRect, Rect, Viewport};
@@ -43,13 +43,27 @@ impl<S: Surface> SlowSurface<S> {
     pub fn inner_mut(&mut self) -> &mut S {
         &mut self.inner
     }
+
+    fn sleep_for_area(&self, area: PhysicalRect) {
+        let w = u64::from(area.width());
+        let h = u64::from(area.height());
+        let pixel_count = w.saturating_mul(h);
+        let sleep_ns = pixel_count.saturating_mul(self.ns_per_pixel as u64);
+        if sleep_ns > 0 {
+            std::thread::sleep(Duration::from_nanos(sleep_ns));
+        }
+    }
 }
 
-impl<S: FramebufferAccess> crate::render::factory::DefaultRenderer for SlowSurface<S> {
-    type Factory = crate::render::factory::SwRendererFactory;
+impl<S> crate::render::factory::DefaultRenderer for SlowSurface<S>
+where
+    S: crate::render::factory::DefaultRenderer,
+    S::Factory: crate::render::factory::RendererFactory<Self>,
+{
+    type Factory = S::Factory;
 
     fn default_renderer(&self) -> Self::Factory {
-        crate::render::factory::SwRendererFactory::platform_default()
+        self.inner.default_renderer()
     }
 }
 
@@ -92,13 +106,7 @@ impl<S: Surface> Surface for SlowSurface<S> {
         // `area` is in physical pixels (`App::render_dirty` did the
         // logical→physical conversion), so w*h matches the byte
         // stream size the real backend would push.
-        let w = u64::from(area.width());
-        let h = u64::from(area.height());
-        let pixel_count = w.saturating_mul(h);
-        let sleep_ns = pixel_count.saturating_mul(self.ns_per_pixel as u64);
-        if sleep_ns > 0 {
-            std::thread::sleep(Duration::from_nanos(sleep_ns));
-        }
+        self.sleep_for_area(area);
         self.inner.flush(area)
     }
 
@@ -170,8 +178,34 @@ impl<S: FramebufferAccess> FramebufferAccess for SlowSurface<S> {
         self.inner.framebuffer()
     }
 
+    fn try_framebuffer(&mut self) -> Result<Texture<'_>, crate::render::RenderError> {
+        self.inner.try_framebuffer()
+    }
+
     fn all_buffers(&mut self) -> alloc::vec::Vec<Texture<'_>> {
         self.inner.all_buffers()
+    }
+}
+
+impl<S: BandAccess> BandAccess for SlowSurface<S> {
+    fn band_capacity_pixels(&self) -> usize {
+        self.inner.band_capacity_pixels()
+    }
+
+    fn acquire_band(
+        &mut self,
+        area: PhysicalRect,
+    ) -> Result<BandBuffer<'_>, crate::render::RenderError> {
+        self.inner.acquire_band(area)
+    }
+
+    fn submit_band(
+        &mut self,
+        slot: usize,
+        area: PhysicalRect,
+    ) -> Result<(), crate::render::RenderError> {
+        self.sleep_for_area(area);
+        self.inner.submit_band(slot, area)
     }
 }
 

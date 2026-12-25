@@ -7,7 +7,10 @@
 use alloc::vec::Vec;
 
 use mirui::render::command::{CompositeMode, DrawCommand};
-use mirui::render::factory::{DefaultRenderer, RendererFactory, SwRendererFactory};
+use mirui::render::factory::{
+    ActiveFlush, DefaultRenderer, FramePaintContext, FullFrameFactory, PresentError,
+    PresentTimings, RendererFactory, SwRendererFactory, present_full_frame, snapshot_full_frame,
+};
 use mirui::render::renderer::{DrawRequest, RenderRoute, Renderer};
 use mirui::render::texture::{ColorFormat, Texture};
 use mirui::render::{PreparedDraw, RenderEngine, RenderError, SwQuality, SwRenderer};
@@ -614,7 +617,7 @@ impl BenchRendererFactory {
     }
 }
 
-impl<B: FramebufferAccess> RendererFactory<B> for BenchRendererFactory {
+impl<B: FramebufferAccess> FullFrameFactory<B> for BenchRendererFactory {
     type Renderer<'a>
         = BenchHybridRenderer<SwRenderer<'a>, BenchPixelEngine>
     where
@@ -626,8 +629,65 @@ impl<B: FramebufferAccess> RendererFactory<B> for BenchRendererFactory {
         BenchHybridRenderer::new(sw, BenchPixelEngine::new(self.accel))
     }
 
+    fn try_make<'a>(
+        &'a mut self,
+        backend: &'a mut B,
+        transform: &Viewport,
+    ) -> Result<Self::Renderer<'a>, RenderError> {
+        let sw = self.sw.try_make(backend, transform)?;
+        Ok(BenchHybridRenderer::new(
+            sw,
+            BenchPixelEngine::new(self.accel),
+        ))
+    }
+}
+
+impl<B: FramebufferAccess> RendererFactory<B> for BenchRendererFactory {
     fn supports_projective(&self) -> Option<bool> {
         <SwRendererFactory as RendererFactory<B>>::supports_projective(&self.sw)
+    }
+
+    fn supports_scroll_blit(&self) -> bool {
+        true
+    }
+
+    fn mirror_buffers(
+        &mut self,
+        backend: &mut B,
+        plan: &mirui::ui::dirty::DirtyRegions,
+        redraw: &[PhysicalRect],
+        transform: &Viewport,
+    ) -> Result<(), RenderError> {
+        self.sw.mirror_buffers(backend, plan, redraw, transform)
+    }
+
+    fn present_frame(
+        &mut self,
+        flush: ActiveFlush<'_, B>,
+        viewport: &Viewport,
+        plan: &mirui::ui::dirty::DirtyRegions,
+        physical: &[PhysicalRect],
+        clock_ns: Option<fn() -> u64>,
+        paint: &mut FramePaintContext<'_>,
+    ) -> Result<PresentTimings, PresentError> {
+        present_full_frame(self, flush, viewport, plan, physical, clock_ns, paint)
+    }
+
+    fn snapshot_frame<R>(
+        &mut self,
+        flush: ActiveFlush<'_, B>,
+        viewport: &Viewport,
+        plan: &mirui::ui::dirty::DirtyRegions,
+        area: PhysicalRect,
+        clock_ns: Option<fn() -> u64>,
+        paint: &mut FramePaintContext<'_>,
+        readback: impl FnOnce(&mut dyn Renderer, &Viewport) -> Result<R, RenderError>,
+    ) -> Result<(PresentTimings, Result<R, RenderError>), PresentError> {
+        snapshot_full_frame(self, flush, viewport, plan, area, clock_ns, paint, readback)
+    }
+
+    fn trim_memory(&mut self) {
+        <SwRendererFactory as RendererFactory<B>>::trim_memory(&mut self.sw);
     }
 }
 

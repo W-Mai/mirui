@@ -59,7 +59,7 @@ impl HybridFactory {
     }
 }
 
-impl<B: mirui::surface::FramebufferAccess> RendererFactory<B> for HybridFactory {
+impl<B: mirui::surface::FramebufferAccess> mirui::render::FullFrameFactory<B> for HybridFactory {
     type Renderer<'a>
         = Hybrid<SwRenderer<'a>, Logging>
     where
@@ -74,6 +74,44 @@ impl<B: mirui::surface::FramebufferAccess> RendererFactory<B> for HybridFactory 
             calls: Rc::clone(&self.calls),
         };
         Hybrid::new(sw, gpu)
+    }
+}
+
+impl<B: mirui::surface::FramebufferAccess> RendererFactory<B> for HybridFactory {
+    fn present_frame(
+        &mut self,
+        flush: mirui::render::ActiveFlush<'_, B>,
+        viewport: &Viewport,
+        plan: &mirui::ui::dirty::DirtyRegions,
+        physical: &[PhysicalRect],
+        clock_ns: Option<fn() -> u64>,
+        paint: &mut mirui::render::FramePaintContext<'_>,
+    ) -> Result<mirui::render::PresentTimings, mirui::render::PresentError> {
+        mirui::render::present_full_frame(self, flush, viewport, plan, physical, clock_ns, paint)
+    }
+
+    fn snapshot_frame<R>(
+        &mut self,
+        flush: mirui::render::ActiveFlush<'_, B>,
+        viewport: &Viewport,
+        plan: &mirui::ui::dirty::DirtyRegions,
+        area: PhysicalRect,
+        clock_ns: Option<fn() -> u64>,
+        paint: &mut mirui::render::FramePaintContext<'_>,
+        readback: impl FnOnce(
+            &mut dyn mirui::render::Renderer,
+            &Viewport,
+        ) -> Result<R, mirui::render::RenderError>,
+    ) -> Result<
+        (
+            mirui::render::PresentTimings,
+            Result<R, mirui::render::RenderError>,
+        ),
+        mirui::render::PresentError,
+    > {
+        mirui::render::snapshot_full_frame(
+            self, flush, viewport, plan, area, clock_ns, paint, readback,
+        )
     }
 }
 

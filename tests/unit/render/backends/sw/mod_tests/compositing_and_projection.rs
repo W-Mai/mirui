@@ -1063,7 +1063,7 @@ fn affine_line_and_border_match_stroked_paths() {
 }
 #[test]
 fn affine_factory_preserves_quads_and_rejects_projection_before_writes() {
-    use crate::render::{RendererFactory, SwRendererFactory};
+    use crate::render::{FullFrameFactory, SwRendererFactory};
     use crate::surface::framebuf::FramebufSurface;
 
     let mut surface = FramebufSurface::new(24, 24, |_, _| {});

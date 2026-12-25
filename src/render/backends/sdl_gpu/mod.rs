@@ -38,7 +38,11 @@ use self::texture_cache::TextureCache;
 use crate::render::PlaneRequirements;
 use crate::render::canvas::{Canvas, Paint};
 use crate::render::command::{CompositeMode, DrawCommand};
-use crate::render::factory::{DefaultRenderer, ProjectiveFallbackSurface, RendererFactory};
+use crate::render::factory::{
+    ActiveFlush, DefaultRenderer, FramePaintContext, FullFrameFactory, PresentError,
+    PresentTimings, ProjectiveFallbackSurface, RendererFactory, present_full_frame,
+    snapshot_full_frame,
+};
 use crate::render::path::Path;
 use crate::render::projective_fallback::{ProjectiveFallback, ProjectiveFallbackPlan};
 use crate::render::raster::{StrokeScratch, StrokeSpec};
@@ -1071,7 +1075,7 @@ impl Default for SdlGpuRendererFactory<Box<[u8]>> {
     }
 }
 
-impl<S: AsRef<[u8]> + AsMut<[u8]>> RendererFactory<SdlGpuSurface> for SdlGpuRendererFactory<S> {
+impl<S: AsRef<[u8]> + AsMut<[u8]>> FullFrameFactory<SdlGpuSurface> for SdlGpuRendererFactory<S> {
     type Renderer<'a>
         = SdlGpuRenderer<'a, S>
     where
@@ -1116,6 +1120,33 @@ impl<S: AsRef<[u8]> + AsMut<[u8]>> RendererFactory<SdlGpuSurface> for SdlGpuRend
             physical_clip: None,
             native_target: backend.device.persistent_frame_active(),
         }
+    }
+}
+
+impl<S: AsRef<[u8]> + AsMut<[u8]>> RendererFactory<SdlGpuSurface> for SdlGpuRendererFactory<S> {
+    fn present_frame(
+        &mut self,
+        flush: ActiveFlush<'_, SdlGpuSurface>,
+        viewport: &Viewport,
+        plan: &crate::ui::dirty::DirtyRegions,
+        physical: &[PhysicalRect],
+        clock_ns: Option<fn() -> u64>,
+        paint: &mut FramePaintContext<'_>,
+    ) -> Result<PresentTimings, PresentError> {
+        present_full_frame(self, flush, viewport, plan, physical, clock_ns, paint)
+    }
+
+    fn snapshot_frame<R>(
+        &mut self,
+        flush: ActiveFlush<'_, SdlGpuSurface>,
+        viewport: &Viewport,
+        plan: &crate::ui::dirty::DirtyRegions,
+        area: PhysicalRect,
+        clock_ns: Option<fn() -> u64>,
+        paint: &mut FramePaintContext<'_>,
+        readback: impl FnOnce(&mut dyn Renderer, &Viewport) -> Result<R, RenderError>,
+    ) -> Result<(PresentTimings, Result<R, RenderError>), PresentError> {
+        snapshot_full_frame(self, flush, viewport, plan, area, clock_ns, paint, readback)
     }
 
     fn trim_memory(&mut self) {

@@ -23,7 +23,10 @@ use crate::render::backends::web_raster_budget::{
 };
 use crate::render::canvas::{Canvas, Paint};
 use crate::render::command::{CompositeMode, DrawCommand};
-use crate::render::factory::RendererFactory;
+use crate::render::factory::{
+    ActiveFlush, FramePaintContext, FullFrameFactory, PresentError, PresentTimings,
+    RendererFactory, present_full_frame, snapshot_full_frame,
+};
 use crate::render::path::{Path, PathCmd};
 use crate::render::projective_fallback::{ProjectiveFallback, ProjectiveFallbackPlan};
 use crate::render::raster::{LineCap, LineJoin};
@@ -383,7 +386,7 @@ impl Default for WebCanvasRendererFactory<Box<[u8]>> {
     }
 }
 
-impl<S: AsRef<[u8]> + AsMut<[u8]>> RendererFactory<WebCanvasSurface>
+impl<S: AsRef<[u8]> + AsMut<[u8]>> FullFrameFactory<WebCanvasSurface>
     for WebCanvasRendererFactory<S>
 {
     type Renderer<'a>
@@ -406,6 +409,35 @@ impl<S: AsRef<[u8]> + AsMut<[u8]>> RendererFactory<WebCanvasSurface>
             known_transform: None,
             current_text_run: None,
         }
+    }
+}
+
+impl<S: AsRef<[u8]> + AsMut<[u8]>> RendererFactory<WebCanvasSurface>
+    for WebCanvasRendererFactory<S>
+{
+    fn present_frame(
+        &mut self,
+        flush: ActiveFlush<'_, WebCanvasSurface>,
+        viewport: &Viewport,
+        plan: &crate::ui::dirty::DirtyRegions,
+        physical: &[PhysicalRect],
+        clock_ns: Option<fn() -> u64>,
+        paint: &mut FramePaintContext<'_>,
+    ) -> Result<PresentTimings, PresentError> {
+        present_full_frame(self, flush, viewport, plan, physical, clock_ns, paint)
+    }
+
+    fn snapshot_frame<R>(
+        &mut self,
+        flush: ActiveFlush<'_, WebCanvasSurface>,
+        viewport: &Viewport,
+        plan: &crate::ui::dirty::DirtyRegions,
+        area: PhysicalRect,
+        clock_ns: Option<fn() -> u64>,
+        paint: &mut FramePaintContext<'_>,
+        readback: impl FnOnce(&mut dyn Renderer, &Viewport) -> Result<R, RenderError>,
+    ) -> Result<(PresentTimings, Result<R, RenderError>), PresentError> {
+        snapshot_full_frame(self, flush, viewport, plan, area, clock_ns, paint, readback)
     }
 
     fn prepare_text_raster_scratch(

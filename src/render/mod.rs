@@ -37,7 +37,12 @@ pub use band::BandStripIter;
 pub use canvas::Canvas;
 pub use command::{CompositeMode, DrawCommand, ImageMode, NineSlice};
 pub use engine::RenderEngine;
-pub use factory::{DefaultRenderer, ProjectiveFallbackSurface, RendererFactory, SwRendererFactory};
+pub use factory::{
+    ActiveFlush, BandRendererMaker, DefaultRenderer, FramePaintContext, FullFrameFactory,
+    PresentError, PresentPhase, PresentTimings, ProjectiveFallbackSurface, RendererFactory,
+    SoftwareFactory, SwBandRendererFactory, SwRendererFactory, present_band_frame,
+    present_full_frame, snapshot_full_frame,
+};
 pub use glyph_run::PosedGlyphs;
 pub use paint::{GradientStop, GradientUnits, LinearGradient, Paint, RadialGradient, SpreadMode};
 pub use prepared::PreparedDraw;

@@ -1684,6 +1684,62 @@ fn expand_background_blur_damage(world: &World, plan: &mut DirtyRegions) {
     }
 }
 
+/// Expand `set` in place so any damage intersecting a visible `BackgroundBlur`
+/// surface covers that blur's full sampling bounds (`PaintedCoverage.outer`).
+///
+/// Runs entirely within the fixed inline capacity `N` with zero heap
+/// allocations and converges in at most `blurs.len() + 1` passes.
+pub(crate) fn expand_background_blur_damage_in_set<const N: usize>(
+    world: &World,
+    set: &mut ui::dirty::RegionSet<N>,
+) {
+    if set.as_slice().is_empty() {
+        return;
+    }
+    let Some(blurs) = world.storage::<crate::ui::widgets::BackgroundBlur>() else {
+        return;
+    };
+    if blurs.is_empty() {
+        return;
+    }
+    let Some(coverages) = world.storage::<ui::dirty::PaintedCoverage>() else {
+        return;
+    };
+    for _ in 0..=blurs.len() {
+        let mut changed = false;
+        for (entity, blur) in blurs.iter() {
+            if blur.radius <= Fixed::ZERO || ui::branch::is_hidden_in_tree(world, entity) {
+                continue;
+            }
+            let Some(painted) = coverages.get(entity) else {
+                continue;
+            };
+            let bounds = painted.0.outer;
+            if bounds.w <= Fixed::ZERO || bounds.h <= Fixed::ZERO {
+                continue;
+            }
+            if set
+                .as_slice()
+                .iter()
+                .any(|&r| rect_contains_rect(r, bounds))
+            {
+                continue;
+            }
+            if set
+                .as_slice()
+                .iter()
+                .any(|r| r.intersect(&bounds).is_some())
+            {
+                set.insert(bounds);
+                changed = true;
+            }
+        }
+        if !changed {
+            break;
+        }
+    }
+}
+
 fn visit_overlay_rects(world: &World, mut visit: impl FnMut(Rect)) {
     use crate::input::feedback::{OverlayCursor, OverlayRotary};
     use crate::ui::ComputedRect;

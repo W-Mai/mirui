@@ -42,7 +42,7 @@ mod text_layout;
 
 pub(crate) use damage::{
     DIRTY_PLAN_RECT_CAPACITY, DIRTY_REGION_CAPACITY, acknowledge_painted_frame,
-    try_collect_dirty_regions_into,
+    expand_background_blur_damage_in_set, try_collect_dirty_regions_into,
 };
 pub use damage::{LastDirtyRegions, collect_dirty_region, collect_dirty_regions, seed_prev_rects};
 #[cfg(test)]

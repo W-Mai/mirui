@@ -41,7 +41,7 @@ enum GradientCase {
 
 fn capture<B: Surface>(
     surface: &mut B,
-    factory: &mut impl RendererFactory<B>,
+    factory: &mut impl mirui::render::FullFrameFactory<B>,
     projected: bool,
     blurred: bool,
     composite: CompositeMode,

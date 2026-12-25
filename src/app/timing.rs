@@ -45,6 +45,12 @@ impl OperationTiming {
     pub(super) fn enable_cpu(&mut self) {
         self.cpu = true;
     }
+
+    pub(super) fn record_phase(&mut self, phase: FramePhase, start: Option<u64>, end: Option<u64>) {
+        if self.measuring {
+            self.phases.record(phase, start, end);
+        }
+    }
 }
 
 impl<B: Surface, F: RendererFactory<B>> App<B, F> {
@@ -97,6 +103,18 @@ impl<B: Surface, F: RendererFactory<B>> App<B, F> {
             .resource::<crate::ecs::MonoClock>()
             .and_then(|clock| (!clock.is_manual()).then(|| clock.now_ns()))
             .or_else(crate::core::time::try_clock_now_ns)
+    }
+
+    pub(super) fn timing_clock_fn(&self) -> Option<fn() -> u64> {
+        if !self.timing.measuring {
+            return None;
+        }
+        if let Some(clock) = self.world.resource::<crate::ecs::MonoClock>()
+            && let Some(clock_fn) = clock.clock_fn()
+        {
+            return Some(clock_fn);
+        }
+        crate::core::time::is_clock_installed().then_some(crate::core::time::clock_now_ns)
     }
 
     pub(super) fn record_phase(&mut self, phase: FramePhase, start: Option<u64>, end: Option<u64>) {

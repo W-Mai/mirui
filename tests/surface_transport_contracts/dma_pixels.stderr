@@ -1,0 +1,13 @@
+error[E0599]: the method `pixels` exists for struct `FramebufSurface<mirui::surface::framebuf::TransportFlush, NoInput, mirui::surface::framebuf::DmaSlots<std::vec::Vec<u8>, DummyTransport, 1>>`, but its trait bounds were not satisfied
+  --> tests/surface_transport_contracts/dma_pixels.rs:42:21
+   |
+42 |     let _ = surface.pixels();
+   |                     ^^^^^^ method cannot be called due to unsatisfied trait bounds
+   |
+  ::: src/surface/framebuf.rs
+   |
+   | pub struct DmaSlots<B, T: PixelTransport<B>, const N: usize> {
+   | ------------------------------------------------------------ doesn't satisfy `_: AsRef<[u8]>`
+   |
+   = note: the following trait bounds were not satisfied:
+           `mirui::surface::framebuf::DmaSlots<std::vec::Vec<u8>, DummyTransport, 1>: AsRef<[u8]>`

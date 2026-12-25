@@ -1,30 +1,302 @@
-use super::backends::sw::SwScratch;
+use super::backends::sw::{SwBandRenderer, SwScratch};
+use super::band::BandStripIter;
 use super::canvas::Canvas;
 use super::projective_fallback::ProjectiveFallback;
-use super::renderer::{RenderError, Renderer};
+use super::renderer::{RenderError, RenderFeature, Renderer};
+use super::texture::{ColorFormat, Texture};
 use super::{SwQuality, SwRasterizer, SwRenderer};
-use crate::surface::{FramebufferAccess, Surface};
-use crate::types::Viewport;
+use crate::core::reactive::PaintRequestScope;
+use crate::ecs::{Entity, World};
+use crate::surface::{BackbufferPersistence, BandAccess, FramebufferAccess, Surface};
+use crate::types::{Color, PhysicalRect, Rect, Viewport};
+use crate::ui::offscreen::WidgetTexture;
+use crate::ui::outputs::{OutputBatch, Outputs};
+use crate::ui::render_system;
 
-/// Builds a Renderer each frame, given mutable access to the backend and
-/// the current logical/physical coord transform.
+#[inline]
+fn sample_clock(clock_ns: Option<fn() -> u64>) -> Option<u64> {
+    clock_ns.map(|clock| clock())
+}
+
+/// Stage within frame presentation where an error occurred.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum PresentPhase {
+    /// Failed while drawing commands or submitting to the renderer.
+    Render,
+    /// Failed while flushing, committing, or mirroring the surface.
+    Flush,
+}
+
+/// Monotonic timestamps recorded at phase boundaries during
+/// [`RendererFactory::present_frame`] or [`RendererFactory::snapshot_frame`].
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct PresentTimings {
+    /// Clock reading when rendering finished and surface flush began.
+    pub render_end_ns: Option<u64>,
+    /// Clock reading when surface commit finished.
+    pub flush_end_ns: Option<u64>,
+}
+
+/// Presentation failure annotated with the phase where it happened.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct PresentError {
+    pub phase: PresentPhase,
+    pub error: RenderError,
+    pub timings: PresentTimings,
+}
+
+impl PresentError {
+    #[inline]
+    pub const fn render(error: RenderError, render_end_ns: Option<u64>) -> Self {
+        Self {
+            phase: PresentPhase::Render,
+            error,
+            timings: PresentTimings {
+                render_end_ns,
+                flush_end_ns: None,
+            },
+        }
+    }
+
+    #[inline]
+    pub const fn flush(
+        error: RenderError,
+        render_end_ns: Option<u64>,
+        flush_end_ns: Option<u64>,
+    ) -> Self {
+        Self {
+            phase: PresentPhase::Flush,
+            error,
+            timings: PresentTimings {
+                render_end_ns,
+                flush_end_ns,
+            },
+        }
+    }
+}
+
+/// RAII guard representing an accepted [`Surface::begin_flush`] scope.
 ///
-/// The factory is parameterised over the backend type so each GPU backend
-/// can bind to its own concrete `B` and reach into backend-specific
-/// resources (SDL canvas, wgpu device, VG-Lite context). CPU-raster
-/// factories (like [`SwRendererFactory`]) use the [`FramebufferAccess`]
-/// sub-trait bound to obtain a `Texture<'_>` from any compatible backend.
-pub trait RendererFactory<B: Surface> {
-    type Renderer<'a>: Renderer + Canvas
-    where
-        Self: 'a,
-        B: 'a;
-    fn make<'a>(&'a mut self, backend: &'a mut B, transform: &Viewport) -> Self::Renderer<'a>;
+/// Dropping an active guard without a fully successful [`Self::finish`] or
+/// [`Self::finish_with`] calls [`Surface::abort_flush`] once — including when
+/// `end_flush()`, the post-commit hook, or stack unwinding fails.
+#[must_use = "call finish() or finish_with() to commit the frame"]
+pub struct ActiveFlush<'a, B: Surface> {
+    backend: &'a mut B,
+    active: bool,
+}
 
+impl<'a, B: Surface> ActiveFlush<'a, B> {
+    /// Call [`Surface::begin_flush`] and wrap `backend` in an active flush guard.
+    ///
+    /// If `begin_flush()` fails, `abort_flush()` is called once before
+    /// returning the error.
+    pub fn begin(backend: &'a mut B) -> Result<Self, RenderError> {
+        if let Err(error) = backend.begin_flush() {
+            backend.abort_flush();
+            return Err(error);
+        }
+        Ok(Self {
+            backend,
+            active: true,
+        })
+    }
+
+    /// Borrow the underlying surface.
+    #[inline]
+    pub fn backend(&self) -> &B {
+        self.backend
+    }
+
+    /// Mutably borrow the underlying surface while this flush scope is active.
+    #[inline]
+    pub fn backend_mut(&mut self) -> &mut B {
+        self.backend
+    }
+
+    /// Commit the frame via [`Surface::end_flush`] and then execute
+    /// `post_commit` (such as multi-buffer mirroring).
+    ///
+    /// The guard is disarmed **only after both** `end_flush()` and
+    /// `post_commit` return `Ok(())`. Any error leaves the guard armed so
+    /// [`Drop`] calls [`Surface::abort_flush`] once.
+    pub fn finish_with(
+        mut self,
+        post_commit: impl FnOnce(&mut B) -> Result<(), RenderError>,
+    ) -> Result<(), RenderError> {
+        self.backend.end_flush()?;
+        post_commit(self.backend)?;
+        self.active = false;
+        Ok(())
+    }
+
+    /// Commit the frame via [`Surface::end_flush`].
+    pub fn finish(self) -> Result<(), RenderError> {
+        self.finish_with(|_| Ok(()))
+    }
+}
+
+impl<B: Surface> Drop for ActiveFlush<'_, B> {
+    fn drop(&mut self) {
+        if self.active {
+            self.active = false;
+            self.backend.abort_flush();
+        }
+    }
+}
+
+/// Prepared frame paint closure context shared across full-frame and
+/// strip-by-strip band presentation.
+///
+/// Created once per frame after `PaintPhaseHosts::before_paint` so offscreen
+/// output batching runs once per frame rather than once per band strip.
+pub struct FramePaintContext<'a> {
+    world: &'a World,
+    root: Entity,
+    viewport: Viewport,
+    requests: &'a PaintRequestScope,
+    root_hidden: bool,
+    always_clear: bool,
+    clear_color: Color,
+    _outputs_batch: Option<OutputBatch<'a, WidgetTexture>>,
+}
+
+impl<'a> FramePaintContext<'a> {
+    pub(crate) fn prepare(
+        world: &'a World,
+        root: Entity,
+        viewport: Viewport,
+        requests: &'a PaintRequestScope,
+        root_hidden: bool,
+        always_clear: bool,
+        clear_color: Color,
+    ) -> Self {
+        let outputs_batch = world
+            .resource::<Outputs<WidgetTexture>>()
+            .map(Outputs::begin_batch);
+        Self {
+            world,
+            root,
+            viewport,
+            requests,
+            root_hidden,
+            always_clear,
+            clear_color,
+            _outputs_batch: outputs_batch,
+        }
+    }
+
+    /// Paint the requested physical regions into `renderer`.
+    pub fn paint_regions(
+        &mut self,
+        renderer: &mut (impl Renderer + Canvas),
+        regions: &[PhysicalRect],
+    ) -> Result<(), RenderError> {
+        if self.root_hidden {
+            for &area in regions {
+                renderer.clear(&area, &self.clear_color);
+            }
+            return Ok(());
+        }
+        if let Some(snapshot) = self.world.resource::<render_system::LayoutSnapshot>() {
+            if self.always_clear {
+                let (lw, lh) = self.viewport.logical_size();
+                let bounds = Rect::new(0, 0, lw, lh);
+                for &area in regions {
+                    renderer.clear(&area, &self.clear_color);
+                    let Some(rect) = self.viewport.logical_cover(area).intersect(&bounds) else {
+                        continue;
+                    };
+                    render_system::render_region_cached(
+                        self.world,
+                        snapshot,
+                        &rect,
+                        renderer,
+                        self.requests,
+                        Some(area),
+                    )?;
+                }
+                Ok(())
+            } else {
+                render_system::render_regions_cached(
+                    self.world,
+                    snapshot,
+                    regions,
+                    &self.viewport,
+                    renderer,
+                    self.requests,
+                    self.clear_color,
+                )
+            }
+        } else {
+            render_regions_fallback(
+                self.world,
+                self.root,
+                &self.viewport,
+                regions,
+                renderer,
+                self.requests,
+                self.clear_color,
+            )
+        }
+    }
+}
+
+#[cold]
+#[inline(never)]
+fn render_regions_fallback(
+    world: &World,
+    root: Entity,
+    transform: &Viewport,
+    regions: &[PhysicalRect],
+    renderer: &mut (impl Renderer + Canvas),
+    requests: &PaintRequestScope,
+    clear_color: Color,
+) -> Result<(), RenderError> {
+    let (width, height) = transform.logical_size();
+    let bounds = Rect::new(0, 0, width, height);
+    for &area in regions {
+        renderer.clear(&area, &clear_color);
+        let Some(rect) = transform.logical_cover(area).intersect(&bounds) else {
+            continue;
+        };
+        render_system::render_region_in_batch(
+            world,
+            root,
+            transform,
+            &rect,
+            renderer,
+            requests,
+            Some(area),
+        )?;
+    }
+    Ok(())
+}
+
+/// Drives frame presentation and readback for a concrete [`Surface`] backend.
+///
+/// Full-frame backends implement [`FullFrameFactory`] alongside this trait and
+/// delegate `present_frame` / `snapshot_frame` to [`present_full_frame`] /
+/// [`snapshot_full_frame`]. Band-rendered backends implement
+/// [`BandRendererMaker`] and delegate `present_frame` to [`present_band_frame`].
+pub trait RendererFactory<B: Surface> {
     /// Whether this factory enables projective drawing. A custom backend
     /// can leave this unknown when support varies per target or command.
     fn supports_projective(&self) -> Option<bool> {
         None
+    }
+
+    /// Whether this factory supports in-place scroll blits on its target.
+    /// Defaults to `false`.
+    fn supports_scroll_blit(&self) -> bool {
+        false
+    }
+
+    /// Whether this factory retains a complete frame target capable of
+    /// [`crate::app::App::snapshot`]. Defaults to `true`; band factories
+    /// override this to `false`.
+    fn supports_snapshot(&self) -> bool {
+        true
     }
 
     /// Optionally prepare reusable raster storage for bounded text runs.
@@ -46,10 +318,49 @@ pub trait RendererFactory<B: Surface> {
         &mut self,
         _backend: &mut B,
         _plan: &crate::ui::dirty::DirtyRegions,
-        _redraw: &[crate::types::PhysicalRect],
+        _redraw: &[PhysicalRect],
         _transform: &Viewport,
     ) -> Result<(), RenderError> {
         Ok(())
+    }
+
+    /// Render the scheduled physical damage regions and present them through
+    /// `flush`.
+    #[allow(clippy::too_many_arguments)]
+    fn present_frame(
+        &mut self,
+        flush: ActiveFlush<'_, B>,
+        viewport: &Viewport,
+        plan: &crate::ui::dirty::DirtyRegions,
+        physical: &[PhysicalRect],
+        clock_ns: Option<fn() -> u64>,
+        paint: &mut FramePaintContext<'_>,
+    ) -> Result<PresentTimings, PresentError>;
+
+    /// Render a full frame, invoke `readback` before releasing the target, and
+    /// complete presentation.
+    ///
+    /// Outer `Err(PresentError)` indicates drawing or presentation failure;
+    /// inner `Err(RenderError)` indicates a readback error after the frame
+    /// itself was presented successfully.
+    #[allow(clippy::too_many_arguments)]
+    fn snapshot_frame<R>(
+        &mut self,
+        _flush: ActiveFlush<'_, B>,
+        _viewport: &Viewport,
+        _plan: &crate::ui::dirty::DirtyRegions,
+        _area: PhysicalRect,
+        clock_ns: Option<fn() -> u64>,
+        _paint: &mut FramePaintContext<'_>,
+        _readback: impl FnOnce(&mut dyn Renderer, &Viewport) -> Result<R, RenderError>,
+    ) -> Result<(PresentTimings, Result<R, RenderError>), PresentError>
+    where
+        Self: Sized,
+    {
+        Err(PresentError::render(
+            RenderError::Unsupported(RenderFeature::Readback),
+            sample_clock(clock_ns),
+        ))
     }
 
     /// Releases reconstructible renderer caches after a platform memory warning.
@@ -61,6 +372,244 @@ pub trait RendererFactory<B: Surface> {
         _visit: &mut dyn FnMut(&'static str, &dyn crate::core::cache::CacheInspect),
     ) {
     }
+}
+
+/// Zero-HRTB construction trait for factories that produce one full-frame
+/// renderer per frame.
+pub trait FullFrameFactory<B: Surface>: RendererFactory<B> {
+    type Renderer<'a>: Renderer + Canvas
+    where
+        Self: 'a,
+        B: 'a;
+
+    fn make<'a>(&'a mut self, backend: &'a mut B, transform: &Viewport) -> Self::Renderer<'a>;
+
+    /// Fallible renderer construction used by [`present_full_frame`] and
+    /// [`snapshot_full_frame`]. Defaults to [`Self::make`]; software
+    /// framebuffer factories override this to call
+    /// [`FramebufferAccess::try_framebuffer`].
+    fn try_make<'a>(
+        &'a mut self,
+        backend: &'a mut B,
+        transform: &Viewport,
+    ) -> Result<Self::Renderer<'a>, RenderError> {
+        Ok(self.make(backend, transform))
+    }
+}
+
+/// Standard full-frame presentation loop for any [`FullFrameFactory`].
+#[allow(clippy::too_many_arguments)]
+pub fn present_full_frame<B: Surface, F: FullFrameFactory<B>>(
+    factory: &mut F,
+    mut flush: ActiveFlush<'_, B>,
+    viewport: &Viewport,
+    plan: &crate::ui::dirty::DirtyRegions,
+    physical: &[PhysicalRect],
+    clock_ns: Option<fn() -> u64>,
+    paint: &mut FramePaintContext<'_>,
+) -> Result<PresentTimings, PresentError> {
+    {
+        crate::trace_span!("frame.render");
+        let mut renderer = match factory.try_make(flush.backend_mut(), viewport) {
+            Ok(renderer) => renderer,
+            Err(error) => return Err(PresentError::render(error, sample_clock(clock_ns))),
+        };
+        let render_result = (|| {
+            for sop in &plan.shifts {
+                renderer.scroll_target_region(&sop.area, sop.dx, sop.dy)?;
+            }
+            paint.paint_regions(&mut renderer, physical)?;
+            Renderer::flush(&mut renderer)
+        })();
+        if let Err(error) = render_result {
+            return Err(PresentError::render(error, sample_clock(clock_ns)));
+        }
+    }
+    let render_end_ns = sample_clock(clock_ns);
+    let flush_result = (|| {
+        crate::trace_span!("frame.flush");
+        // A scrolled area is flushed whole, so damage inside it needs
+        // no second transfer, and neither does a scrolled area that
+        // damage around it has already sent.
+        let in_scrolled = |area: PhysicalRect| {
+            plan.shifts.iter().any(|sop| {
+                viewport
+                    .physical_rect(sop.area)
+                    .is_some_and(|scrolled| scrolled.intersection(area) == Some(area))
+            })
+        };
+        for &area in physical {
+            if in_scrolled(area) {
+                continue;
+            }
+            flush.backend_mut().flush(area)?;
+        }
+        for sop in &plan.shifts {
+            if let Some(scrolled) = viewport.physical_rect(sop.area) {
+                let sent = physical.iter().any(|&area| {
+                    !in_scrolled(area) && area.intersection(scrolled) == Some(scrolled)
+                });
+                if !sent {
+                    flush.backend_mut().flush(scrolled)?;
+                }
+            }
+        }
+        flush.finish_with(|backend| factory.mirror_buffers(backend, plan, physical, viewport))
+    })();
+    let flush_end_ns = sample_clock(clock_ns);
+    if let Err(error) = flush_result {
+        return Err(PresentError::flush(error, render_end_ns, flush_end_ns));
+    }
+    Ok(PresentTimings {
+        render_end_ns,
+        flush_end_ns,
+    })
+}
+
+/// Standard full-frame snapshot presentation loop for any [`FullFrameFactory`].
+#[allow(clippy::too_many_arguments)]
+pub fn snapshot_full_frame<B: Surface, F: FullFrameFactory<B>, R>(
+    factory: &mut F,
+    mut flush: ActiveFlush<'_, B>,
+    viewport: &Viewport,
+    plan: &crate::ui::dirty::DirtyRegions,
+    area: PhysicalRect,
+    clock_ns: Option<fn() -> u64>,
+    paint: &mut FramePaintContext<'_>,
+    readback: impl FnOnce(&mut dyn Renderer, &Viewport) -> Result<R, RenderError>,
+) -> Result<(PresentTimings, Result<R, RenderError>), PresentError> {
+    let readback_result = {
+        crate::trace_span!("frame.render");
+        let mut renderer = match factory.try_make(flush.backend_mut(), viewport) {
+            Ok(renderer) => renderer,
+            Err(error) => return Err(PresentError::render(error, sample_clock(clock_ns))),
+        };
+        if let Err(error) = paint.paint_regions(&mut renderer, &[area]) {
+            return Err(PresentError::render(error, sample_clock(clock_ns)));
+        }
+        let readback_output = readback(&mut renderer, viewport);
+        if let Err(error) = Renderer::flush(&mut renderer) {
+            return Err(PresentError::render(error, sample_clock(clock_ns)));
+        }
+        readback_output
+    };
+    let render_end_ns = sample_clock(clock_ns);
+    let flush_result = (|| {
+        crate::trace_span!("frame.flush");
+        flush.backend_mut().flush(area)?;
+        flush.finish_with(|backend| factory.mirror_buffers(backend, plan, &[area], viewport))
+    })();
+    let flush_end_ns = sample_clock(clock_ns);
+    if let Err(error) = flush_result {
+        return Err(PresentError::flush(error, render_end_ns, flush_end_ns));
+    }
+    Ok((
+        PresentTimings {
+            render_end_ns,
+            flush_end_ns,
+        },
+        readback_result,
+    ))
+}
+
+/// Zero-HRTB construction trait for factories that render one physical strip
+/// at a time into a [`BandAccess`] surface.
+pub trait BandRendererMaker {
+    type Renderer<'a>: Renderer + Canvas
+    where
+        Self: 'a;
+
+    /// Prepare reusable per-frame scratch storage once before iterating strips.
+    fn prepare_band_frame(&mut self, _viewport: &Viewport, _band_capacity_pixels: usize) {}
+
+    /// Construct a strip renderer covering `band_area` backed by tightly packed
+    /// `pixels` (`format`).
+    fn make_band<'a>(
+        &'a mut self,
+        pixels: &'a mut [u8],
+        band_area: PhysicalRect,
+        format: ColorFormat,
+        viewport: &Viewport,
+    ) -> Result<Self::Renderer<'a>, RenderError>;
+}
+
+/// Standard band-rendered presentation loop for any [`BandRendererMaker`] and
+/// [`BandAccess`] surface.
+#[allow(clippy::too_many_arguments)]
+pub fn present_band_frame<B: BandAccess, M: BandRendererMaker>(
+    maker: &mut M,
+    mut flush: ActiveFlush<'_, B>,
+    viewport: &Viewport,
+    physical: &[PhysicalRect],
+    clock_ns: Option<fn() -> u64>,
+    paint: &mut FramePaintContext<'_>,
+) -> Result<PresentTimings, PresentError> {
+    let cap_pixels = flush.backend().band_capacity_pixels();
+    if cap_pixels == 0 {
+        return Err(PresentError::render(
+            RenderError::InvalidGeometry,
+            sample_clock(clock_ns),
+        ));
+    }
+    maker.prepare_band_frame(viewport, cap_pixels);
+    let mut render_end_ns = None;
+    for &region in physical {
+        let mut strips = BandStripIter::new(region, cap_pixels);
+        while let Some(strip) = strips.next_strip() {
+            let slot = {
+                let band = match flush.backend_mut().acquire_band(strip) {
+                    Ok(band) => band,
+                    Err(error) => {
+                        let now = sample_clock(clock_ns);
+                        return Err(PresentError::flush(error, render_end_ns.or(now), now));
+                    }
+                };
+                let slot = band.slot;
+                let format = band.format;
+                let pixels = band.into_pixels_mut();
+                let mut renderer = match maker.make_band(pixels, strip, format, viewport) {
+                    Ok(renderer) => renderer,
+                    Err(error) => return Err(PresentError::render(error, sample_clock(clock_ns))),
+                };
+                let painted = paint
+                    .paint_regions(&mut renderer, &[strip])
+                    .and_then(|()| Renderer::flush(&mut renderer));
+                if let Err(error) = painted {
+                    return Err(PresentError::render(error, sample_clock(clock_ns)));
+                }
+                slot
+            };
+            render_end_ns = sample_clock(clock_ns);
+            if let Err(error) = flush.backend_mut().submit_band(slot, strip) {
+                return Err(PresentError::flush(
+                    error,
+                    render_end_ns,
+                    sample_clock(clock_ns),
+                ));
+            }
+        }
+    }
+    let render_end_ns = render_end_ns.or_else(|| sample_clock(clock_ns));
+    let flush_result = flush.finish();
+    let flush_end_ns = sample_clock(clock_ns);
+    if let Err(error) = flush_result {
+        return Err(PresentError::flush(error, render_end_ns, flush_end_ns));
+    }
+    Ok(PresentTimings {
+        render_end_ns,
+        flush_end_ns,
+    })
+}
+
+/// Shared configuration interface for software rasterizer factories
+/// ([`SwRendererFactory`] and [`SwBandRendererFactory`]).
+pub trait SoftwareFactory: Sized {
+    fn affine() -> Self;
+    fn projective() -> Self;
+    fn from_rasterizer(rasterizer: SwRasterizer) -> Self;
+    fn rasterizer(&self) -> SwRasterizer;
+    fn quality(&self) -> SwQuality;
+    fn with_quality(self, quality: SwQuality) -> Self;
 }
 
 /// Declares the default [`RendererFactory`] paired with a [`Surface`].
@@ -98,17 +647,20 @@ impl SwRendererFactory {
     /// translations, scales and explicit quads remain available, while 3D
     /// projection code can be dead-code eliminated on small targets.
     pub fn affine() -> Self {
-        Self {
-            scratch: SwScratch::new(),
-            rasterizer: SwRasterizer::AFFINE,
-        }
+        Self::from_rasterizer(SwRasterizer::AFFINE)
     }
 
     /// Select software rendering with 3D perspective projection support.
     pub fn projective() -> Self {
+        Self::from_rasterizer(SwRasterizer::PROJECTIVE)
+    }
+
+    /// Construct a software framebuffer factory backed by an explicit [`SwRasterizer`].
+    #[inline(always)]
+    pub fn from_rasterizer(rasterizer: SwRasterizer) -> Self {
         Self {
             scratch: SwScratch::new(),
-            rasterizer: SwRasterizer::PROJECTIVE,
+            rasterizer,
         }
     }
 
@@ -148,12 +700,45 @@ impl Default for SwRendererFactory {
     }
 }
 
-impl<B: FramebufferAccess> RendererFactory<B> for SwRendererFactory {
+impl SoftwareFactory for SwRendererFactory {
+    #[inline(always)]
+    fn affine() -> Self {
+        Self::affine()
+    }
+
+    #[inline(always)]
+    fn projective() -> Self {
+        Self::projective()
+    }
+
+    #[inline(always)]
+    fn from_rasterizer(rasterizer: SwRasterizer) -> Self {
+        Self::from_rasterizer(rasterizer)
+    }
+
+    #[inline(always)]
+    fn rasterizer(&self) -> SwRasterizer {
+        Self::rasterizer(self)
+    }
+
+    #[inline(always)]
+    fn quality(&self) -> SwQuality {
+        Self::quality(self)
+    }
+
+    #[inline(always)]
+    fn with_quality(self, quality: SwQuality) -> Self {
+        Self::with_quality(self, quality)
+    }
+}
+
+impl<B: FramebufferAccess> FullFrameFactory<B> for SwRendererFactory {
     type Renderer<'a>
         = SwRenderer<'a>
     where
         Self: 'a,
         B: 'a;
+
     fn make<'a>(&'a mut self, backend: &'a mut B, transform: &Viewport) -> SwRenderer<'a> {
         self.scratch
             .prepare_scanline(usize::from(transform.physical_size().0));
@@ -163,18 +748,39 @@ impl<B: FramebufferAccess> RendererFactory<B> for SwRendererFactory {
         r
     }
 
+    fn try_make<'a>(
+        &'a mut self,
+        backend: &'a mut B,
+        transform: &Viewport,
+    ) -> Result<SwRenderer<'a>, RenderError> {
+        self.scratch
+            .prepare_scanline(usize::from(transform.physical_size().0));
+        let tex = backend.try_framebuffer()?;
+        let mut r = self.rasterizer.with_scratch(tex, &mut self.scratch);
+        r.viewport = *transform;
+        Ok(r)
+    }
+}
+
+impl<B: FramebufferAccess> RendererFactory<B> for SwRendererFactory {
     fn supports_projective(&self) -> Option<bool> {
         Some(self.rasterizer.supports_projective())
+    }
+
+    fn supports_scroll_blit(&self) -> bool {
+        true
     }
 
     fn mirror_buffers(
         &mut self,
         backend: &mut B,
         plan: &crate::ui::dirty::DirtyRegions,
-        redraw: &[crate::types::PhysicalRect],
+        redraw: &[PhysicalRect],
         transform: &Viewport,
     ) -> Result<(), RenderError> {
-        if backend.buffer_count() <= 1 {
+        if backend.buffer_count() <= 1
+            || backend.persistence() == BackbufferPersistence::DoubleBuffered
+        {
             return Ok(());
         }
         {
@@ -202,6 +808,188 @@ impl<B: FramebufferAccess> RendererFactory<B> for SwRendererFactory {
             }
         }
         Ok(())
+    }
+
+    fn present_frame(
+        &mut self,
+        flush: ActiveFlush<'_, B>,
+        viewport: &Viewport,
+        plan: &crate::ui::dirty::DirtyRegions,
+        physical: &[PhysicalRect],
+        clock_ns: Option<fn() -> u64>,
+        paint: &mut FramePaintContext<'_>,
+    ) -> Result<PresentTimings, PresentError> {
+        present_full_frame(self, flush, viewport, plan, physical, clock_ns, paint)
+    }
+
+    fn snapshot_frame<R>(
+        &mut self,
+        flush: ActiveFlush<'_, B>,
+        viewport: &Viewport,
+        plan: &crate::ui::dirty::DirtyRegions,
+        area: PhysicalRect,
+        clock_ns: Option<fn() -> u64>,
+        paint: &mut FramePaintContext<'_>,
+        readback: impl FnOnce(&mut dyn Renderer, &Viewport) -> Result<R, RenderError>,
+    ) -> Result<(PresentTimings, Result<R, RenderError>), PresentError> {
+        snapshot_full_frame(self, flush, viewport, plan, area, clock_ns, paint, readback)
+    }
+
+    fn trim_memory(&mut self) {
+        self.scratch = SwScratch::new();
+    }
+}
+
+/// Default software renderer factory for [`BandAccess`] surfaces.
+///
+/// Retains reusable software path and clip scratch across frames and drives
+/// strip-by-strip presentation through [`SwBandRenderer`].
+pub struct SwBandRendererFactory {
+    scratch: SwScratch,
+    rasterizer: SwRasterizer,
+}
+
+impl SwBandRendererFactory {
+    /// Select 2D affine software band rendering (omits 3D projection code).
+    pub fn affine() -> Self {
+        Self::from_rasterizer(SwRasterizer::AFFINE)
+    }
+
+    /// Select 3D projective software band rendering.
+    pub fn projective() -> Self {
+        Self::from_rasterizer(SwRasterizer::PROJECTIVE)
+    }
+
+    /// Construct a software band factory backed by an explicit [`SwRasterizer`].
+    #[inline(always)]
+    pub fn from_rasterizer(rasterizer: SwRasterizer) -> Self {
+        Self {
+            scratch: SwScratch::new(),
+            rasterizer,
+        }
+    }
+
+    /// Configure per-primitive software rasterization quality switches.
+    pub fn with_quality(mut self, quality: SwQuality) -> Self {
+        self.rasterizer = self.rasterizer.with_quality(quality);
+        self
+    }
+
+    /// Active software rasterizer configuration.
+    pub const fn rasterizer(&self) -> SwRasterizer {
+        self.rasterizer
+    }
+
+    /// Active per-primitive software quality settings.
+    pub const fn quality(&self) -> SwQuality {
+        self.rasterizer.quality()
+    }
+
+    /// Platform default band factory: [`Self::projective`] with `std`,
+    /// [`Self::affine`] on `no_std`.
+    pub fn platform_default() -> Self {
+        #[cfg(feature = "std")]
+        {
+            Self::projective()
+        }
+        #[cfg(not(feature = "std"))]
+        {
+            Self::affine()
+        }
+    }
+}
+
+impl Default for SwBandRendererFactory {
+    fn default() -> Self {
+        Self::platform_default()
+    }
+}
+
+impl SoftwareFactory for SwBandRendererFactory {
+    #[inline(always)]
+    fn affine() -> Self {
+        Self::affine()
+    }
+
+    #[inline(always)]
+    fn projective() -> Self {
+        Self::projective()
+    }
+
+    #[inline(always)]
+    fn from_rasterizer(rasterizer: SwRasterizer) -> Self {
+        Self::from_rasterizer(rasterizer)
+    }
+
+    #[inline(always)]
+    fn rasterizer(&self) -> SwRasterizer {
+        Self::rasterizer(self)
+    }
+
+    #[inline(always)]
+    fn quality(&self) -> SwQuality {
+        Self::quality(self)
+    }
+
+    #[inline(always)]
+    fn with_quality(self, quality: SwQuality) -> Self {
+        Self::with_quality(self, quality)
+    }
+}
+
+impl BandRendererMaker for SwBandRendererFactory {
+    type Renderer<'a>
+        = SwBandRenderer<SwRenderer<'a>>
+    where
+        Self: 'a;
+
+    fn prepare_band_frame(&mut self, viewport: &Viewport, band_capacity_pixels: usize) {
+        let max_strip_w = usize::from(viewport.physical_size().0).min(band_capacity_pixels);
+        self.scratch.prepare_scanline(max_strip_w);
+        self.scratch
+            .set_clip_mask_reserve_hint(band_capacity_pixels);
+    }
+
+    fn make_band<'a>(
+        &'a mut self,
+        pixels: &'a mut [u8],
+        band_area: PhysicalRect,
+        format: ColorFormat,
+        viewport: &Viewport,
+    ) -> Result<Self::Renderer<'a>, RenderError> {
+        let tex = Texture::new(pixels, band_area.width(), band_area.height(), format)?;
+        let mut sw = self
+            .rasterizer
+            .with_scratch(tex, &mut self.scratch)
+            .with_target_origin((band_area.x(), band_area.y()));
+        sw.viewport = *viewport;
+        Ok(SwBandRenderer::new(sw, band_area, *viewport))
+    }
+}
+
+impl<B: BandAccess> RendererFactory<B> for SwBandRendererFactory {
+    fn supports_projective(&self) -> Option<bool> {
+        Some(self.rasterizer.supports_projective())
+    }
+
+    fn supports_scroll_blit(&self) -> bool {
+        false
+    }
+
+    fn supports_snapshot(&self) -> bool {
+        false
+    }
+
+    fn present_frame(
+        &mut self,
+        flush: ActiveFlush<'_, B>,
+        viewport: &Viewport,
+        _plan: &crate::ui::dirty::DirtyRegions,
+        physical: &[PhysicalRect],
+        clock_ns: Option<fn() -> u64>,
+        paint: &mut FramePaintContext<'_>,
+    ) -> Result<PresentTimings, PresentError> {
+        present_band_frame(self, flush, viewport, physical, clock_ns, paint)
     }
 
     fn trim_memory(&mut self) {

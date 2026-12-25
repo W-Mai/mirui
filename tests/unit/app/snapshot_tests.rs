@@ -252,7 +252,7 @@ struct SubmissionRenderer {
     fail: Rc<Cell<bool>>,
 }
 
-impl RendererFactory<TestSurface> for SubmissionFactory {
+impl crate::render::FullFrameFactory<TestSurface> for SubmissionFactory {
     type Renderer<'a> = SubmissionRenderer;
 
     fn make<'a>(
@@ -264,6 +264,36 @@ impl RendererFactory<TestSurface> for SubmissionFactory {
             trace: self.trace.clone(),
             fail: self.fail.clone(),
         }
+    }
+}
+
+impl RendererFactory<TestSurface> for SubmissionFactory {
+    fn present_frame(
+        &mut self,
+        flush: crate::render::ActiveFlush<'_, TestSurface>,
+        viewport: &crate::types::Viewport,
+        plan: &crate::ui::dirty::DirtyRegions,
+        physical: &[PhysicalRect],
+        clock_ns: Option<fn() -> u64>,
+        paint: &mut crate::render::FramePaintContext<'_>,
+    ) -> Result<crate::render::PresentTimings, crate::render::PresentError> {
+        crate::render::present_full_frame(self, flush, viewport, plan, physical, clock_ns, paint)
+    }
+
+    fn snapshot_frame<R>(
+        &mut self,
+        flush: crate::render::ActiveFlush<'_, TestSurface>,
+        viewport: &crate::types::Viewport,
+        plan: &crate::ui::dirty::DirtyRegions,
+        area: PhysicalRect,
+        clock_ns: Option<fn() -> u64>,
+        paint: &mut crate::render::FramePaintContext<'_>,
+        readback: impl FnOnce(&mut dyn Renderer, &crate::types::Viewport) -> Result<R, RenderError>,
+    ) -> Result<(crate::render::PresentTimings, Result<R, RenderError>), crate::render::PresentError>
+    {
+        crate::render::snapshot_full_frame(
+            self, flush, viewport, plan, area, clock_ns, paint, readback,
+        )
     }
 }
 

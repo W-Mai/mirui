@@ -5,7 +5,8 @@ use mirui::app::AppConfig;
 use mirui::app::RendererFactory;
 use mirui::render::texture::TexturePixelsMut;
 use mirui::render::{
-    BackendTarget, PlaneLayout, TargetAlpha, TargetDescriptor, TargetPlan, TargetUpdate,
+    BackendTarget, FullFrameFactory, PlaneLayout, TargetAlpha, TargetDescriptor, TargetPlan,
+    TargetUpdate,
 };
 use mirui::surface::{DisplayInfo, InputEvent, Surface};
 use mirui::types::PhysicalRect;
@@ -471,7 +472,7 @@ struct NativeFactory {
     outer_count: Cell<u32>,
 }
 
-impl RendererFactory<NativeSurface> for NativeFactory {
+impl mirui::render::FullFrameFactory<NativeSurface> for NativeFactory {
     type Renderer<'a> = NativeOuter<NativeInner<BorrowedDummy<'a>, Inner<'a>>, Outer<'a>>;
 
     fn make<'a>(&'a mut self, surface: &'a mut NativeSurface, _: &Viewport) -> Self::Renderer<'a> {
@@ -486,6 +487,36 @@ impl RendererFactory<NativeSurface> for NativeFactory {
         NativeOuter::new(
             NativeInner::new(target, Inner(&self.inner_count)),
             Outer(&self.outer_count),
+        )
+    }
+}
+
+impl RendererFactory<NativeSurface> for NativeFactory {
+    fn present_frame(
+        &mut self,
+        flush: mirui::render::ActiveFlush<'_, NativeSurface>,
+        viewport: &Viewport,
+        plan: &mirui::ui::dirty::DirtyRegions,
+        physical: &[PhysicalRect],
+        clock_ns: Option<fn() -> u64>,
+        paint: &mut mirui::render::FramePaintContext<'_>,
+    ) -> Result<mirui::render::PresentTimings, mirui::render::PresentError> {
+        mirui::render::present_full_frame(self, flush, viewport, plan, physical, clock_ns, paint)
+    }
+
+    fn snapshot_frame<R>(
+        &mut self,
+        flush: mirui::render::ActiveFlush<'_, NativeSurface>,
+        viewport: &Viewport,
+        plan: &mirui::ui::dirty::DirtyRegions,
+        area: PhysicalRect,
+        clock_ns: Option<fn() -> u64>,
+        paint: &mut mirui::render::FramePaintContext<'_>,
+        readback: impl FnOnce(&mut dyn Renderer, &Viewport) -> Result<R, RenderError>,
+    ) -> Result<(mirui::render::PresentTimings, Result<R, RenderError>), mirui::render::PresentError>
+    {
+        mirui::render::snapshot_full_frame(
+            self, flush, viewport, plan, area, clock_ns, paint, readback,
         )
     }
 }

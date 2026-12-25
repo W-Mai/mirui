@@ -6,7 +6,7 @@ use mirui::render::font::Font;
 use mirui::render::path::Path;
 use mirui::render::raster::{FillRule, LineCap, LineJoin};
 use mirui::render::texture::{ColorFormat, Texture};
-use mirui::render::{DrawCommand, DrawRequest, PosedGlyphs, RendererFactory, SwRendererFactory};
+use mirui::render::{DrawCommand, DrawRequest, FullFrameFactory, PosedGlyphs, SwRendererFactory};
 use mirui::surface::framebuf::FramebufSurface;
 use mirui::text::{FlowPoint, GlyphId, PositionedGlyph};
 use mirui::types::{Color, Fixed, PhysicalRect, Point, Rect, Transform, Viewport};

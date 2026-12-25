@@ -63,6 +63,14 @@ impl FramebufferAccess for SpySurface {
     }
 }
 
+impl crate::render::factory::DefaultRenderer for SpySurface {
+    type Factory = crate::render::factory::SwRendererFactory;
+
+    fn default_renderer(&self) -> Self::Factory {
+        crate::render::factory::SwRendererFactory::platform_default()
+    }
+}
+
 #[test]
 fn slow_surface_forwards_insets_viewport_text_input_and_clipboard() {
     let insets = SafeAreaInsets {
@@ -101,4 +109,29 @@ fn slow_surface_forwards_insets_viewport_text_input_and_clipboard() {
     crate::ui::clipboard::paste(&mut app.world, input);
     let _ = app.poll_event();
     assert_eq!(app.backend.inner().read_calls, 1);
+}
+
+#[test]
+fn slow_surface_supports_band_access_and_default_renderer() {
+    let mut strip = [0u8; 16 * 4 * 4];
+    let mut flushed = 0usize;
+    let band = crate::surface::band::BandSurface::single(
+        &mut strip[..],
+        16,
+        8,
+        ColorFormat::RGBA8888,
+        |_bytes, _area| {
+            flushed += 1;
+        },
+    )
+    .build()
+    .unwrap();
+    let slow = SlowSurface::new(band, 0);
+    assert_eq!(slow.band_capacity_pixels(), 64);
+    let mut app = App::new(slow);
+    app.spawn_root()
+        .bg_color(crate::types::Color::rgb(20, 30, 40))
+        .id();
+    app.render().unwrap();
+    assert_eq!(flushed, 2);
 }
