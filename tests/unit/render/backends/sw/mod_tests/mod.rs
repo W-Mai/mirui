@@ -41,3 +41,4 @@ fn run_composite_blit(
 mod blits_and_strokes;
 mod compositing_and_projection;
 mod raster_and_paths;
+mod rasterizer_ops;

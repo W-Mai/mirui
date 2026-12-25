@@ -100,7 +100,7 @@ fn aligned_lines_do_not_allocate_stroke_workspaces() {
         )
     };
     assert_eq!(crate::test_support::tracked_allocations(draw), 0);
-    assert_eq!(renderer.scratch.stroke_outline.command_capacity(), 0);
+    assert!(renderer.scratch.path.is_none());
 }
 
 #[test]
@@ -109,9 +109,13 @@ fn path_masked_lines_keep_stroke_coverage_and_clip_rounding() {
     let mut expected = SwRenderer::new(Texture::owned(24, 24, ColorFormat::RGBA8888).unwrap());
     for renderer in [&mut actual, &mut expected] {
         renderer.target.pixels_mut().unwrap().bytes_mut().fill(73);
-        renderer.scratch.clip_stack.push(super::super::ClipMask {
-            alpha: (0..24 * 24).map(|i| (i as u8).wrapping_mul(31)).collect(),
-        });
+        renderer
+            .scratch
+            .clip_mut()
+            .clip_stack
+            .push(super::super::ClipMask {
+                alpha: (0..24 * 24).map(|i| (i as u8).wrapping_mul(31)).collect(),
+            });
     }
     let p1 = Point::new(2, 8);
     let p2 = Point::new(18, 8);

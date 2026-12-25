@@ -740,8 +740,10 @@ impl<B: FramebufferAccess> FullFrameFactory<B> for SwRendererFactory {
         B: 'a;
 
     fn make<'a>(&'a mut self, backend: &'a mut B, transform: &Viewport) -> SwRenderer<'a> {
-        self.scratch
-            .prepare_scanline(usize::from(transform.physical_size().0));
+        if self.rasterizer.supports_path() {
+            self.scratch
+                .prepare_scanline(usize::from(transform.physical_size().0));
+        }
         let tex = backend.framebuffer();
         let mut r = self.rasterizer.with_scratch(tex, &mut self.scratch);
         r.viewport = *transform;
@@ -753,8 +755,10 @@ impl<B: FramebufferAccess> FullFrameFactory<B> for SwRendererFactory {
         backend: &'a mut B,
         transform: &Viewport,
     ) -> Result<SwRenderer<'a>, RenderError> {
-        self.scratch
-            .prepare_scanline(usize::from(transform.physical_size().0));
+        if self.rasterizer.supports_path() {
+            self.scratch
+                .prepare_scanline(usize::from(transform.physical_size().0));
+        }
         let tex = backend.try_framebuffer()?;
         let mut r = self.rasterizer.with_scratch(tex, &mut self.scratch);
         r.viewport = *transform;
@@ -944,10 +948,12 @@ impl BandRendererMaker for SwBandRendererFactory {
         Self: 'a;
 
     fn prepare_band_frame(&mut self, viewport: &Viewport, band_capacity_pixels: usize) {
-        let max_strip_w = usize::from(viewport.physical_size().0).min(band_capacity_pixels);
-        self.scratch.prepare_scanline(max_strip_w);
-        self.scratch
-            .set_clip_mask_reserve_hint(band_capacity_pixels);
+        if self.rasterizer.supports_path() {
+            let max_strip_w = usize::from(viewport.physical_size().0).min(band_capacity_pixels);
+            self.scratch.prepare_scanline(max_strip_w);
+            self.scratch
+                .set_clip_mask_reserve_hint(band_capacity_pixels);
+        }
     }
 
     fn make_band<'a>(

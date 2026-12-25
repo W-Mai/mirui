@@ -46,7 +46,7 @@ impl SwRenderer<'_> {
             Fixed::from_int(effective_opa as i32).map_range((0, 255), (Fixed::ZERO, Fixed::ONE));
 
         let fast_blend_565 = self.rasterizer.quality().fast_blend_565;
-        let clip_mask = self.scratch.clip_stack.last().map(|m| m.alpha.as_slice());
+        let clip_mask = self.scratch.active_clip_mask();
         if clip_mask.is_some() {
             self.fill_rect_masked(
                 area,
@@ -181,7 +181,7 @@ impl SwRenderer<'_> {
         opa_norm: Fixed,
         fast_blend_565: bool,
     ) {
-        let Some(clip_mask) = self.scratch.clip_stack.last().map(|m| m.alpha.as_slice()) else {
+        let Some(clip_mask) = self.scratch.active_clip_mask() else {
             return;
         };
         let target_w = self.target.width() as usize;

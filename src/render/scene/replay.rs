@@ -1355,6 +1355,11 @@ fn replay_scene_pass_inner(
                         )));
                     }
                 };
+                if blur_radius.is_some() && !renderer.software_rasterizer().supports_blur() {
+                    return Err(ReplayError::Render(RenderError::Unsupported(
+                        RenderFeature::Blur,
+                    )));
+                }
                 let needs_subtree =
                     blur_radius.is_some() || (group_opacity != 255 && !*disjoint_hint);
                 let end_idx = if needs_subtree {
@@ -1437,17 +1442,22 @@ fn replay_scene_pass_inner(
                         },
                     )?;
                     state.require_nested_scopes(nested_required);
+                    let blur_alpha = match blur_radius {
+                        Some(radius) => Some(
+                            renderer
+                                .software_rasterizer()
+                                .blur_alpha_for_radius(radius * renderer.output_scale())
+                                .map_err(ReplayError::Render)?,
+                        ),
+                        None => None,
+                    };
                     state.retain_scope(
                         i,
                         end_idx,
                         region,
                         ReplayScopeKind::Isolated {
                             opacity: mul_alpha(top.alpha, group_opacity),
-                            blur_alpha: blur_radius.map(|radius| {
-                                crate::render::backends::sw::blur::alpha_for_radius(
-                                    radius * renderer.output_scale(),
-                                )
-                            }),
+                            blur_alpha,
                         },
                     )?;
                     i = end_idx + 1;

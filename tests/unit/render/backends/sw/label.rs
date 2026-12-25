@@ -364,9 +364,13 @@ fn exact_binary_coverage_matches_scalar_sampling_with_atlas_clipping_and_masks()
                     let texture = Texture::new(&mut pixels, 8, 4, ColorFormat::RGBA8888).unwrap();
                     let mut renderer = SwRenderer::new(texture);
                     if masked {
-                        renderer.scratch.clip_stack.push(super::super::ClipMask {
-                            alpha: (0..32).map(|index| (index * 7) as u8).collect(),
-                        });
+                        renderer
+                            .scratch
+                            .clip_mut()
+                            .clip_stack
+                            .push(super::super::ClipMask {
+                                alpha: (0..32).map(|index| (index * 7) as u8).collect(),
+                            });
                     }
                     renderer.blit_coverage_region(
                         samples,
@@ -693,13 +697,17 @@ fn magnify(
     let target = Texture::new(&mut pixels, ROW as u16, ROWS as u16, ColorFormat::RGBA8888).unwrap();
     let mut renderer = SwRenderer::new(target);
     if masked {
-        renderer.scratch.clip_stack.push(super::super::ClipMask {
-            alpha: (0..ROW * ROWS).map(|index| (index * 7) as u8).collect(),
-        });
+        renderer
+            .scratch
+            .clip_mut()
+            .clip_stack
+            .push(super::super::ClipMask {
+                alpha: (0..ROW * ROWS).map(|index| (index * 7) as u8).collect(),
+            });
     }
     let allocations = crate::test_support::tracked_allocations(|| {
-        renderer.blit_scaled_glyph(
-            TransformedGlyph::Coverage(field),
+        renderer.blit_scaled_coverage(
+            field,
             origin,
             size,
             bounds,
@@ -939,9 +947,13 @@ fn binary_glyph_fast_paths_match_scalar_across_formats_edges_and_opacities() {
                         // scalar `blend_pixel_int` fallback path for exact comparison.
                         let target = Texture::new(&mut ref_buf, w, h, format).unwrap();
                         let mut renderer = SwRenderer::new(target);
-                        renderer.scratch.clip_stack.push(super::super::ClipMask {
-                            alpha: alloc::vec![255u8; usize::from(w) * usize::from(h)],
-                        });
+                        renderer
+                            .scratch
+                            .clip_mut()
+                            .clip_stack
+                            .push(super::super::ClipMask {
+                                alpha: alloc::vec![255u8; usize::from(w) * usize::from(h)],
+                            });
                         renderer.magnify_bitmap(&field, origin, texel, clip, &fg, opacity);
                     }
 
@@ -1058,26 +1070,31 @@ fn transformed_glyph_matches_full_frame_across_horizontal_and_vertical_band_spli
     let color = Color::rgba(235, 180, 60, 255);
 
     for (kind, use_sdf) in [("coverage", false), ("sdf", true)] {
-        let make_glyph = || {
-            if use_sdf {
-                TransformedGlyph::SignedDistance(sdf_field)
-            } else {
-                TransformedGlyph::Coverage(coverage_field)
-            }
-        };
         let mut full = vec![0x18u8; usize::from(fw) * usize::from(fh) * 4];
         {
             let tex = Texture::new(&mut full, fw, fh, ColorFormat::RGBA8888).unwrap();
             let mut renderer = SwRenderer::new(tex);
-            renderer.blit_transformed_glyph(
-                make_glyph(),
-                logical_rect,
-                &transform,
-                &inverse,
-                clip,
-                &color,
-                213,
-            );
+            if use_sdf {
+                renderer.blit_transformed_sdf_field(
+                    sdf_field,
+                    logical_rect,
+                    &transform,
+                    &inverse,
+                    clip,
+                    &color,
+                    213,
+                );
+            } else {
+                renderer.blit_transformed_coverage(
+                    coverage_field,
+                    logical_rect,
+                    &transform,
+                    &inverse,
+                    clip,
+                    &color,
+                    213,
+                );
+            }
         }
 
         // Partition into narrow horizontal & vertical chunks (ox > 0, oy > 0).
@@ -1093,15 +1110,27 @@ fn transformed_glyph_matches_full_frame_across_horizontal_and_vertical_band_spli
                     let tex = Texture::new(&mut band, bw, bh, ColorFormat::RGBA8888).unwrap();
                     let mut renderer = SwRenderer::new(tex).with_target_origin((x, y));
                     renderer.viewport = Viewport::new(fw, fh, Fixed::ONE);
-                    renderer.blit_transformed_glyph(
-                        make_glyph(),
-                        logical_rect,
-                        &transform,
-                        &inverse,
-                        clip,
-                        &color,
-                        213,
-                    );
+                    if use_sdf {
+                        renderer.blit_transformed_sdf_field(
+                            sdf_field,
+                            logical_rect,
+                            &transform,
+                            &inverse,
+                            clip,
+                            &color,
+                            213,
+                        );
+                    } else {
+                        renderer.blit_transformed_coverage(
+                            coverage_field,
+                            logical_rect,
+                            &transform,
+                            &inverse,
+                            clip,
+                            &color,
+                            213,
+                        );
+                    }
                 }
                 for ly in 0..usize::from(bh) {
                     let dst_off = ((usize::from(y) + ly) * usize::from(fw) + usize::from(x)) * 4;

@@ -933,7 +933,13 @@ fn projective_arc_reuses_primitive_path_storage() {
         renderer.draw_request(&DrawRequest::new(&command, clip).with_projective(projection)),
         Ok(())
     );
-    let capacity = renderer.scratch.primitive_path.command_capacity();
+    let capacity = renderer
+        .scratch
+        .path
+        .as_deref()
+        .expect("path scratch allocated")
+        .primitive_path
+        .command_capacity();
     assert!(capacity >= 3);
     assert!(
         renderer
@@ -950,7 +956,16 @@ fn projective_arc_reuses_primitive_path_storage() {
         renderer.draw_request(&DrawRequest::new(&command, clip).with_projective(projection)),
         Ok(())
     );
-    assert_eq!(renderer.scratch.primitive_path.command_capacity(), capacity);
+    assert_eq!(
+        renderer
+            .scratch
+            .path
+            .as_deref()
+            .expect("path scratch allocated")
+            .primitive_path
+            .command_capacity(),
+        capacity
+    );
 }
 #[test]
 fn projective_clip_masks_following_draws() {

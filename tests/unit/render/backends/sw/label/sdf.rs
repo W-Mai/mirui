@@ -1,4 +1,4 @@
-use super::super::{SwRenderer, TransformedGlyph};
+use super::super::SwRenderer;
 use super::*;
 use crate::render::texture::{AlphaMode, ColorFormat, Texture};
 use crate::types::Color;
@@ -36,8 +36,8 @@ impl SwRenderer<'_> {
             .unwrap();
         let stride = (u32::from(source_size) * u32::from(bit_depth)).div_ceil(8);
         let field = SignedDistanceField::new(atlas, stride, region, bit_depth, spread).unwrap();
-        self.blit_scaled_glyph(
-            TransformedGlyph::SignedDistance(field),
+        self.blit_scaled_sdf_field(
+            field,
             Point::new(cx, cy),
             Fixed::from_ratio(i32::from(target_size), i32::from(source_size)),
             phys_bounds,
@@ -272,13 +272,14 @@ fn byte_sampler_respects_atlas_borders_clipping_and_mask_without_allocating() {
             let mut renderer = SwRenderer::new(texture);
             renderer
                 .scratch
+                .clip_mut()
                 .clip_stack
                 .push(crate::render::backends::sw::ClipMask {
                     alpha: mask.to_vec(),
                 });
             let allocations = crate::test_support::tracked_allocations(|| {
-                renderer.blit_scaled_glyph(
-                    TransformedGlyph::SignedDistance(field),
+                renderer.blit_scaled_sdf_field(
+                    field,
                     origin,
                     size,
                     (1, 2, 11, 10),

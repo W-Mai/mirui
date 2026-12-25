@@ -561,7 +561,10 @@ pub enum RenderFeature {
     ProjectiveGeometry,
     PathClip,
     Mask,
+    PathFill,
     PathStroke,
+    Arc,
+    SdfFont,
     FillRule,
     GradientPaint,
     TextInkBounds,
@@ -1017,14 +1020,13 @@ pub trait Renderer: super::target::__private::TargetScopeDispatch {
         if alpha <= Fixed::ZERO || alpha >= Fixed::ONE {
             return Ok(());
         }
+        let rasterizer = self.software_rasterizer();
+        if !rasterizer.supports_blur() {
+            return Err(RenderError::Unsupported(RenderFeature::Blur));
+        }
         self.modify_target_region(region, &mut |texture| {
             let bounds = Rect::new(0, 0, texture.width(), texture.height());
-            crate::render::backends::sw::blur::iir_blur_inplace(
-                &mut texture.pixels_mut()?,
-                alpha,
-                bounds,
-            );
-            Ok(())
+            rasterizer.blur_inplace(&mut texture.pixels_mut()?, alpha, bounds)
         })?;
         Ok(())
     }

@@ -5,6 +5,7 @@ use super::SwRenderer;
 use crate::render::font::scalar::ScalarField;
 use crate::render::font::sdf::SignedDistanceField;
 use crate::render::font::{Font, GlyphKind, PositionedRaster, magnified_bitmap};
+use crate::render::renderer::{RenderError, RenderFeature};
 use crate::render::texture::TexturePixelsMut;
 use crate::types::{Color, Fixed, Fixed64, Point, Rect, Transform, Transform3D, fixed::storage};
 
@@ -116,7 +117,7 @@ impl GlyphTarget<'_> {
 }
 
 #[derive(Clone, Copy)]
-struct RasterInverse {
+pub(super) struct RasterInverse {
     m00: Fixed64,
     m01: Fixed64,
     tx: Fixed64,
@@ -154,11 +155,6 @@ impl RasterInverse {
             self.m10 * x + self.m11 * y + self.ty,
         )
     }
-}
-
-enum TransformedGlyph<'a> {
-    Coverage(ScalarField<'a>),
-    SignedDistance(SignedDistanceField<'a>),
 }
 
 pub(super) struct TransformedRun<'a> {
@@ -204,20 +200,11 @@ pub(super) struct ProjectivePosedRun<'a> {
     pub(super) opacity: u8,
 }
 
-impl TransformedGlyph<'_> {
-    fn dimensions(&self) -> (u32, u32) {
-        match self {
-            Self::Coverage(field) => (field.width(), field.height()),
-            Self::SignedDistance(field) => (field.width(), field.height()),
-        }
-    }
-}
-
 impl SwRenderer<'_> {
     fn glyph_target<'a>(&'a mut self, color: &'a Color) -> Option<GlyphTarget<'a>> {
         let width = usize::from(self.target.width);
         let pixels = super::write_pixels(&mut self.target, &mut self.failure)?;
-        let mask = self.scratch.clip_stack.last().map(|m| m.alpha.as_slice());
+        let mask = self.scratch.active_clip_mask();
         let format = pixels.format();
         let swapped_565 = format == crate::render::texture::ColorFormat::RGB565Swapped;
         let is_565 = swapped_565 || format == crate::render::texture::ColorFormat::RGB565;
@@ -274,7 +261,7 @@ impl SwRenderer<'_> {
             texel,
         } in font.positioned_rasters(pos, glyphs, self.viewport.scale(), font.size)
         {
-            let field = match kind {
+            match kind {
                 Coverage { bits } if texel == Fixed::ONE => {
                     self.blit_coverage_region(
                         samples,
@@ -289,24 +276,32 @@ impl SwRenderer<'_> {
                         color,
                         opa,
                     );
-                    continue;
                 }
                 Coverage { bits } => {
-                    ScalarField::new(samples, stride, region, bits).map(TransformedGlyph::Coverage)
+                    if let Some(field) = ScalarField::new(samples, stride, region, bits) {
+                        self.blit_scaled_coverage(field, origin, texel, bounds, color, opa);
+                    }
                 }
                 SignedDistance { bits, spread } => {
-                    SignedDistanceField::new(samples, stride, region, bits, spread)
-                        .map(TransformedGlyph::SignedDistance)
+                    let Some(sdf_ops) = self.rasterizer.sdf_font else {
+                        self.failure
+                            .get_or_insert(RenderError::Unsupported(RenderFeature::SdfFont));
+                        return;
+                    };
+                    (sdf_ops.blit_scaled_sdf)(
+                        self, samples, stride, region, bits, spread, origin, texel, bounds, color,
+                        opa,
+                    );
                 }
-                _ => None,
-            };
-            if let Some(field) = field {
-                self.blit_scaled_glyph(field, origin, texel, bounds, color, opa);
+                _ => {}
             }
         }
     }
 
     pub(super) fn draw_glyph_run_transformed_inner(&mut self, run: TransformedRun<'_>) {
+        if run.opacity == 0 {
+            return;
+        }
         let (Some(first), Some(inverse)) = (run.glyphs.first(), RasterInverse::new(run.transform))
         else {
             return;
@@ -360,27 +355,43 @@ impl SwRenderer<'_> {
                         w: Fixed::from_int(region.width() as i32) * scale,
                         h: Fixed::from_int(region.height() as i32) * scale,
                     };
-                    let field = match representation.kind() {
+                    match representation.kind() {
                         mirx::font::FontRepresentationKind::Coverage { bits } => {
-                            ScalarField::new(samples, stride, region, bits)
-                                .map(TransformedGlyph::Coverage)
+                            if let Some(field) = ScalarField::new(samples, stride, region, bits) {
+                                self.blit_transformed_coverage(
+                                    field,
+                                    rect,
+                                    run.transform,
+                                    &inverse,
+                                    run.clip,
+                                    run.color,
+                                    run.opacity,
+                                );
+                            }
                         }
                         mirx::font::FontRepresentationKind::SignedDistance { bits, spread } => {
-                            SignedDistanceField::new(samples, stride, region, bits, spread)
-                                .map(TransformedGlyph::SignedDistance)
+                            let Some(sdf_ops) = self.rasterizer.sdf_font else {
+                                self.failure.get_or_insert(RenderError::Unsupported(
+                                    RenderFeature::SdfFont,
+                                ));
+                                return;
+                            };
+                            (sdf_ops.blit_transformed_sdf)(
+                                self,
+                                samples,
+                                stride,
+                                region,
+                                bits,
+                                spread,
+                                rect,
+                                run.transform,
+                                &inverse,
+                                run.clip,
+                                run.color,
+                                run.opacity,
+                            );
                         }
-                        _ => None,
-                    };
-                    if let Some(field) = field {
-                        self.blit_transformed_glyph(
-                            field,
-                            rect,
-                            run.transform,
-                            &inverse,
-                            run.clip,
-                            run.color,
-                            run.opacity,
-                        );
+                        _ => {}
                     }
                 }
             }
@@ -388,6 +399,9 @@ impl SwRenderer<'_> {
     }
 
     pub(super) fn draw_posed_glyph_run_inner(&mut self, run: PosedRun<'_>) {
+        if run.opacity == 0 {
+            return;
+        }
         let requested_size = run.font.size.max(1);
         let output_ppem =
             crate::render::font::output_ppem(requested_size, run.transform.raster_scale());
@@ -445,36 +459,47 @@ impl SwRenderer<'_> {
             let Some(inverse) = RasterInverse::new(&quad.transform) else {
                 continue;
             };
-            let field = match raster.representation.kind() {
-                mirx::font::FontRepresentationKind::Coverage { bits } => ScalarField::new(
-                    raster.surface.samples(),
-                    raster.surface.stride(),
-                    region,
-                    bits,
-                )
-                .map(TransformedGlyph::Coverage),
+            match raster.representation.kind() {
+                mirx::font::FontRepresentationKind::Coverage { bits } => {
+                    if let Some(field) = ScalarField::new(
+                        raster.surface.samples(),
+                        raster.surface.stride(),
+                        region,
+                        bits,
+                    ) {
+                        self.blit_transformed_coverage(
+                            field,
+                            quad.rect,
+                            &quad.transform,
+                            &inverse,
+                            run.clip,
+                            run.color,
+                            run.opacity,
+                        );
+                    }
+                }
                 mirx::font::FontRepresentationKind::SignedDistance { bits, spread } => {
-                    SignedDistanceField::new(
+                    let Some(sdf_ops) = self.rasterizer.sdf_font else {
+                        self.failure
+                            .get_or_insert(RenderError::Unsupported(RenderFeature::SdfFont));
+                        return;
+                    };
+                    (sdf_ops.blit_transformed_sdf)(
+                        self,
                         raster.surface.samples(),
                         raster.surface.stride(),
                         region,
                         bits,
                         spread,
-                    )
-                    .map(TransformedGlyph::SignedDistance)
+                        quad.rect,
+                        &quad.transform,
+                        &inverse,
+                        run.clip,
+                        run.color,
+                        run.opacity,
+                    );
                 }
-                _ => None,
-            };
-            if let Some(field) = field {
-                self.blit_transformed_glyph(
-                    field,
-                    quad.rect,
-                    &quad.transform,
-                    &inverse,
-                    run.clip,
-                    run.color,
-                    run.opacity,
-                );
+                _ => {}
             }
         }
     }
@@ -511,11 +536,7 @@ impl SwRenderer<'_> {
         };
         let clip_bounds = draw_area.pixel_bounds();
         let target_width = self.target.width as usize;
-        let clip_mask = self
-            .scratch
-            .clip_stack
-            .last()
-            .map(|mask| mask.alpha.as_slice());
+        let clip_mask = self.scratch.active_clip_mask();
         let local_x = logical_rect.x + Fixed::HALF;
         let Some(mut target) = super::write_pixels(&mut self.target, &mut self.failure) else {
             return;
@@ -599,27 +620,42 @@ impl SwRenderer<'_> {
                         w: Fixed::from_int(region.width() as i32) * scale,
                         h: Fixed::from_int(region.height() as i32) * scale,
                     };
-                    let field = match representation.kind() {
+                    match representation.kind() {
                         mirx::font::FontRepresentationKind::Coverage { bits } => {
-                            ScalarField::new(samples, stride, region, bits)
-                                .map(TransformedGlyph::Coverage)
+                            if let Some(field) = ScalarField::new(samples, stride, region, bits) {
+                                self.blit_projective_coverage(
+                                    field,
+                                    rect,
+                                    run.transform,
+                                    &inverse,
+                                    run.clip,
+                                    run.color,
+                                    run.opacity,
+                                );
+                            }
                         }
                         mirx::font::FontRepresentationKind::SignedDistance { bits, spread } => {
-                            SignedDistanceField::new(samples, stride, region, bits, spread)
-                                .map(TransformedGlyph::SignedDistance)
+                            if self.rasterizer.sdf_font.is_none() {
+                                self.failure.get_or_insert(RenderError::Unsupported(
+                                    RenderFeature::SdfFont,
+                                ));
+                                return;
+                            }
+                            if let Some(field) =
+                                SignedDistanceField::new(samples, stride, region, bits, spread)
+                            {
+                                self.blit_projective_sdf(
+                                    field,
+                                    rect,
+                                    run.transform,
+                                    &inverse,
+                                    run.clip,
+                                    run.color,
+                                    run.opacity,
+                                );
+                            }
                         }
-                        _ => None,
-                    };
-                    if let Some(field) = field {
-                        self.blit_projective_glyph(
-                            field,
-                            rect,
-                            run.transform,
-                            &inverse,
-                            run.clip,
-                            run.color,
-                            run.opacity,
-                        );
+                        _ => {}
                     }
                 }
             }
@@ -653,44 +689,58 @@ impl SwRenderer<'_> {
             let Some(region) = raster.region else {
                 continue;
             };
-            let field = match raster.representation.kind() {
-                mirx::font::FontRepresentationKind::Coverage { bits } => ScalarField::new(
-                    raster.surface.samples(),
-                    raster.surface.stride(),
-                    region,
-                    bits,
-                )
-                .map(TransformedGlyph::Coverage),
+            match raster.representation.kind() {
+                mirx::font::FontRepresentationKind::Coverage { bits } => {
+                    if let Some(field) = ScalarField::new(
+                        raster.surface.samples(),
+                        raster.surface.stride(),
+                        region,
+                        bits,
+                    ) {
+                        self.blit_projective_coverage(
+                            field,
+                            quad.rect,
+                            &combined,
+                            &inverse,
+                            run.clip,
+                            run.color,
+                            run.opacity,
+                        );
+                    }
+                }
                 mirx::font::FontRepresentationKind::SignedDistance { bits, spread } => {
-                    SignedDistanceField::new(
+                    if self.rasterizer.sdf_font.is_none() {
+                        self.failure
+                            .get_or_insert(RenderError::Unsupported(RenderFeature::SdfFont));
+                        return;
+                    }
+                    if let Some(field) = SignedDistanceField::new(
                         raster.surface.samples(),
                         raster.surface.stride(),
                         region,
                         bits,
                         spread,
-                    )
-                    .map(TransformedGlyph::SignedDistance)
+                    ) {
+                        self.blit_projective_sdf(
+                            field,
+                            quad.rect,
+                            &combined,
+                            &inverse,
+                            run.clip,
+                            run.color,
+                            run.opacity,
+                        );
+                    }
                 }
-                _ => None,
-            };
-            if let Some(field) = field {
-                self.blit_projective_glyph(
-                    field,
-                    quad.rect,
-                    &combined,
-                    &inverse,
-                    run.clip,
-                    run.color,
-                    run.opacity,
-                );
+                _ => {}
             }
         }
     }
 
     #[allow(clippy::too_many_arguments)]
-    fn blit_projective_glyph(
+    fn blit_projective_coverage(
         &mut self,
-        glyph: TransformedGlyph<'_>,
+        field: ScalarField<'_>,
         logical_rect: Rect,
         physical_transform: &Transform3D,
         inverse: &Transform3D,
@@ -713,16 +763,11 @@ impl SwRenderer<'_> {
             i32::from(self.target_origin.0),
             i32::from(self.target_origin.1),
         );
-        let (source_width, source_height) = glyph.dimensions();
-        let source_scale_x = Fixed::from_int(source_width as i32) / logical_rect.w;
-        let source_scale_y = Fixed::from_int(source_height as i32) / logical_rect.h;
+        let source_scale_x = Fixed::from_int(field.width() as i32) / logical_rect.w;
+        let source_scale_y = Fixed::from_int(field.height() as i32) / logical_rect.h;
         let (x0, y0, x1, y1) = draw_area.pixel_bounds();
         let target_width = self.target.width as usize;
-        let clip_mask = self
-            .scratch
-            .clip_stack
-            .last()
-            .map(|mask| mask.alpha.as_slice());
+        let clip_mask = self.scratch.active_clip_mask();
         let Some(mut target) = super::write_pixels(&mut self.target, &mut self.failure) else {
             return;
         };
@@ -745,35 +790,7 @@ impl SwRenderer<'_> {
                 }
                 let sx = u * source_scale_x - Fixed::HALF;
                 let sy = v * source_scale_y - Fixed::HALF;
-                let coverage = match &glyph {
-                    TransformedGlyph::Coverage(field) => field.sample_bilinear(sx, sy),
-                    TransformedGlyph::SignedDistance(field) => {
-                        let (distance, gradient_x, gradient_y) = field.sample_with_gradient(sx, sy);
-                        let Some(logical_x) = inverse.apply_point(Point {
-                            x: screen.x + Fixed::ONE,
-                            y: screen.y,
-                        }) else {
-                            continue;
-                        };
-                        let Some(logical_y) = inverse.apply_point(Point {
-                            x: screen.x,
-                            y: screen.y + Fixed::ONE,
-                        }) else {
-                            continue;
-                        };
-                        let source_dx_x = (logical_x.x - logical.x) * source_scale_x;
-                        let source_dx_y = (logical_x.y - logical.y) * source_scale_y;
-                        let source_dy_x = (logical_y.x - logical.x) * source_scale_x;
-                        let source_dy_y = (logical_y.y - logical.y) * source_scale_y;
-                        let screen_x = gradient_x * source_dx_x + gradient_y * source_dx_y;
-                        let screen_y = gradient_x * source_dy_x + gradient_y * source_dy_y;
-                        let edge_half = ((screen_x * screen_x + screen_y * screen_y).sqrt() / 2)
-                            .max(Fixed::from_ratio(1, 256));
-                        ((distance + edge_half) / (edge_half * 2))
-                            .max(Fixed::ZERO)
-                            .min(Fixed::ONE)
-                    }
-                };
+                let coverage = field.sample_bilinear(sx, sy);
                 if coverage <= Fixed::ZERO {
                     continue;
                 }
@@ -794,9 +811,105 @@ impl SwRenderer<'_> {
     }
 
     #[allow(clippy::too_many_arguments)]
-    fn blit_transformed_glyph(
+    fn blit_projective_sdf(
         &mut self,
-        glyph: TransformedGlyph<'_>,
+        field: SignedDistanceField<'_>,
+        logical_rect: Rect,
+        physical_transform: &Transform3D,
+        inverse: &Transform3D,
+        physical_clip: Rect,
+        color: &Color,
+        opa: u8,
+    ) {
+        if logical_rect.w <= Fixed::ZERO || logical_rect.h <= Fixed::ZERO {
+            return;
+        }
+        let Some(draw_area) = physical_transform
+            .apply_rect(logical_rect)
+            .map(|quad| Rect::bounding_quad(&quad))
+            .and_then(|area| area.intersect(&physical_clip))
+            .and_then(|area| area.intersect(&self.global_target_rect()))
+        else {
+            return;
+        };
+        let (ox, oy) = (
+            i32::from(self.target_origin.0),
+            i32::from(self.target_origin.1),
+        );
+        let source_scale_x = Fixed::from_int(field.width() as i32) / logical_rect.w;
+        let source_scale_y = Fixed::from_int(field.height() as i32) / logical_rect.h;
+        let (x0, y0, x1, y1) = draw_area.pixel_bounds();
+        let target_width = self.target.width as usize;
+        let clip_mask = self.scratch.active_clip_mask();
+        let Some(mut target) = super::write_pixels(&mut self.target, &mut self.failure) else {
+            return;
+        };
+        for py in y0..y1 {
+            let local_y = py - oy;
+            let mask_row = local_y as usize * target_width;
+            for px in x0..x1 {
+                let screen = Point {
+                    x: Fixed::from_int(px) + Fixed::HALF,
+                    y: Fixed::from_int(py) + Fixed::HALF,
+                };
+                let Some(logical) = inverse.apply_point(screen) else {
+                    continue;
+                };
+                let u = logical.x - logical_rect.x;
+                let v = logical.y - logical_rect.y;
+                if u < Fixed::ZERO || v < Fixed::ZERO || u >= logical_rect.w || v >= logical_rect.h
+                {
+                    continue;
+                }
+                let sx = u * source_scale_x - Fixed::HALF;
+                let sy = v * source_scale_y - Fixed::HALF;
+                let (distance, gradient_x, gradient_y) = field.sample_with_gradient(sx, sy);
+                let Some(logical_x) = inverse.apply_point(Point {
+                    x: screen.x + Fixed::ONE,
+                    y: screen.y,
+                }) else {
+                    continue;
+                };
+                let Some(logical_y) = inverse.apply_point(Point {
+                    x: screen.x,
+                    y: screen.y + Fixed::ONE,
+                }) else {
+                    continue;
+                };
+                let source_dx_x = (logical_x.x - logical.x) * source_scale_x;
+                let source_dx_y = (logical_x.y - logical.y) * source_scale_y;
+                let source_dy_x = (logical_y.x - logical.x) * source_scale_x;
+                let source_dy_y = (logical_y.y - logical.y) * source_scale_y;
+                let screen_x = gradient_x * source_dx_x + gradient_y * source_dx_y;
+                let screen_y = gradient_x * source_dy_x + gradient_y * source_dy_y;
+                let edge_half = ((screen_x * screen_x + screen_y * screen_y).sqrt() / 2)
+                    .max(Fixed::from_ratio(1, 256));
+                let coverage = ((distance + edge_half) / (edge_half * 2))
+                    .max(Fixed::ZERO)
+                    .min(Fixed::ONE);
+                if coverage <= Fixed::ZERO {
+                    continue;
+                }
+                let mut alpha = (coverage * Fixed::from_int(i32::from(opa)))
+                    .to_int()
+                    .clamp(0, 255) as u8;
+                let local_x = px - ox;
+                if let Some(mask) = clip_mask {
+                    alpha = ((u16::from(alpha) * u16::from(mask[mask_row + local_x as usize])
+                        + 127)
+                        / 255) as u8;
+                }
+                if alpha != 0 {
+                    target.blend_pixel_int(local_x, local_y, color, alpha);
+                }
+            }
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn blit_transformed_coverage(
+        &mut self,
+        field: ScalarField<'_>,
         logical_rect: Rect,
         physical_transform: &Transform,
         inverse: &RasterInverse,
@@ -819,19 +932,13 @@ impl SwRenderer<'_> {
             i32::from(self.target_origin.0),
             i32::from(self.target_origin.1),
         );
-        let (source_width, source_height) = glyph.dimensions();
+        let (source_width, source_height) = (field.width(), field.height());
         let source_scale_x =
             Fixed64::from_int(i64::from(source_width)) / Fixed64::from(logical_rect.w);
         let source_scale_y =
             Fixed64::from_int(i64::from(source_height)) / Fixed64::from(logical_rect.h);
         let source_dx_x = inverse.m00 * source_scale_x;
         let source_dx_y = inverse.m10 * source_scale_y;
-        let source_dy_x = inverse.m01 * source_scale_x;
-        let source_dy_y = inverse.m11 * source_scale_y;
-        let source_dx_x_fixed = source_dx_x.to_fixed();
-        let source_dx_y_fixed = source_dx_y.to_fixed();
-        let source_dy_x_fixed = source_dy_x.to_fixed();
-        let source_dy_y_fixed = source_dy_y.to_fixed();
         let logical_x = Fixed64::from(logical_rect.x);
         let logical_y = Fixed64::from(logical_rect.y);
         let source_w = Fixed64::from_int(i64::from(source_width));
@@ -842,11 +949,7 @@ impl SwRenderer<'_> {
         let skip_x = x_skip.mul_wide(source_dx_x);
         let skip_y = x_skip.mul_wide(source_dx_y);
         let target_width = self.target.width as usize;
-        let clip_mask = self
-            .scratch
-            .clip_stack
-            .last()
-            .map(|mask| mask.alpha.as_slice());
+        let clip_mask = self.scratch.active_clip_mask();
         let Some(mut target) = super::write_pixels(&mut self.target, &mut self.failure) else {
             return;
         };
@@ -869,21 +972,7 @@ impl SwRenderer<'_> {
                 }
                 let sx = (u - half).to_fixed();
                 let sy = (v - half).to_fixed();
-                let coverage = match &glyph {
-                    TransformedGlyph::Coverage(field) => field.sample_bilinear(sx, sy),
-                    TransformedGlyph::SignedDistance(field) => {
-                        let (distance, gradient_x, gradient_y) = field.sample_with_gradient(sx, sy);
-                        let screen_x =
-                            gradient_x * source_dx_x_fixed + gradient_y * source_dx_y_fixed;
-                        let screen_y =
-                            gradient_x * source_dy_x_fixed + gradient_y * source_dy_y_fixed;
-                        let edge_half = ((screen_x * screen_x + screen_y * screen_y).sqrt() / 2)
-                            .max(Fixed::from_ratio(1, 256));
-                        ((distance + edge_half) / (edge_half * 2))
-                            .max(Fixed::ZERO)
-                            .min(Fixed::ONE)
-                    }
-                };
+                let coverage = field.sample_bilinear(sx, sy);
                 if coverage <= Fixed::ZERO {
                     continue;
                 }
@@ -903,16 +992,143 @@ impl SwRenderer<'_> {
         }
     }
 
-    /// Paints a scaled bitmap or an axis-aligned distance field. Each target
-    /// pixel samples the raster at its exact position, so a scaled glyph keeps
-    /// the width and spacing the layout gave it instead of growing to whole
-    /// pixels. `origin` is the raster's top left in physical pixels and
-    /// `texel` the physical size of one source sample.
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn blit_transformed_sdf(
+        &mut self,
+        samples: &[u8],
+        stride: u32,
+        region: mirx::image::Region,
+        bits: u8,
+        spread: u16,
+        logical_rect: Rect,
+        physical_transform: &Transform,
+        inverse: &RasterInverse,
+        physical_clip: Rect,
+        color: &Color,
+        opa: u8,
+    ) {
+        if let Some(field) = SignedDistanceField::new(samples, stride, region, bits, spread) {
+            self.blit_transformed_sdf_field(
+                field,
+                logical_rect,
+                physical_transform,
+                inverse,
+                physical_clip,
+                color,
+                opa,
+            );
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn blit_transformed_sdf_field(
+        &mut self,
+        field: SignedDistanceField<'_>,
+        logical_rect: Rect,
+        physical_transform: &Transform,
+        inverse: &RasterInverse,
+        physical_clip: Rect,
+        color: &Color,
+        opa: u8,
+    ) {
+        if logical_rect.w <= Fixed::ZERO || logical_rect.h <= Fixed::ZERO {
+            return;
+        }
+        let bbox = physical_transform.apply_rect_bbox(logical_rect);
+        let (bbox_x0, _, _, _) = bbox.pixel_bounds();
+        let Some(draw_area) = bbox
+            .intersect(&physical_clip)
+            .and_then(|area| area.intersect(&self.global_target_rect()))
+        else {
+            return;
+        };
+        let (ox, oy) = (
+            i32::from(self.target_origin.0),
+            i32::from(self.target_origin.1),
+        );
+        let (source_width, source_height) = (field.width(), field.height());
+        let source_scale_x =
+            Fixed64::from_int(i64::from(source_width)) / Fixed64::from(logical_rect.w);
+        let source_scale_y =
+            Fixed64::from_int(i64::from(source_height)) / Fixed64::from(logical_rect.h);
+        let source_dx_x = inverse.m00 * source_scale_x;
+        let source_dx_y = inverse.m10 * source_scale_y;
+        let source_dy_x = inverse.m01 * source_scale_x;
+        let source_dy_y = inverse.m11 * source_scale_y;
+        let source_dx_x_fixed = source_dx_x.to_fixed();
+        let source_dx_y_fixed = source_dx_y.to_fixed();
+        let source_dy_x_fixed = source_dy_x.to_fixed();
+        let source_dy_y_fixed = source_dy_y.to_fixed();
+        let logical_x = Fixed64::from(logical_rect.x);
+        let logical_y = Fixed64::from(logical_rect.y);
+        let source_w = Fixed64::from_int(i64::from(source_width));
+        let source_h = Fixed64::from_int(i64::from(source_height));
+        let half = Fixed64::from_ratio(1, 2);
+        let (x0, y0, x1, y1) = draw_area.pixel_bounds();
+        let x_skip = Fixed64::from_int(i64::from(x0) - i64::from(bbox_x0));
+        let skip_x = x_skip.mul_wide(source_dx_x);
+        let skip_y = x_skip.mul_wide(source_dx_y);
+        let target_width = self.target.width as usize;
+        let clip_mask = self.scratch.active_clip_mask();
+        let Some(mut target) = super::write_pixels(&mut self.target, &mut self.failure) else {
+            return;
+        };
+        for py in y0..y1 {
+            let local_y = py - oy;
+            let mask_row = local_y as usize * target_width;
+            let (sample_x, sample_y) = inverse.apply(
+                Fixed64::from_int(i64::from(bbox_x0)) + half,
+                Fixed64::from_int(i64::from(py)) + half,
+            );
+            let mut source_x = (sample_x - logical_x) * source_scale_x + skip_x;
+            let mut source_y = (sample_y - logical_y) * source_scale_y + skip_y;
+            for px in x0..x1 {
+                let u = source_x;
+                let v = source_y;
+                source_x += source_dx_x;
+                source_y += source_dx_y;
+                if u < Fixed64::ZERO || v < Fixed64::ZERO || u >= source_w || v >= source_h {
+                    continue;
+                }
+                let sx = (u - half).to_fixed();
+                let sy = (v - half).to_fixed();
+                let (distance, gradient_x, gradient_y) = field.sample_with_gradient(sx, sy);
+                let screen_x = gradient_x * source_dx_x_fixed + gradient_y * source_dx_y_fixed;
+                let screen_y = gradient_x * source_dy_x_fixed + gradient_y * source_dy_y_fixed;
+                let edge_half = ((screen_x * screen_x + screen_y * screen_y).sqrt() / 2)
+                    .max(Fixed::from_ratio(1, 256));
+                let coverage = ((distance + edge_half) / (edge_half * 2))
+                    .max(Fixed::ZERO)
+                    .min(Fixed::ONE);
+                if coverage <= Fixed::ZERO {
+                    continue;
+                }
+                let mut alpha = (coverage * Fixed::from_int(i32::from(opa)))
+                    .to_int()
+                    .clamp(0, 255) as u8;
+                let local_x = px - ox;
+                if let Some(mask) = clip_mask {
+                    alpha = ((u16::from(alpha) * u16::from(mask[mask_row + local_x as usize])
+                        + 127)
+                        / 255) as u8;
+                }
+                if alpha != 0 {
+                    target.blend_pixel_int(local_x, local_y, color, alpha);
+                }
+            }
+        }
+    }
+
+    /// Paints a scaled bitmap glyph. Each target pixel samples the raster at
+    /// its exact position, so a scaled glyph keeps the width and spacing the
+    /// layout gave it instead of growing to whole pixels. `origin` is the
+    /// raster's top left in physical pixels and `texel` the physical size of
+    /// one source sample.
     // Keep the sampling loops out of the run iterator and the native blit path.
     #[inline(never)]
-    fn blit_scaled_glyph(
+    fn blit_scaled_coverage(
         &mut self,
-        glyph: TransformedGlyph<'_>,
+        field: ScalarField<'_>,
         origin: Point,
         texel: Fixed,
         bounds: (i32, i32, i32, i32),
@@ -922,13 +1138,11 @@ impl SwRenderer<'_> {
         if texel <= Fixed::ZERO || opa == 0 {
             return;
         }
-        if let TransformedGlyph::Coverage(field) = &glyph
-            && magnified_bitmap(field.bits(), texel)
-        {
-            self.magnify_bitmap(field, origin, texel, bounds, color, opa);
+        if magnified_bitmap(field.bits(), texel) {
+            self.magnify_bitmap(&field, origin, texel, bounds, color, opa);
             return;
         }
-        let (source_width, source_height) = glyph.dimensions();
+        let (source_width, source_height) = (field.width(), field.height());
         let (clip_x, clip_y, clip_x2, clip_y2) = bounds;
         let x0 = origin.x.floor().to_int().max(clip_x).max(0);
         let y0 = origin.y.floor().to_int().max(clip_y).max(0);
@@ -955,9 +1169,86 @@ impl SwRenderer<'_> {
         let Some(mut target) = self.glyph_target(color) else {
             return;
         };
-        if let TransformedGlyph::SignedDistance(field) = &glyph
-            && let Some(sampler) = sdf::ByteSdf::new(field, step)
-        {
+        let lift_stems = texel < Fixed::ONE;
+        for py in y0..y1 {
+            let sy = (Fixed::from_int(py) + half - origin.y) * step - half;
+            for px in x0..x1 {
+                let sx = (Fixed::from_int(px) + half - origin.x) * step - half;
+                let value = padded_bilinear(&field, sx, sy);
+                // A smaller copy spreads thin stems over more pixels;
+                // lift the mid tones so they keep their weight.
+                let coverage = if lift_stems {
+                    value + value * (Fixed::ONE - value) / 2
+                } else {
+                    value
+                };
+                let alpha = (coverage * Fixed::from_int(i32::from(opa)))
+                    .to_int()
+                    .clamp(0, 255) as u8;
+                target.blend(px, py, alpha);
+            }
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn blit_scaled_sdf(
+        &mut self,
+        samples: &[u8],
+        stride: u32,
+        region: mirx::image::Region,
+        bits: u8,
+        spread: u16,
+        origin: Point,
+        texel: Fixed,
+        bounds: (i32, i32, i32, i32),
+        color: &Color,
+        opa: u8,
+    ) {
+        if let Some(field) = SignedDistanceField::new(samples, stride, region, bits, spread) {
+            self.blit_scaled_sdf_field(field, origin, texel, bounds, color, opa);
+        }
+    }
+
+    #[inline(never)]
+    fn blit_scaled_sdf_field(
+        &mut self,
+        field: SignedDistanceField<'_>,
+        origin: Point,
+        texel: Fixed,
+        bounds: (i32, i32, i32, i32),
+        color: &Color,
+        opa: u8,
+    ) {
+        if texel <= Fixed::ZERO || opa == 0 {
+            return;
+        }
+        let (source_width, source_height) = (field.width(), field.height());
+        let (clip_x, clip_y, clip_x2, clip_y2) = bounds;
+        let x0 = origin.x.floor().to_int().max(clip_x).max(0);
+        let y0 = origin.y.floor().to_int().max(clip_y).max(0);
+        let end = |start: Fixed, length: u32, limit: i32| {
+            let last = i64::from(start.to_bits()) + i64::from(length) * i64::from(texel.to_bits());
+            ((last + 255) >> 8).min(i64::from(limit)) as i32
+        };
+        let x1 = end(
+            origin.x,
+            source_width,
+            clip_x2.min(i32::from(self.target.width)),
+        );
+        let y1 = end(
+            origin.y,
+            source_height,
+            clip_y2.min(i32::from(self.target.height)),
+        );
+        if x0 >= x1 || y0 >= y1 {
+            return;
+        }
+        let step = Fixed::ONE / texel;
+        let half = Fixed::HALF;
+        let Some(mut target) = self.glyph_target(color) else {
+            return;
+        };
+        if let Some(sampler) = sdf::ByteSdf::new(&field, step) {
             let first = Point {
                 x: (Fixed::from_int(x0) + half - origin.x) * step - half,
                 y: (Fixed::from_int(y0) + half - origin.y) * step - half,
@@ -969,28 +1260,17 @@ impl SwRenderer<'_> {
             let sy = (Fixed::from_int(py) + half - origin.y) * step - half;
             for px in x0..x1 {
                 let sx = (Fixed::from_int(px) + half - origin.x) * step - half;
-                let coverage = match &glyph {
-                    // A smaller copy spreads thin stems over more pixels;
-                    // lift the mid tones so they keep their weight.
-                    TransformedGlyph::Coverage(field) if texel < Fixed::ONE => {
-                        let value = padded_bilinear(field, sx, sy);
-                        value + value * (Fixed::ONE - value) / 2
-                    }
-                    TransformedGlyph::Coverage(field) => padded_bilinear(field, sx, sy),
-                    TransformedGlyph::SignedDistance(field) => {
-                        let (distance, gradient_x, gradient_y) = field.sample_with_gradient(sx, sy);
-                        let screen_dx = gradient_x * step;
-                        let screen_dy = gradient_y * step;
-                        let edge = ((screen_dx * screen_dx + screen_dy * screen_dy).sqrt() / 2)
-                            .max(Fixed::from_ratio(1, 256));
-                        if distance <= -edge {
-                            Fixed::ZERO
-                        } else if distance >= edge {
-                            Fixed::ONE
-                        } else {
-                            (distance + edge) / (edge * 2)
-                        }
-                    }
+                let (distance, gradient_x, gradient_y) = field.sample_with_gradient(sx, sy);
+                let screen_dx = gradient_x * step;
+                let screen_dy = gradient_y * step;
+                let edge = ((screen_dx * screen_dx + screen_dy * screen_dy).sqrt() / 2)
+                    .max(Fixed::from_ratio(1, 256));
+                let coverage = if distance <= -edge {
+                    Fixed::ZERO
+                } else if distance >= edge {
+                    Fixed::ONE
+                } else {
+                    (distance + edge) / (edge * 2)
                 };
                 let alpha = (coverage * Fixed::from_int(i32::from(opa)))
                     .to_int()
@@ -1092,7 +1372,7 @@ impl SwRenderer<'_> {
         let col_end = col_end as u32;
         let target_w = self.target.width as usize;
         let fast_565 = self.rasterizer.quality().fast_blend_565;
-        let clip_mask = self.scratch.clip_stack.last().map(|m| m.alpha.as_slice());
+        let clip_mask = self.scratch.active_clip_mask();
         let Some(mut target) = super::write_pixels(&mut self.target, &mut self.failure) else {
             return;
         };

@@ -832,22 +832,26 @@ fn repeated_draw_line_keeps_stroke_scratch_capacity() {
         );
     };
     draw(&mut renderer);
-    let capacities = (
-        renderer.scratch.flatten_buf.capacity(),
-        renderer.scratch.stroke_outline.command_capacity(),
-        renderer.scratch.stroke_normals.capacity(),
-        renderer.scratch.scanline_crossings.capacity(),
-    );
+    let capacities = renderer.scratch.path.as_deref().map_or((0, 0, 0, 0), |p| {
+        (
+            p.flatten_buf.capacity(),
+            p.stroke_outline.command_capacity(),
+            p.stroke_normals.capacity(),
+            p.scanline_crossings.capacity(),
+        )
+    });
     for _ in 0..8 {
         renderer.target.pixels_mut().unwrap().bytes_mut().fill(0);
         draw(&mut renderer);
         assert_eq!(
-            (
-                renderer.scratch.flatten_buf.capacity(),
-                renderer.scratch.stroke_outline.command_capacity(),
-                renderer.scratch.stroke_normals.capacity(),
-                renderer.scratch.scanline_crossings.capacity(),
-            ),
+            renderer.scratch.path.as_deref().map_or((0, 0, 0, 0), |p| {
+                (
+                    p.flatten_buf.capacity(),
+                    p.stroke_outline.command_capacity(),
+                    p.stroke_normals.capacity(),
+                    p.scanline_crossings.capacity(),
+                )
+            }),
             capacities,
         );
     }
@@ -1031,14 +1035,29 @@ fn affine_arc_matches_explicit_path_and_retains_path_storage() {
         expected.target.read_pixels().unwrap().bytes()
     );
 
-    let capacity = actual.scratch.primitive_path.command_capacity();
+    let capacity = actual
+        .scratch
+        .path
+        .as_deref()
+        .expect("path scratch allocated")
+        .primitive_path
+        .command_capacity();
     assert!(capacity >= path.commands().len());
     actual.target.pixels_mut().unwrap().bytes_mut().fill(0);
     assert_eq!(
         actual.draw_request(&DrawRequest::new(&command, clip)),
         Ok(())
     );
-    assert_eq!(actual.scratch.primitive_path.command_capacity(), capacity);
+    assert_eq!(
+        actual
+            .scratch
+            .path
+            .as_deref()
+            .expect("path scratch allocated")
+            .primitive_path
+            .command_capacity(),
+        capacity
+    );
 }
 #[test]
 fn stroke_path_zero_width_is_noop() {

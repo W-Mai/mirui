@@ -2,7 +2,7 @@ use super::SwRenderer;
 #[cfg(test)]
 use super::rect_fill::fill_axis_aligned;
 use super::rect_fill::fill_axis_aligned_with_quality;
-use crate::render::canvas::Paint;
+use crate::render::renderer::{RenderError, RenderFeature};
 use crate::render::texture::pixels::{blend_565_pixel, blend_565_pixel_fast_packed, pack_565};
 use crate::render::texture::{AlphaMode, ColorFormat, TexturePixelsMut};
 use crate::types::{Color, Fixed, Point, Rect, Transform};
@@ -237,30 +237,41 @@ impl MonotonicSpanCursor {
 
 impl SwRenderer<'_> {
     #[allow(clippy::too_many_arguments)]
-    pub(super) fn draw_arc_inner(
-        &mut self,
-        center: Point,
+    pub(super) fn arc_needs_path_fallback(
+        &self,
         radius: Fixed,
         start_angle: Fixed,
         end_angle: Fixed,
-        clip: &Rect,
         width: Fixed,
-        color: &Color,
+        phys_tf: &Transform,
+        color_a: u8,
         opa: u8,
-    ) {
-        let phys_clip = self.global_target_clip(*clip);
-        let phys_tf = self.viewport.as_transform();
-        self.draw_arc_transformed(
-            center,
-            radius,
-            start_angle,
-            end_angle,
-            phys_clip,
-            &phys_tf,
-            width,
-            color,
-            opa,
-        );
+    ) -> bool {
+        if radius <= Fixed::ZERO || width <= Fixed::ZERO || opa == 0 {
+            return false;
+        }
+        if end_angle == start_angle {
+            return false;
+        }
+        let effective_opa = ((u16::from(color_a) * u16::from(opa)) / 255) as u8;
+        if effective_opa == 0 {
+            return false;
+        }
+        if self.scratch.has_clip_mask()
+            || phys_tf.m01 != Fixed::ZERO
+            || phys_tf.m10 != Fixed::ZERO
+            || phys_tf.m00 != phys_tf.m11
+            || phys_tf.m00 <= Fixed::ZERO
+        {
+            return true;
+        }
+        let scale = phys_tf.m00;
+        let r_mid = radius * scale;
+        let half_w = (width * scale) / 2;
+        if half_w > r_mid {
+            return true;
+        }
+        (r_mid + half_w).to_bits() > (1 << 20)
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -288,7 +299,7 @@ impl SwRenderer<'_> {
             return;
         }
 
-        if self.scratch.clip_stack.is_empty()
+        if !self.scratch.has_clip_mask()
             && phys_tf.m01 == Fixed::ZERO
             && phys_tf.m10 == Fixed::ZERO
             && phys_tf.m00 == phys_tf.m11
@@ -339,22 +350,23 @@ impl SwRenderer<'_> {
         color: &Color,
         opa: u8,
     ) {
-        let mut path = core::mem::take(&mut self.scratch.primitive_path);
-        path.set_arc(center, radius, start_angle, end_angle);
-        let paint = Paint::Color(*color);
-        self.stroke_commands_transformed(
-            path.commands(),
+        let Some(path_ops) = self.rasterizer.path else {
+            self.failure
+                .get_or_insert(RenderError::Unsupported(RenderFeature::PathStroke));
+            return;
+        };
+        (path_ops.stroke_arc_fallback)(
+            self,
+            center,
+            radius,
+            start_angle,
+            end_angle,
             phys_clip,
             phys_tf,
             width,
-            &paint,
+            color,
             opa,
-            crate::render::raster::LineCap::Butt,
-            crate::render::raster::LineJoin::Miter,
-            Fixed::from_int(4),
-            &[],
         );
-        self.scratch.primitive_path = path;
     }
 
     /// Rasterize an axis-aligned full-circle ring directly from physical outer/inner

@@ -129,7 +129,7 @@ impl SwRenderer<'_> {
         let Some(mut target) = super::write_pixels(&mut self.target, &mut self.failure) else {
             return;
         };
-        let clip_mask = self.scratch.clip_stack.last().map(|m| m.alpha.as_slice());
+        let clip_mask = self.scratch.active_clip_mask();
         let area = Rect::new(phys_dst.x, phys_dst.y, phys_dst_size.x, phys_dst_size.y);
         if !area.is_aligned() {
             super::blit_fractional::blit_fractional(

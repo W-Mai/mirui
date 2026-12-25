@@ -1,6 +1,6 @@
-use super::{SwRenderer, write_pixels};
-use crate::render::{DrawCommand, PreparedDraw, RenderError, texture::Region};
-use crate::types::{Rect, Transform3D, TransformClass};
+use super::SwRenderer;
+use crate::render::{DrawCommand, PreparedDraw, RenderError, RenderFeature, texture::Region};
+use crate::types::{Rect, TransformClass};
 
 impl SwRenderer<'_> {
     pub(super) fn submit_routed_primitive(
@@ -94,25 +94,29 @@ impl SwRenderer<'_> {
             }
             let area = Rect::new(pos.x, pos.y, size.x, size.y);
             if !request.projective.is_identity() {
-                self.preflight_projective(request.command, &request.clip, &request.projective)?;
-                let logical = request
-                    .projective
-                    .compose(&Transform3D::from_affine(transform));
-                let quad = logical
-                    .apply_rect(area)
-                    .ok_or(RenderError::InvalidGeometry)?;
-                self.dispatch_blit_quad_pixels(
-                    &quad,
+                let projection = self
+                    .rasterizer
+                    .projection
+                    .ok_or(RenderError::Unsupported(RenderFeature::ProjectiveGeometry))?;
+                (projection.blit_prepared)(
+                    self,
+                    &request,
                     pixels,
                     resolved_src,
+                    area,
                     size,
-                    &request.clip,
+                    transform,
                     radius,
                     opa,
                     composite,
-                );
+                )?;
             } else if let Some(quad) = quad {
-                self.dispatch_blit_quad_pixels(
+                let transformed = self
+                    .rasterizer
+                    .transformed
+                    .ok_or(RenderError::Unsupported(RenderFeature::AffineGeometry))?;
+                (transformed.dispatch_blit_quad_pixels)(
+                    self,
                     &quad,
                     pixels,
                     resolved_src,
@@ -124,23 +128,21 @@ impl SwRenderer<'_> {
                 );
             } else {
                 self.route(&request)?;
+                let transformed = self
+                    .rasterizer
+                    .transformed
+                    .ok_or(RenderError::Unsupported(RenderFeature::AffineGeometry))?;
                 let physical = self.viewport.as_transform().compose(&transform);
                 let clip = self.global_target_clip(request.clip);
-                let fast_blend_565 = self.rasterizer.quality().fast_blend_565;
-                let origin = self.target_origin;
-                if let Some(mut target) = write_pixels(&mut self.target, &mut self.failure) {
-                    super::transformed::blit_transformed_with_origin(
-                        &mut target,
-                        pixels,
-                        &resolved_src,
-                        area,
-                        clip,
-                        &physical,
-                        opa,
-                        fast_blend_565,
-                        origin,
-                    );
-                }
+                (transformed.blit_transformed)(
+                    self,
+                    pixels,
+                    &resolved_src,
+                    area,
+                    clip,
+                    &physical,
+                    opa,
+                );
             }
         }
         self.flush()

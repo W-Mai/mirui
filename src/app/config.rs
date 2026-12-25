@@ -381,20 +381,20 @@ where
 
 impl<B: Surface, F: SoftwareFactory + RendererFactory<B>> AppBuilder<B, ExplicitRenderer<F>> {
     /// Switch an already-selected software factory to 3D perspective projection
-    /// while preserving previously configured [`SwQuality`] settings.
+    /// while preserving previously configured rasterizer ops and [`SwQuality`].
     #[cfg_attr(target_os = "none", inline(always))]
     pub fn projective(mut self) -> Self {
-        let quality = self.factory.0.quality();
-        self.factory.0 = F::projective().with_quality(quality);
+        let rasterizer = self.factory.0.rasterizer().with_projective();
+        self.factory.0 = F::from_rasterizer(rasterizer);
         self
     }
 
     /// Switch an already-selected software factory to 2D affine rasterization
-    /// while preserving previously configured [`SwQuality`] settings.
+    /// while preserving previously configured rasterizer ops and [`SwQuality`].
     #[cfg_attr(target_os = "none", inline(always))]
     pub fn affine(mut self) -> Self {
-        let quality = self.factory.0.quality();
-        self.factory.0 = F::affine().with_quality(quality);
+        let rasterizer = self.factory.0.rasterizer().without_projective();
+        self.factory.0 = F::from_rasterizer(rasterizer);
         self
     }
 

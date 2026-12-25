@@ -35,10 +35,35 @@ mod transformed;
 use quad::{blit_quad, fill_rect_quad, stroke_rect_quad};
 #[cfg(test)]
 use transformed::fill_rect_transformed;
-use transformed::{offset_point, offset_rect};
 
 pub use crate::render::texture::AlphaMode;
 pub use band::SwBandRenderer;
+
+#[inline(always)]
+fn offset_point(point: &Point, tx: Fixed, ty: Fixed) -> Point {
+    Point {
+        x: point.x + tx,
+        y: point.y + ty,
+    }
+}
+
+#[inline(always)]
+fn offset_rect(rect: &Rect, tx: Fixed, ty: Fixed) -> Rect {
+    Rect {
+        x: rect.x + tx,
+        y: rect.y + ty,
+        w: rect.w,
+        h: rect.h,
+    }
+}
+
+#[inline]
+pub(super) fn solid_alpha(opacity: u8, alpha: u8) -> Fixed {
+    let opacity =
+        Fixed::from_int(i32::from(opacity)).map_range((0, 255), (Fixed::ZERO, Fixed::ONE));
+    let alpha = Fixed::from_int(i32::from(alpha)).map_range((0, 255), (Fixed::ZERO, Fixed::ONE));
+    opacity * alpha
+}
 
 /// Per-primitive software rasterization quality controls for [`SwRasterizer`] and
 /// [`SwRendererFactory`].
@@ -133,15 +158,121 @@ impl Default for SwQuality {
 
 /// Software drawing operations inherited by nested targets and fallback regions.
 ///
-/// Each selection borrows its dispatch table. Affine-only applications can omit
-/// the projection code even when drawing through a trait object.
+/// Each optional capability borrows a static per-draw-command dispatch table.
+/// Unselected capabilities fail closed with [`RenderError::Unsupported`] and can
+/// be dead-code eliminated by link-time optimization even when drawing through a
+/// [`Renderer`] trait object.
 #[derive(Clone, Copy)]
 pub struct SwRasterizer {
-    projection: Option<&'static Projection>,
+    projection: Option<&'static ProjectionOps>,
+    path: Option<&'static PathOps>,
+    arc: Option<&'static ArcOps>,
+    gradient: Option<&'static GradientOps>,
+    transformed: Option<&'static TransformedOps>,
+    blur: Option<&'static BlurOps>,
+    sdf_font: Option<&'static SdfFontOps>,
     quality: SwQuality,
 }
 
-struct Projection {
+impl core::fmt::Debug for SwRasterizer {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.debug_struct("SwRasterizer")
+            .field("projective", &self.projection.is_some())
+            .field("path", &self.path.is_some())
+            .field("arc", &self.arc.is_some())
+            .field("gradient", &self.gradient.is_some())
+            .field("transformed", &self.transformed.is_some())
+            .field("blur", &self.blur.is_some())
+            .field("sdf_font", &self.sdf_font.is_some())
+            .field("quality", &self.quality)
+            .finish()
+    }
+}
+
+type BlitPreparedProjectiveFn = fn(
+    &mut SwRenderer<'_>,
+    &DrawRequest<'_, '_>,
+    &TexturePixels<'_>,
+    Rect,
+    Rect,
+    Point,
+    Transform,
+    Fixed,
+    u8,
+    CompositeMode,
+) -> Result<(), RenderError>;
+
+type StrokeCommandsTransformedFn = fn(
+    &mut SwRenderer<'_>,
+    &[PathCmd],
+    Rect,
+    &Transform,
+    Fixed,
+    &Paint,
+    u8,
+    crate::render::raster::LineCap,
+    crate::render::raster::LineJoin,
+    Fixed,
+    &[Fixed],
+);
+
+type DrawArcTransformedFn =
+    fn(&mut SwRenderer<'_>, Point, Fixed, Fixed, Fixed, Rect, &Transform, Fixed, &Color, u8);
+
+type DispatchBlitQuadFn = fn(
+    &mut SwRenderer<'_>,
+    &[Point; 4],
+    &Texture<'_>,
+    Option<Rect>,
+    Point,
+    &Rect,
+    Fixed,
+    u8,
+    CompositeMode,
+);
+
+type DispatchBlitQuadPixelsFn = fn(
+    &mut SwRenderer<'_>,
+    &[Point; 4],
+    &TexturePixels<'_>,
+    Rect,
+    Point,
+    &Rect,
+    Fixed,
+    u8,
+    CompositeMode,
+);
+
+type BlitScaledSdfFn = fn(
+    &mut SwRenderer<'_>,
+    &[u8],
+    u32,
+    mirx::image::Region,
+    u8,
+    u16,
+    Point,
+    Fixed,
+    (i32, i32, i32, i32),
+    &Color,
+    u8,
+);
+
+type BlitTransformedSdfFn = fn(
+    &mut SwRenderer<'_>,
+    &[u8],
+    u32,
+    mirx::image::Region,
+    u8,
+    u16,
+    Rect,
+    &Transform,
+    &label::RasterInverse,
+    Rect,
+    &Color,
+    u8,
+);
+
+struct ProjectionOps {
     validate: fn(
         &SwRenderer<'_>,
         &DrawCommand<'_>,
@@ -149,25 +280,317 @@ struct Projection {
         &Transform3D,
     ) -> Result<(), ProjectiveDrawError>,
     draw: fn(&mut SwRenderer<'_>, &DrawCommand<'_>, &Rect, &Transform3D) -> Result<(), RenderError>,
+    blit_prepared: BlitPreparedProjectiveFn,
 }
 
+struct PathOps {
+    push_clip: fn(&mut SwRenderer<'_>, &Path, &Transform, crate::render::raster::FillRule),
+    fill_path_transformed: fn(
+        &mut SwRenderer<'_>,
+        &Path,
+        Rect,
+        &Transform,
+        &Paint,
+        u8,
+        crate::render::raster::FillRule,
+    ),
+    stroke_commands_transformed: StrokeCommandsTransformedFn,
+    stroke_border_transformed:
+        fn(&mut SwRenderer<'_>, &Rect, &Color, Fixed, Fixed, u8, Rect, &Transform),
+    stroke_arc_fallback: DrawArcTransformedFn,
+}
+
+struct ArcOps {
+    draw_arc_transformed: DrawArcTransformedFn,
+    draw_analytic_circle_ring: fn(&mut SwRenderer<'_>, Point, Fixed, Fixed, Rect, &Color, u8),
+    needs_path_fallback:
+        fn(&SwRenderer<'_>, Fixed, Fixed, Fixed, Fixed, &Transform, u8, u8) -> bool,
+}
+
+struct GradientOps {
+    validate: fn(&Paint, Transform, Rect) -> bool,
+    fill_flattened:
+        fn(&mut SwRenderer<'_>, &Paint, Transform, Rect, Rect, u8, crate::render::raster::FillRule),
+}
+
+struct TransformedOps {
+    draw_transformed: fn(&mut SwRenderer<'_>, &DrawCommand<'_>, &Rect, &Transform),
+    dispatch_fill_quad: fn(&mut SwRenderer<'_>, &[Point; 4], &Rect, &Color, Fixed, u8, &Rect),
+    dispatch_border_quad:
+        fn(&mut SwRenderer<'_>, &[Point; 4], &Rect, &Color, Fixed, Fixed, u8, &Rect),
+    dispatch_blit_quad: DispatchBlitQuadFn,
+    dispatch_blit_quad_pixels: DispatchBlitQuadPixelsFn,
+    blit_transformed:
+        fn(&mut SwRenderer<'_>, &TexturePixels<'_>, &Rect, Rect, Rect, &Transform, u8),
+    draw_posed_glyph_run: fn(&mut SwRenderer<'_>, label::PosedRun<'_>),
+}
+
+struct BlurOps {
+    blur_inplace: fn(&mut TexturePixelsMut<'_>, Fixed, Rect),
+    alpha_for_radius: fn(Fixed) -> Fixed,
+}
+
+struct SdfFontOps {
+    blit_scaled_sdf: BlitScaledSdfFn,
+    blit_transformed_sdf: BlitTransformedSdfFn,
+}
+
+const PROJECTION_OPS: ProjectionOps = ProjectionOps {
+    validate: |renderer, cmd, clip, transform| renderer.validate_projection(cmd, clip, transform),
+    draw: |renderer, cmd, clip, transform| renderer.paint_projection(cmd, clip, transform),
+    blit_prepared: |renderer,
+                    request,
+                    pixels,
+                    resolved_src,
+                    area,
+                    size,
+                    transform,
+                    radius,
+                    opa,
+                    composite| {
+        renderer.blit_prepared_projective(
+            request,
+            pixels,
+            resolved_src,
+            area,
+            size,
+            transform,
+            radius,
+            opa,
+            composite,
+        )
+    },
+};
+
+const PATH_OPS: PathOps = PathOps {
+    push_clip: |renderer, path, phys_tf, fill_rule| {
+        renderer.push_clip_inner(path, phys_tf, fill_rule)
+    },
+    fill_path_transformed: |renderer, path, phys_clip, phys_tf, paint, opa, fill_rule| {
+        renderer.fill_path_transformed(path, phys_clip, phys_tf, paint, opa, fill_rule)
+    },
+    stroke_commands_transformed: |renderer,
+                                  commands,
+                                  phys_clip,
+                                  phys_tf,
+                                  width,
+                                  paint,
+                                  opa,
+                                  cap,
+                                  join,
+                                  miter_limit,
+                                  dash| {
+        renderer.stroke_commands_transformed(
+            commands,
+            phys_clip,
+            phys_tf,
+            width,
+            paint,
+            opa,
+            cap,
+            join,
+            miter_limit,
+            dash,
+        )
+    },
+    stroke_border_transformed: |renderer, area, color, width, radius, opa, phys_clip, phys_tf| {
+        renderer.stroke_border_transformed(area, color, width, radius, opa, phys_clip, phys_tf)
+    },
+    stroke_arc_fallback: |renderer,
+                          center,
+                          radius,
+                          start_angle,
+                          end_angle,
+                          phys_clip,
+                          phys_tf,
+                          width,
+                          color,
+                          opa| {
+        renderer.stroke_arc_fallback(
+            center,
+            radius,
+            start_angle,
+            end_angle,
+            phys_clip,
+            phys_tf,
+            width,
+            color,
+            opa,
+        )
+    },
+};
+
+const ARC_OPS: ArcOps = ArcOps {
+    draw_arc_transformed: |renderer,
+                           center,
+                           radius,
+                           start_angle,
+                           end_angle,
+                           phys_clip,
+                           phys_tf,
+                           width,
+                           color,
+                           opa| {
+        renderer.draw_arc_transformed(
+            center,
+            radius,
+            start_angle,
+            end_angle,
+            phys_clip,
+            phys_tf,
+            width,
+            color,
+            opa,
+        )
+    },
+    draw_analytic_circle_ring: |renderer, center_phys, r_out, r_in, phys_clip, color, opa| {
+        renderer.draw_analytic_circle_ring(center_phys, r_out, r_in, phys_clip, color, opa)
+    },
+    needs_path_fallback: |renderer,
+                          radius,
+                          start_angle,
+                          end_angle,
+                          width,
+                          phys_tf,
+                          color_a,
+                          opa| {
+        renderer.arc_needs_path_fallback(
+            radius,
+            start_angle,
+            end_angle,
+            width,
+            phys_tf,
+            color_a,
+            opa,
+        )
+    },
+};
+
+const GRADIENT_OPS: GradientOps = GradientOps {
+    validate: path::validate_gradient,
+    fill_flattened: |renderer, paint, paint_tf, paint_bbox, draw_area, opa, fill_rule| {
+        renderer.fill_flattened_gradient(paint, paint_tf, paint_bbox, draw_area, opa, fill_rule)
+    },
+};
+
+const TRANSFORMED_OPS: TransformedOps = TransformedOps {
+    draw_transformed: |renderer, cmd, clip, tf| renderer.draw_transformed(cmd, clip, tf),
+    dispatch_fill_quad: |renderer, q, area, color, radius, opa, clip| {
+        renderer.dispatch_fill_quad_impl(q, area, color, radius, opa, clip)
+    },
+    dispatch_border_quad: |renderer, q, area, color, width, radius, opa, clip| {
+        renderer.dispatch_border_quad_impl(q, area, color, width, radius, opa, clip)
+    },
+    dispatch_blit_quad: |renderer, q, texture, src_rect, size, clip, radius, opa, composite| {
+        renderer.dispatch_blit_quad_impl(q, texture, src_rect, size, clip, radius, opa, composite)
+    },
+    dispatch_blit_quad_pixels: |renderer,
+                                q,
+                                pixels,
+                                src_rect,
+                                size,
+                                clip,
+                                radius,
+                                opa,
+                                composite| {
+        renderer
+            .dispatch_blit_quad_pixels_impl(q, pixels, src_rect, size, clip, radius, opa, composite)
+    },
+    blit_transformed: |renderer, pixels, src_rect, area, clip, physical, opa| {
+        renderer.blit_transformed_impl(pixels, src_rect, area, clip, physical, opa)
+    },
+    draw_posed_glyph_run: |renderer, run| renderer.draw_posed_glyph_run_inner(run),
+};
+
+const BLUR_OPS: BlurOps = BlurOps {
+    blur_inplace: blur::iir_blur_inplace,
+    alpha_for_radius: blur::alpha_for_radius,
+};
+
+const SDF_FONT_OPS: SdfFontOps = SdfFontOps {
+    blit_scaled_sdf: |renderer,
+                      samples,
+                      stride,
+                      region,
+                      bits,
+                      spread,
+                      origin,
+                      texel,
+                      bounds,
+                      color,
+                      opa| {
+        renderer.blit_scaled_sdf(
+            samples, stride, region, bits, spread, origin, texel, bounds, color, opa,
+        )
+    },
+    blit_transformed_sdf: |renderer,
+                           samples,
+                           stride,
+                           region,
+                           bits,
+                           spread,
+                           logical_rect,
+                           physical_transform,
+                           inverse,
+                           physical_clip,
+                           color,
+                           opa| {
+        renderer.blit_transformed_sdf(
+            samples,
+            stride,
+            region,
+            bits,
+            spread,
+            logical_rect,
+            physical_transform,
+            inverse,
+            physical_clip,
+            color,
+            opa,
+        )
+    },
+};
+
 impl SwRasterizer {
-    /// All software drawing operations, including 3D perspective transforms
-    /// (~27 KiB extra Flash on RV32IMC).
+    /// All software drawing operations, including 3D perspective transforms.
     pub const PROJECTIVE: Self = Self {
-        projection: Some(&Projection {
-            validate: |renderer, cmd, clip, transform| {
-                renderer.validate_projection(cmd, clip, transform)
-            },
-            draw: |renderer, cmd, clip, transform| renderer.paint_projection(cmd, clip, transform),
-        }),
+        projection: Some(&PROJECTION_OPS),
+        path: Some(&PATH_OPS),
+        arc: Some(&ARC_OPS),
+        gradient: Some(&GRADIENT_OPS),
+        transformed: Some(&TRANSFORMED_OPS),
+        blur: Some(&BLUR_OPS),
+        sdf_font: Some(&SDF_FONT_OPS),
         quality: SwQuality::STANDARD,
     };
 
-    /// Retain affine 2D transforms and explicit quads. Non-identity projective
-    /// requests return invalid geometry or unsupported projective geometry.
+    /// Full 2D software drawing (paths, arcs, gradients, affine transforms,
+    /// blur, and SDF fonts), omitting 3D perspective transforms.
     pub const AFFINE: Self = Self {
         projection: None,
+        path: Some(&PATH_OPS),
+        arc: Some(&ARC_OPS),
+        gradient: Some(&GRADIENT_OPS),
+        transformed: Some(&TRANSFORMED_OPS),
+        blur: Some(&BLUR_OPS),
+        sdf_font: Some(&SDF_FONT_OPS),
+        quality: SwQuality::STANDARD,
+    };
+
+    /// Minimal axis-aligned software core: solid and rounded rectangles,
+    /// borders, pixel-aligned lines, axis-aligned blits, and bitmap coverage
+    /// glyphs across all target pixel formats (`RGBA8888`, `BGRA8888`,
+    /// `RGB888`, `RGB565`, `RGB565Swapped`).
+    ///
+    /// Optional capabilities can be opted back in individually with `with_*()`.
+    pub const BASIC: Self = Self {
+        projection: None,
+        path: None,
+        arc: None,
+        gradient: None,
+        transformed: None,
+        blur: None,
+        sdf_font: None,
         quality: SwQuality::STANDARD,
     };
 
@@ -184,6 +607,90 @@ impl SwRasterizer {
         }
     }
 
+    /// Enable 3D perspective projection operations.
+    pub const fn with_projective(mut self) -> Self {
+        self.projection = Some(&PROJECTION_OPS);
+        self
+    }
+
+    /// Disable 3D perspective projection operations.
+    pub const fn without_projective(mut self) -> Self {
+        self.projection = None;
+        self
+    }
+
+    /// Enable vector path fills, path strokes, diagonal line strokes, and path clipping.
+    pub const fn with_path(mut self) -> Self {
+        self.path = Some(&PATH_OPS);
+        self
+    }
+
+    /// Disable vector path fills, path strokes, diagonal line strokes, and path clipping.
+    pub const fn without_path(mut self) -> Self {
+        self.path = None;
+        self
+    }
+
+    /// Enable analytic circular arc strokes and analytic circular borders.
+    pub const fn with_arc(mut self) -> Self {
+        self.arc = Some(&ARC_OPS);
+        self
+    }
+
+    /// Disable analytic circular arc strokes and analytic circular borders.
+    pub const fn without_arc(mut self) -> Self {
+        self.arc = None;
+        self
+    }
+
+    /// Enable linear and radial gradient fills and strokes.
+    pub const fn with_gradient(mut self) -> Self {
+        self.gradient = Some(&GRADIENT_OPS);
+        self
+    }
+
+    /// Disable linear and radial gradient fills and strokes.
+    pub const fn without_gradient(mut self) -> Self {
+        self.gradient = None;
+        self
+    }
+
+    /// Enable non-axis-aligned affine transforms, explicit quads, and posed glyph runs.
+    pub const fn with_transformed(mut self) -> Self {
+        self.transformed = Some(&TRANSFORMED_OPS);
+        self
+    }
+
+    /// Disable non-axis-aligned affine transforms, explicit quads, and posed glyph runs.
+    pub const fn without_transformed(mut self) -> Self {
+        self.transformed = None;
+        self
+    }
+
+    /// Enable in-place IIR blur operations.
+    pub const fn with_blur(mut self) -> Self {
+        self.blur = Some(&BLUR_OPS);
+        self
+    }
+
+    /// Disable in-place IIR blur operations.
+    pub const fn without_blur(mut self) -> Self {
+        self.blur = None;
+        self
+    }
+
+    /// Enable signed-distance-field glyph rasterization.
+    pub const fn with_sdf_font(mut self) -> Self {
+        self.sdf_font = Some(&SDF_FONT_OPS);
+        self
+    }
+
+    /// Disable signed-distance-field glyph rasterization.
+    pub const fn without_sdf_font(mut self) -> Self {
+        self.sdf_font = None;
+        self
+    }
+
     /// Return a copy of this rasterizer configured with `quality`.
     pub const fn with_quality(mut self, quality: SwQuality) -> Self {
         self.quality = quality;
@@ -195,9 +702,59 @@ impl SwRasterizer {
         self.quality
     }
 
-    /// Whether the software path includes projective drawing.
+    /// Whether the software path includes 3D projective drawing.
     pub const fn supports_projective(self) -> bool {
         self.projection.is_some()
+    }
+
+    /// Whether the software path includes vector path fills, strokes, and clipping.
+    pub const fn supports_path(self) -> bool {
+        self.path.is_some()
+    }
+
+    /// Whether the software path includes analytic circular arcs.
+    pub const fn supports_arc(self) -> bool {
+        self.arc.is_some()
+    }
+
+    /// Whether the software path includes linear and radial gradient paints.
+    pub const fn supports_gradient(self) -> bool {
+        self.gradient.is_some()
+    }
+
+    /// Whether the software path includes non-axis-aligned transforms, quads, and posed glyph runs.
+    pub const fn supports_transformed(self) -> bool {
+        self.transformed.is_some()
+    }
+
+    /// Whether the software path includes in-place blur.
+    pub const fn supports_blur(self) -> bool {
+        self.blur.is_some()
+    }
+
+    /// Whether the software path includes signed-distance-field glyph rasterization.
+    pub const fn supports_sdf_font(self) -> bool {
+        self.sdf_font.is_some()
+    }
+
+    pub(crate) fn blur_inplace(
+        self,
+        target: &mut TexturePixelsMut<'_>,
+        alpha: Fixed,
+        region: Rect,
+    ) -> Result<(), RenderError> {
+        let blur = self
+            .blur
+            .ok_or(RenderError::Unsupported(RenderFeature::Blur))?;
+        (blur.blur_inplace)(target, alpha, region);
+        Ok(())
+    }
+
+    pub(crate) fn blur_alpha_for_radius(self, radius: Fixed) -> Result<Fixed, RenderError> {
+        let blur = self
+            .blur
+            .ok_or(RenderError::Unsupported(RenderFeature::Blur))?;
+        Ok((blur.alpha_for_radius)(radius))
     }
 
     /// Create a renderer with its own reusable scratch storage.
@@ -246,7 +803,7 @@ fn write_pixels<'a>(
     }
 }
 
-pub(crate) struct SwScratch {
+pub(super) struct SwPathScratch {
     pub(super) flatten_buf: alloc::vec::Vec<crate::render::raster::LineSeg>,
     pub(super) primitive_path: crate::render::path::Path,
     pub(super) stroke_outline: crate::render::path::Path,
@@ -262,17 +819,54 @@ pub(crate) struct SwScratch {
     pub(super) stroke_rail: alloc::vec::Vec<crate::types::Point>,
     pub(super) stroke_left_rail: alloc::vec::Vec<crate::types::Point>,
     pub(super) stroke_arc: alloc::vec::Vec<crate::types::Point>,
+}
+
+impl SwPathScratch {
+    fn new() -> Self {
+        Self {
+            flatten_buf: alloc::vec::Vec::new(),
+            primitive_path: crate::render::path::Path::new(),
+            stroke_outline: crate::render::path::Path::new(),
+            subpath_scratch: alloc::vec::Vec::new(),
+            semantic_joins: alloc::vec::Vec::new(),
+            dash_segments: alloc::vec::Vec::new(),
+            dash_scratch: alloc::vec::Vec::new(),
+            dashed_semantic_joins: alloc::vec::Vec::new(),
+            scanline_acc: alloc::vec::Vec::new(),
+            scanline_crossings: alloc::vec::Vec::new(),
+            scanline_edges: crate::render::raster::ScanlineScratch::new(),
+            stroke_normals: alloc::vec::Vec::new(),
+            stroke_rail: alloc::vec::Vec::new(),
+            stroke_left_rail: alloc::vec::Vec::new(),
+            stroke_arc: alloc::vec::Vec::new(),
+        }
+    }
+}
+
+pub(super) struct SwClipScratch {
     pub(super) clip_stack: alloc::vec::Vec<ClipMask>,
     pub(super) clip_recycled: alloc::vec::Vec<ClipMask>,
     pub(super) clip_mask_buf: alloc::vec::Vec<u8>,
     pub(super) clip_mask_reserve_hint: usize,
+}
+
+impl SwClipScratch {
+    const fn new() -> Self {
+        Self {
+            clip_stack: alloc::vec::Vec::new(),
+            clip_recycled: alloc::vec::Vec::new(),
+            clip_mask_buf: alloc::vec::Vec::new(),
+            clip_mask_reserve_hint: 0,
+        }
+    }
+}
+
+pub(crate) struct SwScratch {
+    pub(super) path: Option<alloc::boxed::Box<SwPathScratch>>,
+    pub(super) clip: Option<alloc::boxed::Box<SwClipScratch>>,
     pub(super) readback_buf: core::cell::Cell<alloc::vec::Vec<u8>>,
 }
 
-#[allow(
-    clippy::large_enum_variant,
-    reason = "direct renderer scratch stays on the stack"
-)]
 pub(super) enum ScratchStorage<'a> {
     Owned(SwScratch),
     Borrowed(&'a mut SwScratch),
@@ -303,73 +897,132 @@ pub(super) struct ClipMask {
 }
 
 impl SwScratch {
-    pub(crate) fn new() -> Self {
+    pub(crate) const fn new() -> Self {
         Self {
-            flatten_buf: alloc::vec::Vec::new(),
-            primitive_path: crate::render::path::Path::new(),
-            stroke_outline: crate::render::path::Path::new(),
-            subpath_scratch: alloc::vec::Vec::new(),
-            semantic_joins: alloc::vec::Vec::new(),
-            dash_segments: alloc::vec::Vec::new(),
-            dash_scratch: alloc::vec::Vec::new(),
-            dashed_semantic_joins: alloc::vec::Vec::new(),
-            scanline_acc: alloc::vec::Vec::new(),
-            scanline_crossings: alloc::vec::Vec::new(),
-            scanline_edges: crate::render::raster::ScanlineScratch::new(),
-            stroke_normals: alloc::vec::Vec::new(),
-            stroke_rail: alloc::vec::Vec::new(),
-            stroke_left_rail: alloc::vec::Vec::new(),
-            stroke_arc: alloc::vec::Vec::new(),
-            clip_stack: alloc::vec::Vec::new(),
-            clip_recycled: alloc::vec::Vec::new(),
-            clip_mask_buf: alloc::vec::Vec::new(),
-            clip_mask_reserve_hint: 0,
+            path: None,
+            clip: None,
             readback_buf: core::cell::Cell::new(alloc::vec::Vec::new()),
         }
     }
 
+    #[inline]
+    pub(super) fn active_clip_mask(&self) -> Option<&[u8]> {
+        self.clip
+            .as_deref()
+            .and_then(|clip| clip.clip_stack.last())
+            .map(|mask| mask.alpha.as_slice())
+    }
+
+    #[inline]
+    pub(super) fn has_clip_mask(&self) -> bool {
+        self.clip
+            .as_deref()
+            .is_some_and(|clip| !clip.clip_stack.is_empty())
+    }
+
+    #[inline]
+    pub(super) fn pop_clip(&mut self) {
+        if let Some(clip) = self.clip.as_deref_mut()
+            && let Some(mut mask) = clip.clip_stack.pop()
+        {
+            mask.alpha.clear();
+            clip.clip_recycled.push(mask);
+        }
+    }
+
+    pub(super) fn path_mut(&mut self) -> &mut SwPathScratch {
+        self.path
+            .get_or_insert_with(|| alloc::boxed::Box::new(SwPathScratch::new()))
+    }
+
+    #[cfg_attr(not(test), allow(dead_code))]
+    pub(super) fn clip_mut(&mut self) -> &mut SwClipScratch {
+        self.clip
+            .get_or_insert_with(|| alloc::boxed::Box::new(SwClipScratch::new()))
+    }
+
+    pub(super) fn path_and_clip_mut(&mut self) -> (&mut SwPathScratch, &mut SwClipScratch) {
+        let path = self
+            .path
+            .get_or_insert_with(|| alloc::boxed::Box::new(SwPathScratch::new()));
+        let clip = self
+            .clip
+            .get_or_insert_with(|| alloc::boxed::Box::new(SwClipScratch::new()));
+        (path, clip)
+    }
+
+    pub(super) fn path_mut_and_clip_mask(&mut self) -> (&mut SwPathScratch, Option<&[u8]>) {
+        let path = self
+            .path
+            .get_or_insert_with(|| alloc::boxed::Box::new(SwPathScratch::new()));
+        let mask = self
+            .clip
+            .as_deref()
+            .and_then(|clip| clip.clip_stack.last())
+            .map(|mask| mask.alpha.as_slice());
+        (path, mask)
+    }
+
     pub(crate) fn prepare_scanline(&mut self, width: usize) {
-        if self.scanline_acc.capacity() < width {
-            self.scanline_acc
-                .reserve(width.saturating_sub(self.scanline_acc.len()));
+        if width == 0 {
+            return;
+        }
+        let path = self.path_mut();
+        if path.scanline_acc.capacity() < width {
+            path.scanline_acc
+                .reserve(width.saturating_sub(path.scanline_acc.len()));
         }
     }
 
     #[allow(dead_code)]
     pub(crate) fn set_clip_mask_reserve_hint(&mut self, pixels: usize) {
-        self.clip_mask_reserve_hint = pixels;
+        if pixels == 0 {
+            if let Some(clip) = self.clip.as_deref_mut() {
+                clip.clip_mask_reserve_hint = 0;
+            }
+            return;
+        }
+        self.clip_mut().clip_mask_reserve_hint = pixels;
     }
 
     fn reset_frame(&mut self) {
-        while let Some(mut mask) = self.clip_stack.pop() {
-            mask.alpha.clear();
-            self.clip_recycled.push(mask);
+        if let Some(clip) = self.clip.as_deref_mut() {
+            while let Some(mut mask) = clip.clip_stack.pop() {
+                mask.alpha.clear();
+                clip.clip_recycled.push(mask);
+            }
         }
     }
 
     #[cfg(test)]
     pub(crate) fn retained_buffer_state(&self) -> (usize, usize, usize, usize) {
-        assert!(self.flatten_buf.capacity() > 0);
-        assert!(self.scanline_acc.capacity() > 0);
-        assert!(self.stroke_rail.capacity() > 0);
-        let mask = &self.clip_recycled[0].alpha;
+        let path = self.path.as_deref().expect("path scratch allocated");
+        let clip = self.clip.as_deref().expect("clip scratch allocated");
+        assert!(path.flatten_buf.capacity() > 0);
+        assert!(path.scanline_acc.capacity() > 0);
+        assert!(path.stroke_rail.capacity() > 0);
+        let mask = &clip.clip_recycled[0].alpha;
         assert!(mask.capacity() >= 64 * 64);
         (
-            self.flatten_buf.as_ptr() as usize,
-            self.scanline_acc.as_ptr() as usize,
-            self.stroke_rail.as_ptr() as usize,
+            path.flatten_buf.as_ptr() as usize,
+            path.scanline_acc.as_ptr() as usize,
+            path.stroke_rail.as_ptr() as usize,
             mask.as_ptr() as usize,
         )
     }
 
     #[cfg(test)]
     pub(crate) fn has_no_retained_buffers(&self) -> bool {
-        self.flatten_buf.capacity() == 0
-            && self.scanline_acc.capacity() == 0
-            && self.scanline_edges.is_empty_capacity()
-            && self.stroke_rail.capacity() == 0
-            && self.clip_recycled.capacity() == 0
-            && self.clip_mask_buf.capacity() == 0
+        let path_empty = self.path.as_deref().is_none_or(|path| {
+            path.flatten_buf.capacity() == 0
+                && path.scanline_acc.capacity() == 0
+                && path.scanline_edges.is_empty_capacity()
+                && path.stroke_rail.capacity() == 0
+        });
+        let clip_empty = self.clip.as_deref().is_none_or(|clip| {
+            clip.clip_recycled.capacity() == 0 && clip.clip_mask_buf.capacity() == 0
+        });
+        path_empty && clip_empty
     }
 }
 
@@ -485,7 +1138,7 @@ impl<'a> SwRenderer<'a> {
     /// Returns `true` when at least one path clip mask is active on the software renderer.
     #[inline]
     pub fn has_clip_mask(&self) -> bool {
-        !self.scratch.clip_stack.is_empty()
+        self.scratch.has_clip_mask()
     }
 
     /// Returns the active physical draw clip bound, if any.
@@ -515,6 +1168,79 @@ impl<'a> SwRenderer<'a> {
 }
 
 impl<'a> SwRenderer<'a> {
+    fn apply_blur_inner(&mut self, alpha: Fixed, region: Rect) {
+        let Some(blur) = self.rasterizer.blur else {
+            self.failure
+                .get_or_insert(RenderError::Unsupported(RenderFeature::Blur));
+            return;
+        };
+        let phys_region = self.physical_draw_clip(region);
+        let Some(mut target) = write_pixels(&mut self.target, &mut self.failure) else {
+            return;
+        };
+        (blur.blur_inplace)(&mut target, alpha, phys_region);
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn blit_transformed_impl(
+        &mut self,
+        pixels: &TexturePixels<'_>,
+        src_rect: &Rect,
+        area: Rect,
+        clip: Rect,
+        physical: &Transform,
+        opa: u8,
+    ) {
+        let fast_blend_565 = self.rasterizer.quality().fast_blend_565;
+        let origin = self.target_origin;
+        if let Some(mut target) = write_pixels(&mut self.target, &mut self.failure) {
+            transformed::blit_transformed_with_origin(
+                &mut target,
+                pixels,
+                src_rect,
+                area,
+                clip,
+                physical,
+                opa,
+                fast_blend_565,
+                origin,
+            );
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn blit_prepared_projective(
+        &mut self,
+        request: &DrawRequest<'_, '_>,
+        pixels: &TexturePixels<'_>,
+        resolved_src: Rect,
+        area: Rect,
+        size: Point,
+        transform: Transform,
+        radius: Fixed,
+        opa: u8,
+        composite: CompositeMode,
+    ) -> Result<(), RenderError> {
+        self.preflight_projective(request.command, &request.clip, &request.projective)?;
+        let logical = request
+            .projective
+            .compose(&Transform3D::from_affine(transform));
+        let quad = logical
+            .apply_rect(area)
+            .ok_or(RenderError::InvalidGeometry)?;
+        self.dispatch_blit_quad_pixels_impl(
+            &quad,
+            pixels,
+            resolved_src,
+            size,
+            &request.clip,
+            radius,
+            opa,
+            composite,
+        );
+        Ok(())
+    }
+
     /// Each `DrawCommand` arm is `#[inline(never)]` so native submission
     /// stays small enough to fit ESP32-C3's 16 KiB ICache. Letting LLVM
     /// inline the full dispatch chain produced a 20 KiB monolith that
@@ -528,21 +1254,18 @@ impl<'a> SwRenderer<'a> {
             DrawCommand::PushClip {
                 path, fill_rule, ..
             } => {
-                self.push_clip_inner(path, &phys_tf, *fill_rule);
+                let Some(path_ops) = self.rasterizer.path else {
+                    self.failure
+                        .get_or_insert(RenderError::Unsupported(RenderFeature::PathClip));
+                    return;
+                };
+                (path_ops.push_clip)(self, path, &phys_tf, *fill_rule);
             }
             DrawCommand::PopClip => {
                 self.pop_clip();
             }
             DrawCommand::ApplyBlur { alpha, region } => {
-                let phys_region = self.physical_draw_clip(*region);
-                let Some(mut target) = write_pixels(&mut self.target, &mut self.failure) else {
-                    return;
-                };
-                crate::render::backends::sw::blur::iir_blur_inplace(
-                    &mut target,
-                    *alpha,
-                    phys_region,
-                );
+                self.apply_blur_inner(*alpha, *region);
             }
             DrawCommand::Fill {
                 area,
@@ -552,7 +1275,7 @@ impl<'a> SwRenderer<'a> {
                 ..
             } => {
                 if *radius != Fixed::ZERO {
-                    self.dispatch_fill_quad(
+                    self.dispatch_fill_quad_impl(
                         &tf.apply_rect(*area),
                         area,
                         color,
@@ -589,14 +1312,16 @@ impl<'a> SwRenderer<'a> {
                 ..
             } => {
                 if *radius != Fixed::ZERO {
-                    unimplemented!(
-                        "sw backend: Blit.radius mask under non-axis-aligned transform not yet implemented",
-                    );
+                    self.failure
+                        .get_or_insert(RenderError::Unsupported(RenderFeature::RoundedBlit));
+                    return;
                 }
                 if !matches!(composite, CompositeMode::SourceOver) {
-                    unimplemented!(
-                        "sw backend: composite {composite:?} under non-axis-aligned transform not yet implemented",
-                    );
+                    self.failure
+                        .get_or_insert(RenderError::Unsupported(RenderFeature::Composite(
+                            *composite,
+                        )));
+                    return;
                 }
                 let Some(pixels) = self.source_pixels(texture) else {
                     return;
@@ -608,22 +1333,7 @@ impl<'a> SwRenderer<'a> {
                     w: size.x,
                     h: size.y,
                 };
-                let fast_blend_565 = self.rasterizer.quality().fast_blend_565;
-                let origin = self.target_origin;
-                let Some(mut target) = write_pixels(&mut self.target, &mut self.failure) else {
-                    return;
-                };
-                transformed::blit_transformed_with_origin(
-                    &mut target,
-                    &pixels,
-                    &src_rect,
-                    dst,
-                    phys_clip,
-                    &phys_tf,
-                    *opa,
-                    fast_blend_565,
-                    origin,
-                );
+                self.blit_transformed_impl(&pixels, &src_rect, dst, phys_clip, &phys_tf, *opa);
             }
             DrawCommand::FillPath {
                 path,
@@ -632,7 +1342,14 @@ impl<'a> SwRenderer<'a> {
                 fill_rule,
                 ..
             } => {
-                self.fill_path_transformed(path, phys_clip, &phys_tf, paint, *opa, *fill_rule);
+                let Some(path_ops) = self.rasterizer.path else {
+                    self.failure
+                        .get_or_insert(RenderError::Unsupported(RenderFeature::PathFill));
+                    return;
+                };
+                (path_ops.fill_path_transformed)(
+                    self, path, phys_clip, &phys_tf, paint, *opa, *fill_rule,
+                );
             }
             DrawCommand::StrokePath {
                 path,
@@ -645,7 +1362,13 @@ impl<'a> SwRenderer<'a> {
                 dash,
                 ..
             } => {
-                self.stroke_commands_transformed(
+                let Some(path_ops) = self.rasterizer.path else {
+                    self.failure
+                        .get_or_insert(RenderError::Unsupported(RenderFeature::PathStroke));
+                    return;
+                };
+                (path_ops.stroke_commands_transformed)(
+                    self,
                     path.commands(),
                     phys_clip,
                     &phys_tf,
@@ -666,25 +1389,13 @@ impl<'a> SwRenderer<'a> {
                 opa,
                 ..
             } => {
-                let path = crate::render::path::rounded_rect_commands(
-                    area.x + *width / 2,
-                    area.y + *width / 2,
-                    area.w - *width,
-                    area.h - *width,
-                    (*radius - *width / 2).max(Fixed::ZERO),
-                );
-                let paint = Paint::Color(*color);
-                self.stroke_commands_transformed(
-                    path.commands(),
-                    phys_clip,
-                    &phys_tf,
-                    *width,
-                    &paint,
-                    *opa,
-                    crate::render::raster::LineCap::Butt,
-                    crate::render::raster::LineJoin::Miter,
-                    Fixed::from_int(4),
-                    &[],
+                let Some(path_ops) = self.rasterizer.path else {
+                    self.failure
+                        .get_or_insert(RenderError::Unsupported(RenderFeature::PathStroke));
+                    return;
+                };
+                (path_ops.stroke_border_transformed)(
+                    self, area, color, *width, *radius, *opa, phys_clip, &phys_tf,
                 );
             }
             DrawCommand::Line {
@@ -695,9 +1406,18 @@ impl<'a> SwRenderer<'a> {
                 opa,
                 ..
             } => {
+                if *width <= Fixed::ZERO || *p1 == *p2 || *opa == 0 {
+                    return;
+                }
+                let Some(path_ops) = self.rasterizer.path else {
+                    self.failure
+                        .get_or_insert(RenderError::Unsupported(RenderFeature::PathStroke));
+                    return;
+                };
                 let commands = [PathCmd::MoveTo(*p1), PathCmd::LineTo(*p2)];
                 let paint = Paint::Color(*color);
-                self.stroke_commands_transformed(
+                (path_ops.stroke_commands_transformed)(
+                    self,
                     &commands,
                     phys_clip,
                     &phys_tf,
@@ -719,17 +1439,25 @@ impl<'a> SwRenderer<'a> {
                 width,
                 opa,
                 ..
-            } => self.draw_arc_transformed(
-                *center,
-                *radius,
-                *start_angle,
-                *end_angle,
-                phys_clip,
-                &phys_tf,
-                *width,
-                color,
-                *opa,
-            ),
+            } => {
+                let Some(arc_ops) = self.rasterizer.arc else {
+                    self.failure
+                        .get_or_insert(RenderError::Unsupported(RenderFeature::Arc));
+                    return;
+                };
+                (arc_ops.draw_arc_transformed)(
+                    self,
+                    *center,
+                    *radius,
+                    *start_angle,
+                    *end_angle,
+                    phys_clip,
+                    &phys_tf,
+                    *width,
+                    color,
+                    *opa,
+                );
+            }
             DrawCommand::GlyphRun {
                 pos,
                 glyphs,
@@ -776,7 +1504,24 @@ impl<'a> Canvas for SwRenderer<'a> {
         opa: u8,
         fill_rule: crate::render::raster::FillRule,
     ) {
-        self.fill_path_inner(path, clip, paint, opa, fill_rule);
+        if self.failure.is_some() {
+            return;
+        }
+        let Some(path_ops) = self.rasterizer.path else {
+            self.failure
+                .get_or_insert(RenderError::Unsupported(RenderFeature::PathFill));
+            return;
+        };
+        if matches!(paint, Paint::LinearGradient(_) | Paint::RadialGradient(_))
+            && self.rasterizer.gradient.is_none()
+        {
+            self.failure
+                .get_or_insert(RenderError::Unsupported(RenderFeature::GradientPaint));
+            return;
+        }
+        let phys_clip = self.global_target_clip(*clip);
+        let phys_tf = self.viewport.as_transform();
+        (path_ops.fill_path_transformed)(self, path, phys_clip, &phys_tf, paint, opa, fill_rule);
     }
 
     fn stroke_path(
@@ -791,7 +1536,36 @@ impl<'a> Canvas for SwRenderer<'a> {
         miter_limit: Fixed,
         dash: &[Fixed],
     ) {
-        self.stroke_path_inner(path, clip, width, paint, opa, cap, join, miter_limit, dash);
+        if self.failure.is_some() {
+            return;
+        }
+        let Some(path_ops) = self.rasterizer.path else {
+            self.failure
+                .get_or_insert(RenderError::Unsupported(RenderFeature::PathStroke));
+            return;
+        };
+        if matches!(paint, Paint::LinearGradient(_) | Paint::RadialGradient(_))
+            && self.rasterizer.gradient.is_none()
+        {
+            self.failure
+                .get_or_insert(RenderError::Unsupported(RenderFeature::GradientPaint));
+            return;
+        }
+        let phys_clip = self.global_target_clip(*clip);
+        let phys_tf = self.viewport.as_transform();
+        (path_ops.stroke_commands_transformed)(
+            self,
+            path.commands(),
+            phys_clip,
+            &phys_tf,
+            width,
+            paint,
+            opa,
+            cap,
+            join,
+            miter_limit,
+            dash,
+        );
     }
 
     fn draw_line(
@@ -803,14 +1577,26 @@ impl<'a> Canvas for SwRenderer<'a> {
         color: &Color,
         opa: u8,
     ) {
+        if self.failure.is_some() || width <= Fixed::ZERO || p1 == p2 || opa == 0 {
+            return;
+        }
         if self.try_aligned_line(p1, p2, clip, width, color, opa) {
             return;
         }
+        let Some(path_ops) = self.rasterizer.path else {
+            self.failure
+                .get_or_insert(RenderError::Unsupported(RenderFeature::PathStroke));
+            return;
+        };
         let commands = [PathCmd::MoveTo(p1), PathCmd::LineTo(p2)];
         let paint = Paint::Color(*color);
-        self.stroke_commands_inner(
+        let phys_clip = self.global_target_clip(*clip);
+        let phys_tf = self.viewport.as_transform();
+        (path_ops.stroke_commands_transformed)(
+            self,
             &commands,
-            clip,
+            phys_clip,
+            &phys_tf,
             width,
             &paint,
             opa,
@@ -832,12 +1618,24 @@ impl<'a> Canvas for SwRenderer<'a> {
         color: &Color,
         opa: u8,
     ) {
-        self.draw_arc_inner(
+        if self.failure.is_some() {
+            return;
+        }
+        let Some(arc_ops) = self.rasterizer.arc else {
+            self.failure
+                .get_or_insert(RenderError::Unsupported(RenderFeature::Arc));
+            return;
+        };
+        let phys_clip = self.global_target_clip(*clip);
+        let phys_tf = self.viewport.as_transform();
+        (arc_ops.draw_arc_transformed)(
+            self,
             center,
             radius,
             start_angle,
             end_angle,
-            clip,
+            phys_clip,
+            &phys_tf,
             width,
             color,
             opa,
@@ -854,15 +1652,20 @@ impl<'a> Canvas for SwRenderer<'a> {
         transform: &Transform,
         fill_rule: crate::render::raster::FillRule,
     ) {
+        if self.failure.is_some() {
+            return;
+        }
+        let Some(path_ops) = self.rasterizer.path else {
+            self.failure
+                .get_or_insert(RenderError::Unsupported(RenderFeature::PathClip));
+            return;
+        };
         let phys_tf = self.viewport.as_transform().compose(transform);
-        self.push_clip_inner(path, &phys_tf, fill_rule);
+        (path_ops.push_clip)(self, path, &phys_tf, fill_rule);
     }
 
     fn pop_clip(&mut self) {
-        if let Some(mut mask) = self.scratch.clip_stack.pop() {
-            mask.alpha.clear();
-            self.scratch.clip_recycled.push(mask);
-        }
+        self.scratch.pop_clip();
     }
 
     fn stroke_rect(
@@ -901,7 +1704,7 @@ impl<'a> Canvas for SwRenderer<'a> {
         if x0 >= x1 || y0 >= y1 {
             return;
         }
-        if !self.scratch.clip_stack.is_empty() {
+        if self.scratch.has_clip_mask() {
             self.failure
                 .get_or_insert(crate::render::RenderError::InvalidScope);
             return;
@@ -921,6 +1724,9 @@ impl<'a> Canvas for SwRenderer<'a> {
         color: &Color,
         opa: u8,
     ) {
+        if self.failure.is_some() {
+            return;
+        }
         self.draw_glyph_run_inner(pos, glyphs, font, clip, color, opa);
     }
 
@@ -933,18 +1739,29 @@ impl<'a> Canvas for SwRenderer<'a> {
         color: &Color,
         opa: u8,
     ) {
+        if self.failure.is_some() {
+            return;
+        }
+        let Some(transformed) = self.rasterizer.transformed else {
+            self.failure
+                .get_or_insert(RenderError::Unsupported(RenderFeature::AffineGeometry));
+            return;
+        };
         let phys_tf = self.viewport.as_transform();
         let phys_clip = self.global_target_clip(*clip);
-        self.draw_posed_glyph_run_inner(label::PosedRun {
-            pos,
-            glyphs: glyphs.glyphs(),
-            frames: glyphs.frames(),
-            font,
-            transform: &phys_tf,
-            clip: phys_clip,
-            color,
-            opacity: opa,
-        });
+        (transformed.draw_posed_glyph_run)(
+            self,
+            label::PosedRun {
+                pos,
+                glyphs: glyphs.glyphs(),
+                frames: glyphs.frames(),
+                font,
+                transform: &phys_tf,
+                clip: phys_clip,
+                color,
+                opacity: opa,
+            },
+        );
     }
 
     fn flush(&mut self) -> Result<(), ::mirui::render::RenderError> {
@@ -994,7 +1811,7 @@ impl SwRenderer<'_> {
 
     // Keep complex admission checks out of the plain submission body.
     #[inline(never)]
-    fn dispatch_fill_quad(
+    fn dispatch_fill_quad_impl(
         &mut self,
         q: &[Point; 4],
         area: &Rect,
@@ -1031,7 +1848,7 @@ impl SwRenderer<'_> {
         ];
         let s = self.viewport.scale();
         let origin = self.target_origin;
-        let clip_mask = self.scratch.clip_stack.last().map(|m| m.alpha.as_slice());
+        let clip_mask = self.scratch.active_clip_mask();
         let Some(mut target) = write_pixels(&mut self.target, &mut self.failure) else {
             return;
         };
@@ -1053,7 +1870,7 @@ impl SwRenderer<'_> {
 
     #[inline(never)]
     #[allow(clippy::too_many_arguments)]
-    fn dispatch_blit_quad(
+    fn dispatch_blit_quad_impl(
         &mut self,
         q: &[Point; 4],
         texture: &Texture,
@@ -1068,11 +1885,13 @@ impl SwRenderer<'_> {
             return;
         };
         let resolved = texture.resolve_src_rect(src_rect);
-        self.dispatch_blit_quad_pixels(q, &pixels, resolved, size, clip, radius, opa, composite);
+        self.dispatch_blit_quad_pixels_impl(
+            q, &pixels, resolved, size, clip, radius, opa, composite,
+        );
     }
 
     #[allow(clippy::too_many_arguments)]
-    fn dispatch_blit_quad_pixels(
+    fn dispatch_blit_quad_pixels_impl(
         &mut self,
         q: &[Point; 4],
         pixels: &TexturePixels<'_>,
@@ -1094,7 +1913,7 @@ impl SwRenderer<'_> {
         ];
         let scale = self.viewport.scale();
         let origin = self.target_origin;
-        let clip_mask = self.scratch.clip_stack.last().map(|m| m.alpha.as_slice());
+        let clip_mask = self.scratch.active_clip_mask();
         let fast_blend_565 = self.rasterizer.quality().fast_blend_565;
         let Some(mut target) = write_pixels(&mut self.target, &mut self.failure) else {
             return;
@@ -1122,7 +1941,7 @@ impl SwRenderer<'_> {
 
     #[inline(never)]
     #[allow(clippy::too_many_arguments)]
-    fn dispatch_border_quad(
+    fn dispatch_border_quad_impl(
         &mut self,
         q: &[Point; 4],
         area: &Rect,
@@ -1151,7 +1970,7 @@ impl SwRenderer<'_> {
         ];
         let s = self.viewport.scale();
         let origin = self.target_origin;
-        let clip_mask = self.scratch.clip_stack.last().map(|m| m.alpha.as_slice());
+        let clip_mask = self.scratch.active_clip_mask();
         let Some(mut target) = write_pixels(&mut self.target, &mut self.failure) else {
             return;
         };
@@ -1342,72 +2161,235 @@ impl SwRenderer<'_> {
         Ok(RenderRoute::Native)
     }
 
+    fn validate_gradient_paint(
+        &self,
+        paint: &Paint,
+        draw: Transform,
+        bbox: Option<Rect>,
+    ) -> Result<(), RenderError> {
+        if !matches!(paint, Paint::LinearGradient(_) | Paint::RadialGradient(_)) {
+            return Ok(());
+        }
+        let gradient = self
+            .rasterizer
+            .gradient
+            .ok_or(RenderError::Unsupported(RenderFeature::GradientPaint))?;
+        let Some(bbox) = bbox else {
+            return Err(RenderError::InvalidGeometry);
+        };
+        if !(gradient.validate)(paint, draw, bbox) {
+            return Err(RenderError::InvalidGeometry);
+        }
+        Ok(())
+    }
+
+    fn validate_glyph_run_sdf(
+        &self,
+        glyphs: &[textflow::shaping::PositionedGlyph],
+        font: &crate::render::font::Font,
+        scale: Fixed,
+        opa: u8,
+    ) -> Result<(), RenderError> {
+        if self.rasterizer.sdf_font.is_some() || opa == 0 || glyphs.is_empty() {
+            return Ok(());
+        }
+        let requested_size = font.size.max(1);
+        let output_ppem = crate::render::font::output_ppem(requested_size, scale);
+        for glyph in glyphs {
+            if let Some(raster) =
+                font.raster_for_output(glyph.glyph_id(), requested_size, output_ppem)
+                && raster
+                    .region
+                    .is_some_and(|region| region.width() != 0 && region.height() != 0)
+                && matches!(
+                    raster.representation.kind(),
+                    ::mirx::font::FontRepresentationKind::SignedDistance { .. }
+                )
+            {
+                return Err(RenderError::Unsupported(RenderFeature::SdfFont));
+            }
+        }
+        Ok(())
+    }
+
     fn validate_affine_draw(&self, command: &DrawCommand<'_>) -> Result<(), RenderError> {
         use crate::types::TransformClass;
 
+        if matches!(
+            command,
+            DrawCommand::Fill { quad: Some(_), .. }
+                | DrawCommand::Border { quad: Some(_), .. }
+                | DrawCommand::Blit { quad: Some(_), .. }
+        ) {
+            if self.rasterizer.transformed.is_none() {
+                return Err(RenderError::Unsupported(RenderFeature::AffineGeometry));
+            }
+            return Ok(());
+        }
+
+        let tf = command.transform();
+        let class = tf.classify();
+        let axis_aligned = matches!(class, TransformClass::Identity | TransformClass::Translate);
+        if !axis_aligned && self.rasterizer.transformed.is_none() {
+            return Err(RenderError::Unsupported(RenderFeature::AffineGeometry));
+        }
+
         match command {
-            DrawCommand::FillPath {
-                path,
-                paint: paint @ (Paint::LinearGradient(_) | Paint::RadialGradient(_)),
+            DrawCommand::PushClip { .. } => {
+                if self.rasterizer.path.is_none() {
+                    return Err(RenderError::Unsupported(RenderFeature::PathClip));
+                }
+            }
+            DrawCommand::PopClip => {}
+            DrawCommand::ApplyBlur { .. } => {
+                if self.rasterizer.blur.is_none() {
+                    return Err(RenderError::Unsupported(RenderFeature::Blur));
+                }
+            }
+            DrawCommand::Fill { .. } => {}
+            DrawCommand::Border { .. } => {
+                if !axis_aligned && self.rasterizer.path.is_none() {
+                    return Err(RenderError::Unsupported(RenderFeature::PathStroke));
+                }
+            }
+            DrawCommand::Blit {
+                radius,
+                composite,
+                opa,
+                ..
+            } => {
+                if !axis_aligned {
+                    if *radius != Fixed::ZERO {
+                        return Err(RenderError::Unsupported(RenderFeature::RoundedBlit));
+                    }
+                    if *composite != CompositeMode::SourceOver {
+                        return Err(RenderError::Unsupported(RenderFeature::Composite(
+                            *composite,
+                        )));
+                    }
+                    if *opa != 255 {
+                        return Err(RenderError::Unsupported(RenderFeature::BlitOpacity));
+                    }
+                }
+            }
+            DrawCommand::GlyphRun {
+                glyphs,
+                font,
+                transform,
+                opa,
+                ..
+            } => {
+                let scale = if axis_aligned {
+                    self.viewport.scale()
+                } else {
+                    self.viewport
+                        .as_transform()
+                        .compose(transform)
+                        .raster_scale()
+                };
+                self.validate_glyph_run_sdf(glyphs, font, scale, *opa)?;
+            }
+            DrawCommand::PosedGlyphRun {
+                glyphs,
+                font,
+                transform,
+                opa,
+                ..
+            } => {
+                if self.rasterizer.transformed.is_none() {
+                    return Err(RenderError::Unsupported(RenderFeature::AffineGeometry));
+                }
+                let scale = self
+                    .viewport
+                    .as_transform()
+                    .compose(transform)
+                    .raster_scale();
+                self.validate_glyph_run_sdf(glyphs.glyphs(), font, scale, *opa)?;
+            }
+            DrawCommand::Line {
+                p1, p2, width, opa, ..
+            } => {
+                if *width > Fixed::ZERO && *p1 != *p2 && *opa != 0 && self.rasterizer.path.is_none()
+                {
+                    if !axis_aligned {
+                        return Err(RenderError::Unsupported(RenderFeature::PathStroke));
+                    }
+                    let (tx, ty) = match class {
+                        TransformClass::Identity => (Fixed::ZERO, Fixed::ZERO),
+                        TransformClass::Translate => (tf.tx, tf.ty),
+                        _ => unreachable!(),
+                    };
+                    let p1 = offset_point(p1, tx, ty);
+                    let p2 = offset_point(p2, tx, ty);
+                    if self.aligned_line_rect(p1, p2, *width).is_none() {
+                        return Err(RenderError::Unsupported(RenderFeature::PathStroke));
+                    }
+                }
+            }
+            DrawCommand::Arc {
+                radius,
+                start_angle,
+                end_angle,
+                color,
+                width,
+                opa,
                 transform,
                 ..
             } => {
-                let Some(bbox) = path.bbox() else {
-                    return Err(RenderError::InvalidGeometry);
-                };
-                let draw = self.viewport.as_transform().compose(transform);
-                if crate::render::paint::GradientPaint::new(paint, draw, bbox).is_none() {
-                    return Err(RenderError::InvalidGeometry);
+                let arc = self
+                    .rasterizer
+                    .arc
+                    .ok_or(RenderError::Unsupported(RenderFeature::Arc))?;
+                if self.rasterizer.path.is_none() {
+                    let phys_tf = self.viewport.as_transform().compose(transform);
+                    if (arc.needs_path_fallback)(
+                        self,
+                        *radius,
+                        *start_angle,
+                        *end_angle,
+                        *width,
+                        &phys_tf,
+                        color.a,
+                        *opa,
+                    ) {
+                        return Err(RenderError::Unsupported(RenderFeature::PathStroke));
+                    }
                 }
+            }
+            DrawCommand::FillPath {
+                path,
+                paint,
+                transform,
+                ..
+            } => {
+                if self.rasterizer.path.is_none() {
+                    return Err(RenderError::Unsupported(RenderFeature::PathFill));
+                }
+                let draw = self.viewport.as_transform().compose(transform);
+                self.validate_gradient_paint(paint, draw, path.bbox())?;
             }
             DrawCommand::StrokePath {
                 path,
-                paint: paint @ (Paint::LinearGradient(_) | Paint::RadialGradient(_)),
+                paint,
                 transform,
                 width,
                 ..
             } => {
-                let Some(bbox) = path.bbox() else {
-                    return Err(RenderError::InvalidGeometry);
-                };
-                let half = *width / 2;
-                let bbox = Rect::new(
-                    bbox.x - half,
-                    bbox.y - half,
-                    bbox.w + *width,
-                    bbox.h + *width,
-                );
+                if self.rasterizer.path.is_none() {
+                    return Err(RenderError::Unsupported(RenderFeature::PathStroke));
+                }
+                let bbox = path.bbox().map(|bbox| {
+                    let half = *width / 2;
+                    Rect::new(
+                        bbox.x - half,
+                        bbox.y - half,
+                        bbox.w + *width,
+                        bbox.h + *width,
+                    )
+                });
                 let draw = self.viewport.as_transform().compose(transform);
-                if crate::render::paint::GradientPaint::new(paint, draw, bbox).is_none() {
-                    return Err(RenderError::InvalidGeometry);
-                }
+                self.validate_gradient_paint(paint, draw, bbox)?;
             }
-            DrawCommand::Blit {
-                quad,
-                radius,
-                composite,
-                opa,
-                transform,
-                ..
-            } if quad.is_none()
-                && !matches!(
-                    transform.classify(),
-                    TransformClass::Identity | TransformClass::Translate
-                ) =>
-            {
-                if *radius != Fixed::ZERO {
-                    return Err(RenderError::Unsupported(RenderFeature::RoundedBlit));
-                }
-                if *composite != CompositeMode::SourceOver {
-                    return Err(RenderError::Unsupported(RenderFeature::Composite(
-                        *composite,
-                    )));
-                }
-                if *opa != 255 {
-                    return Err(RenderError::Unsupported(RenderFeature::BlitOpacity));
-                }
-            }
-            _ => {}
         }
         Ok(())
     }
@@ -1459,7 +2441,12 @@ impl SwRenderer<'_> {
         {
             #[cfg(feature = "perf")]
             crate::trace_span!("sw.fill_quad");
-            self.dispatch_fill_quad(q, area, color, *radius, *opa, clip);
+            let Some(transformed) = self.rasterizer.transformed else {
+                self.failure
+                    .get_or_insert(RenderError::Unsupported(RenderFeature::AffineGeometry));
+                return;
+            };
+            (transformed.dispatch_fill_quad)(self, q, area, color, *radius, *opa, clip);
             return;
         }
         if let DrawCommand::Blit {
@@ -1475,8 +2462,13 @@ impl SwRenderer<'_> {
         {
             #[cfg(feature = "perf")]
             crate::trace_span!("sw.blit_quad");
-            self.dispatch_blit_quad(
-                q, texture, *src_rect, *size, clip, *radius, *opa, *composite,
+            let Some(transformed) = self.rasterizer.transformed else {
+                self.failure
+                    .get_or_insert(RenderError::Unsupported(RenderFeature::AffineGeometry));
+                return;
+            };
+            (transformed.dispatch_blit_quad)(
+                self, q, texture, *src_rect, *size, clip, *radius, *opa, *composite,
             );
             return;
         }
@@ -1492,7 +2484,12 @@ impl SwRenderer<'_> {
         {
             #[cfg(feature = "perf")]
             crate::trace_span!("sw.border_quad");
-            self.dispatch_border_quad(q, area, color, *width, *radius, *opa, clip);
+            let Some(transformed) = self.rasterizer.transformed else {
+                self.failure
+                    .get_or_insert(RenderError::Unsupported(RenderFeature::AffineGeometry));
+                return;
+            };
+            (transformed.dispatch_border_quad)(self, q, area, color, *width, *radius, *opa, clip);
             return;
         }
 
@@ -1501,7 +2498,12 @@ impl SwRenderer<'_> {
         if !matches!(class, TransformClass::Identity | TransformClass::Translate) {
             #[cfg(feature = "perf")]
             crate::trace_span!("sw.transformed");
-            self.draw_transformed(cmd, clip, &tf);
+            let Some(transformed) = self.rasterizer.transformed else {
+                self.failure
+                    .get_or_insert(RenderError::Unsupported(RenderFeature::AffineGeometry));
+                return;
+            };
+            (transformed.draw_transformed)(self, cmd, clip, &tf);
             return;
         }
         let (tx, ty) = match class {
@@ -1517,8 +2519,13 @@ impl SwRenderer<'_> {
             } => {
                 #[cfg(feature = "perf")]
                 crate::trace_span!("sw.push_clip");
+                let Some(path_ops) = self.rasterizer.path else {
+                    self.failure
+                        .get_or_insert(RenderError::Unsupported(RenderFeature::PathClip));
+                    return;
+                };
                 let phys_tf = self.viewport.as_transform().compose(transform);
-                self.push_clip_inner(path, &phys_tf, *fill_rule);
+                (path_ops.push_clip)(self, path, &phys_tf, *fill_rule);
             }
             DrawCommand::PopClip => {
                 #[cfg(feature = "perf")]
@@ -1528,15 +2535,7 @@ impl SwRenderer<'_> {
             DrawCommand::ApplyBlur { alpha, region } => {
                 #[cfg(feature = "perf")]
                 crate::trace_span!("sw.apply_blur");
-                let phys_region = self.physical_draw_clip(*region);
-                let Some(mut target) = write_pixels(&mut self.target, &mut self.failure) else {
-                    return;
-                };
-                crate::render::backends::sw::blur::iir_blur_inplace(
-                    &mut target,
-                    *alpha,
-                    phys_region,
-                );
+                self.apply_blur_inner(*alpha, *region);
             }
             DrawCommand::Fill {
                 area,
@@ -1598,17 +2597,25 @@ impl SwRenderer<'_> {
             } => {
                 #[cfg(feature = "perf")]
                 crate::trace_span!("sw.posed_glyph_run");
+                let Some(transformed) = self.rasterizer.transformed else {
+                    self.failure
+                        .get_or_insert(RenderError::Unsupported(RenderFeature::AffineGeometry));
+                    return;
+                };
                 let phys_tf = self.viewport.as_transform().compose(transform);
-                self.draw_posed_glyph_run_inner(label::PosedRun {
-                    pos,
-                    glyphs: glyphs.glyphs(),
-                    frames: glyphs.frames(),
-                    font,
-                    transform: &phys_tf,
-                    clip: self.global_target_clip(*clip),
-                    color,
-                    opacity: *opa,
-                });
+                (transformed.draw_posed_glyph_run)(
+                    self,
+                    label::PosedRun {
+                        pos,
+                        glyphs: glyphs.glyphs(),
+                        frames: glyphs.frames(),
+                        font,
+                        transform: &phys_tf,
+                        clip: self.global_target_clip(*clip),
+                        color,
+                        opacity: *opa,
+                    },
+                );
             }
             DrawCommand::Line {
                 p1,
@@ -1656,16 +2663,22 @@ impl SwRenderer<'_> {
             } => {
                 #[cfg(feature = "perf")]
                 crate::trace_span!("sw.fill_path");
-                if tx == Fixed::ZERO && ty == Fixed::ZERO {
-                    self.fill_path_inner(path, clip, paint, *opa, *fill_rule);
+                let Some(path_ops) = self.rasterizer.path else {
+                    self.failure
+                        .get_or_insert(RenderError::Unsupported(RenderFeature::PathFill));
+                    return;
+                };
+                let phys_tf = if tx == Fixed::ZERO && ty == Fixed::ZERO {
+                    self.viewport.as_transform()
                 } else {
-                    let phys_tf = self
-                        .viewport
+                    self.viewport
                         .as_transform()
-                        .compose(&Transform::translate(tx, ty));
-                    let phys_clip = self.global_target_clip(*clip);
-                    self.fill_path_transformed(path, phys_clip, &phys_tf, paint, *opa, *fill_rule);
-                }
+                        .compose(&Transform::translate(tx, ty))
+                };
+                let phys_clip = self.global_target_clip(*clip);
+                (path_ops.fill_path_transformed)(
+                    self, path, phys_clip, &phys_tf, paint, *opa, *fill_rule,
+                );
             }
             DrawCommand::StrokePath {
                 path,
@@ -1680,37 +2693,32 @@ impl SwRenderer<'_> {
             } => {
                 #[cfg(feature = "perf")]
                 crate::trace_span!("sw.stroke_path");
-                if tx == Fixed::ZERO && ty == Fixed::ZERO {
-                    self.stroke_path_inner(
-                        path,
-                        clip,
-                        *width,
-                        paint,
-                        *opa,
-                        *line_cap,
-                        *line_join,
-                        *miter_limit,
-                        dash,
-                    );
+                let Some(path_ops) = self.rasterizer.path else {
+                    self.failure
+                        .get_or_insert(RenderError::Unsupported(RenderFeature::PathStroke));
+                    return;
+                };
+                let phys_tf = if tx == Fixed::ZERO && ty == Fixed::ZERO {
+                    self.viewport.as_transform()
                 } else {
-                    let phys_tf = self
-                        .viewport
+                    self.viewport
                         .as_transform()
-                        .compose(&Transform::translate(tx, ty));
-                    let phys_clip = self.global_target_clip(*clip);
-                    self.stroke_commands_transformed(
-                        path.commands(),
-                        phys_clip,
-                        &phys_tf,
-                        *width,
-                        paint,
-                        *opa,
-                        *line_cap,
-                        *line_join,
-                        *miter_limit,
-                        dash,
-                    );
-                }
+                        .compose(&Transform::translate(tx, ty))
+                };
+                let phys_clip = self.global_target_clip(*clip);
+                (path_ops.stroke_commands_transformed)(
+                    self,
+                    path.commands(),
+                    phys_clip,
+                    &phys_tf,
+                    *width,
+                    paint,
+                    *opa,
+                    *line_cap,
+                    *line_join,
+                    *miter_limit,
+                    dash,
+                );
             }
         }
     }
@@ -1767,7 +2775,7 @@ impl SwRenderer<'_> {
                 let quad = logical
                     .apply_rect(*area)
                     .ok_or(ProjectiveDrawError::InvalidProjection)?;
-                self.dispatch_fill_quad(&quad, area, color, *radius, *opa, clip);
+                self.dispatch_fill_quad_impl(&quad, area, color, *radius, *opa, clip);
             }
             DrawCommand::Border {
                 area,
@@ -1780,7 +2788,7 @@ impl SwRenderer<'_> {
                 let quad = logical
                     .apply_rect(*area)
                     .ok_or(ProjectiveDrawError::InvalidProjection)?;
-                self.dispatch_border_quad(&quad, area, color, *width, *radius, *opa, clip);
+                self.dispatch_border_quad_impl(&quad, area, color, *width, *radius, *opa, clip);
             }
             DrawCommand::Blit {
                 pos,
@@ -1800,7 +2808,7 @@ impl SwRenderer<'_> {
                         h: size.y,
                     })
                     .ok_or(ProjectiveDrawError::InvalidProjection)?;
-                self.dispatch_blit_quad(
+                self.dispatch_blit_quad_impl(
                     &quad, texture, *src_rect, *size, clip, *radius, *opa, *composite,
                 );
             }
@@ -1927,7 +2935,7 @@ impl SwRenderer<'_> {
                 width,
                 opa,
             } => {
-                let mut path = core::mem::take(&mut self.scratch.primitive_path);
+                let mut path = core::mem::take(&mut self.scratch.path_mut().primitive_path);
                 path.set_arc(*center, *radius, *start_angle, *end_angle);
                 let paint = Paint::Color(*color);
                 let physical_projective =
@@ -1945,7 +2953,7 @@ impl SwRenderer<'_> {
                     Fixed::from_int(4),
                     &[],
                 );
-                self.scratch.primitive_path = path;
+                self.scratch.path_mut().primitive_path = path;
                 result?;
             }
             DrawCommand::PushClip {

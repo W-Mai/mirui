@@ -48,19 +48,21 @@ impl SwRenderer<'_> {
         let r = radius.min(area.w / 2).min(area.h / 2);
         let bw = width;
         if quality.analytic_circle_border
-            && self.scratch.clip_stack.is_empty()
+            && !self.scratch.has_clip_mask()
             && r > Fixed::ZERO
             && r * 2 == area.w
             && r * 2 == area.h
             && r.to_bits() <= (1 << 20)
             && bw > Fixed::ZERO
             && bw < r
+            && let Some(arc) = self.rasterizer.arc
         {
             let effective_opa = ((u16::from(color.a) * u16::from(opa)) / 255) as u8;
             if effective_opa == 0 {
                 return;
             }
-            self.draw_analytic_circle_ring(
+            (arc.draw_analytic_circle_ring)(
+                self,
                 Point {
                     x: area.x + r,
                     y: area.y + r,
@@ -81,7 +83,7 @@ impl SwRenderer<'_> {
         let inner_w = (area.w - bw * 2).max(Fixed::ZERO);
         let inner_h = (area.h - bw * 2).max(Fixed::ZERO);
 
-        let clip_mask = self.scratch.clip_stack.last().map(|m| m.alpha.as_slice());
+        let clip_mask = self.scratch.active_clip_mask();
         let target_w = self.target.width as usize;
 
         let Some(mut target) = super::write_pixels(&mut self.target, &mut self.failure) else {

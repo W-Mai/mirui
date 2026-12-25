@@ -3,16 +3,8 @@ use crate::render::canvas::Paint;
 use crate::render::paint::{GradientPaint, ProjectiveGradientPaint};
 use crate::render::path::{self, Path, PathCmd};
 use crate::render::raster::{self, FillRule};
-use crate::render::renderer::ProjectiveDrawError;
-use crate::types::{Color, Fixed, Rect, Transform, Transform3D};
-
-#[inline]
-pub(super) fn solid_alpha(opacity: u8, alpha: u8) -> Fixed {
-    let opacity =
-        Fixed::from_int(i32::from(opacity)).map_range((0, 255), (Fixed::ZERO, Fixed::ONE));
-    let alpha = Fixed::from_int(i32::from(alpha)).map_range((0, 255), (Fixed::ZERO, Fixed::ONE));
-    opacity * alpha
-}
+use crate::render::renderer::{ProjectiveDrawError, RenderError, RenderFeature};
+use crate::types::{Color, Fixed, Point, Rect, Transform, Transform3D};
 
 fn stroked_paint_bbox(outline: &Path, physical: &Transform) -> Option<Rect> {
     let inverse = physical.inverse()?;
@@ -37,6 +29,10 @@ fn segment_bounds(segments: &[raster::LineSeg]) -> Option<Rect> {
         w: max_x - min_x,
         h: max_y - min_y,
     })
+}
+
+pub(super) fn validate_gradient(paint: &Paint, draw: Transform, bbox: Rect) -> bool {
+    GradientPaint::new(paint, draw, bbox).is_some()
 }
 
 struct ProjectivePathSpec<'a> {
@@ -71,37 +67,37 @@ impl SwRenderer<'_> {
             i32::from(self.target_origin.1),
         );
         let screen = self.global_target_rect();
-        let scratch = &mut *self.scratch;
+        let (path_scratch, clip_scratch) = self.scratch.path_and_clip_mut();
         let needed = w * h;
-        let reserve_cap = scratch.clip_mask_reserve_hint.max(needed);
-        if scratch.clip_mask_buf.capacity() < needed {
-            if let Some(index) = scratch
+        let reserve_cap = clip_scratch.clip_mask_reserve_hint.max(needed);
+        if clip_scratch.clip_mask_buf.capacity() < needed {
+            if let Some(index) = clip_scratch
                 .clip_recycled
                 .iter()
                 .position(|mask| mask.alpha.capacity() >= needed)
             {
-                let mut mask = scratch.clip_recycled.swap_remove(index);
-                core::mem::swap(&mut scratch.clip_mask_buf, &mut mask.alpha);
+                let mut mask = clip_scratch.clip_recycled.swap_remove(index);
+                core::mem::swap(&mut clip_scratch.clip_mask_buf, &mut mask.alpha);
                 if mask.alpha.capacity() > 0 {
-                    scratch.clip_recycled.push(mask);
+                    clip_scratch.clip_recycled.push(mask);
                 }
             } else if reserve_cap > needed {
-                scratch.clip_mask_buf.reserve(reserve_cap);
+                clip_scratch.clip_mask_buf.reserve(reserve_cap);
             }
         }
-        scratch.clip_mask_buf.clear();
-        scratch.clip_mask_buf.resize(needed, 0);
+        clip_scratch.clip_mask_buf.clear();
+        clip_scratch.clip_mask_buf.resize(needed, 0);
 
-        raster::flatten_into(&path.cmds, Some(phys_tf), &mut scratch.flatten_buf);
-        if !scratch.flatten_buf.is_empty() {
+        raster::flatten_into(&path.cmds, Some(phys_tf), &mut path_scratch.flatten_buf);
+        if !path_scratch.flatten_buf.is_empty() {
             if let Some(bbox) = path::bbox_of_cmds_transformed(&path.cmds, Some(phys_tf)) {
                 if let Some(draw_area) = bbox.intersect(&screen) {
                     let (px_x0, px_y0, px_x1, py_y1) = draw_area.pixel_bounds();
-                    let segs = &scratch.flatten_buf;
-                    let acc = &mut scratch.scanline_acc;
-                    let crossings = &mut scratch.scanline_crossings;
-                    let edges = &mut scratch.scanline_edges;
-                    let mask = &mut scratch.clip_mask_buf;
+                    let segs = &path_scratch.flatten_buf;
+                    let acc = &mut path_scratch.scanline_acc;
+                    let crossings = &mut path_scratch.scanline_crossings;
+                    let edges = &mut path_scratch.scanline_edges;
+                    let mask = &mut clip_scratch.clip_mask_buf;
                     raster::scanline_fill_aet(
                         segs,
                         px_x0,
@@ -121,14 +117,14 @@ impl SwRenderer<'_> {
             }
         }
 
-        if let Some(prev) = scratch.clip_stack.last() {
-            for (dst, prev) in scratch.clip_mask_buf.iter_mut().zip(prev.alpha.iter()) {
+        if let Some(prev) = clip_scratch.clip_stack.last() {
+            for (dst, prev) in clip_scratch.clip_mask_buf.iter_mut().zip(prev.alpha.iter()) {
                 *dst = (*dst).min(*prev);
             }
         }
 
-        let alpha = core::mem::take(&mut scratch.clip_mask_buf);
-        scratch.clip_stack.push(super::ClipMask { alpha });
+        let alpha = core::mem::take(&mut clip_scratch.clip_mask_buf);
+        clip_scratch.clip_stack.push(super::ClipMask { alpha });
     }
 
     pub(super) fn push_clip_projective(
@@ -144,36 +140,36 @@ impl SwRenderer<'_> {
             i32::from(self.target_origin.1),
         );
         let screen = self.global_target_rect();
-        let scratch = &mut *self.scratch;
+        let (path_scratch, clip_scratch) = self.scratch.path_and_clip_mut();
         let needed = w * h;
-        let reserve_cap = scratch.clip_mask_reserve_hint.max(needed);
-        if scratch.clip_mask_buf.capacity() < needed {
-            if let Some(index) = scratch
+        let reserve_cap = clip_scratch.clip_mask_reserve_hint.max(needed);
+        if clip_scratch.clip_mask_buf.capacity() < needed {
+            if let Some(index) = clip_scratch
                 .clip_recycled
                 .iter()
                 .position(|mask| mask.alpha.capacity() >= needed)
             {
-                let mut mask = scratch.clip_recycled.swap_remove(index);
-                core::mem::swap(&mut scratch.clip_mask_buf, &mut mask.alpha);
+                let mut mask = clip_scratch.clip_recycled.swap_remove(index);
+                core::mem::swap(&mut clip_scratch.clip_mask_buf, &mut mask.alpha);
                 if mask.alpha.capacity() > 0 {
-                    scratch.clip_recycled.push(mask);
+                    clip_scratch.clip_recycled.push(mask);
                 }
             } else if reserve_cap > needed {
-                scratch.clip_mask_buf.reserve(reserve_cap);
+                clip_scratch.clip_mask_buf.reserve(reserve_cap);
             }
         }
-        scratch.clip_mask_buf.clear();
-        scratch.clip_mask_buf.resize(needed, 0);
-        raster::flatten_projective_into(&path.cmds, physical, &mut scratch.flatten_buf)
+        clip_scratch.clip_mask_buf.clear();
+        clip_scratch.clip_mask_buf.resize(needed, 0);
+        raster::flatten_projective_into(&path.cmds, physical, &mut path_scratch.flatten_buf)
             .map_err(|()| ProjectiveDrawError::InvalidProjection)?;
-        if let Some(bounds) = segment_bounds(&scratch.flatten_buf) {
+        if let Some(bounds) = segment_bounds(&path_scratch.flatten_buf) {
             if let Some(draw_area) = bounds.inflate(Fixed::ONE).intersect(&screen) {
                 let (px_x0, px_y0, px_x1, py_y1) = draw_area.pixel_bounds();
-                let segments = &scratch.flatten_buf;
-                let acc = &mut scratch.scanline_acc;
-                let crossings = &mut scratch.scanline_crossings;
-                let edges = &mut scratch.scanline_edges;
-                let mask = &mut scratch.clip_mask_buf;
+                let segments = &path_scratch.flatten_buf;
+                let acc = &mut path_scratch.scanline_acc;
+                let crossings = &mut path_scratch.scanline_crossings;
+                let edges = &mut path_scratch.scanline_edges;
+                let mask = &mut clip_scratch.clip_mask_buf;
                 raster::scanline_fill_aet(
                     segments,
                     px_x0,
@@ -191,13 +187,17 @@ impl SwRenderer<'_> {
                 );
             }
         }
-        if let Some(previous) = scratch.clip_stack.last() {
-            for (next, previous) in scratch.clip_mask_buf.iter_mut().zip(previous.alpha.iter()) {
+        if let Some(previous) = clip_scratch.clip_stack.last() {
+            for (next, previous) in clip_scratch
+                .clip_mask_buf
+                .iter_mut()
+                .zip(previous.alpha.iter())
+            {
                 *next = (*next).min(*previous);
             }
         }
-        let alpha = core::mem::take(&mut scratch.clip_mask_buf);
-        scratch.clip_stack.push(super::ClipMask { alpha });
+        let alpha = core::mem::take(&mut clip_scratch.clip_mask_buf);
+        clip_scratch.clip_stack.push(super::ClipMask { alpha });
         Ok(())
     }
 
@@ -248,10 +248,10 @@ impl SwRenderer<'_> {
             i32::from(self.target_origin.1),
         );
         let screen = self.global_target_rect();
-        let scratch = &mut *self.scratch;
-        raster::flatten_projective_into(commands, spec.geometry, &mut scratch.flatten_buf)
+        let (path_scratch, clip_mask) = self.scratch.path_mut_and_clip_mask();
+        raster::flatten_projective_into(commands, spec.geometry, &mut path_scratch.flatten_buf)
             .map_err(|()| ProjectiveDrawError::InvalidProjection)?;
-        let Some(bounds) = segment_bounds(&scratch.flatten_buf) else {
+        let Some(bounds) = segment_bounds(&path_scratch.flatten_buf) else {
             return Ok(());
         };
         let Some(draw_area) = bounds
@@ -264,9 +264,8 @@ impl SwRenderer<'_> {
         let (px_x0, px_y0, px_x1, px_y1) = draw_area.pixel_bounds();
         let opacity =
             Fixed::from_int(spec.opacity as i32).map_range((0, 255), (Fixed::ZERO, Fixed::ONE));
-        let segments = &scratch.flatten_buf;
+        let segments = &path_scratch.flatten_buf;
         let target_width = self.target.width as usize;
-        let clip_mask = scratch.clip_stack.last().map(|mask| mask.alpha.as_slice());
         let Some(mut target) = super::write_pixels(&mut self.target, &mut self.failure) else {
             return Ok(());
         };
@@ -275,9 +274,9 @@ impl SwRenderer<'_> {
         let pixel_size = format.bytes_per_pixel();
         let alpha_mode = target.alpha_mode();
         let target_bytes = target.bytes_mut();
-        let acc = &mut scratch.scanline_acc;
-        let crossings = &mut scratch.scanline_crossings;
-        let edges = &mut scratch.scanline_edges;
+        let acc = &mut path_scratch.scanline_acc;
+        let crossings = &mut path_scratch.scanline_crossings;
+        let edges = &mut path_scratch.scanline_edges;
         raster::scanline_fill_aet(
             segments,
             px_x0,
@@ -335,7 +334,7 @@ impl SwRenderer<'_> {
             return Ok(());
         }
         {
-            let scratch = &mut *self.scratch;
+            let path_scratch = self.scratch.path_mut();
             raster::offset_polygon_into(
                 commands,
                 Some(geometry_transform),
@@ -344,20 +343,20 @@ impl SwRenderer<'_> {
                 join,
                 miter_limit,
                 if dash.is_empty() { None } else { Some(dash) },
-                &mut scratch.stroke_outline,
-                &mut scratch.flatten_buf,
-                &mut scratch.subpath_scratch,
-                &mut scratch.semantic_joins,
-                &mut scratch.stroke_normals,
-                &mut scratch.stroke_rail,
-                &mut scratch.stroke_left_rail,
-                &mut scratch.stroke_arc,
-                &mut scratch.dash_segments,
-                &mut scratch.dash_scratch,
-                &mut scratch.dashed_semantic_joins,
+                &mut path_scratch.stroke_outline,
+                &mut path_scratch.flatten_buf,
+                &mut path_scratch.subpath_scratch,
+                &mut path_scratch.semantic_joins,
+                &mut path_scratch.stroke_normals,
+                &mut path_scratch.stroke_rail,
+                &mut path_scratch.stroke_left_rail,
+                &mut path_scratch.stroke_arc,
+                &mut path_scratch.dash_segments,
+                &mut path_scratch.dash_scratch,
+                &mut path_scratch.dashed_semantic_joins,
             );
         }
-        let outline = core::mem::take(&mut self.scratch.stroke_outline);
+        let outline = core::mem::take(&mut self.scratch.path_mut().stroke_outline);
         let paint_bbox = if !matches!(paint, Paint::Color(_)) {
             stroked_paint_bbox(&outline, geometry_transform).unwrap_or(Rect::ZERO)
         } else {
@@ -377,81 +376,27 @@ impl SwRenderer<'_> {
                 fill_rule: FillRule::EvenOdd,
             },
         );
-        self.scratch.stroke_outline = outline;
+        self.scratch.path_mut().stroke_outline = outline;
         result
     }
 
-    pub(super) fn fill_path_inner(
+    fn fill_flattened_solid(
         &mut self,
-        path: &Path,
-        clip: &Rect,
-        paint: &Paint,
+        draw_area: Rect,
+        solid_color: Color,
         opa: u8,
         fill_rule: FillRule,
     ) {
-        if opa == 0 {
-            return;
-        }
-        let phys_tf = self.viewport.as_transform();
-        let phys_clip = self.global_target_clip(*clip);
-        self.fill_path_transformed(path, phys_clip, &phys_tf, paint, opa, fill_rule);
-    }
-
-    pub(super) fn fill_path_transformed(
-        &mut self,
-        path: &Path,
-        phys_clip: Rect,
-        phys_tf: &Transform,
-        paint: &Paint,
-        opa: u8,
-        fill_rule: FillRule,
-    ) {
-        if opa == 0 {
-            return;
-        }
-        let mut gradient = match paint {
-            Paint::LinearGradient(_) | Paint::RadialGradient(_) => {
-                let Some(bbox) = path.bbox() else { return };
-                let Some(sampler) = GradientPaint::new(paint, *phys_tf, bbox) else {
-                    return;
-                };
-                Some(sampler)
-            }
-            _ => None,
-        };
         let (ox, oy) = (
             i32::from(self.target_origin.0),
             i32::from(self.target_origin.1),
         );
-        let screen = self.global_target_rect();
-        let scratch = &mut *self.scratch;
-        raster::flatten_into(&path.cmds, Some(phys_tf), &mut scratch.flatten_buf);
-        if scratch.flatten_buf.is_empty() {
-            return;
-        }
-        // PathCmd bbox keeps the AA edge pixels at curve extrema that
-        // a tight LineSeg hull would clip.
-        let Some(bbox) = path::bbox_of_cmds_transformed(&path.cmds, Some(phys_tf)) else {
-            return;
-        };
-        let Some(draw_area) = bbox
-            .intersect(&phys_clip)
-            .and_then(|r| r.intersect(&screen))
-        else {
-            return;
-        };
-
         let (px_x0, px_y0, px_x1, px_y1) = draw_area.pixel_bounds();
-        let solid_color = match paint {
-            Paint::Color(color) => *color,
-            _ => Color::rgba(255, 255, 255, 255),
-        };
-        let combined_alpha = solid_alpha(opa, solid_color.a);
-
-        let segs = &scratch.flatten_buf;
+        let combined_alpha = super::solid_alpha(opa, solid_color.a);
         let target_w = self.target.width as usize;
-        let clip_mask = scratch.clip_stack.last().map(|m| m.alpha.as_slice());
         let path_aa = self.rasterizer.quality().path_aa;
+        let (path_scratch, clip_mask) = self.scratch.path_mut_and_clip_mask();
+        let segs = &path_scratch.flatten_buf;
         let Some(mut target) = super::write_pixels(&mut self.target, &mut self.failure) else {
             return;
         };
@@ -460,16 +405,128 @@ impl SwRenderer<'_> {
         let pixel_size = format.bytes_per_pixel();
         let alpha_mode = target.alpha_mode();
         let target_bytes = target.bytes_mut();
-        let acc = &mut scratch.scanline_acc;
-        let crossings = &mut scratch.scanline_crossings;
-        let edges = &mut scratch.scanline_edges;
-        if format.can_batch_solid(alpha_mode)
-            && clip_mask.is_none()
-            && gradient
-                .as_ref()
-                .is_none_or(GradientPaint::has_constant_rows)
+        let acc = &mut path_scratch.scanline_acc;
+        let crossings = &mut path_scratch.scanline_crossings;
+        let edges = &mut path_scratch.scanline_edges;
+        if format.can_batch_solid(alpha_mode) && clip_mask.is_none() {
+            if !path_aa {
+                let alpha = combined_alpha.map01(255).to_int() as u8;
+                raster::scanline_fill_spans_aet_hard(
+                    segs,
+                    px_x0,
+                    px_y0,
+                    px_x1,
+                    px_y1,
+                    fill_rule,
+                    crossings,
+                    edges,
+                    |sx0, sx1, py| {
+                        let local_y = (py - oy) as usize;
+                        let begin = local_y * target_stride + (sx0 - ox) as usize * pixel_size;
+                        let end = local_y * target_stride + (sx1 - ox) as usize * pixel_size;
+                        format.blend_solid_span(
+                            &mut target_bytes[begin..end],
+                            &solid_color,
+                            alpha,
+                            alpha_mode,
+                        );
+                    },
+                );
+                return;
+            }
+            raster::scanline_fill_rows_aet(
+                segs,
+                px_x0,
+                px_y0,
+                px_x1,
+                px_y1,
+                fill_rule,
+                acc,
+                crossings,
+                edges,
+                |x, py, differences| {
+                    let begin = (py - oy) as usize * target_stride + (x - ox) as usize * pixel_size;
+                    let end = begin + differences.len() * pixel_size;
+                    let target_row = &mut target_bytes[begin..end];
+                    raster::coverage_spans(differences, |start, end, cov| {
+                        let alpha = (cov * combined_alpha).map01(255).to_int() as u8;
+                        format.blend_solid_span(
+                            &mut target_row[start * pixel_size..end * pixel_size],
+                            &solid_color,
+                            alpha,
+                            alpha_mode,
+                        );
+                    });
+                },
+            );
+            return;
+        }
+        raster::scanline_fill_aet(
+            segs,
+            px_x0,
+            px_y0,
+            px_x1,
+            px_y1,
+            fill_rule,
+            acc,
+            crossings,
+            edges,
+            |px, py, cov| {
+                let base_alpha = (cov * combined_alpha).map01(255).to_int() as u8;
+                let local_x = (px - ox) as usize;
+                let local_y = (py - oy) as usize;
+                let clip_alpha = clip_mask
+                    .map(|m| m[local_y * target_w + local_x])
+                    .unwrap_or(255);
+                let final_alpha = ((base_alpha as u16 * clip_alpha as u16 + 127) / 255) as u8;
+                if final_alpha > 0 {
+                    format.blend_pixel(
+                        target_bytes,
+                        local_y * target_stride + local_x * pixel_size,
+                        &solid_color,
+                        final_alpha,
+                        alpha_mode,
+                    );
+                }
+            },
+        );
+    }
+
+    pub(super) fn fill_flattened_gradient(
+        &mut self,
+        paint: &Paint,
+        paint_tf: Transform,
+        paint_bbox: Rect,
+        draw_area: Rect,
+        opa: u8,
+        fill_rule: FillRule,
+    ) {
+        let Some(mut gradient) = GradientPaint::new(paint, paint_tf, paint_bbox) else {
+            return;
+        };
+        let (ox, oy) = (
+            i32::from(self.target_origin.0),
+            i32::from(self.target_origin.1),
+        );
+        let (px_x0, px_y0, px_x1, px_y1) = draw_area.pixel_bounds();
+        let combined_alpha = super::solid_alpha(opa, 255);
+        let target_w = self.target.width as usize;
+        let path_aa = self.rasterizer.quality().path_aa;
+        let (path_scratch, clip_mask) = self.scratch.path_mut_and_clip_mask();
+        let segs = &path_scratch.flatten_buf;
+        let Some(mut target) = super::write_pixels(&mut self.target, &mut self.failure) else {
+            return;
+        };
+        let format = target.format();
+        let target_stride = target.stride();
+        let pixel_size = format.bytes_per_pixel();
+        let alpha_mode = target.alpha_mode();
+        let target_bytes = target.bytes_mut();
+        let acc = &mut path_scratch.scanline_acc;
+        let crossings = &mut path_scratch.scanline_crossings;
+        let edges = &mut path_scratch.scanline_edges;
+        if format.can_batch_solid(alpha_mode) && clip_mask.is_none() && gradient.has_constant_rows()
         {
-            let is_gradient = gradient.is_some();
             if !path_aa {
                 let base_alpha = combined_alpha.map01(255).to_int() as u8;
                 raster::scanline_fill_spans_aet_hard(
@@ -482,15 +539,9 @@ impl SwRenderer<'_> {
                     crossings,
                     edges,
                     |sx0, sx1, py| {
-                        let color = gradient
-                            .as_mut()
-                            .map(|paint| paint.sample(sx0, py))
-                            .unwrap_or(solid_color);
-                        let alpha = if is_gradient {
-                            ((u16::from(base_alpha) * u16::from(color.a) + 127) / 255) as u8
-                        } else {
-                            base_alpha
-                        };
+                        let color = gradient.sample(sx0, py);
+                        let alpha =
+                            ((u16::from(base_alpha) * u16::from(color.a) + 127) / 255) as u8;
                         let local_y = (py - oy) as usize;
                         let begin = local_y * target_stride + (sx0 - ox) as usize * pixel_size;
                         let end = local_y * target_stride + (sx1 - ox) as usize * pixel_size;
@@ -518,17 +569,11 @@ impl SwRenderer<'_> {
                     let begin = (py - oy) as usize * target_stride + (x - ox) as usize * pixel_size;
                     let end = begin + differences.len() * pixel_size;
                     let target_row = &mut target_bytes[begin..end];
-                    let color = gradient
-                        .as_mut()
-                        .map(|paint| paint.sample(x, py))
-                        .unwrap_or(solid_color);
+                    let color = gradient.sample(x, py);
                     raster::coverage_spans(differences, |start, end, cov| {
                         let base_alpha = (cov * combined_alpha).map01(255).to_int() as u8;
-                        let alpha = if is_gradient {
-                            ((u16::from(base_alpha) * u16::from(color.a) + 127) / 255) as u8
-                        } else {
-                            base_alpha
-                        };
+                        let alpha =
+                            ((u16::from(base_alpha) * u16::from(color.a) + 127) / 255) as u8;
                         format.blend_solid_span(
                             &mut target_row[start * pixel_size..end * pixel_size],
                             &color,
@@ -559,25 +604,14 @@ impl SwRenderer<'_> {
                     .unwrap_or(255);
                 let final_alpha = ((base_alpha as u16 * clip_alpha as u16 + 127) / 255) as u8;
                 if final_alpha > 0 {
-                    if let Some(gradient) = gradient.as_mut() {
-                        let c = gradient.sample(px, py);
-                        let paint_alpha =
-                            ((u16::from(final_alpha) * u16::from(c.a) + 127) / 255) as u8;
-                        if paint_alpha != 0 {
-                            format.blend_pixel(
-                                target_bytes,
-                                local_y * target_stride + local_x * pixel_size,
-                                &c,
-                                paint_alpha,
-                                alpha_mode,
-                            );
-                        }
-                    } else {
+                    let c = gradient.sample(px, py);
+                    let paint_alpha = ((u16::from(final_alpha) * u16::from(c.a) + 127) / 255) as u8;
+                    if paint_alpha != 0 {
                         format.blend_pixel(
                             target_bytes,
                             local_y * target_stride + local_x * pixel_size,
-                            &solid_color,
-                            final_alpha,
+                            &c,
+                            paint_alpha,
                             alpha_mode,
                         );
                     }
@@ -586,32 +620,60 @@ impl SwRenderer<'_> {
         );
     }
 
-    #[allow(clippy::too_many_arguments)]
-    pub(super) fn stroke_path_inner(
+    pub(super) fn fill_path_transformed(
         &mut self,
         path: &Path,
-        clip: &Rect,
-        width: Fixed,
+        phys_clip: Rect,
+        phys_tf: &Transform,
         paint: &Paint,
         opa: u8,
-        cap: crate::render::raster::LineCap,
-        join: crate::render::raster::LineJoin,
-        miter_limit: Fixed,
-        dash: &[Fixed],
+        fill_rule: FillRule,
     ) {
-        self.stroke_commands_inner(
-            path.commands(),
-            clip,
-            width,
-            paint,
-            opa,
-            cap,
-            join,
-            miter_limit,
-            dash,
-        );
+        let is_gradient = matches!(paint, Paint::LinearGradient(_) | Paint::RadialGradient(_));
+        if is_gradient && self.rasterizer.gradient.is_none() {
+            self.failure
+                .get_or_insert(RenderError::Unsupported(RenderFeature::GradientPaint));
+            return;
+        }
+        if opa == 0 {
+            return;
+        }
+        let paint_bbox = if is_gradient {
+            let Some(bbox) = path.bbox() else { return };
+            bbox
+        } else {
+            Rect::ZERO
+        };
+        let screen = self.global_target_rect();
+        let path_scratch = self.scratch.path_mut();
+        raster::flatten_into(&path.cmds, Some(phys_tf), &mut path_scratch.flatten_buf);
+        if path_scratch.flatten_buf.is_empty() {
+            return;
+        }
+        // PathCmd bbox keeps the AA edge pixels at curve extrema that
+        // a tight LineSeg hull would clip.
+        let Some(bbox) = path::bbox_of_cmds_transformed(&path.cmds, Some(phys_tf)) else {
+            return;
+        };
+        let Some(draw_area) = bbox
+            .intersect(&phys_clip)
+            .and_then(|r| r.intersect(&screen))
+        else {
+            return;
+        };
+        match paint {
+            Paint::Color(color) => self.fill_flattened_solid(draw_area, *color, opa, fill_rule),
+            Paint::LinearGradient(_) | Paint::RadialGradient(_) => {
+                if let Some(grad) = self.rasterizer.gradient {
+                    (grad.fill_flattened)(
+                        self, paint, *phys_tf, paint_bbox, draw_area, opa, fill_rule,
+                    );
+                }
+            }
+        }
     }
 
+    #[cfg(test)]
     #[allow(clippy::too_many_arguments)]
     pub(super) fn stroke_commands_inner(
         &mut self,
@@ -653,12 +715,19 @@ impl SwRenderer<'_> {
         miter_limit: Fixed,
         dash: &[Fixed],
     ) {
+        if matches!(paint, Paint::LinearGradient(_) | Paint::RadialGradient(_))
+            && self.rasterizer.gradient.is_none()
+        {
+            self.failure
+                .get_or_insert(RenderError::Unsupported(RenderFeature::GradientPaint));
+            return;
+        }
         if opa == 0 || width <= Fixed::ZERO {
             return;
         }
         let phys_width = width * self.viewport.scale();
         {
-            let scratch = &mut *self.scratch;
+            let path_scratch = self.scratch.path_mut();
             raster::offset_polygon_into(
                 commands,
                 Some(phys_tf),
@@ -667,49 +736,94 @@ impl SwRenderer<'_> {
                 join,
                 miter_limit,
                 if dash.is_empty() { None } else { Some(dash) },
-                &mut scratch.stroke_outline,
-                &mut scratch.flatten_buf,
-                &mut scratch.subpath_scratch,
-                &mut scratch.semantic_joins,
-                &mut scratch.stroke_normals,
-                &mut scratch.stroke_rail,
-                &mut scratch.stroke_left_rail,
-                &mut scratch.stroke_arc,
-                &mut scratch.dash_segments,
-                &mut scratch.dash_scratch,
-                &mut scratch.dashed_semantic_joins,
+                &mut path_scratch.stroke_outline,
+                &mut path_scratch.flatten_buf,
+                &mut path_scratch.subpath_scratch,
+                &mut path_scratch.semantic_joins,
+                &mut path_scratch.stroke_normals,
+                &mut path_scratch.stroke_rail,
+                &mut path_scratch.stroke_left_rail,
+                &mut path_scratch.stroke_arc,
+                &mut path_scratch.dash_segments,
+                &mut path_scratch.dash_scratch,
+                &mut path_scratch.dashed_semantic_joins,
             );
         }
-        let outline_cmds = core::mem::take(&mut self.scratch.stroke_outline);
+        let outline_cmds = core::mem::take(&mut self.scratch.path_mut().stroke_outline);
         let paint_bbox = if !matches!(paint, Paint::Color(_)) {
             stroked_paint_bbox(&outline_cmds, phys_tf).unwrap_or(Rect::new(0, 0, 0, 0))
         } else {
             Rect::new(0, 0, 0, 0)
         };
-        self.fill_physical_path_with_paint(
-            &outline_cmds,
-            &phys_clip,
-            paint,
-            opa,
-            phys_tf,
-            paint_bbox,
-        );
-        self.scratch.stroke_outline = outline_cmds;
+        self.fill_physical_path(&outline_cmds, &phys_clip, paint, opa, phys_tf, paint_bbox);
+        self.scratch.path_mut().stroke_outline = outline_cmds;
     }
 
-    pub(super) fn fill_physical_path_with_paint(
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn stroke_border_transformed(
         &mut self,
-        phys_path: &Path,
-        phys_clip: &Rect,
-        paint: &Paint,
+        area: &Rect,
+        color: &Color,
+        width: Fixed,
+        radius: Fixed,
         opa: u8,
-        paint_tf: &Transform,
-        paint_bbox: Rect,
+        phys_clip: Rect,
+        phys_tf: &Transform,
     ) {
-        self.fill_physical_path(phys_path, phys_clip, paint, opa, paint_tf, paint_bbox);
+        let path = crate::render::path::rounded_rect_commands(
+            area.x + width / 2,
+            area.y + width / 2,
+            area.w - width,
+            area.h - width,
+            (radius - width / 2).max(Fixed::ZERO),
+        );
+        let paint = Paint::Color(*color);
+        self.stroke_commands_transformed(
+            path.commands(),
+            phys_clip,
+            phys_tf,
+            width,
+            &paint,
+            opa,
+            crate::render::raster::LineCap::Butt,
+            crate::render::raster::LineJoin::Miter,
+            Fixed::from_int(4),
+            &[],
+        );
     }
 
-    pub(super) fn fill_physical_path(
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn stroke_arc_fallback(
+        &mut self,
+        center: Point,
+        radius: Fixed,
+        start_angle: Fixed,
+        end_angle: Fixed,
+        phys_clip: Rect,
+        phys_tf: &Transform,
+        width: Fixed,
+        color: &Color,
+        opa: u8,
+    ) {
+        let mut path = core::mem::take(&mut self.scratch.path_mut().primitive_path);
+        path.set_arc(center, radius, start_angle, end_angle);
+        let paint = Paint::Color(*color);
+        self.stroke_commands_transformed(
+            path.commands(),
+            phys_clip,
+            phys_tf,
+            width,
+            &paint,
+            opa,
+            crate::render::raster::LineCap::Butt,
+            crate::render::raster::LineJoin::Miter,
+            Fixed::from_int(4),
+            &[],
+        );
+        self.scratch.path_mut().primitive_path = path;
+    }
+
+    fn fill_physical_path(
         &mut self,
         phys_path: &Path,
         phys_clip: &Rect,
@@ -721,173 +835,37 @@ impl SwRenderer<'_> {
         if opa == 0 {
             return;
         }
-        let mut gradient = match paint {
-            Paint::LinearGradient(_) | Paint::RadialGradient(_) => {
-                let Some(sampler) = GradientPaint::new(paint, *paint_tf, paint_bbox) else {
-                    return;
-                };
-                Some(sampler)
-            }
-            _ => None,
-        };
-        let (ox, oy) = (
-            i32::from(self.target_origin.0),
-            i32::from(self.target_origin.1),
-        );
         let screen = self.global_target_rect();
-        let scratch = &mut *self.scratch;
-        raster::flatten_into(&phys_path.cmds, None, &mut scratch.flatten_buf);
-        if scratch.flatten_buf.is_empty() {
+        let path_scratch = self.scratch.path_mut();
+        raster::flatten_into(&phys_path.cmds, None, &mut path_scratch.flatten_buf);
+        if path_scratch.flatten_buf.is_empty() {
             return;
         }
         let Some(bbox) = phys_path.bbox() else { return };
         let Some(draw_area) = bbox.intersect(phys_clip).and_then(|r| r.intersect(&screen)) else {
             return;
         };
-
-        let (px_x0, px_y0, px_x1, py_y1) = draw_area.pixel_bounds();
-        let solid_color = match paint {
-            Paint::Color(color) => *color,
-            _ => Color::rgba(255, 255, 255, 255),
-        };
-        let combined_alpha = solid_alpha(opa, solid_color.a);
-
-        let segs = &scratch.flatten_buf;
-        let target_w = self.target.width as usize;
-        let clip_mask = scratch.clip_stack.last().map(|m| m.alpha.as_slice());
-        let path_aa = self.rasterizer.quality().path_aa;
-        let Some(mut target) = super::write_pixels(&mut self.target, &mut self.failure) else {
-            return;
-        };
-        let format = target.format();
-        let target_stride = target.stride();
-        let pixel_size = format.bytes_per_pixel();
-        let alpha_mode = target.alpha_mode();
-        let target_bytes = target.bytes_mut();
-        let acc = &mut scratch.scanline_acc;
-        let crossings = &mut scratch.scanline_crossings;
-        let edges = &mut scratch.scanline_edges;
-        if format.can_batch_solid(alpha_mode)
-            && clip_mask.is_none()
-            && gradient
-                .as_ref()
-                .is_none_or(GradientPaint::has_constant_rows)
-        {
-            let is_gradient = gradient.is_some();
-            if !path_aa {
-                let base_alpha = combined_alpha.map01(255).to_int() as u8;
-                raster::scanline_fill_spans_aet_hard(
-                    segs,
-                    px_x0,
-                    px_y0,
-                    px_x1,
-                    py_y1,
-                    FillRule::EvenOdd,
-                    crossings,
-                    edges,
-                    |sx0, sx1, py| {
-                        let color = gradient
-                            .as_mut()
-                            .map(|paint| paint.sample(sx0, py))
-                            .unwrap_or(solid_color);
-                        let alpha = if is_gradient {
-                            ((u16::from(base_alpha) * u16::from(color.a) + 127) / 255) as u8
-                        } else {
-                            base_alpha
-                        };
-                        let local_y = (py - oy) as usize;
-                        let begin = local_y * target_stride + (sx0 - ox) as usize * pixel_size;
-                        let end = local_y * target_stride + (sx1 - ox) as usize * pixel_size;
-                        format.blend_solid_span(
-                            &mut target_bytes[begin..end],
-                            &color,
-                            alpha,
-                            alpha_mode,
-                        );
-                    },
-                );
-                return;
+        match paint {
+            Paint::Color(color) => {
+                self.fill_flattened_solid(draw_area, *color, opa, FillRule::EvenOdd)
             }
-            raster::scanline_fill_rows_aet(
-                segs,
-                px_x0,
-                px_y0,
-                px_x1,
-                py_y1,
-                FillRule::EvenOdd,
-                acc,
-                crossings,
-                edges,
-                |x, py, differences| {
-                    let begin = (py - oy) as usize * target_stride + (x - ox) as usize * pixel_size;
-                    let end = begin + differences.len() * pixel_size;
-                    let target_row = &mut target_bytes[begin..end];
-                    let color = gradient
-                        .as_mut()
-                        .map(|paint| paint.sample(x, py))
-                        .unwrap_or(solid_color);
-                    raster::coverage_spans(differences, |start, end, cov| {
-                        let base_alpha = (cov * combined_alpha).map01(255).to_int() as u8;
-                        let alpha = if is_gradient {
-                            ((u16::from(base_alpha) * u16::from(color.a) + 127) / 255) as u8
-                        } else {
-                            base_alpha
-                        };
-                        format.blend_solid_span(
-                            &mut target_row[start * pixel_size..end * pixel_size],
-                            &color,
-                            alpha,
-                            alpha_mode,
-                        );
-                    });
-                },
-            );
-            return;
+            Paint::LinearGradient(_) | Paint::RadialGradient(_) => {
+                let Some(grad) = self.rasterizer.gradient else {
+                    self.failure
+                        .get_or_insert(RenderError::Unsupported(RenderFeature::GradientPaint));
+                    return;
+                };
+                (grad.fill_flattened)(
+                    self,
+                    paint,
+                    *paint_tf,
+                    paint_bbox,
+                    draw_area,
+                    opa,
+                    FillRule::EvenOdd,
+                );
+            }
         }
-        raster::scanline_fill_aet(
-            segs,
-            px_x0,
-            px_y0,
-            px_x1,
-            py_y1,
-            FillRule::EvenOdd,
-            acc,
-            crossings,
-            edges,
-            |px, py, cov| {
-                let base_alpha = (cov * combined_alpha).map01(255).to_int() as u8;
-                let local_x = (px - ox) as usize;
-                let local_y = (py - oy) as usize;
-                let clip_alpha = clip_mask
-                    .map(|m| m[local_y * target_w + local_x])
-                    .unwrap_or(255);
-                let final_alpha = ((base_alpha as u16 * clip_alpha as u16 + 127) / 255) as u8;
-                if final_alpha > 0 {
-                    if let Some(gradient) = gradient.as_mut() {
-                        let c = gradient.sample(px, py);
-                        let paint_alpha =
-                            ((u16::from(final_alpha) * u16::from(c.a) + 127) / 255) as u8;
-                        if paint_alpha != 0 {
-                            format.blend_pixel(
-                                target_bytes,
-                                local_y * target_stride + local_x * pixel_size,
-                                &c,
-                                paint_alpha,
-                                alpha_mode,
-                            );
-                        }
-                    } else {
-                        format.blend_pixel(
-                            target_bytes,
-                            local_y * target_stride + local_x * pixel_size,
-                            &solid_color,
-                            final_alpha,
-                            alpha_mode,
-                        );
-                    }
-                }
-            },
-        );
     }
 }
 

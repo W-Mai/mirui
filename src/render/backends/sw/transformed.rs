@@ -405,24 +405,3 @@ pub(super) fn blit_transformed_with_origin(
         }
     }
 }
-
-#[inline]
-pub fn offset_rect(r: &Rect, tx: Fixed, ty: Fixed) -> Rect {
-    if tx == Fixed::ZERO && ty == Fixed::ZERO {
-        return *r;
-    }
-    Rect {
-        x: r.x + tx,
-        y: r.y + ty,
-        w: r.w,
-        h: r.h,
-    }
-}
-
-#[inline]
-pub fn offset_point(p: &Point, tx: Fixed, ty: Fixed) -> Point {
-    Point {
-        x: p.x + tx,
-        y: p.y + ty,
-    }
-}
