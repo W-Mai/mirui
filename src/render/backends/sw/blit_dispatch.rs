@@ -98,6 +98,7 @@ impl SwRenderer<'_> {
                 phys_dst_size.y.round().max(Fixed::ONE),
             );
         }
+        phys_dst = self.local_point(phys_dst);
         let phys_clip = self.physical_draw_clip(*clip);
         let phys_radius = radius * self.viewport.scale();
         let (sx0, sy0, sx1, sy1) = src_rect.pixel_bounds();

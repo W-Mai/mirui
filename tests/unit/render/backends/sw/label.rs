@@ -954,3 +954,165 @@ fn binary_glyph_fast_paths_match_scalar_across_formats_edges_and_opacities() {
         }
     }
 }
+
+#[test]
+fn blit_coverage_region_clamps_out_of_bounds_clip_without_panic() {
+    let packed_1 = [0xaa_u8, 0x55, 0xcc, 0x33, 0xf0, 0x0f, 0x99, 0x66];
+    let packed_4 = [
+        0x1f_u8, 0xe2, 0x80, 0x4c, 0xf7, 0x3a, 0x5d, 0x91, 0x0e, 0xb6, 0x72, 0xc4, 0xaf, 0x61,
+        0xd8, 0x25,
+    ];
+    let packed_8: [u8; 32] = core::array::from_fn(|i| ((i * 37 + 19) & 0xff) as u8);
+    let color = Color::rgba(210, 95, 45, 255);
+
+    for format in [
+        ColorFormat::RGBA8888,
+        ColorFormat::RGB565,
+        ColorFormat::RGB565Swapped,
+    ] {
+        let bpp_bytes = format.bytes_per_pixel();
+        for (samples, stride, bits) in [
+            (&packed_1[..], 2u32, 1u8),
+            (&packed_4[..], 4u32, 4u8),
+            (&packed_8[..], 8u32, 8u8),
+        ] {
+            let region = mirx::image::Region::new(0, 0, 8, 4).unwrap();
+            let mut full = vec![0x24u8; 16 * 12 * bpp_bytes];
+            {
+                let tex = Texture::new(&mut full, 16, 12, format).unwrap();
+                let mut renderer = SwRenderer::new(tex);
+                renderer.blit_coverage_region(
+                    samples,
+                    stride,
+                    region,
+                    bits,
+                    4,
+                    3,
+                    8,
+                    4,
+                    (0, 0, 16, 12),
+                    &color,
+                    221,
+                );
+            }
+
+            // Simulate a band at global origin (6, 4) of size 5x4 receiving raw
+            // translated clip bounds (-6, -4, 10, 8) that extend outside 0..5 x 0..4.
+            let (ox, oy, bw, bh) = (6i32, 4i32, 5u16, 4u16);
+            let mut band = vec![0x24u8; usize::from(bw) * usize::from(bh) * bpp_bytes];
+            {
+                let tex = Texture::new(&mut band, bw, bh, format).unwrap();
+                let mut renderer = SwRenderer::new(tex);
+                renderer.blit_coverage_region(
+                    samples,
+                    stride,
+                    region,
+                    bits,
+                    4 - ox,
+                    3 - oy,
+                    8,
+                    4,
+                    (-ox, -oy, 16 - ox, 12 - oy),
+                    &color,
+                    221,
+                );
+            }
+
+            for ly in 0..usize::from(bh) {
+                let full_row = ((oy as usize + ly) * 16 + ox as usize) * bpp_bytes;
+                let band_row = ly * usize::from(bw) * bpp_bytes;
+                let row_len = usize::from(bw) * bpp_bytes;
+                assert_eq!(
+                    &band[band_row..band_row + row_len],
+                    &full[full_row..full_row + row_len],
+                    "format={format:?} bits={bits} ly={ly}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn transformed_glyph_matches_full_frame_across_horizontal_and_vertical_band_splits() {
+    let coverage_data: [u8; 64] = core::array::from_fn(|i| ((i * 53 + 17) & 0xff) as u8);
+    let sdf_data: [u8; 64] = core::array::from_fn(|i| {
+        let x = (i % 8) as i32 - 3;
+        let y = (i / 8) as i32 - 3;
+        let d2 = x * x + y * y;
+        (220 - d2 * 14).clamp(0, 255) as u8
+    });
+    let region = mirx::image::Region::new(0, 0, 8, 8).unwrap();
+    let coverage_field = ScalarField::new(&coverage_data, 8, region, 8).unwrap();
+    let sdf_field = SignedDistanceField::new(&sdf_data, 8, region, 8, 2).unwrap();
+
+    let (fw, fh) = (28u16, 24u16);
+    let logical_rect = Rect::new(0, 0, 8, 8);
+    let transform = Transform::translate(Fixed::from_ratio(29, 2), Fixed::from_ratio(11, 2))
+        .compose(&Transform::rotate_deg(Fixed::from_int(37)))
+        .compose(&Transform::scale(
+            Fixed::from_ratio(5, 3),
+            Fixed::from_ratio(7, 5),
+        ));
+    let inverse = RasterInverse::new(&transform).unwrap();
+    let clip = Rect::new(0, 0, i32::from(fw), i32::from(fh));
+    let color = Color::rgba(235, 180, 60, 255);
+
+    for (kind, use_sdf) in [("coverage", false), ("sdf", true)] {
+        let make_glyph = || {
+            if use_sdf {
+                TransformedGlyph::SignedDistance(sdf_field)
+            } else {
+                TransformedGlyph::Coverage(coverage_field)
+            }
+        };
+        let mut full = vec![0x18u8; usize::from(fw) * usize::from(fh) * 4];
+        {
+            let tex = Texture::new(&mut full, fw, fh, ColorFormat::RGBA8888).unwrap();
+            let mut renderer = SwRenderer::new(tex);
+            renderer.blit_transformed_glyph(
+                make_glyph(),
+                logical_rect,
+                &transform,
+                &inverse,
+                clip,
+                &color,
+                213,
+            );
+        }
+
+        // Partition into narrow horizontal & vertical chunks (ox > 0, oy > 0).
+        let mut stitched = vec![0x18u8; usize::from(fw) * usize::from(fh) * 4];
+        let mut y = 0u16;
+        while y < fh {
+            let bh = 5u16.min(fh - y);
+            let mut x = 0u16;
+            while x < fw {
+                let bw = 3u16.min(fw - x);
+                let mut band = vec![0x18u8; usize::from(bw) * usize::from(bh) * 4];
+                {
+                    let tex = Texture::new(&mut band, bw, bh, ColorFormat::RGBA8888).unwrap();
+                    let mut renderer = SwRenderer::new(tex).with_target_origin((x, y));
+                    renderer.viewport = Viewport::new(fw, fh, Fixed::ONE);
+                    renderer.blit_transformed_glyph(
+                        make_glyph(),
+                        logical_rect,
+                        &transform,
+                        &inverse,
+                        clip,
+                        &color,
+                        213,
+                    );
+                }
+                for ly in 0..usize::from(bh) {
+                    let dst_off = ((usize::from(y) + ly) * usize::from(fw) + usize::from(x)) * 4;
+                    let src_off = ly * usize::from(bw) * 4;
+                    stitched[dst_off..dst_off + usize::from(bw) * 4]
+                        .copy_from_slice(&band[src_off..src_off + usize::from(bw) * 4]);
+                }
+                x += bw;
+            }
+            y += bh;
+        }
+        assert_eq!(stitched, full, "transformed glyph band mismatch: {kind}");
+    }
+}

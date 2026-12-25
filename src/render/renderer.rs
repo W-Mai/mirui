@@ -517,6 +517,10 @@ impl Renderer for RegionRenderer<'_> {
         self.inner.output_scale()
     }
 
+    fn preferred_target_format(&self) -> Option<ColorFormat> {
+        self.inner.preferred_target_format()
+    }
+
     fn plan_scope(&self, bounds: &Rect) -> Result<FallbackRegion, RenderError> {
         let local = self.inner.plan_scope(&self.clip(*bounds))?;
         let scale = self.output_scale();
@@ -907,6 +911,12 @@ pub trait Renderer: super::target::__private::TargetScopeDispatch {
     /// walker should not call [`Self::supports_offscreen`].
     fn offscreen_format(&self) -> Option<ColorFormat> {
         None
+    }
+
+    /// Preferred pixel format for opaque CPU-produced images targeting this
+    /// renderer, independent of whether offscreen scopes are supported.
+    fn preferred_target_format(&self) -> Option<ColorFormat> {
+        self.offscreen_format()
     }
 
     /// Copy a logical-pixel rect from the current target into `dst` as

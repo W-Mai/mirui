@@ -545,26 +545,37 @@ fn prepare_edges_aet(
         if !(x0 == x1 && (y0 & 0xFF) == 0 && (y1 & 0xFF) == 0) {
             uniform_crossings = false;
         }
-        let first_sub = (y0 + 31).div_euclid(64).max(sub_start);
-        let last_sub = (y1 + 31).div_euclid(64).min(sub_end);
-        if first_sub >= last_sub {
+        let edge_first = (i64::from(y0) + 31).div_euclid(64);
+        let edge_last = (i64::from(y1) + 31).div_euclid(64);
+        let first_sub_i64 = edge_first.max(i64::from(sub_start));
+        let last_sub_i64 = edge_last.min(i64::from(sub_end));
+        if first_sub_i64 >= last_sub_i64 {
             continue;
         }
+        let first_sub = first_sub_i64 as i32;
+        let last_sub = last_sub_i64 as i32;
         let dx = i64::from(x1) - i64::from(x0);
         let dy = i64::from(y1) - i64::from(y0);
         let (x_cur, dx_sub) = if dx == 0 {
             (i64::from(x0) << 24, 0)
         } else {
-            let y_first = (i64::from(first_sub) << 6) + 32;
+            let y_first = (edge_first << 6) + 32;
             let y_delta = y_first - i64::from(y0);
             let dx_sub = (dx << 30) / dy;
-            let x_cur = if y_delta < 64 && dx.abs() < (1i64 << 32) {
+            let x_at_edge_first = if y_delta < 64 && dx.abs() < (1i64 << 32) {
                 (i64::from(x0) << 24) + ((dx * y_delta) << 24) / dy
             } else {
                 let prod = dx * y_delta;
                 let q = prod / dy;
                 let r = prod - q * dy;
                 ((i64::from(x0) + q) << 24) + ((r << 24) / dy)
+            };
+            let x_cur = if first_sub_i64 > edge_first {
+                let steps = i128::from(first_sub_i64 - edge_first);
+                (i128::from(x_at_edge_first) + steps * i128::from(dx_sub))
+                    .clamp(i128::from(i64::MIN), i128::from(i64::MAX)) as i64
+            } else {
+                x_at_edge_first
             };
             (x_cur, dx_sub)
         };
@@ -796,21 +807,25 @@ pub(crate) fn scanline_fill_spans_aet_hard(
                 -1i8,
             )
         };
-        let first_row = (y0 + 127).div_euclid(256).max(py_y0);
-        let last_row = (y1 + 127).div_euclid(256).min(py_y1);
-        if first_row >= last_row {
+        let edge_first = (i64::from(y0) + 127).div_euclid(256);
+        let edge_last = (i64::from(y1) + 127).div_euclid(256);
+        let first_row_i64 = edge_first.max(i64::from(py_y0));
+        let last_row_i64 = edge_last.min(i64::from(py_y1));
+        if first_row_i64 >= last_row_i64 {
             continue;
         }
+        let first_row = first_row_i64 as i32;
+        let last_row = last_row_i64 as i32;
         let dx = i64::from(x1) - i64::from(x0);
         let dy = i64::from(y1) - i64::from(y0);
         let (x_cur, dx_sub) = if dx == 0 {
             (i64::from(x0) << 24, 0)
         } else {
-            let y_first = (i64::from(first_row) << 8) + 128;
+            let y_first = (edge_first << 8) + 128;
             let y_delta = y_first - i64::from(y0);
             let q_step = dx / dy;
             let r_step = dx - q_step * dy;
-            let dx_sub = if r_step.abs() < (1i64 << 30) {
+            let dx_sub = if q_step.abs() < (1i64 << 30) && r_step.abs() < (1i64 << 30) {
                 (q_step << 32) + ((r_step << 32) / dy)
             } else {
                 ((i128::from(dx) << 32) / i128::from(dy)) as i64
@@ -818,7 +833,14 @@ pub(crate) fn scanline_fill_spans_aet_hard(
             let prod = dx * y_delta;
             let q = prod / dy;
             let r = prod - q * dy;
-            let x_cur = ((i64::from(x0) + q) << 24) + ((r << 24) / dy);
+            let x_at_edge_first = ((i64::from(x0) + q) << 24) + ((r << 24) / dy);
+            let x_cur = if first_row_i64 > edge_first {
+                let steps = i128::from(first_row_i64 - edge_first);
+                (i128::from(x_at_edge_first) + steps * i128::from(dx_sub))
+                    .clamp(i128::from(i64::MIN), i128::from(i64::MAX)) as i64
+            } else {
+                x_at_edge_first
+            };
             (x_cur, dx_sub)
         };
         edges.push(ScanlineEdge {

@@ -6,6 +6,9 @@
 #![allow(unused)]
 
 pub mod render {
+    #[path = "../../../src/render/band.rs"]
+    pub mod band;
+
     #[path = "../../../src/render/math.rs"]
     pub(crate) mod math;
 }

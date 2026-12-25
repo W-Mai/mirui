@@ -1164,3 +1164,193 @@ fn aet_scanline_fill_matches_reference_and_allocates_zero_warm() {
     );
     assert_eq!(edge_cov, Fixed::HALF);
 }
+
+#[test]
+fn aet_hard_spans_match_full_frame_across_arbitrary_row_splits() {
+    // Counterexample slope (0, 0) -> (257/256, 3) where recomputing `x_cur` at
+    // `py = 1` with exact division diverges from stepping by truncated `dx_row`
+    // starting at `edge_first`.
+    let segs = [
+        LineSeg {
+            p1: Point {
+                x: Fixed::ZERO,
+                y: Fixed::ZERO,
+            },
+            p2: Point {
+                x: Fixed::from_bits(257),
+                y: Fixed::from_int(3),
+            },
+        },
+        LineSeg {
+            p1: Point {
+                x: Fixed::from_bits(257),
+                y: Fixed::from_int(3),
+            },
+            p2: Point {
+                x: Fixed::from_int(8),
+                y: Fixed::from_int(3),
+            },
+        },
+        LineSeg {
+            p1: Point {
+                x: Fixed::from_int(8),
+                y: Fixed::from_int(3),
+            },
+            p2: Point {
+                x: Fixed::from_int(8),
+                y: Fixed::ZERO,
+            },
+        },
+        LineSeg {
+            p1: Point {
+                x: Fixed::from_int(8),
+                y: Fixed::ZERO,
+            },
+            p2: Point {
+                x: Fixed::ZERO,
+                y: Fixed::ZERO,
+            },
+        },
+    ];
+    let (x0, y0, x1, y1) = (0, 0, 10, 4);
+    let w = (x1 - x0) as usize;
+    let h = (y1 - y0) as usize;
+    let mut crossings = Vec::new();
+    let mut scratch = ScanlineScratch::new();
+
+    for rule in [FillRule::EvenOdd, FillRule::NonZero] {
+        let mut full = vec![0u8; w * h];
+        scanline_fill_spans_aet_hard(
+            &segs,
+            x0,
+            y0,
+            x1,
+            y1,
+            rule,
+            &mut crossings,
+            &mut scratch,
+            |sx, ex, py| {
+                for px in sx..ex {
+                    full[(py - y0) as usize * w + (px - x0) as usize] = 255;
+                }
+            },
+        );
+
+        let mut banded = vec![0u8; w * h];
+        for row in y0..y1 {
+            scanline_fill_spans_aet_hard(
+                &segs,
+                x0,
+                row,
+                x1,
+                row + 1,
+                rule,
+                &mut crossings,
+                &mut scratch,
+                |sx, ex, py| {
+                    for px in sx..ex {
+                        banded[(py - y0) as usize * w + (px - x0) as usize] = 255;
+                    }
+                },
+            );
+        }
+        assert_eq!(banded, full, "hard AET row split mismatch rule={rule:?}");
+    }
+}
+
+#[test]
+fn aet_aa_rows_match_full_frame_across_vertical_and_horizontal_splits() {
+    let segs = [
+        LineSeg {
+            p1: Point {
+                x: Fixed::from_bits(13),
+                y: Fixed::from_bits(19),
+            },
+            p2: Point {
+                x: Fixed::from_bits(257 + 13),
+                y: Fixed::from_int(11) + Fixed::from_bits(7),
+            },
+        },
+        LineSeg {
+            p1: Point {
+                x: Fixed::from_bits(257 + 13),
+                y: Fixed::from_int(11) + Fixed::from_bits(7),
+            },
+            p2: Point {
+                x: Fixed::from_int(19) + Fixed::from_bits(191),
+                y: Fixed::from_int(15) + Fixed::from_bits(53),
+            },
+        },
+        LineSeg {
+            p1: Point {
+                x: Fixed::from_int(19) + Fixed::from_bits(191),
+                y: Fixed::from_int(15) + Fixed::from_bits(53),
+            },
+            p2: Point {
+                x: Fixed::from_int(14) + Fixed::from_bits(71),
+                y: Fixed::from_bits(19),
+            },
+        },
+        LineSeg {
+            p1: Point {
+                x: Fixed::from_int(14) + Fixed::from_bits(71),
+                y: Fixed::from_bits(19),
+            },
+            p2: Point {
+                x: Fixed::from_bits(13),
+                y: Fixed::from_bits(19),
+            },
+        },
+    ];
+    let (x0, y0, x1, y1) = (0, 0, 24, 18);
+    let w = (x1 - x0) as usize;
+    let h = (y1 - y0) as usize;
+    let mut acc = Vec::new();
+    let mut crossings = Vec::new();
+    let mut scratch = ScanlineScratch::new();
+
+    for rule in [FillRule::EvenOdd, FillRule::NonZero] {
+        let mut full = vec![Fixed::ZERO; w * h];
+        scanline_fill_aet(
+            &segs,
+            x0,
+            y0,
+            x1,
+            y1,
+            rule,
+            &mut acc,
+            &mut crossings,
+            &mut scratch,
+            |px, py, cov| {
+                full[(py - y0) as usize * w + (px - x0) as usize] = cov;
+            },
+        );
+
+        let mut tiled = vec![Fixed::ZERO; w * h];
+        let mut ty = y0;
+        while ty < y1 {
+            let ty1 = (ty + 3).min(y1);
+            let mut tx = x0;
+            while tx < x1 {
+                let tx1 = (tx + 5).min(x1);
+                scanline_fill_aet(
+                    &segs,
+                    tx,
+                    ty,
+                    tx1,
+                    ty1,
+                    rule,
+                    &mut acc,
+                    &mut crossings,
+                    &mut scratch,
+                    |px, py, cov| {
+                        tiled[(py - y0) as usize * w + (px - x0) as usize] = cov;
+                    },
+                );
+                tx = tx1;
+            }
+            ty = ty1;
+        }
+        assert_eq!(tiled, full, "AA AET tile split mismatch rule={rule:?}");
+    }
+}

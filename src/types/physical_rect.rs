@@ -191,4 +191,4 @@ mod kani_proofs;
 
 #[cfg(verus_keep_ghost)]
 #[path = "../../proofs/verus/types/physical_rect.rs"]
-mod verus_proofs;
+pub(crate) mod verus_proofs;

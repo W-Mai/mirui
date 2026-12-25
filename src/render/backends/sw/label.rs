@@ -263,7 +263,7 @@ impl SwRenderer<'_> {
         if glyphs.is_empty() || opa == 0 {
             return;
         }
-        let pos = self.viewport.point_to_physical(*pos);
+        let pos = self.local_point(self.viewport.point_to_physical(*pos));
         let bounds = self.physical_draw_clip(*clip).pixel_bounds();
         for PositionedRaster {
             samples,
@@ -406,9 +406,7 @@ impl SwRenderer<'_> {
                 .transform
                 .apply_rect_bbox(quad.rect)
                 .intersect(&run.clip)
-                .and_then(|area| {
-                    area.intersect(&Rect::new(0, 0, self.target.width, self.target.height))
-                })
+                .and_then(|area| area.intersect(&self.global_target_rect()))
                 .is_none()
             {
                 continue;
@@ -492,6 +490,8 @@ impl SwRenderer<'_> {
         color: &Color,
         opacity: u8,
     ) {
+        let origin = self.local_point(origin);
+        let clip = self.local_rect(clip);
         let transform = Transform {
             m00: tangent.x,
             m01: -tangent.y,
@@ -705,12 +705,14 @@ impl SwRenderer<'_> {
             .apply_rect(logical_rect)
             .map(|quad| Rect::bounding_quad(&quad))
             .and_then(|area| area.intersect(&physical_clip))
-            .and_then(|area| {
-                area.intersect(&Rect::new(0, 0, self.target.width, self.target.height))
-            })
+            .and_then(|area| area.intersect(&self.global_target_rect()))
         else {
             return;
         };
+        let (ox, oy) = (
+            i32::from(self.target_origin.0),
+            i32::from(self.target_origin.1),
+        );
         let (source_width, source_height) = glyph.dimensions();
         let source_scale_x = Fixed::from_int(source_width as i32) / logical_rect.w;
         let source_scale_y = Fixed::from_int(source_height as i32) / logical_rect.h;
@@ -725,7 +727,8 @@ impl SwRenderer<'_> {
             return;
         };
         for py in y0..y1 {
-            let mask_row = py as usize * target_width;
+            let local_y = py - oy;
+            let mask_row = local_y as usize * target_width;
             for px in x0..x1 {
                 let screen = Point {
                     x: Fixed::from_int(px) + Fixed::HALF,
@@ -777,12 +780,14 @@ impl SwRenderer<'_> {
                 let mut alpha = (coverage * Fixed::from_int(i32::from(opa)))
                     .to_int()
                     .clamp(0, 255) as u8;
+                let local_x = px - ox;
                 if let Some(mask) = clip_mask {
-                    alpha = ((u16::from(alpha) * u16::from(mask[mask_row + px as usize]) + 127)
+                    alpha = ((u16::from(alpha) * u16::from(mask[mask_row + local_x as usize])
+                        + 127)
                         / 255) as u8;
                 }
                 if alpha != 0 {
-                    target.blend_pixel_int(px, py, color, alpha);
+                    target.blend_pixel_int(local_x, local_y, color, alpha);
                 }
             }
         }
@@ -802,15 +807,18 @@ impl SwRenderer<'_> {
         if logical_rect.w <= Fixed::ZERO || logical_rect.h <= Fixed::ZERO {
             return;
         }
-        let Some(draw_area) = physical_transform
-            .apply_rect_bbox(logical_rect)
+        let bbox = physical_transform.apply_rect_bbox(logical_rect);
+        let (bbox_x0, _, _, _) = bbox.pixel_bounds();
+        let Some(draw_area) = bbox
             .intersect(&physical_clip)
-            .and_then(|area| {
-                area.intersect(&Rect::new(0, 0, self.target.width, self.target.height))
-            })
+            .and_then(|area| area.intersect(&self.global_target_rect()))
         else {
             return;
         };
+        let (ox, oy) = (
+            i32::from(self.target_origin.0),
+            i32::from(self.target_origin.1),
+        );
         let (source_width, source_height) = glyph.dimensions();
         let source_scale_x =
             Fixed64::from_int(i64::from(source_width)) / Fixed64::from(logical_rect.w);
@@ -830,6 +838,9 @@ impl SwRenderer<'_> {
         let source_h = Fixed64::from_int(i64::from(source_height));
         let half = Fixed64::from_ratio(1, 2);
         let (x0, y0, x1, y1) = draw_area.pixel_bounds();
+        let x_skip = Fixed64::from_int(i64::from(x0) - i64::from(bbox_x0));
+        let skip_x = x_skip.mul_wide(source_dx_x);
+        let skip_y = x_skip.mul_wide(source_dx_y);
         let target_width = self.target.width as usize;
         let clip_mask = self
             .scratch
@@ -840,13 +851,14 @@ impl SwRenderer<'_> {
             return;
         };
         for py in y0..y1 {
-            let mask_row = py as usize * target_width;
+            let local_y = py - oy;
+            let mask_row = local_y as usize * target_width;
             let (sample_x, sample_y) = inverse.apply(
-                Fixed64::from_int(i64::from(x0)) + half,
+                Fixed64::from_int(i64::from(bbox_x0)) + half,
                 Fixed64::from_int(i64::from(py)) + half,
             );
-            let mut source_x = (sample_x - logical_x) * source_scale_x;
-            let mut source_y = (sample_y - logical_y) * source_scale_y;
+            let mut source_x = (sample_x - logical_x) * source_scale_x + skip_x;
+            let mut source_y = (sample_y - logical_y) * source_scale_y + skip_y;
             for px in x0..x1 {
                 let u = source_x;
                 let v = source_y;
@@ -878,12 +890,14 @@ impl SwRenderer<'_> {
                 let mut alpha = (coverage * Fixed::from_int(i32::from(opa)))
                     .to_int()
                     .clamp(0, 255) as u8;
+                let local_x = px - ox;
                 if let Some(mask) = clip_mask {
-                    alpha = ((u16::from(alpha) * u16::from(mask[mask_row + px as usize]) + 127)
+                    alpha = ((u16::from(alpha) * u16::from(mask[mask_row + local_x as usize])
+                        + 127)
                         / 255) as u8;
                 }
                 if alpha != 0 {
-                    target.blend_pixel_int(px, py, color, alpha);
+                    target.blend_pixel_int(local_x, local_y, color, alpha);
                 }
             }
         }
@@ -1046,7 +1060,14 @@ impl SwRenderer<'_> {
         color: &Color,
         base_opa: u8,
     ) {
-        let (clip_x, clip_y, clip_x2, clip_y2) = phys_bounds;
+        let (raw_clip_x, raw_clip_y, raw_clip_x2, raw_clip_y2) = phys_bounds;
+        let clip_x = raw_clip_x.max(0);
+        let clip_y = raw_clip_y.max(0);
+        let clip_x2 = raw_clip_x2.min(i32::from(self.target.width));
+        let clip_y2 = raw_clip_y2.min(i32::from(self.target.height));
+        if clip_x >= clip_x2 || clip_y >= clip_y2 {
+            return;
+        }
         let source_width = region.width();
         let source_height = region.height();
         if source_width == 0 || source_height == 0 {
@@ -1058,13 +1079,17 @@ impl SwRenderer<'_> {
             return;
         };
         let exact_1to1 = source_width == target_width && source_height == target_height;
-        let row_start = (clip_y - y0).max(0) as u32;
-        let row_end = (clip_y2 - y0).clamp(0, target_height as i32) as u32;
-        let col_start = (clip_x - x0).max(0) as u32;
-        let col_end = (clip_x2 - x0).clamp(0, target_width as i32) as u32;
+        let row_start = (i64::from(clip_y) - i64::from(y0)).max(0);
+        let row_end = (i64::from(clip_y2) - i64::from(y0)).clamp(0, i64::from(target_height));
+        let col_start = (i64::from(clip_x) - i64::from(x0)).max(0);
+        let col_end = (i64::from(clip_x2) - i64::from(x0)).clamp(0, i64::from(target_width));
         if row_start >= row_end || col_start >= col_end {
             return;
         }
+        let row_start = row_start as u32;
+        let row_end = row_end as u32;
+        let col_start = col_start as u32;
+        let col_end = col_end as u32;
         let target_w = self.target.width as usize;
         let fast_565 = self.rasterizer.quality().fast_blend_565;
         let clip_mask = self.scratch.clip_stack.last().map(|m| m.alpha.as_slice());

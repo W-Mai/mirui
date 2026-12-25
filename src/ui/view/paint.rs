@@ -362,7 +362,7 @@ impl<'frame> PaintCtx<'frame> {
     ) -> Result<crate::render::texture::ColorFormat, RenderError> {
         use crate::render::texture::ColorFormat;
 
-        if let Some(format) = self.renderer.offscreen_format()
+        if let Some(format) = self.renderer.preferred_target_format()
             && format.bytes_per_pixel() <= max_bytes_per_pixel
         {
             return Ok(format);

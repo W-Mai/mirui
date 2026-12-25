@@ -248,7 +248,7 @@ impl SwRenderer<'_> {
         color: &Color,
         opa: u8,
     ) {
-        let phys_clip = self.physical_draw_clip(*clip);
+        let phys_clip = self.global_target_clip(*clip);
         let phys_tf = self.viewport.as_transform();
         self.draw_arc_transformed(
             center,
@@ -293,7 +293,7 @@ impl SwRenderer<'_> {
             && phys_tf.m10 == Fixed::ZERO
             && phys_tf.m00 == phys_tf.m11
             && phys_tf.m00 > Fixed::ZERO
-            && let Some(geom) = prepare_arc_geometry(
+            && let Some(mut geom) = prepare_arc_geometry(
                 center,
                 radius,
                 start_angle,
@@ -304,7 +304,10 @@ impl SwRenderer<'_> {
                 self.rasterizer.quality().fast_blend_565,
             )
         {
-            self.rasterize_analytic_arc(&geom, phys_clip, color, effective_opa);
+            geom.cx_raw -= i64::from(self.target_origin.0) << 8;
+            geom.cy_raw -= i64::from(self.target_origin.1) << 8;
+            let local_clip = self.local_rect(phys_clip);
+            self.rasterize_analytic_arc(&geom, local_clip, color, effective_opa);
             return;
         }
 

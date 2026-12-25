@@ -15,6 +15,7 @@ pub mod perf;
 pub use perf::{PerfCtx, quad_perf};
 
 mod arc;
+mod band;
 mod blit_dispatch;
 mod blit_fast;
 mod blit_fractional;
@@ -31,13 +32,13 @@ mod rect_fill;
 mod rect_stroke;
 mod transformed;
 #[cfg(test)]
-use quad::blit_quad;
-use quad::{fill_rect_quad, stroke_rect_quad};
+use quad::{blit_quad, fill_rect_quad, stroke_rect_quad};
 #[cfg(test)]
 use transformed::fill_rect_transformed;
 use transformed::{offset_point, offset_rect};
 
 pub use crate::render::texture::AlphaMode;
+pub use band::SwBandRenderer;
 
 /// Per-primitive software rasterization quality controls for [`SwRasterizer`] and
 /// [`SwRendererFactory`].
@@ -221,10 +222,10 @@ pub struct SwRenderer<'a> {
     pub(super) scratch: ScratchStorage<'a>,
     failure: Option<RenderError>,
     physical_clip: Option<crate::types::PhysicalRect>,
-    /// Position of target pixel (0, 0) in the space that projective paths are
-    /// projected into. Subtracted after projection, so a bounded plane gets the
-    /// same vertices as the full target.
-    path_origin: (u16, u16),
+    /// Global physical pixel position `(x, y)` represented by local target pixel
+    /// `(0, 0)`. Commands and `viewport` stay in global screen coordinates while
+    /// raster writes and clip masks map into target-local storage.
+    target_origin: (u16, u16),
     #[cfg(feature = "perf")]
     pub perf: Option<PerfCtx>,
 }
@@ -264,6 +265,7 @@ pub(crate) struct SwScratch {
     pub(super) clip_stack: alloc::vec::Vec<ClipMask>,
     pub(super) clip_recycled: alloc::vec::Vec<ClipMask>,
     pub(super) clip_mask_buf: alloc::vec::Vec<u8>,
+    pub(super) clip_mask_reserve_hint: usize,
     pub(super) readback_buf: core::cell::Cell<alloc::vec::Vec<u8>>,
 }
 
@@ -321,6 +323,7 @@ impl SwScratch {
             clip_stack: alloc::vec::Vec::new(),
             clip_recycled: alloc::vec::Vec::new(),
             clip_mask_buf: alloc::vec::Vec::new(),
+            clip_mask_reserve_hint: 0,
             readback_buf: core::cell::Cell::new(alloc::vec::Vec::new()),
         }
     }
@@ -330,6 +333,11 @@ impl SwScratch {
             self.scanline_acc
                 .reserve(width.saturating_sub(self.scanline_acc.len()));
         }
+    }
+
+    #[allow(dead_code)]
+    pub(crate) fn set_clip_mask_reserve_hint(&mut self, pixels: usize) {
+        self.clip_mask_reserve_hint = pixels;
     }
 
     fn reset_frame(&mut self) {
@@ -378,11 +386,54 @@ impl<'a> SwRenderer<'a> {
         SwRasterizer::PROJECTIVE.renderer(target)
     }
 
-    fn physical_draw_clip(&self, clip: Rect) -> Rect {
+    /// Effective draw clip in global physical screen coordinates.
+    pub(super) fn global_target_clip(&self, clip: Rect) -> Rect {
         crate::render::renderer::constrain_physical_clip(
             self.viewport.rect_to_physical(clip),
             self.physical_clip,
         )
+    }
+
+    /// Backing target rectangle in global physical screen coordinates.
+    #[inline]
+    pub(super) fn global_target_rect(&self) -> Rect {
+        Rect::new(
+            i32::from(self.target_origin.0),
+            i32::from(self.target_origin.1),
+            i32::from(self.target.width),
+            i32::from(self.target.height),
+        )
+    }
+
+    /// Translate a global physical rectangle into target-local pixel coordinates.
+    #[inline]
+    pub(super) fn local_rect(&self, rect: Rect) -> Rect {
+        if self.target_origin == (0, 0) {
+            return rect;
+        }
+        Rect {
+            x: rect.x - Fixed::from_int(i32::from(self.target_origin.0)),
+            y: rect.y - Fixed::from_int(i32::from(self.target_origin.1)),
+            w: rect.w,
+            h: rect.h,
+        }
+    }
+
+    /// Translate a global physical point into target-local pixel coordinates.
+    #[inline]
+    pub(super) fn local_point(&self, point: Point) -> Point {
+        if self.target_origin == (0, 0) {
+            return point;
+        }
+        Point {
+            x: point.x - Fixed::from_int(i32::from(self.target_origin.0)),
+            y: point.y - Fixed::from_int(i32::from(self.target_origin.1)),
+        }
+    }
+
+    /// Effective draw clip in target-local physical pixel coordinates.
+    fn physical_draw_clip(&self, clip: Rect) -> Rect {
+        self.local_rect(self.global_target_clip(clip))
     }
 
     fn with_storage(
@@ -398,10 +449,25 @@ impl<'a> SwRenderer<'a> {
             rasterizer,
             failure: None,
             physical_clip: None,
-            path_origin: (0, 0),
+            target_origin: (0, 0),
             #[cfg(feature = "perf")]
             perf: None,
         }
+    }
+
+    /// Returns the global physical pixel origin `(x, y)` represented by local
+    /// target pixel `(0, 0)`.
+    #[inline]
+    pub const fn target_origin(&self) -> (u16, u16) {
+        self.target_origin
+    }
+
+    /// Sets the global physical pixel origin `(x, y)` represented by local
+    /// target pixel `(0, 0)`.
+    #[inline]
+    pub const fn with_target_origin(mut self, origin: (u16, u16)) -> Self {
+        self.target_origin = origin;
+        self
     }
 
     /// Sets the destination buffer's alpha mode. `Opaque` (the
@@ -457,7 +523,7 @@ impl<'a> SwRenderer<'a> {
     fn draw_transformed(&mut self, cmd: &DrawCommand, clip: &Rect, tf: &Transform) {
         let vp = self.viewport.as_transform();
         let phys_tf = vp.compose(tf);
-        let phys_clip = self.physical_draw_clip(*clip);
+        let phys_clip = self.global_target_clip(*clip);
         match cmd {
             DrawCommand::PushClip {
                 path, fill_rule, ..
@@ -497,10 +563,11 @@ impl<'a> SwRenderer<'a> {
                     return;
                 }
                 let fast_blend_565 = self.rasterizer.quality().fast_blend_565;
+                let origin = self.target_origin;
                 let Some(mut target) = write_pixels(&mut self.target, &mut self.failure) else {
                     return;
                 };
-                transformed::fill_rect_transformed_with_quality(
+                transformed::fill_rect_transformed_with_origin(
                     &mut target,
                     *area,
                     phys_clip,
@@ -508,6 +575,7 @@ impl<'a> SwRenderer<'a> {
                     color,
                     *opa,
                     fast_blend_565,
+                    origin,
                 );
             }
             DrawCommand::Blit {
@@ -541,10 +609,11 @@ impl<'a> SwRenderer<'a> {
                     h: size.y,
                 };
                 let fast_blend_565 = self.rasterizer.quality().fast_blend_565;
+                let origin = self.target_origin;
                 let Some(mut target) = write_pixels(&mut self.target, &mut self.failure) else {
                     return;
                 };
-                transformed::blit_transformed_with_quality(
+                transformed::blit_transformed_with_origin(
                     &mut target,
                     &pixels,
                     &src_rect,
@@ -553,6 +622,7 @@ impl<'a> SwRenderer<'a> {
                     &phys_tf,
                     *opa,
                     fast_blend_565,
+                    origin,
                 );
             }
             DrawCommand::FillPath {
@@ -822,10 +892,15 @@ impl<'a> Canvas for SwRenderer<'a> {
     }
 
     fn clear(&mut self, area: &crate::types::PhysicalRect, color: &Color) {
-        let screen = crate::types::PhysicalRect::from_size(self.target.width, self.target.height);
-        let Some(draw_area) = area.intersection(screen) else {
+        let ox = i32::from(self.target_origin.0);
+        let oy = i32::from(self.target_origin.1);
+        let x0 = i32::from(area.x()).max(ox);
+        let y0 = i32::from(area.y()).max(oy);
+        let x1 = i32::from(area.right()).min(ox + i32::from(self.target.width));
+        let y1 = i32::from(area.bottom()).min(oy + i32::from(self.target.height));
+        if x0 >= x1 || y0 >= y1 {
             return;
-        };
+        }
         if !self.scratch.clip_stack.is_empty() {
             self.failure
                 .get_or_insert(crate::render::RenderError::InvalidScope);
@@ -834,14 +909,7 @@ impl<'a> Canvas for SwRenderer<'a> {
         let Some(mut target) = write_pixels(&mut self.target, &mut self.failure) else {
             return;
         };
-        rect_fill::overwrite_rect(
-            &mut target,
-            i32::from(draw_area.x()),
-            i32::from(draw_area.y()),
-            i32::from(draw_area.right()),
-            i32::from(draw_area.bottom()),
-            color,
-        );
+        rect_fill::overwrite_rect(&mut target, x0 - ox, y0 - oy, x1 - ox, y1 - oy, color);
     }
 
     fn draw_glyph_run(
@@ -865,13 +933,15 @@ impl<'a> Canvas for SwRenderer<'a> {
         color: &Color,
         opa: u8,
     ) {
+        let phys_tf = self.viewport.as_transform();
+        let phys_clip = self.global_target_clip(*clip);
         self.draw_posed_glyph_run_inner(label::PosedRun {
             pos,
             glyphs: glyphs.glyphs(),
             frames: glyphs.frames(),
             font,
-            transform: &Transform::IDENTITY,
-            clip: *clip,
+            transform: &phys_tf,
+            clip: phys_clip,
             color,
             opacity: opa,
         });
@@ -952,7 +1022,7 @@ impl SwRenderer<'_> {
             quad_perf::add_fill(quad_perf::now().wrapping_sub(t0));
             return;
         }
-        let phys_clip = self.physical_draw_clip(*clip);
+        let phys_clip = self.global_target_clip(*clip);
         let phys_q = [
             self.viewport.point_to_physical(q[0]),
             self.viewport.point_to_physical(q[1]),
@@ -960,11 +1030,12 @@ impl SwRenderer<'_> {
             self.viewport.point_to_physical(q[3]),
         ];
         let s = self.viewport.scale();
+        let origin = self.target_origin;
         let clip_mask = self.scratch.clip_stack.last().map(|m| m.alpha.as_slice());
         let Some(mut target) = write_pixels(&mut self.target, &mut self.failure) else {
             return;
         };
-        fill_rect_quad(
+        quad::fill_rect_quad_with_origin(
             &mut target,
             &phys_q,
             phys_clip,
@@ -974,6 +1045,7 @@ impl SwRenderer<'_> {
             area.h * s,
             opa,
             clip_mask,
+            origin,
         );
         #[cfg(feature = "perf")]
         quad_perf::add_fill(quad_perf::now().wrapping_sub(t0));
@@ -1013,7 +1085,7 @@ impl SwRenderer<'_> {
     ) {
         #[cfg(feature = "perf")]
         let t0 = quad_perf::now();
-        let phys_clip = self.physical_draw_clip(*clip);
+        let phys_clip = self.global_target_clip(*clip);
         let phys_q = [
             self.viewport.point_to_physical(q[0]),
             self.viewport.point_to_physical(q[1]),
@@ -1021,12 +1093,13 @@ impl SwRenderer<'_> {
             self.viewport.point_to_physical(q[3]),
         ];
         let scale = self.viewport.scale();
+        let origin = self.target_origin;
         let clip_mask = self.scratch.clip_stack.last().map(|m| m.alpha.as_slice());
         let fast_blend_565 = self.rasterizer.quality().fast_blend_565;
         let Some(mut target) = write_pixels(&mut self.target, &mut self.failure) else {
             return;
         };
-        quad::blit_quad_with_quality(
+        quad::blit_quad_with_origin(
             &mut target,
             pixels,
             src_rect,
@@ -1041,6 +1114,7 @@ impl SwRenderer<'_> {
             composite,
             clip_mask,
             fast_blend_565,
+            origin,
         );
         #[cfg(feature = "perf")]
         quad_perf::add_blit(quad_perf::now().wrapping_sub(t0));
@@ -1068,7 +1142,7 @@ impl SwRenderer<'_> {
             self.stroke_rect_inner(&scaled_area, clip, scaled_w, color, scaled_r, opa);
             return;
         }
-        let phys_clip = self.physical_draw_clip(*clip);
+        let phys_clip = self.global_target_clip(*clip);
         let phys_q = [
             self.viewport.point_to_physical(q[0]),
             self.viewport.point_to_physical(q[1]),
@@ -1076,11 +1150,12 @@ impl SwRenderer<'_> {
             self.viewport.point_to_physical(q[3]),
         ];
         let s = self.viewport.scale();
+        let origin = self.target_origin;
         let clip_mask = self.scratch.clip_stack.last().map(|m| m.alpha.as_slice());
         let Some(mut target) = write_pixels(&mut self.target, &mut self.failure) else {
             return;
         };
-        stroke_rect_quad(
+        quad::stroke_rect_quad_with_origin(
             &mut target,
             &phys_q,
             phys_clip,
@@ -1089,6 +1164,7 @@ impl SwRenderer<'_> {
             radius * s,
             opa,
             clip_mask,
+            origin,
         );
     }
 
@@ -1452,7 +1528,7 @@ impl SwRenderer<'_> {
             DrawCommand::ApplyBlur { alpha, region } => {
                 #[cfg(feature = "perf")]
                 crate::trace_span!("sw.apply_blur");
-                let phys_region = self.viewport.rect_to_physical(*region);
+                let phys_region = self.physical_draw_clip(*region);
                 let Some(mut target) = write_pixels(&mut self.target, &mut self.failure) else {
                     return;
                 };
@@ -1529,7 +1605,7 @@ impl SwRenderer<'_> {
                     frames: glyphs.frames(),
                     font,
                     transform: &phys_tf,
-                    clip: self.physical_draw_clip(*clip),
+                    clip: self.global_target_clip(*clip),
                     color,
                     opacity: *opa,
                 });
@@ -1587,7 +1663,7 @@ impl SwRenderer<'_> {
                         .viewport
                         .as_transform()
                         .compose(&Transform::translate(tx, ty));
-                    let phys_clip = self.physical_draw_clip(*clip);
+                    let phys_clip = self.global_target_clip(*clip);
                     self.fill_path_transformed(path, phys_clip, &phys_tf, paint, *opa, *fill_rule);
                 }
             }
@@ -1621,7 +1697,7 @@ impl SwRenderer<'_> {
                         .viewport
                         .as_transform()
                         .compose(&Transform::translate(tx, ty));
-                    let phys_clip = self.physical_draw_clip(*clip);
+                    let phys_clip = self.global_target_clip(*clip);
                     self.stroke_commands_transformed(
                         path.commands(),
                         phys_clip,
@@ -1675,7 +1751,7 @@ impl SwRenderer<'_> {
     ) -> Result<(), RenderError> {
         self.flush()?;
         self.validate_projection(cmd, clip, projective)?;
-        if projective.is_identity() && self.path_origin == (0, 0) {
+        if projective.is_identity() && self.target_origin == (0, 0) {
             self.draw(cmd, clip);
             return self.flush();
         }
@@ -1743,7 +1819,7 @@ impl SwRenderer<'_> {
                     glyphs,
                     font,
                     transform: &physical,
-                    clip: self.physical_draw_clip(*clip),
+                    clip: self.global_target_clip(*clip),
                     color,
                     opacity: *opa,
                 });
@@ -1765,7 +1841,7 @@ impl SwRenderer<'_> {
                     font,
                     command_transform: transform,
                     projective_transform: &physical_projective,
-                    clip: self.physical_draw_clip(*clip),
+                    clip: self.global_target_clip(*clip),
                     color,
                     opacity: *opa,
                 });
@@ -1782,7 +1858,7 @@ impl SwRenderer<'_> {
                 self.fill_path_projective(
                     path,
                     &physical,
-                    self.physical_draw_clip(*clip),
+                    self.global_target_clip(*clip),
                     paint,
                     *opa,
                     *fill_rule,
@@ -1805,7 +1881,7 @@ impl SwRenderer<'_> {
                     path.commands(),
                     transform,
                     &physical_projective,
-                    self.physical_draw_clip(*clip),
+                    self.global_target_clip(*clip),
                     *width,
                     paint,
                     *opa,
@@ -1831,7 +1907,7 @@ impl SwRenderer<'_> {
                     &commands,
                     transform,
                     &physical_projective,
-                    self.physical_draw_clip(*clip),
+                    self.global_target_clip(*clip),
                     *width,
                     &paint,
                     *opa,
@@ -1860,7 +1936,7 @@ impl SwRenderer<'_> {
                     path.commands(),
                     transform,
                     &physical_projective,
-                    self.physical_draw_clip(*clip),
+                    self.global_target_clip(*clip),
                     *width,
                     &paint,
                     *opa,
@@ -1906,11 +1982,17 @@ impl SwRenderer<'_> {
                 | DrawCommand::FillPath { .. }
                 | DrawCommand::StrokePath { .. }
         ));
-        let clip = Rect::new(0, 0, self.target.width, self.target.height);
+        let clip = Rect::new(
+            i32::from(origin.0),
+            i32::from(origin.1),
+            i32::from(self.target.width),
+            i32::from(self.target.height),
+        );
         self.viewport = Viewport::new(self.target.width, self.target.height, Fixed::ONE);
-        self.path_origin = origin;
+        let saved_origin = self.target_origin;
+        self.target_origin = origin;
         let result = self.draw_projective(cmd, &clip, projective);
-        self.path_origin = (0, 0);
+        self.target_origin = saved_origin;
         result
     }
 
@@ -2052,6 +2134,10 @@ impl SwRenderer<'_> {
         Some(self.target.format)
     }
 
+    fn preferred_target_format(&self) -> Option<crate::render::texture::ColorFormat> {
+        Some(self.target.format)
+    }
+
     fn sample_target_region(
         &self,
         src: &Rect,
@@ -2060,6 +2146,10 @@ impl SwRenderer<'_> {
             return Err(error);
         }
         let (sx0, sy0, sx1, sy1) = self.viewport.rect_to_physical_pixel_bounds(*src);
+        let sx0 = sx0 - i32::from(self.target_origin.0);
+        let sy0 = sy0 - i32::from(self.target_origin.1);
+        let sx1 = sx1 - i32::from(self.target_origin.0);
+        let sy1 = sy1 - i32::from(self.target_origin.1);
         let target_w = i32::from(self.target.width);
         let target_h = i32::from(self.target.height);
         if sx0 >= target_w || sy0 >= target_h || sx1 <= 0 || sy1 <= 0 {
@@ -2114,6 +2204,10 @@ impl SwRenderer<'_> {
             return Err(error);
         }
         let (sx0, sy0, sx1, sy1) = self.viewport.rect_to_physical_pixel_bounds(*src);
+        let sx0 = sx0 - i32::from(self.target_origin.0);
+        let sy0 = sy0 - i32::from(self.target_origin.1);
+        let sx1 = sx1 - i32::from(self.target_origin.0);
+        let sy1 = sy1 - i32::from(self.target_origin.1);
         let target_w = self.target.width as i32;
         let target_h = self.target.height as i32;
         let cx0 = sx0.max(0);
@@ -2151,6 +2245,9 @@ impl SwRenderer<'_> {
         dy: Fixed,
     ) -> Result<(), RenderError> {
         self.flush()?;
+        if self.target_origin != (0, 0) {
+            return Err(RenderError::Unsupported(RenderFeature::ScrollBlit));
+        }
         // Truncate (not floor) so sub-pixel residue keeps the original sign.
         let Some(area) = self.viewport.physical_rect(*area) else {
             return Ok(());
@@ -2172,6 +2269,10 @@ impl SwRenderer<'_> {
         // Caller may pass a logical-sized dst; clipping to the
         // overlap avoids stretched top-left samples on HiDPI.
         let (sx0, sy0, sx1, sy1) = self.viewport.rect_to_physical_pixel_bounds(*src);
+        let sx0 = sx0 - i32::from(self.target_origin.0);
+        let sy0 = sy0 - i32::from(self.target_origin.1);
+        let sx1 = sx1 - i32::from(self.target_origin.0);
+        let sy1 = sy1 - i32::from(self.target_origin.1);
         let target = self.target.read_pixels()?;
         let mut dst = dst.pixels_mut()?;
         let target_w = target.width() as i32;
@@ -2291,6 +2392,10 @@ impl Renderer for SwRenderer<'_> {
 
     fn offscreen_format(&self) -> Option<crate::render::texture::ColorFormat> {
         SwRenderer::offscreen_format(self)
+    }
+
+    fn preferred_target_format(&self) -> Option<crate::render::texture::ColorFormat> {
+        SwRenderer::preferred_target_format(self)
     }
 
     fn sample_target_region(&self, src: &Rect) -> Result<Option<Texture<'static>>, RenderError> {

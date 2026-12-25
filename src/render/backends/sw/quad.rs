@@ -24,13 +24,24 @@ pub fn blit_quad(
     composite: CompositeMode,
     clip_mask: Option<&[u8]>,
 ) {
-    blit_quad_with_quality(
-        dst, src, src_rect, q, phys_clip, local_size, radius, opa, composite, clip_mask, false,
+    blit_quad_with_origin(
+        dst,
+        src,
+        src_rect,
+        q,
+        phys_clip,
+        local_size,
+        radius,
+        opa,
+        composite,
+        clip_mask,
+        false,
+        (0, 0),
     );
 }
 
 #[allow(clippy::too_many_arguments)]
-pub(super) fn blit_quad_with_quality(
+pub(super) fn blit_quad_with_origin(
     dst: &mut TexturePixelsMut<'_>,
     src: &TexturePixels<'_>,
     src_rect: Rect,
@@ -42,6 +53,7 @@ pub(super) fn blit_quad_with_quality(
     composite: CompositeMode,
     clip_mask: Option<&[u8]>,
     fast_blend_565: bool,
+    origin: (u16, u16),
 ) {
     if opa == 0 || local_size.x <= Fixed::ZERO || local_size.y <= Fixed::ZERO {
         return;
@@ -80,10 +92,12 @@ pub(super) fn blit_quad_with_quality(
         && ((q[0].y == q[1].y && q[1].x == q[2].x && q[2].y == q[3].y && q[3].x == q[0].x)
             || (q[0].x == q[1].x && q[1].y == q[2].y && q[2].x == q[3].x && q[3].y == q[0].y)))
         .then_some(bbox);
+    let ox = i32::from(origin.0);
+    let oy = i32::from(origin.1);
     let Some(area) = bbox.intersect(&phys_clip) else {
         return;
     };
-    let screen = Rect::new(0, 0, dst.width(), dst.height());
+    let screen = Rect::new(ox, oy, i32::from(dst.width()), i32::from(dst.height()));
     let Some(area) = area.intersect(&screen) else {
         return;
     };
@@ -170,6 +184,8 @@ pub(super) fn blit_quad_with_quality(
                     &mut big_x,
                     &mut big_y,
                     &mut w,
+                    ox,
+                    oy,
                 );
                 blit_quad_interior_span(
                     dst,
@@ -188,6 +204,8 @@ pub(super) fn blit_quad_with_quality(
                     affine_mode,
                     opa,
                     fast_blend_565,
+                    ox,
+                    oy,
                 );
                 let inner_len = int_x1 - int_x0;
                 row.advance(&edges, inner_len);
@@ -218,6 +236,8 @@ pub(super) fn blit_quad_with_quality(
                     &mut big_x,
                     &mut big_y,
                     &mut w,
+                    ox,
+                    oy,
                 );
                 continue;
             }
@@ -249,6 +269,8 @@ pub(super) fn blit_quad_with_quality(
             &mut big_x,
             &mut big_y,
             &mut w,
+            ox,
+            oy,
         );
     }
 }
@@ -289,6 +311,8 @@ fn blit_quad_edge_pixels(
     big_x: &mut Fixed64,
     big_y: &mut Fixed64,
     w: &mut Fixed64,
+    ox: i32,
+    oy: i32,
 ) {
     let one = Fixed::ONE;
     for px in px_range {
@@ -346,10 +370,12 @@ fn blit_quad_edge_pixels(
                             } else {
                                 (Fixed::from_int(i32::from(alpha)) * coverage).to_int() as u8
                             };
+                            let lx = px - ox;
+                            let ly = py - oy;
                             let src_alpha =
-                                masked_opacity(src_alpha, clip_mask, dst.width(), px, py);
+                                masked_opacity(src_alpha, clip_mask, dst.width(), lx, ly);
                             if src_alpha > 0 {
-                                dst.composite_pixel_int(px, py, &c, src_alpha, composite);
+                                dst.composite_pixel_int(lx, ly, &c, src_alpha, composite);
                             }
                         }
                     }
@@ -415,6 +441,8 @@ fn blit_quad_interior_span(
     affine_mode: BlitAffine,
     opa: u8,
     fast_blend_565: bool,
+    ox: i32,
+    oy: i32,
 ) {
     use crate::render::texture::ColorFormat;
     use crate::render::texture::pixels::{
@@ -424,6 +452,8 @@ fn blit_quad_interior_span(
     let dst_fmt = dst.format();
     let src_fmt = src.direct_format();
     let count = (int_x1 - int_x0) as usize;
+    let local_y = (py - oy) as usize;
+    let local_x0 = (int_x0 - ox) as usize;
     let mut bx = *big_x;
     let mut by = *big_y;
 
@@ -434,7 +464,7 @@ fn blit_quad_interior_span(
         {
             let src_stride = src.stride();
             let src_bytes = src.bytes();
-            let dst_off = py as usize * dst.stride() + int_x0 as usize * 2;
+            let dst_off = local_y * dst.stride() + local_x0 * 2;
             let dst_row = &mut dst.bytes_mut()[dst_off..dst_off + count * 2];
             for dst_px in dst_row.chunks_exact_mut(2) {
                 if let Some((sx, sy)) = sample_affine_coords(bx, by, affine_mode, sw, sh) {
@@ -455,7 +485,7 @@ fn blit_quad_interior_span(
             let swapped = dst_fmt == ColorFormat::RGB565Swapped;
             let src_stride = src.stride();
             let src_bytes = src.bytes();
-            let dst_off = py as usize * dst.stride() + int_x0 as usize * 2;
+            let dst_off = local_y * dst.stride() + local_x0 * 2;
             let dst_row = &mut dst.bytes_mut()[dst_off..dst_off + count * 2];
             for dst_px in dst_row.chunks_exact_mut(2) {
                 if let Some((sx, sy)) = sample_affine_coords(bx, by, affine_mode, sw, sh) {
@@ -484,7 +514,7 @@ fn blit_quad_interior_span(
             let swapped = dst_fmt == ColorFormat::RGB565Swapped;
             let src_stride = src.stride();
             let src_bytes = src.bytes();
-            let dst_off = py as usize * dst.stride() + int_x0 as usize * 2;
+            let dst_off = local_y * dst.stride() + local_x0 * 2;
             let dst_row = &mut dst.bytes_mut()[dst_off..dst_off + count * 2];
             for dst_px in dst_row.chunks_exact_mut(2) {
                 if let Some((sx, sy)) = sample_affine_coords(bx, by, affine_mode, sw, sh) {
@@ -522,6 +552,7 @@ fn blit_quad_interior_span(
             }
         }
         _ => {
+            let ly = py - oy;
             for px in int_x0..int_x1 {
                 if let Some((sx, sy)) = sample_affine_coords(bx, by, affine_mode, sw, sh) {
                     let c = src.get_pixel(sx0 + sx, sy0 + sy);
@@ -536,7 +567,13 @@ fn blit_quad_interior_span(
                             ((u16::from(c.a) * u16::from(opa) + 127) / 255) as u8
                         };
                         if eff_a > 0 {
-                            dst.composite_pixel_int(px, py, &c, eff_a, CompositeMode::SourceOver);
+                            dst.composite_pixel_int(
+                                px - ox,
+                                ly,
+                                &c,
+                                eff_a,
+                                CompositeMode::SourceOver,
+                            );
                         }
                     }
                 }
@@ -550,6 +587,7 @@ fn blit_quad_interior_span(
     *big_y = by;
 }
 
+#[cfg(test)]
 #[allow(clippy::too_many_arguments)]
 pub fn fill_rect_quad(
     dst: &mut TexturePixelsMut<'_>,
@@ -562,15 +600,44 @@ pub fn fill_rect_quad(
     opa: u8,
     clip_mask: Option<&[u8]>,
 ) {
+    fill_rect_quad_with_origin(
+        dst,
+        q,
+        phys_clip,
+        color,
+        radius,
+        local_w,
+        local_h,
+        opa,
+        clip_mask,
+        (0, 0),
+    );
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(super) fn fill_rect_quad_with_origin(
+    dst: &mut TexturePixelsMut<'_>,
+    q: &[Point; 4],
+    phys_clip: Rect,
+    color: &Color,
+    radius: Fixed,
+    local_w: Fixed,
+    local_h: Fixed,
+    opa: u8,
+    clip_mask: Option<&[u8]>,
+    origin: (u16, u16),
+) {
     let effective_opa = ((u16::from(color.a) * u16::from(opa) + 127) / 255) as u8;
     if effective_opa == 0 {
         return;
     }
+    let ox = i32::from(origin.0);
+    let oy = i32::from(origin.1);
     let bbox = quad_bbox(q);
     let Some(area) = bbox.intersect(&phys_clip) else {
         return;
     };
-    let screen = Rect::new(0, 0, dst.width(), dst.height());
+    let screen = Rect::new(ox, oy, i32::from(dst.width()), i32::from(dst.height()));
     let Some(area) = area.intersect(&screen) else {
         return;
     };
@@ -587,6 +654,8 @@ pub fn fill_rect_quad(
             color,
             effective_opa,
             clip_mask,
+            ox,
+            oy,
         );
         return;
     }
@@ -603,6 +672,7 @@ pub fn fill_rect_quad(
     let corners = prepare_corners(q, radius, local_w, local_h);
     let one = Fixed::ONE;
     for py in px_y0..px_y1 {
+        let ly = py - oy;
         let py_f = Fixed::from_int(py) + Fixed::HALF;
         let Some((x_l, x_r)) = quad_row_span(q, py_f) else {
             continue;
@@ -634,7 +704,8 @@ pub fn fill_rect_quad(
                 }
                 c
             };
-            let final_opa = masked_opacity(base_opa, clip_mask, dst.width(), px, py);
+            let lx = px - ox;
+            let final_opa = masked_opacity(base_opa, clip_mask, dst.width(), lx, ly);
             if final_opa == 0 {
                 continue;
             }
@@ -643,14 +714,15 @@ pub fn fill_rect_quad(
                 quad_perf::FILL_PIXELS_DRAWN += 1;
             }
             if final_opa == 255 {
-                dst.set_pixel(px, py, color);
+                dst.set_pixel(lx, ly, color);
             } else {
-                dst.blend_pixel_int(px, py, color, final_opa);
+                dst.blend_pixel_int(lx, ly, color, final_opa);
             }
         }
     }
 }
 
+#[cfg(test)]
 #[allow(clippy::too_many_arguments)]
 pub fn stroke_rect_quad(
     dst: &mut TexturePixelsMut<'_>,
@@ -662,15 +734,42 @@ pub fn stroke_rect_quad(
     opa: u8,
     clip_mask: Option<&[u8]>,
 ) {
+    stroke_rect_quad_with_origin(
+        dst,
+        q,
+        phys_clip,
+        color,
+        width,
+        radius,
+        opa,
+        clip_mask,
+        (0, 0),
+    );
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(super) fn stroke_rect_quad_with_origin(
+    dst: &mut TexturePixelsMut<'_>,
+    q: &[Point; 4],
+    phys_clip: Rect,
+    color: &Color,
+    width: Fixed,
+    radius: Fixed,
+    opa: u8,
+    clip_mask: Option<&[u8]>,
+    origin: (u16, u16),
+) {
     let effective_opa = ((u16::from(color.a) * u16::from(opa) + 127) / 255) as u8;
     if width <= Fixed::ZERO || effective_opa == 0 {
         return;
     }
+    let ox = i32::from(origin.0);
+    let oy = i32::from(origin.1);
     let bbox = quad_bbox(q);
     let Some(area) = bbox.intersect(&phys_clip) else {
         return;
     };
-    let screen = Rect::new(0, 0, dst.width(), dst.height());
+    let screen = Rect::new(ox, oy, i32::from(dst.width()), i32::from(dst.height()));
     let Some(area) = area.intersect(&screen) else {
         return;
     };
@@ -720,6 +819,7 @@ pub fn stroke_rect_quad(
     };
 
     for py in px_y0..px_y1 {
+        let ly = py - oy;
         let py_f = Fixed::from_int(py) + Fixed::HALF;
         let Some((x_lo, x_ro)) = quad_row_span(q, py_f) else {
             continue;
@@ -773,14 +873,15 @@ pub fn stroke_rect_quad(
                 }
                 c
             };
-            let final_opa = masked_opacity(base_opa, clip_mask, dst.width(), px, py);
+            let lx = px - ox;
+            let final_opa = masked_opacity(base_opa, clip_mask, dst.width(), lx, ly);
             if final_opa == 0 {
                 continue;
             }
             if final_opa == 255 {
-                dst.set_pixel(px, py, color);
+                dst.set_pixel(lx, ly, color);
             } else {
-                dst.blend_pixel_int(px, py, color, final_opa);
+                dst.blend_pixel_int(lx, ly, color, final_opa);
             }
         }
     }
@@ -920,6 +1021,8 @@ fn fill_rect_quad_no_corner(
     color: &Color,
     opa: u8,
     clip_mask: Option<&[u8]>,
+    ox: i32,
+    oy: i32,
 ) {
     use super::quad_aa::{
         EdgeRowState, prepare_quad_edges, quad_pixel_coverage_row, shoelace_signed_area2,
@@ -932,6 +1035,7 @@ fn fill_rect_quad_no_corner(
     let edges = prepare_quad_edges(q, cw);
     let one = Fixed::ONE;
     for py in px_y0..px_y1 {
+        let ly = py - oy;
         let py_f = Fixed::from_int(py) + Fixed::HALF;
         let Some((x_l, x_r)) = quad_row_span(q, py_f) else {
             continue;
@@ -965,14 +1069,15 @@ fn fill_rect_quad_no_corner(
                 }
                 c
             };
-            let final_opa = masked_opacity(base_opa, clip_mask, dst.width(), px, py);
+            let lx = px - ox;
+            let final_opa = masked_opacity(base_opa, clip_mask, dst.width(), lx, ly);
             if final_opa == 0 {
                 continue;
             }
             if final_opa == 255 {
-                dst.set_pixel(px, py, color);
+                dst.set_pixel(lx, ly, color);
             } else {
-                dst.blend_pixel_int(px, py, color, final_opa);
+                dst.blend_pixel_int(lx, ly, color, final_opa);
             }
         }
     }

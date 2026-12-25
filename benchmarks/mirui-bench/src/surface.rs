@@ -350,6 +350,7 @@ impl<'a> RenderEngine<SwRenderer<'a>> for BenchPixelEngine {
         let req = draw.request();
         if !req.projective.is_identity()
             || target.has_clip_mask()
+            || target.target_origin() != (0, 0)
             || target.target.format() != ColorFormat::RGB565Swapped
             || target.target.alpha_mode != mirui::render::texture::AlphaMode::Opaque
         {

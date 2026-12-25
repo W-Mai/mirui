@@ -130,6 +130,10 @@ impl Renderer for ScopedRenderer<'_> {
         self.inner.output_scale()
     }
 
+    fn preferred_target_format(&self) -> Option<crate::render::texture::ColorFormat> {
+        self.inner.preferred_target_format()
+    }
+
     fn plan_scope(&self, bounds: &Rect) -> Result<FallbackRegion, RenderError> {
         self.inner.plan_scope(bounds)
     }

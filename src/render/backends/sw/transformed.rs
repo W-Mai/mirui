@@ -103,11 +103,11 @@ pub fn fill_rect_transformed(
     color: &Color,
     opa: u8,
 ) {
-    fill_rect_transformed_with_quality(dst, phys_rect, phys_clip, tf, color, opa, false);
+    fill_rect_transformed_with_origin(dst, phys_rect, phys_clip, tf, color, opa, false, (0, 0));
 }
 
 #[allow(clippy::too_many_arguments)]
-pub(super) fn fill_rect_transformed_with_quality(
+pub(super) fn fill_rect_transformed_with_origin(
     dst: &mut TexturePixelsMut<'_>,
     phys_rect: Rect,
     phys_clip: Rect,
@@ -115,17 +115,19 @@ pub(super) fn fill_rect_transformed_with_quality(
     color: &Color,
     opa: u8,
     fast_blend_565: bool,
+    origin: (u16, u16),
 ) {
     let effective_opa = ((u16::from(color.a) * u16::from(opa) + 127) / 255) as u8;
     if effective_opa == 0 || phys_rect.w <= Fixed::ZERO || phys_rect.h <= Fixed::ZERO {
         return;
     }
     let Some(inv) = tf.inverse() else { return };
+    let (ox, oy) = (i32::from(origin.0), i32::from(origin.1));
     let bbox = tf.apply_rect_bbox(phys_rect);
     let Some(draw_area) = bbox.intersect(&phys_clip) else {
         return;
     };
-    let screen = Rect::new(0, 0, dst.width(), dst.height());
+    let screen = Rect::new(ox, oy, i32::from(dst.width()), i32::from(dst.height()));
     let Some(draw_area) = draw_area.intersect(&screen) else {
         return;
     };
@@ -139,12 +141,13 @@ pub(super) fn fill_rect_transformed_with_quality(
         else {
             continue;
         };
+        let local_y = py - oy;
         super::rect_fill::fill_axis_aligned_with_quality(
             dst,
-            x_l,
-            py,
-            x_r,
-            py + 1,
+            x_l - ox,
+            local_y,
+            x_r - ox,
+            local_y + 1,
             color,
             effective_opa,
             fast_blend_565,
@@ -166,11 +169,21 @@ pub fn blit_transformed(
     tf: &Transform,
     opa: u8,
 ) {
-    blit_transformed_with_quality(dst, src, src_rect, phys_dst_rect, phys_clip, tf, opa, false);
+    blit_transformed_with_origin(
+        dst,
+        src,
+        src_rect,
+        phys_dst_rect,
+        phys_clip,
+        tf,
+        opa,
+        false,
+        (0, 0),
+    );
 }
 
 #[allow(clippy::too_many_arguments)]
-pub(super) fn blit_transformed_with_quality(
+pub(super) fn blit_transformed_with_origin(
     dst: &mut TexturePixelsMut<'_>,
     src: &TexturePixels<'_>,
     src_rect: &Rect,
@@ -179,16 +192,18 @@ pub(super) fn blit_transformed_with_quality(
     tf: &Transform,
     opa: u8,
     fast_blend_565: bool,
+    origin: (u16, u16),
 ) {
     if opa == 0 {
         return;
     }
     let Some(inv) = tf.inverse() else { return };
+    let (ox, oy) = (i32::from(origin.0), i32::from(origin.1));
     let bbox = tf.apply_rect_bbox(phys_dst_rect);
     let Some(draw_area) = bbox.intersect(&phys_clip) else {
         return;
     };
-    let screen = Rect::new(0, 0, dst.width(), dst.height());
+    let screen = Rect::new(ox, oy, i32::from(dst.width()), i32::from(dst.height()));
     let Some(draw_area) = draw_area.intersect(&screen) else {
         return;
     };
@@ -250,6 +265,8 @@ pub(super) fn blit_transformed_with_quality(
         let mut rv = num0_v.rem_euclid(den_v_i128) as u32;
 
         let count = (x_r - x_l) as usize;
+        let local_y = py - oy;
+        let local_xl = x_l - ox;
         match (src_fmt, dst_fmt) {
             (Some(ColorFormat::RGB565Swapped), ColorFormat::RGB565Swapped)
             | (Some(ColorFormat::RGB565), ColorFormat::RGB565)
@@ -257,7 +274,7 @@ pub(super) fn blit_transformed_with_quality(
             {
                 let src_stride = src.stride();
                 let src_bytes = src.bytes();
-                let dst_off = py as usize * dst.stride() + x_l as usize * 2;
+                let dst_off = local_y as usize * dst.stride() + local_xl as usize * 2;
                 let dst_row = &mut dst.bytes_mut()[dst_off..dst_off + count * 2];
                 for dst_px in dst_row.chunks_exact_mut(2) {
                     let so = qv as usize * src_stride + qu as usize * 2;
@@ -282,7 +299,7 @@ pub(super) fn blit_transformed_with_quality(
                 let swapped = dst_fmt == ColorFormat::RGB565Swapped;
                 let src_stride = src.stride();
                 let src_bytes = src.bytes();
-                let dst_off = py as usize * dst.stride() + x_l as usize * 2;
+                let dst_off = local_y as usize * dst.stride() + local_xl as usize * 2;
                 let dst_row = &mut dst.bytes_mut()[dst_off..dst_off + count * 2];
                 for dst_px in dst_row.chunks_exact_mut(2) {
                     let so = qv as usize * src_stride + qu as usize * 2;
@@ -315,7 +332,7 @@ pub(super) fn blit_transformed_with_quality(
                 let swapped = dst_fmt == ColorFormat::RGB565Swapped;
                 let src_stride = src.stride();
                 let src_bytes = src.bytes();
-                let dst_off = py as usize * dst.stride() + x_l as usize * 2;
+                let dst_off = local_y as usize * dst.stride() + local_xl as usize * 2;
                 let dst_row = &mut dst.bytes_mut()[dst_off..dst_off + count * 2];
                 for dst_px in dst_row.chunks_exact_mut(2) {
                     let so = qv as usize * src_stride + qu as usize * 4;
@@ -366,9 +383,9 @@ pub(super) fn blit_transformed_with_quality(
                             ((u16::from(c.a) * u16::from(opa) + 127) / 255) as u8
                         };
                         if alpha == 255 {
-                            dst.set_pixel(px, py, &c);
+                            dst.set_pixel(px - ox, local_y, &c);
                         } else if alpha > 0 {
-                            dst.blend_pixel_int(px, py, &c, alpha);
+                            dst.blend_pixel_int(px - ox, local_y, &c, alpha);
                         }
                     }
                     qu = qu.wrapping_add(step_qu);

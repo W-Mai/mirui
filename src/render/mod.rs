@@ -1,4 +1,5 @@
 pub mod backends;
+pub mod band;
 pub(crate) mod budget;
 pub mod canvas;
 pub mod command;
@@ -32,6 +33,7 @@ pub use backends::sw;
 pub use backends::web_canvas;
 #[cfg(feature = "wgpu")]
 pub use backends::wgpu;
+pub use band::BandStripIter;
 pub use canvas::Canvas;
 pub use command::{CompositeMode, DrawCommand, ImageMode, NineSlice};
 pub use engine::RenderEngine;
@@ -48,5 +50,5 @@ pub use renderer::{
 pub use scratch::{AlignedPlane, PlaneError, PlaneLayout, PlaneRequirements};
 #[cfg(feature = "perf")]
 pub use sw::{PerfCtx, quad_perf};
-pub use sw::{SwQuality, SwRasterizer, SwRenderer};
+pub use sw::{SwBandRenderer, SwQuality, SwRasterizer, SwRenderer};
 pub use target::{BackendTarget, TargetAlpha, TargetDescriptor, TargetPlan, TargetUpdate};

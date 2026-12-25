@@ -4,7 +4,7 @@ use crate::render::paint::{GradientPaint, ProjectiveGradientPaint};
 use crate::render::path::{self, Path, PathCmd};
 use crate::render::raster::{self, FillRule};
 use crate::render::renderer::ProjectiveDrawError;
-use crate::types::{Color, Fixed, Point, Rect, Transform, Transform3D};
+use crate::types::{Color, Fixed, Rect, Transform, Transform3D};
 
 #[inline]
 pub(super) fn solid_alpha(opacity: u8, alpha: u8) -> Fixed {
@@ -66,26 +66,34 @@ impl SwRenderer<'_> {
     ) {
         let w = self.target.width as usize;
         let h = self.target.height as usize;
+        let (ox, oy) = (
+            i32::from(self.target_origin.0),
+            i32::from(self.target_origin.1),
+        );
+        let screen = self.global_target_rect();
         let scratch = &mut *self.scratch;
-        if scratch.clip_mask_buf.capacity() < w * h {
+        let needed = w * h;
+        let reserve_cap = scratch.clip_mask_reserve_hint.max(needed);
+        if scratch.clip_mask_buf.capacity() < needed {
             if let Some(index) = scratch
                 .clip_recycled
                 .iter()
-                .position(|mask| mask.alpha.capacity() >= w * h)
+                .position(|mask| mask.alpha.capacity() >= needed)
             {
                 let mut mask = scratch.clip_recycled.swap_remove(index);
                 core::mem::swap(&mut scratch.clip_mask_buf, &mut mask.alpha);
                 if mask.alpha.capacity() > 0 {
                     scratch.clip_recycled.push(mask);
                 }
+            } else if reserve_cap > needed {
+                scratch.clip_mask_buf.reserve(reserve_cap);
             }
         }
         scratch.clip_mask_buf.clear();
-        scratch.clip_mask_buf.resize(w * h, 0);
+        scratch.clip_mask_buf.resize(needed, 0);
 
         raster::flatten_into(&path.cmds, Some(phys_tf), &mut scratch.flatten_buf);
         if !scratch.flatten_buf.is_empty() {
-            let screen = Rect::new(0, 0, self.target.width, self.target.height);
             if let Some(bbox) = path::bbox_of_cmds_transformed(&path.cmds, Some(phys_tf)) {
                 if let Some(draw_area) = bbox.intersect(&screen) {
                     let (px_x0, px_y0, px_x1, py_y1) = draw_area.pixel_bounds();
@@ -105,7 +113,7 @@ impl SwRenderer<'_> {
                         crossings,
                         edges,
                         |px, py, cov| {
-                            let idx = py as usize * w + px as usize;
+                            let idx = (py - oy) as usize * w + (px - ox) as usize;
                             mask[idx] = cov.map01(255).to_int() as u8;
                         },
                     );
@@ -131,26 +139,34 @@ impl SwRenderer<'_> {
     ) -> Result<(), ProjectiveDrawError> {
         let w = self.target.width as usize;
         let h = self.target.height as usize;
+        let (ox, oy) = (
+            i32::from(self.target_origin.0),
+            i32::from(self.target_origin.1),
+        );
+        let screen = self.global_target_rect();
         let scratch = &mut *self.scratch;
-        if scratch.clip_mask_buf.capacity() < w * h {
+        let needed = w * h;
+        let reserve_cap = scratch.clip_mask_reserve_hint.max(needed);
+        if scratch.clip_mask_buf.capacity() < needed {
             if let Some(index) = scratch
                 .clip_recycled
                 .iter()
-                .position(|mask| mask.alpha.capacity() >= w * h)
+                .position(|mask| mask.alpha.capacity() >= needed)
             {
                 let mut mask = scratch.clip_recycled.swap_remove(index);
                 core::mem::swap(&mut scratch.clip_mask_buf, &mut mask.alpha);
                 if mask.alpha.capacity() > 0 {
                     scratch.clip_recycled.push(mask);
                 }
+            } else if reserve_cap > needed {
+                scratch.clip_mask_buf.reserve(reserve_cap);
             }
         }
         scratch.clip_mask_buf.clear();
-        scratch.clip_mask_buf.resize(w * h, 0);
+        scratch.clip_mask_buf.resize(needed, 0);
         raster::flatten_projective_into(&path.cmds, physical, &mut scratch.flatten_buf)
             .map_err(|()| ProjectiveDrawError::InvalidProjection)?;
         if let Some(bounds) = segment_bounds(&scratch.flatten_buf) {
-            let screen = Rect::new(0, 0, self.target.width, self.target.height);
             if let Some(draw_area) = bounds.inflate(Fixed::ONE).intersect(&screen) {
                 let (px_x0, px_y0, px_x1, py_y1) = draw_area.pixel_bounds();
                 let segments = &scratch.flatten_buf;
@@ -169,7 +185,8 @@ impl SwRenderer<'_> {
                     crossings,
                     edges,
                     |px, py, coverage| {
-                        mask[py as usize * w + px as usize] = coverage.map01(255).to_int() as u8;
+                        mask[(py - oy) as usize * w + (px - ox) as usize] =
+                            coverage.map01(255).to_int() as u8;
                     },
                 );
             }
@@ -226,26 +243,17 @@ impl SwRenderer<'_> {
             Paint::Color(color) => *color,
             _ => Color::rgba(255, 255, 255, 255),
         };
+        let (ox, oy) = (
+            i32::from(self.target_origin.0),
+            i32::from(self.target_origin.1),
+        );
+        let screen = self.global_target_rect();
         let scratch = &mut *self.scratch;
         raster::flatten_projective_into(commands, spec.geometry, &mut scratch.flatten_buf)
             .map_err(|()| ProjectiveDrawError::InvalidProjection)?;
-        let (origin_x, origin_y) = self.path_origin;
-        if self.path_origin != (0, 0) {
-            let origin = Point {
-                x: Fixed::from(origin_x),
-                y: Fixed::from(origin_y),
-            };
-            for segment in &mut scratch.flatten_buf {
-                for point in [&mut segment.p1, &mut segment.p2] {
-                    point.x -= origin.x;
-                    point.y -= origin.y;
-                }
-            }
-        }
         let Some(bounds) = segment_bounds(&scratch.flatten_buf) else {
             return Ok(());
         };
-        let screen = Rect::new(0, 0, self.target.width, self.target.height);
         let Some(draw_area) = bounds
             .inflate(Fixed::ONE)
             .intersect(&spec.clip)
@@ -282,14 +290,14 @@ impl SwRenderer<'_> {
             edges,
             |px, py, coverage| {
                 let coverage = (coverage * opacity).map01(255).to_int() as u8;
+                let local_x = (px - ox) as usize;
+                let local_y = (py - oy) as usize;
                 let clip_alpha = clip_mask
-                    .map(|mask| mask[py as usize * target_width + px as usize])
+                    .map(|mask| mask[local_y * target_width + local_x])
                     .unwrap_or(255);
                 let color = gradient
                     .as_ref()
-                    .map(|gradient| {
-                        gradient.sample(px + i32::from(origin_x), py + i32::from(origin_y))
-                    })
+                    .map(|gradient| gradient.sample(px, py))
                     .unwrap_or(solid_color);
                 let final_alpha =
                     ((u32::from(coverage) * u32::from(clip_alpha) * u32::from(color.a) + 32_512)
@@ -297,7 +305,7 @@ impl SwRenderer<'_> {
                 if final_alpha != 0 {
                     format.blend_pixel(
                         target_bytes,
-                        py as usize * target_stride + px as usize * pixel_size,
+                        local_y * target_stride + local_x * pixel_size,
                         &color,
                         final_alpha,
                         alpha_mode,
@@ -385,7 +393,7 @@ impl SwRenderer<'_> {
             return;
         }
         let phys_tf = self.viewport.as_transform();
-        let phys_clip = self.physical_draw_clip(*clip);
+        let phys_clip = self.global_target_clip(*clip);
         self.fill_path_transformed(path, phys_clip, &phys_tf, paint, opa, fill_rule);
     }
 
@@ -411,6 +419,11 @@ impl SwRenderer<'_> {
             }
             _ => None,
         };
+        let (ox, oy) = (
+            i32::from(self.target_origin.0),
+            i32::from(self.target_origin.1),
+        );
+        let screen = self.global_target_rect();
         let scratch = &mut *self.scratch;
         raster::flatten_into(&path.cmds, Some(phys_tf), &mut scratch.flatten_buf);
         if scratch.flatten_buf.is_empty() {
@@ -421,7 +434,6 @@ impl SwRenderer<'_> {
         let Some(bbox) = path::bbox_of_cmds_transformed(&path.cmds, Some(phys_tf)) else {
             return;
         };
-        let screen = Rect::new(0, 0, self.target.width, self.target.height);
         let Some(draw_area) = bbox
             .intersect(&phys_clip)
             .and_then(|r| r.intersect(&screen))
@@ -479,8 +491,9 @@ impl SwRenderer<'_> {
                         } else {
                             base_alpha
                         };
-                        let begin = py as usize * target_stride + sx0 as usize * pixel_size;
-                        let end = py as usize * target_stride + sx1 as usize * pixel_size;
+                        let local_y = (py - oy) as usize;
+                        let begin = local_y * target_stride + (sx0 - ox) as usize * pixel_size;
+                        let end = local_y * target_stride + (sx1 - ox) as usize * pixel_size;
                         format.blend_solid_span(
                             &mut target_bytes[begin..end],
                             &color,
@@ -502,7 +515,7 @@ impl SwRenderer<'_> {
                 crossings,
                 edges,
                 |x, py, differences| {
-                    let begin = py as usize * target_stride + x as usize * pixel_size;
+                    let begin = (py - oy) as usize * target_stride + (x - ox) as usize * pixel_size;
                     let end = begin + differences.len() * pixel_size;
                     let target_row = &mut target_bytes[begin..end];
                     let color = gradient
@@ -539,8 +552,10 @@ impl SwRenderer<'_> {
             edges,
             |px, py, cov| {
                 let base_alpha = (cov * combined_alpha).map01(255).to_int() as u8;
+                let local_x = (px - ox) as usize;
+                let local_y = (py - oy) as usize;
                 let clip_alpha = clip_mask
-                    .map(|m| m[py as usize * target_w + px as usize])
+                    .map(|m| m[local_y * target_w + local_x])
                     .unwrap_or(255);
                 let final_alpha = ((base_alpha as u16 * clip_alpha as u16 + 127) / 255) as u8;
                 if final_alpha > 0 {
@@ -551,7 +566,7 @@ impl SwRenderer<'_> {
                         if paint_alpha != 0 {
                             format.blend_pixel(
                                 target_bytes,
-                                py as usize * target_stride + px as usize * pixel_size,
+                                local_y * target_stride + local_x * pixel_size,
                                 &c,
                                 paint_alpha,
                                 alpha_mode,
@@ -560,7 +575,7 @@ impl SwRenderer<'_> {
                     } else {
                         format.blend_pixel(
                             target_bytes,
-                            py as usize * target_stride + px as usize * pixel_size,
+                            local_y * target_stride + local_x * pixel_size,
                             &solid_color,
                             final_alpha,
                             alpha_mode,
@@ -612,7 +627,7 @@ impl SwRenderer<'_> {
     ) {
         self.stroke_commands_transformed(
             commands,
-            self.physical_draw_clip(*clip),
+            self.global_target_clip(*clip),
             &self.viewport.as_transform(),
             width,
             paint,
@@ -715,13 +730,17 @@ impl SwRenderer<'_> {
             }
             _ => None,
         };
+        let (ox, oy) = (
+            i32::from(self.target_origin.0),
+            i32::from(self.target_origin.1),
+        );
+        let screen = self.global_target_rect();
         let scratch = &mut *self.scratch;
         raster::flatten_into(&phys_path.cmds, None, &mut scratch.flatten_buf);
         if scratch.flatten_buf.is_empty() {
             return;
         }
         let Some(bbox) = phys_path.bbox() else { return };
-        let screen = Rect::new(0, 0, self.target.width, self.target.height);
         let Some(draw_area) = bbox.intersect(phys_clip).and_then(|r| r.intersect(&screen)) else {
             return;
         };
@@ -776,8 +795,9 @@ impl SwRenderer<'_> {
                         } else {
                             base_alpha
                         };
-                        let begin = py as usize * target_stride + sx0 as usize * pixel_size;
-                        let end = py as usize * target_stride + sx1 as usize * pixel_size;
+                        let local_y = (py - oy) as usize;
+                        let begin = local_y * target_stride + (sx0 - ox) as usize * pixel_size;
+                        let end = local_y * target_stride + (sx1 - ox) as usize * pixel_size;
                         format.blend_solid_span(
                             &mut target_bytes[begin..end],
                             &color,
@@ -799,7 +819,7 @@ impl SwRenderer<'_> {
                 crossings,
                 edges,
                 |x, py, differences| {
-                    let begin = py as usize * target_stride + x as usize * pixel_size;
+                    let begin = (py - oy) as usize * target_stride + (x - ox) as usize * pixel_size;
                     let end = begin + differences.len() * pixel_size;
                     let target_row = &mut target_bytes[begin..end];
                     let color = gradient
@@ -836,8 +856,10 @@ impl SwRenderer<'_> {
             edges,
             |px, py, cov| {
                 let base_alpha = (cov * combined_alpha).map01(255).to_int() as u8;
+                let local_x = (px - ox) as usize;
+                let local_y = (py - oy) as usize;
                 let clip_alpha = clip_mask
-                    .map(|m| m[py as usize * target_w + px as usize])
+                    .map(|m| m[local_y * target_w + local_x])
                     .unwrap_or(255);
                 let final_alpha = ((base_alpha as u16 * clip_alpha as u16 + 127) / 255) as u8;
                 if final_alpha > 0 {
@@ -848,7 +870,7 @@ impl SwRenderer<'_> {
                         if paint_alpha != 0 {
                             format.blend_pixel(
                                 target_bytes,
-                                py as usize * target_stride + px as usize * pixel_size,
+                                local_y * target_stride + local_x * pixel_size,
                                 &c,
                                 paint_alpha,
                                 alpha_mode,
@@ -857,7 +879,7 @@ impl SwRenderer<'_> {
                     } else {
                         format.blend_pixel(
                             target_bytes,
-                            py as usize * target_stride + px as usize * pixel_size,
+                            local_y * target_stride + local_x * pixel_size,
                             &solid_color,
                             final_alpha,
                             alpha_mode,

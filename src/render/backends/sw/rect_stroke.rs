@@ -27,6 +27,7 @@ impl SwRenderer<'_> {
                 phys_area.h.round(),
             );
         }
+        phys_area = self.local_rect(phys_area);
         let phys_clip = self.physical_draw_clip(*clip);
         let width = width * self.viewport.scale();
         if width <= Fixed::ZERO || opa == 0 {

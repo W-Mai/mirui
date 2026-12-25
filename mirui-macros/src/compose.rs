@@ -399,6 +399,10 @@ impl ComposeInput {
             {
                 type TargetState = <#target_generic as ::mirui::render::Renderer>::TargetState;
 
+                fn software_rasterizer(&self) -> ::mirui::render::SwRasterizer {
+                    ::mirui::render::renderer::Renderer::software_rasterizer(&self.#default_field)
+                }
+
                 fn plan_target(
                     &self,
                     layout: ::mirui::render::PlaneLayout,
@@ -510,6 +514,10 @@ impl ComposeInput {
 
                 fn offscreen_format(&self) -> Option<::mirui::render::texture::ColorFormat> {
                     ::mirui::render::renderer::Renderer::offscreen_format(&self.#default_field)
+                }
+
+                fn preferred_target_format(&self) -> Option<::mirui::render::texture::ColorFormat> {
+                    ::mirui::render::renderer::Renderer::preferred_target_format(&self.#default_field)
                 }
 
                 fn read_target_region(
