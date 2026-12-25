@@ -539,9 +539,9 @@ fn drag_drop_signal_session_queries_skip_same_target_pointer_moves() {
     let mut app = App::headless(200, 100);
     let root = app.spawn_root().id();
     let src = spawn_box(&mut app.world, root, 10, 10, 40, 40);
-    app.world.insert(src, Draggable::new(1).with_payload(7));
+    crate::ui::view::insert_component(&mut app.world, src, Draggable::new(1).with_payload(7));
     let slot = spawn_box(&mut app.world, root, 80, 10, 80, 60);
-    app.world.insert(slot, DropTarget::new(1));
+    crate::ui::view::insert_component(&mut app.world, slot, DropTarget::new(1));
     app.step();
 
     let signal = app.world.resource::<DragDropSignal>().unwrap().clone();
@@ -684,6 +684,8 @@ mod ui_macro_without_prelude {
     #[test]
     fn ui_macro_dropped_local_coords_reactive_ghost_and_zero_alloc_move() {
         let mut app = App::headless(200, 100);
+        #[cfg(not(feature = "std"))]
+        super::install(&mut app.world);
         app.add_resource(RecordedDrop::default());
         let root = app.spawn_root().id();
         app.compose(root, drag_drop_board());
@@ -769,4 +771,63 @@ mod ui_macro_without_prelude {
             Dimension::Px(Fixed::ZERO)
         );
     }
+}
+
+#[test]
+fn drag_drop_runtime_installs_on_demand_and_preserves_existing_signal() {
+    let mut world = World::new();
+    let node = world.spawn_empty();
+
+    // Without DragDropRuntime, dispatch entry points are clean no-ops.
+    dispatch_gesture(
+        &mut world,
+        &GestureEvent::DragStart {
+            x: Fixed::ZERO,
+            y: Fixed::ZERO,
+            target: node,
+        },
+    );
+    dispatch_cancel(&mut world, node);
+    dispatch_retire_subtree(&mut world, node);
+    assert!(world.resource::<DragDropRuntime>().is_none());
+
+    // Demanding an unrelated component does not install DragDropRuntime.
+    crate::ui::view::ViewRegistry::demand::<HitTarget>(&mut world);
+    assert!(world.resource::<DragDropRuntime>().is_none());
+
+    // Pre-existing DragDropSignal and DragDropState are preserved when Draggable installs runtime.
+    let existing_signal = DragDropSignal::default();
+    world.insert_resource(existing_signal.clone());
+    crate::ui::view::ViewRegistry::demand::<Draggable>(&mut world);
+    assert!(world.resource::<DragDropRuntime>().is_some());
+    assert!(world.resource::<DragDropState>().is_some());
+    let sample = ActiveDrag {
+        source: node,
+        group: 1,
+        payload: 7,
+        x: Fixed::from_int(3),
+        y: Fixed::from_int(4),
+        hovered_target: None,
+    };
+    world
+        .resource::<DragDropSignal>()
+        .unwrap()
+        .publish(Some(sample));
+    assert_eq!(existing_signal.get_untracked(), Some(sample));
+
+    // Demanding DropTarget or installing drop listeners also installs DragDropRuntime.
+    let mut drop_world = World::new();
+    crate::ui::view::ViewRegistry::demand::<DropTarget>(&mut drop_world);
+    assert!(drop_world.resource::<DragDropRuntime>().is_some());
+
+    let mut listener_world = World::new();
+    let target = listener_world.spawn_empty();
+    runtime::install_entity(
+        &mut listener_world,
+        target,
+        Dropped::EVENT,
+        on_drop::callback::<NodeContext>(),
+    )
+    .unwrap();
+    assert!(listener_world.resource::<DragDropRuntime>().is_some());
 }

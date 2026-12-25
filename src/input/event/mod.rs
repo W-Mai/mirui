@@ -346,9 +346,12 @@ fn feed_recognizers(
             ..
         }
     ) && let Some(down_target) = pointer_down_target
-        && let Some(pending) = world
-            .resource::<GestureSystem>()
-            .map(|gs| gs.recognizer.pending_targets())
+        && let Some((ops, pending)) = world.resource::<GestureSystem>().and_then(|gs| {
+            Some((
+                gs.recognizer.extended_ops()?,
+                gs.recognizer.pending_targets(),
+            ))
+        })
     {
         for (dst, candidate) in resolved_multi.iter_mut().zip(pending) {
             if let Some(existing) = candidate
@@ -356,7 +359,7 @@ fn feed_recognizers(
             {
                 *dst = (
                     Some(existing),
-                    resolve_multi_gesture_target(world, existing, down_target),
+                    (ops.resolve_multi_gesture_target)(world, existing, down_target),
                 );
             }
         }
@@ -976,7 +979,7 @@ pub(crate) fn retire_subtree_interaction(world: &mut World, root: Entity) {
             index += 1;
         }
     }
-    drag_drop::retire_subtree(world, root);
+    drag_drop::dispatch_retire_subtree(world, root);
     for event in cancellations[..cancel_len].iter().flatten() {
         if let Err(error) = runtime::dispatch_gesture(world, event) {
             crate::warn!(target: "mirui::event", "retained cell cancellation skipped: {:?}", error);

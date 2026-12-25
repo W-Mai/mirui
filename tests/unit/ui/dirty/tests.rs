@@ -676,3 +676,12 @@ fn commands_invalidate_local_rect_preserves_offscreen_render_coherence() {
         green
     );
 }
+
+#[test]
+fn with_rects_only_reserves_rects_without_scratch_or_shifts() {
+    let plan = DirtyRegions::with_rects_only(16);
+    assert_eq!(plan.rects.capacity(), 16);
+    assert!(plan.rects.is_empty());
+    assert_eq!(plan.scratch.capacity(), 0);
+    assert_eq!(plan.shifts.capacity(), 0);
+}

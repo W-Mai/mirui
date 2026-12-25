@@ -536,6 +536,14 @@ impl DirtyRegions {
         }
     }
 
+    pub(crate) fn with_rects_only(capacity: usize) -> Self {
+        Self {
+            rects: Vec::with_capacity(capacity),
+            shifts: Vec::new(),
+            scratch: Vec::new(),
+        }
+    }
+
     pub fn mark(&mut self, rect: Rect) {
         self.rects.push(rect);
     }

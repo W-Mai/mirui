@@ -75,18 +75,60 @@ pub(crate) struct SinglePress {
     pub y: Fixed,
 }
 
-#[derive(Default)]
+pub(crate) struct ExtendedGestureOps {
+    capture_multi_baseline: fn(&mut GestureRecognizer, usize, usize, Option<Entity>),
+    emit_multi: fn(&mut GestureRecognizer, &mut GestureEvents),
+    pub(crate) check_long_press: fn(&mut GestureRecognizer, u32, &mut GestureEvents),
+    pub(crate) resolve_multi_gesture_target:
+        fn(&crate::ecs::World, Entity, Entity) -> Option<Entity>,
+}
+
+static EXTENDED_GESTURE_OPS: ExtendedGestureOps = ExtendedGestureOps {
+    capture_multi_baseline: GestureRecognizer::capture_multi_baseline,
+    emit_multi: GestureRecognizer::emit_multi,
+    check_long_press: GestureRecognizer::check_long_press_extended,
+    resolve_multi_gesture_target: crate::input::event::resolve_multi_gesture_target,
+};
+
 pub struct GestureRecognizer {
     pub(super) state: GestureState,
     fingers: [Finger; MAX_FINGERS],
     multi: Option<MultiPair>,
+    extended: Option<&'static ExtendedGestureOps>,
 
     /// Global scroll-claim override for standalone callers; per-pointer scroll
     /// claims use [`Self::claim_scroll`] so unrelated pointers remain active.
     pub scroll_claimed: bool,
 }
 
+impl Default for GestureRecognizer {
+    fn default() -> Self {
+        Self {
+            extended: Some(&EXTENDED_GESTURE_OPS),
+            ..Self::core_only()
+        }
+    }
+}
+
 impl GestureRecognizer {
+    pub(crate) fn core_only() -> Self {
+        Self {
+            state: GestureState::Idle,
+            fingers: [Finger::default(); MAX_FINGERS],
+            multi: None,
+            extended: None,
+            scroll_claimed: false,
+        }
+    }
+
+    pub(crate) fn enable_extended(&mut self) {
+        self.extended = Some(&EXTENDED_GESTURE_OPS);
+    }
+
+    #[inline]
+    pub(crate) fn extended_ops(&self) -> Option<&'static ExtendedGestureOps> {
+        self.extended
+    }
     pub(crate) fn has_active_target(&self) -> bool {
         self.captured_target().is_some() && self.state != GestureState::Idle
     }
@@ -237,7 +279,9 @@ impl GestureRecognizer {
 
         // Check whether this finger should pair with an existing Pending finger
         // into a 2-finger Pinch/Rotate interaction.
-        if self.multi.is_none() {
+        if self.multi.is_none()
+            && let Some(ops) = self.extended
+        {
             let mut partner: Option<(usize, Entity)> = None;
             for (slot, finger) in self.fingers.iter().enumerate() {
                 if !finger.active || finger.phase != FingerPhase::Pending {
@@ -271,7 +315,7 @@ impl GestureRecognizer {
                     prev_ms: elapsed_ms,
                     down_ms: elapsed_ms,
                 };
-                self.capture_multi_baseline(s0, new_slot, Some(multi_target));
+                (ops.capture_multi_baseline)(self, s0, new_slot, Some(multi_target));
                 self.refresh_summary_state();
                 return;
             }
@@ -353,7 +397,9 @@ impl GestureRecognizer {
                 }
             }
             FingerPhase::Multi => {
-                self.emit_multi(events_out);
+                if let Some(ops) = self.extended {
+                    (ops.emit_multi)(self, events_out);
+                }
                 self.refresh_summary_state();
             }
             FingerPhase::LongPressed | FingerPhase::ScrollClaimed | FingerPhase::Inactive => {}
@@ -632,6 +678,12 @@ impl GestureRecognizer {
     }
 
     pub fn check_long_press(&mut self, elapsed_ms: u32, events_out: &mut GestureEvents) {
+        if let Some(ops) = self.extended {
+            (ops.check_long_press)(self, elapsed_ms, events_out);
+        }
+    }
+
+    fn check_long_press_extended(&mut self, elapsed_ms: u32, events_out: &mut GestureEvents) {
         if self.scroll_claimed {
             return;
         }

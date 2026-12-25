@@ -298,3 +298,96 @@ fn custom_color_token_equality_and_size_invariant() {
     assert_eq!(theme.resolve(static_token), MISSING_TOKEN_FALLBACK);
     assert_eq!(theme.resolve(dynamic_token), MISSING_TOKEN_FALLBACK);
 }
+
+#[test]
+fn builtin_theme_catalog_stays_zero_heap_until_mutated() {
+    let mut catalog = None;
+    let allocs = crate::test_support::tracked_allocations(|| {
+        let built = ThemeCatalog::with_builtins();
+        assert_eq!(built.len(), 2);
+        assert!(!built.is_empty());
+        assert_eq!(built.iter().len(), 2);
+        assert_eq!(
+            built.get("dark").unwrap().resolve(ColorToken::Primary),
+            Theme::dark().resolve(ColorToken::Primary)
+        );
+        assert_eq!(
+            built.get("light").unwrap().resolve(ColorToken::Surface),
+            Theme::light().resolve(ColorToken::Surface)
+        );
+        assert!(built.get("missing").is_none());
+        let cloned = built.clone();
+        assert!(matches!(cloned.storage, Storage::Builtins));
+        catalog = Some(built);
+    });
+    assert_eq!(allocs, 0);
+    let mut catalog = catalog.unwrap();
+    assert!(matches!(catalog.storage, Storage::Builtins));
+
+    // Overriding a built-in theme materializes storage while preserving entry order.
+    let custom_dark = Theme::dark().with(ColorToken::Primary, Color::rgb(12, 34, 56));
+    let replaced = catalog.insert(custom_dark);
+    assert!(replaced.is_some());
+    assert!(matches!(catalog.storage, Storage::Owned(_)));
+    let ids: alloc::vec::Vec<&str> = catalog.iter().map(|theme| theme.id().as_str()).collect();
+    assert_eq!(ids, alloc::vec!["dark", "light"]);
+    assert_eq!(
+        catalog.get("dark").unwrap().resolve(ColorToken::Primary),
+        Color::rgb(12, 34, 56)
+    );
+
+    // Appending a custom theme keeps the existing order intact.
+    let ocean = Theme::dark().with_info(ThemeInfo::new("ocean", "Ocean", "Cyan palette"));
+    assert!(catalog.insert(ocean).is_none());
+    let ids: alloc::vec::Vec<&str> = catalog.iter().map(|theme| theme.id().as_str()).collect();
+    assert_eq!(ids, alloc::vec!["dark", "light", "ocean"]);
+}
+
+#[test]
+fn edit_registered_missing_theme_does_not_materialize_builtins() {
+    let mut world = World::new();
+    let root = world.spawn_empty();
+    world.insert_resource(super::super::WidgetRoot(root));
+    world.insert_resource(ThemeCatalog::default());
+    world.insert_resource(Theme::dark());
+
+    let mut result = Ok(());
+    let allocs = crate::test_support::tracked_allocations(|| {
+        result = edit_registered(&mut world, "missing", |theme| {
+            theme.set(ColorToken::Primary, Color::rgb(9, 9, 9));
+        });
+    });
+    assert_eq!(allocs, 0);
+    assert_eq!(result, Err(ThemeError::NotFound(ThemeId::new("missing"))));
+    assert!(matches!(
+        world.resource::<ThemeCatalog>().unwrap().storage,
+        Storage::Builtins
+    ));
+    assert!(world.get::<crate::ui::dirty::Dirty>(root).is_none());
+
+    edit_registered(&mut world, "dark", |theme| {
+        theme.set(ColorToken::Primary, Color::rgb(11, 22, 33));
+    })
+    .unwrap();
+    assert!(matches!(
+        world.resource::<ThemeCatalog>().unwrap().storage,
+        Storage::Owned(_)
+    ));
+    assert_eq!(
+        world
+            .resource::<Theme>()
+            .unwrap()
+            .resolve(ColorToken::Primary),
+        Color::rgb(11, 22, 33)
+    );
+    assert_eq!(
+        world
+            .resource::<ThemeCatalog>()
+            .unwrap()
+            .get("light")
+            .unwrap()
+            .resolve(ColorToken::Surface),
+        Theme::light().resolve(ColorToken::Surface)
+    );
+    assert!(world.get::<crate::ui::dirty::Dirty>(root).is_some());
+}

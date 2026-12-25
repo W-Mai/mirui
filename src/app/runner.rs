@@ -450,8 +450,10 @@ impl<B: Surface, F: RendererFactory<B>> App<B, F> {
         }
         let _owner_scope = crate::core::reactive::OwnerGuard::enter(&mut self.world);
         let now_ms = (self.clock_ns() / 1_000_000) as u32;
-        if let Some(gs) = self.world.resource_mut::<GestureSystem>() {
-            gs.recognizer.check_long_press(now_ms, &mut gs.events);
+        if let Some(gs) = self.world.resource_mut::<GestureSystem>()
+            && let Some(ops) = gs.recognizer.extended_ops()
+        {
+            (ops.check_long_press)(&mut gs.recognizer, now_ms, &mut gs.events);
         }
         if self
             .world

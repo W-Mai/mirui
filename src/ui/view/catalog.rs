@@ -67,6 +67,11 @@ impl ViewRegistry {
             }};
         }
         catalog!(select);
+        if TypeId::of::<T>() == TypeId::of::<crate::input::event::drag_drop::Draggable>()
+            || TypeId::of::<T>() == TypeId::of::<crate::input::event::drag_drop::DropTarget>()
+        {
+            crate::input::event::drag_drop::install(world);
+        }
     }
 
     /// Complete catalog for standalone ECS worlds that insert raw data.

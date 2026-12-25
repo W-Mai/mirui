@@ -1241,3 +1241,169 @@ fn background_finger_first_keeps_second_finger_widget_wants_pointer_and_tap() {
     assert_eq!(app.world.resource::<MultiGestureTrace>().unwrap().taps_a, 1);
     assert!(!app.wants_pointer());
 }
+
+#[derive(Default)]
+struct ExtendedGestureTrace {
+    long_presses: u32,
+    pinches: u32,
+    rotates: u32,
+}
+
+#[crate::event]
+fn on_extended_long_press(trace: res!(mut ExtendedGestureTrace)) -> bool {
+    trace.long_presses += 1;
+    true
+}
+
+#[crate::event]
+fn on_extended_pinch(trace: res!(mut ExtendedGestureTrace)) -> bool {
+    trace.pinches += 1;
+    true
+}
+
+#[crate::event]
+fn on_extended_rotate(
+    _rotate: event!(gesture::Rotate),
+    trace: res!(mut ExtendedGestureTrace),
+) -> bool {
+    trace.rotates += 1;
+    true
+}
+
+#[test]
+fn core_only_gesture_system_upgrades_only_when_extended_listeners_bind() {
+    use crate::app::App;
+    use crate::input::event::contract::Event;
+    use crate::input::event::input::{PointerButton, PointerKind};
+    use crate::prelude::*;
+
+    // Binding Tap leaves a core-only GestureSystem un-upgraded.
+    let mut app = App::headless(160, 80);
+    app.world.insert_resource(GestureSystem::core_only());
+    app.add_resource(MultiGestureTrace::default());
+    let root = app.spawn_root().id();
+    let box_node = app.compose(root, |cx| {
+        crate::ui! {
+            View (frame: (160, 80)) [HitTarget]
+        }
+    });
+    binding::install_entity_event(
+        &mut app.world,
+        box_node,
+        gesture::Tap::EVENT,
+        on_tap_a::callback::<gesture::Tap, callback::NodeContext>(),
+    );
+    assert!(
+        app.world
+            .resource::<GestureSystem>()
+            .unwrap()
+            .recognizer
+            .extended_ops()
+            .is_none()
+    );
+
+    // Binding LongPress upgrades GestureSystem and fires via App::advance_ms.
+    app.add_resource(ExtendedGestureTrace::default());
+    binding::install_entity_event(
+        &mut app.world,
+        box_node,
+        gesture::LongPress::EVENT,
+        on_extended_long_press::callback::<gesture::LongPress, callback::NodeContext>(),
+    );
+    assert!(
+        app.world
+            .resource::<GestureSystem>()
+            .unwrap()
+            .recognizer
+            .extended_ops()
+            .is_some()
+    );
+    app.step();
+    app.send_input(InputEvent::PointerDown {
+        kind: PointerKind::Touch,
+        id: 0,
+        button: PointerButton::Primary,
+        x: Fixed::from_int(40),
+        y: Fixed::from_int(40),
+    });
+    app.advance_ms(550);
+    assert_eq!(
+        app.world
+            .resource::<ExtendedGestureTrace>()
+            .unwrap()
+            .long_presses,
+        1
+    );
+
+    // Binding Pinch on a fresh core-only GestureSystem upgrades and pairs passive children.
+    let mut pinch_app = App::headless(200, 100);
+    pinch_app.world.insert_resource(GestureSystem::core_only());
+    pinch_app.add_resource(ExtendedGestureTrace::default());
+    let root2 = pinch_app.spawn_root().id();
+    let canvas = pinch_app.compose(root2, |cx| {
+        crate::ui! {
+            Row (frame: (200, 100)) {
+                View (frame: (100, 100)) [HitTarget]
+                View (frame: (100, 100)) [HitTarget]
+            }
+        }
+    });
+    binding::install_entity_event(
+        &mut pinch_app.world,
+        canvas,
+        gesture::Pinch::EVENT,
+        on_extended_pinch::callback::<gesture::Pinch, callback::NodeContext>(),
+    );
+    assert!(
+        pinch_app
+            .world
+            .resource::<GestureSystem>()
+            .unwrap()
+            .recognizer
+            .extended_ops()
+            .is_some()
+    );
+    pinch_app.step();
+    pinch_app.send_input(InputEvent::PointerDown {
+        kind: PointerKind::Touch,
+        id: 0,
+        button: PointerButton::Primary,
+        x: Fixed::from_int(50),
+        y: Fixed::from_int(50),
+    });
+    pinch_app.send_input(InputEvent::PointerDown {
+        kind: PointerKind::Touch,
+        id: 1,
+        button: PointerButton::Primary,
+        x: Fixed::from_int(150),
+        y: Fixed::from_int(50),
+    });
+    pinch_app.send_input(InputEvent::PointerMove {
+        kind: PointerKind::Touch,
+        id: 1,
+        x: Fixed::from_int(195),
+        y: Fixed::from_int(50),
+    });
+    assert!(
+        pinch_app
+            .world
+            .resource::<ExtendedGestureTrace>()
+            .unwrap()
+            .pinches
+            >= 1
+    );
+
+    // ViewInput bindings for Rotate also upgrade a core-only GestureSystem.
+    let mut view_world = World::new();
+    view_world.insert_resource(GestureSystem::core_only());
+    view_world.insert_resource(ExtendedGestureTrace::default());
+    view_input::prepare_inputs(&mut view_world, on_extended_rotate::callback()).unwrap();
+    assert!(
+        view_world
+            .resource::<GestureSystem>()
+            .unwrap()
+            .recognizer
+            .extended_ops()
+            .is_some()
+    );
+}

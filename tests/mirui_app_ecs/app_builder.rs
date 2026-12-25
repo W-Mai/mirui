@@ -48,6 +48,7 @@ fn presets_set_limits_without_reserving_their_maxima() {
             .text_layout_limits(TextLayoutLimits::EMBEDDED)
             .path_capacity(PathStore::EMBEDDED_CAPACITY)
             .offscreen_pool_budget(0)
+            .drag_drop(false)
     );
     assert_eq!(
         DESKTOP,
@@ -55,6 +56,7 @@ fn presets_set_limits_without_reserving_their_maxima() {
             .text_layout_limits(TextLayoutLimits::HOST)
             .path_capacity(PathStore::HOST_CAPACITY)
             .offscreen_pool_budget(AppConfig::DESKTOP_OFFSCREEN_POOL_BYTES)
+            .drag_drop(true)
     );
     assert_eq!(AppConfig::DESKTOP_OFFSCREEN_POOL_BYTES, 64 * 1024 * 1024);
 
@@ -63,11 +65,14 @@ fn presets_set_limits_without_reserving_their_maxima() {
         tracking_allocator::tracked_requests(|| drop(App::builder(surface).config(config).build()))
     };
     drop(App::headless(1, 1));
-    // Desktop preset enables the 64 MiB offscreen ledger (1 small metadata allocation, 0 pixels).
+    // Desktop preset enables eager drag-and-drop and the 64 MiB offscreen ledger
+    // (1 small metadata allocation, 0 pixels) without reserving path/text maxima.
     let dev = startup(DEVICE);
+    let dev_with_dnd = startup(DEVICE.drag_drop(true));
     let desk = startup(DESKTOP);
-    assert_eq!(desk.0, dev.0 + 1);
-    assert!(desk.1 - dev.1 <= size_of::<[usize; 8]>());
+    assert!(dev.0 < dev_with_dnd.0);
+    assert_eq!(desk.0, dev_with_dnd.0 + 1);
+    assert!(desk.1 - dev_with_dnd.1 <= size_of::<[usize; 8]>());
 
     let mut app = App::builder(FramebufSurface::headless(16, 16))
         .config(DEVICE)

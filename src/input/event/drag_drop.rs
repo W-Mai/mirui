@@ -495,10 +495,59 @@ impl ActiveDrag {
     }
 }
 
+pub(crate) struct DragDropDriver {
+    observe_gesture: fn(&mut World, &GestureEvent),
+    observe_cancel: fn(&mut World, Entity),
+    retire_subtree: fn(&mut World, Entity),
+}
+
+static DRIVER: DragDropDriver = DragDropDriver {
+    observe_gesture,
+    observe_cancel,
+    retire_subtree,
+};
+
+pub(crate) struct DragDropRuntime(&'static DragDropDriver);
+
+/// Install the drag-and-drop driver alongside its state and reactive signal
+/// resources without overwriting existing instances.
+pub(crate) fn install(world: &mut World) {
+    if world.resource::<DragDropState>().is_none() {
+        world.insert_resource(DragDropState::default());
+    }
+    if world.resource::<DragDropSignal>().is_none() {
+        world.insert_resource(DragDropSignal::default());
+    }
+    if world.resource::<DragDropRuntime>().is_none() {
+        world.insert_resource(DragDropRuntime(&DRIVER));
+    }
+}
+
+#[inline]
+pub(crate) fn dispatch_gesture(world: &mut World, event: &GestureEvent) {
+    if let Some(driver) = world.resource::<DragDropRuntime>().map(|rt| rt.0) {
+        (driver.observe_gesture)(world, event);
+    }
+}
+
+#[inline]
+pub(crate) fn dispatch_cancel(world: &mut World, gesture_target: Entity) {
+    if let Some(driver) = world.resource::<DragDropRuntime>().map(|rt| rt.0) {
+        (driver.observe_cancel)(world, gesture_target);
+    }
+}
+
+#[inline]
+pub(crate) fn dispatch_retire_subtree(world: &mut World, root: Entity) {
+    if let Some(driver) = world.resource::<DragDropRuntime>().map(|rt| rt.0) {
+        (driver.retire_subtree)(world, root);
+    }
+}
+
 /// Clean up an active drag-and-drop session when `root` (containing either the
 /// dragged source or the currently hovered drop target) is hidden, detached, or
 /// retired.
-pub(crate) fn retire_subtree(world: &mut World, root: Entity) {
+fn retire_subtree(world: &mut World, root: Entity) {
     let Some(mut active) = active_drag(world) else {
         return;
     };
@@ -519,7 +568,7 @@ pub(crate) fn retire_subtree(world: &mut World, root: Entity) {
 
 /// Clean up an active drag session on cancellation even if the dragged source
 /// was hidden, disabled, or retired mid-drag.
-pub(crate) fn observe_cancel(world: &mut World, gesture_target: Entity) {
+fn observe_cancel(world: &mut World, gesture_target: Entity) {
     let Some(active) = active_drag(world) else {
         return;
     };
@@ -549,7 +598,7 @@ fn active_drag_for_target(world: &mut World, target: Entity) -> Option<ActiveDra
 
 /// Observe one recognized [`GestureEvent`] and emit drag-and-drop notifications
 /// to matching visible [`DropTarget`] entities.
-pub(crate) fn observe_gesture(world: &mut World, event: &GestureEvent) {
+fn observe_gesture(world: &mut World, event: &GestureEvent) {
     match *event {
         GestureEvent::DragStart { x, y, target } => {
             let Some((source, drag)) = find_draggable(world, target) else {

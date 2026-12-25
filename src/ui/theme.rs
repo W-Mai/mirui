@@ -334,10 +334,8 @@ pub struct Theme {
     extras: BTreeMap<ColorTokenKey, Color>,
 }
 
-#[mirui::native]
 impl Theme {
-    /// Dark palette; the default for `App::new`.
-    pub fn dark() -> Self {
+    const fn dark_const() -> Self {
         Self {
             info: ThemeInfo::new("dark", "Dark", "Bundled low-light palette"),
             primary: Color::rgb(88, 166, 255),
@@ -358,7 +356,7 @@ impl Theme {
         }
     }
 
-    pub fn light() -> Self {
+    const fn light_const() -> Self {
         Self {
             info: ThemeInfo::new("light", "Light", "Bundled high-contrast light palette"),
             primary: Color::rgb(0, 100, 200),
@@ -377,6 +375,18 @@ impl Theme {
             shadow: Color::rgb(60, 60, 80),
             extras: BTreeMap::new(),
         }
+    }
+}
+
+#[mirui::native]
+impl Theme {
+    /// Dark palette; the default for `App::new`.
+    pub fn dark() -> Self {
+        Self::dark_const()
+    }
+
+    pub fn light() -> Self {
+        Self::light_const()
     }
 
     pub fn resolve(&self, token: ColorToken) -> Color {
@@ -532,52 +542,81 @@ impl Default for Theme {
     }
 }
 
+static BUILTIN_THEMES: [Theme; 2] = [Theme::dark_const(), Theme::light_const()];
+
+#[derive(Clone, Debug)]
+enum Storage {
+    Builtins,
+    Owned(Vec<Theme>),
+}
+
 #[mirui::native(opaque, resource)]
 #[derive(Clone, Debug)]
 pub struct ThemeCatalog {
-    themes: Vec<Theme>,
+    storage: Storage,
+}
+
+impl ThemeCatalog {
+    fn as_slice(&self) -> &[Theme] {
+        match &self.storage {
+            Storage::Builtins => &BUILTIN_THEMES,
+            Storage::Owned(themes) => themes.as_slice(),
+        }
+    }
+
+    fn ensure_mutable(&mut self) -> &mut Vec<Theme> {
+        if matches!(self.storage, Storage::Builtins) {
+            self.storage = Storage::Owned(BUILTIN_THEMES.to_vec());
+        }
+        match &mut self.storage {
+            Storage::Owned(themes) => themes,
+            Storage::Builtins => unreachable!(),
+        }
+    }
 }
 
 #[mirui::native]
 impl ThemeCatalog {
     pub fn new() -> Self {
-        Self { themes: Vec::new() }
+        Self {
+            storage: Storage::Owned(Vec::new()),
+        }
     }
 
     pub fn with_builtins() -> Self {
-        let themes = alloc::vec![Theme::dark(), Theme::light()];
-        Self { themes }
+        Self {
+            storage: Storage::Builtins,
+        }
     }
 
     #[native(skip)]
     pub fn get(&self, id: impl AsRef<str>) -> Option<&Theme> {
         let id = id.as_ref();
-        self.themes.iter().find(|theme| theme.id().as_str() == id)
+        self.as_slice()
+            .iter()
+            .find(|theme| theme.id().as_str() == id)
     }
 
     #[native(skip)]
     pub fn iter(&self) -> impl ExactSizeIterator<Item = &Theme> {
-        self.themes.iter()
+        self.as_slice().iter()
     }
 
     pub fn insert(&mut self, theme: Theme) -> Option<Theme> {
-        if let Some(current) = self
-            .themes
-            .iter_mut()
-            .find(|current| current.id() == theme.id())
-        {
+        let themes = self.ensure_mutable();
+        if let Some(current) = themes.iter_mut().find(|current| current.id() == theme.id()) {
             return Some(core::mem::replace(current, theme));
         }
-        self.themes.push(theme);
+        themes.push(theme);
         None
     }
 
     pub fn len(&self) -> usize {
-        self.themes.len()
+        self.as_slice().len()
     }
 
     pub fn is_empty(&self) -> bool {
-        self.themes.is_empty()
+        self.as_slice().is_empty()
     }
 }
 
@@ -717,9 +756,14 @@ pub(crate) fn edit_registered(
         let Some(catalog) = world.resource_mut::<ThemeCatalog>() else {
             return Err(ThemeError::NotFound(id));
         };
-        let Some(theme) = catalog.themes.iter_mut().find(|theme| theme.id() == &id) else {
+        let Some(index) = catalog
+            .as_slice()
+            .iter()
+            .position(|theme| theme.id() == &id)
+        else {
             return Err(ThemeError::NotFound(id));
         };
+        let theme = &mut catalog.ensure_mutable()[index];
         update(theme);
         theme.clone()
     };

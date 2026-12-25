@@ -722,6 +722,14 @@ where
         || TypeId::of::<E>() == TypeId::of::<Dropped>()
     {
         runtime.drop_events.enable();
+        super::drag_drop::install(world);
+    }
+    if (TypeId::of::<E>() == TypeId::of::<super::gesture::LongPress>()
+        || TypeId::of::<E>() == TypeId::of::<super::gesture::Pinch>()
+        || TypeId::of::<E>() == TypeId::of::<super::gesture::Rotate>())
+        && let Some(gs) = world.resource_mut::<super::gesture::GestureSystem>()
+    {
+        gs.enable_extended();
     }
     if TypeId::of::<E::Route>() == TypeId::of::<EntityBubble>() || E::__HIT_TARGET {
         world.insert(entity, crate::ui::HitTarget);

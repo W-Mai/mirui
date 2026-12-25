@@ -169,6 +169,13 @@ where
     <E::Route as EventRoute>::Decision: ListenerDecision,
 {
     let callback = prepare_shared_callback(world, callback)?;
+    if (core::any::TypeId::of::<E>() == core::any::TypeId::of::<super::gesture::LongPress>()
+        || core::any::TypeId::of::<E>() == core::any::TypeId::of::<super::gesture::Pinch>()
+        || core::any::TypeId::of::<E>() == core::any::TypeId::of::<super::gesture::Rotate>())
+        && let Some(gs) = world.resource_mut::<super::gesture::GestureSystem>()
+    {
+        gs.enable_extended();
+    }
     let matching = inputs
         .hooks
         .iter()

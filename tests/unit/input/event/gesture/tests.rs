@@ -785,3 +785,67 @@ fn concurrent_multi_pointer_pinch_rotate_and_drag_zero_alloc() {
     );
     assert_eq!(rec.state, GestureState::Idle);
 }
+
+#[test]
+fn core_only_recognizer_handles_tap_and_drag_without_extended_gestures_until_enabled() {
+    let mut rec = GestureRecognizer::core_only();
+    let mut events = GestureEvents::new();
+    let target = entity(60);
+
+    // Core tap works normally.
+    down(&mut rec, 0, 20, 20, 0, Some(target), &mut events);
+    up(&mut rec, 0, 20, 20, 50, &mut events);
+    assert!(matches!(
+        events.buffer.as_slice(),
+        [GestureEvent::Tap { target: t, .. }] if *t == target
+    ));
+    events.clear();
+
+    // Long press is inactive in core-only mode.
+    down(&mut rec, 0, 20, 20, 100, Some(target), &mut events);
+    rec.check_long_press(700, &mut events);
+    assert!(events.buffer.is_empty());
+    assert_eq!(rec.state, GestureState::Pending);
+
+    // Second finger on the same target does not pair into MultiPending while core-only.
+    down(&mut rec, 1, 120, 20, 710, Some(target), &mut events);
+    assert_eq!(rec.state, GestureState::Pending);
+    motion(&mut rec, 1, 220, 20, 720, &mut events);
+    assert!(
+        !events
+            .buffer
+            .iter()
+            .any(|e| matches!(e, GestureEvent::Pinch { .. } | GestureEvent::Rotate { .. }))
+    );
+    assert!(
+        events
+            .buffer
+            .iter()
+            .any(|e| matches!(e, GestureEvent::DragStart { .. }))
+    );
+    up(&mut rec, 1, 220, 20, 730, &mut events);
+    up(&mut rec, 0, 20, 20, 740, &mut events);
+    events.clear();
+
+    // Enabling extended gestures activates both long-press and pinch/rotate pairing.
+    rec.enable_extended();
+    down(&mut rec, 0, 100, 100, 1000, Some(target), &mut events);
+    rec.check_long_press(1501, &mut events);
+    assert!(matches!(
+        events.buffer.as_slice(),
+        [GestureEvent::LongPress { target: t, .. }] if *t == target
+    ));
+    up(&mut rec, 0, 100, 100, 1510, &mut events);
+    events.clear();
+
+    down(&mut rec, 0, 100, 100, 2000, Some(target), &mut events);
+    down(&mut rec, 1, 200, 100, 2005, Some(target), &mut events);
+    assert_eq!(rec.state, GestureState::MultiPending);
+    motion(&mut rec, 1, 300, 100, 2020, &mut events);
+    assert!(
+        events
+            .buffer
+            .iter()
+            .any(|e| matches!(e, GestureEvent::Pinch { target: t, .. } if *t == target))
+    );
+}

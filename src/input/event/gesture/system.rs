@@ -117,6 +117,23 @@ pub struct GestureSystem {
     pending: Rc<RefCell<PendingGestures>>,
 }
 
+impl GestureSystem {
+    pub(crate) fn core_only() -> Self {
+        Self {
+            recognizer: GestureRecognizer::core_only(),
+            events: GestureEvents::new(),
+            pending: Rc::new(RefCell::new(PendingGestures {
+                buffer: Vec::with_capacity(4),
+                next: None,
+            })),
+        }
+    }
+
+    pub(crate) fn enable_extended(&mut self) {
+        self.recognizer.enable_extended();
+    }
+}
+
 impl Default for GestureSystem {
     fn default() -> Self {
         Self {

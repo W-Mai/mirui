@@ -150,7 +150,7 @@ pub fn dispatch_gesture(
                 | GestureEvent::DragEnd { .. }
                 | GestureEvent::DragCancel { .. }
         ) {
-            crate::input::event::drag_drop::observe_cancel(world, event.target());
+            crate::input::event::drag_drop::dispatch_cancel(world, event.target());
         }
         return Ok(BubbleControl::Allow);
     }
@@ -160,7 +160,7 @@ pub fn dispatch_gesture(
         crate::input::event::focus::apply_pointer_tap_focus(world, branch.focus_target());
     }
     multi_tap::observe_gesture(world, event, now_ms);
-    crate::input::event::drag_drop::observe_gesture(world, event);
+    crate::input::event::drag_drop::dispatch_gesture(world, event);
     runtime::initialize(world);
     if matches!(event, GestureEvent::Tap { .. })
         && let Err(error) = flush(world)

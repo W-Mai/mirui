@@ -21,6 +21,7 @@ pub struct AppConfig {
     text_layout_limits: TextLayoutLimits,
     text_layout_capacity: Option<TextLayoutCapacity>,
     motion_policy: MotionPolicy,
+    drag_drop: bool,
 }
 
 impl Default for AppConfig {
@@ -51,6 +52,7 @@ impl AppConfig {
             offscreen_pool_bytes: 0,
             path_capacity: PathStore::EMBEDDED_CAPACITY,
             motion_policy: MotionPolicy::Normal,
+            drag_drop: false,
         }
     }
 
@@ -62,6 +64,7 @@ impl AppConfig {
             path_capacity: PathStore::HOST_CAPACITY,
             text_layout_limits: TextLayoutLimits::HOST,
             offscreen_pool_bytes: Self::DESKTOP_OFFSCREEN_POOL_BYTES,
+            drag_drop: true,
             ..Self::mcu_standard()
         }
     }
@@ -112,6 +115,17 @@ impl AppConfig {
     #[cfg_attr(target_os = "none", inline(always))]
     pub const fn motion_policy(mut self, policy: MotionPolicy) -> Self {
         self.motion_policy = policy;
+        self
+    }
+
+    /// Eagerly install drag-and-drop tracking during app construction.
+    ///
+    /// Enabled by default in [`Self::desktop`]; disabled by default in
+    /// [`Self::mcu_standard`], where drag-and-drop still activates automatically
+    /// when a `Draggable`/`DropTarget` component or drag listener is registered.
+    #[cfg_attr(target_os = "none", inline(always))]
+    pub const fn drag_drop(mut self, enabled: bool) -> Self {
+        self.drag_drop = enabled;
         self
     }
 }
@@ -490,6 +504,9 @@ impl<B: Surface, F: ResolveRenderer<B>> AppBuilder<B, F> {
         let mut world = World::new();
         world.insert_resource(config.motion_policy);
         init_world_input_resources(&mut world);
+        if config.drag_drop {
+            crate::input::event::drag_drop::install(&mut world);
+        }
         init_world_surface_resources(
             &mut world,
             backend.display_info(),
@@ -568,11 +585,9 @@ fn init_world_input_resources(world: &mut World) {
     world.insert_resource(PointerCursor::default());
     world.insert_resource(crate::input::event::KeyboardState::default());
     world.insert_resource(crate::input::event::RawPointerCapture::default());
-    world.insert_resource(GestureSystem::default());
+    world.insert_resource(GestureSystem::core_only());
     world.insert_resource(MultiTapTracker::new());
     world.insert_resource(FocusState::default());
-    world.insert_resource(crate::input::event::drag_drop::DragDropState::default());
-    world.insert_resource(crate::input::event::drag_drop::DragDropSignal::default());
 }
 
 #[inline(never)]
@@ -610,7 +625,7 @@ fn init_world_ui_resources(
     world.insert_resource(crate::ui::IdMap::new());
     world.insert_resource(crate::ui::dirty::ExactDirtyRegions::default());
     world.insert_resource(crate::ui::render_system::LastDirtyRegions(
-        DirtyRegions::with_rect_capacity(render_system::DIRTY_PLAN_RECT_CAPACITY),
+        DirtyRegions::with_rects_only(render_system::DIRTY_PLAN_RECT_CAPACITY),
     ));
 }
 
