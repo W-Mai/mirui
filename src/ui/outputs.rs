@@ -3,6 +3,7 @@
 use core::cell::{Cell, Ref, RefCell, RefMut};
 
 use hashbrown::HashMap;
+use rustc_hash::FxBuildHasher;
 
 use crate::ecs::Entity;
 
@@ -105,7 +106,7 @@ pub(crate) enum OutputStoreError {
 /// Component-declared output dependencies invalidate their consumers according to the registered View's visual or layout policy.
 pub struct Outputs<T: Output> {
     storage: RefCell<T::Storage>,
-    records: RefCell<HashMap<Entity, OutputState<T::Record>>>,
+    records: RefCell<HashMap<Entity, OutputState<T::Record>, FxBuildHasher>>,
     next_publication: Cell<u64>,
     batch_depth: Cell<usize>,
     batch_id: Cell<u64>,
@@ -151,7 +152,7 @@ impl<T: Output> Outputs<T> {
     pub(crate) fn new(storage: T::Storage) -> Self {
         Self {
             storage: RefCell::new(storage),
-            records: RefCell::new(HashMap::new()),
+            records: RefCell::new(HashMap::default()),
             next_publication: Cell::new(1),
             batch_depth: Cell::new(0),
             batch_id: Cell::new(0),
@@ -408,7 +409,7 @@ impl<T: Output> Outputs<T> {
     }
 
     fn entry(
-        records: &mut HashMap<Entity, OutputState<T::Record>>,
+        records: &mut HashMap<Entity, OutputState<T::Record>, FxBuildHasher>,
         entity: Entity,
     ) -> Result<&mut OutputState<T::Record>, OutputStoreError> {
         if !records.contains_key(&entity) && records.len() == records.capacity() {

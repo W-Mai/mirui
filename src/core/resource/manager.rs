@@ -7,6 +7,7 @@ use core::cell::RefCell;
 use core::task::{Context, Poll};
 
 use hashbrown::HashSet;
+use rustc_hash::FxBuildHasher;
 
 use crate::core::cache::{HasSize, LruCache, MaxSize};
 use crate::core::reactive::Signal;
@@ -24,7 +25,7 @@ const DEFAULT_LOAD_CAPACITY: usize = 4;
 struct ProbeSidecar<T: HasProbe + 'static> {
     probes: LruCache<Cow<'static, str>, T::Meta>,
     fallback_meta: T::Meta,
-    failed_probes: HashSet<Cow<'static, str>>,
+    failed_probes: HashSet<Cow<'static, str>, FxBuildHasher>,
     revision: u64,
 }
 
@@ -297,7 +298,7 @@ impl<T: HasSize + HasProbe + 'static> ResourceManager<T> {
         let sidecar = ProbeSidecar::<T> {
             probes: LruCache::new(probes_budget),
             fallback_meta,
-            failed_probes: HashSet::new(),
+            failed_probes: HashSet::default(),
             revision: self.inner.borrow().revision_cell().get(),
         };
         *self.probe_sidecar.borrow_mut() = Some(Box::new(sidecar));

@@ -12,6 +12,7 @@ use crate::ui::outputs::{
 };
 use core::cell::Ref;
 use hashbrown::HashMap;
+use rustc_hash::FxBuildHasher;
 
 #[cfg(feature = "perf")]
 #[derive(Clone, Copy, Default)]
@@ -198,7 +199,7 @@ fn local_mapping_changed(state: OutputState<WidgetTextureRecord>, key: BufferKey
 
 #[doc(hidden)]
 pub struct WidgetTextureStorage {
-    textures: HashMap<Entity, TextureSlots>,
+    textures: HashMap<Entity, TextureSlots, FxBuildHasher>,
     budget: MemoryBudget,
     pub(crate) plan: Option<crate::ui::render_system::output_plan::TexturePlan>,
     deferred_workspace_trim: bool,
@@ -625,7 +626,7 @@ impl Outputs<WidgetTexture> {
     /// Reserve a byte budget for widget output pixels. Zero disables offscreen storage.
     pub fn with_budget(budget: usize) -> Self {
         Self::new(WidgetTextureStorage {
-            textures: HashMap::new(),
+            textures: HashMap::default(),
             budget: MemoryBudget::new(budget),
             plan: Some(Default::default()),
             deferred_workspace_trim: false,
