@@ -58,6 +58,7 @@ use layout_snapshot::{
 };
 #[cfg(test)]
 pub(crate) use paint::ScopedRenderer;
+pub(in crate::ui) use paint::draw_prepared_output_branch;
 use paint::prepare_offscreen;
 pub(crate) use paint::{
     PaintWalkScratch, acknowledge_rendered_outputs, count_nodes, prepare_paint_requests,

@@ -4,6 +4,7 @@ use crate::ecs::World;
 struct SampleOutput;
 
 impl private::OutputKind for SampleOutput {
+    type Driver = ();
     fn install(_: &mut World) {}
     fn reconcile(_: &World) {}
 }
@@ -160,7 +161,7 @@ fn publication_requires_prepared_inputs_and_success() {
     outputs.publish(source, 2, 2).unwrap();
     assert_eq!(*outputs.get(source).unwrap(), 30);
     assert!(outputs.state(source).unwrap().current.unwrap().version > first.version);
-    outputs.invalidate(source).unwrap();
+    assert!(outputs.invalidate(source));
     assert!(outputs.get(source).is_none());
     assert_eq!(*outputs.get(consumer).unwrap(), 20);
 }

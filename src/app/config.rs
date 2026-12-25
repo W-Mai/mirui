@@ -515,14 +515,12 @@ impl<B: Surface, F: ResolveRenderer<B>> AppBuilder<B, F> {
             backend.viewport(),
         );
         let fonts = fonts.unwrap_or_else(crate::render::font::default_font_manager);
-        init_world_ui_resources(
-            &mut world,
-            theme,
-            fonts,
-            layouts,
-            paths,
-            config.offscreen_pool_bytes,
-        );
+        init_world_ui_resources(&mut world, theme, fonts, layouts, paths);
+        if config.offscreen_pool_bytes > 0 {
+            world.insert_resource(Outputs::<WidgetTexture>::with_budget(
+                config.offscreen_pool_bytes,
+            ));
+        }
         init_world_clock(&mut world, clock);
         frame_rate::install(&mut world, fps_limit, sleep_ns);
         if let Some(limits) = events {
@@ -612,7 +610,6 @@ fn init_world_ui_resources(
     fonts: FontManager,
     layouts: TextLayoutCache,
     paths: PathStore,
-    offscreen_pool_bytes: usize,
 ) {
     world.insert_resource(ViewRegistry::base());
     world.insert_resource(ThemeCatalog::default());
@@ -621,7 +618,6 @@ fn init_world_ui_resources(
     world.insert_resource(Outputs::<TextGeometry>::with_text_layouts(layouts));
     world.insert_resource(paths);
     world.insert_resource(crate::core::i18n::I18n::default());
-    world.insert_resource(Outputs::<WidgetTexture>::with_budget(offscreen_pool_bytes));
     world.insert_resource(crate::ui::IdMap::new());
     world.insert_resource(crate::ui::dirty::ExactDirtyRegions::default());
     world.insert_resource(crate::ui::render_system::LastDirtyRegions(

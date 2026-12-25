@@ -290,7 +290,8 @@ fn prepared_query_remeasures_new_content_before_same_batch_preparation() {
     assert!(sample_calls(&app, entity) > calls);
     assert_eq!(
         prepared
-            .plan
+            .plan()
+            .unwrap()
             .measured_output_layout(entity)
             .unwrap()
             .local_bounds
@@ -325,9 +326,10 @@ fn completed_batch_recomputes_transformed_descendants_without_remeasuring_them()
         )
         .unwrap()
         .unwrap();
-        assert!(prepared.plan.batch_complete);
+        assert!(prepared.plan().unwrap().batch_complete);
         prepared
-            .plan
+            .plan()
+            .unwrap()
             .measured_output_layout(root)
             .unwrap()
             .local_bounds
@@ -622,7 +624,7 @@ fn measurement_failure_retains_successful_workspace_for_inline_fallback() {
             None,
             crate::ui::theme::WidgetState::Enabled,
         );
-        paint.set_workspace(&prepared.plan.workspace);
+        paint.set_workspace(&prepared.plan().unwrap().workspace);
         crate::ui::widgets::mirror::view().paint(&app.world, mirror, &mut paint);
         assert!(paint.error().is_none());
     }
@@ -1109,9 +1111,9 @@ fn failed_preparation_retries_in_the_same_batch_without_replaying_successes() {
         )
         .unwrap()
         .unwrap();
-        assert!(prepared.plan.batch_complete);
-        assert!(prepared.plan.ready(failed));
-        assert!(prepared.plan.ready(healthy));
+        assert!(prepared.plan().unwrap().batch_complete);
+        assert!(prepared.plan().unwrap().ready(failed));
+        assert!(prepared.plan().unwrap().ready(healthy));
         assert_eq!(output_version(&app.world, "healthy"), healthy_version);
     }
     assert_eq!(app.world.get::<RetryPaint>(failed).unwrap().calls.get(), 2);
@@ -1268,10 +1270,11 @@ fn warm_output_preparation_reuses_the_plan_and_pixel_slots_without_allocating() 
             )
             .unwrap()
             .unwrap();
-            assert_eq!(prepared.plan.admissions.capacity(), 0);
+            assert_eq!(prepared.plan().unwrap().admissions.capacity(), 0);
             assert!(
                 prepared
-                    .plan
+                    .plan()
+                    .unwrap()
                     .captures
                     .iter()
                     .all(|capture| capture.state == CaptureState::Ready)

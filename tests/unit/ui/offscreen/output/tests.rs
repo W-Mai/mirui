@@ -1009,3 +1009,35 @@ fn retained_output_is_written_once_per_batch() {
         );
     }
 }
+
+#[test]
+fn zero_budget_omits_widget_texture_outputs_until_consumer_demands_it() {
+    use crate::app::{App, AppConfig};
+    use crate::surface::framebuf::FramebufSurface;
+    use crate::ui::widgets::MirrorOf;
+
+    let mut app = App::builder(FramebufSurface::headless(32, 32))
+        .config(AppConfig::mcu_standard())
+        .build();
+    assert!(app.world.resource::<Outputs<WidgetTexture>>().is_none());
+
+    let root = app.spawn_root().id();
+    app.render().unwrap();
+    app.handle_memory_warning();
+    assert!(app.take_widget_output(root).unwrap().is_none());
+    assert!(app.world.resource::<Outputs<WidgetTexture>>().is_none());
+
+    #[crate::compose]
+    fn with_mirror() {
+        let source = crate::ui! {
+            View (width: 16, height: 16) {}
+        };
+        crate::ui! {
+            View (width: 16, height: 16) [MirrorOf::new(source)] {}
+        };
+    }
+
+    app.compose(root, with_mirror());
+    app.render().unwrap();
+    assert!(app.world.resource::<Outputs<WidgetTexture>>().is_some());
+}

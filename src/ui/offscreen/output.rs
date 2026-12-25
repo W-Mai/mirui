@@ -1,15 +1,21 @@
 use super::BufferKey;
 use crate::core::cache::HasSize;
 use crate::ecs::Entity;
+use crate::ecs::World;
 use crate::render::RenderError;
 use crate::render::budget::MemoryBudget;
+use crate::render::renderer::Renderer;
 use crate::render::texture::{ColorFormat, Texture};
 use crate::types::Rect;
+use crate::types::{Fixed, Transform, Transform3D};
+use crate::ui::layout::LayoutNode;
 use crate::ui::outputs::{
     HistoryOutput, Output, OutputState, Outputs,
     private::{HistoryKind, OutputKind},
     workspace::PaintWorkspace,
 };
+use crate::ui::render_system::output_plan::{PreparedTextures, TexturePlan};
+use crate::ui::view::SourceGeometry;
 use core::cell::Ref;
 use hashbrown::HashMap;
 use rustc_hash::FxBuildHasher;
@@ -479,7 +485,73 @@ impl WidgetTextureStorage {
     }
 }
 
+type PrepareTexturesFn = for<'a> fn(
+    &'a World,
+    &'a Outputs<WidgetTexture>,
+    &LayoutNode,
+    &[Entity],
+    &mut dyn Renderer,
+) -> Result<Option<PreparedTextures<'a>>, RenderError>;
+type MeasureForDirtyFn =
+    fn(&World, &Outputs<WidgetTexture>, &LayoutNode, &[Entity], Fixed) -> Option<TexturePlan>;
+type DrawPreparedOutputFn = fn(
+    &World,
+    &mut dyn Renderer,
+    &Rect,
+    &Rect,
+    u8,
+    Entity,
+    &Transform,
+    &Transform3D,
+) -> Result<bool, RenderError>;
+
+#[doc(hidden)]
+pub struct WidgetTextureDriver {
+    pub(in crate::ui) prepare: PrepareTexturesFn,
+    pub(in crate::ui) measure_for_dirty: MeasureForDirtyFn,
+    pub(in crate::ui) take_plan: fn(&Outputs<WidgetTexture>) -> Option<TexturePlan>,
+    pub(in crate::ui) return_plan: fn(&Outputs<WidgetTexture>, TexturePlan),
+    pub(in crate::ui) reconcile: fn(&Outputs<WidgetTexture>, &World),
+    pub(in crate::ui) invalidate_structure: fn(&Outputs<WidgetTexture>),
+    pub(in crate::ui) invalidate_geometry: fn(&Outputs<WidgetTexture>),
+    pub(in crate::ui) invalidate_measurements: fn(&Outputs<WidgetTexture>),
+    pub(in crate::ui) invalidate: fn(&Outputs<WidgetTexture>, Entity) -> bool,
+    pub(in crate::ui) take_texture:
+        fn(&Outputs<WidgetTexture>, Entity) -> Result<Option<WidgetTextureOwned>, RenderError>,
+    pub(in crate::ui) trim_memory: fn(&Outputs<WidgetTexture>),
+    pub(in crate::ui) begin_batch: fn(&Outputs<WidgetTexture>),
+    pub(in crate::ui) draw_prepared_output: DrawPreparedOutputFn,
+    pub(in crate::ui) has_requests: fn(&Outputs<WidgetTexture>) -> bool,
+    pub(in crate::ui) is_requested: fn(&Outputs<WidgetTexture>, Entity) -> bool,
+    pub(in crate::ui) local_paint_bounds: fn(&TexturePlan, usize, Rect) -> Option<Rect>,
+    pub(in crate::ui) output_layout: fn(&TexturePlan, Entity) -> Option<SourceGeometry>,
+    pub(in crate::ui) captured_paint_bounds: fn(&TexturePlan, usize, Rect) -> Option<Rect>,
+}
+
+pub(in crate::ui) static WIDGET_TEXTURE_DRIVER: WidgetTextureDriver = WidgetTextureDriver {
+    prepare: crate::ui::render_system::output_plan::prepare_driver,
+    measure_for_dirty: crate::ui::render_system::output_plan::measure_for_dirty_driver,
+    take_plan: Outputs::<WidgetTexture>::take_texture_plan,
+    return_plan: crate::ui::render_system::output_plan::return_plan_driver,
+    reconcile: super::reconcile_driver,
+    invalidate_structure: crate::ui::render_system::output_plan::invalidate_structure_driver,
+    invalidate_geometry: crate::ui::render_system::output_plan::invalidate_geometry_driver,
+    invalidate_measurements: crate::ui::render_system::output_plan::invalidate_measurements_driver,
+    invalidate: Outputs::<WidgetTexture>::invalidate_inner,
+    take_texture: Outputs::<WidgetTexture>::take_texture_impl,
+    trim_memory: Outputs::<WidgetTexture>::trim_memory_impl,
+    begin_batch: Outputs::<WidgetTexture>::begin_batch_records_inner,
+    draw_prepared_output: crate::ui::render_system::draw_prepared_output_branch,
+    has_requests: Outputs::<WidgetTexture>::has_requests_inner,
+    is_requested: Outputs::<WidgetTexture>::is_requested_inner,
+    local_paint_bounds: crate::ui::render_system::output_plan::local_paint_bounds_driver,
+    output_layout: crate::ui::render_system::output_plan::output_layout_driver,
+    captured_paint_bounds: crate::ui::render_system::output_plan::captured_paint_bounds_driver,
+};
+
 impl OutputKind for WidgetTexture {
+    type Driver = &'static WidgetTextureDriver;
+
     fn install(world: &mut crate::ecs::World) {
         if world.resource::<Outputs<Self>>().is_none() {
             world.insert_resource(Outputs::<Self>::default());
@@ -488,6 +560,22 @@ impl OutputKind for WidgetTexture {
 
     fn reconcile(world: &crate::ecs::World) {
         super::reconcile_texture_outputs(world);
+    }
+
+    fn begin_batch_records(outputs: &Outputs<Self>) {
+        (outputs.driver().begin_batch)(outputs);
+    }
+
+    fn invalidate_record(outputs: &Outputs<Self>, entity: Entity) -> bool {
+        (outputs.driver().invalidate)(outputs, entity)
+    }
+
+    fn has_requests(outputs: &Outputs<Self>) -> bool {
+        (outputs.driver().has_requests)(outputs)
+    }
+
+    fn is_requested(outputs: &Outputs<Self>, entity: Entity) -> bool {
+        (outputs.driver().is_requested)(outputs, entity)
     }
 }
 impl HistoryKind for WidgetTexture {}
@@ -521,6 +609,10 @@ impl Outputs<WidgetTexture> {
         &self,
         entity: Entity,
     ) -> Result<Option<WidgetTextureOwned>, RenderError> {
+        (self.driver().take_texture)(self, entity)
+    }
+
+    fn take_texture_impl(&self, entity: Entity) -> Result<Option<WidgetTextureOwned>, RenderError> {
         let Some(current) = self.independent_current(entity) else {
             return Ok(None);
         };
@@ -625,12 +717,15 @@ impl Outputs<WidgetTexture> {
     }
     /// Reserve a byte budget for widget output pixels. Zero disables offscreen storage.
     pub fn with_budget(budget: usize) -> Self {
-        Self::new(WidgetTextureStorage {
-            textures: HashMap::default(),
-            budget: MemoryBudget::new(budget),
-            plan: Some(Default::default()),
-            deferred_workspace_trim: false,
-        })
+        Self::with_driver(
+            WidgetTextureStorage {
+                textures: HashMap::default(),
+                budget: MemoryBudget::new(budget),
+                plan: Some(Default::default()),
+                deferred_workspace_trim: false,
+            },
+            &WIDGET_TEXTURE_DRIVER,
+        )
     }
 
     pub(crate) fn has_active_texture_plan(&self) -> bool {
@@ -979,6 +1074,10 @@ impl Outputs<WidgetTexture> {
     }
 
     pub(crate) fn trim_memory(&self) {
+        (self.driver().trim_memory)(self);
+    }
+
+    fn trim_memory_impl(&self) {
         let Some(mut storage) = self.try_storage_mut() else {
             return;
         };

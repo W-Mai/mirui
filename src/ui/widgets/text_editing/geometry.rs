@@ -101,9 +101,52 @@ type PreparedLayout =
     Result<Option<crate::text::TextLayoutHandle>, crate::ui::render_system::TextLayoutFailure>;
 
 pub(super) type PrepareLayout = fn(&TextEditing, &World, Entity, Rect) -> PreparedLayout;
+pub(super) type ApplyIntrinsic =
+    fn(&World, Entity, &crate::ui::Style, &mut crate::ui::layout::LayoutNode);
+
+pub(crate) fn apply_intrinsic(
+    world: &World,
+    entity: Entity,
+    style: &crate::ui::Style,
+    node: &mut crate::ui::layout::LayoutNode,
+) {
+    if let Some(editing) = world.get::<TextEditing>(entity) {
+        (editing.apply_intrinsic)(world, entity, style, node);
+    }
+}
+
+/// A single line input with no height of its own is as tall as its line and
+/// the padding above and below it, three pixels more than a field's inner line
+/// when that padding is left unwritten, so the line sits with room around it.
+pub(super) fn apply_input_intrinsic(
+    world: &World,
+    entity: Entity,
+    style: &crate::ui::Style,
+    node: &mut crate::ui::layout::LayoutNode,
+) {
+    let Some(input) = world.get::<crate::ui::widgets::TextInput>(entity) else {
+        return;
+    };
+    let typography = crate::ui::Typography::inherited(world, entity, style);
+    let Some(font) =
+        crate::render::font::resolve_or_default(world, typography.font_stack.primary())
+    else {
+        return;
+    };
+    let ppem = font.ppem_for(typography.font_size);
+    let rows = i32::from(input.lines.max(1));
+    let line = font.metrics(ppem).line_height * rows;
+    let pad = |side: Dimension| match side {
+        Dimension::Px(value) => value.max(Fixed::ZERO),
+        _ => Fixed::from_int(AUTO_HEIGHT_PADDING),
+    };
+    node.set_intrinsic_height(
+        line + pad(style.layout.padding.top) + pad(style.layout.padding.bottom),
+    );
+}
 
 pub(crate) fn prepare_layout(world: &World, entity: Entity, rect: Rect) -> PreparedLayout {
-    let Some(editing) = editor(world, entity) else {
+    let Some(editing) = world.get::<TextEditing>(entity) else {
         return Ok(None);
     };
     (editing.prepare)(editing, world, entity, rect)
@@ -115,6 +158,9 @@ pub(super) fn layout_editor(
     entity: Entity,
     rect: Rect,
 ) -> PreparedLayout {
+    if !editing.usable(world) {
+        return Ok(None);
+    }
     with_layout_request(editing, world, entity, rect, |fonts, request, key, _| {
         let outputs = world.resource::<Outputs<TextGeometry>>().unwrap();
         fonts

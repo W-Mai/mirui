@@ -216,13 +216,35 @@ struct State {
     unavailable: u8,
     committing: Option<(Entity, EditTarget)>,
 }
+pub(crate) struct TextInputDriver {
+    observe: fn(&World, &Service),
+    host_input: fn(&Service, &crate::input::event::input::InputEvent),
+    flush: fn(&mut World),
+    intercept_key: fn(&mut World, &Key) -> bool,
+    software_selected: fn(&Service) -> bool,
+    native_state: fn(&mut World, u8) -> Option<TextInputState>,
+    deliver_native: fn(&mut World, &TextInputEvent),
+}
+
+pub(crate) static TEXT_INPUT_DRIVER: TextInputDriver = TextInputDriver {
+    observe: observe_impl,
+    host_input: host_input_impl,
+    flush: flush_impl,
+    intercept_key: intercept_key_impl,
+    software_selected: software_selected_impl,
+    native_state: native_state_impl,
+    deliver_native: deliver_native_impl,
+};
+
 struct Service {
+    driver: &'static TextInputDriver,
     state: RefCell<State>,
     delivering: Cell<bool>,
 }
 impl Service {
     fn new(unavailable: u8) -> Self {
         Self {
+            driver: &TEXT_INPUT_DRIVER,
             state: RefCell::new(State {
                 mode: TextInputMode::Native,
                 generation: 0,
@@ -239,12 +261,15 @@ impl Service {
         }
     }
 }
+fn service_ref(world: &World) -> Option<&Service> {
+    world.resource::<Rc<Service>>().map(Rc::as_ref)
+}
 fn service(world: &World) -> Option<Rc<Service>> {
     world.resource::<Rc<Service>>().cloned()
 }
 
 fn enqueue(world: &mut World, request: Request) {
-    let Some(service) = service(world) else {
+    let Some(service) = service_ref(world) else {
         if !matches!(request, Request::Mode(TextInputMode::Native)) {
             crate::warn!(target: "mirui::input", "text-input request has no installed provider");
         }
@@ -268,9 +293,13 @@ fn focused(world: &World) -> Option<Entity> {
 
 /// Record invalidation without entering another callback while a dispatch snapshot is borrowed.
 pub(crate) fn observe(world: &World) {
-    let Some(service) = service(world) else {
+    let Some(service) = service_ref(world) else {
         return;
     };
+    (service.driver.observe)(world, service);
+}
+
+fn observe_impl(world: &World, service: &Service) {
     let mut state = service.state.borrow_mut();
     if let Some(active) = &mut state.active {
         active.invalid |= focused(world) != Some(active.entity)
@@ -283,10 +312,14 @@ pub(crate) fn observe(world: &World) {
 }
 
 pub(crate) fn host_input(world: &World, event: &crate::input::event::input::InputEvent) {
-    use crate::input::event::input::InputEvent;
-    let Some(service) = service(world) else {
+    let Some(service) = service_ref(world) else {
         return;
     };
+    (service.driver.host_input)(service, event);
+}
+
+fn host_input_impl(service: &Service, event: &crate::input::event::input::InputEvent) {
+    use crate::input::event::input::InputEvent;
     let (mask, unavailable) = match event {
         InputEvent::HostFocus { focused } => (1, !focused),
         InputEvent::HostVisibility { visible } => (2, !visible),
@@ -368,7 +401,7 @@ impl InterruptedEdit {
 
 #[cfg_attr(feature = "perf", crate::trace_fn("text_input.reconcile"))]
 fn reconcile(world: &mut World, service: &Service) {
-    observe(world);
+    observe_impl(world, service);
     let retired = {
         let mut state = service.state.borrow_mut();
         if state.active.as_ref().is_some_and(|active| active.invalid) {
@@ -422,7 +455,7 @@ fn reconcile(world: &mut World, service: &Service) {
 }
 
 fn deliver(world: &mut World, service: &Service, request: &Request) {
-    observe(world);
+    observe_impl(world, service);
     if let Request::Mode(mode) = request {
         let mut state = service.state.borrow_mut();
         if state.mode == *mode {
@@ -479,7 +512,7 @@ fn deliver(world: &mut World, service: &Service, request: &Request) {
                         .composition = active.composition.clone();
                     notice(world, active.entity, &CompositionStarted);
                 }
-                observe(world);
+                observe_impl(world, service);
                 if service
                     .state
                     .borrow()
@@ -540,8 +573,15 @@ fn deliver(world: &mut World, service: &Service, request: &Request) {
     }
 }
 
-#[cfg_attr(feature = "perf", crate::trace_fn("text_input.flush"))]
 pub(crate) fn flush(world: &mut World) {
+    let Some(driver) = service_ref(world).map(|service| service.driver) else {
+        return;
+    };
+    (driver.flush)(world);
+}
+
+#[cfg_attr(feature = "perf", crate::trace_fn("text_input.flush"))]
+fn flush_impl(world: &mut World) {
     let Some(service) = service(world) else {
         return;
     };
@@ -589,6 +629,13 @@ pub(crate) fn flush(world: &mut World) {
 }
 
 pub(crate) fn intercept_key(world: &mut World, key: &Key) -> bool {
+    let Some(driver) = service_ref(world).map(|service| service.driver) else {
+        return false;
+    };
+    (driver.intercept_key)(world, key)
+}
+
+fn intercept_key_impl(world: &mut World, key: &Key) -> bool {
     let Some(service) = service(world) else {
         return false;
     };
@@ -616,11 +663,15 @@ pub(crate) fn intercept_key(world: &mut World, key: &Key) -> bool {
 }
 
 pub(crate) fn software_selected(world: &World) -> bool {
-    service(world).is_some_and(|service| service.state.borrow().mode == TextInputMode::Software)
+    service_ref(world).is_some_and(|service| (service.driver.software_selected)(service))
+}
+
+fn software_selected_impl(service: &Service) -> bool {
+    service.state.borrow().mode == TextInputMode::Software
 }
 
 pub(crate) fn has_active_or_possible(world: &World) -> bool {
-    service(world).is_some()
+    service_ref(world).is_some()
         || world
             .storage::<TextEditing>()
             .is_some_and(|storage| !storage.is_empty())
@@ -629,16 +680,34 @@ pub(crate) fn has_active_or_possible(world: &World) -> bool {
             .is_some_and(|storage| !storage.is_empty())
 }
 
-#[cfg_attr(feature = "perf", crate::trace_fn("text_input.native_state"))]
+fn text_input_driver(world: &World) -> Option<&'static TextInputDriver> {
+    service_ref(world)
+        .map(|service| service.driver)
+        .or_else(|| {
+            world
+                .storage::<TextEditing>()
+                .and_then(|storage| storage.iter().next().map(|(_, editor)| editor.text_input))
+        })
+}
+
 pub(crate) fn native_state(world: &mut World, unavailable: u8) -> Option<TextInputState> {
+    let driver = text_input_driver(world).or_else(|| {
+        super::lifecycle::prepare(world);
+        text_input_driver(world)
+    })?;
+    (driver.native_state)(world, unavailable)
+}
+
+#[cfg_attr(feature = "perf", crate::trace_fn("text_input.native_state"))]
+fn native_state_impl(world: &mut World, unavailable: u8) -> Option<TextInputState> {
     super::lifecycle::prepare(world);
-    if service(world).is_none() {
+    if service_ref(world).is_none() {
         let entity = focused(world)?;
         EditorIdentity::capture(world, entity)?;
         world.insert_resource(Rc::new(Service::new(unavailable)));
     }
-    flush(world);
-    let service = service(world)?;
+    flush_impl(world);
+    let service = service_ref(world)?;
     let state = service.state.borrow();
     (state.mode == TextInputMode::Native)
         .then(|| state.active.as_ref().map(|active| active.state))
@@ -646,6 +715,13 @@ pub(crate) fn native_state(world: &mut World, unavailable: u8) -> Option<TextInp
 }
 
 pub(crate) fn deliver_native(world: &mut World, event: &TextInputEvent) {
+    let Some(driver) = service_ref(world).map(|service| service.driver) else {
+        return;
+    };
+    (driver.deliver_native)(world, event);
+}
+
+fn deliver_native_impl(world: &mut World, event: &TextInputEvent) {
     let Some(service) = service(world) else {
         return;
     };
@@ -656,7 +732,7 @@ pub(crate) fn deliver_native(world: &mut World, event: &TextInputEvent) {
 }
 
 pub(crate) fn accepts_commit(world: &World, entity: Entity) -> bool {
-    let Some(service) = service(world) else {
+    let Some(service) = service_ref(world) else {
         return true;
     };
     let state = service.state.borrow();

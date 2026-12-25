@@ -894,3 +894,63 @@ fn preedit_partial_and_full_frames_match_and_caret_tracks_display_layout() {
         );
     }
 }
+
+#[test]
+fn text_input_service_stays_absent_until_focused_and_preserves_pre_mount_unavailability() {
+    use crate::input::event::input::InputEvent;
+
+    let mut app = App::headless(160, 64);
+    let root = app.spawn_root().id();
+
+    // Bare app without editors never installs the text-input service.
+    host_input(&app.world, &InputEvent::HostFocus { focused: false });
+    observe(&app.world);
+    flush(&mut app.world);
+    assert!(!software_selected(&app.world));
+    assert!(native_state(&mut app.world, 1).is_none());
+    assert!(service_ref(&app.world).is_none());
+
+    // Mounting an editor does not eagerly create the service, so host focus
+    // lost before mount is still honored when the editor is later focused.
+    #[crate::compose]
+    fn bare_input() -> Entity {
+        ui! {
+            TextInput (width: 120)
+        }
+    }
+    let editor = app.compose(root, bare_input());
+    assert!(service_ref(&app.world).is_none());
+    app.render().unwrap();
+    // Auto-height intrinsic sizing still runs through the editor's hook.
+    assert!(
+        app.world
+            .get::<crate::ui::ComputedRect>(editor)
+            .unwrap()
+            .0
+            .h
+            > Fixed::ZERO,
+        "TextInput auto height should be sized through TextEditing"
+    );
+
+    app.world.resource_mut::<FocusState>().unwrap().focused = Some(editor);
+    // Still unavailable (host focus bit = 1): service is lazily created with
+    // unavailable = 1, so no native session activates until host focus returns.
+    assert!(native_state(&mut app.world, 1).is_none());
+    assert!(service_ref(&app.world).is_some());
+
+    host_input(&app.world, &InputEvent::HostFocus { focused: true });
+    assert!(native_state(&mut app.world, 0).is_some());
+}
+
+#[test]
+fn raw_text_editing_component_lazily_activates_native_state_via_driver() {
+    let mut app = App::headless(120, 48);
+    let root = app.spawn_root().id();
+    app.world.insert(root, TextEditing::default());
+    assert!(service_ref(&app.world).is_none());
+
+    app.world.resource_mut::<FocusState>().unwrap().focused = Some(root);
+    let state = native_state(&mut app.world, 0);
+    assert!(state.is_some());
+    assert!(service_ref(&app.world).is_some());
+}

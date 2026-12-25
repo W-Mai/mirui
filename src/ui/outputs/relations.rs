@@ -220,6 +220,12 @@ impl OutputRelations {
         }
     }
 
+    pub(crate) fn acknowledge_world(world: &World, consumers: &[Entity]) {
+        if let Some(relations) = world.resource::<Self>() {
+            relations.acknowledge(world, consumers);
+        }
+    }
+
     pub(crate) fn acknowledge(&self, world: &World, consumers: &[Entity]) {
         if consumers.is_empty() {
             return;

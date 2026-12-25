@@ -363,6 +363,7 @@ mod output_contracts {
         }
         struct Probe<const N: usize>;
         impl<const N: usize> crate::ui::outputs::private::OutputKind for Probe<N> {
+            type Driver = ();
             fn install(world: &mut World) {
                 world.resource_mut::<Calls>().unwrap().installed[N] += 1;
             }

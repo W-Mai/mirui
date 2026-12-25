@@ -65,14 +65,17 @@ fn presets_set_limits_without_reserving_their_maxima() {
         tracking_allocator::tracked_requests(|| drop(App::builder(surface).config(config).build()))
     };
     drop(App::headless(1, 1));
-    // Desktop preset enables eager drag-and-drop and the 64 MiB offscreen ledger
-    // (1 small metadata allocation, 0 pixels) without reserving path/text maxima.
+    // Desktop preset enables eager drag-and-drop and the 64 MiB offscreen
+    // resource + ledger (2 small metadata allocations, 0 pixels) without
+    // reserving path/text maxima.
     let dev = startup(DEVICE);
     let dev_with_dnd = startup(DEVICE.drag_drop(true));
     let desk = startup(DESKTOP);
+    let offscreen_metadata =
+        size_of::<mirui::ui::Outputs<mirui::ui::WidgetTexture>>() + size_of::<[usize; 8]>();
     assert!(dev.0 < dev_with_dnd.0);
-    assert_eq!(desk.0, dev_with_dnd.0 + 1);
-    assert!(desk.1 - dev_with_dnd.1 <= size_of::<[usize; 8]>());
+    assert_eq!(desk.0, dev_with_dnd.0 + 2);
+    assert!(desk.1 - dev_with_dnd.1 <= offscreen_metadata);
 
     let mut app = App::builder(FramebufSurface::headless(16, 16))
         .config(DEVICE)
@@ -216,10 +219,13 @@ fn offscreen_budget_does_not_reserve_pixel_storage_at_startup() {
     let disabled = build(AppConfig::default().offscreen_pool_budget(0));
     let small = build(AppConfig::default().offscreen_pool_budget(1));
     let large = build(AppConfig::default().offscreen_pool_budget(64 * 1024 * 1024));
-    // A nonzero budget creates one shared ledger. Neither size allocates pixels.
+    // A zero budget omits the offscreen output resource altogether; a nonzero
+    // budget creates the resource and shared ledger without reserving pixels.
+    let offscreen_metadata =
+        size_of::<mirui::ui::Outputs<mirui::ui::WidgetTexture>>() + size_of::<[usize; 8]>();
     assert_eq!(small, large);
-    assert_eq!(large.0, disabled.0 + 1);
-    assert!(large.1 - disabled.1 <= size_of::<[usize; 8]>());
+    assert_eq!(large.0, disabled.0 + 2);
+    assert!(large.1 - disabled.1 <= offscreen_metadata);
 }
 
 #[test]

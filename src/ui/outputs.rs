@@ -15,9 +15,41 @@ pub(crate) mod relations;
 pub(crate) mod workspace;
 
 pub(crate) mod private {
+    use super::{Output, Outputs};
+    use crate::ecs::Entity;
+
     pub trait OutputKind {
+        type Driver: Copy;
         fn install(world: &mut crate::ecs::World);
         fn reconcile(world: &crate::ecs::World);
+
+        fn begin_batch_records(outputs: &Outputs<Self>)
+        where
+            Self: Output + Sized,
+        {
+            outputs.begin_batch_records_inner();
+        }
+
+        fn invalidate_record(outputs: &Outputs<Self>, entity: Entity) -> bool
+        where
+            Self: Output + Sized,
+        {
+            outputs.invalidate_inner(entity)
+        }
+
+        fn has_requests(outputs: &Outputs<Self>) -> bool
+        where
+            Self: Output + Sized,
+        {
+            outputs.has_requests_inner()
+        }
+
+        fn is_requested(outputs: &Outputs<Self>, entity: Entity) -> bool
+        where
+            Self: Output + Sized,
+        {
+            outputs.is_requested_inner(entity)
+        }
     }
     pub trait HistoryKind {}
 }
@@ -105,6 +137,7 @@ pub(crate) enum OutputStoreError {
 /// Reads borrow the storage for the lifetime of the returned view. Missing or invalidated current data returns `None`; reads do not request production or allocate memory.
 /// Component-declared output dependencies invalidate their consumers according to the registered View's visual or layout policy.
 pub struct Outputs<T: Output> {
+    driver: T::Driver,
     storage: RefCell<T::Storage>,
     records: RefCell<HashMap<Entity, OutputState<T::Record>, FxBuildHasher>>,
     next_publication: Cell<u64>,
@@ -113,12 +146,24 @@ pub struct Outputs<T: Output> {
 }
 
 impl<T: Output> Outputs<T> {
+    pub(crate) fn driver(&self) -> T::Driver {
+        self.driver
+    }
+
     pub(crate) fn is_requested(&self, entity: Entity) -> bool {
+        T::is_requested(self, entity)
+    }
+
+    pub(crate) fn is_requested_inner(&self, entity: Entity) -> bool {
         self.state(entity)
             .is_some_and(|state| state.requests != 0 || state.history_requests != 0)
     }
 
     pub(crate) fn has_requests(&self) -> bool {
+        T::has_requests(self)
+    }
+
+    pub(crate) fn has_requests_inner(&self) -> bool {
         self.records
             .borrow()
             .values()
@@ -149,8 +194,9 @@ impl<T: Output> Outputs<T> {
         Ok(())
     }
 
-    pub(crate) fn new(storage: T::Storage) -> Self {
+    pub(crate) fn with_driver(storage: T::Storage, driver: T::Driver) -> Self {
         Self {
+            driver,
             storage: RefCell::new(storage),
             records: RefCell::new(HashMap::default()),
             next_publication: Cell::new(1),
@@ -310,13 +356,18 @@ impl<T: Output> Outputs<T> {
     }
 
     /// Hide current data before its writable payload is detached or its production fails.
-    pub(crate) fn invalidate(&self, entity: Entity) -> Option<OutputState<T::Record>> {
+    pub(crate) fn invalidate(&self, entity: Entity) -> bool {
+        T::invalidate_record(self, entity)
+    }
+
+    pub(crate) fn invalidate_inner(&self, entity: Entity) -> bool {
         let mut records = self.records.borrow_mut();
-        let state = records.get_mut(&entity)?;
-        let previous = *state;
+        let Some(state) = records.get_mut(&entity) else {
+            return false;
+        };
         state.current_available = false;
         state.published_in_batch = false;
-        Some(previous)
+        true
     }
 
     /// Clear incompatible or released payload records while preserving the entity's input and history demand.
@@ -366,6 +417,11 @@ impl<T: Output> Outputs<T> {
 
     /// Freeze history once for an outer production batch; nested rendering shares that history.
     pub(crate) fn begin_batch(&self) -> OutputBatch<'_, T> {
+        T::begin_batch_records(self);
+        OutputBatch { outputs: self }
+    }
+
+    pub(crate) fn begin_batch_records_inner(&self) {
         let depth = self.batch_depth.get();
         if depth == 0 {
             self.batch_id.set(self.batch_id.get().wrapping_add(1));
@@ -380,7 +436,6 @@ impl<T: Output> Outputs<T> {
             }
         }
         self.batch_depth.set(depth + 1);
-        OutputBatch { outputs: self }
     }
 
     pub(crate) fn batch_id(&self) -> u64 {
@@ -418,6 +473,12 @@ impl<T: Output> Outputs<T> {
             });
         }
         Ok(records.entry(entity).or_default())
+    }
+}
+
+impl<T: Output<Driver = ()>> Outputs<T> {
+    pub(crate) fn new(storage: T::Storage) -> Self {
+        Self::with_driver(storage, ())
     }
 }
 

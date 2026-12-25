@@ -64,9 +64,12 @@ impl TextSelection {
 #[mirui::native(opaque, component(builders))]
 #[derive(Clone)]
 pub struct TextEditing {
-    // Keep editor shaping reachable from editor construction. The layout
-    // pass also visits nodes without a registered View.
+    // Keep editor shaping, intrinsic sizing, and text-input session handling
+    // reachable from editor construction without pulling them into apps
+    // that never construct an editor.
     prepare: geometry::PrepareLayout,
+    apply_intrinsic: geometry::ApplyIntrinsic,
+    pub(crate) text_input: &'static crate::ui::text_input::TextInputDriver,
     local: Option<TextDocument>,
     document: model!(optional TextDocument),
     selection: TextSelection,
@@ -81,6 +84,8 @@ impl Default for TextEditing {
     fn default() -> Self {
         Self {
             prepare: geometry::layout_editor,
+            apply_intrinsic: geometry::apply_input_intrinsic,
+            text_input: &crate::ui::text_input::TEXT_INPUT_DRIVER,
             local: Some(TextDocument::new()),
             document: None,
             selection: TextSelection::default(),
@@ -98,6 +103,8 @@ impl TextEditing {
     pub fn new(document: <TextDocument as BindType>::Shared) -> Self {
         Self {
             prepare: geometry::layout_editor,
+            apply_intrinsic: geometry::apply_input_intrinsic,
+            text_input: &crate::ui::text_input::TEXT_INPUT_DRIVER,
             local: None,
             document: Some(document),
             selection: TextSelection::default(),

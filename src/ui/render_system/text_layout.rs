@@ -1,6 +1,6 @@
 use crate::ecs::{Entity, World};
 use crate::text::TextGeometry;
-use crate::types::{Dimension, Fixed, Rect, Transform, Transform3D};
+use crate::types::{Fixed, Rect, Transform, Transform3D};
 use crate::ui::geometry::widget_render_geometry;
 use crate::ui::layout::LayoutNode;
 use crate::ui::widgets::text::Text;
@@ -908,38 +908,13 @@ pub(super) fn visible_text_owner(world: &World, visible_entities: &[Entity], own
         && world.get::<Style>(entity).is_some()
 }
 
-/// A single line input with no height of its own is as tall as its line and
-/// the padding above and below it, three pixels more than a field's inner line
-/// when that padding is left unwritten, so the line sits with room around it.
 pub(super) fn apply_input_intrinsic(
     world: &World,
     entity: Entity,
     style: &Style,
     node: &mut LayoutNode,
 ) {
-    use ui::widgets::text_editing::geometry::AUTO_HEIGHT_PADDING;
-
-    if !world.has::<ui::widgets::TextInput>(entity) {
-        return;
-    }
-    let typography = ui::Typography::inherited(world, entity, style);
-    let Some(font) =
-        crate::render::font::resolve_or_default(world, typography.font_stack.primary())
-    else {
-        return;
-    };
-    let ppem = font.ppem_for(typography.font_size);
-    let rows = world
-        .get::<ui::widgets::TextInput>(entity)
-        .map_or(1, |input| i32::from(input.lines.max(1)));
-    let line = font.metrics(ppem).line_height * rows;
-    let pad = |side: Dimension| match side {
-        Dimension::Px(value) => value.max(Fixed::ZERO),
-        _ => Fixed::from_int(AUTO_HEIGHT_PADDING),
-    };
-    node.set_intrinsic_height(
-        line + pad(style.layout.padding.top) + pad(style.layout.padding.bottom),
-    );
+    ui::widgets::text_editing::geometry::apply_intrinsic(world, entity, style, node);
 }
 
 pub(super) fn apply_static_glyph_intrinsic(

@@ -252,6 +252,7 @@ mod output;
 #[cfg(feature = "perf")]
 pub(crate) use output::AdmissionTrace;
 pub(crate) use output::TextureBaseline;
+pub(in crate::ui) use output::{WIDGET_TEXTURE_DRIVER, WidgetTextureDriver};
 pub use output::{WidgetTexture, WidgetTextureOwned, WidgetTextureRead, WidgetTextureStorage};
 
 pub(crate) fn texture_requested(world: &World, entity: Entity) -> bool {
@@ -277,14 +278,18 @@ pub(crate) fn config(world: &World, entity: Entity) -> Option<OffscreenRender> {
 #[doc(hidden)]
 pub fn reconcile_texture_outputs(world: &World) {
     if let Some(outputs) = world.resource::<crate::ui::Outputs<WidgetTexture>>() {
-        outputs.reconcile_textures(
-            |entity| world.get::<OffscreenRender>(entity).is_some(),
-            |entity| {
-                !super::branch::is_hidden_in_tree(world, entity)
-                    && super::layers::AppLayers::is_mounted_or_unmanaged(world, entity)
-            },
-        );
+        (outputs.driver().reconcile)(outputs, world);
     }
+}
+
+pub(super) fn reconcile_driver(outputs: &crate::ui::Outputs<WidgetTexture>, world: &World) {
+    outputs.reconcile_textures(
+        |entity| world.get::<OffscreenRender>(entity).is_some(),
+        |entity| {
+            !super::branch::is_hidden_in_tree(world, entity)
+                && super::layers::AppLayers::is_mounted_or_unmanaged(world, entity)
+        },
+    );
 }
 
 #[cfg(test)]

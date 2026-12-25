@@ -78,6 +78,8 @@ impl Output for TextGeometry {
 }
 
 impl OutputKind for TextGeometry {
+    type Driver = ();
+
     fn install(world: &mut World) {
         if world.resource::<Outputs<Self>>().is_none() {
             world.insert_resource(Outputs::<Self>::new_text(TextLayoutLimits::default()));

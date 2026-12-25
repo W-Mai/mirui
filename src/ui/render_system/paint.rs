@@ -1036,10 +1036,9 @@ fn enter_node_content(
     }
     if output_plan.is_some_and(|plan| plan.ready(entity))
         && offscreen.is_some()
-        && draw_prepared_output_branch(
-            node,
+        && let Some(outputs) = world.resource::<Outputs<WidgetTexture>>()
+        && (outputs.driver().draw_prepared_output)(
             world,
-            idx,
             renderer,
             clip,
             &shifted_rect,
@@ -1047,10 +1046,9 @@ fn enter_node_content(
             entity,
             tf,
             tf_3d,
-            preparation,
-            output_plan,
         )?
     {
+        skip_subtree(node, idx, preparation, output_plan);
         return Ok(NodeStep::Done);
     }
 
@@ -1149,10 +1147,8 @@ fn enter_node_content(
 #[cold]
 #[inline(never)]
 #[allow(clippy::too_many_arguments)]
-fn draw_prepared_output_branch(
-    node: &LayoutNode,
+pub(in crate::ui) fn draw_prepared_output_branch(
     world: &World,
-    idx: &mut usize,
     renderer: &mut dyn Renderer,
     clip: &Rect,
     shifted_rect: &Rect,
@@ -1160,15 +1156,11 @@ fn draw_prepared_output_branch(
     entity: Entity,
     tf: &Transform,
     tf_3d: &Transform3D,
-    preparation: Option<&PreparedPaint>,
-    output_plan: Option<&output_plan::TexturePlan>,
 ) -> Result<bool, RenderError> {
     if !tf_3d.is_identity() {
         let mut scoped = ScopedRenderer::new(renderer, tf_3d, None);
         draw_prepared_output(
-            node,
             world,
-            idx,
             &mut scoped,
             clip,
             shifted_rect,
@@ -1176,14 +1168,10 @@ fn draw_prepared_output_branch(
             entity,
             tf,
             true,
-            preparation,
-            output_plan,
         )
     } else {
         draw_prepared_output(
-            node,
             world,
-            idx,
             renderer,
             clip,
             shifted_rect,
@@ -1191,8 +1179,6 @@ fn draw_prepared_output_branch(
             entity,
             tf,
             false,
-            preparation,
-            output_plan,
         )
     }
 }
@@ -1549,9 +1535,7 @@ pub(super) fn draw_output_subtree(
 
 #[allow(clippy::too_many_arguments)]
 fn draw_prepared_output(
-    node: &LayoutNode,
     world: &World,
-    idx: &mut usize,
     renderer: &mut dyn Renderer,
     clip: &Rect,
     shifted_rect: &Rect,
@@ -1559,8 +1543,6 @@ fn draw_prepared_output(
     entity: Entity,
     outer_tf: &Transform,
     projective: bool,
-    preparation: Option<&PreparedPaint>,
-    output_plan: Option<&output_plan::TexturePlan>,
 ) -> Result<bool, RenderError> {
     // Blit buffer back to the outer renderer through DrawCommand::Blit.
     // This is the only Canvas-style operation we need from outer; going
@@ -1616,7 +1598,6 @@ fn draw_prepared_output(
         };
         renderer.draw_request(&DrawRequest::new(&blit_cmd, *clip))?;
     }
-    skip_subtree(node, idx, preparation, output_plan);
     Ok(true)
 }
 
@@ -1704,12 +1685,14 @@ fn render_full_with(
         Fixed::ZERO,
         &Transform::IDENTITY,
         &Transform3D::IDENTITY,
-        prepared.as_ref().map(|prepared| &prepared.plan),
+        prepared
+            .as_ref()
+            .and_then(output_plan::PreparedTextures::plan),
         &requests,
         None,
         &mut scratch,
     )?;
-    output_plan::acknowledge(world, entities);
+    ui::outputs::relations::OutputRelations::acknowledge_world(world, entities);
     requests.commit();
     Ok(())
 }
@@ -1965,7 +1948,7 @@ pub(crate) fn render_regions_cached(
             prepared
                 .as_ref()
                 .and_then(Option::as_ref)
-                .map(|prepared| &prepared.plan),
+                .and_then(output_plan::PreparedTextures::plan),
             paint_scratch,
         )?;
     }
@@ -2066,7 +2049,7 @@ pub(crate) fn render_region_in_batch(
 
 pub(crate) fn acknowledge_rendered_outputs(world: &World) {
     if let Some(snapshot) = world.resource::<LayoutSnapshot>() {
-        output_plan::acknowledge(world, &snapshot.entities);
+        ui::outputs::relations::OutputRelations::acknowledge_world(world, &snapshot.entities);
     }
 }
 
@@ -2127,7 +2110,9 @@ fn render_region_with(
         requests,
         physical_clip,
         preparation,
-        prepared.as_ref().map(|prepared| &prepared.plan),
+        prepared
+            .as_ref()
+            .and_then(output_plan::PreparedTextures::plan),
         paint_scratch,
     )
 }

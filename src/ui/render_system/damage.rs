@@ -514,9 +514,7 @@ fn acknowledge_full_snapshot(
             }
         }
     }
-    let output_plan = world
-        .resource::<Outputs<WidgetTexture>>()
-        .and_then(Outputs::take_texture_plan);
+    let output_plan = output_plan::take_plan(world);
     let mut idx = 0;
     let mut has_transforms_or_clips = false;
     snapshot.node_rects.clear();

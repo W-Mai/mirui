@@ -107,8 +107,8 @@ fn geometry_clip(bounds: Rect, clip: Option<Rect>) -> Result<Option<Rect>, ()> {
     }
 }
 
-#[derive(Default)]
 pub(crate) struct TexturePlan {
+    driver: &'static crate::ui::offscreen::WidgetTextureDriver,
     graph: OutputGraph,
     captures: Vec<Capture>,
     nodes: Vec<NodeGeometry>,
@@ -127,6 +127,32 @@ pub(crate) struct TexturePlan {
     pub(crate) workspace: PaintWorkspace,
     pub(crate) target_workspace: PaintWorkspace,
     admissions: Vec<NativeAdmission>,
+}
+
+impl Default for TexturePlan {
+    fn default() -> Self {
+        Self {
+            driver: &crate::ui::offscreen::WIDGET_TEXTURE_DRIVER,
+            graph: OutputGraph::default(),
+            captures: Vec::new(),
+            nodes: Vec::new(),
+            damage_scan: None,
+            structure_valid: false,
+            relations_revision: 0,
+            output_scale: Fixed::ZERO,
+            geometry_valid: false,
+            geometry_ready: false,
+            workspace_bytes: 0,
+            batch: 0,
+            batch_complete: false,
+            root: None,
+            cycle_reported: false,
+            raster: None,
+            workspace: PaintWorkspace::default(),
+            target_workspace: PaintWorkspace::default(),
+            admissions: Vec::new(),
+        }
+    }
 }
 
 impl TexturePlan {
@@ -445,6 +471,10 @@ impl TexturePlan {
     }
 
     pub(super) fn output_layout(&self, entity: Entity) -> Option<SourceGeometry> {
+        (self.driver.output_layout)(self, entity)
+    }
+
+    fn output_layout_inner(&self, entity: Entity) -> Option<SourceGeometry> {
         self.geometry_valid.then_some(())?;
         self.measured_output_layout(entity)
     }
@@ -567,6 +597,10 @@ impl TexturePlan {
     }
 
     pub(super) fn local_paint_bounds(&self, position: usize, rect: Rect) -> Option<Rect> {
+        (self.driver.local_paint_bounds)(self, position, rect)
+    }
+
+    fn local_paint_bounds_inner(&self, position: usize, rect: Rect) -> Option<Rect> {
         self.geometry_valid.then_some(())?;
         self.measured_paint_bounds(position, rect)
     }
@@ -581,8 +615,12 @@ impl TexturePlan {
     }
 
     pub(super) fn captured_paint_bounds(&self, position: usize, rect: Rect) -> Option<Rect> {
+        (self.driver.captured_paint_bounds)(self, position, rect)
+    }
+
+    fn captured_paint_bounds_inner(&self, position: usize, rect: Rect) -> Option<Rect> {
         self.nodes.get(position)?.capture?;
-        self.local_paint_bounds(position, rect)
+        self.local_paint_bounds_inner(position, rect)
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -801,39 +839,84 @@ impl TexturePlan {
     }
 }
 
+pub(in crate::ui) fn local_paint_bounds_driver(
+    plan: &TexturePlan,
+    position: usize,
+    rect: Rect,
+) -> Option<Rect> {
+    plan.local_paint_bounds_inner(position, rect)
+}
+
+pub(in crate::ui) fn output_layout_driver(
+    plan: &TexturePlan,
+    entity: Entity,
+) -> Option<SourceGeometry> {
+    plan.output_layout_inner(entity)
+}
+
+pub(in crate::ui) fn captured_paint_bounds_driver(
+    plan: &TexturePlan,
+    position: usize,
+    rect: Rect,
+) -> Option<Rect> {
+    plan.captured_paint_bounds_inner(position, rect)
+}
+
 pub(super) fn measure_for_dirty(
     world: &World,
     tree: &LayoutNode,
     entities: &[Entity],
     output_scale: Fixed,
 ) -> Option<TexturePlan> {
-    if !super::super::offscreen::has_texture_requests(world)
+    let outputs = world.resource::<Outputs<WidgetTexture>>()?;
+    (outputs.driver().measure_for_dirty)(world, outputs, tree, entities, output_scale)
+}
+
+pub(in crate::ui) fn measure_for_dirty_driver(
+    world: &World,
+    outputs: &Outputs<WidgetTexture>,
+    tree: &LayoutNode,
+    entities: &[Entity],
+    output_scale: Fixed,
+) -> Option<TexturePlan> {
+    if !outputs.has_requests()
         && world
             .storage::<super::super::OffscreenRender>()
             .is_none_or(|storage| storage.is_empty())
     {
         return None;
     }
-    let mut plan = world
-        .resource::<Outputs<WidgetTexture>>()?
-        .take_texture_plan()?;
+    let mut plan = outputs.take_texture_plan()?;
     plan.measure(world, tree, entities, output_scale);
     Some(plan)
 }
 
+pub(super) fn take_plan(world: &World) -> Option<TexturePlan> {
+    let outputs = world.resource::<Outputs<WidgetTexture>>()?;
+    (outputs.driver().take_plan)(outputs)
+}
+
 pub(super) fn return_plan(world: &World, plan: Option<TexturePlan>) {
     if let Some(plan) = plan {
-        world
+        let outputs = world
             .resource::<Outputs<WidgetTexture>>()
-            .expect("output storage remains installed")
-            .put_texture_plan(plan);
+            .expect("output storage remains installed");
+        (outputs.driver().return_plan)(outputs, plan);
     }
 }
 
+pub(in crate::ui) fn return_plan_driver(outputs: &Outputs<WidgetTexture>, mut plan: TexturePlan) {
+    plan.admissions.clear();
+    outputs.put_texture_plan(plan);
+}
+
 pub(super) fn invalidate_geometry(world: &World) {
-    let Some(outputs) = world.resource::<Outputs<WidgetTexture>>() else {
-        return;
-    };
+    if let Some(outputs) = world.resource::<Outputs<WidgetTexture>>() {
+        (outputs.driver().invalidate_geometry)(outputs);
+    }
+}
+
+pub(in crate::ui) fn invalidate_geometry_driver(outputs: &Outputs<WidgetTexture>) {
     if let Some(mut plan) = outputs.take_texture_plan() {
         plan.invalidate_geometry();
         outputs.put_texture_plan(plan);
@@ -841,9 +924,12 @@ pub(super) fn invalidate_geometry(world: &World) {
 }
 
 pub(crate) fn invalidate_measurements(world: &World) {
-    let Some(outputs) = world.resource::<Outputs<WidgetTexture>>() else {
-        return;
-    };
+    if let Some(outputs) = world.resource::<Outputs<WidgetTexture>>() {
+        (outputs.driver().invalidate_measurements)(outputs);
+    }
+}
+
+pub(in crate::ui) fn invalidate_measurements_driver(outputs: &Outputs<WidgetTexture>) {
     if let Some(mut plan) = outputs.take_texture_plan() {
         plan.invalidate_measurements();
         outputs.put_texture_plan(plan);
@@ -851,25 +937,34 @@ pub(crate) fn invalidate_measurements(world: &World) {
 }
 
 pub(super) fn invalidate_structure(world: &World) {
-    let Some(outputs) = world.resource::<Outputs<WidgetTexture>>() else {
-        return;
-    };
+    if let Some(outputs) = world.resource::<Outputs<WidgetTexture>>() {
+        (outputs.driver().invalidate_structure)(outputs);
+    }
+}
+
+pub(in crate::ui) fn invalidate_structure_driver(outputs: &Outputs<WidgetTexture>) {
     if let Some(mut plan) = outputs.take_texture_plan() {
         plan.invalidate_structure();
         outputs.put_texture_plan(plan);
     }
 }
 
-pub(super) struct PreparedTextures<'a> {
+pub(crate) struct PreparedTextures<'a> {
     outputs: &'a Outputs<WidgetTexture>,
-    pub(super) plan: TexturePlan,
+    plan: Option<TexturePlan>,
+}
+
+impl PreparedTextures<'_> {
+    pub(super) fn plan(&self) -> Option<&TexturePlan> {
+        self.plan.as_ref()
+    }
 }
 
 impl Drop for PreparedTextures<'_> {
     fn drop(&mut self) {
-        self.plan.admissions.clear();
-        self.outputs
-            .put_texture_plan(core::mem::take(&mut self.plan));
+        if let Some(plan) = self.plan.take() {
+            (self.outputs.driver().return_plan)(self.outputs, plan);
+        }
     }
 }
 
@@ -898,7 +993,17 @@ pub(super) fn prepare<'a>(
     let Some(outputs) = world.resource::<Outputs<WidgetTexture>>() else {
         return Ok(None);
     };
-    if !super::super::offscreen::has_texture_requests(world)
+    (outputs.driver().prepare)(world, outputs, tree, entities, renderer)
+}
+
+pub(in crate::ui) fn prepare_driver<'a>(
+    world: &'a World,
+    outputs: &'a Outputs<WidgetTexture>,
+    tree: &LayoutNode,
+    entities: &[Entity],
+    renderer: &mut dyn Renderer,
+) -> Result<Option<PreparedTextures<'a>>, RenderError> {
+    if !outputs.has_requests()
         && world
             .storage::<super::super::OffscreenRender>()
             .is_none_or(|storage| storage.is_empty())
@@ -923,8 +1028,14 @@ fn prepare_active<'a>(
     let plan = outputs
         .take_texture_plan()
         .ok_or(RenderError::BackendFailure)?;
-    let mut prepared = PreparedTextures { outputs, plan };
-    let plan = &mut prepared.plan;
+    let mut prepared = PreparedTextures {
+        outputs,
+        plan: Some(plan),
+    };
+    let plan = prepared
+        .plan
+        .as_mut()
+        .expect("active prepared texture plan");
     let output_scale = renderer.output_scale();
     if plan.output_scale != output_scale {
         plan.invalidate_geometry();
@@ -1037,7 +1148,7 @@ fn prepare_active<'a>(
             CaptureState::Missing
         };
         if published {
-            acknowledge(
+            OutputRelations::acknowledge_world(
                 world,
                 &entities[plan.captures[id].start..plan.captures[id].end],
             );
@@ -1073,12 +1184,6 @@ fn node_at<'a>(
         })?;
     }
     Some(node)
-}
-
-pub(super) fn acknowledge(world: &World, entities: &[Entity]) {
-    if let Some(relations) = world.resource::<OutputRelations>() {
-        relations.acknowledge(world, entities);
-    }
 }
 
 #[cfg(test)]
