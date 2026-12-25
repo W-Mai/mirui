@@ -11,6 +11,11 @@ mod pixel_grid;
 pub(crate) mod scalar;
 pub(super) mod sdf;
 mod stack;
+pub mod static_bitmap;
+
+pub use static_bitmap::{
+    StaticBitmapFont, StaticBitmapFormat, StaticBitmapGlyph, StaticSparseGlyph,
+};
 
 use alloc::{borrow::Cow, boxed::Box, rc::Rc};
 
@@ -700,14 +705,38 @@ impl<P: FontProvider + ?Sized> textflow::shaping::GlyphSource for ProviderGlyphS
     }
 }
 
-/// A font resource with shared provider storage and logical pixel size.
+#[derive(Clone)]
+pub(super) enum FontProviderStorage {
+    Static(&'static dyn FontProvider),
+    Shared(Rc<dyn FontProvider>),
+}
+
+impl FontProviderStorage {
+    #[inline]
+    pub(super) fn provider(&self) -> &dyn FontProvider {
+        match self {
+            Self::Static(provider) => *provider,
+            Self::Shared(provider) => provider.as_ref(),
+        }
+    }
+
+    #[inline]
+    pub(super) fn storage_identity(&self) -> usize {
+        match self {
+            Self::Static(provider) => (*provider as *const dyn FontProvider as *const ()) as usize,
+            Self::Shared(provider) => Rc::as_ptr(provider) as *const () as usize,
+        }
+    }
+}
+
+/// A font resource with shared or static provider storage and logical pixel size.
 #[mirui::native(opaque(fields))]
 #[derive(Clone)]
 pub struct Font {
     pub family: Cow<'static, str>,
     pub size: u16,
     #[native(skip)]
-    pub provider: Rc<dyn FontProvider>,
+    provider: FontProviderStorage,
 }
 
 impl core::fmt::Debug for Font {
@@ -733,13 +762,62 @@ impl Default for Font {
         Self {
             family: Cow::Borrowed("default"),
             size: 8,
-            provider: Rc::new(provider),
+            provider: FontProviderStorage::Shared(Rc::new(provider)),
         }
     }
 }
 
 #[mirui::native]
 impl Font {
+    /// Builds a font backed by a shared runtime [`FontProvider`].
+    #[native(skip)]
+    pub fn from_provider(
+        family: impl Into<Cow<'static, str>>,
+        size: u16,
+        provider: Rc<dyn FontProvider>,
+    ) -> Self {
+        Self {
+            family: family.into(),
+            size: size.max(1),
+            provider: FontProviderStorage::Shared(provider),
+        }
+    }
+
+    /// Builds a zero-allocation font backed by a `'static` [`FontProvider`].
+    #[native(skip)]
+    pub const fn from_static_provider(
+        family: &'static str,
+        size: u16,
+        provider: &'static dyn FontProvider,
+    ) -> Self {
+        Self {
+            family: Cow::Borrowed(family),
+            size: if size == 0 { 1 } else { size },
+            provider: FontProviderStorage::Static(provider),
+        }
+    }
+
+    /// Builds a zero-allocation font backed by a Flash-resident [`StaticBitmapFont`].
+    #[native(skip)]
+    pub const fn from_static_bitmap(font: &'static StaticBitmapFont) -> Self {
+        Self {
+            family: Cow::Borrowed(font.family()),
+            size: font.design_ppem(),
+            provider: FontProviderStorage::Static(font),
+        }
+    }
+
+    /// Returns the underlying [`FontProvider`] backing this font handle.
+    #[native(skip)]
+    pub fn provider(&self) -> &dyn FontProvider {
+        self.provider.provider()
+    }
+
+    /// Stable storage pointer identity for cache keys and invalidation checks.
+    pub(crate) fn storage_identity(&self) -> usize {
+        self.provider.storage_identity()
+    }
+
     /// Derives a handle to the same underlying font face at a new logical pixel
     /// size in `O(1)` without re-parsing or duplicating glyph storage.
     ///
@@ -751,16 +829,16 @@ impl Font {
         Some(Self {
             family: self.family.clone(),
             size,
-            provider: Rc::clone(&self.provider),
+            provider: self.provider.clone(),
         })
     }
 
     pub fn face_id(&self) -> FontFaceId {
-        self.provider.face_id()
+        self.provider().face_id()
     }
 
     pub fn revision(&self) -> u64 {
-        self.provider.revision()
+        self.provider().revision()
     }
 
     #[cfg(any(
@@ -790,16 +868,16 @@ impl Font {
     }
 
     pub fn map_char(&self, ch: char) -> Option<GlyphId> {
-        self.provider.map_char(ch)
+        self.provider().map_char(ch)
     }
 
     pub fn glyph_advance(&self, glyph: GlyphId, ppem: u16) -> Option<Fixed> {
-        self.provider.glyph_advance(glyph, ppem)
+        self.provider().glyph_advance(glyph, ppem)
     }
 
     #[native(skip)]
     pub fn raster(&self, glyph: GlyphId, ppem: u16) -> Option<RasterGlyph<'_>> {
-        self.provider.raster(glyph, ppem, ppem)
+        self.provider().raster(glyph, ppem, ppem)
     }
 
     pub(crate) fn raster_for_output(
@@ -808,15 +886,15 @@ impl Font {
         layout_ppem: u16,
         output_ppem: u16,
     ) -> Option<RasterGlyph<'_>> {
-        self.provider.raster(glyph, layout_ppem, output_ppem)
+        self.provider().raster(glyph, layout_ppem, output_ppem)
     }
 
     #[native(skip)]
     pub fn glyph(&self, ch: char, requested_size: u16) -> Option<Glyph<'_>> {
         let glyph = self
-            .provider
+            .provider()
             .map_char(ch)
-            .or_else(|| self.provider.notdef_glyph())?;
+            .or_else(|| self.provider().notdef_glyph())?;
         self.glyph_by_id(glyph, requested_size)
     }
 
@@ -831,8 +909,8 @@ impl Font {
         requested_size: u16,
         output_ppem: u16,
     ) -> Option<Glyph<'_>> {
-        let advance = self.provider.glyph_advance(glyph, requested_size)?;
-        let raster = self.provider.raster(glyph, requested_size, output_ppem)?;
+        let advance = self.provider().glyph_advance(glyph, requested_size)?;
+        let raster = self.provider().raster(glyph, requested_size, output_ppem)?;
         let region = raster
             .region
             .unwrap_or_else(|| ::mirx::image::Region::new(0, 0, 0, 0).expect("empty glyph region"));
@@ -920,7 +998,7 @@ impl Font {
 
     /// Cheap metrics — no glyph touch.
     pub fn metrics(&self, requested_size: u16) -> FontMetrics {
-        self.provider.metrics(requested_size)
+        self.provider().metrics(requested_size)
     }
 
     pub(crate) fn line_origin_for_baseline(&self, baseline: Point) -> Point {
@@ -935,7 +1013,7 @@ impl Font {
     }
 
     pub fn covers(&self, cluster: &str) -> bool {
-        self.provider.covers(cluster)
+        self.provider().covers(cluster)
     }
 
     #[native(skip)]
@@ -945,11 +1023,11 @@ impl Font {
         request: &textflow::shaping::ShapeRequest<'_>,
         output: &mut [textflow::shaping::ShapedGlyph],
     ) -> Result<usize, textflow::shaping::ShapeError> {
-        self.provider.shape_into(ppem, request, output)
+        self.provider().shape_into(ppem, request, output)
     }
 
     pub fn supports_complex_shaping(&self) -> bool {
-        self.provider.supports_complex_shaping()
+        self.provider().supports_complex_shaping()
     }
 }
 
@@ -1061,7 +1139,7 @@ impl textflow::shaping::Typeface for FontTypeface<'_> {
         match self.shaping {
             crate::ui::widgets::ShapingPolicy::Simple => false,
             _ if self.supports_complex_shaping() => true,
-            _ => self.font.provider.has_kerning(),
+            _ => self.font.provider().has_kerning(),
         }
     }
 
@@ -1122,7 +1200,7 @@ impl crate::core::cache::HasSize for Font {
     // providers report their owned byte storage so byte-budgeted caches
     // account for dynamic fonts accurately.
     fn cache_size(&self) -> usize {
-        core::mem::size_of::<Self>() + self.provider.memory_bytes()
+        core::mem::size_of::<Self>() + self.provider().memory_bytes()
     }
 }
 

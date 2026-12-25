@@ -243,7 +243,7 @@ fn registered_token_overrides_fallback() {
         Font {
             family: "fake-heading".into(),
             size: 16,
-            provider: Font::default().provider,
+            ..Font::default()
         },
     );
     let f = mgr.resolve(FontToken::Heading.cache_key());
@@ -259,7 +259,7 @@ fn registering_default_key_overrides_bundled_font() {
         Font {
             family: "user-default".into(),
             size: 12,
-            provider: Font::default().provider,
+            ..Font::default()
         },
     );
     assert_eq!(
@@ -277,7 +277,7 @@ fn custom_token_resolves_when_registered() {
         Font {
             family: "brand-face".into(),
             size: 10,
-            provider: Font::default().provider,
+            ..Font::default()
         },
     );
     assert_eq!(mgr.resolve(token.cache_key()).family, "brand-face");
@@ -292,7 +292,7 @@ fn dynamic_custom_token_resolves_without_static_str() {
         Font {
             family: alloc::string::String::from("Module Display").into(),
             size: 14,
-            provider: Font::default().provider,
+            ..Font::default()
         },
     );
     assert_eq!(mgr.resolve(token.cache_key()).family, "Module Display");
@@ -440,7 +440,7 @@ fn glyph_falls_back_to_question_mark_outside_ascii() {
 fn default_font_borrows_shared_mirx_surface() {
     let font = Font::default();
     let cloned = font.clone();
-    assert!(Rc::ptr_eq(&font.provider, &cloned.provider));
+    assert_eq!(font.storage_identity(), cloned.storage_identity());
     let a = font.raster(font.map_char('A').unwrap(), 8).unwrap();
     let b = cloned.raster(cloned.map_char('B').unwrap(), 8).unwrap();
     assert_eq!(a.surface.samples().as_ptr(), b.surface.samples().as_ptr());
@@ -526,11 +526,7 @@ fn custom_provider_routes_through_backend() {
             }
         }
     }
-    let font = Font {
-        family: "all-x".into(),
-        size: 6,
-        provider: Rc::new(AllX),
-    };
+    let font = Font::from_provider("all-x", 6, Rc::new(AllX));
     assert_eq!(
         font.glyph('A', 16).unwrap().advance,
         crate::types::Fixed::from_int(6)
@@ -601,11 +597,7 @@ fn paragraph_language_reaches_the_font_adapter() {
         }
     }
 
-    let font = Font {
-        family: "language-probe".into(),
-        size: 8,
-        provider: Rc::new(LanguageProbe),
-    };
+    let font = Font::from_provider("language-probe", 8, Rc::new(LanguageProbe));
     let face = FontTypeface::new(&font, 8).with_language(Some("zh-Hans"));
     let request = textflow::shaping::ShapeRequest::new(
         "A",
@@ -695,11 +687,7 @@ fn simple_policy_bypasses_complex_shaping() {
         }
     }
 
-    let font = Font {
-        family: "complex-probe".into(),
-        size: 8,
-        provider: Rc::new(ComplexProbe),
-    };
+    let font = Font::from_provider("complex-probe", 8, Rc::new(ComplexProbe));
     let request = textflow::shaping::ShapeRequest::new(
         "A",
         0..1,

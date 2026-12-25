@@ -115,7 +115,7 @@ fn paint_borrows_native_sizes_and_reuses_one_override_per_face() {
     let font = paint.font(id).unwrap();
     assert_eq!(font.size, 14);
     assert_eq!(font.family, "Document");
-    assert!(Rc::ptr_eq(&font.provider, &native.primary().provider));
+    assert_eq!(font.storage_identity(), native.primary().storage_identity());
     let count = crate::test_support::tracked_allocations(|| {
         for _ in 0..4 {
             assert_eq!(paint.font(id).unwrap().size, 14);

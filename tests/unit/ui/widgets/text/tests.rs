@@ -224,14 +224,9 @@ fn static_run_typed_roles_refetch_resources_and_borrow_glyphs_without_allocating
         ),
     ] {
         let fonts = default_font_manager();
-        fonts.add_static(
-            FontToken::Heading,
-            Font {
-                family: family.into(),
-                size,
-                provider: Font::default().provider,
-            },
-        );
+        let mut font = Font::default().with_size(size).unwrap();
+        font.family = family.into();
+        fonts.add_static(FontToken::Heading, font);
         // Prepare the existing font cache before checking the typed paint adapter.
         fonts.prefetch(FontToken::Heading.cache_key());
         world.insert_resource(fonts);

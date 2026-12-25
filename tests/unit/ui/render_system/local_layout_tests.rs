@@ -843,7 +843,7 @@ fn incremental_text_inputs_reuse_arenas_and_reflow_at_changed_width() {
 fn retained_inputs_check_provider_revision_without_manager_replacement() {
     use crate::render::font::{Font, FontFaceId, FontMetrics, FontProvider, GlyphId, RasterGlyph};
     struct ChangingFont {
-        base: Rc<dyn FontProvider>,
+        base: Font,
         revision: Rc<Cell<u64>>,
     }
     impl FontProvider for ChangingFont {
@@ -860,7 +860,7 @@ fn retained_inputs_check_provider_revision_without_manager_replacement() {
             self.base.glyph_advance(glyph, ppem)
         }
         fn raster(&self, glyph: GlyphId, layout: u16, output: u16) -> Option<RasterGlyph<'_>> {
-            self.base.raster(glyph, layout, output)
+            self.base.raster_for_output(glyph, layout, output)
         }
         fn metrics(&self, ppem: u16) -> FontMetrics {
             let mut metrics = self.base.metrics(ppem);
@@ -869,11 +869,15 @@ fn retained_inputs_check_provider_revision_without_manager_replacement() {
         }
     }
     let revision = Rc::new(Cell::new(0));
-    let mut font = Font::default();
-    font.provider = Rc::new(ChangingFont {
-        base: font.provider,
-        revision: revision.clone(),
-    });
+    let base = Font::default();
+    let font = Font::from_provider(
+        base.family.clone(),
+        base.size,
+        Rc::new(ChangingFont {
+            base,
+            revision: revision.clone(),
+        }),
+    );
     let fonts = crate::render::font::FontManager::new(crate::core::cache::MaxSize::Unbound, font);
     let mut app = App::headless(120, 90);
     app.set_fonts(fonts);

@@ -49,7 +49,7 @@ fn original_fonts_produce_only_visible_glyphs_and_original_caret_offsets() {
             layout
                 .glyphs()
                 .iter()
-                .all(|glyph| glyph.glyph_id() != font.provider.notdef_glyph().unwrap())
+                .all(|glyph| glyph.glyph_id() != font.provider().notdef_glyph().unwrap())
         );
         assert_eq!(layout.lines()[0].advance(), i32::from(size) * 128);
         assert_eq!(layout.lines()[1].advance(), 0);

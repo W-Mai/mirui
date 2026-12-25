@@ -114,11 +114,7 @@ fn input_fixture(
     let fonts = crate::render::font::default_font_manager();
     fonts.add_static(
         FontToken::Default.cache_key(),
-        Font {
-            family: "proportional".into(),
-            size: 12,
-            provider: Rc::new(ProportionalFace),
-        },
+        Font::from_provider("proportional", 12, Rc::new(ProportionalFace)),
     );
     world.insert_resource(fonts);
     let entity = world.spawn_empty();

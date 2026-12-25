@@ -1244,11 +1244,7 @@ fn font_manager_replacement_refreshes_input_layout_in_a_dirty_frame() {
         let fonts = default_font_manager();
         fonts.add_static(
             FontToken::Default.cache_key(),
-            Font {
-                family: "input-metrics".into(),
-                size,
-                provider: provider.clone(),
-            },
+            Font::from_provider("input-metrics", size, provider.clone()),
         );
         fonts
     };

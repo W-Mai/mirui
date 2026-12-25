@@ -2,7 +2,9 @@
 
 use alloc::rc::Rc;
 
-use super::{Font, FontFaceId, FontMetrics, FontProvider, GlyphId, RasterGlyph};
+use super::{
+    Font, FontFaceId, FontMetrics, FontProvider, FontProviderStorage, GlyphId, RasterGlyph,
+};
 use crate::types::Fixed;
 
 /// Wraps a face whose glyphs are drawn on a grid of `step` pixels per em.
@@ -11,7 +13,7 @@ use crate::types::Fixed;
 /// down and nothing below one step, so a strike baked at that multiple draws
 /// each font pixel as a whole block instead of resampling it.
 struct PixelGrid {
-    inner: Rc<dyn FontProvider>,
+    inner: FontProviderStorage,
     step: u16,
 }
 
@@ -23,11 +25,11 @@ fn snap(step: u16, ppem: u16) -> u16 {
 
 impl FontProvider for PixelGrid {
     fn face_id(&self) -> FontFaceId {
-        self.inner.face_id()
+        self.inner.provider().face_id()
     }
 
     fn revision(&self) -> u64 {
-        self.inner.revision()
+        self.inner.provider().revision()
     }
 
     fn snap_ppem(&self, ppem: u16) -> u16 {
@@ -35,11 +37,13 @@ impl FontProvider for PixelGrid {
     }
 
     fn map_char(&self, ch: char) -> Option<GlyphId> {
-        self.inner.map_char(ch)
+        self.inner.provider().map_char(ch)
     }
 
     fn glyph_advance(&self, glyph: GlyphId, ppem: u16) -> Option<Fixed> {
-        self.inner.glyph_advance(glyph, snap(self.step, ppem))
+        self.inner
+            .provider()
+            .glyph_advance(glyph, snap(self.step, ppem))
     }
 
     fn raster(
@@ -51,35 +55,41 @@ impl FontProvider for PixelGrid {
         let layout = snap(self.step, layout_ppem);
         let output = u32::from(output_ppem) * u32::from(layout) / u32::from(layout_ppem.max(1));
         let output = snap(self.step, u16::try_from(output).unwrap_or(u16::MAX));
-        self.inner.raster(glyph, layout, output)
+        self.inner.provider().raster(glyph, layout, output)
     }
 
     fn metrics(&self, ppem: u16) -> FontMetrics {
-        self.inner.metrics(snap(self.step, ppem))
+        self.inner.provider().metrics(snap(self.step, ppem))
     }
 
     fn notdef_glyph(&self) -> Option<GlyphId> {
-        self.inner.notdef_glyph()
+        self.inner.provider().notdef_glyph()
     }
 
     fn pair_kerning(&self, left: GlyphId, right: GlyphId, ppem: u16) -> Fixed {
-        self.inner.pair_kerning(left, right, snap(self.step, ppem))
+        self.inner
+            .provider()
+            .pair_kerning(left, right, snap(self.step, ppem))
     }
 
     fn shaping_data(&self) -> Option<&[u8]> {
-        self.inner.shaping_data()
+        self.inner.provider().shaping_data()
     }
 
     fn supports_complex_shaping(&self) -> bool {
-        self.inner.supports_complex_shaping()
+        self.inner.provider().supports_complex_shaping()
     }
 
     fn has_kerning(&self) -> bool {
-        self.inner.has_kerning()
+        self.inner.provider().has_kerning()
+    }
+
+    fn memory_bytes(&self) -> usize {
+        self.inner.provider().memory_bytes()
     }
 
     fn covers(&self, cluster: &str) -> bool {
-        self.inner.covers(cluster)
+        self.inner.provider().covers(cluster)
     }
 
     fn shape_into(
@@ -89,6 +99,7 @@ impl FontProvider for PixelGrid {
         output: &mut [textflow::shaping::ShapedGlyph],
     ) -> Result<usize, textflow::shaping::ShapeError> {
         self.inner
+            .provider()
             .shape_into(snap(self.step, ppem), request, output)
     }
 }
@@ -101,17 +112,17 @@ impl Font {
     pub fn with_pixel_grid(mut self, step: u16) -> Self {
         let step = step.max(1);
         self.size = snap(step, self.size);
-        self.provider = Rc::new(PixelGrid {
+        self.provider = FontProviderStorage::Shared(Rc::new(PixelGrid {
             inner: self.provider,
             step,
-        });
+        }));
         self
     }
 
     /// The size this face lays out and draws a text that asks for
     /// `requested`, or for its own size when the text names none.
     pub fn ppem_for(&self, requested: Option<u16>) -> u16 {
-        self.provider
+        self.provider()
             .snap_ppem(requested.unwrap_or(self.size).max(1))
             .max(1)
     }

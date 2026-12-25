@@ -603,14 +603,10 @@ fn font_stack_falls_back_at_cluster_boundaries() {
     static FALLBACKS: [FontToken; 1] = [FontToken::custom("cjk")];
 
     let mut world = world();
-    world.resource::<FontManager>().unwrap().add_static(
-        "cjk",
-        Font {
-            family: "cjk".into(),
-            size: 10,
-            provider: Rc::new(CjkFace),
-        },
-    );
+    world
+        .resource::<FontManager>()
+        .unwrap()
+        .add_static("cjk", Font::from_provider("cjk", 10, Rc::new(CjkFace)));
     let root = spawn(
         &mut world,
         None,
@@ -700,14 +696,14 @@ fn inherited_font_size_drives_intrinsic_measurement() {
     let mut world = world();
     world.resource::<FontManager>().unwrap().add_static(
         "scalable",
-        Font {
-            family: "scalable".into(),
-            size: 8,
-            provider: Rc::new(PpemFace {
+        Font::from_provider(
+            "scalable",
+            8,
+            Rc::new(PpemFace {
                 id: 10,
                 character: 'A',
             }),
-        },
+        ),
     );
     let root = spawn(
         &mut world,
@@ -756,11 +752,7 @@ fn fallback_faces_share_the_paragraph_ppem() {
     ] {
         world.resource::<FontManager>().unwrap().add_static(
             token,
-            Font {
-                family: family.into(),
-                size,
-                provider: Rc::new(PpemFace { id, character }),
-            },
+            Font::from_provider(family, size, Rc::new(PpemFace { id, character })),
         );
     }
     let root = spawn(

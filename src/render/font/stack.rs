@@ -148,7 +148,7 @@ impl ResolvedFontStack {
         for font in self.fonts[..self.len].iter().filter_map(Option::as_ref) {
             write(&font.face_id().value().to_le_bytes());
             write(&font.revision().to_le_bytes());
-            let storage = Rc::as_ptr(&font.provider) as *const () as usize as u64;
+            let storage = font.storage_identity() as u64;
             write(&storage.to_le_bytes());
         }
         fingerprint

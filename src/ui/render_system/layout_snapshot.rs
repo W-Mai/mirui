@@ -1885,7 +1885,7 @@ impl FontInputs {
                     font.face_id().value(),
                     font.revision(),
                     font.size,
-                    alloc::rc::Rc::as_ptr(&font.provider) as *const () as usize,
+                    font.storage_identity(),
                 )
                     .hash(&mut hash);
                 providers = providers.wrapping_add(hash.finish());

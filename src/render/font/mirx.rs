@@ -1007,11 +1007,7 @@ impl Font {
         } else {
             Rc::new(OwnedMirxFontProvider::from_mirx(bytes, limits)?)
         };
-        Ok(Self {
-            family: family.into(),
-            size,
-            provider,
-        })
+        Ok(Self::from_provider(family, size, provider))
     }
 
     /// Opens one standalone MIRX font payload using target-default payload limits.
@@ -1050,11 +1046,7 @@ impl Font {
         } else {
             Rc::new(OwnedMirxFontProvider::from_payload(payload, limits)?)
         };
-        Ok(Self {
-            family: family.into(),
-            size,
-            provider,
-        })
+        Ok(Self::from_provider(family, size, provider))
     }
 
     /// Reconstructs encoded MIRX surfaces into caller-owned storage.
@@ -1070,11 +1062,7 @@ impl Font {
             return Err(MirxFontError::InvalidSize);
         }
         let provider = MirxFontProvider::from_mirx_with_storage(bytes, limits, storage)?;
-        Ok(Self {
-            family: family.into(),
-            size,
-            provider: Rc::new(provider),
-        })
+        Ok(Self::from_provider(family, size, Rc::new(provider)))
     }
 }
 

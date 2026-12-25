@@ -111,10 +111,7 @@ fn glyph_run_uses_layout_origins_instead_of_remeasuring_text() {
 fn scaled_glyphs_keep_their_fractional_layout_spacing() {
     // The builtin face has an 8 px strike; drawing it at 12 px scales
     // every texel by 1.5, and the second copy sits 10.5 px along.
-    let font = Font {
-        size: 12,
-        ..Font::default()
-    };
+    let font = Font::default().with_size(12).unwrap();
     let glyph = font.map_char('I').unwrap();
     let glyphs = [
         textflow::shaping::PositionedGlyph::new(glyph, textflow::shaping::FlowPoint { x: 0, y: 0 }),
@@ -256,11 +253,7 @@ fn posed_glyph_run_uses_each_glyph_tangent() {
 
 #[test]
 fn posed_native_atlas_bitmap_uses_the_coverage_path() {
-    let font = Font {
-        family: "atlas-bitmap".into(),
-        size: 8,
-        provider: Rc::new(AtlasBitmapProvider),
-    };
+    let font = Font::from_provider("atlas-bitmap", 8, Rc::new(AtlasBitmapProvider));
     let glyphs = [textflow::shaping::PositionedGlyph::new(
         GlyphId::new(1),
         textflow::shaping::FlowPoint { x: 0, y: 0 },
@@ -576,11 +569,7 @@ fn viewport_scale_changes_only_output_representation_selection() {
         glyph_size: glyph_size.clone(),
         metric_size: metric_size.clone(),
     };
-    let font = Font {
-        family: "recording".into(),
-        size: 16,
-        provider: Rc::new(provider),
-    };
+    let font = Font::from_provider("recording", 16, Rc::new(provider));
     let mut buf = vec![0u8; 64 * 64 * 4];
     let tex = Texture::new(&mut buf, 64, 64, ColorFormat::RGBA8888).expect("valid pixel storage");
     let mut backend = SwRenderer::new(tex);
@@ -657,11 +646,7 @@ impl FontProvider for SizedRasterProvider {
 
 #[test]
 fn target_size_advance_is_not_scaled_by_the_raster_representation() {
-    let font = Font {
-        family: "sized-raster".into(),
-        size: 8,
-        provider: Rc::new(SizedRasterProvider),
-    };
+    let font = Font::from_provider("sized-raster", 8, Rc::new(SizedRasterProvider));
     let mut buf = vec![0u8; 12 * 2 * 4];
     let tex = Texture::new(&mut buf, 12, 2, ColorFormat::RGBA8888).expect("valid pixel storage");
     let mut backend = SwRenderer::new(tex);

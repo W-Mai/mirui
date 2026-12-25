@@ -522,13 +522,9 @@ fn mirx_providers_report_complex_shaping_kerning_and_fast_owned_cmap() {
     assert!(owned_ui.index.cmap(&tampered).is_none());
 
     // 4. FontTypeface respects ShapingPolicy and PixelGrid propagates has_kerning.
-    let plain_font = Font {
-        family: Cow::Borrowed("plain"),
-        size: 16,
-        provider: Rc::new(plain),
-    };
+    let plain_font = Font::from_provider(Cow::Borrowed("plain"), 16, Rc::new(plain));
     let grid_font = plain_font.clone().with_pixel_grid(8);
-    assert!(!grid_font.provider.has_kerning());
+    assert!(!grid_font.provider().has_kerning());
 
     let auto_tf = super::super::FontTypeface::new(&plain_font, 16);
     assert!(!auto_tf.supports_complex_shaping());
