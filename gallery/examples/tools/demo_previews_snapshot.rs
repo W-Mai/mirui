@@ -580,7 +580,7 @@ fn main() {
             let dark = snapshot_render::capture(
                 viewport,
                 true,
-                |surface| gallery::demo_builder(demo.slug, surface),
+                |surface| gallery::demo_app(demo.slug, surface),
                 |app| setup(app, Some(true)),
                 demo.slug,
             );
@@ -588,7 +588,7 @@ fn main() {
                 snapshot_render::capture(
                     viewport,
                     true,
-                    |surface| gallery::demo_builder(demo.slug, surface),
+                    |surface| gallery::demo_app(demo.slug, surface),
                     |app| setup(app, Some(false)),
                     demo.slug,
                 )
@@ -603,7 +603,7 @@ fn main() {
                 &output.join(format!("{}.png", demo.slug)),
                 viewport,
                 true,
-                |surface| gallery::demo_builder(demo.slug, surface),
+                |surface| gallery::demo_app(demo.slug, surface),
                 |app| setup(app, None),
             );
         }

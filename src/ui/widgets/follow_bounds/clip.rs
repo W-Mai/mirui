@@ -43,8 +43,8 @@ pub(crate) fn enter(
     world: &World,
     entity: Entity,
     rect: Rect,
-    affine: Transform,
-    projective: Transform3D,
+    affine: &Transform,
+    projective: &Transform3D,
     renderer: &mut dyn Renderer,
     clip: Rect,
 ) -> Result<ClipOutcome, RenderError> {
@@ -63,7 +63,7 @@ pub(crate) fn enter(
         return Ok(ClipOutcome::Skip);
     };
     let global = placement(global_rect, global_affine, global_projective);
-    let local = placement(rect, affine, projective);
+    let local = placement(rect, *affine, *projective);
     let screen_to_target = if local == global {
         Transform3D::IDENTITY
     } else {
@@ -127,7 +127,7 @@ pub(crate) fn draw(
     body: impl FnOnce(&mut dyn Renderer, Rect) -> Result<(), RenderError>,
 ) -> Result<(), RenderError> {
     let ClipOutcome::Enter { clip, pushed_clip } =
-        enter(world, entity, rect, affine, projective, renderer, clip)?
+        enter(world, entity, rect, &affine, &projective, renderer, clip)?
     else {
         return Ok(());
     };

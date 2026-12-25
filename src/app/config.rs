@@ -207,6 +207,38 @@ impl<B: Surface, F: RendererFactory<B>> ResolveRenderer<B> for ExplicitRenderer<
     }
 }
 
+/// Internal marker for an [`AppBuilder`] that installs the default font manager.
+#[doc(hidden)]
+pub struct UseDefaultFonts;
+
+/// Internal wrapper for an explicitly supplied [`FontManager`] on [`AppBuilder`].
+#[doc(hidden)]
+pub struct ExplicitFonts(pub(crate) FontManager);
+
+impl sealed::Sealed for UseDefaultFonts {}
+impl sealed::Sealed for ExplicitFonts {}
+
+/// Internal resolution trait turning [`AppBuilder`]'s font selection into a concrete
+/// [`FontManager`].
+#[doc(hidden)]
+pub trait ResolveFonts: sealed::Sealed {
+    fn resolve(self) -> FontManager;
+}
+
+impl ResolveFonts for UseDefaultFonts {
+    #[inline(always)]
+    fn resolve(self) -> FontManager {
+        crate::render::font::default_font_manager()
+    }
+}
+
+impl ResolveFonts for ExplicitFonts {
+    #[inline(always)]
+    fn resolve(self) -> FontManager {
+        self.0
+    }
+}
+
 #[derive(Clone, Copy)]
 enum ClockSelection {
     Auto,
@@ -222,12 +254,12 @@ enum ClockSelection {
 /// and wires a monotonic clock automatically when a platform time source is
 /// available.
 #[must_use = "call build or try_build to construct the app"]
-pub struct AppBuilder<B: Surface, F = UseDefaultRenderer> {
+pub struct AppBuilder<B: Surface, F = UseDefaultRenderer, M = UseDefaultFonts> {
     backend: B,
     factory: F,
     config: AppConfig,
     text_engine: Option<TextEngine>,
-    fonts: Option<FontManager>,
+    fonts: M,
     theme: Option<Theme>,
     clock: ClockSelection,
     fps_limit: FpsLimit,
@@ -255,7 +287,7 @@ impl<B: Surface> App<B> {
             factory: UseDefaultRenderer,
             config: AppConfig::default(),
             text_engine: None,
-            fonts: None,
+            fonts: UseDefaultFonts,
             theme: None,
             clock: ClockSelection::Auto,
             fps_limit: FpsLimit::unlimited(),
@@ -266,10 +298,13 @@ impl<B: Surface> App<B> {
     }
 }
 
-impl<B: Surface, F> AppBuilder<B, F> {
+impl<B: Surface, F, M> AppBuilder<B, F, M> {
     /// Select a custom [`RendererFactory`] for the supplied surface.
     #[cfg_attr(target_os = "none", inline(always))]
-    pub fn renderer<G: RendererFactory<B>>(self, factory: G) -> AppBuilder<B, ExplicitRenderer<G>> {
+    pub fn renderer<G: RendererFactory<B>>(
+        self,
+        factory: G,
+    ) -> AppBuilder<B, ExplicitRenderer<G>, M> {
         AppBuilder {
             backend: self.backend,
             factory: ExplicitRenderer(factory),
@@ -306,9 +341,20 @@ impl<B: Surface, F> AppBuilder<B, F> {
     /// Omitting this uses the embedded bitmap font. To change the manager
     /// on a running app, use [`App::set_fonts`].
     #[cfg_attr(target_os = "none", inline(always))]
-    pub fn fonts(mut self, fonts: FontManager) -> Self {
-        self.fonts = Some(fonts);
-        self
+    pub fn fonts(self, fonts: FontManager) -> AppBuilder<B, F, ExplicitFonts> {
+        AppBuilder {
+            backend: self.backend,
+            factory: self.factory,
+            config: self.config,
+            text_engine: self.text_engine,
+            fonts: ExplicitFonts(fonts),
+            theme: self.theme,
+            clock: self.clock,
+            fps_limit: self.fps_limit,
+            sleep_ns: self.sleep_ns,
+            default_systems: self.default_systems,
+            plugins: self.plugins,
+        }
     }
 
     /// Select the initial [`Theme`]. Defaults to [`Theme::dark`].
@@ -383,7 +429,7 @@ impl<B: Surface, F> AppBuilder<B, F> {
     }
 }
 
-impl<B> AppBuilder<B, UseDefaultRenderer>
+impl<B, M> AppBuilder<B, UseDefaultRenderer, M>
 where
     B: DefaultRenderer,
     B::Factory: SoftwareFactory,
@@ -393,20 +439,20 @@ where
     /// When omitted on `no_std`, the 3D projection table is never referenced and is
     /// dead-code eliminated.
     #[cfg_attr(target_os = "none", inline(always))]
-    pub fn projective(self) -> AppBuilder<B, ExplicitRenderer<B::Factory>> {
+    pub fn projective(self) -> AppBuilder<B, ExplicitRenderer<B::Factory>, M> {
         self.renderer(B::Factory::projective())
     }
 
     /// Restrict software rasterization to 2D affine transforms (omitting 3D projection).
     #[cfg_attr(target_os = "none", inline(always))]
-    pub fn affine(self) -> AppBuilder<B, ExplicitRenderer<B::Factory>> {
+    pub fn affine(self) -> AppBuilder<B, ExplicitRenderer<B::Factory>, M> {
         self.renderer(B::Factory::affine())
     }
 
     /// Configure per-primitive software rasterization quality while keeping
     /// the surface's default software rasterizer mode.
     #[cfg_attr(target_os = "none", inline(always))]
-    pub fn sw_quality(self, quality: SwQuality) -> AppBuilder<B, ExplicitRenderer<B::Factory>> {
+    pub fn sw_quality(self, quality: SwQuality) -> AppBuilder<B, ExplicitRenderer<B::Factory>, M> {
         let factory = self.backend.default_renderer().with_quality(quality);
         self.renderer(factory)
     }
@@ -417,12 +463,12 @@ where
     pub fn rasterizer(
         self,
         rasterizer: SwRasterizer,
-    ) -> AppBuilder<B, ExplicitRenderer<B::Factory>> {
+    ) -> AppBuilder<B, ExplicitRenderer<B::Factory>, M> {
         self.renderer(B::Factory::from_rasterizer(rasterizer))
     }
 }
 
-impl<B: Surface, F: SoftwareFactory + RendererFactory<B>> AppBuilder<B, ExplicitRenderer<F>> {
+impl<B: Surface, F: SoftwareFactory + RendererFactory<B>, M> AppBuilder<B, ExplicitRenderer<F>, M> {
     /// Switch an already-selected software factory to 3D perspective projection
     /// while preserving previously configured rasterizer ops and [`SwQuality`].
     #[cfg_attr(target_os = "none", inline(always))]
@@ -457,14 +503,14 @@ impl<B: Surface, F: SoftwareFactory + RendererFactory<B>> AppBuilder<B, Explicit
     }
 }
 
-impl<B: ProjectiveFallbackSurface> AppBuilder<B> {
+impl<B: ProjectiveFallbackSurface, M> AppBuilder<B, UseDefaultRenderer, M> {
     /// Enable 3D perspective rendering through a software fallback workspace on surfaces
     /// that require one (such as SDL-GPU and Web Canvas).
     #[cfg_attr(target_os = "none", inline(always))]
     pub fn projective_fallback<S: AsRef<[u8]> + AsMut<[u8]>>(
         self,
         fallback: ProjectiveFallback<S>,
-    ) -> AppBuilder<B, ExplicitRenderer<B::FallbackFactory<S>>> {
+    ) -> AppBuilder<B, ExplicitRenderer<B::FallbackFactory<S>>, M> {
         let factory = self.backend.projective_fallback_renderer(fallback);
         self.renderer(factory)
     }
@@ -473,9 +519,9 @@ impl<B: ProjectiveFallbackSurface> AppBuilder<B> {
 // On bare metal, inline both build paths through to the caller. This lets
 // constant configs drop event and text reservations even at opt-level "z".
 //
-// `ResolveRenderer` resolves `UseDefaultRenderer` to `DefaultRenderer` only on
-// the default path, so switching renderers dead-code-eliminates the default one.
-impl<B: Surface, F: ResolveRenderer<B>> AppBuilder<B, F> {
+// `ResolveRenderer` and `ResolveFonts` resolve defaults only on their default
+// typestate paths, so explicit choices dead-code-eliminate the default tables.
+impl<B: Surface, F: ResolveRenderer<B>, M: ResolveFonts> AppBuilder<B, F, M> {
     /// Construct the app.
     ///
     /// # Panics
@@ -547,7 +593,7 @@ impl<B: Surface, F: ResolveRenderer<B>> AppBuilder<B, F> {
             backend.host_capabilities(),
             backend.viewport(),
         );
-        let fonts = fonts.unwrap_or_else(crate::render::font::default_font_manager);
+        let fonts = fonts.resolve();
         init_world_ui_resources(&mut world, theme, fonts, layouts, paths);
         if config.offscreen_pool_bytes > 0 {
             world.insert_resource(Outputs::<WidgetTexture>::with_budget(

@@ -42,7 +42,9 @@ mod profile;
 #[path = "../../../tests/unit/gallery/demos/chord_prompter/tests.rs"]
 mod tests;
 
-pub fn app_builder<B: crate::surface::Surface>(surface: B) -> crate::app::AppBuilder<B> {
+pub fn app_builder<B: crate::surface::Surface>(
+    surface: B,
+) -> crate::app::AppBuilder<B, crate::app::UseDefaultRenderer, crate::app::ExplicitFonts> {
     let fonts =
         crate::render::font::FontManager::new(crate::core::cache::MaxSize::Unbound, font::body());
     crate::app::App::builder(surface).fonts(fonts)

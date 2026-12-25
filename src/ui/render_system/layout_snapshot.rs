@@ -1991,6 +1991,7 @@ impl LayoutSnapshot {
         self.layout_participants.invalidate();
     }
 
+    #[inline(never)]
     pub(crate) fn prepare_geometry_plan(&mut self, world: &mut World) {
         self.layout_participants.prepare(world, &self.entities);
         let outputs = world.resource::<Outputs<ui::LayoutGeometry>>();

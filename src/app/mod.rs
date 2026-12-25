@@ -1,5 +1,10 @@
 mod config;
 pub use config::{AppBuilder, AppConfig, AppConfigError};
+#[doc(hidden)]
+pub use config::{
+    ExplicitFonts, ExplicitRenderer, ResolveFonts, ResolveRenderer, UseDefaultFonts,
+    UseDefaultRenderer,
+};
 mod frame;
 pub(crate) mod frame_rate;
 pub use frame_rate::FpsLimit;

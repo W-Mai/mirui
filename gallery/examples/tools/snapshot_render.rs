@@ -26,7 +26,7 @@ pub fn render(
     output: &Path,
     viewport: (u16, u16),
     allow_partial: bool,
-    make: impl FnOnce(SnapshotSurface) -> AppBuilder<SnapshotSurface>,
+    make: impl FnOnce(SnapshotSurface) -> SnapshotApp,
     setup: impl FnOnce(&mut SnapshotApp) -> Entity,
 ) {
     let pixels = capture(
@@ -44,7 +44,7 @@ pub fn render(
 pub fn capture(
     viewport: (u16, u16),
     allow_partial: bool,
-    make: impl FnOnce(SnapshotSurface) -> AppBuilder<SnapshotSurface>,
+    make: impl FnOnce(SnapshotSurface) -> SnapshotApp,
     setup: impl FnOnce(&mut SnapshotApp) -> Entity,
     label: &str,
 ) -> Vec<u8> {
@@ -53,7 +53,7 @@ pub fn capture(
     let backend = FramebufSurface::builder(width, height, flush)
         .format(ColorFormat::RGBA8888)
         .build();
-    let mut app = make(backend).build();
+    let mut app = make(backend);
 
     let root = setup(&mut app);
     app.set_root(root);

@@ -563,6 +563,7 @@ impl DirtyRegions {
         regions::normalize(&mut self.scratch, &mut self.rects);
     }
 
+    #[inline(never)]
     pub(crate) fn physical_redraw(
         &mut self,
         viewport: crate::types::Viewport,

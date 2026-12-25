@@ -203,13 +203,29 @@ macro_rules! register_demos {
             DEMOS.iter().find(|d| d.slug == slug)
         }
 
-        /// Use the demo's startup resources on any host surface.
-        pub fn demo_builder<B: $crate::mirui::surface::Surface>(
-            slug: &str, surface: B,
-        ) -> $crate::mirui::app::AppBuilder<B> {
+        /// Construct an app using the demo's startup resources on any host surface.
+        pub fn demo_app<B: $crate::mirui::app::DefaultRenderer>(
+            slug: &str,
+            surface: B,
+        ) -> $crate::mirui::app::App<B, B::Factory> {
             match slug {
-                $( $( $slug => $crate::demos::$module::$builder(surface), )? )*
-                _ => $crate::mirui::app::App::builder(surface),
+                $( $( $slug => $crate::demos::$module::$builder(surface).build(), )? )*
+                _ => $crate::mirui::app::App::builder(surface).build(),
+            }
+        }
+
+        /// Construct an app using the demo's startup resources and an explicit renderer factory.
+        pub fn demo_app_with_renderer<
+            B: $crate::mirui::surface::Surface,
+            F: $crate::mirui::app::RendererFactory<B>,
+        >(
+            slug: &str,
+            surface: B,
+            factory: F,
+        ) -> $crate::mirui::app::App<B, F> {
+            match slug {
+                $( $( $slug => $crate::demos::$module::$builder(surface).renderer(factory).build(), )? )*
+                _ => $crate::mirui::app::App::builder(surface).renderer(factory).build(),
             }
         }
 
@@ -357,11 +373,14 @@ mod backend {
             .projective_fallback(ProjectiveFallback::new(vec![0; DEMO_PROJECTIVE_RGBA_BYTES]))
     }
 
-    pub fn build_app(
+    pub fn build_app<M: mirui::app::ResolveFonts>(
         _title: &str,
         w: u16,
         h: u16,
-        make: super::AppSetup,
+        make: impl FnOnce(
+            ActiveSurface,
+        )
+            -> mirui::app::AppBuilder<ActiveSurface, mirui::app::UseDefaultRenderer, M>,
     ) -> App<ActiveSurface, ActiveFactory> {
         let canvas = web_sys::window()
             .expect("window")
@@ -402,8 +421,8 @@ mod backend {
         WebCanvasSurface::new(canvas).ok()
     }
 
-    pub fn assemble_app(
-        builder: mirui::app::AppBuilder<ActiveSurface>,
+    pub fn assemble_app<M: mirui::app::ResolveFonts>(
+        builder: mirui::app::AppBuilder<ActiveSurface, mirui::app::UseDefaultRenderer, M>,
         factory: ActiveFactory,
     ) -> App<ActiveSurface, ActiveFactory> {
         builder.renderer(factory).build()
@@ -432,11 +451,14 @@ mod backend {
     pub type ActiveSurface = FramebufSurface<fn(&[u8], PhysicalRect)>;
     pub type ActiveFactory = SwRendererFactory;
 
-    pub fn build_app(
+    pub fn build_app<M: mirui::app::ResolveFonts>(
         _title: &str,
         width: u16,
         height: u16,
-        make: super::AppSetup,
+        make: impl FnOnce(
+            ActiveSurface,
+        )
+            -> mirui::app::AppBuilder<ActiveSurface, mirui::app::UseDefaultRenderer, M>,
     ) -> App<ActiveSurface> {
         let flush: fn(&[u8], PhysicalRect) = |_, _| {};
         let backend = FramebufSurface::builder(width, height, flush)
@@ -461,11 +483,14 @@ mod backend {
     pub type ActiveSurface = WgpuSurface;
     pub type ActiveFactory = WgpuRendererFactory;
 
-    pub fn build_app(
+    pub fn build_app<M: mirui::app::ResolveFonts>(
         title: &str,
         w: u16,
         h: u16,
-        make: super::AppSetup,
+        make: impl FnOnce(
+            ActiveSurface,
+        )
+            -> mirui::app::AppBuilder<ActiveSurface, mirui::app::UseDefaultRenderer, M>,
     ) -> App<ActiveSurface, ActiveFactory> {
         let backend = WgpuSurface::builder()
             .title(title)
@@ -493,11 +518,14 @@ mod backend {
     pub type ActiveSurface = SdlGpuSurface;
     pub type ActiveFactory = SdlGpuRendererFactory;
 
-    pub fn build_app(
+    pub fn build_app<M: mirui::app::ResolveFonts>(
         title: &str,
         w: u16,
         h: u16,
-        make: super::AppSetup,
+        make: impl FnOnce(
+            ActiveSurface,
+        )
+            -> mirui::app::AppBuilder<ActiveSurface, mirui::app::UseDefaultRenderer, M>,
     ) -> App<ActiveSurface, ActiveFactory> {
         let backend = SdlGpuSurface::new(title, w, h).expect("SDL GPU surface");
         make(backend)
@@ -520,11 +548,14 @@ mod backend {
     pub type ActiveSurface = SdlSurface;
     pub type ActiveFactory = SwRendererFactory;
 
-    pub fn build_app(
+    pub fn build_app<M: mirui::app::ResolveFonts>(
         title: &str,
         w: u16,
         h: u16,
-        make: super::AppSetup,
+        make: impl FnOnce(
+            ActiveSurface,
+        )
+            -> mirui::app::AppBuilder<ActiveSurface, mirui::app::UseDefaultRenderer, M>,
     ) -> App<ActiveSurface, ActiveFactory> {
         let backend = SdlSurface::new(title, w, h).expect("SDL surface");
         make(backend).build()
@@ -549,11 +580,14 @@ mod backend {
     pub type ActiveSurface = LinuxFbSurface;
     pub type ActiveFactory = SwRendererFactory;
 
-    pub fn build_app(
+    pub fn build_app<M: mirui::app::ResolveFonts>(
         _title: &str,
         _w: u16,
         _h: u16,
-        make: super::AppSetup,
+        make: impl FnOnce(
+            ActiveSurface,
+        )
+            -> mirui::app::AppBuilder<ActiveSurface, mirui::app::UseDefaultRenderer, M>,
     ) -> App<ActiveSurface, ActiveFactory> {
         // fbdev resolution comes from the kernel; demo `w` / `h` are
         // honoured only on backends that own a window.
@@ -587,11 +621,14 @@ mod backend {
     pub type ActiveSurface = LinuxDrmSurface;
     pub type ActiveFactory = SwRendererFactory;
 
-    pub fn build_app(
+    pub fn build_app<M: mirui::app::ResolveFonts>(
         _title: &str,
         _w: u16,
         _h: u16,
-        make: super::AppSetup,
+        make: impl FnOnce(
+            ActiveSurface,
+        )
+            -> mirui::app::AppBuilder<ActiveSurface, mirui::app::UseDefaultRenderer, M>,
     ) -> App<ActiveSurface, ActiveFactory> {
         let inset = std::env::var("MIRUI_OVERSCAN_INSET")
             .ok()
@@ -634,8 +671,6 @@ mod backend {
 pub type Setup<'a> = SetupGeneric<'a, backend::ActiveSurface, backend::ActiveFactory>;
 pub use backend::{ActiveFactory, ActiveSurface};
 
-type AppSetup = fn(ActiveSurface) -> mirui::app::AppBuilder<ActiveSurface>;
-
 /// Run a demo on the selected backend. Returns on wasm32 so the
 /// browser keeps driving frames.
 pub fn run<F>(title: &str, w: u16, h: u16, build: F)
@@ -646,8 +681,12 @@ where
 }
 
 /// Run a demo with surface-specific setup before the backend constructs the app.
-pub fn run_configured<F>(title: &str, w: u16, h: u16, make: AppSetup, build: F)
+pub fn run_configured<M, Make, F>(title: &str, w: u16, h: u16, make: Make, build: F)
 where
+    M: mirui::app::ResolveFonts,
+    Make: FnOnce(
+        ActiveSurface,
+    ) -> mirui::app::AppBuilder<ActiveSurface, mirui::app::UseDefaultRenderer, M>,
     F: FnOnce(&mut Setup<'_>) -> Entity,
 {
     let mut app = backend::build_app(title, w, h, make);

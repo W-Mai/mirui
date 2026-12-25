@@ -551,3 +551,43 @@ fn text_engine_builder_precedence_is_order_independent() {
         true,
     );
 }
+
+#[test]
+fn fonts_typestate_composes_in_any_builder_order() {
+    use mirui::app::SwRendererFactory;
+    use mirui::render::{SwQuality, SwRasterizer};
+    use mirui::text::TextEngine;
+
+    let _guard = SERIAL.lock().unwrap_or_else(|error| error.into_inner());
+    let make_fonts = || FontManager::new(MaxSize::Unbound, Font::default());
+
+    let _ = App::builder(FramebufSurface::headless(16, 16))
+        .fonts(make_fonts())
+        .rasterizer(SwRasterizer::BASIC.with_arc())
+        .sw_quality(SwQuality::CRISP)
+        .text_engine(TextEngine::SIMPLE)
+        .build();
+
+    let _ = App::builder(FramebufSurface::headless(16, 16))
+        .rasterizer(SwRasterizer::BASIC)
+        .sw_quality(SwQuality::FAST)
+        .text_engine(TextEngine::SIMPLE)
+        .fonts(make_fonts())
+        .build();
+
+    let _ = App::builder(FramebufSurface::headless(16, 16))
+        .fonts(make_fonts())
+        .affine()
+        .projective()
+        .build();
+
+    let _ = App::builder(FramebufSurface::headless(16, 16))
+        .renderer(SwRendererFactory::affine())
+        .fonts(make_fonts())
+        .build();
+
+    let _ = App::builder(FramebufSurface::headless(16, 16))
+        .fonts(make_fonts())
+        .renderer(SwRendererFactory::affine())
+        .build();
+}

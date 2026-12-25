@@ -149,6 +149,18 @@ impl<B: Surface, F: RendererFactory<B>> App<B, F> {
             self.timing.active = false;
             return result;
         }
+        self.with_timing_measured(kind, instrumented, report, action)
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn with_timing_measured<R>(
+        &mut self,
+        kind: FrameOperation,
+        instrumented: bool,
+        report: bool,
+        action: impl FnOnce(&mut Self) -> R,
+    ) -> R {
         self.timing.phases = FrameTimings::new(
             kind,
             self.world
@@ -224,6 +236,8 @@ impl<B: Surface, F: RendererFactory<B>> App<B, F> {
         result
     }
 
+    #[cold]
+    #[inline(never)]
     pub(super) fn publish_timings(&mut self, phases: &FrameTimings, outcome: TimingOutcome) {
         self.timing.published = true;
         if let Some(current) = self.world.resource_mut::<FrameTimings>() {

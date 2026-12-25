@@ -65,6 +65,7 @@ use paint::prepare_offscreen;
 pub(crate) use paint::{
     PaintWalkScratch, acknowledge_rendered_outputs, count_nodes, prepare_paint_requests,
     render_region_cached, render_region_in_batch, render_regions_cached,
+    render_single_region_cached,
 };
 #[cfg(test)]
 use paint::{draw_output_subtree, rects_intersect};

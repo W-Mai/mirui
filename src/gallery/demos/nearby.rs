@@ -197,7 +197,9 @@ fn scene_animation(
 
 pub const DEMO_SIZE: crate::gallery::DemoSize = crate::gallery::DemoSize::at_least(360, 480);
 
-pub fn app_builder<B: crate::surface::Surface>(surface: B) -> crate::app::AppBuilder<B> {
+pub fn app_builder<B: crate::surface::Surface>(
+    surface: B,
+) -> crate::app::AppBuilder<B, crate::app::UseDefaultRenderer, crate::app::ExplicitFonts> {
     let font = Font::from_mirx_with(
         "Nearby Pixel",
         12,

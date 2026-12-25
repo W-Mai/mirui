@@ -724,9 +724,26 @@ impl Texture<'_> {
         self.pixels()?.ok_or(RenderError::ResourcePending)
     }
 
+    #[cold]
+    #[inline(never)]
+    fn reject_non_writable_native(&self) -> Result<TexturePixelsMut<'_>, RenderError> {
+        self.pixel_layout()?;
+        Err(RenderError::InvalidTexture)
+    }
+
     /// Borrow writable CPU storage. Read-only and native storage are rejected without copying; native CPU copies cannot be edited independently of their source.
     pub fn pixels_mut(&mut self) -> Result<TexturePixelsMut<'_>, RenderError> {
-        let layout = self.pixel_layout()?;
+        if matches!(self.buf, super::TexBuf::Native(_)) {
+            return self.reject_non_writable_native();
+        }
+        let layout = PlaneLayout::new(
+            self.width,
+            self.height,
+            self.format,
+            self.stride,
+            PlaneRequirements::CPU,
+        )
+        .map_err(|_| RenderError::InvalidTexture)?;
         let bytes = match &mut self.buf {
             super::TexBuf::Ref(_)
             | super::TexBuf::Indexed(..)
@@ -744,6 +761,9 @@ impl Texture<'_> {
             }
             super::TexBuf::Aligned(bytes) => bytes.as_mut_slice(),
         };
+        if bytes.len() < layout.minimum_bytes() {
+            return Err(RenderError::InvalidTexture);
+        }
         if let Some(revision) = self.cache_revision.checked_add(1) {
             self.cache_revision = revision;
         } else {

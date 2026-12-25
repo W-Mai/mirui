@@ -290,8 +290,6 @@ const fn combine_opacity(parent: u8, local: u8) -> u8 {
     }
 }
 
-const INLINE_WALK_DEPTH: usize = 16;
-
 const FRAME_PASS_EXITING: u8 = 1 << 0;
 const FRAME_PUSHED_CLIP: u8 = 1 << 1;
 const FRAME_PUSHED_TF: u8 = 1 << 2;
@@ -393,20 +391,6 @@ struct PaintFrameState {
     flags: u8,
 }
 
-impl PaintFrameState {
-    const EMPTY: Self = Self {
-        child_clip: Rect::ZERO,
-        scroll_x: Fixed::ZERO,
-        scroll_y: Fixed::ZERO,
-        node_idx: 0,
-        child_cursor: 0,
-        deferred_pos: u32::MAX,
-        deferred_idx: 0,
-        opacity: 255,
-        flags: 0,
-    };
-}
-
 struct InlineStack<T: Copy, const N: usize> {
     inline: [T; N],
     len: usize,
@@ -456,11 +440,11 @@ impl<T: Copy, const N: usize> InlineStack<T, N> {
     }
 }
 
-/// Reusable `'static` overflow scratch buffers for iterative tree painting.
+/// Reusable scratch buffers for iterative tree painting.
 ///
-/// Stored on [`crate::app::App`] so normal trees (depth <= 16) allocate zero
-/// heap memory while arbitrarily deep trees reuse retained overflow capacity
-/// across frames and release it on memory warnings.
+/// Stored on [`crate::app::App`] so the paint walker keeps its call stack
+/// bounded (`O(1)` stack depth) while reusing retained capacity across frames
+/// with zero steady-state allocations and releasing it on memory warnings.
 pub(crate) struct PaintWalkScratch {
     frames: Vec<PaintFrameState>,
     transforms: InlineStack<Transform, 2>,
@@ -510,30 +494,26 @@ fn is_cached_exit(world: &World, child: &SnapshotNode) -> bool {
     is_exiting_for(world, child.entity, ExitCompletion::HideBranch)
 }
 
-#[inline]
-fn get_frame<'a>(
-    inline_frames: &'a [PaintFrameState; INLINE_WALK_DEPTH],
-    overflow_frames: &'a [PaintFrameState],
-    level: usize,
-) -> &'a PaintFrameState {
-    if level < INLINE_WALK_DEPTH {
-        &inline_frames[level]
-    } else {
-        &overflow_frames[level - INLINE_WALK_DEPTH]
+#[cold]
+#[inline(never)]
+fn unwind_paint_scratch(scratch: &mut PaintWalkScratch, renderer: &mut dyn Renderer) {
+    while let Some(frame) = scratch.frames.pop() {
+        let flags = frame.flags;
+        if flags & FRAME_PUSHED_TYPO != 0 {
+            let _ = scratch.typography.pop();
+        }
+        if flags & FRAME_PUSHED_TF3D != 0 {
+            let _ = scratch.transforms_3d.pop();
+        }
+        if flags & FRAME_PUSHED_TF != 0 {
+            let _ = scratch.transforms.pop();
+        }
+        if flags & FRAME_PUSHED_CLIP != 0 {
+            let clip_rect = scratch.follow_clips.pop().expect("balanced clip stack");
+            let _ = ui::widgets::follow_bounds::clip::exit(renderer, clip_rect);
+        }
     }
-}
-
-#[inline]
-fn get_frame_mut<'a>(
-    inline_frames: &'a mut [PaintFrameState; INLINE_WALK_DEPTH],
-    overflow_frames: &'a mut [PaintFrameState],
-    level: usize,
-) -> &'a mut PaintFrameState {
-    if level < INLINE_WALK_DEPTH {
-        &mut inline_frames[level]
-    } else {
-        &mut overflow_frames[level - INLINE_WALK_DEPTH]
-    }
+    scratch.clear();
 }
 
 struct WalkContext<'a> {
@@ -544,6 +524,16 @@ struct WalkContext<'a> {
     output_plan: Option<&'a output_plan::TexturePlan>,
     requests: &'a PaintRequestScope,
     preparation: Option<&'a PreparedPaint>,
+}
+
+struct WalkRoot<'a> {
+    clip: &'a Rect,
+    offset_x: Fixed,
+    offset_y: Fixed,
+    parent_transform: &'a Transform,
+    parent_transform_3d: &'a Transform3D,
+    parent_typography: Option<StaticTypography>,
+    parent_opacity: u8,
 }
 
 enum NodeStep {
@@ -590,51 +580,6 @@ fn draw_tree_offset(
         let style = world.get::<Style>(parent)?;
         Some(StaticTypography::from_inherited(world, parent, style))
     });
-    draw_visible_tree_offset(
-        tree,
-        node_idx,
-        world,
-        env,
-        entities,
-        idx,
-        renderer,
-        clip,
-        offset_x,
-        offset_y,
-        parent_transform,
-        parent_transform_3d,
-        output_plan,
-        requests,
-        preparation,
-        parent_typography,
-        255,
-        scratch,
-    )
-}
-
-#[inline(never)]
-#[allow(clippy::too_many_arguments)]
-fn draw_visible_tree_offset(
-    tree: &SnapshotTree,
-    root_idx: u32,
-    world: &World,
-    env: FramePaintEnv<'_>,
-    entities: &[Entity],
-    idx: &mut usize,
-    renderer: &mut dyn Renderer,
-    clip: &Rect,
-    offset_x: Fixed,
-    offset_y: Fixed,
-    parent_transform: &Transform,
-    parent_transform_3d: &Transform3D,
-    output_plan: Option<&output_plan::TexturePlan>,
-    requests: &PaintRequestScope,
-    preparation: Option<&PreparedPaint>,
-    parent_typography: Option<StaticTypography>,
-    parent_opacity: u8,
-    scratch: &mut PaintWalkScratch,
-) -> Result<(), RenderError> {
-    scratch.clear();
     let walk = WalkContext {
         tree,
         world,
@@ -644,28 +589,61 @@ fn draw_visible_tree_offset(
         requests,
         preparation,
     };
+    let root = WalkRoot {
+        clip,
+        offset_x,
+        offset_y,
+        parent_transform,
+        parent_transform_3d,
+        parent_typography,
+        parent_opacity: 255,
+    };
+    draw_visible_tree_offset(&walk, node_idx, idx, renderer, &root, scratch)
+}
 
-    let mut inline_frames = [PaintFrameState::EMPTY; INLINE_WALK_DEPTH];
-    let mut depth: usize = 0;
+#[inline(never)]
+fn draw_visible_tree_offset(
+    walk: &WalkContext<'_>,
+    root_idx: u32,
+    idx: &mut usize,
+    renderer: &mut dyn Renderer,
+    root: &WalkRoot<'_>,
+    scratch: &mut PaintWalkScratch,
+) -> Result<(), RenderError> {
+    let tree = walk.tree;
+    let world = walk.world;
+    let env = walk.env;
+    let entities = walk.entities;
+    let output_plan = walk.output_plan;
+    let preparation = walk.preparation;
 
-    let mut cur_tf = *parent_transform;
-    let mut cur_tf_3d = *parent_transform_3d;
-    let mut cur_typo = parent_typography;
+    scratch.clear();
+    if !root.parent_transform_3d.is_identity() {
+        scratch.transforms_3d.push(*root.parent_transform_3d);
+    }
+
+    let mut cur_tf = *root.parent_transform;
+    let mut cur_typo = root.parent_typography;
+    let mut tf = Transform::IDENTITY;
+    let mut tf_3d = Transform3D::IDENTITY;
     let mut current: Option<u32> = Some(root_idx);
     let mut error: Option<RenderError> = None;
 
     loop {
         if let Some(cur_idx) = current.take() {
-            let (p_clip, p_off_x, p_off_y, p_opacity) = if depth == 0 {
-                (*clip, offset_x, offset_y, parent_opacity)
-            } else {
-                let parent = get_frame(&inline_frames, &scratch.frames, depth - 1);
-                (
+            let (p_clip, p_off_x, p_off_y, p_opacity) = match scratch.frames.last() {
+                None => (
+                    *root.clip,
+                    root.offset_x,
+                    root.offset_y,
+                    root.parent_opacity,
+                ),
+                Some(parent) => (
                     parent.child_clip,
                     parent.scroll_x,
                     parent.scroll_y,
                     parent.opacity,
-                )
+                ),
             };
 
             let Some(&entity) = entities.get(*idx) else {
@@ -706,14 +684,20 @@ fn draw_visible_tree_offset(
                 w: cur_node.rect.w,
                 h: cur_node.rect.h,
             };
-            let (tf, tf_3d) = prepared_paint::transforms(
+            let cur_tf_3d = scratch
+                .transforms_3d
+                .last()
+                .unwrap_or(&Transform3D::IDENTITY);
+            prepared_paint::transforms_into(
                 &cur_tf,
-                &cur_tf_3d,
+                cur_tf_3d,
                 world,
                 entity,
-                shifted_rect,
+                &shifted_rect,
                 *idx,
                 preparation,
+                &mut tf,
+                &mut tf_3d,
             );
 
             let (node_clip, pushed_clip) =
@@ -724,8 +708,8 @@ fn draw_visible_tree_offset(
                         world,
                         entity,
                         shifted_rect,
-                        tf,
-                        tf_3d,
+                        &tf,
+                        &tf_3d,
                         renderer,
                         p_clip,
                     ) {
@@ -757,7 +741,7 @@ fn draw_visible_tree_offset(
                 p_off_y,
                 p_opacity,
                 cur_typo,
-                &walk,
+                walk,
                 idx,
                 renderer,
             );
@@ -797,10 +781,13 @@ fn draw_visible_tree_offset(
                         scratch.transforms.push(cur_tf);
                         cur_tf = tf;
                     }
-                    if tf_3d != cur_tf_3d {
+                    let cur_tf_3d = scratch
+                        .transforms_3d
+                        .last()
+                        .unwrap_or(&Transform3D::IDENTITY);
+                    if tf_3d != *cur_tf_3d {
                         flags |= FRAME_PUSHED_TF3D;
-                        scratch.transforms_3d.push(cur_tf_3d);
-                        cur_tf_3d = tf_3d;
+                        scratch.transforms_3d.push(tf_3d);
                     }
                     if child_typo != cur_typo {
                         flags |= FRAME_PUSHED_TYPO;
@@ -810,7 +797,7 @@ fn draw_visible_tree_offset(
                     if env.has_exits && cur_node.child_count() > 1 {
                         flags |= FRAME_HAS_EXITS;
                     }
-                    let frame = PaintFrameState {
+                    scratch.frames.push(PaintFrameState {
                         child_clip,
                         scroll_x,
                         scroll_y,
@@ -820,22 +807,14 @@ fn draw_visible_tree_offset(
                         deferred_idx: 0,
                         opacity,
                         flags,
-                    };
-                    if depth < INLINE_WALK_DEPTH {
-                        inline_frames[depth] = frame;
-                    } else {
-                        scratch.frames.push(frame);
-                    }
-                    depth += 1;
+                    });
                 }
             }
         }
 
-        if depth == 0 {
+        let Some(frame) = scratch.frames.last_mut() else {
             break;
-        }
-        let level = depth - 1;
-        let frame = get_frame_mut(&mut inline_frames, &mut scratch.frames, level);
+        };
         let parent_node = tree.node(frame.node_idx);
 
         let has_exits = frame.flags & FRAME_HAS_EXITS != 0;
@@ -882,15 +861,12 @@ fn draw_visible_tree_offset(
         }
 
         let flags = frame.flags;
-        depth -= 1;
-        if level >= INLINE_WALK_DEPTH {
-            scratch.frames.pop();
-        }
+        scratch.frames.pop();
         if flags & FRAME_PUSHED_TYPO != 0 {
             cur_typo = scratch.typography.pop().expect("balanced typography stack");
         }
         if flags & FRAME_PUSHED_TF3D != 0 {
-            cur_tf_3d = scratch
+            let _ = scratch
                 .transforms_3d
                 .pop()
                 .expect("balanced 3d transform stack");
@@ -908,28 +884,7 @@ fn draw_visible_tree_offset(
     }
 
     if let Some(err) = error {
-        while depth > 0 {
-            depth -= 1;
-            let flags = if depth < INLINE_WALK_DEPTH {
-                inline_frames[depth].flags
-            } else {
-                scratch.frames.pop().expect("active overflow frame").flags
-            };
-            if flags & FRAME_PUSHED_TYPO != 0 {
-                let _ = scratch.typography.pop();
-            }
-            if flags & FRAME_PUSHED_TF3D != 0 {
-                let _ = scratch.transforms_3d.pop();
-            }
-            if flags & FRAME_PUSHED_TF != 0 {
-                let _ = scratch.transforms.pop();
-            }
-            if flags & FRAME_PUSHED_CLIP != 0 {
-                let clip_rect = scratch.follow_clips.pop().expect("balanced clip stack");
-                let _ = ui::widgets::follow_bounds::clip::exit(renderer, clip_rect);
-            }
-        }
-        scratch.clear();
+        unwind_paint_scratch(scratch, renderer);
         return Err(err);
     }
 
@@ -993,9 +948,7 @@ fn enter_node_content(
     let clips_children =
         !node.is_leaf() && (scroll.is_some() || style.is_some_and(|style| style.clip_children));
     let child_clip = if clips_children {
-        transformed_clip_bounds(shifted_rect, *tf, *tf_3d)
-            .map(|bounds| intersect_with_self(clip, &bounds))
-            .unwrap_or(Rect::ZERO)
+        child_clip_bounds(&shifted_rect, tf, tf_3d, clip)
     } else {
         *clip
     };
@@ -1062,7 +1015,7 @@ fn enter_node_content(
                 let view_clip = if world.get::<crate::ui::widgets::Text>(entity).is_some()
                     && world.get::<crate::text::TextPath>(entity).is_none()
                 {
-                    compute_text_view_clip(node, style, shifted_rect, *tf, *tf_3d, clip)
+                    compute_text_view_clip(node, style, &shifted_rect, tf, tf_3d, clip)
                 } else {
                     *clip
                 };
@@ -1076,7 +1029,7 @@ fn enter_node_content(
                         style,
                         &shifted_rect,
                         &view_clip,
-                        *tf,
+                        tf,
                         tf_3d,
                         quad,
                         state,
@@ -1173,12 +1126,25 @@ pub(in crate::ui) fn draw_prepared_output_branch(
 
 #[cold]
 #[inline(never)]
+fn child_clip_bounds(
+    shifted_rect: &Rect,
+    tf: &Transform,
+    tf_3d: &Transform3D,
+    clip: &Rect,
+) -> Rect {
+    transformed_clip_bounds(*shifted_rect, *tf, *tf_3d)
+        .map(|bounds| intersect_with_self(clip, &bounds))
+        .unwrap_or(Rect::ZERO)
+}
+
+#[cold]
+#[inline(never)]
 fn compute_text_view_clip(
     node: &SnapshotNode,
     style: &Style,
-    shifted_rect: Rect,
-    tf: Transform,
-    tf_3d: Transform3D,
+    shifted_rect: &Rect,
+    tf: &Transform,
+    tf_3d: &Transform3D,
     clip: &Rect,
 ) -> Rect {
     let clip_x = !matches!(
@@ -1198,7 +1164,7 @@ fn compute_text_view_clip(
     if !(clip_x || clip_y) {
         return *clip;
     }
-    let mut bounds = transformed_clip_bounds(shifted_rect, tf, tf_3d)
+    let mut bounds = transformed_clip_bounds(*shifted_rect, *tf, *tf_3d)
         .map(|bounds| intersect_with_self(clip, &bounds))
         .unwrap_or(Rect {
             x: clip.x,
@@ -1228,7 +1194,7 @@ fn render_views_3d(
     style: &Style,
     shifted_rect: &Rect,
     view_clip: &Rect,
-    tf: Transform,
+    tf: &Transform,
     tf_3d: &Transform3D,
     quad: Option<[Point; 4]>,
     state: crate::ui::theme::WidgetState,
@@ -1241,7 +1207,15 @@ fn render_views_3d(
     position: usize,
 ) -> Result<(), RenderError> {
     let mut scoped = ScopedRenderer::new(renderer, tf_3d, None);
-    let mut ctx = PaintCtx::new(&mut scoped, style, shifted_rect, view_clip, tf, quad, state);
+    let mut ctx = PaintCtx::new(
+        &mut scoped,
+        style,
+        shifted_rect,
+        view_clip,
+        *tf,
+        quad,
+        state,
+    );
     ctx.set_projective_active(true);
     if let Some(plan) = output_plan {
         ctx.set_workspace(&plan.workspace);
@@ -1818,6 +1792,7 @@ fn entity_only_style_view(
     saw_style
 }
 
+#[inline(never)]
 #[allow(clippy::too_many_arguments)]
 fn first_visible_child_opaquely_covers(
     tree: &SnapshotTree,
@@ -1862,9 +1837,9 @@ fn opaque_cover_rects(
     world: &World,
     snapshot: &LayoutSnapshot,
     env: FramePaintEnv<'_>,
-) -> ([Option<Rect>; 4], usize) {
+) -> ([Rect; 4], usize) {
     let theme = world.resource::<ui::Theme>();
-    let mut rects = [None; 4];
+    let mut rects = [Rect::ZERO; 4];
     let mut len = 0usize;
     let Some(&root) = snapshot.entities.first() else {
         return (rects, 0);
@@ -1873,7 +1848,7 @@ fn opaque_cover_rects(
         return (rects, 0);
     };
     if entity_is_opaque_unclipped_bg(world, root, theme, env.registry) {
-        rects[0] = Some(root_node.rect);
+        rects[0] = root_node.rect;
         return (rects, 1);
     }
     let is_stage = world
@@ -1895,7 +1870,7 @@ fn opaque_cover_rects(
         if entity_is_opaque_unclipped_bg(world, child_entity, theme, env.registry)
             && len < rects.len()
         {
-            rects[len] = Some(snapshot.layout_tree.node(child_node_idx).rect);
+            rects[len] = snapshot.layout_tree.node(child_node_idx).rect;
             len += 1;
         }
         skip_subtree(
@@ -1907,6 +1882,108 @@ fn opaque_cover_rects(
         );
     }
     (rects, len)
+}
+
+#[inline(never)]
+fn root_opaquely_covers(
+    world: &World,
+    snapshot: &LayoutSnapshot,
+    env: FramePaintEnv<'_>,
+    cover: &Rect,
+) -> bool {
+    let (opaque_rects, opaque_len) = opaque_cover_rects(world, snapshot, env);
+    opaque_rects[..opaque_len].iter().any(|root_rect| {
+        root_rect.x <= cover.x
+            && root_rect.y <= cover.y
+            && root_rect.x + root_rect.w >= cover.x + cover.w
+            && root_rect.y + root_rect.h >= cover.y + cover.h
+    })
+}
+
+#[cold]
+#[inline(never)]
+#[allow(clippy::too_many_arguments)]
+fn draw_single_region_offscreen(
+    world: &World,
+    env: FramePaintEnv<'_>,
+    snapshot: &LayoutSnapshot,
+    rect: &Rect,
+    area: crate::types::PhysicalRect,
+    renderer: &mut dyn Renderer,
+    requests: &PaintRequestScope,
+    paint_scratch: &mut PaintWalkScratch,
+) -> Result<(), RenderError> {
+    let prepared =
+        output_plan::prepare(world, &snapshot.layout_tree, &snapshot.entities, renderer)?;
+    draw_prepared_region(
+        world,
+        env,
+        &snapshot.layout_tree,
+        &snapshot.entities,
+        rect,
+        renderer,
+        requests,
+        Some(area),
+        Some(&snapshot.prepared_paint),
+        prepared
+            .as_ref()
+            .and_then(output_plan::PreparedTextures::plan),
+        paint_scratch,
+    )
+}
+
+#[inline(never)]
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn render_single_region_cached(
+    world: &World,
+    snapshot: &LayoutSnapshot,
+    area: crate::types::PhysicalRect,
+    viewport: &Viewport,
+    renderer: &mut (impl Renderer + crate::render::Canvas),
+    requests: &PaintRequestScope,
+    always_clear: bool,
+    clear_color: crate::types::Color,
+    paint_scratch: &mut PaintWalkScratch,
+) -> Result<(), RenderError> {
+    let _outputs_batch = world
+        .resource::<Outputs<WidgetTexture>>()
+        .map(Outputs::begin_batch);
+    let (width, height) = viewport.logical_size();
+    let bounds = Rect::new(0, 0, width, height);
+    let cover = viewport.logical_cover(area);
+    let Some(rect) = cover.intersect(&bounds) else {
+        renderer.clear(&area, &clear_color);
+        return Ok(());
+    };
+    let env = FramePaintEnv::capture(world);
+    if always_clear || !root_opaquely_covers(world, snapshot, env, &cover) {
+        renderer.clear(&area, &clear_color);
+    }
+    if renderer.offscreen_format().is_some() {
+        return draw_single_region_offscreen(
+            world,
+            env,
+            snapshot,
+            &rect,
+            area,
+            renderer,
+            requests,
+            paint_scratch,
+        );
+    }
+    draw_prepared_region(
+        world,
+        env,
+        &snapshot.layout_tree,
+        &snapshot.entities,
+        &rect,
+        renderer,
+        requests,
+        Some(area),
+        Some(&snapshot.prepared_paint),
+        None,
+        paint_scratch,
+    )
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1926,7 +2003,7 @@ pub(crate) fn render_regions_cached(
     let (width, height) = viewport.logical_size();
     let bounds = Rect::new(0, 0, width, height);
     let env = FramePaintEnv::capture(world);
-    let (opaque_rects, opaque_len) = opaque_cover_rects(world, snapshot, env);
+    let multi_opaque = (regions.len() > 1).then(|| opaque_cover_rects(world, snapshot, env));
     let mut prepared = None;
     let offscreen_capable = renderer.offscreen_format().is_some();
     for &area in regions {
@@ -1935,15 +2012,17 @@ pub(crate) fn render_regions_cached(
             renderer.clear(&area, &clear_color);
             continue;
         };
-        let root_covers = opaque_rects[..opaque_len]
-            .iter()
-            .flatten()
-            .any(|root_rect| {
-                root_rect.x <= cover.x
-                    && root_rect.y <= cover.y
-                    && root_rect.x + root_rect.w >= cover.x + cover.w
-                    && root_rect.y + root_rect.h >= cover.y + cover.h
-            });
+        let root_covers = match &multi_opaque {
+            Some((opaque_rects, opaque_len)) => {
+                opaque_rects[..*opaque_len].iter().any(|root_rect| {
+                    root_rect.x <= cover.x
+                        && root_rect.y <= cover.y
+                        && root_rect.x + root_rect.w >= cover.x + cover.w
+                        && root_rect.y + root_rect.h >= cover.y + cover.h
+                })
+            }
+            None => root_opaquely_covers(world, snapshot, env, &cover),
+        };
         if !root_covers {
             renderer.clear(&area, &clear_color);
         }
@@ -2039,6 +2118,33 @@ pub(crate) fn render_region_in_batch(
             paint_scratch,
         );
     }
+    render_region_uncached(
+        world,
+        root,
+        logical_w,
+        logical_h,
+        dirty_rect,
+        renderer,
+        requests,
+        physical_clip,
+        paint_scratch,
+    )
+}
+
+#[cold]
+#[inline(never)]
+#[allow(clippy::too_many_arguments)]
+fn render_region_uncached(
+    world: &World,
+    root: Entity,
+    logical_w: u16,
+    logical_h: u16,
+    dirty_rect: &Rect,
+    renderer: &mut dyn Renderer,
+    requests: &PaintRequestScope,
+    physical_clip: Option<crate::types::PhysicalRect>,
+    paint_scratch: &mut PaintWalkScratch,
+) -> Result<(), RenderError> {
     output_plan::invalidate_structure(world);
     let Some(mut layout_tree) =
         build_snapshot_tree(world, root).map_err(|_| RenderError::TextLayout)?

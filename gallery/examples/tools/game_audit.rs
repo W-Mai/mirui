@@ -174,7 +174,7 @@ fn build(slug: &str, dark: bool) -> (AuditApp, (u16, u16)) {
             .build(),
         events: VecDeque::new(),
     };
-    let mut app: AuditApp = gallery::demo_builder(slug, surface).build();
+    let mut app: AuditApp = gallery::demo_app(slug, surface);
     let root = gallery::setup_demo(slug, &mut app).expect("setup");
     if let Some(id) = gallery::appearance_theme_id(app.theme().id().as_str(), dark) {
         app.set_theme(id).expect("theme");

@@ -309,7 +309,7 @@ fn fill_aa_band(
     }
 }
 
-#[cfg(test)]
+#[cfg(any(test, kani))]
 pub(super) fn fill_axis_aligned(
     target: &mut TexturePixelsMut<'_>,
     px_x0: i32,

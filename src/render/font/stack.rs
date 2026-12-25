@@ -93,7 +93,7 @@ impl ResolvedFontStack {
     pub(crate) fn for_paint(&self) -> PaintFonts<'_> {
         PaintFonts {
             stack: self,
-            resized: [const { None }; MAX_RESOLVED_FONT_STACK],
+            resized: None,
         }
     }
 
@@ -350,11 +350,12 @@ impl ResolvedFontStackCache {
     }
 }
 
-/// Draw commands borrow a font at the requested size. Only materialize
-/// overrides for faces actually used, once across all runs of a label.
+/// Draw commands borrow a font at the requested size. Only materialize an
+/// override when a drawn face differs from the layout size, reusing it across
+/// consecutive runs of the same face.
 pub(crate) struct PaintFonts<'a> {
     stack: &'a ResolvedFontStack,
-    resized: [Option<Font>; MAX_RESOLVED_FONT_STACK],
+    resized: Option<(usize, Font)>,
 }
 
 impl PaintFonts<'_> {
@@ -363,10 +364,16 @@ impl PaintFonts<'_> {
         if face.size == self.stack.ppem {
             return Some(face);
         }
-        Some(self.resized[index].get_or_insert_with(|| Font {
-            size: self.stack.ppem,
-            ..face.clone()
-        }))
+        if !matches!(self.resized, Some((cached, _)) if cached == index) {
+            self.resized = Some((
+                index,
+                Font {
+                    size: self.stack.ppem,
+                    ..face.clone()
+                },
+            ));
+        }
+        self.resized.as_ref().map(|(_, font)| font)
     }
 }
 

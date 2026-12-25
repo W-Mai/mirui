@@ -1125,7 +1125,7 @@ impl SwRenderer<'_> {
     /// raster's top left in physical pixels and `texel` the physical size of
     /// one source sample.
     // Keep the sampling loops out of the run iterator and the native blit path.
-    #[inline(never)]
+    #[inline]
     fn blit_scaled_coverage(
         &mut self,
         field: ScalarField<'_>,
@@ -1142,6 +1142,19 @@ impl SwRenderer<'_> {
             self.magnify_bitmap(&field, origin, texel, bounds, color, opa);
             return;
         }
+        self.blit_scaled_coverage_bilinear(field, origin, texel, bounds, color, opa);
+    }
+
+    #[inline(never)]
+    fn blit_scaled_coverage_bilinear(
+        &mut self,
+        field: ScalarField<'_>,
+        origin: Point,
+        texel: Fixed,
+        bounds: (i32, i32, i32, i32),
+        color: &Color,
+        opa: u8,
+    ) {
         let (source_width, source_height) = (field.width(), field.height());
         let (clip_x, clip_y, clip_x2, clip_y2) = bounds;
         let x0 = origin.x.floor().to_int().max(clip_x).max(0);
@@ -1325,6 +1338,7 @@ impl SwRenderer<'_> {
         );
     }
 
+    #[inline(never)]
     #[allow(clippy::too_many_arguments)]
     fn blit_coverage_region(
         &mut self,

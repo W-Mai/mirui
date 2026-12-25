@@ -32,7 +32,7 @@ pub fn run(output_name: &str, viewport: (u16, u16), setup: impl FnOnce(&mut Snap
         &output,
         (width, height),
         false,
-        mirui::app::App::builder,
+        mirui::app::App::new,
         |app| {
             let root = app.spawn_root().id();
             setup(app, root);

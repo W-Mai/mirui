@@ -173,8 +173,8 @@ const CAP: usize = 256;
 
 /// Recent valid, completed phase budgets. One ring retains at most 256 operations; queries select an exact operation and phase set instead of mixing update and draw samples.
 pub struct FrameStats {
-    samples: [u64; CAP],
-    tags: [u8; CAP],
+    samples: alloc::boxed::Box<[u64]>,
+    tags: alloc::boxed::Box<[u8]>,
     head: usize,
     len: usize,
 }
@@ -182,8 +182,8 @@ pub struct FrameStats {
 impl Default for FrameStats {
     fn default() -> Self {
         Self {
-            samples: [0; CAP],
-            tags: [0; CAP],
+            samples: alloc::vec![0; CAP].into_boxed_slice(),
+            tags: alloc::vec![0; CAP].into_boxed_slice(),
             head: 0,
             len: 0,
         }

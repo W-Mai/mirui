@@ -3331,6 +3331,22 @@ impl SwRenderer<'_> {
         }
         Ok(())
     }
+    #[inline(never)]
+    fn poll_blit_request(
+        &mut self,
+        request: &DrawRequest<'_, '_>,
+        route: RenderRoute,
+        text_run: Option<crate::render::TextRunIdentity>,
+        cx: &mut core::task::Context<'_>,
+    ) -> core::task::Poll<Result<(), RenderError>> {
+        let draw = core::task::ready!(self.prepare(*request, route, cx))?;
+        let result = if let Some(identity) = text_run {
+            self.submit_text_run(&draw, identity)
+        } else {
+            self.submit(&draw)
+        };
+        core::task::Poll::Ready(result)
+    }
 }
 
 impl Renderer for SwRenderer<'_> {
@@ -3368,16 +3384,19 @@ impl Renderer for SwRenderer<'_> {
         cx: &mut core::task::Context<'_>,
     ) -> core::task::Poll<Result<(), RenderError>> {
         let route = self.route(&request)?;
-        let draw = core::task::ready!(self.prepare(request, route, cx))?;
-        let result = if let Some(identity) = text_run {
-            self.submit_text_run(&draw, identity)
-        } else if draw.projective().is_identity()
-            && !matches!(draw.command(), DrawCommand::Blit { .. })
-        {
+        if matches!(request.command, DrawCommand::Blit { .. }) {
+            return self.poll_blit_request(&request, route, text_run, cx);
+        }
+        if self.output_scale() <= Fixed::ZERO {
+            let error = RenderError::InvalidGeometry;
+            self.failure.get_or_insert(error);
+            return core::task::Poll::Ready(Err(error));
+        }
+        let result = if request.projective.is_identity() {
             // Route checked this immutable request against the unchanged viewport.
-            self.submit_routed_primitive(&draw.request())
+            self.submit_routed_primitive(&request)
         } else {
-            self.submit(&draw)
+            self.submit_raw(&request)
         };
         core::task::Poll::Ready(result)
     }

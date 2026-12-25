@@ -136,6 +136,7 @@ impl Placement {
     }
 }
 
+#[inline(never)]
 pub(crate) fn publish(
     world: &World,
     tree: &SnapshotTree,

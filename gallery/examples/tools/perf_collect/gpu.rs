@@ -153,10 +153,10 @@ pub(super) fn run() -> Result<(), String> {
         .build()
         .map_err(|error| error.to_string())?;
     let coverage = matches!(options.scene.as_str(), "coverage_text" | "coverage_digits");
-    let builder = match options.scene.as_str() {
-        "nearby" => nearby::app_builder(backend),
-        "page_studio" => page_studio::app_builder(backend),
-        "shapes" => App::builder(backend),
+    let mut app = match options.scene.as_str() {
+        "nearby" => nearby::app_builder(backend).build(),
+        "page_studio" => page_studio::app_builder(backend).build(),
+        "shapes" => App::builder(backend).build(),
         _ => {
             let font_bytes: &'static [u8] = if coverage {
                 include_bytes!(concat!(
@@ -173,9 +173,9 @@ pub(super) fn run() -> Result<(), String> {
                 .map_err(|error| format!("font: {error}"))?;
             App::builder(backend)
                 .fonts(FontManager::new(mirui::core::cache::MaxSize::Unbound, font))
+                .build()
         }
     };
-    let mut app = builder.build();
     app.add_resource(MonoClock::new(|| 0));
     let root = app.spawn_root().ignore_safe_area().id();
     let mut counter = None;

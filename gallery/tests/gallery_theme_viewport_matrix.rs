@@ -48,11 +48,10 @@ macro_rules! render_demo {
     ($module:ident, $width:expr, $height:expr, $theme:expr) => {{
         let width = $width;
         let height = $height;
-        let mut app = gallery::demo_builder(
+        let mut app = gallery::demo_app(
             stringify!($module),
             mirui::surface::framebuf::FramebufSurface::headless(width, height),
-        )
-        .build();
+        );
         let root = setup_demo(stringify!($module), &mut app).expect("registered demo");
         app.set_root(root);
         app.set_theme($theme).unwrap();
@@ -167,7 +166,7 @@ fn registered_demos_render_in_both_themes_across_supported_viewports() {
             covered.insert(stringify!($module));
             for (width, height) in [(320, 568), (480, 320), (1024, 640)] {
                 for theme in [Theme::light(), Theme::dark()] {
-                    let mut app = gallery::demo_builder(stringify!($module), mirui::surface::framebuf::FramebufSurface::headless(width,height)).build();
+                    let mut app = gallery::demo_app(stringify!($module), mirui::surface::framebuf::FramebufSurface::headless(width,height));
                     let root = setup_demo(stringify!($module), &mut app).expect("registered demo");
                     app.set_root(root);
                     app.set_theme(theme).unwrap();

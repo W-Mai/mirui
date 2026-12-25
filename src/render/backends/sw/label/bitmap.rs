@@ -60,6 +60,7 @@ struct Grid {
 }
 
 impl SwRenderer<'_> {
+    #[inline(never)]
     pub(super) fn magnify_bitmap(
         &mut self,
         field: &ScalarField<'_>,
@@ -86,7 +87,11 @@ impl SwRenderer<'_> {
         };
         if let Some(mut target) = self.glyph_target(color) {
             if field.bits() == 1 {
-                grid.draw_binary(field, &mut target, opacity);
+                if grid.size < 384 {
+                    grid.draw_binary_small(field, &mut target, opacity);
+                } else {
+                    grid.draw_binary(field, &mut target, opacity);
+                }
             } else {
                 grid.draw_gray(field, &mut target, opacity);
             }
@@ -190,6 +195,7 @@ fn edge_coverage(distance: i32, u: i32, v: i32, size: i32) -> i32 {
 impl Grid {
     /// Keep the interpolation signed until the last step. Clamping the
     /// samples first would bring back the wide blur of a bilinear ramp.
+    #[inline(never)]
     fn draw_gray(&self, field: &ScalarField<'_>, target: &mut GlyphTarget<'_>, opacity: u8) {
         // Triple the slope about a fixed coverage of 88/255 and bound
         // overshoot on the bright side. A glyph made entirely of faint
@@ -247,6 +253,7 @@ impl Grid {
         }
     }
 
+    #[inline(never)]
     fn draw_binary_small(
         &self,
         field: &ScalarField<'_>,
@@ -296,14 +303,11 @@ impl Grid {
         }
     }
 
+    #[inline(never)]
     fn draw_binary(&self, field: &ScalarField<'_>, target: &mut GlyphTarget<'_>, opacity: u8) {
         // Each 25-bit window covers 22 cells and three neighboring samples.
         // Roll four such rows through the glyph without unpacking its atlas.
         let size = self.size;
-        if size < 384 {
-            self.draw_binary_small(field, target, opacity);
-            return;
-        }
         let half = size / 2;
         let half_scaled_recip = (half * self.reciprocal + 32768) >> 16;
         let mut tile = self.x.cells.start;

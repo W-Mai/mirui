@@ -43,10 +43,8 @@ fn apply_appearance(app: &mut WebApp) {
 }
 
 fn build_app_for(demo: &gallery::DemoEntry, backend: gallery::ActiveSurface) -> WebApp {
-    let mut app = gallery::assemble_app(
-        gallery::demo_builder(demo.slug, backend),
-        gallery::configured_factory(),
-    );
+    let mut app =
+        gallery::demo_app_with_renderer(demo.slug, backend, gallery::configured_factory());
     let audio_bank = match demo.slug {
         "marble_play" => Some(gallery::mirui::gallery::demos::marble_play::audio_bank()),
         "nearby" => Some(gallery::mirui::gallery::demos::nearby::audio_bank()),

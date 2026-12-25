@@ -882,6 +882,7 @@ pub(in crate::ui) fn captured_paint_bounds_driver(
     plan.captured_paint_bounds_inner(position, rect)
 }
 
+#[inline(never)]
 pub(super) fn measure_for_dirty(
     world: &World,
     tree: &SnapshotTree,

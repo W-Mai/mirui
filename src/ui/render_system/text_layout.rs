@@ -498,6 +498,7 @@ pub(super) fn prepare_input_layout(
     Ok(false)
 }
 
+#[inline(never)]
 pub(super) fn prepare_text_geometry(
     world: &mut World,
     entities: &[Entity],
@@ -556,6 +557,7 @@ pub(super) fn prepare_text_geometry(
     Ok(changed)
 }
 
+#[inline(never)]
 pub(super) fn publish_text_geometry(
     world: &World,
     entities: &[Entity],
@@ -660,6 +662,7 @@ pub(super) fn publish_text_geometry(
     Ok(())
 }
 
+#[inline(never)]
 fn prepare_path_text_placements(
     world: &World,
     entities: &[Entity],

@@ -110,6 +110,7 @@ pub(super) fn visual_bounds(
     bounds
 }
 
+#[inline(never)]
 #[allow(clippy::too_many_arguments)]
 pub(super) fn planned_visual_bounds(
     world: &World,
@@ -1638,6 +1639,7 @@ fn collect_scroll_overlay_damage(world: &World, plan: &mut DirtyRegions) {
     });
 }
 
+#[inline(never)]
 pub(super) fn prepare_dirty_rects(world: &mut World, plan: &mut DirtyRegions) {
     if let Some(regions) = world.resource_mut::<ui::dirty::ExactDirtyRegions>() {
         let start = plan.rects.len();

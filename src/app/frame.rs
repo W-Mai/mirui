@@ -41,7 +41,7 @@ impl Drop for AfterPaintGuard<'_> {
 /// entering `present_frame`, keeping the peak render stack flat and allocating
 /// zero heap bytes.
 #[inline(never)]
-fn prepare_double_buffered_plan(
+fn merge_double_buffered_plan(
     world: &World,
     prev_frame_dirty: &RegionSet<DIRTY_PLAN_RECT_CAPACITY>,
     plan: &mut DirtyRegions,
@@ -73,6 +73,57 @@ fn prepare_double_buffered_plan(
         plan.coalesce_overlaps();
     }
     next_prev
+}
+
+/// Update `prev_frame_dirty` in place for a double-buffered present so no
+/// `RegionSet` copy remains live on `render_dirty_inner`'s stack across
+/// `present_frame`. Callers set `needs_full_redraw = true` beforehand so a
+/// failed present triggers a full redraw without reading `prev_frame_dirty`.
+#[inline(never)]
+fn update_double_buffered_plan(
+    world: &World,
+    prev_frame_dirty: &mut RegionSet<DIRTY_PLAN_RECT_CAPACITY>,
+    plan: &mut DirtyRegions,
+    apply_merge: bool,
+) {
+    let next_prev = merge_double_buffered_plan(world, prev_frame_dirty, plan, apply_merge);
+    *prev_frame_dirty = next_prev;
+}
+
+#[inline(never)]
+fn record_last_dirty_regions(world: &mut World, plan: &DirtyRegions) {
+    if let Some(last) = world.resource_mut::<crate::ui::render_system::LastDirtyRegions>() {
+        last.0.clone_from(plan);
+    } else {
+        world.insert_resource(crate::ui::render_system::LastDirtyRegions(plan.clone()));
+    }
+}
+
+#[cold]
+#[inline(never)]
+fn flatten_unsupported_shifts(plan: &mut DirtyRegions) {
+    let flattened = core::mem::take(plan).flatten_shifts();
+    *plan = flattened;
+    plan.coalesce_overlaps();
+}
+
+struct FullFramePrep {
+    root: crate::ecs::Entity,
+    transform: crate::types::Viewport,
+    root_hidden: bool,
+    layout_start: Option<u64>,
+    layout_end: Option<u64>,
+}
+
+struct DirtyFramePrep {
+    root: crate::ecs::Entity,
+    transform: crate::types::Viewport,
+    root_hidden: bool,
+    persistence: BackbufferPersistence,
+    global_full: bool,
+    full_redraw: bool,
+    layout_start: Option<u64>,
+    layout_end: Option<u64>,
 }
 
 impl<B: Surface, F: RendererFactory<B>> App<B, F> {
@@ -258,12 +309,11 @@ impl<B: Surface, F: RendererFactory<B>> App<B, F> {
         })
     }
 
-    #[mirui::trace_fn("frame.full")]
-    fn render_full_inner(&mut self) -> Result<(), RenderError> {
-        let _owner_scope = crate::core::reactive::OwnerGuard::enter(&mut self.world);
+    #[inline(never)]
+    fn prepare_full_frame(&mut self) -> Result<Option<FullFramePrep>, RenderError> {
         self.prune_dead_layers();
         let Some(root) = self.render_root() else {
-            return Ok(());
+            return Ok(None);
         };
         self.prepare_text_layout()
             .map_err(|_| RenderError::TextPreparation)?;
@@ -293,89 +343,61 @@ impl<B: Surface, F: RendererFactory<B>> App<B, F> {
         self.record_phase(FramePhase::Layout, layout_start, layout_end);
         layout_result?;
 
-        let requests = match render_system::prepare_paint_requests(&self.world) {
-            Ok(requests) => requests,
-            Err(error) => {
-                self.record_phase(FramePhase::Render, layout_end, self.timing_clock_ns());
-                return Err(error);
-            }
-        };
-        let clock_fn = self.timing_clock_fn();
-        let active_flush = match ActiveFlush::begin(&mut self.backend) {
-            Ok(active) => active,
-            Err(error) => {
-                self.timing
-                    .record_phase(FramePhase::Render, layout_end, clock_fn.map(|f| f()));
-                return Err(error);
-            }
-        };
-        self.needs_full_redraw = true;
-        self.dirty_plan.clear();
-        let (lw, lh) = transform.logical_size();
-        self.dirty_plan.rects.push(Rect::new(0, 0, lw, lh));
-        let (pw, ph) = transform.physical_size();
-        let area = PhysicalRect::from_size(pw, ph);
-        let clear_color = if root_hidden {
-            hidden_root_clear_color(&self.world, root)
-        } else {
-            multi_layer_clear_color(&self.world, &self.layers)
-        };
+        Ok(Some(FullFramePrep {
+            root,
+            transform,
+            root_hidden,
+            layout_start,
+            layout_end,
+        }))
+    }
 
-        let present_result = {
-            let after_paint = AfterPaintGuard::enter(&mut self.world);
-            let mut paint_ctx = FramePaintContext::prepare(
-                after_paint.world(),
-                root,
-                transform,
-                &requests,
-                root_hidden,
-                true,
-                clear_color,
-                &mut self.paint_scratch,
-            );
-            self.factory.present_frame(
-                active_flush,
-                &transform,
-                &self.dirty_plan,
-                &[area],
-                clock_fn,
-                &mut paint_ctx,
-            )
-        };
-
-        let timings = match present_result {
-            Ok(timings) => timings,
-            Err(PresentError {
-                phase,
-                error,
-                timings,
-            }) => {
-                match phase {
-                    PresentPhase::Render => {
-                        self.record_phase(
-                            FramePhase::Render,
-                            layout_end,
-                            timings.render_end_ns.or_else(|| self.timing_clock_ns()),
-                        );
-                    }
-                    PresentPhase::Flush => {
-                        let render_end = timings.render_end_ns.or_else(|| self.timing_clock_ns());
-                        self.record_phase(FramePhase::Render, layout_end, render_end);
-                        self.record_phase(
-                            FramePhase::Flush,
-                            render_end,
-                            timings.flush_end_ns.or_else(|| self.timing_clock_ns()),
-                        );
-                    }
-                }
-                self.world.mark_subtree_dirty(root);
-                return Err(error);
+    #[cold]
+    #[inline(never)]
+    fn handle_full_present_error(
+        &mut self,
+        root: crate::ecs::Entity,
+        layout_end: Option<u64>,
+        err: PresentError,
+    ) -> RenderError {
+        let PresentError {
+            phase,
+            error,
+            timings,
+        } = err;
+        match phase {
+            PresentPhase::Render => {
+                self.record_phase(
+                    FramePhase::Render,
+                    layout_end,
+                    timings.render_end_ns.or_else(|| self.timing_clock_ns()),
+                );
             }
-        };
+            PresentPhase::Flush => {
+                let render_end = timings.render_end_ns.or_else(|| self.timing_clock_ns());
+                self.record_phase(FramePhase::Render, layout_end, render_end);
+                self.record_phase(
+                    FramePhase::Flush,
+                    render_end,
+                    timings.flush_end_ns.or_else(|| self.timing_clock_ns()),
+                );
+            }
+        }
+        self.world.mark_subtree_dirty(root);
+        error
+    }
 
+    #[inline(never)]
+    fn finish_full_frame(
+        &mut self,
+        prep: &FullFramePrep,
+        timings: crate::render::factory::PresentTimings,
+        requests: crate::core::reactive::PaintRequestScope,
+    ) {
         let render_end = timings.render_end_ns.or_else(|| self.timing_clock_ns());
-        self.record_phase(FramePhase::Render, layout_end, render_end);
-        let render_ns = layout_start
+        self.record_phase(FramePhase::Render, prep.layout_end, render_end);
+        let render_ns = prep
+            .layout_start
             .zip(render_end)
             .and_then(|(a, b)| b.checked_sub(a));
 
@@ -389,14 +411,14 @@ impl<B: Surface, F: RendererFactory<B>> App<B, F> {
         // covers pixels this full render actually wrote — otherwise
         // any widget that shrinks or moves between the full render
         // and the first dirty render leaves residue.
-        render_system::acknowledge_painted_frame(&mut self.world, root, &transform);
+        render_system::acknowledge_painted_frame(&mut self.world, prep.root, &prep.transform);
         crate::ui::flush_bindings(&mut self.world);
         self.record_phase(FramePhase::SeedPrev, flush_end, self.timing_clock_ns());
         self.timing_outcome(TimingOutcome::Completed);
         self.dirty_plan.clear();
         self.needs_full_redraw = false;
         self.resource_wait_revision = None;
-        self.painted_root_hidden = root_hidden;
+        self.painted_root_hidden = prep.root_hidden;
         self.prev_frame_full = true;
         self.prev_frame_dirty.clear();
 
@@ -411,6 +433,77 @@ impl<B: Surface, F: RendererFactory<B>> App<B, F> {
             }
         }
         self.sync_platform_input();
+    }
+
+    #[inline(never)]
+    #[mirui::trace_fn("frame.full")]
+    fn render_full_inner(&mut self) -> Result<(), RenderError> {
+        let _owner_scope = crate::core::reactive::OwnerGuard::enter(&mut self.world);
+        let Some(prep) = self.prepare_full_frame()? else {
+            return Ok(());
+        };
+
+        let requests = match render_system::prepare_paint_requests(&self.world) {
+            Ok(requests) => requests,
+            Err(error) => {
+                self.record_phase(FramePhase::Render, prep.layout_end, self.timing_clock_ns());
+                return Err(error);
+            }
+        };
+        let clock_fn = self.timing_clock_fn();
+        let active_flush = match ActiveFlush::begin(&mut self.backend) {
+            Ok(active) => active,
+            Err(error) => {
+                self.timing.record_phase(
+                    FramePhase::Render,
+                    prep.layout_end,
+                    clock_fn.map(|f| f()),
+                );
+                return Err(error);
+            }
+        };
+        self.needs_full_redraw = true;
+        self.dirty_plan.clear();
+        let (lw, lh) = prep.transform.logical_size();
+        self.dirty_plan.rects.push(Rect::new(0, 0, lw, lh));
+        let (pw, ph) = prep.transform.physical_size();
+        let area = PhysicalRect::from_size(pw, ph);
+        let clear_color = if prep.root_hidden {
+            hidden_root_clear_color(&self.world, prep.root)
+        } else {
+            multi_layer_clear_color(&self.world, &self.layers)
+        };
+
+        let present_result = {
+            let after_paint = AfterPaintGuard::enter(&mut self.world);
+            let mut paint_ctx = FramePaintContext::prepare(
+                after_paint.world(),
+                prep.root,
+                prep.transform,
+                &requests,
+                prep.root_hidden,
+                true,
+                clear_color,
+                &mut self.paint_scratch,
+            );
+            self.factory.present_frame(
+                active_flush,
+                &prep.transform,
+                &self.dirty_plan,
+                &[area],
+                clock_fn,
+                &mut paint_ctx,
+            )
+        };
+
+        let timings = match present_result {
+            Ok(timings) => timings,
+            Err(err) => {
+                return Err(self.handle_full_present_error(prep.root, prep.layout_end, err));
+            }
+        };
+
+        self.finish_full_frame(&prep, timings, requests);
         Ok(())
     }
 
@@ -652,7 +745,7 @@ impl<B: Surface, F: RendererFactory<B>> App<B, F> {
         } else if !self.dirty_plan.is_empty()
             && persistence == BackbufferPersistence::DoubleBuffered
         {
-            let _ = prepare_double_buffered_plan(
+            let _ = merge_double_buffered_plan(
                 &self.world,
                 &self.prev_frame_dirty,
                 &mut self.dirty_plan,
@@ -700,12 +793,13 @@ impl<B: Surface, F: RendererFactory<B>> App<B, F> {
     }
 
     #[inline(never)]
-    #[mirui::trace_fn("frame.dirty")]
-    fn render_dirty_inner(&mut self, already_flushed: bool) -> Result<bool, RenderError> {
-        let _owner_scope = crate::core::reactive::OwnerGuard::enter(&mut self.world);
+    fn prepare_dirty_plan(
+        &mut self,
+        already_flushed: bool,
+    ) -> Result<Option<DirtyFramePrep>, RenderError> {
         self.prune_dead_layers();
         let Some(root) = self.render_root() else {
-            return Ok(false);
+            return Ok(None);
         };
         self.prepare_text_layout()
             .map_err(|_| RenderError::TextPreparation)?;
@@ -726,205 +820,139 @@ impl<B: Surface, F: RendererFactory<B>> App<B, F> {
         let layout_start = self.timing_clock_ns();
         self.text_layout_started = true;
 
-        let mut plan = core::mem::take(&mut self.dirty_plan);
         let collected = crate::trace_span!("frame.collect_dirty", {
             render_system::try_collect_dirty_regions_into(
                 &mut self.world,
                 root,
                 &transform,
-                &mut plan,
+                &mut self.dirty_plan,
             )
         });
         if collected.is_err() {
             self.record_phase(FramePhase::Layout, layout_start, self.timing_clock_ns());
-            plan.clear();
-            self.dirty_plan = plan;
+            self.dirty_plan.clear();
             return Err(RenderError::TextLayout);
         }
         let persistence = self.backend.persistence();
+        let has_damage = !self.dirty_plan.is_empty();
         let global_full = self.needs_full_redraw
             || (self.painted_root_hidden && !root_hidden)
             || self.backend.needs_redraw()
-            || (!plan.is_empty() && root_hidden);
+            || (has_damage && root_hidden);
         let catchup_full = !global_full
-            && !plan.is_empty()
+            && has_damage
             && persistence == BackbufferPersistence::DoubleBuffered
             && self.prev_frame_full;
         let full_redraw = global_full
             || catchup_full
-            || (!plan.is_empty() && persistence == BackbufferPersistence::Transient);
+            || (has_damage && persistence == BackbufferPersistence::Transient);
 
-        let next_prev = if persistence == BackbufferPersistence::DoubleBuffered
-            && !plan.is_empty()
-            && !global_full
-        {
-            Some(prepare_double_buffered_plan(
-                &self.world,
-                &self.prev_frame_dirty,
-                &mut plan,
-                !full_redraw,
-            ))
-        } else {
-            None
-        };
-
-        if full_redraw {
-            plan.clear();
-            let (lw, lh) = transform.logical_size();
-            plan.rects.push(Rect::new(0, 0, lw, lh));
-        }
         let layout_end = self.timing_clock_ns();
         self.record_phase(FramePhase::Layout, layout_start, layout_end);
 
-        if !plan.is_empty() {
-            let render_span = crate::core::perf::enter("frame.render_region");
-            let requests = match render_system::prepare_paint_requests(&self.world) {
-                Ok(requests) => requests,
-                Err(error) => {
-                    self.record_phase(FramePhase::Render, layout_end, self.timing_clock_ns());
-                    self.dirty_plan = plan;
-                    return Err(error);
-                }
-            };
-            let clock_fn = self.timing_clock_fn();
-            let active_flush = match ActiveFlush::begin(&mut self.backend) {
-                Ok(active) => active,
-                Err(error) => {
-                    self.timing
-                        .record_phase(FramePhase::Render, layout_end, clock_fn.map(|f| f()));
-                    self.dirty_plan = plan;
-                    return Err(error);
-                }
-            };
-            self.needs_full_redraw = true;
-            let redraw_strategy = active_flush.backend().redraw_strategy();
+        Ok(Some(DirtyFramePrep {
+            root,
+            transform,
+            root_hidden,
+            persistence,
+            global_full,
+            full_redraw,
+            layout_start,
+            layout_end,
+        }))
+    }
 
-            // Collection already normalized the logical damage. Only expanding
-            // scroll transfers adds rectangles that need another union pass.
-            if !self.factory.supports_scroll_blit() && !plan.shifts.is_empty() {
-                plan = plan.flatten_shifts();
-                plan.coalesce_overlaps();
-            }
-            let physical = plan.physical_redraw(transform, full_redraw, redraw_strategy);
-
-            if let Some(last) = self
-                .world
-                .resource_mut::<crate::ui::render_system::LastDirtyRegions>()
-            {
-                last.0.clone_from(&plan);
-            } else {
-                self.world
-                    .insert_resource(crate::ui::render_system::LastDirtyRegions(plan.clone()));
-            }
-            let clear_color = if root_hidden {
-                hidden_root_clear_color(&self.world, root)
-            } else {
-                multi_layer_clear_color(&self.world, &self.layers)
-            };
-
-            let present_result = {
-                let after_paint = AfterPaintGuard::enter(&mut self.world);
-                let mut paint_ctx = FramePaintContext::prepare(
-                    after_paint.world(),
-                    root,
-                    transform,
-                    &requests,
-                    root_hidden,
-                    false,
-                    clear_color,
-                    &mut self.paint_scratch,
+    #[cold]
+    #[inline(never)]
+    fn handle_dirty_present_error(
+        &mut self,
+        root: crate::ecs::Entity,
+        layout_end: Option<u64>,
+        err: PresentError,
+    ) -> RenderError {
+        let PresentError {
+            phase,
+            error,
+            timings,
+        } = err;
+        self.world.mark_subtree_dirty(root);
+        match phase {
+            PresentPhase::Render => {
+                self.record_phase(
+                    FramePhase::Render,
+                    layout_end,
+                    timings.render_end_ns.or_else(|| self.timing_clock_ns()),
                 );
-                self.factory.present_frame(
-                    active_flush,
-                    &transform,
-                    &plan,
-                    physical.as_slice(),
-                    clock_fn,
-                    &mut paint_ctx,
-                )
-            };
-            drop(render_span);
-
-            let timings = match present_result {
-                Ok(timings) => timings,
-                Err(PresentError {
-                    phase,
-                    error,
-                    timings,
-                }) => {
-                    self.world.mark_subtree_dirty(root);
-                    match phase {
-                        PresentPhase::Render => {
-                            self.record_phase(
-                                FramePhase::Render,
-                                layout_end,
-                                timings.render_end_ns.or_else(|| self.timing_clock_ns()),
-                            );
-                            if error == RenderError::ResourcePending {
-                                self.resource_wait_revision = Some(self.paint_revision());
-                            }
-                        }
-                        PresentPhase::Flush => {
-                            let render_end =
-                                timings.render_end_ns.or_else(|| self.timing_clock_ns());
-                            self.record_phase(FramePhase::Render, layout_end, render_end);
-                            self.record_phase(
-                                FramePhase::Flush,
-                                render_end,
-                                timings.flush_end_ns.or_else(|| self.timing_clock_ns()),
-                            );
-                        }
-                    }
-                    self.dirty_plan = plan;
-                    return Err(error);
-                }
-            };
-
-            let render_end = timings.render_end_ns.or_else(|| self.timing_clock_ns());
-            self.record_phase(FramePhase::Render, layout_end, render_end);
-            let render_ns = layout_start
-                .zip(render_end)
-                .and_then(|(a, b)| b.checked_sub(a));
-
-            requests.commit();
-            self.record_acceptance();
-            render_system::acknowledge_rendered_outputs(&self.world);
-            self.record_phase(
-                FramePhase::Flush,
-                render_end,
-                timings.flush_end_ns.or_else(|| self.timing_clock_ns()),
-            );
-            let seed_start = self.timing_clock_ns();
-            render_system::acknowledge_painted_frame(&mut self.world, root, &transform);
-            crate::ui::flush_bindings(&mut self.world);
-            self.record_phase(FramePhase::SeedPrev, seed_start, self.timing_clock_ns());
-            self.timing_outcome(TimingOutcome::Completed);
-            self.needs_full_redraw = false;
-            self.resource_wait_revision = None;
-            self.painted_root_hidden = root_hidden;
-            if global_full {
-                self.prev_frame_full = true;
-                self.prev_frame_dirty.clear();
-            } else if let Some(next_prev) = next_prev {
-                self.prev_frame_full = false;
-                self.prev_frame_dirty = next_prev;
-            }
-
-            {
-                crate::trace_span!("frame.finalize");
-                self.publish_cache_stats();
-            }
-            {
-                crate::trace_span!("frame.post_render");
-                for p in &mut self.plugins {
-                    p.post_render(&mut self.world, render_ns);
+                if error == RenderError::ResourcePending {
+                    self.resource_wait_revision = Some(self.paint_revision());
                 }
             }
-            self.dirty_plan = plan;
-            self.sync_platform_input();
-            return Ok(true);
+            PresentPhase::Flush => {
+                let render_end = timings.render_end_ns.or_else(|| self.timing_clock_ns());
+                self.record_phase(FramePhase::Render, layout_end, render_end);
+                self.record_phase(
+                    FramePhase::Flush,
+                    render_end,
+                    timings.flush_end_ns.or_else(|| self.timing_clock_ns()),
+                );
+            }
+        }
+        error
+    }
+
+    #[inline(never)]
+    fn finish_dirty_frame(
+        &mut self,
+        prep: &DirtyFramePrep,
+        timings: crate::render::factory::PresentTimings,
+        requests: crate::core::reactive::PaintRequestScope,
+        updated_double_buffered: bool,
+    ) {
+        let render_end = timings.render_end_ns.or_else(|| self.timing_clock_ns());
+        self.record_phase(FramePhase::Render, prep.layout_end, render_end);
+        let render_ns = prep
+            .layout_start
+            .zip(render_end)
+            .and_then(|(a, b)| b.checked_sub(a));
+
+        requests.commit();
+        self.record_acceptance();
+        render_system::acknowledge_rendered_outputs(&self.world);
+        self.record_phase(
+            FramePhase::Flush,
+            render_end,
+            timings.flush_end_ns.or_else(|| self.timing_clock_ns()),
+        );
+        let seed_start = self.timing_clock_ns();
+        render_system::acknowledge_painted_frame(&mut self.world, prep.root, &prep.transform);
+        crate::ui::flush_bindings(&mut self.world);
+        self.record_phase(FramePhase::SeedPrev, seed_start, self.timing_clock_ns());
+        self.timing_outcome(TimingOutcome::Completed);
+        self.needs_full_redraw = false;
+        self.resource_wait_revision = None;
+        self.painted_root_hidden = prep.root_hidden;
+        if prep.global_full {
+            self.prev_frame_full = true;
+            self.prev_frame_dirty.clear();
+        } else if updated_double_buffered {
+            self.prev_frame_full = false;
         }
 
+        {
+            crate::trace_span!("frame.finalize");
+            self.publish_cache_stats();
+        }
+        {
+            crate::trace_span!("frame.post_render");
+            for p in &mut self.plugins {
+                p.post_render(&mut self.world, render_ns);
+            }
+        }
+        self.sync_platform_input();
+    }
+
+    #[inline(never)]
+    fn finish_idle_frame(&mut self, prep: &DirtyFramePrep) {
         // Idle frame: clear LastDirtyRegions so consumers (cursor
         // feedback, perf-plan-probe) can distinguish "this frame
         // produced no shift" from "stale plan from N frames ago".
@@ -939,8 +967,9 @@ impl<B: Surface, F: RendererFactory<B>> App<B, F> {
         }
 
         let render_end = self.timing_clock_ns();
-        self.record_phase(FramePhase::Render, layout_end, render_end);
-        let render_ns = layout_start
+        self.record_phase(FramePhase::Render, prep.layout_end, render_end);
+        let render_ns = prep
+            .layout_start
             .zip(render_end)
             .and_then(|(a, b)| b.checked_sub(a));
         self.timing_outcome(TimingOutcome::Idle);
@@ -954,8 +983,107 @@ impl<B: Surface, F: RendererFactory<B>> App<B, F> {
                 p.post_render(&mut self.world, render_ns);
             }
         }
-        self.dirty_plan = plan;
         self.sync_platform_input();
+    }
+
+    #[inline(never)]
+    #[mirui::trace_fn("frame.dirty")]
+    fn render_dirty_inner(&mut self, already_flushed: bool) -> Result<bool, RenderError> {
+        let _owner_scope = crate::core::reactive::OwnerGuard::enter(&mut self.world);
+        let Some(prep) = self.prepare_dirty_plan(already_flushed)? else {
+            return Ok(false);
+        };
+
+        if !self.dirty_plan.is_empty() || prep.full_redraw {
+            let render_span = crate::core::perf::enter("frame.render_region");
+            let requests = match render_system::prepare_paint_requests(&self.world) {
+                Ok(requests) => requests,
+                Err(error) => {
+                    self.record_phase(FramePhase::Render, prep.layout_end, self.timing_clock_ns());
+                    return Err(error);
+                }
+            };
+            let clock_fn = self.timing_clock_fn();
+            let active_flush = match ActiveFlush::begin(&mut self.backend) {
+                Ok(active) => active,
+                Err(error) => {
+                    self.timing.record_phase(
+                        FramePhase::Render,
+                        prep.layout_end,
+                        clock_fn.map(|f| f()),
+                    );
+                    return Err(error);
+                }
+            };
+            self.needs_full_redraw = true;
+            let updated_double_buffered = prep.persistence == BackbufferPersistence::DoubleBuffered
+                && !self.dirty_plan.is_empty()
+                && !prep.global_full;
+            if updated_double_buffered {
+                update_double_buffered_plan(
+                    &self.world,
+                    &mut self.prev_frame_dirty,
+                    &mut self.dirty_plan,
+                    !prep.full_redraw,
+                );
+            }
+            if prep.full_redraw {
+                self.dirty_plan.clear();
+                let (lw, lh) = prep.transform.logical_size();
+                self.dirty_plan.rects.push(Rect::new(0, 0, lw, lh));
+            }
+            let redraw_strategy = active_flush.backend().redraw_strategy();
+
+            // Collection already normalized the logical damage. Only expanding
+            // scroll transfers adds rectangles that need another union pass.
+            if !self.factory.supports_scroll_blit() && !self.dirty_plan.shifts.is_empty() {
+                flatten_unsupported_shifts(&mut self.dirty_plan);
+            }
+            let physical =
+                self.dirty_plan
+                    .physical_redraw(prep.transform, prep.full_redraw, redraw_strategy);
+            record_last_dirty_regions(&mut self.world, &self.dirty_plan);
+            let clear_color = if prep.root_hidden {
+                hidden_root_clear_color(&self.world, prep.root)
+            } else {
+                multi_layer_clear_color(&self.world, &self.layers)
+            };
+
+            let present_result = {
+                let after_paint = AfterPaintGuard::enter(&mut self.world);
+                let mut paint_ctx = FramePaintContext::prepare(
+                    after_paint.world(),
+                    prep.root,
+                    prep.transform,
+                    &requests,
+                    prep.root_hidden,
+                    false,
+                    clear_color,
+                    &mut self.paint_scratch,
+                );
+                self.factory.present_frame(
+                    active_flush,
+                    &prep.transform,
+                    &self.dirty_plan,
+                    physical.as_slice(),
+                    clock_fn,
+                    &mut paint_ctx,
+                )
+            };
+            drop(render_span);
+
+            let timings = match present_result {
+                Ok(timings) => timings,
+                Err(err) => {
+                    return Err(self.handle_dirty_present_error(prep.root, prep.layout_end, err));
+                }
+            };
+
+            self.finish_dirty_frame(&prep, timings, requests, updated_double_buffered);
+            return Ok(true);
+        }
+
+        self.finish_idle_frame(&prep);
         Ok(false)
     }
 }

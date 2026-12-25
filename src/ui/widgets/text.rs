@@ -1056,23 +1056,22 @@ fn text_render(
     let Some((text, handle, path, button)) = rows.get(entity) else {
         return;
     };
+    let Some(outputs) = outputs else {
+        return;
+    };
+    let storage = outputs.storage();
     let state = paint.state();
     let typography = paint.typography();
     let color = match button.and_then(|button| button.pressed_text_color) {
         Some(pressed) if state == crate::ui::theme::WidgetState::Pressed => pressed.resolve(&theme),
         _ => typography.text_color.resolve_in(&theme, state),
     };
-    let Some(outputs) = outputs else {
-        return;
-    };
-    let storage = outputs.storage();
+    let font_stack = typography.font_stack;
+    let font_size = typography.font_size;
     let face_limit = storage.layouts.limits().fallback_faces;
-    let Ok(Some(fonts)) = storage.resolve_font_stack(
-        manager.as_deref(),
-        typography.font_stack,
-        typography.font_size,
-        face_limit,
-    ) else {
+    let Ok(Some(fonts)) =
+        storage.resolve_font_stack(manager.as_deref(), font_stack, font_size, face_limit)
+    else {
         return;
     };
     let Some(handle) = handle.copied() else {
@@ -1082,43 +1081,17 @@ fn text_render(
         return;
     };
     if let Some(path) = path.copied() {
-        let Some(paths) = paths else {
-            return;
-        };
-        let Ok(revision) = paths.revision(path.path()) else {
-            paint.fail(crate::render::RenderError::InvalidGeometry);
-            return;
-        };
-        let key = PlacementKey::new(
+        render_path_text(
+            paint,
             entity,
             handle,
             path,
-            revision,
-            crate::text::baseline::DEFAULT_TOLERANCE,
+            paths.as_deref(),
+            &storage,
+            &layout,
+            &fonts,
+            color,
         );
-        let rect = paint.rect();
-        let transform = paint.transform();
-        let clip = paint.clip();
-        let result = storage.paths.glyph_frames(key, |frames| {
-            draw_posed_text_layout(
-                paint,
-                &layout,
-                frames,
-                &fonts,
-                TextPaint::new(
-                    Point {
-                        x: rect.x,
-                        y: rect.y,
-                    },
-                    transform,
-                    &clip,
-                    color,
-                ),
-            )
-        });
-        if result.is_none() {
-            paint.fail(crate::render::RenderError::InvalidGeometry);
-        }
         return;
     }
     let origin = linear_text_origin(text, paint.style(), paint.rect(), layout.measure());
@@ -1131,6 +1104,59 @@ fn text_render(
         TextPaint::new(origin, transform, &clip, color),
         text.capacity().map(|_| entity),
     );
+}
+
+#[cold]
+#[inline(never)]
+#[allow(clippy::too_many_arguments)]
+fn render_path_text(
+    paint: &mut PaintCtx<'_>,
+    entity: Entity,
+    handle: crate::text::TextLayoutHandle,
+    path: crate::text::TextPath,
+    paths: Option<&crate::render::path::PathStore>,
+    storage: &crate::text::geometry::TextGeometryStorage,
+    layout: &crate::text::TextLayout<'_>,
+    fonts: &ResolvedFontStack,
+    color: crate::types::Color,
+) {
+    let Some(paths) = paths else {
+        return;
+    };
+    let Ok(revision) = paths.revision(path.path()) else {
+        paint.fail(crate::render::RenderError::InvalidGeometry);
+        return;
+    };
+    let key = PlacementKey::new(
+        entity,
+        handle,
+        path,
+        revision,
+        crate::text::baseline::DEFAULT_TOLERANCE,
+    );
+    let rect = paint.rect();
+    let transform = paint.transform();
+    let clip = paint.clip();
+    let result = storage.paths.glyph_frames(key, |frames| {
+        draw_posed_text_layout(
+            paint,
+            layout,
+            frames,
+            fonts,
+            TextPaint::new(
+                Point {
+                    x: rect.x,
+                    y: rect.y,
+                },
+                transform,
+                &clip,
+                color,
+            ),
+        )
+    });
+    if result.is_none() {
+        paint.fail(crate::render::RenderError::InvalidGeometry);
+    }
 }
 
 fn linear_text_origin(

@@ -865,33 +865,67 @@ impl<'frame> PaintCtx<'frame> {
         command: &DrawCommand<'_>,
         clip: Rect,
     ) -> Poll<Result<(), RenderError>> {
+        self.poll_draw_request_inner(command, clip, None)
+    }
+
+    #[inline(never)]
+    fn poll_draw_request_inner(
+        &mut self,
+        command: &DrawCommand<'_>,
+        clip: Rect,
+        text_run: Option<TextRunIdentity>,
+    ) -> Poll<Result<(), RenderError>> {
         if let Some(error) = self.error {
             return Poll::Ready(Err(error));
         }
-        if matches!(command, DrawCommand::PushClip { .. } | DrawCommand::PopClip) {
+        if text_run.is_none()
+            && matches!(command, DrawCommand::PushClip { .. } | DrawCommand::PopClip)
+        {
             self.fail(RenderError::InvalidScope);
             return Poll::Ready(Err(RenderError::InvalidScope));
         }
-        if let Some(clip) = self.clip.intersect(&clip) {
-            let modulated = modulate_command(command, self.opacity);
-            let cmd = match &modulated {
-                ModulatedCommand::Unchanged => command,
-                ModulatedCommand::Skip => return Poll::Ready(Ok(())),
-                ModulatedCommand::Modulated(cmd) => cmd,
-            };
-            let request = DrawRequest::new(cmd, clip);
-            let result = self.renderer.poll_draw_request(
-                request,
-                None,
-                &mut Context::from_waker(self.waker),
-            );
-            match result {
-                Poll::Pending => self.resource_pending = true,
-                Poll::Ready(result) => self.retain_error(result),
-            }
-            return result;
+        let Some(clip) = self.clip.intersect(&clip) else {
+            return Poll::Ready(Ok(()));
+        };
+        if self.opacity != 255 {
+            return self.poll_draw_modulated(command, clip, text_run);
         }
-        Poll::Ready(Ok(()))
+        let result = self.renderer.poll_draw_request(
+            DrawRequest::new(command, clip),
+            text_run,
+            &mut Context::from_waker(self.waker),
+        );
+        match result {
+            Poll::Pending => self.resource_pending = true,
+            Poll::Ready(result) => self.retain_error(result),
+        }
+        result
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn poll_draw_modulated(
+        &mut self,
+        command: &DrawCommand<'_>,
+        clip: Rect,
+        text_run: Option<TextRunIdentity>,
+    ) -> Poll<Result<(), RenderError>> {
+        let modulated = modulate_command(command, self.opacity);
+        let cmd = match &modulated {
+            ModulatedCommand::Unchanged => command,
+            ModulatedCommand::Skip => return Poll::Ready(Ok(())),
+            ModulatedCommand::Modulated(cmd) => cmd,
+        };
+        let result = self.renderer.poll_draw_request(
+            DrawRequest::new(cmd, clip),
+            text_run,
+            &mut Context::from_waker(self.waker),
+        );
+        match result {
+            Poll::Pending => self.resource_pending = true,
+            Poll::Ready(result) => self.retain_error(result),
+        }
+        result
     }
 
     /// Draw inside a path clip, using the renderer's software scope when native path clipping is unavailable. The callback borrows the scope's drawing context and executes at most once.
@@ -1192,30 +1226,11 @@ impl<'frame> PaintCtx<'frame> {
         clip: Rect,
         identity: TextRunIdentity,
     ) {
-        if self.error.is_some() {
-            return;
-        }
-        let Some(clip) = self.clip.intersect(&clip) else {
-            return;
-        };
-        let modulated = modulate_command(command, self.opacity);
-        let cmd = match &modulated {
-            ModulatedCommand::Unchanged => command,
-            ModulatedCommand::Skip => return,
-            ModulatedCommand::Modulated(cmd) => cmd,
-        };
-        let request = DrawRequest::new(cmd, clip);
-        let result = self.renderer.poll_draw_request(
-            request,
-            Some(identity),
-            &mut Context::from_waker(self.waker),
-        );
-        match result {
-            Poll::Pending => {
-                self.resource_pending = true;
-                self.fail(RenderError::ResourcePending);
-            }
-            Poll::Ready(result) => self.retain_error(result),
+        if self
+            .poll_draw_request_inner(command, clip, Some(identity))
+            .is_pending()
+        {
+            self.fail(RenderError::ResourcePending);
         }
     }
 

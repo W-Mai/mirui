@@ -205,6 +205,7 @@ impl ViewRegistry {
     }
 
     /// Mark consumers of newly published results without invalidating prepared producers.
+    #[inline(never)]
     pub(crate) fn propagate_output_publications(world: &mut World) {
         world.with_resource_box::<OutputRelations, _>(|relations, world| {
             relations.propagate_publications(world);

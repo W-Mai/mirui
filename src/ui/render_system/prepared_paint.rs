@@ -446,18 +446,73 @@ pub(super) fn transforms(
     position: usize,
     preparation: Option<&PreparedPaint>,
 ) -> (Transform, Transform3D) {
+    let mut affine = Transform::IDENTITY;
+    let mut projective = Transform3D::IDENTITY;
+    transforms_into(
+        parent_affine,
+        parent_projective,
+        world,
+        entity,
+        &rect,
+        position,
+        preparation,
+        &mut affine,
+        &mut projective,
+    );
+    (affine, projective)
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(super) fn transforms_into(
+    parent_affine: &Transform,
+    parent_projective: &Transform3D,
+    world: &World,
+    entity: Entity,
+    rect: &Rect,
+    position: usize,
+    preparation: Option<&PreparedPaint>,
+    out_affine: &mut Transform,
+    out_projective: &mut Transform3D,
+) {
     let entry = preparation.and_then(|prepared| prepared.affine.get(position));
     if let Some(affine) = entry.and_then(Cell::get) {
-        return (affine, Transform3D::IDENTITY);
+        *out_affine = affine;
+        *out_projective = Transform3D::IDENTITY;
+        return;
     }
+    resolve_transforms_slow(
+        parent_affine,
+        parent_projective,
+        world,
+        entity,
+        rect,
+        entry,
+        out_affine,
+        out_projective,
+    );
+}
+
+#[inline(never)]
+#[allow(clippy::too_many_arguments)]
+fn resolve_transforms_slow(
+    parent_affine: &Transform,
+    parent_projective: &Transform3D,
+    world: &World,
+    entity: Entity,
+    rect: &Rect,
+    entry: Option<&Cell<Option<Transform>>>,
+    out_affine: &mut Transform,
+    out_projective: &mut Transform3D,
+) {
     let (affine, projective) =
-        super::render_transforms(*parent_affine, *parent_projective, world, entity, rect);
+        super::render_transforms(*parent_affine, *parent_projective, world, entity, *rect);
     if projective.is_identity()
         && let Some(entry) = entry
     {
         entry.set(Some(affine));
     }
-    (affine, projective)
+    *out_affine = affine;
+    *out_projective = projective;
 }
 
 pub(super) struct PreparedViews<'a> {

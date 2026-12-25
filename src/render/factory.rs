@@ -190,6 +190,42 @@ impl<'a> FramePaintContext<'a> {
         }
     }
 
+    /// Paint a single physical region (such as one band strip) into `renderer`.
+    fn paint_single_region(
+        &mut self,
+        renderer: &mut (impl Renderer + Canvas),
+        area: PhysicalRect,
+    ) -> Result<(), RenderError> {
+        if self.root_hidden {
+            renderer.clear(&area, &self.clear_color);
+            return Ok(());
+        }
+        if let Some(snapshot) = self.world.resource::<render_system::LayoutSnapshot>() {
+            render_system::render_single_region_cached(
+                self.world,
+                snapshot,
+                area,
+                &self.viewport,
+                renderer,
+                self.requests,
+                self.always_clear,
+                self.clear_color,
+                self.paint_scratch,
+            )
+        } else {
+            render_regions_fallback(
+                self.world,
+                self.root,
+                &self.viewport,
+                &[area],
+                renderer,
+                self.requests,
+                self.clear_color,
+                self.paint_scratch,
+            )
+        }
+    }
+
     /// Paint the requested physical regions into `renderer`.
     pub fn paint_regions(
         &mut self,
@@ -408,6 +444,7 @@ pub trait FullFrameFactory<B: Surface>: RendererFactory<B> {
 }
 
 /// Standard full-frame presentation loop for any [`FullFrameFactory`].
+#[inline(never)]
 #[allow(clippy::too_many_arguments)]
 pub fn present_full_frame<B: Surface, F: FullFrameFactory<B>>(
     factory: &mut F,
@@ -545,6 +582,7 @@ pub trait BandRendererMaker {
 
 /// Standard band-rendered presentation loop for any [`BandRendererMaker`] and
 /// [`BandAccess`] surface.
+#[inline(never)]
 #[allow(clippy::too_many_arguments)]
 pub fn present_band_frame<B: BandAccess, M: BandRendererMaker>(
     maker: &mut M,
@@ -582,7 +620,7 @@ pub fn present_band_frame<B: BandAccess, M: BandRendererMaker>(
                     Err(error) => return Err(PresentError::render(error, sample_clock(clock_ns))),
                 };
                 let painted = paint
-                    .paint_regions(&mut renderer, &[strip])
+                    .paint_single_region(&mut renderer, strip)
                     .and_then(|()| Renderer::flush(&mut renderer));
                 if let Err(error) = painted {
                     return Err(PresentError::render(error, sample_clock(clock_ns)));
@@ -966,6 +1004,7 @@ impl BandRendererMaker for SwBandRendererFactory {
         }
     }
 
+    #[inline(always)]
     fn make_band<'a>(
         &'a mut self,
         pixels: &'a mut [u8],
