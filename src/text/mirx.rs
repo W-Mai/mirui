@@ -69,6 +69,65 @@ impl MirxTypeface<'_, '_> {
         )
         .ok_or(FontAccessError::Malformed)
     }
+
+    fn scale_shaped_glyphs(
+        &self,
+        count: usize,
+        output: &mut [ShapedGlyph],
+    ) -> Result<usize, ShapeError> {
+        let upem = self.source.face.face().units_per_em();
+        if upem == 0 {
+            return if count == 0 {
+                Ok(0)
+            } else {
+                Err(FontAccessError::Malformed.into())
+            };
+        }
+        if self.ppem == upem {
+            return Ok(count);
+        }
+        let mut last_raw_x: Option<(i32, i32)> = None;
+        for glyph in &mut output[..count] {
+            let raw_x = glyph.advance.x;
+            glyph.advance.x = if raw_x == 0 {
+                0
+            } else if let Some((cached_raw, cached_scaled)) = last_raw_x
+                && cached_raw == raw_x
+            {
+                cached_scaled
+            } else {
+                let scaled = self.scale(raw_x)?;
+                last_raw_x = Some((raw_x, scaled));
+                scaled
+            };
+            if glyph.advance.y != 0 {
+                glyph.advance.y = self.scale(glyph.advance.y)?;
+            }
+            if glyph.offset.x != 0 {
+                glyph.offset.x = self.scale(glyph.offset.x)?;
+            }
+            if glyph.offset.y != 0 {
+                glyph.offset.y = self.scale(glyph.offset.y)?;
+            }
+        }
+        Ok(count)
+    }
+
+    #[cfg(feature = "complex-scripts")]
+    pub(crate) fn shape_complex_into(
+        &self,
+        request: &ShapeRequest<'_>,
+        output: &mut [ShapedGlyph],
+    ) -> Option<Result<usize, ShapeError>> {
+        let shaping = self.source.shaping_data()?;
+        let result = match request.script {
+            Script::Arabic | Script::Devanagari | Script::Thai => {
+                shape_complex_script(self.source, shaping, request, output)
+            }
+            _ => crate::text::opentype::shape(self.source, shaping, request, output),
+        };
+        Some(result.and_then(|count| self.scale_shaped_glyphs(count, output)))
+    }
 }
 
 impl Typeface for MirxTypeface<'_, '_> {
@@ -123,56 +182,11 @@ impl Typeface for MirxTypeface<'_, '_> {
         output: &mut [ShapedGlyph],
     ) -> Result<usize, ShapeError> {
         #[cfg(feature = "complex-scripts")]
-        let count = match self.source.shaping_data() {
-            Some(shaping)
-                if matches!(
-                    request.script,
-                    Script::Arabic | Script::Devanagari | Script::Thai
-                ) =>
-            {
-                shape_complex_script(self.source, shaping, request, output)
-            }
-            Some(shaping) => crate::text::opentype::shape(self.source, shaping, request, output),
-            None => SimpleTypeface::new(self.source).shape_into(request, output),
-        }?;
-        #[cfg(not(feature = "complex-scripts"))]
+        if let Some(result) = self.shape_complex_into(request, output) {
+            return result;
+        }
         let count = SimpleTypeface::new(self.source).shape_into(request, output)?;
-        let upem = self.source.face.face().units_per_em();
-        if upem == 0 {
-            return if count == 0 {
-                Ok(0)
-            } else {
-                Err(FontAccessError::Malformed.into())
-            };
-        }
-        if self.ppem == upem {
-            return Ok(count);
-        }
-        let mut last_raw_x: Option<(i32, i32)> = None;
-        for glyph in &mut output[..count] {
-            let raw_x = glyph.advance.x;
-            glyph.advance.x = if raw_x == 0 {
-                0
-            } else if let Some((cached_raw, cached_scaled)) = last_raw_x
-                && cached_raw == raw_x
-            {
-                cached_scaled
-            } else {
-                let scaled = self.scale(raw_x)?;
-                last_raw_x = Some((raw_x, scaled));
-                scaled
-            };
-            if glyph.advance.y != 0 {
-                glyph.advance.y = self.scale(glyph.advance.y)?;
-            }
-            if glyph.offset.x != 0 {
-                glyph.offset.x = self.scale(glyph.offset.x)?;
-            }
-            if glyph.offset.y != 0 {
-                glyph.offset.y = self.scale(glyph.offset.y)?;
-            }
-        }
-        Ok(count)
+        self.scale_shaped_glyphs(count, output)
     }
 }
 

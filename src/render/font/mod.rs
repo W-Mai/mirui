@@ -601,13 +601,13 @@ pub trait FontProvider: 'static {
     /// Returns `true` when shaping may depend on `ShapeRequest::line_edges`,
     /// OpenType substitutions/positioning, or complex script rules.
     ///
-    /// Returning `false` promises that `shape_into` output is independent of
+    /// Returning `false` promises that shaping output is independent of
     /// `ShapeRequest::line_edges`, allowing `textflow` to reuse Pass 1 runs.
     fn supports_complex_shaping(&self) -> bool {
         self.shaping_data().is_some()
     }
 
-    /// Returns `false` when `pair_kerning` (and non-complex `shape_into`) is
+    /// Returns `false` when `pair_kerning` (and non-complex shaping) is
     /// guaranteed to produce zero cross-glyph kerning adjustments.
     ///
     /// Only consulted when `supports_complex_shaping()` returns `false`.
@@ -625,83 +625,18 @@ pub trait FontProvider: 'static {
         !cluster.is_empty() && cluster.chars().all(|ch| self.map_char(ch).is_some())
     }
 
-    fn shape_into(
+    /// Optional custom or complex shaping hook for providers with OpenType or
+    /// script-specific shaping tables.
+    ///
+    /// Returning `None` delegates to scalar shaping when the full text engine
+    /// is active without anchoring complex-shaping code in the provider vtable.
+    fn custom_shape_into(
         &self,
-        ppem: u16,
-        request: &textflow::shaping::ShapeRequest<'_>,
-        output: &mut [textflow::shaping::ShapedGlyph],
-    ) -> Result<usize, textflow::shaping::ShapeError> {
-        let source = ProviderGlyphSource {
-            provider: self,
-            ppem,
-        };
-        textflow::shaping::Typeface::shape_into(
-            &textflow::shaping::SimpleTypeface::new(&source),
-            request,
-            output,
-        )
-    }
-}
-
-struct ProviderGlyphSource<'a, P: FontProvider + ?Sized> {
-    provider: &'a P,
-    ppem: u16,
-}
-
-impl<P: FontProvider + ?Sized> textflow::shaping::GlyphSource for ProviderGlyphSource<'_, P> {
-    fn id(&self) -> FontFaceId {
-        self.provider.face_id()
-    }
-
-    fn metrics(
-        &self,
-    ) -> Result<textflow::shaping::FontMetrics, textflow::shaping::FontAccessError> {
-        let metrics = self.provider.metrics(self.ppem);
-        Ok(textflow::shaping::FontMetrics {
-            units_per_em: self.ppem.max(1),
-            ascender: to_textflow(metrics.ascender),
-            descender: to_textflow(metrics.descender),
-            line_gap: to_textflow(metrics.line_height - metrics.ascender + metrics.descender),
-        })
-    }
-
-    fn glyph_for(
-        &self,
-        character: char,
-    ) -> Result<Option<GlyphId>, textflow::shaping::FontAccessError> {
-        Ok(self.provider.map_char(character))
-    }
-
-    fn glyph_advance(
-        &self,
-        glyph: GlyphId,
-    ) -> Result<textflow::shaping::FlowPoint, textflow::shaping::FontAccessError> {
-        let x = self
-            .provider
-            .glyph_advance(glyph, self.ppem)
-            .ok_or(textflow::shaping::FontAccessError::Malformed)?;
-        Ok(textflow::shaping::FlowPoint {
-            x: to_textflow(x),
-            y: 0,
-        })
-    }
-
-    fn notdef_glyph(&self) -> Result<Option<GlyphId>, textflow::shaping::FontAccessError> {
-        Ok(self.provider.notdef_glyph())
-    }
-
-    fn has_kerning(&self) -> bool {
-        self.provider.has_kerning()
-    }
-
-    fn kerning(
-        &self,
-        left: GlyphId,
-        right: GlyphId,
-    ) -> Result<i32, textflow::shaping::FontAccessError> {
-        Ok(to_textflow(
-            self.provider.pair_kerning(left, right, self.ppem),
-        ))
+        _ppem: u16,
+        _request: &textflow::shaping::ShapeRequest<'_>,
+        _output: &mut [textflow::shaping::ShapedGlyph],
+    ) -> Option<Result<usize, textflow::shaping::ShapeError>> {
+        None
     }
 }
 
@@ -1023,7 +958,15 @@ impl Font {
         request: &textflow::shaping::ShapeRequest<'_>,
         output: &mut [textflow::shaping::ShapedGlyph],
     ) -> Result<usize, textflow::shaping::ShapeError> {
-        self.provider().shape_into(ppem, request, output)
+        if let Some(result) = self.provider().custom_shape_into(ppem, request, output) {
+            return result;
+        }
+        let source = FontGlyphSource::new(self, ppem, crate::ui::widgets::ShapingPolicy::Auto);
+        textflow::shaping::Typeface::shape_into(
+            &textflow::shaping::SimpleTypeface::new(&source),
+            request,
+            output,
+        )
     }
 
     pub fn supports_complex_shaping(&self) -> bool {
@@ -1031,9 +974,24 @@ impl Font {
     }
 }
 
-struct FontGlyphSource<'a> {
+pub(crate) struct FontGlyphSource<'a> {
     font: &'a Font,
     ppem: u16,
+    allow_kerning: bool,
+}
+
+impl<'a> FontGlyphSource<'a> {
+    pub(crate) const fn new(
+        font: &'a Font,
+        ppem: u16,
+        shaping: crate::ui::widgets::ShapingPolicy,
+    ) -> Self {
+        Self {
+            font,
+            ppem,
+            allow_kerning: !matches!(shaping, crate::ui::widgets::ShapingPolicy::Simple),
+        }
+    }
 }
 
 impl textflow::shaping::GlyphSource for FontGlyphSource<'_> {
@@ -1074,8 +1032,25 @@ impl textflow::shaping::GlyphSource for FontGlyphSource<'_> {
         })
     }
 
+    fn notdef_glyph(&self) -> Result<Option<GlyphId>, textflow::shaping::FontAccessError> {
+        Ok(self.font.provider().notdef_glyph())
+    }
+
     fn has_kerning(&self) -> bool {
-        false
+        self.allow_kerning && self.font.provider().has_kerning()
+    }
+
+    fn kerning(
+        &self,
+        left: GlyphId,
+        right: GlyphId,
+    ) -> Result<i32, textflow::shaping::FontAccessError> {
+        if !self.has_kerning() {
+            return Ok(0);
+        }
+        Ok(to_textflow(
+            self.font.provider().pair_kerning(left, right, self.ppem),
+        ))
     }
 }
 
@@ -1115,10 +1090,11 @@ impl textflow::shaping::Typeface for FontTypeface<'_> {
     fn metrics(
         &self,
     ) -> Result<textflow::shaping::FontMetrics, textflow::shaping::FontAccessError> {
-        textflow::shaping::GlyphSource::metrics(&FontGlyphSource {
-            font: self.font,
-            ppem: self.ppem,
-        })
+        textflow::shaping::GlyphSource::metrics(&FontGlyphSource::new(
+            self.font,
+            self.ppem,
+            self.shaping,
+        ))
     }
 
     fn covers(&self, cluster: &str) -> Result<bool, textflow::shaping::FontAccessError> {
@@ -1170,10 +1146,11 @@ impl textflow::shaping::Typeface for FontTypeface<'_> {
                 self.font.shape_into(self.ppem, &adjusted, output)
             }
             crate::ui::widgets::ShapingPolicy::Simple => textflow::shaping::Typeface::shape_into(
-                &textflow::shaping::SimpleTypeface::new(&FontGlyphSource {
-                    font: self.font,
-                    ppem: self.ppem,
-                }),
+                &textflow::shaping::SimpleTypeface::new(&FontGlyphSource::new(
+                    self.font,
+                    self.ppem,
+                    crate::ui::widgets::ShapingPolicy::Simple,
+                )),
                 &adjusted,
                 output,
             ),

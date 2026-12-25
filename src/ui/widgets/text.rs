@@ -330,6 +330,9 @@ impl ParagraphStyle {
             },
             features: self.features.as_slice(),
             line_widths: None,
+            shaping: self.shaping,
+            language: self.language.as_ref().map(LanguageTag::as_str),
+            needs_carets: false,
         }
     }
 }

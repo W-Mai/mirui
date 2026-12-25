@@ -14,8 +14,8 @@ pub use crate::ui::widgets::text::{
 pub use geometry::{TextGeometry, TextGeometryRead};
 pub(crate) use layout::TextLayoutHandle;
 pub use layout::{
-    TextLayout, TextLayoutBuffer, TextLayoutCapacity, TextLayoutError, TextLayoutLimits,
-    TextMeasure,
+    TextEngine, TextLayout, TextLayoutBuffer, TextLayoutCapacity, TextLayoutError,
+    TextLayoutLimits, TextMeasure,
 };
 pub use path::{PathAccess, PathAccessError, PathDirection, TextPath};
 pub use textflow::TextFlow;

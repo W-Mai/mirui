@@ -19,6 +19,7 @@ mod render_allocation_tests;
 mod sdf_atlas_fixture;
 mod sdf_render_regression;
 mod text_bounded_layout;
+mod text_engine_simple;
 mod text_layout_handle_allocations;
 mod text_paragraph_controls;
 mod text_path_api;

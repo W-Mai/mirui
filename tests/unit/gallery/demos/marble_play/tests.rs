@@ -213,6 +213,7 @@ fn declared_text_layout_capacity_covers_page_switches() {
     let reserved = crate::text::layout::TextLayoutCache::try_new_bounded(
         crate::text::TextLayoutLimits::EMBEDDED,
         TEXT_LAYOUT_CAPACITY,
+        crate::text::TextEngine::FULL,
     )
     .unwrap()
     .resident_bytes();

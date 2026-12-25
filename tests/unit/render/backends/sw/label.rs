@@ -65,6 +65,9 @@ fn glyph_run_uses_layout_origins_instead_of_remeasuring_text() {
                 spacing: textflow::layout::TextSpacing::default(),
                 features: &[],
                 line_widths: None,
+                shaping: crate::ui::widgets::ShapingPolicy::Auto,
+                language: None,
+                needs_carets: false,
             },
             &faces,
         )

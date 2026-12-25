@@ -60,6 +60,9 @@ fn request<'a>(text: &'a str, width: i32) -> TextLayoutRequest<'a> {
         spacing: TextSpacing::default(),
         features: &[],
         line_widths: None,
+        shaping: ShapingPolicy::Auto,
+        language: None,
+        needs_carets: false,
     }
 }
 
@@ -90,14 +93,14 @@ fn cached_layout_keeps_its_stable_handle_across_frames() {
     let mut cache = TextLayoutCache::default();
     cache.begin_frame();
     let first = cache
-        .layout_cached(7, 11, request("persistent", i32::MAX), &typefaces)
+        .layout_cached_typefaces(7, 11, request("persistent", i32::MAX), &typefaces)
         .unwrap();
     let resident = cache.resident_bytes();
     let glyph_queries = source.glyph_queries.get();
 
     cache.begin_frame();
     let second = cache
-        .layout_cached(7, 11, request("persistent", i32::MAX), &typefaces)
+        .layout_cached_typefaces(7, 11, request("persistent", i32::MAX), &typefaces)
         .unwrap();
 
     assert_eq!(second, first);
@@ -116,7 +119,7 @@ fn raster_ink_follows_layout_lifetime_and_physical_scale() {
     let mut cache = TextLayoutCache::default();
     cache.begin_frame();
     let handle = cache
-        .layout_cached(7, 11, request("old", i32::MAX), &typefaces)
+        .layout_cached_typefaces(7, 11, request("old", i32::MAX), &typefaces)
         .unwrap();
     let resident = cache.resident_bytes();
     let first = Rect::new(-1, -2, 8, 9);
@@ -140,7 +143,7 @@ fn raster_ink_follows_layout_lifetime_and_physical_scale() {
 
     cache.begin_frame();
     let new = cache
-        .layout_cached(7, 12, request("new", i32::MAX), &typefaces)
+        .layout_cached_typefaces(7, 12, request("new", i32::MAX), &typefaces)
         .unwrap();
     assert_eq!(handle.slot, new.slot);
     assert_ne!(handle.generation, new.generation);
@@ -160,17 +163,17 @@ fn exhausted_layout_slot_is_not_reused() {
     let mut cache = TextLayoutCache::default();
     cache.begin_frame();
     cache
-        .layout_cached(7, 11, request("old", i32::MAX), &typefaces)
+        .layout_cached_typefaces(7, 11, request("old", i32::MAX), &typefaces)
         .unwrap();
     cache.slot_generations[0] = u32::MAX - 1;
     let exhausted = cache
-        .layout_cached(7, 11, request("old", i32::MAX), &typefaces)
+        .layout_cached_typefaces(7, 11, request("old", i32::MAX), &typefaces)
         .unwrap();
 
     cache.begin_frame();
     cache.begin_frame();
     let replacement = cache
-        .layout_cached(7, 11, request("new", i32::MAX), &typefaces)
+        .layout_cached_typefaces(7, 11, request("new", i32::MAX), &typefaces)
         .unwrap();
 
     assert_eq!(cache.slot_generations[0], u32::MAX);
@@ -187,10 +190,10 @@ fn cached_layout_invalidates_on_font_revision_changes() {
     let mut cache = TextLayoutCache::default();
     cache.begin_frame();
     let first = cache
-        .layout_cached(7, 11, request("revision", i32::MAX), &typefaces)
+        .layout_cached_typefaces(7, 11, request("revision", i32::MAX), &typefaces)
         .unwrap();
     let changed = cache
-        .layout_cached(7, 12, request("revision", i32::MAX), &typefaces)
+        .layout_cached_typefaces(7, 12, request("revision", i32::MAX), &typefaces)
         .unwrap();
 
     assert_ne!(changed, first);
@@ -209,12 +212,12 @@ fn cached_layout_includes_per_line_widths_in_its_key() {
     let mut first_request = request("abc", i32::MAX);
     first_request.line_widths = Some(&first_widths);
     let first = cache
-        .layout_cached(7, 11, first_request, &typefaces)
+        .layout_cached_typefaces(7, 11, first_request, &typefaces)
         .unwrap();
     let mut second_request = request("abc", i32::MAX);
     second_request.line_widths = Some(&second_widths);
     let second = cache
-        .layout_cached(7, 11, second_request, &typefaces)
+        .layout_cached_typefaces(7, 11, second_request, &typefaces)
         .unwrap();
 
     assert_ne!(second, first);
@@ -230,25 +233,25 @@ fn stale_layouts_compact_without_invalidating_live_slots() {
     let mut cache = TextLayoutCache::default();
     cache.begin_frame();
     let first = cache
-        .layout_cached(1, 1, request("a", i32::MAX), &typefaces)
+        .layout_cached_typefaces(1, 1, request("a", i32::MAX), &typefaces)
         .unwrap();
     let stale = cache
-        .layout_cached(2, 1, request("bb", i32::MAX), &typefaces)
+        .layout_cached_typefaces(2, 1, request("bb", i32::MAX), &typefaces)
         .unwrap();
     let third = cache
-        .layout_cached(3, 1, request("ccc", i32::MAX), &typefaces)
+        .layout_cached_typefaces(3, 1, request("ccc", i32::MAX), &typefaces)
         .unwrap();
 
     cache.begin_frame();
     assert_eq!(
         cache
-            .layout_cached(1, 1, request("a", i32::MAX), &typefaces)
+            .layout_cached_typefaces(1, 1, request("a", i32::MAX), &typefaces)
             .unwrap(),
         first
     );
     assert_eq!(
         cache
-            .layout_cached(3, 1, request("ccc", i32::MAX), &typefaces)
+            .layout_cached_typefaces(3, 1, request("ccc", i32::MAX), &typefaces)
             .unwrap(),
         third
     );
@@ -258,7 +261,7 @@ fn stale_layouts_compact_without_invalidating_live_slots() {
     assert_eq!(cache.get(first).unwrap().glyphs().len(), 1);
     assert_eq!(cache.get(third).unwrap().glyphs().len(), 3);
     let reused = cache
-        .layout_cached(4, 1, request("dddd", i32::MAX), &typefaces)
+        .layout_cached_typefaces(4, 1, request("dddd", i32::MAX), &typefaces)
         .unwrap();
     assert_eq!(reused.slot, stale.slot);
     assert_ne!(reused.generation, stale.generation);
@@ -273,16 +276,16 @@ fn owner_filter_retires_layouts_and_measurements_together() {
     let mut cache = TextLayoutCache::default();
     cache.begin_frame_with_owner_filter(|_| true);
     let kept = cache
-        .layout_cached(1, 1, request("keep", i32::MAX), &typefaces)
+        .layout_cached_typefaces(1, 1, request("keep", i32::MAX), &typefaces)
         .unwrap();
     let retired = cache
-        .layout_cached(2, 1, request("retire", i32::MAX), &typefaces)
+        .layout_cached_typefaces(2, 1, request("retire", i32::MAX), &typefaces)
         .unwrap();
     cache
-        .measure_cached(1, 1, request("keep", i32::MAX), &typefaces)
+        .measure_cached_typefaces(1, 1, request("keep", i32::MAX), &typefaces)
         .unwrap();
     cache
-        .measure_cached(2, 1, request("retire", i32::MAX), &typefaces)
+        .measure_cached_typefaces(2, 1, request("retire", i32::MAX), &typefaces)
         .unwrap();
     let resident = cache.resident_bytes();
 
@@ -303,15 +306,15 @@ fn measurement_cache_invalidates_on_constraint_changes() {
     let mut cache = TextLayoutCache::default();
     cache.begin_frame();
     let first = cache
-        .measure_cached(5, 9, request("ab cd", 3 * 256), &typefaces)
+        .measure_cached_typefaces(5, 9, request("ab cd", 3 * 256), &typefaces)
         .unwrap();
     assert_eq!(cache.measurements.len(), 1);
 
     let repeated = cache
-        .measure_cached(5, 9, request("ab cd", 3 * 256), &typefaces)
+        .measure_cached_typefaces(5, 9, request("ab cd", 3 * 256), &typefaces)
         .unwrap();
     let changed = cache
-        .measure_cached(5, 9, request("ab cd", 5 * 256), &typefaces)
+        .measure_cached_typefaces(5, 9, request("ab cd", 5 * 256), &typefaces)
         .unwrap();
 
     assert_eq!(repeated, first);
@@ -351,7 +354,10 @@ fn budget_failure_precedes_unbounded_growth() {
     let source = Source;
     let face = textflow::shaping::SimpleTypeface::new(&source);
     let typefaces: [&dyn Typeface; 1] = [&face];
-    let mut cache = TextLayoutCache::new(TextLayoutLimits::EMBEDDED.with_cache_bytes(64));
+    let mut cache = TextLayoutCache::new(
+        TextLayoutLimits::EMBEDDED.with_cache_bytes(64),
+        TextEngine::FULL,
+    );
     cache.begin_frame();
     assert!(matches!(
         cache.layout(request("a paragraph that cannot fit", 4 * 256), &typefaces,),
@@ -490,21 +496,22 @@ fn bounded_cache_keeps_same_frame_layouts_and_memory_warning_capacity() {
     let mut cache = TextLayoutCache::try_new_bounded(
         TextLayoutLimits::HOST.with_cache_bytes(64 * 1024),
         capacity,
+        TextEngine::FULL,
     )
     .unwrap();
     let resident = cache.resident_bytes();
     let (first, second) = {
         cache.begin_frame();
         let first = cache
-            .layout_cached(1, 0, request("AB", 16 * 256), &typefaces)
+            .layout_cached_typefaces(1, 0, request("AB", 16 * 256), &typefaces)
             .unwrap();
         let second = cache
-            .layout_cached(2, 0, request("CD", 16 * 256), &typefaces)
+            .layout_cached_typefaces(2, 0, request("CD", 16 * 256), &typefaces)
             .unwrap();
         assert_eq!(cache.get(first).unwrap().glyphs().len(), 2);
         assert_eq!(cache.get(second).unwrap().glyphs().len(), 2);
         assert_eq!(
-            cache.layout_cached(3, 0, request("EF", 16 * 256), &typefaces),
+            cache.layout_cached_typefaces(3, 0, request("EF", 16 * 256), &typefaces),
             Err(TextLayoutError::Capacity {
                 buffer: TextLayoutBuffer::LayoutSlots,
                 required: 3,
@@ -527,10 +534,10 @@ fn unbounded_cache_trim_releases_storage_and_preserves_limits() {
     let face = textflow::shaping::SimpleTypeface::new(&source);
     let typefaces: [&dyn Typeface; 1] = [&face];
     let limits = TextLayoutLimits::HOST.with_cache_bytes(64 * 1024);
-    let mut cache = TextLayoutCache::new(limits);
+    let mut cache = TextLayoutCache::new(limits, TextEngine::FULL);
     cache.begin_frame();
     let handle = cache
-        .layout_cached(1, 0, request("AB", 16 * 256), &typefaces)
+        .layout_cached_typefaces(1, 0, request("AB", 16 * 256), &typefaces)
         .unwrap();
     assert!(cache.resident_bytes() > 0);
 
@@ -563,11 +570,12 @@ fn bounded_output_uses_actual_visible_line_count() {
                 lines: 4,
             },
         },
+        TextEngine::FULL,
     )
     .unwrap();
     cache.begin_frame();
     let handle = cache
-        .layout_cached(1, 0, request("A", 16 * 256), &typefaces)
+        .layout_cached_typefaces(1, 0, request("A", 16 * 256), &typefaces)
         .unwrap();
     assert_eq!(cache.get(handle).unwrap().lines().len(), 1);
     assert_eq!(cache.get(handle).unwrap().glyphs().len(), 1);
@@ -594,11 +602,12 @@ fn bounded_output_reports_actual_glyph_overflow_after_clamped_estimate() {
                 lines: 4,
             },
         },
+        TextEngine::FULL,
     )
     .unwrap();
     cache.begin_frame();
     assert_eq!(
-        cache.layout_cached(1, 0, request("AB", 16 * 256), &typefaces),
+        cache.layout_cached_typefaces(1, 0, request("AB", 16 * 256), &typefaces),
         Err(TextLayoutError::Capacity {
             buffer: TextLayoutBuffer::Glyphs,
             required: 2,
@@ -606,7 +615,7 @@ fn bounded_output_reports_actual_glyph_overflow_after_clamped_estimate() {
         })
     );
     let handle = cache
-        .layout_cached(1, 0, request("A", 16 * 256), &typefaces)
+        .layout_cached_typefaces(1, 0, request("A", 16 * 256), &typefaces)
         .unwrap();
     assert_eq!(cache.get(handle).unwrap().glyphs().len(), 1);
 }
@@ -632,11 +641,12 @@ fn bounded_workspace_overflow_identifies_its_declared_buffer() {
                 lines: 4,
             },
         },
+        TextEngine::FULL,
     )
     .unwrap();
     cache.begin_frame();
     assert_eq!(
-        cache.layout_cached(1, 0, request("AB", 16 * 256), &typefaces),
+        cache.layout_cached_typefaces(1, 0, request("AB", 16 * 256), &typefaces),
         Err(TextLayoutError::Capacity {
             buffer: TextLayoutBuffer::WorkspaceGlyphs,
             required: 2,
@@ -776,13 +786,17 @@ fn staged_unconstrained_measure_promotes_bit_exact_and_reclaims_unpromotable() {
         unconst.alignment = alignment;
         unconst.direction = direction;
         unconst.overflow = overflow;
-        staged.measure_cached(1, 7, unconst, &typefaces).unwrap();
+        staged
+            .measure_cached_typefaces(1, 7, unconst, &typefaces)
+            .unwrap();
         let queries_after_measure = counting.glyph_queries.get();
 
         let mut constrained = unconst;
         constrained.max_width = target_w;
         constrained.width = Some(target_w);
-        let handle = staged.layout_cached(1, 7, constrained, &typefaces).unwrap();
+        let handle = staged
+            .layout_cached_typefaces(1, 7, constrained, &typefaces)
+            .unwrap();
         let queries_after_layout = counting.glyph_queries.get();
         if expect_promoted {
             assert_eq!(
@@ -804,7 +818,7 @@ fn staged_unconstrained_measure_promotes_bit_exact_and_reclaims_unpromotable() {
         let mut reference = TextLayoutCache::default();
         reference.begin_frame();
         let ref_handle = reference
-            .layout_cached(1, 7, constrained, &ref_typefaces)
+            .layout_cached_typefaces(1, 7, constrained, &ref_typefaces)
             .unwrap();
 
         let got = staged.get(handle).unwrap();
@@ -838,16 +852,16 @@ fn staged_unconstrained_measure_promotes_bit_exact_and_reclaims_unpromotable() {
     let mut cache = TextLayoutCache::default();
     cache.begin_frame();
     cache
-        .measure_cached(1, 1, request("keep", i32::MAX), &typefaces)
+        .measure_cached_typefaces(1, 1, request("keep", i32::MAX), &typefaces)
         .unwrap();
     let kept = cache
-        .layout_cached(1, 1, request("keep", 4 * 256), &typefaces)
+        .layout_cached_typefaces(1, 1, request("keep", 4 * 256), &typefaces)
         .unwrap();
     cache
-        .measure_cached(2, 1, request("drop", i32::MAX), &typefaces)
+        .measure_cached_typefaces(2, 1, request("drop", i32::MAX), &typefaces)
         .unwrap();
     let dropped = cache
-        .layout_cached(2, 1, request("drop", 4 * 256), &typefaces)
+        .layout_cached_typefaces(2, 1, request("drop", 4 * 256), &typefaces)
         .unwrap();
     cache.retire_owners(|owner| owner == 2);
     assert!(cache.get(kept).is_some());
@@ -896,6 +910,9 @@ fn tail_retirement_truncates_outputs_in_place_and_preserves_direct_staged_promot
         overflow: Overflow::Clip,
         spacing: TextSpacing::default(),
         features: &[],
+        shaping: ShapingPolicy::Auto,
+        language: None,
+        needs_carets: false,
     };
 
     let source = Source;
@@ -905,15 +922,15 @@ fn tail_retirement_truncates_outputs_in_place_and_preserves_direct_staged_promot
     cache.begin_frame();
 
     let static_handle = cache
-        .layout_cached(1, 1, request("static", 64 * 256), &typefaces)
+        .layout_cached_typefaces(1, 1, request("static", 64 * 256), &typefaces)
         .unwrap();
     let static_glyphs_len = cache.glyphs.len();
     let (m1, slot1) = cache
-        .measure_cached_with_slot(2, 1, request("12", i32::MAX), &typefaces)
+        .measure_cached_with_slot_typefaces(2, 1, request("12", i32::MAX), &typefaces)
         .unwrap();
     assert!(slot1.is_some());
     let h1 = cache
-        .promote_staged_or_layout_cached(slot1, 2, 1, request("12", 64 * 256), &typefaces)
+        .promote_staged_or_layout_cached_typefaces(slot1, 2, 1, request("12", 64 * 256), &typefaces)
         .unwrap();
     assert_eq!(cache.entry_measure(h1), Some(m1));
     assert_eq!(cache.glyphs.len(), static_glyphs_len + 2);
@@ -937,13 +954,177 @@ fn tail_retirement_truncates_outputs_in_place_and_preserves_direct_staged_promot
 
     // Re-populating and retiring the leading entry exercises the gap-compaction path.
     let (_, slot2) = cache
-        .measure_cached_with_slot(2, 1, request("34", i32::MAX), &typefaces)
+        .measure_cached_with_slot_typefaces(2, 1, request("34", i32::MAX), &typefaces)
         .unwrap();
     let h2 = cache
-        .promote_staged_or_layout_cached(slot2, 2, 1, request("34", 64 * 256), &typefaces)
+        .promote_staged_or_layout_cached_typefaces(slot2, 2, 1, request("34", 64 * 256), &typefaces)
         .unwrap();
     cache.retire_owners(|owner| owner == 1);
     assert!(cache.get(static_handle).is_none());
     assert_eq!(cache.glyphs.len(), 2);
     assert_eq!(cache.get(h2).unwrap().glyphs().len(), 2);
+}
+
+#[test]
+fn text_engine_constants_equality_default_and_debug_work() {
+    assert_eq!(TextEngine::default(), TextEngine::FULL);
+    assert!(TextEngine::FULL.is_full());
+    assert!(!TextEngine::SIMPLE.is_full());
+    assert_eq!(TextEngine::FULL, TextEngine::FULL);
+    assert_eq!(TextEngine::SIMPLE, TextEngine::SIMPLE);
+    assert_ne!(TextEngine::FULL, TextEngine::SIMPLE);
+    assert_eq!(alloc::format!("{:?}", TextEngine::FULL), "TextEngine::FULL");
+    assert_eq!(
+        alloc::format!("{:?}", TextEngine::SIMPLE),
+        "TextEngine::SIMPLE"
+    );
+}
+
+#[test]
+fn simple_engine_skips_carets_even_across_retry_grow_and_preserves_engine_on_trim() {
+    let source = Source;
+    let sources: [&dyn GlyphSource; 1] = [&source];
+    let mut cache = TextLayoutCache::new(TextLayoutLimits::EMBEDDED, TextEngine::SIMPLE);
+    cache.begin_frame();
+
+    // Force >4 wrapped lines so `run_retry_or_fail` executes `grow(LayoutLines, ...)`.
+    let handle = cache
+        .layout_cached_sources(1, 7, request("a b c d e f g h", 2 * 256), &sources)
+        .unwrap();
+    let layout = cache.get(handle).unwrap();
+    assert!(layout.lines().len() > 4);
+    assert!(layout.carets().is_empty());
+    assert_eq!(cache.carets.capacity(), 0);
+    assert!(!cache.entry_has_carets(handle));
+    assert_eq!(
+        cache.measure_with_sources(request("abc", i32::MAX), &sources),
+        Ok(TextMeasure {
+            width: Fixed::from_int(3),
+            height: Fixed::from_int(1),
+        })
+    );
+    assert_eq!(cache.carets.capacity(), 0);
+
+    // `reuse_layout` accepts `needs_carets = false` but rejects `needs_carets = true`.
+    assert!(cache.reuse_layout(handle, 1, 2 * 256, false).is_some());
+    assert!(cache.reuse_layout(handle, 1, 2 * 256, true).is_none());
+
+    // Requesting `needs_carets = true` produces a distinct LayoutKey with full carets.
+    let with_carets = cache
+        .layout_cached_sources(
+            1,
+            7,
+            request("a b c d e f g h", 2 * 256).with_needs_carets(true),
+            &sources,
+        )
+        .unwrap();
+    assert_ne!(with_carets, handle);
+    assert!(cache.entry_has_carets(with_carets));
+    assert!(!cache.get(with_carets).unwrap().carets().is_empty());
+    assert!(cache.reuse_layout(with_carets, 1, 2 * 256, true).is_some());
+
+    // `trim_memory` must preserve `TextEngine::SIMPLE`.
+    cache.trim_memory();
+    assert_eq!(cache.engine(), TextEngine::SIMPLE);
+    assert_eq!(cache.resident_bytes(), 0);
+    let mut rtl = request("ab", i32::MAX);
+    rtl.direction = BaseDirection::RightToLeft;
+    assert_eq!(
+        cache.layout_with_sources(rtl, &sources),
+        Err(TextLayoutError::UnsupportedCapability)
+    );
+}
+
+#[test]
+fn simple_engine_fails_closed_for_unsupported_capabilities() {
+    let source = Source;
+    let sources: [&dyn GlyphSource; 1] = [&source];
+    let mut cache = TextLayoutCache::new(TextLayoutLimits::EMBEDDED, TextEngine::SIMPLE);
+    cache.begin_frame();
+
+    let mut req_shaping = request("hello", i32::MAX);
+    req_shaping.shaping = ShapingPolicy::Required;
+    assert_eq!(
+        cache.layout_with_sources(req_shaping, &sources),
+        Err(TextLayoutError::UnsupportedCapability)
+    );
+
+    let mut rtl = request("hello", i32::MAX);
+    rtl.direction = BaseDirection::RightToLeft;
+    assert_eq!(
+        cache.layout_with_sources(rtl, &sources),
+        Err(TextLayoutError::UnsupportedCapability)
+    );
+
+    let mut justify = request("hello world", 20 * 256);
+    justify.alignment = Alignment::Justify;
+    assert_eq!(
+        cache.layout_with_sources(justify, &sources),
+        Err(TextLayoutError::UnsupportedCapability)
+    );
+
+    let features = [FontFeature::new(*b"liga", 1)];
+    let mut with_features = request("fi", i32::MAX);
+    with_features.features = &features;
+    assert_eq!(
+        cache.layout_with_sources(with_features, &sources),
+        Err(TextLayoutError::UnsupportedCapability)
+    );
+
+    let widths = [10 * 256];
+    let mut with_line_widths = request("ab", i32::MAX);
+    with_line_widths.line_widths = Some(&widths);
+    assert_eq!(
+        cache.layout_with_sources(with_line_widths, &sources),
+        Err(TextLayoutError::UnsupportedCapability)
+    );
+
+    for unsupported in ["مرحبا", "e\u{0301}", "a\u{200D}b"] {
+        assert_eq!(
+            cache.layout_with_sources(request(unsupported, i32::MAX), &sources),
+            Err(TextLayoutError::UnsupportedCapability),
+            "expected UnsupportedCapability for {unsupported:?}"
+        );
+    }
+}
+
+#[test]
+fn simple_engine_bounded_cache_uses_zero_workspace_bytes_and_zero_carets() {
+    let source = Source;
+    let sources: [&dyn GlyphSource; 1] = [&source];
+    let capacity = TextLayoutCapacity {
+        layout_slots: 2,
+        measurements: 2,
+        lines: 4,
+        runs: 4,
+        glyphs: 16,
+        carets: 0,
+        // Even with large declared workspace counts, SIMPLE allocates 0 workspace bytes.
+        workspace: WorkspaceCapacity {
+            runs: 512,
+            glyphs: 1_024,
+            scratch_glyphs: 1_024,
+            lines: 128,
+        },
+    };
+    let mut cache = TextLayoutCache::try_new_bounded(
+        TextLayoutLimits::EMBEDDED.with_cache_bytes(4 * 1024),
+        capacity,
+        TextEngine::SIMPLE,
+    )
+    .unwrap();
+    assert_eq!(cache.resident_bytes(), cache.non_workspace_bytes());
+    assert_eq!(cache.carets.capacity(), 0);
+    let resident = cache.resident_bytes();
+
+    cache.begin_frame();
+    let allocs = crate::test_support::tracked_allocations(|| {
+        let handle = cache
+            .layout_cached_sources(1, 0, request("HELLO", 16 * 256), &sources)
+            .unwrap();
+        assert_eq!(cache.get(handle).unwrap().glyphs().len(), 5);
+        assert!(cache.get(handle).unwrap().carets().is_empty());
+    });
+    assert_eq!(allocs, 0);
+    assert_eq!(cache.resident_bytes(), resident);
 }

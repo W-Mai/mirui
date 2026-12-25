@@ -418,13 +418,13 @@ impl FontProvider for MirxFontProvider {
         self.has_kern
     }
 
-    fn shape_into(
+    fn custom_shape_into(
         &self,
         ppem: u16,
         request: &textflow::shaping::ShapeRequest<'_>,
         output: &mut [textflow::shaping::ShapedGlyph],
-    ) -> Result<usize, textflow::shaping::ShapeError> {
-        face_shape_into(self.id, self.face, ppem, request, output)
+    ) -> Option<Result<usize, textflow::shaping::ShapeError>> {
+        face_custom_shape_into(self.id, self.face, ppem, request, output)
     }
 }
 
@@ -732,13 +732,13 @@ impl FontProvider for OwnedMirxFontProvider {
         self.has_kern
     }
 
-    fn shape_into(
+    fn custom_shape_into(
         &self,
         ppem: u16,
         request: &textflow::shaping::ShapeRequest<'_>,
         output: &mut [textflow::shaping::ShapedGlyph],
-    ) -> Result<usize, textflow::shaping::ShapeError> {
-        face_shape_into(self.id, self.view(), ppem, request, output)
+    ) -> Option<Result<usize, textflow::shaping::ShapeError>> {
+        face_custom_shape_into(self.id, self.view(), ppem, request, output)
     }
 
     fn memory_bytes(&self) -> usize {
@@ -936,18 +936,28 @@ fn face_metrics(face: FontView<'_>, requested_size: u16) -> FontMetrics {
     }
 }
 
-fn face_shape_into(
+#[cfg(feature = "complex-scripts")]
+fn face_custom_shape_into(
     id: FontFaceId,
     face: FontView<'_>,
     ppem: u16,
     request: &textflow::shaping::ShapeRequest<'_>,
     output: &mut [textflow::shaping::ShapedGlyph],
-) -> Result<usize, textflow::shaping::ShapeError> {
-    use textflow::shaping::Typeface;
-
+) -> Option<Result<usize, textflow::shaping::ShapeError>> {
     crate::text::mirx::MirxGlyphSource::new(id, face)
         .typeface(ppem)
-        .shape_into(request, output)
+        .shape_complex_into(request, output)
+}
+
+#[cfg(not(feature = "complex-scripts"))]
+fn face_custom_shape_into(
+    _id: FontFaceId,
+    _face: FontView<'_>,
+    _ppem: u16,
+    _request: &textflow::shaping::ShapeRequest<'_>,
+    _output: &mut [textflow::shaping::ShapedGlyph],
+) -> Option<Result<usize, textflow::shaping::ShapeError>> {
+    None
 }
 
 fn face_id(bytes: &[u8]) -> FontFaceId {

@@ -431,7 +431,7 @@ impl<B: Surface, F: RendererFactory<B>> App<B, F> {
         &mut self,
         limits: crate::text::TextLayoutLimits,
     ) -> Result<(), crate::text::TextLayoutError> {
-        let bounded = {
+        let (bounded, engine) = {
             let resource = self
                 .world
                 .resource::<Outputs<TextGeometry>>()
@@ -447,12 +447,12 @@ impl<B: Surface, F: RendererFactory<B>> App<B, F> {
             {
                 return Err(crate::text::TextLayoutError::InUse);
             }
-            cache.bounded_capacity()
+            (cache.bounded_capacity(), cache.engine())
         };
         let cache = if let Some(capacity) = bounded {
-            crate::text::layout::TextLayoutCache::try_new_bounded(limits, capacity)?
+            crate::text::layout::TextLayoutCache::try_new_bounded(limits, capacity, engine)?
         } else {
-            crate::text::layout::TextLayoutCache::new(limits)
+            crate::text::layout::TextLayoutCache::new(limits, engine)
         };
         self.world
             .resource::<Outputs<TextGeometry>>()
@@ -544,7 +544,7 @@ impl<B: Surface, F: RendererFactory<B>> App<B, F> {
             crate::input::event::hit_test::set_preparation_blocked(&mut self.world, false);
             return Ok(self);
         };
-        let limits = {
+        let (limits, engine) = {
             let resource = self
                 .world
                 .resource::<Outputs<TextGeometry>>()
@@ -558,16 +558,17 @@ impl<B: Surface, F: RendererFactory<B>> App<B, F> {
                 crate::input::event::hit_test::set_preparation_blocked(&mut self.world, true);
                 return Err(error);
             }
-            cache.limits()
+            (cache.limits(), cache.engine())
         };
-        let cache = match crate::text::layout::TextLayoutCache::try_new_bounded(limits, capacity) {
-            Ok(cache) => cache,
-            Err(error) => {
-                self.text_layout_preparation_error = Some(error);
-                crate::input::event::hit_test::set_preparation_blocked(&mut self.world, true);
-                return Err(error);
-            }
-        };
+        let cache =
+            match crate::text::layout::TextLayoutCache::try_new_bounded(limits, capacity, engine) {
+                Ok(cache) => cache,
+                Err(error) => {
+                    self.text_layout_preparation_error = Some(error);
+                    crate::input::event::hit_test::set_preparation_blocked(&mut self.world, true);
+                    return Err(error);
+                }
+            };
         self.world
             .resource::<Outputs<TextGeometry>>()
             .expect("the app owns a text-layout cache")

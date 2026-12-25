@@ -582,18 +582,18 @@ fn paragraph_language_reaches_the_font_adapter() {
             }
         }
 
-        fn shape_into(
+        fn custom_shape_into(
             &self,
             _ppem: u16,
             request: &textflow::shaping::ShapeRequest<'_>,
             output: &mut [textflow::shaping::ShapedGlyph],
-        ) -> Result<usize, textflow::shaping::ShapeError> {
+        ) -> Option<Result<usize, textflow::shaping::ShapeError>> {
             assert_eq!(request.language, Some("zh-Hans"));
             output[0] = textflow::shaping::ShapedGlyph::new(
                 GlyphId::new(1),
                 textflow::shaping::TextRange::new(0, 1),
             );
-            Ok(1)
+            Some(Ok(1))
         }
     }
 
@@ -670,12 +670,12 @@ fn simple_policy_bypasses_complex_shaping() {
             true
         }
 
-        fn shape_into(
+        fn custom_shape_into(
             &self,
             _ppem: u16,
             request: &textflow::shaping::ShapeRequest<'_>,
             output: &mut [textflow::shaping::ShapedGlyph],
-        ) -> Result<usize, textflow::shaping::ShapeError> {
+        ) -> Option<Result<usize, textflow::shaping::ShapeError>> {
             output[0] = textflow::shaping::ShapedGlyph::new(
                 GlyphId::new(77),
                 textflow::shaping::TextRange::new(
@@ -683,7 +683,7 @@ fn simple_policy_bypasses_complex_shaping() {
                     request.range.end as u32,
                 ),
             );
-            Ok(1)
+            Some(Ok(1))
         }
     }
 
@@ -709,4 +709,136 @@ fn simple_policy_bypasses_complex_shaping() {
         Ok(1)
     );
     assert_eq!(output[0].glyph_id(), GlyphId::new(1));
+}
+
+#[test]
+fn font_glyph_source_delegates_notdef_and_kerning_by_shaping_policy() {
+    use textflow::shaping::GlyphSource;
+
+    struct KerningFace;
+    impl FontProvider for KerningFace {
+        fn face_id(&self) -> FontFaceId {
+            FontFaceId::new(55)
+        }
+        fn map_char(&self, ch: char) -> Option<GlyphId> {
+            match ch {
+                'A' => Some(GlyphId::new(1)),
+                'V' => Some(GlyphId::new(2)),
+                _ => None,
+            }
+        }
+        fn glyph_advance(&self, _glyph: GlyphId, _ppem: u16) -> Option<Fixed> {
+            Some(Fixed::from_int(8))
+        }
+        fn raster(
+            &self,
+            _glyph: GlyphId,
+            _layout_ppem: u16,
+            _output_ppem: u16,
+        ) -> Option<RasterGlyph<'_>> {
+            None
+        }
+        fn metrics(&self, _ppem: u16) -> FontMetrics {
+            FontMetrics {
+                ascender: Fixed::from_int(7),
+                descender: Fixed::from_int(-1),
+                line_height: Fixed::from_int(8),
+            }
+        }
+        fn notdef_glyph(&self) -> Option<GlyphId> {
+            None
+        }
+        fn has_kerning(&self) -> bool {
+            true
+        }
+        fn pair_kerning(&self, left: GlyphId, right: GlyphId, _ppem: u16) -> Fixed {
+            if left == GlyphId::new(1) && right == GlyphId::new(2) {
+                Fixed::from_int(-2)
+            } else {
+                Fixed::ZERO
+            }
+        }
+    }
+
+    let font = Font::from_provider("kern-face", 8, Rc::new(KerningFace));
+    let auto_source = FontGlyphSource::new(&font, 8, crate::ui::widgets::ShapingPolicy::Auto);
+    assert_eq!(auto_source.notdef_glyph(), Ok(None));
+    assert!(auto_source.has_kerning());
+    assert_eq!(
+        auto_source.kerning(GlyphId::new(1), GlyphId::new(2)),
+        Ok(to_textflow(Fixed::from_int(-2)))
+    );
+
+    let simple_source = FontGlyphSource::new(&font, 8, crate::ui::widgets::ShapingPolicy::Simple);
+    assert_eq!(simple_source.notdef_glyph(), Ok(None));
+    assert!(!simple_source.has_kerning());
+    assert_eq!(
+        simple_source.kerning(GlyphId::new(1), GlyphId::new(2)),
+        Ok(0)
+    );
+}
+
+#[test]
+fn pixel_grid_forwards_custom_shape_into_with_snapped_ppem() {
+    struct SnappedShapeProbe(core::cell::Cell<u16>);
+    impl FontProvider for SnappedShapeProbe {
+        fn face_id(&self) -> FontFaceId {
+            FontFaceId::new(56)
+        }
+        fn map_char(&self, _ch: char) -> Option<GlyphId> {
+            Some(GlyphId::new(1))
+        }
+        fn glyph_advance(&self, _glyph: GlyphId, ppem: u16) -> Option<Fixed> {
+            Some(Fixed::from_int(i32::from(ppem)))
+        }
+        fn raster(
+            &self,
+            _glyph: GlyphId,
+            _layout_ppem: u16,
+            _output_ppem: u16,
+        ) -> Option<RasterGlyph<'_>> {
+            None
+        }
+        fn metrics(&self, ppem: u16) -> FontMetrics {
+            FontMetrics {
+                ascender: Fixed::from_int(i32::from(ppem)),
+                descender: Fixed::ZERO,
+                line_height: Fixed::from_int(i32::from(ppem)),
+            }
+        }
+        fn custom_shape_into(
+            &self,
+            ppem: u16,
+            _request: &textflow::shaping::ShapeRequest<'_>,
+            output: &mut [textflow::shaping::ShapedGlyph],
+        ) -> Option<Result<usize, textflow::shaping::ShapeError>> {
+            self.0.set(ppem);
+            output[0] = textflow::shaping::ShapedGlyph::new(
+                GlyphId::new(9),
+                textflow::shaping::TextRange::new(0, 1),
+            );
+            Some(Ok(1))
+        }
+    }
+
+    let probe = Rc::new(SnappedShapeProbe(core::cell::Cell::new(0)));
+    let grid = Font::from_provider("snapped", 10, probe.clone()).with_pixel_grid(10);
+    let request = textflow::shaping::ShapeRequest::new(
+        "A",
+        0..1,
+        textflow::bidi::Direction::LeftToRight,
+        textflow::unicode::Script::Latin,
+    );
+    let mut output = [textflow::shaping::ShapedGlyph::default(); 1];
+    assert_eq!(grid.shape_into(16, &request, &mut output), Ok(1));
+    assert_eq!(probe.0.get(), 20);
+    assert_eq!(output[0].glyph_id(), GlyphId::new(9));
+
+    let plain_grid = Font::default().with_pixel_grid(8);
+    assert!(
+        plain_grid
+            .provider()
+            .custom_shape_into(12, &request, &mut output)
+            .is_none()
+    );
 }

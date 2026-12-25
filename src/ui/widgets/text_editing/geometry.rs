@@ -163,18 +163,14 @@ pub(super) fn layout_editor(
     }
     with_layout_request(editing, world, entity, rect, |fonts, request, key, _| {
         let outputs = world.resource::<Outputs<TextGeometry>>().unwrap();
-        fonts
-            .with_typefaces(
-                None,
-                crate::ui::widgets::ParagraphStyle::default().shaping,
-                |typefaces| {
-                    outputs.storage_mut().layouts.layout_cached(
-                        u64::from(entity.id) | (u64::from(entity.generation) << 32),
-                        key,
-                        request,
-                        typefaces,
-                    )
-                },
+        outputs
+            .storage_mut()
+            .layouts
+            .layout_cached(
+                u64::from(entity.id) | (u64::from(entity.generation) << 32),
+                key,
+                request,
+                fonts,
             )
             .map_err(|error| {
                 crate::ui::render_system::TextLayoutFailure::text(
@@ -259,7 +255,9 @@ fn with_layout_request<R>(
                 ..crate::ui::widgets::ParagraphStyle::default()
             }
         };
-        let request = paragraph.layout_request(content, metrics, Some(field.content.w));
+        let request = paragraph
+            .layout_request(content, metrics, Some(field.content.w))
+            .with_needs_carets(true);
         let font_fingerprint = fonts.layout_fingerprint(None, paragraph.shaping);
         use_request(&fonts, request, font_fingerprint, field).map(Some)
     })

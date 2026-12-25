@@ -250,3 +250,40 @@ fn stack_cache_reuses_entries_zero_alloc_and_invalidates_on_manager_changes() {
     assert_eq!(switched.primary().family.as_ref(), "other");
     assert_eq!(switched.ppem, 12);
 }
+
+#[test]
+fn with_glyph_sources_covers_single_and_multi_face_stacks_without_allocations() {
+    let manager = default_font_manager();
+    let single = ResolvedFontStack::resolve(Some(&manager), &FontStack::default(), Some(12), 4)
+        .unwrap()
+        .unwrap();
+    assert_eq!(single.len(), 1);
+
+    manager.add_static(
+        FontToken::FALLBACK,
+        Font::from_mirx(
+            "backing",
+            20,
+            include_bytes!("../../../../src/gallery/demos/assets/play_pixel.mirx"),
+        )
+        .unwrap(),
+    );
+    let multi = ResolvedFontStack::resolve(Some(&manager), &FontStack::default(), Some(12), 4)
+        .unwrap()
+        .unwrap();
+    assert_eq!(multi.len(), 2);
+
+    let allocs = crate::test_support::tracked_allocations(|| {
+        single.with_glyph_sources(crate::ui::widgets::ShapingPolicy::Auto, |sources| {
+            assert_eq!(sources.len(), 1);
+            assert_eq!(sources[0].id(), single.primary().face_id());
+            assert!(sources[0].notdef_glyph().unwrap().is_some());
+        });
+        multi.with_glyph_sources(crate::ui::widgets::ShapingPolicy::Simple, |sources| {
+            assert_eq!(sources.len(), 2);
+            assert!(!sources[0].has_kerning());
+            assert!(!sources[1].has_kerning());
+        });
+    });
+    assert_eq!(allocs, 0);
+}

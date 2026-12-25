@@ -422,8 +422,8 @@ pub mod prelude {
         WindowModeControl, WindowOptions, WindowSurfaceBuilder,
     };
     pub use crate::text::{
-        PathCaretHit, PathDirection, PathSelectionRibbon, PathTextGeometryError, TextGeometry,
-        TextGeometryRead, TextLayoutCapacity, TextLayoutLimits, TextPath,
+        PathCaretHit, PathDirection, PathSelectionRibbon, PathTextGeometryError, TextEngine,
+        TextGeometry, TextGeometryRead, TextLayoutCapacity, TextLayoutLimits, TextPath,
     };
     pub use crate::types::{Color, Dimension, Fixed, PhysicalRect, Point, Rect};
     pub use crate::ui::icons::*;

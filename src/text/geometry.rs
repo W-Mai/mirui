@@ -9,7 +9,7 @@ use crate::ui::outputs::{Output, OutputStoreError, Outputs, private::OutputKind}
 
 use super::TextPath;
 use super::baseline::{PathTextRuntime, PlacementKey};
-use super::layout::{TextLayout, TextLayoutCache, TextLayoutHandle, TextLayoutLimits};
+use super::layout::{TextEngine, TextLayout, TextLayoutCache, TextLayoutHandle, TextLayoutLimits};
 
 /// Prepared text geometry published for an entity with a `Text` component.
 pub struct TextGeometry;
@@ -82,7 +82,10 @@ impl OutputKind for TextGeometry {
 
     fn install(world: &mut World) {
         if world.resource::<Outputs<Self>>().is_none() {
-            world.insert_resource(Outputs::<Self>::new_text(TextLayoutLimits::default()));
+            world.insert_resource(Outputs::<Self>::with_text_layouts(TextLayoutCache::new(
+                TextLayoutLimits::default(),
+                TextEngine::SIMPLE,
+            )));
         }
     }
 
@@ -100,8 +103,9 @@ impl OutputKind for TextGeometry {
 }
 
 impl Outputs<TextGeometry> {
+    #[cfg(test)]
     pub(crate) fn new_text(limits: TextLayoutLimits) -> Self {
-        Self::with_text_layouts(TextLayoutCache::new(limits))
+        Self::with_text_layouts(TextLayoutCache::new(limits, TextEngine::FULL))
     }
 
     pub(crate) fn with_text_layouts(layouts: TextLayoutCache) -> Self {

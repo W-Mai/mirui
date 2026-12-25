@@ -384,8 +384,10 @@ fn app_setters_chain_and_preludes_cover_authoring_and_backends() {
                 .config(
                     AppConfig::mcu_standard()
                         .text_layout_limits(TextLayoutLimits::EMBEDDED)
-                        .text_layout_capacity(TextLayoutCapacity::default()),
+                        .text_layout_capacity(TextLayoutCapacity::default())
+                        .text_engine(TextEngine::SIMPLE),
                 )
+                .text_engine(TextEngine::FULL)
                 .fonts(FontManager::new(MaxSize::Unbound, Font::default()))
                 .plugin(NoopPlugin)
                 .plugin(mirui::prelude::plugin::AutoSuspendPlugin)
@@ -493,4 +495,59 @@ fn app_setters_chain_and_preludes_cover_authoring_and_backends() {
 
     app_authoring::verify();
     custom_backend::verify();
+}
+
+#[test]
+fn text_engine_builder_precedence_is_order_independent() {
+    use mirui::render::RenderError;
+    use mirui::text::{TextEngine, TextLayoutError};
+    use mirui::ui::render_system::TextLayoutFailureKind;
+    use mirui::ui::widgets::{ParagraphStyle, Text, TextAlign};
+
+    let _guard = SERIAL.lock().unwrap_or_else(|error| error.into_inner());
+    let check = |mut app: App<_>, expect_simple: bool| {
+        let root = app.spawn_root().id();
+        app.compose(root, |cx| {
+            cx.spawn(Text::new("AB CD").with_paragraph(ParagraphStyle {
+                align: TextAlign::Justify,
+                ..ParagraphStyle::default()
+            }))
+        });
+        let result = app.render();
+        if expect_simple {
+            assert_eq!(result, Err(RenderError::TextLayout));
+            assert_eq!(
+                app.last_text_layout_failure().map(|f| f.kind),
+                Some(TextLayoutFailureKind::Text(
+                    TextLayoutError::UnsupportedCapability
+                ))
+            );
+        } else {
+            assert_eq!(result, Ok(()));
+        }
+    };
+
+    // Builder `.text_engine(SIMPLE)` wins even if `.config(...)` follows with `FULL`.
+    check(
+        App::builder(FramebufSurface::headless(64, 32))
+            .text_engine(TextEngine::SIMPLE)
+            .config(AppConfig::desktop().text_engine(TextEngine::FULL))
+            .build(),
+        true,
+    );
+    // Builder `.text_engine(FULL)` wins over `AppConfig::text_engine(SIMPLE)`.
+    check(
+        App::builder(FramebufSurface::headless(64, 32))
+            .config(AppConfig::mcu_standard().text_engine(TextEngine::SIMPLE))
+            .text_engine(TextEngine::FULL)
+            .build(),
+        false,
+    );
+    // `AppConfig::text_engine(SIMPLE)` alone activates `SIMPLE`.
+    check(
+        App::builder(FramebufSurface::headless(64, 32))
+            .config(AppConfig::mcu_standard().text_engine(TextEngine::SIMPLE))
+            .build(),
+        true,
+    );
 }

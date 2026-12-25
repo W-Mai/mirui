@@ -8,7 +8,9 @@ use crate::render::factory::SoftwareFactory;
 use crate::render::font::FontManager;
 use crate::render::path::{PathStore, PathStoreError};
 use crate::render::{SwQuality, SwRasterizer};
-use crate::text::{TextLayoutCapacity, TextLayoutError, TextLayoutLimits, layout::TextLayoutCache};
+use crate::text::{
+    TextEngine, TextLayoutCapacity, TextLayoutError, TextLayoutLimits, layout::TextLayoutCache,
+};
 
 /// Initial resource limits and policies. Apply overrides to a single
 /// configuration, then pass it to [`AppBuilder::config`].
@@ -20,6 +22,7 @@ pub struct AppConfig {
     path_capacity: usize,
     text_layout_limits: TextLayoutLimits,
     text_layout_capacity: Option<TextLayoutCapacity>,
+    text_engine: Option<TextEngine>,
     motion_policy: MotionPolicy,
     drag_drop: bool,
 }
@@ -49,6 +52,7 @@ impl AppConfig {
             event_capacity: None,
             text_layout_limits: TextLayoutLimits::EMBEDDED,
             text_layout_capacity: None,
+            text_engine: None,
             offscreen_pool_bytes: 0,
             path_capacity: PathStore::EMBEDDED_CAPACITY,
             motion_policy: MotionPolicy::Normal,
@@ -83,6 +87,18 @@ impl AppConfig {
     #[cfg_attr(target_os = "none", inline(always))]
     pub const fn text_layout_capacity(mut self, capacity: TextLayoutCapacity) -> Self {
         self.text_layout_capacity = Some(capacity);
+        self
+    }
+
+    /// Select the paragraph layout engine.
+    ///
+    /// Defaults to [`TextEngine::FULL`] when left unspecified on both
+    /// [`AppConfig`] and [`AppBuilder`]. Selecting [`TextEngine::SIMPLE`]
+    /// enables link-time dead-code elimination of the full Unicode,
+    /// bidirectional, and shaping tables on embedded targets.
+    #[cfg_attr(target_os = "none", inline(always))]
+    pub const fn text_engine(mut self, engine: TextEngine) -> Self {
+        self.text_engine = Some(engine);
         self
     }
 
@@ -210,6 +226,7 @@ pub struct AppBuilder<B: Surface, F = UseDefaultRenderer> {
     backend: B,
     factory: F,
     config: AppConfig,
+    text_engine: Option<TextEngine>,
     fonts: Option<FontManager>,
     theme: Option<Theme>,
     clock: ClockSelection,
@@ -237,6 +254,7 @@ impl<B: Surface> App<B> {
             backend,
             factory: UseDefaultRenderer,
             config: AppConfig::default(),
+            text_engine: None,
             fonts: None,
             theme: None,
             clock: ClockSelection::Auto,
@@ -256,6 +274,7 @@ impl<B: Surface, F> AppBuilder<B, F> {
             backend: self.backend,
             factory: ExplicitRenderer(factory),
             config: self.config,
+            text_engine: self.text_engine,
             fonts: self.fonts,
             theme: self.theme,
             clock: self.clock,
@@ -270,6 +289,16 @@ impl<B: Surface, F> AppBuilder<B, F> {
     #[cfg_attr(target_os = "none", inline(always))]
     pub fn config(mut self, config: AppConfig) -> Self {
         self.config = config;
+        self
+    }
+
+    /// Select the paragraph layout engine independently of [`AppConfig`].
+    ///
+    /// Takes precedence over [`AppConfig::text_engine`] regardless of builder
+    /// call order. Omitting both defaults to [`TextEngine::FULL`].
+    #[cfg_attr(target_os = "none", inline(always))]
+    pub fn text_engine(mut self, engine: TextEngine) -> Self {
+        self.text_engine = Some(engine);
         self
     }
 
@@ -473,6 +502,7 @@ impl<B: Surface, F: ResolveRenderer<B>> AppBuilder<B, F> {
             backend,
             factory,
             config,
+            text_engine,
             fonts,
             theme,
             clock,
@@ -488,14 +518,17 @@ impl<B: Surface, F: ResolveRenderer<B>> AppBuilder<B, F> {
             .transpose()
             .map_err(AppConfigError::Event)?;
         let paths = PathStore::new(config.path_capacity).map_err(AppConfigError::Path)?;
+        let text_engine = text_engine
+            .or(config.text_engine)
+            .unwrap_or(TextEngine::FULL);
         let (layouts, text_layout_reservation) = match config.text_layout_capacity {
             Some(capacity) => (
-                TextLayoutCache::try_new_bounded(config.text_layout_limits, capacity)
+                TextLayoutCache::try_new_bounded(config.text_layout_limits, capacity, text_engine)
                     .map_err(AppConfigError::Text)?,
                 TextLayoutReservation::Absolute,
             ),
             None => (
-                TextLayoutCache::new(config.text_layout_limits),
+                TextLayoutCache::new(config.text_layout_limits, text_engine),
                 TextLayoutReservation::Unspecified,
             ),
         };

@@ -1,6 +1,8 @@
 //! Font selection shared by shaping, ink measurement and painting.
 
-use super::{Font, FontFaceId, FontManager, FontMetrics, FontStack, FontToken, FontTypeface};
+use super::{
+    Font, FontFaceId, FontGlyphSource, FontManager, FontMetrics, FontStack, FontToken, FontTypeface,
+};
 use crate::core::cache::Handle;
 use crate::types::{Fixed, Point, Rect};
 use alloc::rc::Rc;
@@ -152,6 +154,41 @@ impl ResolvedFontStack {
             write(&storage.to_le_bytes());
         }
         fingerprint
+    }
+
+    pub(crate) const fn len(&self) -> usize {
+        self.len
+    }
+
+    pub(crate) fn with_glyph_sources<R>(
+        &self,
+        shaping: crate::ui::widgets::ShapingPolicy,
+        f: impl FnOnce(&[&dyn textflow::shaping::GlyphSource]) -> R,
+    ) -> R {
+        if self.len == 1 {
+            let source = FontGlyphSource::new(self.primary(), self.ppem, shaping);
+            let glyph_source: &dyn textflow::shaping::GlyphSource = &source;
+            return f(core::slice::from_ref(&glyph_source));
+        }
+        self.with_glyph_sources_multi(shaping, f)
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn with_glyph_sources_multi<R>(
+        &self,
+        shaping: crate::ui::widgets::ShapingPolicy,
+        f: impl FnOnce(&[&dyn textflow::shaping::GlyphSource]) -> R,
+    ) -> R {
+        let primary = self.primary();
+        let sources: [FontGlyphSource<'_>; MAX_RESOLVED_FONT_STACK] =
+            core::array::from_fn(|index| {
+                let font = self.fonts[index].as_deref().unwrap_or(primary);
+                FontGlyphSource::new(font, self.ppem, shaping)
+            });
+        let glyph_sources: [&dyn textflow::shaping::GlyphSource; MAX_RESOLVED_FONT_STACK] =
+            core::array::from_fn(|index| &sources[index] as &dyn textflow::shaping::GlyphSource);
+        f(&glyph_sources[..self.len])
     }
 
     pub(crate) fn with_typefaces<'a, R>(

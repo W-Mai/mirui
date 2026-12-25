@@ -1,6 +1,10 @@
+use crate::render::font::ResolvedFontStack;
 use crate::types::fixed::from_textflow;
 use crate::types::{Fixed, Rect};
+use crate::ui::widgets::ShapingPolicy;
+use alloc::boxed::Box;
 use alloc::vec::Vec;
+use core::any::Any;
 use core::cell::Cell;
 use core::mem::size_of;
 
@@ -10,6 +14,7 @@ use textflow::layout::{
     Alignment, LayoutError, LayoutLine, Overflow, TextSpacing, VisualRun, WrapMode,
 };
 use textflow::shaping::{CaretStop, FlowPoint, FontFeature, PositionedGlyph, Typeface};
+use textflow::simple::{SimpleLayoutError, SimpleLayoutOptions};
 use textflow::workspace::{
     LayoutLimits as FlowLayoutLimits, LayoutOutput as FlowLayoutOutput, TextWorkspace,
     WorkspaceCapacity, WorkspaceError,
@@ -234,8 +239,92 @@ pub enum TextLayoutError {
     },
     DimensionOverflow,
     Allocation,
+    /// The active [`TextEngine`] does not support the requested paragraph option,
+    /// shaping policy, text path, or Unicode sequence.
+    UnsupportedCapability,
     Bidi(BidiError),
     Layout(LayoutError),
+}
+
+type WorkspaceSlot = Option<Box<dyn Any>>;
+
+pub(crate) struct FullTextOps {
+    reserve_bounded: fn(
+        workspace: &mut WorkspaceSlot,
+        limits: TextLayoutLimits,
+        capacity: WorkspaceCapacity,
+        non_workspace_bytes: usize,
+    ) -> Result<(), TextLayoutError>,
+    resident_bytes: fn(workspace: &WorkspaceSlot) -> usize,
+    try_layout: fn(
+        cache: &mut TextLayoutCache,
+        request: TextLayoutRequest<'_>,
+        fonts: LayoutFonts<'_>,
+    ) -> Result<LayoutOutput, AttemptError>,
+}
+
+static FULL_TEXT_OPS: FullTextOps = FullTextOps {
+    reserve_bounded: full_reserve_bounded,
+    resident_bytes: full_resident_bytes,
+    try_layout: full_try_layout,
+};
+
+/// Paragraph layout engine selected for an [`crate::app::App`].
+///
+/// [`Self::FULL`] enables the complete Unicode bidirectional, line-breaking,
+/// grapheme-segmentation, and shaping pipeline. [`Self::SIMPLE`] selects the
+/// zero-table, zero-scratch left-to-right engine so embedded firmware that
+/// only lays out single-scalar LTR text can dead-code-eliminate the full
+/// Unicode tables and shaping workspace under link-time optimization.
+#[derive(Clone, Copy)]
+pub struct TextEngine {
+    pub(crate) full: Option<&'static FullTextOps>,
+}
+
+impl TextEngine {
+    /// Full Unicode bidirectional, line-breaking, and shaping engine.
+    pub const FULL: Self = Self {
+        full: Some(&FULL_TEXT_OPS),
+    };
+
+    /// Lightweight left-to-right engine with zero Unicode lookup tables and
+    /// zero shaping workspace storage. Unsupported scripts, marks, bidi
+    /// controls, `TextPath`, `Justify`, font features, and
+    /// `ShapingPolicy::Required` fail closed with
+    /// [`TextLayoutError::UnsupportedCapability`].
+    pub const SIMPLE: Self = Self { full: None };
+
+    /// Returns `true` when the full Unicode and complex-shaping engine is active.
+    #[inline]
+    pub const fn is_full(self) -> bool {
+        self.full.is_some()
+    }
+}
+
+impl Default for TextEngine {
+    #[inline]
+    fn default() -> Self {
+        Self::FULL
+    }
+}
+
+impl PartialEq for TextEngine {
+    #[inline]
+    fn eq(&self, other: &Self) -> bool {
+        self.full.is_some() == other.full.is_some()
+    }
+}
+
+impl Eq for TextEngine {}
+
+impl core::fmt::Debug for TextEngine {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        if self.full.is_some() {
+            f.write_str("TextEngine::FULL")
+        } else {
+            f.write_str("TextEngine::SIMPLE")
+        }
+    }
 }
 
 /// Borrowed lines, runs, glyphs and caret stops for a prepared paragraph.
@@ -314,9 +403,43 @@ pub(crate) struct TextLayoutRequest<'a> {
     pub(crate) spacing: TextSpacing,
     pub(crate) features: &'a [FontFeature],
     pub(crate) line_widths: Option<&'a dyn textflow::layout::LineWidthProvider>,
+    pub(crate) shaping: ShapingPolicy,
+    pub(crate) language: Option<&'a str>,
+    pub(crate) needs_carets: bool,
+}
+
+impl TextLayoutRequest<'_> {
+    #[inline]
+    pub(crate) const fn with_needs_carets(mut self, needs_carets: bool) -> Self {
+        self.needs_carets = needs_carets;
+        self
+    }
+}
+
+#[derive(Clone, Copy)]
+enum LayoutFonts<'a> {
+    Stack(&'a ResolvedFontStack),
+    #[cfg(test)]
+    Typefaces(&'a [&'a dyn Typeface]),
+    #[cfg(test)]
+    GlyphSources(&'a [&'a dyn textflow::shaping::GlyphSource]),
+}
+
+impl LayoutFonts<'_> {
+    #[inline]
+    const fn len(self) -> usize {
+        match self {
+            Self::Stack(stack) => stack.len(),
+            #[cfg(test)]
+            Self::Typefaces(typefaces) => typefaces.len(),
+            #[cfg(test)]
+            Self::GlyphSources(sources) => sources.len(),
+        }
+    }
 }
 
 pub(crate) struct TextLayoutCache {
+    engine: TextEngine,
     limits: TextLayoutLimits,
     bounded_capacity: Option<TextLayoutCapacity>,
     frame: u32,
@@ -324,7 +447,7 @@ pub(crate) struct TextLayoutCache {
     entries: Vec<Option<LayoutEntry>>,
     slot_generations: Vec<u32>,
     measurements: Vec<MeasureEntry>,
-    workspace: TextWorkspace,
+    workspace: WorkspaceSlot,
     output_slots: OutputStarts,
     lines: Vec<LayoutLine>,
     runs: Vec<VisualRun>,
@@ -333,8 +456,10 @@ pub(crate) struct TextLayoutCache {
 }
 
 impl TextLayoutCache {
-    pub(crate) const fn new(limits: TextLayoutLimits) -> Self {
+    #[cfg_attr(target_os = "none", inline(always))]
+    pub(crate) const fn new(limits: TextLayoutLimits, engine: TextEngine) -> Self {
         Self {
+            engine,
             limits,
             bounded_capacity: None,
             frame: 0,
@@ -342,14 +467,7 @@ impl TextLayoutCache {
             entries: Vec::new(),
             slot_generations: Vec::new(),
             measurements: Vec::new(),
-            workspace: TextWorkspace::new(FlowLayoutLimits {
-                text_bytes: limits.text_bytes,
-                runs: limits.clusters,
-                glyphs: limits.glyphs,
-                scratch_glyphs: limits.glyphs,
-                lines: limits.lines,
-                memory_bytes: limits.cache_bytes,
-            }),
+            workspace: None,
             output_slots: OutputStarts::ZERO,
             lines: Vec::new(),
             runs: Vec::new(),
@@ -363,11 +481,12 @@ impl TextLayoutCache {
     pub(crate) fn try_new_bounded(
         limits: TextLayoutLimits,
         capacity: TextLayoutCapacity,
+        engine: TextEngine,
     ) -> Result<Self, TextLayoutError> {
         if capacity.layout_slots > u32::MAX as usize {
             return Err(TextLayoutError::DimensionOverflow);
         }
-        let mut cache = Self::new(limits);
+        let mut cache = Self::new(limits, engine);
         for (buffer, required) in [
             (CacheStorage::LayoutSlots, capacity.layout_slots),
             (CacheStorage::Measurements, capacity.measurements),
@@ -378,25 +497,15 @@ impl TextLayoutCache {
         ] {
             cache.reserve_buffer(buffer, required)?;
         }
-        let remaining = limits
-            .cache_bytes
-            .checked_sub(cache.non_workspace_bytes())
-            .ok_or(TextLayoutError::CacheBudget {
-                required: cache.non_workspace_bytes(),
-                budget: limits.cache_bytes,
-            })?;
-        cache
-            .workspace
-            .set_memory_limit(remaining)
-            .map_err(|error| {
-                map_workspace_error(error, cache.non_workspace_bytes(), limits.cache_bytes)
-            })?;
-        cache
-            .workspace
-            .reserve_bounded(capacity.workspace)
-            .map_err(|error| {
-                map_workspace_error(error, cache.non_workspace_bytes(), limits.cache_bytes)
-            })?;
+        if let Some(full) = engine.full {
+            let non_workspace = cache.non_workspace_bytes();
+            (full.reserve_bounded)(
+                &mut cache.workspace,
+                limits,
+                capacity.workspace,
+                non_workspace,
+            )?;
+        }
         let required = cache.resident_bytes();
         if required > limits.cache_bytes {
             return Err(TextLayoutError::CacheBudget {
@@ -406,6 +515,16 @@ impl TextLayoutCache {
         }
         cache.bounded_capacity = Some(capacity);
         Ok(cache)
+    }
+
+    #[inline]
+    pub(crate) const fn engine(&self) -> TextEngine {
+        self.engine
+    }
+
+    #[inline]
+    const fn emit_carets(&self, request: TextLayoutRequest<'_>) -> bool {
+        self.engine.full.is_some() || request.needs_carets
     }
 
     pub(crate) fn is_in_use(&self) -> bool {
@@ -420,7 +539,7 @@ impl TextLayoutCache {
 
     pub(super) fn trim_memory(&mut self) {
         if self.bounded_capacity.is_none() {
-            *self = Self::new(self.limits());
+            *self = Self::new(self.limits(), self.engine);
         }
     }
 
@@ -486,8 +605,11 @@ impl TextLayoutCache {
     }
 
     pub(crate) fn resident_bytes(&self) -> usize {
-        self.non_workspace_bytes()
-            .saturating_add(self.workspace.resident_bytes())
+        let workspace_bytes = self
+            .engine
+            .full
+            .map_or(0, |full| (full.resident_bytes)(&self.workspace));
+        self.non_workspace_bytes().saturating_add(workspace_bytes)
     }
 
     fn non_workspace_bytes(&self) -> usize {
@@ -578,6 +700,10 @@ impl TextLayoutCache {
         Some(self.entry(handle)?.measure)
     }
 
+    pub(crate) fn entry_has_carets(&self, handle: TextLayoutHandle) -> bool {
+        self.entry(handle).is_some_and(|entry| entry.has_carets)
+    }
+
     pub(crate) fn unique_measurement(&self, owner: u64) -> Option<TextMeasure> {
         let frame = self.frame;
         let mut candidates = self
@@ -610,20 +736,25 @@ impl TextLayoutCache {
         }
     }
 
-    // The caller certifies unchanged authored inputs and font resources. Width
-    // and arena lifetime remain local cache checks, including frame pinning.
+    // The caller certifies unchanged authored inputs and font resources. Width,
+    // caret availability, and arena lifetime remain local cache checks,
+    // including frame pinning.
     pub(crate) fn reuse_layout(
         &mut self,
         handle: TextLayoutHandle,
         owner: u64,
         width: i32,
+        needs_carets: bool,
     ) -> Option<TextMeasure> {
         let slot = handle.slot as usize;
         if self.slot_generations.get(slot).copied()? != handle.generation {
             return None;
         }
         let entry = self.entries.get_mut(slot)?.as_mut()?;
-        if entry.key?.owner != owner || entry.width != LayoutWidth::Constrained(width) {
+        if entry.key?.owner != owner
+            || entry.width != LayoutWidth::Constrained(width)
+            || (needs_carets && !entry.has_carets)
+        {
             return None;
         }
         entry.last_used = self.frame;
@@ -652,7 +783,19 @@ impl TextLayoutCache {
         typefaces: &[&dyn Typeface],
     ) -> Result<TextMeasure, TextLayoutError> {
         let starts = self.output_starts();
-        let result = self.run(request, typefaces);
+        let result = self.run(request, LayoutFonts::Typefaces(typefaces));
+        self.truncate_outputs(starts);
+        result.map(|output| output.measure)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn measure_with_sources(
+        &mut self,
+        request: TextLayoutRequest<'_>,
+        sources: &[&dyn textflow::shaping::GlyphSource],
+    ) -> Result<TextMeasure, TextLayoutError> {
+        let starts = self.output_starts();
+        let result = self.run(request, LayoutFonts::GlyphSources(sources));
         self.truncate_outputs(starts);
         result.map(|output| output.measure)
     }
@@ -662,10 +805,43 @@ impl TextLayoutCache {
         owner: u64,
         font_fingerprint: u64,
         request: TextLayoutRequest<'_>,
+        fonts: &ResolvedFontStack,
+    ) -> Result<TextMeasure, TextLayoutError> {
+        self.measure_cached_with_slot(owner, font_fingerprint, request, fonts)
+            .map(|(measure, _)| measure)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn measure_cached_typefaces(
+        &mut self,
+        owner: u64,
+        font_fingerprint: u64,
+        request: TextLayoutRequest<'_>,
         typefaces: &[&dyn Typeface],
     ) -> Result<TextMeasure, TextLayoutError> {
-        self.measure_cached_with_slot(owner, font_fingerprint, request, typefaces)
-            .map(|(measure, _)| measure)
+        self.measure_cached_with_slot_inner(
+            owner,
+            font_fingerprint,
+            request,
+            LayoutFonts::Typefaces(typefaces),
+        )
+        .map(|(measure, _)| measure)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn measure_cached_with_slot_typefaces(
+        &mut self,
+        owner: u64,
+        font_fingerprint: u64,
+        request: TextLayoutRequest<'_>,
+        typefaces: &[&dyn Typeface],
+    ) -> Result<(TextMeasure, Option<usize>), TextLayoutError> {
+        self.measure_cached_with_slot_inner(
+            owner,
+            font_fingerprint,
+            request,
+            LayoutFonts::Typefaces(typefaces),
+        )
     }
 
     pub(crate) fn measure_cached_with_slot(
@@ -673,7 +849,22 @@ impl TextLayoutCache {
         owner: u64,
         font_fingerprint: u64,
         request: TextLayoutRequest<'_>,
-        typefaces: &[&dyn Typeface],
+        fonts: &ResolvedFontStack,
+    ) -> Result<(TextMeasure, Option<usize>), TextLayoutError> {
+        self.measure_cached_with_slot_inner(
+            owner,
+            font_fingerprint,
+            request,
+            LayoutFonts::Stack(fonts),
+        )
+    }
+
+    fn measure_cached_with_slot_inner(
+        &mut self,
+        owner: u64,
+        font_fingerprint: u64,
+        request: TextLayoutRequest<'_>,
+        fonts: LayoutFonts<'_>,
     ) -> Result<(TextMeasure, Option<usize>), TextLayoutError> {
         let key = LayoutKey::new(owner, font_fingerprint, request);
         if let Some(entry) = self.measurements.iter_mut().find(|entry| entry.key == key) {
@@ -681,7 +872,7 @@ impl TextLayoutCache {
             return Ok((entry.measure, None));
         }
         let starts = self.output_starts();
-        let output = match self.run(request, typefaces) {
+        let output = match self.run(request, fonts) {
             Ok(output) => output,
             Err(error) => {
                 self.truncate_outputs(starts);
@@ -759,6 +950,7 @@ impl TextLayoutCache {
             ink: Cell::new((Fixed::ZERO, Rect::ZERO)),
             key: Some(key),
             width: LayoutWidth::Staged,
+            has_carets: self.emit_carets(request),
             last_used: self.frame,
             order: self.next_order,
             lines: starts.lines..self.lines.len(),
@@ -802,6 +994,11 @@ impl TextLayoutCache {
         request: TextLayoutRequest<'_>,
         target_width: i32,
     ) -> bool {
+        if (request.needs_carets && !entry.has_carets)
+            || (!self.engine.is_full() && request.alignment == Alignment::Justify)
+        {
+            return false;
+        }
         let line_count = entry.lines.len();
         if line_count > 1 || line_count > request.max_lines {
             return false;
@@ -853,7 +1050,66 @@ impl TextLayoutCache {
         request: TextLayoutRequest<'_>,
         typefaces: &[&dyn Typeface],
     ) -> Result<TextLayoutHandle, TextLayoutError> {
-        self.layout_new(None, request, typefaces)
+        self.layout_new(None, request, LayoutFonts::Typefaces(typefaces))
+    }
+
+    #[cfg(test)]
+    pub(crate) fn layout_with_sources(
+        &mut self,
+        request: TextLayoutRequest<'_>,
+        sources: &[&dyn textflow::shaping::GlyphSource],
+    ) -> Result<TextLayoutHandle, TextLayoutError> {
+        self.layout_new(None, request, LayoutFonts::GlyphSources(sources))
+    }
+
+    #[cfg(test)]
+    pub(crate) fn layout_cached_typefaces(
+        &mut self,
+        owner: u64,
+        font_fingerprint: u64,
+        request: TextLayoutRequest<'_>,
+        typefaces: &[&dyn Typeface],
+    ) -> Result<TextLayoutHandle, TextLayoutError> {
+        self.layout_cached_inner(
+            owner,
+            font_fingerprint,
+            request,
+            LayoutFonts::Typefaces(typefaces),
+        )
+    }
+
+    #[cfg(test)]
+    pub(crate) fn layout_cached_sources(
+        &mut self,
+        owner: u64,
+        font_fingerprint: u64,
+        request: TextLayoutRequest<'_>,
+        sources: &[&dyn textflow::shaping::GlyphSource],
+    ) -> Result<TextLayoutHandle, TextLayoutError> {
+        self.layout_cached_inner(
+            owner,
+            font_fingerprint,
+            request,
+            LayoutFonts::GlyphSources(sources),
+        )
+    }
+
+    #[cfg(test)]
+    pub(crate) fn promote_staged_or_layout_cached_typefaces(
+        &mut self,
+        staged_slot: Option<usize>,
+        owner: u64,
+        font_fingerprint: u64,
+        request: TextLayoutRequest<'_>,
+        typefaces: &[&dyn Typeface],
+    ) -> Result<TextLayoutHandle, TextLayoutError> {
+        self.promote_staged_or_layout_cached_inner(
+            staged_slot,
+            owner,
+            font_fingerprint,
+            request,
+            LayoutFonts::Typefaces(typefaces),
+        )
     }
 
     pub(crate) fn promote_staged_or_layout_cached(
@@ -862,7 +1118,24 @@ impl TextLayoutCache {
         owner: u64,
         font_fingerprint: u64,
         request: TextLayoutRequest<'_>,
-        typefaces: &[&dyn Typeface],
+        fonts: &ResolvedFontStack,
+    ) -> Result<TextLayoutHandle, TextLayoutError> {
+        self.promote_staged_or_layout_cached_inner(
+            staged_slot,
+            owner,
+            font_fingerprint,
+            request,
+            LayoutFonts::Stack(fonts),
+        )
+    }
+
+    fn promote_staged_or_layout_cached_inner(
+        &mut self,
+        staged_slot: Option<usize>,
+        owner: u64,
+        font_fingerprint: u64,
+        request: TextLayoutRequest<'_>,
+        fonts: LayoutFonts<'_>,
     ) -> Result<TextLayoutHandle, TextLayoutError> {
         if let Some(slot) = staged_slot
             && let Some(target_width) = request.width
@@ -907,9 +1180,9 @@ impl TextLayoutCache {
                 });
             }
             self.discard_staged_slot(slot);
-            return self.layout_new(Some(key), request, typefaces);
+            return self.layout_new(Some(key), request, fonts);
         }
-        self.layout_cached(owner, font_fingerprint, request, typefaces)
+        self.layout_cached_inner(owner, font_fingerprint, request, fonts)
     }
 
     pub(crate) fn layout_cached(
@@ -917,7 +1190,17 @@ impl TextLayoutCache {
         owner: u64,
         font_fingerprint: u64,
         request: TextLayoutRequest<'_>,
-        typefaces: &[&dyn Typeface],
+        fonts: &ResolvedFontStack,
+    ) -> Result<TextLayoutHandle, TextLayoutError> {
+        self.layout_cached_inner(owner, font_fingerprint, request, LayoutFonts::Stack(fonts))
+    }
+
+    fn layout_cached_inner(
+        &mut self,
+        owner: u64,
+        font_fingerprint: u64,
+        request: TextLayoutRequest<'_>,
+        fonts: LayoutFonts<'_>,
     ) -> Result<TextLayoutHandle, TextLayoutError> {
         let key = LayoutKey::new(owner, font_fingerprint, request);
         if let Some((slot, entry)) =
@@ -970,16 +1253,16 @@ impl TextLayoutCache {
                 self.discard_staged_slot(slot);
             }
         }
-        self.layout_new(Some(key), request, typefaces)
+        self.layout_new(Some(key), request, fonts)
     }
 
     fn layout_new(
         &mut self,
         key: Option<LayoutKey>,
         request: TextLayoutRequest<'_>,
-        typefaces: &[&dyn Typeface],
+        fonts: LayoutFonts<'_>,
     ) -> Result<TextLayoutHandle, TextLayoutError> {
-        self.validate_request(request, typefaces.len())?;
+        self.validate_request(request, fonts.len())?;
         let vacant =
             self.entries.iter().enumerate().position(|(slot, entry)| {
                 entry.is_none() && self.slot_generations[slot] < u32::MAX
@@ -991,7 +1274,7 @@ impl TextLayoutCache {
             self.reserve_slot_generations(required)?;
         }
         let starts = self.output_starts();
-        let output = match self.run(request, typefaces) {
+        let output = match self.run(request, fonts) {
             Ok(output) => output,
             Err(error) => {
                 self.truncate_outputs(starts);
@@ -1003,6 +1286,7 @@ impl TextLayoutCache {
             ink: Cell::new((Fixed::ZERO, Rect::ZERO)),
             key,
             width: LayoutWidth::from_option(request.width),
+            has_carets: self.emit_carets(request),
             last_used: self.frame,
             order: self.next_order,
             lines: starts.lines..self.lines.len(),
@@ -1028,14 +1312,14 @@ impl TextLayoutCache {
     fn run(
         &mut self,
         request: TextLayoutRequest<'_>,
-        typefaces: &[&dyn Typeface],
+        fonts: LayoutFonts<'_>,
     ) -> Result<LayoutOutput, TextLayoutError> {
-        self.validate_request(request, typefaces.len())?;
+        self.validate_request(request, fonts.len())?;
         self.prepare_output_slots(request);
         let starts = self.output_starts();
-        match self.try_layout(request, typefaces) {
+        match self.try_layout(request, fonts) {
             Ok(output) => Ok(output),
-            Err(error) => self.run_retry_or_fail(request, typefaces, starts, error),
+            Err(error) => self.run_retry_or_fail(request, fonts, starts, error),
         }
     }
 
@@ -1044,15 +1328,16 @@ impl TextLayoutCache {
     fn run_retry_or_fail(
         &mut self,
         request: TextLayoutRequest<'_>,
-        typefaces: &[&dyn Typeface],
+        fonts: LayoutFonts<'_>,
         mut starts: OutputStarts,
         mut error: AttemptError,
     ) -> Result<LayoutOutput, TextLayoutError> {
+        let emit_carets = self.emit_carets(request);
         for _ in 0..16 {
             match error {
                 AttemptError::Grow(kind, required) => {
                     self.truncate_outputs(starts);
-                    self.grow(kind, required)?;
+                    self.grow(kind, required, emit_carets)?;
                 }
                 AttemptError::Public(public) => {
                     self.truncate_outputs(starts);
@@ -1060,7 +1345,7 @@ impl TextLayoutCache {
                 }
             }
             starts = self.output_starts();
-            match self.try_layout(request, typefaces) {
+            match self.try_layout(request, fonts) {
                 Ok(output) => return Ok(output),
                 Err(next) => error = next,
             }
@@ -1068,7 +1353,7 @@ impl TextLayoutCache {
         match error {
             AttemptError::Grow(kind, required) => {
                 self.truncate_outputs(starts);
-                self.grow(kind, required)?;
+                self.grow(kind, required, emit_carets)?;
                 Err(TextLayoutError::DimensionOverflow)
             }
             AttemptError::Public(public) => {
@@ -1079,6 +1364,88 @@ impl TextLayoutCache {
     }
 
     fn try_layout(
+        &mut self,
+        request: TextLayoutRequest<'_>,
+        fonts: LayoutFonts<'_>,
+    ) -> Result<LayoutOutput, AttemptError> {
+        if let Some(full) = self.engine.full {
+            (full.try_layout)(self, request, fonts)
+        } else {
+            self.try_layout_simple(request, fonts)
+        }
+    }
+
+    fn try_layout_simple(
+        &mut self,
+        request: TextLayoutRequest<'_>,
+        fonts: LayoutFonts<'_>,
+    ) -> Result<LayoutOutput, AttemptError> {
+        if request.shaping == ShapingPolicy::Required {
+            return Err(AttemptError::Public(TextLayoutError::UnsupportedCapability));
+        }
+        match fonts {
+            LayoutFonts::Stack(stack) => stack.with_glyph_sources(request.shaping, |sources| {
+                self.try_layout_simple_sources(request, sources)
+            }),
+            #[cfg(test)]
+            LayoutFonts::GlyphSources(sources) => self.try_layout_simple_sources(request, sources),
+            #[cfg(test)]
+            LayoutFonts::Typefaces(_) => {
+                Err(AttemptError::Public(TextLayoutError::UnsupportedCapability))
+            }
+        }
+    }
+
+    fn try_layout_simple_sources(
+        &mut self,
+        request: TextLayoutRequest<'_>,
+        sources: &[&dyn textflow::shaping::GlyphSource],
+    ) -> Result<LayoutOutput, AttemptError> {
+        let starts = self.output_starts();
+        self.prepare_output_storage(starts)?;
+        let mut options = SimpleLayoutOptions::new(request.max_width, request.line_height)
+            .with_optional_width(request.width)
+            .with_origin(FlowPoint {
+                x: 0,
+                y: request.baseline,
+            })
+            .with_wrap(request.wrap)
+            .with_alignment(request.alignment)
+            .with_overflow(request.overflow)
+            .with_spacing(request.spacing)
+            .with_max_lines(request.max_lines)
+            .with_direction(request.direction)
+            .with_features(request.features);
+        if let Some(widths) = request.line_widths {
+            options = options.with_line_widths(widths);
+        }
+        let carets_out = if request.needs_carets {
+            Some(&mut self.carets[starts.carets..])
+        } else {
+            None
+        };
+        let (counts, measure) = {
+            let paragraph = textflow::simple::layout_into(
+                request.text,
+                sources,
+                &options,
+                &mut self.glyphs[starts.glyphs..],
+                &mut self.runs[starts.runs..],
+                &mut self.lines[starts.lines..],
+                carets_out,
+            )
+            .map_err(map_simple_error)?;
+            let visible = paragraph.lines();
+            (
+                visible_counts(visible),
+                measure(visible, request.line_height)?,
+            )
+        };
+        self.truncate_outputs(starts.add(counts));
+        Ok(LayoutOutput { measure })
+    }
+
+    fn try_layout_full_typefaces(
         &mut self,
         request: TextLayoutRequest<'_>,
         typefaces: &[&dyn Typeface],
@@ -1094,7 +1461,47 @@ impl TextLayoutCache {
                     required: self.resident_bytes(),
                     budget: self.limits.cache_bytes,
                 }))?;
-        self.workspace
+
+        let max_width = usize::try_from(request.max_width)
+            .map_err(|_| AttemptError::Public(TextLayoutError::DimensionOverflow))?;
+        let line_height = usize::try_from(request.line_height)
+            .map_err(|_| AttemptError::Public(TextLayoutError::DimensionOverflow))?;
+        let width = match request.width {
+            Some(width) => Some(
+                usize::try_from(width)
+                    .map_err(|_| AttemptError::Public(TextLayoutError::DimensionOverflow))?,
+            ),
+            None => None,
+        };
+        if request.text.is_empty() || request.max_lines == 0 {
+            if let Some(workspace) = self
+                .workspace
+                .as_deref_mut()
+                .and_then(|any| any.downcast_mut::<TextWorkspace>())
+            {
+                workspace
+                    .set_memory_limit(workspace_budget)
+                    .map_err(|error| {
+                        map_workspace(
+                            error,
+                            non_workspace,
+                            self.limits.cache_bytes,
+                            self.bounded_capacity.is_some(),
+                        )
+                    })?;
+            }
+            self.truncate_outputs(starts);
+            return Ok(LayoutOutput {
+                measure: TextMeasure::default(),
+            });
+        }
+        let limits = self.limits;
+        let workspace = self
+            .workspace
+            .get_or_insert_with(|| Box::new(TextWorkspace::new(flow_limits(limits))))
+            .downcast_mut::<TextWorkspace>()
+            .ok_or(AttemptError::Public(TextLayoutError::Allocation))?;
+        workspace
             .set_memory_limit(workspace_budget)
             .map_err(|error| {
                 map_workspace(
@@ -1105,10 +1512,6 @@ impl TextLayoutCache {
                 )
             })?;
 
-        let max_width = usize::try_from(request.max_width)
-            .map_err(|_| AttemptError::Public(TextLayoutError::DimensionOverflow))?;
-        let line_height = usize::try_from(request.line_height)
-            .map_err(|_| AttemptError::Public(TextLayoutError::DimensionOverflow))?;
         let mut flow = TextFlow::new(request.text, max_width)
             .with_line_height(line_height)
             .with_direction(request.direction)
@@ -1126,11 +1529,8 @@ impl TextLayoutCache {
         if let Some(widths) = request.line_widths {
             flow = flow.with_line_widths(widths);
         }
-        if let Some(width) = request.width {
-            flow = flow.with_width(
-                usize::try_from(width)
-                    .map_err(|_| AttemptError::Public(TextLayoutError::DimensionOverflow))?,
-            );
+        if let Some(width) = width {
+            flow = flow.with_width(width);
         } else {
             flow = flow.without_width();
         }
@@ -1142,7 +1542,7 @@ impl TextLayoutCache {
                 &mut self.carets[starts.carets..],
             );
             let paragraph = flow
-                .layout_into(typefaces, &mut self.workspace, &mut output)
+                .layout_into(typefaces, workspace, &mut output)
                 .map_err(|error| {
                     map_workspace(
                         error,
@@ -1234,7 +1634,12 @@ impl TextLayoutCache {
 
     #[cold]
     #[inline(never)]
-    fn grow(&mut self, kind: BufferKind, required: usize) -> Result<(), TextLayoutError> {
+    fn grow(
+        &mut self,
+        kind: BufferKind,
+        required: usize,
+        emit_carets: bool,
+    ) -> Result<(), TextLayoutError> {
         let limit = kind.limit(self.limits);
         if required > limit {
             return Err(kind.limit_error(required, limit));
@@ -1253,7 +1658,8 @@ impl TextLayoutCache {
                     self.output_slots.runs = next.min(runs_limit);
                 }
             }
-            if matches!(kind, BufferKind::LayoutLines | BufferKind::PositionedGlyphs) {
+            if emit_carets && matches!(kind, BufferKind::LayoutLines | BufferKind::PositionedGlyphs)
+            {
                 let carets_limit = BufferKind::Carets.limit(self.limits);
                 let needed_carets = self
                     .output_slots
@@ -1354,13 +1760,18 @@ impl TextLayoutCache {
                 .min(clusters.max(1))
                 .min(self.limits.glyphs)
         };
+        let carets = if self.emit_carets(request) {
+            glyphs
+                .saturating_add(lines)
+                .min(self.limits.glyphs.saturating_add(self.limits.lines))
+        } else {
+            0
+        };
         self.output_slots = OutputStarts {
             lines,
             runs,
             glyphs,
-            carets: glyphs
-                .saturating_add(lines)
-                .min(self.limits.glyphs.saturating_add(self.limits.lines)),
+            carets,
         };
         if let Some(capacity) = self.bounded_capacity {
             let starts = self.output_starts();
@@ -1535,9 +1946,69 @@ impl TextLayoutCache {
     }
 }
 
+#[cfg(test)]
 impl Default for TextLayoutCache {
     fn default() -> Self {
-        Self::new(TextLayoutLimits::default())
+        Self::new(TextLayoutLimits::default(), TextEngine::FULL)
+    }
+}
+
+const fn flow_limits(limits: TextLayoutLimits) -> FlowLayoutLimits {
+    FlowLayoutLimits {
+        text_bytes: limits.text_bytes,
+        runs: limits.clusters,
+        glyphs: limits.glyphs,
+        scratch_glyphs: limits.glyphs,
+        lines: limits.lines,
+        memory_bytes: limits.cache_bytes,
+    }
+}
+
+fn full_reserve_bounded(
+    workspace: &mut WorkspaceSlot,
+    limits: TextLayoutLimits,
+    capacity: WorkspaceCapacity,
+    non_workspace_bytes: usize,
+) -> Result<(), TextLayoutError> {
+    let remaining = limits.cache_bytes.checked_sub(non_workspace_bytes).ok_or(
+        TextLayoutError::CacheBudget {
+            required: non_workspace_bytes,
+            budget: limits.cache_bytes,
+        },
+    )?;
+    let mut ws = Box::new(TextWorkspace::new(flow_limits(limits)));
+    ws.set_memory_limit(remaining)
+        .map_err(|error| map_workspace_error(error, non_workspace_bytes, limits.cache_bytes))?;
+    ws.reserve_bounded(capacity)
+        .map_err(|error| map_workspace_error(error, non_workspace_bytes, limits.cache_bytes))?;
+    *workspace = Some(ws);
+    Ok(())
+}
+
+fn full_resident_bytes(workspace: &WorkspaceSlot) -> usize {
+    workspace
+        .as_deref()
+        .and_then(|any| any.downcast_ref::<TextWorkspace>())
+        .map_or(0, TextWorkspace::resident_bytes)
+}
+
+fn full_try_layout(
+    cache: &mut TextLayoutCache,
+    request: TextLayoutRequest<'_>,
+    fonts: LayoutFonts<'_>,
+) -> Result<LayoutOutput, AttemptError> {
+    match fonts {
+        LayoutFonts::Stack(stack) => {
+            stack.with_typefaces(request.language, request.shaping, |typefaces| {
+                cache.try_layout_full_typefaces(request, typefaces)
+            })
+        }
+        #[cfg(test)]
+        LayoutFonts::Typefaces(typefaces) => cache.try_layout_full_typefaces(request, typefaces),
+        #[cfg(test)]
+        LayoutFonts::GlyphSources(_) => {
+            Err(AttemptError::Public(TextLayoutError::UnsupportedCapability))
+        }
     }
 }
 
@@ -1611,6 +2082,7 @@ struct LayoutEntry {
     ink: Cell<(Fixed, Rect)>,
     key: Option<LayoutKey>,
     width: LayoutWidth,
+    has_carets: bool,
     last_used: u32,
     order: u64,
     lines: core::ops::Range<usize>,
@@ -1683,6 +2155,19 @@ impl LayoutKey {
             hash.write_u8(0);
             hash.write_usize(0);
         }
+        hash.write_u8(match request.shaping {
+            ShapingPolicy::Auto => 0,
+            ShapingPolicy::Simple => 1,
+            ShapingPolicy::Required => 2,
+        });
+        if let Some(language) = request.language {
+            hash.write_u8(1);
+            hash.write_usize(language.len());
+            hash.write(language.as_bytes());
+        } else {
+            hash.write_u8(0);
+        }
+        hash.write_u8(u8::from(request.needs_carets));
         hash.write_u64(font_fingerprint);
         Self {
             owner,
@@ -1792,6 +2277,46 @@ impl From<BufferKind> for TextLayoutBuffer {
             BufferKind::VisualRuns => Self::Runs,
             BufferKind::LayoutLines => Self::Lines,
             BufferKind::Carets => Self::Carets,
+        }
+    }
+}
+
+#[cold]
+#[inline(never)]
+fn map_simple_error(error: SimpleLayoutError) -> AttemptError {
+    match error {
+        SimpleLayoutError::InsufficientGlyphCapacity { required } => {
+            AttemptError::Grow(BufferKind::PositionedGlyphs, required)
+        }
+        SimpleLayoutError::InsufficientRunCapacity { required } => {
+            AttemptError::Grow(BufferKind::VisualRuns, required)
+        }
+        SimpleLayoutError::InsufficientLineCapacity { required } => {
+            AttemptError::Grow(BufferKind::LayoutLines, required)
+        }
+        SimpleLayoutError::InsufficientCaretCapacity { required } => {
+            AttemptError::Grow(BufferKind::Carets, required)
+        }
+        SimpleLayoutError::UnsupportedCapability => {
+            AttemptError::Public(TextLayoutError::UnsupportedCapability)
+        }
+        SimpleLayoutError::CoordinateOverflow => {
+            AttemptError::Public(TextLayoutError::Layout(LayoutError::CoordinateOverflow))
+        }
+        SimpleLayoutError::InvalidWidth | SimpleLayoutError::InvalidLineHeight => {
+            AttemptError::Public(TextLayoutError::DimensionOverflow)
+        }
+        SimpleLayoutError::Font(error) => {
+            AttemptError::Public(TextLayoutError::Layout(LayoutError::Font(error)))
+        }
+        SimpleLayoutError::NoGlyphSource => {
+            AttemptError::Public(TextLayoutError::Layout(LayoutError::NoTypeface))
+        }
+        SimpleLayoutError::MissingGlyph { offset } => {
+            AttemptError::Public(TextLayoutError::Layout(LayoutError::Shape {
+                run: 0,
+                error: textflow::shaping::ShapeError::MissingGlyph { offset },
+            }))
         }
     }
 }

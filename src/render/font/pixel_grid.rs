@@ -92,15 +92,15 @@ impl FontProvider for PixelGrid {
         self.inner.provider().covers(cluster)
     }
 
-    fn shape_into(
+    fn custom_shape_into(
         &self,
         ppem: u16,
         request: &textflow::shaping::ShapeRequest<'_>,
         output: &mut [textflow::shaping::ShapedGlyph],
-    ) -> Result<usize, textflow::shaping::ShapeError> {
+    ) -> Option<Result<usize, textflow::shaping::ShapeError>> {
         self.inner
             .provider()
-            .shape_into(snap(self.step, ppem), request, output)
+            .custom_shape_into(snap(self.step, ppem), request, output)
     }
 }
 

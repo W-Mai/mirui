@@ -46,6 +46,9 @@ fn test_layout(layouts: &mut TextLayoutCache, text: &str) -> TextLayoutHandle {
                 spacing: TextSpacing::default(),
                 features: &[],
                 line_widths: None,
+                shaping: crate::ui::widgets::ShapingPolicy::Auto,
+                language: None,
+                needs_carets: false,
             },
             &[&face],
         )
@@ -973,6 +976,9 @@ fn animated_path_revisions_replace_stale_measurement_and_placement_entries() {
                 spacing: TextSpacing::default(),
                 features: &[],
                 line_widths: None,
+                shaping: crate::ui::widgets::ShapingPolicy::Auto,
+                language: None,
+                needs_carets: false,
             },
             &[&face],
         )
@@ -1236,6 +1242,9 @@ fn placement_cache_pairs_layout_glyphs_with_path_frames() {
                 spacing: TextSpacing::default(),
                 features: &[],
                 line_widths: None,
+                shaping: crate::ui::widgets::ShapingPolicy::Auto,
+                language: None,
+                needs_carets: false,
             },
             &[&face],
         )
@@ -1329,6 +1338,9 @@ fn consecutive_subpaths_constrain_and_place_independent_lines() {
                     spacing: TextSpacing::default(),
                     features: &[],
                     line_widths: Some(widths),
+                    shaping: crate::ui::widgets::ShapingPolicy::Auto,
+                    language: None,
+                    needs_carets: false,
                 },
                 &[&face],
             )
@@ -1400,6 +1412,9 @@ fn available_subpaths_bound_ellipsis_to_the_last_path_line() {
                     spacing: TextSpacing::default(),
                     features: &[],
                     line_widths: Some(widths),
+                    shaping: crate::ui::widgets::ShapingPolicy::Auto,
+                    language: None,
+                    needs_carets: false,
                 },
                 &[&face],
             )
@@ -1451,6 +1466,9 @@ fn rtl_ellipsis_occupies_the_visual_start_of_the_path() {
                     spacing: TextSpacing::default(),
                     features: &[],
                     line_widths: Some(widths),
+                    shaping: crate::ui::widgets::ShapingPolicy::Auto,
+                    language: None,
+                    needs_carets: false,
                 },
                 &[&face],
             )

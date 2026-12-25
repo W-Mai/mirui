@@ -188,149 +188,151 @@ fn update_in_place_text(
         .map(crate::ui::widgets::LanguageTag::as_str);
     let font_fingerprint = fonts.layout_fingerprint(language, text.paragraph().shaping);
     let owner = text_layout_owner(entity);
+    let needs_carets = resource.is_requested(entity);
 
-    fonts.with_typefaces(language, text.paragraph().shaping, |typefaces| {
-        let mut storage = resource.storage_mut();
-        if update.depends_w {
-            #[cfg(test)]
-            super::local_layout_tests::record_text_preparation(true);
-            let unconstrained = text.paragraph().layout_request(&content, metrics, None);
-            let (measured, staged_slot) = storage
-                .layouts
-                .measure_cached_with_slot(owner, font_fingerprint, unconstrained, typefaces)
-                .map_err(|error| {
-                    TextLayoutFailure::text(entity, TextLayoutStage::Measure, error)
-                })?;
-            let new_padded = crate::ui::widgets::text::padded_text_intrinsic_size(style, measured);
-            let needs_resize = new_padded.0 != update.old_padded.0
-                || (update.depends_h && new_padded.1 != update.old_padded.1);
-            let new_rect = if !needs_resize {
-                update.old_rect
-            } else if let Some((parent_node, child_index)) = update.resize_parent
-                && let Some(rect) = crate::ui::layout::flex::solve_fixed_box_intrinsic_leaf(
-                    parent_node,
-                    child_index,
-                    new_padded.0,
-                    new_padded.1,
-                    true,
-                )
-            {
-                rect
-            } else {
-                if let Some(slot) = staged_slot {
-                    storage.layouts.discard_staged_slot(slot);
-                }
-                return Ok(None);
-            };
-            let content_width = crate::ui::widgets::text::linear_text_content_rect(
-                style,
-                Rect {
-                    x: Fixed::ZERO,
-                    y: Fixed::ZERO,
-                    w: new_rect.w,
-                    h: Fixed::ZERO,
-                },
+    let mut storage = resource.storage_mut();
+    if update.depends_w {
+        #[cfg(test)]
+        super::local_layout_tests::record_text_preparation(true);
+        let unconstrained = text
+            .paragraph()
+            .layout_request(&content, metrics, None)
+            .with_needs_carets(needs_carets);
+        let (measured, staged_slot) = storage
+            .layouts
+            .measure_cached_with_slot(owner, font_fingerprint, unconstrained, &fonts)
+            .map_err(|error| TextLayoutFailure::text(entity, TextLayoutStage::Measure, error))?;
+        let new_padded = crate::ui::widgets::text::padded_text_intrinsic_size(style, measured);
+        let needs_resize = new_padded.0 != update.old_padded.0
+            || (update.depends_h && new_padded.1 != update.old_padded.1);
+        let new_rect = if !needs_resize {
+            update.old_rect
+        } else if let Some((parent_node, child_index)) = update.resize_parent
+            && let Some(rect) = crate::ui::layout::flex::solve_fixed_box_intrinsic_leaf(
+                parent_node,
+                child_index,
+                new_padded.0,
+                new_padded.1,
+                true,
             )
-            .w;
-            #[cfg(test)]
-            super::local_layout_tests::record_text_preparation(false);
-            let constrained =
-                text.paragraph()
-                    .layout_request(&content, metrics, Some(content_width));
-            let handle = storage
-                .layouts
-                .promote_staged_or_layout_cached(
-                    staged_slot,
-                    owner,
-                    font_fingerprint,
-                    constrained,
-                    typefaces,
-                )
-                .map_err(|error| TextLayoutFailure::text(entity, TextLayoutStage::Layout, error))?;
-            let laid_out = storage
-                .layouts
-                .entry_measure(handle)
-                .ok_or(TextLayoutFailure {
-                    entity,
-                    stage: TextLayoutStage::Layout,
-                    kind: TextLayoutFailureKind::MissingLayout,
-                })?;
-            if needs_resize {
-                if laid_out != measured {
-                    return Ok(None);
-                }
-            } else if laid_out.width != update.old_measure.width
-                || (update.depends_h && laid_out.height != update.old_measure.height)
-            {
-                return Ok(None);
-            }
-            Ok(Some(InPlaceTextOutcome {
-                handle,
-                new_rect,
-                new_padded,
-            }))
+        {
+            rect
         } else {
-            let content_width = crate::ui::widgets::text::linear_text_content_rect(
-                style,
-                Rect {
-                    x: Fixed::ZERO,
-                    y: Fixed::ZERO,
-                    w: update.old_rect.w,
-                    h: Fixed::ZERO,
-                },
-            )
-            .w;
-            #[cfg(test)]
-            super::local_layout_tests::record_text_preparation(false);
-            let constrained =
-                text.paragraph()
-                    .layout_request(&content, metrics, Some(content_width));
-            let handle = storage
-                .layouts
-                .layout_cached(owner, font_fingerprint, constrained, typefaces)
-                .map_err(|error| TextLayoutFailure::text(entity, TextLayoutStage::Layout, error))?;
-            let laid_out = storage
-                .layouts
-                .entry_measure(handle)
-                .ok_or(TextLayoutFailure {
-                    entity,
-                    stage: TextLayoutStage::Layout,
-                    kind: TextLayoutFailureKind::MissingLayout,
-                })?;
-            if !update.depends_h {
-                return Ok(Some(InPlaceTextOutcome {
-                    handle,
-                    new_rect: update.old_rect,
-                    new_padded: update.old_padded,
-                }));
+            if let Some(slot) = staged_slot {
+                storage.layouts.discard_staged_slot(slot);
             }
-            let new_padded = crate::ui::widgets::text::padded_text_intrinsic_size(style, laid_out);
-            let new_rect = if new_padded.1 == update.old_padded.1 {
-                if laid_out.height != update.old_measure.height {
-                    return Ok(None);
-                }
-                update.old_rect
-            } else if let Some((parent_node, child_index)) = update.resize_parent
-                && let Some(rect) = crate::ui::layout::flex::solve_fixed_box_intrinsic_leaf(
-                    parent_node,
-                    child_index,
-                    new_padded.0,
-                    new_padded.1,
-                    false,
-                )
-                && rect.w == update.old_rect.w
-            {
-                rect
-            } else {
+            return Ok(None);
+        };
+        let content_width = crate::ui::widgets::text::linear_text_content_rect(
+            style,
+            Rect {
+                x: Fixed::ZERO,
+                y: Fixed::ZERO,
+                w: new_rect.w,
+                h: Fixed::ZERO,
+            },
+        )
+        .w;
+        #[cfg(test)]
+        super::local_layout_tests::record_text_preparation(false);
+        let constrained = text
+            .paragraph()
+            .layout_request(&content, metrics, Some(content_width))
+            .with_needs_carets(needs_carets);
+        let handle = storage
+            .layouts
+            .promote_staged_or_layout_cached(
+                staged_slot,
+                owner,
+                font_fingerprint,
+                constrained,
+                &fonts,
+            )
+            .map_err(|error| TextLayoutFailure::text(entity, TextLayoutStage::Layout, error))?;
+        let laid_out = storage
+            .layouts
+            .entry_measure(handle)
+            .ok_or(TextLayoutFailure {
+                entity,
+                stage: TextLayoutStage::Layout,
+                kind: TextLayoutFailureKind::MissingLayout,
+            })?;
+        if needs_resize {
+            if laid_out != measured {
                 return Ok(None);
-            };
-            Ok(Some(InPlaceTextOutcome {
-                handle,
-                new_rect,
-                new_padded,
-            }))
+            }
+        } else if laid_out.width != update.old_measure.width
+            || (update.depends_h && laid_out.height != update.old_measure.height)
+        {
+            return Ok(None);
         }
-    })
+        Ok(Some(InPlaceTextOutcome {
+            handle,
+            new_rect,
+            new_padded,
+        }))
+    } else {
+        let content_width = crate::ui::widgets::text::linear_text_content_rect(
+            style,
+            Rect {
+                x: Fixed::ZERO,
+                y: Fixed::ZERO,
+                w: update.old_rect.w,
+                h: Fixed::ZERO,
+            },
+        )
+        .w;
+        #[cfg(test)]
+        super::local_layout_tests::record_text_preparation(false);
+        let constrained = text
+            .paragraph()
+            .layout_request(&content, metrics, Some(content_width))
+            .with_needs_carets(needs_carets);
+        let handle = storage
+            .layouts
+            .layout_cached(owner, font_fingerprint, constrained, &fonts)
+            .map_err(|error| TextLayoutFailure::text(entity, TextLayoutStage::Layout, error))?;
+        let laid_out = storage
+            .layouts
+            .entry_measure(handle)
+            .ok_or(TextLayoutFailure {
+                entity,
+                stage: TextLayoutStage::Layout,
+                kind: TextLayoutFailureKind::MissingLayout,
+            })?;
+        if !update.depends_h {
+            return Ok(Some(InPlaceTextOutcome {
+                handle,
+                new_rect: update.old_rect,
+                new_padded: update.old_padded,
+            }));
+        }
+        let new_padded = crate::ui::widgets::text::padded_text_intrinsic_size(style, laid_out);
+        let new_rect = if new_padded.1 == update.old_padded.1 {
+            if laid_out.height != update.old_measure.height {
+                return Ok(None);
+            }
+            update.old_rect
+        } else if let Some((parent_node, child_index)) = update.resize_parent
+            && let Some(rect) = crate::ui::layout::flex::solve_fixed_box_intrinsic_leaf(
+                parent_node,
+                child_index,
+                new_padded.0,
+                new_padded.1,
+                false,
+            )
+            && rect.w == update.old_rect.w
+        {
+            rect
+        } else {
+            return Ok(None);
+        };
+        Ok(Some(InPlaceTextOutcome {
+            handle,
+            new_rect,
+            new_padded,
+        }))
+    }
 }
 
 fn layout_text(
@@ -356,6 +358,7 @@ fn layout_text(
         },
     )
     .w;
+    let needs_carets = resource.is_requested(entity);
     if reuse_inputs.enabled()
         && reuse_text_inputs(world, entity, reuse_inputs)
         && let Some(handle) = world.get::<crate::text::TextLayoutHandle>(entity).copied()
@@ -363,6 +366,7 @@ fn layout_text(
             handle,
             text_layout_owner(entity),
             crate::types::fixed::to_textflow(content_width.max(Fixed::ZERO)),
+            needs_carets,
         )
     {
         return Ok(Some(LaidOutText { handle, measure }));
@@ -388,11 +392,14 @@ fn layout_text(
     let content = text.resolve(world.resource());
     let metrics = fonts.metrics();
     let text_path = world.get::<crate::text::TextPath>(entity).copied();
-    let request = text.paragraph().layout_request(
-        &content,
-        metrics,
-        text_path.is_none().then_some(content_width),
-    );
+    let request = text
+        .paragraph()
+        .layout_request(
+            &content,
+            metrics,
+            text_path.is_none().then_some(content_width),
+        )
+        .with_needs_carets(needs_carets);
     let language = text
         .paragraph()
         .language
@@ -401,10 +408,17 @@ fn layout_text(
     let font_fingerprint = fonts.layout_fingerprint(language, text.paragraph().shaping);
     let handle = match text_path {
         Some(path) => {
+            let mut storage = resource.storage_mut();
+            if !storage.layouts.engine().is_full() {
+                return Err(TextLayoutFailure::text(
+                    entity,
+                    TextLayoutStage::Layout,
+                    crate::text::TextLayoutError::UnsupportedCapability,
+                ));
+            }
             let Some(paths) = world.resource::<crate::render::path::PathStore>() else {
                 return Ok(None);
             };
-            let mut storage = resource.storage_mut();
             let crate::text::geometry::TextGeometryStorage {
                 layouts,
                 paths: baselines,
@@ -421,14 +435,12 @@ fn layout_text(
                         let mut request = request;
                         request.max_lines = request.max_lines.min(widths.line_count());
                         request.line_widths = Some(widths);
-                        fonts.with_typefaces(language, text.paragraph().shaping, |typefaces| {
-                            layouts.layout_cached(
-                                text_layout_owner(entity),
-                                font_fingerprint,
-                                request,
-                                typefaces,
-                            )
-                        })
+                        layouts.layout_cached(
+                            text_layout_owner(entity),
+                            font_fingerprint,
+                            request,
+                            &fonts,
+                        )
                     },
                 )
                 .map_err(|error| {
@@ -436,15 +448,10 @@ fn layout_text(
                 })?
                 .map_err(|error| TextLayoutFailure::text(entity, TextLayoutStage::Layout, error))?
         }
-        None => fonts
-            .with_typefaces(language, text.paragraph().shaping, |typefaces| {
-                resource.storage_mut().layouts.layout_cached(
-                    text_layout_owner(entity),
-                    font_fingerprint,
-                    request,
-                    typefaces,
-                )
-            })
+        None => resource
+            .storage_mut()
+            .layouts
+            .layout_cached(text_layout_owner(entity), font_fingerprint, request, &fonts)
             .map_err(|error| TextLayoutFailure::text(entity, TextLayoutStage::Layout, error))?,
     };
     let measure = resource
@@ -501,6 +508,42 @@ pub(super) fn prepare_text_geometry(
                 continue;
             };
             changed |= prepare_input_layout(world, entity, rect)?;
+        }
+    }
+    let check_caret_upgrade = world
+        .resource::<Outputs<TextGeometry>>()
+        .is_some_and(|outputs| {
+            outputs.has_requests() && !outputs.storage().layouts.engine().is_full()
+        });
+    if check_caret_upgrade {
+        for &entity in entities {
+            let needs_upgrade = world
+                .resource::<Outputs<TextGeometry>>()
+                .is_some_and(|outputs| {
+                    outputs.is_requested(entity)
+                        && !crate::ui::branch::is_hidden_in_tree(world, entity)
+                        && world
+                            .get::<crate::text::TextLayoutHandle>(entity)
+                            .is_some_and(|handle| {
+                                !outputs.storage().layouts.entry_has_carets(*handle)
+                            })
+                });
+            if !needs_upgrade {
+                continue;
+            }
+            let resolved = {
+                let (Some(text), Some(rect)) = (
+                    world.get::<Text>(entity),
+                    world.get::<ui::ComputedRect>(entity).map(|rect| rect.0),
+                ) else {
+                    continue;
+                };
+                (text.layout.resolve)(text, world, entity, rect.w, TextInputReuse::Disabled)?
+            };
+            if let Some(layout) = resolved {
+                world.insert(entity, layout.handle);
+                changed = true;
+            }
         }
     }
     prepare_path_text_placements(world, entities)?;
@@ -789,7 +832,10 @@ fn measure_text(
     let content = text.resolve(world.resource());
     let metrics = fonts.metrics();
     let text_path = world.get::<crate::text::TextPath>(entity).copied();
-    let request = text.paragraph().layout_request(&content, metrics, None);
+    let request = text
+        .paragraph()
+        .layout_request(&content, metrics, None)
+        .with_needs_carets(cache.is_requested(entity));
     let language = text
         .paragraph()
         .language
@@ -798,10 +844,17 @@ fn measure_text(
     let font_fingerprint = fonts.layout_fingerprint(language, text.paragraph().shaping);
     let measure = match text_path {
         Some(path) => {
+            let mut storage = cache.storage_mut();
+            if !storage.layouts.engine().is_full() {
+                return Err(TextLayoutFailure::text(
+                    entity,
+                    TextLayoutStage::Measure,
+                    crate::text::TextLayoutError::UnsupportedCapability,
+                ));
+            }
             let Some(paths) = world.resource::<crate::render::path::PathStore>() else {
                 return Ok(());
             };
-            let mut storage = cache.storage_mut();
             let crate::text::geometry::TextGeometryStorage {
                 layouts,
                 paths: baselines,
@@ -818,14 +871,12 @@ fn measure_text(
                         let mut request = request;
                         request.max_lines = request.max_lines.min(widths.line_count());
                         request.line_widths = Some(widths);
-                        fonts.with_typefaces(language, text.paragraph().shaping, |faces| {
-                            layouts.measure_cached(
-                                text_layout_owner(entity),
-                                font_fingerprint,
-                                request,
-                                faces,
-                            )
-                        })
+                        layouts.measure_cached(
+                            text_layout_owner(entity),
+                            font_fingerprint,
+                            request,
+                            &fonts,
+                        )
                     },
                 )
                 .map_err(|error| {
@@ -833,15 +884,10 @@ fn measure_text(
                 })?
                 .map_err(|error| TextLayoutFailure::text(entity, TextLayoutStage::Measure, error))?
         }
-        None => fonts
-            .with_typefaces(language, text.paragraph().shaping, |faces| {
-                cache.storage_mut().layouts.measure_cached(
-                    text_layout_owner(entity),
-                    font_fingerprint,
-                    request,
-                    faces,
-                )
-            })
+        None => cache
+            .storage_mut()
+            .layouts
+            .measure_cached(text_layout_owner(entity), font_fingerprint, request, &fonts)
             .map_err(|error| TextLayoutFailure::text(entity, TextLayoutStage::Measure, error))?,
     };
     let (width, height) = if text_path.is_none() {
