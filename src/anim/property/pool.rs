@@ -1,4 +1,4 @@
-use super::presence::{Exiting, begin_enter, finalize_exit};
+use super::presence::{ExitCompletion, Exiting, begin_enter};
 use super::slots::SlotAccess;
 use alloc::{rc::Rc, vec::Vec};
 use core::{
@@ -25,7 +25,7 @@ pub(super) fn effective_transition(world: &World, declared: Option<Transition>) 
     match active_transition_override() {
         TransitionOverride::Inherit => declared.unwrap_or_else(Transition::immediate),
         TransitionOverride::Suppress => Transition::immediate(),
-        TransitionOverride::Override(transition) => transition,
+        TransitionOverride::Override(transition, _) => transition,
     }
 }
 
@@ -447,9 +447,168 @@ impl ProjectionTracks {
     }
 }
 
+/// Indirect dispatch table for custom component-field and projection tracks.
+pub(crate) struct FieldAnimDriver {
+    pub(crate) system: fn() -> System,
+    advance: fn(&mut World),
+    advance_fields: fn(&mut PropertyAnimationPool, &mut World, u16, bool),
+    retire_entity_fields: fn(&mut PropertyAnimationPool, &mut World, Entity),
+    snap_subtree_fields: fn(&mut PropertyAnimationPool, &mut World, Entity),
+}
+
+/// Indirect dispatch table for built-in style slot transitions and presence tracks.
+pub(crate) struct StyleAnimDriver {
+    pub(crate) system: fn() -> System,
+    advance: fn(&mut World),
+    advance_styles: fn(&mut PropertyAnimationPool, &mut World, u16, bool),
+    flush_completed_exits: fn(&mut World),
+    set_style_slot: fn(&mut World, Entity, AnimSlot, AnimValue),
+    retire_entity_styles: fn(&mut PropertyAnimationPool, Entity),
+    snap_subtree_styles: fn(&mut PropertyAnimationPool, &mut World, Entity),
+    finalize_subtree_exits: fn(&mut World, Entity),
+    pub(super) begin_enter: fn(&mut World, Entity),
+    pub(super) begin_exit: fn(&mut World, Entity, ExitCompletion) -> bool,
+    pub(super) finalize_exit: fn(&mut World, Entity),
+}
+
+static FIELD_ANIM_DRIVER: FieldAnimDriver = FieldAnimDriver {
+    system: PropertyAnimationPool::system,
+    advance: PropertyAnimationPool::advance,
+    advance_fields,
+    retire_entity_fields,
+    snap_subtree_fields,
+};
+
+static STYLE_ANIM_DRIVER: StyleAnimDriver = StyleAnimDriver {
+    system: PropertyAnimationPool::system,
+    advance: PropertyAnimationPool::advance,
+    advance_styles,
+    flush_completed_exits,
+    set_style_slot: PropertyAnimationPool::set_style_slot,
+    retire_entity_styles,
+    snap_subtree_styles,
+    finalize_subtree_exits,
+    begin_enter: super::presence::begin_enter_active,
+    begin_exit: super::presence::begin_exit_active,
+    finalize_exit: super::presence::finalize_exit_active,
+};
+
+pub(super) const fn style_driver() -> &'static StyleAnimDriver {
+    &STYLE_ANIM_DRIVER
+}
+
+fn advance_fields(pool: &mut PropertyAnimationPool, world: &mut World, dt: u16, reduced: bool) {
+    let step = if reduced { Step::Snap } else { Step::Tick(dt) };
+    pool.custom_tracks
+        .retain(|track| !(track.step)(world, track.entity, track.index, step));
+    pool.projections
+        .retain(|track| !(track.step)(world, track.id, step));
+}
+
+fn retire_entity_fields(pool: &mut PropertyAnimationPool, world: &mut World, entity: Entity) {
+    pool.custom_tracks.retain(|track| {
+        if track.entity != entity {
+            return true;
+        }
+        (track.step)(world, entity, track.index, Step::Retire);
+        false
+    });
+    pool.projections.retain(|track| {
+        if track.owner != entity {
+            return true;
+        }
+        (track.step)(world, track.id, Step::Retire);
+        false
+    });
+}
+
+fn snap_subtree_fields(pool: &mut PropertyAnimationPool, world: &mut World, root: Entity) {
+    pool.custom_tracks.retain(|track| {
+        if !crate::ui::branch::is_in_subtree(world, root, track.entity) {
+            return true;
+        }
+        (track.step)(world, track.entity, track.index, Step::Snap);
+        false
+    });
+    pool.projections.retain(|track| {
+        if !crate::ui::branch::is_in_subtree(world, root, track.owner) {
+            return true;
+        }
+        (track.step)(world, track.id, Step::Snap);
+        false
+    });
+}
+
+fn advance_styles(pool: &mut PropertyAnimationPool, world: &mut World, dt: u16, reduced: bool) {
+    pool.completed_exits.clear();
+    pool.style_tracks.retain_mut(|track| {
+        let done = if track.slot.read(world, track.entity).is_none() {
+            true
+        } else {
+            let done = reduced || track.driver.tick(dt);
+            track.apply(world, done);
+            done
+        };
+        if done && track.exiting && !pool.completed_exits.contains(&track.entity) {
+            pool.completed_exits.push(track.entity);
+        }
+        !done
+    });
+    pool.completed_exits.retain(|entity| {
+        !pool
+            .style_tracks
+            .iter()
+            .any(|track| track.entity == *entity && track.exiting)
+    });
+}
+
+fn flush_completed_exits(world: &mut World) {
+    while let Some(entity) = world
+        .resource_mut::<PropertyAnimationPool>()
+        .and_then(|pool| pool.completed_exits.pop())
+    {
+        super::presence::finalize_exit_active(world, entity);
+    }
+}
+
+fn retire_entity_styles(pool: &mut PropertyAnimationPool, entity: Entity) {
+    pool.style_tracks.retain(|track| track.entity != entity);
+}
+
+fn snap_subtree_styles(pool: &mut PropertyAnimationPool, world: &mut World, root: Entity) {
+    pool.style_tracks.retain(|track| {
+        if !crate::ui::branch::is_in_subtree(world, root, track.entity) {
+            return true;
+        }
+        track.apply(world, true);
+        false
+    });
+}
+
+fn finalize_subtree_exits(world: &mut World, root: Entity) {
+    while world.component_count(TypeId::of::<Exiting>()) != 0 {
+        // Finalize the deepest exit first. Its own snap cannot recurse into
+        // another exiting descendant.
+        let exiting = world.storage::<Exiting>().and_then(|storage| {
+            let in_subtree = crate::ui::branch::subtree_membership(world, root);
+            let depth = crate::ui::retained::ancestry_depth(world);
+            storage
+                .entities()
+                .iter()
+                .copied()
+                .filter(|&entity| in_subtree(entity))
+                .max_by_key(|&entity| depth(entity))
+        });
+        let Some(entity) = exiting else { break };
+        super::presence::finalize_exit_active(world, entity);
+    }
+}
+
 /// Shared presentation tracks. Vector capacity is retained when tracks finish.
 #[derive(Default)]
 pub struct PropertyAnimationPool {
+    field: Option<&'static FieldAnimDriver>,
+    style: Option<&'static StyleAnimDriver>,
     style_tracks: Vec<StyleTrack>,
     completed_exits: Vec<Entity>,
     pending_enters: Vec<(Entity, TransitionOverride)>,
@@ -459,6 +618,20 @@ pub struct PropertyAnimationPool {
 }
 
 impl PropertyAnimationPool {
+    pub(crate) fn install_style_driver(world: &mut World) {
+        Self::get_or_insert(world).style = Some(&STYLE_ANIM_DRIVER);
+    }
+
+    pub(super) const fn style_driver(&self) -> Option<&'static StyleAnimDriver> {
+        self.style
+    }
+
+    pub(crate) fn system_factory(&self) -> Option<fn() -> System> {
+        self.field
+            .map(|driver| driver.system)
+            .or_else(|| self.style.map(|driver| driver.system))
+    }
+
     pub(crate) fn system() -> System {
         System::new(
             "property_animation",
@@ -475,7 +648,14 @@ impl PropertyAnimationPool {
             world.resource::<MotionPolicy>(),
             Some(&MotionPolicy::Reduced)
         );
-        Self::advance(world);
+        let Some(advance) = world.resource::<Self>().and_then(|pool| {
+            pool.field
+                .map(|driver| driver.advance)
+                .or_else(|| pool.style.map(|driver| driver.advance))
+        }) else {
+            return;
+        };
+        advance(world);
     }
 
     #[doc(hidden)]
@@ -485,48 +665,18 @@ impl PropertyAnimationPool {
         }
         let dt = world.resource::<DeltaTimeMs>().map_or(16, |dt| dt.0);
         let reduced = world.resource::<MotionPolicy>() == Some(&MotionPolicy::Reduced);
+        let mut style_driver = None;
         world.with_resource_box::<Self, _>(|pool, world| {
-            pool.completed_exits.clear();
-            pool.style_tracks.retain_mut(|track| {
-                let done = if track.slot.read(world, track.entity).is_none() {
-                    true
-                } else {
-                    let done = reduced || track.driver.tick(dt);
-                    track.apply(world, done);
-                    done
-                };
-                if done && track.exiting && !pool.completed_exits.contains(&track.entity) {
-                    pool.completed_exits.push(track.entity);
-                }
-                !done
-            });
-            pool.completed_exits.retain(|entity| {
-                !pool
-                    .style_tracks
-                    .iter()
-                    .any(|track| track.entity == *entity && track.exiting)
-            });
-            pool.custom_tracks.retain(|track| {
-                !(track.step)(
-                    world,
-                    track.entity,
-                    track.index,
-                    if reduced { Step::Snap } else { Step::Tick(dt) },
-                )
-            });
-            pool.projections.retain(|track| {
-                !(track.step)(
-                    world,
-                    track.id,
-                    if reduced { Step::Snap } else { Step::Tick(dt) },
-                )
-            });
+            if let Some(style) = pool.style {
+                style_driver = Some(style);
+                (style.advance_styles)(pool, world, dt, reduced);
+            }
+            if let Some(field) = pool.field {
+                (field.advance_fields)(pool, world, dt, reduced);
+            }
         });
-        while let Some(entity) = world
-            .resource_mut::<Self>()
-            .and_then(|pool| pool.completed_exits.pop())
-        {
-            finalize_exit(world, entity);
+        if let Some(style) = style_driver {
+            (style.flush_completed_exits)(world);
         }
     }
 
@@ -592,6 +742,7 @@ impl PropertyAnimationPool {
         });
         if let Some(index) = existing {
             world.with_resource_box::<Self, _>(|pool, world| {
+                pool.style = Some(&STYLE_ANIM_DRIVER);
                 let track = &mut pool.style_tracks[index];
                 track.retarget(world, from, target, transition);
                 track.exiting = exiting;
@@ -602,7 +753,9 @@ impl PropertyAnimationPool {
             }
             let mut track = StyleTrack::new(entity, slot, from, target, transition);
             track.exiting = exiting;
-            Self::get_or_insert(world).style_tracks.push(track);
+            let pool = Self::get_or_insert(world);
+            pool.style = Some(&STYLE_ANIM_DRIVER);
+            pool.style_tracks.push(track);
         }
         true
     }
@@ -629,9 +782,9 @@ impl PropertyAnimationPool {
     }
 
     pub(super) fn style_target(world: &World, entity: Entity, slot: AnimSlot) -> Option<AnimValue> {
-        world
-            .resource::<Self>()?
-            .style_tracks
+        let pool = world.resource::<Self>()?;
+        pool.style?;
+        pool.style_tracks
             .iter()
             .find(|track| (track.entity, track.slot) == (entity, slot))
             .map(|track| track.authored_target)
@@ -647,9 +800,19 @@ impl PropertyAnimationPool {
         if initial {
             let change = Self::snap_style_slot(world, entity, slot, target);
             invalidate_for_change(world, entity, change);
-        } else if Self::effective_target_for(world, entity, slot) != Some(slot.clamp_value(target))
-        {
-            Self::set_style_slot(world, entity, slot, target);
+            return;
+        }
+        let Some(driver) = world
+            .resource::<Self>()
+            .and_then(|pool| pool.style)
+            .or_else(|| active_transition_override().style_driver())
+        else {
+            let change = slot.write(world, entity, target);
+            invalidate_for_change(world, entity, change);
+            return;
+        };
+        if Self::effective_target_for(world, entity, slot) != Some(slot.clamp_value(target)) {
+            (driver.set_style_slot)(world, entity, slot, target);
         }
     }
 
@@ -660,15 +823,21 @@ impl PropertyAnimationPool {
         target: AnimValue,
     ) -> PropertyChange {
         if world
-            .get::<Exiting>(entity)
-            .is_some_and(|exit| exit.owns_slot(slot))
+            .resource::<Self>()
+            .is_some_and(|pool| pool.style.is_some())
         {
-            return PropertyChange::Unchanged;
-        }
-        let target = slot.clamp_value(target);
-        if let Some(pool) = world.resource_mut::<Self>() {
-            pool.style_tracks
-                .retain(|track| (track.entity, track.slot) != (entity, slot));
+            if world
+                .get::<Exiting>(entity)
+                .is_some_and(|exit| exit.owns_slot(slot))
+            {
+                return PropertyChange::Unchanged;
+            }
+            let target = slot.clamp_value(target);
+            if let Some(pool) = world.resource_mut::<Self>() {
+                pool.style_tracks
+                    .retain(|track| (track.entity, track.slot) != (entity, slot));
+            }
+            return slot.write(world, entity, target);
         }
         slot.write(world, entity, target)
     }
@@ -723,14 +892,16 @@ impl PropertyAnimationPool {
         }
         if let Some((index, _)) = existing {
             world.with_resource_box::<Self, _>(|pool, world| {
+                pool.style = Some(&STYLE_ANIM_DRIVER);
                 let track = &mut pool.style_tracks[index];
                 if track.authored_target != target || track.transition != transition {
                     track.retarget(world, from, target, transition);
                 }
             });
         } else {
-            Self::get_or_insert(world)
-                .style_tracks
+            let pool = Self::get_or_insert(world);
+            pool.style = Some(&STYLE_ANIM_DRIVER);
+            pool.style_tracks
                 .push(StyleTrack::new(entity, slot, from, target, transition));
         }
     }
@@ -814,7 +985,9 @@ impl PropertyAnimationPool {
                 entries.push(Some(new));
                 entries.len() - 1
             };
-            Self::get_or_insert(world).custom_tracks.push(CustomTrack {
+            let pool = Self::get_or_insert(world);
+            pool.field = Some(&FIELD_ANIM_DRIVER);
+            pool.custom_tracks.push(CustomTrack {
                 entity,
                 component,
                 slot_id,
@@ -843,64 +1016,40 @@ impl PropertyAnimationPool {
     }
 
     pub fn retire_entity(world: &mut World, entity: Entity) {
+        if world
+            .resource::<Self>()
+            .is_none_or(|pool| pool.style.is_none() && pool.field.is_none())
+        {
+            return;
+        }
         world.with_resource_box::<Self, _>(|pool, world| {
-            pool.style_tracks.retain(|track| track.entity != entity);
-            pool.custom_tracks.retain(|track| {
-                if track.entity != entity {
-                    return true;
-                }
-                (track.step)(world, entity, track.index, Step::Retire);
-                false
-            });
-            pool.projections.retain(|track| {
-                if track.owner != entity {
-                    return true;
-                }
-                (track.step)(world, track.id, Step::Retire);
-                false
-            });
+            if let Some(style) = pool.style {
+                (style.retire_entity_styles)(pool, entity);
+            }
+            if let Some(field) = pool.field {
+                (field.retire_entity_fields)(pool, world, entity);
+            }
         });
     }
 
     pub fn snap_subtree(world: &mut World, root: Entity) {
-        while world.component_count(TypeId::of::<Exiting>()) != 0 {
-            // Finalize the deepest exit first. Its own snap cannot recurse into
-            // another exiting descendant.
-            let exiting = world.storage::<Exiting>().and_then(|storage| {
-                let in_subtree = crate::ui::branch::subtree_membership(world, root);
-                let depth = crate::ui::retained::ancestry_depth(world);
-                storage
-                    .entities()
-                    .iter()
-                    .copied()
-                    .filter(|&entity| in_subtree(entity))
-                    .max_by_key(|&entity| depth(entity))
-            });
-            let Some(entity) = exiting else { break };
-            finalize_exit(world, entity);
+        let Some(pool) = world.resource::<Self>() else {
+            return;
+        };
+        let style = pool.style;
+        if style.is_none() && pool.field.is_none() {
+            return;
+        }
+        if let Some(style) = style {
+            (style.finalize_subtree_exits)(world, root);
         }
         world.with_resource_box::<Self, _>(|pool, world| {
-            pool.style_tracks.retain(|track| {
-                if !crate::ui::branch::is_in_subtree(world, root, track.entity) {
-                    return true;
-                }
-                track.apply(world, true);
-                false
-            });
-            pool.custom_tracks.retain(|track| {
-                if !crate::ui::branch::is_in_subtree(world, root, track.entity) {
-                    return true;
-                }
-                (track.step)(world, track.entity, track.index, Step::Snap);
-                false
-            });
-            pool.projections.retain(|track| {
-                if !crate::ui::branch::is_in_subtree(world, root, track.owner) {
-                    return true;
-                }
-                (track.step)(world, track.id, Step::Snap);
-                false
-            });
+            if let Some(style) = pool.style {
+                (style.snap_subtree_styles)(pool, world, root);
+            }
+            if let Some(field) = pool.field {
+                (field.snap_subtree_fields)(pool, world, root);
+            }
         });
     }
 
@@ -910,6 +1059,7 @@ impl PropertyAnimationPool {
         index: usize,
     ) -> (ProjectionId, ProjectionTracks) {
         let pool = Self::get_or_insert(world);
+        pool.field = Some(&FIELD_ANIM_DRIVER);
         let id = ProjectionId(pool.next_projection, index);
         pool.next_projection = pool
             .next_projection

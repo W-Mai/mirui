@@ -58,6 +58,7 @@ pub use plugin::PluginContext;
 struct DefaultSystems {
     enabled: bool,
     scroll_inertia: bool,
+    property_animations: bool,
 }
 
 impl DefaultSystems {
@@ -69,6 +70,18 @@ impl DefaultSystems {
         {
             systems.add((drag.driver.inertia)());
             self.scroll_inertia = true;
+        }
+    }
+
+    fn install_animations(&mut self, world: &World, systems: &mut SystemScheduler) {
+        if self.enabled
+            && !self.property_animations
+            && let Some(make_system) = world
+                .resource::<crate::anim::PropertyAnimationPool>()
+                .and_then(crate::anim::PropertyAnimationPool::system_factory)
+        {
+            systems.add(make_system());
+            self.property_animations = true;
         }
     }
 }
@@ -879,16 +892,9 @@ impl<B: Surface, F: RendererFactory<B>> App<B, F> {
         if self.defaults.enabled {
             return self;
         }
-        if self
-            .world
-            .resource::<crate::anim::PropertyAnimationPool>()
-            .is_none()
-        {
-            self.world
-                .insert_resource(crate::anim::PropertyAnimationPool::default());
-        }
-        self.add_system(crate::anim::PropertyAnimationPool::system());
         self.defaults.enabled = true;
+        self.defaults
+            .install_animations(&self.world, &mut self.systems);
         self.add_system(crate::anim::sync_delta_time_ms::system());
         self.add_system(crate::core::timer::timer_system::system());
         self.add_system(crate::core::i18n::i18n_dirty_system::system());
@@ -1499,6 +1505,8 @@ impl<B: Surface, F: RendererFactory<B>> App<B, F> {
             Ok::<_, core::convert::Infallible>(f(&mut cx))
         });
         self.install_view_systems();
+        self.defaults
+            .install_animations(&self.world, &mut self.systems);
         self.prepare_dirty_storage();
         crate::input::event::runtime::observe_focus(&mut self.world);
         output

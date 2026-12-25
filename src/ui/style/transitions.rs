@@ -17,6 +17,7 @@ pub struct TransitionList {
 }
 
 impl TransitionList {
+    #[inline]
     pub(super) fn add(&mut self, transitions: &Transitions) {
         if transitions.is_empty() {
             return;
@@ -40,6 +41,7 @@ impl TransitionList {
         }
     }
 
+    #[inline]
     fn is_empty(&self) -> bool {
         self.borrowed.is_none() && self.entries.iter().all(Option::is_none)
     }
@@ -85,6 +87,7 @@ pub(super) fn merge_transitions(mut first: Transitions, second: Transitions) -> 
     first
 }
 
+#[inline]
 fn update_layer(
     world: &mut World,
     entity: Entity,
@@ -98,14 +101,18 @@ fn update_layer(
             && layers.class_layer.is_empty()
         {
             world.remove::<EntityTransitions>(entity);
+        } else if !empty {
+            crate::anim::PropertyAnimationPool::install_style_driver(world);
         }
     } else if !empty {
         let mut layers = EntityTransitions::default();
         update(&mut layers);
         world.insert(entity, layers);
+        crate::anim::PropertyAnimationPool::install_style_driver(world);
     }
 }
 
+#[inline]
 pub(super) fn install_inline_transitions(world: &mut World, entity: Entity, list: TransitionList) {
     update_layer(world, entity, list.is_empty(), |layers| {
         list.write(&mut layers.inline_layer)
@@ -188,6 +195,7 @@ pub struct PresenceList {
 }
 
 impl PresenceList {
+    #[inline]
     pub(super) fn add(&mut self, presence: &Presences) {
         if presence.is_empty() {
             return;
@@ -211,6 +219,7 @@ impl PresenceList {
         }
     }
 
+    #[inline]
     fn is_empty(&self) -> bool {
         self.borrowed.is_none() && self.entries.iter().all(Option::is_none)
     }
@@ -260,6 +269,7 @@ pub(super) fn merge_presence(mut first: Presences, second: Presences) -> Presenc
     first
 }
 
+#[inline]
 fn update_presence_layer(
     world: &mut World,
     entity: Entity,
@@ -278,6 +288,7 @@ fn update_presence_layer(
     }
 }
 
+#[inline]
 pub(super) fn install_inline_presence(world: &mut World, entity: Entity, list: PresenceList) {
     update_presence_layer(world, entity, list.is_empty(), |layers| {
         list.write(&mut layers.inline)

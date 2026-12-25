@@ -482,6 +482,8 @@ impl<B: Surface, F: RendererFactory<B>> App<B, F> {
 
         self.prune_dead_layers();
         self.install_view_systems();
+        self.defaults
+            .install_animations(&self.world, &mut self.systems);
         let mut systems_failed = false;
         {
             crate::trace_span!("frame.systems");

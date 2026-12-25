@@ -4,7 +4,7 @@ use core::any::TypeId;
 pub use mirui_schema::anim::PresencePhase;
 use mirui_schema::anim::PresenceSpec;
 
-use super::pool::effective_transition;
+use super::pool::{StyleAnimDriver, effective_transition, style_driver};
 use super::slots::SlotAccess;
 use super::{AnimSlot, AnimValue, PropertyAnimationPool, TransformState, Transition};
 use crate::ecs::{Component, Entity, World, world::ComponentChangeKind};
@@ -212,11 +212,12 @@ impl TryFrom<Presence> for PresenceSpec {
 type Layer = Cow<'static, [(PresencePhase, Presence)]>;
 
 /// Presence declarations ordered from most to least specific.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone)]
 pub struct EntityPresence {
     ui: Layer,
     pub(crate) inline: Layer,
     pub(crate) class: Layer,
+    driver: &'static StyleAnimDriver,
 }
 
 impl Default for EntityPresence {
@@ -225,7 +226,26 @@ impl Default for EntityPresence {
             ui: Cow::Borrowed(&[]),
             inline: Cow::Borrowed(&[]),
             class: Cow::Borrowed(&[]),
+            driver: style_driver(),
         }
+    }
+}
+
+impl PartialEq for EntityPresence {
+    fn eq(&self, other: &Self) -> bool {
+        self.ui == other.ui && self.inline == other.inline && self.class == other.class
+    }
+}
+
+impl Eq for EntityPresence {}
+
+impl core::fmt::Debug for EntityPresence {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.debug_struct("EntityPresence")
+            .field("ui", &self.ui)
+            .field("inline", &self.inline)
+            .field("class", &self.class)
+            .finish()
     }
 }
 
@@ -498,7 +518,26 @@ pub(crate) fn is_exiting_for(world: &World, entity: Entity, completion: ExitComp
         .is_some_and(|exit| exit.completion == completion)
 }
 
+fn presence_driver(world: &World, entity: Entity) -> Option<&'static StyleAnimDriver> {
+    if let Some(presence) = world.get::<EntityPresence>(entity) {
+        return Some(presence.driver);
+    }
+    if world.component_count(TypeId::of::<Exiting>()) != 0 && world.has::<Exiting>(entity) {
+        return world
+            .resource::<PropertyAnimationPool>()
+            .and_then(PropertyAnimationPool::style_driver);
+    }
+    None
+}
+
 pub(crate) fn begin_enter(world: &mut World, entity: Entity) {
+    let Some(driver) = presence_driver(world, entity) else {
+        return;
+    };
+    (driver.begin_enter)(world, entity);
+}
+
+pub(super) fn begin_enter_active(world: &mut World, entity: Entity) {
     if !world.is_alive(entity) {
         return;
     }
@@ -569,6 +608,17 @@ fn return_channel(
 }
 
 pub(crate) fn begin_exit(world: &mut World, entity: Entity, completion: ExitCompletion) -> bool {
+    let Some(driver) = presence_driver(world, entity) else {
+        return false;
+    };
+    (driver.begin_exit)(world, entity, completion)
+}
+
+pub(super) fn begin_exit_active(
+    world: &mut World,
+    entity: Entity,
+    completion: ExitCompletion,
+) -> bool {
     if !world.is_alive(entity) {
         return false;
     }
@@ -603,7 +653,7 @@ pub(crate) fn begin_exit(world: &mut World, entity: Entity, completion: ExitComp
         return false;
     }
     if world.has::<Exiting>(entity) {
-        return begin_exit(world, entity, completion);
+        return begin_exit_active(world, entity, completion);
     }
     if crate::ui::branch::is_hidden_in_tree(world, entity)
         || !start_pose_tracks(
@@ -712,6 +762,19 @@ fn restore_transform(world: &mut World, entity: Entity, transform: Option<Transf
 }
 
 pub(crate) fn finalize_exit(world: &mut World, entity: Entity) {
+    if world.component_count(TypeId::of::<Exiting>()) == 0 || !world.has::<Exiting>(entity) {
+        return;
+    }
+    let Some(driver) = world
+        .resource::<PropertyAnimationPool>()
+        .and_then(PropertyAnimationPool::style_driver)
+    else {
+        return;
+    };
+    (driver.finalize_exit)(world, entity);
+}
+
+pub(super) fn finalize_exit_active(world: &mut World, entity: Entity) {
     let Some(exiting) = world.remove::<Exiting>(entity) else {
         return;
     };

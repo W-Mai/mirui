@@ -76,7 +76,7 @@ fn deferred_members_and_rules_keep_their_latest_scope_until_reconcile() {
     prepare_rules(&mut world);
     assert_eq!(
         world.resource::<StyleSheet>().unwrap().rules[0].pending_override,
-        TransitionOverride::Override(SNAPPY)
+        TransitionOverride::override_with(SNAPPY)
     );
     reconcile_classes(&mut world);
     assert!(!world.get::<Membership>(entity).unwrap().initial_reconcile);
@@ -110,7 +110,7 @@ fn deferred_members_and_rules_keep_their_latest_scope_until_reconcile() {
     with_transition(BOUNCY, || sheet.set("first", radius(6)));
     assert_eq!(
         sheet.rules[0].pending_override,
-        TransitionOverride::Override(BOUNCY)
+        TransitionOverride::override_with(BOUNCY)
     );
     without_animation(|| assert!(sheet.remove("first")));
     assert_eq!(

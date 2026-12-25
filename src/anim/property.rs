@@ -105,12 +105,47 @@ pub enum MotionPolicy {
     Reduced,
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Default)]
 pub(crate) enum TransitionOverride {
     #[default]
     Inherit,
     Suppress,
-    Override(Transition),
+    Override(Transition, &'static pool::StyleAnimDriver),
+}
+
+impl PartialEq for TransitionOverride {
+    fn eq(&self, other: &Self) -> bool {
+        match (*self, *other) {
+            (Self::Inherit, Self::Inherit) | (Self::Suppress, Self::Suppress) => true,
+            (Self::Override(left, _), Self::Override(right, _)) => left == right,
+            _ => false,
+        }
+    }
+}
+
+impl Eq for TransitionOverride {}
+
+impl core::fmt::Debug for TransitionOverride {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        match self {
+            Self::Inherit => f.write_str("Inherit"),
+            Self::Suppress => f.write_str("Suppress"),
+            Self::Override(transition, _) => f.debug_tuple("Override").field(transition).finish(),
+        }
+    }
+}
+
+impl TransitionOverride {
+    pub(crate) const fn override_with(transition: Transition) -> Self {
+        Self::Override(transition, pool::style_driver())
+    }
+
+    pub(crate) const fn style_driver(self) -> Option<&'static pool::StyleAnimDriver> {
+        match self {
+            Self::Override(_, driver) => Some(driver),
+            Self::Inherit | Self::Suppress => None,
+        }
+    }
 }
 
 /// Snap property edits from this transaction, including deferred effects.
@@ -123,7 +158,7 @@ pub fn without_animation<R>(f: impl FnOnce() -> R) -> R {
 /// Supply a transition for property edits from this transaction, including deferred effects.
 #[mirui::native(path = "anim")]
 pub fn with_transition<R>(transition: Transition, f: impl FnOnce() -> R) -> R {
-    let _scope = TransitionOverrideGuard::enter(TransitionOverride::Override(transition));
+    let _scope = TransitionOverrideGuard::enter(TransitionOverride::override_with(transition));
     f()
 }
 

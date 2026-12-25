@@ -54,7 +54,7 @@ fn wire_round_trip_and_layer_precedence() {
     assert!(core::mem::size_of::<Presence>() <= 40);
     assert_eq!(
         core::mem::size_of::<EntityPresence>(),
-        3 * core::mem::size_of::<Layer>()
+        3 * core::mem::size_of::<Layer>() + core::mem::size_of::<&'static StyleAnimDriver>()
     );
     assert_eq!(PresencePhase::from_u8(0), Some(PresencePhase::Enter));
     assert_eq!(PresencePhase::from_u8(1), Some(PresencePhase::Exit));

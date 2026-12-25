@@ -533,3 +533,163 @@ fn app_registers_one_property_system_and_completes_tracks_when_motion_is_reduced
             .has_tracks_for(entity)
     );
 }
+
+#[test]
+fn app_defers_animation_pool_and_pending_enters_install_no_drivers() {
+    let mut app = crate::app::App::headless(16, 16);
+    assert!(app.world.resource::<PropertyAnimationPool>().is_none());
+    assert!(
+        !app.systems
+            .iter()
+            .any(|system| system.name == "property_animation")
+    );
+
+    let entity = app.world.spawn_empty();
+    app.world.insert(entity, Style::default());
+    PropertyAnimationPool::queue_pending_enter(&mut app.world, entity);
+    let pool = app.world.resource::<PropertyAnimationPool>().unwrap();
+    assert!(pool.field.is_none());
+    assert!(pool.style.is_none());
+
+    // Plain slot reconciliation without style transitions or overrides writes directly
+    // and leaves both animation drivers uninstalled.
+    PropertyAnimationPool::reconcile_slot(
+        &mut app.world,
+        entity,
+        AnimSlot::BorderRadius,
+        AnimValue::Fixed(12.into()),
+        false,
+    );
+    assert_eq!(
+        app.world.get::<Style>(entity).unwrap().border_radius,
+        Fixed::from_int(12)
+    );
+    app.step();
+    let pool = app.world.resource::<PropertyAnimationPool>().unwrap();
+    assert!(pool.field.is_none());
+    assert!(pool.style.is_none());
+    assert!(
+        !app.systems
+            .iter()
+            .any(|system| system.name == "property_animation")
+    );
+    app.set_motion_policy(MotionPolicy::Reduced);
+}
+
+#[test]
+fn dual_drivers_stay_orthogonal_and_share_one_system_in_either_order() {
+    let transition = Transition::tween(100, &ease::LINEAR);
+    let count_anim_systems = |app: &crate::app::App<_, _>| {
+        app.systems
+            .iter()
+            .filter(|system| system.name == "property_animation")
+            .count()
+    };
+
+    // Order 1: field driver activates first, then style driver activates later.
+    {
+        let mut app = crate::app::App::headless(16, 16);
+        let entity = app.world.spawn_empty();
+        app.world.insert(entity, Style::default());
+        app.world.insert(entity, ModelField::default());
+
+        animate_test_field_with(&mut app.world, entity, Fixed::from_int(100), transition);
+        let pool = app.world.resource::<PropertyAnimationPool>().unwrap();
+        assert!(pool.field.is_some());
+        assert!(pool.style.is_none());
+
+        app.step();
+        assert_eq!(count_anim_systems(&app), 1);
+        let field_after_step_1 = app.world.get::<ModelField>(entity).unwrap().0;
+        assert!(field_after_step_1 > Fixed::ZERO && field_after_step_1 < Fixed::from_int(100));
+
+        with_transition(transition, || {
+            PropertyAnimationPool::reconcile_slot(
+                &mut app.world,
+                entity,
+                AnimSlot::BorderRadius,
+                AnimValue::Fixed(100.into()),
+                false,
+            );
+        });
+        let pool = app.world.resource::<PropertyAnimationPool>().unwrap();
+        assert!(pool.field.is_some());
+        assert!(pool.style.is_some());
+
+        app.step();
+        assert_eq!(count_anim_systems(&app), 1);
+        let field_after_step_2 = app.world.get::<ModelField>(entity).unwrap().0;
+        let radius_after_step_2 = app.world.get::<Style>(entity).unwrap().border_radius;
+        assert!(field_after_step_2 > field_after_step_1);
+        assert!(radius_after_step_2 > Fixed::ZERO && radius_after_step_2 < Fixed::from_int(100));
+    }
+
+    // Order 2: style driver activates first, then field driver activates later.
+    {
+        let mut app = crate::app::App::headless(16, 16);
+        let entity = app.world.spawn_empty();
+        app.world.insert(entity, Style::default());
+        app.world.insert(entity, ModelField::default());
+
+        crate::ui::style::install_ui_transitions(
+            &mut app.world,
+            entity,
+            &[(AnimSlot::BorderRadius, transition)],
+        );
+        let pool = app.world.resource::<PropertyAnimationPool>().unwrap();
+        assert!(pool.style.is_some());
+        assert!(pool.field.is_none());
+
+        PropertyAnimationPool::reconcile_slot(
+            &mut app.world,
+            entity,
+            AnimSlot::BorderRadius,
+            AnimValue::Fixed(100.into()),
+            false,
+        );
+        app.step();
+        assert_eq!(count_anim_systems(&app), 1);
+        let radius_after_step_1 = app.world.get::<Style>(entity).unwrap().border_radius;
+        assert!(radius_after_step_1 > Fixed::ZERO && radius_after_step_1 < Fixed::from_int(100));
+
+        animate_test_field_with(&mut app.world, entity, Fixed::from_int(100), transition);
+        let pool = app.world.resource::<PropertyAnimationPool>().unwrap();
+        assert!(pool.style.is_some());
+        assert!(pool.field.is_some());
+
+        app.step();
+        assert_eq!(count_anim_systems(&app), 1);
+        let radius_after_step_2 = app.world.get::<Style>(entity).unwrap().border_radius;
+        let field_after_step_2 = app.world.get::<ModelField>(entity).unwrap().0;
+        assert!(radius_after_step_2 > radius_after_step_1);
+        assert!(field_after_step_2 > Fixed::ZERO && field_after_step_2 < Fixed::from_int(100));
+    }
+}
+
+#[test]
+fn enable_default_systems_attaches_existing_animation_driver() {
+    let mut app =
+        crate::app::App::builder(crate::surface::framebuf::FramebufSurface::headless(16, 16))
+            .without_clock()
+            .without_default_systems()
+            .build();
+    let entity = app.world.spawn_empty();
+    app.world.insert(entity, Style::default());
+    let transition = Transition::tween(100, &ease::LINEAR);
+    with_transition(transition, || {
+        PropertyAnimationPool::set_style_slot(
+            &mut app.world,
+            entity,
+            AnimSlot::BorderRadius,
+            AnimValue::Fixed(100.into()),
+        )
+    });
+    app.step();
+    assert_eq!(
+        app.world.get::<Style>(entity).unwrap().border_radius,
+        Fixed::ZERO
+    );
+    app.enable_default_systems();
+    app.step();
+    assert!(app.world.get::<Style>(entity).unwrap().border_radius > Fixed::ZERO);
+}

@@ -17,14 +17,14 @@ fn scopes_restore_after_unwind_and_allocate_nothing() {
             with_transition(SNAPPY, || {
                 assert_eq!(
                     active_transition_override(),
-                    TransitionOverride::Override(SNAPPY)
+                    TransitionOverride::override_with(SNAPPY)
                 );
                 without_animation(|| {
                     assert_eq!(active_transition_override(), TransitionOverride::Suppress)
                 });
                 assert_eq!(
                     active_transition_override(),
-                    TransitionOverride::Override(SNAPPY)
+                    TransitionOverride::override_with(SNAPPY)
                 );
             });
         }),

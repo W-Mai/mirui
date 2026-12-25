@@ -240,9 +240,10 @@ impl TransitionOverrideGuard {
     /// Enter a VM animation scope, returning None when the stack is full.
     #[doc(hidden)]
     pub fn enter_vm(transition: Option<crate::anim::Transition>) -> Option<Self> {
-        Self::try_enter(
-            transition.map_or(TransitionOverride::Suppress, TransitionOverride::Override),
-        )
+        Self::try_enter(transition.map_or(
+            TransitionOverride::Suppress,
+            TransitionOverride::override_with,
+        ))
     }
 
     fn try_enter(transition: TransitionOverride) -> Option<Self> {

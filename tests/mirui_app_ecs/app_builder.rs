@@ -295,8 +295,12 @@ fn builder_installs_default_systems_clock_theme_and_order_independent_plugins() 
         "explicit .affine() selects 2D software rasterizer"
     );
     assert!(
-        app.world.resource::<PropertyAnimationPool>().is_some(),
+        app.systems.iter().any(|s| s.name == "sync_delta_time_ms"),
         "default systems are installed automatically"
+    );
+    assert!(
+        app.world.resource::<PropertyAnimationPool>().is_none(),
+        "animation pool is installed on demand"
     );
     assert!(
         app.world.resource::<MonoClock>().is_some(),
@@ -313,6 +317,10 @@ fn builder_installs_default_systems_clock_theme_and_order_independent_plugins() 
         .without_default_systems()
         .build();
     assert!(proj.factory.rasterizer().supports_projective());
+    assert!(
+        proj.systems.iter().next().is_none(),
+        "without_default_systems skips standard systems"
+    );
     assert!(
         proj.world.resource::<PropertyAnimationPool>().is_none(),
         "without_default_systems skips standard systems"
