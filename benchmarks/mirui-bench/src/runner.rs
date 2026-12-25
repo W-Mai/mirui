@@ -10,6 +10,7 @@ use mirui::core::time::clock_now_ns;
 use mirui::ecs::{TimingSample, World};
 use mirui::render::SwQuality;
 use mirui::surface::framebuf::FlushHandler;
+use mirui::text::TextEngine;
 
 use crate::assets::BenchFontMode;
 use crate::metrics::{
@@ -46,6 +47,10 @@ pub struct RunConfig {
     pub quality: SwQuality,
     /// UI font strike mode (default: `BenchFontMode::ScaledA4` for golden reference parity).
     pub font_mode: BenchFontMode,
+    /// Paragraph layout engine (default: `TextEngine::FULL`; set `TextEngine::SIMPLE` for lightweight MCU tuning).
+    pub text_engine: TextEngine,
+    /// Optional strip height in physical rows for bounded-SRAM `BandSurface` rendering (`None` = full framebuffer).
+    pub band_height: Option<u16>,
 }
 
 impl core::fmt::Debug for RunConfig {
@@ -61,6 +66,8 @@ impl core::fmt::Debug for RunConfig {
             .field("memory_profiler", &self.memory_profiler.is_some())
             .field("quality", &self.quality)
             .field("font_mode", &self.font_mode)
+            .field("text_engine", &self.text_engine)
+            .field("band_height", &self.band_height)
             .finish()
     }
 }
@@ -78,6 +85,8 @@ impl RunConfig {
             memory_profiler: None,
             quality: SwQuality::STANDARD,
             font_mode: BenchFontMode::ScaledA4,
+            text_engine: TextEngine::FULL,
+            band_height: None,
         }
     }
 
@@ -116,6 +125,16 @@ impl RunConfig {
 
     pub const fn with_font_mode(mut self, font_mode: BenchFontMode) -> Self {
         self.font_mode = font_mode;
+        self
+    }
+
+    pub const fn with_text_engine(mut self, text_engine: TextEngine) -> Self {
+        self.text_engine = text_engine;
+        self
+    }
+
+    pub const fn with_band_height(mut self, band_height: Option<u16>) -> Self {
+        self.band_height = band_height;
         self
     }
 }
@@ -326,6 +345,10 @@ where
     let steady_start = config.memory_profiler.map(|p| p.snapshot());
 
     for i in 0..config.measure_frames {
+        let capture_band_hash = i == target_snap && app.backend.is_banded();
+        if capture_band_hash {
+            app.backend.set_band_hash_capture(true);
+        }
         on_frame(app, frame_cursor);
         app.advance_clock_ns(step_ns);
         let t0 = clock_now_ns();
@@ -344,6 +367,9 @@ where
         }
         if i == target_snap {
             fb_hash = app.backend.hash_framebuffer();
+            if capture_band_hash {
+                app.backend.set_band_hash_capture(false);
+            }
             sample_rects.clear();
             for r in last.as_slice() {
                 sample_rects.push([r.x(), r.y(), r.width(), r.height()]);

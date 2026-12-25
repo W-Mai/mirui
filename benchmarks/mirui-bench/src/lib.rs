@@ -36,6 +36,7 @@ pub use metrics::{
     PhaseBreakdown, ThroughputMetric, TimingSummary,
 };
 pub use mirui::render::SwQuality;
+pub use mirui::text::TextEngine;
 pub use profile::{
     ALL_BENCHMARKS, BenchCategory, BenchProfile, BenchSpec, BenchTierGate, ScorePillar, find_spec,
 };

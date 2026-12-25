@@ -38,18 +38,28 @@ pub(crate) fn build_bench_app(
     config: RunConfig,
 ) -> (App<BenchSurface, BenchRendererFactory>, PhaseCollector) {
     let profile = config.profile;
-    let surface = BenchSurface::for_profile(profile);
+    let (surface, band_mode) = match config.band_height {
+        Some(lines) => (BenchSurface::for_profile_banded(profile, lines), true),
+        None => (BenchSurface::for_profile(profile), false),
+    };
     let collector = PhaseCollector::new();
     #[cfg(feature = "tier-projective")]
     let factory = if profile.use_projective() {
-        BenchRendererFactory::projective(config.accelerator).with_quality(config.quality)
+        BenchRendererFactory::projective(config.accelerator)
+            .with_quality(config.quality)
+            .with_band_mode(band_mode)
     } else {
-        BenchRendererFactory::affine(config.accelerator).with_quality(config.quality)
+        BenchRendererFactory::affine(config.accelerator)
+            .with_quality(config.quality)
+            .with_band_mode(band_mode)
     };
     #[cfg(not(feature = "tier-projective"))]
-    let factory = BenchRendererFactory::affine(config.accelerator).with_quality(config.quality);
+    let factory = BenchRendererFactory::affine(config.accelerator)
+        .with_quality(config.quality)
+        .with_band_mode(band_mode);
     let mut app = App::builder(surface)
         .config(profile.app_config())
+        .text_engine(config.text_engine)
         .manual_clock()
         .renderer(factory)
         .build();

@@ -4,20 +4,27 @@
 //! framebuffer hashes through the public [`Surface`] / [`FramebufferAccess`] traits
 //! without ever reaching into `App::world`.
 
+use alloc::rc::Rc;
+use alloc::vec;
 use alloc::vec::Vec;
+use core::cell::Cell;
 
+use mirui::render::backends::sw::SwBandRenderer;
 use mirui::render::command::{CompositeMode, DrawCommand};
 use mirui::render::factory::{
-    ActiveFlush, DefaultRenderer, FramePaintContext, FullFrameFactory, PresentError,
-    PresentTimings, RendererFactory, SwRendererFactory, present_full_frame, snapshot_full_frame,
+    ActiveFlush, BandRendererMaker, DefaultRenderer, FramePaintContext, FullFrameFactory,
+    PresentError, PresentTimings, RendererFactory, SwBandRendererFactory, SwRendererFactory,
+    present_band_frame, present_full_frame, snapshot_full_frame,
 };
 use mirui::render::renderer::{DrawRequest, RenderRoute, Renderer};
 use mirui::render::texture::{ColorFormat, Texture};
 use mirui::render::{PreparedDraw, RenderEngine, RenderError, SwQuality, SwRenderer};
-use mirui::surface::framebuf::{FlushHandler, FramebufSurface, NoInput};
+use mirui::surface::band::{BandSurface, DmaBand};
+use mirui::surface::framebuf::{FlushHandler, FramebufSurface, NoInput, TransportFlush};
+use mirui::surface::transport::{PixelTransport, TransferFrame};
 use mirui::surface::{
-    BackbufferPersistence, DisplayInfo, FramebufferAccess, HostCapabilities, InputEvent,
-    RedrawStrategy, Surface,
+    BackbufferPersistence, BandAccess, BandBuffer, DisplayInfo, FramebufferAccess,
+    HostCapabilities, InputEvent, RedrawStrategy, Surface,
 };
 use mirui::types::{Fixed, PhysicalRect, Rect, Viewport};
 use mirui_macros::compose_backend;
@@ -83,9 +90,67 @@ pub type NoopBenchFlush = fn(&[u8], PhysicalRect);
 
 fn noop_bench_flush(_buf: &[u8], _area: PhysicalRect) {}
 
-/// CPU framebuffer surface with zero-alloc dirty-rect accounting and pixel hashing.
+#[derive(Clone, Copy, Default)]
+struct BandHashState {
+    capture: bool,
+    hasher: Fnv64,
+}
+
+struct BandBenchTransport {
+    state: Rc<Cell<BandHashState>>,
+}
+
+impl PixelTransport<Vec<u8>> for BandBenchTransport {
+    type Transfer = Vec<u8>;
+
+    #[inline]
+    fn buffer_slice(buf: &Vec<u8>) -> &[u8] {
+        buf.as_slice()
+    }
+
+    #[inline]
+    fn buffer_slice_mut(buf: &mut Vec<u8>) -> &mut [u8] {
+        buf.as_mut_slice()
+    }
+
+    #[inline]
+    fn start(
+        &mut self,
+        buf: Vec<u8>,
+        frame: TransferFrame<'_>,
+    ) -> Result<Self::Transfer, (Vec<u8>, RenderError)> {
+        let mut st = self.state.get();
+        if st.capture {
+            let area = frame.buffer_rect;
+            st.hasher.update(&area.x().to_le_bytes());
+            st.hasher.update(&area.y().to_le_bytes());
+            st.hasher.update(&area.width().to_le_bytes());
+            st.hasher.update(&area.height().to_le_bytes());
+            if let Some(range) = frame.contiguous_range(area) {
+                st.hasher.update(&buf[range]);
+            }
+            self.state.set(st);
+        }
+        Ok(buf)
+    }
+
+    #[inline]
+    fn wait(&mut self, transfer: Self::Transfer) -> Result<Vec<u8>, (Vec<u8>, RenderError)> {
+        Ok(transfer)
+    }
+}
+
+enum BenchSurfaceInner<F, S> {
+    Full(FramebufSurface<F, NoInput, S>),
+    Band {
+        surface: BandSurface<TransportFlush, NoInput, DmaBand<Vec<u8>, BandBenchTransport, 1>>,
+        hash_state: Rc<Cell<BandHashState>>,
+    },
+}
+
+/// CPU framebuffer or strip-band surface with zero-alloc dirty-rect accounting and pixel hashing.
 pub struct BenchSurface<F = NoopBenchFlush, S = Vec<u8>> {
-    inner: FramebufSurface<F, NoInput, S>,
+    inner: BenchSurfaceInner<F, S>,
     current: FrameFlushRecord,
     last_completed: FrameFlushRecord,
     total_dirty_pixels: u64,
@@ -94,7 +159,7 @@ pub struct BenchSurface<F = NoopBenchFlush, S = Vec<u8>> {
 }
 
 impl BenchSurface<NoopBenchFlush, Vec<u8>> {
-    /// Allocate an owned framebuffer matching `profile` (`Compact` / `Embedded` / `Rich`).
+    /// Allocate an owned full-screen framebuffer matching `profile` (`Compact` / `Embedded` / `Rich`).
     pub fn for_profile(profile: BenchProfile) -> Self {
         let inner = FramebufSurface::builder(
             profile.width(),
@@ -106,6 +171,35 @@ impl BenchSurface<NoopBenchFlush, Vec<u8>> {
         .build();
         Self::wrap(inner, profile.use_projective())
     }
+
+    /// Allocate a bounded strip-band surface (`width * band_height * bpp` bytes) matching `profile`.
+    pub fn for_profile_banded(profile: BenchProfile, band_height: u16) -> Self {
+        let w = profile.width();
+        let h = profile.height();
+        let format = profile.format();
+        let lines = band_height.max(1).min(h);
+        let bytes = usize::from(w) * usize::from(lines) * format.bytes_per_pixel();
+        let buf = vec![0u8; bytes];
+        let hash_state = Rc::new(Cell::new(BandHashState::default()));
+        let transport = BandBenchTransport {
+            state: Rc::clone(&hash_state),
+        };
+        let surface = BandSurface::with_transport(buf, w, h, format, transport)
+            .headless(true)
+            .build()
+            .expect("valid benchmark band surface");
+        Self {
+            inner: BenchSurfaceInner::Band {
+                surface,
+                hash_state,
+            },
+            current: FrameFlushRecord::new(),
+            last_completed: FrameFlushRecord::new(),
+            total_dirty_pixels: 0,
+            total_flushed_frames: 0,
+            use_projective: profile.use_projective(),
+        }
+    }
 }
 
 impl<F: FlushHandler, S: AsRef<[u8]> + AsMut<[u8]>> BenchSurface<F, S> {
@@ -113,7 +207,7 @@ impl<F: FlushHandler, S: AsRef<[u8]> + AsMut<[u8]>> BenchSurface<F, S> {
     /// SRAM storage on an MCU, or forwarding flushes to a live display).
     pub fn wrap(inner: FramebufSurface<F, NoInput, S>, use_projective: bool) -> Self {
         Self {
-            inner,
+            inner: BenchSurfaceInner::Full(inner),
             current: FrameFlushRecord::new(),
             last_completed: FrameFlushRecord::new(),
             total_dirty_pixels: 0,
@@ -122,16 +216,36 @@ impl<F: FlushHandler, S: AsRef<[u8]> + AsMut<[u8]>> BenchSurface<F, S> {
         }
     }
 
+    /// Whether this surface renders through bounded strips rather than a full framebuffer.
+    #[inline]
+    pub fn is_banded(&self) -> bool {
+        matches!(self.inner, BenchSurfaceInner::Band { .. })
+    }
+
+    /// Enable or disable streaming strip hash capture for the next frame (band mode only).
+    #[inline]
+    pub(crate) fn set_band_hash_capture(&mut self, enabled: bool) {
+        if let BenchSurfaceInner::Band { hash_state, .. } = &self.inner {
+            hash_state.set(BandHashState {
+                capture: enabled,
+                hasher: Fnv64::new(),
+            });
+        }
+    }
+
     /// Borrow the underlying physical pixel slice (`width * height * bytes_per_pixel`).
     #[inline]
     pub fn pixels(&self) -> &[u8] {
-        self.inner.pixels()
+        match &self.inner {
+            BenchSurfaceInner::Full(fb) => fb.pixels(),
+            BenchSurfaceInner::Band { .. } => &[],
+        }
     }
 
     /// Active physical pixel format.
     #[inline]
     pub fn format(&self) -> ColorFormat {
-        self.inner.display_info().format
+        self.display_info().format
     }
 
     /// Reset cumulative dirty counters before starting a timed measurement pass.
@@ -161,17 +275,24 @@ impl<F: FlushHandler, S: AsRef<[u8]> + AsMut<[u8]>> BenchSurface<F, S> {
         self.total_flushed_frames
     }
 
-    /// Compute a deterministic `FNV-1a 64-bit` hash of the full physical framebuffer.
+    /// Compute a deterministic `FNV-1a 64-bit` hash of the full physical framebuffer
+    /// (or the captured strip stream in band mode).
     pub fn hash_framebuffer(&self) -> u64 {
-        Fnv64::hash_bytes(self.inner.pixels())
+        match &self.inner {
+            BenchSurfaceInner::Full(fb) => Fnv64::hash_bytes(fb.pixels()),
+            BenchSurfaceInner::Band { hash_state, .. } => hash_state.get().hasher.finish(),
+        }
     }
 
     /// Convert the current framebuffer to tightly packed `RGBA8888` bytes for PNG export.
     pub fn copy_rgba8888(&self) -> Vec<u8> {
-        let info = self.inner.display_info();
-        let (pw, ph) = self.inner.physical_size();
+        let BenchSurfaceInner::Full(fb) = &self.inner else {
+            return Vec::new();
+        };
+        let info = fb.display_info();
+        let (pw, ph) = fb.physical_size();
         let count = (pw as usize) * (ph as usize);
-        let src = self.inner.pixels();
+        let src = fb.pixels();
         let mut out = Vec::with_capacity(count * 4);
         match info.format {
             ColorFormat::RGBA8888 => out.extend_from_slice(src),
@@ -223,25 +344,40 @@ impl<F: FlushHandler, S: AsRef<[u8]> + AsMut<[u8]>> DefaultRenderer for BenchSur
 
 impl<F: FlushHandler, S: AsRef<[u8]> + AsMut<[u8]>> Surface for BenchSurface<F, S> {
     fn display_info(&self) -> DisplayInfo {
-        self.inner.display_info()
+        match &self.inner {
+            BenchSurfaceInner::Full(fb) => fb.display_info(),
+            BenchSurfaceInner::Band { surface, .. } => surface.display_info(),
+        }
     }
 
     fn physical_size(&self) -> (u32, u32) {
-        self.inner.physical_size()
+        match &self.inner {
+            BenchSurfaceInner::Full(fb) => fb.physical_size(),
+            BenchSurfaceInner::Band { surface, .. } => surface.physical_size(),
+        }
     }
 
     fn begin_flush(&mut self) -> Result<(), RenderError> {
         self.current.reset();
-        self.inner.begin_flush()
+        match &mut self.inner {
+            BenchSurfaceInner::Full(fb) => fb.begin_flush(),
+            BenchSurfaceInner::Band { surface, .. } => surface.begin_flush(),
+        }
     }
 
     fn flush(&mut self, area: PhysicalRect) -> Result<(), RenderError> {
         self.current.record(area);
-        self.inner.flush(area)
+        match &mut self.inner {
+            BenchSurfaceInner::Full(fb) => fb.flush(area),
+            BenchSurfaceInner::Band { surface, .. } => surface.flush(area),
+        }
     }
 
     fn end_flush(&mut self) -> Result<(), RenderError> {
-        self.inner.end_flush()?;
+        match &mut self.inner {
+            BenchSurfaceInner::Full(fb) => fb.end_flush()?,
+            BenchSurfaceInner::Band { surface, .. } => surface.end_flush()?,
+        }
         self.last_completed = self.current;
         self.total_dirty_pixels = self
             .total_dirty_pixels
@@ -254,7 +390,10 @@ impl<F: FlushHandler, S: AsRef<[u8]> + AsMut<[u8]>> Surface for BenchSurface<F, 
 
     fn abort_flush(&mut self) {
         self.current.reset();
-        self.inner.abort_flush();
+        match &mut self.inner {
+            BenchSurfaceInner::Full(fb) => fb.abort_flush(),
+            BenchSurfaceInner::Band { surface, .. } => surface.abort_flush(),
+        }
     }
 
     fn frame_end(&mut self) -> Result<(), RenderError> {
@@ -264,29 +403,76 @@ impl<F: FlushHandler, S: AsRef<[u8]> + AsMut<[u8]>> Surface for BenchSurface<F, 
             self.last_completed.reset();
         }
         self.current.reset();
-        self.inner.frame_end()
+        match &mut self.inner {
+            BenchSurfaceInner::Full(fb) => fb.frame_end(),
+            BenchSurfaceInner::Band { surface, .. } => surface.frame_end(),
+        }
     }
 
     fn poll_event(&mut self) -> Option<InputEvent> {
-        self.inner.poll_event()
+        match &mut self.inner {
+            BenchSurfaceInner::Full(fb) => fb.poll_event(),
+            BenchSurfaceInner::Band { surface, .. } => surface.poll_event(),
+        }
     }
 
     fn persistence(&self) -> BackbufferPersistence {
-        self.inner.persistence()
+        match &self.inner {
+            BenchSurfaceInner::Full(fb) => fb.persistence(),
+            BenchSurfaceInner::Band { surface, .. } => surface.persistence(),
+        }
     }
 
     fn redraw_strategy(&self) -> RedrawStrategy {
-        self.inner.redraw_strategy()
+        match &self.inner {
+            BenchSurfaceInner::Full(fb) => fb.redraw_strategy(),
+            BenchSurfaceInner::Band { surface, .. } => surface.redraw_strategy(),
+        }
     }
 
     fn host_capabilities(&self) -> HostCapabilities {
-        self.inner.host_capabilities()
+        match &self.inner {
+            BenchSurfaceInner::Full(fb) => fb.host_capabilities(),
+            BenchSurfaceInner::Band { surface, .. } => surface.host_capabilities(),
+        }
     }
 }
 
 impl<F: FlushHandler, S: AsRef<[u8]> + AsMut<[u8]>> FramebufferAccess for BenchSurface<F, S> {
     fn framebuffer(&mut self) -> Texture<'_> {
-        self.inner.framebuffer()
+        match &mut self.inner {
+            BenchSurfaceInner::Full(fb) => fb.framebuffer(),
+            BenchSurfaceInner::Band { .. } => {
+                panic!("framebuffer() called on banded BenchSurface")
+            }
+        }
+    }
+}
+
+impl<F: FlushHandler, S: AsRef<[u8]> + AsMut<[u8]>> BandAccess for BenchSurface<F, S> {
+    fn band_capacity_pixels(&self) -> usize {
+        match &self.inner {
+            BenchSurfaceInner::Band { surface, .. } => surface.band_capacity_pixels(),
+            BenchSurfaceInner::Full(_) => 0,
+        }
+    }
+
+    fn acquire_band(&mut self, area: PhysicalRect) -> Result<BandBuffer<'_>, RenderError> {
+        match &mut self.inner {
+            BenchSurfaceInner::Band { surface, .. } => surface.acquire_band(area),
+            BenchSurfaceInner::Full(_) => Err(RenderError::InvalidScope),
+        }
+    }
+
+    fn submit_band(&mut self, slot: usize, area: PhysicalRect) -> Result<(), RenderError> {
+        match &mut self.inner {
+            BenchSurfaceInner::Band { surface, .. } => {
+                surface.submit_band(slot, area)?;
+                self.current.record(area);
+                Ok(())
+            }
+            BenchSurfaceInner::Full(_) => Err(RenderError::InvalidScope),
+        }
     }
 }
 
@@ -353,12 +539,14 @@ impl<'a> RenderEngine<SwRenderer<'a>> for BenchPixelEngine {
         let req = draw.request();
         if !req.projective.is_identity()
             || target.has_clip_mask()
-            || target.target_origin() != (0, 0)
             || target.target.format() != ColorFormat::RGB565Swapped
             || target.target.alpha_mode != mirui::render::texture::AlphaMode::Opaque
         {
             return target.submit(draw);
         }
+        let (origin_x, origin_y) = target.target_origin();
+        let ox = i32::from(origin_x);
+        let oy = i32::from(origin_y);
 
         match req.command {
             DrawCommand::Fill {
@@ -396,14 +584,20 @@ impl<'a> RenderEngine<SwRenderer<'a>> for BenchPixelEngine {
                     return target.submit(draw);
                 }
                 let phys_clip = effective_physical_clip(target, req.clip);
-                let screen = Rect::new(0, 0, target.target.width(), target.target.height());
+                let screen = Rect::new(
+                    ox,
+                    oy,
+                    i32::from(target.target.width()),
+                    i32::from(target.target.height()),
+                );
                 let Some(clipped) = phys_area
                     .intersect(&phys_clip)
                     .and_then(|r| r.intersect(&screen))
                 else {
                     return Ok(());
                 };
-                let (x0, y0, x1, y1) = clipped.pixel_bounds();
+                let (gx0, gy0, gx1, gy1) = clipped.pixel_bounds();
+                let (x0, y0, x1, y1) = (gx0 - ox, gy0 - oy, gx1 - ox, gy1 - oy);
                 if x1 <= x0 || y1 <= y0 {
                     return Ok(());
                 }
@@ -515,10 +709,10 @@ impl<'a> RenderEngine<SwRenderer<'a>> for BenchPixelEngine {
                 let dy0 = phys_dst.y.to_int();
                 let phys_clip = effective_physical_clip(target, req.clip);
                 let (cx0, cy0, cx1, cy1) = phys_clip.pixel_bounds();
-                let clip_x0 = cx0.max(0);
-                let clip_y0 = cy0.max(0);
-                let clip_x1 = cx1.min(i32::from(target.target.width()));
-                let clip_y1 = cy1.min(i32::from(target.target.height()));
+                let clip_x0 = cx0.max(ox);
+                let clip_y0 = cy0.max(oy);
+                let clip_x1 = cx1.min(ox + i32::from(target.target.width()));
+                let clip_y1 = cy1.min(oy + i32::from(target.target.height()));
                 let draw_x0 = dx0.max(clip_x0);
                 let draw_y0 = dy0.max(clip_y0);
                 let draw_x1 = (dx0 + dw).min(clip_x1);
@@ -528,6 +722,8 @@ impl<'a> RenderEngine<SwRenderer<'a>> for BenchPixelEngine {
                 }
                 let src_start_x = sx0 + (draw_x0 - dx0);
                 let src_start_y = sy0 + (draw_y0 - dy0);
+                let dst_local_x0 = (draw_x0 - ox) as usize;
+                let dst_local_y0 = (draw_y0 - oy) as usize;
                 let copy_w = (draw_x1 - draw_x0) as usize;
                 let copy_h = (draw_y1 - draw_y0) as usize;
                 if src_start_x < 0
@@ -547,13 +743,13 @@ impl<'a> RenderEngine<SwRenderer<'a>> for BenchPixelEngine {
                 let dst_stride = dst_pixels.stride();
                 let src_buf = src_pixels.bytes();
                 let dst_buf = dst_pixels.bytes_mut();
-                let dst_b0 = (draw_x0 as usize) * 2;
+                let dst_b0 = dst_local_x0 * 2;
                 let dst_b1 = dst_b0 + copy_w * 2;
                 let src_b0 = (src_start_x as usize) * 2;
                 let src_b1 = src_b0 + copy_w * 2;
                 for row_idx in 0..copy_h {
                     let s_base = (src_start_y as usize + row_idx) * src_stride;
-                    let d_base = (draw_y0 as usize + row_idx) * dst_stride;
+                    let d_base = (dst_local_y0 + row_idx) * dst_stride;
                     let srow = &src_buf[s_base + src_b0..s_base + src_b1];
                     let drow = &mut dst_buf[d_base + dst_b0..d_base + dst_b1];
                     // SAFETY: Both slices are RGB565Swapped byte buffers; unaligned fallback
@@ -588,18 +784,22 @@ compose_backend! {
     }
 }
 
-/// Renderer factory for `mirui-bench` supporting both pure `SwRenderer` and `compose_backend!`
-/// board-accelerated `RGB565Swapped` fill/blit paths.
+/// Renderer factory for `mirui-bench` supporting both full-screen and strip-band
+/// software rendering with optional `compose_backend!` board-accelerated `RGB565Swapped` paths.
 pub struct BenchRendererFactory {
     sw: SwRendererFactory,
+    sw_band: SwBandRendererFactory,
     accel: Option<&'static dyn PixelKernelAccelerator>,
+    band_mode: bool,
 }
 
 impl BenchRendererFactory {
     pub fn affine(accel: Option<&'static dyn PixelKernelAccelerator>) -> Self {
         Self {
             sw: SwRendererFactory::affine(),
+            sw_band: SwBandRendererFactory::affine(),
             accel,
+            band_mode: false,
         }
     }
 
@@ -607,17 +807,55 @@ impl BenchRendererFactory {
     pub fn projective(accel: Option<&'static dyn PixelKernelAccelerator>) -> Self {
         Self {
             sw: SwRendererFactory::projective(),
+            sw_band: SwBandRendererFactory::projective(),
             accel,
+            band_mode: false,
         }
     }
 
     pub fn with_quality(mut self, quality: SwQuality) -> Self {
         self.sw = self.sw.with_quality(quality);
+        self.sw_band = self.sw_band.with_quality(quality);
+        self
+    }
+
+    pub fn with_band_mode(mut self, enabled: bool) -> Self {
+        self.band_mode = enabled;
         self
     }
 }
 
-impl<B: FramebufferAccess> FullFrameFactory<B> for BenchRendererFactory {
+impl BandRendererMaker for BenchRendererFactory {
+    type Renderer<'a>
+        = SwBandRenderer<BenchHybridRenderer<SwRenderer<'a>, BenchPixelEngine>>
+    where
+        Self: 'a;
+
+    fn prepare_band_frame(&mut self, viewport: &Viewport, band_capacity_pixels: usize) {
+        self.sw_band
+            .prepare_band_frame(viewport, band_capacity_pixels);
+    }
+
+    fn make_band<'a>(
+        &'a mut self,
+        pixels: &'a mut [u8],
+        band_area: PhysicalRect,
+        format: ColorFormat,
+        viewport: &Viewport,
+    ) -> Result<Self::Renderer<'a>, RenderError> {
+        let sw = self
+            .sw_band
+            .make_band(pixels, band_area, format, viewport)?
+            .into_inner();
+        Ok(SwBandRenderer::new(
+            BenchHybridRenderer::new(sw, BenchPixelEngine::new(self.accel)),
+            band_area,
+            *viewport,
+        ))
+    }
+}
+
+impl<B: FramebufferAccess + BandAccess> FullFrameFactory<B> for BenchRendererFactory {
     type Renderer<'a>
         = BenchHybridRenderer<SwRenderer<'a>, BenchPixelEngine>
     where
@@ -642,13 +880,17 @@ impl<B: FramebufferAccess> FullFrameFactory<B> for BenchRendererFactory {
     }
 }
 
-impl<B: FramebufferAccess> RendererFactory<B> for BenchRendererFactory {
+impl<B: FramebufferAccess + BandAccess> RendererFactory<B> for BenchRendererFactory {
     fn supports_projective(&self) -> Option<bool> {
         <SwRendererFactory as RendererFactory<B>>::supports_projective(&self.sw)
     }
 
     fn supports_scroll_blit(&self) -> bool {
-        true
+        !self.band_mode
+    }
+
+    fn supports_snapshot(&self) -> bool {
+        !self.band_mode
     }
 
     fn mirror_buffers(
@@ -658,7 +900,11 @@ impl<B: FramebufferAccess> RendererFactory<B> for BenchRendererFactory {
         redraw: &[PhysicalRect],
         transform: &Viewport,
     ) -> Result<(), RenderError> {
-        self.sw.mirror_buffers(backend, plan, redraw, transform)
+        if self.band_mode {
+            Ok(())
+        } else {
+            self.sw.mirror_buffers(backend, plan, redraw, transform)
+        }
     }
 
     fn present_frame(
@@ -670,7 +916,11 @@ impl<B: FramebufferAccess> RendererFactory<B> for BenchRendererFactory {
         clock_ns: Option<fn() -> u64>,
         paint: &mut FramePaintContext<'_>,
     ) -> Result<PresentTimings, PresentError> {
-        present_full_frame(self, flush, viewport, plan, physical, clock_ns, paint)
+        if self.band_mode {
+            present_band_frame(self, flush, viewport, physical, clock_ns, paint)
+        } else {
+            present_full_frame(self, flush, viewport, plan, physical, clock_ns, paint)
+        }
     }
 
     fn snapshot_frame<R>(
@@ -683,11 +933,19 @@ impl<B: FramebufferAccess> RendererFactory<B> for BenchRendererFactory {
         paint: &mut FramePaintContext<'_>,
         readback: impl FnOnce(&mut dyn Renderer, &Viewport) -> Result<R, RenderError>,
     ) -> Result<(PresentTimings, Result<R, RenderError>), PresentError> {
-        snapshot_full_frame(self, flush, viewport, plan, area, clock_ns, paint, readback)
+        if self.band_mode {
+            Err(PresentError::render(
+                RenderError::Unsupported(mirui::render::RenderFeature::Readback),
+                clock_ns.map(|f| f()),
+            ))
+        } else {
+            snapshot_full_frame(self, flush, viewport, plan, area, clock_ns, paint, readback)
+        }
     }
 
     fn trim_memory(&mut self) {
         <SwRendererFactory as RendererFactory<B>>::trim_memory(&mut self.sw);
+        <SwBandRendererFactory as RendererFactory<B>>::trim_memory(&mut self.sw_band);
     }
 }
 
