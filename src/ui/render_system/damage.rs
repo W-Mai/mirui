@@ -1,6 +1,6 @@
 use super::layout_snapshot::{
-    LayoutSnapshot, build_layout_tree, collect_entities_preorder, compute_layout_snapshot,
-    reconcile_layout_snapshot, record_text_layout_failure, reset_paint_preparation,
+    LayoutSnapshot, build_snapshot_tree, compute_layout_snapshot, reconcile_layout_snapshot,
+    record_text_layout_failure, reset_paint_preparation,
 };
 use super::text_layout::{TextLayoutFailure, prepare_text_geometry, publish_text_geometry};
 use super::{output_plan, prepared_paint, prepared_paint::PreparedPaint, scroll};
@@ -9,7 +9,7 @@ use crate::text::TextGeometry;
 use crate::types::{Fixed, Point, Rect, Transform, Transform3D, Viewport};
 use crate::ui::dirty::{DirtyRegions, PaintCoverage, RegionShift};
 use crate::ui::geometry::transformed_clip_bounds;
-use crate::ui::layout::{LayoutNode, compute_layout};
+use crate::ui::layout::{LayoutStyleReader, SnapshotTree, compute_snapshot_layout};
 use crate::ui::state::{InteractionState, UserState};
 use crate::ui::theme::WidgetState;
 use crate::ui::view::ViewRegistry;
@@ -260,7 +260,8 @@ fn rect_contains_rect(outer: Rect, inner: Rect) -> bool {
 
 #[allow(clippy::too_many_arguments)]
 fn seed_prev_rect_walk(
-    node: &LayoutNode,
+    tree: &SnapshotTree,
+    node_idx: u32,
     world: &mut World,
     entities: &[Entity],
     idx: &mut usize,
@@ -281,6 +282,7 @@ fn seed_prev_rect_walk(
     if *idx >= entities.len() {
         return None;
     }
+    let node = tree.get(node_idx)?;
     let pos = *idx;
     let entity = entities[pos];
     let visible = ancestors_visible
@@ -361,7 +363,7 @@ fn seed_prev_rect_walk(
     ui::dirty::VisualDirty::acknowledge(world, entity);
     let mut subtree_bounds = (!coverage.is_empty()).then_some(coverage.outer);
     *idx += 1;
-    if node.children.is_empty() {
+    if node.is_leaf() {
         if let Some(prepared) = preparation {
             prepared.set_subtree_bounds(pos, subtree_bounds.unwrap_or(Rect::ZERO));
         }
@@ -387,9 +389,10 @@ fn seed_prev_rect_walk(
     };
     let child_scroll_pixels =
         scroll_pixels && (!track_scroll || scroll::children_are_transferable(world, entity));
-    for child in &node.children {
+    for child_idx in node.child_indices() {
         let child_bounds = seed_prev_rect_walk(
-            child,
+            tree,
+            child_idx,
             world,
             entities,
             idx,
@@ -508,10 +511,8 @@ fn acknowledge_full_snapshot(
     if retired_paint {
         #[cfg(feature = "perf")]
         crate::trace_span!("paint.ack.retired");
-        for node in &snapshot.parked {
-            if let Some(entity) = node.entity {
-                world.clear_subtree_paint(entity);
-            }
+        for root in snapshot.parked.roots() {
+            world.clear_subtree_paint(root.entity);
         }
     }
     let output_plan = output_plan::take_plan(world);
@@ -521,25 +522,28 @@ fn acknowledge_full_snapshot(
     {
         crate::trace_span!("paint.ack.walk");
         let track_scroll = scroll::needs_tracking(world);
-        seed_prev_rect_walk(
-            &snapshot.layout_tree,
-            world,
-            &snapshot.entities,
-            &mut idx,
-            &Transform::IDENTITY,
-            &Transform3D::IDENTITY,
-            transform.scale(),
-            track_scroll,
-            (Fixed::ZERO, Fixed::ZERO),
-            Some(Rect::new(0, 0, logical_w, logical_h)),
-            None,
-            true,
-            !ui::branch::is_hidden_in_tree(world, root),
-            output_plan.as_ref().filter(|plan| plan.matches_root(root)),
-            prepared.then_some(&snapshot.prepared_paint),
-            Some(&mut snapshot.node_rects),
-            &mut has_transforms_or_clips,
-        );
+        if !snapshot.layout_tree.is_empty() {
+            seed_prev_rect_walk(
+                &snapshot.layout_tree,
+                SnapshotTree::ROOT,
+                world,
+                &snapshot.entities,
+                &mut idx,
+                &Transform::IDENTITY,
+                &Transform3D::IDENTITY,
+                transform.scale(),
+                track_scroll,
+                (Fixed::ZERO, Fixed::ZERO),
+                Some(Rect::new(0, 0, logical_w, logical_h)),
+                None,
+                true,
+                !ui::branch::is_hidden_in_tree(world, root),
+                output_plan.as_ref().filter(|plan| plan.matches_root(root)),
+                prepared.then_some(&snapshot.prepared_paint),
+                Some(&mut snapshot.node_rects),
+                &mut has_transforms_or_clips,
+            );
+        }
     }
     output_plan::return_plan(world, output_plan);
     if world.geometry_watches_registered() && !retired_paint {
@@ -574,7 +578,7 @@ fn acknowledge_layout_fallback(
     logical_h: u16,
 ) {
     crate::trace_span!("paint.ack.layout_fallback");
-    let layout_tree = match build_layout_tree(world, root) {
+    let layout_tree = match build_snapshot_tree(world, root) {
         Ok(layout_tree) => layout_tree,
         Err(failure) => {
             record_text_layout_failure(world, root, failure);
@@ -587,20 +591,28 @@ fn acknowledge_layout_fallback(
         }
         return;
     };
-    compute_layout(
-        &mut layout_tree,
-        Fixed::ZERO,
-        Fixed::ZERO,
-        logical_w.into(),
-        logical_h.into(),
-    );
-    let mut entities = Vec::new();
-    collect_entities_preorder(world, root, &mut entities);
+    {
+        let styles = LayoutStyleReader::new(world);
+        compute_snapshot_layout(
+            &mut layout_tree,
+            &styles,
+            Fixed::ZERO,
+            Fixed::ZERO,
+            logical_w.into(),
+            logical_h.into(),
+        );
+    }
+    let entities: Vec<Entity> = layout_tree
+        .dfs_to_node()
+        .iter()
+        .map(|&idx| layout_tree.node(idx).entity)
+        .collect();
     let mut idx = 0;
     let track_scroll = scroll::needs_tracking(world);
     let mut fallback_has_transforms_or_clips = false;
     seed_prev_rect_walk(
         &layout_tree,
+        SnapshotTree::ROOT,
         world,
         &entities,
         &mut idx,
@@ -640,7 +652,8 @@ pub struct LastDirtyRegions(pub DirtyRegions);
 
 #[allow(clippy::too_many_arguments)]
 fn collect_dirty_walk(
-    node: &LayoutNode,
+    tree: &SnapshotTree,
+    node_idx: u32,
     world: &mut World,
     entities: &[Entity],
     idx: &mut usize,
@@ -664,6 +677,9 @@ fn collect_dirty_walk(
     if *idx >= entities.len() {
         return;
     }
+    let Some(node) = tree.get(node_idx) else {
+        return;
+    };
     let entity = entities[*idx];
     let visible =
         ancestors_visible && !prepared_paint::hidden(world, entity, *idx, Some(preparation));
@@ -697,14 +713,15 @@ fn collect_dirty_walk(
                         .any(|shift| rect.intersect(&shift.area).is_some())
                 })
             });
-    let is_offscreen = prepared_paint::offscreen(world, entity, *idx, Some(preparation)).is_some();
+    let is_offscreen = output_plan.is_some()
+        && prepared_paint::offscreen(world, entity, *idx, Some(preparation)).is_some();
     if is_offscreen {
         let mut sub_idx = *idx + 1;
         let mut pending = pending.map(VisualDirty::content_pending);
-        for child in &node.children {
+        for child_idx in node.child_indices() {
             pending = merge_pending(
                 pending,
-                scan_subtree_dirty(child, world, entities, &mut sub_idx),
+                scan_subtree_dirty(tree, child_idx, world, entities, &mut sub_idx),
             );
         }
         if pending.is_some() || moved || overpaint_shifted {
@@ -793,7 +810,7 @@ fn collect_dirty_walk(
     }
 
     *idx += 1;
-    if !node.children.is_empty() {
+    if !node.is_leaf() {
         let child_scroll = current_scroll.map_or(scroll_offset, |scroll| {
             (
                 scroll_offset.0 + scroll.offset.x,
@@ -814,9 +831,10 @@ fn collect_dirty_walk(
 
         let child_carrier = child_carrier
             .filter(|_| !track_scroll || scroll::children_are_transferable(world, entity));
-        for child in &node.children {
+        for child_idx in node.child_indices() {
             collect_dirty_walk(
-                child,
+                tree,
+                child_idx,
                 world,
                 entities,
                 idx,
@@ -982,7 +1000,8 @@ fn merge_pending(
 }
 
 fn scan_subtree_dirty(
-    node: &LayoutNode,
+    tree: &SnapshotTree,
+    node_idx: u32,
     world: &mut World,
     entities: &[Entity],
     idx: &mut usize,
@@ -991,12 +1010,16 @@ fn scan_subtree_dirty(
     if *idx >= entities.len() {
         return None;
     }
+    let node = tree.get(node_idx)?;
     let entity = entities[*idx];
     let own_pending = VisualDirty::prepare(world, entity);
     let mut pending = own_pending.map(VisualDirty::content_pending);
     *idx += 1;
-    for child in &node.children {
-        pending = merge_pending(pending, scan_subtree_dirty(child, world, entities, idx));
+    for child_idx in node.child_indices() {
+        pending = merge_pending(
+            pending,
+            scan_subtree_dirty(tree, child_idx, world, entities, idx),
+        );
     }
     if pending == Some(VisualDirty::New) && crate::ui::offscreen::config(world, entity).is_some() {
         let generation = world
@@ -1560,27 +1583,30 @@ fn collect_full_dirty_damage(
     #[cfg(feature = "perf")]
     crate::trace_span!("dirty.walk");
     let mut idx = 0;
-    collect_dirty_walk(
-        &snapshot.layout_tree,
-        world,
-        &snapshot.entities,
-        &mut idx,
-        &Transform::IDENTITY,
-        &Transform3D::IDENTITY,
-        output_scale,
-        track_scroll,
-        (Fixed::ZERO, Fixed::ZERO),
-        Some(Rect::new(0, 0, logical_w, logical_h)),
-        None,
-        Some(Point::new(0, 0)),
-        false,
-        !ui::branch::is_hidden_in_tree(world, root),
-        bounds,
-        plan,
-        &mut snapshot.painted_damage,
-        output_plan,
-        &snapshot.prepared_paint,
-    );
+    if !snapshot.layout_tree.is_empty() {
+        collect_dirty_walk(
+            &snapshot.layout_tree,
+            SnapshotTree::ROOT,
+            world,
+            &snapshot.entities,
+            &mut idx,
+            &Transform::IDENTITY,
+            &Transform3D::IDENTITY,
+            output_scale,
+            track_scroll,
+            (Fixed::ZERO, Fixed::ZERO),
+            Some(Rect::new(0, 0, logical_w, logical_h)),
+            None,
+            Some(Point::new(0, 0)),
+            false,
+            !ui::branch::is_hidden_in_tree(world, root),
+            bounds,
+            plan,
+            &mut snapshot.painted_damage,
+            output_plan,
+            &snapshot.prepared_paint,
+        );
+    }
     for entity in &snapshot.painted_damage {
         if let Some(painted) = world.get::<ui::dirty::PaintedCoverage>(*entity) {
             for rect in painted.0.regions() {

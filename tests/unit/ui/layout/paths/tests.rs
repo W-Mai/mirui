@@ -1,24 +1,33 @@
-use super::*;
-use crate::ui::layout::LayoutStyle;
+use alloc::vec::Vec;
 
-fn tree() -> LayoutNode {
-    let mut root = LayoutNode::new(LayoutStyle::default());
-    root.entity = Some(Entity {
-        id: 0,
-        generation: 0,
-    });
+use super::*;
+use crate::ui::layout::{LayoutStyle, SnapshotNode, SnapshotTree};
+
+fn flat_tree() -> SnapshotTree {
+    let style = LayoutStyle::default();
+    let mut nodes = Vec::with_capacity(65);
+    let mut root = SnapshotNode::new(
+        Entity {
+            id: 0,
+            generation: 0,
+        },
+        &style,
+    );
+    root.first_child = 1;
+    root.child_count = 64;
+    nodes.push(root);
     for id in 1..65 {
-        let mut child = LayoutNode::new(LayoutStyle::default());
-        child.entity = Some(Entity { id, generation: 0 });
-        root.children.push(child);
+        let mut child = SnapshotNode::new(Entity { id, generation: 0 }, &style);
+        child.first_child = 65;
+        nodes.push(child);
     }
-    root
+    SnapshotTree::from_nodes(nodes)
 }
 
 #[test]
 fn sparse_paths_reuse_storage_and_revalidate_full_identity() {
-    let mut tree = tree();
-    let target = tree.children[20].entity.unwrap();
+    let mut tree = flat_tree();
+    let target = tree.node(21).entity;
     let mut paths = LayoutPaths::default();
     paths.prepare(&tree, 65, [0; 3], |entity| entity == target);
     assert_eq!(paths.path(target), Some(&[20][..]));
@@ -26,20 +35,19 @@ fn sparse_paths_reuse_storage_and_revalidate_full_identity() {
         crate::test_support::tracked_allocations(|| {
             for _ in 0..32 {
                 paths.prepare(&tree, 65, [0; 3], |_| panic!("unchanged demand"));
-                assert_eq!(
-                    paths.node_mut(&mut tree, target).unwrap().entity,
-                    Some(target)
-                );
+                let idx = paths.node_index(&tree, target).unwrap();
+                assert_eq!(tree.node(idx).entity, target);
             }
         }),
         0
     );
-    tree.children.swap(20, 21);
+    tree.nodes.swap(21, 22);
+    tree.rebuild_indices();
     paths.invalidate();
     paths.prepare(&tree, 65, [0; 3], |entity| entity == target);
     assert_eq!(paths.path(target), Some(&[21][..]));
-    tree.children[21].entity.as_mut().unwrap().generation += 1;
-    assert!(paths.node_mut(&mut tree, target).is_none());
+    tree.node_mut(22).entity.generation += 1;
+    assert!(paths.node_index(&tree, target).is_none());
     paths.invalidate();
     paths.prepare(&tree, 65, [0; 3], |entity| entity == target);
     assert!(paths.path(target).is_none());
@@ -49,7 +57,7 @@ fn sparse_paths_reuse_storage_and_revalidate_full_identity() {
 
 #[test]
 fn dense_and_empty_choices_do_not_retry_until_invalidated() {
-    let tree = tree();
+    let tree = flat_tree();
     let mut paths = LayoutPaths::default();
     paths.prepare(&tree, 65, [0; 3], |_| true);
     assert!(paths.selected().is_none());
@@ -71,14 +79,35 @@ fn dense_and_empty_choices_do_not_retry_until_invalidated() {
 
 #[test]
 fn shared_prefixes_are_visited_once_and_capacity_shrinks_on_demand_change() {
-    let mut tree = tree();
-    let mut branch = LayoutNode::new(LayoutStyle::default());
-    branch.entity = Some(Entity {
-        id: 100,
-        generation: 0,
-    });
-    branch.children = core::mem::take(&mut tree.children);
-    tree.children.push(branch);
+    let style = LayoutStyle::default();
+    let mut nodes = Vec::with_capacity(66);
+    let mut root = SnapshotNode::new(
+        Entity {
+            id: 0,
+            generation: 0,
+        },
+        &style,
+    );
+    root.first_child = 1;
+    root.child_count = 1;
+    nodes.push(root);
+    let mut branch = SnapshotNode::new(
+        Entity {
+            id: 100,
+            generation: 0,
+        },
+        &style,
+    );
+    branch.first_child = 2;
+    branch.child_count = 64;
+    nodes.push(branch);
+    for id in 1..65 {
+        let mut child = SnapshotNode::new(Entity { id, generation: 0 }, &style);
+        child.first_child = 66;
+        nodes.push(child);
+    }
+    let tree = SnapshotTree::from_nodes(nodes);
+
     let mut paths = LayoutPaths::default();
     paths.prepare(&tree, 66, [0; 3], |entity| entity.id < 16);
     let selection = paths.selected().unwrap();

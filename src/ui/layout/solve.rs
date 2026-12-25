@@ -1,6 +1,6 @@
 //! Conservative solve scope collected while refreshing prepared layout inputs.
 
-use super::{LayoutNode, Position, flex};
+use super::{LayoutStyle, Position, SnapshotNode, SnapshotTree, StyleLookup, snapshot_flex};
 use crate::{ecs::Entity, types::Dimension};
 
 #[derive(Default, Debug, PartialEq, Eq)]
@@ -12,29 +12,24 @@ pub(crate) enum SolveScope {
 }
 
 impl SolveScope {
-    pub(crate) fn observe(&mut self, node: &LayoutNode, was_absolute: bool) {
-        let Some(entity) = node.entity else {
-            *self = Self::Full;
-            return;
-        };
+    pub(crate) fn observe(&mut self, node: &SnapshotNode, style: &LayoutStyle, was_absolute: bool) {
         *self = match *self {
-            Self::Unchanged if was_absolute && eligible(node) => Self::Leaf(entity),
+            Self::Unchanged if was_absolute && eligible(node, style) => Self::Leaf(node.entity),
             _ => Self::Full,
         };
     }
 
     /// Uses the parent's already resolved border rectangle, like the complete solver.
-    pub(crate) fn apply(&self, root: &mut LayoutNode) -> bool {
+    pub(crate) fn apply(&self, tree: &mut SnapshotTree, styles: &impl StyleLookup) -> bool {
         match *self {
             Self::Unchanged => true,
-            Self::Leaf(target) => solve_leaf(root, target),
+            Self::Leaf(target) => solve_leaf(tree, styles, target),
             Self::Full => false,
         }
     }
 }
 
-fn eligible(node: &LayoutNode) -> bool {
-    let style = &node.style;
+fn eligible(node: &SnapshotNode, style: &LayoutStyle) -> bool {
     let size_known = |value: Dimension, intrinsic: Option<crate::types::Fixed>| {
         matches!(value, Dimension::Px(_) | Dimension::Percent(_)) || intrinsic.is_some()
     };
@@ -42,7 +37,7 @@ fn eligible(node: &LayoutNode) -> bool {
         value != Dimension::Content || intrinsic.is_some()
     };
     style.position == Position::Absolute
-        && node.children.is_empty()
+        && node.is_leaf()
         && size_known(style.width, node.intrinsic_width())
         && size_known(style.height, node.intrinsic_height())
         && constraint_known(style.min_width, node.intrinsic_width())
@@ -51,21 +46,28 @@ fn eligible(node: &LayoutNode) -> bool {
         && constraint_known(style.max_height, node.intrinsic_height())
 }
 
-fn solve_leaf(node: &mut LayoutNode, target: Entity) -> bool {
-    let rect = node.rect;
-    for child in &mut node.children {
-        if child.entity == Some(target) {
-            if !eligible(child) {
-                return false;
-            }
-            flex::layout_absolute_leaf(child, rect.x, rect.y, rect.w, rect.h);
-            return true;
-        }
-        if solve_leaf(child, target) {
-            return true;
-        }
+fn solve_leaf(tree: &mut SnapshotTree, styles: &impl StyleLookup, target: Entity) -> bool {
+    let Some(child_idx) = tree.node_index(target) else {
+        return false;
+    };
+    let Some((parent_idx, _)) = tree.parent_of(child_idx) else {
+        return false;
+    };
+    let parent_rect = tree.node(parent_idx).rect;
+    let style = styles.style(target);
+    let child = tree.node_mut(child_idx);
+    if !eligible(child, &style) {
+        return false;
     }
-    false
+    snapshot_flex::layout_absolute_snapshot_leaf(
+        child,
+        &style,
+        parent_rect.x,
+        parent_rect.y,
+        parent_rect.w,
+        parent_rect.h,
+    );
+    true
 }
 
 #[cfg(test)]

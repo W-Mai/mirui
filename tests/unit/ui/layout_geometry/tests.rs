@@ -104,10 +104,13 @@ fn sparse_publication_matches_full_walk_with_live_ancestor_geometry() {
             WidgetTransform3D(Transform3D::rotate_y_perspective(offset.into(), 300.into())),
         );
         outputs(&app).reset_all();
+        let styles = LayoutStyleReader::new(&app.world);
         publish_node(
             &app.world,
+            &styles,
             outputs(&app),
             &snapshot.layout_tree,
+            SnapshotTree::ROOT,
             Placement::root(viewport),
         );
         let expected = [source, content].map(|entity| outputs(&app).get(entity).unwrap());

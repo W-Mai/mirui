@@ -823,9 +823,9 @@ fn path_text_intrinsic_size_ignores_widget_padding() {
     world.insert(padded, Text::from("ABC"));
     world.widget_mut(padded).unwrap().text_path(path);
 
-    let mut plain_node = LayoutNode::new(LayoutStyle::default());
+    let mut plain_node = crate::ui::layout::SnapshotNode::new(plain, &LayoutStyle::default());
     apply_text_intrinsic(&world, plain, &mut plain_node).unwrap();
-    let mut padded_node = LayoutNode::new(padded_layout);
+    let mut padded_node = crate::ui::layout::SnapshotNode::new(padded, &padded_layout);
     apply_text_intrinsic(&world, padded, &mut padded_node).unwrap();
 
     assert_eq!(padded_node.intrinsic_width(), plain_node.intrinsic_width());

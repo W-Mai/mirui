@@ -1,7 +1,7 @@
 use super::*;
 use crate::types::Dimension;
 use crate::ui::dirty::Dirty;
-use crate::ui::layout::LayoutStyle;
+use crate::ui::layout::{LayoutStyle, hash_layout_style};
 use crate::ui::property::{apply_to_world, prop};
 use crate::ui::widgets::Text;
 use crate::ui::{Hidden, branch::CachedBranchVisibility};
@@ -43,15 +43,18 @@ fn text_handle(world: &World, entity: Entity) -> crate::text::TextLayoutHandle {
 
 #[test]
 fn stable_value_refresh_matches_structural_refresh_without_allocating() {
-    fn same_tree(left: &LayoutNode, right: &LayoutNode) {
-        assert_eq!(left.entity, right.entity);
-        assert_eq!(left.style, right.style);
-        assert_eq!(left.rect, right.rect);
-        assert_eq!(left.intrinsic_width(), right.intrinsic_width());
-        assert_eq!(left.intrinsic_height(), right.intrinsic_height());
-        assert_eq!(left.children.len(), right.children.len());
-        for (left, right) in left.children.iter().zip(&right.children) {
-            same_tree(left, right);
+    fn same_tree(left: &SnapshotTree, right: &SnapshotTree) {
+        assert_eq!(left.len(), right.len());
+        assert_eq!(left.dfs_to_node(), right.dfs_to_node());
+        for idx in 0..left.len() as u32 {
+            let l = left.node(idx);
+            let r = right.node(idx);
+            assert_eq!(l.entity, r.entity);
+            assert_eq!(l.style_hash, r.style_hash);
+            assert_eq!(l.rect, r.rect);
+            assert_eq!(l.intrinsic_width(), r.intrinsic_width());
+            assert_eq!(l.intrinsic_height(), r.intrinsic_height());
+            assert_eq!(l.child_count(), r.child_count());
         }
     }
 
@@ -127,50 +130,75 @@ fn hidden_branches_keep_nested_storage_and_children_only_order() {
     assert!(snapshot.parked.capacity() >= 1);
     assert!(snapshot.entities.capacity() >= 7);
     assert!(snapshot.painted_damage.capacity() >= 7);
-    let root_children_ptr = snapshot.layout_tree.children.as_ptr();
-    let nested_ptr = snapshot.layout_tree.children[0].children.as_ptr();
-    let nested_leaf_ptr = snapshot.layout_tree.children[0].children[0]
-        .children
-        .as_ptr();
+    let nodes_cap = snapshot.layout_tree.nodes.capacity();
+    let staging_cap = snapshot.staging_nodes.capacity();
     assert_eq!(snapshot.entities, [root, deep, middle, leaf, tail]);
-    assert_eq!(snapshot.layout_tree.children.len(), 2);
-    assert_eq!(snapshot.layout_tree.children[0].entity, Some(deep));
-    assert_eq!(snapshot.layout_tree.children[1].entity, Some(tail));
+    assert_eq!(snapshot.layout_tree.children(SnapshotTree::ROOT).len(), 2);
+    assert_eq!(
+        snapshot.layout_tree.children(SnapshotTree::ROOT)[0].entity,
+        deep
+    );
+    assert_eq!(
+        snapshot.layout_tree.children(SnapshotTree::ROOT)[1].entity,
+        tail
+    );
     assert!(
         snapshot
             .parked
+            .roots()
             .iter()
-            .any(|node| node.entity == Some(shallow))
+            .any(|node| node.entity == shallow)
     );
 
     world.insert(deep, Hidden);
     world.remove::<Hidden>(shallow);
-    try_update_layout(&mut world, root, &viewport).unwrap();
+    assert_eq!(
+        crate::test_support::tracked_allocations(|| {
+            try_update_layout(&mut world, root, &viewport).unwrap();
+        }),
+        0
+    );
     let snapshot = world.resource::<LayoutSnapshot>().unwrap();
     assert_eq!(snapshot.entities, [root, shallow, shallow_leaf, tail]);
-    assert_eq!(snapshot.layout_tree.children.as_ptr(), root_children_ptr);
-    assert_eq!(snapshot.layout_tree.children[0].entity, Some(shallow));
-    assert_eq!(snapshot.layout_tree.children[1].entity, Some(tail));
+    assert_eq!(snapshot.layout_tree.nodes.capacity(), staging_cap);
+    assert_eq!(snapshot.staging_nodes.capacity(), nodes_cap);
+    assert_eq!(
+        snapshot.layout_tree.children(SnapshotTree::ROOT)[0].entity,
+        shallow
+    );
+    assert_eq!(
+        snapshot.layout_tree.children(SnapshotTree::ROOT)[1].entity,
+        tail
+    );
 
     world.remove::<Hidden>(deep);
     world.insert(shallow, Hidden);
     world.get_mut::<Children>(root).unwrap().0 = vec![tail, deep, shallow];
-    try_update_layout(&mut world, root, &viewport).unwrap();
+    assert_eq!(
+        crate::test_support::tracked_allocations(|| {
+            try_update_layout(&mut world, root, &viewport).unwrap();
+        }),
+        0
+    );
     let snapshot = world.resource::<LayoutSnapshot>().unwrap();
     assert_eq!(snapshot.entities, [root, tail, deep, middle, leaf]);
-    assert_eq!(snapshot.layout_tree.children.as_ptr(), root_children_ptr);
-    assert_eq!(snapshot.layout_tree.children[0].entity, Some(tail));
-    assert_eq!(snapshot.layout_tree.children[1].entity, Some(deep));
+    assert_eq!(snapshot.layout_tree.nodes.capacity(), nodes_cap);
+    assert_eq!(snapshot.staging_nodes.capacity(), staging_cap);
     assert_eq!(
-        snapshot.layout_tree.children[1].children.as_ptr(),
-        nested_ptr
+        snapshot.layout_tree.children(SnapshotTree::ROOT)[0].entity,
+        tail
     );
     assert_eq!(
-        snapshot.layout_tree.children[1].children[0]
-            .children
-            .as_ptr(),
-        nested_leaf_ptr
+        snapshot.layout_tree.children(SnapshotTree::ROOT)[1].entity,
+        deep
     );
+    let deep_idx = snapshot
+        .layout_tree
+        .child_at(SnapshotTree::ROOT, 1)
+        .unwrap();
+    let middle_idx = snapshot.layout_tree.child_at(deep_idx, 0).unwrap();
+    assert_eq!(snapshot.layout_tree.node(middle_idx).entity, middle);
+    assert_eq!(snapshot.layout_tree.children(middle_idx)[0].entity, leaf);
 }
 
 #[test]
@@ -192,12 +220,14 @@ fn parked_layout_nodes_do_not_alias_recycled_entity_generations() {
 
     let snapshot = world.resource::<LayoutSnapshot>().unwrap();
     assert_eq!(snapshot.entities, [root, replacement]);
-    assert_eq!(snapshot.layout_tree.children[0].entity, Some(replacement));
+    let child_node = snapshot.layout_tree.children(SnapshotTree::ROOT)[0];
+    assert_eq!(child_node.entity, replacement);
+    assert_eq!(child_node.rect.w, Fixed::from_int(40));
     assert_eq!(
-        snapshot.layout_tree.children[0].style.width,
-        Dimension::px(40)
+        child_node.style_hash,
+        hash_layout_style(&world.get::<Style>(replacement).unwrap().layout)
     );
-    assert!(!snapshot.parked.iter().any(|node| node.entity == Some(old)));
+    assert!(snapshot.parked.find_node(old).is_none());
 }
 
 #[test]
@@ -210,7 +240,7 @@ fn static_layout_does_not_reserve_parked_nodes() {
     try_update_layout(&mut world, root, &Viewport::new(64, 64, Fixed::ONE)).unwrap();
     let snapshot = world.resource::<LayoutSnapshot>().unwrap();
     assert_eq!(snapshot.parked.capacity(), 0);
-    assert_eq!(snapshot.layout_tree.children.len(), 2);
+    assert_eq!(snapshot.layout_tree.children(SnapshotTree::ROOT).len(), 2);
 }
 
 #[test]
@@ -248,7 +278,7 @@ fn detached_alive_branch_does_not_remain_parked() {
     let snapshot = world.resource::<LayoutSnapshot>().unwrap();
     assert!(world.is_alive(hidden));
     assert!(snapshot.parked.is_empty());
-    assert!(snapshot.layout_tree.children.is_empty());
+    assert!(snapshot.layout_tree.children(SnapshotTree::ROOT).is_empty());
     assert_eq!(snapshot.entities, [root]);
 }
 
@@ -345,6 +375,7 @@ fn parked_refresh_reports_swaps_without_a_pool_length_change() {
             &mut world,
             root,
             &mut snapshot.layout_tree,
+            &mut snapshot.staging_nodes,
             &mut snapshot.parked,
             &mut changes,
         )
@@ -352,8 +383,11 @@ fn parked_refresh_reports_swaps_without_a_pool_length_change() {
     );
     assert!(changes.parked);
     assert_eq!(snapshot.parked.len(), count);
-    assert_eq!(snapshot.parked[0].entity, Some(first));
-    assert_eq!(snapshot.layout_tree.children[0].entity, Some(second));
+    assert_eq!(snapshot.parked.roots()[0].entity, first);
+    assert_eq!(
+        snapshot.layout_tree.children(SnapshotTree::ROOT)[0].entity,
+        second
+    );
 }
 
 #[test]
@@ -425,8 +459,8 @@ fn parked_nodes_release_removed_layout_components_and_restore_current_structure(
                 assert!(snapshot.parked.is_empty());
             } else {
                 assert_eq!(snapshot.parked.len(), 1);
-                assert_eq!(snapshot.parked[0].children.len(), 1);
-                assert_eq!(snapshot.parked[0].children[0].entity, Some(retained));
+                assert_eq!(snapshot.parked.root_children(0).len(), 1);
+                assert_eq!(snapshot.parked.root_children(0)[0].entity, retained);
             }
 
             if let Some(style) = style {
@@ -465,8 +499,8 @@ fn parked_children_follow_reparenting_without_duplicate_storage() {
     assert!(snapshot.maintenance_current(&world));
     assert_eq!(snapshot.entities, [root, visible, moved, leaf]);
     assert_eq!(snapshot.parked.len(), 1);
-    assert_eq!(snapshot.parked[0].entity, Some(hidden));
-    assert!(snapshot.parked[0].children.is_empty());
+    assert_eq!(snapshot.parked.roots()[0].entity, hidden);
+    assert!(snapshot.parked.root_children(0).is_empty());
 
     world.remove::<Hidden>(hidden);
     try_update_layout(&mut world, root, &viewport).unwrap();
@@ -533,8 +567,9 @@ fn initially_hidden_text_keeps_only_layout_node_storage() {
             .resource::<LayoutSnapshot>()
             .unwrap()
             .parked
+            .roots()
             .iter()
-            .any(|node| node.entity == Some(hidden))
+            .any(|node| node.entity == hidden)
     );
 
     world.remove::<Hidden>(hidden);
@@ -743,13 +778,13 @@ fn warm_layout_reuses_tree_and_entity_storage() {
     try_update_layout(&mut world, root, &viewport).unwrap();
     let snapshot = world.resource::<LayoutSnapshot>().unwrap();
     let snapshot_ptr = snapshot as *const LayoutSnapshot;
-    let tree_ptr = snapshot.layout_tree.children.as_ptr();
+    let tree_ptr = snapshot.layout_tree.nodes.as_ptr();
     let entities_ptr = snapshot.entities.as_ptr();
 
     try_update_layout(&mut world, root, &viewport).unwrap();
     let snapshot = world.resource::<LayoutSnapshot>().unwrap();
     assert_eq!(snapshot as *const LayoutSnapshot, snapshot_ptr);
-    assert_eq!(snapshot.layout_tree.children.as_ptr(), tree_ptr);
+    assert_eq!(snapshot.layout_tree.nodes.as_ptr(), tree_ptr);
     assert_eq!(snapshot.entities.as_ptr(), entities_ptr);
     assert_eq!(snapshot.entities, [root, first, second]);
 }
@@ -929,6 +964,7 @@ fn hidden_descendant_dirty_stays_idle_until_revealed() {
         .resource_mut::<LayoutSnapshot>()
         .unwrap()
         .layout_tree
+        .node_mut(SnapshotTree::ROOT)
         .rect
         .x = Fixed::from_int(123);
     world.insert(leaf, Dirty);
@@ -942,6 +978,7 @@ fn hidden_descendant_dirty_stays_idle_until_revealed() {
                 .resource::<LayoutSnapshot>()
                 .unwrap()
                 .layout_tree
+                .node(SnapshotTree::ROOT)
                 .rect
                 .x,
             Fixed::from_int(123),
@@ -958,6 +995,7 @@ fn hidden_descendant_dirty_stays_idle_until_revealed() {
             .resource::<LayoutSnapshot>()
             .unwrap()
             .layout_tree
+            .node(SnapshotTree::ROOT)
             .rect
             .x,
         Fixed::ZERO,

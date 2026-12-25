@@ -519,7 +519,13 @@ fn effective_safe_area_inputs_match_complete_layout() {
     try_update_layout(&mut app.world, root, &viewport).unwrap();
     assert!(counts().0 > 0);
     let snapshot = app.world.resource::<LayoutSnapshot>().unwrap();
-    let content = snapshot.layout_tree.children[0].content_rect();
+    let pad = crate::ui::layout::LayoutStyleReader::new(&app.world)
+        .style(leaf)
+        .padding;
+    let content = snapshot
+        .layout_tree
+        .children(crate::ui::layout::SnapshotTree::ROOT)[0]
+        .content_rect(pad);
     assert_eq!(content, Rect::new(7, 0, 33, 30));
     let rect = app.world.get::<ComputedRect>(leaf).unwrap().0;
     app.world
@@ -528,13 +534,16 @@ fn effective_safe_area_inputs_match_complete_layout() {
         .invalidate();
     try_update_layout(&mut app.world, root, &viewport).unwrap();
     assert_eq!(app.world.get::<ComputedRect>(leaf).unwrap().0, rect);
+    let pad = crate::ui::layout::LayoutStyleReader::new(&app.world)
+        .style(leaf)
+        .padding;
     assert_eq!(
         app.world
             .resource::<LayoutSnapshot>()
             .unwrap()
             .layout_tree
-            .children[0]
-            .content_rect(),
+            .children(crate::ui::layout::SnapshotTree::ROOT)[0]
+            .content_rect(pad),
         content
     );
 }

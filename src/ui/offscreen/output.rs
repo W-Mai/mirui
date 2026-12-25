@@ -8,7 +8,7 @@ use crate::render::renderer::Renderer;
 use crate::render::texture::{ColorFormat, Texture};
 use crate::types::Rect;
 use crate::types::{Fixed, Transform, Transform3D};
-use crate::ui::layout::LayoutNode;
+use crate::ui::layout::SnapshotTree;
 use crate::ui::outputs::{
     HistoryOutput, Output, OutputState, Outputs,
     private::{HistoryKind, OutputKind},
@@ -488,12 +488,12 @@ impl WidgetTextureStorage {
 type PrepareTexturesFn = for<'a> fn(
     &'a World,
     &'a Outputs<WidgetTexture>,
-    &LayoutNode,
+    &SnapshotTree,
     &[Entity],
     &mut dyn Renderer,
 ) -> Result<Option<PreparedTextures<'a>>, RenderError>;
 type MeasureForDirtyFn =
-    fn(&World, &Outputs<WidgetTexture>, &LayoutNode, &[Entity], Fixed) -> Option<TexturePlan>;
+    fn(&World, &Outputs<WidgetTexture>, &SnapshotTree, &[Entity], Fixed) -> Option<TexturePlan>;
 type DrawPreparedOutputFn = fn(
     &World,
     &mut dyn Renderer,

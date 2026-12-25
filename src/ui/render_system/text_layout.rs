@@ -2,7 +2,7 @@ use crate::ecs::{Entity, World};
 use crate::text::TextGeometry;
 use crate::types::{Fixed, Rect, Transform, Transform3D};
 use crate::ui::geometry::widget_render_geometry;
-use crate::ui::layout::LayoutNode;
+use crate::ui::layout::{LayoutStyleReader, SnapshotNode, SnapshotTree};
 use crate::ui::widgets::text::Text;
 use crate::ui::{self, Outputs, Style, Widget};
 
@@ -109,7 +109,7 @@ pub(super) struct InPlaceTextUpdate<'a> {
     pub(super) depends_h: bool,
     pub(super) old_measure: crate::text::TextMeasure,
     pub(super) old_padded: (Fixed, Fixed),
-    pub(super) resize_parent: Option<(&'a LayoutNode, usize)>,
+    pub(super) resize_parent: Option<(&'a SnapshotTree, u32, usize)>,
 }
 
 #[derive(Clone, Copy)]
@@ -137,7 +137,7 @@ pub(super) fn update_in_place_text_layout(
 // Constructing Text links all label layout passes. Nodes without a label
 // still run the independent input layout pass.
 pub(in crate::ui) struct TextLayoutOps {
-    measure: fn(&Text, &World, Entity, &mut LayoutNode) -> Result<(), TextLayoutFailure>,
+    measure: fn(&Text, &World, Entity, &mut SnapshotNode) -> Result<(), TextLayoutFailure>,
     resolve: fn(&Text, &World, Entity, Fixed, TextInputReuse) -> LabelLayoutResult,
     update_in_place: fn(&Text, &World, Entity, InPlaceTextUpdate<'_>) -> InPlaceTextResult,
 }
@@ -207,14 +207,17 @@ fn update_in_place_text(
             || (update.depends_h && new_padded.1 != update.old_padded.1);
         let new_rect = if !needs_resize {
             update.old_rect
-        } else if let Some((parent_node, child_index)) = update.resize_parent
-            && let Some(rect) = crate::ui::layout::flex::solve_fixed_box_intrinsic_leaf(
-                parent_node,
-                child_index,
-                new_padded.0,
-                new_padded.1,
-                true,
-            )
+        } else if let Some((tree, parent_idx, child_offset)) = update.resize_parent
+            && let Some(rect) =
+                crate::ui::layout::snapshot_flex::solve_fixed_box_intrinsic_snapshot_leaf(
+                    tree,
+                    parent_idx,
+                    child_offset,
+                    &LayoutStyleReader::new(world),
+                    new_padded.0,
+                    new_padded.1,
+                    true,
+                )
         {
             rect
         } else {
@@ -313,14 +316,17 @@ fn update_in_place_text(
                 return Ok(None);
             }
             update.old_rect
-        } else if let Some((parent_node, child_index)) = update.resize_parent
-            && let Some(rect) = crate::ui::layout::flex::solve_fixed_box_intrinsic_leaf(
-                parent_node,
-                child_index,
-                new_padded.0,
-                new_padded.1,
-                false,
-            )
+        } else if let Some((tree, parent_idx, child_offset)) = update.resize_parent
+            && let Some(rect) =
+                crate::ui::layout::snapshot_flex::solve_fixed_box_intrinsic_snapshot_leaf(
+                    tree,
+                    parent_idx,
+                    child_offset,
+                    &LayoutStyleReader::new(world),
+                    new_padded.0,
+                    new_padded.1,
+                    false,
+                )
             && rect.w == update.old_rect.w
         {
             rect
@@ -728,26 +734,22 @@ fn prepare_path_text_placements(
 }
 
 pub(super) fn layout_text_tree(
-    node: &mut LayoutNode,
+    tree: &mut SnapshotTree,
     world: &mut World,
-    entities: &[Entity],
-    index: &mut usize,
     reuse_inputs: TextInputReuse,
 ) -> Result<bool, TextLayoutFailure> {
-    if *index >= entities.len() {
-        return Ok(false);
-    }
-    let entity = entities[*index];
-    *index += 1;
-    let mut intrinsic_changed = layout_text_node(node, world, entity, reuse_inputs)?;
-    for child in &mut node.children {
-        intrinsic_changed |= layout_text_tree(child, world, entities, index, reuse_inputs)?;
+    let mut intrinsic_changed = false;
+    for dfs_pos in 0..tree.dfs_to_node().len() {
+        let node_idx = tree.dfs_to_node()[dfs_pos];
+        let entity = tree.node(node_idx).entity;
+        intrinsic_changed |=
+            layout_text_node(tree.node_mut(node_idx), world, entity, reuse_inputs)?;
     }
     Ok(intrinsic_changed)
 }
 
 pub(super) fn layout_text_node(
-    node: &mut LayoutNode,
+    node: &mut SnapshotNode,
     world: &mut World,
     entity: Entity,
     reuse_inputs: TextInputReuse,
@@ -788,7 +790,7 @@ pub(super) fn layout_text_node(
 pub(crate) fn apply_text_intrinsic(
     world: &World,
     entity: Entity,
-    node: &mut LayoutNode,
+    node: &mut SnapshotNode,
 ) -> Result<(), TextLayoutFailure> {
     let Some(text) = world.get::<Text>(entity) else {
         return Ok(());
@@ -800,7 +802,7 @@ fn measure_text(
     text: &Text,
     world: &World,
     entity: Entity,
-    node: &mut LayoutNode,
+    node: &mut SnapshotNode,
 ) -> Result<(), TextLayoutFailure> {
     #[cfg(test)]
     super::local_layout_tests::record_text_preparation(true);
@@ -915,7 +917,7 @@ pub(super) fn reuse_text_intrinsic(
     world: &World,
     entity: Entity,
     style: &Style,
-    node: &mut LayoutNode,
+    node: &mut SnapshotNode,
     settled_intrinsic: Option<(Fixed, Fixed)>,
 ) -> bool {
     let Some(cache) = world.resource::<Outputs<TextGeometry>>() else {
@@ -958,7 +960,7 @@ pub(super) fn apply_input_intrinsic(
     world: &World,
     entity: Entity,
     style: &Style,
-    node: &mut LayoutNode,
+    node: &mut SnapshotNode,
 ) {
     ui::widgets::text_editing::geometry::apply_intrinsic(world, entity, style, node);
 }
@@ -967,7 +969,7 @@ pub(super) fn apply_static_glyph_intrinsic(
     world: &World,
     entity: Entity,
     style: &Style,
-    node: &mut LayoutNode,
+    node: &mut SnapshotNode,
 ) {
     let Some(run) = world.get::<crate::ui::widgets::StaticGlyphRun>(entity) else {
         return;

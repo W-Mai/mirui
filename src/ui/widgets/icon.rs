@@ -1,7 +1,7 @@
 use crate::render::path::Path;
 use crate::types::{Dimension, Fixed, Rect, Transform};
 use crate::ui::icons::IconAsset;
-use crate::ui::layout::LayoutNode;
+use crate::ui::layout::{LayoutStyle, SnapshotNode};
 use crate::ui::theme::{ColorToken, ThemedColor};
 
 /// `scale` is a unitless multiplier orthogonal to `size`. Animate
@@ -60,8 +60,8 @@ impl Icon {
 
 /// Establish a natural square before flex layout. Percent sizes and
 /// animated scale are paint transforms relative to the final allocation.
-pub(crate) fn apply_intrinsic(icon: &Icon, node: &mut LayoutNode) {
-    let edge = match (icon.size, node.style.width, node.style.height) {
+pub(crate) fn apply_intrinsic(icon: &Icon, style: &LayoutStyle, node: &mut SnapshotNode) {
+    let edge = match (icon.size, style.width, style.height) {
         (Dimension::Px(size), ..) => size,
         (_, Dimension::Px(edge), _) | (_, _, Dimension::Px(edge)) => edge,
         _ => Fixed::from_int(IconAsset::VIEWBOX),

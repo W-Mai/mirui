@@ -79,11 +79,14 @@ fn invalid_capture_geometry_is_missing_and_preserves_preorder_progress() {
     let root = world.spawn_empty();
     let child = world.spawn_empty();
     world.insert(root, crate::ui::OffscreenRender::new());
-    let mut tree = LayoutNode::new(LayoutStyle::default());
-    tree.rect = Rect::new(-6_000_000, 0, 1, 1);
-    let mut child_node = LayoutNode::new(LayoutStyle::default());
+    let mut root_node = crate::ui::layout::SnapshotNode::new(root, &LayoutStyle::default());
+    root_node.rect = Rect::new(-6_000_000, 0, 1, 1);
+    root_node.first_child = 1;
+    root_node.child_count = 1;
+    let mut child_node = crate::ui::layout::SnapshotNode::new(child, &LayoutStyle::default());
     child_node.rect = Rect::new(6_000_000, 0, 1, 1);
-    tree.children.push(child_node);
+    child_node.first_child = 2;
+    let mut tree = crate::ui::layout::SnapshotTree::from_nodes(alloc::vec![root_node, child_node]);
     let entities = [root, child];
     let mut plan = TexturePlan::default();
     plan.build(&world, &tree, &entities);
@@ -92,6 +95,7 @@ fn invalid_capture_geometry_is_missing_and_preserves_preorder_progress() {
         plan.measure_tree(
             &world,
             &tree,
+            crate::ui::layout::SnapshotTree::ROOT,
             &entities,
             &mut index,
             Some(0),
@@ -109,8 +113,10 @@ fn invalid_capture_geometry_is_missing_and_preserves_preorder_progress() {
     assert_eq!((plan.captures[0].key.w, plan.captures[0].key.h), (0, 0));
 
     let node_capacity = plan.nodes.capacity();
-    tree.children.clear();
-    tree.rect = Rect::new(Fixed::MAX - Fixed::ONE, 0, 1, 1);
+    tree.nodes.truncate(1);
+    tree.nodes[0].child_count = 0;
+    tree.nodes[0].rect = Rect::new(Fixed::MAX - Fixed::ONE, 0, 1, 1);
+    tree.rebuild_indices();
     world.insert(root, crate::ui::OffscreenRender::with_scale(Fixed::ONE / 8));
     plan.measure(&world, &tree, &entities[..1], Fixed::ONE);
     assert!(matches!(plan.captures[0].state, CaptureState::Missing));

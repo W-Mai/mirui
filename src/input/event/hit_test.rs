@@ -3,7 +3,7 @@ use alloc::vec::Vec;
 use crate::ecs::{Entity, World};
 use crate::input::event::scroll::ScrollOffset;
 use crate::types::{Fixed, Point, Rect, Transform, Transform3D};
-use crate::ui::layout::LayoutNode;
+use crate::ui::layout::SnapshotTree;
 use crate::ui::{HitTarget, IgnoreHitTest};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -259,7 +259,8 @@ fn intersect_clip(parent: Option<Rect>, next: Rect) -> Option<Rect> {
 #[allow(clippy::too_many_arguments)]
 fn collect_geometry(
     world: &World,
-    node: &LayoutNode,
+    tree: &SnapshotTree,
+    node_idx: u32,
     entities: &[Entity],
     index: &mut usize,
     scroll: (Fixed, Fixed),
@@ -272,11 +273,14 @@ fn collect_geometry(
     let Some(&entity) = entities.get(*index) else {
         return;
     };
+    let Some(node) = tree.get(node_idx) else {
+        return;
+    };
     if crate::ui::branch::is_effectively_hidden(world, entity)
         || crate::anim::is_exiting(world, entity)
     {
         *index = subtree_end(*index)
-            .unwrap_or_else(|| *index + crate::ui::render_system::count_nodes(node));
+            .unwrap_or_else(|| *index + crate::ui::render_system::count_nodes(tree, node_idx));
         return;
     }
     *index += 1;
@@ -325,10 +329,11 @@ fn collect_geometry(
         scroll_clip
     };
 
-    for child in &node.children {
+    for child_idx in node.child_indices() {
         collect_geometry(
             world,
-            child,
+            tree,
+            child_idx,
             entities,
             index,
             child_scroll,
@@ -367,7 +372,7 @@ pub(crate) fn update_hit_test_geometry(
     root: Entity,
     logical_w: u16,
     logical_h: u16,
-    layout_tree: &LayoutNode,
+    layout_tree: &SnapshotTree,
     entities: &[Entity],
     subtree_end: &dyn Fn(usize) -> Option<usize>,
 ) {
@@ -411,7 +416,7 @@ fn rebuild_hit_test_geometry(
     layout_rev: u64,
     visual_rev: u64,
     geom_rev: u64,
-    layout_tree: &LayoutNode,
+    layout_tree: &SnapshotTree,
     entities: &[Entity],
     subtree_end: &dyn Fn(usize) -> Option<usize>,
 ) {
@@ -458,18 +463,21 @@ fn rebuild_hit_test_geometry(
         changed: geometry_changed,
     };
     let mut index = 0;
-    collect_geometry(
-        world,
-        layout_tree,
-        entities,
-        &mut index,
-        (Fixed::ZERO, Fixed::ZERO),
-        None,
-        Transform::IDENTITY,
-        Transform3D::IDENTITY,
-        &mut writer,
-        subtree_end,
-    );
+    if !layout_tree.is_empty() {
+        collect_geometry(
+            world,
+            layout_tree,
+            SnapshotTree::ROOT,
+            entities,
+            &mut index,
+            (Fixed::ZERO, Fixed::ZERO),
+            None,
+            Transform::IDENTITY,
+            Transform3D::IDENTITY,
+            &mut writer,
+            subtree_end,
+        );
+    }
     writer.finish();
     let geometry_changed = writer.changed;
     geometry.root = Some(root);

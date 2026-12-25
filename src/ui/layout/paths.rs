@@ -5,7 +5,7 @@ use core::ops::Range;
 
 use crate::ecs::Entity;
 
-use super::LayoutNode;
+use super::SnapshotTree;
 
 struct Entry {
     entity: Entity,
@@ -36,7 +36,7 @@ impl LayoutPaths {
 
     pub(crate) fn prepare(
         &mut self,
-        tree: &LayoutNode,
+        tree: &SnapshotTree,
         nodes: usize,
         key: [u64; 3],
         requested: impl Fn(Entity) -> bool,
@@ -46,13 +46,19 @@ impl LayoutPaths {
         }
         self.entries.clear();
         self.steps.clear();
-        self.sparse = self.build(&requested, tree, nodes, None, 0).is_ok();
+        self.sparse = !tree.is_empty()
+            && self
+                .build(&requested, tree, SnapshotTree::ROOT, nodes, None, 0)
+                .is_ok();
         if self.sparse && !self.entries.is_empty() {
             let oversized = self.entries.capacity() > self.entries.len().saturating_mul(4)
                 || self.steps.capacity() > self.steps.len().max(1).saturating_mul(4);
             if oversized {
                 self.release();
-                self.sparse = self.build(&requested, tree, nodes, None, 0).is_ok();
+                self.sparse = !tree.is_empty()
+                    && self
+                        .build(&requested, tree, SnapshotTree::ROOT, nodes, None, 0)
+                        .is_ok();
             }
         }
         if !self.sparse || self.entries.is_empty() {
@@ -65,14 +71,17 @@ impl LayoutPaths {
     fn build(
         &mut self,
         requested: &impl Fn(Entity) -> bool,
-        node: &LayoutNode,
+        tree: &SnapshotTree,
+        node_idx: u32,
         nodes: usize,
         ancestor: Option<&Ancestor<'_>>,
         depth: usize,
     ) -> Result<(), ()> {
-        if let Some(entity) = node.entity
-            && requested(entity)
-        {
+        let Some(node) = tree.get(node_idx) else {
+            return Ok(());
+        };
+        let entity = node.entity;
+        if requested(entity) {
             if self
                 .entries
                 .len()
@@ -98,12 +107,12 @@ impl LayoutPaths {
                 steps: start..self.steps.len(),
             });
         }
-        for (index, child) in node.children.iter().enumerate() {
+        for (index, child_idx) in node.child_indices().enumerate() {
             let step = Ancestor {
                 index,
                 parent: ancestor,
             };
-            self.build(requested, child, nodes, Some(&step), depth + 1)?;
+            self.build(requested, tree, child_idx, nodes, Some(&step), depth + 1)?;
         }
         Ok(())
     }
@@ -123,29 +132,28 @@ impl LayoutPaths {
         Some(&self.steps[entry.steps.clone()])
     }
 
-    pub(crate) fn node_mut<'a>(
-        &self,
-        tree: &'a mut LayoutNode,
-        entity: Entity,
-    ) -> Option<&'a mut LayoutNode> {
-        if let Some(path) = self.path(entity) {
-            let mut node = tree;
-            for &index in path {
-                node = node.children.get_mut(index)?;
-            }
-            return (node.entity == Some(entity)).then_some(node);
+    pub(crate) fn node_index(&self, tree: &SnapshotTree, entity: Entity) -> Option<u32> {
+        if tree.is_empty() {
+            return None;
         }
-        find_mut(tree, entity)
+        if let Some(path) = self.path(entity) {
+            let mut idx = SnapshotTree::ROOT;
+            for &child_offset in path {
+                idx = tree.child_at(idx, child_offset)?;
+            }
+            return (tree.get(idx).map(|n| n.entity) == Some(entity)).then_some(idx);
+        }
+        find_index(tree, SnapshotTree::ROOT, entity)
     }
 }
 
-fn find_mut(node: &mut LayoutNode, entity: Entity) -> Option<&mut LayoutNode> {
-    if node.entity == Some(entity) {
-        return Some(node);
+fn find_index(tree: &SnapshotTree, node_idx: u32, entity: Entity) -> Option<u32> {
+    let node = tree.get(node_idx)?;
+    if node.entity == entity {
+        return Some(node_idx);
     }
-    node.children
-        .iter_mut()
-        .find_map(|node| find_mut(node, entity))
+    node.child_indices()
+        .find_map(|child_idx| find_index(tree, child_idx, entity))
 }
 
 #[derive(Clone, Copy)]

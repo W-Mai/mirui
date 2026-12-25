@@ -70,25 +70,32 @@ impl PaintVisibility {
 impl PreparedPaint {
     pub(super) fn prepare_subtrees(
         &mut self,
-        tree: &crate::ui::layout::LayoutNode,
+        tree: &crate::ui::layout::SnapshotTree,
         structure_changed: bool,
     ) {
-        if !structure_changed && self.subtree_end(0) == Some(self.nodes.len()) {
+        if tree.is_empty() || (!structure_changed && self.subtree_end(0) == Some(self.nodes.len()))
+        {
             return;
         }
         fn visit(
-            node: &crate::ui::layout::LayoutNode,
+            tree: &crate::ui::layout::SnapshotTree,
+            node_idx: u32,
             entries: &mut [PreparedNode],
             index: &mut usize,
         ) {
             let start = *index;
             *index += 1;
-            for child in &node.children {
-                visit(child, entries, index);
+            for child_idx in tree.child_indices(node_idx) {
+                visit(tree, child_idx, entries, index);
             }
             entries[start].subtree_end = *index;
         }
-        visit(tree, &mut self.nodes, &mut 0);
+        visit(
+            tree,
+            crate::ui::layout::SnapshotTree::ROOT,
+            &mut self.nodes,
+            &mut 0,
+        );
     }
 
     pub(super) fn subtree_end(&self, index: usize) -> Option<usize> {

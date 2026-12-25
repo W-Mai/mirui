@@ -32,7 +32,9 @@ fn native_planning_storage_has_bounded_layout_and_exits_with_the_tree() {
     plan.admissions.try_reserve_exact(4).unwrap();
     let mut world = World::new();
     let root = world.spawn_empty();
-    let tree = LayoutNode::new(LayoutStyle::default());
+    let mut root_node = crate::ui::layout::SnapshotNode::new(root, &LayoutStyle::default());
+    root_node.first_child = 1;
+    let tree = crate::ui::layout::SnapshotTree::from_nodes(alloc::vec![root_node]);
     plan.build(&world, &tree, &[root]);
     assert_eq!(plan.admissions.capacity(), 0);
 }

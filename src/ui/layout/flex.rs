@@ -12,6 +12,7 @@ use super::node::{
 /// Returns `Some(new_rect)` only when changing the leaf from its current style
 /// to `next_style` is guaranteed to leave the parent's bounds and every sibling
 /// unchanged and match `compute_layout` bit-for-bit.
+#[cfg(any(test, kani))]
 pub(crate) fn solve_fixed_box_leaf(
     parent: &LayoutNode,
     child_index: usize,
@@ -26,28 +27,84 @@ pub(crate) fn solve_fixed_box_leaf(
     {
         return None;
     }
-    let is_fixed_dim = |d: Dimension| matches!(d, Dimension::Px(_) | Dimension::Percent(_));
-    if !is_fixed_dim(parent.style.width)
-        || !is_fixed_dim(parent.style.height)
-        || parent.style.min_width == Dimension::Content
-        || parent.style.max_width == Dimension::Content
-        || parent.style.min_height == Dimension::Content
-        || parent.style.max_height == Dimension::Content
-    {
-        return None;
-    }
-    if child.style.position != Position::Flex
-        || next_style.position != Position::Flex
-        || next_style.min_width == Dimension::Content
-        || next_style.max_width == Dimension::Content
-        || next_style.min_height == Dimension::Content
-        || next_style.max_height == Dimension::Content
+    if !fixed_box_parent_eligible(&parent.style)
+        || child.style.position != Position::Flex
+        || !fixed_box_leaf_style_eligible(&next_style)
     {
         return None;
     }
 
-    let inner = parent.content_rect();
-    let (x, y, w, h) = match parent.style.direction {
+    let mut flow_count = 0usize;
+    let mut last_flow_index = 0usize;
+    if matches!(
+        parent.style.direction,
+        FlexDirection::Row | FlexDirection::Column
+    ) {
+        if parent.style.wrap != FlexWrap::NoWrap
+            || child.style.grow != Fixed::ZERO
+            || child.style.shrink != Fixed::ZERO
+            || next_style.grow != Fixed::ZERO
+            || next_style.shrink != Fixed::ZERO
+        {
+            return None;
+        }
+        for (idx, sibling) in parent.children.iter().enumerate() {
+            if sibling.style.position == Position::Absolute {
+                continue;
+            }
+            flow_count += 1;
+            last_flow_index = idx;
+            if idx != child_index
+                && (sibling.style.grow != Fixed::ZERO
+                    || sibling.style.shrink != Fixed::ZERO
+                    || sibling.flags.contains(LayoutFlags::COMPRESSIBLE_WIDTH))
+            {
+                return None;
+            }
+        }
+    }
+
+    compute_fixed_box_leaf_rect(
+        &parent.style,
+        parent.content_rect(),
+        child.rect,
+        &next_style,
+        flow_count,
+        child_index,
+        last_flow_index,
+    )
+}
+
+#[inline]
+pub(super) fn fixed_box_parent_eligible(parent_style: &LayoutStyle) -> bool {
+    let is_fixed_dim = |d: Dimension| matches!(d, Dimension::Px(_) | Dimension::Percent(_));
+    is_fixed_dim(parent_style.width)
+        && is_fixed_dim(parent_style.height)
+        && parent_style.min_width != Dimension::Content
+        && parent_style.max_width != Dimension::Content
+        && parent_style.min_height != Dimension::Content
+        && parent_style.max_height != Dimension::Content
+}
+
+#[inline]
+pub(super) fn fixed_box_leaf_style_eligible(next_style: &LayoutStyle) -> bool {
+    next_style.position == Position::Flex
+        && next_style.min_width != Dimension::Content
+        && next_style.max_width != Dimension::Content
+        && next_style.min_height != Dimension::Content
+        && next_style.max_height != Dimension::Content
+}
+
+pub(super) fn compute_fixed_box_leaf_rect(
+    parent_style: &LayoutStyle,
+    inner: Rect,
+    child_rect: Rect,
+    next_style: &LayoutStyle,
+    flow_count: usize,
+    child_index: usize,
+    last_flow_index: usize,
+) -> Option<Rect> {
+    let (x, y, w, h) = match parent_style.direction {
         FlexDirection::Stack => {
             if next_style.width == Dimension::Content || next_style.height == Dimension::Content {
                 return None;
@@ -68,7 +125,7 @@ pub(crate) fn solve_fixed_box_leaf(
                 inner.h,
                 None,
             );
-            let offset_x = match parent.style.justify {
+            let offset_x = match parent_style.justify {
                 JustifyContent::Center => (inner.w - child_w) / 2,
                 JustifyContent::FlexEnd => inner.w - child_w,
                 JustifyContent::FlexStart
@@ -76,7 +133,7 @@ pub(crate) fn solve_fixed_box_leaf(
                 | JustifyContent::SpaceAround
                 | JustifyContent::SpaceEvenly => Fixed::ZERO,
             };
-            let offset_y = match parent.style.align {
+            let offset_y = match parent_style.align {
                 AlignItems::Center => (inner.h - child_h) / 2,
                 AlignItems::FlexEnd => inner.h - child_h,
                 AlignItems::FlexStart | AlignItems::Stretch => Fixed::ZERO,
@@ -84,37 +141,13 @@ pub(crate) fn solve_fixed_box_leaf(
             (inner.x + offset_x, inner.y + offset_y, child_w, child_h)
         }
         FlexDirection::Row | FlexDirection::Column => {
-            if parent.style.wrap != FlexWrap::NoWrap
-                || child.style.grow != Fixed::ZERO
-                || child.style.shrink != Fixed::ZERO
-                || next_style.grow != Fixed::ZERO
-                || next_style.shrink != Fixed::ZERO
-            {
-                return None;
-            }
-            let mut flow_count = 0usize;
-            let mut last_flow_index = 0usize;
-            for (idx, sibling) in parent.children.iter().enumerate() {
-                if sibling.style.position == Position::Absolute {
-                    continue;
-                }
-                flow_count += 1;
-                last_flow_index = idx;
-                if idx != child_index
-                    && (sibling.style.grow != Fixed::ZERO
-                        || sibling.style.shrink != Fixed::ZERO
-                        || sibling.flags.contains(LayoutFlags::COMPRESSIBLE_WIDTH))
-                {
-                    return None;
-                }
-            }
             if flow_count > 1
                 && (child_index != last_flow_index
-                    || parent.style.justify != JustifyContent::FlexStart)
+                    || parent_style.justify != JustifyContent::FlexStart)
             {
                 return None;
             }
-            let is_row = parent.style.direction == FlexDirection::Row;
+            let is_row = parent_style.direction == FlexDirection::Row;
             let (main_size, cross_size) = if is_row {
                 (inner.w, inner.h)
             } else {
@@ -142,29 +175,29 @@ pub(crate) fn solve_fixed_box_leaf(
             let natural_main = resolve_dimension(main_dim, main_size, None).unwrap_or(Fixed::ZERO);
             let main = constrain_size(natural_main, min_main, max_main, main_size, None);
             let natural_cross =
-                if cross_dim == Dimension::Auto && parent.style.align == AlignItems::Stretch {
+                if cross_dim == Dimension::Auto && parent_style.align == AlignItems::Stretch {
                     cross_size
                 } else {
                     resolve_dimension(cross_dim, cross_size, None).unwrap_or(cross_size)
                 };
             let cross = constrain_size(natural_cross, min_cross, max_cross, cross_size, None);
-            let item_cross_offset = match parent.style.align {
+            let item_cross_offset = match parent_style.align {
                 AlignItems::FlexStart | AlignItems::Stretch => Fixed::ZERO,
                 AlignItems::FlexEnd => cross_size - cross,
                 AlignItems::Center => (cross_size - cross) / 2,
             };
             if flow_count == 1 {
                 let free_space = (main_size - main).max(Fixed::ZERO);
-                let (offset, _) = justify_spacing(parent.style.justify, free_space, 1);
+                let (offset, _) = justify_spacing(parent_style.justify, free_space, 1);
                 if is_row {
                     (inner.x + offset, inner.y + item_cross_offset, main, cross)
                 } else {
                     (inner.x + item_cross_offset, inner.y + offset, cross, main)
                 }
             } else if is_row {
-                (child.rect.x, inner.y + item_cross_offset, main, cross)
+                (child_rect.x, inner.y + item_cross_offset, main, cross)
             } else {
-                (inner.x + item_cross_offset, child.rect.y, cross, main)
+                (inner.x + item_cross_offset, child_rect.y, cross, main)
             }
         }
     };
@@ -178,30 +211,29 @@ pub(crate) fn solve_fixed_box_leaf(
     })
 }
 
-/// Synchronize `COMPRESSIBLE_WIDTH` and `min_content_width` on a leaf node after
-/// an in-place intrinsic-width update, matching `measure_node` bit-for-bit.
-pub(crate) fn sync_leaf_compressible_width(node: &mut LayoutNode) {
-    debug_assert!(node.children.is_empty());
-    node.min_content_width = Fixed::ZERO;
-    let mut compressible = false;
-    if node.flags.contains(LayoutFlags::CLAMP_AUTO_WIDTH)
-        && node.style.width == Dimension::Auto
-        && let Some(intrinsic_w) = node.intrinsic_width()
+/// Compute `(compressible, min_content_width)` for a leaf node, matching `measure_node` bit-for-bit.
+#[inline]
+pub(super) fn compute_compressible_width_leaf(
+    style: &LayoutStyle,
+    flags: LayoutFlags,
+    intrinsic_w: Option<Fixed>,
+) -> (bool, Fixed) {
+    if flags.contains(LayoutFlags::CLAMP_AUTO_WIDTH)
+        && style.width == Dimension::Auto
+        && let Some(intrinsic_w) = intrinsic_w
     {
         let preferred_w = static_child_extent(
-            node.style.width,
-            node.style.min_width,
-            node.style.max_width,
+            style.width,
+            style.min_width,
+            style.max_width,
             Some(intrinsic_w),
         );
-        let floor_w = static_min_bound(node.style.min_width, Some(intrinsic_w));
+        let floor_w = static_min_bound(style.min_width, Some(intrinsic_w));
         if floor_w < preferred_w {
-            compressible = true;
-            node.min_content_width = floor_w;
+            return (true, floor_w);
         }
     }
-    node.flags
-        .set(LayoutFlags::COMPRESSIBLE_WIDTH, compressible);
+    (false, Fixed::ZERO)
 }
 
 /// Recompute a single intrinsic-sized flow leaf's rectangle inside an already
@@ -211,6 +243,7 @@ pub(crate) fn sync_leaf_compressible_width(node: &mut LayoutNode) {
 /// to `(intrinsic_w, intrinsic_h)` is guaranteed to leave the parent's bounds
 /// unchanged, match `compute_layout` bit-for-bit, and (when `depends_w`) avoid
 /// width clamping that would invalidate the unconstrained measurement.
+#[cfg(any(test, kani))]
 pub(crate) fn solve_fixed_box_intrinsic_leaf(
     parent: &LayoutNode,
     child_index: usize,
@@ -222,15 +255,7 @@ pub(crate) fn solve_fixed_box_intrinsic_leaf(
     if !child.children.is_empty() || parent.flags.contains(LayoutFlags::SCROLLS_X) {
         return None;
     }
-    let is_fixed_dim = |d: Dimension| matches!(d, Dimension::Px(_) | Dimension::Percent(_));
-    if !is_fixed_dim(parent.style.width)
-        || !is_fixed_dim(parent.style.height)
-        || parent.style.min_width == Dimension::Content
-        || parent.style.max_width == Dimension::Content
-        || parent.style.min_height == Dimension::Content
-        || parent.style.max_height == Dimension::Content
-        || parent.style.wrap != FlexWrap::NoWrap
-    {
+    if !fixed_box_parent_eligible(&parent.style) || parent.style.wrap != FlexWrap::NoWrap {
         return None;
     }
     let style = child.style;
@@ -251,23 +276,42 @@ pub(crate) fn solve_fixed_box_intrinsic_leaf(
         return None;
     }
 
-    let inner = parent.content_rect();
+    compute_fixed_box_intrinsic_leaf_rect(
+        &parent.style,
+        parent.content_rect(),
+        &style,
+        child.intrinsic_width(),
+        intrinsic_w,
+        intrinsic_h,
+        depends_w,
+    )
+}
+
+pub(super) fn compute_fixed_box_intrinsic_leaf_rect(
+    parent_style: &LayoutStyle,
+    inner: Rect,
+    style: &LayoutStyle,
+    existing_intrinsic_w: Option<Fixed>,
+    intrinsic_w: Fixed,
+    intrinsic_h: Fixed,
+    depends_w: bool,
+) -> Option<Rect> {
     if depends_w && intrinsic_w > inner.w {
         return None;
     }
     let w_hint = if depends_w {
         Some(intrinsic_w)
     } else {
-        child.intrinsic_width()
+        existing_intrinsic_w
     };
     let h_hint = Some(intrinsic_h);
 
-    let (x, y, w, h) = match parent.style.direction {
+    let (x, y, w, h) = match parent_style.direction {
         FlexDirection::Stack => {
             let fill_x =
-                style.width == Dimension::Auto && parent.style.align == AlignItems::Stretch;
+                style.width == Dimension::Auto && parent_style.align == AlignItems::Stretch;
             let fill_y =
-                style.height == Dimension::Auto && parent.style.align == AlignItems::Stretch;
+                style.height == Dimension::Auto && parent_style.align == AlignItems::Stretch;
             let natural_w = if fill_x {
                 inner.w
             } else {
@@ -287,7 +331,7 @@ pub(crate) fn solve_fixed_box_intrinsic_leaf(
                 inner.h,
                 h_hint,
             );
-            let offset_x = match parent.style.justify {
+            let offset_x = match parent_style.justify {
                 JustifyContent::Center => (inner.w - child_w) / 2,
                 JustifyContent::FlexEnd => inner.w - child_w,
                 JustifyContent::FlexStart
@@ -295,7 +339,7 @@ pub(crate) fn solve_fixed_box_intrinsic_leaf(
                 | JustifyContent::SpaceAround
                 | JustifyContent::SpaceEvenly => Fixed::ZERO,
             };
-            let offset_y = match parent.style.align {
+            let offset_y = match parent_style.align {
                 AlignItems::Center => (inner.h - child_h) / 2,
                 AlignItems::FlexEnd => inner.h - child_h,
                 AlignItems::FlexStart | AlignItems::Stretch => Fixed::ZERO,
@@ -303,7 +347,7 @@ pub(crate) fn solve_fixed_box_intrinsic_leaf(
             (inner.x + offset_x, inner.y + offset_y, child_w, child_h)
         }
         FlexDirection::Row | FlexDirection::Column => {
-            let is_row = parent.style.direction == FlexDirection::Row;
+            let is_row = parent_style.direction == FlexDirection::Row;
             let (main_size, cross_size) = if is_row {
                 (inner.w, inner.h)
             } else {
@@ -345,7 +389,7 @@ pub(crate) fn solve_fixed_box_intrinsic_leaf(
                 resolve_dimension(main_dim, main_size, main_hint).unwrap_or(Fixed::ZERO);
             let main = constrain_size(natural_main, min_main, max_main, main_size, main_hint);
             let stretch_cross =
-                cross_dim == Dimension::Auto && parent.style.align == AlignItems::Stretch;
+                cross_dim == Dimension::Auto && parent_style.align == AlignItems::Stretch;
             let natural_cross = if stretch_cross {
                 cross_size
             } else {
@@ -353,8 +397,8 @@ pub(crate) fn solve_fixed_box_intrinsic_leaf(
             };
             let cross = constrain_size(natural_cross, min_cross, max_cross, cross_size, cross_hint);
             let free_space = (main_size - main).max(Fixed::ZERO);
-            let (offset, _) = justify_spacing(parent.style.justify, free_space, 1);
-            let item_cross_offset = align_offset(parent.style.align, cross_size, cross);
+            let (offset, _) = justify_spacing(parent_style.justify, free_space, 1);
+            let item_cross_offset = align_offset(parent_style.align, cross_size, cross);
             if is_row {
                 (inner.x + offset, inner.y + item_cross_offset, main, cross)
             } else {
@@ -396,23 +440,9 @@ fn measure_node(node: &mut LayoutNode, reset_wrap_hints: bool) {
     }
 
     if node.children.is_empty() {
-        let mut compressible = false;
-        if node.flags.contains(LayoutFlags::CLAMP_AUTO_WIDTH)
-            && node.style.width == Dimension::Auto
-            && let Some(intrinsic_w) = node.intrinsic_width()
-        {
-            let preferred_w = static_child_extent(
-                node.style.width,
-                node.style.min_width,
-                node.style.max_width,
-                Some(intrinsic_w),
-            );
-            let floor_w = static_min_bound(node.style.min_width, Some(intrinsic_w));
-            if floor_w < preferred_w {
-                compressible = true;
-                node.min_content_width = floor_w;
-            }
-        }
+        let (compressible, floor_w) =
+            compute_compressible_width_leaf(&node.style, node.flags, node.intrinsic_width());
+        node.min_content_width = floor_w;
         node.flags
             .set(LayoutFlags::COMPRESSIBLE_WIDTH, compressible);
         return;
@@ -587,21 +617,29 @@ fn measure_node(node: &mut LayoutNode, reset_wrap_hints: bool) {
 }
 
 fn static_wrap_main_bound(node: &LayoutNode, is_row: bool, pad_main: Fixed) -> Option<Fixed> {
+    static_wrap_main_bound_style(&node.style, is_row, pad_main)
+}
+
+pub(super) fn static_wrap_main_bound_style(
+    style: &LayoutStyle,
+    is_row: bool,
+    pad_main: Fixed,
+) -> Option<Fixed> {
     let (pad_start, pad_end, main_dim, min_dim, max_dim) = if is_row {
         (
-            node.style.padding.left,
-            node.style.padding.right,
-            node.style.width,
-            node.style.min_width,
-            node.style.max_width,
+            style.padding.left,
+            style.padding.right,
+            style.width,
+            style.min_width,
+            style.max_width,
         )
     } else {
         (
-            node.style.padding.top,
-            node.style.padding.bottom,
-            node.style.height,
-            node.style.min_height,
-            node.style.max_height,
+            style.padding.top,
+            style.padding.bottom,
+            style.height,
+            style.min_height,
+            style.max_height,
         )
     };
     if matches!(pad_start, Dimension::Percent(_)) || matches!(pad_end, Dimension::Percent(_)) {
@@ -677,43 +715,49 @@ fn measure_wrapped_cross(node: &LayoutNode, is_row: bool, main_size: Fixed) -> F
 }
 
 fn child_measured_cross_for_wrap(child: &LayoutNode, is_row: bool) -> Fixed {
+    child_measured_cross_for_wrap_style(
+        &child.style,
+        child.flags,
+        child.measured_width(),
+        child.measured_height(),
+        is_row,
+    )
+}
+
+pub(super) fn child_measured_cross_for_wrap_style(
+    style: &LayoutStyle,
+    flags: LayoutFlags,
+    measured_w: Option<Fixed>,
+    measured_h: Option<Fixed>,
+    is_row: bool,
+) -> Fixed {
     if is_row {
         let child_flex_y =
-            child.style.height == Dimension::Auto && child.flags.contains(LayoutFlags::FLEX_HEIGHT);
+            style.height == Dimension::Auto && flags.contains(LayoutFlags::FLEX_HEIGHT);
         if child_flex_y {
-            static_min_bound(child.style.min_height, child.measured_height())
+            static_min_bound(style.min_height, measured_h)
         } else {
-            static_child_extent(
-                child.style.height,
-                child.style.min_height,
-                child.style.max_height,
-                child.measured_height(),
-            )
+            static_child_extent(style.height, style.min_height, style.max_height, measured_h)
         }
     } else {
         let child_flex_x =
-            child.style.width == Dimension::Auto && child.flags.contains(LayoutFlags::FLEX_WIDTH);
+            style.width == Dimension::Auto && flags.contains(LayoutFlags::FLEX_WIDTH);
         if child_flex_x {
-            static_min_bound(child.style.min_width, child.measured_width())
+            static_min_bound(style.min_width, measured_w)
         } else {
-            static_child_extent(
-                child.style.width,
-                child.style.min_width,
-                child.style.max_width,
-                child.measured_width(),
-            )
+            static_child_extent(style.width, style.min_width, style.max_width, measured_w)
         }
     }
 }
 
-fn static_px(dim: Dimension) -> Fixed {
+pub(super) fn static_px(dim: Dimension) -> Fixed {
     match dim {
         Dimension::Px(v) => v.max(Fixed::ZERO),
         _ => Fixed::ZERO,
     }
 }
 
-fn static_min_bound(min: Dimension, measured: Option<Fixed>) -> Fixed {
+pub(super) fn static_min_bound(min: Dimension, measured: Option<Fixed>) -> Fixed {
     match min {
         Dimension::Px(v) => v.max(Fixed::ZERO),
         Dimension::Content => measured.unwrap_or(Fixed::ZERO).max(Fixed::ZERO),
@@ -721,7 +765,7 @@ fn static_min_bound(min: Dimension, measured: Option<Fixed>) -> Fixed {
     }
 }
 
-fn static_child_extent(
+pub(super) fn static_child_extent(
     dim: Dimension,
     min: Dimension,
     max: Dimension,
@@ -924,34 +968,34 @@ fn compute_node(
 }
 
 #[derive(Clone, Copy)]
-struct FlexAxis {
-    is_row: bool,
-    main_size: Fixed,
-    cross_size: Fixed,
-    main_gap: Fixed,
-    should_wrap: bool,
-    scrolls_x: bool,
+pub(super) struct FlexAxis {
+    pub(super) is_row: bool,
+    pub(super) main_size: Fixed,
+    pub(super) cross_size: Fixed,
+    pub(super) main_gap: Fixed,
+    pub(super) should_wrap: bool,
+    pub(super) scrolls_x: bool,
 }
 
 #[derive(Clone, Copy)]
-struct Line {
-    start: usize,
-    end: usize,
-    item_count: usize,
-    natural_cross: Fixed,
+pub(super) struct Line {
+    pub(super) start: usize,
+    pub(super) end: usize,
+    pub(super) item_count: usize,
+    pub(super) natural_cross: Fixed,
 }
 
 #[derive(Clone, Copy)]
-struct LineLayout {
-    inner_x: Fixed,
-    inner_y: Fixed,
-    axis: FlexAxis,
-    line_cross: Fixed,
-    line_offset: Fixed,
-    justify: JustifyContent,
-    align: AlignItems,
-    item_count: usize,
-    single_line: bool,
+pub(super) struct LineLayout {
+    pub(super) inner_x: Fixed,
+    pub(super) inner_y: Fixed,
+    pub(super) axis: FlexAxis,
+    pub(super) line_cross: Fixed,
+    pub(super) line_offset: Fixed,
+    pub(super) justify: JustifyContent,
+    pub(super) align: AlignItems,
+    pub(super) item_count: usize,
+    pub(super) single_line: bool,
 }
 
 fn next_line(children: &[LayoutNode], cursor: usize, axis: FlexAxis) -> Option<Line> {
@@ -1002,29 +1046,31 @@ pub(super) fn layout_absolute(
     compute_node(child, abs_x, abs_y, abs_w, abs_h, false)
 }
 
-pub(super) fn layout_absolute_leaf(child: &mut LayoutNode, x: Fixed, y: Fixed, w: Fixed, h: Fixed) {
-    debug_assert!(child.children.is_empty());
-    let (abs_x, abs_y, abs_w, abs_h) = resolve_absolute_box(child, x, y, w, h);
-    let final_w = constrain_size(
-        abs_w,
-        child.style.min_width,
-        child.style.max_width,
-        abs_w,
-        child.intrinsic_width(),
-    );
+pub(super) fn layout_absolute_leaf_rect(
+    style: &LayoutStyle,
+    intrinsic_w: Option<Fixed>,
+    intrinsic_h: Option<Fixed>,
+    x: Fixed,
+    y: Fixed,
+    w: Fixed,
+    h: Fixed,
+) -> Rect {
+    let (abs_x, abs_y, abs_w, abs_h) =
+        resolve_absolute_box_style(style, intrinsic_w, intrinsic_h, x, y, w, h);
+    let final_w = constrain_size(abs_w, style.min_width, style.max_width, abs_w, intrinsic_w);
     let final_h = constrain_size(
         abs_h,
-        child.style.min_height,
-        child.style.max_height,
+        style.min_height,
+        style.max_height,
         abs_h,
-        child.intrinsic_height(),
+        intrinsic_h,
     );
-    child.rect = Rect {
+    Rect {
         x: abs_x,
         y: abs_y,
         w: final_w,
         h: final_h,
-    };
+    }
 }
 
 fn resolve_absolute_box(
@@ -1034,29 +1080,59 @@ fn resolve_absolute_box(
     w: Fixed,
     h: Fixed,
 ) -> (Fixed, Fixed, Fixed, Fixed) {
-    let abs_x = x + child.style.left.resolve(w).unwrap_or(Fixed::ZERO);
-    let abs_y = y + child.style.top.resolve(h).unwrap_or(Fixed::ZERO);
-    let abs_w = constrain_size(
-        resolve_dimension(child.style.width, w, child.intrinsic_width()).unwrap_or(Fixed::ZERO),
-        child.style.min_width,
-        child.style.max_width,
-        w,
+    resolve_absolute_box_style(
+        &child.style,
         child.intrinsic_width(),
+        child.intrinsic_height(),
+        x,
+        y,
+        w,
+        h,
+    )
+}
+
+pub(super) fn resolve_absolute_box_style(
+    style: &LayoutStyle,
+    intrinsic_w: Option<Fixed>,
+    intrinsic_h: Option<Fixed>,
+    x: Fixed,
+    y: Fixed,
+    w: Fixed,
+    h: Fixed,
+) -> (Fixed, Fixed, Fixed, Fixed) {
+    let abs_x = x + style.left.resolve(w).unwrap_or(Fixed::ZERO);
+    let abs_y = y + style.top.resolve(h).unwrap_or(Fixed::ZERO);
+    let abs_w = constrain_size(
+        resolve_dimension(style.width, w, intrinsic_w).unwrap_or(Fixed::ZERO),
+        style.min_width,
+        style.max_width,
+        w,
+        intrinsic_w,
     );
     let abs_h = constrain_size(
-        resolve_dimension(child.style.height, h, child.intrinsic_height()).unwrap_or(Fixed::ZERO),
-        child.style.min_height,
-        child.style.max_height,
+        resolve_dimension(style.height, h, intrinsic_h).unwrap_or(Fixed::ZERO),
+        style.min_height,
+        style.max_height,
         h,
-        child.intrinsic_height(),
+        intrinsic_h,
     );
     (abs_x, abs_y, abs_w, abs_h)
 }
 
 #[inline]
 fn clamp_compressible_width(child: &LayoutNode, natural_w: Fixed, avail_w: Fixed) -> Fixed {
-    if child.flags.contains(LayoutFlags::COMPRESSIBLE_WIDTH) {
-        let floor = child.min_content_width.min(natural_w);
+    clamp_compressible_width_flags(child.flags, child.min_content_width, natural_w, avail_w)
+}
+
+#[inline]
+pub(super) fn clamp_compressible_width_flags(
+    flags: LayoutFlags,
+    min_content_width: Fixed,
+    natural_w: Fixed,
+    avail_w: Fixed,
+) -> Fixed {
+    if flags.contains(LayoutFlags::COMPRESSIBLE_WIDTH) {
+        let floor = min_content_width.min(natural_w);
         natural_w.min(avail_w.max(floor))
     } else {
         natural_w
@@ -1228,7 +1304,7 @@ fn layout_line(children: &mut [LayoutNode], layout: LineLayout) -> bool {
     wrap_changed
 }
 
-fn align_offset(align: AlignItems, line_cross: Fixed, item_cross: Fixed) -> Fixed {
+pub(super) fn align_offset(align: AlignItems, line_cross: Fixed, item_cross: Fixed) -> Fixed {
     let mode = match align {
         AlignItems::FlexStart => AlignMode::FlexStart,
         AlignItems::FlexEnd => AlignMode::FlexEnd,
@@ -1242,7 +1318,7 @@ fn align_offset(align: AlignItems, line_cross: Fixed, item_cross: Fixed) -> Fixe
     ))
 }
 
-fn justify_spacing(
+pub(super) fn justify_spacing(
     justify: JustifyContent,
     free_space: Fixed,
     item_count: usize,
@@ -1370,14 +1446,14 @@ fn base_main_size(child: &LayoutNode, is_row: bool, main_size: Fixed, flex_unit:
 }
 
 #[derive(Clone, Copy, Default)]
-struct ShrinkPlan {
-    active_weight: Fixed,
-    active_reduction: Fixed,
-    all_frozen: bool,
+pub(super) struct ShrinkPlan {
+    pub(super) active_weight: Fixed,
+    pub(super) active_reduction: Fixed,
+    pub(super) all_frozen: bool,
 }
 
 impl ShrinkPlan {
-    fn cursor(self) -> ShrinkCursor {
+    pub(super) fn cursor(self) -> ShrinkCursor {
         ShrinkCursor {
             plan: self,
             remaining_weight: self.active_weight,
@@ -1386,22 +1462,38 @@ impl ShrinkPlan {
     }
 }
 
-struct ShrinkCursor {
+pub(super) struct ShrinkCursor {
     plan: ShrinkPlan,
     remaining_weight: Fixed,
     remaining_reduction: Fixed,
 }
 
 fn shrink_params(child: &LayoutNode, axis: FlexAxis) -> (Fixed, Fixed) {
-    let (style_min, _) = main_bounds(child, axis.is_row, axis.main_size);
-    let authored = child.style.shrink.max(Fixed::ZERO);
+    shrink_params_style(
+        &child.style,
+        child.flags,
+        child.measured_width(),
+        child.measured_height(),
+        child.min_content_width,
+        axis,
+    )
+}
+
+pub(super) fn shrink_params_style(
+    style: &LayoutStyle,
+    flags: LayoutFlags,
+    measured_w: Option<Fixed>,
+    measured_h: Option<Fixed>,
+    min_content_width: Fixed,
+    axis: FlexAxis,
+) -> (Fixed, Fixed) {
+    let (style_min, _) =
+        main_bounds_style(style, measured_w, measured_h, axis.is_row, axis.main_size);
+    let authored = style.shrink.max(Fixed::ZERO);
     if authored > Fixed::ZERO {
         (authored, style_min)
-    } else if axis.is_row
-        && !axis.scrolls_x
-        && child.flags.contains(LayoutFlags::COMPRESSIBLE_WIDTH)
-    {
-        (Fixed::ONE, style_min.max(child.min_content_width))
+    } else if axis.is_row && !axis.scrolls_x && flags.contains(LayoutFlags::COMPRESSIBLE_WIDTH) {
+        (Fixed::ONE, style_min.max(min_content_width))
     } else {
         (Fixed::ZERO, style_min)
     }
@@ -1409,7 +1501,36 @@ fn shrink_params(child: &LayoutNode, axis: FlexAxis) -> (Fixed, Fixed) {
 
 impl ShrinkCursor {
     fn apply(&mut self, child: &LayoutNode, axis: FlexAxis, base: Fixed) -> Fixed {
-        let (factor, min) = shrink_params(child, axis);
+        self.apply_style(
+            &child.style,
+            child.flags,
+            child.measured_width(),
+            child.measured_height(),
+            child.min_content_width,
+            axis,
+            base,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn apply_style(
+        &mut self,
+        style: &LayoutStyle,
+        flags: LayoutFlags,
+        measured_w: Option<Fixed>,
+        measured_h: Option<Fixed>,
+        min_content_width: Fixed,
+        axis: FlexAxis,
+        base: Fixed,
+    ) -> Fixed {
+        let (factor, min) = shrink_params_style(
+            style,
+            flags,
+            measured_w,
+            measured_h,
+            min_content_width,
+            axis,
+        );
         if factor <= Fixed::ZERO || base <= min {
             return base;
         }
@@ -1447,8 +1568,10 @@ impl ShrinkCursor {
             .min(reducible);
         self.remaining_weight -= weight;
         self.remaining_reduction -= reduction;
-        constrain_main(
-            child,
+        constrain_main_style(
+            style,
+            measured_w,
+            measured_h,
             axis.is_row,
             (base - reduction).max(min),
             axis.main_size,
@@ -1773,21 +1896,21 @@ fn resolve_flex_unit_large(
 }
 
 fn effective_grow(child: &LayoutNode, is_row: bool) -> Fixed {
-    let dimension = if is_row {
-        child.style.width
-    } else {
-        child.style.height
-    };
+    effective_grow_style(&child.style, child.flags, is_row)
+}
+
+pub(super) fn effective_grow_style(style: &LayoutStyle, flags: LayoutFlags, is_row: bool) -> Fixed {
+    let dimension = if is_row { style.width } else { style.height };
     if dimension != Dimension::Auto {
         return Fixed::ZERO;
     }
-    if child.style.grow > Fixed::ZERO {
-        return child.style.grow;
+    if style.grow > Fixed::ZERO {
+        return style.grow;
     }
     let propagated = if is_row {
-        child.flags.contains(LayoutFlags::FLEX_WIDTH)
+        flags.contains(LayoutFlags::FLEX_WIDTH)
     } else {
-        child.flags.contains(LayoutFlags::FLEX_HEIGHT)
+        flags.contains(LayoutFlags::FLEX_HEIGHT)
     };
     if propagated { Fixed::ONE } else { Fixed::ZERO }
 }
@@ -1797,49 +1920,83 @@ fn flexible(child: &LayoutNode, is_row: bool) -> bool {
 }
 
 fn natural_main_size(child: &LayoutNode, is_row: bool, main_size: Fixed) -> Option<Fixed> {
+    natural_main_size_style(
+        &child.style,
+        child.measured_width(),
+        child.measured_height(),
+        is_row,
+        main_size,
+    )
+}
+
+pub(super) fn natural_main_size_style(
+    style: &LayoutStyle,
+    measured_w: Option<Fixed>,
+    measured_h: Option<Fixed>,
+    is_row: bool,
+    main_size: Fixed,
+) -> Option<Fixed> {
     let (dimension, measured) = if is_row {
-        (child.style.width, child.measured_width())
+        (style.width, measured_w)
     } else {
-        (child.style.height, child.measured_height())
+        (style.height, measured_h)
     };
     resolve_dimension(dimension, main_size, measured)
 }
 
 fn constrain_main(child: &LayoutNode, is_row: bool, size: Fixed, parent: Fixed) -> Fixed {
+    constrain_main_style(
+        &child.style,
+        child.measured_width(),
+        child.measured_height(),
+        is_row,
+        size,
+        parent,
+    )
+}
+
+pub(super) fn constrain_main_style(
+    style: &LayoutStyle,
+    measured_w: Option<Fixed>,
+    measured_h: Option<Fixed>,
+    is_row: bool,
+    size: Fixed,
+    parent: Fixed,
+) -> Fixed {
     let (min, max, measured) = if is_row {
-        (
-            child.style.min_width,
-            child.style.max_width,
-            child.measured_width(),
-        )
+        (style.min_width, style.max_width, measured_w)
     } else {
-        (
-            child.style.min_height,
-            child.style.max_height,
-            child.measured_height(),
-        )
+        (style.min_height, style.max_height, measured_h)
     };
     constrain_size(size, min, max, parent, measured)
 }
 
 fn main_bounds(child: &LayoutNode, is_row: bool, parent: Fixed) -> (Fixed, Option<Fixed>) {
+    main_bounds_style(
+        &child.style,
+        child.measured_width(),
+        child.measured_height(),
+        is_row,
+        parent,
+    )
+}
+
+pub(super) fn main_bounds_style(
+    style: &LayoutStyle,
+    measured_w: Option<Fixed>,
+    measured_h: Option<Fixed>,
+    is_row: bool,
+    parent: Fixed,
+) -> (Fixed, Option<Fixed>) {
     let (min, max, measured) = if is_row {
-        (
-            child.style.min_width,
-            child.style.max_width,
-            child.measured_width(),
-        )
+        (style.min_width, style.max_width, measured_w)
     } else {
-        (
-            child.style.min_height,
-            child.style.max_height,
-            child.measured_height(),
-        )
+        (style.min_height, style.max_height, measured_h)
     };
     constraint_bounds(min, max, parent, measured)
 }
 
-fn constrain_size(
+pub(super) fn constrain_size(
     size: Fixed,
     min: Dimension,
     max: Dimension,
@@ -1851,7 +2008,7 @@ fn constrain_size(
     Fixed::from_bits(math::constrain_bits(size.to_bits(), min_bits, max_bits))
 }
 
-fn constraint_bounds(
+pub(super) fn constraint_bounds(
     min: Dimension,
     max: Dimension,
     parent: Fixed,
@@ -1875,7 +2032,7 @@ fn resolve_constraint(
     }
 }
 
-fn resolve_dimension(
+pub(super) fn resolve_dimension(
     dimension: Dimension,
     parent: Fixed,
     intrinsic: Option<Fixed>,

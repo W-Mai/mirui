@@ -1,8 +1,8 @@
 use core::mem::ManuallyDrop;
 
-use super::{Entry, LayoutNode, LayoutPaths, find_mut};
+use super::{Entry, LayoutPaths, SnapshotTree, find_index};
 use crate::ecs::Entity;
-use crate::ui::layout::LayoutStyle;
+use crate::ui::layout::{LayoutStyle, SnapshotNode};
 
 fn entity(id: u32) -> Entity {
     Entity { id, generation: 0 }
@@ -11,12 +11,15 @@ fn entity(id: u32) -> Entity {
 #[kani::proof]
 #[kani::unwind(2)]
 fn proof_layout_paths_prepare_enforces_sparse_budget() {
-    let mut root = ManuallyDrop::new(LayoutNode::new(LayoutStyle::default()));
-    root.entity = Some(entity(0));
+    let mut nodes = alloc::vec::Vec::with_capacity(1);
+    let mut root = SnapshotNode::new(entity(0), &LayoutStyle::default());
+    root.first_child = 1;
+    nodes.push(root);
+    let tree = ManuallyDrop::new(SnapshotTree::from_nodes(nodes));
 
     let want_root: bool = kani::any();
-    let nodes: usize = kani::any();
-    kani::assume(nodes <= 3);
+    let node_count: usize = kani::any();
+    kani::assume(node_count <= 3);
 
     let mut paths = LayoutPaths {
         entries: alloc::vec::Vec::with_capacity(4),
@@ -24,19 +27,20 @@ fn proof_layout_paths_prepare_enforces_sparse_budget() {
         prepared: None,
         sparse: false,
     };
-    paths.prepare(&root, nodes, [1, 2, 3], |e| want_root && e == entity(0));
+    paths.prepare(&tree, node_count, [1, 2, 3], |e| {
+        want_root && e == entity(0)
+    });
 
     if let Some(selected) = paths.selected() {
         assert!(!paths.entries.is_empty());
-        assert!(paths.entries.len() + paths.steps.len() < nodes);
+        assert!(paths.entries.len() + paths.steps.len() < node_count);
         assert_eq!(selected.contains(entity(0)), want_root);
         assert!(!selected.contains(entity(1)));
     } else {
         assert!(paths.entries.is_empty());
         assert!(paths.steps.is_empty());
-        assert!(!want_root || nodes <= 1);
+        assert!(!want_root || node_count <= 1);
     }
-    // Cached preparation key prevents repeated rebuilds on identical keys.
     let Some(cached) = paths.prepared else {
         unreachable!("prepare always records the key");
     };
@@ -44,24 +48,28 @@ fn proof_layout_paths_prepare_enforces_sparse_budget() {
 }
 
 #[kani::proof]
-#[kani::unwind(3)]
-fn proof_layout_paths_node_mut_matches_dfs_and_rejects_stale() {
-    let mut c0 = LayoutNode::new(LayoutStyle::default());
-    c0.entity = Some(entity(1));
-    let mut c1 = LayoutNode::new(LayoutStyle::default());
-    c1.entity = Some(entity(2));
+#[kani::unwind(4)]
+fn proof_layout_paths_node_index_matches_dfs_and_rejects_stale() {
+    let style = LayoutStyle::default();
+    let mut root = SnapshotNode::new(entity(0), &style);
+    root.first_child = 1;
+    root.child_count = 2;
+    let mut c0 = SnapshotNode::new(entity(1), &style);
+    c0.first_child = 3;
+    let mut c1 = SnapshotNode::new(entity(2), &style);
+    c1.first_child = 3;
 
-    let mut root = ManuallyDrop::new(LayoutNode::new(LayoutStyle::default()));
-    root.entity = Some(entity(0));
-    root.children = alloc::vec::Vec::with_capacity(2);
-    root.children.push(c0);
-    root.children.push(c1);
+    let mut nodes = alloc::vec::Vec::with_capacity(3);
+    nodes.push(root);
+    nodes.push(c0);
+    nodes.push(c1);
+    let tree = ManuallyDrop::new(SnapshotTree::from_nodes(nodes));
 
     let sparse: bool = kani::any();
     let cached_id: u32 = kani::any();
     kani::assume(cached_id < 3);
     let step_idx: usize = kani::any();
-    kani::assume(step_idx < 3); // Includes out-of-bounds step 2 to prove panic-freedom.
+    kani::assume(step_idx < 3);
 
     let mut entries = alloc::vec::Vec::with_capacity(1);
     let mut steps = alloc::vec::Vec::with_capacity(1);
@@ -90,12 +98,9 @@ fn proof_layout_paths_node_mut_matches_dfs_and_rejects_stale() {
     kani::assume(probe_id < 4);
     let probe = entity(probe_id);
 
-    let fast = paths.node_mut(&mut root, probe).map(|n| n.entity);
-    let slow = find_mut(&mut root, probe).map(|n| n.entity);
+    let fast = paths.node_index(&tree, probe).map(|i| tree.node(i).entity);
+    let slow = find_index(&tree, SnapshotTree::ROOT, probe).map(|i| tree.node(i).entity);
 
-    // When the cached path points to the real slot (or cache misses / is non-sparse),
-    // `node_mut` matches `find_mut` identically; when a cached path is stale/OOB,
-    // `node_mut` safely returns `None` rather than panicking or returning the wrong entity.
     let valid_cache = !sparse
         || probe_id != cached_id
         || cached_id == 0

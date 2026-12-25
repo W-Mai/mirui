@@ -1,9 +1,21 @@
 use core::mem::ManuallyDrop;
 
-use super::{LayoutNode, Position, SolveScope, flex};
+use super::{Position, SnapshotNode, SnapshotTree, SolveScope, StyleLookup, snapshot_flex};
 use crate::ecs::Entity;
 use crate::types::{Dimension, Fixed, Rect};
-use crate::ui::layout::LayoutStyle;
+use crate::ui::layout::{LayoutNode, LayoutStyle, ResolvedStyle, flex};
+
+struct SingleStyle {
+    entity: Entity,
+    style: LayoutStyle,
+}
+
+impl StyleLookup for SingleStyle {
+    fn style(&self, entity: Entity) -> ResolvedStyle<'_> {
+        let _ = entity;
+        ResolvedStyle::Ref(&self.style)
+    }
+}
 
 fn any_u8_px(min_px: u8, max_px: u8) -> Fixed {
     let v: u8 = kani::any();
@@ -37,28 +49,27 @@ fn proof_solve_scope_state_machine_degrades_conservatively() {
     style.width = Dimension::Px(Fixed::from_int(10));
     style.height = Dimension::Px(Fixed::from_int(10));
 
-    let mut leaf = ManuallyDrop::new(LayoutNode::new(style));
-    leaf.entity = Some(e0);
+    let leaf = SnapshotNode::new(e0, &style);
 
     // Non-absolute previous state must always degrade to Full.
     let mut scope = SolveScope::Unchanged;
-    scope.observe(&leaf, false);
+    scope.observe(&leaf, &style, false);
     assert_eq!(scope, SolveScope::Full);
 
-    // Missing entity must always degrade to Full.
-    let anon = ManuallyDrop::new(LayoutNode::new(style));
+    // Non-leaf node must always degrade to Full.
+    let mut branch = SnapshotNode::new(e0, &style);
+    branch.child_count = 1;
     let mut scope = SolveScope::Unchanged;
-    scope.observe(&anon, true);
+    scope.observe(&branch, &style, true);
     assert_eq!(scope, SolveScope::Full);
 
     // First eligible absolute leaf selects Leaf(e0); any second observation degrades to Full.
     let mut scope = SolveScope::Unchanged;
-    scope.observe(&leaf, true);
+    scope.observe(&leaf, &style, true);
     assert_eq!(scope, SolveScope::Leaf(e0));
 
-    let mut leaf2 = ManuallyDrop::new(LayoutNode::new(style));
-    leaf2.entity = Some(e1);
-    scope.observe(&leaf2, true);
+    let leaf2 = SnapshotNode::new(e1, &style);
+    scope.observe(&leaf2, &style, true);
     assert_eq!(scope, SolveScope::Full);
 }
 
@@ -86,21 +97,28 @@ fn proof_layout_absolute_leaf_matches_layout_absolute_bit_exact() {
     let iw = any_u8_px(0, 48);
     let ih = any_u8_px(0, 48);
 
-    let make_leaf = || {
-        let mut n = LayoutNode::new(style);
-        if has_iw {
-            n.set_intrinsic_width(Some(iw));
-        }
-        if has_ih {
-            n.set_intrinsic_height_opt(Some(ih));
-        }
-        n
+    let target = Entity {
+        id: 1,
+        generation: 0,
     };
+    let mut fast = SnapshotNode::new(target, &style);
+    if has_iw {
+        fast.set_intrinsic_width(Some(iw));
+    }
+    if has_ih {
+        fast.set_intrinsic_height_opt(Some(ih));
+    }
+    let mut slow = ManuallyDrop::new(LayoutNode::new(style));
+    if has_iw {
+        slow.set_intrinsic_width(Some(iw));
+    }
+    if has_ih {
+        slow.set_intrinsic_height_opt(Some(ih));
+    }
 
-    let mut fast = ManuallyDrop::new(make_leaf());
-    let mut slow = ManuallyDrop::new(make_leaf());
-
-    flex::layout_absolute_leaf(&mut fast, origin_x, origin_y, parent_w, parent_h);
+    snapshot_flex::layout_absolute_snapshot_leaf(
+        &mut fast, &style, origin_x, origin_y, parent_w, parent_h,
+    );
     let changed = flex::layout_absolute(&mut slow, origin_x, origin_y, parent_w, parent_h);
     assert!(!changed);
     assert_eq!(fast.rect, slow.rect);
@@ -108,7 +126,7 @@ fn proof_layout_absolute_leaf_matches_layout_absolute_bit_exact() {
 }
 
 #[kani::proof]
-#[kani::unwind(2)]
+#[kani::unwind(3)]
 fn proof_solve_scope_apply_matches_layout_absolute_leaf_bit_exact() {
     let parent_w = any_u8_px(16, 128);
     let parent_h = any_u8_px(16, 128);
@@ -126,13 +144,14 @@ fn proof_solve_scope_apply_matches_layout_absolute_leaf_bit_exact() {
     next_abs.min_height = Dimension::Px(any_u8_px(0, 32));
     next_abs.max_height = Dimension::Px(any_u8_px(0, 64));
 
-    let target = Entity {
-        id: 7,
+    let root_e = Entity {
+        id: 0,
         generation: 1,
     };
-    let mut abs_node = LayoutNode::new(next_abs);
-    abs_node.entity = Some(target);
-
+    let target = Entity {
+        id: 1,
+        generation: 1,
+    };
     let parent_rect = Rect {
         x: origin_x,
         y: origin_y,
@@ -140,20 +159,30 @@ fn proof_solve_scope_apply_matches_layout_absolute_leaf_bit_exact() {
         h: parent_h,
     };
 
-    let mut fast_tree = ManuallyDrop::new(LayoutNode::new(LayoutStyle::default()));
-    fast_tree.rect = parent_rect;
-    fast_tree.children = alloc::vec::Vec::with_capacity(1);
-    fast_tree.children.push(abs_node);
+    let mut root_node = SnapshotNode::new(root_e, &LayoutStyle::default());
+    root_node.rect = parent_rect;
+    root_node.first_child = 1;
+    root_node.child_count = 1;
+    let mut abs_node = SnapshotNode::new(target, &next_abs);
+    abs_node.first_child = 2;
+
+    let mut nodes = alloc::vec::Vec::with_capacity(2);
+    nodes.push(root_node);
+    nodes.push(abs_node);
+    let mut fast_tree = ManuallyDrop::new(SnapshotTree::from_nodes(nodes));
+    let lookup = SingleStyle {
+        entity: target,
+        style: next_abs,
+    };
 
     let mut scope = SolveScope::Unchanged;
-    scope.observe(&fast_tree.children[0], true);
+    scope.observe(fast_tree.node(1), &next_abs, true);
     assert_eq!(scope, SolveScope::Leaf(target));
-    assert!(scope.apply(&mut fast_tree));
+    assert!(scope.apply(&mut fast_tree, &lookup));
 
     let mut slow_abs = ManuallyDrop::new(LayoutNode::new(next_abs));
-    slow_abs.entity = Some(target);
     let _ = flex::layout_absolute(&mut slow_abs, origin_x, origin_y, parent_w, parent_h);
 
-    assert_eq!(fast_tree.rect, parent_rect);
-    assert_eq!(fast_tree.children[0].rect, slow_abs.rect);
+    assert_eq!(fast_tree.node(0).rect, parent_rect);
+    assert_eq!(fast_tree.node(1).rect, slow_abs.rect);
 }

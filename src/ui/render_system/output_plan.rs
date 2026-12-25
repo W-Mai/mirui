@@ -309,7 +309,8 @@ impl TexturePlan {
 
     fn collect(
         &mut self,
-        node: &LayoutNode,
+        tree: &SnapshotTree,
+        node_idx: u32,
         world: &World,
         entities: &[Entity],
         index: &mut usize,
@@ -317,6 +318,9 @@ impl TexturePlan {
     ) {
         let start = *index;
         let Some(&entity) = entities.get(start) else {
+            return;
+        };
+        let Some(node) = tree.get(node_idx) else {
             return;
         };
         let capture = super::super::offscreen::config(world, entity).map(|config| {
@@ -352,8 +356,8 @@ impl TexturePlan {
             measurement_valid: false,
         });
         *index += 1;
-        for child in &node.children {
-            self.collect(child, world, entities, index, capture.or(parent));
+        for child_idx in node.child_indices() {
+            self.collect(tree, child_idx, world, entities, index, capture.or(parent));
         }
         self.nodes[start].subtree_end = *index;
         if let Some(id) = capture {
@@ -361,14 +365,16 @@ impl TexturePlan {
         }
     }
 
-    fn build(&mut self, world: &World, node: &LayoutNode, entities: &[Entity]) {
+    fn build(&mut self, world: &World, tree: &SnapshotTree, entities: &[Entity]) {
         self.damage_scan = None;
         #[cfg(feature = "perf")]
         crate::trace_span!("outputs.build_plan");
         self.graph.clear();
         self.captures.clear();
         self.nodes.clear();
-        self.collect(node, world, entities, &mut 0, None);
+        if !tree.is_empty() {
+            self.collect(tree, SnapshotTree::ROOT, world, entities, &mut 0, None);
+        }
         self.reconcile_dependencies(world, entities, true);
         self.graph.resolve();
         let blocked = (0..self.captures.len()).any(|index| self.graph.is_blocked(index));
@@ -421,7 +427,7 @@ impl TexturePlan {
         }
     }
 
-    fn refresh_structure(&mut self, world: &World, tree: &LayoutNode, entities: &[Entity]) {
+    fn refresh_structure(&mut self, world: &World, tree: &SnapshotTree, entities: &[Entity]) {
         let revision = world
             .resource::<OutputRelations>()
             .map_or(0, OutputRelations::structure_revision);
@@ -627,7 +633,8 @@ impl TexturePlan {
     fn measure_tree(
         &mut self,
         world: &World,
-        node: &LayoutNode,
+        tree: &SnapshotTree,
+        node_idx: u32,
         entities: &[Entity],
         index: &mut usize,
         owner: Option<usize>,
@@ -640,6 +647,9 @@ impl TexturePlan {
         let position = *index;
         let result = (|| {
             let Some(&entity) = entities.get(position) else {
+                return Ok(None);
+            };
+            let Some(node) = tree.get(node_idx) else {
                 return Ok(None);
             };
             let capture = self.nodes[position].capture;
@@ -685,10 +695,11 @@ impl TexturePlan {
             };
             *index += 1;
             let mut invalid = false;
-            for child in &node.children {
+            for child_idx in node.child_indices() {
                 match self.measure_tree(
                     world,
-                    child,
+                    tree,
+                    child_idx,
                     entities,
                     index,
                     owner,
@@ -720,12 +731,16 @@ impl TexturePlan {
     fn measure_inline(
         &mut self,
         world: &World,
-        node: &LayoutNode,
+        tree: &SnapshotTree,
+        node_idx: u32,
         entities: &[Entity],
         index: &mut usize,
     ) {
         let position = *index;
         let Some(&entity) = entities.get(position) else {
+            return;
+        };
+        let Some(node) = tree.get(node_idx) else {
             return;
         };
         // Captures already prepared their local measurements and workspace in dependency order.
@@ -738,15 +753,15 @@ impl TexturePlan {
             return;
         }
         *index += 1;
-        for child in &node.children {
-            self.measure_inline(world, child, entities, index);
+        for child_idx in node.child_indices() {
+            self.measure_inline(world, tree, child_idx, entities, index);
         }
     }
 
     fn measure(
         &mut self,
         world: &World,
-        tree: &LayoutNode,
+        tree: &SnapshotTree,
         entities: &[Entity],
         output_scale: Fixed,
     ) {
@@ -775,14 +790,17 @@ impl TexturePlan {
             }
             let capture = &self.captures[id];
             let previous_geometry = Self::key_geometry(&capture.key);
-            let node = node_at(tree, capture.start, &self.nodes)
+            let node_idx = tree
+                .node_at_dfs(capture.start)
                 .expect("capture belongs to the layout snapshot");
+            let node_rect = tree.node(node_idx).rect;
             let mut index = capture.start;
             let scale = capture.config.scale.max(Fixed::ONE / 8);
             let bounds = self
                 .measure_tree(
                     world,
-                    node,
+                    tree,
+                    node_idx,
                     entities,
                     &mut index,
                     Some(id),
@@ -795,7 +813,7 @@ impl TexturePlan {
                 .and_then(|bounds| match bounds {
                     Some(bounds) => geometry_translate(
                         bounds,
-                        Point::new(node.rect.x, node.rect.y),
+                        Point::new(node_rect.x, node_rect.y),
                         Point::ZERO,
                     ),
                     None => Ok(Rect::ZERO),
@@ -804,7 +822,7 @@ impl TexturePlan {
             let capture = &mut self.captures[id];
             capture.key = BufferKey::for_widget(
                 capture.entity,
-                node.rect,
+                node_rect,
                 bounds,
                 capture.config,
                 capture.key.generation,
@@ -812,13 +830,13 @@ impl TexturePlan {
             if geometry_translate(
                 capture.key.local_bounds,
                 Point::ZERO,
-                Point::new(node.rect.x, node.rect.y),
+                Point::new(node_rect.x, node_rect.y),
             )
             .is_err()
             {
                 capture.key = BufferKey::for_widget(
                     capture.entity,
-                    node.rect,
+                    node_rect,
                     Rect::ZERO,
                     capture.config,
                     capture.key.generation,
@@ -832,7 +850,9 @@ impl TexturePlan {
                 self.invalidate_source_measurements(world, entities, source);
             }
         }
-        self.measure_inline(world, tree, entities, &mut 0);
+        if !tree.is_empty() {
+            self.measure_inline(world, tree, SnapshotTree::ROOT, entities, &mut 0);
+        }
         self.root = entities.first().copied();
         self.geometry_valid = true;
         self.geometry_ready = true;
@@ -864,7 +884,7 @@ pub(in crate::ui) fn captured_paint_bounds_driver(
 
 pub(super) fn measure_for_dirty(
     world: &World,
-    tree: &LayoutNode,
+    tree: &SnapshotTree,
     entities: &[Entity],
     output_scale: Fixed,
 ) -> Option<TexturePlan> {
@@ -875,7 +895,7 @@ pub(super) fn measure_for_dirty(
 pub(in crate::ui) fn measure_for_dirty_driver(
     world: &World,
     outputs: &Outputs<WidgetTexture>,
-    tree: &LayoutNode,
+    tree: &SnapshotTree,
     entities: &[Entity],
     output_scale: Fixed,
 ) -> Option<TexturePlan> {
@@ -983,7 +1003,7 @@ fn release_idle_plan(outputs: &Outputs<WidgetTexture>) {
 #[inline]
 pub(super) fn prepare<'a>(
     world: &'a World,
-    tree: &LayoutNode,
+    tree: &SnapshotTree,
     entities: &[Entity],
     renderer: &mut dyn Renderer,
 ) -> Result<Option<PreparedTextures<'a>>, RenderError> {
@@ -999,7 +1019,7 @@ pub(super) fn prepare<'a>(
 pub(in crate::ui) fn prepare_driver<'a>(
     world: &'a World,
     outputs: &'a Outputs<WidgetTexture>,
-    tree: &LayoutNode,
+    tree: &SnapshotTree,
     entities: &[Entity],
     renderer: &mut dyn Renderer,
 ) -> Result<Option<PreparedTextures<'a>>, RenderError> {
@@ -1021,7 +1041,7 @@ pub(in crate::ui) fn prepare_driver<'a>(
 fn prepare_active<'a>(
     world: &'a World,
     outputs: &'a Outputs<WidgetTexture>,
-    tree: &LayoutNode,
+    tree: &SnapshotTree,
     entities: &[Entity],
     renderer: &mut dyn Renderer,
 ) -> Result<Option<PreparedTextures<'a>>, RenderError> {
@@ -1115,20 +1135,23 @@ fn prepare_active<'a>(
             plan.captures[id].state = CaptureState::Missing;
             continue;
         }
-        let node = node_at(tree, capture.start, &plan.nodes)
+        let node_idx = tree
+            .node_at_dfs(capture.start)
             .expect("capture belongs to the layout snapshot");
+        let node_rect = tree.node(node_idx).rect;
         let mut index = capture.start;
         let mut raster = plan
             .raster
             .take()
             .unwrap_or_else(crate::render::backends::sw::SwScratch::new);
         let result = super::prepare_offscreen(
-            node,
+            tree,
+            node_idx,
             world,
             entities,
             &mut index,
             renderer,
-            &node.rect,
+            &node_rect,
             capture.key,
             capture.entity,
             Some(plan),
@@ -1161,29 +1184,6 @@ fn prepare_active<'a>(
             Ok(Some(prepared))
         }
     }
-}
-
-fn node_at<'a>(
-    mut node: &'a LayoutNode,
-    target: usize,
-    spans: &[NodeGeometry],
-) -> Option<&'a LayoutNode> {
-    let mut index = 0;
-    while index != target {
-        index += 1;
-        node = node.children.iter().find(|_| {
-            let Some(span) = spans.get(index) else {
-                return false;
-            };
-            if target < span.subtree_end {
-                true
-            } else {
-                index = span.subtree_end;
-                false
-            }
-        })?;
-    }
-    Some(node)
 }
 
 #[cfg(test)]

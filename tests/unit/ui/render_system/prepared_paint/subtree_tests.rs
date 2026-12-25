@@ -1,17 +1,31 @@
 use super::*;
-use crate::ui::layout::{LayoutNode, LayoutStyle};
+use crate::ecs::Entity;
+use crate::ui::layout::{LayoutStyle, SnapshotNode, SnapshotTree};
+
+fn entity(id: u32) -> Entity {
+    Entity { id, generation: 0 }
+}
 
 #[test]
 fn spans_follow_structure_and_survive_paint_cache_resets() {
-    let mut root = LayoutNode::new(LayoutStyle::default());
-    let mut branch = LayoutNode::new(LayoutStyle::default());
-    branch.add_child(LayoutNode::new(LayoutStyle::default()));
-    branch.add_child(LayoutNode::new(LayoutStyle::default()));
-    root.add_child(branch);
-    root.add_child(LayoutNode::new(LayoutStyle::default()));
+    let style = LayoutStyle::default();
+    let mut n0 = SnapshotNode::new(entity(0), &style);
+    n0.first_child = 1;
+    n0.child_count = 2;
+    let mut n1 = SnapshotNode::new(entity(1), &style);
+    n1.first_child = 3;
+    n1.child_count = 2;
+    let mut n2 = SnapshotNode::new(entity(2), &style);
+    n2.first_child = 5;
+    let mut n3 = SnapshotNode::new(entity(3), &style);
+    n3.first_child = 5;
+    let mut n4 = SnapshotNode::new(entity(4), &style);
+    n4.first_child = 5;
+    let mut tree = SnapshotTree::from_nodes(alloc::vec![n0, n1, n2, n3, n4]);
+
     let mut prepared = PreparedPaint::with_capacity(5);
     prepared.resize(5, 0, 0);
-    prepared.prepare_subtrees(&root, true);
+    prepared.prepare_subtrees(&tree, true);
     assert_eq!(
         (0..5).map(|i| prepared.subtree_end(i)).collect::<Vec<_>>(),
         [Some(5), Some(4), Some(3), Some(4), Some(5)]
@@ -19,18 +33,35 @@ fn spans_follow_structure_and_survive_paint_cache_resets() {
     prepared.clear();
     prepared.resize(5, 0, 0);
     assert_eq!(prepared.subtree_end(1), Some(4));
-    root.children.swap(0, 1);
-    prepared.prepare_subtrees(&root, true);
+
+    // Swap root's two children so leaf comes first, branch (with 2 children) comes second.
+    let mut s0 = SnapshotNode::new(entity(0), &style);
+    s0.first_child = 1;
+    s0.child_count = 2;
+    let mut s1 = SnapshotNode::new(entity(2), &style);
+    s1.first_child = 3;
+    let mut s2 = SnapshotNode::new(entity(1), &style);
+    s2.first_child = 3;
+    s2.child_count = 2;
+    tree = SnapshotTree::from_nodes(alloc::vec![s0, s1, s2, n3, n4]);
+    prepared.prepare_subtrees(&tree, true);
     assert_eq!(prepared.subtree_end(1), Some(2));
     assert_eq!(prepared.subtree_end(2), Some(5));
-    root.children.remove(1);
+
+    // Remove the branch, leaving root + 1 leaf.
+    let mut r0 = SnapshotNode::new(entity(0), &style);
+    r0.first_child = 1;
+    r0.child_count = 1;
+    let mut r1 = SnapshotNode::new(entity(2), &style);
+    r1.first_child = 2;
+    tree = SnapshotTree::from_nodes(alloc::vec![r0, r1]);
     prepared.resize(2, 0, 0);
-    prepared.prepare_subtrees(&root, true);
+    prepared.prepare_subtrees(&tree, true);
     assert_eq!(prepared.subtree_end(0), Some(2));
     assert_eq!(prepared.subtree_end(2), None);
     assert_eq!(
         crate::test_support::tracked_allocations(|| {
-            prepared.prepare_subtrees(&root, false);
+            prepared.prepare_subtrees(&tree, false);
             prepared.clear_frame();
         }),
         0

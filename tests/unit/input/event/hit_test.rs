@@ -32,11 +32,12 @@ fn empty_geometry_tracks_target_installation_and_retirement_without_allocating()
     let root = world.spawn_empty();
     world.insert(root, Widget::default());
     world.insert(root, fixed_style(32, 24));
-    let mut node = LayoutNode::new(LayoutStyle::default());
-    node.entity = Some(root);
+    let mut node = crate::ui::layout::SnapshotNode::new(root, &LayoutStyle::default());
+    node.first_child = 1;
     node.rect = Rect::new(0, 0, 32, 24);
+    let tree = crate::ui::layout::SnapshotTree::from_nodes(alloc::vec![node]);
     let refresh = |world: &mut World| {
-        update_hit_test_geometry(world, root, 128, 128, &node, &[root], &|_| None);
+        update_hit_test_geometry(world, root, 128, 128, &tree, &[root], &|_| None);
     };
     refresh(&mut world);
     assert!(geometry_matches(&world, root, 128, 128));

@@ -1,6 +1,5 @@
 use alloc::vec::Vec;
 
-use crate::ecs::Entity;
 use crate::types::{Dimension, Fixed, Rect};
 
 #[mirui::native]
@@ -204,11 +203,13 @@ impl LayoutFlags {
     pub(crate) const CLAMP_AUTO_WIDTH: u16 = 1 << 2;
     pub(crate) const SCROLLS_X: u16 = 1 << 3;
     pub(crate) const COMPRESSIBLE_WIDTH: u16 = 1 << 4;
-    const HAS_INTRINSIC_WIDTH: u16 = 1 << 5;
-    const HAS_INTRINSIC_HEIGHT: u16 = 1 << 6;
-    const HAS_CONTENT_WIDTH: u16 = 1 << 7;
-    const HAS_CONTENT_HEIGHT: u16 = 1 << 8;
+    pub(crate) const HAS_INTRINSIC_WIDTH: u16 = 1 << 5;
+    pub(crate) const HAS_INTRINSIC_HEIGHT: u16 = 1 << 6;
+    pub(crate) const HAS_CONTENT_WIDTH: u16 = 1 << 7;
+    pub(crate) const HAS_CONTENT_HEIGHT: u16 = 1 << 8;
     pub(crate) const HAS_WRAP_MAIN: u16 = 1 << 9;
+    pub(crate) const WAS_ABSOLUTE: u16 = 1 << 10;
+    pub(crate) const WAS_FLEXIBLE: u16 = 1 << 11;
 
     #[inline]
     pub(crate) const fn contains(self, bit: u16) -> bool {
@@ -229,7 +230,6 @@ pub struct LayoutNode {
     pub style: LayoutStyle,
     pub children: Vec<LayoutNode>,
     pub rect: Rect,
-    pub(crate) entity: Option<Entity>,
     intrinsic_width: Fixed,
     intrinsic_height: Fixed,
     content_width: Fixed,
@@ -245,7 +245,6 @@ impl LayoutNode {
             style,
             children: Vec::new(),
             rect: Rect::ZERO,
-            entity: None,
             intrinsic_width: Fixed::ZERO,
             intrinsic_height: Fixed::ZERO,
             content_width: Fixed::ZERO,
@@ -292,6 +291,7 @@ impl LayoutNode {
         }
     }
 
+    #[cfg(kani)]
     #[inline]
     pub(crate) fn set_intrinsic_width(&mut self, value: Option<Fixed>) {
         match value {
@@ -306,6 +306,7 @@ impl LayoutNode {
         }
     }
 
+    #[cfg(kani)]
     #[inline]
     pub(crate) fn set_intrinsic_height_opt(&mut self, value: Option<Fixed>) {
         match value {
@@ -318,14 +319,6 @@ impl LayoutNode {
                 self.flags.set(LayoutFlags::HAS_INTRINSIC_HEIGHT, false);
             }
         }
-    }
-
-    #[inline]
-    pub(crate) fn clear_intrinsic(&mut self) {
-        self.intrinsic_width = Fixed::ZERO;
-        self.intrinsic_height = Fixed::ZERO;
-        self.flags.set(LayoutFlags::HAS_INTRINSIC_WIDTH, false);
-        self.flags.set(LayoutFlags::HAS_INTRINSIC_HEIGHT, false);
     }
 
     #[inline]
@@ -391,11 +384,7 @@ impl LayoutNode {
         }
     }
 
-    pub(crate) fn set_intrinsic_height(&mut self, height: Fixed) {
-        self.intrinsic_height = height;
-        self.flags.set(LayoutFlags::HAS_INTRINSIC_HEIGHT, true);
-    }
-
+    #[cfg(any(test, kani))]
     pub(crate) fn set_intrinsic_size(&mut self, width: Fixed, height: Fixed) {
         self.intrinsic_width = width;
         self.intrinsic_height = height;

@@ -64,7 +64,9 @@ fn damage_scan_reuses_only_tracked_inputs_and_resets_at_plan_boundaries() {
     plan.invalidate_changed_measurements(&world, &[entity]);
     plan.invalidate_structure();
     assert!(plan.damage_scan.is_none());
-    let tree = LayoutNode::new(LayoutStyle::default());
+    let mut root_node = crate::ui::layout::SnapshotNode::new(entity, &LayoutStyle::default());
+    root_node.first_child = 1;
+    let tree = crate::ui::layout::SnapshotTree::from_nodes(alloc::vec![root_node]);
     plan.build(&world, &tree, &[entity]);
     assert!(plan.damage_scan.is_none());
     assert!(!plan.nodes[0].measurement_valid);

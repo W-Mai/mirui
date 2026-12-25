@@ -4,12 +4,12 @@ use crate::ecs::{Entity, World};
 use crate::types::Rect;
 
 use super::{
-    layout::{LayoutNode, paths::LayoutPaths},
+    layout::{SnapshotTree, paths::LayoutPaths},
     property::PropertyChange,
 };
 
 pub(crate) struct PreparedLayout<'a> {
-    pub(crate) tree: &'a mut LayoutNode,
+    pub(crate) tree: &'a mut SnapshotTree,
     pub(crate) entities: &'a [Entity],
     pub(crate) paths: &'a LayoutPaths,
     pub(crate) viewport: Rect,

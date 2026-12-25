@@ -1,7 +1,7 @@
 use crate::ecs::{Entity, World};
 use crate::render::renderer::{RenderError, Renderer};
 use crate::types::{Fixed, Point, Rect, Transform, Transform3D};
-use crate::ui::layout::LayoutNode;
+use crate::ui::layout::SnapshotTree;
 use alloc::vec::Vec;
 
 use super::dirty::PaintCoverage;
@@ -49,7 +49,9 @@ pub use damage::{LastDirtyRegions, collect_dirty_region, collect_dirty_regions, 
 use damage::{needs_geometry_preparation, prepare_dirty_rects, quad_bbox, visible_paint_coverage};
 use damage::{resolve_widget_state, visual_bounds};
 pub use layout_snapshot::try_update_layout;
-pub(crate) use layout_snapshot::{LayoutSnapshot, prepare_input_geometry, write_computed_rects};
+pub(crate) use layout_snapshot::{
+    LayoutSnapshot, prepare_input_geometry, write_computed_rects_subtree,
+};
 #[cfg(test)]
 use layout_snapshot::{LayoutTreeChanges, refresh_layout_tree, refresh_stable_layout_tree};
 #[cfg(test)]

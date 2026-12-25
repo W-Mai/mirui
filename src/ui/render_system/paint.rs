@@ -1,7 +1,5 @@
 use super::damage::{planned_visual_bounds, resolve_widget_state};
-use super::layout_snapshot::{
-    LayoutSnapshot, build_layout_tree, collect_entities_preorder, reset_paint_preparation,
-};
+use super::layout_snapshot::{LayoutSnapshot, build_snapshot_tree, reset_paint_preparation};
 use super::{output_plan, prepared_paint, prepared_paint::PreparedPaint};
 use crate::core::reactive::PaintRequestScope;
 use crate::ecs::{Entity, World};
@@ -12,7 +10,7 @@ use crate::render::texture::Texture;
 use crate::render::{BackendTarget, PlaneLayout, TargetPlan};
 use crate::types::{Fixed, Point, Rect, Transform, Transform3D, Viewport};
 use crate::ui::geometry::transformed_clip_bounds;
-use crate::ui::layout::{LayoutNode, compute_layout};
+use crate::ui::layout::{LayoutStyleReader, SnapshotNode, SnapshotTree, compute_snapshot_layout};
 use crate::ui::theme::{ColorToken, ThemedColor};
 use crate::ui::view::{FrameRequest, PaintCtx, ViewRegistry};
 use crate::ui::{self, Outputs, Style, WidgetTexture};
@@ -179,24 +177,25 @@ pub(super) fn rects_intersect(a: &Rect, b: &Rect) -> bool {
     a.x < b.x + b.w && a.x + a.w > b.x && a.y < b.y + b.h && a.y + a.h > b.y
 }
 
-pub(crate) fn count_nodes(node: &LayoutNode) -> usize {
-    1 + node.children.iter().map(count_nodes).sum::<usize>()
+pub(crate) fn count_nodes(tree: &SnapshotTree, node_idx: u32) -> usize {
+    tree.subtree_count(node_idx)
 }
 
 fn skip_subtree(
-    node: &LayoutNode,
+    tree: &SnapshotTree,
+    node_idx: u32,
     index: &mut usize,
     preparation: Option<&PreparedPaint>,
     plan: Option<&output_plan::TexturePlan>,
 ) {
-    if node.children.is_empty() {
+    if tree.get(node_idx).is_none_or(SnapshotNode::is_leaf) {
         *index += 1;
         return;
     }
     *index = preparation
         .and_then(|prepared| prepared.subtree_end(*index))
         .or_else(|| plan.and_then(|plan| plan.subtree_end(*index)))
-        .unwrap_or_else(|| *index + count_nodes(node));
+        .unwrap_or_else(|| *index + count_nodes(tree, node_idx));
 }
 
 #[derive(Clone, Copy)]
@@ -214,40 +213,51 @@ impl<'a> FramePaintEnv<'a> {
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn draw_children(
-    node: &LayoutNode,
+    tree: &SnapshotTree,
+    node_idx: u32,
     world: &World,
     env: FramePaintEnv<'_>,
     index: &mut usize,
     preparation: Option<&PreparedPaint>,
     plan: Option<&output_plan::TexturePlan>,
-    mut draw: impl FnMut(&LayoutNode, &mut usize) -> Result<(), RenderError>,
+    mut draw: impl FnMut(u32, &mut usize) -> Result<(), RenderError>,
 ) -> Result<(), RenderError> {
     use crate::anim::{ExitCompletion, is_exiting_for};
 
-    let has_exits = env.has_exits && node.children.len() > 1;
-    let cached_exit = |child: &LayoutNode| {
-        child
-            .entity
-            .is_some_and(|entity| is_exiting_for(world, entity, ExitCompletion::HideBranch))
+    let Some(node) = tree.get(node_idx) else {
+        return Ok(());
+    };
+    let child_count = node.child_count();
+    let has_exits = env.has_exits && child_count > 1;
+    let first_child = node.first_child;
+    let cached_exit = |child_idx: u32| {
+        is_exiting_for(
+            world,
+            tree.node(child_idx).entity,
+            ExitCompletion::HideBranch,
+        )
     };
     // A cached exit keeps its authored child position for layout and re-entry.
     // Defer only its paint, retaining the original indices into the paint plan.
     let mut deferred = None;
-    for (position, child) in node.children.iter().enumerate() {
-        if has_exits && cached_exit(child) {
+    for position in 0..child_count {
+        let child_idx = first_child + position as u32;
+        if has_exits && cached_exit(child_idx) {
             deferred.get_or_insert((position, *index));
-            skip_subtree(child, index, preparation, plan);
+            skip_subtree(tree, child_idx, index, preparation, plan);
         } else {
-            draw(child, index)?;
+            draw(child_idx, index)?;
         }
     }
     if let Some((position, mut exit_index)) = deferred {
-        for child in &node.children[position..] {
-            if cached_exit(child) {
-                draw(child, &mut exit_index)?;
+        for pos in position..child_count {
+            let child_idx = first_child + pos as u32;
+            if cached_exit(child_idx) {
+                draw(child_idx, &mut exit_index)?;
             } else {
-                skip_subtree(child, &mut exit_index, preparation, plan);
+                skip_subtree(tree, child_idx, &mut exit_index, preparation, plan);
             }
         }
     }
@@ -281,7 +291,6 @@ const fn combine_opacity(parent: u8, local: u8) -> u8 {
 }
 
 const INLINE_WALK_DEPTH: usize = 16;
-const NODE_CACHE_DEPTH: usize = 64;
 
 const FRAME_PASS_EXITING: u8 = 1 << 0;
 const FRAME_PUSHED_CLIP: u8 = 1 << 1;
@@ -376,9 +385,10 @@ struct PaintFrameState {
     child_clip: Rect,
     scroll_x: Fixed,
     scroll_y: Fixed,
+    node_idx: u32,
     child_cursor: u32,
     deferred_pos: u32,
-    deferred_idx: usize,
+    deferred_idx: u32,
     opacity: u8,
     flags: u8,
 }
@@ -388,6 +398,7 @@ impl PaintFrameState {
         child_clip: Rect::ZERO,
         scroll_x: Fixed::ZERO,
         scroll_y: Fixed::ZERO,
+        node_idx: 0,
         child_cursor: 0,
         deferred_pos: u32::MAX,
         deferred_idx: 0,
@@ -494,11 +505,9 @@ impl Default for PaintWalkScratch {
 }
 
 #[inline]
-fn is_cached_exit(world: &World, child: &LayoutNode) -> bool {
+fn is_cached_exit(world: &World, child: &SnapshotNode) -> bool {
     use crate::anim::{ExitCompletion, is_exiting_for};
-    child
-        .entity
-        .is_some_and(|entity| is_exiting_for(world, entity, ExitCompletion::HideBranch))
+    is_exiting_for(world, child.entity, ExitCompletion::HideBranch)
 }
 
 #[inline]
@@ -527,37 +536,8 @@ fn get_frame_mut<'a>(
     }
 }
 
-#[inline]
-fn resolve_node<'tree>(
-    nodes: &[Option<&'tree LayoutNode>; NODE_CACHE_DEPTH],
-    inline_frames: &[PaintFrameState; INLINE_WALK_DEPTH],
-    overflow_frames: &[PaintFrameState],
-    level: usize,
-) -> &'tree LayoutNode {
-    if level < NODE_CACHE_DEPTH {
-        nodes[level].expect("active walk node cached")
-    } else {
-        resolve_deep_node(nodes, inline_frames, overflow_frames, level)
-    }
-}
-
-#[cold]
-#[inline(never)]
-fn resolve_deep_node<'tree>(
-    nodes: &[Option<&'tree LayoutNode>; NODE_CACHE_DEPTH],
-    inline_frames: &[PaintFrameState; INLINE_WALK_DEPTH],
-    overflow_frames: &[PaintFrameState],
-    level: usize,
-) -> &'tree LayoutNode {
-    let mut cur = nodes[NODE_CACHE_DEPTH - 1].expect("base deep walk node cached");
-    for k in (NODE_CACHE_DEPTH - 1)..level {
-        let frame = get_frame(inline_frames, overflow_frames, k);
-        cur = &cur.children[(frame.child_cursor - 1) as usize];
-    }
-    cur
-}
-
 struct WalkContext<'a> {
+    tree: &'a SnapshotTree,
     world: &'a World,
     env: FramePaintEnv<'a>,
     entities: &'a [Entity],
@@ -579,7 +559,8 @@ enum NodeStep {
 
 #[allow(clippy::too_many_arguments)]
 fn draw_tree_offset(
-    node: &LayoutNode,
+    tree: &SnapshotTree,
+    node_idx: u32,
     world: &World,
     env: FramePaintEnv<'_>,
     entities: &[Entity],
@@ -595,10 +576,13 @@ fn draw_tree_offset(
     preparation: Option<&PreparedPaint>,
     scratch: &mut PaintWalkScratch,
 ) -> Result<(), RenderError> {
+    if tree.is_empty() {
+        return Ok(());
+    }
     if let Some(&entity) = entities.get(*idx)
         && ui::branch::is_hidden_in_tree(world, entity)
     {
-        skip_subtree(node, idx, preparation, output_plan);
+        skip_subtree(tree, node_idx, idx, preparation, output_plan);
         return Ok(());
     }
     let parent_typography = entities.get(*idx).and_then(|entity| {
@@ -607,7 +591,8 @@ fn draw_tree_offset(
         Some(StaticTypography::from_inherited(world, parent, style))
     });
     draw_visible_tree_offset(
-        node,
+        tree,
+        node_idx,
         world,
         env,
         entities,
@@ -629,8 +614,9 @@ fn draw_tree_offset(
 
 #[inline(never)]
 #[allow(clippy::too_many_arguments)]
-fn draw_visible_tree_offset<'tree>(
-    root_node: &'tree LayoutNode,
+fn draw_visible_tree_offset(
+    tree: &SnapshotTree,
+    root_idx: u32,
     world: &World,
     env: FramePaintEnv<'_>,
     entities: &[Entity],
@@ -650,6 +636,7 @@ fn draw_visible_tree_offset<'tree>(
 ) -> Result<(), RenderError> {
     scratch.clear();
     let walk = WalkContext {
+        tree,
         world,
         env,
         entities,
@@ -659,17 +646,16 @@ fn draw_visible_tree_offset<'tree>(
     };
 
     let mut inline_frames = [PaintFrameState::EMPTY; INLINE_WALK_DEPTH];
-    let mut nodes: [Option<&'tree LayoutNode>; NODE_CACHE_DEPTH] = [None; NODE_CACHE_DEPTH];
     let mut depth: usize = 0;
 
     let mut cur_tf = *parent_transform;
     let mut cur_tf_3d = *parent_transform_3d;
     let mut cur_typo = parent_typography;
-    let mut current: Option<&'tree LayoutNode> = Some(root_node);
+    let mut current: Option<u32> = Some(root_idx);
     let mut error: Option<RenderError> = None;
 
     loop {
-        if let Some(cur_node) = current.take() {
+        if let Some(cur_idx) = current.take() {
             let (p_clip, p_off_x, p_off_y, p_opacity) = if depth == 0 {
                 (*clip, offset_x, offset_y, parent_opacity)
             } else {
@@ -685,6 +671,9 @@ fn draw_visible_tree_offset<'tree>(
             let Some(&entity) = entities.get(*idx) else {
                 continue;
             };
+            let Some(cur_node) = tree.get(cur_idx) else {
+                continue;
+            };
             if output_plan.is_none()
                 && let Some(prepared) = preparation
             {
@@ -693,10 +682,10 @@ fn draw_visible_tree_offset<'tree>(
                         || bounds.h <= Fixed::ZERO
                         || !rects_intersect(&bounds, &p_clip)
                     {
-                        skip_subtree(cur_node, idx, preparation, output_plan);
+                        skip_subtree(tree, cur_idx, idx, preparation, output_plan);
                         continue;
                     }
-                } else if cur_node.children.is_empty()
+                } else if cur_node.is_leaf()
                     && let Some(coverage) = prepared.get(*idx)
                     && !rects_intersect(&coverage.outer, &p_clip)
                 {
@@ -707,7 +696,7 @@ fn draw_visible_tree_offset<'tree>(
 
             let visibility = prepared_paint::visibility(world, entity, *idx, preparation);
             if visibility == prepared_paint::PaintVisibility::Hidden {
-                skip_subtree(cur_node, idx, preparation, output_plan);
+                skip_subtree(tree, cur_idx, idx, preparation, output_plan);
                 continue;
             }
 
@@ -741,7 +730,7 @@ fn draw_visible_tree_offset<'tree>(
                         p_clip,
                     ) {
                         Ok(ui::widgets::follow_bounds::clip::ClipOutcome::Skip) => {
-                            skip_subtree(cur_node, idx, preparation, output_plan);
+                            skip_subtree(tree, cur_idx, idx, preparation, output_plan);
                             continue;
                         }
                         Ok(ui::widgets::follow_bounds::clip::ClipOutcome::Enter {
@@ -749,7 +738,7 @@ fn draw_visible_tree_offset<'tree>(
                             pushed_clip,
                         }) => (clip, pushed_clip),
                         Err(err) => {
-                            skip_subtree(cur_node, idx, preparation, output_plan);
+                            skip_subtree(tree, cur_idx, idx, preparation, output_plan);
                             error = Some(err);
                             break;
                         }
@@ -757,6 +746,7 @@ fn draw_visible_tree_offset<'tree>(
                 };
 
             let step = enter_node_content(
+                cur_idx,
                 cur_node,
                 entity,
                 shifted_rect,
@@ -817,13 +807,14 @@ fn draw_visible_tree_offset<'tree>(
                         scratch.typography.push(cur_typo);
                         cur_typo = child_typo;
                     }
-                    if env.has_exits && cur_node.children.len() > 1 {
+                    if env.has_exits && cur_node.child_count() > 1 {
                         flags |= FRAME_HAS_EXITS;
                     }
                     let frame = PaintFrameState {
                         child_clip,
                         scroll_x,
                         scroll_y,
+                        node_idx: cur_idx,
                         child_cursor: 0,
                         deferred_pos: u32::MAX,
                         deferred_idx: 0,
@@ -835,9 +826,6 @@ fn draw_visible_tree_offset<'tree>(
                     } else {
                         scratch.frames.push(frame);
                     }
-                    if depth < NODE_CACHE_DEPTH {
-                        nodes[depth] = Some(cur_node);
-                    }
                     depth += 1;
                 }
             }
@@ -847,47 +835,49 @@ fn draw_visible_tree_offset<'tree>(
             break;
         }
         let level = depth - 1;
-        let parent_node = resolve_node(&nodes, &inline_frames, &scratch.frames, level);
         let frame = get_frame_mut(&mut inline_frames, &mut scratch.frames, level);
+        let parent_node = tree.node(frame.node_idx);
 
         let has_exits = frame.flags & FRAME_HAS_EXITS != 0;
         let pass_exiting = frame.flags & FRAME_PASS_EXITING != 0;
-        let child_count = parent_node.children.len();
+        let child_count = parent_node.child_count();
+        let first_child = parent_node.first_child;
 
         let mut next_child = None;
         while (frame.child_cursor as usize) < child_count {
-            let pos = frame.child_cursor as usize;
+            let pos = frame.child_cursor;
             frame.child_cursor += 1;
-            let child = &parent_node.children[pos];
+            let child_idx = first_child + pos;
+            let child = tree.node(child_idx);
             if !pass_exiting {
                 if has_exits && is_cached_exit(world, child) {
                     if frame.deferred_pos == u32::MAX {
-                        frame.deferred_pos = pos as u32;
-                        frame.deferred_idx = *idx;
+                        frame.deferred_pos = pos;
+                        frame.deferred_idx = *idx as u32;
                     }
-                    skip_subtree(child, idx, preparation, output_plan);
+                    skip_subtree(tree, child_idx, idx, preparation, output_plan);
                     continue;
                 }
-                next_child = Some(child);
+                next_child = Some(child_idx);
                 break;
             } else {
                 if is_cached_exit(world, child) {
-                    next_child = Some(child);
+                    next_child = Some(child_idx);
                     break;
                 }
-                skip_subtree(child, idx, preparation, output_plan);
+                skip_subtree(tree, child_idx, idx, preparation, output_plan);
             }
         }
 
-        if let Some(child) = next_child {
-            current = Some(child);
+        if let Some(child_idx) = next_child {
+            current = Some(child_idx);
             continue;
         }
 
         if !pass_exiting && frame.deferred_pos != u32::MAX {
             frame.flags |= FRAME_PASS_EXITING;
             frame.child_cursor = frame.deferred_pos;
-            *idx = frame.deferred_idx;
+            *idx = frame.deferred_idx as usize;
             continue;
         }
 
@@ -895,9 +885,6 @@ fn draw_visible_tree_offset<'tree>(
         depth -= 1;
         if level >= INLINE_WALK_DEPTH {
             scratch.frames.pop();
-        }
-        if level < NODE_CACHE_DEPTH {
-            nodes[level] = None;
         }
         if flags & FRAME_PUSHED_TYPO != 0 {
             cur_typo = scratch.typography.pop().expect("balanced typography stack");
@@ -954,7 +941,8 @@ fn draw_visible_tree_offset<'tree>(
 #[allow(clippy::too_many_arguments)]
 #[cfg_attr(feature = "perf", mirui::trace_fn("draw.entity"))]
 fn enter_node_content(
-    node: &LayoutNode,
+    node_idx: u32,
+    node: &SnapshotNode,
     entity: Entity,
     shifted_rect: Rect,
     tf: &Transform,
@@ -968,6 +956,7 @@ fn enter_node_content(
     idx: &mut usize,
     renderer: &mut dyn Renderer,
 ) -> Result<NodeStep, RenderError> {
+    let tree = walk.tree;
     let world = walk.world;
     let entities = walk.entities;
     let output_plan = walk.output_plan;
@@ -996,13 +985,13 @@ fn enter_node_content(
     );
     let visible = rects_intersect(&cull_rect, clip);
     let style = world.get::<Style>(entity);
-    let scroll = if node.children.is_empty() {
+    let scroll = if node.is_leaf() {
         None
     } else {
         world.get::<crate::input::event::scroll::ScrollOffset>(entity)
     };
-    let clips_children = !node.children.is_empty()
-        && (scroll.is_some() || style.is_some_and(|style| style.clip_children));
+    let clips_children =
+        !node.is_leaf() && (scroll.is_some() || style.is_some_and(|style| style.clip_children));
     let child_clip = if clips_children {
         transformed_clip_bounds(shifted_rect, *tf, *tf_3d)
             .map(|bounds| intersect_with_self(clip, &bounds))
@@ -1010,15 +999,13 @@ fn enter_node_content(
     } else {
         *clip
     };
-    if !visible
-        && (node.children.is_empty() || child_clip.w <= Fixed::ZERO || child_clip.h <= Fixed::ZERO)
-    {
-        skip_subtree(node, idx, preparation, output_plan);
+    if !visible && (node.is_leaf() || child_clip.w <= Fixed::ZERO || child_clip.h <= Fixed::ZERO) {
+        skip_subtree(tree, node_idx, idx, preparation, output_plan);
         return Ok(NodeStep::Done);
     }
 
     if output_plan.is_some_and(|plan| plan.blocked(entity)) {
-        skip_subtree(node, idx, preparation, output_plan);
+        skip_subtree(tree, node_idx, idx, preparation, output_plan);
         return Ok(NodeStep::Done);
     }
 
@@ -1031,7 +1018,7 @@ fn enter_node_content(
     }
     let effective_opacity = combine_opacity(parent_opacity, local_opacity);
     if effective_opacity == 0 {
-        skip_subtree(node, idx, preparation, output_plan);
+        skip_subtree(tree, node_idx, idx, preparation, output_plan);
         return Ok(NodeStep::Done);
     }
     if output_plan.is_some_and(|plan| plan.ready(entity))
@@ -1048,19 +1035,20 @@ fn enter_node_content(
             tf_3d,
         )?
     {
-        skip_subtree(node, idx, preparation, output_plan);
+        skip_subtree(tree, node_idx, idx, preparation, output_plan);
         return Ok(NodeStep::Done);
     }
 
     if visible && *idx < entities.len() {
         if let Some(style) = style {
-            let occluded_by_child = !node.children.is_empty()
+            let occluded_by_child = !node.is_leaf()
                 && tf.is_identity()
                 && tf_3d.is_identity()
                 && offscreen.is_none()
                 && effective_opacity == 255
                 && child_clip == *clip
                 && first_visible_child_opaquely_covers(
+                    tree,
                     node,
                     world,
                     entities,
@@ -1124,7 +1112,7 @@ fn enter_node_content(
     }
     *idx += 1;
 
-    if node.children.is_empty() {
+    if node.is_leaf() {
         return Ok(NodeStep::Done);
     }
     let own_typography = style
@@ -1186,7 +1174,7 @@ pub(in crate::ui) fn draw_prepared_output_branch(
 #[cold]
 #[inline(never)]
 fn compute_text_view_clip(
-    node: &LayoutNode,
+    node: &SnapshotNode,
     style: &Style,
     shifted_rect: Rect,
     tf: Transform,
@@ -1336,7 +1324,8 @@ fn render_views<'frame>(
 
 #[allow(clippy::too_many_arguments)]
 pub(super) fn prepare_offscreen(
-    node: &LayoutNode,
+    tree: &SnapshotTree,
+    node_idx: u32,
     world: &World,
     entities: &[Entity],
     idx: &mut usize,
@@ -1370,7 +1359,7 @@ pub(super) fn prepare_offscreen(
     if outputs.texture_matches(key)? {
         #[cfg(feature = "perf")]
         outputs.trace_texture_reuse(key);
-        skip_subtree(node, idx, None, output_plan);
+        skip_subtree(tree, node_idx, idx, None, output_plan);
         return Ok(true);
     }
 
@@ -1395,7 +1384,8 @@ pub(super) fn prepare_offscreen(
                 bytes,
                 &mut |inner| {
                     draw_output_subtree(
-                        node,
+                        tree,
+                        node_idx,
                         world,
                         entities,
                         idx,
@@ -1422,7 +1412,8 @@ pub(super) fn prepare_offscreen(
         inner.viewport = Viewport::new(buf_w, buf_h, scale);
 
         draw_output_subtree(
-            node,
+            tree,
+            node_idx,
             world,
             entities,
             idx,
@@ -1445,7 +1436,8 @@ pub(super) fn prepare_offscreen(
 
 #[allow(clippy::too_many_arguments)]
 pub(super) fn draw_output_subtree(
-    node: &LayoutNode,
+    tree: &SnapshotTree,
+    node_idx: u32,
     world: &World,
     entities: &[Entity],
     idx: &mut usize,
@@ -1510,25 +1502,35 @@ pub(super) fn draw_output_subtree(
 
             let env = FramePaintEnv::capture(world);
             let mut scratch = PaintWalkScratch::new();
-            draw_children(node, world, env, idx, None, output_plan, |child, idx| {
-                draw_tree_offset(
-                    child,
-                    world,
-                    env,
-                    entities,
-                    idx,
-                    renderer,
-                    &child_clip,
-                    sx,
-                    sy,
-                    &Transform::IDENTITY,
-                    &Transform3D::IDENTITY,
-                    output_plan,
-                    requests,
-                    None,
-                    &mut scratch,
-                )
-            })
+            draw_children(
+                tree,
+                node_idx,
+                world,
+                env,
+                idx,
+                None,
+                output_plan,
+                |child_idx, idx| {
+                    draw_tree_offset(
+                        tree,
+                        child_idx,
+                        world,
+                        env,
+                        entities,
+                        idx,
+                        renderer,
+                        &child_clip,
+                        sx,
+                        sy,
+                        &Transform::IDENTITY,
+                        &Transform3D::IDENTITY,
+                        output_plan,
+                        requests,
+                        None,
+                        &mut scratch,
+                    )
+                },
+            )
         },
     )
 }
@@ -1630,19 +1632,24 @@ pub fn render(
     }
     output_plan::invalidate_structure(world);
     let Some(mut layout_tree) =
-        build_layout_tree(world, root).map_err(|_| RenderError::TextLayout)?
+        build_snapshot_tree(world, root).map_err(|_| RenderError::TextLayout)?
     else {
         return Ok(());
     };
-    compute_layout(
+    let styles = LayoutStyleReader::new(world);
+    compute_snapshot_layout(
         &mut layout_tree,
+        &styles,
         Fixed::ZERO,
         Fixed::ZERO,
         logical_w.into(),
         logical_h.into(),
     );
-    let mut entities = Vec::new();
-    collect_entities_preorder(world, root, &mut entities);
+    let entities: Vec<Entity> = layout_tree
+        .dfs_to_node()
+        .iter()
+        .map(|&idx| layout_tree.node(idx).entity)
+        .collect();
     render_full_with(
         world,
         &layout_tree,
@@ -1655,7 +1662,7 @@ pub fn render(
 
 fn render_full_with(
     world: &World,
-    layout_tree: &LayoutNode,
+    layout_tree: &SnapshotTree,
     entities: &[Entity],
     logical_w: u16,
     logical_h: u16,
@@ -1675,6 +1682,7 @@ fn render_full_with(
     let mut scratch = PaintWalkScratch::new();
     draw_tree_offset(
         layout_tree,
+        SnapshotTree::ROOT,
         world,
         env,
         entities,
@@ -1810,8 +1818,10 @@ fn entity_only_style_view(
     saw_style
 }
 
+#[allow(clippy::too_many_arguments)]
 fn first_visible_child_opaquely_covers(
-    node: &LayoutNode,
+    tree: &SnapshotTree,
+    node: &SnapshotNode,
     world: &World,
     entities: &[Entity],
     parent_idx: usize,
@@ -1826,16 +1836,17 @@ fn first_visible_child_opaquely_covers(
     // Check the first visible direct child: no earlier sibling exists to observe
     // parent's background, and if it covers `clip` opaquely via Style, parent's
     // background/border fill inside `clip` is 100% occluded.
-    let mut child_idx = parent_idx + 1;
-    for child in &node.children {
-        if child_idx >= entities.len() {
+    let mut child_dfs_idx = parent_idx + 1;
+    for child_node_idx in node.child_indices() {
+        if child_dfs_idx >= entities.len() {
             break;
         }
-        let child_entity = entities[child_idx];
+        let child_entity = entities[child_dfs_idx];
         if ui::branch::is_hidden_in_tree(world, child_entity) {
-            skip_subtree(child, &mut child_idx, preparation, None);
+            skip_subtree(tree, child_node_idx, &mut child_dfs_idx, preparation, None);
             continue;
         }
+        let child = tree.node(child_node_idx);
         let child_rect = Rect {
             x: child.rect.x - child_offset.0,
             y: child.rect.y - child_offset.1,
@@ -1858,8 +1869,11 @@ fn opaque_cover_rects(
     let Some(&root) = snapshot.entities.first() else {
         return (rects, 0);
     };
+    let Some(root_node) = snapshot.layout_tree.root() else {
+        return (rects, 0);
+    };
     if entity_is_opaque_unclipped_bg(world, root, theme, env.registry) {
-        rects[0] = Some(snapshot.layout_tree.rect);
+        rects[0] = Some(root_node.rect);
         return (rects, 1);
     }
     let is_stage = world
@@ -1873,7 +1887,7 @@ fn opaque_cover_rects(
     // Top toast or System HUD never re-introduces full-region clear overdraw
     // when Main or Bottom already covers the dirty region opaquely.
     let mut child_idx = 1usize;
-    for child in &snapshot.layout_tree.children {
+    for child_node_idx in root_node.child_indices() {
         if child_idx >= snapshot.entities.len() {
             break;
         }
@@ -1881,10 +1895,16 @@ fn opaque_cover_rects(
         if entity_is_opaque_unclipped_bg(world, child_entity, theme, env.registry)
             && len < rects.len()
         {
-            rects[len] = Some(child.rect);
+            rects[len] = Some(snapshot.layout_tree.node(child_node_idx).rect);
             len += 1;
         }
-        skip_subtree(child, &mut child_idx, Some(&snapshot.prepared_paint), None);
+        skip_subtree(
+            &snapshot.layout_tree,
+            child_node_idx,
+            &mut child_idx,
+            Some(&snapshot.prepared_paint),
+            None,
+        );
     }
     (rects, len)
 }
@@ -2021,19 +2041,24 @@ pub(crate) fn render_region_in_batch(
     }
     output_plan::invalidate_structure(world);
     let Some(mut layout_tree) =
-        build_layout_tree(world, root).map_err(|_| RenderError::TextLayout)?
+        build_snapshot_tree(world, root).map_err(|_| RenderError::TextLayout)?
     else {
         return Ok(());
     };
-    compute_layout(
+    let styles = LayoutStyleReader::new(world);
+    compute_snapshot_layout(
         &mut layout_tree,
+        &styles,
         Fixed::ZERO,
         Fixed::ZERO,
         logical_w.into(),
         logical_h.into(),
     );
-    let mut entities = Vec::new();
-    collect_entities_preorder(world, root, &mut entities);
+    let entities: Vec<Entity> = layout_tree
+        .dfs_to_node()
+        .iter()
+        .map(|&idx| layout_tree.node(idx).entity)
+        .collect();
     render_region_with(
         world,
         &layout_tree,
@@ -2089,7 +2114,7 @@ pub(crate) fn render_region_cached(
 #[allow(clippy::too_many_arguments)]
 fn render_region_with(
     world: &World,
-    layout_tree: &LayoutNode,
+    layout_tree: &SnapshotTree,
     entities: &[Entity],
     dirty_rect: &Rect,
     renderer: &mut dyn Renderer,
@@ -2121,7 +2146,7 @@ fn render_region_with(
 fn draw_prepared_region(
     world: &World,
     env: FramePaintEnv<'_>,
-    layout_tree: &LayoutNode,
+    layout_tree: &SnapshotTree,
     entities: &[Entity],
     dirty_rect: &Rect,
     renderer: &mut dyn Renderer,
@@ -2138,6 +2163,7 @@ fn draw_prepared_region(
         let mut renderer = ScopedRenderer::new(renderer, &Transform3D::IDENTITY, physical_clip);
         draw_tree_offset(
             layout_tree,
+            SnapshotTree::ROOT,
             world,
             env,
             entities,

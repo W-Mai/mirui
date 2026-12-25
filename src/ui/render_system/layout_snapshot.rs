@@ -9,13 +9,21 @@ use crate::ecs::{Entity, World};
 use crate::input::event::scroll::{ScrollAxis, ScrollConfig, ScrollOffset};
 use crate::text::TextGeometry;
 use crate::types::{Dimension, Fixed, Rect, Viewport};
-use crate::ui::layout::{LayoutFlags, LayoutNode, LayoutStyle, compute_layout};
+use crate::ui::layout::{
+    LayoutFlags, LayoutStyle, LayoutStyleReader, ParkedArena, ParkedRoot, SnapshotNode,
+    SnapshotTree, compute_snapshot_layout, hash_layout_style,
+};
 use crate::ui::view::ViewRegistry;
 use crate::ui::{self, Children, Outputs, Parent, Style, Widget};
 use alloc::{boxed::Box, vec::Vec};
 
 #[cfg(test)]
 use super::local_layout_tests;
+
+const SENTINEL_ENTITY: Entity = Entity {
+    id: u32::MAX,
+    generation: u32::MAX,
+};
 
 fn node_clamp_auto_width(world: &World, entity: Entity) -> bool {
     !world.has::<crate::ui::widgets::Button>(entity) && !world.has::<crate::text::TextPath>(entity)
@@ -36,30 +44,37 @@ fn world_has_transforms(world: &World) -> bool {
     >())
 }
 
-fn apply_leaf_intrinsics(world: &World, entity: Entity, style: &Style, node: &mut LayoutNode) {
+fn apply_leaf_intrinsics(
+    world: &World,
+    entity: Entity,
+    style: &Style,
+    effective_layout: &LayoutStyle,
+    node: &mut SnapshotNode,
+) {
     apply_static_glyph_intrinsic(world, entity, style, node);
     apply_input_intrinsic(world, entity, style, node);
     if node.intrinsic_width().is_none()
         && node.intrinsic_height().is_none()
         && let Some(icon) = world.get::<ui::widgets::Icon>(entity)
     {
-        ui::widgets::icon::apply_intrinsic(icon, node);
+        ui::widgets::icon::apply_intrinsic(icon, effective_layout, node);
     }
 }
 
-fn layout_node(
+fn make_snapshot_node(
     world: &World,
+    styles: &LayoutStyleReader<'_>,
     entity: Entity,
     active: bool,
-) -> Result<Option<LayoutNode>, TextLayoutFailure> {
-    let Some(_) = world.get::<Widget>(entity) else {
+) -> Result<Option<SnapshotNode>, TextLayoutFailure> {
+    if world.get::<Widget>(entity).is_none() {
         return Ok(None);
-    };
+    }
     let Some(style) = world.get::<Style>(entity) else {
         return Ok(None);
     };
-    let mut node = LayoutNode::new(layout_style(world, entity, style.layout));
-    node.entity = Some(entity);
+    let effective = styles.style_from(entity, &style.layout);
+    let mut node = SnapshotNode::new(entity, &effective);
     if world.has::<crate::ui::widgets::Text>(entity) && node_clamp_auto_width(world, entity) {
         node.flags.set(LayoutFlags::CLAMP_AUTO_WIDTH, true);
     }
@@ -68,31 +83,47 @@ fn layout_node(
     }
     if active {
         apply_text_intrinsic(world, entity, &mut node)?;
-        apply_leaf_intrinsics(world, entity, style, &mut node);
+        apply_leaf_intrinsics(world, entity, style, &effective, &mut node);
     }
     Ok(Some(node))
 }
 
-/// Recursively build a LayoutNode tree from ECS entities.
-pub(super) fn build_layout_tree(
+/// Iteratively build a flat BFS [`SnapshotTree`] from ECS entities (used by fallback paths
+/// that have no retained [`LayoutSnapshot`]).
+pub(super) fn build_snapshot_tree(
     world: &World,
-    entity: Entity,
-) -> Result<Option<LayoutNode>, TextLayoutFailure> {
-    if ui::branch::is_authored_hidden(world, entity) {
+    root: Entity,
+) -> Result<Option<SnapshotTree>, TextLayoutFailure> {
+    if ui::branch::is_authored_hidden(world, root) {
         return Ok(None);
     }
-    let Some(mut node) = layout_node(world, entity, true)? else {
+    let styles = LayoutStyleReader::new(world);
+    let Some(root_node) = make_snapshot_node(world, &styles, root, true)? else {
         return Ok(None);
     };
-
-    if let Some(children) = world.get::<Children>(entity) {
-        for &child in &children.0 {
-            if let Some(child_node) = build_layout_tree(world, child)? {
-                node.add_child(child_node);
+    let mut tree = SnapshotTree::default();
+    tree.nodes.push(root_node);
+    let mut cursor = 0usize;
+    while cursor < tree.nodes.len() {
+        let parent_entity = tree.nodes[cursor].entity;
+        let first_child = tree.nodes.len() as u32;
+        if let Some(children) = world.get::<Children>(parent_entity) {
+            for &child in &children.0 {
+                if ui::branch::is_authored_hidden(world, child) {
+                    continue;
+                }
+                if let Some(child_node) = make_snapshot_node(world, &styles, child, true)? {
+                    tree.nodes.push(child_node);
+                }
             }
         }
+        let count = (tree.nodes.len() as u32) - first_child;
+        tree.nodes[cursor].first_child = first_child;
+        tree.nodes[cursor].child_count = u16::try_from(count).unwrap_or(u16::MAX);
+        cursor += 1;
     }
-    Ok(Some(node))
+    tree.rebuild_indices();
+    Ok(Some(tree))
 }
 
 #[derive(Default)]
@@ -139,81 +170,155 @@ fn count_layout_storage(world: &World, entity: Entity, demand: &mut LayoutStorag
     }
 }
 
-fn build_retained_layout_tree(
+fn push_parked_subtree(
     world: &World,
-    entity: Entity,
-    active: bool,
-    parked: &mut Vec<LayoutNode>,
-    parked_changed: &mut bool,
-) -> Result<Option<LayoutNode>, TextLayoutFailure> {
-    let Some(mut node) = layout_node(world, entity, active)? else {
-        return Ok(None);
+    styles: &LayoutStyleReader<'_>,
+    root_entity: Entity,
+    parked: &mut ParkedArena,
+) {
+    if parked.roots.iter().any(|r| r.entity == root_entity) {
+        return;
+    }
+    let Some(style) = world.get::<Style>(root_entity) else {
+        return;
     };
-    if let Some(children) = world.get::<Children>(entity) {
-        node.children.reserve_exact(children.0.len());
-        for &child in &children.0 {
-            let child_active = active && !ui::branch::is_authored_hidden(world, child);
-            if let Some(child_node) =
-                build_retained_layout_tree(world, child, child_active, parked, parked_changed)?
-            {
-                if child_active {
-                    node.children.push(child_node);
-                } else if active {
-                    parked.push(child_node);
-                    *parked_changed = true;
-                } else {
-                    node.children.push(child_node);
+    let effective = styles.style_from(root_entity, &style.layout);
+    let start = parked.nodes.len() as u32;
+    parked
+        .nodes
+        .push(SnapshotNode::new(root_entity, &effective));
+    let mut cursor = start as usize;
+    while cursor < parked.nodes.len() {
+        let cur_entity = parked.nodes[cursor].entity;
+        let rel_first = (parked.nodes.len() as u32) - start;
+        if let Some(children) = world.get::<Children>(cur_entity) {
+            for &sub in &children.0 {
+                if world.get::<Widget>(sub).is_none() {
+                    continue;
                 }
+                let Some(sub_style) = world.get::<Style>(sub) else {
+                    continue;
+                };
+                let sub_eff = styles.style_from(sub, &sub_style.layout);
+                parked.nodes.push(SnapshotNode::new(sub, &sub_eff));
+            }
+        }
+        let count = (parked.nodes.len() as u32) - start - rel_first;
+        parked.nodes[cursor].first_child = rel_first;
+        parked.nodes[cursor].child_count = u16::try_from(count).unwrap_or(u16::MAX);
+        cursor += 1;
+    }
+    let len = (parked.nodes.len() as u32) - start;
+    parked.roots.push(ParkedRoot {
+        entity: root_entity,
+        start,
+        len,
+    });
+}
+
+fn sync_parked_arena(
+    world: &World,
+    styles: &LayoutStyleReader<'_>,
+    tree: &SnapshotTree,
+    parked: &mut ParkedArena,
+    parked_changed: &mut bool,
+) {
+    let mut any_hidden = false;
+    for node in &tree.nodes {
+        let Some(children) = world.get::<Children>(node.entity) else {
+            continue;
+        };
+        for &child in &children.0 {
+            if world.get::<Widget>(child).is_some()
+                && world.get::<Style>(child).is_some()
+                && ui::branch::is_authored_hidden(world, child)
+            {
+                any_hidden = true;
+                break;
+            }
+        }
+        if any_hidden {
+            break;
+        }
+    }
+    if !any_hidden {
+        if !parked.is_empty() {
+            parked.clear();
+            *parked_changed = true;
+        }
+        return;
+    }
+    let old_fp = parked.fingerprint();
+    parked.clear();
+    for node in &tree.nodes {
+        let Some(children) = world.get::<Children>(node.entity) else {
+            continue;
+        };
+        for &child in &children.0 {
+            if world.get::<Widget>(child).is_some()
+                && world.get::<Style>(child).is_some()
+                && ui::branch::is_authored_hidden(world, child)
+            {
+                push_parked_subtree(world, styles, child, parked);
             }
         }
     }
-    Ok(Some(node))
+    if parked.fingerprint() != old_fp {
+        *parked_changed = true;
+    }
 }
 
-fn take_parked_layout_node(
-    parked: &mut Vec<LayoutNode>,
-    entity: Entity,
+fn build_retained_snapshot_tree(
+    world: &World,
+    root: Entity,
+    tree: &mut SnapshotTree,
+    parked: &mut ParkedArena,
     parked_changed: &mut bool,
-) -> Option<LayoutNode> {
-    parked
-        .iter()
-        .position(|node| node.entity == Some(entity))
-        .map(|index| {
-            *parked_changed = true;
-            parked.swap_remove(index)
-        })
-}
-
-fn park_layout_node(
-    world: &mut World,
-    parked: &mut Vec<LayoutNode>,
-    node: LayoutNode,
-    parked_changed: &mut bool,
-) {
-    if let Some(entity) = node.entity {
-        world.invalidate_subtree_paint(entity);
+) -> Result<bool, TextLayoutFailure> {
+    if ui::branch::is_authored_hidden(world, root) {
+        return Ok(false);
     }
-    if let Some(index) = parked.iter().position(|other| other.entity == node.entity) {
-        parked[index] = node;
-    } else {
-        parked.push(node);
+    let styles = LayoutStyleReader::new(world);
+    let Some(root_node) = make_snapshot_node(world, &styles, root, false)? else {
+        return Ok(false);
+    };
+    tree.nodes.clear();
+    tree.nodes.push(root_node);
+    let mut cursor = 0usize;
+    while cursor < tree.nodes.len() {
+        let parent_entity = tree.nodes[cursor].entity;
+        let first_child = tree.nodes.len() as u32;
+        if let Some(children) = world.get::<Children>(parent_entity) {
+            for &child in &children.0 {
+                if world.get::<Widget>(child).is_none() || world.get::<Style>(child).is_none() {
+                    continue;
+                }
+                if ui::branch::is_authored_hidden(world, child) {
+                    push_parked_subtree(world, &styles, child, parked);
+                    *parked_changed = true;
+                } else if let Some(child_node) = make_snapshot_node(world, &styles, child, false)? {
+                    tree.nodes.push(child_node);
+                }
+            }
+        }
+        let count = (tree.nodes.len() as u32) - first_child;
+        tree.nodes[cursor].first_child = first_child;
+        tree.nodes[cursor].child_count = u16::try_from(count).unwrap_or(u16::MAX);
+        cursor += 1;
     }
-    *parked_changed = true;
-}
-
-fn layout_entity_reachable(world: &World, root: Entity, target: Entity) -> bool {
-    if !world.has::<Widget>(root) || !world.has::<Style>(root) {
-        return false;
+    tree.rebuild_indices();
+    // Apply text and leaf intrinsics in exact DFS preorder so bounded cache errors report
+    // the first failing node deterministically.
+    for dfs_pos in 0..tree.dfs_to_node().len() {
+        let node_idx = tree.dfs_to_node()[dfs_pos];
+        let entity = tree.node(node_idx).entity;
+        let style = world.get::<Style>(entity).expect("retained layout style");
+        let effective = styles.style_from(entity, &style.layout);
+        let node = tree.node_mut(node_idx);
+        apply_text_intrinsic(world, entity, node)?;
+        apply_leaf_intrinsics(world, entity, style, &effective, node);
     }
-    if root == target {
-        return true;
-    }
-    world.get::<Children>(root).is_some_and(|children| {
-        children
-            .0
-            .iter()
-            .any(|&child| layout_entity_reachable(world, child, target))
-    })
+    Ok(true)
 }
 
 fn collect_layout_reachability(world: &World, root: Entity, out: &mut Vec<Entity>) -> bool {
@@ -232,32 +337,13 @@ fn collect_layout_reachability(world: &World, root: Entity, out: &mut Vec<Entity
     })
 }
 
-fn prune_parked_children(world: &World, node: &mut LayoutNode) {
-    let Some(parent) = node.entity else {
-        return;
-    };
-    node.children.retain(|child| {
-        child.entity.is_some_and(|entity| {
-            world.is_alive(entity)
-                && world.has::<Widget>(entity)
-                && world.has::<Style>(entity)
-                && world
-                    .get::<Children>(parent)
-                    .is_some_and(|children| children.0.contains(&entity))
-        })
-    });
-    for child in &mut node.children {
-        prune_parked_children(world, child);
-    }
-}
-
 #[cold]
 #[inline(never)]
 fn prune_parked_layout_nodes(
     world: &World,
     root: Entity,
     active_entities: &[Entity],
-    parked: &mut Vec<LayoutNode>,
+    parked: &mut ParkedArena,
     reachable: &mut Vec<Entity>,
 ) {
     if parked.is_empty() {
@@ -271,24 +357,6 @@ fn prune_parked_layout_nodes(
     let indexed = collect_layout_reachability(world, root, reachable);
     if indexed {
         crate::core::sort::sort_entities(reachable);
-    }
-    parked.retain(|node| {
-        node.entity.is_some_and(|entity| {
-            world.is_alive(entity)
-                && if indexed {
-                    reachable
-                        .binary_search_by_key(&(entity.id, entity.generation), |e| {
-                            (e.id, e.generation)
-                        })
-                        .is_ok()
-                } else {
-                    layout_entity_reachable(world, root, entity)
-                }
-                && !active_entities.contains(&entity)
-        })
-    });
-    for node in parked.iter_mut() {
-        prune_parked_children(world, node);
     }
     if parked.is_empty() || reachable.capacity() > reachable.len().max(1).saturating_mul(4) {
         *reachable = Vec::new();
@@ -304,40 +372,159 @@ pub(super) struct LayoutTreeChanges {
     solve: ui::layout::solve::SolveScope,
 }
 
+fn structural_matches_active(world: &World, root: Entity, tree: &SnapshotTree) -> bool {
+    if tree.nodes.is_empty() || tree.nodes[0].entity != root {
+        return false;
+    }
+    for node_idx in 0..tree.nodes.len() {
+        let node = &tree.nodes[node_idx];
+        let existing_children = tree.children(node_idx as u32);
+        let mut seen = 0usize;
+        if let Some(children) = world.get::<Children>(node.entity) {
+            for &child in &children.0 {
+                if world.get::<Widget>(child).is_none()
+                    || world.get::<Style>(child).is_none()
+                    || ui::branch::is_authored_hidden(world, child)
+                {
+                    continue;
+                }
+                if existing_children.get(seen).map(|c| c.entity) != Some(child) {
+                    return false;
+                }
+                seen += 1;
+            }
+        }
+        if seen != existing_children.len() {
+            return false;
+        }
+    }
+    true
+}
+
 pub(super) fn refresh_layout_tree(
     world: &mut World,
-    entity: Entity,
-    node: &mut LayoutNode,
-    parked: &mut Vec<LayoutNode>,
+    root: Entity,
+    tree: &mut SnapshotTree,
+    staging: &mut Vec<SnapshotNode>,
+    parked: &mut ParkedArena,
     changes: &mut LayoutTreeChanges,
 ) -> Result<bool, TextLayoutFailure> {
-    if node.entity != Some(entity)
-        || world.get::<Widget>(entity).is_none()
-        || ui::branch::is_authored_hidden(world, entity)
+    if world.get::<Widget>(root).is_none()
+        || world.get::<Style>(root).is_none()
+        || ui::branch::is_authored_hidden(world, root)
     {
         return Ok(false);
     }
-    let Some(style) = world.get::<Style>(entity) else {
-        return Ok(false);
-    };
-    refresh_layout_values(world, entity, node, style, changes)?;
+    if structural_matches_active(world, root, tree) {
+        let styles = LayoutStyleReader::new(world);
+        refresh_stable_layout_tree(world, tree, changes)?;
+        sync_parked_arena(world, &styles, tree, parked, &mut changes.parked);
+        return Ok(true);
+    }
 
-    refresh_layout_children(world, entity, node, parked, changes)?;
+    changes.structure = true;
+    core::mem::swap(&mut tree.nodes, staging);
+    tree.nodes.clear();
+    if tree.nodes.capacity() < staging.len() {
+        tree.nodes.reserve(staging.len());
+    }
+
+    {
+        let styles = LayoutStyleReader::new(world);
+        let take_or_create = |entity: Entity,
+                              staging: &mut [SnapshotNode],
+                              tree: &SnapshotTree,
+                              parked: &ParkedArena,
+                              parked_changed: &mut bool|
+         -> SnapshotNode {
+            if let Some(old_idx) = tree.mapped_index_in(staging, entity) {
+                let mut node = staging[old_idx as usize];
+                staging[old_idx as usize].entity = SENTINEL_ENTITY;
+                node.first_child = 0;
+                node.child_count = 0;
+                return node;
+            }
+            if let Some(old_parked) = parked.find_node(entity) {
+                *parked_changed = true;
+                let mut node = *old_parked;
+                node.first_child = 0;
+                node.child_count = 0;
+                return node;
+            }
+            let effective = styles.style(entity);
+            SnapshotNode::new(entity, &effective)
+        };
+
+        let root_node = take_or_create(root, staging, tree, parked, &mut changes.parked);
+        tree.nodes.push(root_node);
+        let mut cursor = 0usize;
+        while cursor < tree.nodes.len() {
+            let parent_entity = tree.nodes[cursor].entity;
+            let first_child = tree.nodes.len() as u32;
+            if let Some(children) = world.get::<Children>(parent_entity) {
+                for &child in &children.0 {
+                    if world.get::<Widget>(child).is_none()
+                        || world.get::<Style>(child).is_none()
+                        || ui::branch::is_authored_hidden(world, child)
+                    {
+                        continue;
+                    }
+                    let child_node =
+                        take_or_create(child, staging, tree, parked, &mut changes.parked);
+                    tree.nodes.push(child_node);
+                }
+            }
+            let count = (tree.nodes.len() as u32) - first_child;
+            tree.nodes[cursor].first_child = first_child;
+            tree.nodes[cursor].child_count = u16::try_from(count).unwrap_or(u16::MAX);
+            cursor += 1;
+        }
+    }
+
+    // Invalidate subtree paint on every newly hidden or detached root from the previous active tree.
+    if !staging.is_empty() {
+        if staging[0].entity != SENTINEL_ENTITY {
+            world.invalidate_subtree_paint(staging[0].entity);
+        } else {
+            for old_idx in 0..staging.len() {
+                if staging[old_idx].entity != SENTINEL_ENTITY {
+                    continue;
+                }
+                let child_range = staging[old_idx].child_range();
+                for child_idx in child_range {
+                    let removed = staging[child_idx].entity;
+                    if removed != SENTINEL_ENTITY {
+                        world.invalidate_subtree_paint(removed);
+                    }
+                }
+            }
+        }
+    }
+    staging.clear();
+
+    tree.rebuild_indices();
+    {
+        let styles = LayoutStyleReader::new(world);
+        sync_parked_arena(world, &styles, tree, parked, &mut changes.parked);
+    }
+    refresh_stable_layout_tree(world, tree, changes)?;
     Ok(true)
 }
 
 fn refresh_layout_values(
     world: &World,
+    styles: &LayoutStyleReader<'_>,
     entity: Entity,
-    node: &mut LayoutNode,
+    node: &mut SnapshotNode,
     style: &Style,
     changes: &mut LayoutTreeChanges,
 ) -> Result<(), TextLayoutFailure> {
-    let next_style = layout_style(world, entity, style.layout);
+    let next_style = styles.style_from(entity, &style.layout);
+    let next_hash = hash_layout_style(&next_style);
     let has_text = world.has::<crate::ui::widgets::Text>(entity);
     if changes.reuse_inputs.enabled()
         && !changes.scroll_config_changed
-        && node.style == next_style
+        && node.style_hash == next_hash
         && !has_text
         && !node.flags.contains(LayoutFlags::CLAMP_AUTO_WIDTH)
         && !world.has::<ui::dirty::Dirty>(entity)
@@ -348,7 +535,7 @@ fn refresh_layout_values(
     #[cfg(test)]
     local_layout_tests::record_input_visit(false);
     let observe_solve = !changes.structure && changes.solve != ui::layout::solve::SolveScope::Full;
-    let was_absolute = node.style.position == ui::layout::Position::Absolute;
+    let was_absolute = node.was_absolute();
     let next_clamp_auto_width = has_text && node_clamp_auto_width(world, entity);
     let next_scrolls_x = if changes.scroll_config_changed {
         node_scrolls_x(world, entity)
@@ -357,10 +544,10 @@ fn refresh_layout_values(
     };
     let flags_changed = node.flags.contains(LayoutFlags::CLAMP_AUTO_WIDTH) != next_clamp_auto_width
         || node.flags.contains(LayoutFlags::SCROLLS_X) != next_scrolls_x;
-    let style_unchanged = node.style == next_style && !flags_changed;
+    let style_unchanged = node.style_hash == next_hash && !flags_changed;
     let style_changed = observe_solve && !style_unchanged;
     let old_intrinsic = (node.intrinsic_width(), node.intrinsic_height());
-    node.style = next_style;
+    node.set_style_with_hash(&next_style, next_hash);
     node.flags
         .set(LayoutFlags::CLAMP_AUTO_WIDTH, next_clamp_auto_width);
     node.flags.set(LayoutFlags::SCROLLS_X, next_scrolls_x);
@@ -374,11 +561,11 @@ fn refresh_layout_values(
     if !reused {
         apply_text_intrinsic(world, entity, node)?;
     }
-    apply_leaf_intrinsics(world, entity, style, node);
+    apply_leaf_intrinsics(world, entity, style, &next_style, node);
     if observe_solve
         && (style_changed || old_intrinsic != (node.intrinsic_width(), node.intrinsic_height()))
     {
-        changes.solve.observe(node, was_absolute);
+        changes.solve.observe(node, &next_style, was_absolute);
     }
     Ok(())
 }
@@ -387,116 +574,24 @@ fn refresh_layout_values(
 // Unchanged values reuse measurements from the common text cache.
 pub(super) fn refresh_stable_layout_tree(
     world: &World,
-    node: &mut LayoutNode,
+    tree: &mut SnapshotTree,
     changes: &mut LayoutTreeChanges,
 ) -> Result<(), TextLayoutFailure> {
-    let entity = node.entity.expect("retained layout entity");
-    let style = world.get::<Style>(entity).expect("retained layout style");
-    refresh_layout_values(world, entity, node, style, changes)?;
-    for child in &mut node.children {
-        refresh_stable_layout_tree(world, child, changes)?;
-    }
-    Ok(())
-}
-
-fn refresh_layout_children(
-    world: &mut World,
-    entity: Entity,
-    node: &mut LayoutNode,
-    parked: &mut Vec<LayoutNode>,
-    changes: &mut LayoutTreeChanges,
-) -> Result<(), TextLayoutFailure> {
-    let mut used = 0;
-    if let Some(count) = world
-        .get::<Children>(entity)
-        .map(|children| children.0.len())
-    {
-        for index in 0..count {
-            let child = world.get::<Children>(entity).unwrap().0[index];
-            if world.get::<Widget>(child).is_none()
-                || world.get::<Style>(child).is_none()
-                || ui::branch::is_authored_hidden(world, child)
-            {
-                continue;
-            }
-            if let Some(index) = node.children[used..]
-                .iter()
-                .position(|candidate| candidate.entity == Some(child))
-            {
-                changes.structure |= index != 0;
-                node.children.swap(used, used + index);
-            } else {
-                let replacement = match take_parked_layout_node(parked, child, &mut changes.parked)
-                {
-                    Some(node) => Some(node),
-                    None => {
-                        build_retained_layout_tree(world, child, true, parked, &mut changes.parked)?
-                    }
-                };
-                let Some(replacement) = replacement else {
-                    continue;
-                };
-                changes.structure = true;
-                if used < node.children.len() {
-                    let displaced = core::mem::replace(&mut node.children[used], replacement);
-                    park_layout_node(world, parked, displaced, &mut changes.parked);
-                } else {
-                    node.children.push(replacement);
-                }
-            }
-            if refresh_layout_tree(world, child, &mut node.children[used], parked, changes)? {
-                used += 1;
-            }
-        }
-    }
-    while node.children.len() > used {
-        changes.structure = true;
-        park_layout_node(
+    let styles = LayoutStyleReader::new(world);
+    for dfs_pos in 0..tree.dfs_to_node().len() {
+        let node_idx = tree.dfs_to_node()[dfs_pos];
+        let entity = tree.node(node_idx).entity;
+        let style = world.get::<Style>(entity).expect("retained layout style");
+        refresh_layout_values(
             world,
-            parked,
-            node.children.pop().expect("trailing layout child"),
-            &mut changes.parked,
-        );
+            &styles,
+            entity,
+            tree.node_mut(node_idx),
+            style,
+            changes,
+        )?;
     }
     Ok(())
-}
-
-fn layout_style(world: &World, entity: Entity, mut layout: LayoutStyle) -> LayoutStyle {
-    ui::widgets::follow_bounds::layout_style(world, entity, &mut layout);
-    let Some(policy) = world.get::<ui::RespectSafeArea>(entity).copied() else {
-        return layout;
-    };
-    let Some(insets) = world
-        .resource::<crate::surface::SafeAreaSignal>()
-        .map(crate::surface::SafeAreaSignal::get_untracked)
-    else {
-        return layout;
-    };
-    if policy.top {
-        layout.padding.top = safe_area_padding(layout.padding.top, insets.top, policy.mode);
-    }
-    if policy.right {
-        layout.padding.right = safe_area_padding(layout.padding.right, insets.right, policy.mode);
-    }
-    if policy.bottom {
-        layout.padding.bottom =
-            safe_area_padding(layout.padding.bottom, insets.bottom, policy.mode);
-    }
-    if policy.left {
-        layout.padding.left = safe_area_padding(layout.padding.left, insets.left, policy.mode);
-    }
-    layout
-}
-
-fn safe_area_padding(authored: Dimension, inset: Fixed, mode: ui::SafeAreaMode) -> Dimension {
-    match authored {
-        Dimension::Px(value) => match mode {
-            ui::SafeAreaMode::Minimum => Dimension::Px(value.max(inset)),
-            ui::SafeAreaMode::Additive => Dimension::Px(value + inset),
-        },
-        Dimension::Auto | Dimension::Content => Dimension::Px(inset),
-        Dimension::Percent(_) => authored,
-    }
 }
 
 // Incremental callers have delivered input invalidations before entering here.
@@ -509,7 +604,7 @@ fn prepare_local_layout(
     logical_w: u16,
     logical_h: u16,
 ) -> Result<bool, TextLayoutFailure> {
-    use ui::layout::{Position, solve::SolveScope};
+    use ui::layout::solve::SolveScope;
 
     if !snapshot.matches(root, logical_w, logical_h)
         || snapshot.bindings_pending
@@ -535,33 +630,29 @@ fn prepare_local_layout(
     if target == root {
         return Ok(false);
     }
-    let Some(node) = snapshot.paths.node_mut(&mut snapshot.layout_tree, target) else {
+    let Some(node_idx) = snapshot.layout_tree.node_index(target) else {
         return Ok(false);
     };
-    if !node.children.is_empty() || node.style.position != Position::Absolute {
+    let node = snapshot.layout_tree.node(node_idx);
+    if !node.is_leaf() || !node.was_absolute() {
         return Ok(false);
     }
     let Some(style) = world.get::<Style>(target) else {
         return Ok(false);
     };
-    let mut candidate = LayoutNode::new(node.style);
-    candidate.entity = Some(target);
-    candidate.rect = node.rect;
-    candidate.set_intrinsic_width(node.intrinsic_width());
-    candidate.set_intrinsic_height_opt(node.intrinsic_height());
-    candidate.min_content_width = node.min_content_width;
-    candidate.flags = node.flags;
+    let mut candidate = *node;
     let mut changes = LayoutTreeChanges::default();
-    refresh_layout_values(world, target, &mut candidate, style, &mut changes)?;
-    if changes.solve == SolveScope::Full {
-        return Ok(false);
-    }
-    node.style = candidate.style;
-    node.set_intrinsic_width(candidate.intrinsic_width());
-    node.set_intrinsic_height_opt(candidate.intrinsic_height());
-    node.min_content_width = candidate.min_content_width;
-    node.flags = candidate.flags;
-    if changes.solve != SolveScope::Unchanged && !changes.solve.apply(&mut snapshot.layout_tree) {
+    let solved_or_unchanged = {
+        let styles = LayoutStyleReader::new(world);
+        refresh_layout_values(world, &styles, target, &mut candidate, style, &mut changes)?;
+        if changes.solve == SolveScope::Full {
+            return Ok(false);
+        }
+        *snapshot.layout_tree.node_mut(node_idx) = candidate;
+        changes.solve == SolveScope::Unchanged
+            || changes.solve.apply(&mut snapshot.layout_tree, &styles)
+    };
+    if !solved_or_unchanged {
         snapshot.invalidate();
         return Ok(false);
     }
@@ -569,10 +660,7 @@ fn prepare_local_layout(
     if changes.solve != SolveScope::Unchanged {
         local_layout_tests::record_solve(true);
     }
-    let node = snapshot
-        .paths
-        .node_mut(&mut snapshot.layout_tree, target)
-        .expect("prepared leaf");
+    let node = snapshot.layout_tree.node_mut(node_idx);
     if layout_text_node(node, world, target, TextInputReuse::Disabled)? {
         snapshot.invalidate();
         return Ok(false);
@@ -599,9 +687,10 @@ const MAX_LOCAL_LEAF_DEPTH: usize = 16;
 struct InPlaceTextCandidate {
     entity: Entity,
     pos: usize,
+    node_idx: u32,
+    resize_parent: Option<(u32, usize)>,
     depends_w: bool,
     depends_h: bool,
-    can_resize: bool,
     old_measure: crate::text::TextMeasure,
     old_padded: (Fixed, Fixed),
 }
@@ -610,6 +699,7 @@ struct InPlaceTextCandidate {
 struct FixedBoxLeafCandidate {
     entity: Entity,
     pos: usize,
+    node_idx: u32,
     new_rect: Rect,
 }
 
@@ -628,33 +718,23 @@ impl LocalLeafCandidate {
     }
 }
 
-/// Trace `entity` strictly via `Parent` components at every hop up to `root`.
+/// Verify `entity` has strict `Parent` links at every hop up to `root`.
 /// Required whenever a leaf's bounding rect may resize under `PaintOnly` so
 /// `expand_subtree_bounds_to_root` can walk every ancestor via `Parent`.
-fn collect_strict_ancestor_path(
-    world: &World,
-    root: Entity,
-    entity: Entity,
-) -> Option<(u8, [Entity; MAX_LOCAL_LEAF_DEPTH])> {
-    let mut path = [Entity {
-        id: 0,
-        generation: 0,
-    }; MAX_LOCAL_LEAF_DEPTH];
+fn has_strict_ancestor_chain(world: &World, root: Entity, entity: Entity) -> bool {
     let mut len = 0usize;
     let mut cur = entity;
     while cur != root {
         if len == MAX_LOCAL_LEAF_DEPTH {
-            return None;
+            return false;
         }
-        path[len] = cur;
         len += 1;
-        cur = world.get::<Parent>(cur)?.0;
+        let Some(parent) = world.get::<Parent>(cur) else {
+            return false;
+        };
+        cur = parent.0;
     }
-    if len == 0 {
-        return None;
-    }
-    path[..len].reverse();
-    Some((len as u8, path))
+    len > 0
 }
 
 fn has_local_resize_disqualifier(world: &World, entity: Entity) -> bool {
@@ -669,105 +749,6 @@ fn has_local_resize_disqualifier(world: &World, entity: Entity) -> bool {
         || world.has::<ui::OffscreenRender>(entity)
         || world.has::<ui::dirty::PaintInflate>(entity)
         || world.has::<ui::widgets::BackgroundBlur>(entity)
-}
-
-/// Trace `entity` up to `root` via `Parent` links into a fixed stack buffer
-/// `[child_of_root, ..., entity]` (excluding `root`) and return the depth.
-fn collect_ancestor_path(
-    world: &World,
-    root: Entity,
-    entity: Entity,
-) -> Option<(u8, [Entity; MAX_LOCAL_LEAF_DEPTH])> {
-    let mut path = [Entity {
-        id: 0,
-        generation: 0,
-    }; MAX_LOCAL_LEAF_DEPTH];
-    let mut len = 0usize;
-    let mut cur = entity;
-    while cur != root {
-        if len == MAX_LOCAL_LEAF_DEPTH {
-            return None;
-        }
-        path[len] = cur;
-        len += 1;
-        cur = match world.get::<Parent>(cur) {
-            Some(parent) => parent.0,
-            None if world
-                .get::<Children>(root)
-                .is_some_and(|children| children.0.contains(&cur)) =>
-            {
-                root
-            }
-            None => return None,
-        };
-    }
-    if len == 0 {
-        return None;
-    }
-    path[..len].reverse();
-    Some((len as u8, path))
-}
-
-#[inline(never)]
-fn locate_parent_and_child_in<'a>(
-    world: &World,
-    root: Entity,
-    tree: &'a LayoutNode,
-    entity: Entity,
-    strict: bool,
-) -> Option<(&'a LayoutNode, usize)> {
-    let (depth, path) = if strict {
-        collect_strict_ancestor_path(world, root, entity)?
-    } else {
-        collect_ancestor_path(world, root, entity)?
-    };
-    locate_parent_and_child(tree, &path[..depth as usize])
-}
-
-#[inline(never)]
-fn locate_leaf_mut_in<'a>(
-    world: &World,
-    root: Entity,
-    tree: &'a mut LayoutNode,
-    entity: Entity,
-    strict: bool,
-) -> Option<&'a mut LayoutNode> {
-    let (depth, path) = if strict {
-        collect_strict_ancestor_path(world, root, entity)?
-    } else {
-        collect_ancestor_path(world, root, entity)?
-    };
-    locate_leaf_mut(tree, &path[..depth as usize])
-}
-
-fn locate_parent_and_child<'a>(
-    tree: &'a LayoutNode,
-    path: &[Entity],
-) -> Option<(&'a LayoutNode, usize)> {
-    let (&leaf, ancestors) = path.split_last()?;
-    let mut node = tree;
-    for &step in ancestors {
-        node = node
-            .children
-            .iter()
-            .find(|child| child.entity == Some(step))?;
-    }
-    let child_index = node
-        .children
-        .iter()
-        .position(|child| child.entity == Some(leaf))?;
-    Some((node, child_index))
-}
-
-fn locate_leaf_mut<'a>(tree: &'a mut LayoutNode, path: &[Entity]) -> Option<&'a mut LayoutNode> {
-    let mut node = tree;
-    for &step in path {
-        node = node
-            .children
-            .iter_mut()
-            .find(|child| child.entity == Some(step))?;
-    }
-    Some(node)
 }
 
 /// Resolve active `Dirty` leaf updates in place when tree structure, non-style
@@ -836,6 +817,7 @@ pub(super) fn try_update_local_leaf_geometry(
         else {
             return Ok(false);
         };
+        let styles = LayoutStyleReader::new(world);
         let text_storage = world
             .resource::<Outputs<TextGeometry>>()
             .map(Outputs::storage);
@@ -862,24 +844,19 @@ pub(super) fn try_update_local_leaf_geometry(
             {
                 return Ok(false);
             }
+            let Some(node_idx) = snapshot.layout_tree.node_index(entity) else {
+                return Ok(false);
+            };
 
             if let Some(text) = world.get::<Text>(entity) {
                 if text.is_localized() || text_style_metrics_changed {
                     return Ok(false);
                 }
-                if style_geometry_changed {
-                    let Some((parent_node, child_index)) = locate_parent_and_child_in(
-                        world,
-                        root,
-                        &snapshot.layout_tree,
-                        entity,
-                        false,
-                    ) else {
-                        return Ok(false);
-                    };
-                    if parent_node.children[child_index].style != style.layout {
-                        return Ok(false);
-                    }
+                let current_node = snapshot.layout_tree.node(node_idx);
+                let effective = styles.style_from(entity, &style.layout);
+                let style_hash = hash_layout_style(&effective);
+                if style_geometry_changed && current_node.style_hash != style_hash {
+                    return Ok(false);
                 }
                 let Some(ref storage) = text_storage else {
                     return Ok(false);
@@ -922,25 +899,23 @@ pub(super) fn try_update_local_leaf_geometry(
                     );
                     (old_unconstrained, old_padded)
                 };
-                let can_resize = (depends_w || depends_h)
+                let resize_parent = if (depends_w || depends_h)
                     && !has_local_resize_disqualifier(world, entity)
-                    && world.get::<Parent>(entity).is_some_and(|parent| {
+                    && current_node.style_hash == style_hash
+                    && has_strict_ancestor_chain(world, root, entity)
+                {
+                    world.get::<Parent>(entity).and_then(|parent| {
                         let parent_entity = parent.0;
-                        !world.has::<ScrollOffset>(parent_entity)
-                            && !world.has::<ScrollConfig>(parent_entity)
-                            && locate_parent_and_child_in(
-                                world,
-                                root,
-                                &snapshot.layout_tree,
-                                entity,
-                                true,
-                            )
-                            .is_some_and(
-                                |(parent_node, child_index)| {
-                                    parent_node.children[child_index].style == style.layout
-                                },
-                            )
-                    });
+                        if world.has::<ScrollOffset>(parent_entity)
+                            || world.has::<ScrollConfig>(parent_entity)
+                        {
+                            return None;
+                        }
+                        snapshot.layout_tree.parent_of(node_idx)
+                    })
+                } else {
+                    None
+                };
                 if snapshot.local_leaf_candidates.capacity() < MAX_LOCAL_LEAF_DIRTY {
                     snapshot
                         .local_leaf_candidates
@@ -951,9 +926,10 @@ pub(super) fn try_update_local_leaf_geometry(
                     .push(LocalLeafCandidate::Text(InPlaceTextCandidate {
                         entity,
                         pos,
+                        node_idx,
+                        resize_parent,
                         depends_w,
                         depends_h,
-                        can_resize,
                         old_measure,
                         old_padded,
                     }));
@@ -972,19 +948,21 @@ pub(super) fn try_update_local_leaf_geometry(
             {
                 return Ok(false);
             }
-            let Some((parent_node, child_index)) =
-                locate_parent_and_child_in(world, root, &snapshot.layout_tree, entity, false)
-            else {
+            let Some((parent_idx, child_offset)) = snapshot.layout_tree.parent_of(node_idx) else {
                 return Ok(false);
             };
             let next_style = style.layout;
-            let current_node = &parent_node.children[child_index];
-            let new_rect = if current_node.style == next_style {
+            let current_node = snapshot.layout_tree.node(node_idx);
+            let new_rect = if current_node.style_hash == hash_layout_style(&next_style) {
                 current_node.rect
             } else {
-                let Some(rect) =
-                    ui::layout::flex::solve_fixed_box_leaf(parent_node, child_index, next_style)
-                else {
+                let Some(rect) = ui::layout::snapshot_flex::solve_fixed_box_snapshot_leaf(
+                    &snapshot.layout_tree,
+                    parent_idx,
+                    child_offset,
+                    &styles,
+                    next_style,
+                ) else {
                     return Ok(false);
                 };
                 rect
@@ -999,6 +977,7 @@ pub(super) fn try_update_local_leaf_geometry(
                 .push(LocalLeafCandidate::FixedBox(FixedBoxLeafCandidate {
                     entity,
                     pos,
+                    node_idx,
                     new_rect,
                 }));
             has_fixed_box_candidates = true;
@@ -1030,17 +1009,9 @@ pub(super) fn try_update_local_leaf_geometry(
                 continue;
             };
             let old_rect = snapshot.node_rects[candidate.pos];
-            let resize_parent = if candidate.can_resize {
-                locate_parent_and_child_in(
-                    world,
-                    root,
-                    &snapshot.layout_tree,
-                    candidate.entity,
-                    true,
-                )
-            } else {
-                None
-            };
+            let resize_parent = candidate.resize_parent.map(|(parent_idx, child_offset)| {
+                (&snapshot.layout_tree, parent_idx, child_offset)
+            });
             let Some(outcome) = update_in_place_text_layout(
                 world,
                 candidate.entity,
@@ -1074,23 +1045,22 @@ pub(super) fn try_update_local_leaf_geometry(
                     && outcome.new_padded != candidate.old_padded;
                 let rect_changed = outcome.new_rect != old_rect;
                 if padded_changed || rect_changed {
-                    if let Some(node) = locate_leaf_mut_in(
-                        world,
-                        root,
-                        &mut snapshot.layout_tree,
-                        candidate.entity,
-                        candidate.can_resize,
-                    ) {
-                        if padded_changed {
-                            if candidate.depends_w {
-                                node.set_intrinsic_width(Some(outcome.new_padded.0));
-                            }
-                            node.set_intrinsic_height_opt(Some(outcome.new_padded.1));
-                            ui::layout::flex::sync_leaf_compressible_width(node);
+                    let node = snapshot.layout_tree.node_mut(candidate.node_idx);
+                    if padded_changed {
+                        let style = world
+                            .get::<Style>(candidate.entity)
+                            .expect("validated text leaf style");
+                        if candidate.depends_w {
+                            node.set_intrinsic_width(Some(outcome.new_padded.0));
                         }
-                        if rect_changed {
-                            node.rect = outcome.new_rect;
-                        }
+                        node.set_intrinsic_height_opt(Some(outcome.new_padded.1));
+                        ui::layout::snapshot_flex::sync_snapshot_leaf_compressible_width(
+                            node,
+                            &style.layout,
+                        );
+                    }
+                    if rect_changed {
+                        node.rect = outcome.new_rect;
                     }
                 }
                 if rect_changed {
@@ -1111,16 +1081,9 @@ pub(super) fn try_update_local_leaf_geometry(
                     .get::<Style>(candidate.entity)
                     .expect("validated fixed-box leaf style")
                     .layout;
-                if let Some(node) = locate_leaf_mut_in(
-                    world,
-                    root,
-                    &mut snapshot.layout_tree,
-                    candidate.entity,
-                    false,
-                ) {
-                    node.style = next_style;
-                    node.rect = candidate.new_rect;
-                }
+                let node = snapshot.layout_tree.node_mut(candidate.node_idx);
+                node.set_style(&next_style);
+                node.rect = candidate.new_rect;
                 snapshot.node_rects[candidate.pos] = candidate.new_rect;
                 if let Some(computed) = world.get_mut::<ui::ComputedRect>(candidate.entity) {
                     if computed.0 != candidate.new_rect {
@@ -1249,6 +1212,7 @@ fn refresh_structural_layout_tree(
         world,
         root,
         &mut snapshot.layout_tree,
+        &mut snapshot.staging_nodes,
         &mut snapshot.parked,
         changes,
     );
@@ -1276,13 +1240,21 @@ fn build_initial_layout_snapshot(
     let entity_index_capacity = initial_demand.map_or(0, |demand| {
         (demand.max_entity_id as usize).saturating_add(1)
     });
-    let parked_capacity = initial_demand.map_or(0, |demand| demand.parked_roots);
-    let mut parked = Vec::with_capacity(parked_capacity);
-    let Some(layout_tree) =
-        build_retained_layout_tree(world, root, true, &mut parked, parked_changed)?
-    else {
-        return Ok(None);
+    let parked_roots = initial_demand.map_or(0, |demand| demand.parked_roots);
+    let mut layout_tree = SnapshotTree::with_capacity(node_count, entity_index_capacity);
+    let staging_nodes = if parked_roots > 0 {
+        Vec::with_capacity(node_count)
+    } else {
+        Vec::new()
     };
+    let mut parked = if parked_roots > 0 {
+        ParkedArena::with_capacity(node_count, parked_roots.max(4))
+    } else {
+        ParkedArena::default()
+    };
+    if !build_retained_snapshot_tree(world, root, &mut layout_tree, &mut parked, parked_changed)? {
+        return Ok(None);
+    }
     Ok(Some(Box::new(LayoutSnapshot {
         root,
         logical_w,
@@ -1294,6 +1266,7 @@ fn build_initial_layout_snapshot(
         font_inputs: FontInputs::default(),
         text_inputs: None,
         layout_tree,
+        staging_nodes,
         parked,
         reachable: Vec::new(),
         entities,
@@ -1319,9 +1292,15 @@ fn build_initial_layout_snapshot(
 
 #[cold]
 #[inline(never)]
-fn rebuild_snapshot_entities(world: &World, root: Entity, snapshot: &mut LayoutSnapshot) {
+fn rebuild_snapshot_entities(snapshot: &mut LayoutSnapshot) {
     snapshot.entities.clear();
-    collect_entities_preorder(world, root, &mut snapshot.entities);
+    snapshot.entities.extend(
+        snapshot
+            .layout_tree
+            .dfs_to_node()
+            .iter()
+            .map(|&idx| snapshot.layout_tree.node(idx).entity),
+    );
     snapshot.rebuild_entity_index();
     let entity_count = snapshot.entities.len();
     if snapshot.visual_dirty_updates.capacity() < entity_count {
@@ -1477,13 +1456,16 @@ pub(super) fn compute_layout_snapshot(
         }
     });
     crate::core::perf::perf_detail_span!("layout.initial_compute", {
-        let solved_locally =
-            local_solve && !changes.structure && changes.solve.apply(&mut snapshot.layout_tree);
+        let styles = LayoutStyleReader::new(world);
+        let solved_locally = local_solve
+            && !changes.structure
+            && changes.solve.apply(&mut snapshot.layout_tree, &styles);
         #[cfg(test)]
         local_layout_tests::record_solve(solved_locally);
         if !solved_locally {
-            compute_layout(
+            compute_snapshot_layout(
                 &mut snapshot.layout_tree,
+                &styles,
                 Fixed::ZERO,
                 Fixed::ZERO,
                 logical_w.into(),
@@ -1493,7 +1475,7 @@ pub(super) fn compute_layout_snapshot(
     });
     if !stable_entities {
         crate::core::perf::perf_detail_span!("layout.collect_entities", {
-            rebuild_snapshot_entities(world, root, &mut snapshot);
+            rebuild_snapshot_entities(&mut snapshot);
         });
     }
     snapshot.seeded_geometry_revision = None;
@@ -1523,15 +1505,8 @@ pub(super) fn compute_layout_snapshot(
             );
         });
     }
-    let mut text_index = 0;
     let intrinsic_changed = crate::core::perf::perf_detail_span!("layout.text", {
-        layout_text_tree(
-            &mut snapshot.layout_tree,
-            world,
-            &snapshot.entities,
-            &mut text_index,
-            reuse_inputs,
-        )
+        layout_text_tree(&mut snapshot.layout_tree, world, reuse_inputs)
     });
     let intrinsic_changed = match intrinsic_changed {
         Ok(changed) => changed,
@@ -1545,8 +1520,10 @@ pub(super) fn compute_layout_snapshot(
         crate::core::perf::perf_detail_span!("layout.final_compute", {
             #[cfg(test)]
             local_layout_tests::record_solve(false);
-            compute_layout(
+            let styles = LayoutStyleReader::new(world);
+            compute_snapshot_layout(
                 &mut snapshot.layout_tree,
+                &styles,
                 Fixed::ZERO,
                 Fixed::ZERO,
                 logical_w.into(),
@@ -1641,8 +1618,7 @@ pub(super) fn reconcile_layout_snapshot(
             return Ok(None);
         };
 
-        let mut idx = 0;
-        write_computed_rects(&snapshot.layout_tree, world, &snapshot.entities, &mut idx);
+        write_computed_rects(&snapshot.layout_tree, world);
         snapshot.prepare_geometry_plan(world);
         prepared_revision = world.tracked_component_revision::<crate::ui::dirty::Dirty>();
         let participated = snapshot.layout_participants.reconcile(
@@ -1849,14 +1825,9 @@ pub(crate) fn prepare_input_geometry(
     Ok(())
 }
 
-pub(crate) fn write_computed_rects(
-    node: &LayoutNode,
-    world: &mut World,
-    entities: &[Entity],
-    idx: &mut usize,
-) {
-    if *idx < entities.len() {
-        let entity = entities[*idx];
+fn write_computed_rects(tree: &SnapshotTree, world: &mut World) {
+    for node in &tree.nodes {
+        let entity = node.entity;
         if world
             .get::<ui::ComputedRect>(entity)
             .is_none_or(|rect| rect.0 != node.rect)
@@ -1865,9 +1836,23 @@ pub(crate) fn write_computed_rects(
             world.invalidate_visual(entity);
         }
     }
-    *idx += 1;
-    for child in &node.children {
-        write_computed_rects(child, world, entities, idx);
+}
+
+pub(crate) fn write_computed_rects_subtree(tree: &SnapshotTree, node_idx: u32, world: &mut World) {
+    let Some(node) = tree.get(node_idx) else {
+        return;
+    };
+    let entity = node.entity;
+    let rect = node.rect;
+    if world
+        .get::<ui::ComputedRect>(entity)
+        .is_none_or(|existing| existing.0 != rect)
+    {
+        world.insert(entity, ui::ComputedRect(rect));
+        world.invalidate_visual(entity);
+    }
+    for child_idx in node.child_indices() {
+        write_computed_rects_subtree(tree, child_idx, world);
     }
 }
 
@@ -1965,8 +1950,9 @@ pub(crate) struct LayoutSnapshot {
     pub(super) maintenance_revisions: [u64; 7],
     font_inputs: FontInputs,
     text_inputs: Option<TextInputRevisions>,
-    pub(crate) layout_tree: LayoutNode,
-    pub(super) parked: Vec<LayoutNode>,
+    pub(crate) layout_tree: SnapshotTree,
+    pub(super) staging_nodes: Vec<SnapshotNode>,
+    pub(super) parked: ParkedArena,
     pub(super) reachable: Vec<Entity>,
     pub(crate) entities: Vec<Entity>,
     entity_to_pos: Vec<u32>,
@@ -1990,6 +1976,7 @@ pub(crate) struct LayoutSnapshot {
 
 impl LayoutSnapshot {
     pub(crate) fn trim_memory(&mut self) {
+        self.staging_nodes = Vec::new();
         self.reachable = Vec::new();
         self.visual_dirty_updates = Vec::new();
         self.local_leaf_candidates = Vec::new();

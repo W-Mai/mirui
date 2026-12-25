@@ -3,7 +3,6 @@ use crate::input::event::hit_test::hit_test;
 use crate::types::{Dimension, Fixed};
 use crate::ui::builder::WidgetBuilder;
 use crate::ui::dirty::Dirty;
-use crate::ui::layout::LayoutNode;
 use crate::ui::layout::LayoutStyle;
 use crate::ui::render_system::{LastDirtyRegions, LayoutSnapshot};
 use crate::ui::render_system::{TextLayoutFailureKind, TextLayoutStage};
@@ -1683,7 +1682,7 @@ fn text_layout_budget_failure_reports_the_layout_stage_and_recovers() {
     app.world.insert(label, Parent(root));
     app.world.get_mut::<Children>(root).unwrap().0.push(label);
 
-    let mut node = LayoutNode::new(LayoutStyle::default());
+    let mut node = crate::ui::layout::SnapshotNode::new(label, &LayoutStyle::default());
     crate::ui::render_system::apply_text_intrinsic(&app.world, label, &mut node).unwrap();
     let measure_budget = app
         .world

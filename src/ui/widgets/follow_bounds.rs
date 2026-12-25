@@ -6,7 +6,9 @@ use crate::anim::Transition;
 use crate::ecs::{Entity, World};
 use crate::input::event::scroll::ScrollOffset;
 use crate::types::{Dimension, Fixed, Point, Rect, Transform3D};
-use crate::ui::layout::{LayoutNode, LayoutStyle, Position};
+use crate::ui::layout::{
+    LayoutStyle, LayoutStyleReader, Position, SnapshotTree, compute_snapshot_subtree,
+};
 use crate::ui::outputs::graph::OutputGraph;
 use crate::ui::prepared_layout::{LayoutParticipant, PreparedLayout};
 use crate::ui::property::PropertyChange;
@@ -164,13 +166,7 @@ pub(crate) fn clip(world: &World, entity: Entity) -> Option<Rect> {
         .map(|geometry| geometry.clip)
 }
 
-pub(crate) fn layout_style(world: &World, entity: Entity, layout: &mut LayoutStyle) {
-    if !world.has::<FollowBounds>(entity) {
-        return;
-    }
-    let Some(state) = world.get::<FollowState>(entity) else {
-        return;
-    };
+pub(crate) fn apply_follow_state(state: &FollowState, layout: &mut LayoutStyle) {
     let rect = state.geometry.map_or(Rect::ZERO, |geometry| geometry.rect);
     layout.position = Position::Absolute;
     layout.left = Dimension::Px(rect.x);
@@ -344,7 +340,7 @@ fn assign(world: &mut World, entity: Entity, geometry: Option<Resolved>) -> Prop
 
 pub(crate) fn reconcile(
     world: &mut World,
-    tree: &mut LayoutNode,
+    tree: &mut SnapshotTree,
     entities: &[Entity],
     paths: &crate::ui::layout::paths::LayoutPaths,
     plan: &FollowPlan,
@@ -366,31 +362,33 @@ pub(crate) fn reconcile(
         if let Some(geometry) = world.get::<FollowState>(entity).unwrap().geometry {
             let parent = world.get::<Parent>(entity).unwrap().0;
             let origin = world.get::<ComputedRect>(parent).unwrap().0;
-            let node = paths.node_mut(tree, entity).unwrap();
+            let node_idx = paths.node_index(tree, entity).unwrap();
             let rect = Rect::new(
                 origin.x + geometry.rect.x,
                 origin.y + geometry.rect.y,
                 geometry.rect.w,
                 geometry.rect.h,
             );
-            layout_style(world, entity, &mut node.style);
-            if node.rect != rect {
-                changed = changed.merge(if node.rect.w != rect.w || node.rect.h != rect.h {
+            let prev_rect = {
+                let styles = LayoutStyleReader::new(world);
+                let next_style = styles.style(entity);
+                let node = tree.node_mut(node_idx);
+                node.set_style(&next_style);
+                let prev = node.rect;
+                if prev != rect {
+                    compute_snapshot_subtree(
+                        tree, node_idx, &styles, rect.x, rect.y, rect.w, rect.h,
+                    );
+                }
+                prev
+            };
+            if prev_rect != rect {
+                changed = changed.merge(if prev_rect.w != rect.w || prev_rect.h != rect.h {
                     PropertyChange::Layout
                 } else {
                     PropertyChange::Transform
                 });
-                crate::ui::layout::compute_layout(node, rect.x, rect.y, rect.w, rect.h);
-                let mut position = entities
-                    .iter()
-                    .position(|&candidate| candidate == entity)
-                    .unwrap();
-                crate::ui::render_system::write_computed_rects(
-                    node,
-                    world,
-                    entities,
-                    &mut position,
-                );
+                crate::ui::render_system::write_computed_rects_subtree(tree, node_idx, world);
                 publish = true;
             }
         }

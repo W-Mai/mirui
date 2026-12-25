@@ -102,13 +102,13 @@ type PreparedLayout =
 
 pub(super) type PrepareLayout = fn(&TextEditing, &World, Entity, Rect) -> PreparedLayout;
 pub(super) type ApplyIntrinsic =
-    fn(&World, Entity, &crate::ui::Style, &mut crate::ui::layout::LayoutNode);
+    fn(&World, Entity, &crate::ui::Style, &mut crate::ui::layout::SnapshotNode);
 
 pub(crate) fn apply_intrinsic(
     world: &World,
     entity: Entity,
     style: &crate::ui::Style,
-    node: &mut crate::ui::layout::LayoutNode,
+    node: &mut crate::ui::layout::SnapshotNode,
 ) {
     if let Some(editing) = world.get::<TextEditing>(entity) {
         (editing.apply_intrinsic)(world, entity, style, node);
@@ -122,7 +122,7 @@ pub(super) fn apply_input_intrinsic(
     world: &World,
     entity: Entity,
     style: &crate::ui::Style,
-    node: &mut crate::ui::layout::LayoutNode,
+    node: &mut crate::ui::layout::SnapshotNode,
 ) {
     let Some(input) = world.get::<crate::ui::widgets::TextInput>(entity) else {
         return;

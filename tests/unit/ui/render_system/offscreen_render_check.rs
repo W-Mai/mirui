@@ -111,6 +111,7 @@ fn output_subtree_uses_supplied_renderer_without_committing_or_replaying() {
         let requests = PaintRequestScope::new(&world);
         let result = draw_output_subtree(
             &snapshot.layout_tree,
+            crate::ui::layout::SnapshotTree::ROOT,
             &world,
             &snapshot.entities,
             &mut index,

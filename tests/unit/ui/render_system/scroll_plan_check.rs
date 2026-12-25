@@ -466,7 +466,12 @@ fn dirty_walker_publishes_layout_snapshot_for_render_walker() {
         std::vec![root, child],
         "snapshot must enumerate the same preorder as render walker would build",
     );
-    assert_eq!(snap.layout_tree.children.len(), 1);
+    assert_eq!(
+        snap.layout_tree
+            .children(crate::ui::layout::SnapshotTree::ROOT)
+            .len(),
+        1
+    );
 }
 
 #[test]

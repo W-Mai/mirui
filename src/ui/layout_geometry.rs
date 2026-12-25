@@ -6,8 +6,8 @@ use crate::ecs::{Entity, World};
 use crate::input::event::scroll::ScrollOffset;
 use crate::types::{Fixed, Rect, Transform, Transform3D};
 
-use super::layout::LayoutNode;
 use super::layout::paths::{LayoutPaths, SelectedPaths};
+use super::layout::{LayoutStyleReader, SnapshotNode, SnapshotTree};
 use super::outputs::{Output, Outputs, private::OutputKind};
 
 /// Widget geometry from a successful layout and visual transform preparation.
@@ -98,7 +98,7 @@ impl Placement {
         }
     }
 
-    fn descend(self, world: &World, node: &LayoutNode, entity: Entity) -> (Rect, Rect, Self) {
+    fn descend(self, world: &World, node: &SnapshotNode, entity: Entity) -> (Rect, Rect, Self) {
         let rect = Rect {
             x: node.rect.x - self.scroll_x,
             y: node.rect.y - self.scroll_y,
@@ -138,7 +138,7 @@ impl Placement {
 
 pub(crate) fn publish(
     world: &World,
-    tree: &LayoutNode,
+    tree: &SnapshotTree,
     entities: &[Entity],
     paths: &LayoutPaths,
     viewport: Rect,
@@ -146,37 +146,59 @@ pub(crate) fn publish(
     let Some(outputs) = world.resource::<Outputs<LayoutGeometry>>() else {
         return;
     };
-    if !outputs.has_requests() {
+    if !outputs.has_requests() || tree.is_empty() {
         return;
     }
+    let styles = LayoutStyleReader::new(world);
     if let Some(selected) = paths.selected() {
         outputs.reset_where(|entity| !selected.contains(entity));
-        publish_selected(world, outputs, tree, Placement::root(viewport), selected, 0);
+        publish_selected(
+            world,
+            &styles,
+            outputs,
+            tree,
+            SnapshotTree::ROOT,
+            Placement::root(viewport),
+            selected,
+            0,
+        );
     } else {
         outputs.reset_where(|entity| {
             !entities.contains(&entity) || super::branch::is_hidden_in_tree(world, entity)
         });
-        publish_node(world, outputs, tree, Placement::root(viewport));
+        publish_node(
+            world,
+            &styles,
+            outputs,
+            tree,
+            SnapshotTree::ROOT,
+            Placement::root(viewport),
+        );
     }
 }
 
 pub(crate) fn publish_subtree(
     world: &World,
-    tree: &LayoutNode,
+    tree: &SnapshotTree,
     target: Entity,
     paths: &LayoutPaths,
     viewport: Rect,
 ) {
+    if tree.is_empty() {
+        return;
+    }
+    let styles = LayoutStyleReader::new(world);
     if let Some(outputs) = world.resource::<Outputs<LayoutGeometry>>()
         && let Some(path) = paths.path(target)
         && let Some(selected) = paths.selected().and_then(|selected| selected.subtree(path))
     {
-        let mut node = tree;
+        let mut node_idx = SnapshotTree::ROOT;
         let mut parent = Placement::root(viewport);
         for &index in path {
-            let Some(entity) = node.entity else {
+            let Some(node) = tree.get(node_idx) else {
                 return;
             };
+            let entity = node.entity;
             if super::branch::is_effectively_hidden(world, entity) {
                 for entity in selected.entities() {
                     outputs.reset(entity);
@@ -184,102 +206,149 @@ pub(crate) fn publish_subtree(
                 return;
             }
             parent = parent.descend(world, node, entity).2;
-            let Some(child) = node.children.get(index) else {
+            let Some(child_idx) = tree.child_at(node_idx, index) else {
                 return;
             };
-            node = child;
+            node_idx = child_idx;
         }
-        if node.entity == Some(target) {
-            publish_selected(world, outputs, node, parent, selected, path.len());
+        if tree.get(node_idx).map(|n| n.entity) == Some(target) {
+            publish_selected(
+                world,
+                &styles,
+                outputs,
+                tree,
+                node_idx,
+                parent,
+                selected,
+                path.len(),
+            );
             return;
         }
     }
     struct Ancestor<'a> {
-        node: &'a LayoutNode,
+        node_idx: u32,
         parent: Option<&'a Ancestor<'a>>,
     }
 
-    fn placement(world: &World, path: Option<&Ancestor<'_>>, viewport: Rect) -> Option<Placement> {
+    fn placement(
+        world: &World,
+        tree: &SnapshotTree,
+        path: Option<&Ancestor<'_>>,
+        viewport: Rect,
+    ) -> Option<Placement> {
         let Some(path) = path else {
             return Some(Placement::root(viewport));
         };
-        let entity = path.node.entity?;
+        let node = tree.get(path.node_idx)?;
+        let entity = node.entity;
         if super::branch::is_effectively_hidden(world, entity) {
             return None;
         }
-        let parent = placement(world, path.parent, viewport)?;
-        Some(parent.descend(world, path.node, entity).2)
+        let parent = placement(world, tree, path.parent, viewport)?;
+        Some(parent.descend(world, node, entity).2)
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn find(
         world: &World,
+        styles: &LayoutStyleReader<'_>,
         outputs: &Outputs<LayoutGeometry>,
-        node: &LayoutNode,
+        tree: &SnapshotTree,
+        node_idx: u32,
         target: Entity,
         parent: Option<&Ancestor<'_>>,
         viewport: Rect,
     ) -> bool {
-        if node.entity == Some(target) {
-            if let Some(parent) = placement(world, parent, viewport) {
-                publish_node(world, outputs, node, parent);
+        let Some(node) = tree.get(node_idx) else {
+            return false;
+        };
+        if node.entity == target {
+            if let Some(parent) = placement(world, tree, parent, viewport) {
+                publish_node(world, styles, outputs, tree, node_idx, parent);
             } else {
-                reset_subtree(outputs, node);
+                reset_subtree(outputs, tree, node_idx);
             }
             return true;
         }
-        let ancestor = Ancestor { node, parent };
-        node.children
-            .iter()
-            .any(|node| find(world, outputs, node, target, Some(&ancestor), viewport))
+        let ancestor = Ancestor { node_idx, parent };
+        node.child_indices().any(|child_idx| {
+            find(
+                world,
+                styles,
+                outputs,
+                tree,
+                child_idx,
+                target,
+                Some(&ancestor),
+                viewport,
+            )
+        })
     }
 
     if let Some(outputs) = world.resource::<Outputs<LayoutGeometry>>()
         && outputs.has_requests()
     {
-        find(world, outputs, tree, target, None, viewport);
+        find(
+            world,
+            &styles,
+            outputs,
+            tree,
+            SnapshotTree::ROOT,
+            target,
+            None,
+            viewport,
+        );
     }
 }
 
-fn reset_subtree(outputs: &Outputs<LayoutGeometry>, node: &LayoutNode) {
-    if let Some(entity) = node.entity {
-        outputs.reset(entity);
-    }
-    for child in &node.children {
-        reset_subtree(outputs, child);
+fn reset_subtree(outputs: &Outputs<LayoutGeometry>, tree: &SnapshotTree, node_idx: u32) {
+    let Some(node) = tree.get(node_idx) else {
+        return;
+    };
+    outputs.reset(node.entity);
+    for child_idx in node.child_indices() {
+        reset_subtree(outputs, tree, child_idx);
     }
 }
 
 fn publish_node(
     world: &World,
+    styles: &LayoutStyleReader<'_>,
     outputs: &Outputs<LayoutGeometry>,
-    node: &LayoutNode,
+    tree: &SnapshotTree,
+    node_idx: u32,
     parent: Placement,
 ) {
-    let Some(entity) = node.entity else {
+    let Some(node) = tree.get(node_idx) else {
         return;
     };
+    let entity = node.entity;
     if super::branch::is_effectively_hidden(world, entity) {
-        reset_subtree(outputs, node);
+        reset_subtree(outputs, tree, node_idx);
         return;
     }
     let (rect, parent_clip, child) = parent.descend(world, node, entity);
-    publish_record(outputs, node, entity, rect, parent_clip, child);
-    for node in &node.children {
-        publish_node(world, outputs, node, child);
+    publish_record(styles, outputs, node, entity, rect, parent_clip, child);
+    for child_idx in node.child_indices() {
+        publish_node(world, styles, outputs, tree, child_idx, child);
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn publish_selected(
     world: &World,
+    styles: &LayoutStyleReader<'_>,
     outputs: &Outputs<LayoutGeometry>,
-    node: &LayoutNode,
+    tree: &SnapshotTree,
+    node_idx: u32,
     parent: Placement,
     selected: SelectedPaths<'_>,
     depth: usize,
 ) {
-    let Some(entity) = node.entity else {
+    let Some(node) = tree.get(node_idx) else {
         return;
     };
+    let entity = node.entity;
     if super::branch::is_effectively_hidden(world, entity) {
         for entity in selected.entities() {
             outputs.reset(entity);
@@ -287,24 +356,35 @@ fn publish_selected(
         return;
     }
     let (rect, parent_clip, child) = parent.descend(world, node, entity);
-    publish_record(outputs, node, entity, rect, parent_clip, child);
+    publish_record(styles, outputs, node, entity, rect, parent_clip, child);
     for (index, selected) in selected.children(depth) {
-        if let Some(node) = node.children.get(index) {
-            publish_selected(world, outputs, node, child, selected, depth + 1);
+        if let Some(child_idx) = tree.child_at(node_idx, index) {
+            publish_selected(
+                world,
+                styles,
+                outputs,
+                tree,
+                child_idx,
+                child,
+                selected,
+                depth + 1,
+            );
         }
     }
 }
 
 fn publish_record(
+    styles: &LayoutStyleReader<'_>,
     outputs: &Outputs<LayoutGeometry>,
-    node: &LayoutNode,
+    node: &SnapshotNode,
     entity: Entity,
     rect: Rect,
     parent_clip: Rect,
     child: Placement,
 ) {
     if outputs.is_requested(entity) {
-        let content = node.content_rect();
+        let padding = styles.style(entity).padding;
+        let content = node.content_rect(padding);
         let record = LayoutGeometryRead {
             border_rect: Rect::new(0, 0, rect.w, rect.h),
             content_rect: Rect {
