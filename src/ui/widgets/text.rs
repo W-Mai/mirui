@@ -4,14 +4,16 @@ use alloc::string::String;
 use alloc::vec::Vec;
 use core::fmt;
 use core::num::NonZeroUsize;
-use core::ops::Range;
+use core::ops::{BitOr, BitOrAssign, Range};
 
 use crate::core::i18n::{I18n, Locale, Localized, Phrase};
 use crate::ecs::{Entity, World};
 use crate::render::command::DrawCommand;
 use crate::render::font::ResolvedFontStack;
+use crate::render::{GlyphStyle, GlyphUnderline, UnderlineStyle};
 use crate::text::baseline::PlacementKey;
 use crate::types::{Fixed, Fixed64, Point, Rect, Transform, Transform3D};
+use crate::ui::theme::{Theme, ThemedColor, WidgetState};
 use crate::ui::view::PaintCtx;
 
 pub use textflow::shaping::FontFeature;
@@ -231,6 +233,281 @@ pub struct FontFeatureCapacityError {
     pub count: usize,
 }
 
+/// UI-layer underline specification (`ThemedColor` — theme-switch safe).
+#[mirui::native]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct TextUnderline {
+    pub style: UnderlineStyle,
+    /// `None` inherits the text foreground color.
+    pub color: Option<ThemedColor>,
+}
+
+const TEXT_BIT_BOLD: u8 = 1 << 0;
+const TEXT_BIT_ITALIC: u8 = 1 << 1;
+const TEXT_BIT_DIM: u8 = 1 << 2;
+const TEXT_BIT_STRIKETHROUGH: u8 = 1 << 3;
+const TEXT_VALID_BITS: u8 = TEXT_BIT_BOLD | TEXT_BIT_ITALIC | TEXT_BIT_DIM | TEXT_BIT_STRIKETHROUGH;
+
+/// UI-layer text emphasis and decoration (`ThemedColor` — theme-switch safe).
+///
+/// Supports `TextStyle::BOLD | TextStyle::ITALIC` (`BitOr`) and fluent `const fn` combinators.
+#[mirui::native(opaque(fields))]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+#[must_use]
+pub struct TextStyle {
+    bits: u8,
+    underline: Option<TextUnderline>,
+}
+
+#[mirui::native]
+impl TextStyle {
+    pub const PLAIN: Self = Self {
+        bits: 0,
+        underline: None,
+    };
+    pub const BOLD: Self = Self {
+        bits: TEXT_BIT_BOLD,
+        underline: None,
+    };
+    pub const ITALIC: Self = Self {
+        bits: TEXT_BIT_ITALIC,
+        underline: None,
+    };
+    pub const DIM: Self = Self {
+        bits: TEXT_BIT_DIM,
+        underline: None,
+    };
+    pub const STRIKETHROUGH: Self = Self {
+        bits: TEXT_BIT_STRIKETHROUGH,
+        underline: None,
+    };
+
+    #[inline]
+    pub const fn bold(mut self) -> Self {
+        self.bits |= TEXT_BIT_BOLD;
+        self
+    }
+
+    #[inline]
+    pub const fn italic(mut self) -> Self {
+        self.bits |= TEXT_BIT_ITALIC;
+        self
+    }
+
+    #[inline]
+    pub const fn dim(mut self) -> Self {
+        self.bits |= TEXT_BIT_DIM;
+        self
+    }
+
+    #[inline]
+    pub const fn strikethrough(mut self) -> Self {
+        self.bits |= TEXT_BIT_STRIKETHROUGH;
+        self
+    }
+
+    #[inline]
+    pub const fn underline(mut self, style: UnderlineStyle) -> Self {
+        self.underline = Some(TextUnderline { style, color: None });
+        self
+    }
+
+    #[inline]
+    pub const fn with_underline(mut self, underline: TextUnderline) -> Self {
+        self.underline = Some(underline);
+        self
+    }
+
+    #[inline]
+    #[native(skip)]
+    pub fn underline_colored(
+        mut self,
+        style: UnderlineStyle,
+        color: impl Into<ThemedColor>,
+    ) -> Self {
+        self.underline = Some(TextUnderline {
+            style,
+            color: Some(color.into()),
+        });
+        self
+    }
+
+    #[inline]
+    #[native(skip)]
+    pub fn undercurl(self, color: impl Into<ThemedColor>) -> Self {
+        self.underline_colored(UnderlineStyle::Curly, color)
+    }
+
+    #[inline]
+    #[must_use]
+    pub const fn is_plain(self) -> bool {
+        self.bits == 0 && self.underline.is_none()
+    }
+
+    #[inline]
+    #[must_use]
+    pub const fn is_bold(self) -> bool {
+        self.bits & TEXT_BIT_BOLD != 0
+    }
+
+    #[inline]
+    #[must_use]
+    pub const fn is_italic(self) -> bool {
+        self.bits & TEXT_BIT_ITALIC != 0
+    }
+
+    #[inline]
+    #[must_use]
+    pub const fn is_dim(self) -> bool {
+        self.bits & TEXT_BIT_DIM != 0
+    }
+
+    #[inline]
+    #[must_use]
+    pub const fn is_strikethrough(self) -> bool {
+        self.bits & TEXT_BIT_STRIKETHROUGH != 0
+    }
+
+    #[inline]
+    #[must_use]
+    pub const fn underline_spec(self) -> Option<TextUnderline> {
+        self.underline
+    }
+
+    #[inline]
+    pub const fn merge(self, other: Self) -> Self {
+        Self {
+            bits: (self.bits | other.bits) & TEXT_VALID_BITS,
+            underline: match other.underline {
+                Some(ul) => Some(ul),
+                None => self.underline,
+            },
+        }
+    }
+
+    #[inline]
+    #[must_use]
+    pub fn resolve(self, theme: &Theme) -> GlyphStyle {
+        self.resolve_in(theme, WidgetState::Enabled)
+    }
+
+    #[inline]
+    #[must_use]
+    pub fn resolve_in(self, theme: &Theme, state: WidgetState) -> GlyphStyle {
+        let underline = self.underline.map(|ul| GlyphUnderline {
+            style: ul.style,
+            color: ul.color.map(|c| c.resolve_in(theme, state)),
+        });
+        GlyphStyle::from_raw(self.bits, underline)
+    }
+}
+
+impl BitOr for TextStyle {
+    type Output = Self;
+
+    #[inline]
+    fn bitor(self, rhs: Self) -> Self::Output {
+        self.merge(rhs)
+    }
+}
+
+impl BitOrAssign for TextStyle {
+    #[inline]
+    fn bitor_assign(&mut self, rhs: Self) {
+        *self = self.merge(rhs);
+    }
+}
+
+/// Genuinely `Copy` styled byte-range overlay for rich prose and syntax-highlighted code lines.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[must_use]
+pub struct TextSpan {
+    start: usize,
+    end: usize,
+    pub color: Option<ThemedColor>,
+    pub bg: Option<ThemedColor>,
+    pub style: TextStyle,
+}
+
+impl TextSpan {
+    #[inline]
+    pub const fn new(range: Range<usize>) -> Self {
+        Self {
+            start: range.start,
+            end: range.end,
+            color: None,
+            bg: None,
+            style: TextStyle::PLAIN,
+        }
+    }
+
+    #[inline]
+    #[must_use]
+    pub const fn range(self) -> Range<usize> {
+        self.start..self.end
+    }
+
+    #[inline]
+    pub fn color(mut self, color: impl Into<ThemedColor>) -> Self {
+        self.color = Some(color.into());
+        self
+    }
+
+    #[inline]
+    pub fn bg(mut self, color: impl Into<ThemedColor>) -> Self {
+        self.bg = Some(color.into());
+        self
+    }
+
+    #[inline]
+    pub const fn text_style(mut self, style: TextStyle) -> Self {
+        self.style = style;
+        self
+    }
+
+    #[inline]
+    pub const fn bold(mut self) -> Self {
+        self.style = self.style.bold();
+        self
+    }
+
+    #[inline]
+    pub const fn italic(mut self) -> Self {
+        self.style = self.style.italic();
+        self
+    }
+
+    #[inline]
+    pub const fn dim(mut self) -> Self {
+        self.style = self.style.dim();
+        self
+    }
+
+    #[inline]
+    pub const fn strikethrough(mut self) -> Self {
+        self.style = self.style.strikethrough();
+        self
+    }
+
+    #[inline]
+    pub const fn underline(mut self, style: UnderlineStyle) -> Self {
+        self.style = self.style.underline(style);
+        self
+    }
+
+    #[inline]
+    pub const fn with_underline(mut self, underline: TextUnderline) -> Self {
+        self.style = self.style.with_underline(underline);
+        self
+    }
+
+    #[inline]
+    pub fn undercurl(mut self, color: impl Into<ThemedColor>) -> Self {
+        self.style = self.style.undercurl(color);
+        self
+    }
+}
+
 #[mirui::native(opaque(fields))]
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ParagraphStyle {
@@ -243,6 +520,7 @@ pub struct ParagraphStyle {
     pub letter_spacing: Fixed,
     pub word_spacing: Fixed,
     pub tab_size: TabSize,
+    pub text_style: TextStyle,
     pub direction: TextDirection,
     pub language: Option<LanguageTag>,
     pub shaping: ShapingPolicy,
@@ -270,6 +548,7 @@ impl ParagraphStyle {
             letter_spacing: Fixed::ZERO,
             word_spacing: Fixed::ZERO,
             tab_size: TabSize::None,
+            text_style: TextStyle::PLAIN,
             direction: TextDirection::Auto,
             language: None,
             shaping: ShapingPolicy::Auto,
@@ -334,6 +613,11 @@ impl ParagraphStyle {
 
     pub const fn with_tab_size(mut self, tab_size: TabSize) -> Self {
         self.tab_size = tab_size;
+        self
+    }
+
+    pub const fn with_text_style(mut self, text_style: TextStyle) -> Self {
+        self.text_style = text_style;
         self
     }
 
@@ -549,6 +833,7 @@ impl fmt::Write for BoundedSliceWriter<'_> {
 pub struct Text {
     content: TextContent,
     paragraph: ParagraphStyle,
+    spans: Option<Box<Cow<'static, [TextSpan]>>>,
     // A zero-byte limit is valid. Store limit + 1 so the layout reference
     // and the optional limit together still occupy two words.
     capacity_plus_one: Option<NonZeroUsize>,
@@ -582,6 +867,7 @@ impl Clone for Text {
         Self {
             content,
             paragraph: self.paragraph.clone(),
+            spans: self.spans.clone(),
             capacity_plus_one: self.capacity_plus_one,
             layout: self.layout,
             last_content_error: self.last_content_error,
@@ -612,6 +898,7 @@ impl Text {
         Self {
             content: content.into(),
             paragraph: ParagraphStyle::default(),
+            spans: None,
             capacity_plus_one: None,
             layout: &crate::ui::render_system::TEXT_LAYOUT,
             last_content_error: None,
@@ -711,6 +998,41 @@ impl Text {
     #[native(skip)]
     pub fn paragraph(&self) -> &ParagraphStyle {
         &self.paragraph
+    }
+
+    #[native(skip)]
+    pub fn spans(&self) -> &[TextSpan] {
+        self.spans.as_deref().map_or(&[], |spans| spans.as_ref())
+    }
+
+    #[native(skip)]
+    pub fn set_spans(&mut self, spans: impl Into<Cow<'static, [TextSpan]>>) -> &mut Self {
+        let _ = self.replace_spans(spans.into());
+        self
+    }
+
+    #[native(skip)]
+    pub fn with_spans(mut self, spans: impl Into<Cow<'static, [TextSpan]>>) -> Self {
+        let _ = self.replace_spans(spans.into());
+        self
+    }
+
+    #[native(skip)]
+    pub fn with_text_style(mut self, style: TextStyle) -> Self {
+        self.paragraph.text_style = style;
+        self
+    }
+
+    pub(crate) fn replace_spans(&mut self, spans: Cow<'static, [TextSpan]>) -> bool {
+        if self.spans() == spans.as_ref() {
+            return false;
+        }
+        self.spans = if spans.is_empty() {
+            None
+        } else {
+            Some(Box::new(spans))
+        };
+        true
     }
 
     #[native(skip)]
@@ -1005,6 +1327,16 @@ impl<P, B, R, C> TextBuilder<P, B, R, C> {
         self
     }
 
+    pub fn text_style(mut self, style: TextStyle) -> Self {
+        self.text.paragraph.text_style = style;
+        self
+    }
+
+    pub fn spans(mut self, spans: impl Into<Cow<'static, [TextSpan]>>) -> Self {
+        self.text.set_spans(spans);
+        self
+    }
+
     pub fn path(mut self, path: impl Into<crate::text::TextPath>) -> Self {
         self.path = Some(path.into());
         self
@@ -1143,6 +1475,7 @@ fn text_render(
     let Some(layout) = storage.layouts.get(handle) else {
         return;
     };
+    let base_style = text.paragraph().text_style;
     if let Some(path) = path.copied() {
         render_path_text(
             paint,
@@ -1154,19 +1487,35 @@ fn text_render(
             &layout,
             &fonts,
             color,
+            base_style.resolve_in(&theme, state),
         );
         return;
     }
     let origin = linear_text_origin(text, paint.style(), paint.rect(), layout.measure());
     let transform = paint.transform();
     let clip = paint.clip();
-    draw_text_layout(
-        paint,
-        &layout,
-        &fonts,
-        TextPaint::new(origin, transform, &clip, color),
-        text.capacity().map(|_| entity),
-    );
+    let spans = text.spans();
+    if spans.is_empty() {
+        draw_text_layout(
+            paint,
+            &layout,
+            &fonts,
+            TextPaint::new(origin, transform, &clip, color)
+                .with_style(base_style.resolve_in(&theme, state)),
+            text.capacity().map(|_| entity),
+        );
+    } else {
+        draw_spanned_text_layout(
+            paint,
+            &layout,
+            &fonts,
+            TextPaint::new(origin, transform, &clip, color),
+            base_style,
+            spans,
+            &theme,
+            state,
+        );
+    }
 }
 
 #[cold]
@@ -1182,6 +1531,7 @@ fn render_path_text(
     layout: &crate::text::TextLayout<'_>,
     fonts: &ResolvedFontStack,
     color: crate::types::Color,
+    style: GlyphStyle,
 ) {
     let Some(paths) = paths else {
         return;
@@ -1214,7 +1564,8 @@ fn render_path_text(
                 transform,
                 &clip,
                 color,
-            ),
+            )
+            .with_style(style),
         )
     });
     if result.is_none() {
@@ -1302,6 +1653,7 @@ fn draw_posed_text_layout(
                 glyphs,
                 font,
                 color: text_paint.color,
+                style: text_paint.style,
                 opa: 255,
             },
             *text_paint.clip,
@@ -1830,6 +2182,7 @@ pub(super) struct TextPaint<'a> {
     transform: Transform,
     clip: &'a Rect,
     color: crate::types::Color,
+    style: GlyphStyle,
 }
 
 impl<'a> TextPaint<'a> {
@@ -1844,7 +2197,13 @@ impl<'a> TextPaint<'a> {
             transform,
             clip,
             color,
+            style: GlyphStyle::PLAIN,
         }
+    }
+
+    pub(super) const fn with_style(mut self, style: GlyphStyle) -> Self {
+        self.style = style;
+        self
     }
 }
 
@@ -1897,6 +2256,7 @@ pub(super) fn draw_text_layout(
             glyphs: run.glyphs,
             font,
             color: text_paint.color,
+            style: text_paint.style,
             opa: 255,
         };
         if let Some(entity) = text_entity {
@@ -1910,6 +2270,123 @@ pub(super) fn draw_text_layout(
             );
         } else {
             paint_ctx.draw_clipped(&command, *text_paint.clip);
+        }
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn draw_spanned_text_layout(
+    paint_ctx: &mut PaintCtx<'_>,
+    layout: &crate::text::TextLayout<'_>,
+    fonts: &ResolvedFontStack,
+    text_paint: TextPaint<'_>,
+    base_style: TextStyle,
+    spans: &[TextSpan],
+    theme: &Theme,
+    state: WidgetState,
+) {
+    let resolve_glyph =
+        |cluster_start: usize| -> (crate::types::Color, Option<crate::types::Color>, GlyphStyle) {
+            let mut fg = text_paint.color;
+            let mut bg = None;
+            let mut style = base_style;
+            for span in spans {
+                let range = span.range();
+                if cluster_start >= range.start && cluster_start < range.end {
+                    if let Some(color) = span.color {
+                        fg = color.resolve_in(theme, state);
+                    }
+                    if let Some(color) = span.bg {
+                        bg = Some(color.resolve_in(theme, state));
+                    }
+                    style = style.merge(span.style);
+                }
+            }
+            (fg, bg, style.resolve_in(theme, state))
+        };
+
+    let is_affine_bg = !matches!(
+        text_paint.transform.classify(),
+        crate::types::TransformClass::Identity | crate::types::TransformClass::Translate
+    );
+    let mut fonts = fonts.for_paint();
+    for run in linear_runs(layout) {
+        if paint_ctx.error().is_some() {
+            return;
+        }
+        let Some(font) = fonts.font(run.face) else {
+            continue;
+        };
+        let metrics = font.metrics(font.size.max(1));
+        let glyphs = run.glyphs;
+        let mut seg_start = 0usize;
+        while seg_start < glyphs.len() {
+            let key = resolve_glyph(glyphs[seg_start].cluster.start as usize);
+            let mut seg_end = seg_start + 1;
+            while seg_end < glyphs.len()
+                && resolve_glyph(glyphs[seg_end].cluster.start as usize) == key
+            {
+                seg_end += 1;
+            }
+            let seg = &glyphs[seg_start..seg_end];
+            let first = seg[0].origin;
+            let baseline = Point {
+                x: crate::types::fixed::from_textflow(first.x),
+                y: crate::types::fixed::from_textflow(first.y),
+            };
+            let pos = font.line_origin_for_baseline(baseline);
+            let draw_pos = Point::new(text_paint.origin.x + pos.x, text_paint.origin.y + pos.y);
+            let (fg, bg, style) = key;
+            if let Some(bg_color) = bg {
+                let mut min_x = 0i32;
+                let mut max_x = 0i32;
+                for (idx, g) in seg.iter().enumerate() {
+                    let x0 = g.origin.x.saturating_sub(first.x);
+                    let x1 = x0.saturating_add(g.advance.x);
+                    let lo = x0.min(x1);
+                    let hi = x0.max(x1);
+                    if idx == 0 {
+                        min_x = lo;
+                        max_x = hi;
+                    } else {
+                        min_x = min_x.min(lo);
+                        max_x = max_x.max(hi);
+                    }
+                }
+                let bg_w = crate::types::fixed::from_textflow(max_x.saturating_sub(min_x));
+                if bg_w > Fixed::ZERO {
+                    let bg_rect = Rect {
+                        x: draw_pos.x + crate::types::fixed::from_textflow(min_x),
+                        y: draw_pos.y,
+                        w: bg_w,
+                        h: metrics.line_height,
+                    };
+                    paint_ctx.draw_clipped(
+                        &DrawCommand::Fill {
+                            area: bg_rect,
+                            transform: text_paint.transform,
+                            quad: is_affine_bg.then(|| text_paint.transform.apply_rect(bg_rect)),
+                            color: bg_color,
+                            radius: Fixed::ZERO,
+                            opa: 255,
+                        },
+                        *text_paint.clip,
+                    );
+                }
+            }
+            paint_ctx.draw_clipped(
+                &DrawCommand::GlyphRun {
+                    pos: draw_pos,
+                    transform: text_paint.transform,
+                    glyphs: seg,
+                    font,
+                    color: fg,
+                    style,
+                    opa: 255,
+                },
+                *text_paint.clip,
+            );
+            seg_start = seg_end;
         }
     }
 }
@@ -1989,6 +2466,7 @@ fn static_glyph_run_render(
         glyphs: run.glyphs,
         font: &font,
         color: typography.text_color.resolve_in(&theme, paint.state()),
+        style: GlyphStyle::PLAIN,
         opa: 255,
     });
 }

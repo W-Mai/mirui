@@ -37,6 +37,13 @@ fn positioned_glyph_run_roundtrips() {
         pos: Point::new(Fixed::from_int(2), Fixed::from_int(3)),
         transform: Transform::translate(Fixed::ONE, Fixed::from_int(2)),
         color: red(),
+        style: GlyphStyle::from_raw(
+            GlyphStyle::BOLD.bits() | GlyphStyle::ITALIC.bits(),
+            Some(GlyphUnderline {
+                style: UnderlineStyle::Curly,
+                color: Some(Color::rgb(255, 64, 64)),
+            }),
+        ),
         opa: 211,
         glyphs: vec![
             GlyphPlacement::new(53, Point::new(Fixed::from_int(1), Fixed::from_int(18))),
@@ -78,6 +85,7 @@ fn posed_glyph_run_roundtrips() {
         pos: Point::new(Fixed::from_int(2), Fixed::from_int(3)),
         transform: Transform::translate(Fixed::ONE, Fixed::from_int(2)),
         color: red(),
+        style: GlyphStyle::PLAIN,
         opa: 207,
         glyphs: vec![GlyphPose::new(
             71,
@@ -101,6 +109,7 @@ fn positioned_glyph_run_rejects_zero_ppem() {
         pos: Point::ZERO,
         transform: Transform::IDENTITY,
         color: red(),
+        style: GlyphStyle::PLAIN,
         opa: 255,
         glyphs: Vec::new(),
     }]);

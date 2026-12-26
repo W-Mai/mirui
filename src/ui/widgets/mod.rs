@@ -26,10 +26,11 @@ pub mod text_input;
 pub mod transform;
 pub mod transform_3d;
 
+pub use crate::render::{GlyphStyle, GlyphUnderline, UnderlineStyle};
 pub use background_blur::BackgroundBlur;
 pub use builtin::{Column, Row, Scroll, Spacer, Stack, View};
 pub use button::{Button, ButtonSize};
-pub use canvas::{Canvas, CanvasOp};
+pub use canvas::{Canvas, CanvasFit, CanvasOp, CanvasViewBox};
 pub use checkbox::Checkbox;
 pub use drop_shadow::{DropGlow, DropShadow};
 pub use follow_bounds::FollowBounds;
@@ -52,8 +53,8 @@ pub use temporal_mix::TemporalMix;
 pub use text::{
     FontFeatureCapacityError, FontFeatures, LanguageTag, LanguageTagError, ParagraphStyle,
     PathCaretHit, PathSelectionRibbon, PathTextGeometryError, ShapingPolicy, StaticGlyphRun,
-    TabSize, Text, TextAlign, TextContent, TextDirection, TextOverflow, TextVerticalAlign,
-    TextWrap,
+    TabSize, Text, TextAlign, TextContent, TextDirection, TextOverflow, TextSpan, TextStyle,
+    TextUnderline, TextVerticalAlign, TextWrap,
 };
 pub use text_document::{
     EditAffinity, IndexedTextBuffer, TextBufferBackend, TextBytes, TextChange, TextChars,

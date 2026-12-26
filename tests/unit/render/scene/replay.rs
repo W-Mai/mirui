@@ -900,6 +900,7 @@ fn glyph_at(x: i32) -> SceneOp {
         pos: Point::new(x, 20),
         transform: Transform::IDENTITY,
         color: Color::rgb(255, 255, 255),
+        style: crate::render::GlyphStyle::PLAIN,
         opa: 255,
         glyphs: (&BOUNDS_GLYPH[..]).into(),
     }
@@ -1370,6 +1371,7 @@ fn replay_preserves_positioned_glyphs() {
         pos: Point::ZERO,
         transform: Transform::IDENTITY,
         color: Color::rgb(1, 2, 3),
+        style: crate::render::GlyphStyle::PLAIN,
         opa: 255,
         glyphs: (&GLYPHS[..]).into(),
     }];
@@ -1442,6 +1444,7 @@ fn replay_preserves_posed_glyph_geometry() {
         pos: Point::ZERO,
         transform: Transform::IDENTITY,
         color: Color::rgb(1, 2, 3),
+        style: crate::render::GlyphStyle::PLAIN,
         opa: 255,
         glyphs,
     }];

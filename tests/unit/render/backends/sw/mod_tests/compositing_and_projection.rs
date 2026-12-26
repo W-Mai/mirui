@@ -627,6 +627,7 @@ fn projective_glyph_run_renders_without_an_intermediate_surface() {
         glyphs: &glyphs,
         font: &font,
         color: Color::rgb(255, 255, 255),
+        style: crate::render::GlyphStyle::PLAIN,
         opa: 255,
     };
     let projective = Transform3D::rotate_y_perspective(Fixed::from_int(18), Fixed::from_int(400));
@@ -655,6 +656,7 @@ fn projective_glyph_run_rejects_ink_behind_near_plane() {
         glyphs: &glyphs,
         font: &font,
         color: Color::rgb(255, 255, 255),
+        style: crate::render::GlyphStyle::PLAIN,
         opa: 255,
     };
     let projective = Transform3D {

@@ -71,6 +71,7 @@ fn representative_scene() -> Scene {
             pos: point(2, 3),
             transform: Transform::IDENTITY,
             color: Color::rgb(7, 8, 9),
+            style: crate::scene::GlyphStyle::PLAIN,
             opa: 230,
             glyphs: vec![
                 GlyphPlacement::new(1, point(0, 12)),

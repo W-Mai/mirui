@@ -1870,17 +1870,92 @@ impl<S: AsRef<[u8]> + AsMut<[u8]>> WebCanvasRenderer<'_, S> {
                 font,
                 transform,
                 color,
+                style,
                 opa,
             } => {
-                self.draw_glyph_run_inner(GlyphRunDraw {
-                    pos,
-                    glyphs,
-                    font,
-                    transform,
-                    clip,
-                    color,
-                    opacity: *opa,
-                });
+                let eff_opa = style.effective_opa(*opa);
+                if style.is_italic() {
+                    let baseline_y =
+                        (pos.y + font.metrics(font.size.max(1)).ascender).to_f32() as f64;
+                    let shear = [1.0, 0.0, -0.2, 1.0, 0.2 * baseline_y, 0.0];
+                    self.ctx().save();
+                    let transformed = self
+                        .ctx()
+                        .transform(shear[0], shear[1], shear[2], shear[3], shear[4], shear[5]);
+                    if transformed.is_ok() {
+                        let prev = self.known_transform;
+                        self.known_transform = prev.map(|cur| compose_canvas_transform(cur, shear));
+                        self.draw_glyph_run_inner(GlyphRunDraw {
+                            pos,
+                            glyphs,
+                            font,
+                            transform,
+                            clip,
+                            color,
+                            opacity: eff_opa,
+                        });
+                        if style.is_bold() {
+                            let bold_pos = Point::new(pos.x + Fixed::ONE, pos.y);
+                            self.draw_glyph_run_inner(GlyphRunDraw {
+                                pos: &bold_pos,
+                                glyphs,
+                                font,
+                                transform,
+                                clip,
+                                color,
+                                opacity: eff_opa,
+                            });
+                        }
+                        self.known_transform = prev;
+                    }
+                    self.ctx().restore();
+                } else {
+                    self.draw_glyph_run_inner(GlyphRunDraw {
+                        pos,
+                        glyphs,
+                        font,
+                        transform,
+                        clip,
+                        color,
+                        opacity: eff_opa,
+                    });
+                    if style.is_bold() {
+                        let bold_pos = Point::new(pos.x + Fixed::ONE, pos.y);
+                        self.draw_glyph_run_inner(GlyphRunDraw {
+                            pos: &bold_pos,
+                            glyphs,
+                            font,
+                            transform,
+                            clip,
+                            color,
+                            opacity: eff_opa,
+                        });
+                    }
+                }
+                if !style.is_plain() {
+                    crate::render::text_style::for_each_glyph_decoration(
+                        *pos,
+                        glyphs,
+                        font,
+                        *color,
+                        *opa,
+                        *style,
+                        |dec| match dec {
+                            crate::render::text_style::GlyphDecoration::Rect {
+                                rect,
+                                color,
+                                opa,
+                            } => self.fill_rect(&rect, clip, &color, Fixed::ZERO, opa),
+                            crate::render::text_style::GlyphDecoration::Line {
+                                p1,
+                                p2,
+                                width,
+                                color,
+                                opa,
+                            } => self.draw_line(p1, p2, clip, width, &color, opa),
+                        },
+                    );
+                }
             }
             DrawCommand::PosedGlyphRun {
                 pos,
@@ -1888,6 +1963,7 @@ impl<S: AsRef<[u8]> + AsMut<[u8]>> WebCanvasRenderer<'_, S> {
                 font,
                 transform,
                 color,
+                style,
                 opa,
             } => {
                 self.draw_posed_glyph_run_inner(PosedGlyphRunDraw {
@@ -1898,7 +1974,7 @@ impl<S: AsRef<[u8]> + AsMut<[u8]>> WebCanvasRenderer<'_, S> {
                     transform,
                     clip,
                     color,
-                    opacity: *opa,
+                    opacity: style.effective_opa(*opa),
                 });
             }
             DrawCommand::PushClip { .. } | DrawCommand::PopClip | DrawCommand::ApplyBlur { .. } => {

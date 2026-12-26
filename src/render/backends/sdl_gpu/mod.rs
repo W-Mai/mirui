@@ -43,7 +43,7 @@ use crate::render::factory::{
     PresentTimings, ProjectiveFallbackSurface, RendererFactory, present_full_frame,
     snapshot_full_frame,
 };
-use crate::render::path::Path;
+use crate::render::path::{Path, PathCmd};
 use crate::render::projective_fallback::{ProjectiveFallback, ProjectiveFallbackPlan};
 use crate::render::raster::{StrokeScratch, StrokeSpec};
 use crate::render::renderer::{
@@ -1356,6 +1356,8 @@ impl<S: AsRef<[u8]> + AsMut<[u8]>> SdlGpuRenderer<'_, S> {
             | DrawCommand::Blit { quad, .. } => quad.is_some(),
             DrawCommand::FillPath { .. }
             | DrawCommand::StrokePath { .. }
+            | DrawCommand::Line { .. }
+            | DrawCommand::Arc { .. }
             | DrawCommand::GlyphRun { .. }
             | DrawCommand::PosedGlyphRun { .. } => true,
             _ => false,
@@ -1567,6 +1569,7 @@ impl<S: AsRef<[u8]> + AsMut<[u8]>> SdlGpuRenderer<'_, S> {
                 font,
                 transform,
                 color,
+                style,
                 opa,
             } => {
                 self.draw_glyph_run_inner(label::GlyphRunDraw {
@@ -1576,8 +1579,128 @@ impl<S: AsRef<[u8]> + AsMut<[u8]>> SdlGpuRenderer<'_, S> {
                     transform,
                     clip,
                     color,
-                    opacity: *opa,
+                    opacity: style.effective_opa(*opa),
                 });
+                if !style.is_plain() {
+                    let is_affine = !matches!(
+                        transform.classify(),
+                        TransformClass::Identity | TransformClass::Translate
+                    );
+                    crate::render::text_style::for_each_glyph_decoration(
+                        *pos,
+                        glyphs,
+                        font,
+                        *color,
+                        *opa,
+                        *style,
+                        |dec| match dec {
+                            crate::render::text_style::GlyphDecoration::Rect {
+                                rect,
+                                color,
+                                opa,
+                            } => {
+                                if rect.w <= Fixed::ZERO || rect.h <= Fixed::ZERO {
+                                    return;
+                                }
+                                let cmd = DrawCommand::Fill {
+                                    area: rect,
+                                    transform: *transform,
+                                    quad: is_affine.then(|| transform.apply_rect(rect)),
+                                    color,
+                                    radius: Fixed::ZERO,
+                                    opa,
+                                };
+                                self.draw(&cmd, clip, None);
+                            }
+                            crate::render::text_style::GlyphDecoration::Line {
+                                p1,
+                                p2,
+                                width,
+                                color,
+                                opa,
+                            } => {
+                                let cmds = [PathCmd::MoveTo(p1), PathCmd::LineTo(p2)];
+                                self.stroke_path_styled_inner(
+                                    &cmds,
+                                    clip,
+                                    transform,
+                                    StrokeSpec {
+                                        width,
+                                        cap: crate::render::raster::LineCap::Butt,
+                                        join: crate::render::raster::LineJoin::Miter,
+                                        miter_limit: Fixed::from_int(4),
+                                        dash: &[],
+                                        dash_scale: Fixed::ONE,
+                                    },
+                                    &color,
+                                    opa,
+                                );
+                            }
+                        },
+                    );
+                }
+                return;
+            }
+            DrawCommand::Line {
+                p1,
+                p2,
+                transform,
+                color,
+                width,
+                opa,
+            } if !matches!(
+                transform.classify(),
+                TransformClass::Identity | TransformClass::Translate
+            ) =>
+            {
+                let cmds = [PathCmd::MoveTo(*p1), PathCmd::LineTo(*p2)];
+                self.stroke_path_styled_inner(
+                    &cmds,
+                    clip,
+                    transform,
+                    StrokeSpec {
+                        width: *width,
+                        cap: crate::render::raster::LineCap::Butt,
+                        join: crate::render::raster::LineJoin::Miter,
+                        miter_limit: Fixed::from_int(4),
+                        dash: &[],
+                        dash_scale: Fixed::ONE,
+                    },
+                    color,
+                    *opa,
+                );
+                return;
+            }
+            DrawCommand::Arc {
+                center,
+                transform,
+                radius,
+                start_angle,
+                end_angle,
+                color,
+                width,
+                opa,
+            } if !matches!(
+                transform.classify(),
+                TransformClass::Identity | TransformClass::Translate
+            ) =>
+            {
+                let path = Path::arc(*center, *radius, *start_angle, *end_angle);
+                self.stroke_path_styled_inner(
+                    path.commands(),
+                    clip,
+                    transform,
+                    StrokeSpec {
+                        width: *width,
+                        cap: crate::render::raster::LineCap::Butt,
+                        join: crate::render::raster::LineJoin::Miter,
+                        miter_limit: Fixed::from_int(4),
+                        dash: &[],
+                        dash_scale: Fixed::ONE,
+                    },
+                    color,
+                    *opa,
+                );
                 return;
             }
             DrawCommand::PosedGlyphRun {
@@ -1586,6 +1709,7 @@ impl<S: AsRef<[u8]> + AsMut<[u8]>> SdlGpuRenderer<'_, S> {
                 font,
                 transform,
                 color,
+                style,
                 opa,
             } => {
                 self.draw_posed_glyph_run_inner(label::PosedGlyphRunDraw {
@@ -1596,7 +1720,7 @@ impl<S: AsRef<[u8]> + AsMut<[u8]>> SdlGpuRenderer<'_, S> {
                     transform,
                     clip,
                     color,
-                    opacity: *opa,
+                    opacity: style.effective_opa(*opa),
                 });
                 return;
             }

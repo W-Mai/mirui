@@ -37,6 +37,31 @@ pub(crate) fn constrain_physical_clip(clip: Rect, boundary: Option<PhysicalRect>
     }
 }
 
+/// Classification of a post-children overlay stroke (`Outline` or active focus ring).
+#[mirui::native]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+#[repr(u8)]
+pub enum OverlayKind {
+    /// Regular in-tree draw command (not a post-children overlay).
+    #[default]
+    None = 0,
+    /// Post-children perimeter frame: an explicit `Outline` or a focus ring on an
+    /// entity whose layout reserved a `border_width > 0` perimeter.
+    Frame = 1,
+    /// Post-children focus ring on a borderless entity (`border_width == 0`, no
+    /// explicit `Outline`). Cell-grid backends (TUI) render a non-destructive focus
+    /// accent so glyphs, headers, indicators, and scrollbars are never overwritten.
+    FocusAccent = 2,
+}
+
+impl OverlayKind {
+    /// Returns `true` when emitted by the post-children overlay pass.
+    #[inline]
+    pub const fn is_overlay(self) -> bool {
+        !matches!(self, Self::None)
+    }
+}
+
 /// One draw under its effective clip and shared projective transform.
 #[derive(Clone, Copy)]
 pub struct DrawRequest<'cmd, 'data> {
@@ -45,6 +70,8 @@ pub struct DrawRequest<'cmd, 'data> {
     pub projective: Transform3D,
     /// Additional target-local integer write boundary. Geometry and sampling remain unchanged.
     pub physical_clip: Option<PhysicalRect>,
+    /// Post-children overlay classification (`Outline` / focus ring).
+    pub overlay: OverlayKind,
 }
 
 impl<'cmd, 'data> DrawRequest<'cmd, 'data> {
@@ -54,11 +81,17 @@ impl<'cmd, 'data> DrawRequest<'cmd, 'data> {
             clip,
             projective: Transform3D::IDENTITY,
             physical_clip: None,
+            overlay: OverlayKind::None,
         }
     }
 
     pub const fn with_projective(mut self, projective: Transform3D) -> Self {
         self.projective = projective;
+        self
+    }
+
+    pub const fn with_overlay(mut self, overlay: OverlayKind) -> Self {
+        self.overlay = overlay;
         self
     }
 
@@ -417,6 +450,7 @@ impl RegionRenderer<'_> {
             clip: self.clip(request.clip),
             projective: request.projective,
             physical_clip: self.local_physical_clip(request.physical_clip),
+            overlay: request.overlay,
         }
     }
 }

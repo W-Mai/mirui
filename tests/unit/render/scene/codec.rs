@@ -46,6 +46,7 @@ fn positioned_glyph_run_roundtrips() {
         pos: Point::ZERO,
         transform: Transform::IDENTITY,
         color: red(),
+        style: crate::render::GlyphStyle::PLAIN,
         opa: 255,
         glyphs: (&GLYPHS[..]).into(),
     }];

@@ -475,8 +475,27 @@ fn draw_in_frame(
     clip: &Rect,
     state: &mut ReplayPassState<'_>,
 ) -> Result<(), ReplayError> {
+    draw_in_frame_with_overlay(
+        renderer,
+        frame,
+        command,
+        clip,
+        crate::render::OverlayKind::None,
+        state,
+    )
+}
+
+fn draw_in_frame_with_overlay(
+    renderer: &mut dyn Renderer,
+    frame: &ReplayFrame,
+    command: &DrawCommand,
+    clip: &Rect,
+    overlay: crate::render::OverlayKind,
+    state: &mut ReplayPassState<'_>,
+) -> Result<(), ReplayError> {
     let request = DrawRequest::new(command, *clip)
-        .with_projective(frame.projective.unwrap_or(Transform3D::IDENTITY));
+        .with_projective(frame.projective.unwrap_or(Transform3D::IDENTITY))
+        .with_overlay(overlay);
     state.route(renderer, &request).map_err(ReplayError::Render)
 }
 
@@ -1620,7 +1639,8 @@ fn replay_scene_pass_inner(
                 width,
                 radius,
                 opa,
-            } => draw_in_frame(
+                overlay,
+            } => draw_in_frame_with_overlay(
                 renderer,
                 &top,
                 &DrawCommand::Border {
@@ -1633,6 +1653,7 @@ fn replay_scene_pass_inner(
                     opa: mul_alpha(*opa, top.alpha),
                 },
                 clip,
+                *overlay,
                 state,
             )?,
             SceneOp::GlyphRun {
@@ -1641,6 +1662,7 @@ fn replay_scene_pass_inner(
                 pos,
                 transform,
                 color,
+                style,
                 opa,
                 glyphs,
             } => {
@@ -1658,6 +1680,7 @@ fn replay_scene_pass_inner(
                         glyphs,
                         font: &font,
                         color: *color,
+                        style: *style,
                         opa: mul_alpha(*opa, top.alpha),
                     },
                     clip,
@@ -1670,6 +1693,7 @@ fn replay_scene_pass_inner(
                 pos,
                 transform,
                 color,
+                style,
                 opa,
                 glyphs,
             } => {
@@ -1687,6 +1711,7 @@ fn replay_scene_pass_inner(
                         glyphs: glyphs.as_draw(),
                         font: &font,
                         color: *color,
+                        style: *style,
                         opa: mul_alpha(*opa, top.alpha),
                     },
                     clip,

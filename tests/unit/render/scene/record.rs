@@ -94,6 +94,7 @@ fn positioned_glyphs_retain_their_placements() {
         glyphs: &glyphs,
         font: &font,
         color: red(),
+        style: crate::render::GlyphStyle::PLAIN,
         opa: 255,
     };
 
@@ -140,6 +141,7 @@ fn posed_glyphs_retain_one_paired_geometry_buffer() {
         glyphs: crate::render::PosedGlyphs::new(&glyphs, &frames).unwrap(),
         font: &font,
         color: red(),
+        style: crate::render::GlyphStyle::PLAIN,
         opa: 255,
     };
 

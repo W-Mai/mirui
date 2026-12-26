@@ -507,6 +507,7 @@ pub(super) fn chord_timeline(
                         glyphs: &glyphs[..used],
                         font: &font,
                         color,
+                        style: crate::render::GlyphStyle::PLAIN,
                         opa: 255,
                     });
                 }

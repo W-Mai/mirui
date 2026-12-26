@@ -24,6 +24,7 @@ mod sampling;
 pub mod scene;
 pub mod scratch;
 pub mod target;
+pub mod text_style;
 pub mod texture;
 
 #[cfg(feature = "sdl-gpu")]
@@ -49,11 +50,12 @@ pub use prepared::PreparedDraw;
 pub use projective_fallback::ProjectiveFallback;
 pub use raster::{FillRule, LineCap, LineJoin};
 pub use renderer::{
-    DrawRequest, FallbackRegion, ProjectiveDrawError, RenderError, RenderFeature, RenderResource,
-    RenderRoute, Renderer, TextRunIdentity,
+    DrawRequest, FallbackRegion, OverlayKind, ProjectiveDrawError, RenderError, RenderFeature,
+    RenderResource, RenderRoute, Renderer, TextRunIdentity,
 };
 pub use scratch::{AlignedPlane, PlaneError, PlaneLayout, PlaneRequirements};
 #[cfg(feature = "perf")]
 pub use sw::{PerfCtx, quad_perf};
 pub use sw::{SwBandRenderer, SwQuality, SwRasterizer, SwRenderer};
 pub use target::{BackendTarget, TargetAlpha, TargetDescriptor, TargetPlan, TargetUpdate};
+pub use text_style::{GlyphStyle, GlyphUnderline, UnderlineStyle};

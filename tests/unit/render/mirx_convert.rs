@@ -40,6 +40,7 @@ fn posed_scene_conversion_preserves_compact_geometry() {
             pos: Point::ZERO,
             transform: Transform::IDENTITY,
             color: Color::rgb(1, 2, 3),
+            style: crate::render::GlyphStyle::BOLD.undercurl(Color::rgb(255, 0, 0)),
             opa: 255,
             glyphs: PosedGlyphBuffer::new(glyphs, frames).unwrap(),
         }],

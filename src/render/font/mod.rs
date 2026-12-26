@@ -625,6 +625,22 @@ pub trait FontProvider: 'static {
         !cluster.is_empty() && cluster.chars().all(|ch| self.map_char(ch).is_some())
     }
 
+    /// Invoke `visit` with the UTF-8 grapheme text backing `glyph` for symbolic
+    /// providers (such as terminal cell fonts). Returns `true` if `visit` ran.
+    fn with_glyph_text(&self, _glyph: GlyphId, _visit: &mut dyn FnMut(&str)) -> bool {
+        false
+    }
+
+    /// Local ink bounds of `glyph` at `ppem` relative to the line top-left,
+    /// used when `raster()` returns `None` (e.g. symbolic terminal fonts).
+    fn glyph_ink_bounds(&self, _glyph: GlyphId, _ppem: u16) -> Option<Rect> {
+        None
+    }
+
+    /// Frame-boundary hook invoked before layout and shaping (used by dynamic
+    /// symbolic providers to recycle stale interned clusters cleanly between frames).
+    fn on_frame_start(&self) {}
+
     /// Optional custom or complex shaping hook for providers with OpenType or
     /// script-specific shaping tables.
     ///
@@ -885,11 +901,6 @@ impl Font {
         let metrics = self.metrics(requested_size);
         let mut bounds: Option<Rect> = None;
         for positioned in glyphs {
-            let Some(glyph) =
-                self.glyph_by_id_for_output(positioned.glyph_id(), requested_size, output_ppem)
-            else {
-                continue;
-            };
             let dx = positioned
                 .origin
                 .x
@@ -902,26 +913,43 @@ impl Font {
                 .checked_add(positioned.offset.y)?;
             let dx = crate::types::fixed::from_textflow(dx);
             let dy = crate::types::fixed::from_textflow(dy);
-            let rect = match glyph.kind {
-                GlyphKind::Raster {
-                    region,
-                    representation,
-                    bearing_x,
-                    bearing_y,
-                    ..
-                } => {
-                    if region.width() == 0 || region.height() == 0 {
-                        continue;
-                    }
-                    let glyph_scale = Fixed::from_int(i32::from(requested_size))
-                        / Fixed::from_int(i32::from(representation.design_ppem().max(1)));
-                    Rect {
-                        x: dx + bearing_x,
-                        y: metrics.ascender + dy - bearing_y,
-                        w: Fixed::from_int(i32::try_from(region.width()).ok()?) * glyph_scale,
-                        h: Fixed::from_int(i32::try_from(region.height()).ok()?) * glyph_scale,
+            let rect = if let Some(glyph) =
+                self.glyph_by_id_for_output(positioned.glyph_id(), requested_size, output_ppem)
+            {
+                match glyph.kind {
+                    GlyphKind::Raster {
+                        region,
+                        representation,
+                        bearing_x,
+                        bearing_y,
+                        ..
+                    } => {
+                        if region.width() == 0 || region.height() == 0 {
+                            continue;
+                        }
+                        let glyph_scale = Fixed::from_int(i32::from(requested_size))
+                            / Fixed::from_int(i32::from(representation.design_ppem().max(1)));
+                        Rect {
+                            x: dx + bearing_x,
+                            y: metrics.ascender + dy - bearing_y,
+                            w: Fixed::from_int(i32::try_from(region.width()).ok()?) * glyph_scale,
+                            h: Fixed::from_int(i32::try_from(region.height()).ok()?) * glyph_scale,
+                        }
                     }
                 }
+            } else if let Some(local) = self
+                .provider()
+                .glyph_ink_bounds(positioned.glyph_id(), requested_size)
+                .filter(|r| r.w > Fixed::ZERO && r.h > Fixed::ZERO)
+            {
+                Rect {
+                    x: dx + local.x,
+                    y: dy + local.y,
+                    w: local.w,
+                    h: local.h,
+                }
+            } else {
+                continue;
             };
             bounds = Some(match bounds {
                 Some(current) => current.union(&rect),
@@ -949,6 +977,31 @@ impl Font {
 
     pub fn covers(&self, cluster: &str) -> bool {
         self.provider().covers(cluster)
+    }
+
+    /// Borrow the UTF-8 grapheme text backing `glyph` when the provider is symbolic.
+    #[native(skip)]
+    pub fn with_glyph_text<R>(&self, glyph: GlyphId, visit: impl FnOnce(&str) -> R) -> Option<R> {
+        let mut visit = Some(visit);
+        let mut out = None;
+        let called = self.provider().with_glyph_text(glyph, &mut |text| {
+            if let Some(f) = visit.take() {
+                out = Some(f(text));
+            }
+        });
+        if called { out } else { None }
+    }
+
+    /// Local ink bounds of `glyph` at `ppem` for providers without pixel rasters.
+    #[native(skip)]
+    pub fn glyph_ink_bounds(&self, glyph: GlyphId, ppem: u16) -> Option<Rect> {
+        self.provider().glyph_ink_bounds(glyph, ppem)
+    }
+
+    /// Notify the backing [`FontProvider`] of a new frame boundary.
+    #[native(skip)]
+    pub(crate) fn on_frame_start(&self) {
+        self.provider().on_frame_start();
     }
 
     #[native(skip)]

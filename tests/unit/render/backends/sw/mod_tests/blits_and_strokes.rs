@@ -674,6 +674,7 @@ fn renderer_routes_affine_glyph_runs() {
             glyphs: &glyphs,
             font: &font,
             color: Color::rgb(255, 0, 0),
+            style: crate::render::GlyphStyle::PLAIN,
             opa: 255,
         },
         &Rect::new(0, 0, 16, 16),

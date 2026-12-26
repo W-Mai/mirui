@@ -403,6 +403,7 @@ pub mod prelude {
     pub use crate::preview::{PreviewApp, PreviewSpec};
     pub use crate::render::font::{Font, FontManager, FontToken};
     pub use crate::render::path::{Path, PathId};
+    pub use crate::render::{GlyphStyle, GlyphUnderline, UnderlineStyle};
     pub use crate::render::{ImageMode, NineSlice, SwQuality, SwRasterizer};
     pub use crate::surface::band::BandSurface;
     pub use crate::surface::framebuf::FramebufSurface;

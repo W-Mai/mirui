@@ -98,3 +98,43 @@ fn canvas_respects_widget_transform() {
     assert_eq!(pixel_at(&mut app, 5, 5), [0, 0, 0, 255]);
     assert_eq!(pixel_at(&mut app, 40, 25), [250, 40, 40, 255]);
 }
+
+#[test]
+fn canvas_view_box_scales_centers_and_strokes_isotropically_on_gui() {
+    let mut app = App::headless(120, 60);
+    let root = app.spawn_root().bg_color(Color::rgb(0, 0, 0)).id();
+    app.compose(root, |cx| {
+        ui! {
+            Canvas (id: "vb", width: 120, height: 50, view_box: (240, 100))
+        };
+    });
+
+    let entity = app.world.find_by_id("vb").unwrap();
+    {
+        let canvas = app.world.get_mut::<Canvas>(entity).unwrap();
+        // Scale is 0.5x -> circle center (60, 25), radius 20 px; stroke width 10 -> 5 px.
+        canvas.fill_circle(120, 50, 40, Color::rgb(40, 120, 240));
+        canvas.stroke_circle(120, 50, 40, 10, Color::rgb(255, 220, 60));
+    }
+    app.step();
+
+    // Center (60, 25) must be solid blue fill (NOT overwritten by an unscaled 10px stroke).
+    let center = pixel_at(&mut app, 60, 25);
+    assert!(
+        center[2] > 200 && center[0] < 80,
+        "center must be blue fill, got {center:?}"
+    );
+    // Outer ring at top (60, 7) and right (78, 25) must be yellow stroke; outside (60, 2) black.
+    let top_ring = pixel_at(&mut app, 60, 7);
+    let right_ring = pixel_at(&mut app, 78, 25);
+    assert!(
+        top_ring[0] > 200 && top_ring[1] > 180,
+        "top stroke ring must be yellow, got {top_ring:?}"
+    );
+    assert!(
+        right_ring[0] > 200 && right_ring[1] > 180,
+        "right stroke ring must be yellow, got {right_ring:?}"
+    );
+    assert_eq!(pixel_at(&mut app, 60, 2), [0, 0, 0, 255]);
+    assert_eq!(pixel_at(&mut app, 83, 25), [0, 0, 0, 255]);
+}

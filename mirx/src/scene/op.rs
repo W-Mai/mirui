@@ -116,6 +116,88 @@ impl GlyphPlacement {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[repr(u8)]
+pub enum UnderlineStyle {
+    Single = 1,
+    Double = 2,
+    Curly = 3,
+    Dotted = 4,
+    Dashed = 5,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct GlyphUnderline {
+    pub style: UnderlineStyle,
+    pub color: Option<Color>,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub struct GlyphStyle {
+    bits: u8,
+    underline: Option<GlyphUnderline>,
+}
+
+impl GlyphStyle {
+    pub const PLAIN: Self = Self {
+        bits: 0,
+        underline: None,
+    };
+    pub const BOLD: Self = Self {
+        bits: 1 << 0,
+        underline: None,
+    };
+    pub const ITALIC: Self = Self {
+        bits: 1 << 1,
+        underline: None,
+    };
+    pub const DIM: Self = Self {
+        bits: 1 << 2,
+        underline: None,
+    };
+    pub const STRIKETHROUGH: Self = Self {
+        bits: 1 << 3,
+        underline: None,
+    };
+
+    #[inline]
+    #[must_use]
+    pub const fn from_raw(bits: u8, underline: Option<GlyphUnderline>) -> Self {
+        Self {
+            bits: bits & 0x0F,
+            underline,
+        }
+    }
+
+    #[inline]
+    #[must_use]
+    pub const fn bits(self) -> u8 {
+        self.bits
+    }
+
+    #[inline]
+    #[must_use]
+    pub const fn underline_spec(self) -> Option<GlyphUnderline> {
+        self.underline
+    }
+
+    #[inline]
+    #[must_use]
+    pub const fn is_plain(self) -> bool {
+        self.bits == 0 && self.underline.is_none()
+    }
+}
+
+/// Classification of a post-children overlay stroke (`Outline` or active focus ring).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+#[repr(u8)]
+pub enum OverlayKind {
+    #[default]
+    None = 0,
+    Frame = 1,
+    FocusAccent = 2,
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub enum SceneOp {
     GroupBegin {
@@ -168,6 +250,7 @@ pub enum SceneOp {
         width: Fixed,
         radius: Fixed,
         opa: u8,
+        overlay: OverlayKind,
     },
     GlyphRun {
         font: ResourceRef,
@@ -175,6 +258,7 @@ pub enum SceneOp {
         pos: Point,
         transform: Transform,
         color: Color,
+        style: GlyphStyle,
         opa: u8,
         glyphs: Vec<GlyphPlacement>,
     },
@@ -184,6 +268,7 @@ pub enum SceneOp {
         pos: Point,
         transform: Transform,
         color: Color,
+        style: GlyphStyle,
         opa: u8,
         glyphs: Vec<GlyphPose>,
     },

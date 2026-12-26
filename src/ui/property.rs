@@ -311,6 +311,7 @@ pub mod prop {
 
     pub struct TextPath;
     pub struct TextContent;
+    pub struct TextSpans;
     pub struct ImageSource;
     pub struct Visible;
     pub struct BackgroundColor;
@@ -941,6 +942,21 @@ pub mod prop {
             }
             text.set_paragraph(value);
             PropertyChange::Layout
+        }
+    }
+
+    impl Property for TextSpans {
+        type Value = alloc::borrow::Cow<'static, [crate::ui::widgets::TextSpan]>;
+
+        fn apply(world: &mut World, entity: Entity, value: Self::Value) -> PropertyChange {
+            let Some(text) = world.get_mut::<crate::ui::widgets::Text>(entity) else {
+                return PropertyChange::Unchanged;
+            };
+            if text.replace_spans(value) {
+                PropertyChange::Visual
+            } else {
+                PropertyChange::Unchanged
+            }
         }
     }
 

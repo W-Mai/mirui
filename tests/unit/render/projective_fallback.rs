@@ -500,6 +500,7 @@ fn glyph_command<'a>(glyphs: &'a [PositionedGlyph], font: &'a Font) -> DrawComma
         glyphs,
         font,
         color: Color::rgb(255, 255, 255),
+        style: crate::render::GlyphStyle::PLAIN,
         opa: 255,
     }
 }
@@ -565,6 +566,7 @@ fn projected_glyph_uses_ink_bounds_instead_of_full_clip() {
         glyphs: &glyphs,
         font: &font,
         color: Color::rgb(255, 255, 255),
+        style: crate::render::GlyphStyle::PLAIN,
         opa: 255,
     };
     let fallback = ProjectiveFallback::new(alloc::vec![0; 1024]);
@@ -818,6 +820,7 @@ fn projected_glyph_bounds_preserve_full_software_output() {
         glyphs: &glyphs,
         font: &font,
         color: Color::rgb(255, 255, 255),
+        style: crate::render::GlyphStyle::PLAIN,
         opa: 255,
     };
     matches_software_on_its_projected_region(&command, 5);
@@ -843,6 +846,7 @@ fn projected_posed_glyph_bounds_preserve_full_software_output() {
         glyphs: PosedGlyphs::new(&glyphs, &frames).unwrap(),
         font: &font,
         color: Color::rgb(255, 255, 255),
+        style: crate::render::GlyphStyle::PLAIN,
         opa: 255,
     };
     matches_software_on_its_projected_region(&command, 4);

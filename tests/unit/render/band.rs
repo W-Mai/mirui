@@ -698,6 +698,49 @@ fn replay_rich_scene<R: Renderer + Canvas>(
         240,
     );
 
+    // Axis-aligned & affine styled GlyphRuns (italic shear + faux-bold + undercurl/strikethrough).
+    let styled_axis = crate::render::GlyphStyle::BOLD
+        .italic()
+        .undercurl(Color::rgb(255, 90, 90));
+    submit_req(
+        renderer,
+        DrawRequest::new(
+            &DrawCommand::GlyphRun {
+                pos: Point::new(4, 24),
+                glyphs: &glyphs,
+                font: &font_8,
+                transform: Transform::IDENTITY,
+                color: Color::rgb(230, 240, 255),
+                style: styled_axis,
+                opa: 235,
+            },
+            full_clip,
+        ),
+    );
+    let styled_rot = Transform::translate(Fixed::from_int(22), Fixed::from_int(24))
+        .compose(&Transform::rotate_deg(Fixed::from_int(-15)))
+        .compose(&Transform::translate(
+            Fixed::from_int(-22),
+            Fixed::from_int(-24),
+        ));
+    submit_req(
+        renderer,
+        DrawRequest::new(
+            &DrawCommand::GlyphRun {
+                pos: Point::new(16, 20),
+                glyphs: &glyphs,
+                font: &font_8,
+                transform: styled_rot,
+                color: Color::rgb(180, 255, 210),
+                style: crate::render::GlyphStyle::ITALIC
+                    .strikethrough()
+                    .underline(crate::render::UnderlineStyle::Single),
+                opa: 220,
+            },
+            full_clip,
+        ),
+    );
+
     // 7. Projective FillPath, Fill, and GlyphRun when projective rasterizer is enabled.
     if use_projective {
         let proj = Transform3D::translate(Fixed::from_int(20), Fixed::from_int(18))
@@ -739,6 +782,7 @@ fn replay_rich_scene<R: Renderer + Canvas>(
                     font: &font_8,
                     transform: Transform::IDENTITY,
                     color: Color::rgb(255, 255, 180),
+                    style: crate::render::GlyphStyle::PLAIN,
                     opa: 255,
                 },
                 full_clip,

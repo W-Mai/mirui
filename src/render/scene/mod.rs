@@ -128,6 +128,7 @@ pub enum SceneOp {
         width: Fixed,
         radius: Fixed,
         opa: u8,
+        overlay: crate::render::OverlayKind,
     },
     GlyphRun {
         font: ResourceRef,
@@ -135,6 +136,7 @@ pub enum SceneOp {
         pos: Point,
         transform: Transform,
         color: Color,
+        style: crate::render::GlyphStyle,
         opa: u8,
         glyphs: Cow<'static, [textflow::shaping::PositionedGlyph]>,
     },
@@ -144,6 +146,7 @@ pub enum SceneOp {
         pos: Point,
         transform: Transform,
         color: Color,
+        style: crate::render::GlyphStyle,
         opa: u8,
         glyphs: PosedGlyphBuffer,
     },

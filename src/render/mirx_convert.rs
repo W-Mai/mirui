@@ -554,6 +554,7 @@ impl From<mirx::scene::SceneOp> for SceneOp {
                 width,
                 radius,
                 opa,
+                overlay,
             } => Self::Border {
                 area: area.into(),
                 transform: transform.into(),
@@ -562,6 +563,13 @@ impl From<mirx::scene::SceneOp> for SceneOp {
                 width: width.into(),
                 radius: radius.into(),
                 opa,
+                overlay: match overlay {
+                    mirx::scene::OverlayKind::None => crate::render::OverlayKind::None,
+                    mirx::scene::OverlayKind::Frame => crate::render::OverlayKind::Frame,
+                    mirx::scene::OverlayKind::FocusAccent => {
+                        crate::render::OverlayKind::FocusAccent
+                    }
+                },
             },
             mirx::scene::SceneOp::GlyphRun {
                 font,
@@ -569,6 +577,7 @@ impl From<mirx::scene::SceneOp> for SceneOp {
                 pos,
                 transform,
                 color,
+                style,
                 opa,
                 glyphs,
             } => Self::GlyphRun {
@@ -577,6 +586,7 @@ impl From<mirx::scene::SceneOp> for SceneOp {
                 pos: pos.into(),
                 transform: transform.into(),
                 color: color.into(),
+                style: glyph_style_from_mirx(style),
                 opa,
                 glyphs: glyphs
                     .into_iter()
@@ -602,6 +612,7 @@ impl From<mirx::scene::SceneOp> for SceneOp {
                 pos,
                 transform,
                 color,
+                style,
                 opa,
                 glyphs,
             } => {
@@ -629,6 +640,7 @@ impl From<mirx::scene::SceneOp> for SceneOp {
                     pos: pos.into(),
                     transform: transform.into(),
                     color: color.into(),
+                    style: glyph_style_from_mirx(style),
                     opa,
                     glyphs: PosedGlyphBuffer::new(positioned, frames)
                         .expect("decoded glyph pose lengths match"),
@@ -786,6 +798,7 @@ impl From<SceneOp> for mirx::scene::SceneOp {
                 width,
                 radius,
                 opa,
+                overlay,
             } => Self::Border {
                 area: area.into(),
                 transform: transform.into(),
@@ -794,6 +807,13 @@ impl From<SceneOp> for mirx::scene::SceneOp {
                 width: width.into(),
                 radius: radius.into(),
                 opa,
+                overlay: match overlay {
+                    crate::render::OverlayKind::None => mirx::scene::OverlayKind::None,
+                    crate::render::OverlayKind::Frame => mirx::scene::OverlayKind::Frame,
+                    crate::render::OverlayKind::FocusAccent => {
+                        mirx::scene::OverlayKind::FocusAccent
+                    }
+                },
             },
             SceneOp::GlyphRun {
                 font,
@@ -801,6 +821,7 @@ impl From<SceneOp> for mirx::scene::SceneOp {
                 pos,
                 transform,
                 color,
+                style,
                 opa,
                 glyphs,
             } => Self::GlyphRun {
@@ -809,6 +830,7 @@ impl From<SceneOp> for mirx::scene::SceneOp {
                 pos: pos.into(),
                 transform: transform.into(),
                 color: color.into(),
+                style: glyph_style_to_mirx(style),
                 opa,
                 glyphs: glyphs
                     .iter()
@@ -833,6 +855,7 @@ impl From<SceneOp> for mirx::scene::SceneOp {
                 pos,
                 transform,
                 color,
+                style,
                 opa,
                 glyphs,
             } => Self::PosedGlyphRun {
@@ -841,6 +864,7 @@ impl From<SceneOp> for mirx::scene::SceneOp {
                 pos: pos.into(),
                 transform: transform.into(),
                 color: color.into(),
+                style: glyph_style_to_mirx(style),
                 opa,
                 glyphs: glyphs
                     .glyphs()
@@ -918,6 +942,46 @@ impl From<SceneOp> for mirx::scene::SceneOp {
             },
         }
     }
+}
+
+fn underline_style_from_mirx(style: mirx::scene::UnderlineStyle) -> crate::render::UnderlineStyle {
+    match style {
+        mirx::scene::UnderlineStyle::Single => crate::render::UnderlineStyle::Single,
+        mirx::scene::UnderlineStyle::Double => crate::render::UnderlineStyle::Double,
+        mirx::scene::UnderlineStyle::Curly => crate::render::UnderlineStyle::Curly,
+        mirx::scene::UnderlineStyle::Dotted => crate::render::UnderlineStyle::Dotted,
+        mirx::scene::UnderlineStyle::Dashed => crate::render::UnderlineStyle::Dashed,
+    }
+}
+
+fn underline_style_to_mirx(style: crate::render::UnderlineStyle) -> mirx::scene::UnderlineStyle {
+    match style {
+        crate::render::UnderlineStyle::Single => mirx::scene::UnderlineStyle::Single,
+        crate::render::UnderlineStyle::Double => mirx::scene::UnderlineStyle::Double,
+        crate::render::UnderlineStyle::Curly => mirx::scene::UnderlineStyle::Curly,
+        crate::render::UnderlineStyle::Dotted => mirx::scene::UnderlineStyle::Dotted,
+        crate::render::UnderlineStyle::Dashed => mirx::scene::UnderlineStyle::Dashed,
+    }
+}
+
+fn glyph_style_from_mirx(style: mirx::scene::GlyphStyle) -> crate::render::GlyphStyle {
+    let underline = style
+        .underline_spec()
+        .map(|ul| crate::render::GlyphUnderline {
+            style: underline_style_from_mirx(ul.style),
+            color: ul.color.map(Into::into),
+        });
+    crate::render::GlyphStyle::from_raw(style.bits(), underline)
+}
+
+fn glyph_style_to_mirx(style: crate::render::GlyphStyle) -> mirx::scene::GlyphStyle {
+    let underline = style
+        .underline_spec()
+        .map(|ul| mirx::scene::GlyphUnderline {
+            style: underline_style_to_mirx(ul.style),
+            color: ul.color.map(Into::into),
+        });
+    mirx::scene::GlyphStyle::from_raw(style.bits(), underline)
 }
 
 impl From<mirx::scene::Scene> for Scene {

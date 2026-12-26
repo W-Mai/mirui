@@ -149,6 +149,7 @@ fn representative_scene() -> Scene {
             width: fixed(1),
             radius: Fixed::ZERO,
             opa: 210,
+            overlay: crate::scene::OverlayKind::None,
         },
         SceneOp::GlyphRun {
             font: ResourceRef::Index(3),
@@ -156,6 +157,7 @@ fn representative_scene() -> Scene {
             pos: point(2, 3),
             transform,
             color: color(8),
+            style: crate::scene::GlyphStyle::PLAIN,
             opa: 195,
             glyphs: vec![
                 crate::scene::GlyphPlacement::new(42, point(0, 14)),
@@ -283,6 +285,7 @@ fn posed_records_are_fixed_size_and_validate_directions_before_output() {
             pos: Point::ZERO,
             transform: Transform::IDENTITY,
             color: color(1),
+            style: crate::scene::GlyphStyle::PLAIN,
             opa: 255,
             glyphs,
         }])

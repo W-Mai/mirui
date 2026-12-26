@@ -140,6 +140,7 @@ fn static_run_typed_roles_refetch_resources_and_borrow_glyphs_without_allocating
                 glyphs,
                 font,
                 color,
+                style: _,
                 opa,
             } = request.command
             else {
@@ -974,4 +975,162 @@ fn paragraph_style_const_builders_and_label_presets() {
     assert_eq!(ELLIPSIS.overflow, TextOverflow::Ellipsis);
     assert_eq!(ELLIPSIS.max_lines, Some(2));
     assert_eq!(ELLIPSIS.direction, TextDirection::RightToLeft);
+}
+
+#[test]
+fn glyph_style_is_niche_packed_7_bytes_and_text_style_resolves_per_theme() {
+    use crate::ui::theme::{ColorToken, Theme};
+
+    assert_eq!(core::mem::size_of::<GlyphStyle>(), 7);
+    assert_eq!(core::mem::align_of::<GlyphStyle>(), 1);
+
+    const COMBINED: TextStyle = TextStyle::BOLD.italic().strikethrough();
+    assert_eq!(
+        COMBINED,
+        TextStyle::BOLD | TextStyle::ITALIC | TextStyle::STRIKETHROUGH
+    );
+    assert!(COMBINED.is_bold());
+    assert!(COMBINED.is_italic());
+    assert!(COMBINED.is_strikethrough());
+    assert!(!COMBINED.is_dim());
+    assert!(!COMBINED.is_plain());
+
+    let styled = COMBINED.undercurl(ColorToken::Error);
+    let dark = Theme::dark();
+    let light = Theme::light();
+    let resolved_dark = styled.resolve(&dark);
+    let resolved_light = styled.resolve(&light);
+    assert!(resolved_dark.is_bold());
+    assert_eq!(
+        resolved_dark.underline_spec().unwrap().style,
+        UnderlineStyle::Curly
+    );
+    assert_eq!(
+        resolved_dark.underline_spec().unwrap().color,
+        Some(dark.resolve(ColorToken::Error))
+    );
+    assert_eq!(
+        resolved_light.underline_spec().unwrap().color,
+        Some(light.resolve(ColorToken::Error))
+    );
+}
+
+#[test]
+fn spanned_text_splits_glyph_runs_without_allocating_and_prop_text_spans_is_visual_only() {
+    use crate::render::command::DrawCommand;
+    use crate::render::{DrawRequest, PreparedDraw, RenderError, RenderRoute, Renderer};
+    use crate::ui::property::{Property, PropertyChange, prop};
+    use crate::ui::theme::{ColorToken, Theme};
+    use alloc::borrow::Cow;
+
+    #[derive(Default)]
+    struct Capture {
+        fills: usize,
+        runs: alloc::vec::Vec<(usize, crate::types::Color, GlyphStyle)>,
+    }
+    impl Renderer for Capture {
+        type TargetState = ();
+        fn route(&self, _: &DrawRequest<'_, '_>) -> Result<RenderRoute, RenderError> {
+            Ok(RenderRoute::Native)
+        }
+        fn submit(&mut self, draw: &PreparedDraw<'_>) -> Result<(), RenderError> {
+            match draw.request().command {
+                DrawCommand::Fill { .. } => self.fills += 1,
+                DrawCommand::GlyphRun {
+                    glyphs,
+                    color,
+                    style,
+                    ..
+                } => self.runs.push((glyphs.len(), *color, *style)),
+                _ => {}
+            }
+            Ok(())
+        }
+        fn flush(&mut self) -> Result<(), RenderError> {
+            Ok(())
+        }
+    }
+
+    static SPANS: &[TextSpan] = &[
+        TextSpan::new(0..3)
+            .text_style(TextStyle::BOLD)
+            .with_underline(TextUnderline {
+                style: UnderlineStyle::Single,
+                color: None,
+            }),
+        TextSpan::new(4..8).with_underline(TextUnderline {
+            style: UnderlineStyle::Curly,
+            color: Some(ThemedColor::Token(ColorToken::Error)),
+        }),
+    ];
+
+    let mut app = crate::app::App::headless(160, 48);
+    let root = app.spawn_root().id();
+    let entity = app.compose(root, |cx| {
+        cx.spawn(
+            Text::build("pub oops")
+                .spans(SPANS)
+                .paragraph(ParagraphStyle::label_start()),
+        )
+    });
+    app.tick();
+    app.render().unwrap();
+
+    // Update spans via reactive property -> PropertyChange::Visual (no layout invalidation).
+    let updated: Cow<'static, [TextSpan]> = Cow::Owned(alloc::vec![
+        TextSpan::new(0..3).color(ColorToken::Primary).bold(),
+        TextSpan::new(4..8)
+            .bg(ColorToken::SurfaceVariant)
+            .undercurl(ColorToken::Error),
+    ]);
+    assert_eq!(
+        prop::TextSpans::apply(&mut app.world, entity, updated.clone()),
+        PropertyChange::Visual
+    );
+    // Identical spans report Unchanged.
+    assert_eq!(
+        prop::TextSpans::apply(&mut app.world, entity, updated),
+        PropertyChange::Unchanged
+    );
+
+    let style = app.world.get::<crate::ui::Style>(entity).unwrap().clone();
+    let rect = app.world.get::<crate::ui::ComputedRect>(entity).unwrap().0;
+    let clip = Rect::new(0, 0, 160, 48);
+    let render_fn = text_render::view().render().unwrap();
+    let mut capture = Capture {
+        fills: 0,
+        runs: alloc::vec::Vec::with_capacity(8),
+    };
+    let allocs = crate::test_support::tracked_allocations(|| {
+        let mut paint = PaintCtx::new(
+            &mut capture,
+            &style,
+            &rect,
+            &clip,
+            Transform::IDENTITY,
+            None,
+            WidgetState::Enabled,
+        );
+        render_fn(&app.world, entity, &mut paint);
+    });
+    assert_eq!(allocs, 0, "spanned text paint must allocate zero bytes");
+    assert_eq!(capture.fills, 1, "expected 1 span background fill");
+    assert_eq!(
+        capture.runs.len(),
+        3,
+        "expected 3 split glyph segments: 'pub', ' ', 'oops'"
+    );
+    assert_eq!(capture.runs[0].0, 3);
+    assert!(capture.runs[0].2.is_bold());
+    assert_eq!(
+        capture.runs[0].1,
+        Theme::dark().resolve(ColorToken::Primary)
+    );
+    assert_eq!(capture.runs[1].0, 1);
+    assert!(capture.runs[1].2.is_plain());
+    assert_eq!(capture.runs[2].0, 4);
+    assert_eq!(
+        capture.runs[2].2.underline_spec().unwrap().style,
+        UnderlineStyle::Curly
+    );
 }

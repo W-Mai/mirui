@@ -1,7 +1,7 @@
 use core::task::{Context, Poll};
 
 use super::texture::{Region, TextureRegion};
-use super::{DrawCommand, DrawRequest, RenderError, RenderRoute};
+use super::{DrawCommand, DrawRequest, OverlayKind, RenderError, RenderRoute};
 use crate::types::{Fixed, PhysicalRect, Rect, Transform3D, TransformClass};
 
 /// A routed command with source storage retained for submission.
@@ -12,6 +12,7 @@ pub struct PreparedDraw<'data> {
     clip: Rect,
     projective: Transform3D,
     physical_clip: Option<PhysicalRect>,
+    overlay: OverlayKind,
     route: RenderRoute,
     scale: Fixed,
     source: Option<TextureRegion<'data>>,
@@ -61,6 +62,7 @@ impl<'data> PreparedDraw<'data> {
             clip: self.clip,
             projective: self.projective,
             physical_clip: self.physical_clip,
+            overlay: self.overlay,
         }
     }
 
@@ -142,6 +144,7 @@ impl<'data> PreparedDraw<'data> {
             clip: request.clip,
             projective: request.projective,
             physical_clip: request.physical_clip,
+            overlay: request.overlay,
             route,
             scale,
             source,

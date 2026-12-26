@@ -322,6 +322,7 @@ struct TransformedOps {
     dispatch_blit_quad_pixels: DispatchBlitQuadPixelsFn,
     blit_transformed:
         fn(&mut SwRenderer<'_>, &TexturePixels<'_>, &Rect, Rect, Rect, &Transform, u8),
+    draw_glyph_run_transformed: fn(&mut SwRenderer<'_>, label::TransformedRun<'_>),
     draw_posed_glyph_run: fn(&mut SwRenderer<'_>, label::PosedRun<'_>),
 }
 
@@ -499,6 +500,7 @@ const TRANSFORMED_OPS: TransformedOps = TransformedOps {
     blit_transformed: |renderer, pixels, src_rect, area, clip, physical, opa| {
         renderer.blit_transformed_impl(pixels, src_rect, area, clip, physical, opa)
     },
+    draw_glyph_run_transformed: |renderer, run| renderer.draw_glyph_run_transformed_inner(run),
     draw_posed_glyph_run: |renderer, run| renderer.draw_posed_glyph_run_inner(run),
 };
 
@@ -1165,6 +1167,24 @@ impl<'a> SwRenderer<'a> {
     }
 }
 
+/// Horizontal oblique shear around the glyph run's baseline for `GlyphStyle::ITALIC`.
+///
+/// Maps `(x, y) -> (x - 0.2 * (y - baseline_y), y)`, keeping baseline positions
+/// anchored while slanting ascenders rightward by ~11.3 degrees.
+#[inline]
+fn italic_shear_transform(pos: &Point, font: &crate::render::font::Font) -> Transform {
+    let baseline_y = pos.y + font.metrics(font.size.max(1)).ascender;
+    let slant = Fixed::from_f32(-0.2);
+    Transform {
+        m00: Fixed::ONE,
+        m01: slant,
+        tx: -slant * baseline_y,
+        m10: Fixed::ZERO,
+        m11: Fixed::ONE,
+        ty: Fixed::ZERO,
+    }
+}
+
 impl<'a> SwRenderer<'a> {
     fn apply_blur_inner(&mut self, alpha: Fixed, region: Rect) {
         let Some(blur) = self.rasterizer.blur else {
@@ -1461,22 +1481,107 @@ impl<'a> SwRenderer<'a> {
                 glyphs,
                 font,
                 color,
+                style,
                 opa,
                 ..
-            } => self.draw_glyph_run_transformed_inner(label::TransformedRun {
-                pos,
-                glyphs,
-                font,
-                transform: &phys_tf,
-                clip: phys_clip,
-                color,
-                opacity: *opa,
-            }),
+            } => {
+                let eff_opa = style.effective_opa(*opa);
+                let run_tf = if style.is_italic() {
+                    phys_tf.compose(&italic_shear_transform(pos, font))
+                } else {
+                    phys_tf
+                };
+                self.draw_glyph_run_transformed_inner(label::TransformedRun {
+                    pos,
+                    glyphs,
+                    font,
+                    transform: &run_tf,
+                    clip: phys_clip,
+                    color,
+                    opacity: eff_opa,
+                });
+                if style.is_bold() {
+                    let bold_pos = Point::new(pos.x + Fixed::ONE, pos.y);
+                    self.draw_glyph_run_transformed_inner(label::TransformedRun {
+                        pos: &bold_pos,
+                        glyphs,
+                        font,
+                        transform: &run_tf,
+                        clip: phys_clip,
+                        color,
+                        opacity: eff_opa,
+                    });
+                }
+                if !style.is_plain() {
+                    let fast_blend_565 = self.rasterizer.quality().fast_blend_565;
+                    let origin = self.target_origin;
+                    crate::render::text_style::for_each_glyph_decoration(
+                        *pos,
+                        glyphs,
+                        font,
+                        *color,
+                        *opa,
+                        *style,
+                        |dec| match dec {
+                            crate::render::text_style::GlyphDecoration::Rect {
+                                rect,
+                                color,
+                                opa,
+                            } => {
+                                if let Some(mut target) =
+                                    write_pixels(&mut self.target, &mut self.failure)
+                                {
+                                    transformed::fill_rect_transformed_with_origin(
+                                        &mut target,
+                                        rect,
+                                        phys_clip,
+                                        &phys_tf,
+                                        &color,
+                                        opa,
+                                        fast_blend_565,
+                                        origin,
+                                    );
+                                }
+                            }
+                            crate::render::text_style::GlyphDecoration::Line {
+                                p1,
+                                p2,
+                                width,
+                                color,
+                                opa,
+                            } => {
+                                let Some(path_ops) = self.rasterizer.path else {
+                                    self.failure.get_or_insert(RenderError::Unsupported(
+                                        RenderFeature::PathStroke,
+                                    ));
+                                    return;
+                                };
+                                let commands = [PathCmd::MoveTo(p1), PathCmd::LineTo(p2)];
+                                let paint = Paint::Color(color);
+                                (path_ops.stroke_commands_transformed)(
+                                    self,
+                                    &commands,
+                                    phys_clip,
+                                    &phys_tf,
+                                    width,
+                                    &paint,
+                                    opa,
+                                    crate::render::raster::LineCap::Butt,
+                                    crate::render::raster::LineJoin::Miter,
+                                    Fixed::from_int(4),
+                                    &[],
+                                );
+                            }
+                        },
+                    );
+                }
+            }
             DrawCommand::PosedGlyphRun {
                 pos,
                 glyphs,
                 font,
                 color,
+                style,
                 opa,
                 ..
             } => self.draw_posed_glyph_run_inner(label::PosedRun {
@@ -1487,7 +1592,7 @@ impl<'a> SwRenderer<'a> {
                 transform: &phys_tf,
                 clip: phys_clip,
                 color,
-                opacity: *opa,
+                opacity: style.effective_opa(*opa),
             }),
         }
     }
@@ -2578,18 +2683,100 @@ impl SwRenderer<'_> {
                 glyphs,
                 font,
                 color,
+                style,
                 opa,
                 ..
             } => {
                 #[cfg(feature = "perf")]
                 crate::trace_span!("sw.glyph_run");
-                self.dispatch_glyph_run(pos, glyphs, font, color, *opa, tx, ty, clip);
+                let eff_opa = style.effective_opa(*opa);
+                if style.is_italic()
+                    && let Some(transformed) = self.rasterizer.transformed
+                {
+                    let run_pos = offset_point(pos, tx, ty);
+                    let phys_tf = self
+                        .viewport
+                        .as_transform()
+                        .compose(&italic_shear_transform(&run_pos, font));
+                    let phys_clip = self.global_target_clip(*clip);
+                    (transformed.draw_glyph_run_transformed)(
+                        self,
+                        label::TransformedRun {
+                            pos: &run_pos,
+                            glyphs,
+                            font,
+                            transform: &phys_tf,
+                            clip: phys_clip,
+                            color,
+                            opacity: eff_opa,
+                        },
+                    );
+                    if style.is_bold() {
+                        let bold_pos = Point::new(run_pos.x + Fixed::ONE, run_pos.y);
+                        (transformed.draw_glyph_run_transformed)(
+                            self,
+                            label::TransformedRun {
+                                pos: &bold_pos,
+                                glyphs,
+                                font,
+                                transform: &phys_tf,
+                                clip: phys_clip,
+                                color,
+                                opacity: eff_opa,
+                            },
+                        );
+                    }
+                } else {
+                    self.dispatch_glyph_run(pos, glyphs, font, color, eff_opa, tx, ty, clip);
+                    if style.is_bold() {
+                        self.dispatch_glyph_run(
+                            pos,
+                            glyphs,
+                            font,
+                            color,
+                            eff_opa,
+                            tx + Fixed::ONE,
+                            ty,
+                            clip,
+                        );
+                    }
+                }
+                if !style.is_plain() {
+                    let run_pos = offset_point(pos, tx, ty);
+                    crate::render::text_style::for_each_glyph_decoration(
+                        run_pos,
+                        glyphs,
+                        font,
+                        *color,
+                        *opa,
+                        *style,
+                        |dec| match dec {
+                            crate::render::text_style::GlyphDecoration::Rect {
+                                rect,
+                                color,
+                                opa,
+                            } => {
+                                self.fill_rect(&rect, clip, &color, Fixed::ZERO, opa);
+                            }
+                            crate::render::text_style::GlyphDecoration::Line {
+                                p1,
+                                p2,
+                                width,
+                                color,
+                                opa,
+                            } => {
+                                self.draw_line(p1, p2, clip, width, &color, opa);
+                            }
+                        },
+                    );
+                }
             }
             DrawCommand::PosedGlyphRun {
                 pos,
                 glyphs,
                 font,
                 color,
+                style,
                 opa,
                 transform,
             } => {
@@ -2611,7 +2798,7 @@ impl SwRenderer<'_> {
                         transform: &phys_tf,
                         clip: self.global_target_clip(*clip),
                         color,
-                        opacity: *opa,
+                        opacity: style.effective_opa(*opa),
                     },
                 );
             }
@@ -2812,23 +2999,84 @@ impl SwRenderer<'_> {
             }
             DrawCommand::GlyphRun {
                 pos,
+                transform,
                 glyphs,
                 font,
                 color,
+                style,
                 opa,
-                ..
             } => {
+                let eff_opa = style.effective_opa(*opa);
+                let run_logical = if style.is_italic() {
+                    logical.compose(&Transform3D::from_affine(italic_shear_transform(pos, font)))
+                } else {
+                    logical
+                };
                 let physical =
-                    Transform3D::from_affine(self.viewport.as_transform()).compose(&logical);
+                    Transform3D::from_affine(self.viewport.as_transform()).compose(&run_logical);
+                let phys_clip = self.global_target_clip(*clip);
                 self.draw_glyph_run_projective_inner(label::ProjectiveRun {
                     pos,
                     glyphs,
                     font,
                     transform: &physical,
-                    clip: self.global_target_clip(*clip),
+                    clip: phys_clip,
                     color,
-                    opacity: *opa,
+                    opacity: eff_opa,
                 });
+                if style.is_bold() {
+                    let bold_pos = Point::new(pos.x + Fixed::ONE, pos.y);
+                    self.draw_glyph_run_projective_inner(label::ProjectiveRun {
+                        pos: &bold_pos,
+                        glyphs,
+                        font,
+                        transform: &physical,
+                        clip: phys_clip,
+                        color,
+                        opacity: eff_opa,
+                    });
+                }
+                if !style.is_plain() {
+                    crate::render::text_style::for_each_glyph_decoration(
+                        *pos,
+                        glyphs,
+                        font,
+                        *color,
+                        *opa,
+                        *style,
+                        |dec| {
+                            let cmd = match dec {
+                                crate::render::text_style::GlyphDecoration::Rect {
+                                    rect,
+                                    color,
+                                    opa,
+                                } => DrawCommand::Fill {
+                                    area: rect,
+                                    transform: *transform,
+                                    quad: None,
+                                    color,
+                                    radius: Fixed::ZERO,
+                                    opa,
+                                },
+                                crate::render::text_style::GlyphDecoration::Line {
+                                    p1,
+                                    p2,
+                                    width,
+                                    color,
+                                    opa,
+                                } => DrawCommand::Line {
+                                    p1,
+                                    p2,
+                                    transform: *transform,
+                                    color,
+                                    width,
+                                    opa,
+                                },
+                            };
+                            let _ = self.draw_projective(&cmd, clip, projective);
+                        },
+                    );
+                }
             }
             DrawCommand::PosedGlyphRun {
                 pos,
@@ -2836,6 +3084,7 @@ impl SwRenderer<'_> {
                 glyphs,
                 font,
                 color,
+                style,
                 opa,
             } => {
                 let physical_projective =
@@ -2849,7 +3098,7 @@ impl SwRenderer<'_> {
                     projective_transform: &physical_projective,
                     clip: self.global_target_clip(*clip),
                     color,
-                    opacity: *opa,
+                    opacity: style.effective_opa(*opa),
                 });
             }
             DrawCommand::FillPath {

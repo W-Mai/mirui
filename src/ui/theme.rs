@@ -149,7 +149,7 @@ impl TryFrom<ColorToken> for mirui_schema::color::ColorTokenId {
 /// [`ColorToken`]. Built-in widgets and `Style` carry `ThemedColor`
 /// fields so user code mixes literals and tokens freely.
 #[mirui::native]
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum ThemedColor {
     Raw(Color),
     Token(ColorToken),

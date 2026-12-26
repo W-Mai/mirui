@@ -264,6 +264,7 @@ fn paint_band_edge_probe(paint: paint!()) {
             font: &font,
             transform: Transform::IDENTITY,
             color: Color::rgb(250, 220, 110),
+            style: mirui::render::GlyphStyle::PLAIN,
             opa: 240,
         });
     }

@@ -1087,6 +1087,7 @@ pub enum MirxCodecError {
     InvalidGradientStops,
     InvalidPpem,
     InvalidGlyphDirection,
+    BadGlyphStyle(u8),
 }
 
 impl From<mirx::scene::CodecError> for MirxCodecError {
@@ -1110,6 +1111,7 @@ impl From<mirx::scene::CodecError> for MirxCodecError {
             E::InvalidGradientStops => Self::InvalidGradientStops,
             E::InvalidPpem => Self::InvalidPpem,
             E::InvalidGlyphDirection => Self::InvalidGlyphDirection,
+            E::BadGlyphStyle(v) => Self::BadGlyphStyle(v),
         }
     }
 }
@@ -1136,6 +1138,7 @@ impl From<MirxCodecError> for mirx::scene::CodecError {
             MirxCodecError::InvalidGradientStops => Self::InvalidGradientStops,
             MirxCodecError::InvalidPpem => Self::InvalidPpem,
             MirxCodecError::InvalidGlyphDirection => Self::InvalidGlyphDirection,
+            MirxCodecError::BadGlyphStyle(v) => Self::BadGlyphStyle(v),
         }
     }
 }

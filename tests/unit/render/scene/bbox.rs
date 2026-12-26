@@ -226,6 +226,7 @@ fn glyph_ink_is_not_replaced_by_a_zero_size_origin() {
         pos: Point::ZERO,
         transform: Transform::IDENTITY,
         color: Color::rgb(255, 255, 255),
+        style: crate::render::GlyphStyle::PLAIN,
         opa: 255,
         glyphs: alloc::borrow::Cow::Owned(alloc::vec![
             textflow::shaping::PositionedGlyph::default(),

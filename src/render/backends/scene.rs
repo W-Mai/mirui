@@ -7,7 +7,7 @@ use alloc::vec::Vec;
 use crate::render::command::DrawCommand;
 use crate::render::renderer::{DrawRequest, RenderError, RenderFeature, RenderRoute, Renderer};
 use crate::render::scene::Scene;
-use crate::render::scene::record::{RecordError, ResourceResolver, record_command};
+use crate::render::scene::record::{RecordError, ResourceResolver, record_request};
 
 /// Records checked draw requests into a scene.
 pub struct SceneRenderer<'a> {
@@ -44,7 +44,7 @@ impl Renderer for SceneRenderer<'_> {
     fn submit(&mut self, draw: &::mirui::render::PreparedDraw<'_>) -> Result<(), RenderError> {
         let request = &draw.request();
         self.route(request)?;
-        match record_command(request.command, self.resolver) {
+        match record_request(request, self.resolver) {
             Ok(op) => {
                 self.scene.push(op);
                 Ok(())

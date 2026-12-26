@@ -1509,6 +1509,7 @@ fn scene_stmt_tokens(stmt: &SceneStmt) -> TokenStream {
                     width: #wd,
                     radius: #rad,
                     opa: #opa,
+                    overlay: ::mirui::render::OverlayKind::None,
                 }
             }
         }

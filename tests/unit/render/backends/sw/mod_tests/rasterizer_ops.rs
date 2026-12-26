@@ -385,6 +385,7 @@ fn basic_rasterizer_fails_closed_for_all_gated_features() {
                 glyphs: posed,
                 font: &bmp_font,
                 color: Color::rgb(255, 255, 255),
+                style: crate::render::GlyphStyle::PLAIN,
                 opa: 255,
             },
             RenderFeature::AffineGeometry,
@@ -397,6 +398,7 @@ fn basic_rasterizer_fails_closed_for_all_gated_features() {
                 glyphs: &sdf_glyphs,
                 font: &sdf,
                 color: Color::rgb(255, 255, 255),
+                style: crate::render::GlyphStyle::PLAIN,
                 opa: 255,
             },
             RenderFeature::SdfFont,
@@ -891,6 +893,7 @@ fn incremental_opt_ins_enforce_cross_ops_boundaries() {
             glyphs: &sdf_glyphs,
             font: &sdf,
             color: Color::rgb(255, 255, 255),
+            style: crate::render::GlyphStyle::PLAIN,
             opa: 255,
         };
         assert_eq!(
@@ -934,6 +937,7 @@ fn incremental_opt_ins_enforce_cross_ops_boundaries() {
             glyphs: &sdf_glyphs,
             font: &sdf,
             color: Color::rgb(255, 255, 255),
+            style: crate::render::GlyphStyle::PLAIN,
             opa: 255,
         };
         assert_eq!(

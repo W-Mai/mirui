@@ -1149,3 +1149,77 @@ fn transformed_glyph_matches_full_frame_across_horizontal_and_vertical_band_spli
         assert_eq!(stitched, full, "transformed glyph band mismatch: {kind}");
     }
 }
+
+#[test]
+fn sw_renderer_draws_post_glyph_underline_undercurl_strikethrough_and_dim() {
+    use crate::render::font::FontTypeface;
+    use crate::render::{DrawCommand, DrawRequest, GlyphStyle, Renderer, UnderlineStyle};
+    use crate::text::layout::{TextLayoutCache, TextLayoutRequest};
+    use textflow::bidi::BaseDirection;
+    use textflow::shaping::Typeface;
+
+    let font = Font::default();
+    let face = FontTypeface::new(&font, font.size);
+    let faces: [&dyn Typeface; 1] = [&face];
+    let mut cache = TextLayoutCache::default();
+    cache.begin_frame_with_owner_filter(|_| true);
+    let handle = cache
+        .layout(
+            TextLayoutRequest {
+                text: "ABCD",
+                max_width: i32::MAX,
+                width: None,
+                max_lines: usize::MAX,
+                line_height: 12 * 256,
+                baseline: 9 * 256,
+                direction: BaseDirection::LeftToRight,
+                wrap: textflow::layout::WrapMode::NoWrap,
+                alignment: textflow::layout::Alignment::Start,
+                overflow: textflow::layout::Overflow::Clip,
+                spacing: textflow::layout::TextSpacing::default(),
+                tab_stops: textflow::TabStops::None,
+                shaping: crate::ui::widgets::ShapingPolicy::Auto,
+                language: None,
+                features: &[],
+                line_widths: None,
+                needs_carets: false,
+            },
+            &faces,
+        )
+        .unwrap();
+    let glyphs = cache.get(handle).unwrap().glyphs().to_vec();
+    let clip = Rect::new(0, 0, 40, 16);
+    let render_with = |style: GlyphStyle| {
+        let mut buf = alloc::vec![0u8; 40 * 16 * 4];
+        let tex = Texture::new(&mut buf, 40, 16, ColorFormat::RGBA8888).unwrap();
+        let mut sw = SwRenderer::new(tex);
+        let cmd = DrawCommand::GlyphRun {
+            pos: Point::new(2, 2),
+            transform: Transform::IDENTITY,
+            glyphs: &glyphs,
+            font: &font,
+            color: Color::rgb(255, 255, 255),
+            style,
+            opa: 255,
+        };
+        sw.draw_request(&DrawRequest::new(&cmd, clip)).unwrap();
+        sw.flush().unwrap();
+        buf
+    };
+
+    let plain = render_with(GlyphStyle::PLAIN);
+    let underlined = render_with(GlyphStyle::PLAIN.underline(UnderlineStyle::Single));
+    let curled = render_with(GlyphStyle::PLAIN.undercurl(Color::rgb(255, 0, 0)));
+    let struck = render_with(GlyphStyle::STRIKETHROUGH);
+    let dimmed = render_with(GlyphStyle::DIM);
+
+    assert_ne!(plain, underlined);
+    assert_ne!(plain, curled);
+    assert_ne!(plain, struck);
+    assert_ne!(plain, dimmed);
+    // Red undercurl emitted red-tinted pixels (r > g and r > b with non-zero alpha).
+    let has_red = curled
+        .chunks_exact(4)
+        .any(|px| px[0] > px[1] && px[0] > px[2] && px[3] > 0);
+    assert!(has_red, "expected red undercurl pixels");
+}

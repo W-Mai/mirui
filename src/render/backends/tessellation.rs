@@ -9,7 +9,10 @@ use lyon::tessellation::{
 use crate::render::raster::{FillRule, LineCap, LineJoin, StrokeSpec};
 use crate::render::renderer::{RenderError, RenderResource};
 #[cfg(any(test, feature = "wgpu"))]
-use crate::render::{backends::lyon_path::to_lyon_path, path::Path};
+use crate::render::{
+    backends::lyon_path::{commands_to_lyon, to_lyon_path},
+    path::{Path, PathCmd},
+};
 use crate::types::Fixed;
 #[cfg(any(test, feature = "wgpu"))]
 use crate::types::Transform;
@@ -90,14 +93,24 @@ impl StrokeTessellator {
     }
 
     #[cfg(any(test, feature = "wgpu"))]
+    pub(super) fn stroke_commands(
+        &mut self,
+        commands: &[PathCmd],
+        transform: Option<&Transform>,
+        spec: StrokeSpec<'_>,
+    ) -> Result<(&[LyonPoint], &[u32]), RenderError> {
+        let path = commands_to_lyon(commands.iter().cloned(), transform);
+        self.stroke_lyon(&path, spec)
+    }
+
+    #[cfg(test)]
     pub(super) fn stroke(
         &mut self,
         path: &Path,
         transform: Option<&Transform>,
         spec: StrokeSpec<'_>,
     ) -> Result<(&[LyonPoint], &[u32]), RenderError> {
-        let path = to_lyon_path(path, transform);
-        self.stroke_lyon(&path, spec)
+        self.stroke_commands(path.commands(), transform, spec)
     }
 
     pub(super) fn stroke_lyon(

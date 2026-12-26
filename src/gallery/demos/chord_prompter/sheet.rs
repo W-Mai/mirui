@@ -451,6 +451,7 @@ fn draw_text(
                 glyphs: &glyphs[..count],
                 font,
                 color: if active { accent } else { color },
+                style: crate::render::GlyphStyle::PLAIN,
                 opa: 255,
             });
             count = 0;
@@ -501,6 +502,7 @@ fn draw_text(
             glyphs: &glyphs[..count],
             font,
             color: if active { accent } else { color },
+            style: crate::render::GlyphStyle::PLAIN,
             opa: 255,
         });
     }

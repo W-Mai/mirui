@@ -8,7 +8,7 @@ use super::{
     TAG_BLIT, TAG_BORDER, TAG_EOF, TAG_FILL_PATH, TAG_FILL_RECT, TAG_GLYPH_RUN, TAG_GROUP_BEGIN,
     TAG_GROUP_END, TAG_LINE, TAG_POP_CLIP, TAG_POSED_GLYPH_RUN, TAG_PUSH_CLIP, TAG_STROKE_PATH,
     VERSION, composite_from_u8, decode_body_with, fill_rule_from_u8, line_cap_from_u8,
-    line_join_from_u8, spread_from_u8, units_from_u8,
+    line_join_from_u8, overlay_from_bits, spread_from_u8, units_from_u8,
 };
 use crate::path::{Path, PathCmd};
 use crate::reader::PayloadLimits;
@@ -707,6 +707,7 @@ impl<'a> Scanner<'a> {
             }
             TAG_BORDER => {
                 let bits = self.cursor.u8()?;
+                let _ = overlay_from_bits(bits)?;
                 let _ = self.cursor.take(16 + 4 + 4 + 1)?;
                 self.skip_optional(bits)
             }
@@ -756,7 +757,24 @@ impl<'a> Scanner<'a> {
                         size_of::<GlyphPose>()
                     },
                 )?;
-                self.skip_transform_if(bits)
+                self.skip_transform_if(bits)?;
+                if bits & super::FIELD_STYLE != 0 {
+                    let flags = self.cursor.u8()?;
+                    if flags & !0x0F != 0 {
+                        return Err(CodecError::BadGlyphStyle(flags).into());
+                    }
+                    let ul_tag = self.cursor.u8()?;
+                    match ul_tag & 0x7F {
+                        0 if ul_tag == 0 => {}
+                        1..=5 => {
+                            if ul_tag & 0x80 != 0 {
+                                let _ = self.cursor.take(4)?;
+                            }
+                        }
+                        _ => return Err(CodecError::BadGlyphStyle(ul_tag).into()),
+                    }
+                }
+                Ok(())
             }
             TAG_LINE => {
                 let bits = self.cursor.u8()?;

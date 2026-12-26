@@ -64,6 +64,7 @@ impl Run {
             glyphs: &self.glyphs[..self.count],
             font,
             color,
+            style: crate::render::GlyphStyle::PLAIN,
             opa: 255,
         });
     }

@@ -19,7 +19,7 @@ use crate::render::factory::{
 };
 use crate::render::font::Font;
 use crate::render::font::scalar::ScalarSurfaceKey;
-use crate::render::path::Path;
+use crate::render::path::{Path, PathCmd};
 use crate::render::projective_fallback::{ProjectiveFallback, ProjectiveFallbackPlan};
 use crate::render::raster::{FillRule, StrokeScratch, StrokeSpec};
 use crate::render::renderer::{
@@ -864,23 +864,104 @@ impl<B: WgpuTarget> WgpuRenderer<'_, B> {
                 glyphs,
                 font,
                 color,
+                style,
                 opa,
-            } => self.draw_glyph_run_inner(GlyphRunDraw {
-                pos,
-                glyphs,
-                font,
-                transform,
-                clip,
-                color,
-                opacity: *opa,
-                projective: *projective,
-            }),
+            } => {
+                self.draw_glyph_run_inner(GlyphRunDraw {
+                    pos,
+                    glyphs,
+                    font,
+                    transform,
+                    clip,
+                    color,
+                    opacity: style.effective_opa(*opa),
+                    projective: *projective,
+                });
+                if !style.is_plain() {
+                    let logical = projective.compose(&Transform3D::from_affine(*transform));
+                    crate::render::text_style::for_each_glyph_decoration(
+                        *pos,
+                        glyphs,
+                        font,
+                        *color,
+                        *opa,
+                        *style,
+                        |dec| match dec {
+                            crate::render::text_style::GlyphDecoration::Rect {
+                                rect,
+                                color,
+                                opa,
+                            } => {
+                                let cmd = DrawCommand::Fill {
+                                    area: rect,
+                                    transform: *transform,
+                                    quad: None,
+                                    color,
+                                    radius: Fixed::ZERO,
+                                    opa,
+                                };
+                                let _ =
+                                    self.draw_projective_validated(&cmd, clip, projective, None);
+                            }
+                            crate::render::text_style::GlyphDecoration::Line {
+                                p1,
+                                p2,
+                                width,
+                                color,
+                                opa,
+                            } => {
+                                if width <= Fixed::ZERO || opa == 0 {
+                                    return;
+                                }
+                                let dx = (p2.x - p1.x).to_f32();
+                                let dy = (p2.y - p1.y).to_f32();
+                                let len_f = (dx * dx + dy * dy).sqrt();
+                                if len_f <= 1e-4 {
+                                    return;
+                                }
+                                let half_w = width.to_f32() * 0.5;
+                                let nx = Fixed::from_f32(-dy / len_f * half_w);
+                                let ny = Fixed::from_f32(dx / len_f * half_w);
+                                let corners = [
+                                    Point::new(p1.x + nx, p1.y + ny),
+                                    Point::new(p2.x + nx, p2.y + ny),
+                                    Point::new(p2.x - nx, p2.y - ny),
+                                    Point::new(p1.x - nx, p1.y - ny),
+                                ];
+                                let (Some(q0), Some(q1), Some(q2), Some(q3)) = (
+                                    logical.apply_point(corners[0]),
+                                    logical.apply_point(corners[1]),
+                                    logical.apply_point(corners[2]),
+                                    logical.apply_point(corners[3]),
+                                ) else {
+                                    return;
+                                };
+                                let seg_area = Rect {
+                                    x: Fixed::ZERO,
+                                    y: Fixed::ZERO,
+                                    w: Fixed::from_f32(len_f),
+                                    h: width,
+                                };
+                                self.fill_quad_inner(
+                                    &seg_area,
+                                    &[q0, q1, q2, q3],
+                                    Fixed::ZERO,
+                                    clip,
+                                    &color,
+                                    opa,
+                                );
+                            }
+                        },
+                    );
+                }
+            }
             DrawCommand::PosedGlyphRun {
                 pos,
                 transform,
                 glyphs,
                 font,
                 color,
+                style,
                 opa,
             } => self.draw_posed_glyph_run_inner(PosedGlyphRunDraw {
                 pos,
@@ -889,7 +970,7 @@ impl<B: WgpuTarget> WgpuRenderer<'_, B> {
                 transform,
                 clip,
                 color,
-                opacity: *opa,
+                opacity: style.effective_opa(*opa),
                 projective: *projective,
             }),
             _ => return Err(ProjectiveDrawError::Unsupported),
@@ -1166,7 +1247,9 @@ impl<B: WgpuTarget> WgpuRenderer<'_, B> {
             DrawCommand::GlyphRun { .. }
             | DrawCommand::PosedGlyphRun { .. }
             | DrawCommand::FillPath { .. }
-            | DrawCommand::StrokePath { .. } => true,
+            | DrawCommand::StrokePath { .. }
+            | DrawCommand::Line { .. }
+            | DrawCommand::Arc { .. } => true,
             _ => false,
         };
         if !supports_affine
@@ -1764,6 +1847,18 @@ impl<B: WgpuTarget> WgpuRenderer<'_, B> {
         color: &Color,
         opa: u8,
     ) {
+        self.stroke_commands_styled_inner(path.commands(), clip, transform, spec, color, opa);
+    }
+
+    fn stroke_commands_styled_inner(
+        &mut self,
+        commands: &[PathCmd],
+        clip: &Rect,
+        transform: Option<&Transform>,
+        spec: StrokeSpec<'_>,
+        color: &Color,
+        opa: u8,
+    ) {
         if spec.width <= Fixed::ZERO || opa == 0 {
             return;
         }
@@ -1771,7 +1866,7 @@ impl<B: WgpuTarget> WgpuRenderer<'_, B> {
             if let Err(error) = self
                 .factory
                 .stroke_tessellator
-                .stroke(path, transform, spec)
+                .stroke_commands(commands, transform, spec)
             {
                 self.failure.get_or_insert(error);
                 return;
@@ -1785,7 +1880,7 @@ impl<B: WgpuTarget> WgpuRenderer<'_, B> {
         let outline = self
             .factory
             .stroke_scratch
-            .outline(path.commands(), transform, spec);
+            .outline(commands, transform, spec);
         if let Err(error) = self
             .factory
             .tessellator
@@ -2862,6 +2957,7 @@ impl<B: WgpuTarget> WgpuRenderer<'_, B> {
                 glyphs,
                 font,
                 color,
+                style,
                 opa,
             } => {
                 self.draw_glyph_run_inner(GlyphRunDraw {
@@ -2871,9 +2967,121 @@ impl<B: WgpuTarget> WgpuRenderer<'_, B> {
                     transform,
                     clip,
                     color,
-                    opacity: *opa,
+                    opacity: style.effective_opa(*opa),
                     projective: Transform3D::IDENTITY,
                 });
+                if !style.is_plain() {
+                    let is_affine = !matches!(
+                        transform.classify(),
+                        TransformClass::Identity | TransformClass::Translate
+                    );
+                    crate::render::text_style::for_each_glyph_decoration(
+                        *pos,
+                        glyphs,
+                        font,
+                        *color,
+                        *opa,
+                        *style,
+                        |dec| match dec {
+                            crate::render::text_style::GlyphDecoration::Rect {
+                                rect,
+                                color,
+                                opa,
+                            } => {
+                                if rect.w <= Fixed::ZERO || rect.h <= Fixed::ZERO {
+                                    return;
+                                }
+                                let cmd = DrawCommand::Fill {
+                                    area: rect,
+                                    transform: *transform,
+                                    quad: is_affine.then(|| transform.apply_rect(rect)),
+                                    color,
+                                    radius: Fixed::ZERO,
+                                    opa,
+                                };
+                                self.draw(&cmd, clip, None);
+                            }
+                            crate::render::text_style::GlyphDecoration::Line {
+                                p1,
+                                p2,
+                                width,
+                                color,
+                                opa,
+                            } => {
+                                let cmds = [PathCmd::MoveTo(p1), PathCmd::LineTo(p2)];
+                                self.stroke_commands_styled_inner(
+                                    &cmds,
+                                    clip,
+                                    Some(transform),
+                                    StrokeSpec {
+                                        width,
+                                        cap: crate::render::raster::LineCap::Butt,
+                                        join: crate::render::raster::LineJoin::Miter,
+                                        miter_limit: Fixed::from_int(4),
+                                        dash: &[],
+                                        dash_scale: Fixed::ONE,
+                                    },
+                                    &color,
+                                    opa,
+                                );
+                            }
+                        },
+                    );
+                }
+                return;
+            }
+            DrawCommand::Line {
+                p1,
+                p2,
+                transform,
+                width,
+                color,
+                opa,
+            } => {
+                let cmds = [PathCmd::MoveTo(*p1), PathCmd::LineTo(*p2)];
+                self.stroke_commands_styled_inner(
+                    &cmds,
+                    clip,
+                    Some(transform),
+                    StrokeSpec {
+                        width: *width,
+                        cap: crate::render::raster::LineCap::Butt,
+                        join: crate::render::raster::LineJoin::Miter,
+                        miter_limit: Fixed::from_int(4),
+                        dash: &[],
+                        dash_scale: Fixed::ONE,
+                    },
+                    color,
+                    *opa,
+                );
+                return;
+            }
+            DrawCommand::Arc {
+                center,
+                transform,
+                radius,
+                start_angle,
+                end_angle,
+                width,
+                color,
+                opa,
+            } => {
+                let path = Path::arc(*center, *radius, *start_angle, *end_angle);
+                self.stroke_commands_styled_inner(
+                    path.commands(),
+                    clip,
+                    Some(transform),
+                    StrokeSpec {
+                        width: *width,
+                        cap: crate::render::raster::LineCap::Butt,
+                        join: crate::render::raster::LineJoin::Miter,
+                        miter_limit: Fixed::from_int(4),
+                        dash: &[],
+                        dash_scale: Fixed::ONE,
+                    },
+                    color,
+                    *opa,
+                );
                 return;
             }
             DrawCommand::PosedGlyphRun {
@@ -2882,6 +3090,7 @@ impl<B: WgpuTarget> WgpuRenderer<'_, B> {
                 glyphs,
                 font,
                 color,
+                style,
                 opa,
             } => {
                 self.draw_posed_glyph_run_inner(PosedGlyphRunDraw {
@@ -2891,7 +3100,7 @@ impl<B: WgpuTarget> WgpuRenderer<'_, B> {
                     transform,
                     clip,
                     color,
-                    opacity: *opa,
+                    opacity: style.effective_opa(*opa),
                     projective: Transform3D::IDENTITY,
                 });
                 return;
@@ -2957,33 +3166,8 @@ impl<B: WgpuTarget> WgpuRenderer<'_, B> {
                 );
                 self.stroke_path_inner(&path, clip, *width, color, *opa);
             }
-            DrawCommand::Line {
-                p1,
-                p2,
-                width,
-                color,
-                opa,
-                ..
-            } => {
-                let p1 = offset_point(p1, tx, ty);
-                let p2 = offset_point(p2, tx, ty);
-                let mut path = Path::new();
-                path.move_to(p1).line_to(p2);
-                self.stroke_path_inner(&path, clip, *width, color, *opa);
-            }
-            DrawCommand::Arc {
-                center,
-                radius,
-                start_angle,
-                end_angle,
-                width,
-                color,
-                opa,
-                ..
-            } => {
-                let center = offset_point(center, tx, ty);
-                let path = Path::arc(center, *radius, *start_angle, *end_angle);
-                self.stroke_path_inner(&path, clip, *width, color, *opa);
+            DrawCommand::Line { .. } | DrawCommand::Arc { .. } => {
+                unreachable!("line and arc return before transform dispatch")
             }
             DrawCommand::FillPath {
                 path,

@@ -842,3 +842,85 @@ fn pixel_grid_forwards_custom_shape_into_with_snapped_ppem() {
             .is_none()
     );
 }
+
+#[test]
+fn symbolic_font_provider_exposes_glyph_text_and_rasterless_ink_bounds() {
+    use textflow::shaping::{FlowPoint, PositionedGlyph};
+
+    struct SymbolicProvider;
+    impl FontProvider for SymbolicProvider {
+        fn face_id(&self) -> FontFaceId {
+            FontFaceId::new(909)
+        }
+        fn map_char(&self, ch: char) -> Option<GlyphId> {
+            match ch {
+                'A' => Some(GlyphId::new(1)),
+                '中' => Some(GlyphId::new(2)),
+                _ => None,
+            }
+        }
+        fn glyph_advance(&self, glyph: GlyphId, _ppem: u16) -> Option<Fixed> {
+            match glyph.value() {
+                1 => Some(Fixed::from_int(1)),
+                2 => Some(Fixed::from_int(2)),
+                _ => None,
+            }
+        }
+        fn raster(&self, _: GlyphId, _: u16, _: u16) -> Option<RasterGlyph<'_>> {
+            None
+        }
+        fn metrics(&self, _ppem: u16) -> FontMetrics {
+            FontMetrics {
+                ascender: Fixed::ONE,
+                descender: Fixed::ZERO,
+                line_height: Fixed::ONE,
+            }
+        }
+        fn with_glyph_text(&self, glyph: GlyphId, visit: &mut dyn FnMut(&str)) -> bool {
+            match glyph.value() {
+                1 => {
+                    visit("A");
+                    true
+                }
+                2 => {
+                    visit("中");
+                    true
+                }
+                _ => false,
+            }
+        }
+        fn glyph_ink_bounds(&self, glyph: GlyphId, _ppem: u16) -> Option<Rect> {
+            match glyph.value() {
+                1 => Some(Rect::new(0, 0, 1, 1)),
+                2 => Some(Rect::new(0, 0, 2, 1)),
+                _ => None,
+            }
+        }
+    }
+
+    let font = Font::from_provider("terminal", 1, Rc::new(SymbolicProvider));
+    assert_eq!(font.with_glyph_text(GlyphId::new(1), |s| s.len()), Some(1));
+    assert_eq!(
+        font.with_glyph_text(GlyphId::new(2), |s| s == "中"),
+        Some(true)
+    );
+    assert_eq!(font.with_glyph_text(GlyphId::new(99), |s| s.len()), None);
+
+    let manager = FontManager::new(crate::core::cache::MaxSize::Count(4), font);
+    let stack = ResolvedFontStack::resolve(
+        Some(&manager),
+        &FontStack::new(FontToken::custom("terminal")),
+        Some(1),
+        4,
+    )
+    .unwrap()
+    .unwrap();
+    let glyphs = [
+        PositionedGlyph::new(GlyphId::new(1), FlowPoint { x: 0, y: 256 }),
+        PositionedGlyph::new(GlyphId::new(2), FlowPoint { x: 256, y: 256 }),
+    ];
+    let ink = stack
+        .raster_run_ink(FontFaceId::new(909), Point::new(0, 1), &glyphs, Fixed::ONE)
+        .expect("rasterless symbolic provider falls back to glyph_ink_bounds");
+    assert_eq!(ink, Rect::new(0, 0, 3, 1));
+}

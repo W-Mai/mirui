@@ -136,6 +136,7 @@ fn representative_scene() -> Scene {
             width: fixed(1),
             radius: fixed(1),
             opa: 210,
+            overlay: crate::scene::OverlayKind::None,
         },
         SceneOp::GlyphRun {
             font: ResourceRef::Index(3),
@@ -143,6 +144,7 @@ fn representative_scene() -> Scene {
             pos: point(1, 2),
             transform,
             color: color(7),
+            style: crate::scene::GlyphStyle::PLAIN,
             opa: 195,
             glyphs: vec![
                 GlyphPlacement::new(42, point(0, 14)),
@@ -648,6 +650,7 @@ fn posed_run_preflight_rejects_truncation_and_non_unit_direction() {
         pos: Point::ZERO,
         transform: Transform::IDENTITY,
         color: color(1),
+        style: crate::scene::GlyphStyle::PLAIN,
         opa: 255,
         glyphs: vec![GlyphPose::new(
             7,

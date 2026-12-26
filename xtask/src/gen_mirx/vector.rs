@@ -134,6 +134,7 @@ fn parse_op(kind: &str, a: &[&str]) -> Result<SceneOp> {
                 radius: fixed(a[5])?,
                 color: color(a, 6)?,
                 opa: byte(a[10])?,
+                overlay: mirui::render::OverlayKind::None,
             })
         }
         "blit" => {

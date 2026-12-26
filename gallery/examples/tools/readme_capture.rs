@@ -223,6 +223,7 @@ impl Export {
                 radius,
                 opa,
                 quad,
+                ..
             } => {
                 affine_quad(quad, transform);
                 let half = *width / Fixed::from_int(2);
@@ -325,6 +326,7 @@ impl Export {
                 color,
                 opa,
                 glyphs,
+                ..
             } => {
                 let font = self.fonts[*index as usize].clone();
                 let mut uses = Vec::new();

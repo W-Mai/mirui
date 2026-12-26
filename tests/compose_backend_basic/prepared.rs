@@ -153,6 +153,7 @@ fn nested_text_routes_preserve_run_identity() {
         font: &font,
         transform: Transform::IDENTITY,
         color: Color::rgb(1, 2, 3),
+        style: ::mirui::render::GlyphStyle::PLAIN,
         opa: 255,
     };
     let identity = TextRunIdentity {

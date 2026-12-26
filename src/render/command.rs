@@ -7,6 +7,7 @@ use crate::types::{Color, Fixed, Opa, Point, Rect, Transform};
 
 pub use super::paint::Paint;
 pub use super::raster::{LineCap, LineJoin};
+pub use super::text_style::{GlyphStyle, GlyphUnderline, UnderlineStyle};
 
 #[path = "command_api.rs"]
 mod api;
@@ -220,6 +221,7 @@ pub enum DrawCommand<'a> {
         glyphs: &'a [textflow::shaping::PositionedGlyph],
         font: &'a Font,
         color: Color,
+        style: GlyphStyle,
         opa: Opa,
     },
     PosedGlyphRun {
@@ -228,6 +230,7 @@ pub enum DrawCommand<'a> {
         glyphs: PosedGlyphs<'a>,
         font: &'a Font,
         color: Color,
+        style: GlyphStyle,
         opa: Opa,
     },
     Line {

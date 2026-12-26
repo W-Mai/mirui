@@ -7,8 +7,8 @@ use crate::path::{Path, PathCmd};
 #[cfg(test)]
 use crate::scene::header::VectorChunkHeader;
 use crate::scene::op::{
-    CompositeMode, FillRule, GlyphPlacement, GlyphPose, LineCap, LineJoin, ResourceRef, Scene,
-    SceneOp,
+    CompositeMode, FillRule, GlyphPlacement, GlyphPose, GlyphStyle, GlyphUnderline, LineCap,
+    LineJoin, OverlayKind, ResourceRef, Scene, SceneOp, UnderlineStyle,
 };
 use crate::scene::paint::{
     GradientStop, GradientUnits, LinearGradient, Paint, RadialGradient, SpreadMode,
@@ -43,6 +43,18 @@ const FIELD_RADIUS: u8 = 1 << 2;
 const FIELD_ALPHA: u8 = 1 << 3;
 const FIELD_COMPOSITE: u8 = 1 << 4;
 const FIELD_SRC_RECT: u8 = 1 << 5;
+const FIELD_STYLE: u8 = 1 << 6;
+const FIELD_OVERLAY_SHIFT: u8 = 3;
+const FIELD_OVERLAY_MASK: u8 = 0b11 << FIELD_OVERLAY_SHIFT;
+
+fn overlay_from_bits(bits: u8) -> Result<OverlayKind, CodecError> {
+    match (bits & FIELD_OVERLAY_MASK) >> FIELD_OVERLAY_SHIFT {
+        0 => Ok(OverlayKind::None),
+        1 => Ok(OverlayKind::Frame),
+        2 => Ok(OverlayKind::FocusAccent),
+        other => Err(CodecError::BadComposite(other)),
+    }
+}
 
 const SLOT_TRANSFORM: u32 = 1 << 0;
 const SLOT_OPACITY: u32 = 1 << 1;
@@ -128,6 +140,7 @@ pub enum CodecError {
     UnsupportedScale(u8),
     UnknownFlags(u8),
     BadComposite(u8),
+    BadGlyphStyle(u8),
     InvalidGradientStops,
     InvalidPpem,
     InvalidGlyphDirection,
@@ -152,6 +165,7 @@ impl core::fmt::Display for CodecError {
             Self::UnsupportedScale(s) => write!(f, "unsupported VECTOR fixed-point scale {s}"),
             Self::UnknownFlags(flags) => write!(f, "unknown VECTOR header flags {flags:#x}"),
             Self::BadComposite(v) => write!(f, "invalid VECTOR enum value {v}"),
+            Self::BadGlyphStyle(v) => write!(f, "invalid VECTOR glyph style value {v:#x}"),
             Self::InvalidGradientStops => f.write_str("invalid VECTOR gradient stops"),
             Self::InvalidPpem => f.write_str("invalid VECTOR glyph run ppem"),
             Self::InvalidGlyphDirection => f.write_str("invalid VECTOR posed glyph direction"),
@@ -796,9 +810,11 @@ pub(super) fn write_op<W: ByteSink>(out: &mut W, op: &SceneOp) -> Result<(), Cod
             width,
             radius,
             opa,
+            overlay,
         } => {
             out.push(TAG_BORDER);
-            let bits = field_bits(transform, quad, Some(*radius));
+            let bits = field_bits(transform, quad, Some(*radius))
+                | ((*overlay as u8) << FIELD_OVERLAY_SHIFT);
             out.push(bits);
             write_rect(out, *area);
             write_fixed(out, *width);
@@ -813,6 +829,7 @@ pub(super) fn write_op<W: ByteSink>(out: &mut W, op: &SceneOp) -> Result<(), Cod
             pos,
             transform,
             color,
+            style,
             opa,
             glyphs,
         } => {
@@ -820,11 +837,14 @@ pub(super) fn write_op<W: ByteSink>(out: &mut W, op: &SceneOp) -> Result<(), Cod
                 return Err(CodecError::InvalidPpem);
             }
             out.push(TAG_GLYPH_RUN);
-            let bits = if transform.is_identity() {
+            let mut bits = if transform.is_identity() {
                 0
             } else {
                 FIELD_TRANSFORM
             };
+            if !style.is_plain() {
+                bits |= FIELD_STYLE;
+            }
             out.push(bits);
             write_resource_ref(out, font);
             out.extend_from_slice(&ppem.to_le_bytes());
@@ -840,6 +860,9 @@ pub(super) fn write_op<W: ByteSink>(out: &mut W, op: &SceneOp) -> Result<(), Cod
             if bits & FIELD_TRANSFORM != 0 {
                 write_transform(out, *transform);
             }
+            if bits & FIELD_STYLE != 0 {
+                write_glyph_style(out, *style);
+            }
             Ok(())
         }
         SceneOp::PosedGlyphRun {
@@ -848,6 +871,7 @@ pub(super) fn write_op<W: ByteSink>(out: &mut W, op: &SceneOp) -> Result<(), Cod
             pos,
             transform,
             color,
+            style,
             opa,
             glyphs,
         } => {
@@ -858,11 +882,14 @@ pub(super) fn write_op<W: ByteSink>(out: &mut W, op: &SceneOp) -> Result<(), Cod
                 return Err(CodecError::InvalidGlyphDirection);
             }
             out.push(TAG_POSED_GLYPH_RUN);
-            let bits = if transform.is_identity() {
+            let mut bits = if transform.is_identity() {
                 0
             } else {
                 FIELD_TRANSFORM
             };
+            if !style.is_plain() {
+                bits |= FIELD_STYLE;
+            }
             out.push(bits);
             write_resource_ref(out, font);
             out.extend_from_slice(&ppem.to_le_bytes());
@@ -877,6 +904,9 @@ pub(super) fn write_op<W: ByteSink>(out: &mut W, op: &SceneOp) -> Result<(), Cod
             }
             if bits & FIELD_TRANSFORM != 0 {
                 write_transform(out, *transform);
+            }
+            if bits & FIELD_STYLE != 0 {
+                write_glyph_style(out, *style);
             }
             Ok(())
         }
@@ -1086,6 +1116,7 @@ fn read_op_with<A: DecodeAllocator>(
         }
         TAG_BORDER => {
             let bits = r.u8()?;
+            let overlay = overlay_from_bits(bits)?;
             let area = r.rect()?;
             let width = r.fixed()?;
             let color = r.color()?;
@@ -1099,6 +1130,7 @@ fn read_op_with<A: DecodeAllocator>(
                 width,
                 radius: radius.unwrap_or(Fixed::ZERO),
                 opa,
+                overlay,
             })
         }
         TAG_GLYPH_RUN => {
@@ -1118,12 +1150,14 @@ fn read_op_with<A: DecodeAllocator>(
                 glyphs.push(GlyphPlacement::new(r.u16()?, r.point()?).with_offset(r.point()?));
             }
             let transform = read_transform_opt(r, bits)?;
+            let style = read_glyph_style_opt(r, bits)?;
             Ok(SceneOp::GlyphRun {
                 font,
                 ppem,
                 pos,
                 transform,
                 color,
+                style,
                 opa,
                 glyphs,
             })
@@ -1149,12 +1183,14 @@ fn read_op_with<A: DecodeAllocator>(
                 glyphs.push(glyph);
             }
             let transform = read_transform_opt(r, bits)?;
+            let style = read_glyph_style_opt(r, bits)?;
             Ok(SceneOp::PosedGlyphRun {
                 font,
                 ppem,
                 pos,
                 transform,
                 color,
+                style,
                 opa,
                 glyphs,
             })
@@ -1235,6 +1271,59 @@ fn read_op_with<A: DecodeAllocator>(
         }
         other => Err(CodecError::UnknownTag(other).into()),
     }
+}
+
+fn write_glyph_style<W: ByteSink>(out: &mut W, style: GlyphStyle) {
+    out.push(style.bits());
+    match style.underline_spec() {
+        None => out.push(0),
+        Some(ul) => {
+            let mut tag = ul.style as u8;
+            if ul.color.is_some() {
+                tag |= 0x80;
+            }
+            out.push(tag);
+            if let Some(color) = ul.color {
+                write_color(out, color);
+            }
+        }
+    }
+}
+
+fn read_glyph_style_opt(r: &mut Reader, bits: u8) -> Result<GlyphStyle, CodecError> {
+    if bits & FIELD_STYLE == 0 {
+        return Ok(GlyphStyle::PLAIN);
+    }
+    let flags = r.u8()?;
+    if flags & !0x0F != 0 {
+        return Err(CodecError::BadGlyphStyle(flags));
+    }
+    let ul_tag = r.u8()?;
+    let underline = match ul_tag & 0x7F {
+        0 => {
+            if ul_tag != 0 {
+                return Err(CodecError::BadGlyphStyle(ul_tag));
+            }
+            None
+        }
+        code => {
+            let style = match code {
+                1 => UnderlineStyle::Single,
+                2 => UnderlineStyle::Double,
+                3 => UnderlineStyle::Curly,
+                4 => UnderlineStyle::Dotted,
+                5 => UnderlineStyle::Dashed,
+                _ => return Err(CodecError::BadGlyphStyle(ul_tag)),
+            };
+            let color = if ul_tag & 0x80 != 0 {
+                Some(r.color()?)
+            } else {
+                None
+            };
+            Some(GlyphUnderline { style, color })
+        }
+    };
+    Ok(GlyphStyle::from_raw(flags, underline))
 }
 
 fn read_transform_opt(r: &mut Reader, bits: u8) -> Result<Transform, CodecError> {

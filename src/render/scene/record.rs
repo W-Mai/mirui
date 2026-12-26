@@ -4,6 +4,7 @@ use super::{Paint, PosedGlyphBuffer, ResourceRef, SceneOp};
 use crate::render::command::DrawCommand;
 use crate::render::font::Font;
 use crate::render::path::Path;
+use crate::render::renderer::{DrawRequest, OverlayKind};
 use crate::render::texture::Texture;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -19,8 +20,23 @@ pub trait ResourceResolver {
     fn resolve_texture(&mut self, texture: &Texture<'_>) -> ResourceRef;
 }
 
+pub fn record_request(
+    request: &DrawRequest<'_, '_>,
+    resolver: &mut dyn ResourceResolver,
+) -> Result<SceneOp, RecordError> {
+    record_command_with_overlay(request.command, request.overlay, resolver)
+}
+
 pub fn record_command(
     cmd: &DrawCommand,
+    resolver: &mut dyn ResourceResolver,
+) -> Result<SceneOp, RecordError> {
+    record_command_with_overlay(cmd, OverlayKind::None, resolver)
+}
+
+fn record_command_with_overlay(
+    cmd: &DrawCommand,
+    overlay: OverlayKind,
     resolver: &mut dyn ResourceResolver,
 ) -> Result<SceneOp, RecordError> {
     Ok(match cmd {
@@ -55,6 +71,7 @@ pub fn record_command(
             width: *width,
             radius: *radius,
             opa: *opa,
+            overlay,
         },
         DrawCommand::GlyphRun {
             pos,
@@ -62,6 +79,7 @@ pub fn record_command(
             glyphs,
             font,
             color,
+            style,
             opa,
         } => SceneOp::GlyphRun {
             font: resolver.resolve_font(font),
@@ -69,6 +87,7 @@ pub fn record_command(
             pos: *pos,
             transform: *transform,
             color: *color,
+            style: *style,
             opa: *opa,
             glyphs: glyphs.to_vec().into(),
         },
@@ -78,6 +97,7 @@ pub fn record_command(
             glyphs,
             font,
             color,
+            style,
             opa,
         } => SceneOp::PosedGlyphRun {
             font: resolver.resolve_font(font),
@@ -85,6 +105,7 @@ pub fn record_command(
             pos: *pos,
             transform: *transform,
             color: *color,
+            style: *style,
             opa: *opa,
             glyphs: PosedGlyphBuffer::new(glyphs.glyphs().to_vec(), glyphs.frames().to_vec())
                 .expect("draw glyph pose lengths are validated at construction"),

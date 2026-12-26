@@ -244,6 +244,10 @@ impl<B: Surface, F: RendererFactory<B>> App<B, F> {
         viewport: crate::types::Viewport,
         already_flushed: bool,
     ) {
+        if let Some(fonts) = self.world.resource::<crate::render::font::FontManager>() {
+            fonts.fallback_value().get().on_frame_start();
+            fonts.visit_resident(crate::render::font::Font::on_frame_start);
+        }
         self.prepare_dirty_storage();
         let surface_changed = self.sync_surface_geometry(viewport);
         let mut pre_render_ran = false;

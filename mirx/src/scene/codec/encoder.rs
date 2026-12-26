@@ -385,6 +385,7 @@ fn op_len(op: &SceneOp) -> Result<usize, VectorEncodeError> {
             font,
             ppem,
             transform,
+            style,
             glyphs,
             ..
         } => {
@@ -402,11 +403,18 @@ fn op_len(op: &SceneOp) -> Result<usize, VectorEncodeError> {
             if !transform.is_identity() {
                 len.add(24)?;
             }
+            if !style.is_plain() {
+                len.add(match style.underline_spec() {
+                    Some(ul) if ul.color.is_some() => 6,
+                    _ => 2,
+                })?;
+            }
         }
         SceneOp::PosedGlyphRun {
             font,
             ppem,
             transform,
+            style,
             glyphs,
             ..
         } => {
@@ -426,6 +434,12 @@ fn op_len(op: &SceneOp) -> Result<usize, VectorEncodeError> {
             )?)?;
             if !transform.is_identity() {
                 len.add(24)?;
+            }
+            if !style.is_plain() {
+                len.add(match style.underline_spec() {
+                    Some(ul) if ul.color.is_some() => 6,
+                    _ => 2,
+                })?;
             }
         }
         SceneOp::Line { transform, .. } => {
