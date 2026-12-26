@@ -86,19 +86,23 @@ mirui::info!(target: "board", "sensor = {}", 42);
 
 ## Cargo Feature 矩阵与体积影响 {#feature-matrix}
 
-Mirui 的默认特性为 `default = ["quad-aa", "log-stderr"]`（会自动引入 `std`）。在裸机 MCU 上必须显式设置 `default-features = false`，再按需叠加能力：
+Mirui 的默认特性为 `default = ["quad-aa", "log-stderr", "complex-scripts"]`（会自动引入 `std`）。在裸机 MCU 上必须显式设置 `default-features = false`，再按需叠加能力：
 
 | Feature | 隐含依赖 | 作用与体积/运行时影响 |
 | --- | --- | --- |
 | `std` | `critical-section/std`、`web-time`、`libc`/`windows-sys` | 宿主单调时钟、`RwLock` 日志注册表、本地文件存储 |
-| `quad-aa` | *（无）* | 3D 变换四边形抗锯齿（`std` 下为 `Fixed64` SDF，`no_std` 下为 2×2 超采样）；紧缺 Flash 时关闭可回退硬边填充 |
+| `quad-aa` *（默认）* | *（无）* | 3D 变换四边形抗锯齿（`std` 下为 `Fixed64` SDF，`no_std` 下为 2×2 超采样）；紧缺 Flash 时关闭可回退硬边填充 |
+| `complex-scripts` *（默认）* | `textflow-rs/script-arabic`、`script-devanagari`、`script-thai` | 复杂文字整形器（阿拉伯语、天城文、泰语）；极简嵌入式目标关闭 `default-features` 可省去对应 Flash 与 I-Cache 占用（未支持脚本返回 `ShapeError::UnsupportedScript`） |
 | `perf` | *（无）* | 开启框架与后端内部诊断探针（`DecisionTrace`、`AdmissionTrace`、`SwRenderer` 四边形剖析、响应式/文本输入/生命周期 `trace_fn` 与 SDL-GPU 传输 span）；`FrameTimings`、`PerfReportPlugin` 与 `trace_span!` 本身不依赖此特性 |
 | `preview` / `preview-registry` | `preview-registry` 隐含 `preview`、`std`、`linkme` | `#[preview]` 元数据与可选的链接期预览注册表，供宿主工具自动发现预览入口 |
 | `sync` | *（无）* | 为 `Texture`、`cache::Handle<T>`、`ImageSource` 与 `AssetSource` 启用 `Send + Sync`（需目标支持指针宽度原子指令） |
 | `persistence` | `serde`、`postcard` | `#[persist]` 持久化字段与 `PersistencePlugin` 自动二进制落盘 |
-| `audio` | *（无）* | `no_std` 纯整数 PCM 混音器（`AudioMixer<V>`、`AudioBank`、`AudioPlugin`） |
+| `audio` / `cpal-audio` | `cpal-audio` 隐含 `audio`、`cpal`、`std`（非 WASM） | `no_std` 纯整数 PCM 混音器（`AudioMixer<V>`、`AudioBank`、`AudioPlugin`）及跨平台原生音频输出（`CpalAudioSink` — CoreAudio / WASAPI / ALSA / JACK / AAudio） |
+| `gamepad` / `sdl-gamepad` / `web-gamepad` | `sdl-gamepad` 隐含 `gamepad` + `sdl`；`web-gamepad` 隐含 `gamepad` + `web-canvas` | 手柄输入抽象（`GamepadPlugin`）及 SDL2 / 浏览器 Gamepad API 后端 |
 | `sdl` / `sdl-gpu` / `sdl-audio` | `std`、`sdl2`（`sdl-gpu` 另含 `sdl2-sys`、`lyon`；`sdl-audio` 隐含 `audio` + `sdl`） | 桌面 SDL2 软渲/GPU 显示、输入、剪贴板与 SDL2 音频输出 |
 | `wgpu` / `wgpu-android` | `std`、`wgpu`、`winit`、`bytemuck`、`lyon`、`pollster` | 桌面、iOS 与 Android 硬件加速 GPU 后端 |
+| `softbuffer` | `std`、`winit`、`softbuffer`（macOS 使用 `IOSurface` + `CALayer`） | 零外部 C 库依赖的桌面 CPU 光栅窗口表面（`SoftbufferSurface`） |
+| `tui` / `crossterm` | `tui`：*（无）*；`crossterm` 隐含 `std`、`tui`、`crossterm` | 无头字符网格 TUI 核心（`MemoryTuiSurface`）与实时终端后端（`CrosstermSurface`） |
 | `web-canvas` / `web-audio` | `std`、`web-sys`、`wasm-bindgen`、`log-web-console`（`web-audio` 隐含 `audio` + `web-canvas`） | 浏览器 Canvas 2D 显示与 Web Audio API 音频输出 |
 | `linux-fb` / `linux-drm` | `std`、`evdev`、`libc`、`signal-hook`、`memmap2` / `drm` | 嵌入式 Linux `fbdev` 帧缓冲或 DRM/KMS 显示输出 |
 | `nuttx` | `std`、`libc`、`log-nuttx-syslog` | Apache NuttX 帧缓冲与输入驱动集成 |
@@ -118,7 +122,7 @@ mirui = { version = "0.64", default-features = false, features = ["web-canvas", 
 
 ## 嵌入式体积与内存预算守则 {#embedded-budgets}
 
-- **`no_std` 必须关闭 `default-features`**：默认特性包含 `log-stderr` 并传递开启 `std`。从 `default-features = false` 出发才能确保无硬件原子扩展的芯片（如 `riscv32imc-unknown-none-elf`）干净编过。
+- **`no_std` 必须关闭 `default-features`**：默认特性包含 `log-stderr`（并传递开启 `std`）、`quad-aa` 与 `complex-scripts`。从 `default-features = false` 出发才能确保无硬件原子扩展的芯片（如 `riscv32imc-unknown-none-elf`）干净编过，并在无需阿拉伯语/天城文/泰语时省去复杂文字整形表。
 - **最多开启一个 `log-max-level-*`**：多个级别上限同时启用时会按固定优先级（`off` → `error` → `warn` → `info` → `debug` → `trace`）取最严项；建议只在最终二进制 crate 中指定，而不在共享 UI 组件库中写死。
 - **按需保留 `quad-aa`**：若嵌入式界面从未使用 `WidgetTransform3D`，关闭 `quad-aa` 可直接省去 SDF / 超采样光栅化路径的代码体积。
 - **显式声明缓存与离屏上限**：`AppConfig::mcu_standard()` 默认离屏池预算为 `0` 字节（通过 `AppConfig::offscreen_pool_budget` 显式配置），`ResourceManager` 与 `AssetCacheConfig` 均要求显式字节或条目上限，避免在 100–200 KiB 堆空间上产生隐式增长。

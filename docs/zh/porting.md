@@ -22,6 +22,7 @@
 | --- | --- |
 | 为当前硬件选择最轻量的接入层级 | [选择移植层级](#choosing-a-porting-tier) |
 | 快速点亮 SPI LCD（`ST7735` / `ILI9341` / `GC9A01`） | [Tier 1：`FramebufSurface`](#tier-1-callback-framebuffer) |
+| 无全屏帧缓冲条带渲染与零拷贝 DMA（`BandSurface` 与 `PixelTransport`） | [条带渲染与 `PixelTransport` 零拷贝 DMA](#band-surface-and-pixel-transport) |
 | 对接双缓冲 SDRAM / DMA 扫描输出 | [Tier 2：`Surface` 与 `FramebufferAccess`](#tier-2-custom-surface-and-framebuffer) |
 | 接入触摸屏、旋钮编码器与物理按键 | [输入驱动接入](#wiring-touch-rotary-and-keys) |
 | 挂载 DMA2D / PXP / VG-Lite 硬件加速 | [Tier 3：`compose_backend!`](#tier-3-hardware-acceleration) |
@@ -35,9 +36,9 @@
 
 | 层级 | 典型硬件场景 | 需要实现的接口 | 帧缓冲所有权 | 输入与硬件加速能力 |
 | --- | --- | --- | --- | --- |
-| **Tier 1 · 回调帧缓冲 (`FramebufSurface`)** | SPI / QSPI / I2C 小屏（`ST7789`、`ST7735`、`GC9A01`、`ILI9341`） | 无需实现任何 trait，只需传入一个 `\|buf, area: PhysicalRect\|` 闭包 | `FramebufSurface` 内部持有 `Vec<u8>`（`W × H × bpp`） | 适合纯显示或简单轮询；接入触摸芯片与 DMA 同步时可平滑升级至 Tier 2 |
-| **Tier 2 · 自定义 `Surface` + `FramebufferAccess`** | 静态 BSS/SRAM DMA 缓冲、RTOS（`NuttX`、`Vela`、`Zephyr`、`FreeRTOS`）、Linux `fbdev` / `DRM` | 实现 `Surface` + `FramebufferAccess`（`framebuffer` 及可选的 `all_buffers`） | 调用方持有的静态数组、`mmap` 显存或双缓冲 DMA 环 | 完整的 `poll_event()` 队列（触控、旋钮、按键、滚轮）+ `SwRendererFactory` 自动双缓冲镜像 |
-| **Tier 3 · 2D Blitter / VG-Lite 矢量 GPU** | 2D 位块外设（`STM32 DMA2D`、`NXP PXP`）或 2.5D 矢量 GPU（`VG-Lite`，支持 `vg_lite_query_feature`） | 实现 `RenderEngine<SwRenderer>` + `compose_backend!` + `RendererFactory`（或完整 `Renderer`） | 与 `SwRenderer` 共享帧缓冲，或由设备管理 `BackendTarget` | 硬件加速矩形/位块搬运或贝塞尔路径绘制（`vg_lite_draw`），不支持的特性按命令自动回退至软件光栅化 |
+| **Tier 1 · 回调帧缓冲 / 条带缓冲** | SPI / QSPI / I2C 小屏（`ST7789`、`ST7735`、`GC9A01`、`ILI9341`） | 向 `FramebufSurface` / `BandSurface` 传入 `\|buf, area: PhysicalRect\|` 闭包或 `PixelTransport` | `FramebufSurface` 持有 `Vec<u8>` 或调用方静态缓冲（`from_buffer`）；`BandSurface` 仅用 `16–40` 行小条带缓冲 | 可用 `.input(...)` 挂输入、用 `ping_pong` 跑零拷贝 DMA，或平滑升级至 Tier 2 |
+| **Tier 2 · 自定义 `Surface` + `FramebufferAccess` / `BandAccess`** | 静态 BSS/SRAM DMA 缓冲、RTOS（`NuttX`、`Vela`、`Zephyr`、`FreeRTOS`）、Linux `fbdev` / `DRM` | 实现 `Surface` + `FramebufferAccess`（或条带渲染用的 `BandAccess`） | 调用方持有的静态数组、`mmap` 显存或双缓冲 DMA 环 | 完整的 `poll_event()` 队列（触控、旋钮、按键、滚轮）+ Age-2 `DoubleBuffered` 或自动双缓冲镜像 |
+| **Tier 3 · 2D Blitter / VG-Lite 矢量 GPU** | 2D 位块外设（`STM32 DMA2D`、`NXP PXP`）或 2.5D 矢量 GPU（`VG-Lite`，支持 `vg_lite_query_feature`） | 实现 `RenderEngine<SwRenderer>` + `compose_backend!` + `FullFrameFactory` / `RendererFactory`（或完整 `Renderer`） | 与 `SwRenderer` 共享帧缓冲，或由设备管理 `BackendTarget` | 硬件加速矩形/位块搬运或贝塞尔路径绘制（`vg_lite_draw`），不支持的特性按命令自动回退至软件光栅化 |
 
 ---
 
@@ -116,6 +117,97 @@ app.render().unwrap();
 
 ---
 
+## 条带渲染与 `PixelTransport` 零拷贝 DMA {#band-surface-and-pixel-transport}
+
+当完整帧缓冲放不进片上 SRAM（例如 `360×360` RGB565 全屏帧缓冲需 `253 KiB`，已超出 ESP32-C3 或紧凑型 Cortex-M 的 SRAM 预算），或者希望通过所有权移交式 DMA 零拷贝推屏、避免驱动侧中转缓冲拷贝时，请使用 `BandSurface`、`BandAccess` 与 `PixelTransport`：
+
+### 有界条带渲染（`BandSurface` 与 `BandAccess`） {#band-surface}
+
+`BandSurface` 实现 `Surface` 与 `BandAccess`（`band_capacity_pixels`、`acquire_band`、`submit_band`），并自动配对 `SwBandRendererFactory`（`BandRendererMaker` + `present_band_frame`）。本帧每个物理脏矩形都会被切分为若干互不重叠的小条带，逐条渲染进调用方提供的小块条带缓冲（例如 16–40 行）：
+
+- **`BandSurface::single(storage, w, h, format, flush_cb)`**：同步单条带表面，底层使用调用方自有存储（`&mut [u8]` 或 `[u8; N]`，零堆分配）。与 `FramebufSurface` 不同，传给 `flush_cb` 的切片**仅紧凑包含当前 `area`**（长度为 `area.width() * area.height() * bpp` 字节，字节 `0` 即 `(area.x(), area.y())`），直接发 `CASET`/`RASET` 后一次性连续写入整段切片即可。
+- **`BandSurface::with_transport(buf, w, h, format, transport)`**：基于 `PixelTransport<Buf>` 的单缓冲零拷贝 DMA 条带表面。
+- **`BandSurface::ping_pong(buf_a, buf_b, w, h, format, transport)`**：双缓冲乒乓零拷贝 DMA 条带表面，让 CPU 光栅化第 `k` 条带与硬件 DMA 发送第 `k - 1` 条带流水重叠执行。
+
+由于条带渲染不保留完整 CPU 帧缓冲，`SwBandRendererFactory` 汇报 `supports_scroll_blit() == false` 且 `supports_snapshot() == false`（屏幕端 GRAM 保留旧像素，因此 `persistence()` 仍为 `BackbufferPersistence::Persistent`，仅切分并发送本帧脏区）。
+
+### 零拷贝 DMA（`PixelTransport`、`TransferFrame`）与 Age-2 双缓冲 `FramebufSurface` {#pixel-transport-and-age2}
+
+`mirui::surface::transport::PixelTransport<Buf>` 同时服务于 `BandSurface` 与 `FramebufSurface`：
+
+- **`buffer_slice` / `buffer_slice_mut`** 定义在传输 trait 本身上，硬件 HAL 的 DMA 缓冲类型无需编写绕开孤儿规则的包装结构体即可直接接入。
+- **`start(&mut self, buf: Buf, frame: TransferFrame<'_>)`** 接管 `Buf` 所有权并依据 `frame`（包含 `format`、`buffer_rect`、`stride_bytes`、`regions`，以及辅助方法 `packed_len()`、`contiguous_range(rect)`、`contiguous_row_band()` 和零分配迭代器 `row_ranges(rect)`）发起硬件传输。在带 D-Cache 的芯片上，请在 `start()` 中对 `frame.regions`（或 `contiguous_row_band()`）执行 Clean D-Cache，并在 `Self::Transfer::drop` 中取消或等待 DMA 完成再释放 `Buf`。
+- **`wait(&mut self, transfer)`** 在总线传输完成后归还 `Buf`；可选的非阻塞探测 **`is_done(&self, transfer)`** 会在 `Surface::frame_end()` 中轮询，让空闲帧及时拉高片选释放总线而不阻塞流水重叠。
+- **`FramebufSurface` 零拷贝构造器**：
+  - `FramebufSurface::from_buffer(storage, w, h, format, flush_cb)` — 调用方静态缓冲 + 同步刷新回调（零堆分配）；
+  - `FramebufSurface::with_transport(buf, w, h, format, transport)` — 单槽零拷贝 DMA 全屏帧缓冲（默认 `BackbufferPersistence::Persistent`；若传输层另持有一份前台扫描缓冲，可调用 `.persistence(BackbufferPersistence::DoubleBuffered)`）；
+  - `FramebufSurface::ping_pong(buf_a, buf_b, w, h, format, transport)` — 双槽乒乓零拷贝 DMA / 扫描输出，默认启用 **`BackbufferPersistence::DoubleBuffered`（buffer age = 2）**：`App` 自动向新获取的槽位重绘“上一帧 + 本帧”的脏区并集，让第 `N + 1` 帧 CPU 渲染与第 `N` 帧硬件传输并行且**无需在两槽之间做脏区镜像拷贝**（若传输层还持有第三块前台缓冲以做 VSync 三缓冲，可调用 `.transient()`）。
+
+```rust
+use mirui::prelude::*;
+use mirui::render::RenderError;
+use mirui::render::texture::ColorFormat;
+use mirui::surface::band::BandSurface;
+use mirui::surface::transport::{PixelTransport, TransferFrame};
+
+const W: u16 = 240;
+const H: u16 = 240;
+const BAND_LINES: usize = 20;
+const BAND_BYTES: usize = W as usize * BAND_LINES * 2; // 每条带 9.6 KiB
+
+#[repr(C, align(32))]
+struct DmaBandBuf([u8; BAND_BYTES]);
+
+struct SpiDmaTransport;
+
+impl PixelTransport<DmaBandBuf> for SpiDmaTransport {
+    type Transfer = DmaBandBuf;
+
+    fn buffer_slice(buf: &DmaBandBuf) -> &[u8] {
+        &buf.0
+    }
+
+    fn buffer_slice_mut(buf: &mut DmaBandBuf) -> &mut [u8] {
+        &mut buf.0
+    }
+
+    fn start(
+        &mut self,
+        buf: DmaBandBuf,
+        frame: TransferFrame<'_>,
+    ) -> Result<Self::Transfer, (DmaBandBuf, RenderError)> {
+        // 条带表面保证从偏移 0 起为单个紧凑矩形区域：
+        if let Some(len) = frame.packed_len() {
+            let _bytes = &buf.0[..len];
+            // 执行 Clean D-Cache，按 `frame.buffer_rect` 发 CASET/RASET 并启动 SPI DMA。
+        }
+        Ok(buf)
+    }
+
+    fn wait(&mut self, transfer: Self::Transfer) -> Result<DmaBandBuf, (DmaBandBuf, RenderError)> {
+        // 等待 SPI DMA 完成中断后将条带缓冲归还给 CPU。
+        Ok(transfer)
+    }
+}
+
+let surface = BandSurface::ping_pong(
+    DmaBandBuf([0; BAND_BYTES]),
+    DmaBandBuf([0; BAND_BYTES]),
+    W,
+    H,
+    ColorFormat::RGB565Swapped,
+    SpiDmaTransport,
+)
+.build()
+.unwrap();
+
+let mut app = App::new(surface);
+let _root = app.spawn_root().id();
+app.render().unwrap();
+```
+
+---
+
 ## Tier 2：实现 `Surface` 与 `FramebufferAccess` {#tier-2-custom-surface-and-framebuffer}
 
 当你的硬件工程需要：
@@ -124,10 +216,9 @@ app.render().unwrap();
 3. 利用 `begin_flush()` → `flush(area)` → `end_flush()` 协调异步 DMA 通道或 VSync 同步信号；或
 4. 在**双缓冲 / 多缓冲**之间轮换扫描输出，
 
-请直接在板级结构体上实现 `Surface` 与 `FramebufferAccess`。由于 `SwRendererFactory` 已经为所有实现了 `FramebufferAccess` 的类型提供了泛型实现（blanket impl），写好后直接调用 `App::new(your_surface)` 即可获得完整的软件光栅化与局部脏区更新能力：
+请直接在板级结构体上实现 `Surface` 与 `FramebufferAccess`。由于 `SwRendererFactory` 已经为所有实现了 `FramebufferAccess` 的类型提供了泛型实现（blanket impl），写好后直接调用 `App::new(your_surface)` 即可获得完整的软件光栅化与局部脏区更新能力；`Surface` 与 `RendererFactory` 也自带默认空的 `visit_caches` 方法，无内部缓存的表面无需实现任何额外的缓存检查 trait：
 
 ```rust
-use mirui::core::cache::InspectCaches;
 use mirui::prelude::*;
 use mirui::render::RenderError;
 use mirui::render::texture::{ColorFormat, Texture};
@@ -171,8 +262,6 @@ impl BoardSurface {
         }
     }
 }
-
-impl InspectCaches for BoardSurface {}
 
 impl Surface for BoardSurface {
     fn display_info(&self) -> DisplayInfo {
@@ -270,7 +359,6 @@ app.render().unwrap();
 
 ```rust
 use alloc::{vec, vec::Vec};
-use mirui::core::cache::InspectCaches;
 use mirui::render::RenderError;
 use mirui::render::texture::{ColorFormat, Texture};
 use mirui::surface::{DisplayInfo, FramebufferAccess, InputEvent, Surface};
@@ -285,8 +373,6 @@ pub struct DoubleBufferedSurface {
     draw_index: usize,
     last_presented: usize,
 }
-
-impl InspectCaches for DoubleBufferedSurface {}
 
 impl Surface for DoubleBufferedSurface {
     fn display_info(&self) -> DisplayInfo {
@@ -523,20 +609,22 @@ impl<const N: usize> IsrRing<N> {
 借助 `RenderEngine<T>` 与 `compose_backend!`，你只需按外设真实能力实现对应的加速分支：
 1. 在 `route(&self, target, request)` 中检查 `DrawRequest`（对于 **VG-Lite** 等可配置 IP，同时结合 `vg_lite_query_feature(gcFEATURE_BIT_VG_*)` 的特性位）；
 2. 若当前硬件支持该几何、画刷与混合模式，返回 `Ok(RenderRoute::Native)` 并在 `submit` 中提交给外设（写 `DMA2D` 寄存器或调用 `vg_lite_draw` / `vg_lite_blit`）；
-3. 其余操作委托给 `target.route(request)`——`compose_backend!` 会在从硬件引擎切回 `SwRenderer` 时自动调用一次 `end(&mut self, target)`（如等待 `DMA2D TCIF` 标志或调用 `vg_lite_finish()` 提交并等待 GPU 命令缓冲完成），随后由 `SwRenderer` 在同一块帧缓冲上接力绘制。
+3. 其余操作委托给 `target.route(request)` 或返回 `RenderRoute::ExactFallback(...)`——`compose_backend!` 会在从硬件引擎切回 `SwRenderer` 时自动调用一次 `end(&mut self, target)`（如等待 `DMA2D TCIF` 标志或调用 `vg_lite_finish()` 提交并等待 GPU 命令缓冲完成），随后由 `SwRenderer` 在同一块帧缓冲上接力绘制。
 
 <ArchFlow kind="compose-backend-route" />
 
 ### 示例 A：固定功能 2D 位块加速器 (`DMA2D` / `PXP`) {#example-a-fixed-function-2d-blitter}
 
+整帧工厂需同时实现 `FullFrameFactory<B>`（声明 `type Renderer<'a>` 与 `make`）和 `RendererFactory<B>`，并将 `present_frame` / `snapshot_frame` 委托给 `present_full_frame` / `snapshot_full_frame`（无内部缓存时直接继承默认空的 `visit_caches` 即可）：
+
 ```rust
-use mirui::core::cache::InspectCaches;
 use mirui::render::{
-    DrawCommand, DrawRequest, PreparedDraw, RenderEngine, RenderError, RenderRoute, Renderer,
-    RendererFactory, SwRenderer, SwRendererFactory,
+    ActiveFlush, DrawCommand, DrawRequest, FramePaintContext, FullFrameFactory, PreparedDraw,
+    PresentError, PresentTimings, RenderEngine, RenderError, RenderRoute, Renderer,
+    RendererFactory, SwRenderer, SwRendererFactory, present_full_frame, snapshot_full_frame,
 };
 use mirui::surface::FramebufferAccess;
-use mirui::types::{Fixed, Viewport};
+use mirui::types::{Fixed, PhysicalRect, Viewport};
 use mirui_macros::compose_backend;
 
 #[derive(Default)]
@@ -610,9 +698,7 @@ pub struct Dma2dFactory {
     sw: SwRendererFactory,
 }
 
-impl InspectCaches for Dma2dFactory {}
-
-impl<B: FramebufferAccess> RendererFactory<B> for Dma2dFactory {
+impl<B: FramebufferAccess> FullFrameFactory<B> for Dma2dFactory {
     type Renderer<'a>
         = Dma2dHybrid<SwRenderer<'a>, Dma2dEngine>
     where
@@ -623,12 +709,39 @@ impl<B: FramebufferAccess> RendererFactory<B> for Dma2dFactory {
         let sw = self.sw.make(backend, transform);
         Dma2dHybrid::new(sw, Dma2dEngine::default())
     }
+}
+
+impl<B: FramebufferAccess> RendererFactory<B> for Dma2dFactory {
+    fn present_frame(
+        &mut self,
+        flush: ActiveFlush<'_, B>,
+        viewport: &Viewport,
+        plan: &mirui::ui::dirty::DirtyRegions,
+        physical: &[PhysicalRect],
+        clock_ns: Option<fn() -> u64>,
+        paint: &mut FramePaintContext<'_>,
+    ) -> Result<PresentTimings, PresentError> {
+        present_full_frame(self, flush, viewport, plan, physical, clock_ns, paint)
+    }
+
+    fn snapshot_frame<R>(
+        &mut self,
+        flush: ActiveFlush<'_, B>,
+        viewport: &Viewport,
+        plan: &mirui::ui::dirty::DirtyRegions,
+        area: PhysicalRect,
+        clock_ns: Option<fn() -> u64>,
+        paint: &mut FramePaintContext<'_>,
+        readback: impl FnOnce(&mut dyn Renderer, &Viewport) -> Result<R, RenderError>,
+    ) -> Result<(PresentTimings, Result<R, RenderError>), PresentError> {
+        snapshot_full_frame(self, flush, viewport, plan, area, clock_ns, paint, readback)
+    }
 
     fn mirror_buffers(
         &mut self,
         backend: &mut B,
         plan: &mirui::ui::dirty::DirtyRegions,
-        redraw: &[mirui::types::PhysicalRect],
+        redraw: &[PhysicalRect],
         transform: &Viewport,
     ) -> Result<(), RenderError> {
         self.sw.mirror_buffers(backend, plan, redraw, transform)
@@ -738,14 +851,12 @@ compose_backend! {
 
 ### 1. 单调时钟注入 (`mirui::core::time::set_clock`) {#_1-monotonic-clock-mirui-core-time-set-clock}
 
-在 `std` 环境下，`mirui` 会在首次读取时自动锚定系统单调时钟；而在 `no_std` 裸机或 RTOS 环境下，请在板级初始化时调用 `mirui::core::time::set_clock` 注册纳秒级时钟函数，并通过插件添加由同一函数驱动的 `MonoClock` 资源，从而驱动弹簧动画、补间、长按手势判定与 `#[timer]` 定时器：
+在 `std` 环境下，`mirui` 会在首次读取时自动锚定系统单调时钟；在 `no_std` 裸机或 RTOS 环境下，可在构造应用时直接调用一行 `App::builder(surface).clock(board_uptime_ns).build()`——一步完成 `mirui::core::time::set_clock` 注册与 `MonoClock` 安装——也可以封装为可复用 `Plugin`：
 
 ```rust
-use mirui::app::plugin::Plugin;
-use mirui::app::{App, RendererFactory};
+use mirui::app::plugin::{Plugin, PluginContext};
 use mirui::core::time;
 use mirui::ecs::MonoClock;
-use mirui::surface::Surface;
 
 fn board_uptime_ns() -> u64 {
     // 读取硬件定时器、DWT 周期计数器或 RTOS tick 并折算为纳秒：
@@ -754,15 +865,15 @@ fn board_uptime_ns() -> u64 {
 
 pub struct BoardClockPlugin;
 
-impl<B: Surface, F: RendererFactory<B>> Plugin<B, F> for BoardClockPlugin {
-    fn build(&mut self, app: &mut App<B, F>) {
+impl Plugin for BoardClockPlugin {
+    fn build(&mut self, app: &mut PluginContext<'_>) {
         time::set_clock(board_uptime_ns);
         app.add_resource(MonoClock::from_time_source());
     }
 }
 ```
 
-用 `app.add_plugin(BoardClockPlugin)` 安装。
+用 `app.add_plugin(BoardClockPlugin)` 安装插件（或直接使用单行写法 `App::builder(surface).clock(board_uptime_ns).build()`）。
 
 ### 2. 动态节拍与低功耗睡眠主循环 (`wfi` & RTOS 唤醒) {#_2-tick-less-sleep-and-low-power-main-loop}
 

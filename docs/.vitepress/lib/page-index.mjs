@@ -8,7 +8,7 @@ function buildLlmsTxt(base, context) {
   return `# Mirui (${context.version === 'dev' ? 'development' : 'v' + context.version}, crate ${context.crateVersion})
 
 > Possibly the most elegant declarative embedded graphics library in Rust.
-> \`no_std\` + \`alloc\`, ECS-driven scene graph, reactive \`#[model]\` bindings, spring/tween motion, shaped bidirectional & path typography, and pluggable backends (software framebuffer, SDL2 CPU/GPU, WGPU, Web Canvas, Linux DRM/fbdev, NuttX).
+> \`no_std\` + \`alloc\`, ECS-driven scene graph, reactive \`#[model]\` bindings, spring/tween motion, shaped bidirectional & path typography, and pluggable backends (software framebuffer & band strips, SDL2 CPU/GPU, WGPU, softbuffer, Web Canvas, Linux DRM/fbdev, NuttX, and terminal TUI).
 
 - Repository: https://github.com/W-Mai/mirui (commit \`${context.source}\`)
 - Live Gallery: https://mirui.rs/
@@ -43,7 +43,7 @@ function buildLlmsTxt(base, context) {
 
 - [Common Patterns (EN)](${origin}en/learn/recipes.html) / [常用界面写法 (ZH)](${origin}zh/learn/recipes.html): Live examples for reactive thresholds, flex sizing, spring FollowBounds, custom vector views, curve text, and scrolling.
 - [Quickstart & Targets](${origin}en/quickstart.html) / [环境搭建与多端工程](${origin}zh/quickstart.html): Toolchain setup for desktop SDL, ESP32-C3, Android, iOS, and multi-target workspaces.
-- [Built-in Widgets](${origin}en/widgets.html) / [内置控件总览](${origin}zh/widgets.html): Layout containers, \`Text\`, \`Icon\`, \`Image\`, \`ProgressBar\`, \`Button\`, \`Switch\`, \`Checkbox\`, \`Slider\`, \`TextInput\`, \`TabBar\`, and \`LazyList\`.
+- [Built-in Widgets](${origin}en/widgets.html) / [内置控件总览](${origin}zh/widgets.html): Layout containers, \`Text\`, \`Icon\`, \`Image\`, \`ProgressBar\`, \`Button\`, \`Switch\`, \`Checkbox\`, \`Slider\`, \`TextInput\`, \`CodeEditor\`, \`TabBar\`, \`LazyList\`, \`Table\`, \`SplitPane\`, \`Popover\`, \`Scrollbar\`, \`Divider\`, \`Spinner\`, \`HelpBar\`, \`TreeGuides\`, \`ListSelection\`, and \`Canvas\`.
 - [Reactive State & Styles](${origin}en/state-management.html) / [响应式状态与样式](${origin}zh/state-management.html): Models, \`Signal<T>\`, \`Computed<T>\`, \`StyleSheetPlugin\`, and flush boundaries.
 - [Composition, Roles & Views](${origin}en/composition.html) / [组合、角色与自定义视图](${origin}zh/composition.html): \`#[compose]\`, \`prop!(T)\`, \`res!(T)\`, \`#[system]\`, \`#[view]\`, and \`ui!(compose Name)\` niches.
 - [Model Collections](${origin}en/model-collections.html) / [有界列表与键值复用](${origin}zh/model-collections.html): Bounded \`ModelList\`, \`ModelMap\`, \`ModelSet\`, and stable \`ModelItemId\` keys.
@@ -67,10 +67,11 @@ function buildLlmsTxt(base, context) {
 - [Audio & PCM Mixing](${origin}en/audio.html) / [音频系统与整数 PCM](${origin}zh/audio.html): \`AudioPlugin\`, static \`AudioBank\`, integer \`AudioMixer<V>\`, and SDL/Web/embedded sinks.
 - [Shared Textures](${origin}en/shared-textures.html) / [跨线程纹理移交](${origin}zh/shared-textures.html): Cross-thread \`sync\` textures and device upload lifetimes.
 - [Persistence](${origin}en/persistence.html) / [状态快照与自动落盘](${origin}zh/persistence.html): \`PersistencePlugin\`, \`#[persist]\`, and storage backends.
-- [Porting Display & Input](${origin}en/porting.html) / [屏幕、输入与硬件加速移植](${origin}zh/porting.html): \`FramebufSurface\`, custom \`Surface\` + \`FramebufferAccess\`, double-buffered mirroring, touch/rotary/key input, \`compose_backend!\` 2D DMA engines, and \`no_std\` clocks/storage/audio.
+- [Porting Display & Input](${origin}en/porting.html) / [屏幕、输入与硬件加速移植](${origin}zh/porting.html): \`FramebufSurface\`, \`BandSurface\`, zero-copy \`PixelTransport\` DMA, custom \`Surface\` + \`FramebufferAccess\` / \`BandAccess\`, double-buffered mirroring & Age-2 ping-pong, touch/rotary/key input, \`compose_backend!\` 2D DMA engines, and \`no_std\` clocks/storage/audio.
 - [Surface Sizing](${origin}en/surface-sizing.html) / [逻辑视口与缩放比](${origin}zh/surface-sizing.html): Logical viewports, HiDPI scale factors, and dynamic resizing.
 - [Backend Targets](${origin}en/backend-targets.html) / [各平台后端实现](${origin}zh/backend-targets.html): Software rasterizer, SDL2, SDL-GPU, WGPU, Web Canvas, Linux DRM/fbdev, and NuttX.
 - [Backend Fallback](${origin}en/backend-fallback.html) / [混合后端与软件回退](${origin}zh/backend-fallback.html): \`compose_backend!\`, partial damage redraws, and offscreen composition.
+- [Terminal (TUI) Backend](${origin}en/tui-backend.html) / [终端 (TUI) 后端](${origin}zh/tui-backend.html): \`CrosstermSurface\`, \`MemoryTuiSurface\`, \`TuiRendererFactory\`, \`HalfBlock\`/\`Braille\`/\`Kitty\`/\`Sixel\` graphics, \`CellMetrics::Native\`, inline viewports, and CJK/Emoji width safety.
 - [Timing Diagnostics](${origin}en/timing-diagnostics.html) / [帧耗时剖析与追踪](${origin}zh/timing-diagnostics.html): Frame-phase profiling with the \`perf\` feature.
 - [Performance Tuning](${origin}en/tuning/) / [性能调优](${origin}zh/tuning/): Bottleneck diagnosis, domain guides ([UI, Layout & Rendering](${origin}en/tuning/ui-and-rendering.html), [Build, Memory & Bus](${origin}en/tuning/build-and-memory.html)), and chip/device recipes ([ESP32](${origin}en/tuning/esp32/) — [ESP32-S3](${origin}en/tuning/esp32/esp32-s3.html), [ESP32-C3](${origin}en/tuning/esp32/esp32-c3.html), [ARM Cortex-M](${origin}en/tuning/cortex-m.html), [Linux & RTOS](${origin}en/tuning/linux-rtos.html)).
 - [Headless Testing & Simulation](${origin}en/testing.html) / [无头测试与输入仿真](${origin}zh/testing.html): \`App::headless\`, \`SimulatedInput\`, \`SimTimeline\`, \`App::snapshot\`, and \`App::snapshot_widget\`.

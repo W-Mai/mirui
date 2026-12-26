@@ -3,7 +3,7 @@
 //! Shared properties across a family of surfaces live on small capability traits
 //! ([`WindowSurfaceBuilder`], [`WakeLockSurfaceBuilder`],
 //! [`VsyncSurfaceBuilder`], [`MsaaSurfaceBuilder`],
-//! [`PresentationSurfaceBuilder`], [`DisplayDeviceBuilder`]) so unsupported
+//! [`PresentationSurfaceBuilder`], `DisplayDeviceBuilder`) so unsupported
 //! options fail to compile immediately instead of being silently ignored at
 //! runtime. Backend-specific knobs stay as inherent methods on each concrete
 //! `*SurfaceBuilder`.

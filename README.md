@@ -105,10 +105,10 @@ fn build_root() {
 
 | Target | Host / OS | Backend / Feature |
 | --- | --- | --- |
-| **Bare-metal MCU** | RISC-V (ESP32-C3), ARM Cortex-M | `FramebufSurface` (`default-features = false`) |
+| **Bare-metal MCU** | RISC-V (ESP32-C3), ARM Cortex-M | `FramebufSurface` / `BandSurface` (`default-features = false`) |
 | **RTOS** | NuttX (e.g. 1.28″ round 240×240) | `nuttx` |
 | **Embedded Linux** | Headless fbdev / KMS-DRM | `linux-fb` / `linux-drm` |
-| **Desktop** | macOS, Linux, Windows | `sdl`, `sdl-gpu`, `wgpu` |
+| **Desktop** | macOS, Linux, Windows | `sdl`, `sdl-gpu`, `wgpu`, `softbuffer` |
 | **Mobile** | Android, iOS | `wgpu`, `wgpu-android`, or software rasterizer |
 | **Browser** | WebAssembly | `web-canvas` (+ `web-audio`) |
 | **Terminal (TUI)** | macOS, Linux, Windows TTY & Headless | `crossterm` / `tui` |
@@ -148,6 +148,9 @@ Try interactive browser demos at [mirui.rs](https://mirui.rs/), edit and hot-rel
 | --- | --- | --- |
 | **Iris** | Adaptive single-tree UI across 4 screen sizes | `cargo run -p gallery --example iris_demo --release --features wgpu` |
 | **Orbit Console** | Multi-panel telemetry dashboard | `cargo run -p gallery --example orbit_console_demo --release --features wgpu` |
+| **Workbench** | Multi-pane `SplitPane`, `Table`, `TreeGuides`, `Popover`, `Scrollbar` & `HelpBar` | `cargo run -p gallery --example workbench_demo --release --features wgpu` |
+| **Code Editor** | Multi-line `CodeEditor` with syntax `spans`, LSP undercurl & IME | `cargo run -p gallery --example code_editor_demo --release --features wgpu` |
+| **TUI Showcase** | 3-tab terminal workbench (`HalfBlock` / `Braille` / `Kitty` / inline viewport) | `cargo run -p gallery --no-default-features --features crossterm --example tui_showcase` |
 | **Glass Light Toggle** | Interactive glass shader, drag & keyboard controls | `cargo run -p gallery --example glass_light_toggle_demo --release --no-default-features --features sdl-gpu` |
 | **Pixel Flight** | Layered MIRX sprite-stack flight game | `cargo run -p gallery --example pixel_flight_demo --release --no-default-features --features wgpu,pixel-flight` |
 | **Flux Run** | Fixed-point magnetic-tether harbor salvage game | `cargo run -p gallery --example flux_run_demo --release --no-default-features --features wgpu,flux-run` |
@@ -221,9 +224,10 @@ fn dashboard(items: &[Item], show_footer: bool) {
 | Attribute | Type | Notes |
 | --- | --- | --- |
 | `bg_color` / `text_color` / `border_color` | `Color` or `ColorToken` | Solid color or theme token |
-| `text` | `&str` | Text-bearing widgets |
+| `outline` | `(Color / ColorToken, Fixed)` | Zero-reflow post-children selection / focus outline |
+| `text` / `spans` | `&str` / `TextSpan` slice | Plain or inline styled text (bold, italic, dim, strikethrough, colored LSP undercurl) |
 | `border_radius` / `border_width` | `Fixed` | Subpixel-accurate |
-| `width` / `height` | `Dimension` | `Px`, `Percent`, `Auto`, `Content` |
+| `width` / `height` | `Dimension` | `Px`, `Percent`, `Em`, `Auto`, `Content` |
 | `grow` / `shrink` | `Fixed` | Flex factors |
 | `direction` / `justify` / `align` | `FlexDirection` / `JustifyContent` / `AlignItems` | Flex axis layout |
 | `padding` / `gap` | `Padding` / `Dimension` | Inner spacing |
@@ -361,6 +365,9 @@ Register with `app.add_system(AnimateOpacity::system())` and `app.add_timer(adva
 | `BudgetReportPlugin` | Rolling average / p99 budget checks with `BudgetViolation` callbacks |
 | `CacheReportPlugin` | Periodic cache residency & eviction telemetry |
 | `InputFeedbackPlugin` | `InputFeedback` resources, cursor + rotary systems/views, `on_event` & `pre_render` hooks |
+| `KeyboardFocusPlugin` | Tab / Shift+Tab / directional focus traversal across interactive widgets |
+| `KeymapPlugin` | Scoped 1–3 key chords (`g g`, `Space f f`) emitting `KeymapTriggered`, synced live with `HelpBar` |
+| `GamepadPlugin` (`gamepad`) | Gamepad input normalization and button/axis dispatch |
 | `ResourcePlugin` | Named `AssetProvider` registry and shared `AssetCacheConfig` block cache |
 | `ImageResourcesPlugin` | Bounded image `ResourceManager`, probes, and lazy `poll_pixels_in` decode pool |
 | `AudioPlugin` (`audio`) | `AudioHandle`, `AudioStateSignal`, lifecycle & frame hooks |
@@ -481,17 +488,16 @@ cargo xtask gen-mirx frames --in frame-000.png --in frame-001.png --out animatio
 </details>
 
 ```rust
-use mirui::render::texture::{MirxTextureOptions, Texture};
-use mirx::types::ByteAlignment;
+use mirui::render::mirx::{ByteAlignment, MirxDecodeOptions, SurfaceRequirements};
+use mirui::render::texture::Texture;
 
-let options = MirxTextureOptions::new()
-    .with_base_alignment(ByteAlignment::new(64).unwrap())
-    .with_plane_alignment(ByteAlignment::new(64).unwrap())
-    .with_stride_multiple(64);
+let options = MirxDecodeOptions::new().with_requirements(
+    SurfaceRequirements::aligned(ByteAlignment::B64).with_stride_multiple(64),
+);
 let texture = Texture::from_mirx_with(include_bytes!("logo.mirx"), options)?;
 ```
 
-- **Zero-allocation playback & fonts**: `Texture::plan_mirx`, `MirxFramesPlan::open` / `MirxFramesSession::present`, and `MirxFontProvider::from_mirx_with_storage` bind caller-owned static buffers once and return borrowed rasters without hidden per-frame or per-glyph allocations.
+- **Zero-allocation playback & fonts**: `Texture::plan_mirx`, `Frames::plan_mirx` / `FramesPlan::bind` (`FramesSession::{present, present_at_ticks}`), `Frames::from_mirx` (`present_at_ms` / `advance_ms` / `into_live`), and `MirxFontProvider::from_mirx_with_storage` bind caller-owned static buffers once and return borrowed rasters without hidden per-frame or per-glyph allocations.
 - **2.5D Sprite Stack**: [`extensions/sprite-stack`](extensions/sprite-stack) renders layered MIRX and procedural `SolidStack` models in [`Pixel Flight`](gallery/pixel-flight), [`Flux Run`](gallery/flux-run), and [`Continuum`](gallery/continuum).
 - **Contact-sheet tool**: `cargo run -p gallery --no-default-features --features snapshot --example mirx_frames_snapshot -- /tmp/mirx-frames.ppm`.
 
@@ -510,6 +516,7 @@ ESP32-C3 (RV32IMC 160 MHz, no FPU) + ST7735S 128×128 SPI:
 | Three-body (widgets + dirty rect) | ~13 ms | ~77 | `quad-aa` off; partial refresh |
 | Cover-flow (3D quad transforms) | ~52 ms | ~19 | `default-features = false` |
 
+- **Standard cross-platform benchmarks (`mirui-bench`)**: 24 deterministic `#![no_std]` workloads produce a geometric-mean **`mirui Score v1`** Scorecard comparing Standard quality against Embedded Crisp (`SwQuality::CRISP` + 1:1 `A4` fonts + `TextEngine::SIMPLE`) and full-frame vs `BandSurface` strips on real ESP32-S3 / ESP32-C3 silicon. See [`docs/en/tuning/index.md`](docs/en/tuning/index.md).
 - **Demand-driven timing**: collection runs only when requested by `FpsSummaryPlugin`, `BudgetReportPlugin`, an active trace capture, or `app.request_timings(true)` — zero clock cost otherwise.
 - **Perfetto span export**: annotate with `mirui::trace_span!("name")` or `#[mirui::trace_fn("name")]`, collect via `PerfReportPlugin` or `mirui::core::perf::Capture`, and export Chrome trace JSON (`PerfReportPlugin::with_perfetto_writer` on `std`, or serial trace capture helpers in [`mirui-examples`](https://github.com/W-Mai/mirui-examples) on ESP32). See [`docs/en/timing-diagnostics.md`](docs/en/timing-diagnostics.md).
 
@@ -517,19 +524,22 @@ ESP32-C3 (RV32IMC 160 MHz, no FPU) + ST7735S 128×128 SPI:
 
 ## Feature Flags
 
-Default features are `["quad-aa", "log-stderr"]`. Bare-metal MCU targets should set `default-features = false`.
+Default features are `["quad-aa", "log-stderr", "complex-scripts"]`. Bare-metal MCU targets should set `default-features = false`.
 
 | Feature | Adds |
 | --- | --- |
 | `quad-aa` *(default)* | Anti-aliased 3D-transformed quads (Fixed64 SDF on `std`; 2×2 supersample on `no_std`) |
+| `complex-scripts` *(default)* | Arabic, Devanagari, and Thai complex-script shapers via `textflow-rs` (disable on tight MCUs to save Flash & I-Cache) |
 | `std` | Standard library clock and host integrations |
 | `sdl` / `sdl-gpu` | Desktop SDL2 CPU framebuffer / SDL2 GPU + Lyon path tessellation |
 | `wgpu` / `wgpu-android` | Cross-platform GPU renderer (`wgpu` + `winit`) |
+| `softbuffer` | Zero-C-dependency desktop CPU window (`winit` + `softbuffer` / macOS `IOSurface`) |
 | `web-canvas` | WebAssembly HTML Canvas backend |
 | `linux-fb` / `linux-drm` | Headless Linux framebuffer / KMS-DRM with `evdev` input |
 | `nuttx` | NuttX RTOS framebuffer and syslog backend |
 | `tui` / `crossterm` | Headless cell-grid TUI core (`MemoryTuiSurface`) / live terminal backend (`CrosstermSurface`) |
-| `audio` / `sdl-audio` / `web-audio` | Integer PCM mixer, static scores, and SDL/Web Audio sinks |
+| `audio` / `cpal-audio` / `sdl-audio` / `web-audio` | Integer PCM mixer, static scores, and `cpal` (`CpalAudioSink`) / SDL / Web Audio sinks |
+| `gamepad` / `sdl-gamepad` / `web-gamepad` | Gamepad input layer (`GamepadPlugin`) and SDL2 / browser Gamepad API backends |
 | `persistence` | `serde` + `postcard` state persistence |
 | `sync` | Thread-safe textures, pixel guards, byte sources, and cache handles |
 | `perf` | Internal framework & backend diagnostic probes (`DecisionTrace`, `AdmissionTrace`, `SwRenderer` / reactive / SDL-GPU spans) |
@@ -547,8 +557,8 @@ Default features are `["quad-aa", "log-stderr"]`. Bare-metal MCU targets should 
 | **State & Events** | [State Management](docs/en/state-management.md) · [Model Collections](docs/en/model-collections.md) · [Events](docs/en/events.md) · [Widget Events](docs/en/widget-events.md) · [Resources](docs/en/resources.md) · [Persistence](docs/en/persistence.md) |
 | **UI, Effects & Text** | [Effects, Blur & 3D](docs/en/effects-3d.md) · [Vector Drawing & Icons](docs/en/vector-drawing.md) · [Theming & I18n](docs/en/theming-i18n.md) · [Typography & Text Paths](docs/en/typography.md) · [Text Editing](docs/en/text-editing.md) · [Scrolling](docs/en/scrolling.md) · [Navigation](docs/en/navigation.md) · [Clipboard](docs/en/clipboard.md) |
 | **Media & Extensions** | [MIRX Media Assets](docs/en/mirx-media.md) · [Dynamic Modules (`mirvm` & `mircc`)](docs/en/dynamic-modules.md) · [2.5D Sprite Stack](docs/en/sprite-stack.md) · [Audio & PCM Mixing](docs/en/audio.md) · [Shared Textures](docs/en/shared-textures.md) |
-| **Backends & Tooling** | [Backend Targets](docs/en/backend-targets.md) · [Backend Fallback](docs/en/backend-fallback.md) · [Terminal (TUI) Backend](docs/en/tui-backend.md) · [Porting](docs/en/porting.md) · [Timing Diagnostics](docs/en/timing-diagnostics.md) · [Headless Testing](docs/en/testing.md) · [Logging & Features](docs/en/logging-features.md) |
-| **Contributing** | [CI & Verification Guide](docs/en/ci.md) |
+| **Backends & Tooling** | [Backend Targets](docs/en/backend-targets.md) · [Backend Fallback](docs/en/backend-fallback.md) · [Terminal (TUI) Backend](docs/en/tui-backend.md) · [Porting](docs/en/porting.md) · [Performance Tuning](docs/en/tuning/index.md) · [Timing Diagnostics](docs/en/timing-diagnostics.md) · [Headless Testing](docs/en/testing.md) · [Logging & Features](docs/en/logging-features.md) |
+| **Contributing** | [Automated Test Architecture](docs/en/test-architecture.md) · [CI & Verification Guide](docs/en/ci.md) |
 
 ---
 

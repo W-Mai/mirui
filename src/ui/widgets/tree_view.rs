@@ -1,6 +1,6 @@
 //! Flat visible-row tree projection adapter, indent guide connector widget,
 //! and keyboard expand/collapse navigation composing with [`LazyList`](super::LazyList)
-//! and [`ListSelection`](super::ListSelection).
+//! and [`ListSelection`].
 
 use alloc::vec::Vec;
 

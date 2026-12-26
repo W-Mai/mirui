@@ -104,7 +104,7 @@ let fallback = ProjectiveFallback::borrowed_with(&mut bytes, requirements)?;
 
 `RendererFactory::mirror_buffers(backend, plan, redraw, viewport)` 接收本帧实际重绘的精确物理区域。多缓冲工厂先对非活动缓冲区应用 `plan.shifts` 平移，再将 `redraw` 拷贝过去，绝不可从逻辑 `plan.rects` 反向拼凑写入覆盖范围。查询脏区本身不清空像素也不确认帧；绘制或提交失败会保留整帧重绘需求。
 
-`Surface::persistence()` 描述局部绘制能否复用既有像素，但不请求持续重绘。`Surface::needs_redraw()` 汇报内容丢失且不消费该请求。`App` 在出现脏区或失效时重绘，将需要重构的瞬态帧扩展为全覆盖，并仅在提交成功后确认清除该请求。窗口暴露事件可直接重新呈现保留的软件上传纹理，无需再次光栅化场景。
+`Surface::persistence()` 描述局部绘制能否复用既有像素，但不请求持续重绘：`Persistent` 跨帧保留完整后备缓冲；`DoubleBuffered`（buffer age = 2，`FramebufSurface::ping_pong` 的默认策略）会自动向新获取的槽位重绘“上一帧 + 本帧”的脏区并集，让双槽 DMA/扫描流水线重叠 CPU 渲染与硬件传输且无需 `mirror_buffers` 槽间拷贝；`Transient` 在有脏区时扩展为整帧重绘。`Surface::needs_redraw()` 汇报内容丢失且不消费该请求。`App` 在出现脏区或失效时重绘，将需要重构的瞬态帧扩展为全覆盖，并仅在提交成功后确认清除该请求。窗口暴露事件可直接重新呈现保留的软件上传纹理，无需再次光栅化场景。
 
 `Surface::redraw_strategy()` 在不消费或修改逻辑脏区查询的前提下选择物理脏区分组策略：默认 `Adaptive` 保留稀疏独立区域并合并密集覆盖；`BoundingBox` 取非空脏区的外接矩形以减少树遍历次数，且不会把空闲帧强行升级为绘制。表面包装器随帧生命周期转发该策略。
 
@@ -142,7 +142,7 @@ SDL-GPU 区域编辑借用既有的 `SdlGpuRendererFactory::projective_fallback`
 
 `Surface::begin_flush()` 在绘制前准备目标，`flush(area)` 传输每个物理脏区，`end_flush()` 接受已完成帧，三者均返回 `Result<(), RenderError>`。帧失败时 `App` 调用 `abort_flush()` 并保留待处理脏区。`SurfaceUnavailable` 表示可重试获取，由显式渲染返回且不刷屏 tick 警告。`frame_end()` 在包括空闲与失败 tick 在内的每轮维护平台完成状态与呈现重试。提交成功通常不代表屏幕已扫描完像素；DRM 会等待内核 flip 事件后才将释放的缓冲重新暴露给镜像拷贝，超时不会提前释放。
 
-- **Software（纯软件后端）**：直接写入自有帧缓冲，通常无需 RGBA 回退平面；
+- **Software（纯软件后端）**：直接写入自有帧缓冲，通常无需 RGBA 回退平面。`SwRasterizer` 将 7 组可选软件光栅操作（`projection`、`path`、`arc`、`gradient`、`transformed`、`blur`、`sdf_font`）拆分为静态分发表（`BASIC` / `AFFINE` / `PROJECTIVE` 及 `.with_*()` / `.without_*()`），未启用能力显式返回 `RenderError::Unsupported` 并可由 LTO 裁切；基于 `BandAccess` 的条带渲染表面（`BandSurface` + `SwBandRendererFactory` / `present_band_frame`）则将每个物理脏区切分为有界条带逐条提交（`supports_scroll_blit() == false`、`supports_snapshot() == false`），无需分配全屏 CPU 帧缓冲；
 - **WGPU**：受支持的透视几何与字形采样保持原生 GPU 执行；桌面端依赖目标像素的精确操作使用裁剪目标编辑平面；
 - **SDL-GPU**：将裁剪后的单个区域读入配置的对齐平面，在本地完成软件重放后以相同跨距上传回纹理；
 - **Web Canvas**：将紧凑 `ImageData` 行拷入配置平面重放，仅在浏览器 API 边界压缩并写回单个 `ImageData` 区域。

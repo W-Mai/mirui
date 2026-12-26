@@ -28,16 +28,20 @@ cargo xtask ci wasm-check riscv-check linux-fb-check tui-check
 
 ## 检查分组与运行器矩阵 {#check-groups-and-runner-matrix}
 
-GitHub Actions 从 `.github/ci-matrix.json` 读取检查分组，并在独立运行器（runner）上并发执行最多 6 个分组。每个分组使用独立的 Rust 缓存键，并按需安装专属工具链组件（`rustfmt`、`clippy`、`xrune-fmt`、`cha` 以及 `wasm32` / `riscv32imc` 目标标准库）。
+GitHub Actions 从 `.github/ci-matrix.json` 读取检查分组，并在独立运行器（runner）上并发执行 **10** 个分组。每个分组使用独立的 Rust 缓存键，并按需安装专属工具链组件（`rustfmt`、`clippy`、`xrune-fmt`、`cha` 以及 `wasm32` / `riscv32imc` 目标标准库）。
 
 | 矩阵分组 | `cargo xtask ci` 检查项 | 核心职责与前置条件 |
 | --- | --- | --- |
-| **格式与 Schema 校验** | `schema-check`, `format`, `test-layout` | 校验 `mirui-schema` 元数据同步、全仓 Rust 代码的 `cargo fmt --check`、含 `ui!` 块的 `xrune-fmt --check`，以及[自动化测试架构与规范](./test-architecture.md)的 7 条目录/布局静态门禁 |
-| **Cha 策略与静态分析** | `cha-policy`, `cha-analysis` | 先校验健康度夹具（必须触发预期诊断错误），再执行仓库 API 边界与架构规则检查（本地可用 `cargo xtask cha` 一并运行） |
-| **运行时测试集 (`std` & `linux-fb`)** | `tests-std`, `tests-linux-fb` | 在标准配置与 Linux 帧缓冲配置下分别运行库/二进制单元测试、自动发现的运行时集成测试与文档测试 |
-| **编译器契约测试 (`std` & `linux-fb`)** | `contracts-std`, `contracts-linux-fb` | 在锁定 `rustc 1.97.0` 工具链下运行 `[package.metadata.ci].contract-tests` 声明的 `trybuild` 编译失败 `.stderr` 快照与外部可见性契约 |
-| **宿主 Lint、Release 与体积门禁** | `host-clippy`, `examples`, `build`, `size` | 宿主零警告 Clippy 检查、Gallery 与示例编译、Release 优化构建与产物体积检查 |
-| **跨平台与裸机交叉目标** | `wasm-check`, `riscv-check`, `linux-fb-check`, `tui-check` | 校验 `wasm32-unknown-unknown`、裸机 `riscv32imc-unknown-none-elf`（`no_std + alloc`）、Linux `fbdev`/`evdev` 与 `tui`/`crossterm` 终端目标 |
+| **`format`** | `schema-check`, `test-layout`, `format` | 校验 `mirui-schema` 元数据同步、[自动化测试架构与规范](./test-architecture.md)的 7 条目录/布局静态门禁、全仓 `cargo fmt --check` 与含 `ui!` 块的 `xrune-fmt --check` |
+| **`cha-policy`** | `cha-policy` | 校验 `cha` 健康度夹具（必须触发预期诊断错误）与仓库 API 边界策略 |
+| **`cha-analysis`** | `cha-analysis` | 对工作区各 crate 执行静态架构规则检查（本地可用 `cargo xtask cha` 一并运行 `cha-policy` 与 `cha-analysis`） |
+| **`release`** | `build`, `size` | Release 优化库构建与产物体积检查 |
+| **`host`** | `host-clippy`, `examples` | 宿主零警告 Clippy 检查以及 Gallery 与示例编译 |
+| **`runtime-std`** | `tests-std` | 在 `std` 配置下运行库/二进制单元测试、自动发现的运行时集成测试与文档测试 |
+| **`contracts-std`** | `contracts-std` | 在锁定 `rustc` 工具链与 `std` 配置下运行 `[package.metadata.ci].contract-tests` 声明的 `trybuild` 编译失败 `.stderr` 快照与外部可见性契约 |
+| **`runtime-linux-fb`** | `tests-linux-fb` | 在 Linux 帧缓冲（`linux-fb`）配置下运行工作区运行时测试与文档测试 |
+| **`contracts-linux-fb`** | `contracts-linux-fb` | 在锁定 `rustc` 工具链与 `linux-fb` 配置下运行 `trybuild` 编译失败与可见性契约 |
+| **`targets`** | `wasm-check`, `riscv-check`, `linux-fb-check`, `tui-check` | 校验 `wasm32-unknown-unknown`、裸机 `riscv32imc-unknown-none-elf`（`no_std + alloc`）、Linux `fbdev`/`evdev` 与 `tui`/`crossterm` 终端目标 |
 
 ### 集成测试自动发现与渲染器单测 {#test-discovery-and-renderer-unit-suites}
 
@@ -51,6 +55,22 @@ cargo test --lib --features sdl-gpu,wgpu render::
 ```
 
 最终的 `ci` 汇总门禁要求矩阵准备阶段与所有检查分组全部成功完结；任何缺失、跳过、取消或失败的分项都会阻断合入。
+
+---
+
+## 形式化验证与性能基准 {#formal-verification-and-benchmarks}
+
+除 `cargo xtask ci` 外，`xtask` 还内置形式化验证（工具链版本锁定于 `.github/verify-versions.env`）与跨平台 `mirui-bench` 基准命令（详见[性能调优](./tuning/index.md#benchmark-overview)）：
+
+```sh
+cargo xtask verify [all|verus|miri|kani]
+cargo xtask bench <gen-assets|export-assets|import|patch-footprint|verify|quality-ab>
+```
+
+- **`verus`**：针对 `mirx` 与 `mirui` 纯数学内核的无界 SMT 证明（`mirx/proofs/verus/lib.rs`、`proofs/verus/lib.rs`）。
+- **`miri`**：针对 `mirx` 与 `mirui` 的 ECS、布局、渲染与核心模块的动态未定义行为（UB）检测。
+- **`kani`**：针对 `mirx` 与 `mirui` 关键状态机与算子的有界模型检测（含 `PixelTransport` / `TransportRing` 状态迁移与 `RGB565` 混合误差边界）。
+- **`bench`**：生成基准资产、导出参考 PNG 与代码片段、导入真机 JSON 跑分、回填内存足迹、核验 FNV-64 逐比特帧缓冲哈希，以及执行标准画质与精锐实战 A/B 对照。
 
 ---
 

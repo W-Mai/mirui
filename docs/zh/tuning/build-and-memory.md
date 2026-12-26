@@ -35,6 +35,33 @@ strip = "debuginfo"
 cargo build --lib --no-default-features --features quad-aa --target riscv32imc-unknown-none-elf
 ```
 
+### 紧凑型 MCU 链接期裁切（DCE）与低内存布局 {#micro-mcu-dce}
+
+面向 SRAM（128–400 KiB）与 Flash（256 KiB–1 MiB）受限的微控制器，`mirui` 提供四处无需堆叠 Cargo Feature 即可在链接期自动裁切的接口边界：
+
+- **7 组可裁切 `SwRasterizer` 能力表**：`SwRasterizer` 将 7 项可选软件光栅能力——`projection`、`path`、`arc`、`gradient`、`transformed`、`blur` 与 `sdf_font`——拆分为独立静态分发表。从 `SwRasterizer::BASIC`（包含全部 5 种像素格式下的纯色/圆角矩形、边框、像素对齐直线、轴对齐贴图与位图覆盖字形）出发，按需用 `.with_path()`、`.with_arc()`、`.with_gradient()`、`.with_transformed()`、`.with_blur()`、`.with_sdf_font()`、`.with_projective()` 逐项启用（或从 `AFFINE`/`PROJECTIVE` 用 `.without_*()` 裁减），通过 `App::builder(surface).rasterizer(...)` 传入；未启用能力表统一返回 `RenderError::Unsupported`，即使经过 `dyn Renderer` 也能被 LTO 彻底裁切。
+- **`StaticBitmapFont` + `ResolveFonts` 类型状态裁切**：用 `Font::from_static_bitmap(&FONT)` 零堆包装常驻 Flash 的 `&'static StaticBitmapFont`（支持 `A1`/`A4`、`O(1)` 可打印 ASCII 表 + 可选排序 `StaticSparseGlyph` 二分查找，`memory_bytes() == 0`），并通过 `App::builder(surface).fonts(FontManager::new(MaxSize::Bytes(0), font))` 注入。由于 `AppBuilder` 采用 `ResolveFonts` 类型状态（`UseDefaultFonts` vs `ExplicitFonts`），显式传入字体后，内置默认 MIRX 字体与 MIRX 字体解码表不会被链接进固件。
+- **`TextEngine::SIMPLE`**：在 `AppBuilder` 或 `AppConfig` 上调用 `.text_engine(TextEngine::SIMPLE)` 启用零 Unicode 查表、零整形工作区的单标量 LTR 排版引擎，LTO 可直接裁掉完整的 Unicode、双向排版、字素切分与复杂整形表（遇到不支持的脚本或特性时显式返回 `TextLayoutError::UnsupportedCapability`）。
+- **扁平 `SnapshotTree` 与 64 字节 `SnapshotNode`**：保留式布局树将活跃节点按 BFS 层序紧密存放在 `SnapshotTree` 中，单个 `SnapshotNode` 在编译期断言固定为 **64 字节**（通过确定性 64 位 `style_hash` 校验 `World` 中的 `Style`，而非逐节点拷贝 `LayoutStyle`），显著降低 SRAM 占用并提升布局与脏区遍历的缓存局部性。
+
+```rust,ignore
+use mirui::app::{App, AppConfig};
+use mirui::core::cache::MaxSize;
+use mirui::render::font::{Font, FontManager, StaticBitmapFont};
+use mirui::render::{SwQuality, SwRasterizer};
+use mirui::text::TextEngine;
+
+// 极简 MCU 配置：仅保留基础矩形/贴图/点阵字形 + 圆弧，使用 Flash 静态点阵字体、
+// 零 Unicode/整形查表与 CRISP 画质档。
+let font = Font::from_static_bitmap(&MY_STATIC_A4_FONT);
+let app = App::builder(surface)
+    .rasterizer(SwRasterizer::BASIC.with_arc().with_quality(SwQuality::CRISP))
+    .fonts(FontManager::new(MaxSize::Bytes(0), font))
+    .text_engine(TextEngine::SIMPLE)
+    .config(AppConfig::mcu_standard())
+    .build();
+```
+
 ---
 
 ## 2. 将热路径函数放入可执行 RAM（IRAM / ITCM / `.ramfunc`） {#executable-ram}
@@ -77,7 +104,8 @@ cargo build --lib --no-default-features --features quad-aa --target riscv32imc-u
 ## 4. DMA 与多核刷屏解耦 {#dma-and-multicore-flush}
 
 渲染帧率与屏幕显示帧率是两条独立流水线：
-- **单核 + DMA**：在 `Surface::flush(area)` 中仅启动异步 SPI/QSPI DMA 传输，把等待上一笔 DMA 完成的屏障放在下一帧的 `begin_flush()`（或行缓冲交换处），避免 CPU 在像素传输期间空等；
+- **零拷贝 `PixelTransport` 与 `BandSurface`**：在片上 SRAM 放不下整屏帧缓冲时使用 `BandSurface::ping_pong`，或在全屏双缓冲下使用 `FramebufSurface::ping_pong`（Age-2 `BackbufferPersistence::DoubleBuffered`，省去槽位间脏区镜像拷贝），配合 [`PixelTransport`](../porting.md#band-surface-and-pixel-transport) 让第 `N + 1` 条带/帧的 CPU 光栅与第 `N` 条带/帧的 SPI/QSPI/LTDC DMA 传输流水并行；
+- **单核 + 回调 DMA**：在 `Surface::flush(area)` 中仅启动异步 SPI/QSPI DMA 传输，把等待上一笔 DMA 完成的屏障放在下一帧的 `begin_flush()`（或行缓冲交换处），避免 CPU 在像素传输期间空等；
 - **双核分工**：当双核共享同一外部内存总线时，把单帧软渲染拆给两个核心同时写外存往往收益有限甚至受总线争抢拖累；更干净、零同步风险的做法是 **Core 0 专注运行 `mirui::App::try_step()`，Core 1 负责屏幕 DMA 刷新、触控 I2C/SPI 轮询、网络与传感器采样**。
 
 ---

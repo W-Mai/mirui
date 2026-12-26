@@ -1,6 +1,6 @@
 # Audio and integer PCM mixing {#audio}
 
-The optional `audio` feature provides fixed-capacity command dispatch, static chiptune scores, parameterized tones, and an integer-only PCM synthesizer (`AudioMixer<V>`) with no floating-point math and no runtime heap allocations. Platform sinks cover desktop SDL2 (`sdl-audio`), WebAssembly Web Audio (`web-audio`), and caller-owned embedded DAC/I2S buffers via the `AudioSink` trait.
+The optional `audio` feature provides fixed-capacity command dispatch, static chiptune scores, parameterized tones, and an integer-only PCM synthesizer (`AudioMixer<V>`) with no floating-point math and no runtime heap allocations. Platform sinks cover cross-platform native audio via `cpal` (`cpal-audio` / `CpalAudioSink` — CoreAudio, WASAPI, ALSA/JACK, AAudio), desktop SDL2 (`sdl-audio`), WebAssembly Web Audio (`web-audio`), and caller-owned embedded DAC/I2S buffers via the `AudioSink` trait.
 
 <MiruiSnippet recipe="audio-synth" label="AudioPlugin & Web Audio Synth" file="recipes.rs" height="210px">
 
@@ -73,7 +73,8 @@ Bind UI controls directly to `AudioStateSignal` (`audio.state_signal()`) so mute
 
 | Target | Cargo Feature | Sink / Output |
 | --- | --- | --- |
-| **Desktop** | `sdl-audio` | `SdlAudioSink::new()` |
+| **Desktop / Mobile (native)** | `cpal-audio` (`std`, non-WASM) | `CpalAudioSink::new()` (CoreAudio / WASAPI / ALSA / JACK / AAudio; 16-voice `AudioMixer<16>`, zero allocations in real-time callback) |
+| **Desktop (SDL2)** | `sdl-audio` | `SdlAudioSink::new()` |
 | **Browser (WASM)** | `web-audio` | `WebAudioSink::new()` (auto-unlocks on first gesture) |
 | **Headless / Tests** | `audio` | `SilentAudioSink::default()` |
 | **Bare-metal MCU** | `audio` (`no_std`) | Custom `AudioSink` backed by `AudioMixer<8>` |

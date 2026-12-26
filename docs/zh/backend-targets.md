@@ -162,7 +162,7 @@ let factory = SdlGpuRendererFactory::new().projective_fallback(
 
 独立离屏目标使用自身视口与局部坐标系。父渲染器上的区域偏移与透视变换不会在离屏生产期间扭曲图像，而是在将成品图像合成回父目标时才生效。坐标包装器转发目标作用域而不叠加父变换；软件 `render_scope` 保持既有的父区域坐标映射。
 
-外部契约测试[组合目标测试](../../tests/compose_backend_basic/native_targets.rs)覆盖了目标规划、分配、双层嵌套具体引擎、独立目标内容、失败生产、异设备拒绝以及渲染器销毁后的源回读；其 `NativeFactory` 依托 `RendererFactory` 的关联渲染器生命周期按帧借用两个引擎，验证目标在表面与工厂销毁后仍可读，且全程用内存模拟原生设备，无需物理 GPU。
+外部契约测试[组合目标测试](../../tests/compose_backend_basic/native_targets.rs)覆盖了目标规划、分配、双层嵌套具体引擎、独立目标内容、失败生产、异设备拒绝以及渲染器销毁后的源回读；其 `NativeFactory` 实现 `FullFrameFactory`（通过关联 `Renderer<'a>` 生命周期按帧借用两个引擎）与 `RendererFactory`，验证目标在表面与工厂销毁后仍可读，且全程用内存模拟原生设备，无需物理 GPU。
 
 [增量更新契约测试](../../tests/compose_backend_basic/native_targets/updates.rs)验证绑定失败、提交失败、回调失败与嵌套展开后的失效语义，以及恢复失败对后续提交的阻断；嵌套增量作用域在中间 flush 间保留双目标且准备后零分配。上述测试验证共享执行器与宏路由本身，不依赖真实 GPU 驱动。
 

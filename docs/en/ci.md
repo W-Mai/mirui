@@ -28,16 +28,20 @@ On Apple Silicon macOS with Homebrew, `.cargo/config.toml` already configures th
 
 ## Check groups and runner matrix {#check-groups-and-runner-matrix}
 
-GitHub Actions reads `.github/ci-matrix.json` and runs up to six check groups concurrently on isolated runners. Every group uses a dedicated Rust cache key and installs only its required toolchain components (`rustfmt`, `clippy`, `xrune-fmt`, `cha`, or `wasm32` / `riscv32imc` standard-library targets).
+GitHub Actions reads `.github/ci-matrix.json` and runs **10** concurrent check groups on isolated runners. Every group uses a dedicated Rust cache key and installs only its required toolchain components (`rustfmt`, `clippy`, `xrune-fmt`, `cha`, or `wasm32` / `riscv32imc` standard-library targets).
 
 | Matrix Group | `cargo xtask ci` Checks | Key Responsibilities & Prerequisites |
 | --- | --- | --- |
-| **Formatting & Schema** | `schema-check`, `format`, `test-layout` | Verifies `mirui-schema` metadata sync, `cargo fmt --check`, `xrune-fmt --check` on `.rs` files containing `ui!` blocks, and the seven static layout rules in [Automated test architecture](./test-architecture.md) |
-| **Cha Policy & Analysis** | `cha-policy`, `cha-analysis` | Validates health fixtures (which must trigger their expected errors), repository API boundaries, and static architecture rules (`cargo xtask cha` runs both) |
-| **Runtime Suites (`std` & `linux-fb`)** | `tests-std`, `tests-linux-fb` | Workspace library & binary unit tests, auto-discovered runtime integration tests, and doctests under both standard and Linux framebuffer features |
-| **Compiler Contracts (`std` & `linux-fb`)** | `contracts-std`, `contracts-linux-fb` | Pinned `rustc 1.97.0` `trybuild` compile-fail `.stderr` diagnostics (`[package.metadata.ci].contract-tests`) and external-crate visibility contracts |
-| **Host Lint, Release & Size** | `host-clippy`, `examples`, `build`, `size` | Zero-warning host Clippy lints, Gallery/example compilation, optimized release builds, and binary footprint checks |
-| **Cross Targets** | `wasm-check`, `riscv-check`, `linux-fb-check`, `tui-check` | Verifies `wasm32-unknown-unknown`, bare-metal `riscv32imc-unknown-none-elf` (`no_std + alloc`), Linux `fbdev`/`evdev`, and `tui`/`crossterm` terminal targets |
+| **`format`** | `schema-check`, `test-layout`, `format` | Verifies `mirui-schema` metadata sync, the seven static layout rules in [Automated test architecture](./test-architecture.md), `cargo fmt --check`, and `xrune-fmt --check` on `.rs` files containing `ui!` blocks |
+| **`cha-policy`** | `cha-policy` | Validates `cha` health fixtures (which must trigger their expected errors) and repository API boundary policies |
+| **`cha-analysis`** | `cha-analysis` | Runs static architecture analysis rules across workspace crates (`cargo xtask cha` runs both `cha-policy` and `cha-analysis`) |
+| **`release`** | `build`, `size` | Optimized release library builds and binary footprint checks |
+| **`host`** | `host-clippy`, `examples` | Zero-warning host Clippy lints and Gallery/example compilation |
+| **`runtime-std`** | `tests-std` | Workspace library & binary unit tests, auto-discovered runtime integration tests, and doctests under `std` |
+| **`contracts-std`** | `contracts-std` | Pinned `rustc` `trybuild` compile-fail `.stderr` diagnostics (`[package.metadata.ci].contract-tests`) and external-crate visibility contracts under `std` |
+| **`runtime-linux-fb`** | `tests-linux-fb` | Workspace runtime tests and doctests under Linux framebuffer (`linux-fb`) features |
+| **`contracts-linux-fb`** | `contracts-linux-fb` | Pinned `rustc` `trybuild` compile-fail and visibility contracts under `linux-fb` |
+| **`targets`** | `wasm-check`, `riscv-check`, `linux-fb-check`, `tui-check` | Verifies `wasm32-unknown-unknown`, bare-metal `riscv32imc-unknown-none-elf` (`no_std + alloc`), Linux `fbdev`/`evdev`, and `tui`/`crossterm` terminal targets |
 
 ### Test discovery and renderer unit suites {#test-discovery-and-renderer-unit-suites}
 
@@ -51,6 +55,22 @@ cargo test --lib --features sdl-gpu,wgpu render::
 ```
 
 The final `ci` summary job requires every matrix group to succeed. Any missing, skipped, cancelled, or failed group fails the summary gate.
+
+---
+
+## Formal verification and benchmarks {#formal-verification-and-benchmarks}
+
+Alongside `cargo xtask ci`, `xtask` provides dedicated subcommands for formal verification (tool versions pinned in `.github/verify-versions.env`) and the cross-platform `mirui-bench` suite (see [Performance Tuning](./tuning/index.md#benchmark-overview)):
+
+```sh
+cargo xtask verify [all|verus|miri|kani]
+cargo xtask bench <gen-assets|export-assets|import|patch-footprint|verify|quality-ab>
+```
+
+- **`verus`**: unbounded SMT proofs for `mirx` and `mirui` pure math kernels (`mirx/proofs/verus/lib.rs`, `proofs/verus/lib.rs`).
+- **`miri`**: dynamic undefined-behavior checks across `mirx` and `mirui` ECS, layout, render, and core tests.
+- **`kani`**: bounded model checking harnesses for `mirx` and `mirui` kernels (including `PixelTransport` / `TransportRing` state transitions and `RGB565` blending bounds).
+- **`bench`**: generates benchmark assets, exports golden PNGs and snippets, imports hardware JSON runs, patches footprint metadata, verifies bit-exact FNV-64 framebuffer hashes, and runs Standard vs Embedded Crisp A/B comparisons.
 
 ---
 

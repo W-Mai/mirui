@@ -51,15 +51,15 @@ use mirui::prelude::*;
 use mirui::surface::sdl::SdlSurface;
 use mirui::ui::widgets::{ParagraphStyle, Text};
 
-fn main() {
-    let backend = SdlSurface::new("hello mirui", 480, 320);
+fn main() -> Result<(), mirui::surface::sdl::SdlSurfaceError> {
+    let backend = SdlSurface::new("hello mirui", 480, 320)?;
     let mut app = App::new(backend);
-    app.with_default_systems();
 
     // 根节点默认撑满视口、带 Surface 背景，并使用 Stack + Stretch 布局。
     let root = app.spawn_root().id();
     app.compose(root, build_root());
     app.run();
+    Ok(())
 }
 
 #[compose]
@@ -83,7 +83,7 @@ fn build_root() {
 ```
 
 - `mirui::prelude` 导出 `App`、布局类型、`Color` / `Dimension` / `Fixed`、内置图标、ECS 角色、主题 Token 与编写宏；显示后端、插件与具体控件保持在各自的规范模块路径下。
-- 使用 `App::builder(backend).with_config(AppConfig::mcu_standard())`（或 `AppConfig::desktop()`）统一配置渲染器工厂（纯仿射固件可用 `SwRendererFactory::affine()`）、字体缓存与离屏预算；低功耗循环可直接用 `App::try_step() -> Result<StepOutcome, RenderError>` 区分呈现与空闲帧。
+- 使用 `App::builder(backend).config(AppConfig::mcu_standard())`（或 `AppConfig::desktop()`，在 `std` 下默认提供按需分配的 64 MiB 离屏池）统一配置渲染模式（`.affine()` / `.projective()`）、字体缓存、时钟、插件与预算；默认 UI 系统与 `std` 单调时钟会自动安装。低功耗循环可直接用 `App::try_step() -> Result<StepOutcome, RenderError>` 区分呈现与空闲帧。
 - `#[compose]` 构造栈上组合体并通过 `app.compose(root, build_root())` 挂载；在 `ui!` 树内可直接调用子组合函数（如 `status_row(model, "ready")`），或在组合体函数内用 `ui!(status_row(model, "ready"))`。
 - 跨线程共享纹理、像素守卫、字节源或不可变缓存句柄时启用 `sync` feature，详见 [`docs/zh/shared-textures.md`](docs/zh/shared-textures.md)。
 
@@ -105,12 +105,13 @@ fn build_root() {
 
 | 目标平台 | 宿主 / 系统 | 后端 / Feature |
 | --- | --- | --- |
-| **裸机 MCU** | RISC-V（ESP32-C3）、ARM Cortex-M | `FramebufSurface`（`default-features = false`） |
+| **裸机 MCU** | RISC-V（ESP32-C3）、ARM Cortex-M | `FramebufSurface` / `BandSurface`（`default-features = false`） |
 | **RTOS** | NuttX（如 1.28″ 240×240 圆形表盘） | `nuttx` |
 | **嵌入式 Linux** | 无桌面 fbdev / KMS-DRM | `linux-fb` / `linux-drm` |
-| **桌面端** | macOS、Linux、Windows | `sdl`、`sdl-gpu`、`wgpu` |
+| **桌面端** | macOS、Linux、Windows | `sdl`、`sdl-gpu`、`wgpu`、`softbuffer` |
 | **移动端** | Android、iOS | `wgpu`、`wgpu-android` 或软件光栅器 |
 | **浏览器** | WebAssembly | `web-canvas`（+ `web-audio`） |
+| **终端（TUI）** | macOS、Linux、Windows 终端与无头测试 | `crossterm` / `tui` |
 
 多平台工程与 ESP32-C3 / 移动端配置详见 [`docs/zh/quickstart.md`](docs/zh/quickstart.md) 与 [`docs/zh/backend-targets.md`](docs/zh/backend-targets.md)。
 
@@ -147,6 +148,9 @@ let renderer = Hybrid::new(sw_renderer, dma_blitter);
 | --- | --- | --- |
 | **Iris** | 单棵组件树跨 4 种分辨率自适应 | `cargo run -p gallery --example iris_demo --release --features wgpu` |
 | **Orbit Console** | 多面板遥测控制台 | `cargo run -p gallery --example orbit_console_demo --release --features wgpu` |
+| **Workbench** | 多栏 `SplitPane`、`Table`、`TreeGuides`、`Popover`、`Scrollbar` 与 `HelpBar` | `cargo run -p gallery --example workbench_demo --release --features wgpu` |
+| **Code Editor** | 多行 `CodeEditor`（语法高亮 `spans`、LSP 波浪线与输入法） | `cargo run -p gallery --example code_editor_demo --release --features wgpu` |
+| **TUI Showcase** | 三标签页终端工作台（`HalfBlock` / `Braille` / `Kitty` / 行内视口） | `cargo run -p gallery --no-default-features --features crossterm --example tui_showcase` |
 | **Glass Light Toggle** | 交互式毛玻璃着色器、拖拽与键盘控制 | `cargo run -p gallery --example glass_light_toggle_demo --release --no-default-features --features sdl-gpu` |
 | **Pixel Flight** | 分层 MIRX 2.5D 体素战机飞行游戏 | `cargo run -p gallery --example pixel_flight_demo --release --no-default-features --features wgpu,pixel-flight` |
 | **Flux Run** | 全定点数磁力绳港口打捞游戏 | `cargo run -p gallery --example flux_run_demo --release --no-default-features --features wgpu,flux-run` |
@@ -220,9 +224,10 @@ fn dashboard(items: &[Item], show_footer: bool) {
 | 属性 | 类型 | 说明 |
 | --- | --- | --- |
 | `bg_color` / `text_color` / `border_color` | `Color` 或 `ColorToken` | 实色或主题语义 Token |
-| `text` | `&str` | 文本类控件内容 |
+| `outline` | `(Color / ColorToken, Fixed)` | 不触发布局重排的子树后置选中/焦点轮廓 |
+| `text` / `spans` | `&str` / `TextSpan` 切片 | 纯文本或行内富文本（粗体、斜体、弱化、删除线与彩色 LSP 波浪下划线） |
 | `border_radius` / `border_width` | `Fixed` | 亚像素精度 |
-| `width` / `height` | `Dimension` | `Px`、`Percent`、`Auto`、`Content` |
+| `width` / `height` | `Dimension` | `Px`、`Percent`、`Em`、`Auto`、`Content` |
 | `grow` / `shrink` | `Fixed` | Flex 弹性系数 |
 | `direction` / `justify` / `align` | `FlexDirection` / `JustifyContent` / `AlignItems` | Flex 主轴与交叉轴对齐 |
 | `padding` / `gap` | `Padding` / `Dimension` | 内边距与子项间距 |
@@ -360,6 +365,9 @@ fn advance(counter: model!(Counter)) {
 | `BudgetReportPlugin` | 周期核对平均 / p99 耗时并在超限时触发 `BudgetViolation` 回调 |
 | `CacheReportPlugin` | 周期汇报缓存驻留与淘汰统计 |
 | `InputFeedbackPlugin` | `InputFeedback` 资源、光标/旋钮焦点系统与事件/渲染前钩子 |
+| `KeyboardFocusPlugin` | 跨交互控件的 Tab / Shift+Tab / 方向键焦点遍历 |
+| `KeymapPlugin` | 作用域化 1–3 键和弦快捷键（`g g`、`Space f f`），触发 `KeymapTriggered` 并与 `HelpBar` 实时同步 |
+| `GamepadPlugin`（`gamepad`） | 手柄输入归一化与按键/摇杆分发 |
 | `ResourcePlugin` | 具名 `AssetProvider` 注册表与共享 `AssetCacheConfig` 块缓存 |
 | `ImageResourcesPlugin` | 有界图像 `ResourceManager`、元数据探测与按需 `poll_pixels_in` 解码池 |
 | `AudioPlugin`（`audio`） | `AudioHandle`、`AudioStateSignal` 及音频生命周期钩子 |
@@ -480,17 +488,16 @@ cargo xtask gen-mirx frames --in frame-000.png --in frame-001.png --out animatio
 </details>
 
 ```rust
-use mirui::render::texture::{MirxTextureOptions, Texture};
-use mirx::types::ByteAlignment;
+use mirui::render::mirx::{ByteAlignment, MirxDecodeOptions, SurfaceRequirements};
+use mirui::render::texture::Texture;
 
-let options = MirxTextureOptions::new()
-    .with_base_alignment(ByteAlignment::new(64).unwrap())
-    .with_plane_alignment(ByteAlignment::new(64).unwrap())
-    .with_stride_multiple(64);
+let options = MirxDecodeOptions::new().with_requirements(
+    SurfaceRequirements::aligned(ByteAlignment::B64).with_stride_multiple(64),
+);
 let texture = Texture::from_mirx_with(include_bytes!("logo.mirx"), options)?;
 ```
 
-- **零分配播放与字体解码**：`Texture::plan_mirx`、`MirxFramesPlan::open` / `MirxFramesSession::present` 与 `MirxFontProvider::from_mirx_with_storage` 一次性绑定调用方静态缓冲并返回借用光栅切片，无隐藏每帧或每字形堆分配。
+- **零分配播放与字体解码**：`Texture::plan_mirx`、`Frames::plan_mirx` / `FramesPlan::bind`（`FramesSession::{present, present_at_ticks}`）、`Frames::from_mirx`（`present_at_ms` / `advance_ms` / `into_live`）与 `MirxFontProvider::from_mirx_with_storage` 一次性绑定调用方静态缓冲并返回借用光栅切片，无隐藏每帧或每字形堆分配。
 - **2.5D Sprite Stack**：[`extensions/sprite-stack`](extensions/sprite-stack) 支持分层 MIRX 与程序化 `SolidStack` 模型渲染，应用于 [`Pixel Flight`](gallery/pixel-flight)、[`Flux Run`](gallery/flux-run) 与 [`Continuum`](gallery/continuum)。
 - **帧序列预览工具**：`cargo run -p gallery --no-default-features --features snapshot --example mirx_frames_snapshot -- /tmp/mirx-frames.ppm`。
 
@@ -509,6 +516,7 @@ ESP32-C3（RV32IMC 160 MHz，无 FPU）+ ST7735S 128×128 SPI 实测：
 | Three-body（控件 + 脏区刷新） | ~13 ms | ~77 | 关闭 `quad-aa`；局部脏区刷屏 |
 | Cover-flow（3D 四边形变换） | ~52 ms | ~19 | `default-features = false` |
 
+- **跨平台标准基准（`mirui-bench`）**：24 项确定性 `#![no_std]` 基准生成几何加权 **`mirui Score v1`** 实机评分卡，对比标准画质与精锐实战（`SwQuality::CRISP` + 1:1 多字号 `A4` 点阵 + `TextEngine::SIMPLE`）以及 ESP32-S3 / ESP32-C3 真机全屏 vs `BandSurface` 条带渲染表现。详见 [`docs/zh/tuning/index.md`](docs/zh/tuning/index.md)。
 - **按需计时**：仅在启用 `FpsSummaryPlugin`、`BudgetReportPlugin`、活跃追踪或 `app.request_timings(true)` 时采集耗时，默认零时钟开销。
 - **Perfetto Span 导出**：使用 `mirui::trace_span!("name")` 或 `#[mirui::trace_fn("name")]` 打点，经 `PerfReportPlugin` 或 `mirui::core::perf::Capture` 采集并导出 Chrome Trace JSON（`std` 下用 `PerfReportPlugin::with_perfetto_writer`，ESP32 串口抓取脚本见 [`mirui-examples`](https://github.com/W-Mai/mirui-examples)）。详见 [`docs/zh/timing-diagnostics.md`](docs/zh/timing-diagnostics.md)。
 
@@ -516,18 +524,22 @@ ESP32-C3（RV32IMC 160 MHz，无 FPU）+ ST7735S 128×128 SPI 实测：
 
 ## Feature 开关
 
-默认启用 `["quad-aa", "log-stderr"]`；裸机 MCU 目标请设置 `default-features = false`。
+默认启用 `["quad-aa", "log-stderr", "complex-scripts"]`；裸机 MCU 目标请设置 `default-features = false`。
 
 | Feature | 能力说明 |
 | --- | --- |
 | `quad-aa` *（默认）* | 3D 变换四边形抗锯齿（`std` 使用 Fixed64 SDF，`no_std` 使用 2×2 超采样） |
+| `complex-scripts` *（默认）* | 基于 `textflow-rs` 的阿拉伯语、天城文与泰语复杂文字整形（紧缺 Flash/I-Cache 的 MCU 可关闭） |
 | `std` | 标准库单调时钟与宿主集成 |
 | `sdl` / `sdl-gpu` | 桌面 SDL2 CPU 帧缓冲 / SDL2 GPU + Lyon 路径三角化 |
 | `wgpu` / `wgpu-android` | 跨平台 GPU 渲染器（`wgpu` + `winit`） |
+| `softbuffer` | 零外部 C 库依赖的桌面 CPU 窗口（`winit` + `softbuffer` / macOS `IOSurface`） |
 | `web-canvas` | WebAssembly HTML Canvas 后端 |
 | `linux-fb` / `linux-drm` | 无桌面 Linux 帧缓冲 / KMS-DRM 与 `evdev` 输入 |
 | `nuttx` | NuttX RTOS 帧缓冲与 syslog 后端 |
-| `audio` / `sdl-audio` / `web-audio` | 全整数 PCM 混音器、静态乐谱与 SDL / Web Audio 输出 |
+| `tui` / `crossterm` | 无头字符网格 TUI 核心（`MemoryTuiSurface`）/ 实时终端后端（`CrosstermSurface`） |
+| `audio` / `cpal-audio` / `sdl-audio` / `web-audio` | 全整数 PCM 混音器、静态乐谱与 `cpal`（`CpalAudioSink`）/ SDL / Web Audio 输出 |
+| `gamepad` / `sdl-gamepad` / `web-gamepad` | 手柄输入抽象（`GamepadPlugin`）及 SDL2 / 浏览器 Gamepad API 后端 |
 | `persistence` | 基于 `serde` + `postcard` 的状态持久化 |
 | `sync` | 跨线程安全的纹理、像素守卫、字节源与缓存句柄 |
 | `perf` | 框架与后端内部诊断探针（`DecisionTrace`、`AdmissionTrace`、`SwRenderer` / 响应式 / SDL-GPU 区间） |
@@ -545,8 +557,8 @@ ESP32-C3（RV32IMC 160 MHz，无 FPU）+ ST7735S 128×128 SPI 实测：
 | **状态与事件** | [状态管理](docs/zh/state-management.md) · [Model 集合](docs/zh/model-collections.md) · [事件与回调](docs/zh/events.md) · [控件事件](docs/zh/widget-events.md) · [全局资源](docs/zh/resources.md) · [状态持久化](docs/zh/persistence.md) |
 | **界面、特效与文本** | [特效、模糊与 3D](docs/zh/effects-3d.md) · [矢量绘制与图标](docs/zh/vector-drawing.md) · [主题与国际化](docs/zh/theming-i18n.md) · [排版与路径文本](docs/zh/typography.md) · [文本编辑](docs/zh/text-editing.md) · [滚动容器](docs/zh/scrolling.md) · [路由导航](docs/zh/navigation.md) · [剪贴板](docs/zh/clipboard.md) |
 | **媒体与扩展** | [MIRX 媒体资产](docs/zh/mirx-media.md) · [动态模块（`mirvm` 与 `mircc`）](docs/zh/dynamic-modules.md) · [2.5D Sprite Stack](docs/zh/sprite-stack.md) · [音频与 PCM 混音](docs/zh/audio.md) · [跨线程共享纹理](docs/zh/shared-textures.md) |
-| **后端与工具链** | [后端目标平台](docs/zh/backend-targets.md) · [混合后端与回退](docs/zh/backend-fallback.md) · [移植指南](docs/zh/porting.md) · [帧耗时诊断](docs/zh/timing-diagnostics.md) · [无头测试与仿真](docs/zh/testing.md) · [日志与 Feature 裁剪](docs/zh/logging-features.md) |
-| **开发协作** | [CI 门禁与验证指南](docs/zh/ci.md) |
+| **后端与工具链** | [后端目标平台](docs/zh/backend-targets.md) · [混合后端与回退](docs/zh/backend-fallback.md) · [终端（TUI）后端](docs/zh/tui-backend.md) · [移植指南](docs/zh/porting.md) · [性能调优](docs/zh/tuning/index.md) · [帧耗时诊断](docs/zh/timing-diagnostics.md) · [无头测试与仿真](docs/zh/testing.md) · [日志与 Feature 裁剪](docs/zh/logging-features.md) |
+| **开发协作** | [自动化测试架构](docs/zh/test-architecture.md) · [CI 门禁与验证指南](docs/zh/ci.md) |
 
 ---
 

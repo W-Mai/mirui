@@ -7,7 +7,7 @@ use super::{Storage, StorageError, StorageHandle, WriteOutcome};
 /// Reference-counted, clonable handle sharing one [`Storage`] backend.
 ///
 /// All clones access the same underlying store, avoiding duplicate handles or
-/// `.tmp` writer contention when both [`crate::core::persistence::PersistencePlugin`]
+/// `.tmp` writer contention when both `PersistencePlugin`
 /// and auxiliary key-value code write to one store.
 #[derive(Clone)]
 pub struct SharedStorage(Rc<RefCell<dyn Storage>>);

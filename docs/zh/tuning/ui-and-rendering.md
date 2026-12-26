@@ -111,13 +111,19 @@ fn smooth_bar_render(
 
 ## 6. 嵌入式「精锐实战」画质档：1:1 多字号点阵 + `SwQuality::CRISP` {#embedded-crisp}
 
-默认标准档（`SwQuality::STANDARD` + 单字号字体缩放 + `quad-aa`）为所有图元保留完整亚像素抗锯齿与任意字号缩放。但在嵌入式小/中屏（`128×128`～`360×360`）上，通过以下三项低视觉损失开关组合，可在**观感基本无损、甚至小号文字更锐利**的前提下将整套基准再提速 **+21%～+33%**：
+默认标准档（`SwQuality::STANDARD` + 单字号字体缩放 + `quad-aa`）为所有图元保留完整亚像素抗锯齿与任意字号缩放。但在嵌入式小/中屏（`128×128`～`360×360`）上，通过以下低视觉损失开关组合（并在单标量 LTR 文本场景下搭配 `TextEngine::SIMPLE`），可在**观感基本无损、甚至小号文字更锐利**的前提下将整套基准再提速 **+26%～+55%**：
 
 ```rust
+use mirui::prelude::*;
 use mirui::render::{SwQuality, SwRendererFactory};
 
-// 1. 启用 SwQuality::CRISP：整数像素对齐 + 1× 矢量扫描线，保留平滑圆弧抗锯齿
-let renderer_factory = SwRendererFactory::new().with_quality(SwQuality::CRISP);
+// 直接在 AppBuilder 上启用 SwQuality::CRISP（同时支持 FramebufSurface 与 BandSurface）：
+let app = App::builder(surface)
+    .sw_quality(SwQuality::CRISP)
+    .build();
+
+// 或显式配置软件渲染器工厂：
+let renderer_factory = SwRendererFactory::default().with_quality(SwQuality::CRISP);
 ```
 
 1. **按实际 UI 字号打包 1:1 多字号 `A4` 点阵字体（收益最大且画质反向提升）**：
@@ -134,4 +140,4 @@ let renderer_factory = SwRendererFactory::new().with_quality(SwQuality::CRISP);
    - 在 ESP32-S3 上让 2D 任意角度旋转贴图提速 **`1.94×`**（`3.4 → 6.6 FPS`），对所有常规卡片、文字与图标完全零视觉影响。
 
 > [!TIP]
-> 在基准面板中切换 **标准画质 / 精锐实战** 即可查看各芯片开启该组合后的完整实机成绩（ESP32-S3 `E-208 → E-287` `+38.0%` / `C-698 → C-929` `+33.1%`，ESP32-C3 `C-451 → C-588` `+30.4%`），切换 **CPU / 内存** 视图或展开任意行还可一键对比目标帧率 CPU 占用、片上/外置堆峰值与「标准图 / 精锐图」真实帧缓冲截图。
+> 在基准面板中切换 **标准画质 / 精锐实战** 即可查看各芯片开启该组合后的完整实机成绩（ESP32-S3 `E-240 → E-373` `+55.4%` / `C-693 → C-940` `+35.6%`，ESP32-C3 `C-467 → C-588` `+25.9%` / `E-118 → E-155` `+31.4%`），切换 **CPU / 内存** 视图或展开任意行还可一键对比目标帧率 CPU 占用、片上/外置堆峰值与「标准图 / 精锐图」真实帧缓冲截图。

@@ -52,7 +52,7 @@ Avoid global `SCB_CleanDCache()` calls that flush hot layout trees out of cache:
 ### 4. Parallel RGB / LTDC Format and Double-Buffer Mirroring {#cortex-m-ltdc}
 
 - Use native little-endian `ColorFormat::RGB565` (16-bpp) or `BGRA8888` / `RGBA8888` matching the display controller rather than SPI-only `RGB565Swapped`;
-- Implement `FramebufferAccess::all_buffers` (see [Double-buffered scanout and automatic mirroring](../porting.md#double-buffered-scanout-and-mirroring)) so `SwRendererFactory` mirrors only damaged regions instead of full screens.
+- For zero-copy alternating DMA/LTDC scanout without inter-buffer copies, pair `FramebufSurface::ping_pong` with a `PixelTransport` (defaults to `BackbufferPersistence::DoubleBuffered` Age-2 dirty-union repainting; align buffers `#[repr(align(32))]` and clean `TransferFrame::regions` or `contiguous_row_band()` inside `PixelTransport::start`). Otherwise, implement `FramebufferAccess::all_buffers` (see [Double-buffered scanout and automatic mirroring](../porting.md#double-buffered-scanout-and-mirroring)) so `SwRendererFactory` mirrors only damaged regions instead of full screens.
 
 ---
 
@@ -62,8 +62,8 @@ Avoid global `SCB_CleanDCache()` calls that flush hot layout trees out of cache:
 
 ### Key Tuning Checklist {#compact-cortex-m-checklist}
 
-1. **Build & memory budgets**: `opt-level = "s"` + `lto = "fat"` + `log-max-level-off` + `AppConfig::mcu_standard()` (pure `no_std` already defaults to 2D `affine()`), keeping fonts and icons in Flash `.rodata` via `include_mirx!` / `path!`.
-2. **Static framebuffer + SPI DMA**: place the framebuffer in static `#[repr(C, align(32))]` BSS with `ColorFormat::RGB565Swapped`. On `RP2040` (16 KiB XIP QSPI cache), put the innermost pixel loops into `.ramfunc`:
+1. **Build, DCE, and memory budgets**: `opt-level = "s"` + `lto = "fat"` + `log-max-level-off` + `AppConfig::mcu_standard()` (pure `no_std` already defaults to 2D `affine()`). On tight Flash/SRAM parts, pair `SwRasterizer::BASIC` (opting back in only needed ops via `.with_*()`), `StaticBitmapFont` via `AppBuilder::fonts(...)` (`ResolveFonts` typestate DCE drops the embedded MIRX font), and `TextEngine::SIMPLE` (see [Micro-MCU DCE](build-and-memory.md#micro-mcu-dce)), keeping fonts and icons in Flash `.rodata` via `include_mirx!` / `path!`.
+2. **Band rendering or static framebuffer + SPI DMA**: when a full framebuffer does not fit in SRAM (e.g. `240×320` RGB565 = `150 KiB` on a 128–256 KiB MCU), use [`BandSurface::single` or `BandSurface::ping_pong`](../porting.md#band-surface-and-pixel-transport) with a 16–40 line strip buffer (`7.5–18.8 KiB`) and zero-copy SPI DMA. When a full framebuffer fits, place it in static `#[repr(C, align(32))]` BSS via `FramebufSurface::from_buffer` with `ColorFormat::RGB565Swapped`. On `RP2040` (16 KiB XIP QSPI cache), put the innermost pixel loops into `.ramfunc`:
 
 ```txt
 .ramfunc : ALIGN(4)

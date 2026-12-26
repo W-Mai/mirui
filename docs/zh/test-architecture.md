@@ -89,6 +89,7 @@ mod my_feature;
 | `mirui-macros` | — | `mirui_macros_contracts`（trybuild）、`model_cross_crate` |
 | `mirui-sprite-stack` | `sprite_stack_core`、`sprite_stack_widget` | — |
 | `mirui-live` | `live_device`、`live_host` | — |
+| `mirui-bench` | `mirui_bench_suite` | — |
 | `gallery` / 其他小 crate | `mirui_continuum`、`mirui_schema`、`miril` 等单入口 | `gallery_theme_viewport_matrix`（`snapshot` / `web-canvas` 矩阵） |
 
 ---

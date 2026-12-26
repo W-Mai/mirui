@@ -98,7 +98,7 @@ pub struct GestureRecognizer {
     drag_threshold: Fixed,
 
     /// Global scroll-claim override for standalone callers; per-pointer scroll
-    /// claims use [`Self::claim_scroll`] so unrelated pointers remain active.
+    /// claims isolate the scrolling finger so unrelated pointers remain active.
     pub scroll_claimed: bool,
 }
 

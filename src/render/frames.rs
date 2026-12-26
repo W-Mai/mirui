@@ -660,14 +660,14 @@ impl Frames {
         self.memory_bytes
     }
 
-    /// Overrides finite `play_count` to loop continuously during [`advance_ns`]
-    /// / [`advance_ms`] playback (useful for inspectors and previews).
+    /// Overrides finite `play_count` to loop continuously during [`Self::advance_ns`]
+    /// / [`Self::advance_ms`] playback (useful for inspectors and previews).
     pub fn with_looping(mut self, looping: bool) -> Self {
         self.clock.set_looping(looping);
         self
     }
 
-    /// Toggles continuous looping override during [`advance_ns`] / [`advance_ms`].
+    /// Toggles continuous looping override during [`Self::advance_ns`] / [`Self::advance_ms`].
     pub fn set_looping(&mut self, looping: bool) {
         self.clock.set_looping(looping);
     }

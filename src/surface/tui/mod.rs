@@ -1,10 +1,10 @@
 //! Pure TUI surface configuration, read-only cell inspection views, and backends.
 //!
-//! - With `feature = "tui"` (zero extra dependencies): [`MemoryTuiSurface`],
+//! - With `feature = "tui"` (zero extra dependencies): [`memory::MemoryTuiSurface`],
 //!   [`TuiOptions`], [`TuiSurfaceBuilder`], [`CellGrid`], [`Cell`], and
 //!   [`crate::render::backends::tui::TuiRendererFactory`].
-//! - With `feature = "crossterm"`: live terminal [`CrosstermSurface`] &
-//!   [`CrosstermSurfaceBuilder`].
+//! - With `feature = "crossterm"`: live terminal `CrosstermSurface` &
+//!   `CrosstermSurfaceBuilder`.
 
 pub(crate) mod ansi_diff;
 pub(crate) mod cell_grid;
@@ -243,7 +243,7 @@ pub struct TuiOptions {
     pub transparent_bg: bool,
     /// Optional explicit physical cell aspect ratio (`cell_w / cell_h`).
     /// `None` auto-probes the terminal via `TIOCGWINSZ` on live surfaces (falling back to `0.5`)
-    /// and uses deterministic `0.5` on [`MemoryTuiSurface`].
+    /// and uses deterministic `0.5` on [`memory::MemoryTuiSurface`].
     pub cell_aspect: Option<Fixed>,
 }
 

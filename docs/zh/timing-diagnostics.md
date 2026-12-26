@@ -53,7 +53,7 @@ app.request_timings(false);
 
 `FrameTimings` 分别记录六个核心阶段：`input`（输入处理）、`systems`（系统执行）、`layout`（布局与脏区收集）、`render`（渲染器绘制）、`flush`（表面刷新）与 `previous-coverage seeding`（上一帧覆盖范围播种）。各访问器返回 `Option<u64>`（`None` 表示该阶段未运行或无效，`Some(0)` 表示实测为 0 纳秒）。`phase_wall_ns()` 对已测量的阶段求和。
 
-`FrameStats::summary(operation, phases)` 从容量为 256 的环形窗口中筛选指定操作类型与阶段组合，返回样本数、均值、最小值、最大值、最近秩 P99 与抖动（jitter）。`operation_rate_hz` 统计半开时间区间内的操作回调频率，而 `accepted_submission_rate_hz()` 则统计实际产生并被 `App` 接受的绘制提交频率。
+`FrameStats::summary(operation, phases)` 从容量为 256 的环形窗口中筛选指定操作类型与阶段组合，返回样本数、均值、最小值、最大值、最近秩 P99 与抖动（jitter）。`operation_rate_hz` 统计半开时间区间内的操作回调频率，而 `accepted_submission_rate_hz()` 则统计实际产生并被 `App` 接受的绘制提交频率；`TimingSample::accepted_submissions` 暴露单次操作的实际接受次数，`FpsSummary::accepted_submissions` 为覆盖窗口内的累计接受次数（这些计数并不等同于原生呈现或屏幕扫描完成）。
 
 ## 有界追踪流 (`PerfReportPlugin` 与 `Capture`) {#bounded-traces}
 
@@ -104,7 +104,7 @@ let _wait = perf::wait("driver.wait_previous", pending.trace_id());
 driver.wait_previous()?;
 ```
 
-通过 `waits_on` 令牌关联，诊断工具可以明确分辨出当前帧里的长耗时等待究竟是在等哪一帧的 GPU 提交或翻页事件。
+通过 `waits_on` 令牌关联，诊断工具可以明确分辨出当前帧里的长耗时等待究竟是在等哪一帧的 GPU 提交或翻页事件。`perf::feedback` 区分 GPU 完成、呈现反馈、缓冲释放与传输完成，`perf::display_presented` 专门记录显示呈现反馈——调用时需传入带有静态 `ClockDomain`、非零频率与源纪元的 `PlatformTimestamp`，原生硬件时间戳与 Mirui 回调观测时间分开记录且不引入额外等待或回调。
 
 ## 渲染后端证据探针 (`Backend evidence`) {#backend-evidence}
 

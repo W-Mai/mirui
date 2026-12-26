@@ -58,7 +58,7 @@ fn vehicle(car: Handle<SpriteStackAsset>, heading: Signal<Fixed>) -> Entity {
 // During App setup:
 let car = Handle::new(SpriteStackAsset::from_mirx(include_bytes!("vehicle.mirx"))?);
 let mut app = App::builder(surface)
-    .with_config(AppConfig::default().with_offscreen_pool_budget(64 * 1024))
+    .config(AppConfig::default().offscreen_pool_budget(64 * 1024))
     .build();
 let root = app.spawn_root().id();
 app.with_widget(mirui_sprite_stack::view());
@@ -146,7 +146,7 @@ ui! {
 }
 ```
 
-The landscape implements `FrameContent<Game>`. The instrument painter implements `FrameOverlay<T>` for its input type. For fixed procedural content, use `ViewportContent::new(landscape)`. [Attachment test](tests/stage_content.rs) demonstrates replacement and removal.
+The landscape implements `FrameContent<Game>`. The instrument painter implements `FrameOverlay<T>` for its input type. For fixed procedural content, use `ViewportContent::new(landscape)`. [Attachment test](tests/sprite_stack_widget/stage_content.rs) demonstrates replacement and removal.
 
 `SceneLayers` defines terrain, background, objects, world effects and sprites. SpriteStack uses one tile order for color and depth sampling, applies the screen-space overlay, and publishes the resulting texture. Use `ViewportOutput::Bounded` to draw through a reusable working tile and an opaque output of at most two bytes per pixel.
 
@@ -169,7 +169,7 @@ fn generated_visual() -> Result<StackVisual, mirui_sprite_stack::GeneratedError>
 }
 ```
 
-A model can publish a new generated asset through the same `StackVisual::from_model` binding. The initial build checks the storage budget and level data. [Generated asset integration test](tests/stage_generated.rs) exercises replacement and budget failure with two viewports.
+A model can publish a new generated asset through the same `StackVisual::from_model` binding. The initial build checks the storage budget and level data. [Generated asset integration test](tests/sprite_stack_widget/stage_generated.rs) exercises replacement and budget failure with two viewports.
 
 ## Source layout
 

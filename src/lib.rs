@@ -1,7 +1,8 @@
 //! mirui — a `no_std`, ECS-driven UI framework for embedded, mobile,
-//! desktop, Linux, and WebAssembly targets. Layout, hit testing, and draw geometry
-//! use 24.8 fixed point before submission to the software framebuffer,
-//! SDL GPU, WGPU, Web Canvas, Linux framebuffer/DRM, and NuttX backends.
+//! desktop, Linux, terminal, and WebAssembly targets. Layout, hit testing, and
+//! draw geometry use 24.8 fixed point before submission to the software
+//! framebuffer/band, `softbuffer`, SDL GPU, WGPU, Web Canvas, Linux
+//! framebuffer/DRM, NuttX, and terminal (`tui` / `crossterm`) backends.
 //!
 //! # Quick Start
 //!
@@ -53,12 +54,14 @@
 //!
 //! # Other targets
 //!
-//! mirui also runs in browsers through Web Canvas, on Android and iOS
+//! mirui also runs in browsers through Web Canvas, on desktop through SDL2,
+//! WGPU, or zero-C-dependency `softbuffer` windows, on Android and iOS
 //! through direct WGPU or bounded software rasterization, on Linux
-//! framebuffer/DRM devices, on NuttX, and on bare-metal RISC-V and ARM
-//! Cortex-M MCUs through [`surface::framebuf::FramebufSurface`]. The
-//! mobile, ESP32-C3, and multi-target walkthrough lives in
-//! [`docs/en/quickstart.md`][quickstart].
+//! framebuffer/DRM devices, on NuttX, in terminals through the `tui` /
+//! `crossterm` cell-grid backend (`surface::tui`), and on bare-metal RISC-V
+//! and ARM Cortex-M MCUs through [`surface::framebuf::FramebufSurface`] or
+//! bounded-strip [`surface::band::BandSurface`]. The mobile, ESP32-C3, and
+//! multi-target walkthrough lives in [`docs/en/quickstart.md`][quickstart].
 //!
 //! [quickstart]: https://github.com/W-Mai/mirui/blob/main/docs/en/quickstart.md
 //!
@@ -75,11 +78,12 @@
 //!   [`ui::layout`] (flexbox + absolute positioning), and [`ui::widgets`]
 //!   (built-in widget instances — buttons, sliders, lazy lists, effects).
 //! - [`render`]: software rasterizer, paths, textures, draw commands, font,
-//!   and concrete [`render::backends`] (sw / sdl_gpu / wgpu / web_canvas).
+//!   and concrete [`render::backends`] (`sw` / `sdl_gpu` / `wgpu` / `web_canvas` / `tui`).
 //! - [`input`]: input dispatch, gestures, hit-testing, focus,
 //!   and visual [`input::feedback`] overlays.
-//! - [`surface`]: backend trait + bundled SDL2 / framebuffer / SDL_GPU /
-//!   wgpu / web_canvas / Linux / NuttX implementations.
+//! - [`surface`]: backend traits (`Surface`, `FramebufferAccess`, `BandAccess`,
+//!   `PixelTransport`) + bundled SDL2 / framebuffer / [`BandSurface`][surface::band::BandSurface] /
+//!   `softbuffer` / SDL_GPU / wgpu / web_canvas / Linux / NuttX / `tui` (`crossterm`) implementations.
 //! - [`text`]: bounded Unicode layout, shaping contracts, and font-format adapters.
 //! - [`anim`]: easing, springs, motion components.
 //! - `audio` (feature `audio`): fixed-capacity commands, static scores,

@@ -258,14 +258,14 @@ impl<I, F> MemoryTuiSurface<I, F> {
     }
 
     /// Dynamically adjust the inline viewport height (headless equivalent of
-    /// [`CrosstermSurface::resize_inline`]).
+    /// `CrosstermSurface::resize_inline`).
     pub fn resize_inline(&mut self, rows: u16) {
         let cols = self.grid.cols();
         self.set_size(cols, rows.max(1));
     }
 
     /// Flush permanent scrollback lines above the live inline viewport
-    /// (headless equivalent of [`CrosstermSurface::insert_before`]).
+    /// (headless equivalent of `CrosstermSurface::insert_before`).
     pub fn insert_before(&mut self, lines: &[&str]) {
         if lines.is_empty() {
             return;

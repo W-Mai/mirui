@@ -1,10 +1,11 @@
 //! Terminal inline image protocol encoders (Kitty Graphics Protocol & DEC Sixel)
 //! with strictly bounded payloads and zero-dependency `no_std + alloc` encoding.
 //!
-//! Used by [`super::TuiRenderer`] when [`TuiGraphics::Kitty`] or [`TuiGraphics::Sixel`]
-//! is active and supported by the host terminal (for both direct `Blit`/`Image` passthrough
-//! and batched high-resolution vector canvases), falling back automatically to
-//! [`TuiGraphics::HalfBlock`] on unsupported terminals or when the inline image budget is exceeded.
+//! Used by [`super::TuiRenderer`] when [`crate::surface::tui::TuiGraphics::Kitty`] or
+//! [`crate::surface::tui::TuiGraphics::Sixel`] is active and supported by the host terminal (for
+//! both direct `Blit`/`Image` passthrough and batched high-resolution vector canvases), falling
+//! back automatically to [`crate::surface::tui::TuiGraphics::HalfBlock`] on unsupported terminals
+//! or when the inline image budget is exceeded.
 
 use alloc::vec::Vec;
 use core::fmt::Write as _;

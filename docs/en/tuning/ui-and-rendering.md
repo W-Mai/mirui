@@ -111,14 +111,19 @@ Never run a per-pixel byte-swap or R/B channel-swap loop inside `Surface::flush(
 
 ## 6. Embedded Crisp Profile: 1:1 Multi-Strike `A4` Fonts + `SwQuality::CRISP` {#embedded-crisp}
 
-The default Standard profile (`SwQuality::STANDARD` + single-strike font scaling + `quad-aa`) preserves full sub-pixel anti-aliasing across every primitive. On small- and mid-size embedded panels (`128×128` to `360×360`), combining three minimal-visual-loss switches unlocks an additional **+21% to +33%** total score—while making small UI text visibly *sharper*:
+The default Standard profile (`SwQuality::STANDARD` + single-strike font scaling + `quad-aa`) preserves full sub-pixel anti-aliasing across every primitive. On small- and mid-size embedded panels (`128×128` to `360×360`), combining these minimal-visual-loss switches (together with `TextEngine::SIMPLE` when single-scalar LTR text suffices) unlocks an additional **+26% to +55%** total score—while making small UI text visibly *sharper*:
 
 ```rust
+use mirui::prelude::*;
 use mirui::render::{SwQuality, SwRendererFactory};
 
-// Enable SwQuality::CRISP: integer pixel snapping + 1× centered path scanlines,
-// while preserving smooth analytic circular arc anti-aliasing.
-let renderer_factory = SwRendererFactory::new().with_quality(SwQuality::CRISP);
+// Enable SwQuality::CRISP directly on AppBuilder (works with FramebufSurface and BandSurface):
+let app = App::builder(surface)
+    .sw_quality(SwQuality::CRISP)
+    .build();
+
+// Or configure the software factory explicitly:
+let renderer_factory = SwRendererFactory::default().with_quality(SwQuality::CRISP);
 ```
 
 1. **Bake exact 1:1 multi-strike `A4` bitmap fonts for your UI sizes (largest win *and* sharper text)**:
@@ -135,4 +140,4 @@ let renderer_factory = SwRendererFactory::new().with_quality(SwQuality::CRISP);
    - Accelerates rotated 2D sprites by **`1.94×`** on ESP32-S3 (`3.4 → 6.6 FPS`) with zero visual effect on cards, text, icons, or arcs.
 
 > [!TIP]
-> Toggle **Standard / Embedded Crisp** in the benchmark explorer to inspect full real-hardware results for every chip (ESP32-S3 `E-208 → E-287` `+38.0%` / `C-698 → C-929` `+33.1%`, ESP32-C3 `C-451 → C-588` `+30.4%`), and switch to **CPU / Mem** or expand any row to inspect target-FPS CPU load, peak heap usage, and **Std / Crisp** real framebuffer screenshots.
+> Toggle **Standard / Embedded Crisp** in the benchmark explorer to inspect full real-hardware results for every chip (ESP32-S3 `E-240 → E-373` `+55.4%` / `C-693 → C-940` `+35.6%`, ESP32-C3 `C-467 → C-588` `+25.9%` / `E-118 → E-155` `+31.4%`), and switch to **CPU / Mem** or expand any row to inspect target-FPS CPU load, peak heap usage, and **Std / Crisp** real framebuffer screenshots.

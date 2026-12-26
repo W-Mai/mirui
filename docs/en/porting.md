@@ -22,6 +22,7 @@ Click `Touch Tap` or `Rotary +1` to move the damaged `PhysicalRect` window, or t
 | --- | --- |
 | Pick the right porting tier for your board | [Choosing a porting tier](#choosing-a-porting-tier) |
 | Bring up an SPI LCD (`ST7735` / `ILI9341` / `GC9A01`) fast | [Tier 1: `FramebufSurface`](#tier-1-callback-framebuffer) |
+| Render without a full framebuffer or drive zero-copy DMA (`BandSurface` & `PixelTransport`) | [Band rendering & `PixelTransport` DMA](#band-surface-and-pixel-transport) |
 | Wire double-buffered SDRAM / DMA scanout | [Tier 2: `Surface` & `FramebufferAccess`](#tier-2-custom-surface-and-framebuffer) |
 | Connect touch, rotary encoders, or hardware keys | [Input wiring](#wiring-touch-rotary-and-keys) |
 | Offload blits or vector paths to DMA2D / PXP / VG-Lite | [Tier 3: `compose_backend!`](#tier-3-hardware-acceleration) |
@@ -35,9 +36,9 @@ Pick the lightest tier that matches your display controller and memory architect
 
 | Tier | Typical Target | What You Implement | Framebuffer Ownership | Input & Hardware Acceleration |
 | --- | --- | --- | --- | --- |
-| **Tier 1 · Callback Framebuffer** | SPI / QSPI / I2C LCD (`ST7789`, `ST7735`, `GC9A01`, `ILI9341`) | Pass one `\|buf, area: PhysicalRect\|` closure to `FramebufSurface` | `FramebufSurface` allocates one `Vec<u8>` (`W × H × bpp`) | Feed events directly or upgrade to Tier 2 when adding a touch IC |
-| **Tier 2 · Custom `Surface` + `FramebufferAccess`** | Static BSS DMA buffers, RTOS (`NuttX`, `Vela`, `Zephyr`, `FreeRTOS`), Linux `fbdev` / `DRM` | `Surface` + `FramebufferAccess` (`framebuffer` & optional `all_buffers`) | Caller-owned static array, mmap region, or DMA scanout ring | Full `poll_event()` queue (`Pointer`, `Rotary`, `Key`, `Wheel`) + automatic multi-buffer dirty mirroring |
-| **Tier 3 · 2D Blitter / VG-Lite Vector GPU** | 2D DMA blitters (`STM32 DMA2D`, `NXP PXP`) or 2.5D vector GPUs (`VG-Lite` with `vg_lite_query_feature`) | `RenderEngine<SwRenderer>` + `compose_backend!` + `RendererFactory` (or full `Renderer`) | Shared with `SwRenderer` or device-owned `BackendTarget` | Hardware-accelerated rects, blits, or Bézier paths (`vg_lite_draw`) with per-command software fallback |
+| **Tier 1 · Callback Framebuffer / Band Strip** | SPI / QSPI / I2C LCD (`ST7789`, `ST7735`, `GC9A01`, `ILI9341`) | Pass one `\|buf, area: PhysicalRect\|` closure or `PixelTransport` to `FramebufSurface` / `BandSurface` | `FramebufSurface` owns `Vec<u8>` or caller-owned static storage (`from_buffer`); `BandSurface` uses a small strip buffer (`16–40` lines) | Attach `.input(...)`, use `ping_pong` zero-copy DMA, or upgrade to Tier 2 for custom hardware loops |
+| **Tier 2 · Custom `Surface` + `FramebufferAccess` / `BandAccess`** | Static BSS DMA buffers, RTOS (`NuttX`, `Vela`, `Zephyr`, `FreeRTOS`), Linux `fbdev` / `DRM` | `Surface` + `FramebufferAccess` (or `BandAccess` for strip rendering) | Caller-owned static array, mmap region, or DMA scanout ring | Full `poll_event()` queue (`Pointer`, `Rotary`, `Key`, `Wheel`) + Age-2 `DoubleBuffered` or automatic multi-buffer dirty mirroring |
+| **Tier 3 · 2D Blitter / VG-Lite Vector GPU** | 2D DMA blitters (`STM32 DMA2D`, `NXP PXP`) or 2.5D vector GPUs (`VG-Lite` with `vg_lite_query_feature`) | `RenderEngine<SwRenderer>` + `compose_backend!` + `FullFrameFactory` / `RendererFactory` (or full `Renderer`) | Shared with `SwRenderer` or device-owned `BackendTarget` | Hardware-accelerated rects, blits, or Bézier paths (`vg_lite_draw`) with per-command software fallback |
 
 ---
 
@@ -116,6 +117,97 @@ app.render().unwrap();
 
 ---
 
+## Band rendering & `PixelTransport` zero-copy DMA {#band-surface-and-pixel-transport}
+
+When a full-screen framebuffer does not fit in on-chip SRAM (for example, a `360×360` RGB565 panel requires `253 KiB`, exceeding an ESP32-C3 or compact Cortex-M's SRAM budget) or when you want ownership-transferring DMA without copying pixels into driver bounce buffers, use `BandSurface`, `BandAccess`, and `PixelTransport`:
+
+### Bounded-strip rendering (`BandSurface` & `BandAccess`) {#band-surface}
+
+`BandSurface` implements `Surface` and `BandAccess` (`band_capacity_pixels`, `acquire_band`, `submit_band`) and pairs automatically with `SwBandRendererFactory` (`BandRendererMaker` + `present_band_frame`). Each physical dirty region is partitioned into disjoint strips that fit inside the caller-supplied strip buffer (e.g., 16–40 scanlines):
+
+- **`BandSurface::single(storage, w, h, format, flush_cb)`**: synchronous single-strip surface backed by caller-owned storage (`&mut [u8]` or `[u8; N]`, zero heap allocation). Unlike `FramebufSurface`, the slice passed to `flush_cb` is **tightly packed for `area` only** (`area.width() * area.height() * bpp` bytes, byte `0` at `(area.x(), area.y())`), so you set `CASET`/`RASET` to `area` and transmit the entire slice in one contiguous SPI write.
+- **`BandSurface::with_transport(buf, w, h, format, transport)`**: single-strip zero-copy DMA backed by a `PixelTransport<Buf>`.
+- **`BandSurface::ping_pong(buf_a, buf_b, w, h, format, transport)`**: double-buffered ping-pong DMA strips that overlap CPU rasterization of strip `k` into one buffer with hardware DMA transmission of strip `k - 1` from the other buffer.
+
+Because no complete CPU framebuffer is retained across strips, `SwBandRendererFactory` reports `supports_scroll_blit() == false` and `supports_snapshot() == false` (panels keep prior pixels in display GRAM, so `persistence()` stays `BackbufferPersistence::Persistent` and only dirty regions are striped).
+
+### Zero-copy DMA (`PixelTransport`, `TransferFrame`) & Age-2 `FramebufSurface` {#pixel-transport-and-age2}
+
+`mirui::surface::transport::PixelTransport<Buf>` is shared by both `BandSurface` and `FramebufSurface`:
+
+- **`buffer_slice` / `buffer_slice_mut`** live on the transport trait itself so hardware DMA buffer types work directly without orphan-rule wrappers.
+- **`start(&mut self, buf: Buf, frame: TransferFrame<'_>)`** takes ownership of `Buf` and initiates DMA using `frame` (`format`, `buffer_rect`, `stride_bytes`, `regions`, plus helpers `packed_len()`, `contiguous_range(rect)`, `contiguous_row_band()`, and zero-allocation `row_ranges(rect)`). Clean D-Cache over `frame.regions` (or `contiguous_row_band()`) inside `start()` on cached MCUs, and ensure `Self::Transfer::drop` cancels or awaits hardware completion before releasing `Buf`.
+- **`wait(&mut self, transfer)`** returns `Buf` once the bus transfer finishes; optional non-blocking **`is_done(&self, transfer)`** is polled by `Surface::frame_end()` so idle frames de-assert chip-select without stalling overlapping transfers.
+- **`FramebufSurface` zero-copy constructors**:
+  - `FramebufSurface::from_buffer(storage, w, h, format, flush_cb)` — zero-heap static buffer with a synchronous flush callback;
+  - `FramebufSurface::with_transport(buf, w, h, format, transport)` — single-slot DMA framebuffer (defaults to `BackbufferPersistence::Persistent`; call `.persistence(BackbufferPersistence::DoubleBuffered)` if `transport` holds a second front scanout buffer);
+  - `FramebufSurface::ping_pong(buf_a, buf_b, w, h, format, transport)` — two-slot zero-copy ping-pong DMA / scanout defaulting to **`BackbufferPersistence::DoubleBuffered` (buffer age 2)**: `App` automatically repaints the union of the previous and current frame's dirty regions into the newly acquired slot so CPU rendering of frame `N + 1` overlaps hardware transfer of frame `N` with zero inter-buffer mirror copies (call `.transient()` for VSync-paced triple buffering).
+
+```rust
+use mirui::prelude::*;
+use mirui::render::RenderError;
+use mirui::render::texture::ColorFormat;
+use mirui::surface::band::BandSurface;
+use mirui::surface::transport::{PixelTransport, TransferFrame};
+
+const W: u16 = 240;
+const H: u16 = 240;
+const BAND_LINES: usize = 20;
+const BAND_BYTES: usize = W as usize * BAND_LINES * 2; // 9.6 KiB per strip
+
+#[repr(C, align(32))]
+struct DmaBandBuf([u8; BAND_BYTES]);
+
+struct SpiDmaTransport;
+
+impl PixelTransport<DmaBandBuf> for SpiDmaTransport {
+    type Transfer = DmaBandBuf;
+
+    fn buffer_slice(buf: &DmaBandBuf) -> &[u8] {
+        &buf.0
+    }
+
+    fn buffer_slice_mut(buf: &mut DmaBandBuf) -> &mut [u8] {
+        &mut buf.0
+    }
+
+    fn start(
+        &mut self,
+        buf: DmaBandBuf,
+        frame: TransferFrame<'_>,
+    ) -> Result<Self::Transfer, (DmaBandBuf, RenderError)> {
+        // Band surfaces always provide a single tightly packed region from offset 0:
+        if let Some(len) = frame.packed_len() {
+            let _bytes = &buf.0[..len];
+            // Clean D-Cache, program CASET/RASET to `frame.buffer_rect`, and start SPI DMA.
+        }
+        Ok(buf)
+    }
+
+    fn wait(&mut self, transfer: Self::Transfer) -> Result<DmaBandBuf, (DmaBandBuf, RenderError)> {
+        // Await SPI DMA completion interrupt before handing the strip back to the CPU.
+        Ok(transfer)
+    }
+}
+
+let surface = BandSurface::ping_pong(
+    DmaBandBuf([0; BAND_BYTES]),
+    DmaBandBuf([0; BAND_BYTES]),
+    W,
+    H,
+    ColorFormat::RGB565Swapped,
+    SpiDmaTransport,
+)
+.build()
+.unwrap();
+
+let mut app = App::new(surface);
+let _root = app.spawn_root().id();
+app.render().unwrap();
+```
+
+---
+
 ## Tier 2: Implement `Surface` and `FramebufferAccess` {#tier-2-custom-surface-and-framebuffer}
 
 When you need to:
@@ -124,10 +216,9 @@ When you need to:
 3. Coordinate **begin / flush / end** transactions with an asynchronous DMA channel or VSync interrupt; or
 4. Rotate across **double or triple scanout buffers**,
 
-implement `Surface` and `FramebufferAccess` directly on your board struct. Because `SwRendererFactory` provides a blanket implementation for every `B: FramebufferAccess`, `App::new(your_surface)` works out of the box.
+implement `Surface` and `FramebufferAccess` directly on your board struct. Because `SwRendererFactory` provides a blanket implementation for every `B: FramebufferAccess`, `App::new(your_surface)` works out of the box. `Surface` and `RendererFactory` also provide a default no-op `visit_caches` method, so surfaces without internal caches need no extra cache-inspection trait impl.
 
 ```rust
-use mirui::core::cache::InspectCaches;
 use mirui::prelude::*;
 use mirui::render::RenderError;
 use mirui::render::texture::{ColorFormat, Texture};
@@ -171,8 +262,6 @@ impl BoardSurface {
         }
     }
 }
-
-impl InspectCaches for BoardSurface {}
 
 impl Surface for BoardSurface {
     fn display_info(&self) -> DisplayInfo {
@@ -271,7 +360,6 @@ You do **not** need to copy the entire screen on every frame or manually track d
 
 ```rust
 use alloc::{vec, vec::Vec};
-use mirui::core::cache::InspectCaches;
 use mirui::render::RenderError;
 use mirui::render::texture::{ColorFormat, Texture};
 use mirui::surface::{DisplayInfo, FramebufferAccess, InputEvent, Surface};
@@ -286,8 +374,6 @@ pub struct DoubleBufferedSurface {
     draw_index: usize,
     last_presented: usize,
 }
-
-impl InspectCaches for DoubleBufferedSurface {}
 
 impl Surface for DoubleBufferedSurface {
     fn display_info(&self) -> DisplayInfo {
@@ -530,14 +616,16 @@ With `RenderEngine<T>` and `compose_backend!`, you only write the fast path for 
 
 ### Example A: Fixed-function 2D blitter (`DMA2D` / `PXP`) {#example-a-fixed-function-2d-blitter}
 
+Full-frame factories implement `FullFrameFactory<B>` (`type Renderer<'a>` and `make`) alongside `RendererFactory<B>`, delegating `present_frame` and `snapshot_frame` to `present_full_frame` and `snapshot_full_frame` (and inheriting the default no-op `visit_caches` hook when they hold no internal caches):
+
 ```rust
-use mirui::core::cache::InspectCaches;
 use mirui::render::{
-    DrawCommand, DrawRequest, PreparedDraw, RenderEngine, RenderError, RenderRoute, Renderer,
-    RendererFactory, SwRenderer, SwRendererFactory,
+    ActiveFlush, DrawCommand, DrawRequest, FramePaintContext, FullFrameFactory, PreparedDraw,
+    PresentError, PresentTimings, RenderEngine, RenderError, RenderRoute, Renderer,
+    RendererFactory, SwRenderer, SwRendererFactory, present_full_frame, snapshot_full_frame,
 };
 use mirui::surface::FramebufferAccess;
-use mirui::types::{Fixed, Viewport};
+use mirui::types::{Fixed, PhysicalRect, Viewport};
 use mirui_macros::compose_backend;
 
 #[derive(Default)]
@@ -611,9 +699,7 @@ pub struct Dma2dFactory {
     sw: SwRendererFactory,
 }
 
-impl InspectCaches for Dma2dFactory {}
-
-impl<B: FramebufferAccess> RendererFactory<B> for Dma2dFactory {
+impl<B: FramebufferAccess> FullFrameFactory<B> for Dma2dFactory {
     type Renderer<'a>
         = Dma2dHybrid<SwRenderer<'a>, Dma2dEngine>
     where
@@ -624,12 +710,39 @@ impl<B: FramebufferAccess> RendererFactory<B> for Dma2dFactory {
         let sw = self.sw.make(backend, transform);
         Dma2dHybrid::new(sw, Dma2dEngine::default())
     }
+}
+
+impl<B: FramebufferAccess> RendererFactory<B> for Dma2dFactory {
+    fn present_frame(
+        &mut self,
+        flush: ActiveFlush<'_, B>,
+        viewport: &Viewport,
+        plan: &mirui::ui::dirty::DirtyRegions,
+        physical: &[PhysicalRect],
+        clock_ns: Option<fn() -> u64>,
+        paint: &mut FramePaintContext<'_>,
+    ) -> Result<PresentTimings, PresentError> {
+        present_full_frame(self, flush, viewport, plan, physical, clock_ns, paint)
+    }
+
+    fn snapshot_frame<R>(
+        &mut self,
+        flush: ActiveFlush<'_, B>,
+        viewport: &Viewport,
+        plan: &mirui::ui::dirty::DirtyRegions,
+        area: PhysicalRect,
+        clock_ns: Option<fn() -> u64>,
+        paint: &mut FramePaintContext<'_>,
+        readback: impl FnOnce(&mut dyn Renderer, &Viewport) -> Result<R, RenderError>,
+    ) -> Result<(PresentTimings, Result<R, RenderError>), PresentError> {
+        snapshot_full_frame(self, flush, viewport, plan, area, clock_ns, paint, readback)
+    }
 
     fn mirror_buffers(
         &mut self,
         backend: &mut B,
         plan: &mirui::ui::dirty::DirtyRegions,
-        redraw: &[mirui::types::PhysicalRect],
+        redraw: &[PhysicalRect],
         transform: &Viewport,
     ) -> Result<(), RenderError> {
         self.sw.mirror_buffers(backend, plan, redraw, transform)
@@ -739,14 +852,12 @@ Pass the custom factory to `App::builder(surface).renderer(Dma2dFactory::default
 
 ### 1. Monotonic clock (`mirui::core::time::set_clock`) {#_1-monotonic-clock-mirui-core-time-set-clock}
 
-On `std`, `mirui` automatically anchors a monotonic clock on first read. On `no_std`, register a nanosecond clock function during board initialization and install a plugin that adds a `MonoClock` backed by the same function, so spring transitions, tweens, long-press gesture thresholds, and `#[timer]` schedules advance in real time:
+On `std`, `mirui` automatically anchors a monotonic clock on first read. On `no_std`, wire a nanosecond clock function directly during app construction with `App::builder(surface).clock(board_uptime_ns).build()`—which calls `mirui::core::time::set_clock` and installs `MonoClock` in one step—or package it as a reusable `Plugin`:
 
 ```rust
-use mirui::app::plugin::Plugin;
-use mirui::app::{App, RendererFactory};
+use mirui::app::plugin::{Plugin, PluginContext};
 use mirui::core::time;
 use mirui::ecs::MonoClock;
-use mirui::surface::Surface;
 
 fn board_uptime_ns() -> u64 {
     // Read hardware timer / DWT cycle counter / RTOS tick converted to nanoseconds:
@@ -755,15 +866,15 @@ fn board_uptime_ns() -> u64 {
 
 pub struct BoardClockPlugin;
 
-impl<B: Surface, F: RendererFactory<B>> Plugin<B, F> for BoardClockPlugin {
-    fn build(&mut self, app: &mut App<B, F>) {
+impl Plugin for BoardClockPlugin {
+    fn build(&mut self, app: &mut PluginContext<'_>) {
         time::set_clock(board_uptime_ns);
         app.add_resource(MonoClock::from_time_source());
     }
 }
 ```
 
-Install it with `app.add_plugin(BoardClockPlugin)`.
+Install the plugin with `app.add_plugin(BoardClockPlugin)` (or prefer the one-liner `App::builder(surface).clock(board_uptime_ns).build()`).
 
 ### 2. Tick-less sleep and low-power main loop (`wfi` & RTOS pacing) {#_2-tick-less-sleep-and-low-power-main-loop}
 

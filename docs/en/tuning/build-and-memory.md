@@ -35,6 +35,33 @@ Reserve `opt-level = 3` for:
 cargo build --lib --no-default-features --features quad-aa --target riscv32imc-unknown-none-elf
 ```
 
+### Micro-MCU DCE & Compact Memory Layout {#micro-mcu-dce}
+
+For tight Flash and SRAM envelopes (128–400 KiB SRAM, 256 KiB–1 MiB Flash), four built-in seams eliminate unused subsystems at link time without feature explosion:
+
+- **7-op `SwRasterizer` capability DCE**: `SwRasterizer` splits seven optional software operations—`projection`, `path`, `arc`, `gradient`, `transformed`, `blur`, and `sdf_font`—into static dispatch tables. Start from `SwRasterizer::BASIC` (solid and rounded rects, borders, pixel-aligned lines, axis-aligned blits, and bitmap coverage glyphs across all 5 pixel formats) and opt back in individually with `.with_path()`, `.with_arc()`, `.with_gradient()`, `.with_transformed()`, `.with_blur()`, `.with_sdf_font()`, or `.with_projective()` (or trim `AFFINE`/`PROJECTIVE` with `.without_*()`), then pass it to `App::builder(surface).rasterizer(...)`. Unselected tables fail closed with `RenderError::Unsupported` and are eliminated by LTO even across `dyn Renderer`.
+- **`StaticBitmapFont` + `ResolveFonts` typestate DCE**: wrap a Flash-resident `&'static StaticBitmapFont` (`A1` or `A4`, `O(1)` printable ASCII lookup + optional sorted `StaticSparseGlyph` binary search, `memory_bytes() == 0`) with `Font::from_static_bitmap(&FONT)` and supply it via `App::builder(surface).fonts(FontManager::new(MaxSize::Bytes(0), font))`. Because `AppBuilder` resolves fonts through the `ResolveFonts` typestate (`UseDefaultFonts` vs `ExplicitFonts`), passing explicit fonts prevents the embedded default MIRX font and MIRX font decoder from being linked.
+- **`TextEngine::SIMPLE`**: pass `.text_engine(TextEngine::SIMPLE)` on `AppBuilder` or `AppConfig` for single-scalar left-to-right text with zero Unicode lookup tables and zero shaping workspace storage; LTO strips the full Unicode, bidi, grapheme, and shaping tables (unsupported scripts/features fail closed with `TextLayoutError::UnsupportedCapability`).
+- **Flat `SnapshotTree` & 64-byte `SnapshotNode`**: retained layout stores active nodes contiguously in BFS level order inside `SnapshotTree` with a compile-time-verified **64-byte `SnapshotNode`**, validating `Style` in `World` via a deterministic 64-bit `style_hash` rather than duplicating `LayoutStyle` per node—keeping SRAM footprint small and L1/D-Cache locality tight during layout and damage passes.
+
+```rust,ignore
+use mirui::app::{App, AppConfig};
+use mirui::core::cache::MaxSize;
+use mirui::render::font::{Font, FontManager, StaticBitmapFont};
+use mirui::render::{SwQuality, SwRasterizer};
+use mirui::text::TextEngine;
+
+// Minimal MCU build: basic rects/blits/bitmap glyphs + arcs only, Flash bitmap font,
+// zero Unicode/shaping tables, and CRISP quality.
+let font = Font::from_static_bitmap(&MY_STATIC_A4_FONT);
+let app = App::builder(surface)
+    .rasterizer(SwRasterizer::BASIC.with_arc().with_quality(SwQuality::CRISP))
+    .fonts(FontManager::new(MaxSize::Bytes(0), font))
+    .text_engine(TextEngine::SIMPLE)
+    .config(AppConfig::mcu_standard())
+    .build();
+```
+
 ---
 
 ## 2. Placing Hot Functions in Executable RAM (IRAM / ITCM / `.ramfunc`) {#executable-ram}
@@ -77,7 +104,8 @@ Standard checklist when hitting a memory wall:
 ## 4. DMA and Dual-Core Display Flush Offload {#dma-and-multicore-flush}
 
 Rendering and panel transfer are independent pipelines:
-- **Single-core + DMA**: kick off asynchronous SPI/QSPI DMA inside `Surface::flush(area)` and wait for the previous transfer in the next frame's `begin_flush()`, avoiding busy waits while pixels stream to the panel;
+- **Zero-copy `PixelTransport` & `BandSurface`**: pair `BandSurface::ping_pong` (when a full framebuffer does not fit in SRAM) or `FramebufSurface::ping_pong` (Age-2 `BackbufferPersistence::DoubleBuffered`, avoiding inter-buffer mirror copies) with a [`PixelTransport`](../porting.md#band-surface-and-pixel-transport) so CPU rasterization of strip/frame `N + 1` overlaps hardware SPI/QSPI/LTDC DMA transfer of strip/frame `N`;
+- **Single-core + callback DMA**: kick off asynchronous SPI/QSPI DMA inside `Surface::flush(area)` and wait for the previous transfer in the next frame's `begin_flush()`, avoiding busy waits while pixels stream to the panel;
 - **Dual-core partitioning**: when both cores share the same external memory bus, splitting software rasterization across two cores rarely scales PSRAM throughput. The clean, lock-minimal split is **Core 0 dedicated to `mirui::App::try_step()` and Core 1 running LCD DMA flushes, touch I2C/SPI polling, networking, and sensor sampling**.
 
 ---

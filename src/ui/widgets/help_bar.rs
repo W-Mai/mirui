@@ -1,4 +1,4 @@
-//! Contextual keybinding hint bar reading [`KeymapState`](crate::input::event::keymap::KeymapState)
+//! Contextual keybinding hint bar reading [`KeymapState`]
 //! (and/or explicit [`HelpHint`] entries) to render compact footer shortcuts across GUI & TUI.
 
 use alloc::borrow::Cow;

@@ -31,7 +31,7 @@ pub enum TextEditKind {
     Other,
 }
 
-/// One undoable/redoable transaction stored in [`super::TextDocument`]'s [`UndoHistory`].
+/// One undoable/redoable transaction stored in [`super::TextDocument`]'s [`crate::core::history::UndoHistory`].
 ///
 /// Supports both single-cursor edits (with word-boundary typing/backspace coalescing) and
 /// multi-patch atomic transactions (multi-cursor edits, indent/outdent blocks, replace-all).

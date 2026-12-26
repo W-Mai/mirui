@@ -1,6 +1,6 @@
 # 音频系统与整数 PCM 混音 {#audio}
 
-可选的 `audio` 特性提供定容音频命令总线、静态乐谱、参数化单音以及纯整数 PCM 合成混音器（`AudioMixer<V>`），全程零浮点运算、零运行期堆分配。平台输出支持桌面 SDL2（`sdl-audio`）、WebAssembly Web Audio（`web-audio`），以及通过 `AudioSink` 对接嵌入式 MCU 的 I2S/DAC 调用方缓冲。
+可选的 `audio` 特性提供定容音频命令总线、静态乐谱、参数化单音以及纯整数 PCM 合成混音器（`AudioMixer<V>`），全程零浮点运算、零运行期堆分配。平台输出支持基于 `cpal` 的跨平台原生音频（`cpal-audio` / `CpalAudioSink` — CoreAudio、WASAPI、ALSA/JACK、AAudio）、桌面 SDL2（`sdl-audio`）、WebAssembly Web Audio（`web-audio`），以及通过 `AudioSink` 对接嵌入式 MCU 的 I2S/DAC 调用方缓冲。
 
 <MiruiSnippet recipe="audio-synth" label="AudioPlugin 与 Web Audio 合成器" file="recipes.rs" height="210px">
 
@@ -73,7 +73,8 @@ fn on_confirm(audio: res!(optional AudioHandle)) {
 
 | 目标平台 | Cargo 特性 | 输出端 |
 | --- | --- | --- |
-| **桌面端** | `sdl-audio` | `SdlAudioSink::new()` |
+| **桌面 / 移动端（原生）** | `cpal-audio`（`std`，非 WASM） | `CpalAudioSink::new()`（CoreAudio / WASAPI / ALSA / JACK / AAudio；16 声部 `AudioMixer<16>`，实时回调零堆分配） |
+| **桌面端（SDL2）** | `sdl-audio` | `SdlAudioSink::new()` |
 | **浏览器（WASM）** | `web-audio` | `WebAudioSink::new()`（首次交互自动解锁） |
 | **无头环境 / 测试** | `audio` | `SilentAudioSink::default()` |
 | **裸机 MCU** | `audio`（`no_std`） | 基于 `AudioMixer<8>` 实现自定义 `AudioSink` |

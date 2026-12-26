@@ -8,6 +8,7 @@ const zh = computed(() => lang.value === 'zh-CN');
 
 const OPTIONAL_FLAGS = [
   { id: 'quad-aa', en: 'quad-aa (3D AA)', zh: 'quad-aa（3D 抗锯齿）', descEn: 'Smooth edges on 3D quads', descZh: '3D 变换四边形边缘抗锯齿' },
+  { id: 'complex-scripts', en: 'Complex scripts', zh: '复杂文字整形', descEn: 'Arabic, Devanagari, and Thai shaping (default-on)', descZh: '阿拉伯语、天城文与泰语整形（默认开启）' },
   { id: 'audio', en: 'Audio PCM', zh: '音频合成', descEn: 'Zero-alloc AudioMixer + platform sink', descZh: '零分配整数 PCM 混音与平台输出' },
   { id: 'persistence', en: 'Persistence', zh: '状态持久化', descEn: '#[persist] + postcard snapshots', descZh: '#[persist] 与 postcard 快照落盘' },
   { id: 'perf', en: 'Perf tracing', zh: '性能追踪', descEn: 'Perfetto spans + backend probes', descZh: 'Perfetto 跨度与后端证据探针' },

@@ -99,6 +99,7 @@ const catalog = computed(() => [
       { en: 'Surface sizing', zh: '逻辑视口与缩放比', href: '/surface-sizing.html', code: 'size_control' },
       { en: 'Backend targets', zh: '各平台后端实现', href: '/backend-targets.html', code: 'Renderer' },
       { en: 'Backend fallback', zh: '混合后端与软件回退', href: '/backend-fallback.html', code: 'compose_backend!' },
+      { en: 'Terminal (TUI) backend', zh: '终端 (TUI) 后端', href: '/tui-backend.html', code: 'crossterm' },
       { en: 'Timing diagnostics', zh: '帧耗时剖析与追踪', href: '/timing-diagnostics.html', code: 'perf' },
       { en: 'Performance tuning', zh: '性能调优', href: '/tuning/', code: 'IRAM · Cache' },
       { en: 'Headless testing & simulation', zh: '无头测试与输入仿真', href: '/testing.html', code: 'SimTimeline' },

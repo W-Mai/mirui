@@ -1,4 +1,4 @@
-//! First-class soft-wrap layout ([`CodeWrap`], [`VisualRowMap`]) and bounded visible-line [`LineCache`].
+//! First-class soft-wrap layout ([`CodeWrap`], `VisualRowMap`) and bounded visible-line `LineCache`.
 
 pub(crate) mod cache;
 

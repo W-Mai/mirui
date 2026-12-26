@@ -52,7 +52,7 @@ _siitcm = LOADADDR(.itcm_text);
 ### 4. 并口 RGB / LTDC 格式与双缓冲镜像 {#cortex-m-ltdc}
 
 - 使用原生小端 `ColorFormat::RGB565`（16-bpp）或 `BGRA8888`/`RGBA8888`（对齐外设通道序），不要误用 SPI 专用的 `RGB565Swapped`；
-- 实现 `FramebufferAccess::all_buffers`（见[双缓冲扫描输出与自动脏区镜像](../porting.md#double-buffered-scanout-and-mirroring)），让框架只同步本帧脏区而非整屏拷贝。
+- 若希望省去双缓冲之间的镜像拷贝并实现零拷贝交替扫描，可用 `FramebufSurface::ping_pong` 搭配 `PixelTransport`（默认启用 `BackbufferPersistence::DoubleBuffered` Age-2 脏区并集重绘；缓冲按 `#[repr(align(32))]` 对齐，并在 `PixelTransport::start` 内对 `TransferFrame::regions` 或 `contiguous_row_band()` 执行 Clean D-Cache）。否则实现 `FramebufferAccess::all_buffers`（见[双缓冲扫描输出与自动脏区镜像](../porting.md#double-buffered-scanout-and-mirroring)），让框架只同步本帧脏区而非整屏拷贝。
 
 ---
 
@@ -62,8 +62,8 @@ _siitcm = LOADADDR(.itcm_text);
 
 ### 关键调优清单 {#compact-cortex-m-checklist}
 
-1. **构建与内存预算**：`opt-level = "s"` + `lto = "fat"` + `log-max-level-off` + `AppConfig::mcu_standard()`（纯 `no_std` 默认已走 2D `affine()`）；静态字体与图标用 `include_mirx!` / `path!` 常驻 Flash `.rodata`。
-2. **静态帧缓冲 + SPI DMA**：帧缓冲放 `#[repr(C, align(32))]` 静态 BSS，使用 `ColorFormat::RGB565Swapped` 零翻转直发 SPI DMA；在 `RP2040` 上尤其要注意 XIP QSPI Cache 只有 16 KiB，优先把最热像素循环放进 `.ramfunc`：
+1. **构建、DCE 裁切与内存预算**：`opt-level = "s"` + `lto = "fat"` + `log-max-level-off` + `AppConfig::mcu_standard()`（纯 `no_std` 默认已走 2D `affine()`）。在 Flash/SRAM 吃紧的型号上，组合 `SwRasterizer::BASIC`（仅用 `.with_*()` 打开所需能力）、通过 `AppBuilder::fonts(...)` 传入 `StaticBitmapFont`（利用 `ResolveFonts` 类型状态裁掉内置 MIRX 字体）与 `TextEngine::SIMPLE`（详见[紧凑型 MCU 链接期裁切](build-and-memory.md#micro-mcu-dce)）；静态字体与图标用 `include_mirx!` / `path!` 常驻 Flash `.rodata`。
+2. **条带渲染或静态帧缓冲 + SPI DMA**：若片上 SRAM 放不下整屏帧缓冲（例如 128–256 KiB MCU 驱动 `240×320` RGB565 需 `150 KiB`），改用 [`BandSurface::single` 或 `BandSurface::ping_pong`](../porting.md#band-surface-and-pixel-transport) 配 16–40 行条带缓冲（`7.5–18.8 KiB`）配合零拷贝 SPI DMA；若片上 SRAM 充足，则用 `FramebufSurface::from_buffer` 将帧缓冲放进 `#[repr(C, align(32))]` 静态 BSS，配合 `ColorFormat::RGB565Swapped` 零翻转直发 SPI DMA。在 `RP2040` 上尤其要注意 XIP QSPI Cache 只有 16 KiB，优先把最热像素循环放进 `.ramfunc`：
 
 ```txt
 .ramfunc : ALIGN(4)

@@ -66,7 +66,7 @@ pub(super) fn solid_alpha(opacity: u8, alpha: u8) -> Fixed {
 }
 
 /// Per-primitive software rasterization quality controls for [`SwRasterizer`] and
-/// [`SwRendererFactory`].
+/// [`crate::render::SwRendererFactory`].
 ///
 /// Defaults to [`Self::STANDARD`] (full anti-aliasing and sub-pixel sampling).
 /// Embedded targets can opt into [`Self::CRISP`] (pixel-snapped sprites/fills and 1×

@@ -6,11 +6,12 @@
 //! Reuses existing `mirui` core seams:
 //! - Binds [`TextDocument`] (`IndexedTextBuffer` by default for local documents; shared
 //!   `TextDocument` models allow split-view editing in [`super::SplitPane`]).
-//! - Integrates with [`ScrollConfig`] / [`ScrollOffset`] / [`super::Scrollbar`].
+//! - Integrates with [`crate::input::event::scroll::ScrollConfig`] /
+//!   [`crate::input::event::scroll::ScrollOffset`] / [`super::Scrollbar`].
 //! - Syncs [`crate::ui::text_input::TextInputCaret`] for OS IME, TUI `DECSCUSR` cursor shapes,
-//!   and [`super::Popover::caret`] autocomplete/hover overlays.
-//! - Supports first-class soft wrap ([`CodeWrap`]) via [`VisualRowMap`], bounded visible-line
-//!   [`LineCache`] (0 steady-state heap allocations), pluggable [`SyntaxHighlighter`] with 8
+//!   and [`super::Popover::at_caret`] autocomplete/hover overlays.
+//! - Supports first-class soft wrap ([`CodeWrap`]) via `VisualRowMap`, bounded visible-line
+//!   `LineCache` (0 steady-state heap allocations), pluggable [`SyntaxHighlighter`] with 8
 //!   zero-dependency built-in languages, [`CodeDiagnostic`] curly undercurls + gutter signs,
 //!   multi-cursor [`SelectionSet`], viewport search/replace, and [`CodeEditorCommand`] for modal
 //!   keymaps.
@@ -74,7 +75,7 @@ pub struct CodeEditor {
 }
 
 impl Clone for CodeEditor {
-    /// Clone the editor configuration with an independent [`EditorRuntime`] so cloned
+    /// Clone the editor configuration with an independent internal runtime so cloned
     /// components never alias each other's cursors, scroll, or `LineCache`.
     fn clone(&self) -> Self {
         let src = self.runtime.borrow();
