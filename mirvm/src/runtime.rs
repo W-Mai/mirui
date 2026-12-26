@@ -4973,10 +4973,7 @@ impl VmRuntime {
             Some(captures) => Some(self.capture_record(world, st, current, captures, fuel)?),
             None => (!arg_objects.is_empty()).then(CaptureRecord::default),
         }
-        .map(|mut record| {
-            record.arg_objects = arg_objects.into_boxed_slice();
-            Rc::new(record)
-        });
+        .map(|record| Rc::new(record.with_arg_objects(arg_objects)));
         let deferred = captures.is_some_and(|captures| captures.deferred);
         self.bind_event(
             world,
@@ -5039,11 +5036,19 @@ impl VmRuntime {
                 return Err(VmError::TypeMismatch);
             }
         }
-        Ok(CaptureRecord {
-            slots: values.into_boxed_slice(),
-            objects: objects.into_boxed_slice(),
-            arg_objects: Box::default(),
-        })
+        #[cfg(feature = "builtins")]
+        {
+            Ok(CaptureRecord {
+                slots: values.into_boxed_slice(),
+                objects: objects.into_boxed_slice(),
+                arg_objects: Box::default(),
+            })
+        }
+        #[cfg(not(feature = "builtins"))]
+        {
+            let _ = objects;
+            Ok(CaptureRecord::default())
+        }
     }
 
     #[inline(never)]
@@ -6703,12 +6708,33 @@ impl<B: Surface, F: RendererFactory<B>> MirvmAppExt for App<B, F> {
 /// binding lives, as a native closure keeps what it captured.
 #[derive(Default)]
 pub(crate) struct CaptureRecord {
+    #[cfg(feature = "builtins")]
     slots: Box<[Val]>,
+    #[cfg(feature = "builtins")]
     objects: Box<[(u8, Rc<dyn core::any::Any>)]>,
     /// Objects at installation arguments (`ExecContext::compose_args`).
+    #[cfg(feature = "builtins")]
     arg_objects: Box<[(u8, Rc<dyn core::any::Any>)]>,
 }
 
+impl CaptureRecord {
+    fn with_arg_objects(self, arg_objects: Vec<(u8, Rc<dyn core::any::Any>)>) -> Self {
+        #[cfg(feature = "builtins")]
+        {
+            Self {
+                arg_objects: arg_objects.into_boxed_slice(),
+                ..self
+            }
+        }
+        #[cfg(not(feature = "builtins"))]
+        {
+            let _ = arg_objects;
+            self
+        }
+    }
+}
+
+#[cfg(feature = "builtins")]
 impl CaptureRecord {
     /// Run `f` with the record's slots as arguments of `module`'s handler
     /// and `ctx` as its context, each kept object lent to it as a fresh

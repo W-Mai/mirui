@@ -112,9 +112,20 @@ pub mod quad_perf {
 
     #[inline]
     pub fn add_blit(dt: u64) {
+        // SAFETY: `quad_perf` counters are documented single-threaded profiling
+        // counters enabled only under the opt-in `perf` feature.
         unsafe {
             BLIT += dt;
             BLIT_COUNT += 1;
+        }
+    }
+
+    #[inline]
+    pub fn inc_blit_pixel_drawn() {
+        // SAFETY: `quad_perf` counters are documented single-threaded profiling
+        // counters enabled only under the opt-in `perf` feature.
+        unsafe {
+            BLIT_PIXELS_DRAWN += 1;
         }
     }
 }

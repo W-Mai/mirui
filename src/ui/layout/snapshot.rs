@@ -478,9 +478,37 @@ impl SnapshotTree {
         if root.is_leaf() {
             return 1;
         }
-        let mut count = 1usize;
-        for child_idx in root.child_indices() {
-            count += self.subtree_count(child_idx);
+        const INLINE: usize = 16;
+        let mut inline = [0u32; INLINE];
+        let mut inline_len = 1usize;
+        inline[0] = root_idx;
+        let mut overflow: Vec<u32> = Vec::new();
+        let mut count = 0usize;
+        while let Some(idx) = if let Some(v) = overflow.pop() {
+            Some(v)
+        } else if inline_len > 0 {
+            inline_len -= 1;
+            Some(inline[inline_len])
+        } else {
+            None
+        } {
+            let Some(node) = self.nodes.get(idx as usize) else {
+                continue;
+            };
+            count += 1;
+            for child_idx in node.child_indices() {
+                let Some(child) = self.nodes.get(child_idx as usize) else {
+                    continue;
+                };
+                if child.is_leaf() {
+                    count += 1;
+                } else if inline_len < INLINE {
+                    inline[inline_len] = child_idx;
+                    inline_len += 1;
+                } else {
+                    overflow.push(child_idx);
+                }
+            }
         }
         count
     }

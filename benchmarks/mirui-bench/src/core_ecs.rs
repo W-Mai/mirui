@@ -385,13 +385,18 @@ pub fn run_event_and_anim(
     app.compose(root, move |cx| {
         ui! {
             View (width: 0, height: 0) {
-                walk 0..8usize with _i {
-                    View (width: 0, height: 0) [PulseTarget] on PulseEvent::EVENT(on_pulse_event::callback(listener_model.clone()))
+                View (id: "pulse-target", width: 0, height: 0) [
+                    PulseTarget,
+                ] on PulseEvent::EVENT(on_pulse_event::callback(listener_model.clone()))
+                walk 1..8usize with _i {
+                    View (width: 0, height: 0) [
+                        PulseTarget,
+                    ] on PulseEvent::EVENT(on_pulse_event::callback(listener_model.clone()))
                 }
             }
         }
     });
-    if let Some((target, _)) = app.world.query::<PulseTarget>().iter().next() {
+    if let Some(target) = app.find_by_id("pulse-target") {
         counters.set_target(target);
     }
     for _ in 0..8 {

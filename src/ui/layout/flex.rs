@@ -243,7 +243,7 @@ pub(super) fn compute_compressible_width_leaf(
 /// to `(intrinsic_w, intrinsic_h)` is guaranteed to leave the parent's bounds
 /// unchanged, match `compute_layout` bit-for-bit, and (when `depends_w`) avoid
 /// width clamping that would invalidate the unconstrained measurement.
-#[cfg(any(test, kani))]
+#[cfg(test)]
 pub(crate) fn solve_fixed_box_intrinsic_leaf(
     parent: &LayoutNode,
     child_index: usize,

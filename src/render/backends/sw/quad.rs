@@ -357,9 +357,7 @@ fn blit_quad_edge_pixels(
                         let c = src.get_pixel(sx0 + sx, sy0 + sy);
                         if c.a != 0 {
                             #[cfg(feature = "perf")]
-                            unsafe {
-                                quad_perf::BLIT_PIXELS_DRAWN += 1;
-                            }
+                            quad_perf::inc_blit_pixel_drawn();
                             let alpha = if opa == 255 {
                                 c.a
                             } else {
@@ -469,9 +467,7 @@ fn blit_quad_interior_span(
             for dst_px in dst_row.chunks_exact_mut(2) {
                 if let Some((sx, sy)) = sample_affine_coords(bx, by, affine_mode, sw, sh) {
                     #[cfg(feature = "perf")]
-                    unsafe {
-                        quad_perf::BLIT_PIXELS_DRAWN += 1;
-                    }
+                    quad_perf::inc_blit_pixel_drawn();
                     let so = (sy0 + sy) as usize * src_stride + (sx0 + sx) as usize * 2;
                     dst_px[0] = src_bytes[so];
                     dst_px[1] = src_bytes[so + 1];
@@ -490,9 +486,7 @@ fn blit_quad_interior_span(
             for dst_px in dst_row.chunks_exact_mut(2) {
                 if let Some((sx, sy)) = sample_affine_coords(bx, by, affine_mode, sw, sh) {
                     #[cfg(feature = "perf")]
-                    unsafe {
-                        quad_perf::BLIT_PIXELS_DRAWN += 1;
-                    }
+                    quad_perf::inc_blit_pixel_drawn();
                     let so = (sy0 + sy) as usize * src_stride + (sx0 + sx) as usize * 2;
                     let raw = if swapped {
                         u16::from_be_bytes([src_bytes[so], src_bytes[so + 1]])
@@ -522,9 +516,7 @@ fn blit_quad_interior_span(
                     let a = src_bytes[so + 3];
                     if a != 0 {
                         #[cfg(feature = "perf")]
-                        unsafe {
-                            quad_perf::BLIT_PIXELS_DRAWN += 1;
-                        }
+                        quad_perf::inc_blit_pixel_drawn();
                         let eff_a = if opa == 255 {
                             a
                         } else {
@@ -558,9 +550,7 @@ fn blit_quad_interior_span(
                     let c = src.get_pixel(sx0 + sx, sy0 + sy);
                     if c.a != 0 {
                         #[cfg(feature = "perf")]
-                        unsafe {
-                            quad_perf::BLIT_PIXELS_DRAWN += 1;
-                        }
+                        quad_perf::inc_blit_pixel_drawn();
                         let eff_a = if opa == 255 {
                             c.a
                         } else {

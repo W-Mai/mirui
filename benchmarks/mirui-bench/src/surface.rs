@@ -632,6 +632,8 @@ impl<'a> RenderEngine<SwRenderer<'a>> for BenchPixelEngine {
                     }
                     let first_base = (y0 as usize) * stride;
                     let first_row = &mut buf[first_base + x0_b..first_base + x1_b];
+                    // SAFETY: `u16` has no invalid bit patterns and `first_row` is
+                    // exclusively borrowed; non-empty `head`/`tail` bail before any write.
                     let (head, mid, tail) = unsafe { first_row.align_to_mut::<u16>() };
                     if !head.is_empty()
                         || !tail.is_empty()
@@ -642,8 +644,16 @@ impl<'a> RenderEngine<SwRenderer<'a>> for BenchPixelEngine {
                     for y in (y0 + 1)..y1 {
                         let row_base = (y as usize) * stride;
                         let row = &mut buf[row_base + x0_b..row_base + x1_b];
-                        let (_, mid, _) = unsafe { row.align_to_mut::<u16>() };
-                        let _ = accel.blend_solid_rgb565(mid, pixel, effective_opa);
+                        // SAFETY: `u16` has no invalid bit patterns and `row` is
+                        // exclusively borrowed; any non-empty edge or declined call
+                        // falls back to byte-pair RGB565Swapped blending.
+                        let (head, mid, tail) = unsafe { row.align_to_mut::<u16>() };
+                        if !head.is_empty()
+                            || !tail.is_empty()
+                            || !accel.blend_solid_rgb565(mid, pixel, effective_opa)
+                        {
+                            blend_solid_rgb565_swapped_bytes(row, color, effective_opa);
+                        }
                     }
                     return Ok(());
                 }
@@ -959,6 +969,24 @@ impl<B: FramebufferAccess + BandAccess> RendererFactory<B> for BenchRendererFact
     fn trim_memory(&mut self) {
         <SwRendererFactory as RendererFactory<B>>::trim_memory(&mut self.sw);
         <SwBandRendererFactory as RendererFactory<B>>::trim_memory(&mut self.sw_band);
+    }
+}
+
+fn blend_solid_rgb565_swapped_bytes(row: &mut [u8], color: &mirui::types::Color, alpha: u8) {
+    for px in row.chunks_exact_mut(2) {
+        let raw = u16::from_be_bytes([px[0], px[1]]);
+        let r5 = (raw >> 11) as u8;
+        let g6 = ((raw >> 5) & 0x3F) as u8;
+        let b5 = (raw & 0x1F) as u8;
+        let dst = mirui::types::Color::rgb(
+            (r5 << 3) | (r5 >> 2),
+            (g6 << 2) | (g6 >> 4),
+            (b5 << 3) | (b5 >> 2),
+        );
+        let blended = mirui::render::texture::blend_straight_source_over(color, &dst, alpha);
+        let packed = ColorFormat::RGB565Swapped.pack(&blended).to_le_bytes();
+        px[0] = packed[0];
+        px[1] = packed[1];
     }
 }
 

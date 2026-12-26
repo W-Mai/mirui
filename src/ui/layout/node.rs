@@ -384,7 +384,7 @@ impl LayoutNode {
         }
     }
 
-    #[cfg(any(test, kani))]
+    #[cfg(test)]
     pub(crate) fn set_intrinsic_size(&mut self, width: Fixed, height: Fixed) {
         self.intrinsic_width = width;
         self.intrinsic_height = height;

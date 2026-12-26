@@ -86,28 +86,112 @@ pub(crate) fn compute_snapshot_subtree(
 
 fn measure_snapshot_subtree(
     nodes: &mut [SnapshotNode],
-    idx: usize,
+    root: usize,
     styles: &impl StyleLookup,
     reset_wrap_hints: bool,
 ) {
-    let range = nodes[idx].child_range();
-    for child_idx in range {
-        measure_snapshot_subtree(nodes, child_idx, styles, reset_wrap_hints);
+    #[derive(Clone, Copy)]
+    struct Frame {
+        idx: usize,
+        next_child: u32,
+        end_child: u32,
     }
-    measure_snapshot_node(nodes, idx, styles, reset_wrap_hints);
+    const INLINE: usize = 16;
+    let first = &nodes[root];
+    let mut inline = [Frame {
+        idx: root,
+        next_child: first.first_child,
+        end_child: first.first_child + u32::from(first.child_count),
+    }; INLINE];
+    let mut inline_len = 1usize;
+    let mut overflow: alloc::vec::Vec<Frame> = alloc::vec::Vec::new();
+
+    loop {
+        let top = if let Some(frame) = overflow.last_mut() {
+            frame
+        } else if inline_len > 0 {
+            &mut inline[inline_len - 1]
+        } else {
+            break;
+        };
+        if top.next_child < top.end_child {
+            let child_idx = top.next_child as usize;
+            top.next_child += 1;
+            let child = &nodes[child_idx];
+            if child.is_leaf() {
+                measure_snapshot_node(nodes, child_idx, styles, reset_wrap_hints);
+            } else {
+                let frame = Frame {
+                    idx: child_idx,
+                    next_child: child.first_child,
+                    end_child: child.first_child + u32::from(child.child_count),
+                };
+                if inline_len < INLINE {
+                    inline[inline_len] = frame;
+                    inline_len += 1;
+                } else {
+                    overflow.push(frame);
+                }
+            }
+        } else {
+            let idx = top.idx;
+            if !overflow.is_empty() {
+                overflow.pop();
+            } else {
+                inline_len -= 1;
+            }
+            measure_snapshot_node(nodes, idx, styles, reset_wrap_hints);
+        }
+    }
 }
 
 fn compute_snapshot_subtree_children(
     nodes: &mut [SnapshotNode],
-    idx: usize,
+    root: usize,
     styles: &impl StyleLookup,
     resolve_self: bool,
 ) -> bool {
-    let mut wrap_changed = layout_snapshot_children(nodes, idx, styles, resolve_self);
-    let range = nodes[idx].child_range();
-    for child_idx in range {
+    let mut wrap_changed = layout_snapshot_children(nodes, root, styles, resolve_self);
+    let root_range = nodes[root].child_range();
+    if root_range.is_empty() {
+        return wrap_changed;
+    }
+
+    const INLINE: usize = 16;
+    let mut inline = [0usize; INLINE];
+    let mut inline_len = 0usize;
+    let mut overflow: alloc::vec::Vec<usize> = alloc::vec::Vec::new();
+
+    for child_idx in root_range.rev() {
         if !nodes[child_idx].is_leaf() {
-            wrap_changed |= compute_snapshot_subtree_children(nodes, child_idx, styles, false);
+            if inline_len < INLINE {
+                inline[inline_len] = child_idx;
+                inline_len += 1;
+            } else {
+                overflow.push(child_idx);
+            }
+        }
+    }
+
+    while let Some(idx) = if let Some(v) = overflow.pop() {
+        Some(v)
+    } else if inline_len > 0 {
+        inline_len -= 1;
+        Some(inline[inline_len])
+    } else {
+        None
+    } {
+        wrap_changed |= layout_snapshot_children(nodes, idx, styles, false);
+        let range = nodes[idx].child_range();
+        for child_idx in range.rev() {
+            if !nodes[child_idx].is_leaf() {
+                if inline_len < INLINE {
+                    inline[inline_len] = child_idx;
+                    inline_len += 1;
+                } else {
+                    overflow.push(child_idx);
+                }
+            }
         }
     }
     wrap_changed

@@ -935,7 +935,6 @@ impl SwScratch {
             .get_or_insert_with(|| alloc::boxed::Box::new(SwPathScratch::new()))
     }
 
-    #[cfg_attr(not(test), allow(dead_code))]
     pub(super) fn clip_mut(&mut self) -> &mut SwClipScratch {
         self.clip
             .get_or_insert_with(|| alloc::boxed::Box::new(SwClipScratch::new()))
@@ -974,7 +973,6 @@ impl SwScratch {
         }
     }
 
-    #[allow(dead_code)]
     pub(crate) fn set_clip_mask_reserve_hint(&mut self, pixels: usize) {
         if pixels == 0 {
             if let Some(clip) = self.clip.as_deref_mut() {

@@ -391,6 +391,20 @@ struct PaintFrameState {
     flags: u8,
 }
 
+impl PaintFrameState {
+    const EMPTY: Self = Self {
+        child_clip: Rect::ZERO,
+        scroll_x: Fixed::ZERO,
+        scroll_y: Fixed::ZERO,
+        node_idx: 0,
+        child_cursor: 0,
+        deferred_pos: u32::MAX,
+        deferred_idx: 0,
+        opacity: 255,
+        flags: 0,
+    };
+}
+
 struct InlineStack<T: Copy, const N: usize> {
     inline: [T; N],
     len: usize,
@@ -438,6 +452,28 @@ impl<T: Copy, const N: usize> InlineStack<T, N> {
             None
         }
     }
+
+    #[inline]
+    fn last(&self) -> Option<&T> {
+        if let Some(value) = self.overflow.last() {
+            Some(value)
+        } else if self.len > 0 {
+            Some(&self.inline[self.len - 1])
+        } else {
+            None
+        }
+    }
+
+    #[inline]
+    fn last_mut(&mut self) -> Option<&mut T> {
+        if let Some(value) = self.overflow.last_mut() {
+            Some(value)
+        } else if self.len > 0 {
+            Some(&mut self.inline[self.len - 1])
+        } else {
+            None
+        }
+    }
 }
 
 /// Reusable scratch buffers for iterative tree painting.
@@ -445,8 +481,11 @@ impl<T: Copy, const N: usize> InlineStack<T, N> {
 /// Stored on [`crate::app::App`] so the paint walker keeps its call stack
 /// bounded (`O(1)` stack depth) while reusing retained capacity across frames
 /// with zero steady-state allocations and releasing it on memory warnings.
+/// Keeping the first 8 tree frames inline also keeps standalone
+/// [`render`] / [`render_region`] and offscreen capture walks allocation-free
+/// on normal trees even immediately after [`Self::trim_memory`].
 pub(crate) struct PaintWalkScratch {
-    frames: Vec<PaintFrameState>,
+    frames: InlineStack<PaintFrameState, 8>,
     transforms: InlineStack<Transform, 2>,
     transforms_3d: Vec<Transform3D>,
     typography: InlineStack<Option<StaticTypography>, 4>,
@@ -456,7 +495,7 @@ pub(crate) struct PaintWalkScratch {
 impl PaintWalkScratch {
     pub(crate) const fn new() -> Self {
         Self {
-            frames: Vec::new(),
+            frames: InlineStack::new(PaintFrameState::EMPTY),
             transforms: InlineStack::new(Transform::IDENTITY),
             transforms_3d: Vec::new(),
             typography: InlineStack::new(None),
@@ -474,7 +513,7 @@ impl PaintWalkScratch {
     }
 
     pub(crate) fn trim_memory(&mut self) {
-        self.frames = Vec::new();
+        self.frames.trim_memory();
         self.transforms.trim_memory();
         self.transforms_3d = Vec::new();
         self.typography.trim_memory();

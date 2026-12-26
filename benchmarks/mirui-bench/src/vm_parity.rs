@@ -8,7 +8,7 @@
 use alloc::vec;
 
 use mirvm::Module;
-use mirvm::runtime::{MirvmAppExt, VmRuntime};
+use mirvm::runtime::MirvmAppExt;
 use mirvm::val::Val;
 
 use crate::cap_graphics::build_bench_app;
@@ -87,8 +87,7 @@ pub fn run_vm_parity_vector_paths(config: RunConfig, capture_snapshot: bool) -> 
         &vm_collector,
         false,
         move |app, frame| {
-            VmRuntime::call_named(
-                &mut app.world,
+            app.call_module_fn(
                 mod_id,
                 "VectorParityState::advance",
                 &[Val::i32(frame as i32)],
@@ -168,8 +167,7 @@ pub fn run_vm_parity_orbit_cockpit(config: RunConfig, capture_snapshot: bool) ->
         &vm_collector,
         false,
         move |app, frame| {
-            VmRuntime::call_named(
-                &mut app.world,
+            app.call_module_fn(
                 mod_id,
                 "OrbitParityState::advance",
                 &[Val::i32(frame as i32)],

@@ -1073,8 +1073,8 @@ fn radial_cov(d2: u64, r_raw: i32, r_solid_sq: u64, r_aa_sq: u64, inv_2r: u32) -
     } else if d2 >= r_aa_sq {
         0
     } else if inv_2r != 0 {
-        let diff = (r_aa_sq - d2) as u32;
-        ((((diff as u64) * (inv_2r as u64)) >> 32) as i32).min(256)
+        let diff = r_aa_sq - d2;
+        (((diff * u64::from(inv_2r)) >> 32) as i32).min(256)
     } else {
         let dist = (d2 as u32).isqrt() as i32;
         (r_raw + 128 - dist).clamp(0, 256)

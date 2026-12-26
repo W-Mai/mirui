@@ -22,7 +22,7 @@ exclude = [
     "!docs/en/navigation.md",
     "!docs/en/text-editing.md",
     "platform/**",
-    "proofs/**",
+    "proofs/verus/**",
     "scripts/**",
     "tests/**",
     "README.zh-CN.md",

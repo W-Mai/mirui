@@ -6,7 +6,6 @@ use crate::types::{Dimension, Fixed, Rect};
 use crate::ui::layout::{LayoutNode, LayoutStyle, ResolvedStyle, flex};
 
 struct SingleStyle {
-    entity: Entity,
     style: LayoutStyle,
 }
 
@@ -170,10 +169,7 @@ fn proof_solve_scope_apply_matches_layout_absolute_leaf_bit_exact() {
     nodes.push(root_node);
     nodes.push(abs_node);
     let mut fast_tree = ManuallyDrop::new(SnapshotTree::from_nodes(nodes));
-    let lookup = SingleStyle {
-        entity: target,
-        style: next_abs,
-    };
+    let lookup = SingleStyle { style: next_abs };
 
     let mut scope = SolveScope::Unchanged;
     scope.observe(fast_tree.node(1), &next_abs, true);
