@@ -34,7 +34,7 @@ fn default_inline_document_and_selection_require_no_allocation() {
     assert_eq!(
         tracked_allocations(|| {
             let mut editor = TextEditing::default().with_text("A中🙂").unwrap();
-            assert_eq!(editor.capacity(), 32);
+            assert_eq!(editor.capacity(), Some(32));
             assert_eq!(editor.len(), 8);
             assert!(!editor.is_empty());
             editor.read(|text| assert_eq!(text, "A中🙂"));
@@ -153,7 +153,7 @@ fn owned_document_projection_uses_the_registered_source_without_copying_content(
         .unwrap()
         .with_text("nested")
         .unwrap();
-    assert_eq!(form.document().capacity(), 128);
+    assert_eq!(form.document().capacity(), Some(128));
     assert_eq!(editor.cursor(), 6);
     assert!(editor.local.is_none());
     form.clear();

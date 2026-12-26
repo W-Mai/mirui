@@ -78,7 +78,7 @@ impl ModelTreeController {
                 }
                 InspectedValue::TextDocument { text, capacity, .. } => {
                     mix_bytes(h, text.as_bytes());
-                    mix_u64(h, *capacity as u64);
+                    mix_u64(h, capacity.map_or(u64::MAX, |c| c as u64));
                 }
                 InspectedValue::Option { is_some, value, .. } => {
                     mix_u64(h, u64::from(*is_some));

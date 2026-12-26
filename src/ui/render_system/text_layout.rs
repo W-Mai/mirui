@@ -181,6 +181,7 @@ fn update_in_place_text(
     };
     let content = text.resolve(world.resource());
     let metrics = fonts.metrics();
+    let space_advance = fonts.space_advance();
     let language = text
         .paragraph()
         .language
@@ -196,7 +197,7 @@ fn update_in_place_text(
         super::local_layout_tests::record_text_preparation(true);
         let unconstrained = text
             .paragraph()
-            .layout_request(&content, metrics, None)
+            .layout_request(&content, metrics, space_advance, None)
             .with_needs_carets(needs_carets);
         let (measured, staged_slot) = storage
             .layouts
@@ -240,7 +241,7 @@ fn update_in_place_text(
         super::local_layout_tests::record_text_preparation(false);
         let constrained = text
             .paragraph()
-            .layout_request(&content, metrics, Some(content_width))
+            .layout_request(&content, metrics, space_advance, Some(content_width))
             .with_needs_carets(needs_carets);
         let handle = storage
             .layouts
@@ -289,7 +290,7 @@ fn update_in_place_text(
         super::local_layout_tests::record_text_preparation(false);
         let constrained = text
             .paragraph()
-            .layout_request(&content, metrics, Some(content_width))
+            .layout_request(&content, metrics, space_advance, Some(content_width))
             .with_needs_carets(needs_carets);
         let handle = storage
             .layouts
@@ -397,12 +398,14 @@ fn layout_text(
     };
     let content = text.resolve(world.resource());
     let metrics = fonts.metrics();
+    let space_advance = fonts.space_advance();
     let text_path = world.get::<crate::text::TextPath>(entity).copied();
     let request = text
         .paragraph()
         .layout_request(
             &content,
             metrics,
+            space_advance,
             text_path.is_none().then_some(content_width),
         )
         .with_needs_carets(needs_carets);
@@ -836,10 +839,11 @@ fn measure_text(
     };
     let content = text.resolve(world.resource());
     let metrics = fonts.metrics();
+    let space_advance = fonts.space_advance();
     let text_path = world.get::<crate::text::TextPath>(entity).copied();
     let request = text
         .paragraph()
-        .layout_request(&content, metrics, None)
+        .layout_request(&content, metrics, space_advance, None)
         .with_needs_carets(cache.is_requested(entity));
     let language = text
         .paragraph()

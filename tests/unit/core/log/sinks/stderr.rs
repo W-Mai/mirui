@@ -17,3 +17,26 @@ fn stderr_output_does_not_allocate() {
     });
     assert_eq!(allocations, 0);
 }
+
+#[test]
+fn suppress_guard_is_reentrant_and_restores_on_drop() {
+    let sink = StderrSink::warn();
+    assert!(!StderrSink::is_suppressed());
+    assert!(sink.enabled(Level::Warn, "mirui::test"));
+
+    let outer = StderrSink::suppress();
+    assert!(StderrSink::is_suppressed());
+    assert!(!sink.enabled(Level::Error, "mirui::test"));
+
+    {
+        let _inner = StderrSink::suppress();
+        assert!(StderrSink::is_suppressed());
+    }
+    // Outer guard still holds suppression after inner drops.
+    assert!(StderrSink::is_suppressed());
+    assert!(!sink.enabled(Level::Warn, "mirui::test"));
+
+    drop(outer);
+    assert!(!StderrSink::is_suppressed());
+    assert!(sink.enabled(Level::Warn, "mirui::test"));
+}

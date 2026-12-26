@@ -35,7 +35,12 @@ impl Notes {
     }
 
     pub fn publish(&mut self) {
-        if !self.search.is_empty() && self.search.read(|text| self.title.set_text(text)).is_err() {
+        if !self.search.is_empty()
+            && self
+                .search
+                .read_str(|text| self.title.set_text(text))
+                .is_err()
+        {
             self.failures += 10;
         }
         if self.search.set_text("").is_err() {
@@ -60,7 +65,7 @@ pub struct Probed;
 #[event]
 fn probe(rows: query!(mut TextEditing; with Probed;), state: model!(Notes)) {
     for mut editor in rows {
-        state.record(editor.read(|text| text.len()) as u32);
+        state.record(editor.read_str(|text| text.len()) as u32);
         if editor.set_text("Probed").is_err() {
             state.record(0);
         }

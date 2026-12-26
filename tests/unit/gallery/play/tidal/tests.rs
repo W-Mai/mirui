@@ -163,11 +163,11 @@ fn preview_is_pure_and_adjacency_is_cardinal() {
     assert!(model.valid(13));
     assert!(!model.valid(14));
     let before_state = model.state;
-    let before_history_len = model.history.len;
+    let before_history_len = model.history.len();
     let preview = model.preview(13, 0).expect("legal preview");
     assert_eq!(preview.terrain, model.terrain(13));
     assert_eq!(model.state, before_state);
-    assert_eq!(model.history.len, before_history_len);
+    assert_eq!(model.history.len(), before_history_len);
 }
 
 #[test]

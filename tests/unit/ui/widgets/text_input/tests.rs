@@ -658,7 +658,7 @@ fn text_of(world: &World, entity: Entity) -> alloc::string::String {
     world
         .get::<TextEditing>(entity)
         .unwrap()
-        .read(alloc::string::ToString::to_string)
+        .read(|text| alloc::string::ToString::to_string(&text))
 }
 
 /// Presses a key on the input; whether the input took it.
@@ -1147,7 +1147,7 @@ fn builder_installs_appearance_and_document_and_preserves_explicit_capability() 
     assert!(app.world.has::<crate::ui::Style>(entity));
     assert_eq!(app.world.get::<Placeholder>(entity).unwrap().0, "hint");
     let editor = app.world.get::<TextEditing>(entity).unwrap();
-    assert_eq!(editor.capacity(), 32);
+    assert_eq!(editor.capacity(), Some(32));
     editor.read(|text| assert_eq!(text, "shared"));
 }
 
@@ -1165,4 +1165,63 @@ fn bare_appearance_attachment_installs_the_editing_capability() {
             .has::<crate::input::event::focus::Focusable>(entity)
     );
     assert!(app.world.get::<Placeholder>(entity).is_none());
+}
+
+#[test]
+fn tab_size_spaces_aligns_tabs_and_carets_to_tab_stops() {
+    use crate::ui::widgets::{TabKey, TabSize};
+
+    let mut app = crate::app::App::headless(200, 48);
+    let root = app.spawn_root().id();
+    let entity = app.compose(root, |cx| {
+        cx.spawn(
+            TextInput::build()
+                .tab_key(TabKey::Insert)
+                .tab_size(TabSize::spaces(4)),
+        )
+    });
+    app.world
+        .get_mut::<TextEditing>(entity)
+        .unwrap()
+        .set_text("a\tb")
+        .unwrap();
+    app.world
+        .resource_mut::<crate::input::event::focus::FocusState>()
+        .unwrap()
+        .focused = Some(entity);
+    app.tick();
+    app.render().unwrap();
+    let caret_end = super::super::text_editing::geometry::caret_rect(&app.world, entity)
+        .expect("caret rect available after render");
+
+    // Compare against unexpanded single-space advance (TabSize::None): TabSize::spaces(4)
+    // aligns `\t` after 1 char to column 4 (strictly wider than unexpanded).
+    let mut app_no_tab = crate::app::App::headless(200, 48);
+    let root2 = app_no_tab.spawn_root().id();
+    let entity2 = app_no_tab.compose(root2, |cx| {
+        cx.spawn(TextInput::build().tab_key(TabKey::Insert))
+    });
+    app_no_tab
+        .world
+        .get_mut::<TextEditing>(entity2)
+        .unwrap()
+        .set_text("a\tb")
+        .unwrap();
+    app_no_tab
+        .world
+        .resource_mut::<crate::input::event::focus::FocusState>()
+        .unwrap()
+        .focused = Some(entity2);
+    app_no_tab.tick();
+    app_no_tab.render().unwrap();
+    let caret_end_no_tab =
+        super::super::text_editing::geometry::caret_rect(&app_no_tab.world, entity2)
+            .expect("caret rect available after render");
+
+    assert!(
+        caret_end.x > caret_end_no_tab.x,
+        "expected TabSize::spaces(4) caret x ({:?}) > TabSize::None caret x ({:?})",
+        caret_end.x,
+        caret_end_no_tab.x
+    );
 }

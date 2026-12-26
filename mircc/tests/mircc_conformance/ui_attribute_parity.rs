@@ -121,7 +121,7 @@ fn capacities_reserve_bounded_buffers() {
         .world
         .get::<TextEditing>(entity(&app.world, "input"))
         .unwrap();
-    assert_eq!(editing.capacity(), 8);
+    assert_eq!(editing.capacity(), Some(8));
     assert_eq!(editing.preedit_capacity(), 5);
 }
 

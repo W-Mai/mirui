@@ -15,5 +15,5 @@ fn prepare(text: &str) -> TextDocument {
 
 fn probe() -> i32 {
     let d = prepare("Draft");
-    d.len() as i32 + d.capacity() as i32 * 100 + d.revision() as i32 * 1000
+    d.len() as i32 + d.capacity().unwrap_or(0) as i32 * 100 + d.revision() as i32 * 1000
 }

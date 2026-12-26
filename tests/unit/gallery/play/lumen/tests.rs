@@ -298,7 +298,7 @@ fn undo_is_bounded_to_the_latest_thirty_two_actions() {
     for _ in 0..100 {
         model.rotate(0);
     }
-    assert_eq!(model.history_len, 32);
+    assert_eq!(model.history.len(), 32);
     for _ in 0..32 {
         assert_ne!(model.undo(), ChangeSet::NONE);
     }

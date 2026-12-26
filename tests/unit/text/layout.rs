@@ -58,6 +58,7 @@ fn request<'a>(text: &'a str, width: i32) -> TextLayoutRequest<'a> {
         alignment: Alignment::Start,
         overflow: Overflow::Clip,
         spacing: TextSpacing::default(),
+        tab_stops: textflow::TabStops::None,
         features: &[],
         line_widths: None,
         shaping: ShapingPolicy::Auto,
@@ -909,6 +910,7 @@ fn tail_retirement_truncates_outputs_in_place_and_preserves_direct_staged_promot
         alignment: Alignment::Start,
         overflow: Overflow::Clip,
         spacing: TextSpacing::default(),
+        tab_stops: textflow::TabStops::None,
         features: &[],
         shaping: ShapingPolicy::Auto,
         language: None,
@@ -1076,6 +1078,13 @@ fn simple_engine_fails_closed_for_unsupported_capabilities() {
     with_line_widths.line_widths = Some(&widths);
     assert_eq!(
         cache.layout_with_sources(with_line_widths, &sources),
+        Err(TextLayoutError::UnsupportedCapability)
+    );
+
+    let mut with_tab_stops = request("a\tb", i32::MAX);
+    with_tab_stops.tab_stops = textflow::TabStops::uniform(4 * 256);
+    assert_eq!(
+        cache.layout_with_sources(with_tab_stops, &sources),
         Err(TextLayoutError::UnsupportedCapability)
     );
 

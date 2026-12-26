@@ -186,7 +186,7 @@ pub enum InspectedValue {
     TextDocument {
         text: String,
         len: usize,
-        capacity: usize,
+        capacity: Option<usize>,
     },
     Option {
         is_some: bool,

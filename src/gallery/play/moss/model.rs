@@ -46,43 +46,6 @@ impl Snapshot {
     };
 }
 
-#[derive(Clone, Copy, Debug)]
-struct History {
-    entries: [Snapshot; HISTORY_CAPACITY],
-    start: u8,
-    len: u8,
-}
-
-impl History {
-    const fn new() -> Self {
-        Self {
-            entries: [Snapshot::EMPTY; HISTORY_CAPACITY],
-            start: 0,
-            len: 0,
-        }
-    }
-
-    fn push(&mut self, snapshot: Snapshot) {
-        if usize::from(self.len) == HISTORY_CAPACITY {
-            self.entries[usize::from(self.start)] = snapshot;
-            self.start = (self.start + 1) % HISTORY_CAPACITY as u8;
-        } else {
-            let index = (self.start + self.len) % HISTORY_CAPACITY as u8;
-            self.entries[usize::from(index)] = snapshot;
-            self.len += 1;
-        }
-    }
-
-    fn pop(&mut self) -> Option<Snapshot> {
-        if self.len == 0 {
-            return None;
-        }
-        self.len -= 1;
-        let index = (self.start + self.len) % HISTORY_CAPACITY as u8;
-        Some(self.entries[usize::from(index)])
-    }
-}
-
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum MossTool {
     Plant,
@@ -113,7 +76,7 @@ struct PaintTransaction {
 pub(crate) struct MossModel {
     cells: MossCells,
     previous: MossCells,
-    history: History,
+    history: crate::core::history::InlineHistory<Snapshot, HISTORY_CAPACITY>,
     transaction: Option<PaintTransaction>,
     live_count: u16,
     generation: u32,
@@ -132,7 +95,7 @@ impl Default for MossModel {
         Self {
             cells,
             previous: MossCells::EMPTY,
-            history: History::new(),
+            history: crate::core::history::InlineHistory::new(Snapshot::EMPTY),
             transaction: None,
             live_count: cells.live_count(),
             generation: 0,
@@ -158,7 +121,7 @@ impl MossModel {
 
     #[cfg(test)]
     pub(crate) const fn history_len(&self) -> u8 {
-        self.history.len
+        self.history.len() as u8
     }
 
     /// A drag is painting and not committed yet.
@@ -328,7 +291,7 @@ impl MossModel {
 
     #[observe]
     pub(crate) fn can_undo(&self) -> bool {
-        self.history.len > 0
+        self.history.can_undo()
     }
 
     #[observe]
@@ -560,7 +523,7 @@ impl MossModel {
         let cancelled = self.end_stroke(true);
         self.running = false;
         self.elapsed_ms = 0;
-        let Some(snapshot) = self.history.pop() else {
+        let Some(snapshot) = self.history.pop_undo() else {
             return cancelled;
         };
         self.restore(snapshot);

@@ -73,6 +73,60 @@ pub enum ShapingPolicy {
     Simple,
 }
 
+/// Paragraph tab-stop unit (UI layer; converted to `textflow::TabStops` during layout).
+#[mirui::native]
+#[derive(Clone, Copy, Debug, Default, Eq, Hash, PartialEq)]
+pub enum TabSize {
+    #[default]
+    None,
+    /// Uniform stops every `n` space-widths (works identically on 16px GUI monospace AND 1x1 TUI).
+    Spaces(core::num::NonZeroU8),
+    /// Uniform stops every `Fixed` logical units.
+    Px(Fixed),
+}
+
+#[mirui::native]
+impl TabSize {
+    /// Uniform tab stops every `count` space-widths (`0` yields [`TabSize::None`]).
+    #[must_use]
+    pub const fn spaces(count: u8) -> Self {
+        match core::num::NonZeroU8::new(count) {
+            Some(n) => Self::Spaces(n),
+            None => Self::None,
+        }
+    }
+
+    /// Uniform tab stops every `width` logical units (`<= 0` yields [`TabSize::None`]).
+    #[must_use]
+    pub const fn px(width: i32) -> Self {
+        if width <= 0 {
+            Self::None
+        } else {
+            Self::Px(Fixed::from_int(width))
+        }
+    }
+
+    pub(crate) fn resolve(self, space_advance: Fixed) -> textflow::TabStops {
+        match self {
+            Self::None => textflow::TabStops::None,
+            Self::Spaces(count) => {
+                let step = crate::types::fixed::to_textflow(space_advance)
+                    .max(0)
+                    .saturating_mul(i32::from(count.get()));
+                textflow::TabStops::uniform(step as usize)
+            }
+            Self::Px(width) => {
+                let step = crate::types::fixed::to_textflow(width);
+                if step > 0 {
+                    textflow::TabStops::uniform(step as usize)
+                } else {
+                    textflow::TabStops::None
+                }
+            }
+        }
+    }
+}
+
 #[mirui::native(opaque)]
 #[derive(Clone, Debug, Eq, Hash, PartialEq)]
 pub struct LanguageTag(Box<Cow<'static, str>>);
@@ -188,6 +242,7 @@ pub struct ParagraphStyle {
     pub line_height: Option<Fixed>,
     pub letter_spacing: Fixed,
     pub word_spacing: Fixed,
+    pub tab_size: TabSize,
     pub direction: TextDirection,
     pub language: Option<LanguageTag>,
     pub shaping: ShapingPolicy,
@@ -214,6 +269,7 @@ impl ParagraphStyle {
             line_height: None,
             letter_spacing: Fixed::ZERO,
             word_spacing: Fixed::ZERO,
+            tab_size: TabSize::None,
             direction: TextDirection::Auto,
             language: None,
             shaping: ShapingPolicy::Auto,
@@ -276,10 +332,16 @@ impl ParagraphStyle {
         self
     }
 
+    pub const fn with_tab_size(mut self, tab_size: TabSize) -> Self {
+        self.tab_size = tab_size;
+        self
+    }
+
     pub(crate) fn layout_request<'a>(
         &'a self,
         text: &'a str,
         metrics: crate::render::font::FontMetrics,
+        space_advance: Fixed,
         width: Option<Fixed>,
     ) -> crate::text::layout::TextLayoutRequest<'a> {
         use textflow::bidi::BaseDirection;
@@ -328,6 +390,7 @@ impl ParagraphStyle {
                 letter: to_textflow(self.letter_spacing),
                 word: to_textflow(self.word_spacing),
             },
+            tab_stops: self.tab_size.resolve(space_advance),
             features: self.features.as_slice(),
             line_widths: None,
             shaping: self.shaping,

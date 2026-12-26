@@ -60,7 +60,15 @@ pub(super) fn copy(
         return Err(ClipboardError::Unavailable);
     }
     let range = editor.selection().range();
-    editor.read(|text| ClipboardData::text(&text[range]))
+    editor.read(|text| {
+        let slice = text.slice(range);
+        if let Some(s) = slice.as_str() {
+            ClipboardData::text(s)
+        } else {
+            let owned = alloc::string::ToString::to_string(&slice);
+            ClipboardData::text(&owned)
+        }
+    })
 }
 
 #[crate::event]

@@ -3,7 +3,8 @@
 
 use crate::core::model::{BindType, ModelHandle};
 
-use super::text_document::{TextDocument, TextEditError};
+use super::text::TabSize;
+use super::text_document::{TextDocument, TextEditError, TextSlice};
 
 mod clipboard;
 pub(crate) mod edit_target;
@@ -27,6 +28,17 @@ crate::input::event::contract::widget_events! {
     Submitted as "TextEditingSubmitted",
 }
 
+/// What pressing `Tab` does while an editor holds focus.
+#[mirui::native]
+#[derive(Clone, Copy, Debug, Default, Eq, Hash, PartialEq)]
+pub enum TabKey {
+    /// Leave `Tab` unconsumed so focus navigation moves to the next control (default for forms).
+    #[default]
+    Focus,
+    /// Consume unmodified `Tab` and insert `\t` into the document (code editors / multiline areas).
+    Insert,
+}
+
 /// Directed selection expressed as UTF-8 byte offsets.
 #[mirui::native]
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
@@ -41,17 +53,10 @@ impl TextSelection {
         self.anchor.min(self.cursor)..self.anchor.max(self.cursor)
     }
 
-    fn normalized(self, text: &str) -> Self {
-        fn boundary(text: &str, offset: usize) -> usize {
-            let mut offset = offset.min(text.len());
-            while !text.is_char_boundary(offset) {
-                offset -= 1;
-            }
-            offset
-        }
+    fn normalized(self, text: TextSlice<'_>) -> Self {
         Self {
-            anchor: boundary(text, self.anchor),
-            cursor: boundary(text, self.cursor),
+            anchor: text.floor_char_boundary(self.anchor),
+            cursor: text.floor_char_boundary(self.cursor),
         }
     }
 }
@@ -76,6 +81,8 @@ pub struct TextEditing {
     selection_revision: u64,
     drag_revision: Option<edit_target::EditVersion>,
     focused: bool,
+    tab_key: TabKey,
+    tab_size: TabSize,
     preedit: preedit::Preedit,
 }
 
@@ -92,6 +99,8 @@ impl Default for TextEditing {
             selection_revision: 0,
             drag_revision: None,
             focused: false,
+            tab_key: TabKey::Focus,
+            tab_size: TabSize::None,
             preedit: preedit::Preedit::default(),
         }
     }
@@ -111,6 +120,8 @@ impl TextEditing {
             selection_revision: 0,
             drag_revision: None,
             focused: false,
+            tab_key: TabKey::Focus,
+            tab_size: TabSize::None,
             preedit: preedit::Preedit::default(),
         }
     }
@@ -125,9 +136,23 @@ impl TextEditing {
         }
     }
 
-    /// Read the bound document without copying it or returning a borrowed reference.
-    pub fn read<R>(&self, read: impl FnOnce(&str) -> R) -> R {
+    /// Read the bound document through a zero-copy [`TextSlice`] view.
+    #[native(skip)]
+    pub fn read<R>(&self, read: impl for<'a> FnOnce(TextSlice<'a>) -> R) -> R {
         self.read_document(|document| document.read(read))
+    }
+
+    /// Fallible variant of [`Self::read_str`] returning `Err(TextEditError::ReserveFailed)`
+    /// if a multi-chunk backend larger than 256 bytes cannot allocate temporary scratch memory.
+    #[native(skip)]
+    pub fn try_read_str<R>(&self, read: impl FnOnce(&str) -> R) -> Result<R, TextEditError> {
+        self.read_document(|document| document.try_read_str(read))
+    }
+
+    /// Read the bound document as `&str` without copying for contiguous backends (and without
+    /// heap allocation for chunked backends up to 256 bytes).
+    pub fn read_str<R>(&self, read: impl FnOnce(&str) -> R) -> R {
+        self.read_document(|document| document.read_str(read))
     }
 
     pub fn len(&self) -> usize {
@@ -138,7 +163,7 @@ impl TextEditing {
         self.len() == 0
     }
 
-    pub fn capacity(&self) -> usize {
+    pub fn capacity(&self) -> Option<usize> {
         self.read_document(TextDocument::capacity)
     }
 
@@ -183,6 +208,32 @@ impl TextEditing {
 
     pub fn focused(&self) -> bool {
         self.focused
+    }
+
+    pub const fn tab_key(&self) -> TabKey {
+        self.tab_key
+    }
+
+    pub fn set_tab_key(&mut self, tab_key: TabKey) {
+        self.tab_key = tab_key;
+    }
+
+    pub const fn with_tab_key(mut self, tab_key: TabKey) -> Self {
+        self.tab_key = tab_key;
+        self
+    }
+
+    pub const fn tab_size(&self) -> TabSize {
+        self.tab_size
+    }
+
+    pub fn set_tab_size(&mut self, tab_size: TabSize) {
+        self.tab_size = tab_size;
+    }
+
+    pub const fn with_tab_size(mut self, tab_size: TabSize) -> Self {
+        self.tab_size = tab_size;
+        self
     }
 
     pub(crate) fn usable(&self, world: &crate::ecs::World) -> bool {

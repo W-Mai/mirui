@@ -218,7 +218,7 @@ fn input_edits_report_content_before_directed_selection() {
         world
             .get::<TextEditing>(node)
             .unwrap()
-            .read(|text| text.to_owned()),
+            .read(|text| text.to_string()),
         "A界Z"
     );
     assert_eq!(
@@ -249,7 +249,7 @@ fn complete_fragments_replace_selection_once_and_reject_atomically() {
         world
             .get::<TextEditing>(node)
             .unwrap()
-            .read(|text| text.to_owned()),
+            .read(|text| text.to_string()),
         "A文e\u{301}Z"
     );
     assert_eq!(
@@ -275,7 +275,7 @@ fn complete_fragments_replace_selection_once_and_reject_atomically() {
             .unwrap();
         assert_eq!(crate::ui::delivery::flush(&mut world).unwrap(), 0);
         let input = world.get::<TextEditing>(node).unwrap();
-        assert_eq!(input.read(|text| text.to_owned()), "A文e\u{301}Z");
+        assert_eq!(input.read(|text| text.to_string()), "A文e\u{301}Z");
         assert_eq!(
             input.selection(),
             TextSelection {
@@ -324,7 +324,7 @@ fn large_owned_fragment_uses_the_widget_capacity_without_transport_slots() {
         world
             .get::<TextEditing>(node)
             .unwrap()
-            .read(|text| text.to_owned()),
+            .read(|text| text.to_string()),
         event.text()
     );
     assert_eq!(
@@ -383,7 +383,7 @@ fn shift_navigation_keeps_the_anchor_across_utf8_and_direction_changes() {
         );
         let input = world.get::<TextEditing>(node).unwrap();
         assert_eq!(input.selection(), TextSelection { anchor: 4, cursor });
-        assert_eq!(input.read(|text| text.to_owned()), "A中🙂Z");
+        assert_eq!(input.read(|text| text.to_string()), "A中🙂Z");
         if previous == cursor {
             assert!(!world.has::<Dirty>(node));
         }
@@ -469,7 +469,7 @@ fn selection_only_edits_and_identical_replacement_do_not_report_content_changes(
         world
             .get::<TextEditing>(node)
             .unwrap()
-            .read(|text| text.to_owned()),
+            .read(|text| text.to_string()),
         "abc"
     );
     assert_eq!(
@@ -526,7 +526,7 @@ fn return_reports_each_press_without_editing_or_changing_focus() {
     assert!(press(&mut world, node, KEY_RETURN).unwrap());
     assert_eq!(crate::ui::delivery::flush(&mut world).unwrap(), 2);
     let input = world.get::<TextEditing>(node).unwrap();
-    assert_eq!(input.read(|text| text.to_owned()), "A中");
+    assert_eq!(input.read(|text| text.to_string()), "A中");
     assert_eq!(
         input.selection(),
         TextSelection {
@@ -555,7 +555,7 @@ fn notification_overflow_keeps_the_edit_without_retrying_missing_selection() {
         world
             .get::<TextEditing>(node)
             .unwrap()
-            .read(|text| text.to_owned()),
+            .read(|text| text.to_string()),
         "中"
     );
     assert_eq!(world.get::<TextEditing>(node).unwrap().cursor(), 3);
@@ -621,4 +621,106 @@ fn prepared_edit_and_submission_callbacks_reuse_default_storage() {
         );
         *world.resource_mut::<Trace>().unwrap() = Trace::default();
     }
+}
+
+#[test]
+fn grapheme_navigation_and_deletion_handle_cjk_emoji_zwj_flags_keycaps_and_combining() {
+    let (mut world, node) = fixture(EventCapacity::default());
+    let sample = "A中👍🏽👨‍👩‍👧‍👦🇨🇳❤️1️⃣e\u{0301}";
+    world.insert(
+        node,
+        TextEditing::default()
+            .with_capacity(128)
+            .unwrap()
+            .with_text(sample)
+            .unwrap(),
+    );
+
+    let expected_boundaries: Vec<usize> = core::iter::once(0)
+        .chain(textflow::unicode::graphemes(sample).map(|g| g.range.end))
+        .collect();
+    assert_eq!(expected_boundaries.len(), 9);
+
+    for &expected in expected_boundaries.iter().rev().skip(1) {
+        assert!(press(&mut world, node, KEY_LEFT).unwrap());
+        crate::ui::delivery::flush(&mut world).unwrap();
+        assert_eq!(world.get::<TextEditing>(node).unwrap().cursor(), expected);
+        *world.resource_mut::<Trace>().unwrap() = Trace::default();
+    }
+
+    for &expected in expected_boundaries.iter().skip(1) {
+        assert!(press(&mut world, node, KEY_RIGHT).unwrap());
+        crate::ui::delivery::flush(&mut world).unwrap();
+        assert_eq!(world.get::<TextEditing>(node).unwrap().cursor(), expected);
+        *world.resource_mut::<Trace>().unwrap() = Trace::default();
+    }
+
+    for &expected_len in expected_boundaries.iter().rev().skip(1) {
+        assert!(press(&mut world, node, KEY_BACKSPACE).unwrap());
+        crate::ui::delivery::flush(&mut world).unwrap();
+        let editor = world.get::<TextEditing>(node).unwrap();
+        assert_eq!(editor.len(), expected_len);
+        assert_eq!(editor.cursor(), expected_len);
+        *world.resource_mut::<Trace>().unwrap() = Trace::default();
+    }
+    assert!(world.get::<TextEditing>(node).unwrap().is_empty());
+
+    world
+        .get_mut::<TextEditing>(node)
+        .unwrap()
+        .set_text("👍🏽👨‍👩‍👧‍👦")
+        .unwrap();
+    world
+        .get_mut::<TextEditing>(node)
+        .unwrap()
+        .set_selection(TextSelection {
+            anchor: 0,
+            cursor: 0,
+        })
+        .unwrap();
+    assert!(press(&mut world, node, KEY_DELETE).unwrap());
+    crate::ui::delivery::flush(&mut world).unwrap();
+    world
+        .get::<TextEditing>(node)
+        .unwrap()
+        .read(|text| assert_eq!(text, "👨‍👩‍👧‍👦"));
+}
+
+#[test]
+fn tab_key_focus_leaves_tab_unconsumed_and_tab_key_insert_inserts_tab_while_shift_tab_escapes() {
+    let (mut world, node) = fixture(EventCapacity::default());
+    // Default is TabKey::Focus -> Tab is NOT consumed.
+    assert!(!press(&mut world, node, KEY_TAB).unwrap());
+    crate::ui::delivery::flush(&mut world).unwrap();
+    assert!(world.get::<TextEditing>(node).unwrap().is_empty());
+
+    // Switch to TabKey::Insert -> plain Tab inserts `\t`.
+    world
+        .get_mut::<TextEditing>(node)
+        .unwrap()
+        .set_tab_key(TabKey::Insert);
+    assert!(press(&mut world, node, KEY_TAB).unwrap());
+    crate::ui::delivery::flush(&mut world).unwrap();
+    world
+        .get::<TextEditing>(node)
+        .unwrap()
+        .read(|text| assert_eq!(text, "\t"));
+
+    // Shift+Tab remains unconsumed so focus navigation can still escape an editor.
+    let shift_tab = Key {
+        code: KEY_TAB,
+        physical: Some(PhysicalKey::Tab),
+        pressed: true,
+        modifiers: Some(crate::input::event::input::KeyModifiers {
+            shift: true,
+            ..Default::default()
+        }),
+        repeat: None,
+    };
+    assert!(!view_input::invoke_payload(view(), &mut world, node, &shift_tab, None).unwrap());
+    crate::ui::delivery::flush(&mut world).unwrap();
+    world
+        .get::<TextEditing>(node)
+        .unwrap()
+        .read(|text| assert_eq!(text, "\t"));
 }

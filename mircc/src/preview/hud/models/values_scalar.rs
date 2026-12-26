@@ -240,28 +240,31 @@ pub(super) fn try_build_scalar_row(
             text,
             len,
             capacity,
-        } => Some(ModelRowItem {
-            key: row_key.to_string(),
-            indent_px,
-            kind_tag: RowKindTag::Text,
-            name: label.to_string(),
-            type_badge: format!("Doc {len}/{capacity}"),
-            display: format!("\"{}\"", truncate_preview(text, 16)),
-            is_editing,
-            has_remove,
-            remove_op: remove_op.clone(),
-            primary_op: RowTapOp::Inline(InlineEditSession {
-                row_key: row_key.to_string(),
-                title: format!("EDIT {label} (TextDocument {len}/{capacity} B)"),
-                placeholder: "document text...".to_string(),
-                initial_text: text.clone(),
-                kind: InlineEditKind::String {
-                    target: target.clone(),
-                    original: text.clone(),
-                },
-            }),
-            ..ModelRowItem::default()
-        }),
+        } => {
+            let cap_label = capacity.map_or_else(|| "∞".to_string(), |c| c.to_string());
+            Some(ModelRowItem {
+                key: row_key.to_string(),
+                indent_px,
+                kind_tag: RowKindTag::Text,
+                name: label.to_string(),
+                type_badge: format!("Doc {len}/{cap_label}"),
+                display: format!("\"{}\"", truncate_preview(text, 16)),
+                is_editing,
+                has_remove,
+                remove_op: remove_op.clone(),
+                primary_op: RowTapOp::Inline(InlineEditSession {
+                    row_key: row_key.to_string(),
+                    title: format!("EDIT {label} (TextDocument {len}/{cap_label} B)"),
+                    placeholder: "document text...".to_string(),
+                    initial_text: text.clone(),
+                    kind: InlineEditKind::String {
+                        target: target.clone(),
+                        original: text.clone(),
+                    },
+                }),
+                ..ModelRowItem::default()
+            })
+        }
         InspectedValue::Color { r, g, b, a } => {
             let hex = format!("#{r:02x}{g:02x}{b:02x}{a:02x}");
             Some(ModelRowItem {

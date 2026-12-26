@@ -432,7 +432,8 @@ pub mod prelude {
     };
     pub use crate::ui::text_input::{
         CompositionEndReason, CompositionEnded, CompositionStarted, CompositionUpdated,
-        InputMethod, TextInputChanged, TextInputMode, TextInputSession, TextInputState,
+        CursorShape, InputMethod, TextInputCaret, TextInputChanged, TextInputMode,
+        TextInputSession, TextInputState,
     };
     pub use crate::ui::theme::{
         ColorToken, Theme, ThemeCatalog, ThemeError, ThemeId, ThemeInfo, ThemeSource, ThemedColor,

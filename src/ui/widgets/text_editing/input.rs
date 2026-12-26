@@ -4,14 +4,17 @@ use crate::core::model::ModelHandle;
 use crate::ecs::{CommandError, Entity, World};
 use crate::input::event::focus::{FocusState, Focusable};
 use crate::input::event::input::{
-    KEY_BACKSPACE, KEY_DELETE, KEY_END, KEY_HOME, KEY_LEFT, KEY_RETURN, KEY_RIGHT, Key,
+    KEY_BACKSPACE, KEY_DELETE, KEY_END, KEY_HOME, KEY_LEFT, KEY_RETURN, KEY_RIGHT, KEY_TAB, Key,
     PhysicalKey, TextCommitted,
 };
 use crate::ui::widgets::TextInput;
 
 use super::geometry::{Motion, visual_target};
 
-use super::{Changed, SelectionChanged, Submitted, TextEditError, TextEditing, TextSelection};
+use super::super::text_document::TextSlice;
+use super::{
+    Changed, SelectionChanged, Submitted, TabKey, TextEditError, TextEditing, TextSelection,
+};
 
 #[crate::event]
 pub(super) fn preedit(
@@ -54,7 +57,7 @@ pub(crate) enum Navigation {
 impl Navigation {
     pub(crate) fn selection(
         self,
-        text: &str,
+        text: TextSlice<'_>,
         selection: TextSelection,
         extend: bool,
     ) -> TextSelection {
@@ -62,19 +65,10 @@ impl Navigation {
         let cursor = match self {
             Self::Left if collapse => selection.range().start,
             Self::Right if collapse => selection.range().end,
-            Self::Left if text[..selection.cursor].ends_with("\r\n") => selection.cursor - 2,
-            Self::Right if text[selection.cursor..].starts_with("\r\n") => selection.cursor + 2,
-            Self::Left => text[..selection.cursor]
-                .char_indices()
-                .next_back()
-                .map_or(0, |(offset, _)| offset),
-            Self::Right => {
-                selection.cursor
-                    + text[selection.cursor..]
-                        .chars()
-                        .next()
-                        .map_or(0, char::len_utf8)
-            }
+            Self::Left => text.prev_grapheme_boundary(selection.cursor).unwrap_or(0),
+            Self::Right => text
+                .next_grapheme_boundary(selection.cursor)
+                .unwrap_or(text.len()),
             Self::Home => 0,
             Self::End => text.len(),
         };
@@ -115,11 +109,14 @@ impl<'a> Edit<'a> {
                 let mut range = selection.range();
                 let replacement = match self {
                     Self::Replace(value) => {
-                        // A text area takes line breaks; every other control stays out.
-                        if value
-                            .chars()
-                            .any(|ch| ch.is_control() && !(multiline && ch == '\n'))
-                        {
+                        // A text area takes line breaks, and editors with `TabKey::Insert`
+                        // take horizontal tabs; every other control character stays out.
+                        let allow_tab = input.tab_key == TabKey::Insert;
+                        if value.chars().any(|ch| {
+                            ch.is_control()
+                                && !(multiline && ch == '\n')
+                                && !(allow_tab && ch == '\t')
+                        }) {
                             return Err(TextEditError::ControlCharacter);
                         }
                         Some(value)
@@ -166,13 +163,12 @@ impl<'a> Edit<'a> {
                     });
                 };
                 let required = (text.len() - range.len()).saturating_add(replacement.len());
-                if required > document.capacity() {
-                    return Err(TextEditError::Capacity {
-                        required,
-                        capacity: document.capacity(),
-                    });
+                if let Some(capacity) = document.capacity()
+                    && required > capacity
+                {
+                    return Err(TextEditError::Capacity { required, capacity });
                 }
-                let content_changed = &text[range.clone()] != replacement;
+                let content_changed = text.slice(range.clone()) != replacement;
                 if content_changed && document.revision() == u64::MAX {
                     return Err(TextEditError::RevisionExhausted);
                 }
@@ -193,10 +189,15 @@ impl<'a> Edit<'a> {
 #[crate::event]
 pub(super) fn attach(
     entity: entity!(),
-    editors: query!(mut TextEditing, optional Focusable, optional crate::input::event::scroll::TouchAction),
+    editors: query!(
+        mut TextEditing,
+        optional Focusable,
+        optional crate::input::event::scroll::TouchAction,
+        optional crate::ui::text_input::TextInputCaret
+    ),
     commands: commands!(),
 ) {
-    let Some((mut editor, focusable, touch_action)) = editors.get(entity) else {
+    let Some((mut editor, focusable, touch_action, caret)) = editors.get(entity) else {
         return;
     };
     if focusable.is_none() {
@@ -204,6 +205,9 @@ pub(super) fn attach(
     }
     if touch_action.is_none() {
         commands.insert(entity, crate::input::event::scroll::TouchAction::PanY);
+    }
+    if caret.is_none() {
+        commands.insert(entity, crate::ui::text_input::TextInputCaret::default());
     }
     commands.insert(entity, crate::ui::HitTarget);
     commands.insert(entity, crate::ui::InteractionFeedback);
@@ -410,11 +414,16 @@ pub(super) fn select_all(
 pub(super) fn key(
     node: entity!(),
     event: event!(Key),
-    inputs: query!(TextInput),
+    inputs: query!(TextEditing, optional TextInput),
     commands: commands!(),
 ) -> bool {
+    let (editor, input) = match inputs.get(node) {
+        Some((editor, input)) => (Some(editor), input),
+        None => (None, None),
+    };
     // A text area has lines: Return breaks one, and the arrows and Home and End follow them.
-    let multiline = inputs.get(node).is_some_and(|input| input.lines > 1);
+    let multiline = input.is_some_and(|input| input.lines > 1);
+    let insert_tab = editor.is_some_and(|editor| editor.tab_key() == TabKey::Insert);
     let vertical = match event.physical {
         Some(PhysicalKey::ArrowUp) if multiline => Some(Motion::Up),
         Some(PhysicalKey::ArrowDown) if multiline => Some(Motion::Down),
@@ -424,28 +433,39 @@ pub(super) fn key(
     let shortcut = event
         .modifiers
         .is_some_and(|m| m.meta || (m.control && !m.alt));
+    let any_modifier = event
+        .modifiers
+        .is_some_and(|m| m.shift || m.control || m.alt || m.meta);
+    let is_plain_tab = insert_tab
+        && !any_modifier
+        && (event.code == KEY_TAB || event.physical == Some(PhysicalKey::Tab));
     if !event.pressed {
         return (text_position && !shortcut)
             || vertical.is_some()
+            || is_plain_tab
             || matches!(
                 event.code,
                 KEY_RETURN | KEY_BACKSPACE | KEY_DELETE | KEY_LEFT | KEY_RIGHT | KEY_HOME | KEY_END
             );
     }
     let extend = event.modifiers.is_some_and(|modifiers| modifiers.shift);
-    let edit = match (vertical, event.code) {
-        (Some(motion), _) => Edit::Visual(motion, extend),
-        (None, KEY_RETURN) if multiline => Edit::Newline,
-        (None, KEY_RETURN) => Edit::Submit,
-        (None, KEY_BACKSPACE) => Edit::Backspace,
-        (None, KEY_DELETE) => Edit::Delete,
-        (None, KEY_LEFT) => Edit::Navigate(Navigation::Left, extend),
-        (None, KEY_RIGHT) => Edit::Navigate(Navigation::Right, extend),
-        (None, KEY_HOME) if multiline => Edit::Visual(Motion::LineStart, extend),
-        (None, KEY_END) if multiline => Edit::Visual(Motion::LineEnd, extend),
-        (None, KEY_HOME) => Edit::Navigate(Navigation::Home, extend),
-        (None, KEY_END) => Edit::Navigate(Navigation::End, extend),
-        _ => return text_position && !shortcut,
+    let edit = if is_plain_tab {
+        Edit::Replace("\t")
+    } else {
+        match (vertical, event.code) {
+            (Some(motion), _) => Edit::Visual(motion, extend),
+            (None, KEY_RETURN) if multiline => Edit::Newline,
+            (None, KEY_RETURN) => Edit::Submit,
+            (None, KEY_BACKSPACE) => Edit::Backspace,
+            (None, KEY_DELETE) => Edit::Delete,
+            (None, KEY_LEFT) => Edit::Navigate(Navigation::Left, extend),
+            (None, KEY_RIGHT) => Edit::Navigate(Navigation::Right, extend),
+            (None, KEY_HOME) if multiline => Edit::Visual(Motion::LineStart, extend),
+            (None, KEY_END) if multiline => Edit::Visual(Motion::LineEnd, extend),
+            (None, KEY_HOME) => Edit::Navigate(Navigation::Home, extend),
+            (None, KEY_END) => Edit::Navigate(Navigation::End, extend),
+            _ => return text_position && !shortcut,
+        }
     };
     commands.apply(node, edit, apply);
     true

@@ -222,19 +222,21 @@ impl sealed::Sealed for ExplicitFonts {}
 /// [`FontManager`].
 #[doc(hidden)]
 pub trait ResolveFonts: sealed::Sealed {
-    fn resolve(self) -> FontManager;
+    fn resolve<B: Surface, F: RendererFactory<B>>(self, factory: &F) -> FontManager;
 }
 
 impl ResolveFonts for UseDefaultFonts {
     #[inline(always)]
-    fn resolve(self) -> FontManager {
-        crate::render::font::default_font_manager()
+    fn resolve<B: Surface, F: RendererFactory<B>>(self, factory: &F) -> FontManager {
+        factory
+            .default_fonts()
+            .unwrap_or_else(crate::render::font::default_font_manager)
     }
 }
 
 impl ResolveFonts for ExplicitFonts {
     #[inline(always)]
-    fn resolve(self) -> FontManager {
+    fn resolve<B: Surface, F: RendererFactory<B>>(self, _factory: &F) -> FontManager {
         self.0
     }
 }
@@ -593,7 +595,7 @@ impl<B: Surface, F: ResolveRenderer<B>, M: ResolveFonts> AppBuilder<B, F, M> {
             backend.host_capabilities(),
             backend.viewport(),
         );
-        let fonts = fonts.resolve();
+        let fonts = fonts.resolve(&factory);
         init_world_ui_resources(&mut world, theme, fonts, layouts, paths);
         if config.offscreen_pool_bytes > 0 {
             world.insert_resource(Outputs::<WidgetTexture>::with_budget(

@@ -591,3 +591,204 @@ fn fonts_typestate_composes_in_any_builder_order() {
         .renderer(SwRendererFactory::affine())
         .build();
 }
+
+#[test]
+fn renderer_factory_default_fonts_and_surface_suspend_hooks() {
+    use mirui::core::cache::MaxSize;
+    use mirui::render::factory::{
+        ActiveFlush, DefaultRenderer, FramePaintContext, FullFrameFactory, PresentError,
+        PresentTimings, RendererFactory, SwRendererFactory, present_full_frame,
+        snapshot_full_frame,
+    };
+    use mirui::render::font::{
+        Font, FontFaceId, FontManager, FontMetrics, FontProvider, GlyphId, RasterGlyph,
+    };
+    use mirui::render::texture::{ColorFormat, Texture};
+    use mirui::render::{RenderError, Renderer, SwRenderer};
+    use mirui::surface::{DisplayInfo, FramebufferAccess, InputEvent, Surface};
+    use mirui::types::{Fixed, PhysicalRect, Viewport};
+    use std::cell::Cell;
+    use std::rc::Rc;
+
+    struct MarkerFont(FontFaceId);
+    impl FontProvider for MarkerFont {
+        fn face_id(&self) -> FontFaceId {
+            self.0
+        }
+        fn map_char(&self, ch: char) -> Option<GlyphId> {
+            Some(GlyphId::new(ch as u16))
+        }
+        fn glyph_advance(&self, _glyph: GlyphId, _ppem: u16) -> Option<Fixed> {
+            Some(Fixed::ONE)
+        }
+        fn raster(
+            &self,
+            _glyph: GlyphId,
+            _layout_ppem: u16,
+            _output_ppem: u16,
+        ) -> Option<RasterGlyph<'_>> {
+            None
+        }
+        fn metrics(&self, _ppem: u16) -> FontMetrics {
+            FontMetrics {
+                ascender: Fixed::ONE,
+                descender: Fixed::ZERO,
+                line_height: Fixed::ONE,
+            }
+        }
+    }
+
+    struct HookedSurface {
+        pixels: [u8; 8 * 8 * 4],
+        suspends: Rc<Cell<u32>>,
+        resumes: Rc<Cell<u32>>,
+    }
+
+    impl Surface for HookedSurface {
+        fn display_info(&self) -> DisplayInfo {
+            DisplayInfo {
+                width: 8,
+                height: 8,
+                scale: Fixed::ONE,
+                format: ColorFormat::RGBA8888,
+            }
+        }
+        fn flush(&mut self, _area: PhysicalRect) -> Result<(), RenderError> {
+            Ok(())
+        }
+        fn poll_event(&mut self) -> Option<InputEvent> {
+            None
+        }
+        fn on_suspend(&mut self) {
+            self.suspends.set(self.suspends.get() + 1);
+        }
+        fn on_resume(&mut self) {
+            self.resumes.set(self.resumes.get() + 1);
+        }
+    }
+
+    impl FramebufferAccess for HookedSurface {
+        fn framebuffer(&mut self) -> Texture<'_> {
+            Texture::new(&mut self.pixels, 8, 8, ColorFormat::RGBA8888).expect("valid")
+        }
+    }
+
+    struct PairedFactory {
+        inner: SwRendererFactory,
+        face: FontFaceId,
+    }
+
+    impl FullFrameFactory<HookedSurface> for PairedFactory {
+        type Renderer<'a> = SwRenderer<'a>;
+
+        fn make<'a>(
+            &'a mut self,
+            backend: &'a mut HookedSurface,
+            transform: &Viewport,
+        ) -> Self::Renderer<'a> {
+            self.inner.make(backend, transform)
+        }
+    }
+
+    impl RendererFactory<HookedSurface> for PairedFactory {
+        fn present_frame(
+            &mut self,
+            flush: ActiveFlush<'_, HookedSurface>,
+            viewport: &Viewport,
+            plan: &mirui::ui::dirty::DirtyRegions,
+            physical: &[PhysicalRect],
+            clock_ns: Option<fn() -> u64>,
+            paint: &mut FramePaintContext<'_>,
+        ) -> Result<PresentTimings, PresentError> {
+            present_full_frame(self, flush, viewport, plan, physical, clock_ns, paint)
+        }
+
+        fn snapshot_frame<R>(
+            &mut self,
+            flush: ActiveFlush<'_, HookedSurface>,
+            viewport: &Viewport,
+            plan: &mirui::ui::dirty::DirtyRegions,
+            area: PhysicalRect,
+            clock_ns: Option<fn() -> u64>,
+            paint: &mut FramePaintContext<'_>,
+            readback: impl FnOnce(&mut dyn Renderer, &Viewport) -> Result<R, RenderError>,
+        ) -> Result<(PresentTimings, Result<R, RenderError>), PresentError> {
+            snapshot_full_frame(self, flush, viewport, plan, area, clock_ns, paint, readback)
+        }
+
+        fn default_fonts(&self) -> Option<FontManager> {
+            Some(FontManager::new(
+                MaxSize::Unbound,
+                Font::from_provider("marker", 1, Rc::new(MarkerFont(self.face))),
+            ))
+        }
+    }
+
+    impl DefaultRenderer for HookedSurface {
+        type Factory = PairedFactory;
+
+        fn default_renderer(&self) -> Self::Factory {
+            PairedFactory {
+                inner: SwRendererFactory::affine(),
+                face: FontFaceId::new(77),
+            }
+        }
+    }
+
+    let suspends = Rc::new(Cell::new(0));
+    let resumes = Rc::new(Cell::new(0));
+    let mut app = App::new(HookedSurface {
+        pixels: [0; 8 * 8 * 4],
+        suspends: Rc::clone(&suspends),
+        resumes: Rc::clone(&resumes),
+    });
+    assert_eq!(
+        app.world
+            .resource::<FontManager>()
+            .unwrap()
+            .resolve("default")
+            .face_id(),
+        FontFaceId::new(77)
+    );
+
+    // Explicit `.fonts(...)` overrides `RendererFactory::default_fonts`.
+    let overridden = App::builder(HookedSurface {
+        pixels: [0; 8 * 8 * 4],
+        suspends: Rc::clone(&suspends),
+        resumes: Rc::clone(&resumes),
+    })
+    .fonts(FontManager::new(
+        MaxSize::Unbound,
+        Font::from_provider("override", 1, Rc::new(MarkerFont(FontFaceId::new(88)))),
+    ))
+    .build();
+    assert_eq!(
+        overridden
+            .world
+            .resource::<FontManager>()
+            .unwrap()
+            .resolve("default")
+            .face_id(),
+        FontFaceId::new(88)
+    );
+
+    // `while_suspended` calls `Surface::on_suspend` and `Surface::on_resume` around the closure.
+    let val = app.while_suspended(|| {
+        assert_eq!(suspends.get(), 1);
+        assert_eq!(resumes.get(), 0);
+        42
+    });
+    assert_eq!(val, 42);
+    assert_eq!(suspends.get(), 1);
+    assert_eq!(resumes.get(), 1);
+    assert!(!app.is_suspended());
+
+    // `while_suspended` resumes even when the closure unwinds!
+    let panicked = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        app.while_suspended(|| -> () { panic!("boom") });
+    }));
+    assert!(panicked.is_err());
+    assert_eq!(suspends.get(), 2);
+    assert_eq!(resumes.get(), 2);
+    assert!(!app.is_suspended());
+}

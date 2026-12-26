@@ -82,6 +82,7 @@ pub(crate) fn keyboard_input(event: &Event) -> Option<InputEvent> {
     let physical = scancode.and_then(super::keyboard::from_sdl);
     let code = match keycode {
         Some(Keycode::Backspace) => KEY_BACKSPACE,
+        Some(Keycode::Tab) => KEY_TAB,
         Some(Keycode::Delete) => KEY_DELETE,
         Some(Keycode::Left) => KEY_LEFT,
         Some(Keycode::Right) => KEY_RIGHT,

@@ -2,6 +2,7 @@
 
 use alloc::{borrow::Cow, collections::VecDeque, rc::Rc};
 use core::{
+    any::TypeId,
     cell::{Cell, RefCell},
     ops::Range,
 };
@@ -81,12 +82,89 @@ impl From<TextInputEvent> for crate::surface::InputEvent {
     }
 }
 
+/// Visual shape of a text-input cursor across GUI and terminal surfaces.
+#[mirui::native]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum CursorShape {
+    #[default]
+    Bar,
+    Block,
+    Underline,
+    Hidden,
+}
+
+/// Single composable editor caret & IME descriptor driving [`TextInputState`].
+///
+/// Built-in [`TextEditing`] updates only [`Self::rect`] while preserving author-chosen
+/// [`Self::shape`], [`Self::blinking`], and [`Self::ime_enabled`]. Custom editors attach
+/// `[Focusable, TextInputCaret]` directly to drive OS IME anchoring and terminal DECSCUSR
+/// cursor shapes without touching `World`.
+#[crate::component]
+#[mirui::native(component)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct TextInputCaret {
+    pub rect: Option<Rect>,
+    pub shape: CursorShape,
+    pub blinking: bool,
+    pub ime_enabled: bool,
+}
+
+/// Optional live surface-space caret resolver attached by caret-bearing widgets that compute
+/// virtualized caret coordinates directly, decoupling caret anchoring from concrete widgets
+/// and preserving linker DCE.
+#[allow(dead_code)]
+#[derive(Clone, Copy)]
+pub(crate) struct LiveCaretProvider(pub(crate) fn(&World, Entity) -> Option<Rect>);
+
+impl crate::ecs::Component for LiveCaretProvider {}
+
+#[mirui::native]
+impl TextInputCaret {
+    #[must_use]
+    pub const fn new() -> Self {
+        Self {
+            rect: None,
+            shape: CursorShape::Bar,
+            blinking: true,
+            ime_enabled: true,
+        }
+    }
+
+    #[must_use]
+    pub const fn with_shape(mut self, shape: CursorShape) -> Self {
+        self.shape = shape;
+        self
+    }
+
+    #[must_use]
+    pub const fn with_blinking(mut self, enabled: bool) -> Self {
+        self.blinking = enabled;
+        self
+    }
+
+    #[must_use]
+    pub const fn with_ime(mut self, enabled: bool) -> Self {
+        self.ime_enabled = enabled;
+        self
+    }
+}
+
+#[mirui::native]
+impl Default for TextInputCaret {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 /// Current editor session and its surface-space caret, when layout is available.
 #[mirui::native]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct TextInputState {
     pub session: TextInputSession,
     pub caret: Option<Rect>,
+    pub cursor_shape: CursorShape,
+    pub blinking: bool,
+    pub ime_enabled: bool,
 }
 
 /// Input-method context. A missing state clears the provider's active editor.
@@ -197,11 +275,84 @@ impl TextInputCommands<'_, '_> {
 }
 
 #[derive(Clone)]
+enum ActiveIdentity {
+    TextEditing(EditorIdentity),
+    Caret {
+        owner: WorldId,
+        entity: Entity,
+        attachment: Option<u64>,
+        retained: Option<crate::ui::retained::InputLease>,
+    },
+}
+
+impl ActiveIdentity {
+    fn capture(world: &World, entity: Entity) -> Option<Self> {
+        if let Some(identity) = EditorIdentity::capture(world, entity) {
+            return Some(Self::TextEditing(identity));
+        }
+        world.get::<TextInputCaret>(entity)?;
+        let retained = crate::ui::retained::InputLease::capture(world, entity);
+        if retained.is_some_and(|lease| !lease.valid(world)) {
+            return None;
+        }
+        Some(Self::Caret {
+            owner: world.id(),
+            entity,
+            attachment: world.component_generation(entity, TypeId::of::<TextInputCaret>()),
+            retained,
+        })
+    }
+
+    fn is_valid(&self, world: &World) -> bool {
+        match self {
+            Self::TextEditing(identity) => identity.resolve(world).is_some(),
+            Self::Caret {
+                owner,
+                entity,
+                attachment,
+                retained,
+            } => {
+                *owner == world.id()
+                    && world.is_alive(*entity)
+                    && retained.is_none_or(|lease| lease.valid(world))
+                    && world.component_generation(*entity, TypeId::of::<TextInputCaret>())
+                        == *attachment
+                    && world.has::<TextInputCaret>(*entity)
+            }
+        }
+    }
+}
+
+#[derive(Clone)]
+enum ActiveComposition {
+    TextEditing(EditTarget),
+    Caret,
+}
+
+impl ActiveComposition {
+    fn capture(world: &World, entity: Entity, identity: &ActiveIdentity) -> Option<Self> {
+        match identity {
+            ActiveIdentity::TextEditing(_) => {
+                EditTarget::capture(world, entity).map(Self::TextEditing)
+            }
+            ActiveIdentity::Caret { .. } => identity.is_valid(world).then_some(Self::Caret),
+        }
+    }
+
+    fn is_valid_after_edit(&self, world: &World, identity: &ActiveIdentity) -> bool {
+        match self {
+            Self::TextEditing(target) => target.after_edit(world, false).is_some(),
+            Self::Caret => identity.is_valid(world),
+        }
+    }
+}
+
+#[derive(Clone)]
 struct Active {
     state: TextInputState,
     entity: Entity,
-    identity: EditorIdentity,
-    composition: Option<EditTarget>,
+    identity: ActiveIdentity,
+    composition: Option<ActiveComposition>,
     invalid: bool,
 }
 struct State {
@@ -214,7 +365,7 @@ struct State {
     pending: VecDeque<Request>,
     capacity: usize,
     unavailable: u8,
-    committing: Option<(Entity, EditTarget)>,
+    committing: Option<(Entity, ActiveComposition)>,
 }
 pub(crate) struct TextInputDriver {
     observe: fn(&World, &Service),
@@ -224,6 +375,16 @@ pub(crate) struct TextInputDriver {
     software_selected: fn(&Service) -> bool,
     native_state: fn(&mut World, u8) -> Option<TextInputState>,
     deliver_native: fn(&mut World, &TextInputEvent),
+}
+
+/// Demand-installed handle allowing `[Focusable, TextInputCaret]` editors without
+/// `TextEditing` to reach [`TEXT_INPUT_DRIVER`] while preserving MCU linker DCE.
+pub(crate) struct TextInputDriverHandle(pub(crate) &'static TextInputDriver);
+
+pub(crate) fn install_driver(world: &mut World) {
+    if world.resource::<TextInputDriverHandle>().is_none() {
+        world.insert_resource(TextInputDriverHandle(&TEXT_INPUT_DRIVER));
+    }
 }
 
 pub(crate) static TEXT_INPUT_DRIVER: TextInputDriver = TextInputDriver {
@@ -303,11 +464,11 @@ fn observe_impl(world: &World, service: &Service) {
     let mut state = service.state.borrow_mut();
     if let Some(active) = &mut state.active {
         active.invalid |= focused(world) != Some(active.entity)
-            || active.identity.resolve(world).is_none()
+            || !active.identity.is_valid(world)
             || active
                 .composition
                 .as_ref()
-                .is_some_and(|target| target.after_edit(world, false).is_none());
+                .is_some_and(|comp| !comp.is_valid_after_edit(world, &active.identity));
     }
 }
 
@@ -345,7 +506,7 @@ fn notice<E: Event<Route = InputNotification>>(world: &mut World, entity: Entity
 }
 
 fn clear(world: &mut World, active: &Active) {
-    if active.identity.resolve(world).is_some()
+    if active.identity.is_valid(world)
         && let Some(editor) = world.get_mut::<TextEditing>(active.entity)
     {
         editor.clear_preedit();
@@ -355,7 +516,7 @@ fn clear(world: &mut World, active: &Active) {
 fn end(world: &mut World, active: &mut Active, reason: CompositionEndReason) {
     if active.composition.take().is_some() {
         clear(world, active);
-        if active.identity.resolve(world).is_some() {
+        if active.identity.is_valid(world) {
             notice(world, active.entity, &CompositionEnded { reason });
         }
     }
@@ -386,7 +547,7 @@ impl InterruptedEdit {
     pub(crate) fn finish(self, world: &mut World) {
         if let Some(active) = self.0
             && active.composition.is_some()
-            && active.identity.resolve(world).is_some()
+            && active.identity.is_valid(world)
         {
             notice(
                 world,
@@ -417,9 +578,13 @@ fn reconcile(world: &mut World, service: &Service) {
     if state.active.is_none()
         && state.unavailable == 0
         && let Some(entity) = focused(world)
-        && let Some(identity) = EditorIdentity::capture(world, entity)
+        && let Some(identity) = ActiveIdentity::capture(world, entity)
         && let Some(generation) = state.generation.checked_add(1)
     {
+        let caret = world
+            .get::<TextInputCaret>(entity)
+            .copied()
+            .unwrap_or_default();
         state.generation = generation;
         state.active = Some(Active {
             state: TextInputState {
@@ -427,7 +592,10 @@ fn reconcile(world: &mut World, service: &Service) {
                     owner: world.id(),
                     generation,
                 },
-                caret: None,
+                caret: caret.rect,
+                cursor_shape: caret.shape,
+                blinking: caret.blinking,
+                ime_enabled: caret.ime_enabled,
             },
             entity,
             identity,
@@ -436,11 +604,48 @@ fn reconcile(world: &mut World, service: &Service) {
         });
     }
     if let Some(active) = &mut state.active {
-        active.state.caret =
-            super::widgets::text_editing::geometry::caret_rect(world, active.entity);
+        let caret = match &active.identity {
+            ActiveIdentity::TextEditing(_) => {
+                let computed =
+                    super::widgets::text_editing::geometry::caret_rect(world, active.entity);
+                if let Some(component) = world.get_mut::<TextInputCaret>(active.entity) {
+                    component.rect = computed;
+                    *component
+                } else {
+                    TextInputCaret {
+                        rect: computed,
+                        ..TextInputCaret::default()
+                    }
+                }
+            }
+            ActiveIdentity::Caret { .. } => {
+                let mut caret = world
+                    .get::<TextInputCaret>(active.entity)
+                    .copied()
+                    .unwrap_or_default();
+                if caret.rect.is_none()
+                    && let Some(live) = world
+                        .get::<LiveCaretProvider>(active.entity)
+                        .and_then(|provider| (provider.0)(world, active.entity))
+                {
+                    caret.rect = Some(live);
+                }
+                caret
+            }
+        };
+        active.state.caret = caret.rect;
+        active.state.cursor_shape = caret.shape;
+        active.state.blinking = caret.blinking;
+        active.state.ime_enabled = caret.ime_enabled;
     }
     let next = (state.mode == TextInputMode::Software)
-        .then(|| state.active.as_ref().map(|active| active.state))
+        .then(|| {
+            state
+                .active
+                .as_ref()
+                .map(|active| active.state)
+                .filter(|state| state.ime_enabled)
+        })
         .flatten();
     let changed = (state.published != Some(next))
         .then(|| state.changed.clone())
@@ -502,7 +707,8 @@ fn deliver(world: &mut World, service: &Service, request: &Request) {
             });
             if valid {
                 if active.composition.is_none() {
-                    active.composition = EditTarget::capture(world, active.entity);
+                    active.composition =
+                        ActiveComposition::capture(world, active.entity, &active.identity);
                     service
                         .state
                         .borrow_mut()
@@ -522,7 +728,7 @@ fn deliver(world: &mut World, service: &Service, request: &Request) {
                     && active
                         .composition
                         .as_ref()
-                        .is_some_and(|target| target.after_edit(world, false).is_some())
+                        .is_some_and(|comp| comp.is_valid_after_edit(world, &active.identity))
                 {
                     notice(world, active.entity, update);
                 }
@@ -546,7 +752,7 @@ fn deliver(world: &mut World, service: &Service, request: &Request) {
             if let Err(error) = runtime::flush(world, super::lifecycle::prepare) {
                 crate::warn!(target: "mirui::input", "commit notifications skipped: {:?}", error);
             }
-            if composing && active.identity.resolve(world).is_some() {
+            if composing && active.identity.is_valid(world) {
                 notice(
                     world,
                     active.entity,
@@ -678,11 +884,19 @@ pub(crate) fn has_active_or_possible(world: &World) -> bool {
         || world
             .storage::<super::widgets::TextInput>()
             .is_some_and(|storage| !storage.is_empty())
+        || world
+            .storage::<TextInputCaret>()
+            .is_some_and(|storage| !storage.is_empty())
 }
 
 fn text_input_driver(world: &World) -> Option<&'static TextInputDriver> {
     service_ref(world)
         .map(|service| service.driver)
+        .or_else(|| {
+            world
+                .resource::<TextInputDriverHandle>()
+                .map(|handle| handle.0)
+        })
         .or_else(|| {
             world
                 .storage::<TextEditing>()
@@ -703,7 +917,7 @@ fn native_state_impl(world: &mut World, unavailable: u8) -> Option<TextInputStat
     super::lifecycle::prepare(world);
     if service_ref(world).is_none() {
         let entity = focused(world)?;
-        EditorIdentity::capture(world, entity)?;
+        ActiveIdentity::capture(world, entity)?;
         world.insert_resource(Rc::new(Service::new(unavailable)));
     }
     flush_impl(world);
@@ -738,8 +952,9 @@ pub(crate) fn accepts_commit(world: &World, entity: Entity) -> bool {
     let state = service.state.borrow();
     state.committing.as_ref().is_none_or(|(origin, target)| {
         *origin == entity
-            && state.active.as_ref().is_some_and(|active| !active.invalid)
-            && target.after_edit(world, false).is_some()
+            && state.active.as_ref().is_some_and(|active| {
+                !active.invalid && target.is_valid_after_edit(world, &active.identity)
+            })
     })
 }
 

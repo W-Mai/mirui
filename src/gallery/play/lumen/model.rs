@@ -80,8 +80,7 @@ pub(crate) struct LumenModel {
     pub(super) level_index: u8,
     pub(super) orientations: [MirrorOrientation; MAX_MIRRORS],
     pub(super) moves: u16,
-    pub(super) history: [HistoryEntry; HISTORY_CAPACITY],
-    pub(super) history_len: u8,
+    pub(super) history: crate::core::history::InlineHistory<HistoryEntry, HISTORY_CAPACITY>,
     /// Best stars of each puzzle; zero until it is solved once.
     pub(super) stars: [u8; LEVEL_COUNT],
     /// Stars of the current solve; zero while unsolved.
@@ -109,8 +108,7 @@ impl LumenModel {
             level_index: 0,
             orientations: [MirrorOrientation::Slash; MAX_MIRRORS],
             moves: 0,
-            history: [HistoryEntry::default(); HISTORY_CAPACITY],
-            history_len: 0,
+            history: crate::core::history::InlineHistory::default(),
             stars: [0; LEVEL_COUNT],
             earned: 0,
             hinted: false,
@@ -164,7 +162,7 @@ impl LumenModel {
             *slot = *orientation;
         }
         self.moves = 0;
-        self.history_len = 0;
+        self.history.clear();
         self.selected = None;
         self.hint = None;
         self.hinted = false;
@@ -181,17 +179,10 @@ impl LumenModel {
                 orientation_bits |= 1 << index;
             }
         }
-        let entry = HistoryEntry {
+        self.history.push(HistoryEntry {
             orientation_bits,
             moves: self.moves,
-        };
-        if usize::from(self.history_len) == HISTORY_CAPACITY {
-            self.history.copy_within(1.., 0);
-            self.history[HISTORY_CAPACITY - 1] = entry;
-        } else {
-            self.history[usize::from(self.history_len)] = entry;
-            self.history_len += 1;
-        }
+        });
     }
 
     /// Follows the beam and rates a solve; a better rating is kept.
@@ -331,7 +322,7 @@ impl LumenModel {
 
     #[observe]
     pub(crate) fn can_undo(&self) -> bool {
-        self.history_len > 0
+        self.history.can_undo()
     }
 
     /// Best stars of every puzzle.
@@ -443,11 +434,12 @@ impl LumenModel {
     }
 
     pub(crate) fn undo(&mut self) -> ChangeSet {
-        if self.levels_open || self.history_len == 0 {
+        if self.levels_open {
             return ChangeSet::NONE;
         }
-        self.history_len -= 1;
-        let entry = self.history[usize::from(self.history_len)];
+        let Some(entry) = self.history.pop_undo() else {
+            return ChangeSet::NONE;
+        };
         let mut moved = None;
         for (index, orientation) in self.orientations.iter_mut().enumerate() {
             let restored = if entry.orientation_bits & (1 << index) == 0 {

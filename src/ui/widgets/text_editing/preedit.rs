@@ -1,6 +1,8 @@
+use alloc::string::String;
 use alloc::vec::Vec;
 use core::ops::Range;
 
+use super::super::text_document::TextSlice;
 use super::{TextEditError, TextEditing, TextSelection};
 
 #[derive(Clone, Default)]
@@ -46,7 +48,7 @@ impl Preedit {
 
     fn update(
         &mut self,
-        body: &str,
+        body: TextSlice<'_>,
         replaced: Range<usize>,
         text: &str,
         selection: Option<Range<usize>>,
@@ -74,11 +76,13 @@ impl Preedit {
             return Err(TextEditError::ControlCharacter);
         }
         self.display.clear();
-        self.display
-            .extend_from_slice(&body.as_bytes()[..replaced.start]);
+        for chunk in body.slice(..replaced.start).chunks() {
+            self.display.extend_from_slice(chunk.as_bytes());
+        }
         self.display.extend_from_slice(text.as_bytes());
-        self.display
-            .extend_from_slice(&body.as_bytes()[replaced.end..]);
+        for chunk in body.slice(replaced.end..).chunks() {
+            self.display.extend_from_slice(chunk.as_bytes());
+        }
         self.selection = selection.map(|range| TextSelection {
             anchor: replaced.start + range.start,
             cursor: replaced.start + range.end,
@@ -101,11 +105,13 @@ impl TextEditing {
 
     /// The byte limit for uncommitted text, defaulting to twice the document capacity.
     pub fn preedit_capacity(&self) -> usize {
-        self.preedit.capacity_for(self.capacity()).unwrap_or(0)
+        let base = self.capacity().unwrap_or_else(|| self.len().max(64));
+        self.preedit.capacity_for(base).unwrap_or(0)
     }
 
     pub(crate) fn prepare_preedit(&mut self) -> Result<(), TextEditError> {
-        self.preedit.prepare(self.capacity())
+        let base = self.capacity().unwrap_or_else(|| self.len().max(64));
+        self.preedit.prepare(base)
     }
 
     pub(crate) fn update_preedit(
@@ -154,7 +160,14 @@ impl TextEditing {
         if self.preedit.active {
             read(core::str::from_utf8(&self.preedit.display).expect("validated preedit is UTF-8"))
         } else {
-            self.read(read)
+            self.read(|slice| {
+                if let Some(s) = slice.as_str() {
+                    read(s)
+                } else {
+                    let mut scratch = String::new();
+                    slice.with_str(&mut scratch, read)
+                }
+            })
         }
     }
 

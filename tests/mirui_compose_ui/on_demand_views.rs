@@ -394,7 +394,7 @@ fn only_the_editing_view_is_needed_for_editor_behavior_and_explicit_limits_survi
     });
     for node in explicit {
         let editor = app.world.get::<TextEditing>(node).unwrap();
-        assert_eq!(editor.capacity(), 85);
+        assert_eq!(editor.capacity(), Some(85));
         assert_eq!(editor.preedit_capacity(), 104);
         assert!(app.world.has::<Focusable>(node));
     }

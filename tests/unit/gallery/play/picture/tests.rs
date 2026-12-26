@@ -171,7 +171,7 @@ fn save_round_trip_preserves_board_history_and_rejects_corruption() {
     let restored = PictureModel::decode(&bytes).unwrap();
     assert_eq!(restored.level, model.level);
     assert_eq!(restored.cells, model.cells);
-    assert_eq!(restored.history_len, model.history_len);
+    assert_eq!(restored.history_len(), model.history_len());
     assert_eq!(restored.cursor, model.cursor);
     bytes[20] ^= 1;
     assert!(matches!(

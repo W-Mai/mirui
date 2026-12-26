@@ -59,7 +59,7 @@ impl SharedHostState {
                 let init = session.initial_text.clone();
                 self.model_tree.collapsed_keys.remove(&session.row_key);
                 let doc = models_hud.editor_doc();
-                if init.len() + 256 > doc.capacity() {
+                if doc.capacity().is_some_and(|cap| init.len() + 256 > cap) {
                     let _ = doc.set_capacity((init.len() + 256).max(4096));
                 }
                 let _ = doc.set_text(&init);

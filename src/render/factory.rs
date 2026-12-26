@@ -418,6 +418,13 @@ pub trait RendererFactory<B: Surface> {
         _visit: &mut dyn FnMut(&'static str, &dyn crate::core::cache::CacheInspect),
     ) {
     }
+
+    /// Optional default font manager paired with this renderer when [`crate::app::AppBuilder::fonts`]
+    /// is not supplied explicitly. Pixel renderers keep `None` (embedded MIRX bitmap font);
+    /// symbolic / cell-grid renderers (such as TUI) supply their matching font manager.
+    fn default_fonts(&self) -> Option<crate::render::font::FontManager> {
+        None
+    }
 }
 
 /// Zero-HRTB construction trait for factories that produce one full-frame

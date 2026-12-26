@@ -188,7 +188,7 @@ impl<T: HasSize + 'static> ResourceManager<T> {
     /// is registered for it; an unknown token returns `None` without
     /// recording a failed lookup.
     pub(crate) fn resolve_registered(&self, token: &str) -> Option<Handle<T>> {
-        let registered = {
+        let (registered, loader_count) = {
             let mut inner = self.inner.borrow_mut();
             if inner.has_no_registrations() {
                 return None;
@@ -196,9 +196,33 @@ impl<T: HasSize + 'static> ResourceManager<T> {
             if let Some(value) = inner.try_acquire_value_clone(token) {
                 return Some(value);
             }
-            inner.peek_entry_kind(token).is_some()
+            if inner.peek_entry_kind(token).is_some() {
+                (true, 0)
+            } else {
+                (false, inner.loader_count())
+            }
         };
-        registered.then(|| self.resolve(token))
+        if registered {
+            return Some(self.resolve(token));
+        }
+        for i in 0..loader_count {
+            let loader = {
+                let inner = self.inner.borrow();
+                if i >= inner.loader_count() {
+                    break;
+                }
+                inner.source_decoder(i)
+            };
+            if loader.source_binding().is_none()
+                && matches!(
+                    loader.recognize(super::LoadInput::Token(token)),
+                    super::FormatMatch::Match
+                )
+            {
+                return Some(self.resolve(token));
+            }
+        }
+        None
     }
 
     pub(crate) fn revision_cell(&self) -> Rc<core::cell::Cell<u64>> {

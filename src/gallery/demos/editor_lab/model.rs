@@ -57,6 +57,7 @@ impl EditorLab {
     pub(super) fn matches(&self) -> u8 {
         let _ = self.search.revision();
         self.search.read(|query| {
+            let query = query.as_str().unwrap_or("");
             TOOLS.iter().enumerate().fold(0, |mask, (index, label)| {
                 let found = query.is_empty()
                     || label
@@ -69,12 +70,19 @@ impl EditorLab {
     }
 
     pub(super) fn submit(&mut self) -> Result<(), TextEditError> {
-        let command = self.command.read(|text| match text.trim() {
-            "help" => 0,
-            "blue" => 1,
-            "green" => 2,
-            "clear" => 3,
-            _ => 4,
+        let command = self.command.read(|text| {
+            let trimmed = text.trim();
+            if trimmed == "help" {
+                0
+            } else if trimmed == "blue" {
+                1
+            } else if trimmed == "green" {
+                2
+            } else if trimmed == "clear" {
+                3
+            } else {
+                4
+            }
         });
         self.output = match command {
             0 => "help / blue / green / clear",

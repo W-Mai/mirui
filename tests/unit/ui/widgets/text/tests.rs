@@ -698,6 +698,7 @@ fn paragraph_defaults_are_layout_safe() {
             descender: Fixed::from_int(-1),
             line_height: Fixed::from_int(8),
         },
+        Fixed::from_int(4),
         Some(Fixed::from_int(4)),
     );
     assert_eq!(request.wrap, textflow::layout::WrapMode::WordOrGrapheme);
@@ -920,6 +921,7 @@ fn paragraph_request_preserves_overflow_policy() {
             descender: Fixed::from_int(-1),
             line_height: Fixed::from_int(8),
         },
+        Fixed::from_int(4),
         Some(Fixed::from_int(24)),
     );
 

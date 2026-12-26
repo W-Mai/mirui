@@ -70,7 +70,7 @@ fn crlf_navigation_selection_and_deletion_keep_the_pair_intact() {
                 cursor: 3
             }
         );
-        editor.read(|text| assert_eq!(&text[editor.selection().range()], "\r\n"));
+        editor.read(|text| assert_eq!(text.slice(editor.selection().range()), "\r\n"));
         apply(&mut app.world, node, Edit::Navigate(Navigation::Left, true)).unwrap();
         assert_eq!(app.world.get::<TextEditing>(node).unwrap().cursor(), 1);
         apply(

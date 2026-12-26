@@ -89,7 +89,7 @@ fn focused_editors_consume_positions_without_inserting_text_or_leaking_game_inpu
         app.world
             .get::<TextEditing>(editor)
             .unwrap()
-            .read(str::is_empty)
+            .read(|text| text.is_empty())
     );
     native(&mut app, session.preedit("ni", Some(2..2)));
     native(
@@ -953,4 +953,77 @@ fn raw_text_editing_component_lazily_activates_native_state_via_driver() {
     let state = native_state(&mut app.world, 0);
     assert!(state.is_some());
     assert!(service_ref(&app.world).is_some());
+}
+
+#[test]
+fn unified_caret_supports_builtin_shape_preservation_and_custom_editors() {
+    use crate::input::event::focus::Focusable;
+
+    // 1. Built-in TextEditing preserves custom CursorShape/blinking/ime_enabled while syncing rect.
+    let (mut app, editor, _, _) = fixture();
+    run(&mut app, Request::Mode(TextInputMode::Native));
+    app.world.insert(
+        editor,
+        TextInputCaret::new()
+            .with_shape(CursorShape::Block)
+            .with_blinking(false)
+            .with_ime(false),
+    );
+    app.tick();
+    app.render().unwrap();
+    let state = native_state(&mut app.world, 0).expect("builtin editor stays active");
+    assert_eq!(state.cursor_shape, CursorShape::Block);
+    assert!(!state.blinking);
+    assert!(!state.ime_enabled);
+    assert!(state.caret.is_some());
+    assert_eq!(
+        app.world.get::<TextInputCaret>(editor).unwrap().rect,
+        state.caret
+    );
+
+    // 2. Custom `[Focusable, TextInputCaret]` editor (no TextEditing) drives native_state & composition.
+    let mut custom_app = App::headless(200, 100);
+    let root = custom_app.spawn_root().id();
+    let custom_rect = Rect::new(10, 20, 1, 16);
+    let mut custom_caret = TextInputCaret::new().with_shape(CursorShape::Underline);
+    custom_caret.rect = Some(custom_rect);
+    let custom = custom_app.compose(root, |cx| cx.spawn((Focusable, custom_caret)));
+    assert!(has_active_or_possible(&custom_app.world));
+    custom_app
+        .world
+        .resource_mut::<FocusState>()
+        .unwrap()
+        .focused = Some(custom);
+
+    let custom_state = native_state(&mut custom_app.world, 0)
+        .expect("custom TextInputCaret entity activates native text input");
+    assert_eq!(custom_state.caret, Some(custom_rect));
+    assert_eq!(custom_state.cursor_shape, CursorShape::Underline);
+    assert!(custom_state.blinking);
+    assert!(custom_state.ime_enabled);
+
+    // Updating the caret component dynamically reflects on the next reconciliation.
+    custom_app
+        .world
+        .get_mut::<TextInputCaret>(custom)
+        .unwrap()
+        .shape = CursorShape::Block;
+    let updated = native_state(&mut custom_app.world, 0).unwrap();
+    assert_eq!(updated.session, custom_state.session);
+    assert_eq!(updated.cursor_shape, CursorShape::Block);
+
+    // 3. `LiveCaretProvider` supplies a live caret rect when `TextInputCaret.rect` is `None`.
+    fn live_rect(_world: &World, _entity: Entity) -> Option<Rect> {
+        Some(Rect::new(42, 84, 1, 16))
+    }
+    custom_app
+        .world
+        .get_mut::<TextInputCaret>(custom)
+        .unwrap()
+        .rect = None;
+    custom_app
+        .world
+        .insert(custom, LiveCaretProvider(live_rect));
+    let live_state = native_state(&mut custom_app.world, 0).unwrap();
+    assert_eq!(live_state.caret, Some(Rect::new(42, 84, 1, 16)));
 }

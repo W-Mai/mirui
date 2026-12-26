@@ -141,48 +141,6 @@ impl EchoState {
     };
 }
 
-#[derive(Clone, Copy)]
-struct EchoHistory {
-    entries: [EchoState; HISTORY_CAPACITY],
-    start: u8,
-    len: u8,
-}
-
-impl EchoHistory {
-    const fn new() -> Self {
-        Self {
-            entries: [EchoState::EMPTY; HISTORY_CAPACITY],
-            start: 0,
-            len: 0,
-        }
-    }
-
-    fn clear(&mut self) {
-        self.start = 0;
-        self.len = 0;
-    }
-
-    fn push(&mut self, state: EchoState) {
-        if usize::from(self.len) < HISTORY_CAPACITY {
-            let index = (usize::from(self.start) + usize::from(self.len)) % HISTORY_CAPACITY;
-            self.entries[index] = state;
-            self.len += 1;
-        } else {
-            self.entries[usize::from(self.start)] = state;
-            self.start = (usize::from(self.start) + 1) as u8 % HISTORY_CAPACITY as u8;
-        }
-    }
-
-    fn pop(&mut self) -> Option<EchoState> {
-        if self.len == 0 {
-            return None;
-        }
-        self.len -= 1;
-        let index = (usize::from(self.start) + usize::from(self.len)) % HISTORY_CAPACITY;
-        Some(self.entries[index])
-    }
-}
-
 #[crate::model(change = ChangeSet, watch(visual = ChangeSet::VISUAL), persistence(key = "echo_walker/replay"))]
 pub(crate) struct EchoModel {
     seed: u32,
@@ -194,7 +152,7 @@ pub(crate) struct EchoModel {
     complete: bool,
     pub(super) room: EchoRoom,
     pub(super) state: EchoState,
-    history: EchoHistory,
+    history: crate::core::history::InlineHistory<EchoState, HISTORY_CAPACITY>,
     message: EchoMessage,
     modal: EchoModal,
     peek_ghost: Option<u8>,
@@ -222,7 +180,7 @@ impl EchoModel {
             complete: false,
             room: EchoRoom::EMPTY,
             state: EchoState::EMPTY,
-            history: EchoHistory::new(),
+            history: crate::core::history::InlineHistory::new(EchoState::EMPTY),
             message: EchoMessage::Ready,
             modal: EchoModal::None,
             peek_ghost: None,
@@ -447,7 +405,7 @@ impl EchoModel {
         if self.complete {
             return ChangeSet::NONE;
         }
-        let Some(state) = self.history.pop() else {
+        let Some(state) = self.history.pop_undo() else {
             return ChangeSet::NONE;
         };
         self.state = state;
@@ -641,7 +599,7 @@ impl EchoModel {
 
     #[cfg(test)]
     pub(crate) fn history_len(&self) -> u8 {
-        self.history.len
+        self.history.len() as u8
     }
 
     #[observe]
@@ -673,7 +631,7 @@ impl EchoModel {
 
     #[observe]
     pub(crate) fn can_undo(&self) -> bool {
-        !self.complete && self.history.len != 0
+        !self.complete && self.history.can_undo()
     }
 
     #[observe]

@@ -285,6 +285,7 @@ fn linux_keycode_to_mirui(code: u16) -> u32 {
     match KeyCode(code) {
         KeyCode::KEY_ESC => KEY_ESCAPE,
         KeyCode::KEY_BACKSPACE => KEY_BACKSPACE,
+        KeyCode::KEY_TAB => KEY_TAB,
         KeyCode::KEY_ENTER | KeyCode::KEY_KPENTER => KEY_RETURN,
         KeyCode::KEY_LEFT => KEY_LEFT,
         KeyCode::KEY_RIGHT => KEY_RIGHT,

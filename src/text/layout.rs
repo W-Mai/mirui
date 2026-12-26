@@ -401,6 +401,7 @@ pub(crate) struct TextLayoutRequest<'a> {
     pub(crate) alignment: Alignment,
     pub(crate) overflow: Overflow,
     pub(crate) spacing: TextSpacing,
+    pub(crate) tab_stops: textflow::TabStops,
     pub(crate) features: &'a [FontFeature],
     pub(crate) line_widths: Option<&'a dyn textflow::layout::LineWidthProvider>,
     pub(crate) shaping: ShapingPolicy,
@@ -1413,6 +1414,7 @@ impl TextLayoutCache {
             .with_alignment(request.alignment)
             .with_overflow(request.overflow)
             .with_spacing(request.spacing)
+            .with_tab_stops(request.tab_stops)
             .with_max_lines(request.max_lines)
             .with_direction(request.direction)
             .with_features(request.features);
@@ -1523,6 +1525,7 @@ impl TextLayoutCache {
             .with_wrap(request.wrap)
             .with_letter_spacing(request.spacing.letter)
             .with_word_spacing(request.spacing.word)
+            .with_tab_stops(request.tab_stops)
             .with_alignment(request.alignment)
             .with_max_lines(request.max_lines)
             .with_overflow(request.overflow);
@@ -2137,6 +2140,12 @@ impl LayoutKey {
         });
         hash.write_i32(request.spacing.letter);
         hash.write_i32(request.spacing.word);
+        hash.write_usize(
+            request
+                .tab_stops
+                .step()
+                .map_or(0, core::num::NonZeroUsize::get),
+        );
         hash.write_usize(request.features.len());
         for feature in request.features {
             hash.write(&feature.tag);

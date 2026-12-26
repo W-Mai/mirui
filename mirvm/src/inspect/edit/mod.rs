@@ -293,7 +293,7 @@ fn edit_value_path(
         }
         PostCommit::TextDocumentSet { handle, text } => {
             let res = mirui::__macro_support::with_world_scope(world, || {
-                if text.len() > handle.capacity() {
+                if handle.capacity().is_some_and(|cap| text.len() > cap) {
                     handle.set_capacity(text.len())?;
                 }
                 handle.set_text(&text)

@@ -299,13 +299,13 @@ fn immutable_cells_and_budget_failures_are_atomic() {
     assert_eq!(model.cells, before);
     model.edit(0, Some(ModuleKind::Assembler), 0).unwrap();
     let cells = model.cells;
-    let history = model.history_len;
+    let history = model.history_len();
     assert_eq!(
         model.edit(1, Some(ModuleKind::Furnace), 0),
         Err(FactoryError::BudgetExceeded)
     );
     assert_eq!(model.cells, cells);
-    assert_eq!(model.history_len, history);
+    assert_eq!(model.history_len(), history);
 
     model.load_mission_state(4, false);
     let wall = at(4, 1);
@@ -388,7 +388,7 @@ fn history_and_telemetry_are_bounded() {
             )
             .unwrap();
     }
-    assert_eq!(usize::from(model.history_len), MAX_UNDO);
+    assert_eq!(usize::from(model.history_len()), MAX_UNDO);
     run_to_end(&mut model);
     let limit = model.mission().limit;
     assert_eq!(usize::from(model.telemetry_len), MAX_TELEMETRY);
@@ -514,10 +514,10 @@ fn a_dead_end_turns_to_meet_a_new_belt_beside_it() {
     assert_eq!(model.cells[at(4, 1)].unwrap().direction, 1);
     assert_eq!(model.cells[at(4, 2)].unwrap().direction, 1);
     assert!(!model.dead_end(at(4, 1)));
-    assert_eq!(model.history_len, 1);
+    assert_eq!(model.history_len(), 1);
 
     model.tap_cell(at(4, 2));
-    assert_eq!(model.history_len, 1);
+    assert_eq!(model.history_len(), 1);
     assert_eq!(model.selected(), at(4, 2));
 }
 

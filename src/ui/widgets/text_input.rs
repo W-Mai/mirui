@@ -6,8 +6,9 @@ use crate::types::{Fixed, Point, Rect};
 use crate::ui::outputs::Outputs;
 use crate::ui::theme::{ColorToken, ThemedColor};
 
+use super::text::TabSize;
 use super::text_document::TextEditError;
-use super::text_editing::{CursorBlinkPhase, TextEditing};
+use super::text_editing::{CursorBlinkPhase, TabKey, TextEditing};
 
 /// Single-line editor appearance. TextEditing supplies its document and input behavior.
 #[mirui::native(component)]
@@ -158,6 +159,16 @@ impl<P, B, S> TextInputBuilder<P, B, S> {
         self.text_input.lines = lines.max(1);
         self
     }
+
+    pub fn tab_key(mut self, tab_key: TabKey) -> Self {
+        self.editing = Some(self.editing.unwrap_or_default().with_tab_key(tab_key));
+        self
+    }
+
+    pub fn tab_size(mut self, tab_size: TabSize) -> Self {
+        self.editing = Some(self.editing.unwrap_or_default().with_tab_size(tab_size));
+        self
+    }
 }
 
 crate::ui::recipe::widget_builder_bindings!(TextInputBuilder,TextInput => TextEditing, data(text_input,editing,placeholder,direct,explicit));
@@ -240,7 +251,13 @@ use super::text_editing::geometry::{
 )]
 fn text_input_render(
     // Placeholder remains a dependency of the prepared layout.
-    rows: query!(TextInput, TextEditing, TextEditingLayoutHandle, optional Placeholder),
+    rows: query!(
+        TextInput,
+        TextEditing,
+        TextEditingLayoutHandle,
+        optional Placeholder,
+        optional crate::ui::text_input::TextInputCaret
+    ),
     entity: entity!(),
     outputs: res!(optional Outputs<TextGeometry>),
     manager: res!(optional crate::render::font::FontManager),
@@ -248,7 +265,7 @@ fn text_input_render(
     phase: res!(optional CursorBlinkPhase),
     paint: paint!(),
 ) {
-    let Some((ti, editing, handle, _)) = rows.get(entity) else {
+    let Some((ti, editing, handle, _, caret_comp)) = rows.get(entity) else {
         return;
     };
     let Some(outputs) = outputs else {
@@ -396,21 +413,53 @@ fn text_input_render(
     );
 
     if editing.focused() {
-        let blink_on = phase.map(|phase| phase.0).unwrap_or(true);
-        if blink_on && let Some(caret) = caret {
+        let caret_cfg = caret_comp.copied().unwrap_or_default();
+        let blink_on = !caret_cfg.blinking || phase.map(|phase| phase.0).unwrap_or(true);
+        if blink_on
+            && caret_cfg.shape != crate::ui::text_input::CursorShape::Hidden
+            && let Some(caret) = caret
+        {
+            let caret_h = metrics.line_height.min(content_rect.h);
+            let caret_x = content_rect.x + caret - scroll;
+            let caret_y = content_rect.y + metrics.line_height * view.line as i32 - view.scroll_y;
+            let (area, opa) = match caret_cfg.shape {
+                crate::ui::text_input::CursorShape::Bar => (
+                    Rect {
+                        x: caret_x,
+                        y: caret_y,
+                        w: Fixed::ONE,
+                        h: caret_h,
+                    },
+                    255,
+                ),
+                crate::ui::text_input::CursorShape::Block => (
+                    Rect {
+                        x: caret_x,
+                        y: caret_y,
+                        w: fonts.space_advance().max(Fixed::ONE),
+                        h: caret_h,
+                    },
+                    140,
+                ),
+                crate::ui::text_input::CursorShape::Underline => (
+                    Rect {
+                        x: caret_x,
+                        y: caret_y + (caret_h - Fixed::ONE).max(Fixed::ZERO),
+                        w: fonts.space_advance().max(Fixed::ONE),
+                        h: Fixed::ONE,
+                    },
+                    255,
+                ),
+                crate::ui::text_input::CursorShape::Hidden => unreachable!(),
+            };
             paint.draw_clipped(
                 &DrawCommand::Fill {
-                    area: Rect {
-                        x: content_rect.x + caret - scroll,
-                        y: content_rect.y + metrics.line_height * view.line as i32 - view.scroll_y,
-                        w: Fixed::ONE,
-                        h: metrics.line_height.min(content_rect.h),
-                    },
+                    area,
                     transform: paint.transform(),
                     quad: paint.quad(),
                     color: cursor_color,
                     radius: Fixed::ZERO,
-                    opa: 255,
+                    opa,
                 },
                 content_clip,
             );

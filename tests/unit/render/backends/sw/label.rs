@@ -63,6 +63,7 @@ fn glyph_run_uses_layout_origins_instead_of_remeasuring_text() {
                 alignment: textflow::layout::Alignment::Start,
                 overflow: textflow::layout::Overflow::Clip,
                 spacing: textflow::layout::TextSpacing::default(),
+                tab_stops: textflow::TabStops::None,
                 features: &[],
                 line_widths: None,
                 shaping: crate::ui::widgets::ShapingPolicy::Auto,

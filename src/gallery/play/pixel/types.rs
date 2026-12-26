@@ -7,7 +7,7 @@ pub(crate) const FRAME_COUNT: u8 = 4;
 pub(crate) const COLOR_COUNT: u8 = 6;
 const PIXELS_PER_FRAME: usize = GRID_WIDTH as usize * GRID_HEIGHT as usize;
 pub(super) const PACKED_BYTES: usize = PIXELS_PER_FRAME * FRAME_COUNT as usize / 2;
-const HISTORY_CAPACITY: usize = 16;
+pub(super) const HISTORY_CAPACITY: usize = 16;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum PixelClipboardStatus {
@@ -265,43 +265,6 @@ impl Snapshot {
         frame: 0,
         template_id: 0,
     };
-}
-
-#[derive(Clone, Copy, Debug)]
-pub(super) struct History {
-    entries: [Snapshot; HISTORY_CAPACITY],
-    start: u8,
-    pub(super) len: u8,
-}
-
-impl History {
-    pub(super) const fn new() -> Self {
-        Self {
-            entries: [Snapshot::EMPTY; HISTORY_CAPACITY],
-            start: 0,
-            len: 0,
-        }
-    }
-
-    pub(super) fn push(&mut self, snapshot: Snapshot) {
-        if usize::from(self.len) == HISTORY_CAPACITY {
-            self.entries[usize::from(self.start)] = snapshot;
-            self.start = (self.start + 1) % HISTORY_CAPACITY as u8;
-        } else {
-            let index = (self.start + self.len) % HISTORY_CAPACITY as u8;
-            self.entries[usize::from(index)] = snapshot;
-            self.len += 1;
-        }
-    }
-
-    pub(super) fn pop(&mut self) -> Option<Snapshot> {
-        if self.len == 0 {
-            return None;
-        }
-        self.len -= 1;
-        let index = (self.start + self.len) % HISTORY_CAPACITY as u8;
-        Some(self.entries[usize::from(index)])
-    }
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]

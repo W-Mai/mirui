@@ -188,6 +188,7 @@ fn x11_keysym_to_mirui(code: u32) -> u32 {
         0xFF0D => KEY_RETURN,    // XK_Return
         0xFF1B => KEY_ESCAPE,    // XK_Escape
         0xFF08 => KEY_BACKSPACE, // XK_BackSpace
+        0xFF09 => KEY_TAB,       // XK_Tab
         0xFF50 => KEY_HOME,      // XK_Home
         0xFF51 => KEY_LEFT,      // XK_Left
         0xFF53 => KEY_RIGHT,     // XK_Right

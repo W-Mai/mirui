@@ -105,47 +105,6 @@ impl TideState {
     };
 }
 
-#[derive(Clone, Copy, Debug)]
-pub(super) struct TideHistory {
-    entries: [TideState; HISTORY_CAPACITY],
-    start: u8,
-    pub(super) len: u8,
-}
-
-impl TideHistory {
-    const fn new() -> Self {
-        Self {
-            entries: [TideState::EMPTY; HISTORY_CAPACITY],
-            start: 0,
-            len: 0,
-        }
-    }
-
-    fn clear(&mut self) {
-        self.start = 0;
-        self.len = 0;
-    }
-
-    fn push(&mut self, state: TideState) {
-        if usize::from(self.len) == HISTORY_CAPACITY {
-            self.entries[usize::from(self.start)] = state;
-            self.start = (self.start + 1) % HISTORY_CAPACITY as u8;
-        } else {
-            let index = (self.start + self.len) % HISTORY_CAPACITY as u8;
-            self.entries[usize::from(index)] = state;
-            self.len += 1;
-        }
-    }
-
-    fn pop(&mut self) -> Option<TideState> {
-        if self.len == 0 {
-            return None;
-        }
-        self.len -= 1;
-        Some(self.entries[usize::from((self.start + self.len) % HISTORY_CAPACITY as u8)])
-    }
-}
-
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) struct TidePreview {
     pub(crate) terrain: u8,
@@ -156,7 +115,7 @@ pub(crate) struct TidePreview {
 #[crate::model(change = ChangeSet, watch(visual = ChangeSet::VISUAL), persistence(key = "tidal_atlas/replay"))]
 pub(crate) struct TideModel {
     pub(super) state: TideState,
-    pub(super) history: TideHistory,
+    pub(super) history: crate::core::history::InlineHistory<TideState, HISTORY_CAPACITY>,
     seed: u32,
     selected: Option<u8>,
     pending: Option<u8>,
@@ -186,7 +145,7 @@ impl TideModel {
     pub(crate) fn new(seed: u32) -> Self {
         let mut model = Self {
             state: TideState::EMPTY,
-            history: TideHistory::new(),
+            history: crate::core::history::InlineHistory::new(TideState::EMPTY),
             seed: seed.max(1),
             selected: None,
             pending: None,
@@ -445,7 +404,7 @@ impl TideModel {
     }
     #[cfg(test)]
     pub(crate) const fn history_len(&self) -> u8 {
-        self.history.len
+        self.history.len() as u8
     }
     pub(crate) const fn tile(&self, index: usize) -> Tile {
         self.state.board[index]
@@ -745,7 +704,7 @@ impl TideModel {
         if self.state.complete {
             return ChangeSet::NONE;
         }
-        let Some(state) = self.history.pop() else {
+        let Some(state) = self.history.pop_undo() else {
             return ChangeSet::NONE;
         };
         self.state = state;
@@ -969,7 +928,7 @@ impl TideModel {
 
     #[observe]
     pub(crate) fn can_undo(&self) -> bool {
-        !self.state.complete && self.history.len != 0
+        !self.state.complete && self.history.can_undo()
     }
 
     /// The tile drops in or the harvest scores show.

@@ -247,16 +247,22 @@ fn with_layout_request<R>(
         };
         // A field keeps to one line and scrolls sideways; a text area wraps.
         let paragraph = if rows > 1 {
-            crate::ui::widgets::ParagraphStyle::default()
+            crate::ui::widgets::ParagraphStyle::default().with_tab_size(input.tab_size())
         } else {
             crate::ui::widgets::ParagraphStyle {
                 wrap: crate::ui::widgets::TextWrap::NoWrap,
                 max_lines: Some(1),
+                tab_size: input.tab_size(),
                 ..crate::ui::widgets::ParagraphStyle::default()
             }
         };
         let request = paragraph
-            .layout_request(content, metrics, Some(field.content.w))
+            .layout_request(
+                content,
+                metrics,
+                fonts.space_advance(),
+                Some(field.content.w),
+            )
             .with_needs_carets(true);
         let font_fingerprint = fonts.layout_fingerprint(None, paragraph.shaping);
         use_request(&fonts, request, font_fingerprint, field).map(Some)

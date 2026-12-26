@@ -1009,11 +1009,14 @@ impl<B: Surface, F: RendererFactory<B>> App<B, F> {
             for p in &mut self.plugins {
                 p.on_suspend(&mut self.world);
             }
+            self.backend.on_suspend();
         }
     }
 
     pub fn resume(&mut self) {
         if self.suspended {
+            self.backend.on_resume();
+            self.needs_full_redraw = true;
             crate::ui::text_input::host_input(&self.world, &InputEvent::AppResume);
             self.suspended = false;
             if let Some(clock) = self.world.resource_mut::<crate::ecs::MonoClock>() {
@@ -1024,6 +1027,34 @@ impl<B: Surface, F: RendererFactory<B>> App<B, F> {
             }
             self.notify_app(crate::input::event::lifecycle::Resumed);
         }
+    }
+
+    /// Suspend the application and its [`Surface`] for the duration of `f`,
+    /// resuming automatically even if `f` returns early or unwinds (for example
+    /// when handing the TTY to an external interactive process such as `$EDITOR`).
+    ///
+    /// If the application was already suspended on entry, it remains suspended on exit.
+    pub fn while_suspended<R>(&mut self, f: impl FnOnce() -> R) -> R {
+        struct ResumeGuard<'a, B: Surface, F: RendererFactory<B>> {
+            app: &'a mut App<B, F>,
+            should_resume: bool,
+        }
+        impl<B: Surface, F: RendererFactory<B>> Drop for ResumeGuard<'_, B, F> {
+            fn drop(&mut self) {
+                if self.should_resume {
+                    self.app.resume();
+                }
+            }
+        }
+        let was_suspended = self.suspended;
+        if !was_suspended {
+            self.suspend();
+        }
+        let _guard = ResumeGuard {
+            app: self,
+            should_resume: !was_suspended,
+        };
+        f()
     }
 
     pub fn is_suspended(&self) -> bool {

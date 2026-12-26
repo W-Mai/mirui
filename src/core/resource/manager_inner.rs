@@ -257,7 +257,10 @@ impl<T: HasSize + 'static> ManagerInner<T> {
     }
 
     pub(crate) fn has_no_registrations(&self) -> bool {
-        self.layers.is_empty() && self.by_token.is_empty() && self.values.is_empty()
+        self.layers.is_empty()
+            && self.by_token.is_empty()
+            && self.values.is_empty()
+            && self.loaders.is_empty()
     }
 
     pub(super) fn resident(&self, token: &str) -> Option<Handle<T>> {

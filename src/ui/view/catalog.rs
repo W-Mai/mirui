@@ -72,6 +72,9 @@ impl ViewRegistry {
         {
             crate::input::event::drag_drop::install(world);
         }
+        if TypeId::of::<T>() == TypeId::of::<crate::ui::text_input::TextInputCaret>() {
+            crate::ui::text_input::install_driver(world);
+        }
     }
 
     /// Complete catalog for standalone ECS worlds that insert raw data.

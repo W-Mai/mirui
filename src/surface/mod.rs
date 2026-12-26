@@ -470,6 +470,14 @@ pub trait Surface {
         Ok(())
     }
 
+    /// Called when [`crate::app::App::suspend`] transitions the application to suspended.
+    /// Surfaces holding exclusive host state (such as raw TTY mode) release it here.
+    fn on_suspend(&mut self) {}
+
+    /// Called when [`crate::app::App::resume`] transitions the application back to active.
+    /// Exclusive-host surfaces re-acquire host state here; [`crate::app::App`] schedules a full redraw.
+    fn on_resume(&mut self) {}
+
     /// Default 1 skips dirty mirroring.
     fn buffer_count(&self) -> usize {
         1

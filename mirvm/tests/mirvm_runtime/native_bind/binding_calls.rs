@@ -788,7 +788,7 @@ fn text_editing_binds_the_framework_document_handle_like_native() {
         let mut cx = NativeCx::new(&mut app.world, Caps::ALL).with_handles(&mut handles);
         let mut local = [Val::UNIT];
         r.call(default, &mut cx, &[], &mut local).unwrap();
-        let mut n = [Val::UNIT];
+        let mut n = [Val::UNIT; 2];
         r.call(
             method(&r, "mirui", "TextEditing", "capacity"),
             &mut cx,
@@ -796,10 +796,12 @@ fn text_editing_binds_the_framework_document_handle_like_native() {
             &mut n,
         )
         .unwrap();
-        assert_eq!(
-            n[0].as_u32().unwrap() as usize,
-            TextEditing::default().capacity()
-        );
+        let got = match n[0].as_u32().unwrap() {
+            0 => None,
+            1 => Some(n[1].as_u32().unwrap() as usize),
+            tag => panic!("unexpected Option tag {tag}"),
+        };
+        assert_eq!(got, TextEditing::default().capacity());
         let held = local[0];
         mirui::api::__private::run_with_commands(&mut app.world, |world, commands| {
             let mut cx = NativeCx::new(world, Caps::ALL)
@@ -892,7 +894,7 @@ fn refmut_calls_on_a_component_write_back_like_native_mutation() {
     let b = thunk.world.get::<TextEditing>(e).unwrap();
     assert_eq!(b.selection(), a.selection());
     assert_eq!(b.len(), a.len());
-    assert_eq!(b.read(|t| t.to_owned()), a.read(|t| t.to_owned()));
+    assert_eq!(b.read(|t| t.to_string()), a.read(|t| t.to_string()));
 }
 /// The attach callable inserts at once, with no command queue, as a native
 /// `world.insert` does.

@@ -19,7 +19,7 @@ fn tree(world: &World, entity: Entity, depth: usize, out: &mut Vec<String>) {
         .get::<Text>(entity)
         .map(|text| text.resolve(world.resource()).to_string());
     let editing = world.get::<TextEditing>(entity).map(|editing| {
-        let content = editing.read(str::to_string);
+        let content = editing.read_str(str::to_string);
         (content, editing.capacity())
     });
     let rect = world.get::<ComputedRect>(entity).map(|rect| rect.0);
@@ -64,8 +64,8 @@ fn native_and_vm_share_documents_alike() {
         expected.join("\n")
     };
     let initial = compare(&mut aot, &mut vm);
-    assert!(initial.contains("(\"Draft\", 12)"), "{initial}");
-    assert_eq!(initial.matches("(\"\", 32)").count(), 2, "{initial}");
+    assert!(initial.contains("(\"Draft\", Some(12))"), "{initial}");
+    assert_eq!(initial.matches("(\"\", Some(32))").count(), 2, "{initial}");
 
     let tap = |app: &mut App<_, _>, target: &str| {
         let target = entity(&app.world, target);
@@ -87,12 +87,16 @@ fn native_and_vm_share_documents_alike() {
         compare(&mut aot, &mut vm);
     }
     let full = compare(&mut aot, &mut vm);
-    assert!(full.contains("(\"Draft!!!!!!!\", 12)"), "{full}");
+    assert!(full.contains("(\"Draft!!!!!!!\", Some(12))"), "{full}");
 
     tap(&mut aot, "probe");
     tap(&mut vm, "probe");
     let probed = compare(&mut aot, &mut vm);
-    assert_eq!(probed.matches("(\"Probed\", 12)").count(), 2, "{probed}");
+    assert_eq!(
+        probed.matches("(\"Probed\", Some(12))").count(),
+        2,
+        "{probed}"
+    );
 
     // Typing reports `Changed { len }`; Return reports `Submitted`.
     let input = |app: &mut App<_, _>, event: InputEvent| {
@@ -108,7 +112,7 @@ fn native_and_vm_share_documents_alike() {
         input(app, InputEvent::TextCommitted(TextCommitted::new("Typed")));
     }
     let typed = compare(&mut aot, &mut vm);
-    assert!(typed.contains("(\"Typed\", 32)"), "{typed}");
+    assert!(typed.contains("(\"Typed\", Some(32))"), "{typed}");
     for app in [&mut aot, &mut vm] {
         input(
             app,
@@ -123,7 +127,7 @@ fn native_and_vm_share_documents_alike() {
     }
     let submitted = compare(&mut aot, &mut vm);
     assert_eq!(
-        submitted.matches("(\"Typed\", 12)").count(),
+        submitted.matches("(\"Typed\", Some(12))").count(),
         2,
         "{submitted}"
     );
@@ -147,7 +151,7 @@ fn documents_survive_reload_and_restart_after_unload() {
         app.world
             .get::<TextEditing>(editor)
             .unwrap()
-            .read(str::to_string)
+            .read_str(str::to_string)
     };
     let mut id = app.load_module(&module).unwrap().id();
     VmRuntime::mount(&mut app.world, root, id, "panel", &[]).unwrap();

@@ -97,7 +97,7 @@ fn resting_star() -> Motion {
 )]
 pub(crate) struct CircuitModel {
     gates: [CircuitGate; MAX_GATES],
-    history: [CircuitSnapshot; MAX_UNDO],
+    history: crate::core::history::InlineHistory<CircuitSnapshot, MAX_UNDO>,
     trace: [TraceSample; MAX_TRACE],
     output: SignalSource,
     pending: SignalSource,
@@ -122,7 +122,6 @@ pub(crate) struct CircuitModel {
     pop_ms: u16,
     popped: u8,
     gate_len: u8,
-    history_len: u8,
     trace_start: u8,
     trace_len: u8,
     task: u8,
@@ -139,7 +138,7 @@ impl Default for CircuitModel {
     fn default() -> Self {
         let mut model = Self {
             gates: [CircuitGate::EMPTY; MAX_GATES],
-            history: [CircuitSnapshot::EMPTY; MAX_UNDO],
+            history: crate::core::history::InlineHistory::new(CircuitSnapshot::EMPTY),
             trace: [TraceSample::EMPTY; MAX_TRACE],
             output: SignalSource::None,
             pending: SignalSource::None,
@@ -157,7 +156,6 @@ impl Default for CircuitModel {
             pop_ms: 0,
             popped: 0,
             gate_len: 0,
-            history_len: 0,
             trace_start: 0,
             trace_len: 0,
             task: 0,
@@ -255,7 +253,7 @@ impl CircuitModel {
 
     #[observe]
     pub(crate) fn history_len(&self) -> u8 {
-        self.history_len
+        self.history.len() as u8
     }
 
     #[observe]
@@ -293,7 +291,7 @@ impl CircuitModel {
             single_kind: self.allowed().single(),
             can_add: usize::from(self.gate_len) < MAX_GATES,
             can_edit: self.gate_by_id(self.selected).is_some(),
-            can_undo: self.history_len != 0,
+            can_undo: self.history.can_undo(),
             can_clear: self.trace_len != 0,
         }
     }
@@ -541,11 +539,10 @@ impl CircuitModel {
     }
 
     pub(crate) fn undo(&mut self) -> ChangeSet {
-        if self.history_len == 0 {
+        let Some(prev) = self.history.pop_undo() else {
             return ChangeSet::NONE;
-        }
-        self.history_len -= 1;
-        self.restore(self.history[usize::from(self.history_len)]);
+        };
+        self.restore(prev);
         self.verify = None;
         self.pending = SignalSource::None;
         self.drag = None;
@@ -1042,9 +1039,8 @@ impl CircuitModel {
     }
 
     fn load_task_state(&mut self, task: u8, reference: bool) {
-        self.history = [CircuitSnapshot::EMPTY; MAX_UNDO];
+        self.history.clear();
         self.trace = [TraceSample::EMPTY; MAX_TRACE];
-        self.history_len = 0;
         self.trace_start = 0;
         self.trace_len = 0;
         self.pending = SignalSource::None;
@@ -1117,13 +1113,7 @@ impl CircuitModel {
     /// flight and the last verdict.
     fn remember(&mut self) {
         let snapshot = self.snapshot();
-        if usize::from(self.history_len) == MAX_UNDO {
-            self.history.copy_within(1..MAX_UNDO, 0);
-            self.history[MAX_UNDO - 1] = snapshot;
-        } else {
-            self.history[usize::from(self.history_len)] = snapshot;
-            self.history_len += 1;
-        }
+        self.history.push(snapshot);
         self.verify = None;
         self.wave = settled_wave();
     }

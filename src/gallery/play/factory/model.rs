@@ -125,7 +125,7 @@ fn resting_star() -> Motion {
 pub(crate) struct FactoryModel {
     pub(super) cells: FactoryLayout,
     pub(super) items: [Option<FactoryItem>; CELL_COUNT],
-    history: [FactorySnapshot; MAX_UNDO],
+    history: crate::core::history::InlineHistory<FactorySnapshot, MAX_UNDO>,
     telemetry: [FactoryTelemetry; MAX_TELEMETRY],
     clock: BoundedClock,
     /// How far the items of the last tick have slid toward their new cells.
@@ -147,7 +147,6 @@ pub(crate) struct FactoryModel {
     browse: u8,
     pub(super) selection: u8,
     pub(super) tool_direction: u8,
-    pub(super) history_len: u8,
     telemetry_start: u8,
     pub(super) telemetry_len: u8,
     blocked: u8,
@@ -165,7 +164,7 @@ impl Default for FactoryModel {
         let mut model = Self {
             cells: [None; CELL_COUNT],
             items: [None; CELL_COUNT],
-            history: [FactorySnapshot::EMPTY; MAX_UNDO],
+            history: crate::core::history::InlineHistory::new(FactorySnapshot::EMPTY),
             telemetry: [FactoryTelemetry::default(); MAX_TELEMETRY],
             clock: NORMAL_CLOCK,
             glide: settled_glide(),
@@ -183,7 +182,6 @@ impl Default for FactoryModel {
             browse: 0,
             selection: 0,
             tool_direction: 0,
-            history_len: 0,
             telemetry_start: 0,
             telemetry_len: 0,
             blocked: 0,
@@ -337,7 +335,7 @@ impl FactoryModel {
 
     #[observe]
     pub(crate) fn history_len(&self) -> u8 {
-        self.history_len
+        self.history.len() as u8
     }
 
     #[observe]
@@ -578,11 +576,10 @@ impl FactoryModel {
     }
 
     pub(crate) fn undo(&mut self) -> ChangeSet {
-        if self.history_len == 0 {
+        let Some(prev) = self.history.pop_undo() else {
             return ChangeSet::NONE;
-        }
-        self.history_len -= 1;
-        self.cells = self.history[usize::from(self.history_len)].cells;
+        };
+        self.cells = prev.cells;
         self.page = FactoryPage::Line;
         self.notice = None;
         self.reset_run();
@@ -664,7 +661,7 @@ impl FactoryModel {
     /// Loads an order, asking first only when that would throw away edits.
     pub(crate) fn request_mission(&mut self, mission: u8, reference: bool) -> ChangeSet {
         let mission = mission.min((MISSION_COUNT - 1) as u8);
-        if self.history_len == 0 {
+        if !self.history.can_undo() {
             self.load_mission_state(mission, reference);
         } else {
             self.modal = FactoryModal::Confirm { mission, reference };
@@ -737,7 +734,7 @@ impl FactoryModel {
         } else {
             *order.start
         };
-        self.history_len = 0;
+        self.history.clear();
         self.selection = order.focus;
         self.page = FactoryPage::Line;
         self.tool = FactoryTool::Select;
@@ -819,14 +816,7 @@ impl FactoryModel {
     }
 
     fn remember(&mut self) {
-        let snapshot = FactorySnapshot { cells: self.cells };
-        if usize::from(self.history_len) < MAX_UNDO {
-            self.history[usize::from(self.history_len)] = snapshot;
-            self.history_len += 1;
-        } else {
-            self.history.copy_within(1..MAX_UNDO, 0);
-            self.history[MAX_UNDO - 1] = snapshot;
-        }
+        self.history.push(FactorySnapshot { cells: self.cells });
     }
 
     fn reset_run(&mut self) {

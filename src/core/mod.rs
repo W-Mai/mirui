@@ -8,6 +8,7 @@
 pub mod bounded_vec;
 pub use bounded_vec::BoundedVec;
 pub mod cache;
+pub mod history;
 pub mod i18n;
 pub mod log;
 pub mod model;

@@ -1,7 +1,7 @@
 #[cfg(any(feature = "persistence", test))]
 use super::types::PACKED_BYTES;
 use super::types::{
-    COLOR_COUNT, FRAME_COUNT, GRID_HEIGHT, GRID_WIDTH, History, PaintTransaction,
+    COLOR_COUNT, FRAME_COUNT, GRID_HEIGHT, GRID_WIDTH, HISTORY_CAPACITY, PaintTransaction,
     PixelClipboardStatus, PixelFrame, PixelFrames, PixelModal, PixelTool, Snapshot,
 };
 use crate::gallery::play::change::ChangeSet;
@@ -28,7 +28,7 @@ const FRAME_PERIODS: [u16; 4] = [500, 250, 166, 125];
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct PixelModel {
     pub(super) frames: PixelFrames,
-    history: History,
+    history: crate::core::history::InlineHistory<Snapshot, HISTORY_CAPACITY>,
     transaction: Option<PaintTransaction>,
     frame: u8,
     display_frame: u8,
@@ -49,7 +49,7 @@ impl Default for PixelModel {
     fn default() -> Self {
         Self {
             frames: PixelFrames::template(0).expect("built-in template"),
-            history: History::new(),
+            history: crate::core::history::InlineHistory::new(Snapshot::EMPTY),
             transaction: None,
             frame: 0,
             display_frame: 0,
@@ -81,7 +81,7 @@ impl PixelModel {
 
     #[cfg(test)]
     pub(crate) const fn history_len(&self) -> u8 {
-        self.history.len
+        self.history.len() as u8
     }
 
     const fn snapshot(&self) -> Snapshot {
@@ -233,7 +233,7 @@ impl PixelModel {
 
     #[observe]
     pub(crate) fn can_undo(&self) -> bool {
-        self.history.len > 0
+        self.history.can_undo()
     }
 
     pub(crate) fn begin_stroke(&mut self, x: u8, y: u8) -> ChangeSet {
@@ -440,7 +440,7 @@ impl PixelModel {
         }
         let stopped = self.stop_playback();
         self.end_stroke(true);
-        let Some(snapshot) = self.history.pop() else {
+        let Some(snapshot) = self.history.pop_undo() else {
             return stopped;
         };
         self.frames = snapshot.frames;

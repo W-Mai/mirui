@@ -246,7 +246,7 @@ mod tests {
                 .get::<mirui::ui::widgets::TextEditing>(entities[0])
                 .unwrap()
                 .capacity(),
-            512
+            Some(512)
         );
         assert!(!world.has::<mirui::ui::widgets::Text>(entities[0]));
     }

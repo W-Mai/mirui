@@ -21,9 +21,7 @@ pub(crate) struct PictureModel {
     pub(super) level: u8,
     pub(super) cells: PackedPicture,
     stroke_origin: PackedPicture,
-    history: [PackedPicture; HISTORY_CAPACITY],
-    history_start: u8,
-    pub(super) history_len: u8,
+    history: crate::core::history::InlineHistory<PackedPicture, HISTORY_CAPACITY>,
     stroke_last: u8,
     stroke_value: PictureCell,
     stroke_active: bool,
@@ -63,9 +61,7 @@ impl Default for PictureModel {
             level: 0,
             cells: PackedPicture::default(),
             stroke_origin: PackedPicture::default(),
-            history: [PackedPicture::default(); HISTORY_CAPACITY],
-            history_start: 0,
-            history_len: 0,
+            history: crate::core::history::InlineHistory::default(),
             stroke_last: 0,
             stroke_value: PictureCell::Unknown,
             stroke_active: false,
@@ -115,7 +111,7 @@ impl PictureModel {
 
     #[observe]
     pub(crate) fn history_len(&self) -> u8 {
-        self.history_len
+        self.history.len() as u8
     }
 
     #[observe]
@@ -144,7 +140,7 @@ impl PictureModel {
     pub(crate) fn board(&self) -> BoardShot {
         BoardShot {
             level: self.level,
-            steps: u16::from(self.history_len),
+            steps: self.history.len() as u16,
             bumps: 0,
             modal: self.modal,
             stars: self.records[usize::from(self.level)].stars(),
@@ -260,17 +256,18 @@ impl PictureModel {
         if self.cells == self.stroke_origin {
             return ChangeSet::NONE;
         }
-        self.push_history(self.stroke_origin);
+        self.history.push(self.stroke_origin);
         self.finish_action()
     }
 
     pub(crate) fn undo(&mut self) -> ChangeSet {
-        if self.stroke_active || self.modal != ExpeditionModal::None || self.history_len == 0 {
+        if self.stroke_active || self.modal != ExpeditionModal::None {
             return ChangeSet::NONE;
         }
-        self.history_len -= 1;
-        let index = (self.history_start + self.history_len) % HISTORY_CAPACITY as u8;
-        self.cells = self.history[usize::from(index)];
+        let Some(prev) = self.history.pop_undo() else {
+            return ChangeSet::NONE;
+        };
+        self.cells = prev;
         self.message = PictureMessage::Undone;
         accepted_change()
     }
@@ -290,7 +287,7 @@ impl PictureModel {
             if self.cells.get(cell) != expected && !level.is_given(cell) {
                 let previous = self.cells;
                 self.cells.set(cell, expected);
-                self.push_history(previous);
+                self.history.push(previous);
                 self.hints = self.hints.saturating_add(1);
                 let changes = self.finish_action();
                 if self.modal == ExpeditionModal::None {
@@ -472,22 +469,9 @@ impl PictureModel {
             );
         }
         self.stroke_origin = self.cells;
-        self.history_start = 0;
-        self.history_len = 0;
+        self.history.clear();
         self.stroke_active = false;
         self.cursor = 0;
-    }
-
-    #[model(local)]
-    fn push_history(&mut self, picture: PackedPicture) {
-        if usize::from(self.history_len) == HISTORY_CAPACITY {
-            self.history[self.history_start as usize] = picture;
-            self.history_start = (self.history_start + 1) % HISTORY_CAPACITY as u8;
-        } else {
-            let index = (self.history_start + self.history_len) % HISTORY_CAPACITY as u8;
-            self.history[usize::from(index)] = picture;
-            self.history_len += 1;
-        }
     }
 
     #[cfg(any(feature = "persistence", test))]
@@ -496,20 +480,28 @@ impl PictureModel {
         if output.len() < SAVE_LEN {
             return Err(ExpeditionSaveError::BufferTooSmall);
         }
+        let ring_len = self.history.undo_len();
         output[..4].copy_from_slice(&SAVE_MAGIC);
         output[4] = SAVE_VERSION;
         output[5] = self.level;
         output[6] = self.tool as u8;
         output[7] = self.cursor;
         output[8..10].copy_from_slice(&self.hints.to_le_bytes());
-        output[10] = self.history_start;
-        output[11] = self.history_len;
+        output[10] = 0;
+        output[11] = ring_len as u8;
         write_records(&self.records, &mut output[12..12 + RECORD_BYTES])?;
         let mut offset = 12 + RECORD_BYTES;
         output[offset..offset + PACKED_BYTES].copy_from_slice(self.cells.bytes());
         offset += PACKED_BYTES;
-        for snapshot in &self.history {
+        let empty = PackedPicture::default();
+        let mut written = 0usize;
+        for snapshot in self.history.undo_entries() {
             output[offset..offset + PACKED_BYTES].copy_from_slice(snapshot.bytes());
+            offset += PACKED_BYTES;
+            written += 1;
+        }
+        for _ in written..HISTORY_CAPACITY {
+            output[offset..offset + PACKED_BYTES].copy_from_slice(empty.bytes());
             offset += PACKED_BYTES;
         }
         finish_packet(output, SAVE_PAYLOAD);
@@ -568,13 +560,19 @@ impl PictureModel {
                 return Err(ExpeditionSaveError::InvalidState);
             }
         }
+        let ring_start = usize::from(input[10]);
+        let ring_len = usize::from(input[11]);
+        let mut restored_history =
+            crate::core::history::InlineHistory::new(PackedPicture::default());
+        for i in 0..ring_len {
+            restored_history.push(history[(ring_start + i) % HISTORY_CAPACITY]);
+        }
+        restored_history.mark_saved();
         let mut model = Self {
             level: level_index,
             cells,
             stroke_origin: cells,
-            history,
-            history_start: input[10],
-            history_len: input[11],
+            history: restored_history,
             stroke_last: 0,
             stroke_value: PictureCell::Unknown,
             stroke_active: false,

@@ -51,11 +51,16 @@ pub use tabbar::TabBar;
 pub use temporal_mix::TemporalMix;
 pub use text::{
     FontFeatureCapacityError, FontFeatures, LanguageTag, LanguageTagError, ParagraphStyle,
-    PathCaretHit, PathSelectionRibbon, PathTextGeometryError, ShapingPolicy, StaticGlyphRun, Text,
-    TextAlign, TextContent, TextDirection, TextOverflow, TextVerticalAlign, TextWrap,
+    PathCaretHit, PathSelectionRibbon, PathTextGeometryError, ShapingPolicy, StaticGlyphRun,
+    TabSize, Text, TextAlign, TextContent, TextDirection, TextOverflow, TextVerticalAlign,
+    TextWrap,
 };
-pub use text_document::{TextDocument, TextEditError};
-pub use text_editing::{TextEditing, TextSelection};
+pub use text_document::{
+    EditAffinity, IndexedTextBuffer, TextBufferBackend, TextBytes, TextChange, TextChars,
+    TextChunks, TextDocument, TextEditDelta, TextEditDeltas, TextEditEntry, TextEditError,
+    TextEditKind, TextEditPatch, TextLines, TextSlice,
+};
+pub use text_editing::{TabKey, TextEditing, TextSelection};
 pub use text_input::{Placeholder, TextInput};
 pub use transform::WidgetTransform;
 pub use transform_3d::{TransformOrigin, WidgetTransform3D};

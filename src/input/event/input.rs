@@ -23,6 +23,8 @@ pub const KEY_HW_BUTTON_0: u32 = 0x0200;
 #[mirui::native]
 pub const KEY_BACKSPACE: u32 = 0x0008;
 #[mirui::native]
+pub const KEY_TAB: u32 = 0x0009;
+#[mirui::native]
 pub const KEY_DELETE: u32 = 0x007F;
 #[mirui::native]
 pub const KEY_LEFT: u32 = 0x0050;

@@ -80,6 +80,18 @@ impl ResolvedFontStack {
         self.primary().metrics(self.ppem)
     }
 
+    pub(crate) fn space_advance(&self) -> Fixed {
+        let primary = self.primary();
+        primary
+            .map_char(' ')
+            .and_then(|glyph| primary.glyph_advance(glyph, self.ppem))
+            .filter(|&adv| adv > Fixed::ZERO)
+            .unwrap_or_else(|| {
+                let half = self.metrics().line_height / Fixed::from_int(2);
+                if half > Fixed::ZERO { half } else { Fixed::ONE }
+            })
+    }
+
     fn find(&self, id: FontFaceId) -> Option<(usize, &Font)> {
         self.fonts[..self.len]
             .iter()

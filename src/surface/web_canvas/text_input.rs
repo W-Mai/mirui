@@ -67,6 +67,7 @@ impl NativeTextInput {
     }
 
     pub fn set(&mut self, next: Option<TextInputState>) {
+        let next = next.filter(|state| state.ime_enabled);
         let canvas = &self.focus.canvas;
         let document = canvas.owner_document().expect("canvas document");
         let changed =

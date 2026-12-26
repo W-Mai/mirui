@@ -1023,7 +1023,8 @@ impl Launcher {
         #[cfg(feature = "audio")]
         let previous_error = self.wifi.editor.error;
         self.wifi_document.read(|text| {
-            self.wifi.submit(text);
+            let mut scratch = String::new();
+            text.with_str(&mut scratch, |s| self.wifi.submit(s));
         });
         #[cfg(feature = "audio")]
         if !self.wifi.editor.error.is_empty() && self.wifi.editor.error != previous_error {
@@ -1094,9 +1095,12 @@ impl Launcher {
     fn read_wifi_editor(&self, index: usize) -> String {
         if index == 35 {
             self.wifi_document.read(|text| {
-                self.wifi
-                    .editor
-                    .text(self.wifi.page == super::wifi::Page::Hidden, text)
+                let mut scratch = String::new();
+                text.with_str(&mut scratch, |s| {
+                    self.wifi
+                        .editor
+                        .text(self.wifi.page == super::wifi::Page::Hidden, s)
+                })
             })
         } else {
             self.wifi

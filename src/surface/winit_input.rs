@@ -100,6 +100,7 @@ pub(crate) struct NativeTextInput {
 
 impl NativeTextInput {
     pub(crate) fn set(&mut self, next: Option<TextInputState>, window: Option<&Window>) {
+        let next = next.filter(|state| state.ime_enabled);
         if self.requested == next {
             return;
         }
@@ -217,7 +218,7 @@ pub(crate) fn translate_keyboard_input(
 ) -> bool {
     use crate::input::event::input::{
         KEY_BACK, KEY_BACKSPACE, KEY_DELETE, KEY_END, KEY_ESCAPE, KEY_HOME, KEY_LEFT, KEY_RETURN,
-        KEY_RIGHT, KEY_UNKNOWN,
+        KEY_RIGHT, KEY_TAB, KEY_UNKNOWN,
     };
 
     let shortcut = match key {
@@ -234,6 +235,7 @@ pub(crate) fn translate_keyboard_input(
     let mut physical = physical;
     let code = match key {
         Key::Named(NamedKey::Backspace) => Some(KEY_BACKSPACE),
+        Key::Named(NamedKey::Tab) => Some(KEY_TAB),
         Key::Named(NamedKey::Delete) => Some(KEY_DELETE),
         Key::Named(NamedKey::ArrowLeft) => Some(KEY_LEFT),
         Key::Named(NamedKey::ArrowRight) => Some(KEY_RIGHT),

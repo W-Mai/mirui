@@ -1,6 +1,6 @@
 use crate::input::event::input::{
     KEY_BACK, KEY_BACKSPACE, KEY_DELETE, KEY_END, KEY_ESCAPE, KEY_HOME, KEY_LEFT, KEY_RETURN,
-    KEY_RIGHT, KEY_UNKNOWN, Key, KeyModifiers, PhysicalKey, PointerButton, PointerKind,
+    KEY_RIGHT, KEY_TAB, KEY_UNKNOWN, Key, KeyModifiers, PhysicalKey, PointerButton, PointerKind,
     TextCommitted, WHEEL_LINE_PIXELS,
 };
 use crate::types::Fixed;
@@ -59,6 +59,7 @@ pub(super) fn keyboard_input(
     }
     let code = match key.as_str() {
         "Backspace" => Some(KEY_BACKSPACE),
+        "Tab" => Some(KEY_TAB),
         "Delete" => Some(KEY_DELETE),
         "ArrowLeft" => Some(KEY_LEFT),
         "ArrowRight" => Some(KEY_RIGHT),
