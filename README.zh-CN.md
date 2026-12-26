@@ -82,7 +82,7 @@ fn build_root() {
 }
 ```
 
-- `mirui::prelude` 导出 `App`、布局类型、`Color` / `Dimension` / `Fixed`、内置图标、ECS 角色、主题 Token 与编写宏；显示后端、插件与具体控件保持在各自的规范模块路径下。
+- `mirui::prelude` 导出 `App`、`FramebufSurface` / `BandSurface`、布局类型、`Color` / `Dimension` / `Fixed`、内置图标、ECS 角色、主题 Token、`KeyboardFocusPlugin` / `KeymapPlugin`、工作台控件（`CodeEditor`、`SplitPane`、`Table`、`Popover`、`Scrollbar`、`TreeGuides`、`Divider`、`Spinner`、`HelpBar`）与编写宏；平台显示后端、其余插件与基础控件（`Text`、`Button`、`Slider`、`TextInput`、`LazyList`）保持在各自的规范模块路径下。
 - 使用 `App::builder(backend).config(AppConfig::mcu_standard())`（或 `AppConfig::desktop()`，在 `std` 下默认提供按需分配的 64 MiB 离屏池）统一配置渲染模式（`.affine()` / `.projective()`）、字体缓存、时钟、插件与预算；默认 UI 系统与 `std` 单调时钟会自动安装。低功耗循环可直接用 `App::try_step() -> Result<StepOutcome, RenderError>` 区分呈现与空闲帧。
 - `#[compose]` 构造栈上组合体并通过 `app.compose(root, build_root())` 挂载；在 `ui!` 树内可直接调用子组合函数（如 `status_row(model, "ready")`），或在组合体函数内用 `ui!(status_row(model, "ready"))`。
 - 跨线程共享纹理、像素守卫、字节源或不可变缓存句柄时启用 `sync` feature，详见 [`docs/zh/shared-textures.md`](docs/zh/shared-textures.md)。

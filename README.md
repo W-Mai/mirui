@@ -82,7 +82,7 @@ fn build_root() {
 }
 ```
 
-- `mirui::prelude` exports `App`, layout types, `Color` / `Dimension` / `Fixed`, built-in icons, ECS roles, theme tokens, and authoring macros. Surface backends, plugins, and widget kinds remain on their canonical module paths.
+- `mirui::prelude` exports `App`, `FramebufSurface` / `BandSurface`, layout types, `Color` / `Dimension` / `Fixed`, built-in icons, ECS roles, theme tokens, `KeyboardFocusPlugin` / `KeymapPlugin`, workbench widgets (`CodeEditor`, `SplitPane`, `Table`, `Popover`, `Scrollbar`, `TreeGuides`, `Divider`, `Spinner`, `HelpBar`), and authoring macros. Platform surface backends, optional plugins, and core controls (`Text`, `Button`, `Slider`, `TextInput`, `LazyList`) remain on their canonical module paths.
 - Use `App::builder(backend).config(AppConfig::mcu_standard())` (or `AppConfig::desktop()`, which defaults to a lazy 64 MiB offscreen pool on `std`) to configure renderer mode (`.affine()` / `.projective()`), font caches, clocks, plugins, and budgets; default systems and the `std` monotonic clock are installed automatically. Drive low-power loops cleanly with `App::try_step() -> Result<StepOutcome, RenderError>`.
 - `#[compose]` builds a stack-held composition executed via `app.compose(root, build_root())`. Inside a `ui!` tree, invoke another compose function directly (`status_row(model, "ready")`), or via `ui!(status_row(model, "ready"))` inside a composition body.
 - Enable `sync` when sharing textures, pixel guards, byte sources, or immutable cache handles across threads. See [`docs/en/shared-textures.md`](docs/en/shared-textures.md).

@@ -5,7 +5,6 @@ use crate::prelude::plugin::FpsSummaryPlugin;
 use crate::prelude::*;
 use crate::ui::IgnoreHitTest;
 use crate::ui::widgets::{ButtonSize, Canvas, CanvasFit, ParagraphStyle, Text};
-use alloc::format;
 
 const VIEW_BOX_W: i32 = 240;
 const VIEW_BOX_H: i32 = 160;
@@ -164,7 +163,7 @@ pub fn build_widgets(state: model!(CanvasDemoState)) {
                     id: "canvas_demo_readout",
                     capacity: 40,
                     style: LABEL_STYLE,
-                    ${ format!("240×160 · {} · {}°", fit_label(state.fit()), state.angle()) }
+                    ${ format_args!("240×160  {}  {}°", fit_label(state.fit()), state.angle()) }
                 )
             }
             Row (width: Dimension::FULL, height: 24, gap: 6, align: AlignItems::Center) {

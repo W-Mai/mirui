@@ -3,6 +3,7 @@
 use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
+use core::fmt;
 
 use crate::prelude::*;
 use crate::render::font::FontToken;
@@ -120,6 +121,72 @@ fn toolbar_height(shell_width: Fixed) -> Fixed {
     Fixed::from_int(rows * BTN_H + (rows - 1) * ROW_GAP + PAD_Y)
 }
 
+#[derive(Clone, Copy)]
+struct MetaLabel {
+    lang: &'static str,
+    cursors: u16,
+    read_only: bool,
+    split_view: bool,
+}
+
+impl fmt::Display for MetaLabel {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        if self.cursors > 1 {
+            write!(f, "{} {}x CUR", self.lang, self.cursors)
+        } else if self.read_only {
+            write!(f, "{}  ReadOnly", self.lang)
+        } else if self.split_view {
+            write!(f, "{}  Split", self.lang)
+        } else {
+            write!(f, "{} PieceTable", self.lang)
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
+struct PosLabel {
+    scrolling: bool,
+    top_line: u32,
+    line: u32,
+    col: u32,
+    verbose: bool,
+}
+
+impl fmt::Display for PosLabel {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        if self.scrolling {
+            if self.verbose {
+                write!(f, "~Ln {}", self.top_line)
+            } else {
+                write!(f, "~{}", self.top_line)
+            }
+        } else if self.verbose {
+            write!(f, "Ln {}:{}", self.line, self.col)
+        } else {
+            write!(f, "{}:{}", self.line, self.col)
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
+struct CompactBadge {
+    cursors: u16,
+    autoplay: bool,
+    line_count: u32,
+}
+
+impl fmt::Display for CompactBadge {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        if self.cursors > 1 {
+            write!(f, "{}x CUR", self.cursors)
+        } else if !self.autoplay {
+            f.write_str("HOLD")
+        } else {
+            write!(f, "{}L", self.line_count)
+        }
+    }
+}
+
 fn pixel_syntax_theme() -> SyntaxTheme {
     SyntaxTheme::themed().with_kind(
         crate::ui::widgets::code_editor::HighlightKind::Comment,
@@ -155,7 +222,7 @@ fn caret_info_detail(
                     .unwrap_or_default()
             });
             if preview.is_empty() {
-                format!("PieceTable · {} lines", hud.line_count())
+                format!("PieceTable  {} lines", hud.line_count())
             } else {
                 preview
             }
@@ -449,6 +516,7 @@ pub fn build_widgets(
     let h_auto_text = hud.clone();
     let h_auto_col = hud.clone();
     let h_split = hud.clone();
+    let h_split_cfg = hud.clone();
     let h_phase = hud.clone();
     let h_phase_col = hud.clone();
     let h_meta = hud.clone();
@@ -489,7 +557,8 @@ pub fn build_widgets(
                         paragraph: ParagraphStyle::label_start()
                     )
                     Text (
-                        ${ format!("{} lines", h_count.line_count()) },
+                        capacity: 20,
+                        ${ format_args!("{} lines", h_count.line_count()) },
                         font_size: 11,
                         text_color: ColorToken::OnSurfaceVariant,
                         paragraph: ParagraphStyle::label_start()
@@ -595,11 +664,16 @@ pub fn build_widgets(
                         font_size: 12,
                         bg_color: ColorToken::Surface,
                         document: doc.clone(),
-                        syntax: SyntaxLanguage::Rust,
+                        syntax: h_split_cfg.language(),
                         syntax_theme: pixel_syntax_theme(),
-                        soft_wrap: CodeWrap::None,
+                        soft_wrap: if h_split_cfg.wrap_enabled() { CodeWrap::Viewport } else { CodeWrap::None },
+                        input_mode: if h_split_cfg.read_only() {
+                            EditorInputMode::ReadOnly
+                        } else {
+                            EditorInputMode::Standard
+                        },
                         gutter: GutterConfig {
-                            line_numbers: LineNumberMode::Absolute,
+                            line_numbers: h_split_cfg.line_numbers(),
                             diagnostics: true,
                             diff_markers: true,
                             min_digits: 6,
@@ -630,16 +704,13 @@ pub fn build_widgets(
                         paragraph: ParagraphStyle::label_start()
                     )
                     Text (
+                        capacity: 32,
                         ${
-                            let lang = language_name(h_meta.language());
-                            if h_meta.cursors() > 1 {
-                                format!("{lang} {}x CUR", h_meta.cursors())
-                            } else if h_meta.read_only() {
-                                format!("{lang} · ReadOnly")
-                            } else if h_meta.split_view() {
-                                format!("{lang} · Split")
-                            } else {
-                                format!("{lang} PieceTable")
+                            MetaLabel {
+                                lang: language_name(h_meta.language()),
+                                cursors: h_meta.cursors(),
+                                read_only: h_meta.read_only(),
+                                split_view: h_meta.split_view(),
                             }
                         },
                         font_size: 11,
@@ -648,11 +719,14 @@ pub fn build_widgets(
                     )
                 }
                 Text (
+                    capacity: 24,
                     ${
-                        if h_pos.scrolling_mode() {
-                            format!("~Ln {}", h_pos.scroll_top_line())
-                        } else {
-                            format!("Ln {}:{}", h_pos.line(), h_pos.col())
+                        PosLabel {
+                            scrolling: h_pos.scrolling_mode(),
+                            top_line: h_pos.scroll_top_line(),
+                            line: h_pos.line(),
+                            col: h_pos.col(),
+                            verbose: true,
                         }
                     },
                     font_size: 11,
@@ -697,9 +771,10 @@ pub fn build_caret_popover(hud: model!(EditorHud), doc: model!(TextDocument)) {
                     align: AlignItems::Center
                 ) {
                     Text (
+                        capacity: 28,
                         ${
-                            format!(
-                                "{} · {}", language_name(h_header.language()), if h_header.read_only() {
+                            format_args!(
+                                "{}  {}", language_name(h_header.language()), if h_header.read_only() {
                                 "ReadOnly" } else { "Standard" }
                             )
                         },
@@ -708,7 +783,8 @@ pub fn build_caret_popover(hud: model!(EditorHud), doc: model!(TextDocument)) {
                         paragraph: ParagraphStyle::label_start()
                     )
                     Text (
-                        ${ format!("Ln {}:{}", h_pos.line(), h_pos.col()) },
+                        capacity: 20,
+                        ${ format_args!("Ln {}:{}", h_pos.line(), h_pos.col()) },
                         font_size: 10,
                         text_color: ColorToken::OnSurfaceVariant,
                         paragraph: ParagraphStyle::label_end()
@@ -789,13 +865,12 @@ pub fn build_compact_widgets(hud: model!(EditorHud), doc: model!(TextDocument)) 
                     PointerFocus::Preserve,
                 ] {
                     Text (
+                        capacity: 16,
                         ${
-                            if h_lines.cursors() > 1 {
-                                format!("{}x CUR", h_lines.cursors())
-                            } else if !h_lines.autoplay() {
-                                alloc::string::String::from("HOLD")
-                            } else {
-                                format!("{}L", h_lines.line_count())
+                            CompactBadge {
+                                cursors: h_lines.cursors(),
+                                autoplay: h_lines.autoplay(),
+                                line_count: h_lines.line_count(),
                             }
                         },
                         font: FontToken::Mono,
@@ -858,11 +933,14 @@ pub fn build_compact_widgets(hud: model!(EditorHud), doc: model!(TextDocument)) 
                     paragraph: ParagraphStyle::label_start()
                 )
                 Text (
+                    capacity: 16,
                     ${
-                        if h_pos.scrolling_mode() {
-                            format!("~{}", h_pos.scroll_top_line())
-                        } else {
-                            format!("{}:{}", h_pos.line(), h_pos.col())
+                        PosLabel {
+                            scrolling: h_pos.scrolling_mode(),
+                            top_line: h_pos.scroll_top_line(),
+                            line: h_pos.line(),
+                            col: h_pos.col(),
+                            verbose: false,
                         }
                     },
                     font: FontToken::Mono,

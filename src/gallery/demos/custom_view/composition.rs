@@ -113,9 +113,9 @@ pub fn build_widgets() {
                     Text (
                         ${
                             if hint_mode.get() {
-                                "AfterChildren reticle · Outline (0px layout shift)"
+                                "AfterChildren reticle — Outline (0px layout shift)"
                             } else {
-                                "AfterChildren reticle · Border (insets inner box)"
+                                "AfterChildren reticle — Border (insets inner box)"
                             }
                         },
                         frame: (Dimension::FULL, 16),

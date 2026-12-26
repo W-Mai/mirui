@@ -450,6 +450,33 @@ fn desktop_language_cycle_and_read_only_toggle() {
 }
 
 #[test]
+fn desktop_split_view_inherits_live_hud_settings() {
+    use crate::ui::widgets::code_editor::{EditorInputMode, LineNumberMode};
+    use crate::ui::widgets::{CodeEditor, CodeWrap};
+
+    let mut app = App::headless(640, 400);
+    let root = app.spawn_root().id();
+    install(&mut app, root, false);
+    app.set_root(root);
+    app.prepare_text_layout().unwrap();
+    app.try_step().unwrap();
+
+    // Mutate language, wrap, line numbers, and ReadOnly BEFORE opening split view.
+    tap_button(&mut app, "code_editor_lang"); // Rust -> Python
+    tap_button(&mut app, "code_editor_wrap"); // None -> Viewport
+    tap_button(&mut app, "code_editor_lines"); // Absolute -> Hybrid
+    tap_button(&mut app, "code_editor_ro"); // Standard -> ReadOnly
+
+    // Now open split view -> newly mounted pane must inherit all active settings.
+    tap_button(&mut app, "code_editor_split");
+    let split = app.world.find_by_id("code_editor_split_view").unwrap();
+    let cfg = app.world.get::<CodeEditor>(split).unwrap().config;
+    assert_eq!(cfg.wrap, CodeWrap::Viewport);
+    assert_eq!(cfg.gutter.line_numbers, LineNumberMode::Hybrid);
+    assert_eq!(cfg.input_mode, EditorInputMode::ReadOnly);
+}
+
+#[test]
 fn compact_128x128_layout_fits_in_both_themes() {
     for theme in [Theme::dark(), Theme::light()] {
         let mut app = App::headless(128, 128);

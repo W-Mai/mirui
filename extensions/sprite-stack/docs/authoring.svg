@@ -27,8 +27,8 @@
   <g class="code" style="font-size:16px">
     <text x="64" y="210"><tspan class="kw">let</tspan> car = <tspan class="asset">SpriteStackAsset::from_mirx</tspan>(include_bytes!("car.mirx"))</text>
     <text x="107" y="235">.expect("embedded car atlas");</text>
-    <text x="64" y="258"><tspan class="kw">let</tspan> config = AppConfig::default().with_offscreen_pool_budget(1024 * 1024);</text>
-    <text x="64" y="280"><tspan class="kw">let mut</tspan> app = App::builder(surface).with_config(config).build();</text>
+    <text x="64" y="258"><tspan class="kw">let</tspan> config = AppConfig::default().offscreen_pool_budget(1024 * 1024);</text>
+    <text x="64" y="280"><tspan class="kw">let mut</tspan> app = App::builder(surface).config(config).build();</text>
     <text x="64" y="302">app.with_widget(view());</text>
     <text x="64" y="325"><tspan class="kw">let</tspan> table = app.add_model(Turntable { heading: 0 }).finish();</text>
     <text x="64" y="348">app.add_timer(rotate::timer(<tspan class="angle">table.clone()</tspan>));</text>

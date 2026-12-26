@@ -593,7 +593,7 @@ impl<const N: usize> IsrRing<N> {
 ### 休眠生命周期与内存告警钩子 {#lifecycle-and-memory-pressure-hooks}
 
 - **息屏挂起与唤醒恢复（`AppSuspend` / `AppResume`）**：在关闭屏幕背光或进入低功耗睡眠前投递 `InputEvent::AppSuspend`，唤醒后投递 `InputEvent::AppResume`。`App` 会在挂起时自动取消未完成的触摸拖拽手势，并触发 `PersistencePlugin` 将待存状态写入 Flash。
-- **内存吃紧清理（`app.memory_warning()`）**：当系统堆水位告警时，调用 `app.memory_warning()` 可立即释放可重建的文本整形、路径排布与离屏渲染缓存，同时完整保留应用业务状态。
+- **内存吃紧清理（`app.handle_memory_warning()`）**：当系统堆水位告警时，调用 `app.handle_memory_warning()` 可立即释放可重建的文本整形、路径排布与离屏渲染缓存，同时完整保留应用业务状态。
 
 ---
 

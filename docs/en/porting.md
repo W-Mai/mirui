@@ -594,7 +594,7 @@ impl<const N: usize> IsrRing<N> {
 ### Lifecycle and memory-pressure hooks {#lifecycle-and-memory-pressure-hooks}
 
 - **Suspend & Resume**: Enqueue `InputEvent::AppSuspend` before powering down the display or entering deep sleep, and `InputEvent::AppResume` after waking up. `App` automatically cancels in-flight pointer drags/gestures and triggers `PersistencePlugin` save hooks on suspend.
-- **Memory warnings**: When heap headroom runs low, call `app.memory_warning()` to trim reconstructible text-shaping, path-placement, and offscreen caches without losing application state.
+- **Memory warnings**: When heap headroom runs low, call `app.handle_memory_warning()` to trim reconstructible text-shaping, path-placement, and offscreen caches without losing application state.
 
 ---
 
