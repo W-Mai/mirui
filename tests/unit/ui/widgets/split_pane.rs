@@ -63,3 +63,20 @@ fn resolve_split_partitions_and_clamps_across_axes_and_collapse() {
     assert_eq!(collapsed.handle, Rect::ZERO);
     assert_eq!(collapsed.second, Rect::ZERO);
 }
+
+#[test]
+fn split_pane_runtime_gates_is_split_pane_query() {
+    let mut world = World::new();
+    let entity = world.spawn_empty();
+    let other = world.spawn_empty();
+    world.insert(entity, SplitPane::horizontal());
+
+    // Without SplitPaneRuntime installed, type query returns false for DCE isolation.
+    assert!(!is_split_pane(&world, entity));
+    assert!(!is_split_pane(&world, other));
+
+    // Once SplitPaneRuntime is installed, is_split_pane reports accurately.
+    install_runtime(&mut world);
+    assert!(is_split_pane(&world, entity));
+    assert!(!is_split_pane(&world, other));
+}

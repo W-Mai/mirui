@@ -1170,20 +1170,34 @@ fn split_key(
 
 pub(crate) struct SplitPaneDriver {
     pub(crate) clear_stale_hover: fn(&mut World, Option<Entity>),
+    pub(crate) has_split_pane: fn(&World, Entity) -> bool,
 }
 
-/// Demand-installed runtime handle keeping [`SplitPane`] hover cleanup dead-code
-/// eliminated in binaries that never construct a [`SplitPane`].
+/// Demand-installed runtime handle keeping [`SplitPane`] hover cleanup and type
+/// queries dead-code eliminated in binaries that never construct a [`SplitPane`].
 pub(crate) struct SplitPaneRuntime(pub(crate) &'static SplitPaneDriver);
 
 static SPLIT_PANE_DRIVER: SplitPaneDriver = SplitPaneDriver {
     clear_stale_hover: clear_stale_hover_impl,
+    has_split_pane: has_split_pane_impl,
 };
 
 pub(crate) fn install_runtime(world: &mut World) {
     if world.resource::<SplitPaneRuntime>().is_none() {
         world.insert_resource(SplitPaneRuntime(&SPLIT_PANE_DRIVER));
     }
+}
+
+#[inline]
+pub(crate) fn is_split_pane(world: &World, entity: Entity) -> bool {
+    let Some(runtime) = world.resource::<SplitPaneRuntime>() else {
+        return false;
+    };
+    (runtime.0.has_split_pane)(world, entity)
+}
+
+fn has_split_pane_impl(world: &World, entity: Entity) -> bool {
+    world.has::<SplitPane>(entity)
 }
 
 #[inline]

@@ -353,16 +353,20 @@ pub(crate) struct PopoverDriver {
     pub(crate) handle_escape: fn(&mut World) -> bool,
     pub(crate) has_escape_dismissible: fn(&World) -> bool,
     pub(crate) handle_outside_pointer_down: fn(&mut World, Option<Entity>, Point) -> bool,
+    pub(crate) hidden: fn(&World, Entity) -> bool,
+    pub(crate) has_popover: fn(&World, Entity) -> bool,
 }
 
-/// Demand-installed runtime handle keeping [`Popover`] dismissal hooks decoupled from
-/// core input delivery and 100% dead-code eliminated when no [`Popover`] is used.
+/// Demand-installed runtime handle keeping [`Popover`] dismissal and visibility hooks
+/// decoupled from core UI/input delivery and 100% dead-code eliminated when no [`Popover`] is used.
 pub(crate) struct PopoverRuntime(pub(crate) &'static PopoverDriver);
 
 static POPOVER_DRIVER: PopoverDriver = PopoverDriver {
     handle_escape: handle_escape_impl,
     has_escape_dismissible: has_escape_dismissible_impl,
     handle_outside_pointer_down: handle_outside_pointer_down_impl,
+    hidden: hidden_impl,
+    has_popover: has_popover_impl,
 };
 
 pub(crate) fn install_runtime(world: &mut World) {
@@ -411,11 +415,31 @@ pub(crate) fn active(world: &World) -> bool {
         .is_some_and(|s| !s.is_empty())
 }
 
+#[inline]
 pub(crate) fn hidden(world: &World, entity: Entity) -> bool {
+    let Some(runtime) = world.resource::<PopoverRuntime>() else {
+        return false;
+    };
+    (runtime.0.hidden)(world, entity)
+}
+
+#[inline]
+pub(crate) fn is_popover(world: &World, entity: Entity) -> bool {
+    let Some(runtime) = world.resource::<PopoverRuntime>() else {
+        return false;
+    };
+    (runtime.0.has_popover)(world, entity)
+}
+
+fn hidden_impl(world: &World, entity: Entity) -> bool {
     world.has::<Popover>(entity)
         && world
             .get::<PopoverState>(entity)
             .is_some_and(PopoverState::is_hidden)
+}
+
+fn has_popover_impl(world: &World, entity: Entity) -> bool {
+    world.has::<Popover>(entity)
 }
 
 pub(crate) fn layout_style(world: &World, entity: Entity, layout: &mut LayoutStyle) {

@@ -1189,3 +1189,147 @@ fn basic_rasterizer_renders_rgb888_primitives_accurately() {
     let blit_off = (16 * usize::from(w) + 18) * 3;
     assert_eq!(&rgb888_buf[blit_off..blit_off + 3], &[10, 180, 90]);
 }
+
+#[test]
+fn basic_rasterizer_rejects_curly_underline_without_mutating_framebuffer() {
+    use crate::render::text_style::{GlyphStyle, UnderlineStyle};
+
+    let clip = Rect::new(0, 0, 24, 24);
+    let font = bitmap_font();
+    let glyphs = [PositionedGlyph::new(
+        font.map_char('A').unwrap(),
+        FlowPoint { x: 0, y: 0 },
+    )];
+    let sentinel = vec![0x5Au8; 24 * 24 * 4];
+
+    let curly_cmd = DrawCommand::GlyphRun {
+        pos: Point::new(2, 4),
+        transform: Transform::IDENTITY,
+        glyphs: &glyphs,
+        font: &font,
+        color: Color::rgb(255, 255, 255),
+        style: GlyphStyle::PLAIN.underline(UnderlineStyle::Curly),
+        opa: 255,
+    };
+
+    // 1. Axis-aligned Curly underline on BASIC (path: None): route, draw_request, and direct draw
+    //    all fail closed with PathStroke without mutating a single framebuffer byte.
+    {
+        let mut buf = sentinel.clone();
+        let mut renderer = make_renderer(SwRasterizer::BASIC, &mut buf, 24, 24);
+        let req = DrawRequest::new(&curly_cmd, clip);
+        assert_eq!(
+            Renderer::route(&renderer, &req),
+            Err(RenderError::Unsupported(RenderFeature::PathStroke))
+        );
+        assert_eq!(
+            renderer.draw_request(&req),
+            Err(RenderError::Unsupported(RenderFeature::PathStroke))
+        );
+        assert_eq!(
+            renderer.target.read_pixels().unwrap().bytes(),
+            &sentinel[..]
+        );
+    }
+    {
+        let mut buf = sentinel.clone();
+        let mut direct = make_renderer(SwRasterizer::BASIC, &mut buf, 24, 24);
+        direct.draw(&curly_cmd, &clip);
+        assert_eq!(
+            Canvas::flush(&mut direct),
+            Err(RenderError::Unsupported(RenderFeature::PathStroke))
+        );
+        assert_eq!(direct.target.read_pixels().unwrap().bytes(), &sentinel[..]);
+    }
+
+    // 2. Rotated Curly underline on BASIC.with_transformed() (path: None) also fails closed
+    //    before mutating any framebuffer pixel.
+    {
+        let rot_curly = DrawCommand::GlyphRun {
+            pos: Point::new(4, 4),
+            transform: Transform::rotate_deg(Fixed::from_int(15)),
+            glyphs: &glyphs,
+            font: &font,
+            color: Color::rgb(255, 255, 255),
+            style: GlyphStyle::PLAIN.underline(UnderlineStyle::Curly),
+            opa: 255,
+        };
+        let mut buf = sentinel.clone();
+        let mut renderer = make_renderer(SwRasterizer::BASIC.with_transformed(), &mut buf, 24, 24);
+        let req = DrawRequest::new(&rot_curly, clip);
+        assert_eq!(
+            Renderer::route(&renderer, &req),
+            Err(RenderError::Unsupported(RenderFeature::PathStroke))
+        );
+        assert_eq!(
+            renderer.draw_request(&req),
+            Err(RenderError::Unsupported(RenderFeature::PathStroke))
+        );
+        assert_eq!(
+            renderer.target.read_pixels().unwrap().bytes(),
+            &sentinel[..]
+        );
+
+        let mut buf2 = sentinel.clone();
+        let mut direct = make_renderer(SwRasterizer::BASIC.with_transformed(), &mut buf2, 24, 24);
+        direct.draw(&rot_curly, &clip);
+        assert_eq!(
+            Canvas::flush(&mut direct),
+            Err(RenderError::Unsupported(RenderFeature::PathStroke))
+        );
+        assert_eq!(direct.target.read_pixels().unwrap().bytes(), &sentinel[..]);
+    }
+
+    // 3. Rect-based decorations (Single/Double/Dotted/Dashed underline & Strikethrough) still
+    //    render cleanly on BASIC without needing path ops.
+    for style in [
+        GlyphStyle::PLAIN.underline(UnderlineStyle::Single),
+        GlyphStyle::PLAIN.underline(UnderlineStyle::Double),
+        GlyphStyle::PLAIN.underline(UnderlineStyle::Dotted),
+        GlyphStyle::PLAIN.underline(UnderlineStyle::Dashed),
+        GlyphStyle::STRIKETHROUGH,
+    ] {
+        let cmd = DrawCommand::GlyphRun {
+            pos: Point::new(2, 4),
+            transform: Transform::IDENTITY,
+            glyphs: &glyphs,
+            font: &font,
+            color: Color::rgb(255, 255, 255),
+            style,
+            opa: 255,
+        };
+        let mut buf = vec![0u8; 24 * 24 * 4];
+        let mut renderer = make_renderer(SwRasterizer::BASIC, &mut buf, 24, 24);
+        let req = DrawRequest::new(&cmd, clip);
+        assert_eq!(Renderer::route(&renderer, &req), Ok(RenderRoute::Native));
+        assert_eq!(renderer.draw_request(&req), Ok(()));
+        assert!(
+            renderer
+                .target
+                .read_pixels()
+                .unwrap()
+                .bytes()
+                .iter()
+                .any(|&b| b != 0),
+            "expected pixels painted for {style:?} on BASIC"
+        );
+    }
+
+    // 4. Opting into path ops enables Curly underline cleanly.
+    {
+        let mut buf = vec![0u8; 24 * 24 * 4];
+        let mut renderer = make_renderer(SwRasterizer::BASIC.with_path(), &mut buf, 24, 24);
+        let req = DrawRequest::new(&curly_cmd, clip);
+        assert_eq!(Renderer::route(&renderer, &req), Ok(RenderRoute::Native));
+        assert_eq!(renderer.draw_request(&req), Ok(()));
+        assert!(
+            renderer
+                .target
+                .read_pixels()
+                .unwrap()
+                .bytes()
+                .iter()
+                .any(|&b| b != 0)
+        );
+    }
+}

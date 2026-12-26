@@ -52,6 +52,8 @@ pub(crate) fn is_authored_hidden_in_tree(world: &World, mut entity: Entity) -> b
     }
 }
 
+type PopoverHiddenFn = fn(&World, Entity) -> bool;
+
 /// Hoisted sparse-set handles for O(1)-per-hop visibility checks without
 /// repeated `World::storage` hash lookups inside tree/ancestor walks.
 pub(crate) struct VisibilityLookup<'a> {
@@ -59,8 +61,7 @@ pub(crate) struct VisibilityLookup<'a> {
     branch: Option<&'a crate::ecs::SparseSet<CachedBranchVisibility>>,
     follow_bounds: Option<&'a crate::ecs::SparseSet<super::widgets::FollowBounds>>,
     follow_state: Option<&'a crate::ecs::SparseSet<super::widgets::follow_bounds::FollowState>>,
-    popover: Option<&'a crate::ecs::SparseSet<super::widgets::Popover>>,
-    popover_state: Option<&'a crate::ecs::SparseSet<super::widgets::popover::PopoverState>>,
+    popover_hidden: Option<(&'a World, PopoverHiddenFn)>,
 }
 
 impl<'a> VisibilityLookup<'a> {
@@ -80,23 +81,15 @@ impl<'a> VisibilityLookup<'a> {
         } else {
             None
         };
-        let popover = world
-            .storage::<super::widgets::Popover>()
-            .filter(|s| !s.is_empty());
-        let popover_state = if popover.is_some() {
-            world
-                .storage::<super::widgets::popover::PopoverState>()
-                .filter(|s| !s.is_empty())
-        } else {
-            None
-        };
+        let popover_hidden = world
+            .resource::<super::widgets::popover::PopoverRuntime>()
+            .map(|rt| (world, rt.0.hidden));
         Self {
             hidden,
             branch,
             follow_bounds,
             follow_state,
-            popover,
-            popover_state,
+            popover_hidden,
         }
     }
 
@@ -120,11 +113,8 @@ impl<'a> VisibilityLookup<'a> {
         {
             return true;
         }
-        if self.popover.is_some_and(|s| s.contains(entity))
-            && self
-                .popover_state
-                .and_then(|s| s.get(entity))
-                .is_some_and(super::widgets::popover::PopoverState::is_hidden)
+        if let Some((world, popover_hidden)) = self.popover_hidden
+            && popover_hidden(world, entity)
         {
             return true;
         }
@@ -139,7 +129,7 @@ pub fn is_hidden_in_tree(world: &World, mut entity: Entity) -> bool {
     if vis.hidden.is_none()
         && vis.branch.is_none()
         && vis.follow_bounds.is_none()
-        && vis.popover.is_none()
+        && vis.popover_hidden.is_none()
     {
         return false;
     }

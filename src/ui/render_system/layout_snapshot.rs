@@ -805,8 +805,8 @@ fn has_local_resize_disqualifier(world: &World, entity: Entity) -> bool {
         || world.has::<crate::input::event::drag_drop::Draggable>(entity)
         || world.has::<crate::input::event::drag_drop::DropTarget>(entity)
         || world.has::<ui::widgets::FollowBounds>(entity)
-        || world.has::<ui::widgets::Popover>(entity)
-        || world.has::<ui::widgets::SplitPane>(entity)
+        || ui::widgets::popover::is_popover(world, entity)
+        || ui::widgets::split_pane::is_split_pane(world, entity)
         || world.has::<ui::widgets::transform::WidgetTransform>(entity)
         || world.has::<ui::widgets::transform_3d::WidgetTransform3D>(entity)
         || world.has::<ui::OffscreenRender>(entity)
@@ -980,7 +980,7 @@ pub(super) fn try_update_local_leaf_geometry(
                         let parent_entity = parent.0;
                         if world.has::<ScrollOffset>(parent_entity)
                             || world.has::<ScrollConfig>(parent_entity)
-                            || world.has::<ui::widgets::SplitPane>(parent_entity)
+                            || ui::widgets::split_pane::is_split_pane(world, parent_entity)
                         {
                             return None;
                         }
@@ -1019,7 +1019,7 @@ pub(super) fn try_update_local_leaf_geometry(
             };
             if world.has::<ScrollOffset>(parent_entity)
                 || world.has::<ScrollConfig>(parent_entity)
-                || world.has::<ui::widgets::SplitPane>(parent_entity)
+                || ui::widgets::split_pane::is_split_pane(world, parent_entity)
             {
                 return Ok(false);
             }

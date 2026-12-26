@@ -1485,6 +1485,11 @@ impl<'a> SwRenderer<'a> {
                 opa,
                 ..
             } => {
+                if self.needs_unsupported_curly_path(glyphs, *style, *opa) {
+                    self.failure
+                        .get_or_insert(RenderError::Unsupported(RenderFeature::PathStroke));
+                    return;
+                }
                 let eff_opa = style.effective_opa(*opa);
                 let run_tf = if style.is_italic() {
                     phys_tf.compose(&italic_shear_transform(pos, font))
@@ -1512,7 +1517,7 @@ impl<'a> SwRenderer<'a> {
                         opacity: eff_opa,
                     });
                 }
-                if !style.is_plain() {
+                if style.is_strikethrough() || style.underline_spec().is_some() {
                     let fast_blend_565 = self.rasterizer.quality().fast_blend_565;
                     let origin = self.target_origin;
                     crate::render::text_style::for_each_glyph_decoration(
@@ -2286,6 +2291,82 @@ impl SwRenderer<'_> {
         Ok(())
     }
 
+    #[inline]
+    fn needs_unsupported_curly_path(
+        &self,
+        glyphs: &[textflow::shaping::PositionedGlyph],
+        style: crate::render::GlyphStyle,
+        opa: u8,
+    ) -> bool {
+        self.rasterizer.path.is_none()
+            && opa != 0
+            && !glyphs.is_empty()
+            && style
+                .underline_spec()
+                .is_some_and(|ul| ul.style == crate::render::text_style::UnderlineStyle::Curly)
+    }
+
+    #[cold]
+    #[inline(never)]
+    #[allow(clippy::too_many_arguments)]
+    fn draw_glyph_decorations(
+        &mut self,
+        pos: Point,
+        glyphs: &[textflow::shaping::PositionedGlyph],
+        font: &crate::render::font::Font,
+        color: Color,
+        opa: u8,
+        style: crate::render::GlyphStyle,
+        clip: &Rect,
+    ) {
+        crate::render::text_style::for_each_glyph_decoration(
+            pos,
+            glyphs,
+            font,
+            color,
+            opa,
+            style,
+            |dec| match dec {
+                crate::render::text_style::GlyphDecoration::Rect { rect, color, opa } => {
+                    self.fill_rect_inner(&rect, clip, &color, Fixed::ZERO, opa);
+                }
+                crate::render::text_style::GlyphDecoration::Line {
+                    p1,
+                    p2,
+                    width,
+                    color,
+                    opa,
+                } => {
+                    if self.failure.is_some() || width <= Fixed::ZERO || p1 == p2 || opa == 0 {
+                        return;
+                    }
+                    let Some(path_ops) = self.rasterizer.path else {
+                        self.failure
+                            .get_or_insert(RenderError::Unsupported(RenderFeature::PathStroke));
+                        return;
+                    };
+                    let commands = [PathCmd::MoveTo(p1), PathCmd::LineTo(p2)];
+                    let paint = Paint::Color(color);
+                    let phys_clip = self.global_target_clip(*clip);
+                    let phys_tf = self.viewport.as_transform();
+                    (path_ops.stroke_commands_transformed)(
+                        self,
+                        &commands,
+                        phys_clip,
+                        &phys_tf,
+                        width,
+                        &paint,
+                        opa,
+                        crate::render::raster::LineCap::Butt,
+                        crate::render::raster::LineJoin::Miter,
+                        Fixed::from_int(4),
+                        &[],
+                    );
+                }
+            },
+        );
+    }
+
     fn validate_glyph_run_sdf(
         &self,
         glyphs: &[textflow::shaping::PositionedGlyph],
@@ -2378,10 +2459,14 @@ impl SwRenderer<'_> {
             DrawCommand::GlyphRun {
                 glyphs,
                 font,
+                style,
                 transform,
                 opa,
                 ..
             } => {
+                if self.needs_unsupported_curly_path(glyphs, *style, *opa) {
+                    return Err(RenderError::Unsupported(RenderFeature::PathStroke));
+                }
                 let scale = if axis_aligned {
                     self.viewport.scale()
                 } else {
@@ -2689,6 +2774,11 @@ impl SwRenderer<'_> {
             } => {
                 #[cfg(feature = "perf")]
                 crate::trace_span!("sw.glyph_run");
+                if self.needs_unsupported_curly_path(glyphs, *style, *opa) {
+                    self.failure
+                        .get_or_insert(RenderError::Unsupported(RenderFeature::PathStroke));
+                    return;
+                }
                 let eff_opa = style.effective_opa(*opa);
                 if style.is_italic()
                     && let Some(transformed) = self.rasterizer.transformed
@@ -2741,34 +2831,9 @@ impl SwRenderer<'_> {
                         );
                     }
                 }
-                if !style.is_plain() {
+                if style.is_strikethrough() || style.underline_spec().is_some() {
                     let run_pos = offset_point(pos, tx, ty);
-                    crate::render::text_style::for_each_glyph_decoration(
-                        run_pos,
-                        glyphs,
-                        font,
-                        *color,
-                        *opa,
-                        *style,
-                        |dec| match dec {
-                            crate::render::text_style::GlyphDecoration::Rect {
-                                rect,
-                                color,
-                                opa,
-                            } => {
-                                self.fill_rect(&rect, clip, &color, Fixed::ZERO, opa);
-                            }
-                            crate::render::text_style::GlyphDecoration::Line {
-                                p1,
-                                p2,
-                                width,
-                                color,
-                                opa,
-                            } => {
-                                self.draw_line(p1, p2, clip, width, &color, opa);
-                            }
-                        },
-                    );
+                    self.draw_glyph_decorations(run_pos, glyphs, font, *color, *opa, *style, clip);
                 }
             }
             DrawCommand::PosedGlyphRun {
