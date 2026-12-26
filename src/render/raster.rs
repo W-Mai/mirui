@@ -367,40 +367,46 @@ fn flatten_subpaths_impl(
                 if !has_moveto {
                     continue;
                 }
-                if let Some(joins) = semantic_joins.as_deref_mut() {
-                    joins.push(segments.len());
-                }
                 let p = apply(*p);
-                segments.push(LineSeg { p1: current, p2: p });
-                current = p;
+                if p != current {
+                    if let Some(joins) = semantic_joins.as_deref_mut() {
+                        joins.push(segments.len());
+                    }
+                    segments.push(LineSeg { p1: current, p2: p });
+                    current = p;
+                }
             }
             PathCmd::QuadTo { ctrl, end } => {
                 if !has_moveto {
                     continue;
                 }
-                if let Some(joins) = semantic_joins.as_deref_mut() {
-                    joins.push(segments.len());
-                }
+                let mut emit_join = true;
                 let ctrl = apply(*ctrl);
                 let end = apply(*end);
                 let p0 = current;
                 for i in 1..=QUAD_STEPS {
                     let t = Fixed::from_int(i) / Fixed::from_int(QUAD_STEPS);
                     let next = quad_at(p0, ctrl, end, t);
-                    segments.push(LineSeg {
-                        p1: current,
-                        p2: next,
-                    });
-                    current = next;
+                    if next != current {
+                        if emit_join {
+                            if let Some(joins) = semantic_joins.as_deref_mut() {
+                                joins.push(segments.len());
+                            }
+                            emit_join = false;
+                        }
+                        segments.push(LineSeg {
+                            p1: current,
+                            p2: next,
+                        });
+                        current = next;
+                    }
                 }
             }
             PathCmd::CubicTo { ctrl1, ctrl2, end } => {
                 if !has_moveto {
                     continue;
                 }
-                if let Some(joins) = semantic_joins.as_deref_mut() {
-                    joins.push(segments.len());
-                }
+                let mut emit_join = true;
                 let ctrl1 = apply(*ctrl1);
                 let ctrl2 = apply(*ctrl2);
                 let end = apply(*end);
@@ -408,11 +414,19 @@ fn flatten_subpaths_impl(
                 for i in 1..=CUBIC_STEPS {
                     let t = Fixed::from_int(i) / Fixed::from_int(CUBIC_STEPS);
                     let next = cubic_at(p0, ctrl1, ctrl2, end, t);
-                    segments.push(LineSeg {
-                        p1: current,
-                        p2: next,
-                    });
-                    current = next;
+                    if next != current {
+                        if emit_join {
+                            if let Some(joins) = semantic_joins.as_deref_mut() {
+                                joins.push(segments.len());
+                            }
+                            emit_join = false;
+                        }
+                        segments.push(LineSeg {
+                            p1: current,
+                            p2: next,
+                        });
+                        current = next;
+                    }
                 }
             }
             PathCmd::Close => {
@@ -899,27 +913,44 @@ pub(crate) fn scanline_fill_spans_aet_hard(
         let mut winding: i32 = 0;
         let mut inside = false;
         let mut span_x0 = Fixed::ZERO;
-        for &(cx, w) in crossings.iter() {
-            let next_inside = match rule {
-                FillRule::EvenOdd => {
+        match rule {
+            FillRule::EvenOdd => {
+                for &(cx, _) in crossings.iter() {
                     winding += 1;
-                    (winding & 1) != 0
-                }
-                FillRule::NonZero => {
-                    winding += i32::from(w);
-                    winding != 0
-                }
-            };
-            if !inside && next_inside {
-                span_x0 = cx;
-            } else if inside && !next_inside {
-                let sx0 = (span_x0.to_bits() + 127).div_euclid(256).max(px_x0);
-                let sx1 = (cx.to_bits() + 127).div_euclid(256).min(px_x1);
-                if sx0 < sx1 {
-                    emit_span(sx0, sx1, py);
+                    let next_inside = (winding & 1) != 0;
+                    if !inside && next_inside {
+                        span_x0 = cx;
+                    } else if inside && !next_inside {
+                        let sx0 = (span_x0.to_bits() + 127).div_euclid(256).max(px_x0);
+                        let sx1 = (cx.to_bits() + 127).div_euclid(256).min(px_x1);
+                        if sx0 < sx1 {
+                            emit_span(sx0, sx1, py);
+                        }
+                    }
+                    inside = next_inside;
                 }
             }
-            inside = next_inside;
+            FillRule::NonZero => {
+                let mut i = 0;
+                while i < crossings.len() {
+                    let cx = crossings[i].0;
+                    while i < crossings.len() && crossings[i].0 == cx {
+                        winding += i32::from(crossings[i].1);
+                        i += 1;
+                    }
+                    let next_inside = winding != 0;
+                    if !inside && next_inside {
+                        span_x0 = cx;
+                    } else if inside && !next_inside {
+                        let sx0 = (span_x0.to_bits() + 127).div_euclid(256).max(px_x0);
+                        let sx1 = (cx.to_bits() + 127).div_euclid(256).min(px_x1);
+                        if sx0 < sx1 {
+                            emit_span(sx0, sx1, py);
+                        }
+                    }
+                    inside = next_inside;
+                }
+            }
         }
     }
 }
@@ -988,11 +1019,20 @@ fn accumulate_crossings_tracked(
             }
         }
         FillRule::NonZero => {
+            // Coalesce coincident-x crossings before testing winding transitions:
+            // AET's shell sort and `swap_remove` can permute active edges across
+            // band splits, and summing net winding at equal x keeps `NonZero`
+            // fills 0-LSB band-invariant without spurious zero-length splits.
             let mut count: i32 = 0;
             let mut span_start: Option<Fixed> = None;
-            for &(x, winding) in crossings {
+            let mut i = 0;
+            while i < crossings.len() {
+                let x = crossings[i].0;
                 let prev = count;
-                count += winding as i32;
+                while i < crossings.len() && crossings[i].0 == x {
+                    count += i32::from(crossings[i].1);
+                    i += 1;
+                }
                 match (prev != 0, count != 0) {
                     (false, true) => span_start = Some(x),
                     (true, false) => {
@@ -1506,21 +1546,24 @@ fn apply_dash_pattern(
                 y: p_start.y + uy * (walked + step),
             };
             if on {
-                if walked == Fixed::ZERO
-                    && joins
-                        .source_semantic_joins
-                        .binary_search(&(joins.source_start + source_index))
-                        .is_ok()
-                {
-                    joins.output_semantic_joins.push(segments.len());
+                let p_seg_start = Point {
+                    x: p_start.x + ux * walked,
+                    y: p_start.y + uy * walked,
+                };
+                if p_seg_start != p_end {
+                    if walked == Fixed::ZERO
+                        && joins
+                            .source_semantic_joins
+                            .binary_search(&(joins.source_start + source_index))
+                            .is_ok()
+                    {
+                        joins.output_semantic_joins.push(segments.len());
+                    }
+                    segments.push(LineSeg {
+                        p1: p_seg_start,
+                        p2: p_end,
+                    });
                 }
-                segments.push(LineSeg {
-                    p1: Point {
-                        x: p_start.x + ux * walked,
-                        y: p_start.y + uy * walked,
-                    },
-                    p2: p_end,
-                });
             }
             walked += step;
             remaining -= step;
@@ -1675,21 +1718,82 @@ pub(crate) fn offset_polygon_into(
     }
 }
 
+#[inline]
+fn isqrt_u64(n: u64) -> u64 {
+    if n < 2 {
+        return n;
+    }
+    let mut x = 1u64 << ((64 - n.leading_zeros()).div_ceil(2));
+    loop {
+        let next = (x + n / x) >> 1;
+        if next >= x {
+            return x;
+        }
+        x = next;
+    }
+}
+
+#[cold]
+#[inline(never)]
+fn isqrt_u128(n: u128) -> u64 {
+    if n < 2 {
+        return n as u64;
+    }
+    let mut x = 1u128 << ((128 - n.leading_zeros()).div_ceil(2));
+    loop {
+        let next = (x + n / x) >> 1;
+        if next >= x {
+            return x as u64;
+        }
+        x = next;
+    }
+}
+
 fn compute_normals_into(segs: &[LineSeg], half: Fixed, out: &mut Vec<Point>) {
     out.clear();
     out.reserve(segs.len());
+    let half_bits = i64::from(half.to_bits());
     for s in segs {
-        let dx = s.p2.x - s.p1.x;
-        let dy = s.p2.y - s.p1.y;
-        let len_sq = dx * dx + dy * dy;
-        if len_sq == Fixed::ZERO {
+        let dx_b = i64::from(s.p2.x.to_bits()) - i64::from(s.p1.x.to_bits());
+        let dy_b = i64::from(s.p2.y.to_bits()) - i64::from(s.p1.y.to_bits());
+        if dx_b == 0 && dy_b == 0 {
             out.push(Point::ZERO);
             continue;
         }
-        let len = len_sq.sqrt();
-        let nx = -dy / len * half;
-        let ny = dx / len * half;
-        out.push(Point { x: nx, y: ny });
+        let dx_u = dx_b.unsigned_abs();
+        let dy_u = dy_b.unsigned_abs();
+        let len_b = match dx_u
+            .checked_mul(dx_u)
+            .and_then(|a| dy_u.checked_mul(dy_u).and_then(|b| a.checked_add(b)))
+        {
+            Some(sq) => isqrt_u64(sq) as i64,
+            None => {
+                let dx128 = u128::from(dx_u);
+                let dy128 = u128::from(dy_u);
+                isqrt_u128(dx128 * dx128 + dy128 * dy128) as i64
+            }
+        }
+        .max(1);
+        // Multiply by `half_bits` before dividing by `len_b` so small perpendicular
+        // components on long shallow segments are not truncated to zero before scaling.
+        let nx_bits = match (-dy_b).checked_mul(half_bits) {
+            Some(num) => {
+                let adj = if num >= 0 { len_b / 2 } else { -(len_b / 2) };
+                num.saturating_add(adj) / len_b
+            }
+            None => (i128::from(-dy_b) * i128::from(half_bits) / i128::from(len_b)) as i64,
+        };
+        let ny_bits = match dx_b.checked_mul(half_bits) {
+            Some(num) => {
+                let adj = if num >= 0 { len_b / 2 } else { -(len_b / 2) };
+                num.saturating_add(adj) / len_b
+            }
+            None => (i128::from(dx_b) * i128::from(half_bits) / i128::from(len_b)) as i64,
+        };
+        out.push(Point {
+            x: Fixed::from_bits(nx_bits.clamp(i64::from(i32::MIN), i64::from(i32::MAX)) as i32),
+            y: Fixed::from_bits(ny_bits.clamp(i64::from(i32::MIN), i64::from(i32::MAX)) as i32),
+        });
     }
 }
 
@@ -1724,8 +1828,8 @@ fn build_ring_into(
         };
 
         compute_join_points(
-            p_prev.p2,
             p_prev.p1,
+            p_prev.p2,
             n_prev,
             p_curr.p1,
             p_curr.p2,
@@ -1775,8 +1879,8 @@ fn build_open_rail_into(
         };
 
         compute_join_points(
-            p_prev.p2,
             p_prev.p1,
+            p_prev.p2,
             n_prev,
             p_curr.p1,
             p_curr.p2,
@@ -1815,98 +1919,159 @@ fn compute_join_points(
         return;
     }
 
+    let center = Point {
+        x: (b.x + c.x) / 2,
+        y: (b.y + c.y) / 2,
+    };
+    let dp_x = i64::from(b.x.to_bits()) - i64::from(a.x.to_bits());
+    let dp_y = i64::from(b.y.to_bits()) - i64::from(a.y.to_bits());
+    let dc_x = i64::from(d.x.to_bits()) - i64::from(c.x.to_bits());
+    let dc_y = i64::from(d.y.to_bits()) - i64::from(c.y.to_bits());
+    let np_x = i64::from(n_prev.x.to_bits());
+    let np_y = i64::from(n_prev.y.to_bits());
+
+    // Fast-path exact 64-bit predicates (zero `__multi3` on RV32IMC for coordinates up to ~1M px);
+    // fall back to cold 128-bit arithmetic only on genuine i64 overflow.
+    let turn_64 = cross_i64(dp_x, dp_y, dc_x, dc_y);
+    let turn_sign = match turn_64 {
+        Some(v) => v.signum() as i8,
+        None => cross_sign_i128(dp_x, dp_y, dc_x, dc_y),
+    };
+    let side_sign = match cross_i64(dp_x, dp_y, np_x, np_y) {
+        Some(v) => v.signum() as i8,
+        None => cross_sign_i128(dp_x, dp_y, np_x, np_y),
+    };
+    let dot_sign = match dot_i64(dp_x, dp_y, dc_x, dc_y) {
+        Some(v) => v.signum() as i8,
+        None => dot_sign_i128(dp_x, dp_y, dc_x, dc_y),
+    };
+    let is_reversal = turn_sign == 0 && dot_sign < 0;
+    let outer = (turn_sign > 0 && side_sign < 0)
+        || (turn_sign < 0 && side_sign > 0)
+        || (is_reversal && side_sign < 0);
+
+    if !outer {
+        if turn_sign == 0 && dot_sign >= 0 {
+            out.push(Point {
+                x: (p_in.x + p_out.x) / 2,
+                y: (p_in.y + p_out.y) / 2,
+            });
+            return;
+        }
+        if let Some(inner) = line_intersect_inner(p_in, (dp_x, dp_y), p_out, (dc_x, dc_y), turn_64)
+        {
+            out.push(inner);
+        } else {
+            out.push(p_in);
+            out.push(center);
+            out.push(p_out);
+        }
+        return;
+    }
+
     match join {
         LineJoin::Round => {
-            let center = Point {
-                x: (b.x + c.x) / 2,
-                y: (b.y + c.y) / 2,
-            };
-            let dir_prev = Point {
-                x: b.x - a.x,
-                y: b.y - a.y,
-            };
-            let dir_curr = Point {
-                x: d.x - c.x,
-                y: d.y - c.y,
-            };
-            let turn = dir_prev.x * dir_curr.y - dir_prev.y * dir_curr.x;
-            let side = dir_prev.x * n_prev.y - dir_prev.y * n_prev.x;
-            let outer = (turn > Fixed::ZERO && side < Fixed::ZERO)
-                || (turn < Fixed::ZERO && side > Fixed::ZERO);
-            if !outer {
-                let limit = i64::from((half * miter_limit.max(Fixed::from_int(2))).to_bits());
-                let min_x = i64::from(b.x.min(c.x).min(d.x).to_bits()) - limit;
-                let max_x = i64::from(b.x.max(c.x).max(d.x).to_bits()) + limit;
-                let min_y = i64::from(b.y.min(c.y).min(d.y).to_bits()) - limit;
-                let max_y = i64::from(b.y.max(c.y).max(d.y).to_bits()) + limit;
-                if let Some(inner) = line_intersect(p_in, dir_prev, p_out, dir_curr) {
-                    let ix = i64::from(inner.x.to_bits());
-                    let iy = i64::from(inner.y.to_bits());
-                    if ix >= min_x && ix <= max_x && iy >= min_y && iy <= max_y {
-                        out.push(inner);
-                        return;
-                    }
-                }
-                out.push(Point {
-                    x: (p_in.x + p_out.x) / 2,
-                    y: (p_in.y + p_out.y) / 2,
-                });
-                return;
-            }
-
             out.push(p_in);
-            let chord_x = p_out.x - p_in.x;
-            let chord_y = p_out.y - p_in.y;
-            let chord = (chord_x * chord_x + chord_y * chord_y).sqrt();
-            let target_step = (half / 4).max(Fixed::from_ratio(1, 4));
-            let steps = (chord / target_step)
-                .ceil()
-                .to_int()
-                .clamp(1, arc_steps(half) as i32) as usize;
-            for i in 1..steps {
-                let t = Fixed::from_int(i as i32) / Fixed::from_int(steps as i32);
-                let p = Point {
-                    x: p_in.x + (p_out.x - p_in.x) * t,
-                    y: p_in.y + (p_out.y - p_in.y) * t,
+            let n0x = n_prev.x.to_f32();
+            let n0y = n_prev.y.to_f32();
+            let n1x = n_curr.x.to_f32();
+            let n1y = n_curr.y.to_f32();
+            let target_step = (half / 4).max(Fixed::from_ratio(1, 4)).to_f32();
+            let dot_n = n0x * n1x + n0y * n1y;
+            if !is_reversal && dot_n > 0.0 {
+                // Fast-path shallow joins: when the chord between normals is well below one
+                // arc step, skip `atan2_f32` and `sin_cos_f32` entirely (`steps == 1`).
+                let ch_x = n1x - n0x;
+                let ch_y = n1y - n0y;
+                let max_chord = target_step * 0.85;
+                if ch_x * ch_x + ch_y * ch_y <= max_chord * max_chord {
+                    out.push(p_out);
+                    return;
+                }
+            }
+            let sweep = if is_reversal {
+                let cross_nd_sign = match cross_i64(np_x, np_y, dp_x, dp_y) {
+                    Some(v) => v.signum() as i8,
+                    None => cross_sign_i128(np_x, np_y, dp_x, dp_y),
                 };
-                let dx = p.x - center.x;
-                let dy = p.y - center.y;
-                let len_sq = dx * dx + dy * dy;
-                if len_sq > Fixed::ZERO {
-                    let len = len_sq.sqrt();
-                    let scale = half / len;
-                    out.push(Point {
-                        x: center.x + dx * scale,
-                        y: center.y + dy * scale,
-                    });
+                if cross_nd_sign >= 0 {
+                    core::f32::consts::PI
                 } else {
-                    out.push(p);
+                    -core::f32::consts::PI
+                }
+            } else {
+                let cross_n = n0x * n1y - n0y * n1x;
+                let raw = atan2_f32(cross_n, dot_n);
+                // Constrain sweep sign to the exact integer `turn_sign` so near-180° bends
+                // whose minor normal component rounded to zero never sweep inward.
+                if turn_sign > 0 && raw <= 0.0 {
+                    if dot_n < 0.0 {
+                        core::f32::consts::PI
+                    } else {
+                        0.0
+                    }
+                } else if turn_sign < 0 && raw >= 0.0 {
+                    if dot_n < 0.0 {
+                        -core::f32::consts::PI
+                    } else {
+                        0.0
+                    }
+                } else {
+                    raw
+                }
+            };
+            let abs_sweep = if sweep < 0.0 { -sweep } else { sweep };
+            let arc_len = abs_sweep * half.to_f32();
+            let raw_steps = (arc_len / target_step) as i32 + 1;
+            let min_steps = if abs_sweep > 1.5 { 4 } else { 1 };
+            let steps = raw_steps.clamp(min_steps, arc_steps(half) as i32) as usize;
+            if steps > 1 {
+                // Single hoisted `sin_cos_f32` + incremental 2×2 rotation (avoids per-step trig).
+                let (sin_step, cos_step) = sin_cos_f32(sweep / steps as f32);
+                let mut rx = n0x;
+                let mut ry = n0y;
+                for _ in 1..steps {
+                    let nx = rx * cos_step - ry * sin_step;
+                    let ny = rx * sin_step + ry * cos_step;
+                    rx = nx;
+                    ry = ny;
+                    out.push(Point {
+                        x: center.x + Fixed::from_f32(rx),
+                        y: center.y + Fixed::from_f32(ry),
+                    });
                 }
             }
             out.push(p_out);
         }
         LineJoin::Miter | LineJoin::Bevel => {
-            if join == LineJoin::Miter {
-                let dir_prev = Point {
-                    x: b.x - a.x,
-                    y: b.y - a.y,
-                };
-                let dir_curr = Point {
-                    x: d.x - c.x,
-                    y: d.y - c.y,
-                };
-                if let Some(miter) = line_intersect(p_in, dir_prev, p_out, dir_curr) {
-                    let corner = Point {
-                        x: (b.x + c.x) / 2,
-                        y: (b.y + c.y) / 2,
-                    };
-                    let dx = miter.x - corner.x;
-                    let dy = miter.y - corner.y;
-                    let dist_sq = dx * dx + dy * dy;
-                    let limit = half * miter_limit;
-                    if dist_sq <= limit * limit {
-                        out.push(miter);
-                        return;
+            if join == LineJoin::Miter && miter_limit > Fixed::ZERO {
+                let limit_bits =
+                    (i64::from(half.to_bits()) * i64::from(miter_limit.to_bits())) >> 8;
+                if limit_bits > 0
+                    && let Some((mx_bits, my_bits)) =
+                        line_intersect_bits(p_in, (dp_x, dp_y), p_out, (dc_x, dc_y), turn_64)
+                    && let (Ok(mx), Ok(my)) = (i32::try_from(mx_bits), i32::try_from(my_bits))
+                {
+                    let dx_bits = i64::from(mx) - i64::from(center.x.to_bits());
+                    let dy_bits = i64::from(my) - i64::from(center.y.to_bits());
+                    if dx_bits.abs() <= limit_bits && dy_bits.abs() <= limit_bits {
+                        let within = match (
+                            dx_bits.checked_mul(dx_bits),
+                            dy_bits.checked_mul(dy_bits),
+                            limit_bits.checked_mul(limit_bits),
+                        ) {
+                            (Some(dx2), Some(dy2), Some(lim2)) => {
+                                dx2.checked_add(dy2).is_some_and(|d2| d2 <= lim2)
+                            }
+                            _ => miter_within_i128(dx_bits, dy_bits, limit_bits),
+                        };
+                        if within {
+                            out.push(Point {
+                                x: Fixed::from_bits(mx),
+                                y: Fixed::from_bits(my),
+                            });
+                            return;
+                        }
                     }
                 }
             }
@@ -1914,6 +2079,37 @@ fn compute_join_points(
             out.push(p_out);
         }
     }
+}
+
+#[inline]
+fn cross_i64(ax: i64, ay: i64, bx: i64, by: i64) -> Option<i64> {
+    ax.checked_mul(by)?.checked_sub(ay.checked_mul(bx)?)
+}
+
+#[inline]
+fn dot_i64(ax: i64, ay: i64, bx: i64, by: i64) -> Option<i64> {
+    ax.checked_mul(bx)?.checked_add(ay.checked_mul(by)?)
+}
+
+#[cold]
+#[inline(never)]
+fn cross_sign_i128(ax: i64, ay: i64, bx: i64, by: i64) -> i8 {
+    (i128::from(ax) * i128::from(by) - i128::from(ay) * i128::from(bx)).signum() as i8
+}
+
+#[cold]
+#[inline(never)]
+fn dot_sign_i128(ax: i64, ay: i64, bx: i64, by: i64) -> i8 {
+    (i128::from(ax) * i128::from(bx) + i128::from(ay) * i128::from(by)).signum() as i8
+}
+
+#[cold]
+#[inline(never)]
+fn miter_within_i128(dx_bits: i64, dy_bits: i64, limit_bits: i64) -> bool {
+    let dx = i128::from(dx_bits);
+    let dy = i128::from(dy_bits);
+    let lim = i128::from(limit_bits);
+    dx * dx + dy * dy <= lim * lim
 }
 
 fn arc_steps(half: Fixed) -> usize {
@@ -1921,19 +2117,123 @@ fn arc_steps(half: Fixed) -> usize {
     (r * 3).clamp(4, 32)
 }
 
-/// Solve p1 + t*d1 = p2 + s*d2 for t. Returns the intersection point, or None
-/// when the directions are parallel.
-fn line_intersect(p1: Point, d1: Point, p2: Point, d2: Point) -> Option<Point> {
-    let denom = d1.x * d2.y - d1.y * d2.x;
-    if denom == Fixed::ZERO {
+/// Solve `p1 + t*d1 = p2 + s*d2` in raw Q24.8 coordinates using an `i64` fast path
+/// with a cold `i128` overflow fallback.
+fn line_intersect_bits(
+    p1: Point,
+    d1: (i64, i64),
+    p2: Point,
+    d2: (i64, i64),
+    denom_64: Option<i64>,
+) -> Option<(i64, i64)> {
+    if let Some(denom) = denom_64 {
+        if denom == 0 {
+            return None;
+        }
+        let dx = i64::from(p2.x.to_bits()) - i64::from(p1.x.to_bits());
+        let dy = i64::from(p2.y.to_bits()) - i64::from(p1.y.to_bits());
+        if let Some(num_t) = cross_i64(dx, dy, d2.0, d2.1)
+            && let (Some(tx), Some(ty)) = (d1.0.checked_mul(num_t), d1.1.checked_mul(num_t))
+        {
+            let ix = i64::from(p1.x.to_bits()) + tx / denom;
+            let iy = i64::from(p1.y.to_bits()) + ty / denom;
+            return Some((ix, iy));
+        }
+    }
+    line_intersect_bits_i128(p1, d1, p2, d2)
+}
+
+#[cold]
+#[inline(never)]
+fn line_intersect_bits_i128(
+    p1: Point,
+    d1: (i64, i64),
+    p2: Point,
+    d2: (i64, i64),
+) -> Option<(i64, i64)> {
+    let denom = i128::from(d1.0) * i128::from(d2.1) - i128::from(d1.1) * i128::from(d2.0);
+    if denom == 0 {
         return None;
     }
-    let dx = p2.x - p1.x;
-    let dy = p2.y - p1.y;
-    let t = (dx * d2.y - dy * d2.x) / denom;
+    let dx = i128::from(p2.x.to_bits()) - i128::from(p1.x.to_bits());
+    let dy = i128::from(p2.y.to_bits()) - i128::from(p1.y.to_bits());
+    let num_t = dx * i128::from(d2.1) - dy * i128::from(d2.0);
+    let ix = i128::from(p1.x.to_bits()) + (i128::from(d1.0).checked_mul(num_t)?) / denom;
+    let iy = i128::from(p1.y.to_bits()) + (i128::from(d1.1).checked_mul(num_t)?) / denom;
+    Some((i64::try_from(ix).ok()?, i64::try_from(iy).ok()?))
+}
+
+/// Solve inner-rail intersection `p1 + t*d1 = p2 + s*d2`, accepting it only when the
+/// intersection lies on both incident segments (`-1 <= t <= 0 && 0 <= s <= 1`) so acute
+/// bends never emit unbounded inner spikes or Q24.8 overflows.
+fn line_intersect_inner(
+    p1: Point,
+    d1: (i64, i64),
+    p2: Point,
+    d2: (i64, i64),
+    denom_64: Option<i64>,
+) -> Option<Point> {
+    if let Some(denom) = denom_64 {
+        if denom == 0 {
+            return None;
+        }
+        if denom != i64::MIN {
+            let dx = i64::from(p2.x.to_bits()) - i64::from(p1.x.to_bits());
+            let dy = i64::from(p2.y.to_bits()) - i64::from(p1.y.to_bits());
+            if let (Some(num_t), Some(num_s)) =
+                (cross_i64(dx, dy, d2.0, d2.1), cross_i64(dx, dy, d1.0, d1.1))
+            {
+                let in_bounds = if denom > 0 {
+                    num_t >= -denom && num_t <= 0 && num_s >= 0 && num_s <= denom
+                } else {
+                    num_t >= 0 && num_t <= -denom && num_s >= denom && num_s <= 0
+                };
+                if !in_bounds {
+                    return None;
+                }
+                if let (Some(tx), Some(ty)) = (d1.0.checked_mul(num_t), d1.1.checked_mul(num_t)) {
+                    let ix = i64::from(p1.x.to_bits()) + tx / denom;
+                    let iy = i64::from(p1.y.to_bits()) + ty / denom;
+                    return Some(Point {
+                        x: Fixed::from_bits(i32::try_from(ix).ok()?),
+                        y: Fixed::from_bits(i32::try_from(iy).ok()?),
+                    });
+                }
+            }
+        }
+    }
+    line_intersect_inner_i128(p1, d1, p2, d2)
+}
+
+#[cold]
+#[inline(never)]
+fn line_intersect_inner_i128(
+    p1: Point,
+    d1: (i64, i64),
+    p2: Point,
+    d2: (i64, i64),
+) -> Option<Point> {
+    let denom = i128::from(d1.0) * i128::from(d2.1) - i128::from(d1.1) * i128::from(d2.0);
+    if denom == 0 {
+        return None;
+    }
+    let dx = i128::from(p2.x.to_bits()) - i128::from(p1.x.to_bits());
+    let dy = i128::from(p2.y.to_bits()) - i128::from(p1.y.to_bits());
+    let num_t = dx * i128::from(d2.1) - dy * i128::from(d2.0);
+    let num_s = dx * i128::from(d1.1) - dy * i128::from(d1.0);
+    let in_bounds = if denom > 0 {
+        num_t >= -denom && num_t <= 0 && num_s >= 0 && num_s <= denom
+    } else {
+        num_t >= 0 && num_t <= -denom && num_s >= denom && num_s <= 0
+    };
+    if !in_bounds {
+        return None;
+    }
+    let ix = i128::from(p1.x.to_bits()) + (i128::from(d1.0).checked_mul(num_t)?) / denom;
+    let iy = i128::from(p1.y.to_bits()) + (i128::from(d1.1).checked_mul(num_t)?) / denom;
     Some(Point {
-        x: p1.x + d1.x * t,
-        y: p1.y + d1.y * t,
+        x: Fixed::from_bits(i32::try_from(ix).ok()?),
+        y: Fixed::from_bits(i32::try_from(iy).ok()?),
     })
 }
 
@@ -2035,35 +2335,92 @@ fn append_arc_cap(out: &mut Path, p1: Point, p2: Point, half: Fixed) {
         y: (p1.y + p2.y) / 2,
     };
     let steps = arc_steps(half);
-    for i in 1..steps {
-        let angle =
-            -Fixed::from_int(i as i32) * Fixed::from_int(314) / Fixed::from_int(steps as i32 * 100);
-        let (sin_v, cos_v) = sin_cos_approx(angle);
-        let dx = p1.x - center.x;
-        let dy = p1.y - center.y;
-        let nx = dx * cos_v - dy * sin_v;
-        let ny = dx * sin_v + dy * cos_v;
-        out.line_to(Point {
-            x: center.x + nx,
-            y: center.y + ny,
-        });
+    if steps > 1 {
+        let (sin_step, cos_step) = sin_cos_f32(-core::f32::consts::PI / steps as f32);
+        let mut rx = (p1.x - center.x).to_f32();
+        let mut ry = (p1.y - center.y).to_f32();
+        for _ in 1..steps {
+            let nx = rx * cos_step - ry * sin_step;
+            let ny = rx * sin_step + ry * cos_step;
+            rx = nx;
+            ry = ny;
+            out.line_to(Point {
+                x: center.x + Fixed::from_f32(rx),
+                y: center.y + Fixed::from_f32(ry),
+            });
+        }
     }
     out.line_to(p2);
 }
 
-fn sin_cos_approx(rad: Fixed) -> (Fixed, Fixed) {
+fn sin_cos_f32(rad: f32) -> (f32, f32) {
     #[cfg(feature = "std")]
     {
-        let f = rad.to_f32();
-        (Fixed::from_f32(f.sin()), Fixed::from_f32(f.cos()))
+        (rad.sin(), rad.cos())
     }
     #[cfg(not(feature = "std"))]
     {
-        let x = rad.to_f32();
+        use core::f32::consts::{FRAC_PI_2, PI, TAU};
+        let mut x = rad;
+        while x > PI {
+            x -= TAU;
+        }
+        while x < -PI {
+            x += TAU;
+        }
+        let cos_sign = if x > FRAC_PI_2 {
+            x = PI - x;
+            -1.0
+        } else if x < -FRAC_PI_2 {
+            x = -PI - x;
+            -1.0
+        } else {
+            1.0
+        };
         let x2 = x * x;
-        let s = x - x * x2 / 6.0 + x * x2 * x2 / 120.0;
-        let c = 1.0 - x2 / 2.0 + x2 * x2 / 24.0;
-        (Fixed::from_f32(s), Fixed::from_f32(c))
+        let s = x * (1.0 - x2 * (1.0 / 6.0 - x2 * (1.0 / 120.0 - x2 / 5040.0)));
+        let c = cos_sign * (1.0 - x2 * (0.5 - x2 * (1.0 / 24.0 - x2 / 720.0)));
+        (s, c)
+    }
+}
+
+fn atan2_f32(y: f32, x: f32) -> f32 {
+    #[cfg(feature = "std")]
+    {
+        y.atan2(x)
+    }
+    #[cfg(not(feature = "std"))]
+    {
+        use core::f32::consts::{FRAC_PI_2, PI};
+        let atan_unit = |z: f32| -> f32 {
+            let z2 = z * z;
+            z * (0.999_866
+                + z2 * (-0.330_299_5 + z2 * (0.180_141 + z2 * (-0.085_133 + z2 * 0.020_835_1))))
+        };
+        let ax = if x < 0.0 { -x } else { x };
+        let ay = if y < 0.0 { -y } else { y };
+        if ax == 0.0 && ay == 0.0 {
+            return 0.0;
+        }
+        let base = if ax >= ay {
+            atan_unit(y / x)
+        } else {
+            let a = atan_unit(x / y);
+            if !y.is_sign_negative() {
+                FRAC_PI_2 - a
+            } else {
+                -FRAC_PI_2 - a
+            }
+        };
+        if x < 0.0 && ax >= ay {
+            if !y.is_sign_negative() {
+                base + PI
+            } else {
+                base - PI
+            }
+        } else {
+            base
+        }
     }
 }
 

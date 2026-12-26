@@ -1354,3 +1354,280 @@ fn aet_aa_rows_match_full_frame_across_vertical_and_horizontal_splits() {
         assert_eq!(tiled, full, "AA AET tile split mismatch rule={rule:?}");
     }
 }
+
+#[test]
+fn round_join_polyline_stays_monotonic_without_backwards_scallop_loops() {
+    let mut path = Path::new();
+    path.move_to(pt(0, 50))
+        .line_to(pt(40, 20))
+        .line_to(pt(80, 20))
+        .line_to(pt(120, 50));
+
+    let width = Fixed::from_int(8);
+    let mut out = Path::new();
+    let mut flattened = Vec::new();
+    let mut subpaths = Vec::new();
+    let mut semantic_joins = Vec::new();
+    let mut normals = Vec::new();
+    let mut rail = Vec::new();
+    let mut left = Vec::new();
+    let mut arc = Vec::new();
+    let mut dashed = Vec::new();
+    let mut dash_subpaths = Vec::new();
+    let mut dashed_joins = Vec::new();
+
+    offset_polygon_into(
+        &path.cmds,
+        None,
+        width,
+        LineCap::Round,
+        LineJoin::Round,
+        Fixed::from_int(4),
+        None,
+        &mut out,
+        &mut flattened,
+        &mut subpaths,
+        &mut semantic_joins,
+        &mut normals,
+        &mut rail,
+        &mut left,
+        &mut arc,
+        &mut dashed,
+        &mut dash_subpaths,
+        &mut dashed_joins,
+    );
+
+    // Every point along the top (left) rail between start (x=0) and end (x=120) must advance
+    // monotonically forward in X without jumping 40px backwards to the previous segment's start!
+    let mut pts = Vec::new();
+    for cmd in out.commands() {
+        if let PathCmd::MoveTo(p) | PathCmd::LineTo(p) = *cmd {
+            pts.push(p);
+        }
+    }
+    assert!(pts.len() >= 8);
+    // On the open ribbon, the right rail (`y = 20 - 4 = 16`, top side) is traversed strictly
+    // right-to-left (`x: 120 -> 80 -> 40 -> 0`). With the old swapped `(p_prev.p2, p_prev.p1)`
+    // join bug, vertices jumped backwards across the entire 40px segment creating scallop loops!
+    let upper_mid: Vec<Point> = pts
+        .iter()
+        .copied()
+        .filter(|p| {
+            p.y < Fixed::from_int(20) && p.x > Fixed::from_int(10) && p.x < Fixed::from_int(110)
+        })
+        .collect();
+    assert!(upper_mid.len() >= 4, "got upper_mid={upper_mid:?}");
+    for pair in upper_mid.windows(2) {
+        let jump_right = pair[1].x - pair[0].x;
+        assert!(
+            jump_right <= Fixed::from_int(1),
+            "Upper rail must traverse monotonically right-to-left without scallop loops: {:?} -> {:?} (all={:?})",
+            pair[0],
+            pair[1],
+            upper_mid
+        );
+    }
+    // Verify the outer round-join arc at corner (80, 20) stays centered on (80, 20) within `half`
+    // (radius 4) rather than centering on segment midpoint (60, 20).
+    assert!(
+        upper_mid
+            .iter()
+            .any(|p| p.x == Fixed::from_int(80) && p.y == Fixed::from_int(16)),
+        "expected exact upper join tangent at (80, 16), got {upper_mid:?}"
+    );
+    assert!(
+        upper_mid
+            .iter()
+            .any(|p| p.x == Fixed::from_int(40) && p.y == Fixed::from_int(16)),
+        "expected exact upper join tangent at (40, 16), got {upper_mid:?}"
+    );
+}
+
+#[test]
+fn stroke_joins_handle_acute_inner_180_reversal_and_sharp_miter_without_spikes_or_overflow() {
+    let run_stroke = |cmds: &[PathCmd], width: Fixed, join: LineJoin| -> Vec<Point> {
+        let mut out = Path::new();
+        let mut flat = Vec::new();
+        let mut subpaths = Vec::new();
+        let mut semantic_joins = Vec::new();
+        let mut normals = Vec::new();
+        let mut rail = Vec::new();
+        let mut left = Vec::new();
+        let mut arc = Vec::new();
+        let mut dashed = Vec::new();
+        let mut dash_subpaths = Vec::new();
+        let mut dashed_joins = Vec::new();
+        offset_polygon_into(
+            cmds,
+            None,
+            width,
+            LineCap::Butt,
+            join,
+            Fixed::from_int(4),
+            None,
+            &mut out,
+            &mut flat,
+            &mut subpaths,
+            &mut semantic_joins,
+            &mut normals,
+            &mut rail,
+            &mut left,
+            &mut arc,
+            &mut dashed,
+            &mut dash_subpaths,
+            &mut dashed_joins,
+        );
+        out.commands()
+            .iter()
+            .filter_map(|c| match *c {
+                PathCmd::MoveTo(p) | PathCmd::LineTo(p) => Some(p),
+                _ => None,
+            })
+            .collect()
+    };
+
+    // 1. Acute bend (0,0) -> (10,0) -> (2,1) with width=6: inner rail must NOT emit an unbounded
+    //    miter spike shooting to x = -38!
+    let acute = [
+        PathCmd::MoveTo(pt(0, 0)),
+        PathCmd::LineTo(pt(10, 0)),
+        PathCmd::LineTo(pt(2, 1)),
+    ];
+    let acute_pts = run_stroke(&acute, Fixed::from_int(6), LineJoin::Round);
+    assert!(!acute_pts.is_empty());
+    for p in &acute_pts {
+        assert!(
+            p.x >= Fixed::from_int(-4) && p.x <= Fixed::from_int(14),
+            "Acute Round join emitted out-of-bounds spike: {p:?}"
+        );
+    }
+
+    // 2. Exact 180° reversal (0,0) -> (10,0) -> (0,0) with width=4 (half=2): must emit round arc
+    //    vertices extending past x = 11 (outward around tip (10, 0)), not a flat cut at x = 10.
+    let rev = [
+        PathCmd::MoveTo(pt(0, 0)),
+        PathCmd::LineTo(pt(10, 0)),
+        PathCmd::LineTo(pt(0, 0)),
+    ];
+    let rev_pts = run_stroke(&rev, Fixed::from_int(4), LineJoin::Round);
+    assert!(
+        rev_pts.iter().any(|p| p.x > Fixed::from_int(11)),
+        "180° Round reversal must bulge outward past x=11, got {rev_pts:?}"
+    );
+
+    // 3. Near-180° bend (0,0) -> (100,0) -> (0,1) with width=4 (half=2): outer round arc must
+    //    bulge past x = 101 without a chord-normalization V-notch back to center (100,0).
+    let near_rev = [
+        PathCmd::MoveTo(pt(0, 0)),
+        PathCmd::LineTo(pt(100, 0)),
+        PathCmd::LineTo(pt(0, 1)),
+    ];
+    let near_pts = run_stroke(&near_rev, Fixed::from_int(4), LineJoin::Round);
+    assert!(
+        near_pts.iter().any(|p| p.x > Fixed::from_int(101)),
+        "Near-180° Round bend must bulge outward past x=101, got {near_pts:?}"
+    );
+
+    // 4. Extreme sharp Miter bend (0,0) -> (100,0) -> (0, 1/8) with width=8: must NOT panic on
+    //    Fixed overflow and must fall back to bevel within miter_limit.
+    let extreme = [
+        PathCmd::MoveTo(pt(0, 0)),
+        PathCmd::LineTo(pt(100, 0)),
+        PathCmd::LineTo(Point {
+            x: Fixed::ZERO,
+            y: Fixed::from_bits(32),
+        }),
+    ];
+    let miter_pts = run_stroke(&extreme, Fixed::from_int(8), LineJoin::Miter);
+    assert!(!miter_pts.is_empty());
+    for p in &miter_pts {
+        assert!(
+            p.x <= Fixed::from_int(120) && p.x >= Fixed::from_int(-20),
+            "Sharp Miter bend must clamp via miter_limit without Q24.8 wrap: {p:?}"
+        );
+    }
+
+    // 5. Near-180° CCW bend (0,0) -> (100,0) -> (0, -0.25) with width=4 (half=2): must bulge
+    //    OUTWARD past x=101 (never sweep inward toward x=98 when minor normal component is tiny).
+    let near_rev_ccw = [
+        PathCmd::MoveTo(pt(0, 0)),
+        PathCmd::LineTo(pt(100, 0)),
+        PathCmd::LineTo(Point {
+            x: Fixed::ZERO,
+            y: Fixed::from_ratio(-1, 4),
+        }),
+    ];
+    let ccw_pts = run_stroke(&near_rev_ccw, Fixed::from_int(4), LineJoin::Round);
+    assert!(
+        ccw_pts.iter().any(|p| p.x > Fixed::from_int(101)),
+        "Near-180° CCW Round bend must bulge outward past x=101, got {ccw_pts:?}"
+    );
+
+    // 6. Zero-length duplicate vertex (0,0) -> (10,0) -> (10,0) -> (10,10) with width=4:
+    //    degenerate segment is skipped so the outer Miter corner stays intact at (12, -2).
+    let dup_vertex = [
+        PathCmd::MoveTo(pt(0, 0)),
+        PathCmd::LineTo(pt(10, 0)),
+        PathCmd::LineTo(pt(10, 0)),
+        PathCmd::LineTo(pt(10, 10)),
+    ];
+    let dup_pts = run_stroke(&dup_vertex, Fixed::from_int(4), LineJoin::Miter);
+    assert!(
+        dup_pts
+            .iter()
+            .any(|p| p.x == Fixed::from_int(12) && p.y == Fixed::from_int(-2)),
+        "Duplicate zero-length vertex must preserve outer Miter corner (12, -2), got {dup_pts:?}"
+    );
+
+    // 7. Negative miter_limit must fall back to bevel rather than squaring positive.
+    let mut neg_out = Path::new();
+    let mut flat = Vec::new();
+    let mut subpaths = Vec::new();
+    let mut semantic_joins = Vec::new();
+    let mut normals = Vec::new();
+    let mut rail = Vec::new();
+    let mut left = Vec::new();
+    let mut arc = Vec::new();
+    let mut dashed = Vec::new();
+    let mut dash_subpaths = Vec::new();
+    let mut dashed_joins = Vec::new();
+    let right_angle = [
+        PathCmd::MoveTo(pt(0, 0)),
+        PathCmd::LineTo(pt(10, 0)),
+        PathCmd::LineTo(pt(10, 10)),
+    ];
+    offset_polygon_into(
+        &right_angle,
+        None,
+        Fixed::from_int(4),
+        LineCap::Butt,
+        LineJoin::Miter,
+        Fixed::from_int(-4),
+        None,
+        &mut neg_out,
+        &mut flat,
+        &mut subpaths,
+        &mut semantic_joins,
+        &mut normals,
+        &mut rail,
+        &mut left,
+        &mut arc,
+        &mut dashed,
+        &mut dash_subpaths,
+        &mut dashed_joins,
+    );
+    let neg_pts: Vec<Point> = neg_out
+        .commands()
+        .iter()
+        .filter_map(|c| match *c {
+            PathCmd::MoveTo(p) | PathCmd::LineTo(p) => Some(p),
+            _ => None,
+        })
+        .collect();
+    assert!(
+        !neg_pts
+            .iter()
+            .any(|p| p.x == Fixed::from_int(12) && p.y == Fixed::from_int(-2)),
+        "Negative miter_limit must bevel instead of emitting miter apex (12, -2), got {neg_pts:?}"
+    );
+}

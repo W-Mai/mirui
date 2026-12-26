@@ -414,7 +414,7 @@ impl SwRenderer<'_> {
                 clip,
                 paint,
                 opacity: opa,
-                fill_rule: FillRule::EvenOdd,
+                fill_rule: FillRule::NonZero,
             },
         );
         self.scratch.path_mut().stroke_outline = outline;
@@ -912,7 +912,7 @@ impl SwRenderer<'_> {
         }
         match paint {
             Paint::Color(color) => {
-                self.fill_flattened_solid(draw_area, *color, opa, FillRule::EvenOdd)
+                self.fill_flattened_solid(draw_area, *color, opa, FillRule::NonZero)
             }
             Paint::LinearGradient(_) | Paint::RadialGradient(_) => {
                 let Some(grad) = self.rasterizer.gradient else {
@@ -927,7 +927,7 @@ impl SwRenderer<'_> {
                     paint_bbox,
                     draw_area,
                     opa,
-                    FillRule::EvenOdd,
+                    FillRule::NonZero,
                 );
             }
         }
