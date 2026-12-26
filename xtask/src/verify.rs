@@ -416,6 +416,23 @@ fn cmd_kani(root: &Path, versions: &ToolVersions) -> Result {
             ])
             .current_dir(root),
         "kani (mirui)",
+    )?;
+
+    run_checked(
+        Command::new("cargo-kani")
+            .args([
+                "kani",
+                "--lib",
+                "--no-default-features",
+                "--features",
+                "tui",
+                "--harness",
+                "surface::tui::cell_grid::kani_proofs",
+                "-j",
+                "--output-format=terse",
+            ])
+            .current_dir(root),
+        "kani (mirui/tui)",
     )
 }
 
