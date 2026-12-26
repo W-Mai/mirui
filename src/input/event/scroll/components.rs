@@ -75,6 +75,9 @@ pub struct ScrollConfig {
     pub direction: ScrollAxis,
     /// Allow edge stretch and rebound on axes whose content exceeds the viewport.
     pub elastic: bool,
+    /// Allow built-in keyboard scrolling (`Arrow*`, `PageUp`/`PageDown`, `Home`/`End`) when focused.
+    /// Widgets that manage their own keyboard navigation (e.g. editors or modal canvases) set this to `false`.
+    pub keyboard: bool,
     pub content_height: Fixed,
     pub content_width: Fixed,
     /// Motion for programmatic positioning. Pointer and wheel physics are unaffected.
@@ -87,6 +90,7 @@ impl Default for ScrollConfig {
         Self {
             direction: ScrollAxis::Vertical,
             elastic: true,
+            keyboard: true,
             content_height: Fixed::ZERO,
             content_width: Fixed::ZERO,
             transition: None,

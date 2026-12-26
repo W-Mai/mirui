@@ -1030,3 +1030,69 @@ fn hiding_or_retiring_focused_modal_control_falls_back_while_programmatic_blur_b
     crate::ui::delivery::flush(&mut app.world).unwrap();
     assert_eq!(app.focused(), None);
 }
+
+#[test]
+fn active_focus_trap_ignores_dead_layer_root_and_matches_children_only_trees() {
+    // 1. Orphaned modal whose Top layer root was despawned must NOT trap focus when Main is alive.
+    {
+        let mut app = crate::app::App::headless(160, 100);
+        let _main = app.spawn_root().id();
+        let top = app.spawn_top_layer().id();
+        let modal = crate::ui::builder::WidgetBuilder::new(&mut app.world).id();
+        crate::ui::builder::WidgetBuilder::from_entity(&mut app.world, top).child(modal);
+        app.world.insert(modal, FocusScope::modal());
+        assert_eq!(active_focus_trap(&app.world), Some(modal));
+
+        // Despawn the layer root without stripping Parent(top) from `modal`.
+        app.world.despawn(top);
+        assert_eq!(
+            active_focus_trap(&app.world),
+            None,
+            "active_focus_trap fast-path must ignore orphaned traps under a dead layer root"
+        );
+    }
+
+    // 2. Single active trap attached only via `Children` (without `Parent`) or detached from
+    //    `Children` (with stale `Parent`) must match subtree traversal.
+    {
+        let mut app = crate::app::App::headless(160, 100);
+        let root = app.spawn_root().id();
+        let trap = crate::ui::builder::WidgetBuilder::new(&mut app.world).id();
+        app.world.insert(trap, FocusScope::modal());
+        // Attached only via Children (no Parent component).
+        app.world
+            .insert(root, crate::ui::Children(alloc::vec![trap]));
+        assert_eq!(
+            active_focus_trap(&app.world),
+            Some(trap),
+            "single trap present in Children without Parent must still be found"
+        );
+        // Detached from Children while carrying stale Parent(root) must NOT match.
+        app.world.insert(root, crate::ui::Children(alloc::vec![]));
+        app.world.insert(trap, crate::ui::Parent(root));
+        assert_eq!(
+            active_focus_trap(&app.world),
+            None,
+            "trap removed from parent Children must not match via stale Parent component"
+        );
+    }
+
+    // 3. Intermediate ancestor missing `Parent` (`root -> Children([wrapper])` without `Parent`,
+    //    `wrapper -> Children([trap])` with `Parent(wrapper)`) must match subtree traversal.
+    {
+        let mut world = World::new();
+        let root = crate::ui::builder::WidgetBuilder::new(&mut world).id();
+        let wrapper = crate::ui::builder::WidgetBuilder::new(&mut world).id();
+        let trap = crate::ui::builder::WidgetBuilder::new(&mut world).id();
+        world.insert(trap, FocusScope::modal());
+        world.insert(root, crate::ui::Children(alloc::vec![wrapper]));
+        world.insert(wrapper, crate::ui::Children(alloc::vec![trap]));
+        world.insert(trap, crate::ui::Parent(wrapper));
+        world.insert_resource(crate::ui::WidgetRoot(root));
+        assert_eq!(
+            active_focus_trap(&world),
+            Some(trap),
+            "intermediate ancestor lacking Parent must fall back to Children scan"
+        );
+    }
+}

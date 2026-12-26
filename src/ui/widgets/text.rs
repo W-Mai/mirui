@@ -419,6 +419,7 @@ impl BitOrAssign for TextStyle {
 }
 
 /// Genuinely `Copy` styled byte-range overlay for rich prose and syntax-highlighted code lines.
+#[mirui::native(opaque)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[must_use]
 pub struct TextSpan {
@@ -1491,7 +1492,13 @@ fn text_render(
         );
         return;
     }
-    let origin = linear_text_origin(text, paint.style(), paint.rect(), layout.measure());
+    let origin = linear_text_origin(
+        text,
+        paint.style(),
+        paint.rect(),
+        layout.measure(),
+        fonts.metrics().line_height,
+    );
     let transform = paint.transform();
     let clip = paint.text_clip();
     let spans = text.spans();
@@ -1578,19 +1585,45 @@ fn linear_text_origin(
     style: &crate::ui::Style,
     rect: Rect,
     measure: crate::text::TextMeasure,
+    line_height: Fixed,
 ) -> Point {
-    let content = linear_text_content_rect(style, rect);
+    let content = linear_text_content_rect(style, rect, line_height);
     let offset = vertical_offset(text.paragraph().vertical_align, content.h, measure.height);
     Point::new(content.x, content.y + offset)
 }
 
-pub(in crate::ui) fn linear_text_content_rect(style: &crate::ui::Style, rect: Rect) -> Rect {
+pub(in crate::ui) fn linear_text_content_rect(
+    style: &crate::ui::Style,
+    rect: Rect,
+    line_height: Fixed,
+) -> Rect {
     let bw = style.border_inset();
     let padding = style.layout.padding;
-    let left = padding.left.resolve(rect.w).unwrap_or(Fixed::ZERO) + bw;
-    let right = padding.right.resolve(rect.w).unwrap_or(Fixed::ZERO) + bw;
-    let top = padding.top.resolve(rect.h).unwrap_or(Fixed::ZERO) + bw;
-    let bottom = padding.bottom.resolve(rect.h).unwrap_or(Fixed::ZERO) + bw;
+    let lh = line_height.max(Fixed::ONE);
+    let left = padding
+        .left
+        .resolve_em(lh)
+        .resolve(rect.w)
+        .unwrap_or(Fixed::ZERO)
+        + bw;
+    let right = padding
+        .right
+        .resolve_em(lh)
+        .resolve(rect.w)
+        .unwrap_or(Fixed::ZERO)
+        + bw;
+    let top = padding
+        .top
+        .resolve_em(lh)
+        .resolve(rect.h)
+        .unwrap_or(Fixed::ZERO)
+        + bw;
+    let bottom = padding
+        .bottom
+        .resolve_em(lh)
+        .resolve(rect.h)
+        .unwrap_or(Fixed::ZERO)
+        + bw;
     Rect {
         x: rect.x + left,
         y: rect.y + top,
@@ -1602,12 +1635,14 @@ pub(in crate::ui) fn linear_text_content_rect(style: &crate::ui::Style, rect: Re
 pub(in crate::ui) fn padded_text_intrinsic_size(
     style: &crate::ui::Style,
     measure: crate::text::TextMeasure,
+    line_height: Fixed,
 ) -> (Fixed, Fixed) {
     let bw2 = style.border_inset() * Fixed::from_int(2);
     let padding = style.layout.padding;
+    let lh = line_height.max(Fixed::ONE);
     (
-        padded_intrinsic_axis(measure.width, padding.left, padding.right, bw2),
-        padded_intrinsic_axis(measure.height, padding.top, padding.bottom, bw2),
+        padded_intrinsic_axis(measure.width, padding.left, padding.right, bw2, lh),
+        padded_intrinsic_axis(measure.height, padding.top, padding.bottom, bw2, lh),
     )
 }
 
@@ -1616,6 +1651,7 @@ fn padded_intrinsic_axis(
     before: crate::types::Dimension,
     after: crate::types::Dimension,
     border_both: Fixed,
+    line_height: Fixed,
 ) -> Fixed {
     use crate::types::Dimension;
 
@@ -1624,6 +1660,7 @@ fn padded_intrinsic_axis(
     for value in [before, after] {
         match value {
             Dimension::Px(value) => fixed += value,
+            Dimension::Em(em) => fixed += em * line_height,
             Dimension::Percent(value) => percent += value,
             Dimension::Auto | Dimension::Content => {}
         }
@@ -1747,7 +1784,8 @@ fn text_measurement(
             )
         })?;
         if ink.w > Fixed::ZERO && ink.h > Fixed::ZERO {
-            let origin = linear_text_origin(text, style, rect, measure);
+            let lh = crate::ui::render_system::resolve_inherited_line_height(world, entity, style);
+            let origin = linear_text_origin(text, style, rect, measure, lh);
             // Explicit dimensions clip the corresponding axis.
             if free_x {
                 bounds.x = origin.x + ink.x / scale;

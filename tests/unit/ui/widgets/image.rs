@@ -630,8 +630,14 @@ fn typed_paint_retains_borrowed_requests_early_returns_and_first_error_without_a
         .resolve_in(ColorToken::OnSurface, WidgetState::Disabled);
     let expected = Request::Path {
         ptr: COMMANDS.as_ptr(),
-        transform: vector_transform(&rect, Fixed::from_int(24), Fixed::from_int(20), transform)
-            .unwrap(),
+        transform: vector_transform(
+            &rect,
+            Fixed::from_int(24),
+            Fixed::from_int(20),
+            Fixed::ONE,
+            transform,
+        )
+        .unwrap(),
         clip,
         color,
         rule: FillRule::EvenOdd,

@@ -162,3 +162,10 @@ pub fn spawn_canvas(world: &mut World, parent: Entity) -> Entity {
         crate::ui::view::attach_component(world, e, crate::ui::widgets::Canvas::new());
     })
 }
+
+/// Spawns a `HelpBar` under `parent`.
+pub fn spawn_help_bar(world: &mut World, parent: Entity) -> Entity {
+    spawn(world, parent, WidgetId::HelpBar, |world, e| {
+        crate::ui::view::attach_component(world, e, crate::ui::widgets::HelpBar::new());
+    })
+}

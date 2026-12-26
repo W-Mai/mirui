@@ -124,6 +124,7 @@ pub(super) fn encode_scalar_for_type(
                     DimensionKind::Percent => (1u32, Val::fixed(Fixed::from_bits(raw_bits))),
                     DimensionKind::Auto => (2u32, Val::UNIT),
                     DimensionKind::Content => (3u32, Val::UNIT),
+                    DimensionKind::Em => (4u32, Val::fixed(Fixed::from_bits(raw_bits))),
                 };
                 let mut out = alloc::vec![Val::UNIT; usize::from(*slots)];
                 out[0] = Val::u32(disc);
@@ -135,6 +136,7 @@ pub(super) fn encode_scalar_for_type(
                     DimensionKind::Percent => Val::dimension_percent(Fixed::from_bits(raw_bits)),
                     DimensionKind::Auto => Val::dimension_auto(),
                     DimensionKind::Content => Val::dimension_content(),
+                    DimensionKind::Em => Val::dimension_em(Fixed::from_bits(raw_bits)),
                 };
                 Ok(alloc::vec![val])
             }

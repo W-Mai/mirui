@@ -1247,7 +1247,7 @@ fn natural_cross_size_snapshot(child: &SnapshotNode, style: &LayoutStyle, axis: 
         )
     };
     let mut natural = match dimension {
-        Dimension::Auto | Dimension::Content => measured.unwrap_or(Fixed::ZERO),
+        Dimension::Auto | Dimension::Content | Dimension::Em(_) => measured.unwrap_or(Fixed::ZERO),
         Dimension::Px(_) | Dimension::Percent(_) => {
             dimension.resolve(axis.cross_size).unwrap_or(Fixed::ZERO)
         }

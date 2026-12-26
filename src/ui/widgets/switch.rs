@@ -128,13 +128,22 @@ fn endpoint(on: bool) -> Fixed {
     if on { Fixed::ONE } else { Fixed::ZERO }
 }
 
-const SWITCH_THUMB_MARGIN: Fixed = Fixed::from_int(3);
+#[inline]
+fn switch_thumb_margin(height: Fixed) -> Fixed {
+    if height >= Fixed::from_int(12) {
+        Fixed::from_int(3)
+    } else {
+        (height / Fixed::from_int(8))
+            .floor()
+            .clamp(Fixed::ZERO, Fixed::from_int(3))
+    }
+}
 
 #[crate::view(
     component = Switch,
     name = "Switch",
     priority = 60,
-    input = switch_tap::callback()
+    input = (switch_tap::callback(), switch_key::callback())
 )]
 fn switch_render(
     rows: query!(Switch, optional SwitchPresentation),
@@ -171,13 +180,14 @@ fn switch_render(
         opa: 255,
     });
 
-    let thumb_size = (rect.h - SWITCH_THUMB_MARGIN * Fixed::from_int(2)).max(Fixed::ZERO);
-    let off_x = SWITCH_THUMB_MARGIN;
-    let on_x = rect.w - thumb_size - SWITCH_THUMB_MARGIN;
+    let thumb_margin = switch_thumb_margin(rect.h);
+    let thumb_size = (rect.h - thumb_margin * Fixed::from_int(2)).max(Fixed::ZERO);
+    let off_x = thumb_margin;
+    let on_x = rect.w - thumb_size - thumb_margin;
     let thumb_x = off_x + (on_x - off_x) * thumb_t.clamp(Fixed::ZERO, Fixed::ONE);
     let thumb_rect = Rect {
         x: rect.x + thumb_x,
-        y: rect.y + SWITCH_THUMB_MARGIN,
+        y: rect.y + thumb_margin,
         w: thumb_size,
         h: thumb_size,
     };
@@ -204,6 +214,41 @@ fn switch_tap(
     let now = !switch.on;
     commands.set::<crate::ui::property::prop::SwitchOn>(node, now);
     commands.emit(node, Toggled { now });
+    true
+}
+
+#[crate::event]
+fn switch_key(
+    node: entity!(),
+    event: event!(crate::input::event::input::Key),
+    switches: query!(Switch),
+    commands: commands!(),
+) -> bool {
+    let Some(switch) = switches.get(node) else {
+        return false;
+    };
+    let mods = event.modifiers.unwrap_or_default();
+    if mods.control || mods.alt || mods.meta {
+        return false;
+    }
+    let activate = event.code == crate::input::event::input::KEY_RETURN
+        || event.code == u32::from(b' ')
+        || matches!(
+            event.physical,
+            Some(
+                crate::input::event::input::PhysicalKey::Enter
+                    | crate::input::event::input::PhysicalKey::NumpadEnter
+                    | crate::input::event::input::PhysicalKey::Space
+            )
+        );
+    if !activate {
+        return false;
+    }
+    if event.pressed {
+        let now = !switch.on;
+        commands.set::<crate::ui::property::prop::SwitchOn>(node, now);
+        commands.emit(node, Toggled { now });
+    }
     true
 }
 

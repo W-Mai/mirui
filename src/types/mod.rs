@@ -9,7 +9,7 @@ mod wire_mirror;
 
 pub(crate) use wire_mirror::wire_mirror;
 
-pub use dimension::{DimPoint, Dimension};
+pub use dimension::{DimPoint, Dimension, DimensionExt};
 pub use fixed::{Fixed, Fixed64};
 pub use grid_basis::GridBasis;
 pub use physical_rect::PhysicalRect;

@@ -867,6 +867,7 @@ fn run_drag(elastic: bool, init_y: i32, dy_per_frame: i32, frames: usize) -> Fix
             content_height: Fixed::from_int(600),
             content_width: Fixed::ZERO,
             transition: None,
+            ..Default::default()
         },
     );
     // Simulate PointerDown at (64, 50) hitting target.
@@ -940,6 +941,7 @@ fn elastic_false_pointer_up_clamps_inertia_projection() {
             content_height: Fixed::from_int(600),
             content_width: Fixed::ZERO,
             transition: None,
+            ..Default::default()
         },
     );
     if let Some(state) = world.resource_mut::<ScrollDragState>() {
@@ -1005,6 +1007,7 @@ fn pointer_cancel_stops_drag_without_inertia() {
             content_height: Fixed::from_int(500),
             content_width: Fixed::ZERO,
             transition: None,
+            ..Default::default()
         },
     );
     if let Some(state) = world.resource_mut::<ScrollDragState>() {
@@ -1071,6 +1074,7 @@ fn elastic_false_inertia_never_paints_beyond_the_bottom_edge() {
             content_height: Fixed::from_int(500),
             content_width: Fixed::ZERO,
             transition: None,
+            ..Default::default()
         },
     );
     if let Some(state) = world.resource_mut::<ScrollDragState>() {
@@ -1165,6 +1169,7 @@ fn find_scroll_target_walks_to_matching_axis() {
             content_height: Fixed::from_int(600),
             content_width: Fixed::ZERO,
             transition: None,
+            ..Default::default()
         },
     );
 
@@ -1269,6 +1274,7 @@ fn drag_updates_scroll_offset_across_frames() {
             content_height: Fixed::from_int(500),
             content_width: Fixed::ZERO,
             transition: None,
+            ..Default::default()
         },
     );
     scroll_system(

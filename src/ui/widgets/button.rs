@@ -27,32 +27,70 @@ struct ButtonMetrics {
 }
 
 impl ButtonSize {
-    const fn metrics(self) -> Option<ButtonMetrics> {
+    fn metrics(self, line_height: crate::types::Fixed) -> Option<ButtonMetrics> {
+        let lh = line_height.to_int();
         match self {
-            Self::Compact => Some(ButtonMetrics {
-                padding: Padding {
-                    top: Dimension::px(2),
-                    right: Dimension::px(4),
-                    bottom: Dimension::px(2),
-                    left: Dimension::px(4),
-                },
-                min_height: Dimension::px(20),
-            }),
-            Self::Regular => Some(ButtonMetrics {
-                padding: Padding {
-                    top: Dimension::px(4),
-                    right: Dimension::px(8),
-                    bottom: Dimension::px(4),
-                    left: Dimension::px(8),
-                },
-                min_height: Dimension::px(28),
-            }),
+            Self::Compact => {
+                if lh >= 8 {
+                    Some(ButtonMetrics {
+                        padding: Padding {
+                            top: Dimension::px(2),
+                            right: Dimension::px(4),
+                            bottom: Dimension::px(2),
+                            left: Dimension::px(4),
+                        },
+                        min_height: Dimension::px(20),
+                    })
+                } else {
+                    let v = (lh / 4).max(0);
+                    let h = (lh / 2).max(1);
+                    Some(ButtonMetrics {
+                        padding: Padding {
+                            top: Dimension::px(v),
+                            right: Dimension::px(h),
+                            bottom: Dimension::px(v),
+                            left: Dimension::px(h),
+                        },
+                        min_height: Dimension::px(lh.max(1)),
+                    })
+                }
+            }
+            Self::Regular => {
+                if lh >= 8 {
+                    Some(ButtonMetrics {
+                        padding: Padding {
+                            top: Dimension::px(4),
+                            right: Dimension::px(8),
+                            bottom: Dimension::px(4),
+                            left: Dimension::px(8),
+                        },
+                        min_height: Dimension::px(28),
+                    })
+                } else {
+                    let v = (lh / 4).max(0);
+                    let h = (lh / 2).max(1);
+                    Some(ButtonMetrics {
+                        padding: Padding {
+                            top: Dimension::px(v),
+                            right: Dimension::px(h),
+                            bottom: Dimension::px(v),
+                            left: Dimension::px(h),
+                        },
+                        min_height: Dimension::px(lh.max(1)),
+                    })
+                }
+            }
             Self::Custom => None,
         }
     }
 
-    pub(crate) fn apply_layout_defaults(self, layout: &mut LayoutStyle, explicit: u64) {
-        let Some(metrics) = self.metrics() else {
+    pub(crate) fn apply_layout_defaults(
+        self,
+        layout: &mut LayoutStyle,
+        explicit: u64,
+        line_height: crate::types::Fixed,
+    ) {
+        let Some(metrics) = self.metrics(line_height) else {
             return;
         };
         if explicit & StyleField::padding.bit() == 0 && layout.padding == Padding::default() {
@@ -283,7 +321,8 @@ impl<
     component = Button,
     name = "Button",
     priority = 40,
-    attach = button_attach::callback()
+    attach = button_attach::callback(),
+    input = button_key::callback()
 )]
 fn button_render(component: component!(), paint: paint!(), theme: res!(crate::ui::Theme)) {
     let state = paint.state();
@@ -310,6 +349,64 @@ fn button_attach(entity: entity!(), buttons: query!(Button), commands: commands!
     }
     commands.insert(entity, HitTarget);
     commands.insert(entity, InteractionFeedback);
+}
+
+#[crate::event]
+fn button_key(
+    node: entity!(),
+    event: event!(crate::input::event::input::Key),
+    buttons: query!(Button, optional crate::ui::ComputedRect),
+    commands: commands!(),
+) -> bool {
+    let Some((_, rect)) = buttons.get(node) else {
+        return false;
+    };
+    let mods = event.modifiers.unwrap_or_default();
+    if mods.control || mods.alt || mods.meta {
+        return false;
+    }
+    let activate = event.code == crate::input::event::input::KEY_RETURN
+        || event.code == u32::from(b' ')
+        || matches!(
+            event.physical,
+            Some(
+                crate::input::event::input::PhysicalKey::Enter
+                    | crate::input::event::input::PhysicalKey::NumpadEnter
+                    | crate::input::event::input::PhysicalKey::Space
+            )
+        );
+    if !activate {
+        return false;
+    }
+    if event.pressed {
+        let center = rect.map_or(crate::types::Point::ZERO, |r| {
+            crate::types::Point::new(
+                r.0.x + r.0.w / crate::types::Fixed::from_int(2),
+                r.0.y + r.0.h / crate::types::Fixed::from_int(2),
+            )
+        });
+        commands.apply(node, center, |world, target, pos| {
+            if world
+                .resource::<crate::input::event::gesture::GestureSystem>()
+                .is_none()
+            {
+                world.insert_resource(crate::input::event::gesture::GestureSystem::default());
+            }
+            if let Some(system) =
+                world.resource_mut::<crate::input::event::gesture::GestureSystem>()
+            {
+                system
+                    .events
+                    .push(crate::input::event::gesture::GestureEvent::Tap {
+                        x: pos.x,
+                        y: pos.y,
+                        target,
+                    });
+            }
+            Ok(())
+        });
+    }
+    true
 }
 
 pub(crate) use button_render::declaration as view_declaration;

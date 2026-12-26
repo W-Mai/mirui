@@ -141,6 +141,17 @@ impl FocusObserver {
         if old.map(FocusIdentity::entity) == current {
             return;
         }
+        crate::ui::render_system::output_plan::invalidate_measurements(world);
+        if let Some(old) = old.filter(|old| old.live(world))
+            && world.has::<crate::ui::Style>(old.entity())
+        {
+            world.invalidate_visual(old.entity());
+        }
+        if let Some(entity) = current
+            && world.has::<crate::ui::Style>(entity)
+        {
+            world.invalidate_visual(entity);
+        }
         self.published
             .set(current.map(|entity| FocusIdentity::capture(world, entity)));
         let Some(notify) = self.notify.get() else {
@@ -183,6 +194,7 @@ impl crate::ecs::Component for Focusable {}
 
 /// Marker component indicating the preferred initial focus target inside a
 /// trapping [`FocusScope`].
+#[mirui::native(component)]
 #[crate::component]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct InitialFocus;
@@ -218,6 +230,7 @@ pub enum FocusDirection {
 /// Marks a subtree as a focus navigation scope, optionally trapping keyboard
 /// and directional focus inside it while it is live, visible, and enabled
 /// (for example a modal dialog on [`AppLayer::Top`][crate::ui::AppLayer::Top]).
+#[mirui::native(component)]
 #[crate::component]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct FocusScope {
@@ -335,6 +348,41 @@ fn find_initial_focus_in_subtree(
     None
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum RootLink {
+    UnderRoot,
+    MissingParent,
+    Detached,
+}
+
+fn entity_under_root(world: &World, root: Entity, mut entity: Entity) -> RootLink {
+    if !world.is_alive(root) {
+        return RootLink::Detached;
+    }
+    let parents = world.storage::<crate::ui::Parent>();
+    let children = world.storage::<crate::ui::Children>();
+    let mut depth = 0usize;
+    loop {
+        if depth >= MAX_SCOPE_DEPTH {
+            return RootLink::Detached;
+        }
+        if entity == root {
+            return RootLink::UnderRoot;
+        }
+        let Some(parent) = parents.and_then(|parents| parents.get(entity)) else {
+            return RootLink::MissingParent;
+        };
+        if !children
+            .and_then(|children| children.get(parent.0))
+            .is_some_and(|list| list.0.contains(&entity))
+        {
+            return RootLink::Detached;
+        }
+        entity = parent.0;
+        depth += 1;
+    }
+}
+
 /// Return the topmost live, visible, enabled [`FocusScope`] with `trap == true`.
 ///
 /// Walks active same-display layers from top to bottom (`System -> Top -> Main -> Bottom`)
@@ -344,10 +392,49 @@ pub fn active_focus_trap(world: &World) -> Option<Entity> {
     if scopes.is_empty() {
         return None;
     }
+    // Fast O(scopes.len()) pre-filter: most apps have 0–2 FocusScopes (often retained
+    // inside hidden modal branches). Avoid walking entire display layer trees on every
+    // `FocusObserver::observe` callback when zero or one trapping scope is active.
+    let mut single_active: Option<Entity> = None;
+    let mut active_count = 0usize;
+    for (entity, scope) in scopes.iter() {
+        if scope.trap && scope_entity_active(world, entity) {
+            if active_count == 0 {
+                single_active = Some(entity);
+            }
+            active_count += 1;
+        }
+    }
+    if active_count == 0 {
+        return None;
+    }
     if let Some(layers) = world.resource::<crate::ui::layers::AppLayers>()
         && layers.has_live_roots(world)
     {
+        if active_count == 1
+            && let Some(candidate) = single_active
+        {
+            let mut needs_subtree_scan = false;
+            for (_, root) in layers.top_down() {
+                if !world.is_alive(root) {
+                    continue;
+                }
+                match entity_under_root(world, root, candidate) {
+                    RootLink::UnderRoot => return Some(candidate),
+                    RootLink::MissingParent => {
+                        needs_subtree_scan = true;
+                    }
+                    RootLink::Detached => {}
+                }
+            }
+            if !needs_subtree_scan {
+                return None;
+            }
+        }
         for (_, root) in layers.top_down() {
+            if !world.is_alive(root) {
+                continue;
+            }
             if let Some(found) = find_topmost_trap_in_subtree(world, root, 0) {
                 return Some(found);
             }
@@ -357,6 +444,15 @@ pub fn active_focus_trap(world: &World) -> Option<Entity> {
     if let Some(root) = world.resource::<crate::ui::WidgetRoot>()
         && world.is_alive(root.0)
     {
+        if active_count == 1
+            && let Some(candidate) = single_active
+        {
+            match entity_under_root(world, root.0, candidate) {
+                RootLink::UnderRoot => return Some(candidate),
+                RootLink::Detached => return None,
+                RootLink::MissingParent => {}
+            }
+        }
         return find_topmost_trap_in_subtree(world, root.0, 0);
     }
     if world.resource::<crate::ui::layers::AppLayers>().is_some()

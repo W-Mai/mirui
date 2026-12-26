@@ -8,6 +8,8 @@ pub mod fps_summary;
 pub mod gamepad;
 pub mod image_resources;
 pub mod input_feedback;
+pub mod keyboard_focus;
+pub mod keymap;
 pub mod perf_report;
 #[cfg(feature = "persistence")]
 mod persistence;
@@ -26,6 +28,10 @@ pub use fps_summary::{FpsSummary, FpsSummaryPlugin};
 pub use gamepad::GamepadPlugin;
 pub use image_resources::ImageResourcesPlugin;
 pub use input_feedback::InputFeedbackPlugin;
+pub use keyboard_focus::{ArrowFocus, KeyboardFocusPlugin};
+pub use keymap::{
+    KeyBinding, KeyChord, KeyStroke, KeymapPlugin, KeymapState, KeymapTriggered, MAX_CHORD_KEYS,
+};
 pub use perf_report::{
     PerfReport, PerfReportPlugin, PerfettoLineSink, SystemPerfSnapshot, SystemStat,
 };

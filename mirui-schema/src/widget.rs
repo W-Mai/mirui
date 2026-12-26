@@ -295,6 +295,13 @@ widget_table! {
         component_style_fields: &[],
         scroll_container: false,
     },
+    HelpBar => {
+        kind: WidgetKind::Component,
+        primary_attr: None,
+        default_style: DefaultStyle::Plain,
+        component_style_fields: &[],
+        scroll_container: false,
+    },
 }
 
 pub fn widget_by_name(name: &str) -> Option<&'static WidgetDescriptor> {

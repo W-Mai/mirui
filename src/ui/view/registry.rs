@@ -4,7 +4,8 @@ use core::any::TypeId;
 use core::cell::Cell;
 
 use super::{
-    LeafIntrinsicHook, PaintPhase, QueryScope, View, ViewInvalidation, ViewObservationBindings,
+    LayoutStyleHook, LeafIntrinsicHook, PaintPhase, QueryScope, View, ViewInvalidation,
+    ViewObservationBindings,
 };
 use crate::ecs::{Entity, World};
 use crate::ui::{self, Style, outputs::relations::OutputRelations};
@@ -22,6 +23,7 @@ pub struct ViewRegistry {
     paint_order: Vec<usize>,
     after_children_paint_order: Vec<usize>,
     leaf_intrinsics: Vec<LeafIntrinsicHook>,
+    layout_style_overrides: Vec<LayoutStyleHook>,
     has_font_metric_intrinsics: bool,
     /// Moves each time a paint hook is added or removed, so a cache keyed
     /// by paint position can tell the order changed though its length did
@@ -443,6 +445,13 @@ impl ViewRegistry {
             });
             self.has_font_metric_intrinsics |= depends_on_font_metrics;
         }
+        if let Some(apply) = view.definition.layout_style {
+            let component = view
+                .component_filter()
+                .expect("View with layout_style requires a component filter");
+            self.layout_style_overrides
+                .push(LayoutStyleHook { component, apply });
+        }
         if view.measurement().is_some() || !view.definition.output_dependencies.is_empty() {
             self.has_output_views = true;
         }
@@ -515,6 +524,7 @@ impl ViewRegistry {
                         && definition.reconcile.is_none()
                         && definition.layout_update.is_none()
                         && definition.leaf_intrinsic.is_none()
+                        && definition.layout_style.is_none()
                         && definition.retire.is_none()
                         && definition.prepared_layout.is_none()
                         && definition.output_dependencies.is_empty(),
@@ -692,6 +702,20 @@ impl ViewRegistry {
             && self.leaf_intrinsics.iter().any(|hook| {
                 hook.depends_on_font_metrics && world.has_any_by_key_ref(&hook.component)
             })
+    }
+
+    #[inline]
+    pub(crate) fn active_layout_style_hooks(&self, world: &World) -> &[LayoutStyleHook] {
+        if !self.layout_style_overrides.is_empty()
+            && self
+                .layout_style_overrides
+                .iter()
+                .any(|hook| world.has_any_by_key_ref(&hook.component))
+        {
+            self.layout_style_overrides.as_slice()
+        } else {
+            &[]
+        }
     }
 
     pub fn len(&self) -> usize {

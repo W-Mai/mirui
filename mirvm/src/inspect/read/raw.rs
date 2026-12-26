@@ -242,13 +242,20 @@ pub(super) fn decode_1slot_dimension(v: Val) -> (InspectedValue, bool) {
             DimensionKind::Percent,
             format!("{}%", Fixed::from_bits(raw_bits)),
         ),
+        x if x == DimKind::Em as u8 => (
+            DimensionKind::Em,
+            format!("{}em", Fixed::from_bits(raw_bits)),
+        ),
         x if x == DimKind::Content as u8 => (DimensionKind::Content, String::from("Content")),
         _ => (DimensionKind::Auto, String::from("Auto")),
     };
     (
         InspectedValue::Dimension {
             kind,
-            raw_bits: if matches!(kind, DimensionKind::Px | DimensionKind::Percent) {
+            raw_bits: if matches!(
+                kind,
+                DimensionKind::Px | DimensionKind::Percent | DimensionKind::Em
+            ) {
                 raw_bits
             } else {
                 0

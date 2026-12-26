@@ -496,7 +496,95 @@ impl LayoutParticipant for ScrollPreparation {
     }
 }
 
-#[crate::view(component = ScrollOffset, name = "Scroll", systems = [animation::programmatic_scroll_system::system()])]
+#[crate::event]
+fn scroll_key(
+    node: entity!(),
+    event: event!(crate::input::event::input::Key),
+    scrollers: query!(
+        ScrollOffset,
+        optional ScrollConfig,
+        optional crate::ui::ComputedRect,
+        optional crate::ui::Style
+    ),
+    commands: commands!(),
+) -> bool {
+    use crate::input::event::input::{KEY_END, KEY_HOME, KEY_LEFT, KEY_RIGHT, PhysicalKey};
+
+    let Some((offset, config, rect, style)) = scrollers.get(node) else {
+        return false;
+    };
+    if config.is_some_and(|c| !c.keyboard) {
+        return false;
+    }
+    let mods = event.modifiers.unwrap_or_default();
+    if mods.control || mods.alt || mods.meta {
+        return false;
+    }
+    let axis = config.map_or(ScrollAxis::Vertical, |c| c.direction);
+    let can_y = matches!(axis, ScrollAxis::Vertical | ScrollAxis::Both);
+    let can_x = matches!(axis, ScrollAxis::Horizontal | ScrollAxis::Both);
+    let viewport = rect.map_or(Rect::ZERO, |r| {
+        let bw = style.map_or(Fixed::ZERO, crate::ui::Style::border_inset);
+        r.0.inset_uniform(bw)
+    });
+    let step_y = (viewport.h / Fixed::from_int(8))
+        .floor()
+        .clamp(Fixed::ONE, crate::input::event::input::WHEEL_LINE_PIXELS);
+    let page_y = (viewport.h - step_y).max(Fixed::ONE);
+    let step_x = (viewport.w / Fixed::from_int(8))
+        .floor()
+        .clamp(Fixed::ONE, crate::input::event::input::WHEEL_LINE_PIXELS);
+
+    let target = match (event.physical, event.code) {
+        (Some(PhysicalKey::ArrowUp), _) if can_y => Some(ScrollOffset {
+            x: offset.x,
+            y: (offset.y - step_y).max(Fixed::ZERO),
+        }),
+        (Some(PhysicalKey::ArrowDown), _) if can_y => Some(ScrollOffset {
+            x: offset.x,
+            y: offset.y + step_y,
+        }),
+        (Some(PhysicalKey::PageUp), _) if can_y => Some(ScrollOffset {
+            x: offset.x,
+            y: (offset.y - page_y).max(Fixed::ZERO),
+        }),
+        (Some(PhysicalKey::PageDown), _) if can_y => Some(ScrollOffset {
+            x: offset.x,
+            y: offset.y + page_y,
+        }),
+        (Some(PhysicalKey::Home), _) | (_, KEY_HOME) if can_y => Some(ScrollOffset {
+            x: offset.x,
+            y: Fixed::ZERO,
+        }),
+        (Some(PhysicalKey::End), _) | (_, KEY_END) if can_y => Some(ScrollOffset {
+            x: offset.x,
+            y: Fixed::from_int(i32::MAX / 512),
+        }),
+        (Some(PhysicalKey::ArrowLeft), _) | (_, KEY_LEFT) if can_x => Some(ScrollOffset {
+            x: (offset.x - step_x).max(Fixed::ZERO),
+            y: offset.y,
+        }),
+        (Some(PhysicalKey::ArrowRight), _) | (_, KEY_RIGHT) if can_x => Some(ScrollOffset {
+            x: offset.x + step_x,
+            y: offset.y,
+        }),
+        _ => None,
+    };
+    let Some(next) = target else {
+        return false;
+    };
+    if event.pressed {
+        commands.scroll_to(node, next);
+    }
+    true
+}
+
+#[crate::view(
+    component = ScrollOffset,
+    name = "Scroll",
+    input = scroll_key::callback(),
+    systems = [animation::programmatic_scroll_system::system()]
+)]
 fn scroll_view() {}
 
 pub(crate) use scroll_view::declaration as view_declaration;

@@ -349,21 +349,26 @@ pub(crate) fn draw_vector_transformed(
 pub(crate) fn vector_transform(
     rect: &Rect,
     viewbox: Fixed,
-    rendered_size: Fixed,
+    rendered_visual_size: Fixed,
+    pixel_aspect: Fixed,
     parent: Transform,
 ) -> Option<Transform> {
-    if viewbox <= Fixed::ZERO || rendered_size <= Fixed::ZERO {
+    if viewbox <= Fixed::ZERO || rendered_visual_size <= Fixed::ZERO {
         return None;
     }
-    let x = rect.x + (rect.w - rendered_size) / Fixed::from_int(2);
-    let y = rect.y + (rect.h - rendered_size) / Fixed::from_int(2);
+    let aspect = if pixel_aspect > Fixed::ZERO {
+        pixel_aspect
+    } else {
+        Fixed::ONE
+    };
+    let draw_w = rendered_visual_size;
+    let draw_h = rendered_visual_size * aspect;
+    let x = rect.x + (rect.w - draw_w) / Fixed::from_int(2);
+    let y = rect.y + (rect.h - draw_h) / Fixed::from_int(2);
     Some(
         parent
             .compose(&Transform::translate(x, y))
-            .compose(&Transform::scale(
-                rendered_size / viewbox,
-                rendered_size / viewbox,
-            )),
+            .compose(&Transform::scale(draw_w / viewbox, draw_h / viewbox)),
     )
 }
 
@@ -450,8 +455,10 @@ fn image_render(
             return;
         }
         if let ImageSource::Vector(path) = &img.src {
-            let size = rect.w.min(rect.h) * img.scale;
-            let Some(transform) = vector_transform(&rect, img.viewbox, size, paint.transform())
+            let aspect = Fixed::ONE;
+            let vis_size = rect.w.min(rect.h / aspect) * img.scale;
+            let Some(transform) =
+                vector_transform(&rect, img.viewbox, vis_size, aspect, paint.transform())
             else {
                 return;
             };

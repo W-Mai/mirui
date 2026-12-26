@@ -81,6 +81,8 @@ fn parse_dimension_input(raw: &str) -> Option<ScalarInput> {
             DimensionKind::Px
         } else if kind_part.trim().eq_ignore_ascii_case("percent") || kind_part.trim() == "%" {
             DimensionKind::Percent
+        } else if kind_part.trim().eq_ignore_ascii_case("em") {
+            DimensionKind::Em
         } else {
             return None;
         };
@@ -90,6 +92,13 @@ fn parse_dimension_input(raw: &str) -> Option<ScalarInput> {
         let f = num.trim().parse::<f32>().ok().filter(|v| v.is_finite())?;
         return Some(ScalarInput::Dimension {
             kind: DimensionKind::Percent,
+            raw_bits: Fixed::from_f32(f).to_bits(),
+        });
+    }
+    if let Some(num) = s.strip_suffix("em").or_else(|| s.strip_suffix("EM")) {
+        let f = num.trim().parse::<f32>().ok().filter(|v| v.is_finite())?;
+        return Some(ScalarInput::Dimension {
+            kind: DimensionKind::Em,
             raw_bits: Fixed::from_f32(f).to_bits(),
         });
     }

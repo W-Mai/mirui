@@ -10,6 +10,7 @@ pub mod hit_test;
 pub mod hover;
 pub mod input;
 pub mod keyboard_state;
+pub mod keymap;
 pub mod layout;
 pub mod lifecycle;
 pub(crate) mod listeners;

@@ -771,6 +771,15 @@ prop_table! {
         supports_reactive: true,
         supports_responsive: false,
     },
+    TextSpans => {
+        marker:true,
+        attr_name: "spans",
+        widgets: &["Text"],
+        value_kind: PropValueKind::Opaque,
+        effect_role: Display,
+        supports_reactive: true,
+        supports_responsive: false,
+    },
 }
 
 pub fn prop_by_id(id: PropId) -> Option<&'static PropDescriptor> {

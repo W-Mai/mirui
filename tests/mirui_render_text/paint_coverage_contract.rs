@@ -200,7 +200,7 @@ fn outline_and_focus_ring_paint_over_leaf_occluded_container_3d_and_offscreen() 
         .world
         .resource::<Theme>()
         .unwrap()
-        .resolve(ColorToken::Primary);
+        .resolve(ColorToken::Focus);
     let outline_color = Color::rgb(240, 40, 200);
     let child_fill = Color::rgb(20, 180, 60);
     let root = app.spawn_root().id();

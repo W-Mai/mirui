@@ -58,14 +58,15 @@ impl Icon {
     }
 }
 
-/// Establish a natural square before flex layout. Percent sizes and
-/// animated scale are paint transforms relative to the final allocation.
+/// Establish a natural visual square before flex layout (respecting `pixel_aspect`).
+/// Percent sizes and animated scale are paint transforms relative to the final allocation.
 pub(crate) fn apply_intrinsic(
     icon: &Icon,
     style: &crate::ui::Style,
     layout: &LayoutStyle,
     node: &mut SnapshotNode,
     pixel_aspect: Fixed,
+    line_height: Fixed,
 ) {
     let aspect = if pixel_aspect > Fixed::ZERO {
         pixel_aspect
@@ -73,7 +74,8 @@ pub(crate) fn apply_intrinsic(
         Fixed::ONE
     };
     let bw2 = style.border_inset() * Fixed::from_int(2);
-    let (w, h) = match (icon.size, layout.width, layout.height) {
+    let resolved_size = icon.size.resolve_em(line_height);
+    let (w, h) = match (resolved_size, layout.width, layout.height) {
         (Dimension::Px(size), ..) => {
             let h = size.max(Fixed::ZERO);
             (h / aspect + bw2, h + bw2)
@@ -108,33 +110,74 @@ fn apply_leaf_intrinsic(
     }
     if let Some(icon) = world.get::<Icon>(entity) {
         let aspect = crate::ui::render_system::display_pixel_aspect(world);
-        apply_intrinsic(icon, style, layout, node, aspect);
+        let lh = if matches!(icon.size, Dimension::Em(_)) {
+            crate::ui::render_system::resolve_inherited_line_height(world, entity, style)
+        } else {
+            Fixed::ONE
+        };
+        apply_intrinsic(icon, style, layout, node, aspect, lh);
     }
 }
 
-fn icon_size(icon: &Icon, rect: &Rect) -> Option<Fixed> {
-    let available = rect.w.min(rect.h);
-    let size_px = icon.size.resolve_or(available, available);
+fn icon_visual_size(icon: &Icon, rect: &Rect, aspect: Fixed, line_height: Fixed) -> Option<Fixed> {
+    let available = rect.w.min(rect.h / aspect);
+    let size_px = match icon.size.resolve_em(line_height) {
+        Dimension::Px(px) => px / aspect,
+        other => other.resolve_or(available, available),
+    };
     if icon.viewbox <= Fixed::ZERO || size_px <= Fixed::ZERO || icon.scale <= Fixed::ZERO {
         return None;
     }
-    let rendered_size = size_px * icon.scale;
-    Some(rendered_size)
+    Some(size_px * icon.scale)
 }
 
-fn icon_transform(icon: &Icon, rect: &Rect, parent: Transform) -> Option<Transform> {
-    super::image::vector_transform(rect, icon.viewbox, icon_size(icon, rect)?, parent)
+fn icon_transform(
+    icon: &Icon,
+    rect: &Rect,
+    aspect: Fixed,
+    line_height: Fixed,
+    parent: Transform,
+) -> Option<Transform> {
+    super::image::vector_transform(
+        rect,
+        icon.viewbox,
+        icon_visual_size(icon, rect, aspect, line_height)?,
+        aspect,
+        parent,
+    )
 }
 
 #[crate::view(component = Icon, name = "Icon", priority = 70)]
-fn icon_render(icon: component!(), theme: res!(crate::ui::Theme), paint: paint!()) {
+fn icon_render(
+    icon: component!(),
+    theme: res!(crate::ui::Theme),
+    fonts: res!(optional crate::render::font::FontManager),
+    paint: paint!(),
+) {
     let color = icon.color.resolve_in(&theme, paint.state());
     let rect = paint.padding_rect();
     if rect.w <= Fixed::ZERO || rect.h <= Fixed::ZERO {
         return;
     }
+    let aspect = Fixed::ONE;
+    let line_height = if matches!(icon.size, Dimension::Em(_)) {
+        let typography = paint.typography();
+        fonts
+            .as_deref()
+            .map(|manager| {
+                let handle = manager.resolve(typography.font_stack.primary().cache_key());
+                let font = handle.as_ref();
+                let ppem = font.ppem_for(typography.font_size);
+                font.metrics(ppem).line_height
+            })
+            .unwrap_or_else(|| Fixed::from_int(i32::from(typography.font_size.unwrap_or(16))))
+            .max(Fixed::ONE)
+    } else {
+        Fixed::ONE
+    };
 
-    let Some(transform) = icon_transform(icon, &rect, paint.transform()) else {
+    let Some(transform) = icon_transform(icon, &rect, aspect, line_height, paint.transform())
+    else {
         return;
     };
     super::image::draw_vector_transformed(paint, &icon.path, color, transform);
@@ -142,7 +185,7 @@ fn icon_render(icon: component!(), theme: res!(crate::ui::Theme), paint: paint!(
 
 pub(crate) use icon_render::declaration as view_declaration;
 pub fn view() -> crate::ui::View {
-    icon_render::view().with_leaf_intrinsic(apply_leaf_intrinsic, false)
+    icon_render::view().with_leaf_intrinsic(apply_leaf_intrinsic, true)
 }
 
 #[cfg(test)]

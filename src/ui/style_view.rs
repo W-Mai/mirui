@@ -66,7 +66,7 @@ pub(crate) fn resolve_entity_overlay(
         }
     } else if focus_matches && world.has::<crate::input::event::focus::Focusable>(entity) {
         return Some(EntityOverlay {
-            color: theme.resolve_in(crate::ui::theme::ColorToken::Primary, state),
+            color: theme.resolve_in(crate::ui::theme::ColorToken::Focus, state),
             width: style.border_inset().max(outline_width).max(Fixed::ONE),
             radius,
             kind: focus_kind,

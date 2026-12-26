@@ -348,6 +348,11 @@ fn plugins_declare_inserts_section() {
             include_str!("../../../src/app/plugins/input_feedback.rs"),
         ),
         (
+            "keyboard_focus",
+            include_str!("../../../src/app/plugins/keyboard_focus.rs"),
+        ),
+        ("keymap", include_str!("../../../src/app/plugins/keymap.rs")),
+        (
             "perf_report",
             include_str!("../../../src/app/plugins/perf_report.rs"),
         ),

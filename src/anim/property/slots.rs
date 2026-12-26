@@ -271,6 +271,7 @@ impl SlotAccess for AnimSlot {
             ) => AnimValue::Dimension(match v {
                 Dimension::Px(v) => Dimension::Px(v.max(Fixed::ZERO)),
                 Dimension::Percent(v) => Dimension::Percent(v.max(Fixed::ZERO)),
+                Dimension::Em(v) => Dimension::Em(v.max(Fixed::ZERO)),
                 v => v,
             }),
             (Self::FontSize, AnimValue::FontSize(crate::ui::FontSize::Pixels(v))) => {

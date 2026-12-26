@@ -13,7 +13,12 @@ pub enum Dimension {
     Auto,
     /// Sized to fit content
     Content,
+    /// Relative to inherited typography `line_height` (`1em` = 1× `line_height`,
+    /// scaling seamlessly across GUI font sizes, HiDPI, and 1×1 TUI `Native` cells).
+    Em(Fixed),
 }
+
+const _: () = assert!(core::mem::size_of::<Dimension>() == 8);
 
 #[mirui::native]
 impl Dimension {
@@ -36,7 +41,17 @@ impl Dimension {
         match self {
             Self::Px(v) => Some(v),
             Self::Percent(pct) => Some(parent_size * pct / Fixed::from_int(100)),
-            Self::Auto | Self::Content => None,
+            Self::Auto | Self::Content | Self::Em(_) => None,
+        }
+    }
+
+    /// Convert [`Self::Em`] to [`Self::Px`] using the inherited `line_height`;
+    /// leaves all other variants unchanged.
+    #[inline(always)]
+    pub fn resolve_em(self, line_height: Fixed) -> Self {
+        match self {
+            Self::Em(v) => Self::Px(v * line_height),
+            other => other,
         }
     }
 
@@ -55,6 +70,76 @@ impl Dimension {
     #[inline]
     pub const fn percent(v: i32) -> Self {
         Self::Percent(Fixed::from_int(v))
+    }
+
+    /// Shorthand: `Dimension::em(2)` == `Dimension::Em(Fixed::from_int(2))`
+    #[inline]
+    pub const fn em(v: i32) -> Self {
+        Self::Em(Fixed::from_int(v))
+    }
+
+    /// Shorthand for fractional em units: `Dimension::em_f32(0.5)`.
+    #[inline]
+    pub fn em_f32(v: f32) -> Self {
+        Self::Em(Fixed::from_f32(v))
+    }
+}
+
+/// Ergonomic postfix dimension helpers (`1.em()`, `16.px()`, `50.pct()`, `0.5_f32.em()`).
+pub trait DimensionExt: Copy {
+    fn px(self) -> Dimension;
+    fn pct(self) -> Dimension;
+    fn em(self) -> Dimension;
+}
+
+impl DimensionExt for i32 {
+    #[inline]
+    fn px(self) -> Dimension {
+        Dimension::Px(Fixed::from_int(self))
+    }
+
+    #[inline]
+    fn pct(self) -> Dimension {
+        Dimension::Percent(Fixed::from_int(self))
+    }
+
+    #[inline]
+    fn em(self) -> Dimension {
+        Dimension::Em(Fixed::from_int(self))
+    }
+}
+
+impl DimensionExt for f32 {
+    #[inline]
+    fn px(self) -> Dimension {
+        Dimension::Px(Fixed::from_f32(self))
+    }
+
+    #[inline]
+    fn pct(self) -> Dimension {
+        Dimension::Percent(Fixed::from_f32(self))
+    }
+
+    #[inline]
+    fn em(self) -> Dimension {
+        Dimension::Em(Fixed::from_f32(self))
+    }
+}
+
+impl DimensionExt for Fixed {
+    #[inline]
+    fn px(self) -> Dimension {
+        Dimension::Px(self)
+    }
+
+    #[inline]
+    fn pct(self) -> Dimension {
+        Dimension::Percent(self)
+    }
+
+    #[inline]
+    fn em(self) -> Dimension {
+        Dimension::Em(self)
     }
 }
 
@@ -87,9 +172,9 @@ impl Dimension {
     /// range; lengths of different units combine to the left one.
     fn fits(self, rhs: Self, op: fn(i32, i32) -> Option<i32>) -> bool {
         match (self, rhs) {
-            (Self::Px(a), Self::Px(b)) | (Self::Percent(a), Self::Percent(b)) => {
-                op(a.to_bits(), b.to_bits()).is_some()
-            }
+            (Self::Px(a), Self::Px(b))
+            | (Self::Percent(a), Self::Percent(b))
+            | (Self::Em(a), Self::Em(b)) => op(a.to_bits(), b.to_bits()).is_some(),
             _ => true,
         }
     }
@@ -98,13 +183,14 @@ impl Dimension {
 #[mirui::native]
 impl core::ops::Add for Dimension {
     type Output = Self;
-    /// Px + Px = Px, Percent + Percent = Percent, otherwise panics.
+    /// Px + Px = Px, Percent + Percent = Percent, Em + Em = Em.
     #[inline]
     #[native(check = "Dimension::fits(self, rhs, i32::checked_add)", trap = Overflow)]
     fn add(self, rhs: Self) -> Self {
         match (self, rhs) {
             (Self::Px(a), Self::Px(b)) => Self::Px(a + b),
             (Self::Percent(a), Self::Percent(b)) => Self::Percent(a + b),
+            (Self::Em(a), Self::Em(b)) => Self::Em(a + b),
             _ => self,
         }
     }
@@ -119,6 +205,7 @@ impl core::ops::Sub for Dimension {
         match (self, rhs) {
             (Self::Px(a), Self::Px(b)) => Self::Px(a - b),
             (Self::Percent(a), Self::Percent(b)) => Self::Percent(a - b),
+            (Self::Em(a), Self::Em(b)) => Self::Em(a - b),
             _ => self,
         }
     }
@@ -132,6 +219,7 @@ impl core::ops::Mul<Fixed> for Dimension {
         match self {
             Self::Px(v) => Self::Px(v * rhs),
             Self::Percent(v) => Self::Percent(v * rhs),
+            Self::Em(v) => Self::Em(v * rhs),
             other => other,
         }
     }
@@ -146,6 +234,7 @@ impl core::ops::Div<Fixed> for Dimension {
         match self {
             Self::Px(v) => Self::Px(v / rhs),
             Self::Percent(v) => Self::Percent(v / rhs),
+            Self::Em(v) => Self::Em(v / rhs),
             other => other,
         }
     }

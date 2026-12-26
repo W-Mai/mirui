@@ -347,6 +347,10 @@ pub mod prelude {
         SMOOTH, SNAPPY, Transition, with_transition, without_animation,
     };
     pub use crate::app::plugin::Plugin;
+    pub use crate::app::plugins::{
+        ArrowFocus, KeyBinding, KeyChord, KeyStroke, KeyboardFocusPlugin, KeymapPlugin,
+        KeymapState, KeymapTriggered,
+    };
     pub use crate::app::{
         App, AppBuilder, AppConfig, AppConfigError, AppLayer, DefaultRenderer, EventCapacity,
         EventCapacityError, FpsLimit, PluginContext, ProjectiveFallbackSurface, RendererFactory,
@@ -426,7 +430,7 @@ pub mod prelude {
         PathCaretHit, PathDirection, PathSelectionRibbon, PathTextGeometryError, TextEngine,
         TextGeometry, TextGeometryRead, TextLayoutCapacity, TextLayoutLimits, TextPath,
     };
-    pub use crate::types::{Color, Dimension, Fixed, PhysicalRect, Point, Rect};
+    pub use crate::types::{Color, Dimension, DimensionExt, Fixed, PhysicalRect, Point, Rect};
     pub use crate::ui::icons::*;
     pub use crate::ui::layout::{
         AlignItems, FlexDirection, FlexWrap, JustifyContent, LayoutStyle, Padding, Position,
@@ -439,6 +443,7 @@ pub mod prelude {
     pub use crate::ui::theme::{
         ColorToken, Theme, ThemeCatalog, ThemeError, ThemeId, ThemeInfo, ThemeSource, ThemedColor,
     };
+    pub use crate::ui::widgets::{HelpBar, HelpHint};
     pub use crate::ui::{
         ClassList, FontSize, HitTarget, InteractionFeedback, NodeOpacity, Outline, Prop,
         RespectSafeArea, SafeAreaMode, Style, StylePreset, StyleSheet, StyleSheetPlugin, Widget,
@@ -478,7 +483,10 @@ pub mod prelude {
         pub use crate::app::plugins::AudioPlugin;
         #[cfg(feature = "gamepad")]
         pub use crate::app::plugins::GamepadPlugin;
-        pub use crate::app::plugins::{AutoSuspendPlugin, FpsSummaryPlugin, InputFeedbackPlugin};
+        pub use crate::app::plugins::{
+            ArrowFocus, AutoSuspendPlugin, FpsSummaryPlugin, InputFeedbackPlugin,
+            KeyboardFocusPlugin, KeymapPlugin,
+        };
         pub use crate::core::perf;
         #[cfg(feature = "persistence")]
         pub use crate::core::persistence::PersistencePlugin;

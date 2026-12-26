@@ -1174,6 +1174,7 @@ prop_set_commands!(
     Direction,
     Padding,
     TextPath,
+    TextSpans,
 );
 
 /// Static `const` property dispatch table indexed by [`mirui_schema::prop::PropId`].
@@ -2054,6 +2055,14 @@ pub mod schema_dispatch {
         ))
     }
 
+    fn apply_text_spans(
+        _world: &mut World,
+        _entity: Entity,
+        _value: DynamicPropValue<'_>,
+    ) -> Result<PropertyChange, PropDispatchError> {
+        unsupported(PropId::TextSpans)
+    }
+
     pub const APPLY_PROP: [ApplyPropFn; PropId::COUNT] = [
         apply_str_prop,             // 0: TextContent
         apply_image_source,         // 1: ImageSource
@@ -2129,6 +2138,7 @@ pub mod schema_dispatch {
         apply_progress_fill_color,
         apply_outline_color,
         apply_outline_width,
+        apply_text_spans,
     ];
 
     /// Dispatch a dynamic property write through the constant `APPLY_PROP` jump table.

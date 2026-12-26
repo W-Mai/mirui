@@ -203,7 +203,11 @@ fn update_in_place_text(
             .layouts
             .measure_cached_with_slot(owner, font_fingerprint, unconstrained, &fonts)
             .map_err(|error| TextLayoutFailure::text(entity, TextLayoutStage::Measure, error))?;
-        let new_padded = crate::ui::widgets::text::padded_text_intrinsic_size(style, measured);
+        let new_padded = crate::ui::widgets::text::padded_text_intrinsic_size(
+            style,
+            measured,
+            metrics.line_height,
+        );
         let needs_resize = new_padded.0 != update.old_padded.0
             || (update.depends_h && new_padded.1 != update.old_padded.1);
         let new_rect = if !needs_resize {
@@ -235,6 +239,7 @@ fn update_in_place_text(
                 w: new_rect.w,
                 h: Fixed::ZERO,
             },
+            metrics.line_height,
         )
         .w;
         #[cfg(test)]
@@ -284,6 +289,7 @@ fn update_in_place_text(
                 w: update.old_rect.w,
                 h: Fixed::ZERO,
             },
+            metrics.line_height,
         )
         .w;
         #[cfg(test)]
@@ -311,7 +317,11 @@ fn update_in_place_text(
                 new_padded: update.old_padded,
             }));
         }
-        let new_padded = crate::ui::widgets::text::padded_text_intrinsic_size(style, laid_out);
+        let new_padded = crate::ui::widgets::text::padded_text_intrinsic_size(
+            style,
+            laid_out,
+            metrics.line_height,
+        );
         let new_rect = if new_padded.1 == update.old_padded.1 {
             if laid_out.height != update.old_measure.height {
                 return Ok(None);
@@ -355,6 +365,7 @@ fn layout_text(
     let Some(resource) = world.resource::<Outputs<TextGeometry>>() else {
         return Ok(None);
     };
+    let lh = super::resolve_padding_line_height(world, entity, style);
     let content_width = crate::ui::widgets::text::linear_text_content_rect(
         style,
         Rect {
@@ -363,6 +374,7 @@ fn layout_text(
             w: width,
             h: Fixed::ZERO,
         },
+        lh,
     )
     .w;
     let needs_carets = resource.is_requested(entity);
@@ -623,7 +635,7 @@ pub(super) fn publish_text_geometry(
             let mut content_rect = if text_path.is_some() {
                 local
             } else {
-                linear_text_content_rect(style, local)
+                linear_text_content_rect(style, local, metrics.line_height)
             };
             if text_path.is_none() {
                 content_rect.y += vertical_offset(
@@ -770,7 +782,8 @@ pub(super) fn layout_text_node(
         let measured = (layout.measure.width, layout.measure.height);
         let (width, height) = if world.get::<crate::text::TextPath>(entity).is_none() {
             let (padded_w, padded_h) = world.get::<Style>(entity).map_or(measured, |style| {
-                crate::ui::widgets::text::padded_text_intrinsic_size(style, layout.measure)
+                let lh = super::resolve_padding_line_height(world, entity, style);
+                crate::ui::widgets::text::padded_text_intrinsic_size(style, layout.measure, lh)
             });
             // Keep the unconstrained single-line width as the intrinsic width
             // floor so wrapping to a constrained rect updates height without
@@ -900,7 +913,7 @@ fn measure_text(
             .map_err(|error| TextLayoutFailure::text(entity, TextLayoutStage::Measure, error))?,
     };
     let (width, height) = if text_path.is_none() {
-        crate::ui::widgets::text::padded_text_intrinsic_size(style, measure)
+        crate::ui::widgets::text::padded_text_intrinsic_size(style, measure, metrics.line_height)
     } else {
         (measure.width, measure.height)
     };
@@ -937,7 +950,8 @@ pub(super) fn reuse_text_intrinsic(
     else {
         return false;
     };
-    let (width, height) = crate::ui::widgets::text::padded_text_intrinsic_size(style, measure);
+    let lh = super::resolve_padding_line_height(world, entity, style);
+    let (width, height) = crate::ui::widgets::text::padded_text_intrinsic_size(style, measure, lh);
     // Preserve the previously settled wrapped height while authored inputs are
     // unchanged so clean wrapped Text does not bounce back to single-line
     // height and force a redundant second full compute_layout pass.
@@ -993,6 +1007,7 @@ pub(super) fn apply_static_glyph_intrinsic(
     let (width, height) = crate::ui::widgets::text::padded_text_intrinsic_size(
         style,
         crate::text::TextMeasure { width, height },
+        metrics.line_height,
     );
     node.set_intrinsic_size(width, height);
 }

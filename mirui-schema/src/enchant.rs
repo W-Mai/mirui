@@ -169,6 +169,7 @@ enchant_table! {
         &[
             arg("direction", Enum),
             arg("elastic", Bool),
+            arg("keyboard", Bool),
             arg("content_height", Fixed),
             arg("content_width", Fixed),
             optional("transition", Transition)
@@ -190,6 +191,8 @@ enchant_table! {
         &[arg("transform_3d", Transform3D)]
     ),
     Dirty => (false, false, &[]),
+    FocusScope => (false, false, &[arg("trap", Bool), optional("initial", Entity)]),
+    InitialFocus => (false, false, &[]),
 }
 
 pub const fn enchant_by_id(id: u16) -> Option<&'static EnchantDesc> {

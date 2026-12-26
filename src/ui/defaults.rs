@@ -165,16 +165,30 @@ pub fn initialize(
     let owner = *widget;
     let protected = owner.inline() | owner.direct();
     if rule == DefaultStyle::Button {
-        if let Some(size) = world.get::<super::widgets::Button>(entity).map(|b| b.size)
-            && let Some(style) = world.get_mut::<Style>(entity)
-        {
-            size.apply_layout_defaults(&mut style.layout, protected);
+        if let Some(size) = world.get::<super::widgets::Button>(entity).map(|b| b.size) {
+            let line_height = button_line_height(world, entity);
+            if let Some(style) = world.get_mut::<Style>(entity) {
+                size.apply_layout_defaults(&mut style.layout, protected, line_height);
+            }
         }
     } else if rule != DefaultStyle::Plain
         && let Some(style) = world.get_mut::<Style>(entity)
     {
         owner.restore(style, protected);
     }
+}
+
+pub(crate) fn button_line_height(world: &World, entity: Entity) -> crate::types::Fixed {
+    let default_style = Style::default();
+    let style = world.get::<Style>(entity).unwrap_or(&default_style);
+    let typography = crate::ui::Typography::inherited(world, entity, style);
+    let Some(font) =
+        crate::render::font::resolve_or_default(world, typography.font_stack.primary())
+    else {
+        return crate::types::Fixed::from_int(16);
+    };
+    let ppem = font.ppem_for(typography.font_size);
+    font.metrics(ppem).line_height
 }
 
 pub fn claim_fields(world: &mut World, entity: Entity, bits: u64) {

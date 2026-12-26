@@ -152,6 +152,7 @@ pub struct PaintCtx<'frame> {
     renderer: &'frame mut dyn Renderer,
     style: &'frame Style,
     parent_typography: Option<&'frame Typography<'frame>>,
+    line_height: Option<Fixed>,
     rect: &'frame Rect,
     clip: &'frame Rect,
     transform: Transform,
@@ -186,6 +187,7 @@ impl<'frame> PaintCtx<'frame> {
             renderer,
             style,
             parent_typography: None,
+            line_height: None,
             rect,
             clip,
             transform,
@@ -250,6 +252,11 @@ impl<'frame> PaintCtx<'frame> {
 
     pub(crate) fn set_parent_typography(&mut self, parent: Option<&'frame Typography<'frame>>) {
         self.parent_typography = parent;
+    }
+
+    #[inline]
+    pub(crate) fn set_line_height(&mut self, line_height: Fixed) {
+        self.line_height = Some(line_height.max(Fixed::ONE));
     }
 
     pub(crate) fn set_waker(&mut self, waker: &'frame Waker) {
@@ -339,10 +346,20 @@ impl<'frame> PaintCtx<'frame> {
     pub fn content_rect(&self) -> Rect {
         let bw = self.style.border_inset();
         let pad = &self.style.layout.padding;
-        let pl = pad.left.resolve(self.rect.w).unwrap_or(Fixed::ZERO) + bw;
-        let pr = pad.right.resolve(self.rect.w).unwrap_or(Fixed::ZERO) + bw;
-        let pt = pad.top.resolve(self.rect.h).unwrap_or(Fixed::ZERO) + bw;
-        let pb = pad.bottom.resolve(self.rect.h).unwrap_or(Fixed::ZERO) + bw;
+        let resolve_side = |side: crate::types::Dimension, parent: Fixed| match side {
+            crate::types::Dimension::Em(n) => {
+                let lh = self.line_height.unwrap_or_else(|| {
+                    Fixed::from_int(i32::from(self.typography().font_size.unwrap_or(16)))
+                        .max(Fixed::ONE)
+                });
+                n * lh
+            }
+            other => other.resolve(parent).unwrap_or(Fixed::ZERO),
+        };
+        let pl = resolve_side(pad.left, self.rect.w) + bw;
+        let pr = resolve_side(pad.right, self.rect.w) + bw;
+        let pt = resolve_side(pad.top, self.rect.h) + bw;
+        let pb = resolve_side(pad.bottom, self.rect.h) + bw;
         Rect {
             x: self.rect.x + pl,
             y: self.rect.y + pt,
@@ -1056,6 +1073,7 @@ impl<'frame> PaintCtx<'frame> {
                 renderer,
                 style: self.style,
                 parent_typography: self.parent_typography,
+                line_height: self.line_height,
                 rect: self.rect,
                 clip: self.clip,
                 transform: self.transform,

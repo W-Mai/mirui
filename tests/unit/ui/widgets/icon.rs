@@ -61,7 +61,14 @@ fn explicit_icon_size_is_centered_inside_its_layout_rect() {
         w: Fixed::from_int(44),
         h: Fixed::from_int(60),
     };
-    let transform = icon_transform(&icon, &rect, Transform::IDENTITY).unwrap();
+    let transform = icon_transform(
+        &icon,
+        &rect,
+        Fixed::ONE,
+        Fixed::from_int(16),
+        Transform::IDENTITY,
+    )
+    .unwrap();
     assert_eq!(transform.tx, Fixed::from_int(20));
     assert_eq!(transform.ty, Fixed::from_int(38));
     assert_eq!(transform.m00, Fixed::ONE);
@@ -79,11 +86,73 @@ fn animated_icon_scale_remains_centered() {
         w: Fixed::from_int(60),
         h: Fixed::from_int(60),
     };
-    let transform = icon_transform(&icon, &rect, Transform::IDENTITY).unwrap();
+    let transform = icon_transform(
+        &icon,
+        &rect,
+        Fixed::ONE,
+        Fixed::from_int(16),
+        Transform::IDENTITY,
+    )
+    .unwrap();
     assert_eq!(transform.tx, Fixed::from_int(12));
     assert_eq!(transform.ty, Fixed::from_int(12));
     assert_eq!(transform.m00, Fixed::from_ratio(3, 2));
     assert_eq!(transform.m11, Fixed::from_ratio(3, 2));
+}
+
+#[test]
+fn icon_intrinsic_and_transform_respect_non_square_pixel_aspect() {
+    let icon = Icon::new(Path::from_static(CLOSED_PATH))
+        .with_size(Dimension::Px(Fixed::from_int(4)))
+        .with_viewbox(Fixed::from_int(24));
+    let style = crate::ui::Style::default();
+    let mut node = SnapshotNode::new(
+        crate::ecs::Entity {
+            id: 1,
+            generation: 0,
+        },
+        &style.layout,
+    );
+    apply_intrinsic(
+        &icon,
+        &style,
+        &style.layout,
+        &mut node,
+        Fixed::HALF,
+        Fixed::ONE,
+    );
+    assert_eq!(node.intrinsic_width(), Some(Fixed::from_int(8)));
+    assert_eq!(node.intrinsic_height(), Some(Fixed::from_int(4)));
+
+    let rect = Rect::new(0, 0, 8, 4);
+    let tf = icon_transform(&icon, &rect, Fixed::HALF, Fixed::ONE, Transform::IDENTITY).unwrap();
+    assert_eq!(tf.tx, Fixed::ZERO);
+    assert_eq!(tf.ty, Fixed::ZERO);
+    // 8 logical cols / 24 viewbox = 1/3, 4 logical rows / 24 viewbox = 1/6 (exact 2:1 logical ratio).
+    assert_eq!(tf.m00, Fixed::from_int(8) / Fixed::from_int(24));
+    assert_eq!(tf.m11, Fixed::from_int(4) / Fixed::from_int(24));
+
+    // Dimension::Em resolves cleanly against inherited line_height!
+    let em_icon = Icon::new(Path::from_static(CLOSED_PATH))
+        .with_size(Dimension::Em(Fixed::from_int(2)))
+        .with_viewbox(Fixed::from_int(24));
+    let mut em_node = SnapshotNode::new(
+        crate::ecs::Entity {
+            id: 2,
+            generation: 0,
+        },
+        &style.layout,
+    );
+    apply_intrinsic(
+        &em_icon,
+        &style,
+        &style.layout,
+        &mut em_node,
+        Fixed::ONE,
+        Fixed::from_int(16),
+    );
+    assert_eq!(em_node.intrinsic_width(), Some(Fixed::from_int(32)));
+    assert_eq!(em_node.intrinsic_height(), Some(Fixed::from_int(32)));
 }
 
 #[crate::animate(component = IconScale)]

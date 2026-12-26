@@ -4815,6 +4815,14 @@ pub(crate) fn apply_val_to_prop(
             )?),
             PropValueKind::Bool => DynamicPropValue::Bool(val.as_bool()?),
             PropValueKind::U8 | PropValueKind::U32 => DynamicPropValue::U32(val.as_u32()?),
+            PropValueKind::Enum => {
+                let raw = match val.tag_enum() {
+                    Some(ValTag::Enum | ValTag::U32) => val.data,
+                    Some(ValTag::I32) => val.as_i32()?.max(0) as u32,
+                    _ => return Err(VmError::TypeMismatch),
+                };
+                DynamicPropValue::U32(raw)
+            }
             PropValueKind::Fixed => DynamicPropValue::Fixed(val.as_fixed()?),
             PropValueKind::Dimension => DynamicPropValue::Dimension(val.as_dimension()?),
             PropValueKind::ThemedColor | PropValueKind::OptionalThemedColor => {

@@ -538,7 +538,9 @@ fn classify<'a>(
         return Ok(Class::Responsive(prop, Box::new(layout)));
     }
     if binding == Binding::Static
-        && (name == "scroll_offset" || (name == "transform" && desc.is_some()))
+        && (name == "scroll_offset"
+            || (name == "transform" && desc.is_some())
+            || (name == "spans" && desc.is_some_and(WidgetDescriptor::is_content_widget)))
     {
         return Ok(Class::Property(property(name)));
     }

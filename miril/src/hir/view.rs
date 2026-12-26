@@ -147,6 +147,36 @@ impl Parse for ViewArgs {
                         "register module `#[system]` functions in `#[install]` instead of `#[view(systems = [...])]`",
                     ));
                 }
+                "phase" => {
+                    input.parse::<Token![=]>()?;
+                    let phase = input.parse::<Ident>().map_err(|_| {
+                        syn::Error::new(
+                            input.span(),
+                            "`phase` expects `BeforeChildren` or `AfterChildren`",
+                        )
+                    })?;
+                    if input.peek(Token![::]) {
+                        return Err(syn::Error::new(
+                            input.span(),
+                            "`phase` expects the bare name `BeforeChildren` or `AfterChildren`",
+                        ));
+                    }
+                    match phase.to_string().as_str() {
+                        "BeforeChildren" => {}
+                        "AfterChildren" => {
+                            native_only.push((
+                                key,
+                                "`phase = AfterChildren` is native-only; keep post-children overlay views in native Rust",
+                            ));
+                        }
+                        _ => {
+                            return Err(syn::Error::new(
+                                phase.span(),
+                                "unknown View paint phase; expected `BeforeChildren` or `AfterChildren`",
+                            ));
+                        }
+                    }
+                }
                 "retire" => {
                     input.parse::<Token![=]>()?;
                     let _: Expr = input.parse()?;
@@ -158,7 +188,7 @@ impl Parse for ViewArgs {
                 _ => {
                     return Err(syn::Error::new(
                         key.span(),
-                        "unknown `#[view]` argument; expected `component`, `name`, `priority`, `invalidation`, `attach`, `input`, or `systems`",
+                        "unknown `#[view]` argument; expected `component`, `name`, `priority`, `invalidation`, `phase`, `attach`, `input`, or `systems`",
                     ));
                 }
             }

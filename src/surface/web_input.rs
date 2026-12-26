@@ -95,7 +95,7 @@ pub(super) fn keyboard_input(
                 | "Home"
                 | "End"
         ) || (modifiers.alt && key == "Enter"));
-    input.prevent_default = code.is_some() || nav_captured;
+    input.prevent_default = (code.is_some() && code != Some(KEY_TAB)) || nav_captured;
     if code.is_none()
         && matches!(source, KeyboardSource::Canvas)
         && pressed

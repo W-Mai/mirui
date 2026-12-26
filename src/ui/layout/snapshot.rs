@@ -29,8 +29,9 @@ const fn dim_word(dim: Dimension) -> u64 {
     match dim {
         Dimension::Auto => 0,
         Dimension::Content => 1,
-        Dimension::Px(v) => 2 | ((v.to_bits() as u32 as u64) << 2),
-        Dimension::Percent(v) => 3 | ((v.to_bits() as u32 as u64) << 2),
+        Dimension::Px(v) => 2 | ((v.to_bits() as u32 as u64) << 3),
+        Dimension::Percent(v) => 3 | ((v.to_bits() as u32 as u64) << 3),
+        Dimension::Em(v) => 4 | ((v.to_bits() as u32 as u64) << 3),
     }
 }
 
@@ -841,9 +842,11 @@ pub(crate) trait StyleLookup {
 /// Fast zero-allocation effective `LayoutStyle` reader backed directly by `World` storages.
 #[derive(Clone, Copy)]
 pub(crate) struct LayoutStyleReader<'w> {
+    world: &'w World,
     styles: Option<&'w SparseSet<Style>>,
     follow_bounds: Option<(&'w SparseSet<FollowBounds>, &'w SparseSet<FollowState>)>,
     safe_area: Option<(&'w SparseSet<RespectSafeArea>, SafeAreaInsets)>,
+    view_overrides: &'w [crate::ui::view::LayoutStyleHook],
 }
 
 impl<'w> LayoutStyleReader<'w> {
@@ -865,10 +868,17 @@ impl<'w> LayoutStyleReader<'w> {
                     .resource::<SafeAreaSignal>()
                     .map(|sig| (rsa, sig.get_untracked()))
             });
+        let view_overrides = world
+            .resource::<crate::ui::view::ViewRegistry>()
+            .map_or(&[][..], |registry| {
+                registry.active_layout_style_hooks(world)
+            });
         Self {
+            world,
             styles,
             follow_bounds,
             safe_area,
+            view_overrides,
         }
     }
 
@@ -877,7 +887,11 @@ impl<'w> LayoutStyleReader<'w> {
         let Some(style) = self.styles.and_then(|s| s.get(entity)) else {
             return ResolvedStyle::Ref(&DEFAULT_LAYOUT_STYLE);
         };
-        if self.follow_bounds.is_none() && self.safe_area.is_none() {
+        if self.follow_bounds.is_none()
+            && self.safe_area.is_none()
+            && self.view_overrides.is_empty()
+            && !style.layout.has_em()
+        {
             return ResolvedStyle::Ref(&style.layout);
         }
         self.style_with_overrides(entity, &style.layout)
@@ -889,7 +903,11 @@ impl<'w> LayoutStyleReader<'w> {
         entity: Entity,
         authored: &'w LayoutStyle,
     ) -> ResolvedStyle<'w> {
-        if self.follow_bounds.is_none() && self.safe_area.is_none() {
+        if self.follow_bounds.is_none()
+            && self.safe_area.is_none()
+            && self.view_overrides.is_empty()
+            && !authored.has_em()
+        {
             return ResolvedStyle::Ref(authored);
         }
         self.style_with_overrides(entity, authored)
@@ -906,6 +924,7 @@ impl<'w> LayoutStyleReader<'w> {
 
     #[cold]
     fn style_with_overrides(&self, entity: Entity, authored: &'w LayoutStyle) -> ResolvedStyle<'w> {
+        let has_em = authored.has_em();
         let follow = self
             .follow_bounds
             .filter(|(fb, _)| fb.contains(entity))
@@ -913,12 +932,31 @@ impl<'w> LayoutStyleReader<'w> {
         let safe = self
             .safe_area
             .and_then(|(rsa, insets)| rsa.get(entity).copied().map(|policy| (policy, insets)));
-        if follow.is_none() && safe.is_none() {
+        let has_view_override = !self.view_overrides.is_empty()
+            && self
+                .view_overrides
+                .iter()
+                .any(|hook| self.world.has_type_ref(entity, &hook.component));
+        if !has_em && follow.is_none() && safe.is_none() && !has_view_override {
             return ResolvedStyle::Ref(authored);
         }
         let mut layout = *authored;
+        if has_em {
+            let fallback = Style::default();
+            let style = self.styles.and_then(|s| s.get(entity)).unwrap_or(&fallback);
+            let lh =
+                crate::ui::render_system::resolve_inherited_line_height(self.world, entity, style);
+            layout.resolve_em(lh);
+        }
         if let Some(state) = follow {
             crate::ui::widgets::follow_bounds::apply_follow_state(state, &mut layout);
+        }
+        if has_view_override {
+            for hook in self.view_overrides {
+                if self.world.has_type_ref(entity, &hook.component) {
+                    (hook.apply)(self.world, entity, &mut layout);
+                }
+            }
         }
         if let Some((policy, insets)) = safe {
             if policy.top {
@@ -960,7 +998,7 @@ fn safe_area_padding(authored: Dimension, inset: Fixed, mode: SafeAreaMode) -> D
             SafeAreaMode::Additive => Dimension::Px(value + inset),
         },
         Dimension::Auto | Dimension::Content => Dimension::Px(inset),
-        Dimension::Percent(_) => authored,
+        Dimension::Percent(_) | Dimension::Em(_) => authored,
     }
 }
 

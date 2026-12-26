@@ -33,6 +33,7 @@ macro_rules! catalog {
         $visit!(drop_shadow::glow_view_declaration().using(drop_shadow::glow_view));
         $visit!(icon::view_declaration().using(icon::view));
         $visit!(canvas::view_declaration());
+        $visit!(help_bar::view_declaration().using(help_bar::view));
     };
 }
 

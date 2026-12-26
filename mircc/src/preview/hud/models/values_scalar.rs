@@ -331,15 +331,16 @@ pub(super) fn try_build_scalar_row(
             raw_bits,
             formatted,
         } => {
-            const KINDS: [DimensionKind; 4] = [
+            const KINDS: [DimensionKind; 5] = [
                 DimensionKind::Px,
                 DimensionKind::Percent,
                 DimensionKind::Auto,
                 DimensionKind::Content,
+                DimensionKind::Em,
             ];
             let pos = KINDS.iter().position(|k| k == kind).unwrap_or(0);
-            let prev_k = KINDS[(pos + 3) % 4];
-            let next_k = KINDS[(pos + 1) % 4];
+            let prev_k = KINDS[(pos + 4) % 5];
+            let next_k = KINDS[(pos + 1) % 5];
             let nz_bits = if *raw_bits == 0 {
                 Fixed::from_int(16).to_bits()
             } else {
@@ -347,10 +348,10 @@ pub(super) fn try_build_scalar_row(
             };
             let bits_for = |k: DimensionKind| match k {
                 DimensionKind::Auto | DimensionKind::Content => 0,
-                DimensionKind::Px | DimensionKind::Percent => nz_bits,
+                DimensionKind::Px | DimensionKind::Percent | DimensionKind::Em => nz_bits,
             };
             let primary_op = match kind {
-                DimensionKind::Px | DimensionKind::Percent => {
+                DimensionKind::Px | DimensionKind::Percent | DimensionKind::Em => {
                     let num_str = format!("{:.2}", Fixed::from_bits(*raw_bits).to_f32());
                     RowTapOp::Inline(InlineEditSession {
                         row_key: row_key.to_string(),

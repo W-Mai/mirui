@@ -69,6 +69,7 @@ impl Animatable for Dimension {
         match (from, to) {
             (Self::Px(a), Self::Px(b)) => Self::Px(Fixed::lerp(a, b, t)),
             (Self::Percent(a), Self::Percent(b)) => Self::Percent(Fixed::lerp(a, b, t)),
+            (Self::Em(a), Self::Em(b)) => Self::Em(Fixed::lerp(a, b, t)),
             _ => to,
         }
     }
@@ -76,7 +77,9 @@ impl Animatable for Dimension {
     fn can_interpolate(from: Self, to: Self) -> bool {
         matches!(
             (from, to),
-            (Self::Px(_), Self::Px(_)) | (Self::Percent(_), Self::Percent(_))
+            (Self::Px(_), Self::Px(_))
+                | (Self::Percent(_), Self::Percent(_))
+                | (Self::Em(_), Self::Em(_))
         )
     }
 }

@@ -87,6 +87,7 @@ event_table! {
     DragEnded => Notification on ["Slider"],
     Key => Notification,
     SingleTap => Notification,
+    KeymapTriggered => Notification,
 }
 
 /// Resolves the native spelling of a built-in event. `SingleTap` and `DoubleTap`

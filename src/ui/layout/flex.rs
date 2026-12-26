@@ -93,6 +93,7 @@ pub(super) fn fixed_box_leaf_style_eligible(next_style: &LayoutStyle) -> bool {
         && next_style.max_width != Dimension::Content
         && next_style.min_height != Dimension::Content
         && next_style.max_height != Dimension::Content
+        && !next_style.has_em()
 }
 
 pub(super) fn compute_fixed_box_leaf_rect(
@@ -761,7 +762,7 @@ pub(super) fn static_min_bound(min: Dimension, measured: Option<Fixed>) -> Fixed
     match min {
         Dimension::Px(v) => v.max(Fixed::ZERO),
         Dimension::Content => measured.unwrap_or(Fixed::ZERO).max(Fixed::ZERO),
-        Dimension::Auto | Dimension::Percent(_) => Fixed::ZERO,
+        Dimension::Auto | Dimension::Percent(_) | Dimension::Em(_) => Fixed::ZERO,
     }
 }
 
@@ -774,13 +775,13 @@ pub(super) fn static_child_extent(
     let base = match dim {
         Dimension::Px(v) => v,
         Dimension::Auto | Dimension::Content => measured.unwrap_or(Fixed::ZERO),
-        Dimension::Percent(_) => Fixed::ZERO,
+        Dimension::Percent(_) | Dimension::Em(_) => Fixed::ZERO,
     };
     let min_v = static_min_bound(min, measured);
     let max_v = match max {
         Dimension::Px(v) => Some(v.max(min_v)),
         Dimension::Content => measured.map(|v| v.max(min_v)),
-        Dimension::Auto | Dimension::Percent(_) => None,
+        Dimension::Auto | Dimension::Percent(_) | Dimension::Em(_) => None,
     };
     base.min(max_v.unwrap_or(Fixed::MAX)).max(min_v)
 }
@@ -1438,7 +1439,7 @@ fn natural_cross_size(child: &LayoutNode, axis: FlexAxis) -> Fixed {
         )
     };
     let mut natural = match dimension {
-        Dimension::Auto | Dimension::Content => measured.unwrap_or(Fixed::ZERO),
+        Dimension::Auto | Dimension::Content | Dimension::Em(_) => measured.unwrap_or(Fixed::ZERO),
         Dimension::Px(_) | Dimension::Percent(_) => {
             dimension.resolve(axis.cross_size).unwrap_or(Fixed::ZERO)
         }
@@ -2044,7 +2045,7 @@ fn resolve_constraint(
     intrinsic: Option<Fixed>,
 ) -> Option<Fixed> {
     match dimension {
-        Dimension::Auto => None,
+        Dimension::Auto | Dimension::Em(_) => None,
         Dimension::Content => intrinsic,
         Dimension::Px(_) | Dimension::Percent(_) => dimension.resolve(parent),
     }
@@ -2057,7 +2058,7 @@ pub(super) fn resolve_dimension(
 ) -> Option<Fixed> {
     match dimension {
         Dimension::Content => Some(intrinsic.unwrap_or(Fixed::ZERO)),
-        Dimension::Auto => intrinsic,
+        Dimension::Auto | Dimension::Em(_) => intrinsic,
         Dimension::Px(_) | Dimension::Percent(_) => dimension.resolve(parent),
     }
 }

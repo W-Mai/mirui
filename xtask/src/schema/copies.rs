@@ -586,10 +586,20 @@ fn audit_string_forms(root: &Path, findings: &mut Vec<String>) -> AuditResult<()
     let known: BTreeSet<_> = ParagraphKey::ALL
         .iter()
         .map(|key| key.method().to_owned())
+        .chain(
+            super::catalog::NON_SCHEMA_STYLE_FIELDS
+                .iter()
+                .filter(|&&(ty, _, _)| ty == "ParagraphStyle")
+                .map(|&(_, field, _)| format!("with_{field}")),
+        )
         .collect();
-    if modifiers != known {
+    let expected: BTreeSet<_> = ParagraphKey::ALL
+        .iter()
+        .map(|key| key.method().to_owned())
+        .collect();
+    if !expected.is_subset(&modifiers) || !modifiers.is_subset(&known) {
         findings.push(format!(
-            "`ParagraphStyle` modifiers differ from `ParagraphKey`. Core {modifiers:?}, schema {known:?}."
+            "`ParagraphStyle` modifiers differ from `ParagraphKey`. Core {modifiers:?}, schema {expected:?}."
         ));
     }
     let resolved: BTreeSet<_> = constructors

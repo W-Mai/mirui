@@ -10,12 +10,27 @@ use crate::ui::widgets::Placeholder;
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) struct TextEditingLayoutHandle(pub crate::text::TextLayoutHandle);
 
-/// Clear space kept inside an input whose padding is not written, so that
-/// the text never touches the border.
-const LEAST_INSET: i32 = 2;
-/// The padding above and below a line that sizes an input with no height of
-/// its own; the line itself stays centred in what the height leaves.
-pub(crate) const AUTO_HEIGHT_PADDING: i32 = 6;
+/// Clear space kept inside an input whose padding is not written, scaled from
+/// the active font's `line_height` (2px for GUI fonts >= 8px; 0 for 1-row TUI cells).
+pub(crate) fn least_inset(line_height: Fixed) -> Fixed {
+    let lh = line_height.to_int();
+    if lh >= 8 {
+        Fixed::from_int(2)
+    } else {
+        Fixed::from_int((lh / 4).clamp(0, 2))
+    }
+}
+
+/// Padding above and below a line that sizes an input with no explicit height,
+/// scaled from `line_height` (6px for GUI fonts >= 8px; 0 for 1-row TUI cells).
+pub(crate) fn auto_height_padding(line_height: Fixed) -> Fixed {
+    let lh = line_height.to_int();
+    if lh >= 8 {
+        Fixed::from_int(6)
+    } else {
+        Fixed::from_int((lh * 3 / 4).clamp(0, 6))
+    }
+}
 
 /// How the text sits in the box the padding leaves.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -44,13 +59,22 @@ pub(crate) fn input_content_rect(
     padding: Padding,
     align: LineAlign,
 ) -> Rect {
-    input_content_rect_with_border(rect, Fixed::ZERO, radius, content_height, padding, align)
+    input_content_rect_for_line(
+        rect,
+        Fixed::ZERO,
+        radius,
+        content_height,
+        content_height,
+        padding,
+        align,
+    )
 }
 
-pub(crate) fn input_content_rect_with_border(
+pub(crate) fn input_content_rect_for_line(
     rect: Rect,
     border_inset: Fixed,
     radius: Fixed,
+    line_height: Fixed,
     content_height: Fixed,
     padding: Padding,
     align: LineAlign,
@@ -58,13 +82,17 @@ pub(crate) fn input_content_rect_with_border(
     let bw = border_inset.max(Fixed::ZERO);
     let pad_rect = rect.inset_uniform(bw);
     let inner_radius = (radius - bw).max(Fixed::ZERO);
-    let least = Fixed::from_int(LEAST_INSET);
+    let least = least_inset(line_height);
     let corner = (inner_radius * 3 / 5)
         .round()
         .max(least)
         .min(pad_rect.w / Fixed::from_int(2));
     let side = |value: Dimension, of: Fixed, default: Fixed| {
-        value.resolve(of).unwrap_or(default).max(Fixed::ZERO)
+        value
+            .resolve_em(line_height)
+            .resolve(of)
+            .unwrap_or(default)
+            .max(Fixed::ZERO)
     };
     let left = bw + side(padding.left, rect.w, corner);
     let right = bw + side(padding.right, rect.w, corner);
@@ -150,10 +178,13 @@ pub(super) fn apply_input_intrinsic(
     };
     let ppem = font.ppem_for(typography.font_size);
     let rows = i32::from(input.lines.max(1));
-    let line = font.metrics(ppem).line_height * rows;
+    let line_height = font.metrics(ppem).line_height;
+    let line = line_height * rows;
+    let auto_pad = auto_height_padding(line_height);
     let pad = |side: Dimension| match side {
         Dimension::Px(value) => value.max(Fixed::ZERO),
-        _ => Fixed::from_int(AUTO_HEIGHT_PADDING),
+        Dimension::Em(em) => (em * line_height).max(Fixed::ZERO),
+        _ => auto_pad,
     };
     let bw2 = style.border_inset() * Fixed::from_int(2);
     node.set_intrinsic_height(
@@ -239,10 +270,11 @@ fn with_layout_request<R>(
         .get::<crate::ui::widgets::TextInput>(entity)
         .map_or(1, |input| input.lines.max(1));
     let field = Field {
-        content: input_content_rect_with_border(
+        content: input_content_rect_for_line(
             rect,
             style.border_inset(),
             style.border_radius,
+            metrics.line_height,
             metrics.line_height * i32::from(rows),
             style.layout.padding,
             if rows > 1 {

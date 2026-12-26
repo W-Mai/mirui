@@ -6,6 +6,8 @@ mod constrained_input;
 mod event_authoring;
 mod event_callback_authoring;
 mod event_tests;
+mod keyboard_focus;
+mod keymap_help_em;
 mod lazy_list_events;
 mod multi_tap_allocations;
 mod on_handler_return;

@@ -113,7 +113,12 @@ impl<
     }
 }
 
-#[crate::view(component = Checkbox, name = "Checkbox", priority = 40, input = checkbox_tap::callback())]
+#[crate::view(
+    component = Checkbox,
+    name = "Checkbox",
+    priority = 40,
+    input = (checkbox_tap::callback(), checkbox_key::callback())
+)]
 fn checkbox_render(cb: component!(), theme: res!(crate::ui::Theme), paint: paint!()) {
     let state = paint.state();
     let color = if cb.checked {
@@ -145,6 +150,41 @@ fn checkbox_tap(
     let checked = !checkbox.checked;
     commands.set::<crate::ui::property::prop::CheckboxChecked>(node, checked);
     commands.emit(node, Toggled { now: checked });
+    true
+}
+
+#[crate::event]
+fn checkbox_key(
+    node: entity!(),
+    event: event!(crate::input::event::input::Key),
+    checkboxes: query!(Checkbox),
+    commands: commands!(),
+) -> bool {
+    let Some(checkbox) = checkboxes.get(node) else {
+        return false;
+    };
+    let mods = event.modifiers.unwrap_or_default();
+    if mods.control || mods.alt || mods.meta {
+        return false;
+    }
+    let activate = event.code == crate::input::event::input::KEY_RETURN
+        || event.code == u32::from(b' ')
+        || matches!(
+            event.physical,
+            Some(
+                crate::input::event::input::PhysicalKey::Enter
+                    | crate::input::event::input::PhysicalKey::NumpadEnter
+                    | crate::input::event::input::PhysicalKey::Space
+            )
+        );
+    if !activate {
+        return false;
+    }
+    if event.pressed {
+        let checked = !checkbox.checked;
+        commands.set::<crate::ui::property::prop::CheckboxChecked>(node, checked);
+        commands.emit(node, Toggled { now: checked });
+    }
     true
 }
 

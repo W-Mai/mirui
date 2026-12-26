@@ -221,6 +221,11 @@ impl<'a> ReadCx<'a> {
                             format!("{}%", Fixed::from_bits(payload)),
                         ),
                         3 => (DimensionKind::Content, 0, String::from("Content")),
+                        4 => (
+                            DimensionKind::Em,
+                            payload,
+                            format!("{}em", Fixed::from_bits(payload)),
+                        ),
                         _ => (DimensionKind::Auto, 0, String::from("Auto")),
                     };
                     (

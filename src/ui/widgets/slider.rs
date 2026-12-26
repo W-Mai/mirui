@@ -176,7 +176,7 @@ fn knob_center_offset(ratio: Fixed, track_w: Fixed, thumb_size: Fixed) -> Fixed 
     name = "Slider",
     priority = 60,
     attach = slider_attach::callback(),
-    input = (slider_tap::callback(), slider_drag::callback(), slider_start::callback(), slider_end::callback(), slider_cancel::callback())
+    input = (slider_tap::callback(), slider_drag::callback(), slider_start::callback(), slider_end::callback(), slider_cancel::callback(), slider_key::callback())
 )]
 fn slider_render(component: component!(), paint: paint!(), theme: res!(crate::ui::Theme)) {
     let rect = paint.padding_rect();
@@ -320,6 +320,49 @@ fn slider_cancel(node: entity!(), _input: event!(DragCancel), commands: commands
 #[crate::event]
 fn slider_attach(entity: entity!(), commands: commands!()) {
     commands.insert(entity, crate::input::event::scroll::TouchAction::PanY);
+}
+
+#[crate::event]
+fn slider_key(
+    node: entity!(),
+    event: event!(crate::input::event::input::Key),
+    sliders: query!(Slider),
+    commands: commands!(),
+) -> bool {
+    use crate::input::event::input::{KEY_END, KEY_HOME, KEY_LEFT, KEY_RIGHT, PhysicalKey};
+
+    let Some(slider) = sliders.get(node) else {
+        return false;
+    };
+    let mods = event.modifiers.unwrap_or_default();
+    if mods.control || mods.alt || mods.meta {
+        return false;
+    }
+    let span = slider.max - slider.min;
+    let fine = if mods.shift { 100 } else { 20 };
+    let step = span / Fixed::from_int(fine);
+    let page = span / Fixed::from_int(10);
+    let next = match (event.physical, event.code) {
+        (Some(PhysicalKey::ArrowLeft), _) | (_, KEY_LEFT) => Some(slider.value - step),
+        (Some(PhysicalKey::ArrowRight), _) | (_, KEY_RIGHT) => Some(slider.value + step),
+        (Some(PhysicalKey::PageDown), _) => Some(slider.value - page),
+        (Some(PhysicalKey::PageUp), _) => Some(slider.value + page),
+        (Some(PhysicalKey::Home), _) | (_, KEY_HOME) => Some(slider.min),
+        (Some(PhysicalKey::End), _) | (_, KEY_END) => Some(slider.max),
+        _ => None,
+    };
+    let Some(target) = next else {
+        return false;
+    };
+    if event.pressed {
+        let clamped = Slider::clamp_value(target, slider.min, slider.max);
+        let old = slider.value;
+        commands.set::<crate::ui::property::prop::SliderValue>(node, clamped);
+        if clamped != old {
+            commands.emit(node, ValueChanged { new: clamped, old });
+        }
+    }
+    true
 }
 
 fn apply_leaf_intrinsic(

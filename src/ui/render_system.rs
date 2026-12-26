@@ -51,7 +51,7 @@ use damage::{resolve_widget_state, visual_bounds};
 pub use layout_snapshot::try_update_layout;
 pub(crate) use layout_snapshot::{
     LayoutSnapshot, display_pixel_aspect, prepare_input_geometry, resolve_inherited_line_height,
-    write_computed_rects_subtree,
+    resolve_padding_line_height, write_computed_rects_subtree,
 };
 #[cfg(test)]
 use layout_snapshot::{LayoutTreeChanges, refresh_layout_tree, refresh_stable_layout_tree};

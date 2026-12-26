@@ -71,6 +71,7 @@ pub enum ColorToken {
     Error,
     Outline,
     Shadow,
+    Focus,
     Custom(ColorTokenKey),
 }
 
@@ -116,6 +117,7 @@ impl From<mirui_schema::color::ColorTokenId> for ColorToken {
             Wire::Error => Self::Error,
             Wire::Outline => Self::Outline,
             Wire::Shadow => Self::Shadow,
+            Wire::Focus => Self::Focus,
         }
     }
 }
@@ -140,6 +142,7 @@ impl TryFrom<ColorToken> for mirui_schema::color::ColorTokenId {
             ColorToken::Error => Ok(Self::Error),
             ColorToken::Outline => Ok(Self::Outline),
             ColorToken::Shadow => Ok(Self::Shadow),
+            ColorToken::Focus => Ok(Self::Focus),
             ColorToken::Custom(_) => Err(()),
         }
     }
@@ -331,7 +334,37 @@ pub struct Theme {
     error: Color,
     outline: Color,
     shadow: Color,
+    focus: Color,
     extras: BTreeMap<ColorTokenKey, Color>,
+}
+
+/// Canonical 16-colour VGA/ANSI reference palette shared by [`Theme::ansi16`] and
+/// TUI ANSI-16 colour quantization so `Theme::ansi16()` tokens round-trip with
+/// zero quantization drift.
+#[cfg_attr(not(test), allow(dead_code))]
+pub(crate) const ANSI16_PALETTE: [(u8, u8, u8); 16] = [
+    (0, 0, 0),       // 0 Black
+    (170, 0, 0),     // 1 Red
+    (0, 170, 0),     // 2 Green
+    (170, 85, 0),    // 3 Yellow (Brown)
+    (0, 0, 170),     // 4 Blue
+    (170, 0, 170),   // 5 Magenta
+    (0, 170, 170),   // 6 Cyan
+    (170, 170, 170), // 7 White (Light Gray)
+    (85, 85, 85),    // 8 Bright Black (Dark Gray)
+    (255, 85, 85),   // 9 Bright Red
+    (85, 255, 85),   // 10 Bright Green
+    (255, 255, 85),  // 11 Bright Yellow
+    (85, 85, 255),   // 12 Bright Blue
+    (255, 85, 255),  // 13 Bright Magenta
+    (85, 255, 255),  // 14 Bright Cyan
+    (255, 255, 255), // 15 Bright White
+];
+
+#[inline]
+const fn ansi16_color(idx: usize) -> Color {
+    let (r, g, b) = ANSI16_PALETTE[idx];
+    Color::rgb(r, g, b)
 }
 
 impl Theme {
@@ -352,6 +385,7 @@ impl Theme {
             error: Color::rgb(220, 80, 80),
             outline: Color::rgb(80, 80, 100),
             shadow: Color::rgb(0, 0, 0),
+            focus: Color::rgb(120, 195, 255),
             extras: BTreeMap::new(),
         }
     }
@@ -373,6 +407,59 @@ impl Theme {
             error: Color::rgb(200, 60, 60),
             outline: Color::rgb(180, 180, 200),
             shadow: Color::rgb(60, 60, 80),
+            focus: Color::rgb(0, 120, 235),
+            extras: BTreeMap::new(),
+        }
+    }
+
+    const fn monochrome_const() -> Self {
+        Self {
+            info: ThemeInfo::new(
+                "monochrome",
+                "Monochrome",
+                "High-contrast monochrome palette for 1-bit displays and NO_COLOR terminals",
+            ),
+            primary: Color::rgb(255, 255, 255),
+            on_primary: Color::rgb(0, 0, 0),
+            secondary: Color::rgb(200, 200, 200),
+            on_secondary: Color::rgb(0, 0, 0),
+            tertiary: Color::rgb(170, 170, 170),
+            on_tertiary: Color::rgb(0, 0, 0),
+            surface: Color::rgb(0, 0, 0),
+            on_surface: Color::rgb(255, 255, 255),
+            surface_variant: Color::rgb(32, 32, 32),
+            on_surface_variant: Color::rgb(192, 192, 192),
+            success: Color::rgb(255, 255, 255),
+            error: Color::rgb(255, 255, 255),
+            outline: Color::rgb(192, 192, 192),
+            shadow: Color::rgb(0, 0, 0),
+            focus: Color::rgb(255, 255, 255),
+            extras: BTreeMap::new(),
+        }
+    }
+
+    const fn ansi16_const() -> Self {
+        Self {
+            info: ThemeInfo::new(
+                "ansi16",
+                "ANSI 16",
+                "Canonical 16-color palette for basic terminals and 4-bit displays",
+            ),
+            primary: ansi16_color(12),           // Bright Blue
+            on_primary: ansi16_color(15),        // Bright White
+            secondary: ansi16_color(6),          // Cyan
+            on_secondary: ansi16_color(0),       // Black
+            tertiary: ansi16_color(5),           // Magenta
+            on_tertiary: ansi16_color(15),       // Bright White
+            surface: ansi16_color(0),            // Black
+            on_surface: ansi16_color(15),        // Bright White
+            surface_variant: ansi16_color(8),    // Bright Black (Dark Gray)
+            on_surface_variant: ansi16_color(7), // White (Light Gray)
+            success: ansi16_color(2),            // Green
+            error: ansi16_color(9),              // Bright Red
+            outline: ansi16_color(7),            // White (Light Gray)
+            shadow: ansi16_color(0),             // Black
+            focus: ansi16_color(14),             // Bright Cyan
             extras: BTreeMap::new(),
         }
     }
@@ -387,6 +474,16 @@ impl Theme {
 
     pub fn light() -> Self {
         Self::light_const()
+    }
+
+    /// High-contrast monochrome palette for 1-bit OLEDs, e-ink panels, and `NO_COLOR` terminals.
+    pub fn monochrome() -> Self {
+        Self::monochrome_const()
+    }
+
+    /// Canonical 16-color ANSI palette with zero quantization drift on basic terminals and 4-bit displays.
+    pub fn ansi16() -> Self {
+        Self::ansi16_const()
     }
 
     pub fn resolve(&self, token: ColorToken) -> Color {
@@ -405,6 +502,7 @@ impl Theme {
             ColorToken::Error => self.error,
             ColorToken::Outline => self.outline,
             ColorToken::Shadow => self.shadow,
+            ColorToken::Focus => self.focus,
             ColorToken::Custom(key) => self
                 .extras
                 .get(&key)
@@ -495,6 +593,7 @@ impl Theme {
             ColorToken::Error => self.error = color,
             ColorToken::Outline => self.outline = color,
             ColorToken::Shadow => self.shadow = color,
+            ColorToken::Focus => self.focus = color,
             ColorToken::Custom(key) => {
                 self.extras.insert(key, color);
             }

@@ -61,6 +61,14 @@ pub(crate) fn resolve_inherited_line_height(world: &World, entity: Entity, style
     lh.max(Fixed::ONE)
 }
 
+pub(crate) fn resolve_padding_line_height(world: &World, entity: Entity, style: &Style) -> Fixed {
+    if style.layout.padding.has_em() {
+        resolve_inherited_line_height(world, entity, style)
+    } else {
+        Fixed::ONE
+    }
+}
+
 fn world_has_font_metric_leaf(world: &World) -> bool {
     use core::any::TypeId;
     world.has_any_by_id(TypeId::of::<ui::widgets::Text>())
@@ -69,6 +77,9 @@ fn world_has_font_metric_leaf(world: &World) -> bool {
         || world
             .resource::<ViewRegistry>()
             .is_some_and(|registry| registry.has_font_metric_leaf_in(world))
+        || world
+            .storage::<Style>()
+            .is_some_and(|styles| styles.iter().any(|(_, style)| style.layout.has_em()))
 }
 
 fn apply_leaf_intrinsics(
@@ -882,6 +893,7 @@ pub(super) fn try_update_local_leaf_geometry(
                 return Ok(false);
             };
             if style.clip_children
+                || style.layout.has_em()
                 || world
                     .get::<Children>(entity)
                     .is_some_and(|children| !children.0.is_empty())
@@ -928,8 +940,12 @@ pub(super) fn try_update_local_leaf_geometry(
                     let Some(old_measure) = storage.layouts.entry_measure(old_handle) else {
                         return Ok(false);
                     };
-                    let old_padded =
-                        crate::ui::widgets::text::padded_text_intrinsic_size(style, old_measure);
+                    let lh = resolve_padding_line_height(world, entity, style);
+                    let old_padded = crate::ui::widgets::text::padded_text_intrinsic_size(
+                        style,
+                        old_measure,
+                        lh,
+                    );
                     (old_measure, old_padded)
                 } else {
                     let Some(old_handle) = world.get::<TextLayoutHandle>(entity).copied() else {
@@ -945,9 +961,11 @@ pub(super) fn try_update_local_leaf_geometry(
                     if old_layout_measure != old_unconstrained {
                         return Ok(false);
                     }
+                    let lh = resolve_padding_line_height(world, entity, style);
                     let old_padded = crate::ui::widgets::text::padded_text_intrinsic_size(
                         style,
                         old_unconstrained,
+                        lh,
                     );
                     (old_unconstrained, old_padded)
                 };

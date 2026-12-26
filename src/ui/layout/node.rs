@@ -119,6 +119,39 @@ impl LayoutStyle {
         self.shrink = shrink.into();
         self
     }
+
+    #[inline]
+    pub(crate) fn has_em(&self) -> bool {
+        matches!(self.width, Dimension::Em(_))
+            || matches!(self.height, Dimension::Em(_))
+            || matches!(self.min_width, Dimension::Em(_))
+            || matches!(self.max_width, Dimension::Em(_))
+            || matches!(self.min_height, Dimension::Em(_))
+            || matches!(self.max_height, Dimension::Em(_))
+            || matches!(self.left, Dimension::Em(_))
+            || matches!(self.top, Dimension::Em(_))
+            || matches!(self.column_gap, Dimension::Em(_))
+            || matches!(self.row_gap, Dimension::Em(_))
+            || self.padding.has_em()
+    }
+
+    #[inline]
+    pub(crate) fn resolve_em(&mut self, line_height: Fixed) {
+        self.width = self.width.resolve_em(line_height);
+        self.height = self.height.resolve_em(line_height);
+        self.min_width = self.min_width.resolve_em(line_height);
+        self.max_width = self.max_width.resolve_em(line_height);
+        self.min_height = self.min_height.resolve_em(line_height);
+        self.max_height = self.max_height.resolve_em(line_height);
+        self.left = self.left.resolve_em(line_height);
+        self.top = self.top.resolve_em(line_height);
+        self.column_gap = self.column_gap.resolve_em(line_height);
+        self.row_gap = self.row_gap.resolve_em(line_height);
+        self.padding.top = self.padding.top.resolve_em(line_height);
+        self.padding.right = self.padding.right.resolve_em(line_height);
+        self.padding.bottom = self.padding.bottom.resolve_em(line_height);
+        self.padding.left = self.padding.left.resolve_em(line_height);
+    }
 }
 
 #[mirui::native]
@@ -191,6 +224,14 @@ impl Padding {
     /// Vertical (`top`/`bottom`) padding with zero horizontal padding.
     pub fn vertical(v: impl Into<Dimension>) -> Self {
         Self::hv(Dimension::ZERO, v)
+    }
+
+    #[inline]
+    pub(crate) const fn has_em(&self) -> bool {
+        matches!(self.top, Dimension::Em(_))
+            || matches!(self.right, Dimension::Em(_))
+            || matches!(self.bottom, Dimension::Em(_))
+            || matches!(self.left, Dimension::Em(_))
     }
 }
 

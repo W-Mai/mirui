@@ -130,7 +130,12 @@ impl<
     }
 }
 
-#[crate::view(component = TabBar, name = "TabBar", priority = 60, input = tabbar_tap::callback())]
+#[crate::view(
+    component = TabBar,
+    name = "TabBar",
+    priority = 60,
+    input = (tabbar_tap::callback(), tabbar_key::callback())
+)]
 fn tab_bar_render(tb: component!(), theme: res!(crate::ui::Theme), paint: paint!()) {
     if tb.count == 0 {
         return;
@@ -142,13 +147,18 @@ fn tab_bar_render(tb: component!(), theme: res!(crate::ui::Theme), paint: paint!
     }
     let indicator_color = tb.indicator_color.resolve_in(&theme, state);
     let tab_w = rect.w / Fixed::from_int(tb.count as i32);
+    let indicator_h = if rect.h >= Fixed::from_int(4) {
+        tb.indicator_height.min(rect.h)
+    } else {
+        Fixed::ONE.min(rect.h)
+    };
     let indicator_x = rect.x + tb.indicator_offset * tab_w;
-    let indicator_y = rect.y + rect.h - tb.indicator_height;
+    let indicator_y = rect.y + rect.h - indicator_h;
     let indicator_rect = Rect {
         x: indicator_x,
         y: indicator_y,
         w: tab_w,
-        h: tb.indicator_height,
+        h: indicator_h,
     };
     paint.draw(&DrawCommand::Fill {
         area: indicator_rect,
@@ -190,6 +200,48 @@ fn tabbar_tap(
     commands.set::<crate::ui::property::prop::TabBarSelected>(node, idx);
     if old != idx {
         commands.emit(node, SelectionChanged { old, new: idx });
+    }
+    true
+}
+
+#[crate::event]
+fn tabbar_key(
+    node: entity!(),
+    event: event!(crate::input::event::input::Key),
+    tabs: query!(TabBar),
+    commands: commands!(),
+) -> bool {
+    use crate::input::event::input::{KEY_END, KEY_HOME, KEY_LEFT, KEY_RIGHT, PhysicalKey};
+
+    let Some(tab) = tabs.get(node) else {
+        return false;
+    };
+    if tab.count == 0 {
+        return false;
+    }
+    let mods = event.modifiers.unwrap_or_default();
+    if mods.control || mods.alt || mods.meta {
+        return false;
+    }
+    let last = tab.count.saturating_sub(1);
+    let next = match (event.physical, event.code) {
+        (Some(PhysicalKey::ArrowLeft), _) | (_, KEY_LEFT) => Some(tab.selected.saturating_sub(1)),
+        (Some(PhysicalKey::ArrowRight), _) | (_, KEY_RIGHT) => {
+            Some(tab.selected.saturating_add(1).min(last))
+        }
+        (Some(PhysicalKey::Home), _) | (_, KEY_HOME) => Some(0),
+        (Some(PhysicalKey::End), _) | (_, KEY_END) => Some(last),
+        _ => None,
+    };
+    let Some(idx) = next else {
+        return false;
+    };
+    if event.pressed {
+        let old = tab.selected;
+        commands.set::<crate::ui::property::prop::TabBarSelected>(node, idx);
+        if old != idx {
+            commands.emit(node, SelectionChanged { old, new: idx });
+        }
     }
     true
 }

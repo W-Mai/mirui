@@ -20,16 +20,8 @@ pub(super) const INTERNAL_OR_NON_ENCHANT_COMPONENTS: &[(&str, &str)] = &[
     ("EntityTransitions", "Runtime property transition state."),
     ("FillRules", "Gallery fill-rule demo widget."),
     ("FlipCard", "Gallery book-flip page state."),
-    (
-        "FocusScope",
-        "Native focus navigation and modal trap scope.",
-    ),
     ("FpsReadout", "Gallery performance readout."),
     ("Gradient", "Gallery gradient demo widget."),
-    (
-        "InitialFocus",
-        "Native preferred initial focus target marker.",
-    ),
     (
         "InteractionState",
         "Derived input state managed by the framework.",
@@ -56,6 +48,7 @@ pub(super) const INTERNAL_OR_NON_ENCHANT_COMPONENTS: &[(&str, &str)] = &[
         "TextEditing",
         "Native document and selection state managed by TextInput.",
     ),
+    ("TextInputCaret", "Native editor caret and IME descriptor."),
     ("TextPath", "Native path geometry configuration."),
     ("ThemeChoice", "Gallery theme selection state."),
     ("Timer", "Native scheduler registration."),
@@ -160,6 +153,16 @@ pub(super) const NON_SCHEMA_STYLE_FIELDS: &[(&str, &str, &str)] = &[
         "ParagraphStyle",
         "features",
         "Native font feature selection.",
+    ),
+    (
+        "ParagraphStyle",
+        "tab_size",
+        "Native tab-stop width setting.",
+    ),
+    (
+        "ParagraphStyle",
+        "text_style",
+        "Native text emphasis and decoration style.",
     ),
 ];
 

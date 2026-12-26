@@ -240,7 +240,7 @@ impl From<alloc::borrow::Cow<'static, str>> for Placeholder {
 }
 
 use super::text_editing::geometry::{
-    Field, LineAlign, TextEditingLayoutHandle, input_content_rect_with_border, viewport,
+    Field, LineAlign, TextEditingLayoutHandle, input_content_rect_for_line, viewport,
 };
 
 #[crate::view(
@@ -295,10 +295,11 @@ fn text_input_render(
 
     let rows = ti.lines.max(1);
     let field = Field {
-        content: input_content_rect_with_border(
+        content: input_content_rect_for_line(
             rect,
             paint.style().border_inset(),
             paint.style().border_radius,
+            metrics.line_height,
             metrics.line_height * i32::from(rows),
             paint.style().layout.padding,
             if rows > 1 {

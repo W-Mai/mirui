@@ -17,6 +17,7 @@ pub enum ColorTokenId {
     Error,
     Outline,
     Shadow,
+    Focus,
 }
 
 pub const BUILTIN_COLOR_TOKENS: &[(ColorTokenId, &str)] = &[
@@ -34,6 +35,7 @@ pub const BUILTIN_COLOR_TOKENS: &[(ColorTokenId, &str)] = &[
     (ColorTokenId::Error, "Error"),
     (ColorTokenId::Outline, "Outline"),
     (ColorTokenId::Shadow, "Shadow"),
+    (ColorTokenId::Focus, "Focus"),
 ];
 
 impl ColorTokenId {

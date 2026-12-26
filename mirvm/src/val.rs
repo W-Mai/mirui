@@ -121,6 +121,7 @@ pub enum DimKind {
     Content = 1,
     Px = 2,
     Percent = 3,
+    Em = 4,
 }
 
 #[repr(u8)]
@@ -622,12 +623,22 @@ impl Val {
         }
     }
 
+    pub const fn dimension_em(em: Fixed) -> Self {
+        Self {
+            tag: ValTag::Dimension as u8,
+            aux: DimKind::Em as u8,
+            flags: 0,
+            data: em.to_bits() as u32,
+        }
+    }
+
     pub const fn from_dimension(dim: Dimension) -> Self {
         match dim {
             Dimension::Auto => Self::dimension_auto(),
             Dimension::Content => Self::dimension_content(),
             Dimension::Px(px) => Self::dimension_px_fixed(px),
             Dimension::Percent(pct) => Self::dimension_percent(pct),
+            Dimension::Em(em) => Self::dimension_em(em),
         }
     }
 
@@ -980,6 +991,7 @@ impl Val {
                 1 => Ok(Dimension::Content),
                 2 => Ok(Dimension::Px(Fixed::from_bits(self.data as i32))),
                 3 => Ok(Dimension::Percent(Fixed::from_bits(self.data as i32))),
+                4 => Ok(Dimension::Em(Fixed::from_bits(self.data as i32))),
                 _ => Err(VmError::TypeMismatch),
             }
         } else if self.tag == ValTag::I32 as u8 {

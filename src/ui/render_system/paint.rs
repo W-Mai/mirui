@@ -1160,6 +1160,7 @@ fn enter_node_content(
                     }
                     ctx.set_layout_offset(Point::new(offset_x, offset_y));
                     ctx.set_parent_typography(resolved_typography.as_ref());
+                    set_em_line_height_if_needed(world, entity, style, &mut ctx);
                     ctx.set_opacity(effective_opacity);
                     render_views(
                         world,
@@ -1363,6 +1364,7 @@ fn render_after_children_views(
         }
         ctx.set_layout_offset(layout_offset);
         ctx.set_parent_typography(parent_typography);
+        set_em_line_height_if_needed(world, entity, style, &mut ctx);
         ctx.set_opacity(opacity);
         dispatch_after_children_views(world, registry, entity, &mut ctx, requests, preparation)
     } else {
@@ -1372,8 +1374,21 @@ fn render_after_children_views(
         }
         ctx.set_layout_offset(layout_offset);
         ctx.set_parent_typography(parent_typography);
+        set_em_line_height_if_needed(world, entity, style, &mut ctx);
         ctx.set_opacity(opacity);
         dispatch_after_children_views(world, registry, entity, &mut ctx, requests, preparation)
+    }
+}
+
+#[inline]
+fn set_em_line_height_if_needed(
+    world: &World,
+    entity: Entity,
+    style: &Style,
+    ctx: &mut PaintCtx<'_>,
+) {
+    if style.layout.padding.has_em() {
+        ctx.set_line_height(super::resolve_inherited_line_height(world, entity, style));
     }
 }
 
@@ -1560,6 +1575,7 @@ fn render_views_3d(
     }
     ctx.set_layout_offset(layout_offset);
     ctx.set_parent_typography(parent_typography);
+    set_em_line_height_if_needed(world, entity, style, &mut ctx);
     ctx.set_opacity(opacity);
     render_views(
         world,
@@ -1819,6 +1835,7 @@ pub(super) fn draw_output_subtree(
                     ctx.set_workspace(&plan.workspace);
                 }
                 ctx.set_layout_offset(Point::new(offset_x, offset_y));
+                set_em_line_height_if_needed(world, entity, style, &mut ctx);
                 render_views(
                     world,
                     env.registry,

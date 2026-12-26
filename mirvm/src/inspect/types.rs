@@ -83,6 +83,7 @@ pub enum DimensionKind {
     Percent,
     Auto,
     Content,
+    Em,
 }
 
 impl DimensionKind {
@@ -92,6 +93,7 @@ impl DimensionKind {
             Self::Percent => "Percent",
             Self::Auto => "Auto",
             Self::Content => "Content",
+            Self::Em => "Em",
         }
     }
 }

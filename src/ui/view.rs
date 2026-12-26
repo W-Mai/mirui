@@ -73,6 +73,14 @@ pub(crate) struct LeafIntrinsicHook {
     pub(crate) depends_on_font_metrics: bool,
 }
 
+pub(crate) type LayoutStyleFn = fn(&World, Entity, &mut crate::ui::layout::LayoutStyle);
+
+#[derive(Clone, Copy)]
+pub(crate) struct LayoutStyleHook {
+    pub(crate) component: ComponentKey,
+    pub(crate) apply: LayoutStyleFn,
+}
+
 pub(crate) use generated::ViewObservationBindings;
 
 pub(crate) mod generated {
@@ -328,6 +336,7 @@ struct LayoutUpdate {
 struct ViewDefinition {
     layout_update: Option<LayoutUpdate>,
     leaf_intrinsic: Option<(LeafIntrinsicFn, bool)>,
+    layout_style: Option<LayoutStyleFn>,
     source: Option<fn() -> TypeId>,
     setup: Option<fn(&mut World)>,
     // Built-ins precede explicit additions for equal paint priorities.
@@ -383,6 +392,7 @@ impl View {
             definition: ViewDefinition {
                 layout_update: None,
                 leaf_intrinsic: None,
+                layout_style: None,
                 source: None,
                 setup: None,
                 order: usize::MAX,
@@ -537,6 +547,11 @@ impl<Systems> View<Systems> {
         depends_on_font_metrics: bool,
     ) -> Self {
         self.definition.leaf_intrinsic = Some((apply, depends_on_font_metrics));
+        self
+    }
+
+    pub(crate) const fn with_layout_style(mut self, apply: LayoutStyleFn) -> Self {
+        self.definition.layout_style = Some(apply);
         self
     }
     pub(crate) fn has_input_hooks(&self) -> bool {

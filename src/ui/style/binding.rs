@@ -183,10 +183,11 @@ pub(super) fn reconcile_style<W: 'static, S: StyleInput<W>>(
                     }
                 })
         };
+        let line_height = crate::ui::defaults::button_line_height(world, entity);
         defaults.layout.height = next_height;
         button
             .size
-            .apply_layout_defaults(&mut defaults.layout, authored);
+            .apply_layout_defaults(&mut defaults.layout, authored, line_height);
         defaults.layout.height = Dimension::Auto;
         if affected & height != 0 && authored & minimum == 0 {
             fields.min_height = Some(defaults.layout.min_height);
