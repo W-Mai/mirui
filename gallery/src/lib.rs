@@ -262,6 +262,8 @@ register_demos! {
     ("curve_text_compact",   "Curve Text Compact",   "Showcase",    curve_text_compact, source = demo_sources::CURVE_TEXT_COMPACT),
     ("interaction_lab",      "Interaction Lab",      "Showcase",    interaction_lab, source = demo_sources::INTERACTION_LAB),
     ("editor_lab",           "Editor Lab",           "Components",  editor_lab, source = demo_sources::EDITOR_LAB),
+    ("code_editor",          "Code Editor",          "Components",  code_editor, source = demo_sources::CODE_EDITOR, preferred_size = mirui::gallery::demos::code_editor::VIEWPORT),
+    ("code_editor_compact",  "Code Editor Compact",  "Components",  code_editor_compact, source = demo_sources::CODE_EDITOR, preferred_size = mirui::gallery::demos::code_editor_compact::VIEWPORT),
     ("glass_light_toggle",    "Glass Light Toggle",    "Showcase",    glass_light_toggle, source = demo_sources::GLASS_LIGHT_TOGGLE),
     ("pixel_flight",          "Pixel Flight",          "Play",        pixel_flight, source = demo_sources::PIXEL_FLIGHT, preferred_size = mirui_pixel_flight::VIEWPORT),
     ("pixel_flight_compact",  "Pixel Flight Compact",  "Play",        pixel_flight_compact, source = demo_sources::PIXEL_FLIGHT, preferred_size = mirui_pixel_flight::COMPACT_VIEWPORT),

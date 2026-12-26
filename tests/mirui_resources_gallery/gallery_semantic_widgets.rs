@@ -135,6 +135,8 @@ fn themed_gallery_surfaces_do_not_embed_palette_literals() {
         include_str!("../../src/gallery/demos/image_flip.rs"),
         include_str!("../../src/gallery/demos/kinetic_console.rs"),
         include_str!("../../src/gallery/demos/orbit_console.rs"),
+        include_str!("../../src/gallery/demos/code_editor.rs"),
+        include_str!("../../src/gallery/demos/code_editor_compact.rs"),
     ] {
         assert!(!source.contains("bg_color: Color::"));
         assert!(!source.contains("text_color: Color::"));
@@ -198,6 +200,10 @@ fn native_compact_demos_declare_fixed_logical_canvases() {
         (
             "widgets_compact",
             mirui::gallery::demos::widgets_compact::DEMO_SIZE,
+        ),
+        (
+            "code_editor_compact",
+            mirui::gallery::demos::code_editor_compact::DEMO_SIZE,
         ),
     ] {
         assert_eq!(

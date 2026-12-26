@@ -200,6 +200,11 @@ fn registered_demos_render_in_both_themes_across_supported_viewports() {
     compact!(curve_text_compact);
     responsive!(interaction_lab);
     responsive!(editor_lab, [(440, 760)]);
+    responsive!(
+        code_editor,
+        [(320, 568), (480, 320), (640, 400), (1024, 640)]
+    );
+    compact!(code_editor_compact);
     fixed_palette!(page_studio, [(960, 680)]);
     fixed_palette!(nearby, [(360, 480), (640, 480)]);
     responsive!(chord_prompter, [(320, 240), (480, 320), (1024, 640)]);

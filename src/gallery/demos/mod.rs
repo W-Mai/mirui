@@ -8,6 +8,8 @@ pub mod canvas;
 pub mod chord_prompter;
 pub mod clip_path;
 mod clock;
+pub mod code_editor;
+pub mod code_editor_compact;
 mod compact_layout;
 pub mod composite;
 pub mod cover_flow;

@@ -237,6 +237,19 @@ split_demo_sources! {
             "composition.rs",
         ]
     },
+    CODE_EDITOR => {
+        demo: "code_editor",
+        marker: "fn drive_showcase",
+        parts: [
+            "corpus.rs",
+            "piece_table.rs",
+            "font.rs",
+            "state.rs",
+            "script.rs",
+            "composition.rs",
+            "runtime.rs",
+        ]
+    },
     IRIS => {
         demo: "iris",
         marker: "fn blade_swing",
