@@ -1592,7 +1592,6 @@ fn pixel_backends_rotated_projective_styled_glyphs_canvas_stretch_and_scene_bord
 
 #[test]
 fn tui_rounded_overlay_punches_kitty_and_translucent_rounded_blit_renders() {
-    use mirui::render::RendererFactory;
     use mirui::render::command::{CompositeMode, DrawCommand};
     use mirui::render::renderer::{DrawRequest, Renderer};
     use mirui::render::texture::{ColorFormat, Texture};

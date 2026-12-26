@@ -764,6 +764,7 @@ mod catalog {
             TabBar,
             TextInput,
             TextEditing,
+            CodeEditor,
             Image,
             Text,
             StaticGlyphRun,
@@ -797,7 +798,7 @@ mod catalog {
         expected.sort();
         actual.sort();
         assert_eq!(actual, expected);
-        assert_eq!(actual.len(), 34);
+        assert_eq!(actual.len(), 35);
     }
 }
 
