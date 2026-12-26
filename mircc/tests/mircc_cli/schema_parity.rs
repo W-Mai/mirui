@@ -24,7 +24,7 @@ use quote::{format_ident, quote};
 fn schema_preserves_wire_fingerprint() {
     assert_eq!(
         mirui_schema::schema_abi_fingerprint(),
-        0x297a_0f88_7fe4_d092
+        0x1d7c_173f_e9eb_c1b2
     );
 }
 
@@ -167,7 +167,8 @@ fn vm_registers_each_builtin() {
             EventId::ValueChanged => &["SliderValueChanged", "ProgressBarValueChanged"],
             EventId::Toggled => &["SwitchToggled", "CheckboxToggled"],
             EventId::Submitted => &["TextEditingSubmitted"],
-            EventId::TextChanged => &["TextEditingChanged"],
+            EventId::TextChanged => &["TextEditingChanged", "CodeEditorChanged"],
+            EventId::CursorMoved => &["CodeEditorCursorMoved"],
             EventId::SelectionChanged => &["TabBarSelectionChanged", "ListSelectionChanged"],
             EventId::ActiveChanged => &["ListActiveChanged"],
             EventId::Activated => &["ListActivated"],
@@ -437,8 +438,8 @@ fn outline_authoring_works_in_dynamic_modules() {
 fn cross_backend_widgets_compile_and_mount_in_dynamic_modules() {
     use mirui::app::App;
     use mirui::ui::widgets::{
-        Divider, HelpBar, Scrollbar, ScrollbarVisibility, Spinner, SplitPane, Table, TextInput,
-        TreeGuides,
+        CodeEditor, Divider, HelpBar, Scrollbar, ScrollbarVisibility, Spinner, SplitPane, Table,
+        TextInput, TreeGuides,
     };
     use mirvm::{MirvmAppExt, VmRuntime};
 
@@ -473,6 +474,7 @@ fn cross_backend_widgets_compile_and_mount_in_dynamic_modules() {
                         View (width: 40, height: 40)
                     }
                     HelpBar ()
+                    CodeEditor (width: 100, height: 30)
                 }
             }
         }
@@ -493,7 +495,7 @@ fn cross_backend_widgets_compile_and_mount_in_dynamic_modules() {
         .unwrap()
         .0
         .clone();
-    assert_eq!(kids.len(), 8);
+    assert_eq!(kids.len(), 9);
     assert!(app.world.has::<Spinner>(kids[0]));
     assert!(app.world.has::<Divider>(kids[1]));
     assert!(app.world.has::<SplitPane>(kids[2]));
@@ -507,4 +509,5 @@ fn cross_backend_widgets_compile_and_mount_in_dynamic_modules() {
         ScrollbarVisibility::Always
     );
     assert!(app.world.has::<HelpBar>(kids[7]));
+    assert!(app.world.has::<CodeEditor>(kids[8]));
 }

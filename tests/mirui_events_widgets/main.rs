@@ -2,6 +2,7 @@ mirui_test_support::install_tracking_allocator!();
 
 mod border_box_layout;
 mod clipboard_authoring;
+mod code_editor;
 mod constrained_input;
 #[cfg(all(unix, feature = "crossterm"))]
 mod crossterm_pty;

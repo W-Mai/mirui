@@ -59,6 +59,7 @@ pub(crate) struct InputAttach {
     inputs: Option<view_input::SharedInputs>,
     reconcile: Option<fn(&mut World, Entity) -> bool>,
     retire: Option<fn(&mut World, Entity)>,
+    auto_interaction_feedback: bool,
     instances: Rc<AttachedInstances>,
 }
 
@@ -89,6 +90,7 @@ impl InputAttach {
             inputs: view.inputs().cloned(),
             reconcile: view.reconcile(),
             retire: view.retire(),
+            auto_interaction_feedback: view.auto_interaction_feedback(),
             instances: Rc::new(AttachedInstances::default()),
         })
     }
@@ -233,7 +235,9 @@ fn apply_input_attach_plan(world: &mut World, entity: Entity, plan: &[InputAttac
                     if let view_input::InputState::Ready(prepared) = &*inputs.borrow() {
                         if prepared.hooks.iter().any(|hook| hook.gesture) {
                             world.insert(entity, crate::ui::HitTarget);
-                            world.insert(entity, crate::ui::InteractionFeedback);
+                            if hook.auto_interaction_feedback {
+                                world.insert(entity, crate::ui::InteractionFeedback);
+                            }
                         } else if prepared.hooks.iter().any(|hook| hook.hit_target) {
                             world.insert(entity, crate::ui::HitTarget);
                         }

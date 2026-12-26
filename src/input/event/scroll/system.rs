@@ -289,8 +289,13 @@ pub(crate) fn scroll_system_with_target(
             if !resolved {
                 let total_dx = (*x - start_x).abs();
                 let total_dy = (*y - start_y).abs();
+                let dir_threshold = if super::super::default_line_height(world) <= Fixed::ONE {
+                    Fixed::ONE
+                } else {
+                    DIRECTION_THRESHOLD
+                };
 
-                if total_dx < DIRECTION_THRESHOLD && total_dy < DIRECTION_THRESHOLD {
+                if total_dx < dir_threshold && total_dy < dir_threshold {
                     // Not enough movement to determine direction
                     if let Some(state) = world.resource_mut::<ScrollDragState>() {
                         state.last_x = *x;

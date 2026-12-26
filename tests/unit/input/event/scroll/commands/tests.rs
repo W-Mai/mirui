@@ -347,3 +347,48 @@ fn virtual_member_requests_follow_identity_and_reject_replaced_sources_or_provid
     app.render_dirty().unwrap();
     assert_eq!(app.world.get::<ScrollOffset>(list).unwrap().y, 200);
 }
+
+#[test]
+fn keyboard_scroll_respects_scroll_config_keyboard_flag() {
+    use crate::input::event::focus::{Focusable, focus_entity};
+    use crate::input::event::input::{InputEvent, KeyModifiers, PhysicalKey};
+
+    let (mut app, _, container, _) = setup();
+    app.world.insert(container, Focusable);
+    app.step();
+    app.render().unwrap();
+    focus_entity(&mut app.world, container);
+
+    // Default `keyboard: true` scrolls on ArrowDown.
+    app.send_input(InputEvent::Key {
+        code: 0,
+        physical: Some(PhysicalKey::ArrowDown),
+        pressed: true,
+        repeat: Some(false),
+        modifiers: Some(KeyModifiers::default()),
+    });
+    app.step();
+    app.render().unwrap();
+    assert!(app.world.get::<ScrollOffset>(container).unwrap().y > Fixed::ZERO);
+
+    // Disabling `keyboard: false` leaves ArrowDown unhandled by `scroll_key`.
+    app.world.get_mut::<ScrollOffset>(container).unwrap().y = Fixed::ZERO;
+    app.world
+        .get_mut::<ScrollConfig>(container)
+        .unwrap()
+        .keyboard = false;
+    app.step();
+    app.send_input(InputEvent::Key {
+        code: 0,
+        physical: Some(PhysicalKey::ArrowDown),
+        pressed: true,
+        repeat: Some(false),
+        modifiers: Some(KeyModifiers::default()),
+    });
+    app.step();
+    app.render().unwrap();
+    assert_eq!(
+        app.world.get::<ScrollOffset>(container).unwrap().y,
+        Fixed::ZERO
+    );
+}

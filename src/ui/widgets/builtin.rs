@@ -204,3 +204,10 @@ pub fn spawn_tree_guides(world: &mut World, parent: Entity) -> Entity {
         crate::ui::view::attach_component(world, e, crate::ui::widgets::TreeGuides::default());
     })
 }
+
+/// Spawns a `CodeEditor` under `parent`.
+pub fn spawn_code_editor(world: &mut World, parent: Entity) -> Entity {
+    spawn(world, parent, WidgetId::CodeEditor, |world, e| {
+        crate::ui::view::attach_component(world, e, crate::ui::widgets::CodeEditor::default());
+    })
+}

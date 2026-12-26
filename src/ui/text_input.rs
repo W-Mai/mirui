@@ -112,7 +112,6 @@ pub struct TextInputCaret {
 /// Optional live surface-space caret resolver attached by caret-bearing widgets that compute
 /// virtualized caret coordinates directly, decoupling caret anchoring from concrete widgets
 /// and preserving linker DCE.
-#[allow(dead_code)]
 #[derive(Clone, Copy)]
 pub(crate) struct LiveCaretProvider(pub(crate) fn(&World, Entity) -> Option<Rect>);
 

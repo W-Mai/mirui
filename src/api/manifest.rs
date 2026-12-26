@@ -221,6 +221,13 @@ crate::native_manifest! {
         crate::ui::widgets::tree_view::TreeGuides,
         crate::ui::widgets::spinner::Spinner,
         crate::ui::widgets::help_bar::HelpBar,
+        crate::ui::widgets::code_editor::config::LineNumberMode,
+        crate::ui::widgets::code_editor::config::EditorInputMode,
+        crate::ui::widgets::code_editor::config::LineEnding,
+        crate::ui::widgets::code_editor::syntax::SyntaxLanguage,
+        crate::ui::widgets::code_editor::config::Changed,
+        crate::ui::widgets::code_editor::config::CursorMoved,
+        crate::ui::widgets::code_editor::CodeEditor,
         crate::ui::widgets::recipes::ToastTone,
         crate::input::event::keymap::KeymapTriggered,
         crate::ui::layout::node::FlexDirection,
@@ -523,6 +530,7 @@ crate::native_manifest! {
         crate::ui::widgets::canvas::CanvasViewBox,
         crate::ui::widgets::canvas::Default_for_Canvas,
         crate::ui::widgets::help_bar::Default_for_HelpBar,
+        crate::ui::widgets::code_editor::Default_for_CodeEditor,
         crate::ui::widgets::image::Image,
         crate::ui::widgets::image::Image_fields,
         crate::ui::widgets::image::Default_for_Image,
@@ -909,6 +917,8 @@ crate::native_manifest! {
         crate::ui::widgets::tree_view::TreeExpandRequested,
         crate::ui::widgets::tree_view::TreeCollapseRequested,
         crate::input::event::keymap::KeymapTriggered,
+        crate::ui::widgets::code_editor::config::Changed,
+        crate::ui::widgets::code_editor::config::CursorMoved,
     ];
     widgets: [
         crate::ui::widgets::builtin::View,
@@ -938,6 +948,7 @@ crate::native_manifest! {
         crate::ui::widgets::builtin::Table,
         crate::ui::widgets::builtin::HelpBar,
         crate::ui::widgets::builtin::TreeGuides,
+        crate::ui::widgets::builtin::CodeEditor,
     ];
     common_props: [
         crate::ui::widgets::builtin::CommonProps,
@@ -1006,6 +1017,7 @@ crate::native_manifest! {
         crate::ui::widgets::tree_view::TreeNavigation,
         crate::ui::widgets::tree_view::TreeGuides,
         crate::ui::widgets::spinner::Spinner,
+        crate::ui::widgets::code_editor::CodeEditor,
     ];
     models: [
         crate::ui::widgets::text_document::TextDocument,

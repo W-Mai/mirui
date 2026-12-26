@@ -111,6 +111,13 @@ impl WidgetDescriptor {
     pub const fn uses_direct_event_selector(&self) -> bool {
         matches!(self.id, WidgetId::Text | WidgetId::TextInput)
     }
+
+    /// Whether `ui!` constructs the widget through its `::build().<attr>(...).into_component()`
+    /// builder chain rather than direct struct field assignment (`CodeEditor`).
+    #[doc(hidden)]
+    pub const fn uses_builder_init(&self) -> bool {
+        matches!(self.id, WidgetId::CodeEditor)
+    }
 }
 
 pub const RESERVED_LAYOUT_NAMES: &[&str] = &["View", "Row", "Column", "Scroll", "Stack", "Spacer"];
@@ -332,6 +339,13 @@ widget_table! {
         scroll_container: false,
     },
     TreeGuides => {
+        kind: WidgetKind::Component,
+        primary_attr: None,
+        default_style: DefaultStyle::Plain,
+        component_style_fields: &[],
+        scroll_container: false,
+    },
+    CodeEditor => {
         kind: WidgetKind::Component,
         primary_attr: None,
         default_style: DefaultStyle::Plain,

@@ -17,6 +17,7 @@ macro_rules! catalog {
         $visit!(tabbar::view_declaration());
         $visit!(text_input::view_declaration());
         $visit!(text_editing::view_declaration());
+        $visit!(code_editor::view_declaration().using(code_editor::view));
         $visit!(image::view_declaration().using(image::view));
         $visit!(text::view_declaration().using(text::view));
         $visit!(text::static_glyph_run_view_declaration());
@@ -30,7 +31,7 @@ macro_rules! catalog {
         $visit!(follow_bounds::view_declaration().using(follow_bounds::view));
         $visit!(popover::view_declaration().using(popover::view));
         $visit!(split_pane::view_declaration().using(split_pane::view));
-        $visit!(scroll::view_declaration().using(scroll::view));
+        $visit!(scroll::view_declaration().using(scroll::view), CodeEditor);
         $visit!(mirror::view_declaration().using(mirror::view));
         $visit!(temporal_mix::view_declaration().using(temporal_mix::view));
         $visit!(background_blur::view_declaration());

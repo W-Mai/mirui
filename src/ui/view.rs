@@ -365,6 +365,7 @@ struct ViewDefinition {
     data: u64,
     registration_id: Option<u64>,
     component_tracking_ready: bool,
+    auto_interaction_feedback: bool,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -421,6 +422,7 @@ impl View {
                 data: 0,
                 registration_id: None,
                 component_tracking_ready: false,
+                auto_interaction_feedback: true,
             },
             systems: descriptor.systems,
         }
@@ -581,6 +583,17 @@ impl<Systems> View<Systems> {
     pub(crate) fn with_reconcile(mut self, reconcile: fn(&mut World, Entity) -> bool) -> Self {
         self.definition.reconcile = Some(reconcile);
         self
+    }
+
+    /// Opt out of automatic [`crate::ui::InteractionFeedback`] insertion when this View
+    /// registers gesture hooks (e.g. multi-line editors whose canvas should not brighten on hover).
+    pub(crate) fn without_interaction_feedback(mut self) -> Self {
+        self.definition.auto_interaction_feedback = false;
+        self
+    }
+
+    pub(crate) fn auto_interaction_feedback(&self) -> bool {
+        self.definition.auto_interaction_feedback
     }
 
     pub(crate) fn reconcile(&self) -> Option<fn(&mut World, Entity) -> bool> {

@@ -8,6 +8,7 @@ pub mod system;
 mod velocity;
 
 pub use bounds::ScrollBounds;
+pub(crate) use bounds::VirtualScrollMetrics;
 pub use commands::view;
 pub use commands::{ScrollPosition, ScrollTarget};
 pub use components::{ScrollAxis, ScrollConfig, ScrollOffset, TouchAction};

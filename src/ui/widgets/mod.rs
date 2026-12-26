@@ -5,6 +5,7 @@ pub mod button;
 pub mod canvas;
 pub(crate) mod cell_helpers;
 pub mod checkbox;
+pub mod code_editor;
 pub mod divider;
 pub mod drop_shadow;
 pub mod follow_bounds;
@@ -43,6 +44,13 @@ pub use builtin::{Column, Row, Scroll, Spacer, Stack, View};
 pub use button::{Button, ButtonSize};
 pub use canvas::{Canvas, CanvasFit, CanvasOp, CanvasViewBox};
 pub use checkbox::Checkbox;
+pub use code_editor::{
+    Changed as CodeEditorChanged, CodeDiagnostic, CodeEditor, CodeEditorBuilder, CodeEditorCommand,
+    CodeEditorConfig, CodeWrap, CursorMoved as CodeEditorCursorMoved, DiagnosticSeverity,
+    EditorCursor, EditorInputMode, GutterConfig, GutterMark, GutterMarkKind, HighlightKind,
+    HighlightSpan, IndentStyle, LexState, LineEnding, LineNumberMode, SearchQuery, SelectionSet,
+    SyntaxHighlighter, SyntaxLanguage, SyntaxStyle, SyntaxTheme,
+};
 pub use divider::{Divider, DividerOrientation};
 pub use drop_shadow::{DropGlow, DropShadow};
 pub use follow_bounds::FollowBounds;

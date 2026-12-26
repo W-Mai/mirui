@@ -145,6 +145,7 @@ impl MiruiRune {
                     self.translate_authored(
                         authored,
                         entry.span,
+                        desc.is_some_and(WidgetDescriptor::uses_builder_init),
                         &mut translation,
                         &mut custom_transitions,
                         &mut id_lookups,
@@ -244,10 +245,12 @@ impl MiruiRune {
     }
 
     /// Emit the tokens one authored attribute stands for.
+    #[allow(clippy::too_many_arguments)]
     fn translate_authored(
         &self,
         authored: &Authored<'_>,
         span: proc_macro2::Span,
+        uses_builder_init: bool,
         out: &mut Translation,
         custom_transitions: &mut std::collections::BTreeMap<String, miril::anim::TransitionIr>,
         id_lookups: &mut Vec<(syn::Ident, String)>,
@@ -463,6 +466,11 @@ impl MiruiRune {
             }
             Class::LayoutText => out.builder_calls.push(quote! { .text(#value) }),
             Class::Image => out.builder_calls.push(quote! { .image(#value) }),
+            Class::Field if uses_builder_init => {
+                let method = syn::Ident::new(name, span);
+                let shared = compose_input::share(value, &self.props);
+                out.component_fields.push(quote! { .#method(#shared) });
+            }
             Class::Field => out.component_fields.push(field_init()),
             Class::Unknown => {
                 let mut message = format!("unknown widget attribute `{name}`");

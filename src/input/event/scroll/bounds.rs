@@ -1,6 +1,18 @@
 use super::{ScrollConfig, ScrollOffset};
 use crate::ecs::{Entity, World};
-use crate::types::Fixed;
+use crate::types::{Fixed, Rect};
+
+/// Callback returning `(adjusted_viewport, content_width, content_height)` for a virtualized
+/// scroll container.
+pub(crate) type VirtualScrollMetricsFn = fn(&World, Entity, Rect) -> Option<(Rect, Fixed, Fixed)>;
+
+/// Optional virtualized scroll-metrics callback attached by widgets that virtualize their content
+/// and/or inset their scrollable viewport (e.g. pinned gutters), keeping `scroll` decoupled from
+/// concrete widgets and preserving linker DCE.
+#[derive(Clone, Copy)]
+pub(crate) struct VirtualScrollMetrics(pub(crate) VirtualScrollMetricsFn);
+
+impl crate::ecs::Component for VirtualScrollMetrics {}
 
 fn descendant_extent(world: &World, entity: Entity) -> Option<(Fixed, Fixed)> {
     // Layout retains the last rect of a hidden subtree for reuse when it returns.
@@ -85,6 +97,14 @@ pub(crate) fn scroll_bounds(world: &World, entity: Entity) -> Option<ScrollBound
         viewport.h = body_h;
         content_width = table_w;
         content_height = table_h;
+    }
+    if let Some(provider) = world.get::<VirtualScrollMetrics>(entity)
+        && let Some((adjusted_viewport, virtual_w, virtual_h)) =
+            (provider.0)(world, entity, viewport)
+    {
+        viewport = adjusted_viewport;
+        content_width = virtual_w;
+        content_height = virtual_h;
     }
     Some(ScrollBounds {
         viewport_width: viewport.w,

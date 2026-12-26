@@ -279,6 +279,18 @@ impl MiruiRune {
                         (__kind, #(#field_bindings,)*)
                     };
                 });
+            } else if desc.is_some_and(WidgetDescriptor::uses_builder_init) {
+                let setters = &cmd.component_fields;
+                let kind = quote::format_ident!("{var}_kind");
+                inserted.push(kind.clone());
+                tokens.extend(quote! {
+                    let #kind = {
+                        let __c = #comp_name::build() #(#setters)* .into_component();
+                        let __kind = ::mirui::__macro_support::component_type(&__c);
+                        ::mirui::ui::view::insert_component(#world, #var, __c);
+                        __kind
+                    };
+                });
             } else {
                 let comp_fields = &cmd.component_fields;
                 let field_bindings = &cmd.field_bindings;

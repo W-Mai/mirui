@@ -81,7 +81,7 @@ event_table! {
     DragCancel => Notification,
     ScrollStarted => Notification,
     ScrollEnded => Notification,
-    TextChanged => Notification on ["TextEditing"],
+    TextChanged => Notification on ["TextEditing", "CodeEditor"],
     SelectionChanged => Notification on ["TabBar", "TextEditing", "ListSelection"],
     DragStarted => Notification on ["Slider"],
     DragEnded => Notification on ["Slider"],
@@ -100,6 +100,7 @@ event_table! {
     TreeExpandRequested => Notification on ["TreeNavigation"],
     TreeCollapseRequested => Notification on ["TreeNavigation"],
     KeymapTriggered => Notification,
+    CursorMoved => Notification on ["CodeEditor"],
 }
 
 /// Resolves the native spelling of a built-in event. `SingleTap` and `DoubleTap`
