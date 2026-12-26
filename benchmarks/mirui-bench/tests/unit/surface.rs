@@ -255,3 +255,78 @@ fn run_config_banded_and_simple_text_engine_execute_cleanly() {
     let scene = crate::run_benchmark("scene_orbit_cockpit", cfg, false, None, None).unwrap();
     assert_ne!(scene.report.fb_hash, 0);
 }
+
+#[test]
+fn accelerated_rgb565_solid_fill_and_blend_stay_sound_under_miri() {
+    use core::sync::atomic::{AtomicUsize, Ordering};
+    use mirui::render::command::DrawCommand;
+    use mirui::render::renderer::{DrawRequest, Renderer};
+    use mirui::render::texture::{ColorFormat, Texture};
+    use mirui::types::{Color, Fixed, Rect, Transform, Viewport};
+
+    struct PartialDeclineAccel;
+    static BLEND_ROWS: AtomicUsize = AtomicUsize::new(0);
+
+    impl PixelKernelAccelerator for PartialDeclineAccel {
+        fn name(&self) -> &'static str {
+            "miri-partial-decline"
+        }
+
+        fn fill_solid_rgb565(&self, dst: &mut [u16], pixel: u16) {
+            dst.fill(pixel);
+        }
+
+        fn copy_blit_rgb565(&self, dst: &mut [u16], src: &[u16]) {
+            dst.copy_from_slice(src);
+        }
+
+        fn blend_const_alpha_rgb565(&self, _dst: &mut [u16], _src: &[u16], _alpha: u8) {}
+        fn blend_coverage_4bit_rgb565(&self, _dst: &mut [u16], _cov: &[u8], _fg_pixel: u16) {}
+
+        fn blend_solid_rgb565(&self, dst: &mut [u16], fg_pixel: u16, _alpha: u8) -> bool {
+            let row = BLEND_ROWS.fetch_add(1, Ordering::Relaxed);
+            if row == 0 {
+                dst.fill(fg_pixel);
+                true
+            } else {
+                // Exercise the byte-pair fallback path on subsequent rows.
+                false
+            }
+        }
+    }
+
+    static ACCEL: PartialDeclineAccel = PartialDeclineAccel;
+    let target = Texture::owned(8, 4, ColorFormat::RGB565Swapped).unwrap();
+    let mut sw = mirui::render::SwRasterizer::AFFINE
+        .with_quality(SwQuality::CRISP)
+        .renderer(target);
+    sw.viewport = Viewport::new(8, 4, Fixed::ONE);
+    let mut renderer = BenchHybridRenderer::new(sw, BenchPixelEngine::new(Some(&ACCEL)));
+
+    let full = Rect::new(0, 0, 8, 4);
+    let opaque = DrawCommand::Fill {
+        area: full,
+        transform: Transform::IDENTITY,
+        quad: None,
+        color: Color::rgb(20, 40, 80),
+        radius: Fixed::ZERO,
+        opa: 255,
+    };
+    renderer
+        .draw_request(&DrawRequest::new(&opaque, full))
+        .unwrap();
+
+    let translucent = DrawCommand::Fill {
+        area: Rect::new(1, 0, 6, 3),
+        transform: Transform::IDENTITY,
+        quad: None,
+        color: Color::rgba(200, 100, 50, 128),
+        radius: Fixed::ZERO,
+        opa: 255,
+    };
+    renderer
+        .draw_request(&DrawRequest::new(&translucent, full))
+        .unwrap();
+    #[cfg(not(miri))]
+    assert!(BLEND_ROWS.load(Ordering::Relaxed) >= 2);
+}

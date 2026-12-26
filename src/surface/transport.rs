@@ -536,3 +536,7 @@ impl<B, T: PixelTransport<B>, const N: usize> Drop for TransportRing<B, T, N> {
 #[cfg(test)]
 #[path = "../../tests/unit/surface/transport.rs"]
 mod tests;
+
+#[cfg(kani)]
+#[path = "../../proofs/kani/surface/transport.rs"]
+mod kani_proofs;

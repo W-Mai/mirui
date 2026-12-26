@@ -182,3 +182,143 @@ fn proof_solve_scope_apply_matches_layout_absolute_leaf_bit_exact() {
     assert_eq!(fast_tree.node(0).rect, parent_rect);
     assert_eq!(fast_tree.node(1).rect, slow_abs.rect);
 }
+
+struct ThreeNodeStyles {
+    styles: [LayoutStyle; 3],
+}
+
+impl StyleLookup for ThreeNodeStyles {
+    fn style(&self, entity: Entity) -> ResolvedStyle<'_> {
+        ResolvedStyle::Ref(&self.styles[entity.id as usize])
+    }
+}
+
+#[kani::proof]
+#[kani::unwind(3)]
+fn proof_snapshot_tree_parent_of_and_subtree_count_invariants() {
+    let style = LayoutStyle::default();
+    let e0 = Entity {
+        id: 0,
+        generation: 1,
+    };
+    let e1 = Entity {
+        id: 1,
+        generation: 1,
+    };
+    let e2 = Entity {
+        id: 2,
+        generation: 1,
+    };
+    // Toggle between depth-3 (e0 -> [e1 -> [e2]]) and depth-2 (e0 -> [e1, e2]).
+    let nested: bool = kani::any();
+    let mut n0 = SnapshotNode::new(e0, &style);
+    n0.first_child = 1;
+    n0.child_count = if nested { 1 } else { 2 };
+    let mut n1 = SnapshotNode::new(e1, &style);
+    n1.first_child = if nested { 2 } else { 3 };
+    n1.child_count = u16::from(nested);
+    let mut n2 = SnapshotNode::new(e2, &style);
+    n2.first_child = 3;
+
+    let mut tree = ManuallyDrop::new(SnapshotTree::default());
+    tree.nodes.reserve_exact(3);
+    tree.nodes.push(n0);
+    tree.nodes.push(n1);
+    tree.nodes.push(n2);
+
+    assert_eq!(tree.parent_of(0), None);
+    assert_eq!(tree.parent_of(1), Some((0, 0)));
+    assert_eq!(tree.subtree_count(0), 3);
+    assert_eq!(tree.subtree_count(1), 1 + usize::from(nested));
+    assert_eq!(tree.subtree_count(2), 1);
+    if nested {
+        assert_eq!(tree.parent_of(2), Some((1, 0)));
+    } else {
+        assert_eq!(tree.parent_of(2), Some((0, 1)));
+    }
+}
+
+#[kani::proof]
+#[kani::unwind(4)]
+fn proof_solve_fixed_box_snapshot_leaf_matches_flex_bit_exact() {
+    use crate::ui::layout::{AlignItems, FlexDirection, JustifyContent, LayoutFlags, Padding};
+
+    let dir = match kani::any::<u8>() % 3 {
+        0 => FlexDirection::Row,
+        1 => FlexDirection::Column,
+        _ => FlexDirection::Stack,
+    };
+    let justify = match kani::any::<u8>() % 3 {
+        0 => JustifyContent::FlexStart,
+        1 => JustifyContent::Center,
+        _ => JustifyContent::FlexEnd,
+    };
+    let align = match kani::any::<u8>() % 4 {
+        0 => AlignItems::FlexStart,
+        1 => AlignItems::FlexEnd,
+        2 => AlignItems::Center,
+        _ => AlignItems::Stretch,
+    };
+
+    let mut parent_style = LayoutStyle::default();
+    parent_style.direction = dir;
+    parent_style.justify = justify;
+    parent_style.align = align;
+    parent_style.padding = Padding::px(if kani::any() { 0 } else { 4 });
+    parent_style.width = Dimension::Px(Fixed::from_int(64));
+    parent_style.height = Dimension::Px(Fixed::from_int(48));
+
+    let mut child_style = LayoutStyle::default();
+    child_style.width = any_abs_dim_no_percent();
+    child_style.height = any_abs_dim_no_percent();
+    child_style.min_width = any_abs_dim_no_percent();
+    child_style.max_width = any_abs_dim_no_percent();
+    child_style.min_height = any_abs_dim_no_percent();
+    child_style.max_height = any_abs_dim_no_percent();
+    child_style.grow = if kani::any() { Fixed::ONE } else { Fixed::ZERO };
+    child_style.shrink = if kani::any() { Fixed::ONE } else { Fixed::ZERO };
+
+    let parent_rect = Rect {
+        x: any_u8_px(0, 16),
+        y: any_u8_px(0, 16),
+        w: Fixed::from_int(64),
+        h: Fixed::from_int(48),
+    };
+
+    let e0 = Entity {
+        id: 0,
+        generation: 1,
+    };
+    let e1 = Entity {
+        id: 1,
+        generation: 1,
+    };
+    let default_style = LayoutStyle::default();
+    let mut n0 = SnapshotNode::new(e0, &parent_style);
+    n0.rect = parent_rect;
+    n0.first_child = 1;
+    n0.child_count = 1;
+    let mut n1 = SnapshotNode::new(e1, &default_style);
+    n1.flags.set(
+        LayoutFlags::WAS_FLEXIBLE,
+        child_style.grow != Fixed::ZERO || child_style.shrink != Fixed::ZERO,
+    );
+    n1.first_child = 2;
+
+    let mut fast_tree = ManuallyDrop::new(SnapshotTree::default());
+    fast_tree.nodes.reserve_exact(2);
+    fast_tree.nodes.push(n0);
+    fast_tree.nodes.push(n1);
+    let lookup = ThreeNodeStyles {
+        styles: [parent_style, child_style, default_style],
+    };
+
+    let mut slow_parent = ManuallyDrop::new(LayoutNode::new(parent_style));
+    slow_parent.rect = parent_rect;
+    slow_parent.children.reserve_exact(1);
+    slow_parent.children.push(LayoutNode::new(child_style));
+
+    let fast = snapshot_flex::solve_fixed_box_snapshot_leaf(&fast_tree, 0, 0, &lookup, child_style);
+    let slow = flex::solve_fixed_box_leaf(&slow_parent, 0, child_style);
+    assert_eq!(fast, slow);
+}

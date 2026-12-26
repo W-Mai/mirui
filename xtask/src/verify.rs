@@ -307,6 +307,8 @@ fn cmd_miri(root: &Path, versions: &ToolVersions) -> Result {
                 "render::command::composite_mode_tests",
                 "render::target::tests::alpha_conversion_handles_transparent_opaque_and_saturated_channels",
                 "render::texture::pixels::tests::shared_565_helpers_match_scalar_blending_in_both_byte_orders",
+                "render::texture::pixels::tests::fast_565_swar_matches_invariants_bounds_and_span_parity",
+                "render::font::static_bitmap::tests",
                 "render::backends::sw::mix::tests",
                 "render::backends::sw::blur::tests",
                 "render::backends::sw::quad_aa::tests",
@@ -315,6 +317,7 @@ fn cmd_miri(root: &Path, versions: &ToolVersions) -> Result {
                 "render::backends::sw::rect_fill::corner_check::overwrite_rect_clips_out_of_bounds_coordinates_safely",
                 "surface::transport::tests",
                 "surface::band::tests",
+                "surface::framebuf::tests",
                 "ui::dirty::",
                 "ui::layout::",
                 "--skip",
@@ -345,6 +348,24 @@ fn cmd_miri(root: &Path, versions: &ToolVersions) -> Result {
             .env("PATH", &path_env)
             .current_dir(root),
         "miri (mirui)",
+    )?;
+
+    run_checked(
+        Command::new(&cargo_path)
+            .args([
+                "miri",
+                "test",
+                "-p",
+                "mirui-bench",
+                "--lib",
+                "--features",
+                "std,quad-aa",
+                "--",
+                "surface::tests::accelerated_rgb565_solid_fill_and_blend_stay_sound_under_miri",
+            ])
+            .env("PATH", &path_env)
+            .current_dir(root),
+        "miri (mirui-bench)",
     )
 }
 

@@ -1264,3 +1264,7 @@ fn rasterize_aa_span(
 #[cfg(test)]
 #[path = "../../../../tests/unit/render/backends/sw/arc.rs"]
 mod tests;
+
+#[cfg(kani)]
+#[path = "../../../../proofs/kani/render/backends/sw/arc.rs"]
+mod kani_proofs;

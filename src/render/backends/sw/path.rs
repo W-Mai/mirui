@@ -932,3 +932,7 @@ impl SwRenderer<'_> {
 #[cfg(all(test, feature = "std"))]
 #[path = "../../../../tests/unit/render/backends/sw/path/gradient_tests.rs"]
 mod gradient_tests;
+
+#[cfg(kani)]
+#[path = "../../../../proofs/kani/render/backends/sw/path.rs"]
+mod kani_proofs;
