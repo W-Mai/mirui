@@ -213,10 +213,10 @@ describe('dynamic N-device overview & optimal-only selection', () => {
     const s3Groups = groupLayersByTier(REGISTRY, s3);
     expect(s3Groups.length).toBe(2);
     expect(s3Groups[0].tier).toBe('embedded');
-    expect(s3Groups[0].layers.length).toBe(7);
+    expect(s3Groups[0].layers.length).toBe(8);
     expect(s3Groups[0].layers[0].isBaseline).toBe(true);
-    expect(s3Groups[0].layers[6].isCrisp).toBe(true);
-    expect(getBestLayerForTier(s3, 'embedded', 'standard').id).toBe('full_iram_pie');
+    expect(s3Groups[0].layers[7].isCrisp).toBe(true);
+    expect(getBestLayerForTier(s3, 'embedded', 'standard').id).toBe('full_iram_pie_band');
     expect(getBestLayerForTier(s3, 'embedded', 'crisp').id).toBe('crisp_embedded');
     expect(s3Groups[1].tier).toBe('compact');
     expect(s3Groups[1].layers.length).toBe(5);
@@ -224,6 +224,25 @@ describe('dynamic N-device overview & optimal-only selection', () => {
     expect(s3Groups[1].layers[4].isCrisp).toBe(true);
     expect(getBestLayerForTier(s3, 'compact', 'standard').id).toBe('compact_full_pie');
     expect(getBestLayerForTier(s3, 'compact', 'crisp').id).toBe('crisp_compact');
+
+    // ESP32-C3 exposes both Compact (128x128) and zero-PSRAM Embedded (360x360 Band-16).
+    const c3 = getProfile(REGISTRY, 'esp32-c3');
+    const c3Groups = groupLayersByTier(REGISTRY, c3);
+    expect(c3Groups.length).toBe(2);
+    expect(c3Groups[0].tier).toBe('compact');
+    expect(c3Groups[0].layers.length).toBe(3);
+    expect(c3Groups[1].tier).toBe('embedded');
+    expect(c3Groups[1].layers.length).toBe(2);
+    expect(getBestLayerForTier(c3, 'embedded', 'standard').id).toBe('embedded_band');
+    expect(getBestLayerForTier(c3, 'embedded', 'crisp').id).toBe('crisp_embedded_band');
+
+    // Embedded leaderboard dynamically includes both ESP32-S3 and zero-PSRAM ESP32-C3.
+    const embBoard = buildTierLeaderboard(REGISTRY, {
+      family: 'esp32',
+      selectedTier: 'embedded',
+    });
+    expect(embBoard.activeEntries.map((e) => e.chip)).toEqual(['esp32-s3', 'esp32-c3']);
+    expect(embBoard.activeEntries[0].score).toBeGreaterThan(embBoard.activeEntries[1].score);
   });
 
   test('getBaselineLayer never compares across different viewport tiers', () => {
@@ -307,8 +326,22 @@ describe('dynamic N-device overview & optimal-only selection', () => {
     const s3Res = summarizeLayerResources(s3Emb);
     expect(s3Res.fastCodeRamLabel).toBe('IRAM');
     expect(s3Res.fastCodeRamBytes).toBeGreaterThan(100 * 1024);
-    expect(s3Res.peakExternalHeapBytes).toBeGreaterThan(200 * 1024);
+    expect(s3Res.framebufferBytes).toBe(360 * 40 * 2);
+    expect(s3Res.peakExternalHeapBytes).toBeGreaterThan(50 * 1024);
+    expect(s3Res.peakExternalHeapBytes).toBeLessThan(120 * 1024);
     expect(s3Res.flashBytes).toBeGreaterThan(1024 * 1024);
+
+    // Full-frame PSRAM layer still reports > 200 KiB external PSRAM peak.
+    const s3Psram = s3.layers.find((l) => l.id === 'full_iram_pie');
+    const s3PsramRes = summarizeLayerResources(s3Psram);
+    expect(s3PsramRes.peakExternalHeapBytes).toBeGreaterThan(200 * 1024);
+
+    // ESP32-C3 zero-PSRAM Embedded Band-16 uses 11.25 KiB on-chip strip and 0 B external RAM.
+    const c3 = getProfile(REGISTRY, 'esp32-c3');
+    const c3Emb = getBestLayerForTier(c3, 'embedded', 'crisp');
+    const c3EmbRes = summarizeLayerResources(c3Emb);
+    expect(c3EmbRes.framebufferBytes).toBe(360 * 16 * 2);
+    expect(c3EmbRes.peakExternalHeapBytes).toBeNull();
   });
 
   test('describeFrameBudget avoids >100% single-core CPU strings and builds accurate SVG chart geometry', () => {
@@ -381,7 +414,7 @@ describe('dynamic N-device overview & optimal-only selection', () => {
     // Optimization ladder sparkline
     const s3Groups = groupLayersByTier(REGISTRY, s3);
     const spark = buildLadderSparkline(s3Groups[0].layers);
-    expect(spark.nodes.length).toBe(7);
+    expect(spark.nodes.length).toBe(8);
     expect(spark.crispBridge).not.toBeNull();
   });
 });

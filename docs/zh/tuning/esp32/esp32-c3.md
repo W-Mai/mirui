@@ -37,7 +37,12 @@ cargo build --lib --no-default-features --features quad-aa --target riscv32imc-u
 
 ## 实机基准与参考工程 {#profile-esp32-c3}
 
-以下数据在 **ESP32-C3 rev v0.4**（160 MHz RV32IMC，4 MiB QIO 80 MHz Flash，片上 `128×128` `RGB565Swapped` 32 KiB 帧缓冲）上运行 `mirui-bench` 全部 21 项标准基准实测采集：标准画质下，启用 `rwtext_hook.x` 将热点光栅、字形解码与 Flexbox 函数放入片上 SRAM `.rwtext`（IRAM 从 `2.6 KiB` 增至 `65.4 KiB`，静态数据 `17.5 KiB`、运行期片上堆峰值 `138.9 KiB`）后，`mirui Score v1` 从 **C-355** 提升至 **C-451**（`+27.0%`，稳定性 `98/100`）；进一步启用[精锐实战档](../ui-and-rendering.md#embedded-crisp)（1:1 多字号 `A4` 点阵 + `SwQuality::CRISP` + 关闭 `quad-aa`）后跃升至 **C-588**（相对最优标准档 **`+30.4%`**，相对默认基线 **`+65.6%`**），三项综合应用全部跨过 30 FPS 流畅线（30 FPS 综合 CPU 占用约 `82%`，`scene_orbit_cockpit` **`38.2 FPS`**、`scene_chrono_dial` **`40.4 FPS`**、`scene_media_console` **`31.9 FPS`**），`cap_text_layout` 达 **`67.7 FPS`**、`cap_scroll_lazylist` 达 **`42.9 FPS`**，`vm_parity_orbit_cockpit` 达 **`34.3 FPS`**。ESP32-C3 无片外 PSRAM、片上总 SRAM 为 400 KiB（应用可用约 354 KiB），无法容纳 `Embedded (360×360)` 整帧缓冲（仅帧缓冲即占 259 KiB，叠加 ECS/文本/VM 堆与栈约 457 KiB），故本页仅记录 `Compact (128×128)` 档位（更大屏需走条带分块刷屏）。切换 **CPU / 内存** 视图或展开任意条目可查看目标帧率 CPU 占用、片上堆峰值、稳态分配次数、真实渲染截图与源码：
+以下数据在 **ESP32-C3 rev v0.4**（160 MHz RV32IMC，4 MiB QIO 80 MHz Flash，400 KiB 纯片上 SRAM、无外置 PSRAM）上运行 `mirui-bench` 全部 21 项标准基准实测采集：
+
+- **`Compact (128×128)` 片上 32 KiB 整帧缓冲**：标准画质下，启用 `rwtext_hook.x` 将热点光栅、字形、`SnapshotTree` 布局与迭代绘制迁入片上 SRAM `.rwtext`（IRAM `2.6 KiB → 68.4 KiB`，静态数据 `20.5 KiB`，运行期片上堆峰值 `136.5 KiB`，栈余量 `32.0 KiB`）后，`mirui Score v1` 从 **C-388** 提升至 **C-467**（`+20.4%`，稳定性 `98/100`）；进一步启用[精锐实战档](../ui-and-rendering.md#embedded-crisp)（1:1 多字号 `A4` 点阵 + `SwQuality::CRISP` + `TextEngine::SIMPLE` + 关闭 `quad-aa`）后跃升至 **C-588**（堆峰值降至 `132.9 KiB`），三项综合应用全部跨过 30 FPS 流畅线（30 FPS 综合 CPU 占用约 `83%`，`scene_orbit_cockpit` **`35.6 FPS`**、`scene_chrono_dial` **`39.1 FPS`**、`scene_media_console` **`34.0 FPS`**），`cap_text_layout` 达 **`73.1 FPS`**、`cap_scroll_lazylist` 达 **`46.3 FPS`**，`vm_parity_orbit_cockpit` 达 **`36.1 FPS`**；
+- **`Embedded (360×360)` 零 PSRAM `BandSurface` 16 行片上条带**：360×360 整帧缓冲（`253.1 KiB`）原本无法装入 ESP32-C3 400 KiB 片上 SRAM；改用 **`11.2 KiB`（16 行）`BandSurface` 条带渲染**并叠加路径/描边早期条带剔除后，纯片上 SRAM 即可零 PSRAM 完整跑通全部 21 项 360×360 基准并 100% 通过 0-LSB 黄金哈希校验——标准画质达 **E-118**（堆峰值 `165.2 KiB`、栈余量 `32.2 KiB`），精锐实战档（含 `TextEngine::SIMPLE`）达 **E-155**（`+31.4%`，堆峰值降至 `156.4 KiB`、栈余量 `32.3 KiB`，`cap_text_layout` **`13.8 FPS`**、`vm_parity_orbit_cockpit` **`33.7 FPS`**）。
+
+切换上方档位、**CPU / 内存**视图或展开任意条目可查看目标帧率 CPU 占用、片上堆峰值、稳态分配次数、真实渲染截图与源码：
 
 <TuningBenchmark profile="esp32-c3" />
 
