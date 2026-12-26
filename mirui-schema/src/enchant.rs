@@ -84,6 +84,11 @@ enchant_table! {
         true,
         &[arg("opacity", U8)]
     ),
+    Outline => (
+        false,
+        true,
+        &[arg("color", OptionalThemedColor), arg("width", Fixed)]
+    ),
     OffscreenRender => (
         false,
         true,

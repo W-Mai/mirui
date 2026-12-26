@@ -179,19 +179,22 @@ fn knob_center_offset(ratio: Fixed, track_w: Fixed, thumb_size: Fixed) -> Fixed 
     input = (slider_tap::callback(), slider_drag::callback(), slider_start::callback(), slider_end::callback(), slider_cancel::callback())
 )]
 fn slider_render(component: component!(), paint: paint!(), theme: res!(crate::ui::Theme)) {
-    let rect = paint.rect();
+    let rect = paint.padding_rect();
+    if rect.w <= Fixed::ZERO || rect.h <= Fixed::ZERO {
+        return;
+    }
     let state = paint.state();
     let track_color = component.track_color.resolve_in(&theme, state);
     let fill_color = component.fill_color.resolve_in(&theme, state);
     let thumb_color = component.thumb_color.resolve_in(&theme, state);
     let ratio = component.ratio();
     let cap_radius = rect.h / Fixed::from_int(2);
-    let thumb_size = rect.h;
+    let thumb_size = rect.h.min(rect.w);
 
     paint.draw(&DrawCommand::Fill {
         area: rect,
         transform: paint.transform(),
-        quad: paint.quad(),
+        quad: paint.quad_for(rect),
         color: track_color,
         radius: cap_radius,
         opa: 255,
@@ -212,7 +215,7 @@ fn slider_render(component: component!(), paint: paint!(), theme: res!(crate::ui
                 &DrawCommand::Fill {
                     area: rect,
                     transform: paint.transform(),
-                    quad: paint.quad(),
+                    quad: paint.quad_for(rect),
                     color: fill_color,
                     radius: cap_radius,
                     opa: 255,
@@ -224,15 +227,16 @@ fn slider_render(component: component!(), paint: paint!(), theme: res!(crate::ui
 
     let thumb_x =
         rect.x + knob_center_offset(ratio, rect.w, thumb_size) - thumb_size / Fixed::from_int(2);
+    let thumb_rect = Rect {
+        x: thumb_x,
+        y: rect.y + (rect.h - thumb_size) / Fixed::from_int(2),
+        w: thumb_size,
+        h: thumb_size,
+    };
     paint.draw(&DrawCommand::Fill {
-        area: Rect {
-            x: thumb_x,
-            y: rect.y,
-            w: thumb_size,
-            h: thumb_size,
-        },
+        area: thumb_rect,
         transform: paint.transform(),
-        quad: paint.quad(),
+        quad: paint.quad_for(thumb_rect),
         color: thumb_color,
         radius: thumb_size / Fixed::from_int(2),
         opa: 255,
@@ -252,16 +256,19 @@ fn slider_value(slider: &Slider, rect: Rect, x: Fixed) -> ValueChanged {
 fn slider_tap(
     node: entity!(),
     input: event!(Tap),
-    sliders: query!(Slider, ComputedRect),
+    sliders: query!(Slider, ComputedRect, optional crate::ui::Style),
     commands: commands!(),
 ) -> bool {
-    let Some((slider, rect)) = sliders.get(node) else {
+    let Some((slider, rect, style)) = sliders.get(node) else {
         return false;
     };
-    if rect.0.w <= Fixed::ZERO {
+    let pad = rect
+        .0
+        .inset_uniform(style.map_or(Fixed::ZERO, crate::ui::Style::border_inset));
+    if pad.w <= Fixed::ZERO {
         return false;
     }
-    let changed = slider_value(slider, rect.0, input.x);
+    let changed = slider_value(slider, pad, input.x);
     // An interaction takes ownership even at an already clamped endpoint.
     commands.set::<crate::ui::property::prop::SliderValue>(node, changed.new);
     if changed.old != changed.new {
@@ -274,16 +281,19 @@ fn slider_tap(
 fn slider_drag(
     node: entity!(),
     input: event!(DragMove),
-    sliders: query!(Slider, ComputedRect),
+    sliders: query!(Slider, ComputedRect, optional crate::ui::Style),
     commands: commands!(),
 ) -> bool {
-    let Some((slider, rect)) = sliders.get(node) else {
+    let Some((slider, rect, style)) = sliders.get(node) else {
         return false;
     };
-    if rect.0.w <= Fixed::ZERO {
+    let pad = rect
+        .0
+        .inset_uniform(style.map_or(Fixed::ZERO, crate::ui::Style::border_inset));
+    if pad.w <= Fixed::ZERO {
         return false;
     }
-    let changed = slider_value(slider, rect.0, input.x);
+    let changed = slider_value(slider, pad, input.x);
     // An interaction takes ownership even at an already clamped endpoint.
     commands.set::<crate::ui::property::prop::SliderValue>(node, changed.new);
     if changed.old != changed.new {
@@ -312,8 +322,33 @@ fn slider_attach(entity: entity!(), commands: commands!()) {
     commands.insert(entity, crate::input::event::scroll::TouchAction::PanY);
 }
 
+fn apply_leaf_intrinsic(
+    world: &World,
+    entity: Entity,
+    style: &crate::ui::Style,
+    _layout: &crate::ui::layout::LayoutStyle,
+    node: &mut crate::ui::layout::SnapshotNode,
+) {
+    if node.intrinsic_width().is_some()
+        || node.intrinsic_height().is_some()
+        || !world.has::<Slider>(entity)
+    {
+        return;
+    }
+    let lh = crate::ui::render_system::resolve_inherited_line_height(world, entity, style);
+    let aspect = crate::ui::render_system::display_pixel_aspect(world);
+    let ih = lh;
+    let iw = (lh * Fixed::from_int(8) / aspect)
+        .round()
+        .max(Fixed::from_int(4));
+    let bw2 = style.border_inset() * Fixed::from_int(2);
+    node.set_intrinsic_size(iw + bw2, ih + bw2);
+}
+
 pub(crate) use slider_render::declaration as view_declaration;
-pub use slider_render::view;
+pub fn view() -> crate::ui::View {
+    slider_render::view().with_leaf_intrinsic(apply_leaf_intrinsic, true)
+}
 
 #[cfg(test)]
 #[path = "../../../tests/unit/ui/widgets/slider.rs"]

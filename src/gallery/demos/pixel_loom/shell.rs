@@ -313,8 +313,8 @@ fn compose_palette(model: model!(PixelModel)) -> Entity {
             size: ButtonSize::Custom,
             normal_color: PALETTE[1],
             pressed_color: PALETTE[1],
-            border_color: ${ palette_border(model.color() == 1) },
-            border_width: ${ if model.color() == 1 { 2 } else { 0 } },
+            outline_color: ${ palette_border(model.color() == 1) },
+            outline_width: ${ if model.color() == 1 { 2 } else { 0 } },
             border_radius: 4
         ) on Tap { model.select_color(1); }
     };
@@ -328,8 +328,8 @@ fn compose_palette(model: model!(PixelModel)) -> Entity {
             size: ButtonSize::Custom,
             normal_color: PALETTE[2],
             pressed_color: PALETTE[2],
-            border_color: ${ palette_border(model.color() == 2) },
-            border_width: ${ if model.color() == 2 { 2 } else { 0 } },
+            outline_color: ${ palette_border(model.color() == 2) },
+            outline_width: ${ if model.color() == 2 { 2 } else { 0 } },
             border_radius: 4
         ) on Tap { model.select_color(2); }
     };
@@ -343,8 +343,8 @@ fn compose_palette(model: model!(PixelModel)) -> Entity {
             size: ButtonSize::Custom,
             normal_color: PALETTE[3],
             pressed_color: PALETTE[3],
-            border_color: ${ palette_border(model.color() == 3) },
-            border_width: ${ if model.color() == 3 { 2 } else { 0 } },
+            outline_color: ${ palette_border(model.color() == 3) },
+            outline_width: ${ if model.color() == 3 { 2 } else { 0 } },
             border_radius: 4
         ) on Tap { model.select_color(3); }
     };
@@ -358,8 +358,8 @@ fn compose_palette(model: model!(PixelModel)) -> Entity {
             size: ButtonSize::Custom,
             normal_color: PALETTE[4],
             pressed_color: PALETTE[4],
-            border_color: ${ palette_border(model.color() == 4) },
-            border_width: ${ if model.color() == 4 { 2 } else { 0 } },
+            outline_color: ${ palette_border(model.color() == 4) },
+            outline_width: ${ if model.color() == 4 { 2 } else { 0 } },
             border_radius: 4
         ) on Tap { model.select_color(4); }
     };
@@ -373,8 +373,8 @@ fn compose_palette(model: model!(PixelModel)) -> Entity {
             size: ButtonSize::Custom,
             normal_color: PALETTE[5],
             pressed_color: PALETTE[5],
-            border_color: ${ palette_border(model.color() == 5) },
-            border_width: ${ if model.color() == 5 { 2 } else { 0 } },
+            outline_color: ${ palette_border(model.color() == 5) },
+            outline_width: ${ if model.color() == 5 { 2 } else { 0 } },
             border_radius: 4
         ) on Tap { model.select_color(5); }
     };
@@ -388,8 +388,8 @@ fn compose_palette(model: model!(PixelModel)) -> Entity {
             size: ButtonSize::Custom,
             normal_color: PALETTE[6],
             pressed_color: PALETTE[6],
-            border_color: ${ palette_border(model.color() == 6) },
-            border_width: ${ if model.color() == 6 { 2 } else { 0 } },
+            outline_color: ${ palette_border(model.color() == 6) },
+            outline_width: ${ if model.color() == 6 { 2 } else { 0 } },
             border_radius: 4
         ) on Tap { model.select_color(6); }
     }

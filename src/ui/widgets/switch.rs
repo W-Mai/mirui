@@ -146,7 +146,10 @@ fn switch_render(
         return;
     };
     let state = paint.state();
-    let rect = paint.rect();
+    let rect = paint.padding_rect();
+    if rect.w <= Fixed::ZERO || rect.h <= Fixed::ZERO {
+        return;
+    }
     let on_color = s.on_color.resolve_in(&theme, state);
     let off_color = s.off_color.resolve_in(&theme, state);
     let thumb_color = s.thumb_color.resolve_in(&theme, state);
@@ -162,7 +165,7 @@ fn switch_render(
     paint.draw(&DrawCommand::Fill {
         area: rect,
         transform: paint.transform(),
-        quad: paint.quad(),
+        quad: paint.quad_for(rect),
         color: track_color,
         radius: cap_radius,
         opa: 255,
@@ -172,15 +175,16 @@ fn switch_render(
     let off_x = SWITCH_THUMB_MARGIN;
     let on_x = rect.w - thumb_size - SWITCH_THUMB_MARGIN;
     let thumb_x = off_x + (on_x - off_x) * thumb_t.clamp(Fixed::ZERO, Fixed::ONE);
+    let thumb_rect = Rect {
+        x: rect.x + thumb_x,
+        y: rect.y + SWITCH_THUMB_MARGIN,
+        w: thumb_size,
+        h: thumb_size,
+    };
     paint.draw(&DrawCommand::Fill {
-        area: Rect {
-            x: rect.x + thumb_x,
-            y: rect.y + SWITCH_THUMB_MARGIN,
-            w: thumb_size,
-            h: thumb_size,
-        },
+        area: thumb_rect,
         transform: paint.transform(),
-        quad: paint.quad(),
+        quad: paint.quad_for(thumb_rect),
         color: thumb_color,
         radius: thumb_size / Fixed::from_int(2),
         opa: 255,
@@ -266,8 +270,35 @@ pub(crate) fn set_switch_on(
     Some(PropertyChange::Visual)
 }
 
+fn apply_leaf_intrinsic(
+    world: &World,
+    entity: Entity,
+    style: &crate::ui::Style,
+    _layout: &crate::ui::layout::LayoutStyle,
+    node: &mut crate::ui::layout::SnapshotNode,
+) {
+    if node.intrinsic_width().is_some()
+        || node.intrinsic_height().is_some()
+        || !world.has::<Switch>(entity)
+    {
+        return;
+    }
+    let lh = crate::ui::render_system::resolve_inherited_line_height(world, entity, style);
+    let aspect = crate::ui::render_system::display_pixel_aspect(world);
+    let ih = (lh * Fixed::from_int(5) / Fixed::from_int(4))
+        .round()
+        .max(Fixed::ONE);
+    let iw = (ih * Fixed::from_int(2) / aspect)
+        .round()
+        .max(Fixed::from_int(2));
+    let bw2 = style.border_inset() * Fixed::from_int(2);
+    node.set_intrinsic_size(iw + bw2, ih + bw2);
+}
+
 pub(crate) use switch_render::declaration as view_declaration;
-pub use switch_render::view;
+pub fn view() -> crate::ui::View {
+    switch_render::view().with_leaf_intrinsic(apply_leaf_intrinsic, true)
+}
 
 #[cfg(test)]
 #[path = "../../../tests/unit/ui/widgets/switch.rs"]

@@ -49,6 +49,23 @@ impl TransformAttr {
     }
 }
 
+/// A single static outline attribute (`outline_color` or `outline_width`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum OutlineAttr {
+    Color,
+    Width,
+}
+
+/// Canonical outline fields written by an outline attribute.
+pub fn outline_fields(name: &str) -> &'static [&'static str] {
+    match name {
+        "outline" => &["outline_color", "outline_width"],
+        "outline_color" => &["outline_color"],
+        "outline_width" => &["outline_width"],
+        _ => &[],
+    }
+}
+
 /// What an authored attribute sets.
 #[derive(Clone)]
 pub enum Class<'a> {
@@ -73,6 +90,13 @@ pub enum Class<'a> {
         color: &'a Expr,
         width: &'a Expr,
     },
+    /// `outline: (color, width)`
+    OutlineShorthand {
+        color: &'a Expr,
+        width: &'a Expr,
+    },
+    /// Static `outline_color` or `outline_width`.
+    Outline(OutlineAttr),
     /// `gap`, both gap fields.
     Gap,
     /// A static style field the widget takes.
@@ -122,7 +146,13 @@ impl Authored<'_> {
         let (fixed, named): (&[&'static str], bool) = match self.class {
             Class::Frame { .. } => (&["width", "height"], false),
             Class::Border { .. } => (&["border_color", "border_width"], false),
+            Class::OutlineShorthand { .. } => (&["outline_color", "outline_width"], false),
+            Class::Outline(OutlineAttr::Color) => (&["outline_color"], false),
+            Class::Outline(OutlineAttr::Width) => (&["outline_width"], false),
             Class::Transform(_) => (crate::anim::transform_fields(&self.name), false),
+            Class::Bound(_) if !outline_fields(&self.name).is_empty() => {
+                (outline_fields(&self.name), false)
+            }
             Class::Id
             | Class::Preset
             | Class::Classes
@@ -223,8 +253,8 @@ impl<'a> WidgetPlan<'a> {
 }
 
 /// `StyleField` bits named by a field or shorthand. Transform channels
-/// follow the style fields, in [`crate::anim::transform_channel_index`]
-/// order.
+/// follow the style fields in [`crate::anim::transform_channel_index`]
+/// order, followed by `outline_color` and `outline_width`.
 pub fn style_bits(name: &str) -> u64 {
     let transforms = crate::anim::transform_fields(name)
         .iter()
@@ -232,7 +262,15 @@ pub fn style_bits(name: &str) -> u64 {
         .fold(0, |mask, index| {
             mask | 1 << (mirui_schema::style::STYLE_FIELDS.len() + index)
         });
-    fields_by_name(name).fold(transforms, |mask, field| mask | field.id.raw_bit())
+    let outlines = outline_fields(name).iter().fold(transforms, |mask, field| {
+        let offset = match *field {
+            "outline_color" => crate::anim::TRANSFORM_CHANNELS.len(),
+            "outline_width" => crate::anim::TRANSFORM_CHANNELS.len() + 1,
+            _ => return mask,
+        };
+        mask | 1 << (mirui_schema::style::STYLE_FIELDS.len() + offset)
+    });
+    fields_by_name(name).fold(outlines, |mask, field| mask | field.id.raw_bit())
 }
 
 /// Paragraph sub-attributes accepted on text-capable widgets, in application order.
@@ -329,8 +367,18 @@ pub fn resolve<'a>(widget: &str, widget_span: Span, attrs: &'a [DsAttr]) -> Widg
 
 /// Attribute names a built-in widget may be given, for suggestions.
 pub fn attribute_names() -> impl Iterator<Item = &'static str> {
-    mirui_schema::style::common_field_names()
-        .chain(["frame", "border", "text", "image", "id", "style", "class"])
+    mirui_schema::style::common_field_names().chain([
+        "frame",
+        "border",
+        "outline",
+        "outline_color",
+        "outline_width",
+        "text",
+        "image",
+        "id",
+        "style",
+        "class",
+    ])
 }
 
 fn authored<'a>(
@@ -468,6 +516,10 @@ fn classify<'a>(
             let (color, width) = pair.expect("the attribute rules require a two-element tuple");
             return Ok(Class::Border { color, width });
         }
+        "outline" => {
+            let (color, width) = pair.expect("the attribute rules require a two-element tuple");
+            return Ok(Class::OutlineShorthand { color, width });
+        }
         _ => {}
     }
     if is_capacity_attr(widget, name) {
@@ -530,6 +582,12 @@ fn classify<'a>(
     }
     if name == "gap" {
         return Ok(Class::Gap);
+    }
+    if name == "outline_color" {
+        return Ok(Class::Outline(OutlineAttr::Color));
+    }
+    if name == "outline_width" {
+        return Ok(Class::Outline(OutlineAttr::Width));
     }
     if let Some(spec) = fields_by_name(name).next()
         && (matches!(spec.target, StyleTarget::Common | StyleTarget::Layout)

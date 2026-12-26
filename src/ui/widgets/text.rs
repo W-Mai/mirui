@@ -1493,7 +1493,7 @@ fn text_render(
     }
     let origin = linear_text_origin(text, paint.style(), paint.rect(), layout.measure());
     let transform = paint.transform();
-    let clip = paint.clip();
+    let clip = paint.text_clip();
     let spans = text.spans();
     if spans.is_empty() {
         draw_text_layout(
@@ -1585,11 +1585,12 @@ fn linear_text_origin(
 }
 
 pub(in crate::ui) fn linear_text_content_rect(style: &crate::ui::Style, rect: Rect) -> Rect {
+    let bw = style.border_inset();
     let padding = style.layout.padding;
-    let left = padding.left.resolve(rect.w).unwrap_or(Fixed::ZERO);
-    let right = padding.right.resolve(rect.w).unwrap_or(Fixed::ZERO);
-    let top = padding.top.resolve(rect.h).unwrap_or(Fixed::ZERO);
-    let bottom = padding.bottom.resolve(rect.h).unwrap_or(Fixed::ZERO);
+    let left = padding.left.resolve(rect.w).unwrap_or(Fixed::ZERO) + bw;
+    let right = padding.right.resolve(rect.w).unwrap_or(Fixed::ZERO) + bw;
+    let top = padding.top.resolve(rect.h).unwrap_or(Fixed::ZERO) + bw;
+    let bottom = padding.bottom.resolve(rect.h).unwrap_or(Fixed::ZERO) + bw;
     Rect {
         x: rect.x + left,
         y: rect.y + top,
@@ -1602,10 +1603,11 @@ pub(in crate::ui) fn padded_text_intrinsic_size(
     style: &crate::ui::Style,
     measure: crate::text::TextMeasure,
 ) -> (Fixed, Fixed) {
+    let bw2 = style.border_inset() * Fixed::from_int(2);
     let padding = style.layout.padding;
     (
-        padded_intrinsic_axis(measure.width, padding.left, padding.right),
-        padded_intrinsic_axis(measure.height, padding.top, padding.bottom),
+        padded_intrinsic_axis(measure.width, padding.left, padding.right, bw2),
+        padded_intrinsic_axis(measure.height, padding.top, padding.bottom, bw2),
     )
 }
 
@@ -1613,10 +1615,11 @@ fn padded_intrinsic_axis(
     content: Fixed,
     before: crate::types::Dimension,
     after: crate::types::Dimension,
+    border_both: Fixed,
 ) -> Fixed {
     use crate::types::Dimension;
 
-    let mut fixed = Fixed::ZERO;
+    let mut fixed = border_both;
     let mut percent = Fixed::ZERO;
     for value in [before, after] {
         match value {
@@ -2456,7 +2459,7 @@ fn static_glyph_run_render(
     let mut font = font.as_ref().clone();
     font.size = font.ppem_for(typography.font_size);
     let metrics = font.metrics(font.size);
-    let rect = paint.rect();
+    let rect = paint.content_rect();
     paint.draw(&DrawCommand::GlyphRun {
         pos: Point {
             x: rect.x + crate::types::fixed::from_textflow(first.origin.x),

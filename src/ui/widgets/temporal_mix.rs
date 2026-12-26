@@ -62,7 +62,10 @@ fn temporal_mix_render(
                 && previous.height() == curr.height()
                 && previous.format() == curr.format()
         });
-    let rect = paint.rect();
+    let rect = paint.padding_rect();
+    if rect.w <= Fixed::ZERO || rect.h <= Fixed::ZERO {
+        return;
+    }
     paint.with_workspace(layout, |texture, paint| {
         texture.alpha_mode = AlphaMode::Blend;
         texture.transient = true;
@@ -89,7 +92,7 @@ fn temporal_mix_render(
             pos: Point::new(rect.x, rect.y),
             size: Point::new(rect.w, rect.h),
             transform: paint.transform(),
-            quad: paint.quad(),
+            quad: paint.quad_for(rect),
             texture,
             src_rect: None,
             opa: 255,

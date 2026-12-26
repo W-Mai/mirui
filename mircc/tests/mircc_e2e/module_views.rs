@@ -174,6 +174,7 @@ fn native(painter: Option<NativePaint>) -> Vec<u8> {
         mirui::__macro_support::ViewDescriptor {
             name: "Probe",
             paint: Some((70, render)),
+            paint_phase: mirui::ui::PaintPhase::BeforeChildren,
             attach: None,
             input: None,
             observation: None,

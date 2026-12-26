@@ -111,12 +111,10 @@ impl Placement {
                 self.clip.intersect(&clip).unwrap_or(Rect::ZERO)
             });
         let scroll = world.get::<ScrollOffset>(entity);
-        let clip = if scroll.is_some()
-            || world
-                .get::<super::Style>(entity)
-                .is_some_and(|style| style.clip_children)
-        {
-            super::geometry::transformed_clip_bounds(rect, affine, projective)
+        let style = world.get::<super::Style>(entity);
+        let clip = if scroll.is_some() || style.is_some_and(|style| style.clip_children) {
+            let bw = style.map_or(Fixed::ZERO, super::Style::border_inset);
+            super::geometry::transformed_clip_bounds(rect.inset_uniform(bw), affine, projective)
                 .and_then(|bounds| parent_clip.intersect(&bounds))
                 .unwrap_or(Rect::ZERO)
         } else {
@@ -385,7 +383,7 @@ fn publish_record(
 ) {
     if outputs.is_requested(entity) {
         let padding = styles.style(entity).padding;
-        let content = node.content_rect(padding);
+        let content = node.content_rect(padding, styles.insets(entity));
         let record = LayoutGeometryRead {
             border_rect: Rect::new(0, 0, rect.w, rect.h),
             content_rect: Rect {

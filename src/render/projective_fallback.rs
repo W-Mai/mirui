@@ -291,12 +291,7 @@ impl<S: AsRef<[u8]> + AsMut<[u8]>> ProjectiveFallback<S> {
                 let quad = logical
                     .apply_rect(*area)
                     .ok_or(ProjectiveDrawError::InvalidProjection)?;
-                let bounds = Rect::bounding_quad(&quad);
-                if let DrawCommand::Border { width, .. } = command {
-                    bounds.inflate(*width)
-                } else {
-                    bounds
-                }
+                Rect::bounding_quad(&quad)
             }
             DrawCommand::Blit {
                 quad: Some(quad),

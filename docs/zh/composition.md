@@ -34,7 +34,8 @@
 - **尺寸、内边距、边框与绝对定位简写**：
   - `frame: 24` 同时设置宽高为 `24`；`frame: (Dimension::FULL, 32)` 通过二元组分别设置宽和高。`Button::size` 继续专用于按钮密度档位（`ButtonSize::Compact` / `Regular` / `Custom`）。
   - `padding: 12` 设置四边等距像素内边距；`padding: (16, 8)` 设置水平/垂直对称内边距（等价于 `Padding::hv(16, 8)`）。`Padding` 同时提供编译期常量构造 `Padding::ZERO`、`Padding::px(v)`、`Padding::hv_px(h, v)`、`Padding::from_dim(d)`、`Padding::hv_dim(h, v)`，以及 `Padding::all(v)`、`Padding::hv(h, v)`、`Padding::horizontal(h)`、`Padding::vertical(v)`。
-  - `border: (color, width)` 同时设置边框颜色与宽度（`ui!` 与 `style!` 均支持）；单独写 `border_color` 与 `border_width` 时两者书写顺序无关，不会互相覆盖。
+  - `border: (color, width)` 同时设置边框颜色与宽度（`ui!` 与 `style!` 均支持）；单独写 `border_color` 与 `border_width` 时两者书写顺序无关，不会互相覆盖。`mirui` 遵循 CSS `border-box` 盒模型：`border_width` 是向内扣减的结构性布局内缩（触发 `Layout` 失效），`padding` 从边框内侧起算，`clip_children` 与 `Position::Absolute` 均以 `padding-box` 为基准。
+  - `outline: (color, width)` / `outline_color` / `outline_width` 挂载稀疏的 `Outline` 组件，在子元素之后向内叠加绘制描边（仅触发 `VisualDirty`、零布局重排）。响应式选中框、悬停高亮和强调框请优先使用 `outline`；键盘获得焦点时会临时接管同一 outline 通道，失焦后自动恢复。
   - 单向 `Column`、`Scroll`、`Row` 直接使用 `gap: 8` 即可设置主轴间距（仅在 `FlexWrap::Wrap` 需要行列不同间距时分别写 `row_gap` 与 `column_gap`）。
   - 声明 `left` 或 `top` 且未显式指定 `position` 时，自动设为 `Position::Absolute`（若需关闭可显式写 `position: Position::Flex`）。
 - **`Dimension` 常量与 `Fixed` 整数比较**：`Dimension::ZERO`、`Dimension::FULL`（`100%`）、`Dimension::HALF`（`50%`）。`Fixed` 支持直接与 `i32` 比较（例如在 `@id(...)` 响应式表达式中直接写 `node.width < 400`）。

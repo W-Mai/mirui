@@ -60,14 +60,56 @@ impl Icon {
 
 /// Establish a natural square before flex layout. Percent sizes and
 /// animated scale are paint transforms relative to the final allocation.
-pub(crate) fn apply_intrinsic(icon: &Icon, style: &LayoutStyle, node: &mut SnapshotNode) {
-    let edge = match (icon.size, style.width, style.height) {
-        (Dimension::Px(size), ..) => size,
-        (_, Dimension::Px(edge), _) | (_, _, Dimension::Px(edge)) => edge,
-        _ => Fixed::from_int(IconAsset::VIEWBOX),
+pub(crate) fn apply_intrinsic(
+    icon: &Icon,
+    style: &crate::ui::Style,
+    layout: &LayoutStyle,
+    node: &mut SnapshotNode,
+    pixel_aspect: Fixed,
+) {
+    let aspect = if pixel_aspect > Fixed::ZERO {
+        pixel_aspect
+    } else {
+        Fixed::ONE
+    };
+    let bw2 = style.border_inset() * Fixed::from_int(2);
+    let (w, h) = match (icon.size, layout.width, layout.height) {
+        (Dimension::Px(size), ..) => {
+            let h = size.max(Fixed::ZERO);
+            (h / aspect + bw2, h + bw2)
+        }
+        (_, Dimension::Px(width), _) => {
+            let w = width.max(Fixed::ZERO);
+            let inner_w = (w - bw2).max(Fixed::ZERO);
+            (w, inner_w * aspect + bw2)
+        }
+        (_, _, Dimension::Px(height)) => {
+            let h = height.max(Fixed::ZERO);
+            let inner_h = (h - bw2).max(Fixed::ZERO);
+            (inner_h / aspect + bw2, h)
+        }
+        _ => {
+            let edge = Fixed::from_int(IconAsset::VIEWBOX);
+            (edge / aspect + bw2, edge + bw2)
+        }
+    };
+    node.set_intrinsic_size(w, h);
+}
+
+fn apply_leaf_intrinsic(
+    world: &crate::ecs::World,
+    entity: crate::ecs::Entity,
+    style: &crate::ui::Style,
+    layout: &LayoutStyle,
+    node: &mut SnapshotNode,
+) {
+    if node.intrinsic_width().is_some() || node.intrinsic_height().is_some() {
+        return;
     }
-    .max(Fixed::ZERO);
-    node.set_intrinsic_size(edge, edge);
+    if let Some(icon) = world.get::<Icon>(entity) {
+        let aspect = crate::ui::render_system::display_pixel_aspect(world);
+        apply_intrinsic(icon, style, layout, node, aspect);
+    }
 }
 
 fn icon_size(icon: &Icon, rect: &Rect) -> Option<Fixed> {
@@ -87,7 +129,10 @@ fn icon_transform(icon: &Icon, rect: &Rect, parent: Transform) -> Option<Transfo
 #[crate::view(component = Icon, name = "Icon", priority = 70)]
 fn icon_render(icon: component!(), theme: res!(crate::ui::Theme), paint: paint!()) {
     let color = icon.color.resolve_in(&theme, paint.state());
-    let rect = paint.rect();
+    let rect = paint.padding_rect();
+    if rect.w <= Fixed::ZERO || rect.h <= Fixed::ZERO {
+        return;
+    }
 
     let Some(transform) = icon_transform(icon, &rect, paint.transform()) else {
         return;
@@ -96,7 +141,9 @@ fn icon_render(icon: component!(), theme: res!(crate::ui::Theme), paint: paint!(
 }
 
 pub(crate) use icon_render::declaration as view_declaration;
-pub use icon_render::view;
+pub fn view() -> crate::ui::View {
+    icon_render::view().with_leaf_intrinsic(apply_leaf_intrinsic, false)
+}
 
 #[cfg(test)]
 #[path = "../../../tests/unit/ui/widgets/icon.rs"]

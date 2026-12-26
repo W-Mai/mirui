@@ -1813,29 +1813,29 @@ impl<B: WgpuTarget> WgpuRenderer<'_, B> {
         self.factory.tessellator.restore_mesh(mesh);
     }
 
-    fn stroke_path_inner(
+    fn fill_commands_inner(
         &mut self,
-        path: &Path,
+        commands: &[PathCmd],
         clip: &Rect,
-        width: Fixed,
         color: &Color,
         opa: u8,
+        fill_rule: FillRule,
     ) {
-        self.stroke_path_styled_inner(
-            path,
-            clip,
-            None,
-            StrokeSpec {
-                width,
-                cap: crate::render::raster::LineCap::Butt,
-                join: crate::render::raster::LineJoin::Miter,
-                miter_limit: Fixed::from_int(4),
-                dash: &[],
-                dash_scale: Fixed::ONE,
-            },
-            color,
-            opa,
-        );
+        if opa == 0 || color.a == 0 {
+            return;
+        }
+        if let Err(error) = self
+            .factory
+            .tessellator
+            .fill_commands(commands, None, fill_rule)
+        {
+            self.failure.get_or_insert(error);
+            return;
+        }
+        let mesh = self.factory.tessellator.take_mesh();
+        let paint_uniform = solid_path_paint_uniform(*color, opa);
+        self.draw_path_mesh(&mesh.vertices, &mesh.indices, clip, &paint_uniform);
+        self.factory.tessellator.restore_mesh(mesh);
     }
 
     fn stroke_path_styled_inner(
@@ -2024,11 +2024,14 @@ impl<B: WgpuTarget> WgpuRenderer<'_, B> {
         color: &Color,
         opa: u8,
     ) {
+        if width <= Fixed::ZERO || area.w <= Fixed::ZERO || area.h <= Fixed::ZERO || opa == 0 {
+            return;
+        }
         self.quad_sdf_inner(area, q, radius, width, clip, color, opa);
     }
 
-    /// `stroke_width = 0` paints a fill; `> 0` paints a ring of that
-    /// width centred on the outline.
+    /// `stroke_width = 0` paints a fill; `> 0` paints an inward ring of
+    /// that width covering `[0, stroke_width]` inside `area`.
     #[allow(clippy::too_many_arguments)]
     fn quad_sdf_inner(
         &mut self,
@@ -3156,15 +3159,11 @@ impl<B: WgpuTarget> WgpuRenderer<'_, B> {
                 ..
             } => {
                 let area = offset_rect(area, tx, ty);
-                let half = *width / 2;
-                let path = Path::rounded_rect(
-                    area.x + half,
-                    area.y + half,
-                    area.w - *width,
-                    area.h - *width,
-                    *radius,
-                );
-                self.stroke_path_inner(&path, clip, *width, color, *opa);
+                if let Some(ring) =
+                    crate::render::path::inward_border_ring_commands(area, *width, *radius)
+                {
+                    self.fill_commands_inner(ring.commands(), clip, color, *opa, FillRule::EvenOdd);
+                }
             }
             DrawCommand::Line { .. } | DrawCommand::Arc { .. } => {
                 unreachable!("line and arc return before transform dispatch")
@@ -3556,6 +3555,20 @@ impl<B: WgpuTarget> Renderer for WgpuRenderer<'_, B> {
 impl<B: WgpuTarget> Canvas for WgpuRenderer<'_, B> {
     fn fill_rect(&mut self, area: &Rect, clip: &Rect, color: &Color, radius: Fixed, opa: u8) {
         self.fill_rect_inner(area, clip, color, radius, opa);
+    }
+
+    fn stroke_rect(
+        &mut self,
+        area: &Rect,
+        clip: &Rect,
+        width: Fixed,
+        color: &Color,
+        radius: Fixed,
+        opa: u8,
+    ) {
+        if let Some(ring) = crate::render::path::inward_border_ring_commands(*area, width, radius) {
+            self.fill_commands_inner(ring.commands(), clip, color, opa, FillRule::EvenOdd);
+        }
     }
 
     fn fill_path(

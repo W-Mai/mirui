@@ -36,6 +36,8 @@ fn every_bindable_schema_property_has_a_native_property() {
         BackgroundColor,
         BorderColor,
         BorderWidth,
+        OutlineColor,
+        OutlineWidth,
         TextColor,
         FontSize,
         Direction,
@@ -548,6 +550,7 @@ fn reactive_border_bindings_convert_values_and_invalidate_visuals() {
     assert_eq!(style.border_width, Fixed::from_int(2));
 
     world.remove::<VisualDirty>(view);
+    world.remove::<Dirty>(view);
     color.set(crate::types::Color::rgb(80, 100, 120));
     flush_signal_dirty(&mut world);
 
@@ -561,13 +564,149 @@ fn reactive_border_bindings_convert_values_and_invalidate_visuals() {
     assert!(!world.has::<Dirty>(view));
 
     world.remove::<VisualDirty>(view);
+    world.remove::<Dirty>(view);
     width.set(4);
     flush_signal_dirty(&mut world);
 
     let style = world.get::<crate::ui::Style>(view).unwrap();
     assert_eq!(style.border_width, Fixed::from_int(4));
+    assert!(world.has::<Dirty>(view));
+}
+
+#[test]
+fn reactive_outline_bindings_clamp_auto_remove_and_stay_visual_only() {
+    let mut world = World::new();
+    let root = crate::ui::builder::WidgetBuilder::new(&mut world).id();
+    let color = Signal::new(crate::types::Color::rgb(20, 40, 60));
+    let width = Signal::new(2_i32);
+    let bound_color = color.clone();
+    let bound_width = width.clone();
+
+    {
+        let mut cx = ::mirui::ui::UiScope::new(&mut world, root);
+        crate::ui! {
+            View (
+                outline_color: ${ bound_color.get() },
+                outline_width: ${ bound_width.get() }
+            )
+        }
+    };
+
+    let view = world.get::<Children>(root).unwrap().0[0];
+    assert_eq!(
+        world.get::<crate::ui::Outline>(view),
+        Some(&crate::ui::Outline {
+            color: Some(crate::types::Color::rgb(20, 40, 60).into()),
+            width: Fixed::from_int(2),
+        })
+    );
+
+    world.remove::<VisualDirty>(view);
+    world.remove::<Dirty>(view);
+    color.set(crate::types::Color::rgb(80, 100, 120));
+    flush_signal_dirty(&mut world);
+
+    assert_eq!(
+        world.get::<crate::ui::Outline>(view),
+        Some(&crate::ui::Outline {
+            color: Some(crate::types::Color::rgb(80, 100, 120).into()),
+            width: Fixed::from_int(2),
+        })
+    );
     assert!(world.has::<VisualDirty>(view));
     assert!(!world.has::<Dirty>(view));
+
+    world.remove::<VisualDirty>(view);
+    world.remove::<Dirty>(view);
+    width.set(-5);
+    flush_signal_dirty(&mut world);
+
+    let outline = world.get::<crate::ui::Outline>(view).unwrap();
+    assert_eq!(outline.width, Fixed::ZERO);
+    assert!(!outline.is_visible());
+    assert!(world.has::<VisualDirty>(view));
+    assert!(!world.has::<Dirty>(view));
+}
+
+#[test]
+fn outline_presets_tuples_stylesheet_and_origin_do_not_latch() {
+    use crate::ui::style::{StylePreset, StyleSheet};
+    use crate::ui::theme::{ColorToken, ThemedColor};
+    use crate::ui::widgets::TransformOrigin;
+
+    const BASE: StylePreset = crate::style! {
+        bg_color: ColorToken::Surface,
+        outline_color: ColorToken::Outline,
+    };
+    const ACTIVE: StylePreset = crate::style! {
+        outline_width: 2,
+    };
+
+    let mut world = World::new();
+    let mut sheet = StyleSheet::new();
+    sheet.set(
+        "focused",
+        crate::style! {
+            outline: (ColorToken::Primary, 3),
+            origin: TransformOrigin::TOP_LEFT,
+        },
+    );
+    world.insert_resource(sheet);
+
+    let root = crate::ui::builder::WidgetBuilder::new(&mut world).id();
+    let class = Signal::new("focused");
+    let bound_class = class.clone();
+    {
+        let mut cx = ::mirui::ui::UiScope::new(&mut world, root);
+        crate::ui! {
+            Column {
+                View(style: (BASE, ACTIVE))
+                View(class: ${ bound_class.get() })
+            }
+        };
+    }
+    crate::ui::style::classes::reconcile_classes(&mut world);
+
+    let column = world.get::<Children>(root).unwrap().0[0];
+    let children = world.get::<Children>(column).unwrap().0.clone();
+    assert_eq!(
+        world.get::<crate::ui::Outline>(children[0]),
+        Some(&crate::ui::Outline {
+            color: Some(ThemedColor::Token(ColorToken::Outline)),
+            width: Fixed::from_int(2),
+        })
+    );
+
+    let classed = children[1];
+    assert_eq!(
+        world.get::<crate::ui::Outline>(classed),
+        Some(&crate::ui::Outline::new(ColorToken::Primary, 3))
+    );
+    assert_eq!(
+        world.get::<TransformOrigin>(classed),
+        Some(&TransformOrigin::TOP_LEFT)
+    );
+
+    class.set("");
+    flush_signal_dirty(&mut world);
+    crate::ui::style::classes::reconcile_classes(&mut world);
+    assert_eq!(world.get::<crate::ui::Outline>(classed), None);
+    assert_eq!(
+        world.get::<TransformOrigin>(classed),
+        Some(&TransformOrigin::CENTER)
+    );
+
+    class.set("focused");
+    flush_signal_dirty(&mut world);
+    crate::ui::style::classes::reconcile_classes(&mut world);
+    assert_eq!(
+        world.get::<crate::ui::Outline>(classed),
+        Some(&crate::ui::Outline::new(ColorToken::Primary, 3))
+    );
+    assert_eq!(
+        world.get::<TransformOrigin>(classed),
+        Some(&TransformOrigin::TOP_LEFT)
+    );
 }
 
 #[test]
@@ -976,6 +1115,8 @@ fn property_effect_roles_match_schema_table() {
         BackgroundColor,
         TextColor,
         BorderColor,
+        OutlineColor,
+        OutlineWidth,
         ButtonNormalColor,
         BorderWidth,
         BorderRadius,

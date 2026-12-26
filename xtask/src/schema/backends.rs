@@ -42,7 +42,7 @@ fn names() -> BTreeSet<&'static str> {
                 .iter()
                 .flat_map(|field| std::iter::once(field.key).chain(field.aliases.iter().copied())),
         )
-        .chain(["frame", "border", "gap"])
+        .chain(["frame", "border", "outline", "gap"])
         .collect()
 }
 

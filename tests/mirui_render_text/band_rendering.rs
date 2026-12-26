@@ -302,7 +302,12 @@ fn build_rich_scene<B: Surface, F: RendererFactory<B>>(app: &mut App<B, F>) -> (
                         border_width: 2,
                         border_color: Color::rgb(240, 244, 255)
                     ) {
-                        Text ("Hi", id: "label", font_size: 8, text_color: Color::rgb(255, 255, 255))
+                        Text (
+                            "Hi",
+                            id: "label",
+                            font_size: 8,
+                            text_color: Color::rgb(255, 255, 255)
+                        )
                     }
                     // Analytic circle border (w == h == 2 * radius).
                     View (
@@ -317,16 +322,22 @@ fn build_rich_scene<B: Surface, F: RendererFactory<B>>(app: &mut App<B, F>) -> (
                         height: 14,
                         bg_color: Color::rgba(220, 90, 60, 200),
                         border_radius: 3
-                    ) [WidgetTransform(rot)]
+                    ) [
+                        WidgetTransform(rot),
+                    ]
                 }
-                View (width: 56, height: 22) [BandEdgeProbe]
+                View (width: 56, height: 22) [
+                    BandEdgeProbe,
+                ]
                 Text (
                     "Arc",
                     width: 48,
                     height: 16,
                     font_size: 8,
                     text_color: Color::rgb(175, 235, 255)
-                ) [TextPath::new(curve_path)]
+                ) [
+                    TextPath::new(curve_path),
+                ]
                 Column (
                     id: "scroller",
                     width: 60,
@@ -1298,7 +1309,10 @@ fn setup_scroll_blur_scene<B: Surface, F: RendererFactory<B>>(
                     height: 44,
                     clip_children: true,
                     bg_color: Color::rgb(24, 30, 42)
-                ) [ScrollOffset::default(), ScrollConfig::default()] {
+                ) [
+                    ScrollOffset::default(),
+                    ScrollConfig::default(),
+                ] {
                     View (height: 16, shrink: 0.0, bg_color: Color::rgb(220, 60, 60))
                     View (height: 16, shrink: 0.0, bg_color: Color::rgb(60, 210, 90))
                     View (height: 16, shrink: 0.0, bg_color: Color::rgb(70, 120, 240))
@@ -1321,7 +1335,9 @@ fn setup_scroll_blur_scene<B: Surface, F: RendererFactory<B>>(
                     height: 24,
                     border_radius: 4,
                     bg_color: Color::rgba(255, 255, 255, 45)
-                ) [BackgroundBlur::new(4)]
+                ) [
+                    BackgroundBlur::new(4),
+                ]
             }
         };
     });
@@ -1514,7 +1530,9 @@ fn dma_framebuf_fault_recovery_and_resource_pending() {
     let box_entity = app.compose(root, |cx| {
         ui! {
             View (width: 16, height: 12, bg_color: Color::rgb(90, 200, 120)) [
-                PendingResourceWidget { pending: pending_flag.clone() }
+                PendingResourceWidget {
+                    pending: pending_flag.clone(),
+                },
             ]
         }
     });
@@ -2058,7 +2076,9 @@ fn band_surface_fail_closed_for_background_blur_and_snapshot() {
                 width: 16,
                 height: 12,
                 bg_color: Color::rgba(255, 255, 255, 64)
-            ) [BackgroundBlur::new(4)]
+            ) [
+                BackgroundBlur::new(4),
+            ]
         }
     });
     assert_eq!(
@@ -2407,22 +2427,33 @@ fn iterative_walk_unwinds_follow_bounds_clips_in_reverse_on_error() {
                 top: 4,
                 width: 48,
                 height: 48
-            ) [WidgetTransform(rot), OffscreenRender::default()]
+            ) [
+                WidgetTransform(rot),
+                OffscreenRender::default(),
+            ]
         }
     });
     let follower_outer = app.compose(offscreen_host, |cx| {
         ui! {
-            View (bg_color: Color::rgba(250, 200, 60, 120)) [FollowBounds::new(target)]
+            View (bg_color: Color::rgba(250, 200, 60, 120)) [
+                FollowBounds::new(target),
+            ]
         }
     });
     app.compose(follower_outer, |cx| {
         ui! {
-            View (bg_color: Color::rgba(100, 240, 160, 120)) [FollowBounds::new(target)] {
+            View (bg_color: Color::rgba(100, 240, 160, 120)) [
+                FollowBounds::new(target),
+            ] {
                 View (
                     width: 8,
                     height: 8,
                     bg_color: Color::rgb(240, 240, 255)
-                ) [PendingResourceWidget { pending: pending.clone() }]
+                ) [
+                    PendingResourceWidget {
+                        pending: pending.clone(),
+                    },
+                ]
             }
         }
     });
@@ -2662,7 +2693,11 @@ fn band_path_and_stroke_early_cull_matches_full_framebuffer_zero_lsb() {
         full_app.with_widget(paint_path_band_cull_probe::view());
         let root = full_app.spawn_root().bg_color(Color::rgb(14, 18, 26)).id();
         full_app.compose(root, |cx| {
-            ui! { View (width: 64, height: 84) [PathBandCullProbe] };
+            ui! {
+                View (width: 64, height: 84) [
+                    PathBandCullProbe,
+                ]
+            };
         });
         full_app.render().unwrap();
         let expected = full_app.backend.pixels().to_vec();
@@ -2685,7 +2720,11 @@ fn band_path_and_stroke_early_cull_matches_full_framebuffer_zero_lsb() {
             band_app.with_widget(paint_path_band_cull_probe::view());
             let broot = band_app.spawn_root().bg_color(Color::rgb(14, 18, 26)).id();
             band_app.compose(broot, |cx| {
-                ui! { View (width: 64, height: 84) [PathBandCullProbe] };
+                ui! {
+                    View (width: 64, height: 84) [
+                        PathBandCullProbe,
+                    ]
+                };
             });
             band_app.render().unwrap();
             assert_pixels_eq(
@@ -2757,4 +2796,132 @@ fn band_path_and_stroke_early_cull_matches_full_framebuffer_zero_lsb() {
             Err(RenderError::Unsupported(RenderFeature::GradientPaint))
         );
     }
+}
+
+#[mirui::component]
+#[derive(Clone, Copy)]
+struct PostBadge(Color);
+
+#[mirui::view(component = PostBadge, name = "PostBadge", phase = AfterChildren)]
+fn paint_post_badge(badge: component!(), paint: paint!()) {
+    let r = paint.padding_rect();
+    let bar = Rect::new(
+        r.x + r.w - Fixed::from_int(4),
+        r.y + Fixed::from_int(2),
+        Fixed::from_int(3),
+        (r.h - Fixed::from_int(4)).max(Fixed::ZERO),
+    );
+    paint.draw(&DrawCommand::Fill {
+        area: bar,
+        transform: paint.transform(),
+        quad: paint.quad_for(bar),
+        color: badge.0,
+        radius: Fixed::ZERO,
+        opa: 255,
+    });
+}
+
+#[test]
+fn band_inward_border_outline_and_after_children_match_full_zero_lsb() {
+    let (w, h) = (64u16, 48u16);
+    let badge_color = Color::rgb(255, 220, 40);
+    let outline_color = Color::rgb(240, 40, 200);
+    let border_color = Color::rgb(60, 200, 240);
+    let child_fill = Color::rgb(30, 140, 70);
+
+    let mut full_app = App::new(FramebufSurface::new(w, h, |_, _| {}));
+    full_app.with_widget(paint_post_badge::view());
+    let full_root = full_app.spawn_root().id();
+    full_app.compose(full_root, move |cx| {
+        ui! {
+            View (grow: 1.0, bg_color: Color::rgb(12, 14, 18)) {
+                View (
+                    position: Position::Absolute,
+                    left: 4,
+                    top: 4,
+                    width: 28,
+                    height: 36,
+                    border: (border_color, 2),
+                    border_radius: 4,
+                    outline: (outline_color, 1)
+                ) [
+                    PostBadge(badge_color),
+                ] {
+                    View (width: Dimension::FULL, height: Dimension::FULL, bg_color: child_fill)
+                }
+                View (
+                    position: Position::Absolute,
+                    left: 36,
+                    top: 6,
+                    width: 22,
+                    height: 30,
+                    bg_color: child_fill,
+                    border: (border_color, 2),
+                    outline: (outline_color, 1)
+                ) [
+                    PostBadge(badge_color),
+                ]
+            }
+        }
+    });
+    full_app.render().unwrap();
+
+    let band_surface = BandSurface::ping_pong(
+        DmaBuf::new(usize::from(w) * 7 * 4),
+        DmaBuf::new(usize::from(w) * 7 * 4),
+        w,
+        h,
+        ColorFormat::RGBA8888,
+        MockDmaTransport::new(w, h, ColorFormat::RGBA8888),
+    )
+    .build()
+    .unwrap();
+    let mut band_app = App::new(band_surface);
+    band_app.with_widget(paint_post_badge::view());
+    let band_root = band_app.spawn_root().id();
+    band_app.compose(band_root, move |cx| {
+        ui! {
+            View (grow: 1.0, bg_color: Color::rgb(12, 14, 18)) {
+                View (
+                    position: Position::Absolute,
+                    left: 4,
+                    top: 4,
+                    width: 28,
+                    height: 36,
+                    border: (border_color, 2),
+                    border_radius: 4,
+                    outline: (outline_color, 1)
+                ) [
+                    PostBadge(badge_color),
+                ] {
+                    View (width: Dimension::FULL, height: Dimension::FULL, bg_color: child_fill)
+                }
+                View (
+                    position: Position::Absolute,
+                    left: 36,
+                    top: 6,
+                    width: 22,
+                    height: 30,
+                    bg_color: child_fill,
+                    border: (border_color, 2),
+                    outline: (outline_color, 1)
+                ) [
+                    PostBadge(badge_color),
+                ]
+            }
+        }
+    });
+    band_app.render().unwrap();
+
+    let band_px = band_app.backend.transport().pixels();
+    assert_eq!(band_px, full_app.backend.pixels());
+    // Verify AfterChildren PostBadge painted over child fill in container:
+    // container padding_rect = (6, 6, 24, 32), bar = (26, 8, 3, 28) -> (27, 12) is badge_color.
+    let px = |x: usize, y: usize| {
+        let i = (y * usize::from(w) + x) * 4;
+        Color::rgba(band_px[i], band_px[i + 1], band_px[i + 2], band_px[i + 3])
+    };
+    assert_eq!(px(27, 12), badge_color);
+    // Container outline at outer edge (10, 4) painted over border.
+    assert_eq!(px(10, 4), outline_color);
 }

@@ -3,16 +3,25 @@ use core::mem::ManuallyDrop;
 use super::{Position, SnapshotNode, SnapshotTree, SolveScope, StyleLookup, snapshot_flex};
 use crate::ecs::Entity;
 use crate::types::{Dimension, Fixed, Rect};
-use crate::ui::layout::{LayoutNode, LayoutStyle, ResolvedStyle, flex};
+use crate::ui::layout::{LayoutInsets, LayoutNode, LayoutStyle, ResolvedStyle, flex};
 
 struct SingleStyle {
     style: LayoutStyle,
+    parent_insets: LayoutInsets,
 }
 
 impl StyleLookup for SingleStyle {
     fn style(&self, entity: Entity) -> ResolvedStyle<'_> {
         let _ = entity;
         ResolvedStyle::Ref(&self.style)
+    }
+
+    fn insets(&self, entity: Entity) -> LayoutInsets {
+        if entity.id == 0 {
+            self.parent_insets
+        } else {
+            LayoutInsets::ZERO
+        }
     }
 }
 
@@ -158,7 +167,9 @@ fn proof_solve_scope_apply_matches_layout_absolute_leaf_bit_exact() {
         h: parent_h,
     };
 
-    let mut root_node = SnapshotNode::new(root_e, &LayoutStyle::default());
+    let parent_insets = LayoutInsets::border(any_u8_px(0, 16));
+    let mut root_node =
+        SnapshotNode::new_with_insets(root_e, &LayoutStyle::default(), parent_insets);
     root_node.rect = parent_rect;
     root_node.first_child = 1;
     root_node.child_count = 1;
@@ -169,15 +180,19 @@ fn proof_solve_scope_apply_matches_layout_absolute_leaf_bit_exact() {
     nodes.push(root_node);
     nodes.push(abs_node);
     let mut fast_tree = ManuallyDrop::new(SnapshotTree::from_nodes(nodes));
-    let lookup = SingleStyle { style: next_abs };
+    let lookup = SingleStyle {
+        style: next_abs,
+        parent_insets,
+    };
 
     let mut scope = SolveScope::Unchanged;
     scope.observe(fast_tree.node(1), &next_abs, true);
     assert_eq!(scope, SolveScope::Leaf(target));
     assert!(scope.apply(&mut fast_tree, &lookup));
 
+    let pad = fast_tree.node(0).padding_rect(parent_insets);
     let mut slow_abs = ManuallyDrop::new(LayoutNode::new(next_abs));
-    let _ = flex::layout_absolute(&mut slow_abs, origin_x, origin_y, parent_w, parent_h);
+    let _ = flex::layout_absolute(&mut slow_abs, pad.x, pad.y, pad.w, pad.h);
 
     assert_eq!(fast_tree.node(0).rect, parent_rect);
     assert_eq!(fast_tree.node(1).rect, slow_abs.rect);
@@ -185,11 +200,16 @@ fn proof_solve_scope_apply_matches_layout_absolute_leaf_bit_exact() {
 
 struct ThreeNodeStyles {
     styles: [LayoutStyle; 3],
+    insets: [LayoutInsets; 3],
 }
 
 impl StyleLookup for ThreeNodeStyles {
     fn style(&self, entity: Entity) -> ResolvedStyle<'_> {
         ResolvedStyle::Ref(&self.styles[entity.id as usize])
+    }
+
+    fn insets(&self, entity: Entity) -> LayoutInsets {
+        self.insets[entity.id as usize]
     }
 }
 
@@ -294,7 +314,9 @@ fn proof_solve_fixed_box_snapshot_leaf_matches_flex_bit_exact() {
         generation: 1,
     };
     let default_style = LayoutStyle::default();
-    let mut n0 = SnapshotNode::new(e0, &parent_style);
+    let parent_border = any_u8_px(0, 16);
+    let parent_insets = LayoutInsets::border(parent_border);
+    let mut n0 = SnapshotNode::new_with_insets(e0, &parent_style, parent_insets);
     n0.rect = parent_rect;
     n0.first_child = 1;
     n0.child_count = 1;
@@ -311,10 +333,12 @@ fn proof_solve_fixed_box_snapshot_leaf_matches_flex_bit_exact() {
     fast_tree.nodes.push(n1);
     let lookup = ThreeNodeStyles {
         styles: [parent_style, child_style, default_style],
+        insets: [parent_insets, LayoutInsets::ZERO, LayoutInsets::ZERO],
     };
 
     let mut slow_parent = ManuallyDrop::new(LayoutNode::new(parent_style));
     slow_parent.rect = parent_rect;
+    slow_parent.border_inset = parent_border;
     slow_parent.children.reserve_exact(1);
     slow_parent.children.push(LayoutNode::new(child_style));
 

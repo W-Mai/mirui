@@ -126,6 +126,10 @@ ecs_comp_table! {
     NodeOpacity => [
         "0": U32: true,
     ],
+    Outline => [
+        "color": Color: true,
+        "width": Fixed: true,
+    ],
     OffscreenRender => [
         "scale": Fixed: true,
     ],

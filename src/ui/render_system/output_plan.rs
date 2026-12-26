@@ -542,13 +542,16 @@ impl TexturePlan {
             return Ok(());
         };
         if self.nodes[position].measurement_valid
-            && registry.paint_iter().all(|view| {
-                view.measurement().is_none()
-                    || view.measurement_reusable()
-                    || view
-                        .component_filter_ref()
-                        .is_some_and(|ty| !world.has_type_ref(entity, ty))
-            })
+            && registry
+                .paint_iter()
+                .chain(registry.after_children_paint_iter())
+                .all(|view| {
+                    view.measurement().is_none()
+                        || view.measurement_reusable()
+                        || view
+                            .component_filter_ref()
+                            .is_some_and(|ty| !world.has_type_ref(entity, ty))
+                })
         {
             self.include_workspace(position, owner);
             return Ok(());
@@ -557,7 +560,10 @@ impl TexturePlan {
         self.nodes[position].extra = None;
         self.nodes[position].workspace_bytes = 0;
         let mut reusable = world.resource::<OutputRelations>().is_some();
-        for view in registry.paint_iter() {
+        for view in registry
+            .paint_iter()
+            .chain(registry.after_children_paint_iter())
+        {
             let Some(measure) = view.measurement() else {
                 continue;
             };
@@ -678,10 +684,12 @@ impl TexturePlan {
             }
             let mut result = geometry_clip(bounds, clip)?;
             let scroll = world.get::<crate::input::event::scroll::ScrollOffset>(entity);
-            let clips =
-                scroll.is_some() || world.get::<Style>(entity).is_some_and(|s| s.clip_children);
+            let style = world.get::<Style>(entity);
+            let clips = scroll.is_some() || style.is_some_and(|s| s.clip_children);
             let child_clip = if clips {
-                let area = transformed_clip_bounds(rect, affine, projective).unwrap_or(Rect::ZERO);
+                let bw = style.map_or(Fixed::ZERO, Style::border_inset);
+                let area = transformed_clip_bounds(rect.inset_uniform(bw), affine, projective)
+                    .unwrap_or(Rect::ZERO);
                 Some(geometry_clip(area, clip)?.unwrap_or(Rect::ZERO))
             } else {
                 clip

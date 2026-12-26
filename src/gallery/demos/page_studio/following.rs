@@ -31,7 +31,7 @@ pub(super) fn bounds_panel(controls: model!(Studio)) -> Entity {
             tiles (controls, id("pages_follow_frame"))
             View (
                 id: "pages_follow_frame",
-                border: (INK, 2),
+                outline: (INK, 2),
                 border_radius: 12
             ) [
                 FollowBounds::new(id("pages_follow_a"))

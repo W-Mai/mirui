@@ -316,14 +316,16 @@ fn collect_geometry(
     }
 
     let offset = world.get::<ScrollOffset>(entity);
+    let style = world.get::<crate::ui::Style>(entity);
     let child_scroll = offset.map_or(scroll, |offset| (scroll.0 + offset.x, scroll.1 + offset.y));
-    let child_clip = if offset.is_some()
-        || world
-            .get::<crate::ui::Style>(entity)
-            .is_some_and(|style| style.clip_children)
-    {
-        let bounds = crate::ui::geometry::transformed_clip_bounds(rect, effective_2d, effective_3d)
-            .unwrap_or(Rect::ZERO);
+    let child_clip = if offset.is_some() || style.is_some_and(|style| style.clip_children) {
+        let bw = style.map_or(Fixed::ZERO, crate::ui::Style::border_inset);
+        let bounds = crate::ui::geometry::transformed_clip_bounds(
+            rect.inset_uniform(bw),
+            effective_2d,
+            effective_3d,
+        )
+        .unwrap_or(Rect::ZERO);
         intersect_clip(scroll_clip, bounds)
     } else {
         scroll_clip

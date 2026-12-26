@@ -1,8 +1,8 @@
 use super::*;
 use crate::style::StyleFieldCodegen as _;
 use miril::resolve::{
-    Authored, Binding, Class, Inferred, Kind, PARAGRAPH_OVERRIDES, TransformAttr, WidgetDefault,
-    resolve,
+    Authored, Binding, Class, Inferred, Kind, OutlineAttr, PARAGRAPH_OVERRIDES, TransformAttr,
+    WidgetDefault, resolve,
 };
 use mirui_schema::style::StyleFieldId;
 use mirui_schema::text::ParagraphBase;
@@ -341,6 +341,21 @@ impl MiruiRune {
                 let color = &tuple.elems[0];
                 let width = &tuple.elems[1];
                 out.builder_calls.push(quote! { .border(#color, #width) });
+            }
+            Class::OutlineShorthand { .. } => {
+                let syn::Expr::Tuple(tuple) = value else {
+                    unreachable!("the rewritten value keeps its shape");
+                };
+                let color = &tuple.elems[0];
+                let width = &tuple.elems[1];
+                out.builder_calls.push(quote! { .outline(#color, #width) });
+            }
+            Class::Outline(attr) => {
+                let call = match attr {
+                    OutlineAttr::Color => quote! { .outline_color(#value) },
+                    OutlineAttr::Width => quote! { .outline_width(#value) },
+                };
+                out.builder_calls.push(call);
             }
             Class::Responsive(prop, layout) => out.layout_binds.push(LayoutBind {
                 property: property_ident(prop.rust_name),

@@ -419,6 +419,144 @@ pub(crate) fn rounded_rect_commands(
     }
 }
 
+/// Stack-allocated even-odd border ring (outer contour + optional inner hole), max 20 commands.
+pub(crate) struct BorderRingPath {
+    commands: [PathCmd; 20],
+    len: usize,
+}
+
+impl BorderRingPath {
+    #[inline]
+    pub(crate) fn commands(&self) -> &[PathCmd] {
+        &self.commands[..self.len]
+    }
+}
+
+/// Build an exact strictly-inward rounded-rect border ring (`[0, width]` inside `area`)
+/// for `FillRule::EvenOdd` rendering without heap allocation.
+///
+/// Returns `None` when `width <= 0` or `area` is empty. When `width * 2 >= min(w, h)`,
+/// emits only the outer rounded rectangle (solid fill).
+pub(crate) fn inward_border_ring_commands(
+    area: Rect,
+    width: Fixed,
+    radius: Fixed,
+) -> Option<BorderRingPath> {
+    if width <= Fixed::ZERO || area.w <= Fixed::ZERO || area.h <= Fixed::ZERO {
+        return None;
+    }
+    let r_out = radius.max(Fixed::ZERO).min(area.w / 2).min(area.h / 2);
+    let outer = rounded_rect_commands(area.x, area.y, area.w, area.h, r_out);
+    let mut commands = [const { PathCmd::Close }; 20];
+    let outer_cmds = outer.commands();
+    commands[..outer_cmds.len()].clone_from_slice(outer_cmds);
+    let mut len = outer_cmds.len();
+
+    let w2 = width * Fixed::from_int(2);
+    if w2 < area.w && w2 < area.h {
+        let inner_r = (r_out - width).max(Fixed::ZERO);
+        let inner = rounded_rect_commands(
+            area.x + width,
+            area.y + width,
+            area.w - w2,
+            area.h - w2,
+            inner_r,
+        );
+        let inner_cmds = inner.commands();
+        commands[len..len + inner_cmds.len()].clone_from_slice(inner_cmds);
+        len += inner_cmds.len();
+    }
+    Some(BorderRingPath { commands, len })
+}
+
+#[cfg_attr(
+    not(any(feature = "sdl-gpu", feature = "web-canvas", test)),
+    allow(dead_code)
+)]
+#[inline]
+fn quad_signed_area2(q: &[Point; 4]) -> i128 {
+    let mut sum = 0i128;
+    for i in 0..4 {
+        let a = q[i];
+        let b = q[(i + 1) & 3];
+        sum += i128::from(a.x.to_bits()) * i128::from(b.y.to_bits())
+            - i128::from(b.x.to_bits()) * i128::from(a.y.to_bits());
+    }
+    sum
+}
+
+/// Build an exact strictly-inward quad border ring for `FillRule::EvenOdd` rendering
+/// without heap allocation.
+#[cfg_attr(
+    not(any(feature = "sdl-gpu", feature = "web-canvas", test)),
+    allow(dead_code)
+)]
+pub(crate) fn inward_quad_border_ring_commands(
+    q: &[Point; 4],
+    width: Fixed,
+    radius: Fixed,
+) -> Option<BorderRingPath> {
+    if width <= Fixed::ZERO {
+        return None;
+    }
+    let outer_area2 = quad_signed_area2(q);
+    if outer_area2 == 0 {
+        return None;
+    }
+    let r_out = radius.max(Fixed::ZERO);
+    let outer = rounded_quad_commands(q, r_out);
+    let mut commands = [const { PathCmd::Close }; 20];
+    let outer_cmds = outer.commands();
+    commands[..outer_cmds.len()].clone_from_slice(outer_cmds);
+    let mut len = outer_cmds.len();
+
+    let w2 = width * Fixed::from_int(2);
+    let mut inner = [Point::ZERO; 4];
+    let mut has_inner = true;
+    for i in 0..4 {
+        let v = q[i];
+        let next = q[(i + 1) & 3];
+        let prev = q[(i + 3) & 3];
+        let dx_a = next.x - v.x;
+        let dy_a = next.y - v.y;
+        let dx_b = prev.x - v.x;
+        let dy_b = prev.y - v.y;
+        let len_a = (dx_a * dx_a + dy_a * dy_a).sqrt();
+        let len_b = (dx_b * dx_b + dy_b * dy_b).sqrt();
+        if len_a <= w2 || len_b <= w2 {
+            has_inner = false;
+            break;
+        }
+        let ua_x = dx_a / len_a;
+        let ua_y = dy_a / len_a;
+        let ub_x = dx_b / len_b;
+        let ub_y = dy_b / len_b;
+        let sin_theta = (ua_x * ub_y - ua_y * ub_x).abs();
+        if sin_theta <= Fixed::from_bits(1) {
+            has_inner = false;
+            break;
+        }
+        let step = width / sin_theta;
+        inner[i] = Point {
+            x: v.x + (ua_x + ub_x) * step,
+            y: v.y + (ua_y + ub_y) * step,
+        };
+    }
+
+    if has_inner {
+        let inner_area2 = quad_signed_area2(&inner);
+        if inner_area2 != 0 && (inner_area2 > 0) == (outer_area2 > 0) {
+            let inner_r = (r_out - width).max(Fixed::ZERO);
+            let inner_path = rounded_quad_commands(&inner, inner_r);
+            let inner_cmds = inner_path.commands();
+            commands[len..len + inner_cmds.len()].clone_from_slice(inner_cmds);
+            len += inner_cmds.len();
+        }
+    }
+
+    Some(BorderRingPath { commands, len })
+}
+
 pub fn bbox_of_cmds(cmds: &[PathCmd]) -> Option<Rect> {
     bbox_of_cmds_transformed(cmds, None)
 }

@@ -71,6 +71,42 @@ impl __native_impl_PaintCtx {
         getter::<A, Rect>(cx, args, out, |ctx| ctx.rect())
     }
 
+    fn padding_rect<A: NativeAbi>(
+        cx: &mut A::Cx<'_>,
+        args: &[A::Slot],
+        out: &mut [A::Slot],
+    ) -> Result<(), A::Trap> {
+        getter::<A, Rect>(cx, args, out, |ctx| ctx.padding_rect())
+    }
+
+    fn content_rect<A: NativeAbi>(
+        cx: &mut A::Cx<'_>,
+        args: &[A::Slot],
+        out: &mut [A::Slot],
+    ) -> Result<(), A::Trap> {
+        getter::<A, Rect>(cx, args, out, |ctx| ctx.content_rect())
+    }
+
+    fn inner_radius<A: NativeAbi>(
+        cx: &mut A::Cx<'_>,
+        args: &[A::Slot],
+        out: &mut [A::Slot],
+    ) -> Result<(), A::Trap> {
+        getter::<A, Fixed>(cx, args, out, |ctx| ctx.inner_radius())
+    }
+
+    fn quad_for<A: NativeAbi>(
+        cx: &mut A::Cx<'_>,
+        args: &[A::Slot],
+        out: &mut [A::Slot],
+    ) -> Result<(), A::Trap> {
+        let rect_slots = <Rect as ApiType>::SLOTS;
+        __check_slots!(A, args => 1 + rect_slots, out => <Option<[Point; 4]> as ApiType>::SLOTS);
+        let rect = Rect::read::<A>(cx, &args[1..1 + rect_slots], 1)?;
+        let value = A::with_paint(cx, args[0], |ctx| ctx.quad_for(rect))?;
+        value.write::<A>(cx, out)
+    }
+
     fn clip<A: NativeAbi>(
         cx: &mut A::Cx<'_>,
         args: &[A::Slot],
@@ -227,6 +263,18 @@ impl NativeFragment for __native_impl_PaintCtx {
         consts: &[],
         fns: &[
             method("rect", Receiver::Ref, &[], <Rect as ApiType>::TY),
+            method("padding_rect", Receiver::Ref, &[], <Rect as ApiType>::TY),
+            method("content_rect", Receiver::Ref, &[], <Rect as ApiType>::TY),
+            method("inner_radius", Receiver::Ref, &[], <Fixed as ApiType>::TY),
+            method(
+                "quad_for",
+                Receiver::Ref,
+                &[ParamDesc {
+                    name: "rect",
+                    ty: <Rect as ApiType>::TY,
+                }],
+                <Option<[Point; 4]> as ApiType>::TY,
+            ),
             method("clip", Receiver::Ref, &[], <Rect as ApiType>::TY),
             method("transform", Receiver::Ref, &[], <Transform as ApiType>::TY),
             method(
@@ -308,6 +356,10 @@ impl NativeFragment for __native_impl_PaintCtx {
 impl<A: NativeAbi> crate::api::__private::NativeThunks<A> for __native_impl_PaintCtx {
     const THUNKS: &'static [Thunk<A>] = &[
         Self::rect::<A> as Thunk<A>,
+        Self::padding_rect::<A>,
+        Self::content_rect::<A>,
+        Self::inner_radius::<A>,
+        Self::quad_for::<A>,
         Self::clip::<A>,
         Self::transform::<A>,
         Self::quad::<A>,

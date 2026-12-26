@@ -319,6 +319,8 @@ pub mod prop {
     pub struct BorderColor;
     pub struct BorderWidth;
     pub struct BorderRadius;
+    pub struct OutlineColor;
+    pub struct OutlineWidth;
     pub struct TranslateX;
     pub struct TranslateY;
     pub struct ScaleX;
@@ -705,10 +707,14 @@ pub mod prop {
     slot_property!(BorderColor, BorderColor, ThemedColor, |v| AnimValue::Color(
         Some(v)
     ));
+    slot_property!(OutlineColor, OutlineColor, ThemedColor, |v| {
+        AnimValue::Color(Some(v))
+    });
     slot_property!(ButtonNormalColor, ButtonNormalColor, ThemedColor, |v| {
         AnimValue::Color(Some(v))
     });
     slot_property!(BorderWidth, BorderWidth, Fixed, AnimValue::Fixed);
+    slot_property!(OutlineWidth, OutlineWidth, Fixed, AnimValue::Fixed);
     slot_property!(BorderRadius, BorderRadius, Fixed, AnimValue::Fixed);
     slot_property!(TranslateX, TranslateX, Fixed, AnimValue::Fixed);
     slot_property!(TranslateY, TranslateY, Fixed, AnimValue::Fixed);
@@ -778,6 +784,11 @@ pub mod prop {
             }
             world.insert(entity, value);
             PropertyChange::Transform
+        }
+
+        fn apply_binding(world: &mut World, entity: Entity, value: Self::Value, _initial: bool) {
+            let change = Self::apply(world, entity, value);
+            super::invalidate_for_change(world, entity, change);
         }
     }
 
@@ -1127,8 +1138,10 @@ prop_set_commands!(
     BackgroundColor,
     TextColor,
     BorderColor,
+    OutlineColor,
     ButtonNormalColor,
     BorderWidth,
+    OutlineWidth,
     BorderRadius,
     TranslateX,
     TranslateY,
@@ -1311,6 +1324,13 @@ pub mod schema_dispatch {
         ThemedColor
     );
     prop_fn!(apply_border_width, BorderWidth, prop::BorderWidth, Fixed);
+    prop_fn!(
+        apply_outline_color,
+        OutlineColor,
+        prop::OutlineColor,
+        ThemedColor
+    );
+    prop_fn!(apply_outline_width, OutlineWidth, prop::OutlineWidth, Fixed);
     prop_fn!(apply_text_color, TextColor, prop::TextColor, ThemedColor);
     prop_fn!(apply_font_size, FontSize, prop::FontSize, FontSize);
     prop_fn!(apply_direction, Direction, prop::Direction, FlexDirection);
@@ -2107,6 +2127,8 @@ pub mod schema_dispatch {
         apply_text_input_focus_border_color,
         apply_progress_track_color,
         apply_progress_fill_color,
+        apply_outline_color,
+        apply_outline_width,
     ];
 
     /// Dispatch a dynamic property write through the constant `APPLY_PROP` jump table.

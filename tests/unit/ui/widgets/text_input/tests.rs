@@ -11,7 +11,7 @@ use crate::ui::Style;
 use crate::ui::layout::Padding;
 use crate::ui::theme::{Theme, WidgetState};
 use crate::ui::view::PaintCtx;
-use crate::ui::widgets::text_editing::geometry::prepare_layout;
+use crate::ui::widgets::text_editing::geometry::{input_content_rect, prepare_layout};
 
 fn focus(world: &mut World, entity: Entity) {
     world.insert_resource(crate::input::event::focus::FocusState {

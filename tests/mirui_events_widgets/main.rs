@@ -1,5 +1,6 @@
 mirui_test_support::install_tracking_allocator!();
 
+mod border_box_layout;
 mod clipboard_authoring;
 mod constrained_input;
 mod event_authoring;

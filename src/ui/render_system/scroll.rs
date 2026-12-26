@@ -38,7 +38,10 @@ impl PaintedScroll {
             reusable: affine.is_identity()
                 && projective.is_identity()
                 && world.get::<Style>(entity).is_none_or(|style| {
-                    style.border_radius == Fixed::ZERO && style.border_width == Fixed::ZERO
+                    style.border_radius == Fixed::ZERO
+                        && style.border_inset() == Fixed::ZERO
+                        && crate::ui::style_view::entity_overlay_width(world, entity, style)
+                            == Fixed::ZERO
                 }),
         })
     }
@@ -87,9 +90,10 @@ pub(super) fn children_are_transferable(world: &World, entity: Entity) -> bool {
         && world
             .get::<crate::ui::NodeOpacity>(entity)
             .is_none_or(|opacity| opacity.0 == 255)
-        && world
-            .get::<Style>(entity)
-            .is_none_or(|style| !style.clip_children || style.border_radius == Fixed::ZERO)
+        && world.get::<Style>(entity).is_none_or(|style| {
+            (!style.clip_children || style.border_radius == Fixed::ZERO)
+                && crate::ui::style_view::entity_overlay_width(world, entity, style) == Fixed::ZERO
+        })
 }
 
 /// Project painted fragments through framebuffer transfers in execution order.

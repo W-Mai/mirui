@@ -103,30 +103,35 @@ impl<
 #[crate::view(component = ProgressBar, name = "ProgressBar", priority = 60, input = (progress_tap::callback(), progress_drag::callback()))]
 fn progress_bar_render(pb: component!(), theme: res!(crate::ui::Theme), paint: paint!()) {
     let state = paint.state();
-    let rect = paint.rect();
+    let rect = paint.padding_rect();
+    if rect.w <= Fixed::ZERO || rect.h <= Fixed::ZERO {
+        return;
+    }
+    let radius = paint.inner_radius();
     let track_color = pb.track_color.resolve_in(&theme, state);
     let fill_color = pb.fill_color.resolve_in(&theme, state);
     paint.draw(&DrawCommand::Fill {
         area: rect,
         transform: paint.transform(),
-        quad: paint.quad(),
+        quad: paint.quad_for(rect),
         color: track_color,
-        radius: paint.style().border_radius,
+        radius,
         opa: 255,
     });
     let fill_w = rect.w * pb.value.clamp(Fixed::ZERO, Fixed::ONE);
     if fill_w > Fixed::ZERO {
+        let fill_rect = Rect {
+            x: rect.x,
+            y: rect.y,
+            w: fill_w,
+            h: rect.h,
+        };
         paint.draw(&DrawCommand::Fill {
-            area: Rect {
-                x: rect.x,
-                y: rect.y,
-                w: fill_w,
-                h: rect.h,
-            },
+            area: fill_rect,
             transform: paint.transform(),
-            quad: paint.quad(),
+            quad: paint.quad_for(fill_rect),
             color: fill_color,
-            radius: paint.style().border_radius,
+            radius,
             opa: 255,
         });
     }
@@ -143,16 +148,19 @@ fn set_progress(bar: &mut ProgressBar, rect: Rect, x: Fixed) -> Option<ValueChan
 fn progress_tap(
     node: entity!(),
     input: event!(Tap),
-    bars: query!(mut ProgressBar, ComputedRect),
+    bars: query!(mut ProgressBar, ComputedRect, optional crate::ui::Style),
     commands: commands!(),
 ) -> bool {
-    let Some((mut bar, rect)) = bars.get(node) else {
+    let Some((mut bar, rect, style)) = bars.get(node) else {
         return false;
     };
-    if rect.0.w <= Fixed::ZERO {
+    let pad = rect
+        .0
+        .inset_uniform(style.map_or(Fixed::ZERO, crate::ui::Style::border_inset));
+    if pad.w <= Fixed::ZERO {
         return false;
     }
-    if let Some(change) = set_progress(&mut bar, rect.0, input.x) {
+    if let Some(change) = set_progress(&mut bar, pad, input.x) {
         commands.emit(node, change);
     }
     true
@@ -162,23 +170,51 @@ fn progress_tap(
 fn progress_drag(
     node: entity!(),
     input: event!(DragMove),
-    bars: query!(mut ProgressBar, ComputedRect),
+    bars: query!(mut ProgressBar, ComputedRect, optional crate::ui::Style),
     commands: commands!(),
 ) -> bool {
-    let Some((mut bar, rect)) = bars.get(node) else {
+    let Some((mut bar, rect, style)) = bars.get(node) else {
         return false;
     };
-    if rect.0.w <= Fixed::ZERO {
+    let pad = rect
+        .0
+        .inset_uniform(style.map_or(Fixed::ZERO, crate::ui::Style::border_inset));
+    if pad.w <= Fixed::ZERO {
         return false;
     }
-    if let Some(change) = set_progress(&mut bar, rect.0, input.x) {
+    if let Some(change) = set_progress(&mut bar, pad, input.x) {
         commands.emit(node, change);
     }
     true
 }
 
+fn apply_leaf_intrinsic(
+    world: &World,
+    entity: Entity,
+    style: &crate::ui::Style,
+    _layout: &crate::ui::layout::LayoutStyle,
+    node: &mut crate::ui::layout::SnapshotNode,
+) {
+    if node.intrinsic_width().is_some()
+        || node.intrinsic_height().is_some()
+        || !world.has::<ProgressBar>(entity)
+    {
+        return;
+    }
+    let lh = crate::ui::render_system::resolve_inherited_line_height(world, entity, style);
+    let aspect = crate::ui::render_system::display_pixel_aspect(world);
+    let ih = (lh / Fixed::from_int(2)).round().max(Fixed::ONE);
+    let iw = (lh * Fixed::from_int(8) / aspect)
+        .round()
+        .max(Fixed::from_int(4));
+    let bw2 = style.border_inset() * Fixed::from_int(2);
+    node.set_intrinsic_size(iw + bw2, ih + bw2);
+}
+
 pub(crate) use progress_bar_render::declaration as view_declaration;
-pub use progress_bar_render::view;
+pub fn view() -> crate::ui::View {
+    progress_bar_render::view().with_leaf_intrinsic(apply_leaf_intrinsic, true)
+}
 
 #[cfg(test)]
 #[path = "../../../tests/unit/ui/widgets/progress_bar.rs"]

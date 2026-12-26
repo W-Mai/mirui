@@ -158,6 +158,7 @@ pub fn component_type_id(id: mirui_schema::ecs::BuiltinCompId) -> core::any::Typ
         BuiltinCompId::Style => TypeId::of::<mirui::ui::Style>(),
         BuiltinCompId::TransformState => TypeId::of::<mirui::anim::TransformState>(),
         BuiltinCompId::NodeOpacity => TypeId::of::<mirui::ui::NodeOpacity>(),
+        BuiltinCompId::Outline => TypeId::of::<mirui::ui::Outline>(),
         BuiltinCompId::OffscreenRender => TypeId::of::<mirui::ui::OffscreenRender>(),
         BuiltinCompId::ComputedRect => TypeId::of::<mirui::ui::ComputedRect>(),
         BuiltinCompId::Text => TypeId::of::<Text>(),

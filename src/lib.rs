@@ -307,7 +307,7 @@ pub mod __macro_support {
         pub use crate::ui::widget_steps::{
             bg_color, border, border_color, border_radius, border_width, build_reserved,
             clip_children, find_by_id, font, font_size, insert_path, insert_static_path, layout,
-            text_color, text_path,
+            outline, outline_color, outline_width, text_color, text_path,
         };
     }
     pub use crate::ui::delivery::{
@@ -440,9 +440,9 @@ pub mod prelude {
         ColorToken, Theme, ThemeCatalog, ThemeError, ThemeId, ThemeInfo, ThemeSource, ThemedColor,
     };
     pub use crate::ui::{
-        ClassList, FontSize, HitTarget, InteractionFeedback, NodeOpacity, Prop, RespectSafeArea,
-        SafeAreaMode, Style, StylePreset, StyleSheet, StyleSheetPlugin, Widget, WidgetMut,
-        property,
+        ClassList, FontSize, HitTarget, InteractionFeedback, NodeOpacity, Outline, Prop,
+        RespectSafeArea, SafeAreaMode, Style, StylePreset, StyleSheet, StyleSheetPlugin, Widget,
+        WidgetMut, property,
     };
 
     pub use mirui_macros::{
@@ -489,6 +489,6 @@ pub mod prelude {
     pub mod draw {
         pub use crate::render::path::Path;
         pub use crate::render::{CompositeMode, DrawCommand, FillRule, NineSlice};
-        pub use crate::ui::view::{BlitOptions, PaintCtx, ViewInvalidation};
+        pub use crate::ui::view::{BlitOptions, PaintCtx, PaintPhase, ViewInvalidation};
     }
 }

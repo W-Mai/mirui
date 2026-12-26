@@ -395,7 +395,7 @@ fn canvas_render(canvas: component!(), theme: res!(crate::ui::Theme), paint: pai
     if canvas.ops.is_empty() {
         return;
     }
-    let rect = paint.rect();
+    let rect = paint.padding_rect();
     if rect.w <= Fixed::ZERO || rect.h <= Fixed::ZERO {
         return;
     }

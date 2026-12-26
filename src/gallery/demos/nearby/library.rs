@@ -237,7 +237,7 @@ pub(super) fn focus(body: Entity, library: model!(Launcher), screen: Screen) -> 
                                 .1 * 2,
                     )
                 },
-                border: (ACCENT, 2)
+                outline: (ACCENT, 2)
             ) [
                 crate::ui::IgnoreHitTest,
             ]

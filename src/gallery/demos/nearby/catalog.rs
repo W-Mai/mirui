@@ -345,8 +345,8 @@ fn search(library: model!(Launcher), metrics: Metrics) -> Entity {
                 gap: metrics.gap,
                 padding: Padding::all(metrics.gap),
                 bg_color: PANEL,
-                border_width: ${ if library.keyboard() { 2 } else { 1 } },
-                border_color: ${ if library.keyboard() { ACCENT } else { DIVIDER } }
+                outline_width: ${ if library.keyboard() { 2 } else { 1 } },
+                outline_color: ${ if library.keyboard() { ACCENT } else { DIVIDER } }
             ) {
                 search_icon (16)
                 Column (grow: 1, min_width: 0) {

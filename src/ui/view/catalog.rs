@@ -12,16 +12,16 @@ use core::any::TypeId;
 macro_rules! catalog {
     ($visit:ident) => {
         $visit!(button::view_declaration());
-        $visit!(checkbox::view_declaration());
-        $visit!(progress_bar::view_declaration());
+        $visit!(checkbox::view_declaration().using(checkbox::view));
+        $visit!(progress_bar::view_declaration().using(progress_bar::view));
         $visit!(tabbar::view_declaration());
         $visit!(text_input::view_declaration());
         $visit!(text_editing::view_declaration());
         $visit!(image::view_declaration().using(image::view));
         $visit!(text::view_declaration().using(text::view));
         $visit!(text::static_glyph_run_view_declaration());
-        $visit!(slider::view_declaration());
-        $visit!(switch::view_declaration());
+        $visit!(slider::view_declaration().using(slider::view));
+        $visit!(switch::view_declaration().using(switch::view));
         $visit!(tab_pages::view_declaration(), TabBar);
         $visit!(lazy_list::view_declaration().using(lazy_list::view));
         $visit!(follow_bounds::view_declaration().using(follow_bounds::view));
@@ -31,7 +31,7 @@ macro_rules! catalog {
         $visit!(background_blur::view_declaration());
         $visit!(drop_shadow::view_declaration().using(drop_shadow::view));
         $visit!(drop_shadow::glow_view_declaration().using(drop_shadow::glow_view));
-        $visit!(icon::view_declaration());
+        $visit!(icon::view_declaration().using(icon::view));
         $visit!(canvas::view_declaration());
     };
 }

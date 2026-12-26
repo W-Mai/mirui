@@ -142,19 +142,22 @@ impl ScrollItem {
             ScrollKey::Index(_) => return None,
         };
         let geometry = ItemGeometry::new(count, list.item_extent)?;
-        let viewport = world.get::<ComputedRect>(entity)?.0;
+        let bw = world
+            .get::<Style>(entity)
+            .map_or(Fixed::ZERO, Style::border_inset);
+        let viewport = world.get::<ComputedRect>(entity)?.0.inset_uniform(bw);
         let offset = *world.get::<ScrollOffset>(entity)?;
         Some(if horizontal(world, entity) {
             crate::types::Rect::new(
-                geometry.position(index) - offset.x,
-                -offset.y,
+                bw + geometry.position(index) - offset.x,
+                bw - offset.y,
                 list.item_extent,
                 viewport.h,
             )
         } else {
             crate::types::Rect::new(
-                -offset.x,
-                geometry.position(index) - offset.y,
+                bw - offset.x,
+                bw + geometry.position(index) - offset.y,
                 viewport.w,
                 list.item_extent,
             )
@@ -345,15 +348,19 @@ fn update_list(
     let geometry = ItemGeometry::new(count, extent)
         .unwrap_or_else(|| ItemGeometry::new(0, Fixed::ONE).expect("empty geometry"));
     let is_horizontal = config.horizontal;
+    let bw = world
+        .get::<Style>(entity)
+        .map_or(Fixed::ZERO, Style::border_inset);
     let viewport = world
         .get::<ComputedRect>(entity)
         .map_or(Fixed::ZERO, |rect| {
-            if rect.0.w <= Fixed::ZERO || rect.0.h <= Fixed::ZERO {
+            let pad = rect.0.inset_uniform(bw);
+            if pad.w <= Fixed::ZERO || pad.h <= Fixed::ZERO {
                 Fixed::ZERO
             } else if is_horizontal {
-                rect.0.w
+                pad.w
             } else {
-                rect.0.h
+                pad.h
             }
         });
     let offset = world

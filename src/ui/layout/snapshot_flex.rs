@@ -20,7 +20,7 @@ use super::math;
 use super::node::{
     AlignItems, FlexDirection, FlexWrap, JustifyContent, LayoutFlags, LayoutStyle, Position,
 };
-use super::snapshot::{SnapshotNode, SnapshotTree, StyleLookup, hash_layout_style};
+use super::snapshot::{SnapshotNode, SnapshotTree, StyleLookup, hash_layout_style_with_insets};
 
 const MAX_WRAP_PASSES: usize = 4;
 
@@ -197,7 +197,7 @@ fn compute_snapshot_subtree_children(
     wrap_changed
 }
 
-/// Lay out a single absolute-positioned leaf inside its parent's resolved border box.
+/// Lay out a single absolute-positioned leaf inside its parent's resolved padding box.
 #[inline]
 pub(crate) fn layout_absolute_snapshot_leaf(
     node: &mut SnapshotNode,
@@ -210,8 +210,10 @@ pub(crate) fn layout_absolute_snapshot_leaf(
     debug_assert!(node.is_leaf());
     node.rect = layout_absolute_leaf_rect(
         style,
-        node.intrinsic_width(),
-        node.intrinsic_height(),
+        node.flags,
+        node.min_content_width,
+        node.measured_width(),
+        node.measured_height(),
         x,
         y,
         w,
@@ -252,7 +254,8 @@ pub(crate) fn solve_fixed_box_snapshot_leaf(
         return None;
     }
     let parent_style = styles.style(parent.entity);
-    if parent.style_hash != hash_layout_style(&parent_style)
+    let parent_insets = styles.insets(parent.entity);
+    if parent.style_hash != hash_layout_style_with_insets(&parent_style, parent_insets)
         || !fixed_box_parent_eligible(&parent_style)
         || child.was_absolute()
         || !fixed_box_leaf_style_eligible(&next_style)
@@ -280,7 +283,9 @@ pub(crate) fn solve_fixed_box_snapshot_leaf(
                 continue;
             }
             let sib_style = styles.style(sibling.entity);
-            if sibling.style_hash != hash_layout_style(&sib_style) {
+            if sibling.style_hash
+                != hash_layout_style_with_insets(&sib_style, styles.insets(sibling.entity))
+            {
                 return None;
             }
             if sib_style.position == Position::Absolute {
@@ -299,7 +304,7 @@ pub(crate) fn solve_fixed_box_snapshot_leaf(
 
     compute_fixed_box_leaf_rect(
         &parent_style,
-        parent.content_rect(parent_style.padding),
+        parent.content_rect(parent_style.padding, parent_insets),
         child.rect,
         &next_style,
         flow_count,
@@ -326,14 +331,15 @@ pub(crate) fn solve_fixed_box_intrinsic_snapshot_leaf(
         return None;
     }
     let parent_style = styles.style(parent.entity);
-    if parent.style_hash != hash_layout_style(&parent_style)
+    let parent_insets = styles.insets(parent.entity);
+    if parent.style_hash != hash_layout_style_with_insets(&parent_style, parent_insets)
         || !fixed_box_parent_eligible(&parent_style)
         || parent_style.wrap != FlexWrap::NoWrap
     {
         return None;
     }
     let child_style = styles.style(child.entity);
-    if child.style_hash != hash_layout_style(&child_style)
+    if child.style_hash != hash_layout_style_with_insets(&child_style, styles.insets(child.entity))
         || child_style.position != Position::Flex
         || child_style.grow != Fixed::ZERO
         || child_style.shrink != Fixed::ZERO
@@ -346,7 +352,9 @@ pub(crate) fn solve_fixed_box_intrinsic_snapshot_leaf(
             false
         } else {
             let sib_style = styles.style(sibling.entity);
-            if sibling.style_hash != hash_layout_style(&sib_style) {
+            if sibling.style_hash
+                != hash_layout_style_with_insets(&sib_style, styles.insets(sibling.entity))
+            {
                 return None;
             }
             sib_style.position == Position::Absolute
@@ -364,7 +372,7 @@ pub(crate) fn solve_fixed_box_intrinsic_snapshot_leaf(
 
     compute_fixed_box_intrinsic_leaf_rect(
         &parent_style,
-        parent.content_rect(parent_style.padding),
+        parent.content_rect(parent_style.padding, parent_insets),
         &child_style,
         child.intrinsic_width(),
         intrinsic_w,
@@ -510,8 +518,9 @@ fn measure_snapshot_node(
         }
     }
 
-    let pad_x = static_px(node_style.padding.left) + static_px(node_style.padding.right);
-    let pad_y = static_px(node_style.padding.top) + static_px(node_style.padding.bottom);
+    let node_insets = styles.insets(node.entity);
+    let pad_x = SnapshotNode::static_inset_x(node_style.padding, node_insets);
+    let pad_y = SnapshotNode::static_inset_y(node_style.padding, node_insets);
 
     if is_wrap && matches!(dir, FlexDirection::Row | FlexDirection::Column) {
         let is_row = dir == FlexDirection::Row;
@@ -724,8 +733,9 @@ fn layout_snapshot_children(
     let children = &mut right[rel_start..rel_start + child_count];
 
     let node_style = styles.style(node.entity);
-    let Rect { x, y, w, h } = node.rect;
-    let inner = node.content_rect(node_style.padding);
+    let node_insets = styles.insets(node.entity);
+    let inner = node.content_rect(node_style.padding, node_insets);
+    let pad = node.padding_rect(node_insets);
     let mut wrap_changed = false;
 
     for child in children.iter_mut() {
@@ -733,12 +743,14 @@ fn layout_snapshot_children(
         if child_style.position == Position::Absolute {
             let (abs_x, abs_y, abs_w, abs_h) = resolve_absolute_box_style(
                 &child_style,
-                child.intrinsic_width(),
-                child.intrinsic_height(),
-                x,
-                y,
-                w,
-                h,
+                child.flags,
+                child.min_content_width,
+                child.measured_width(),
+                child.measured_height(),
+                pad.x,
+                pad.y,
+                pad.w,
+                pad.h,
             );
             resolve_snapshot_rect_with_style(
                 child,
@@ -798,17 +810,17 @@ fn layout_snapshot_children(
         };
         if cross_depends_on_content {
             let pad_cross = if is_row {
-                static_px(node_style.padding.top) + static_px(node_style.padding.bottom)
+                SnapshotNode::static_inset_y(node_style.padding, node_insets)
             } else {
-                static_px(node_style.padding.left) + static_px(node_style.padding.right)
+                SnapshotNode::static_inset_x(node_style.padding, node_insets)
             };
             let prev_hint = if node.flags.contains(LayoutFlags::HAS_WRAP_MAIN) {
                 Some(node.wrap_main_size)
             } else {
                 let pad_main = if is_row {
-                    static_px(node_style.padding.left) + static_px(node_style.padding.right)
+                    SnapshotNode::static_inset_x(node_style.padding, node_insets)
                 } else {
-                    static_px(node_style.padding.top) + static_px(node_style.padding.bottom)
+                    SnapshotNode::static_inset_y(node_style.padding, node_insets)
                 };
                 static_wrap_main_bound_style(&node_style, is_row, pad_main)
             };

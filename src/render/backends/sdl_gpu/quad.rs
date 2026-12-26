@@ -60,6 +60,9 @@ impl<S: AsRef<[u8]> + AsMut<[u8]>> SdlGpuRenderer<'_, S> {
         opa: u8,
         clip: &Rect,
     ) {
+        if width <= Fixed::ZERO || opa == 0 {
+            return;
+        }
         let phys_clip = self.physical_draw_clip(*clip);
         let phys_q = [
             self.viewport.point_to_physical(q[0]),
@@ -67,22 +70,19 @@ impl<S: AsRef<[u8]> + AsMut<[u8]>> SdlGpuRenderer<'_, S> {
             self.viewport.point_to_physical(q[2]),
             self.viewport.point_to_physical(q[3]),
         ];
-        let phys_radius = radius * self.viewport.scale();
-        let phys_width = (width * self.viewport.scale()).max(Fixed::ONE);
-        let path = rounded_quad_commands(&phys_q, phys_radius);
-        if let Err(error) = self.tessellator.stroke(
-            path.commands(),
+        let phys_radius = radius.max(Fixed::ZERO) * self.viewport.scale();
+        let phys_width = width * self.viewport.scale();
+        let Some(ring) =
+            crate::render::path::inward_quad_border_ring_commands(&phys_q, phys_width, phys_radius)
+        else {
+            return;
+        };
+        if let Err(error) = self.tessellator.fill(
+            ring.commands(),
             None,
-            crate::render::raster::StrokeSpec {
-                width: phys_width,
-                cap: crate::render::raster::LineCap::Butt,
-                join: crate::render::raster::LineJoin::Miter,
-                miter_limit: Fixed::from_int(4),
-                dash: &[],
-                dash_scale: Fixed::ONE,
-            },
             color,
             opa,
+            crate::render::raster::FillRule::EvenOdd,
         ) {
             self.failure.get_or_insert(error);
             return;

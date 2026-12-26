@@ -127,8 +127,8 @@ fn cover_flow_panel(scroll_x_raw: i32) {
                 ] {
                     if item.0 % 2 == 1 {
                         View (
-                            left: (CARD_W - 64) / 2,
-                            top: (CARD_H - 64) / 2,
+                            left: (CARD_W - 64) / 2 - 5,
+                            top: (CARD_H - 64) / 2 - 5,
                             frame: 64,
                             image: Image::new("thumbs_up")
                         )

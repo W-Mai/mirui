@@ -68,6 +68,25 @@ impl<'a> WidgetBuilder<'a> {
         self
     }
 
+    pub fn outline(
+        self,
+        color: impl Into<crate::ui::theme::ThemedColor>,
+        width: impl Into<crate::types::Fixed>,
+    ) -> Self {
+        super::outline::set_outline(self.world, self.entity, Some(color.into()), width.into());
+        self
+    }
+
+    pub fn outline_color(self, color: impl Into<crate::ui::theme::ThemedColor>) -> Self {
+        super::outline::set_outline_color(self.world, self.entity, Some(color.into()));
+        self
+    }
+
+    pub fn outline_width(self, width: impl Into<crate::types::Fixed>) -> Self {
+        super::outline::set_outline_width(self.world, self.entity, width.into());
+        self
+    }
+
     pub fn clip_children(self, clip: bool) -> Self {
         if let Some(style) = self.world.get_mut::<Style>(self.entity) {
             style.clip_children = clip;

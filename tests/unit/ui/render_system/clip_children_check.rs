@@ -497,7 +497,7 @@ fn background_blur_expands_visual_dirty_bounds() {
 }
 
 #[test]
-fn style_border_expands_transformed_visual_dirty_bounds() {
+fn style_border_stays_within_transformed_visual_dirty_bounds() {
     use crate::types::Color;
 
     let mut world = make_world();
@@ -519,7 +519,7 @@ fn style_border_expands_transformed_visual_dirty_bounds() {
         Fixed::ONE,
     );
 
-    assert_eq!(bounds, Rect::new(38, 46, 24, 20));
+    assert_eq!(bounds, Rect::new(40, 48, 20, 16));
 }
 
 #[test]

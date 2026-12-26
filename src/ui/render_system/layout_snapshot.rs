@@ -10,8 +10,8 @@ use crate::input::event::scroll::{ScrollAxis, ScrollConfig, ScrollOffset};
 use crate::text::TextGeometry;
 use crate::types::{Dimension, Fixed, Rect, Viewport};
 use crate::ui::layout::{
-    LayoutFlags, LayoutStyle, LayoutStyleReader, ParkedArena, ParkedRoot, SnapshotNode,
-    SnapshotTree, compute_snapshot_layout, hash_layout_style,
+    LayoutFlags, LayoutInsets, LayoutStyle, LayoutStyleReader, ParkedArena, ParkedRoot,
+    SnapshotNode, SnapshotTree, compute_snapshot_layout, hash_layout_style_with_insets,
 };
 use crate::ui::view::ViewRegistry;
 use crate::ui::{self, Children, Outputs, Parent, Style, Widget};
@@ -44,6 +44,33 @@ fn world_has_transforms(world: &World) -> bool {
     >())
 }
 
+pub(crate) fn display_pixel_aspect(_world: &World) -> Fixed {
+    Fixed::ONE
+}
+
+pub(crate) fn resolve_inherited_line_height(world: &World, entity: Entity, style: &Style) -> Fixed {
+    let typography = ui::Typography::inherited(world, entity, style);
+    let lh = crate::render::font::resolve_or_default(world, typography.font_stack.primary())
+        .map_or_else(
+            || Fixed::from_int(i32::from(typography.font_size.unwrap_or(16))),
+            |font| {
+                let ppem = font.ppem_for(typography.font_size);
+                font.metrics(ppem).line_height
+            },
+        );
+    lh.max(Fixed::ONE)
+}
+
+fn world_has_font_metric_leaf(world: &World) -> bool {
+    use core::any::TypeId;
+    world.has_any_by_id(TypeId::of::<ui::widgets::Text>())
+        || world.has_any_by_id(TypeId::of::<ui::widgets::TextInput>())
+        || world.has_any_by_id(TypeId::of::<ui::widgets::StaticGlyphRun>())
+        || world
+            .resource::<ViewRegistry>()
+            .is_some_and(|registry| registry.has_font_metric_leaf_in(world))
+}
+
 fn apply_leaf_intrinsics(
     world: &World,
     entity: Entity,
@@ -55,9 +82,17 @@ fn apply_leaf_intrinsics(
     apply_input_intrinsic(world, entity, style, node);
     if node.intrinsic_width().is_none()
         && node.intrinsic_height().is_none()
-        && let Some(icon) = world.get::<ui::widgets::Icon>(entity)
+        && let Some(registry) = world.resource::<ViewRegistry>()
+        && registry.has_leaf_intrinsics()
     {
-        ui::widgets::icon::apply_intrinsic(icon, effective_layout, node);
+        for hook in registry.leaf_intrinsic_iter() {
+            if world.has_type_ref(entity, &hook.component) {
+                (hook.apply)(world, entity, style, effective_layout, node);
+                if node.intrinsic_width().is_some() || node.intrinsic_height().is_some() {
+                    break;
+                }
+            }
+        }
     }
 }
 
@@ -74,7 +109,7 @@ fn make_snapshot_node(
         return Ok(None);
     };
     let effective = styles.style_from(entity, &style.layout);
-    let mut node = SnapshotNode::new(entity, &effective);
+    let mut node = SnapshotNode::new_with_insets(entity, &effective, styles.insets(entity));
     if world.has::<crate::ui::widgets::Text>(entity) && node_clamp_auto_width(world, entity) {
         node.flags.set(LayoutFlags::CLAMP_AUTO_WIDTH, true);
     }
@@ -184,9 +219,11 @@ fn push_parked_subtree(
     };
     let effective = styles.style_from(root_entity, &style.layout);
     let start = parked.nodes.len() as u32;
-    parked
-        .nodes
-        .push(SnapshotNode::new(root_entity, &effective));
+    parked.nodes.push(SnapshotNode::new_with_insets(
+        root_entity,
+        &effective,
+        styles.insets(root_entity),
+    ));
     let mut cursor = start as usize;
     while cursor < parked.nodes.len() {
         let cur_entity = parked.nodes[cursor].entity;
@@ -200,7 +237,11 @@ fn push_parked_subtree(
                     continue;
                 };
                 let sub_eff = styles.style_from(sub, &sub_style.layout);
-                parked.nodes.push(SnapshotNode::new(sub, &sub_eff));
+                parked.nodes.push(SnapshotNode::new_with_insets(
+                    sub,
+                    &sub_eff,
+                    styles.insets(sub),
+                ));
             }
         }
         let count = (parked.nodes.len() as u32) - start - rel_first;
@@ -452,7 +493,7 @@ pub(super) fn refresh_layout_tree(
                 return node;
             }
             let effective = styles.style(entity);
-            SnapshotNode::new(entity, &effective)
+            SnapshotNode::new_with_insets(entity, &effective, styles.insets(entity))
         };
 
         let root_node = take_or_create(root, staging, tree, parked, &mut changes.parked);
@@ -520,7 +561,7 @@ fn refresh_layout_values(
     changes: &mut LayoutTreeChanges,
 ) -> Result<(), TextLayoutFailure> {
     let next_style = styles.style_from(entity, &style.layout);
-    let next_hash = hash_layout_style(&next_style);
+    let next_hash = hash_layout_style_with_insets(&next_style, styles.insets(entity));
     let has_text = world.has::<crate::ui::widgets::Text>(entity);
     if changes.reuse_inputs.enabled()
         && !changes.scroll_config_changed
@@ -529,6 +570,15 @@ fn refresh_layout_values(
         && !node.flags.contains(LayoutFlags::CLAMP_AUTO_WIDTH)
         && !world.has::<ui::dirty::Dirty>(entity)
         && !world.has::<crate::ui::widgets::StaticGlyphRun>(entity)
+        && (matches!(changes.reuse_inputs, TextInputReuse::UnchangedInputs)
+            || (!world.has::<ui::widgets::TextInput>(entity)
+                && !world.resource::<ViewRegistry>().is_some_and(|registry| {
+                    registry.has_font_metric_intrinsics()
+                        && registry.leaf_intrinsic_iter().any(|hook| {
+                            hook.depends_on_font_metrics
+                                && world.has_type_ref(entity, &hook.component)
+                        })
+                })))
     {
         return Ok(());
     }
@@ -838,7 +888,9 @@ pub(super) fn try_update_local_leaf_geometry(
                 || world.has::<crate::text::TextPath>(entity)
                 || world.has::<ui::widgets::TextInput>(entity)
                 || world.has::<ui::widgets::StaticGlyphRun>(entity)
-                || world.has::<ui::widgets::Icon>(entity)
+                || world
+                    .resource::<ViewRegistry>()
+                    .is_some_and(|registry| registry.has_leaf_intrinsic_for(world, entity))
                 || world.has::<ui::widgets::Button>(entity)
                 || world.has::<ui::RespectSafeArea>(entity)
             {
@@ -854,7 +906,7 @@ pub(super) fn try_update_local_leaf_geometry(
                 }
                 let current_node = snapshot.layout_tree.node(node_idx);
                 let effective = styles.style_from(entity, &style.layout);
-                let style_hash = hash_layout_style(&effective);
+                let style_hash = hash_layout_style_with_insets(&effective, styles.insets(entity));
                 if style_geometry_changed && current_node.style_hash != style_hash {
                     return Ok(false);
                 }
@@ -952,8 +1004,9 @@ pub(super) fn try_update_local_leaf_geometry(
                 return Ok(false);
             };
             let next_style = style.layout;
+            let next_hash = hash_layout_style_with_insets(&next_style, styles.insets(entity));
             let current_node = snapshot.layout_tree.node(node_idx);
-            let new_rect = if current_node.style_hash == hash_layout_style(&next_style) {
+            let new_rect = if current_node.style_hash == next_hash {
                 current_node.rect
             } else {
                 let Some(rect) = ui::layout::snapshot_flex::solve_fixed_box_snapshot_leaf(
@@ -1077,12 +1130,16 @@ pub(super) fn try_update_local_leaf_geometry(
                 }
             }
             LocalLeafCandidate::FixedBox(candidate) => {
-                let next_style = world
+                let style = world
                     .get::<Style>(candidate.entity)
-                    .expect("validated fixed-box leaf style")
-                    .layout;
+                    .expect("validated fixed-box leaf style");
+                let next_style = style.layout;
+                let next_hash = hash_layout_style_with_insets(
+                    &next_style,
+                    LayoutInsets::border(style.border_inset()),
+                );
                 let node = snapshot.layout_tree.node_mut(candidate.node_idx);
-                node.set_style(&next_style);
+                node.set_style_with_hash(&next_style, next_hash);
                 node.rect = candidate.new_rect;
                 snapshot.node_rects[candidate.pos] = candidate.new_rect;
                 if let Some(computed) = world.get_mut::<ui::ComputedRect>(candidate.entity) {
@@ -1602,6 +1659,7 @@ pub(super) fn reconcile_layout_snapshot(
                 snapshot.matches(root, logical_w, logical_h)
                     && !snapshot.bindings_pending
                     && snapshot.scroll_config_current(world)
+                    && snapshot.font_inputs.pixel_aspect == display_pixel_aspect(world)
             });
         let snapshot = if reuse {
             world.take_resource_box::<LayoutSnapshot>()
@@ -1861,6 +1919,7 @@ struct FontInputs {
     revision: Option<alloc::rc::Rc<core::cell::Cell<u64>>>,
     observed: u64,
     providers: u64,
+    pixel_aspect: Fixed,
 }
 
 #[derive(Clone, Copy, Eq, PartialEq)]
@@ -1877,7 +1936,7 @@ impl TextInputRevisions {
         let style_metrics = match world.filtered_component_revision::<Style>() {
             Some(revision) => revision,
             None => {
-                if !world.has_any_by_id(core::any::TypeId::of::<Text>()) {
+                if !world_has_font_metric_leaf(world) {
                     return None;
                 }
                 world.watch_component_revision::<Text>();
@@ -1926,12 +1985,14 @@ impl FontInputs {
             revision,
             observed,
             providers,
+            pixel_aspect: display_pixel_aspect(world),
         }
     }
 
     fn matches(&self, other: &Self) -> bool {
         self.observed == other.observed
             && self.providers == other.providers
+            && self.pixel_aspect == other.pixel_aspect
             && match (&self.revision, &other.revision) {
                 (None, None) => true,
                 (Some(a), Some(b)) => alloc::rc::Rc::ptr_eq(a, b),

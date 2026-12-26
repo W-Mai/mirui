@@ -670,6 +670,18 @@ impl SwRenderer<'_> {
         opa: u8,
         fill_rule: FillRule,
     ) {
+        self.fill_commands_transformed(&path.cmds, phys_clip, phys_tf, paint, opa, fill_rule);
+    }
+
+    pub(super) fn fill_commands_transformed(
+        &mut self,
+        cmds: &[PathCmd],
+        phys_clip: Rect,
+        phys_tf: &Transform,
+        paint: &Paint,
+        opa: u8,
+        fill_rule: FillRule,
+    ) {
         let is_gradient = matches!(paint, Paint::LinearGradient(_) | Paint::RadialGradient(_));
         if is_gradient && self.rasterizer.gradient.is_none() {
             self.failure
@@ -686,20 +698,22 @@ impl SwRenderer<'_> {
         // Cull against clip and active band before flattening Bezier segments.
         // PathCmd bbox keeps the AA edge pixels at curve extrema that a tight
         // LineSeg hull would clip.
-        let Some(bbox) = path::bbox_of_cmds_transformed(&path.cmds, Some(phys_tf)) else {
+        let Some(bbox) = path::bbox_of_cmds_transformed(cmds, Some(phys_tf)) else {
             return;
         };
         let Some(draw_area) = bbox.intersect(&visible_clip) else {
             return;
         };
         let paint_bbox = if is_gradient {
-            let Some(bbox) = path.bbox() else { return };
+            let Some(bbox) = path::bbox_of_cmds(cmds) else {
+                return;
+            };
             bbox
         } else {
             Rect::ZERO
         };
         let path_scratch = self.scratch.path_mut();
-        raster::flatten_into(&path.cmds, Some(phys_tf), &mut path_scratch.flatten_buf);
+        raster::flatten_into(cmds, Some(phys_tf), &mut path_scratch.flatten_buf);
         if path_scratch.flatten_buf.is_empty() {
             return;
         }
@@ -827,26 +841,17 @@ impl SwRenderer<'_> {
         phys_clip: Rect,
         phys_tf: &Transform,
     ) {
-        let path = crate::render::path::rounded_rect_commands(
-            area.x + width / 2,
-            area.y + width / 2,
-            area.w - width,
-            area.h - width,
-            (radius - width / 2).max(Fixed::ZERO),
-        );
-        let paint = Paint::Color(*color);
-        self.stroke_commands_transformed(
-            path.commands(),
-            phys_clip,
-            phys_tf,
-            width,
-            &paint,
-            opa,
-            crate::render::raster::LineCap::Butt,
-            crate::render::raster::LineJoin::Miter,
-            Fixed::from_int(4),
-            &[],
-        );
+        if let Some(ring) = crate::render::path::inward_border_ring_commands(*area, width, radius) {
+            let paint = Paint::Color(*color);
+            self.fill_commands_transformed(
+                ring.commands(),
+                phys_clip,
+                phys_tf,
+                &paint,
+                opa,
+                FillRule::EvenOdd,
+            );
+        }
     }
 
     #[allow(clippy::too_many_arguments)]

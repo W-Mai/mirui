@@ -240,7 +240,7 @@ impl From<alloc::borrow::Cow<'static, str>> for Placeholder {
 }
 
 use super::text_editing::geometry::{
-    Field, LineAlign, TextEditingLayoutHandle, input_content_rect, viewport,
+    Field, LineAlign, TextEditingLayoutHandle, input_content_rect_with_border, viewport,
 };
 
 #[crate::view(
@@ -293,22 +293,11 @@ fn text_input_render(
     let cursor_color = ti.cursor_color.resolve_in(&theme, state);
     let focus_border_color = ti.focus_border_color.resolve_in(&theme, state);
 
-    if editing.focused() {
-        paint.draw(&DrawCommand::Border {
-            area: rect,
-            transform: paint.transform(),
-            quad: paint.quad(),
-            color: focus_border_color,
-            width: Fixed::ONE,
-            radius: paint.style().border_radius,
-            opa: 255,
-        });
-    }
-
     let rows = ti.lines.max(1);
     let field = Field {
-        content: input_content_rect(
+        content: input_content_rect_with_border(
             rect,
+            paint.style().border_inset(),
             paint.style().border_radius,
             metrics.line_height * i32::from(rows),
             paint.style().layout.padding,
@@ -363,28 +352,28 @@ fn text_input_render(
                             }))
                         });
                     if let Some((left, right)) = span.filter(|(left, right)| left < right) {
+                        let sel_area = Rect {
+                            x: content_rect.x - scroll + crate::types::fixed::from_textflow(left),
+                            y: content_rect.y - view.scroll_y
+                                + crate::types::fixed::from_textflow(line.origin().y)
+                                - metrics.ascender
+                                + if underline {
+                                    metrics.line_height - Fixed::ONE
+                                } else {
+                                    Fixed::ZERO
+                                },
+                            w: crate::types::fixed::from_textflow(right - left),
+                            h: if underline {
+                                Fixed::ONE
+                            } else {
+                                metrics.line_height
+                            },
+                        };
                         paint.draw_clipped(
                             &DrawCommand::Fill {
-                                area: Rect {
-                                    x: content_rect.x - scroll
-                                        + crate::types::fixed::from_textflow(left),
-                                    y: content_rect.y - view.scroll_y
-                                        + crate::types::fixed::from_textflow(line.origin().y)
-                                        - metrics.ascender
-                                        + if underline {
-                                            metrics.line_height - Fixed::ONE
-                                        } else {
-                                            Fixed::ZERO
-                                        },
-                                    w: crate::types::fixed::from_textflow(right - left),
-                                    h: if underline {
-                                        Fixed::ONE
-                                    } else {
-                                        metrics.line_height
-                                    },
-                                },
+                                area: sel_area,
                                 transform,
-                                quad: paint.quad(),
+                                quad: paint.quad_for(sel_area),
                                 color: focus_border_color,
                                 radius: Fixed::ZERO,
                                 opa: if underline { 255 } else { 80 },
@@ -456,7 +445,7 @@ fn text_input_render(
                 &DrawCommand::Fill {
                     area,
                     transform: paint.transform(),
-                    quad: paint.quad(),
+                    quad: paint.quad_for(area),
                     color: cursor_color,
                     radius: Fixed::ZERO,
                     opa,

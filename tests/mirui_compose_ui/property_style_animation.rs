@@ -145,3 +145,68 @@ fn tuple_presets_override_transition_slots_and_withdraw_inline_layer() {
         Fixed::ZERO
     );
 }
+
+#[mirui::component]
+#[derive(Default)]
+struct OutlinedCard {
+    #[property]
+    pub label: i32,
+}
+
+#[test]
+fn outline_works_on_custom_component_and_animates_without_negative_overshoot() {
+    let mut app = App::headless(64, 64);
+    let root = app.spawn_root().id();
+    let width = Signal::new(4_i32);
+    let read_width = width.clone();
+    app.compose(root, move |cx| {
+        ui! {
+            Column () {
+                OutlinedCard (
+                    id: "static_custom",
+                    label: 1,
+                    outline: (ColorToken::Primary, 2)
+                )
+                OutlinedCard (
+                    id: "anim_custom",
+                    label: 2,
+                    outline_color: ColorToken::Secondary,
+                    outline_width: ${ read_width.get() },
+                    animate: (outline_width = BOUNCY)
+                )
+            }
+        }
+    });
+    app.render().unwrap();
+
+    let static_custom = app.world.find_by_id("static_custom").unwrap();
+    assert_eq!(
+        app.world.get::<Outline>(static_custom),
+        Some(&Outline::new(ColorToken::Primary, 2))
+    );
+
+    let anim_custom = app.world.find_by_id("anim_custom").unwrap();
+    assert_eq!(
+        app.world.get::<Outline>(anim_custom),
+        Some(&Outline::new(ColorToken::Secondary, 4))
+    );
+
+    width.set(0);
+    mirui::core::reactive::flush_signal_dirty(&mut app.world);
+    for _ in 0..80 {
+        PropertyAnimationPool::advance(&mut app.world);
+        if let Some(outline) = app.world.get::<Outline>(anim_custom) {
+            assert!(
+                outline.width >= Fixed::ZERO,
+                "spring overshoot must stay non-negative, got {:?}",
+                outline.width
+            );
+        }
+    }
+    assert_eq!(
+        app.world
+            .get::<Outline>(anim_custom)
+            .map_or(Fixed::ZERO, |o| o.width),
+        Fixed::ZERO
+    );
+}

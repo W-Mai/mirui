@@ -128,9 +128,9 @@ fn captured_overflow_and_border_match_inline_pixels_and_clear_old_child_extent()
         let outputs = captured.world.resource::<Outputs<WidgetTexture>>().unwrap();
         let output = outputs.get(capture).unwrap();
         let bounds = output.local_bounds();
-        assert!(bounds.x <= Fixed::from_int(-4));
-        assert!(bounds.x + bounds.w >= Fixed::from_int(8));
-        assert!(bounds.y + bounds.h >= Fixed::from_int(6));
+        assert!(bounds.x <= Fixed::from_int(-3));
+        assert!(bounds.x + bounds.w >= Fixed::from_int(9));
+        assert!(bounds.y + bounds.h >= Fixed::from_int(7));
     }
 
     for app in [&mut captured, &mut reference] {

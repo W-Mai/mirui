@@ -58,6 +58,21 @@ use core::task::{Context, Poll, Waker};
 
 pub(crate) type ViewRender = fn(world: &World, entity: Entity, ctx: &mut PaintCtx<'_>);
 
+pub(crate) type LeafIntrinsicFn = fn(
+    &World,
+    Entity,
+    &crate::ui::Style,
+    &crate::ui::layout::LayoutStyle,
+    &mut crate::ui::layout::SnapshotNode,
+);
+
+#[derive(Clone, Copy)]
+pub(crate) struct LeafIntrinsicHook {
+    pub(crate) component: ComponentKey,
+    pub(crate) apply: LeafIntrinsicFn,
+    pub(crate) depends_on_font_metrics: bool,
+}
+
 pub(crate) use generated::ViewObservationBindings;
 
 pub(crate) mod generated {
@@ -73,6 +88,7 @@ pub(crate) mod generated {
     pub struct ViewDescriptor {
         pub name: &'static str,
         pub paint: Option<(u8, ViewRender)>,
+        pub paint_phase: PaintPhase,
         pub attach: Option<crate::input::event::view_attach::AttachDefinition>,
         pub input: Option<crate::input::event::view_input::InputFactory>,
         pub observation: Option<(ViewObserve, usize)>,
@@ -215,12 +231,23 @@ pub enum ViewInvalidation {
     Layout,
 }
 
+/// When a [`View`]'s paint callback runs relative to its entity's children.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum PaintPhase {
+    /// Paint before the entity's children (default: backgrounds, borders, widget bodies).
+    #[default]
+    BeforeChildren,
+    /// Paint after the entity's children, before `Outline` / focus ring overlays.
+    AfterChildren,
+}
+
 #[derive(Clone, Copy)]
 struct ViewPaint {
     /// Lower runs earlier. Slot reservation: 0..30 pre-bg,
     /// 30..50 explicit-bg widgets, 50 generic Style, 60..80 content
     /// widgets, 80..100 overlays.
     priority: u8,
+    phase: PaintPhase,
     render: ViewRender,
     measurement: Option<PaintMeasure>,
 }
@@ -300,6 +327,7 @@ struct LayoutUpdate {
 
 struct ViewDefinition {
     layout_update: Option<LayoutUpdate>,
+    leaf_intrinsic: Option<(LeafIntrinsicFn, bool)>,
     source: Option<fn() -> TypeId>,
     setup: Option<fn(&mut World)>,
     // Built-ins precede explicit additions for equal paint priorities.
@@ -343,6 +371,7 @@ impl View {
     ) -> Self {
         let paint = descriptor.paint.map(|(priority, render)| ViewPaint {
             priority,
+            phase: descriptor.paint_phase,
             render,
             measurement: None,
         });
@@ -353,6 +382,7 @@ impl View {
         Self {
             definition: ViewDefinition {
                 layout_update: None,
+                leaf_intrinsic: None,
                 source: None,
                 setup: None,
                 order: usize::MAX,
@@ -387,6 +417,7 @@ impl View {
         let mut view = Self::systems_only(name, &[]);
         view.definition.paint = Some(ViewPaint {
             priority,
+            phase: PaintPhase::BeforeChildren,
             render,
             measurement: None,
         });
@@ -399,6 +430,7 @@ impl View {
             generated::ViewDescriptor {
                 name,
                 paint: None,
+                paint_phase: PaintPhase::BeforeChildren,
                 attach: None,
                 systems,
                 query_dependencies: &[],
@@ -440,6 +472,7 @@ pub fn dynamic_view(
         generated::ViewDescriptor {
             name,
             paint: None,
+            paint_phase: PaintPhase::BeforeChildren,
             attach: None,
             systems: &[],
             query_dependencies: &[],
@@ -454,6 +487,7 @@ pub fn dynamic_view(
     view.definition.query_dependencies = QueryDependencies::Dynamic(query_dependencies);
     view.definition.paint = Some(ViewPaint {
         priority,
+        phase: PaintPhase::BeforeChildren,
         render,
         measurement: None,
     });
@@ -494,6 +528,15 @@ impl<Systems> View<Systems> {
             },
             update,
         });
+        self
+    }
+
+    pub(crate) const fn with_leaf_intrinsic(
+        mut self,
+        apply: LeafIntrinsicFn,
+        depends_on_font_metrics: bool,
+    ) -> Self {
+        self.definition.leaf_intrinsic = Some((apply, depends_on_font_metrics));
         self
     }
     pub(crate) fn has_input_hooks(&self) -> bool {
@@ -609,6 +652,14 @@ impl<Systems> View<Systems> {
         self
     }
 
+    /// Select when this View paints relative to its entity's children.
+    pub const fn with_paint_phase(mut self, phase: PaintPhase) -> Self {
+        if let Some(paint) = &mut self.definition.paint {
+            paint.phase = phase;
+        }
+        self
+    }
+
     pub(crate) fn observation(&self) -> Option<ViewObserve> {
         self.definition.observe
     }
@@ -626,6 +677,10 @@ impl<Systems> View<Systems> {
     /// The paint priority of this View, if it participates in the paint pass.
     pub fn paint_priority(&self) -> Option<u8> {
         self.definition.paint.map(|paint| paint.priority)
+    }
+    /// The paint phase of this View, if it participates in the paint pass.
+    pub fn paint_phase(&self) -> Option<PaintPhase> {
+        self.definition.paint.map(|paint| paint.phase)
     }
     /// The primary [`ComponentKey`] filter that activates this View on an entity.
     pub fn component_key(&self) -> Option<ComponentKey> {

@@ -36,7 +36,11 @@ fn mirror_render(mirror: component!(), outputs: res!(Outputs<WidgetTexture>), pa
     let Some(source) = outputs.get(mirror.source) else {
         return;
     };
-    flip_into(source.texture(), paint.rect(), mirror.fade, paint);
+    let rect = paint.padding_rect();
+    if rect.w <= Fixed::ZERO || rect.h <= Fixed::ZERO {
+        return;
+    }
+    flip_into(source.texture(), rect, mirror.fade, paint);
 }
 
 fn mirror_measurement(
@@ -114,7 +118,7 @@ fn flip_into(src: &Texture, rect: Rect, fade: u8, paint: &mut PaintCtx<'_>) {
             pos: Point::new(rect.x, rect.y),
             size: Point::new(rect.w, rect.h),
             transform: paint.transform(),
-            quad: None,
+            quad: paint.quad_for(rect),
             texture,
             src_rect: None,
             opa: 255,

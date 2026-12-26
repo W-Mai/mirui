@@ -186,3 +186,131 @@ fn unchanged_structure_reuses_coverage_and_region_storage() {
     });
     assert_eq!(allocations, 0);
 }
+
+#[test]
+fn outline_and_focus_ring_paint_over_leaf_occluded_container_3d_and_offscreen() {
+    use mirui::input::event::focus::{FocusState, Focusable};
+    use mirui::types::Transform3D;
+    use mirui::ui::widgets::WidgetTransform3D;
+    use mirui::ui::{OffscreenRender, Outline, Theme};
+
+    let mut app = App::headless(120, 80);
+    app.world.insert_resource(Theme::dark());
+    let focus_color = app
+        .world
+        .resource::<Theme>()
+        .unwrap()
+        .resolve(ColorToken::Primary);
+    let outline_color = Color::rgb(240, 40, 200);
+    let child_fill = Color::rgb(20, 180, 60);
+    let root = app.spawn_root().id();
+
+    app.compose(root, move |cx| {
+        ui! {
+            View (grow: 1.0, bg_color: Color::rgb(0, 0, 0)) {
+                // 1. Container with opaque full-bleed child (`occluded_by_child == true`) + Outline + Focusable
+                View (
+                    id: "parent",
+                    position: Position::Absolute,
+                    left: 4,
+                    top: 4,
+                    width: 24,
+                    height: 20,
+                    outline: (outline_color, 2)
+                ) [
+                    Focusable,
+                ] {
+                    View (width: 24, height: 20, bg_color: child_fill)
+                }
+                // 2. Leaf widget with bg_color + Outline
+                View (
+                    id: "leaf",
+                    position: Position::Absolute,
+                    left: 36,
+                    top: 4,
+                    width: 20,
+                    height: 20,
+                    bg_color: child_fill,
+                    outline: (outline_color, 2)
+                )
+                // 3. OffscreenRender container with opaque child + Outline
+                View (
+                    id: "offscreen",
+                    position: Position::Absolute,
+                    left: 64,
+                    top: 4,
+                    width: 20,
+                    height: 20,
+                    outline: (outline_color, 2)
+                ) [
+                    OffscreenRender::new(),
+                ] {
+                    View (width: 20, height: 20, bg_color: child_fill)
+                }
+                // 4. 3D projective widget with Outline
+                View (
+                    id: "proj",
+                    position: Position::Absolute,
+                    left: 92,
+                    top: 4,
+                    width: 20,
+                    height: 20,
+                    bg_color: child_fill,
+                    outline: (outline_color, 2)
+                ) [
+                    WidgetTransform3D(Transform3D::translate(Fixed::ZERO, Fixed::from_int(2))),
+                ]
+            }
+        }
+    });
+
+    let px_at = |bytes: &[u8], x: usize, y: usize| -> Color {
+        let off = (y * 120 + x) * 4;
+        Color::rgba(bytes[off], bytes[off + 1], bytes[off + 2], bytes[off + 3])
+    };
+
+    app.render().unwrap();
+    {
+        let fb = app.backend.framebuffer();
+        let pixels = fb.read_pixels().expect("read pixels");
+        let b = pixels.bytes();
+        // Parent outline paints OVER opaque child at edge (4, 4), interior (12, 12) stays child_fill.
+        assert_eq!(px_at(b, 4, 4), outline_color);
+        assert_eq!(px_at(b, 12, 12), child_fill);
+        // Leaf outline paints OVER leaf bg at edge (36, 4), interior (46, 12) stays child_fill.
+        assert_eq!(px_at(b, 36, 4), outline_color);
+        assert_eq!(px_at(b, 46, 12), child_fill);
+        // Offscreen subtree captures post-children outline over opaque child at (64, 4).
+        assert_eq!(px_at(b, 64, 4), outline_color);
+        assert_eq!(px_at(b, 74, 12), child_fill);
+        // 3D projective widget renders outline cleanly without validation failure.
+        assert_eq!(px_at(b, 92, 6), outline_color);
+    }
+
+    // Focus parent: focused_ring overrides Outline; blur restores Outline.
+    let parent = app.world.find_by_id("parent").unwrap();
+    app.world.insert_resource(FocusState {
+        focused: Some(parent),
+        ..FocusState::default()
+    });
+    app.world.invalidate_visual(parent);
+    app.render().unwrap();
+    {
+        let fb = app.backend.framebuffer();
+        let pixels = fb.read_pixels().expect("read pixels");
+        let b = pixels.bytes();
+        assert_eq!(px_at(b, 4, 4), focus_color);
+        assert_eq!(px_at(b, 12, 12), child_fill);
+    }
+
+    app.world.insert_resource(FocusState::default());
+    app.world.invalidate_visual(parent);
+    app.render().unwrap();
+    {
+        let fb = app.backend.framebuffer();
+        let pixels = fb.read_pixels().expect("read pixels");
+        let b = pixels.bytes();
+        assert_eq!(px_at(b, 4, 4), outline_color);
+    }
+    assert!(app.world.get::<Outline>(parent).is_some());
+}

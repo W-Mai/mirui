@@ -753,6 +753,24 @@ prop_table! {
         supports_reactive: true,
         supports_responsive: false,
     },
+    OutlineColor => {
+        marker:true,
+        attr_name: "outline_color",
+        widgets: &[],
+        value_kind: PropValueKind::OptionalThemedColor,
+        effect_role: Display,
+        supports_reactive: true,
+        supports_responsive: false,
+    },
+    OutlineWidth => {
+        marker:true,
+        attr_name: "outline_width",
+        widgets: &[],
+        value_kind: PropValueKind::Fixed,
+        effect_role: Display,
+        supports_reactive: true,
+        supports_responsive: false,
+    },
 }
 
 pub fn prop_by_id(id: PropId) -> Option<&'static PropDescriptor> {

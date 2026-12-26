@@ -857,7 +857,7 @@ fn incremental_opt_ins_enforce_cross_ops_boundaries() {
         };
         assert_eq!(
             r.draw_request(&DrawRequest::new(&rot_border, clip)),
-            Err(RenderError::Unsupported(RenderFeature::PathStroke))
+            Err(RenderError::Unsupported(RenderFeature::PathFill))
         );
 
         let rot_path = DrawCommand::FillPath {

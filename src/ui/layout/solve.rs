@@ -1,6 +1,8 @@
 //! Conservative solve scope collected while refreshing prepared layout inputs.
 
-use super::{LayoutStyle, Position, SnapshotNode, SnapshotTree, StyleLookup, snapshot_flex};
+use super::{
+    LayoutFlags, LayoutStyle, Position, SnapshotNode, SnapshotTree, StyleLookup, snapshot_flex,
+};
 use crate::{ecs::Entity, types::Dimension};
 
 #[derive(Default, Debug, PartialEq, Eq)]
@@ -19,7 +21,7 @@ impl SolveScope {
         };
     }
 
-    /// Uses the parent's already resolved border rectangle, like the complete solver.
+    /// Uses the parent's already resolved padding rectangle, like the complete solver.
     pub(crate) fn apply(&self, tree: &mut SnapshotTree, styles: &impl StyleLookup) -> bool {
         match *self {
             Self::Unchanged => true,
@@ -38,6 +40,7 @@ fn eligible(node: &SnapshotNode, style: &LayoutStyle) -> bool {
     };
     style.position == Position::Absolute
         && node.is_leaf()
+        && !(node.flags.contains(LayoutFlags::CLAMP_AUTO_WIDTH) && style.width == Dimension::Auto)
         && size_known(style.width, node.intrinsic_width())
         && size_known(style.height, node.intrinsic_height())
         && constraint_known(style.min_width, node.intrinsic_width())
@@ -53,7 +56,8 @@ fn solve_leaf(tree: &mut SnapshotTree, styles: &impl StyleLookup, target: Entity
     let Some((parent_idx, _)) = tree.parent_of(child_idx) else {
         return false;
     };
-    let parent_rect = tree.node(parent_idx).rect;
+    let parent = tree.node(parent_idx);
+    let parent_rect = parent.padding_rect(styles.insets(parent.entity));
     let style = styles.style(target);
     let child = tree.node_mut(child_idx);
     if !eligible(child, &style) {

@@ -36,6 +36,7 @@ pub(crate) enum LineAlign {
 /// rounded or pill shaped field does not run its text into the arc; top and
 /// bottom keep two pixels from the border. Writing zero puts the text flush.
 /// `content_height` is the height of the text, one line or several.
+#[cfg(test)]
 pub(crate) fn input_content_rect(
     rect: Rect,
     radius: Fixed,
@@ -43,18 +44,32 @@ pub(crate) fn input_content_rect(
     padding: Padding,
     align: LineAlign,
 ) -> Rect {
+    input_content_rect_with_border(rect, Fixed::ZERO, radius, content_height, padding, align)
+}
+
+pub(crate) fn input_content_rect_with_border(
+    rect: Rect,
+    border_inset: Fixed,
+    radius: Fixed,
+    content_height: Fixed,
+    padding: Padding,
+    align: LineAlign,
+) -> Rect {
+    let bw = border_inset.max(Fixed::ZERO);
+    let pad_rect = rect.inset_uniform(bw);
+    let inner_radius = (radius - bw).max(Fixed::ZERO);
     let least = Fixed::from_int(LEAST_INSET);
-    let corner = (radius * 3 / 5)
+    let corner = (inner_radius * 3 / 5)
         .round()
         .max(least)
-        .min(rect.w / Fixed::from_int(2));
+        .min(pad_rect.w / Fixed::from_int(2));
     let side = |value: Dimension, of: Fixed, default: Fixed| {
         value.resolve(of).unwrap_or(default).max(Fixed::ZERO)
     };
-    let left = side(padding.left, rect.w, corner);
-    let right = side(padding.right, rect.w, corner);
-    let top = side(padding.top, rect.h, least);
-    let bottom = side(padding.bottom, rect.h, least);
+    let left = bw + side(padding.left, rect.w, corner);
+    let right = bw + side(padding.right, rect.w, corner);
+    let top = bw + side(padding.top, rect.h, least);
+    let bottom = bw + side(padding.bottom, rect.h, least);
     let width = (rect.w - left - right).max(Fixed::ZERO);
     let room = (rect.h - top - bottom).max(Fixed::ZERO);
     let height = content_height.min(room);
@@ -140,8 +155,9 @@ pub(super) fn apply_input_intrinsic(
         Dimension::Px(value) => value.max(Fixed::ZERO),
         _ => Fixed::from_int(AUTO_HEIGHT_PADDING),
     };
+    let bw2 = style.border_inset() * Fixed::from_int(2);
     node.set_intrinsic_height(
-        line + pad(style.layout.padding.top) + pad(style.layout.padding.bottom),
+        line + pad(style.layout.padding.top) + pad(style.layout.padding.bottom) + bw2,
     );
 }
 
@@ -223,8 +239,9 @@ fn with_layout_request<R>(
         .get::<crate::ui::widgets::TextInput>(entity)
         .map_or(1, |input| input.lines.max(1));
     let field = Field {
-        content: input_content_rect(
+        content: input_content_rect_with_border(
             rect,
+            style.border_inset(),
             style.border_radius,
             metrics.line_height * i32::from(rows),
             style.layout.padding,

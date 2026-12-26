@@ -298,6 +298,7 @@ fn viewport() -> View {
     assemble_view::<StackViewport>(ViewDescriptor {
         name: "StackViewport",
         paint: Some((60, paint_viewport)),
+        paint_phase: mirui::ui::PaintPhase::BeforeChildren,
         attach: Some(AttachDefinition::Callback(prepare_mount)),
         input: None,
         observation: None,
@@ -314,6 +315,7 @@ fn content_attachment() -> View {
     assemble_view::<ViewportContent>(ViewDescriptor {
         name: "ViewportContent",
         paint: None,
+        paint_phase: mirui::ui::PaintPhase::BeforeChildren,
         attach: Some(AttachDefinition::Callback(prepare_mount)),
         input: None,
         observation: None,

@@ -84,25 +84,13 @@ pub trait Canvas {
         radius: Fixed,
         opa: u8,
     ) {
-        let path = Path::rounded_rect(
-            area.x + width / 2,
-            area.y + width / 2,
-            area.w - width,
-            area.h - width,
-            (radius - width / 2).max(Fixed::ZERO),
-        );
+        let Some(ring) = crate::render::path::inward_border_ring_commands(*area, width, radius)
+        else {
+            return;
+        };
+        let path = Path::from_owned(ring.commands().to_vec());
         let paint = Paint::Color(*color);
-        self.stroke_path(
-            &path,
-            clip,
-            width,
-            &paint,
-            opa,
-            crate::render::raster::LineCap::Butt,
-            crate::render::raster::LineJoin::Miter,
-            Fixed::from_int(4),
-            &[],
-        );
+        self.fill_path(&path, clip, &paint, opa, FillRule::EvenOdd);
     }
 
     fn draw_line(

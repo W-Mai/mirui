@@ -990,5 +990,9 @@ pub(super) fn apply_static_glyph_intrinsic(
     let ppem = font.ppem_for(typography.font_size);
     let metrics = font.metrics(ppem);
     let (width, height) = run.measure(metrics.line_height);
+    let (width, height) = crate::ui::widgets::text::padded_text_intrinsic_size(
+        style,
+        crate::text::TextMeasure { width, height },
+    );
     node.set_intrinsic_size(width, height);
 }

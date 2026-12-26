@@ -1021,7 +1021,7 @@ fn projective_clip_masks_following_draws() {
     );
 }
 #[test]
-fn affine_line_and_border_match_stroked_paths() {
+fn affine_line_and_border_match_stroked_and_inward_ring_paths() {
     let transform = Transform::rotate_deg(Fixed::from_int(15));
     let color = Color::rgb(80, 220, 150);
     let paint = Paint::Color(color.into());
@@ -1038,45 +1038,113 @@ fn affine_line_and_border_match_stroked_paths() {
             .unwrap();
         pixels
     };
-    for (primitive, path) in [
-        (
-            DrawCommand::Line {
-                p1,
-                p2,
-                color,
-                width,
-                transform,
-                opa: 210,
-            },
-            segment,
-        ),
-        (
-            DrawCommand::Border {
-                area: Rect::new(16, 8, 24, 22),
-                radius: Fixed::from_int(6),
-                color,
-                width,
-                transform,
-                quad: None,
-                opa: 210,
-            },
-            Path::rounded_rect(17.into(), 9.into(), 22.into(), 20.into(), 5.into()),
-        ),
-    ] {
-        let expected = render(&DrawCommand::StrokePath {
-            path: &path,
-            transform,
-            paint: &paint,
+    let expected_line = render(&DrawCommand::StrokePath {
+        path: &segment,
+        transform,
+        paint: &paint,
+        width,
+        opa: 210,
+        line_cap: crate::render::raster::LineCap::Butt,
+        line_join: crate::render::raster::LineJoin::Miter,
+        miter_limit: Fixed::from_int(4),
+        dash: &[],
+    });
+    assert!(expected_line.iter().any(|&b| b != 0));
+    assert_eq!(
+        render(&DrawCommand::Line {
+            p1,
+            p2,
+            color,
             width,
+            transform,
             opa: 210,
-            line_cap: crate::render::raster::LineCap::Butt,
-            line_join: crate::render::raster::LineJoin::Miter,
-            miter_limit: Fixed::from_int(4),
-            dash: &[],
-        });
-        assert!(expected.iter().any(|&b| b != 0));
-        assert_eq!(render(&primitive), expected);
-    }
+        }),
+        expected_line
+    );
+
+    let area = Rect::new(16, 8, 24, 22);
+    let radius = Fixed::from_int(6);
+    let ring = Path::from_owned(
+        crate::render::path::inward_border_ring_commands(area, width, radius)
+            .unwrap()
+            .commands()
+            .to_vec(),
+    );
+    let expected_border = render(&DrawCommand::FillPath {
+        path: &ring,
+        transform,
+        paint: &paint,
+        opa: 210,
+        fill_rule: crate::render::raster::FillRule::EvenOdd,
+    });
+    assert!(expected_border.iter().any(|&b| b != 0));
+    assert_eq!(
+        render(&DrawCommand::Border {
+            area,
+            radius,
+            color,
+            width,
+            transform,
+            quad: None,
+            opa: 210,
+        }),
+        expected_border
+    );
+
+    // Zero/negative width is a no-op; `width * 2 >= min(w, h)` matches solid fill.
+    assert!(
+        render(&DrawCommand::Border {
+            area,
+            radius,
+            color,
+            width: Fixed::ZERO,
+            transform,
+            quad: None,
+            opa: 255,
+        })
+        .iter()
+        .all(|&b| b == 0)
+    );
+    let outer_path = Path::rounded_rect(area.x, area.y, area.w, area.h, radius);
+    let full_fill = render(&DrawCommand::FillPath {
+        path: &outer_path,
+        paint: &paint,
+        transform,
+        opa: 255,
+        fill_rule: crate::render::raster::FillRule::EvenOdd,
+    });
+    assert_eq!(
+        render(&DrawCommand::Border {
+            area,
+            radius,
+            color,
+            width: Fixed::from_int(12),
+            transform,
+            quad: None,
+            opa: 255,
+        }),
+        full_fill
+    );
+
+    // Verify stack-allocated quad border ring helper across normal, thick, and zero widths.
+    let q = [
+        Point::new(0, 0),
+        Point::new(20, 0),
+        Point::new(20, 12),
+        Point::new(0, 12),
+    ];
+    assert!(
+        crate::render::path::inward_quad_border_ring_commands(&q, Fixed::ZERO, Fixed::ZERO)
+            .is_none()
+    );
+    let hollow =
+        crate::render::path::inward_quad_border_ring_commands(&q, Fixed::from_int(2), Fixed::ZERO)
+            .unwrap();
+    assert_eq!(hollow.commands().len(), 10);
+    let solid =
+        crate::render::path::inward_quad_border_ring_commands(&q, Fixed::from_int(8), Fixed::ZERO)
+            .unwrap();
+    assert_eq!(solid.commands().len(), 5);
 }
 #[test]
 fn affine_factory_preserves_quads_and_rejects_projection_before_writes() {

@@ -53,8 +53,8 @@ pub(super) fn host(state: model!(DisplayState), metrics: Metrics) -> Entity {
                 Column (
                     grow: 1,
                     bg_color: ${ if state.action_enabled() { ACCENT } else { PANEL } },
-                    border_color: ACCENT,
-                    border_width: ${ if state.action_enabled() { 2 } else { 0 } },
+                    outline_color: ACCENT,
+                    outline_width: ${ if state.action_enabled() { 2 } else { 0 } },
                     justify: JustifyContent::Center
                 ) [
                     SelectionTarget {

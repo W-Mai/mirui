@@ -136,20 +136,24 @@ fn tab_bar_render(tb: component!(), theme: res!(crate::ui::Theme), paint: paint!
         return;
     }
     let state = paint.state();
-    let rect = paint.rect();
+    let rect = paint.padding_rect();
+    if rect.w <= Fixed::ZERO || rect.h <= Fixed::ZERO {
+        return;
+    }
     let indicator_color = tb.indicator_color.resolve_in(&theme, state);
     let tab_w = rect.w / Fixed::from_int(tb.count as i32);
     let indicator_x = rect.x + tb.indicator_offset * tab_w;
     let indicator_y = rect.y + rect.h - tb.indicator_height;
+    let indicator_rect = Rect {
+        x: indicator_x,
+        y: indicator_y,
+        w: tab_w,
+        h: tb.indicator_height,
+    };
     paint.draw(&DrawCommand::Fill {
-        area: Rect {
-            x: indicator_x,
-            y: indicator_y,
-            w: tab_w,
-            h: tb.indicator_height,
-        },
+        area: indicator_rect,
         transform: paint.transform(),
-        quad: paint.quad(),
+        quad: paint.quad_for(indicator_rect),
         color: indicator_color,
         radius: Fixed::ZERO,
         opa: 255,
@@ -163,20 +167,23 @@ fn tab_bar_render(tb: component!(), theme: res!(crate::ui::Theme), paint: paint!
 fn tabbar_tap(
     node: entity!(),
     input: event!(Tap),
-    tabs: query!(TabBar, ComputedRect),
+    tabs: query!(TabBar, ComputedRect, optional crate::ui::Style),
     commands: commands!(),
 ) -> bool {
-    let Some((tab, rect)) = tabs.get(node) else {
+    let Some((tab, rect, style)) = tabs.get(node) else {
         return false;
     };
-    if rect.0.w <= Fixed::ZERO || tab.count == 0 {
+    let pad = rect
+        .0
+        .inset_uniform(style.map_or(Fixed::ZERO, crate::ui::Style::border_inset));
+    if pad.w <= Fixed::ZERO || tab.count == 0 {
         return false;
     }
-    let tab_w = rect.0.w / Fixed::from_int(tab.count as i32);
+    let tab_w = pad.w / Fixed::from_int(tab.count as i32);
     if tab_w == Fixed::ZERO {
         return false;
     }
-    let idx = ((input.x - rect.0.x).max(Fixed::ZERO) / tab_w)
+    let idx = ((input.x - pad.x).max(Fixed::ZERO) / tab_w)
         .to_int()
         .clamp(0, tab.count as i32 - 1) as u8;
     let old = tab.selected;

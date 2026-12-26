@@ -153,7 +153,7 @@ fn render_refetches_optional_animation_data_and_live_geometry_without_allocating
                                 area: Rect::new(7 + expected_x, 14, 18, 18),
                                 clip,
                                 transform,
-                                quad,
+                                quad: None,
                                 color: thumb_color,
                                 radius: Fixed::from_int(9),
                                 opa: 255,

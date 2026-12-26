@@ -144,6 +144,9 @@ pub(super) fn reconcile_style<W: 'static, S: StyleInput<W>>(
     fields
         .transform
         .reconcile(world, entity, explicit, removed, initial);
+    fields
+        .outline
+        .reconcile(world, entity, explicit, removed, initial);
     let mut defaults = Style::default();
     let owner = world
         .get::<crate::ui::Widget>(entity)

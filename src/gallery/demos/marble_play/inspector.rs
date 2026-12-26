@@ -82,8 +82,8 @@ pub(super) fn marble_inspector(model: model!(MarbleModel)) -> Entity {
                         height: 20,
                         normal_color: Color::rgb(180, 234, 189),
                         pressed_color: Color::rgb(180, 234, 189),
-                        border_color: SWATCH_RING,
-                        border_width: ${ swatch_border(model.selected_color(), 0) },
+                        outline_color: SWATCH_RING,
+                        outline_width: ${ swatch_border(model.selected_color(), 0) },
                         border_radius: 5
                     ) on Tap { model.set_color(0); }
                     Button (
@@ -93,8 +93,8 @@ pub(super) fn marble_inspector(model: model!(MarbleModel)) -> Entity {
                         height: 20,
                         normal_color: Color::rgb(198, 176, 239),
                         pressed_color: Color::rgb(198, 176, 239),
-                        border_color: SWATCH_RING,
-                        border_width: ${ swatch_border(model.selected_color(), 1) },
+                        outline_color: SWATCH_RING,
+                        outline_width: ${ swatch_border(model.selected_color(), 1) },
                         border_radius: 5
                     ) on Tap { model.set_color(1); }
                     Button (
@@ -104,8 +104,8 @@ pub(super) fn marble_inspector(model: model!(MarbleModel)) -> Entity {
                         height: 20,
                         normal_color: Color::rgb(238, 217, 132),
                         pressed_color: Color::rgb(238, 217, 132),
-                        border_color: SWATCH_RING,
-                        border_width: ${ swatch_border(model.selected_color(), 2) },
+                        outline_color: SWATCH_RING,
+                        outline_width: ${ swatch_border(model.selected_color(), 2) },
                         border_radius: 5
                     ) on Tap { model.set_color(2); }
                     Button (
@@ -115,8 +115,8 @@ pub(super) fn marble_inspector(model: model!(MarbleModel)) -> Entity {
                         height: 20,
                         normal_color: Color::rgb(238, 172, 139),
                         pressed_color: Color::rgb(238, 172, 139),
-                        border_color: SWATCH_RING,
-                        border_width: ${ swatch_border(model.selected_color(), 3) },
+                        outline_color: SWATCH_RING,
+                        outline_width: ${ swatch_border(model.selected_color(), 3) },
                         border_radius: 5
                     ) on Tap { model.set_color(3); }
                     Button (
@@ -126,8 +126,8 @@ pub(super) fn marble_inspector(model: model!(MarbleModel)) -> Entity {
                         height: 20,
                         normal_color: Color::rgb(160, 210, 232),
                         pressed_color: Color::rgb(160, 210, 232),
-                        border_color: SWATCH_RING,
-                        border_width: ${ swatch_border(model.selected_color(), 4) },
+                        outline_color: SWATCH_RING,
+                        outline_width: ${ swatch_border(model.selected_color(), 4) },
                         border_radius: 5
                     ) on Tap { model.set_color(4); }
                 }

@@ -421,6 +421,7 @@ fn proof_solve_fixed_box_leaf_stack_matches_layout_stack_bit_exact() {
 
     let mut fast_tree = ManuallyDrop::new(LayoutNode::new(parent_style));
     fast_tree.rect = parent_rect;
+    fast_tree.border_inset = any_u8_px(0, 16);
     fast_tree.children = alloc::vec::Vec::with_capacity(1);
     fast_tree.children.push(LayoutNode::new(c0_style));
 
@@ -489,6 +490,7 @@ fn proof_solve_fixed_box_leaf_flex_two_children_matches_layout_line_bit_exact() 
         w: parent_w,
         h: parent_h,
     };
+    parent.border_inset = any_u8_px(0, 16);
     let inner = parent.content_rect();
     let (main_size, cross_size) = if is_row {
         (inner.w, inner.h)
@@ -582,6 +584,7 @@ fn proof_solve_fixed_box_leaf_percent_matches_layout_bit_exact() {
         w: parent_w,
         h: parent_h,
     };
+    parent.border_inset = any_u8_px(0, 16);
     parent.children = alloc::vec::Vec::with_capacity(1);
     parent.children.push(LayoutNode::new(initial));
 
@@ -589,14 +592,15 @@ fn proof_solve_fixed_box_leaf_percent_matches_layout_bit_exact() {
         return;
     };
 
+    let inner = parent.content_rect();
     let (main_size, cross_size) = if is_row {
-        (parent_w, parent_h)
+        (inner.w, inner.h)
     } else {
-        (parent_h, parent_w)
+        (inner.h, inner.w)
     };
     let layout = super::LineLayout {
-        inner_x: Fixed::ZERO,
-        inner_y: Fixed::ZERO,
+        inner_x: inner.x,
+        inner_y: inner.y,
         axis: FlexAxis {
             is_row,
             main_size,

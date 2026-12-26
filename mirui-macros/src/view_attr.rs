@@ -16,10 +16,17 @@ use miril::binding::{
     parse_query_role, parse_resource_role,
 };
 
+#[derive(Clone, Copy)]
+enum PaintPhaseKind {
+    BeforeChildren,
+    AfterChildren,
+}
+
 struct ViewArgs {
     component: Type,
     name: Option<LitStr>,
     priority: Expr,
+    phase: PaintPhaseKind,
     invalidation: BindingInvalidation,
     attach: Option<Expr>,
     input: Option<Expr>,
@@ -31,6 +38,7 @@ impl Parse for ViewArgs {
         let mut component = None;
         let mut name = None;
         let mut priority = None;
+        let mut phase = None;
         let mut invalidation = None;
         let mut attach = None;
         let mut input_hooks = None;
@@ -55,6 +63,34 @@ impl Parse for ViewArgs {
                     input.parse::<Token![=]>()?;
                     if priority.replace(input.parse()?).is_some() {
                         return Err(syn::Error::new(key.span(), "duplicate `priority`"));
+                    }
+                }
+                "phase" => {
+                    input.parse::<Token![=]>()?;
+                    let value = input.parse::<Ident>().map_err(|_| {
+                        syn::Error::new(
+                            input.span(),
+                            "`phase` expects `BeforeChildren` or `AfterChildren`",
+                        )
+                    })?;
+                    if input.peek(Token![::]) {
+                        return Err(syn::Error::new(
+                            input.span(),
+                            "`phase` expects the bare name `BeforeChildren` or `AfterChildren`",
+                        ));
+                    }
+                    let parsed = match value.to_string().as_str() {
+                        "BeforeChildren" => PaintPhaseKind::BeforeChildren,
+                        "AfterChildren" => PaintPhaseKind::AfterChildren,
+                        _ => {
+                            return Err(syn::Error::new(
+                                value.span(),
+                                "unknown View paint phase; expected `BeforeChildren` or `AfterChildren`",
+                            ));
+                        }
+                    };
+                    if phase.replace(parsed).is_some() {
+                        return Err(syn::Error::new(key.span(), "duplicate `phase`"));
                     }
                 }
                 "invalidation" => {
@@ -111,7 +147,7 @@ impl Parse for ViewArgs {
                 _ => {
                     return Err(syn::Error::new(
                         key.span(),
-                        "unknown `#[view]` argument; expected `component`, `name`, `priority`, `invalidation`, `attach`, `input`, or `systems`",
+                        "unknown `#[view]` argument; expected `component`, `name`, `priority`, `phase`, `invalidation`, `attach`, `input`, or `systems`",
                     ));
                 }
             }
@@ -126,6 +162,7 @@ impl Parse for ViewArgs {
             })?,
             name,
             priority: priority.unwrap_or_else(|| syn::parse_quote!(60u8)),
+            phase: phase.unwrap_or(PaintPhaseKind::BeforeChildren),
             invalidation: invalidation.unwrap_or(BindingInvalidation::Visual),
             attach,
             input: input_hooks,
@@ -397,6 +434,10 @@ fn lower(function: ItemFn, args: ViewArgs, bindings: Vec<BindingSpec>) -> syn::R
         |literal| quote!(#literal),
     );
     let priority = ChildScope::expression(&args.priority);
+    let paint_phase = match args.phase {
+        PaintPhaseKind::BeforeChildren => quote!(::mirui::ui::view::PaintPhase::BeforeChildren),
+        PaintPhaseKind::AfterChildren => quote!(::mirui::ui::view::PaintPhase::AfterChildren),
+    };
     let invalidation = match args.invalidation {
         BindingInvalidation::Visual => quote!(::mirui::ui::view::ViewInvalidation::Visual),
         BindingInvalidation::Layout => quote!(::mirui::ui::view::ViewInvalidation::Layout),
@@ -618,6 +659,7 @@ fn lower(function: ItemFn, args: ViewArgs, bindings: Vec<BindingSpec>) -> syn::R
                     ::mirui::__macro_support::ViewDescriptor {
                         name: #view_name,
                         paint: #paint,
+                        paint_phase: #paint_phase,
                         attach: #attach,
                         input: #input_slot,
                         observation: #observation_slot,

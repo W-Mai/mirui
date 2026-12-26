@@ -29,6 +29,7 @@ mod layout_geometry;
 pub(crate) mod lifecycle;
 pub mod niche;
 pub mod offscreen;
+pub mod outline;
 pub mod outputs;
 pub mod paint_phase;
 pub(crate) mod prepared_layout;
@@ -66,6 +67,7 @@ pub use offscreen::{
     NodeOpacity, OffscreenGeneration, OffscreenRender, WidgetTexture, WidgetTextureOwned,
     WidgetTextureRead,
 };
+pub use outline::Outline;
 pub use outputs::{Output, Outputs};
 pub use paint_phase::{PaintPhaseHost, PaintPhaseHosts};
 pub use prop::Prop;
@@ -83,7 +85,7 @@ pub(crate) fn flush_bindings(world: &mut crate::ecs::World) {
 pub use theme::{
     ColorToken, ColorTokenKey, Theme, ThemeCatalog, ThemeError, ThemeSource, ThemedColor,
 };
-pub use view::{View, ViewInvalidation, ViewRegistry};
+pub use view::{PaintPhase, View, ViewInvalidation, ViewRegistry};
 pub use visibility::{Hidden, HitTarget, IgnoreHitTest, InteractionFeedback};
 
 use alloc::vec::Vec;
@@ -245,6 +247,12 @@ impl Default for Style {
 }
 
 impl Style {
+    /// Effective non-negative layout border inset (`border_width.max(0)`).
+    #[inline]
+    pub fn border_inset(&self) -> Fixed {
+        self.border_width.max(Fixed::ZERO)
+    }
+
     pub fn set_bg_color(&mut self, color: impl Into<ThemedColor>) -> &mut Self {
         self.bg_color = Some(color.into());
         self

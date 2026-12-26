@@ -3,7 +3,9 @@ use alloc::{rc::Rc, vec::Vec};
 use core::any::TypeId;
 use core::cell::Cell;
 
-use super::{QueryScope, View, ViewInvalidation, ViewObservationBindings};
+use super::{
+    LeafIntrinsicHook, PaintPhase, QueryScope, View, ViewInvalidation, ViewObservationBindings,
+};
 use crate::ecs::{Entity, World};
 use crate::ui::{self, Style, outputs::relations::OutputRelations};
 
@@ -18,6 +20,9 @@ pub struct ViewRegistry {
     has_output_views: bool,
     prepared_layout_plan: Option<Rc<Vec<ui::prepared_layout::RegisteredLayout>>>,
     paint_order: Vec<usize>,
+    after_children_paint_order: Vec<usize>,
+    leaf_intrinsics: Vec<LeafIntrinsicHook>,
+    has_font_metric_intrinsics: bool,
     /// Moves each time a paint hook is added or removed, so a cache keyed
     /// by paint position can tell the order changed though its length did
     /// not.
@@ -149,6 +154,7 @@ impl ViewRegistry {
         ui::render_system::output_plan::invalidate_measurements(world);
         if !self.views[0].definition.component_tracking_ready {
             world.watch_component_type(TypeId::of::<Style>());
+            world.watch_component_type(TypeId::of::<ui::Outline>());
             world.watch_component_type(TypeId::of::<ui::Parent>());
         }
         for view in self
@@ -259,6 +265,12 @@ impl ViewRegistry {
                 }
                 _ => {}
             }
+        } else if change.key == ComponentKey::of::<ui::Outline>() {
+            ui::render_system::output_plan::invalidate_measurements(world);
+            if world.is_alive(change.entity) {
+                world.invalidate_visual(change.entity);
+            }
+            return;
         } else if change.key == ComponentKey::of::<ui::Parent>() {
             self.typography.update(world, change.entity, true);
         } else if change.key == ComponentKey::of::<ui::Children>() {
@@ -419,6 +431,18 @@ impl ViewRegistry {
         }
         let order = view.definition.order;
         let paint_priority = view.priority();
+        let paint_phase = view.paint_phase();
+        if let Some((apply, depends_on_font_metrics)) = view.definition.leaf_intrinsic {
+            let component = view
+                .component_filter()
+                .expect("View with leaf_intrinsic requires a component filter");
+            self.leaf_intrinsics.push(LeafIntrinsicHook {
+                component,
+                apply,
+                depends_on_font_metrics,
+            });
+            self.has_font_metric_intrinsics |= depends_on_font_metrics;
+        }
         if view.measurement().is_some() || !view.definition.output_dependencies.is_empty() {
             self.has_output_views = true;
         }
@@ -452,16 +476,19 @@ impl ViewRegistry {
         }
         self.views.push(view);
         if let Some(priority) = paint_priority {
-            let pos = self
-                .paint_order
+            let target_order = match paint_phase.unwrap_or(PaintPhase::BeforeChildren) {
+                PaintPhase::BeforeChildren => &mut self.paint_order,
+                PaintPhase::AfterChildren => &mut self.after_children_paint_order,
+            };
+            let pos = target_order
                 .iter()
                 .position(|&index| {
                     self.views[index].priority().is_some_and(|p| {
                         (p, self.views[index].definition.order) > (priority, order)
                     })
                 })
-                .unwrap_or(self.paint_order.len());
-            self.paint_order.insert(pos, index);
+                .unwrap_or(target_order.len());
+            target_order.insert(pos, index);
             self.paint_revision = self.paint_revision.wrapping_add(1);
         }
         self.views[index].registration_id()
@@ -485,7 +512,9 @@ impl ViewRegistry {
                 assert!(
                     definition.auto_attach.is_none()
                         && definition.input.is_none()
-                        && definition.reconcile.is_none() && definition.layout_update.is_none()
+                        && definition.reconcile.is_none()
+                        && definition.layout_update.is_none()
+                        && definition.leaf_intrinsic.is_none()
                         && definition.retire.is_none()
                         && definition.prepared_layout.is_none()
                         && definition.output_dependencies.is_empty(),
@@ -512,6 +541,16 @@ impl ViewRegistry {
                     }
                 }
                 if registry.paint_order.len() != painted {
+                    registry.paint_revision = registry.paint_revision.wrapping_add(1);
+                }
+                let after_painted = registry.after_children_paint_order.len();
+                registry.after_children_paint_order.retain(|&at| at != index);
+                for at in &mut registry.after_children_paint_order {
+                    if *at > index {
+                        *at -= 1;
+                    }
+                }
+                if registry.after_children_paint_order.len() != after_painted {
                     registry.paint_revision = registry.paint_revision.wrapping_add(1);
                 }
                 Self::invalidate_instances(world, &view);
@@ -607,6 +646,52 @@ impl ViewRegistry {
         self.paint_order
             .get(position)
             .map(|&index| &self.views[index])
+    }
+
+    #[inline]
+    pub(crate) fn has_after_children_paint(&self) -> bool {
+        !self.after_children_paint_order.is_empty()
+    }
+
+    pub(crate) fn after_children_paint_iter(&self) -> impl ExactSizeIterator<Item = &View> {
+        self.after_children_paint_order
+            .iter()
+            .map(|&index| &self.views[index])
+    }
+
+    pub(crate) fn has_after_children_for(&self, world: &World, entity: Entity) -> bool {
+        self.after_children_paint_iter().any(|view| {
+            view.component_filter_ref()
+                .is_none_or(|ty| world.has_type_ref(entity, ty))
+        })
+    }
+
+    #[inline]
+    pub(crate) fn leaf_intrinsic_iter(&self) -> core::slice::Iter<'_, LeafIntrinsicHook> {
+        self.leaf_intrinsics.iter()
+    }
+
+    #[inline]
+    pub(crate) fn has_leaf_intrinsics(&self) -> bool {
+        !self.leaf_intrinsics.is_empty()
+    }
+
+    #[inline]
+    pub(crate) fn has_font_metric_intrinsics(&self) -> bool {
+        self.has_font_metric_intrinsics
+    }
+
+    pub(crate) fn has_leaf_intrinsic_for(&self, world: &World, entity: Entity) -> bool {
+        self.leaf_intrinsics
+            .iter()
+            .any(|hook| world.has_type_ref(entity, &hook.component))
+    }
+
+    pub(crate) fn has_font_metric_leaf_in(&self, world: &World) -> bool {
+        self.has_font_metric_intrinsics
+            && self.leaf_intrinsics.iter().any(|hook| {
+                hook.depends_on_font_metrics && world.has_any_by_key_ref(&hook.component)
+            })
     }
 
     pub fn len(&self) -> usize {

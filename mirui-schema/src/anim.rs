@@ -84,6 +84,8 @@ anim_table! {
     ColumnGap => ("column_gap", &["gap"]),
     FontSize => ("font_size", &[]),
     Opacity => ("opacity", &[]),
+    OutlineColor => ("outline_color", &[]),
+    OutlineWidth => ("outline_width", &[]),
 }
 
 /// One value of a comma-separated descriptor string.

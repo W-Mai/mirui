@@ -1,5 +1,4 @@
 use super::{SdlGpuRenderer, apply_solid_color, sdl_pixel_rect};
-use crate::render::path::rounded_rect_commands;
 use crate::render::renderer::RenderError;
 use crate::types::{Color, Fixed, Rect};
 
@@ -33,8 +32,11 @@ impl<S: AsRef<[u8]> + AsMut<[u8]>> SdlGpuRenderer<'_, S> {
         radius: Fixed,
         opa: u8,
     ) {
-        if radius == Fixed::ZERO && width == Fixed::ONE {
-            // 1px axis-aligned border: SDL draws it directly.
+        if width <= Fixed::ZERO || opa == 0 || area.w <= Fixed::ZERO || area.h <= Fixed::ZERO {
+            return;
+        }
+        if radius <= Fixed::ZERO && width * self.viewport.scale() == Fixed::ONE {
+            // 1 physical px axis-aligned border: SDL draws it directly.
             let phys_area = self.viewport.rect_to_physical(*area);
             let phys_clip = self.physical_draw_clip(*clip);
             if phys_area.intersect(&phys_clip).is_some() {
@@ -57,15 +59,15 @@ impl<S: AsRef<[u8]> + AsMut<[u8]>> SdlGpuRenderer<'_, S> {
             }
             return;
         }
-        // Center stroke on the geometric rect edge, so outer edge stays at `area`.
-        let path = rounded_rect_commands(
-            area.x + width / 2,
-            area.y + width / 2,
-            area.w - width,
-            area.h - width,
-            (radius - width / 2).max(Fixed::ZERO),
-        );
-        self.stroke_path_inner(path.commands(), clip, width, color, opa);
+        if let Some(ring) = crate::render::path::inward_border_ring_commands(*area, width, radius) {
+            self.fill_path_inner(
+                ring.commands(),
+                clip,
+                color,
+                opa,
+                crate::render::raster::FillRule::EvenOdd,
+            );
+        }
     }
 }
 

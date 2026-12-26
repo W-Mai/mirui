@@ -24,7 +24,7 @@ use quote::{format_ident, quote};
 fn schema_preserves_wire_fingerprint() {
     assert_eq!(
         mirui_schema::schema_abi_fingerprint(),
-        0xbc27_2af3_4800_91ed
+        0xfecc_6f7d_5a99_6087
     );
 }
 
@@ -89,6 +89,7 @@ fn ecs_component_ids_map_to_core_types_and_fields() {
             BuiltinCompId::Style => (TypeId::of::<ui::Style>(), 20),
             BuiltinCompId::TransformState => (TypeId::of::<TransformState>(), 5),
             BuiltinCompId::NodeOpacity => (TypeId::of::<ui::NodeOpacity>(), 1),
+            BuiltinCompId::Outline => (TypeId::of::<ui::Outline>(), 2),
             BuiltinCompId::OffscreenRender => (TypeId::of::<ui::OffscreenRender>(), 1),
             BuiltinCompId::ComputedRect => (TypeId::of::<ui::ComputedRect>(), 4),
             BuiltinCompId::Text => (TypeId::of::<Text>(), 1),
@@ -300,4 +301,129 @@ fn ir_recognizes_every_widget_and_event() {
         assert_eq!(widget.events.len(), 1, "{name}");
         assert_eq!(widget.events[0].event_id, expected, "{name}");
     }
+}
+
+#[test]
+fn style_field_bits_match_miril_style_bits() {
+    use mirui::ui::style::StyleField;
+
+    let pairs: &[(&str, StyleField)] = &[
+        ("bg_color", StyleField::bg_color),
+        ("border_color", StyleField::border_color),
+        ("border_width", StyleField::border_width),
+        ("border_radius", StyleField::border_radius),
+        ("text_color", StyleField::text_color),
+        ("font", StyleField::font_stack),
+        ("font_size", StyleField::font_size),
+        ("clip_children", StyleField::clip_children),
+        ("direction", StyleField::direction),
+        ("wrap", StyleField::wrap),
+        ("justify", StyleField::justify),
+        ("align", StyleField::align),
+        ("padding", StyleField::padding),
+        ("row_gap", StyleField::row_gap),
+        ("column_gap", StyleField::column_gap),
+        ("width", StyleField::width),
+        ("min_width", StyleField::min_width),
+        ("max_width", StyleField::max_width),
+        ("height", StyleField::height),
+        ("min_height", StyleField::min_height),
+        ("max_height", StyleField::max_height),
+        ("grow", StyleField::grow),
+        ("shrink", StyleField::shrink),
+        ("position", StyleField::position),
+        ("left", StyleField::left),
+        ("top", StyleField::top),
+        ("paragraph", StyleField::paragraph),
+        ("normal_color", StyleField::normal_color),
+        ("pressed_color", StyleField::pressed_color),
+        ("pressed_text_color", StyleField::pressed_text_color),
+        ("translate_x", StyleField::translate_x),
+        ("translate_y", StyleField::translate_y),
+        ("scale_x", StyleField::scale_x),
+        ("scale_y", StyleField::scale_y),
+        ("rotate_deg", StyleField::rotate_deg),
+        ("origin", StyleField::origin),
+        ("opacity", StyleField::opacity),
+        ("outline_color", StyleField::outline_color),
+        ("outline_width", StyleField::outline_width),
+    ];
+    assert_eq!(
+        pairs.len(),
+        StyleField::outline_width as usize + 1,
+        "every StyleField variant must be checked"
+    );
+    let mut union = 0u64;
+    for &(name, field) in pairs {
+        let bit = miril::resolve::style_bits(name);
+        assert_eq!(bit, field.bit(), "bit mismatch for `{name}`");
+        assert_eq!(union & bit, 0, "duplicate bit for `{name}`");
+        union |= bit;
+    }
+    assert_eq!(
+        miril::resolve::style_bits("outline"),
+        StyleField::outline_color.bit() | StyleField::outline_width.bit()
+    );
+    assert_eq!(core::mem::size_of::<mirui::ui::Widget>(), 11);
+}
+
+#[test]
+fn outline_authoring_works_in_dynamic_modules() {
+    use mirui::app::App;
+    use mirui::types::Fixed;
+    use mirui::ui::{ColorToken, Outline, ThemedColor};
+    use mirvm::{MirvmAppExt, VmRuntime};
+
+    let source = r#"
+        use mirui::core::reactive::Signal;
+        use mirui::ui::{ColorToken, StylePreset};
+        const RING: StylePreset = style! {
+            outline: (ColorToken::Primary, 2)
+        };
+        #[compose(export)]
+        pub fn outlined() {
+            let active = Signal::new(true);
+            ui! {
+                Column {
+                    View(outline: (ColorToken::Primary, 2))
+                    View(style: RING)
+                    View(
+                        outline_color: ${ if active.get() { ColorToken::Secondary } else { ColorToken::Outline } },
+                        outline_width: ${ if active.get() { 3 } else { 0 } }
+                    )
+                }
+            }
+        }
+    "#;
+
+    let output = mircc::Compiler::new().compile_str(source).unwrap();
+    let module = mirvm::Module::from_mrvm(output.mrvm_bytes).unwrap();
+    let mut app = App::headless(64, 64);
+    let root = app.spawn_root().id();
+    let id = app.load_module(&module).unwrap().id();
+    VmRuntime::mount(&mut app.world, root, id, "outlined", &[]).unwrap();
+
+    let column = app.world.get::<mirui::ui::Children>(root).unwrap().0[0];
+    let views = app
+        .world
+        .get::<mirui::ui::Children>(column)
+        .unwrap()
+        .0
+        .clone();
+    assert_eq!(views.len(), 3);
+    assert_eq!(
+        app.world.get::<Outline>(views[0]),
+        Some(&Outline::new(ColorToken::Primary, 2))
+    );
+    assert_eq!(
+        app.world.get::<Outline>(views[1]),
+        Some(&Outline::new(ColorToken::Primary, 2))
+    );
+    assert_eq!(
+        app.world.get::<Outline>(views[2]),
+        Some(&Outline {
+            color: Some(ThemedColor::Token(ColorToken::Secondary)),
+            width: Fixed::from_int(3),
+        })
+    );
 }

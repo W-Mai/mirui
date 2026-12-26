@@ -332,16 +332,16 @@ impl World {
             if let Some(clip) = super::widgets::follow_bounds::clip(self, node) {
                 bounds = bounds.and_then(|rect| rect.intersect(&clip));
             }
+            let style = self.get::<super::Style>(node);
             if node != entity
                 && (self.has::<crate::input::event::scroll::ScrollOffset>(node)
-                    || self
-                        .get::<super::Style>(node)
-                        .is_some_and(|style| style.clip_children))
+                    || style.is_some_and(|style| style.clip_children))
             {
+                let bw = style.map_or(Fixed::ZERO, super::Style::border_inset);
                 let clip = super::geometry::widget_render_geometry(self, node).and_then(
                     |(anc_rect, anc_affine, anc_projective)| {
                         super::geometry::transformed_clip_bounds(
-                            anc_rect,
+                            anc_rect.inset_uniform(bw),
                             anc_affine,
                             anc_projective,
                         )

@@ -47,14 +47,20 @@ pub struct ScrollBounds {
 impl crate::ecs::Component for ScrollBounds {}
 
 pub(crate) fn scroll_bounds(world: &World, entity: Entity) -> Option<ScrollBounds> {
-    let rect = world.get::<crate::ui::ComputedRect>(entity)?.0;
-    let mut content_width = rect.w;
-    let mut content_height = rect.h;
+    let bw = world
+        .get::<crate::ui::Style>(entity)
+        .map_or(Fixed::ZERO, crate::ui::Style::border_inset);
+    let viewport = world
+        .get::<crate::ui::ComputedRect>(entity)?
+        .0
+        .inset_uniform(bw);
+    let mut content_width = viewport.w;
+    let mut content_height = viewport.h;
     if let Some(children) = world.get::<crate::ui::Children>(entity) {
         for &child in &children.0 {
             if let Some((right, bottom)) = descendant_extent(world, child) {
-                content_width = content_width.max(right - rect.x);
-                content_height = content_height.max(bottom - rect.y);
+                content_width = content_width.max(right - viewport.x);
+                content_height = content_height.max(bottom - viewport.y);
             }
         }
     }
@@ -70,19 +76,19 @@ pub(crate) fn scroll_bounds(world: &World, entity: Entity) -> Option<ScrollBound
     {
         if horizontal {
             content_width = extent;
-            content_height = rect.h;
+            content_height = viewport.h;
         } else {
             content_height = extent;
-            content_width = rect.w;
+            content_width = viewport.w;
         }
     }
     Some(ScrollBounds {
-        viewport_width: rect.w,
-        viewport_height: rect.h,
+        viewport_width: viewport.w,
+        viewport_height: viewport.h,
         content_width,
         content_height,
-        max_x: (content_width - rect.w).max(Fixed::ZERO),
-        max_y: (content_height - rect.h).max(Fixed::ZERO),
+        max_x: (content_width - viewport.w).max(Fixed::ZERO),
+        max_y: (content_height - viewport.h).max(Fixed::ZERO),
     })
 }
 

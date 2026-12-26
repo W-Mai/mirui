@@ -288,7 +288,11 @@ fn node_rect(world: &World, container: Entity, node: Entity) -> Option<Rect> {
 }
 
 fn relative_rect(world: &World, container: Entity, node: Entity, rect: Rect) -> Option<Rect> {
+    let container_bw = world
+        .get::<crate::ui::Style>(container)
+        .map_or(Fixed::ZERO, crate::ui::Style::border_inset);
     let transform = local_transform(world, container, container)?
+        .compose(&Transform3D::translate(container_bw, container_bw))
         .inverse()?
         .compose(&local_transform(world, node, container)?);
     Some(Rect::bounding_quad(&transform.apply_rect(rect)?))

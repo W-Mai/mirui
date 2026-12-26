@@ -296,6 +296,7 @@ const FRAME_PUSHED_TF: u8 = 1 << 2;
 const FRAME_PUSHED_TF3D: u8 = 1 << 3;
 const FRAME_PUSHED_TYPO: u8 = 1 << 4;
 const FRAME_HAS_EXITS: u8 = 1 << 5;
+const FRAME_HAS_POST_CHILDREN: u8 = 1 << 6;
 
 static DEFAULT_FONT_STACK: FontStack = FontStack::new(FontToken::Default);
 
@@ -476,6 +477,19 @@ impl<T: Copy, const N: usize> InlineStack<T, N> {
     }
 }
 
+#[derive(Clone, Copy)]
+struct PostChildrenFrame {
+    entity: Entity,
+    node_pos: usize,
+    shifted_rect: Rect,
+    view_clip: Rect,
+    layout_offset: Point,
+    quad: Option<[Point; 4]>,
+    opacity: u8,
+    has_after_children: bool,
+    overlay: Option<ui::style_view::EntityOverlay>,
+}
+
 /// Reusable scratch buffers for iterative tree painting.
 ///
 /// Stored on [`crate::app::App`] so the paint walker keeps its call stack
@@ -490,6 +504,7 @@ pub(crate) struct PaintWalkScratch {
     transforms_3d: Vec<Transform3D>,
     typography: InlineStack<Option<StaticTypography>, 4>,
     follow_clips: InlineStack<Rect, 1>,
+    post_children: Vec<PostChildrenFrame>,
 }
 
 impl PaintWalkScratch {
@@ -500,6 +515,7 @@ impl PaintWalkScratch {
             transforms_3d: Vec::new(),
             typography: InlineStack::new(None),
             follow_clips: InlineStack::new(Rect::ZERO),
+            post_children: Vec::new(),
         }
     }
 
@@ -510,6 +526,7 @@ impl PaintWalkScratch {
         self.transforms_3d.clear();
         self.typography.clear();
         self.follow_clips.clear();
+        self.post_children.clear();
     }
 
     pub(crate) fn trim_memory(&mut self) {
@@ -518,6 +535,7 @@ impl PaintWalkScratch {
         self.transforms_3d = Vec::new();
         self.typography.trim_memory();
         self.follow_clips.trim_memory();
+        self.post_children = Vec::new();
     }
 }
 
@@ -540,6 +558,9 @@ fn unwind_paint_scratch(scratch: &mut PaintWalkScratch, renderer: &mut dyn Rende
         let flags = frame.flags;
         if flags & FRAME_PUSHED_TYPO != 0 {
             let _ = scratch.typography.pop();
+        }
+        if flags & FRAME_HAS_POST_CHILDREN != 0 {
+            let _ = scratch.post_children.pop();
         }
         if flags & FRAME_PUSHED_TF3D != 0 {
             let _ = scratch.transforms_3d.pop();
@@ -583,6 +604,7 @@ enum NodeStep {
         scroll_y: Fixed,
         opacity: u8,
         child_typo: Option<StaticTypography>,
+        has_post_children: bool,
     },
 }
 
@@ -783,6 +805,7 @@ fn draw_visible_tree_offset(
                 walk,
                 idx,
                 renderer,
+                &mut scratch.post_children,
             );
 
             match step {
@@ -809,6 +832,7 @@ fn draw_visible_tree_offset(
                     scroll_y,
                     opacity,
                     child_typo,
+                    has_post_children,
                 }) => {
                     let mut flags = 0u8;
                     if pushed_clip {
@@ -835,6 +859,9 @@ fn draw_visible_tree_offset(
                     }
                     if env.has_exits && cur_node.child_count() > 1 {
                         flags |= FRAME_HAS_EXITS;
+                    }
+                    if has_post_children {
+                        flags |= FRAME_HAS_POST_CHILDREN;
                     }
                     scratch.frames.push(PaintFrameState {
                         child_clip,
@@ -904,6 +931,19 @@ fn draw_visible_tree_offset(
         if flags & FRAME_PUSHED_TYPO != 0 {
             cur_typo = scratch.typography.pop().expect("balanced typography stack");
         }
+        let post_err = if flags & FRAME_HAS_POST_CHILDREN != 0 {
+            let post = scratch
+                .post_children
+                .pop()
+                .expect("balanced post-children stack");
+            let cur_tf_3d = scratch
+                .transforms_3d
+                .last()
+                .unwrap_or(&Transform3D::IDENTITY);
+            exit_node_post_children(post, &cur_tf, cur_tf_3d, cur_typo, walk, renderer).err()
+        } else {
+            None
+        };
         if flags & FRAME_PUSHED_TF3D != 0 {
             let _ = scratch
                 .transforms_3d
@@ -915,10 +955,14 @@ fn draw_visible_tree_offset(
         }
         if flags & FRAME_PUSHED_CLIP != 0 {
             let clip_rect = scratch.follow_clips.pop().expect("balanced clip stack");
-            if let Err(err) = ui::widgets::follow_bounds::clip::exit(renderer, clip_rect) {
+            let clip_err = ui::widgets::follow_bounds::clip::exit(renderer, clip_rect).err();
+            if let Some(err) = post_err.or(clip_err) {
                 error = Some(err);
                 break;
             }
+        } else if let Some(err) = post_err {
+            error = Some(err);
+            break;
         }
     }
 
@@ -949,6 +993,7 @@ fn enter_node_content(
     walk: &WalkContext<'_>,
     idx: &mut usize,
     renderer: &mut dyn Renderer,
+    post_children: &mut Vec<PostChildrenFrame>,
 ) -> Result<NodeStep, RenderError> {
     let tree = walk.tree;
     let world = walk.world;
@@ -987,7 +1032,8 @@ fn enter_node_content(
     let clips_children =
         !node.is_leaf() && (scroll.is_some() || style.is_some_and(|style| style.clip_children));
     let child_clip = if clips_children {
-        child_clip_bounds(&shifted_rect, tf, tf_3d, clip)
+        let bw = style.map_or(Fixed::ZERO, Style::border_inset);
+        child_clip_bounds(&shifted_rect.inset_uniform(bw), tf, tf_3d, clip)
     } else {
         *clip
     };
@@ -1031,7 +1077,22 @@ fn enter_node_content(
         return Ok(NodeStep::Done);
     }
 
-    if visible && *idx < entities.len() {
+    let node_pos = *idx;
+    let entity_in_bounds = node_pos < entities.len();
+    let overlay_spec = if visible && entity_in_bounds {
+        style.and_then(|style| {
+            if ui::style_view::entity_overlay_width(world, entity, style) <= Fixed::ZERO {
+                return None;
+            }
+            let theme = world.resource::<ui::Theme>()?;
+            let state = prepared_paint::state(world, entity, node_pos, preparation);
+            ui::style_view::resolve_entity_overlay(world, entity, style, theme, state)
+        })
+    } else {
+        None
+    };
+
+    if visible && entity_in_bounds {
         if let Some(style) = style {
             let occluded_by_child = !node.is_leaf()
                 && tf.is_identity()
@@ -1044,19 +1105,26 @@ fn enter_node_content(
                     node,
                     world,
                     entities,
-                    *idx,
+                    node_pos,
                     scroll.map_or((offset_x, offset_y), |s| (offset_x + s.x, offset_y + s.y)),
                     clip,
                     preparation,
                 );
             if !occluded_by_child {
-                let state = prepared_paint::state(world, entity, *idx, preparation);
-                let view_clip = if world.get::<crate::ui::widgets::Text>(entity).is_some()
+                let state = prepared_paint::state(world, entity, node_pos, preparation);
+                let text_clip = if world.get::<crate::ui::widgets::Text>(entity).is_some()
                     && world.get::<crate::text::TextPath>(entity).is_none()
                 {
-                    compute_text_view_clip(node, style, &shifted_rect, tf, tf_3d, clip)
+                    Some(compute_text_view_clip(
+                        node,
+                        style,
+                        &shifted_rect.inset_uniform(style.border_inset()),
+                        tf,
+                        tf_3d,
+                        clip,
+                    ))
                 } else {
-                    *clip
+                    None
                 };
                 let resolved_typography = parent_typography.map(|t| t.resolve(world));
                 if !tf_3d.is_identity() {
@@ -1067,7 +1135,8 @@ fn enter_node_content(
                         renderer,
                         style,
                         &shifted_rect,
-                        &view_clip,
+                        clip,
+                        text_clip,
                         tf,
                         tf_3d,
                         quad,
@@ -1078,11 +1147,14 @@ fn enter_node_content(
                         effective_opacity,
                         walk.requests,
                         preparation,
-                        *idx,
+                        node_pos,
                     )?;
                 } else {
                     let mut ctx =
-                        PaintCtx::new(renderer, style, &shifted_rect, &view_clip, *tf, quad, state);
+                        PaintCtx::new(renderer, style, &shifted_rect, clip, *tf, quad, state);
+                    if let Some(text_clip) = text_clip {
+                        ctx.set_text_clip(text_clip);
+                    }
                     if let Some(plan) = output_plan {
                         ctx.set_workspace(&plan.workspace);
                     }
@@ -1096,7 +1168,7 @@ fn enter_node_content(
                         &mut ctx,
                         walk.requests,
                         preparation,
-                        *idx,
+                        node_pos,
                     )?;
                 }
             }
@@ -1104,8 +1176,49 @@ fn enter_node_content(
     }
     *idx += 1;
 
+    let has_after_children = visible
+        && entity_in_bounds
+        && style.is_some()
+        && walk.env.registry.is_some_and(|r| {
+            r.has_after_children_paint() && r.has_after_children_for(world, entity)
+        });
+    let has_post_children = has_after_children || overlay_spec.is_some();
+
     if node.is_leaf() {
+        if has_post_children {
+            exit_node_post_children(
+                PostChildrenFrame {
+                    entity,
+                    node_pos,
+                    shifted_rect,
+                    view_clip: *clip,
+                    layout_offset: Point::new(offset_x, offset_y),
+                    quad,
+                    opacity: effective_opacity,
+                    has_after_children,
+                    overlay: overlay_spec,
+                },
+                tf,
+                tf_3d,
+                parent_typography,
+                walk,
+                renderer,
+            )?;
+        }
         return Ok(NodeStep::Done);
+    }
+    if has_post_children {
+        post_children.push(PostChildrenFrame {
+            entity,
+            node_pos,
+            shifted_rect,
+            view_clip: *clip,
+            layout_offset: Point::new(offset_x, offset_y),
+            quad,
+            opacity: effective_opacity,
+            has_after_children,
+            overlay: overlay_spec,
+        });
     }
     let own_typography = style
         .filter(|style| ui::Typography::declared_style(style))
@@ -1121,7 +1234,189 @@ fn enter_node_content(
         scroll_y,
         opacity: effective_opacity,
         child_typo,
+        has_post_children,
     })
+}
+
+#[cold]
+#[inline(never)]
+fn exit_node_post_children(
+    post: PostChildrenFrame,
+    tf: &Transform,
+    tf_3d: &Transform3D,
+    parent_typography: Option<StaticTypography>,
+    walk: &WalkContext<'_>,
+    renderer: &mut dyn Renderer,
+) -> Result<(), RenderError> {
+    if post.has_after_children
+        && let Some(style) = walk.world.get::<Style>(post.entity)
+    {
+        let resolved_typography = parent_typography.map(|t| t.resolve(walk.world));
+        render_after_children_views(
+            walk.world,
+            walk.env,
+            post.entity,
+            renderer,
+            style,
+            &post.shifted_rect,
+            &post.view_clip,
+            *tf,
+            tf_3d,
+            post.quad,
+            walk.output_plan,
+            post.layout_offset,
+            resolved_typography.as_ref(),
+            post.opacity,
+            walk.requests,
+            walk.preparation,
+            post.node_pos,
+        )?;
+    }
+    if let Some(overlay) = post.overlay {
+        render_entity_overlay(
+            renderer,
+            &post.shifted_rect,
+            &post.view_clip,
+            *tf,
+            tf_3d,
+            post.quad,
+            post.opacity,
+            overlay,
+        )?;
+    }
+    Ok(())
+}
+
+#[cold]
+#[inline(never)]
+#[allow(clippy::too_many_arguments)]
+fn render_entity_overlay(
+    renderer: &mut dyn Renderer,
+    area: &Rect,
+    clip: &Rect,
+    transform: Transform,
+    tf_3d: &Transform3D,
+    quad: Option<[Point; 4]>,
+    opacity: u8,
+    overlay: ui::style_view::EntityOverlay,
+) -> Result<(), RenderError> {
+    if opacity == 0
+        || overlay.width <= Fixed::ZERO
+        || area.w <= Fixed::ZERO
+        || area.h <= Fixed::ZERO
+    {
+        return Ok(());
+    }
+    let cmd = DrawCommand::Border {
+        area: *area,
+        transform,
+        quad: if tf_3d.is_identity() { quad } else { None },
+        color: overlay.color,
+        width: overlay.width,
+        radius: overlay.radius,
+        opa: opacity,
+    };
+    let req = DrawRequest::new(&cmd, *clip).with_overlay(overlay.kind);
+    if !tf_3d.is_identity() {
+        let mut scoped = ScopedRenderer::new(renderer, tf_3d, None);
+        scoped.draw_request(&req)
+    } else {
+        renderer.draw_request(&req)
+    }
+}
+
+#[cold]
+#[inline(never)]
+#[allow(clippy::too_many_arguments)]
+fn render_after_children_views(
+    world: &World,
+    env: FramePaintEnv<'_>,
+    entity: Entity,
+    renderer: &mut dyn Renderer,
+    style: &Style,
+    shifted_rect: &Rect,
+    view_clip: &Rect,
+    tf: Transform,
+    tf_3d: &Transform3D,
+    quad: Option<[Point; 4]>,
+    output_plan: Option<&output_plan::TexturePlan>,
+    layout_offset: Point,
+    parent_typography: Option<&ui::Typography<'_>>,
+    opacity: u8,
+    requests: &PaintRequestScope,
+    preparation: Option<&PreparedPaint>,
+    position: usize,
+) -> Result<(), RenderError> {
+    let Some(registry) = env.registry else {
+        return Ok(());
+    };
+    if !registry.has_after_children_for(world, entity) {
+        return Ok(());
+    }
+    let state = prepared_paint::state(world, entity, position, preparation);
+    if !tf_3d.is_identity() {
+        let mut scoped = ScopedRenderer::new(renderer, tf_3d, None);
+        let mut ctx = PaintCtx::new(&mut scoped, style, shifted_rect, view_clip, tf, quad, state);
+        ctx.set_projective_active(true);
+        if let Some(plan) = output_plan {
+            ctx.set_workspace(&plan.workspace);
+        }
+        ctx.set_layout_offset(layout_offset);
+        ctx.set_parent_typography(parent_typography);
+        ctx.set_opacity(opacity);
+        dispatch_after_children_views(world, registry, entity, &mut ctx, requests, preparation)
+    } else {
+        let mut ctx = PaintCtx::new(renderer, style, shifted_rect, view_clip, tf, quad, state);
+        if let Some(plan) = output_plan {
+            ctx.set_workspace(&plan.workspace);
+        }
+        ctx.set_layout_offset(layout_offset);
+        ctx.set_parent_typography(parent_typography);
+        ctx.set_opacity(opacity);
+        dispatch_after_children_views(world, registry, entity, &mut ctx, requests, preparation)
+    }
+}
+
+fn dispatch_after_children_views<'frame>(
+    world: &World,
+    registry: &ViewRegistry,
+    entity: Entity,
+    ctx: &mut PaintCtx<'frame>,
+    requests: &'frame PaintRequestScope,
+    preparation: Option<&PreparedPaint>,
+) -> Result<(), RenderError> {
+    ctx.set_waker(requests.waker());
+    for view in registry.after_children_paint_iter() {
+        if !view
+            .component_filter_ref()
+            .is_none_or(|ty| world.has_type_ref(entity, ty))
+        {
+            continue;
+        }
+        let reusable = preparation.is_some() && view.measurement_reusable();
+        view.paint(world, entity, ctx);
+        if reusable
+            && !view.measurement_reusable()
+            && let Some(preparation) = preparation
+        {
+            preparation.clear_coverage();
+        }
+        if ctx.resource_pending() && !requests.wait_for_resource(entity) {
+            return Err(RenderError::MissingWorkspace);
+        }
+        if let Some(error) = ctx.error() {
+            return Err(error);
+        }
+    }
+    let recorded = match ctx.frame_request() {
+        FrameRequest::None => true,
+        FrameRequest::Next => requests.request(entity),
+        FrameRequest::IfOutputChanged => requests.request_on_change(entity),
+    };
+    if !recorded {
+        return Err(RenderError::MissingWorkspace);
+    }
+    Ok(())
 }
 
 #[cold]
@@ -1233,6 +1528,7 @@ fn render_views_3d(
     style: &Style,
     shifted_rect: &Rect,
     view_clip: &Rect,
+    text_clip: Option<Rect>,
     tf: &Transform,
     tf_3d: &Transform3D,
     quad: Option<[Point; 4]>,
@@ -1256,6 +1552,9 @@ fn render_views_3d(
         state,
     );
     ctx.set_projective_active(true);
+    if let Some(text_clip) = text_clip {
+        ctx.set_text_clip(text_clip);
+    }
     if let Some(plan) = output_plan {
         ctx.set_workspace(&plan.workspace);
     }
@@ -1481,7 +1780,18 @@ pub(super) fn draw_output_subtree(
         renderer,
         clip,
         |renderer, clip| {
-            if let Some(style) = world.get::<Style>(entity) {
+            let root_pos = *idx;
+            let style = world.get::<Style>(entity);
+            let overlay_spec = style.and_then(|style| {
+                if ui::style_view::entity_overlay_width(world, entity, style) <= Fixed::ZERO {
+                    return None;
+                }
+                let theme = world.resource::<ui::Theme>()?;
+                let state = resolve_widget_state(world, entity);
+                ui::style_view::resolve_entity_overlay(world, entity, style, theme, state)
+            });
+            let env = FramePaintEnv::capture(world);
+            if let Some(style) = style {
                 let state = resolve_widget_state(world, entity);
                 let mut ctx = PaintCtx::new(
                     renderer,
@@ -1492,12 +1802,32 @@ pub(super) fn draw_output_subtree(
                     None,
                     state,
                 );
+                if world.get::<crate::ui::widgets::Text>(entity).is_some()
+                    && world.get::<crate::text::TextPath>(entity).is_none()
+                    && let Some(node) = tree.get(node_idx)
+                {
+                    ctx.set_text_clip(compute_text_view_clip(
+                        node,
+                        style,
+                        &entity_rect.inset_uniform(style.border_inset()),
+                        &Transform::IDENTITY,
+                        &Transform3D::IDENTITY,
+                        &clip,
+                    ));
+                }
                 if let Some(plan) = output_plan {
                     ctx.set_workspace(&plan.workspace);
                 }
                 ctx.set_layout_offset(Point::new(offset_x, offset_y));
-                let env = FramePaintEnv::capture(world);
-                render_views(world, env.registry, entity, &mut ctx, requests, None, *idx)?;
+                render_views(
+                    world,
+                    env.registry,
+                    entity,
+                    &mut ctx,
+                    requests,
+                    None,
+                    root_pos,
+                )?;
             }
             *idx += 1;
 
@@ -1505,15 +1835,14 @@ pub(super) fn draw_output_subtree(
             let (sx, sy) = scroll.map_or((offset_x, offset_y), |scroll| {
                 (offset_x + scroll.x, offset_y + scroll.y)
             });
-            let child_clip = if scroll.is_some()
-                || world.get::<Style>(entity).is_some_and(|s| s.clip_children)
-            {
-                clip.intersect(&entity_rect).unwrap_or(Rect::ZERO)
+            let child_clip = if scroll.is_some() || style.is_some_and(|s| s.clip_children) {
+                let bw = style.map_or(Fixed::ZERO, Style::border_inset);
+                clip.intersect(&entity_rect.inset_uniform(bw))
+                    .unwrap_or(Rect::ZERO)
             } else {
                 clip
             };
 
-            let env = FramePaintEnv::capture(world);
             let mut scratch = PaintWalkScratch::new();
             draw_children(
                 tree,
@@ -1543,7 +1872,45 @@ pub(super) fn draw_output_subtree(
                         &mut scratch,
                     )
                 },
-            )
+            )?;
+            if let Some(style) = style
+                && env
+                    .registry
+                    .is_some_and(ViewRegistry::has_after_children_paint)
+            {
+                render_after_children_views(
+                    world,
+                    env,
+                    entity,
+                    renderer,
+                    style,
+                    &entity_rect,
+                    &clip,
+                    Transform::IDENTITY,
+                    &Transform3D::IDENTITY,
+                    None,
+                    output_plan,
+                    Point::new(offset_x, offset_y),
+                    None,
+                    255,
+                    requests,
+                    None,
+                    root_pos,
+                )?;
+            }
+            if let Some(overlay) = overlay_spec {
+                render_entity_overlay(
+                    renderer,
+                    &entity_rect,
+                    &clip,
+                    Transform::IDENTITY,
+                    &Transform3D::IDENTITY,
+                    None,
+                    255,
+                    overlay,
+                )?;
+            }
+            Ok(())
         },
     )
 }

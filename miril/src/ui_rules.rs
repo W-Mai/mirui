@@ -134,6 +134,35 @@ impl<'widget> AttributeRules<'widget> {
             }
             return Ok(());
         }
+        if name == "outline" {
+            if attr.reactive {
+                return error(
+                    "`outline` does not support reactive `$` binding; bind `outline_color` and `outline_width` separately".into(),
+                );
+            }
+            if placeholder {
+                return error(
+                    "`outline` does not support layout-responsive `@` binding; bind `outline_color` and `outline_width` separately".into(),
+                );
+            }
+            self.claim(name, ["outline_color", "outline_width"], span)?;
+            if !matches!(&attr.value, Expr::Tuple(tuple) if tuple.elems.len() == 2) {
+                return Err(syn::Error::new_spanned(
+                    &attr.value,
+                    "`outline` must be a two-element tuple: (color, width)",
+                ));
+            }
+            return Ok(());
+        }
+        if matches!(name, "outline_color" | "outline_width") {
+            let field = if name == "outline_color" {
+                "outline_color"
+            } else {
+                "outline_width"
+            };
+            self.claim(name, [field], span)?;
+            return Ok(());
+        }
         self.claim(
             name,
             fields_by_name(name)
@@ -164,6 +193,7 @@ impl<'widget> AttributeRules<'widget> {
                 let msg=match name {
                     "frame"=>"duplicate `width` or `height` attribute (conflicts with `frame`)".into(),
                     "border"=>"duplicate `border_color` or `border_width` attribute (conflicts with `border`)".into(),
+                    "outline"=>"duplicate `outline_color` or `outline_width` attribute (conflicts with `outline`)".into(),
                     _ if !crate::anim::transform_fields(name).is_empty()=>"duplicate transform attribute".into(),
                     _ if source!=name=>format!("duplicate `{field}` attribute (already set by `{source}`)"),
                     _=>format!("duplicate `{field}` attribute"),

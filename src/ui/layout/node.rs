@@ -230,6 +230,9 @@ pub struct LayoutNode {
     pub style: LayoutStyle,
     pub children: Vec<LayoutNode>,
     pub rect: Rect,
+    pub(crate) border_inset: Fixed,
+    pub(crate) scrollbar_inset_right: Fixed,
+    pub(crate) scrollbar_inset_bottom: Fixed,
     intrinsic_width: Fixed,
     intrinsic_height: Fixed,
     content_width: Fixed,
@@ -245,6 +248,9 @@ impl LayoutNode {
             style,
             children: Vec::new(),
             rect: Rect::ZERO,
+            border_inset: Fixed::ZERO,
+            scrollbar_inset_right: Fixed::ZERO,
+            scrollbar_inset_bottom: Fixed::ZERO,
             intrinsic_width: Fixed::ZERO,
             intrinsic_height: Fixed::ZERO,
             content_width: Fixed::ZERO,
@@ -369,13 +375,47 @@ impl LayoutNode {
         self.children.push(child);
     }
 
+    #[inline]
+    pub(crate) fn padding_rect(&self) -> Rect {
+        self.rect.inset_uniform(self.border_inset)
+    }
+
+    #[inline]
+    pub(crate) fn static_inset_x(&self) -> Fixed {
+        let static_px = |d: Dimension| match d {
+            Dimension::Px(v) => v.max(Fixed::ZERO),
+            _ => Fixed::ZERO,
+        };
+        static_px(self.style.padding.left)
+            + static_px(self.style.padding.right)
+            + self.border_inset.max(Fixed::ZERO) * Fixed::from_int(2)
+            + self.scrollbar_inset_right.max(Fixed::ZERO)
+    }
+
+    #[inline]
+    pub(crate) fn static_inset_y(&self) -> Fixed {
+        let static_px = |d: Dimension| match d {
+            Dimension::Px(v) => v.max(Fixed::ZERO),
+            _ => Fixed::ZERO,
+        };
+        static_px(self.style.padding.top)
+            + static_px(self.style.padding.bottom)
+            + self.border_inset.max(Fixed::ZERO) * Fixed::from_int(2)
+            + self.scrollbar_inset_bottom.max(Fixed::ZERO)
+    }
+
     pub(crate) fn content_rect(&self) -> Rect {
         let Rect { x, y, w, h } = self.rect;
+        let bw = self.border_inset.max(Fixed::ZERO);
         let padding = self.style.padding;
-        let left = padding.left.resolve(w).unwrap_or(Fixed::ZERO);
-        let right = padding.right.resolve(w).unwrap_or(Fixed::ZERO);
-        let top = padding.top.resolve(h).unwrap_or(Fixed::ZERO);
-        let bottom = padding.bottom.resolve(h).unwrap_or(Fixed::ZERO);
+        let left = padding.left.resolve(w).unwrap_or(Fixed::ZERO) + bw;
+        let right = padding.right.resolve(w).unwrap_or(Fixed::ZERO)
+            + bw
+            + self.scrollbar_inset_right.max(Fixed::ZERO);
+        let top = padding.top.resolve(h).unwrap_or(Fixed::ZERO) + bw;
+        let bottom = padding.bottom.resolve(h).unwrap_or(Fixed::ZERO)
+            + bw
+            + self.scrollbar_inset_bottom.max(Fixed::ZERO);
         Rect {
             x: x + left,
             y: y + top,

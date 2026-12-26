@@ -555,8 +555,8 @@ fn measure_node(node: &mut LayoutNode, reset_wrap_hints: bool) {
         }
     }
 
-    let pad_x = static_px(node.style.padding.left) + static_px(node.style.padding.right);
-    let pad_y = static_px(node.style.padding.top) + static_px(node.style.padding.bottom);
+    let pad_x = node.static_inset_x();
+    let pad_y = node.static_inset_y();
 
     if is_wrap && matches!(dir, FlexDirection::Row | FlexDirection::Column) {
         let is_row = dir == FlexDirection::Row;
@@ -845,9 +845,10 @@ fn compute_node(
     let inner = node.content_rect();
     let mut wrap_changed = false;
 
+    let pad = node.padding_rect();
     for child in &mut node.children {
         if child.style.position == Position::Absolute {
-            wrap_changed |= layout_absolute(child, x, y, w, h);
+            wrap_changed |= layout_absolute(child, pad.x, pad.y, pad.w, pad.h);
         }
     }
 
@@ -890,17 +891,17 @@ fn compute_node(
         };
         if cross_depends_on_content {
             let pad_cross = if is_row {
-                static_px(node.style.padding.top) + static_px(node.style.padding.bottom)
+                node.static_inset_y()
             } else {
-                static_px(node.style.padding.left) + static_px(node.style.padding.right)
+                node.static_inset_x()
             };
             let prev_hint = if node.flags.contains(LayoutFlags::HAS_WRAP_MAIN) {
                 Some(node.wrap_main_size)
             } else {
                 let pad_main = if is_row {
-                    static_px(node.style.padding.left) + static_px(node.style.padding.right)
+                    node.static_inset_x()
                 } else {
-                    static_px(node.style.padding.top) + static_px(node.style.padding.bottom)
+                    node.static_inset_y()
                 };
                 static_wrap_main_bound(node, is_row, pad_main)
             };
@@ -1046,25 +1047,31 @@ pub(super) fn layout_absolute(
     compute_node(child, abs_x, abs_y, abs_w, abs_h, false)
 }
 
+#[allow(clippy::too_many_arguments)]
 pub(super) fn layout_absolute_leaf_rect(
     style: &LayoutStyle,
-    intrinsic_w: Option<Fixed>,
-    intrinsic_h: Option<Fixed>,
+    flags: LayoutFlags,
+    min_content_width: Fixed,
+    measured_w: Option<Fixed>,
+    measured_h: Option<Fixed>,
     x: Fixed,
     y: Fixed,
     w: Fixed,
     h: Fixed,
 ) -> Rect {
-    let (abs_x, abs_y, abs_w, abs_h) =
-        resolve_absolute_box_style(style, intrinsic_w, intrinsic_h, x, y, w, h);
-    let final_w = constrain_size(abs_w, style.min_width, style.max_width, abs_w, intrinsic_w);
-    let final_h = constrain_size(
-        abs_h,
-        style.min_height,
-        style.max_height,
-        abs_h,
-        intrinsic_h,
+    let (abs_x, abs_y, abs_w, abs_h) = resolve_absolute_box_style(
+        style,
+        flags,
+        min_content_width,
+        measured_w,
+        measured_h,
+        x,
+        y,
+        w,
+        h,
     );
+    let final_w = constrain_size(abs_w, style.min_width, style.max_width, abs_w, measured_w);
+    let final_h = constrain_size(abs_h, style.min_height, style.max_height, abs_h, measured_h);
     Rect {
         x: abs_x,
         y: abs_y,
@@ -1082,8 +1089,10 @@ fn resolve_absolute_box(
 ) -> (Fixed, Fixed, Fixed, Fixed) {
     resolve_absolute_box_style(
         &child.style,
-        child.intrinsic_width(),
-        child.intrinsic_height(),
+        child.flags,
+        child.min_content_width,
+        child.measured_width(),
+        child.measured_height(),
         x,
         y,
         w,
@@ -1091,10 +1100,13 @@ fn resolve_absolute_box(
     )
 }
 
+#[allow(clippy::too_many_arguments)]
 pub(super) fn resolve_absolute_box_style(
     style: &LayoutStyle,
-    intrinsic_w: Option<Fixed>,
-    intrinsic_h: Option<Fixed>,
+    flags: LayoutFlags,
+    min_content_width: Fixed,
+    measured_w: Option<Fixed>,
+    measured_h: Option<Fixed>,
     x: Fixed,
     y: Fixed,
     w: Fixed,
@@ -1102,19 +1114,25 @@ pub(super) fn resolve_absolute_box_style(
 ) -> (Fixed, Fixed, Fixed, Fixed) {
     let abs_x = x + style.left.resolve(w).unwrap_or(Fixed::ZERO);
     let abs_y = y + style.top.resolve(h).unwrap_or(Fixed::ZERO);
-    let abs_w = constrain_size(
-        resolve_dimension(style.width, w, intrinsic_w).unwrap_or(Fixed::ZERO),
-        style.min_width,
-        style.max_width,
-        w,
-        intrinsic_w,
-    );
+    let natural_w = resolve_dimension(style.width, w, measured_w).unwrap_or(Fixed::ZERO);
+    let clamped_w = if style.width == Dimension::Auto {
+        let inset_x = abs_x - x;
+        let avail_w = if inset_x > Fixed::ZERO && inset_x < w {
+            w - inset_x
+        } else {
+            w
+        };
+        clamp_compressible_width_flags(flags, min_content_width, natural_w, avail_w)
+    } else {
+        natural_w
+    };
+    let abs_w = constrain_size(clamped_w, style.min_width, style.max_width, w, measured_w);
     let abs_h = constrain_size(
-        resolve_dimension(style.height, h, intrinsic_h).unwrap_or(Fixed::ZERO),
+        resolve_dimension(style.height, h, measured_h).unwrap_or(Fixed::ZERO),
         style.min_height,
         style.max_height,
         h,
-        intrinsic_h,
+        measured_h,
     );
     (abs_x, abs_y, abs_w, abs_h)
 }

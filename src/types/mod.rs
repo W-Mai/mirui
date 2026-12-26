@@ -173,6 +173,21 @@ impl Rect {
     }
 }
 
+impl Rect {
+    /// Inset all four sides by `inset.max(0)`, clamping width and height to `>= 0`.
+    #[inline]
+    pub fn inset_uniform(self, inset: Fixed) -> Self {
+        let d = inset.max(Fixed::ZERO);
+        let d2 = d * Fixed::from_int(2);
+        Self {
+            x: self.x + d,
+            y: self.y + d,
+            w: (self.w - d2).max(Fixed::ZERO),
+            h: (self.h - d2).max(Fixed::ZERO),
+        }
+    }
+}
+
 #[mirui::native(packed)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct Color {

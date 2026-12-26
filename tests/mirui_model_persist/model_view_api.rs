@@ -197,6 +197,7 @@ fn view_execution_rejects_model_writes_and_restores_permissions_after_failure() 
         assemble_view::<PaintTile>(ViewDescriptor {
             name: "attempt_raw_view_write",
             paint: Some((64, attempt_raw_view_write)),
+            paint_phase: mirui::ui::view::PaintPhase::BeforeChildren,
             attach: None,
             input: None,
             observation: None,

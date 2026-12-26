@@ -146,6 +146,7 @@ fn expand_decl(name: syn::Ident, params: Vec<NicheParam>, children: &[DsTreeRef]
                     ::mirui::__macro_support::ViewDescriptor {
                         name: stringify!(#name),
                         paint: ::core::option::Option::None,
+                        paint_phase: ::mirui::ui::view::PaintPhase::BeforeChildren,
                         attach: ::core::option::Option::Some(::mirui::__macro_support::AttachDefinition::Composition(Self::__attach_scoped)),
                         input: ::core::option::Option::None,
                         observation: ::core::option::Option::None,

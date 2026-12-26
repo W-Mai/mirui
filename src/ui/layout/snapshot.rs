@@ -34,12 +34,54 @@ const fn dim_word(dim: Dimension) -> u64 {
     }
 }
 
+/// Per-node layout insets (`border_width` and reserved scrollbar gutters) read directly from
+/// `World` without growing the 64-byte [`SnapshotNode`].
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct LayoutInsets {
+    pub(crate) border: Fixed,
+    pub(crate) scrollbar_right: Fixed,
+    pub(crate) scrollbar_bottom: Fixed,
+}
+
+impl LayoutInsets {
+    pub(crate) const ZERO: Self = Self {
+        border: Fixed::ZERO,
+        scrollbar_right: Fixed::ZERO,
+        scrollbar_bottom: Fixed::ZERO,
+    };
+
+    #[inline]
+    pub(crate) const fn border(border: Fixed) -> Self {
+        Self {
+            border,
+            scrollbar_right: Fixed::ZERO,
+            scrollbar_bottom: Fixed::ZERO,
+        }
+    }
+}
+
+#[inline(always)]
+const fn non_neg_fixed_bits(value: Fixed) -> u64 {
+    let bits = value.to_bits();
+    if bits > 0 { bits as u32 as u64 } else { 0 }
+}
+
 /// Deterministic 64-bit hash covering every field of [`LayoutStyle`].
 ///
 /// Exhaustive destructuring ensures any field added to [`LayoutStyle`] or
 /// [`Padding`] must be included here at compile time.
+#[cfg(any(test, kani))]
 #[inline]
 pub(crate) const fn hash_layout_style(style: &LayoutStyle) -> u64 {
+    hash_layout_style_with_insets(style, LayoutInsets::ZERO)
+}
+
+/// Deterministic 64-bit hash covering every field of [`LayoutStyle`] and [`LayoutInsets`].
+#[inline]
+pub(crate) const fn hash_layout_style_with_insets(
+    style: &LayoutStyle,
+    insets: LayoutInsets,
+) -> u64 {
     let LayoutStyle {
         direction,
         wrap,
@@ -73,6 +115,9 @@ pub(crate) const fn hash_layout_style(style: &LayoutStyle) -> u64 {
         | ((align as u64) << 8)
         | ((position as u64) << 11);
     let flex_factors = (grow.to_bits() as u32 as u64) | ((shrink.to_bits() as u32 as u64) << 32);
+    let inset_word_a =
+        non_neg_fixed_bits(insets.border) | (non_neg_fixed_bits(insets.scrollbar_right) << 32);
+    let inset_word_b = non_neg_fixed_bits(insets.scrollbar_bottom);
 
     let mut h = 0x9e37_79b9_7f4a_7c15_u64;
     h = mix_hash(h, enums);
@@ -91,6 +136,8 @@ pub(crate) const fn hash_layout_style(style: &LayoutStyle) -> u64 {
     h = mix_hash(h, dim_word(max_height));
     h = mix_hash(h, dim_word(left));
     h = mix_hash(h, dim_word(top));
+    h = mix_hash(h, inset_word_a);
+    h = mix_hash(h, inset_word_b);
 
     h ^= h >> 33;
     h = h.wrapping_mul(0xff51_afd7_ed55_8ccd);
@@ -122,8 +169,18 @@ pub(crate) struct SnapshotNode {
 const _: () = assert!(core::mem::size_of::<SnapshotNode>() == 64);
 
 impl SnapshotNode {
+    #[cfg(any(test, kani))]
     #[inline]
     pub(crate) fn new(entity: Entity, style: &LayoutStyle) -> Self {
+        Self::new_with_insets(entity, style, LayoutInsets::ZERO)
+    }
+
+    #[inline]
+    pub(crate) fn new_with_insets(
+        entity: Entity,
+        style: &LayoutStyle,
+        insets: LayoutInsets,
+    ) -> Self {
         let mut node = Self {
             style_hash: 0,
             entity,
@@ -138,10 +195,11 @@ impl SnapshotNode {
             child_count: 0,
             flags: LayoutFlags::default(),
         };
-        node.set_style(style);
+        node.set_style_with_hash(style, hash_layout_style_with_insets(style, insets));
         node
     }
 
+    #[cfg(test)]
     #[inline]
     pub(crate) fn set_style(&mut self, style: &LayoutStyle) {
         self.set_style_with_hash(style, hash_layout_style(style));
@@ -324,12 +382,46 @@ impl SnapshotNode {
     }
 
     #[inline]
-    pub(crate) fn content_rect(&self, padding: Padding) -> Rect {
+    pub(crate) fn padding_rect(&self, insets: LayoutInsets) -> Rect {
+        self.rect.inset_uniform(insets.border)
+    }
+
+    #[inline]
+    pub(crate) fn static_inset_x(padding: Padding, insets: LayoutInsets) -> Fixed {
+        let static_px = |d: Dimension| match d {
+            Dimension::Px(v) => v.max(Fixed::ZERO),
+            _ => Fixed::ZERO,
+        };
+        static_px(padding.left)
+            + static_px(padding.right)
+            + insets.border.max(Fixed::ZERO) * Fixed::from_int(2)
+            + insets.scrollbar_right.max(Fixed::ZERO)
+    }
+
+    #[inline]
+    pub(crate) fn static_inset_y(padding: Padding, insets: LayoutInsets) -> Fixed {
+        let static_px = |d: Dimension| match d {
+            Dimension::Px(v) => v.max(Fixed::ZERO),
+            _ => Fixed::ZERO,
+        };
+        static_px(padding.top)
+            + static_px(padding.bottom)
+            + insets.border.max(Fixed::ZERO) * Fixed::from_int(2)
+            + insets.scrollbar_bottom.max(Fixed::ZERO)
+    }
+
+    #[inline]
+    pub(crate) fn content_rect(&self, padding: Padding, insets: LayoutInsets) -> Rect {
         let Rect { x, y, w, h } = self.rect;
-        let left = padding.left.resolve(w).unwrap_or(Fixed::ZERO);
-        let right = padding.right.resolve(w).unwrap_or(Fixed::ZERO);
-        let top = padding.top.resolve(h).unwrap_or(Fixed::ZERO);
-        let bottom = padding.bottom.resolve(h).unwrap_or(Fixed::ZERO);
+        let bw = insets.border.max(Fixed::ZERO);
+        let left = padding.left.resolve(w).unwrap_or(Fixed::ZERO) + bw;
+        let right = padding.right.resolve(w).unwrap_or(Fixed::ZERO)
+            + bw
+            + insets.scrollbar_right.max(Fixed::ZERO);
+        let top = padding.top.resolve(h).unwrap_or(Fixed::ZERO) + bw;
+        let bottom = padding.bottom.resolve(h).unwrap_or(Fixed::ZERO)
+            + bw
+            + insets.scrollbar_bottom.max(Fixed::ZERO);
         Rect {
             x: x + left,
             y: y + top,
@@ -739,6 +831,11 @@ impl Deref for ResolvedStyle<'_> {
 
 pub(crate) trait StyleLookup {
     fn style(&self, entity: Entity) -> ResolvedStyle<'_>;
+
+    #[inline]
+    fn insets(&self, _entity: Entity) -> LayoutInsets {
+        LayoutInsets::ZERO
+    }
 }
 
 /// Fast zero-allocation effective `LayoutStyle` reader backed directly by `World` storages.
@@ -798,6 +895,15 @@ impl<'w> LayoutStyleReader<'w> {
         self.style_with_overrides(entity, authored)
     }
 
+    #[inline]
+    pub(crate) fn insets(&self, entity: Entity) -> LayoutInsets {
+        let border = self
+            .styles
+            .and_then(|s| s.get(entity))
+            .map_or(Fixed::ZERO, Style::border_inset);
+        LayoutInsets::border(border)
+    }
+
     #[cold]
     fn style_with_overrides(&self, entity: Entity, authored: &'w LayoutStyle) -> ResolvedStyle<'w> {
         let follow = self
@@ -839,6 +945,11 @@ impl StyleLookup for LayoutStyleReader<'_> {
     #[inline]
     fn style(&self, entity: Entity) -> ResolvedStyle<'_> {
         LayoutStyleReader::style(self, entity)
+    }
+
+    #[inline]
+    fn insets(&self, entity: Entity) -> LayoutInsets {
+        LayoutStyleReader::insets(self, entity)
     }
 }
 

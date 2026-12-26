@@ -278,6 +278,9 @@ fn resolve(world: &World, entity: Entity) -> Option<Resolved> {
         .get(follow.target)?;
     let (parent_rect, affine, projective) =
         crate::ui::geometry::widget_render_geometry(world, parent)?;
+    let parent_bw = world
+        .get::<crate::ui::Style>(parent)
+        .map_or(Fixed::ZERO, crate::ui::Style::border_inset);
     let scroll = world
         .get::<ScrollOffset>(parent)
         .copied()
@@ -288,8 +291,8 @@ fn resolve(world: &World, entity: Entity) -> Option<Resolved> {
         projective
     }
     .compose(&Transform3D::translate(
-        parent_rect.x - scroll.x,
-        parent_rect.y - scroll.y,
+        parent_rect.x + parent_bw - scroll.x,
+        parent_rect.y + parent_bw - scroll.y,
     ));
     let transform = parent_transform.inverse()?.compose(&source.transform());
     let local = if follow.content {
@@ -362,18 +365,25 @@ pub(crate) fn reconcile(
         if let Some(geometry) = world.get::<FollowState>(entity).unwrap().geometry {
             let parent = world.get::<Parent>(entity).unwrap().0;
             let origin = world.get::<ComputedRect>(parent).unwrap().0;
+            let parent_bw = world
+                .get::<crate::ui::Style>(parent)
+                .map_or(Fixed::ZERO, crate::ui::Style::border_inset);
             let node_idx = paths.node_index(tree, entity).unwrap();
             let rect = Rect::new(
-                origin.x + geometry.rect.x,
-                origin.y + geometry.rect.y,
+                origin.x + parent_bw + geometry.rect.x,
+                origin.y + parent_bw + geometry.rect.y,
                 geometry.rect.w,
                 geometry.rect.h,
             );
             let prev_rect = {
                 let styles = LayoutStyleReader::new(world);
                 let next_style = styles.style(entity);
+                let next_hash = crate::ui::layout::hash_layout_style_with_insets(
+                    &next_style,
+                    styles.insets(entity),
+                );
                 let node = tree.node_mut(node_idx);
-                node.set_style(&next_style);
+                node.set_style_with_hash(&next_style, next_hash);
                 let prev = node.rect;
                 if prev != rect {
                     compute_snapshot_subtree(

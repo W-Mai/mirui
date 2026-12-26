@@ -1,14 +1,108 @@
+use crate::ecs::{Entity, World};
+use crate::render::OverlayKind;
 use crate::render::command::DrawCommand;
-use crate::types::Fixed;
+use crate::types::{Color, Fixed};
 
 use super::Style;
+
+/// Resolved post-children inset ring (`Outline` or active focus ring) for one entity.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct EntityOverlay {
+    pub color: Color,
+    pub width: Fixed,
+    pub radius: Fixed,
+    pub kind: OverlayKind,
+}
+
+/// Effective post-children overlay stroke width for `entity` (`0` when no visible
+/// `Outline` and not focused). Shared by `paint.rs`, `style_measurement`, and `scroll.rs`.
+pub(crate) fn entity_overlay_width(world: &World, entity: Entity, style: &Style) -> Fixed {
+    let outline_width = world
+        .get::<super::Outline>(entity)
+        .filter(|outline| outline.is_visible())
+        .map_or(Fixed::ZERO, super::Outline::effective_width);
+    if is_entity_focused(world, entity) {
+        style.border_inset().max(outline_width).max(Fixed::ONE)
+    } else {
+        outline_width
+    }
+}
+
+/// Resolve the post-children overlay ring (focus ring overrides `Outline` when focused).
+pub(crate) fn resolve_entity_overlay(
+    world: &World,
+    entity: Entity,
+    style: &Style,
+    theme: &super::Theme,
+    state: super::theme::WidgetState,
+) -> Option<EntityOverlay> {
+    let outline = world
+        .get::<super::Outline>(entity)
+        .filter(|outline| outline.is_visible());
+    let outline_width = outline.map_or(Fixed::ZERO, super::Outline::effective_width);
+    let radius = style.border_radius.max(Fixed::ZERO);
+    let focus_kind = if style.border_inset() > Fixed::ZERO || outline.is_some() {
+        OverlayKind::Frame
+    } else {
+        OverlayKind::FocusAccent
+    };
+
+    let focus_matches = world
+        .resource::<crate::input::event::focus::FocusState>()
+        .is_some_and(|focus| focus.focused == Some(entity));
+
+    if let Some(ti) = world.get::<crate::ui::widgets::TextInput>(entity) {
+        let is_focused = focus_matches
+            || world
+                .get::<crate::ui::widgets::text_editing::TextEditing>(entity)
+                .is_some_and(|editing| editing.focused());
+        if is_focused {
+            return Some(EntityOverlay {
+                color: ti.focus_border_color.resolve_in(theme, state),
+                width: style.border_inset().max(outline_width).max(Fixed::ONE),
+                radius,
+                kind: focus_kind,
+            });
+        }
+    } else if focus_matches && world.has::<crate::input::event::focus::Focusable>(entity) {
+        return Some(EntityOverlay {
+            color: theme.resolve_in(crate::ui::theme::ColorToken::Primary, state),
+            width: style.border_inset().max(outline_width).max(Fixed::ONE),
+            radius,
+            kind: focus_kind,
+        });
+    }
+
+    let outline = outline?;
+    let color = outline.color?.resolve_in(theme, state);
+    Some(EntityOverlay {
+        color,
+        width: outline_width,
+        radius,
+        kind: OverlayKind::Frame,
+    })
+}
+
+fn is_entity_focused(world: &World, entity: Entity) -> bool {
+    let focus_matches = world
+        .resource::<crate::input::event::focus::FocusState>()
+        .is_some_and(|focus| focus.focused == Some(entity));
+    if world.has::<crate::ui::widgets::TextInput>(entity) {
+        focus_matches
+            || world
+                .get::<crate::ui::widgets::text_editing::TextEditing>(entity)
+                .is_some_and(|editing| editing.focused())
+    } else {
+        focus_matches && world.has::<crate::input::event::focus::Focusable>(entity)
+    }
+}
 
 #[crate::view(component = Style, name = "Style", priority = 50, invalidation = Layout)]
 fn style_render(theme: res!(crate::ui::Theme), paint: paint!()) {
     let style = paint.style();
     let bg_color = style.bg_color;
     let border_color = style.border_color;
-    let border_width = style.border_width;
+    let border_width = style.border_inset();
     let border_radius = style.border_radius;
     if !paint.background_handled() {
         if let Some(color) = bg_color {
@@ -44,21 +138,25 @@ pub fn view() -> super::view::View {
 }
 
 fn style_measurement(
-    world: &crate::ecs::World,
-    entity: crate::ecs::Entity,
+    world: &World,
+    entity: Entity,
     rect: crate::types::Rect,
     _output_scale: Fixed,
-    _source: &dyn Fn(crate::ecs::Entity) -> Option<super::view::SourceGeometry>,
+    _source: &dyn Fn(Entity) -> Option<super::view::SourceGeometry>,
 ) -> Option<super::view::PaintMeasurement> {
     use super::dirty::PaintCoverage;
     let style = world.get::<Style>(entity)?;
+    let border_w = if style.border_color.is_some() {
+        style.border_inset()
+    } else {
+        Fixed::ZERO
+    };
+    let w_eff = border_w.max(entity_overlay_width(world, entity, style));
     let coverage = if style.bg_color.is_some() {
         PaintCoverage::solid(rect)
-    } else if style.border_color.is_some() && style.border_width > Fixed::ZERO {
-        let inset = style
-            .border_width
-            .max(style.border_radius + style.border_width / 2);
-        PaintCoverage::frame(rect, rect.inflate(-inset))
+    } else if w_eff > Fixed::ZERO {
+        let inset = w_eff.max(style.border_radius.max(Fixed::ZERO));
+        PaintCoverage::frame(rect, rect.inset_uniform(inset))
     } else {
         PaintCoverage::EMPTY
     };

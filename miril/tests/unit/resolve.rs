@@ -2,7 +2,8 @@ use super::*;
 use quote::quote;
 
 fn plan(widget: &str, attrs: proc_macro2::TokenStream, check: impl FnOnce(WidgetPlan<'_>)) {
-    let attrs: xrune::ds_node::ds_attr::DsAttrs = syn::parse2(quote!((#attrs))).unwrap();
+    let input = crate::layout::preprocess(quote!((#attrs))).unwrap();
+    let attrs: xrune::ds_node::ds_attr::DsAttrs = syn::parse2(input).unwrap();
     check(resolve(widget, Span::call_site(), &attrs.attrs));
 }
 
@@ -135,6 +136,91 @@ fn rejected_attributes_have_no_entry() {
         plan(widget, attrs, |plan| {
             assert_eq!(plan.errors.len(), 1);
             assert!(plan.errors[0].to_string().contains(message), "{message}");
+        });
+    }
+}
+
+#[test]
+fn outline_attributes_resolve_on_builtin_and_custom_widgets_and_reject_conflicts() {
+    for widget in ["View", "Custom"] {
+        plan(widget, quote!(outline: (accent, 2)), |p| {
+            assert!(p.errors.is_empty(), "{widget}: {:?}", p.errors);
+            assert!(derived(&p).0.is_empty());
+            let entries: Vec<_> = p.authored().collect();
+            assert!(matches!(entries[0].0.class, Class::OutlineShorthand { .. }));
+            assert_eq!(
+                Vec::from_iter(p.explicit_fields()),
+                ["outline_color", "outline_width"]
+            );
+            assert_eq!(p.explicit_mask(), style_bits("outline"));
+        });
+        plan(widget, quote!(outline_color: accent), |p| {
+            assert!(p.errors.is_empty(), "{widget}: {:?}", p.errors);
+            assert!(derived(&p).0.is_empty());
+            let entries: Vec<_> = p.authored().collect();
+            assert!(matches!(
+                entries[0].0.class,
+                Class::Outline(OutlineAttr::Color)
+            ));
+            assert_eq!(Vec::from_iter(p.explicit_fields()), ["outline_color"]);
+            assert_eq!(p.explicit_mask(), style_bits("outline_color"));
+        });
+        plan(
+            widget,
+            quote!(outline_color: ${ c }, outline_width: ${ w }),
+            |p| {
+                assert!(p.errors.is_empty(), "{widget}: {:?}", p.errors);
+                let entries: Vec<_> = p.authored().collect();
+                assert!(matches!(entries[0].0.class, Class::Bound(_)));
+                assert!(matches!(entries[1].0.class, Class::Bound(_)));
+                assert_eq!(
+                    Vec::from_iter(p.explicit_fields()),
+                    ["outline_color", "outline_width"]
+                );
+                assert_eq!(p.explicit_mask(), style_bits("outline"));
+            },
+        );
+    }
+
+    for (widget, attrs, message) in [
+        (
+            "View",
+            quote!(outline: (accent, 2), outline_width: 4),
+            "already set by `outline`",
+        ),
+        (
+            "View",
+            quote!(outline_width: 4, outline: (accent, 2)),
+            "conflicts with `outline`",
+        ),
+        (
+            "View",
+            quote!(outline: ${ (accent, 2) }),
+            "`outline` does not support reactive `$` binding",
+        ),
+        (
+            "View",
+            quote!(outline: accent),
+            "`outline` must be a two-element tuple",
+        ),
+        (
+            "View",
+            quote!(outline_width: @width { width }),
+            "`outline_width` does not support layout-responsive `@` binding",
+        ),
+        (
+            "View",
+            quote!(outline: @width { (accent, width) }),
+            "`outline` does not support layout-responsive `@` binding",
+        ),
+    ] {
+        plan(widget, attrs, |p| {
+            assert!(!p.errors.is_empty(), "expected error `{message}`");
+            assert!(
+                p.errors[0].to_string().contains(message),
+                "got: {}",
+                p.errors[0]
+            );
         });
     }
 }

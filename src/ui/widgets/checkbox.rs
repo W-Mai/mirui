@@ -1,6 +1,7 @@
 use crate::ecs::{Entity, World};
 use crate::input::event::gesture::Tap;
 use crate::render::command::DrawCommand;
+use crate::types::Fixed;
 use crate::ui::property::PropertyChange;
 use crate::ui::theme::{ColorToken, ThemedColor};
 
@@ -147,8 +148,31 @@ fn checkbox_tap(
     true
 }
 
+fn apply_leaf_intrinsic(
+    world: &World,
+    entity: Entity,
+    style: &crate::ui::Style,
+    _layout: &crate::ui::layout::LayoutStyle,
+    node: &mut crate::ui::layout::SnapshotNode,
+) {
+    if node.intrinsic_width().is_some()
+        || node.intrinsic_height().is_some()
+        || !world.has::<Checkbox>(entity)
+    {
+        return;
+    }
+    let lh = crate::ui::render_system::resolve_inherited_line_height(world, entity, style);
+    let aspect = crate::ui::render_system::display_pixel_aspect(world);
+    let ih = lh;
+    let iw = (ih / aspect).round().max(Fixed::ONE);
+    let bw2 = style.border_inset() * Fixed::from_int(2);
+    node.set_intrinsic_size(iw + bw2, ih + bw2);
+}
+
 pub(crate) use checkbox_render::declaration as view_declaration;
-pub use checkbox_render::view;
+pub fn view() -> crate::ui::View {
+    checkbox_render::view().with_leaf_intrinsic(apply_leaf_intrinsic, true)
+}
 
 #[cfg(test)]
 #[path = "../../../tests/unit/ui/widgets/checkbox.rs"]

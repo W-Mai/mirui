@@ -188,3 +188,52 @@ fn required_theme_is_refetched_and_background_and_failure_state_are_shared() {
     }
     assert_eq!(trace.draws, 0);
 }
+
+#[test]
+fn transparent_focusable_and_outlined_controls_report_inward_frame_coverage() {
+    use crate::input::event::focus::{FocusState, Focusable};
+    use crate::ui::Outline;
+    use crate::ui::dirty::PaintCoverage;
+
+    let mut world = World::new();
+    let entity = world.spawn_empty();
+    world.insert(
+        entity,
+        Style {
+            border_radius: Fixed::from_int(4),
+            ..Style::default()
+        },
+    );
+    let rect = Rect::new(10, 10, 40, 20);
+
+    // Transparent, unfocused, no outline -> empty coverage.
+    assert_eq!(
+        style_measurement(&world, entity, rect, Fixed::ONE, &|_| None)
+            .unwrap()
+            .coverage,
+        PaintCoverage::EMPTY
+    );
+
+    // Transparent with Outline(width = 2, radius = 4) -> inward frame inset by max(2, 4) = 4.
+    world.insert(entity, Outline::new(ColorToken::Primary, 2));
+    assert_eq!(
+        style_measurement(&world, entity, rect, Fixed::ONE, &|_| None)
+            .unwrap()
+            .coverage,
+        PaintCoverage::frame(rect, rect.inset_uniform(Fixed::from_int(4)))
+    );
+
+    // Remove Outline, focus transparent Focusable -> frame inset by max(1, 4) = 4 (never culled).
+    world.remove::<Outline>(entity);
+    world.insert(entity, Focusable);
+    world.insert_resource(FocusState {
+        focused: Some(entity),
+        ..FocusState::default()
+    });
+    assert_eq!(
+        style_measurement(&world, entity, rect, Fixed::ONE, &|_| None)
+            .unwrap()
+            .coverage,
+        PaintCoverage::frame(rect, rect.inset_uniform(Fixed::from_int(4)))
+    );
+}

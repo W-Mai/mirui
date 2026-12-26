@@ -1172,7 +1172,14 @@ fn lowered(w: &WidgetNodeIr, plan: &WidgetPlan<'_>, shape: &WidgetShape) -> bool
                         || (w.name == "NavigationStack"
                             && (a.name == "path" || a.name == "transition"))
                 }
-                (Binding::Static, Class::Frame { .. } | Class::Gap | Class::Border { .. }) => true,
+                (
+                    Binding::Static,
+                    Class::Frame { .. }
+                    | Class::Gap
+                    | Class::Border { .. }
+                    | Class::OutlineShorthand { .. }
+                    | Class::Outline(_),
+                ) => true,
                 // `id: "name"`, the widget's `NamedId`.
                 (Binding::Static, Class::Id) => matches!(
                     a.value,

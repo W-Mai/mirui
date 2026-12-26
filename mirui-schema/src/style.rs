@@ -203,7 +203,7 @@ use StyleBinding::{Both, None as Static, Reactive, Responsive};
 define_style_fields! {
     BgColor: Common bg_color: Option<ThemedColor> => OptionalColor, Both("BackgroundColor");
     BorderColor: Common border_color: Option<ThemedColor> => OptionalColor, Reactive("BorderColor");
-    BorderWidth: Common border_width: Fixed => Fixed, Reactive("BorderWidth");
+    BorderWidth: Common border_width: Fixed => Fixed, Reactive("BorderWidth"), Layout;
     BorderRadius: Common border_radius: Fixed => Fixed, Both("BorderRadius"), Visual;
     TextColor: Common text_color: Option<ThemedColor> => OptionalColor, Both("TextColor"), TextColor;
     FontStack: Common font_stack("font"): Option<FontStack> => FontStack, Static, FontStack;

@@ -95,6 +95,100 @@ transform_style_fields! {
     opacity: u8 => Opacity = u8::MAX,
 }
 
+/// Optional outline declarations applied to the sparse [`crate::ui::Outline`] component.
+#[mirui::native(opaque(fields))]
+#[doc(hidden)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct OutlineStyleFields {
+    pub outline_color: Option<Option<ThemedColor>>,
+    pub outline_width: Option<Fixed>,
+}
+
+#[mirui::native]
+impl OutlineStyleFields {
+    pub const EMPTY: Self = Self {
+        outline_color: None,
+        outline_width: None,
+    };
+    const MASK: u64 = StyleField::outline_color.bit() | StyleField::outline_width.bit();
+
+    fn declared(self) -> u64 {
+        (if self.outline_color.is_some() {
+            StyleField::outline_color.bit()
+        } else {
+            0
+        }) | (if self.outline_width.is_some() {
+            StyleField::outline_width.bit()
+        } else {
+            0
+        })
+    }
+
+    fn merge(self, other: Self) -> Self {
+        Self {
+            outline_color: other.outline_color.or(self.outline_color),
+            outline_width: other.outline_width.or(self.outline_width),
+        }
+    }
+
+    fn fill_from(&mut self, rule: Self) {
+        *self = rule.merge(*self);
+    }
+
+    fn reconcile(
+        self,
+        world: &mut World,
+        entity: Entity,
+        explicit: u64,
+        removed: u64,
+        initial: bool,
+    ) {
+        if explicit & StyleField::outline_color.bit() == 0 {
+            let value = if removed & StyleField::outline_color.bit() != 0 {
+                Some(None)
+            } else {
+                self.outline_color
+            };
+            if let Some(value) = value {
+                PropertyAnimationPool::reconcile_slot(
+                    world,
+                    entity,
+                    AnimSlot::OutlineColor,
+                    AnimValue::Color(value),
+                    initial,
+                );
+            }
+        }
+        if explicit & StyleField::outline_width.bit() == 0 {
+            let value = if removed & StyleField::outline_width.bit() != 0 {
+                Some(Fixed::ZERO)
+            } else {
+                self.outline_width
+            };
+            if let Some(value) = value {
+                PropertyAnimationPool::reconcile_slot(
+                    world,
+                    entity,
+                    AnimSlot::OutlineWidth,
+                    AnimValue::Fixed(value),
+                    initial,
+                );
+            }
+        }
+    }
+
+    fn property<P: 'static>() -> u64 {
+        let property = core::any::TypeId::of::<P>();
+        if property == core::any::TypeId::of::<prop::OutlineColor>() {
+            return StyleField::outline_color.bit();
+        }
+        if property == core::any::TypeId::of::<prop::OutlineWidth>() {
+            return StyleField::outline_width.bit();
+        }
+        0
+    }
+}
+
 pub(crate) mod binding;
 pub(crate) use binding::StyleBinding;
 pub use binding::{apply_style_binding, prepare_style_binding};
@@ -127,18 +221,24 @@ macro_rules! declare_styles {
             $($text,)*
             $($button,)*
             translate_x, translate_y, scale_x, scale_y, rotate_deg, origin, opacity,
+            outline_color, outline_width,
         }
 
         impl StyleField {
             pub(crate) const PLAIN: u64 = 0 $(| Self::$key.bit())+;
-            pub(crate) const COMMON: u64 = Self::PLAIN | TransformStyleFields::MASK;
+            pub(crate) const COMMON: u64 =
+                Self::PLAIN | TransformStyleFields::MASK | OutlineStyleFields::MASK;
 
             pub(crate) fn property<P: 'static>() -> u64 {
                 let property = core::any::TypeId::of::<P>();
                 $(if property == core::any::TypeId::of::<crate::ui::property::prop::$property>() {
                     return Self::$field.bit();
                 })*
-                TransformStyleFields::property::<P>()
+                let bit = TransformStyleFields::property::<P>();
+                if bit != 0 {
+                    return bit;
+                }
+                OutlineStyleFields::property::<P>()
             }
         }
 
@@ -148,18 +248,28 @@ macro_rules! declare_styles {
         pub struct StyleFields {
             $(pub $key: Option<$ty>,)+
             pub transform: TransformStyleFields,
+            pub outline: OutlineStyleFields,
         }
 
         #[mirui::native]
         impl StyleFields {
-            pub const EMPTY: Self = Self { $($key: None,)+ transform: TransformStyleFields::EMPTY };
+            pub const EMPTY: Self = Self {
+                $($key: None,)+
+                transform: TransformStyleFields::EMPTY,
+                outline: OutlineStyleFields::EMPTY,
+            };
 
             fn from_style(style: Style) -> Self {
-                Self { $($key: Some(style.$($target).+),)+ transform: TransformStyleFields::EMPTY }
+                Self {
+                    $($key: Some(style.$($target).+),)+
+                    transform: TransformStyleFields::EMPTY,
+                    outline: OutlineStyleFields::EMPTY,
+                }
             }
 
             fn merge(mut self, other: Self) -> Self {
                 self.transform = self.transform.merge(other.transform);
+                self.outline = self.outline.merge(other.outline);
                 $(if other.$key.is_some() {
                     self.$key = other.$key;
                 })+
@@ -176,12 +286,16 @@ macro_rules! declare_styles {
             }
 
             fn declared(&self) -> u64 {
-                self.transform.declared() $(| if self.$key.is_some() { StyleField::$key.bit() } else { 0 })+
+                self.transform.declared()
+                    | self.outline.declared()
+                    $(| if self.$key.is_some() { StyleField::$key.bit() } else { 0 })+
             }
 
             fn fill_changes_from(&mut self, rule: &Self, current: &Style, claimed: &mut u64, active: bool) {
                 self.transform.fill_from(rule.transform);
                 *claimed |= rule.transform.declared();
+                self.outline.fill_from(rule.outline);
+                *claimed |= rule.outline.declared();
                 $(if *claimed & StyleField::$key.bit() == 0 && let Some(value) = &rule.$key {
                     *claimed |= StyleField::$key.bit();
                     if (active && StyleField::ANIMATABLE & StyleField::$key.bit() != 0) || value != &current.$($target).+ {
@@ -605,6 +719,9 @@ pub trait StyleInput<W> {
     fn transform_fields(&self) -> TransformStyleFields {
         TransformStyleFields::EMPTY
     }
+    fn outline_fields(&self) -> OutlineStyleFields {
+        OutlineStyleFields::EMPTY
+    }
     fn update_widget(
         &mut self,
         _world: &mut World,
@@ -636,6 +753,10 @@ impl<W> StyleInput<W> for StylePreset {
 
     fn transform_fields(&self) -> TransformStyleFields {
         self.common.transform
+    }
+
+    fn outline_fields(&self) -> OutlineStyleFields {
+        self.common.outline
     }
 
     fn declared(&self) -> u64 {
@@ -703,6 +824,10 @@ impl StyleInput<Text> for StylePreset<Text> {
         self.common.transform
     }
 
+    fn outline_fields(&self) -> OutlineStyleFields {
+        self.common.outline
+    }
+
     fn declared(&self) -> u64 {
         self.common.declared()
             | self
@@ -750,6 +875,10 @@ impl StyleInput<Button> for StylePreset<Button> {
 
     fn transform_fields(&self) -> TransformStyleFields {
         self.common.transform
+    }
+
+    fn outline_fields(&self) -> OutlineStyleFields {
+        self.common.outline
     }
 
     fn declared(&self) -> u64 {
@@ -803,6 +932,10 @@ impl<W, A: StyleInput<W>, B: StyleInput<W>> StyleInput<W> for (A, B) {
 
     fn transform_fields(&self) -> TransformStyleFields {
         self.0.transform_fields().merge(self.1.transform_fields())
+    }
+
+    fn outline_fields(&self) -> OutlineStyleFields {
+        self.0.outline_fields().merge(self.1.outline_fields())
     }
 
     fn fields(self) -> StyleFields {
@@ -877,6 +1010,13 @@ impl<W, A: StyleInput<W>, B: StyleInput<W>, C: StyleInput<W>> StyleInput<W> for 
             .transform_fields()
             .merge(self.1.transform_fields())
             .merge(self.2.transform_fields())
+    }
+
+    fn outline_fields(&self) -> OutlineStyleFields {
+        self.0
+            .outline_fields()
+            .merge(self.1.outline_fields())
+            .merge(self.2.outline_fields())
     }
 
     fn fields(self) -> StyleFields {
@@ -969,6 +1109,14 @@ impl<W, A: StyleInput<W>, B: StyleInput<W>, C: StyleInput<W>, D: StyleInput<W>> 
             .merge(self.1.transform_fields())
             .merge(self.2.transform_fields())
             .merge(self.3.transform_fields())
+    }
+
+    fn outline_fields(&self) -> OutlineStyleFields {
+        self.0
+            .outline_fields()
+            .merge(self.1.outline_fields())
+            .merge(self.2.outline_fields())
+            .merge(self.3.outline_fields())
     }
 
     fn fields(self) -> StyleFields {
@@ -1070,6 +1218,12 @@ impl<W, S: StyleInput<W>, const N: usize> StyleInput<W> for [S; N] {
             .fold(TransformStyleFields::EMPTY, |fields, item| {
                 fields.merge(item.transform_fields())
             })
+    }
+
+    fn outline_fields(&self) -> OutlineStyleFields {
+        self.iter().fold(OutlineStyleFields::EMPTY, |fields, item| {
+            fields.merge(item.outline_fields())
+        })
     }
 
     fn fields(self) -> StyleFields {
@@ -1249,6 +1403,7 @@ pub fn apply_preset<W: 'static, S: StyleInput<W>>(
         authored |= preset.apply_widget(widget, explicit);
     }
     let transform = preset.transform_fields();
+    let outline = preset.outline_fields();
     let mut transitions = TransitionList::default();
     preset.collect_transitions(&mut transitions);
     install_inline_transitions(world, entity, transitions);
@@ -1256,7 +1411,8 @@ pub fn apply_preset<W: 'static, S: StyleInput<W>>(
     preset.collect_presence(&mut presence);
     install_inline_presence(world, entity, presence);
     transform.reconcile(world, entity, explicit, 0, true);
-    authored |= transform.declared() & !explicit;
+    outline.reconcile(world, entity, explicit, 0, true);
+    authored |= (transform.declared() | outline.declared()) & !explicit;
     let Some(style) = world.get_mut::<Style>(entity) else {
         return authored;
     };

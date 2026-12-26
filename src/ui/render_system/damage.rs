@@ -78,14 +78,9 @@ fn projective_visual_bounds(
     Some(ink.map(|bounds| layout.union(&bounds)).unwrap_or(layout))
 }
 
-fn style_paint_bounds(world: &World, entity: Entity, rect: Rect) -> Rect {
-    let Some(style) = world.get::<Style>(entity) else {
-        return rect;
-    };
-    if style.border_color.is_none() || style.border_width <= Fixed::ZERO {
-        return rect;
-    }
-    rect.inflate(style.border_width / Fixed::from_int(2))
+fn style_paint_bounds(_world: &World, _entity: Entity, rect: Rect) -> Rect {
+    // DrawCommand::Border and Outline are strictly inward on `rect`.
+    rect
 }
 
 pub(super) fn visual_bounds(
@@ -220,6 +215,34 @@ pub(super) fn visible_paint_coverage(
             None => fallback(),
         };
         coverage = coverage.union(next);
+    }
+    if registry.has_after_children_paint() {
+        for view in registry.after_children_paint_iter() {
+            if !view
+                .component_filter_ref()
+                .is_none_or(|ty| world.has_type_ref(entity, ty))
+            {
+                continue;
+            }
+            reusable &= view.measurement_reusable();
+            let measured = view.measurement().and_then(|measure| {
+                measure(world, entity, rect, output_scale, &|source| {
+                    plan.and_then(|plan| plan.output_layout(source))
+                })
+            });
+            let next = match measured {
+                Some(measured) if measured.coverage.is_empty() => PaintCoverage::EMPTY,
+                Some(measured) if output_scale < Fixed::ONE => {
+                    PaintCoverage::solid(affine.apply_rect_bbox(measured.coverage.outer))
+                }
+                Some(measured) => PaintCoverage::frame(
+                    affine.apply_rect_bbox(measured.coverage.outer),
+                    affine.apply_rect_bbox(measured.coverage.excluded),
+                ),
+                None => fallback(),
+            };
+            coverage = coverage.union(next);
+        }
     }
     if let Some(capture) = plan.and_then(|plan| plan.captured_paint_bounds(position, rect)) {
         coverage = coverage.union(PaintCoverage::solid(affine.apply_rect_bbox(capture)));
@@ -377,13 +400,12 @@ fn seed_prev_rect_walk(
         )
     });
     let is_scroll = current_scroll.is_some();
-    let child_clip = if is_scroll
-        || world
-            .get::<Style>(entity)
-            .is_some_and(|style| style.clip_children)
-    {
+    let style = world.get::<Style>(entity);
+    let child_clip = if is_scroll || style.is_some_and(|style| style.clip_children) {
         *has_transforms_or_clips = true;
-        let area = transformed_clip_bounds(shifted_rect, tf, tf_3d).unwrap_or(Rect::ZERO);
+        let bw = style.map_or(Fixed::ZERO, Style::border_inset);
+        let area = transformed_clip_bounds(shifted_rect.inset_uniform(bw), tf, tf_3d)
+            .unwrap_or(Rect::ZERO);
         Some(scroll_clip.map_or(area, |clip| area.intersect(&clip).unwrap_or(Rect::ZERO)))
     } else {
         scroll_clip
@@ -819,12 +841,13 @@ fn collect_dirty_walk(
             )
         });
 
-        let clips_children = current_scroll.is_some()
-            || world
-                .get::<Style>(entity)
-                .is_some_and(|style| style.clip_children);
+        let style = world.get::<Style>(entity);
+        let clips_children =
+            current_scroll.is_some() || style.is_some_and(|style| style.clip_children);
         let child_scroll_clip = if clips_children {
-            let area = transformed_clip_bounds(shifted_rect, tf, tf_3d).unwrap_or(Rect::ZERO);
+            let bw = style.map_or(Fixed::ZERO, Style::border_inset);
+            let area = transformed_clip_bounds(shifted_rect.inset_uniform(bw), tf, tf_3d)
+                .unwrap_or(Rect::ZERO);
             Some(scroll_clip.map_or(area, |clip| area.intersect(&clip).unwrap_or(Rect::ZERO)))
         } else {
             scroll_clip

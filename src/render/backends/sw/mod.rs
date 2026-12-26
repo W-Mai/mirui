@@ -1409,7 +1409,7 @@ impl<'a> SwRenderer<'a> {
             } => {
                 let Some(path_ops) = self.rasterizer.path else {
                     self.failure
-                        .get_or_insert(RenderError::Unsupported(RenderFeature::PathStroke));
+                        .get_or_insert(RenderError::Unsupported(RenderFeature::PathFill));
                     return;
                 };
                 (path_ops.stroke_border_transformed)(
@@ -2352,7 +2352,7 @@ impl SwRenderer<'_> {
             DrawCommand::Fill { .. } => {}
             DrawCommand::Border { .. } => {
                 if !axis_aligned && self.rasterizer.path.is_none() {
-                    return Err(RenderError::Unsupported(RenderFeature::PathStroke));
+                    return Err(RenderError::Unsupported(RenderFeature::PathFill));
                 }
             }
             DrawCommand::Blit {

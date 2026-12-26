@@ -176,7 +176,7 @@ macro_rules! style_slots {
 style_slots! {
     BgColor => Color(bg_color), Visual;
     BorderColor => Color(border_color), Visual;
-    BorderWidth => Fixed(border_width), Visual;
+    BorderWidth => Fixed(border_width), Layout;
     BorderRadius => Fixed(border_radius), Visual;
     TextColor => Color(text_color), InheritedStyle(TEXT_COLOR);
     Width => Dimension(layout.width), Layout;
@@ -235,6 +235,26 @@ impl SlotAccess for AnimSlot {
                 }
                 AnimValue::Opacity(world.get::<NodeOpacity>(entity).map_or(255, |o| o.0))
             }
+            Self::OutlineColor => {
+                if !world.is_alive(entity) {
+                    return None;
+                }
+                AnimValue::Color(
+                    world
+                        .get::<crate::ui::Outline>(entity)
+                        .and_then(|o| o.color),
+                )
+            }
+            Self::OutlineWidth => {
+                if !world.is_alive(entity) {
+                    return None;
+                }
+                AnimValue::Fixed(
+                    world
+                        .get::<crate::ui::Outline>(entity)
+                        .map_or(Fixed::ZERO, crate::ui::Outline::effective_width),
+                )
+            }
             _ => return read_style(self, world.get::<Style>(entity)?),
         })
     }
@@ -242,7 +262,7 @@ impl SlotAccess for AnimSlot {
     fn clamp_value(self, value: AnimValue) -> AnimValue {
         use AnimSlot::*;
         match (self, value) {
-            (BorderRadius | BorderWidth, AnimValue::Fixed(v)) => {
+            (BorderRadius | BorderWidth | OutlineWidth, AnimValue::Fixed(v)) => {
                 AnimValue::Fixed(v.max(Fixed::ZERO))
             }
             (
@@ -281,6 +301,20 @@ impl SlotAccess for AnimSlot {
             (Self::Opacity, AnimValue::Opacity(opacity)) => {
                 if crate::ui::offscreen::set_node_opacity(world, entity, opacity) {
                     PropertyChange::Transform
+                } else {
+                    PropertyChange::Unchanged
+                }
+            }
+            (Self::OutlineColor, AnimValue::Color(color)) => {
+                if crate::ui::outline::set_outline_color(world, entity, color) {
+                    PropertyChange::Visual
+                } else {
+                    PropertyChange::Unchanged
+                }
+            }
+            (Self::OutlineWidth, AnimValue::Fixed(width)) => {
+                if crate::ui::outline::set_outline_width(world, entity, width) {
+                    PropertyChange::Visual
                 } else {
                     PropertyChange::Unchanged
                 }

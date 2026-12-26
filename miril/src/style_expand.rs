@@ -2,7 +2,7 @@
 //! `StylePreset`. `mirui-macros` emits these tokens for native builds; the
 //! dynamic front end expands `style!` with the same code.
 
-use crate::style::{StyleEntryIr, TransformStyleEntry, parse_style};
+use crate::style::{OutlineStyleEntry, StyleEntryIr, TransformStyleEntry, parse_style};
 use mirui_schema::style::{StyleConvert as Convert, StyleFieldSpec};
 use proc_macro2::TokenStream;
 use quote::{format_ident, quote};
@@ -196,9 +196,24 @@ fn expand_with(input: TokenStream, dynamic: bool) -> syn::Result<TokenStream> {
         quote!(::mirui::ui::style::TransformStyleFields),
         transforms.into_iter().flatten(),
     );
+    let outline = (!ir.outlines.is_empty()).then(|| {
+        let fields = ir.outlines.iter().map(|entry| match entry {
+            OutlineStyleEntry::Color(value) => {
+                let value = optional_color(value);
+                (format_ident!("outline_color"), quote!(Some(#value)))
+            }
+            OutlineStyleEntry::Width(value) => {
+                let value = fixed(value);
+                (format_ident!("outline_width"), quote!(Some(#value)))
+            }
+        });
+        let outline = assign_fields(quote!(::mirui::ui::style::OutlineStyleFields), fields);
+        quote! { outline: #outline, }
+    });
     let common = quote! {
         ::mirui::ui::style::StyleFields {
             transform: #transform,
+            #outline
             #(#common,)*
             ..::mirui::ui::style::StyleFields::EMPTY
         }

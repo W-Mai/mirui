@@ -445,7 +445,10 @@ fn image_render(
     paint: paint!(),
 ) {
     crate::core::perf::perf_detail_span!("image.render", {
-        let rect = paint.rect();
+        let rect = paint.padding_rect();
+        if rect.w <= Fixed::ZERO || rect.h <= Fixed::ZERO {
+            return;
+        }
         if let ImageSource::Vector(path) = &img.src {
             let size = rect.w.min(rect.h) * img.scale;
             let Some(transform) = vector_transform(&rect, img.viewbox, size, paint.transform())

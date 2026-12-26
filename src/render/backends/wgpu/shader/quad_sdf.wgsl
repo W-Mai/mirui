@@ -4,9 +4,9 @@
 // Linear interpolation across the screen quad followed by `xy / z` in
 // the fragment recovers the perspective-correct local position.
 //
-// `radius_stroke.y == 0` paints a fill; `> 0` paints a stroke ring of
-// that pixel width centred on the rect outline (matching the
-// `Canvas::stroke_rect` default that insets by `width / 2`).
+// `radius_stroke.y == 0` paints a fill; `> 0` paints an inward stroke
+// ring covering `[0, stroke_w]` inside the rect edge (matching
+// `DrawCommand::Border` and `inward_border_ring_commands`).
 
 struct Viewport {
     size: vec2<f32>,

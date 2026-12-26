@@ -167,6 +167,7 @@ pub struct PaintCtx<'frame> {
     resource_pending: bool,
     opacity: u8,
     projective_active: bool,
+    text_clip: Option<Rect>,
     /// The painting view's own word (see [`Self::view_data`]).
     pub(super) view_data: u64,
 }
@@ -200,6 +201,7 @@ impl<'frame> PaintCtx<'frame> {
             resource_pending: false,
             opacity: 255,
             projective_active: false,
+            text_clip: None,
             view_data: 0,
         }
     }
@@ -207,6 +209,16 @@ impl<'frame> PaintCtx<'frame> {
     #[inline]
     pub(crate) fn set_projective_active(&mut self, active: bool) {
         self.projective_active = active;
+    }
+
+    #[inline]
+    pub(crate) fn set_text_clip(&mut self, clip: Rect) {
+        self.text_clip = Some(clip);
+    }
+
+    #[inline]
+    pub(crate) fn text_clip(&self) -> Rect {
+        self.text_clip.unwrap_or(*self.clip)
     }
 
     /// Effective accumulated opacity (`0..=255`) for the current paint pass.
@@ -314,6 +326,55 @@ impl<'frame> PaintCtx<'frame> {
 
     pub fn rect(&self) -> Rect {
         *self.rect
+    }
+
+    /// Inner padding box: outer [`Self::rect`] inset by `style.border_inset()` on all sides.
+    #[inline]
+    pub fn padding_rect(&self) -> Rect {
+        self.rect.inset_uniform(self.style.border_inset())
+    }
+
+    /// Inner content box: outer [`Self::rect`] inset by `border_inset + resolved padding`.
+    #[inline]
+    pub fn content_rect(&self) -> Rect {
+        let bw = self.style.border_inset();
+        let pad = &self.style.layout.padding;
+        let pl = pad.left.resolve(self.rect.w).unwrap_or(Fixed::ZERO) + bw;
+        let pr = pad.right.resolve(self.rect.w).unwrap_or(Fixed::ZERO) + bw;
+        let pt = pad.top.resolve(self.rect.h).unwrap_or(Fixed::ZERO) + bw;
+        let pb = pad.bottom.resolve(self.rect.h).unwrap_or(Fixed::ZERO) + bw;
+        Rect {
+            x: self.rect.x + pl,
+            y: self.rect.y + pt,
+            w: (self.rect.w - pl - pr).max(Fixed::ZERO),
+            h: (self.rect.h - pt - pb).max(Fixed::ZERO),
+        }
+    }
+
+    /// Inner corner radius inside `border_width`: `(border_radius - border_inset).max(0)`.
+    #[inline]
+    pub fn inner_radius(&self) -> Fixed {
+        (self.style.border_radius - self.style.border_inset()).max(Fixed::ZERO)
+    }
+
+    /// Pre-transformed quad for a sub-rectangle of this widget under affine transforms,
+    /// returning `None` when projective, axis-aligned, collapsed, or degenerate.
+    #[inline]
+    pub fn quad_for(&self, rect: Rect) -> Option<[Point; 4]> {
+        if self.projective_active || rect.w <= Fixed::ZERO || rect.h <= Fixed::ZERO {
+            return None;
+        }
+        let q = if rect == *self.rect {
+            self.quad?
+        } else if !matches!(
+            self.transform.classify(),
+            crate::types::TransformClass::Identity | crate::types::TransformClass::Translate
+        ) {
+            self.transform.apply_rect(rect)
+        } else {
+            return None;
+        };
+        quad_has_area(&q).then_some(q)
     }
 
     /// The word the painting view was made with by [`dynamic_view`]
@@ -1010,6 +1071,7 @@ impl<'frame> PaintCtx<'frame> {
                 resource_pending: self.resource_pending,
                 opacity: self.opacity,
                 projective_active: self.projective_active,
+                text_clip: self.text_clip,
                 view_data: self.view_data,
             };
             paint.draw_clip_scope(push, body);

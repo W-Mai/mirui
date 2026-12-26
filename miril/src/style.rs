@@ -60,12 +60,19 @@ pub enum TransformStyleEntry {
 }
 
 #[derive(Clone)]
+pub enum OutlineStyleEntry {
+    Color(Expr),
+    Width(Expr),
+}
+
+#[derive(Clone)]
 pub struct StyleIr {
     pub common: Vec<StyleEntryIr>,
     pub enter: Option<Expr>,
     pub exit: Option<Expr>,
     pub transitions: Vec<crate::anim::TransitionIr>,
     pub transforms: Vec<TransformStyleEntry>,
+    pub outlines: Vec<OutlineStyleEntry>,
     pub button: Vec<(&'static StyleFieldSpec, String, Expr)>,
     pub paragraph: ParagraphOverridesIr,
     pub implies_absolute_position: bool,
@@ -78,6 +85,7 @@ pub fn parse_style(input: TokenStream) -> syn::Result<StyleIr> {
     let mut common = Vec::new();
     let mut transitions = Vec::new();
     let mut transforms = Vec::new();
+    let mut outlines = Vec::new();
     let mut button = Vec::new();
     let mut paragraph = ParagraphOverridesIr::default();
     let mut seen: BTreeSet<String> = BTreeSet::new();
@@ -179,6 +187,41 @@ pub fn parse_style(input: TokenStream) -> syn::Result<StyleIr> {
             }
             continue;
         }
+        if key == "outline" {
+            if !seen.insert("outline_color".to_string())
+                || !seen.insert("outline_width".to_string())
+            {
+                return Err(syn::Error::new(name.span(), "duplicate style field"));
+            }
+            match value {
+                Expr::Tuple(tuple) if tuple.elems.len() == 2 => {
+                    let mut elems = tuple.elems.into_iter();
+                    outlines.push(OutlineStyleEntry::Color(elems.next().unwrap()));
+                    outlines.push(OutlineStyleEntry::Width(elems.next().unwrap()));
+                }
+                other => {
+                    return Err(syn::Error::new(
+                        other.span(),
+                        "`outline` must be a two-element tuple: (color, width)",
+                    ));
+                }
+            }
+            continue;
+        }
+        if key == "outline_color" {
+            if !seen.insert(key) {
+                return Err(syn::Error::new(name.span(), "duplicate style field"));
+            }
+            outlines.push(OutlineStyleEntry::Color(value));
+            continue;
+        }
+        if key == "outline_width" {
+            if !seen.insert(key) {
+                return Err(syn::Error::new(name.span(), "duplicate style field"));
+            }
+            outlines.push(OutlineStyleEntry::Width(value));
+            continue;
+        }
         if key == "gap" {
             if !seen.insert("row_gap".to_string()) || !seen.insert("column_gap".to_string()) {
                 return Err(syn::Error::new(name.span(), "duplicate style field"));
@@ -242,6 +285,7 @@ pub fn parse_style(input: TokenStream) -> syn::Result<StyleIr> {
         exit,
         transitions,
         transforms,
+        outlines,
         button,
         paragraph,
         implies_absolute_position,

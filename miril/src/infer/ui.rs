@@ -3201,6 +3201,18 @@ impl FnCx<'_, '_> {
                         vec![StepArg::Into(color), StepArg::Into(width)],
                         entry.span,
                     )),
+                    Class::OutlineShorthand { color, width } => steps.push((
+                        "outline".to_string(),
+                        vec![StepArg::Into(color), StepArg::Into(width)],
+                        entry.span,
+                    )),
+                    Class::Outline(attr) => {
+                        let method = match attr {
+                            crate::resolve::OutlineAttr::Color => "outline_color",
+                            crate::resolve::OutlineAttr::Width => "outline_width",
+                        };
+                        steps.push((method.to_string(), vec![StepArg::Into(a.value)], entry.span));
+                    }
                     // `.text_path(..)` of the native builder.
                     Class::TextPath => {
                         steps.push((
@@ -5237,6 +5249,8 @@ fn lowers(w: &WidgetNodeIr, a: &Authored<'_>, is_local_comp: bool) -> bool {
             | Class::Frame { .. }
             | Class::Gap
             | Class::Border { .. }
+            | Class::OutlineShorthand { .. }
+            | Class::Outline(_)
             | Class::Capacity { preedit: false }
             | Class::Paragraph
             | Class::ParagraphPart(_)

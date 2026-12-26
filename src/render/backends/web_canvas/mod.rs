@@ -1053,27 +1053,38 @@ impl<S: AsRef<[u8]> + AsMut<[u8]>> WebCanvasRenderer<'_, S> {
         radius: Fixed,
         opa: u8,
     ) {
+        if width <= Fixed::ZERO || area.w <= Fixed::ZERO || area.h <= Fixed::ZERO || opa == 0 {
+            return;
+        }
         self.push_rect_clip(clip);
         let color = paint_color(paint);
-        self.set_stroke(&color, width, opa);
+        self.set_fill(&color, opa);
         if let Some(m) = quad_to_affine(q, area) {
-            let ctx = self.ctx();
-            let dpr = self.dpr();
-            ctx.save();
-            ctx.set_transform(
-                m.0 * dpr,
-                m.1 * dpr,
-                m.2 * dpr,
-                m.3 * dpr,
-                m.4 * dpr,
-                m.5 * dpr,
-            )
-            .expect("setTransform");
-            self.stroke_axis_aligned(area, radius);
-            ctx.restore();
-        } else {
-            self.build_path(&Path::rounded_quad(q, radius));
-            self.ctx().stroke();
+            if let Some(ring) =
+                crate::render::path::inward_border_ring_commands(*area, width, radius)
+            {
+                let ctx = self.ctx();
+                let dpr = self.dpr();
+                ctx.save();
+                ctx.set_transform(
+                    m.0 * dpr,
+                    m.1 * dpr,
+                    m.2 * dpr,
+                    m.3 * dpr,
+                    m.4 * dpr,
+                    m.5 * dpr,
+                )
+                .expect("setTransform");
+                self.build_path_cmds(ring.commands());
+                ctx.fill_with_canvas_winding_rule(CanvasWindingRule::Evenodd);
+                ctx.restore();
+            }
+        } else if let Some(ring) =
+            crate::render::path::inward_quad_border_ring_commands(q, width, radius)
+        {
+            self.build_path_cmds(ring.commands());
+            self.ctx()
+                .fill_with_canvas_winding_rule(CanvasWindingRule::Evenodd);
         }
         self.pop_rect_clip();
     }
@@ -1097,24 +1108,6 @@ impl<S: AsRef<[u8]> + AsMut<[u8]>> WebCanvasRenderer<'_, S> {
             }
             ctx.fill();
         }
-    }
-
-    fn stroke_axis_aligned(&self, area: &Rect, radius: Fixed) {
-        let ctx = self.ctx();
-        let x = area.x.to_f32() as f64;
-        let y = area.y.to_f32() as f64;
-        let w = area.w.to_f32() as f64;
-        let h = area.h.to_f32() as f64;
-        let r = radius.to_f32().max(0.0) as f64;
-        ctx.begin_path();
-        if r <= 0.0
-            || ctx
-                .round_rect_with_f64(x, y, w, h, r.min(w * 0.5).min(h * 0.5))
-                .is_err()
-        {
-            ctx.rect(x, y, w, h);
-        }
-        ctx.stroke();
     }
 
     /// Affine quads use a direct Canvas transform. Projective quads retain
@@ -1233,9 +1226,13 @@ impl<S: AsRef<[u8]> + AsMut<[u8]>> WebCanvasRenderer<'_, S> {
     /// Coordinates are logical; the active context transform applies
     /// the DPR + widget transform once for the whole frame's draw.
     fn build_path(&self, path: &Path) {
+        self.build_path_cmds(path.commands());
+    }
+
+    fn build_path_cmds(&self, cmds: &[PathCmd]) {
         let ctx = self.ctx();
         ctx.begin_path();
-        for cmd in path.cmds.iter() {
+        for cmd in cmds.iter() {
             match cmd {
                 PathCmd::MoveTo(p) => {
                     ctx.move_to(p.x.to_f32() as f64, p.y.to_f32() as f64);
