@@ -6,6 +6,47 @@ use crate::render::raster::{self, FillRule};
 use crate::render::renderer::{ProjectiveDrawError, RenderError, RenderFeature};
 use crate::types::{Color, Fixed, Point, Rect, Transform, Transform3D};
 
+fn stroke_cull_margin_bits(
+    commands: &[PathCmd],
+    phys_width: Fixed,
+    cap: crate::render::raster::LineCap,
+    miter_limit: Fixed,
+) -> Option<i64> {
+    use crate::render::raster::LineCap;
+
+    let width_bits = i64::from(phys_width.to_bits());
+    let half_bits = (width_bits + 1) >> 1;
+    let pad_bits = i64::from(Fixed::from_int(2).to_bits());
+    let single_segment = commands.len() == 2 && matches!(commands[1], PathCmd::LineTo(_));
+    let extent_bits = if single_segment {
+        if cap == LineCap::Square {
+            width_bits
+        } else {
+            half_bits
+        }
+    } else {
+        // Interior flattened curve joins always use miter joins, and round inner
+        // joins clamp to `half * miter_limit.max(2)`, so one conservative bound
+        // covers every cap, join, and dash variant.
+        let limit_bits = i64::from(miter_limit.max(Fixed::from_int(2)).to_bits());
+        let miter_bits = ((half_bits.checked_mul(limit_bits)?) + 255) >> 8;
+        miter_bits.max(width_bits)
+    };
+    extent_bits.checked_add(pad_bits)
+}
+
+fn inflated_bbox_intersects(raw_bbox: Rect, margin_bits: i64, clip: Rect) -> bool {
+    let ax0 = i64::from(raw_bbox.x.to_bits()) - margin_bits;
+    let ay0 = i64::from(raw_bbox.y.to_bits()) - margin_bits;
+    let ax1 = i64::from(raw_bbox.x.to_bits()) + i64::from(raw_bbox.w.to_bits()) + margin_bits;
+    let ay1 = i64::from(raw_bbox.y.to_bits()) + i64::from(raw_bbox.h.to_bits()) + margin_bits;
+    let bx0 = i64::from(clip.x.to_bits());
+    let by0 = i64::from(clip.y.to_bits());
+    let bx1 = bx0 + i64::from(clip.w.to_bits());
+    let by1 = by0 + i64::from(clip.h.to_bits());
+    ax0.max(bx0) < ax1.min(bx1) && ay0.max(by0) < ay1.min(by1)
+}
+
 fn stroked_paint_bbox(outline: &Path, physical: &Transform) -> Option<Rect> {
     let inverse = physical.inverse()?;
     path::bbox_of_cmds_transformed(&outline.cmds, Some(&inverse))
@@ -88,32 +129,32 @@ impl SwRenderer<'_> {
         clip_scratch.clip_mask_buf.clear();
         clip_scratch.clip_mask_buf.resize(needed, 0);
 
-        raster::flatten_into(&path.cmds, Some(phys_tf), &mut path_scratch.flatten_buf);
-        if !path_scratch.flatten_buf.is_empty() {
-            if let Some(bbox) = path::bbox_of_cmds_transformed(&path.cmds, Some(phys_tf)) {
-                if let Some(draw_area) = bbox.intersect(&screen) {
-                    let (px_x0, px_y0, px_x1, py_y1) = draw_area.pixel_bounds();
-                    let segs = &path_scratch.flatten_buf;
-                    let acc = &mut path_scratch.scanline_acc;
-                    let crossings = &mut path_scratch.scanline_crossings;
-                    let edges = &mut path_scratch.scanline_edges;
-                    let mask = &mut clip_scratch.clip_mask_buf;
-                    raster::scanline_fill_aet(
-                        segs,
-                        px_x0,
-                        px_y0,
-                        px_x1,
-                        py_y1,
-                        fill_rule,
-                        acc,
-                        crossings,
-                        edges,
-                        |px, py, cov| {
-                            let idx = (py - oy) as usize * w + (px - ox) as usize;
-                            mask[idx] = cov.map01(255).to_int() as u8;
-                        },
-                    );
-                }
+        if let Some(bbox) = path::bbox_of_cmds_transformed(&path.cmds, Some(phys_tf))
+            && let Some(draw_area) = bbox.intersect(&screen)
+        {
+            raster::flatten_into(&path.cmds, Some(phys_tf), &mut path_scratch.flatten_buf);
+            if !path_scratch.flatten_buf.is_empty() {
+                let (px_x0, px_y0, px_x1, py_y1) = draw_area.pixel_bounds();
+                let segs = &path_scratch.flatten_buf;
+                let acc = &mut path_scratch.scanline_acc;
+                let crossings = &mut path_scratch.scanline_crossings;
+                let edges = &mut path_scratch.scanline_edges;
+                let mask = &mut clip_scratch.clip_mask_buf;
+                raster::scanline_fill_aet(
+                    segs,
+                    px_x0,
+                    px_y0,
+                    px_x1,
+                    py_y1,
+                    fill_rule,
+                    acc,
+                    crossings,
+                    edges,
+                    |px, py, cov| {
+                        let idx = (py - oy) as usize * w + (px - ox) as usize;
+                        mask[idx] = cov.map01(255).to_int() as u8;
+                    },
+                );
             }
         }
 
@@ -638,29 +679,30 @@ impl SwRenderer<'_> {
         if opa == 0 {
             return;
         }
+        let screen = self.global_target_rect();
+        let Some(visible_clip) = phys_clip.intersect(&screen) else {
+            return;
+        };
+        // Cull against clip and active band before flattening Bezier segments.
+        // PathCmd bbox keeps the AA edge pixels at curve extrema that a tight
+        // LineSeg hull would clip.
+        let Some(bbox) = path::bbox_of_cmds_transformed(&path.cmds, Some(phys_tf)) else {
+            return;
+        };
+        let Some(draw_area) = bbox.intersect(&visible_clip) else {
+            return;
+        };
         let paint_bbox = if is_gradient {
             let Some(bbox) = path.bbox() else { return };
             bbox
         } else {
             Rect::ZERO
         };
-        let screen = self.global_target_rect();
         let path_scratch = self.scratch.path_mut();
         raster::flatten_into(&path.cmds, Some(phys_tf), &mut path_scratch.flatten_buf);
         if path_scratch.flatten_buf.is_empty() {
             return;
         }
-        // PathCmd bbox keeps the AA edge pixels at curve extrema that
-        // a tight LineSeg hull would clip.
-        let Some(bbox) = path::bbox_of_cmds_transformed(&path.cmds, Some(phys_tf)) else {
-            return;
-        };
-        let Some(draw_area) = bbox
-            .intersect(&phys_clip)
-            .and_then(|r| r.intersect(&screen))
-        else {
-            return;
-        };
         match paint {
             Paint::Color(color) => self.fill_flattened_solid(draw_area, *color, opa, fill_rule),
             Paint::LinearGradient(_) | Paint::RadialGradient(_) => {
@@ -725,7 +767,22 @@ impl SwRenderer<'_> {
         if opa == 0 || width <= Fixed::ZERO {
             return;
         }
+        let screen = self.global_target_rect();
+        let Some(visible_clip) = phys_clip.intersect(&screen) else {
+            return;
+        };
         let phys_width = width * self.viewport.scale();
+        if matches!(commands.first(), Some(PathCmd::MoveTo(_)))
+            && let Some(margin_bits) =
+                stroke_cull_margin_bits(commands, phys_width, cap, miter_limit)
+        {
+            let Some(raw_bbox) = path::bbox_of_cmds_transformed(commands, Some(phys_tf)) else {
+                return;
+            };
+            if !inflated_bbox_intersects(raw_bbox, margin_bits, visible_clip) {
+                return;
+            }
+        }
         {
             let path_scratch = self.scratch.path_mut();
             raster::offset_polygon_into(
@@ -836,15 +893,18 @@ impl SwRenderer<'_> {
             return;
         }
         let screen = self.global_target_rect();
+        let Some(visible_clip) = phys_clip.intersect(&screen) else {
+            return;
+        };
+        let Some(bbox) = phys_path.bbox() else { return };
+        let Some(draw_area) = bbox.intersect(&visible_clip) else {
+            return;
+        };
         let path_scratch = self.scratch.path_mut();
         raster::flatten_into(&phys_path.cmds, None, &mut path_scratch.flatten_buf);
         if path_scratch.flatten_buf.is_empty() {
             return;
         }
-        let Some(bbox) = phys_path.bbox() else { return };
-        let Some(draw_area) = bbox.intersect(phys_clip).and_then(|r| r.intersect(&screen)) else {
-            return;
-        };
         match paint {
             Paint::Color(color) => {
                 self.fill_flattened_solid(draw_area, *color, opa, FillRule::EvenOdd)

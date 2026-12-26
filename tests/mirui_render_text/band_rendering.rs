@@ -2483,3 +2483,277 @@ fn iterative_walk_unwinds_follow_bounds_clips_in_reverse_on_error() {
         );
     }
 }
+
+#[mirui::component]
+struct PathBandCullProbe;
+
+#[mirui::view(component = PathBandCullProbe, priority = 65)]
+fn paint_path_band_cull_probe(paint: paint!()) {
+    use mirui::render::paint::{GradientStop, GradientUnits, LinearGradient, SpreadMode};
+    use mirui::render::path::PathCmd;
+    use mirui::render::raster::{LineCap, LineJoin};
+
+    // 1. Filled cubic Bezier straddling multiple strips + off-band transforms.
+    let mut cubic = Path::new();
+    cubic
+        .move_to(Point::new(4, 3))
+        .cubic_to(Point::new(52, -4), Point::new(8, 38), Point::new(56, 26))
+        .quad_to(Point::new(30, 44), Point::new(6, 30))
+        .close();
+    let fill_a = Paint::Color(Color::rgba(70, 165, 240, 220));
+    paint.draw(&DrawCommand::FillPath {
+        path: &cubic,
+        transform: Transform::IDENTITY,
+        paint: &fill_a,
+        opa: 245,
+        fill_rule: FillRule::NonZero,
+    });
+    let fill_b = Paint::Color(Color::rgba(240, 130, 80, 210));
+    paint.draw(&DrawCommand::FillPath {
+        path: &cubic,
+        transform: Transform::translate(Fixed::from_int(2), Fixed::from_int(44)),
+        paint: &fill_b,
+        opa: 230,
+        fill_rule: FillRule::EvenOdd,
+    });
+
+    // 2. Stroked curves & sharp corners across all cap/join combinations (including acute miter & acute round hairpin).
+    let mut acute = Path::new();
+    acute
+        .move_to(Point::new(8, 18))
+        .line_to(Point::new(52, 22))
+        .line_to(Point::new(10, 25));
+    let mut hairpin_curve = Path::new();
+    hairpin_curve
+        .move_to(Point::new(10, 52))
+        .cubic_to(Point::new(58, 44), Point::new(58, 60), Point::new(12, 54))
+        .line_to(Point::new(46, 76));
+
+    let combos = [
+        (LineCap::Butt, LineJoin::Miter, Fixed::from_int(6), &[][..]),
+        (
+            LineCap::Square,
+            LineJoin::Bevel,
+            Fixed::from_int(4),
+            &[Fixed::from_int(5), Fixed::from_int(3)][..],
+        ),
+        (LineCap::Round, LineJoin::Round, Fixed::from_int(4), &[][..]),
+    ];
+    for (idx, &(cap, join, miter_limit, dash)) in combos.iter().enumerate() {
+        let color = Paint::Color(Color::rgba(
+            120 + (idx as u8) * 50,
+            220 - (idx as u8) * 40,
+            100 + (idx as u8) * 60,
+            235,
+        ));
+        let dy = Fixed::from_int((idx as i32) * 8);
+        paint.draw(&DrawCommand::StrokePath {
+            path: &acute,
+            transform: Transform::translate(Fixed::ZERO, dy),
+            paint: &color,
+            width: Fixed::from_int(3),
+            opa: 240,
+            line_cap: cap,
+            line_join: join,
+            miter_limit,
+            dash,
+        });
+        paint.draw(&DrawCommand::StrokePath {
+            path: &hairpin_curve,
+            transform: Transform::translate(Fixed::ZERO, Fixed::from_int((idx as i32) * 3)),
+            paint: &color,
+            width: Fixed::from_ratio(5, 2),
+            opa: 225,
+            line_cap: cap,
+            line_join: join,
+            miter_limit,
+            dash,
+        });
+    }
+
+    // 3. Diagonal lines spanning top/middle/bottom strips.
+    for i in 0..8 {
+        let y0 = Fixed::from_int(4 + i * 9);
+        let y1 = Fixed::from_int(12 + i * 9);
+        paint.draw(&DrawCommand::Line {
+            p1: Point {
+                x: Fixed::from_int(5),
+                y: y0,
+            },
+            p2: Point {
+                x: Fixed::from_int(59),
+                y: y1,
+            },
+            transform: Transform::IDENTITY,
+            width: Fixed::from_ratio(3, 2),
+            color: Color::rgb(250, 235, 130),
+            opa: 210,
+        });
+    }
+
+    // 4. Degenerate leading-LineTo path (starts implicitly at (0, 0) -> (54, 70)).
+    let leading_line = Path::from_owned(vec![PathCmd::LineTo(Point::new(54, 70))]);
+    let lead_paint = Paint::Color(Color::rgb(130, 250, 210));
+    paint.draw(&DrawCommand::StrokePath {
+        path: &leading_line,
+        transform: Transform::IDENTITY,
+        paint: &lead_paint,
+        width: Fixed::from_int(2),
+        opa: 220,
+        line_cap: LineCap::Butt,
+        line_join: LineJoin::Miter,
+        miter_limit: Fixed::from_int(4),
+        dash: &[],
+    });
+
+    // 5. Path clip restricted to upper half (off-band for lower strips) + nested fill.
+    let mut upper_clip = Path::new();
+    upper_clip
+        .move_to(Point::new(14, 6))
+        .quad_to(Point::new(48, 2), Point::new(50, 28))
+        .line_to(Point::new(12, 26))
+        .close();
+    const GRAD_STOPS: &[GradientStop] = &[
+        GradientStop::new(Fixed::ZERO, Color::rgba(255, 80, 120, 200)),
+        GradientStop::new(Fixed::ONE, Color::rgba(80, 120, 255, 200)),
+    ];
+    let grad_paint = Paint::LinearGradient(LinearGradient {
+        start: Point::new(0, 0),
+        end: Point::new(1, 0),
+        stops: std::borrow::Cow::Borrowed(GRAD_STOPS),
+        spread: SpreadMode::Pad,
+        units: GradientUnits::ObjectBoundingBox,
+        transform: Transform::IDENTITY,
+    });
+    paint.with_clip_path(
+        &upper_clip,
+        Transform::IDENTITY,
+        FillRule::NonZero,
+        |paint| {
+            paint.draw(&DrawCommand::FillPath {
+                path: &cubic,
+                transform: Transform::IDENTITY,
+                paint: &grad_paint,
+                opa: 180,
+                fill_rule: FillRule::NonZero,
+            });
+        },
+    );
+}
+
+#[test]
+fn band_path_and_stroke_early_cull_matches_full_framebuffer_zero_lsb() {
+    use mirui::render::paint::{GradientStop, GradientUnits, LinearGradient, SpreadMode};
+    use mirui::render::raster::{LineCap, LineJoin};
+
+    let (w, h) = (64u16, 84u16);
+    for (format, quality) in [
+        (ColorFormat::RGBA8888, SwQuality::STANDARD),
+        (ColorFormat::RGB565Swapped, SwQuality::CRISP),
+    ] {
+        let full_surface = FramebufSurface::builder(w, h, |_, _| {})
+            .format(format)
+            .build();
+        let mut full_app = App::builder(full_surface)
+            .manual_clock()
+            .sw_quality(quality)
+            .build();
+        full_app.with_widget(paint_path_band_cull_probe::view());
+        let root = full_app.spawn_root().bg_color(Color::rgb(14, 18, 26)).id();
+        full_app.compose(root, |cx| {
+            ui! { View (width: 64, height: 84) [PathBandCullProbe] };
+        });
+        full_app.render().unwrap();
+        let expected = full_app.backend.pixels().to_vec();
+
+        let bpp = format.bytes_per_pixel();
+        for strip_h in [7usize, 11usize, 19usize] {
+            let mut strip_buf = vec![0u8; usize::from(w) * strip_h * bpp];
+            let stitched = Rc::new(RefCell::new(VirtualDisplay::new(w, h, format)));
+            let stitched_cb = stitched.clone();
+            let band_surface =
+                BandSurface::single(&mut strip_buf[..], w, h, format, move |bytes, area| {
+                    stitched_cb.borrow_mut().apply_packed_strip(bytes, area);
+                })
+                .build()
+                .unwrap();
+            let mut band_app = App::builder(band_surface)
+                .manual_clock()
+                .sw_quality(quality)
+                .build();
+            band_app.with_widget(paint_path_band_cull_probe::view());
+            let broot = band_app.spawn_root().bg_color(Color::rgb(14, 18, 26)).id();
+            band_app.compose(broot, |cx| {
+                ui! { View (width: 64, height: 84) [PathBandCullProbe] };
+            });
+            band_app.render().unwrap();
+            assert_pixels_eq(
+                &stitched.borrow().pixels,
+                &expected,
+                w,
+                h,
+                format,
+                &format!(
+                    "path/stroke early cull format={format:?} quality={quality:?} strip_h={strip_h}"
+                ),
+            );
+        }
+    }
+
+    // Fail-closed capability check: gradient paint on a completely off-band path
+    // must still report `RenderError::Unsupported(RenderFeature::GradientPaint)`.
+    let mut off_band_path = Path::new();
+    off_band_path
+        .move_to(Point::new(10, 200))
+        .line_to(Point::new(30, 200))
+        .line_to(Point::new(20, 220))
+        .close();
+    const GRAD_STOPS: &[GradientStop] = &[
+        GradientStop::new(Fixed::ZERO, Color::rgb(255, 0, 0)),
+        GradientStop::new(Fixed::ONE, Color::rgb(0, 0, 255)),
+    ];
+    let grad = Paint::LinearGradient(LinearGradient {
+        start: Point::new(0, 0),
+        end: Point::new(1, 0),
+        stops: std::borrow::Cow::Borrowed(GRAD_STOPS),
+        spread: SpreadMode::Pad,
+        units: GradientUnits::ObjectBoundingBox,
+        transform: Transform::IDENTITY,
+    });
+    let no_grad = SwRasterizer::BASIC.with_path();
+    let clip = Rect::new(0, 0, 32, 16);
+
+    // Off-band FillPath with unsupported gradient must still fail closed.
+    {
+        use mirui::render::Canvas;
+
+        let mut renderer = no_grad.renderer(Texture::owned(32, 16, ColorFormat::RGBA8888).unwrap());
+        renderer.fill_path(&off_band_path, &clip, &grad, 255, FillRule::NonZero);
+        assert_eq!(
+            Renderer::flush(&mut renderer),
+            Err(RenderError::Unsupported(RenderFeature::GradientPaint))
+        );
+    }
+
+    // Off-band StrokePath with unsupported gradient must still fail closed.
+    {
+        use mirui::render::Canvas;
+
+        let mut renderer = no_grad.renderer(Texture::owned(32, 16, ColorFormat::RGBA8888).unwrap());
+        renderer.stroke_path(
+            &off_band_path,
+            &clip,
+            Fixed::from_int(2),
+            &grad,
+            255,
+            LineCap::Round,
+            LineJoin::Round,
+            Fixed::from_int(4),
+            &[],
+        );
+        assert_eq!(
+            Renderer::flush(&mut renderer),
+            Err(RenderError::Unsupported(RenderFeature::GradientPaint))
+        );
+    }
+}
