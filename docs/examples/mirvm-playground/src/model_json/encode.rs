@@ -308,8 +308,15 @@ fn encode_value(out: &mut String, val: &InspectedValue, path: &str) {
         } => {
             let _ = write!(
                 out,
-                "{{\"tag\":\"text_document\",\"len\":{len},\"capacity\":{capacity},\"value\":"
+                "{{\"tag\":\"text_document\",\"len\":{len},\"capacity\":"
             );
+            match capacity {
+                Some(cap) => {
+                    let _ = write!(out, "{cap}");
+                }
+                None => out.push_str("null"),
+            }
+            out.push_str(",\"value\":");
             push_json_str(out, text);
             out.push('}');
         }

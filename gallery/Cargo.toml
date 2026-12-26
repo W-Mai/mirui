@@ -129,7 +129,7 @@ required-features = ["linux-drm"]
 
 [[example]]
 name = "tui_showcase"
-path = "examples/backends/tui_showcase.rs"
+path = "examples/backends/tui_showcase/main.rs"
 required-features = ["crossterm"]
 
 [[example]]

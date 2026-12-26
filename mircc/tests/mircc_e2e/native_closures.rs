@@ -1,4 +1,4 @@
-//! Closure arguments of native functions (`Signal::with`, `TextDocument::read`,
+//! Closure arguments of native functions (`Signal::with`, `TextDocument::read_str`,
 //! `without_animation`, `with_transition`) run through the VM callable: the
 //! typed pipeline lifts each closure into a function, the thunk calls it back
 //! inside the running callback, and the results match the native build.
@@ -36,7 +36,7 @@ mod calls {
                 let shifted = with_transition(SNAPPY, move || snapped + 1);
                 let mut doc = TextDocument::new();
                 let _ = doc.set_text("hello");
-                let len = doc.read(|text| text.len() as i32);
+                let len = doc.read_str(|text| text.len() as i32);
                 self.calls += seen;
                 self.v = shifted + self.calls + len * 100 + if peek { 1000 } else { 0 };
             }

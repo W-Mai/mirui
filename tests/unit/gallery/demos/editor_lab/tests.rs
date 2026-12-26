@@ -58,7 +58,7 @@ fn clipboard_shortcuts_use_the_focused_shared_editors_selection() {
     let write = clipboard::tests::take_write(&mut app.world).unwrap();
     model
         .shared()
-        .read(|text| assert_eq!(write.data().plain_text(), Ok(text)));
+        .read_str(|text| assert_eq!(write.data().plain_text(), Ok(text)));
     assert_eq!(
         app.world.get::<TextEditing>(second).unwrap().selection(),
         second_selection
@@ -426,5 +426,5 @@ fn document_toolbar_preserves_editor_focus_and_accepts_subsequent_text() {
         .read(|text| assert_eq!(text, "Hello from the document"));
     let event = TextCommitted::new("!").into();
     crate::input::event::deliver_input(&mut app.world, Some(root), &event, 30, 440, 760);
-    model.shared().read(|text| assert!(text.contains('!')));
+    model.shared().read_str(|text| assert!(text.contains('!')));
 }
