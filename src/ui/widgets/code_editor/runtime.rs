@@ -79,11 +79,22 @@ impl EditorHighlighter {
     }
 }
 
+/// Store one [`LexState`] checkpoint every 64 logical lines (~12.5 KiB for 100,000 lines instead
+/// of 800 KiB), paired with a 1-line rolling cursor so sequential viewport painting does 0 re-lexing.
+const LEX_CHECKPOINT_STRIDE: usize = 64;
+
+#[inline]
+const fn lex_checkpoint_count(line_count: usize) -> usize {
+    let n = if line_count == 0 { 1 } else { line_count };
+    n.div_ceil(LEX_CHECKPOINT_STRIDE)
+}
+
 pub(crate) struct EditorRuntime {
     pub(crate) highlighter: EditorHighlighter,
     pub(crate) syntax_gen: u64,
-    pub(crate) lex_states: Vec<LexState>,
-    pub(crate) lex_valid_through: usize,
+    pub(crate) lex_checkpoints: Vec<LexState>,
+    pub(crate) lex_valid_checkpoint: usize,
+    pub(crate) lex_cursor: (usize, LexState),
     pub(crate) last_doc_revision: u64,
     pub(crate) doc_initialized: bool,
     pub(crate) visual_rows: VisualRowMap,
@@ -135,8 +146,9 @@ impl EditorRuntime {
         Self {
             highlighter,
             syntax_gen: 1,
-            lex_states: Vec::new(),
-            lex_valid_through: 0,
+            lex_checkpoints: Vec::new(),
+            lex_valid_checkpoint: 0,
+            lex_cursor: (0, LexState(0)),
             last_doc_revision: 0,
             doc_initialized: false,
             visual_rows: VisualRowMap::default(),
@@ -181,7 +193,8 @@ impl EditorRuntime {
     pub(crate) fn set_highlighter(&mut self, highlighter: EditorHighlighter) {
         self.highlighter = highlighter;
         self.syntax_gen = self.syntax_gen.saturating_add(1);
-        self.lex_valid_through = 0;
+        self.lex_valid_checkpoint = 0;
+        self.lex_cursor = (0, LexState(0));
         self.line_cache.invalidate_all();
     }
 
@@ -200,9 +213,11 @@ impl EditorRuntime {
         if !self.doc_initialized {
             self.doc_initialized = true;
             self.last_doc_revision = rev;
-            self.lex_states.clear();
-            self.lex_states.resize(line_count, LexState(0));
-            self.lex_valid_through = 0;
+            self.lex_checkpoints.clear();
+            self.lex_checkpoints
+                .resize(lex_checkpoint_count(line_count), LexState(0));
+            self.lex_valid_checkpoint = 0;
+            self.lex_cursor = (0, LexState(0));
             doc.read(|slice| {
                 self.highlighter.on_edits(slice, None);
                 self.selections.clamp_to_doc(slice);
@@ -219,9 +234,11 @@ impl EditorRuntime {
         }
 
         if rev == self.last_doc_revision {
-            if self.lex_states.len() != line_count {
-                self.lex_states.resize(line_count, LexState(0));
-                self.lex_valid_through = self.lex_valid_through.min(line_count.saturating_sub(1));
+            let need = lex_checkpoint_count(line_count);
+            if self.lex_checkpoints.len() != need {
+                self.lex_checkpoints.resize(need, LexState(0));
+                self.lex_valid_checkpoint = self.lex_valid_checkpoint.min(need.saturating_sub(1));
+                self.lex_cursor = (0, LexState(0));
             }
             return;
         }
@@ -280,28 +297,17 @@ impl EditorRuntime {
                     }
                     wrap_structural |= self.visual_rows.apply_delta_structural(delta);
 
-                    if old_l.len() != new_l.len() {
-                        let start = old_l.start.min(self.lex_states.len());
-                        let end = old_l.end.min(self.lex_states.len());
-                        // Preserve `lex_states[start]` (the entry state of the first modified line)
-                        // when splicing so incremental lexing retains its valid input state.
-                        if start < end && !new_l.is_empty() {
-                            let splice_start = (start + 1).min(self.lex_states.len());
-                            self.lex_states.splice(
-                                splice_start..end,
-                                core::iter::repeat_n(LexState(0), new_l.len() - 1),
-                            );
-                        } else {
-                            self.lex_states
-                                .splice(start..end, core::iter::repeat_n(LexState(0), new_l.len()));
-                        }
+                    let dirty_cp = old_l.start / LEX_CHECKPOINT_STRIDE;
+                    self.lex_valid_checkpoint = self.lex_valid_checkpoint.min(dirty_cp);
+                    if self.lex_cursor.0 > old_l.start {
+                        self.lex_cursor = (0, LexState(0));
                     }
-                    self.lex_valid_through = self.lex_valid_through.min(old_l.start);
                 }
-                if self.lex_states.len() != line_count {
-                    self.lex_states.resize(line_count, LexState(0));
+                let need = lex_checkpoint_count(line_count);
+                if self.lex_checkpoints.len() != need {
+                    self.lex_checkpoints.resize(need, LexState(0));
                 }
-                self.lex_valid_through = self.lex_valid_through.min(line_count.saturating_sub(1));
+                self.lex_valid_checkpoint = self.lex_valid_checkpoint.min(need.saturating_sub(1));
                 self.selections.clamp_to_doc(slice);
                 clamp_diagnostics(&mut self.diagnostics, slice.len());
                 clamp_gutter_marks(&mut self.gutter_marks, line_count);
@@ -322,9 +328,11 @@ impl EditorRuntime {
                 clamp_diagnostics(&mut self.diagnostics, slice.len());
                 clamp_gutter_marks(&mut self.gutter_marks, line_count);
                 self.line_cache.invalidate_all();
-                self.lex_states.clear();
-                self.lex_states.resize(line_count, LexState(0));
-                self.lex_valid_through = 0;
+                self.lex_checkpoints.clear();
+                self.lex_checkpoints
+                    .resize(lex_checkpoint_count(line_count), LexState(0));
+                self.lex_valid_checkpoint = 0;
+                self.lex_cursor = (0, LexState(0));
                 self.max_line_width = Fixed::ZERO;
                 self.visual_rows
                     .sync_config(slice, wrap_w, space_adv, config.tab_size);
@@ -344,20 +352,16 @@ impl EditorRuntime {
         }
     }
 
-    /// Ensure `lex_states[0..=target_line]` are valid using state convergence early-stop.
-    pub(crate) fn ensure_lex_states(&mut self, doc: TextSlice<'_>, target_line: usize) {
-        let line_count = doc.line_count().max(1);
-        if self.lex_states.len() != line_count {
-            self.lex_states.resize(line_count, LexState(0));
-            self.lex_valid_through = self.lex_valid_through.min(line_count.saturating_sub(1));
-        }
-        let target = target_line.min(line_count.saturating_sub(1));
-        if self.lex_valid_through >= target {
-            return;
-        }
-        let mut l = self.lex_valid_through;
-        while l < target {
-            let state_in = self.lex_states[l];
+    /// Advance lexer state across `from_line..to_line`, updating any 64-line checkpoints crossed.
+    fn advance_lex_range(
+        &mut self,
+        doc: TextSlice<'_>,
+        from_line: usize,
+        to_line: usize,
+        mut state: LexState,
+    ) -> LexState {
+        let mut l = from_line;
+        while l < to_line {
             self.line_scratch.clear();
             if let Some(range) = doc.line_range(l) {
                 for ch in doc.slice(range).chunks() {
@@ -366,20 +370,70 @@ impl EditorRuntime {
             }
             let text = strip_line_ending(&self.line_scratch);
             self.span_scratch.clear();
-            let state_out =
-                self.highlighter
-                    .highlight_line(l, text, state_in, &mut self.span_scratch);
-            let next_line = l + 1;
-            if next_line < line_count {
-                let changed = self.lex_states[next_line] != state_out;
-                self.lex_states[next_line] = state_out;
-                if changed {
-                    self.line_cache.invalidate_from_line(next_line);
+            state = self
+                .highlighter
+                .highlight_line(l, text, state, &mut self.span_scratch);
+            l += 1;
+            if l % LEX_CHECKPOINT_STRIDE == 0 {
+                let cp = l / LEX_CHECKPOINT_STRIDE;
+                if cp < self.lex_checkpoints.len() {
+                    let changed = self.lex_checkpoints[cp] != state;
+                    self.lex_checkpoints[cp] = state;
+                    if changed {
+                        self.line_cache.invalidate_from_line(l);
+                    }
+                    if cp > self.lex_valid_checkpoint {
+                        self.lex_valid_checkpoint = cp;
+                    }
                 }
             }
-            l += 1;
         }
-        self.lex_valid_through = target;
+        state
+    }
+
+    /// Resolve exact lexer entry [`LexState`] for `line_index` using 64-line checkpoints and
+    /// the 1-line rolling cursor (0 extra re-lexing during sequential viewport painting).
+    pub(crate) fn lex_state_for_line(&mut self, doc: TextSlice<'_>, line_index: usize) -> LexState {
+        if line_index == 0 {
+            return LexState(0);
+        }
+        let line_count = doc.line_count().max(1);
+        let need = lex_checkpoint_count(line_count);
+        if self.lex_checkpoints.len() != need {
+            self.lex_checkpoints.resize(need, LexState(0));
+            self.lex_valid_checkpoint = self.lex_valid_checkpoint.min(need.saturating_sub(1));
+            self.lex_cursor = (0, LexState(0));
+        }
+        let target = line_index.min(line_count.saturating_sub(1));
+        let target_cp = target / LEX_CHECKPOINT_STRIDE;
+
+        // Fast path: sequential viewport painting or repeated edit on the same line.
+        if self.lex_cursor.0 == target && self.lex_valid_checkpoint >= target_cp {
+            return self.lex_cursor.1;
+        }
+
+        // Advance checkpoints up to `target_cp` if needed.
+        if self.lex_valid_checkpoint < target_cp {
+            let start_cp = self.lex_valid_checkpoint;
+            let start_line = start_cp * LEX_CHECKPOINT_STRIDE;
+            let start_state = self.lex_checkpoints[start_cp];
+            let end_line = target_cp * LEX_CHECKPOINT_STRIDE;
+            let end_state = self.advance_lex_range(doc, start_line, end_line, start_state);
+            self.lex_valid_checkpoint = target_cp;
+            self.lex_cursor = (end_line, end_state);
+        }
+
+        // Step at most `0..63` lines inside `target_cp`'s block (reusing rolling cursor if closer).
+        let block_start = target_cp * LEX_CHECKPOINT_STRIDE;
+        let (from_line, from_state) =
+            if self.lex_cursor.0 >= block_start && self.lex_cursor.0 <= target {
+                self.lex_cursor
+            } else {
+                (block_start, self.lex_checkpoints[target_cp])
+            };
+        let state = self.advance_lex_range(doc, from_line, target, from_state);
+        self.lex_cursor = (target, state);
+        state
     }
 
     /// Compute pinned left gutter width in logical units from `line_count` and gutter cell step.
@@ -427,8 +481,7 @@ impl EditorRuntime {
         config: &CodeEditorConfig,
         wrap_width: Option<Fixed>,
     ) -> &CachedLine {
-        self.ensure_lex_states(doc, line_index);
-        let state_in = self.lex_states.get(line_index).copied().unwrap_or_default();
+        let state_in = self.lex_state_for_line(doc, line_index);
         let line = match &self.highlighter {
             EditorHighlighter::Builtin(lang) => self.line_cache.get_or_shape(
                 doc,
@@ -468,14 +521,18 @@ impl EditorRuntime {
             }
         }
         let next_line = line_index + 1;
-        if next_line < self.lex_states.len() {
-            if self.lex_states[next_line] != lex_out {
-                self.lex_states[next_line] = lex_out;
-                self.lex_valid_through = self.lex_valid_through.min(next_line);
-                self.line_cache.invalidate_from_line(next_line);
-            }
-            if self.lex_valid_through == line_index {
-                self.lex_valid_through = next_line;
+        self.lex_cursor = (next_line, lex_out);
+        if next_line % LEX_CHECKPOINT_STRIDE == 0 {
+            let next_cp = next_line / LEX_CHECKPOINT_STRIDE;
+            if next_cp < self.lex_checkpoints.len() {
+                if self.lex_checkpoints[next_cp] != lex_out {
+                    self.lex_checkpoints[next_cp] = lex_out;
+                    self.lex_valid_checkpoint = self.lex_valid_checkpoint.min(next_cp);
+                    self.line_cache.invalidate_from_line(next_line);
+                }
+                if self.lex_valid_checkpoint + 1 == next_cp {
+                    self.lex_valid_checkpoint = next_cp;
+                }
             }
         }
         if self.visual_rows.set_line_rows(line_index, vis_rows)
