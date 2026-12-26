@@ -1176,12 +1176,7 @@ fn safe_area_signal_and_root_builder_safe_area_propagate_surface_inset_changes()
     }
     impl Surface for DynamicInsetSurface {
         fn display_info(&self) -> DisplayInfo {
-            DisplayInfo {
-                width: 64,
-                height: 64,
-                scale: Fixed::ONE,
-                format: ColorFormat::RGBA8888,
-            }
+            DisplayInfo::new(64, 64, Fixed::ONE, ColorFormat::RGBA8888)
         }
         fn safe_area_insets(&self) -> SafeAreaInsets {
             self.insets.get()

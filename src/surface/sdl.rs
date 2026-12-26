@@ -623,12 +623,12 @@ impl Surface for SdlSurface {
         )
     }
     fn display_info(&self) -> DisplayInfo {
-        DisplayInfo {
-            width: self.resolved.logical_width,
-            height: self.resolved.logical_height,
-            scale: self.resolved.scale,
-            format: ColorFormat::RGBA8888,
-        }
+        DisplayInfo::new(
+            self.resolved.logical_width,
+            self.resolved.logical_height,
+            self.resolved.scale,
+            ColorFormat::RGBA8888,
+        )
     }
 
     fn physical_size(&self) -> (u32, u32) {

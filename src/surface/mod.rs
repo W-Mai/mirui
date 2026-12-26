@@ -57,6 +57,8 @@ pub mod softbuffer;
 ))]
 mod text_input_range;
 pub mod transport;
+#[cfg(feature = "tui")]
+pub mod tui;
 #[cfg(all(
     test,
     any(
@@ -122,6 +124,15 @@ pub use builder::{PresentationOptions, PresentationSurfaceBuilder};
 pub use scale::{
     PresentFilter, ResolvedPresentation, ScalePolicy, VirtualFit, resolve_presentation,
 };
+#[cfg(feature = "crossterm")]
+pub use tui::crossterm_surface::{CrosstermSurface, CrosstermSurfaceBuilder};
+#[cfg(feature = "tui")]
+pub use tui::memory::{MemoryTuiSurface, MemoryTuiSurfaceBuilder, NoTuiFlush, TuiFlushHandler};
+#[cfg(feature = "tui")]
+pub use tui::{
+    AmbiguousWidth, Cell, CellGrid, CellMetrics, ResolvedTuiColor, TuiColor, TuiFallback,
+    TuiGraphics, TuiOptions, TuiSurfaceBuilder, TuiViewport,
+};
 
 mod size_control;
 pub use size_control::{
@@ -146,10 +157,15 @@ pub(crate) use window_mode::{apply_sdl_window_mode, sdl_window_mode};
 /// Display information reported by a backend. `width` / `height` are in
 /// **logical pixels** — the units user code writes `Dimension::px(…)` in.
 /// Physical framebuffer size is `Surface::physical_size()`.
+///
+/// `pixel_aspect` is the physical width-to-height ratio of one logical unit
+/// (`Fixed::ONE` on square-pixel GUI displays; e.g. `~0.5` on `1×1` cell-native
+/// terminal surfaces where each character cell is roughly twice as tall as it is wide).
 pub struct DisplayInfo {
     pub width: u16,
     pub height: u16,
     pub scale: Fixed,
+    pub pixel_aspect: Fixed,
     pub format: crate::render::texture::ColorFormat,
 }
 
@@ -291,6 +307,41 @@ pub(crate) fn record_input_device(world: &mut crate::ecs::World, modality: Input
 }
 
 impl DisplayInfo {
+    /// Construct display info for a standard square-pixel display (`pixel_aspect = 1.0`).
+    #[inline]
+    pub const fn new(
+        width: u16,
+        height: u16,
+        scale: Fixed,
+        format: crate::render::texture::ColorFormat,
+    ) -> Self {
+        Self {
+            width,
+            height,
+            scale,
+            pixel_aspect: Fixed::ONE,
+            format,
+        }
+    }
+
+    /// Override the physical width-to-height ratio of one logical unit.
+    #[inline]
+    #[must_use]
+    pub const fn with_pixel_aspect(mut self, pixel_aspect: Fixed) -> Self {
+        self.pixel_aspect = pixel_aspect;
+        self
+    }
+
+    /// Positive logical pixel aspect ratio (`width / height`), falling back to `1.0` if non-positive.
+    #[inline]
+    pub const fn effective_pixel_aspect(&self) -> Fixed {
+        if self.pixel_aspect.to_bits() > 0 {
+            self.pixel_aspect
+        } else {
+            Fixed::ONE
+        }
+    }
+
     #[inline]
     pub fn viewport(&self) -> Viewport {
         let phys_w = saturating_u16((Fixed::from(self.width) * self.scale).to_int());
@@ -615,12 +666,7 @@ impl SurfaceMeta {
     #[inline]
     pub(crate) fn display_info(&self) -> DisplayInfo {
         let (lw, lh) = logical_from_physical(self.width, self.height, self.scale);
-        DisplayInfo {
-            width: lw,
-            height: lh,
-            scale: self.scale,
-            format: self.format,
-        }
+        DisplayInfo::new(lw, lh, self.scale, self.format)
     }
 
     #[inline]

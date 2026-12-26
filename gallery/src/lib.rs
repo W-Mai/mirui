@@ -440,6 +440,7 @@ pub use backend::{assemble_app, configured_factory, grab_canvas, grab_canvas_by_
     not(feature = "sdl"),
     not(feature = "linux-fb"),
     not(feature = "linux-drm"),
+    not(feature = "crossterm"),
     not(all(feature = "web-canvas", target_arch = "wasm32")),
 ))]
 mod backend {
@@ -664,6 +665,44 @@ mod backend {
             builder = builder.mode(mw, mh);
         }
         let backend = builder.open().expect("open DRM card");
+        make(backend).build()
+    }
+}
+
+#[cfg(all(
+    feature = "crossterm",
+    not(feature = "wgpu"),
+    not(feature = "sdl-gpu"),
+    not(feature = "sdl"),
+    not(all(feature = "linux-fb", target_os = "linux")),
+    not(all(feature = "linux-drm", target_os = "linux")),
+    not(all(feature = "web-canvas", target_arch = "wasm32")),
+))]
+mod backend {
+    use super::*;
+    use mirui::render::tui::TuiRendererFactory;
+    use mirui::surface::{CrosstermSurface, TuiColor, TuiGraphics, TuiSurfaceBuilder};
+
+    pub type ActiveSurface = CrosstermSurface;
+    pub type ActiveFactory = TuiRendererFactory;
+
+    pub fn build_app<M: mirui::app::ResolveFonts>(
+        _title: &str,
+        _w: u16,
+        _h: u16,
+        make: impl FnOnce(
+            ActiveSurface,
+        )
+            -> mirui::app::AppBuilder<ActiveSurface, mirui::app::UseDefaultRenderer, M>,
+    ) -> App<ActiveSurface, ActiveFactory> {
+        let backend = CrosstermSurface::builder()
+            .color(TuiColor::Auto)
+            .graphics(TuiGraphics::HalfBlock)
+            .kitty_keyboard(true)
+            .mouse(true)
+            .ctrl_c_quits(true)
+            .open()
+            .expect("open terminal via CrosstermSurface");
         make(backend).build()
     }
 }

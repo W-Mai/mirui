@@ -149,6 +149,73 @@ fn cmd_linux_fb_check() -> Result {
     ])
 }
 
+fn cmd_tui_check() -> Result {
+    cargo(&[
+        "clippy",
+        "--no-deps",
+        "--no-default-features",
+        "--features",
+        "tui",
+        "--lib",
+        "--",
+        "-D",
+        "warnings",
+    ])?;
+    cargo(&[
+        "clippy",
+        "--no-deps",
+        "--no-default-features",
+        "--features",
+        "crossterm",
+        "--lib",
+        "--",
+        "-D",
+        "warnings",
+    ])?;
+    cargo(&[
+        "check",
+        "-p",
+        "gallery",
+        "--no-default-features",
+        "--features",
+        "crossterm",
+        "--example",
+        "tui_showcase",
+    ])?;
+    cargo(&[
+        "test",
+        "--features",
+        "crossterm",
+        "--lib",
+        "--",
+        "surface::tui",
+        "render::font::terminal",
+    ])?;
+    cargo(&[
+        "test",
+        "--features",
+        "crossterm",
+        "--test",
+        "mirui_render_text",
+        "tui_backend",
+    ])?;
+    cargo(&[
+        "test",
+        "--features",
+        "crossterm",
+        "--test",
+        "mirui_events_widgets",
+        "--",
+        "crossterm_pty",
+        "border_box_layout",
+        "scrollbar_divider",
+        "list_selection_table",
+        "popover_split_pane",
+        "tree_spinner_recipes",
+        "keymap_help_em",
+    ])
+}
+
 fn cmd_wasm_build() -> Result {
     let web_dir = format!("{}/gallery/web", project_root());
     let status = Command::new("trunk")

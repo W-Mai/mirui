@@ -291,12 +291,7 @@ impl Surface for SoftbufferSurface {
 
     fn display_info(&self) -> DisplayInfo {
         let (lw, lh) = logical_from_physical(self.phys_w, self.phys_h, self.scale);
-        DisplayInfo {
-            width: lw,
-            height: lh,
-            scale: self.scale,
-            format: ColorFormat::RGBA8888,
-        }
+        DisplayInfo::new(lw, lh, self.scale, ColorFormat::RGBA8888)
     }
 
     fn physical_size(&self) -> (u32, u32) {

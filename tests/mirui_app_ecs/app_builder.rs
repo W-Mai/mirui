@@ -432,12 +432,7 @@ fn app_setters_chain_and_preludes_cover_authoring_and_backends() {
 
         impl Surface for CustomFb {
             fn display_info(&self) -> DisplayInfo {
-                DisplayInfo {
-                    width: 8,
-                    height: 8,
-                    scale: Fixed::ONE,
-                    format: ColorFormat::RGBA8888,
-                }
+                DisplayInfo::new(8, 8, Fixed::ONE, ColorFormat::RGBA8888)
             }
 
             fn flush(&mut self, _area: PhysicalRect) -> Result<(), RenderError> {
@@ -646,12 +641,7 @@ fn renderer_factory_default_fonts_and_surface_suspend_hooks() {
 
     impl Surface for HookedSurface {
         fn display_info(&self) -> DisplayInfo {
-            DisplayInfo {
-                width: 8,
-                height: 8,
-                scale: Fixed::ONE,
-                format: ColorFormat::RGBA8888,
-            }
+            DisplayInfo::new(8, 8, Fixed::ONE, ColorFormat::RGBA8888)
         }
         fn flush(&mut self, _area: PhysicalRect) -> Result<(), RenderError> {
             Ok(())

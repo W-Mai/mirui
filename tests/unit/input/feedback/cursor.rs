@@ -93,12 +93,12 @@ fn spawn_widget(world: &mut World, parent: Option<Entity>, style: Style) -> Enti
 }
 
 fn root_with_target(world: &mut World) -> Entity {
-    world.insert_resource(DisplayInfo {
-        width: 128,
-        height: 128,
-        scale: Fixed::ONE,
-        format: ColorFormat::RGBA8888,
-    });
+    world.insert_resource(DisplayInfo::new(
+        128,
+        128,
+        Fixed::ONE,
+        ColorFormat::RGBA8888,
+    ));
     world.insert_resource(InputFeedback::enabled());
     let root = spawn_widget(
         world,

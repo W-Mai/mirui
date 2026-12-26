@@ -22,7 +22,7 @@ function navigation(zh: boolean) {
   return [
     { text: zh ? '教程' : 'Tutorial', link: `${prefix}/learn/`, activeMatch: '^/(?:en|zh)/learn/(?!recipes)' },
     { text: zh ? '常用写法' : 'Patterns', link: `${prefix}/learn/recipes`, activeMatch: '^/(?:en|zh)/learn/recipes' },
-    { text: zh ? '指南' : 'Guides', link: `${prefix}/#guides`, activeMatch: '^/(?:en|zh)/(?!.*learn/)(?:quickstart|state-management|composition|model-collections|events|widgets|widget-events|effects-3d|vector-drawing|navigation|scrolling|theming-i18n|typography|text-editing|clipboard|resources|mirx-media|dynamic-modules|sprite-stack|audio|shared-textures|persistence|porting|surface-sizing|backend-targets|backend-fallback|timing-diagnostics|tuning|testing|test-architecture|logging-features|ci)(?:/|\\b)' },
+    { text: zh ? '指南' : 'Guides', link: `${prefix}/#guides`, activeMatch: '^/(?:en|zh)/(?!.*learn/)(?:quickstart|state-management|composition|model-collections|events|widgets|widget-events|effects-3d|vector-drawing|navigation|scrolling|theming-i18n|typography|text-editing|clipboard|resources|mirx-media|dynamic-modules|sprite-stack|audio|shared-textures|persistence|porting|surface-sizing|backend-targets|backend-fallback|tui-backend|timing-diagnostics|tuning|testing|test-architecture|logging-features|ci)(?:/|\\b)' },
     { text: 'Playground', link: '/playground/', activeMatch: '^/playground/' },
     { text: 'Gallery', link: 'https://mirui.rs/' },
     { text: 'API', link: api },
@@ -82,6 +82,7 @@ const sidebar = [
       { text: 'Surface sizing', link: '/en/surface-sizing' },
       { text: 'Backend targets', link: '/en/backend-targets' },
       { text: 'Backend fallback', link: '/en/backend-fallback' },
+      { text: 'Terminal (TUI) backend', link: '/en/tui-backend' },
       { text: 'Timing diagnostics', link: '/en/timing-diagnostics' },
       {
         text: 'Performance tuning',
@@ -202,6 +203,7 @@ export default defineConfig({
               { text: '逻辑视口与缩放比', link: '/zh/surface-sizing' },
               { text: '各平台后端实现', link: '/zh/backend-targets' },
               { text: '混合后端与软件回退', link: '/zh/backend-fallback' },
+              { text: '终端（TUI）后端', link: '/zh/tui-backend' },
               { text: '帧耗时剖析与追踪', link: '/zh/timing-diagnostics' },
               {
                 text: '性能调优',

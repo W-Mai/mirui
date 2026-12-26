@@ -72,11 +72,14 @@ cx.children(Row::build(), |cx| {
 
 | 控件 | 常用属性 / 组件 | 说明 |
 | --- | --- | --- |
-| **`Text`** | `text`、`capacity`、`font_size`、`text_color`、`text_align`、`overflow`、`max_lines`、`paragraph` | 双向段落整形、省略号截断、CJK 字体回退以及 `TextPath` 曲线排字（详见 [字体栈与曲线排字](typography.md)）。 |
+| **`Text`** | `text`、`capacity`、`spans`、`font_size`、`text_color`、`text_align`、`overflow`、`max_lines`、`paragraph` | 双向段落整形、行内富样式 `TextSpan`、省略号截断、CJK 字体回退以及 `TextPath` 曲线排字（详见 [字体栈与曲线排字](typography.md)）。 |
 | **`Icon`** | `path`、`frame` / `size`、`color`、`viewbox`、`scale` | 绘制期直接通过变换矩阵缩放编译期 `path!` 图标，零逐帧分配（详见 [矢量绘制、渐变着色与图标](vector-drawing.md)）。 |
-| **`Image`** | `ImageSource`（纹理标识、矢量 `Path` 或 `Handle<Texture>`）、`composite`、`radius` | 纹理拉伸到控件矩形，支持圆角裁剪（详见 [MIRX 媒体资产与编解码](mirx-media.md)）。 |
+| **`Image`** | `ImageSource`（纹理标识、矢量 `Path` 或 `Handle<Texture>`）、`composite`、`radius` | 纹理拉伸到控件矩形，支持圆角裁剪及终端 Kitty Graphics / Sixel 图像协议直通（详见 [MIRX 媒体资产与编解码](mirx-media.md)）。 |
 | **`ProgressBar`** | `value: Fixed`（`0..=1`）、`border_radius`、`frame`、主题配色 | 线性进度指示条，支持绑定状态或补间动画驱动。 |
-| **`Canvas`** | `clear`、`fill_rect`、`fill_rounded_rect`、`stroke_rect`、`fill_circle`、`stroke_circle`、`line`、`arc` | 保留式 `#![no_std]` 2D 绘图画布，自动裁剪到控件边界并遵循 `WidgetTransform`；通过 `clear()` 复用内部操作缓冲实现稳态零分配，原生 Rust 与 `mirvm` 动态模块使用同一套 API。 |
+| **`Divider`** | `orientation`、`label`、`color`、`thickness` | 水平或垂直分割线，支持居中标签；在终端网格中自动与相邻边框融合为 `├┤┬┴┼` 连接符。 |
+| **`Spinner`** | `active`、`color`、`track_color`、`thickness`、`frames`、`interval_ms` | 由 `MonoClock` 驱动的活动指示器：像素后端绘制旋转弧线，终端网格渲染盲文/ASCII 帧动画。 |
+| **`HelpBar`** | `hints`、`max_items`、`separator`、`key_color`、`label_color` | 紧凑快捷键提示条，自动读取 `KeymapPlugin` 当前作用域及多键和弦前缀下的生效绑定，并可追加静态 `HelpHint`。 |
+| **`Canvas`** | `clear`、`view_box`、`fit`、`fill_rect`、`fill_rounded_rect`、`stroke_rect`、`fill_circle`、`stroke_circle`、`line`、`arc` | 保留式 `#![no_std]` 2D 绘图画布，支持等比 `view_box` 缩放、自动裁剪到控件边界并遵循 `WidgetTransform`；通过 `clear()` 复用内部操作缓冲实现稳态零分配，原生 Rust、TUI 子像素渲染与 `mirvm` 动态模块使用同一套 API。 |
 
 ```rust,ignore
 use mirui::prelude::*;
@@ -144,5 +147,18 @@ ui! {
 | **`NavigationStack`** | 由 `NavigationPath` 驱动的入栈/出栈式页面导航与 `PageTransition` 转场动画。 | [页面导航与物理动效](navigation.md) |
 | **`PageView`** | 支持横向滑动吸附物理效果的分页视口。 | [页面导航与物理动效](navigation.md) |
 | **`LazyList`** | 基于 `ListItems` / `ListItem` 的窗口化虚拟列表，仅实例化当前可见行；列表自身即滚动视口。 | [有界列表与键值复用](model-collections.md) |
+| **`ListSelection`** | 挂载于 `LazyList` 或 `Table` 的单选/多选光标与选区能力（`ListKey`、`ListActiveChanged`、`ListSelectionChanged`、`ListActivated`），内置键盘导航、自动滚动与双击激活。 | [有界列表与键值复用](model-collections.md) |
+| **`Table`** | 虚拟化多列数据表格（`TableColumn`、`ColumnWidth::{Px, Percent, Fill}`、固定可排序表头 `SortChanged`、水平滚同步与 `CreateRow` 行复用）。 | [有界列表与键值复用](model-collections.md) |
+| **`TreeProjection`、`TreeGuides` 与 `TreeNavigation`** | 构建在 `LazyList` + `ListSelection` 之上的扁平可见行树适配层，自动绘制 GUI 缩进引导线或 TUI `├─`/`└─`/`│` 连接符，并支持左右键展开/收起/跳转父节点。 | [有界列表与键值复用](model-collections.md) |
+
+## 浮层、分栏、滚动条与高阶组合 {#overlays-panes-recipes}
+
+| 组件 / 工具 | 用途 |
+| --- | --- |
+| **`Scrollbar`** | 可动态挂载的纵/横向滚动条（`ScrollbarPlacement::{Reserve, Overlay}`、`ScrollbarVisibility::{Auto, Always, Hidden}`），支持拖拽滑块、轨道跳转及基于 `Scrollbar::geometry()` 的 `PaintPhase::AfterChildren` 自定义绘制。 |
+| **`SplitPane`** | 水平或垂直双栏可调分栏容器（`ratio`、`min_first`、`min_second`、`handle_size`），支持拖拽调节、双击复位、键盘步进，以及一侧 `Hidden` 时自动折叠。 |
+| **`Popover`** | 跨层锚定浮层（`AnchorTarget::{Entity, Caret, Point}`、12 方位 `Placement`、视口边缘自动翻转裁剪、滚动/裁剪联动追踪、`DismissPolicy` 与 `PopoverDismissed`）。 |
+| **`KeymapPlugin`** | 安装在 App 兜底键盘通道的作用域多键和弦识别插件（`KeyStroke`、`KeyChord`、`KeyBinding`、`KeymapTriggered`，支持前缀遮蔽精确绑定的超时与失配回退）。 |
+| **`PickerFilter` 与 `ToastQueue`** | 稳态零堆抖动的 `no_std + alloc` 模糊子序列筛选器（适配 `LazyList` 命令面板）及由 `MonoClock` 驱动的有界提示队列（`ToastTone::{Info, Success, Warning, Error}`）。 |
 
 如需从零封装带强类型事件与自定义 `#[view]` 绘制逻辑的新控件，请参考 [自定义控件与绘制](widget-events.md)。

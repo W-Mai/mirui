@@ -24,5 +24,8 @@ pub mod sdl_gpu;
 #[cfg(all(feature = "web-canvas", target_arch = "wasm32"))]
 pub mod web_canvas;
 
+#[cfg(feature = "tui")]
+pub mod tui;
+
 #[cfg(feature = "wgpu")]
 pub mod wgpu;

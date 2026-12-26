@@ -176,12 +176,7 @@ impl InspectCaches for BoardSurface {}
 
 impl Surface for BoardSurface {
     fn display_info(&self) -> DisplayInfo {
-        DisplayInfo {
-            width: PHYS_W,
-            height: PHYS_H,
-            scale: Fixed::ONE,
-            format: ColorFormat::RGB565Swapped,
-        }
+        DisplayInfo::new(PHYS_W, PHYS_H, Fixed::ONE, ColorFormat::RGB565Swapped)
     }
 
     fn physical_size(&self) -> (u32, u32) {
@@ -296,12 +291,7 @@ impl InspectCaches for DoubleBufferedSurface {}
 
 impl Surface for DoubleBufferedSurface {
     fn display_info(&self) -> DisplayInfo {
-        DisplayInfo {
-            width: W,
-            height: H,
-            scale: Fixed::ONE,
-            format: ColorFormat::RGB565,
-        }
+        DisplayInfo::new(W, H, Fixed::ONE, ColorFormat::RGB565)
     }
 
     fn flush(&mut self, _area: PhysicalRect) -> Result<(), RenderError> {

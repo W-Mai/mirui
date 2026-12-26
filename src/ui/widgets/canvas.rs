@@ -391,7 +391,12 @@ impl<
 }
 
 #[crate::view(component = Canvas, name = "Canvas", priority = 50)]
-fn canvas_render(canvas: component!(), theme: res!(crate::ui::Theme), paint: paint!()) {
+fn canvas_render(
+    canvas: component!(),
+    theme: res!(crate::ui::Theme),
+    display: res!(optional crate::surface::DisplayInfo),
+    paint: paint!(),
+) {
     if canvas.ops.is_empty() {
         return;
     }
@@ -406,7 +411,10 @@ fn canvas_render(canvas: component!(), theme: res!(crate::ui::Theme), paint: pai
     };
     let (ox, oy, uniform_scale, transform) = if canvas.view_box.is_active() {
         let (vw, vh) = (canvas.view_box.width, canvas.view_box.height);
-        let aspect = Fixed::ONE;
+        let aspect = display.as_deref().map_or(
+            Fixed::ONE,
+            crate::surface::DisplayInfo::effective_pixel_aspect,
+        );
         let vw_f = vw.to_f32();
         let vh_f = vh.to_f32();
         let aspect_f = aspect.to_f32();

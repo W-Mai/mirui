@@ -545,8 +545,7 @@ pub(crate) fn potential_extra_targets(world: &World, entity: Entity) -> usize {
 
 #[inline]
 fn pixel_aspect_from(display: Option<&DisplayInfo>) -> Fixed {
-    let _ = display;
-    Fixed::ONE
+    display.map_or(Fixed::ONE, DisplayInfo::effective_pixel_aspect)
 }
 
 fn potential_extra_targets_impl(world: &World, entity: Entity) -> usize {

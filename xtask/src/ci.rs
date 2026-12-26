@@ -61,6 +61,10 @@ const CHECKS: &[Check] = &[
         run: super::cmd_linux_fb_check,
     },
     Check {
+        name: "tui-check",
+        run: super::cmd_tui_check,
+    },
+    Check {
         name: "tests-std",
         run: || test_suite(false, false),
     },

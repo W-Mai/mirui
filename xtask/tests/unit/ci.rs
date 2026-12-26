@@ -134,7 +134,9 @@ fn workflow_groups_cover_every_registered_check_once() {
                     assert!(components.contains("rustfmt"));
                     assert_eq!(group["tool"], "format");
                 }
-                "host-clippy" | "riscv-check" => assert!(components.contains("clippy")),
+                "host-clippy" | "riscv-check" | "tui-check" => {
+                    assert!(components.contains("clippy"))
+                }
                 "cha-policy" | "cha-analysis" => assert_eq!(group["tool"], "cha"),
                 _ => {}
             }

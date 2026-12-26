@@ -25,3 +25,5 @@ mod text_paragraph_controls;
 mod text_path_api;
 mod theme_swap_visual;
 mod theme_tests;
+#[cfg(feature = "tui")]
+mod tui_backend;

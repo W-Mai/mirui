@@ -18,12 +18,7 @@ struct SpySurface {
 
 impl Surface for SpySurface {
     fn display_info(&self) -> DisplayInfo {
-        DisplayInfo {
-            width: 100,
-            height: 80,
-            scale: Fixed::from_int(2),
-            format: ColorFormat::RGBA8888,
-        }
+        DisplayInfo::new(100, 80, Fixed::from_int(2), ColorFormat::RGBA8888)
     }
 
     fn safe_area_insets(&self) -> SafeAreaInsets {

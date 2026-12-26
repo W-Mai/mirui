@@ -44,8 +44,11 @@ fn world_has_transforms(world: &World) -> bool {
     >())
 }
 
-pub(crate) fn display_pixel_aspect(_world: &World) -> Fixed {
-    Fixed::ONE
+pub(crate) fn display_pixel_aspect(world: &World) -> Fixed {
+    world.resource::<crate::surface::DisplayInfo>().map_or(
+        Fixed::ONE,
+        crate::surface::DisplayInfo::effective_pixel_aspect,
+    )
 }
 
 pub(crate) fn resolve_inherited_line_height(world: &World, entity: Entity, style: &Style) -> Fixed {

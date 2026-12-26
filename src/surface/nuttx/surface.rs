@@ -193,12 +193,7 @@ impl Surface for NuttxFbSurface {
     fn display_info(&self) -> DisplayInfo {
         let (width, height) =
             crate::surface::logical_from_physical(self.width, self.height, self.scale);
-        DisplayInfo {
-            width,
-            height,
-            scale: self.scale,
-            format: self.fb.format,
-        }
+        DisplayInfo::new(width, height, self.scale, self.fb.format)
     }
 
     fn physical_size(&self) -> (u32, u32) {

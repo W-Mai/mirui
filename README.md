@@ -111,6 +111,7 @@ fn build_root() {
 | **Desktop** | macOS, Linux, Windows | `sdl`, `sdl-gpu`, `wgpu` |
 | **Mobile** | Android, iOS | `wgpu`, `wgpu-android`, or software rasterizer |
 | **Browser** | WebAssembly | `web-canvas` (+ `web-audio`) |
+| **Terminal (TUI)** | macOS, Linux, Windows TTY & Headless | `crossterm` / `tui` |
 
 See [`docs/en/quickstart.md`](docs/en/quickstart.md) for mobile, ESP32-C3, and multi-target workspace setup, and [`docs/en/backend-targets.md`](docs/en/backend-targets.md) for backend details.
 
@@ -527,6 +528,7 @@ Default features are `["quad-aa", "log-stderr"]`. Bare-metal MCU targets should 
 | `web-canvas` | WebAssembly HTML Canvas backend |
 | `linux-fb` / `linux-drm` | Headless Linux framebuffer / KMS-DRM with `evdev` input |
 | `nuttx` | NuttX RTOS framebuffer and syslog backend |
+| `tui` / `crossterm` | Headless cell-grid TUI core (`MemoryTuiSurface`) / live terminal backend (`CrosstermSurface`) |
 | `audio` / `sdl-audio` / `web-audio` | Integer PCM mixer, static scores, and SDL/Web Audio sinks |
 | `persistence` | `serde` + `postcard` state persistence |
 | `sync` | Thread-safe textures, pixel guards, byte sources, and cache handles |
@@ -545,7 +547,7 @@ Default features are `["quad-aa", "log-stderr"]`. Bare-metal MCU targets should 
 | **State & Events** | [State Management](docs/en/state-management.md) · [Model Collections](docs/en/model-collections.md) · [Events](docs/en/events.md) · [Widget Events](docs/en/widget-events.md) · [Resources](docs/en/resources.md) · [Persistence](docs/en/persistence.md) |
 | **UI, Effects & Text** | [Effects, Blur & 3D](docs/en/effects-3d.md) · [Vector Drawing & Icons](docs/en/vector-drawing.md) · [Theming & I18n](docs/en/theming-i18n.md) · [Typography & Text Paths](docs/en/typography.md) · [Text Editing](docs/en/text-editing.md) · [Scrolling](docs/en/scrolling.md) · [Navigation](docs/en/navigation.md) · [Clipboard](docs/en/clipboard.md) |
 | **Media & Extensions** | [MIRX Media Assets](docs/en/mirx-media.md) · [Dynamic Modules (`mirvm` & `mircc`)](docs/en/dynamic-modules.md) · [2.5D Sprite Stack](docs/en/sprite-stack.md) · [Audio & PCM Mixing](docs/en/audio.md) · [Shared Textures](docs/en/shared-textures.md) |
-| **Backends & Tooling** | [Backend Targets](docs/en/backend-targets.md) · [Backend Fallback](docs/en/backend-fallback.md) · [Porting](docs/en/porting.md) · [Timing Diagnostics](docs/en/timing-diagnostics.md) · [Headless Testing](docs/en/testing.md) · [Logging & Features](docs/en/logging-features.md) |
+| **Backends & Tooling** | [Backend Targets](docs/en/backend-targets.md) · [Backend Fallback](docs/en/backend-fallback.md) · [Terminal (TUI) Backend](docs/en/tui-backend.md) · [Porting](docs/en/porting.md) · [Timing Diagnostics](docs/en/timing-diagnostics.md) · [Headless Testing](docs/en/testing.md) · [Logging & Features](docs/en/logging-features.md) |
 | **Contributing** | [CI & Verification Guide](docs/en/ci.md) |
 
 ---

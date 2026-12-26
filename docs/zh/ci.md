@@ -15,7 +15,7 @@ cargo xtask ci cha-policy cha-analysis
 cargo xtask ci tests-std
 cargo xtask ci contracts-std
 cargo xtask ci host-clippy examples
-cargo xtask ci wasm-check riscv-check linux-fb-check
+cargo xtask ci wasm-check riscv-check linux-fb-check tui-check
 ```
 
 检查项名称在执行前会先行校验：未知或重复的名称会直接报错终止，绝不会静默回退到其他检查项。每项检查都会输出墙钟耗时（包含子进程执行与系统调度耗时）。
@@ -37,7 +37,7 @@ GitHub Actions 从 `.github/ci-matrix.json` 读取检查分组，并在独立运
 | **运行时测试集 (`std` & `linux-fb`)** | `tests-std`, `tests-linux-fb` | 在标准配置与 Linux 帧缓冲配置下分别运行库/二进制单元测试、自动发现的运行时集成测试与文档测试 |
 | **编译器契约测试 (`std` & `linux-fb`)** | `contracts-std`, `contracts-linux-fb` | 在锁定 `rustc 1.97.0` 工具链下运行 `[package.metadata.ci].contract-tests` 声明的 `trybuild` 编译失败 `.stderr` 快照与外部可见性契约 |
 | **宿主 Lint、Release 与体积门禁** | `host-clippy`, `examples`, `build`, `size` | 宿主零警告 Clippy 检查、Gallery 与示例编译、Release 优化构建与产物体积检查 |
-| **跨平台与裸机交叉目标** | `wasm-check`, `riscv-check`, `linux-fb-check` | 校验 `wasm32-unknown-unknown`、裸机 `riscv32imc-unknown-none-elf`（`no_std + alloc`）与 Linux `fbdev`/`evdev` 目标 |
+| **跨平台与裸机交叉目标** | `wasm-check`, `riscv-check`, `linux-fb-check`, `tui-check` | 校验 `wasm32-unknown-unknown`、裸机 `riscv32imc-unknown-none-elf`（`no_std + alloc`）、Linux `fbdev`/`evdev` 与 `tui`/`crossterm` 终端目标 |
 
 ### 集成测试自动发现与渲染器单测 {#test-discovery-and-renderer-unit-suites}
 

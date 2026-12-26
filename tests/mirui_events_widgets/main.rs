@@ -3,6 +3,8 @@ mirui_test_support::install_tracking_allocator!();
 mod border_box_layout;
 mod clipboard_authoring;
 mod constrained_input;
+#[cfg(all(unix, feature = "crossterm"))]
+mod crossterm_pty;
 mod event_authoring;
 mod event_callback_authoring;
 mod event_tests;

@@ -447,6 +447,7 @@ fn image_render(
     img: component!(),
     manager: res!(optional ResourceManager<Texture<'static>>),
     theme: res!(crate::ui::Theme),
+    display: res!(optional crate::surface::DisplayInfo),
     paint: paint!(),
 ) {
     crate::core::perf::perf_detail_span!("image.render", {
@@ -455,7 +456,10 @@ fn image_render(
             return;
         }
         if let ImageSource::Vector(path) = &img.src {
-            let aspect = Fixed::ONE;
+            let aspect = display.as_deref().map_or(
+                Fixed::ONE,
+                crate::surface::DisplayInfo::effective_pixel_aspect,
+            );
             let vis_size = rect.w.min(rect.h / aspect) * img.scale;
             let Some(transform) =
                 vector_transform(&rect, img.viewbox, vis_size, aspect, paint.transform())

@@ -108,12 +108,7 @@ fn hiding_invalidates_painted_descendants_outside_the_root_rect() {
 #[test]
 fn hiding_inside_a_scroll_area_covers_shifted_old_pixels() {
     let mut world = World::new();
-    world.insert_resource(DisplayInfo {
-        width: 80,
-        height: 40,
-        scale: Fixed::ONE,
-        format: ColorFormat::RGBA8888,
-    });
+    world.insert_resource(DisplayInfo::new(80, 40, Fixed::ONE, ColorFormat::RGBA8888));
     let parent = world.spawn_empty();
     let root = world.spawn_empty();
     world.insert(parent, Children(alloc::vec![root]));

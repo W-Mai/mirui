@@ -623,12 +623,12 @@ impl Surface for WebCanvasSurface {
         self.backbuffer.observe(geometry, reset);
         self.safe_area
             .sync_if_changed(&self.canvas, reset, resolved);
-        DisplayInfo {
-            width: resolved.logical_width,
-            height: resolved.logical_height,
-            scale: resolved.scale,
-            format: ColorFormat::RGBA8888,
-        }
+        DisplayInfo::new(
+            resolved.logical_width,
+            resolved.logical_height,
+            resolved.scale,
+            ColorFormat::RGBA8888,
+        )
     }
 
     fn safe_area_insets(&self) -> SafeAreaInsets {

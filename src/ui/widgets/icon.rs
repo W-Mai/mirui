@@ -151,6 +151,7 @@ fn icon_transform(
 fn icon_render(
     icon: component!(),
     theme: res!(crate::ui::Theme),
+    display: res!(optional crate::surface::DisplayInfo),
     fonts: res!(optional crate::render::font::FontManager),
     paint: paint!(),
 ) {
@@ -159,7 +160,10 @@ fn icon_render(
     if rect.w <= Fixed::ZERO || rect.h <= Fixed::ZERO {
         return;
     }
-    let aspect = Fixed::ONE;
+    let aspect = display.as_deref().map_or(
+        Fixed::ONE,
+        crate::surface::DisplayInfo::effective_pixel_aspect,
+    );
     let line_height = if matches!(icon.size, Dimension::Em(_)) {
         let typography = paint.typography();
         fonts

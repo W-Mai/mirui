@@ -8,12 +8,12 @@ fn third_party_hosts_keep_size_control_through_nested_surface_wrappers() {
     impl Surface for Host {
         fn display_info(&self) -> DisplayInfo {
             let (width, height) = self.0.control().state_untracked().actual;
-            DisplayInfo {
+            DisplayInfo::new(
                 width,
                 height,
-                scale: crate::types::Fixed::ONE,
-                format: crate::render::texture::ColorFormat::RGBA8888,
-            }
+                crate::types::Fixed::ONE,
+                crate::render::texture::ColorFormat::RGBA8888,
+            )
         }
         fn size_control(&mut self) -> Option<SurfaceSizeControl> {
             Some(self.0.control())

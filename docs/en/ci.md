@@ -15,7 +15,7 @@ cargo xtask ci cha-policy cha-analysis
 cargo xtask ci tests-std
 cargo xtask ci contracts-std
 cargo xtask ci host-clippy examples
-cargo xtask ci wasm-check riscv-check linux-fb-check
+cargo xtask ci wasm-check riscv-check linux-fb-check tui-check
 ```
 
 Names are validated before execution: unknown or duplicate check names fail immediately instead of silently falling back. Each check reports elapsed wall time (including subprocess execution and OS scheduling).
@@ -37,7 +37,7 @@ GitHub Actions reads `.github/ci-matrix.json` and runs up to six check groups co
 | **Runtime Suites (`std` & `linux-fb`)** | `tests-std`, `tests-linux-fb` | Workspace library & binary unit tests, auto-discovered runtime integration tests, and doctests under both standard and Linux framebuffer features |
 | **Compiler Contracts (`std` & `linux-fb`)** | `contracts-std`, `contracts-linux-fb` | Pinned `rustc 1.97.0` `trybuild` compile-fail `.stderr` diagnostics (`[package.metadata.ci].contract-tests`) and external-crate visibility contracts |
 | **Host Lint, Release & Size** | `host-clippy`, `examples`, `build`, `size` | Zero-warning host Clippy lints, Gallery/example compilation, optimized release builds, and binary footprint checks |
-| **Cross Targets** | `wasm-check`, `riscv-check`, `linux-fb-check` | Verifies `wasm32-unknown-unknown`, bare-metal `riscv32imc-unknown-none-elf` (`no_std + alloc`), and Linux `fbdev`/`evdev` targets |
+| **Cross Targets** | `wasm-check`, `riscv-check`, `linux-fb-check`, `tui-check` | Verifies `wasm32-unknown-unknown`, bare-metal `riscv32imc-unknown-none-elf` (`no_std + alloc`), Linux `fbdev`/`evdev`, and `tui`/`crossterm` terminal targets |
 
 ### Test discovery and renderer unit suites {#test-discovery-and-renderer-unit-suites}
 

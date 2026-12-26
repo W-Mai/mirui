@@ -115,6 +115,7 @@ pub struct GestureSystem {
     pub recognizer: GestureRecognizer,
     pub events: GestureEvents,
     pending: Rc<RefCell<PendingGestures>>,
+    pub(crate) cached_drag_threshold: Option<(usize, u64, crate::types::Fixed)>,
 }
 
 impl GestureSystem {
@@ -126,6 +127,7 @@ impl GestureSystem {
                 buffer: Vec::with_capacity(4),
                 next: None,
             })),
+            cached_drag_threshold: None,
         }
     }
 
@@ -143,6 +145,7 @@ impl Default for GestureSystem {
                 buffer: Vec::with_capacity(4),
                 next: None,
             })),
+            cached_drag_threshold: None,
         }
     }
 }

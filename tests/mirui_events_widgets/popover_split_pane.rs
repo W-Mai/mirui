@@ -3,7 +3,11 @@ use mirui::input::event::focus::focus_entity;
 use mirui::input::event::input::{InputEvent, KEY_ESCAPE, KeyModifiers, PhysicalKey};
 use mirui::input::event::scroll::ScrollOffset;
 use mirui::prelude::*;
+#[cfg(feature = "tui")]
+use mirui::surface::MemoryTuiSurface;
 use mirui::ui::ComputedRect;
+#[cfg(feature = "tui")]
+use mirui::ui::Hidden;
 use mirui::ui::widgets::TextEditing;
 use mirui::ui::widgets::popover::compute_placement;
 use mirui::ui::widgets::split_pane::resolve_split;
@@ -353,6 +357,194 @@ fn split_pane_resolve_is_overflow_proof_even_when_minima_exceed_viewport() {
     assert!(g3.collapsed);
     assert_eq!(g3.handle.w, Fixed::ZERO);
     assert_eq!(g3.first, area);
+}
+
+#[cfg(feature = "tui")]
+#[model]
+struct RatioLog {
+    #[observe]
+    changes: u32,
+    #[observe]
+    last_ratio_pct: i32,
+}
+
+#[cfg(feature = "tui")]
+#[model]
+impl RatioLog {
+    fn record(&mut self, new_ratio: Fixed) {
+        self.changes += 1;
+        self.last_ratio_pct = (new_ratio * Fixed::from_int(100)).round().to_int();
+    }
+}
+
+#[cfg(feature = "tui")]
+#[test]
+fn split_pane_drag_double_tap_keyboard_collapse_and_tui_handle() {
+    let mut app = App::new(MemoryTuiSurface::new(41, 10));
+    let log = app
+        .add_model(RatioLog {
+            changes: 0,
+            last_ratio_pct: 50,
+        })
+        .finish();
+    let log_ui = log.share();
+
+    let root = app.spawn_root().id();
+    app.compose(root, move |cx| {
+        ui! {
+            SplitPane (
+                id: "split",
+                width: 41,
+                height: 10,
+                ratio: Fixed::from_f32(0.5),
+                default_ratio: Fixed::from_f32(0.5),
+                min_first: Fixed::from_int(5),
+                min_second: Fixed::from_int(5),
+                step: Fixed::from_f32(0.1)
+            ) [
+                Focusable,
+            ] {
+                View (id: "left") {
+                    Text ("Left")
+                }
+                View (id: "right") {
+                    Text ("Right")
+                }
+            } on RatioChanged { log_ui.record(event.new); }
+        }
+    });
+    app.render().unwrap();
+
+    let split = app.world.find_by_id("split").unwrap();
+    let left = app.world.find_by_id("left").unwrap();
+    let right = app.world.find_by_id("right").unwrap();
+
+    // 41 cols = 20 left + 1 handle (col 20) + 20 right.
+    assert_eq!(
+        app.world.get::<ComputedRect>(left).unwrap().0.w,
+        Fixed::from_int(20)
+    );
+    assert_eq!(
+        app.world.get::<ComputedRect>(right).unwrap().0.x,
+        Fixed::from_int(21)
+    );
+    assert_eq!(
+        app.world.get::<ComputedRect>(right).unwrap().0.w,
+        Fixed::from_int(20)
+    );
+
+    // Verify TUI renders crisp '│' handle in col 20!
+    let col20: String = (0..10)
+        .map(|row| app.backend.grid().get(20, row).map_or(" ", |c| c.symbol()))
+        .collect();
+    assert!(
+        col20.chars().all(|c| c == '│'),
+        "TUI SplitPane handle must render '│' across col 20, got: {col20:?}"
+    );
+
+    // Drag handle from col 20 to col 10 -> left shrinks to 10, right grows to 30!
+    app.send_input(InputEvent::PointerDown {
+        kind: PointerKind::Mouse,
+        id: 0,
+        button: PointerButton::Primary,
+        x: Fixed::from_int(20),
+        y: Fixed::from_int(5),
+    });
+    app.send_input(InputEvent::PointerMove {
+        kind: PointerKind::Mouse,
+        id: 0,
+        x: Fixed::from_int(10),
+        y: Fixed::from_int(5),
+    });
+    app.send_input(InputEvent::PointerUp {
+        kind: PointerKind::Mouse,
+        id: 0,
+        button: PointerButton::Primary,
+        x: Fixed::from_int(10),
+        y: Fixed::from_int(5),
+    });
+    app.render().unwrap();
+    assert_eq!(
+        app.world.get::<ComputedRect>(left).unwrap().0.w,
+        Fixed::from_int(10)
+    );
+    assert_eq!(
+        app.world.get::<ComputedRect>(right).unwrap().0.w,
+        Fixed::from_int(30)
+    );
+    assert_eq!(log.last_ratio_pct(), 25);
+
+    // Keyboard ArrowRight on focused SplitPane steps by +0.1 (0.25 -> 0.35 -> 14 cols)!
+    assert!(focus_entity(&mut app.world, split));
+    press_key(&mut app, 0, Some(PhysicalKey::ArrowRight));
+    app.render().unwrap();
+    assert_eq!(log.last_ratio_pct(), 35);
+    assert_eq!(
+        app.world.get::<ComputedRect>(left).unwrap().0.w,
+        Fixed::from_int(14)
+    );
+
+    // Double-tap handle at col 14 resets ratio to default_ratio (0.5 -> 20 cols)!
+    click(&mut app, 14, 5);
+    click(&mut app, 14, 5);
+    app.render().unwrap();
+    assert_eq!(log.last_ratio_pct(), 50);
+    assert_eq!(
+        app.world.get::<ComputedRect>(left).unwrap().0.w,
+        Fixed::from_int(20)
+    );
+
+    // Auto-collapse when second pane is authored Hidden: handle disappears, left fills all 41 cols!
+    app.world.insert(right, Hidden);
+    app.world.mark_subtree_dirty(split);
+    app.render().unwrap();
+    assert_eq!(
+        app.world.get::<ComputedRect>(left).unwrap().0.w,
+        Fixed::from_int(41)
+    );
+}
+
+#[cfg(feature = "tui")]
+#[test]
+fn popover_renders_and_flips_cleanly_in_tui_native() {
+    let mut app = App::new(MemoryTuiSurface::new(30, 10));
+    let main_root = app.spawn_root().id();
+    app.compose(main_root, |cx| {
+        ui! {
+            Column (width: 30, height: 10) {
+                View (height: 8)
+                Button (id: "bottom_btn", text: "Open", width: 8, height: 1)
+            }
+        }
+    });
+    let trigger = app.world.find_by_id("bottom_btn").unwrap();
+    let top_root = app.spawn_layer(AppLayer::Top).id();
+    app.compose(top_root, move |cx| {
+        ui! {
+            Column (
+                id: "tui_pop",
+                width: 12,
+                height: 3,
+                border: (ColorToken::Primary, 1),
+                bg_color: ColorToken::Surface
+            ) [
+                Popover::at_entity(trigger).with_placement(Placement::BottomStart),
+            ] {
+                Text ("Menu")
+            }
+        }
+    });
+    app.render().unwrap();
+
+    let pop = app.world.find_by_id("tui_pop").unwrap();
+    let pop_rect = app.world.get::<ComputedRect>(pop).unwrap().0;
+    // Trigger sits at y = 8; 3-row popover cannot fit below (8 + 1 + 3 > 10) -> flips above (y = 5)!
+    assert_eq!(pop_rect.y, Fixed::from_int(5));
+    let plain = app.backend.to_plain_text();
+    assert!(
+        plain.contains("Menu") && plain.contains('┌'),
+        "TUI Popover must render bordered menu text cleanly, got:\n{plain}"
+    );
 }
 
 #[test]

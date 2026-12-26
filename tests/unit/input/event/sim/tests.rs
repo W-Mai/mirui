@@ -18,12 +18,12 @@ fn setup_world() -> World {
     world.insert_resource(crate::input::event::scroll::ScrollMotion::default());
     world.insert_resource(GestureSystem::default());
     world.insert_resource(crate::input::event::focus::FocusState::default());
-    world.insert_resource(crate::surface::DisplayInfo {
-        width: 128,
-        height: 128,
-        scale: crate::types::Fixed::ONE,
-        format: crate::render::texture::ColorFormat::RGBA8888,
-    });
+    world.insert_resource(crate::surface::DisplayInfo::new(
+        128,
+        128,
+        crate::types::Fixed::ONE,
+        crate::render::texture::ColorFormat::RGBA8888,
+    ));
     let root = world.spawn_empty();
     world.insert_resource(SimRootFallback(Some(root)));
     world.insert_resource(MonoClock::manual(0));

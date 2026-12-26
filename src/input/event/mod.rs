@@ -366,7 +366,22 @@ fn feed_recognizers(
         }
     }
 
+    let font_key = world
+        .resource::<crate::render::font::FontManager>()
+        .map(|manager| {
+            let (ptr, rev) = manager.revision_snapshot();
+            (ptr as usize, rev)
+        })
+        .unwrap_or((0, 0));
+    let cached_threshold = world
+        .resource::<GestureSystem>()
+        .and_then(|gs| gs.cached_drag_threshold)
+        .filter(|&(ptr, rev, _)| (ptr, rev) == font_key)
+        .map(|(_, _, threshold)| threshold);
+    let drag_threshold = cached_threshold.unwrap_or_else(|| metric_drag_threshold(world));
     if let Some(gs) = world.resource_mut::<GestureSystem>() {
+        gs.cached_drag_threshold = Some((font_key.0, font_key.1, drag_threshold));
+        gs.recognizer.set_drag_threshold(drag_threshold);
         if let Some(scroll_ptr) = scroll_claimed_pointer {
             gs.recognizer.claim_scroll(scroll_ptr);
         }
@@ -391,6 +406,29 @@ fn feed_recognizers(
     let scroll_claimed_for_press =
         press_pointer.is_some() && scroll_claimed_pointer == press_pointer;
     runtime::observe_press_input(world, event, can_start, after, scroll_claimed_for_press);
+}
+
+#[inline]
+pub(crate) fn default_line_height(world: &World) -> Fixed {
+    if let Some(manager) = world.resource::<crate::render::font::FontManager>() {
+        let key = crate::render::font::FontToken::Default.cache_key();
+        let font = manager
+            .resolve_registered(key)
+            .unwrap_or_else(|| manager.fallback_value());
+        font.metrics(font.size).line_height.max(Fixed::ONE)
+    } else {
+        Fixed::from_int(16)
+    }
+}
+
+#[inline]
+fn metric_drag_threshold(world: &World) -> Fixed {
+    let lh = default_line_height(world);
+    if lh <= Fixed::ONE {
+        Fixed::HALF
+    } else {
+        crate::input::event::gesture::recognizer::DRAG_THRESHOLD
+    }
 }
 
 fn update_pointer_cursor(world: &mut World, update: impl FnOnce(&mut PointerCursor)) {

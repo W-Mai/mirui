@@ -1365,12 +1365,7 @@ impl Surface for WgpuSurface {
         let physical_width = u16::try_from(size.width).unwrap_or(u16::MAX);
         let physical_height = u16::try_from(size.height).unwrap_or(u16::MAX);
         let (lw, lh) = logical_from_physical(physical_width, physical_height, scale);
-        DisplayInfo {
-            width: lw,
-            height: lh,
-            scale,
-            format: ColorFormat::RGBA8888,
-        }
+        DisplayInfo::new(lw, lh, scale, ColorFormat::RGBA8888)
     }
 
     fn flush(
@@ -1965,12 +1960,7 @@ impl Surface for MobileWgpuSurface {
         let physical_width = u16::try_from(size.width).unwrap_or(u16::MAX);
         let physical_height = u16::try_from(size.height).unwrap_or(u16::MAX);
         let (width, height) = logical_from_physical(physical_width, physical_height, scale);
-        DisplayInfo {
-            width,
-            height,
-            scale,
-            format: ColorFormat::RGBA8888,
-        }
+        DisplayInfo::new(width, height, scale, ColorFormat::RGBA8888)
     }
 
     fn flush(

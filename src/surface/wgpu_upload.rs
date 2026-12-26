@@ -604,12 +604,12 @@ impl Surface for SoftwareUploadSurface {
         let resolved = self
             .resolved
             .expect("software upload surface is not initialized");
-        DisplayInfo {
-            width: resolved.logical_width,
-            height: resolved.logical_height,
-            scale: resolved.scale,
-            format: ColorFormat::RGBA8888,
-        }
+        DisplayInfo::new(
+            resolved.logical_width,
+            resolved.logical_height,
+            resolved.scale,
+            ColorFormat::RGBA8888,
+        )
     }
 
     fn physical_size(&self) -> (u32, u32) {

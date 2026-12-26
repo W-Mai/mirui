@@ -1,12 +1,23 @@
+#[cfg(feature = "tui")]
+use std::borrow::Cow;
+
 use mirui::app::plugins::{ArrowFocus, KeyboardFocusPlugin};
 use mirui::core::model::{ModelList, SharedValue};
 use mirui::input::event::focus::focus_entity;
 use mirui::input::event::input::{InputEvent, KeyModifiers, PhysicalKey};
+#[cfg(feature = "tui")]
+use mirui::input::event::scroll::ScrollBounds;
 use mirui::input::event::scroll::ScrollOffset;
 use mirui::prelude::*;
+#[cfg(feature = "tui")]
+use mirui::surface::MemoryTuiSurface;
 use mirui::ui::widgets::lazy_list::CreateCell;
 use mirui::ui::widgets::table::resolve_columns;
 use mirui::ui::widgets::{ListItem, ListItems};
+#[cfg(feature = "tui")]
+use mirui::ui::widgets::{ResolvedColumns, TextAlign};
+#[cfg(feature = "tui")]
+use mirui::ui::{Children, ComputedRect};
 
 fn press_key<B: Surface, F: RendererFactory<B>>(
     app: &mut App<B, F>,
@@ -330,6 +341,198 @@ fn table_resolve_columns_water_fills_and_triggers_horizontal_scroll() {
     assert_eq!(narrow_total, Fixed::from_int(146));
 }
 
+#[cfg(feature = "tui")]
+#[model]
+struct SortLog {
+    #[observe]
+    col: i32,
+    #[observe]
+    desc: bool,
+    #[observe]
+    clicks: u32,
+}
+
+#[cfg(feature = "tui")]
+#[model]
+impl SortLog {
+    fn record(&mut self, col: usize, desc: bool) {
+        self.col = col as i32;
+        self.desc = desc;
+        self.clicks += 1;
+    }
+}
+
+#[cfg(feature = "tui")]
+#[compose]
+fn table_row(item: model!(ListItem)) -> Entity {
+    ui! {
+        Row (
+            bg_color: ${ if item.is_active() { ColorToken::Primary } else { ColorToken::Surface } }
+        ) {
+            Text (${ format!("#{}", item.index()) })
+            Text (${ format!("Proc-{}", item.index()) })
+            Text (${ format!("{}%", (item.index() * 7) % 100) })
+        }
+    }
+}
+
+#[cfg(feature = "tui")]
+#[event]
+fn make_table_row(event: event!(CreateRow)) -> Entity {
+    ui! {
+        table_row (event.item.clone())
+    }
+}
+
+#[cfg(feature = "tui")]
+#[test]
+fn table_aligns_columns_with_reserve_scrollbar_and_sorts_on_header_click_in_tui_and_gui() {
+    let columns = vec![
+        TableColumn::px("ID", 4).sortable(),
+        TableColumn::fill("NAME", 1).with_min_width(8).sortable(),
+        TableColumn::px("CPU", 5).with_align(TextAlign::End),
+    ];
+
+    // 1. Headless TUI render + alignment + scrollbar gutter parity + header sort click.
+    // Border=1 on a 32x10 table gives inner 30x8 padding box: row 0 = border, row 1 = header,
+    // rows 2..=8 = scrollable body, col 30 = vertical Reserve scrollbar.
+    let mut app = App::new(MemoryTuiSurface::new(32, 10));
+    let sort_log = app
+        .add_model(SortLog {
+            col: -1,
+            desc: false,
+            clicks: 0,
+        })
+        .finish();
+    let sort_ui = sort_log.share();
+    let cols_tui: Cow<'static, [TableColumn]> = Cow::Owned(columns.clone());
+
+    let root = app.spawn_root().id();
+    app.compose(root, move |cx| {
+        ui! {
+            Table (
+                id: "tbl",
+                width: 32,
+                height: 10,
+                border: (ColorToken::Outline, 1),
+                columns: cols_tui.clone(),
+                items: 25u32,
+                column_gap: Fixed::ONE
+            ) [
+                Focusable,
+                ListSelection::single(),
+                Scrollbar::vertical(),
+            ]
+                on CreateRow(make_table_row::callback())
+                on SortChanged { sort_ui.record(event.column, event.descending); }
+        }
+    });
+    app.render().unwrap();
+    app.render().unwrap();
+
+    let tbl = app.world.find_by_id("tbl").unwrap();
+    // 30 inner cols - 1 col Reserve vertical scrollbar = 29 usable cols.
+    // Gaps = 2 (between 3 cols); px cols = 4 + 5 = 9; Fill column = 29 - 2 - 9 = 18!
+    let resolved = app.world.get::<ResolvedColumns>(tbl).unwrap();
+    assert_eq!(
+        resolved.widths,
+        vec![Fixed::from_int(4), Fixed::from_int(18), Fixed::from_int(5)]
+    );
+
+    // Every physical row's 3 direct children must match ResolvedColumns widths exactly!
+    let rows = app.world.get::<Children>(tbl).unwrap().0.clone();
+    assert!(!rows.is_empty());
+    let first_row_children = app.world.get::<Children>(rows[0]).unwrap().0.clone();
+    assert_eq!(first_row_children.len(), 3);
+    for (col_idx, &cell) in first_row_children.iter().enumerate() {
+        let rect = app.world.get::<ComputedRect>(cell).unwrap().0;
+        assert_eq!(
+            rect.w, resolved.widths[col_idx],
+            "Row cell {col_idx} width must match ResolvedColumns"
+        );
+    }
+
+    // Verify pinned TUI header renders titles on row 1 AND vertical scrollbar renders in col 30.
+    let grid = app.backend.grid();
+    let header_line: String = (1..30)
+        .map(|col| grid.get(col, 1).map_or(" ", |c| c.symbol()))
+        .collect();
+    assert!(
+        header_line.contains("ID") && header_line.contains("NAME") && header_line.contains("CPU"),
+        "TUI Table header must display all column titles, got: {header_line:?}"
+    );
+    let col30: String = (1..9)
+        .map(|row| grid.get(30, row).map_or(" ", |c| c.symbol()))
+        .collect();
+    assert!(
+        col30.contains('┃') && col30.contains('│'),
+        "TUI Table must render vertical Reserve scrollbar in col 30, got: {col30:?}"
+    );
+
+    // Click sortable "NAME" header (x=9, y=1) -> SortChanged(col=1, desc=false), does NOT select row 0!
+    app.send_input(InputEvent::PointerDown {
+        kind: PointerKind::Mouse,
+        id: 0,
+        button: PointerButton::Primary,
+        x: Fixed::from_int(9),
+        y: Fixed::from_int(1),
+    });
+    app.send_input(InputEvent::PointerUp {
+        kind: PointerKind::Mouse,
+        id: 0,
+        button: PointerButton::Primary,
+        x: Fixed::from_int(9),
+        y: Fixed::from_int(1),
+    });
+    app.render().unwrap();
+    assert_eq!(sort_log.clicks(), 1);
+    assert_eq!(sort_log.col(), 1);
+    assert!(!sort_log.desc());
+    assert_eq!(
+        app.world.get::<ListSelection>(tbl).unwrap().active(),
+        None,
+        "Clicking header must NOT select hidden/first row underneath"
+    );
+
+    // Click "NAME" header again -> toggles to descending = true, header shows '▼'.
+    app.send_input(InputEvent::PointerDown {
+        kind: PointerKind::Mouse,
+        id: 0,
+        button: PointerButton::Primary,
+        x: Fixed::from_int(9),
+        y: Fixed::from_int(1),
+    });
+    app.send_input(InputEvent::PointerUp {
+        kind: PointerKind::Mouse,
+        id: 0,
+        button: PointerButton::Primary,
+        x: Fixed::from_int(9),
+        y: Fixed::from_int(1),
+    });
+    app.render().unwrap();
+    assert_eq!(sort_log.clicks(), 2);
+    assert!(sort_log.desc());
+    let header_sorted: String = (1..30)
+        .map(|col| app.backend.grid().get(col, 1).map_or(" ", |c| c.symbol()))
+        .collect();
+    assert!(
+        header_sorted.contains('▼'),
+        "Sorted header must render descending indicator '▼', got: {header_sorted:?}"
+    );
+
+    // Keyboard Down on focused Table activates row 0, End scrolls body without overflow past max_y.
+    press_key(&mut app, PhysicalKey::ArrowDown, KeyModifiers::default());
+    app.render().unwrap();
+    assert_eq!(
+        app.world.get::<ListSelection>(tbl).unwrap().active(),
+        Some(ListKey::Index(0))
+    );
+    let bounds = app.world.get::<ScrollBounds>(tbl).unwrap();
+    // 8 rows - 1 header row = 7 body rows; 25 items -> max_y = 18.
+    assert_eq!(bounds.viewport_height, Fixed::from_int(7));
+    assert_eq!(bounds.max_y, Fixed::from_int(18));
+}
+
 #[test]
 fn list_selection_pointer_click_and_multi_space_selection() {
     let mut app = App::headless(120, 120);
@@ -413,6 +616,77 @@ fn list_selection_pointer_click_and_multi_space_selection() {
     let sel = app.world.get::<ListSelection>(list).unwrap();
     assert!(sel.is_selected(ListKey::Index(2)));
     assert!(!sel.is_selected(ListKey::Index(3)));
+}
+
+#[cfg(feature = "tui")]
+#[compose]
+fn wide_table_row(item: model!(ListItem)) -> Entity {
+    ui! {
+        Row (height: 1) {
+            Text (${ format!("A{}", item.index()) })
+            Text (${ format!("B{}", item.index()) })
+            Text (${ format!("C{}", item.index()) })
+        }
+    }
+}
+
+#[cfg(feature = "tui")]
+#[event]
+fn make_wide_table_row(event: event!(CreateRow)) -> Entity {
+    ui! {
+        wide_table_row (event.item.clone())
+    }
+}
+
+#[cfg(feature = "tui")]
+#[test]
+fn table_wide_columns_horizontal_scroll_syncs_header_and_body() {
+    let columns = vec![
+        TableColumn::px("COL_A", 10).with_min_width(10),
+        TableColumn::px("COL_B", 10).with_min_width(10),
+        TableColumn::px("COL_C", 10).with_min_width(10),
+    ];
+    let mut app = App::new(MemoryTuiSurface::new(16, 6));
+    let root = app.spawn_root().id();
+    let cols: Cow<'static, [TableColumn]> = Cow::Owned(columns);
+    app.compose(root, move |cx| {
+        ui! {
+            Table (
+                id: "wide_tbl",
+                width: 16,
+                height: 5,
+                columns: cols.clone(),
+                items: 4u32,
+                row_height: 1,
+                header_height: 1
+            ) on CreateRow(make_wide_table_row::callback())
+        }
+    });
+    app.render().unwrap();
+
+    let tbl = app.world.find_by_id("wide_tbl").unwrap();
+    let bounds = app.world.get::<ScrollBounds>(tbl).unwrap();
+    assert!(
+        bounds.max_x >= Fixed::from_int(14),
+        "30-col table inside 16-col viewport must enable horizontal scroll, got {bounds:?}"
+    );
+    assert!(app.backend.row_text(0).contains("COL_A"));
+    assert!(app.backend.row_text(1).contains("A0"));
+
+    // Pan horizontally in lockstep: both header (row 0) and body row (row 1) reveal COL_C / C0!
+    app.world.get_mut::<ScrollOffset>(tbl).unwrap().x = Fixed::from_int(14);
+    app.world.mark_subtree_dirty(tbl);
+    app.render().unwrap();
+    assert!(
+        app.backend.row_text(0).contains("COL_C"),
+        "Header must pan horizontally with ScrollOffset.x, got: {:?}",
+        app.backend.row_text(0)
+    );
+    assert!(
+        app.backend.row_text(1).contains("C0"),
+        "Body cells must pan horizontally in lockstep with header, got: {:?}",
+        app.backend.row_text(1)
+    );
 }
 
 #[test]

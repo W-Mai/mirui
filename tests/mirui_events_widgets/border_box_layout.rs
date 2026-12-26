@@ -5,6 +5,8 @@ use mirui::prelude::*;
 use mirui::surface::{FramebufferAccess, PointerButton};
 use mirui::types::{Color, Dimension, Fixed, Rect};
 use mirui::ui::layout::{AlignItems, FlexWrap, Position};
+#[cfg(feature = "tui")]
+use mirui::ui::widgets::TextEditing;
 use mirui::ui::widgets::{FollowBounds, ProgressBar, Slider, TabBar};
 use mirui::ui::{ComputedRect, Outline};
 
@@ -410,6 +412,39 @@ fn bordered_controls_hit_test_inside_padding_rect() {
     assert_eq!(app.world.get::<TabBar>(tabs_e).unwrap().selected, 1);
 }
 
+#[cfg(feature = "tui")]
+#[test]
+fn tui_boxed_text_input_auto_sizes_to_three_rows_and_preserves_border() {
+    use mirui::surface::MemoryTuiSurface;
+
+    let surface = MemoryTuiSurface::new(20, 6);
+    let mut app = App::new(surface);
+    let root = app.spawn_root().id();
+    app.compose(root, |cx| {
+        ui! {
+            Column (align: AlignItems::FlexStart) {
+                TextInput (id: "ed", width: 12, border: (ColorToken::Outline, 1))
+            }
+        }
+    });
+    let ed = app.world.find_by_id("ed").unwrap();
+    app.world
+        .get_mut::<TextEditing>(ed)
+        .unwrap()
+        .set_text("hello")
+        .unwrap();
+    app.render().unwrap();
+
+    let rect = app.world.get::<ComputedRect>(ed).unwrap().0;
+    assert_eq!(rect.h, Fixed::from_int(3));
+
+    let plain = app.backend.to_plain_text();
+    let lines: Vec<&str> = plain.lines().collect();
+    assert!(lines[0].starts_with("┌──────────┐"), "row 0:\n{plain}");
+    assert!(lines[1].starts_with("│hello     │"), "row 1:\n{plain}");
+    assert!(lines[2].starts_with("└──────────┘"), "row 2:\n{plain}");
+}
+
 #[test]
 fn controls_compute_line_height_default_intrinsics_in_gui_and_honor_overrides() {
     let mut app = App::headless(240, 220);
@@ -455,6 +490,81 @@ fn controls_compute_line_height_default_intrinsics_in_gui_and_honor_overrides() 
     assert_eq!(
         size_of("sw_explicit"),
         (Fixed::from_int(56), Fixed::from_int(24))
+    );
+}
+
+#[cfg(feature = "tui")]
+#[test]
+fn controls_compute_line_height_default_intrinsics_in_tui_native_and_virtual_px() {
+    use mirui::surface::{CellMetrics, MemoryTuiSurface, TuiSurfaceBuilder};
+
+    // Native 1x1 (lh = 1, aspect = 0.5)
+    let mut native = App::new(MemoryTuiSurface::new(32, 12));
+    let root = native.spawn_root().id();
+    native.compose(root, |cx| {
+        ui! {
+            Column (align: AlignItems::FlexStart) {
+                Checkbox (id: "cb")
+                Switch (id: "sw")
+                Slider (id: "sl")
+                ProgressBar (id: "pb")
+            }
+        }
+    });
+    native.render().unwrap();
+    let native_size = |name: &str| {
+        let r = native
+            .world
+            .get::<ComputedRect>(native.world.find_by_id(name).unwrap())
+            .unwrap()
+            .0;
+        (r.w, r.h)
+    };
+    assert_eq!(native_size("cb"), (Fixed::from_int(2), Fixed::from_int(1)));
+    assert_eq!(native_size("sw"), (Fixed::from_int(4), Fixed::from_int(1)));
+    assert_eq!(native_size("sl"), (Fixed::from_int(16), Fixed::from_int(1)));
+    assert_eq!(native_size("pb"), (Fixed::from_int(16), Fixed::from_int(1)));
+
+    // VirtualPx 8x16 (lh = 16, aspect = 1.0)
+    let surface = MemoryTuiSurface::builder(32, 12)
+        .metrics(CellMetrics::VIRTUAL_8X16)
+        .build();
+    let mut scaled = App::new(surface);
+    let root = scaled.spawn_root().id();
+    scaled.compose(root, |cx| {
+        ui! {
+            Column (align: AlignItems::FlexStart) {
+                Checkbox (id: "cb")
+                Switch (id: "sw")
+                Slider (id: "sl")
+                ProgressBar (id: "pb")
+            }
+        }
+    });
+    scaled.render().unwrap();
+    let scaled_size = |name: &str| {
+        let r = scaled
+            .world
+            .get::<ComputedRect>(scaled.world.find_by_id(name).unwrap())
+            .unwrap()
+            .0;
+        (r.w, r.h)
+    };
+    assert_eq!(
+        scaled_size("cb"),
+        (Fixed::from_int(16), Fixed::from_int(16))
+    );
+    assert_eq!(
+        scaled_size("sw"),
+        (Fixed::from_int(40), Fixed::from_int(20))
+    );
+    assert_eq!(
+        scaled_size("sl"),
+        (Fixed::from_int(128), Fixed::from_int(16))
+    );
+    assert_eq!(
+        scaled_size("pb"),
+        (Fixed::from_int(128), Fixed::from_int(8))
     );
 }
 

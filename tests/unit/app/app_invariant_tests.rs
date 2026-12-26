@@ -653,12 +653,12 @@ impl Surface for RotatingBuffers {
         Ok(())
     }
     fn display_info(&self) -> crate::surface::DisplayInfo {
-        crate::surface::DisplayInfo {
-            width: 48,
-            height: 32,
-            scale: Fixed::ONE,
-            format: crate::render::texture::ColorFormat::RGBA8888,
-        }
+        crate::surface::DisplayInfo::new(
+            48,
+            32,
+            Fixed::ONE,
+            crate::render::texture::ColorFormat::RGBA8888,
+        )
     }
 
     fn flush(&mut self, _: PhysicalRect) -> Result<(), crate::render::RenderError> {

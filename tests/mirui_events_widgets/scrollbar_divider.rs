@@ -3,6 +3,8 @@ use mirui::input::event::scroll::{ScrollAxis, ScrollBounds, ScrollConfig, Scroll
 use mirui::prelude::backend::{FramebufferAccess, InputEvent};
 use mirui::prelude::draw::{DrawCommand, PaintPhase};
 use mirui::prelude::*;
+#[cfg(feature = "tui")]
+use mirui::surface::MemoryTuiSurface;
 use mirui::ui::widgets::{ScrollbarState, TextWrap};
 use mirui::ui::{ComputedRect, OffscreenRender, property::prop};
 
@@ -443,6 +445,55 @@ fn scrollbar_custom_paint_uses_geometry_seam_and_keeps_drag() {
     assert!(app.world.get::<ScrollOffset>(scroll).unwrap().y > Fixed::ZERO);
 }
 
+#[cfg(feature = "tui")]
+#[test]
+fn scrollbar_and_divider_render_crisp_box_glyphs_in_tui() {
+    let mut app = App::new(MemoryTuiSurface::new(30, 10));
+    let root = app.spawn_root().id();
+    app.compose(root, |cx| {
+        ui! {
+            Column (width: 30, height: 10) {
+                Divider (id: "hdiv", label: "Logs")
+                Row (grow: Fixed::ONE) {
+                    Scroll (id: "scroll", width: 14, height: 9) [
+                        Scrollbar::vertical(),
+                    ] {
+                        Column (width: Dimension::FULL) {
+                            View (width: Dimension::FULL, height: 20)
+                        }
+                    }
+                    Divider (id: "vdiv", orientation: DividerOrientation::Vertical)
+                    View (grow: Fixed::ONE)
+                }
+            }
+        }
+    });
+    app.render().unwrap();
+
+    let grid = app.backend.grid();
+    // Row 0: horizontal divider with centered "Logs" flanked by '─'.
+    let row0: String = (0..30)
+        .map(|col| grid.get(col, 0).map_or(" ", |c| c.symbol()))
+        .collect();
+    assert!(
+        row0.contains('─') && row0.contains("Logs"),
+        "Expected horizontal TUI divider with '─' and 'Logs', got: {row0:?}"
+    );
+
+    // Col 13 (rightmost cell of 14-col Scroll): '┃' thumb at top, '│' track below!
+    let col13: String = (1..10)
+        .map(|row| grid.get(13, row).map_or(" ", |c| c.symbol()))
+        .collect();
+    assert!(
+        col13.contains('┃') && col13.contains('│'),
+        "Expected TUI scrollbar thumb '┃' and track '│' in col 13, got: {col13:?}"
+    );
+
+    // Col 14: vertical divider renders '│'.
+    let vdiv_sym = grid.get(14, 3).unwrap().symbol();
+    assert_eq!(vdiv_sym, "│", "Vertical TUI divider must draw '│'");
+}
+
 #[test]
 fn divider_auto_sizing_and_gui_rendering() {
     let mut app = App::headless(100, 50);
@@ -533,5 +584,69 @@ fn scrollbar_horizontal_and_both_axes_reserve_gutter_and_drag() {
     assert!(
         offset.x > Fixed::ZERO,
         "Dragging horizontal scrollbar thumb must scroll x, got {offset:?}"
+    );
+
+    // 2. TUI Scrollbar::horizontal() renders crisp horizontal '━'/'─' glyphs on bottom row.
+    #[cfg(feature = "tui")]
+    {
+        let mut tui = App::new(MemoryTuiSurface::new(16, 6));
+        let troot = tui.spawn_root().id();
+        tui.compose(troot, |cx| {
+            ui! {
+                Scroll (id: "hscroll", width: 14, height: 5) [
+                    ScrollConfig {
+                        direction: ScrollAxis::Horizontal,
+                        ..Default::default()
+                    },
+                    Scrollbar::horizontal(),
+                ] {
+                    View (width: 40, height: 3)
+                }
+            }
+        });
+        tui.render().unwrap();
+        let row4: String = (0..14)
+            .map(|col| tui.backend.grid().get(col, 4).map_or(" ", |c| c.symbol()))
+            .collect();
+        assert!(
+            row4.contains('━') && row4.contains('─'),
+            "TUI horizontal scrollbar must draw '━' thumb and '─' track on row 4, got: {row4:?}"
+        );
+    }
+}
+
+#[cfg(feature = "tui")]
+#[test]
+fn divider_tui_border_junction_merging_connects_t_junctions() {
+    let mut app = App::new(MemoryTuiSurface::new(16, 7));
+    let root = app.spawn_root().id();
+    app.compose(root, |cx| {
+        ui! {
+            Column (
+                width: 14,
+                height: 5,
+                border: (ColorToken::Outline, 1)
+            ) {
+                Text ("Top", height: 1)
+                Divider (color: ColorToken::Outline)
+                Text ("Bot", height: 1)
+            }
+        }
+    });
+    app.render().unwrap();
+    let grid = app.backend.grid();
+    // Row 2 has the horizontal Divider inside [1..13]; left border (col 0) must merge `│` -> `├`,
+    // right border (col 13) must merge `│` -> `┤`!
+    assert_eq!(
+        grid.get(0, 2).unwrap().symbol(),
+        "├",
+        "Horizontal Divider meeting left panel border must merge into ├:\n{}",
+        app.backend.to_plain_text()
+    );
+    assert_eq!(
+        grid.get(13, 2).unwrap().symbol(),
+        "┤",
+        "Horizontal Divider meeting right panel border must merge into ┤:\n{}",
+        app.backend.to_plain_text()
     );
 }

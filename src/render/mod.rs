@@ -30,6 +30,8 @@ pub mod texture;
 #[cfg(feature = "sdl-gpu")]
 pub use backends::sdl_gpu;
 pub use backends::sw;
+#[cfg(feature = "tui")]
+pub use backends::tui;
 #[cfg(all(feature = "web-canvas", target_arch = "wasm32"))]
 pub use backends::web_canvas;
 #[cfg(feature = "wgpu")]

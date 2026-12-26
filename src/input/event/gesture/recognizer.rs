@@ -30,7 +30,7 @@ enum FingerPhase {
     ScrollClaimed,
 }
 
-const DRAG_THRESHOLD: Fixed = Fixed::from_int(12);
+pub(crate) const DRAG_THRESHOLD: Fixed = Fixed::from_int(12);
 const LONG_PRESS_MS: u16 = 500;
 /// 5% relative distance change wakes Pinch. Q24.8: 0.05 * 256 ≈ 13.
 const PINCH_THRESHOLD: Fixed = Fixed::from_ratio(13, 256);
@@ -95,6 +95,7 @@ pub struct GestureRecognizer {
     fingers: [Finger; MAX_FINGERS],
     multi: Option<MultiPair>,
     extended: Option<&'static ExtendedGestureOps>,
+    drag_threshold: Fixed,
 
     /// Global scroll-claim override for standalone callers; per-pointer scroll
     /// claims use [`Self::claim_scroll`] so unrelated pointers remain active.
@@ -117,12 +118,18 @@ impl GestureRecognizer {
             fingers: [Finger::default(); MAX_FINGERS],
             multi: None,
             extended: None,
+            drag_threshold: DRAG_THRESHOLD,
             scroll_claimed: false,
         }
     }
 
     pub(crate) fn enable_extended(&mut self) {
         self.extended = Some(&EXTENDED_GESTURE_OPS);
+    }
+
+    #[inline]
+    pub(crate) fn set_drag_threshold(&mut self, threshold: Fixed) {
+        self.drag_threshold = threshold.max(Fixed::ZERO);
     }
 
     #[inline]
@@ -365,7 +372,7 @@ impl GestureRecognizer {
                 let f0 = *f;
                 let dx = f0.current_x - f0.start_x;
                 let dy = f0.current_y - f0.start_y;
-                if dist(dx, dy) > DRAG_THRESHOLD {
+                if dist(dx, dy) > self.drag_threshold {
                     self.fingers[slot].phase = FingerPhase::Dragging;
                     if let Some(target) = f0.target {
                         events_out.push(GestureEvent::DragStart {

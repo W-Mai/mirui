@@ -20,6 +20,7 @@ web-canvas = [
 ]
 linux-fb = ["mirui/linux-fb"]
 linux-drm = ["mirui/linux-drm"]
+crossterm = ["mirui/crossterm"]
 perf = ["mirui/perf"]
 persistence = ["mirui/persistence"]
 snapshot = ["mirui/std", "persistence", "pixel-flight", "flux-run", "continuum", "mirvm"]
@@ -125,6 +126,11 @@ required-features = ["linux-fb"]
 name = "linux_drm_demo"
 path = "examples/backends/linux_drm_demo.rs"
 required-features = ["linux-drm"]
+
+[[example]]
+name = "tui_showcase"
+path = "examples/backends/tui_showcase.rs"
+required-features = ["crossterm"]
 
 [[example]]
 name = "effect_demo_snapshot"

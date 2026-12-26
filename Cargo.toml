@@ -83,6 +83,8 @@ web-canvas = [
 linux-fb = ["dep:memmap2", "dep:evdev", "dep:libc", "dep:signal-hook", "std"]
 linux-drm = ["dep:drm", "dep:drm-ffi", "dep:evdev", "dep:libc", "dep:signal-hook", "std"]
 nuttx = ["dep:libc", "std", "log-nuttx-syslog"]
+tui = []
+crossterm = ["std", "tui", "dep:crossterm"]
 perf = []
 preview = []
 preview-registry = ["preview", "std", "dep:linkme"]
@@ -102,6 +104,10 @@ cpal-audio = ["audio", "dep:cpal", "std"]
 gamepad = []
 sdl-gamepad = ["gamepad", "sdl"]
 web-gamepad = ["gamepad", "web-canvas"]
+
+[dependencies.crossterm]
+version = "0.29"
+optional = true
 
 [dependencies.sdl2]
 version = "0.39"

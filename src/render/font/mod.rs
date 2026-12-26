@@ -12,6 +12,8 @@ pub(crate) mod scalar;
 pub(super) mod sdf;
 mod stack;
 pub mod static_bitmap;
+#[cfg(feature = "tui")]
+pub mod terminal;
 
 pub use static_bitmap::{
     StaticBitmapFont, StaticBitmapFormat, StaticBitmapGlyph, StaticSparseGlyph,

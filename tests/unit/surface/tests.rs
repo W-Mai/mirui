@@ -3,12 +3,12 @@ use super::*;
 struct NoOpBackend;
 impl Surface for NoOpBackend {
     fn display_info(&self) -> DisplayInfo {
-        DisplayInfo {
-            width: 1,
-            height: 1,
-            scale: Fixed::ONE,
-            format: crate::render::texture::ColorFormat::RGBA8888,
-        }
+        DisplayInfo::new(
+            1,
+            1,
+            Fixed::ONE,
+            crate::render::texture::ColorFormat::RGBA8888,
+        )
     }
     fn flush(&mut self, _area: PhysicalRect) -> Result<(), crate::render::RenderError> {
         Ok(())
@@ -22,12 +22,12 @@ struct FixedCanvasBackend(CanvasMetrics);
 
 impl Surface for FixedCanvasBackend {
     fn display_info(&self) -> DisplayInfo {
-        DisplayInfo {
-            width: self.0.logical_width,
-            height: self.0.logical_height,
-            scale: self.0.scale,
-            format: crate::render::texture::ColorFormat::RGBA8888,
-        }
+        DisplayInfo::new(
+            self.0.logical_width,
+            self.0.logical_height,
+            self.0.scale,
+            crate::render::texture::ColorFormat::RGBA8888,
+        )
     }
 
     fn physical_size(&self) -> (u32, u32) {

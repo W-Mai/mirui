@@ -9,6 +9,6 @@
     { "name": "contracts-std", "checks": ["contracts-std"], "native": true, "tool": "", "components": "", "targets": "" },
     { "name": "runtime-linux-fb", "checks": ["tests-linux-fb"], "native": true, "tool": "", "components": "", "targets": "" },
     { "name": "contracts-linux-fb", "checks": ["contracts-linux-fb"], "native": true, "tool": "", "components": "", "targets": "" },
-    { "name": "targets", "checks": ["wasm-check", "riscv-check", "linux-fb-check"], "native": true, "tool": "", "components": "clippy", "targets": "wasm32-unknown-unknown,riscv32imc-unknown-none-elf" }
+    { "name": "targets", "checks": ["wasm-check", "riscv-check", "linux-fb-check", "tui-check"], "native": true, "tool": "", "components": "clippy", "targets": "wasm32-unknown-unknown,riscv32imc-unknown-none-elf" }
   ]
 }

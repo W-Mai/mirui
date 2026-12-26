@@ -72,11 +72,14 @@ Note that `App::spawn_root()` uses `FlexDirection::Stack` + `AlignItems::Stretch
 
 | Widget | Key Props / Components | Notes |
 | --- | --- | --- |
-| **`Text`** | `text`, `capacity`, `font_size`, `text_color`, `text_align`, `overflow`, `max_lines`, `paragraph` | Shaped paragraphs, ellipsis truncation, CJK fallback, and `TextPath` curved layout (see [Typography](typography.md)). |
+| **`Text`** | `text`, `capacity`, `spans`, `font_size`, `text_color`, `text_align`, `overflow`, `max_lines`, `paragraph` | Shaped paragraphs, inline styled `TextSpan` runs, ellipsis truncation, CJK fallback, and `TextPath` curved layout (see [Typography](typography.md)). |
 | **`Icon`** | `path`, `frame` / `size`, `color`, `viewbox`, `scale` | Renders compile-time `path!` vector icons via draw transform with zero per-frame allocation (see [Vector drawing](vector-drawing.md)). |
-| **`Image`** | `ImageSource` (texture token, vector `Path`, or `Handle<Texture>`), `composite`, `radius` | Textures stretch to the widget rect with optional rounded clipping (see [MIRX media assets](mirx-media.md)). |
+| **`Image`** | `ImageSource` (texture token, vector `Path`, or `Handle<Texture>`), `composite`, `radius` | Textures stretch to the widget rect with optional rounded clipping; supports Kitty Graphics / Sixel passthrough on terminal backends (see [MIRX media assets](mirx-media.md)). |
 | **`ProgressBar`** | `value: Fixed` (`0..=1`), `border_radius`, `frame`, theme colors | Smooth animated or direct linear progress indicator. |
-| **`Canvas`** | `clear`, `fill_rect`, `fill_rounded_rect`, `stroke_rect`, `fill_circle`, `stroke_circle`, `line`, `arc` | Retained `#![no_std]` 2D drawing surface clipped to widget bounds; reuses its internal op buffer across frames via `clear()` and works identically in native Rust and `mirvm` dynamic modules. |
+| **`Divider`** | `orientation`, `label`, `color`, `thickness` | Horizontal or vertical separator rule with optional centered label; merges into adjacent terminal box-drawing borders (`├┤┬┴┼`). |
+| **`Spinner`** | `active`, `color`, `track_color`, `thickness`, `frames`, `interval_ms` | `MonoClock`-driven activity indicator: rotating arc on pixel backends and Braille/ASCII animation on terminal cell grids. |
+| **`HelpBar`** | `hints`, `max_items`, `separator`, `key_color`, `label_color` | Compact keybinding status strip reading active bindings from `KeymapPlugin` (narrowing live during multi-key chords) plus static `HelpHint` entries. |
+| **`Canvas`** | `clear`, `view_box`, `fit`, `fill_rect`, `fill_rounded_rect`, `stroke_rect`, `fill_circle`, `stroke_circle`, `line`, `arc` | Retained `#![no_std]` 2D drawing surface clipped to widget bounds with aspect-aware `view_box` scaling; reuses its internal op buffer across frames via `clear()` and works identically across pixel backends, TUI subcell graphics, and `mirvm` dynamic modules. |
 
 ```rust,ignore
 use mirui::prelude::*;
@@ -144,5 +147,18 @@ ui! {
 | **`NavigationStack`** | Push/pop hierarchical page stack driven by `NavigationPath` with configurable `PageTransition`. | [Navigation and motion](navigation.md) |
 | **`PageView`** | Horizontal swipeable pager with snap physics and page index binding. | [Navigation and motion](navigation.md) |
 | **`LazyList`** | Windowed virtualized list (`ListItems` / `ListItem`) that materializes only visible rows; the list is its own scroll viewport. | [Model collections](model-collections.md) |
+| **`ListSelection`** | Attachable single/multi-row cursor and selection capability on `LazyList` or `Table` (`ListKey`, `ListActiveChanged`, `ListSelectionChanged`, `ListActivated`) with keyboard navigation, auto-scroll, and double-tap activation. | [Model collections](model-collections.md) |
+| **`Table`** | Virtualized multi-column data grid (`TableColumn`, `ColumnWidth::{Px, Percent, Fill}`, sticky sortable header `SortChanged`, horizontal scroll sync, and `CreateRow` recycling). | [Model collections](model-collections.md) |
+| **`TreeProjection`, `TreeGuides` & `TreeNavigation`** | Flat visible-row tree adapter over `LazyList` + `ListSelection`, rendering GUI indent guides or TUI box connectors (`├─`/`└─`/`│`) and handling `Left`/`Right` expand/collapse/parent navigation. | [Model collections](model-collections.md) |
+
+## Overlays, panes, scrollbars, and recipes {#overlays-panes-recipes}
+
+| Component / Helper | Purpose |
+| --- | --- |
+| **`Scrollbar`** | Attachable vertical/horizontal scrollbar (`ScrollbarPlacement::{Reserve, Overlay}`, `ScrollbarVisibility::{Auto, Always, Hidden}`) supporting thumb drag, track jump, and custom `PaintPhase::AfterChildren` rendering via `Scrollbar::geometry()`. |
+| **`SplitPane`** | Horizontal or vertical two-pane resizable container (`ratio`, `min_first`, `min_second`, `handle_size`) supporting pointer drag, double-tap reset, keyboard stepping, and automatic collapse when one pane is `Hidden`. |
+| **`Popover`** | Cross-layer anchored floating overlay (`AnchorTarget::{Entity, Caret, Point}`, 12 `Placement`s, viewport flip/clamp, scroll/clip tracking, `DismissPolicy`, and `PopoverDismissed`). |
+| **`KeymapPlugin`** | Scoped multi-key chord recognizer (`KeyStroke`, `KeyChord`, `KeyBinding`, `KeymapTriggered`, prefix-shadowed timeout/mismatch handling) on the App fallback `Key` channel. |
+| **`PickerFilter` & `ToastQueue`** | Zero-churn `no_std + alloc` fuzzy subsequence filter (designed for command palettes over `LazyList`) and `MonoClock`-driven bounded toast queue (`ToastTone::{Info, Success, Warning, Error}`). |
 
 For building custom interactive controls with typed events and custom `#[view]` draw code, see [Building custom widgets](widget-events.md).

@@ -640,12 +640,7 @@ impl Surface for SdlGpuSurface {
     }
     fn display_info(&self) -> DisplayInfo {
         let (lw, lh) = self.viewport.logical_size();
-        DisplayInfo {
-            width: lw,
-            height: lh,
-            scale: self.viewport.scale(),
-            format: ColorFormat::RGBA8888,
-        }
+        DisplayInfo::new(lw, lh, self.viewport.scale(), ColorFormat::RGBA8888)
     }
 
     fn physical_size(&self) -> (u32, u32) {

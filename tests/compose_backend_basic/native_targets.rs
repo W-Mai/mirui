@@ -449,12 +449,7 @@ struct NativeSurface {
 
 impl Surface for NativeSurface {
     fn display_info(&self) -> DisplayInfo {
-        DisplayInfo {
-            width: 1,
-            height: 1,
-            scale: Fixed::ONE,
-            format: ColorFormat::RGBA8888,
-        }
+        DisplayInfo::new(1, 1, Fixed::ONE, ColorFormat::RGBA8888)
     }
 
     fn flush(&mut self, _: PhysicalRect) -> Result<(), RenderError> {
