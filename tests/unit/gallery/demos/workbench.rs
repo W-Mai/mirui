@@ -7,8 +7,8 @@ use crate::input::event::input::{
     InputEvent, KeyModifiers, PhysicalKey, PointerButton, PointerKind,
 };
 use crate::types::Fixed;
+use crate::ui::Theme;
 use crate::ui::widgets::LazyList;
-use crate::ui::{ComputedRect, Theme};
 
 fn is_visible<B: Surface, F: RendererFactory<B>>(app: &App<B, F>, id: &str) -> bool {
     app.find_by_id(id)

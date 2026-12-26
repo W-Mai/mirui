@@ -113,8 +113,7 @@ impl Placement {
         let scroll = world.get::<ScrollOffset>(entity);
         let style = world.get::<super::Style>(entity);
         let clip = if scroll.is_some() || style.is_some_and(|style| style.clip_children) {
-            let viewport_rect =
-                super::widgets::scrollbar::scroll_viewport_rect(world, entity, rect, style);
+            let viewport_rect = super::layout::scroll_viewport_rect(world, entity, rect, style);
             super::geometry::transformed_clip_bounds(viewport_rect, affine, projective)
                 .and_then(|bounds| parent_clip.intersect(&bounds))
                 .unwrap_or(Rect::ZERO)

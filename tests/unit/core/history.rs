@@ -12,7 +12,7 @@ fn inline_history_ring_wraparound_undo_redo_savepoint_and_zero_alloc() {
     assert!(!h.can_redo());
 
     let allocs = crate::test_support::tracked_allocations(|| {
-        // S0 -> S1 -> S2 -> S3 -> S4 (capacity 3 evicts S0).
+        // v0 -> v1 -> v2 -> v3 -> v4 (capacity 3 evicts v0).
         h.push(0);
         h.push(1);
         h.push(2);
@@ -26,11 +26,11 @@ fn inline_history_ring_wraparound_undo_redo_savepoint_and_zero_alloc() {
         assert_eq!(h.undo_len(), 3);
         assert!(!h.is_clean());
 
-        // Mark S4 as saved.
+        // Mark v4 as saved.
         h.mark_saved();
         assert!(h.is_clean());
 
-        // Undo S4 -> S3 -> S2 -> S1 using exact same 3 slots!
+        // Undo v4 -> v3 -> v2 -> v1 using exact same 3 slots!
         assert_eq!(h.undo(4), Some(3));
         assert!(!h.is_clean());
         assert_eq!(h.undo_len(), 2);
@@ -40,7 +40,7 @@ fn inline_history_ring_wraparound_undo_redo_savepoint_and_zero_alloc() {
         assert_eq!(h.undo(1), None);
         assert_eq!(h.redo_len(), 3);
 
-        // Redo all the way back to S4 -> clean again!
+        // Redo all the way back to v4 -> clean again!
         assert_eq!(h.redo(1), Some(2));
         assert_eq!(h.redo(2), Some(3));
         assert!(!h.is_clean());
@@ -48,9 +48,9 @@ fn inline_history_ring_wraparound_undo_redo_savepoint_and_zero_alloc() {
         assert!(h.is_clean());
         assert_eq!(h.redo(4), None);
 
-        // Undo once and branch -> saved S4 in discarded redo tail -> never clean again!
+        // Undo once and branch -> saved v4 in discarded redo tail -> never clean again!
         assert_eq!(h.undo(4), Some(3));
-        h.push(3); // S3 -> S99
+        h.push(3); // v3 -> v99
         assert!(!h.can_redo());
         assert!(!h.is_clean());
         assert_eq!(h.undo(99), Some(3));

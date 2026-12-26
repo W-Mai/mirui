@@ -12,7 +12,6 @@ use crate::ecs::sparse_set::SparseSet;
 use crate::ecs::{Entity, World};
 use crate::surface::{SafeAreaInsets, SafeAreaSignal};
 use crate::types::{Dimension, Fixed, Rect};
-use crate::ui::widgets::follow_bounds::{FollowBounds, FollowState};
 use crate::ui::{RespectSafeArea, SafeAreaMode, Style};
 
 use super::node::{LayoutFlags, LayoutStyle, Padding, Position};
@@ -844,23 +843,15 @@ pub(crate) trait StyleLookup {
 pub(crate) struct LayoutStyleReader<'w> {
     world: &'w World,
     styles: Option<&'w SparseSet<Style>>,
-    follow_bounds: Option<(&'w SparseSet<FollowBounds>, &'w SparseSet<FollowState>)>,
     safe_area: Option<(&'w SparseSet<RespectSafeArea>, SafeAreaInsets)>,
     view_overrides: &'w [crate::ui::view::LayoutStyleHook],
-    scrollbar: Option<&'w crate::ui::widgets::scrollbar::ScrollbarDriver>,
+    scroll_gutter: Option<&'w super::ScrollGutterDriver>,
 }
 
 impl<'w> LayoutStyleReader<'w> {
     #[inline]
     pub(crate) fn new(world: &'w World) -> Self {
         let styles = world.storage::<Style>();
-        let follow_bounds = match world.storage::<FollowBounds>().filter(|s| !s.is_empty()) {
-            Some(fb) => world
-                .storage::<FollowState>()
-                .filter(|s| !s.is_empty())
-                .map(|fs| (fb, fs)),
-            None => None,
-        };
         let safe_area = world
             .storage::<RespectSafeArea>()
             .filter(|s| !s.is_empty())
@@ -874,16 +865,15 @@ impl<'w> LayoutStyleReader<'w> {
             .map_or(&[][..], |registry| {
                 registry.active_layout_style_hooks(world)
             });
-        let scrollbar = world
-            .resource::<crate::ui::widgets::scrollbar::ScrollbarRuntime>()
+        let scroll_gutter = world
+            .resource::<super::ScrollGutterRuntime>()
             .map(|rt| rt.0);
         Self {
             world,
             styles,
-            follow_bounds,
             safe_area,
             view_overrides,
-            scrollbar,
+            scroll_gutter,
         }
     }
 
@@ -892,11 +882,7 @@ impl<'w> LayoutStyleReader<'w> {
         let Some(style) = self.styles.and_then(|s| s.get(entity)) else {
             return ResolvedStyle::Ref(&DEFAULT_LAYOUT_STYLE);
         };
-        if self.follow_bounds.is_none()
-            && self.safe_area.is_none()
-            && self.view_overrides.is_empty()
-            && !style.layout.has_em()
-        {
+        if self.safe_area.is_none() && self.view_overrides.is_empty() && !style.layout.has_em() {
             return ResolvedStyle::Ref(&style.layout);
         }
         self.style_with_overrides(entity, &style.layout)
@@ -908,11 +894,7 @@ impl<'w> LayoutStyleReader<'w> {
         entity: Entity,
         authored: &'w LayoutStyle,
     ) -> ResolvedStyle<'w> {
-        if self.follow_bounds.is_none()
-            && self.safe_area.is_none()
-            && self.view_overrides.is_empty()
-            && !authored.has_em()
-        {
+        if self.safe_area.is_none() && self.view_overrides.is_empty() && !authored.has_em() {
             return ResolvedStyle::Ref(authored);
         }
         self.style_with_overrides(entity, authored)
@@ -922,7 +904,7 @@ impl<'w> LayoutStyleReader<'w> {
     pub(crate) fn insets(&self, entity: Entity) -> LayoutInsets {
         let style = self.styles.and_then(|s| s.get(entity));
         let border = style.map_or(Fixed::ZERO, Style::border_inset);
-        let (scrollbar_right, scrollbar_bottom) = match self.scrollbar {
+        let (scrollbar_right, scrollbar_bottom) = match self.scroll_gutter {
             Some(driver) => (driver.gutter_insets_for)(self.world, entity, style),
             None => (Fixed::ZERO, Fixed::ZERO),
         };
@@ -936,10 +918,6 @@ impl<'w> LayoutStyleReader<'w> {
     #[cold]
     fn style_with_overrides(&self, entity: Entity, authored: &'w LayoutStyle) -> ResolvedStyle<'w> {
         let has_em = authored.has_em();
-        let follow = self
-            .follow_bounds
-            .filter(|(fb, _)| fb.contains(entity))
-            .and_then(|(_, fs)| fs.get(entity));
         let safe = self
             .safe_area
             .and_then(|(rsa, insets)| rsa.get(entity).copied().map(|policy| (policy, insets)));
@@ -948,7 +926,7 @@ impl<'w> LayoutStyleReader<'w> {
                 .view_overrides
                 .iter()
                 .any(|hook| self.world.has_type_ref(entity, &hook.component));
-        if !has_em && follow.is_none() && safe.is_none() && !has_view_override {
+        if !has_em && safe.is_none() && !has_view_override {
             return ResolvedStyle::Ref(authored);
         }
         let mut layout = *authored;
@@ -958,9 +936,6 @@ impl<'w> LayoutStyleReader<'w> {
             let lh =
                 crate::ui::render_system::resolve_inherited_line_height(self.world, entity, style);
             layout.resolve_em(lh);
-        }
-        if let Some(state) = follow {
-            crate::ui::widgets::follow_bounds::apply_follow_state(state, &mut layout);
         }
         if has_view_override {
             for hook in self.view_overrides {

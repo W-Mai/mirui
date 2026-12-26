@@ -420,8 +420,6 @@ impl Scrollbar {
 type ScrollbarRectPairFn = fn(&World, Entity, Rect, Option<&Style>) -> [Option<Rect>; 2];
 
 pub(crate) struct ScrollbarDriver {
-    pub(crate) gutter_insets_for: fn(&World, Entity, Option<&Style>) -> (Fixed, Fixed),
-    pub(crate) scroll_viewport_rect: fn(&World, Entity, Rect, Option<&Style>) -> Rect,
     pub(crate) gutter_damage_rects: ScrollbarRectPairFn,
     pub(crate) has_nontransferable_after_children: fn(&World, Entity) -> bool,
     pub(crate) overlay_hit_rects: ScrollbarRectPairFn,
@@ -434,8 +432,6 @@ pub(crate) struct ScrollbarDriver {
 pub(crate) struct ScrollbarRuntime(pub(crate) &'static ScrollbarDriver);
 
 static SCROLLBAR_DRIVER: ScrollbarDriver = ScrollbarDriver {
-    gutter_insets_for: gutter_insets_for_impl,
-    scroll_viewport_rect: scroll_viewport_rect_impl,
     gutter_damage_rects: gutter_damage_rects_impl,
     has_nontransferable_after_children: has_nontransferable_after_children_impl,
     overlay_hit_rects: overlay_hit_rects_impl,
@@ -443,11 +439,25 @@ static SCROLLBAR_DRIVER: ScrollbarDriver = ScrollbarDriver {
     potential_extra_targets: potential_extra_targets_impl,
 };
 
+static SCROLLBAR_GUTTER_DRIVER: crate::ui::layout::ScrollGutterDriver =
+    crate::ui::layout::ScrollGutterDriver {
+        gutter_insets_for: gutter_insets_for_impl,
+        scroll_viewport_rect: scroll_viewport_rect_impl,
+    };
+
 pub(crate) fn install_runtime(world: &mut World) {
     world.watch_component_in_group::<Scrollbar>(crate::ecs::world::RevisionGroup::Geometry);
     world.watch_component_in_group::<Scrollbar>(crate::ecs::world::RevisionGroup::NonStyleGeometry);
     if world.resource::<ScrollbarRuntime>().is_none() {
         world.insert_resource(ScrollbarRuntime(&SCROLLBAR_DRIVER));
+    }
+    if world
+        .resource::<crate::ui::layout::ScrollGutterRuntime>()
+        .is_none()
+    {
+        world.insert_resource(crate::ui::layout::ScrollGutterRuntime(
+            &SCROLLBAR_GUTTER_DRIVER,
+        ));
     }
 }
 
@@ -457,11 +467,7 @@ pub(crate) fn gutter_insets_for(
     entity: Entity,
     style: Option<&Style>,
 ) -> (Fixed, Fixed) {
-    world
-        .resource::<ScrollbarRuntime>()
-        .map_or((Fixed::ZERO, Fixed::ZERO), |rt| {
-            (rt.0.gutter_insets_for)(world, entity, style)
-        })
+    crate::ui::layout::gutter_insets_for(world, entity, style)
 }
 
 /// Inner scrollable viewport rect: `rect` inset by `border_inset` and any reserved scrollbar gutter.
@@ -472,11 +478,7 @@ pub(crate) fn scroll_viewport_rect(
     rect: Rect,
     style: Option<&Style>,
 ) -> Rect {
-    if let Some(rt) = world.resource::<ScrollbarRuntime>() {
-        (rt.0.scroll_viewport_rect)(world, entity, rect, style)
-    } else {
-        rect.inset_uniform(style.map_or(Fixed::ZERO, Style::border_inset))
-    }
+    crate::ui::layout::scroll_viewport_rect(world, entity, rect, style)
 }
 
 /// Returns `true` when `entity` owns a non-standard `AfterChildren` painter (such as a custom

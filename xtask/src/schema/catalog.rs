@@ -10,6 +10,10 @@ pub(super) const INTERNAL_OR_NON_ENCHANT_COMPONENTS: &[(&str, &str)] = &[
     ("ClipPath", "Native path clipping requires path geometry."),
     ("ColorFlash", "Gallery color flash animation."),
     ("ComputedRect", "Resolved layout geometry."),
+    (
+        "CornerReticle",
+        "Gallery AfterChildren overlay demo widget.",
+    ),
     ("Diamond", "Gallery diamond demo widget."),
     (
         "EntityPresence",

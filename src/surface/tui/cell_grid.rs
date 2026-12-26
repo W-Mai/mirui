@@ -16,7 +16,7 @@ use super::Cell;
 /// Compact 4-byte UTF-8 / handle symbol encoding stored inside [`InternalCell`].
 ///
 /// Uses invalid UTF-8 leading bytes as discriminants so every 1..=4 byte cluster
-/// (ASCII, box-drawing `─│┌┐`, HalfBlock `▀▄█`, Braille `⠀`..`⣿`, CJK `你好`,
+/// (ASCII, box-drawing `─│┌┐`, HalfBlock `▀▄█`, Braille `⠀`..`⣿`, wide CJK ideographs,
 /// single-codepoint emoji `🚀`, and short combining clusters like `é`) lives
 /// **100% inline** with zero heap/arena cost:
 /// - `sym[0] == 0x00`: blank space (`" "`)

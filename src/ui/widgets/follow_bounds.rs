@@ -107,6 +107,7 @@ pub(crate) use follow_bounds::declaration as view_declaration;
 pub fn view() -> View {
     follow_bounds::view()
         .with_prepared_layout::<FollowPlan>()
+        .with_layout_style(apply_follow_bounds_layout)
         .with_attach(|scope| {
             let entity = scope.parent();
             prepare(scope.world_mut(), entity);
@@ -116,6 +117,12 @@ pub fn view() -> View {
         .with_systems(
             const { &[motion::follow_bounds_motion::system()] } as &'static [crate::ecs::System],
         )
+}
+
+fn apply_follow_bounds_layout(world: &World, entity: Entity, layout: &mut LayoutStyle) {
+    if let Some(state) = world.get::<FollowState>(entity) {
+        apply_follow_state(state, layout);
+    }
 }
 
 fn prepare(world: &mut World, entity: Entity) -> bool {
