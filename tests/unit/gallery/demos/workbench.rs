@@ -453,6 +453,7 @@ fn palette_fuzzy_picker_table_sort_and_note_composer_work() {
 #[test]
 fn workbench_renders_cleanly_on_tui_cell_native_surface() {
     use crate::surface::MemoryTuiSurface;
+    use crate::ui::ComputedRect;
 
     let mut app = App::new(MemoryTuiSurface::new(100, 30));
     app.add_resource(MonoClock::manual(100_000_000));

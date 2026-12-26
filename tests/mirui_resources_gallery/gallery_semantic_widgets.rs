@@ -139,6 +139,7 @@ fn themed_gallery_surfaces_do_not_embed_palette_literals() {
         include_str!("../../src/gallery/demos/code_editor/composition.rs"),
         include_str!("../../src/gallery/demos/code_editor_compact.rs"),
         include_str!("../../src/gallery/demos/workbench.rs"),
+        include_str!("../../src/gallery/demos/workbench/composition.rs"),
     ] {
         assert!(!source.contains("bg_color: Color::"));
         assert!(!source.contains("text_color: Color::"));

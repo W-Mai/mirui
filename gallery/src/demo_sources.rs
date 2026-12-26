@@ -712,6 +712,17 @@ split_demo_sources! {
             "runtime.rs",
         ]
     },
+    WORKBENCH => {
+        demo: "workbench",
+        marker: "fn workbench_view",
+        parts: [
+            "data.rs",
+            "state.rs",
+            "events.rs",
+            "composition.rs",
+            "runtime.rs",
+        ]
+    },
     MARBLE_PLAY => {
         demo: "marble_play",
         marker: "fn paint_play_board",
