@@ -212,7 +212,7 @@ fn motion_curves_stay_bounded_and_symmetric() {
 
 #[test]
 fn desktop_layout_fits_across_viewports_and_themes() {
-    for (w, h) in [(320, 568), (480, 320), (640, 400)] {
+    for (w, h) in [(320, 568), (480, 320), (640, 400), (1024, 640)] {
         for theme in [Theme::dark(), Theme::light()] {
             let mut app = App::headless(w, h);
             let root = app.spawn_root().id();
@@ -224,6 +224,229 @@ fn desktop_layout_fits_across_viewports_and_themes() {
             assert_text_layouts_fit(&app.world);
         }
     }
+}
+
+fn tap_button<B: crate::surface::Surface, F: crate::app::RendererFactory<B>>(
+    app: &mut App<B, F>,
+    id: &'static str,
+) {
+    let entity = app.world.find_by_id(id).expect("toolbar button id");
+    crate::__macro_support::dispatch_entity_gesture(
+        &mut app.world,
+        &crate::input::event::gesture::GestureEvent::Tap {
+            x: crate::types::Fixed::ZERO,
+            y: crate::types::Fixed::ZERO,
+            target: entity,
+        },
+        0,
+    )
+    .unwrap();
+    crate::__macro_support::flush_entity_events(&mut app.world).unwrap();
+    crate::core::reactive::flush_signal_dirty(&mut app.world);
+    app.try_step().unwrap();
+}
+
+#[test]
+fn desktop_split_view_shares_document_and_uses_divider_and_both_scrollbars() {
+    use crate::ui::ComputedRect;
+    use crate::ui::widgets::code_editor::CodeEditorCommand;
+    use crate::ui::widgets::{CodeEditor, Divider, Scrollbar, ScrollbarAxes};
+
+    let mut app = App::headless(640, 400);
+    let root = app.spawn_root().id();
+    install(&mut app, root, false);
+    app.set_root(root);
+    app.prepare_text_layout().unwrap();
+    app.try_step().unwrap();
+
+    // Verify Divider replaced manual 1px Views and primary editor uses Scrollbar::both().
+    assert!(
+        app.world.query::<Divider>().collect().len() >= 3,
+        "desktop code_editor must use built-in Divider rules"
+    );
+    let primary = app.world.find_by_id("code_editor_view").unwrap();
+    let split = app.world.find_by_id("code_editor_split_view").unwrap();
+    assert_eq!(
+        app.world.get::<Scrollbar>(primary).map(|s| s.axes),
+        Some(ScrollbarAxes::Both)
+    );
+    assert!(crate::ui::branch::is_authored_hidden(&app.world, split));
+    let full_w = app.world.get::<ComputedRect>(primary).unwrap().0.w;
+
+    // Toggle Split on -> both panes become visible side-by-side.
+    tap_button(&mut app, "code_editor_split");
+    assert!(!crate::ui::branch::is_authored_hidden(&app.world, split));
+    let left_rect = app.world.get::<ComputedRect>(primary).unwrap().0;
+    let right_rect = app.world.get::<ComputedRect>(split).unwrap().0;
+    assert!(
+        left_rect.w < full_w && right_rect.w > crate::types::Fixed::ZERO,
+        "split panes should share horizontal space: full={full_w}, left={left_rect:?}, right={right_rect:?}"
+    );
+    assert!(right_rect.x > left_rect.x);
+    assert_text_layouts_fit(&app.world);
+
+    // Editing through the primary editor updates the shared document seen by the split editor.
+    crate::ui::widgets::code_editor::config::apply_command_in_world(
+        &mut app.world,
+        primary,
+        CodeEditorCommand::InsertText(alloc::string::String::from("// split sync\n")),
+    );
+    app.try_step().unwrap();
+    let left_lines = app
+        .world
+        .get::<CodeEditor>(primary)
+        .unwrap()
+        .read(|d| d.line_count());
+    let right_lines = app
+        .world
+        .get::<CodeEditor>(split)
+        .unwrap()
+        .read(|d| d.line_count());
+    assert_eq!(left_lines, INITIAL_LINE_COUNT + 1);
+    assert_eq!(right_lines, INITIAL_LINE_COUNT + 1);
+}
+
+#[test]
+fn desktop_caret_popover_anchors_and_dismisses_cleanly() {
+    use crate::input::event::input::{InputEvent, KEY_ESCAPE, KeyModifiers, PhysicalKey};
+    use crate::ui::ComputedRect;
+    use crate::ui::text_input::TextInputCaret;
+    use crate::ui::widgets::{AnchorTarget, Popover};
+
+    let mut app = App::headless(640, 400);
+    let root = app.spawn_root().id();
+    install(&mut app, root, false);
+    app.set_root(root);
+    app.prepare_text_layout().unwrap();
+    app.try_step().unwrap();
+    app.try_step().unwrap();
+
+    let editor = app.world.find_by_id("code_editor_view").unwrap();
+    let popover = app.world.find_by_id("code_editor_caret_popover").unwrap();
+    assert!(crate::ui::branch::is_authored_hidden(&app.world, popover));
+    assert_eq!(
+        app.world.get::<Popover>(popover).map(|p| p.anchor),
+        Some(AnchorTarget::Caret(editor))
+    );
+
+    // Open popover via Info button and render so CodeEditor publishes TextInputCaret.rect
+    // and Popover::at_caret anchors beneath it.
+    tap_button(&mut app, "code_editor_info");
+    app.try_step().unwrap();
+    app.render().unwrap();
+    app.try_step().unwrap();
+    app.render().unwrap();
+    assert!(!crate::ui::branch::is_authored_hidden(&app.world, popover));
+    let caret_rect = app
+        .world
+        .get::<TextInputCaret>(editor)
+        .and_then(|c| c.rect)
+        .expect("primary editor must publish caret rect");
+    let pop_rect = app.world.get::<ComputedRect>(popover).unwrap().0;
+    assert!(
+        pop_rect.w > crate::types::Fixed::ZERO && pop_rect.h > crate::types::Fixed::ZERO,
+        "caret popover must have non-empty layout: {pop_rect:?} (caret={caret_rect:?})"
+    );
+    assert!(
+        pop_rect.y >= caret_rect.y + caret_rect.h - crate::types::Fixed::ONE,
+        "Popover::at_caret should anchor below caret: caret={caret_rect:?}, pop={pop_rect:?}"
+    );
+    assert_text_layouts_fit(&app.world);
+
+    // Pressing Escape dismisses the popover cleanly.
+    app.send_input(InputEvent::Key {
+        code: KEY_ESCAPE,
+        physical: Some(PhysicalKey::Escape),
+        pressed: true,
+        repeat: Some(false),
+        modifiers: Some(KeyModifiers::default()),
+    });
+    app.try_step().unwrap();
+    app.render().unwrap();
+    assert!(
+        crate::ui::branch::is_authored_hidden(&app.world, popover),
+        "Escape must dismiss the caret popover"
+    );
+}
+
+#[test]
+fn desktop_language_cycle_and_read_only_toggle() {
+    use crate::ui::Children;
+    use crate::ui::widgets::code_editor::{CodeEditorCommand, EditorInputMode};
+    use crate::ui::widgets::{CodeEditor, Text};
+
+    let mut app = App::headless(640, 400);
+    let root = app.spawn_root().id();
+    install(&mut app, root, false);
+    app.set_root(root);
+    app.prepare_text_layout().unwrap();
+    app.try_step().unwrap();
+
+    let lang_btn = app.world.find_by_id("code_editor_lang").unwrap();
+    let lang_text = app.world.get::<Children>(lang_btn).unwrap().0[0];
+    let read_lang = |app: &App<_, _>| {
+        app.world
+            .get::<Text>(lang_text)
+            .unwrap()
+            .resolve(app.world.resource())
+            .into_owned()
+    };
+
+    assert_eq!(read_lang(&app), "Rust");
+    for expected in ["Py", "JSON", "TOML", "MD", "Diff", "Rust"] {
+        tap_button(&mut app, "code_editor_lang");
+        assert_eq!(read_lang(&app), expected);
+    }
+
+    // Toggle ReadOnly on -> CodeEditor switches to EditorInputMode::ReadOnly and rejects edits.
+    let editor = app.world.find_by_id("code_editor_view").unwrap();
+    assert_eq!(
+        app.world
+            .get::<CodeEditor>(editor)
+            .unwrap()
+            .config
+            .input_mode,
+        EditorInputMode::Standard
+    );
+    tap_button(&mut app, "code_editor_ro");
+    assert_eq!(
+        app.world
+            .get::<CodeEditor>(editor)
+            .unwrap()
+            .config
+            .input_mode,
+        EditorInputMode::ReadOnly
+    );
+    let before_len = app
+        .world
+        .get::<CodeEditor>(editor)
+        .unwrap()
+        .read(|d| d.len());
+    crate::ui::widgets::code_editor::config::apply_command_in_world(
+        &mut app.world,
+        editor,
+        CodeEditorCommand::InsertText(alloc::string::String::from("blocked")),
+    );
+    app.try_step().unwrap();
+    assert_eq!(
+        app.world
+            .get::<CodeEditor>(editor)
+            .unwrap()
+            .read(|d| d.len()),
+        before_len,
+        "ReadOnly mode must block text insertion"
+    );
+
+    // Toggle ReadOnly back off -> returns to Standard.
+    tap_button(&mut app, "code_editor_ro");
+    assert_eq!(
+        app.world
+            .get::<CodeEditor>(editor)
+            .unwrap()
+            .config
+            .input_mode,
+        EditorInputMode::Standard
+    );
 }
 
 #[test]

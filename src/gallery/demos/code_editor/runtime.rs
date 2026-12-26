@@ -1,11 +1,12 @@
 //! Installation entry points for the responsive desktop and `128×128` compact `CodeEditor` demos.
 
+use crate::app::AppLayer;
 use crate::app::plugins::{ArrowFocus, KeyboardFocusPlugin};
 use crate::core::history::HistoryLimits;
 use crate::prelude::*;
 use crate::ui::widgets::TextDocument;
 
-use super::composition::{build_compact_widgets, build_widgets};
+use super::composition::{build_caret_popover, build_compact_widgets, build_widgets};
 use super::font::{CodeEditorFontPlugin, MONO_PIXEL_GRID, mono_pixel_font};
 use super::piece_table::{PieceTableBackend, default_base_source};
 use super::script::{ShowcasePlayer, drive_showcase, initial_diagnostics};
@@ -49,7 +50,10 @@ where
     let diagnostics = initial_diagnostics(&base);
     app.add_resource(ShowcasePlayer::new(base, line_height_px, true));
     app.add_system(drive_showcase::system(hud.clone(), doc.clone()));
-    app.compose(parent, build_widgets(hud, doc, diagnostics));
+    app.compose(parent, build_widgets(hud.clone(), doc.clone(), diagnostics));
+
+    let top_root = app.spawn_layer(AppLayer::Top).id();
+    app.compose(top_root, build_caret_popover(hud, doc));
 }
 
 /// Install the `128×128` compact 100,000-line `CodeEditor` showcase into `app` under `parent`.

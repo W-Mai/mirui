@@ -1,6 +1,7 @@
 //! Declarative `ui!` compositions for the responsive desktop and `128×128` compact `CodeEditor` demos.
 
 use alloc::format;
+use alloc::string::String;
 use alloc::vec::Vec;
 
 use crate::prelude::*;
@@ -8,14 +9,20 @@ use crate::render::font::FontToken;
 use crate::ui::IgnoreHitTest;
 use crate::ui::layout::{AlignItems, JustifyContent};
 use crate::ui::widgets::code_editor::{
-    Changed as CodeEditorChanged, CodeDiagnostic, CodeEditorCommand, CursorMoved, GutterConfig,
-    IndentStyle, LineNumberMode, SearchQuery, SyntaxLanguage, SyntaxTheme,
+    Changed as CodeEditorChanged, CodeDiagnostic, CodeEditorCommand, CursorMoved, EditorInputMode,
+    GutterConfig, IndentStyle, LineNumberMode, SearchQuery, SyntaxLanguage, SyntaxTheme,
 };
-use crate::ui::widgets::text::{ParagraphStyle, TabSize, TextStyle};
-use crate::ui::widgets::{ButtonSize, CodeWrap, Scrollbar, TextDocument};
+use crate::ui::widgets::text::{ParagraphStyle, TabSize, TextOverflow, TextStyle, TextWrap};
+use crate::ui::widgets::{
+    ButtonSize, CodeWrap, DismissPolicy, DividerOrientation, Placement, Popover, Scrollbar,
+    SplitDirection, TextDocument,
+};
 
-use super::script::{CODE_EDITOR_ID, ShowcasePlayer, initial_gutter_marks, reset_document};
-use super::state::{EditorHud, PhaseTone};
+use super::script::{
+    CODE_EDITOR_ID, CODE_EDITOR_POPOVER_ID, CODE_EDITOR_SPLIT_ID, ShowcasePlayer,
+    initial_gutter_marks, reset_document,
+};
+use super::state::{EditorHud, PhaseTone, language_name, language_short};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum ToolbarAction {
@@ -26,11 +33,15 @@ enum ToolbarAction {
     Find,
     LineNumbers,
     Wrap,
+    Split,
+    Language,
+    ReadOnly,
+    Info,
     Reset,
 }
 
 impl ToolbarAction {
-    const ALL: [Self; 8] = [
+    const ALL: [Self; 12] = [
         Self::Top,
         Self::Jump50k,
         Self::Jump100k,
@@ -38,6 +49,10 @@ impl ToolbarAction {
         Self::Find,
         Self::LineNumbers,
         Self::Wrap,
+        Self::Split,
+        Self::Language,
+        Self::ReadOnly,
+        Self::Info,
         Self::Reset,
     ];
 
@@ -50,11 +65,15 @@ impl ToolbarAction {
             Self::Find => "code_editor_find",
             Self::LineNumbers => "code_editor_lines",
             Self::Wrap => "code_editor_wrap",
+            Self::Split => "code_editor_split",
+            Self::Language => "code_editor_lang",
+            Self::ReadOnly => "code_editor_ro",
+            Self::Info => "code_editor_info",
             Self::Reset => "code_editor_reset",
         }
     }
 
-    const fn label(self) -> &'static str {
+    fn label(self, hud: &<EditorHud as crate::core::model::BindType>::Shared) -> &'static str {
         match self {
             Self::Top => "Top",
             Self::Jump50k => "50K",
@@ -63,6 +82,10 @@ impl ToolbarAction {
             Self::Find => "Find",
             Self::LineNumbers => "Hyb#",
             Self::Wrap => "Wrap",
+            Self::Split => "Split",
+            Self::Language => language_short(hud.language()),
+            Self::ReadOnly => "RO",
+            Self::Info => "Info",
             Self::Reset => "Reset",
         }
     }
@@ -73,9 +96,28 @@ impl ToolbarAction {
             Self::Find => hud.search_active(),
             Self::LineNumbers => hud.line_numbers() != LineNumberMode::Absolute,
             Self::Wrap => hud.wrap_enabled(),
+            Self::Split => hud.split_view(),
+            Self::Language => hud.language() != SyntaxLanguage::Rust,
+            Self::ReadOnly => hud.read_only(),
+            Self::Info => hud.info_open(),
             Self::Top | Self::Jump50k | Self::Jump100k | Self::Reset => false,
         }
     }
+}
+
+fn toolbar_height(shell_width: Fixed) -> Fixed {
+    const COUNT: i32 = ToolbarAction::ALL.len() as i32;
+    const BTN_MIN_W: i32 = 46;
+    const BTN_H: i32 = 22;
+    const COL_GAP: i32 = 4;
+    const ROW_GAP: i32 = 3;
+    const PAD_X: i32 = 12;
+    const PAD_Y: i32 = 6;
+
+    let available = (shell_width.to_int() - PAD_X).max(BTN_MIN_W);
+    let cols = ((available + COL_GAP) / (BTN_MIN_W + COL_GAP)).clamp(1, COUNT);
+    let rows = (COUNT + cols - 1) / cols;
+    Fixed::from_int(rows * BTN_H + (rows - 1) * ROW_GAP + PAD_Y)
 }
 
 fn pixel_syntax_theme() -> SyntaxTheme {
@@ -84,6 +126,61 @@ fn pixel_syntax_theme() -> SyntaxTheme {
         ColorToken::OnSurfaceVariant,
         TextStyle::PLAIN,
     )
+}
+
+fn caret_info_detail(
+    hud: &<EditorHud as crate::core::model::BindType>::Shared,
+    doc: &<TextDocument as crate::core::model::BindType>::Shared,
+) -> String {
+    let line = hud.line();
+    let _ = doc.revision();
+    match line {
+        7 => String::from("WARN: arithmetic assignment may wrap on u8"),
+        99_997 => String::from("INFO: tail entry point at 100k lines"),
+        _ => {
+            let line_idx = line.saturating_sub(1) as usize;
+            let preview = doc.read(|slice| {
+                slice
+                    .line_range(line_idx)
+                    .map(|range| {
+                        let mut out = String::new();
+                        for chunk in slice.slice(range).chunks() {
+                            out.push_str(chunk);
+                            if out.len() >= 48 {
+                                break;
+                            }
+                        }
+                        String::from(out.trim())
+                    })
+                    .unwrap_or_default()
+            });
+            if preview.is_empty() {
+                format!("PieceTable · {} lines", hud.line_count())
+            } else {
+                preview
+            }
+        }
+    }
+}
+
+fn caret_info_tone(hud: &<EditorHud as crate::core::model::BindType>::Shared) -> ColorToken {
+    match hud.line() {
+        7 => ColorToken::Error,
+        99_997 => ColorToken::Primary,
+        _ => ColorToken::OnSurface,
+    }
+}
+
+fn dispatch_both(
+    ids: &crate::ui::IdMap,
+    primary: Entity,
+    commands: &mut crate::ecs::commands::DeferredCommands<'_>,
+    cmd: CodeEditorCommand,
+) {
+    if let Some(split) = ids.get(CODE_EDITOR_SPLIT_ID) {
+        commands.code_editor(split, cmd.clone());
+    }
+    commands.code_editor(primary, cmd);
 }
 
 #[event]
@@ -164,7 +261,12 @@ fn on_toolbar_action(
                 LineNumberMode::None => "NO#",
             };
             hud.set_phase(label, PhaseTone::Tertiary, false);
-            commands.code_editor(editor, CodeEditorCommand::SetLineNumbers(next));
+            dispatch_both(
+                &ids,
+                editor,
+                &mut commands,
+                CodeEditorCommand::SetLineNumbers(next),
+            );
         }
         ToolbarAction::Wrap => {
             let next = !hud.wrap_enabled();
@@ -174,13 +276,67 @@ fn on_toolbar_action(
                 PhaseTone::Secondary,
                 false,
             );
-            commands.code_editor(
+            dispatch_both(
+                &ids,
                 editor,
+                &mut commands,
                 CodeEditorCommand::SetWrap(if next {
                     CodeWrap::Viewport
                 } else {
                     CodeWrap::None
                 }),
+            );
+        }
+        ToolbarAction::Split => {
+            hud.toggle_split();
+            let next = hud.split_view();
+            hud.set_phase(
+                if next { "SPLIT" } else { "SINGLE" },
+                PhaseTone::Primary,
+                false,
+            );
+        }
+        ToolbarAction::Language => {
+            hud.cycle_language();
+            let next = hud.language();
+            hud.set_phase(language_short(next), PhaseTone::Tertiary, false);
+            dispatch_both(
+                &ids,
+                editor,
+                &mut commands,
+                CodeEditorCommand::SetSyntaxLanguage(next),
+            );
+        }
+        ToolbarAction::ReadOnly => {
+            hud.toggle_read_only();
+            let next = hud.read_only();
+            hud.set_phase(
+                if next { "RO" } else { "EDIT" },
+                if next {
+                    PhaseTone::Error
+                } else {
+                    PhaseTone::Success
+                },
+                false,
+            );
+            dispatch_both(
+                &ids,
+                editor,
+                &mut commands,
+                CodeEditorCommand::SetInputMode(if next {
+                    EditorInputMode::ReadOnly
+                } else {
+                    EditorInputMode::Standard
+                }),
+            );
+        }
+        ToolbarAction::Info => {
+            hud.toggle_info();
+            let next = hud.info_open();
+            hud.set_phase(
+                if next { "INFO" } else { "MANUAL" },
+                PhaseTone::Primary,
+                false,
             );
         }
         ToolbarAction::Reset => {
@@ -192,6 +348,24 @@ fn on_toolbar_action(
                 editor,
                 player.with_diagnostics,
                 &mut commands,
+            );
+            dispatch_both(
+                &ids,
+                editor,
+                &mut commands,
+                CodeEditorCommand::SetWrap(CodeWrap::None),
+            );
+            dispatch_both(
+                &ids,
+                editor,
+                &mut commands,
+                CodeEditorCommand::SetSyntaxLanguage(SyntaxLanguage::Rust),
+            );
+            dispatch_both(
+                &ids,
+                editor,
+                &mut commands,
+                CodeEditorCommand::SetInputMode(EditorInputMode::Standard),
             );
             hud.set_phase("RESET", PhaseTone::Success, false);
         }
@@ -214,12 +388,14 @@ fn toolbar_button(
     doc: model!(TextDocument),
 ) -> Entity {
     let hud_fill = hud.clone();
+    let hud_label = hud.clone();
     let hud_text = hud.clone();
     ui! {
         Button (
             id: action.id(),
             size: ButtonSize::Custom,
             grow: 1,
+            min_width: 46,
             height: 22,
             padding: (2, 0),
             border_radius: 5,
@@ -238,7 +414,7 @@ fn toolbar_button(
             PointerFocus::Preserve,
         ] {
             Text (
-                action.label(),
+                ${ action.label(&hud_label) },
                 grow: 1,
                 height: Dimension::FULL,
                 font_size: 10,
@@ -272,13 +448,16 @@ pub fn build_widgets(
     let h_auto_dot = hud.clone();
     let h_auto_text = hud.clone();
     let h_auto_col = hud.clone();
+    let h_split = hud.clone();
     let h_phase = hud.clone();
     let h_phase_col = hud.clone();
     let h_meta = hud.clone();
     let h_pos = hud.clone();
     let h_changed = hud.clone();
+    let h_split_changed = hud.clone();
     let h_cursor = hud.clone();
     let doc_changed = doc.clone();
+    let doc_split_changed = doc.clone();
 
     ui! {
         Column (
@@ -354,12 +533,14 @@ pub fn build_widgets(
                     ]
                 } on Tap(toggle_autoplay_action::callback(hud.clone()))
             }
-            View (width: Dimension::FULL, height: 1, bg_color: ColorToken::Outline)
+            Divider (orientation: DividerOrientation::Horizontal)
             Row (
                 width: Dimension::FULL,
-                height: 28,
+                height: @id(code_editor_shell).width { toolbar_height(code_editor_shell.width) },
                 padding: (6, 3),
-                gap: 4,
+                wrap: FlexWrap::Wrap,
+                row_gap: 3,
+                column_gap: 4,
                 bg_color: ColorToken::Surface,
                 align: AlignItems::Center
             ) {
@@ -367,34 +548,72 @@ pub fn build_widgets(
                     toolbar_button (action, hud.clone(), doc.clone())
                 }
             }
-            View (width: Dimension::FULL, height: 1, bg_color: ColorToken::Outline)
-            CodeEditor (
-                id: CODE_EDITOR_ID,
+            Divider (orientation: DividerOrientation::Horizontal)
+            SplitPane (
+                id: "code_editor_split_pane",
                 grow: Fixed::ONE,
                 width: Dimension::FULL,
-                font: FontToken::Mono,
-                font_size: 12,
-                bg_color: ColorToken::Surface,
-                document: doc.clone(),
-                syntax: SyntaxLanguage::Rust,
-                syntax_theme: pixel_syntax_theme(),
-                soft_wrap: CodeWrap::None,
-                gutter: GutterConfig {
-                    line_numbers: LineNumberMode::Absolute,
-                    diagnostics: true,
-                    diff_markers: true,
-                    min_digits: 6,
-                },
-                indent: IndentStyle::spaces(2),
-                tab_size: TabSize::spaces(2),
-                gutter_marks: initial_gutter_marks(),
-                diagnostics: diagnostics
-            ) [
-                Scrollbar::vertical(),
-            ]
-                on CodeEditor::Changed(on_editor_changed::callback(h_changed, doc_changed))
-                on CodeEditor::CursorMoved(on_editor_cursor::callback(h_cursor))
-            View (width: Dimension::FULL, height: 1, bg_color: ColorToken::Outline)
+                orientation: SplitDirection::Horizontal,
+                ratio: Fixed::HALF,
+                min_first: 100,
+                min_second: 100
+            ) {
+                CodeEditor (
+                    id: CODE_EDITOR_ID,
+                    grow: Fixed::ONE,
+                    width: Dimension::FULL,
+                    height: Dimension::FULL,
+                    font: FontToken::Mono,
+                    font_size: 12,
+                    bg_color: ColorToken::Surface,
+                    document: doc.clone(),
+                    syntax: SyntaxLanguage::Rust,
+                    syntax_theme: pixel_syntax_theme(),
+                    soft_wrap: CodeWrap::None,
+                    gutter: GutterConfig {
+                        line_numbers: LineNumberMode::Absolute,
+                        diagnostics: true,
+                        diff_markers: true,
+                        min_digits: 6,
+                    },
+                    indent: IndentStyle::spaces(2),
+                    tab_size: TabSize::spaces(2),
+                    gutter_marks: initial_gutter_marks(),
+                    diagnostics: diagnostics.clone()
+                ) [
+                    Scrollbar::both(),
+                ]
+                    on CodeEditor::Changed(on_editor_changed::callback(h_changed, doc_changed))
+                    on CodeEditor::CursorMoved(on_editor_cursor::callback(h_cursor))
+                if ${ h_split.split_view() } {
+                    CodeEditor (
+                        id: CODE_EDITOR_SPLIT_ID,
+                        grow: Fixed::ONE,
+                        width: Dimension::FULL,
+                        height: Dimension::FULL,
+                        font: FontToken::Mono,
+                        font_size: 12,
+                        bg_color: ColorToken::Surface,
+                        document: doc.clone(),
+                        syntax: SyntaxLanguage::Rust,
+                        syntax_theme: pixel_syntax_theme(),
+                        soft_wrap: CodeWrap::None,
+                        gutter: GutterConfig {
+                            line_numbers: LineNumberMode::Absolute,
+                            diagnostics: true,
+                            diff_markers: true,
+                            min_digits: 6,
+                        },
+                        indent: IndentStyle::spaces(2),
+                        tab_size: TabSize::spaces(2),
+                        gutter_marks: initial_gutter_marks(),
+                        diagnostics: diagnostics
+                    ) [
+                        Scrollbar::both(),
+                    ] on CodeEditor::Changed(on_editor_changed::callback(h_split_changed, doc_split_changed))
+                }
+            }
+            Divider (orientation: DividerOrientation::Horizontal)
             Row (
                 width: Dimension::FULL,
                 height: 22,
@@ -412,10 +631,15 @@ pub fn build_widgets(
                     )
                     Text (
                         ${
+                            let lang = language_name(h_meta.language());
                             if h_meta.cursors() > 1 {
-                                format!("Rust {}x CUR", h_meta.cursors())
+                                format!("{lang} {}x CUR", h_meta.cursors())
+                            } else if h_meta.read_only() {
+                                format!("{lang} · ReadOnly")
+                            } else if h_meta.split_view() {
+                                format!("{lang} · Split")
                             } else {
-                                alloc::string::String::from("Rust PieceTable")
+                                format!("{lang} PieceTable")
                             }
                         },
                         font_size: 11,
@@ -436,6 +660,82 @@ pub fn build_widgets(
                     paragraph: ParagraphStyle::label_end()
                 )
             }
+        }
+    };
+}
+
+/// Caret-anchored diagnostic and symbol quick-info popover mounted on `AppLayer::Top`.
+#[compose]
+pub fn build_caret_popover(hud: model!(EditorHud), doc: model!(TextDocument)) {
+    let h_open = hud.clone();
+    let h_dismiss = hud.clone();
+    let h_header = hud.clone();
+    let h_pos = hud.clone();
+    let h_detail = hud.clone();
+    let h_tone = hud.clone();
+    let d_detail = doc.clone();
+
+    ui! {
+        if ${ h_open.info_open() } {
+            Column (
+                id: CODE_EDITOR_POPOVER_ID,
+                width: 216,
+                padding: 8,
+                gap: 4,
+                bg_color: ColorToken::SurfaceVariant,
+                border: (ColorToken::Primary, 1),
+                border_radius: 8
+            ) [
+                Popover::at_caret(id("code_editor_view"))
+                    .with_placement(Placement::BottomStart)
+                    .with_offset(4)
+                    .with_dismiss(DismissPolicy::ConsumeOutsideClick),
+            ] {
+                Row (
+                    width: Dimension::FULL,
+                    justify: JustifyContent::SpaceBetween,
+                    align: AlignItems::Center
+                ) {
+                    Text (
+                        ${
+                            format!(
+                                "{} · {}", language_name(h_header.language()), if h_header.read_only() {
+                                "ReadOnly" } else { "Standard" }
+                            )
+                        },
+                        font_size: 11,
+                        text_color: ColorToken::Primary,
+                        paragraph: ParagraphStyle::label_start()
+                    )
+                    Text (
+                        ${ format!("Ln {}:{}", h_pos.line(), h_pos.col()) },
+                        font_size: 10,
+                        text_color: ColorToken::OnSurfaceVariant,
+                        paragraph: ParagraphStyle::label_end()
+                    )
+                }
+                Divider (orientation: DividerOrientation::Horizontal)
+                Text (
+                    ${ caret_info_detail(&h_detail, &d_detail) },
+                    width: Dimension::FULL,
+                    font: FontToken::Mono,
+                    font_size: 12,
+                    text_color: ${ caret_info_tone(&h_tone) },
+                    paragraph: ParagraphStyle {
+                        wrap: TextWrap::Word,
+                        max_lines: Some(2),
+                        overflow: TextOverflow::Ellipsis,
+                        ..ParagraphStyle::default()
+                    }
+                )
+                Text (
+                    "Click outside or Esc to close",
+                    width: Dimension::FULL,
+                    font_size: 10,
+                    text_color: ColorToken::OnSurfaceVariant,
+                    paragraph: ParagraphStyle::label_start()
+                )
+            } on PopoverDismissed { h_dismiss.set_info_open(false); }
         }
     };
 }

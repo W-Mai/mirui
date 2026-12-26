@@ -144,13 +144,28 @@ pub fn build_widgets() {
                     ) [
                         FormSlider,
                     ]
-                    ProgressBar (
-                        frame: (Dimension::FULL, 8),
-                        border_radius: 4,
-                        track_color: ColorToken::Outline
-                    ) [
-                        FormProgress,
-                    ]
+                    Row (
+                        width: Dimension::FULL,
+                        height: 22,
+                        align: AlignItems::Center,
+                        gap: 10
+                    ) {
+                        Spinner (
+                            id: "widgets_spinner",
+                            frame: 18,
+                            active: true,
+                            color: ColorToken::Primary,
+                            track_color: ColorToken::Outline
+                        )
+                        ProgressBar (
+                            grow: 1,
+                            height: 8,
+                            border_radius: 4,
+                            track_color: ColorToken::Outline
+                        ) [
+                            FormProgress,
+                        ]
+                    }
                     Row (
                         height: 44,
                         align: AlignItems::Center,
@@ -199,8 +214,8 @@ pub fn build_widgets() {
                 }
                 Column (
                     style: TAB_PANEL,
-                    padding: 18,
-                    gap: 8
+                    padding: 16,
+                    gap: 6
                 ) [
                     TabContent {
                         tab_bar: id("widgets_tabs"),
@@ -209,38 +224,51 @@ pub fn build_widgets() {
                 ] {
                     Text (
                         "Semantic palette",
-                        frame: (Dimension::FULL, 28),
+                        frame: (Dimension::FULL, 24),
                         font_size: 18,
                         text_color: ColorToken::OnSurface,
                         paragraph: ParagraphStyle::label_start()
                     )
                     Text (
                         "Primary",
-                        frame: (Dimension::FULL, 16),
+                        frame: (Dimension::FULL, 15),
                         font_size: 12,
                         text_color: ColorToken::OnSurfaceVariant,
                         paragraph: ParagraphStyle::label_start()
                     )
                     View (
-                        frame: (Dimension::FULL, 44),
+                        frame: (Dimension::FULL, 28),
                         bg_color: ColorToken::Primary,
-                        border_radius: 22
+                        border_radius: 14
+                    )
+                    Text (
+                        "Focus",
+                        frame: (Dimension::FULL, 15),
+                        font_size: 12,
+                        text_color: ColorToken::OnSurfaceVariant,
+                        paragraph: ParagraphStyle::label_start()
+                    )
+                    View (
+                        id: "widgets_focus_swatch",
+                        frame: (Dimension::FULL, 28),
+                        bg_color: ColorToken::Focus,
+                        border_radius: 14
                     )
                     Text (
                         "Custom accent",
-                        frame: (Dimension::FULL, 16),
+                        frame: (Dimension::FULL, 15),
                         font_size: 12,
                         text_color: ColorToken::OnSurfaceVariant,
                         paragraph: ParagraphStyle::label_start()
                     )
                     View (
-                        frame: (Dimension::FULL, 44),
+                        frame: (Dimension::FULL, 28),
                         bg_color: ACCENT,
-                        border_radius: 22
+                        border_radius: 14
                     )
                     Text (
                         "Palette tokens update every three seconds.",
-                        frame: (Dimension::FULL, 20),
+                        frame: (Dimension::FULL, 18),
                         font_size: 12,
                         text_color: ColorToken::OnSurfaceVariant,
                         paragraph: ParagraphStyle::label_start()

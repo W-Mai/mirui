@@ -1,9 +1,39 @@
 //! Reactive HUD state and semantic colour tones for the 100,000-line `CodeEditor` demo.
 
 use crate::ui::theme::ColorToken;
-use crate::ui::widgets::code_editor::LineNumberMode;
+use crate::ui::widgets::code_editor::{LineNumberMode, SyntaxLanguage};
 
 use super::corpus::INITIAL_LINE_COUNT;
+
+/// Short 1-word toolbar label for the active [`SyntaxLanguage`].
+#[must_use]
+pub(super) const fn language_short(language: SyntaxLanguage) -> &'static str {
+    match language {
+        SyntaxLanguage::Rust => "Rust",
+        SyntaxLanguage::Python => "Py",
+        SyntaxLanguage::Json => "JSON",
+        SyntaxLanguage::Toml => "TOML",
+        SyntaxLanguage::Markdown => "MD",
+        SyntaxLanguage::Diff => "Diff",
+        SyntaxLanguage::CLike => "C",
+        SyntaxLanguage::Plain => "Txt",
+    }
+}
+
+/// Full display name for the active [`SyntaxLanguage`].
+#[must_use]
+pub(super) const fn language_name(language: SyntaxLanguage) -> &'static str {
+    match language {
+        SyntaxLanguage::Rust => "Rust",
+        SyntaxLanguage::Python => "Python",
+        SyntaxLanguage::Json => "JSON",
+        SyntaxLanguage::Toml => "TOML",
+        SyntaxLanguage::Markdown => "Markdown",
+        SyntaxLanguage::Diff => "Diff",
+        SyntaxLanguage::CLike => "C-Like",
+        SyntaxLanguage::Plain => "Plain",
+    }
+}
 
 /// Semantic tone for phase and status readouts, mapped through the active [`crate::ui::Theme`].
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -59,6 +89,14 @@ pub struct EditorHud {
     pub(super) line_numbers: LineNumberMode,
     #[observe]
     pub(super) search_active: bool,
+    #[observe]
+    pub(super) split_view: bool,
+    #[observe]
+    pub(super) language: SyntaxLanguage,
+    #[observe]
+    pub(super) read_only: bool,
+    #[observe]
+    pub(super) info_open: bool,
 }
 
 impl EditorHud {
@@ -78,6 +116,10 @@ impl EditorHud {
             wrap_enabled: false,
             line_numbers: LineNumberMode::Absolute,
             search_active: false,
+            split_view: false,
+            language: SyntaxLanguage::Rust,
+            read_only: false,
+            info_open: false,
         }
     }
 }
@@ -136,6 +178,35 @@ impl EditorHud {
         self.search_active = active;
     }
 
+    pub(super) fn toggle_split(&mut self) {
+        self.split_view = !self.split_view;
+    }
+
+    pub(super) fn cycle_language(&mut self) {
+        self.language = match self.language {
+            SyntaxLanguage::Rust => SyntaxLanguage::Python,
+            SyntaxLanguage::Python => SyntaxLanguage::Json,
+            SyntaxLanguage::Json => SyntaxLanguage::Toml,
+            SyntaxLanguage::Toml => SyntaxLanguage::Markdown,
+            SyntaxLanguage::Markdown => SyntaxLanguage::Diff,
+            SyntaxLanguage::Diff | SyntaxLanguage::CLike | SyntaxLanguage::Plain => {
+                SyntaxLanguage::Rust
+            }
+        };
+    }
+
+    pub(super) fn toggle_read_only(&mut self) {
+        self.read_only = !self.read_only;
+    }
+
+    pub(super) fn toggle_info(&mut self) {
+        self.info_open = !self.info_open;
+    }
+
+    pub(super) fn set_info_open(&mut self, open: bool) {
+        self.info_open = open;
+    }
+
     pub(super) fn reset_document_state(&mut self) {
         self.line = 1;
         self.col = 1;
@@ -144,7 +215,11 @@ impl EditorHud {
         self.cursors = 1;
         self.line_count = INITIAL_LINE_COUNT as u32;
         self.modified = false;
+        self.wrap_enabled = false;
         self.search_active = false;
         self.line_numbers = LineNumberMode::Absolute;
+        self.language = SyntaxLanguage::Rust;
+        self.read_only = false;
+        self.info_open = false;
     }
 }

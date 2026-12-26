@@ -77,6 +77,10 @@ fn builds_the_complete_typography_matrix() {
         "typography_bidi",
         "typography_rasters",
         "typography_path",
+        "typography_spans",
+        "typography_spans_emphasis",
+        "typography_spans_underlines",
+        "typography_em_pill",
         "typography_contour",
         "typography_projective_sample",
     ] {
@@ -523,4 +527,69 @@ fn controls_publish_into_the_live_paragraph() {
     for (id, pointer) in dynamic_ids.into_iter().zip(text_buffers) {
         assert_eq!(bounded_text_pointer(&world, id), pointer, "{id}");
     }
+}
+
+#[test]
+fn rich_spans_cover_all_five_underlines_and_em_strip_scales_with_ppem() {
+    use super::composition::{EMPHASIS_SPANS, EMPHASIS_TEXT, UNDERLINE_SPANS, UNDERLINE_TEXT};
+    use crate::render::text_style::UnderlineStyle;
+
+    let emphasis_words: alloc::vec::Vec<&str> = EMPHASIS_SPANS
+        .iter()
+        .map(|s| &EMPHASIS_TEXT[s.range()])
+        .collect();
+    assert_eq!(emphasis_words, ["Bold", "Italic", "Dim", "Strike", "Tag"]);
+
+    let underline_words: alloc::vec::Vec<&str> = UNDERLINE_SPANS
+        .iter()
+        .map(|s| &UNDERLINE_TEXT[s.range()])
+        .collect();
+    assert_eq!(
+        underline_words,
+        ["Single", "Double", "Curly", "Dotted", "Dashed"]
+    );
+    let underline_styles: alloc::vec::Vec<UnderlineStyle> = UNDERLINE_SPANS
+        .iter()
+        .map(|s| s.style.underline_spec().unwrap().style)
+        .collect();
+    assert_eq!(
+        underline_styles,
+        [
+            UnderlineStyle::Single,
+            UnderlineStyle::Double,
+            UnderlineStyle::Curly,
+            UnderlineStyle::Dotted,
+            UnderlineStyle::Dashed,
+        ]
+    );
+
+    let mut world = fixture();
+    let mut root = world.find_by_id("typography_em_pill").unwrap();
+    while let Some(parent) = world.get::<Parent>(root).map(|parent| parent.0) {
+        root = parent;
+    }
+    let viewport = Viewport::new(VIEWPORT.0, VIEWPORT.1, Fixed::ONE);
+    crate::ui::render_system::try_update_layout(&mut world, root, &viewport).unwrap();
+    let pill = world.find_by_id("typography_em_pill").unwrap();
+    let before = world.get::<ComputedRect>(pill).unwrap().0;
+
+    let ppem = world.find_by_id("typography_ppem").unwrap();
+    crate::input::event::emission::submit_if_listened(
+        &mut world,
+        ppem,
+        crate::ui::widgets::slider::ValueChanged {
+            new: Fixed::from_int(48),
+            old: Fixed::from_int(24),
+        },
+    )
+    .unwrap();
+    crate::__macro_support::flush_entity_events(&mut world).unwrap();
+    flush_signal_dirty(&mut world);
+    crate::ui::render_system::try_update_layout(&mut world, root, &viewport).unwrap();
+
+    let after = world.get::<ComputedRect>(pill).unwrap().0;
+    assert!(
+        after.w > before.w && after.h > before.h,
+        "expected Dimension::Em pill to scale with PPEM: before={before:?}, after={after:?}"
+    );
 }

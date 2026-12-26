@@ -1,6 +1,9 @@
+#[cfg(feature = "std")]
+use crate::app::plugins::{ArrowFocus, KeyboardFocusPlugin};
+use crate::input::event::focus::Focusable;
 use crate::input::event::scroll::{ScrollAxis, ScrollConfig, ScrollOffset};
 use crate::prelude::*;
-use crate::ui::widgets::ParagraphStyle;
+use crate::ui::widgets::{ParagraphStyle, Scrollbar};
 
 #[compose]
 pub fn build_widgets() {
@@ -20,18 +23,31 @@ pub fn build_widgets() {
         Column (
             align: AlignItems::Center,
             padding: 16,
-            gap: 12,
+            gap: 8,
             bg_color: ColorToken::Surface
         ) {
-            Text (
-                "Elastic list",
-                frame: (Dimension::FULL, 30),
-                max_width: 420,
-                font_size: 20,
-                text_color: ColorToken::OnSurface,
-                paragraph: ParagraphStyle::label_start()
-            )
             Column (
+                width: Dimension::FULL,
+                max_width: 420,
+                gap: 2
+            ) {
+                Text (
+                    "Elastic list",
+                    frame: (Dimension::FULL, 26),
+                    font_size: 20,
+                    text_color: ColorToken::OnSurface,
+                    paragraph: ParagraphStyle::label_start()
+                )
+                Text (
+                    "Drag, wheel, or focus + arrow / Page keys",
+                    frame: (Dimension::FULL, 16),
+                    font_size: 12,
+                    text_color: ColorToken::OnSurfaceVariant,
+                    paragraph: ParagraphStyle::label_start()
+                )
+            }
+            Column (
+                id: "scroll_demo_viewport",
                 width: Dimension::FULL,
                 max_width: 420,
                 grow: 1,
@@ -40,6 +56,8 @@ pub fn build_widgets() {
                 bg_color: ColorToken::SurfaceVariant,
                 border_radius: 18
             ) [
+                Focusable,
+                Scrollbar::vertical(),
                 ScrollOffset {
                     x: Fixed::ZERO,
                     y: Fixed::ZERO,
@@ -86,6 +104,7 @@ where
     F: RendererFactory<B>,
 {
     crate::gallery::showcase_theme::install_sample(app);
+    app.add_plugin(KeyboardFocusPlugin::new().with_arrows(ArrowFocus::Fallback));
     app.compose(parent, build_widgets());
 }
 

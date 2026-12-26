@@ -1,12 +1,28 @@
 extern crate alloc;
 
 #[cfg(feature = "std")]
-#[cfg(feature = "std")]
 use crate::prelude::plugin::FpsSummaryPlugin;
 use crate::prelude::*;
-use crate::ui::ComputedRect;
-use crate::ui::widgets::{Canvas, ParagraphStyle, Text};
+use crate::ui::IgnoreHitTest;
+use crate::ui::widgets::{ButtonSize, Canvas, CanvasFit, ParagraphStyle, Text};
 use alloc::format;
+
+const VIEW_BOX_W: i32 = 240;
+const VIEW_BOX_H: i32 = 160;
+
+const FIT_OPTIONS: [(CanvasFit, &str, &str); 3] = [
+    (CanvasFit::Contain, "canvas_fit_contain", "Contain"),
+    (CanvasFit::Cover, "canvas_fit_cover", "Cover"),
+    (CanvasFit::Stretch, "canvas_fit_stretch", "Stretch"),
+];
+
+const fn fit_label(fit: CanvasFit) -> &'static str {
+    match fit {
+        CanvasFit::Contain => "Contain",
+        CanvasFit::Cover => "Cover",
+        CanvasFit::Stretch => "Stretch",
+    }
+}
 
 #[model]
 pub struct CanvasDemoState {
@@ -16,6 +32,8 @@ pub struct CanvasDemoState {
     pub speed: i32,
     #[observe]
     pub show_grid: bool,
+    #[observe]
+    pub fit: CanvasFit,
 }
 
 impl Default for CanvasDemoState {
@@ -31,6 +49,7 @@ impl CanvasDemoState {
             angle: 28,
             speed: 2,
             show_grid: true,
+            fit: CanvasFit::Contain,
         }
     }
 
@@ -46,10 +65,15 @@ impl CanvasDemoState {
         self.show_grid = on;
     }
 
+    pub fn set_fit(&mut self, fit: CanvasFit) {
+        self.fit = fit;
+    }
+
     pub fn reset(&mut self) {
         self.angle = 28;
         self.speed = 2;
         self.show_grid = true;
+        self.fit = CanvasFit::Contain;
     }
 }
 
@@ -58,22 +82,19 @@ struct DemoStage;
 
 //~focus-start
 #[system(order = Animation)]
-fn paint_canvas(
-    state: model!(CanvasDemoState),
-    rows: query!(mut Canvas, optional ComputedRect; with DemoStage;),
-) {
+fn paint_canvas(state: model!(CanvasDemoState), rows: query!(mut Canvas; with DemoStage;)) {
     state.advance();
     let deg = Fixed::from_int(state.angle());
     let show_grid = state.show_grid();
+    let fit = state.fit();
 
-    for (mut canvas, rect) in rows {
-        let (w, h) = rect.map_or((360, 180), |r| {
-            (r.0.w.to_int().max(120), r.0.h.to_int().max(96))
-        });
+    for mut canvas in rows {
+        let (w, h) = (VIEW_BOX_W, VIEW_BOX_H);
         let cx = Fixed::from_int(w / 2);
         let cy = Fixed::from_int(h / 2);
-        let radius = Fixed::from_int((w.min(h) / 2 - 14).max(20));
+        let radius = Fixed::from_int(58);
 
+        canvas.set_fit(fit);
         canvas.clear();
         canvas.fill_rounded_rect(0, 0, w, h, 10, ColorToken::SurfaceVariant);
         canvas.stroke_rect(1, 1, w - 2, h - 2, 10, 1, ColorToken::Outline);
@@ -91,7 +112,7 @@ fn paint_canvas(
             }
         }
 
-        // Orbit guide + animated sweep arc + orbiting planet
+        // Orbit guide + animated sweep arc + orbiting planet in 240x160 view_box space
         canvas.stroke_circle(cx, cy, radius, 1, ColorToken::Outline);
         canvas.arc(
             cx,
@@ -125,7 +146,7 @@ pub fn build_widgets(state: model!(CanvasDemoState)) {
             width: Dimension::FULL,
             grow: 1,
             padding: 14,
-            gap: 10,
+            gap: 8,
             bg_color: ColorToken::Surface
         ) {
             Row (
@@ -141,20 +162,60 @@ pub fn build_widgets(state: model!(CanvasDemoState)) {
                 )
                 Text (
                     id: "canvas_demo_readout",
-                    capacity: 32,
+                    capacity: 40,
                     style: LABEL_STYLE,
-                    ${ format!("Angle {}° · Speed {}", state.angle(), state.speed()) }
+                    ${ format!("240×160 · {} · {}°", fit_label(state.fit()), state.angle()) }
                 )
+            }
+            Row (width: Dimension::FULL, height: 24, gap: 6, align: AlignItems::Center) {
+                Text ("Fit", style: LABEL_STYLE)
+                walk FIT_OPTIONS with option {
+                    Button (
+                        id: option.1,
+                        size: ButtonSize::Custom,
+                        grow: 1,
+                        height: 24,
+                        padding: (6, 0),
+                        border_radius: 6,
+                        border: (ColorToken::Outline, 1),
+                        normal_color: ${
+                            if state.fit() == option.0 {
+                                ColorToken::Primary
+                            } else {
+                                ColorToken::SurfaceVariant
+                            }
+                        },
+                        pressed_color: ColorToken::Primary,
+                        style: StylePreset::CENTER
+                    ) {
+                        Text (
+                            option.2,
+                            grow: 1,
+                            height: Dimension::FULL,
+                            font_size: 11,
+                            text_color: ${ if state.fit() == option.0 { ColorToken::OnPrimary } else { ColorToken::OnSurface } },
+                            paragraph: ParagraphStyle::label()
+                        ) [
+                            IgnoreHitTest,
+                        ]
+                    } on Tap { state.set_fit(option.0); }
+                }
             }
             Canvas (
                 id: "canvas_demo_stage",
+                view_box: (VIEW_BOX_W, VIEW_BOX_H),
+                fit: CanvasFit::Contain,
                 width: Dimension::FULL,
                 grow: 1,
-                min_height: 110
+                min_height: 100,
+                clip_children: true,
+                bg_color: ColorToken::SurfaceVariant,
+                border: (ColorToken::Outline, 1),
+                border_radius: 10
             ) [
                 DemoStage,
             ]
-            Row (width: Dimension::FULL, gap: 10, align: AlignItems::Center) {
+            Row (width: Dimension::FULL, gap: 8, align: AlignItems::Center) {
                 Text ("Speed", style: LABEL_STYLE)
                 Slider (
                     grow: 1,

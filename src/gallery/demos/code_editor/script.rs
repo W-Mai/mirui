@@ -26,6 +26,8 @@ use super::piece_table::BaseSource;
 use super::state::{EditorHud, PhaseTone};
 
 pub(super) const CODE_EDITOR_ID: &str = "code_editor_view";
+pub(super) const CODE_EDITOR_SPLIT_ID: &str = "code_editor_split_view";
+pub(super) const CODE_EDITOR_POPOVER_ID: &str = "code_editor_caret_popover";
 
 pub(super) fn initial_gutter_marks() -> Vec<GutterMark> {
     vec![

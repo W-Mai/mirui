@@ -1,3 +1,5 @@
+use alloc::borrow::Cow;
+
 use super::caret::CaretOverlay;
 use super::caret::caret_overlay_view;
 use super::contour::RasterContour;
@@ -6,15 +8,81 @@ use super::runtime::{ARABIC, CJK, DEVANAGARI, FEATURES_OFF, LIVE_SAMPLE, THAI, U
 use super::runtime::{register_fonts, register_path};
 use super::state::{TypographyModel, align_label, live_paragraph, overflow_label, wrap_label};
 use super::style::{
-    ACCENT, ACTIVE_RENDER_PATH, BACKGROUND, BORDER, MUTED, PANEL, PANEL_ALT, RAISED, TEXT,
+    ACCENT, ACTIVE_RENDER_PATH, BACKGROUND, BORDER, HIT, MUTED, PANEL, PANEL_ALT, RAISED, TEXT,
+    VIOLET,
 };
 use crate::gallery::brand::MiruiMark;
 use crate::prelude::*;
+use crate::render::text_style::UnderlineStyle;
 use crate::types::Transform3D;
+use crate::ui::theme::ThemedColor;
+use crate::ui::widgets::text::{TextSpan, TextStyle, TextUnderline};
 use crate::ui::widgets::{
     FontFeatures, LanguageTag, ParagraphStyle, ShapingPolicy, TextDirection, TextOverflow,
     TextWrap, WidgetTransform3D,
 };
+
+pub(super) const EMPHASIS_TEXT: &str = "Bold Italic Dim Strike Tag";
+pub(super) const UNDERLINE_TEXT: &str = "Single  Double  Curly\nDotted  Dashed";
+
+const fn styled_span(
+    start: usize,
+    end: usize,
+    color: Option<ColorToken>,
+    bg: Option<ColorToken>,
+    style: TextStyle,
+) -> TextSpan {
+    let mut span = TextSpan::new(start..end).text_style(style);
+    span.color = match color {
+        Some(c) => Some(ThemedColor::Token(c)),
+        None => None,
+    };
+    span.bg = match bg {
+        Some(c) => Some(ThemedColor::Token(c)),
+        None => None,
+    };
+    span
+}
+
+const fn underlined_span(
+    start: usize,
+    end: usize,
+    style: UnderlineStyle,
+    token: ColorToken,
+) -> TextSpan {
+    styled_span(
+        start,
+        end,
+        Some(token),
+        None,
+        TextStyle::PLAIN.with_underline(TextUnderline {
+            style,
+            color: Some(ThemedColor::Token(token)),
+        }),
+    )
+}
+
+pub(super) static EMPHASIS_SPANS: [TextSpan; 5] = [
+    styled_span(0, 4, Some(TEXT), None, TextStyle::BOLD),
+    styled_span(5, 11, Some(ACCENT), None, TextStyle::ITALIC),
+    styled_span(12, 15, Some(TEXT), None, TextStyle::DIM),
+    styled_span(16, 22, Some(MUTED), None, TextStyle::STRIKETHROUGH),
+    styled_span(
+        23,
+        26,
+        Some(ColorToken::OnPrimary),
+        Some(ColorToken::Primary),
+        TextStyle::BOLD,
+    ),
+];
+
+pub(super) static UNDERLINE_SPANS: [TextSpan; 5] = [
+    underlined_span(0, 6, UnderlineStyle::Single, ColorToken::Success),
+    underlined_span(8, 14, UnderlineStyle::Double, ColorToken::Primary),
+    underlined_span(16, 21, UnderlineStyle::Curly, ColorToken::Error),
+    underlined_span(22, 28, UnderlineStyle::Dotted, ColorToken::Tertiary),
+    underlined_span(30, 36, UnderlineStyle::Dashed, ColorToken::Secondary),
+];
 
 fn paragraph(language: Option<&'static str>, direction: TextDirection) -> ParagraphStyle {
     ParagraphStyle {
@@ -58,7 +126,7 @@ fn features_off() -> ParagraphStyle {
 }
 
 fn typography_grid_height(document_width: Fixed) -> Fixed {
-    const PANEL_COUNT: i32 = 8;
+    const PANEL_COUNT: i32 = 9;
     const PANEL_MIN_WIDTH: i32 = 220;
     const PANEL_HEIGHT: i32 = 186;
     const PATH_PANEL_EXTRA_HEIGHT: i32 = 26;
@@ -136,7 +204,7 @@ fn build_widgets(model: model!(TypographyModel), wave_path: PathId) {
                     }
                     Text (
                         id: "typography_panel_count",
-                        "8 test panels",
+                        "9 test panels",
                         frame: (Dimension::percent(32), 28),
                         min_width: 96,
                         max_width: 132,
@@ -459,6 +527,82 @@ fn build_widgets(model: model!(TypographyModel), wave_path: PathId) {
                             font: UI,
                             font_size: 9,
                             text_color: MUTED
+                        )
+                    }
+                    Column (
+                        id: "typography_spans",
+                        grow: 1,
+                        min_width: 220,
+                        height: 186,
+                        padding: 14,
+                        gap: 6,
+                        clip_children: true,
+                        bg_color: PANEL_ALT,
+                        border: (BORDER, 1),
+                        border_radius: 10,
+                        align: AlignItems::Stretch
+                    ) {
+                        Text (
+                            "Spans · underlines · em",
+                            font: UI,
+                            font_size: 12,
+                            text_color: MUTED
+                        )
+                        Text (
+                            id: "typography_spans_emphasis",
+                            EMPHASIS_TEXT,
+                            spans: Cow::Borrowed(&EMPHASIS_SPANS[..]),
+                            font: UI,
+                            font_size: 13,
+                            text_color: TEXT,
+                            paragraph: bounded_paragraph(1)
+                        )
+                        Text (
+                            id: "typography_spans_underlines",
+                            UNDERLINE_TEXT,
+                            spans: Cow::Borrowed(&UNDERLINE_SPANS[..]),
+                            font: UI,
+                            font_size: 14,
+                            text_color: TEXT,
+                            paragraph: bounded_paragraph(2)
+                        )
+                        Row (
+                            id: "typography_em_strip",
+                            font: UI,
+                            font_size: ${ model.ppem() },
+                            height: 40,
+                            gap: Dimension::em_f32(0.25),
+                            align: AlignItems::Center,
+                            clip_children: true
+                        ) {
+                            View (
+                                id: "typography_em_pill",
+                                width: Dimension::em_f32(1.5),
+                                height: Dimension::em_f32(0.5),
+                                border_radius: 6,
+                                bg_color: ACCENT
+                            )
+                            View (
+                                id: "typography_em_unit",
+                                width: Dimension::em_f32(0.5),
+                                height: Dimension::em_f32(0.5),
+                                border_radius: 4,
+                                bg_color: VIOLET
+                            )
+                            View (
+                                id: "typography_em_bar",
+                                width: 1.em(),
+                                height: Dimension::em_f32(0.25),
+                                border_radius: 3,
+                                bg_color: HIT
+                            )
+                        }
+                        Text (
+                            "5 underlines · 1.5em / 1em @ PPEM",
+                            font: UI,
+                            font_size: 11,
+                            text_color: MUTED,
+                            paragraph: bounded_paragraph(1)
                         )
                     }
                 }
