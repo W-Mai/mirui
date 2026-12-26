@@ -25,7 +25,7 @@ const fn mix_hash(acc: u64, word: u64) -> u64 {
 }
 
 #[inline(always)]
-const fn dim_word(dim: Dimension) -> u64 {
+pub(super) const fn dim_word(dim: Dimension) -> u64 {
     match dim {
         Dimension::Auto => 0,
         Dimension::Content => 1,

@@ -891,3 +891,11 @@ fn handle_escape_impl(world: &mut World) -> bool {
     );
     true
 }
+
+#[cfg(test)]
+#[path = "../../../tests/unit/ui/widgets/popover.rs"]
+mod tests;
+
+#[cfg(kani)]
+#[path = "../../../proofs/kani/ui/widgets/popover.rs"]
+mod kani_proofs;

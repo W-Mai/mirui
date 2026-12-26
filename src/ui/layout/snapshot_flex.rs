@@ -381,7 +381,7 @@ pub(crate) fn solve_fixed_box_intrinsic_snapshot_leaf(
     )
 }
 
-fn measure_snapshot_node(
+pub(super) fn measure_snapshot_node(
     nodes: &mut [SnapshotNode],
     idx: usize,
     styles: &impl StyleLookup,

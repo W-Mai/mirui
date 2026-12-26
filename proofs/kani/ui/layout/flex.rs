@@ -695,3 +695,48 @@ fn proof_next_line_wrap_partitions_every_flow_child_once() {
     assert_eq!(seen_items, flow_total);
     assert!(lines <= flow_total);
 }
+
+#[kani::proof]
+fn proof_layout_node_border_inset_and_content_rect_bounds() {
+    let x = any_u8_px(0, 64);
+    let y = any_u8_px(0, 64);
+    let w = any_u8_px(0, 128);
+    let h = any_u8_px(0, 128);
+    let pad_l = any_u8_px(0, 24);
+    let pad_r = any_u8_px(0, 24);
+    let pad_t = any_u8_px(0, 24);
+    let pad_b = any_u8_px(0, 24);
+    let border = any_fixed_px(-8, 32);
+
+    let mut style = LayoutStyle::default();
+    style.padding = super::super::Padding {
+        top: Dimension::Px(pad_t),
+        right: Dimension::Px(pad_r),
+        bottom: Dimension::Px(pad_b),
+        left: Dimension::Px(pad_l),
+    };
+    let mut node = ManuallyDrop::new(LayoutNode::new(style));
+    node.rect = super::Rect { x, y, w, h };
+    node.border_inset = border;
+
+    let pad_rect = node.padding_rect();
+    let bw = border.max(Fixed::ZERO);
+    assert!(pad_rect.w >= Fixed::ZERO && pad_rect.h >= Fixed::ZERO);
+    assert_eq!(pad_rect.x, x + bw);
+    assert_eq!(pad_rect.y, y + bw);
+
+    let content = node.content_rect();
+    assert!(content.w >= Fixed::ZERO && content.h >= Fixed::ZERO);
+    assert_eq!(content.x, x + pad_l + bw);
+    assert_eq!(content.y, y + pad_t + bw);
+    if pad_l + pad_r + bw * 2 <= w {
+        assert_eq!(content.w, w - pad_l - pad_r - bw * 2);
+    } else {
+        assert_eq!(content.w, Fixed::ZERO);
+    }
+    if pad_t + pad_b + bw * 2 <= h {
+        assert_eq!(content.h, h - pad_t - pad_b - bw * 2);
+    } else {
+        assert_eq!(content.h, Fixed::ZERO);
+    }
+}

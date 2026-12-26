@@ -369,7 +369,8 @@ pub(crate) fn rounded_rect_commands(
         ]);
     }
     let r = r.min(w / 2).min(h / 2);
-    let k = r * Fixed::from_f32(0.552_284_8);
+    const BEZIER_KAPPA: Fixed = Fixed::from_f32(0.552_284_8);
+    let k = r * BEZIER_KAPPA;
     let x1 = x + r;
     let x2 = x + w - r;
     let y1 = y + r;

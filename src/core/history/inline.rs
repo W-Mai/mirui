@@ -310,3 +310,7 @@ impl<'a, T, const N: usize> DoubleEndedIterator for InlineUndoIter<'a, T, N> {
 
 impl<T, const N: usize> ExactSizeIterator for InlineUndoIter<'_, T, N> {}
 impl<T, const N: usize> FusedIterator for InlineUndoIter<'_, T, N> {}
+
+#[cfg(kani)]
+#[path = "../../../proofs/kani/core/history.rs"]
+mod kani_proofs;

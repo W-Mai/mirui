@@ -2466,3 +2466,7 @@ fn cubic_at(p0: Point, p1: Point, p2: Point, p3: Point, t: Fixed) -> Point {
 #[cfg(test)]
 #[path = "../../tests/unit/render/raster.rs"]
 mod tests;
+
+#[cfg(kani)]
+#[path = "../../proofs/kani/render/raster.rs"]
+mod kani_proofs;

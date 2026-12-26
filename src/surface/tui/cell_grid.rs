@@ -194,7 +194,9 @@ impl HyperlinkTable {
 
     #[inline]
     pub(crate) fn remove(&mut self, cell_idx: usize) {
-        self.cell_links.remove(&cell_idx);
+        if !self.cell_links.is_empty() {
+            self.cell_links.remove(&cell_idx);
+        }
     }
 
     #[inline]
@@ -1101,14 +1103,18 @@ impl DoubleCellGrid {
         let existing = self.back.cells[idx];
         if existing.width() == 2 && col + 1 < self.cols {
             let next_idx = idx + 1;
-            let next_bg = self.back.cells[next_idx].bg;
-            self.back.cells[next_idx] = InternalCell::blank(next_bg);
-            self.back.links.remove(next_idx);
+            let next_cell = self.back.cells[next_idx];
+            self.back.cells[next_idx] = InternalCell::blank(next_cell.bg);
+            if next_cell.has_hyperlink() {
+                self.back.links.remove(next_idx);
+            }
         } else if existing.is_continuation() && col > 0 {
             let prev_idx = idx - 1;
-            let prev_bg = self.back.cells[prev_idx].bg;
-            self.back.cells[prev_idx] = InternalCell::blank(prev_bg);
-            self.back.links.remove(prev_idx);
+            let prev_cell = self.back.cells[prev_idx];
+            self.back.cells[prev_idx] = InternalCell::blank(prev_cell.bg);
+            if prev_cell.has_hyperlink() {
+                self.back.links.remove(prev_idx);
+            }
         }
     }
 
@@ -1159,24 +1165,27 @@ impl DoubleCellGrid {
             style
         };
 
-        let (sym, effective_width) = if cluster == " " || cluster.is_empty() {
-            (SYM_BLANK, 1)
-        } else if cluster.len() <= 4 && !cluster.as_bytes().contains(&0) {
-            let mut inline = [0u8; 4];
-            inline[..cluster.len()].copy_from_slice(cluster.as_bytes());
-            (inline, width)
-        } else {
-            let reused = existing_cell
-                .arena_index()
-                .filter(|&old_idx| self.back.arena.get(old_idx) == Some(cluster));
-            if reused.is_some() {
-                (existing_cell.sym, width)
-            } else {
-                let pushed = self.back.arena.push(cluster);
-                if pushed == SYM_BLANK {
-                    (SYM_BLANK, 1)
+        let (sym, effective_width) = match cluster.as_bytes() {
+            [] | b" " => (SYM_BLANK, 1),
+            &[b0] if b0 != 0 => ([b0, 0, 0, 0], width),
+            &[b0, b1] if b0 != 0 && b1 != 0 => ([b0, b1, 0, 0], width),
+            &[b0, b1, b2] if b0 != 0 && b1 != 0 && b2 != 0 => ([b0, b1, b2, 0], width),
+            &[b0, b1, b2, b3] if b0 != 0 && b1 != 0 && b2 != 0 && b3 != 0 => {
+                ([b0, b1, b2, b3], width)
+            }
+            _ => {
+                let reused = existing_cell
+                    .arena_index()
+                    .filter(|&old_idx| self.back.arena.get(old_idx) == Some(cluster));
+                if reused.is_some() {
+                    (existing_cell.sym, width)
                 } else {
-                    (pushed, width)
+                    let pushed = self.back.arena.push(cluster);
+                    if pushed == SYM_BLANK {
+                        (SYM_BLANK, 1)
+                    } else {
+                        (pushed, width)
+                    }
                 }
             }
         };
@@ -1340,7 +1349,7 @@ impl DoubleCellGrid {
     }
 
     /// Verify Lead/Continuation pairing and arena invariants across `back`.
-    #[cfg(test)]
+    #[cfg(any(test, kani))]
     pub(crate) fn verify_invariants(&self) -> Result<(), &'static str> {
         let plane = &self.back;
         if plane.cells.len() != usize::from(self.cols) * usize::from(self.rows) {
@@ -1381,3 +1390,7 @@ impl DoubleCellGrid {
 #[cfg(test)]
 #[path = "../../../tests/unit/surface/tui/cell_grid.rs"]
 mod tests;
+
+#[cfg(all(kani, feature = "tui"))]
+#[path = "../../../proofs/kani/surface/tui_grid.rs"]
+mod kani_proofs;

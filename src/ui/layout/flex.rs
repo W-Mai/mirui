@@ -430,7 +430,7 @@ pub fn compute_layout(node: &mut LayoutNode, x: Fixed, y: Fixed, avail_w: Fixed,
     }
 }
 
-fn measure_node(node: &mut LayoutNode, reset_wrap_hints: bool) {
+pub(super) fn measure_node(node: &mut LayoutNode, reset_wrap_hints: bool) {
     node.clear_content_measure();
     node.min_content_width = Fixed::ZERO;
     node.flags.set(LayoutFlags::FLEX_WIDTH, false);

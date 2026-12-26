@@ -19,6 +19,29 @@ const LEAF_MAX: usize = 512;
 const LEAF_TARGET: usize = 384;
 const NODE_MAX: usize = 8;
 
+/// Apply a UTF-8 boundary-checked edit in-place on a single leaf buffer while refreshing its
+/// newline count. Returns `false` if the result would exceed `LEAF_MAX`.
+fn replace_leaf_bytes(
+    text: &mut String,
+    newlines: &mut usize,
+    range: Range<usize>,
+    replacement: &str,
+) -> bool {
+    let new_len = text.len() - range.len() + replacement.len();
+    if new_len > LEAF_MAX {
+        return false;
+    }
+    if new_len == 0 {
+        // Caller handles empty-root vs empty-child removal; safe when root is leaf.
+        text.clear();
+        *newlines = 0;
+        return true;
+    }
+    text.replace_range(range, replacement);
+    *newlines = count_newlines(text.as_bytes());
+    true
+}
+
 #[derive(Clone, Debug)]
 enum Node {
     Leaf {
@@ -292,21 +315,7 @@ impl Node {
     /// leaf stays non-empty and within `LEAF_MAX`. Returns `true` if handled in place.
     fn try_replace_in_leaf(&mut self, range: Range<usize>, replacement: &str) -> bool {
         match self {
-            Self::Leaf { text, newlines } => {
-                let new_len = text.len() - range.len() + replacement.len();
-                if new_len > LEAF_MAX {
-                    return false;
-                }
-                if new_len == 0 {
-                    // Caller handles empty-root vs empty-child removal; safe when root is leaf.
-                    text.clear();
-                    *newlines = 0;
-                    return true;
-                }
-                text.replace_range(range, replacement);
-                *newlines = count_newlines(text.as_bytes());
-                true
-            }
+            Self::Leaf { text, newlines } => replace_leaf_bytes(text, newlines, range, replacement),
             Self::Internal {
                 children,
                 bytes,
@@ -847,3 +856,7 @@ impl TextBufferBackend for IndexedTextBuffer {
 #[cfg(test)]
 #[path = "../../../../tests/unit/ui/widgets/text_document/indexed.rs"]
 mod tests;
+
+#[cfg(kani)]
+#[path = "../../../../proofs/kani/ui/widgets/text_document.rs"]
+mod kani_proofs;

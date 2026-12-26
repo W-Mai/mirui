@@ -346,3 +346,232 @@ fn proof_solve_fixed_box_snapshot_leaf_matches_flex_bit_exact() {
     let slow = flex::solve_fixed_box_leaf(&slow_parent, 0, child_style);
     assert_eq!(fast, slow);
 }
+
+#[kani::proof]
+fn proof_layout_insets_applied_cleanly_to_content_rect() {
+    use crate::ui::layout::Padding;
+
+    let x = any_u8_px(0, 64);
+    let y = any_u8_px(0, 64);
+    let w = any_u8_px(0, 128);
+    let h = any_u8_px(0, 128);
+    let pad_l = any_u8_px(0, 16);
+    let pad_r = any_u8_px(0, 16);
+    let pad_t = any_u8_px(0, 16);
+    let pad_b = any_u8_px(0, 16);
+
+    let border_i: i16 = kani::any();
+    let sb_r_i: i16 = kani::any();
+    let sb_b_i: i16 = kani::any();
+    kani::assume((-8..=24).contains(&border_i));
+    kani::assume((-8..=24).contains(&sb_r_i));
+    kani::assume((-8..=24).contains(&sb_b_i));
+
+    let insets = LayoutInsets {
+        border: Fixed::from_int(i32::from(border_i)),
+        scrollbar_right: Fixed::from_int(i32::from(sb_r_i)),
+        scrollbar_bottom: Fixed::from_int(i32::from(sb_b_i)),
+    };
+    let padding = Padding {
+        top: Dimension::Px(pad_t),
+        right: Dimension::Px(pad_r),
+        bottom: Dimension::Px(pad_b),
+        left: Dimension::Px(pad_l),
+    };
+
+    let e = Entity {
+        id: 0,
+        generation: 1,
+    };
+    let mut node = SnapshotNode::new(e, &LayoutStyle::default());
+    node.rect = Rect { x, y, w, h };
+
+    let bw = insets.border.max(Fixed::ZERO);
+    let sbr = insets.scrollbar_right.max(Fixed::ZERO);
+    let sbb = insets.scrollbar_bottom.max(Fixed::ZERO);
+
+    let pad_rect = node.padding_rect(insets);
+    assert!(pad_rect.w >= Fixed::ZERO && pad_rect.h >= Fixed::ZERO);
+    assert_eq!(pad_rect.x, x + bw);
+    assert_eq!(pad_rect.y, y + bw);
+
+    let content = node.content_rect(padding, insets);
+    assert!(content.w >= Fixed::ZERO && content.h >= Fixed::ZERO);
+    assert_eq!(content.x, x + pad_l + bw);
+    assert_eq!(content.y, y + pad_t + bw);
+
+    let inset_x = SnapshotNode::static_inset_x(padding, insets);
+    let inset_y = SnapshotNode::static_inset_y(padding, insets);
+    assert_eq!(inset_x, pad_l + pad_r + bw * 2 + sbr);
+    assert_eq!(inset_y, pad_t + pad_b + bw * 2 + sbb);
+    assert_eq!(content.w, (w - inset_x).max(Fixed::ZERO));
+    assert_eq!(content.h, (h - inset_y).max(Fixed::ZERO));
+    assert_eq!(
+        crate::ui::layout::hash_layout_style(&LayoutStyle::default()),
+        crate::ui::layout::hash_layout_style_with_insets(
+            &LayoutStyle::default(),
+            LayoutInsets::ZERO
+        )
+    );
+}
+
+#[kani::proof]
+fn proof_dimension_em_tag_distinct_and_resolution_bounded() {
+    fn any_dim() -> Dimension {
+        let tag: u8 = kani::any();
+        kani::assume(tag < 5);
+        let bits: i32 = kani::any();
+        let v = Fixed::from_bits(bits);
+        match tag {
+            0 => Dimension::Auto,
+            1 => Dimension::Content,
+            2 => Dimension::Px(v),
+            3 => Dimension::Percent(v),
+            _ => Dimension::Em(v),
+        }
+    }
+
+    // 3-bit low tag + 32-bit payload encoding in `dim_word` is strictly injective across all 5 variants.
+    let a = any_dim();
+    let b = any_dim();
+    assert_eq!(
+        super::super::snapshot::dim_word(a) == super::super::snapshot::dim_word(b),
+        a == b
+    );
+
+    // `Dimension::Em` does not resolve directly against parent size; `resolve_em` converts it
+    // cleanly into bounded `Dimension::Px` and `LayoutStyle::resolve_em` clears `has_em()`.
+    let em_bits: i32 = kani::any();
+    kani::assume((-64 * 256..=64 * 256).contains(&em_bits));
+    let em_val = Fixed::from_bits(em_bits);
+    let lh_px: u8 = kani::any();
+    kani::assume((1..=64).contains(&lh_px));
+    let lh = Fixed::from_int(i32::from(lh_px));
+
+    let dim = Dimension::Em(em_val);
+    assert!(dim.resolve(Fixed::from_int(100)).is_none());
+    let resolved = dim.resolve_em(lh);
+    assert_eq!(resolved, Dimension::Px(em_val * lh));
+    if let Dimension::Px(px) = resolved {
+        assert!(px.to_bits().abs() <= 64 * 64 * 256);
+    } else {
+        unreachable!("Em must resolve to Px");
+    }
+
+    let mut style = LayoutStyle::default();
+    style.width = dim;
+    style.row_gap = dim;
+    assert!(style.has_em());
+    style.resolve_em(lh);
+    assert!(!style.has_em());
+    assert_eq!(style.width, Dimension::Px(em_val * lh));
+    assert_eq!(style.row_gap, Dimension::Px(em_val * lh));
+}
+
+#[kani::proof]
+#[kani::unwind(2)]
+fn proof_absolute_auto_container_parity_flex_vs_snapshot_flex() {
+    use crate::ui::layout::{FlexDirection, Padding};
+
+    let parent_w = Fixed::from_int(64);
+    let parent_h = Fixed::from_int(64);
+    let (abs_left, abs_top) = if kani::any() {
+        (Fixed::from_int(12), Fixed::from_int(8))
+    } else {
+        (Fixed::ZERO, Fixed::ZERO)
+    };
+    let abs_pad = if kani::any() {
+        Fixed::from_int(4)
+    } else {
+        Fixed::ZERO
+    };
+    let abs_border = if kani::any() {
+        Fixed::from_int(2)
+    } else {
+        Fixed::ZERO
+    };
+    let child_w = any_u8_px(4, 24);
+    let child_h = any_u8_px(4, 24);
+    let dir = if kani::any() {
+        FlexDirection::Row
+    } else {
+        FlexDirection::Column
+    };
+
+    let mut abs_style = LayoutStyle::default();
+    abs_style.position = Position::Absolute;
+    abs_style.direction = dir;
+    abs_style.left = Dimension::Px(abs_left);
+    abs_style.top = Dimension::Px(abs_top);
+    abs_style.width = Dimension::Auto;
+    abs_style.height = Dimension::Auto;
+    abs_style.padding = Padding::from_dim(Dimension::Px(abs_pad));
+
+    let mut leaf_style = LayoutStyle::default();
+    leaf_style.width = Dimension::Px(child_w);
+    leaf_style.height = Dimension::Px(child_h);
+
+    let e0 = Entity {
+        id: 0,
+        generation: 1,
+    };
+    let e1 = Entity {
+        id: 1,
+        generation: 1,
+    };
+    let default_style = LayoutStyle::default();
+    let abs_insets = LayoutInsets::border(abs_border);
+    let mut n0 = SnapshotNode::new(e0, &default_style);
+    n0.first_child = 1;
+    n0.child_count = 1;
+    let mut n1 = SnapshotNode::new(e1, &default_style);
+    n1.first_child = 2;
+
+    let mut fast_nodes = ManuallyDrop::new([n0, n1]);
+    let lookup = ThreeNodeStyles {
+        styles: [abs_style, leaf_style, LayoutStyle::default()],
+        insets: [abs_insets, LayoutInsets::ZERO, LayoutInsets::ZERO],
+    };
+
+    let mut slow_abs = ManuallyDrop::new(LayoutNode::new(abs_style));
+    slow_abs.border_inset = abs_border;
+    slow_abs.children = alloc::vec::Vec::with_capacity(1);
+    slow_abs.children.push(LayoutNode::new(leaf_style));
+
+    // Measure bottom-up in both engines (snapshot_flex vs flex).
+    snapshot_flex::measure_snapshot_node(&mut *fast_nodes, 1, &lookup, true);
+    snapshot_flex::measure_snapshot_node(&mut *fast_nodes, 0, &lookup, true);
+    flex::measure_node(&mut slow_abs, true);
+
+    assert_eq!(fast_nodes[0].measured_width(), slow_abs.measured_width());
+    assert_eq!(fast_nodes[0].measured_height(), slow_abs.measured_height());
+    assert_eq!(fast_nodes[0].min_content_width, slow_abs.min_content_width);
+    assert_eq!(fast_nodes[0].flags, slow_abs.flags);
+
+    // Resolve absolute box using each engine's measured dimensions & flags.
+    let fast_box = flex::resolve_absolute_box_style(
+        &abs_style,
+        fast_nodes[0].flags,
+        fast_nodes[0].min_content_width,
+        fast_nodes[0].measured_width(),
+        fast_nodes[0].measured_height(),
+        Fixed::ZERO,
+        Fixed::ZERO,
+        parent_w,
+        parent_h,
+    );
+    let slow_box = flex::resolve_absolute_box_style(
+        &slow_abs.style,
+        slow_abs.flags,
+        slow_abs.min_content_width,
+        slow_abs.measured_width(),
+        slow_abs.measured_height(),
+        Fixed::ZERO,
+        Fixed::ZERO,
+        parent_w,
+        parent_h,
+    );
+    assert_eq!(fast_box, slow_box);
+    assert!(fast_box.2 >= child_w + (abs_pad + abs_border) * 2);
+    assert!(fast_box.3 >= child_h + (abs_pad + abs_border) * 2);
+}

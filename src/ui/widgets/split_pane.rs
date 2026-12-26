@@ -1254,3 +1254,11 @@ pub fn view() -> View {
         .with_reconcile(prepare)
         .with_retire(retire)
 }
+
+#[cfg(test)]
+#[path = "../../../tests/unit/ui/widgets/split_pane.rs"]
+mod tests;
+
+#[cfg(kani)]
+#[path = "../../../proofs/kani/ui/widgets/split_pane.rs"]
+mod kani_proofs;
