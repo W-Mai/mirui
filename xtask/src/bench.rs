@@ -174,12 +174,17 @@ fn collect_nostd_golden_hashes(
     root: &Path,
     crisp: bool,
     quad_aa: bool,
+    band_height: Option<u16>,
 ) -> Result<BTreeMap<(String, String), String>> {
-    let label = match (crisp, quad_aa) {
-        (false, true) => "no_std + quad-aa (Standard)",
-        (true, false) => "no_std + Crisp (quad-aa OFF)",
-        (true, true) => "no_std + Crisp (quad-aa ON)",
-        (false, false) => "no_std + Standard (quad-aa OFF)",
+    let label = match (crisp, quad_aa, band_height) {
+        (false, true, None) => "no_std + quad-aa (Standard)",
+        (true, false, None) => "no_std + Crisp (quad-aa OFF)",
+        (true, true, None) => "no_std + Crisp (quad-aa ON)",
+        (false, false, None) => "no_std + Standard (quad-aa OFF)",
+        (false, true, Some(_)) => "no_std + quad-aa Band (Standard)",
+        (true, false, Some(_)) => "no_std + Crisp Band (quad-aa OFF)",
+        (true, true, Some(_)) => "no_std + Crisp Band (quad-aa ON)",
+        (false, false, Some(_)) => "no_std + Standard Band (quad-aa OFF)",
     };
     println!("==> Collecting host {label} golden hashes ...");
     let cargo = std::env::var("CARGO").unwrap_or_else(|_| "cargo".to_string());
@@ -196,8 +201,17 @@ fn collect_nostd_golden_hashes(
         "--example",
         "nostd_golden",
     ]);
+    let mut extra: Vec<String> = Vec::new();
     if crisp {
-        cmd.args(["--", "--crisp"]);
+        extra.push("--crisp".to_string());
+    }
+    if let Some(lines) = band_height {
+        extra.push("--band".to_string());
+        extra.push(lines.to_string());
+    }
+    if !extra.is_empty() {
+        cmd.arg("--");
+        cmd.args(&extra);
     }
     let output = cmd.output()?;
     if !output.status.success() {
@@ -342,6 +356,7 @@ struct FootprintOpts {
     static_data_ram_label: Option<String>,
     external_ram_label: Option<String>,
     fb_location: Option<String>,
+    band_height: Option<u16>,
 }
 
 fn summarize_runtime_memory(reports: &[BenchReport]) -> Option<(u64, u64, u64, u64, f64)> {
@@ -390,9 +405,12 @@ fn build_footprint_json(
         return Ok(None);
     }
 
-    let fb_bytes = u64::from(tier.width())
-        * u64::from(tier.height())
-        * (tier.format().bytes_per_pixel() as u64);
+    let fb_height = opts
+        .band_height
+        .map(|h| h.max(1).min(tier.height()))
+        .unwrap_or_else(|| tier.height());
+    let fb_bytes =
+        u64::from(tier.width()) * u64::from(fb_height) * (tier.format().bytes_per_pixel() as u64);
     let mut obj = Map::new();
     obj.insert("framebufferBytes".into(), json!(fb_bytes));
     if let Some(ref loc) = opts.fb_location {
@@ -444,8 +462,10 @@ fn build_footprint_json(
 
 fn export_assets(root: &Path) -> Result {
     let snippets = extract_snippets(root)?;
-    let nostd_golden = collect_nostd_golden_hashes(root, false, true)?;
-    let nostd_crisp_no_quad_aa = collect_nostd_golden_hashes(root, true, false)?;
+    let nostd_golden = collect_nostd_golden_hashes(root, false, true, None)?;
+    let nostd_crisp_no_quad_aa = collect_nostd_golden_hashes(root, true, false, None)?;
+    let nostd_band_golden = collect_nostd_golden_hashes(root, false, true, Some(40))?;
+    let nostd_band_crisp = collect_nostd_golden_hashes(root, true, false, Some(40))?;
     let public_root = root.join("docs/public/benchmarks");
     let crisp_public_root = public_root.join("crisp");
     let data_root = root.join("docs/data/benchmarks");
@@ -588,6 +608,23 @@ fn export_assets(root: &Path) -> Result {
                     tier_obj.insert(
                         "goldenFbHashCrispNoQuadAa".into(),
                         Value::String(crisp_ns_hash.clone()),
+                    );
+                }
+                if let Some(band_hash) =
+                    nostd_band_golden.get(&(report.id.to_string(), tier_slug.to_string()))
+                    && nostd_golden.get(&(report.id.to_string(), tier_slug.to_string()))
+                        != Some(band_hash)
+                {
+                    tier_obj.insert("goldenFbHashBand".into(), Value::String(band_hash.clone()));
+                }
+                if let Some(band_crisp_hash) =
+                    nostd_band_crisp.get(&(report.id.to_string(), tier_slug.to_string()))
+                    && nostd_crisp_no_quad_aa.get(&(report.id.to_string(), tier_slug.to_string()))
+                        != Some(band_crisp_hash)
+                {
+                    tier_obj.insert(
+                        "goldenFbHashBandCrisp".into(),
+                        Value::String(band_crisp_hash.clone()),
                     );
                 }
             }
@@ -924,6 +961,8 @@ struct GoldenHashes {
     nostd_2x2: BTreeMap<(String, String), String>,
     crisp_std: BTreeMap<(String, String), String>,
     crisp_no_quad_aa: BTreeMap<(String, String), String>,
+    band_std: BTreeMap<(String, String), String>,
+    band_crisp: BTreeMap<(String, String), String>,
 }
 
 impl GoldenHashes {
@@ -933,9 +972,13 @@ impl GoldenHashes {
         tier: &str,
         quad_aa_mode: &str,
         quality_mode: &str,
+        is_banded: bool,
     ) -> Option<&String> {
         let key = (id.to_string(), tier.to_string());
         if quality_mode == "crisp" {
+            if is_banded && let Some(h) = self.band_crisp.get(&key) {
+                return Some(h);
+            }
             if quad_aa_mode == "none" {
                 self.crisp_no_quad_aa
                     .get(&key)
@@ -943,10 +986,15 @@ impl GoldenHashes {
             } else {
                 self.crisp_std.get(&key)
             }
-        } else if quad_aa_mode == "nostd-2x2" {
-            self.nostd_2x2.get(&key).or_else(|| self.std_sdf.get(&key))
         } else {
-            self.std_sdf.get(&key)
+            if is_banded && let Some(h) = self.band_std.get(&key) {
+                return Some(h);
+            }
+            if quad_aa_mode == "nostd-2x2" {
+                self.nostd_2x2.get(&key).or_else(|| self.std_sdf.get(&key))
+            } else {
+                self.std_sdf.get(&key)
+            }
         }
     }
 }
@@ -964,6 +1012,8 @@ fn load_golden_hashes(root: &Path) -> Result<GoldenHashes> {
     let mut nostd_2x2 = BTreeMap::new();
     let mut crisp_std = BTreeMap::new();
     let mut crisp_no_quad_aa = BTreeMap::new();
+    let mut band_std = BTreeMap::new();
+    let mut band_crisp = BTreeMap::new();
     let benches = doc
         .get("benchmarks")
         .and_then(Value::as_array)
@@ -990,6 +1040,12 @@ fn load_golden_hashes(root: &Path) -> Result<GoldenHashes> {
                 {
                     crisp_no_quad_aa.insert((id.to_string(), tier_name.clone()), hash.to_string());
                 }
+                if let Some(hash) = tval.get("goldenFbHashBand").and_then(Value::as_str) {
+                    band_std.insert((id.to_string(), tier_name.clone()), hash.to_string());
+                }
+                if let Some(hash) = tval.get("goldenFbHashBandCrisp").and_then(Value::as_str) {
+                    band_crisp.insert((id.to_string(), tier_name.clone()), hash.to_string());
+                }
             }
         }
     }
@@ -998,6 +1054,8 @@ fn load_golden_hashes(root: &Path) -> Result<GoldenHashes> {
         nostd_2x2,
         crisp_std,
         crisp_no_quad_aa,
+        band_std,
+        band_crisp,
     })
 }
 
@@ -1067,6 +1125,7 @@ fn import_profile(root: &Path, args: &[String]) -> Result {
             "--data-ram-label" => fp_opts.static_data_ram_label = Some(next(&mut i)?),
             "--ext-ram-label" => fp_opts.external_ram_label = Some(next(&mut i)?),
             "--fb-location" => fp_opts.fb_location = Some(next(&mut i)?),
+            "--band-height" => fp_opts.band_height = Some(next(&mut i)?.parse()?),
             "--in" => in_path = next(&mut i)?,
             "--out" => out_path = next(&mut i)?,
             other => return Err(format!("unknown import option `{other}`").into()),
@@ -1160,8 +1219,15 @@ fn import_profile(root: &Path, args: &[String]) -> Result {
         let report = json_to_report(val, tier)?;
         let spec = find_spec(report.id).expect("verified spec");
         if spec.visual {
+            let is_banded = fp_opts.band_height.is_some();
             let expected = golden
-                .expected(report.id, tier.as_str(), quad_aa_mode, quality_mode)
+                .expected(
+                    report.id,
+                    tier.as_str(),
+                    quad_aa_mode,
+                    quality_mode,
+                    is_banded,
+                )
                 .ok_or_else(|| {
                     format!(
                         "missing goldenFbHash in scenes.json for ({}, {}, {}, {})",
@@ -1217,6 +1283,9 @@ fn import_profile(root: &Path, args: &[String]) -> Result {
         "scorecard": scorecard_to_json(&card),
         "results": parsed_values,
     });
+    if let Some(lines) = fp_opts.band_height {
+        new_layer["bandHeight"] = json!(lines);
+    }
     if let Some(fp) = memory_footprint {
         new_layer["memoryFootprint"] = fp;
     }
@@ -1494,13 +1563,14 @@ fn verify_all(root: &Path) -> Result {
                 .get("qualityMode")
                 .and_then(Value::as_str)
                 .unwrap_or("standard");
+            let is_banded = layer.get("bandHeight").and_then(Value::as_u64).unwrap_or(0) > 0;
             let mut reports = Vec::with_capacity(results.len());
             for item in results {
                 let r = json_to_report(item, tier)?;
                 if r.category != BenchCategory::CoreEcs && r.category != BenchCategory::Diagnostics
                 {
                     let expected = golden
-                        .expected(r.id, tier.as_str(), quad_aa_mode, quality_mode)
+                        .expected(r.id, tier.as_str(), quad_aa_mode, quality_mode, is_banded)
                         .ok_or_else(|| {
                             format!(
                                 "{fname}:{layer_id}: missing golden for {} ({}/{})",

@@ -905,14 +905,21 @@ export function expectedGoldenHash(
   tierId,
   quadAaMode = 'std-sdf',
   qualityMode = 'standard',
+  isBanded = false,
 ) {
   const tierInfo = spec?.tiers?.[tierId];
   if (!tierInfo) return null;
   if (qualityMode === 'crisp') {
+    if (isBanded && tierInfo.goldenFbHashBandCrisp) {
+      return tierInfo.goldenFbHashBandCrisp;
+    }
     if (quadAaMode === 'none' && tierInfo.goldenFbHashCrispNoQuadAa) {
       return tierInfo.goldenFbHashCrispNoQuadAa;
     }
     return tierInfo.goldenFbHashCrisp || tierInfo.goldenFbHash || null;
+  }
+  if (isBanded && tierInfo.goldenFbHashBand) {
+    return tierInfo.goldenFbHashBand;
   }
   if (quadAaMode === 'nostd-2x2' && tierInfo.goldenFbHashNoStd) {
     return tierInfo.goldenFbHashNoStd;
@@ -1008,8 +1015,9 @@ export function buildRowsForLayer(registry, profile, layer, tabId = 'all') {
       const speedup =
         baseAvgUs !== null && baseAvgUs > 0 && avgUs > 0 ? baseAvgUs / avgUs : null;
       const qualityMode = getLayerQualityMode(layer);
+      const isBanded = Number(layer?.bandHeight || 0) > 0;
       const expectedHash = spec?.visual
-        ? expectedGoldenHash(spec, layer.tier, layer.quadAaMode, qualityMode)
+        ? expectedGoldenHash(spec, layer.tier, layer.quadAaMode, qualityMode, isBanded)
         : null;
       const hashVerified = !spec?.visual || (expectedHash !== null && res.fbHash === expectedHash);
       const scoreItem = scoreItemById.get(res.id) || null;

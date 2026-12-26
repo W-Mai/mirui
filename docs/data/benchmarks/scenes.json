@@ -1595,7 +1595,9 @@
           "goldenFbHashCrispNoQuadAa": "8c546699066aba26",
           "goldenFbHashNoStd": "dc61ceb584e36eb7",
           "png": "/benchmarks/embedded/vm_parity_vector_paths.png",
-          "pngCrisp": "/benchmarks/crisp/embedded/vm_parity_vector_paths.png"
+          "pngCrisp": "/benchmarks/crisp/embedded/vm_parity_vector_paths.png",
+          "goldenFbHashBand": "057c22018102b34f",
+          "goldenFbHashBandCrisp": "0d806e8e3a2b35ea"
         },
         "rich": {
           "dirtyAvgPx": 27671.0,

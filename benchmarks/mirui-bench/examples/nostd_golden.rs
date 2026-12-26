@@ -4,11 +4,17 @@
 //! verified bit-for-bit against a true `no_std` host reference.
 
 use mirui_bench::{
-    ALL_BENCHMARKS, BenchFontMode, BenchProfile, RunConfig, SwQuality, run_benchmark,
+    ALL_BENCHMARKS, BenchFontMode, BenchProfile, RunConfig, SwQuality, TextEngine, run_benchmark,
 };
 
 fn main() {
-    let crisp = std::env::args().any(|a| a == "--crisp");
+    let args: Vec<String> = std::env::args().collect();
+    let crisp = args.iter().any(|a| a == "--crisp");
+    let simple_text = args.iter().any(|a| a == "--simple-text");
+    let band_height = args
+        .windows(2)
+        .find(|w| w[0] == "--band")
+        .and_then(|w| w[1].parse::<u16>().ok());
     for profile in [BenchProfile::Compact, BenchProfile::Embedded] {
         let mut cfg = RunConfig::for_profile(profile);
         cfg.phase_frames = 1;
@@ -16,6 +22,12 @@ fn main() {
             cfg = cfg
                 .with_quality(SwQuality::CRISP)
                 .with_font_mode(BenchFontMode::MultiStrikeA4);
+        }
+        if simple_text {
+            cfg = cfg.with_text_engine(TextEngine::SIMPLE);
+        }
+        if let Some(lines) = band_height {
+            cfg = cfg.with_band_height(Some(lines));
         }
         for spec in ALL_BENCHMARKS {
             if !spec.visual || !spec.tier_gate.is_enabled_in_build() {

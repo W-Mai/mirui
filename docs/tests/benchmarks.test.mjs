@@ -108,6 +108,7 @@ describe('dynamic benchmark registry & data integrity', () => {
               layer.tier,
               layer.quadAaMode,
               getLayerQualityMode(layer),
+              Number(layer.bandHeight || 0) > 0,
             );
             expect(res.fbHash).toBe(expected);
           }
